@@ -139,8 +139,10 @@ toml::table ReadRegistry() {
     CatalogAppInfo app_info;
     rex::Config config;
     config.code_modules.push_back(&app_info);
-    config.modules = {"rexfilesystem", "rexhid", "rexapu", "rexui", "rexgpu", "rexxam", "rexxbdm", "rexkernel",
-                      "rexgpu-xenos-vulkan"};
+    config.modules = {"rexfilesystem", "rexhid", "rexapu", "rexui", "rexgpu", "rexxam", "rexxbdm", "rexkernel"};
+#if !defined(LARECOMP_MAC_NATIVE_ONLY)
+    config.modules.push_back("rexgpu-xenos-vulkan");
+#endif
 #if defined(_WIN32)
     config.modules.push_back("rexgpu-xenos-d3d12");
 #endif
@@ -155,6 +157,7 @@ toml::table ReadRegistry() {
         ApplyHeadlessDefaults();
         CollectSettings(catalog, registry);
 
+#if !defined(LARECOMP_MAC_NATIVE_ONLY)
         auto* context = factory.Get<rex::IDriverContext>();
         if (!context) return rex::Err<std::vector<std::string>>(rex::ErrorCategory::kModule, "no driver context");
         for (const auto driver : {
@@ -169,6 +172,7 @@ toml::table ReadRegistry() {
             const rex::ScopeGuard stop{[&] { selected->Shutdown(); }};
             CollectSettings(catalog, registry);
         }
+#endif
         // The SDK unwinds connected modules on a select_plugins error, before any Init.
         complete = true;
         return rex::Err<std::vector<std::string>>(rex::ErrorCategory::kRuntime, "settings collected");
