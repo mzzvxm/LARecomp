@@ -137,8 +137,8 @@ void PublishUpscalerNoRoom(bool no_room) {
 }
 
 #if defined(__APPLE__)
-void PublishMetalFxAvailability(bool probed, bool available) {
-  g_metalfx.store(uint32_t(probed) | (uint32_t(available) << 1), std::memory_order_release);
+void PublishMetalFxAvailability(bool probed, bool available, uint32_t modes) {
+  g_metalfx.store(uint32_t(probed) | (uint32_t(available) << 1) | ((modes & 31u) << 2), std::memory_order_release);
 }
 #endif
 
@@ -149,6 +149,7 @@ UpscalerAvailability GetUpscalerAvailability() {
   const uint32_t metal = g_metalfx.load(std::memory_order_acquire);
   a.metalfx_probed = (metal & 1u) != 0;
   a.metalfx = (metal & 2u) != 0;
+  a.metalfx_modes = (metal >> 2) & 31u;
 #endif
   a.probed = (v & 1u) != 0;
   a.fsr31 = (v & 2u) != 0;
