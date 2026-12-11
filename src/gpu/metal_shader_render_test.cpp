@@ -339,6 +339,12 @@ int main(int argc, char** argv) {
   if (!arg.empty() && arg != "--bad-flip" && arg != "--bad-push" && arg != "--bad-padding" && arg != "--bad-set") return 2;
   Context context;
   if (!context.device || !context.queue) return 2;
+  auto native_test = context.device->createTexture(RenderTextureDesc::Texture2D(4, 4, 1, kFormat));
+  auto* native = native_test ? dynamic_cast<MetalTexture*>(native_test.get()) : nullptr;
+  MetalDrawable drawable;
+  const bool native_texture = native && native->mtl && GetMetalTexture(native_test.get()) == native->mtl &&
+                              GetMetalTexture(nullptr) == nullptr && GetMetalTexture(&drawable) == nullptr;
+  std::printf("%s native texture access\n", native_texture ? "PASS" : "FAIL");
   const bool samples = SupportedSamples(context);
   std::printf("%s requested 8x uses a supported target and pipeline\n", samples ? "PASS" : "FAIL");
   const bool orientation = Draw(context, true, arg == "--bad-flip", false);
@@ -353,5 +359,5 @@ int main(int argc, char** argv) {
   std::printf("%s sparse set 3 binding 2\n", sparse ? "PASS" : "FAIL"); std::fflush(stdout);
   const bool high = SampleArrays(context, false, 0, true);
   std::printf("%s boundless texture slot 20000 and bounds\n", high ? "PASS" : "FAIL"); std::fflush(stdout);
-  return samples && orientation && binding && compute && bindless && sparse && high ? 0 : 1;
+  return native_texture && samples && orientation && binding && compute && bindless && sparse && high ? 0 : 1;
 }
