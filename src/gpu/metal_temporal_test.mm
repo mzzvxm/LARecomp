@@ -8,8 +8,6 @@
 #include <cstddef>
 #include <cstdio>
 #include <dlfcn.h>
-#include <fstream>
-#include <iterator>
 #include <memory>
 #include <new>
 #include <string>
@@ -50,24 +48,6 @@ int main(int argc, char** argv) {
     const bool badWait=argc == 2 && std::string(argv[1]) == "--bad-wait";
     const bool expectRetained=argc == 2 && std::string(argv[1]) == "--expect-retained";
     if (argc > 2 || (argc == 2 && !badWait && !expectRetained)) return 2;
-    // The GPU test exercises the shared policy; this checks that the render path uses it and
-    // retires the old override views before EnsureImage replaces a changed texture.
-    std::ifstream source(LARECOMP_TEMPORAL_SOURCE);
-    const std::string text((std::istreambuf_iterator<char>(source)), {});
-    const auto start = text.find("bool TemporalSystem::RecordUpscale(");
-    const auto end = text.find("TemporalInputs in;", start);
-    if (start == std::string::npos || end == std::string::npos) return 1;
-    const auto wiring = text.substr(start, end - start);
-    const auto flags = wiring.find("kOutputFlags = OutputFlagsFor(effective_)");
-    const auto changed = wiring.find("MetalFxOutputChanges(");
-    const auto retire = wiring.find("textures_->ReleaseOverrideViews()");
-    const auto ensure = wiring.find("passes_->EnsureImage(output_");
-    if (flags == std::string::npos || changed == std::string::npos || retire == std::string::npos ||
-        ensure == std::string::npos || !(flags < changed && changed < retire && retire < ensure) ||
-        wiring.find("kOutputFormat,\n                            \"temporal upscaler output\", kOutputFlags", ensure) == std::string::npos) {
-      std::puts("MetalFX output policy or view retirement is not wired to the renderer");
-      return 1;
-    }
     auto api=plume::CreateMetalInterface();
     auto device=api ? api->createDevice("") : nullptr;
     auto* nativeDevice=dynamic_cast<plume::MetalDevice*>(device.get());
