@@ -69,6 +69,7 @@
 #include "mc_engine/gameplay/time_of_day.h"
 #include "capture_mode.h"
 #include "cars.h"
+#include "mapped_cache.h"
 #include "larecomp_log.h"
 #include "scene_runtime.h"
 #include "scene_seed.h"
@@ -470,7 +471,10 @@ void Tick() {
     m.steady_us = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count());
     m.mark = std::move(g.mark);
     g.mark.clear();
-    Gather(m);
+    {
+        mapping::ScopedRow row;
+        Gather(m);
+    }
     if (!m.p_ok) {  // a menu, a loading screen, the garage: no car on the road, no row
         ++g.skipped;
         if (!m.mark.empty()) g.mark = std::move(m.mark);  // the mark waits for the first row that exists
