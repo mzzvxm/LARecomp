@@ -78,6 +78,10 @@
 #include "os/environment.h"
 #include "settings/immortal.h"
 
+#if defined(__APPLE__)
+#include "os/capture_host_macos.h"
+#endif
+
 #include "settings/larecomp_settings.h"
 
 #include <algorithm>
@@ -755,6 +759,8 @@ uint64_t AvailablePhysicalBytes() {
     MEMORYSTATUSEX ms{};
     ms.dwLength = sizeof ms;
     return GlobalMemoryStatusEx(&ms) ? static_cast<uint64_t>(ms.ullAvailPhys) : 0;
+#elif defined(__APPLE__)
+    return larecomp::os::CaptureAvailablePhysicalBytes();
 #else
     // MemAvailable: what a program can get without the system swapping (free memory and the caches it gives back).
     std::ifstream in("/proc/meminfo");
@@ -791,6 +797,8 @@ const ExeInfo& GetExeInfo() {
         wchar_t buf[1024];
         const DWORD n = GetModuleFileNameW(nullptr, buf, static_cast<DWORD>(sizeof(buf) / sizeof(buf[0])));
         if (n > 0 && n < sizeof(buf) / sizeof(buf[0])) exe = std::filesystem::path(std::wstring(buf, n));
+#elif defined(__APPLE__)
+        exe = larecomp::os::CaptureExecutablePath();
 #else
         std::error_code ec;
         exe = std::filesystem::read_symlink("/proc/self/exe", ec);

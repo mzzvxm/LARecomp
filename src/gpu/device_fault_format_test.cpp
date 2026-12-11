@@ -88,6 +88,10 @@ void TestDxgiNames() {
 }
 
 void TestRemovedReasonText() {
+  CheckEq(MetalCommandBufferErrorText(4), "Metal command buffer device access revoked (4)", "Metal access revoked");
+  CheckEq(MetalCommandBufferErrorText(11), "Metal command buffer device removed (11)", "Metal removed");
+  CheckEq(MetalCommandBufferErrorText(8), "Metal command buffer out of memory (8)", "Metal out of memory");
+  CheckEq(MetalCommandBufferErrorText(-1), "Metal command buffer error -1", "Metal unknown domain");
   // D3D12 keeps the form the log line always had, and gains the name.
   CheckEq(RemovedReasonText(false, 0x887A0006ll), "0x887a0006 (DXGI_ERROR_DEVICE_HUNG)", "D3D12 hung");
   CheckEq(RemovedReasonText(false, 0x887A0005ll), "0x887a0005 (DXGI_ERROR_DEVICE_REMOVED)", "D3D12 removed");

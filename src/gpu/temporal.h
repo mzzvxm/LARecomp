@@ -749,8 +749,14 @@ class TemporalSystem {
   std::unique_ptr<TemporalBackend> ffx_;
   std::unique_ptr<TemporalBackend> dlss_;
   std::unique_ptr<TemporalBackend> xess_;
+#if defined(__APPLE__)
+  std::unique_ptr<TemporalBackend> metalfx_;
+#endif
   bool xess_probe_enabled_ = false;
   TemporalBackend* BackendFor(Upscaler upscaler) const {
+#if defined(__APPLE__)
+    if (upscaler == Upscaler::kMetalFx) return metalfx_.get();
+#endif
     if (upscaler == Upscaler::kXeSS) return xess_.get();
     return upscaler == Upscaler::kDlss ? dlss_.get()
            : (upscaler == Upscaler::kFsr31 || upscaler == Upscaler::kFsr4) ? ffx_.get()

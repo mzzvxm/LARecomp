@@ -35,6 +35,7 @@
 #include "resolve_memory.h"
 #include "texture_decode.h"
 #include "texture_names.h"
+#include "texture_upload_stages.h"
 #include "upload.h"
 #include "watch.h"
 
@@ -1278,11 +1279,9 @@ bool TextureCache::Upload(Entry& e, plume::RenderCommandList* list, std::string*
     }
   }
   // The cached SRV can be read by either guest shader stage, even if its first
-  // draw is pixel-only. Plume maps GRAPHICS alone to pixel-only on D3D12.
+  // draw is pixel-only. RT materials can also read it from compute.
   // CHECK: replay the startup vertex fetch with D3D12 GPU-based validation.
-  namespace Stage = plume::RenderBarrierStage;
-  const plume::RenderBarrierStages shader_read_stages =
-      ActiveBackend() == Backend::kD3D12 ? Stage::GRAPHICS | Stage::COMPUTE : Stage::GRAPHICS;
+  const plume::RenderBarrierStages shader_read_stages = TextureUploadReadStages(ActiveBackend());
   list->barriers(shader_read_stages,
                  plume::RenderTextureBarrier(e.texture.get(), plume::RenderTextureLayout::SHADER_READ));
   e.layout = plume::RenderTextureLayout::SHADER_READ;
