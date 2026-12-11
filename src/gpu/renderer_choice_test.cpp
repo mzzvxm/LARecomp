@@ -98,6 +98,14 @@ void CheckChoice() {
 
   static_assert(RendererChoiceOf("larecomp") == RendererChoice::kLarecomp);
   static_assert(RendererChoiceOf("vulkan") == RendererChoice::kXenia);
+
+  // A Mac SDK without the Vulkan driver can only start the native renderer;
+  // batch actions still retain their headless driver.
+  CHECK(mcla::gpu::AvailableDriver("vulkan", true, false) == "larecomp");
+  CHECK(mcla::gpu::AvailableDriver("any", true, false) == "larecomp");
+  CHECK(mcla::gpu::AvailableDriver("larecomp", true, false) == "larecomp");
+  CHECK(mcla::gpu::AvailableDriver("none", true, true) == "none");
+  CHECK(mcla::gpu::AvailableDriver("vulkan", false, false) == "vulkan");
 }
 
 // The row of the debug menu (RENDERING page): what it shows for a stored gpu.driver, and what stepping it writes.

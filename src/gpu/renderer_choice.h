@@ -20,6 +20,11 @@ namespace mcla::gpu {
 // The name of LARecomp's own driver in gpu.driver. renderer.cpp checks it against nocp::kDriverName.
 inline constexpr std::string_view kLarecompDriverName = "larecomp";
 
+// A native-only build cannot use any SDK graphics driver for an interactive run.
+constexpr std::string_view AvailableDriver(std::string_view requested, bool native_only, bool batch) {
+  return native_only && !batch ? kLarecompDriverName : requested;
+}
+
 enum class RendererChoice {
   kNotSet,    // the setting does not exist yet (asked before the settings are up): no answer
   kLarecomp,  // LARecomp's own renderer
