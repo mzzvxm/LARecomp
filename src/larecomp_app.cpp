@@ -806,9 +806,11 @@ rex::Result<void> LarecompApp::OnInit() {
   if (mcla::native_gfx::nocp::WantNoCommandProcessor() && mcla::gpu::Enabled()) {
     // Two starts in a row that never got going (ended from outside: a crash, a kill) offer the compatibility renderer, once. The watch
     // counts this start as unfinished until the game has presented its frames or closes by itself (renderer_fallback.h StartWatch).
+#if !defined(__APPLE__)
     if (OfferCompatibilityRendererAfterCrashes()) {
       return rex::Err(rex::ErrorCategory::kRuntime, "the compatibility renderer was chosen at the start; the game starts again");
     }
+#endif
 #if defined(LARECOMP_DEV_TOOLS)
     // The compare keys (a developer tool, CMake -DLARECOMP_DEV_TOOLS=ON): F1 flicks the selected graphics effect off and on to see
     // what it does, F12 selects the next effect.
@@ -1184,12 +1186,14 @@ bool LarecompApp::RunBootBuild(rex::kernel::TitleRuntime& title) {
     // A third way out for a build that failed (not for one the player stopped): the compatibility renderer, which needs no shader packs.
     // It ends this start like QUIT does (retry stays false), after it set the choice and started the game again.
     std::function<void()> compatibility;
+#if !defined(__APPLE__)
     if (!LaunchSetsRendererDriver()) {
       compatibility = [&] {
         SwitchToCompatibilityRenderer();
         decided = true;
       };
     }
+#endif
     shaders->ShowFailure(GetUI(), [&](bool f) { force = f; retry = true; decided = true; }, [&] { decided = true; },
                          std::move(compatibility));
     while (!decided) {
@@ -1227,6 +1231,10 @@ bool LarecompApp::LaunchSetsRendererDriver() const {
 // CHECK: from OnInit and from the boot build's failure dialog (both on the UI thread, the window open); the new process waits up to 30 s for
 // this one to be gone, and this one ends through the SDK's failed-start path.
 bool LarecompApp::SwitchToCompatibilityRenderer() {
+#if defined(__APPLE__)
+  LARECOMP_APP_ERROR("[renderer] the compatibility renderer is unavailable on macOS");
+  return false;
+#else
   namespace fb = mcla::gpu::fallback;
 #if defined(_WIN32)
   constexpr bool kWindows = true;
@@ -1252,6 +1260,7 @@ bool LarecompApp::SwitchToCompatibilityRenderer() {
     return false;
   }
   return true;
+#endif
 }
 
 // After two starts in a row that never got going: the box that offers the compatibility renderer (the first button, the default) or "keep

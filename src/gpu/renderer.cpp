@@ -3114,6 +3114,11 @@ std::atomic<bool> g_compatibility_chosen{false};
 // sets gpu.driver and beats larecomp.toml; the box with buttons cannot be shown), the line to use instead. True when the player pressed
 // the button.
 bool ShowRefusalBox(rex::ui::IUISystem& ui, const std::string& refusals) {
+#if defined(__APPLE__)
+  (void)ui;
+  REXLOG_ERROR("[gpu] Metal renderer could not start: {}", refusals);
+  return false;
+#else
   namespace fb = fallback;
   const larecomp::cvar::Source source = larecomp::cvar::GetFlagSource("gpu.driver");
   const bool launch_sets_driver =
@@ -3148,6 +3153,7 @@ bool ShowRefusalBox(rex::ui::IUISystem& ui, const std::string& refusals) {
   const fb::Way plain = way == fb::Way::kButton ? fb::Way::kLine : way;
   rex::ShowMessageBox(rex::MessageType::kError, fb::RefusalText(refusals, plain, kFallbackWindows));
   return false;
+#endif
 }
 
 }  // namespace
