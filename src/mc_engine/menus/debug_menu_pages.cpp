@@ -521,6 +521,8 @@ const ItemDef kDebugToolsItems[] = {
     Action("PM_RxDbgOpenF4",     kActionDebugOpenSettings),
     Action("PM_RxDbgTelemetry",  kActionDebugTelemetry),
     Bool("PM_RxDbgSquash",       "squash_stretch", "SQUASH AND STRETCH: "),
+    Bool("PM_RxDbgSteering",    "steering_trace", "STEERING TRACE: "),
+    Bool("PM_RxDbgSteerFix",    "steering_precision", "STEERING PRECISION: "),
 #if defined(LARECOMP_HAS_GPU)
     // The game's own UI (HUD, map, phone, prompts, gamertags, world icons) faded in the picture; the
     // pause menu, this menu and the F3 card are never faded, so the effect shows once the menu is
@@ -537,7 +539,6 @@ const ItemDef kDebugLoggingItems[] = {
     Bool("PM_RxDbgMapMouseLog", "map_mouse_diag",        "MAP MOUSE DIAG: "),
     Bool("PM_RxDbgSlipLog",     "trigger_slip_log",      "TRIGGER SLIP LOG: "),
     Bool("PM_RxDbgPadPath",     "dualsense_path_diag",   "DUALSENSE PATH DIAG: "),
-    Bool("PM_RxDbgSteering",    "steering_trace",        "STEERING TRACE: "),
     Bool("PM_RxDbgWheelTrace",  "wheel_trace",           "WHEEL TRACE: "),
     Bool("PM_RxDbgFfbTrace",    "wheel_ffb_trace",       "WHEEL FFB TRACE: "),
     Bool("PM_RxDbgRearDiag",    "rearview_diag",         "REARVIEW DIAG: "),
