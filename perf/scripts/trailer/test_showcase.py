@@ -88,9 +88,9 @@ class ShowcaseTest(unittest.TestCase):
                 path.touch()
             argv = ["render_showcase", "--exe-dir", str(exe), "--pack-dir", str(packs),
                     "--out", str(root / "out"), "--plan"]
-            with patch.object(sys, "argv", argv), patch.object(render.shutil, "which", return_value=sys.executable):
-                with redirect_stdout(io.StringIO()):
-                    self.assertEqual(render.main(), 0)
+            with (patch.object(sys, "argv", argv), patch.object(render.shutil, "which", return_value=sys.executable),
+                  redirect_stdout(io.StringIO())):
+                self.assertEqual(render.main(), 0)
 
     def test_wipes_labels_and_cut(self):
         ffmpeg = shutil.which("ffmpeg")
