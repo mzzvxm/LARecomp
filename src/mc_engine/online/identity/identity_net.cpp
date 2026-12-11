@@ -67,7 +67,11 @@ int Exchange(socket_t s, const Options& opt, const void* q, int qlen, void* a, i
             FD_SET(s, &set);
             const auto left =
                 std::chrono::duration_cast<std::chrono::microseconds>(deadline - Clock::now()).count();
+#if defined(__APPLE__)
+            timeval tv{long(left / 1000000), static_cast<suseconds_t>(left % 1000000)};
+#else
             timeval tv{long(left / 1000000), long(left % 1000000)};
+#endif
             if (select(int(s) + 1, &set, nullptr, nullptr, &tv) <= 0) break;
             const int n = recv(s, static_cast<char*>(a), alen, 0);
             if (n < int(sizeof(browser::Header) + 4)) continue;
