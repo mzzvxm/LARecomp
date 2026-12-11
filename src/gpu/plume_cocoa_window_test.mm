@@ -1,9 +1,11 @@
 // plume::CocoaWindow outlives nothing it queues: blocks it puts on the main queue must not reach it, or the window
-// it wraps, after it is destroyed. The window here is a stand-in object with the few methods CocoaWindow sends, so
-// the test needs no window server, shows nothing on any display and can count what reaches the window. It is built
-// with AddressSanitizer, together with Plume's own plume_apple.mm, so a block that reads the freed CocoaWindow or
-// messages a freed window fails every time, not by chance. Run it with ASAN_OPTIONS=abort_on_error=0: on macOS,
-// AddressSanitizer otherwise aborts, and an abort can raise the crash dialog.
+// it wraps, after it is destroyed, and the window must stay a valid object for as long as the CocoaWindow or a queued
+// block holds it, even when its owner has already let go of it. The window here is a stand-in object with the few
+// methods CocoaWindow sends, so the test needs no window server, shows nothing on any display and can count what
+// reaches the window and when it is freed. It is built with AddressSanitizer, together with Plume's own
+// plume_apple.mm, so a block that reads the freed CocoaWindow or messages a freed window fails every time, not by
+// chance. The test sets AddressSanitizer's options itself (see __asan_default_options): on macOS it otherwise
+// aborts on an error, and an abort can raise the crash dialog.
 
 // Plume's header first: AppKit's Security headers define a macro named INTEL, which Plume's vendor enum uses.
 #include "plume_apple.h"
@@ -25,6 +27,8 @@ namespace {
 std::atomic<int> g_contentViewCalls{0};
 std::atomic<int> g_screenCalls{0};
 std::atomic<int> g_toggleCalls{0};
+std::atomic<int> g_deallocs{0};
+std::atomic<int> g_deallocsOffMainThread{0};
 NSRect g_frame = {{10, 20}, {300, 200}};
 
 int g_failures = 0;
@@ -39,9 +43,17 @@ void ResetCounts() {
   g_contentViewCalls = 0;
   g_screenCalls = 0;
   g_toggleCalls = 0;
+  g_deallocs = 0;
+  g_deallocsOffMainThread = 0;
 }
 
 }  // namespace
+
+// AddressSanitizer reads this before main. On macOS it aborts on an error unless told otherwise, and an abort can
+// raise the "quit unexpectedly" dialog; with abort_on_error=0 a report ends the run with exit code 1.
+extern "C" const char* __asan_default_options() {
+  return "abort_on_error=0";
+}
 
 @interface FakeView : NSObject
 - (NSRect)frame;
@@ -69,6 +81,8 @@ void ResetCounts() {
   return self;
 }
 - (void)dealloc {
+  ++g_deallocs;
+  if (![NSThread isMainThread]) ++g_deallocsOffMainThread;
   [view release];
   [super dealloc];
 }
@@ -174,13 +188,54 @@ void TestQueuedBlocksAfterDestruction() {
 }
 
 void TestQueuedBlocksAfterWindowIsFreed() {
+  ResetCounts();
   FakeWindow* fake = [[FakeWindow alloc] init];
   plume::CocoaWindow* window = new plume::CocoaWindow((__bridge void*)fake);
 
   CallFromRenderThread(window, 50);
   delete window;
-  [fake release];  // the window is gone too, as SDL closes it after the swap chain
+  [fake release];  // the window's owner lets go too, as SDL closes the window after the swap chain
+  Check(g_deallocs == 0, "a queued block keeps the window of a destroyed CocoaWindow alive");
   Check(DrainMainQueue(), "the main queue drains after the window is freed");
+  Check(g_deallocs == 1 && g_deallocsOffMainThread == 0,
+        "the window is freed once, on the main thread, when the last queued block is gone");
+}
+
+// The last owner of the window's state is a CocoaWindow destroyed on another thread: the window is not released
+// there, because AppKit objects are deallocated on the main thread. The main queue releases it.
+void TestLastOwnerOnAnotherThreadHandsTheReleaseToTheMainQueue() {
+  ResetCounts();
+  FakeWindow* fake = [[FakeWindow alloc] init];
+  plume::CocoaWindow* window = new plume::CocoaWindow((__bridge void*)fake);
+  [fake release];  // the window's owner lets go: only the CocoaWindow holds the window now
+  Check(g_deallocs == 0, "the CocoaWindow keeps its window alive after the owner lets go");
+
+  std::thread destroyer([&] { delete window; });
+  destroyer.join();
+  Check(g_deallocs == 0 && g_deallocsOffMainThread == 0,
+        "the window is not released on the thread that destroyed the CocoaWindow");
+  Check(DrainMainQueue(), "the main queue drains after the CocoaWindow is destroyed on another thread");
+  Check(g_deallocs == 1 && g_deallocsOffMainThread == 0, "the main queue released the window, on the main thread");
+}
+
+// The window's owner closes and releases it while the CocoaWindow is alive and blocks are queued, as SDL does at exit
+// when the renderer (and so the swap chain and its CocoaWindow) is kept. The blocks then reach a closed window that
+// the CocoaWindow still holds, which must be a valid object.
+void TestQueuedBlocksAfterTheOwnerReleasesTheWindow() {
+  FakeWindow* fake = [[FakeWindow alloc] init];
+  plume::CocoaWindow* window = new plume::CocoaWindow((__bridge void*)fake);
+  ResetCounts();  // what the constructor read does not count
+
+  CallFromRenderThread(window, 50);
+  [fake release];  // the owner is done with the window; the CocoaWindow is still alive
+  Check(g_deallocs == 0, "the window is not freed while a live CocoaWindow holds it");
+  Check(DrainMainQueue(), "the main queue drains after the owner released the window");
+  Check(g_contentViewCalls == 1 && g_screenCalls == 1 && g_toggleCalls == 1,
+        "the queued blocks reached the window the owner had released");
+  Check(g_deallocs == 0, "the window is still held after the blocks ran");
+
+  delete window;  // the last owner, on the main thread: releases the window itself
+  Check(g_deallocs == 1 && g_deallocsOffMainThread == 0, "destroying the CocoaWindow released the window once");
 }
 
 // The CocoaWindow is destroyed on another thread while the main queue runs its blocks.
@@ -208,6 +263,8 @@ int main() {
     TestAliveWindowIsUpdatedOnce();
     TestQueuedBlocksAfterDestruction();
     TestQueuedBlocksAfterWindowIsFreed();
+    TestLastOwnerOnAnotherThreadHandsTheReleaseToTheMainQueue();
+    TestQueuedBlocksAfterTheOwnerReleasesTheWindow();
     TestDestroyWhileTheMainQueueRuns();
   }
   if (g_failures != 0) {
