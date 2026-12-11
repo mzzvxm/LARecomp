@@ -26,8 +26,9 @@
 #include <vector>
 
 #include <plume_render_interface.h>
+#include "backend_choice.h"
 
-#if !defined(LARECOMP_GPU_HAS_D3D12) && !defined(LARECOMP_GPU_HAS_VULKAN)
+#if !defined(LARECOMP_GPU_HAS_D3D12) && !defined(LARECOMP_GPU_HAS_VULKAN) && !defined(LARECOMP_GPU_HAS_METAL)
 #error "no backend: CMake LARECOMP_GPU_BACKENDS defines LARECOMP_GPU_HAS_D3D12 and/or _VULKAN"
 #endif
 
@@ -35,8 +36,6 @@ namespace mcla::gpu {
 
 enum class PresentResult : uint8_t;
 enum class AcquireResult : uint8_t;
-
-enum class Backend : uint8_t { kD3D12, kVulkan };
 
 // Whether this build carries `backend`.
 constexpr bool BackendCompiled(Backend backend) {
@@ -50,13 +49,20 @@ constexpr bool BackendCompiled(Backend backend) {
     return true;
   }
 #endif
+#if defined(LARECOMP_GPU_HAS_METAL)
+  if (backend == Backend::kMetal) return true;
+#endif
   return false;
 }
 
 // What graphics_backend = "auto" runs, apart from the one case ChooseAutoBackend (below) moves to
 // Vulkan: D3D12 where the build has it.
 inline constexpr Backend kDefaultBackend =
-    BackendCompiled(Backend::kD3D12) ? Backend::kD3D12 : Backend::kVulkan;
+    BackendCompiled(Backend::kD3D12) ? Backend::kD3D12 :
+    BackendCompiled(Backend::kVulkan) ? Backend::kVulkan : Backend::kMetal;
+
+inline constexpr CompiledBackends kCompiledBackends{
+    BackendCompiled(Backend::kD3D12), BackendCompiled(Backend::kVulkan), BackendCompiled(Backend::kMetal)};
 
 namespace detail {
 // Written once, by SelectBackend on the UI thread before the render thread
