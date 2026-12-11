@@ -87,7 +87,7 @@ void* NativeTextureHandle(const plume::RenderTexture*) { return nullptr; }
 NativeImage NativeImageOf(const plume::RenderTexture*, ImageUse) { return {}; }
 void InvalidateAfterExternalWork(plume::RenderCommandList*) {}
 void ForgetImageContents(plume::RenderTexture*) {}
-UpscalerSupport QueryUpscalerSupport(plume::RenderDevice*) { return {false, "Metal upscaling is unavailable", {}}; }
+UpscalerSupport QueryUpscalerSupport(plume::RenderDevice*) { return {false, "FidelityFX is unavailable on Metal", {}}; }
 WaveOps QueryWaveOps(plume::RenderDevice*) { return {}; }
 bool BeginSwapChainFactory(plume::RenderDevice*, bool (*)(void**), void**, void**) { return false; }
 void EndSwapChainFactory(plume::RenderDevice*, void*, void*) {}
