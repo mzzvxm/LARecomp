@@ -1124,7 +1124,9 @@ if("VULKAN" IN_LIST LARECOMP_GPU_BACKENDS)
         "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/Vulkan-Headers/include")
 endif()
 if("METAL" IN_LIST LARECOMP_GPU_BACKENDS)
-    target_sources(larecomp_gpu PRIVATE backend_metal.cpp)
+    include("${CMAKE_SOURCE_DIR}/cmake/FetchSpirvCross.cmake")
+    target_sources(larecomp_gpu PRIVATE backend_metal.cpp metal_shader.cpp)
+    target_link_libraries(larecomp_gpu PRIVATE spirv-cross-msl spirv-cross-glsl spirv-cross-core)
     target_include_directories(larecomp_gpu PRIVATE "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/metal-cpp")
 endif()
 
@@ -1424,6 +1426,19 @@ if("METAL" IN_LIST LARECOMP_GPU_BACKENDS)
         "$<TARGET_PROPERTY:plume,INTERFACE_INCLUDE_DIRECTORIES>")
     target_compile_definitions(larecomp_metal_host_shaders_test PRIVATE LARECOMP_GPU_HAS_METAL=1 LARECOMP_GPU_HOST_SPIRV=1)
     add_dependencies(larecomp_metal_host_shaders_test larecomp_host_shaders_test)
+    add_executable(larecomp_metal_convert_test EXCLUDE_FROM_ALL metal_shader_convert_test.cpp metal_shader.cpp)
+    set(_metal_fixture "${LARECOMP_GPU_SHADER_DIR}/metal_shader_fixture.spirv.h")
+    add_custom_command(OUTPUT "${_metal_fixture}"
+        COMMAND ${LARECOMP_GPU_DXC} -T ps_6_0 -HV 2021 -spirv -fvk-use-dx-layout
+                -Fh "${_metal_fixture}" -Vn g_metal_fixture_spirv
+                "${CMAKE_CURRENT_SOURCE_DIR}/metal_shader_fixture.hlsl"
+        DEPENDS metal_shader_fixture.hlsl VERBATIM)
+    target_sources(larecomp_metal_convert_test PRIVATE "${_metal_fixture}")
+    target_include_directories(larecomp_metal_convert_test PRIVATE "${LARECOMP_GPU_SHADER_DIR}"
+        "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/metal-cpp" "${spirv_cross_SOURCE_DIR}"
+        "$<TARGET_PROPERTY:plume,INTERFACE_INCLUDE_DIRECTORIES>")
+    target_link_libraries(larecomp_metal_convert_test PRIVATE plume rex::sdk spirv-cross-msl spirv-cross-glsl spirv-cross-core)
+    add_dependencies(larecomp_metal_convert_test larecomp_host_shaders_test)
 endif()
 
 # larecomp_gpu_host_shader(<stem> <profile> [SOURCE <hlsl stem>] [HLSL_VERSION <year>]
