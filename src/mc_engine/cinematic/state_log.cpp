@@ -34,6 +34,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -95,6 +96,12 @@ constexpr uint32_t kPlayerMgrPtr = 0x82874374;
 constexpr uint32_t kPlayerValidFn = 0x821E80F8;     // (playerMgr, index) -> bool
 constexpr uint32_t kPlayerRacerFn = 0x822A3998;     // (playerMgr, index) -> racer
 constexpr uint32_t kPlayerSweep = 4;
+constexpr uint32_t kProfileRoot = 0x8288E5AC;
+constexpr uint32_t kNetSession = 0x8286D800;
+constexpr uint32_t kLocalGamersAt = 4284;
+constexpr uint32_t kLocalGamerBytes = 10832;
+constexpr uint32_t kRacerGamerAt = 1220;
+constexpr uint32_t kGamerPresentAt = 279;
 constexpr uint32_t kRacerEntityAt = 48;             // racer -> entity
 constexpr uint32_t kEntityMatrixAt = 28;            // entity -> matrix block; the live matrix is at +16 of it
 constexpr uint32_t kEntityPhysAt = 8;               // entity -> the vehicle's physics object
@@ -237,6 +244,44 @@ uint32_t PlayerRacer() {
     return 0;
 }
 
+uint32_t LocalGamer() {
+    uint32_t p = ScriptPointer(U32Or0(kProfileRoot), 4);
+    if (!p) return 0;
+    p = ScriptPointer(U32Or0(p), 4);
+    if (!p) return 0;
+    p = ScriptPointer(U32Or0(p), 8);
+    if (!p) return 0;
+    const uint32_t index = U32Or0(p + 4);
+    const uint32_t session = ScriptPointer(U32Or0(kNetSession), kLocalGamersAt + 4);
+    if (!session || index > 3) return 0;
+    const uint32_t gamers = ScriptPointer(U32Or0(session + kLocalGamersAt), 4 * kLocalGamerBytes);
+    return gamers ? gamers + index * kLocalGamerBytes : 0;
+}
+
+void ReadPeers(Sample& sample) {
+    const uint32_t local = LocalGamer();
+    const uint32_t mgr = U32Or0(kPlayerMgrPtr);
+    PPCFunc* valid = GuestFn(kPlayerValidFn);
+    PPCFunc* racer_fn = GuestFn(kPlayerRacerFn);
+    if (!local || !mgr || !valid || !racer_fn) return;
+    for (uint32_t slot = 0; slot < kMaxPlayerSlots; ++slot) {
+        if (!(larecomp::guest::Call<uint32_t>(valid, mgr, slot) & 0xFF)) continue;
+        const uint32_t racer = ScriptPointer(larecomp::guest::Call<uint32_t>(racer_fn, mgr, slot), kRacerGamerAt + 4);
+        if (!racer) continue;
+        const uint32_t gamer = ScriptPointer(U32Or0(racer + kRacerGamerAt), kGamerPresentAt + 1);
+        uint8_t present = 0;
+        if (!gamer || gamer == local || !ReadByte(gamer + kGamerPresentAt, &present) || !present) continue;
+        const uint32_t entity = ScriptPointer(U32Or0(racer + kRacerEntityAt), kEntityMatrixAt + 4);
+        if (!entity) continue;
+        const uint32_t matrix = ScriptPointer(U32Or0(entity + kEntityMatrixAt), 16 + 4 * kMatrixWords);
+        float words[kMatrixWords];
+        if (!matrix || !ReadFloats(matrix + 16, words, kMatrixWords) || !PeerPoseFromMatrix(words, &sample.peer[slot])) continue;
+        const uint32_t phys = ScriptPointer(U32Or0(entity + kEntityPhysAt), kPhysSpeedAt + 4);
+        float speed;
+        if (phys && ReadFloats(phys + kPhysSpeedAt, &speed, 1) && std::isfinite(speed)) sample.peer[slot].speed = speed;
+    }
+}
+
 // ---------------------------------------------------------------- the log's state
 
 std::string Stamp() {
@@ -377,6 +422,7 @@ void Gather(Sample& m) {
         m.paused = (a != 0 && b == 0) ? 1 : 0;
     }
     m.live = (U32Or0(kLeftTitle) == 1 && U32Or0(kGameState) == 0 && U32Or0(kCityPending) == 0) ? 1 : 0;
+    ReadPeers(m);
     // the player: the racer's entity's world matrix
     if (const uint32_t racer = PlayerRacer()) {
         const uint32_t entity = U32Or0(racer + kRacerEntityAt);
@@ -419,7 +465,9 @@ void Tick() {
 
     Sample m;
     m.tick = g.tick++;
-    m.wall_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - g.t0).count();
+    const auto now = std::chrono::steady_clock::now();
+    m.wall_ms = std::chrono::duration<double, std::milli>(now - g.t0).count();
+    m.steady_us = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count());
     m.mark = std::move(g.mark);
     g.mark.clear();
     Gather(m);
