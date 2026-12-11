@@ -38,6 +38,9 @@
 #include "vram_room.h"
 #include "xess_sr.h"
 #include "xess_sr_policy.h"
+#if defined(__APPLE__)
+#include "temporal_metal.h"
+#endif
 
 
 
@@ -250,6 +253,11 @@ void TemporalSystem::Initialize(Device& device, FrameRing& frames, HostPasses& p
   if (dlss_) {
     dlss_->Probe(device, frames);
   }
+#if defined(__APPLE__)
+  metalfx_ = MakeMetalBackend();
+  metalfx_->Probe(device, frames);
+  PublishMetalFxAvailability(true, metalfx_->Status().state == BackendState::kAvailable);
+#endif
 #if defined(_WIN32)
   xess_probe_enabled_ = XeSSSrProbeEnabled(true);
 #else
@@ -290,6 +298,10 @@ void TemporalSystem::Shutdown() {
     dlss_.reset();
   }
   xess_.reset();  // A failed renderer startup can still own the size-query worker.
+#if defined(__APPLE__)
+  if (metalfx_) { metalfx_->Shutdown(); metalfx_.reset(); }
+  PublishMetalFxAvailability(false, false);
+#endif
   xess_probe_enabled_ = false;
   PublishXeSSProbe(false, false);
   PublishXeSSModeVerdicts(false);
@@ -441,6 +453,9 @@ uint64_t TemporalSystem::HeldBytes() const {
     bytes += status.context_bytes + status.companion_bytes;  // Super Resolution's context, and Ray Reconstruction's beside it
   }
   if (xess_) bytes += xess_->Status().context_bytes;
+#if defined(__APPLE__)
+  if (metalfx_) bytes += metalfx_->Status().context_bytes;
+#endif
   if (rr_pass_) {
     bytes += rr_pass_->HeldBytes();  // Ray Reconstruction's guide images (rr_guides.h)
   }
@@ -475,6 +490,12 @@ bool TemporalSystem::HoldsAaOff(bool aa_asked) {
 // ---------------------------------------------------------------------------
 
 bool TemporalSystem::CanRun(Upscaler upscaler, const UpscalerAvailability& available) const {
+#if defined(__APPLE__)
+  if (upscaler == Upscaler::kMetalFx && metalfx_) {
+    const auto status = metalfx_->Status();
+    return status.state == BackendState::kAvailable && !status.failed;
+  }
+#endif
   if (upscaler == Upscaler::kXeSS && xess_) {
     const auto status = xess_->Status();
     return status.state == BackendState::kAvailable && !status.failed && !hdr::Active();
@@ -498,6 +519,12 @@ void TemporalSystem::UpdateXeSSProbe() {
 }
 
 void TemporalSystem::ReadUpscalerChoice() {
+#if defined(__APPLE__)
+  if (metalfx_) {
+    const auto status = metalfx_->Status();
+    PublishMetalFxAvailability(true, status.state == BackendState::kAvailable && !status.failed);
+  }
+#endif
   settings_ = ReadUpscalerSettings();
   UpdateXeSSProbe();
   uint32_t guest[2] = {};
@@ -529,10 +556,14 @@ void TemporalSystem::ReadUpscalerChoice() {
     choice_key_ = key;
     if (settings_.upscaler != Upscaler::kOff) {
       if (effective != Upscaler::kOff) {
+        float sharpness = effective == Upscaler::kDlss || effective == Upscaler::kXeSS ? 0.0f : settings_.sharpness;
+#if defined(__APPLE__)
+        if (effective == Upscaler::kMetalFx) sharpness = 0.0f;
+#endif
         REXLOG_INFO("{} upscaling: {} ({} {}%), sharpness {:.2f}", kPrefix, UpscalerName(effective),
                     ModeInfoOf(effective, settings_.mode).name,
                     ModeInfoOf(effective, settings_.mode).percent,
-                    effective == Upscaler::kDlss || effective == Upscaler::kXeSS ? 0.0f : settings_.sharpness);
+                    sharpness);
       } else if (!chosen_backend) {
         REXLOG_INFO("{} {} is chosen but this build has no runtime for it: treated as off", kPrefix,
                     UpscalerName(settings_.upscaler));
@@ -1063,6 +1094,9 @@ bool TemporalSystem::SwitchPath(plume::RenderCommandList* list, Upscaler to, Ups
         other->Release();
       }
     }
+#if defined(__APPLE__)
+    if (metalfx_ && metalfx_.get() != backend) metalfx_->Release();
+#endif
   }
 
   // When the setting changed: a render scale was taken only after it had stood for kScaleSettle, so
@@ -1230,6 +1264,9 @@ void TemporalSystem::ReleaseUpscaler() {
   if (dlss_) {
     dlss_->Release();
   }
+#if defined(__APPLE__)
+  if (metalfx_) metalfx_->Release();
+#endif
   if (textures_) {
     textures_->ReleaseOverrideViews();
   }

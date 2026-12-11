@@ -16,12 +16,21 @@
 #include "gpu/volumetrics_strength.h"
 #include "mc_engine/menus/pause_parity_rows.h"
 #include "mc_engine/menus/xess_menu_facts.h"
+#include "os/platform_name.h"
 
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 
 namespace {
+// The menu and machine facts publish the same platform to the rules.
+#if defined(__APPLE__)
+static_assert(std::string_view(larecomp::os::PlatformName()) == "macos");
+#elif defined(_WIN32)
+static_assert(std::string_view(larecomp::os::PlatformName()) == "windows");
+#else
+static_assert(std::string_view(larecomp::os::PlatformName()) == "linux");
+#endif
 using namespace larecomp::uiexpr;
 namespace gc = mcla::gpu::gpu_class;
 namespace city = mcla::gpu::city_refl_setting;
@@ -382,6 +391,29 @@ void Upscaling(Fixture& f) {
                     " (" + std::to_string(mode.percent) + "%)"));
         }
     }
+}
+
+void MetalFxRows(const RuleBook& rules) {
+    Fixture f(rules);
+    f.S("mcla_gpu_upscaler", "metalfx");
+    f.S("mcla_gpu_metalfx_mode", "native_aa");
+    f.settings["mcla_gpu_fsr"] = Value::Bool(false);
+    f.B("live.metalfx_available", true);
+    f.F("os.name", "macos");
+    f.F("live.active_upscaler", "metalfx");
+    f.Decodes("PM_RxGpuUpsc", "metalfx");
+    auto ids = Ids(f.Row("PM_RxGpuUpsc"));
+    Check(std::find(ids.begin(), ids.end(), "metalfx") != ids.end(), "METALFX", "available on macOS");
+    Check(f.Row("PM_RxGpuUpscMode").Field("setting").value_or(std::string_view{}) == "mcla_gpu_metalfx_mode",
+          "METALFX", "separate quality setting");
+    f.State("PM_RxGpuAa", false, " (MetalFX ON)");
+    f.F("os.name", "linux");
+    ids = Ids(f.Row("PM_RxGpuUpsc"));
+    Check(std::find(ids.begin(), ids.end(), "metalfx") == ids.end(), "METALFX", "hidden on Linux");
+    f.F("os.name", "macos");
+    f.B("live.metalfx_available", false);
+    ids = Ids(f.Row("PM_RxGpuUpsc"));
+    Check(std::find(ids.begin(), ids.end(), "metalfx") == ids.end(), "METALFX", "hidden when unsupported");
 }
 
 void FrameGenerationAndLatency(Fixture& f) {
@@ -936,6 +968,7 @@ int main(int argc, char** argv) {
     Lighting(fixture);
     Display(fixture);
     Upscaling(fixture);
+    MetalFxRows(rules);
     FrameGenerationAndLatency(fixture);
     XessDisplay(rules);
     XessSrDisplay(rules);

@@ -1966,6 +1966,8 @@ class GPUSettings final : public rex::SettingOwner {
     "shader draws a car without its bone matrices, so the shadow of a car it was never meant to draw kept the "
     "model's own heading and only followed the car's position. off: the game's transform, as before the fix. Live.", rex::kDebugOnly);
 
+  REX_SETTING(std::string, mcla_gpu_metalfx_mode, "native_aa", "MetalFX quality mode: native_aa, quality, balanced, performance or ultra_performance. Live.");
+
   REX_SETTING(std::string, mcla_gpu_upscaler, "off", "Upscaling of the 3D scene: off, fsr31 (AMD FSR 3.1), fsr4 (AMD FSR 4, only where the "
     "graphics card and driver run it) or dlss (NVIDIA DLSS, only on an NVIDIA RTX card, with "
     "NVIDIA's files next to the game). The scene is moved by a different sub-pixel amount every "
@@ -2608,6 +2610,7 @@ constinit inline auto& mcla_gpu_traffic_shadows_log = g_gpu.mcla_gpu_traffic_sha
 constinit inline auto& mcla_gpu_traffic_shadows_radius = g_gpu.mcla_gpu_traffic_shadows_radius;
 constinit inline auto& mcla_gpu_traffic_shadows_rotation = g_gpu.mcla_gpu_traffic_shadows_rotation;
 constinit inline auto& mcla_gpu_upscaler = g_gpu.mcla_gpu_upscaler;
+constinit inline auto& mcla_gpu_metalfx_mode = g_gpu.mcla_gpu_metalfx_mode;
 constinit inline auto& mcla_gpu_xess_mode = g_gpu.mcla_gpu_xess_mode;
 constinit inline auto& mcla_gpu_upscaler_lazy_load = g_gpu.mcla_gpu_upscaler_lazy_load;
 constinit inline auto& mcla_gpu_upscaler_mask_test = g_gpu.mcla_gpu_upscaler_mask_test;

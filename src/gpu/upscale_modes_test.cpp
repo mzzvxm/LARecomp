@@ -56,7 +56,11 @@ const UpscaleMode kModesInOrder[] = {UpscaleMode::kNativeAa, UpscaleMode::kQuali
 const UpscaleMode kAllModes[] = {UpscaleMode::kNativeAa, UpscaleMode::kQuality, UpscaleMode::kBalanced,
                                  UpscaleMode::kPerformance, UpscaleMode::kUltraPerformance,
                                  UpscaleMode::kUltraQualityPlus, UpscaleMode::kUltraQuality};
-const Upscaler kChoices[] = {Upscaler::kOff, Upscaler::kFsr31, Upscaler::kFsr4, Upscaler::kDlss, Upscaler::kXeSS};
+const Upscaler kChoices[] = {Upscaler::kOff, Upscaler::kFsr31, Upscaler::kFsr4, Upscaler::kDlss, Upscaler::kXeSS,
+#if defined(__APPLE__)
+                             Upscaler::kMetalFx,
+#endif
+};
 
 void TheTables() {
   const char* words[] = {"native_aa", "quality", "balanced", "performance", "ultra_performance"};
@@ -130,9 +134,9 @@ void TheUpscalerWords() {
     Check(!um::ParseUpscaler(w, &u) && u == Upscaler::kOff, std::string("'") + w + "' is refused and reads as off");
   }
   // The word a choice is saved as, and back.
-  const char* shown[] = {"OFF", "FSR 3.1", "FSR 4", "DLSS", "XeSS"};
-  const char* saved[] = {"off", "fsr31", "fsr4", "dlss", "xess"};
-  const std::optional<size_t> fsr_slots[] = {std::nullopt, 0, 1, std::nullopt, std::nullopt};
+  const char* shown[] = {"OFF", "FSR 3.1", "FSR 4", "DLSS", "XeSS", "MetalFX"};
+  const char* saved[] = {"off", "fsr31", "fsr4", "dlss", "xess", "metalfx"};
+  const std::optional<size_t> fsr_slots[] = {std::nullopt, 0, 1, std::nullopt, std::nullopt, std::nullopt};
   for (size_t i = 0; i < std::size(kChoices); ++i) {
     Upscaler back = Upscaler::kFsr4;
     CheckN(uint32_t(kChoices[i]), i, std::string("the stored ordinal of ") + shown[i]);
@@ -140,7 +144,7 @@ void TheUpscalerWords() {
               ParseUpscaler(saved[i], &back) && back == kChoices[i],
           std::string("the saved word of ") + shown[i] + " parses back");
     Check(std::string(UpscalerName(kChoices[i])) == shown[i], std::string("the name of ") + shown[i]);
-    Check(um::HasStartupPath(kChoices[i]) == (i > 0 && i < 4),
+    Check(um::HasStartupPath(kChoices[i]) == ((i > 0 && i < 4) || i == 5),
           std::string("startup sizing policy for ") + shown[i]);
     Check(um::FsrIndex(kChoices[i]) == fsr_slots[i], std::string("FidelityFX provider slot for ") + shown[i]);
   }
@@ -178,7 +182,7 @@ void WhichModesRun() {
               ModeRuns(Upscaler::kDlss, mode),
           "DLSS backend scans only its own modes in order");
   }
-  const size_t expected_counts[] = {0, 5, 5, 5, 7};
+  const size_t expected_counts[] = {0, 5, 5, 5, 7, 5};
   for (size_t i = 0; i < std::size(kChoices); ++i) {
     for (size_t mode = 0; mode < std::size(kAllModes); ++mode) {
       Check(ModeRuns(kChoices[i], kAllModes[mode]) == (mode < expected_counts[i]),
@@ -214,16 +218,23 @@ void SavedSettingsAndStartup() {
         case Upscaler::kFsr4: save(mcla_gpu_fsr4_mode, word); break;
         case Upscaler::kDlss: save(mcla_gpu_dlss_mode, word); break;
         case Upscaler::kXeSS: save(mcla_gpu_xess_mode, word); break;
+#if defined(__APPLE__)
+        case Upscaler::kMetalFx: save(mcla_gpu_metalfx_mode, word); break;
+#endif
         default: break;
       }
       Check(ReadUpscalerSettings().mode == mode, "saved provider mode reaches renderer settings");
     }
   }
   save(mcla_gpu_xess_mode, "ultra_quality_plus");
+  save(mcla_gpu_upscaler, "xess");
   Check(!PeekStartUpscale().decided, "startup has yet to publish its choice");
   // Even a PC with all the existing providers available cannot run XeSS.
   PublishUpscalerAvailability(true, true, true);
   PublishDlssAvailability(true, true, false, false);
+#if defined(__APPLE__)
+  PublishMetalFxAvailability(true, true);
+#endif
   const StartUpscale start = GetStartUpscale();
   Check(start.decided && !start.probed && !start.runs && start.ratio == 1.0 &&
             start.upscaler == Upscaler::kXeSS && start.mode == UpscaleMode::kUltraQualityPlus,
@@ -570,6 +581,24 @@ void XeSSStubStartup() {
   PublishXeSSModeVerdicts(false);
 }
 
+#if defined(__APPLE__)
+void MetalFxChoice() {
+  Upscaler chosen = Upscaler::kOff;
+  Check(ParseUpscaler("MetalFX", &chosen) && chosen == Upscaler::kMetalFx, "MetalFX setting parses");
+  Check(std::string(UpscalerCvarValue(chosen)) == "metalfx" &&
+        std::string(UpscalerName(chosen)) == "MetalFX", "MetalFX setting and name round trip");
+  Check(um::HasStartupPath(chosen) && ModeRuns(chosen, UpscaleMode::kNativeAa) &&
+        ModeRuns(chosen, UpscaleMode::kQuality) && !ModeRuns(chosen, UpscaleMode::kUltraQuality),
+        "MetalFX startup and modes");
+  PublishMetalFxAvailability(true, true);
+  Check(GetUpscalerAvailability().CanRun(chosen), "MetalFX available after successful probe");
+  PublishMetalFxAvailability(true, false);
+  Check(!GetUpscalerAvailability().CanRun(chosen) && GetUpscalerAvailability().ProbeEnded(chosen),
+        "MetalFX refusal is published");
+  PublishMetalFxAvailability(false, false);
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -588,6 +617,9 @@ int main(int argc, char** argv) {
   SceneSizeCallSites(argc > 1 ? std::filesystem::path(argv[1])
                               : std::filesystem::path(__FILE__).parent_path());
   XeSSStubStartup();
+#if defined(__APPLE__)
+  MetalFxChoice();
+#endif
   if (g_failed != 0) {
     std::printf("upscale_modes_test: %d of %d checks FAILED\n", g_failed, g_checks);
     return 1;
