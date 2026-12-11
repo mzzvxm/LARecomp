@@ -7,17 +7,12 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
-#include <mutex>
 #include <regex>
 #include <sstream>
-#include <unordered_map>
 #include <vector>
 
 namespace mcla::gpu::metal_shader {
 namespace {
-struct Timing { std::string name; bool reported = false; };
-std::mutex timing_mutex;
-std::unordered_map<const plume::RenderShader*, Timing> timings;
 std::string PadSets(const std::string& source) {
   std::istringstream in(source);
   std::ostringstream out;
@@ -109,10 +104,7 @@ std::unique_ptr<plume::RenderShader> Create(plume::RenderDevice* device, const v
     return nullptr;
   }
   if (set_name && name) shader->setName(name);
-  {
-    std::lock_guard lock(timing_mutex);
-    timings[shader.get()] = {name ? name : "?", false};
-  }
+  metal->timingName = name ? name : "?";
   static std::atomic<unsigned> count{0};
   REXLOG_INFO("[gpu] Metal shader '{}' converted {:.2f} ms, library {:.2f} ms (count {})",
               name ? name : "?", Milliseconds(converted - start), Milliseconds(compiled - converted), ++count);
@@ -120,12 +112,9 @@ std::unique_ptr<plume::RenderShader> Create(plume::RenderDevice* device, const v
 }
 
 void RecordFirstPipeline(const plume::RenderShader* shader, double milliseconds) {
-  if (!shader) return;
-  std::lock_guard lock(timing_mutex);
-  auto it = timings.find(shader);
-  if (it != timings.end() && !it->second.reported) {
-    it->second.reported = true;
-    REXLOG_INFO("[gpu] Metal shader '{}' first pipeline {:.2f} ms", it->second.name, milliseconds);
+  const auto* metal = dynamic_cast<const plume::MetalShader*>(shader);
+  if (metal && !metal->timingName.empty() && !metal->timingReported.exchange(true, std::memory_order_relaxed)) {
+    REXLOG_INFO("[gpu] Metal shader '{}' first pipeline {:.2f} ms", metal->timingName, milliseconds);
   }
 }
 }
