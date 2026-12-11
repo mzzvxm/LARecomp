@@ -1,0 +1,10 @@
+# Compile the production trace with a miss incorrectly reported as contact.
+file(READ "${INPUT}" source)
+set(original "g_distance[pixel] = hit ? max(0.0f, g_distance[pixel]) : kRtAoDistanceMiss;")
+set(planted "g_distance[pixel] = hit ? max(0.0f, g_distance[pixel]) : 0.0f;")
+string(FIND "${source}" "${original}" found)
+if(found EQUAL -1)
+    message(FATAL_ERROR "Cannot plant the world AO miss fault: trace changed")
+endif()
+string(REPLACE "${original}" "${planted}" source "${source}")
+file(WRITE "${OUTPUT}" "${source}")
