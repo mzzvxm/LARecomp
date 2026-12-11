@@ -9,9 +9,11 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <string_view>
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <thread>
+#include <utility>
 
 int main() {
   using larecomp::os::CaptureAvailablePages;
@@ -42,6 +44,17 @@ int main() {
   if (child < 0) { close(sync[1]); return 13; }
   const auto child_id = mcla::restart::MacIdentityOf(child);
   namespace handoff = mcla::restart::linux_handoff;
+  const auto self_id = mcla::restart::MacIdentityOf(getpid());
+  if (!self_id || mcla::restart::MacProbe({getpid(), self_id->started}).state !=
+                      handoff::ProcessState::IdentityMismatch) return 19;
+  for (const auto& [failure, expected] : {
+           std::pair{handoff::HandoffStatus::MalformedToken, "invalid"},
+           std::pair{handoff::HandoffStatus::DuplicateToken, "more than one"},
+           std::pair{handoff::HandoffStatus::IdentityMismatch, "identity"},
+           std::pair{handoff::HandoffStatus::TimedOut, "still running"},
+           std::pair{handoff::HandoffStatus::CheckFailed, "verify"}}) {
+    if (std::string_view(mcla::restart::MacHandoffFailure(failure)).find(expected) == std::string_view::npos) return 18;
+  }
   if (mcla::restart::MacUninspectable(0).state != handoff::ProcessState::Running ||
       mcla::restart::MacUninspectable(ESRCH).state != handoff::ProcessState::Exited ||
       mcla::restart::MacUninspectable(EPERM).state != handoff::ProcessState::CheckFailed) return 17;

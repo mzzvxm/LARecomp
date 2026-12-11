@@ -13,7 +13,7 @@
 
 namespace mcla::restart::linux_handoff {
 
-// The spawning game sends PID:start_ticks using its starttime from /proc/self/stat.
+// The spawning game sends PID:start_ticks using the platform's process start identity.
 inline constexpr std::string_view kRestartFlag = "--larecomp_restart_wait_pid=";
 inline constexpr auto kBareFlag = kRestartFlag.substr(0, kRestartFlag.size() - 1);
 
