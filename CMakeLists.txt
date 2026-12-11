@@ -528,6 +528,24 @@ if(LARECOMP_DEV_TOOLS)
 endif()
 # The HUD track's parser and evaluation (src/mc_engine/cinematic/hud_track.h) have a check that needs no game:
 #   cmake --build <build dir> --target larecomp_hud_track_test, then run <build dir>/larecomp_hud_track_test (exit 0 = passed).
+add_executable(larecomp_texture_endian_test EXCLUDE_FROM_ALL
+    src/native_gfx/guest/texture_endian_test.cpp src/native_gfx/guest/texture_format.cpp)
+target_include_directories(larecomp_texture_endian_test PRIVATE src src/compat/linux)
+target_link_libraries(larecomp_texture_endian_test PRIVATE rex::sdk)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
+    if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+        target_compile_options(larecomp_texture_endian_test PRIVATE /clang:-msse4.1)
+    elseif(NOT MSVC)
+        target_compile_options(larecomp_texture_endian_test PRIVATE -msse4.1)
+    endif()
+endif()
+if(APPLE)
+    add_executable(larecomp_mac_compat_test EXCLUDE_FROM_ALL src/os/mac_compat_test.cpp src/gpu/cycles.cpp)
+    target_include_directories(larecomp_mac_compat_test PRIVATE src)
+endif()
+add_executable(larecomp_cocoa_window_test EXCLUDE_FROM_ALL src/gpu/cocoa_window_test.cpp)
+target_link_libraries(larecomp_cocoa_window_test PRIVATE rex::sdk)
+add_executable(larecomp_backend_choice_test EXCLUDE_FROM_ALL src/gpu/backend_choice_test.cpp)
 add_executable(larecomp_hud_track_test EXCLUDE_FROM_ALL
     src/mc_engine/cinematic/hud_track_test.cpp
     src/mc_engine/cinematic/hud_track.cpp)
