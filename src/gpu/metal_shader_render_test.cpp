@@ -1,0 +1,214 @@
+#include "metal_shader.h"
+#include <plume_metal.h>
+#include <algorithm>
+#include <cstdlib>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <string>
+
+#include "overlay_vs.hlsl.spirv.h"
+#include "overlay_ps.hlsl.spirv.h"
+#include "fullscreen_vs.hlsl.spirv.h"
+#include "metal_shader_sample_fixture.spirv.h"
+#include "metal_shader_compute_fixture.spirv.h"
+
+namespace plume { std::unique_ptr<RenderInterface> CreateMetalInterface(); }
+using namespace plume;
+namespace {
+constexpr auto kFormat = RenderFormat::R8G8B8A8_UNORM;
+constexpr uint32_t kSize = 64, kPitch = 80, kOffset = 256;
+
+struct Context {
+  std::unique_ptr<RenderInterface> api = CreateMetalInterface();
+  std::unique_ptr<RenderDevice> device = api ? api->createDevice("") : nullptr;
+  std::unique_ptr<RenderCommandQueue> queue = device ? device->createCommandQueue(RenderCommandListType::DIRECT) : nullptr;
+
+  std::unique_ptr<RenderShader> shader(const void* blob, size_t size, bool flip = true) {
+    auto msl = mcla::gpu::metal_shader::Convert(blob, size, "main", kMetalMslVersion, flip);
+    if (!msl.error.empty()) { std::fprintf(stderr, "conversion: %s\n", msl.error.c_str()); return {}; }
+    auto result = device->createShader(msl.source.data(), msl.source.size(), msl.entry.c_str(), RenderShaderFormat::METAL);
+    auto* metal = static_cast<MetalShader*>(result.get());
+    if (!metal || !metal->library) { std::fprintf(stderr, "library: %s\n", metal ? metal->compileError.c_str() : "no shader"); return {}; }
+    auto* entry = metal->createFunction(nullptr, 0);
+    if (!entry) { std::fprintf(stderr, "shader entry is unavailable\n"); return {}; }
+    entry->release();
+    return result;
+  }
+  bool submit(RenderCommandList* list) {
+    auto fence = device->createCommandFence();
+    if (!fence) return false;
+    list->end();
+    queue->executeCommandLists(list, fence.get());
+    queue->waitForCommandFence(fence.get());
+    return true;
+  }
+};
+
+std::unique_ptr<RenderPipeline> Graphics(Context& c, const RenderPipelineLayout* layout,
+    const RenderShader* vs, const RenderShader* ps, bool vertex_input) {
+  const RenderInputSlot slot(0, 20);
+  const RenderInputElement elements[] = {
+      {"POSITION", 0, 0, RenderFormat::R32G32_FLOAT, 0, 0},
+      {"TEXCOORD", 0, 1, RenderFormat::R32G32_FLOAT, 0, 8},
+      {"COLOR", 0, 2, RenderFormat::R8G8B8A8_UNORM, 0, 16}};
+  RenderGraphicsPipelineDesc desc;
+  desc.pipelineLayout = layout; desc.vertexShader = vs; desc.pixelShader = ps;
+  desc.renderTargetFormat[0] = kFormat; desc.renderTargetBlend[0] = RenderBlendDesc::Copy();
+  desc.renderTargetCount = 1;
+  if (vertex_input) { desc.inputSlots = &slot; desc.inputSlotsCount = 1; desc.inputElements = elements; desc.inputElementsCount = 3; }
+  auto result = c.device->createGraphicsPipeline(desc);
+  auto* pipeline = static_cast<MetalGraphicsPipeline*>(result.get());
+  if (!pipeline || !pipeline->state.renderPipelineState) return {};
+  return result;
+}
+
+bool ReadTarget(Context& c, RenderCommandList* list, RenderTexture* target, RenderBuffer* readback) {
+  list->setFramebuffer(nullptr);
+  list->barriers(RenderBarrierStage::COPY, RenderTextureBarrier(target, RenderTextureLayout::COPY_SOURCE));
+  list->copyTextureRegion(RenderTextureCopyLocation::PlacedFootprint(readback, kFormat, kSize, kSize, 1, kPitch, kOffset),
+                          RenderTextureCopyLocation::Subresource(target));
+  return c.submit(list);
+}
+
+const uint8_t* Pixel(const void* data, unsigned x, unsigned y) {
+  return static_cast<const uint8_t*>(data) + kOffset + (y * kPitch + x) * 4;
+}
+bool Near(const uint8_t* pixel, int r, int g, int b, int a = 255) {
+  const int wanted[] = {r, g, b, a};
+  for (int i = 0; i < 4; ++i) if (std::abs(int(pixel[i]) - wanted[i]) > 1) return false;
+  return true;
+}
+
+bool Draw(Context& c, bool orientation, bool bad_flip, bool bad_push) {
+  auto target = c.device->createTexture(RenderTextureDesc::ColorTarget(kSize, kSize, kFormat));
+  auto input = c.device->createTexture(RenderTextureDesc::Texture2D(kSize, kSize, 1, kFormat));
+  auto upload = c.device->createBuffer(RenderBufferDesc::UploadBuffer(kSize * kSize * 4));
+  auto readback = c.device->createBuffer(RenderBufferDesc::ReadbackBuffer(kOffset + kPitch * kSize * 4));
+  if (!target || !input || !upload || !readback) return false;
+  auto* pixels = static_cast<uint8_t*>(upload->map());
+  if (!pixels) return false;
+  for (unsigned y = 0; y < kSize; ++y) for (unsigned x = 0; x < kSize; ++x) {
+    auto* p = pixels + (y * kSize + x) * 4;
+    p[0] = y < 32 ? 64 : 192; p[1] = x < 32 ? 64 : 192; p[2] = 0; p[3] = 255;
+  }
+  upload->unmap();
+  auto* cleared = readback->map();
+  if (!cleared) return false;
+  std::memset(cleared, 0xCD, kOffset + kPitch * kSize * 4); readback->unmap();
+  const RenderTexture* attachments[] = {target.get()};
+  auto fb = c.device->createFramebuffer(RenderFramebufferDesc(attachments, 1));
+  const RenderDescriptorRange ranges[] = {{RenderDescriptorRangeType::TEXTURE, 0, 1}, {RenderDescriptorRangeType::SAMPLER, 0, 1}};
+  const RenderDescriptorSetDesc sets[] = {{&ranges[0], 1}, {&ranges[1], 1}};
+  auto textures = c.device->createDescriptorSet(sets[0]);
+  auto samplers = c.device->createDescriptorSet(sets[1]);
+  auto sampler = c.device->createSampler(RenderSamplerDesc{});
+  if (!fb || !textures || !samplers || !sampler) return false;
+  textures->setTexture(0, input.get(), RenderTextureLayout::SHADER_READ);
+  samplers->setSampler(0, sampler.get());
+  struct OverlayPush { float scale[2], translate[2]; uint32_t texture, sampler; float white, peak, knee; uint32_t flags; };
+  const RenderPushConstantRange push_range(0, 0, 0, orientation ? sizeof(OverlayPush) : 16,
+                                            RenderShaderStageFlag::VERTEX | RenderShaderStageFlag::PIXEL);
+  const RenderPipelineLayoutDesc layout_desc(&push_range, 1, sets, orientation ? 2 : 1, false, orientation);
+  auto layout = c.device->createPipelineLayout(layout_desc);
+  auto vs = orientation ? c.shader(g_overlay_vs_spirv, sizeof(g_overlay_vs_spirv), !bad_flip)
+                        : c.shader(g_fullscreen_vs_spirv, sizeof(g_fullscreen_vs_spirv));
+  auto ps = orientation ? c.shader(g_overlay_ps_spirv, sizeof(g_overlay_ps_spirv))
+                        : c.shader(g_metal_shader_sample_fixture_spirv, sizeof(g_metal_shader_sample_fixture_spirv));
+  if (!layout || !vs || !ps) return false;
+  auto pipeline = Graphics(c, layout.get(), vs.get(), ps.get(), orientation);
+  if (!pipeline) return false;
+  struct Vertex { float x, y, u, v; uint32_t color; };
+  const Vertex vertices[] = {{8,8,0,0,0xff0000ff}, {24,8,0,0,0xff0000ff}, {8,24,0,0,0xff0000ff},
+                             {24,8,0,0,0xff0000ff}, {24,24,0,0,0xff0000ff}, {8,24,0,0,0xff0000ff}};
+  auto vb = c.device->createBuffer(RenderBufferDesc::VertexBuffer(sizeof(vertices), RenderHeapType::UPLOAD));
+  if (!vb) return false;
+  void* mapped = vb->map();
+  if (!mapped) return false;
+  std::memcpy(mapped, vertices, sizeof(vertices)); vb->unmap();
+  auto list = c.queue->createCommandList();
+  if (!list) return false;
+  list->begin();
+  list->barriers(RenderBarrierStage::COPY, RenderTextureBarrier(input.get(), RenderTextureLayout::COPY_DEST));
+  list->copyTextureRegion(RenderTextureCopyLocation::Subresource(input.get()),
+                          RenderTextureCopyLocation::PlacedFootprint(upload.get(), kFormat, kSize, kSize, 1, kSize));
+  list->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(input.get(), RenderTextureLayout::SHADER_READ));
+  list->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(target.get(), RenderTextureLayout::COLOR_WRITE));
+  list->setFramebuffer(fb.get()); list->clearColor();
+  list->setViewports(RenderViewport(0, 0, kSize, kSize)); list->setScissors(RenderRect(0, 0, kSize, kSize));
+  list->setGraphicsPipelineLayout(layout.get()); list->setPipeline(pipeline.get());
+  list->setGraphicsDescriptorSet(textures.get(), 0);
+  if (orientation) {
+    list->setGraphicsDescriptorSet(samplers.get(), 1);
+    const RenderInputSlot slot(0, sizeof(Vertex)); const RenderVertexBufferView view(vb->at(0), sizeof(vertices));
+    list->setVertexBuffers(0, &view, 1, &slot);
+    const OverlayPush push{{2.0f / kSize, -2.0f / kSize}, {-1, 1}, 0xffffffffu, 0, 0, 0, 0, 0};
+    list->setGraphicsPushConstants(0, &push); list->drawInstanced(6, 1, 0, 0);
+  } else {
+    const float push[4] = {0, 0, bad_push ? 0.5f : 0.25f, 0};
+    list->setGraphicsPushConstants(0, push); list->drawInstanced(3, 1, 0, 0);
+  }
+  if (!ReadTarget(c, list.get(), target.get(), readback.get())) return false;
+  const auto* data = readback->map();
+  if (!data) return false;
+  bool ok = orientation ? Near(Pixel(data, 16, 16), 255, 0, 0) && Near(Pixel(data, 16, 48), 0, 0, 0)
+                        : Near(Pixel(data, 8, 8), 64, 64, 64) && Near(Pixel(data, 48, 8), 64, 192, 64) &&
+                          Near(Pixel(data, 8, 48), 192, 64, 64) && Near(Pixel(data, 48, 48), 192, 192, 64);
+  ok = ok && static_cast<const uint8_t*>(data)[0] == 0xCD && static_cast<const uint8_t*>(data)[kOffset + kSize * 4] == 0xCD;
+  if (!ok) {
+    const auto* top = Pixel(data, orientation ? 16 : 8, orientation ? 16 : 8);
+    const auto* bottom = Pixel(data, orientation ? 16 : 8, 48);
+    std::fprintf(stderr, "readback top=%u,%u,%u,%u bottom=%u,%u,%u,%u\n",
+                 top[0], top[1], top[2], top[3], bottom[0], bottom[1], bottom[2], bottom[3]);
+  }
+  readback->unmap();
+  return ok;
+}
+
+bool Compute(Context& c) {
+  auto output = c.device->createBuffer(RenderBufferDesc::DefaultBuffer(32, RenderBufferFlag::STORAGE | RenderBufferFlag::UNORDERED_ACCESS));
+  auto readback = c.device->createBuffer(RenderBufferDesc::ReadbackBuffer(32));
+  const RenderDescriptorRange range(RenderDescriptorRangeType::READ_WRITE_BYTE_ADDRESS_BUFFER, 0, 1);
+  const RenderDescriptorSetDesc set_desc(&range, 1);
+  auto set = c.device->createDescriptorSet(set_desc);
+  const RenderPushConstantRange push(0, 0, 0, 4, RenderShaderStageFlag::COMPUTE);
+  auto layout = c.device->createPipelineLayout(RenderPipelineLayoutDesc(&push, 1, &set_desc, 1));
+  auto shader = c.shader(g_metal_shader_compute_fixture_spirv, sizeof(g_metal_shader_compute_fixture_spirv));
+  if (!output || !readback || !set || !layout || !shader) return false;
+  set->setBuffer(0, output.get());
+  auto pipeline = c.device->createComputePipeline(RenderComputePipelineDesc(layout.get(), shader.get(), 8, 1, 1));
+  auto* metal = static_cast<MetalComputePipeline*>(pipeline.get());
+  if (!metal || !metal->state.pipelineState) return false;
+  auto list = c.queue->createCommandList();
+  if (!list) return false;
+  list->begin();
+  list->barriers(RenderBarrierStage::COMPUTE, RenderBufferBarrier(output.get(), RenderBufferAccess::WRITE));
+  list->setComputePipelineLayout(layout.get()); list->setPipeline(pipeline.get());
+  list->setComputeDescriptorSet(set.get(), 0); const uint32_t base = 42; list->setComputePushConstants(0, &base);
+  list->dispatch(1, 1, 1);
+  list->barriers(RenderBarrierStage::COPY, RenderBufferBarrier(output.get(), RenderBufferAccess::READ));
+  list->copyBufferRegion(readback->at(0), output->at(0), 32);
+  if (!c.submit(list.get())) return false;
+  auto* words = static_cast<const uint32_t*>(readback->map());
+  if (!words) return false;
+  bool ok = true; for (unsigned i = 0; i < 8; ++i) {
+    if (words[i] != 42 + i * 3) { std::fprintf(stderr, "compute[%u]=%u expected %u\n", i, words[i], 42 + i * 3); ok = false; }
+  }
+  readback->unmap(); return ok;
+}
+}
+
+int main(int argc, char** argv) {
+  const std::string arg = argc > 1 ? argv[1] : "";
+  if (!arg.empty() && arg != "--bad-flip" && arg != "--bad-push") return 2;
+  Context context;
+  if (!context.device || !context.queue) return 2;
+  const bool orientation = Draw(context, true, arg == "--bad-flip", false);
+  std::printf("%s orientation and texture readback\n", orientation ? "PASS" : "FAIL"); std::fflush(stdout);
+  const bool binding = Draw(context, false, false, arg == "--bad-push");
+  std::printf("%s texture binding, rows and push constants\n", binding ? "PASS" : "FAIL"); std::fflush(stdout);
+  const bool compute = Compute(context);
+  std::printf("%s compute buffer readback\n", compute ? "PASS" : "FAIL");
+  return orientation && binding && compute ? 0 : 1;
+}
