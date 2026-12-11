@@ -11,7 +11,9 @@
 #include "texture_format.h"
 
 #include <cstring>
+#if !defined(__APPLE__) || !defined(__aarch64__)
 #include <smmintrin.h>
+#endif
 
 #include <dxgiformat.h>
 
@@ -142,14 +144,18 @@ void SwapTextureData(uint32_t endianness, uint8_t* data, uint64_t size_bytes) {
   }
   switch (TextureEndian(endianness)) {
     case TextureEndian::k8in16: {
+#if !defined(__APPLE__) || !defined(__aarch64__)
       const __m128i mask = _mm_setr_epi8(1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14);
+#endif
       uint64_t i = 0;
+#if !defined(__APPLE__) || !defined(__aarch64__)
       const uint64_t vector_limit = size_bytes & ~15ull;
       for (; i < vector_limit; i += 16) {
         __m128i chunk = _mm_loadu_si128(reinterpret_cast<const __m128i*>(data + i));
         chunk = _mm_shuffle_epi8(chunk, mask);
         _mm_storeu_si128(reinterpret_cast<__m128i*>(data + i), chunk);
       }
+#endif
       for (; i + 1 < size_bytes; i += 2) {
         uint16_t v;
         std::memcpy(&v, data + i, 2);
@@ -159,14 +165,18 @@ void SwapTextureData(uint32_t endianness, uint8_t* data, uint64_t size_bytes) {
       break;
     }
     case TextureEndian::k8in32: {
+#if !defined(__APPLE__) || !defined(__aarch64__)
       const __m128i mask = _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
+#endif
       uint64_t i = 0;
+#if !defined(__APPLE__) || !defined(__aarch64__)
       const uint64_t vector_limit = size_bytes & ~15ull;
       for (; i < vector_limit; i += 16) {
         __m128i chunk = _mm_loadu_si128(reinterpret_cast<const __m128i*>(data + i));
         chunk = _mm_shuffle_epi8(chunk, mask);
         _mm_storeu_si128(reinterpret_cast<__m128i*>(data + i), chunk);
       }
+#endif
       for (; i + 3 < size_bytes; i += 4) {
         uint32_t v;
         std::memcpy(&v, data + i, 4);
@@ -176,14 +186,18 @@ void SwapTextureData(uint32_t endianness, uint8_t* data, uint64_t size_bytes) {
       break;
     }
     case TextureEndian::k16in32: {
+#if !defined(__APPLE__) || !defined(__aarch64__)
       const __m128i mask = _mm_setr_epi8(2, 3, 0, 1, 6, 7, 4, 5, 10, 11, 8, 9, 14, 15, 12, 13);
+#endif
       uint64_t i = 0;
+#if !defined(__APPLE__) || !defined(__aarch64__)
       const uint64_t vector_limit = size_bytes & ~15ull;
       for (; i < vector_limit; i += 16) {
         __m128i chunk = _mm_loadu_si128(reinterpret_cast<const __m128i*>(data + i));
         chunk = _mm_shuffle_epi8(chunk, mask);
         _mm_storeu_si128(reinterpret_cast<__m128i*>(data + i), chunk);
       }
+#endif
       for (; i + 3 < size_bytes; i += 4) {
         uint32_t v;
         std::memcpy(&v, data + i, 4);
