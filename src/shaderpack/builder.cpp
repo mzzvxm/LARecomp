@@ -29,6 +29,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <mach/mach.h>
 #else
 #include <unistd.h>
 #endif
@@ -109,6 +111,17 @@ uint64_t AvailablePhysicalBytes() {
   status.dwLength = sizeof(status);
   if (GlobalMemoryStatusEx(&status)) return status.ullAvailPhys;
   return 0;
+#elif defined(__APPLE__)
+  vm_statistics64_data_t stats{};
+  mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+  const mach_port_t host = mach_host_self();
+  vm_size_t page_size = 0;
+  const kern_return_t page_result = host_page_size(host, &page_size);
+  const kern_return_t stats_result = host_statistics64(
+      host, HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&stats), &count);
+  mach_port_deallocate(mach_task_self(), host);
+  if (page_result != KERN_SUCCESS || stats_result != KERN_SUCCESS) return 0;
+  return uint64_t(stats.free_count + uint64_t(stats.inactive_count)) * page_size;
 #else
   const long pages = sysconf(_SC_AVPHYS_PAGES);
   const long page_size = sysconf(_SC_PAGESIZE);
