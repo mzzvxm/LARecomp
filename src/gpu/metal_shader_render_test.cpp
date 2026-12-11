@@ -285,7 +285,7 @@ bool SampleArrays(Context& c, bool sparse, int fault, bool high_slot = false) {
 
 int main(int argc, char** argv) {
   const std::string arg = argc > 1 ? argv[1] : "";
-  if (!arg.empty() && arg != "--bad-flip" && arg != "--bad-push" && arg != "--bad-padding" && arg != "--bad-set" && arg != "--high-slot") return 2;
+  if (!arg.empty() && arg != "--bad-flip" && arg != "--bad-push" && arg != "--bad-padding" && arg != "--bad-set") return 2;
   Context context;
   if (!context.device || !context.queue) return 2;
   const bool orientation = Draw(context, true, arg == "--bad-flip", false);
@@ -298,7 +298,7 @@ int main(int argc, char** argv) {
   std::printf("%s boundless texture and sampler slot 1\n", bindless ? "PASS" : "FAIL"); std::fflush(stdout);
   const bool sparse = SampleArrays(context, true, arg == "--bad-padding" ? 1 : arg == "--bad-set" ? 2 : 0);
   std::printf("%s sparse set 3 binding 2\n", sparse ? "PASS" : "FAIL"); std::fflush(stdout);
-  const bool high = arg != "--high-slot" || SampleArrays(context, false, 0, true);
-  if (arg == "--high-slot") std::printf("%s boundless texture slot 20000 and bounds\n", high ? "PASS" : "FAIL");
+  const bool high = SampleArrays(context, false, 0, true);
+  std::printf("%s boundless texture slot 20000 and bounds\n", high ? "PASS" : "FAIL"); std::fflush(stdout);
   return orientation && binding && compute && bindless && sparse && high ? 0 : 1;
 }

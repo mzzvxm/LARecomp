@@ -1474,8 +1474,9 @@ if("METAL" IN_LIST LARECOMP_GPU_BACKENDS)
         "$<TARGET_PROPERTY:plume,INTERFACE_INCLUDE_DIRECTORIES>")
     target_link_libraries(larecomp_metal_shader_pack_test PRIVATE plume rex::sdk spirv-cross-msl spirv-cross-glsl spirv-cross-core)
     # Plume's window wrapper (plume_apple.mm, compiled here under AddressSanitizer instead of linked from plume, so a
-    # block that reads the freed wrapper fails every time) against a stand-in window: nothing is shown. Run it with
-    # ASAN_OPTIONS=abort_on_error=0, or AddressSanitizer aborts on macOS and the abort can raise the crash dialog.
+    # block that reads the freed wrapper or window fails every time) against a stand-in window: nothing is shown. The
+    # test sets AddressSanitizer's abort_on_error=0 itself, so a report ends the run with exit code 1 and cannot raise
+    # the crash dialog.
     enable_language(OBJCXX)
     add_executable(larecomp_plume_cocoa_window_test EXCLUDE_FROM_ALL plume_cocoa_window_test.mm
         "${CMAKE_SOURCE_DIR}/thirdparty/plume/plume_apple.mm")
