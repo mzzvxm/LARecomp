@@ -1,4 +1,6 @@
 #include <plume_metal.h>
+#include "metal_external_work.h"
+#include "metal_external_lifetime.h"
 #include "metal_temporal_plan.h"
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -13,7 +15,9 @@ namespace plume { std::unique_ptr<RenderInterface> CreateMetalInterface(); }
 int main(int argc, char** argv) {
   @autoreleasepool {
     const bool fault = argc == 2 && std::string(argv[1]) == "--bad-motion";
-    if (argc > 2 || (argc == 2 && !fault)) return 2;
+    const bool badSync = argc == 2 && std::string(argv[1]) == "--bad-sync";
+    const bool badRetirement = argc == 2 && std::string(argv[1]) == "--bad-retirement";
+    if (argc > 2 || (argc == 2 && !fault && !badSync && !badRetirement)) return 2;
     mcla::gpu::TemporalInputs contract;
     contract.motion_scale[0]=2; contract.motion_scale[1]=3; contract.jitter[0]=0.25f; contract.jitter[1]=-0.5f; contract.reset=true;
     const auto mapped=mcla::gpu::MetalTemporalFrameFor(contract);
@@ -55,12 +59,14 @@ int main(int argc, char** argv) {
     }
     scaler.depthReversed=YES;
     id<MTLFence> fence=[native newFence]; scaler.fence=fence;
-    id<MTLCommandQueue> queue=[native newCommandQueue];
+    auto queue=device->createCommandQueue(plume::RenderCommandListType::DIRECT);
+    auto list=queue ? queue->createCommandList() : nullptr;
+    auto* metalList=dynamic_cast<plume::MetalCommandList*>(list.get());
     id<MTLBuffer> colorData=[native newBufferWithLength:64*64*8 options:MTLResourceStorageModeShared];
     id<MTLBuffer> depthData=[native newBufferWithLength:64*64*4 options:MTLResourceStorageModeShared];
     id<MTLBuffer> motionData=[native newBufferWithLength:64*64*4 options:MTLResourceStorageModeShared];
     id<MTLBuffer> result=[native newBufferWithLength:128*128*8 options:MTLResourceStorageModeShared];
-    if (!fence || !queue || !colorData || !depthData || !motionData || !result) { std::puts("allocation failed"); return 2; }
+    if (!fence || !metalList || !colorData || !depthData || !motionData || !result) { std::puts("allocation failed"); return 2; }
     auto run = [&](bool bad) {
       double error=0;
       for (int frame=0; frame<12; ++frame) {
@@ -73,27 +79,57 @@ int main(int argc, char** argv) {
           c[i*4]=inside ? 1 : 0; c[i*4+1]=inside ? 0 : 1; c[i*4+2]=0; c[i*4+3]=1;
           d[i]=0.5f; m[i*2]=inside ? (bad ? 1 : -1) : 0; m[i*2+1]=0;
         }
-        id<MTLCommandBuffer> cb=[queue commandBuffer];
-        id<MTLBlitCommandEncoder> blit=[cb blitCommandEncoder];
+        list->begin();
+        id<MTLCommandBuffer> cb=(__bridge id<MTLCommandBuffer>)(void*)metalList->mtl;
+        __weak NSObject* weakRetired;
+        @autoreleasepool {
+          NSObject* retired=[NSObject new];
+          weakRetired=retired;
+          if (!badRetirement) {
+            mcla::gpu::KeepMetalResourcesUntilCompleted(cb, @[retired, scaler, fence,
+                scaler.colorTexture, scaler.depthTexture, scaler.motionTexture, scaler.outputTexture]);
+          }
+        }
+        if (!weakRetired) {
+          std::puts("external resources retired before completion");
+          list->end(); queue->executeCommandLists(list.get()); [cb waitUntilCompleted];
+          return -1.0;
+        }
+        metalList->checkActiveBlitEncoder();
+        id<MTLBlitCommandEncoder> blit=(__bridge id<MTLBlitCommandEncoder>)(void*)metalList->activeBlitEncoder;
         auto upload = [&](id<MTLBuffer> source, id<MTLTexture> target, NSUInteger pitch) {
           [blit copyFromBuffer:source sourceOffset:0 sourceBytesPerRow:pitch sourceBytesPerImage:pitch*64
                    sourceSize:MTLSizeMake(64,64,1) toTexture:target destinationSlice:0 destinationLevel:0
             destinationOrigin:MTLOriginMake(0,0,0)];
         };
         upload(colorData,scaler.colorTexture,64*8); upload(depthData,scaler.depthTexture,64*4); upload(motionData,scaler.motionTexture,64*4);
-        [blit updateFence:fence]; [blit endEncoding];
+        auto* nativeFence=(MTL::Fence*)(__bridge void*)fence;
+        if (badSync) {
+          metalList->endOtherEncoders(plume::EncoderType::None);
+          metalList->activeType=plume::EncoderType::None;
+          metalList->fenceSlots.update[plume::COPY]=-1;
+        }
+        if (!mcla::gpu::BeginMetalExternalWork(metalList, nativeFence)) return -1.0;
+        if (metalList->fenceSlots.wait[plume::COPY][plume::COPY] < 0) {
+          std::puts("missing producer fence dependency");
+          list->end(); queue->executeCommandLists(list.get()); [cb waitUntilCompleted];
+          return -1.0;
+        }
         mcla::gpu::TemporalInputs inputs;
         inputs.reset = frame == 0;
         const auto plan = mcla::gpu::MetalTemporalFrameFor(inputs);
         scaler.motionVectorScaleX=plan.motion_x; scaler.motionVectorScaleY=plan.motion_y;
         scaler.jitterOffsetX=plan.jitter_x; scaler.jitterOffsetY=plan.jitter_y; scaler.reset=plan.reset;
         [scaler encodeToCommandBuffer:cb];
-        blit=[cb blitCommandEncoder]; [blit waitForFence:fence];
+        mcla::gpu::EndMetalExternalWork(metalList, nativeFence);
+        metalList->checkActiveBlitEncoder();
+        blit=(__bridge id<MTLBlitCommandEncoder>)(void*)metalList->activeBlitEncoder;
         [blit copyFromTexture:scaler.outputTexture sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0)
                    sourceSize:MTLSizeMake(128,128,1) toBuffer:result destinationOffset:0 destinationBytesPerRow:128*8
           destinationBytesPerImage:128*128*8];
-        [blit endEncoding]; [cb commit]; [cb waitUntilCompleted];
+        list->end(); queue->executeCommandLists(list.get()); [cb waitUntilCompleted];
         if (cb.status != MTLCommandBufferStatusCompleted) return -1.0;
+        if (weakRetired) { std::puts("external resources retained after completion"); return -1.0; }
         const auto* pixels=static_cast<const _Float16*>(result.contents);
         if (frame>=2) for (unsigned y=32;y<96;++y) for (unsigned x=0;x<128;++x) {
           const bool inside=x>=unsigned(2*(8+frame)) && x<unsigned(2*(24+frame));
