@@ -5,6 +5,7 @@ from contextlib import suppress
 import csv
 import json
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -22,6 +23,22 @@ HOUR_TOLERANCE = .00001
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def pack_names(root):
+    def name(header, symbol):
+        text = (root / header).read_text(encoding="utf-8")
+        matches = re.findall(r'^inline constexpr const char\* ' + re.escape(symbol)
+                             + r' = "([A-Za-z0-9_.-]+)";', text, re.MULTILINE)
+        require(len(matches) == 1 and matches[0] not in (".", ".."), f"invalid {symbol} in {header}")
+        return matches[0]
+
+    shader = "src/shaderpack/pack_format.h"
+    city = "src/citypack/pack_format.h"
+    hit = "src/citypack/city_hit_format.h"
+    return (name(shader, "kPackFileName"), name(shader, "kVariantPackFileName"),
+            "city/" + name(city, "kPackFileName"), "city/" + name(hit, "kHitFileName"),
+            "city/" + name(hit, "kTexFileName"))
 
 
 def read_csv(path):
@@ -202,8 +219,7 @@ def main():
     try:
         require(exe.is_file(), f"game executable not found: {exe}")
         require(not run.exists(), f"output folder already exists: {run}")
-        for name in ("mcla_shaders.v8.pack", "mcla_shaders_variants.v3.pack", "city/mcla_city.v1.pack",
-                     "city/mcla_city_hit.v1.pack", "city/mcla_city_tex.v1.pack"):
+        for name in pack_names(HERE.parents[2]):
             require((packs / name).is_file(), f"pack not found: {packs / name}")
         ffmpeg = shutil.which(args.ffmpeg)
         require(ffmpeg is not None, f"FFmpeg executable not found: {args.ffmpeg}")
