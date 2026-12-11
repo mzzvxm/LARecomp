@@ -2042,7 +2042,8 @@ BindlessAudit AuditBindlessSources(const std::vector<std::string>& names,
                                    bool show) {
   BindlessAudit audit;
   for (const auto& name : names) {
-    const bool shader_file = name.ends_with(".hlsl") || name.ends_with(".hlsli");
+    // Shader fixtures (*_fixture.hlsl) are compiled only into test programs, which read slots past the guards on purpose.
+    const bool shader_file = (name.ends_with(".hlsl") && !name.ends_with("_fixture.hlsl")) || name.ends_with(".hlsli");
     const bool variant = name.starts_with("shaderpack/variants/") &&
         !name.ends_with("_test.cpp") &&
         (name.ends_with(".cpp") || name.ends_with(".h") || name.ends_with(".hpp") || name.ends_with(".inl"));
@@ -2325,6 +2326,9 @@ int RunBindlessSelfTest() {
        "Texture2D<float4> g_textures[32768] : register(t0, space0);\n// g_textures[slot]\n/* g_textures[slot] */\n#error \"g_textures[slot]\"\n", {}},
       {"incomplete index", "gpu/hlsl/audit.hlsl", "g_textures[BindlessTexture2DIndex(slot)", "g_textures has an incomplete descriptor index"},
       {"excluded variant test", "shaderpack/variants/audit_test.cpp", R"CPP(auto hlsl = R"(g_Texture2DDescriptorHeap[slot])";)CPP", {}},
+      {"excluded shader fixture", "gpu/audit_fixture.hlsl", "Texture2D<float4> images[] : register(t0, space0);", {}},
+      {"fixture name inside a shader name", "gpu/hlsl/audit_fixture_ps.hlsl", "Texture2D<float4> images[] : register(t0, space0);",
+       "no bindless index rule for images"},
   };
   for (const auto& test : tests) {
     auto files = baseline;
