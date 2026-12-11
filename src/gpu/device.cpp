@@ -17,6 +17,9 @@
 #if defined(LARECOMP_GPU_HAS_VULKAN)
 #include "xess_sr_vulkan.h"
 #endif
+#if defined(LARECOMP_GPU_HAS_METAL)
+#include "metal_shader.h"
+#endif
 
 #include <fstream>
 #include <mutex>
@@ -566,11 +569,12 @@ std::unique_ptr<plume::RenderShader> Device::CreateShader(const void* data, uint
   }
 #if defined(LARECOMP_GPU_HAS_METAL)
   if (ActiveBackend() == Backend::kMetal) {
-    static std::once_flag once;
-    std::call_once(once, [] {
-      REXLOG_ERROR("[gpu] Metal loads only metallibs; the SPIR-V to MSL step is not built yet");
-    });
-    return nullptr;
+    const auto work = BeginPipelineWork();
+    if (!work) return nullptr;
+    std::string error;
+    auto shader = metal_shader::Create(device_.get(), data, size, entry_point, name, names_, error);
+    if (!shader) Refuse(std::string(": shader '") + (name ? name : "?") + "': " + error);
+    return shader;
   }
 #endif
   if (!data || size == 0) {
