@@ -31,6 +31,9 @@ namespace mcla::gpu::upscale_modes {
 
 // These providers can affect startup sizing before their runtime probe finishes.
 constexpr bool HasStartupPath(Upscaler upscaler, bool xess_probe_enabled = false) {
+#if defined(__APPLE__)
+  if (upscaler == Upscaler::kMetalFx) return true;
+#endif
   return upscaler == Upscaler::kFsr31 || upscaler == Upscaler::kFsr4 ||
          upscaler == Upscaler::kDlss || (upscaler == Upscaler::kXeSS && xess_probe_enabled);
 }
@@ -107,6 +110,9 @@ inline const char* CvarValue(Upscaler upscaler) {
     case Upscaler::kFsr4: return "fsr4";
     case Upscaler::kDlss: return "dlss";
     case Upscaler::kXeSS: return "xess";
+#if defined(__APPLE__)
+    case Upscaler::kMetalFx: return "metalfx";
+#endif
     default: return "off";
   }
 }
@@ -117,6 +123,9 @@ inline const char* Name(Upscaler upscaler) {
     case Upscaler::kFsr4: return "FSR 4";
     case Upscaler::kDlss: return "DLSS";
     case Upscaler::kXeSS: return "XeSS";
+#if defined(__APPLE__)
+    case Upscaler::kMetalFx: return "MetalFX";
+#endif
     default: return "OFF";
   }
 }
@@ -141,6 +150,9 @@ inline bool ParseUpscaler(std::string_view text, Upscaler* out) {
     *out = Upscaler::kXeSS;
     return true;
   }
+#if defined(__APPLE__)
+  if (value == "metalfx") { *out = Upscaler::kMetalFx; return true; }
+#endif
   return value == "off" || value.empty();
 }
 
@@ -165,6 +177,9 @@ inline constexpr bool Runs(Upscaler upscaler, UpscaleMode mode) {
   switch (upscaler) {
     case Upscaler::kFsr31:
     case Upscaler::kFsr4: return size_t(mode) < kFsrModeCount;
+#if defined(__APPLE__)
+    case Upscaler::kMetalFx: return size_t(mode) < kFsrModeCount;
+#endif
     case Upscaler::kDlss: return size_t(mode) < kDlssModeCount;
     case Upscaler::kXeSS:
       for (const XeSSMode& entry : kXeSSModes) {
