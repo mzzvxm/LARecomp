@@ -12,7 +12,7 @@ from urllib.parse import quote
 
 from package import asset_name, asset_url, identity, release_repository, sha256_file
 
-TOOLCHAINS = {'linux': 'linux-kit-5', 'windows': 'llvm-mingw-20250709'}
+TOOLCHAINS = {'linux': 'linux-kit-6', 'windows': 'llvm-mingw-20261202'}
 CPU_LEVELS = ('baseline', 'x86-64-v3')
 SDK_PIN = Path(__file__).resolve().parents[2] / 'tools/release/lar-rxsdk.pin'
 COMMIT_MARKER = 'Built from LARecomp game commit '

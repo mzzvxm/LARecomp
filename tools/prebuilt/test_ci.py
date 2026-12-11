@@ -6,11 +6,30 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from build import SDK_RELEASES, fetch, main, sdk_pin
+from build import PINS, SDK_RELEASES, TOOLCHAIN, fetch, main, sdk_pin
 from release import expired_drafts, upload
 
 
 class Metadata(unittest.TestCase):
+    def test_current_sdk_toolchains_and_compiler_archives(self):
+        self.assertEqual(TOOLCHAIN, {'windows': 'llvm-mingw-20261202', 'linux': 'linux-kit-6'})
+        windows, linux = PINS['windows']['llvm'], PINS['linux']['llvm']
+        self.assertTrue(windows[0].endswith('/20261202/llvm-mingw-20261202-ucrt-x86_64.zip'))
+        self.assertEqual(windows[1:], ('89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158', 190692164))
+        self.assertTrue(linux[0].endswith('/linux-kit-6/llvm-23.1.7-k6-linux-x86_64.tar.br'))
+        self.assertEqual(linux[1:], ('2004371701b11596a0be2bba2de072a0383baf4e542c3c70aa7dc3297ecd9260', 112796794))
+        self.assertIn('/linux-kit-5/sysroot-jammy-k5-', PINS['linux']['sysroot'][0])
+
+    def test_current_windows_sdk_identity(self):
+        commit = 'a' * 40
+        url = (f'{SDK_RELEASES}/sdk-{commit[:12]}/'
+               f'lar-rxsdk-prebuilt-{commit[:12]}-windows-x86_64-llvm-mingw-20261202.zip')
+        entry = {'sdkCommit': commit, 'toolchain': 'llvm-mingw-20261202', 'url': url, 'sha256': '1' * 64, 'size': 20}
+        self.assertEqual(sdk_pin({'sdkPrebuilt': entry}, commit, 'windows'), (url, '1' * 64, 20))
+        entry['toolchain'] = 'llvm-mingw-20250709'
+        with self.assertRaisesRegex(ValueError, 'does not match'):
+            sdk_pin({'sdkPrebuilt': entry}, commit, 'windows')
+
     def test_download_pin_and_cache(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch).resolve()
@@ -27,8 +46,8 @@ class Metadata(unittest.TestCase):
     def test_sdk_fragment_checks_toolchain(self):
         commit = 'a' * 40
         url = (f'{SDK_RELEASES}/sdk-{commit[:12]}/'
-               f'lar-rxsdk-prebuilt-{commit[:12]}-linux-x86_64-linux-kit-5.tar.br')
-        linux = dict(sdkCommit=commit, toolchain='linux-kit-5', url=url, sha256='1' * 64, size=20)
+               f'lar-rxsdk-prebuilt-{commit[:12]}-linux-x86_64-linux-kit-6.tar.br')
+        linux = {'sdkCommit': commit, 'toolchain': 'linux-kit-6', 'url': url, 'sha256': '1' * 64, 'size': 20}
         self.assertEqual(sdk_pin({'sdkPrebuiltLinux': linux}, commit, 'linux'), (url, '1' * 64, 20))
         linux['toolchain'] = 'llvm-mingw-20250709'
         with self.assertRaisesRegex(ValueError, 'does not match'):
