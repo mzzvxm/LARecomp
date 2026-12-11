@@ -60,6 +60,9 @@ int main(int argc, char** argv) {
     if (MetalFxModeMask(1.0f, 2.0f) != 15 || MetalFxModeMask(1.0f, 1.4f) != 1 ||
         MetalFxModeMask(1.00001f, 1.49999f) != 0 ||
         MetalFxModeMask(2.5f, 3.0f) != 16) return 1;
+    if (!MetalFxProbeRefusal(false, false, 0, 0) || !MetalFxProbeRefusal(true, false, 0, 0) ||
+        !MetalFxProbeRefusal(true, true, 1.00001f, 1.49999f) ||
+        MetalFxProbeRefusal(true, true, 1.0f, 3.0f)) return 1;
     BackendRequest first, next;
     first.render_size[0]=first.render_size[1]=64; first.output_size[0]=first.output_size[1]=128;
     next=first; next.render_size[0]=next.render_size[1]=48; next.output_size[0]=next.output_size[1]=96;
@@ -111,8 +114,9 @@ int main(int argc, char** argv) {
       auto color=make(plume::RenderFormat::R16G16B16A16_FLOAT);
       auto depth=make(plume::RenderFormat::R32_FLOAT);
       auto motion=make(plume::RenderFormat::R16G16_FLOAT);
-      auto output=device->createTexture(plume::RenderTextureDesc::ColorTarget(outSize,outSize,
-          plume::RenderFormat::R16G16B16A16_FLOAT, {}, nullptr, plume::RenderTextureFlag::UNORDERED_ACCESS));
+      auto output=device->createTexture(plume::RenderTextureDesc::Texture2D(outSize,outSize,1,
+          plume::RenderFormat::R16G16B16A16_FLOAT,
+          MetalFxOutputFlags()));
       auto nativeTexture=[](const auto& texture) -> id<MTLTexture> {
         return (__bridge id<MTLTexture>)(void*)plume::GetMetalTexture(texture.get());
       };
@@ -149,7 +153,10 @@ int main(int argc, char** argv) {
       inputs.render_size[0]=inputs.render_size[1]=size; inputs.output_size[0]=inputs.output_size[1]=outSize;
       inputs.color.texture=color.get(); inputs.depth.texture=depth.get(); inputs.motion.texture=motion.get(); inputs.output.texture=output.get();
       inputs.reset=false;
-      if (!backend->Upscale(list.get(), inputs)) return -1.0;
+      if (!backend->Upscale(list.get(), inputs)) {
+        std::printf("MetalFX encode refused: %s\n", backend->Status().reason.c_str());
+        return -1.0;
+      }
       [cb encodeSignalEvent:finished value:1];
       metalList->checkActiveBlitEncoder();
       blit=(__bridge id<MTLBlitCommandEncoder>)(void*)metalList->activeBlitEncoder;
@@ -185,8 +192,26 @@ int main(int argc, char** argv) {
     if (!Wait(*backend, nativeSize, true) || !backend->Commit(nativeSize)) return 2;
     const double nativeFrame=frame(48,48,false);
     const double nativeNextFrame=frame(48,48,false);
+    BackendRequest gameSize=nativeSize;
+    gameSize.render_size[0]=gameSize.output_size[0]=3840;
+    gameSize.render_size[1]=gameSize.output_size[1]=2160;
+    backend->Prepare(gameSize);
+    const bool gameSizeReady=Wait(*backend, gameSize, true);
+    std::printf("3840x2160 native scaler available: %s\n", gameSizeReady ? "yes" : "no");
+    if (!gameSizeReady || !backend->Commit(gameSize)) return 1;
+    TemporalInputs missing;
+    missing.render_size[0]=missing.output_size[0]=3840;
+    missing.render_size[1]=missing.output_size[1]=2160;
+    list->begin();
+    id<MTLCommandBuffer> missingBuffer=(__bridge id<MTLCommandBuffer>)(void*)metalList->mtl;
+    const bool missingAccepted=backend->Upscale(list.get(), missing);
+    const bool missingAcceptedAgain=backend->Upscale(list.get(), missing);
+    list->end(); queue->executeCommandLists(list.get()); [missingBuffer waitUntilCompleted];
+    const auto missingStatus=backend->Status();
+    if (missingAccepted || missingAcceptedAgain || !missingStatus.failed ||
+        missingStatus.reason != "color texture is missing") return 1;
     backend->Shutdown();
     std::printf("old_red=%f new_red=%f native_red=%f native_next_red=%f bad_wait=%d\n",oldFrame,newFrame,nativeFrame,nativeNextFrame,badWait);
-    return oldFrame < 0.8 || newFrame < 0.8 || nativeFrame < 0.8 || nativeNextFrame < 0.8;
+    return !gameSizeReady || oldFrame < 0.8 || newFrame < 0.8 || nativeFrame < 0.8 || nativeNextFrame < 0.8;
   }
 }
