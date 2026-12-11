@@ -49,4 +49,18 @@ void Stop();
 
 }  // namespace larecomp::discord_rpc
 
-#endif  // REX_PLATFORM_WIN32 || REX_PLATFORM_LINUX
+#elif defined(__APPLE__)
+// Rich Presence IPC has no macOS implementation yet.
+namespace larecomp::discord_rpc {
+struct Presence {
+  std::string details_, state_, large_image_key_, large_image_text_, small_image_key_, small_image_text_;
+};
+inline void Start(const char*, const Presence& = {}) {}
+inline void SetPresence(const Presence&) {}
+inline void SetDetails(const std::string&) {}
+inline void SetState(const std::string&) {}
+inline void SetLargeImage(const std::string&, const std::string& = "") {}
+inline void SetSmallImage(const std::string&, const std::string& = "") {}
+inline void Stop() {}
+}  // namespace larecomp::discord_rpc
+#endif
