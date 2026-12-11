@@ -1,6 +1,7 @@
 #include "metal_shader.h"
 #include "msaa_plan.h"
 #include "precache_queue.h"
+#include "texture_upload_stages.h"
 #include <plume_metal.h>
 #include <algorithm>
 #include <cstdlib>
@@ -262,6 +263,55 @@ bool Compute(Context& c) {
   readback->unmap(); return ok;
 }
 
+bool UploadToCompute(Context& c, bool graphics_only) {
+  namespace Stage = RenderBarrierStage;
+  const auto stages = mcla::gpu::TextureUploadReadStages(mcla::gpu::Backend::kMetal);
+  if (mcla::gpu::TextureUploadReadStages(mcla::gpu::Backend::kVulkan) != Stage::GRAPHICS ||
+      !(mcla::gpu::TextureUploadReadStages(mcla::gpu::Backend::kD3D12) & Stage::COMPUTE)) return false;
+  auto image = c.device->createTexture(RenderTextureDesc::Texture2D(1, 1, 1, kFormat));
+  auto upload = c.device->createBuffer(RenderBufferDesc::UploadBuffer(256));
+  auto output = c.device->createBuffer(RenderBufferDesc::DefaultBuffer(4, RenderBufferFlag::STORAGE | RenderBufferFlag::UNORDERED_ACCESS));
+  auto readback = c.device->createBuffer(RenderBufferDesc::ReadbackBuffer(4));
+  if (!image || !upload || !output || !readback) return false;
+  auto* bytes = static_cast<uint8_t*>(upload->map());
+  if (!bytes) return false;
+  std::memset(bytes, 0, 256); bytes[0] = 173; bytes[3] = 255; upload->unmap();
+  const RenderDescriptorRange ranges[] = {{RenderDescriptorRangeType::TEXTURE, 0, 1},
+      {RenderDescriptorRangeType::READ_WRITE_BYTE_ADDRESS_BUFFER, 1, 1}};
+  const RenderDescriptorSetDesc desc(ranges, 2);
+  auto set = c.device->createDescriptorSet(desc);
+  auto layout = c.device->createPipelineLayout(RenderPipelineLayoutDesc(nullptr, 0, &desc, 1));
+  const char source[] = R"(
+#include <metal_stdlib>
+using namespace metal;
+struct Args { texture2d<float, access::read> image [[id(0)]]; device uint *out [[id(1)]]; };
+kernel void main0(device const Args& a [[buffer(0)]]) { a.out[0] = uint(round(a.image.read(uint2(0)).r * 255.0f)); }
+)";
+  auto shader = c.device->createShader(source, sizeof(source) - 1, "main0", RenderShaderFormat::METAL);
+  if (!set || !layout || !shader || !static_cast<MetalShader*>(shader.get())->library) return false;
+  set->setTexture(0, image.get(), RenderTextureLayout::SHADER_READ); set->setBuffer(1, output.get());
+  auto pipeline = c.device->createComputePipeline(RenderComputePipelineDesc(layout.get(), shader.get(), 1, 1, 1));
+  auto list = c.queue->createCommandList();
+  if (!pipeline || !static_cast<MetalComputePipeline*>(pipeline.get())->state.pipelineState || !list) return false;
+  list->begin();
+  list->barriers(Stage::COPY, RenderTextureBarrier(image.get(), RenderTextureLayout::COPY_DEST));
+  list->copyTextureRegion(RenderTextureCopyLocation::Subresource(image.get()), RenderTextureCopyLocation::PlacedFootprint(upload.get(), kFormat, 1, 1, 1, 64));
+  list->barriers(graphics_only ? Stage::GRAPHICS : stages, RenderTextureBarrier(image.get(), RenderTextureLayout::SHADER_READ));
+  const auto* metal = static_cast<MetalCommandList*>(list.get());
+  const bool ordered = metal->fenceSlots.wait[MetalBarrierStage::COMPUTE][MetalBarrierStage::COPY] >= 0;
+  list->barriers(Stage::COMPUTE, RenderBufferBarrier(output.get(), RenderBufferAccess::WRITE));
+  list->setComputePipelineLayout(layout.get()); list->setPipeline(pipeline.get()); list->setComputeDescriptorSet(set.get(), 0);
+  list->dispatch(1, 1, 1);
+  list->barriers(Stage::COPY, RenderBufferBarrier(output.get(), RenderBufferAccess::READ));
+  list->copyBufferRegion(readback->at(0), output->at(0), 4);
+  if (!c.submit(list.get())) return false;
+  auto* value = static_cast<const uint32_t*>(readback->map());
+  if (!value) return false;
+  const uint32_t observed = *value; readback->unmap();
+  std::printf("upload compute read=%u copy-to-compute fence=%s\n", observed, ordered ? "yes" : "no");
+  return ordered && observed == 173;
+}
+
 bool SampleArrays(Context& c, bool sparse, int fault, bool high_slot = false) {
   auto target = c.device->createTexture(RenderTextureDesc::ColorTarget(kSize, kSize, kFormat));
   auto image0 = c.device->createTexture(RenderTextureDesc::Texture2D(2, 1, 1, kFormat));
@@ -336,7 +386,7 @@ bool SampleArrays(Context& c, bool sparse, int fault, bool high_slot = false) {
 
 int main(int argc, char** argv) {
   const std::string arg = argc > 1 ? argv[1] : "";
-  if (!arg.empty() && arg != "--bad-flip" && arg != "--bad-push" && arg != "--bad-padding" && arg != "--bad-set") return 2;
+  if (!arg.empty() && arg != "--bad-flip" && arg != "--bad-push" && arg != "--bad-padding" && arg != "--bad-set" && arg != "--bad-upload-barrier") return 2;
   Context context;
   if (!context.device || !context.queue) return 2;
   auto failure = std::make_shared<std::atomic<int64_t>>(0);
@@ -361,6 +411,8 @@ int main(int argc, char** argv) {
   std::printf("%s texture binding, rows and push constants\n", binding ? "PASS" : "FAIL"); std::fflush(stdout);
   const bool compute = Compute(context);
   std::printf("%s compute buffer readback\n", compute ? "PASS" : "FAIL"); std::fflush(stdout);
+  const bool upload_compute = UploadToCompute(context, arg == "--bad-upload-barrier");
+  std::printf("%s uploaded texture compute ordering\n", upload_compute ? "PASS" : "FAIL");
   const bool bindless = SampleArrays(context, false, 0);
   std::printf("%s boundless texture and sampler slot 1\n", bindless ? "PASS" : "FAIL"); std::fflush(stdout);
   const bool sparse = SampleArrays(context, true, arg == "--bad-padding" ? 1 : arg == "--bad-set" ? 2 : 0);
@@ -373,5 +425,5 @@ int main(int argc, char** argv) {
   if (never_signaled) context.queue->waitForCommandFence(never_signaled.get());
   const bool lost_wait = never_signaled && native_device->commandBufferError->load() == 4;
   std::printf("%s unsignaled fence returns after Metal failure\n", lost_wait ? "PASS" : "FAIL");
-  return loss && loss_unknown && native_texture && samples && orientation && binding && compute && bindless && sparse && high && lost_wait ? 0 : 1;
+  return loss && loss_unknown && native_texture && samples && orientation && binding && compute && upload_compute && bindless && sparse && high && lost_wait ? 0 : 1;
 }
