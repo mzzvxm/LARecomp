@@ -2,8 +2,11 @@
 #include "temporal_metal.h"
 #import <Metal/Metal.h>
 #include <chrono>
+#include <cstddef>
 #include <cstdio>
+#include <dlfcn.h>
 #include <memory>
+#include <new>
 #include <string>
 #include <thread>
 
@@ -19,7 +22,25 @@ static bool Wait(TemporalBackend& backend, const BackendRequest& request, bool p
   return false;
 }
 
+static void Anchor() {}
+
+// The SDK's libraries allocate every operator new block with a header, so an executable that starts a thread must carry the
+// SDK's operator new and delete (rexglue_link_host_allocator). Without them the system's libc++ frees the thread's own
+// bookkeeping with plain free() when the thread ends, and the process traps after the test has already run.
+static bool OwnsAllocationFunctions() {
+  Dl_info self{}, allocate{}, release{};
+  auto* newFunction = static_cast<void* (*)(std::size_t)>(&::operator new);
+  auto* deleteFunction = static_cast<void (*)(void*) noexcept>(&::operator delete);
+  return dladdr(reinterpret_cast<void*>(&Anchor), &self) &&
+         dladdr(reinterpret_cast<void*>(newFunction), &allocate) && allocate.dli_fbase == self.dli_fbase &&
+         dladdr(reinterpret_cast<void*>(deleteFunction), &release) && release.dli_fbase == self.dli_fbase;
+}
+
 int main(int argc, char** argv) {
+  if (!OwnsAllocationFunctions()) {
+    std::puts("operator new and delete are not this executable's own: link the SDK's host allocator");
+    return 2;
+  }
   @autoreleasepool {
     const bool badWait=argc == 2 && std::string(argv[1]) == "--bad-wait";
     if (argc > 2 || (argc == 2 && !badWait)) return 2;
