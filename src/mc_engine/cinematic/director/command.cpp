@@ -5,9 +5,6 @@
 
 #include <algorithm>
 #include <charconv>
-#if defined(__APPLE__)
-#include "os/from_chars_double_macos.h"
-#endif
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -912,11 +909,7 @@ bool LooksLikeNumber(std::string_view s) {
 
 bool ParseNumberText(std::string_view s, double* v) {
     if (!LooksLikeNumber(s)) return false;
-#if defined(__APPLE__)
-    const auto r = MacFromCharsDouble(s.data(), s.data() + s.size(), *v);
-#else
     const auto r = std::from_chars(s.data(), s.data() + s.size(), *v);
-#endif
     return r.ec == std::errc() && r.ptr == s.data() + s.size() && std::isfinite(*v);
 }
 
