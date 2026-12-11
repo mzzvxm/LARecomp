@@ -1390,6 +1390,26 @@ else()
     target_include_directories(larecomp_settings_ui_test PRIVATE src)
     target_link_libraries(larecomp_settings_ui_test PRIVATE larecomp_tomlplusplus)
 
+    # Exercise the actual debug-page rows through the settings catalog exporter.
+    add_executable(larecomp_debug_renderer_catalog_test EXCLUDE_FROM_ALL
+        src/settings_ui/debug_renderer_catalog_test.cpp src/settings_ui/export.cpp src/os/file_replace.cpp
+        src/mc_engine/menus/debug_menu_pages.cpp)
+    target_compile_features(larecomp_debug_renderer_catalog_test PRIVATE cxx_std_23)
+    target_include_directories(larecomp_debug_renderer_catalog_test PRIVATE src)
+    target_compile_definitions(larecomp_debug_renderer_catalog_test PRIVATE LARECOMP_HAS_GPU)
+    target_link_libraries(larecomp_debug_renderer_catalog_test PRIVATE rex::sdk larecomp_tomlplusplus)
+    rexglue_link_host_allocator(larecomp_debug_renderer_catalog_test)
+    if(MSVC)
+        target_compile_options(larecomp_debug_renderer_catalog_test PRIVATE /Gy /Gw)
+        target_link_options(larecomp_debug_renderer_catalog_test PRIVATE /OPT:REF)
+    elseif(APPLE)
+        target_compile_options(larecomp_debug_renderer_catalog_test PRIVATE -ffunction-sections -fdata-sections)
+        target_link_options(larecomp_debug_renderer_catalog_test PRIVATE -Wl,-dead_strip)
+    else()
+        target_compile_options(larecomp_debug_renderer_catalog_test PRIVATE -ffunction-sections -fdata-sections)
+        target_link_options(larecomp_debug_renderer_catalog_test PRIVATE -Wl,--gc-sections)
+    endif()
+
     # SDL3: LARecomp calls it itself (the controller list, the pad's rumble and hints). One SDL in the process, the SDK's.
     # The SDK has the target SDL3::SDL3-shared in both layouts, and it is what the SDK's own staging of SDL3 tests
     # (_rexglue_stage_sdl): a REXSDK_DIR build gets it from thirdparty/sdl3 (add_subdirectory), a package gets it from SDL3's own
