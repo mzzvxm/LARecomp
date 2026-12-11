@@ -60,6 +60,7 @@
 namespace mc::cinematic::statelog {
 
 constexpr int kMaxCars = 6;     // scene cars in the row (the player's car has its own columns)
+constexpr int kMaxPlayerSlots = 31;  // the racer manager's online slots
 constexpr int kIdChars = 23;    // the longest car id kept
 constexpr int kMatrixWords = 16;
 
@@ -98,10 +99,21 @@ struct CarSample {
     WheelSample wheels;
 };
 
+struct PeerSample {
+    bool ok = false;
+    float x = 0, y = 0, z = 0, heading = 0;
+    std::optional<float> speed;
+};
+
+// The car matrix's back row and position to scene heading and world position.
+// False for an invalid position or a missing horizontal direction.
+bool PeerPoseFromMatrix(const float m[kMatrixWords], PeerSample* out);
+
 struct Sample {
     uint64_t tick = 0;
     std::string mark;
     double wall_ms = 0.0;
+    uint64_t steady_us = 0;  // common steady clock for two processes on the same PC
     uint32_t lost = 0;
     // the scene runner
     int scene_state = 0;
@@ -128,6 +140,7 @@ struct Sample {
     // the scene's cars
     int n_cars = 0;
     CarSample car[kMaxCars];
+    PeerSample peer[kMaxPlayerSlots];  // indexed by the game's racer-manager slot
 };
 
 // The running part of the hashes: the chain carries over from row to row.

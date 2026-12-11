@@ -81,6 +81,7 @@
 #include "mc_engine/camera/camera_trace.h"
 #include "../cinematic/capture_mode.h"
 #include "mc_engine/core/logging.h"
+#include "mc_engine/input/steering_trace.h"
 #include "gpu/performance_card.h"
 
 #if defined(LARECOMP_HAS_GPU)
@@ -271,9 +272,12 @@ extern "C" REX_FUNC(rex_sub_821BDA90) {
 
 REX_EXTERN(__imp__rex_sub_822C1FA8);
 extern "C" REX_FUNC(rex_sub_822C1FA8) {
+    const bool trace = mc::steering_trace::gate.Enabled();
+    if (trace) mc::steering_trace::Begin();
     mc::guest_timing::EnterUpdate();
     __imp__rex_sub_822C1FA8(ctx, base);
     mc::guest_timing::EndUpdate();
+    if (trace) mc::steering_trace::End(base);
 }
 
 // The hand-over's frame-buffer swap: the render thread is idle and draws the

@@ -24950,6 +24950,46 @@ vexptefp = "exact"
 0x822B88B8 = { name = "OpponentManager_LoadOpponentByCarConfig", size = 0x10 }
 
 [[midasm_hook]]
+address = 0x822A29A4
+name = "SteeringFeedbackBegin"
+registers = ["r31", "r3"]
+
+[[midasm_hook]]
+address = 0x822A3834
+name = "SteeringFeedbackSave"
+registers = ["r31"]
+
+[[midasm_hook]]
+address = 0x822A383C
+name = "SteeringFeedbackEncoded"
+registers = ["r31"]
+
+[[midasm_hook]]
+address = 0x822A155C
+name = "SteeringFeedbackRamp"
+registers = ["r31", "f29"]
+
+[[midasm_hook]]
+address = 0x822A1660
+name = "SteeringFeedbackRamp"
+registers = ["r31", "f0"]
+
+[[midasm_hook]]
+address = 0x822A16A0
+name = "SteeringTraceApproach"
+registers = ["f2"]
+
+[[midasm_hook]]
+address = 0x822A16C0
+name = "SteeringTraceRise"
+registers = ["f13"]
+
+[[midasm_hook]]
+address = 0x822A16E4
+name = "SteeringTraceFall"
+registers = ["f13"]
+
+[[midasm_hook]]
 address = 0x822C2F08
 name = "SkipIntro"
 jump_address_on_true = 0x822C2F7C
