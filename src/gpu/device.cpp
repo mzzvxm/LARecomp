@@ -695,6 +695,12 @@ std::unique_ptr<plume::RenderPipeline> Device::CreateGraphicsPipeline(
   const auto metal_start = std::chrono::steady_clock::now();
 #endif
   auto pipeline = backend::CreateGraphicsPipeline(*device_, desc, failure);
+  if (!pipeline) {
+    REXLOG_ERROR("[gpu] graphics pipeline '{}' failed: {}", name ? name : "?", failure);
+    LogThisFailure();  // Rate-limit the follow-up VRAM query and report.
+    ReportCreationFailure("graphics pipeline", name);
+    return nullptr;
+  }
 #if defined(LARECOMP_GPU_HAS_METAL)
   if (ActiveBackend() == Backend::kMetal) {
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - metal_start).count();
@@ -702,12 +708,6 @@ std::unique_ptr<plume::RenderPipeline> Device::CreateGraphicsPipeline(
     metal_shader::RecordFirstPipeline(desc.pixelShader, ms);
   }
 #endif
-  if (!pipeline) {
-    REXLOG_ERROR("[gpu] graphics pipeline '{}' failed: {}", name ? name : "?", failure);
-    LogThisFailure();  // Rate-limit the follow-up VRAM query and report.
-    ReportCreationFailure("graphics pipeline", name);
-    return nullptr;
-  }
   if (vulkan_pipeline_cache_) {
     vulkan_pipeline_cache_->NotePipelineCreated();
   }
@@ -726,12 +726,6 @@ std::unique_ptr<plume::RenderPipeline> Device::CreateComputePipeline(
   const auto metal_start = std::chrono::steady_clock::now();
 #endif
   auto pipeline = device_->createComputePipeline(desc);
-#if defined(LARECOMP_GPU_HAS_METAL)
-  if (ActiveBackend() == Backend::kMetal) {
-    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - metal_start).count();
-    metal_shader::RecordFirstPipeline(desc.computeShader, ms);
-  }
-#endif
   if (backend::IsNullBackedCompute(pipeline.get())) {
     if (LogThisFailure()) {
       REXLOG_ERROR("[gpu] compute pipeline '{}' failed", name ? name : "?");
@@ -739,6 +733,12 @@ std::unique_ptr<plume::RenderPipeline> Device::CreateComputePipeline(
     ReportCreationFailure("compute pipeline", name);
     return nullptr;
   }
+#if defined(LARECOMP_GPU_HAS_METAL)
+  if (ActiveBackend() == Backend::kMetal) {
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - metal_start).count();
+    metal_shader::RecordFirstPipeline(desc.computeShader, ms);
+  }
+#endif
   if (vulkan_pipeline_cache_) {
     vulkan_pipeline_cache_->NotePipelineCreated();
   }
