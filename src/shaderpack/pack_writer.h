@@ -2,7 +2,7 @@
 // ===========================================================================
 // LARecomp shader pack builder -- the v8 pack writer, reader and validator
 // ===========================================================================
-// WritePackFile lays out mcla_shaders.v8.pack exactly as build_shader_pack_v8.py does (mzzvxm):
+// WritePackFile lays out mcla_shaders.v9.pack exactly as build_shader_pack_v8.py does (mzzvxm):
 // header | entries sorted by key | the vertex element words | the blobs, per key in key order
 // DXIL 0, DXIL 1, SPIR-V 0, SPIR-V 1. The constants are pack_format.h's; the reader is
 // src/gpu/shaders.cpp.

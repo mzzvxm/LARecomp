@@ -980,7 +980,7 @@ MUTATIONS = (
     ('game-stage.cmake', 'if(LARECOMP_STREAMLINE_HAS_RR)', 'if(FALSE)'),
     ('cmake/InstallManifest.cmake', 'list(APPEND city_after probe_machine)', ''),
     ('cmake/InstallManifest.cmake', "gpu.rt_tier != 'none'", "gpu.rt_tier == 'none'"),
-    ('cmake/InstallManifest.cmake', 'OUTPUTS ${shader_outputs}', 'OUTPUTS "{shader_pack_dir}/mcla_shaders.v8.pack"'),
+    ('cmake/InstallManifest.cmake', 'OUTPUTS ${shader_outputs}', 'OUTPUTS "{shader_pack_dir}/mcla_shaders.v9.pack"'),
     ('cmake/InstallManifest.cmake', '"actions": @describe_actions@', '"actions": []'),
     ('cmake/InstallManifest.cmake', '"game_root": "@game_root@"', '"game_root": "--other_root={game_root}"'),
     ('cmake/InstallManifest.cmake', '--@debug_menu@=true', '--other_debug=true'),
