@@ -4,6 +4,8 @@
 #include "rt_as_parity_test.cpp"
 #undef main
 #include "rtao_rules.h"
+#include "rtao_trace_clean.h"
+#include "rtao_trace_plant.h"
 namespace {
 using mcla::gpu::rtao::RtAoPush;
 constexpr auto kTextureFlags = RenderTextureFlag::STORAGE | RenderTextureFlag::UNORDERED_ACCESS;
@@ -174,7 +176,8 @@ bool RunTrace(RenderDevice& d, const std::vector<char>& code) {
     push.slots[3]=1u|(3u<<4u)|(128u<<12u)|(1u<<24u);
     push.sizes[0]=push.sizes[1]=push.sizes[2]=push.sizes[3]=1;
     push.trace[1]=test==0?0u:test==3?1u:0x80u;
-    push.lens[0]=push.lens[1]=0.001f; push.lens[2]=5; push.lens[3]=50;
+    // The farther triangle must also lie within the sampled bounded ray.
+    push.lens[0]=push.lens[1]=0.001f; push.lens[2]=50; push.lens[3]=50;
     push.look[2]=5;
     push.box_min[0]=push.box_min[1]=push.box_min[2]=1;
     if (test==4) {
@@ -214,13 +217,17 @@ bool RunTrace(RenderDevice& d, const std::vector<char>& code) {
 }
 } // namespace
 int main(int argc,char** argv) {
-  if (argc!=2) return 2;
+  if (argc > 2 || (argc == 2 && std::strcmp(argv[1], "--plant-miss") != 0)) {
+    std::fprintf(stderr, "usage: %s [--plant-miss]\n", argv[0]);
+    return 2;
+  }
   if (!EnableD3D12Validation()) return 1;
   auto render_interface=CreateD3D12Interface();
   auto device=render_interface ? render_interface->createDevice("") : nullptr;
   if (!device || !device->getCapabilities().rayQuery) return Fail("ray query device") ? 0 : 1;
-  std::ifstream file(argv[1],std::ios::binary);
-  const std::vector<char> code((std::istreambuf_iterator<char>(file)),{});
+  const auto* data = argc == 2 ? rtao_trace_plant : rtao_trace_clean;
+  const size_t size = argc == 2 ? sizeof(rtao_trace_plant) : sizeof(rtao_trace_clean);
+  const std::vector<char> code(data, data + size);
   const bool pass=!code.empty() && RunTrace(*device,code);
   return pass && CheckD3D12Validation(*device) ? 0 : 1;
 }
