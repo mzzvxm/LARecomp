@@ -4,6 +4,10 @@ namespace larecomp::settings {
 
 template <typename SetDefault>
 void ApplyRuntimeDefaults(SetDefault set_default) {
+#if defined(__APPLE__)
+  set_default("mcla_gpu_upscaler", "metalfx");
+  set_default("mcla_gpu_metalfx_mode", "quality");
+#endif
   // The title's memory cap: the SDK's largest value, 512 MiB, instead of its default of 480. The game takes 477 MiB of title
   // memory when it starts, the same under any cap, and the SDK counts every later allocation and every new guest thread's
   // stack against the cap. Under 480 that leaves 3 MiB for the whole session: an online join with large mods loaded ran out,
