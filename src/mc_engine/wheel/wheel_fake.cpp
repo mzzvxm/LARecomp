@@ -64,6 +64,7 @@
 
 #include "../cinematic/freecam_runtime.h"
 #include "mc_engine/input/input_state.h"
+#include "mc_engine/input/pad_diagnostics.h"
 #include "mc_engine/input/synthetic_start.h"
 #include "../keyboard_native.h"
 #include "../hooks/hooks_internal.h"
@@ -151,6 +152,25 @@ constexpr uint32_t kStLx = 8;
 constexpr uint32_t kStLy = 10;
 constexpr uint32_t kStRx = 12;
 constexpr uint32_t kStRy = 14;
+
+// Constructed first so it sees the final result after the other pad scopes have returned.
+struct PadDiagnosticsScope {
+    uint8_t* base;
+    uint32_t user, state;
+    uint64_t& result;
+    ~PadDiagnosticsScope() {
+        auto& diag = larecomp::pad_diagnostics::counters;
+        if (!diag.Enabled()) return;
+        const bool valid = user == 0 && base && state && result == 0;
+        larecomp::pad_diagnostics::Sticks sticks{};
+        if (valid) {
+            sticks = {int16_t(RdU16(base, state + kStLx)), int16_t(RdU16(base, state + kStLy)),
+                      int16_t(RdU16(base, state + kStRx)), int16_t(RdU16(base, state + kStRy))};
+        }
+        const auto now = std::chrono::steady_clock::now().time_since_epoch();
+        diag.Poll(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(now).count()), user, valid, sticks);
+    }
+};
 constexpr uint16_t kBtnLb = 0x0100;
 constexpr uint16_t kBtnRb = 0x0200;
 
@@ -269,6 +289,7 @@ extern "C" REX_FUNC(rex_sub_8275CB70) {
 extern "C" REX_FUNC(rex_sub_8275CB78) {
     const uint32_t user = ctx.r3.u32;
     const uint32_t state = ctx.r4.u32;
+    PadDiagnosticsScope pad_diag{base, user, state, ctx.r3.u64};
     // When this function ends (the SDK's state, the dead zones and any test pad done) a flying free camera takes the pad and clears the game's copy.
     mc::cinematic::FreecamPadScope freecam_pad(base, user, state, ctx.r3.u64);
     // Synthetic pad input goes in after the activity check and the keyboard steering ramp.
