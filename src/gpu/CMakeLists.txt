@@ -1459,6 +1459,20 @@ if("METAL" IN_LIST LARECOMP_GPU_BACKENDS)
         "$<TARGET_PROPERTY:plume,INTERFACE_INCLUDE_DIRECTORIES>")
     target_link_libraries(larecomp_metal_render_test PRIVATE plume rex::sdk spirv-cross-msl spirv-cross-glsl spirv-cross-core)
     add_dependencies(larecomp_metal_render_test larecomp_host_shaders_test)
+    # Plume's window wrapper (plume_apple.mm, compiled here under AddressSanitizer instead of linked from plume, so a
+    # block that reads the freed wrapper fails every time) against a stand-in window: nothing is shown. Run it with
+    # ASAN_OPTIONS=abort_on_error=0, or AddressSanitizer aborts on macOS and the abort can raise the crash dialog.
+    enable_language(OBJCXX)
+    add_executable(larecomp_plume_cocoa_window_test EXCLUDE_FROM_ALL plume_cocoa_window_test.mm
+        "${CMAKE_SOURCE_DIR}/thirdparty/plume/plume_apple.mm")
+    target_include_directories(larecomp_plume_cocoa_window_test PRIVATE "${CMAKE_SOURCE_DIR}/thirdparty/plume")
+    if(PLUME_APPLE_RETINA_ENABLED)
+        target_compile_definitions(larecomp_plume_cocoa_window_test PRIVATE PLUME_APPLE_RETINA_ENABLED)
+    endif()
+    target_compile_options(larecomp_plume_cocoa_window_test PRIVATE -fsanitize=address -fno-omit-frame-pointer -g)
+    target_link_options(larecomp_plume_cocoa_window_test PRIVATE -fsanitize=address)
+    target_link_libraries(larecomp_plume_cocoa_window_test PRIVATE
+        "-framework Foundation" "-framework CoreFoundation" "-framework IOKit" "-framework AppKit")
 endif()
 
 # larecomp_gpu_host_shader(<stem> <profile> [SOURCE <hlsl stem>] [HLSL_VERSION <year>]
