@@ -84,6 +84,7 @@ RenderFormat PoolFormat(nrd::Format format) {
     case nrd::Format::RG8_UNORM: return RenderFormat::R8G8_UNORM;
     case nrd::Format::RGBA8_UNORM: return RenderFormat::R8G8B8A8_UNORM;
     case nrd::Format::R16_UINT: return RenderFormat::R16_UINT;
+    case nrd::Format::R16_UNORM: return RenderFormat::R16_UNORM;
     case nrd::Format::R16_SFLOAT: return RenderFormat::R16_FLOAT;
     case nrd::Format::R32_UINT: return RenderFormat::R32_UINT;
     case nrd::Format::R32_SFLOAT: return RenderFormat::R32_FLOAT;
@@ -250,6 +251,13 @@ std::unique_ptr<NrdDispatch> NrdDispatch::CreateSigma(
   const nrd::SigmaSettings settings;
   return Create(device, format, api, std::move(module), width, height,
                 nrd::Denoiser::SIGMA_SHADOW, &settings, {}, log, nullptr);
+}
+
+std::unique_ptr<NrdDispatch> NrdDispatch::CreateOcclusion(
+    RenderDevice& device, RenderShaderFormat format, NrdApi api, std::shared_ptr<const void> module,
+    uint16_t width, uint16_t height, const nrd::ReblurSettings& settings, std::ostream* log) {
+  return Create(device, format, api, std::move(module), width, height,
+                nrd::Denoiser::REBLUR_DIFFUSE_OCCLUSION, &settings, {}, log, nullptr);
 }
 
 std::unique_ptr<NrdDispatch> NrdDispatch::Create(
@@ -481,6 +489,18 @@ std::unique_ptr<NrdDispatch::Frame> NrdDispatch::RecordSigma(
       {IN_MV, planes.motion}, {IN_NORMAL_ROUGHNESS, planes.normal_roughness}, {IN_VIEWZ, planes.view_z},
       {IN_PENUMBRA, planes.penumbra}, {OUT_SHADOW_TRANSLUCENCY, planes.output, true}};
   return RecordPasses(list, common, {resources, planes.output}, options, &settings, history_free);
+}
+
+std::unique_ptr<NrdDispatch::Frame> NrdDispatch::RecordOcclusion(
+    RenderCommandList& list, const nrd::CommonSettings& common, const NrdOcclusionPlanes& planes,
+    const NrdRecordOptions& options) {
+  if (state_->denoiser != nrd::Denoiser::REBLUR_DIFFUSE_OCCLUSION)
+    return Fail(state_->log, "expected occlusion REBLUR instance");
+  using enum nrd::ResourceType;
+  const ExternalResource resources[] = {
+      {IN_MV, planes.motion}, {IN_NORMAL_ROUGHNESS, planes.normal_roughness}, {IN_VIEWZ, planes.view_z},
+      {IN_DIFF_HITDIST, planes.hit_distance}, {OUT_DIFF_HITDIST, planes.output, true}};
+  return RecordPasses(list, common, {resources, planes.output}, options);
 }
 
 std::unique_ptr<NrdDispatch::Frame> NrdDispatch::RecordPasses(
