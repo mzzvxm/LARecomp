@@ -1,15 +1,17 @@
 #include "settings/runtime_defaults.h"
 
+#include <array>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 
 #include <rex/setting.h>
 #include <rex/settings_registry.h>
 #include <rex/types.h>
-#if defined(LARECOMP_MAC_NATIVE_ONLY)
 #include "settings/mac_renderer.h"
-#endif
 
 namespace {
 
@@ -30,13 +32,11 @@ class UpscaleSettings final : public rex::SettingOwner {
 };
 #endif
 
-#if defined(LARECOMP_MAC_NATIVE_ONLY)
 class GpuSettings final : public rex::SettingOwner {
  public:
   GpuSettings() : SettingOwner("gpu") {}
   REX_SETTING(std::string, driver, "larecomp", "GPU driver");
 };
-#endif
 
 bool Check(bool condition, const char* description) {
   std::printf("%s %s\n", condition ? "PASS" : "FAIL", description);
@@ -63,19 +63,53 @@ int main() {
   bool passed = Check(applied && runtime.title_memory_mb.Get() == 512 &&
                           runtime.title_memory_mb.GetLayer() == rex::SettingLayer::kTitle,
                       "the game's default title memory cap is 512 MiB");
-#if defined(LARECOMP_MAC_NATIVE_ONLY)
-  GpuSettings gpu;
-  passed &= Check(registry.Register(gpu).has_value(), "register GPU driver");
-  passed &= Check(registry.SetText(rex::SettingLayer::kFile, "gpu.driver", "vulkan").has_value(),
-                  "load saved Vulkan driver");
-  std::string warned;
-  passed &= Check(larecomp::settings::LockMacNativeRenderer(registry, [&](const auto& value) { warned = value; }).has_value() &&
-                      warned == "vulkan" && gpu.driver.Get() == "larecomp",
-                  "saved Vulkan driver reports and falls back to native");
-  (void)registry.SetText(rex::SettingLayer::kFile, "gpu.driver", "vulkan");
-  passed &= Check(gpu.driver.Get() == "larecomp", "SDK file reload cannot restore Vulkan");
-  registry.Unregister(gpu);
-#endif
+  using larecomp::settings::BatchMode;
+  constexpr std::array modes{BatchMode::kNone, BatchMode::kBuildShaderPacks, BatchMode::kPrecachePipelines,
+                             BatchMode::kBuildCityPack, BatchMode::kBuildCityHit, BatchMode::kCheckCityHit,
+                             BatchMode::kProbeMachine};
+  constexpr std::array names{"game", "shader packs", "pipeline precache", "city pack", "city hit",
+                             "check city hit", "machine probe"};
+  for (size_t i = 0; i < modes.size(); ++i) {
+    for (const char* saved : {"vulkan", "any", "none", "larecomp"}) {
+      GpuSettings gpu;
+      bool ok = registry.Register(gpu).has_value();
+      ok &= registry.SetText(rex::SettingLayer::kFile, "gpu.driver", saved).has_value();
+      std::string warned;
+      ok &= larecomp::settings::LockMacNativeRenderer(registry, modes[i],
+                                                      [&](const auto& value) { warned = value; }).has_value();
+      const char* expected = modes[i] == BatchMode::kNone ? "larecomp" : "none";
+      ok &= gpu.driver.Get() == expected;
+      if (modes[i] == BatchMode::kNone) ok &= warned == (std::string(saved) == "larecomp" ? "" : saved);
+      (void)registry.SetText(rex::SettingLayer::kFile, "gpu.driver", saved);
+      ok &= gpu.driver.Get() == expected;
+      (void)registry.SetText(rex::SettingLayer::kEnvironment, "gpu.driver", saved);
+      ok &= gpu.driver.Get() == expected;
+      (void)registry.SetText(rex::SettingLayer::kCommandLine, "gpu.driver", saved);
+      ok &= gpu.driver.Get() == expected;
+      std::printf("%s native-only %s with saved %s and later settings layers\n", ok ? "PASS" : "FAIL", names[i], saved);
+      passed &= ok;
+      registry.Unregister(gpu);
+    }
+  }
+  {
+    const auto file = std::filesystem::temp_directory_path() /
+        ("larecomp-native-renderer-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".toml");
+    const std::string original = "[gpu]\ndriver = \"vulkan\"\n";
+    { std::ofstream output(file, std::ios::binary); output << original; }
+    GpuSettings gpu;
+    bool ok = registry.Register(gpu).has_value();
+    ok &= registry.Load(file, rex::SettingLayer::kFile).has_value();
+    ok &= larecomp::settings::LockMacNativeRenderer(registry, BatchMode::kBuildShaderPacks,
+                                                    [](const auto&) {}).has_value();
+    ok &= gpu.driver.Get() == "none";
+    std::ifstream input(file, std::ios::binary);
+    const std::string contents((std::istreambuf_iterator<char>(input)), {});
+    ok &= contents == original;
+    input.close();
+    std::filesystem::remove(file);
+    passed &= Check(ok, "batch lock leaves the player's settings file unchanged");
+    registry.Unregister(gpu);
+  }
 #if defined(__APPLE__)
   passed &= Check(upscale.mcla_gpu_upscaler.Get() == "metalfx" &&
                       upscale.mcla_gpu_metalfx_mode.Get() == "quality",

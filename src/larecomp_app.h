@@ -38,11 +38,12 @@
 #include "gpu/gfx_preset.h"
 #include "machine_facts/machine_facts.h"
 #include "settings/cli_rules.h"
+#include "settings/batch_mode.h"
 
 class LarecompApp final : public rex::app::TitleApp, private rex::ui::IUIEventListener {
  public:
   // What a command line action asks for instead of a game: the launcher's setup runs them, one process each (or --build_shader_packs and --build_city_pack on one command line).
-  enum class BatchMode : uint8_t { kNone, kBuildShaderPacks, kPrecachePipelines, kBuildCityPack, kBuildCityHit, kCheckCityHit, kProbeMachine };
+  using BatchMode = larecomp::settings::BatchMode;
 
   LarecompApp();
   ~LarecompApp() override;
