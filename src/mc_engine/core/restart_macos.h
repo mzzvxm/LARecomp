@@ -26,6 +26,20 @@ inline std::optional<MacProcessIdentity> MacIdentity(int pid, std::uint64_t seco
 }
 
 #if defined(__APPLE__)
+inline const char* MacHandoffFailure(linux_handoff::HandoffStatus status) {
+  using S = linux_handoff::HandoffStatus;
+  switch (status) {
+    case S::MalformedToken: return "The restart command has an invalid handoff token.";
+    case S::DuplicateToken: return "The restart command has more than one handoff token.";
+    case S::IdentityMismatch: return "The previous game's process identity did not match the restart token.";
+    case S::TimedOut: return "The game that was restarting is still running.";
+    case S::CheckFailed: return "Could not verify the previous game's process.";
+    case S::NoHandoff:
+    case S::Exited: return "";
+  }
+  return "The restart handoff failed.";
+}
+
 inline std::optional<proc_bsdinfo> MacProcessInfo(int pid) {
   proc_bsdinfo info{};
   if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != sizeof(info) ||
@@ -50,6 +64,8 @@ inline linux_handoff::ProcessResult MacUninspectable(int signal_error) {
 inline linux_handoff::ProcessResult MacProbe(linux_handoff::ProcessIdentity expected) {
   namespace h = linux_handoff;
   if (expected.pid == getpid()) return {h::ProcessState::IdentityMismatch};
+  // A readable process record does not imply permission to signal that process.
+  if (kill(expected.pid, 0) != 0) return MacUninspectable(errno);
   if (const auto info = MacProcessInfo(expected.pid)) {
     if (const auto actual = MacIdentity(expected.pid, info->pbi_start_tvsec, info->pbi_start_tvusec)) {
       if (actual->started != expected.start_ticks) return {h::ProcessState::IdentityMismatch};

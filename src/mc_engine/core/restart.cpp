@@ -248,8 +248,10 @@ bool WaitForRestartedGame() {
       [](std::chrono::steady_clock::duration delay) { std::this_thread::sleep_for(delay); });
   if (result.status == handoff::HandoffStatus::NoHandoff) return false;
   if (result.status == handoff::HandoffStatus::Exited) return true;
-  std::fprintf(stderr, "LARecomp: restart handoff failed (status %d, error %d). Close any running game and start again.\n",
-               static_cast<int>(result.status), result.error);
+  std::fprintf(stderr, "LARecomp: %s Close any running game, then start the game normally.\n",
+               restart::MacHandoffFailure(result.status));
+  if (result.status == handoff::HandoffStatus::CheckFailed)
+    std::fprintf(stderr, "LARecomp: process check error %d.\n", result.error);
   std::fflush(stderr);
   std::_Exit(1);
 }
