@@ -105,7 +105,11 @@ class Device {
   // Why each backend that was tried could not be started, one line each in plain words ("Direct3D
   // 12 on <graphics card>: it offers shader model 5.1 and the shaders need 6.0"), for the message
   // the player is shown when none starts. Empty when nothing was refused. Kept after Shutdown.
+#if defined(LARECOMP_GPU_HAS_METAL)
+  std::string refusals() const { std::lock_guard lock(refusals_mutex_); return refusals_; }
+#else
   const std::string& refusals() const { return refusals_; }
+#endif
 
   // Validated creation. Null on failure, never a null-backed wrapper. `name`
   // becomes the debug name (RenderDoc, PIX, validation messages) where Plume
@@ -258,6 +262,9 @@ class Device {
   std::unique_ptr<plume::RenderCommandQueue> queue_;
   std::unique_ptr<VulkanPipelineCache> vulkan_pipeline_cache_;
   std::string backend_info_;
+#if defined(LARECOMP_GPU_HAS_METAL)
+  mutable std::mutex refusals_mutex_;
+#endif
   std::string refusals_;
   Backend requested_backend_ = kDefaultBackend;
   bool debug_layer_ = false;
