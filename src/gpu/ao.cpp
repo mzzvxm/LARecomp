@@ -2878,6 +2878,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     rtao_in.interior = rtao::InsideBox(camera, top_level.player_box, rtao::kCabinPad);
     rtao_in.cockpit = interior_camera::IsCockpit(CurrentRenderedCameraRig());
     rtao_in.frame = frame_;
+    rtao_in.paired_distance = rtao_->WantsNrd();
     plan.rtao = rtao_->PlanFrame(rtao_in, top_level, plan.SharedGi());
   }
   const bool screen_ao = plan.occlusion && plan.rtao.screen_pass;
@@ -3241,8 +3242,11 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
       }
     }
     RtAo::FilterInputs rtao_filter_in;
-    rtao_filter_in.ours = !rtao_->raw_frame() && !shared;
-    if (rtao_filter_in.ours) {
+    rtao_filter_in.ours = !rtao_->raw_frame() && !shared && !rtao_in.paired_distance;
+    rtao_filter_in.nrd = rtao_in.paired_distance;
+    rtao_filter_in.nrd_camera = trigger_camera_valid_ ? &trigger_camera_ : nullptr;
+    std::copy_n(frame_jitter_, 2, rtao_filter_in.jitter);
+    if (rtao_filter_in.ours || rtao_filter_in.nrd) {
       FrameCameraNow(&rtao_filter_in.camera, temporal::MainDepthSamples(summary.source_key));
       HistoryUse motion;
       motion.on = FrameMotion(&motion.motion, &motion.pose, &rtao_filter_in.cut) && !rtao_filter_in.cut;
@@ -3250,6 +3254,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
         uint32_t slot = kNoSlot;
         RecordVehicleTable(list, motion, &slot);
         if (VehicleTableNow(&rtao_filter_in.vehicles)) {
+          rtao_filter_in.vehicle_table = &vehicle_table_;
           list->barriers(plume::RenderBarrierStage::GRAPHICS_AND_COMPUTE,
                          plume::RenderTextureBarrier(vehicle_table_.texture.get(), plume::RenderTextureLayout::SHADER_READ));
         }
@@ -3295,6 +3300,9 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
         list->barriers(plume::RenderBarrierStage::GRAPHICS_AND_COMPUTE, guides, 4);
         // CHECK: typed UAV-to-pixel handoff and motion noise on both backends.
         DrawPass(list, output, shared_pipeline, filter);
+        denoiser::Outcome shared_route;
+        shared_route.owned = true;
+        rtao_->TrackRoute(shared_route);
         rtao_->filtered_ = &output;
         rtao_->shared_history_index_ ^= 1u;
         rtao_->shared_history_valid_ = true;

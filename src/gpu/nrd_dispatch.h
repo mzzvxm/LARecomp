@@ -13,6 +13,14 @@
 
 namespace mcla::gpu {
 
+inline void ConfigureWorldAoReblur(nrd::ReblurSettings& settings) {
+  settings.diffusePrepassBlurRadius = 0.0f;
+  settings.minBlurRadius = 0.0f;
+  settings.maxBlurRadius = 2.0f;
+  settings.maxFastAccumulatedFrameNum = settings.maxAccumulatedFrameNum;
+  settings.enableAntiFirefly = false;
+}
+
 // A skipped decision has no accumulation mode and should not be recorded.
 [[nodiscard]] std::optional<nrd::AccumulationMode> NrdAccumulationModeFor(
     nrd::Denoiser denoiser, denoiser_history::Mode mode);
@@ -58,6 +66,14 @@ struct NrdSigmaPlanes {
   NrdPlane view_z;
   NrdPlane penumbra;
   // SIGMA reads its encoded output as history when stabilization is enabled.
+  NrdPlane output;
+};
+
+struct NrdOcclusionPlanes {
+  NrdPlane motion;
+  NrdPlane normal_roughness;
+  NrdPlane view_z;
+  NrdPlane hit_distance;
   NrdPlane output;
 };
 
@@ -149,6 +165,10 @@ class NrdDispatch {
       plume::RenderDevice& device, plume::RenderShaderFormat format, NrdApi api,
       std::shared_ptr<const void> module, uint16_t width, uint16_t height,
       std::ostream* log = nullptr);
+  static std::unique_ptr<NrdDispatch> CreateOcclusion(
+      plume::RenderDevice& device, plume::RenderShaderFormat format, NrdApi api,
+      std::shared_ptr<const void> module, uint16_t width, uint16_t height,
+      const nrd::ReblurSettings& settings, std::ostream* log = nullptr);
   ~NrdDispatch();
 
   // Failure records no NRD commands and returns no output. The caller owns the
@@ -165,6 +185,9 @@ class NrdDispatch {
   std::unique_ptr<Frame> RecordSigma(plume::RenderCommandList& list, const nrd::CommonSettings& common,
                                     const nrd::SigmaSettings& settings, const NrdSigmaPlanes& planes,
                                     const NrdRecordOptions& options = {}, bool history_free = false);
+  // The input and output planes carry normalized hit distance, not radiance.
+  std::unique_ptr<Frame> RecordOcclusion(plume::RenderCommandList& list, const nrd::CommonSettings& common,
+                                        const NrdOcclusionPlanes& planes, const NrdRecordOptions& options = {});
 
  private:
   struct ExternalPlanes;

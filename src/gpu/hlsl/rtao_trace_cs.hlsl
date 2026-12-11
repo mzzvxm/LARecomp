@@ -6,6 +6,7 @@
 #include "car_rt_common.hlsli"
 #include "car_rt_refl_common.hlsli"
 #include "city_hit_alpha.hlsli"
+#include "rtao_alpha_rules.hlsli"
 #include "gbuffer_common.hlsli"
 #include "rtao_common.hlsli"
 #include "interior_camera_rules.hlsli"
@@ -29,6 +30,10 @@ RWTexture2D<float4> g_normal : register(u2, space4);
 #endif
 RWTexture2D<float2> g_id_share : register(u3, space4);
 RWByteAddressBuffer g_stats : register(u4, space4);
+#ifdef __spirv__
+[[vk::image_format("r32f")]]
+#endif
+RWTexture2D<float> g_distance : register(u5, space4);
 
 static const uint kCityMask = 0x80u;
 static const uint kInstanceCity = 0x800000u;
@@ -59,15 +64,28 @@ uint Pcg(uint v) {
   return (word >> 22u) ^ word;
 }
 
-bool AcceptCandidate(uint mode, bool known, float alpha, float reference, float hash) {
-  if (mode == 3u && known)
-    return CityHitAlphaBlocks(alpha, reference);
-  if (mode == 0u)
-    return false;
-  if (mode == 1u)
-    return true;
-  return hash < 0.5;
+bool RtAoDistanceAccept(uint candidate, uint geometry, uint primitive, float2 bary, float distance,
+                        float footprint, float spread, uint salt) {
+  const uint mode = (g_push.slots.w >> kFlagAlphaShift) & 3u;
+  const float reference = float((g_push.slots.w >> kFlagAlphaRefShift) & 255u) * (1.0 / 255.0);
+  bool known = false;
+  float alpha = 1.0;
+  if (mode == 3u && (candidate & kInstanceCity) != 0u) {
+    const CityHitAlpha hit = CityHitAlphaOfCandidate(candidate, geometry, primitive, bary,
+                                                      footprint + distance * spread);
+    known = hit.known != 0u;
+    alpha = hit.alpha;
+  }
+  const float hash = float(Pcg(salt ^ Pcg(candidate ^ Pcg(primitive))) >> 8) * (1.0 / 16777216.0);
+  return AcceptCandidate(mode, known, alpha, reference, hash);
 }
+
+bool RtAoDistanceSelfHit(uint instance, uint geometry, uint primitive, float2 bary, float3x4 object_to_world,
+                         float3 direction, uint own_instance, uint own_primitive, float3 normal) {
+  return SelfHit(instance, primitive, bary, object_to_world, direction, own_instance, own_primitive, normal);
+}
+
+#include "rtao_distance_query.hlsli"
 
 bool Blocked(float3 origin, float3 direction, float t_min, float t_max, uint mask,
              float footprint, float spread, uint salt, bool own, uint instance, uint primitive, float3 normal) {
@@ -205,6 +223,7 @@ bool SkipMatureRay(uint2 pixel, uint id, float3 position) {
 
 void TracePixel(uint2 pixel) {
   const uint flags = g_push.slots.w;
+  const bool distance_on = (flags & kFlagDistance) != 0u;
   const uint2 size = g_push.sizes.zw;
   const uint2 traced = g_push.sizes.xy;
   const uint2 first = all((size + 1u) / 2u == traced) ? pixel * 2u : (pixel * size) / traced;
@@ -237,15 +256,15 @@ void TracePixel(uint2 pixel) {
     if (abs(depths[j] - mean) < abs(depths[guide] - mean))
       guide = j;
   }
-  const float guide_depth = spread <= kHalfSurfaceShare * mean + kHalfSurfaceFloor ? mean : depths[guide];
+  const float guide_depth = !distance_on && spread <= kHalfSurfaceShare * mean + kHalfSurfaceFloor ? mean : depths[guide];
   const float3 guide_position = ViewPos(float2(coords[guide]) + 0.5, float2(size), guide_depth);
   const uint id = VehicleId(coords[guide], g_push.slots.z, bits[guide]);
   g_depth[pixel] = asfloat((asuint(guide_depth) & ~1u) | (bits[guide] & 1u));
-  g_normal[pixel] = float4(SurfaceNormal(coords[guide], guide_depth, guide_position), 1.0);
 
   const uint sample_index = RtAoSubpixel(int(pixel.x), int(pixel.y), g_push.trace.x);
-  uint trace_sample = sample_index;
-  if ((flags & kRtAoMatchGuide) != 0u && sample_index != guide) {
+  // The distance and its normal/depth guide must refer to the same surface.
+  uint trace_sample = distance_on ? guide : sample_index;
+  if (!distance_on && (flags & kRtAoMatchGuide) != 0u && sample_index != guide) {
     // Keep rotating through taps that represent the guide's surface.
     const uint sample_id = VehicleId(coords[sample_index], g_push.slots.z, bits[sample_index]);
     const float tolerance = kHalfSurfaceShare * depths[guide] + kHalfSurfaceFloor;
@@ -260,8 +279,13 @@ void TracePixel(uint2 pixel) {
                       Inside(guide_position, g_push.box_min.xyz, g_push.box_max.xyz, g_push.look.w));
   // SafeRange is a world-space sphere bounded by the nearest missing hi sector.
   const bool judged = t > 0.0 && length(p) <= g_push.lens.w && length(guide_position) <= g_push.lens.w && !cabin;
+  // In distance mode, retain which depth tap supplied the receiver guide.
+  g_normal[pixel] = float4(SurfaceNormal(coords[guide], guide_depth, guide_position),
+                           distance_on ? (judged ? float(guide + 1u) : 0.0f) : 1.0f);
   const bool stats = (flags & kFlagStats) != 0u;
   g_id_share[pixel] = float2(float(id), judged ? 1.0 : 0.0);
+  if (distance_on)
+    g_distance[pixel] = kRtAoDistanceInvalid;
   if (!judged) {
     g_signal[pixel] = float4(1.0, 0.0, 0.0, 1.0);
     if (stats)
@@ -270,7 +294,7 @@ void TracePixel(uint2 pixel) {
   }
 
   // Keep coverage and the guide alive even when reusing a reprojected sample.
-  if (SkipMatureRay(pixel, id, ViewPos(float2(pixel) + 0.5f, float2(traced), guide_depth))) {
+  if (!distance_on && SkipMatureRay(pixel, id, ViewPos(float2(pixel) + 0.5f, float2(traced), guide_depth))) {
     g_signal[pixel] = float4(1.0, 1.0, 0.0, 1.0);
     return;
   }
@@ -297,6 +321,11 @@ void TracePixel(uint2 pixel) {
   const float alpha_noise = BlueNoiseFrame(int(pixel.x), int(pixel.y), 0u,
                                           RtAoNoiseSample(g_push.trace.x, 3u), kBlueNoiseR2StepA);
   const uint alpha_seed = uint(alpha_noise * 16777216.0) ^ asuint(g_push.box_min.w);
+  // The legacy rays stratify the hemisphere. Pick one stratum uniformly for
+  // the paired distance rather than always taking the one nearest the normal.
+  uint distance_ray = 0u;
+  if (distance_on)
+    distance_ray = RtAoDistancePick(int(pixel.x), int(pixel.y), g_push.trace.x, rays);
   float3 tangent, bitangent;
   Frame(n, tangent, bitangent);
   uint hits = 0u, queries = 0u;
@@ -311,6 +340,11 @@ void TracePixel(uint2 pixel) {
     const float ray_length = reach * (1.0 - sqrt(u));
     const uint salt = alpha_seed ^ Pcg(k);
     const float limit = shorten_car ? min(ray_length, car_reach) : ray_length;
+    if (distance_on && k == distance_ray) {
+      const float distance_limit = shorten_car ? min(reach, car_reach) : reach;
+      g_distance[pixel] = RtAoDistanceRay(origin, direction, distance_limit, reach, g_push.trace.y,
+                                           kCityMask, footprint, 0.08, salt, own, instance, primitive, n, lift);
+    }
     bool hit = limit > 0.0 && Blocked(origin, direction, 0.0, limit, g_push.trace.y, footprint, 0.08,
                                       salt, own, instance, primitive, n);
     queries += limit > 0.0 ? 1u : 0u;
@@ -318,6 +352,8 @@ void TracePixel(uint2 pixel) {
       hit = Blocked(origin, direction, limit, ray_length, kCityMask, footprint, 0.08, salt, false, 0u, 0u, n);
       ++queries;
     }
+    if (distance_on && k == distance_ray)
+      g_distance[pixel] = hit ? max(0.0f, g_distance[pixel]) : kRtAoDistanceMiss;
     hits += hit ? 1u : 0u;
   }
   if (stats) {

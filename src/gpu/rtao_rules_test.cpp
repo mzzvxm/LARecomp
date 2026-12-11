@@ -89,6 +89,17 @@ void PlanChecks() {
 }
 
 void RuleChecks() {
+  using O = rtao::NrdFrameOutput;
+  Check(rtao::ChooseNrdFrameOutput(true, false) == O::kRecorded &&
+        rtao::ChooseNrdFrameOutput(true, true) == O::kRecorded, "recorded NRD output takes precedence");
+  Check(rtao::ChooseNrdFrameOutput(false, true) == O::kPrevious, "failed NRD frame retains submitted output");
+  Check(rtao::ChooseNrdFrameOutput(false, false) == O::kRaw, "first failed NRD frame uses the raw trace");
+  for (unsigned bits = 0; bits < 8; ++bits) {
+    Check(rtao::UseSharedFilter(bits & 1, bits & 2, bits & 4) == (bits == 2),
+          "shared denoiser runs only when wanted without an available NRD route");
+    Check(rtao::KeepNrdOutput(bits & 1, bits & 2, bits & 4) == (bits == 7),
+          "previous NRD output survives recreation only at the same size and reach");
+  }
   for (uint32_t bits = 0; bits < 16; ++bits) {
     Check(rtao::UseQuarterAt4k(bits & 1, 2160, bits & 2, bits & 4, bits & 8) == (bits == 3),
           "quarter-size experiment needs the switch and automatic scale in an exterior non-raw frame");
@@ -219,8 +230,11 @@ void ShaderPins(const std::filesystem::path& gpu) {
   const std::string common = Read(gpu / "hlsl/rtao_common.hlsli");
   const std::string trace = Read(gpu / "hlsl/rtao_trace_cs.hlsl");
   const std::string surface = Read(gpu / "hlsl/rtao_surface.hlsli");
+  const std::string self_hit = Read(gpu / "hlsl/rtao_self_hit.hlsli");
   const std::string car_shader = Read(gpu / "hlsl/car_rt_ao_cs.hlsl");
   const std::string host = Read(gpu / "rtao.cpp");
+  Check(rtao::kFlagDistance == (1u << 24) && common.find("kFlagDistance = 1u << 24") != std::string::npos,
+        "paired distance flag agrees between host and shader");
   for (const char* pin : {"kFlagRaysShift = 0", "kFlagAlphaShift = 4", "kFlagAlphaRefShift = 12", "kFlagMs = 1u << 6",
                           "kFlagRaw = 1u << 7", "kFlagCheckOpen = 1u << 8", "kFlagCheckClosed = 1u << 9",
                           "kFlagInterior = 1u << 10", "kFlagBlue = 1u << 11", "kFlagStats = 1u << 28", "kMinAbove = 0.08",
@@ -234,7 +248,7 @@ void ShaderPins(const std::filesystem::path& gpu) {
     Check(trace.find(pin) != std::string::npos, pin);
   }
   Check(surface.find("0.006 + 3.0 * footprint + 0.001 * depth") != std::string::npos, "trace lift");
-  Check(surface.find("kSelfCos = 0.85") != std::string::npos && surface.find("dot(hit_normal, own_normal) > kSelfCos") != std::string::npos,
+  Check(self_hit.find("kSelfCos = 0.85") != std::string::npos && self_hit.find("dot(hit_normal, own_normal) > kSelfCos") != std::string::npos,
         "same-instance self hit cosine");
   Check(surface.find("kSnapFootprint = 0.75;") != std::string::npos, "vehicle snap uses the car pass's footprint");
   for (const char* start : {"float3 ViewPos(", "float3 NormalFromDepth(", "void Frame(", "bool Snap("}) {
