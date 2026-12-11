@@ -38,6 +38,8 @@ class MetalBackend final : public TemporalBackend {
     device_ = native;
     status_.state = BackendState::kAvailable;
     status_.provider = "MetalFX";
+    status_.metalfx_modes = MetalFxModeMask([MTLFXTemporalScalerDescriptor supportedInputContentMinScaleForDevice:native],
+                                            [MTLFXTemporalScalerDescriptor supportedInputContentMaxScaleForDevice:native]);
     worker_ = std::thread([this] { Work(); });
   }
   BackendStatus Status() const override { std::lock_guard lock(mu_); return status_; }
@@ -119,17 +121,21 @@ class MetalBackend final : public TemporalBackend {
   }
 
  private:
-  struct Slot { BackendRequest request; uint64_t generation = 0; bool wanted = false; bool building = false; std::shared_ptr<Context> ready; };
+  struct Slot { BackendRequest request; uint64_t generation = 0; bool wanted = false; bool building = false; bool refused = false; std::shared_ptr<Context> ready; };
   void Set(int index, const BackendRequest& request) {
     std::lock_guard lock(mu_);
     auto& slot=slots_[index];
+    if (slot.ready && slot.ready->request == request) {
+      if (!(slot.request == request)) { ++slot.generation; slot.wanted=false; slot.building=false; slot.refused=false; }
+      return;
+    }
     if (status_.failed || !worker_.joinable() || (slot.wanted && slot.request == request) ||
-        (slot.ready && slot.ready->request == request)) return;
-    slot.request=request; slot.wanted=true; slot.building=false; slot.ready.reset(); ++slot.generation; cv_.notify_one();
+        (slot.refused && slot.request == request)) return;
+    slot.request=request; slot.wanted=true; slot.building=false; slot.refused=false; status_.reason.clear(); ++slot.generation; cv_.notify_one();
   }
   void Clear(int index) {
     std::lock_guard lock(mu_);
-    auto& slot=slots_[index]; ++slot.generation; slot.wanted=false; slot.building=false; slot.ready.reset();
+    auto& slot=slots_[index]; ++slot.generation; slot.wanted=false; slot.building=false; slot.refused=false; slot.ready.reset();
   }
   bool Has(int index, const BackendRequest& request) const {
     std::lock_guard lock(mu_);
@@ -140,10 +146,11 @@ class MetalBackend final : public TemporalBackend {
       int index; uint64_t generation; BackendRequest request;
       {
         std::unique_lock lock(mu_);
-        cv_.wait(lock, [this] { return stop_ || (slots_[0].wanted && !slots_[0].building && !slots_[0].ready) ||
-                                               (slots_[1].wanted && !slots_[1].building && !slots_[1].ready); });
+        auto pending = [](const Slot& slot) { return slot.wanted && !slot.building &&
+            (!slot.ready || !(slot.ready->request == slot.request)); };
+        cv_.wait(lock, [this, &pending] { return stop_ || pending(slots_[0]) || pending(slots_[1]); });
         if (stop_) return;
-        index = slots_[0].wanted && !slots_[0].building && !slots_[0].ready ? 0 : 1;
+        index = pending(slots_[0]) ? 0 : 1;
         auto& slot=slots_[index]; slot.building=true; generation=slot.generation; request=slot.request;
       }
       @autoreleasepool {
@@ -160,8 +167,9 @@ class MetalBackend final : public TemporalBackend {
         auto& slot=slots_[index];
         if (slot.generation != generation || !slot.wanted) continue;
         slot.building=false;
-        if (context->scaler) slot.ready=std::move(context);
-        else { slot.wanted=false; status_.failed=true; status_.state=BackendState::kUnavailable; status_.reason="MetalFX scaler creation failed"; }
+        if (context->scaler) { slot.ready=std::move(context); status_.reason.clear(); }
+        else { slot.wanted=false; slot.refused=true; status_.reason="MetalFX scaler creation refused";
+               if (uint32_t(request.mode) < kFsrModeCount) status_.metalfx_modes &= ~(1u << uint32_t(request.mode)); }
       }
     }
   }

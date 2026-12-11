@@ -424,6 +424,7 @@ struct UpscalerAvailability {
 #if defined(__APPLE__)
   bool metalfx_probed = false;
   bool metalfx = false;
+  uint32_t metalfx_modes = 0;
 #endif
   bool probed = false;  // the FidelityFX answers (fsr31, fsr4) are final
   bool fsr31 = false;   // can run on this PC: listed under Upscaling
