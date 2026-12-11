@@ -5,6 +5,24 @@
 #include <string>
 #include <vector>
 
+#if defined(_WIN32)
+#include "mc_engine/menus/debug_menu.h"
+#include <cstdlib>
+
+// The catalog only reads row data. COFF also links the unused action methods;
+// fail if the test ever starts invoking one of those methods.
+namespace larecomp {
+std::vector<DebugCvarChange> NonDefaultDebugCvars() { std::abort(); }
+const char* CvarSourceName(cvar::Source) { std::abort(); }
+namespace cvar {
+std::string GetFlagByName(std::string_view) { std::abort(); }
+bool SetFlagByName(std::string_view, std::string_view) { std::abort(); }
+const FlagEntry* GetFlagInfo(std::string_view) { std::abort(); }
+void ResetToDefault(std::string_view) { std::abort(); }
+}  // namespace cvar
+}  // namespace larecomp
+#endif
+
 int main() {
     using namespace larecomp::settings_ui;
     int count = 0;
