@@ -9,6 +9,7 @@
 
 #include "host_shader_test_spirv.inc"
 #include "metal_shader_fixture.spirv.h"
+#include "metal_shader_sample_fixture.spirv.h"
 
 namespace plume { std::unique_ptr<RenderInterface> CreateMetalInterface(); }
 namespace {
@@ -32,6 +33,11 @@ int main(int argc, char** argv) {
     const auto set = std::to_string(i);
     layout_ok = layout_ok && has(("spvDescriptorSetBuffer" + set + "& spvDescriptorSet" + set + " [[buffer(" + set + ")]]").c_str());
   }
+  const auto one_set = mcla::gpu::metal_shader::Convert(g_metal_shader_sample_fixture_spirv,
+      sizeof(g_metal_shader_sample_fixture_spirv), "main", version);
+  layout_ok = layout_ok && one_set.error.empty() && one_set.source.find("[[buffer(8)]]") != std::string::npos &&
+      one_set.source.find("spvDescriptorSetBuffer0") != std::string::npos &&
+      one_set.source.find("spvDescriptorSetBuffer1") == std::string::npos;
   std::printf("%s converter layout and entry fixture %s\n", layout_ok ? "PASS" : "FAIL", fixture.error.c_str());
   unsigned count = 0, failed = 0;
   std::vector<double> elapsed;
@@ -74,10 +80,14 @@ int main(int argc, char** argv) {
 } while (false);
 #include "host_shader_test_spirv.inc"
 #undef MCLA_GPU_CHECK_HOST_SHADER
+  size_t generated = 0;
+#define MCLA_GPU_CHECK_HOST_SHADER(stem, ext) ++generated;
+#include "host_shader_test_spirv.inc"
+#undef MCLA_GPU_CHECK_HOST_SHADER
   std::sort(elapsed.begin(), elapsed.end());
   const double median = elapsed.empty() ? 0 : elapsed[elapsed.size() / 2];
   const double slowest = elapsed.empty() ? 0 : elapsed.back();
   std::printf("SUMMARY version=%u total=%u passed=%u failed=%u median_ms=%.3f slowest_ms=%.3f total_ms=%.3f\n",
               version, count, count - failed, failed, median, slowest, Ms(Clock::now() - total));
-  return layout_ok && count == 225 && failed == 0 ? 0 : 1;
+  return layout_ok && generated != 0 && count == generated && failed == 0 ? 0 : 1;
 }
