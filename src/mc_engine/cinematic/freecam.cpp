@@ -6,9 +6,6 @@
 
 #include <algorithm>
 #include <charconv>
-#if defined(__APPLE__)
-#include "os/from_chars_double_macos.h"
-#endif
 #include <cmath>
 #include <cstdio>
 #include <system_error>
@@ -244,11 +241,7 @@ bool ParseDouble(std::string_view s, double* out) {
     if (s.empty()) return false;
     const char* first = s.data();
     const char* last = s.data() + s.size();
-#if defined(__APPLE__)
-    const auto r = MacFromCharsDouble(first, last, *out);
-#else
     const auto r = std::from_chars(first, last, *out);
-#endif
     return r.ec == std::errc() && r.ptr == last && std::isfinite(*out);
 }
 
