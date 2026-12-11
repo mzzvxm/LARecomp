@@ -256,7 +256,8 @@ void TemporalSystem::Initialize(Device& device, FrameRing& frames, HostPasses& p
 #if defined(__APPLE__)
   metalfx_ = MakeMetalBackend();
   metalfx_->Probe(device, frames);
-  PublishMetalFxAvailability(true, metalfx_->Status().state == BackendState::kAvailable);
+  { const auto status = metalfx_->Status();
+    PublishMetalFxAvailability(true, status.state == BackendState::kAvailable, status.metalfx_modes); }
 #endif
 #if defined(_WIN32)
   xess_probe_enabled_ = XeSSSrProbeEnabled(true);
@@ -522,7 +523,7 @@ void TemporalSystem::ReadUpscalerChoice() {
 #if defined(__APPLE__)
   if (metalfx_) {
     const auto status = metalfx_->Status();
-    PublishMetalFxAvailability(true, status.state == BackendState::kAvailable && !status.failed);
+    PublishMetalFxAvailability(true, status.state == BackendState::kAvailable && !status.failed, status.metalfx_modes);
   }
 #endif
   settings_ = ReadUpscalerSettings();

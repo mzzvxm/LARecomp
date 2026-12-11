@@ -594,7 +594,13 @@ fallback_values = [
 when = "d.shown_upscaler == 'metalfx'"
 label = "METALFX MODE"
 setting = "mcla_gpu_metalfx_mode"
-values_ref = "fsr_modes"
+values = [
+  { id = "native_aa", label = "NATIVE AA (100%)", when = "contains(live.metalfx_modes, 'native_aa')" },
+  { id = "quality", label = "QUALITY (67%)", when = "contains(live.metalfx_modes, 'quality')" },
+  { id = "balanced", label = "BALANCED (59%)", when = "contains(live.metalfx_modes, 'balanced')" },
+  { id = "performance", label = "PERFORMANCE (50%)", when = "contains(live.metalfx_modes, 'performance')" },
+  { id = "ultra_performance", label = "ULTRA PERF. (33%)", when = "contains(live.metalfx_modes, 'ultra_performance')" },
+]
 
 [[rows.PM_RxGpuUpscMode.variants]]
 when = "d.shown_upscaler == 'fsr31'"
