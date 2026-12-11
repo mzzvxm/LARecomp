@@ -245,12 +245,14 @@ void TestDestroyWhileTheMainQueueRuns() {
     plume::CocoaWindow* window = new plume::CocoaWindow((__bridge void*)fake);
     CallFromRenderThread(window, 20);
 
-    std::thread destroyer([&] { delete window; });
+    std::thread destroyer([&] {
+      delete window;
+      [fake release];
+    });
     DrainMainQueue();
     destroyer.join();
 
-    // Everything the CocoaWindow queued ran or was dropped: the window can go.
-    [fake release];
+    // The owner has released its reference while queued blocks may still be running.
     DrainMainQueue();
   }
 }
