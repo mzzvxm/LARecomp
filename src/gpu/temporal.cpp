@@ -576,6 +576,13 @@ void TemporalSystem::ReadUpscalerChoice() {
           // choice is saved; the pause menu says RESTART and offers it. What the game runs goes on:
           // UpdatePath says which path (the line "keeps ... until the restart").
         } else {
+#if defined(__APPLE__)
+          if (settings_.upscaler == Upscaler::kMetalFx) {
+            const auto status = chosen_backend->Status();
+            REXLOG_INFO("{} {} is chosen but this PC cannot run it: treated as off (the choice is kept): {}",
+                        kPrefix, UpscalerName(settings_.upscaler), MetalFxUnavailableReason(status));
+          } else
+#endif
           REXLOG_INFO("{} {} is chosen but this PC cannot run it{}: treated as off (the choice is "
                       "kept)",
                       kPrefix, UpscalerName(settings_.upscaler),

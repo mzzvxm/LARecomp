@@ -1,9 +1,15 @@
 #pragma once
 
+#include <string_view>
+
 #include "temporal_backend.h"
 #include "upscale_modes.h"
 
 namespace mcla::gpu {
+
+inline std::string_view MetalFxUnavailableReason(const BackendStatus& status) {
+  return status.reason.empty() ? std::string_view("reason unavailable") : std::string_view(status.reason);
+}
 
 // MetalFX reports RenderTarget in outputTextureUsage, in addition to shader writes.
 inline constexpr plume::RenderTextureFlags OutputFlagsFor(Upscaler upscaler) {
