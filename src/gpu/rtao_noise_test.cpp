@@ -60,6 +60,29 @@ int main() {
   }
   check(RtAoNoiseSample(1, 3) == ((3u << 20) | 1u) && RtAoNoiseSample(0x100000, 3) == (3u << 20), "eight lanes above a 20-bit frame");
   check(RtAoNoiseSample(41, 5) + 1 == RtAoNoiseSample(42, 5), "a lane steps one sample a frame");
+  // The carrier selects one existing ray. Its share must converge to the
+  // bounded visibility of all strata at each pixel, not just across the tile.
+  for (unsigned rays : {2u, 3u, 4u}) {
+    for (int y = 0; y < 32; y += 8) for (int x = 0; x < 32; x += 8) {
+      for (float height : {0.1f, 0.25f, 0.5f}) {
+        double all = 0.0, selected = 0.0;
+        constexpr unsigned frames = 8192;
+        for (unsigned f = 0; f < frames; ++f) {
+          const unsigned pick = RtAoDistancePick(x, y, f, rays);
+          for (unsigned k = 0; k < rays; ++k) {
+            const auto noise = RtAoRayNoise(x, y, f, k);
+            const float above = std::sqrt(1.0f - (float(k) + noise.y) / float(rays));
+            const float u = (float((k * 3u + 1u) % rays) +
+                             std::fmod(noise.y * 5.0f + noise.x * 3.0f, 1.0f)) / float(rays);
+            const bool hit = height < above * (1.0f - std::sqrt(u));
+            all += hit ? 1.0 / double(rays) : 0.0;
+            if (pick == k) selected += hit ? 1.0 : 0.0;
+          }
+        }
+        check(std::abs(all - selected) / frames < 0.035, "selected ray keeps per-pixel bounded visibility");
+      }
+    }
+  }
   // Low-frequency peaks would draw broad stripes. Test both channels in two
   // frames, over the noise's unit-circle embedding, where it is periodic in value.
   for (const unsigned frame : {0u, 1237u}) {
