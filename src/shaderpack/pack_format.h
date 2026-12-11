@@ -95,6 +95,7 @@ inline constexpr uint32_t kEntryDxil0 = 24;
 inline constexpr uint32_t kEntryDxil1 = 40;
 inline constexpr uint32_t kEntrySpirv0 = 56;
 inline constexpr uint32_t kEntrySpirv1 = 72;
+inline constexpr uint32_t kVariantEntrySpirv = 72;
 
 inline constexpr uint32_t kBlobRecordBytes = 16;  // offset u32 | size u32 | fnv u64
 
