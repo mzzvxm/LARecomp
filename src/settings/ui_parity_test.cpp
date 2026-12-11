@@ -424,6 +424,8 @@ void MetalFxRows(const RuleBook& rules) {
     Check(std::find(ids.begin(), ids.end(), "metalfx") != ids.end(), "METALFX", "available on macOS");
     Check(f.Row("PM_RxGpuUpscMode").Field("setting").value_or(std::string_view{}) == "mcla_gpu_metalfx_mode",
           "METALFX", "separate quality setting");
+    f.S("mcla_gpu_metalfx_mode", "quality");
+    f.Label("PM_RxGpuUpscMode", "quality", "", "QUALITY (67%)");
     f.State("PM_RxGpuAa", false, " (MetalFX ON)");
     f.State("PM_RxMsaa", false, " (MetalFX ON)");
 #if defined(__APPLE__)
