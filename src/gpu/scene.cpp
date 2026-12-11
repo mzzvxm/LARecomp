@@ -14,7 +14,7 @@
 
 #if defined(_WIN32)
 #include <intrin.h>
-#else
+#elif !defined(__APPLE__) || !defined(__aarch64__)
 #include <x86intrin.h>
 #endif
 
@@ -721,13 +721,23 @@ void Scene::ApplyRenderCpu() {
 
 void Scene::LapStart() {
   if (profile_) {
-    lap_ = __rdtsc();
+    lap_ =
+#if defined(__APPLE__) && defined(__aarch64__)
+        cycles::Now();
+#else
+        __rdtsc();
+#endif
   }
 }
 
 void Scene::Lap(Stage stage) {
   if (profile_) {
-    const uint64_t now = __rdtsc();
+    const uint64_t now =
+#if defined(__APPLE__) && defined(__aarch64__)
+        cycles::Now();
+#else
+        __rdtsc();
+#endif
     stage_cycles_[size_t(stage)] += now - lap_;
     lap_ = now;
   }
