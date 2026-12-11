@@ -396,5 +396,8 @@ void PublishUpscalerSwitching(bool switching);
 // The upscaler the settings choose was refused for want of video memory and something else runs (gpu.h
 // UpscalerAvailability::no_room).
 void PublishUpscalerNoRoom(bool no_room);
+#if defined(__APPLE__)
+void PublishMetalFxAvailability(bool probed, bool available);
+#endif
 
 }  // namespace mcla::gpu

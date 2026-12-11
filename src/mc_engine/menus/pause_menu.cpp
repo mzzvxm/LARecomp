@@ -1,6 +1,7 @@
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include "mc_engine/core/restart.h"
 #include "settings/immortal.h"
+#include "os/platform_name.h"
 #include "mc_engine/core/world_detail.h"
 #include "pause_menu.h"
 #include "mc_engine/gameplay/carbon_parts.h"
@@ -2272,11 +2273,7 @@ class PauseRuleEnv final : public expr::Env {
         using Value = expr::Value;
         const auto text = [](std::string_view value) { return Value::String(std::string(value)); };
         if (path == "os.name") {
-#if defined(_WIN32)
-            return text("windows");
-#else
-            return text("linux");
-#endif
+            return text(larecomp::os::PlatformName());
         }
         if (path == "os.exclusive_fullscreen") return Value::Bool(mcla::display::ExclusiveSupported());
         if (path == "os.live_window_resize") return Value::Bool(mcla::display::LiveResize());
@@ -2361,6 +2358,9 @@ class PauseRuleEnv final : public expr::Env {
             const auto a = gpu::GetUpscalerAvailability();
             if (path == "features.upscalers.fsr31") return Value::Bool(a.fsr31);
             if (path == "features.upscalers.fsr4") return Value::Bool(a.fsr4);
+#if defined(__APPLE__)
+            if (path == "live.metalfx_available") return Value::Bool(a.metalfx_probed && a.metalfx);
+#endif
             if (path == "features.upscalers.dlss")
                 return text(a.dlss ? "ready" : a.dlss_needs_setup ? "needs_setup" :
                             a.dlss_after_restart ? "after_restart" : "no");
@@ -2379,9 +2379,13 @@ class PauseRuleEnv final : public expr::Env {
                 return Value::List(std::move(modes));
             }
             if (path == "live.xess_sr_running") return Value::Bool(a.running == gpu::Upscaler::kXeSS);
-            if (path == "live.active_upscaler")
+            if (path == "live.active_upscaler") {
+#if defined(__APPLE__)
+                if (a.running == gpu::Upscaler::kMetalFx) return text("metalfx");
+#endif
                 return text(a.running == gpu::Upscaler::kFsr31 ? "fsr31" : a.running == gpu::Upscaler::kFsr4 ? "fsr4" :
                             a.running == gpu::Upscaler::kDlss ? "dlss" : a.running == gpu::Upscaler::kXeSS ? "xess" : "off");
+            }
             if (path == "features.upscalers.dlss_modes_refused") {
                 std::vector<Value> refused;
                 for (int i = 0; i < int(gpu::UpscaleMode::kCount); ++i) {
