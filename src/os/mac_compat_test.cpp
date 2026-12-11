@@ -4,6 +4,7 @@
 #include "mc_engine/core/restart_macos.h"
 #include "os/process_vm_readv_macos.h"
 #include "os/capture_host_macos.h"
+#include "os/dev_scratch_macos.h"
 
 #include <chrono>
 #include <cstring>
@@ -42,5 +43,11 @@ int main() {
   local = {dst, 8};
   if (process_vm_readv(getpid(), &local, 1, &source, 1, 0) == 8) return 6;
   if (process_vm_readv(getpid(), &local, 0, &source, 1, 0) != -1 || errno != EINVAL) return 7;
+  if (larecomp::os::ScratchRangeWritable(region + page - 4, 8)) return 12;
+  if (!larecomp::os::MakeScratchWritable(region + page - 4, 8)) return 13;
+  if (!larecomp::os::ScratchRangeWritable(region + page - 4, 8)) return 14;
+  region[page] = 'z';
+  if (region[page] != 'z') return 15;
+  if (larecomp::os::MakeScratchWritable(region, 0)) return 16;
   return munmap(region, page * 2) != 0;
 }

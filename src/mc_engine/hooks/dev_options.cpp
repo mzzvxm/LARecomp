@@ -13,6 +13,9 @@
 #include <iterator>
 #include <string>
 #include <vector>
+#if defined(__APPLE__)
+#include "os/dev_scratch_macos.h"
+#endif
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -104,6 +107,8 @@ static bool EnsureDebugScratchWritable() {
             a = uint32_t(end);
         }
         return true;
+#elif defined(__APPLE__)
+        return larecomp::os::ScratchRangeWritable(base + lo, hi - lo);
 #else
         return false;
 #endif
@@ -130,6 +135,16 @@ static bool EnsureDebugScratchWritable() {
         state = State::kOk;
         LARECOMP_APP_INFO("[DbgOpt] scratch 0x{:08X}-0x{:08X} writable (host, was 0x{:X})",
                           lo, hi, uint32_t(old));
+        return true;
+    }
+#endif
+
+#if defined(__APPLE__)
+    // The XEX arena is not always tracked by the guest heap. The guest code
+    // is recompiled, so these host pages do not need execute permission.
+    if (larecomp::os::MakeScratchWritable(base + lo, hi - lo)) {
+        state = State::kOk;
+        LARECOMP_APP_INFO("[DbgOpt] scratch 0x{:08X}-0x{:08X} writable (host)", lo, hi);
         return true;
     }
 #endif
