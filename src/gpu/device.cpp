@@ -132,6 +132,9 @@ Device::~Device() {
 }
 
 void Device::Refuse(const std::string& what) {
+#if defined(LARECOMP_GPU_HAS_METAL)
+  const std::lock_guard lock(refusals_mutex_);
+#endif
   const std::string line =
       std::string(ActiveBackend() == Backend::kD3D12 ? "Direct3D 12" :
                   ActiveBackend() == Backend::kVulkan ? "Vulkan" : "Metal") + what;
@@ -574,7 +577,12 @@ std::unique_ptr<plume::RenderShader> Device::CreateShader(const void* data, uint
     if (!work) return nullptr;
     std::string error;
     auto shader = metal_shader::Create(device_.get(), data, size, entry_point, name, names_, error);
-    if (!shader) Refuse(std::string(": shader '") + (name ? name : "?") + "': " + error);
+    if (!shader) {
+      const auto first = error.substr(0, error.find('\n'));
+      REXLOG_ERROR("[gpu] Metal shader '{}' failed: {}", name ? name : "?", first);
+      REXLOG_DEBUG("[gpu] Metal shader '{}' full error: {}", name ? name : "?", error);
+      Refuse(std::string(": shader '") + (name ? name : "?") + "': " + first);
+    }
     return shader;
   }
 #endif
