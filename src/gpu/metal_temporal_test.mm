@@ -1,0 +1,124 @@
+#include <plume_metal.h>
+#include "temporal_metal.h"
+#import <Metal/Metal.h>
+#include <chrono>
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <thread>
+
+namespace plume { std::unique_ptr<RenderInterface> CreateMetalInterface(); }
+using namespace mcla::gpu;
+
+static bool Wait(TemporalBackend& backend, const BackendRequest& request, bool prepared) {
+  for (int i=0; i<1000; ++i) {
+    if (prepared ? backend.PreparedReady(request) : backend.Ready(request)) return true;
+    if (backend.Status().failed) return false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  return false;
+}
+
+int main(int argc, char** argv) {
+  @autoreleasepool {
+    const bool badWait=argc == 2 && std::string(argv[1]) == "--bad-wait";
+    if (argc > 2 || (argc == 2 && !badWait)) return 2;
+    auto api=plume::CreateMetalInterface();
+    auto device=api ? api->createDevice("") : nullptr;
+    auto* nativeDevice=dynamic_cast<plume::MetalDevice*>(device.get());
+    if (!nativeDevice || !nativeDevice->mtl) return 2;
+    id<MTLDevice> native=(__bridge id<MTLDevice>)(void*)nativeDevice->mtl;
+    auto backend=MakeMetalBackendForTest(device.get());
+    BackendRequest first, next;
+    first.render_size[0]=first.render_size[1]=64; first.output_size[0]=first.output_size[1]=128;
+    next=first; next.render_size[0]=next.render_size[1]=48; next.output_size[0]=next.output_size[1]=96;
+    next.mode=UpscaleMode::kQuality;
+    backend->Request(first);
+    if (!Wait(*backend, first, false)) { std::printf("first scaler: %s\n", backend->Status().reason.c_str()); return 2; }
+    backend->Prepare(next);
+    if (!Wait(*backend, next, true) || !backend->Ready(first)) return 2;
+    auto queue=device->createCommandQueue(plume::RenderCommandListType::DIRECT);
+    auto list=queue ? queue->createCommandList() : nullptr;
+    auto* metalList=dynamic_cast<plume::MetalCommandList*>(list.get());
+    id<MTLCommandQueue> overwriteQueue=[native newCommandQueue];
+    if (!metalList || !overwriteQueue) return 2;
+
+    auto frame = [&](unsigned size, bool race) {
+      auto make=[&](plume::RenderFormat format) {
+        return device->createTexture(plume::RenderTextureDesc::Texture2D(size,size,1,format));
+      };
+      auto color=make(plume::RenderFormat::R16G16B16A16_FLOAT);
+      auto depth=make(plume::RenderFormat::R32_FLOAT);
+      auto motion=make(plume::RenderFormat::R16G16_FLOAT);
+      auto output=device->createTexture(plume::RenderTextureDesc::ColorTarget(size*2,size*2,
+          plume::RenderFormat::R16G16B16A16_FLOAT, {}, nullptr, plume::RenderTextureFlag::UNORDERED_ACCESS));
+      auto nativeTexture=[](const auto& texture) -> id<MTLTexture> {
+        return (__bridge id<MTLTexture>)(void*)plume::GetMetalTexture(texture.get());
+      };
+      id<MTLTexture> c=nativeTexture(color), d=nativeTexture(depth), m=nativeTexture(motion), o=nativeTexture(output);
+      if (!c || !d || !m || !o) return -1.0;
+      id<MTLBuffer> red=[native newBufferWithLength:size*size*8 options:MTLResourceStorageModeShared];
+      id<MTLBuffer> green=[native newBufferWithLength:size*size*8 options:MTLResourceStorageModeShared];
+      id<MTLBuffer> depths=[native newBufferWithLength:size*size*4 options:MTLResourceStorageModeShared];
+      id<MTLBuffer> motions=[native newBufferWithLength:size*size*4 options:MTLResourceStorageModeShared];
+      id<MTLBuffer> result=[native newBufferWithLength:size*size*4*8 options:MTLResourceStorageModeShared];
+      if (!red || !green || !depths || !motions || !result) return -1.0;
+      for (unsigned i=0; i<size*size; ++i) {
+        auto* r=static_cast<_Float16*>(red.contents); auto* g=static_cast<_Float16*>(green.contents);
+        r[i*4]=1; r[i*4+1]=0; r[i*4+2]=0; r[i*4+3]=1;
+        g[i*4]=0; g[i*4+1]=1; g[i*4+2]=0; g[i*4+3]=1;
+        static_cast<float*>(depths.contents)[i]=0.5f;
+        static_cast<_Float16*>(motions.contents)[i*2]=0; static_cast<_Float16*>(motions.contents)[i*2+1]=0;
+      }
+      id<MTLSharedEvent> uploaded=[native newSharedEvent], gate=[native newSharedEvent], finished=[native newSharedEvent];
+      if (!uploaded || !gate || !finished) return -1.0;
+      list->begin();
+      id<MTLCommandBuffer> cb=(__bridge id<MTLCommandBuffer>)(void*)metalList->mtl;
+      metalList->checkActiveBlitEncoder();
+      id<MTLBlitCommandEncoder> blit=(__bridge id<MTLBlitCommandEncoder>)(void*)metalList->activeBlitEncoder;
+      auto upload=[&](id<MTLBlitCommandEncoder> encoder,id<MTLBuffer> source,id<MTLTexture> target,unsigned pitch) {
+        [encoder copyFromBuffer:source sourceOffset:0 sourceBytesPerRow:pitch sourceBytesPerImage:pitch*size
+                    sourceSize:MTLSizeMake(size,size,1) toTexture:target destinationSlice:0 destinationLevel:0
+             destinationOrigin:MTLOriginMake(0,0,0)];
+      };
+      upload(blit,red,c,size*8); upload(blit,depths,d,size*4); upload(blit,motions,m,size*4);
+      metalList->endOtherEncoders(plume::EncoderType::None); metalList->activeType=plume::EncoderType::None;
+      [cb encodeSignalEvent:uploaded value:1]; [cb encodeWaitForEvent:gate value:1];
+      TemporalInputs inputs;
+      inputs.render_size[0]=inputs.render_size[1]=size; inputs.output_size[0]=inputs.output_size[1]=size*2;
+      inputs.color.texture=color.get(); inputs.depth.texture=depth.get(); inputs.motion.texture=motion.get(); inputs.output.texture=output.get();
+      inputs.reset=true;
+      if (!backend->Upscale(list.get(), inputs)) return -1.0;
+      [cb encodeSignalEvent:finished value:1];
+      metalList->checkActiveBlitEncoder();
+      blit=(__bridge id<MTLBlitCommandEncoder>)(void*)metalList->activeBlitEncoder;
+      [blit copyFromTexture:o sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0)
+                 sourceSize:MTLSizeMake(size*2,size*2,1) toBuffer:result destinationOffset:0
+      destinationBytesPerRow:size*2*8 destinationBytesPerImage:size*size*4*8];
+      list->end(); queue->executeCommandLists(list.get());
+      if (size == 64 && !backend->Commit(next)) {
+        gate.signaledValue=1; [cb waitUntilCompleted]; return -1.0;
+      }
+      id<MTLCommandBuffer> overwrite=[overwriteQueue commandBuffer];
+      [overwrite encodeWaitForEvent:uploaded value:1];
+      if (!race) [overwrite encodeWaitForEvent:finished value:1];
+      id<MTLBlitCommandEncoder> overwriter=[overwrite blitCommandEncoder];
+      upload(overwriter,green,c,size*8); [overwriter endEncoding]; [overwrite commit];
+      if (race) [overwrite waitUntilCompleted];
+      gate.signaledValue=1;
+      [cb waitUntilCompleted]; [overwrite waitUntilCompleted];
+      if (cb.status != MTLCommandBufferStatusCompleted || overwrite.status != MTLCommandBufferStatusCompleted) return -1.0;
+      const auto* pixels=static_cast<const _Float16*>(result.contents);
+      return double(pixels[((size*2)*(size)+(size))*4]);
+    };
+
+    // Hold frame one on the GPU while switching contexts, then check its result.
+    // The second frame uses the new size and a fresh history.
+    const double oldFrame=frame(64,badWait);
+    if (backend->Ready(first) || !backend->Ready(next)) return 2;
+    const double newFrame=frame(48,false);
+    backend->Shutdown();
+    std::printf("old_red=%f new_red=%f bad_wait=%d\n",oldFrame,newFrame,badWait);
+    return oldFrame < 0.8 || newFrame < 0.8;
+  }
+}
