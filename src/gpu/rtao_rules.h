@@ -120,6 +120,15 @@ constexpr bool KeepHistory(bool previous_ours, bool consecutive, bool same_size,
 }
 
 enum class NrdFrameOutput : uint8_t { kRecorded, kPrevious, kRaw };
+struct NrdPrepareInput {
+  bool ready;
+  bool start_failed;
+};
+constexpr NrdPrepareInput CheckNrdPrepareInput(bool available, uint32_t width, uint32_t height, float reach) {
+  if (!available) return {false, true};
+  if (!width || !height || width > UINT16_MAX || height > UINT16_MAX || !(reach > 0)) return {false, false};
+  return {true, false};
+}
 class NrdStartGate {
  public:
   bool unavailable() const { return unavailable_; }
