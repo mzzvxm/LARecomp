@@ -1518,7 +1518,6 @@ size_t Pipelines::LoadFile(const std::filesystem::path& path, Backend backend, b
   // (Semantic names go to names_ as they are read; a discarded file leaves a
   // few unused strings there.)
   std::vector<std::unique_ptr<StoredLayout>> layouts;
-  uint32_t restored_locations = 0;
   for (uint32_t i = 0; i < header.layout_count; ++i) {
     uint64_t hash = 0;
     uint32_t element_count = 0;
@@ -1559,17 +1558,6 @@ size_t Pipelines::LoadFile(const std::filesystem::path& path, Backend backend, b
     if (XXH3_64bits(bytes.data(), bytes.size()) != hash) {
       return discard("a layout does not match its hash");
     }
-    // Lists made with the compact-location translator can share this cache
-    // version. Recover the v8 mapping from the semantics before deduplicating
-    // the layouts. This preserves each attribute's stream, format and offset.
-    //
-    if (vertex_input_locations::RestoreFixedLocations(s->elements)) {
-      bytes.clear();
-      SerializeLayout(s->elements.data(), s->elements.size(), s->slots.data(), s->slots.size(),
-                      bytes);
-      s->hash = XXH3_64bits(bytes.data(), bytes.size());
-      ++restored_locations;
-    }
     layouts.push_back(std::move(s));
   }
   // The count is checked against what is left of the file before a vector of that size is made: a damaged header must not ask for billions of records (cache_file_check.h).
@@ -1582,24 +1570,16 @@ size_t Pipelines::LoadFile(const std::filesystem::path& path, Backend backend, b
       return discard("a record is cut short or names no layout");
     }
   }
-  // Kept: the layouts not known yet, then the records not known yet.
-  std::vector<uint32_t> layout_of_file;  // file layout index -> stored_layouts_
-  for (std::unique_ptr<StoredLayout>& s : layouts) {
-    const auto known = stored_layout_index_.find(s->hash);
-    if (known != stored_layout_index_.end()) {
-      layout_of_file.push_back(known->second);
-      continue;
-    }
-    layout_of_file.push_back(uint32_t(stored_layouts_.size()));
-    stored_layout_index_.emplace(s->hash, uint32_t(stored_layouts_.size()));
-    stored_layouts_.push_back(std::move(s));
-  }
+  // A file layout may be used by several shaders. Resolve and intern a copy
+  // for each signature, since compact locations depend on the whole shader.
+  std::vector<std::unordered_map<uint64_t, uint32_t>> resolved(layouts.size());
+  std::vector<ShaderStore::VertexElement> vertex_elements;
   size_t added = 0;
   uint32_t dropped = 0;
+  uint32_t remapped = 0;
   uint32_t zeroed = 0;
   uint32_t refs_cleared = 0;
   for (Record r : records) {
-    r.layout = layout_of_file[r.layout];
     // A shader the pack no longer has: the pipeline cannot be made. Nor can one with a variant word of the
     // variant pack (the HDR scene's tone map, the bloom's Gaussians, a composed shader: ps_variant or vs_variant 2 and up)
     // while that pack is not loaded or lacks that word of that shader. A record that an older build wrote has the
@@ -1613,6 +1593,48 @@ size_t Pipelines::LoadFile(const std::filesystem::path& path, Backend backend, b
       ++dropped;
       continue;
     }
+    const StoredLayout& original = *layouts[r.layout];
+    const uint64_t original_hash = (uint64_t(r.key.reserved) << 32) | r.key.input_layout;
+    if (record_vs->stage != ShaderStore::Stage::kVertex || original_hash != original.hash) {
+      ++dropped;
+      continue;
+    }
+    auto [entry, inserted] = resolved[r.layout].try_emplace(record_vs->key, kNoLayout);
+    if (inserted) {
+      auto candidate = std::make_unique<StoredLayout>(original);
+      shaders_->GetVertexElements(*record_vs, vertex_elements);
+      const auto match = vertex_input_locations::MatchCompactLocations(
+          candidate->elements, vertex_elements, format::UsageSemantic);
+      std::set<uint32_t> slots;
+      for (const auto& slot : candidate->slots) slots.insert(slot.index);
+      const bool valid_slots = slots.size() == candidate->slots.size() &&
+          std::all_of(candidate->elements.begin(), candidate->elements.end(),
+                      [&](const auto& element) { return slots.contains(element.slotIndex); });
+      if (match != vertex_input_locations::LayoutMatch::kInvalid && valid_slots) {
+        std::vector<uint8_t> bytes;
+        SerializeLayout(candidate->elements.data(), candidate->elements.size(), candidate->slots.data(),
+                        candidate->slots.size(), bytes);
+        candidate->hash = XXH3_64bits(bytes.data(), bytes.size());
+        const auto known = stored_layout_index_.find(candidate->hash);
+        if (known == stored_layout_index_.end()) {
+          entry->second = uint32_t(stored_layouts_.size());
+          stored_layout_index_.emplace(candidate->hash, entry->second);
+          stored_layouts_.push_back(std::move(candidate));
+        } else {
+          const auto& existing = *stored_layouts_[known->second];
+          std::vector<uint8_t> existing_bytes;
+          SerializeLayout(existing.elements.data(), existing.elements.size(), existing.slots.data(),
+                          existing.slots.size(), existing_bytes);
+          if (bytes == existing_bytes) entry->second = known->second;
+        }
+        if (entry->second != kNoLayout && match == vertex_input_locations::LayoutMatch::kRemapped) ++remapped;
+      }
+    }
+    if (entry->second == kNoLayout) {
+      ++dropped;
+      continue;
+    }
+    r.layout = entry->second;
     if (zero_bias) {
       if (r.key.depth_bias != 0 || r.key.slope_scaled_depth_bias != 0.0f) {
         ++zeroed;
@@ -1631,8 +1653,7 @@ size_t Pipelines::LoadFile(const std::filesystem::path& path, Backend backend, b
     // A depth format this device has no target for (the other API's file holds D24).
     r.key.depth_format =
         uint32_t(format::HostDepthFormat(plume::RenderFormat(r.key.depth_format)));
-    // Layout locations are part of the persistent key. Use the recovered hash
-    // so these records also match the fixed locations that a live draw uses.
+    // The remapped location is part of the persistent key.
     r.key = PersistentKey(r.key, r.layout);
     if (recorded_.insert(r.key).second) {
       records_.push_back(r);
@@ -1640,11 +1661,11 @@ size_t Pipelines::LoadFile(const std::filesystem::path& path, Backend backend, b
     }
   }
   REXLOG_INFO("[gpu] pipelines: {} records and {} layouts in {}: {} new here ({} dropped: a "
-              "shader the pack does not have{}{}{})",
+              "missing shader or an invalid layout{}{}{})",
               header.record_count, header.layout_count, path.string(), added, dropped,
               zeroed ? std::format("; {} static depth biases zeroed", zeroed) : std::string(),
               refs_cleared ? std::format("; {} stencil references cleared (on the list now)", refs_cleared) : std::string(),
-              restored_locations ? std::format("; restored fixed Vulkan locations in {} layouts", restored_locations) : std::string());
+              remapped ? std::format("; remapped vertex locations in {} layouts", remapped) : std::string());
   return added;
 }
 

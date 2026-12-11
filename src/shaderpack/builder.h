@@ -8,7 +8,7 @@
 //   the guest image of default.xex  (the other 119, found in guest memory: no XEX decryption)
 //   dxcompiler.dll + dxil.dll       in `dxc_dir`, loaded at run time
 //
-// The result is <out_dir>/mcla_shaders.v8.pack (what src/gpu/shaders.cpp reads) and, when a variant
+// The result is <out_dir>/mcla_shaders.v9.pack (what src/gpu/shaders.cpp reads) and, when a variant
 // step is given, mcla_shaders_variants.v3.pack, plus the stamp that says what they were built from.
 // With the same dxc the bytes are those of native/tools/build_shader_pack_v8.py (the Python chain
 // by mzzvxm that this replaces: v2, v3 and v8 in one pass).

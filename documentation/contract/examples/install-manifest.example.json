@@ -27,7 +27,7 @@
     {
       "id": "build_shader_packs", "flag": "--build_shader_packs", "force_flag": "--build_shader_packs_force", "args": ["--game_data_root={game_root}"],
       "after": [], "when": "true", "stdout": { "prefix": "@shaderpack|", "grammar": 1, "ok_results": ["ok", "up to date", "not needed"] }, "exit": { "ok": [0], "fail": [1] },
-      "outputs": ["{shader_pack_dir}/mcla_shaders.v8.pack", "{shader_pack_dir}/mcla_shaders.stamp"], "never_fails_setup": true, "timeout_min": 25, "estimated_disk_mib": 260
+      "outputs": ["{shader_pack_dir}/mcla_shaders.v9.pack", "{shader_pack_dir}/mcla_shaders.stamp"], "never_fails_setup": true, "timeout_min": 25, "estimated_disk_mib": 260
     },
     {
       "id": "precache_pipelines", "flag": "--precache_pipelines", "force_flag": "--precache_pipelines_force", "args": ["--game_data_root={game_root}"],

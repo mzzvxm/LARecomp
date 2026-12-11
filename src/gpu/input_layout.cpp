@@ -177,16 +177,15 @@ std::unique_ptr<InputLayout> InputLayouts::Build(const ShaderStore::Entry& vs,
     bool zero = false;
   };
   std::vector<Pending> pending;
-  for (const ShaderStore::VertexElement& ve : scratch_) {
+  const auto locations = vertex_input_locations::CompactLocations(scratch_);
+  for (size_t index = 0; index < scratch_.size(); ++index) {
+    const ShaderStore::VertexElement& ve = scratch_[index];
     const char* semantic = format::UsageSemantic(ve.usage);
     if (!semantic) {
       report("usage without a semantic", ve.usage, ve.usage_index, 0);
       continue;
     }
-    const uint32_t location = vertex_input_locations::FixedLocation(semantic, ve.usage_index);
-    if (location == vertex_input_locations::kUnmapped) {
-      report("usage without a Vulkan location", ve.usage, ve.usage_index, 0);
-    }
+    const uint32_t location = locations[index];
     const bool uint_input = IsUintUsage(ve.usage);
     const nfx::DeclarationElement* match = nullptr;
     for (const nfx::DeclarationElement& e : elements) {
@@ -198,7 +197,7 @@ std::unique_ptr<InputLayout> InputLayouts::Build(const ShaderStore::Entry& vs,
     Pending p;
     p.element.semanticName = semantic;
     p.element.semanticIndex = ve.usage_index;
-    p.element.location = location == vertex_input_locations::kUnmapped ? 0 : location;
+    p.element.location = location;
     if (!match) {
       // Unpatched vfetch: the hardware reads zeros.
       p.zero = true;

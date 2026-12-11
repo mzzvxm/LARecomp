@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdio>
+#include <vector>
 
 namespace {
 
@@ -13,6 +14,25 @@ struct Element {
   uint32_t offset;
   uint32_t format;
 };
+
+struct Input {
+  uint32_t usage;
+  uint32_t usage_index;
+};
+
+const char* Semantic(uint32_t usage) {
+  switch (usage) {
+    case 0: return "POSITION";
+    case 1: return "BLENDWEIGHT";
+    case 2: return "BLENDINDICES";
+    case 3: return "NORMAL";
+    case 5: return "TEXCOORD";
+    case 6: return "TANGENT";
+    case 7: return "BINORMAL";
+    case 10: return "COLOR";
+    default: return nullptr;
+  }
+}
 
 }  // namespace
 
@@ -53,6 +73,49 @@ int main() {
   std::array<Element, 0> empty{};
   if (RestoreFixedLocations(empty) || FixedLocation("PSIZE", 0) != kUnmapped) {
     std::fprintf(stderr, "Unexpected location for an empty layout or unmapped semantic\n");
+    return 1;
+  }
+  // Every subset of the translator's 17 known inputs, with the layout reversed.
+  constexpr size_t count = xenos_recomp::kVertexInputOrderCount;
+  static_assert(count == 17);
+  for (uint32_t mask = 0; mask < (1u << count); ++mask) {
+    std::vector<Input> inputs;
+    std::vector<xenos_recomp::VertexInput> translator_inputs;
+    std::vector<Element> layout;
+    for (size_t i = 0; i < count; ++i) {
+      if (!(mask & (1u << i))) continue;
+      const auto input = xenos_recomp::kVertexInputOrder[i];
+      inputs.push_back({input.usage, input.usageIndex});
+      translator_inputs.push_back(input);
+      layout.insert(layout.begin(), Element{Semantic(input.usage), input.usageIndex,
+                                            uint32_t(i), 7, 11, 13});
+    }
+    const auto expected_locations = xenos_recomp::assignVertexLocations(
+        translator_inputs.data(), translator_inputs.size());
+    if (CompactLocations(inputs) != expected_locations ||
+        MatchCompactLocations(layout, inputs, Semantic) == LayoutMatch::kInvalid) {
+      std::fprintf(stderr, "Could not match subset %u\n", mask);
+      return 1;
+    }
+    for (size_t i = 0; i < layout.size(); ++i) {
+      const auto& item = layout[i];
+      if (item.location != expected_locations[layout.size() - i - 1] ||
+          item.slot != 7 || item.offset != 11 || item.format != 13) {
+        std::fprintf(stderr, "Wrong compact layout for subset %u\n", mask);
+        return 1;
+      }
+    }
+    if (MatchCompactLocations(layout, inputs, Semantic) != LayoutMatch::kUnchanged) {
+      std::fprintf(stderr, "Compact layout was not stable for subset %u\n", mask);
+      return 1;
+    }
+  }
+  std::vector<Element> duplicate{{"POSITION", 0, 4, 0, 0, 0}, {"POSITION", 0, 5, 0, 0, 0}};
+  const auto before = duplicate;
+  const std::vector<Input> unmatched{{0, 0}, {5, 0}};
+  if (MatchCompactLocations(duplicate, unmatched, Semantic) != LayoutMatch::kInvalid ||
+      duplicate[0].location != before[0].location || duplicate[1].location != before[1].location) {
+    std::fprintf(stderr, "Ambiguous layout was accepted or changed\n");
     return 1;
   }
   std::printf("vertex input locations PASS (%zu attributes)\n", elements.size());
