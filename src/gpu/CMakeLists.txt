@@ -1482,6 +1482,9 @@ if("METAL" IN_LIST LARECOMP_GPU_BACKENDS)
     target_compile_options(larecomp_metal_temporal_test PRIVATE -fobjc-arc)
     target_compile_definitions(larecomp_metal_temporal_test PRIVATE LARECOMP_GPU_HAS_METAL=1)
     target_link_libraries(larecomp_metal_temporal_test PRIVATE plume rex::sdk "-framework MetalFX")
+    # The SDK's libraries allocate every operator new block with a header. An executable without the SDK's forwarders hands
+    # such a block to the system library, which frees it with plain free() when the backend's worker thread ends.
+    rexglue_link_host_allocator(larecomp_metal_temporal_test)
     add_executable(larecomp_metal_shader_errors_test EXCLUDE_FROM_ALL metal_shader_errors_test.cpp metal_shader.cpp)
     target_include_directories(larecomp_metal_shader_errors_test PRIVATE "${LARECOMP_GPU_SHADER_DIR}"
         "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/metal-cpp" "${spirv_cross_SOURCE_DIR}"
