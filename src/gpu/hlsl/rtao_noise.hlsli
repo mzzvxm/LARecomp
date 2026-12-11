@@ -23,4 +23,12 @@ float2 RtAoRayNoise(int px, int py, uint frame_term, uint ray) {
   return BlueNoiseFrame2(px, py, RtAoNoiseSample(frame_term, ray < 2u ? ray + 1u : ray + 2u));
 }
 
+uint RtAoDistancePick(int px, int py, uint frame_term, uint rays) {
+  // Do not share a sequence with the ray samples: that biases the chosen stratum.
+  const uint seed = uint(px) * 0x9E3779B9u ^ uint(py) * 0x85EBCA6Bu ^ frame_term;
+  const uint state = seed * 747796405u + 2891336453u;
+  const uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+  return ((word >> 22u) ^ word) % rays;
+}
+
 #endif

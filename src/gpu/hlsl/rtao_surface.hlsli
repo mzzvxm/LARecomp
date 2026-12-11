@@ -4,8 +4,8 @@
 #include "bindless_slots.hlsli"
 
 
-static const float kSelfCos = 0.85;
 static const float kSnapFootprint = 0.75;
+#include "rtao_self_hit.hlsli"
 
 float LoadDepth(int2 p)
 {
@@ -101,17 +101,6 @@ bool Snap(float2 centre, float2 size, float t, out float3 position, out float3 n
     instance = hit_instance;
     primitive = hit_primitive;
     return true;
-}
-
-bool SelfHit(uint instance, uint primitive, float2 bary, float3x4 object_to_world,
-             float3 direction, uint own_instance, uint own_primitive, float3 own_normal)
-{
-    if (instance != own_instance)
-        return false;
-    if (primitive == own_primitive)
-        return true;
-    const float3 hit_normal = CarRtHitNormal(instance, primitive, bary, object_to_world, direction);
-    return dot(hit_normal, hit_normal) > 0.25 && dot(hit_normal, own_normal) > kSelfCos;
 }
 
 float Lift(float depth, float footprint)

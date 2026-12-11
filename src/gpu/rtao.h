@@ -1,11 +1,14 @@
 #pragma once
 
 #include <array>
+#include <deque>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "ao.h"
 #include "city_rt_shadow_rules.h"
+#include "denoiser_router.h"
 #include "frame.h"
 #include "gi_pixel_rules.h"
 #include "host_passes.h"
@@ -19,6 +22,7 @@ class CityRtScene;
 class RtSceneService;
 class RtAoDenoise;
 class RtAoCompose;
+class NrdOcclusionPass;
 struct CarRtView;
 
 class RtAo {
@@ -35,6 +39,8 @@ class RtAo {
   void BeginFrame(const rtao_setting::Decision&, bool view_supported);
   bool wanted() const { return wanted_; }
   void SetRawMode(bool raw) { raw_ = raw; }
+  bool WantsNrd();
+  void TrackRoute(denoiser::Outcome outcome, const char* shown = nullptr);
   bool raw_frame() const { return plan_.raw; }
 
   struct Inputs {
@@ -53,15 +59,22 @@ class RtAo {
     uint32_t motion_slot = kNoSlot;
     bool interior = false;
     bool cockpit = false;
+    bool paired_distance = false;
   };
 
   rtao::Plan PlanFrame(const Inputs&, const CarRtView& top_level, bool bounce_light_on);
   bool RecordTrace(plume::RenderCommandList*, const Inputs&);
+  // R32F metres from the receiver, -1 for a miss and -2 for an invalid sample.
+  const HostImage* DistanceImage() const { return recorded_ && distance_.texture ? &distance_ : nullptr; }
   struct FilterInputs {
     bool ours = true;
     AmbientOcclusion::FrameCameraOut camera;
     AmbientOcclusion::VehicleTableOut vehicles;
     bool cut = false;
+    bool nrd = false;
+    const temporal::Camera* nrd_camera = nullptr;
+    const HostImage* vehicle_table = nullptr;
+    float jitter[2] = {};
   };
   bool RecordFilter(plume::RenderCommandList*, const FilterInputs&);
   struct ComposeInputs {
@@ -80,9 +93,20 @@ class RtAo {
   std::string CensusText() const;
 
  private:
+  void FinishRoutes();
+  struct RouteWork {
+    FrameWork work;
+    denoiser::Plan plan;
+    denoiser::Outcome outcome;
+    uint64_t frame;
+    const char* shown;
+  };
+  denoiser::Plan route_plan_;
+  std::deque<RouteWork> route_work_;
+  std::optional<denoiser::Result> last_route_;
   friend class AmbientOcclusion;
   bool PipelineReady(bool ms);
-  bool EnsureImages(uint32_t width, uint32_t height);
+  bool EnsureImages(uint32_t width, uint32_t height, bool paired_distance);
   void ReleaseImages();
   bool EnsureSharedHistory();
   void ReleaseSharedHistory();
@@ -102,6 +126,8 @@ class RtAo {
   const CarRtView* top_level_ = nullptr;
   std::unique_ptr<RtAoDenoise> denoise_;
   std::unique_ptr<RtAoCompose> compose_;
+  std::unique_ptr<NrdOcclusionPass> nrd_;
+  rtao::NrdStartGate nrd_start_;
   plume::RenderDescriptorSetBuilder output_builder_;
   std::unique_ptr<plume::RenderPipelineLayout> layout_;
   std::unique_ptr<plume::RenderShader> shader_[2];
@@ -109,7 +135,7 @@ class RtAo {
   std::unique_ptr<plume::RenderDescriptorSet> output_[2];
   std::unique_ptr<plume::RenderBuffer> stats_, zeros_, readback_;
 
-  HostImage signal_, depth_[2], normal_, id_share_;
+  HostImage signal_, depth_[2], normal_, id_share_, distance_;
   const HostImage* filtered_ = nullptr;
   const HostImage* depth_full_ = nullptr;
   uint32_t normal_slot_ = kNoSlot, parity_ = 0;

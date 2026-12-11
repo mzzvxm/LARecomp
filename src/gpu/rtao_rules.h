@@ -119,6 +119,44 @@ constexpr bool KeepHistory(bool previous_ours, bool consecutive, bool same_size,
   return previous_ours && consecutive && same_size && camera_valid && !cut;
 }
 
+enum class NrdFrameOutput : uint8_t { kRecorded, kPrevious, kRaw };
+template <typename Prepare>
+bool PrepareNrd(bool available, uint32_t width, uint32_t height, float reach, bool& start_failed, Prepare prepare) {
+  start_failed = false;
+  if (!available) { start_failed = true; return false; }
+  if (!width || !height || width > UINT16_MAX || height > UINT16_MAX || !(reach > 0) || !std::isfinite(reach)) return false;
+  start_failed = !prepare();
+  return !start_failed;
+}
+class NrdStartGate {
+ public:
+  bool unavailable() const { return unavailable_; }
+  template <typename Prepare, typename Warn>
+  bool PrepareOnce(Prepare prepare, Warn warn) {
+    if (unavailable_) return false;
+    bool failed = false;
+    const bool ready = prepare(failed);
+    if (failed) {
+      unavailable_ = true;
+      warn();
+    }
+    return ready;
+  }
+  void Reset() { unavailable_ = false; }
+
+ private:
+  bool unavailable_ = false;
+};
+constexpr NrdFrameOutput ChooseNrdFrameOutput(bool recorded, bool previous) {
+  return recorded ? NrdFrameOutput::kRecorded : previous ? NrdFrameOutput::kPrevious : NrdFrameOutput::kRaw;
+}
+constexpr bool UseSharedFilter(bool raw, bool wanted, bool nrd_available) {
+  return !raw && wanted && !nrd_available;
+}
+constexpr bool KeepNrdOutput(bool valid, bool same_extent, bool same_reach) {
+  return valid && same_extent && same_reach;
+}
+
 struct PlanInputs {
   bool wanted = false, view_supported = false, pipelines = false, top_level = false, city = false, images = false;
   bool cabin_screen = false, raw = false, bounce_light = false;
@@ -184,6 +222,7 @@ constexpr uint32_t kFlagBlue = 1u << 11;
 constexpr uint32_t kFlagProbe = 1u << 20;
 constexpr uint32_t kFlagDepthHalf = 1u << 21;
 constexpr uint32_t kFlagRate = 1u << 23;
+constexpr uint32_t kFlagDistance = 1u << 24;
 constexpr uint32_t kFlagStats = 1u << 28;
 
 struct RtAoPush {

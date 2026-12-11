@@ -24,6 +24,7 @@
 
 #include "rtao_compose.h"
 #include "rtao_denoise.h"
+#include "nrd_occlusion_live.h"
 
 namespace mcla::gpu {
 namespace {
@@ -59,6 +60,39 @@ const char* AlphaText(Alpha alpha) {
 RtAo::RtAo() = default;
 RtAo::~RtAo() = default;
 
+bool RtAo::WantsNrd() {
+  const auto choice = denoiser::ReadOverride().For(denoiser::Site::kWorldAo);
+  const bool usable = device_ && frames_ && passes_;
+  if (usable && !raw_ && denoiser::RequestsNrd(choice) && !nrd_)
+    nrd_ = std::make_unique<NrdOcclusionPass>(*device_, *frames_, *passes_);
+  route_plan_ = denoiser::Select({.choice = choice, .usable = usable, .has_adapter = true,
+                                 .component_ready = nrd_ && nrd_->available() && !nrd_start_.unavailable(),
+                                 .guides_ready = true, .replay_raw = raw_});
+  return route_plan_.try_nrd_after_vendor;
+}
+
+void RtAo::TrackRoute(denoiser::Outcome outcome, const char* shown) {
+  if (auto work = frames_->TrackWork()) route_work_.push_back({std::move(work), route_plan_, outcome, frame_, shown});
+}
+
+void RtAo::FinishRoutes() {
+  using namespace denoiser;
+  while (!route_work_.empty() && *route_work_.front().work != FrameWorkStatus::kRecording) {
+    auto& work = route_work_.front();
+    work.outcome.submission = *work.work == FrameWorkStatus::kDiscarded ? Submission::kDropped : Submission::kSubmitted;
+    const auto result = Complete(work.plan, work.outcome);
+    const auto handoff = HistoryChange(last_route_ ? last_route_->used : std::nullopt, result);
+    if (handoff.restart_owned && denoise_) denoise_->ResetHistory();
+    if (!last_route_ || result.wanted != last_route_->wanted || result.used != last_route_->used || result.reason != last_route_->reason)
+      REXLOG_INFO("[denoiser] world-ao frame {} wanted {} used {} reason {} handoff {}", work.frame,
+                  Name(result.wanted), result.used ? Name(*result.used) : "none", Name(result.reason), handoff.changed);
+    if (work.shown && work.outcome.nrd != NrdResult::kRecorded)
+      REXLOG_DEBUG("[denoiser] world-ao frame {} shows {}", work.frame, work.shown);
+    if (result.used) last_route_ = result;
+    route_work_.pop_front();
+  }
+}
+
 void RtAo::Initialize(Device& device, FrameRing& frames, BindlessHeap& heap, HostPasses& passes, PassTiming& timing,
                       CarRtScene& scene, CityRtScene* city, RtSceneService& service, bool listed_at_start) {
   if (!CarRtSupported(device.capabilities(), ActiveBackend() == Backend::kVulkan, device.wave_ops()))
@@ -77,6 +111,7 @@ void RtAo::Initialize(Device& device, FrameRing& frames, BindlessHeap& heap, Hos
   output_builder_.addReadWriteTexture(2);
   output_builder_.addReadWriteTexture(3);
   output_builder_.addReadWriteByteAddressBuffer(4);
+  output_builder_.addReadWriteTexture(5);
   output_builder_.end();
   plume::RenderPipelineLayoutBuilder builder;
   builder.begin(false, false);
@@ -113,6 +148,9 @@ void RtAo::Initialize(Device& device, FrameRing& frames, BindlessHeap& heap, Hos
 }
 
 void RtAo::Shutdown() {
+  FinishRoutes();
+  route_work_.clear();
+  last_route_.reset();
   rtao_setting::NotePassBuilt(false);
   if (passes_)
     passes_->precache().Stop();
@@ -120,6 +158,8 @@ void RtAo::Shutdown() {
     compose_->Shutdown();
   if (denoise_)
     denoise_->Shutdown();
+  nrd_.reset();
+  nrd_start_.Reset();
   ReleaseImages();
   compose_.reset();
   denoise_.reset();
@@ -161,6 +201,7 @@ bool RtAo::PipelineReady(bool ms) {
 }
 
 void RtAo::BeginFrame(const rtao_setting::Decision& decision, bool view_supported) {
+  FinishRoutes();
   plan_ = {};
   shared_ = false;
   raw_ = false;
@@ -221,7 +262,7 @@ rtao::Plan RtAo::PlanFrame(const Inputs& in, const CarRtView& top_level, bool bo
   facts.screen = screen_;
   facts.raw = raw_;
   // Raw vendor denoisers and the legacy A/B arm keep their input contracts.
-  shared_ = !raw_ && want_shared_;
+  shared_ = rtao::UseSharedFilter(raw_, want_shared_, in.paired_distance);
   facts.budget = shared_ ? rtao::kSharedBudget : budget_;
   if (shared_ && alpha_auto_) {
     alpha_ = Alpha::kExact;
@@ -252,7 +293,7 @@ rtao::Plan RtAo::PlanFrame(const Inputs& in, const CarRtView& top_level, bool bo
       if (facts.city) {
         facts.images = true;
         const rtao::Plan size = rtao::Decide(facts);
-        facts.images = EnsureImages(size.traced[0], size.traced[1]);
+        facts.images = EnsureImages(size.traced[0], size.traced[1], in.paired_distance);
       }
     }
   }
@@ -262,9 +303,10 @@ rtao::Plan RtAo::PlanFrame(const Inputs& in, const CarRtView& top_level, bool bo
   return plan_;
 }
 
-bool RtAo::EnsureImages(uint32_t width, uint32_t height) {
+bool RtAo::EnsureImages(uint32_t width, uint32_t height, bool paired_distance) {
   using Format = plume::RenderFormat;
-  if (output_[0] && output_[1] && signal_.width == width && signal_.height == height)
+  if (output_[0] && output_[1] && signal_.width == width && signal_.height == height &&
+      bool(distance_.texture) == paired_distance)
     return true;
   ReleaseImages();
   if (!stats_) {
@@ -287,13 +329,14 @@ bool RtAo::EnsureImages(uint32_t width, uint32_t height) {
                       passes_->EnsureImage(depth_[0], width, height, Format::R32_FLOAT, "rtao depth 0", kStorage) &&
                       passes_->EnsureImage(depth_[1], width, height, Format::R32_FLOAT, "rtao depth 1", kStorage) &&
                       passes_->EnsureImage(normal_, width, height, Format::R16G16B16A16_FLOAT, "rtao normal", kStorage) &&
-                      passes_->EnsureImage(id_share_, width, height, Format::R16G16_FLOAT, "rtao ID and share", kStorage);
+                      passes_->EnsureImage(id_share_, width, height, Format::R16G16_FLOAT, "rtao ID and share", kStorage) &&
+                      (!paired_distance || passes_->EnsureImage(distance_, width, height, plume::RenderFormat::R32_FLOAT, "rtao distance", kStorage));
   if (!images) {
     ReleaseImages();
     return false;
   }
   for (uint32_t parity = 0; parity < 2; ++parity) {
-    output_[parity] = device_->CreateDescriptorSet(output_builder_, 5, 0, "rtao trace output");
+    output_[parity] = device_->CreateDescriptorSet(output_builder_, 6, 0, "rtao trace output");
     if (!output_[parity]) {
       ReleaseImages();
       return false;
@@ -303,6 +346,8 @@ bool RtAo::EnsureImages(uint32_t width, uint32_t height) {
     output_[parity]->setTexture(2, normal_.texture.get(), Layout::GENERAL, normal_.view.get());
     output_[parity]->setTexture(3, id_share_.texture.get(), Layout::GENERAL, id_share_.view.get());
     output_[parity]->setBuffer(4, stats_.get(), kCounterBytes);
+    const HostImage& distance = paired_distance ? distance_ : depth_[parity];
+    output_[parity]->setTexture(5, distance.texture.get(), Layout::GENERAL, distance.view.get());
   }
   return true;
 }
@@ -315,6 +360,7 @@ void RtAo::ReleaseImages() {
   for (auto& depth : depth_) passes_->ReleaseImage(depth);
   passes_->ReleaseImage(normal_);
   passes_->ReleaseImage(id_share_);
+  passes_->ReleaseImage(distance_);
   ReleaseSharedHistory();
   previous_ours_ = false;
 }
@@ -351,6 +397,8 @@ std::array<uint32_t, 5> RtAo::SharedConfiguration(const Inputs& in) const {
 bool RtAo::RecordTrace(plume::RenderCommandList* list, const Inputs& in) {
   if (!plan_.on || !list || !top_level_ || !in.depth || !in.depth->texture)
     return false;
+  if (in.paired_distance != bool(distance_.texture))
+    return false;
   match_cabin_guide_ = MatchCabinGuide(in);
   frame_ = in.frame;
   tan_[0] = in.tan_x;
@@ -372,9 +420,10 @@ bool RtAo::RecordTrace(plume::RenderCommandList* list, const Inputs& in) {
   const plume::RenderTextureBarrier reads[] = {{in.depth->texture.get(), Layout::SHADER_READ}};
   list->barriers(Stage::GRAPHICS_AND_COMPUTE, nullptr, 0, reads, 1);
   const plume::RenderTextureBarrier writes[] = {{signal_.texture.get(), Layout::GENERAL}, {depth_[parity_].texture.get(), Layout::GENERAL},
-                                                {normal_.texture.get(), Layout::GENERAL}, {id_share_.texture.get(), Layout::GENERAL}};
+                                                {normal_.texture.get(), Layout::GENERAL}, {id_share_.texture.get(), Layout::GENERAL},
+                                                {distance_.texture.get(), Layout::GENERAL}};
   const plume::RenderBufferBarrier counters(stats_.get(), Access::READ | Access::WRITE);
-  list->barriers(Stage::COMPUTE, &counters, 1, writes, 4);
+  list->barriers(Stage::COMPUTE, &counters, 1, writes, in.paired_distance ? 5 : 4);
   const auto& box = top_level_->player_box;
   rtao::RtAoPush push = {
       .slots = {in.depth->slot, in.normal_slot,
@@ -399,6 +448,7 @@ bool RtAo::RecordTrace(plume::RenderCommandList* list, const Inputs& in) {
                    (in.depth->width != in.render[0] || in.depth->height != in.render[1] ? rtao::kFlagDepthHalf : 0u) |
                    (match_cabin_guide_ ? interior_camera::kRtAoMatchGuide : 0u) |
                    (in.history_slot != kNoSlot ? rtao::kFlagRate : 0u) |
+                   (in.paired_distance ? rtao::kFlagDistance : 0u) |
                    (probe ? rtao::kFlagProbe : 0u) | (sample ? rtao::kFlagStats : 0u);
   timing_->Mark(list, "rtao trace");
   // CHECK: both backends' stencil plane views and typed UAV barriers in a play frame.
@@ -411,9 +461,11 @@ bool RtAo::RecordTrace(plume::RenderCommandList* list, const Inputs& in) {
   list->setComputePushConstants(0, &push, 0, sizeof(push));
   list->dispatch((signal_.width + kGroup - 1) / kGroup, (signal_.height + kGroup - 1) / kGroup, 1);
   const plume::RenderTextureBarrier outputs[] = {{signal_.texture.get(), Layout::SHADER_READ}, {depth_[parity_].texture.get(), Layout::SHADER_READ},
-                                                 {normal_.texture.get(), Layout::SHADER_READ}, {id_share_.texture.get(), Layout::SHADER_READ}};
-  list->barriers(Stage::COMPUTE, nullptr, 0, outputs, 4);
+                                                 {normal_.texture.get(), Layout::SHADER_READ}, {id_share_.texture.get(), Layout::SHADER_READ},
+                                                 {distance_.texture.get(), Layout::SHADER_READ}};
+  list->barriers(Stage::COMPUTE, nullptr, 0, outputs, in.paired_distance ? 5 : 4);
   signal_.layout = depth_[parity_].layout = normal_.layout = id_share_.layout = Layout::SHADER_READ;
+  if (in.paired_distance) distance_.layout = Layout::SHADER_READ;
   if (sample || probe) {
     list->barriers(Stage::COPY, plume::RenderBufferBarrier(stats_.get(), Access::READ));
     list->copyBufferRegion({readback_.get(), 0}, {stats_.get(), 0}, kCounterBytes);
@@ -438,7 +490,7 @@ bool RtAo::RecordTrace(plume::RenderCommandList* list, const Inputs& in) {
                 passes_run_ == 1 ? "the first ray traced pass" : "trace changed", in.frame,
                 signal_.width, signal_.height, in.render[0], in.render[1], plan_.rays, plan_.reach, plan_.range,
                 rtao::kRayMask, AlphaText(alpha_), city_rt::LevelName(city_rt::Level::kHigh),
-                plan_.raw ? "ray reconstruction raw" : "ours",
+                plan_.raw ? "ray reconstruction raw" : in.paired_distance ? "NRD" : "ours",
                 rtao::EstimatedRays(signal_.width, signal_.height, plan_.rays, 0.0) / 1.0e6);
     last_state_ = configuration;
   }
@@ -455,7 +507,50 @@ bool RtAo::RecordFilter(plume::RenderCommandList* list, const FilterInputs& in) 
   if (!keep || plan_.raw || !in.ours)
     denoise_->ResetHistory();
   previous_ours_ = false;
-  if (!plan_.raw && in.ours) {
+  denoiser::Outcome route_outcome;
+  const char* shown = nullptr;
+  if (!plan_.raw && in.nrd && nrd_) {
+    timing_->Mark(list, "rtao NRD");
+    const bool prepared = nrd_start_.PrepareOnce(
+        [&](bool& failed) { return nrd_->Prepare(signal_.width, signal_.height, plan_.reach, failed); },
+        [&] { REXLOG_WARN("[denoiser] world-ao NRD unavailable for this session: failed to prepare its inputs or pipelines"); });
+    if (prepared && in.nrd_camera) route_outcome.nrd = denoiser::NrdResult::kRecordFailed;
+    const HostImage* previous = nrd_->Previous(signal_.width, signal_.height, plan_.reach);
+    const HostImage* recorded = nullptr;
+    if (prepared && in.nrd_camera) {
+      const auto& camera = *in.nrd_camera;
+      denoiser_capture::Camera source{};
+      source.jitter = std::array{in.jitter[0] * float(depth_full_->width) / float(render_[0]),
+                                 in.jitter[1] * float(depth_full_->height) / float(render_[1])};
+      for (size_t row = 0; row < 4; ++row) {
+        for (size_t column = 0; column < 4; ++column) {
+          source.world_to_view[row * 4 + column] = float((column == 2 ? -1 : 1) * camera.view.m[row][column]);
+          const auto& p = camera.projection.m[row];
+          source.view_to_clip[row * 4 + column] = float((row == 2 ? -1 : 1) * (column == 2 ? p[3] - p[2] : p[column]));
+        }
+      }
+      source.view_to_clip[0] = 1.0f / tan_[0];
+      source.view_to_clip[5] = 1.0f / tan_[1];
+      const uint32_t step = (depth_full_->width + signal_.width - 1) / signal_.width;
+      const float position[] = {float(camera.position[0]), float(camera.position[1]), float(camera.position[2])};
+      const denoiser_capture::Rect render{0, 0, depth_full_->width, depth_full_->height};
+      const denoiser_capture::Rect grid{0, 0, signal_.width, signal_.height};
+      const auto guide = denoiser_capture::MakeBounceGuideView(source, position, render, grid, step);
+      const denoiser_capture::BounceGuidePass::WorldAoInputs inputs{id_share_, in.vehicle_table, *depth_full_, step};
+      const bool reset = in.cut || !in.camera.have_motion || previous_frame_ + 1 != frame_ ||
+          previous_size_[0] != signal_.width || previous_size_[1] != signal_.height;
+      if (const auto* image = nrd_->Record(*list, distance_, depth_[parity_], normal_, inputs, guide, frame_, reset)) {
+        recorded = image;
+        route_outcome.nrd = denoiser::NrdResult::kRecorded;
+        REXLOG_DEBUG("[denoiser] world-ao frame {} NRD recorded", frame_);
+      }
+    }
+    switch (rtao::ChooseNrdFrameOutput(recorded != nullptr, previous != nullptr)) {
+      case rtao::NrdFrameOutput::kRecorded: filtered_ = recorded; shown = "nrd"; break;
+      case rtao::NrdFrameOutput::kPrevious: filtered_ = previous; shown = "previous-nrd"; break;
+      case rtao::NrdFrameOutput::kRaw: filtered_ = &signal_; shown = "raw"; break;
+    }
+  } else if (!plan_.raw && in.ours) {
     RtAoDenoise::Frame frame = {
         .list = list, .signal = &signal_, .depth = &depth_[parity_], .depth_prev = &depth_[parity_ ^ 1u],
         .normal = &normal_, .id_share = &id_share_, .traced = {signal_.width, signal_.height},
@@ -472,6 +567,9 @@ bool RtAo::RecordFilter(plume::RenderCommandList* list, const FilterInputs& in) 
       previous_ours_ = true;
     }
   }
+  route_outcome.owned = previous_ours_;
+  route_outcome.raw = plan_.raw;
+  TrackRoute(route_outcome, shown);
   previous_frame_ = frame_;
   previous_match_cabin_guide_ = match_cabin_guide_;
   std::copy_n(tan_, 2, previous_tan_);
@@ -567,6 +665,7 @@ void RtAo::OnPresent() {
 
 uint64_t RtAo::HeldBytes() const {
   return uint64_t(signal_.width) * signal_.height * (rtao::kBytesPerTracedPixel - 32) +
+         uint64_t(distance_.width) * distance_.height * 4u +
          uint64_t(shared_history_[0].width) * shared_history_[0].height * 16u +
          (denoise_ ? denoise_->HeldBytes() : 0) + (compose_ ? compose_->HeldBytes() : 0);
 }

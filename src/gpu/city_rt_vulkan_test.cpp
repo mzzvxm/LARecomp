@@ -159,6 +159,7 @@ struct ImagePair {
 const ImagePair kImages[] = {
     {"city_rt_shadow_cs.hlsl", "g_output", "rgba8", "city_rt_shadow.cpp", "city rt shadow image", false, "R8G8B8A8_UNORM"},
     {"city_rt_shadow_cs.hlsl", "g_distance", "rgba16f", "nrd_sigma_live.cpp", "city sun blocker distance", false, "R16G16B16A16_FLOAT"},
+    {"rtao_trace_cs.hlsl", "g_distance", "r32f", "rtao.cpp", "rtao distance", false, "R32_FLOAT"},
     {"car_rt_ao_cs.hlsl", "g_output", "rgba8", "car_rt_ao.cpp", "car rt ao image", false, "R8G8B8A8_UNORM"},
     {"car_rt_check_cs.hlsl", "gView", "rgba8", "car_rt_scene.cpp", "car rt check view", false, "R8G8B8A8_UNORM"},
     {"car_rt_refl_cs.hlsl", "g_output", "rgba16f", "car_rt_refl.cpp", "car rt refl image", false, "R16G16B16A16_FLOAT"},
