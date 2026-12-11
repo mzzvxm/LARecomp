@@ -56,6 +56,8 @@ class AppSettings final : public rex::SettingOwner {
               rex::kDebugOnly);
   REX_SETTING(bool, steering_trace, false,
               "Development: record steering input and vehicle response each update.", rex::kDebugOnly);
+  REX_SETTING(bool, steering_precision, true,
+              "Development: retain the online steering ramp's precision.", rex::kDebugOnly);
 
   // Force the native renderer to refuse the graphics device, exercising the compatibility renderer offer (gpu/renderer_fallback.h) even if
   // the device would otherwise work. mcla::gpu::Startup passes this flag through Device::Options.
@@ -188,6 +190,7 @@ constinit inline auto& graphics_backend = g_app.graphics_backend;
 constinit inline auto& debug_menu = g_app.debug_menu;
 constinit inline auto& dualsense_path_diag = g_app.dualsense_path_diag;
 constinit inline auto& steering_trace = g_app.steering_trace;
+constinit inline auto& steering_precision = g_app.steering_precision;
 constinit inline auto& mcla_gpu_force_refusal = g_app.mcla_gpu_force_refusal;
 constinit inline auto& mcla_gpu_crash_diag = g_app.mcla_gpu_crash_diag;
 constinit inline auto& mcla_gpu_force_device_removal = g_app.mcla_gpu_force_device_removal;
