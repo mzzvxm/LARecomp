@@ -7,12 +7,20 @@
 #include "os/dev_scratch_macos.h"
 
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <sys/mman.h>
 #include <thread>
 
 int main() {
-  if (!larecomp::os::CaptureAvailablePhysicalBytes()) return 10;
+  using larecomp::os::CaptureAvailablePages;
+  static_assert(CaptureAvailablePages(100, 10, 20, 30) == 140);
+  static_assert(CaptureAvailablePages(5, 9, 20, 30) == 50);
+  static_assert(CaptureAvailablePages(0, 0, 0, 0) == 0);
+  static_assert(CaptureAvailablePages(UINT32_MAX, 0, UINT32_MAX, UINT32_MAX) == uint64_t(UINT32_MAX) * 3);
+  const uint64_t available = larecomp::os::CaptureAvailablePhysicalBytes();
+  std::printf("capture_available_bytes=%llu\n", static_cast<unsigned long long>(available));
+  if (!available) return 10;
   const auto executable = larecomp::os::CaptureExecutablePath();
   if (executable.empty() || !executable.is_absolute() || !std::filesystem::is_regular_file(executable)) return 11;
   const char* normal[] = {"game", "--probe_machine=output"};
