@@ -1465,6 +1465,11 @@ if("METAL" IN_LIST LARECOMP_GPU_BACKENDS)
         "$<TARGET_PROPERTY:plume,INTERFACE_INCLUDE_DIRECTORIES>")
     target_link_libraries(larecomp_metal_shader_errors_test PRIVATE plume rex::sdk spirv-cross-msl spirv-cross-glsl spirv-cross-core)
     add_dependencies(larecomp_metal_shader_errors_test larecomp_host_shaders_test)
+    add_executable(larecomp_metal_shader_pack_test EXCLUDE_FROM_ALL metal_shader_pack_test.cpp metal_shader.cpp)
+    target_include_directories(larecomp_metal_shader_pack_test PRIVATE "${CMAKE_SOURCE_DIR}/src"
+        "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/metal-cpp" "${spirv_cross_SOURCE_DIR}"
+        "$<TARGET_PROPERTY:plume,INTERFACE_INCLUDE_DIRECTORIES>")
+    target_link_libraries(larecomp_metal_shader_pack_test PRIVATE plume rex::sdk spirv-cross-msl spirv-cross-glsl spirv-cross-core)
     # Plume's window wrapper (plume_apple.mm, compiled here under AddressSanitizer instead of linked from plume, so a
     # block that reads the freed wrapper fails every time) against a stand-in window: nothing is shown. Run it with
     # ASAN_OPTIONS=abort_on_error=0, or AddressSanitizer aborts on macOS and the abort can raise the crash dialog.

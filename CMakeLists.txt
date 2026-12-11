@@ -2241,6 +2241,16 @@ else()
         larecomp_stage(larecomp D3D12 data DIRECTORY SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/assets/D3D12")
     endif()
 
+    if(APPLE)
+        set(LARECOMP_DXC_MACOS_LIB "" CACHE FILEPATH "Local macOS DXC library for shader pack builds")
+        if(LARECOMP_DXC_MACOS_LIB)
+            if(NOT EXISTS "${LARECOMP_DXC_MACOS_LIB}")
+                message(FATAL_ERROR "LARECOMP_DXC_MACOS_LIB does not exist")
+            endif()
+            larecomp_stage(larecomp D3D12/libdxcompiler.dylib dll SOURCE "${LARECOMP_DXC_MACOS_LIB}")
+        endif()
+    endif()
+
     if(NOT WIN32 AND NOT APPLE)
         # The shader pack builder loads the Linux compiler from the D3D12
         # subdirectory as on Windows. The Windows DLLs are absent here.
