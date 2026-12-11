@@ -388,7 +388,9 @@ const ItemDef kDebugRenderingItems[] = {
     // writes it to larecomp.toml (the one debug row that is kept) and leaving the menu offers RESTART NOW. Both renderers list it. Grey
     // while a command line option or an environment variable sets gpu.driver (it beats the file). Its words are pause_menu.cpp's
     // (ui_rules.toml); the driver aliases are in gpu/renderer_choice.h.
+#if !defined(LARECOMP_MAC_NATIVE_ONLY)
     Str("PM_RxDbgRenderer", "gpu.driver", "RENDERER: ", nullptr, nullptr, 0),
+#endif
     NativeOnly(Str("PM_RxDbgAoView",     "mcla_gpu_ao_view",       "AO VIEW: ",
                    kAoViewVals, kAoViewNames, Len(kAoViewVals))),
     NativeOnly(Dbl("PM_RxDbgAoHistory",  "mcla_gpu_ao_history",    "AO HISTORY: ",

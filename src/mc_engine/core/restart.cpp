@@ -24,8 +24,16 @@
 #include <shellapi.h>
 #elif defined(__APPLE__)
 #include "restart_macos.h"
+#include "restart_handoff_linux.h"
+#include "game_marker_macos.h"
 #include <crt_externs.h>
+#include <spawn.h>
+#include <unistd.h>
+#include <cerrno>
+#include <chrono>
+#include <csignal>
 #include <cstdlib>
+#include <thread>
 #else
 #include "restart_handoff_linux.h"
 
@@ -211,20 +219,63 @@ bool RelaunchGame() {
   return true;
 }
 #elif defined(__APPLE__)
-bool WaitForRestartedGame() {
+namespace {
+namespace handoff = restart::linux_handoff;
+
+std::optional<std::vector<std::string>> MacArguments() {
   const int* argc = _NSGetArgc();
   char*** argv = _NSGetArgv();
-  if (!argc || !argv || !restart::MacNormalStart(*argc, *argv)) {
-    std::fputs("LARecomp: restart handoff is unavailable on macOS. Close any running game, then start normally.\n", stderr);
+  if (!argc || *argc < 1 || !argv || !*argv) return std::nullopt;
+  std::vector<std::string> result;
+  for (int i = 0; i < *argc; ++i) {
+    if (!(*argv)[i]) return std::nullopt;
+    result.emplace_back((*argv)[i]);
+  }
+  return result;
+}
+
+}  // namespace
+
+bool WaitForRestartedGame() {
+  const auto args = MacArguments();
+  if (!args) {
+    std::fputs("LARecomp: could not read the game's command line.\n", stderr);
     std::fflush(stderr);
     std::_Exit(1);
   }
-  return false;
+  const auto result = handoff::WaitForHandoff(
+      *args, restart::MacProbe, std::chrono::steady_clock::now,
+      [](std::chrono::steady_clock::duration delay) { std::this_thread::sleep_for(delay); });
+  if (result.status == handoff::HandoffStatus::NoHandoff) return false;
+  if (result.status == handoff::HandoffStatus::Exited) return true;
+  std::fprintf(stderr, "LARecomp: %s Close any running game, then start the game normally.\n",
+               restart::MacHandoffFailure(result.status));
+  if (result.status == handoff::HandoffStatus::CheckFailed)
+    std::fprintf(stderr, "LARecomp: process check error %d.\n", result.error);
+  std::fflush(stderr);
+  std::_Exit(1);
 }
 
 bool RelaunchGame() {
-  MC_ERROR("[restart] restart is not available on macOS");
-  return false;
+  const auto exe = larecomp::marker::MacProgramPath();
+  const auto args = MacArguments();
+  const auto self = restart::MacIdentityOf(getpid());
+  if (exe.empty() || !args || !self) {
+    MC_ERROR("[restart] could not read the executable, arguments or process identity");
+    return false;
+  }
+  const auto spawned = handoff::SpawnReplacement(
+      exe, *args, {self->pid, self->started}, [](const char* path, char* const* argv) {
+        pid_t child = 0;
+        const int error = posix_spawn(&child, path, nullptr, nullptr, argv, *_NSGetEnviron());
+        return handoff::SpawnResult{child, error};
+      });
+  if (!spawned) {
+    MC_ERROR("[restart] could not start the game again (error {})", spawned.error);
+    return false;
+  }
+  MC_INFO("[restart] started again as process {}", spawned.pid);
+  return true;
 }
 #else
 namespace {

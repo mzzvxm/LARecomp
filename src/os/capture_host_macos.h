@@ -1,12 +1,10 @@
 #pragma once
 
 #include <mach/mach.h>
-#include <mach-o/dyld.h>
+#include "os/executable_path_macos.h"
 
 #include <cstdint>
 #include <filesystem>
-#include <string>
-#include <vector>
 
 namespace larecomp::os {
 
@@ -31,13 +29,7 @@ inline uint64_t CaptureAvailablePhysicalBytes() {
 }
 
 inline std::filesystem::path CaptureExecutablePath() {
-  uint32_t size = 0;
-  if (_NSGetExecutablePath(nullptr, &size) != -1 || !size) return {};
-  std::vector<char> path(size);
-  if (_NSGetExecutablePath(path.data(), &size) != 0) return {};
-  std::error_code error;
-  const auto resolved = std::filesystem::canonical(path.data(), error);
-  return error ? std::filesystem::path(path.data()) : resolved;
+  return MacExecutablePath();
 }
 
 }  // namespace larecomp::os
