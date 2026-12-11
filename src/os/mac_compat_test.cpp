@@ -3,6 +3,7 @@
 #include "gpu/cycles.h"
 #include "mc_engine/core/restart_macos.h"
 #include "os/process_vm_readv_macos.h"
+#include "os/capture_host_macos.h"
 
 #include <chrono>
 #include <cstring>
@@ -10,6 +11,9 @@
 #include <thread>
 
 int main() {
+  if (!larecomp::os::CaptureAvailablePhysicalBytes()) return 10;
+  const auto executable = larecomp::os::CaptureExecutablePath();
+  if (executable.empty() || !executable.is_absolute() || !std::filesystem::is_regular_file(executable)) return 11;
   const char* normal[] = {"game", "--probe_machine=output"};
   const char* handoff[] = {"game", "--larecomp_restart_wait_pid=1:2"};
   const char* bare[] = {"game", "--larecomp_restart_wait_pid"};
