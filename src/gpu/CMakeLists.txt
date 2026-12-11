@@ -1355,6 +1355,9 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_FRONTEND_VARIAN
 endif()
 foreach(_backend IN LISTS LARECOMP_GPU_BACKENDS)
     target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_GPU_HAS_${_backend}=1)
+    if(_backend STREQUAL "VULKAN" OR _backend STREQUAL "METAL")
+        target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_GPU_HOST_SPIRV=1)
+    endif()
 endforeach()
 # The same flags the SDK applies to its own object library (larecomp_recomp).
 rexglue_apply_target_settings(larecomp_gpu)
@@ -1404,6 +1407,9 @@ target_include_directories(larecomp_host_shaders_test PRIVATE "${LARECOMP_GPU_SH
     "$<TARGET_PROPERTY:plume,INTERFACE_INCLUDE_DIRECTORIES>")
 foreach(_backend IN LISTS LARECOMP_GPU_BACKENDS)
     target_compile_definitions(larecomp_host_shaders_test PRIVATE LARECOMP_GPU_HAS_${_backend}=1)
+    if(_backend STREQUAL "VULKAN" OR _backend STREQUAL "METAL")
+        target_compile_definitions(larecomp_host_shaders_test PRIVATE LARECOMP_GPU_HOST_SPIRV=1)
+    endif()
     if(_backend STREQUAL "D3D12")
         set(ext dxil)
     else()
@@ -1412,6 +1418,13 @@ foreach(_backend IN LISTS LARECOMP_GPU_BACKENDS)
     file(GENERATE OUTPUT "${LARECOMP_GPU_SHADER_DIR}/host_shader_test_${ext}.inc"
         CONTENT "$<TARGET_PROPERTY:larecomp_host_shaders_test,HOST_SHADER_TEST_${ext}>")
 endforeach()
+if("METAL" IN_LIST LARECOMP_GPU_BACKENDS)
+    add_executable(larecomp_metal_host_shaders_test EXCLUDE_FROM_ALL host_shaders_metal_test.cpp host_shaders.cpp)
+    target_include_directories(larecomp_metal_host_shaders_test PRIVATE "${LARECOMP_GPU_SHADER_DIR}"
+        "$<TARGET_PROPERTY:plume,INTERFACE_INCLUDE_DIRECTORIES>")
+    target_compile_definitions(larecomp_metal_host_shaders_test PRIVATE LARECOMP_GPU_HAS_METAL=1 LARECOMP_GPU_HOST_SPIRV=1)
+    add_dependencies(larecomp_metal_host_shaders_test larecomp_host_shaders_test)
+endif()
 
 # larecomp_gpu_host_shader(<stem> <profile> [SOURCE <hlsl stem>] [HLSL_VERSION <year>]
 #                          [DEFINES NAME=VALUE...] [SPIRV_ARGS <dxc argument>...]):

@@ -11,7 +11,7 @@
 #include "denoiser_bounce_live_guides_cs.hlsl.dxil.h"
 #include "denoiser_city_sun_guides_cs.hlsl.dxil.h"
 #endif
-#if defined(LARECOMP_GPU_HAS_VULKAN)
+#if defined(LARECOMP_GPU_HOST_SPIRV)
 #include "denoiser_bounce_guides_cs.hlsl.spirv.h"
 #include "denoiser_bounce_live_guides_cs.hlsl.spirv.h"
 #include "denoiser_city_sun_guides_cs.hlsl.spirv.h"
@@ -141,7 +141,7 @@ bool BounceGuidePass::EnsurePipeline() {
     return bool(pipeline_);
   }
 #endif
-#if defined(LARECOMP_GPU_HAS_VULKAN)
+#if defined(LARECOMP_GPU_HOST_SPIRV)
   const auto shader = mode_ == Mode::kCitySun ? device_.CreateShader(g_denoiser_city_sun_guides_cs_spirv,
       sizeof(g_denoiser_city_sun_guides_cs_spirv), "main", "city sun guides")
       : mode_ == Mode::kBounce ? device_.CreateShader(g_denoiser_bounce_live_guides_cs_spirv,
