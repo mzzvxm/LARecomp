@@ -10,6 +10,11 @@
 #include <string>
 
 #include "game_marker_core.h"
+#if defined(__APPLE__)
+#include "game_marker_macos.h"
+#include <filesystem>
+#include <unistd.h>
+#endif
 
 using namespace larecomp::marker;
 
@@ -64,6 +69,25 @@ void TestNames() {
     CHECK(LinuxLockFolder("run/user/1000", 1000) == "/tmp/larecomp-1000");
 }
 
+#if defined(__APPLE__)
+void TestMacPath() {
+    const std::string path = MacProgramPath();
+    CHECK(!path.empty());
+    CHECK(ResolveProgramPath(path.c_str()) == path);
+    const auto link = std::filesystem::temp_directory_path() /
+                      ("larecomp-marker-test-" + std::to_string(getpid()));
+    std::error_code ec;
+    CHECK(ResolveProgramPath(link.c_str()).empty());
+    std::filesystem::create_symlink(path, link, ec);
+    CHECK(!ec);
+    if (!ec) {
+        CHECK(ResolveProgramPath(link.c_str()) == path);
+        std::filesystem::remove(link, ec);
+        CHECK(!ec);
+    }
+}
+#endif
+
 }  // namespace
 
 int main() {
@@ -71,6 +95,9 @@ int main() {
     TestWindowsKeys();
     TestLinuxKeys();
     TestNames();
+#if defined(__APPLE__)
+    TestMacPath();
+#endif
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }
