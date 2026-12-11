@@ -42,6 +42,8 @@ set(CMAKE_CXX_COMPILE_OBJECT "${CMAKE_COMMAND} -E touch <OBJECT>")
 set(CMAKE_CXX_LINK_EXECUTABLE "${CMAKE_COMMAND} -E touch <TARGET>")
 set(CMAKE_CXX_CREATE_SHARED_LIBRARY "${CMAKE_COMMAND} -E touch <TARGET>")
 set(WIN32 ${fixture_windows})
+# These cases model Windows and Linux even when the test host is macOS.
+set(APPLE FALSE)
 if(fixture_dlss)
     if(WIN32)
         set(CMAKE_SYSTEM_NAME Windows)
