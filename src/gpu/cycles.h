@@ -17,6 +17,8 @@
 
 #if defined(_WIN32)
 #include <intrin.h>
+#elif defined(__APPLE__) && defined(__aarch64__)
+#include <mach/mach_time.h>
 #else
 #include <x86intrin.h>
 #endif
@@ -24,7 +26,11 @@
 namespace mcla::gpu::cycles {
 
 inline uint64_t Now() {
+#if defined(__APPLE__) && defined(__aarch64__)
+  return mach_absolute_time();
+#else
   return __rdtsc();
+#endif
 }
 
 // Nanoseconds per cycle, as last measured.
