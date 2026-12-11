@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "state_log_core.h"
+#include "mapped_cache.h"
 
 using namespace mc::cinematic::statelog;
 
@@ -526,6 +527,57 @@ int WriteSample(const std::string& path, int rows, int drift_row, double drift_m
     return 0;
 }
 
+void TestMappedRows() {
+    using namespace mc::cinematic::mapping;
+    int calls = 0;
+    bool readable = true;
+    auto probe = [&](uint32_t page) {
+        ++calls;
+        if (page == 0x12000 || page == 0x14000) return Probe::unreadable; // guard and uncommitted
+        return readable ? Probe::readable : Probe::unreadable;
+    };
+    {
+        RowCache row;
+        Check(!row.Mapped(0xffff, 1, probe), "address below minimum");
+        Check(!row.Mapped(0x10000, 0, probe), "empty range");
+        Check(!row.Mapped(0xfffffff0, 32, probe), "range past 4 GiB");
+        Check(row.Mapped(0xfffffff0, 16, probe), "range ending at 4 GiB");
+        Check(row.Mapped(0x10ff0, 32, probe), "range across readable regions");
+        Check(!row.Mapped(0x11ff0, 32, probe), "range crossing a guard page");
+        Check(!row.Mapped(0x13ff0, 32, probe), "range crossing an uncommitted page");
+        const int before = calls;
+        Check(row.Mapped(0x10100, 4, probe) && row.Mapped(0x10104, 4, probe), "repeat readable page");
+        Check(calls == before, "repeated checks use cached verdict");
+        readable = false;
+        Check(row.Mapped(0x10100, 4, probe), "verdict lives for the row");
+    }
+    {
+        RowCache next;
+        Check(!next.Mapped(0x10100, 4, probe), "new row forgets previous verdict");
+    }
+    auto denied = [](uint32_t) { return Probe::denied; };
+    RowCache denied_row;
+    Check(denied_row.Mapped(0xbffffff0, 32, denied), "denied probe uses original starting address");
+    Check(!denied_row.Mapped(0xc0000000, 4, denied), "denied probe rejects high address");
+    RowCache wheel_row;
+    auto wheel_mapped = [&](uint32_t ea, uint32_t n) { return wheel_row.Mapped(ea, n, probe); };
+    readable = true;
+    const uint32_t wheel = 0x11e80;
+    const bool whole = WholeWheel(wheel, 8, 552, wheel_mapped);
+    Check(!whole, "wheel span across inaccessible page falls back");
+    Check(WheelField(whole, wheel + 8, 4, wheel_mapped), "accessible wheel field survives fallback");
+    Check(!WheelField(whole, wheel + 552, 4, wheel_mapped), "inaccessible wheel field stays unavailable");
+    int field_calls = 0;
+    auto fields = [&](uint32_t, uint32_t) { ++field_calls; return true; };
+    Check(WholeWheel(0x10000, 8, 552, fields), "whole readable wheel");
+    Check(WheelField(true, 0x10008, 4, fields) && field_calls == 1, "whole wheel avoids field checks");
+    Check(!WholeWheel(0xffffff00, 8, 552, fields) && field_calls == 1, "wrapping wheel falls back");
+    Check(!WholeWheel(0xbfffff00, 8, 552, fields) && field_calls == 1, "wheel crossing Linux fallback boundary uses field checks");
+    Check(current == nullptr, "no cache outside row");
+    { ScopedRow scope; Check(current != nullptr, "row activates cache"); }
+    Check(current == nullptr, "row restores previous cache");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -535,6 +587,7 @@ int main(int argc, char** argv) {
         const double drift = argc > 5 ? std::atof(argv[5]) : 0.0;
         return WriteSample(argv[2], rows, drift_row, drift);
     }
+    TestMappedRows();
     TestColumns();
     TestRow();
     TestHashes();

@@ -91,6 +91,7 @@
 #include <cerrno>
 #endif
 
+#include "mapped_cache.h"
 #include "car_spawn.h"
 #include "scene_wheels.h"
 #include "capture_mode.h"
@@ -219,7 +220,7 @@ uint8_t* Membase() {
 }
 
 // Is [ea, ea + len) committed host memory (readable)? A racer a test file or a stale list gave may well not be one.
-bool Mapped(uint32_t ea, uint32_t len) {
+bool MappedUncached(uint32_t ea, uint32_t len) {
     uint8_t* b = Membase();
     if (!b || ea < 0x10000 || len == 0 || uint64_t(ea) + len > 0x100000000ull) return false;
 #if defined(_WIN32)
@@ -253,6 +254,22 @@ bool Mapped(uint32_t ea, uint32_t len) {
     }
     return true;
 #endif
+}
+
+
+bool Mapped(uint32_t ea, uint32_t len) {
+    uint8_t* b = Membase();
+    if (!b || !mapping::current || (reinterpret_cast<uintptr_t>(b) & 0xfff)) return MappedUncached(ea, len);
+    return mapping::current->Mapped(ea, len, [](uint32_t page) {
+#if !defined(_WIN32)
+        errno = 0;
+#endif
+        const bool readable = MappedUncached(page, 1);
+#if !defined(_WIN32)
+        if (errno == ENOSYS || errno == EPERM) return mapping::Probe::denied;
+#endif
+        return readable ? mapping::Probe::readable : mapping::Probe::unreadable;
+    });
 }
 
 uint32_t R32(const uint8_t* base, uint32_t ea) {
@@ -356,13 +373,16 @@ CarSuspension ReadCarSuspension(const uint8_t* base, uint32_t entity, const CarP
     unsigned contacts = 0;
     for (uint32_t i = 0; i < count; ++i) {
         const uint32_t wheel = R32(base, wheels + kEntries + i * 4);
-        if (!Mapped(wheel + 529, 1)) return result;
+        // A whole readable wheel replaces the individual checks. If any page in
+        // the span is inaccessible, retain the original per-field verdicts.
+        const bool whole = sample && mapping::WholeWheel(wheel, kOwner, kAngularSpeed, Mapped);
+        if (!mapping::WheelField(whole, wheel + 529, 1, Mapped)) return result;
         if (base[wheel + 529]) contacts |= 1u << i;
-        if (sample && Mapped(wheel + kOwner, 4) && R32(base, wheel + kOwner) == vehicle) {
+        if (sample && mapping::WheelField(whole, wheel + kOwner, 4, Mapped) && R32(base, wheel + kOwner) == vehicle) {
             auto& observed = sample->wheel[i];
-            if (Mapped(wheel + kAngle, 4)) observed.angle = RF(base, wheel + kAngle);
-            if (Mapped(wheel + kAngularSpeed, 4)) observed.spin = RF(base, wheel + kAngularSpeed);
-            if (Mapped(wheel + kGroundSpeed, 4)) observed.ground_speed = RF(base, wheel + kGroundSpeed);
+            if (mapping::WheelField(whole, wheel + kAngle, 4, Mapped)) observed.angle = RF(base, wheel + kAngle);
+            if (mapping::WheelField(whole, wheel + kAngularSpeed, 4, Mapped)) observed.spin = RF(base, wheel + kAngularSpeed);
+            if (mapping::WheelField(whole, wheel + kGroundSpeed, 4, Mapped)) observed.ground_speed = RF(base, wheel + kGroundSpeed);
         }
     }
     result.contacts = contacts;
