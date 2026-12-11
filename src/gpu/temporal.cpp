@@ -1369,7 +1369,12 @@ bool TemporalSystem::RecordUpscale(plume::RenderCommandList* list) {
   constexpr plume::RenderTextureFlags kOutputFlags =
       plume::RenderTextureFlag::STORAGE | plume::RenderTextureFlag::UNORDERED_ACCESS;
 #endif
+#if defined(__APPLE__)
+  if (output_.texture && MetalFxOutputChanges(output_.width, output_.height, output_.flags,
+                                               out_width, out_height, kOutputFlags)) {
+#else
   if (output_.texture && (output_.width != out_width || output_.height != out_height)) {
+#endif
     textures_->ReleaseOverrideViews();  // before the texture they name goes
   }
   if (!passes_->EnsureImage(output_, out_width, out_height, kOutputFormat,
