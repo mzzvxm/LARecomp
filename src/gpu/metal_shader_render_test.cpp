@@ -1,4 +1,6 @@
 #include "metal_shader.h"
+#include "msaa_plan.h"
+#include "precache_queue.h"
 #include <plume_metal.h>
 #include <algorithm>
 #include <cstdlib>
@@ -60,7 +62,8 @@ struct Context {
 };
 
 std::unique_ptr<RenderPipeline> Graphics(Context& c, const RenderPipelineLayout* layout,
-    const RenderShader* vs, const RenderShader* ps, bool vertex_input) {
+    const RenderShader* vs, const RenderShader* ps, bool vertex_input, uint32_t samples = 1,
+    RenderFormat format = kFormat) {
   const RenderInputSlot slot(0, 20);
   const RenderInputElement elements[] = {
       {"POSITION", 0, 0, RenderFormat::R32G32_FLOAT, 0, 0},
@@ -68,13 +71,61 @@ std::unique_ptr<RenderPipeline> Graphics(Context& c, const RenderPipelineLayout*
       {"COLOR", 0, 2, RenderFormat::R8G8B8A8_UNORM, 0, 16}};
   RenderGraphicsPipelineDesc desc;
   desc.pipelineLayout = layout; desc.vertexShader = vs; desc.pixelShader = ps;
-  desc.renderTargetFormat[0] = kFormat; desc.renderTargetBlend[0] = RenderBlendDesc::Copy();
+  desc.renderTargetFormat[0] = format; desc.renderTargetBlend[0] = RenderBlendDesc::Copy();
   desc.renderTargetCount = 1;
+  desc.multisampling.sampleCount = samples;
   if (vertex_input) { desc.inputSlots = &slot; desc.inputSlotsCount = 1; desc.inputElements = elements; desc.inputElementsCount = 3; }
   auto result = c.device->createGraphicsPipeline(desc);
   auto* pipeline = static_cast<MetalGraphicsPipeline*>(result.get());
   if (!pipeline || !pipeline->state.renderPipelineState) return {};
   return result;
+}
+
+bool SupportedSamples(Context& c) {
+  const uint32_t colours[] = {1, 2};
+  const auto fake = [](uint32_t format) { return format == 2 ? 3u : 7u; };
+  if (mcla::gpu::precache_queue::SupportsSamples(8, colours, 2, 0, fake) ||
+      mcla::gpu::precache_queue::SupportsSamples(4, colours, 2, 0, fake) ||
+      mcla::gpu::precache_queue::SupportsSamples(4, colours, 1, 2, fake) ||
+      !mcla::gpu::precache_queue::SupportsSamples(2, colours, 2, 0, fake) ||
+      mcla::gpu::precache_queue::SupportsSamples(3, colours, 2, 0, fake) ||
+      mcla::gpu::precache_queue::SupportsSamples(8, nullptr, 0, 0, fake) ||
+      !mcla::gpu::precache_queue::SupportsSamples(4, nullptr, 0, 0, fake)) return false;
+  const RenderFormat formats[] = {RenderFormat::R8G8B8A8_UNORM, RenderFormat::R16G16_UNORM,
+                                  RenderFormat::R8G8_UNORM, RenderFormat::R16G16B16A16_FLOAT,
+                                  RenderFormat::D32_FLOAT_S8_UINT};
+  uint32_t common = ~0u;
+  auto layout = c.device->createPipelineLayout(RenderPipelineLayoutDesc{});
+  auto vs = c.shader(g_fullscreen_vs_spirv, sizeof(g_fullscreen_vs_spirv));
+  auto ps = c.shader(g_metal_shader_sample_fixture_spirv, sizeof(g_metal_shader_sample_fixture_spirv));
+  if (!layout || !vs || !ps) return false;
+  for (const auto format : formats) {
+    const uint32_t mask = c.device->getSampleCountsSupported(format);
+    std::printf("format=%u supported sample mask=%u\n", unsigned(format), mask);
+    common &= mask;
+  }
+  const uint32_t chosen = mcla::gpu::msaa_plan::LevelWithin(common, 8);
+  std::printf("requested 8 samples, selected %u\n", chosen);
+  if (!(common & chosen)) return false;
+  for (const auto format : formats) {
+    const auto flags = format == RenderFormat::D32_FLOAT_S8_UINT
+        ? RenderTextureFlag::DEPTH_TARGET : RenderTextureFlag::RENDER_TARGET;
+    auto desc = RenderTextureDesc::Texture2D(64, 64, 1, format, flags);
+    desc.multisampling.sampleCount = chosen;
+    auto image = c.device->createTexture(desc);
+    if (!image || !static_cast<MetalTexture*>(image.get())->mtl) return false;
+    if (format != RenderFormat::D32_FLOAT_S8_UINT) {
+      if (!Graphics(c, layout.get(), vs.get(), ps.get(), false, chosen, format)) return false;
+    } else {
+      RenderGraphicsPipelineDesc pipeline;
+      pipeline.pipelineLayout = layout.get(); pipeline.vertexShader = vs.get();
+      pipeline.depthTargetFormat = format; pipeline.depthEnabled = true;
+      pipeline.multisampling.sampleCount = chosen;
+      auto result = c.device->createGraphicsPipeline(pipeline);
+      if (!result || !static_cast<MetalGraphicsPipeline*>(result.get())->state.renderPipelineState) return false;
+    }
+  }
+  return true;
 }
 
 bool ReadTarget(Context& c, RenderCommandList* list, RenderTexture* target, RenderBuffer* readback) {
@@ -288,6 +339,8 @@ int main(int argc, char** argv) {
   if (!arg.empty() && arg != "--bad-flip" && arg != "--bad-push" && arg != "--bad-padding" && arg != "--bad-set") return 2;
   Context context;
   if (!context.device || !context.queue) return 2;
+  const bool samples = SupportedSamples(context);
+  std::printf("%s requested 8x uses a supported target and pipeline\n", samples ? "PASS" : "FAIL");
   const bool orientation = Draw(context, true, arg == "--bad-flip", false);
   std::printf("%s orientation and texture readback\n", orientation ? "PASS" : "FAIL"); std::fflush(stdout);
   const bool binding = Draw(context, false, false, arg == "--bad-push");
@@ -300,5 +353,5 @@ int main(int argc, char** argv) {
   std::printf("%s sparse set 3 binding 2\n", sparse ? "PASS" : "FAIL"); std::fflush(stdout);
   const bool high = SampleArrays(context, false, 0, true);
   std::printf("%s boundless texture slot 20000 and bounds\n", high ? "PASS" : "FAIL"); std::fflush(stdout);
-  return orientation && binding && compute && bindless && sparse && high ? 0 : 1;
+  return samples && orientation && binding && compute && bindless && sparse && high ? 0 : 1;
 }
