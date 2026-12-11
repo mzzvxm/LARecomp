@@ -83,41 +83,38 @@ bool NrdOcclusionPass::Prepare(uint32_t width, uint32_t height, float reach, boo
   start_failed = false;
   FinishRecording();
   if (recording_) return false;
-  const auto input = rtao::CheckNrdPrepareInput(bool(api_), width, height, reach);
-  start_failed = input.start_failed;
-  if (!input.ready) return false;
-  start_failed = true;
-  if (state_ && input_.width == width && input_.height == height && reach_ == reach) { start_failed = false; return true; }
-  const bool keep_output = rtao::KeepNrdOutput(output_valid_, input_.width == width && input_.height == height,
-                                               reach_ == reach);
-  if (keep_output) frames_.Retire(std::move(state_));
-  else Release();
-  const bool spirv = ActiveBackend() == Backend::kVulkan;
-  auto next = std::make_unique<State>(device_, api_);
-  const NrdBounceConfig config{uint16_t(width), uint16_t(height), spirv, false, {reach * 1024.0f, 0.0f, 1.0f}};
-  next->instance = api_->dispatch.create(*device_.device(), config);
-  if (!next->instance) return false;
-  next->bindings.begin();
-  next->bindings.addTexture(0);
-  next->bindings.addReadWriteTexture(1);
-  next->bindings.end();
-  plume::RenderPipelineLayoutBuilder layout;
-  layout.begin(false, false);
-  layout.addDescriptorSet(next->bindings);
-  layout.addPushConstant(0, 1, sizeof(float), plume::RenderShaderStageFlag::COMPUTE);
-  layout.end();
-  next->layout = device_.CreatePipelineLayout(layout, "world AO NRD pack layout");
-  uint32_t bytes = 0;
-  const void* code = api_->shader(spirv, &bytes);
-  const auto shader = code && bytes ? device_.CreateShader(code, bytes, "Pack", "world AO NRD pack") : nullptr;
-  if (!next->layout || !shader) return false;
-  next->pipeline = device_.CreateComputePipeline({next->layout.get(), shader.get(), 8, 8, 1}, "world AO NRD pack");
-  if (!next->pipeline || !passes_.EnsureImage(input_, width, height, plume::RenderFormat::R16_FLOAT, "world AO NRD input", kStorage) ||
-      !passes_.EnsureImage(output_, width, height, plume::RenderFormat::R16_FLOAT, "world AO NRD output", kStorage)) return false;
-  reach_ = reach;
-  state_ = std::move(next);
-  start_failed = false;
-  return true;
+  return rtao::PrepareNrd(bool(api_), width, height, reach, start_failed, [&] {
+    if (state_ && input_.width == width && input_.height == height && reach_ == reach) return true;
+    const bool keep_output = rtao::KeepNrdOutput(output_valid_, input_.width == width && input_.height == height,
+                                                 reach_ == reach);
+    if (keep_output) frames_.Retire(std::move(state_));
+    else Release();
+    const bool spirv = ActiveBackend() == Backend::kVulkan;
+    auto next = std::make_unique<State>(device_, api_);
+    const NrdBounceConfig config{uint16_t(width), uint16_t(height), spirv, false, {reach * 1024.0f, 0.0f, 1.0f}};
+    next->instance = api_->dispatch.create(*device_.device(), config);
+    if (!next->instance) return false;
+    next->bindings.begin();
+    next->bindings.addTexture(0);
+    next->bindings.addReadWriteTexture(1);
+    next->bindings.end();
+    plume::RenderPipelineLayoutBuilder layout;
+    layout.begin(false, false);
+    layout.addDescriptorSet(next->bindings);
+    layout.addPushConstant(0, 1, sizeof(float), plume::RenderShaderStageFlag::COMPUTE);
+    layout.end();
+    next->layout = device_.CreatePipelineLayout(layout, "world AO NRD pack layout");
+    uint32_t bytes = 0;
+    const void* code = api_->shader(spirv, &bytes);
+    const auto shader = code && bytes ? device_.CreateShader(code, bytes, "Pack", "world AO NRD pack") : nullptr;
+    if (!next->layout || !shader) return false;
+    next->pipeline = device_.CreateComputePipeline({next->layout.get(), shader.get(), 8, 8, 1}, "world AO NRD pack");
+    if (!next->pipeline || !passes_.EnsureImage(input_, width, height, plume::RenderFormat::R16_FLOAT, "world AO NRD input", kStorage) ||
+        !passes_.EnsureImage(output_, width, height, plume::RenderFormat::R16_FLOAT, "world AO NRD output", kStorage)) return false;
+    reach_ = reach;
+    state_ = std::move(next);
+    return true;
+  });
 }
 
 const HostImage* NrdOcclusionPass::Record(plume::RenderCommandList& list, const HostImage& distance,
