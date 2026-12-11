@@ -4,6 +4,9 @@
 
 #include <algorithm>
 #include <charconv>
+#if defined(__APPLE__)
+#include "os/from_chars_double_macos.h"
+#endif
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -79,7 +82,11 @@ bool ParseSceneTime(std::string_view word, double* seconds) {
             digits += frac;
         }
         if (i != s.size() || digits == 0) return false;
+#if defined(__APPLE__)
+        const auto r = MacFromCharsDouble(s.data(), s.data() + s.size(), *v);
+#else
         const auto r = std::from_chars(s.data(), s.data() + s.size(), *v);
+#endif
         return r.ec == std::errc() && r.ptr == s.data() + s.size();
     };
     const size_t colon = word.find(':');

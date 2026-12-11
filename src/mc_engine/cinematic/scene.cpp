@@ -12,6 +12,9 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#if defined(__APPLE__)
+#include "os/from_chars_double_macos.h"
+#endif
 #include <cmath>
 #include <cstdio>
 #include <system_error>
@@ -45,7 +48,11 @@ bool ParseNumber(std::string_view s, double* out) {
     if (!s.empty() && s.front() == '+') s.remove_prefix(1);  // from_chars does not take a plus sign
     if (s.empty() || s.front() == '+') return false;
     double v = 0.0;
+#if defined(__APPLE__)
+    const auto r = MacFromCharsDouble(s.data(), s.data() + s.size(), v);
+#else
     const auto r = std::from_chars(s.data(), s.data() + s.size(), v);
+#endif
     if (r.ec != std::errc() || r.ptr != s.data() + s.size() || !std::isfinite(v)) return false;
     *out = v;
     return true;
