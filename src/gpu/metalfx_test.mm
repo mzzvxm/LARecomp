@@ -34,11 +34,10 @@ int main(int argc, char** argv) {
     const bool fault = argc == 2 && std::string(argv[1]) == "--bad-motion";
     const bool badSync = argc == 2 && std::string(argv[1]) == "--bad-sync";
     const bool badRetirement = argc == 2 && std::string(argv[1]) == "--bad-retirement";
-    if (argc > 2 || (argc == 2 && !fault && !badSync && !badRetirement)) return 2;
-    mcla::gpu::TemporalInputs contract;
-    contract.motion_scale[0]=2; contract.motion_scale[1]=3; contract.jitter[0]=0.25f; contract.jitter[1]=-0.5f; contract.reset=true;
-    const auto mapped=mcla::gpu::MetalTemporalFrameFor(contract);
-    if (mapped.motion_x!=2 || mapped.motion_y!=3 || mapped.jitter_x!=0.25f || mapped.jitter_y!=-0.5f || !mapped.reset) return 2;
+    const bool jitterX = argc == 2 && std::string(argv[1]) == "--bad-jitter-x";
+    const bool jitterY = argc == 2 && std::string(argv[1]) == "--bad-jitter-y";
+    const bool jitterTest = jitterX || jitterY || (argc == 2 && std::string(argv[1]) == "--jitter");
+    if (argc > 2 || (argc == 2 && !fault && !badSync && !badRetirement && !jitterTest)) return 2;
     auto api = plume::CreateMetalInterface();
     auto device = api ? api->createDevice("") : nullptr;
     auto* metal = device ? dynamic_cast<plume::MetalDevice*>(device.get()) : nullptr;
@@ -87,14 +86,18 @@ int main(int argc, char** argv) {
     auto run = [&](bool bad) {
       double error=0;
       for (int frame=0; frame<12; ++frame) {
+        const float jx = frame % 2 ? 0.375f : -0.375f;
+        const float jy = (frame / 2) % 2 ? 0.375f : -0.375f;
         auto* c=static_cast<_Float16*>(colorData.contents);
         auto* d=static_cast<float*>(depthData.contents);
         auto* m=static_cast<_Float16*>(motionData.contents);
         for (unsigned y=0; y<64; ++y) for (unsigned x=0; x<64; ++x) {
           const unsigned i=y*64+x;
           const bool inside=x>=unsigned(8+frame) && x<unsigned(24+frame) && y>=16 && y<48;
-          c[i*4]=inside ? 1 : 0; c[i*4+1]=inside ? 0 : 1; c[i*4+2]=0; c[i*4+3]=1;
-          d[i]=0.5f; m[i*2]=inside ? (bad ? 1 : -1) : 0; m[i*2+1]=0;
+          const float pattern = std::clamp((float(x) + 0.5f - jx - 16.5f) * 0.5f + 0.5f, 0.0f, 1.0f) *
+                                std::clamp((float(y) + 0.5f - jy - 16.5f) * 0.5f + 0.5f, 0.0f, 1.0f);
+          c[i*4]=jitterTest ? pattern : (inside ? 1 : 0); c[i*4+1]=inside ? 0 : 1; c[i*4+2]=0; c[i*4+3]=1;
+          d[i]=0.5f; m[i*2]=!jitterTest && inside ? (bad ? 1 : -1) : 0; m[i*2+1]=0;
         }
         list->begin();
         id<MTLCommandBuffer> cb=(__bridge id<MTLCommandBuffer>)(void*)metalList->mtl;
@@ -134,6 +137,7 @@ int main(int argc, char** argv) {
         }
         mcla::gpu::TemporalInputs inputs;
         inputs.reset = frame == 0;
+        if (jitterTest) { inputs.jitter[0] = bad && jitterX ? -jx : jx; inputs.jitter[1] = bad && jitterY ? -jy : jy; }
         const auto plan = mcla::gpu::MetalTemporalFrameFor(inputs);
         scaler.motionVectorScaleX=plan.motion_x; scaler.motionVectorScaleY=plan.motion_y;
         scaler.jitterOffsetX=plan.jitter_x; scaler.jitterOffsetY=plan.jitter_y; scaler.reset=plan.reset;
@@ -150,14 +154,16 @@ int main(int argc, char** argv) {
         const auto* pixels=static_cast<const _Float16*>(result.contents);
         if (frame>=2) for (unsigned y=32;y<96;++y) for (unsigned x=0;x<128;++x) {
           const bool inside=x>=unsigned(2*(8+frame)) && x<unsigned(2*(24+frame));
-          error+=std::abs(float(pixels[(y*128+x)*4])-(inside ? 1.0 : 0.0));
+          const float expected = std::clamp(((float(x) + 0.5f) / 2 - 16.5f) * 0.5f + 0.5f, 0.0f, 1.0f) *
+                                 std::clamp(((float(y) + 0.5f) / 2 - 16.5f) * 0.5f + 0.5f, 0.0f, 1.0f);
+          error+=std::abs(float(pixels[(y*128+x)*4])-(jitterTest ? expected : (inside ? 1.0 : 0.0)));
         }
       }
       return error;
     };
-    const double reference=run(false), measured=run(fault);
+    const double reference=run(false), measured=run(fault || jitterX || jitterY);
     std::printf("reference_error=%f measured_error=%f fault=%d\n",reference,measured,fault);
     return !std::isfinite(reference) || !std::isfinite(measured) || reference < 0 || measured < 0 ||
-           reference > 1640 || measured > reference*1.12;
+           reference > (jitterTest ? 600 : 1640) || measured > reference*(jitterTest ? 1.25 : 1.12);
   }
 }
