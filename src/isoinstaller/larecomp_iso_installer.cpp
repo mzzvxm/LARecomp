@@ -43,10 +43,6 @@
 
 namespace larecomp {
 
-#if defined(__APPLE__)
-std::filesystem::path PickIsoFileMacOS();
-#endif
-
 namespace {
 
 constexpr uint64_t kSectorSize = 2048;
@@ -93,17 +89,13 @@ std::filesystem::path PickIsoFile() {
   }
   return filename;
 }
-#elif defined(__APPLE__)
-std::filesystem::path PickIsoFile() {
-  return larecomp::PickIsoFileMacOS();
-}
 #endif
 
-// The wizard's file chooser. Windows and macOS keep the system's own dialog above. Linux asks the SDK's file dialog (SDL3's: the xdg desktop portal
+// The wizard's file chooser. Windows keeps the system's own dialog above. Other systems ask the SDK's file dialog (on Linux: the xdg desktop portal
 // over D-Bus, then zenity), not GTK 3, which the game linked until 2026-11 (os/file_pick.h). Where neither answers it returns an error, which comes back
 // as `unavailable`: the wizard logs one line and shows a box to type the ISO's path in (install_wizard_dialog.cpp), so the game still starts and the
 // install can still go on.
-#if defined(_WIN32) || defined(__APPLE__)
+#if defined(_WIN32)
 os::FilePick PickIsoSource(rex::ui::IUISystem&) {
   os::FilePick pick;
   pick.path = PickIsoFile();
