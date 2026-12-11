@@ -188,4 +188,58 @@ int DeviceIndexFor(const std::string& name);
 }  // namespace vulkan
 #endif
 
+#if defined(LARECOMP_GPU_HAS_METAL)
+namespace metal {
+bool EnableDebugLayer();
+void InstallDebugMessageSink(plume::RenderDevice*, bool);
+void* CaptureDebugDevice(plume::RenderDevice*);
+void ReportLiveObjects(void*);
+void ReleaseDebugDevice(void*);
+std::unique_ptr<plume::RenderInterface> CreateInterface();
+std::string DescribeGraphicsPipelineFailure(const plume::RenderPipeline&);
+bool IsNullBacked(const plume::RenderTexture*);
+bool IsNullBacked(const plume::RenderTextureView*);
+bool IsNullBacked(const plume::RenderBuffer*);
+bool IsNullBacked(const plume::RenderPipeline*);
+bool IsNullBackedCompute(const plume::RenderPipeline*);
+bool IsNullBacked(const plume::RenderPipelineLayout*);
+bool IsNullBacked(const plume::RenderShader*);
+bool IsNullBacked(const plume::RenderSampler*);
+bool IsNullBacked(const plume::RenderQueryPool*);
+bool IsNullBacked(const plume::RenderCommandQueue*);
+bool IsNullBacked(const plume::RenderFramebuffer*);
+bool DescriptorSetAllocated(const plume::RenderDescriptorSet*, uint32_t, uint32_t);
+bool TimestampsSupported(plume::RenderDevice*);
+std::string DescribeDevice(plume::RenderDevice*);
+AdapterIds QueryAdapterIds(plume::RenderDevice*);
+std::string DescribeCapabilities(plume::RenderDevice*);
+std::string RequirementProblem(plume::RenderDevice*);
+std::string DescribeVideoMemory(plume::RenderDevice*);
+VideoMemory QueryVideoMemory(plume::RenderDevice*);
+AliasedTargets CreateAliasedTargets(plume::RenderDevice*, const plume::RenderTextureDesc&, const plume::RenderTextureDesc&);
+void ActivateAliasedTarget(plume::RenderCommandList*, plume::RenderTexture*);
+bool SupportsPackedColourTarget(plume::RenderDevice*);
+void* CreateLossProbe(plume::RenderDevice*);
+void DestroyLossProbe(plume::RenderDevice*, void*);
+bool StopBackgroundWork(plume::RenderDevice*);
+int64_t DeviceRemovedReason(plume::RenderDevice*, void*);
+std::vector<std::string> DescribeDeviceFault(plume::RenderDevice*);
+std::string DescribeLossReporting(plume::RenderDevice*, void*, bool);
+bool QueryPresentStatistics(plume::RenderSwapChain*, PresentStatistics&);
+bool NeedsSwapChainResize(const plume::RenderSwapChain&, bool);
+std::string DefaultAdapterName();
+NativeDevice NativeDeviceOf(plume::RenderDevice*);
+void* NativeListHandle(plume::RenderCommandList*);
+std::unique_ptr<IndirectCompute> CreateIndirectCompute(plume::RenderDevice*);
+void* NativeTextureHandle(const plume::RenderTexture*);
+NativeImage NativeImageOf(const plume::RenderTexture*, ImageUse);
+void InvalidateAfterExternalWork(plume::RenderCommandList*);
+void ForgetImageContents(plume::RenderTexture*);
+UpscalerSupport QueryUpscalerSupport(plume::RenderDevice*);
+WaveOps QueryWaveOps(plume::RenderDevice*);
+bool BeginSwapChainFactory(plume::RenderDevice*, bool (*)(void**), void**, void**);
+void EndSwapChainFactory(plume::RenderDevice*, void*, void*);
+}  // namespace metal
+#endif
+
 }  // namespace mcla::gpu::backend

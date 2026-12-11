@@ -129,7 +129,8 @@ Device::~Device() {
 
 void Device::Refuse(const std::string& what) {
   const std::string line =
-      std::string(ActiveBackend() == Backend::kD3D12 ? "Direct3D 12" : "Vulkan") + what;
+      std::string(ActiveBackend() == Backend::kD3D12 ? "Direct3D 12" :
+                  ActiveBackend() == Backend::kVulkan ? "Vulkan" : "Metal") + what;
   if (refusals_.find(line) != std::string::npos) {
     return;  // the same backend tried again (Streamline's hook dropped): said once
   }
@@ -391,7 +392,8 @@ bool Device::Open(const Options& options) {
   {
     gpu_class::RtProbe probe;
     probe.vulkan = ActiveBackend() == Backend::kVulkan;
-    probe.api_reason = CarRtUnsupportedReason(caps, probe.vulkan, wave_ops());
+    probe.api_reason = ActiveBackend() == Backend::kMetal ? "Metal ray tracing is not implemented"
+                                                        : CarRtUnsupportedReason(caps, probe.vulkan, wave_ops());
     probe.api_rt = probe.api_reason.empty();
     probe.device_id = backend::QueryAdapterIds(device_.get()).device_id;
     probe.driver_version = device_->getDescription().driverVersion;
@@ -405,9 +407,10 @@ bool Device::Open(const Options& options) {
   // it (the creation call is no test); where it does not, kD24S8 is kept as
   // D32_FLOAT_S8_UINT, which the spec requires of any device that lacks D24. D3D12 always
   // reports it.
-  format::SetDepth24Unsupported(!caps.depth24Stencil8);
+  const bool depth24 = ActiveBackend() != Backend::kMetal && caps.depth24Stencil8;
+  format::SetDepth24Unsupported(!depth24);
   REXLOG_INFO("[gpu] depth: D24_UNORM_S8_UINT targets {}",
-              caps.depth24Stencil8 ? "are used"
+              depth24 ? "are used"
                                    : "are not listed: kD24S8 surfaces use D32_FLOAT_S8_UINT");
   return true;
 }
@@ -561,6 +564,15 @@ std::unique_ptr<plume::RenderShader> Device::CreateShader(const void* data, uint
   if (!device_ || IsLost()) {
     return nullptr;
   }
+#if defined(LARECOMP_GPU_HAS_METAL)
+  if (ActiveBackend() == Backend::kMetal) {
+    static std::once_flag once;
+    std::call_once(once, [] {
+      REXLOG_ERROR("[gpu] Metal loads only metallibs; the SPIR-V to MSL step is not built yet");
+    });
+    return nullptr;
+  }
+#endif
   if (!data || size == 0) {
     if (LogThisFailure()) {
       REXLOG_ERROR("[gpu] shader '{}' has no bytecode", name ? name : "?");

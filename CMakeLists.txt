@@ -1472,9 +1472,10 @@ else()
     # On Linux it renders through Vulkan.
     option(LARECOMP_GPU "Build the Plume renderer (src/gpu)" ON)
     if(LARECOMP_GPU)
-        # Metal is not wired.
         if(WIN32)
             set(LARECOMP_GPU_BACKENDS D3D12 VULKAN)
+        elseif(APPLE)
+            set(LARECOMP_GPU_BACKENDS METAL)
         else()
             set(LARECOMP_GPU_BACKENDS VULKAN)
         endif()
