@@ -7,6 +7,11 @@
 #include <rex/logging/log_category.h>
 #include <rex/platform/native_window.h>
 
+#if defined(__APPLE__)
+#include "cocoa_window.h"
+#include <SDL3/SDL_video.h>
+#endif
+
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -40,6 +45,27 @@ void GetWindowPixelSize(const rex::NativeWindow& window, uint32_t& width, uint32
       GetClientRect(static_cast<HWND>(window.window), &rect)) {
     width = rect.right > rect.left ? uint32_t(rect.right - rect.left) : 0;
     height = rect.bottom > rect.top ? uint32_t(rect.bottom - rect.top) : 0;
+  }
+}
+
+#elif defined(__APPLE__)
+
+bool GetRenderWindow(const rex::NativeWindow& window, plume::RenderWindow& out) {
+  const auto mapped = MapCocoaWindow(window);
+  if (mapped.error) {
+    REXLOG_ERROR("[gpu] {}", mapped.error);
+    return false;
+  }
+  out = {mapped.window, mapped.layer};
+  return true;
+}
+
+void GetWindowPixelSize(const rex::NativeWindow& window, uint32_t& width, uint32_t& height) {
+  int w = 0, h = 0;
+  width = height = 0;
+  if (window.sdl && SDL_GetWindowSizeInPixels(static_cast<SDL_Window*>(window.sdl), &w, &h)) {
+    width = w > 0 ? uint32_t(w) : 0;
+    height = h > 0 ? uint32_t(h) : 0;
   }
 }
 
