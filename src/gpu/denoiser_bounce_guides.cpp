@@ -10,11 +10,13 @@
 #include "denoiser_bounce_guides_cs.hlsl.dxil.h"
 #include "denoiser_bounce_live_guides_cs.hlsl.dxil.h"
 #include "denoiser_city_sun_guides_cs.hlsl.dxil.h"
+#include "denoiser_world_ao_guides_cs.hlsl.dxil.h"
 #endif
 #if defined(LARECOMP_GPU_HOST_SPIRV)
 #include "denoiser_bounce_guides_cs.hlsl.spirv.h"
 #include "denoiser_bounce_live_guides_cs.hlsl.spirv.h"
 #include "denoiser_city_sun_guides_cs.hlsl.spirv.h"
+#include "denoiser_world_ao_guides_cs.hlsl.spirv.h"
 #endif
 
 namespace mcla::gpu::denoiser_capture {
@@ -120,6 +122,11 @@ bool BounceGuidePass::EnsurePipeline() {
   slots_[2] = bindings_.addReadWriteTexture(2);
   slots_[3] = bindings_.addReadWriteTexture(3);
   slots_[4] = bindings_.addReadWriteTexture(4);
+  if (mode_ == Mode::kWorldAo) {
+    slots_[5] = bindings_.addTexture(5);
+    slots_[6] = bindings_.addTexture(6);
+    slots_[7] = bindings_.addTexture(7);
+  }
   bindings_.end();
   plume::RenderPipelineLayoutBuilder layout;
   layout.begin(false, false);
@@ -131,7 +138,9 @@ bool BounceGuidePass::EnsurePipeline() {
 
 #if defined(LARECOMP_GPU_HAS_D3D12)
   if (ActiveBackend() == Backend::kD3D12) {
-    const auto shader = mode_ == Mode::kCitySun ? device_.CreateShader(g_denoiser_city_sun_guides_cs_dxil,
+    const auto shader = mode_ == Mode::kWorldAo ? device_.CreateShader(g_denoiser_world_ao_guides_cs_dxil,
+        sizeof(g_denoiser_world_ao_guides_cs_dxil), "main", "world AO guides")
+        : mode_ == Mode::kCitySun ? device_.CreateShader(g_denoiser_city_sun_guides_cs_dxil,
         sizeof(g_denoiser_city_sun_guides_cs_dxil), "main", "city sun guides")
         : mode_ == Mode::kBounce ? device_.CreateShader(g_denoiser_bounce_live_guides_cs_dxil,
         sizeof(g_denoiser_bounce_live_guides_cs_dxil), "main", "live bounce guides")
@@ -142,7 +151,9 @@ bool BounceGuidePass::EnsurePipeline() {
   }
 #endif
 #if defined(LARECOMP_GPU_HOST_SPIRV)
-  const auto shader = mode_ == Mode::kCitySun ? device_.CreateShader(g_denoiser_city_sun_guides_cs_spirv,
+  const auto shader = mode_ == Mode::kWorldAo ? device_.CreateShader(g_denoiser_world_ao_guides_cs_spirv,
+      sizeof(g_denoiser_world_ao_guides_cs_spirv), "main", "world AO guides")
+      : mode_ == Mode::kCitySun ? device_.CreateShader(g_denoiser_city_sun_guides_cs_spirv,
       sizeof(g_denoiser_city_sun_guides_cs_spirv), "main", "city sun guides")
       : mode_ == Mode::kBounce ? device_.CreateShader(g_denoiser_bounce_live_guides_cs_spirv,
       sizeof(g_denoiser_bounce_live_guides_cs_spirv), "main", "live bounce guides")
@@ -174,12 +185,24 @@ bool BounceGuidePass::EnsureImages(FrameRing& frames, Rect grid) {
 }
 
 bool BounceGuidePass::Record(plume::RenderCommandList& list, FrameRing& frames,
-                             const GuideFrame& view, const HostImage& depth, const HostImage& normal) {
-  if (!EnsurePipeline() || !EnsureImages(frames, view.current.resource)) return false;
-  auto set = device_.CreateDescriptorSet(bindings_, 5, 0, "bounce guide set");
+                             const GuideFrame& view, const HostImage& depth, const HostImage& normal,
+                             const WorldAoInputs* world_ao) {
+  if ((mode_ == Mode::kWorldAo) != bool(world_ao) || (world_ao && !world_ao->step) ||
+      !EnsurePipeline() || !EnsureImages(frames, view.current.resource)) return false;
+  auto set = device_.CreateDescriptorSet(bindings_, world_ao ? 8 : 5, 0, "bounce guide set");
   if (!set) return false;
   set->setTexture(slots_[0], depth.texture.get(), Layout::SHADER_READ, depth.view.get());
   set->setTexture(slots_[1], normal.texture.get(), Layout::SHADER_READ, normal.view.get());
+  if (world_ao) {
+    const auto& vehicles = world_ao->vehicles ? *world_ao->vehicles : normal;
+    set->setTexture(slots_[5], world_ao->receivers.texture.get(), Layout::SHADER_READ, world_ao->receivers.view.get());
+    set->setTexture(slots_[6], vehicles.texture.get(), Layout::SHADER_READ, vehicles.view.get());
+    set->setTexture(slots_[7], world_ao->full_depth.texture.get(), Layout::SHADER_READ, world_ao->full_depth.view.get());
+    const plume::RenderTextureBarrier extra[] = {{world_ao->receivers.texture.get(), Layout::SHADER_READ},
+                                                  {vehicles.texture.get(), Layout::SHADER_READ},
+                                                  {world_ao->full_depth.texture.get(), Layout::SHADER_READ}};
+    list.barriers(Stage::COMPUTE, extra, 3);
+  }
   const std::array writes{
       plume::RenderTextureBarrier{depth.texture.get(), Layout::SHADER_READ},
       plume::RenderTextureBarrier{normal.texture.get(), Layout::SHADER_READ},
@@ -196,11 +219,19 @@ bool BounceGuidePass::Record(plume::RenderCommandList& list, FrameRing& frames,
   list.setComputePipelineLayout(layout_.get());
   list.setComputeDescriptorSet(set.get(), 0);
   list.setPipeline(pipeline_.get());
-  const Push push = GuideConstants(view);
+  Push push = GuideConstants(view);
+  if (world_ao) push.world_axes[2][3] = (world_ao->vehicles ? 1.0f : -1.0f) * float(world_ao->step);
   list.setComputePushConstants(0, &push, 0, sizeof(push));
   list.dispatch((depth.width + 7) / 8, (depth.height + 7) / 8, 1);
   const plume::RenderTextureBarrier restore[] = {{depth.texture.get(), depth.layout}, {normal.texture.get(), normal.layout}};
   list.barriers(Stage::COMPUTE, restore, 2);
+  if (world_ao) {
+    const auto& vehicles = world_ao->vehicles ? *world_ao->vehicles : normal;
+    const plume::RenderTextureBarrier extra[] = {{world_ao->receivers.texture.get(), world_ao->receivers.layout},
+                                                  {vehicles.texture.get(), vehicles.layout},
+                                                  {world_ao->full_depth.texture.get(), world_ao->full_depth.layout}};
+    list.barriers(Stage::COMPUTE, extra, 3);
+  }
   frames.Retire(std::move(set));
   return true;
 }

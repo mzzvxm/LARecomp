@@ -14,6 +14,7 @@ static const uint kFlagBlue = 1u << 11;
 static const uint kFlagProbe = 1u << 20;
 static const uint kFlagDepthHalf = 1u << 21;
 static const uint kFlagRate = 1u << 23;
+static const uint kFlagDistance = 1u << 24;
 static const uint kFlagStats = 1u << 28;
 
 static const uint kStatRays = 0u, kStatHits = 1u, kStatCandidates = 2u, kStatAlpha = 3u;
