@@ -189,14 +189,21 @@ PrebuildResult PrebuildPipelines(const PrebuildOptions& options, const PrebuildE
   Backend forced = kDefaultBackend;
   const Backend* forced_ptr = nullptr;
   if (!options.backend.empty() && options.backend != "auto") {
-    if (!ParseBackend(options.backend, forced)) {
+    const auto choice = ChooseBackend(options.backend, kCompiledBackends);
+    forced = choice.requested;
+    if (!choice.known) {
       return Fail(result, PrebuildStatus::kBadOption,
                   "precache_pipelines_backend is \"" + options.backend +
                       "\"; it has to be auto, d3d12 or vulkan.");
     }
-    if (!BackendCompiled(forced)) {
+    if (!choice.available) {
+#if defined(LARECOMP_GPU_HAS_METAL)
+      log(1, std::string("This build has no ") + BackendName(forced) + " renderer; Metal runs.");
+      forced = choice.selected;
+#else
       return Fail(result, PrebuildStatus::kBadOption,
                   std::string("This build has no ") + BackendName(forced) + " renderer.");
+#endif
     }
     forced_ptr = &forced;
   }
