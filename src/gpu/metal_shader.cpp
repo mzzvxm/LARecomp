@@ -100,14 +100,12 @@ std::unique_ptr<plume::RenderShader> Create(plume::RenderDevice* device, const v
   const auto start = std::chrono::steady_clock::now();
   auto msl = Convert(data, size, entry, plume::kMetalMslVersion);
   const auto converted = std::chrono::steady_clock::now();
-  if (!msl.error.empty()) { error = msl.error.substr(0, msl.error.find('\n')); return nullptr; }
+  if (!msl.error.empty()) { error = msl.error; return nullptr; }
   auto shader = device->createShader(msl.source.data(), msl.source.size(), msl.entry.c_str(), plume::RenderShaderFormat::METAL);
   const auto compiled = std::chrono::steady_clock::now();
   auto* metal = static_cast<plume::MetalShader*>(shader.get());
   if (!metal || !metal->library) {
     error = metal ? metal->compileError : "Plume returned no shader";
-    const auto newline = error.find('\n');
-    if (newline != std::string::npos) error.resize(newline);
     return nullptr;
   }
   if (set_name && name) shader->setName(name);
