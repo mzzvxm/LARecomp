@@ -54,6 +54,8 @@ class AppSettings final : public rex::SettingOwner {
   REX_SETTING(bool, dualsense_path_diag, false,
               "Development: log trigger writes, returned stick stability and game rumble requests once a second.",
               rex::kDebugOnly);
+  REX_SETTING(bool, steering_trace, false,
+              "Development: record steering input and vehicle response each update.", rex::kDebugOnly);
 
   // Force the native renderer to refuse the graphics device, exercising the compatibility renderer offer (gpu/renderer_fallback.h) even if
   // the device would otherwise work. mcla::gpu::Startup passes this flag through Device::Options.
@@ -185,6 +187,7 @@ inline constexpr AppSettings& g_app = g_app_storage.value;
 constinit inline auto& graphics_backend = g_app.graphics_backend;
 constinit inline auto& debug_menu = g_app.debug_menu;
 constinit inline auto& dualsense_path_diag = g_app.dualsense_path_diag;
+constinit inline auto& steering_trace = g_app.steering_trace;
 constinit inline auto& mcla_gpu_force_refusal = g_app.mcla_gpu_force_refusal;
 constinit inline auto& mcla_gpu_crash_diag = g_app.mcla_gpu_crash_diag;
 constinit inline auto& mcla_gpu_force_device_removal = g_app.mcla_gpu_force_device_removal;
