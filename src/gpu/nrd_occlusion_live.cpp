@@ -83,8 +83,10 @@ bool NrdOcclusionPass::Prepare(uint32_t width, uint32_t height, float reach, boo
   start_failed = false;
   FinishRecording();
   if (recording_) return false;
+  const auto input = rtao::CheckNrdPrepareInput(bool(api_), width, height, reach);
+  start_failed = input.start_failed;
+  if (!input.ready) return false;
   start_failed = true;
-  if (!api_ || !width || !height || width > UINT16_MAX || height > UINT16_MAX || !(reach > 0)) return false;
   if (state_ && input_.width == width && input_.height == height && reach_ == reach) { start_failed = false; return true; }
   const bool keep_output = rtao::KeepNrdOutput(output_valid_, input_.width == width && input_.height == height,
                                                reach_ == reach);

@@ -91,8 +91,27 @@ void PlanChecks() {
 void RuleChecks() {
   rtao::NrdStartGate start;
   unsigned attempts = 0, warnings = 0;
-  const auto fail = [&](bool& failed) { ++attempts; failed = true; return false; };
   const auto warn = [&] { ++warnings; };
+  const auto request = [&](bool available, uint32_t width, uint32_t height, float reach) {
+    return start.PrepareOnce([&](bool& failed) {
+      ++attempts;
+      const auto input = rtao::CheckNrdPrepareInput(available, width, height, reach);
+      failed = input.start_failed;
+      return input.ready;
+    }, warn);
+  };
+  Check(!request(true, 0, 720, 1.5f) && !start.unavailable() && warnings == 0,
+        "zero width skips without latching");
+  Check(!request(true, 1280, 0, 1.5f) && !start.unavailable(), "zero height skips without latching");
+  Check(!request(true, 1280, 720, 0.0f) && !start.unavailable(), "zero reach skips without latching");
+  Check(!request(true, UINT16_MAX + 1u, 720, 1.5f) && !start.unavailable(), "oversize width skips without latching");
+  Check(!request(true, 1280, UINT16_MAX + 1u, 1.5f) && !start.unavailable(), "oversize height skips without latching");
+  Check(request(true, 1280, 720, 1.5f) && !start.unavailable(), "normal parameters retry after skipped frames");
+  Check(!request(false, 1280, 720, 1.5f) && start.unavailable() && warnings == 1,
+        "missing component is a real start failure");
+  start.Reset();
+  attempts = warnings = 0;
+  const auto fail = [&](bool& failed) { ++attempts; failed = true; return false; };
   Check(!start.PrepareOnce(fail, warn) && start.unavailable(), "failed NRD start latches unavailable");
   for (unsigned frame = 0; frame < 10; ++frame) {
     Check(!start.PrepareOnce(fail, warn) && rtao::UseSharedFilter(false, true, !start.unavailable()),
