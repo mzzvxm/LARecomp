@@ -63,6 +63,10 @@ int main(int argc, char** argv) {
     if (!MetalFxProbeRefusal(false, false, 0, 0) || !MetalFxProbeRefusal(true, false, 0, 0) ||
         !MetalFxProbeRefusal(true, true, 1.00001f, 1.49999f) ||
         MetalFxProbeRefusal(true, true, 1.0f, 3.0f)) return 1;
+    const auto plainFlags = plume::RenderTextureFlag::STORAGE | plume::RenderTextureFlag::UNORDERED_ACCESS;
+    if (!MetalFxOutputChanges(64, 64, plainFlags, 64, 64, MetalFxOutputFlags()) ||
+        !MetalFxOutputChanges(64, 64, MetalFxOutputFlags(), 128, 64, MetalFxOutputFlags()) ||
+        MetalFxOutputChanges(64, 64, MetalFxOutputFlags(), 64, 64, MetalFxOutputFlags())) return 1;
     BackendRequest first, next;
     first.render_size[0]=first.render_size[1]=64; first.output_size[0]=first.output_size[1]=128;
     next=first; next.render_size[0]=next.render_size[1]=48; next.output_size[0]=next.output_size[1]=96;
