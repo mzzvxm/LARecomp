@@ -1,6 +1,7 @@
 #include "local_export.h"
 #include "nrd_bounce_api.h"
 #include "nrd_dispatch.h"
+#include "nrd_occlusion_api.h"
 #include "nrd_sigma_api.h"
 
 #include <algorithm>
@@ -80,6 +81,24 @@ void* RecordSigma(void* instance, plume::RenderCommandList& list, const NrdBounc
 
 constexpr NrdSigmaDispatchApi kSigmaDispatch{NRD_PLUME_ABI, CreateSigma, kDispatch.destroy,
     RecordSigma<false>, kDispatch.submitted, kDispatch.release};
+
+void* CreateOcclusion(plume::RenderDevice& device, const NrdBounceConfig& config) noexcept try {
+  const auto format = config.spirv ? plume::RenderShaderFormat::SPIRV : plume::RenderShaderFormat::DXIL;
+  nrd::ReblurSettings settings;
+  settings.hitDistanceParameters = {config.hit_distance[0], config.hit_distance[1], config.hit_distance[2]};
+  ConfigureWorldAoReblur(settings);
+  return NrdDispatch::CreateOcclusion(device, format, kApi, {}, config.width, config.height, settings).release();
+} catch (...) { return nullptr; }
+
+void* RecordOcclusion(void* instance, plume::RenderCommandList& list, const NrdBounceFrame& frame,
+                      const NrdBounceImage (&images)[5]) noexcept try {
+  const auto plane = [&](size_t i) { return NrdPlane{images[i].texture, images[i].view}; };
+  return static_cast<NrdDispatch*>(instance)->RecordOcclusion(list, CommonSettings(frame),
+      {plane(0), plane(1), plane(2), plane(3), plane(4)}).release();
+} catch (...) { return nullptr; }
+
+constexpr NrdOcclusionDispatchApi kOcclusionDispatch{NRD_PLUME_ABI, CreateOcclusion, kDispatch.destroy,
+    RecordOcclusion, kDispatch.submitted, kDispatch.release};
 }  // namespace
 }  // namespace mcla::gpu
 
@@ -89,6 +108,10 @@ NRD_LOCAL_EXPORT const mcla::gpu::NrdBounceDispatchApi* LarecompNrdBounceDispatc
 
 NRD_LOCAL_EXPORT const mcla::gpu::NrdSigmaDispatchApi* LarecompNrdSigmaDispatchV1() noexcept {
   return &mcla::gpu::kSigmaDispatch;
+}
+
+NRD_LOCAL_EXPORT const mcla::gpu::NrdOcclusionDispatchApi* LarecompNrdOcclusionDispatchV1() noexcept {
+  return &mcla::gpu::kOcclusionDispatch;
 }
 
 NRD_LOCAL_EXPORT void* LarecompNrdSigmaRecordHistoryFreeV1(void* instance, plume::RenderCommandList& list,

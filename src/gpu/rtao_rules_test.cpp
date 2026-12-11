@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <numbers>
 #include <string>
 
@@ -89,6 +90,59 @@ void PlanChecks() {
 }
 
 void RuleChecks() {
+  rtao::NrdStartGate start;
+  unsigned attempts = 0, warnings = 0, preparations = 0;
+  const auto warn = [&] { ++warnings; };
+  const auto request = [&](bool available, uint32_t width, uint32_t height, float reach) {
+    return start.PrepareOnce([&](bool& failed) {
+      ++attempts;
+      return rtao::PrepareNrd(available, width, height, reach, failed, [&] { ++preparations; return true; });
+    }, warn);
+  };
+  Check(!request(true, 0, 720, 1.5f) && !start.unavailable() && warnings == 0,
+        "zero width skips without latching");
+  Check(!request(true, 1280, 0, 1.5f) && !start.unavailable(), "zero height skips without latching");
+  Check(!request(true, 1280, 720, 0.0f) && !start.unavailable(), "zero reach skips without latching");
+  Check(!request(true, 1280, 720, -1.0f) && !start.unavailable(), "negative reach skips without latching");
+  Check(!request(true, 1280, 720, std::numeric_limits<float>::quiet_NaN()) && !start.unavailable(),
+        "non-numeric reach skips without latching");
+  Check(!request(true, 1280, 720, std::numeric_limits<float>::infinity()) && !start.unavailable(),
+        "infinite reach skips without latching");
+  Check(!request(true, UINT16_MAX + 1u, 720, 1.5f) && !start.unavailable(), "oversize width skips without latching");
+  Check(!request(true, 1280, UINT16_MAX + 1u, 1.5f) && !start.unavailable(), "oversize height skips without latching");
+  Check(preparations == 0, "invalid parameters do not prepare resources");
+  Check(request(true, 1280, 720, 1.5f) && !start.unavailable(), "normal parameters retry after skipped frames");
+  Check(preparations == 1, "normal parameters reach resource preparation");
+  Check(!request(false, 1280, 720, 1.5f) && start.unavailable() && warnings == 1,
+        "missing component is a real start failure");
+  start.Reset();
+  attempts = warnings = 0;
+  const auto fail = [&](bool& failed) {
+    ++attempts;
+    return rtao::PrepareNrd(true, 1280, 720, 1.5f, failed, [&] { ++preparations; return false; });
+  };
+  Check(!start.PrepareOnce(fail, warn) && start.unavailable(), "failed NRD start latches unavailable");
+  for (unsigned frame = 0; frame < 10; ++frame) {
+    Check(!start.PrepareOnce(fail, warn) && rtao::UseSharedFilter(false, true, !start.unavailable()),
+          "latched NRD start remains on the owned route");
+  }
+  Check(attempts == 1 && warnings == 1, "failed start is attempted and reported once");
+  start.Reset();
+  const auto busy = [&](bool& failed) { ++attempts; failed = false; return false; };
+  const auto ready = [&](bool& failed) { ++attempts; failed = false; return true; };
+  Check(!start.PrepareOnce(busy, warn) && !start.unavailable(), "unfinished recording remains retryable");
+  Check(start.PrepareOnce(ready, warn) && !start.unavailable(), "a later start can succeed after a busy frame");
+  using O = rtao::NrdFrameOutput;
+  Check(rtao::ChooseNrdFrameOutput(true, false) == O::kRecorded &&
+        rtao::ChooseNrdFrameOutput(true, true) == O::kRecorded, "recorded NRD output takes precedence");
+  Check(rtao::ChooseNrdFrameOutput(false, true) == O::kPrevious, "failed NRD frame retains submitted output");
+  Check(rtao::ChooseNrdFrameOutput(false, false) == O::kRaw, "first failed NRD frame uses the raw trace");
+  for (unsigned bits = 0; bits < 8; ++bits) {
+    Check(rtao::UseSharedFilter(bits & 1, bits & 2, bits & 4) == (bits == 2),
+          "shared denoiser runs only when wanted without an available NRD route");
+    Check(rtao::KeepNrdOutput(bits & 1, bits & 2, bits & 4) == (bits == 7),
+          "previous NRD output survives recreation only at the same size and reach");
+  }
   for (uint32_t bits = 0; bits < 16; ++bits) {
     Check(rtao::UseQuarterAt4k(bits & 1, 2160, bits & 2, bits & 4, bits & 8) == (bits == 3),
           "quarter-size experiment needs the switch and automatic scale in an exterior non-raw frame");
@@ -219,8 +273,11 @@ void ShaderPins(const std::filesystem::path& gpu) {
   const std::string common = Read(gpu / "hlsl/rtao_common.hlsli");
   const std::string trace = Read(gpu / "hlsl/rtao_trace_cs.hlsl");
   const std::string surface = Read(gpu / "hlsl/rtao_surface.hlsli");
+  const std::string self_hit = Read(gpu / "hlsl/rtao_self_hit.hlsli");
   const std::string car_shader = Read(gpu / "hlsl/car_rt_ao_cs.hlsl");
   const std::string host = Read(gpu / "rtao.cpp");
+  Check(rtao::kFlagDistance == (1u << 24) && common.find("kFlagDistance = 1u << 24") != std::string::npos,
+        "paired distance flag agrees between host and shader");
   for (const char* pin : {"kFlagRaysShift = 0", "kFlagAlphaShift = 4", "kFlagAlphaRefShift = 12", "kFlagMs = 1u << 6",
                           "kFlagRaw = 1u << 7", "kFlagCheckOpen = 1u << 8", "kFlagCheckClosed = 1u << 9",
                           "kFlagInterior = 1u << 10", "kFlagBlue = 1u << 11", "kFlagStats = 1u << 28", "kMinAbove = 0.08",
@@ -234,7 +291,7 @@ void ShaderPins(const std::filesystem::path& gpu) {
     Check(trace.find(pin) != std::string::npos, pin);
   }
   Check(surface.find("0.006 + 3.0 * footprint + 0.001 * depth") != std::string::npos, "trace lift");
-  Check(surface.find("kSelfCos = 0.85") != std::string::npos && surface.find("dot(hit_normal, own_normal) > kSelfCos") != std::string::npos,
+  Check(self_hit.find("kSelfCos = 0.85") != std::string::npos && self_hit.find("dot(hit_normal, own_normal) > kSelfCos") != std::string::npos,
         "same-instance self hit cosine");
   Check(surface.find("kSnapFootprint = 0.75;") != std::string::npos, "vehicle snap uses the car pass's footprint");
   for (const char* start : {"float3 ViewPos(", "float3 NormalFromDepth(", "void Frame(", "bool Snap("}) {

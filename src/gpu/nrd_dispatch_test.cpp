@@ -1,6 +1,7 @@
 #include "nrd_dispatch.h"
 #include "denoiser_history.h"
 #include "nrd_component.h"
+#include "nrd_occlusion_api.h"
 #include "nrd_sigma_api.h"
 
 #include <plume_render_interface_builders.h>
@@ -1714,6 +1715,8 @@ bool RunHistory(RenderDevice& device, RenderShaderFormat format, const char* pat
 
 bool RunDiffuseSh(RenderDevice& device, RenderShaderFormat format) {
   constexpr uint16_t width = kFilterWidth, height = kFilterHeight;
+  auto occlusion = NrdDispatch::CreateOcclusion(device, format, kNrd, {}, width, height, {}, &std::cout);
+  if (!occlusion) return Fail("create diffuse occlusion instance and texture pools");
   auto queue = device.createCommandQueue(RenderCommandListType::DIRECT);
   auto dispatch = NrdDispatch::CreateDiffuse(device, format, kNrd, {}, width, height, {}, {}, &std::cout,
                                              nullptr, true);
@@ -1774,6 +1777,7 @@ bool RunDiffuseSh(RenderDevice& device, RenderShaderFormat format) {
 }
 
 #include "nrd_sigma_fixture.inl"
+#include "nrd_occlusion_fixture.inl"
 
 using DispatchFixture = bool (*)(RenderDevice&, RenderShaderFormat);
 
@@ -1856,12 +1860,13 @@ int main(int argc, char** argv) {
     const bool filter = fixture == "filter";
     const char* adapter = argc >= 4 ? argv[3] : "";
     const bool gpu_based = argc == 5 && std::string_view(argv[4]) == "--gpu-validation";
-    if (fixture == "sigma" && argc < 5) {
+    if ((fixture == "sigma" || fixture == "occlusion") && argc < 5) {
+      const auto run_fixture = fixture == "sigma" ? RunSigma : RunOcclusion;
 #if defined(LARECOMP_NRD_TEST_HAS_VULKAN)
-      if (backend == "vulkan") return RunVulkan(adapter, false, nullptr, false, false, RunSigma) ? 0 : 1;
+      if (backend == "vulkan") return RunVulkan(adapter, false, nullptr, false, false, run_fixture) ? 0 : 1;
 #endif
 #if defined(LARECOMP_NRD_TEST_HAS_D3D12)
-      if (backend == "d3d12") return RunD3D12(adapter, false, false, nullptr, false, false, RunSigma) ? 0 : 1;
+      if (backend == "d3d12") return RunD3D12(adapter, false, false, nullptr, false, false, run_fixture) ? 0 : 1;
 #endif
     }
     if ((fixture == "replay" || fixture == "history") && argc >= 4) {
@@ -1886,7 +1891,7 @@ int main(int argc, char** argv) {
 #endif
     }
   }
-  std::cerr << "Usage: larecomp_nrd_dispatch_test {d3d12|vulkan} {reference|filter|diffuse-sh|sigma} [adapter]\n"
+  std::cerr << "Usage: larecomp_nrd_dispatch_test {d3d12|vulkan} {reference|filter|diffuse-sh|sigma|occlusion} [adapter]\n"
                "       larecomp_nrd_dispatch_test {d3d12|vulkan} {replay|history} <bounce guide stream> [adapter]\n"
                "Use d3d12 filter <adapter> --gpu-validation for the GPU validation run.\n";
   return 2;
