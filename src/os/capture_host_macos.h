@@ -11,8 +11,12 @@
 
 namespace larecomp::os {
 
-// Count only immediately free and purgeable pages. Inactive pages may still
-// contain dirty data, so treating all of them as available overstates headroom.
+// Speculative file-backed pages occur in both counts. The counters are sampled
+// separately, so clamp if speculative happened to grow beyond free.
+constexpr uint64_t CaptureAvailablePages(uint32_t free, uint32_t speculative, uint32_t purgeable, uint32_t external) {
+  return uint64_t(free > speculative ? free - speculative : 0) + purgeable + external;
+}
+
 inline uint64_t CaptureAvailablePhysicalBytes() {
   const long page_size = sysconf(_SC_PAGESIZE);
   if (page_size <= 0) return 0;
@@ -23,7 +27,8 @@ inline uint64_t CaptureAvailablePhysicalBytes() {
       reinterpret_cast<host_info64_t>(&stats), &count);
   mach_port_deallocate(mach_task_self(), host);
   if (result != KERN_SUCCESS) return 0;
-  return (uint64_t(stats.free_count) + uint64_t(stats.purgeable_count)) * uint64_t(page_size);
+  if (count < HOST_VM_INFO64_REV1_COUNT) return 0;
+  return CaptureAvailablePages(stats.free_count, stats.speculative_count, stats.purgeable_count, stats.external_page_count) * uint64_t(page_size);
 }
 
 inline std::filesystem::path CaptureExecutablePath() {
