@@ -8,7 +8,7 @@
 #if defined(LARECOMP_GPU_HAS_D3D12)
 #include "host_shader_test_dxil.inc"
 #endif
-#if defined(LARECOMP_GPU_HAS_VULKAN)
+#if defined(LARECOMP_GPU_HOST_SPIRV)
 #include "host_shader_test_spirv.inc"
 #endif
 
@@ -37,8 +37,12 @@ int main() {
   detail::g_active_backend = Backend::kD3D12;
 #include "host_shader_test_dxil.inc"
 #endif
+#if defined(LARECOMP_GPU_HOST_SPIRV)
 #if defined(LARECOMP_GPU_HAS_VULKAN)
   detail::g_active_backend = Backend::kVulkan;
+#else
+  detail::g_active_backend = Backend::kMetal;
+#endif
 #include "host_shader_test_spirv.inc"
 #endif
 #undef MCLA_GPU_CHECK_HOST_SHADER
