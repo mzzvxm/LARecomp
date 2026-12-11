@@ -4,6 +4,9 @@ void InitHooks();
 void StopFreezeWatchdog();
 
 #include <rex/ppc/context.h>
+void SteeringTraceApproach(PPCRegister& f2);
+void SteeringTraceRise(PPCRegister& f13);
+void SteeringTraceFall(PPCRegister& f13);
 void ApplyEnvViewHold(PPCRegister& effective, const PPCRegister& renderer);
 void FinishEnvViewPhase(const PPCRegister& phase);
 bool Patch_SkipHeldEnvironmentPhase(PPCRegister& phase);

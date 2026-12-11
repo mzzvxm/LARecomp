@@ -24950,6 +24950,21 @@ vexptefp = "exact"
 0x822B88B8 = { name = "OpponentManager_LoadOpponentByCarConfig", size = 0x10 }
 
 [[midasm_hook]]
+address = 0x822A16A0
+name = "SteeringTraceApproach"
+registers = ["f2"]
+
+[[midasm_hook]]
+address = 0x822A16C0
+name = "SteeringTraceRise"
+registers = ["f13"]
+
+[[midasm_hook]]
+address = 0x822A16E4
+name = "SteeringTraceFall"
+registers = ["f13"]
+
+[[midasm_hook]]
 address = 0x822C2F08
 name = "SkipIntro"
 jump_address_on_true = 0x822C2F7C

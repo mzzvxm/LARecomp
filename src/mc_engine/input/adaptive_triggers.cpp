@@ -101,6 +101,7 @@
 #include "larecomp_log.h"
 #include "trigger_mailbox.h"
 #include "pad_diagnostics.h"
+#include "steering_trace.h"
 #include "mc_engine/gameplay/wheel_slip.h"
 
 namespace {
@@ -722,6 +723,7 @@ void Tick() {
     if (now - g_last_tick_ms < kTickMs) return;
     g_last_tick_ms = now;
     if (g_shut_down.load(std::memory_order_acquire)) return;
+    mc::steering_trace::Configure(larecomp::settings::steering_trace.Get());
     auto& diag = larecomp::pad_diagnostics::counters;
     static int64_t diag_last_ms = 0;
     const bool diag_on = larecomp::settings::dualsense_path_diag.Get();
