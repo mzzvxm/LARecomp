@@ -4995,6 +4995,15 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_metalfx_mode": {
+  "type": "std::string",
+  "default": "\"native_aa\"",
+  "category": "MCLA/GPU",
+  "help": "\"MetalFX quality mode: native_aa, quality, balanced, performance or ultra_performance. Live.\"",
+  "traits": [],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_fsr31_mode": {
   "type": "std::string",
   "default": "\"native_aa\"",

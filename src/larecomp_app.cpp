@@ -535,6 +535,10 @@ void LarecompApp::ApplyStartupDefaults(rex::SettingsRegistry&) {
   // DEBUG menu's RENDERER row, the compatibility renderer buttons (renderer_fallback.h) or the migration of an old file
   // (ApplyPlayerConfig) pick the SDK's Xenia GPU with any / d3d12 / vulkan.
   def("gpu.driver", std::string(mcla::native_gfx::nocp::kDriverName));
+#if defined(__APPLE__)
+  // A saved player choice has higher priority than the title's default.
+  def("mcla_gpu_upscaler", "metalfx");
+#endif
 
   // vsync false by default for maximum throughput (about 30% higher frame rate, no 15.625 ms quantization grid);
   // MCLA_VSYNC / MCLA_REFRESH_RATE still override as before.

@@ -93,6 +93,9 @@ enum class BackendState : uint8_t {
 };
 
 struct BackendStatus {
+#if defined(__APPLE__)
+  uint32_t metalfx_modes = 0;
+#endif
   BackendState state = BackendState::kUnknown;
   bool fsr31 = false;     // the FSR 3.1 provider can run on this PC
   bool fsr4 = false;      // the FSR 4 provider really loads (its own query, not a GPU list)
@@ -396,5 +399,8 @@ void PublishUpscalerSwitching(bool switching);
 // The upscaler the settings choose was refused for want of video memory and something else runs (gpu.h
 // UpscalerAvailability::no_room).
 void PublishUpscalerNoRoom(bool no_room);
+#if defined(__APPLE__)
+void PublishMetalFxAvailability(bool probed, bool available, uint32_t modes = 31);
+#endif
 
 }  // namespace mcla::gpu

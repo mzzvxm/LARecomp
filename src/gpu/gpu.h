@@ -381,7 +381,11 @@ const Device* MachineFactsDevice();
 // mcla_gpu_upscaler is off | fsr31 | fsr4 | dlss | xess; a choice this PC cannot run is treated as off (DLSS
 // that can run only from the next start leaves the running path alone: `kept` below) and
 // the menu does not list it (DLSS without its files is listed, greyed, as "needs setup").
-enum class Upscaler : uint8_t { kOff, kFsr31, kFsr4, kDlss, kXeSS, kCount };
+enum class Upscaler : uint8_t { kOff, kFsr31, kFsr4, kDlss, kXeSS,
+#if defined(__APPLE__)
+  kMetalFx,
+#endif
+  kCount };
 const char* UpscalerName(Upscaler upscaler);
 
 enum class XeSSSrReason : uint8_t { kNone, kFiles, kDevice, kDriver, kMemory, kVulkan, kFailed };
@@ -417,6 +421,11 @@ inline const ModeInfo& ModeInfoOf(UpscaleMode mode) { return ModeInfoOf(Upscaler
 // Any thread. Written by the renderer's upscaler backends when their probes end (and when
 // something fails) and by the temporal system as frames go.
 struct UpscalerAvailability {
+#if defined(__APPLE__)
+  bool metalfx_probed = false;
+  bool metalfx = false;
+  uint32_t metalfx_modes = 0;
+#endif
   bool probed = false;  // the FidelityFX answers (fsr31, fsr4) are final
   bool fsr31 = false;   // can run on this PC: listed under Upscaling
   bool fsr4 = false;    // its provider really loads here
@@ -454,6 +463,9 @@ struct UpscalerAvailability {
       case Upscaler::kFsr4: return fsr4;
       case Upscaler::kDlss: return dlss;
       case Upscaler::kXeSS: return xess_probe_enabled && xess_probed && xess_available;
+#if defined(__APPLE__)
+      case Upscaler::kMetalFx: return metalfx_probed && metalfx;
+#endif
       default: return false;
     }
   }
@@ -463,6 +475,9 @@ struct UpscalerAvailability {
       case Upscaler::kFsr4: return probed;
       case Upscaler::kDlss: return dlss_probed;
       case Upscaler::kXeSS: return xess_probed;
+#if defined(__APPLE__)
+      case Upscaler::kMetalFx: return metalfx_probed;
+#endif
       default: return false;
     }
   }

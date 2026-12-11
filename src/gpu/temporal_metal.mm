@@ -1,0 +1,192 @@
+#include "temporal_metal.h"
+
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+
+#include "device.h"
+#include "metal_external_lifetime.h"
+#include "metal_external_work.h"
+#include "metal_temporal_plan.h"
+
+#import <MetalFX/MetalFX.h>
+
+namespace mcla::gpu {
+namespace {
+
+struct Context {
+  BackendRequest request;
+  __strong id<MTLFXTemporalScaler> scaler = nil;
+  bool dispatched = false;
+};
+
+class MetalBackend final : public TemporalBackend {
+ public:
+  ~MetalBackend() override { Shutdown(); }
+  const char* Name() const override { return "MetalFX"; }
+
+  void Probe(Device& device, FrameRing&) override { ProbeNative(device.device()); }
+  void ProbeNative(plume::RenderDevice* device) {
+    auto* metal = dynamic_cast<plume::MetalDevice*>(device);
+    id<MTLDevice> native = metal ? (__bridge id<MTLDevice>)(void*)metal->mtl : nil;
+    if (!native || ![MTLFXTemporalScalerDescriptor supportsDevice:native]) {
+      Fail("MetalFX is unavailable on this device");
+      return;
+    }
+    std::lock_guard lock(mu_);
+    if (worker_.joinable()) return;
+    device_ = native;
+    status_.state = BackendState::kAvailable;
+    status_.provider = "MetalFX";
+    status_.metalfx_modes = MetalFxModeMask([MTLFXTemporalScalerDescriptor supportedInputContentMinScaleForDevice:native],
+                                            [MTLFXTemporalScalerDescriptor supportedInputContentMaxScaleForDevice:native]);
+    worker_ = std::thread([this] { Work(); });
+  }
+  BackendStatus Status() const override { std::lock_guard lock(mu_); return status_; }
+  void Request(const BackendRequest& request) override { Set(0, request); }
+  void Prepare(const BackendRequest& request) override {
+    if (!Ready(request)) Set(1, request);
+  }
+  bool Ready(const BackendRequest& request) const override { return Has(0, request); }
+  bool PreparedReady(const BackendRequest& request) const override { return Has(0, request) || Has(1, request); }
+  bool Commit(const BackendRequest& request) override {
+    std::lock_guard lock(mu_);
+    if (status_.failed) return false;
+    if (slots_[0].ready && slots_[0].ready->request == request) return true;
+    if (!slots_[1].ready || !(slots_[1].ready->request == request)) return false;
+    ++slots_[0].generation;
+    slots_[0].wanted = false;
+    slots_[0].ready = std::move(slots_[1].ready);
+    ++slots_[1].generation;
+    slots_[1].wanted = false;
+    return true;
+  }
+  void CancelPrepared() override { Clear(1); }
+  void Release() override { Clear(0); Clear(1); }
+  void Fail(const std::string& reason) override {
+    std::lock_guard lock(mu_);
+    status_.state = BackendState::kUnavailable;
+    status_.failed = true;
+    status_.reason = reason;
+  }
+
+  bool Upscale(plume::RenderCommandList* list, const TemporalInputs& inputs) override {
+    std::shared_ptr<Context> context;
+    { std::lock_guard lock(mu_); if (!status_.failed) context = slots_[0].ready; }
+    auto* commands = dynamic_cast<plume::MetalCommandList*>(list);
+    if (!context || !commands || !commands->mtl) return false;
+    const auto& request = context->request;
+    for (int axis = 0; axis < 2; ++axis) {
+      if (inputs.render_size[axis] != request.render_size[axis] ||
+          inputs.output_size[axis] != request.output_size[axis]) {
+        return false;
+      }
+    }
+    auto texture = [](const TemporalImage& image) -> id<MTLTexture> {
+      return (__bridge id<MTLTexture>)(void*)plume::GetMetalTexture(image.texture);
+    };
+    id<MTLTexture> color=texture(inputs.color), depth=texture(inputs.depth);
+    id<MTLTexture> motion=texture(inputs.motion), output=texture(inputs.output);
+    id<MTLFXTemporalScaler> scaler=context->scaler;
+    id<MTLFence> fence=[device_ newFence];
+    if (!color || !depth || !motion || !output || !fence ||
+        (color.usage & scaler.colorTextureUsage) != scaler.colorTextureUsage ||
+        (depth.usage & scaler.depthTextureUsage) != scaler.depthTextureUsage ||
+        (motion.usage & scaler.motionTextureUsage) != scaler.motionTextureUsage ||
+        (output.usage & scaler.outputTextureUsage) != scaler.outputTextureUsage) {
+      Fail("MetalFX textures or fence are unavailable"); return false;
+    }
+    auto* nativeFence = (MTL::Fence*)(__bridge void*)fence;
+    if (!BeginMetalExternalWork(commands, nativeFence)) { Fail("MetalFX command handoff failed"); return false; }
+    scaler.colorTexture=color; scaler.depthTexture=depth; scaler.motionTexture=motion; scaler.outputTexture=output;
+    scaler.fence=fence; scaler.depthReversed=YES;
+    const auto frame=MetalTemporalFrameFor(inputs, context->dispatched);
+    scaler.motionVectorScaleX=frame.motion_x; scaler.motionVectorScaleY=frame.motion_y;
+    scaler.jitterOffsetX=frame.jitter_x; scaler.jitterOffsetY=frame.jitter_y; scaler.reset=frame.reset;
+    id<MTLCommandBuffer> cb=(__bridge id<MTLCommandBuffer>)(void*)commands->mtl;
+    // MetalCommandList::begin uses commandBufferWithUnretainedReferences, so keep the scaler and its resources alive until completion.
+    KeepMetalResourcesUntilCompleted(cb, @[scaler, fence, color, depth, motion, output]);
+    [scaler encodeToCommandBuffer:cb];
+    context->dispatched = true;
+    EndMetalExternalWork(commands, nativeFence);
+    return true;
+  }
+
+  void Shutdown() override {
+    { std::lock_guard lock(mu_); stop_ = true; cv_.notify_all(); }
+    if (worker_.joinable()) worker_.join();
+    std::lock_guard lock(mu_);
+    for (auto& slot : slots_) { ++slot.generation; slot.wanted = false; slot.ready.reset(); }
+    device_ = nil;
+  }
+
+ private:
+  struct Slot { BackendRequest request; uint64_t generation = 0; bool wanted = false; bool building = false; bool refused = false; std::shared_ptr<Context> ready; };
+  void Set(int index, const BackendRequest& request) {
+    std::lock_guard lock(mu_);
+    auto& slot=slots_[index];
+    if (slot.ready && slot.ready->request == request) {
+      if (!(slot.request == request)) { ++slot.generation; slot.wanted=false; slot.building=false; slot.refused=false; }
+      return;
+    }
+    if (status_.failed || !worker_.joinable() || (slot.wanted && slot.request == request) ||
+        (slot.refused && slot.request == request)) return;
+    slot.request=request; slot.wanted=true; slot.building=false; slot.refused=false; status_.reason.clear(); ++slot.generation; cv_.notify_one();
+  }
+  void Clear(int index) {
+    std::lock_guard lock(mu_);
+    auto& slot=slots_[index]; ++slot.generation; slot.wanted=false; slot.building=false; slot.refused=false; slot.ready.reset();
+  }
+  bool Has(int index, const BackendRequest& request) const {
+    std::lock_guard lock(mu_);
+    return !status_.failed && slots_[index].ready && slots_[index].ready->request == request;
+  }
+  void Work() {
+    for (;;) {
+      int index; uint64_t generation; BackendRequest request;
+      {
+        std::unique_lock lock(mu_);
+        auto pending = [](const Slot& slot) { return slot.wanted && !slot.building &&
+            (!slot.ready || !(slot.ready->request == slot.request)); };
+        cv_.wait(lock, [this, &pending] { return stop_ || pending(slots_[0]) || pending(slots_[1]); });
+        if (stop_) return;
+        index = pending(slots_[0]) ? 0 : 1;
+        auto& slot=slots_[index]; slot.building=true; generation=slot.generation; request=slot.request;
+      }
+      @autoreleasepool {
+        MTLFXTemporalScalerDescriptor* desc=[MTLFXTemporalScalerDescriptor new];
+        desc.inputWidth=request.render_size[0]; desc.inputHeight=request.render_size[1];
+        desc.outputWidth=request.output_size[0]; desc.outputHeight=request.output_size[1];
+        desc.colorTextureFormat=MTLPixelFormatRGBA16Float; desc.depthTextureFormat=MTLPixelFormatR32Float;
+        desc.motionTextureFormat=MTLPixelFormatRG16Float; desc.outputTextureFormat=MTLPixelFormatRGBA16Float;
+        desc.autoExposureEnabled=YES;
+        auto context=std::make_shared<Context>(); context->request=request;
+        if (request.render_size[0] && request.render_size[1] && request.output_size[0] && request.output_size[1])
+          context->scaler=[desc newTemporalScalerWithDevice:device_];
+        std::lock_guard lock(mu_);
+        auto& slot=slots_[index];
+        if (slot.generation != generation || !slot.wanted) continue;
+        slot.building=false;
+        if (context->scaler) { slot.ready=std::move(context); status_.reason.clear(); }
+        else { slot.wanted=false; slot.refused=true; status_.reason="MetalFX scaler creation refused";
+               if (uint32_t(request.mode) < kFsrModeCount) status_.metalfx_modes &= ~(1u << uint32_t(request.mode)); }
+      }
+    }
+  }
+
+  mutable std::mutex mu_;
+  std::condition_variable cv_;
+  std::thread worker_;
+  __strong id<MTLDevice> device_ = nil;
+  Slot slots_[2];
+  BackendStatus status_;
+  bool stop_ = false;
+};
+}  // namespace
+
+std::unique_ptr<TemporalBackend> MakeMetalBackend() { return std::make_unique<MetalBackend>(); }
+std::unique_ptr<TemporalBackend> MakeMetalBackendForTest(plume::RenderDevice* device) {
+  auto backend=std::make_unique<MetalBackend>(); backend->ProbeNative(device); return backend;
+}
+
+}  // namespace mcla::gpu
