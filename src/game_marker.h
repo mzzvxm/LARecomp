@@ -9,7 +9,7 @@
 //            closed. It is gone when the last process holding it ends, however it ends. Asking:
 //            OpenMutexW(SYNCHRONIZE, ...); found, or "access denied" (a game that runs elevated
 //            has an object a normal process may not open) = running.
-//   Linux    a lock file, $XDG_RUNTIME_DIR/larecomp/game-<key>.lock (else /tmp/larecomp-<uid>/),
+//   Linux, macOS  a lock file, $XDG_RUNTIME_DIR/larecomp/game-<key>.lock (else /tmp/larecomp-<uid>/),
 //            with a SHARED flock held by the game for as long as it runs (the descriptor is close-on-
 //            exec, so nothing the game starts keeps the lock alive). Asking: open the file and try an
 //            exclusive non-blocking flock; it fails exactly while a game holds the shared one. Shared
@@ -20,6 +20,7 @@
 //
 // <key> is the program file's identity (game_marker_core.h: FNV-1a of its path), so that two
 // installs, or a game built in a build folder next to the installed one, do not mark each other.
+// The macOS launcher must compute the same resolved path key and lock folder, including the /tmp fallback.
 //
 // Created first thing in LarecompApp's constructor (before the restart wait and before any logging),
 // by every process of larecomp.exe including the ones the launcher starts to make shaders: the same
