@@ -100,6 +100,7 @@
 #include "mc_engine/hooks/hooks_internal.h"
 #include "larecomp_log.h"
 #include "trigger_mailbox.h"
+#include "pad_diagnostics.h"
 #include "mc_engine/gameplay/wheel_slip.h"
 
 namespace {
@@ -125,6 +126,10 @@ constexpr uint32_t kPauseStatePtr = 0x828CCEA0;
 int64_t NowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
                Clock::now().time_since_epoch()).count();
+}
+
+uint64_t NowUs() {
+    return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count());
 }
 
 std::atomic<int64_t> g_hud_ms{0};  // when the HUD last updated
@@ -365,8 +370,15 @@ bool Send(Pad& pad, const Effect& r2, const Effect& l2) {
     OVERLAPPED overlapped = {};
     overlapped.hEvent = pad.event;
     ResetEvent(pad.event);
+    auto& diag = larecomp::pad_diagnostics::counters;
+    const bool trace = diag.Enabled();
+    const uint64_t started = trace ? NowUs() : 0;
+    const uint64_t generation = trace ? diag.BeginWrite(started) : 0;
+    const uint64_t call_started = generation ? NowUs() : 0;
     bool ok = WriteFile(pad.handle, buffer.data(), DWORD(buffer.size()), nullptr, &overlapped) != 0;
-    if (!ok && GetLastError() == ERROR_IO_PENDING) {
+    const DWORD write_error = ok ? ERROR_SUCCESS : GetLastError();
+    const uint64_t syscall_us = generation ? NowUs() - call_started : 0;
+    if (!ok && write_error == ERROR_IO_PENDING) {
         // A pad that does not answer in 50 ms is left alone: it costs one dropped report, not a stall.
         DWORD written = 0;
         if (WaitForSingleObject(overlapped.hEvent, 50) == WAIT_OBJECT_0) {
@@ -376,6 +388,7 @@ bool Send(Pad& pad, const Effect& r2, const Effect& l2) {
             GetOverlappedResult(pad.handle, &overlapped, &written, TRUE);
         }
     }
+    if (generation) diag.EndWrite(generation, syscall_us, NowUs() - call_started, ok);
     return ok;
 }
 #else
@@ -512,6 +525,8 @@ constexpr int kShutdownWaitMs = 600;
 struct Worker {
     larecomp::triggers::LatestMailbox<Wish> mailbox;  // game thread -> worker, latest wins
     std::atomic<bool> started{false};
+    // 0 = not running, 1 = waiting, 2 = syncing devices, 3 = applying effects, 4 = stopped.
+    std::atomic<unsigned> diag_state{0};
     std::mutex mutex;  // guards thread and done, and the start against Shutdown
     std::condition_variable done_cv;
     bool done = false;
@@ -562,6 +577,7 @@ void WorkerMain() {
     uint32_t seen_generation = 0xFFFFFFFFu;  // the watcher's list as it was when the pads were last synced
     int64_t wake_at_ms = -1;                 // a paced write or a retry is due then (-1: nothing waits)
     for (;;) {
+        if (larecomp::pad_diagnostics::counters.Enabled()) worker.diag_state.store(1, std::memory_order_relaxed);
         std::chrono::milliseconds timeout{-1};
         if (wake_at_ms >= 0) timeout = std::chrono::milliseconds(std::max<int64_t>(0, wake_at_ms - NowMs()));
         const auto wake = worker.mailbox.Wait(wish, timeout);
@@ -587,6 +603,7 @@ void WorkerMain() {
 
         const uint32_t generation = larecomp::devwatch::Generation();
         if (generation != seen_generation || retry.NextDueMs(now) == 0) {
+            if (larecomp::pad_diagnostics::counters.Enabled()) worker.diag_state.store(2, std::memory_order_relaxed);
             seen_generation = generation;
             SyncPads(pads, retry, now);
         }
@@ -595,6 +612,7 @@ void WorkerMain() {
             if (retry_in >= 0) wake_by(now + std::max<int64_t>(retry_in, 1));
         }
 
+        if (larecomp::pad_diagnostics::counters.Enabled()) worker.diag_state.store(3, std::memory_order_relaxed);
         for (size_t i = 0; i < pads.size();) {
             Pad& pad = pads[i];
             const larecomp::triggers::WriteDecision decision = larecomp::triggers::DecideWrite(
@@ -624,6 +642,7 @@ void WorkerMain() {
         worker.done = true;
     }
     worker.done_cv.notify_all();
+    if (larecomp::pad_diagnostics::counters.Enabled()) worker.diag_state.store(4, std::memory_order_relaxed);
 }
 
 // The watcher's call when a controller came or went (a pool thread of the OS): wake the worker so it
@@ -703,6 +722,40 @@ void Tick() {
     if (now - g_last_tick_ms < kTickMs) return;
     g_last_tick_ms = now;
     if (g_shut_down.load(std::memory_order_acquire)) return;
+    auto& diag = larecomp::pad_diagnostics::counters;
+    static int64_t diag_last_ms = 0;
+    const bool diag_on = larecomp::settings::dualsense_path_diag.Get();
+    if (diag_on != diag.Enabled()) {
+        diag.Enable(diag_on);
+#if defined(_WIN32)
+        if (diag_on && W().started.load(std::memory_order_acquire)) W().mailbox.Wake();
+#endif
+        diag_last_ms = now;
+    }
+    if (diag_on && now - diag_last_ms >= 1000) {
+        diag_last_ms = now;
+        const auto s = diag.Take(NowUs());
+        LARECOMP_APP_INFO("[pad-path] worker_started={} worker_state={} writes_started={} writes_completed={} write_failures={} "
+                          "writefile_total_us={} writefile_max_us={} writefile_over_10ms={} "
+                          "completion_total_us={} completion_max_us={} completion_over_10ms={} "
+                          "write_in_flight={} write_age_us={} guest_polls={} guest_polls_user0={} poll_failures_user0={} "
+                          "stick_unchanged_us={} sticks_valid={} lx={} ly={} rx={} ry={} "
+                          "rumble_requests={} rumble_user0={}",
+#if defined(_WIN32)
+                          W().started.load(std::memory_order_acquire),
+                          W().diag_state.load(std::memory_order_relaxed),
+#else
+                          false,
+                          0,
+#endif
+                          s.writes_started, s.writes_completed, s.write_failures,
+                          s.syscall_total_us, s.syscall_max_us, s.syscall_over_10ms,
+                          s.completion_total_us, s.completion_max_us, s.completion_over_10ms,
+                          s.write_in_flight, s.write_age_us, s.polls, s.polls_user0, s.poll_failures,
+                          s.longest_unchanged_us, s.latest_sticks_valid,
+                          s.latest_sticks[0], s.latest_sticks[1], s.latest_sticks[2], s.latest_sticks[3],
+                          s.rumble_requests, s.rumble_user0);
+    }
     ReadOldSetting();
 #if defined(_WIN32)
     Worker& worker = W();

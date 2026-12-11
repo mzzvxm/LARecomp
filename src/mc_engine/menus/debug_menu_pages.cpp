@@ -536,6 +536,7 @@ const ItemDef kDebugLoggingItems[] = {
     Bool("PM_RxDbgUiColorLog",  "ui_color_log",          "UI COLOR LOG: "),
     Bool("PM_RxDbgMapMouseLog", "map_mouse_diag",        "MAP MOUSE DIAG: "),
     Bool("PM_RxDbgSlipLog",     "trigger_slip_log",      "TRIGGER SLIP LOG: "),
+    Bool("PM_RxDbgPadPath",     "dualsense_path_diag",   "DUALSENSE PATH DIAG: "),
     Bool("PM_RxDbgWheelTrace",  "wheel_trace",           "WHEEL TRACE: "),
     Bool("PM_RxDbgFfbTrace",    "wheel_ffb_trace",       "WHEEL FFB TRACE: "),
     Bool("PM_RxDbgRearDiag",    "rearview_diag",         "REARVIEW DIAG: "),

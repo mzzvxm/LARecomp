@@ -653,6 +653,8 @@ add_executable(larecomp_sdl_instance_test EXCLUDE_FROM_ALL
     src/mc_engine/input/sdl_instance_test.cpp)
 target_include_directories(larecomp_sdl_instance_test PRIVATE src src/mc_engine)
 target_compile_definitions(larecomp_sdl_instance_test PRIVATE LARECOMP_SHARED_SDL=1)  # as the exe: one SDL here (see larecomp_sdl3 below)
+add_executable(larecomp_pad_diagnostics_test EXCLUDE_FROM_ALL src/mc_engine/input/pad_diagnostics_test.cpp)
+target_include_directories(larecomp_pad_diagnostics_test PRIVATE src/mc_engine/input)
 # The legacy Direct3D 12 native graphics runtime (native_gfx/d3d12, 27.8k lines, plus native_gfx.cpp, geometry.cpp,
 # telemetry.cpp, guest/sampler_state.cpp): "no longer offered" since the renderer choice was Plume or XENIA, and it sits on
 # headers that are private in rexglue 0.11 (rex/ui/d3d12/*: d3d12_api.h, d3d12_util.h, d3d12_provider.h, d3d12_presenter.h).
