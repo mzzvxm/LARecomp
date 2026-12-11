@@ -212,7 +212,7 @@
 #include "upscaler_masks_ps.hlsl.dxil.h"
 #include "upscaler_masks_pair_ps.hlsl.dxil.h"
 #endif
-#if defined(LARECOMP_GPU_HAS_VULKAN)
+#if defined(LARECOMP_GPU_HOST_SPIRV)
 #include "ao_apply_gi_ms_ps.hlsl.spirv.h"
 #include "ao_apply_gi_ps.hlsl.spirv.h"
 #include "ao_apply_ms_ps.hlsl.spirv.h"

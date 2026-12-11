@@ -28,7 +28,7 @@ struct HostShaderBlob {
 #define MCLA_GPU_HOST_SHADER_SPIRV(stem) \
   HostShaderBlob{g_##stem##_spirv, sizeof(g_##stem##_spirv), #stem}
 // Select a format where the generated arrays are in scope.
-#if defined(LARECOMP_GPU_HAS_D3D12) && defined(LARECOMP_GPU_HAS_VULKAN)
+#if defined(LARECOMP_GPU_HAS_D3D12) && defined(LARECOMP_GPU_HOST_SPIRV)
 #define MCLA_GPU_LOCAL_HOST_SHADER_BLOB(stem)                           \
   (ActiveBackend() == Backend::kD3D12 ? MCLA_GPU_HOST_SHADER_DXIL(stem)   \
                                      : MCLA_GPU_HOST_SHADER_SPIRV(stem))
