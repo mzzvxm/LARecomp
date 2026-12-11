@@ -49,8 +49,18 @@ int main() {
       mcla::restart::MacProbe({child, child_id->started}).state == handoff::ProcessState::Running &&
       mcla::restart::MacProbe({child, child_id->started + 1}).state == handoff::ProcessState::IdentityMismatch;
   close(sync[1]);
+  // Observe the exit without collecting the child: the restart probe must not
+  // wait for the old process's parent to reap it.
+  siginfo_t exited{};
+  const bool zombie = waitid(P_PID, child, &exited, WEXITED | WNOWAIT) == 0 && exited.si_pid == child;
+  const bool zombie_exited = zombie && child_id &&
+      mcla::restart::MacProbe({child, child_id->started}).state == handoff::ProcessState::Exited;
+  const bool zombie_mismatch = zombie && child_id &&
+      mcla::restart::MacProbe({child, child_id->started + 1}).state == handoff::ProcessState::IdentityMismatch;
+  std::printf("%s uncollected child is exited; identity still checked\n",
+              zombie_exited && zombie_mismatch ? "PASS" : "FAIL");
   int status = 0;
-  probe_ok = waitpid(child, &status, 0) == child && WIFEXITED(status) && probe_ok;
+  probe_ok = waitpid(child, &status, 0) == child && WIFEXITED(status) && probe_ok && zombie_exited && zombie_mismatch;
   if (child_id) probe_ok = probe_ok &&
       mcla::restart::MacProbe({child, child_id->started}).state == handoff::ProcessState::Exited;
   if (!probe_ok) return 14;
