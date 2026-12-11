@@ -16,6 +16,8 @@
   (::mcla::gpu::ActiveBackend() == ::mcla::gpu::Backend::kD3D12 ? d3d12::call : vulkan::call)
 #elif defined(LARECOMP_GPU_HAS_D3D12)
 #define MCLA_GPU_ACTIVE(call) d3d12::call
+#elif defined(LARECOMP_GPU_HAS_METAL)
+#define MCLA_GPU_ACTIVE(call) metal::call
 #else
 #define MCLA_GPU_ACTIVE(call) vulkan::call
 #endif
@@ -53,10 +55,12 @@ void SelectBackend(Backend backend) {
 }
 
 const char* BackendName(Backend backend) {
-  return backend == Backend::kD3D12 ? "D3D12" : "Vulkan";
+  return backend == Backend::kD3D12 ? "D3D12" : backend == Backend::kVulkan ? "Vulkan" : "Metal";
 }
 
-const char* ActiveBackendFact() { return ActiveBackend() == Backend::kD3D12 ? "d3d12" : "vulkan"; }
+const char* ActiveBackendFact() {
+  return ActiveBackend() == Backend::kD3D12 ? "d3d12" : ActiveBackend() == Backend::kVulkan ? "vulkan" : "metal";
+}
 
 bool ParseBackend(std::string_view text, Backend& out) {
   out = kDefaultBackend;
@@ -329,6 +333,9 @@ bool EnableCrashDiagnostics() {
   if (ActiveBackend() == Backend::kD3D12) {
     return d3d12::ConfigureDred();
   }
+#endif
+#if defined(LARECOMP_GPU_HAS_METAL)
+  if (ActiveBackend() == Backend::kMetal) return false;
 #endif
   return true;
 }
