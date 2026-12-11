@@ -73,6 +73,7 @@ void TestNames() {
 void TestMacPath() {
     const std::string path = MacProgramPath();
     CHECK(!path.empty());
+    CHECK(path == larecomp::os::MacExecutablePath());
     CHECK(ResolveProgramPath(path.c_str()) == path);
     const auto link = std::filesystem::temp_directory_path() /
                       ("larecomp-marker-test-" + std::to_string(getpid()));
