@@ -197,7 +197,7 @@ The GPU counters are accumulated per frame and reported per second. The sampling
 ## Regenerating code
 
 ```powershell
-E:\MCLA\rexglue-sdk-0.13.0\out\install\win-amd64\bin\rexglue.exe codegen larecomp_manifest.toml
+E:\MCLA\rexglue-sdk-0.14.0\out\install\win-amd64\bin\rexglue.exe codegen larecomp_manifest.toml
 cmake --build out/build/win-amd64-relwithdebinfo
 ```
 
@@ -209,4 +209,4 @@ Pass the manifest, not the config: the manifest includes `larecomp_config.toml` 
 
 ## Optional developer checks
 
-`tools/static_analysis/` runs LLVM 23's lifetime, memory and thread-safety analysis over the game's own C++ sources. It is optional: the normal build does not need LLVM 23. What it checks, how to run it and how to review its findings: [STATIC-ANALYSIS.md](STATIC-ANALYSIS.md).
+`tools/static_analysis/` runs LLVM 23's lifetime, memory and thread-safety analysis over the game's own C++ sources. It is optional. What it checks, how to run it and how to review its findings: [STATIC-ANALYSIS.md](STATIC-ANALYSIS.md).
