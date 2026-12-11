@@ -1362,9 +1362,7 @@ bool TemporalSystem::RecordUpscale(plume::RenderCommandList* list) {
   // The output.
   constexpr plume::RenderFormat kOutputFormat = plume::RenderFormat::R16G16B16A16_FLOAT;
 #if defined(__APPLE__)
-  const plume::RenderTextureFlags kOutputFlags = effective_ == Upscaler::kMetalFx
-      ? MetalFxOutputFlags()
-      : plume::RenderTextureFlag::STORAGE | plume::RenderTextureFlag::UNORDERED_ACCESS;
+  const plume::RenderTextureFlags kOutputFlags = OutputFlagsFor(effective_);
 #else
   constexpr plume::RenderTextureFlags kOutputFlags =
       plume::RenderTextureFlag::STORAGE | plume::RenderTextureFlag::UNORDERED_ACCESS;

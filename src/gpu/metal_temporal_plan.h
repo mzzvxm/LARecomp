@@ -6,9 +6,10 @@
 namespace mcla::gpu {
 
 // MetalFX reports RenderTarget in outputTextureUsage, in addition to shader writes.
-inline constexpr plume::RenderTextureFlags MetalFxOutputFlags() {
-  return plume::RenderTextureFlag::STORAGE | plume::RenderTextureFlag::UNORDERED_ACCESS |
-         plume::RenderTextureFlag::RENDER_TARGET;
+inline constexpr plume::RenderTextureFlags OutputFlagsFor(Upscaler upscaler) {
+  auto flags = plume::RenderTextureFlag::STORAGE | plume::RenderTextureFlag::UNORDERED_ACCESS;
+  if (upscaler == Upscaler::kMetalFx) flags |= plume::RenderTextureFlag::RENDER_TARGET;
+  return flags;
 }
 
 inline bool MetalFxOutputChanges(uint32_t old_width, uint32_t old_height,
