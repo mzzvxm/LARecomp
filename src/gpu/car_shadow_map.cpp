@@ -40,7 +40,7 @@
 #include "car_shadow_matrix_ps.hlsl.dxil.h"
 #include "car_shadow_view_ps.hlsl.dxil.h"
 #endif
-#if defined(LARECOMP_GPU_HAS_VULKAN)
+#if defined(LARECOMP_GPU_HOST_SPIRV)
 #include "car_shadow_map_vs.hlsl.spirv.h"
 #include "car_shadow_matrix_ps.hlsl.spirv.h"
 #include "car_shadow_view_ps.hlsl.spirv.h"

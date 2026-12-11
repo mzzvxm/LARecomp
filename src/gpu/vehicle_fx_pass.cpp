@@ -24,7 +24,7 @@
 #include "vehicle_fx_vs.hlsl.dxil.h"
 #include "vehicle_fx_ps.hlsl.dxil.h"
 #endif
-#if defined(LARECOMP_GPU_HAS_VULKAN)
+#if defined(LARECOMP_GPU_HOST_SPIRV)
 #include "vehicle_fx_vs.hlsl.spirv.h"
 #include "vehicle_fx_ps.hlsl.spirv.h"
 #endif

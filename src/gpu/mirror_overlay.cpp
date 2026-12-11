@@ -31,7 +31,7 @@
 #include "mirror_overlay_ps.hlsl.dxil.h"
 #include "mirror_overlay_coverage_ps.hlsl.dxil.h"
 #endif
-#if defined(LARECOMP_GPU_HAS_VULKAN)
+#if defined(LARECOMP_GPU_HOST_SPIRV)
 #include "mirror_overlay_vs.hlsl.spirv.h"
 #include "mirror_overlay_ps.hlsl.spirv.h"
 #include "mirror_overlay_coverage_ps.hlsl.spirv.h"

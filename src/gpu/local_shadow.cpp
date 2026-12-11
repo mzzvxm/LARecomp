@@ -44,7 +44,7 @@
 #if defined(LARECOMP_GPU_HAS_D3D12)
 #include "local_shadow_view_ps.hlsl.dxil.h"
 #endif
-#if defined(LARECOMP_GPU_HAS_VULKAN)
+#if defined(LARECOMP_GPU_HOST_SPIRV)
 #include "local_shadow_view_ps.hlsl.spirv.h"
 #endif
 #include "host_shaders.h"
