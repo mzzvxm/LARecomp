@@ -786,7 +786,7 @@ target_include_directories(larecomp_game_marker_test PRIVATE src)
 if(WIN32)
     add_executable(larecomp_restart_handoff_test EXCLUDE_FROM_ALL
         src/mc_engine/core/restart_handoff_test.cpp)
-elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE)
     add_executable(larecomp_restart_handoff_test EXCLUDE_FROM_ALL
         src/mc_engine/core/restart_handoff_linux_test.cpp)
 endif()
