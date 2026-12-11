@@ -89,6 +89,8 @@ bool HasRenderSemaphore(const plume::RenderCommandSemaphore* semaphore) {
 #endif
 #if defined(LARECOMP_GPU_HAS_VULKAN)
   return static_cast<const plume::VulkanCommandSemaphore*>(semaphore)->vk != VK_NULL_HANDLE;
+#elif defined(LARECOMP_GPU_HAS_METAL)
+  return true;
 #else
   return false;
 #endif
@@ -969,7 +971,10 @@ bool SwapChain::BuildPerImageObjects() {
       REXLOG_ERROR("[gpu] swap chain back buffer {} is unavailable", i);
       return false;
     }
-    back->setName(std::format("swap chain image {}", i));
+#if defined(LARECOMP_GPU_HAS_METAL)
+    if (ActiveBackend() != Backend::kMetal)
+#endif
+      back->setName(std::format("swap chain image {}", i));
     const plume::RenderTexture* colors[] = {back};
     auto fb = device->createFramebuffer(plume::RenderFramebufferDesc(colors, 1));
     if (backend::IsNullBacked(fb.get())) {
