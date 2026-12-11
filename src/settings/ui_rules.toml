@@ -537,7 +537,7 @@ states = [
 
 values = [
   { id = "off", label = "OFF", writes = [{ setting = "mcla_gpu_fsr", value = "false" }, { setting = "mcla_gpu_upscaler", value = "off" }] },
-  { id = "metalfx", label = "METALFX", writes = [{ setting = "mcla_gpu_fsr", value = "false" }, { setting = "mcla_gpu_upscaler", value = "metalfx" }], when = "(os.name ?? 'unknown') == 'macos' && (live.metalfx_available ?? false)" },
+  { id = "metalfx", label = "MetalFX", writes = [{ setting = "mcla_gpu_fsr", value = "false" }, { setting = "mcla_gpu_upscaler", value = "metalfx" }], when = "(os.name ?? 'unknown') == 'macos' && (live.metalfx_available ?? false)" },
   { id = "fsr1", label = "FSR 1", writes = [{ setting = "mcla_gpu_upscaler", value = "off" }, { setting = "mcla_gpu_fsr", value = "true" }] },
   { id = "fsr31", label = "FSR 3.1", writes = [{ setting = "mcla_gpu_fsr", value = "false" }, { setting = "mcla_gpu_upscaler", value = "fsr31" }], when = "features.upscalers.fsr31" },
   { id = "fsr4", label = "FSR 4", writes = [{ setting = "mcla_gpu_fsr", value = "false" }, { setting = "mcla_gpu_upscaler", value = "fsr4" }], when = "features.upscalers.fsr4" },
@@ -549,7 +549,7 @@ values = [
 when = "live.fsr1_preset_custom ?? (s.mcla_gpu_fsr_preset == 'custom')"
 values = [
   { id = "off", label = "OFF", writes = [{ setting = "mcla_gpu_fsr", value = "false" }, { setting = "mcla_gpu_upscaler", value = "off" }] },
-  { id = "metalfx", label = "METALFX", writes = [{ setting = "mcla_gpu_fsr", value = "false" }, { setting = "mcla_gpu_upscaler", value = "metalfx" }], when = "(os.name ?? 'unknown') == 'macos' && (live.metalfx_available ?? false)" },
+  { id = "metalfx", label = "MetalFX", writes = [{ setting = "mcla_gpu_fsr", value = "false" }, { setting = "mcla_gpu_upscaler", value = "metalfx" }], when = "(os.name ?? 'unknown') == 'macos' && (live.metalfx_available ?? false)" },
   { id = "fsr1", label = "FSR 1", writes = [{ setting = "mcla_gpu_upscaler", value = "off" }, { setting = "mcla_gpu_fsr_preset", value = "quality" }, { setting = "mcla_gpu_fsr", value = "true" }] },
   { id = "fsr31", label = "FSR 3.1", writes = [{ setting = "mcla_gpu_fsr", value = "false" }, { setting = "mcla_gpu_upscaler", value = "fsr31" }], when = "features.upscalers.fsr31" },
   { id = "fsr4", label = "FSR 4", writes = [{ setting = "mcla_gpu_fsr", value = "false" }, { setting = "mcla_gpu_upscaler", value = "fsr4" }], when = "features.upscalers.fsr4" },
@@ -592,7 +592,7 @@ fallback_values = [
 
 [[rows.PM_RxGpuUpscMode.variants]]
 when = "d.shown_upscaler == 'metalfx'"
-label = "METALFX MODE"
+label = "MetalFX MODE"
 setting = "mcla_gpu_metalfx_mode"
 values = [
   { id = "native_aa", label = "NATIVE AA (100%)", when = "contains(live.metalfx_modes, 'native_aa')" },

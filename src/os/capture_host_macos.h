@@ -2,7 +2,6 @@
 
 #include <mach/mach.h>
 #include <mach-o/dyld.h>
-#include <unistd.h>
 
 #include <cstdint>
 #include <filesystem>
@@ -18,15 +17,15 @@ constexpr uint64_t CaptureAvailablePages(uint32_t free, uint32_t speculative, ui
 }
 
 inline uint64_t CaptureAvailablePhysicalBytes() {
-  const long page_size = sysconf(_SC_PAGESIZE);
-  if (page_size <= 0) return 0;
   vm_statistics64_data_t stats{};
   mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
   const mach_port_t host = mach_host_self();
+  vm_size_t page_size = 0;
+  const kern_return_t page_result = host_page_size(host, &page_size);
   const kern_return_t result = host_statistics64(host, HOST_VM_INFO64,
       reinterpret_cast<host_info64_t>(&stats), &count);
   mach_port_deallocate(mach_task_self(), host);
-  if (result != KERN_SUCCESS) return 0;
+  if (page_result != KERN_SUCCESS || !page_size || result != KERN_SUCCESS) return 0;
   if (count < HOST_VM_INFO64_REV1_COUNT) return 0;
   return CaptureAvailablePages(stats.free_count, stats.speculative_count, stats.purgeable_count, stats.external_page_count) * uint64_t(page_size);
 }

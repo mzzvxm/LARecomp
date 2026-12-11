@@ -419,6 +419,7 @@ void MetalFxRows(const RuleBook& rules) {
     f.F("live.active_upscaler", "metalfx");
 #endif
     f.Decodes("PM_RxGpuUpsc", "metalfx");
+    f.Label("PM_RxGpuUpsc", "metalfx", "", "MetalFX");
     auto ids = Ids(f.Row("PM_RxGpuUpsc"));
     Check(std::find(ids.begin(), ids.end(), "metalfx") != ids.end(), "METALFX", "available on macOS");
     Check(f.Row("PM_RxGpuUpscMode").Field("setting").value_or(std::string_view{}) == "mcla_gpu_metalfx_mode",
