@@ -639,6 +639,9 @@ bool Phase::Finish() {
 void Phase::ShowFailure(rex::ui::IUISystem& ui,
                         std::function<void(bool force)> retry, std::function<void()> quit,
                         std::function<void()> use_compatibility) {
+#if defined(__APPLE__)
+  use_compatibility = {};
+#endif
   if (kind_ == Kind::kClosing) return;  // the app is going away: nobody to ask
   const bool cancelled = kind_ == Kind::kCancelled;
   LARECOMP_APP_WARN("[shaderpack] the game cannot start: {}", reason_);
