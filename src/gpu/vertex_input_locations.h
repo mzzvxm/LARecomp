@@ -2,6 +2,9 @@
 
 #include <cstdint>
 #include <string_view>
+#include <vector>
+
+#include "../../thirdparty/LAR-XenosRecomp/XenosRecomp/vertex_locations.h"
 
 namespace mcla::gpu::vertex_input_locations {
 
@@ -41,6 +44,50 @@ bool RestoreFixedLocations(Elements& elements) {
     }
   }
   return changed;
+}
+
+template <typename Inputs>
+std::vector<uint32_t> CompactLocations(const Inputs& inputs) {
+  std::vector<xenos_recomp::VertexInput> translated;
+  translated.reserve(inputs.size());
+  for (const auto& input : inputs) {
+    translated.push_back({input.usage, input.usage_index});
+  }
+  return xenos_recomp::assignVertexLocations(translated.data(), translated.size());
+}
+
+enum class LayoutMatch { kInvalid, kUnchanged, kRemapped };
+
+// Stored layouts may be shared by shaders with different input signatures.
+// Match each against the selected shader before changing its hash.
+template <typename Elements, typename Inputs>
+LayoutMatch MatchCompactLocations(Elements& elements, const Inputs& inputs,
+                                  const char* (*semantic_for_usage)(uint32_t)) {
+  if (!semantic_for_usage || elements.size() != inputs.size()) return LayoutMatch::kInvalid;
+  const auto locations = CompactLocations(inputs);
+  std::vector<uint32_t> matched(elements.size());
+  std::vector<bool> seen(elements.size());
+  for (size_t i = 0; i < inputs.size(); ++i) {
+    const char* semantic = semantic_for_usage(inputs[i].usage);
+    if (!semantic) return LayoutMatch::kInvalid;
+    size_t match = elements.size();
+    for (size_t j = 0; j < elements.size(); ++j) {
+      if (elements[j].semanticName && elements[j].semanticIndex == inputs[i].usage_index &&
+          std::string_view(elements[j].semanticName) == semantic) {
+        if (match != elements.size() || seen[j]) return LayoutMatch::kInvalid;
+        match = j;
+      }
+    }
+    if (match == elements.size()) return LayoutMatch::kInvalid;
+    seen[match] = true;
+    matched[match] = locations[i];
+  }
+  bool changed = false;
+  for (size_t i = 0; i < elements.size(); ++i) {
+    changed |= elements[i].location != matched[i];
+    elements[i].location = matched[i];
+  }
+  return changed ? LayoutMatch::kRemapped : LayoutMatch::kUnchanged;
 }
 
 }  // namespace mcla::gpu::vertex_input_locations
