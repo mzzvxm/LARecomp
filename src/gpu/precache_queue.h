@@ -39,6 +39,23 @@
 
 namespace mcla::gpu::precache_queue {
 
+// Saved pipelines can come from a device with more MSAA levels. Check every attachment rather
+// than changing a pipeline's sample count independently of its render targets.
+template <class Query>
+bool SupportsSamples(uint32_t samples, const uint32_t* colours, uint32_t count, uint32_t depth,
+                     Query query) {
+  if (!samples || (samples & (samples - 1))) return false;
+  bool attachment = false;
+  for (uint32_t i = 0; i < count; ++i) {
+    if (colours[i]) {
+      attachment = true;
+      if (!(query(colours[i]) & samples)) return false;
+    }
+  }
+  if (depth) return (query(depth) & samples) != 0;
+  return attachment || (query(0) & samples) != 0;
+}
+
 // Derive each missing startup variant and its MSAA copies from the same record. The selector
 // changes the shader words only, using the main pack's spec words as input. Existing packed
 // records still get MSAA copies, but may already describe a draw with different targets.

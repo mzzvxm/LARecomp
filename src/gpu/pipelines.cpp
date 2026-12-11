@@ -781,12 +781,31 @@ void Pipelines::StartPrecache(uint32_t setup_threads) {
   //
   //
   // precache_queue::Order defines the order and precache_queue_test.cpp checks it.
+#if defined(LARECOMP_GPU_HAS_METAL)
+  uint32_t unsupported_samples = 0;
+#endif
   for (const Record* r : precache_queue::Order(records_, setup_copies_, setup_copy_source_,
                                                precache_queue::DeferTarget(setup_threads != 0,
                                                                            start_samples_,
                                                                            kDefaultStartSamples))) {
+#if defined(LARECOMP_GPU_HAS_METAL)
+    // Saved lists can contain pipelines for another device's MSAA levels. Startup copies already
+    // cover the current device's level; do not ask Metal to compile the unsupported originals.
+    const bool supported = precache_queue::SupportsSamples(
+        r->key.sample_count, r->key.color_format, r->key.color_count, r->key.depth_format,
+        [&](uint32_t format) {
+          return uint32_t(device_->device()->getSampleCountsSupported(plume::RenderFormat(format)));
+        });
+    if (!supported) { ++unsupported_samples; continue; }
+#endif
     add(*r);
   }
+#if defined(LARECOMP_GPU_HAS_METAL)
+  if (unsupported_samples) {
+    REXLOG_INFO("[gpu] pipelines: {} precache entries use unsupported sample counts and will not be "
+                "compiled; supported draws use matching pipelines", unsupported_samples);
+  }
+#endif
   // Half the processors, below normal priority: the guest boots meanwhile, and
   // a pipeline made here is one the render thread does not stop for later.
   // The workers run with an empty list too, and stay when it is done: they
