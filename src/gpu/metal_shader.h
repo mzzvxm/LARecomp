@@ -13,7 +13,7 @@ struct Conversion {
   std::string error;
 };
 
-Conversion Convert(const void* data, uint64_t size, const char* entry, unsigned version);
+Conversion Convert(const void* data, uint64_t size, const char* entry, unsigned version, bool flip_y = true);
 std::unique_ptr<plume::RenderShader> Create(plume::RenderDevice* device, const void* data,
     uint64_t size, const char* entry, const char* name, bool set_name, std::string& error);
 }

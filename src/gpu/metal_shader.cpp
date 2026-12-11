@@ -50,7 +50,7 @@ double Milliseconds(std::chrono::steady_clock::duration d) {
 }
 }  // namespace
 
-Conversion Convert(const void* data, uint64_t size, const char* entry, unsigned version) {
+Conversion Convert(const void* data, uint64_t size, const char* entry, unsigned version, bool flip_y) {
   Conversion result;
   try {
     if (!data || !size || size % sizeof(uint32_t)) throw std::runtime_error("invalid SPIR-V bytecode");
@@ -74,7 +74,7 @@ Conversion Convert(const void* data, uint64_t size, const char* entry, unsigned 
       compiler.add_msl_resource_binding(binding);
     }
     auto common = compiler.get_common_options();
-    common.vertex.flip_vert_y = true;
+    common.vertex.flip_vert_y = flip_y;
     compiler.set_common_options(common);
     const std::string old_entry = entry ? entry : "main";
     const auto entries = compiler.get_entry_points_and_stages();
