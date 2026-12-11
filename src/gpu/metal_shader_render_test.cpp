@@ -339,6 +339,14 @@ int main(int argc, char** argv) {
   if (!arg.empty() && arg != "--bad-flip" && arg != "--bad-push" && arg != "--bad-padding" && arg != "--bad-set") return 2;
   Context context;
   if (!context.device || !context.queue) return 2;
+  auto failure = std::make_shared<std::atomic<int64_t>>(0);
+  NoteMetalCommandBufferFailure(failure, 4);
+  NoteMetalCommandBufferFailure(failure, 11);
+  const bool loss = failure->load() == 4;
+  auto unknown = std::make_shared<std::atomic<int64_t>>(0);
+  NoteMetalCommandBufferFailure(unknown, 0);
+  const bool loss_unknown = unknown->load() == -1;
+  std::printf("%s Metal failure records first error and unknown errors\n", loss && loss_unknown ? "PASS" : "FAIL");
   auto native_test = context.device->createTexture(RenderTextureDesc::Texture2D(4, 4, 1, kFormat));
   auto* native = native_test ? dynamic_cast<MetalTexture*>(native_test.get()) : nullptr;
   MetalDrawable drawable;
@@ -359,5 +367,11 @@ int main(int argc, char** argv) {
   std::printf("%s sparse set 3 binding 2\n", sparse ? "PASS" : "FAIL"); std::fflush(stdout);
   const bool high = SampleArrays(context, false, 0, true);
   std::printf("%s boundless texture slot 20000 and bounds\n", high ? "PASS" : "FAIL"); std::fflush(stdout);
-  return native_texture && samples && orientation && binding && compute && bindless && sparse && high ? 0 : 1;
+  auto* native_device = static_cast<MetalDevice*>(context.device.get());
+  auto never_signaled = context.device->createCommandFence();
+  NoteMetalCommandBufferFailure(native_device->commandBufferError, 4);
+  if (never_signaled) context.queue->waitForCommandFence(never_signaled.get());
+  const bool lost_wait = never_signaled && native_device->commandBufferError->load() == 4;
+  std::printf("%s unsignaled fence returns after Metal failure\n", lost_wait ? "PASS" : "FAIL");
+  return loss && loss_unknown && native_texture && samples && orientation && binding && compute && bindless && sparse && high && lost_wait ? 0 : 1;
 }
