@@ -40,6 +40,7 @@
 #include "xess_sr_policy.h"
 #if defined(__APPLE__)
 #include "temporal_metal.h"
+#include "metal_temporal_plan.h"
 #endif
 
 
@@ -1360,8 +1361,14 @@ bool TemporalSystem::RecordUpscale(plume::RenderCommandList* list) {
 
   // The output.
   constexpr plume::RenderFormat kOutputFormat = plume::RenderFormat::R16G16B16A16_FLOAT;
+#if defined(__APPLE__)
+  const plume::RenderTextureFlags kOutputFlags = effective_ == Upscaler::kMetalFx
+      ? MetalFxOutputFlags()
+      : plume::RenderTextureFlag::STORAGE | plume::RenderTextureFlag::UNORDERED_ACCESS;
+#else
   constexpr plume::RenderTextureFlags kOutputFlags =
       plume::RenderTextureFlag::STORAGE | plume::RenderTextureFlag::UNORDERED_ACCESS;
+#endif
   if (output_.texture && (output_.width != out_width || output_.height != out_height)) {
     textures_->ReleaseOverrideViews();  // before the texture they name goes
   }

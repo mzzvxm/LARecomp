@@ -5,6 +5,12 @@
 
 namespace mcla::gpu {
 
+// MetalFX reports RenderTarget in outputTextureUsage, in addition to shader writes.
+inline constexpr plume::RenderTextureFlags MetalFxOutputFlags() {
+  return plume::RenderTextureFlag::STORAGE | plume::RenderTextureFlag::UNORDERED_ACCESS |
+         plume::RenderTextureFlag::RENDER_TARGET;
+}
+
 inline uint32_t MetalFxModeMask(float minimum, float maximum) {
   uint32_t mask = 0;
   for (uint32_t i = 0; i < kFsrModeCount; ++i) {
@@ -12,6 +18,13 @@ inline uint32_t MetalFxModeMask(float minimum, float maximum) {
     if (ratio >= minimum && ratio <= maximum) mask |= 1u << i;
   }
   return mask;
+}
+
+inline const char* MetalFxProbeRefusal(bool device, bool supported, float minimum, float maximum) {
+  if (!device) return "the Metal device is unavailable";
+  if (!supported) return "the Metal device does not support temporal scaling";
+  if (!MetalFxModeMask(minimum, maximum)) return "the device supports none of the available scaling modes";
+  return nullptr;
 }
 
 // TemporalInputs already uses MetalFX's previous-minus-current, y-down pixel
