@@ -211,7 +211,7 @@ bool Compute(Context& c) {
   readback->unmap(); return ok;
 }
 
-bool SampleArrays(Context& c, bool sparse, int fault) {
+bool SampleArrays(Context& c, bool sparse, int fault, bool high_slot = false) {
   auto target = c.device->createTexture(RenderTextureDesc::ColorTarget(kSize, kSize, kFormat));
   auto image0 = c.device->createTexture(RenderTextureDesc::Texture2D(2, 1, 1, kFormat));
   auto image1 = c.device->createTexture(RenderTextureDesc::Texture2D(2, 1, 1, kFormat));
@@ -234,7 +234,7 @@ bool SampleArrays(Context& c, bool sparse, int fault) {
   const RenderDescriptorRange sparse_ranges[] = {{RenderDescriptorRangeType::SAMPLER, 0, 1}, {RenderDescriptorRangeType::TEXTURE, 2, 1}};
   RenderDescriptorSetDesc descs[5]{};
   if (sparse) { descs[3] = {sparse_ranges, 2}; descs[4] = descs[3]; }
-  else { descs[0] = {&texture_range, 1, true, 2}; descs[1] = {&sampler_range, 1, true, 2}; }
+  else { descs[0] = {&texture_range, 1, true, high_slot ? 32768u : 2u}; descs[1] = {&sampler_range, 1, true, 2}; }
   auto set0 = c.device->createDescriptorSet(descs[sparse ? 3 : 0]);
   auto set1 = c.device->createDescriptorSet(descs[sparse ? 4 : 1]);
   if (!clamp || !wrap || !set0 || !set1) return false;
@@ -247,10 +247,11 @@ bool SampleArrays(Context& c, bool sparse, int fault) {
     auto* ids = reinterpret_cast<MTL::ResourceID*>(static_cast<uint8_t*>(raw_set->argumentBuffer.mtl->contents()) + raw_set->argumentBuffer.offset);
     ids[1] = raw_tex->mtl->gpuResourceID();
   } else {
-    set0->setTexture(0, image0.get(), RenderTextureLayout::SHADER_READ); set0->setTexture(1, image1.get(), RenderTextureLayout::SHADER_READ);
+    set0->setTexture(0, image0.get(), RenderTextureLayout::SHADER_READ); set0->setTexture(high_slot ? 20000 : 1, image1.get(), RenderTextureLayout::SHADER_READ);
+    if (high_slot) set0->setTexture(32768, image0.get(), RenderTextureLayout::SHADER_READ);
     set1->setSampler(0, clamp.get()); set1->setSampler(1, wrap.get());
   }
-  const RenderPushConstantRange push(0, 0, 0, 4, RenderShaderStageFlag::PIXEL);
+  const RenderPushConstantRange push(0, 0, 0, 8, RenderShaderStageFlag::PIXEL);
   auto layout = c.device->createPipelineLayout(RenderPipelineLayoutDesc(sparse ? nullptr : &push, sparse ? 0 : 1, descs, sparse ? 5 : 2));
   auto vs = c.shader(g_fullscreen_vs_spirv, sizeof(g_fullscreen_vs_spirv));
   auto ps = sparse ? c.shader(g_metal_shader_sparse_fixture_spirv, sizeof(g_metal_shader_sparse_fixture_spirv), true, fault)
@@ -271,7 +272,7 @@ bool SampleArrays(Context& c, bool sparse, int fault) {
   list->setViewports(RenderViewport(0, 0, kSize, kSize)); list->setScissors(RenderRect(0, 0, kSize, kSize));
   list->setGraphicsPipelineLayout(layout.get()); list->setPipeline(pipeline.get());
   list->setGraphicsDescriptorSet(set0.get(), sparse ? 3 : 0); list->setGraphicsDescriptorSet(set1.get(), sparse ? 4 : 1);
-  if (!sparse) { const uint32_t index = 1; list->setGraphicsPushConstants(0, &index); }
+  if (!sparse) { const uint32_t indices[] = {high_slot ? 20000u : 1u, 1}; list->setGraphicsPushConstants(0, indices); }
   list->drawInstanced(3, 1, 0, 0);
   if (!ReadTarget(c, list.get(), target.get(), readback.get())) return false;
   auto* result = readback->map(); if (!result) return false;
@@ -284,7 +285,7 @@ bool SampleArrays(Context& c, bool sparse, int fault) {
 
 int main(int argc, char** argv) {
   const std::string arg = argc > 1 ? argv[1] : "";
-  if (!arg.empty() && arg != "--bad-flip" && arg != "--bad-push" && arg != "--bad-padding" && arg != "--bad-set") return 2;
+  if (!arg.empty() && arg != "--bad-flip" && arg != "--bad-push" && arg != "--bad-padding" && arg != "--bad-set" && arg != "--high-slot") return 2;
   Context context;
   if (!context.device || !context.queue) return 2;
   const bool orientation = Draw(context, true, arg == "--bad-flip", false);
@@ -296,6 +297,8 @@ int main(int argc, char** argv) {
   const bool bindless = SampleArrays(context, false, 0);
   std::printf("%s boundless texture and sampler slot 1\n", bindless ? "PASS" : "FAIL"); std::fflush(stdout);
   const bool sparse = SampleArrays(context, true, arg == "--bad-padding" ? 1 : arg == "--bad-set" ? 2 : 0);
-  std::printf("%s sparse set 3 binding 2\n", sparse ? "PASS" : "FAIL");
-  return orientation && binding && compute && bindless && sparse ? 0 : 1;
+  std::printf("%s sparse set 3 binding 2\n", sparse ? "PASS" : "FAIL"); std::fflush(stdout);
+  const bool high = arg != "--high-slot" || SampleArrays(context, false, 0, true);
+  if (arg == "--high-slot") std::printf("%s boundless texture slot 20000 and bounds\n", high ? "PASS" : "FAIL");
+  return orientation && binding && compute && bindless && sparse && high ? 0 : 1;
 }
