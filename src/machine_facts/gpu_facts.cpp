@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <rex/logging/log_category.h>
 
 #if defined(LARECOMP_GPU_HAS_D3D12)
 #include <dxgi1_6.h>
@@ -57,12 +58,18 @@ Device::Options ProbeOptions() {
   Device::Options options;
   options.preferred_adapter = settings::mcla_gpu_adapter.Get();
   const std::string api = cvar::GetFlagByName("graphics_backend");
+  const auto choice = ChooseBackend(api, kCompiledBackends);
   if (api == "auto") {
     std::string automatic_adapter;
     options.backend = ChooseAutoBackend(options.preferred_adapter, automatic_adapter);
     if (options.preferred_adapter.empty()) options.preferred_adapter = std::move(automatic_adapter);
-  } else if (!ParseBackend(api, options.backend) || !BackendCompiled(options.backend)) {
-    options.backend = kDefaultBackend;
+  } else {
+    options.backend = choice.selected;
+#if defined(LARECOMP_GPU_HAS_METAL)
+    if (choice.known && !choice.available) {
+      REXLOG_INFO("[gpu] graphics_backend = \"{}\" is unavailable; Metal runs", api);
+    }
+#endif
   }
   return options;
 }
@@ -180,7 +187,7 @@ void ReadProbeAdapters(GpuFacts& out, const Device::Options& options) {
 
 void ReadDevice(GpuFacts& out, const Device& device) {
   const bool vulkan = ActiveBackend() == Backend::kVulkan;
-  out.api = vulkan ? "vulkan" : "d3d12";
+  out.api = ActiveBackend() == Backend::kMetal ? "metal" : (vulkan ? "vulkan" : "d3d12");
   const auto ids = backend::QueryAdapterIds(device.device());
   const auto facts = gc::FactsFor(device.description(), device.capabilities());
   Adapter selected = DescribeAdapter(facts, ids.device_id, {});

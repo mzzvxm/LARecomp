@@ -3009,13 +3009,14 @@ Backend RequestedBackend() {
     return kDefaultBackend;
   }
   const std::string text = larecomp::cvar::GetFlagByName("graphics_backend");
-  Backend backend = kDefaultBackend;
-  if (!ParseBackend(text, backend)) {
+  const auto choice = ChooseBackend(text, kCompiledBackends);
+  Backend backend = choice.selected;
+  if (!choice.known) {
     REXLOG_ERROR("[gpu] graphics_backend = \"{}\" is not auto, d3d12 or vulkan; {} runs", text,
                  BackendName(backend));
-  } else if (!BackendCompiled(backend)) {
+  } else if (!choice.available) {
     REXLOG_ERROR("[gpu] graphics_backend = \"{}\", but this build has no {}; {} runs", text,
-                 BackendName(backend), BackendName(kDefaultBackend));
+                 BackendName(choice.requested), BackendName(kDefaultBackend));
     backend = kDefaultBackend;
   } else if (text == "auto") {
     backend = ChooseAutoBackend(larecomp::settings::mcla_gpu_adapter.Get(), g_auto_adapter);
