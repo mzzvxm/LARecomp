@@ -19,6 +19,7 @@
 #endif
 #if defined(LARECOMP_GPU_HAS_METAL)
 #include "metal_shader.h"
+#include <chrono>
 #endif
 
 #include <fstream>
@@ -682,7 +683,17 @@ std::unique_ptr<plume::RenderPipeline> Device::CreateGraphicsPipeline(
   const PipelineBuildGate::Attempt build(pipeline_builds_);
   if (!build) return nullptr;
   std::string failure;
+#if defined(LARECOMP_GPU_HAS_METAL)
+  const auto metal_start = std::chrono::steady_clock::now();
+#endif
   auto pipeline = backend::CreateGraphicsPipeline(*device_, desc, failure);
+#if defined(LARECOMP_GPU_HAS_METAL)
+  if (ActiveBackend() == Backend::kMetal) {
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - metal_start).count();
+    metal_shader::RecordFirstPipeline(desc.vertexShader, ms);
+    metal_shader::RecordFirstPipeline(desc.pixelShader, ms);
+  }
+#endif
   if (!pipeline) {
     REXLOG_ERROR("[gpu] graphics pipeline '{}' failed: {}", name ? name : "?", failure);
     LogThisFailure();  // Rate-limit the follow-up VRAM query and report.
@@ -703,7 +714,16 @@ std::unique_ptr<plume::RenderPipeline> Device::CreateComputePipeline(
   }
   const PipelineBuildGate::Attempt build(pipeline_builds_);
   if (!build) return nullptr;
+#if defined(LARECOMP_GPU_HAS_METAL)
+  const auto metal_start = std::chrono::steady_clock::now();
+#endif
   auto pipeline = device_->createComputePipeline(desc);
+#if defined(LARECOMP_GPU_HAS_METAL)
+  if (ActiveBackend() == Backend::kMetal) {
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - metal_start).count();
+    metal_shader::RecordFirstPipeline(desc.computeShader, ms);
+  }
+#endif
   if (backend::IsNullBackedCompute(pipeline.get())) {
     if (LogThisFailure()) {
       REXLOG_ERROR("[gpu] compute pipeline '{}' failed", name ? name : "?");
