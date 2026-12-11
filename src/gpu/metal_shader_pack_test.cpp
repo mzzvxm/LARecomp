@@ -36,7 +36,7 @@ int main(int argc, char** argv) {
     }
     for (uint32_t i = 0; i < count; ++i) {
       const size_t entry = pack::kPackHeaderBytes + size_t(i) * pack::kPackEntryBytes;
-      const uint32_t offsets[] = {main_pack ? pack::kEntrySpirv0 : 72u, pack::kEntrySpirv1};
+      const uint32_t offsets[] = {main_pack ? pack::kEntrySpirv0 : pack::kVariantEntrySpirv, pack::kEntrySpirv1};
       for (unsigned variant = 0; variant < (main_pack ? 2u : 1u); ++variant) {
         const size_t record = entry + offsets[variant];
         const uint32_t offset = u32(record), size = u32(record + 4);
