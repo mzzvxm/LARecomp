@@ -65,6 +65,7 @@
 #include "../cinematic/freecam_runtime.h"
 #include "mc_engine/input/input_state.h"
 #include "mc_engine/input/pad_diagnostics.h"
+#include "mc_engine/input/steering_trace.h"
 #include "mc_engine/input/synthetic_start.h"
 #include "../keyboard_native.h"
 #include "../hooks/hooks_internal.h"
@@ -160,15 +161,20 @@ struct PadDiagnosticsScope {
     uint64_t& result;
     ~PadDiagnosticsScope() {
         auto& diag = larecomp::pad_diagnostics::counters;
-        if (!diag.Enabled()) return;
+        const bool pad_diag = diag.Enabled();
+        const bool steer_diag = mc::steering_trace::gate.Enabled();
+        if (!pad_diag && !steer_diag) return;
         const bool valid = user == 0 && base && state && result == 0;
         larecomp::pad_diagnostics::Sticks sticks{};
         if (valid) {
             sticks = {int16_t(RdU16(base, state + kStLx)), int16_t(RdU16(base, state + kStLy)),
                       int16_t(RdU16(base, state + kStRx)), int16_t(RdU16(base, state + kStRy))};
         }
-        const auto now = std::chrono::steady_clock::now().time_since_epoch();
-        diag.Poll(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(now).count()), user, valid, sticks);
+        if (steer_diag && valid) mc::steering_trace::Pad(sticks[0]);
+        if (pad_diag) {
+            const auto now = std::chrono::steady_clock::now().time_since_epoch();
+            diag.Poll(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(now).count()), user, valid, sticks);
+        }
     }
 };
 constexpr uint16_t kBtnLb = 0x0100;
