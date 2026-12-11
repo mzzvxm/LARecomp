@@ -1,5 +1,6 @@
 #include <plume_metal.h>
 #include "temporal_metal.h"
+#include "metal_temporal_plan.h"
 #import <Metal/Metal.h>
 #include <chrono>
 #include <cstddef>
@@ -65,6 +66,19 @@ int main(int argc, char** argv) {
     id<MTLCommandQueue> overwriteQueue=[native newCommandQueue];
     if (!metalList || !overwriteQueue) return 2;
 
+    TemporalInputs mismatch;
+    mismatch.render_size[0]=63; mismatch.render_size[1]=64;
+    mismatch.output_size[0]=mismatch.output_size[1]=128;
+    list->begin();
+    id<MTLCommandBuffer> mismatchBuffer=(__bridge id<MTLCommandBuffer>)(void*)metalList->mtl;
+    const bool mismatchAccepted=backend->Upscale(list.get(), mismatch);
+    list->end(); queue->executeCommandLists(list.get()); [mismatchBuffer waitUntilCompleted];
+    if (mismatchAccepted || backend->Status().failed || !backend->Ready(first)) return 1;
+    TemporalInputs history;
+    if (!MetalTemporalFrameFor(history, false).reset || MetalTemporalFrameFor(history, true).reset) return 1;
+    history.reset=true;
+    if (!MetalTemporalFrameFor(history, true).reset) return 1;
+
     list->begin();
     id<MTLCommandBuffer> ownership=(__bridge id<MTLCommandBuffer>)(void*)metalList->mtl;
     const bool retained=ownership.retainedReferences;
@@ -116,7 +130,7 @@ int main(int argc, char** argv) {
       TemporalInputs inputs;
       inputs.render_size[0]=inputs.render_size[1]=size; inputs.output_size[0]=inputs.output_size[1]=outSize;
       inputs.color.texture=color.get(); inputs.depth.texture=depth.get(); inputs.motion.texture=motion.get(); inputs.output.texture=output.get();
-      inputs.reset=true;
+      inputs.reset=false;
       if (!backend->Upscale(list.get(), inputs)) return -1.0;
       [cb encodeSignalEvent:finished value:1];
       metalList->checkActiveBlitEncoder();
@@ -152,8 +166,9 @@ int main(int argc, char** argv) {
     backend->Prepare(nativeSize);
     if (!Wait(*backend, nativeSize, true) || !backend->Commit(nativeSize)) return 2;
     const double nativeFrame=frame(48,48,false);
+    const double nativeNextFrame=frame(48,48,false);
     backend->Shutdown();
-    std::printf("old_red=%f new_red=%f native_red=%f bad_wait=%d\n",oldFrame,newFrame,nativeFrame,badWait);
-    return oldFrame < 0.8 || newFrame < 0.8 || nativeFrame < 0.8;
+    std::printf("old_red=%f new_red=%f native_red=%f native_next_red=%f bad_wait=%d\n",oldFrame,newFrame,nativeFrame,nativeNextFrame,badWait);
+    return oldFrame < 0.8 || newFrame < 0.8 || nativeFrame < 0.8 || nativeNextFrame < 0.8;
   }
 }
