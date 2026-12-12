@@ -40,6 +40,18 @@ int main(int argc, char** argv) {
     mcla::gpu::FgContextRequest request;
     request.render_size[0]=request.render_size[1]=render;
     request.generation_size[0]=request.generation_size[1]=size;
+    auto invalid=request;
+    invalid.render_size[0]=0;
+    backend->Request(invalid);
+    for (int i=0;i<200 && !backend->Status().failed;++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    auto failed=backend->Status();
+    if (!failed.failed || failed.reason.empty() || backend->Ready(invalid)) {
+      std::puts("context creation failure was not reported"); return 1;
+    }
+    backend->Request(request);
+    if (backend->Ready(request) || !backend->Status().failed) return 1;
+    backend->ResetFailure();
+    if (backend->Status().failed || backend->Status().state!=mcla::gpu::FgBackendState::kAvailable) return 1;
     if (backend->EstimateContextBytes(request)!=size*size*8) return 1;
     backend->Request(request);
     for (int i=0;i<200 && !backend->Ready(request);++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
