@@ -8,6 +8,7 @@
 #include "device.h"
 #include "metal_external_lifetime.h"
 #include "metal_external_work.h"
+#include "metal_reactive_mask.h"
 #include "metal_temporal_plan.h"
 
 #import <MetalFX/MetalFX.h>
@@ -36,10 +37,16 @@ class MetalBackend final : public TemporalBackend {
     if (const char* reason = MetalFxProbeRefusal(native != nil, supported, minimum, maximum)) {
       SetUnavailable(reason, true); return;
     }
+    NSError* error = nil;
+    id<MTLComputePipelineState> maskPipeline = MakeMetalReactiveMaskPipeline(native, &error);
+    if (!maskPipeline) {
+      SetUnavailable(error ? error.localizedDescription.UTF8String : "the reactive mask pipeline could not be made", true);
+      return;
+    }
     const auto modes = MetalFxModeMask(minimum, maximum);
     std::lock_guard lock(mu_);
     if (worker_.joinable()) return;
-    device_ = native;
+    device_ = native; mask_pipeline_ = maskPipeline;
     status_.state = BackendState::kAvailable;
     status_.provider = "MetalFX";
     status_.metalfx_modes = modes;
@@ -97,6 +104,10 @@ class MetalBackend final : public TemporalBackend {
     };
     id<MTLTexture> color=texture(inputs.color), depth=texture(inputs.depth);
     id<MTLTexture> motion=texture(inputs.motion), output=texture(inputs.output);
+    id<MTLTexture> reactive=texture(inputs.mask), transparency=texture(inputs.transparency);
+    if ((inputs.mask.texture && !reactive) || (inputs.transparency.texture && !transparency)) {
+      Fail("a reactive or transparency mask has no Metal texture"); return false;
+    }
     id<MTLFXTemporalScaler> scaler=context->scaler;
     id<MTLFence> fence=[device_ newFence];
     auto check = [this](const char* name, id<MTLTexture> image, MTLTextureUsage required) {
@@ -112,17 +123,31 @@ class MetalBackend final : public TemporalBackend {
         !check("depth", depth, scaler.depthTextureUsage) ||
         !check("motion", motion, scaler.motionTextureUsage) ||
         !check("output", output, scaler.outputTextureUsage)) return false;
+    auto validMask = [&](id<MTLTexture> mask) {
+      return !mask || (mask.width == request.render_size[0] && mask.height == request.render_size[1] &&
+                       mask.pixelFormat == MTLPixelFormatR8Unorm && (mask.usage & MTLTextureUsageShaderRead));
+    };
+    if (!validMask(reactive) || !validMask(transparency)) {
+      Fail("a reactive or transparency mask has the wrong size, format or usage"); return false;
+    }
     if (!fence) { Fail("the Metal fence could not be created"); return false; }
     auto* nativeFence = (MTL::Fence*)(__bridge void*)fence;
     if (!BeginMetalExternalWork(commands, nativeFence)) { Fail("MetalFX command handoff failed"); return false; }
+    id<MTLCommandBuffer> cb=(__bridge id<MTLCommandBuffer>)(void*)commands->mtl;
+    id<MTLTexture> mask=EncodeMetalReactiveMask(device_, cb, fence, mask_pipeline_, reactive, transparency);
+    if ((reactive || transparency) && !mask) { Fail("the MetalFX reactive masks could not be combined"); return false; }
     scaler.colorTexture=color; scaler.depthTexture=depth; scaler.motionTexture=motion; scaler.outputTexture=output;
+    scaler.reactiveMaskTexture=mask;
     scaler.fence=fence; scaler.depthReversed=YES;
     const auto frame=MetalTemporalFrameFor(inputs, context->dispatched);
     scaler.motionVectorScaleX=frame.motion_x; scaler.motionVectorScaleY=frame.motion_y;
     scaler.jitterOffsetX=frame.jitter_x; scaler.jitterOffsetY=frame.jitter_y; scaler.reset=frame.reset;
-    id<MTLCommandBuffer> cb=(__bridge id<MTLCommandBuffer>)(void*)commands->mtl;
     // MetalCommandList::begin uses commandBufferWithUnretainedReferences, so keep the scaler and its resources alive until completion.
-    KeepMetalResourcesUntilCompleted(cb, @[scaler, fence, color, depth, motion, output]);
+    NSMutableArray* resources=[NSMutableArray arrayWithArray:@[scaler, fence, color, depth, motion, output, mask_pipeline_]];
+    if (reactive) [resources addObject:reactive];
+    if (transparency) [resources addObject:transparency];
+    if (mask) [resources addObject:mask];
+    KeepMetalResourcesUntilCompleted(cb, resources);
     [scaler encodeToCommandBuffer:cb];
     context->dispatched = true;
     EndMetalExternalWork(commands, nativeFence);
@@ -134,7 +159,7 @@ class MetalBackend final : public TemporalBackend {
     if (worker_.joinable()) worker_.join();
     std::lock_guard lock(mu_);
     for (auto& slot : slots_) { ++slot.generation; slot.wanted = false; slot.ready.reset(); }
-    device_ = nil;
+    device_ = nil; mask_pipeline_ = nil;
   }
 
  private:
@@ -185,6 +210,7 @@ class MetalBackend final : public TemporalBackend {
         desc.outputWidth=request.output_size[0]; desc.outputHeight=request.output_size[1];
         desc.colorTextureFormat=MTLPixelFormatRGBA16Float; desc.depthTextureFormat=MTLPixelFormatR32Float;
         desc.motionTextureFormat=MTLPixelFormatRG16Float; desc.outputTextureFormat=MTLPixelFormatRGBA16Float;
+        desc.reactiveMaskTextureEnabled=YES; desc.reactiveMaskTextureFormat=MTLPixelFormatR8Unorm;
         desc.autoExposureEnabled=YES;
         auto context=std::make_shared<Context>(); context->request=request;
         const bool valid_size = request.render_size[0] && request.render_size[1] && request.output_size[0] && request.output_size[1];
@@ -210,6 +236,7 @@ class MetalBackend final : public TemporalBackend {
   std::condition_variable cv_;
   std::thread worker_;
   __strong id<MTLDevice> device_ = nil;
+  __strong id<MTLComputePipelineState> mask_pipeline_ = nil;
   Slot slots_[2];
   BackendStatus status_;
   std::string last_creation_refusal_;
