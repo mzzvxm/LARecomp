@@ -4,6 +4,7 @@
 #include <cstdlib>
 
 #include <rex/logging/log_category.h>
+#include <rex/platform/file.h>
 
 #include "backend.h"
 #include "descriptors.h"
@@ -11,6 +12,7 @@
 #include "frame.h"
 #include "gi_pixel_rules.h"
 #include "nrd_component.h"
+#include "nrd_location.h"
 
 #if defined(LARECOMP_GPU_HAS_D3D12)
 #include <plume_d3d12.h>
@@ -89,11 +91,12 @@ struct BounceNrdPass::Recording {
 BounceNrdPass::BounceNrdPass(Device& device, FrameRing& frames, BindlessHeap& heap, HostPasses& passes)
     : device_(device), frames_(frames), heap_(heap), passes_(passes) {
 #ifdef LARECOMP_NRD_PLUME_ABI
-  const char* directory = std::getenv("LARECOMP_NRD_DIRECTORY");
-  const char* key = std::getenv("LARECOMP_NRD_TOOLCHAIN_KEY");
-  if (!directory || !key || !SupportsNrdPackedGuide(*device.device())) return;
+  const auto location = NrdLocation::Find(rex::platform::GetExecutablePath(),
+                                          std::getenv("LARECOMP_NRD_DIRECTORY"),
+                                          std::getenv("LARECOMP_NRD_TOOLCHAIN_KEY"));
+  if (!location || !SupportsNrdPackedGuide(*device.device())) return;
   std::string error;
-  api_ = NrdModule::Open<Api>(directory, key, [](const NrdModule& module, Api& api, std::string& reason) {
+  api_ = NrdModule::Open<Api>(location->directory, location->key, [](const NrdModule& module, Api& api, std::string& reason) {
     auto get = reinterpret_cast<NrdBounceDispatchExport>(module.Resolve("LarecompNrdBounceDispatchV1"));
     auto* table = get ? get() : nullptr;
     api.shader = reinterpret_cast<NrdBounceShaderExport>(module.Resolve("LarecompNrdBounceShaderV2"));
