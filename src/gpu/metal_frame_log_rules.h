@@ -88,6 +88,10 @@ class DisplayOrder {
     pending_.erase(it);
     return result;
   }
+  template <typename Emit>
+  void Drain(Emit emit) {
+    while (!Empty()) emit(PopOldest());
+  }
  private:
   size_t capacity_;
   std::vector<T> pending_;
