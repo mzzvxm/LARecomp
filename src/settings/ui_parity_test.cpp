@@ -606,7 +606,11 @@ void XessDisplay(const RuleBook& rules) {
     f.S("mcla_gpu_frame_generation", "xess");
     f.State("PM_RxGpuFrameGen", true, " (DISPLAY)", "FRAME GEN");
     f.facts.erase("live.xell_display_same");
-    f.State("PM_RxGpuFrameGen", true);
+    f.State("PM_RxGpuFrameGen", true, " (CHECK DISPLAY)", "FRAME GEN");
+    f.B("features.latency.xell_listed", true);
+    f.B("features.latency.xell", true);
+    f.State("PM_RxGpuXeLL", true, " (CHECK DISPLAY)", "XeLL");
+    f.B("features.latency.xell_listed", false);
     f.S("mcla_gpu_frame_generation", "off");
     const auto unknown = Ids(f.Row("PM_RxGpuFrameGen"));
     Check(std::find(unknown.begin(), unknown.end(), "xess") != unknown.end(),
@@ -922,7 +926,7 @@ void XessNativeFacts(const RuleBook& rules) {
     f.State("PM_RxGpuXeLL", false, " (DISPLAY)", "XeLL");
     f.native_xell = XellAvailability{ResolveXellReason(XellReason::kReady, false, false, false)};
     f.S("mcla_gpu_low_latency", "on");
-    f.State("PM_RxGpuXeLL", true);
+    f.State("PM_RxGpuXeLL", true, " (CHECK DISPLAY)", "XeLL");
     f.Decodes("PM_RxGpuXeLL", "on");
     Fixture launcher(rules);
     launcher.F("gpu.vendor", "intel");
@@ -931,7 +935,7 @@ void XessNativeFacts(const RuleBook& rules) {
     launcher.facts.erase("live.xell_display_same");
     launcher.S("mcla_gpu_low_latency", "on");
     Check(launcher.Row("PM_RxGpuXeLL").IsListed(), "launcher XeLL", "unknown display offers row");
-    launcher.State("PM_RxGpuXeLL", true);
+    launcher.State("PM_RxGpuXeLL", true, " (CHECK DISPLAY)", "XeLL");
     launcher.Decodes("PM_RxGpuXeLL", "on");
     launcher.B("features.latency.xell_display_same", false);
     launcher.State("PM_RxGpuXeLL", false, " (DISPLAY)", "XeLL");
