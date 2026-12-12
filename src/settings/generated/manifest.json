@@ -3333,7 +3333,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/GPU",
-  "help": "\"Log Metal shader and pipeline creation per frame. Read when the renderer starts.\"",
+  "help": "\"Log Metal frame, presentation and shader creation timings. Read when the renderer starts.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::kRequiresRestart"

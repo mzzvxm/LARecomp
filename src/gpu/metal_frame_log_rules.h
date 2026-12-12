@@ -48,4 +48,17 @@ struct Present {
   }
 };
 
+// A late callback cannot establish the gap to the preceding displayed frame.
+class DisplayCadence {
+ public:
+  std::optional<double> Observe(double seconds) {
+    if (!std::isfinite(seconds) || seconds <= 0 || seconds <= previous_) return {};
+    const double gap = previous_ > 0 ? (seconds - previous_) * 1000.0 : 0;
+    previous_ = seconds;
+    return gap;
+  }
+ private:
+  double previous_ = 0;
+};
+
 }  // namespace mcla::gpu::metal_frame_log

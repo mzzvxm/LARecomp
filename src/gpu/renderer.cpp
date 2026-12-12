@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <functional>
 #include <format>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -1498,6 +1499,12 @@ void Renderer::TraceHitch(const GuestHitchTiming& timing, uint32_t slot) {
     const auto total = metal_compile_counts::session.Read();
     const auto frame = metal_compile_counts::Difference(total, metal_compile_counts_);
     metal_compile_counts_ = total;
+    const double pacing = events[size_t(hitch::Event::kPace)].ms;
+    metal_frame_log::FinishCpu(frames_.TakeMetalLog(slot), guest_frames_ - 1, wall,
+        std::max(0.0, wall - idle - wait - pacing), guest_hitch || render_hitch || timing.step_ms > 50.0,
+        city.active || io.active || pack.active || city.done_us || io.done_us || pack.done_us ||
+            events[size_t(hitch::Event::kCity)].count || events[size_t(hitch::Event::kTexture)].count,
+        false, frame[0], frame[1], frame[2]);
     REXLOG_INFO("[gpu] Metal frame={} shader_created={} graphics_pipeline_created={} "
                 "compute_pipeline_created={} session_shader={} session_graphics_pipeline={} "
                 "session_compute_pipeline={}", guest_frames_ - 1, frame[0], frame[1], frame[2],
@@ -1730,7 +1737,11 @@ void Renderer::UpdateComposedPresentCeiling() {
 
 void Renderer::PresentNow(uint32_t image, PresentSource source, int64_t target, int64_t due,
                           int64_t ready, uint64_t guest_present, uint64_t latency_frame,
-                          latency::FrameId xell_frame, PresentPath path, int64_t prior_deadline_wait) {
+                          latency::FrameId xell_frame, PresentPath path, int64_t prior_deadline_wait
+#if defined(LARECOMP_GPU_HAS_METAL)
+                          , const metal_frame_log::Token& metal_log
+#endif
+                          ) {
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kPresent);
 #if defined(_WIN32)
   const uint32_t ceiling = composed_present_ceiling();
@@ -1758,7 +1769,11 @@ void Renderer::PresentNow(uint32_t image, PresentSource source, int64_t target, 
   const bool can_present = swap_chain_.BeforeXessPresent(xell_frame, xess_ready);
   if (!can_present && !device_.IsLost()) FailXessProxy(XessProxyFailure::kPresent);
   const PresentResult result = can_present
-      ? swap_chain_.Present(image, path, card_session ? &present_at : nullptr)
+      ? swap_chain_.Present(image, path, card_session ? &present_at : nullptr
+#if defined(LARECOMP_GPU_HAS_METAL)
+                            , metal_log
+#endif
+                            )
       : PresentResult::kDropped;
   if (result == PresentResult::kPresented && larecomp::settings::debug_menu.Get() &&
       larecomp::settings::mcla_gpu_frame_timing.Get()) {
@@ -1854,7 +1869,11 @@ int64_t Renderer::FlushDeferredPresent(bool wait, bool measure_deadline_wait) {
   }
   const hitch::Scope timing(hitch::Event::kDeferredPresent);
   PresentNow(d.image, PresentSource::kGuest, d.target, d.due, d.ready, d.guest_present,
-             d.latency_frame, d.xell_frame, d.path, d.prior_deadline_wait);
+             d.latency_frame, d.xell_frame, d.path, d.prior_deadline_wait
+#if defined(LARECOMP_GPU_HAS_METAL)
+             , d.metal_log
+#endif
+             );
   return deadline_wait;
 }
 
@@ -2373,10 +2392,23 @@ void Renderer::ExecutePresent(PresentSource source) {
   if (due != 0) {
     deferred_ = {true, image, present_target_, due, ready_qpc, guest_presents_ + 1,
                  latency_frame, std::exchange(xell.id, {}), path, prior_deadline_wait};
+#if defined(LARECOMP_GPU_HAS_METAL)
+    deferred_.metal_log = frames_.MetalLog(slot);
+#endif
   } else {
     PresentNow(image, source, present_target_, 0, ready_qpc, guest_presents_ + 1,
-               latency_frame, std::exchange(xell.id, {}), path, prior_deadline_wait);
+               latency_frame, std::exchange(xell.id, {}), path, prior_deadline_wait
+#if defined(LARECOMP_GPU_HAS_METAL)
+               , frames_.MetalLog(slot)
+#endif
+               );
   }
+#if defined(LARECOMP_GPU_HAS_METAL)
+  if (source != PresentSource::kGuest)
+    metal_frame_log::FinishCpu(frames_.TakeMetalLog(slot), guest_frames_,
+        std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN(),
+        false, false, false, 0, 0, 0);
+#endif
   capture_.OnPresented();
   AdvanceFrame();
   // The slot about to be recorded had its fence waited by Advance.
@@ -2707,6 +2739,9 @@ void Renderer::ExecutePresentGenerated(PresentSource source) {
     return;
   }
   const uint32_t slot = frames_.slot();
+#if defined(LARECOMP_GPU_HAS_METAL)
+  pair.metal_log = frames_.MetalLog(slot);
+#endif
   markers_.Pop(list, PerfMarkers::kPhase);  // Scene
   markers_.Push(list, "EndOfFrame", PerfMarkers::kPhase);
   scene_.EndFrame(list);
@@ -2731,6 +2766,12 @@ void Renderer::ExecutePresentGenerated(PresentSource source) {
     ++skipped_;
     return;
   }
+#if defined(LARECOMP_GPU_HAS_METAL)
+  if (source != PresentSource::kGuest)
+    metal_frame_log::FinishCpu(frames_.TakeMetalLog(slot), guest_frames_,
+        std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN(),
+        false, false, false, 0, 0, 0);
+#endif
   capture_.OnPresented();
   AdvanceFrame();
   // The slot about to be recorded had its fence waited by Advance.

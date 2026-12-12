@@ -1290,7 +1290,7 @@ class GPUSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, mcla_gpu_frame_timing, false, "Measure GPU frame and overlay time. Pass timing also includes these measurements.", rex::kDebugOnly, rex::kRequiresRestart);
 
-  REX_SETTING(bool, mcla_gpu_metal_frame_log, false, "Log Metal shader and pipeline creation per frame. Read when the renderer starts.", rex::kDebugOnly, rex::kRequiresRestart);
+  REX_SETTING(bool, mcla_gpu_metal_frame_log, false, "Log Metal frame, presentation and shader creation timings. Read when the renderer starts.", rex::kDebugOnly, rex::kRequiresRestart);
 
   REX_SETTING(bool, mcla_gpu_mirror_census, false, "Count and time the rear-view mirror's draws in the renderer log.", rex::kDebugOnly, rex::kRequiresRestart);
 
