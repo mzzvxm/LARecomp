@@ -1501,10 +1501,7 @@ void Renderer::TraceHitch(const GuestHitchTiming& timing, uint32_t slot) {
     metal_compile_counts_ = total;
     const double pacing = events[size_t(hitch::Event::kPace)].ms;
     metal_frame_log::FinishCpu(frames_.TakeMetalLog(slot), guest_frames_ - 1, wall,
-        std::max(0.0, wall - idle - wait - pacing),
-        city.active || io.active || pack.active || city.done_us || io.done_us || pack.done_us ||
-            events[size_t(hitch::Event::kCity)].count || events[size_t(hitch::Event::kTexture)].count,
-        false, frame[0], frame[1], frame[2]);
+        std::max(0.0, wall - idle - wait - pacing), false, frame[0], frame[1], frame[2]);
     REXLOG_INFO("[gpu] Metal frame={} shader_created={} graphics_pipeline_created={} "
                 "compute_pipeline_created={} session_shader={} session_graphics_pipeline={} "
                 "session_compute_pipeline={}", guest_frames_ - 1, frame[0], frame[1], frame[2],
@@ -2407,7 +2404,7 @@ void Renderer::ExecutePresent(PresentSource source) {
   if (source != PresentSource::kGuest)
     metal_frame_log::FinishCpu(frames_.TakeMetalLog(slot), guest_frames_,
         std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN(),
-        false, false, 0, 0, 0);
+        false, 0, 0, 0);
 #endif
   capture_.OnPresented();
   AdvanceFrame();
@@ -2770,7 +2767,7 @@ void Renderer::ExecutePresentGenerated(PresentSource source) {
   if (source != PresentSource::kGuest)
     metal_frame_log::FinishCpu(frames_.TakeMetalLog(slot), guest_frames_,
         std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN(),
-        false, false, 0, 0, 0);
+        false, 0, 0, 0);
 #endif
   capture_.OnPresented();
   AdvanceFrame();
