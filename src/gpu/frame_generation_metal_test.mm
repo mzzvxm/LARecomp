@@ -1,4 +1,5 @@
 #include "frame_generation_metal.h"
+#include "metal_frame_generation_history.h"
 
 #include <chrono>
 #include <cmath>
@@ -116,15 +117,18 @@ int main(int argc, char** argv) {
         destinationBytesPerImage:size*size*8];
       list->end(); queue->executeCommandLists(list.get()); [cb waitUntilCompleted];
       if (cb.status!=MTLCommandBufferStatusCompleted) { std::puts("GPU command failed"); return 1; }
-      const auto* p=static_cast<const _Float16*>(result.contents); double error=0;
+      const auto* p=static_cast<const _Float16*>(result.contents); double error=0, midpointError=0;
       for (unsigned y=0;y<size;++y) for (unsigned x=0;x<size;++x) {
         const float v=p[4*(y*size+x)]; if (!std::isfinite(v)) return 1;
-        const int shift=frame==4 ? 0 : movement/2;
+        const unsigned sinceReset=frame < 4 ? frame : frame-4;
+        const int shift=sinceReset < mcla::gpu::MetalFrameGenerationHistory::kSuppressedFrames ? 0 : movement/2;
         error+=std::abs(v-Pattern(int(x)-int(frame)*movement+shift,int(y)));
+        midpointError+=std::abs(v-Pattern(int(x)-int(frame)*movement+movement/2,int(y)));
       }
       std::printf("frame=%u known-answer error=%.2f\n",frame,error);
       // Both correct ratios measured under 110; the planted faults exceeded 275.
-      if ((frame==3 || frame==4 || frame==8) && error>200) return 1;
+      // A fresh context may begin interpolating one frame sooner than a history reset.
+      if (error>200 && !(frame+1==mcla::gpu::MetalFrameGenerationHistory::kSuppressedFrames && midpointError<=200)) return 1;
     }
     auto changed=request;
     changed.render_size[0]=render/2;
