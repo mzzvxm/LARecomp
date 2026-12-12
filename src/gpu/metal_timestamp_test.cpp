@@ -44,8 +44,10 @@ int main(int argc, char** argv) {
   const auto* samples = pool->getResults();
   if (bad_scale) end.cpu = begin.cpu + 2 * (end.cpu - begin.cpu);
   const auto elapsed = mcla::gpu::metal_timestamp::Duration(begin, end, samples[0], samples[1]);
+  // The accepted interval must not overlap its double: otherwise the planted
+  // scale error could pass whenever the timestamp bracket excludes some setup.
   const bool pass = completed && elapsed && command_ns > 0 &&
-                    double(*elapsed) >= command_ns * 0.5 && double(*elapsed) <= command_ns * 1.15;
+                    double(*elapsed) >= command_ns * 0.65 && double(*elapsed) <= command_ns * 1.25;
   std::printf("%s Plume counter %.3f ms; command buffer %.3f ms\n", pass ? "PASS" : "FAIL",
               elapsed ? double(*elapsed) / 1e6 : 0.0, command_ns / 1e6);
   return pass ? 0 : 1;
