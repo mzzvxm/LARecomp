@@ -7,14 +7,14 @@
 #define SAMPLE_COUNT BEND_SAMPLE_COUNT
 #define HARD_SHADOW_SAMPLES 4
 #define FADE_OUT_SAMPLES 8
-#include "bend-sss/bend_sss_gpu.h"
+#include "bend-sss/bend_sss_gpu_modified.h"
 
 Texture2D<float> g_depth : register(t0, space0);
 SamplerState g_border : register(s1, space0);
 #ifdef __spirv__
-[[vk::image_format("r32f")]]
+[[vk::image_format("r32ui")]]
 #endif
-RWTexture2D<float> g_shadow : register(u2, space0);
+RWTexture2D<uint> g_shadow : register(u2, space0);
 
 struct BendPush {
   float4 light;
@@ -38,7 +38,7 @@ void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
   if ((g_push.debug_view & 0x80000000u) != 0u && all(group == 0u) && lane == 0u) {
     int2 pixel = int2(floor(g_push.light.xy));
     int2 size = int2(round(1.0 / g_push.inverse_size));
-    if (all(pixel >= 0) && all(pixel < size)) g_shadow[pixel] = 1.0;
+    if (all(pixel >= 0) && all(pixel < size)) InterlockedMin(g_shadow[pixel], asuint(1.0));
   }
   DispatchParameters p;
   p.SetDefaults();
