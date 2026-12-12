@@ -1635,7 +1635,6 @@ endfunction()
 larecomp_gpu_host_shader(overlay_vs vs_6_0)
 larecomp_gpu_host_shader(overlay_ps ps_6_0)
 larecomp_gpu_host_shader(ao_bend_prepare_cs cs_6_0)
-larecomp_gpu_host_shader(ao_bend_resolve_cs cs_6_0)
 foreach(_samples 24 30 40 60 80 120)
     larecomp_gpu_host_shader(ao_bend_${_samples}_cs cs_6_0 SOURCE ao_bend_contact_cs
                              DEFINES BEND_SAMPLE_COUNT=${_samples} SPIRV_ARGS -fspv-target-env=vulkan1.1)
