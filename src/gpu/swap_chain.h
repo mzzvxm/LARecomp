@@ -51,6 +51,9 @@
 #include <plume_render_interface.h>
 
 #include "present_rules.h"
+#if defined(LARECOMP_GPU_HAS_METAL)
+#include "metal_frame_log.h"
+#endif
 
 namespace mcla::gpu {
 
@@ -156,7 +159,12 @@ class SwapChain {
   // nowait can drop the present when the compositor is busy.
   // Optionally record the time of the backend call after acquiring the chain.
   PresentResult Present(uint32_t image, PresentPath path = PresentPath::kDefault,
-                        int64_t* present_at = nullptr);
+                        int64_t* present_at = nullptr
+#if defined(LARECOMP_GPU_HAS_METAL)
+                        , const metal_frame_log::Token& metal_log = {}, bool generated = false,
+                        double copy_gpu_ms = 0
+#endif
+                        );
 
   void SetVsync(bool vsync);
   void RefreshPresentTopology();

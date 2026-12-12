@@ -140,6 +140,15 @@ void TestMetalFrameLog() {
   malformed.CloseCommands();
   malformed.FinishCpu(1.0);
   CHECK(!malformed.GpuMs());
+
+  mcla::gpu::metal_frame_log::DisplayCadence display;
+  CHECK(display.Observe(1.0) == 0);
+  const auto gap = display.Observe(1.1);
+  CHECK(gap && *gap > 99.99 && *gap < 100.01);
+  CHECK(!display.Observe(1.05));
+  const auto next = display.Observe(1.2);
+  CHECK(next && *next > 99.99 && *next < 100.01);
+  CHECK(!display.Observe(std::numeric_limits<double>::quiet_NaN()));
 }
 
 void TestPipelineWarmup() {
