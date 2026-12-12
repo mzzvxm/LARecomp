@@ -4,6 +4,7 @@
 
 #if defined(LARECOMP_GPU_HAS_METAL)
 #include "metal_pass_hitch.h"
+#include "metal_query_prefix.h"
 #endif
 
 #include <algorithm>
@@ -161,7 +162,21 @@ void PassTiming::Harvest(uint32_t slot) {
   if (!enabled_ || labels.size() < 2) {
     return;
   }
+#if defined(LARECOMP_GPU_HAS_METAL)
+  auto* pool = static_cast<plume::MetalQueryPool*>(pools_[slot].get());
+  const bool read = device_ && !device_->IsLost() &&
+                    metal_query::ReadPrefix(pool, uint32_t(labels.size()));
+  const uint64_t* t = read ? pool->getResults() : nullptr;
+  if (!read && device_ && !device_->IsLost()) {
+    static bool warned = false;
+    if (!warned) {
+      warned = true;
+      REXLOG_WARN("[gpu] Metal pass timestamp readback failed; frame discarded (reported once)");
+    }
+  }
+#else
   const uint64_t* t = device_ ? device_->ReadQueryResults(pools_[slot].get()) : nullptr;
+#endif
   if (!t) {
     ++discarded_;
     return;
@@ -287,14 +302,15 @@ void PassTiming::CompleteFrame(plume::RenderCommandList* list, uint32_t slot) {
     backend::RecordCrashPass(list, kFrameEnd);
   }
   std::vector<uint16_t>& labels = labels_[slot];
-  const uint32_t count = pools_[slot]->getCount();
   // Write reserves this one.
   list->writeTimestamp(pools_[slot].get(), uint32_t(labels.size()));
   labels.push_back(Intern(kFrameEnd));
   max_marks_ = std::max(max_marks_, uint32_t(labels.size()));
-  for (uint32_t i = uint32_t(labels.size()); i < count; ++i) {
+#if !defined(LARECOMP_GPU_HAS_METAL)
+  for (uint32_t i = uint32_t(labels.size()); i < pools_[slot]->getCount(); ++i) {
     list->writeTimestamp(pools_[slot].get(), i);
   }
+#endif
 }
 
 void PassTiming::OnSubmitted(uint32_t slot) {
