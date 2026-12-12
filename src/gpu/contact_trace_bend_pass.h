@@ -16,6 +16,7 @@ class PassTiming;
 class ContactBendPass {
  public:
   bool Initialize(Device& device, FrameRing& frames, HostPasses& passes, bool listed_at_start);
+  void Release();
   void Shutdown();
   const HostImage* Record(plume::RenderCommandList* list, PassTiming& timing,
                           const HostImage& linear, const float projection[4],
@@ -37,6 +38,7 @@ class ContactBendPass {
   std::array<std::unique_ptr<plume::RenderShader>, 4> shaders_;
   std::array<std::unique_ptr<plume::RenderPipeline>, 4> pipelines_;
   std::array<bool, 4> listed_{};
+  std::array<bool, 4> failed_{};
   HostImage depth_, shadow_;
   uint64_t linear_serial_ = 0;
 };

@@ -49,6 +49,7 @@ struct Inputs {
   bool half_above_ao = true;     // mcla_gpu_ao_half_above_1080
   bool half_above_bounce = true; // mcla_gpu_ssgi_half
   bool bounce_quarter = false;  // the independent bounce trace does not size AO
+  bool contact_bend = false;   // Bend's depth and mask are full render size
 };
 
 struct Choice {
@@ -70,7 +71,7 @@ constexpr Choice Decide(const Inputs& in) {
   const bool enabled = in.occlusion && (shared_bounce ? in.half_above_bounce : in.half_above_ao);
   c.by_height = !c.legacy_low && enabled && in.render_height > kHalfAboveLines;
   c.low = c.legacy_low || c.by_height;
-  c.contact_full = c.by_height && in.contact;
+  c.contact_full = c.low && in.contact && (in.contact_bend || c.by_height);
   return c;
 }
 
@@ -138,6 +139,7 @@ struct Frame {
   bool bounce = false;
   bool bounce_quarter = false;
   bool debug_weight = false;  // the picture of debug view 6 / 9 (not counted)
+  bool contact_bend = false;
 };
 
 struct Held {
@@ -187,7 +189,7 @@ constexpr Held Bytes(const Frame& f) {
   }
   const bool ao_scratch = f.occlusion && (!f.bounce || f.bounce_quarter);
   const bool contact_scratch = f.contact && !split;
-  const bool in_apply = ContactFilterInApply(f.contact_fast, f.choice);
+  const bool in_apply = f.contact_bend || ContactFilterInApply(f.contact_fast, f.choice);
   if (f.apply) {
     if (ao_scratch || contact_scratch) {
       h.scratch += ImageBytes(s.ao[0], s.ao[1], kBytesR16);
@@ -204,6 +206,9 @@ constexpr Held Bytes(const Frame& f) {
     if (!in_apply) {
       h.contact += ImageBytes(f.render[0], f.render[1], kBytesR16);
     }
+  }
+  if (f.apply && f.contact && f.contact_bend) {
+    h.contact += 2 * ImageBytes(f.render[0], f.render[1], kBytesR32);
   }
   if (f.bounce_quarter && f.bounce) {
     const uint32_t w = Quarter(f.render[0]), hgt = Quarter(f.render[1]);

@@ -441,6 +441,13 @@ int main(int argc, char** argv) {
             "raised-body ground should remain lit outside the sample reach");
     Require(low.fraction > 0 && high.fraction > 0 && std::abs(low.fraction - high.fraction) < 0.004f,
             "1080p and 2160p shadow reach differs by more than 0.4% of screen height");
+    Rig high_1080;
+    high_1080.Init(argv[1], 30);
+    const ReachResult high_low = ReachAndGap(high_1080, 1080, 30);
+    const ReachResult high_high = ReachAndGap(rig, 2160, 60);
+    Require(high_low.gap_pixels && high_high.gap_pixels && !high_low.gap_dark && !high_high.gap_dark &&
+            high_low.fraction > 0 && high_high.fraction > 0 && std::abs(high_low.fraction - high_high.fraction) < 0.004f,
+            "high shadow reach or raised-body gap differs between 1080p and 2160p");
     return 0;
   } catch (const std::exception& e) {
     std::fprintf(stderr, "FAIL: %s\n", e.what());
