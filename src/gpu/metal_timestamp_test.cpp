@@ -11,10 +11,12 @@ int main(int argc, char** argv) {
   using namespace plume;
   using mcla::gpu::metal_timestamp::Sample;
   const bool bad_scale = argc > 1 && std::strcmp(argv[1], "--bad-scale") == 0;
+  const bool order = argc > 1 && std::strcmp(argv[1], "--order") == 0;
   auto api = CreateMetalInterface();
   auto device = api ? api->createDevice("") : nullptr;
   auto queue = device ? device->createCommandQueue(RenderCommandListType::DIRECT) : nullptr;
   auto list = queue ? queue->createCommandList() : nullptr;
+  constexpr uint32_t kOrderSamples = 256;
   auto pool = device ? device->createQueryPool(2, RenderQueryType::TIMESTAMP) : nullptr;
   auto fence = device ? device->createCommandFence() : nullptr;
   constexpr uint64_t kBytes = 16 * 1024 * 1024;
@@ -23,6 +25,31 @@ int main(int argc, char** argv) {
   auto* native = device ? static_cast<MetalDevice*>(device.get())->mtl : nullptr;
   if (!native || !queue || !list || !pool || !fence || !src || !dst ||
       !static_cast<MetalQueryPool*>(pool.get())->sampleBuffer) return 2;
+
+  if (!bad_scale) {
+    auto order_pool = device->createQueryPool(kOrderSamples, RenderQueryType::TIMESTAMP);
+    if (!order_pool || !static_cast<MetalQueryPool*>(order_pool.get())->sampleBuffer) return 2;
+    unsigned backwards[2] = {};
+    for (int repeat = 0; repeat < 16; ++repeat) {
+      list->begin();
+      list->resetQueryPool(order_pool.get(), 0, kOrderSamples);
+      for (uint32_t i = 0; i < kOrderSamples; ++i) {
+        if ((repeat & 1) && (i & 1)) list->copyBufferRegion(dst->at(0), src->at(0), 4096);
+        list->writeTimestamp(order_pool.get(), i);
+      }
+      list->end();
+      queue->executeCommandLists(list.get(), fence.get());
+      queue->waitForCommandFence(fence.get());
+      order_pool->queryResults();
+      const auto* values = order_pool->getResults();
+      for (uint32_t i = 1; i < kOrderSamples; ++i) backwards[repeat & 1] += values[i] < values[i - 1];
+    }
+    const bool pass = !backwards[0] && !backwards[1];
+    std::printf("%s out-of-order Metal timestamp pairs: empty %u, interleaved %u\n",
+                pass ? "PASS" : "FAIL", backwards[0], backwards[1]);
+    if (!pass) return 1;
+    if (order) return 0;
+  }
 
   Sample begin, end;
   native->sampleTimestamps(&begin.cpu, &begin.gpu);
