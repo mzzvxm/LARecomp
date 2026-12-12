@@ -66,6 +66,9 @@
 #include "mc_engine/display/display_mode.h"
 #include "mc_engine/display/ultrawide.h"
 #include "watch.h"
+#if defined(LARECOMP_GPU_HAS_METAL)
+#include "metal_compile_counts.h"
+#endif
 
 #if defined(LARECOMP_GPU_HAS_VULKAN)
 namespace mcla::gpu::backend::vulkan {
@@ -1489,6 +1492,18 @@ void Renderer::TraceHitch(const GuestHitchTiming& timing, uint32_t slot) {
   const double render_median = render_cadence_.median_ms();
   const bool guest_hitch = guest_cadence_.Observe(guest);
   const bool render_hitch = render_cadence_.Observe(wall);
+#if defined(LARECOMP_GPU_HAS_METAL)
+  if (larecomp::settings::mcla_gpu_metal_frame_log.Get()) {
+    static metal_compile_counts::Counts metal_compile_counts_{};
+    const auto total = metal_compile_counts::session.Read();
+    const auto frame = metal_compile_counts::Difference(total, metal_compile_counts_);
+    metal_compile_counts_ = total;
+    REXLOG_INFO("[gpu] Metal frame={} shader_created={} graphics_pipeline_created={} "
+                "compute_pipeline_created={} session_shader={} session_graphics_pipeline={} "
+                "session_compute_pipeline={}", guest_frames_ - 1, frame[0], frame[1], frame[2],
+                total[0], total[1], total[2]);
+  }
+#endif
   if (!guest_hitch && !render_hitch && timing.step_ms <= 50.0) return;
   const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
       std::chrono::steady_clock::now().time_since_epoch()).count();
