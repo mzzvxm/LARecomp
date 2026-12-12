@@ -180,6 +180,8 @@ Fixes made directly in LARecomp:
 
 **[ReXGlue Team](https://github.com/rexglue/rexglue)**, for the Xbox 360 static recompilation toolkit and runtime.
 
+**[Bend Studio](https://www.bendstudio.com/blog/inside-bend-screen-space-shadows/)**, for the screen-space shadows implementation. Copyright 2023 Sony Interactive Entertainment, licensed under Apache 2.0; the source and licence are in `thirdparty/bend-sss`.
+
 **NVIDIA DLSS** and **NVIDIA Reflex**. LARecomp uses NVIDIA DLSS Super Resolution and Ray Reconstruction through Streamline on Windows and NGX on Linux. It uses NVIDIA Reflex through the driver and through Streamline for DLSS Frame Generation on Windows. NVIDIA, NVIDIA RTX, DLSS and Reflex are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries. NVIDIA's licences are copied next to the executable with the runtime files (`nvngx_dlss_license.txt`, `reflex_license.txt`, `streamline_license.txt`, `streamline_third_party_licenses.md` on Windows and `nvidia_dlss_license.txt` on Linux).
 
 **NVIDIA Real-Time Denoisers (NRD)**. LARecomp can use NRD to filter ray-traced lighting and shadows. CMake fetches the pinned NRD sources from NVIDIA, verifies their SHA-256 hashes and builds the optional component on your PC. Its licence and dependency notices are installed beside the local library in `nrd/`. [NVIDIA NRD source](https://github.com/NVIDIA-RTX/NRD) · [Notice files](NOTICE)

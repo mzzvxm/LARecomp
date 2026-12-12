@@ -8,6 +8,8 @@ LICENSE-ADDITIONAL-TERMS.md.
 Third-party materials in thirdparty/ and LICENSES/ are under their own licenses.
 LAR-RXSDK is BSD-3-Clause. Plume and LAR-XenosRecomp are MIT.
 SPIRV-Cross is Apache-2.0.
+Bend Studio screen-space shadows: Copyright 2023 Sony Interactive Entertainment,
+Apache-2.0. See thirdparty/bend-sss/LICENSE.txt.
 
 The optional NVIDIA Real-Time Denoisers (NRD) build installs NRD-LICENSE.txt,
 ShaderMake-LICENSE.txt, ShaderMake-ThirdPartyLicenses.txt, MathLib-LICENSE.txt
