@@ -4,11 +4,11 @@
 #include "mc_engine/core/restart_macos.h"
 #include "os/process_vm_readv_macos.h"
 #include "os/capture_host_macos.h"
-#include "os/crash_executable_path_macos.h"
 #include "os/dev_scratch_macos.h"
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string_view>
 #include <sys/mman.h>
@@ -27,10 +27,11 @@ int main() {
   if (!available) return 10;
   const auto executable = larecomp::os::CaptureExecutablePath();
   if (executable.empty() || !executable.is_absolute() || !std::filesystem::is_regular_file(executable)) return 11;
-  using larecomp::os::MacExecutableDirectory;
-  if (MacExecutableDirectory(executable, "/fallback") != executable.parent_path() ||
-      MacExecutableDirectory({}, "/fallback") != "/fallback" ||
-      MacExecutableDirectory("/one/two/game", "/fallback") != "/one/two") return 20;
+  const char* tmpdir = std::getenv("TMPDIR");
+  if (!tmpdir) return 20;
+  const auto missing = std::string(tmpdir) + "/larecomp-nonexistent-executable";
+  if (larecomp::os::ResolveExecutablePathOrOriginal(missing.c_str()) != missing ||
+      larecomp::os::ResolveExecutablePathOrOriginal(executable.c_str()) != executable.string()) return 20;
   const auto identity = mcla::restart::MacIdentity(123, 45, 678);
   if (!identity || identity->pid != 123 || identity->started != 45000678 ||
       mcla::restart::MacIdentity(0, 45, 0) || mcla::restart::MacIdentity(123, 0, 0) ||

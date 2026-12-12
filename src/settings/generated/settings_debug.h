@@ -31,14 +31,14 @@ class DebugSettings final : public rex::SettingOwner {
   REX_SETTING(std::string, mcla_dbg_capture_at, "0,30", "Title DDS capture times in whole seconds after the title is ready. "
       "Separate times with commas. Read at start.", rex::kDebugOnly, rex::kRequiresRestart);
 
-  REX_SETTING(std::string, mcla_test_crash, "", "Crash test for the Linux crash logger: MODE or MODE:SECONDS (5 seconds by default), a few "
+  REX_SETTING(std::string, mcla_test_crash, "", "Crash test for the Linux or macOS crash logger: MODE or MODE:SECONDS (5 seconds by default), a few "
     "seconds after the game has started. segv writes to address 0x10 on a worker thread; guest "
     "reads the guest's null page (the runtime logs 'Unhandled guest access violation' first, as for "
     "a real guest crash); stack runs a worker thread out of stack (it has a signal stack); abort "
     "calls abort(); terminate throws an exception nobody catches; illegal runs an illegal "
     "instruction; fpe divides by zero. The log must end with '!!! CRASH DETECTED !!!' (or '!!! "
     "ABORT DETECTED !!!') and a stack trace, and the game dies with the signal's status. Only works "
-    "with the debug menu unlocked. Linux only.", rex::kRequiresRestart, rex::kDebugOnly);  // was inside a #if in the .cpp: check
+    "with the debug menu unlocked. macOS supports segv only.", rex::kRequiresRestart, rex::kDebugOnly);  // was inside a #if in the .cpp: check
 
 };
 
