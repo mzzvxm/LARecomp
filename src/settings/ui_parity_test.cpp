@@ -63,6 +63,7 @@ struct Fixture final : Env {
     std::optional<mcla::gpu::latency::XellAvailability> native_xell;
 #if defined(__APPLE__)
     std::optional<mcla::gpu::UpscalerAvailability> native_upscaler;
+    std::optional<mcla::gpu::FrameGenerationAvailability> native_metalfx_fg;
 #endif
 
     explicit Fixture(const RuleBook& rules) : rules(rules) { B("live.xell_display_same", true); }
@@ -71,6 +72,10 @@ struct Fixture final : Env {
 #if defined(__APPLE__)
         if (native_upscaler) {
             if (auto fact = mcla_menu::MetalFxMenuFact(key, [&] { return *native_upscaler; })) return *fact;
+        }
+        if (native_metalfx_fg) {
+            if (auto fact = mcla_menu::MetalFxFrameGenerationFact(key, ValueText(Setting("mcla_gpu_frame_generation")),
+                    [&] { return *native_metalfx_fg; })) return *fact;
         }
 #endif
         if (native_fg && native_xell && (key.starts_with("features.frame_generation.xess") ||
@@ -410,6 +415,21 @@ void MetalFxRows(const RuleBook& rules) {
     f.F("os.name", "macos");
 #if defined(__APPLE__)
     f.native_upscaler.emplace();
+    f.native_metalfx_fg.emplace();
+    f.native_metalfx_fg->probed = f.native_metalfx_fg->available = true;
+    f.S("mcla_gpu_frame_generation", "metalfx");
+    auto fg_ids = Ids(f.Row("PM_RxGpuFrameGen"));
+    Check(std::find(fg_ids.begin(), fg_ids.end(), "metalfx") != fg_ids.end(), "METALFX FG", "available choice");
+    Check(std::find(fg_ids.begin(), fg_ids.end(), "fsr31") == fg_ids.end(), "METALFX FG", "no FSR choice on Mac");
+    f.State("PM_RxGpuFrameGen", true, " (APPLYING)", "FRAME GEN");
+    f.State("PM_RxGpuFrameGenFps", true);
+    f.native_metalfx_fg->running = true;
+    f.State("PM_RxGpuFrameGen", true);
+    f.native_metalfx_fg->available = false;
+    f.native_metalfx_fg->running = false;
+    f.S("mcla_gpu_frame_generation", "off");
+    fg_ids = Ids(f.Row("PM_RxGpuFrameGen"));
+    Check(std::find(fg_ids.begin(), fg_ids.end(), "metalfx") == fg_ids.end(), "METALFX FG", "unsupported choice hidden");
     f.native_upscaler->metalfx_probed = f.native_upscaler->metalfx = true;
     f.native_upscaler->metalfx_modes = 31;
     f.native_upscaler->running = mcla::gpu::Upscaler::kMetalFx;
