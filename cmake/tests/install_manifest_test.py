@@ -85,7 +85,7 @@ endfunction()
 # Capture the copy rules without building the fixture targets.
 function(add_custom_command)
     file(APPEND "${CMAKE_CURRENT_BINARY_DIR}/copies.txt" "${ARGV}\n")
-    if(fixture_fidelityfx AND ARGV0 STREQUAL "TARGET" AND ARGV1 STREQUAL "larecomp_ffx_vk")
+    if(fixture_fidelityfx AND ARGV0 STREQUAL "OUTPUT" AND ARGV1 MATCHES "amd_fidelityfx_license.md$")
         file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/ffx-copy.txt" CONTENT "${ARGV}")
     endif()
 endfunction()
@@ -450,10 +450,10 @@ def check_runtime(cmake, source, out, *, windows, mingw=False, gpu=True, full=Fa
     assert action['build_shader_packs']['outputs'][0] == '{shader_pack_dir}/mcla_shaders.fixture.pack'
     assert action['build_city_hit']['outputs'][-1] == '{shader_pack_dir}/city/mcla_city_hit.stamp'
     copies = (out / 'copies.txt').read_text(encoding='utf-8')
-    assert re.search(r'copy_if_different;[^;]+/src/assets/fake\.own;\$<TARGET_FILE_DIR:larecomp>/assets/fake\.own;', copies)
+    assert re.search(r'OUTPUT;[^;]+/assets/fake\.own;.*;copy;[^;]+/src/assets/fake\.own;', copies)
     for name in MSPACK_SIDECARS:
-        command = f'copy_if_different;{(source / "LICENSES" / name).as_posix()};$<TARGET_FILE_DIR:larecomp_mspack>/{name};'
-        assert sum(line.startswith('TARGET;larecomp_mspack;POST_BUILD;') and command in line
+        command = f'copy;{(source / "LICENSES" / name).as_posix()};'
+        assert sum(line.startswith('OUTPUT;') and f'/{name};' in line and command in line
                    for line in copies.splitlines()) == 1, command
 
 
@@ -690,10 +690,10 @@ file(WRITE "${CMAKE_BINARY_DIR}/ffx-deps.txt" "${deps}")
             assert stage[licence] == {'from': licence, 'to': licence, 'kind': 'licence', 'required': True, 'licence_for': module}
             assert manifest['facts'][probe] == {'all_of': [module]}
             command = copy.read_text(encoding='utf-8').split(';')
-            assert command[:4] == ['TARGET', 'larecomp_ffx_vk', 'POST_BUILD', 'COMMAND'] and command[-1] == 'VERBATIM', command
-            assert command[5:7] == ['-E', 'copy_if_different'], command
-            assert list(map(Path, command[7:-1])) == [notice, out / licence], command
-            run(command[4:-1])
+            assert command[0] == 'OUTPUT' and Path(command[1]) == out / licence, command
+            assert command[9:11] == ['-E', 'copy'] and Path(command[11]) == notice, command
+            run(command[8:13])
+            run(command[14:19])
             assert (out / licence).read_bytes() == notice.read_bytes()
 
     options = (*common, f'-DLARECOMP_FFX_LINUX_KIT={vendor}', '-DLARECOMP_DXC_LINUX_TOOL_SHA256=pinned')
@@ -766,8 +766,8 @@ def check_dlss_linux(cmake, fixture):
             assert stage[licence_name] == {'from': licence_name, 'to': licence_name, 'kind': 'licence',
                                            'required': True, 'licence_for': runtime_name}
             for member, name in ((runtime, runtime_name), (rr_runtime, rr_name), ('LICENSE.txt', licence_name)):
-                command = f'copy_if_different;{(cache / member).as_posix()};$<TARGET_FILE_DIR:larecomp>/{name};'
-                assert sum(line.startswith('TARGET;larecomp;POST_BUILD;') and command in line
+                command = f'copy;{(cache / member).as_posix()};'
+                assert sum(line.startswith('OUTPUT;') and f'/{name};' in line and command in line
                            for line in copies.splitlines()) == 1, command
         else:
             assert 'stdc++' not in ninja and 'libnvsdk_ngx.a' not in ninja, case
@@ -971,8 +971,8 @@ MUTATIONS = (
     ('setup-stage.cmake', '"${_larecomp_mspack_notice}" licence', '"${_larecomp_mspack_notice}" licence OPTIONAL'),
     ('setup-stage.cmake', 'SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSES/${_larecomp_mspack_notice}"', ''),
     ('setup-stage.cmake', 'LICENCE_FOR "$<TARGET_FILE_NAME:larecomp_mspack>"', 'LICENCE_FOR "larecomp_mspack.dll"'),
-    ('cmake/InstallManifest.cmake', 'set(dest "$<TARGET_FILE_DIR:${target}>/${path}")',
-     'set(dest "$<TARGET_FILE_DIR:${target}>/wrong/${path}")'),
+    ('cmake/InstallManifest.cmake', 'set(dest "${folder}/${path}")',
+     'set(dest "${folder}/wrong/${path}")'),
     ('cmake/InstallManifest.cmake', 'set(required true)', 'set(required false)'),
     ('game-stage.cmake', 'larecomp_stage(larecomp "assets/${_larecomp_asset}" data',
      'larecomp_stage(larecomp "assets/**" data'),
