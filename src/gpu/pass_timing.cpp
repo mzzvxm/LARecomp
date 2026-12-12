@@ -168,8 +168,18 @@ void PassTiming::Harvest(uint32_t slot) {
   }
 #if defined(LARECOMP_GPU_HAS_METAL)
   const auto clock_end = backend::metal::SampleTimestamp(device_->device());
+  const auto report_invalid = [&](const char* reason, size_t index) {
+    static uint32_t reports = 0;  // render thread only
+    if (reports++ < 3) {
+      REXLOG_WARN("[gpu] Metal pass timestamps discarded: {} at mark {} of {}; "
+                  "clock before {}/{}, after {}/{}, first {}, last {}, mark {}",
+                  reason, index, labels.size(), metal_clock_[slot].cpu, metal_clock_[slot].gpu,
+                  clock_end.cpu, clock_end.gpu, t[0], t[labels.size() - 1], t[index]);
+    }
+  };
   const auto measured_frame = metal_timestamp::Duration(metal_clock_[slot], clock_end, t[0], t[labels.size() - 1]);
   if (!measured_frame) {
+    report_invalid("frame outside calibration", labels.size() - 1);
     ++discarded_;
     return;
   }
@@ -181,6 +191,9 @@ void PassTiming::Harvest(uint32_t slot) {
   for (size_t i = 1; i < labels.size(); ++i) {
     if (t[i] < t[i - 1]) {
       // A counter that ran backwards (a GPU clock reset, a TDR recovery).
+#if defined(LARECOMP_GPU_HAS_METAL)
+      report_invalid("marks out of order", i);
+#endif
       ++discarded_;
       return;
     }
@@ -189,7 +202,7 @@ void PassTiming::Harvest(uint32_t slot) {
     uint64_t elapsed = t[i + 1] - t[i];
 #if defined(LARECOMP_GPU_HAS_METAL)
     const auto ns = metal_timestamp::Duration(metal_clock_[slot], clock_end, t[i], t[i + 1]);
-    if (!ns) { ++discarded_; return; }
+    if (!ns) { report_invalid("pass outside calibration", i + 1); ++discarded_; return; }
     elapsed = *ns;
     if (slow_frame) slow_passes.Add(labels[i], elapsed);
 #endif
