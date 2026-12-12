@@ -1,4 +1,5 @@
 #include "metal_timestamp.h"
+#include "metal_query_prefix.h"
 
 #include <plume_metal.h>
 #include <algorithm>
@@ -18,7 +19,7 @@ int main(int argc, char** argv) {
   auto queue = device ? device->createCommandQueue(RenderCommandListType::DIRECT) : nullptr;
   auto list = queue ? queue->createCommandList() : nullptr;
   constexpr uint32_t kOrderSamples = 256;
-  auto pool = device ? device->createQueryPool(2, RenderQueryType::TIMESTAMP) : nullptr;
+  auto pool = device ? device->createQueryPool(kOrderSamples, RenderQueryType::TIMESTAMP) : nullptr;
   auto fence = device ? device->createCommandFence() : nullptr;
   constexpr uint64_t kBytes = 16 * 1024 * 1024;
   auto src = device ? device->createBuffer(RenderBufferDesc::UploadBuffer(kBytes)) : nullptr;
@@ -68,7 +69,13 @@ int main(int argc, char** argv) {
   const double command_ns = (command->GPUEndTime() - command->GPUStartTime()) * 1e9;
   const bool completed = command->status() == MTL::CommandBufferStatusCompleted;
   command->release();
-  pool->queryResults();
+  auto* metal_pool = static_cast<MetalQueryPool*>(pool.get());
+  const bool prefix = mcla::gpu::metal_query::ReadPrefix(metal_pool, 2) &&
+                      !mcla::gpu::metal_query::ReadPrefix(metal_pool, 0) &&
+                      !mcla::gpu::metal_query::ReadPrefix(metal_pool, kOrderSamples + 1) &&
+                      !mcla::gpu::metal_query::ReadPrefix(nullptr, 2);
+  std::printf("%s Metal timestamp prefix with unwritten suffix and invalid counts\n", prefix ? "PASS" : "FAIL");
+  if (!prefix) return 1;
   const auto* samples = pool->getResults();
   if (bad_scale) end.cpu = begin.cpu + 2 * (end.cpu - begin.cpu);
   const auto elapsed = mcla::gpu::metal_timestamp::Duration(begin, end, samples[0], samples[1]);
