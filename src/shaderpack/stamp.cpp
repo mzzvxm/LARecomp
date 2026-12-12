@@ -308,14 +308,15 @@ bool CheckVariantStamp(const Stamp& stamp, const VariantStep& step, const std::f
   for (const StampLine& line : stamp.lines()) {
     if (!line.key.starts_with(kStampVariantsPrefix)) continue;
     bool known = line.key == kStampVariantsFormats || line.key == kStampVariantsMainPackXxh3 ||
-                 line.key == kStampVariantsPackSize || line.key == "variants_pack_xxh3" ||
-                 line.key == "variants_composed" || line.key == "variants_composed_left_out";
+                 line.key == kStampVariantsPackSize || line.key == kStampVariantsPackXxh3 ||
+                 line.key == kStampVariantsComposed || line.key == kStampVariantsComposedLeftOut;
     for (const StampLine& item : expected) {
       if (line.key == item.key) known = true;
       if (!item.key.ends_with("_version")) continue;
       const std::string prefix = item.key.substr(0, item.key.size() - 8);
-      for (const char* suffix : {"_left_out", "_failed_shaders", "_shaders", "_vs_keys"})
-        if (line.key == prefix + suffix) known = true;
+      for (const char* suffix : {kStampVariantLeftOut, kStampVariantFailedShaders, kStampVariantShaders,
+                                 kStampVariantVsKeys})
+        if (line.key == prefix + "_" + suffix) known = true;
     }
     if (!known) return fail("unexpected variant stamp line " + line.key);
   }
