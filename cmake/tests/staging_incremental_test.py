@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 MODULE = Path(__file__).resolve().parents[1] / 'InstallManifest.cmake'
+GAME_CMAKE = Path(__file__).resolve().parents[2] / 'CMakeLists.txt'
 CMAKE = 'cmake'
 
 
@@ -23,6 +24,14 @@ class StagingTest(unittest.TestCase):
             source = root / 'source'
             build = root / 'build'
             source.mkdir()
+            (source / 'cmake').mkdir()
+            for name in ('ReadDeps.cmake', 'ReadXess.cmake', 'deps.json'):
+                (source / 'cmake' / name).write_text('', encoding='utf-8')
+            (source / 'bin').mkdir()
+            for name in ('libxess.dll', 'libxell.dll', 'libxess_fg.dll'):
+                (source / 'bin' / name).write_text('runtime one', encoding='utf-8')
+            for name in ('LICENSE.txt', 'third-party-programs.txt'):
+                (source / name).write_text('notice', encoding='utf-8')
             (source / 'dummy.cpp').write_text('fixture', encoding='utf-8')
             (source / 'runtime.dll').write_text('runtime one', encoding='utf-8')
             (source / 'licence.txt').write_text('licence', encoding='utf-8')
@@ -30,14 +39,16 @@ class StagingTest(unittest.TestCase):
             (source / 'vulkan.dylib').write_text('vulkan', encoding='utf-8')
             (source / 'moltenvk.dylib').write_text('moltenvk', encoding='utf-8')
             (source / 'icd.json').write_text('icd', encoding='utf-8')
-            (source / 'verify.cmake').write_text('''
-file(READ "${INPUT}" value)
+            (source / 'cmake/VerifyXess.cmake').write_text('''
+file(READ "${kit_dir}/bin/libxess.dll" value)
 if(NOT value STREQUAL "runtime one" AND NOT value STREQUAL "runtime two")
     message(FATAL_ERROR "kit is corrupt")
 endif()
 ''', encoding='utf-8')
             (source / 'assets').mkdir()
             (source / 'assets' / 'one.txt').write_text('one', encoding='utf-8')
+            game_cmake = GAME_CMAKE.read_text(encoding='utf-8')
+            verification = game_cmake.split('# Verify the entire set before any of it is copied to the game folder.', 1)[1].split('foreach(pair ', 1)[0]
             (source / 'CMakeLists.txt').write_text(f'''
 cmake_minimum_required(VERSION 3.25)
 project(StagingFixture NONE)
@@ -73,10 +84,10 @@ add_custom_command(TARGET game POST_BUILD
     COMMAND "${{CMAKE_COMMAND}}" -E copy "${{CMAKE_SOURCE_DIR}}/moltenvk.dylib" "${{CMAKE_RUNTIME_OUTPUT_DIRECTORY}}/vulkan/lib/libMoltenVK.dylib"
     COMMAND "${{CMAKE_COMMAND}}" -E copy "${{CMAKE_SOURCE_DIR}}/icd.json" "${{CMAKE_RUNTIME_OUTPUT_DIRECTORY}}/vulkan/icd.json")
 larecomp_stage_sdk_runtime(game)
-add_custom_target(verify COMMAND "${{CMAKE_COMMAND}}" "-DINPUT=${{CMAKE_SOURCE_DIR}}/runtime.dll"
-    -P "${{CMAKE_SOURCE_DIR}}/verify.cmake")
+set(LARECOMP_XESS_KIT "${{CMAKE_SOURCE_DIR}}")
+{verification}
 if(COMMAND larecomp_stage_copy)
-    set(verify_args VERIFY verify)
+    set(verify_args VERIFY larecomp_verify_xess)
 endif()
 if(kit_off)
     larecomp_unstage(game runtime.dll)
@@ -92,6 +103,12 @@ larecomp_stage(game assets data DIRECTORY SOURCE "${{CMAKE_SOURCE_DIR}}/assets")
 ''', encoding='utf-8')
             self.run_cmake('-S', source, '-B', build, '-G', 'Ninja')
             self.run_cmake('--build', build, '--target', 'game')
+            idle_build = root / 'idle-build'
+            self.run_cmake('-S', source, '-B', idle_build, '-G', 'Ninja', '-DCMAKE_SUPPRESS_REGENERATION=ON')
+            self.run_cmake('--build', idle_build, '--target', 'game')
+            idle = subprocess.run(['ninja', '-C', str(idle_build), '-n', 'game'], capture_output=True, text=True, check=False)
+            self.assertEqual(idle.returncode, 0, idle.stdout + idle.stderr)
+            self.assertNotIn('VerifyXess.cmake', idle.stdout, 'an unchanged kit must not verify again')
             runtime = build / 'runtime'
             exe = runtime / 'game'
             before = (exe.stat().st_mtime_ns, hashlib.sha256(exe.read_bytes()).hexdigest())
@@ -105,12 +122,14 @@ larecomp_stage(game assets data DIRECTORY SOURCE "${{CMAKE_SOURCE_DIR}}/assets")
                 self.assertTrue(path.is_file(), f'{path} was not restored')
             self.assertEqual(before, (exe.stat().st_mtime_ns, hashlib.sha256(exe.read_bytes()).hexdigest()))
             (source / 'runtime.dll').write_text('runtime two', encoding='utf-8')
+            (source / 'bin/libxess.dll').write_text('runtime two', encoding='utf-8')
             (source / 'assets/two.txt').write_text('two', encoding='utf-8')
             self.run_cmake('--build', build, '--target', 'game')
             self.assertEqual((runtime / 'runtime.dll').read_text(encoding='utf-8'), 'runtime two')
             self.assertTrue((runtime / 'assets/two.txt').is_file())
             self.assertEqual(before, (exe.stat().st_mtime_ns, hashlib.sha256(exe.read_bytes()).hexdigest()))
             (source / 'runtime.dll').write_text('corrupt', encoding='utf-8')
+            (source / 'bin/libxess.dll').write_text('corrupt', encoding='utf-8')
             (runtime / 'runtime.dll').unlink()
             failed = subprocess.run([CMAKE, '--build', str(build), '--target', 'game'], capture_output=True, text=True, check=False)
             self.assertNotEqual(failed.returncode, 0, failed.stdout + failed.stderr)
@@ -123,13 +142,20 @@ larecomp_stage(game assets data DIRECTORY SOURCE "${{CMAKE_SOURCE_DIR}}/assets")
             self.run_cmake('--build', build, '--target', 'game')
             self.assertFalse((runtime / 'runtime.dll').exists(), 'disabling the kit must remove its old output')
             self.assertEqual(before, (exe.stat().st_mtime_ns, hashlib.sha256(exe.read_bytes()).hexdigest()))
+            self.run_cmake('-S', source, '-B', idle_build, '-Dkit_off=ON', '-Dconflict=OFF')
+            self.run_cmake('--build', idle_build, '--target', 'game')
+            idle = subprocess.run(['ninja', '-C', str(idle_build), '-n', 'game'], capture_output=True, text=True, check=False)
+            self.assertEqual(idle.returncode, 0, idle.stdout + idle.stderr)
+            self.assertNotIn(' -E rm ', idle.stdout, 'a disabled kit must not be removed on every build')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--cmake', default='cmake')
     parser.add_argument('--module', type=Path, default=MODULE)
+    parser.add_argument('--game-cmake', type=Path, default=GAME_CMAKE)
     args, remaining = parser.parse_known_args()
     CMAKE = args.cmake
     MODULE = args.module.resolve()
+    GAME_CMAKE = args.game_cmake.resolve()
     unittest.main(argv=[__file__, *remaining])

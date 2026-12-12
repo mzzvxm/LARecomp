@@ -2236,10 +2236,19 @@ else()
     if(WIN32 AND TARGET larecomp_gpu)
         if(LARECOMP_XESS_KIT)
             # Verify the entire set before any of it is copied to the game folder.
-            add_custom_target(larecomp_verify_xess
+            set(_larecomp_xess_verified "${CMAKE_CURRENT_BINARY_DIR}/xess-verified.stamp")
+            add_custom_command(OUTPUT "${_larecomp_xess_verified}"
                 COMMAND "${CMAKE_COMMAND}" "-Dkit_dir=${LARECOMP_XESS_KIT}"
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyXess.cmake"
+                COMMAND "${CMAKE_COMMAND}" -E touch "${_larecomp_xess_verified}"
+                DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyXess.cmake"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ReadDeps.cmake" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ReadXess.cmake"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/deps.json"
+                    "${LARECOMP_XESS_KIT}/bin/libxess.dll" "${LARECOMP_XESS_KIT}/bin/libxell.dll"
+                    "${LARECOMP_XESS_KIT}/bin/libxess_fg.dll" "${LARECOMP_XESS_KIT}/LICENSE.txt"
+                    "${LARECOMP_XESS_KIT}/third-party-programs.txt"
                 VERBATIM)
+            add_custom_target(larecomp_verify_xess DEPENDS "${_larecomp_xess_verified}")
             foreach(pair "libxess.dll;sr" "libxell.dll;low_latency" "libxess_fg.dll;frame_generation")
                 list(GET pair 0 dll)
                 list(GET pair 1 group)
