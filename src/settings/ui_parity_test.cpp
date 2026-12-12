@@ -765,6 +765,26 @@ void XessStaleMachineFacts(const RuleBook& rules) {
     f.Decodes("PM_RxGpuXeLL", "on");
 }
 
+void XessHeadlessWindowReason(const RuleBook& rules) {
+    Fixture f(rules);
+    f.F("os.name", "windows"); f.F("api.name", "d3d12");
+    f.S("mcla_gpu_frame_generation", "off");
+    f.F("features.frame_generation.xess_reason", "Start the game once to check");
+    f.F("features.latency.xell_reason", "Start the game once to check");
+    f.B("features.latency.xell_listed", true);
+    f.State("PM_RxGpuFrameGen", true, " (XeSS CHECK)", "FRAME GEN");
+    f.State("PM_RxGpuXeLL", false, " (CHECK)", "XeLL");
+    const auto choices = Ids(f.Row("PM_RxGpuFrameGen"));
+    Check(std::find(choices.begin(), choices.end(), "xess") == choices.end(),
+          "XeSS headless", "an unknown observation does not offer frame generation");
+    f.B("live.frame_generation_running", true);
+    f.B("live.xell_running", true);
+    f.State("PM_RxGpuFrameGen", true);
+    Check(!f.Row("PM_RxGpuXeLL").State() ||
+          (*f.Row("PM_RxGpuXeLL").State())["suffix"].value_or("") != " (CHECK)",
+          "XeLL headless", "live game state is not replaced by a headless reason");
+}
+
 void XessRetryAndLauncher(const RuleBook& rules) {
     using namespace mcla::gpu::latency;
     XellPacing pacing;
@@ -1079,6 +1099,7 @@ int main(int argc, char** argv) {
     XessDisplay(rules);
     XessSrDisplay(rules);
     XessStaleMachineFacts(rules);
+    XessHeadlessWindowReason(rules);
     XessRetryAndLauncher(rules);
     XessNativeFacts(rules);
     VulkanLatency(rules);
