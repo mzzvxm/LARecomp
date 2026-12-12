@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <atomic>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <format>
@@ -22,19 +23,54 @@ int64_t NowNs() {
       std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+struct Row {
+  int64_t call_ns;
+  double call_interval, displayed, cpu_frame, cpu_work, gpu;
+  uint64_t id, shaders, graphics, compute;
+  bool generated, hitch, streaming, resize;
+};
+
 struct Sink {
   std::mutex mutex;
   std::FILE* file = nullptr;
   int64_t previous_call = 0;
   uint32_t width = 0, height = 0;
+  uint32_t rows = 0;
+  std::vector<Row> pending;
+  DisplayCadence cadence;
 
   Sink() {
     const auto path = LarecompLogFolder() / std::format("metal-presents-{}.csv", getpid());
     file = std::fopen(path.string().c_str(), "w");
-    if (file) std::fputs("ProcessID,SwapChainAddress,CPUStartQPC,FrameTime,PresentMode,DisplayedTime,CPUFrameTime,CPUBusy,GPUTime,FrameId,Generated,Hitch,Streaming,Resize,Shaders,GraphicsPipelines,ComputePipelines\n", file);
+    if (file) std::fputs("ProcessID,SwapChainAddress,CPUStartQPC,FrameTime,PresentMode,DisplayedTime,CPUFrameTime,CPUBusy,GPUTime,FrameId,Generated,Hitch,Streaming,Resize,Shaders,GraphicsPipelines,ComputePipelines,DisplayInterval,OutOfOrder\n", file);
     else REXLOG_ERROR("[gpu] cannot open Metal frame log {}", path.string());
   }
-  ~Sink() { if (file) std::fclose(file); }
+  void EmitOldest() {
+    const auto it = std::min_element(pending.begin(), pending.end(),
+        [](const Row& a, const Row& b) { return a.displayed < b.displayed; });
+    const Row r = *it;
+    pending.erase(it);
+    const auto gap = cadence.Observe(r.displayed);
+    if (file) {
+      std::fprintf(file, "%d,metal,%lld,%.6f,Metal,%.9f,%.6f,%.6f,%.6f,%llu,%d,%d,%d,%d,%llu,%llu,%llu,%.6f,%d\n",
+          getpid(), static_cast<long long>(r.call_ns), r.call_interval, r.displayed,
+          r.cpu_frame, r.cpu_work, r.gpu, static_cast<unsigned long long>(r.id), r.generated,
+          r.hitch || (gap && *gap > 50.0), r.streaming, r.resize,
+          static_cast<unsigned long long>(r.shaders), static_cast<unsigned long long>(r.graphics),
+          static_cast<unsigned long long>(r.compute), gap.value_or(NAN), !gap.has_value());
+      if (++rows % 120 == 0) std::fflush(file);
+    }
+  }
+  void Add(Row row) {
+    pending.push_back(row);
+    // Callbacks are asynchronous. Keep a bounded window before ordering by the
+    // time actually shown; an even later callback is marked out of order.
+    if (pending.size() > 128) EmitOldest();
+  }
+  ~Sink() {
+    while (!pending.empty()) EmitOldest();
+    if (file) std::fclose(file);
+  }
 };
 
 std::shared_ptr<Sink> GetSink() {
@@ -76,15 +112,9 @@ struct State {
       if (!p->accepted) { p->reported = true; continue; }
       if (!std::isfinite(p->displayed) || p->displayed <= 0) continue;
       std::lock_guard sink_lock(sink->mutex);
-      if (sink->file) {
-        std::fprintf(sink->file, "%d,metal,%lld,%.6f,Metal,%.9f,%.6f,%.6f,%.6f,%llu,%d,%d,%d,%d,%llu,%llu,%llu\n",
-                     getpid(), static_cast<long long>(p->call_ns), p->call_interval,
-                     p->displayed, *timing.CpuMs(), work_ms, gpu ? *gpu + p->copy_gpu_ms : NAN,
-                     static_cast<unsigned long long>(id), p->generated, hitch, streaming, resize || p->resize,
-                     static_cast<unsigned long long>(shaders), static_cast<unsigned long long>(graphics),
-                     static_cast<unsigned long long>(compute));
-        std::fflush(sink->file);
-      }
+      sink->Add({p->call_ns, p->call_interval, p->displayed, *timing.CpuMs(), work_ms,
+                 gpu ? *gpu + p->copy_gpu_ms : NAN, id, shaders, graphics, compute,
+                 p->generated, hitch, streaming, resize || p->resize});
       p->reported = true;
     }
   }

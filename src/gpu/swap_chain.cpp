@@ -880,7 +880,11 @@ AcquireResult SwapChain::Acquire(plume::RenderCommandSemaphore* signal, uint32_t
   return result;
 }
 
-PresentResult SwapChain::Present(uint32_t image, PresentPath path, int64_t* present_at) {
+PresentResult SwapChain::Present(uint32_t image, PresentPath path, int64_t* present_at
+#if defined(LARECOMP_GPU_HAS_METAL)
+                                 , const metal_frame_log::Token& metal_log, bool generated, double copy_gpu_ms
+#endif
+                                 ) {
   if (!swap_chain_ || image >= render_semaphores_.size()) {
     return PresentResult::kFailed;
   }
@@ -892,6 +896,10 @@ PresentResult SwapChain::Present(uint32_t image, PresentPath path, int64_t* pres
   if (present_at) {
     *present_at = performance::NowNs();
   }
+#if defined(LARECOMP_GPU_HAS_METAL)
+  const auto metal_present = metal_frame_log::PreparePresent(
+      metal_log, swap_chain_->getTexture(image), generated, copy_gpu_ms, width(), height());
+#endif
   PresentResult result;
   if (path == PresentPath::kDxgiNowait) {
     result = backend::PresentD3D12Nowait(swap_chain_.get());
@@ -913,6 +921,9 @@ PresentResult SwapChain::Present(uint32_t image, PresentPath path, int64_t* pres
   if (result == PresentResult::kFailed) {
     recovery_requested_.store(true, std::memory_order_release);
   }
+#if defined(LARECOMP_GPU_HAS_METAL)
+  metal_frame_log::CompletePresent(metal_present, result == PresentResult::kPresented);
+#endif
   return result;
 }
 

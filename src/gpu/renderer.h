@@ -240,7 +240,11 @@ class Renderer final : public RenderThread::Executor {
   // `prior_deadline_wait` is the time this frame spent waiting for its predecessor's deadline.
   void PresentNow(uint32_t image, PresentSource source, int64_t target, int64_t due,
                   int64_t ready, uint64_t guest_present, uint64_t latency_frame,
-                  latency::FrameId xell_frame, PresentPath path, int64_t prior_deadline_wait = 0);
+                  latency::FrameId xell_frame, PresentPath path, int64_t prior_deadline_wait = 0
+#if defined(LARECOMP_GPU_HAS_METAL)
+                  , const metal_frame_log::Token& metal_log = {}
+#endif
+                  );
   void ReportDroppedPresents(uint64_t count) const;
   // A held present (deferred_) goes out: at once, or with `wait` not before its time.
   // With `measure_deadline_wait`, returns QPC ticks spent waiting up to that deadline.
@@ -504,6 +508,9 @@ class Renderer final : public RenderThread::Executor {
     latency::FrameId xell_frame;
     PresentPath path = PresentPath::kDefault;
     int64_t prior_deadline_wait = 0;
+#if defined(LARECOMP_GPU_HAS_METAL)
+    metal_frame_log::Token metal_log;
+#endif
   };
   DeferredPresent deferred_;
   PresentSchedule schedule_;
