@@ -26,6 +26,11 @@ each file. Linux DXC uses an archive hash and extracted file hashes shared by th
 game shader compiler setup and the NRD build. The optional build checks the
 Windows DXC notices against the same archive used by the Windows host compiler.
 
+The recipe's `optional_components` array names components built locally after the
+game. The known identifier `nrd` asks the launcher to build the NRD component;
+if it cannot be built, setup continues and the game uses its fallback denoiser.
+Unknown identifiers are ignored by launchers that do not support them.
+
 To build the local NRD component, configure with an absolute
 `LARECOMP_NRD_INSTALL_ROOT` and build the `larecomp_nrd_local` target explicitly.
 It requires CMake 3.30 or newer and native x64 Clang from the platform's kit.
@@ -34,11 +39,13 @@ It requires CMake 3.30 or newer and native x64 Clang from the platform's kit.
 
 Use separate launcher-owned `LARECOMP_NRD_INPUT_CACHE` and `LARECOMP_NRD_SCRATCH`
 directories for the optional kit. Close the game before updating or removing it.
-After the target exits successfully, read the `NRD: toolchain key <64 lowercase hex>`
-status line and require `<install>/nrd/receipt.txt`. Pass that key as
-`LARECOMP_NRD_TOOLCHAIN_KEY` and the absolute `<install>/nrd` directory as
-`LARECOMP_NRD_DIRECTORY` when launching with NRD. The same status line is emitted
-for a verified reuse. Keep the component and its notices in this local subtree.
+For a launcher install, set `LARECOMP_NRD_INSTALL_ROOT` to `<install>/build`.
+On success or verified reuse, the target writes `<install>/build/nrd/receipt.txt`
+and `toolchain-key.txt`. Stage the latter as `<install>/game/nrd-toolchain-key.txt`
+beside the game executable. The game finds `<install>/build/nrd` and the staged key
+itself, including when started directly. Keep the component and its notices in
+this local subtree. Developers can override both values together with
+`LARECOMP_NRD_DIRECTORY` and `LARECOMP_NRD_TOOLCHAIN_KEY`.
 
 The `larecomp-nrd-3` receipt binds the build and file hashes to the install path
 and the Windows or Linux machine identifier. Exclude the kit from install imports
@@ -50,12 +57,13 @@ unavailable until the target succeeds on retry. Normal game setup and launch
 work without NRD. The developer probe and successful build's toolchain key can be
 passed to `cmake/tests/nrd_receipt_test.py` to check the receipt's machine binding.
 
-For opt-out or withdrawal, clear both launch variables and remove `nrd/receipt.txt`
-before deleting the local kit. The component owns the files listed in the receipt,
-the receipt itself, `shaders/`, `.build.lock` and the `.part` files used to stage
-the receipt and listed files. The launcher also cleans its dedicated verified
-inputs, build scratch and local rollback copies for this kit. Repair and rollback
-must respect opt-out and any withdrawn pins before building or enabling NRD again.
+For opt-out or withdrawal, clear both overrides and remove the staged
+`game/nrd-toolchain-key.txt` and `build/nrd/receipt.txt` before deleting the local
+kit. The component owns the files listed in the receipt, the receipt itself,
+`toolchain-key.txt`, `shaders/`, `.build.lock` and the `.part` files used to stage
+them. A rollback or an update stopped after the component build can leave the old
+game with a key that does not match the new component; it uses the fallback until
+the next successful setup.
 
 ## Compatibility rules for launchers that are older than the game
 
