@@ -23,5 +23,6 @@
     { "name": "LARECOMP_DXC_HOST_ARCHIVE", "from": "kit:dxc_host", "when": "os.name == 'windows'" }
   ],
   "targets": ["larecomp", "larecomp_online_tool"],
+  "optional_components": ["nrd"],
   "kits": "cmake/deps.json"
 }
