@@ -2,9 +2,11 @@
 #include "pipeline_warm_order.h"
 #include "metal_compile_counts.h"
 #include "metal_timestamp.h"
+#include "metal_frame_log_rules.h"
 
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <thread>
 #include <vector>
 
@@ -94,6 +96,52 @@ void TestMetalTimestamp(bool bad_scale) {
   CHECK(!Duration(start, Sample{5000, 1000}, 1250, 1750));
 }
 
+void TestMetalFrameLog() {
+  using mcla::gpu::metal_frame_log::Frame;
+  using mcla::gpu::metal_frame_log::Present;
+  Frame frame;
+  Present generated{2.0}, real{2.1};
+  frame.AddCommand();
+  frame.AddCommand();
+  frame.FinishCpu(12.0);
+  frame.CloseCommands();
+  CHECK(!frame.AddCommand());
+  CHECK(!generated.Ready(frame));
+  frame.CommandFinished(1.0, 1.002);
+  CHECK(!generated.Ready(frame));
+  frame.CommandFinished(1.001, 1.004);
+  CHECK(generated.Ready(frame));
+  CHECK(real.Ready(frame));
+  CHECK(frame.GpuMs() && *frame.GpuMs() > 4.999 && *frame.GpuMs() < 5.001);
+  CHECK(frame.CpuMs() == 12.0);
+  generated.reported = true;
+  CHECK(!generated.Ready(frame));
+  CHECK(real.Ready(frame));
+
+  Frame failed;
+  failed.AddCommand();
+  failed.CommandFinished(0, 0);
+  failed.CloseCommands();
+  failed.FinishCpu(3.0);
+  CHECK(failed.Ready());
+  CHECK(!failed.GpuMs());
+  CHECK(!Present{}.Ready(failed));
+  CHECK(!Present{std::numeric_limits<double>::infinity()}.Ready(failed));
+
+  Frame empty;
+  empty.CloseCommands();
+  empty.FinishCpu(1.0);
+  CHECK(empty.Ready());
+  CHECK(!empty.GpuMs());
+
+  Frame malformed;
+  CHECK(malformed.AddCommand());
+  malformed.CommandFinished(1.0, std::numeric_limits<double>::quiet_NaN());
+  malformed.CloseCommands();
+  malformed.FinishCpu(1.0);
+  CHECK(!malformed.GpuMs());
+}
+
 void TestPipelineWarmup() {
   using namespace mcla::gpu::pipeline_warm_order;
   constexpr auto refused = [] { return false; };
@@ -135,6 +183,7 @@ int main(int argc, char** argv) {
   TestRateLimit();
   TestMetalCompileCounts();
   TestMetalTimestamp(argc > 1 && std::strcmp(argv[1], "--bad-timestamp-scale") == 0);
+  TestMetalFrameLog();
   TestPipelineWarmup();
   std::printf("hitch_rules_test: %d checks, %d failures\n", checks, failures);
   return failures != 0;
