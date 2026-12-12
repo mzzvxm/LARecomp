@@ -144,10 +144,11 @@ int main(int argc, char** argv) {
   check(ReadFrameGenerationProvider("fsr31") == kFsr &&
         ReadFrameGenerationProvider("dlss") == kDlss &&
         ReadFrameGenerationProvider("xess") == kXeSS &&
+        ReadFrameGenerationProvider("metalfx") == kMetalFx &&
         ReadFrameGenerationProvider("off") == kOff,
         "the renderer routes each saved provider choice");
-  for (const auto from : {kFsr, kDlss, kXeSS}) {
-    for (const auto to : {kOff, kFsr, kDlss, kXeSS}) {
+  for (const auto from : {kFsr, kDlss, kXeSS, kMetalFx}) {
+    for (const auto to : {kOff, kFsr, kDlss, kXeSS, kMetalFx}) {
       if (from == to) continue;
       check(ChooseFrameGenerationTransition(to, true,
                 {{to, false, Change::kOn}, {from, true, Change::kNone}}) == FrameGenerationTransition{},
@@ -168,7 +169,7 @@ int main(int argc, char** argv) {
         "a setting change between polls selects only the current request");
   check(ChooseFrameGenerationTransition(kDlss, false, {{kDlss, false, Change::kOn}}) ==
             FrameGenerationTransition{}, "a missing chain must recover before activation");
-  for (const auto owner : {kFsr, kDlss, kXeSS}) {
+  for (const auto owner : {kFsr, kDlss, kXeSS, kMetalFx}) {
     check(ChooseFrameGenerationTransition(kOff, false, {{owner, true, Change::kOff}}) ==
               FrameGenerationTransition{owner, Change::kOff},
           "an active owner can switch off with an empty chain");

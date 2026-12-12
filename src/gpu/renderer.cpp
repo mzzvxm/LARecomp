@@ -2388,6 +2388,11 @@ bool Renderer::ApplyFrameGenerationSetting() {
   frame_generation_waits_for_xell_ = false;
   if (ShuttingDown() || device_.IsLost()) return false;
   using Provider = FrameGenerationProvider;
+#if defined(LARECOMP_GPU_HAS_METAL)
+  constexpr auto manual_provider = Provider::kMetalFx;
+#else
+  constexpr auto manual_provider = Provider::kFsr;
+#endif
   const bool xess_active = swap_chain_.using_xess_proxy();
   const auto fsr = fg_.Poll(!dlssg_.active() && !xess_active);
   const auto dlss = dlssg_.Poll();
@@ -2401,7 +2406,7 @@ bool Renderer::ApplyFrameGenerationSetting() {
       mcla::display::WantedMode() == mcla::display::Mode::kExclusive,
       FrameGenerationWindowHidden(), swap_chain_.present_topology());
   const auto transition = ChooseFrameGenerationTransition(requested, !swap_chain_.empty(), {
-      {Provider::kFsr, fg_.active(), fsr},
+      {manual_provider, fg_.active(), fsr},
       {Provider::kDlss, dlssg_.active(), dlss},
       {Provider::kXeSS, xess_active, xess},
   });
@@ -2410,7 +2415,7 @@ bool Renderer::ApplyFrameGenerationSetting() {
     frame_generation_waits_for_xell_ = true;
     return false;
   }
-  if (transition.provider == Provider::kFsr) return SwitchFrameGeneration(transition.change);
+  if (transition.provider == manual_provider) return SwitchFrameGeneration(transition.change);
   if (transition.provider == Provider::kDlss) {
     return SwitchDlssFrameGeneration(transition.change, /*resize=*/false);
   }

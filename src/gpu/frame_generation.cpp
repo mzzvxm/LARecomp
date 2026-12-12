@@ -8,6 +8,9 @@
 // Vulkan frame generation, written by the same author (patches/rexglue-frame-generation.patch).
 
 #include "frame_generation.h"
+#if defined(LARECOMP_GPU_HAS_METAL)
+#include "frame_generation_metal.h"
+#endif
 #include "performance_card.h"
 #include "settings/immortal.h"
 
@@ -123,7 +126,11 @@ constexpr uint32_t kFlagFloatScene = 1u;
 
 constexpr plume::RenderFormat kGenerationFormat = plume::RenderFormat::R16G16B16A16_FLOAT;
 constexpr plume::RenderTextureFlags kOutputFlags =
-    plume::RenderTextureFlag::STORAGE | plume::RenderTextureFlag::UNORDERED_ACCESS;
+    plume::RenderTextureFlag::STORAGE | plume::RenderTextureFlag::UNORDERED_ACCESS
+#if defined(LARECOMP_GPU_HAS_METAL)
+    | plume::RenderTextureFlag::RENDER_TARGET
+#endif
+    ;
 
 }  // namespace
 
@@ -211,7 +218,9 @@ void FrameGeneration::Initialize(Device& device, FrameRing& frames, HostPasses& 
   temporal_ = &temporal;
   swap_chain_ = &swap_chain;
   initialized_ = true;
-#if defined(LARECOMP_HAS_FFX_FG)
+#if defined(LARECOMP_GPU_HAS_METAL)
+  backend_ = MakeMetalFrameGeneration();
+#elif defined(LARECOMP_HAS_FFX_FG)
   backend_ = MakeFfxFrameGeneration();
 #endif
   if (backend_) {
@@ -305,7 +314,11 @@ void FrameGeneration::ReleaseQueue() {
 // ---------------------------------------------------------------------------
 
 bool FrameGeneration::WantedBySetting() const {
+#if defined(LARECOMP_GPU_HAS_METAL)
+  return larecomp::settings::mcla_gpu_frame_generation.Get() == "metalfx";
+#else
   return larecomp::settings::mcla_gpu_frame_generation.Get() == "fsr31";
+#endif
 }
 
 bool FrameGeneration::WantsVsync() const {
@@ -674,8 +687,13 @@ void FrameGeneration::CompleteSwitch(Change change, bool ok) {
     idle_guest_frames_ = 0;
     thread_ = std::thread([this] { PacerMain(); });
     Publish(true);
-    REXLOG_INFO("[gpu] frame generation: on (FSR 3.1; the swap chain is on the present queue, {}, "
+    REXLOG_INFO("[gpu] frame generation: on ({}; the swap chain is on the present queue, {}, "
                 "the display runs at {} Hz, the frame limit counts rendered frames: {})",
+#if defined(LARECOMP_GPU_HAS_METAL)
+                "MetalFX",
+#else
+                "FSR 3.1",
+#endif
                 larecomp::settings::mcla_gpu_frame_generation_tearing.Get() ? "presents are immediate (they may tear)"
                                                                 : "presents are FIFO",
                 refresh_hz_,
@@ -1421,7 +1439,7 @@ int64_t FrameGeneration::PresentImage(HostImage& image, uint32_t lane_index, int
   Lane& lane = lanes_[lane_index];
   uint32_t back = 0;
   const int64_t acquire_begin_us = NowUs();
-#ifdef _WIN32
+#if defined(_WIN32) || defined(LARECOMP_GPU_HAS_METAL)
   const auto acquired = swap_chain_->Acquire(lane.acquire.get(), &back);
 #else
   // A suspended compositor may have no image. Resize and shutdown must be able to park the pacer.
