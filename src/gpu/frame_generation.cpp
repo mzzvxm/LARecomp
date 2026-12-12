@@ -706,6 +706,9 @@ void FrameGeneration::CompleteSwitch(Change change, bool ok) {
   }
   // Off: the swap chain is back on the render queue (or could not be made at all).
   if (!StopPacer()) return;
+#if defined(LARECOMP_GPU_HAS_METAL)
+  if (active_) REXLOG_INFO("[gpu] {}", TakeSummary());
+#endif
   UpdateRecovery(WantedBySetting());
   pacer_timed_out_.store(false);
   active_ = false;
