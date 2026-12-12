@@ -162,7 +162,7 @@ class SwapChain {
                         int64_t* present_at = nullptr
 #if defined(LARECOMP_GPU_HAS_METAL)
                         , const metal_frame_log::Token& metal_log = {}, bool generated = false,
-                        double copy_gpu_ms = 0
+                        const metal_frame_log::CopyToken& metal_copy = {}
 #endif
                         );
 
