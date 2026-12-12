@@ -1549,8 +1549,7 @@ int64_t FrameGeneration::PresentImage(HostImage& image, uint32_t lane_index, int
   }
   const bool presented = swap_chain_->Present(back
 #if defined(LARECOMP_GPU_HAS_METAL)
-      , PresentPath::kDefault, nullptr, metal_log, lane_index == 0,
-      metal_log ? metal_frame_log::CopyMilliseconds(metal_copy) : 0
+      , PresentPath::kDefault, nullptr, metal_log, lane_index == 0, metal_copy
 #endif
       ) == PresentResult::kPresented;
   if (latency_frame != 0) {

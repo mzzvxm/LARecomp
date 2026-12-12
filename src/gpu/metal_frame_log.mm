@@ -1,7 +1,6 @@
 #include "metal_frame_log.h"
 
 #include <chrono>
-#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <format>
@@ -78,11 +77,18 @@ std::shared_ptr<Sink> GetSink() {
 }
 }  // namespace
 
+struct CopyState {
+  std::mutex mutex;
+  std::shared_ptr<State> frame;
+  bool done = false;
+  double ms = NAN;
+};
+
 struct PresentState {
   std::weak_ptr<State> frame;
   int64_t call_ns = 0;
   double call_interval = 0;
-  double copy_gpu_ms = 0;
+  CopyToken copy;
   double displayed = 0;
   bool generated = false;
   bool accepted = false;
@@ -90,8 +96,6 @@ struct PresentState {
   bool reported = false;
   bool resize = false;
 };
-
-struct CopyState { std::atomic<double> ms{NAN}; };
 
 struct State {
   std::mutex mutex;
@@ -110,9 +114,15 @@ struct State {
       if (p->reported || !p->resolved) continue;
       if (!p->accepted) { p->reported = true; continue; }
       if (!std::isfinite(p->displayed) || p->displayed <= 0) continue;
+      double copy_ms = 0;
+      if (p->copy) {
+        std::lock_guard copy_lock(p->copy->mutex);
+        if (!p->copy->done) continue;
+        copy_ms = p->copy->ms;
+      }
       std::lock_guard sink_lock(sink->mutex);
       sink->Add({p->call_ns, p->call_interval, p->displayed, *timing.CpuMs(), work_ms,
-                 gpu ? *gpu + p->copy_gpu_ms : NAN, id, shaders, graphics, compute,
+                 gpu ? *gpu + copy_ms : NAN, id, shaders, graphics, compute,
                  p->generated, hitch, streaming, resize || p->resize});
       p->reported = true;
     }
@@ -161,14 +171,14 @@ void FinishCpu(const Token& frame, uint64_t id, double frame_ms, double work_ms,
 }
 
 PresentToken PreparePresent(const Token& frame, plume::RenderTexture* texture,
-                            bool generated, double copy_gpu_ms, uint32_t width, uint32_t height) {
+                            bool generated, const CopyToken& copy, uint32_t width, uint32_t height) {
   if (!frame || !texture) return {};
   auto* drawable = static_cast<plume::MetalDrawable*>(texture)->mtl;
   if (!drawable) return {};
   auto present = std::make_shared<PresentState>();
   present->frame = frame;
   present->generated = generated;
-  present->copy_gpu_ms = copy_gpu_ms;
+  present->copy = copy;
   {
     std::lock_guard lock(frame->sink->mutex);
     present->call_ns = NowNs();
@@ -182,6 +192,10 @@ PresentToken PreparePresent(const Token& frame, plume::RenderTexture* texture,
   {
     std::lock_guard lock(frame->mutex);
     frame->presents.push_back(present);
+    if (copy) {
+      std::lock_guard copy_lock(copy->mutex);
+      if (!copy->done) copy->frame = frame;
+    }
   }
   drawable->addPresentedHandler([frame, present](MTL::Drawable* shown) {
     std::lock_guard lock(frame->mutex);
@@ -208,13 +222,19 @@ CopyToken TrackCopy(plume::RenderCommandList* list) {
   auto copy = std::make_shared<CopyState>();
   command->addCompletedHandler([copy](MTL::CommandBuffer* done) {
     const auto start = done->GPUStartTime(), end = done->GPUEndTime();
-    if (start > 0 && end > start) copy->ms.store((end - start) * 1000.0, std::memory_order_release);
+    std::shared_ptr<State> frame;
+    {
+      std::lock_guard lock(copy->mutex);
+      if (start > 0 && end > start) copy->ms = (end - start) * 1000.0;
+      copy->done = true;
+      frame = std::move(copy->frame);
+    }
+    if (frame) {
+      std::lock_guard lock(frame->mutex);
+      frame->Flush();
+    }
   });
   return copy;
-}
-
-double CopyMilliseconds(const CopyToken& copy) {
-  return copy ? copy->ms.load(std::memory_order_acquire) : NAN;
 }
 
 }  // namespace mcla::gpu::metal_frame_log
