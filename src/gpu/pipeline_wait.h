@@ -86,4 +86,9 @@ constexpr bool NormalWorkerPriority(bool boot, bool setup, bool visible) {
   return boot || setup || visible;
 }
 
+// A speculative request starts waiting only when a visible draw promotes it.
+constexpr uint64_t VisibleRequestFrame(uint64_t requested, uint64_t visible, bool speculative) {
+  return speculative ? visible : requested;
+}
+
 }  // namespace mcla::gpu::pipeline_wait
