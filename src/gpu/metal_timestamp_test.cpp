@@ -89,34 +89,39 @@ int main(int argc, char** argv) {
     constexpr uint32_t kSamples = 33;
     auto segments = device->createQueryPool(kSamples, RenderQueryType::TIMESTAMP);
     if (!segments) return 2;
-    Sample s, e;
-    native->sampleTimestamps(&s.cpu, &s.gpu);
-    list->begin();
-    list->resetQueryPool(segments.get(), 0, kSamples);
-    for (uint32_t i = 0; i < kSamples; ++i) {
-      list->writeTimestamp(segments.get(), i);
-      if (i + 1 < kSamples) list->copyBufferRegion(dst->at(0), src->at(0), kBytes);
-    }
-    list->end();
-    queue->executeCommandLists(list.get(), fence.get());
-    queue->waitForCommandFence(fence.get());
-    native->sampleTimestamps(&e.cpu, &e.gpu);
-    segments->queryResults();
-    const auto* v = segments->getResults();
-    unsigned too_short = 0, invalid = 0;
+    constexpr unsigned kRepeats = 16;
+    unsigned too_short = 0, invalid = 0, failed_runs = 0;
     double min_ms = 1e9, max_ms = 0;
     // A timestamp must precede the following copy, not merely follow the
     // previous timestamp. Allow 80% margin against the measured copy cost.
     const double threshold = (command_ns / 16) * 0.2;
-    for (uint32_t i = 0; i + 1 < kSamples; ++i) {
-      const auto d = mcla::gpu::metal_timestamp::Duration(s, e, v[i], v[i + 1]);
-      if (!d) { ++invalid; continue; }
-      min_ms = std::min(min_ms, double(*d) / 1e6);
-      max_ms = std::max(max_ms, double(*d) / 1e6);
-      if (double(*d) < threshold) ++too_short;
+    for (unsigned repeat = 0; repeat < kRepeats; ++repeat) {
+      Sample s, e;
+      native->sampleTimestamps(&s.cpu, &s.gpu);
+      list->begin();
+      list->resetQueryPool(segments.get(), 0, kSamples);
+      for (uint32_t i = 0; i < kSamples; ++i) {
+        list->writeTimestamp(segments.get(), i);
+        if (i + 1 < kSamples) list->copyBufferRegion(dst->at(0), src->at(0), kBytes);
+      }
+      list->end();
+      queue->executeCommandLists(list.get(), fence.get());
+      queue->waitForCommandFence(fence.get());
+      native->sampleTimestamps(&e.cpu, &e.gpu);
+      segments->queryResults();
+      const auto* v = segments->getResults();
+      bool failed = false;
+      for (uint32_t i = 0; i + 1 < kSamples; ++i) {
+        const auto d = mcla::gpu::metal_timestamp::Duration(s, e, v[i], v[i + 1]);
+        if (!d) { ++invalid; failed = true; continue; }
+        min_ms = std::min(min_ms, double(*d) / 1e6);
+        max_ms = std::max(max_ms, double(*d) / 1e6);
+        if (double(*d) < threshold) { ++too_short; failed = true; }
+      }
+      failed_runs += failed;
     }
-    std::printf("%s interleaved 16 MiB copy intervals: short %u invalid %u, range %.3f-%.3f ms, floor %.3f ms\n",
-                !too_short && !invalid ? "PASS" : "FAIL", too_short, invalid, min_ms, max_ms, threshold / 1e6);
+    std::printf("%s interleaved 16 MiB copy intervals: %u/%u runs failed, short %u invalid %u, range %.3f-%.3f ms, floor %.3f ms\n",
+                !too_short && !invalid ? "PASS" : "FAIL", failed_runs, kRepeats, too_short, invalid, min_ms, max_ms, threshold / 1e6);
     if (too_short || invalid) return 1;
   }
   return pass ? 0 : 1;
