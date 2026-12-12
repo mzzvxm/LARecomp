@@ -421,6 +421,15 @@ struct SwapChain::XessProxy {
 #endif
 };
 
+void SwapChain::ProbeXessHeadless(Device& device) {
+#if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
+  XessProxy::Probe(device);
+#else
+  (void)device;
+  g_xess_fg_status.SetProbe(XessFgReason::kFiles);
+#endif
+}
+
 uint32_t SwapChain::XessConfiguredMultiplier() const {
 #if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
   return xess_proxy_ ? xess_proxy_->multiplier.effective() : 0;

@@ -42,12 +42,4 @@ inline void SetXellCapabilityFacts(GpuFacts& out, const mcla::gpu::latency::Xell
   out.xell_display_same = xell.display_same;
 }
 
-// A headless device cannot establish display or swap-chain eligibility.
-inline void SetHeadlessXessWindowFacts(GpuFacts& out) {
-  using namespace mcla::gpu;
-  SetXessFgCapabilityFacts(out, {.reason = XessFgReason::kNeedsWindow});
-  SetXellCapabilityFacts(out, {.reason = latency::XellReason::kNeedsWindow,
-                               .probe_reason = latency::XellReason::kNeedsWindow});
-}
-
 }  // namespace larecomp::machine

@@ -169,7 +169,7 @@ states = [
 
 [rows.PM_RxGpuXeLL]
 decode = { cases = [{ when = "live.xell_required ?? false", value = "on" }, { when = "!(features.latency.xell ?? false) && (live.xell_running ?? false)", value = "on" }, { when = "!(features.latency.xell ?? false)", value = "off" }, { when = "s.mcla_gpu_low_latency == 'boost'", value = "on" }, { when = "s.mcla_gpu_low_latency != 'auto'", value = { expr = "s.mcla_gpu_low_latency" } }, { when = "live.xell_running ?? false", value = "on" }, { value = "off" }] }
-hidden_unless = "(live.xell_required ?? false) || (features.latency.xell_listed ?? false) || d.xess_fg_supported"
+hidden_unless = "features.latency.xell_listed ?? false"
 states = [
   { when = "live.xell_required ?? false", enabled = false, suffix = " (FRAME GEN)", label = "XeLL" },
   { when = "features.latency.xell_reason == 'XeLL requires XeSS frame generation on this GPU'", enabled = false, suffix = " (FG ONLY)", label = "XeLL", reason = "XeLL requires XeSS frame generation on this GPU." },
@@ -723,9 +723,8 @@ states = [
 ]
 
 [rows.PM_RxGpuFrameGen]
-hidden_unless = "(live.metalfx_frame_generation_listed ?? false) || (live.fsr_frame_generation_listed ?? features.frame_generation.fsr31) || (live.dlss_frame_generation_listed ?? features.frame_generation.dlss) || d.xess_fg_supported || s.mcla_gpu_frame_generation == 'xess' || (features.frame_generation.xess_reason ?? '') == 'Start the game once to check'"
+hidden_unless = "(live.metalfx_frame_generation_listed ?? false) || (live.fsr_frame_generation_listed ?? features.frame_generation.fsr31) || (live.dlss_frame_generation_listed ?? features.frame_generation.dlss) || d.xess_fg_supported || s.mcla_gpu_frame_generation == 'xess'"
 states = [
-  { when = "!known(live.frame_generation_running ?? null) && features.frame_generation.xess_reason == 'Start the game once to check'", suffix = " (XeSS CHECK)", label = "FRAME GEN", reason = "Start the game once to check XeSS frame generation." },
   { when = "s.mcla_gpu_frame_generation == 'xess' && os.name != 'windows'", suffix = " (WINDOWS)", label = "FRAME GEN", reason = "XeSS requires Windows." },
   { when = "s.mcla_gpu_frame_generation == 'xess' && api.name != 'd3d12'", suffix = " (D3D12 ONLY)", label = "FRAME GEN", reason = "Requires Direct3D 12." },
   { when = "s.mcla_gpu_frame_generation == 'xess' && d.display_mode == 'fullscreen'", suffix = " (BORDERLESS)", label = "FRAME GEN", reason = "XeSS frame generation requires windowed or borderless display." },
