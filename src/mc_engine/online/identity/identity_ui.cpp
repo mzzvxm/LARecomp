@@ -34,6 +34,7 @@
 #include "../../modloader/modsbrowser/mod_browser_ui.h"
 #include "identity_client.h"
 #include "xb_live.h"
+#include "../online_platform.h"
 #include "identity_rename.h"
 #include "identity_store.h"
 #include "mc_engine/core/restart.h"
@@ -154,9 +155,21 @@ protected:
     void OnDraw(ImGuiIO& io) override {
         status_ = id::GetStatus();
         code_ = id::PendingRecoveryCode();
-        const bool online = xb::Available() && cvar::GetFlagByName("mcla_online_enable") == "true";
-        const bool custom = !settings::rmr_server.Get().empty();
-        const auto account = xb::Update(online && !custom);
+        const auto account = xb::Update();
+        if (account.session_expired) {
+            LARECOMP_APP_WARN("[xb.live] Session expired. Scores and rides now use the signed-out destination.");
+            expiry_until_ = ImGui::GetTime() + 8.0;
+        }
+        if (ImGui::GetTime() < expiry_until_ && account.gamertag.empty() && xb::Enabled()) {
+            ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, 24.0f), ImGuiCond_Always, ImVec2(0.5f, 0));
+            if (ImGui::Begin("##xb_expiry", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+                             ImGuiWindowFlags_AlwaysAutoResize)) {
+                ImGui::TextColored(kWarn, "Your xb.live session expired. Press F8 to sign in again.");
+                ImGui::TextUnformatted("New scores and rides will use community or local storage.");
+            }
+            ImGui::End();
+        }
         AutoOpen();
         if (!g_open.load()) return;
 
@@ -193,7 +206,7 @@ protected:
             DrawStatus();
             if (xb::Available()) {
                 ImGui::Separator();
-                DrawAccount(account, online, custom);
+                DrawAccount(account);
             }
             if (!code_.empty()) {
                 ImGui::Separator();
@@ -285,10 +298,19 @@ private:
         }
     }
 
-    void DrawAccount(const xb::Status& account, bool online, bool custom) {
+    void DrawAccount(const xb::Status& account) {
         ImGui::TextColored(kDim, "xb.live  /  Leaderboards and Rate My Ride");
-        if (!online) return ImGui::TextWrapped("Turn on Online under System Link to sign in.");
-        if (custom) return ImGui::TextWrapped("Clear rmr_server to use xb.live.");
+        bool online = xb::ScoresOnline();
+        if (!kOnlineAvailable) {
+            if (ImGui::Checkbox("Online scores and rides for this session", &online)) {
+                xb::SetScoresOnline(online);
+                if (!online) xb::Update();
+            }
+            if (!online) return;
+        } else if (!online) {
+            return ImGui::TextWrapped("Turn on Online under System Link to sign in.");
+        }
+        if (!settings::rmr_server.Get().empty()) return ImGui::TextWrapped("Clear rmr_server to use xb.live.");
         ImGui::TextWrapped("Your relay and multiplayer name stay the same. Older scores and rides stay on "
                            "their original server or PC. Sign out to use them again.");
         if (!account.message.empty()) ImGui::TextWrapped("%s", account.message.c_str());
@@ -303,8 +325,9 @@ private:
                 ImGui::SameLine();
             }
             if (ImGui::Button("Cancel sign-in")) xb::SignOut();
-        } else if (ImGui::Button("Sign in with xb.live")) {
-            xb::Start();
+        } else {
+            ImGui::TextWrapped("Signing in shares your gamertag, scores, cars and photos with xb.live, a third-party service.");
+            if (ImGui::Button("Sign in with xb.live")) xb::Start();
         }
     }
 
@@ -312,7 +335,9 @@ private:
         ImVec4 color = kDim;
         const char* title = "";
         switch (status_.check) {
-            case id::Check::kOff: title = "Online is off."; break;
+            case id::Check::kOff:
+                title = !kOnlineAvailable && xb::Available() ? "Multiplayer is offline." : "Online is off.";
+                break;
             case id::Check::kWorking: title = "Checking..."; break;
             case id::Check::kNoAnswer: title = "No nick check from the server"; color = kDim; break;
             case id::Check::kNotChecked: title = "Server does not check nicks"; color = kWarn; break;
@@ -555,6 +580,7 @@ private:
     std::string shown_code_;
     int64_t shown_incoming_ = 0;
     bool shown_taken_ = false;
+    double expiry_until_ = 0;
     bool first_frame_ = false;
     char recover_[40] = {};
     char newnick_[16] = {};

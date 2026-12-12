@@ -24,13 +24,8 @@
 #include "rmr_net.h"
 #include "rmr_store.h"
 #include "../identity/xb_live.h"
+#include "../online_platform.h"
 #include "../leaderboards/lb_client.h"
-
-// mcla_online_enable / mcla_online_server belong to the fork SDK's online
-// client (src/kernel/xam/mcla_online.cpp) and are read by name: declaring them
-// would leave an unresolved external on the stock SDK, which has no online
-// client. There they read as absent, online counts as off, and Rate My Ride
-// uses the local store.
 
 namespace rmr::client {
 
@@ -175,19 +170,9 @@ bool Enabled() { return larecomp::settings::rmr_enabled.Get(); }
 bool Diag() { return larecomp::settings::rmr_diag.Get(); }
 
 Target ResolveTarget() {
-  return ChooseTarget(larecomp::cvar::GetFlagByName("mcla_online_enable") == "true",
-                      larecomp::settings::rmr_server.Get(), larecomp::cvar::GetFlagByName("mcla_online_server"),
+  const auto relay = larecomp::kOnlineAvailable ? larecomp::cvar::GetFlagByName("mcla_online_server") : "";
+  return ChooseTarget(larecomp::xb::ScoresOnline(), larecomp::settings::rmr_server.Get(), relay,
                       larecomp::settings::rmr_server_port.Get(), larecomp::xb::Xuid());
-}
-
-net::PostResult Post(const Target& target, const char* path, const std::vector<uint8_t>& body, bool score) {
-  // A queue can outlive a sign-in or a server change. Never send that job as another player.
-  const Target now = ResolveTarget();
-  if (now.backend != target.backend || now.host != target.host || now.port != target.port ||
-      now.linked_xuid != target.linked_xuid)
-    return {.error = "Online destination changed"};
-  if (target.UsesLinkedAccount()) return larecomp::xb::Post(target.linked_xuid, path, body, score);
-  return net::Post(target.host, target.port, path, body, net::kConnectTimeoutMs, net::kIoTimeoutMs);
 }
 
 fs::path UserDataRoot() { return UserRoot(); }
@@ -264,7 +249,7 @@ std::string DescribeTarget() { return Describe(ResolveTarget()); }
 
 void Submit(Request&& req, Done done) {
   Job job{ResolveTarget(), std::move(req), std::move(done)};
-  if (job.target.backend != Backend::kXbLive) job.req.token = PlayerToken();
+  job.target.SetRequestToken(job.req.token);
   std::lock_guard<std::mutex> lock(g_queue_mutex);
   if (!g_worker_started) {
     std::thread(WorkerMain).detach();

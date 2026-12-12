@@ -416,6 +416,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/identity/identity_client.cpp
     src/mc_engine/online/identity/identity_ui.cpp
     src/mc_engine/online/identity/xb_live.cpp
+    src/mc_engine/online/identity/xb_settings.cpp
     thirdparty/monocypher/monocypher.c
     # Mod browser (F5) and the mod check/download the server browser uses too.
     src/mc_engine/modloader/modsbrowser/mod_download.cpp

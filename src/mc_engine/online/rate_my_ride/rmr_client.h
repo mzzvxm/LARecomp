@@ -20,6 +20,7 @@
 #include <functional>
 #include <string>
 
+#include "../identity/xb_live.h"
 #include "rmr_net.h"
 #include "rmr_protocol.h"
 
@@ -28,6 +29,13 @@ namespace rmr::client {
 bool Enabled();
 bool Diag();
 
+// The current player's secret token and the public owner key derived from it.
+// Kept with the online identity (../identity/identity_store.h), outside the
+// save folder; an old <user data>/<profile>/ratemyride/identity.key is moved
+// there on first use.
+Token PlayerToken();
+uint64_t PlayerOwnerKey();
+
 enum class Backend { kLocal, kCommunity, kXbLive };
 
 struct Target {
@@ -35,6 +43,13 @@ struct Target {
   std::string host;
   uint16_t port = 0;
   uint64_t linked_xuid = 0;
+
+  bool operator==(const Target&) const = default;
+
+  // Replace even a pre-filled token. Linked requests authenticate only via HTTPS.
+  void SetRequestToken(Token& token) const {
+    token = backend == Backend::kXbLive ? Token{} : PlayerToken();
+  }
 
   bool UsesLinkedAccount() const { return backend == Backend::kXbLive && linked_xuid != 0; }
   int Attempts(bool write) const { return backend == Backend::kCommunity && write ? 3 : 1; }
@@ -54,17 +69,15 @@ inline Target ChooseTarget(bool online, const std::string& server, const std::st
 }
 
 Target ResolveTarget();
-net::PostResult Post(const Target& target, const char* path, const std::vector<uint8_t>& body, bool score = false);
+inline net::PostResult Post(const Target& target, const char* path, const std::vector<uint8_t>& body, bool score = false) {
+  // A queue can outlive a sign-in or a server change. Never send that job as another player.
+  if (target.backend == Backend::kLocal || target != ResolveTarget()) return {.error = "Online destination changed"};
+  if (target.backend == Backend::kXbLive) return larecomp::xb::Post(target.linked_xuid, path, body, score);
+  return net::Post(target.host, target.port, path, body, net::kConnectTimeoutMs, net::kIoTimeoutMs);
+}
 
 // The user data root (the directory the profiles live in).
 std::filesystem::path UserDataRoot();
-
-// The current player's secret token and the public owner key derived from it.
-// Kept with the online identity (../identity/identity_store.h), outside the
-// save folder; an old <user data>/<profile>/ratemyride/identity.key is moved
-// there on first use.
-Token PlayerToken();
-uint64_t PlayerOwnerKey();
 
 // Human-readable destination of the next request ("local <dir>" / "host:port").
 std::string DescribeTarget();

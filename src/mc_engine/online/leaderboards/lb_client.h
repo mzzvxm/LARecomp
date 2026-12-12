@@ -13,6 +13,7 @@
 #include <string>
 
 #include "lb_protocol.h"
+#include "../rate_my_ride/rmr_client.h"
 
 namespace lb {
 class Store;
@@ -23,15 +24,12 @@ namespace lb::client {
 bool Enabled();
 bool Diag();
 
-// The current player's owner key (the same identity Rate My Ride uses).
-uint64_t PlayerOwnerKey();
-
 std::string DescribeTarget();
 
 using Done = std::function<void(Response&&)>;
 
 // The token is filled in here. `done` runs on the worker thread.
-void Submit(Request&& req, Done done);
+void Submit(rmr::client::Target target, Request&& req, Done done);
 
 // The local store (opened on first use), for the Online Tournament prizes the
 // local Rate My Ride store settles from these leaderboards. Null if unusable.

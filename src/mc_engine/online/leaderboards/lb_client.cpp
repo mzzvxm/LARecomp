@@ -139,8 +139,6 @@ Store* LocalStoreForAwards() { return LocalStore(); }
 bool Enabled() { return larecomp::settings::leaderboards_enabled.Get(); }
 bool Diag() { return larecomp::settings::leaderboards_diag.Get(); }
 
-uint64_t PlayerOwnerKey() { return rmr::client::PlayerOwnerKey(); }
-
 std::string DescribeTarget() {
   const Target t = ResolveTarget();
   if (t.backend == Backend::kXbLive) return "360.xb.live (linked account)";
@@ -148,9 +146,9 @@ std::string DescribeTarget() {
   return "local store " + (rmr::client::UserDataRoot() / "leaderboards").string();
 }
 
-void Submit(Request&& req, Done done) {
-  Job job{ResolveTarget(), std::move(req), std::move(done)};
-  if (job.target.backend != Backend::kXbLive) job.req.token = rmr::client::PlayerToken();
+void Submit(Target target, Request&& req, Done done) {
+  Job job{std::move(target), std::move(req), std::move(done)};
+  job.target.SetRequestToken(job.req.token);
   std::lock_guard<std::mutex> lock(g_queue_mutex);
   if (!g_worker_started) {
     std::thread(WorkerMain).detach();
