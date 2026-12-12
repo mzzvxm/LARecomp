@@ -482,7 +482,12 @@ std::string FrameGeneration::MemoryProblem(const FgContextRequest& request, uint
   const uint64_t need = images + context;
   const backend::VideoMemory memory = device_->QueryVideoMemory();
   const std::string account = std::format(
+#if defined(LARECOMP_GPU_HAS_METAL)
+      "it needs at least {} MiB ({} MiB of images, {} MiB of MetalFX history for {}x{}; "
+      "the interpolator's own allocation is not reported) and {}",
+#else
       "it needs about {} MiB ({} MiB of images, about {} MiB for AMD's context for {}x{}) and {}",
+#endif
       need >> 20, images >> 20, context >> 20, request.generation_size[0], request.generation_size[1],
       memory.budget != 0 ? std::format("{} of {} MiB are in use", memory.used >> 20, memory.budget >> 20)
                          : std::string("the card reports no budget"));

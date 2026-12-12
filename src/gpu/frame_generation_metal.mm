@@ -50,9 +50,11 @@ class MetalFrameGeneration final : public FrameGenerationBackend {
     std::lock_guard lock(mu_);
     return !status_.failed && ready_ && ready_->request == request;
   }
-  uint64_t EstimateContextBytes(const FgContextRequest&) const override { return 0; }
+  uint64_t EstimateContextBytes(const FgContextRequest& request) const override {
+    return uint64_t(request.generation_size[0]) * request.generation_size[1] * 8;
+  }
   void Release() override {
-    std::lock_guard lock(mu_); ++generation_; wanted_=false; building_=false; ready_.reset();
+    std::lock_guard lock(mu_); ++generation_; wanted_=false; building_=false; ready_.reset(); status_.context_bytes=0;
   }
   void Fail(const std::string& reason) override {
     std::lock_guard lock(mu_);
@@ -153,7 +155,10 @@ class MetalFrameGeneration final : public FrameGenerationBackend {
         std::lock_guard lock(mu_);
         if (generation!=generation_ || !wanted_) continue;
         building_=false; wanted_=false;
-        if (c->fx && c->previous && c->history_fence) { ready_=std::move(c); status_.reason.clear(); }
+        if (c->fx && c->previous && c->history_fence) {
+          status_.context_bytes=c->previous.allocatedSize; ready_=std::move(c);
+          status_.state=FgBackendState::kAvailable; status_.reason.clear();
+        }
         else { status_.state=FgBackendState::kUnavailable;
           status_.reason="MetalFX could not create the interpolator or its history";
           REXLOG_WARN("[gpu] {}",status_.reason); }
