@@ -823,7 +823,7 @@ void Pipelines::StartPrecache(uint32_t setup_threads) {
                 "compiled; supported draws use matching pipelines", unsupported_samples);
   }
 #endif
-  // Half the processors, below normal priority: the guest boots meanwhile, and
+  // Half the processors, background priority: the guest boots meanwhile, and
   // a pipeline made here is one the render thread does not stop for later.
   // The workers run with an empty list too, and stay when it is done: they
   // make the pipelines the render thread hands them (background builds).
