@@ -3329,6 +3329,18 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_metal_frame_log": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"Log Metal shader and pipeline creation per frame. Read when the renderer starts.\"",
+  "traits": [
+   "rex::kDebugOnly",
+   "rex::kRequiresRestart"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_mirror_census": {
   "type": "bool",
   "default": "false",

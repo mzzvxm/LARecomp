@@ -1,7 +1,9 @@
 #include "hitch_rules.h"
 #include "pipeline_warm_order.h"
+#include "metal_compile_counts.h"
 
 #include <cstdio>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -56,6 +58,26 @@ void TestRateLimit() {
   CHECK(limit.TakeSuppressed() == 0);
 }
 
+void TestMetalCompileCounts() {
+  using namespace mcla::gpu::metal_compile_counts;
+  Counter counter;
+  const auto before = counter.Read();
+  counter.Completed(Kind::kShader);
+  counter.Completed(Kind::kShader);
+  counter.Completed(Kind::kGraphics);
+  const auto first = counter.Read();
+  CHECK(Difference(first, before) == (Counts{2, 1, 0}));
+  counter.Completed(Kind::kCompute);
+  CHECK(Difference(counter.Read(), first) == (Counts{0, 0, 1}));
+  CHECK(counter.Read() == (Counts{2, 1, 1}));
+  std::thread worker([&counter] {
+    for (int i = 0; i < 1000; ++i) counter.Completed(Kind::kShader);
+  });
+  for (int i = 0; i < 1000; ++i) counter.Completed(Kind::kShader);
+  worker.join();
+  CHECK(Difference(counter.Read(), first) == (Counts{2000, 0, 1}));
+}
+
 void TestPipelineWarmup() {
   using namespace mcla::gpu::pipeline_warm_order;
   constexpr auto refused = [] { return false; };
@@ -95,6 +117,7 @@ void TestPipelineWarmup() {
 int main() {
   TestCadence();
   TestRateLimit();
+  TestMetalCompileCounts();
   TestPipelineWarmup();
   std::printf("hitch_rules_test: %d checks, %d failures\n", checks, failures);
   return failures != 0;
