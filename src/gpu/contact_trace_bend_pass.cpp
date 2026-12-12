@@ -20,7 +20,8 @@ constexpr uint32_t kVariantBase = 0x110;
 constexpr uint64_t Key(unsigned variant) {
   return HostPrecache::Key(HostPrecache::kAmbientOcclusion, kVariantBase + variant);
 }
-constexpr const char* kNames[] = {"contact depth prepare", "contact bend 30", "contact bend 60", "contact bend 120"};
+constexpr const char* kNames[] = {"contact depth prepare", "contact bend 24", "contact bend 30", "contact bend 40",
+                                  "contact bend 60", "contact bend 80", "contact bend 120"};
 bool HasWaveVote(Device& device) {
 #if defined(LARECOMP_GPU_HAS_VULKAN)
   if (ActiveBackend() == Backend::kVulkan) {
@@ -81,8 +82,11 @@ bool ContactBendPass::Initialize(Device& device, FrameRing& frames, HostPasses& 
   shadow_layout_ = layout(shadow_set_builder_, sizeof(ShadowPush), "contact bend layout");
   if (!prepare_layout_ || !shadow_layout_) return false;
   const HostShaderBlob blobs[] = {MCLA_GPU_HOST_SHADER_BLOB(ao_bend_prepare_cs),
+                                  MCLA_GPU_HOST_SHADER_BLOB(ao_bend_24_cs),
                                   MCLA_GPU_HOST_SHADER_BLOB(ao_bend_30_cs),
+                                  MCLA_GPU_HOST_SHADER_BLOB(ao_bend_40_cs),
                                   MCLA_GPU_HOST_SHADER_BLOB(ao_bend_60_cs),
+                                  MCLA_GPU_HOST_SHADER_BLOB(ao_bend_80_cs),
                                   MCLA_GPU_HOST_SHADER_BLOB(ao_bend_120_cs)};
   for (unsigned i = 0; i < shaders_.size(); ++i) {
     shaders_[i] = passes.CreateShader(blobs[i].data, blobs[i].size, blobs[i].name);
@@ -148,7 +152,8 @@ const HostImage* ContactBendPass::Record(plume::RenderCommandList* list, PassTim
                                          const HostImage& linear, const float projection[4],
                                          const std::array<float, 4>& light, unsigned samples, contact_bend::Tuning tuning) {
   if (!device_ || !list || !linear.texture || !linear.width || !linear.height) return nullptr;
-  const unsigned variant = samples <= 30 ? 1 : samples <= 60 ? 2 : 3;
+  const unsigned variant = samples <= 24 ? 1 : samples <= 30 ? 2 : samples <= 40 ? 3 :
+                           samples <= 60 ? 4 : samples <= 80 ? 5 : 6;
   auto* prepare = Pipeline(0);
   auto* bend = Pipeline(variant);
   if (!prepare || !bend || !Ensure(linear)) return nullptr;

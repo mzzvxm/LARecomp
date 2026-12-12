@@ -87,7 +87,9 @@ int main() {
       ((mcla::gpu::contact_trace::kBendFlag | mcla::gpu::contact_trace::kBendDebugFlag) & 0x3FFFu) != 0u) return 1;
   if (!Enabled(false, true) || Enabled(true, true) || Enabled(false, false) ||
       !Dispatch(true, false) || Dispatch(true, true) || Dispatch(false, false) ||
+      Samples(720, false) != 24 || Samples(720, true) != 40 ||
       Samples(1080, false) != 30 || Samples(1080, true) != 60 ||
+      Samples(1440, false) != 40 || Samples(1440, true) != 80 ||
       Samples(2160, false) != 60 || Samples(2160, true) != 120) {
     std::puts("contact selection or sample count failed");
     return 1;

@@ -7,7 +7,8 @@ namespace mcla::gpu::contact_bend {
 constexpr bool Enabled(bool legacy, bool available) { return !legacy && available; }
 constexpr bool Dispatch(bool bend, bool city_rt) { return bend && !city_rt; }
 constexpr unsigned Samples(unsigned height, bool ultra) {
-  return height > 1440 ? (ultra ? 120u : 60u) : (ultra ? 60u : 30u);
+  const unsigned high = height <= 900 ? 24u : height <= 1260 ? 30u : height <= 1800 ? 40u : 60u;
+  return ultra ? (height <= 900 ? 40u : high * 2u) : high;
 }
 struct Tuning {
   float thickness = 0.005f;
