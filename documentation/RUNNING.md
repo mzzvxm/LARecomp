@@ -106,16 +106,23 @@ Only these are read. Everything else is a cvar.
 | `larecomp.toml` | Saved settings, written when you leave a pause submenu with a changed value. |
 | `logs/join_server.txt` | Only in a run started with `--join_server`: `state=` (waiting, connecting, searching, joining, done, failed), `reason=` and `message=` for a failure, `updated=`. Rewritten on every change; `done` and `failed` are final. |
 
-**Optional xb.live sign-in.** Configure with `-DLARECOMP_XB_LIVE=ON` to offer an account for leaderboards and Rate My Ride. The default is off. Windows uses WinHTTP. Linux, Steam Deck and macOS builds with this option require libcurl with HTTPS support and its development headers.
+### Multiplayer with xb.live
 
-Leave `rmr_server` empty and enable Online for scores and rides.
+The default build uses xb.live for Xbox Live sessions, UDP relay traffic, leaderboards and Rate My Ride. Sign-in is optional. System Link remains available for LAN play.
 
-- On Windows, turn on **System Link → Online** and open **F8**.
-- On Linux, Steam Deck and macOS, open **F8** and select **Online scores and rides for this session**. This starts off each launch and leaves multiplayer disabled.
+1. Open **F8** and choose **Sign in with xb.live**. Approve the code at [xb.live/link](https://xb.live/link). You can close F8 while you approve it.
+2. Wait for **Connected to Xbox Live via xb.live**. Use the game's **Xbox Live** menu to host or search. A player on xrevive can use the same session with a different linked account.
+3. Choose **Sign out of xb.live** in F8 to disconnect. The game keeps the login in memory until sign-out or exit.
 
-Choose **Sign in with xb.live** and approve the displayed code at [xb.live/link](https://xb.live/link). Only that button starts device linking. Signing in shares your gamertag, scores, cars and photos with xb.live, a third-party service. The game keeps the session in memory. Your multiplayer name, relay, server browser and launcher join command stay the same.
+Signing in shares your gamertag, presence, network addresses, scores, cars and photos with xb.live, a third-party service. Other players can see your session and network addresses. The game sends device and session requests to `https://360.xb.live` and registers its gameplay sockets on the UDP port that service returns.
 
-With Online off, scores and rides stay local even if you set a server. With Online on, `rmr_server=local` forces local storage and an explicit server takes precedence. Otherwise the game uses `https://360.xb.live` while signed in. When signed out it uses the relay host if available or local storage. Earlier scores and rides stay with their original identity. Sign out in F8 to access them again. If your session expires, a notice appears in game. A failed linked submission is never sent to a community server.
+While signed out, scores and rides stay local. Signing in does not upload earlier records. To keep scores and rides local while playing online, set `rmr_server=local`. A failed linked request never goes to a community server.
+
+**Building from source.** Initialize the public submodules with `git submodule update --init --recursive` after pulling. The default `LARECOMP_XB_LIVE=ON` build uses the pinned RexLiveless network imports. Windows uses WinHTTP. Linux, Steam Deck and macOS require libcurl with HTTPS support and development headers.
+
+### Community relay builds
+
+Configure with `-DLARECOMP_XB_LIVE=OFF` to build the original SDK relay, F6 browser and community identity flow. That build uses an explicit `rmr_server` host or the relay host when Online is enabled. The default xb.live build ignores community server addresses and the launcher command below.
 
 **Joining a server from the command line.** `larecomp.exe --join_server=host:port` puts the game online on that relay for this run (the same as `--mcla_online_enable=true --mcla_online_server=host:port`, nothing is written to `larecomp.toml`) and, once the city is up and the pause menu is closed, joins by itself: Cruise on that server (a session on it, or one it hosts for the next player). `,race` does the same for a Race session, `,room:<gamertag>` joins the room that player hosts. There is no offer to accept and no time limit but the city loading (20 minutes). The log has `[join_server]` lines for every step, and `logs/join_server.txt` holds the state for the launcher; a failure (server down, room not found or full, a required mod missing) opens the server browser with the sentence in it.
 
@@ -220,6 +227,6 @@ Pass the manifest, not the config: the manifest includes `larecomp_config.toml` 
 
 ## Optional developer checks
 
-Build and run `larecomp_xb_live_test` to check sign-in, account changes and the score and ride request formats without a network connection. With xb.live enabled, build `larecomp_xb_https_test` and run `python src/mc_engine/online/identity/xb_https_test.py <path-to-test-executable>` to check the platform transport against a loopback server. If the OpenSSL command line is available, the loopback test also checks rejection of an untrusted certificate. Both tests use dummy data and require no game or xb.live account.
+Build and run `larecomp_xb_live_test` to check sign-in, relay credentials, room cleanup, account changes and the score and ride request formats without a network connection. With xb.live enabled, build `larecomp_xb_https_test` and run `python src/mc_engine/online/identity/xb_https_test.py <path-to-test-executable>` to check the platform transport against a loopback server. If the OpenSSL command line is available, the loopback test also checks rejection of an untrusted certificate. Both tests use dummy data and require no game or xb.live account.
 
 `tools/static_analysis/` runs LLVM 23's lifetime, memory and thread-safety analysis over the game's own C++ sources. It is optional. What it checks, how to run it and how to review its findings: [STATIC-ANALYSIS.md](STATIC-ANALYSIS.md).

@@ -1,5 +1,6 @@
 #include "xb_live.h"
 #include "xb_https.h"
+#include "xb_session.h"
 
 #include <algorithm>
 #include <charconv>
@@ -32,6 +33,12 @@ struct Link {
     std::mutex mutex;
     uint64_t xuid = 0;
     std::string token;
+    uint64_t generation = 0;
+    std::future<PostResult> sync;
+    uint64_t syncing = 0;
+    Clock::time_point next_sync{}, valid_until{};
+    Relay relay;
+    std::string hosted;
 };
 
 Link& link = Leak<Link>();
@@ -43,6 +50,58 @@ void Clear(std::string message = {}) {
     link.xuid = 0;
     link.write_keys = false;
     link.token.clear();
+    link.relay = {};
+    link.hosted.clear();
+    link.next_sync = {};
+    link.valid_until = {};
+    ++link.generation;
+}
+
+void Expired() {
+    Clear("Your xb.live session expired. Sign in again.");
+    link.status.session_expired = true;
+}
+
+// A device approval grants access to the binary MCLA services. Only sync
+// authenticates a UDP registration and keeps published rooms discoverable.
+void Sync(Clock::time_point now) {
+    if (link.sync.valid() && link.sync.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        const auto result = link.sync.get();
+        if (link.xuid && link.syncing == link.generation) {
+            if (result.status == 401) return Expired();
+            Json data;
+            std::string error;
+            if (result.transport_ok && result.status == 200 &&
+                Json::Parse(std::string(result.body.begin(), result.body.end()), &data, &error)) {
+                const auto& id = data.Get("me").Get("xuid").AsString();
+                const auto& key = data.Get("relay_key").AsString();
+                const auto port = data.Get("relay_port").AsInt();
+                uint64_t user = 0;
+                const auto parsed = std::from_chars(id.data(), id.data() + id.size(), user, 16);
+                if (id.size() == 16 && parsed.ec == std::errc{} && parsed.ptr == id.data() + id.size() &&
+                    user == link.xuid && port > 0 && port <= 65535 && key.size() == 32 &&
+                    key.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos) {
+                    link.relay = {user, std::to_string(link.generation), link.status.gamertag,
+                                  data.Get("public_ip").AsString(), static_cast<uint16_t>(port), key};
+                    link.valid_until = now + std::chrono::seconds(45);
+                    link.status.message.clear();
+                } else {
+                    link.relay = {};
+                }
+            }
+            if (!link.relay.xuid)
+                link.status.message = "Multiplayer is unavailable. Retrying the xb.live connection.";
+        }
+    }
+    if (!link.xuid) return;
+    if (now >= link.valid_until) link.relay = {};
+    link.status.multiplayer = link.relay.xuid != 0;
+    if (link.sync.valid() || now < link.next_sync) return;
+    link.syncing = link.generation;
+    link.next_sync = now + std::chrono::seconds(10);
+    link.sync = std::async(std::launch::async, [token = link.token] {
+        return SendSession("POST", "/api/sync", R"({"title_id":"545407F8"})", token);
+    });
 }
 
 PostResult SendIfEnabled(std::string_view path, std::string_view body, std::string_view token) {
@@ -137,6 +196,7 @@ Status Update(Clock::time_point now) {
             link.request = std::async(std::launch::async, [body] { return SendIfEnabled("/api/link/device/poll", body, ""); });
         }
     }
+    Sync(now);
     auto status = link.status;
     link.status.session_expired = false;
     if (enabled && !status.pending && link.request.valid()) status.message = "Finishing the previous request...";
@@ -145,9 +205,43 @@ Status Update(Clock::time_point now) {
 
 void SignOut() {
     std::lock_guard lock(link.mutex);
-    if (link.xuid)
-        link.request = std::async(std::launch::async, [token = link.token] { return SendIfEnabled("/api/account/logout", "{}", token); });
+    if (link.xuid) {
+        link.request = std::async(std::launch::async, [token = link.token, host = link.hosted] {
+            if (!host.empty()) SendSession("DELETE", "/api/sessions/" + host, "", token);
+            return SendIfEnabled("/api/account/logout", "{}", token);
+        });
+    }
     Clear();
+}
+
+Relay CurrentRelay() {
+    std::lock_guard lock(link.mutex);
+    return link.relay;
+}
+
+PostResult SessionRequest(std::string_view generation, std::string_view method, std::string_view path,
+                          std::string_view body) {
+    std::string token;
+    {
+        std::lock_guard lock(link.mutex);
+        if (generation.empty() || generation != link.relay.generation || !Enabled())
+            return {.error = "The multiplayer account changed"};
+        token = link.token;
+    }
+    auto result = SendSession(method, path, body, token);
+    std::lock_guard lock(link.mutex);
+    if (generation != link.relay.generation) return {.error = "The multiplayer account changed"};
+    if (result.status == 401) Expired();
+    if (result.transport_ok && result.status == 200) {
+        if (method == "POST" && path == "/api/sessions") {
+            Json room;
+            std::string error;
+            if (Json::Parse(std::string(body), &room, &error)) link.hosted = room.Get("id").AsString();
+        } else if (method == "DELETE" && path == "/api/sessions/" + link.hosted) {
+            link.hosted.clear();
+        }
+    }
+    return result;
 }
 
 uint64_t Xuid() {
@@ -185,8 +279,7 @@ PostResult Post(uint64_t xuid, const char* path, const std::vector<uint8_t>& bod
         std::lock_guard lock(link.mutex);
         if (link.token != token) return {.error = "The xb.live account changed"};
         if (result.status == 401) {
-            Clear("Your xb.live session expired. Sign in again.");
-            link.status.session_expired = true;
+            Expired();
             return result;
         }
         if (attempt || key.empty() || !result.timed_out) return result;

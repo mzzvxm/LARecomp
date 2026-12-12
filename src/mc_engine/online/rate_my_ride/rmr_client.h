@@ -2,15 +2,9 @@
 //
 // Game-side Rate My Ride backend.
 //
-// Picks where requests go (re-evaluated per request, so toggling online at
-// runtime applies to the next one):
-//   online off / "local"     -> local store
-//   rmr_server set           -> that server ("host[:port]")
-//   signed in through F8     -> authenticated HTTPS to 360.xb.live
-//   mcla_online_enable on     -> the relay host (mcla_online_server) on
-//                                rmr_server_port, i.e. the shared server
-//   otherwise                 -> a local store in <user data>/ratemyride, which
-//                                every profile on this machine shares
+// xb.live builds use the linked account or local storage. "local" forces
+// local scores even during multiplayer. Community builds use the Online
+// switch and the explicit server or their relay host.
 // Requests run on one background thread so the game never waits on the
 // network; the caller gets the response back on that thread.
 //

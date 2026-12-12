@@ -8,6 +8,7 @@ namespace larecomp::xb {
 
 struct Status {
     bool pending = false;
+    bool multiplayer = false;
     bool session_expired = false;  // one UI tick, also while F8 is closed
     std::string code;
     std::string gamertag;
@@ -16,16 +17,14 @@ struct Status {
 
 // F8 owns the sign-in flow. Closing the window does not interrupt approval on another device.
 bool Available();
-
-// The SDK's relay switch controls Windows. Other platforms have a session-only
-// Online switch for scores and rides, independent of the unavailable relay.
-bool ScoresOnline();
-void SetScoresOnline(bool online);
 bool Enabled();
-
 Status Update(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
 void Start();
 void SignOut();
+
+// The UI calls this once per frame, including when F8 is closed. The result
+// tells F8 that a guest sign-in request needs the player's attention.
+bool PumpMultiplayer();
 
 // Game workers see the account ID but never the website login or the session token.
 uint64_t Xuid();

@@ -7,6 +7,7 @@
 #include <cstdlib>
 
 namespace larecomp::xb {
+rmr::net::PostResult LoopbackSession(uint16_t port, const char* method, std::string_view path);
 rmr::net::PostResult Loopback(uint16_t port, std::string_view path, bool secure = false);
 }
 
@@ -22,6 +23,11 @@ int main(int argc, char** argv) {
     const auto port = static_cast<uint16_t>(std::atoi(argv[1]));
     Check(!Send("//localhost/", "{}", "").transport_ok &&
           !Send("/api/mcla/lb/v1", std::string(1024 * 1024 + 1, 'x'), "").transport_ok, "reject bad route or size");
+    Check(LoopbackSession(port, "GET", "/api/sessions?title_id=545407F8").status == 200, "search by title");
+    Check(LoopbackSession(port, "DELETE", "/api/sessions/8123456789ABCDEF").status == 204, "remove own room");
+    Check(!LoopbackSession(port, "GET", "/api/sessions?title_id=545407F8&other=1").transport_ok &&
+          !LoopbackSession(port, "DELETE", "/api/sessions/../account/logout").transport_ok &&
+          !LoopbackSession(port, "GET", "/api/sync").transport_ok, "reject unexpected session routes");
     const auto echo = Loopback(port, "/api/mcla/lb/v1");
     Check(echo.transport_ok && echo.status == 200 && echo.body == std::vector<uint8_t>{'a', 0, 'b'}, "binary POST");
     const auto redirect = Loopback(port, "/redirect");

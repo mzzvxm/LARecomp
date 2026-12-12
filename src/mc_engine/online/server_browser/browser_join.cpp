@@ -1,3 +1,4 @@
+#include "../identity/xb_live.h"
 #include "browser_join.h"
 #include "settings/immortal.h"
 
@@ -483,7 +484,7 @@ void TickServerBrowserJoin() {
         frames = 0;
         g_world_ready.store(ProbeWorld(), std::memory_order_relaxed);
     }
-    JoinServerTick();  // --join_server: may file a RequestJoin, which the code below picks up in this same call
+    if (!larecomp::xb::Available()) JoinServerTick();  // --join_server: may file a RequestJoin, which the code below picks up in this same call
     JoinRequest req;
     bool fresh = false;
     {

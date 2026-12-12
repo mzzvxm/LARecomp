@@ -36,8 +36,20 @@ bool AllowedPath(std::string_view path) {
            path == "/api/mcla/lb/v1" || path == "/api/mcla/lb/v1/write" || path == "/api/mcla/rmr/v1";
 }
 
+bool AllowedSession(std::string_view method, std::string_view path) {
+    if (method == "POST" && (path == "/api/sync" || path == "/api/sessions")) return true;
+    if (method == "GET" && path == "/api/sessions?title_id=545407F8") return true;
+    constexpr std::string_view prefix = "/api/sessions/";
+    if (!path.starts_with(prefix)) return false;
+    path.remove_prefix(prefix.size());
+    if (method == "POST" && path.ends_with("/qos")) path.remove_suffix(4);
+    else if (method != "GET" && method != "DELETE") return false;
+    return path.size() == 16 && path.find_first_not_of("0123456789abcdefABCDEF") == std::string_view::npos;
+}
+
 struct Request {
     std::string_view path, body, token, key;
+    const char* method = "POST";
     const char* ContentType() const {
         return path.starts_with("/api/mcla/") ? "Content-Type: application/octet-stream" : "Content-Type: application/json";
     }
@@ -97,7 +109,9 @@ PostResult Exchange(const Request& req, std::string_view host, uint16_t port, bo
     InternetHandle connection{WinHttpConnect(session.value, name.c_str(), port, 0)};
     if (!connection.value) return Failure();
     const std::wstring url(req.path.begin(), req.path.end());
-    InternetHandle request{WinHttpOpenRequest(connection.value, L"POST", url.c_str(), nullptr, nullptr, nullptr,
+    const std::string_view verb(req.method);
+    const std::wstring method(verb.begin(), verb.end());
+    InternetHandle request{WinHttpOpenRequest(connection.value, method.c_str(), url.c_str(), nullptr, nullptr, nullptr,
                                                secure ? WINHTTP_FLAG_SECURE : 0)};
     DWORD disabled = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES;
     if (!request.value || !WinHttpSetOption(request.value, WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof(disabled)))
@@ -182,8 +196,10 @@ PostResult Exchange(const Request& req, std::string_view host, uint16_t port, bo
         curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, static_cast<long>(timeout_ms)) ||
         curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, static_cast<long>(rmr::net::kConnectTimeoutMs)) ||
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers.list) ||
-        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(req.body.size())) ||
-        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, req.body.empty() ? "" : req.body.data()) ||
+        curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, req.method) ||
+        (std::string_view(req.method) == "POST" &&
+         (curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(req.body.size())) ||
+          curl_easy_setopt(curl, CURLOPT_POSTFIELDS, req.body.empty() ? "" : req.body.data()))) ||
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, Collect) || curl_easy_setopt(curl, CURLOPT_WRITEDATA, &result))
         return {.error = "Cannot configure xb.live HTTPS"};
     const auto code = curl_easy_perform(curl);
@@ -201,6 +217,10 @@ PostResult Exchange(const Request& req, std::string_view host, uint16_t port, bo
 }  // namespace
 
 #ifdef LARECOMP_XB_HTTPS_TEST
+PostResult LoopbackSession(uint16_t port, const char* method, std::string_view path) {
+    if (!AllowedSession(method, path)) return {.error = "Rejected session route"};
+    return Exchange({path, {}, "test-token", {}, method}, "127.0.0.1", port, false, 750);
+}
 PostResult Loopback(uint16_t port, std::string_view path, bool secure) {
     return Exchange({path, std::string_view("a\0b", 3), "test-token", "test-key"}, "127.0.0.1", port, secure, 750);
 }
@@ -208,12 +228,23 @@ PostResult Loopback(uint16_t port, std::string_view path, bool secure) {
 
 bool Available() { return true; }
 
+PostResult SendSession(std::string_view method, std::string_view path, std::string_view body, std::string_view token) {
+    if (!AllowedSession(method, path) || token.empty() || body.size() > rmr::kMaxRequestBytes ||
+        (method != "POST" && !body.empty())) return {.error = "Invalid live360 request"};
+    const std::string verb(method);
+    return Exchange({path, body, token, {}, verb.c_str()}, kHost, 443, true, 5000);
+}
+
 PostResult Send(std::string_view path, std::string_view body, std::string_view token, std::string_view key) {
     if (!AllowedPath(path) || body.size() > rmr::kMaxRequestBytes) return {.error = "Invalid xb.live request"};
     return Exchange({path, body, token, key}, kHost, 443, true, kDeadlineMs);
 }
 #else
 bool Available() { return false; }
+bool PumpMultiplayer() { return false; }
+PostResult SendSession(std::string_view, std::string_view, std::string_view, std::string_view) {
+    return {.error = "xb.live support is off"};
+}
 PostResult Send(std::string_view, std::string_view, std::string_view, std::string_view) {
     return {.error = "xb.live support is off"};
 }

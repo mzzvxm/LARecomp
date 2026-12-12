@@ -53,9 +53,9 @@ class MultiplayerSettings final : public rex::SettingOwner {
   REX_SETTING(bool, rmr_enabled, true, "Rate My Ride: serve the mode from our own backend instead of Rockstar's "
                     "dead server. Off = stock behaviour (\"server not available\").");
 
-  REX_SETTING(std::string, rmr_server, "", "Rate My Ride and leaderboards always use local storage when Online is off. "
-                      "When Online is on, use \"local\" for local storage or host[:port] for a server. "
-                      "Leave blank for xb.live while signed in, otherwise the relay host or local storage.");
+  REX_SETTING(std::string, rmr_server, "", "The default build uses xb.live while signed in and local storage while signed out. "
+                      "Set \"local\" to keep scores and rides on this PC even while signed in. "
+                      "Community builds use host[:port] or the relay host when Online is on.");
 
   REX_SETTING(std::string, server_browser_pending, "", "Set by the server browser when a room needs another server: the room to "
                       "offer right after the restart (address|vip|label). Cleared once used.", rex::kDebugOnly);

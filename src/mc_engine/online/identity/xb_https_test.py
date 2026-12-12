@@ -16,6 +16,21 @@ class Fixture(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+    def session(self, path, status):
+        if (self.path != path or self.headers.get("Authorization") != "Bearer test-token" or
+                self.headers.get("Idempotency-Key") or int(self.headers.get("Content-Length", "0"))):
+            self.send_error(400)
+            return
+        self.send_response(status)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_GET(self):
+        self.session("/api/sessions?title_id=545407F8", 200)
+
+    def do_DELETE(self):
+        self.session("/api/sessions/8123456789ABCDEF", 204)
+
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"]))
         content = "application/octet-stream" if self.path.startswith("/api/mcla/") else "application/json"

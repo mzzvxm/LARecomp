@@ -170,9 +170,14 @@ bool Enabled() { return larecomp::settings::rmr_enabled.Get(); }
 bool Diag() { return larecomp::settings::rmr_diag.Get(); }
 
 Target ResolveTarget() {
-  const auto relay = larecomp::kOnlineAvailable ? larecomp::cvar::GetFlagByName("mcla_online_server") : "";
-  return ChooseTarget(larecomp::xb::ScoresOnline(), larecomp::settings::rmr_server.Get(), relay,
-                      larecomp::settings::rmr_server_port.Get(), larecomp::xb::Xuid());
+  if (larecomp::xb::Available()) {
+    // Ignore community overrides even when unlinked. Local records never migrate on sign-in.
+    const uint64_t user = larecomp::xb::Xuid();
+    return ChooseTarget(user != 0 && larecomp::settings::rmr_server.Get() != "local", "", "", 0, user);
+  }
+  const bool online = larecomp::kOnlineAvailable && larecomp::cvar::GetFlagByName("mcla_online_enable") == "true";
+  const auto relay = online ? larecomp::cvar::GetFlagByName("mcla_online_server") : "";
+  return ChooseTarget(online, larecomp::settings::rmr_server.Get(), relay, larecomp::settings::rmr_server_port.Get(), 0);
 }
 
 fs::path UserDataRoot() { return UserRoot(); }

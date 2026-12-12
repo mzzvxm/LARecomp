@@ -88,6 +88,7 @@ extern const rex::ppc::PPCImage kPPCImageConfig;
 #include "mc_engine/online/identity/identity_store.h"
 #include "mc_engine/hooks/vehicle_rename_ui.h"
 #include "mc_engine/online/identity/identity_ui.h"
+#include "mc_engine/online/identity/xb_live.h"
 #include "mc_engine/online/online_platform.h"
 #include "mc_engine/online/online_toast.h"
 #include "mc_engine/online/server_browser/browser_ui.h"
@@ -398,7 +399,12 @@ rex::Result<void> LarecompApp::OnConfigure(rex::SettingsRegistry& settings) {
 
   // The setting options of the command line, at the layer the SDK would have used (it parses the rest, which has none of them).
   ApplyCommandLineSettings(settings);
-  ApplyJoinServerLaunch(settings);
+  if (larecomp::xb::Available()) {
+    // Saved relay addresses and command-line options must never start a second provider.
+    REX_TRY_VOID(settings.SetText(rex::SettingLayer::kLock, "mcla_online.enable", "false"));
+  } else {
+    ApplyJoinServerLaunch(settings);
+  }
 #if defined(LARECOMP_MAC_NATIVE_ONLY)
   // The SDK will read the file and environment again after OnConfigure. Lock the
   // interactive renderer or headless driver so an unavailable saved driver cannot win that pass.
@@ -571,7 +577,7 @@ void LarecompApp::ApplyStartupDefaults(rex::SettingsRegistry&) {
   // (online_master_server) is on. Rate My Ride, the leaderboards and the weekly tournament go to the same host while online is
   // on. Online itself stays off by default. A mcla_online.server in larecomp.toml, the environment or the command line wins.
   // The SDK's own default is 127.0.0.1; the setting's owner may register later, and the value waits for it.
-  def("mcla_online.server", "26.24.254.19");
+  if (!larecomp::xb::Available()) def("mcla_online.server", "26.24.254.19");
 
   // Texture cache limits from the adapter's VRAM (a flat 2560/4096 is the whole of a 4 GB card): half the VRAM for the
   // hard ceiling, three quarters of that for the soft one, floored at the SDK stock and capped at 2560/4096.
@@ -898,7 +904,7 @@ void LarecompApp::StartOverlays() {
   overlays.push_back(mcla::ui::AchievementsOverlayConfig());                                           // F7: achievement list
   overlays.push_back(mcla::ui::DirectorOverlayConfig());                                               // Ctrl+F12: the Director panel (the setting mcla_director_panel)
   overlays.push_back({"mod_browser", {rex::VirtualKey::kF5}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&larecomp::ModBrowserKeyPressed>)});
-  overlays.push_back({"server_browser", {rex::VirtualKey::kF6}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&larecomp::ServerBrowserKeyPressed>)});
+  if (!larecomp::xb::Available()) overlays.push_back({"server_browser", {rex::VirtualKey::kF6}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&larecomp::ServerBrowserKeyPressed>)});
   overlays.push_back({"identity", {rex::VirtualKey::kF8}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&larecomp::IdentityKeyPressed>)});
   overlays.push_back({"map_warp", {rex::VirtualKey::kF9}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&MapWarpKeyPressed>)});
 #if defined(LARECOMP_HAS_GPU)
@@ -1219,9 +1225,9 @@ bool LarecompApp::RunBootBuild(rex::kernel::TitleRuntime& title) {
 
   LARECOMP_Discord_Init();
   InitPauseMenuHooks();
-  larecomp::StartOnlineToast(GetUI());
+  if (!larecomp::xb::Available()) larecomp::StartOnlineToast(GetUI());
   mcla::ui::StartModFileToasts(GetUI());  // after the boot build: the mod files it refused
-  larecomp::StartServerBrowser(GetUI(), &GetInput());
+  if (!larecomp::xb::Available()) larecomp::StartServerBrowser(GetUI(), &GetInput());
   larecomp::StartIdentity(GetUI());
   larecomp::StartVehicleRename(GetUI());
   InitMapMouse();

@@ -1,6 +1,7 @@
 // No SDK, network or player credentials. Exercise the F8 flow with the xb.live response formats.
 #include "xb_live.h"
 #include "xb_https.h"
+#include "xb_session.h"
 
 #include <atomic>
 #include <chrono>
@@ -27,6 +28,7 @@ std::string poll_reply;
 int poll_status = 200;
 int failures = 0;
 int blocked_attempts = 0;
+std::atomic<int> syncs{}, rooms{}, deletes{};
 auto now = std::chrono::steady_clock::now();
 
 xb::Status Tick() {
@@ -62,6 +64,27 @@ Token PlayerToken() {
 namespace larecomp::xb {
 
 bool Enabled() { return enabled; }
+
+rmr::net::PostResult SendSession(std::string_view method, std::string_view path, std::string_view body,
+                                 std::string_view token) {
+    Check(token == std::string(64, 'c'), "session authorization");
+    std::string reply = "{}";
+    if (path == "/api/sync") {
+        Check(method == "POST" && body == R"({"title_id":"545407F8"})", "MCLA presence");
+        const auto call = ++syncs;
+        const std::string user = (call == 1 || polls != 2) ? "9" : "8";
+        const std::string key(32, call == 2 ? 'x' : 'a');
+        reply = R"({"me":{"xuid":"000900000000000)" + user +
+                R"("},"relay_port":36120,"relay_key":")" + key + R"(","public_ip":"127.0.0.1"})";
+    } else if (method == "DELETE") {
+        Check(path == "/api/sessions/8123456789ABCDEF" && body.empty(), "withdraw hosted room");
+        ++deletes;
+    } else {
+        Check(method == "POST" && path == "/api/sessions", "publish room");
+        ++rooms;
+    }
+    return {.transport_ok = true, .status = 200, .body = {reply.begin(), reply.end()}};
+}
 
 rmr::net::PostResult Send(std::string_view path, std::string_view body, std::string_view token, std::string_view key) {
     const std::string bearer(64, 'c');
@@ -189,6 +212,15 @@ int main() {
     enabled = true;
     xb::Start();
     Wait([](auto s) { return s.gamertag == "Alice"; });
+    Wait([](auto s) {
+        Check(!s.multiplayer || syncs >= 3, "reject mismatched account and invalid relay key");
+        return s.multiplayer;
+    });
+    const auto alice = xb::CurrentRelay();
+    Check(alice.xuid == kAlice && alice.port == 36120 && alice.key == std::string(32, 'a') &&
+          alice.public_ip == "127.0.0.1", "authenticated relay details");
+    Check(xb::SessionRequest(alice.generation, "POST", "/api/sessions",
+                             R"({"id":"8123456789ABCDEF"})").status == 200, "host room");
     const std::vector<uint8_t> data{'a', 0, 'b'};
     for (const auto& changed : {community, custom, choose(false, "", 0), choose(true, "", kBob)}) {
         current = changed;
@@ -202,13 +234,17 @@ int main() {
     Check(!xb::Xuid(), "immediate local logout");
     Wait([](auto s) { return logouts == 1 && s.message.empty(); });
     xb::Start();
-    Wait([](auto s) { return s.gamertag == "Bob"; });
+    Check(!xb::CurrentRelay().xuid && deletes == 1, "logout clears relay and room");
+    Wait([](auto s) { return s.gamertag == "Bob" && s.multiplayer; });
+    Check(!xb::SessionRequest(alice.generation, "POST", "/api/sessions", "{}").transport_ok &&
+          rooms == 1 && xb::CurrentRelay().xuid == kBob, "isolate sessions across account changes");
     Check(!xb::Post(kAlice, "/lb/v1", data).transport_ok && posts == 1, "stale job never sent");
     Check(xb::Post(kBob, "/rmr/v1", data).body == data, "linked Rate My Ride");
     Check(xb::Post(kBob, "/lb/v1", data, true).body == data, "safe timeout retry");
     Check(xb::Post(kBob, "/rmr/v1", {'r','i','d','e'}).timed_out, "no ride retry on a capable server");
     expired = true;
     Check(xb::Post(kBob, "/lb/v1", data).status == 401 && !xb::Xuid() && posts == 3, "expired session invalidated once");
+    Check(!xb::CurrentRelay().xuid, "expiry also disconnects multiplayer");
     const auto notice = Tick();
     Check(notice.session_expired && notice.message.find("expired") != std::string::npos &&
           !Tick().session_expired, "one expiry notice and a persistent F8 message");

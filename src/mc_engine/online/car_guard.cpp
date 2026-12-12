@@ -100,6 +100,7 @@
 // Registered as midasm hooks in larecomp_config.toml.
 //
 
+#include "identity/xb_live.h"
 #include "car_guard.h"
 #include "settings/immortal.h"
 #include "online_common.h"
@@ -666,7 +667,8 @@ bool TakeCurrentCarReport(GuestMemory* mem, Pending& out) {
 // is on.
 void CheckGarageIfOnline(GuestMemory* mem) {
   if (!g_garage_unchecked.load()) return;
-  if (larecomp::cvar::GetFlagByName("mcla_online_enable") != "true") return;
+  if (larecomp::xb::Available() ? !larecomp::xb::Xuid()
+                                : larecomp::cvar::GetFlagByName("mcla_online_enable") != "true") return;
   if (!g_garage_unchecked.exchange(false)) return;
   std::vector<Pending> found;
   const uint32_t slots = owned_cars::Cap();

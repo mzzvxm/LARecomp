@@ -10,4 +10,7 @@ namespace larecomp::xb {
 rmr::net::PostResult Send(std::string_view path, std::string_view body, std::string_view token,
                           std::string_view key = {});
 
+rmr::net::PostResult SendSession(std::string_view method, std::string_view path, std::string_view body,
+                                 std::string_view token);
+
 }  // namespace larecomp::xb

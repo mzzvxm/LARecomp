@@ -164,7 +164,7 @@ larecomp_online_tool tournament next      [--weeks N]                           
 larecomp_online_tool tournament rewards   <player>
 ```
 
-In the game, turning Online off keeps scores and rides local even if `rmr_server` names a server. With Online on, `rmr_server=local` forces local storage and an explicit host takes precedence. With an empty setting the game uses xb.live while signed in, otherwise the relay host if available, then local storage.
+The default game build uses xb.live for linked scores and rides. Signing out or setting `rmr_server=local` keeps new records on the PC. Community addresses are only used by builds configured with `-DLARECOMP_XB_LIVE=OFF` and Online turned on.
 
 The tool queries community servers independently of the game's Online switch. Use `--server H[:P]` for a specific server or `--relay H[:P]` to use only the relay's host with `--port N` (default 31002). `--server` wins when both are given. With neither, `server.state` is `"not_set"` and no request is sent. The tool does not read the game's local store or sign in to xb.live.
 

@@ -10325,7 +10325,7 @@
   "type": "std::string",
   "default": "\"\"",
   "category": "MCLA/Multiplayer",
-  "help": "\"Rate My Ride and leaderboards always use local storage when Online is off. \"\n                      \"When Online is on, use \\\"local\\\" for local storage or host[:port] for a server. \"\n                      \"Leave blank for xb.live while signed in, otherwise the relay host or local storage.\"",
+  "help": "\"The default build uses xb.live while signed in and local storage while signed out. \"\n                      \"Set \\\"local\\\" to keep scores and rides on this PC even while signed in. \"\n                      \"Community builds use host[:port] or the relay host when Online is on.\"",
   "traits": [],
   "comments": [],
   "pp_depth": 0

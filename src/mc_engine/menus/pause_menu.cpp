@@ -1,4 +1,5 @@
 #ifndef REXGLUE_HAS_XEO3_TARGET
+#include "mc_engine/online/identity/xb_live.h"
 #include "mc_engine/core/restart.h"
 #include "settings/immortal.h"
 #include "os/platform_name.h"
@@ -1058,6 +1059,7 @@ std::string TomlLineValue(const std::filesystem::path& path, const std::string& 
 // --mcla_online_enable on the command line decides this run only, and must
 // not end up written into the file.
 void InitOnlineSettings() {
+    if (larecomp::xb::Available()) return;
     // Linux (online_platform.h): no online client exists there yet. The ONLINE row is still added, greyed
     // and labelled, so g_online_boot is "a client exists, booted offline" for it; nothing is held and no
     // callback is installed.
@@ -1212,6 +1214,7 @@ bool LanOnlineChecked() {
 // The ONLINE row goes at the end of the SYSTEM LINK menu, once, the first
 // time the pause menu comes up.
 void EnsureLanOnlineItems() {
+    if (larecomp::xb::Available()) return;
     if (g_online_boot.load(std::memory_order_relaxed) < 0) return;
     if (g_lan_items_added.exchange(true)) return;
 
