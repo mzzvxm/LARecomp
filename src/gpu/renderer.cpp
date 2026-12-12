@@ -2098,7 +2098,7 @@ bool Renderer::SwitchHdr(PresentOutput desired, const std::string& why) {
 #ifdef _WIN32
   const FrameGeneration::PauseScope fg_pause(fg_);
   if (!fg_pause) {
-    hdr::SwitchDone(desired, previous);
+    if (RecordParkRefusal(previous, desired)) hdr::SwitchDone(desired, previous);
     return false;
   }
 #endif
