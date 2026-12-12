@@ -10,7 +10,7 @@ namespace mcla::gpu::latency {
 
 enum class XellReason : uint8_t {
   kUnknown, kReady, kWindows, kD3d12, kNeedsFg, kDevice, kDriver,
-  kFiles, kDisplay, kDisplayUnknown, kFailed, kPending,
+  kFiles, kDisplay, kDisplayUnknown, kFailed, kPending, kNeedsWindow,
 };
 
 constexpr bool XellFgProbeAccepted(bool created, XellReason failure) { return created || failure == XellReason::kFailed; }
@@ -52,7 +52,7 @@ constexpr bool XellStandaloneListed(XellReason reason) {
   return reason == XellReason::kReady || reason == XellReason::kPending ||
          reason == XellReason::kDisplay || reason == XellReason::kDisplayUnknown ||
          reason == XellReason::kDevice || reason == XellReason::kDriver || reason == XellReason::kFiles ||
-         reason == XellReason::kFailed;
+         reason == XellReason::kFailed || reason == XellReason::kNeedsWindow;
 }
 
 constexpr XellReason XellProbeResult(XellReason adapter, bool refused, bool created, XellReason failure) {
@@ -85,6 +85,7 @@ constexpr const char* XellReasonText(XellReason reason) {
     case XellReason::kDisplayUnknown: return "Checking the display connection";
     case XellReason::kFailed: return "Could not start XeLL";
     case XellReason::kPending: return "XeLL support has not been confirmed";
+    case XellReason::kNeedsWindow: return "Start the game once to check";
     default: return "";
   }
 }
