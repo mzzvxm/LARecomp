@@ -2,7 +2,6 @@
 
 #if defined(LARECOMP_GPU_HAS_D3D12)
 #include "ao_bend_prepare_cs.hlsl.dxil.h"
-#include "ao_bend_resolve_cs.hlsl.dxil.h"
 #include "ao_bend_24_cs.hlsl.dxil.h"
 #include "ao_bend_30_cs.hlsl.dxil.h"
 #include "ao_bend_40_cs.hlsl.dxil.h"
@@ -222,7 +221,6 @@
 #endif
 #if defined(LARECOMP_GPU_HOST_SPIRV)
 #include "ao_bend_prepare_cs.hlsl.spirv.h"
-#include "ao_bend_resolve_cs.hlsl.spirv.h"
 #include "ao_bend_24_cs.hlsl.spirv.h"
 #include "ao_bend_30_cs.hlsl.spirv.h"
 #include "ao_bend_40_cs.hlsl.spirv.h"
