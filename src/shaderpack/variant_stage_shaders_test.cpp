@@ -171,6 +171,17 @@ bool CheckBuild(unsigned threads, bool composition, Fault fault, const sp::Build
     auto previous_log = sp::SetLogCallback([&](auto level, const auto& text) { sink.Log(level, text); });
     result = step->Build({.containers = &shaders, .out_dir = dir, .formats = sp::kSpirv, .threads = threads, .sink = &sink});
     sp::SetLogCallback(std::move(previous_log));
+    if (should_build && result.built) {
+      sp::Stamp stamp;
+      for (const auto& line : result.stamp_lines) stamp.Set(line.key, line.value);
+      stamp.Set(sp::kStampVariantsFormats, uint64_t(sp::kSpirv));
+      stamp.SetHex(sp::kStampVariantsMainPackXxh3, 123);
+      stamp.SetHex("pack_xxh3", 123);
+      stamp.Set(sp::kStampVariantsPackSize, uint64_t(fs::file_size(dir / sp::kVariantPackFileName)));
+      std::string error;
+      disk_ok = sp::CheckVariantStamp(stamp, *step, dir, sp::kSpirv, &error);
+      if (!disk_ok) std::cerr << "The built variant stamp is stale: " << error << '\n';
+    }
   }
   const bool has_pack = fs::exists(dir / sp::kVariantPackFileName);
   fs::remove_all(dir);
