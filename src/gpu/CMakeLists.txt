@@ -1441,7 +1441,8 @@ file(GLOB LARECOMP_GPU_THIRDPARTY_SHADER_SOURCES CONFIGURE_DEPENDS
      "${LARECOMP_GPU_THIRDPARTY_DIR}/ffx-fsr1/*.h"
      "${LARECOMP_GPU_THIRDPARTY_DIR}/smaa/*.h"
      "${LARECOMP_GPU_THIRDPARTY_DIR}/smaa/*.hlsl"
-     "${LARECOMP_GPU_THIRDPARTY_DIR}/fxaa/*.h")
+     "${LARECOMP_GPU_THIRDPARTY_DIR}/fxaa/*.h"
+     "${LARECOMP_GPU_THIRDPARTY_DIR}/bend-sss/*.h")
 
 # These passes include their own generated arrays.
 set(LARECOMP_GPU_LOCAL_HOST_SHADERS
