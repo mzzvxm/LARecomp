@@ -122,6 +122,8 @@ class FrameGenerationBackend {
   // No request any more: the context goes (retired behind the frames that may use it) and a
   // no_memory answer is forgotten, so that the next Request tries again. Render thread.
   virtual void Release() = 0;
+  // Clear a recoverable context-creation failure when the player switches off.
+  virtual void ResetFailure() {}
   // The caller found it unusable (a generation's inputs never came right): off for the session.
   virtual void Fail(const std::string& reason) = 0;
 

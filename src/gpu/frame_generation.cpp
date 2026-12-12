@@ -72,6 +72,16 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
+#if defined(LARECOMP_GPU_HAS_METAL)
+constexpr const char* kFrameGenerationProvider = "MetalFX";
+constexpr const char* kNoFrameGeneration = "this build has no MetalFX frame generation";
+constexpr const char* kRetryFrameGeneration = "select Off then MetalFX to try again";
+#else
+constexpr const char* kFrameGenerationProvider = "FSR 3.1";
+constexpr const char* kNoFrameGeneration = "this build has no AMD FidelityFX frame generation";
+constexpr const char* kRetryFrameGeneration = "select Off then FSR 3.1 to try again";
+#endif
+
 // What the pause menu, the frame limiter and the latency reducer read, from any thread.
 constexpr uint32_t kBitProbed = 1u << 0;
 constexpr uint32_t kBitAvailable = 1u << 1;
@@ -194,7 +204,7 @@ void FrameGeneration::UpdateRecovery(bool selected) {
   const bool hidden = FrameGenerationWindowHidden(), timed_out = pacer_timed_out_.load();
   if (g_reset_recovery.exchange(false)) recovery_.Update(false, hidden, active_, timed_out);
   if (recovery_.Update(selected, hidden, active_, timed_out))
-    REXLOG_WARN("[gpu] frame generation: three timeouts; select Off then FSR 3.1 to try again");
+    REXLOG_WARN("[gpu] frame generation: three timeouts; {}", kRetryFrameGeneration);
 }
 
 void FrameGeneration::NoteRealPresent(bool ok) {
@@ -228,11 +238,10 @@ void FrameGeneration::Initialize(Device& device, FrameRing& frames, HostPasses& 
   } else {
     {
       std::lock_guard lock(g_why_mutex);
-      g_why = "this build has no AMD FidelityFX frame generation";
+      g_why = kNoFrameGeneration;
     }
     g_bits.store(kBitProbed, std::memory_order_release);
-    REXLOG_INFO("[gpu] frame generation: not offered, this build has no AMD FidelityFX frame "
-                "generation");
+    REXLOG_INFO("[gpu] frame generation: not offered, {}", kNoFrameGeneration);
   }
   UpdateDisplayRefresh();
 }
@@ -351,7 +360,7 @@ void FrameGeneration::Publish(bool setting) {
   std::string why;
   if (!backend_) {
     bits = kBitProbed;
-    why = "this build has no AMD FidelityFX frame generation";
+    why = kNoFrameGeneration;
   } else {
     const FgBackendStatus st = backend_->Status();
     const bool probed = st.state == FgBackendState::kAvailable || st.state == FgBackendState::kUnavailable;
@@ -366,7 +375,7 @@ void FrameGeneration::Publish(bool setting) {
   if (active_ && !PresentationBlocked()) bits |= kBitRunning;
   if (recovery_.retrying) {
     if (!recovery_.Latched()) bits |= kBitRecovering;
-    why = recovery_.Latched() ? "select Off then FSR 3.1 to try again"
+    why = recovery_.Latched() ? kRetryFrameGeneration
                               : "waiting for five seconds of normal real-frame presentation";
   }
   if (memory_blocked_) {
@@ -390,6 +399,7 @@ FrameGeneration::Change FrameGeneration::Poll(bool can_switch_on) {
   UpdateDisplayRefresh();
   const bool setting = WantedBySetting();
   UpdateRecovery(setting);
+  if (!setting && backend_) backend_->ResetFailure();
   FgBackendStatus st;
   if (backend_) {
     st = backend_->Status();
@@ -415,7 +425,7 @@ FrameGeneration::Change FrameGeneration::Poll(bool can_switch_on) {
       (!backend_ || st.state == FgBackendState::kUnavailable || st.failed || failed_)) {
     logged_unavailable_ = true;
     REXLOG_INFO("[gpu] frame generation is chosen but cannot run here: {}",
-                !backend_ ? "this build has no AMD FidelityFX frame generation"
+                !backend_ ? kNoFrameGeneration
                           : (st.reason.empty() ? "it failed earlier in this session" : st.reason));
   }
   // The groundwork follows the setting while it can run: the temporal system keeps the depth and the
@@ -694,11 +704,7 @@ void FrameGeneration::CompleteSwitch(Change change, bool ok) {
     Publish(true);
     REXLOG_INFO("[gpu] frame generation: on ({}; the swap chain is on the present queue, {}, "
                 "the display runs at {} Hz, the frame limit counts rendered frames: {})",
-#if defined(LARECOMP_GPU_HAS_METAL)
-                "MetalFX",
-#else
-                "FSR 3.1",
-#endif
+                kFrameGenerationProvider,
                 larecomp::settings::mcla_gpu_frame_generation_tearing.Get() ? "presents are immediate (they may tear)"
                                                                 : "presents are FIFO",
                 refresh_hz_,

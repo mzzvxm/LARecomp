@@ -56,6 +56,12 @@ class MetalFrameGeneration final : public FrameGenerationBackend {
   void Release() override {
     std::lock_guard lock(mu_); ++generation_; wanted_=false; building_=false; ready_.reset(); status_.context_bytes=0;
   }
+  void ResetFailure() override {
+    std::lock_guard lock(mu_);
+    if (!creation_failed_) return;
+    creation_failed_=false; status_.failed=false; status_.reason.clear();
+    status_.state=FgBackendState::kAvailable;
+  }
   void Fail(const std::string& reason) override {
     std::lock_guard lock(mu_);
     if (status_.failed) return;
@@ -160,7 +166,7 @@ class MetalFrameGeneration final : public FrameGenerationBackend {
           status_.context_bytes=c->previous.allocatedSize; ready_=std::move(c);
           status_.state=FgBackendState::kAvailable; status_.reason.clear();
         }
-        else { status_.state=FgBackendState::kUnavailable;
+        else { status_.state=FgBackendState::kUnavailable; status_.failed=true; creation_failed_=true;
           status_.reason="MetalFX could not create the interpolator or its history";
           REXLOG_WARN("[gpu] {}",status_.reason); }
       }
@@ -174,7 +180,7 @@ class MetalFrameGeneration final : public FrameGenerationBackend {
   FgContextRequest requested_;
   FgBackendStatus status_;
   uint64_t generation_=0;
-  bool wanted_=false, building_=false, stop_=false;
+  bool wanted_=false, building_=false, stop_=false, creation_failed_=false;
 };
 }  // namespace
 
