@@ -36,10 +36,10 @@ class ContactBendPass {
   std::unique_ptr<plume::RenderPipelineLayout> prepare_layout_, shadow_layout_;
   std::unique_ptr<plume::RenderDescriptorSet> prepare_set_, shadow_set_;
   std::unique_ptr<plume::RenderSampler> border_sampler_;
-  std::array<std::unique_ptr<plume::RenderShader>, 4> shaders_;
-  std::array<std::unique_ptr<plume::RenderPipeline>, 4> pipelines_;
-  std::array<bool, 4> listed_{};
-  std::array<bool, 4> failed_{};
+  std::array<std::unique_ptr<plume::RenderShader>, 7> shaders_;
+  std::array<std::unique_ptr<plume::RenderPipeline>, 7> pipelines_;
+  std::array<bool, 7> listed_{};
+  std::array<bool, 7> failed_{};
   HostImage depth_, shadow_;
   uint64_t linear_serial_ = 0;
 };
