@@ -738,6 +738,9 @@ if(WIN32)
   target_link_libraries(larecomp_rtao_trace_device_test PRIVATE plume d3d12 dxgi)
 endif()
 
+add_executable(larecomp_nrd_location_test EXCLUDE_FROM_ALL nrd_location_test.cpp)
+target_compile_features(larecomp_nrd_location_test PRIVATE cxx_std_20)
+
 set(LARECOMP_NRD_TEST_ROOT "" CACHE PATH "Local NRD build for the optional GPU dispatch test")
 if(LARECOMP_NRD_TEST_ROOT)
   if(MINGW)

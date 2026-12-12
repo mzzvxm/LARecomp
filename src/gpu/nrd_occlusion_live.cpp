@@ -4,11 +4,13 @@
 #include <string_view>
 
 #include <rex/logging/log_category.h>
+#include <rex/platform/file.h>
 
 #include "backend.h"
 #include "device.h"
 #include "nrd_bounce_live.h"
 #include "nrd_component.h"
+#include "nrd_location.h"
 #include "rtao_rules.h"
 
 namespace mcla::gpu {
@@ -35,11 +37,12 @@ struct NrdOcclusionPass::State {
 NrdOcclusionPass::NrdOcclusionPass(Device& device, FrameRing& frames, HostPasses& passes)
     : device_(device), frames_(frames), passes_(passes) {
 #ifdef LARECOMP_NRD_PLUME_ABI
-  const char* directory = std::getenv("LARECOMP_NRD_DIRECTORY");
-  const char* key = std::getenv("LARECOMP_NRD_TOOLCHAIN_KEY");
-  if (!directory || !key || !SupportsNrdPackedGuide(*device.device())) return;
+  const auto location = NrdLocation::Find(rex::platform::GetExecutablePath(),
+                                          std::getenv("LARECOMP_NRD_DIRECTORY"),
+                                          std::getenv("LARECOMP_NRD_TOOLCHAIN_KEY"));
+  if (!location || !SupportsNrdPackedGuide(*device.device())) return;
   std::string error;
-  api_ = NrdModule::Open<Api>(directory, key, [](const NrdModule& module, Api& api, std::string& reason) {
+  api_ = NrdModule::Open<Api>(location->directory, location->key, [](const NrdModule& module, Api& api, std::string& reason) {
     const auto load = reinterpret_cast<NrdOcclusionDispatchExport>(module.Resolve("LarecompNrdOcclusionDispatchV1"));
     const auto* table = load ? load() : nullptr;
     api.shader = reinterpret_cast<NrdOcclusionShaderExport>(module.Resolve("LarecompNrdOcclusionShaderV1"));
