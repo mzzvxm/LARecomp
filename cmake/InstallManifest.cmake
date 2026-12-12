@@ -68,12 +68,9 @@ endfunction()
 
 function(larecomp_unstage target)
     larecomp_runtime_directory(folder ${target})
-    set(paths "")
     foreach(path IN LISTS ARGN)
-        list(APPEND paths "${folder}/${path}")
+        file(REMOVE "${folder}/${path}")
     endforeach()
-    add_custom_target("${target}_unstage" COMMAND "${CMAKE_COMMAND}" -E rm -f ${paths} VERBATIM)
-    add_dependencies(${target} "${target}_unstage")
 endfunction()
 
 # Register a runtime artifact. SOURCE adds an incremental copy that produces it.
