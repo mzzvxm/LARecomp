@@ -16,6 +16,17 @@ class Passes {
   size_t Largest() const {
     return size_t(std::max_element(totals_.begin(), totals_.end()) - totals_.begin());
   }
+  std::vector<size_t> Top(size_t limit) const {
+    std::vector<size_t> labels;
+    for (size_t i = 0; i < totals_.size(); ++i) {
+      if (totals_[i]) labels.push_back(i);
+    }
+    std::sort(labels.begin(), labels.end(), [&](size_t a, size_t b) {
+      return totals_[a] > totals_[b] || (totals_[a] == totals_[b] && a < b);
+    });
+    if (labels.size() > limit) labels.resize(limit);
+    return labels;
+  }
   uint64_t Total(size_t label) const { return totals_[label]; }
 
  private:
