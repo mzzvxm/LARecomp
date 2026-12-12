@@ -667,6 +667,25 @@ void TestSyntheticPad() {
         CHECK(in::ApplySyntheticPad(pad, ends + 100, next, 0, state, 0));
     }
     CHECK(!in::ApplySyntheticPad(pad, ends + 100, next, 0, state, 0));
+
+    in::ScenePadHold scene;
+    CHECK(scene.Begin(pad, 2, {.rt = 255}));
+    CHECK(!pad.TryRequest(ends, 1, hold));
+    scene.Tick(pad);
+    CHECK(pad.Pending() && in::ApplySyntheticPad(pad, ends, next, 0, state, 0));
+    scene.Tick(pad);
+    CHECK(!pad.Pending());
+    CHECK(pad.TryRequest(ends, 1, hold));
+    scene.Cancel(pad);  // A Director hold that replaced the scene belongs to the Director.
+    CHECK(pad.Pending());
+    in::SyntheticPad replaced;
+    in::ScenePadHold active;
+    CHECK(active.Begin(replaced, 20, {.rt = 255}));
+    replaced.Request(ends);  // The join flow may replace a scene hold.
+    active.Cancel(replaced);
+    CHECK(replaced.Pending());
+    const auto replacement = replaced.OnPoll(ends);
+    CHECK(replacement && replacement->buttons == in::kXInputStart && !replacement->rt);
 }
 
 void TestMessages() {

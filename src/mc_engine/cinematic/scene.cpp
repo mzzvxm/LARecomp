@@ -655,8 +655,8 @@ class Parser {
     }
 
     void Input(int line, double t, const Args& a) {
-        constexpr const char* syntax = "input pause <updates> needs a time after zero and 1 to 600 whole updates";
-        if (t <= 0.0 || a.size() != 2 || Lower(a[0]) != "pause" || a[1].size() > 3) {
+        constexpr const char* syntax = "input pause <updates> or input throttle <updates> needs a time after zero and 1 to 600 whole updates";
+        if (t <= 0.0 || a.size() != 2 || (Lower(a[0]) != "pause" && Lower(a[0]) != "throttle") || a[1].size() > 3) {
             return Error(line, syntax);
         }
         int updates = 0;
@@ -669,6 +669,7 @@ class Parser {
         e.line = line;
         e.t = t;
         e.track = Track::kInput;
+        e.name = Lower(a[0]);
         e.state = updates;
         Add(std::move(e));
     }
@@ -1293,7 +1294,7 @@ std::string Summarize(const Scene& scene) {
 
 bool HasAuthoredPause(const Scene& scene, double from, double to) {
     return std::any_of(scene.events.begin(), scene.events.end(), [=](const Event& key) {
-        return key.track == Track::kInput && key.t >= from && (to < 0.0 || key.t < to);
+        return key.track == Track::kInput && key.name != "throttle" && key.t >= from && (to < 0.0 || key.t < to);
     });
 }
 

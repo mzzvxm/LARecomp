@@ -13,6 +13,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <limits>
 #include <mutex>
 #include <optional>
 
@@ -48,6 +49,23 @@ public:
         return true;
     }
 
+    // A scene ends this hold by update count instead of wall-clock time.
+    bool TrySceneRequest(const SyntheticPadState& state) {
+        const std::lock_guard lock(mutex_);
+        if (Pending()) return false;
+        BeginHold(std::numeric_limits<int64_t>::max(), state);
+        scene_owned_ = true;
+        return true;
+    }
+
+    void CancelSceneRequest() {
+        const std::lock_guard lock(mutex_);
+        if (!scene_owned_) return;
+        scene_owned_ = false;
+        polls_left_ = 0;
+        pending_.store(false, std::memory_order_release);
+    }
+
     // One successful poll of user 0.
     std::optional<SyntheticPadState> OnPoll(int64_t now_ms) {
         const std::lock_guard lock(mutex_);
@@ -80,6 +98,7 @@ public:
 
 private:
     void BeginHold(int64_t until_ms, const SyntheticPadState& state) {
+        scene_owned_ = false;
         state_ = state;
         until_ms_ = until_ms;
         polls_left_ = kMinPolls;
@@ -92,8 +111,28 @@ private:
     int polls_left_ = 0;
     int64_t until_ms_ = 0;
     int requests_ = 0;
+    bool scene_owned_ = false;
     std::atomic<bool> pending_{false};
     std::atomic<uint32_t> packet_{1};
+};
+
+// One tick per scene update. Cancellation never releases a Director-owned hold.
+class ScenePadHold {
+public:
+    bool Begin(SyntheticPad& pad, unsigned updates, const SyntheticPadState& state) {
+        if (!updates || remaining_ || !pad.TrySceneRequest(state)) return false;
+        remaining_ = updates;
+        return true;
+    }
+    void Tick(SyntheticPad& pad) {
+        if (remaining_ && --remaining_ == 0) pad.CancelSceneRequest();
+    }
+    void Cancel(SyntheticPad& pad) {
+        remaining_ = 0;
+        pad.CancelSceneRequest();
+    }
+private:
+    unsigned remaining_ = 0;
 };
 
 inline SyntheticPad& Synthetic() {

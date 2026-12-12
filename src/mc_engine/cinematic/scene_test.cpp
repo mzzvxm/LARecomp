@@ -1076,6 +1076,10 @@ void TestInput() {
     Check(HasAuthoredPause(parsed.scene, 1, 3), "pause gate includes a key inside the window");
     Check(HasAuthoredPause(parsed.scene, 2, 3), "pause gate includes a key at the first frame");
     Check(HasAuthoredPause(parsed.scene, 1, -1), "pause gate accepts a window with no explicit end");
+    const auto throttle = ParseScene("at 2 input throttle 120\nend 5\n");
+    const auto* drive = First(throttle.scene, Track::kInput);
+    Check(throttle.Ok() && drive && drive->name == "throttle" && drive->state == 120, "throttle retains its duration");
+    Check(!HasAuthoredPause(throttle.scene, 1, 3), "throttle is not a pause");
     for (const char* key : {"input pause 36", "at 2 input pause 12.5", "at 2 input pause 601", "at 2 input start 36"}) {
         CheckError(key, "input pause <updates>");
     }
