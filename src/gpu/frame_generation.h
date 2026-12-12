@@ -185,6 +185,9 @@
 #include "frame_generation_ffx.h"
 #include "frame_generation_ffx_rules.h"
 #include "frame_generation_switch.h"
+#if defined(__APPLE__)
+#include "metal_frame_generation_history.h"
+#endif
 #include "host_passes.h"
 #include "textures.h"
 
@@ -461,6 +464,9 @@ class FrameGeneration {
   HostImage composed_;
   uint64_t frame_id_ = 0;        // FFX's frame counter: one more for each frame it was given
   uint64_t last_generated_frame_ = ~uint64_t(0);  // the guest frame of the last generation
+#if defined(__APPLE__)
+  MetalFrameGenerationHistory metal_history_;
+#endif
   uint32_t idle_guest_frames_ = 0;
   bool released_ = false;
 
