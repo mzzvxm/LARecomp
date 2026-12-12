@@ -23,9 +23,11 @@ int main(int argc, char**) {
     mcla::gpu::FgContextRequest request;
     request.render_size[0]=request.render_size[1]=size;
     request.generation_size[0]=request.generation_size[1]=size;
+    if (backend->EstimateContextBytes(request)!=size*size*8) return 1;
     backend->Request(request);
     for (int i=0;i<200 && !backend->Ready(request);++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
     if (!backend->Ready(request)) { std::puts("context unavailable"); return 2; }
+    if (backend->Status().context_bytes < size*size*8) return 1;
     auto make=[&](plume::RenderFormat format, plume::RenderTextureFlags flags=plume::RenderTextureFlag::NONE) {
       return device->createTexture(plume::RenderTextureDesc::Texture2D(size,size,1,format,flags));
     };
