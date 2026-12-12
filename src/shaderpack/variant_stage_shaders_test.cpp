@@ -1,9 +1,11 @@
 #include "shaderpack/variant_stage_shaders.h"
 #include "os/file_replace.h"
 #include "shaderpack/xex_image.h"
+#include "shaderpack/variant_pack_format.h"
 
 #include <algorithm>
 #include <iostream>
+#include <fstream>
 #include <stdexcept>
 #include <thread>
 
@@ -194,8 +196,78 @@ bool CheckBuild(unsigned threads, bool composition, Fault fault, const sp::Build
   return ok;
 }
 
+uint64_t TestFnv(const uint8_t* bytes, size_t size) {
+  uint64_t value = 1469598103934665603ull;
+  for (size_t i = 0; i < size; ++i) value = (value ^ bytes[i]) * 1099511628211ull;
+  return value;
+}
+
+bool CheckVariantStampFixture() {
+  const fs::path dir = larecomp::os::UniqueTempPath(fs::temp_directory_path() / "variant-stamp-test");
+  fs::create_directory(dir);
+  sp::VariantDef def{.feature = sp::kFeatureShadowFilter, .name = "test", .version = 1};
+  auto step = sp::CreateVariantStep({def});
+  sp::Stamp stamp;
+  for (const auto& line : step->ExpectedStampLines()) stamp.Set(line.key, line.value);
+  stamp.Set(sp::kStampVariantsFormats, uint64_t(sp::kDxil));
+  stamp.SetHex(sp::kStampVariantsMainPackXxh3, 123);
+  stamp.SetHex("pack_xxh3", 123);
+  stamp.Set("variants_test_left_out", "fixture");
+  stamp.Set("variants_test_failed_shaders", "fixture");
+  stamp.Set("variants_test_shaders", "fixture");
+  stamp.Set("variants_test_vs_keys", "fixture");
+  stamp.Set("variants_composed", "0");
+  stamp.Set("variants_pack_xxh3", "fixture");
+  sp::VariantPackNewEntry entry;
+  entry.key = 1;
+  entry.variant = sp::chain::SoloWord(sp::kFeatureShadowFilter);
+  entry.dxil = {1, 2, 3};
+  std::string error;
+  uint32_t formats = sp::kDxil;
+  const auto write_pack = [&](uint32_t word) {
+    entry.variant = word;
+    std::vector<uint8_t> bytes;
+    if (!sp::LayOutVariantPack({&entry, 1}, formats, sp::kPackVersion, &TestFnv, &bytes, &error)) return false;
+    std::ofstream output(dir / sp::kVariantPackFileName, std::ios::binary);
+    output.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    output.close();
+    stamp.Set(sp::kStampVariantsPackSize, uint64_t(bytes.size()));
+    return bool(output);
+  };
+  bool ok = write_pack(entry.variant) && sp::CheckVariantStamp(stamp, *step, dir, sp::kDxil, &error);
+  formats = sp::kDxil | sp::kSpirv;
+  stamp.Set(sp::kStampVariantsFormats, uint64_t(formats));
+  ok &= write_pack(entry.variant);
+  ok &= !sp::CheckVariantStamp(stamp, *step, dir, formats, &error) && error.contains("lacks a blob");
+  formats = sp::kDxil;
+  stamp.Set(sp::kStampVariantsFormats, uint64_t(formats));
+  ok &= write_pack(entry.variant);
+  stamp.Set("variants_other_version", "1");
+  ok &= !sp::CheckVariantStamp(stamp, *step, dir, sp::kDxil, &error) && error.contains("variants_other_version");
+  stamp.RemovePrefix("variants_other_");
+  ok &= write_pack(sp::chain::SoloWord(16));
+  ok &= !sp::CheckVariantStamp(stamp, *step, dir, sp::kDxil, &error) && error.contains("feature 16");
+  // Exercise the real entry point with tiny synthetic files, without game data or DXC.
+  for (const char* name : {"default.xex", "xarchive_cache.rpf", sp::kPackFileName})
+    std::ofstream(dir / name, std::ios::binary) << "fixture";
+  sp::StampInputs inputs;
+  inputs.formats = sp::kDxil;
+  inputs.xex = sp::StatFile(dir / "default.xex");
+  inputs.rpf = sp::StatFile(dir / "xarchive_cache.rpf");
+  inputs.pack_size = sp::StatFile(dir / sp::kPackFileName).size;
+  inputs.pack_xxh3 = 123;
+  auto complete = sp::MakeMainStamp(inputs);
+  for (const auto& line : stamp.lines()) complete.Set(line.key, line.value);
+  ok &= complete.Write(dir / sp::kStampFileName, &error);
+  const auto check = sp::CheckStamp(dir, sp::kDxil, {dir, {}}, step.get());
+  ok &= check.main_ok && !check.variants_ok && check.why.contains("feature 16");
+  fs::remove_all(dir);
+  if (!ok) std::cerr << "Variant stamp fixture failed: " << error << '\n';
+  return ok;
+}
+
 int main(int argc, char** argv) {
-  bool ok = CheckOrder(true) && CheckOrder(false);
+  bool ok = CheckVariantStampFixture() && CheckOrder(true) && CheckOrder(false);
   sp::BuildRequest fixture;
   sp::XexImage image;
   if (argc == 4) {
