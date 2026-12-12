@@ -347,7 +347,10 @@ GpuFacts ReadGpuFacts(bool probe, const std::filesystem::path& folder) {
     // CHECK: both backends should open without a window, shader pack or guest runtime.
     const auto options = ProbeOptions();
     Device device;
-    if (device.Initialize(options)) ReadDevice(out, device);
+    if (device.Initialize(options)) {
+      ReadDevice(out, device);
+      if (out.api == "d3d12") SetHeadlessXessWindowFacts(out);
+    }
     else ReadProbeAdapters(out, options);
     ReadTier(out);
   } else if (const Device* device = MachineFactsDevice()) {
