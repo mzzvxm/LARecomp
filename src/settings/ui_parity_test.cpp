@@ -552,6 +552,23 @@ void FrameGenerationAndLatency(Fixture& f) {
             }
 }
 
+void MetalFxLauncherFrameGeneration(const RuleBook& rules) {
+    Fixture f(rules);
+    f.F("os.name", "macos");
+    f.S("mcla_gpu_frame_generation", "metalfx");
+    f.State("PM_RxFpsCap", false, " (FRAME GEN)");
+    f.B("live.frame_generation_running", false);
+    f.State("PM_RxFpsCap", true);
+    f.B("live.frame_generation_running", true);
+    f.State("PM_RxFpsCap", false, " (FRAME GEN)");
+    f.facts.erase("live.frame_generation_running");
+    f.F("os.name", "windows");
+    f.State("PM_RxFpsCap", true);
+    f.F("os.name", "macos");
+    f.S("mcla_gpu_frame_generation", "off");
+    f.State("PM_RxFpsCap", true);
+}
+
 void XessDisplay(const RuleBook& rules) {
     Fixture f(rules);
     f.S("mcla_gpu_frame_generation", "off");
@@ -1052,6 +1069,7 @@ int main(int argc, char** argv) {
     Upscaling(fixture);
     MetalFxRows(rules);
     FrameGenerationAndLatency(fixture);
+    MetalFxLauncherFrameGeneration(rules);
     XessDisplay(rules);
     XessSrDisplay(rules);
     XessStaleMachineFacts(rules);

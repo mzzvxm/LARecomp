@@ -31,7 +31,7 @@ dlss_frame_gen_multiplier = "live.frame_generation_multiplier ?? min(max(s.mcla_
 xess_fg_supported = "renderer == 'native' && os.name == 'windows' && api.name == 'd3d12' && (features.frame_generation.xess ?? false)"
 xess_fg_eligible = "d.xess_fg_supported && (features.latency.xell_fg ?? false)"
 xess_fg_pending = "renderer == 'native' && os.name == 'windows' && api.name == 'd3d12' && (features.frame_generation.xess ?? true) && (features.latency.xell_fg ?? true) && (!known(features.frame_generation.xess) || !known(features.latency.xell_fg))"
-frame_gen_on = "live.frame_generation_running ?? ((s.mcla_gpu_frame_generation == 'fsr31' && features.frame_generation.fsr31) || (s.mcla_gpu_frame_generation == 'dlss' && features.frame_generation.dlss))"
+frame_gen_on = "live.frame_generation_running ?? ((s.mcla_gpu_frame_generation == 'fsr31' && features.frame_generation.fsr31) || (s.mcla_gpu_frame_generation == 'dlss' && features.frame_generation.dlss) || (s.mcla_gpu_frame_generation == 'metalfx' && os.name == 'macos'))"
 fg_multiplier_max.cases = [
   { when = "s.mcla_gpu_frame_generation == 'xess'", value = { expr = "features.frame_generation.xess_multiplier_max ?? 2" } },
   { value = { expr = "features.frame_generation.dlss_multiplier_max ?? 2" } },
