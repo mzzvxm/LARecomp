@@ -33,6 +33,7 @@
 #include "profile/larecomp_profile_store.h"
 #include "../../modloader/modsbrowser/mod_browser_ui.h"
 #include "identity_client.h"
+#include "xb_live.h"
 #include "identity_rename.h"
 #include "identity_store.h"
 #include "mc_engine/core/restart.h"
@@ -153,6 +154,9 @@ protected:
     void OnDraw(ImGuiIO& io) override {
         status_ = id::GetStatus();
         code_ = id::PendingRecoveryCode();
+        const bool online = xb::Available() && cvar::GetFlagByName("mcla_online_enable") == "true";
+        const bool custom = !settings::rmr_server.Get().empty();
+        const auto account = xb::Update(online && !custom);
         AutoOpen();
         if (!g_open.load()) return;
 
@@ -187,6 +191,10 @@ protected:
             DrawWho();
             ImGui::Separator();
             DrawStatus();
+            if (xb::Available()) {
+                ImGui::Separator();
+                DrawAccount(account, online, custom);
+            }
             if (!code_.empty()) {
                 ImGui::Separator();
                 DrawCode();
@@ -274,6 +282,29 @@ private:
             ImGui::TextColored(kWarn, "A backup was imported: restart the game to use it.");
             ImGui::SameLine();
             DrawRestartButton("Restart now##imported_backup", RestartPage::kImportedBackup);
+        }
+    }
+
+    void DrawAccount(const xb::Status& account, bool online, bool custom) {
+        ImGui::TextColored(kDim, "xb.live  /  Leaderboards and Rate My Ride");
+        if (!online) return ImGui::TextWrapped("Turn on Online under System Link to sign in.");
+        if (custom) return ImGui::TextWrapped("Clear rmr_server to use xb.live.");
+        ImGui::TextWrapped("Your relay and multiplayer name stay the same. Older scores and rides stay on "
+                           "their original server or PC. Sign out to use them again.");
+        if (!account.message.empty()) ImGui::TextWrapped("%s", account.message.c_str());
+        if (!account.gamertag.empty()) {
+            ImGui::TextColored(kGood, "Signed in as %s for this game session", account.gamertag.c_str());
+            if (ImGui::Button("Sign out of xb.live")) xb::SignOut();
+        } else if (account.pending) {
+            if (account.code.empty()) ImGui::TextUnformatted("Requesting a sign-in code...");
+            else {
+                ImGui::Text("Open https://xb.live/link and approve code %s", account.code.c_str());
+                if (ImGui::Button("Copy code")) CopyToClipboard(account.code);
+                ImGui::SameLine();
+            }
+            if (ImGui::Button("Cancel sign-in")) xb::SignOut();
+        } else if (ImGui::Button("Sign in with xb.live")) {
+            xb::Start();
         }
     }
 

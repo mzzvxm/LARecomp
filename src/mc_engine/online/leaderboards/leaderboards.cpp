@@ -41,13 +41,15 @@
 // profile of the recomp as the same constant.
 //
 // Result rows carry the local profile's XUID for the local player (so the game
-// recognizes "you") and a made-up XUID for everyone else, remembered so a later
-// read by gamer can name them again.
+// recognizes "you") and the account XUID for other linked players. Community owners
+// have synthetic XUIDs remembered for later reads by gamer.
 //
 
 #include "../online_common.h"
 #include "settings/immortal.h"
 #include "lb_client.h"
+#include "lb_owners.h"
+#include "../rate_my_ride/rmr_client.h"
 #include "lb_protocol.h"
 #include "../online_tables.h"
 #include "larecomp_guest.h"
@@ -80,8 +82,7 @@ constexpr uint32_t kGamersAt = 4284;           // netmgr: gamer array
 constexpr uint32_t kGamerStride = 10832;
 constexpr uint32_t kGamerIdAt = 16 + 48;       // gamer: rlGamerInfo (+16), its gamer id (+48)
 constexpr uint32_t kGamertagAt = 92;
-constexpr uint64_t kLegacyLocalXuid = 0xB13EBABEBABEBABEull;  // SDKs without per-profile XUIDs
-constexpr uint64_t kOtherXuidTag = 0x0009000000000000ull;
+using lb::kLegacyLocalXuid;
 constexpr uint16_t kAttrHidden = 0xFFFA;       // 0x10008011, internal to LIVE
 
 constexpr uint32_t kStatusPending = 1;
@@ -198,7 +199,7 @@ std::string LocalGamertag(uint8_t* b) {
 
 // ── XUIDs handed to the game ───────────────────────────────────────────────
 std::mutex g_xuid_mutex;
-std::unordered_map<uint64_t, uint64_t>& g_owner_by_xuid = larecomp::Leak<std::unordered_map<uint64_t, uint64_t>>();  // made-up XUID -> owner
+lb::Owners& g_owners = larecomp::Leak<lb::Owners>();
 
 // The XUID the game itself signed in with.
 uint64_t LocalXuid() {
@@ -207,23 +208,18 @@ uint64_t LocalXuid() {
 }
 
 uint64_t XuidForOwner(uint64_t owner) {
-  if (owner == lb::client::PlayerOwnerKey()) return LocalXuid();
-  const uint64_t xuid = kOtherXuidTag | (owner & 0x0000FFFFFFFFFFFFull);
+  const uint64_t linked = rmr::client::ResolveTarget().linked_xuid;
+  const uint64_t me = linked ? linked : lb::client::PlayerOwnerKey();
   std::lock_guard<std::mutex> lock(g_xuid_mutex);
-  g_owner_by_xuid[xuid] = owner;
-  return xuid;
+  return g_owners.XuidForOwner(owner, LocalXuid(), me, linked != 0);
 }
 
 bool OwnerForXuid(uint64_t xuid, uint64_t& owner) {
-  if (xuid == LocalXuid() || xuid == kLegacyLocalXuid) {
-    owner = lb::client::PlayerOwnerKey();
-    return true;
-  }
+  const uint64_t linked = rmr::client::ResolveTarget().linked_xuid;
+  const uint64_t me = linked ? linked : lb::client::PlayerOwnerKey();
   std::lock_guard<std::mutex> lock(g_xuid_mutex);
-  auto it = g_owner_by_xuid.find(xuid);
-  if (it == g_owner_by_xuid.end()) return false;
-  owner = it->second;
-  return true;
+  owner = g_owners.OwnerForXuid(xuid, LocalXuid(), me, linked != 0);
+  return owner != 0;
 }
 
 // ── reads in flight ────────────────────────────────────────────────────────

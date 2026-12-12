@@ -23,25 +23,20 @@
 #include "../identity/identity_store.h"
 #include "rmr_net.h"
 #include "rmr_store.h"
+#include "../identity/xb_live.h"
 #include "../leaderboards/lb_client.h"
 
 // mcla_online_enable / mcla_online_server belong to the fork SDK's online
 // client (src/kernel/xam/mcla_online.cpp) and are read by name: declaring them
 // would leave an unresolved external on the stock SDK, which has no online
 // client. There they read as absent, online counts as off, and Rate My Ride
-// uses rmr_server or the local store.
+// uses the local store.
 
 namespace rmr::client {
 
 namespace fs = std::filesystem;
 
 namespace {
-
-struct Target {
-  bool remote = false;
-  std::string host;
-  uint16_t port = 0;
-};
 
 fs::path UserRoot() {
   auto* rt = REX_RUNTIME();
@@ -62,30 +57,9 @@ std::string ProfileName() {
   return name.empty() ? std::string("default") : name;
 }
 
-Target ResolveTarget() {
-  Target t;
-  int cfg_port = larecomp::settings::rmr_server_port.Get();
-  uint16_t port = (cfg_port > 0 && cfg_port < 65536) ? static_cast<uint16_t>(cfg_port)
-                                                     : rmr::kDefaultPort;
-  const std::string server = larecomp::settings::rmr_server.Get();
-  if (server == "local") return t;
-  if (!server.empty()) {
-    net::SplitHostPort(server, t.host, port);
-    t.remote = !t.host.empty();
-    t.port = port;
-    return t;
-  }
-  if (larecomp::cvar::GetFlagByName("mcla_online_enable") == "true") {
-    uint16_t relay_port = 0;  // the relay's own UDP port is not ours
-    net::SplitHostPort(larecomp::cvar::GetFlagByName("mcla_online_server"), t.host, relay_port);
-    t.remote = !t.host.empty();
-    t.port = port;
-  }
-  return t;
-}
-
 std::string Describe(const Target& t) {
-  if (t.remote) return "server " + t.host + ":" + std::to_string(t.port);
+  if (t.backend == Backend::kXbLive) return "360.xb.live (linked account)";
+  if (t.backend == Backend::kCommunity) return "server " + t.host + ":" + std::to_string(t.port);
   return "local store " + (UserRoot() / "ratemyride").string();
 }
 
@@ -114,9 +88,8 @@ Response Execute(const Target& target, const Request& req) {
   Response resp;
   const std::vector<uint8_t> body = EncodeRequest(req);
   std::vector<uint8_t> reply;
-  if (target.remote) {
-    net::PostResult r = net::Post(target.host, target.port, kHttpPath, body, net::kConnectTimeoutMs,
-                                  net::kIoTimeoutMs);
+  if (target.backend != Backend::kLocal) {
+    net::PostResult r = Post(target, kHttpPath, body);
     if (!r.transport_ok) {
       LARECOMP_APP_WARN("[rmr] {} {}:{}: {}", OpName(req.op), target.host, target.port, r.error);
       resp.err = r.timed_out ? kTimedOut : kConnection;
@@ -125,7 +98,7 @@ Response Execute(const Target& target, const Request& req) {
     if (r.status != 200) {
       LARECOMP_APP_WARN("[rmr] {} {}:{}: HTTP {}", OpName(req.op), target.host, target.port,
                         r.status);
-      resp.err = kUnknown;
+      resp.err = target.backend == Backend::kXbLive && r.status == 401 ? kNotAllowed : kUnknown;
       return resp;
     }
     reply = std::move(r.body);
@@ -201,11 +174,20 @@ bool ParseHex(const std::string& hex, Token& out) {
 bool Enabled() { return larecomp::settings::rmr_enabled.Get(); }
 bool Diag() { return larecomp::settings::rmr_diag.Get(); }
 
-bool ResolveServer(std::string& host, uint16_t& port) {
-  const Target t = ResolveTarget();
-  host = t.host;
-  port = t.port;
-  return t.remote;
+Target ResolveTarget() {
+  return ChooseTarget(larecomp::cvar::GetFlagByName("mcla_online_enable") == "true",
+                      larecomp::settings::rmr_server.Get(), larecomp::cvar::GetFlagByName("mcla_online_server"),
+                      larecomp::settings::rmr_server_port.Get(), larecomp::xb::Xuid());
+}
+
+net::PostResult Post(const Target& target, const char* path, const std::vector<uint8_t>& body, bool score) {
+  // A queue can outlive a sign-in or a server change. Never send that job as another player.
+  const Target now = ResolveTarget();
+  if (now.backend != target.backend || now.host != target.host || now.port != target.port ||
+      now.linked_xuid != target.linked_xuid)
+    return {.error = "Online destination changed"};
+  if (target.UsesLinkedAccount()) return larecomp::xb::Post(target.linked_xuid, path, body, score);
+  return net::Post(target.host, target.port, path, body, net::kConnectTimeoutMs, net::kIoTimeoutMs);
 }
 
 fs::path UserDataRoot() { return UserRoot(); }
@@ -273,13 +255,16 @@ Token PlayerToken() {
   return token;
 }
 
-uint64_t PlayerOwnerKey() { return OwnerKeyFromToken(PlayerToken()); }
+uint64_t PlayerOwnerKey() {
+  if (const auto xuid = ResolveTarget().linked_xuid) return xuid;
+  return OwnerKeyFromToken(PlayerToken());
+}
 
 std::string DescribeTarget() { return Describe(ResolveTarget()); }
 
 void Submit(Request&& req, Done done) {
   Job job{ResolveTarget(), std::move(req), std::move(done)};
-  job.req.token = PlayerToken();
+  if (job.target.backend != Backend::kXbLive) job.req.token = PlayerToken();
   std::lock_guard<std::mutex> lock(g_queue_mutex);
   if (!g_worker_started) {
     std::thread(WorkerMain).detach();
