@@ -1,8 +1,10 @@
 #include "hitch_rules.h"
 #include "pipeline_warm_order.h"
 #include "metal_compile_counts.h"
+#include "metal_timestamp.h"
 
 #include <cstdio>
+#include <cstring>
 #include <thread>
 #include <vector>
 
@@ -78,6 +80,20 @@ void TestMetalCompileCounts() {
   CHECK(Difference(counter.Read(), first) == (Counts{2000, 0, 1}));
 }
 
+void TestMetalTimestamp(bool bad_scale) {
+  using mcla::gpu::metal_timestamp::Duration;
+  using mcla::gpu::metal_timestamp::Sample;
+  const Sample start{1000, 1000};
+  const Sample end{bad_scale ? 9000u : 5000u, 3000};
+  CHECK(Duration(start, end, 1250, 1750) == 1000);
+  CHECK(Duration(start, end, 1000, 1000) == 0);
+  CHECK(!Duration(start, end, 999, 1750));
+  CHECK(!Duration(start, end, 1250, 3001));
+  CHECK(!Duration(start, end, 1750, 1250));
+  CHECK(!Duration(start, Sample{1000, 3000}, 1250, 1750));
+  CHECK(!Duration(start, Sample{5000, 1000}, 1250, 1750));
+}
+
 void TestPipelineWarmup() {
   using namespace mcla::gpu::pipeline_warm_order;
   constexpr auto refused = [] { return false; };
@@ -114,10 +130,11 @@ void TestPipelineWarmup() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
   TestCadence();
   TestRateLimit();
   TestMetalCompileCounts();
+  TestMetalTimestamp(argc > 1 && std::strcmp(argv[1], "--bad-timestamp-scale") == 0);
   TestPipelineWarmup();
   std::printf("hitch_rules_test: %d checks, %d failures\n", checks, failures);
   return failures != 0;
