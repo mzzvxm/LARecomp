@@ -164,7 +164,9 @@ larecomp_online_tool tournament next      [--weeks N]                           
 larecomp_online_tool tournament rewards   <player>
 ```
 
-Where the server is (the game's rule, `rmr_client.cpp`'s `ResolveTarget`): `--server H[:P]` is the game's `rmr_server` setting; `--relay H[:P]` is `mcla_online_server`, of which only the host counts (the relay's own UDP port is not the server's); `--port N` is `rmr_server_port` (31002). `--server` wins when both are given. With neither the document says `server.state` `"not_set"` and nothing is asked. The game's local store (no server, online off) is not something the tool reads.
+In the game, turning Online off keeps scores and rides local even if `rmr_server` names a server. With Online on, `rmr_server=local` forces local storage and an explicit host takes precedence. With an empty setting the game uses xb.live while signed in, otherwise the relay host if available, then local storage.
+
+The tool queries community servers independently of the game's Online switch. Use `--server H[:P]` for a specific server or `--relay H[:P]` to use only the relay's host with `--port N` (default 31002). `--server` wins when both are given. With neither, `server.state` is `"not_set"` and no request is sent. The tool does not read the game's local store or sign in to xb.live.
 
 | Option | Meaning |
 |---|---|
