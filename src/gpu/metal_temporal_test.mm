@@ -1,11 +1,14 @@
 #include <plume_metal.h>
 #include "temporal_metal.h"
 #include "metal_temporal_plan.h"
+#include "metal_reactive_mask.h"
 #import <Metal/Metal.h>
 #import <MetalFX/MetalFX.h>
 #include <rex/logging/logger.h>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <cstdio>
 #include <dlfcn.h>
 #include <memory>
@@ -47,7 +50,8 @@ int main(int argc, char** argv) {
   @autoreleasepool {
     const bool badWait=argc == 2 && std::string(argv[1]) == "--bad-wait";
     const bool expectRetained=argc == 2 && std::string(argv[1]) == "--expect-retained";
-    if (argc > 2 || (argc == 2 && !badWait && !expectRetained)) return 2;
+    const bool dropTransparency=argc == 2 && std::string(argv[1]) == "--drop-transparency";
+    if (argc > 2 || (argc == 2 && !badWait && !expectRetained && !dropTransparency)) return 2;
     {
       rex::log::LogCaptureSink probeLog;
       auto guard = rex::GetLogger().AddSink(probeLog);
@@ -67,6 +71,39 @@ int main(int argc, char** argv) {
     auto* nativeDevice=dynamic_cast<plume::MetalDevice*>(device.get());
     if (!nativeDevice || !nativeDevice->mtl) return 2;
     id<MTLDevice> native=(__bridge id<MTLDevice>)(void*)nativeDevice->mtl;
+    {
+      NSError* error=nil;
+      id<MTLComputePipelineState> pipeline=MakeMetalReactiveMaskPipeline(native, &error);
+      MTLTextureDescriptor* d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
+          width:64 height:64 mipmapped:NO];
+      d.storageMode=MTLStorageModeShared; d.usage=MTLTextureUsageShaderRead;
+      id<MTLTexture> a=[native newTextureWithDescriptor:d], b=[native newTextureWithDescriptor:d];
+      id<MTLBuffer> result=[native newBufferWithLength:64*64 options:MTLResourceStorageModeShared];
+      id<MTLCommandQueue> q=[native newCommandQueue]; id<MTLFence> f=[native newFence];
+      if (!pipeline || !a || !b || !result || !q || !f) return 2;
+      uint8_t av[64*64], bv[64*64];
+      for (unsigned i=0;i<64*64;++i) { av[i]=i%2 ? 32 : 180; bv[i]=i%2 ? 210 : 16; }
+      [a replaceRegion:MTLRegionMake2D(0,0,64,64) mipmapLevel:0 withBytes:av bytesPerRow:64];
+      [b replaceRegion:MTLRegionMake2D(0,0,64,64) mipmapLevel:0 withBytes:bv bytesPerRow:64];
+      if (EncodeMetalReactiveMask(native,nil,nil,nil,a,nil)!=a ||
+          EncodeMetalReactiveMask(native,nil,nil,nil,nil,b)!=b ||
+          EncodeMetalReactiveMask(native,nil,nil,nil,nil,nil)) return 1;
+      id<MTLCommandBuffer> cb=[q commandBuffer]; id<MTLBlitCommandEncoder> blit=[cb blitCommandEncoder];
+      [blit updateFence:f]; [blit endEncoding];
+      id<MTLTexture> combined=EncodeMetalReactiveMask(native,cb,f,pipeline,a,dropTransparency ? nil : b);
+      if (!combined) return 1;
+      blit=[cb blitCommandEncoder]; [blit waitForFence:f];
+      [blit copyFromTexture:combined sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0)
+                 sourceSize:MTLSizeMake(64,64,1) toBuffer:result destinationOffset:0
+            destinationBytesPerRow:64 destinationBytesPerImage:64*64];
+      [blit endEncoding]; [cb commit]; [cb waitUntilCompleted];
+      if (cb.status!=MTLCommandBufferStatusCompleted) return 1;
+      const auto* observed=static_cast<const uint8_t*>(result.contents);
+      for (unsigned i=0;i<64*64;++i) if (observed[i]!=(av[i]>bv[i] ? av[i] : bv[i])) {
+        std::puts("reactive and transparency masks were not combined"); return 1;
+      }
+      std::puts("reactive and transparency mask maximum passed");
+    }
     auto backend=MakeMetalBackendForTest(device.get());
     std::printf("MetalFX input scale range: %f .. %f; modes: %u\n",
                 [MTLFXTemporalScalerDescriptor supportedInputContentMinScaleForDevice:native],
@@ -145,6 +182,8 @@ int main(int argc, char** argv) {
       auto color=make(plume::RenderFormat::R16G16B16A16_FLOAT);
       auto depth=make(plume::RenderFormat::R32_FLOAT);
       auto motion=make(plume::RenderFormat::R16G16_FLOAT);
+      auto reactive=make(plume::RenderFormat::R8_UNORM);
+      auto transparency=make(plume::RenderFormat::R8_UNORM);
       auto output=device->createTexture(plume::RenderTextureDesc::Texture2D(outSize,outSize,1,
           plume::RenderFormat::R16G16B16A16_FLOAT,
           OutputFlagsFor(Upscaler::kMetalFx)));
@@ -157,8 +196,10 @@ int main(int argc, char** argv) {
       id<MTLBuffer> green=[native newBufferWithLength:size*size*8 options:MTLResourceStorageModeShared];
       id<MTLBuffer> depths=[native newBufferWithLength:size*size*4 options:MTLResourceStorageModeShared];
       id<MTLBuffer> motions=[native newBufferWithLength:size*size*4 options:MTLResourceStorageModeShared];
+      id<MTLBuffer> masks=[native newBufferWithLength:size*size options:MTLResourceStorageModeShared];
       id<MTLBuffer> result=[native newBufferWithLength:outSize*outSize*8 options:MTLResourceStorageModeShared];
-      if (!red || !green || !depths || !motions || !result) return -1.0;
+      if (!red || !green || !depths || !motions || !masks || !reactive || !transparency || !result) return -1.0;
+      std::memset(masks.contents,0,size*size);
       for (unsigned i=0; i<size*size; ++i) {
         auto* r=static_cast<_Float16*>(red.contents); auto* g=static_cast<_Float16*>(green.contents);
         r[i*4]=1; r[i*4+1]=0; r[i*4+2]=0; r[i*4+3]=1;
@@ -178,11 +219,13 @@ int main(int argc, char** argv) {
              destinationOrigin:MTLOriginMake(0,0,0)];
       };
       upload(blit,red,c,size*8); upload(blit,depths,d,size*4); upload(blit,motions,m,size*4);
+      if (size == 64) { upload(blit,masks,nativeTexture(reactive),size); upload(blit,masks,nativeTexture(transparency),size); }
       metalList->endOtherEncoders(plume::EncoderType::None); metalList->activeType=plume::EncoderType::None;
       [cb encodeSignalEvent:uploaded value:1]; [cb encodeWaitForEvent:gate value:1];
       TemporalInputs inputs;
       inputs.render_size[0]=inputs.render_size[1]=size; inputs.output_size[0]=inputs.output_size[1]=outSize;
       inputs.color.texture=color.get(); inputs.depth.texture=depth.get(); inputs.motion.texture=motion.get(); inputs.output.texture=output.get();
+      if (size == 64) { inputs.mask.texture=reactive.get(); inputs.transparency.texture=transparency.get(); }
       inputs.reset=false;
       if (!backend->Upscale(list.get(), inputs)) {
         std::printf("MetalFX encode refused: %s\n", backend->Status().reason.c_str());
