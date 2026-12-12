@@ -457,6 +457,20 @@ int main(int argc, char** argv) {
     Require(high_low.gap_pixels && high_high.gap_pixels && !high_low.gap_dark && !high_high.gap_dark &&
             high_low.fraction > 0 && high_high.fraction > 0 && std::abs(high_low.fraction - high_high.fraction) < 0.004f,
             "high shadow reach or raised-body gap differs between 1080p and 2160p");
+    Rig at_24, at_40, at_80;
+    at_24.Init(argv[1], 24);
+    at_40.Init(argv[1], 40);
+    at_80.Init(argv[1], 80);
+    bool more_heights_match = true;
+    for (const auto& reach : {ReachAndGap(at_24, 720, 24), ReachAndGap(at_40, 1440, 40)}) {
+      more_heights_match &= reach.gap_pixels && !reach.gap_dark && reach.fraction > 0 &&
+                            std::abs(reach.fraction - high_low.fraction) < 0.004f;
+    }
+    for (const auto& reach : {ReachAndGap(at_40, 720, 40), ReachAndGap(at_80, 1440, 80)}) {
+      more_heights_match &= reach.gap_pixels && !reach.gap_dark && reach.fraction > 0 &&
+                            std::abs(reach.fraction - low.fraction) < 0.004f;
+    }
+    Require(more_heights_match, "shadow reach or raised-body gap differs at another render height");
     return 0;
   } catch (const std::exception& e) {
     std::fprintf(stderr, "FAIL: %s\n", e.what());
