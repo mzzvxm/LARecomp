@@ -1,4 +1,5 @@
 #include "backend_impl.h"
+#include "metal_frame_generation_fence.h"
 #include <plume_metal.h>
 #include <format>
 
@@ -6,10 +7,12 @@ namespace plume {
 std::unique_ptr<RenderInterface> CreateMetalInterface();
 }
 
-// The non-Windows frame-generation pacer links this Vulkan helper even when
-// no Vulkan backend is built. Frame generation is unavailable on Metal.
+// The non-Windows frame-generation pacer uses the same bounded-wait seam.
 namespace mcla::gpu::backend::vulkan {
-bool WaitFrameGenerationFence(plume::RenderCommandFence*, uint64_t) { return false; }
+bool WaitFrameGenerationFence(plume::RenderCommandFence* fence, uint64_t timeout_ns) {
+  auto* native = dynamic_cast<plume::MetalCommandFence*>(fence);
+  return native && metal_fg::WaitFence(native->semaphore, timeout_ns);
+}
 }
 
 namespace mcla::gpu::backend::metal {
