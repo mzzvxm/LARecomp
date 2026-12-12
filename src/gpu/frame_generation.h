@@ -7,7 +7,7 @@
 // wrapper of AMD's, the renderer paints the images and presents them itself. On any vendor's GPU,
 // with or without an upscaler, on D3D12 and on Vulkan.
 //
-// The setting. mcla_gpu_frame_generation is off or fsr31; it is live, taken at a frame boundary
+// The setting. mcla_gpu_frame_generation is off, fsr31 or metalfx; it is live, taken at a frame boundary
 // (Renderer::ApplyFrameGenerationSetting). It is offered (the pause menu row, gpu.h
 // GetFrameGenerationAvailability) only where the runtime says it can run here.
 //
