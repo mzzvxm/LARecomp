@@ -166,6 +166,14 @@ void TestMetalFrameLog() {
   CHECK(ordered.PopOldest().frame == 2);
   CHECK(ordered.PopOldest().frame == 3);
   CHECK(ordered.Empty());
+
+  // Shutdown must write the buffered tail even when it never fills the window.
+  ordered.Push({6.0, 6});
+  ordered.Push({4.0, 4});
+  std::vector<int> tail;
+  ordered.Drain([&](DisplayRow row) { tail.push_back(row.frame); });
+  CHECK((tail == std::vector<int>{4, 6}));
+  CHECK(ordered.Empty());
 }
 
 void TestPipelineWarmup() {
