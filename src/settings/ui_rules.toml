@@ -744,7 +744,11 @@ states = [
 ]
 values = [
   { id = "off", label = "OFF" },
-  { id = "metalfx", label = "METALFX", when = "(live.metalfx_frame_generation_listed ?? false) || s.mcla_gpu_frame_generation == 'metalfx'" },
+  { id = "metalfx", label = "METALFX", when = "(live.metalfx_frame_generation_listed ?? false) || s.mcla_gpu_frame_generation == 'metalfx'", label_rules = [
+    { when = "(live.fsr_frame_generation_state ?? 'ok') == 'failed'", label = "METALFX (FAILED)" },
+    { when = "s.mcla_gpu_frame_generation == 'metalfx' && (live.fsr_frame_generation_state ?? 'ok') == 'no_room'", label = "METALFX (NO ROOM)" },
+    { when = "s.mcla_gpu_frame_generation == 'metalfx' && (live.fsr_frame_generation_state ?? 'ok') == 'recovering'", label = "METALFX (RECOVERING)" }
+  ] },
   { id = "fsr31", label = "FSR 3.1", when = "(live.fsr_frame_generation_listed ?? features.frame_generation.fsr31) || s.mcla_gpu_frame_generation == 'fsr31'", label_rules = [
     { when = "(live.fsr_frame_generation_state ?? 'ok') == 'failed'", label = "FSR 3.1 (FAILED)" },
     { when = "s.mcla_gpu_frame_generation == 'fsr31' && (live.fsr_frame_generation_state ?? 'ok') == 'no_room'", label = "FSR 3.1 (NO ROOM)" },
