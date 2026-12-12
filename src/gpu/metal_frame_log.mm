@@ -2,7 +2,6 @@
 
 #include <chrono>
 #include <atomic>
-#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <format>
@@ -36,20 +35,20 @@ struct Sink {
   int64_t previous_call = 0;
   uint32_t width = 0, height = 0;
   uint32_t rows = 0;
-  std::vector<Row> pending;
+  DisplayOrder<Row> pending;
   DisplayCadence cadence;
 
   Sink() {
     const auto path = LarecompLogFolder() / std::format("metal-presents-{}.csv", getpid());
     file = std::fopen(path.string().c_str(), "w");
-    if (file) std::fputs("ProcessID,SwapChainAddress,CPUStartQPC,FrameTime,PresentMode,DisplayedTime,CPUFrameTime,CPUBusy,GPUTime,FrameId,Generated,Hitch,Streaming,Resize,Shaders,GraphicsPipelines,ComputePipelines,DisplayInterval,OutOfOrder\n", file);
+    if (file) {
+      std::fputs("ProcessID,SwapChainAddress,CPUStartQPC,FrameTime,PresentMode,DisplayedTime,CPUFrameTime,CPUBusy,GPUTime,FrameId,Generated,Hitch,Streaming,Resize,Shaders,GraphicsPipelines,ComputePipelines,DisplayInterval,OutOfOrder\n", file);
+      REXLOG_INFO("[gpu] Metal frame log {}; CPUStartQPC is nanoseconds, DisplayedTime is Metal seconds; GPUTime sums command-buffer durations; display hitches exceed 50 ms", path.string());
+    }
     else REXLOG_ERROR("[gpu] cannot open Metal frame log {}", path.string());
   }
   void EmitOldest() {
-    const auto it = std::min_element(pending.begin(), pending.end(),
-        [](const Row& a, const Row& b) { return a.displayed < b.displayed; });
-    const Row r = *it;
-    pending.erase(it);
+    const Row r = pending.PopOldest();
     const auto gap = cadence.Observe(r.displayed);
     if (file) {
       std::fprintf(file, "%d,metal,%lld,%.6f,Metal,%.9f,%.6f,%.6f,%.6f,%llu,%d,%d,%d,%d,%llu,%llu,%llu,%.6f,%d\n",
@@ -62,13 +61,13 @@ struct Sink {
     }
   }
   void Add(Row row) {
-    pending.push_back(row);
+    pending.Push(row);
     // Callbacks are asynchronous. Keep a bounded window before ordering by the
     // time actually shown; an even later callback is marked out of order.
-    if (pending.size() > 128) EmitOldest();
+    if (pending.Ready()) EmitOldest();
   }
   ~Sink() {
-    while (!pending.empty()) EmitOldest();
+    while (!pending.Empty()) EmitOldest();
     if (file) std::fclose(file);
   }
 };
