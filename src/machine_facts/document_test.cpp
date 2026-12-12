@@ -50,6 +50,18 @@ void CheckDlssCard(const json::Json& doc, std::optional<bool> expected) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  {
+    machine::GpuFacts headless;
+    headless.xess_fg = true;
+    headless.xell = true;
+    headless.xell_fg = true;
+    machine::SetHeadlessXessWindowFacts(headless);
+    Check(!headless.xess_fg && !headless.xell && !headless.xell_fg,
+          "headless XeSS and XeLL never retain a previous window verdict");
+    Check(headless.xess_fg_reason == "Start the game once to check" &&
+          headless.xell_reason == "Start the game once to check" && headless.xell_listed == true,
+          "headless facts explain how to check window-dependent features");
+  }
   Check(machine::Sha256("") ==
         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "empty SHA-256");
   Check(machine::Sha256("abc") ==
