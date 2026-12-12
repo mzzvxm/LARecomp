@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <thread>
 #include <plume_metal.h>
 #import <Foundation/Foundation.h>
@@ -10,7 +11,13 @@
 
 namespace plume { std::unique_ptr<RenderInterface> CreateMetalInterface(); }
 
-int main(int argc, char**) {
+static float Pattern(int x, int y) {
+  unsigned a=unsigned(x/4)*1664525u+unsigned(y/4)*1013904223u;
+  a^=a>>13; a*=2246822519u; a^=a>>15;
+  return float(a&255u)/255.0f;
+}
+
+int main(int argc, char** argv) {
   @autoreleasepool {
     constexpr unsigned size=128;
     auto api=plume::CreateMetalInterface();
@@ -53,12 +60,15 @@ int main(int argc, char**) {
     in.depth={depth.get(),size,size,plume::RenderFormat::R32_FLOAT};
     in.motion={motion.get(),size,size,plume::RenderFormat::R16G16_FLOAT};
     in.output={output.get(),size,size,plume::RenderFormat::R16G16B16A16_FLOAT};
+    const bool resetEveryFrame=argc>1 && std::strcmp(argv[1],"--reset-each-frame")==0;
+    if (argc>1 && std::strcmp(argv[1],"--wrong-sign")==0) in.motion_scale[0]=-1;
+    if (argc>1 && std::strcmp(argv[1],"--double-scale")==0) in.motion_scale[0]=2;
     for (unsigned frame=0;frame<9;++frame) {
       auto* cp=static_cast<_Float16*>(c.contents); auto* zp=static_cast<float*>(z.contents);
       auto* mp=static_cast<_Float16*>(m.contents);
       for (unsigned y=0;y<size;++y) for (unsigned x=0;x<size;++x) {
         unsigned i=y*size+x;
-        cp[4*i]=(x>=16+frame*8 && x<40+frame*8 && y>=32 && y<96) ? 1 : 0;
+        cp[4*i]=Pattern(int(x)-int(frame)*8,int(y));
         cp[4*i+1]=cp[4*i+2]=0; cp[4*i+3]=1; zp[i]=0.5f; mp[2*i]=-8; mp[2*i+1]=0;
       }
       list->begin();
@@ -71,7 +81,7 @@ int main(int argc, char**) {
           destinationOrigin:MTLOriginMake(0,0,0)];
       };
       upload(c,texture(color),size*8); upload(z,texture(depth),size*4); upload(m,texture(motion),size*4);
-      in.frame_id=frame; in.reset=frame==0 || frame==4 || argc>1;
+      in.frame_id=frame; in.reset=frame==0 || frame==4 || resetEveryFrame;
       if (frame==0) {
         in.render_size[0]=size-1;
         if (backend->Generate(list.get(),in) || backend->Status().failed) return 1;
@@ -85,14 +95,15 @@ int main(int argc, char**) {
         destinationBytesPerImage:size*size*8];
       list->end(); queue->executeCommandLists(list.get()); [cb waitUntilCompleted];
       if (cb.status!=MTLCommandBufferStatusCompleted) { std::puts("GPU command failed"); return 1; }
-      const auto* p=static_cast<const _Float16*>(result.contents); double sum=0,weighted=0;
-      for (unsigned y=16;y<112;++y) for (unsigned x=0;x<size;++x) {
-        double v=p[4*(y*size+x)]; if (!std::isfinite(v)) return 1; sum+=v; weighted+=x*v;
+      const auto* p=static_cast<const _Float16*>(result.contents); double error=0;
+      for (unsigned y=0;y<size;++y) for (unsigned x=0;x<size;++x) {
+        const float v=p[4*(y*size+x)]; if (!std::isfinite(v)) return 1;
+        const int shift=frame==4 ? 0 : 4;
+        error+=std::abs(v-Pattern(int(x)-int(frame)*8+shift,int(y)));
       }
-      std::printf("frame=%u centroid=%.2f\n",frame,sum ? weighted/sum : 0);
-      if (frame==3 && (!sum || std::abs(weighted/sum-47.5)>1.5)) return 1;
-      if (frame==4 && (!sum || std::abs(weighted/sum-59.5)>1.5)) return 1;
-      if (frame==8 && (!sum || std::abs(weighted/sum-87.5)>1.5)) return 1;
+      std::printf("frame=%u known-answer error=%.2f\n",frame,error);
+      // The correct vector measured under 60; wrong sign and doubled scale exceed 600.
+      if ((frame==3 || frame==4 || frame==8) && error>200) return 1;
     }
     auto changed=request;
     changed.render_size[0]=size/2;
