@@ -141,6 +141,10 @@ void TestVisibleDrawPromotesWork() {
   Check(!NormalWorkerPriority(false, false, false), "unrequested list work remains background work");
   Check(NormalWorkerPriority(true, false, false) && NormalWorkerPriority(false, true, false),
         "boot and setup work retain normal priority");
+  Check(VisibleRequestFrame(5, 100, true) == 100,
+        "a speculative pipeline's visible wait starts on promotion");
+  Check(VisibleRequestFrame(5, 100, false) == 5,
+        "a draw's own pipeline request retains its original wait start");
 }
 
 }  // namespace

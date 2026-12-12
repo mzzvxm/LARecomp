@@ -1355,6 +1355,7 @@ plume::RenderPipeline* Pipelines::TakeRequested(const PipelineKey& key, Miss& mi
     if (MaySkip(miss)) {
       if (r.low && !r.promoted) {
         // A copy for the coming MSAA level that a draw already needs: a thread takes it next.
+        r.asked_frame = pipeline_wait::VisibleRequestFrame(r.asked_frame, frame_, r.low);
         r.promoted = true;
         ++stats_.pending_keys;
         if (state == kQueued) {
