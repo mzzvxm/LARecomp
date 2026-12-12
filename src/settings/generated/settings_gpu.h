@@ -841,7 +841,7 @@ class GPUSettings final : public rex::SettingOwner {
     "For comparing what two platforms or builds put in the window at the same frame.", rex::kDebugOnly, rex::kRequiresRestart);
 
   REX_SETTING(std::string, mcla_gpu_frame_generation, "off", "Frame generation: off, fsr31 (AMD FSR 3.1 frame generation, on any graphics card, with or "
-    "without an upscaler) or dlss (NVIDIA DLSS frame generation through Streamline, on an RTX 40 or "
+    "without an upscaler), metalfx (MetalFX frame interpolation on macOS), or dlss (NVIDIA DLSS frame generation through Streamline, on an RTX 40 or "
     "50 series card: 2x, and 3x or 4x on an RTX 50 with mcla_gpu_frame_generation_multiplier; "
     "Streamline presents the frames, and on Vulkan it applies from the next start). An interpolated "
     "frame is made between every two the game renders and "
@@ -853,8 +853,8 @@ class GPUSettings final : public rex::SettingOwner {
     "frame. The frame rate limit counts rendered frames while it runs "
     "(mcla_gpu_frame_generation_fps_limit). Wants a display of 100 Hz or more or a variable refresh "
     "display. Live: it is taken at a frame boundary and the picture may flicker once while the "
-    "window's swap chain is made again. Only offered where the graphics card and the AMD files next "
-    "to the game can run it.");
+    "window's swap chain is made again. Only offered where the graphics card and the selected "
+    "provider can run it.");
 
   REX_SETTING(i32, mcla_gpu_frame_generation_fps_limit, -1, "The frame rate cap while frame generation runs, in frames the game RENDERS a second (twice as "
     "many are shown): -1 is HALF DISPLAY, the default, the floor of 97% of half of the display's "
