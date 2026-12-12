@@ -722,7 +722,7 @@ states = [
 ]
 
 [rows.PM_RxGpuFrameGen]
-hidden_unless = "(live.fsr_frame_generation_listed ?? features.frame_generation.fsr31) || (live.dlss_frame_generation_listed ?? features.frame_generation.dlss) || d.xess_fg_supported || s.mcla_gpu_frame_generation == 'xess'"
+hidden_unless = "(live.metalfx_frame_generation_listed ?? false) || (live.fsr_frame_generation_listed ?? features.frame_generation.fsr31) || (live.dlss_frame_generation_listed ?? features.frame_generation.dlss) || d.xess_fg_supported || s.mcla_gpu_frame_generation == 'xess'"
 states = [
   { when = "s.mcla_gpu_frame_generation == 'xess' && os.name != 'windows'", suffix = " (WINDOWS)", label = "FRAME GEN", reason = "XeSS requires Windows." },
   { when = "s.mcla_gpu_frame_generation == 'xess' && api.name != 'd3d12'", suffix = " (D3D12 ONLY)", label = "FRAME GEN", reason = "Requires Direct3D 12." },
@@ -744,6 +744,7 @@ states = [
 ]
 values = [
   { id = "off", label = "OFF" },
+  { id = "metalfx", label = "METALFX", when = "(live.metalfx_frame_generation_listed ?? false) || s.mcla_gpu_frame_generation == 'metalfx'" },
   { id = "fsr31", label = "FSR 3.1", when = "(live.fsr_frame_generation_listed ?? features.frame_generation.fsr31) || s.mcla_gpu_frame_generation == 'fsr31'", label_rules = [
     { when = "(live.fsr_frame_generation_state ?? 'ok') == 'failed'", label = "FSR 3.1 (FAILED)" },
     { when = "s.mcla_gpu_frame_generation == 'fsr31' && (live.fsr_frame_generation_state ?? 'ok') == 'no_room'", label = "FSR 3.1 (NO ROOM)" },
@@ -768,7 +769,7 @@ values = [
 
 [rows.PM_RxGpuFrameGenFps]
 format = "%.0f"
-hidden_unless = "(live.fsr_frame_generation_listed ?? features.frame_generation.fsr31) || (live.dlss_frame_generation_listed ?? features.frame_generation.dlss) || d.xess_fg_supported || s.mcla_gpu_frame_generation == 'xess'"
+hidden_unless = "(live.metalfx_frame_generation_listed ?? false) || (live.fsr_frame_generation_listed ?? features.frame_generation.fsr31) || (live.dlss_frame_generation_listed ?? features.frame_generation.dlss) || d.xess_fg_supported || s.mcla_gpu_frame_generation == 'xess'"
 states = [
   { when = "!d.frame_gen_available", enabled = false, reason = "Frame generation is off or unavailable." },
 ]

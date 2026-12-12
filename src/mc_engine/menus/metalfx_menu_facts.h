@@ -8,6 +8,20 @@
 
 namespace mcla_menu {
 template <typename ReadAvailability>
+std::optional<larecomp::uiexpr::Value> MetalFxFrameGenerationFact(
+    std::string_view path, std::string_view selected, ReadAvailability read) {
+    using larecomp::uiexpr::Value;
+    if (path == "features.frame_generation.fsr31" || path == "live.fsr_frame_generation_listed") return Value::Bool(false);
+    if (path != "live.metalfx_frame_generation_listed" &&
+        !(selected == "metalfx" && (path == "live.frame_generation_choice_available" ||
+                                    path == "live.frame_generation_applying"))) return std::nullopt;
+    const auto a = read();
+    if (path == "live.metalfx_frame_generation_listed") return Value::Bool(a.probed && (a.available || a.failed));
+    if (path == "live.frame_generation_choice_available") return Value::Bool(a.available);
+    return Value::Bool(!a.failed && !a.no_room && a.available && !a.running);
+}
+
+template <typename ReadAvailability>
 std::optional<larecomp::uiexpr::Value> MetalFxMenuFact(std::string_view path, ReadAvailability read) {
     using larecomp::uiexpr::Value;
     if (path != "live.metalfx_available" && path != "live.metalfx_modes" && path != "live.active_upscaler") return std::nullopt;
