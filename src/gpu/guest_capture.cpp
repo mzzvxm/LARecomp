@@ -885,7 +885,7 @@ void GuestCapture::WriteDraw(const uint8_t* base, uint32_t device, const DrawCap
   const uint8_t* ps_bank = DeviceBytes(base, device, guest::kDevPsConstantBank);
   std::memcpy(payload + layout.vs_indices, c.vs_blocks.data(), c.vs_block_count);
   std::memcpy(payload + layout.ps_indices, c.ps_blocks.data(), c.ps_block_count);
-  static_assert(guest::kConstantBlockBytes == 64);
+  static_assert(guest::kConstantBlockBytes == kDrawConstantBlockBytes);
   CopyChangedConstantBlocks(vs_bank, state.vs_shadow.data(), c.vs_blocks.data(), c.vs_block_count,
                             payload + layout.vs_blocks);
   CopyChangedConstantBlocks(ps_bank, state.ps_shadow.data(), c.ps_blocks.data(), c.ps_block_count,
