@@ -596,6 +596,55 @@ void InstallCrashLoggerAfterRuntime() {
     ArmCrashTest();
 }
 
+#elif defined(__APPLE__)
+
+#include "crash_report_macos.h"
+#include "os/crash_executable_path_macos.h"
+#include "spdlog_console.h"
+
+#include <rex/platform/exception_handler.h>
+#include <ctime>
+#include <cstdlib>
+
+namespace mac = larecomp::crash::mac;
+
+void InstallCrashLogger() {
+    static bool installed = false;
+    if (installed) return;
+    installed = true;
+    const time_t now = time(nullptr);
+    tm local{};
+    localtime_r(&now, &local);
+    const std::string executable = larecomp::os::MacExecutablePath();
+    if (!mac::Install(larecomp::kBuildId, executable.c_str(), static_cast<int>(local.tm_gmtoff),
+                      CrashDialogSuppressed(), &rex::platform::ReportFatalSignal)) {
+        LARECOMP_CRASH_ERROR("Could not install every macOS crash signal handler");
+    }
+    const std::filesystem::path named(rex::GetLogger().file_name.Get());
+    if (named.is_absolute()) mac::SetLogFile(named.string().c_str());
+    larecomp::exitfast::SetNote(&NoteProcessExiting);
+    std::atexit([]() { NoteProcessExiting(); });
+}
+
+void NoteCrashLogFile() {
+    const auto path = LarecompLogFile();
+    if (!path.empty() && !mac::SetLogFile(path.string().c_str())) {
+        LARECOMP_CRASH_WARN("Could not open the macOS crash log {}", path.string());
+    }
+}
+
+void InstallCrashLoggerAfterRuntime() {
+    NoteCrashLogFile();
+    LARECOMP_CRASH_INFO("macOS crash logger active (log {})", LarecompLogFile().string());
+}
+
+void NoteProcessExiting() {
+    static std::atomic<bool> noted{false};
+    if (noted.exchange(true)) return;
+    LARECOMP_CRASH_INFO("Process exiting normally (exit/return from main)");
+    rex::log::Flush();
+}
+
 #else  // another POSIX system: no crash logger
 
 void InstallCrashLogger() {}
@@ -603,14 +652,24 @@ void NoteCrashLogFile() {}
 void InstallCrashLoggerAfterRuntime() {}
 void NoteProcessExiting() {}
 
-#endif  // __linux__
+#endif  // __linux__ / __APPLE__
+
+#if defined(__APPLE__)
+#include "os/crash_executable_path_macos.h"
+#endif
 
 std::filesystem::path ExeDir() {
+#if defined(__APPLE__)
+    const auto executable = larecomp::os::MacExecutablePath();
+    return larecomp::os::MacExecutableDirectory(
+        executable, executable.empty() ? std::filesystem::current_path() : std::filesystem::path());
+#else
     try {
         return std::filesystem::canonical("/proc/self/exe").parent_path();
     } catch (...) {
         return std::filesystem::current_path();
     }
+#endif
 }
 
 #endif
