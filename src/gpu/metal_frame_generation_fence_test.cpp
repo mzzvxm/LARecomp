@@ -20,11 +20,15 @@ int main() {
   if (!history.CanGenerate(true) || history.CanGenerate(false)) {
     std::puts("FAIL: interpolation must be skipped in menus"); return 1;
   }
-  if (!history.SuppressPresent(true) || !history.SuppressPresent(false) || !history.SuppressPresent(false) ||
-      history.SuppressPresent(false) || !history.SuppressPresent(true) || !history.SuppressPresent(false) ||
-      !history.SuppressPresent(false) || history.SuppressPresent(false)) {
-    std::puts("Metal frame interpolation history warm-up failed");
-    return 1;
+  for (unsigned reset=0; reset<2; ++reset) {
+    for (unsigned frame=0; frame<history.kSuppressedFrames; ++frame) {
+      if (!history.SuppressPresent(frame==0)) {
+        std::puts("Metal frame interpolation history warm-up ended early"); return 1;
+      }
+    }
+    if (history.SuppressPresent(false)) {
+      std::puts("Metal frame interpolation history warm-up ended late"); return 1;
+    }
   }
   std::puts("Metal frame-generation fence passed");
   return 0;
