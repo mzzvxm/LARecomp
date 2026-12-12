@@ -1,19 +1,39 @@
 #include "crash_report_macos.h"
+#include <rex/logging/logger.h>
 #include <rex/platform/exception_handler.h>
 #include <rex/platform/process.h>
 
 #include <cstdio>
 #include <cstdlib>
+#include <chrono>
 #include <fstream>
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <sys/mman.h>
+#include <sys/ptrace.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 
 namespace {
-void FallbackExit(int sig) { _exit(200 + sig); }
+std::atomic<bool> flush_entered{false};
+void FlushBufferedLog() {
+  flush_entered.store(true, std::memory_order_release);
+  usleep(100000);  // Keep the first reporter busy while the second thread faults.
+  rex::log::Flush();
+}
+void RefaultSameThread(int, siginfo_t*, void*) {
+  larecomp::crash::mac::FatalSignal(SIGBUS, nullptr, nullptr);
+}
+int chained_fd = -1;
+void FallbackExit(int sig) {
+  if (!larecomp::crash::mac::state.reporting.test(std::memory_order_relaxed)) _exit(200 + sig);
+  if (chained_fd >= 0) {
+    const char byte = 1;
+    (void)write(chained_fd, &byte, 1);
+  }
+}
 void InstallTestFallbacks() {
   struct sigaction action{};
   action.sa_handler = &FallbackExit;
@@ -29,17 +49,18 @@ bool HandleWatchedPage(rex::platform::Exception* ex, void* data) {
 }
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
   using namespace larecomp::crash;
   mac::Report r;
   r.signal = SIGSEGV; r.pc = 0x1234; r.address = 0x20; r.tid = 42; r.pid = 50;
   r.seconds = 0; r.build = "build-id"; r.executable = "/game/app";
+  r.image_base = 0x4000; r.image_slide = 123;
   r.frames[0] = 0x1000; r.frames[1] = 0x2000; r.frame_count = 2;
   char storage[4096]; Text text(storage, sizeof(storage)); mac::Format(text, r);
   const std::string formatted(text.data(), text.size());
   for (const std::string_view expected : {
            "[1970-01-01 00:00:00.000] [error] [larecomp.crash] [t42] !!! CRASH DETECTED !!!",
-           "Build: build-id", "Title memory (sampled): unavailable", "Codigo: 0x0000000B",
+           "Build: build-id", "Main image base: 0x0000000000004000 slide: 123", "Title memory (sampled): unavailable", "Codigo: 0x0000000B",
            "Access violation: ? em 0x0000000000000020", "Faulting instruction:",
            "Stack trace:", "#00 0x0000000000001000", "#01 0x0000000000002000", "Signal: SIGSEGV (11)", "Thread: t42  process 50", "Executable: /game/app"}) {
     if (formatted.find(expected) == std::string::npos) return 1;
@@ -93,6 +114,97 @@ int main() {
   const std::string sdk_log((std::istreambuf_iterator<char>(sdk_file)), {});
   if (sdk_log.find("!!! CRASH DETECTED !!!") == std::string::npos ||
       sdk_log.find("Build: sdk") == std::string::npos) return 22;
+
+  // The second fault must wait for the first report and its buffered log line.
+  const int reset = open(name.c_str(), O_TRUNC | O_WRONLY);
+  if (reset < 0) return 23;
+  close(reset);
+  const pid_t concurrent = fork();
+  if (concurrent == 0) {
+    InstallTestFallbacks();
+    auto sink = rex::log::LogFileSink::Open(name, {});
+    if (!sink) _exit(24);
+    auto guard = rex::GetLogger().AddSink(**sink);
+    if (!mac::Install("concurrent", "/game", 0, true, nullptr, &FlushBufferedLog) ||
+        !mac::SetLogFile(name.c_str())) _exit(25);
+    rex::log::Message message;
+    message.level = rex::log::Level::kInfo;
+    message.category = "test";
+    message.text = "last buffered info line";
+    message.time = std::chrono::system_clock::now();
+    rex::GetLogger().Emit(message);
+    struct stat before{};
+    if (stat(name.c_str(), &before) || before.st_size != 0) _exit(38);
+    std::thread first([] { raise(SIGABRT); });
+    while (!flush_entered.load(std::memory_order_acquire)) usleep(1000);
+    raise(SIGABRT);
+    _exit(26);
+  }
+  if (concurrent < 0 || waitpid(concurrent, &status, 0) != concurrent ||
+      !WIFEXITED(status) || WEXITSTATUS(status) != 128 + SIGABRT) return 27;
+  std::ifstream concurrent_file(name);
+  const std::string concurrent_log((std::istreambuf_iterator<char>(concurrent_file)), {});
+  const auto info = concurrent_log.find("last buffered info line");
+  const auto headline = concurrent_log.find("!!! ABORT DETECTED !!!");
+  if (info == std::string::npos || headline == std::string::npos || info > headline ||
+      concurrent_log.find("Executable: /game") == std::string::npos) return 28;
+  if (argc > 1 && std::string_view(argv[1]) == "--concurrent-only") return 0;
+
+  const auto start = std::chrono::steady_clock::now();
+  const pid_t refault = fork();
+  if (refault == 0) {
+    InstallTestFallbacks();
+    if (!mac::Install("refault", "/game", 0, true, &RefaultSameThread)) _exit(34);
+    raise(SIGABRT);
+    _exit(35);
+  }
+  if (refault < 0 || waitpid(refault, &status, 0) != refault || !WIFEXITED(status) ||
+      WEXITSTATUS(status) != 128 + SIGBUS ||
+      std::chrono::steady_clock::now() - start > std::chrono::seconds(2)) return 36;
+
+  int chain_pipe[2];
+  if (pipe(chain_pipe) != 0) return 39;
+  const pid_t chained = fork();
+  if (chained == 0) {
+    close(chain_pipe[0]);
+    chained_fd = chain_pipe[1];
+    InstallTestFallbacks();
+    if (!mac::Install("chain", "/game", 0, true, nullptr)) _exit(40);
+    raise(SIGABRT);
+    _exit(41);
+  }
+  close(chain_pipe[1]);
+  char chain_byte = 0;
+  const ssize_t chain_read = read(chain_pipe[0], &chain_byte, 1);
+  close(chain_pipe[0]);
+  if (chained < 0 || waitpid(chained, &status, 0) != chained || !WIFEXITED(status) ||
+      WEXITSTATUS(status) != 128 + SIGABRT || chain_read != 1 || chain_byte != 1) return 42;
+
+  // Player path: restore the default and let the original signal terminate.
+  const int clear_player = open(name.c_str(), O_TRUNC | O_WRONLY);
+  if (clear_player < 0) return 29;
+  close(clear_player);
+  const pid_t player = fork();
+  if (player == 0) {
+    // The parent forwards the stopped signal and verifies the termination status.
+    if (ptrace(PT_TRACE_ME, 0, nullptr, 0) != 0) _exit(37);
+    InstallTestFallbacks();
+    if (!mac::Install("player", "/game", 0, false, nullptr) || !mac::SetLogFile(name.c_str())) _exit(30);
+    raise(SIGABRT);
+    _exit(31);
+  }
+  if (player < 0) return 32;
+  for (;;) {
+    if (waitpid(player, &status, 0) != player) return 32;
+    if (!WIFSTOPPED(status)) break;
+    if (ptrace(PT_CONTINUE, player, reinterpret_cast<caddr_t>(1), WSTOPSIG(status)) != 0) return 32;
+  }
+  if (!WIFSIGNALED(status) || WTERMSIG(status) != SIGABRT) return 32;
+  std::ifstream player_file(name);
+  const std::string player_log((std::istreambuf_iterator<char>(player_file)), {});
+  if (player_log.find("PC 0x") == std::string::npos ||
+      player_log.find("PC 0x0000000000000000") != std::string::npos ||
+      player_log.find("#00 0x") == std::string::npos) return 33;
   unlink(name.c_str());
-  std::puts("PASS macOS crash format, fatal signal, and runtime handler chain");
+  std::puts("PASS macOS crash format, concurrent faults, log flush, player signal and runtime handler chain");
 }

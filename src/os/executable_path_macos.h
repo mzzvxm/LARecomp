@@ -16,12 +16,17 @@ inline std::string ResolveExecutablePath(const char* path) {
   return result;
 }
 
+inline std::string ResolveExecutablePathOrOriginal(const char* path) {
+  const std::string resolved = ResolveExecutablePath(path);
+  return resolved.empty() ? std::string(path) : resolved;
+}
+
 inline std::string MacExecutablePath() {
   uint32_t size = 0;
   if (_NSGetExecutablePath(nullptr, &size) != -1 || !size) return {};
   std::vector<char> path(size);
   if (_NSGetExecutablePath(path.data(), &size) != 0) return {};
-  return ResolveExecutablePath(path.data());
+  return ResolveExecutablePathOrOriginal(path.data());
 }
 
 }  // namespace larecomp::os
