@@ -106,7 +106,7 @@
 // Push block (ao_common.hlsli AoPush), this pass's fields:
 //   slots.z    the linear depth image (bindless slot); its lowest bit is the vehicle bit; slots.x, the statistics picture only: the mask's slot;
 //              with flag bit 31 the traced image's slot (the statistics picture's pass has no bit 31)
-//   slots.y    the normal image's bindless slot in the high 16 bits (0: none, the depth's normal; ao_common.hlsli AoNormalAt; the low bits are the host sample, not read here)
+//   slots.y    the normal image's bindless slot in the high 16 bits (0: none, the depth's normal); the low bits hold the cabin mode and bit 15 selects the Bend mask or disables the march for city RT
 //   slots.w    the car's shadow map (bit 28): its bindless slot, one float channel, the depth from the sun (0 nearest, 1 where no part of the car is)
 //   slots2.x   the car's shadow map (bit 28): the slot of its matrix, a 4 x 1 R32G32B32A32_FLOAT texture, texels 0 to 2 the rows that take a
 //              view position to (u, v, depth) (car_shadow_map.h), texel 3 (texel_m, depth_m, size, the world's shadow filter: mode * 256 + the
@@ -115,7 +115,7 @@
 //   slots2.z   flags: bit 24 the skip under the game's own shadow (THE SKIP below); bit 27 a draw that is not the march: the skip's
 //              block pass, or with bit 26 the statistics picture (THE SKIP below); bits 28 to 30 the car's shadow map (above: a map is
 //              bound, the debug view of its term alone, the vehicle march kept on the pixels it covers); the other bits are not read here
-//   slots2.w   for the skip only: the block image's bindless slot (the block pass: the mask's)
+//   slots2.w   for the legacy skip: the block image's bindless slot (the block pass: the mask's); for Bend: the visibility mask's slot, or no slot while city RT is active
 //   sizes.zw   the image's size (this pass's target and the depth image are the same size); sizes.xy, for the skip only:
 //              the mask's size over the image's size over kSkipBlock, per axis
 //   lens.xy    tan of the half field of view; lens.z the ray's length in world units, lens.w the
@@ -645,7 +645,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
 
   // The car's own shadow map (THE CAR'S SHADOW MAP above): the shadow of the car's own parts, exact, and which pixels it is the truth for. A
   // surface this nearly edge-on to the sun gets no contact shadow whatever made it (the weight at the end is 0): the map is not read there.
-  const uint cabin_mode = g_push.slots.y & 0xFFFFu;
+  const uint cabin_mode = g_push.slots.y & 0x7FFFu;
   const bool map_owns = (flags & kCarMapWorldFlag) != 0u;
   const bool map_view = (flags & kCarMapViewFlag) != 0u;
   const bool vehicle = AoIsVehicle(tc);
@@ -695,10 +695,16 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const float inv_steps = 1.0f / float(steps);
   // A vehicle pixel that marches (the map did not take its steps) stores the marked value: THE VEHICLE MARCH'S STIPPLE above. Not one the traced sun ray holds in a
   // shadow: that term is exact and its edge stays crisp (THE MARK AND THE RAY TRACED TERM above). traced_shadow is 0 without the term, so the test is false then.
-  const bool marked = AoIsVehicle(tc) && steps > 0u && traced_shadow < kRtUnmarkedShadow;
+  const bool marked = (g_push.slots.y & kBendFlag) == 0u && AoIsVehicle(tc) && steps > 0u && traced_shadow < kRtUnmarkedShadow;
   // The ground under a vehicle is in its shadow before the ray looks (0 for everything else).
   const bool skip_own_march = CabinCheckMarch(cabin_mode, asuint(tc));
   float shadow = Under(depth_slot, tc, pc, normal, to_sun, size, isize, footprint_unit, noise);
+  if ((g_push.slots.y & kBendFlag) != 0u) {
+    steps = 0u;
+    if (!vehicle && g_push.slots2.w != 0xFFFFFFFFu) {
+      shadow = max(shadow, 1.0f - g_textures[BindlessTexture2DIndex(g_push.slots2.w)].Load(int3(pixel, 0)).x);
+    }
+  }
   for (uint i = 0u; i < steps; ++i) {
     if (shadow >= 0.99f) {
       break;

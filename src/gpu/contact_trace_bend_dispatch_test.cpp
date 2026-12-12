@@ -1,6 +1,7 @@
 // Coverage of Bend's dispatch list, including the shader's pixel projection.
 #include "../../thirdparty/bend-sss/bend_sss_cpu.h"
 #include "contact_trace_bend.h"
+#include "hlsl/ao_contact_flags.hlsli"
 
 #include <algorithm>
 #include <array>
@@ -79,6 +80,16 @@ bool Check(const char* name, std::array<float, 4> light, int width, int height) 
 }  // namespace
 
 int main() {
+  using namespace mcla::gpu::contact_bend;
+  if (mcla::gpu::contact_trace::kBendFlag != 0x8000u ||
+      (mcla::gpu::contact_trace::kBendFlag & 0x7FFFu) != 0u) return 1;
+  if (!Enabled(false, true) || Enabled(true, true) || Enabled(false, false) ||
+      !Dispatch(true, false) || Dispatch(true, true) || Dispatch(false, false) ||
+      Samples(1080, false) != 30 || Samples(1080, true) != 60 ||
+      Samples(2160, false) != 60 || Samples(2160, true) != 120) {
+    std::puts("contact selection or sample count failed");
+    return 1;
+  }
   // A -Z-forward perspective projection with near=0.1 and far=1000. The
   // stored depth reverses its NDC result. Translation must not move the sun.
   const double projection[4][4] = {{2, 0, 0, 0}, {0, 3, 0, 0},

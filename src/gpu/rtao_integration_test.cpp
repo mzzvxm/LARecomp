@@ -156,7 +156,7 @@ void FrameChecks(Checks& checks, const fs::path& gpu) {
   const auto contact = ao.find("RecordContact(", compose_call);
   checks.Expect(trace_call < filter_call && filter_call < visibility && visibility < compose_call &&
                     compose_call < contact && contact != std::string::npos,
-                "AO calls trace, filter, visibility, compose, contact in frame order");
+                "AO calls trace, filter, visibility, compose, then contact composition in frame order");
   // The three spans are real PassTiming marks in rtao.cpp (a name that only a constant or a comment holds puts nothing in the summary), each once, and one closing mark ends the last.
   for (const auto* label : {"rtao trace", "rtao denoise", "rtao compose"}) {
     const std::string literal = "\"" + std::string(label) + "\"";

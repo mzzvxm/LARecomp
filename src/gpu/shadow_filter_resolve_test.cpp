@@ -2,7 +2,7 @@
 //
 //   cmake --build <dir> --target larecomp_shadow_filter_resolve_test, then run src/gpu/larecomp_shadow_filter_resolve_test [<src/gpu dir>] [--print] (a few seconds).
 //
-// THE QUESTION. The other effects that held one pattern without an upscaler now vary it every frame and resolve it with a history (ao.cpp RecordContactHistory, shafts.cpp RecordTemporal, ...). The shadow
+// THE QUESTION. The other effects that held one pattern without an upscaler now vary it every frame and resolve it with a history (the legacy contact path's ao.cpp RecordContactHistory, shafts.cpp RecordTemporal, ...). The shadow
 // filter's disk is a Vogel disk of 16 taps (8 on a Low class by hand) turned per pixel by noise ONLY while an upscaler's history averages it (mode bit 4: shadow_filter.h MakeConstants) and not at all otherwise:
 // every pixel takes the same fixed turn. The options for the frames without an upscaler, each measured here on the model that the variant's own text defines (a straight shadow edge across the disk, the
 // disk's weights 1 - share / 2, taps at the golden angle, point samples: the filter's lit share against the integral of the same weights):
