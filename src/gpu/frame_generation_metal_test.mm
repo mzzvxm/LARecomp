@@ -53,7 +53,7 @@ int main(int argc, char**) {
     in.depth={depth.get(),size,size,plume::RenderFormat::R32_FLOAT};
     in.motion={motion.get(),size,size,plume::RenderFormat::R16G16_FLOAT};
     in.output={output.get(),size,size,plume::RenderFormat::R16G16B16A16_FLOAT};
-    for (unsigned frame=0;frame<4;++frame) {
+    for (unsigned frame=0;frame<9;++frame) {
       auto* cp=static_cast<_Float16*>(c.contents); auto* zp=static_cast<float*>(z.contents);
       auto* mp=static_cast<_Float16*>(m.contents);
       for (unsigned y=0;y<size;++y) for (unsigned x=0;x<size;++x) {
@@ -71,7 +71,7 @@ int main(int argc, char**) {
           destinationOrigin:MTLOriginMake(0,0,0)];
       };
       upload(c,texture(color),size*8); upload(z,texture(depth),size*4); upload(m,texture(motion),size*4);
-      in.frame_id=frame; in.reset=frame==0 || argc>1;
+      in.frame_id=frame; in.reset=frame==0 || frame==4 || argc>1;
       if (frame==0) {
         in.render_size[0]=size-1;
         if (backend->Generate(list.get(),in) || backend->Status().failed) return 1;
@@ -91,6 +91,8 @@ int main(int argc, char**) {
       }
       std::printf("frame=%u centroid=%.2f\n",frame,sum ? weighted/sum : 0);
       if (frame==3 && (!sum || std::abs(weighted/sum-47.5)>1.5)) return 1;
+      if (frame==4 && (!sum || std::abs(weighted/sum-59.5)>1.5)) return 1;
+      if (frame==8 && (!sum || std::abs(weighted/sum-87.5)>1.5)) return 1;
     }
     list->begin();
     id<MTLCommandBuffer> finalBuffer=(__bridge id<MTLCommandBuffer>)(void*)commands->mtl;
