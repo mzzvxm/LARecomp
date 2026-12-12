@@ -2,13 +2,13 @@
 
 namespace mcla::gpu {
 
-// MetalFX needs two encoded frames to prime its history after a reset.
+// A reset can produce three current-frame outputs before interpolation resumes.
 class MetalFrameGenerationHistory {
  public:
   static bool CanGenerate(bool play_view) { return play_view; }
   bool SuppressPresent(bool reset) {
     if (reset) frames_=0;
-    if (frames_<2) { ++frames_; return true; }
+    if (frames_<3) { ++frames_; return true; }
     return false;
   }
  private:
