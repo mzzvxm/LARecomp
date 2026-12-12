@@ -1,13 +1,6 @@
 #pragma once
 
-#include <cstdint>
-
 namespace mcla::gpu {
-
-// The game's vectors are in render pixels; MetalFX reads previous-color pixels.
-inline float MetalFrameGenerationMotionScale(float scale, uint32_t render, uint32_t output) {
-  return render ? scale * float(output) / float(render) : 0.0f;
-}
 
 // A reset can produce three current-frame outputs before interpolation resumes.
 class MetalFrameGenerationHistory {
