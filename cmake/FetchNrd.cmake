@@ -3,6 +3,10 @@
 # holds verified downloads and LARECOMP_NRD_SCRATCH holds writable build copies.
 # LARECOMP_NRD_OFFLINE uses existing inputs only. LARECOMP_NRD_JOBS sets parallelism.
 # LARECOMP_NRD_KEEP_SCRATCH retains the work tree and builds a developer probe after staging.
+# The target writes nrd/toolchain-key.txt under the install root after staging or reuse.
+# A launcher stages it as game/nrd-toolchain-key.txt, beside the executable; the game
+# finds build/nrd itself. LARECOMP_NRD_DIRECTORY and LARECOMP_NRD_TOOLCHAIN_KEY
+# together override that location and key for development.
 #
 set(_nrd_toolchain
     CMAKE_C_COMPILER CMAKE_CXX_COMPILER CMAKE_RC_COMPILER
