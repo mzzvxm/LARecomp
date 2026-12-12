@@ -51,16 +51,23 @@ void CheckDlssCard(const json::Json& doc, std::optional<bool> expected) {
 
 int main(int argc, char** argv) {
   {
+    using namespace mcla::gpu;
+    using namespace mcla::gpu::latency;
     machine::GpuFacts headless;
-    headless.xess_fg = true;
-    headless.xell = true;
-    headless.xell_fg = true;
-    machine::SetHeadlessXessWindowFacts(headless);
-    Check(!headless.xess_fg && !headless.xell && !headless.xell_fg,
-          "headless XeSS and XeLL never retain a previous window verdict");
-    Check(headless.xess_fg_reason == "Start the game once to check" &&
-          headless.xell_reason == "Start the game once to check" && headless.xell_listed == true,
-          "headless facts explain how to check window-dependent features");
+    SetXessFgCapabilityFacts(headless, {.reason = XessFgReason::kReady, .device_max = 3, .maximum = 3});
+    Check(headless.xess_fg == true && headless.xess_fg_maximum == 3,
+          "headless frame generation exports the device probe");
+    const auto nvidia = XellAdapterReason(false, "NVIDIA GeForce RTX 5080");
+    SetXellCapabilityFacts(headless, {.reason = nvidia, .fg_capability = true, .probe_reason = nvidia});
+    Check(headless.xell == false && headless.xell_listed == false && headless.xell_fg == true &&
+          !headless.xell_display_same, "non-Intel hides standalone XeLL while preserving FG capability");
+    const auto intel = XellAdapterReason(true, "Intel Arc Graphics");
+    Check(intel == XellReason::kUnknown && XellAdapterReason(true, "Intel UHD") == XellReason::kDevice,
+          "adapter descriptions distinguish Arc from other Intel devices");
+    SetXellCapabilityFacts(headless, {.reason = XellReason::kReady, .fg_capability = true,
+                                     .probe_reason = XellReason::kReady});
+    Check(headless.xell == true && headless.xell_listed == true && !headless.xell_display_same,
+          "Intel device verdict is fresh while display topology remains unknown");
   }
   {
     machine::GpuFacts fresh;

@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstdint>
 #include <optional>
+#include <string_view>
 
 namespace mcla::gpu::latency {
 
@@ -12,6 +13,11 @@ enum class XellReason : uint8_t {
   kUnknown, kReady, kWindows, kD3d12, kNeedsFg, kDevice, kDriver,
   kFiles, kDisplay, kDisplayUnknown, kFailed, kPending, kNeedsWindow,
 };
+
+constexpr XellReason XellAdapterReason(bool intel, std::string_view name) {
+  return !intel ? XellReason::kNeedsFg : name.find("Arc") == std::string_view::npos
+                                             ? XellReason::kDevice : XellReason::kUnknown;
+}
 
 constexpr bool XellFgProbeAccepted(bool created, XellReason failure) { return created || failure == XellReason::kFailed; }
 
