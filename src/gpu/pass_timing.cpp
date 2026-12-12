@@ -2,6 +2,10 @@
 
 #include "pass_timing.h"
 
+#if defined(LARECOMP_GPU_HAS_METAL)
+#include "metal_pass_hitch.h"
+#endif
+
 #include <algorithm>
 #include <format>
 
@@ -169,6 +173,10 @@ void PassTiming::Harvest(uint32_t slot) {
     ++discarded_;
     return;
   }
+  // Only allocate the per-label census for slow GPU frames. The normal pass
+  // summary still covers every frame while pass timing is enabled.
+  const bool slow_frame = *measured_frame > 50'000'000;
+  metal_pass_hitch::Passes slow_passes(slow_frame ? names_.size() : 0);
 #endif
   for (size_t i = 1; i < labels.size(); ++i) {
     if (t[i] < t[i - 1]) {
@@ -183,6 +191,7 @@ void PassTiming::Harvest(uint32_t slot) {
     const auto ns = metal_timestamp::Duration(metal_clock_[slot], clock_end, t[i], t[i + 1]);
     if (!ns) { ++discarded_; return; }
     elapsed = *ns;
+    if (slow_frame) slow_passes.Add(labels[i], elapsed);
 #endif
     label_ns_[labels[i]] += elapsed;
     const int32_t sample = sample_indices_[labels[i]];
@@ -194,6 +203,11 @@ void PassTiming::Harvest(uint32_t slot) {
   uint64_t elapsed = t[labels.size() - 1] - t[0];
 #if defined(LARECOMP_GPU_HAS_METAL)
   elapsed = *measured_frame;
+  if (slow_frame) {
+    const size_t label = slow_passes.Largest();
+    REXLOG_INFO("[gpu] slow GPU frame {:.3f} ms: largest pass {} {:.3f} ms",
+                double(elapsed) / 1e6, names_[label], double(slow_passes.Total(label)) / 1e6);
+  }
 #endif
   frame_ns_ += elapsed;
   if (frame_samples_ns_.size() < 4096) frame_samples_ns_.push_back(elapsed);

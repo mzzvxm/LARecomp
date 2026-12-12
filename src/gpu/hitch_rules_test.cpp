@@ -3,6 +3,7 @@
 #include "metal_compile_counts.h"
 #include "metal_timestamp.h"
 #include "metal_frame_log_rules.h"
+#include "metal_pass_hitch.h"
 
 #include <cstdio>
 #include <cstring>
@@ -210,6 +211,16 @@ void TestPipelineWarmup() {
   CHECK(tied[131] == &records[130]);
 }
 
+void TestMetalSlowPass() {
+  mcla::gpu::metal_pass_hitch::Passes passes(3);
+  passes.Add(0, 4);
+  passes.Add(1, 3);
+  passes.Add(1, 3);
+  passes.Add(2, 5);
+  CHECK(passes.Largest() == 1);
+  CHECK(passes.Total(1) == 6);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -218,6 +229,7 @@ int main(int argc, char** argv) {
   TestMetalCompileCounts();
   TestMetalTimestamp(argc > 1 && std::strcmp(argv[1], "--bad-timestamp-scale") == 0);
   TestMetalFrameLog();
+  TestMetalSlowPass();
   TestPipelineWarmup();
   std::printf("hitch_rules_test: %d checks, %d failures\n", checks, failures);
   return failures != 0;
