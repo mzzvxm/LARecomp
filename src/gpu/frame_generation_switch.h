@@ -8,7 +8,7 @@
 
 namespace mcla::gpu {
 
-enum class FrameGenerationProvider : uint8_t { kOff, kFsr, kDlss, kXeSS };
+enum class FrameGenerationProvider : uint8_t { kOff, kFsr, kDlss, kXeSS, kMetalFx };
 enum class FrameGenerationChange : uint8_t { kNone, kOn, kOff };
 
 constexpr bool XessDisplayAllowed(PresentTopology topology) {
@@ -27,6 +27,7 @@ constexpr FrameGenerationProvider ReadFrameGenerationProvider(std::string_view s
   if (setting == "fsr31") return FrameGenerationProvider::kFsr;
   if (setting == "dlss") return FrameGenerationProvider::kDlss;
   if (setting == "xess") return FrameGenerationProvider::kXeSS;
+  if (setting == "metalfx") return FrameGenerationProvider::kMetalFx;
   return FrameGenerationProvider::kOff;
 }
 
