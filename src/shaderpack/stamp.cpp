@@ -15,6 +15,7 @@
 #include "shaderpack/hlsl_source.h"
 #include "shaderpack/pack_format.h"
 #include "shaderpack/pack_writer.h"
+#include "shaderpack/variant_pack_format.h"
 
 namespace larecomp::shaderpack {
 
@@ -292,6 +293,58 @@ bool DllMatches(const Stamp& stamp, const std::string& prefix, const std::filesy
 
 }  // namespace
 
+bool CheckVariantStamp(const Stamp& stamp, const VariantStep& step, const std::filesystem::path& out_dir,
+                       uint32_t formats_needed, std::string* why) {
+  const auto fail = [&](std::string reason) { *why = std::move(reason); return false; };
+  const auto expected = step.ExpectedStampLines();
+  for (const StampLine& line : expected) {
+    const std::string* value = stamp.Get(line.key);
+    if (!value || *value != line.value) {
+      return fail(std::format("{} is {} in the stamp, expected {}", line.key,
+                              value ? *value : std::string("missing"), line.value));
+    }
+  }
+  // Informational lines belong either to a known variant or to the pack as a whole.
+  for (const StampLine& line : stamp.lines()) {
+    if (!line.key.starts_with(kStampVariantsPrefix)) continue;
+    bool known = line.key == kStampVariantsFormats || line.key == kStampVariantsMainPackXxh3 ||
+                 line.key == kStampVariantsPackSize || line.key == "variants_pack_xxh3" ||
+                 line.key == "variants_composed" || line.key == "variants_composed_left_out";
+    for (const StampLine& item : expected) {
+      if (line.key == item.key) known = true;
+      if (!item.key.ends_with("_version")) continue;
+      const std::string prefix = item.key.substr(0, item.key.size() - 8);
+      for (const char* suffix : {"_left_out", "_failed_shaders", "_shaders", "_vs_keys"})
+        if (line.key == prefix + suffix) known = true;
+    }
+    if (!known) return fail("unexpected variant stamp line " + line.key);
+  }
+  uint64_t formats = 0, main_xxh3 = 0, pack_xxh3 = 0, size = 0;
+  if (!stamp.GetU64(kStampVariantsFormats, &formats) || (uint32_t(formats) & formats_needed) != formats_needed)
+    return fail("the variant pack lacks a format this start needs");
+  if (!stamp.GetHex(kStampVariantsMainPackXxh3, &main_xxh3) || !stamp.GetHex("pack_xxh3", &pack_xxh3) ||
+      main_xxh3 != pack_xxh3) return fail("the variant pack was built beside another main pack");
+  const auto path = out_dir / kVariantPackFileName;
+  const FileStat file = StatFile(path);
+  if (!file.exists || !stamp.GetU64(kStampVariantsPackSize, &size) || size != file.size)
+    return fail("the variant pack is missing or is not the one in the stamp");
+  std::ifstream input(path, std::ios::binary);
+  std::vector<uint8_t> table(kVariantPackHeaderBytes);
+  if (!input.read(reinterpret_cast<char*>(table.data()), table.size())) return fail("the variant pack header is incomplete");
+  const uint64_t table_size = uint64_t(kVariantPackHeaderBytes) +
+      uint64_t(variant_pack_detail::Get32(table.data() + 8)) * kVariantPackEntryBytes;
+  if (table_size > size || table_size > table.max_size()) return fail("the variant pack entry table is incomplete");
+  table.resize(size_t(table_size));
+  if (!input.read(reinterpret_cast<char*>(table.data() + kVariantPackHeaderBytes),
+                  std::streamsize(table_size - kVariantPackHeaderBytes))) return fail("the variant pack entry table is incomplete");
+  VariantPackExpect expect;
+  expect.formats_needed = formats_needed;
+  ParsedVariantPack parsed;
+  std::string reason;
+  if (!ParseVariantPackTable(table, size, expect, &parsed, &reason)) return fail("the variant pack is invalid: " + reason);
+  return true;
+}
+
 StampCheck CheckStamp(const std::filesystem::path& out_dir, uint32_t formats_needed,
                       const GameFilesQuick& files, const VariantStep* variant_step) {
   StampCheck check;
@@ -379,43 +432,13 @@ StampCheck CheckStamp(const std::filesystem::path& out_dir, uint32_t formats_nee
   check.main_ok = inputs_match && check.formats_ok && !check.content_check_needed;
   if (inputs_match && !check.formats_ok) check.why = "the pack lacks a format this start needs";
 
-  // The variant pack (judged whenever the main pack is the right one for these inputs, so that a build
-  // can tell "only the variant pack is stale" from "everything is").
+  // Judge variants independently when the main inputs match.
   if (!inputs_match) {
     check.variants_ok = false;
   } else if (!variant_step) {
     check.variants_ok = true;
   } else {
-    bool variants_ok = true;
-    const auto variants_stale = [&](std::string why) {
-      if (variants_ok) check.why = std::move(why);
-      variants_ok = false;
-    };
-    for (const StampLine& line : variant_step->ExpectedStampLines()) {
-      const std::string* value = stamp.Get(line.key);
-      if (!value || *value != line.value) {
-        variants_stale(std::format("{} is {} in the stamp, expected {}", line.key,
-                                   value ? *value : std::string("missing"), line.value));
-      }
-    }
-    uint64_t variants_formats = 0;
-    if (!stamp.GetU64(kStampVariantsFormats, &variants_formats) ||
-        (uint32_t(variants_formats) & formats_needed) != formats_needed) {
-      variants_stale("the variant pack lacks a format this start needs");
-    }
-    uint64_t main_xxh3 = 0;
-    uint64_t pack_xxh3 = 0;
-    if (!stamp.GetHex(kStampVariantsMainPackXxh3, &main_xxh3) || !stamp.GetHex("pack_xxh3", &pack_xxh3) ||
-        main_xxh3 != pack_xxh3) {
-      variants_stale("the variant pack was built beside another main pack");
-    }
-    const FileStat variant_pack = StatFile(out_dir / kVariantPackFileName);
-    uint64_t variants_size = 0;
-    if (!variant_pack.exists || !stamp.GetU64(kStampVariantsPackSize, &variants_size) ||
-        variants_size != variant_pack.size) {
-      variants_stale("the variant pack is missing or is not the one in the stamp");
-    }
-    check.variants_ok = variants_ok;
+    check.variants_ok = CheckVariantStamp(stamp, *variant_step, out_dir, formats_needed, &check.why);
   }
   return check;
 }

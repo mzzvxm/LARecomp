@@ -4,8 +4,8 @@
 // ===========================================================================
 // mcla_shaders.stamp is a small key=value text file next to the packs, written LAST, after the
 // packs were moved into place. A pack is used only while every line still matches what is true
-// now, and the check is stat-only (a few file stats, no hashing, no DLL loaded) unless a size or
-// time moved:
+// now. The check reads the variant entry table and file stats, without hashing or loading DLLs
+// unless a size or time moved:
 //
 //   stamp_format, builder_version     the port's own rules (flags, masks, checks, layout): bump
 //                                     kBuilderVersion by hand when they change
