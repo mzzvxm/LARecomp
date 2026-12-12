@@ -50,8 +50,9 @@ struct Sink {
   }
   void Write(const Row& r, std::optional<double> gap, std::optional<double> duration) {
     if (file) {
-      std::fprintf(file, "%d,metal,%lld,%.6f,Metal,%.6f,%.9f,%.6f,%.6f,%.6f,%llu,%d,%d,%d,%d,%llu,%llu,%llu,%.6f,%d\n",
-          getpid(), static_cast<long long>(r.call_ns), r.call_interval, duration.value_or(NAN), r.displayed,
+      const auto display_duration = duration ? std::format("{:.6f}", *duration) : "NA";
+      std::fprintf(file, "%d,metal,%lld,%.6f,Metal,%s,%.9f,%.6f,%.6f,%.6f,%llu,%d,%d,%d,%d,%llu,%llu,%llu,%.6f,%d\n",
+          getpid(), static_cast<long long>(r.call_ns), r.call_interval, display_duration.c_str(), r.displayed,
           r.cpu_frame, r.cpu_work, r.gpu, static_cast<unsigned long long>(r.id), r.generated,
           r.hitch || (gap && *gap > 50.0), r.streaming, r.resize,
           static_cast<unsigned long long>(r.shaders), static_cast<unsigned long long>(r.graphics),
