@@ -30,6 +30,7 @@
 #include "cycles.h"
 #include "hitch.h"
 #include "draw_decode.h"
+#include "draw_constant_copy.h"
 #include "draw_state.h"
 #include "edram.h"
 #include "side_view_ui_map.h"
@@ -884,18 +885,11 @@ void GuestCapture::WriteDraw(const uint8_t* base, uint32_t device, const DrawCap
   const uint8_t* ps_bank = DeviceBytes(base, device, guest::kDevPsConstantBank);
   std::memcpy(payload + layout.vs_indices, c.vs_blocks.data(), c.vs_block_count);
   std::memcpy(payload + layout.ps_indices, c.ps_blocks.data(), c.ps_block_count);
-  for (uint32_t k = 0; k < c.vs_block_count; ++k) {
-    const uint32_t at = c.vs_blocks[k] * guest::kConstantBlockBytes;
-    std::memcpy(payload + layout.vs_blocks + k * guest::kConstantBlockBytes, vs_bank + at,
-                guest::kConstantBlockBytes);
-    std::memcpy(state.vs_shadow.data() + at, vs_bank + at, guest::kConstantBlockBytes);
-  }
-  for (uint32_t k = 0; k < c.ps_block_count; ++k) {
-    const uint32_t at = c.ps_blocks[k] * guest::kConstantBlockBytes;
-    std::memcpy(payload + layout.ps_blocks + k * guest::kConstantBlockBytes, ps_bank + at,
-                guest::kConstantBlockBytes);
-    std::memcpy(state.ps_shadow.data() + at, ps_bank + at, guest::kConstantBlockBytes);
-  }
+  static_assert(guest::kConstantBlockBytes == 64);
+  CopyChangedConstantBlocks(vs_bank, state.vs_shadow.data(), c.vs_blocks.data(), c.vs_block_count,
+                            payload + layout.vs_blocks);
+  CopyChangedConstantBlocks(ps_bank, state.ps_shadow.data(), c.ps_blocks.data(), c.ps_block_count,
+                            payload + layout.ps_blocks);
   state.shadows_valid = true;
   if (c.bank_check) {
     r->flags |= kDrawBankCheck;
