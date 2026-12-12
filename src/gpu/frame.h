@@ -54,6 +54,9 @@
 
 #include <plume_render_interface.h>
 
+#if defined(LARECOMP_GPU_HAS_METAL)
+#include "metal_frame_log.h"
+#endif
 namespace mcla::gpu {
 
 class Device;
@@ -86,6 +89,10 @@ class FrameRing {
     return open_ ? slots_[slot_].lists[slots_[slot_].next_list - 1].get() : nullptr;
   }
   uint32_t slot() const { return slot_; }
+#if defined(LARECOMP_GPU_HAS_METAL)
+  metal_frame_log::Token MetalLog(uint32_t slot) const { return slots_[slot].metal_log; }
+  metal_frame_log::Token TakeMetalLog(uint32_t slot) { return std::move(slots_[slot].metal_log); }
+#endif
   // One token for the open recording, shared by all its batches. Poll on the render
   // thread. Only kComplete proves that GPU work ran and its results are CPU-visible.
   FrameWork TrackWork();
@@ -173,6 +180,9 @@ class FrameRing {
     std::unique_ptr<RetiredObject> object;
   };
   struct Slot {
+#if defined(LARECOMP_GPU_HAS_METAL)
+    metal_frame_log::Token metal_log;
+#endif
     // The frame's batches in recording order; lists[next_list - 1] is the open
     // one while a frame is recorded. Each list owns its allocator/pool, reset
     // by its begin() only after the slot's fence was waited.
