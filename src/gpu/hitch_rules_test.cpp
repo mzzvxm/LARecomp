@@ -149,6 +149,19 @@ void TestMetalFrameLog() {
   const auto next = display.Observe(1.2);
   CHECK(next && *next > 99.99 && *next < 100.01);
   CHECK(!display.Observe(std::numeric_limits<double>::quiet_NaN()));
+
+  struct DisplayRow { double displayed; int frame; };
+  mcla::gpu::metal_frame_log::DisplayOrder<DisplayRow> ordered(2);
+  ordered.Push({3.0, 3});
+  ordered.Push({1.0, 1});
+  CHECK(!ordered.Ready());
+  ordered.Push({2.0, 2});
+  CHECK(ordered.Ready());
+  CHECK(ordered.PopOldest().frame == 1);
+  CHECK(!ordered.Ready());
+  CHECK(ordered.PopOldest().frame == 2);
+  CHECK(ordered.PopOldest().frame == 3);
+  CHECK(ordered.Empty());
 }
 
 void TestPipelineWarmup() {
