@@ -205,7 +205,12 @@ class TemporalSystem;
 class FrameGeneration {
  public:
   // Pairs of present images in flight: one being shown by the pacer, one being painted.
+#if defined(__APPLE__)
+  // Keep a pair available while the previous pair is still being presented.
+  static constexpr uint32_t kSlots = 4;
+#else
   static constexpr uint32_t kSlots = 2;
+#endif
   // Guest frames in a row with nothing generated before the context and the images are released
   // (20 s at 60 fps, as FrameLayers).
   static constexpr uint32_t kReleaseAfterFrames = 1200;
@@ -472,7 +477,11 @@ class FrameGeneration {
 
   // The slots and the hand-over.
   Slot slots_[kSlots];
+#if defined(__APPLE__)
+  bool slot_free_[kSlots] = {true, true, true, true};
+#else
   bool slot_free_[kSlots] = {true, true};
+#endif
   bool slot_images_ready_[kSlots] = {false, false};
   uint32_t slot_cursor_ = 0;
   bool stalled_ = false;         // a wait for a slot ran out: no more waiting until the pacer takes one
