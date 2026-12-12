@@ -5,6 +5,7 @@
 #include <memory>
 
 #include <plume_render_interface.h>
+#include "contact_trace_bend.h"
 #include "host_passes.h"
 
 namespace mcla::gpu {
@@ -20,7 +21,7 @@ class ContactBendPass {
   void Shutdown();
   const HostImage* Record(plume::RenderCommandList* list, PassTiming& timing,
                           const HostImage& linear, const float projection[4],
-                          const std::array<float, 4>& light, unsigned samples);
+                          const std::array<float, 4>& light, unsigned samples, contact_bend::Tuning tuning);
 
  private:
   bool Ensure(const HostImage& linear);

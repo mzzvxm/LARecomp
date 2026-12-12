@@ -4279,14 +4279,14 @@ void ShaderConstantsMatch(const std::string& dir) {
       ++filters;
       at += weight.size();
     }
-    Check(contact.find("const bool marked = AoIsVehicle(tc) && steps > 0u && traced_shadow < kRtUnmarkedShadow;") != std::string::npos &&
+    Check(contact.find("(g_push.slots.y & kBendFlag) == 0u && AoIsVehicle(tc) && steps > 0u && traced_shadow < kRtUnmarkedShadow") != std::string::npos &&
               contact.find("return float4(marked ? visibility - kVehicleMarkOffset : visibility, 0.0f, 0.0f, 0.0f);") != std::string::npos &&
               common.find("bool AoIsMarked(float stored) { return stored < -0.5f; }") != std::string::npos &&
               common.find("float AoUnmarked(float stored) { return AoIsMarked(stored) ? stored + kVehicleMarkOffset : stored; }") != std::string::npos &&
               filters == 2 && common.find("const bool centre_marked = AoIsMarked(centre_stored);") != std::string::npos &&
               common.find("const float centre = AoUnmarked(centre_stored);") != std::string::npos &&
               common.find("const float value = AoUnmarked(stored);") != std::string::npos,
-          "the shaders' mark is the twin's (the march marks a vehicle pixel that took steps and that the ray traced sun term does not hold in a shadow; the filter and its folded twin decode, and weigh two marked pixels by position and depth alone)");
+          "the legacy march marks vehicle pixels that took steps without a traced shadow; Bend leaves them unmarked, and the filters decode the mark");
   }
   // The comb fix (contact_trace.h "the game's sun shadow mask is not a car's"): the apply takes a vehicle's sun visibility as 1 in both its uses of
   // the mask, and the march's skip (and the statistics' twin of it) is not allowed on a vehicle's pixel or beside one.

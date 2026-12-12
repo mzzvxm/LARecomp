@@ -82,7 +82,9 @@ bool Check(const char* name, std::array<float, 4> light, int width, int height) 
 int main() {
   using namespace mcla::gpu::contact_bend;
   if (mcla::gpu::contact_trace::kBendFlag != 0x8000u ||
-      (mcla::gpu::contact_trace::kBendFlag & 0x7FFFu) != 0u) return 1;
+      mcla::gpu::contact_trace::kBendDebugFlag != 0x4000u ||
+      (mcla::gpu::contact_trace::kBendFlag & mcla::gpu::contact_trace::kBendDebugFlag) != 0u ||
+      ((mcla::gpu::contact_trace::kBendFlag | mcla::gpu::contact_trace::kBendDebugFlag) & 0x3FFFu) != 0u) return 1;
   if (!Enabled(false, true) || Enabled(true, true) || Enabled(false, false) ||
       !Dispatch(true, false) || Dispatch(true, true) || Dispatch(false, false) ||
       Samples(1080, false) != 30 || Samples(1080, true) != 60 ||

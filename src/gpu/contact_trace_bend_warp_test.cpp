@@ -402,6 +402,15 @@ int main(int argc, char** argv) {
     rig.Init(argv[1], 60);
     constexpr int width = 191, height = 107;
     std::vector<float> depth(width * height, 0.5f);
+    for (int y = 0; y < height; ++y) for (int x = width / 2; x < width; ++x) depth[y * width + x] = 0.8f;
+    const std::array<float, 4> debug_light{3.0f, 0.0f, 0.1f, 1.0f};
+    const auto edges = rig.Run(width, height, depth, debug_light, 1);
+    const auto waves = rig.Run(width, height, depth, debug_light, 2);
+    const auto [edge_lo, edge_hi] = std::minmax_element(edges.begin(), edges.end());
+    const auto [wave_lo, wave_hi] = std::minmax_element(waves.begin(), waves.end());
+    Require(*edge_lo == 0.0f && *edge_hi == 1.0f && *wave_hi > *wave_lo,
+            "edge-mask and wave-index debug views must expose distinct values");
+    std::fill(depth.begin(), depth.end(), 0.5f);
     for (auto light : {std::array<float, 4>{3.0f, 0.0f, 0.1f, 1.0f},
                        std::array<float, 4>{0.0f, 0.0f, 0.1f, 1.0f},
                        std::array<float, 4>{0.6f, 0.4f, 0.1f, -1.0f}}) {
