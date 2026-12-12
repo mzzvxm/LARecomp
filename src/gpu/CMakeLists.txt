@@ -278,6 +278,8 @@ target_include_directories(larecomp_variant_wait_test PRIVATE ${CMAKE_SOURCE_DIR
 #   cmake --build <dir> --target larecomp_guest_frame_test, then run src/gpu/larecomp_guest_frame_test [<src/gpu dir>] (exit 0 = passed).
 add_executable(larecomp_guest_frame_test EXCLUDE_FROM_ALL guest_frame_test.cpp)
 target_include_directories(larecomp_guest_frame_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
+# The draw constant block copy preserves the packed record and the shadow bank.
+#   cmake --build <dir> --target larecomp_draw_constant_copy_test, then run src/gpu/larecomp_draw_constant_copy_test (exit 0 = passed).
 add_executable(larecomp_draw_constant_copy_test EXCLUDE_FROM_ALL draw_constant_copy_test.cpp)
 target_include_directories(larecomp_draw_constant_copy_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
 # The render-thread pipeline log test checks the rate limit, counts and message formats in sync_build_log.h.
