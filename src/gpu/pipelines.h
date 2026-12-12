@@ -828,7 +828,7 @@ class Pipelines {
   // slower than the guest asked. Until the list is done or kBootSeconds have passed, up to all
   // the processors but one make pipelines at normal priority, and a claim by the render thread
   // has the workers make the entries after it first (FollowRenderThread). Then the extra workers
-  // leave and the others drop to below normal, as with more processors, which never have it.
+  // leave and the others drop to background priority, as with more processors, which never have it.
   std::atomic<bool> boot_mode_{false};
   // The command line prebuild: set before the workers start, not changed while they run. Its
   // workers run at normal priority and drop each pipeline once it is made.
