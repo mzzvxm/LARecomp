@@ -36,28 +36,35 @@ struct Sink {
   uint32_t rows = 0;
   DisplayOrder<Row> pending;
   DisplayCadence cadence;
+  std::optional<Row> previous;
+  std::optional<double> previous_gap;
 
   Sink() {
     const auto path = LarecompLogFolder() / std::format("metal-presents-{}.csv", getpid());
     file = std::fopen(path.string().c_str(), "w");
     if (file) {
-      std::fputs("ProcessID,SwapChainAddress,CPUStartQPC,FrameTime,PresentMode,DisplayedTime,CPUFrameTime,CPUBusy,GPUTime,FrameId,Generated,Hitch,Streaming,Resize,Shaders,GraphicsPipelines,ComputePipelines,DisplayInterval,OutOfOrder\n", file);
-      REXLOG_INFO("[gpu] Metal frame log {}; CPUStartQPC is nanoseconds, DisplayedTime is Metal seconds; GPUTime sums command-buffer durations; display hitches exceed 50 ms", path.string());
+      std::fputs("ProcessID,SwapChainAddress,CPUStartQPC,FrameTime,PresentMode,DisplayedTime,PresentedTime,CPUFrameTime,CPUBusy,GPUTime,FrameId,Generated,Hitch,Streaming,Resize,Shaders,GraphicsPipelines,ComputePipelines,DisplayInterval,OutOfOrder\n", file);
+      REXLOG_INFO("[gpu] Metal frame log {}; CPUStartQPC is nanoseconds, PresentedTime is Metal seconds, DisplayedTime is milliseconds; GPUTime sums command-buffer durations; display hitches exceed 50 ms", path.string());
     }
     else REXLOG_ERROR("[gpu] cannot open Metal frame log {}", path.string());
   }
-  void EmitOldest() {
-    const Row r = pending.PopOldest();
-    const auto gap = cadence.Observe(r.displayed);
+  void Write(const Row& r, std::optional<double> gap, std::optional<double> duration) {
     if (file) {
-      std::fprintf(file, "%d,metal,%lld,%.6f,Metal,%.9f,%.6f,%.6f,%.6f,%llu,%d,%d,%d,%d,%llu,%llu,%llu,%.6f,%d\n",
-          getpid(), static_cast<long long>(r.call_ns), r.call_interval, r.displayed,
+      std::fprintf(file, "%d,metal,%lld,%.6f,Metal,%.6f,%.9f,%.6f,%.6f,%.6f,%llu,%d,%d,%d,%d,%llu,%llu,%llu,%.6f,%d\n",
+          getpid(), static_cast<long long>(r.call_ns), r.call_interval, duration.value_or(NAN), r.displayed,
           r.cpu_frame, r.cpu_work, r.gpu, static_cast<unsigned long long>(r.id), r.generated,
           r.hitch || (gap && *gap > 50.0), r.streaming, r.resize,
           static_cast<unsigned long long>(r.shaders), static_cast<unsigned long long>(r.graphics),
           static_cast<unsigned long long>(r.compute), gap.value_or(NAN), !gap.has_value());
       if (++rows % 120 == 0) std::fflush(file);
     }
+  }
+  void EmitOldest() {
+    Row r = pending.PopOldest();
+    const auto gap = cadence.Observe(r.displayed);
+    if (previous) Write(*previous, previous_gap, DisplayDuration(previous->displayed, r.displayed));
+    previous = std::move(r);
+    previous_gap = gap;
   }
   void Add(Row row) {
     pending.Push(row);
@@ -67,6 +74,7 @@ struct Sink {
   }
   ~Sink() {
     while (!pending.Empty()) EmitOldest();
+    if (previous) Write(*previous, previous_gap, {});
     if (file) std::fclose(file);
   }
 };

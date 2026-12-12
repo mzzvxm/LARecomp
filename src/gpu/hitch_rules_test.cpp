@@ -149,6 +149,10 @@ void TestMetalFrameLog() {
   const auto next = display.Observe(1.2);
   CHECK(next && *next > 99.99 && *next < 100.01);
   CHECK(!display.Observe(std::numeric_limits<double>::quiet_NaN()));
+  const auto duration = mcla::gpu::metal_frame_log::DisplayDuration(1.0, 1.025);
+  CHECK(duration && *duration > 24.99 && *duration < 25.01);
+  CHECK(!mcla::gpu::metal_frame_log::DisplayDuration(1.0, 1.0));
+  CHECK(!mcla::gpu::metal_frame_log::DisplayDuration(1.0, 0.9));
 
   struct DisplayRow { double displayed; int frame; };
   mcla::gpu::metal_frame_log::DisplayOrder<DisplayRow> ordered(2);
