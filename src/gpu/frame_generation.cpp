@@ -878,6 +878,11 @@ FrameGeneration::Generated FrameGeneration::Generate(plume::RenderCommandList* l
     return skip(stats_.not_generated_frame);
   }
   const TemporalSystem::FrameState& fr = temporal_->frame();
+#if defined(LARECOMP_GPU_HAS_METAL)
+  if (!MetalFrameGenerationHistory::CanGenerate(fr.view == temporal::View::kPlay)) {
+    return skip(stats_.not_generated_frame);
+  }
+#endif
   const TemporalMotion::Kept kept = temporal_->motion().kept();
   if (!fr.anchor_ok || !kept.valid || kept.frame != fr.frame || !kept.depth || !kept.motion ||
       !kept.depth->texture || !kept.motion->texture) {
