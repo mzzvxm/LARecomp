@@ -9,6 +9,7 @@ namespace mcla::gpu::contact_trace {
 static const unsigned int kCarMapWorldFlag = 1u << 23;
 // In slots.y, above the cabin mode and below the normal texture slot.
 static const unsigned int kBendFlag = 1u << 15;
+static const unsigned int kBendDebugFlag = 1u << 14;
 
 #ifdef __cplusplus
 }  // namespace mcla::gpu::contact_trace
