@@ -122,6 +122,27 @@ void TestOrderOfSteps() {
   Check(!made_before_raise, "the raise comes before the make-here");
 }
 
+void TestVisibleDrawPromotesWork() {
+  Check(VisibleNext(true, false, false, false, false) == VisibleStep::kQueue,
+        "a visible queued pipeline goes ahead of unrequested list work");
+  Check(VisibleNext(true, false, true, false, false) == VisibleStep::kNone,
+        "a queued pipeline is promoted only once");
+  Check(VisibleNext(false, true, true, false, true) == VisibleStep::kRaise,
+        "a promoted pipeline already being built still raises its worker");
+  Check(VisibleNext(false, true, false, false, false) == VisibleStep::kNone,
+        "a worker that has not published its identity is not marked raised");
+  Check(VisibleNext(false, true, false, false, true) == VisibleStep::kRaise,
+        "a later draw raises the worker after its identity is published");
+  Check(VisibleNext(false, true, false, true, true) == VisibleStep::kNone,
+        "a worker already raised is not raised again");
+  Check(VisibleNext(false, false, false, false, true) == VisibleStep::kNone,
+        "a finished pipeline does not raise its former worker");
+  Check(NormalWorkerPriority(false, false, true), "visible queued work has normal priority");
+  Check(!NormalWorkerPriority(false, false, false), "unrequested list work remains background work");
+  Check(NormalWorkerPriority(true, false, false) && NormalWorkerPriority(false, true, false),
+        "boot and setup work retain normal priority");
+}
+
 }  // namespace
 
 int main() {
@@ -131,6 +152,7 @@ int main() {
   TestUnknownBuilder();
   TestCannotMakeHere();
   TestOrderOfSteps();
+  TestVisibleDrawPromotesWork();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   std::printf(g_failed == 0 ? "RESULT PASS\n" : "RESULT FAIL\n");
   return g_failed == 0 ? 0 : 1;
