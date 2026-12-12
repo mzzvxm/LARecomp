@@ -3153,6 +3153,18 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_pipeline_trace": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"Log the queue and build times of pipelines requested by draws while they are pending. Takes effect on restart.\"",
+  "traits": [
+   "rex::kDebugOnly",
+   "rex::kRequiresRestart"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_ui_sharp_background": {
   "type": "bool",
   "default": "true",

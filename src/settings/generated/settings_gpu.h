@@ -1334,6 +1334,7 @@ class GPUSettings final : public rex::SettingOwner {
     "Read when a frame starts.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_gpu_pipeline_warm, true, "Move costly pipelines that a draw had to wait for earlier in the next start's pipeline cache. Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_pipeline_trace, false, "Log the queue and build times of pipelines requested by draws while they are pending. Takes effect on restart.", rex::kDebugOnly, rex::kRequiresRestart);
 
   REX_SETTING(bool, mcla_gpu_ui_sharp_background, true, "Draw with the original UI shader when its pipeline is ready while the sharper one builds. Live.", rex::kDebugOnly);
 
@@ -2459,6 +2460,7 @@ constinit inline auto& mcla_gpu_online_view_legacy = g_gpu.mcla_gpu_online_view_
 constinit inline auto& mcla_gpu_perf_markers = g_gpu.mcla_gpu_perf_markers;
 constinit inline auto& mcla_gpu_perf_markers_level = g_gpu.mcla_gpu_perf_markers_level;
 constinit inline auto& mcla_gpu_pipeline_warm = g_gpu.mcla_gpu_pipeline_warm;
+constinit inline auto& mcla_gpu_pipeline_trace = g_gpu.mcla_gpu_pipeline_trace;
 constinit inline auto& mcla_gpu_ui_sharp_background = g_gpu.mcla_gpu_ui_sharp_background;
 constinit inline auto& mcla_gpu_pipeline_cache = g_gpu.mcla_gpu_pipeline_cache;
 constinit inline auto& mcla_gpu_vulkan_pipeline_cache = g_gpu.mcla_gpu_vulkan_pipeline_cache;
