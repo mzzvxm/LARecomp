@@ -65,6 +65,13 @@ class DisplayCadence {
   double previous_ = 0;
 };
 
+// PresentMon's DisplayedTime is how long this frame stayed on screen, not
+// the absolute timestamp supplied by Metal's presented callback.
+inline std::optional<double> DisplayDuration(double shown, double next) {
+  if (!std::isfinite(shown) || !std::isfinite(next) || shown <= 0 || next <= shown) return {};
+  return (next - shown) * 1000.0;
+}
+
 // Hold a bounded number of callbacks to allow GPU and display notifications
 // arriving out of order to be written in display order.
 template <typename T>
