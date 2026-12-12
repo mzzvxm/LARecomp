@@ -630,6 +630,8 @@ class GPUSettings final : public rex::SettingOwner {
     "works at half that size). Costs graphics card time, ultra more than high. Also drawn behind the "
     "pause menu and on the map. Live.", rex::Allowed("auto", "off", "high", "ultra"));
 
+  REX_SETTING(bool, mcla_gpu_contact_shadows_legacy, false, "Diagnostic: compare the previous contact shadow march with Bend's screen-space shadows. Live.", rex::kDebugOnly);
+
   REX_SETTING(i32, mcla_gpu_cabin_sun_shadow, 5, "Diagnostic: cockpit sun shadow. 0 keeps original visibility, 1 exempts the car from its own screen-space blockers, 2 exempts its shadow map, 3 exempts its car-only RT sun ray from its own body and tyres, 4 restores part of the combined sun loss, 5 exempts the car from its own contact shadow on all paths. Live.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_gpu_contact_shadows_car_map_march, false, "Diagnostic: with the player's car's own sun shadow map in the frame (car_shadow_map.h), the short march that "
@@ -2273,6 +2275,7 @@ constinit inline auto& mcla_gpu_class = g_gpu.mcla_gpu_class;
 constinit inline auto& mcla_gpu_rt_tier = g_gpu.mcla_gpu_rt_tier;
 constinit inline auto& mcla_gpu_rt_bench = g_gpu.mcla_gpu_rt_bench;
 constinit inline auto& mcla_gpu_contact_shadows = g_gpu.mcla_gpu_contact_shadows;
+constinit inline auto& mcla_gpu_contact_shadows_legacy = g_gpu.mcla_gpu_contact_shadows_legacy;
 constinit inline auto& mcla_gpu_cabin_sun_shadow = g_gpu.mcla_gpu_cabin_sun_shadow;
 constinit inline auto& mcla_gpu_contact_shadows_car_map_march = g_gpu.mcla_gpu_contact_shadows_car_map_march;
 constinit inline auto& mcla_gpu_contact_shadows_car_sun = g_gpu.mcla_gpu_contact_shadows_car_sun;

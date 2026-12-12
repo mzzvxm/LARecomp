@@ -9,7 +9,7 @@
 // resolves the noise:
 //
 //   effect                                   noise                                         resolve without an upscaler                                        where
-//   contact shadows' march                   ray start (blue tile + R2 by the frame)        the occlusion's temporal pass over the filtered contact image      ao.cpp RecordContactHistory
+//   legacy contact shadows' march            ray start (blue tile + R2 by the frame)        the occlusion's temporal pass over the filtered contact image      ao.cpp RecordContactHistory
 //   car traced sun ray, city traced sun rays disc sample (blue tile + R2 by sun_frame)      the same history: the march takes the darker of its shadow and     ao.cpp (the rays go through the march)
 //                                                                                          the ray's, the filter and the history follow
 //   sun shafts                               ray start (blue tile + R2 by the frame)        a reprojected blend of the blurred image with the last frame's     shafts.cpp RecordShafts, shafts_temporal_ps.hlsl

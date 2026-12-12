@@ -1222,8 +1222,8 @@ void TestSources(const std::string& dir) {
               nc::Has(ao, "in.sun_frame = noise_resolve::Varies(plan.upscaler, plan.contact_history || denoise_visibility) ? uint32_t(scene_noise::NoiseIndex(frame_) & 1023) : 0u;") &&
               !nc::Has(ao, "plan.upscaler ? base.slots2[1]"),
           "ao.cpp: the march and traced sun advance for the upscaler or contact history, and the traced sun also advances for v2 visibility denoising");
-  g_check(nc::Has(ao, "plan.contact_history = contact && !upscaler_running && noise_resolve::ResolveOn(larecomp::settings::mcla_gpu_noise_resolve_no_upscaler.Get(), larecomp::settings::mcla_gpu_noise_resolve_contact.Get()) &&\n                         larecomp::settings::mcla_gpu_ao_history.Get() >= 2 &&") &&
-              nc::Has(ao_h, "bool ContactFilterInApply() const { return !contact_history && ao_size::ContactFilterInApply(contact.fast, SizeChoice()); }"),
+  g_check(nc::Has(ao, "plan.contact_history = contact && !plan.contact_bend && !upscaler_running && noise_resolve::ResolveOn(larecomp::settings::mcla_gpu_noise_resolve_no_upscaler.Get(), larecomp::settings::mcla_gpu_noise_resolve_contact.Get()) &&\n                         larecomp::settings::mcla_gpu_ao_history.Get() >= 2 &&") &&
+              nc::Has(ao_h, "bool ContactFilterInApply() const { return !contact_bend && !contact_history && ao_size::ContactFilterInApply(contact.fast, SizeChoice()); }"),
           "the contact history runs only with no temporal upscaler, the switch on, the occlusion's history length 2 or more and no contact debug picture; the filter is a pass of its own then");
   {
     const std::string march = AoFunction(ao, "AmbientOcclusion::RecordContact(");
@@ -1239,7 +1239,9 @@ void TestSources(const std::string& dir) {
             "the contact image's history is the occlusion's own temporal pass (the same pipeline, ao_temporal_ps) over the contact filter's result, in the flag mode of bit 22");
 
     std::string run = AoFunction(ao, "AmbientOcclusion::Run(const ResolveCache::Summary& summary");
-    const size_t decide = run.find("plan.contact_history = noise_resolve::ContactHistoryRuns(plan.contact_history, Pipeline(ms ? kVTemporalMs : kVTemporal) != nullptr);");
+    const std::regex decide_re(R"(plan\.contact_history\s*=\s*plan\.contact_history\s*&&\s*noise_resolve::ContactHistoryRuns\s*\(\s*true\s*,\s*Pipeline\s*\(\s*\w+\s*\?\s*kVTemporalMs\s*:\s*kVTemporal\s*\)\s*!=\s*nullptr\s*\))");
+    std::smatch decision;
+    const size_t decide = std::regex_search(run, decision, decide_re) ? size_t(decision.position()) : std::string::npos;
     const size_t ensure = run.find("EnsureImages(plan)");
     // The cabin hint needs stencil IDs. The optional stencil input elsewhere is passed as data.
     const std::string cabin = "if ((contact || match_gi_samples) && car_frame_ && summary.stencil_slot != kNoSlot)";
@@ -1257,6 +1259,19 @@ void TestSources(const std::string& dir) {
                 Matches(run, std::regex(R"(\bplan\.contact_history\s*(?:[&|^]?=(?!=)))")) == 1 &&
                 !std::regex_search(run, stencil_test) && gated_call && stencil_input && history_returns,
             "ao.cpp: Run keeps the contact history exactly when its pass is made (ContactHistoryRuns, before EnsureImages) and neither it nor RecordContactHistory gives up for a missing stencil plane view");
+    const std::string choose = AoFunction(ao, "AmbientOcclusion::ChooseContactHistory(");
+    const std::regex choice_re(R"(const\s+HistoryUse\s+(\w+)\s*=\s*ChooseContactHistory\s*\(\s*plan\s*\))");
+    std::smatch chosen;
+    const bool choice_used = std::regex_search(history, chosen, choice_re) &&
+        history.find(chosen[1].str() + ".on ? kHistoryFlag : 0u") != std::string::npos &&
+        history.find(chosen[1].str() + ".on ? history_in.slot : depth.slot") != std::string::npos;
+    g_check(choice_used && nc::Has(choose, "h.frame + 1 != frame_") &&
+                nc::Has(choose, "use.on = true;") && nc::Has(choose, "return use;"),
+            "legacy history chooses whether its previous image may be read and uses that decision in the shader flags");
+    g_check(Matches(march, std::regex(R"(\breturn\b)")) == 7 &&
+                nc::Has(march, "if (plan.contact_bend) { if (contact_stat_.texture) passes->ReleaseImage(contact_stat_); return {&contact_raw, vis::Stage::kRaw, sampling}; }") &&
+                nc::Has(march, "if (in_apply) {") && nc::Has(march, "if (!passes->EnsureImage(contact_skip_, block_w, block_h,"),
+            "only the known unavailable, Bend, folded-filter, history and final routes return from contact composition");
 
     const std::string depth_ps = nc::ReadFile(dir + "/hlsl/ao_depth_ps.hlsl");
     g_check(nc::Has(temporal_cs, "const uint slot = g_push.slots2.w;\n  if (slot == kNoSlot) {\n    return 0u;\n  }") &&
@@ -1300,7 +1315,7 @@ void TestSources(const std::string& dir) {
               nc::Has(selfrefl, "info.pattern_phase = uint32_t(scene_noise::NoiseIndex(frame_) & 1023u);"),
           "the cone advances for V2 paint, one ray, an upscaler or legacy history. One-ray paint can keep its legacy history while an upscaler runs");
   // The three histories' images stay over the frames a temporal upscaler takes (HistoryLifetime, asked once a frame in the place that makes the images), and what they hold is stale across the gap
-  g_check(nc::Has(ao, "plan.contact_history_gap = contact && upscaler_running && noise_resolve::ResolveOn(larecomp::settings::mcla_gpu_noise_resolve_no_upscaler.Get(), larecomp::settings::mcla_gpu_noise_resolve_contact.Get()) &&\n                             larecomp::settings::mcla_gpu_ao_history.Get() >= 2 &&") &&
+  g_check(nc::Has(ao, "plan.contact_history_gap = contact && !plan.contact_bend && upscaler_running && noise_resolve::ResolveOn(larecomp::settings::mcla_gpu_noise_resolve_no_upscaler.Get(), larecomp::settings::mcla_gpu_noise_resolve_contact.Get()) &&\n                             larecomp::settings::mcla_gpu_ao_history.Get() >= 2 &&") &&
               nc::Has(ao, "plan.contact_history_keep = ContactHistoryKeep(plan);") && nc::Has(ao, "} else if (!plan.contact_history_keep) {") &&
               nc::Has(ao, "return contact_life_.Frame(plan.contact_history && plan.apply, plan.contact_history_gap && plan.apply, held, size_ok) == noise_resolve::HistoryImages::kKeep;") &&
               nc::Has(ao, "} else if (h.frame + 1 != frame_) {") && nc::Has(ao_h, "noise_resolve::HistoryLifetime contact_life_;"),
