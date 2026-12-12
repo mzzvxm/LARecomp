@@ -147,6 +147,35 @@ void TestVisibleDrawPromotesWork() {
         "a draw's own pipeline request retains its original wait start");
 }
 
+void TestPendingTimes() {
+  Check(FramesWithoutLookup(10, 15, 2) == 4,
+        "frames without a lookup are kept separate from the pending span");
+  Check(FramesWithoutLookup(10, 10, 1) == 0 && FramesWithoutLookup(10, 9, 1) == 0,
+        "same-frame and completed-before-lookup cases cannot underflow");
+  const std::vector<uint64_t> starts{100, 110, 120};
+  Check(FrameAt(starts, 7, 109) == 7 && FrameAt(starts, 7, 110) == 8 &&
+            FrameAt(starts, 7, 125) == 9,
+        "worker completion is assigned to the frame containing its timestamp");
+  const auto queued = SplitPendingTimes(100, 140, 230);
+  Check(queued.queue_us == 40 && queued.build_us == 90 && queued.full_build_us == 90,
+        "a queued draw reports queue and build separately");
+  const auto building = SplitPendingTimes(150, 100, 230);
+  Check(building.queue_us == 0 && building.build_us == 80 && building.full_build_us == 130,
+        "a draw arriving during a build reports both the remaining and whole build");
+  const auto ready = SplitPendingTimes(250, 100, 230);
+  Check(ready.queue_us == 0 && ready.build_us == 0 && ready.full_build_us == 130,
+        "a build that ended before the draw has no remaining wait");
+  const auto claimed = SplitRenderFallback(100, 0, 0, 140, 230);
+  Check(claimed.queue_us == 40 && claimed.worker_us == 0 && claimed.render_us == 90,
+        "a render-thread claim records its queue and own build");
+  const auto parallel = SplitRenderFallback(100, 120, 0, 180, 230);
+  Check(parallel.queue_us == 20 && parallel.worker_us == 60 && parallel.render_us == 50,
+        "a render-thread fallback separates the worker wait from its build");
+  const auto failed = SplitRenderFallback(100, 120, 150, 180, 230);
+  Check(failed.queue_us == 20 && failed.worker_us == 30 && failed.between_us == 30 && failed.render_us == 50,
+        "a completed worker failure is not counted as a continuing build");
+}
+
 }  // namespace
 
 int main() {
@@ -157,6 +186,7 @@ int main() {
   TestCannotMakeHere();
   TestOrderOfSteps();
   TestVisibleDrawPromotesWork();
+  TestPendingTimes();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   std::printf(g_failed == 0 ? "RESULT PASS\n" : "RESULT FAIL\n");
   return g_failed == 0 ? 0 : 1;
