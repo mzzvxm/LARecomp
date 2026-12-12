@@ -190,6 +190,7 @@
 
 #include "ao_common.hlsli"
 #include "ao_contact_flags.hlsli"
+#include "ao_contact_bend.hlsli"
 #include "car_body_shadow_common.hlsli"
 #include "cabin_shadow_rules.hlsli"
 #include "host_pass_samplers.hlsli"
@@ -592,7 +593,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
     return (flags & kStatFlag) != 0u ? SkipStat(position.xy) : SkipBlocks(position.xy);
   }
   if ((g_push.slots.y & kBendDebugFlag) != 0u && g_push.slots2.w != 0xFFFFFFFFu) {
-    return float4(g_textures[BindlessTexture2DIndex(g_push.slots2.w)].Load(int3(pixel, 0)).x, 0.0f, 0.0f, 0.0f);
+    return float4(ContactBendVisibility(g_utextures[BindlessUintTexture2DIndex(g_push.slots2.w)].Load(int3(pixel, 0)).x), 0.0f, 0.0f, 0.0f);
   }
   const float tc = AoLoadLinear(depth_slot, pixel);
   if (tc >= kAoSky * 0.5f || tc >= g_push.extra.y) {
@@ -705,7 +706,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   if ((g_push.slots.y & kBendFlag) != 0u) {
     steps = 0u;
     if (!vehicle && g_push.slots2.w != 0xFFFFFFFFu) {
-      shadow = max(shadow, 1.0f - g_textures[BindlessTexture2DIndex(g_push.slots2.w)].Load(int3(pixel, 0)).x);
+      shadow = max(shadow, 1.0f - ContactBendVisibility(g_utextures[BindlessUintTexture2DIndex(g_push.slots2.w)].Load(int3(pixel, 0)).x));
     }
   }
   for (uint i = 0u; i < steps; ++i) {
