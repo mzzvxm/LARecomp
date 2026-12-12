@@ -94,8 +94,23 @@ int main(int argc, char**) {
       if (frame==4 && (!sum || std::abs(weighted/sum-59.5)>1.5)) return 1;
       if (frame==8 && (!sum || std::abs(weighted/sum-87.5)>1.5)) return 1;
     }
+    auto changed=request;
+    changed.render_size[0]=size/2;
+    backend->Request(changed);
+    for (int i=0;i<200 && !backend->Ready(changed);++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    if (!backend->Ready(changed)) { std::puts("resized context unavailable"); return 1; }
+    list->begin();
+    id<MTLCommandBuffer> changedBuffer=(__bridge id<MTLCommandBuffer>)(void*)commands->mtl;
+    if (backend->Generate(list.get(),in) || backend->Status().failed) return 1;
+    list->end(); queue->executeCommandLists(list.get());
+    [changedBuffer waitUntilCompleted];
+    backend->Request(request);
+    for (int i=0;i<200 && !backend->Ready(request);++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    if (!backend->Ready(request)) { std::puts("restored context unavailable"); return 1; }
     list->begin();
     id<MTLCommandBuffer> finalBuffer=(__bridge id<MTLCommandBuffer>)(void*)commands->mtl;
+    in.frame_id=9; in.reset=true;
+    if (!backend->Generate(list.get(),in)) return 1;
     in.color.format=plume::RenderFormat::R32_FLOAT;
     if (backend->Generate(list.get(),in) || !backend->Status().failed) return 1;
     list->end(); queue->executeCommandLists(list.get());
