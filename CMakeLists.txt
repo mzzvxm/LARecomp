@@ -406,7 +406,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/server_browser/browser_join.cpp
     src/mc_engine/online/server_browser/join_server.cpp
     src/mc_engine/online/server_browser/browser_ui.cpp
-    # Online identity (F7): the key that owns the gamertag, its XUID, the
+    # Online identity (F8): the key that owns the gamertag, its XUID, the
     # nick proof to relays that check, backup and recovery code.
     # (identity_core, identity_net and identity_rename are the SDK-free halves larecomp_online_tool links too.)
     src/mc_engine/online/identity/identity_core.cpp
@@ -1259,12 +1259,28 @@ else()
     if(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
         rexglue_setup_target(larecomp)
         # Keep the choice local to the executable, including when using the public archive.
-        option(LARECOMP_GUIDE "Offer optional RexLiveless account sign-in in Online Identity (F8)" OFF)
-        target_sources(larecomp PRIVATE src/mc_engine/online/identity/xb_https.cpp)
-        if(LARECOMP_GUIDE AND WIN32)
-            set_property(SOURCE src/mc_engine/online/identity/xb_https.cpp APPEND PROPERTY COMPILE_DEFINITIONS LARECOMP_HAS_GUIDE)
-        elseif(LARECOMP_GUIDE)
-            message(STATUS "xb.live sign-in is disabled because the SDK's online client is Windows-only")
+        option(LARECOMP_XB_LIVE "Offer optional xb.live sign-in in Online Identity (F8)" OFF)
+        add_library(larecomp_xb_https STATIC src/mc_engine/online/identity/xb_https.cpp)
+        target_link_libraries(larecomp PRIVATE larecomp_xb_https)
+        if(LARECOMP_XB_LIVE)
+            if(WIN32)
+                set(_xb_transport winhttp)
+            else()
+                find_package(CURL REQUIRED)
+                set(_xb_transport CURL::libcurl)
+            endif()
+            target_compile_definitions(larecomp_xb_https PRIVATE LARECOMP_HAS_XB_LIVE)
+            target_link_libraries(larecomp_xb_https PRIVATE ${_xb_transport})
+
+            # Run with identity/xb_https_test.py. Only this executable can talk to the loopback fixture.
+            add_executable(larecomp_xb_https_test EXCLUDE_FROM_ALL
+                src/mc_engine/online/identity/xb_https.cpp
+                src/mc_engine/online/identity/xb_https_test.cpp)
+            target_compile_definitions(larecomp_xb_https_test PRIVATE LARECOMP_HAS_XB_LIVE LARECOMP_XB_HTTPS_TEST)
+            target_link_libraries(larecomp_xb_https_test PRIVATE ${_xb_transport})
+            if(Threads_FOUND)
+                target_link_libraries(larecomp_xb_https_test PRIVATE Threads::Threads)
+            endif()
         endif()
     endif()
     if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -2011,12 +2027,15 @@ else()
     add_executable(larecomp_xb_live_test EXCLUDE_FROM_ALL
         src/mc_engine/online/identity/xb_live_test.cpp
         src/mc_engine/online/identity/xb_live.cpp
+        src/mc_engine/online/leaderboards/lb_protocol.cpp
+        src/mc_engine/online/rate_my_ride/rmr_protocol.cpp
         src/mc_engine/online/rate_my_ride/rmr_net.cpp
         src/mc_engine/cinematic/director/json.cpp)
     target_include_directories(larecomp_xb_live_test PRIVATE src)
     if(WIN32)
         target_link_libraries(larecomp_xb_live_test PRIVATE ws2_32)
-    else()
+    endif()
+    if(Threads_FOUND)
         target_link_libraries(larecomp_xb_live_test PRIVATE Threads::Threads)
     endif()
 
