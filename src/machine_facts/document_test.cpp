@@ -62,6 +62,23 @@ int main(int argc, char** argv) {
           headless.xell_reason == "Start the game once to check" && headless.xell_listed == true,
           "headless facts explain how to check window-dependent features");
   }
+  {
+    machine::GpuFacts fresh;
+    fresh.xess = true;
+    fresh.xess_reason = "stale";
+    mcla::gpu::UpscalerAvailability status;
+    machine::SetXessSrCapabilityFacts(fresh, status);
+    Check(!fresh.xess && !fresh.xess_reason, "an unfinished probe clears stale XeSS facts");
+    status.xess_probe_enabled = status.xess_probed = true;
+    status.xess_reason = mcla::gpu::XeSSSrReason::kDriver;
+    machine::SetXessSrCapabilityFacts(fresh, status);
+    Check(fresh.xess == false && fresh.xess_reason == "Update the graphics driver",
+          "a fresh refusal exports its actual reason");
+    status.xess_available = true;
+    status.xess_reason = mcla::gpu::XeSSSrReason::kNone;
+    machine::SetXessSrCapabilityFacts(fresh, status);
+    Check(fresh.xess == true && !fresh.xess_reason, "a fresh successful probe clears the refusal");
+  }
   Check(machine::Sha256("") ==
         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "empty SHA-256");
   Check(machine::Sha256("abc") ==

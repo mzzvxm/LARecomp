@@ -2,8 +2,21 @@
 
 #include "document.h"
 #include "gpu/latency_xell_status.h"
+#include "gpu/gpu.h"
 
 namespace larecomp::machine {
+
+inline void SetXessSrCapabilityFacts(GpuFacts& out, const mcla::gpu::UpscalerAvailability& upscalers) {
+  using namespace mcla::gpu;
+  if (upscalers.xess_probe_enabled && upscalers.xess_probed) {
+    out.xess = upscalers.CanRun(Upscaler::kXeSS);
+    const char* reason = XeSSSrReasonText(upscalers.xess_reason);
+    out.xess_reason = *reason ? std::optional{std::string(reason)} : std::nullopt;
+  } else {
+    out.xess.reset();
+    out.xess_reason.reset();
+  }
+}
 
 inline void SetXessFgCapabilityFacts(GpuFacts& out, const mcla::gpu::XessFgAvailability& fg) {
   using namespace mcla::gpu;
