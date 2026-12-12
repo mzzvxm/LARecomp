@@ -124,6 +124,61 @@ int main(int argc, char** argv) {
     if (backend->Generate(list.get(),in) || backend->Status().failed) return 1;
     list->end(); queue->executeCommandLists(list.get());
     [changedBuffer waitUntilCompleted];
+    // The first frame at a new size must contain the new scene, not old history.
+    constexpr unsigned half=64;
+    changed.generation_size[0]=changed.generation_size[1]=half;
+    changed.render_size[0]=changed.render_size[1]=half;
+    backend->Request(changed);
+    for (int i=0;i<200 && !backend->Ready(changed);++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    if (!backend->Ready(changed)) return 1;
+    auto small=[&](plume::RenderFormat format, plume::RenderTextureFlags flags=plume::RenderTextureFlag::NONE) {
+      return device->createTexture(plume::RenderTextureDesc::Texture2D(half,half,1,format,flags));
+    };
+    auto smallColor=small(plume::RenderFormat::R16G16B16A16_FLOAT);
+    auto smallDepth=small(plume::RenderFormat::R32_FLOAT);
+    auto smallMotion=small(plume::RenderFormat::R16G16_FLOAT);
+    auto smallOutput=device->createTexture(plume::RenderTextureDesc::ColorTarget(half,half,
+        plume::RenderFormat::R16G16B16A16_FLOAT,{},nullptr,plume::RenderTextureFlag::UNORDERED_ACCESS));
+    id<MTLBuffer> smallPixels=[native newBufferWithLength:half*half*8 options:MTLResourceStorageModeShared];
+    id<MTLBuffer> smallReadback=[native newBufferWithLength:half*half*8 options:MTLResourceStorageModeShared];
+    id<MTLBuffer> smallAux=[native newBufferWithLength:half*half*4 options:MTLResourceStorageModeShared];
+    if (!smallColor || !smallDepth || !smallMotion || !smallOutput || !smallPixels || !smallReadback || !smallAux) return 1;
+    std::memset(smallAux.contents,0,half*half*4);
+    auto* pixels=static_cast<_Float16*>(smallPixels.contents);
+    for (unsigned i=0;i<half*half;++i) { pixels[4*i]=0; pixels[4*i+1]=0.75f; pixels[4*i+2]=0; pixels[4*i+3]=1; }
+    auto resized=in;
+    resized.render_size[0]=resized.render_size[1]=half;
+    resized.generation_size[0]=resized.generation_size[1]=half;
+    resized.color={smallColor.get(),half,half,plume::RenderFormat::R16G16B16A16_FLOAT};
+    resized.depth={smallDepth.get(),half,half,plume::RenderFormat::R32_FLOAT};
+    resized.motion={smallMotion.get(),half,half,plume::RenderFormat::R16G16_FLOAT};
+    resized.output={smallOutput.get(),half,half,plume::RenderFormat::R16G16B16A16_FLOAT};
+    // A new context must clear history even when the caller does not request it.
+    resized.frame_id=0; resized.reset=false;
+    list->begin();
+    id<MTLCommandBuffer> resizedBuffer=(__bridge id<MTLCommandBuffer>)(void*)commands->mtl;
+    commands->checkActiveBlitEncoder();
+    id<MTLBlitCommandEncoder> resizedBlit=(__bridge id<MTLBlitCommandEncoder>)(void*)commands->activeBlitEncoder;
+    [resizedBlit copyFromBuffer:smallPixels sourceOffset:0 sourceBytesPerRow:half*8 sourceBytesPerImage:half*half*8
+                    sourceSize:MTLSizeMake(half,half,1) toTexture:texture(smallColor) destinationSlice:0
+              destinationLevel:0 destinationOrigin:MTLOriginMake(0,0,0)];
+    for (id<MTLTexture> target in @[texture(smallDepth),texture(smallMotion)])
+      [resizedBlit copyFromBuffer:smallAux sourceOffset:0 sourceBytesPerRow:half*4 sourceBytesPerImage:half*half*4
+                      sourceSize:MTLSizeMake(half,half,1) toTexture:target destinationSlice:0
+                destinationLevel:0 destinationOrigin:MTLOriginMake(0,0,0)];
+    if (!backend->Generate(list.get(),resized)) return 1;
+    commands->checkActiveBlitEncoder();
+    resizedBlit=(__bridge id<MTLBlitCommandEncoder>)(void*)commands->activeBlitEncoder;
+    [resizedBlit copyFromTexture:texture(smallOutput) sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0)
+                     sourceSize:MTLSizeMake(half,half,1) toBuffer:smallReadback destinationOffset:0
+         destinationBytesPerRow:half*8 destinationBytesPerImage:half*half*8];
+    list->end(); queue->executeCommandLists(list.get()); [resizedBuffer waitUntilCompleted];
+    if (resizedBuffer.status!=MTLCommandBufferStatusCompleted) return 1;
+    const auto* observed=static_cast<const _Float16*>(smallReadback.contents);
+    for (unsigned i=0;i<half*half;++i)
+      if (std::abs(float(observed[4*i]))>0.05f || std::abs(float(observed[4*i+1])-0.75f)>0.05f ||
+          std::abs(float(observed[4*i+2]))>0.05f) { std::puts("resized frame has stale or wrong pixels"); return 1; }
+    std::puts("resized frame matches the new scene");
     backend->Request(request);
     for (int i=0;i<200 && !backend->Ready(request);++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
     if (!backend->Ready(request)) { std::puts("restored context unavailable"); return 1; }
