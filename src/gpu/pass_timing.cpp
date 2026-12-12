@@ -220,6 +220,13 @@ void PassTiming::Harvest(uint32_t slot) {
     const size_t label = slow_passes.Largest();
     REXLOG_INFO("[gpu] slow GPU frame {:.3f} ms: largest pass {} {:.3f} ms",
                 double(elapsed) / 1e6, names_[label], double(slow_passes.Total(label)) / 1e6);
+    if (elapsed > 80'000'000) {
+      std::string top;
+      for (const size_t i : slow_passes.Top(5)) {
+        top += std::format(" | {} {:.3f} ms", names_[i], double(slow_passes.Total(i)) / 1e6);
+      }
+      REXLOG_INFO("[gpu] slow GPU frame {:.3f} ms: top passes{}", double(elapsed) / 1e6, top);
+    }
   }
 #endif
   frame_ns_ += elapsed;

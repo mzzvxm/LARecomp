@@ -219,6 +219,12 @@ void TestMetalSlowPass() {
   passes.Add(2, 5);
   CHECK(passes.Largest() == 1);
   CHECK(passes.Total(1) == 6);
+  CHECK(passes.Top(2) == std::vector<size_t>({1, 2}));
+  CHECK(passes.Top(0).empty());
+  mcla::gpu::metal_pass_hitch::Passes tied(3);
+  tied.Add(2, 4);
+  tied.Add(1, 4);
+  CHECK(tied.Top(3) == std::vector<size_t>({1, 2}));
 }
 
 }  // namespace
