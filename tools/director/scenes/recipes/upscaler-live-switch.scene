@@ -1,6 +1,0 @@
-# Compare the current view before and after two live upscaler changes.
-scene upscaler-live-switch
-at 0 set mcla_gpu_upscaler metalfx
-at 10 set mcla_gpu_upscaler off
-at 20 set mcla_gpu_upscaler metalfx
-end 32
