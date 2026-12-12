@@ -26,9 +26,8 @@ void FinishCpu(const Token& frame, uint64_t id, double frame_ms, double work_ms,
                bool hitch, bool streaming, bool resize, uint64_t shaders,
                uint64_t graphics, uint64_t compute);
 PresentToken PreparePresent(const Token& frame, plume::RenderTexture* drawable,
-                            bool generated, double copy_gpu_ms, uint32_t width, uint32_t height);
+                            bool generated, const CopyToken& copy, uint32_t width, uint32_t height);
 void CompletePresent(const PresentToken& present, bool accepted);
 CopyToken TrackCopy(plume::RenderCommandList* list);
-double CopyMilliseconds(const CopyToken& copy);
 
 }  // namespace mcla::gpu::metal_frame_log
