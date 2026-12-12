@@ -11,6 +11,7 @@
 #include <rex/logging/log_category.h>
 #include <unistd.h>
 
+#include "exit_fast.h"
 #include "metal_frame_log_rules.h"
 #include "spdlog_console.h"
 
@@ -60,8 +61,7 @@ struct Sink {
       if (++rows % 120 == 0) std::fflush(file);
     }
   }
-  void EmitOldest() {
-    Row r = pending.PopOldest();
+  void Emit(Row r) {
     const auto gap = cadence.Observe(r.displayed);
     if (previous) Write(*previous, previous_gap, DisplayDuration(previous->displayed, r.displayed));
     previous = std::move(r);
@@ -71,18 +71,36 @@ struct Sink {
     pending.Push(row);
     // Callbacks are asynchronous. Keep a bounded window before ordering by the
     // time actually shown; an even later callback is marked out of order.
-    if (pending.Ready()) EmitOldest();
+    if (pending.Ready()) Emit(pending.PopOldest());
+  }
+  void Finish() {
+    pending.Drain([this](Row row) { Emit(std::move(row)); });
+    if (previous) {
+      Write(*previous, previous_gap, {});
+      previous.reset();
+      previous_gap.reset();
+    }
+    if (file) std::fflush(file);
   }
   ~Sink() {
-    while (!pending.Empty()) EmitOldest();
-    if (previous) Write(*previous, previous_gap, {});
+    Finish();
     if (file) std::fclose(file);
   }
 };
 
+void FlushForExit();
+
 std::shared_ptr<Sink> GetSink() {
   static auto sink = std::make_shared<Sink>();
+  static const bool registered = larecomp::exitfast::AddFlush("Metal frame log", &FlushForExit);
+  if (!registered) REXLOG_ERROR("[gpu] cannot register Metal frame log exit flush");
   return sink;
+}
+
+void FlushForExit() {
+  const auto sink = GetSink();
+  std::lock_guard lock(sink->mutex);
+  sink->Finish();
 }
 }  // namespace
 
