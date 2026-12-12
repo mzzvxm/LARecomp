@@ -21,7 +21,7 @@ constexpr uint64_t Key(unsigned variant) {
   return HostPrecache::Key(HostPrecache::kAmbientOcclusion, kVariantBase + variant);
 }
 constexpr const char* kNames[] = {"contact depth prepare", "contact bend 24", "contact bend 30", "contact bend 40",
-                                  "contact bend 60", "contact bend 80", "contact bend 120", "contact bend resolve"};
+                                  "contact bend 60", "contact bend 80", "contact bend 120"};
 bool HasWaveVote(Device& device) {
 #if defined(LARECOMP_GPU_HAS_VULKAN)
   if (ActiveBackend() == Backend::kVulkan) {
@@ -87,16 +87,15 @@ bool ContactBendPass::Initialize(Device& device, FrameRing& frames, HostPasses& 
                                   MCLA_GPU_HOST_SHADER_BLOB(ao_bend_40_cs),
                                   MCLA_GPU_HOST_SHADER_BLOB(ao_bend_60_cs),
                                   MCLA_GPU_HOST_SHADER_BLOB(ao_bend_80_cs),
-                                  MCLA_GPU_HOST_SHADER_BLOB(ao_bend_120_cs),
-                                  MCLA_GPU_HOST_SHADER_BLOB(ao_bend_resolve_cs)};
+                                  MCLA_GPU_HOST_SHADER_BLOB(ao_bend_120_cs)};
   for (unsigned i = 0; i < shaders_.size(); ++i) {
     shaders_[i] = passes.CreateShader(blobs[i].data, blobs[i].size, blobs[i].name);
     if (!shaders_[i]) return false;
     if (listed_at_start) {
       listed_[i] = passes.precache().Add(Key(i), kNames[i], [this, i] {
         return device_->CreateComputePipeline({i == 0 ? prepare_layout_.get() : shadow_layout_.get(),
-                                               shaders_[i].get(), i == 0 || i == 7 ? 8u : 64u,
-                                               i == 0 || i == 7 ? 8u : 1u, 1}, kNames[i]);
+                                               shaders_[i].get(), i == 0 ? 8u : 64u,
+                                               i == 0 ? 8u : 1u, 1}, kNames[i]);
       });
     }
   }
@@ -108,8 +107,8 @@ plume::RenderPipeline* ContactBendPass::Pipeline(unsigned variant) {
   if (failed_[variant]) return nullptr;
   auto make = [this, variant] {
     return device_->CreateComputePipeline({variant == 0 ? prepare_layout_.get() : shadow_layout_.get(),
-                                           shaders_[variant].get(), variant == 0 || variant == 7 ? 8u : 64u,
-                                           variant == 0 || variant == 7 ? 8u : 1u, 1}, kNames[variant]);
+                                           shaders_[variant].get(), variant == 0 ? 8u : 64u,
+                                           variant == 0 ? 8u : 1u, 1}, kNames[variant]);
   };
   auto& cache = passes_->precache();
   if (!listed_[variant]) {
@@ -125,10 +124,8 @@ plume::RenderPipeline* ContactBendPass::Pipeline(unsigned variant) {
 void ContactBendPass::RetireSets() {
   if (frames_ && prepare_set_) frames_->Retire(std::move(prepare_set_));
   if (frames_ && shadow_set_) frames_->Retire(std::move(shadow_set_));
-  if (frames_ && resolve_set_) frames_->Retire(std::move(resolve_set_));
   prepare_set_.reset();
   shadow_set_.reset();
-  resolve_set_.reset();
   linear_serial_ = 0;
 }
 
@@ -136,22 +133,17 @@ bool ContactBendPass::Ensure(const HostImage& linear) {
   if (linear_serial_ != linear.serial || depth_.width != linear.width || depth_.height != linear.height) RetireSets();
   constexpr auto flags = plume::RenderTextureFlag::STORAGE | plume::RenderTextureFlag::UNORDERED_ACCESS;
   if (!passes_->EnsureImage(depth_, linear.width, linear.height, plume::RenderFormat::R32_FLOAT, "contact stored depth", flags) ||
-      !passes_->EnsureImage(atomic_shadow_, linear.width, linear.height, plume::RenderFormat::R32_UINT, "contact atomic mask", flags) ||
-      !passes_->EnsureImage(shadow_, linear.width, linear.height, plume::RenderFormat::R32_FLOAT, "contact bend mask", flags)) return false;
+      !passes_->EnsureImage(atomic_shadow_, linear.width, linear.height, plume::RenderFormat::R32_UINT, "contact atomic mask", flags)) return false;
   if (!prepare_set_) {
     prepare_set_ = device_->CreateDescriptorSet(prepare_set_builder_, 3, 0, "contact depth set");
     shadow_set_ = device_->CreateDescriptorSet(shadow_set_builder_, 2, 1, "contact bend set");
-    resolve_set_ = device_->CreateDescriptorSet(shadow_set_builder_, 2, 1, "contact resolve set");
-    if (!prepare_set_ || !shadow_set_ || !resolve_set_) { RetireSets(); return false; }
+    if (!prepare_set_ || !shadow_set_) { RetireSets(); return false; }
     prepare_set_->setTexture(0, linear.texture.get(), plume::RenderTextureLayout::SHADER_READ, linear.view.get());
     prepare_set_->setTexture(1, depth_.texture.get(), plume::RenderTextureLayout::GENERAL, depth_.view.get());
     prepare_set_->setTexture(2, atomic_shadow_.texture.get(), plume::RenderTextureLayout::GENERAL, atomic_shadow_.view.get());
     shadow_set_->setTexture(0, depth_.texture.get(), plume::RenderTextureLayout::SHADER_READ, depth_.view.get());
     shadow_set_->setSampler(1, border_sampler_.get());
     shadow_set_->setTexture(2, atomic_shadow_.texture.get(), plume::RenderTextureLayout::GENERAL, atomic_shadow_.view.get());
-    resolve_set_->setTexture(0, atomic_shadow_.texture.get(), plume::RenderTextureLayout::SHADER_READ, atomic_shadow_.view.get());
-    resolve_set_->setSampler(1, border_sampler_.get());
-    resolve_set_->setTexture(2, shadow_.texture.get(), plume::RenderTextureLayout::GENERAL, shadow_.view.get());
     linear_serial_ = linear.serial;
   }
   return true;
@@ -165,8 +157,7 @@ const HostImage* ContactBendPass::Record(plume::RenderCommandList* list, PassTim
                            samples <= 60 ? 4 : samples <= 80 ? 5 : 6;
   auto* prepare = Pipeline(0);
   auto* bend = Pipeline(variant);
-  auto* resolve = Pipeline(7);
-  if (!prepare || !bend || !resolve || !Ensure(linear)) return nullptr;
+  if (!prepare || !bend || !Ensure(linear)) return nullptr;
   using Layout = plume::RenderTextureLayout;
   namespace Stage = plume::RenderBarrierStage;
   const plume::RenderTextureBarrier prepare_barriers[] = {{linear.texture.get(), Layout::SHADER_READ},
@@ -211,22 +202,16 @@ const HostImage* ContactBendPass::Record(plume::RenderCommandList* list, PassTim
       list->barriers(Stage::COMPUTE, plume::RenderTextureBarrier(atomic_shadow_.texture.get(), Layout::GENERAL));
     }
   }
-  const plume::RenderTextureBarrier resolve_barriers[] = {{atomic_shadow_.texture.get(), Layout::SHADER_READ},
-                                                          {shadow_.texture.get(), Layout::GENERAL}};
-  list->barriers(Stage::COMPUTE, resolve_barriers, 2);
+  // The contact pixel shader reads the positive float bits through the uint
+  // bindless view, so the integer mask can be consumed without a resolve.
+  list->barriers(Stage::GRAPHICS, plume::RenderTextureBarrier(atomic_shadow_.texture.get(), Layout::SHADER_READ));
   atomic_shadow_.layout = Layout::SHADER_READ;
-  timing.Mark(list, "ao contact bend resolve");
-  list->setComputeDescriptorSet(resolve_set_.get(), 0);
-  list->setPipeline(resolve);
-  list->dispatch((linear.width + 7) / 8, (linear.height + 7) / 8, 1);
-  list->barriers(Stage::GRAPHICS, plume::RenderTextureBarrier(shadow_.texture.get(), Layout::SHADER_READ));
-  shadow_.layout = Layout::SHADER_READ;
-  return &shadow_;
+  return &atomic_shadow_;
 }
 
 void ContactBendPass::Release() {
   RetireSets();
-  if (passes_) { passes_->ReleaseImage(depth_); passes_->ReleaseImage(atomic_shadow_); passes_->ReleaseImage(shadow_); }
+  if (passes_) { passes_->ReleaseImage(depth_); passes_->ReleaseImage(atomic_shadow_); }
 }
 
 void ContactBendPass::Shutdown() {
