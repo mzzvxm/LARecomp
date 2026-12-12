@@ -663,6 +663,7 @@ void XessDisplay(const RuleBook& rules) {
         Check(false, "XeLL", "row exists");
         return;
     }
+    f.B("features.latency.xell_listed", true);
     f.B("live.xell_required", true);
     Check(f.Row("PM_RxGpuXeLL").IsListed(), "XeLL", "required row listed");
     f.State("PM_RxGpuXeLL", false, " (FRAME GEN)", "XeLL");
@@ -749,6 +750,7 @@ void XessStaleMachineFacts(const RuleBook& rules) {
     f.State("PM_RxGpuFrameGen", true, " (XeLL N/A)", "FRAME GEN");
     f.B("live.xell_fg", true);
     f.B("features.latency.xell_listed", false); f.B("features.frame_generation.xess_running", true);
+    Check(!f.Row("PM_RxGpuXeLL").IsListed(), "XeLL", "non-Intel standalone row stays hidden during frame generation");
     f.B("features.latency.xell_required", true); f.B("features.latency.xell_running", true);
     f.N("features.frame_generation.xess_multiplier_max", 4); f.N("features.frame_generation.xess_multiplier", 4);
     f.F("features.latency.xell_reason", "XeLL requires XeSS frame generation on this GPU");
@@ -758,6 +760,7 @@ void XessStaleMachineFacts(const RuleBook& rules) {
     f.State("PM_RxGpuXeLL", false, " (FG ONLY)", "XeLL");
     f.B("live.frame_generation_running", true);
     f.B("live.xell_required", true); f.B("live.xell_running", true);
+    Check(!f.Row("PM_RxGpuXeLL").IsListed(), "XeLL", "a live FG context does not list standalone XeLL on non-Intel");
     f.N("live.xess_multiplier", 2);
     f.State("PM_RxFpsCap", false, " (FRAME GEN)");
     f.Decodes("PM_RxGpuFrameGenMult", "2");
@@ -769,17 +772,17 @@ void XessHeadlessWindowReason(const RuleBook& rules) {
     Fixture f(rules);
     f.F("os.name", "windows"); f.F("api.name", "d3d12");
     f.S("mcla_gpu_frame_generation", "off");
+    f.B("features.frame_generation.fsr31", false); f.B("features.frame_generation.dlss", false);
     f.F("features.frame_generation.xess_reason", "Start the game once to check");
     f.F("features.latency.xell_reason", "Start the game once to check");
     f.B("features.latency.xell_listed", true);
-    f.State("PM_RxGpuFrameGen", true, " (XeSS CHECK)", "FRAME GEN");
+    Check(!f.Row("PM_RxGpuFrameGen").IsListed(), "XeSS headless", "an unknown device verdict does not create a frame generation row");
     f.State("PM_RxGpuXeLL", false, " (CHECK)", "XeLL");
     const auto choices = Ids(f.Row("PM_RxGpuFrameGen"));
     Check(std::find(choices.begin(), choices.end(), "xess") == choices.end(),
           "XeSS headless", "an unknown observation does not offer frame generation");
     f.B("live.frame_generation_running", true);
     f.B("live.xell_running", true);
-    f.State("PM_RxGpuFrameGen", true);
     Check(!f.Row("PM_RxGpuXeLL").State() ||
           (*f.Row("PM_RxGpuXeLL").State())["suffix"].value_or("") != " (CHECK)",
           "XeLL headless", "live game state is not replaced by a headless reason");
@@ -908,7 +911,7 @@ void XessNativeFacts(const RuleBook& rules) {
     f.native_xell->running = false;
     f.S("mcla_gpu_low_latency", "off");
     f.State("PM_RxGpuXeLL", false, " (FG ONLY)", "XeLL");
-    Check(f.Row("PM_RxGpuXeLL").IsListed(), "native XeSS", "latency row stays visible without FG");
+    Check(!f.Row("PM_RxGpuXeLL").IsListed(), "native XeSS", "non-Intel standalone row is hidden without FG");
     f.native_xell->fg_usable = false;
     const auto refused = Ids(f.Row("PM_RxGpuFrameGen"));
     Check(std::find(refused.begin(), refused.end(), "xess") != refused.end(), "native XeSS", "stopped context keeps retry choice");
@@ -922,6 +925,7 @@ void XessNativeFacts(const RuleBook& rules) {
     f.State("PM_RxGpuXeLL", true);
     f.Decodes("PM_RxGpuXeLL", "on");
     Fixture launcher(rules);
+    launcher.F("gpu.vendor", "intel");
     launcher.B("features.latency.xell", true);
     launcher.B("features.latency.xell_listed", true);
     launcher.facts.erase("live.xell_display_same");

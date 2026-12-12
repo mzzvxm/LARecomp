@@ -8,6 +8,8 @@
 #include "gpu/gpu.h"
 #include "gpu/gpu_class.h"
 #include "gpu/latency.h"
+#include "gpu/latency_backend.h"
+#include "gpu/swap_chain.h"
 #include "gpu/ray_regen_plan.h"
 #include "gpu/rt_tier.h"
 #include "gpu/temporal_dlss.h"
@@ -353,7 +355,13 @@ GpuFacts ReadGpuFacts(bool probe, const std::filesystem::path& folder) {
 #if defined(_WIN32)
       ProbeXeSSSrHeadless(device);
       SetXessSrCapabilityFacts(out, GetUpscalerAvailability());
-      if (out.api == "d3d12") SetHeadlessXessWindowFacts(out);
+#if defined(LARECOMP_GPU_HAS_D3D12)
+      if (out.api == "d3d12") {
+        SwapChain::ProbeXessHeadless(device);
+        SetXessFgCapabilityFacts(out, GetXessFrameGenerationAvailability());
+        SetXellCapabilityFacts(out, latency::ProbeXellHeadless(device));
+      }
+#endif
 #endif
     }
     else ReadProbeAdapters(out, options);
