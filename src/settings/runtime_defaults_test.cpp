@@ -12,6 +12,9 @@
 #include <rex/settings_registry.h>
 #include <rex/types.h>
 #include "settings/mac_renderer.h"
+#if defined(__APPLE__)
+#include "settings/generated/settings_gpu.h"
+#endif
 
 namespace {
 
@@ -22,15 +25,6 @@ class RuntimeSettings final : public rex::SettingOwner {
   REX_SETTING(rex::u32, title_memory_mb, 480, "Title memory in MiB, 0 removes the cap", rex::Range{0, 512},
               rex::kLockedInGame);
 };
-
-#if defined(__APPLE__)
-class UpscaleSettings final : public rex::SettingOwner {
- public:
-  UpscaleSettings() : SettingOwner("larecomp") {}
-  REX_SETTING(std::string, mcla_gpu_upscaler, "off", "Upscaler");
-  REX_SETTING(std::string, mcla_gpu_metalfx_mode, "native_aa", "MetalFX mode");
-};
-#endif
 
 class GpuSettings final : public rex::SettingOwner {
  public:
@@ -50,7 +44,7 @@ int main() {
   RuntimeSettings runtime;
   if (!Check(registry.Register(runtime).has_value(), "register runtime settings")) return 1;
 #if defined(__APPLE__)
-  UpscaleSettings upscale;
+  larecomp::settings::GPUSettings upscale;
   if (!Check(registry.Register(upscale).has_value(), "register upscaler settings")) return 1;
   registry.AddAlias("mcla_gpu_upscaler", "larecomp.mcla_gpu_upscaler");
   registry.AddAlias("mcla_gpu_metalfx_mode", "larecomp.mcla_gpu_metalfx_mode");
@@ -111,6 +105,13 @@ int main() {
     registry.Unregister(gpu);
   }
 #if defined(__APPLE__)
+  const auto empty_config = std::filesystem::temp_directory_path() /
+      ("larecomp-empty-settings-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".toml");
+  { std::ofstream output(empty_config, std::ios::binary); }
+  passed &= Check(registry.Load(empty_config, rex::SettingLayer::kFile).has_value() &&
+                      upscale.mcla_gpu_frame_generation.Get() == "off",
+                  "a fresh macOS settings file leaves frame generation off");
+  std::filesystem::remove(empty_config);
   passed &= Check(upscale.mcla_gpu_upscaler.Get() == "metalfx" &&
                       upscale.mcla_gpu_metalfx_mode.Get() == "quality",
                   "macOS defaults to MetalFX Quality");

@@ -12,11 +12,13 @@ std::optional<larecomp::uiexpr::Value> MetalFxFrameGenerationFact(
     std::string_view path, std::string_view selected, ReadAvailability read) {
     using larecomp::uiexpr::Value;
     if (path == "features.frame_generation.fsr31" || path == "live.fsr_frame_generation_listed") return Value::Bool(false);
-    if (path != "live.metalfx_frame_generation_listed" &&
+    if (path != "live.metalfx_frame_generation_listed" && path != "live.fsr_frame_generation_state" &&
         !(selected == "metalfx" && (path == "live.frame_generation_choice_available" ||
                                     path == "live.frame_generation_applying"))) return std::nullopt;
     const auto a = read();
     if (path == "live.metalfx_frame_generation_listed") return Value::Bool(a.probed && (a.available || a.failed));
+    if (path == "live.fsr_frame_generation_state")
+        return Value::String(a.failed ? "failed" : a.no_room ? "no_room" : a.recovering ? "recovering" : "ok");
     if (path == "live.frame_generation_choice_available") return Value::Bool(a.available);
     return Value::Bool(!a.failed && !a.no_room && a.available && !a.running);
 }
