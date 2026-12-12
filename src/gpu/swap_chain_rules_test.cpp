@@ -245,7 +245,9 @@ int main(int argc, char** argv) {
   check(requires_park(force_loss, "swap_chain_.ReleaseNativeChain()"), "forced loss requires a parked pacer");
   check(Before(hdr, "const bool parked = bool(fg_pause);", "BeginParkedSwitch(parked,") &&
             Before(hdr, "BeginParkedSwitch(parked,", "swap_chain_.Recreate(") &&
-            Before(hdr, "FrameGeneration::PauseScope fg_pause(fg_);\n  if (!fg_pause) {",
+            Before(hdr, "FrameGeneration::PauseScope fg_pause(fg_);\n  if (!fg_pause) {\n"
+                        "    if (RecordParkRefusal(previous, desired)) hdr::SwitchDone(desired, previous);\n"
+                        "    return false;\n  }",
                    "swap_chain_.Recreate("),
         "HDR requires a parked pacer on both platforms");
 
