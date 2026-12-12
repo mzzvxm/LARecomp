@@ -302,17 +302,6 @@ void NoteProcessExiting() {
     FlushLogs();
 }
 
-std::filesystem::path ExeDir() {
-    wchar_t buffer[MAX_PATH]{};
-    const DWORD len = GetModuleFileNameW(nullptr, buffer, MAX_PATH);
-
-    if (len > 0 && len < MAX_PATH) {
-        return std::filesystem::path(buffer).parent_path();
-    }
-
-    return std::filesystem::current_path();
-}
-
 #else
 
 #if defined(__linux__)
@@ -599,14 +588,44 @@ void InstallCrashLoggerAfterRuntime() {
 #elif defined(__APPLE__)
 
 #include "crash_report_macos.h"
-#include "os/crash_executable_path_macos.h"
+#include "mc_engine/menus/debug_menu.h"
+#include "os/executable_path_macos.h"
+#include "settings/larecomp_settings.h"
 #include "spdlog_console.h"
 
 #include <rex/platform/exception_handler.h>
+#include <chrono>
 #include <ctime>
 #include <cstdlib>
+#include <thread>
 
 namespace mac = larecomp::crash::mac;
+
+namespace {
+void FlushMacLogs() { rex::log::Flush(); }
+
+void ArmCrashTest() {
+    const std::string spec = larecomp::settings::mcla_test_crash.Get();
+    if (spec.empty()) return;
+    if (!larecomp::DebugMenuUnlocked()) {
+        LARECOMP_CRASH_WARN("[crash-test] ignored: the debug menu is locked (--debug_menu)");
+        return;
+    }
+    const auto colon = spec.find(':');
+    const std::string mode = spec.substr(0, colon);
+    if (mode != "segv") {
+        LARECOMP_CRASH_ERROR("[crash-test] macOS supports segv only");
+        return;
+    }
+    int seconds = colon == std::string::npos ? 5 : std::atoi(spec.c_str() + colon + 1);
+    if (seconds < 0) seconds = 0;
+    LARECOMP_CRASH_WARN("[crash-test] mcla_test_crash: '{}' in {} s on a worker thread; the game will die", mode, seconds);
+    std::thread([seconds]() {
+        std::this_thread::sleep_for(std::chrono::seconds(seconds));
+        *reinterpret_cast<volatile int*>(0x10) = 1;
+    }).detach();
+}
+}  // namespace
 
 void InstallCrashLogger() {
     static bool installed = false;
@@ -617,7 +636,7 @@ void InstallCrashLogger() {
     localtime_r(&now, &local);
     const std::string executable = larecomp::os::MacExecutablePath();
     if (!mac::Install(larecomp::kBuildId, executable.c_str(), static_cast<int>(local.tm_gmtoff),
-                      CrashDialogSuppressed(), &rex::platform::ReportFatalSignal)) {
+                      CrashDialogSuppressed(), &rex::platform::ReportFatalSignal, &FlushMacLogs)) {
         LARECOMP_CRASH_ERROR("Could not install every macOS crash signal handler");
     }
     const std::filesystem::path named(rex::GetLogger().file_name.Get());
@@ -636,6 +655,7 @@ void NoteCrashLogFile() {
 void InstallCrashLoggerAfterRuntime() {
     NoteCrashLogFile();
     LARECOMP_CRASH_INFO("macOS crash logger active (log {})", LarecompLogFile().string());
+    ArmCrashTest();
 }
 
 void NoteProcessExiting() {
@@ -653,24 +673,6 @@ void InstallCrashLoggerAfterRuntime() {}
 void NoteProcessExiting() {}
 
 #endif  // __linux__ / __APPLE__
-
-#if defined(__APPLE__)
-#include "os/crash_executable_path_macos.h"
-#endif
-
-std::filesystem::path ExeDir() {
-#if defined(__APPLE__)
-    const auto executable = larecomp::os::MacExecutablePath();
-    return larecomp::os::MacExecutableDirectory(
-        executable, executable.empty() ? std::filesystem::current_path() : std::filesystem::path());
-#else
-    try {
-        return std::filesystem::canonical("/proc/self/exe").parent_path();
-    } catch (...) {
-        return std::filesystem::current_path();
-    }
-#endif
-}
 
 #endif
 

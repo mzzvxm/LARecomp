@@ -1,7 +1,5 @@
 #pragma once
 
-#include <filesystem>
-
 void InstallCrashLogger();
 void ConfigureWindowlessCrashPolicy(bool windowless);
 bool CrashDialogSuppressed();
@@ -23,5 +21,3 @@ void InstallCrashLoggerAfterRuntime();
 // Linux: tells the crash reports which file the SDK's log sink writes (call it from OnInit, once the SDK has opened it).
 void NoteCrashLogFile();
 #endif
-
-std::filesystem::path ExeDir();

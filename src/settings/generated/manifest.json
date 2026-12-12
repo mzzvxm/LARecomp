@@ -27,7 +27,7 @@
   "type": "std::string",
   "default": "\"\"",
   "category": "MCLA/Debug",
-  "help": "\"Crash test for the Linux crash logger: MODE or MODE:SECONDS (5 seconds by default), a few \"\n    \"seconds after the game has started. segv writes to address 0x10 on a worker thread; guest \"\n    \"reads the guest's null page (the runtime logs 'Unhandled guest access violation' first, as for \"\n    \"a real guest crash); stack runs a worker thread out of stack (it has a signal stack); abort \"\n    \"calls abort(); terminate throws an exception nobody catches; illegal runs an illegal \"\n    \"instruction; fpe divides by zero. The log must end with '!!! CRASH DETECTED !!!' (or '!!! \"\n    \"ABORT DETECTED !!!') and a stack trace, and the game dies with the signal's status. Only works \"\n    \"with the debug menu unlocked. Linux only.\"",
+  "help": "\"Crash test for the Linux or macOS crash logger: MODE or MODE:SECONDS (5 seconds by default), a few \"\n    \"seconds after the game has started. segv writes to address 0x10 on a worker thread; guest \"\n    \"reads the guest's null page (the runtime logs 'Unhandled guest access violation' first, as for \"\n    \"a real guest crash); stack runs a worker thread out of stack (it has a signal stack); abort \"\n    \"calls abort(); terminate throws an exception nobody catches; illegal runs an illegal \"\n    \"instruction; fpe divides by zero. The log must end with '!!! CRASH DETECTED !!!' (or '!!! \"\n    \"ABORT DETECTED !!!') and a stack trace, and the game dies with the signal's status. Only works \"\n    \"with the debug menu unlocked. macOS supports segv only.\"",
   "traits": [
    "rex::kRequiresRestart",
    "rex::kDebugOnly"
