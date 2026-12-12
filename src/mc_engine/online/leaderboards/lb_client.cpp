@@ -23,19 +23,9 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr int kWriteAttempts = 3;
-
-struct Target {
-  bool remote = false;
-  std::string host;
-  uint16_t port = 0;
-};
-
-Target ResolveTarget() {
-  Target t;
-  t.remote = rmr::client::ResolveServer(t.host, t.port);
-  return t;
-}
+using rmr::client::Backend;
+using rmr::client::ResolveTarget;
+using rmr::client::Target;
 
 std::string Key(const Target& t) { return t.host + ":" + std::to_string(t.port); }
 
@@ -81,14 +71,17 @@ Response RunLocal(const std::vector<uint8_t>& body, Op op) {
 
 Response Execute(const Target& target, const Request& req) {
   const std::vector<uint8_t> body = EncodeRequest(req);
-  if (!target.remote || g_no_service == Key(target)) return RunLocal(body, req.op);
+  if (target.backend == Backend::kLocal ||
+      (target.backend == Backend::kCommunity && g_no_service == Key(target))) {
+    return RunLocal(body, req.op);
+  }
 
-  const int attempts = req.op == Op::kWrite ? kWriteAttempts : 1;
+  // Only the linked transport knows whether a write has a server-side receipt.
+  const int attempts = target.Attempts(req.op == Op::kWrite);
   Response resp;
   for (int attempt = 1; attempt <= attempts; ++attempt) {
-    rmr::net::PostResult r = rmr::net::Post(target.host, target.port, kHttpPath, body,
-                                            rmr::net::kConnectTimeoutMs, rmr::net::kIoTimeoutMs);
-    if (r.transport_ok && r.status == 404) {
+    const auto r = rmr::client::Post(target, kHttpPath, body, req.op == Op::kWrite);
+    if (target.backend == Backend::kCommunity && r.transport_ok && r.status == 404) {
       g_no_service = Key(target);
       LARECOMP_APP_WARN(
           "[leaderboards] server {} has no leaderboards (an older larecomp_rmr_server); using "
@@ -150,13 +143,14 @@ uint64_t PlayerOwnerKey() { return rmr::client::PlayerOwnerKey(); }
 
 std::string DescribeTarget() {
   const Target t = ResolveTarget();
-  if (t.remote) return "server " + Key(t);
+  if (t.backend == Backend::kXbLive) return "360.xb.live (linked account)";
+  if (t.backend == Backend::kCommunity) return "server " + Key(t);
   return "local store " + (rmr::client::UserDataRoot() / "leaderboards").string();
 }
 
 void Submit(Request&& req, Done done) {
   Job job{ResolveTarget(), std::move(req), std::move(done)};
-  job.req.token = rmr::client::PlayerToken();
+  if (job.target.backend != Backend::kXbLive) job.req.token = rmr::client::PlayerToken();
   std::lock_guard<std::mutex> lock(g_queue_mutex);
   if (!g_worker_started) {
     std::thread(WorkerMain).detach();

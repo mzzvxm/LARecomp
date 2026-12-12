@@ -415,6 +415,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/identity/identity_store.cpp
     src/mc_engine/online/identity/identity_client.cpp
     src/mc_engine/online/identity/identity_ui.cpp
+    src/mc_engine/online/identity/xb_live.cpp
     thirdparty/monocypher/monocypher.c
     # Mod browser (F5) and the mod check/download the server browser uses too.
     src/mc_engine/modloader/modsbrowser/mod_download.cpp
@@ -1257,6 +1258,14 @@ else()
     # The launcher's file lists and tools/prebuilt-local must follow the new set (R7 of the plan).
     if(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
         rexglue_setup_target(larecomp)
+        # Keep the choice local to the executable, including when using the public archive.
+        option(LARECOMP_GUIDE "Offer optional RexLiveless account sign-in in Online Identity (F8)" OFF)
+        target_sources(larecomp PRIVATE src/mc_engine/online/identity/xb_https.cpp)
+        if(LARECOMP_GUIDE AND WIN32)
+            set_property(SOURCE src/mc_engine/online/identity/xb_https.cpp APPEND PROPERTY COMPILE_DEFINITIONS LARECOMP_HAS_GUIDE)
+        elseif(LARECOMP_GUIDE)
+            message(STATUS "xb.live sign-in is disabled because the SDK's online client is Windows-only")
+        endif()
     endif()
     if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
         if(NOT LARECOMP_PUBLIC_ARCHIVE)
@@ -1999,6 +2008,18 @@ else()
     if(Threads_FOUND)
         target_link_libraries(larecomp_identity_adapter_test PRIVATE Threads::Threads)
     endif()
+    add_executable(larecomp_xb_live_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/identity/xb_live_test.cpp
+        src/mc_engine/online/identity/xb_live.cpp
+        src/mc_engine/online/rate_my_ride/rmr_net.cpp
+        src/mc_engine/cinematic/director/json.cpp)
+    target_include_directories(larecomp_xb_live_test PRIVATE src)
+    if(WIN32)
+        target_link_libraries(larecomp_xb_live_test PRIVATE ws2_32)
+    else()
+        target_link_libraries(larecomp_xb_live_test PRIVATE Threads::Threads)
+    endif()
+
     # The check of the rmr, lb and tournament commands: answers recorded from the real stores, hostile answers, and a
     # loopback server made of the real larecomp_rmr_server's own store code (rmr_store, lb_store, tournament_awards;
     # no SDK) on 127.0.0.1 only; the token read from a profile's key file; the file the game writes for the stats

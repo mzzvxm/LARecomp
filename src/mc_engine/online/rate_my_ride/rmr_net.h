@@ -19,6 +19,7 @@ namespace rmr::net {
 // them; larecomp_online_tool asks with the same).
 inline constexpr int kConnectTimeoutMs = 3000;
 inline constexpr int kIoTimeoutMs = 15000;
+inline constexpr uint32_t kMaxReplyBytes = 1024 * 1024;
 
 struct PostResult {
   bool transport_ok = false;  // connected, sent, and got a complete response

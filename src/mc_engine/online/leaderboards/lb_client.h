@@ -2,12 +2,10 @@
 //
 // Game-side leaderboard backend.
 //
-// Requests go where Rate My Ride's go (rmr_server, else the relay host when
-// online is on, else a local store under <user data>/leaderboards shared by the
-// profiles of this PC), on one background thread so the game never waits on
-// the network. A server that answers but predates the leaderboards (HTTP 404
-// on /lb/v1) is remembered and the local store serves instead, so stats are
-// never thrown away while the server is being updated.
+// Requests follow Rate My Ride's destination (rmr::client::ChooseTarget).
+// A worker handles them so the game never waits on the network. Only a
+// community server can fall back to the local leaderboard store (HTTP 404
+// on /lb/v1). A linked request never falls back under another identity.
 //
 
 #include <cstdint>

@@ -253,7 +253,7 @@ PostResult Post(const std::string& host, uint16_t port, const std::string& path,
 
   std::string resp_head;
   bool timed_out = false;
-  const bool ok = ReadMessage(s, resp_head, res.body, kMaxRequestBytes, true, timed_out);
+  const bool ok = ReadMessage(s, resp_head, res.body, kMaxReplyBytes, true, timed_out);
   CloseSocket(s);
   if (!ok) {
     res.timed_out = timed_out;
