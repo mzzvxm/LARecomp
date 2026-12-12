@@ -26,7 +26,7 @@ struct Row {
   int64_t call_ns;
   double call_interval, displayed, cpu_frame, cpu_work, gpu;
   uint64_t id, shaders, graphics, compute;
-  bool generated, hitch, streaming, resize;
+  bool generated, streaming, resize;
 };
 
 struct Sink {
@@ -45,7 +45,7 @@ struct Sink {
     file = std::fopen(path.string().c_str(), "w");
     if (file) {
       std::fputs("ProcessID,SwapChainAddress,CPUStartQPC,FrameTime,PresentMode,DisplayedTime,PresentedTime,CPUFrameTime,CPUBusy,GPUTime,FrameId,Generated,Hitch,Streaming,Resize,Shaders,GraphicsPipelines,ComputePipelines,DisplayInterval,OutOfOrder\n", file);
-      REXLOG_INFO("[gpu] Metal frame log {}; CPUStartQPC is nanoseconds, PresentedTime is Metal seconds, DisplayedTime is milliseconds; GPUTime sums command-buffer durations; display hitches exceed 50 ms", path.string());
+      REXLOG_INFO("[gpu] Metal frame log {}; CPUStartQPC is nanoseconds, PresentedTime is Metal seconds, DisplayedTime is milliseconds; GPUTime sums command-buffer durations; Hitch means DisplayInterval exceeds 50 ms", path.string());
     }
     else REXLOG_ERROR("[gpu] cannot open Metal frame log {}", path.string());
   }
@@ -55,7 +55,7 @@ struct Sink {
       std::fprintf(file, "%d,metal,%lld,%.6f,Metal,%s,%.9f,%.6f,%.6f,%.6f,%llu,%d,%d,%d,%d,%llu,%llu,%llu,%.6f,%d\n",
           getpid(), static_cast<long long>(r.call_ns), r.call_interval, display_duration.c_str(), r.displayed,
           r.cpu_frame, r.cpu_work, r.gpu, static_cast<unsigned long long>(r.id), r.generated,
-          r.hitch || (gap && *gap > 50.0), r.streaming, r.resize,
+          DisplayHitch(gap), r.streaming, r.resize,
           static_cast<unsigned long long>(r.shaders), static_cast<unsigned long long>(r.graphics),
           static_cast<unsigned long long>(r.compute), gap.value_or(NAN), !gap.has_value());
       if (++rows % 120 == 0) std::fflush(file);
@@ -131,7 +131,7 @@ struct State {
   std::vector<std::shared_ptr<PresentState>> presents;
   uint64_t id = 0, shaders = 0, graphics = 0, compute = 0;
   double work_ms = 0;
-  bool hitch = false, streaming = false, resize = false;
+  bool streaming = false, resize = false;
 
   // Called with mutex held. Callbacks can arrive in either order.
   void Flush() {
@@ -150,7 +150,7 @@ struct State {
       std::lock_guard sink_lock(sink->mutex);
       sink->Add({p->call_ns, p->call_interval, p->displayed, *timing.CpuMs(), work_ms,
                  gpu ? *gpu + copy_ms : NAN, id, shaders, graphics, compute,
-                 p->generated, hitch, streaming, resize || p->resize});
+                 p->generated, streaming, resize || p->resize});
       p->reported = true;
     }
   }
@@ -181,13 +181,12 @@ void Close(const Token& frame) {
 }
 
 void FinishCpu(const Token& frame, uint64_t id, double frame_ms, double work_ms,
-               bool hitch, bool streaming, bool resize, uint64_t shaders,
+               bool streaming, bool resize, uint64_t shaders,
                uint64_t graphics, uint64_t compute) {
   if (!frame) return;
   std::lock_guard lock(frame->mutex);
   frame->id = id;
   frame->work_ms = work_ms;
-  frame->hitch = hitch;
   frame->streaming = streaming;
   frame->resize = resize;
   frame->shaders = shaders;
