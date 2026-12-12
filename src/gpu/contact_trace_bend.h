@@ -9,6 +9,12 @@ constexpr bool Dispatch(bool bend, bool city_rt) { return bend && !city_rt; }
 constexpr unsigned Samples(unsigned height, bool ultra) {
   return height > 1440 ? (ultra ? 120u : 60u) : (ultra ? 60u : 30u);
 }
+struct Tuning {
+  float thickness = 0.005f;
+  float threshold = 0.02f;
+  float contrast = 4.0f;
+  unsigned options = 0x200u;
+};
 
 // The light points toward the sun in the renderer's +Z-forward view space.
 // The camera matrix uses -Z-forward row vectors and the stored depth is

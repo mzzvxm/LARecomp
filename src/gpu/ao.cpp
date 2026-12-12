@@ -1917,6 +1917,7 @@ bool AmbientOcclusion::OnResolve(const ResolveRecord& record, const ResolveCache
                       : kContactViewBase + uint32_t(plan.contact.car_map_view || plan.contact.rt_view ? 2 : contact_view);
     }
   }
+  if (contact && plan.contact_bend && std::clamp(larecomp::settings::mcla_gpu_contact_bend_view.Get(), 0, 2) != 0) plan.view = kContactViewBase + 2;
   //
   const auto published_view = gbuffer_ ? gbuffer_->published_pause_fx() : gbuffer::PauseFxView::kNone;
   const bool rt_ao_view = gbuffer::SupportsCityEffects(trigger_pause_, published_view);
@@ -4536,7 +4537,15 @@ vis::ContactSource<HostImage> AmbientOcclusion::RecordContact(
   if (contact_bend::Dispatch(plan.contact_bend, city_rt)) {
     const auto light = contact_bend::ProjectLight(base.light, trigger_camera_.projection.m);
     const unsigned samples = contact_bend::Samples(plan.render[1], plan.contact.mode == Mode::kUltra);
-    if (const HostImage* result = contact_bend_->Record(list, *pass_timing_, contact_depth, base.lin, light, samples)) {
+    contact_bend::Tuning tuning;
+    tuning.thickness = float(std::clamp(larecomp::settings::mcla_gpu_contact_bend_thickness.Get(), 0.0001, 0.1));
+    tuning.threshold = float(std::clamp(larecomp::settings::mcla_gpu_contact_bend_threshold.Get(), 0.001, 1.0));
+    tuning.contrast = float(std::clamp(larecomp::settings::mcla_gpu_contact_bend_contrast.Get(), 1.0, 16.0));
+    tuning.options = uint32_t(std::clamp(larecomp::settings::mcla_gpu_contact_bend_view.Get(), 0, 2)) |
+                     (larecomp::settings::mcla_gpu_contact_bend_offset.Get() ? 0x100u : 0u) |
+                     (larecomp::settings::mcla_gpu_contact_bend_ignore_edges.Get() ? 0x200u : 0u) |
+                     (larecomp::settings::mcla_gpu_contact_bend_precision.Get() ? 0x400u : 0u);
+    if (const HostImage* result = contact_bend_->Record(list, *pass_timing_, contact_depth, base.lin, light, samples, tuning)) {
       bend_slot = result->slot;
     }
   }
@@ -4691,6 +4700,7 @@ vis::ContactSource<HostImage> AmbientOcclusion::RecordContact(
   }
   march_push.slots[1] = (push.slots[1] & 0xFFFF0000u) | cabin_shadow::CabinSourceMode(plan.cabin_shadow_mode);
   if (plan.contact_bend || city_rt) march_push.slots[1] |= contact_trace::kBendFlag;
+  if (plan.contact_bend && bend_slot != kNoSlot && std::clamp(larecomp::settings::mcla_gpu_contact_bend_view.Get(), 0, 2) != 0) march_push.slots[1] |= contact_trace::kBendDebugFlag;
   march_push.light[3] = c.map_owns ? c.march_strength : (mask_slot == kNoSlot ? 0.0f : float(mask_slot + 1u));
   if (c.map_owns) {
     march_push.slots2[2] |= contact_trace::kCarMapWorldFlag;

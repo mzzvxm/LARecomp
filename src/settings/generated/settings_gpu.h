@@ -621,14 +621,16 @@ class GPUSettings final : public rex::SettingOwner {
     "of a kerb or a wall, under props on the pavement), found from the picture's depth and put only "
     "on the sun's light, so they never darken what the game's own shadows already cover. Early in the "
     "morning and in the evening, when the game draws no sun shadows at all, they are the only ones. "
-    "They are left out at night and in rain. off, high (8 steps), ultra (16 steps) or auto (the "
-    "default): off on an integrated graphics card, high on a discrete one with less than 5.5 GiB of "
-    "video memory, ultra on the rest. The pause menu and the launcher show the same words. A value "
-    "that is none of these (the low of an older larecomp.toml) is ignored and the setting runs as "
-    "auto. They are worked out at the size the game is drawn at, so a "
-    "higher render scale gives sharper shadows (only high, with the ambient occlusion not on ultra, "
-    "works at half that size). Costs graphics card time, ultra more than high. Also drawn behind the "
-    "pause menu and on the map. Live.", rex::Allowed("auto", "off", "high", "ultra"));
+    "They are left out at night, in rain and when ray-traced sun shadows are on. Choose off, high, "
+    "ultra or auto. Ultra reaches farther but costs more graphics time. Live.", rex::Allowed("auto", "off", "high", "ultra"));
+
+  REX_SETTING(f64, mcla_gpu_contact_bend_thickness, 0.005, "Diagnostic: assumed depth thickness of a contact shadow caster. Live.", rex::kDebugOnly, rex::Range{0.0001, 0.1});
+  REX_SETTING(f64, mcla_gpu_contact_bend_threshold, 0.02, "Diagnostic: depth difference used to detect contact shadow edges. Live.", rex::kDebugOnly, rex::Range{0.001, 1.0});
+  REX_SETTING(f64, mcla_gpu_contact_bend_contrast, 4.0, "Diagnostic: contact shadow contrast. Live.", rex::kDebugOnly, rex::Range{1.0, 16.0});
+  REX_SETTING(bool, mcla_gpu_contact_bend_ignore_edges, true, "Diagnostic: omit detected depth edges from contact shadow casting. Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_contact_bend_offset, false, "Diagnostic: offset contact shadow samples to the shared ray. Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_contact_bend_precision, false, "Diagnostic: offset contact shadow samples for limited depth precision. Live.", rex::kDebugOnly);
+  REX_SETTING(i32, mcla_gpu_contact_bend_view, 0, "Diagnostic: contact shadow view, 0 off, 1 depth edges, 2 wave index. Live.", rex::kDebugOnly, rex::Range{0, 2});
 
   REX_SETTING(bool, mcla_gpu_contact_shadows_legacy, false, "Diagnostic: compare the previous contact shadow march with Bend's screen-space shadows. Live.", rex::kDebugOnly);
 
@@ -2275,6 +2277,13 @@ constinit inline auto& mcla_gpu_class = g_gpu.mcla_gpu_class;
 constinit inline auto& mcla_gpu_rt_tier = g_gpu.mcla_gpu_rt_tier;
 constinit inline auto& mcla_gpu_rt_bench = g_gpu.mcla_gpu_rt_bench;
 constinit inline auto& mcla_gpu_contact_shadows = g_gpu.mcla_gpu_contact_shadows;
+constinit inline auto& mcla_gpu_contact_bend_thickness = g_gpu.mcla_gpu_contact_bend_thickness;
+constinit inline auto& mcla_gpu_contact_bend_threshold = g_gpu.mcla_gpu_contact_bend_threshold;
+constinit inline auto& mcla_gpu_contact_bend_contrast = g_gpu.mcla_gpu_contact_bend_contrast;
+constinit inline auto& mcla_gpu_contact_bend_ignore_edges = g_gpu.mcla_gpu_contact_bend_ignore_edges;
+constinit inline auto& mcla_gpu_contact_bend_offset = g_gpu.mcla_gpu_contact_bend_offset;
+constinit inline auto& mcla_gpu_contact_bend_precision = g_gpu.mcla_gpu_contact_bend_precision;
+constinit inline auto& mcla_gpu_contact_bend_view = g_gpu.mcla_gpu_contact_bend_view;
 constinit inline auto& mcla_gpu_contact_shadows_legacy = g_gpu.mcla_gpu_contact_shadows_legacy;
 constinit inline auto& mcla_gpu_cabin_sun_shadow = g_gpu.mcla_gpu_cabin_sun_shadow;
 constinit inline auto& mcla_gpu_contact_shadows_car_map_march = g_gpu.mcla_gpu_contact_shadows_car_map_march;

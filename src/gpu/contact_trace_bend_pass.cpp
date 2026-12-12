@@ -146,7 +146,7 @@ bool ContactBendPass::Ensure(const HostImage& linear) {
 
 const HostImage* ContactBendPass::Record(plume::RenderCommandList* list, PassTiming& timing,
                                          const HostImage& linear, const float projection[4],
-                                         const std::array<float, 4>& light, unsigned samples) {
+                                         const std::array<float, 4>& light, unsigned samples, contact_bend::Tuning tuning) {
   if (!device_ || !list || !linear.texture || !linear.width || !linear.height) return nullptr;
   const unsigned variant = samples <= 30 ? 1 : samples <= 60 ? 2 : 3;
   auto* prepare = Pipeline(0);
@@ -183,11 +183,11 @@ const HostImage* ContactBendPass::Record(plume::RenderCommandList* list, PassTim
   ShadowPush push{};
   std::copy(std::begin(dispatch.LightCoordinate_Shader), std::end(dispatch.LightCoordinate_Shader), push.light);
   push.inverse_size[0] = 1.0f / linear.width; push.inverse_size[1] = 1.0f / linear.height;
-  push.thickness = 0.005f; push.threshold = 0.02f; push.contrast = 4.0f;
+  push.thickness = tuning.thickness; push.threshold = tuning.threshold; push.contrast = tuning.contrast;
   for (int i = 0; i < dispatch.DispatchCount; ++i) {
     const auto& d = dispatch.Dispatch[i];
     std::copy(std::begin(d.WaveOffset_Shader), std::end(d.WaveOffset_Shader), push.offset);
-    push.options = 0x200u | (i == 0 ? 0x80000000u : 0u);
+    push.options = tuning.options | (i == 0 ? 0x80000000u : 0u);
     list->setComputePushConstants(0, &push, 0, sizeof(push));
     list->dispatch(d.WaveCount[0], d.WaveCount[1], d.WaveCount[2]);
   }
