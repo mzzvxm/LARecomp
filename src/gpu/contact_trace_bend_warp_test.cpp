@@ -117,7 +117,7 @@ struct Rig {
     for (int y = 0; y < height; ++y) {
       std::memcpy(static_cast<char*>(map) + size_t(y) * pitch, depth.data() + size_t(y) * width, size_t(width) * 4);
       auto* row = reinterpret_cast<float*>(static_cast<char*>(map) + plane_bytes + size_t(pitch) * y);
-      std::fill(row, row + width, (debug & 0xffu) ? 2.0f : 1.0f);
+      std::fill(row, row + width, (debug & 0x8ffu) ? 2.0f : 1.0f);
     }
     upload->Unmap(0, nullptr);
     auto cpu = heap->GetCPUDescriptorHandleForHeapStart();
@@ -183,6 +183,33 @@ struct Rig {
 struct Vec3 { float x, y, z; };
 Vec3 operator+(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 Vec3 operator*(Vec3 a, float s) { return {a.x * s, a.y * s, a.z * s}; }
+
+bool DepthConversionCheck(const fs::path& gpu) {
+  const char* shader = R"(
+#include "ao_bend_depth.hlsli"
+StructuredBuffer<uint> input_bits : register(t0);
+RWStructuredBuffer<uint> output_bits : register(u0);
+[numthreads(1,1,1)] void main(uint3 id : SV_DispatchThreadID) {
+  float4 projection = float4(-1000.0 / 999.9, -1, -100.0 / 999.9, 0);
+  output_bits[id.x] = asuint(BendStoredDepth(asfloat(input_bits[id.x]), projection));
+})";
+  const float distances[] = {0.1f, 0.2f, 1.0f, 10.0f, 100.0f, 500.0f, 60000.0f};
+  std::vector<uint32_t> input(std::size(distances)), output(std::size(distances));
+  std::memcpy(input.data(), distances, sizeof(distances));
+  Require(warp_test::Run(gpu, shader, input, output, unsigned(input.size())), "WARP conversion unavailable");
+  for (size_t i = 0; i < input.size(); ++i) {
+    float actual;
+    std::memcpy(&actual, &output[i], sizeof(actual));
+    const float expected = i + 1 == input.size() ? 0.0f :
+        (0.1f * 1000.0f / distances[i] - 0.1f) / 999.9f;
+    if (std::abs(actual - expected) > 1e-7f) {
+      std::printf("depth conversion %.1f: %.9g expected %.9g\n", distances[i], actual, expected);
+      return false;
+    }
+  }
+  std::puts("depth conversion: near, far, and sky match");
+  return true;
+}
 
 // Ray-box intersection in view space; the ray's z component is one for a camera ray.
 float BoxHit(Vec3 origin, Vec3 direction, Vec3 low, Vec3 high) {
@@ -370,6 +397,7 @@ ReachResult ReachAndGap(Rig& rig, int height, int samples) {
 int main(int argc, char** argv) {
   try {
     Require(argc == 2, "expected path to src/gpu");
+    Require(DepthConversionCheck(argv[1]), "linear-to-stored depth conversion mismatch");
     Rig rig;
     rig.Init(argv[1], 60);
     constexpr int width = 191, height = 107;
@@ -382,6 +410,16 @@ int main(int argc, char** argv) {
       for (float value : coverage) missing += value == 2.0f;
       std::printf("shader dispatch: missing=%u\n", missing);
       Require(missing == 0, "shader dispatch did not cover the viewport");
+    }
+    const std::array<float, 4> offscreen{3.0f, 0.0f, 0.1f, 1.0f};
+    for (float value : {0.0f, 1.0f}) {
+      std::vector<float> plane(width * height, value);
+      const auto result = rig.Run(width, height, plane, offscreen, 0x800u);
+      unsigned untouched = 0;
+      for (float pixel : result) untouched += pixel == 2.0f;
+      std::printf("depth boundary %.0f: untouched=%u/%zu\n", value, untouched, result.size());
+      Require(value == 0 ? untouched == result.size() : untouched == 0,
+              "sky must be skipped and near-plane pixels must be written");
     }
     bool ground_ok = GroundChecks(rig, 0x200u, {0.6f, 0.8f, 0.5f});
     for (Vec3 sun : {Vec3{-0.6f, 0.8f, 0.5f}, Vec3{0.0f, 0.8f, 0.5f},
