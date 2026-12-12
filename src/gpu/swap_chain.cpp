@@ -882,7 +882,8 @@ AcquireResult SwapChain::Acquire(plume::RenderCommandSemaphore* signal, uint32_t
 
 PresentResult SwapChain::Present(uint32_t image, PresentPath path, int64_t* present_at
 #if defined(LARECOMP_GPU_HAS_METAL)
-                                 , const metal_frame_log::Token& metal_log, bool generated, double copy_gpu_ms
+                                 , const metal_frame_log::Token& metal_log, bool generated,
+                                 const metal_frame_log::CopyToken& metal_copy
 #endif
                                  ) {
   if (!swap_chain_ || image >= render_semaphores_.size()) {
@@ -898,7 +899,7 @@ PresentResult SwapChain::Present(uint32_t image, PresentPath path, int64_t* pres
   }
 #if defined(LARECOMP_GPU_HAS_METAL)
   const auto metal_present = metal_frame_log::PreparePresent(
-      metal_log, swap_chain_->getTexture(image), generated, copy_gpu_ms, width(), height());
+      metal_log, swap_chain_->getTexture(image), generated, metal_copy, width(), height());
 #endif
   PresentResult result;
   if (path == PresentPath::kDxgiNowait) {
