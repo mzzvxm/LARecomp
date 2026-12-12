@@ -427,6 +427,7 @@ class CarRtAo;       // car_rt_ao.h: the ray traced occlusion and sun term aroun
 class CarRtScene;    // car_rt_scene.h: the player's car as ray tracing structures
 class CarShadowMap;  // car_shadow_map.h: the player's car's own sun shadow map; the contact march reads it
 class CityRtShadow;  // city_rt_shadow.h: the city's ray traced sun shadows; the contact march reads its image
+class ContactBendPass;
 class Device;
 class FrameRing;
 class GBuffer;       // gbuffer.h: the normal plane the passes read
@@ -916,6 +917,7 @@ class AmbientOcclusion {
     // change their noise every frame and the contact image has a history of its own (the occlusion's temporal pass over the filtered image: ContactHistory below). Then the filter is a pass
     // of its own (not inside the apply) and the apply reads the history's result.
     bool contact_history = false;
+    bool contact_bend = false;
     // During a temporary upscaler gap, retain the images for the frame that next needs the history. Run applies the lifetime policy in noise_resolve.h.
     //
     bool contact_history_gap = false;
@@ -933,7 +935,7 @@ class AmbientOcclusion {
     // The contact filter is done by the apply pass (mcla_gpu_contact_shadows_fast): the march's image goes to it as
     // it is and the denoise pass does not run for the contact shadows. Only at the picture's size: at half size the
     // apply upsamples a filtered image (hlsl/ao_apply_ps.hlsl VisibilityAt), and that pass is a quarter of the pixels.
-    bool ContactFilterInApply() const { return !contact_history && ao_size::ContactFilterInApply(contact.fast, SizeChoice()); }
+    bool ContactFilterInApply() const { return !contact_bend && !contact_history && ao_size::ContactFilterInApply(contact.fast, SizeChoice()); }
     // The contact shadows have images and a depth of their own (the full size ones) beside a half size trace.
     bool SplitContact() const { return contact.mode != Mode::kOff && contact_full; }
     // The bounce light's colour chain takes one sample of the colour target's MSAA samples (per pixel of a 2x2 block), not all.
@@ -956,6 +958,7 @@ class AmbientOcclusion {
       f.apply = apply;
       f.probe = probe;
       f.contact = contact.mode != Mode::kOff;
+      f.contact_bend = contact_bend;
       f.contact_fast = contact.fast;
       f.bounce = gi.on;
       f.bounce_quarter = gi.quarter;
@@ -1346,6 +1349,8 @@ class AmbientOcclusion {
   std::unique_ptr<RtAo> rtao_;
   CarRtScene* rtao_scene_ = nullptr;
   CityRtShadow* city_shadow_ = nullptr;  // the city's ray traced sun shadows (SetCityRtShadow), not owned
+  std::unique_ptr<ContactBendPass> contact_bend_;
+  bool contact_bend_ready_ = false;
   uint32_t rt_contact_slot_ = 0xFFFFFFFFu;
   bool rt_contact_logged_ = false;
 

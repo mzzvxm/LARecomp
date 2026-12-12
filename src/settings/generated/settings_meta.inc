@@ -381,6 +381,7 @@
 {"mcla_gpu_rt_tier", "MCLA/GPU"},
 {"mcla_gpu_rt_bench", "MCLA/GPU"},
 {"mcla_gpu_contact_shadows", "MCLA/GPU"},
+{"mcla_gpu_contact_shadows_legacy", "MCLA/GPU"},
 {"mcla_gpu_contact_shadows_car_map_march", "MCLA/GPU"},
 {"mcla_gpu_contact_shadows_car_sun", "MCLA/GPU"},
 {"mcla_gpu_contact_shadows_fade", "MCLA/GPU"},

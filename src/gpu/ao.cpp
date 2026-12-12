@@ -44,6 +44,8 @@
 #include "car_shadow_map.h"
 #include "city_rt_shadow.h"
 #include "contact_trace.h"
+#include "contact_trace_bend.h"
+#include "contact_trace_bend_pass.h"
 #include "descriptors.h"
 #include "device.h"
 #include "format.h"
@@ -610,6 +612,9 @@ void AmbientOcclusion::Initialize(Device& device, FrameRing& frames, BindlessHea
                  "no history this session (the wide blur)");
   }
   ready_ = true;
+  contact_bend_ = std::make_unique<ContactBendPass>();
+  contact_bend_ready_ = contact_bend_->Initialize(device, frames, passes, contact_at_start);
+  if (!contact_bend_ready_) REXLOG_WARN("[gpu] contact shadows: Bend's compute pass is unavailable; using the previous march");
   if (bounce_at_start_choice.level != host_plan::Level::kOff && !EnsureGiShaders()) {
     bounce_at_start_choice.level = host_plan::Level::kOff;  // EnsureGiShaders said why
   }
@@ -688,6 +693,9 @@ void AmbientOcclusion::Shutdown() {
     passes_->precache().Stop();
     body_shadow_.Shutdown(*passes_);
   }
+  if (contact_bend_) contact_bend_->Shutdown();
+  contact_bend_.reset();
+  contact_bend_ready_ = false;
   shadow_fit_depth_.Shutdown();
   if (rtao_) {
     rtao_->Shutdown();
@@ -1871,6 +1879,8 @@ bool AmbientOcclusion::OnResolve(const ResolveRecord& record, const ResolveCache
                      !menu_world::GarageFxRuns(trigger_world_, pause_fx_);
   PlanContact(&plan);
   const bool contact = plan.contact.mode != Mode::kOff;
+  plan.contact_bend = contact_bend::Enabled(larecomp::settings::mcla_gpu_contact_shadows_legacy.Get(), contact_bend_ready_);
+  if (contact_bend_ && (!contact || !plan.contact_bend)) contact_bend_->Release();
   plan.probe = census_every_ != 0 && (probes_done_ < 3 || frame_ % census_every_ == 0);
   // The occlusion and the contact shadows are off but a consumer of the shared screen products (screen_shared.h) wants the depth chain: a frame of the depth pass alone, at the traced size.
   plan.screen = screen_wants_ && !plan.occlusion && !contact && !plan.body_shadow;
@@ -1882,13 +1892,13 @@ bool AmbientOcclusion::OnResolve(const ResolveRecord& record, const ResolveCache
     plan.apply = plan.body_shadow;
   }
   plan.upscaler = upscaler_running;
-  // per-frame noise filtering: with no temporal upscaler the contact shadows' noise changes every frame and the contact image has a history of its own (ChooseContactHistory), as long as the occlusion's own
+  // Legacy march noise filtering: with no temporal upscaler the contact shadows' noise changes every frame and the contact image has a history of its own (ChooseContactHistory), as long as the occlusion's own
   // history length allows one (mcla_gpu_ao_history 2 and up) and no debug picture of the contact shadows is shown.
-  plan.contact_history = contact && !upscaler_running && noise_resolve::ResolveOn(larecomp::settings::mcla_gpu_noise_resolve_no_upscaler.Get(), larecomp::settings::mcla_gpu_noise_resolve_contact.Get()) &&
+  plan.contact_history = contact && !plan.contact_bend && !upscaler_running && noise_resolve::ResolveOn(larecomp::settings::mcla_gpu_noise_resolve_no_upscaler.Get(), larecomp::settings::mcla_gpu_noise_resolve_contact.Get()) &&
                          larecomp::settings::mcla_gpu_ao_history.Get() >= 2 &&
                          larecomp::settings::mcla_gpu_contact_shadows_view.Get() == 0;
   // The same conditions with the upscaler running: the frames the history's images are kept over (HistoryLifetime), not made again at every plain frame of an upscaler session.
-  plan.contact_history_gap = contact && upscaler_running && noise_resolve::ResolveOn(larecomp::settings::mcla_gpu_noise_resolve_no_upscaler.Get(), larecomp::settings::mcla_gpu_noise_resolve_contact.Get()) &&
+  plan.contact_history_gap = contact && !plan.contact_bend && upscaler_running && noise_resolve::ResolveOn(larecomp::settings::mcla_gpu_noise_resolve_no_upscaler.Get(), larecomp::settings::mcla_gpu_noise_resolve_contact.Get()) &&
                              larecomp::settings::mcla_gpu_ao_history.Get() >= 2 &&
                              larecomp::settings::mcla_gpu_contact_shadows_view.Get() == 0;
   plan.view = plan.occlusion ? uint32_t(std::clamp(larecomp::settings::mcla_gpu_ao_view.Get(), 0, 8)) : 0u;
@@ -1962,6 +1972,7 @@ bool AmbientOcclusion::OnResolve(const ResolveRecord& record, const ResolveCache
     in.occlusion = plan.occlusion;
     in.occlusion_ultra = plan.mode == Mode::kUltra;
     in.contact = contact;
+    in.contact_bend = plan.contact_bend;
     in.contact_ultra = contact && plan.contact.mode == Mode::kUltra;
     in.bounce = plan.gi.on;
     in.bounce_ultra = plan.gi.on && plan.gi.mode == Mode::kUltra;
@@ -1970,7 +1981,7 @@ bool AmbientOcclusion::OnResolve(const ResolveRecord& record, const ResolveCache
     in.half_above_ao = larecomp::settings::mcla_gpu_ao_half_above_1080.Get();
     in.half_above_bounce = plan.gi.half_above;
     const bool rt_guide = rtao_ && rtao_->selected_ && rt_ao_view;
-    const bool full_contact = contact && (in.contact_ultra || in.render_height > ao_size::kHalfAboveLines);
+    const bool full_contact = contact && (plan.contact_bend || in.contact_ultra || in.render_height > ao_size::kHalfAboveLines);
     const ao_size::Choice choice = plan.cheap && !rt_guide
         ? ao_size::Choice{false, true, false, full_contact}
         : ao_size::Decide(in);
@@ -2024,7 +2035,7 @@ bool AmbientOcclusion::EnsureImages(const Plan& plan) {
   const bool screen_ao = plan.occlusion && plan.rtao.screen_pass;
   const bool ao_scratch = plan.apply && screen_ao && !plan.SharedGi();
   const bool raw_needed = ao_scratch || contact_scratch;
-  const bool denoised_needed = (ao_scratch && !plan.cheap) || (contact_scratch && !in_apply);
+  const bool denoised_needed = (ao_scratch && !plan.cheap) || (contact_scratch && !in_apply && !plan.contact_bend);
   // The depth chain's images (level 0, the coarser levels while the occlusion or the probe runs, the contact shadows' full size depth beside a half size trace) are the shared screen products'
   // the owner sizes them by the frame (screen_extract.h Frame, the same numbers), keeps them and gives the ones this frame does not need back.
   bool ok = screen_ && screen_->EnsureDepth(ExtractFrame(plan));
@@ -2054,7 +2065,7 @@ bool AmbientOcclusion::EnsureImages(const Plan& plan) {
   if (ok && split && plan.apply) {
     ok = aliased || passes_->EnsureImage(contact_raw_, plan.render[0], plan.render[1],
                                          plume::RenderFormat::R16_FLOAT, "ao contact visibility");
-    if (ok && !in_apply) {
+    if (ok && !in_apply && !plan.contact_bend) {
       ok = passes_->EnsureImage(contact_dn_, plan.render[0], plan.render[1], plume::RenderFormat::R16_FLOAT,
                                 "ao contact filtered visibility");
     }
@@ -2062,7 +2073,7 @@ bool AmbientOcclusion::EnsureImages(const Plan& plan) {
   if ((!split || !plan.apply) && contact_raw_.texture) {
     passes_->ReleaseImage(contact_raw_);
   }
-  if ((!split || !plan.apply || in_apply) && contact_dn_.texture) {
+  if ((!split || !plan.apply || in_apply || plan.contact_bend) && contact_dn_.texture) {
     passes_->ReleaseImage(contact_dn_);
   }
   // per-frame noise filtering: the contact image's history, two R16G16_FLOAT images at the contact image's size (visibility, linear depth) while no temporal upscaler averages the contact shadows' noise; given
@@ -2908,7 +2919,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     main_pipeline = Pipeline(MainVariant(!plan.cheap && plan.mode == Mode::kHigh));
     temporal_pipeline = Pipeline(temporal_variant);
   }
-  if (plan.apply && ((screen_ao && !plan.cheap) || contact)) {
+  if (plan.apply && ((screen_ao && !plan.cheap) || (contact && !plan.contact_bend))) {
     denoise_pipeline = Pipeline(kVDenoise);
   }
   if (contact) {
@@ -2916,10 +2927,10 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
   }
   // per-frame noise filtering: the noise moves only on a frame whose history pass runs (Varies). The pass cannot run while its pipeline is not made: this frame has no history for the contact image, and its noise holds. A
   // depth target with no stencil plane view is not a reason (the pass reads no vehicle then), nor is a first frame, a gap or a size change (the pass runs with its history off): noise_resolve.h ContactHistoryRuns.
-  plan.contact_history = noise_resolve::ContactHistoryRuns(plan.contact_history, Pipeline(ms ? kVTemporalMs : kVTemporal) != nullptr);
+  plan.contact_history = plan.contact_history && noise_resolve::ContactHistoryRuns(true, Pipeline(ms ? kVTemporalMs : kVTemporal) != nullptr);
   if ((extract ? !screen_->ChainReady(screen::extract::KindsFor(true, levels, false, false, ms, false)) : (!depth_pipeline || (levels && !mip_pipeline))) ||
       (screen_ao && (!main_pipeline || !temporal_pipeline)) ||
-      (plan.apply && ((screen_ao && !plan.cheap) || contact) && !denoise_pipeline) || (contact && !contact_pipeline)) {
+      (plan.apply && ((screen_ao && !plan.cheap) || (contact && !plan.contact_bend)) && !denoise_pipeline) || (contact && !contact_pipeline)) {
     return false;
   }
   plan.contact_history_keep = ContactHistoryKeep(plan);
@@ -3672,8 +3683,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
           plan.render[0], plan.render[1], ms);
     }
   }
-  // The contact shadows: their march and its filter, into the two scratch images the occlusion has
-  // finished with.
+  // Contact composition uses the Bend mask or the legacy march and filter, into scratch images the occlusion has finished with.
   uint32_t contact_slot = kNoSlot;
   uint32_t mask_slot = kNoSlot;
   if (contact) {
@@ -4509,8 +4519,8 @@ vis::ContactSource<HostImage> AmbientOcclusion::RecordContact(
   plume::RenderPipeline* march = Pipeline(kVContact);
   // With mcla_gpu_contact_shadows_fast the apply pass does the filter: the denoise pass is not drawn.
   const bool in_apply = plan.ContactFilterInApply();
-  plume::RenderPipeline* denoise = in_apply ? nullptr : Pipeline(kVDenoise);
-  if (!march || (!in_apply && !denoise)) {
+  plume::RenderPipeline* denoise = (in_apply || plan.contact_bend) ? nullptr : Pipeline(kVDenoise);
+  if (!march || (!in_apply && !plan.contact_bend && !denoise)) {
     return {};
   }
   const ContactPlan& c = plan.contact;
@@ -4521,9 +4531,17 @@ vis::ContactSource<HostImage> AmbientOcclusion::RecordContact(
   const HostImage& contact_depth = split ? DepthFull() : Depth(0);
   HostImage& contact_raw = split ? contact_raw_ : raw_;
   HostImage& contact_dn = split ? contact_dn_ : denoised_;
+  const bool city_rt = city_shadow_ && city_shadow_->wanted();
+  uint32_t bend_slot = kNoSlot;
+  if (contact_bend::Dispatch(plan.contact_bend, city_rt)) {
+    const auto light = contact_bend::ProjectLight(base.light, trigger_camera_.projection.m);
+    const unsigned samples = contact_bend::Samples(plan.render[1], plan.contact.mode == Mode::kUltra);
+    if (const HostImage* result = contact_bend_->Record(list, *pass_timing_, contact_depth, base.lin, light, samples)) {
+      bend_slot = result->slot;
+    }
+  }
   passes->ActivateAliasedTarget(list, contact_raw);
-  // The march: the linear depth in, the contact visibility out (contact_raw). Its constants are in the
-  // header of hlsl/ao_contact_ps.hlsl.
+  // Compose contact visibility from the Bend mask or the legacy march and the remaining shadow terms.
   pass_timing_->Mark(list, "ao contact");
   Push push = base;
   push.slots[1] = ao_gbuffer::PackHigh(base.slots[1], normals_.contact_slot);  // the normal image's slot in the high half (the march and its statistics pass read it there)
@@ -4575,7 +4593,7 @@ vis::ContactSource<HostImage> AmbientOcclusion::RecordContact(
   const float skip_limit = (c.fast && in_apply && mask_slot != kNoSlot)
                                ? contact_trace::SkipLimit(base.light[3], base.extra[0], c.strength, c.mask_gain)
                                : -1.0f;
-  const bool skip = contact_trace::MaskSkipOn(
+  const bool skip = !plan.contact_bend && !city_rt && contact_trace::MaskSkipOn(
       c.fast, in_apply, mask_slot != kNoSlot, debug_picture, skip_limit,
       contact_trace::SkipScaleOk(int(mask_w), int(mask_h), int(plan.contact_size[0]), int(plan.contact_size[1])));
   if (skip) {
@@ -4668,7 +4686,11 @@ vis::ContactSource<HostImage> AmbientOcclusion::RecordContact(
   }
   // The march does not read the host sample. The denoise and history keep the original push.
   Push march_push = push;
+  if (plan.contact_bend || city_rt) {
+    march_push.slots2[3] = bend_slot;
+  }
   march_push.slots[1] = (push.slots[1] & 0xFFFF0000u) | cabin_shadow::CabinSourceMode(plan.cabin_shadow_mode);
+  if (plan.contact_bend || city_rt) march_push.slots[1] |= contact_trace::kBendFlag;
   march_push.light[3] = c.map_owns ? c.march_strength : (mask_slot == kNoSlot ? 0.0f : float(mask_slot + 1u));
   if (c.map_owns) {
     march_push.slots2[2] |= contact_trace::kCarMapWorldFlag;
@@ -4682,6 +4704,10 @@ vis::ContactSource<HostImage> AmbientOcclusion::RecordContact(
   push.slots[3] = base.slots[3];
   push.slots2[0] = base.slots2[0];
   push.slots2[2] &= ~(contact_trace::kCarMapFlag | contact_trace::kCarMapViewFlag | contact_trace::kCarMapKeepMarchFlag);
+  if (plan.contact_bend) {
+    if (contact_stat_.texture) passes->ReleaseImage(contact_stat_);
+    return {&contact_raw, vis::Stage::kRaw, sampling};
+  }
   if (in_apply) {
     if (stat_wanted) {
       RecordContactStat(list, plan, stat_push, mask_slot, skip ? skip_limit : -1.0f);

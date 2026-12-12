@@ -746,6 +746,10 @@ void CheckSources(const std::string& gpu) {
   const std::string& ao = text_of("ao.cpp");
   if (scene.empty() || ao.empty()) return;
   const ContactCalls contact = ScanContactCalls(ao);
+  const size_t contact_gate = ao.rfind("if (contact) {", contact.expected_at);
+  Check(contact.expected_at != std::string::npos && contact_gate != std::string::npos &&
+            ao.find('}', contact_gate) > contact.expected_at,
+        "contact composition is guarded by the current frame's contact decision");
   const auto ao_call = [&](Step step) { return At(ao, fo::RowOf(step).call); };
   Check(contact.expected_at != std::string::npos &&
         ao_call(Step::kCarRtAo) < ao_call(Step::kRtAoTrace) &&

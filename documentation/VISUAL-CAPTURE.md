@@ -26,7 +26,9 @@ inputs active between those copies. For the shadow, depth and
 mirror streams, `absent` lists omitted frame indices and their reasons; an
 all-absent stream has zero dimensions. `origins` gives each written frame's
 `produced_frame` relative to the take when known. The contact input also names its `stage`: `raw`,
-`filtered` or `history`. A stream that changes dimensions, crop or source
+`filtered` or `history`. For Bend contact shadows, `raw` is the composition of
+the Bend mask and the other contact-shadow terms, without a contact filter or
+history. A stream that changes dimensions, crop or source
 during the take fails visibly.
 The final stream's `source_grid` records the uncropped frame dimensions and
 the crop's origin within that frame.

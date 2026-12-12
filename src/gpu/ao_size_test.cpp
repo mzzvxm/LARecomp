@@ -109,6 +109,14 @@ as::Frame FrameOf(const Config& c, uint32_t width, uint32_t height, bool contact
 // ---------------------------------------------------------------------------
 
 void CheckRule() {
+  for (uint32_t height : {720u, 1080u, 2160u}) {
+    as::Inputs bend = InputsOf(kConfigs[11], height);
+    bend.contact_bend = true;
+    const auto choice = as::Decide(bend);
+    Check(choice.low && choice.contact_full, "Bend high stays full size beside half-size AO");
+    bend.contact = false;
+    Check(!as::Decide(bend).contact_full, "no contact effect needs no full contact image");
+  }
   // The old rule, written out again.
   const auto legacy = [](const Config& c) {
     const bool contact_ultra = c.contact && c.contact_ultra;
@@ -296,6 +304,16 @@ void CheckHalfDepth() {
 }
 
 void CheckMemory() {
+  {
+    as::Frame f = FrameOf(kConfigs[11], 1920, 1080);
+    f.choice.contact_full = true;
+    f.contact_fast = true;
+    const auto old = as::Bytes(f);
+    f.contact_bend = true;
+    const auto bend = as::Bytes(f);
+    Check(bend.contact == old.contact + 2 * as::ImageBytes(1920, 1080, as::kBytesR32),
+          "Bend accounts for its stored-depth and visibility textures");
+  }
   const double mib = 1024.0 * 1024.0;
   // AO at ultra uses 131.5 MiB at 3840x2160 in this fixture, or 32.9 MiB at half size.
   {
@@ -454,7 +472,7 @@ void CheckSources(const std::string& gpu) {
   Check(Has(cpp, "plan.SplitContact()") && Has(cpp, "DepthFull()") && Has(cpp, "contact_raw_"), "ao.cpp: the split has its own depth (the screen owner's DepthFull) and contact images");
   Check(Has(cpp, "push.slots2[2] &= ~(1u << 16);"), "ao.cpp: the contact depth pass is drawn without the half size flag");
   Check(Has(header, "bool SplitContact() const") && Has(header, "bool OneSampleColour() const"), "ao.h: the plan has the split and the one sample rules");
-  Check(Has(header, "ContactFilterInApply() const { return !contact_history && ao_size::ContactFilterInApply(contact.fast, SizeChoice()); }"),
+  Check(Has(header, "ContactFilterInApply() const { return !contact_bend && !contact_history && ao_size::ContactFilterInApply(contact.fast, SizeChoice()); }"),
         "ao.h: the contact filter in the apply follows ao_size.h (the picture's size, split or not) and is not used while the contact image has a history of its own (noise-all)");
   Check(Has(cpp, "FillPush") && Has(cpp, "ao_stable::DenoiseRadius(plan.ao[1])"), "ao.cpp: the blur's radius is taken from the traced image's height (plan.ao)");
   Check(Has(cpp, "AtrousIterations(int(plan.gi.atrous), plan.ao[1])"), "ao.cpp: the a-trous passes follow the traced image's height");

@@ -99,6 +99,7 @@ bool ContactBendPass::Initialize(Device& device, FrameRing& frames, HostPasses& 
 
 plume::RenderPipeline* ContactBendPass::Pipeline(unsigned variant) {
   if (pipelines_[variant]) return pipelines_[variant].get();
+  if (failed_[variant]) return nullptr;
   auto make = [this, variant] {
     return device_->CreateComputePipeline({variant == 0 ? prepare_layout_.get() : shadow_layout_.get(),
                                            shaders_[variant].get(), variant == 0 ? 8u : 64u,
@@ -111,6 +112,7 @@ plume::RenderPipeline* ContactBendPass::Pipeline(unsigned variant) {
   }
   if (!cache.Ready(Key(variant))) return nullptr;
   pipelines_[variant] = cache.Acquire(Key(variant), kNames[variant], make);
+  failed_[variant] = !pipelines_[variant];
   return pipelines_[variant].get();
 }
 
@@ -156,7 +158,7 @@ const HostImage* ContactBendPass::Record(plume::RenderCommandList* list, PassTim
                                                          {depth_.texture.get(), Layout::GENERAL},
                                                          {shadow_.texture.get(), Layout::GENERAL}};
   list->barriers(Stage::COMPUTE, prepare_barriers, 3);
-  timing.Mark(list, "ao contact depth");
+  timing.Mark(list, "ao contact bend prepare");
   list->setComputePipelineLayout(prepare_layout_.get());
   list->setComputeDescriptorSet(prepare_set_.get(), 0);
   list->setPipeline(prepare);
@@ -194,9 +196,13 @@ const HostImage* ContactBendPass::Record(plume::RenderCommandList* list, PassTim
   return &shadow_;
 }
 
-void ContactBendPass::Shutdown() {
+void ContactBendPass::Release() {
   RetireSets();
   if (passes_) { passes_->ReleaseImage(depth_); passes_->ReleaseImage(shadow_); }
+}
+
+void ContactBendPass::Shutdown() {
+  Release();
   for (auto& pipeline : pipelines_) pipeline.reset();
   for (auto& shader : shaders_) shader.reset();
   prepare_layout_.reset(); shadow_layout_.reset(); border_sampler_.reset();
