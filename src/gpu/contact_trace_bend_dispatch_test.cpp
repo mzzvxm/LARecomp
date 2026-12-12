@@ -1,5 +1,6 @@
 // Coverage of Bend's dispatch list, including the shader's pixel projection.
 #include "../../thirdparty/bend-sss/bend_sss_cpu.h"
+#include "contact_trace_bend.h"
 
 #include <algorithm>
 #include <array>
@@ -78,6 +79,22 @@ bool Check(const char* name, std::array<float, 4> light, int width, int height) 
 }  // namespace
 
 int main() {
+  // A -Z-forward perspective projection with near=0.1 and far=1000. The
+  // stored depth reverses its NDC result. Translation must not move the sun.
+  const double projection[4][4] = {{2, 0, 0, 0}, {0, 3, 0, 0},
+                                    {0, 0, -1000.0 / 999.9, -1}, {0, 0, -100.0 / 999.9, 0}};
+  const float sun[] = {0.25f, 0.5f, 0.75f};
+  const auto projected = mcla::gpu::contact_bend::ProjectLight(sun, projection);
+  if (std::abs(projected[0] - 0.5f) > 1e-6f || std::abs(projected[1] - 1.5f) > 1e-6f ||
+      std::abs(projected[2] + 0.75f / 9999.0f) > 1e-6f || std::abs(projected[3] - 0.75f) > 1e-6f) {
+    std::puts("directional light projection failed");
+    return 1;
+  }
+  const float behind[] = {0.25f, 0.5f, -0.75f};
+  if (mcla::gpu::contact_bend::ProjectLight(behind, projection)[3] >= 0) {
+    std::puts("behind-camera light sign failed");
+    return 1;
+  }
   struct Case { const char* name; float x, y, w; };
   const Case cases[] = {{"left", -3, 0, 1}, {"right", 3, 0, 1}, {"above", 0, 3, 1},
                         {"below", 0, -3, 1}, {"above-left", -3, 3, 1}, {"above-right", 3, 3, 1},
