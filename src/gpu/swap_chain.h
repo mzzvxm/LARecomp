@@ -82,6 +82,9 @@ class SwapChain {
   SwapChain(const SwapChain&) = delete;
   SwapChain& operator=(const SwapChain&) = delete;
 
+  // The device-only capability check does not create a window or swap chain.
+  static void ProbeXessHeadless(Device& device);
+
   bool Initialize(Device& device, plume::RenderWindow window, const Options& options);
   // The GPU must be idle with respect to the back buffers (FrameRing::WaitIdle).
   void Shutdown();
