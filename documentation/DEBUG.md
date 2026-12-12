@@ -367,7 +367,7 @@ Which renderer runs is the SDK's `gpu.driver` (`larecomp`, `d3d12` or `vulkan`; 
 **Crash logger test (Linux)** (1)
 `mcla_test_crash`
 
-`mcla_test_crash=MODE[:SECONDS]` makes the game crash on purpose a few seconds after it started, to check the Linux crash logger (needs `--debug_menu`; it is ignored while the menu is locked). Modes: `segv`, `guest` (reads the guest's null page, like the real guest crashes), `stack`, `abort`, `terminate`, `illegal`, `fpe`. The log must end with a `!!! CRASH DETECTED !!!` (or `!!! ABORT DETECTED !!!`) report with a stack trace, and the game must die with the signal's exit status.
+`mcla_test_crash=MODE[:SECONDS]` makes the game crash on purpose a few seconds after it started, to check the Linux or macOS crash logger (needs `--debug_menu`; it is ignored while the menu is locked). Modes on Linux: `segv`, `guest` (reads the guest's null page, like the real guest crashes), `stack`, `abort`, `terminate`, `illegal`, `fpe`. macOS supports `segv` only. The log must end with a `!!! CRASH DETECTED !!!` (or `!!! ABORT DETECTED !!!`) report with a stack trace, and the game must die with the signal's exit status.
 
 ## The game's own developer options
 
