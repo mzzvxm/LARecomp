@@ -148,11 +148,11 @@ void Command(const Token& frame, plume::RenderCommandList* list) {
     std::lock_guard lock(frame->mutex);
     if (!frame->timing.AddCommand()) return;
   }
-  command->addCompletedHandler([frame](MTL::CommandBuffer* done) {
+  command->addCompletedHandler(MTL::HandlerFunction{[frame](MTL::CommandBuffer* done) {
     std::lock_guard lock(frame->mutex);
     frame->timing.CommandFinished(done->GPUStartTime(), done->GPUEndTime());
     frame->Flush();
-  });
+  }});
 }
 
 void Close(const Token& frame) {
@@ -206,11 +206,11 @@ PresentToken PreparePresent(const Token& frame, plume::RenderTexture* texture,
       if (!copy->done) copy->frame = frame;
     }
   }
-  drawable->addPresentedHandler([frame, present](MTL::Drawable* shown) {
+  drawable->addPresentedHandler(MTL::DrawablePresentedHandlerFunction{[frame, present](MTL::Drawable* shown) {
     std::lock_guard lock(frame->mutex);
     present->displayed = shown->presentedTime();
     frame->Flush();
-  });
+  }});
   return present;
 }
 
@@ -229,7 +229,7 @@ CopyToken TrackCopy(plume::RenderCommandList* list) {
   auto* command = static_cast<plume::MetalCommandList*>(list)->mtl;
   if (!command) return {};
   auto copy = std::make_shared<CopyState>();
-  command->addCompletedHandler([copy](MTL::CommandBuffer* done) {
+  command->addCompletedHandler(MTL::HandlerFunction{[copy](MTL::CommandBuffer* done) {
     const auto start = done->GPUStartTime(), end = done->GPUEndTime();
     std::shared_ptr<State> frame;
     {
@@ -242,7 +242,7 @@ CopyToken TrackCopy(plume::RenderCommandList* list) {
       std::lock_guard lock(frame->mutex);
       frame->Flush();
     }
-  });
+  }});
   return copy;
 }
 
