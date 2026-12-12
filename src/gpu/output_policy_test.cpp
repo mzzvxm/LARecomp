@@ -1,5 +1,7 @@
 #include "output_policy.h"
 
+#include <initializer_list>
+
 using namespace mcla::gpu;
 using enum PresentOutput;
 
@@ -21,6 +23,17 @@ static_assert(SelectPresentOutput(false, true, true, true, 10001) == kSdr);
 
 static_assert(UsesSdrTransport(kSdrRgb10) && UsesSdrTransport(kSdrPaperWhite));
 static_assert(!UsesSdrTransport(kSdr) && !UsesSdrTransport(kNativeHdr));
+constexpr bool CheckParkRefusal() {
+  for (const auto previous : {kSdr, kSdrRgb10, kSdrPaperWhite, kNativeHdr}) {
+    for (const auto desired : {kSdr, kSdrRgb10, kSdrPaperWhite, kNativeHdr}) {
+      const bool transport = previous == kSdrRgb10 || previous == kSdrPaperWhite ||
+                             desired == kSdrRgb10 || desired == kSdrPaperWhite;
+      if (RecordParkRefusal(previous, desired) != transport) return false;
+    }
+  }
+  return true;
+}
+static_assert(CheckParkRefusal());
 static_assert(!UsesHdr10(kSdrRgb10) && !UsesHdr10(kSdr));
 static_assert(UsesHdr10(kSdrPaperWhite) && UsesHdr10(kNativeHdr));
 static_assert(!UsesNativeHdr(kSdrRgb10) && !UsesNativeHdr(kSdrPaperWhite));

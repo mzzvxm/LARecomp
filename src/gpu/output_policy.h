@@ -15,6 +15,10 @@ constexpr bool UsesSdrTransport(PresentOutput output) {
   return output == PresentOutput::kSdrRgb10 || output == PresentOutput::kSdrPaperWhite;
 }
 
+constexpr bool RecordParkRefusal(PresentOutput previous, PresentOutput desired) {
+  return UsesSdrTransport(previous) || UsesSdrTransport(desired);
+}
+
 constexpr bool SharesHdr10SwapChain(PresentOutput current, PresentOutput requested) {
   return current != requested && UsesHdr10(current) && UsesHdr10(requested);
 }
