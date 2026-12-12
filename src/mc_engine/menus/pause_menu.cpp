@@ -2355,6 +2355,8 @@ class PauseRuleEnv final : public expr::Env {
         if (path == "live.frame_generation_multiplier") return Value::Number(gpu::DlssFrameGenerationMultiplier());
 #if defined(__APPLE__)
         if (auto fact = mcla_menu::MetalFxMenuFact(path, [] { return gpu::GetUpscalerAvailability(); })) return *fact;
+        if (auto fact = mcla_menu::MetalFxFrameGenerationFact(path, CvarGet("mcla_gpu_frame_generation"),
+                [] { return gpu::GetFrameGenerationAvailability(); })) return *fact;
 #endif
         if (path.starts_with("features.upscalers.") || path == "live.dlss_waits_for_restart" ||
             path == "live.kept_upscaler" || path == "live.upscaler_state" || path == "live.xess_sr_running" ||
@@ -2399,7 +2401,8 @@ class PauseRuleEnv final : public expr::Env {
             if (path == "live.upscaler_state") return text(a.no_room ? "no_room" : a.switching ? "switching" : "ok");
         }
         if (path.starts_with("features.frame_generation.") || path.starts_with("live.frame_generation_") ||
-            path.starts_with("live.fsr_frame_generation_") || path.starts_with("live.dlss_frame_generation_")) {
+            path.starts_with("live.fsr_frame_generation_") || path.starts_with("live.dlss_frame_generation_") ||
+            path == "live.metalfx_frame_generation_listed") {
             const auto fsr = gpu::GetFrameGenerationAvailability();
             const auto dlss = gpu::GetDlssFrameGenerationAvailability();
             const auto xess = gpu::GetXessFrameGenerationAvailability();
@@ -2407,6 +2410,7 @@ class PauseRuleEnv final : public expr::Env {
             const auto facts = mcla_menu::ReadXessMenuFacts(xess, xell);
             if (path.starts_with("features.frame_generation.xess")) return mcla_menu::XessMenuFact(path, xess, xell);
             if (path == "features.frame_generation.fsr31") return Value::Bool(fsr.available);
+            if (path == "live.metalfx_frame_generation_listed") return Value::Bool(false);
             if (path == "features.frame_generation.dlss") return Value::Bool(dlss.supported);
             if (path == "features.frame_generation.dlss_after_restart") return Value::Bool(dlss.after_restart);
             if (path == "features.frame_generation.dlss_multiplier_max") return Value::Number(dlss.max_multiplier);
