@@ -186,6 +186,7 @@ add_library(larecomp_gpu OBJECT
 # The occlusion's reach round vehicles and its slice sum, with the C++ twin of its main pass (ao_halo.h) likewise:
 #   cmake --build <dir> --target larecomp_ao_halo_test, then run src/gpu/larecomp_ao_halo_test <src/gpu dir> (exit 0 = passed).
 add_executable(larecomp_ao_halo_test EXCLUDE_FROM_ALL ao_halo_test.cpp)
+add_executable(larecomp_contact_trace_bend_dispatch_test EXCLUDE_FROM_ALL contact_trace_bend_dispatch_test.cpp)
 # The occlusion on a car's paint (ao_paint.h: the stored visibility raised to a power below 1 on a vehicle's pixel; given the src/gpu folder it
 # also checks that the shader's and ao.cpp's constants and flags are the header's) likewise:
 #   cmake --build <dir> --target larecomp_ao_paint_test, then run src/gpu/larecomp_ao_paint_test <src/gpu dir> [--print] (exit 0 = passed).
@@ -398,6 +399,9 @@ target_link_libraries(larecomp_resolve_variants_test PRIVATE plume)
 #   cmake --build <dir> --target larecomp_color_clear_rules_test, then run src/gpu/larecomp_color_clear_rules_test <src/gpu dir>.
 add_executable(larecomp_color_clear_rules_test EXCLUDE_FROM_ALL color_clear_rules_test.cpp)
 if(WIN32)
+    add_executable(larecomp_contact_trace_bend_warp_test EXCLUDE_FROM_ALL contact_trace_bend_warp_test.cpp)
+    target_compile_definitions(larecomp_contact_trace_bend_warp_test PRIVATE LARECOMP_TEST_DXC="${LARECOMP_DXC_HOST_TOOL}")
+    target_link_libraries(larecomp_contact_trace_bend_warp_test PRIVATE d3d12 dxgi)
     add_executable(larecomp_resolve_range_warp_test EXCLUDE_FROM_ALL resolve_range_warp_test.cpp)
     target_link_libraries(larecomp_resolve_range_warp_test PRIVATE d3d12 dxgi)
     add_executable(larecomp_nrd_bounce_msaa_warp_test EXCLUDE_FROM_ALL nrd_bounce_msaa_warp_test.cpp)

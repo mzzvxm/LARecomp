@@ -59,7 +59,8 @@ inline std::vector<uint8_t> Compile(const fs::path& gpu, const char* source) {
   { std::ofstream file(kernel, std::ios::binary); file << source; Require(bool(file), "cannot write fixture"); }
   const fs::path dxc = LARECOMP_TEST_DXC;
   std::wstring command = L"\"" + dxc.wstring() + L"\" -T cs_6_0 -E main -HV 2021 -all-resources-bound -I \"" +
-                         (gpu / "hlsl").wstring() + L"\" -Fo \"" + binary.wstring() + L"\" \"" + kernel.wstring() + L"\"";
+                         (gpu / "hlsl").wstring() + L"\" -I \"" + (gpu / "../../thirdparty").wstring() +
+                         L"\" -Fo \"" + binary.wstring() + L"\" \"" + kernel.wstring() + L"\"";
   SECURITY_ATTRIBUTES security{sizeof(security), nullptr, TRUE};
   HANDLE output = CreateFileW(log.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &security, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
   Require(output != INVALID_HANDLE_VALUE, "cannot create DXC log");
