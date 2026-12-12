@@ -51,7 +51,7 @@ void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
   p.DebugOutputEdgeMask = (g_push.debug_view & 0xffu) == 1;
   p.DebugOutputWaveIndex = (g_push.debug_view & 0xffu) == 2;
   p.UseEarlyOut = true;
-  p.DepthBounds = float2(0.0, 1.0);
+  p.DepthBounds = float2(0.0, 2.0);  // Skip the far-depth sky, including the near plane in the pass.
   p.LightCoordinate = g_push.light;
   p.WaveOffset = g_push.wave_offset;
   p.FarDepthValue = 0.0;
