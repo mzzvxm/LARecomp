@@ -17,6 +17,11 @@ int main() {
     return 1;
   }
   mcla::gpu::MetalFrameGenerationHistory history;
+  if (mcla::gpu::MetalFrameGenerationMotionScale(1.0f, 2560, 3840) != 1.5f ||
+      mcla::gpu::MetalFrameGenerationMotionScale(-2.0f, 720, 720) != -2.0f ||
+      mcla::gpu::MetalFrameGenerationMotionScale(1.0f, 0, 720) != 0.0f) {
+    std::puts("FAIL: MetalFX motion-vector scale"); return 1;
+  }
   if (!history.CanGenerate(true) || history.CanGenerate(false)) {
     std::puts("FAIL: interpolation must be skipped in menus"); return 1;
   }

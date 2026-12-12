@@ -8,6 +8,7 @@
 #include "device.h"
 #include "metal_external_lifetime.h"
 #include "metal_external_work.h"
+#include "metal_frame_generation_history.h"
 
 #import <MetalFX/MetalFX.h>
 
@@ -100,7 +101,8 @@ class MetalFrameGeneration final : public FrameGenerationBackend {
     }
     fx.colorTexture=color; fx.prevColorTexture=c->history ? c->previous : color;
     fx.depthTexture=depth; fx.motionTexture=motion; fx.outputTexture=output; fx.fence=fence;
-    fx.motionVectorScaleX=in.motion_scale[0]; fx.motionVectorScaleY=in.motion_scale[1];
+    fx.motionVectorScaleX=MetalFrameGenerationMotionScale(in.motion_scale[0],in.render_size[0],in.generation_size[0]);
+    fx.motionVectorScaleY=MetalFrameGenerationMotionScale(in.motion_scale[1],in.render_size[1],in.generation_size[1]);
     fx.jitterOffsetX=in.jitter[0]; fx.jitterOffsetY=in.jitter[1];
     fx.deltaTime=in.frame_time_ms/1000.0f; fx.nearPlane=in.camera_near; fx.farPlane=in.camera_far;
     fx.fieldOfView=in.camera_fov_y*(180.0f/3.14159265358979323846f);
