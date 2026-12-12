@@ -4,7 +4,7 @@
 // ===========================================================================
 // A draw that may not be left out (the rule of Scene::MaySkipForPipeline: it writes the stencil, goes into
 // a target that is not drawn every frame, or into a single-sample one) waits for the build a precache
-// worker has begun (Pipelines::TakePrecached, TakeRequested). The worker runs below normal priority
+// worker has begun (Pipelines::TakePrecached, TakeRequested). The worker runs at background priority
 // (os/thread_priority.h: the game's threads come first), which is the right level for work nobody waits for
 // and the wrong one for the build the render thread now sits on.
 //
