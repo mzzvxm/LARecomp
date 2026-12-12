@@ -17,6 +17,9 @@ int main() {
     return 1;
   }
   mcla::gpu::MetalFrameGenerationHistory history;
+  if (!history.CanGenerate(true) || history.CanGenerate(false)) {
+    std::puts("FAIL: interpolation must be skipped in menus"); return 1;
+  }
   if (!history.SuppressPresent(true) || !history.SuppressPresent(false) || history.SuppressPresent(false) ||
       !history.SuppressPresent(true) || !history.SuppressPresent(false) || history.SuppressPresent(false)) {
     std::puts("Metal frame interpolation history warm-up failed");
