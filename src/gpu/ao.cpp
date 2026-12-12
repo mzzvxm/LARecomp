@@ -3917,15 +3917,23 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
                   "the frame's own");
     }
     if (contact_runs_ == 0) {
-      REXLOG_INFO("[gpu] contact shadows: the first frame: {} at {}x{} (images {}x{}), {} steps over "
-                  "{:.2f} m (thickness {:.2f} m, full over the first {:.0f}% of the ray), strength "
-                  "{:.2f}, the game's shadow mask {} (the sun's visibility is 1 where it is not "
-                  "found), {}",
-                  ModeName(plan.contact.mode), plan.render[0], plan.render[1], plan.contact_size[0],
-                  plan.contact_size[1], plan.contact.steps, plan.contact.length, plan.contact.thickness,
-                  100.0f * plan.contact.end_fade_start, plan.contact.strength,
-                  contact_mask_ ? "found" : "not found",
-                  plan.occlusion ? "with the occlusion" : "without the occlusion");
+      if (city_shadow_ && city_shadow_->wanted()) {
+        REXLOG_INFO("[gpu] contact shadows: the ray-traced city sun replaces the screen-space march");
+      } else if (plan.contact_bend) {
+        REXLOG_INFO("[gpu] contact shadows: Bend at {}x{}, {} samples, strength {:.2f}",
+                    plan.contact_size[0], plan.contact_size[1],
+                    contact_bend::Samples(plan.render[1], plan.contact.mode == Mode::kUltra), plan.contact.strength);
+      } else {
+        REXLOG_INFO("[gpu] contact shadows: the first frame: {} at {}x{} (images {}x{}), {} steps over "
+                    "{:.2f} m (thickness {:.2f} m, full over the first {:.0f}% of the ray), strength "
+                    "{:.2f}, the game's shadow mask {} (the sun's visibility is 1 where it is not "
+                    "found), {}",
+                    ModeName(plan.contact.mode), plan.render[0], plan.render[1], plan.contact_size[0],
+                    plan.contact_size[1], plan.contact.steps, plan.contact.length, plan.contact.thickness,
+                    100.0f * plan.contact.end_fade_start, plan.contact.strength,
+                    contact_mask_ ? "found" : "not found",
+                    plan.occlusion ? "with the occlusion" : "without the occlusion");
+      }
       const contact_trace::Vec3 up = contact_trace::UpInView(trigger_camera_.view.m);
       REXLOG_INFO("[gpu] contact shadows: the ground under a car {} (strength {:.2f}, "
                   "mcla_gpu_contact_shadows_vehicles; the world's up in view space {:+.2f} {:+.2f} {:+.2f}, "
@@ -3938,8 +3946,9 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
                   contact_trace::UnderCastDistance(traffic_shadow::CastDistance()));
     }
     const uint32_t cost_mode = (plan.contact.fast ? 1u : 0u) | (plan.ContactFilterInApply() ? 2u : 0u);
-    if (contact_cost_logged_[0] != plan.contact_size[0] || contact_cost_logged_[1] != plan.contact_size[1] ||
-        contact_cost_logged_[2] != plan.contact.steps || contact_cost_logged_[3] != cost_mode) {
+    if (!plan.contact_bend && !(city_shadow_ && city_shadow_->wanted()) &&
+        (contact_cost_logged_[0] != plan.contact_size[0] || contact_cost_logged_[1] != plan.contact_size[1] ||
+         contact_cost_logged_[2] != plan.contact.steps || contact_cost_logged_[3] != cost_mode)) {
       // The cost model (contact_trace.h CostModel), once per size, step count and lever state: the march
       // reads the depth `steps` times a pixel of the images, the filter is one 3x3 pass. The numbers are the
       // RTX 5080's measured at 3840x2160 and scale with the pixels and the steps; the first version's two
