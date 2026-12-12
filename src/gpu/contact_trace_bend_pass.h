@@ -34,13 +34,13 @@ class ContactBendPass {
   plume::RenderDescriptorSetBuilder prepare_set_builder_;
   plume::RenderDescriptorSetBuilder shadow_set_builder_;
   std::unique_ptr<plume::RenderPipelineLayout> prepare_layout_, shadow_layout_;
-  std::unique_ptr<plume::RenderDescriptorSet> prepare_set_, shadow_set_;
+  std::unique_ptr<plume::RenderDescriptorSet> prepare_set_, shadow_set_, resolve_set_;
   std::unique_ptr<plume::RenderSampler> border_sampler_;
-  std::array<std::unique_ptr<plume::RenderShader>, 7> shaders_;
-  std::array<std::unique_ptr<plume::RenderPipeline>, 7> pipelines_;
-  std::array<bool, 7> listed_{};
-  std::array<bool, 7> failed_{};
-  HostImage depth_, shadow_;
+  std::array<std::unique_ptr<plume::RenderShader>, 8> shaders_;
+  std::array<std::unique_ptr<plume::RenderPipeline>, 8> pipelines_;
+  std::array<bool, 8> listed_{};
+  std::array<bool, 8> failed_{};
+  HostImage depth_, atomic_shadow_, shadow_;
   uint64_t linear_serial_ = 0;
 };
 }  // namespace mcla::gpu
