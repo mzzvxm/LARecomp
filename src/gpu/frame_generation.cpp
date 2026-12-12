@@ -1009,7 +1009,11 @@ FrameGeneration::Generated FrameGeneration::Generate(plume::RenderCommandList* l
     return skip(stats_.not_generated_frame);
   }
   last_generated_frame_ = fr.frame;
+#if defined(LARECOMP_GPU_HAS_METAL)
+  if (metal_history_.SuppressPresent(reset)) {
+#else
   if (reset) {
+#endif
     // The history starts again with this frame (it was fed to the interpolation): a generated frame
     // between two unrelated pictures is not shown.
     return skip(stats_.not_generated_reset);
