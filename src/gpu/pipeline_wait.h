@@ -69,4 +69,21 @@ constexpr Step Next(const Facts& facts) {
   return Step::kKeepWaiting;
 }
 
+// A skippable draw needs its pipeline soon even though it does not block this frame.
+// Queue it once if nobody has started; if a worker already has it, raise that worker.
+// The builder index is published just after the building state, so an unknown index
+// must be retried on the next draw rather than recorded as a completed promotion.
+enum class VisibleStep : uint8_t { kNone, kQueue, kRaise };
+
+constexpr VisibleStep VisibleNext(bool queued, bool building, bool enqueued,
+                                  bool raised, bool builder_known) {
+  if (queued && !enqueued) return VisibleStep::kQueue;
+  if (building && !raised && builder_known) return VisibleStep::kRaise;
+  return VisibleStep::kNone;
+}
+
+constexpr bool NormalWorkerPriority(bool boot, bool setup, bool visible) {
+  return boot || setup || visible;
+}
+
 }  // namespace mcla::gpu::pipeline_wait
