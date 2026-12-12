@@ -1,8 +1,12 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <utility>
+#include <vector>
 
 namespace mcla::gpu::metal_frame_log {
 
@@ -59,6 +63,27 @@ class DisplayCadence {
   }
  private:
   double previous_ = 0;
+};
+
+// Hold a bounded number of callbacks to allow GPU and display notifications
+// arriving out of order to be written in display order.
+template <typename T>
+class DisplayOrder {
+ public:
+  explicit DisplayOrder(size_t capacity = 128) : capacity_(capacity) {}
+  void Push(T row) { pending_.push_back(std::move(row)); }
+  bool Ready() const { return pending_.size() > capacity_; }
+  bool Empty() const { return pending_.empty(); }
+  T PopOldest() {
+    const auto it = std::min_element(pending_.begin(), pending_.end(),
+        [](const T& a, const T& b) { return a.displayed < b.displayed; });
+    T result = std::move(*it);
+    pending_.erase(it);
+    return result;
+  }
+ private:
+  size_t capacity_;
+  std::vector<T> pending_;
 };
 
 }  // namespace mcla::gpu::metal_frame_log
