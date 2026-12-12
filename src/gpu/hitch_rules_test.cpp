@@ -98,6 +98,13 @@ void TestMetalTimestamp(bool bad_scale) {
 }
 
 void TestMetalFrameLog() {
+  using mcla::gpu::metal_frame_log::DisplayHitch;
+  CHECK(!DisplayHitch({}));
+  CHECK(!DisplayHitch(0.0));
+  CHECK(!DisplayHitch(50.0));
+  CHECK(DisplayHitch(50.001));
+  CHECK(!DisplayHitch(std::numeric_limits<double>::quiet_NaN()));
+  CHECK(!DisplayHitch(std::numeric_limits<double>::infinity()));
   using mcla::gpu::metal_frame_log::Frame;
   using mcla::gpu::metal_frame_log::Present;
   Frame frame;

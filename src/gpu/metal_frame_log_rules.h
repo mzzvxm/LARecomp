@@ -10,6 +10,10 @@
 
 namespace mcla::gpu::metal_frame_log {
 
+inline bool DisplayHitch(std::optional<double> gap_ms) {
+  return gap_ms && std::isfinite(*gap_ms) && *gap_ms > 50.0;
+}
+
 // The caller serializes updates: completion and presentation callbacks can
 // arrive in either order, including after the render thread has moved on.
 class Frame {
