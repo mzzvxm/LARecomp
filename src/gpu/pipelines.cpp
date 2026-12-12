@@ -923,6 +923,7 @@ void Pipelines::PrecacheWorker(uint32_t index) {
     size_t entry = 0;
     bool from_list = false;
     bool from_seeds = false;
+    bool visible = false;
     {
       std::unique_lock<std::mutex> lock(work_mutex_);
       const auto leaves = [&] { return index >= steady_workers_ && !boot_mode_.load(); };
@@ -942,6 +943,7 @@ void Pipelines::PrecacheWorker(uint32_t index) {
       if (!urgent_.empty()) {
         urgent = std::move(urgent_.front());
         urgent_.pop_front();
+        visible = true;
       } else if (!low_.empty()) {
         // The copies for a coming MSAA level: nothing a draw waits for, and not the boot list.
         urgent = std::move(low_.front());
@@ -958,19 +960,20 @@ void Pipelines::PrecacheWorker(uint32_t index) {
         }
       }
     }
-    // Normal priority in boot mode, below normal after: the guest's threads come first once
-    // the render thread no longer waits for the list. The command line prebuild has no guest.
-    // Below normal, not the background level: a draw that may not be skipped waits for the
-    // build under way (Get), and on Linux the lower level could not be given back.
-    // The render thread may have given this worker normal priority for a draw that waited for the
-    // build it was making (WaitForBuild): that build is over, the worker takes its own level again.
+    // Visible work and the setup and boot lists run at normal priority; other work yields to the
+    // game. A raisable background intent uses a reversible scheduling policy on Linux, so a draw
+    // can raise a build already under way. After that build, restore the worker's own level.
     if (worker_raised_ && worker_raised_[index].exchange(false, std::memory_order_acq_rel)) {
+      // Refresh the calling thread's cached policy after the render thread changed it.
+      larecomp::os::SetCurrentThreadIntent(larecomp::os::ThreadIntent::kNormal,
+                                          larecomp::os::Lowering::kRaisable);
       priority_set = false;
     }
-    const bool boosted = boot_mode_.load() || setup_mode_;
+    const bool boosted = pipeline_wait::NormalWorkerPriority(boot_mode_.load(), setup_mode_, visible);
     if (!priority_set || boosted != priority_boosted) {
       larecomp::os::SetCurrentThreadIntent(boosted ? larecomp::os::ThreadIntent::kNormal
-                                                   : larecomp::os::ThreadIntent::kBelowNormal);
+                                                   : larecomp::os::ThreadIntent::kBackground,
+                                          larecomp::os::Lowering::kRaisable);
       priority_set = true;
       priority_boosted = boosted;
     }
@@ -1214,11 +1217,14 @@ plume::RenderPipeline* Pipelines::TakePrecached(const PipelineKey& key, Miss& mi
   if ((state == kQueued || state == kBuilding) && MaySkip(miss)) {
     // The draw may wait for it: a worker makes it, and this one before the
     // rest of the list.
+    const bool enqueue = pipeline_wait::VisibleNext(state == kQueued, state == kBuilding,
+                                                     p.asked, p.visible_raised, false) ==
+                         pipeline_wait::VisibleStep::kQueue;
     if (!p.asked) {
       p.asked = true;
       p.asked_frame = frame_;
       ++stats_.pending_keys;
-      if (state == kQueued) {
+      if (enqueue) {
         Urgent urgent;
         if (p.seed) {
           urgent.seed = p.shared_from_this();  // it is still in seed_ too: the worker that finds it begun leaves it
@@ -1227,6 +1233,9 @@ plume::RenderPipeline* Pipelines::TakePrecached(const PipelineKey& key, Miss& mi
         }
         PushUrgent(std::move(urgent));
       }
+    }
+    if (state == kBuilding && !p.visible_raised) {
+      RaiseVisibleBuilder(p.state, p.builder, p.visible_raised);
     }
     ++stats_.pending_draws;
     miss.take = Take::kPending;
@@ -1353,6 +1362,9 @@ plume::RenderPipeline* Pipelines::TakeRequested(const PipelineKey& key, Miss& mi
           urgent.request = found->second;
           PushUrgent(std::move(urgent));
         }
+      }
+      if (state == kBuilding && !r.visible_raised) {
+        RaiseVisibleBuilder(r.state, r.builder, r.visible_raised);
       }
       ++stats_.pending_draws;
       miss.take = Take::kPending;
@@ -2603,6 +2615,20 @@ void Pipelines::RaiseWorker(int32_t index) {
   larecomp::os::SetThreadIntent(workers_[size_t(index)], larecomp::os::ThreadIntent::kNormal);
   // After the raise, so that the worker's own re-lowering (at its next entry) cannot come before it.
   worker_raised_[size_t(index)].store(true, std::memory_order_release);
+}
+
+void Pipelines::RaiseVisibleBuilder(const std::atomic<uint8_t>& state,
+                                    const std::atomic<int32_t>& builder, bool& raised) {
+  // Completion is published under this mutex. Hold it until the priority change so that
+  // the worker cannot finish this build and begin unrelated work before it is raised.
+  std::lock_guard<std::mutex> lock(precache_mutex_);
+  const int32_t who = builder.load(std::memory_order_acquire);
+  if (pipeline_wait::VisibleNext(false, state.load() == kBuilding, true, raised,
+                                 who >= 0 && uint32_t(who) < workers_started_.load(std::memory_order_acquire)) ==
+      pipeline_wait::VisibleStep::kRaise) {
+    RaiseWorker(who);
+    raised = true;
+  }
 }
 
 bool Pipelines::WaitForBuild(const std::atomic<uint8_t>& state, const std::atomic<int32_t>& builder,

@@ -760,6 +760,7 @@ class Pipelines {
     // Render thread only: a draw that may be skipped asked for it, in this frame
     // (EndFrame's count); the worker is told to make it first.
     bool asked = false;
+    bool visible_raised = false;  // render thread: its in-progress builder was raised
     uint64_t asked_frame = 0;
     // A level seed (SeedForLevel): owned by seeds_by_key_ and shared with the queues and the worker
     // building it, outside the list's numbers (no index, no claim of the start, no count of the list's
@@ -787,6 +788,8 @@ class Pipelines {
   bool WaitForBuild(const std::atomic<uint8_t>& state, const std::atomic<int32_t>& builder,
                     bool may_make_here, bool* raised);
   void RaiseWorker(int32_t index);
+  void RaiseVisibleBuilder(const std::atomic<uint8_t>& state, const std::atomic<int32_t>& builder,
+                           bool& raised);
   // Counts a wait that raised a worker or ended with the render thread making the pipeline too, and
   // writes the first few as a line ("[pipeline] sync wait handover ...").
   void NoteHandover(const PipelineKey& key, const char* source, bool raised, bool made_here,
@@ -862,6 +865,7 @@ class Pipelines {
     // `promoted`: it was moved up to urgent_). Render thread only.
     bool low = false;
     bool promoted = false;
+    bool visible_raised = false;
     std::atomic<uint8_t> state{kQueued};
     std::atomic<int32_t> builder{-1};       // the worker that began it (Precached::builder)
     std::unique_ptr<plume::RenderPipeline> pipeline;
