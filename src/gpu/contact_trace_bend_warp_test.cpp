@@ -1,4 +1,4 @@
-// Runs the contact compute shader on real R32_FLOAT textures on D3D12 WARP.
+// Runs the contact and resolve shaders on real textures on D3D12 WARP.
 #include "../../thirdparty/bend-sss/bend_sss_cpu.h"
 #include "warp_shader_harness.h"
 
@@ -33,6 +33,7 @@ struct Rig {
   ComPtr<ID3D12GraphicsCommandList> list;
   ComPtr<ID3D12RootSignature> root;
   ComPtr<ID3D12PipelineState> pipeline;
+  ComPtr<ID3D12PipelineState> resolve_pipeline;
   ComPtr<ID3D12DescriptorHeap> heap;
   ComPtr<ID3D12Fence> fence;
   unsigned long long fence_value = 0;
@@ -80,9 +81,12 @@ struct Rig {
     pd.pRootSignature = root.Get();
     pd.CS = {dxil.data(), dxil.size()};
     Require(SUCCEEDED(device->CreateComputePipelineState(&pd, IID_PPV_ARGS(&pipeline))), "pipeline failed");
+    auto resolve_dxil = Compile(gpu, "#include \"ao_bend_resolve_cs.hlsl\"\n");
+    pd.CS = {resolve_dxil.data(), resolve_dxil.size()};
+    Require(SUCCEEDED(device->CreateComputePipelineState(&pd, IID_PPV_ARGS(&resolve_pipeline))), "resolve pipeline failed");
     D3D12_DESCRIPTOR_HEAP_DESC hd{};
     hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    hd.NumDescriptors = 2;
+    hd.NumDescriptors = 4;
     hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     D3D12_COMMAND_QUEUE_DESC qd{};
     Require(SUCCEEDED(device->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&heap))) &&
@@ -105,12 +109,14 @@ struct Rig {
     const uint64_t plane_bytes = (uint64_t(pitch) * height + 511) & ~uint64_t(511);
     auto buf = Buffer(plane_bytes * 2, D3D12_RESOURCE_FLAG_NONE);
     auto dh = Heap(D3D12_HEAP_TYPE_DEFAULT), uh = Heap(D3D12_HEAP_TYPE_UPLOAD), rh = Heap(D3D12_HEAP_TYPE_READBACK);
-    ComPtr<ID3D12Resource> in, out, upload, read;
+    ComPtr<ID3D12Resource> in, out, resolved, upload, read;
     Require(SUCCEEDED(device->CreateCommittedResource(&dh, D3D12_HEAP_FLAG_NONE, &tex, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&in))), "depth texture failed");
-    tex.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    tex.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS; tex.Format = DXGI_FORMAT_R32_UINT;
     Require(SUCCEEDED(device->CreateCommittedResource(&dh, D3D12_HEAP_FLAG_NONE, &tex, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&out))) &&
             SUCCEEDED(device->CreateCommittedResource(&uh, D3D12_HEAP_FLAG_NONE, &buf, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&upload))) &&
             SUCCEEDED(device->CreateCommittedResource(&rh, D3D12_HEAP_FLAG_NONE, &buf, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&read))), "output textures failed");
+    tex.Format = DXGI_FORMAT_R32_FLOAT;
+    Require(SUCCEEDED(device->CreateCommittedResource(&dh, D3D12_HEAP_FLAG_NONE, &tex, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&resolved))), "resolved texture failed");
     void* map = nullptr;
     D3D12_RANGE none{0, 0};
     Require(SUCCEEDED(upload->Map(0, &none, &map)), "upload map failed");
@@ -127,14 +133,20 @@ struct Rig {
     device->CreateShaderResourceView(in.Get(), &srv, cpu);
     cpu.ptr += device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     D3D12_UNORDERED_ACCESS_VIEW_DESC uav{};
-    uav.Format = DXGI_FORMAT_R32_FLOAT; uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+    uav.Format = DXGI_FORMAT_R32_UINT; uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
     device->CreateUnorderedAccessView(out.Get(), nullptr, &uav, cpu);
+    cpu.ptr += device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    srv.Format = DXGI_FORMAT_R32_UINT;
+    device->CreateShaderResourceView(out.Get(), &srv, cpu);
+    cpu.ptr += device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    uav.Format = DXGI_FORMAT_R32_FLOAT;
+    device->CreateUnorderedAccessView(resolved.Get(), nullptr, &uav, cpu);
     D3D12_TEXTURE_COPY_LOCATION src{}, dst{};
     src.pResource = upload.Get(); src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
     src.PlacedFootprint.Footprint = {DXGI_FORMAT_R32_FLOAT, UINT(width), UINT(height), 1, pitch};
     dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
     dst.pResource = in.Get(); list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
-    src.PlacedFootprint.Offset = plane_bytes;
+    src.PlacedFootprint.Offset = plane_bytes; src.PlacedFootprint.Footprint.Format = DXGI_FORMAT_R32_UINT;
     dst.pResource = out.Get(); list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
     D3D12_RESOURCE_BARRIER barriers[] = {Transition(in.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
                                          Transition(out.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)};
@@ -156,10 +168,23 @@ struct Rig {
       std::copy(std::begin(d.WaveOffset_Shader), std::end(d.WaveOffset_Shader), push.offset);
       list->SetComputeRoot32BitConstants(1, sizeof(Push) / 4, &push, 0);
       list->Dispatch(d.WaveCount[0], d.WaveCount[1], d.WaveCount[2]);
+      if (i + 1 < dispatch.DispatchCount) {
+        D3D12_RESOURCE_BARRIER barrier{};
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+        barrier.UAV.pResource = out.Get();
+        list->ResourceBarrier(1, &barrier);
+      }
     }
-    auto to_copy = Transition(out.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    auto to_resolve = Transition(out.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    list->ResourceBarrier(1, &to_resolve);
+    list->SetPipelineState(resolve_pipeline.Get());
+    auto resolve_table = heap->GetGPUDescriptorHandleForHeapStart();
+    resolve_table.ptr += 2 * device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    list->SetComputeRootDescriptorTable(0, resolve_table);
+    list->Dispatch((width + 7) / 8, (height + 7) / 8, 1);
+    auto to_copy = Transition(resolved.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
     list->ResourceBarrier(1, &to_copy);
-    src = {}; src.pResource = out.Get(); src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    src = {}; src.pResource = resolved.Get(); src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
     dst = {}; dst.pResource = read.Get(); dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
     dst.PlacedFootprint.Footprint = {DXGI_FORMAT_R32_FLOAT, UINT(width), UINT(height), 1, pitch};
     list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
@@ -300,12 +325,17 @@ bool GroundChecks(Rig& rig, unsigned options, Vec3 sun, bool box_check = true) {
   return plane_pixels > 0 && plane_dark == 0 && expected > 0 && detected == expected;
 }
 
-bool ThinCasterCheck(Rig& rig, unsigned options) {
+bool ThinCasterCheck(Rig& rig, unsigned options, std::vector<float>& reference) {
   constexpr int w = 640, h = 360;
   constexpr float half = 0.016f;
   const Vec3 sun{0.6f, 0.8f, 0.5f};
   Fixture scene = Ground(w, h, true, -1.0f, half);
-  auto shadow = rig.Run(w, h, scene.depth, ProjectLight(sun, scene.tan_x, scene.tan_y), options);
+  const auto light = ProjectLight(sun, scene.tan_x, scene.tan_y);
+  auto shadow = rig.Run(w, h, scene.depth, light, options);
+  if (reference.empty()) reference = shadow;
+  Require(shadow == reference, "identical thin-caster runs produced different shadows");
+  const auto repeat = rig.Run(w, h, scene.depth, light, options);
+  Require(shadow == repeat, "overlapping dispatches produced different thin-caster shadows");
   unsigned expected = 0, detected = 0, caster_pixels = 0;
   std::array<bool, h> rows{}, shadowed_rows{};
   for (size_t i = 0; i < shadow.size(); ++i) {
@@ -331,7 +361,11 @@ bool ThinCasterCheck(Rig& rig, unsigned options) {
   unsigned missing_rows = 0;
   for (int y = 0; y < h; ++y) if (rows[y] && !shadowed_rows[y]) ++missing_rows;
   std::printf("thin box missing rows %u\n", missing_rows);
-  return caster_pixels > 0 && expected > 0 && detected > 0;
+  // With 60 samples, 0.5% depth thickness, edge rejection and this fixture's
+  // projected two-pixel caster, six receivers meet the 0.8 visibility cutoff.
+  // The geometric box intersection alone contains nine: it has no sampling or
+  // thickness limit. Every intersected row must still have a shadow.
+  return caster_pixels > 0 && expected == 9 && detected == 6 && missing_rows == 0;
 }
 
 bool BehindCameraCheck(Rig& rig) {
@@ -434,7 +468,8 @@ int main(int argc, char** argv) {
     for (Vec3 sun : {Vec3{-0.6f, 0.8f, 0.5f}, Vec3{0.0f, 0.8f, 0.5f},
                      Vec3{0.6f, 0.4f, 0.5f}, Vec3{0.6f, 0.8f, -0.5f}})
       ground_ok &= GroundChecks(rig, 0x200u, sun, false);
-    for (int repeat = 0; repeat < 3; ++repeat) ground_ok &= ThinCasterCheck(rig, 0x200u);
+    std::vector<float> thin_reference;
+    for (int repeat = 0; repeat < 20; ++repeat) ground_ok &= ThinCasterCheck(rig, 0x200u, thin_reference);
     ground_ok &= BehindCameraCheck(rig);
     bool wrong_light_ok = GroundChecks(rig, 0x1200u, {0.6f, 0.8f, 0.5f});
     Require(!wrong_light_ok, "wrong light sign control did not fail");
