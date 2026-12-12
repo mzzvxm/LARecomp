@@ -131,6 +131,13 @@ class XeSSSrBackend final : public TemporalBackend {
     vulkan_ = ActiveBackend() == Backend::kVulkan;
     worker_ = std::jthread([this](std::stop_token stop) { Run(stop); });
   }
+  void ProbeHeadless(Device& device) {
+    PublishXeSSProbe(true, false);
+    device_ = &device;
+    native_ = backend::NativeDeviceOf(device.device());
+    vulkan_ = ActiveBackend() == Backend::kVulkan;
+    Run({}, true);
+  }
   BackendStatus Status() const override {
     std::lock_guard lock(mutex_);
     return status_;
@@ -378,7 +385,7 @@ class XeSSSrBackend final : public TemporalBackend {
     PublishXeSSProbe(true, true, false, category);
   }
 
-  void Run(std::stop_token stop) {
+  void Run(std::stop_token stop, bool once = false) {
     auto& device = *device_;
     if (!native_.device || device.IsLost()) {
       EndProbe("no usable graphics device", XeSSSrReason::kDevice);
@@ -446,6 +453,7 @@ class XeSSSrBackend final : public TemporalBackend {
         PublishXeSSProbe(true, true, true);
       }
     }
+    if (once) return;
     while (!stop.stop_requested() && !device.IsLost()) {
       std::unique_lock lock(mutex_);
       if (!wake_.wait(lock, stop, [this] { return pending_.has_value(); })) break;
@@ -485,6 +493,11 @@ std::unique_ptr<TemporalBackend> MakeXeSSSrBackend() {
   return std::make_unique<XeSSSrBackend>();
 }
 
+void ProbeXeSSSrHeadless(Device& device) {
+  XeSSSrBackend backend;
+  backend.ProbeHeadless(device);
+}
+
 std::optional<XeSSInputLimits> ReadXeSSInputLimits(UpscaleExtent output, UpscaleMode mode) {
   std::lock_guard lock(g_limits_mutex);
   const auto found = g_limits.find({output.width, output.height});
@@ -499,6 +512,11 @@ void ClearXeSSGraphicsBindings(plume::RenderCommandList* list) {
 }
 #else
 std::unique_ptr<TemporalBackend> MakeXeSSSrBackend() { return {}; }
+void ProbeXeSSSrHeadless(Device&) {
+#if defined(_WIN32)
+  PublishXeSSProbe(true, true, false, XeSSSrReason::kFiles);
+#endif
+}
 std::optional<XeSSInputLimits> ReadXeSSInputLimits(UpscaleExtent, UpscaleMode) { return {}; }
 void ClearXeSSGraphicsBindings(plume::RenderCommandList*) {}
 #endif

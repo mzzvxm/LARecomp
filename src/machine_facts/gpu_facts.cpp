@@ -13,6 +13,7 @@
 #include "gpu/temporal_dlss.h"
 #include "gpu/upscale_modes.h"
 #include "gpu/vram_warning.h"
+#include "gpu/xess_sr.h"
 #include "settings/larecomp_settings.h"
 
 #include <algorithm>
@@ -349,7 +350,11 @@ GpuFacts ReadGpuFacts(bool probe, const std::filesystem::path& folder) {
     Device device;
     if (device.Initialize(options)) {
       ReadDevice(out, device);
+#if defined(_WIN32)
+      ProbeXeSSSrHeadless(device);
+      SetXessSrCapabilityFacts(out, GetUpscalerAvailability());
       if (out.api == "d3d12") SetHeadlessXessWindowFacts(out);
+#endif
     }
     else ReadProbeAdapters(out, options);
     ReadTier(out);
@@ -374,14 +379,7 @@ void RefreshGpuFacts(GpuFacts& out) {
   out.peak_nits = static_cast<uint32_t>(std::lround(HdrAutoPeakNits()));
 
   const auto upscalers = GetUpscalerAvailability();
-  if (upscalers.xess_probe_enabled && upscalers.xess_probed) {
-    out.xess = upscalers.CanRun(Upscaler::kXeSS);
-    const char* reason = XeSSSrReasonText(upscalers.xess_reason);
-    out.xess_reason = *reason ? std::optional{std::string(reason)} : std::nullopt;
-  } else {
-    out.xess.reset();
-    out.xess_reason.reset();
-  }
+  SetXessSrCapabilityFacts(out, upscalers);
   if (upscalers.xess_modes_known) {
     out.xess_refused_modes.emplace();
     out.xess_pending_modes.emplace();

@@ -11,6 +11,7 @@ struct RenderCommandList;
 namespace mcla::gpu {
 
 class TemporalBackend;
+class Device;
 
 template <typename Params, typename Inputs>
 constexpr Params XeSSFrameParams(const Inputs& in, bool first) {
@@ -45,6 +46,7 @@ constexpr Params XeSSVulkanExecuteParams(const Inputs& in, bool first, ImageInfo
 }
 
 std::unique_ptr<TemporalBackend> MakeXeSSSrBackend();
+void ProbeXeSSSrHeadless(Device& device);
 std::optional<XeSSInputLimits> ReadXeSSInputLimits(UpscaleExtent output, UpscaleMode mode);
 void ClearXeSSGraphicsBindings(plume::RenderCommandList* list);
 
