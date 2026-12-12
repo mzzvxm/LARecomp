@@ -10,6 +10,12 @@
 #include "backend.h"
 #include "device.h"
 
+#if defined(LARECOMP_GPU_HAS_METAL)
+namespace mcla::gpu::backend::metal {
+metal_timestamp::Sample SampleTimestamp(plume::RenderDevice* device);
+}
+#endif
+
 namespace mcla::gpu {
 
 namespace {
@@ -156,6 +162,14 @@ void PassTiming::Harvest(uint32_t slot) {
     ++discarded_;
     return;
   }
+#if defined(LARECOMP_GPU_HAS_METAL)
+  const auto clock_end = backend::metal::SampleTimestamp(device_->device());
+  const auto measured_frame = metal_timestamp::Duration(metal_clock_[slot], clock_end, t[0], t[labels.size() - 1]);
+  if (!measured_frame) {
+    ++discarded_;
+    return;
+  }
+#endif
   for (size_t i = 1; i < labels.size(); ++i) {
     if (t[i] < t[i - 1]) {
       // A counter that ran backwards (a GPU clock reset, a TDR recovery).
@@ -164,7 +178,12 @@ void PassTiming::Harvest(uint32_t slot) {
     }
   }
   for (size_t i = 0; i + 1 < labels.size(); ++i) {
-    const uint64_t elapsed = t[i + 1] - t[i];
+    uint64_t elapsed = t[i + 1] - t[i];
+#if defined(LARECOMP_GPU_HAS_METAL)
+    const auto ns = metal_timestamp::Duration(metal_clock_[slot], clock_end, t[i], t[i + 1]);
+    if (!ns) { ++discarded_; return; }
+    elapsed = *ns;
+#endif
     label_ns_[labels[i]] += elapsed;
     const int32_t sample = sample_indices_[labels[i]];
     if (sample >= 0) rt_samples_[sample].frame_ns += elapsed;
@@ -172,7 +191,10 @@ void PassTiming::Harvest(uint32_t slot) {
       car_body_shadow_ns_.push_back(elapsed);
     }
   }
-  const uint64_t elapsed = t[labels.size() - 1] - t[0];
+  uint64_t elapsed = t[labels.size() - 1] - t[0];
+#if defined(LARECOMP_GPU_HAS_METAL)
+  elapsed = *measured_frame;
+#endif
   frame_ns_ += elapsed;
   if (frame_samples_ns_.size() < 4096) frame_samples_ns_.push_back(elapsed);
   for (auto& pass : rt_samples_) {
@@ -196,6 +218,9 @@ void PassTiming::BeginFrame(plume::RenderCommandList* list, uint32_t slot) {
     if (wanted_ > pools_[slot]->getCount() && device_) {
       Grow(*device_, wanted_);
     }
+#if defined(LARECOMP_GPU_HAS_METAL)
+    metal_clock_[slot] = backend::metal::SampleTimestamp(device_->device());
+#endif
     list->resetQueryPool(pools_[slot].get(), 0, pools_[slot]->getCount());
   }
   open_ = true;

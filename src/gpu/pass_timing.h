@@ -32,6 +32,9 @@
 #include <plume_render_interface.h>
 
 #include "frame.h"
+#if defined(LARECOMP_GPU_HAS_METAL)
+#include "metal_timestamp.h"
+#endif
 
 namespace mcla::gpu {
 
@@ -97,6 +100,9 @@ class PassTiming {
   std::unique_ptr<plume::RenderQueryPool> pools_[kFramesInFlight];
   std::vector<uint16_t> labels_[kFramesInFlight];  // label of each query written
   bool pending_[kFramesInFlight] = {};
+#if defined(LARECOMP_GPU_HAS_METAL)
+  metal_timestamp::Sample metal_clock_[kFramesInFlight]{};
+#endif
   uint32_t slot_ = 0;
   bool open_ = false;
 
