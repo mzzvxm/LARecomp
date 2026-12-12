@@ -106,7 +106,7 @@
 // Push block (ao_common.hlsli AoPush), this pass's fields:
 //   slots.z    the linear depth image (bindless slot); its lowest bit is the vehicle bit; slots.x, the statistics picture only: the mask's slot;
 //              with flag bit 31 the traced image's slot (the statistics picture's pass has no bit 31)
-//   slots.y    the normal image's bindless slot in the high 16 bits (0: none, the depth's normal); the low bits hold the cabin mode and bit 15 selects the Bend mask or disables the march for city RT
+//   slots.y    the normal image's bindless slot in the high 16 bits (0: none, the depth's normal); the low bits hold the cabin mode, bit 15 selects the Bend mask or disables the march for city RT, and bit 14 shows a Bend debug view
 //   slots.w    the car's shadow map (bit 28): its bindless slot, one float channel, the depth from the sun (0 nearest, 1 where no part of the car is)
 //   slots2.x   the car's shadow map (bit 28): the slot of its matrix, a 4 x 1 R32G32B32A32_FLOAT texture, texels 0 to 2 the rows that take a
 //              view position to (u, v, depth) (car_shadow_map.h), texel 3 (texel_m, depth_m, size, the world's shadow filter: mode * 256 + the
@@ -591,6 +591,9 @@ float4 main(float4 position : SV_Position) : SV_Target {
   if ((flags & kSideFlag) != 0u) {
     return (flags & kStatFlag) != 0u ? SkipStat(position.xy) : SkipBlocks(position.xy);
   }
+  if ((g_push.slots.y & kBendDebugFlag) != 0u && g_push.slots2.w != 0xFFFFFFFFu) {
+    return float4(g_textures[BindlessTexture2DIndex(g_push.slots2.w)].Load(int3(pixel, 0)).x, 0.0f, 0.0f, 0.0f);
+  }
   const float tc = AoLoadLinear(depth_slot, pixel);
   if (tc >= kAoSky * 0.5f || tc >= g_push.extra.y) {
     return float4(1.0f, 0.0f, 0.0f, 0.0f);
@@ -645,7 +648,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
 
   // The car's own shadow map (THE CAR'S SHADOW MAP above): the shadow of the car's own parts, exact, and which pixels it is the truth for. A
   // surface this nearly edge-on to the sun gets no contact shadow whatever made it (the weight at the end is 0): the map is not read there.
-  const uint cabin_mode = g_push.slots.y & 0x7FFFu;
+  const uint cabin_mode = g_push.slots.y & 0x3FFFu;
   const bool map_owns = (flags & kCarMapWorldFlag) != 0u;
   const bool map_view = (flags & kCarMapViewFlag) != 0u;
   const bool vehicle = AoIsVehicle(tc);

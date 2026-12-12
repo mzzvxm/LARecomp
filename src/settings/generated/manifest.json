@@ -907,9 +907,90 @@
   "type": "std::string",
   "default": "\"auto\"",
   "category": "MCLA/GPU",
-  "help": "\"Contact shadows: the short sun shadows the game does not draw (under a car's sills, at the foot \"\n    \"of a kerb or a wall, under props on the pavement), found from the picture's depth and put only \"\n    \"on the sun's light, so they never darken what the game's own shadows already cover. Early in the \"\n    \"morning and in the evening, when the game draws no sun shadows at all, they are the only ones. \"\n    \"They are left out at night and in rain. off, high (8 steps), ultra (16 steps) or auto (the \"\n    \"default): off on an integrated graphics card, high on a discrete one with less than 5.5 GiB of \"\n    \"video memory, ultra on the rest. The pause menu and the launcher show the same words. A value \"\n    \"that is none of these (the low of an older larecomp.toml) is ignored and the setting runs as \"\n    \"auto. They are worked out at the size the game is drawn at, so a \"\n    \"higher render scale gives sharper shadows (only high, with the ambient occlusion not on ultra, \"\n    \"works at half that size). Costs graphics card time, ultra more than high. Also drawn behind the \"\n    \"pause menu and on the map. Live.\"",
+  "help": "\"Contact shadows: the short sun shadows the game does not draw (under a car's sills, at the foot \"\n    \"of a kerb or a wall, under props on the pavement), found from the picture's depth and put only \"\n    \"on the sun's light, so they never darken what the game's own shadows already cover. Early in the \"\n    \"morning and in the evening, when the game draws no sun shadows at all, they are the only ones. \"\n    \"They are left out at night, in rain and when ray-traced sun shadows are on. Choose off, high, \"\n    \"ultra or auto. Ultra reaches farther but costs more graphics time. Live.\"",
   "traits": [
    "rex::Allowed(\"auto\", \"off\", \"high\", \"ultra\")"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_contact_bend_thickness": {
+  "type": "f64",
+  "default": "0.005",
+  "category": "MCLA/GPU",
+  "help": "\"Diagnostic: assumed depth thickness of a contact shadow caster. Live.\"",
+  "traits": [
+   "rex::kDebugOnly",
+   "rex::Range{0.0001, 0.1}"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_contact_bend_threshold": {
+  "type": "f64",
+  "default": "0.02",
+  "category": "MCLA/GPU",
+  "help": "\"Diagnostic: depth difference used to detect contact shadow edges. Live.\"",
+  "traits": [
+   "rex::kDebugOnly",
+   "rex::Range{0.001, 1.0}"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_contact_bend_contrast": {
+  "type": "f64",
+  "default": "4.0",
+  "category": "MCLA/GPU",
+  "help": "\"Diagnostic: contact shadow contrast. Live.\"",
+  "traits": [
+   "rex::kDebugOnly",
+   "rex::Range{1.0, 16.0}"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_contact_bend_ignore_edges": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/GPU",
+  "help": "\"Diagnostic: omit detected depth edges from contact shadow casting. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_contact_bend_offset": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"Diagnostic: offset contact shadow samples to the shared ray. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_contact_bend_precision": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"Diagnostic: offset contact shadow samples for limited depth precision. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_contact_bend_view": {
+  "type": "i32",
+  "default": "0",
+  "category": "MCLA/GPU",
+  "help": "\"Diagnostic: contact shadow view, 0 off, 1 depth edges, 2 wave index. Live.\"",
+  "traits": [
+   "rex::kDebugOnly",
+   "rex::Range{0, 2}"
   ],
   "comments": [],
   "pp_depth": 0
