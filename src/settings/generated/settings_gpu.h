@@ -1308,6 +1308,10 @@ class GPUSettings final : public rex::SettingOwner {
     "A measurement for the performance work, off by "
     "default.", rex::kDebugOnly, rex::kRequiresRestart);
 
+  REX_SETTING(i32, mcla_gpu_pass_timing_frames, 3600, "Presented frames in each pass timing window: with "
+    "mcla_gpu_pass_timing on, one summary line every this many frames. Shorter windows make "
+    "timing runs on a slow GPU shorter.", rex::Range{60, 3600}, rex::kDebugOnly);
+
   REX_SETTING(bool, mcla_gpu_shadow_ledger, false, "Measure sun cascade submission and camera motion during daylight.", rex::kDebugOnly);
   REX_SETTING(bool, mcla_gpu_shadow_schedule, true, "Reuse far sun cascades while the camera and casters stay within their update limits.", rex::kDebugOnly);
   REX_SETTING(bool, mcla_gpu_car_shadow_reuse, true, "Reuse the car shadow map while the caster and sun stay within their update limits.", rex::kDebugOnly);
@@ -2458,6 +2462,7 @@ constinit inline auto& mcla_gpu_mirror_census = g_gpu.mcla_gpu_mirror_census;
 constinit inline auto& mcla_gpu_gate_unused_rt_scene = g_gpu.mcla_gpu_gate_unused_rt_scene;
 constinit inline auto& mcla_gpu_skip_identity_bloom = g_gpu.mcla_gpu_skip_identity_bloom;
 constinit inline auto& mcla_gpu_pass_timing = g_gpu.mcla_gpu_pass_timing;
+constinit inline auto& mcla_gpu_pass_timing_frames = g_gpu.mcla_gpu_pass_timing_frames;
 constinit inline auto& mcla_gpu_shadow_ledger = g_gpu.mcla_gpu_shadow_ledger;
 constinit inline auto& mcla_gpu_shadow_schedule = g_gpu.mcla_gpu_shadow_schedule;
 constinit inline auto& mcla_gpu_car_shadow_reuse = g_gpu.mcla_gpu_car_shadow_reuse;

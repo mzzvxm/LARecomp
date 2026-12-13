@@ -544,6 +544,7 @@
 {"mcla_gpu_gate_unused_rt_scene", "MCLA/GPU"},
 {"mcla_gpu_skip_identity_bloom", "MCLA/GPU"},
 {"mcla_gpu_pass_timing", "MCLA/GPU"},
+{"mcla_gpu_pass_timing_frames", "MCLA/GPU"},
 {"mcla_gpu_shadow_ledger", "MCLA/GPU"},
 {"mcla_gpu_shadow_schedule", "MCLA/GPU"},
 {"mcla_gpu_car_shadow_reuse", "MCLA/GPU"},

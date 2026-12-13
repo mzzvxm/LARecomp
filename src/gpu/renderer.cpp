@@ -3000,9 +3000,17 @@ void Renderer::ReportCityCensus() {
 
 void Renderer::ReportFrameStats() {
   ReportCityCensus();
+  // The pass timing window has its own length (mcla_gpu_pass_timing_frames): a slow GPU can
+  // take minutes to present 3600 frames.
+  const uint64_t pass_window =
+      static_cast<uint64_t>(std::clamp(larecomp::settings::mcla_gpu_pass_timing_frames.Get(), 60, 3600));
+  const bool pass_summary = pass_timing_.enabled() && presented_ % pass_window == 0;
   // Once a minute at 60 fps: enough to see VRAM creep or a frame ring that
   // stops reclaiming, without a line per frame.
   if (presented_ % 3600 != 0) {
+    if (pass_summary) {
+      REXLOG_INFO("[gpu] {}", pass_timing_.TakeSummary());
+    }
     return;
   }
   const auto vram = device_.QueryVideoMemory();
@@ -3101,7 +3109,7 @@ void Renderer::ReportFrameStats() {
   if (flicker_probe_.enabled()) {
     REXLOG_INFO("[gpu] {}", flicker_probe_.TakeSummary());
   }
-  if (pass_timing_.enabled()) {
+  if (pass_summary) {
     REXLOG_INFO("[gpu] {}", pass_timing_.TakeSummary());
   }
   overlay_draws_ = 0;
