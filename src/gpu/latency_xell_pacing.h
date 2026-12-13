@@ -17,6 +17,7 @@ struct XellMode {
   bool enabled = false;
   uint32_t interval_us = 0;
   uint64_t output_revision = 0;
+  bool owns_pacing = true;
 
   bool operator==(const XellMode&) const = default;
 };
@@ -133,11 +134,11 @@ constexpr bool StandaloneXellEligible(bool standalone, bool chain_present, Prese
 }
 
 constexpr XellMode StandaloneXellMode(bool eligible, bool enabled, bool fixed_step,
-                                     bool generated, int32_t fps_limit) {
+                                     bool generated, int32_t fps_limit, bool xell_owns = true) {
   if (!eligible || !enabled || fixed_step || generated) return {};
   // Round up so that the resulting frame rate does not exceed the requested cap.
   const auto cap = fps_limit > 0 ? static_cast<uint32_t>(fps_limit) : 0;
-  return {true, cap ? (1'000'000u + cap - 1) / cap : 0};
+  return {true, xell_owns && cap ? (1'000'000u + cap - 1) / cap : 0, 0, xell_owns};
 }
 
 constexpr XellMode XellFgMode(bool requested, bool acknowledged, bool fixed_step,
@@ -165,6 +166,8 @@ constexpr XellFenceState ReadXellFence(uint64_t completed) {
 // The render thread publishes the drain and owner to the update and swap threads.
 class XellPacingState {
  public:
+  bool Enabled() const { return enabled_.load(std::memory_order_acquire); }
+  void SetEnabled(bool enabled) { enabled_.store(enabled, std::memory_order_release); }
   bool OwnsPacing() const { return owner_.load(std::memory_order_acquire); }
   bool BlocksSchedule() const {
     return draining_.load(std::memory_order_acquire) || OwnsPacing();
@@ -189,6 +192,7 @@ class XellPacingState {
     owner_.store(owner, std::memory_order_release);
   }
   void Stop() {
+    SetEnabled(false);
     SetOwner(false);
     SetDraining(false);
   }
@@ -227,6 +231,7 @@ class XellPacingState {
   }
 
  private:
+  std::atomic<bool> enabled_{false};
   std::atomic<bool> owner_{false};
   std::atomic<bool> draining_{false};
   std::atomic<bool> failed_{false};
@@ -290,7 +295,7 @@ class XellPacing {
     draining_ = replacing_ = refused_ = false;
     stopped_.store(false, std::memory_order_release);
   }
-  bool OwnsPacing() const { return !Stopped() && applied_.enabled; }
+  bool OwnsPacing() const { return !Stopped() && applied_.enabled && applied_.owns_pacing; }
   bool Draining() const { return !Stopped() && draining_; }
   bool NeedsRecovery() const { return Stopped() || refused_; }
   // A refusal or timed-out drain leaves the SDK's actual mode unknown.

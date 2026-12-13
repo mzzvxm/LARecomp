@@ -43,6 +43,8 @@ class PerformanceSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, frame_pacing_recovery, true, "Keep the previous frame's deadline wait out of frame pacing feedback.", rex::kDebugOnly);
 
+  REX_SETTING(bool, xell_owns_pacing, false, "Let XeLL control frame pacing and the FPS limit instead of the game.", rex::kDebugOnly);
+
   REX_SETTING(i32, frame_pacing, 1, "1: every frame stays on screen for exactly the time step the game simulated it with -- the "
     "renderer holds a frame that is ready early until its planned time, and the game steps by the "
     "planned interval. Stops the camera's back-and-forth jumps when the game does not hold the FPS "
@@ -274,6 +276,7 @@ constinit inline auto& fps_limit = g_performance.fps_limit;
 constinit inline auto& frame_limit_spin = g_performance.frame_limit_spin;
 constinit inline auto& frame_pacing = g_performance.frame_pacing;
 constinit inline auto& frame_pacing_recovery = g_performance.frame_pacing_recovery;
+constinit inline auto& xell_owns_pacing = g_performance.xell_owns_pacing;
 constinit inline auto& global_max_draw_distance = g_performance.global_max_draw_distance;
 constinit inline auto& host_helpers_mask = g_performance.host_helpers_mask;
 constinit inline auto& lzx_native = g_performance.lzx_native;

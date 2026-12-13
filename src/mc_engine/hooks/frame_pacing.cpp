@@ -130,9 +130,9 @@ double QpcPerMs() {
 bool Wanted() {
 #if defined(LARECOMP_HAS_GPU)
     // Capture mode: a fixed step sets the time step itself; nothing waits for a planned time.
-    if (mc::cinematic::FixedStepActive()) return false;
-    return larecomp::settings::frame_pacing.Get() != 0 && larecomp::settings::real_frame_delta.Get() &&
-           mcla::gpu::SchedulesPresents();
+    return rules::Wanted(larecomp::settings::frame_pacing.Get() != 0,
+                         larecomp::settings::real_frame_delta.Get(), mc::cinematic::FixedStepActive(),
+                         mcla::gpu::SchedulesPresents(), mcla::gpu::latency::XellPacedUpdate());
 #else
     return false;
 #endif
