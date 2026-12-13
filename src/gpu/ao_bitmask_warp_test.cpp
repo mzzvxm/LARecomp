@@ -90,7 +90,7 @@ int main(int argc, char** argv) {
     std::ifstream file(gpu / "hlsl/ao_main_ps.hlsl", std::ios::binary);
     w::Require(bool(file), "cannot read AO shader");
     const std::string project((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    const auto compile = [&](bool plant) {
+    const auto compile = [&](bool plant, bool force_sector = false) {
       std::string shader = project;
       if (plant) {
         const std::string from = "g_push.shape.z, limit_vehicles", to = "0.0f, limit_vehicles";
@@ -98,12 +98,18 @@ int main(int argc, char** argv) {
         while ((pos = shader.find(from, pos)) != std::string::npos) { shader.replace(pos, from.size(), to); pos += to.size(); ++count; }
         w::Require(count == 2, "cannot plant the ignored-thickness defect");
       }
+      if (force_sector) {
+        const std::string from = "uint width = stop > start ? stop - start : 0u;";
+        const auto pos = shader.find(from);
+        w::Require(pos != std::string::npos, "cannot plant the forced-sector defect");
+        shader.replace(pos, from.size(), from + " if (width == 0u && hi > lo + 1e-4f) width = 1u;");
+      }
       shader = "#define AO_BITMASK 1\n#define AO_SLICES 3\n#define AO_STEPS 3\n#define main ProjectAo\n" + shader +
                "\n#undef main\nRWStructuredBuffer<float> output_value : register(u0, space5);\n"
                "[numthreads(1,1,1)] void main(uint3 id : SV_DispatchThreadID) { output_value[0] = ProjectAo(float4(g_push.light.xy, 0, 1)).x; }\n";
       return w::Compile(gpu, shader.c_str());
     };
-    const auto good = compile(false), planted = compile(true);
+    const auto good = compile(false), planted = compile(true), forced_sector = compile(false, true);
     h::Params params; params.power = 1; params.floor = 0; params.noise_lattice = 13;
     t::GiParams gi; gi.ao = params; gi.thickness = 1; gi.noise_lattice = 13; gi.far_reach = 0; gi.far_steps = 0; gi.facing_weight = 0;
     bool caught = false; int failures = 0;
@@ -138,6 +144,33 @@ int main(int argc, char** argv) {
       const bool detects = std::fabs(defect - expected) > 1.0f / 32.0f;
       caught |= detects; failures += !ok;
       std::printf("%s %s: shader %.5f twin %.5f planted %.5f (tolerance 1/32)\n", ok ? "PASS" : "FAIL", scene.name, actual, expected, defect);
+    }
+    {
+      const auto chains = GrazingRoadChains();
+      h::Params road; road.noise_lattice = 13;
+      t::GiParams road_gi; road_gi.ao = road; road_gi.thickness = 1; road_gi.noise_lattice = 13;
+      road_gi.far_reach = 0; road_gi.far_steps = 0; road_gi.facing_weight = 0;
+      std::array<uint32_t, 32> push{};
+      const auto set = [&](int at, float value) { push[at] = std::bit_cast<uint32_t>(value); };
+      push[2] = 0; push[3] = 1; push[4] = 2;
+      set(8, 640); set(9, 360); set(10, 640); set(11, 360);
+      set(12, chains.tan_x); set(13, chains.tan_y); set(14, road.radius); set(15, road.ratio);
+      set(20, road.power); set(21, road.floor); set(22, 1); set(29, 1000);
+      double actual = 0, expected = 0, defect = 0;
+      int count = 0;
+      for (int y : {315, 325}) for (int x : {300, 320, 340}) for (int frame = 0; frame < 13; ++frame) {
+        push[5] = (1u << 30) | uint32_t(frame);
+        set(24, float(x) + 0.5f); set(25, float(y) + 0.5f);
+        expected += t::GiMain(chains, road_gi, x, y, frame).visibility;
+        actual += Probe(good, chains, push);
+        defect += Probe(forced_sector, chains, push);
+        ++count;
+      }
+      actual /= count; expected /= count; defect /= count;
+      const bool ok = std::fabs(actual - expected) <= 1.0 / 32.0 && actual - defect > 0.004;
+      failures += !ok;
+      std::printf("%s grazing road: shader %.5f twin %.5f forced-sector %.5f\n",
+                  ok ? "PASS" : "FAIL", actual, expected, defect);
     }
     if (!caught) { std::puts("FAIL: ignoring thickness escaped the test"); ++failures; }
     std::printf("%s: AO shader on WARP; planted defect %s\n", failures ? "FAIL" : "PASS", caught ? "caught" : "not caught");

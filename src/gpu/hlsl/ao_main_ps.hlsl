@@ -258,16 +258,12 @@ float AoHorizonSector(float cosine, float side, float n, float sin_n, float cos_
   return AoSectorPos(theta, n, sin_n, cos_n, g_end, inv_total);
 }
 
-// The sectors from `lo` to `hi` (0 to 1, lo <= hi) as a mask: rounded to the nearest sector at each end
-// (no bias towards more or less occlusion than the horizon search), and a span that exists is at least
-// one sector wide (a thin thing still blocks something).
+// The sectors from `lo` to `hi` (0 to 1, lo <= hi) as a mask, with each end rounded to the nearest
+// sector. A span narrower than a sector can round to zero; forcing it to one darkens flat surfaces.
 uint AoSectorBits(float lo, float hi) {
   const uint start = uint(lo * float(kSectors) + 0.5f);
   const uint stop = uint(hi * float(kSectors) + 0.5f);
   uint width = stop > start ? stop - start : 0u;
-  if (width == 0u && hi > lo + 1e-4f) {
-    width = 1u;
-  }
   if (start >= kSectors || width == 0u) {
     return 0u;
   }
