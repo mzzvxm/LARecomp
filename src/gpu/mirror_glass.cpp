@@ -280,7 +280,7 @@ void MirrorGlass::LogPair(const mg::Result& r) {
   }
   const double separation = Length3(d);
   const double height = std::fabs(double(d[0]) * r.up_view[0] + double(d[1]) * r.up_view[1] + double(d[2]) * r.up_view[2]);
-  REXLOG_INFO("{} frame {}: a pair of mirror glasses: draws {} and {} (keys {:016x} and {:016x}), areas {:.4f} and {:.4f} m2, normals ({:.2f}, {:.2f}, {:.2f}) and ({:.2f}, {:.2f}, {:.2f}) in the world, "
+  REXLOG_DEBUG("{} frame {}: a pair of mirror glasses: draws {} and {} (keys {:016x} and {:016x}), areas {:.4f} and {:.4f} m2, normals ({:.2f}, {:.2f}, {:.2f}) and ({:.2f}, {:.2f}, {:.2f}) in the world, "
               "separation {:.2f} m, height difference {:.3f} m, score {:.2f}; on the picture (1080 lines): left {} px, right {} px: {}",
               kPrefix, frame_, a.draw, b.draw, a.mesh_key, b.mesh_key, double(a.area), double(b.area), double(a.normal_world[0]), double(a.normal_world[1]), double(a.normal_world[2]),
               double(b.normal_world[0]), double(b.normal_world[1]), double(b.normal_world[2]), separation, height, double(r.score), a.px_wide, b.px_wide, mg::WhyName(r.why));
@@ -300,7 +300,7 @@ void MirrorGlass::LogWindow() {
       skipped += std::format("{}{} {}", skipped.empty() ? "" : ", ", mg::SkipName(mg::Skip(i)), w.skipped[i]);
     }
   }
-  REXLOG_INFO("{} frames {}..{}: {} evaluated, {} with a pair, {} needing a view; frames: {}; {} draws of the car, {} looked at ({} meshes measured, {} of them patches, {} unreadable, "
+  REXLOG_DEBUG("{} frames {}..{}: {} evaluated, {} with a pair, {} needing a view; frames: {}; {} draws of the car, {} looked at ({} meshes measured, {} of them patches, {} unreadable, "
               "{} left for later frames, {} waiting to retry), left out: {}; {} meshes cached ({} swept)",
               kPrefix, w.first_frame, frame_, w.frames, w.found, w.needed, why.empty() ? "none" : why, w.draws, w.looked_at, w.measured, w.patches_seen, w.unreadable, w.deferred,
               w.waiting, skipped.empty() ? "none" : skipped, finder_.cache().size(), w.swept);

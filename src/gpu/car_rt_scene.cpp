@@ -1505,7 +1505,7 @@ void CarRtScene::PlaceWalkedCars(const car_frame::Frame& frame, bool flip_z, con
       }
     }
     if (!present.empty() || !left.empty()) {
-      REXLOG_INFO("{} frame {}: walked cars in the top level (built from the cars' own model data, placed by '{}', {} view space z): {} [{}]{}; {} other cars with {} instances in all, "
+      REXLOG_DEBUG("{} frame {}: walked cars in the top level (built from the cars' own model data, placed by '{}', {} view space z): {} [{}]{}; {} other cars with {} instances in all, "
                   "{} of them placed from memory or from model data",
                   kPrefix, frame_, crt::PoseName(walker.pose()), flip_z ? "flipped to the AO's" : "the AO's", present.size(), entered,
                   left.empty() ? std::string() : std::format("; left: {}", left), extra_cars_.size(), extra_draws_.size(), extra_cars_.size());
@@ -1518,7 +1518,7 @@ void CarRtScene::PlaceWalkedCars(const car_frame::Frame& frame, bool flip_z, con
   }
   if (frame_ >= walked_log_frame_ + 300 && walked_stats_.walk_frames != 0) {
     const WalkedStats& w = walked_stats_;
-    REXLOG_INFO("{} walked cars (car_model_rt_rules.h), frames {}..{}: walk in {} frames ({:.0f} us a frame on the render thread, {} frames with no car placed for want of a checked pose), cars placed in {} of them ({} in all, at most {} at once, {} instances, {} parts left out for want of a "
+    REXLOG_DEBUG("{} walked cars (car_model_rt_rules.h), frames {}..{}: walk in {} frames ({:.0f} us a frame on the render thread, {} frames with no car placed for want of a checked pose), cars placed in {} of them ({} in all, at most {} at once, {} instances, {} parts left out for want of a "
                 "structure); read from the cars' model data: {} meshes ({} triangles, {} KiB; at most {} triangles and {} KiB in a frame; {} could not be read, {} held back by the class's budget of {} triangles and {} KiB a frame, {} by the "
                 "memory share); built: {} structures ({} triangles, at most {} in a frame, the walked budget {} a frame); given back {}; cars with a paint colour {} (and {} car-frames in which a car the game draws took the paint of the walked car at its place); pose '{}' ({}), the "
                 "placement proof of this window: {} pairs, worst {:.4f} m; last frame: {} walked cars, {} drawn by the frame (the draw path keeps those), the proof {}",
@@ -1606,7 +1606,7 @@ void CarRtScene::NotePartsKinds(car_model_walk::Walker& walker, const std::vecto
                               car.colour.read ? std::format(", raw palette colour ({:.2f}, {:.2f}, {:.2f}) x {:.2f} (not used)", car.colour.rgba[0], car.colour.rgba[1], car.colour.rgba[2], car.colour.scale)
                                               : std::string());
         }
-        REXLOG_INFO("{} frame {}: walked car {:#010x} ({}, {:.1f} m from the player) has in the top level: {}; {} parts walked ({} geometries in use){}", kPrefix, frame_, vehicle,
+        REXLOG_DEBUG("{} frame {}: walked car {:#010x} ({}, {:.1f} m from the player) has in the top level: {}; {} parts walked ({} geometries in use){}", kPrefix, frame_, vehicle,
                     car.traffic ? "traffic" : "racer", car.distance, car_model_parts::Describe(state.now, car.traffic), car.parts.size(), walk ? walk->in_use.geometries : 0u, extra);
         break;
       }

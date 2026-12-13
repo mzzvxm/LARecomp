@@ -344,11 +344,11 @@ void CityRefl::ProcessStats(uint64_t frame, uint64_t generation) {
   if (!logged_ever_ || frame >= last_log_frame_ + cr::kLogEveryFrames) {
     logged_ever_ = true;
     last_log_frame_ = frame;
-    REXLOG_INFO("{}", cr::CensusText(frame, last_level_, last_reach_, window_));
-    REXLOG_INFO("{}", cr::GainText(frame, gains_, window_.samples));
-    REXLOG_INFO("{}", cr::LightCensusText(frame, window_));  // the shaded hits' light: sun reached / blocked / facing away, behind the camera, the world's light taken
+    REXLOG_DEBUG("{}", cr::CensusText(frame, last_level_, last_reach_, window_));
+    REXLOG_DEBUG("{}", cr::GainText(frame, gains_, window_.samples));
+    REXLOG_DEBUG("{}", cr::LightCensusText(frame, window_));  // the shaded hits' light: sun reached / blocked / facing away, behind the camera, the world's light taken
     if (window_.lamp_words[0] != 0) {
-      REXLOG_INFO("{}", cr::LampCensusText(frame, window_));  // the lamp term's counters, only while a hit was lit through the world frame's grid in the window
+      REXLOG_DEBUG("{}", cr::LampCensusText(frame, window_));  // the lamp term's counters, only while a hit was lit through the world frame's grid in the window
     }
     window_ = cr::Totals{};
   }

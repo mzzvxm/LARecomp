@@ -1611,7 +1611,7 @@ ResolveCache::Summary ResolveCache::Execute(const ResolveRecord& r,
       if (p->own_scale() && !p->own_scale_logged) {
         // What a side view's product costs (the sun shadows' atlas: 25 MiB at 2x, 56 MiB at 3x).
         p->own_scale_logged = true;
-        REXLOG_INFO("[gpu] resolve: {} is a product of the {} side view: {}x{} host texels ({}x the "
+        REXLOG_DEBUG("[gpu] resolve: {} is a product of the {} side view: {}x{} host texels ({}x the "
                     "guest's), {} level{}, {:.1f} MiB, read at its own scale",
                     key.Describe(), side_views::Name(src->side_view), resolution_scale.Edge(key.width),
                     resolution_scale.Edge(key.height), resolution_scale, key.levels(),

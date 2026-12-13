@@ -1336,7 +1336,7 @@ bool ScanDictionary(uint8_t* b) {
             t.height = d.h;
             t.original = ReadBlocks(b, d.base, d.w, d.h);
             MeasureTexture(t, g.label, BackdropOf(g));
-            MC_INFO("[kbnative] {} base 0x{:08X} {}x{}, {}", tex_name, d.base, d.w, d.h, DescribeInk(t.ink));
+            MC_DEBUG("[kbnative] {} base 0x{:08X} {}x{}, {}", tex_name, d.base, d.w, d.h, DescribeInk(t.ink));
             g_glyph_tex[tex_name] = std::move(t);
         }
     }
