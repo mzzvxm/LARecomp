@@ -5235,7 +5235,6 @@ bool AmbientOcclusion::EnsureGiImages(const Plan& plan) {
   const uint32_t colour_sizes[screen::kColourPreLevels][2] = {
       {width, height}, {frame.level[0][0], frame.level[0][1]}, {frame.level[1][0], frame.level[1][1]}};
   bool ok = screen_->EnsureColourPre(colour_sizes, kGiFormat) &&
-      passes_->EnsureImage(gi_, width, height, kGiFormat, "ssgi visibility and bounce") &&
       passes_->EnsureImage(gi_dn_, width, height, kGiFormat, "ssgi denoised") &&
       passes_->EnsureImage(gi_hist_[0], width, height, kGiFormat, "ssgi history 0") &&
       passes_->EnsureImage(gi_hist_[1], width, height, kGiFormat, "ssgi history 1");
