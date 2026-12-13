@@ -516,6 +516,11 @@ void CheckFrameOwners() {
   using mcla::gpu::latency::XellPacingState;
   XellPacingState state;
   XellPacing controller;
+  bool game_paced = false;
+  state.Emit({2, 0, 0}, mcla::gpu::latency::FramePhase::kSleep, true, game_paced, [] { return false; });
+  state.Emit({2, 0, 0}, mcla::gpu::latency::FramePhase::kSimulationStart, true, game_paced, [] { return false; });
+  Check(!state.Failed() && state.TakeMarkerFailures() == 2,
+        "sleep and marker failures are counted when the game owns pacing");
   controller.Restart();
   constexpr XellMode capped{true, 16667};
   constexpr XellPacing::Clock::time_point now{};
