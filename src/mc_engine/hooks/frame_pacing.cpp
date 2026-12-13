@@ -292,6 +292,7 @@ extern "C" REX_FUNC(rex_sub_822C1FA8) {
 // update that just ran next.
 extern "C" REX_FUNC(rex_sub_82305B38) {
     g_render_target.store(g_update_target, std::memory_order_release);
+    mc::camtrace::OnHandOver();
     mc::cinematic::scenery::OnHandOver();
     // Capture mode: the frame is stamped with the update that just ran, and whether it belongs to the take, here, where the render thread is
     // idle: the swap that follows takes the stamp, so a frame's identity cannot be late or early whatever the threads do.

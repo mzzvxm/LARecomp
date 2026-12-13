@@ -97,6 +97,7 @@ std::atomic<uint64_t> g_window_size{0};
 std::atomic<mcla::gpu::PresentObserver> g_present_observer{nullptr};
 // gpu.h SetNextPresentTarget: the due time OnGuestSwap hands the next present.
 std::atomic<int64_t> g_next_present_target{0};
+std::atomic<uint64_t> g_next_present_update{0};
 // gpu.h SetNextPresentTag (capture mode): the tag OnGuestSwap hands the next present.
 std::atomic<uint64_t> g_next_present_tag{0};
 
@@ -1275,12 +1276,14 @@ void Renderer::ExecuteRecord(const RecordHeader& header, const uint8_t* payload,
       // The guest waits for this record (kRecordSync); ReleaseGuest may let it go sooner.
       release_sequence_ = (header.flags & kRecordSync) != 0 ? header.sequence : 0;
       present_target_ = record.target_qpc;
+      present_update_seq_ = record.update_seq;
       present_xell_paced_ = (record.flags & kPresentXeLLPaced) != 0;
       ExecutePresent(PresentSource::kGuest);
       static_assert(Scene::kReportInterval == cpu_timing::kWindowFrames);
       cpu_timing::FinishFrame(guest_frames_);
       present_tag_ = 0;
       present_target_ = 0;
+      present_update_seq_ = 0;
       present_xell_paced_ = false;
       release_sequence_ = 0;
       if (check_release_) {
@@ -1758,7 +1761,7 @@ void Renderer::UpdateComposedPresentCeiling() {
 #endif
 
 void Renderer::PresentNow(uint32_t image, PresentSource source, int64_t target, int64_t due,
-                          int64_t ready, uint64_t guest_present, uint64_t latency_frame,
+                          int64_t ready, uint64_t guest_present, uint64_t update_seq, uint64_t latency_frame,
                           latency::FrameId xell_frame, PresentPath path, int64_t prior_deadline_wait
 #if defined(LARECOMP_GPU_HAS_METAL)
                           , const metal_frame_log::Token& metal_log
@@ -1851,6 +1854,7 @@ void Renderer::PresentNow(uint32_t image, PresentSource source, int64_t target, 
   if (observer) {
     PresentObservation observation;
     observation.guest_present = guest_present;
+    observation.update_seq = update_seq;
     if (have_stats) {
       observation.present_count = stats.present_count;
       observation.statistics = stats.statistics;
@@ -1891,7 +1895,7 @@ int64_t Renderer::FlushDeferredPresent(bool wait, bool measure_deadline_wait) {
   }
   const hitch::Scope timing(hitch::Event::kDeferredPresent);
   PresentNow(d.image, PresentSource::kGuest, d.target, d.due, d.ready, d.guest_present,
-             d.latency_frame, d.xell_frame, d.path, d.prior_deadline_wait
+             d.update_seq, d.latency_frame, d.xell_frame, d.path, d.prior_deadline_wait
 #if defined(LARECOMP_GPU_HAS_METAL)
              , d.metal_log
 #endif
@@ -2482,13 +2486,13 @@ void Renderer::ExecutePresent(PresentSource source) {
                           : 0;
   if (due != 0) {
     deferred_ = {true, image, present_target_, due, ready_qpc, guest_presents_ + 1,
-                 latency_frame, std::exchange(xell.id, {}), path, prior_deadline_wait};
+                 present_update_seq_, latency_frame, std::exchange(xell.id, {}), path, prior_deadline_wait};
 #if defined(LARECOMP_GPU_HAS_METAL)
     deferred_.metal_log = frames_.MetalLog(slot);
 #endif
   } else {
     PresentNow(image, source, present_target_, 0, ready_qpc, guest_presents_ + 1,
-               latency_frame, std::exchange(xell.id, {}), path, prior_deadline_wait
+               present_update_seq_, latency_frame, std::exchange(xell.id, {}), path, prior_deadline_wait
 #if defined(LARECOMP_GPU_HAS_METAL)
                , frames_.MetalLog(slot)
 #endif
@@ -3542,8 +3546,9 @@ void OnGuestSwap(const uint8_t* base, uint32_t device, uint32_t front_buffer) {
   fallback::Watch().NoteFrame();  // one load while nothing is armed; a start that presented its frames did not crash (renderer_fallback.h)
   const int64_t target =g_next_present_target.exchange(0, std::memory_order_relaxed);
   const uint64_t tag = g_next_present_tag.exchange(0, std::memory_order_relaxed);  // capture mode
+  const uint64_t update_seq = g_next_present_update.exchange(0, std::memory_order_relaxed);
   if (GuestCapture* c = g_capture_active.load(std::memory_order_acquire)) {
-    c->Present(base, device, front_buffer, target, tag);
+    c->Present(base, device, front_buffer, target, tag, update_seq);
   }
 }
 
@@ -3553,6 +3558,10 @@ void SetPresentObserver(PresentObserver observer) {
 
 void SetNextPresentTarget(int64_t qpc) {
   g_next_present_target.store(qpc, std::memory_order_relaxed);
+}
+
+void SetNextPresentUpdate(uint64_t seq) {
+  g_next_present_update.store(seq, std::memory_order_relaxed);
 }
 
 void SetNextPresentTag(uint64_t tag) {

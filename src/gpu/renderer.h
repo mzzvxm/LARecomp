@@ -239,7 +239,7 @@ class Renderer final : public RenderThread::Executor {
   // `latency_frame` the frame the reducer's present markers name (latency::DetachRenderFrame).
   // `prior_deadline_wait` is the time this frame spent waiting for its predecessor's deadline.
   void PresentNow(uint32_t image, PresentSource source, int64_t target, int64_t due,
-                  int64_t ready, uint64_t guest_present, uint64_t latency_frame,
+                  int64_t ready, uint64_t guest_present, uint64_t update_seq, uint64_t latency_frame,
                   latency::FrameId xell_frame, PresentPath path, int64_t prior_deadline_wait = 0
 #if defined(LARECOMP_GPU_HAS_METAL)
                   , const metal_frame_log::Token& metal_log = {}
@@ -500,6 +500,7 @@ class Renderer final : public RenderThread::Executor {
   // executing the next frame's records meanwhile; the next present, a rebuild or
   // the shutdown present it first.
   int64_t present_target_ = 0;
+  uint64_t present_update_seq_ = 0;
   bool present_xell_paced_ = false;
   bool frame_generation_waits_for_xell_ = false;
   bool xess_chain_drain_ = false;
@@ -514,6 +515,7 @@ class Renderer final : public RenderThread::Executor {
     int64_t due = 0;     // when it goes out (present_schedule.h Due)
     int64_t ready = 0;
     uint64_t guest_present = 0;
+    uint64_t update_seq = 0;
     uint64_t latency_frame = 0;
     latency::FrameId xell_frame;
     PresentPath path = PresentPath::kDefault;
