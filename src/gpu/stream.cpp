@@ -413,6 +413,8 @@ bool CommandStream::WaitForWork(std::chrono::milliseconds timeout, bool spin) {
 bool CommandStream::WaitForPresentWork(int64_t due) {
 #if defined(_WIN32)
   if (present_wake_event_) return WaitForWork({}, false, due);
+#else
+  return WaitForWork({}, false, due);
 #endif
   const int64_t remaining = std::max<int64_t>(0, due - QpcNow());
   const int64_t frequency = QpcFrequency();
@@ -421,7 +423,7 @@ bool CommandStream::WaitForPresentWork(int64_t due) {
 }
 
 bool CommandStream::WaitForWork(std::chrono::milliseconds timeout, bool spin,
-                                [[maybe_unused]] int64_t present_due) {
+                                int64_t present_due) {
   if (released_ != read_) {
     ReleaseNow();
   }
@@ -463,6 +465,11 @@ bool CommandStream::WaitForWork(std::chrono::milliseconds timeout, bool spin,
         if (!interrupted) break;
       }
       work = ready();
+    } else
+#else
+    if (present_due != 0) {
+      work = work_cv_.wait_until(lock, std::chrono::steady_clock::time_point(
+          std::chrono::nanoseconds(present_due)), ready);
     } else
 #endif
     {
