@@ -2,6 +2,7 @@
 #include "gpu/gpu.h"
 #include "gpu/present_schedule.h"
 #include "gpu/present_rules.h"
+#include "gpu/display_refresh_rules.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -16,6 +17,26 @@ using namespace mcla::gpu;
 constexpr int64_t kTicksPerMs = 10'000;
 constexpr int64_t kFrequency = 1000 * kTicksPerMs;
 constexpr int64_t kSubmitTail = kTicksPerMs / 2;
+
+bool TestRefreshPollCache() {
+  DisplayRefreshCache cache;
+  int calls = 0;
+  auto read = [&] { ++calls; return DisplayRefreshRate{60000, 1001}; };
+  for (int second = 0; second < 100; ++second) {
+    const auto rate = cache.Poll({1, 60}, read);
+    if (rate.numerator != 60000 || rate.denominator != 1001) return false;
+  }
+  if (calls != 1) return false;
+  cache.Poll({1, 59}, read);
+  if (calls != 2) return false;
+  cache.Poll({2, 59}, read);
+  if (calls != 3) return false;
+  for (int second = 0; second < 100; ++second) cache.Poll({2, 59}, read);
+  if (calls != 3) return false;
+  cache.Reset();
+  cache.Poll({2, 59}, read);
+  return calls == 4;
+}
 
 bool TestWanted() {
   using mcla::gpu::CanSchedulePresents;
@@ -365,6 +386,7 @@ int main(int argc, char** argv) {
   pass &= check("deadline holds frames at 10 ms; unheld control fails",
                 TestPresentDeadline(true) && !TestPresentDeadline(false));
   pass &= check("platform clock waits until the deadline", TestPlatformClockWait());
+  pass &= check("display refresh cache follows mode and monitor changes", TestRefreshPollCache());
   pass &= check("pacing eligibility and frame ownership", TestWanted());
   pass &= check("startup recovers with 12 ms display feedback", TestStartup(recover, 12.0));
   pass &= check("readiness excludes only the previous deadline wait", TestReadinessFeedback());

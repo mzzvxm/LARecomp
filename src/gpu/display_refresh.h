@@ -17,6 +17,8 @@
 
 #include <plume_render_interface.h>
 
+#include "display_refresh_rules.h"
+
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -31,45 +33,33 @@
 
 namespace mcla::gpu {
 
-inline uint32_t ReadDisplayRefreshHz(plume::RenderWindow window) {
+inline DisplayRefreshSnapshot ReadDisplayRefreshSnapshot(plume::RenderWindow window) {
 #if defined(_WIN32)
-  const HWND hwnd = window;
-  const HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+  const HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+  const uintptr_t identity = reinterpret_cast<uintptr_t>(monitor);
   MONITORINFOEXW info{};
   info.cbSize = sizeof(info);
-  if (!monitor || !GetMonitorInfoW(monitor, &info)) {
-    return 0;
-  }
+  if (!monitor || !GetMonitorInfoW(monitor, &info)) return {identity, 0};
   DEVMODEW mode{};
   mode.dmSize = sizeof(mode);
-  if (!EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode)) {
-    return 0;
-  }
-  // 0 and 1 mean the hardware's default.
-  return mode.dmDisplayFrequency > 1 ? mode.dmDisplayFrequency : 0u;
+  if (!EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode)) return {identity, 0};
+  return {identity, mode.dmDisplayFrequency > 1 ? mode.dmDisplayFrequency : 0u};
 #elif defined(PLUME_SDL_VULKAN_ENABLED)
-  if (!window) {
-    return 0;
-  }
-  const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
+  const SDL_DisplayID display = window ? SDL_GetDisplayForWindow(window) : 0;
   const SDL_DisplayMode* mode = display ? SDL_GetCurrentDisplayMode(display) : nullptr;
-  if (!mode || !(mode->refresh_rate > 1.0f)) {
-    return 0;
-  }
-  return uint32_t(mode->refresh_rate + 0.5f);
+  return {static_cast<uintptr_t>(display), mode && mode->refresh_rate > 1.0f
+                                               ? uint32_t(mode->refresh_rate + 0.5f) : 0};
 #else
   (void)window;
-  return 0;
+  return {};
 #endif
 }
 
-// Keep the fractional rate for frame pacing. The older integer API remains
-// available to settings that use a whole-number frame rate.
-struct DisplayRefreshRate {
-  uint32_t numerator = 0;
-  uint32_t denominator = 1;
-};
+inline uint32_t ReadDisplayRefreshHz(plume::RenderWindow window) {
+  return ReadDisplayRefreshSnapshot(window).hz;
+}
 
+// Keep the fractional rate for frame pacing.
 inline DisplayRefreshRate ReadDisplayRefreshRate(plume::RenderWindow window) {
 #if defined(_WIN32)
   const HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
