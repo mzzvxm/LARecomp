@@ -225,9 +225,15 @@ void HostPrecache::RunLive(const std::string& pass, const std::vector<Entry*>& l
       case Built::kClaimed: ++left; break;
     }
   }
-  REXLOG_INFO("[gpu] host pipelines: {}: {} made in the background in {:.1f} ms ({} failed, {} left to "
-              "the render thread, which began them first)",
-              pass, made, Ms(NsSince(began)), failed, left);
+  if (failed != 0) {
+    REXLOG_WARN("[gpu] host pipelines: {}: {} made in the background in {:.1f} ms ({} failed, {} left to "
+                "the render thread, which began them first)",
+                pass, made, Ms(NsSince(began)), failed, left);
+  } else {
+    REXLOG_DEBUG("[gpu] host pipelines: {}: {} made in the background in {:.1f} ms ({} failed, {} left to "
+                 "the render thread, which began them first)",
+                 pass, made, Ms(NsSince(began)), failed, left);
+  }
 }
 
 bool HostPrecache::Pending() const {

@@ -1275,7 +1275,7 @@ void Walker::AddTraffic(const GuestReader& mem, const Production& prod, const do
         if (traffic_selfcheck_logs_ < 8 || frame_ >= traffic_selfcheck_log_frame_ + kProofLogFrames) {
           ++traffic_selfcheck_logs_;
           traffic_selfcheck_log_frame_ = frame_;
-          REXLOG_INFO("{} frame {}: TRAFFIC SELF-CHECK (no draw has given the traffic calibration a pair: {} samples): item {:#010x}, car {:#010x}: the body bone of the block places the car "
+          REXLOG_DEBUG("{} frame {}: TRAFFIC SELF-CHECK (no draw has given the traffic calibration a pair: {} samples): item {:#010x}, car {:#010x}: the body bone of the block places the car "
                       "{:.3f} m from its own {} matrix, largest 3x3 difference {:.3f}: {} (the limits are {:.2f} m and {:.2f})",
                       kProductionPrefix, frame_, traffic_calibration_.samples(), item, info.car, check.metres, car.traffic_pose.car_render_ok ? "render-copy" : "update-copy", check.basis,
                       !check.placed ? "the block could not be turned into a placement" : check.ok ? "accepted: the car is placed by it" : "NOT accepted: the car is not placed",
@@ -1432,7 +1432,7 @@ ProofReport Walker::Resolve(const temporal::Mat4& view, bool flip_z, const std::
                   calibration_.Describe());
     }
     if (calibration_.samples() > kCalibrationWindowPairs) {
-      REXLOG_INFO("{} frame {}: calibration window over: {}", kProductionPrefix, frame_, calibration_.Describe());
+      REXLOG_DEBUG("{} frame {}: calibration window over: {}", kProductionPrefix, frame_, calibration_.Describe());
       calibration_.NewWindow();
     }
   }
