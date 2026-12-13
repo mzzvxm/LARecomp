@@ -806,7 +806,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic: the bounce light's sectors take the angle of each sample's horizon from a polynomial (Abramowitz and \"\n    \"Stegun's, 6.8e-5 radians at the most, 0.0014 of one of the 32 sectors) in place of the hardware's acos, which \"\n    \"costs less; every other saving of the occlusion's and the bounce light's shader passes is the same maths to a \"\n    \"rounding error and has no switch. False: the hardware's acos (the shader as it was in that one respect), for \"\n    \"comparing the cost and the picture. Live; the first frame after the change makes the other pipeline on the \"\n    \"render thread (a debug switch: a hitch of tens of milliseconds, once).\"",
+  "help": "\"Diagnostic: the occlusion's and bounce light's sectors take the angle of each sample's horizon from a polynomial (Abramowitz and \"\n    \"Stegun's, 6.8e-5 radians at the most, 0.0014 of one of the 32 sectors) in place of the hardware's acos, which \"\n    \"costs less; every other saving of the occlusion's and the bounce light's shader passes is the same maths to a \"\n    \"rounding error and has no switch. False: the hardware's acos (the shader as it was in that one respect), for \"\n    \"comparing the cost and the picture. Live; the first frame after the change makes the other pipeline on the \"\n    \"render thread (a debug switch: a hitch of tens of milliseconds, once).\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -1276,7 +1276,7 @@
   "type": "f64",
   "default": "-1.0",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic: how thick the surfaces the bitmask finds are assumed to be, in the game's world units \"\n    \"(about metres): a sample blocks the directions between its front and its back, the back being \"\n    \"this far behind the front along the view ray. 0: solid, a sample blocks everything below its \"\n    \"horizon (the occlusion's own horizon search, to within 1/32). -1: the strength level's value. Live.\"",
+  "help": "\"Diagnostic: how thick surfaces are assumed to be for bounce light, in the game's world units \"\n    \"(about metres): a sample blocks the directions between its front and its back, the back being \"\n    \"this far behind the front along the view ray. 0: solid, a sample blocks everything below its \"\n    \"horizon (the solid horizon search, to within 1/32). -1: the strength level's value. The occlusion's thickness is separate. Live.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::Range{-1.0, 4.0}"
