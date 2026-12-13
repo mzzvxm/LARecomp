@@ -57,6 +57,9 @@ help = "Open the hdr settings."
 [rows.PM_RxDisplayGamma]
 help = "Display gamma ramp."
 
+[rows.PM_RxToneMapper]
+help = "How bright light is fitted to the screen: the game's own curve, GT7, ACES or AgX. Changes apply live."
+
 [rows.PM_RxVsync]
 help = "Present on vertical blank."
 
