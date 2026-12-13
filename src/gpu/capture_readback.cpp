@@ -18,6 +18,7 @@
 #include "host_passes.h"
 #include "mc_engine/cinematic/capture_core.h"
 #include "mc_engine/cinematic/capture_mode.h"
+#include "settings/larecomp_settings.h"
 #include "pass_timing.h"
 #include "present.h"
 #include "swap_chain.h"
@@ -235,6 +236,8 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
       max_width = std::max(max_width, source.width);
       max_height = std::max(max_height, source.height);
     }
+    max_width = std::max(max_width, visual_sources_.tone_output.width);
+    max_height = std::max(max_height, visual_sources_.tone_output.height);
     if (config.mask & (vis::Bit(vis::kClass) | vis::Bit(vis::kReflHit))) {
       max_width = std::max(max_width, gbuffer.frame().width);
       max_height = std::max(max_height, gbuffer.frame().height);
@@ -251,6 +254,7 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
       if (config.mask & (1u << i))
         scratch += uint64_t(max_width) * max_height * vis::kStreams[i].max_source_bytes;
     }
+    if (config.mask & vis::Bit(vis::kToneCurve)) scratch += uint64_t(max_width) * max_height * 8;
     if (final && !config.legacy) scratch += uint64_t(width) * height * 4;
     const auto& road = visual_sources_.images[vis::kRoadRefl];
     capacity = 0;
@@ -260,6 +264,10 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
         const uint32_t stream_height = i == vis::kRoadRefl ? std::max(road.height, (max_height + 1) / 2) : max_height;
         vis::Place(vis::StreamCrop(i, config.crop, width, height, stream_width, stream_height),
                    stream_width, stream_height, vis::kStreams[i].max_source_bytes, 0, false, capacity);
+        if (i == vis::kToneCurve) {
+          vis::Place(vis::StreamCrop(i, config.crop, width, height, stream_width, stream_height),
+                     stream_width, stream_height, 8, 0, false, capacity);
+        }
         if (vis::kAtmosphereMask & (1u << i)) {
           scratch += uint64_t(stream_width) * stream_height * vis::kStreams[i].max_source_bytes;
         }
@@ -336,10 +344,21 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
     for (uint32_t i = 0; i < vis::kCount; ++i) {
       const uint32_t bit = 1u << i;
       if (!(config.mask & bit) || (visual_frame.empty & bit)) continue;
+      if (i == vis::kToneCurve && !larecomp::settings::mcla_capture_tone_curve.Get()) {
+        visual_frame.absent[i] = vis::Absence::kOff;
+        continue;
+      }
       const auto& src = visual_sources_.images[i];
+      const auto& tone_output = visual_sources_.tone_output;
       const uint32_t pixel_bytes = plume::RenderFormatSize(src.format);
       if (!src.texture || !src.width || !src.height || !pixel_bytes || !vis::CaptureFormatMatches(i, src.format) ||
-          src.layout == plume::RenderTextureLayout::UNKNOWN) {
+          src.layout == plume::RenderTextureLayout::UNKNOWN ||
+          (i == vis::kToneCurve &&
+           (src.format != plume::RenderFormat::R16G16B16A16_FLOAT || !tone_output.texture ||
+            tone_output.format != src.format || tone_output.width != src.width || tone_output.height != src.height ||
+            tone_output.layout == plume::RenderTextureLayout::UNKNOWN ||
+            !vis::TonePairMatches(src.origin, tone_output.origin, config.first, update,
+                                  src.draw_serial, tone_output.draw_serial, visual_sources_.tone_constants.draw_serial)))) {
         if (i >= vis::kShadowMask) visual_frame.absent[i] = visual_sources_.absent[i] == vis::Absence::kNone
                                                               ? vis::Absence::kUnavailable : visual_sources_.absent[i];
         if (!(missing_streams_ & bit)) {
@@ -367,11 +386,23 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
         plane.frame_width = width;
         plane.frame_height = height;
       }
+      vis::Plane tone_plane;
+      if (i == vis::kToneCurve) {
+        tone_plane = vis::Place(plane.crop, tone_output.width, tone_output.height, 8, 0, false, next);
+        plane.produced_frame = tone_plane.produced_frame = int64_t(visual_frame.index);
+        plane.draw_serial = src.draw_serial;
+        tone_plane.draw_serial = tone_output.draw_serial;
+      }
       if (next > visual_capacity_) {
         mc::cinematic::CaptureVisualFail("a visual target outgrew the take's readback reservation");
         break;
       }
       CopyPlane(*list, src, *r.buffer, plane, visual_base_);
+      if (i == vis::kToneCurve) {
+        CopyPlane(*list, tone_output, *r.buffer, tone_plane, visual_base_);
+        visual_frame.tone_output = tone_plane;
+        visual_frame.tone_constants = visual_sources_.tone_constants;
+      }
       if (!(logged_streams_ & bit)) {
         logged_streams_ |= bit;
         REXLOG_INFO("[cap] {} source {}x{}, crop {},{} {}x{}{}",

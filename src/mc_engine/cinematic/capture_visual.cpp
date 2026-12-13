@@ -1,9 +1,13 @@
 #include "capture_visual.h"
+#include "tone_curve_pair.h"
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <fstream>
+#include <iomanip>
+#include <limits>
 
 namespace mc::cinematic::capture::visual {
 
@@ -89,14 +93,15 @@ void Writer::Reset(const std::filesystem::path& take) {
 bool Writer::Write(const Frame& frame, std::span<const uint8_t> data, std::string& why) {
     struct Before {
         Plane plane;
-        size_t frames, empty, missing, origins;
+        size_t frames, empty, missing, origins, tone_constants;
         bool file_created = false;
         bool folder_created = false;
     };
     std::array<Before, kCount> before{};
     for (size_t i = 0; i < kCount; ++i) {
         const auto& w = streams_[i];
-        before[i] = {w.plane, w.frames.size(), w.empty_frames.size(), w.missing.size(), w.origins.size(), false, false};
+        before[i] = {w.plane, w.frames.size(), w.empty_frames.size(), w.missing.size(), w.origins.size(),
+                     w.tone_constants.size(), false, false};
     }
     const bool root_existed = std::filesystem::exists(root_);
     const auto rollback = [&]() {
@@ -117,6 +122,7 @@ bool Writer::Write(const Frame& frame, std::span<const uint8_t> data, std::strin
             w.empty_frames.resize(b.empty);
             w.missing.resize(b.missing);
             w.origins.resize(b.origins);
+            w.tone_constants.resize(b.tone_constants);
         }
         if (!root_existed) {
             std::error_code ec;
@@ -128,6 +134,10 @@ bool Writer::Write(const Frame& frame, std::span<const uint8_t> data, std::strin
         const Plane& plane = frame.planes[i];
         const bool empty = (frame.empty & kAtmosphereMask & (1u << i)) != 0;
         const Absence absent = frame.absent[i];
+        if (i == kToneCurve && bool(plane.crop.width) != bool(frame.tone_output.crop.width)) {
+            why = "tone_curve needs both readbacks";
+            return rollback();
+        }
         if (!plane.crop.width && !empty && absent == Absence::kNone) continue;
         const Stream& stream = kStreams[i];
         Written& written = streams_[i];
@@ -152,7 +162,7 @@ bool Writer::Write(const Frame& frame, std::span<const uint8_t> data, std::strin
         }
         const auto folder = root_ / stream.name;
         const uint32_t output_bytes = stream.channels * stream.channel_bytes;
-        const uint32_t input_bytes = i == kShadowMask ? 1u : output_bytes;
+        const uint32_t input_bytes = i == kShadowMask ? 1u : i == kToneCurve ? 6u : output_bytes;
         const uint64_t bytes = uint64_t(plane.row_pitch) * plane.crop.height;
         if (!plane.crop.Fits(plane.width, plane.height) ||
             uint64_t(plane.channel_offset) + input_bytes > plane.pixel_bytes ||
@@ -169,6 +179,32 @@ bool Writer::Write(const Frame& frame, std::span<const uint8_t> data, std::strin
             plane.offset > data.size() || bytes > data.size() - plane.offset) {
             why = std::string(stream.name) + " has an invalid readback layout";
             return rollback();
+        }
+        if (i == kToneCurve) {
+            const Plane& second = frame.tone_output;
+            const auto& constants = frame.tone_constants;
+            const uint64_t second_bytes = uint64_t(second.row_pitch) * second.crop.height;
+            if (plane.pixel_bytes != 8 || second.pixel_bytes != 8 || plane.swap_rb || second.swap_rb ||
+                plane.channel_offset || second.channel_offset || second.width != plane.width ||
+                second.height != plane.height || second.crop.x != plane.crop.x || second.crop.y != plane.crop.y ||
+                second.crop.width != plane.crop.width || second.crop.height != plane.crop.height ||
+                uint64_t(second.crop.width) * second.pixel_bytes > second.row_pitch ||
+                second.offset > data.size() || second_bytes > data.size() - second.offset ||
+                frame.index > uint64_t(INT64_MAX) || plane.produced_frame != int64_t(frame.index) ||
+                second.produced_frame != int64_t(frame.index) ||
+                !constants.draw_serial || plane.draw_serial != constants.draw_serial ||
+                second.draw_serial != constants.draw_serial || constants.curve > 3 ||
+                !std::isfinite(constants.grey) || constants.grey < 0.0f ||
+                !std::isfinite(constants.peak) || constants.peak <= 0.0f ||
+                !std::isfinite(constants.paper_white) || constants.paper_white <= 0.0f ||
+                !std::isfinite(constants.white_squared) || constants.white_squared <= 0.0f ||
+                !std::isfinite(constants.brightness) || constants.brightness <= 0.0f ||
+                !std::isfinite(constants.knee) || !std::isfinite(constants.highlights) ||
+                (constants.hdr && (constants.knee <= 0.0f || constants.knee >= 1.0f ||
+                                   constants.highlights <= 0.0f))) {
+                why = "tone_curve readbacks or draw constants do not match";
+                return rollback();
+            }
         }
         if (written.frames.empty()) {
             std::error_code ec;
@@ -201,6 +237,19 @@ bool Writer::Write(const Frame& frame, std::span<const uint8_t> data, std::strin
         const size_t row_bytes = size_t(plane.crop.width) * output_bytes;
         for (uint32_t y = 0; y < plane.crop.height && file; ++y) {
             const uint8_t* src = data.data() + plane.offset + size_t(y) * plane.row_pitch;
+            if (i == kToneCurve) {
+                const auto& other = frame.tone_output;
+                const uint8_t* second = data.data() + other.offset + size_t(y) * other.row_pitch;
+                row_.resize(row_bytes);
+                if (!PackToneCurveRow({src, size_t(plane.crop.width) * 8},
+                                      {second, size_t(plane.crop.width) * 8}, row_, plane.crop.width)) {
+                    why = "cannot pack tone_curve row";
+                    file.close();
+                    return rollback();
+                }
+                file.write(reinterpret_cast<const char*>(row_.data()), row_bytes);
+                continue;
+            }
             if (i != kShadowMask && i != kDepth && !plane.swap_rb && output_bytes == plane.pixel_bytes) {
                 file.write(reinterpret_cast<const char*>(src), row_bytes);
                 continue;
@@ -236,6 +285,7 @@ bool Writer::Write(const Frame& frame, std::span<const uint8_t> data, std::strin
             return rollback();
         }
         written.frames.push_back(frame.index);
+        if (i == kToneCurve) written.tone_constants.push_back(frame.tone_constants);
         if (i >= kShadowMask || plane.produced_frame != INT64_MIN || plane.stage != Stage::kUnspecified || plane.renderer_age != UINT64_MAX) {
             written.origins.push_back({frame.index, plane.produced_frame, plane.stage, plane.depth_grid, plane.depth_phase, plane.renderer_age});
         }
@@ -265,6 +315,22 @@ bool Writer::Finish(std::string& why) {
             file << written.frames[n];
         }
         file << ']';
+        if (i == kToneCurve && !written.frames.empty()) {
+            constexpr const char* names[] = {"game", "gt7", "aces", "agx"};
+            file << ",\"input_stage\":\"adapted-scene-linear-rec709\""
+                    ",\"output_stage\":\"curve-linear-rec709-before-bloom-grade-encode\",\"constants\":[";
+            file << std::setprecision(std::numeric_limits<float>::max_digits10);
+            for (size_t n = 0; n < written.frames.size(); ++n) {
+                if (n) file << ',';
+                const auto& c = written.tone_constants[n];
+                file << "{\"frame\":" << written.frames[n] << ",\"curve\":\"" << names[c.curve]
+                     << "\",\"grey\":" << c.grey << ",\"peak\":" << c.peak
+                     << ",\"paper_white\":" << c.paper_white << ",\"white_squared\":" << c.white_squared
+                     << ",\"brightness\":" << c.brightness << ",\"hdr\":" << (c.hdr ? "true" : "false")
+                     << ",\"knee\":" << c.knee << ",\"highlights\":" << c.highlights << '}';
+            }
+            file << ']';
+        }
         if (i == kFinal && !written.frames.empty()) {
             const auto& p = written.plane;
             file << ",\"source_grid\":{\"source_w\":" << p.width << ",\"source_h\":" << p.height

@@ -188,6 +188,12 @@ Fixes made directly in LARecomp:
 
 **AMD FidelityFX** and **AMD Anti-Lag 2**. LARecomp uses FidelityFX Super Resolution (FSR 1, FSR 3.1, FSR 4) and CAS for upscaling and sharpening, and AMD Anti-Lag 2. The FidelityFX SDK is under the MIT licence, copied next to the exe with its files (`amd_fidelityfx_license.md`). AMD FidelityFX, FSR and Radeon are trademarks of Advanced Micro Devices, Inc.
 
+**Stephen Hill**, MJP and David Neubelt. The ACES fitted tone curve is adapted from [Baking Lab](https://github.com/TheRealMJP/BakingLab/tree/c3868af50d72afc13cdfe513a1e0c6a4fafdac8c), under the MIT licence ([licence](LICENSES/bakinglab_mit.txt)).
+
+**Polyphony Digital Inc.** The GT7 tone mapper is adapted from the [SIGGRAPH 2025 course reference](https://blog.selfshadow.com/publications/s2025-shading-course/pdi/supplemental/gt7_tone_mapping.cpp), under the MIT licence ([licence](LICENSES/gt7_mit.txt)).
+
+**Benjamin Wrensch (Missing Deadlines)**. The AgX tone mapper is adapted from [Minimal AgX](https://iolite-engine.com/blog_posts/minimal_agx_implementation), under the MIT licence ([licence](LICENSES/minimal_agx_mit.txt)). Its values originate in Troy Sobotka's AgX configuration.
+
 **libmspack**, by Stuart Caie (v1.12, [kyz/libmspack](https://github.com/kyz/libmspack)). LARecomp reads the game's compressed files with libmspack's LZX decoder. libmspack is under the GNU LGPL 2.1 and is a separate DLL, `larecomp_mspack.dll` (`liblarecomp_mspack.so` on Linux), next to the exe, so you can replace it with a build of your own. Its licence and a short notice are copied next to it (`larecomp_mspack_license.txt`, `larecomp_mspack_notice.txt`; the repository keeps them in `LICENSES/`), and the library's source is the submodule `thirdparty/libmspack`.
 
 **Zstandard (zstd)**, by Meta Platforms, Inc. and affiliates ([facebook/zstd](https://github.com/facebook/zstd), v1.5.7). LARecomp compresses the ray tracing data it builds on your PC from your game files with zstd, under its BSD 3-Clause licence (Copyright (c) Meta Platforms, Inc. and affiliates; the licence text is `thirdparty/LAR-XenosRecomp/thirdparty/zstd/LICENSE`, and the library is built into the exe).

@@ -417,11 +417,11 @@ plume::RenderShader* ShaderStore::GetShader(const Entry& entry, uint32_t variant
 // ---------------------------------------------------------------------------
 // the variant pack
 // ---------------------------------------------------------------------------
-// Layout of mcla_shaders_variants.v3.pack (little-endian; documented in shaderpack/pack_format.h, read by
+// Layout of mcla_shaders_variants.v5.pack (little-endian; documented in shaderpack/pack_format.h, read by
 // shaderpack/variant_pack_format.h ParseVariantPack, written by src/shaderpack's variant step, variant_pack.h):
 //   header : magic 'MSHV' | version u32 | entry_count u32 | formats u32 (bit 0 DXIL, bit 1 SPIR-V) |
 //            contract u32 | main pack version u32 | 2 reserved u32                       (32 bytes)
-//   entries: key u64 | vs keys 4 x u64 (0 = none) | variant word u32 | flags u32 | vs_features u32 | reserved u32 |
+//   entries: key u64 | vs keys 4 x u64 (0 = none) | variant word u32 | flags u32 | vs_features u32 | tone registers u32 |
 //            dxil {off u32, size u32, fnv u64} | spirv {...}                             (88 bytes)
 //            in increasing (vertex flag, word, key) order; key is a pixel shader's, or a vertex shader's (flags bit 0)
 //   blobs  : per entry, DXIL then SPIR-V
@@ -440,6 +440,7 @@ bool ShaderStore::LoadVariants(std::string* why) {
     variants_.clear();
     for (auto& [key, entry] : entries_) {
       entry.features = 0;
+      entry.tone_registers = 0;
       entry.word_count = 0;
       entry.hdr_variant = false;
     }
@@ -479,6 +480,7 @@ bool ShaderStore::LoadVariants(std::string* why) {
       v.vs_keys[k] = e.vs_keys[k];
     }
     v.vs_features = e.vs_features;
+    v.tone_registers = e.tone_registers;
     v.vertex = e.vertex();
     v.dxil = Blob{e.dxil.offset, e.dxil.size, e.dxil.fnv};
     v.spirv = Blob{e.spirv.offset, e.spirv.size, e.spirv.fnv};
@@ -503,6 +505,7 @@ bool ShaderStore::LoadVariants(std::string* why) {
   uint32_t total = 0;
   for (const auto& [wk, v] : variants) {
     Entry& entry = entries_.find(v.ps_key)->second;
+    if (v.tone_registers != 0) entry.tone_registers = v.tone_registers;
     if (entry.word_count >= kMaxWordsPerShader) {
       return fail("a shader has more than " + std::to_string(kMaxWordsPerShader) + " variants");
     }

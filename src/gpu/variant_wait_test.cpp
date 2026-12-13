@@ -13,12 +13,14 @@
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
+#include <limits>
 #include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
 
 #include "shaderpack/variant_chain.h"
+#include "hdr_tonemap_rules.h"
 #include "sync_builds.h"
 #include "variant_wait.h"
 
@@ -54,6 +56,235 @@ void TestFallback() {
   Check(vw::AskFor({false, false}) == vw::Ask::kGameRule, "no extras: the game's rule decides");
   Check(vw::AskFor({true, false}) == vw::Ask::kAlways && vw::AskFor({false, true}) == vw::Ask::kAlways && vw::AskFor({true, true}) == vw::Ask::kAlways,
         "any extra: pending is always the answer");
+}
+
+void TestHdrToneMapWords() {
+  namespace rules = mcla::gpu::hdr_tonemap_rules;
+  const uint32_t curve = chain::SoloWord(sp::kFeatureToneCurve);
+  const uint32_t hdr = chain::SoloWord(sp::kFeatureHdrScene);
+  Check(rules::AcceptsToneMapWord(0), "the guest tone map remains eligible for HDR");
+  Check(rules::AcceptsToneMapWord(curve), "the tone curve remains eligible for HDR");
+  Check(!rules::AcceptsToneMapWord(1) && !rules::AcceptsToneMapWord(curve | 1),
+        "alpha-tested tone maps are refused");
+  Check(!rules::AcceptsToneMapWord(hdr) && !rules::AcceptsToneMapWord(curve | hdr) &&
+            !rules::AcceptsToneMapWord(chain::SoloWord(sp::kFeatureBloomGauss)),
+        "unrelated or already composed variants are refused");
+  Check(rules::FloatToneMapWord(0) == hdr, "the game curve keeps its existing HDR word");
+  Check(rules::FloatToneMapWord(curve) == (curve | hdr), "the float redraw keeps the selected curve");
+  Check(rules::DrawnToneMapWord(curve, 0) == 0, "a fallback to the game curve uses the game HDR shader");
+  Check(rules::DrawnToneMapWord(0, curve) == curve, "a fallback to the prior curve keeps it in HDR");
+  Check(rules::DrawnToneMapWord(curve, curve) == curve, "the drawn tone curve is used for HDR");
+  Check(rules::DrawnToneMapWord(0, chain::SoloWord(sp::kFeatureHeadlight)) == 0,
+        "unrelated fallbacks keep the existing HDR draw key");
+  Check(rules::ParseToneCurve("game") == rules::ToneCurve::kGame &&
+            rules::ParseToneCurve("unknown") == rules::ToneCurve::kGame,
+        "the game and unknown settings keep the guest curve");
+  Check(rules::ParseToneCurve("gt7") == rules::ToneCurve::kGt7, "GT7 selects its curve");
+  Check(rules::ParseToneCurve("aces") == rules::ToneCurve::kAces, "ACES selects its curve");
+  Check(rules::ParseToneCurve("agx") == rules::ToneCurve::kAgx, "AgX selects its curve");
+  double grey = -1.0;
+  Check(rules::GameCurveMidGrey(1.0, &grey) && std::abs(grey - 0.18) < 1e-12,
+        "game white 1 gives the expected neutral grey");
+  Check(rules::GameCurveMidGrey(4.0, &grey) && std::abs(grey - 0.15940677966101695) < 1e-12,
+        "game white 4 gives the expected neutral grey");
+  Check(rules::GameCurveMidGrey(16.0, &grey) && std::abs(grey - 0.15425847457627119) < 1e-12,
+        "game white 16 gives the expected neutral grey");
+  Check(rules::GameCurveMidGrey(4.0, &grey, 2.0) && std::abs(grey - 0.36 * 1.09 / 1.36) < 1e-12,
+        "game grey includes the same draw's brightness key");
+  const double previous = grey;
+  Check(!rules::GameCurveMidGrey(0.0, &grey) && !rules::GameCurveMidGrey(-1.0, &grey) &&
+            !rules::GameCurveMidGrey(std::numeric_limits<double>::infinity(), &grey) &&
+            !rules::GameCurveMidGrey(std::numeric_limits<double>::quiet_NaN(), &grey) &&
+            !rules::GameCurveMidGrey(1.0, nullptr) && !rules::GameCurveMidGrey(1.0, &grey, 0.0) && grey == previous,
+        "invalid white does not produce or overwrite a calibration");
+}
+
+void TestToneCurveSwitch() {
+  using S = vw::CurveSwitch;
+  const auto none = [](uint32_t) { return false; };
+  const auto all = [](uint32_t) { return true; };
+  const uint32_t tone = chain::SoloWord(sp::kFeatureToneCurve);
+  const uint32_t capture = chain::SoloWord(sp::kFeatureToneCapture);
+  Check(vw::ToneCaptureWord(false, true, tone, true) == 0 &&
+            vw::ToneCaptureWord(true, false, tone, true) == 0,
+        "disabled or unsampled capture never requests a pipeline");
+  Check(vw::ToneCaptureWord(true, true, 0, false) == capture &&
+            vw::ToneCaptureWord(true, true, tone, false) == (capture | tone) &&
+            vw::ToneCaptureWord(true, true, tone, true) ==
+                (capture | tone | chain::SoloWord(sp::kFeatureHdrScene)) &&
+            vw::ToneCaptureWord(true, true, 1, false) == 0,
+        "capture duplicates use the drawn curve and HDR composition only");
+  const uint32_t other = chain::SoloWord(sp::kFeatureGBuffer);
+  const uint32_t combined = chain::Word(chain::FeatureBit(sp::kFeatureToneCurve) |
+                                         chain::FeatureBit(sp::kFeatureGBuffer), 1);
+  Check(vw::ToneCurveDrawWord(tone, true, none) == tone &&
+            vw::ToneCurveDrawWord(tone, false, none) == 0 &&
+            vw::ToneCurveDrawWord(combined, false, all) == chain::Word(chain::FeatureBit(sp::kFeatureGBuffer), 1) &&
+            vw::ToneCurveDrawWord(combined, false, none) == 1 &&
+            vw::ToneCurveDrawWord(other, false, none) == other,
+        "unsupported tone draws keep their specialization and available non-tone features");
+  Check(vw::ToneCurveSwitch(false, false, true, false) == S::kUnchanged,
+        "an unchanged curve does not count as a switch or a fallback");
+  Check(vw::ToneCurveSwitch(true, false, false, false) == S::kKeep,
+        "an SDR switch keeps the previous curve while the guest pipeline is unavailable");
+  Check(vw::ToneCurveSwitch(true, true, false, false) == S::kSwitch,
+        "an SDR switch does not wait for an unused float pipeline");
+  Check(vw::ToneCurveSwitch(true, false, true, true) == S::kKeep,
+        "an HDR switch keeps the previous curve if only the float pipeline is ready");
+  Check(vw::ToneCurveSwitch(true, true, true, false) == S::kKeep,
+        "an HDR switch keeps the previous curve if only the guest pipeline is ready");
+  Check(vw::ToneCurveSwitch(true, true, true, true) == S::kSwitch,
+        "an HDR switch takes the requested curve when both pipelines are ready");
+  struct State {
+    int current = 1, requested = 2;
+    int guest = 10, hdr = 20;
+    float grey = .1f;
+    uint64_t fallbacks = 0;
+  } state;
+  vw::ApplyToneCurveGrey(state, S::kKeep, true, .2f);
+  Check(state.grey == .1f, "a pending switch retains the old grey target");
+  vw::ApplyToneCurveGrey(state, S::kSwitch, true, .2f);
+  Check(state.grey == .2f, "a completed switch adopts the new grey target");
+  vw::ApplyToneCurveGrey(state, S::kUnchanged, false, .3f);
+  Check(state.grey == .2f, "failed calibration retains the grey target");
+  Check(vw::ApplyToneCurveSwitch(state, true, true, true, false, 30, 40) == S::kKeep &&
+            state.current == 1 && state.guest == 10 && state.hdr == 20 && state.fallbacks == 1,
+        "a pending float pipeline retains the curve and both old calibration blocks");
+  Check(vw::ApplyToneCurveSwitch(state, false, true, true, true, 30, 40) == S::kKeep &&
+            state.current == 1 && state.guest == 10 && state.hdr == 20 && state.fallbacks == 2,
+        "failed calibration retains the previous draw");
+  Check(vw::ApplyToneCurveSwitch(state, true, true, true, true, 30, 40) == S::kSwitch &&
+            state.current == 2 && state.guest == 30 && state.hdr == 40 && state.fallbacks == 2,
+        "the curve and both calibration blocks switch together");
+  state.requested = 0;
+  Check(vw::ApplyToneCurveSwitch(state, true, false, true, true, 0, 0) == S::kKeep &&
+            state.current == 2 && state.guest == 30 && state.hdr == 40 && state.fallbacks == 3,
+        "a switch back to the game keeps the old curve while its guest pipeline builds");
+
+  namespace rules = mcla::gpu::hdr_tonemap_rules;
+  Check(rules::ToneViewIndex(rules::kNormalToneMap) == 0 &&
+            rules::ToneViewIndex(rules::kFogToneMap) == 1 &&
+            rules::ToneViewIndex(rules::kPoliceToneMap) == 2 &&
+            rules::ToneViewIndex(0) == rules::kToneViewCount,
+        "the three tone-map shaders have separate switch histories");
+  const auto curve_word = sp::chain::SoloWord(sp::kFeatureToneCurve);
+  for (auto shader : {rules::kFogToneMap, rules::kPoliceToneMap}) {
+    Check(!rules::HdrToneMapView(shader, 0), "special views retain the game's HDR fallback");
+    for (auto curve : {rules::ToneCurve::kGt7, rules::ToneCurve::kAces, rules::ToneCurve::kAgx}) {
+      State view;
+      view.current = 0;
+      view.requested = int(curve);
+      const auto word = [&] { return view.current == 0 ? 0u : curve_word; };
+      Check(vw::ApplyToneCurveSwitch(view, true, true, true, false, 30, 40) == S::kKeep &&
+                !rules::HdrToneMapView(shader, word()),
+            "a pending switch keeps the special view on the game fallback");
+      Check(vw::ApplyToneCurveSwitch(view, true, true, true, true, 30, 40) == S::kSwitch &&
+                view.current == int(curve) && rules::HdrToneMapView(shader, word()),
+            "each ready curve enables special-view HDR");
+    }
+  }
+  Check(rules::HdrToneMapView(rules::kNormalToneMap, 0), "normal game view keeps its HDR path");
+}
+
+void TestToneDrawParameters() {
+  namespace rules = mcla::gpu::hdr_tonemap_rules;
+  namespace pack = sp::variant_pack_detail;
+  std::array<uint8_t, 256 * 16> bank{};
+  const auto put = [&](size_t reg, float value, size_t component = 0) {
+    const uint32_t bits = std::bit_cast<uint32_t>(value);
+    for (size_t i = 0; i < 4; ++i) bank[reg * 16 + component * 4 + i] = uint8_t(bits >> (24 - i * 8));
+  };
+  put(1, 4.0f);
+  put(254, 0.45f);
+  put(3, 2.0f, 2);
+  rules::ToneDrawParameters parameters{};
+  const uint32_t registers = pack::ToneRegisters(1, 254, 3);
+  float gamma = 0.0f;
+  put(70, 0.4f);
+  Check(rules::HdrDrawGamma(registers, false, bank, &gamma) && gamma == 0.45f,
+        "HDR calibration uses this view's gamma register, not the normal view's");
+  Check(rules::HdrDrawGamma(0, true, bank, &gamma) && gamma == 0.4f,
+        "legacy normal HDR packs retain their gamma register");
+  gamma = 0.3f;
+  Check(!rules::HdrDrawGamma(0, false, bank, &gamma) && gamma == 0.3f &&
+            !rules::HdrDrawGamma(registers | (1u << 31), false, bank, &gamma) &&
+            !rules::HdrDrawGamma(registers, false, std::span(bank).first(32), &gamma) &&
+            !rules::HdrDrawGamma(registers, false, bank, nullptr),
+        "other views refuse missing, invalid or truncated HDR gamma metadata");
+  Check(rules::HdrDrawGamma(0, true, {}, &gamma) && gamma == 1.0f / 2.2f,
+        "legacy normal draws preserve the missing bank fallback");
+  Check(rules::ToneDrawParametersFromBank(registers, bank, &parameters) &&
+            parameters.white_squared == 4.0f && parameters.gamma == 0.45f && parameters.brightness == 2.0f,
+        "draw constants use the selected big-endian white, gamma and brightness registers");
+  put(0, 16.0f);
+  put(255, 0.5f);
+  put(255, 0.75f, 2);
+  Check(rules::ToneDrawParametersFromBank(pack::ToneRegisters(0, 255, 255), bank, &parameters) &&
+            parameters.white_squared == 16.0f && parameters.gamma == 0.5f && parameters.brightness == 0.75f,
+        "the first and last registers are available");
+  put(254, std::numeric_limits<float>::quiet_NaN());
+  Check(rules::HdrDrawGamma(registers, false, bank, &gamma) && gamma == 1.0f / 2.2f,
+        "invalid per-view HDR gamma retains the shoulder's fallback");
+  Check(rules::ToneDrawParametersFromBank(registers, bank, &parameters) &&
+            parameters.gamma == 1.0f / 2.2f,
+        "invalid gamma uses the shoulder's existing fallback");
+  const auto before = parameters;
+  put(3, 0.0f, 2);
+  Check(!rules::ToneDrawParametersFromBank(registers, bank, &parameters) && parameters.brightness == before.brightness,
+        "invalid brightness does not overwrite the previous draw parameters");
+  put(3, 2.0f, 2);
+  put(1, 0.0f);
+  Check(!rules::ToneDrawParametersFromBank(registers, bank, &parameters) &&
+            parameters.white_squared == before.white_squared && parameters.gamma == before.gamma,
+        "invalid white does not overwrite the previous draw parameters");
+  Check(!rules::ToneDrawParametersFromBank(0, bank, &parameters) &&
+            !rules::ToneDrawParametersFromBank(registers | (1u << 31), bank, &parameters) &&
+            !rules::ToneDrawParametersFromBank(registers, std::span(bank).first(32), &parameters) &&
+            !rules::ToneDrawParametersFromBank(registers, bank, nullptr),
+        "missing, malformed and truncated draw metadata is refused");
+}
+
+void TestToneCurveConstants() {
+  namespace rules = mcla::gpu::hdr_tonemap_rules;
+  using C = rules::ToneCurve;
+  rules::ToneCurveConstants constants{};
+  for (C curve : {C::kGt7, C::kAces, C::kAgx}) {
+    Check(rules::MakeToneCurveConstants(curve, 4.0, 4.0, 200.0, &constants) &&
+              constants.choice == float(curve) && constants.peak == 4.0f && constants.paper_white == 200.0f &&
+              std::isfinite(constants.calibration) && constants.calibration > 0.0f,
+          "a supported curve has a finite calibrated HDR constants block");
+    rules::ToneCurveConstants brighter{};
+    Check(rules::MakeToneCurveConstants(curve, 4.0, 4.0, 200.0, &brighter, 2.0) &&
+              brighter.calibration > constants.calibration,
+          "each curve calibrates against the draw's brightness key");
+  }
+  Check(rules::MakeToneCurveConstants(C::kAces, 1.0, 1.0, 100.0, &constants) &&
+            std::abs(constants.calibration - 0.18f) < 1e-6f && constants.peak == 1.0f && constants.paper_white == 100.0f,
+        "ACES block retains the grey calibrated from that draw's white");
+  const auto before = constants;
+  rules::ToneCurveConstants next{};
+  Check(rules::MakeToneCurveConstants(C::kAces, 4.0, 1.0, 100.0, &next) &&
+            next.calibration < before.calibration && constants.calibration == before.calibration,
+        "a pending switch can retain the old grey after the guest white changes");
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  Check(!rules::MakeToneCurveConstants(C::kGame, 1.0, 1.0, 100.0, &constants) &&
+            !rules::MakeToneCurveConstants(static_cast<C>(4), 1.0, 1.0, 100.0, &constants) &&
+            !rules::MakeToneCurveConstants(C::kGt7, 0.0, 1.0, 100.0, &constants) &&
+            !rules::MakeToneCurveConstants(C::kGt7, 1.0, 0.0, 100.0, &constants) &&
+            !rules::MakeToneCurveConstants(C::kGt7, 1.0, 1.0, nan, &constants) &&
+            !rules::MakeToneCurveConstants(C::kGt7, 1.0, 1e300, 100.0, &constants) &&
+            !rules::MakeToneCurveConstants(C::kGt7, 1.0, 1.0, 1e300, &constants) &&
+            !rules::MakeToneCurveConstants(C::kGt7, 1.0, 0.1, 100.0, &constants) &&
+            !rules::MakeToneCurveConstants(C::kGt7, 1.0, 1.0, 100.0, nullptr) &&
+            constants.choice == before.choice && constants.peak == before.peak &&
+            constants.paper_white == before.paper_white && constants.calibration == before.calibration,
+        "invalid or impossible calibration leaves the old constants unchanged");
+  const double near_peak = 0.99999;
+  const double exposure = rules::Gt7Exposure(near_peak, 1.0, 100.0);
+  constexpr double shoulder_k = (0.444 - 1.0) / (0.25 - 1.0);
+  const double mapped = 0.444 + shoulder_k - shoulder_k * std::exp((0.444 - 0.18 * exposure) / shoulder_k);
+  Check(std::abs(mapped - near_peak) < 1e-10,
+        "GT7 calibration brackets grey close to the display peak");
 }
 
 void TestIdentityBloom() {
@@ -367,6 +598,10 @@ int main(int argc, char** argv) {
     gpu = slash == std::string::npos ? std::string(".") : here.substr(0, slash);
   }
   TestFallback();
+  TestHdrToneMapWords();
+  TestToneCurveSwitch();
+  TestToneDrawParameters();
+  TestToneCurveConstants();
   TestIdentityBloom();
   TestUiSharpFallback();
   TestTheStencilWritingLitDraw();

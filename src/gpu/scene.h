@@ -77,6 +77,7 @@
 #include "gbuffer_types.h"
 #include "geometry.h"
 #include "hdr_tonemap.h"
+#include "hdr_tonemap_rules.h"
 #include "input_layout.h"
 #include "menu_world.h"
 #include "mirror_draws.h"
@@ -94,6 +95,7 @@
 #include "upscaler_masks.h"
 #include "viewport.h"
 #include "mc_engine/display/frame_fit.h"
+#include "mc_engine/cinematic/capture_visual.h"
 
 namespace mcla::gpu {
 
@@ -147,6 +149,9 @@ class Scene {
                   GeometryCache& geometry, EdramTargets& edram, TextureCache& textures,
                   ResolveCache& resolve, const GuestLayout& layout, const BindlessHeap& heap,
                   PassTiming& pass_timing, PostAa& post);
+  void SetCapturePasses(HostPasses* passes) { capture_passes_ = passes; }
+  // Called with the GPU idle, before the host passes shut down.
+  void ReleaseToneCapture();
   // The UI layer split (frame_layers.h); not owned. Null or inactive: no draw is touched.
   void SetFrameLayers(FrameLayers* layers) { layers_ = layers; }
   // HDR stage 3 (hdr_tonemap.h): the tone map and what the game draws after it are drawn again into
@@ -347,6 +352,13 @@ class Scene {
     HdrToneMap::Action hdr_action = HdrToneMap::Action::kNone;
     plume::RenderPipeline* hdr_pipeline = nullptr;
     UploadSpan hdr_shared;
+    hdr_tonemap_rules::ToneCurveConstants tone_constants{};
+    hdr_tonemap_rules::ToneCurveConstants hdr_tone_constants{};
+    plume::RenderPipeline* tone_capture_pipeline = nullptr;
+    std::array<UploadSpan, 2> tone_capture_shared{};
+    mc::cinematic::capture::visual::FrameStamp tone_capture_stamp{};
+    mc::cinematic::capture::visual::ToneCurveCaptureConstants tone_capture_constants{};
+    uint32_t tone_capture_width = 0, tone_capture_height = 0;
     // A draw the upscalers' masks take (a car's shadow decal, a particle, a light volume, glass), while an
     // upscaler runs: the draw is drawn again into its layer's coverage image once it is recorded
     // (RecordUpscalerMask, upscaler_masks.h), with this pipeline.
@@ -475,7 +487,10 @@ class Scene {
                       const ConstantBanks::Banks& banks, uint32_t host_samples);
   // The draw `d` was just recorded: records it again into the float scene image (its own
   // framebuffer, pipeline, and shared constants for the tone map; everything else the draw's).
-  void RecordHdrDuplicate(const PreparedDraw& d, plume::RenderCommandList* list);
+  bool RecordHdrDuplicate(const PreparedDraw& d, plume::RenderCommandList* list);
+  void PrepareToneCapture(PreparedDraw& d, const PipelineInputs& inputs, const ConstantBanks::Banks& banks,
+                          const SharedConstants& shared, const PipelineKey& drawn_key, size_t tone_view);
+  void RecordToneCapture(const PreparedDraw& d, plume::RenderCommandList* list);
   // A draw the upscalers' masks take (upscaler_masks.h) in the main view, in a frame an upscaler works on
   // and before its anchor: looks up the pipeline that draws it again into its layer's coverage image (a
   // build still under way leaves the second draw out: the frame has less of a mask).
@@ -599,6 +614,12 @@ class Scene {
   LightManager* light_manager_ = nullptr;
   GBuffer* gbuffer_ = nullptr;
   uint32_t visual_mask_ = 0;
+  HostPasses* capture_passes_ = nullptr;
+  HostImage tone_capture_target_, tone_capture_input_, tone_capture_output_;
+  mc::cinematic::capture::visual::FrameStamp tone_capture_stamp_{};
+  mc::cinematic::capture::visual::ToneCurveCaptureConstants tone_capture_constants_{};
+  uint64_t tone_capture_serial_ = 0;
+  bool tone_capture_valid_ = false;
   TextureKey visual_hdr_key_{};
   uint32_t visual_hdr_rows_ = 0;
   bool visual_hdr_swap_rb_ = false;
@@ -626,6 +647,18 @@ class Scene {
   // device's RB_SURFACE_INFO, logged once each (the first 16).
   std::unordered_set<uint64_t> clear_other_pitch_logged_;
   SharedConstants base_shared_{};  // the texture tables on the null textures
+
+  // A switch retains both draw blocks until the guest and float pipelines
+  // for the requested curve are ready. This state also exists in SDR.
+  struct ToneSwitchState {
+    hdr_tonemap_rules::ToneCurve current = hdr_tonemap_rules::ToneCurve::kGame;
+    hdr_tonemap_rules::ToneCurve requested = hdr_tonemap_rules::ToneCurve::kGame;
+    hdr_tonemap_rules::ToneCurveConstants guest{};
+    hdr_tonemap_rules::ToneCurveConstants hdr{};
+    float grey = 0.0f;
+    uint64_t fallbacks = 0;
+  };
+  std::array<ToneSwitchState, hdr_tonemap_rules::kToneViewCount> tone_switch_{};
 
   // The frame being recorded.
   plume::RenderCommandList* list_ = nullptr;

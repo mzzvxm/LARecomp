@@ -66,6 +66,7 @@ struct VisualSource {
   vis::DepthGrid depth_grid = vis::DepthGrid::kUnspecified;
   uint32_t depth_phase = 0;
   uint32_t render_width = 0, render_height = 0;
+  uint64_t draw_serial = 0;
 
   static VisualSource Image(const HostImage* image, uint32_t channel_offset = 0);
 };
@@ -74,6 +75,8 @@ bool SnapshotVisualSource(plume::RenderCommandList* list, HostPasses& passes,
                           const VisualSource& source, HostImage& snapshot);
 struct VisualSources {
   std::array<VisualSource, vis::kCount> images;
+  VisualSource tone_output;
+  vis::ToneCurveCaptureConstants tone_constants;
   std::array<vis::Absence, vis::kCount> absent{};
   uint32_t empty = 0;
   bool mirror_needs_coverage = false;
