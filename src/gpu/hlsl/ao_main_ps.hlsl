@@ -93,7 +93,7 @@
 // times the size: AO_UNROLL_SLICES makes that one). Without the counts they are the push block's (flags bits 8-15 and 26-28),
 // as the pass always read them: that compilation stays for a count that no variant has (a debug override). The result is the
 // same to a rounding error (ao_fast.h).
-// AO_FAST_ACOS (the bounce light's pass only, with the counts): the sectors' angles from the polynomial (AoAngleOf; 0.0014 of a
+// AO_FAST_ACOS (visibility and bounce passes with the counts): the sectors' angles from the polynomial (AoAngleOf; 0.0014 of a
 // sector at most, ao_fast.h) in place of the hardware's acos; ao.cpp picks the pipeline without it when mcla_gpu_ao_fast_math is
 // false.
 #include "bindless_slots.hlsli"
