@@ -100,6 +100,7 @@
 {"frame_limit_spin", "MCLA/Performance"},
 {"frame_pacing", "MCLA/Performance"},
 {"frame_pacing_recovery", "MCLA/Performance"},
+{"xell_owns_pacing", "MCLA/Performance"},
 {"fullscreen_exclusive", "UI/Window"},
 {"fullscreen_resolution", "UI/Window"},
 {"fxc_probe", "MCLA/Diag"},

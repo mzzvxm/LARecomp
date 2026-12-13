@@ -3,6 +3,7 @@
 #include "fg_xess_status.h"
 #include "frame_generation_switch.h"
 #include "present_rules.h"
+#include "../mc_engine/hooks/frame_pacing_rules.h"
 
 #ifdef LARECOMP_XESS_ENABLED
 #include "latency_xell_context.h"
@@ -292,6 +293,59 @@ struct Fixture {
     });
   }
 };
+
+void CheckExplicitOwnerTransitions() {
+  Fixture f;
+  mcla::gpu::latency::XellPacingState state;
+  state.SetEnabled(true);
+  Check(state.Enabled() && !state.OwnsPacing(), "XeLL can run without owning pacing");
+  state.Stop();
+  Check(!state.Enabled(), "stopping clears the published low-latency mode");
+  const XellMode game{true, 0, 0, false};
+  const XellMode xell_uncapped{true, 0, 0, true};
+  const XellMode xell_capped{true, 16667, 0, true};
+  Check(StandaloneXellMode(true, true, false, false, 60, false) == game &&
+        StandaloneXellMode(true, true, false, false, 144, false) == game,
+        "live game cap changes leave XeLL uncapped");
+  Check(StandaloneXellMode(true, true, false, false, 60, true) == xell_capped,
+        "the fallback gives the requested cap and ownership to XeLL");
+  mc::pacing::rules::Plan plan;
+  plan.latency = 20;
+  const auto first = mc::pacing::rules::Advance(plan, 100, 10, 1);
+  const auto missed = mc::pacing::rules::Advance(plan, 125, 10, 1);
+  Check(first == 0 && missed == 25 && plan.target == 145,
+        "the game step follows the planned interval when the cap is missed");
+  Check(f.Step(game) == Result::kSettled && !f.pacing.OwnsPacing(),
+        "low latency can be enabled while the game owns pacing");
+  f.pending_deadline = true;
+  Check(f.Step(xell_uncapped) == Result::kSettled && f.pacing.OwnsPacing() && !f.pending_deadline,
+        "even uncapped ownership takeover retires the pending deadline");
+  f.pending_deadline = true;
+  Check(f.Step(game) == Result::kSettled && !f.pacing.OwnsPacing() && !f.pending_deadline,
+        "returning ownership to the game retires pending deadlines");
+  f.gpu_busy = true;
+  Check(f.Step(xell_capped) == Result::kDraining, "takeover waits for the drain");
+  f.pending_deadline = true;
+  f.gpu_busy = false;
+  Check(f.Step(xell_capped) == Result::kSettled && f.pacing.OwnsPacing() && !f.pending_deadline,
+        "a deadline arriving during the drain is retired before takeover");
+  f.accept_mode = false;
+  Check(f.Step(game) == Result::kRefused && !f.pacing.OwnsPacing(),
+        "a refused mode does not publish a second pacing owner");
+  f.accept_mode = true;
+  Check(f.Step(xell_uncapped) == Result::kSettled && f.replacements == 1 && f.pacing.OwnsPacing(),
+        "after refusal a replacement context can take ownership");
+  Fixture raced;
+  raced.Step(game);
+  raced.gpu_busy = true;
+  Check(raced.Step(xell_uncapped) == Result::kDraining, "ownership change begins a drain");
+  raced.pending_deadline = true;
+  Check(raced.Step(game) == Result::kDraining && !raced.pending_deadline,
+        "reversing the request during a drain still retires a racing deadline");
+  raced.gpu_busy = false;
+  Check(raced.Step(game) == Result::kSettled && !raced.pacing.OwnsPacing(),
+        "a canceled ownership change settles with the game owner");
+}
 
 void CheckRestoreGate() {
   using namespace mcla::gpu::latency;
@@ -592,15 +646,8 @@ void CheckPacingWiring(const std::filesystem::path& src) {
     has(Between(renderer, begin, end), "DrainXellForChainChange()",
         "chain replacement requests a XeLL drain first");
   }
-  has(Between(renderer, "bool SchedulesPresents()", "#else"), "!latency::XellBlocksSchedule()",
-      "the renderer's scheduler refuses XeLL-owned frames and drains");
   const auto present = Between(renderer, "void Renderer::ExecutePresent(PresentSource",
                                "void Renderer::ExecutePresentGenerated(");
-  has(Between(present, "latency::PollXellPacing(", "const bool measure_deadline_wait"),
-      "present_target_ = 0;", "retire a queued present target during the drain");
-  has(Between(present, "ChoosePresentPath(", "ExecutePresentGenerated(source);"),
-      "if (path == PresentPath::kD3D12Xell) present_target_ = 0;",
-      "discard a queued target when handing the present to XeLL");
   const auto tag = present.find("swap_chain_.TagXessFrame(list, xess_inputs_, xell.id);");
   const auto submit = present.find("frames_.Submit(", tag);
   Check(tag != std::string::npos && submit != std::string::npos && tag < submit,
@@ -610,13 +657,6 @@ void CheckPacingWiring(const std::filesystem::path& src) {
   const auto call = actual_present.find("swap_chain_.Present(", id);
   Check(id != std::string::npos && call != std::string::npos && id < call,
         "the matching frame ID is submitted before the actual present");
-
-  const auto guest = ReadSource(src / "mc_engine/hooks/frame_pacing.cpp");
-  has(Between(guest, "bool Active()", "void OnGuestSwap("), "latency::XellBlocksSchedule()",
-      "the guest planner stops while XeLL drains or owns");
-  has(Between(guest, "void OnGuestSwap(bool timed)", "SetNextPresentTarget("),
-      "|| mcla::gpu::latency::XellPacedHandOver()) return;",
-      "a handover paced by XeLL cannot queue a target after ownership changes");
 
   const auto adapter = ReadSource(src / "gpu/latency_d3d12.cpp");
   has(adapter, "DisableAntiLagForXell(", "Anti-Lag reports a refused disable to the handover");
@@ -779,6 +819,7 @@ int main(int argc, char** argv) {
   CheckUnavailableFallback();
   CheckHandover();
   CheckFrameOwners();
+  CheckExplicitOwnerTransitions();
   CheckPacingWiring(argc > 1 ? std::filesystem::path(argv[1])
                             : std::filesystem::path(__FILE__).parent_path().parent_path());
   CheckRefusal();
