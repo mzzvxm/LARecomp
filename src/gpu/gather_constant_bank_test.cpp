@@ -1,10 +1,12 @@
 #include "gather_constant_bank.h"
 #include "collect_deltas.h"
 #include "draw_delta_indices.h"
+#include "records.h"
 
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <new>
 #include <vector>
 
 using mcla::gpu::GatherConstantBank;
@@ -37,6 +39,8 @@ bool IndexPrefixMatches(bool valid, bool verify, uint64_t dirty, uint64_t change
   for (uint32_t i = 0; i < 64; ++i)
     if (changed & (uint64_t(1) << (63 - i))) bank[i * 64] = 1;
   Result zero, poison;
+  zero.count = 0;
+  poison.count = 0xdeadbeef;
   poison.indices.fill(0xa5);
   auto gather = [&](Result& r) {
     GatherConstantBank(valid, verify, dirty, r.count, [&] {
@@ -48,11 +52,26 @@ bool IndexPrefixMatches(bool valid, bool verify, uint64_t dirty, uint64_t change
   gather(poison);
   if (zero.count != poison.count || zero.masked != poison.masked || zero.unmasked != poison.unmasked)
     return false;
-  std::vector<uint8_t> expected(zero.count + 1, 0x7e), actual(zero.count + 1, 0x7e);
-  mcla::gpu::CopyDrawDeltaIndices(expected.data(), zero.indices.data(), zero.count);
-  mcla::gpu::CopyDrawDeltaIndices(actual.data(), poison.indices.data(), poison.count);
-  if (wrong_extra_index && poison.count < poison.indices.size()) actual[poison.count] = poison.indices[poison.count];
-  return expected == actual;
+  std::vector<uint8_t> expected_indices(zero.count + 1, 0x7e), actual_indices(zero.count + 1, 0x7e);
+  mcla::gpu::CopyDrawDeltaIndices(expected_indices.data(), zero.indices.data(), zero.count);
+  mcla::gpu::CopyDrawDeltaIndices(actual_indices.data(), poison.indices.data(), poison.count);
+  if (wrong_extra_index && poison.count < poison.indices.size())
+    actual_indices[poison.count] = poison.indices[poison.count];
+  const auto layout = mcla::gpu::ComputeDrawLayout(0, zero.count, 0, 0);
+  std::vector<uint8_t> expected(layout.payload_bytes, 0), actual(layout.payload_bytes, 0);
+  auto write = [&](std::vector<uint8_t>& bytes, const Result& result) {
+    auto* record = new (bytes.data()) mcla::gpu::DrawRecord{};
+    record->vs_delta_count = uint16_t(result.count);
+    mcla::gpu::CopyDrawDeltaIndices(bytes.data() + layout.vs_indices,
+                                    result.indices.data(), result.count);
+  };
+  write(expected, zero);
+  write(actual, poison);
+  if (wrong_extra_index && poison.count < poison.indices.size()) {
+    auto* record = reinterpret_cast<mcla::gpu::DrawRecord*>(actual.data());
+    ++record->vs_delta_count;
+  }
+  return expected == actual && expected_indices == actual_indices;
 }
 
 int main() {

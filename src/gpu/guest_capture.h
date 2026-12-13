@@ -214,8 +214,9 @@ class GuestCapture {
     // Gather writes the prefix named by each count; WriteDraw reads only that prefix.
     std::array<uint8_t, guest::kConstantBlocksPerBank> vs_blocks;
     std::array<uint8_t, guest::kConstantBlocksPerBank> ps_blocks;
-    uint32_t vs_block_count = 0;
-    uint32_t ps_block_count = 0;
+    // Each GatherConstantBank path writes its count before WriteDraw reads it.
+    uint32_t vs_block_count;
+    uint32_t ps_block_count;
     bool bank_check = false;
     DeviceState* state = nullptr;  // the draw's device, found once by GatherDraw
   };
