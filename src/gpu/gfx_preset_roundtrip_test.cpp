@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #ifdef _WIN32
 #include <process.h>
@@ -17,6 +18,7 @@
 #endif
 
 #include <toml++/toml.hpp>
+#include <rex/logging/logger.h>
 
 #include "gfx_preset_apply.h"
 #include "gpu_class.h"
@@ -128,6 +130,34 @@ bool WriteFixture(const std::filesystem::path& path, const std::string& text) {
   return static_cast<bool>(file);
 }
 
+void SaveLogLevel(const std::filesystem::path& path, std::string_view phase) {
+  auto& registry = rex::GetSettingsRegistry();
+  (void)rex::GetLogger();
+  Check(static_cast<bool>(ls::RegisterAll(registry)), "register player settings");
+  (void)ls::ApplyPlayerConfig(registry, path);
+  Check(static_cast<bool>(registry.Load(path, rex::SettingLayer::kFile)), "load log fixture");
+  if (phase == "log-on-present" || phase == "log-on-absent") {
+    Check(cv::SetFlagByName("detailed_logs", "true"), "enable detailed logs");
+    Check(static_cast<bool>(rex::GetLogger().level.Set(rex::SettingLayer::kRuntime, "debug")),
+          "apply the temporary debug level");
+  } else if (phase == "log-off-write") {
+    Check(static_cast<bool>(rex::GetLogger().level.Set(rex::SettingLayer::kRuntime, "error")),
+          "change the log level while detail is off");
+  }
+  Check(larecomp::SaveCvarsToConfig(path), "save log fixture");
+  const auto saved = toml::parse_file(path.string());
+  if (phase == "log-on-absent") {
+    Check(!saved.contains("log_level"), "temporary debug does not add a log level");
+  } else {
+    const char* expected = phase == "log-on-present" ? "warn" : phase == "log-off-write" ? "error" : "debug";
+    Check(saved["log_level"].value_or("") == expected, "saved log level preserves the player's choice");
+  }
+  if (phase == "log-on-present" || phase == "log-on-absent") {
+    Check(saved["detailed_logs"].value_or(false), "detailed logs remains saved");
+  }
+  ls::UnregisterAll();
+}
+
 int RunFixtures(const char* self) {
   const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
   const auto dir = std::filesystem::temp_directory_path() / ("larecomp_preset_roundtrip_" + std::to_string(stamp));
@@ -155,6 +185,16 @@ int RunFixtures(const char* self) {
       Check(RunPhase(self, "read", "none", path) == 0, "load a config without the origin key");
     }
   }
+  for (const auto& [phase, initial] : {
+           std::pair{"log-on-present", "log_level = \"warn\"\n"},
+           std::pair{"log-on-absent", ""},
+           std::pair{"log-off-write", "log_level = \"warn\"\n"},
+           std::pair{"log-off-file-debug", "log_level = \"debug\"\n"},
+       }) {
+    if (WriteFixture(path, initial)) {
+      Check(RunPhase(self, phase, "none", path) == 0, "save the logging level fixture");
+    }
+  }
   std::filesystem::remove(path);
   std::filesystem::remove(dir);
   std::printf("preset round trip fixtures: %d checks, %d failed\n", g_checks, g_failed);
@@ -165,6 +205,10 @@ int RunFixtures(const char* self) {
 
 int main(int argc, char** argv) {
   if (argc == 1) return RunFixtures(argv[0]);
+  if (argc == 4 && std::string_view(argv[1]).starts_with("log-")) {
+    SaveLogLevel(argv[3], argv[1]);
+    return g_failed == 0 ? 0 : 1;
+  }
   const std::string_view phase = argc == 4 ? argv[1] : "";
   const std::string_view from = argc == 4 ? argv[2] : "";
   gp::Preset origin = gp::Preset::kCustom;
