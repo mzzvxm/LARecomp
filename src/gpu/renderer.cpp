@@ -2319,15 +2319,19 @@ void Renderer::ExecutePresent(PresentSource source) {
   if (!vsync) {
     SetPacingRefresh(0);
     pacing_refresh_poll_ = {};
+    pacing_phase_mode_ = 0;
   } else if (refresh_now >= pacing_refresh_poll_) {
-    const uint32_t hz = ReadDisplayRefreshHz(swap_chain_.window());
+    const auto rate = ReadDisplayRefreshRate(swap_chain_.window());
+    const uint32_t hz = rate.numerator && rate.denominator
+                            ? uint32_t((uint64_t(rate.numerator) + rate.denominator / 2) / rate.denominator) : 0;
+    const int64_t nominal = RefreshPeriodFromRate(QpcFrequency(), rate.numerator, rate.denominator);
     if (!hz && !pacing_refresh_warning_) {
       REXLOG_WARN("[gpu] VSync refresh rate unavailable; frame pacing cannot align to refresh");
       pacing_refresh_warning_ = true;
     } else if (hz) {
       pacing_refresh_warning_ = false;
     }
-    SetPacingRefresh(hz);
+    SetPacingRefresh(hz, nominal);
     pacing_refresh_poll_ = refresh_now + std::chrono::seconds(1);
   }
   swap_chain_.SetVsync(vsync);
@@ -2483,7 +2487,16 @@ void Renderer::ExecutePresent(PresentSource source) {
   // When to present it (present_schedule.h): its time plus the lateness carried
   // from late frames before it; 0 = at once.
   // Streamline's pacer owns the presents while DLSS frame generation runs (SchedulesPresents).
-  const int64_t refresh_period = PacingRefreshPeriod(ready_qpc);
+  const int64_t phase = PacingRefreshPhase(ready_qpc);
+  if (vsync && PacingRefresh()) {
+    const uint8_t phase_mode = phase ? 2 : 1;
+    if (phase_mode != pacing_phase_mode_) {
+      if (phase) REXLOG_INFO("[pacing] VSync uses the measured display phase");
+      else REXLOG_INFO("[pacing] VSync frame statistics unavailable; using interval pacing without refresh alignment");
+      pacing_phase_mode_ = phase_mode;
+    }
+  }
+  const int64_t refresh_period = phase ? PacingRefreshPeriod(ready_qpc) : 0;
   const int64_t due = source == PresentSource::kGuest && present_target_ != 0 && !dlssg_.active() &&
                               !swap_chain_.using_xess_proxy()
                           ? schedule_.Due(present_target_, ready_qpc, QpcFrequency(), refresh_period)

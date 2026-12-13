@@ -52,11 +52,11 @@ bool TestWanted() {
 bool TestRefreshPlanning() {
   rules::Plan plan;
   plan.latency = 20;
-  if (rules::AdvanceRefresh(plan, 95, 10, 1, 10, 0) != 0 || plan.target != 120) return false;
-  if (rules::AdvanceRefresh(plan, 105, 10, 1, 10, 0) != 10 || plan.target != 130) return false;
-  if (rules::AdvanceRefresh(plan, 131, 10, 1, 10, 0) != 30 || plan.target != 160) return false;
-  if (rules::AdvanceRefresh(plan, 150, 10, 1, 8, 0) != 0 || plan.target != 176) return false;
-  return rules::AdvanceRefresh(plan, 165, 10, 1, 8, 0) == 16 && plan.target == 192;
+  if (rules::AdvanceRefresh(plan, 95, 10, 1, 10, 10) != 0 || plan.target != 120) return false;
+  if (rules::AdvanceRefresh(plan, 105, 10, 1, 10, 10) != 10 || plan.target != 130) return false;
+  if (rules::AdvanceRefresh(plan, 131, 10, 1, 10, 10) != 30 || plan.target != 160) return false;
+  if (rules::AdvanceRefresh(plan, 150, 10, 1, 8, 8) != 0 || plan.target != 176) return false;
+  return rules::AdvanceRefresh(plan, 165, 10, 1, 8, 8) == 16 && plan.target == 192;
 }
 
 // A non-divisible cap carries its remainder across refresh boundaries.
@@ -128,6 +128,56 @@ bool TestRefreshLateAndLiveCap() {
   first = plan.target;
   for (int i = 0; i < 1000; ++i) rules::AdvanceRefresh(plan, 1, 30, 1, 10, 1);
   return std::abs(plan.target - first - 30000) <= 10;
+}
+
+bool TestNoStatistics() {
+  constexpr int64_t frequency = 60'000'000;
+  constexpr int64_t actual = 1'001'000;  // 60000/1001 Hz
+  if (RefreshPeriodFromRate(frequency, 60000, 1001) != actual ||
+      RefreshPeriodFromRate(frequency, 0, 1001) != 0) return false;
+  for (int reported : {59, 60}) {
+    rules::Plan plan, free_plan;
+    plan.latency = free_plan.latency = 1;
+    int drift_ticks = 0;
+    int64_t previous_screen = 0;
+    constexpr int64_t display_phase = 200000;
+    for (int frame = 0; frame < 3000; ++frame) {
+      rules::AdvanceRefresh(plan, 1, actual, 1, actual, 0, reported);
+      rules::Advance(free_plan, 1, actual, 1);
+      drift_ticks += plan.target != free_plan.target;
+      const int64_t delta = plan.target - display_phase;
+      const int64_t screen = display_phase + (delta > 0 ? (delta + actual - 1) / actual : delta / actual) * actual;
+      if (previous_screen && screen - previous_screen != actual) ++drift_ticks;
+      previous_screen = screen;
+    }
+    if (drift_ticks) return false;
+  }
+  // Different unknown display phases do not move an unaligned plan.
+  for (int hz : {144, 240}) {
+    for (int phase = 1; phase <= 50; ++phase) {
+      rules::Plan plan, free_plan;
+      plan.latency = free_plan.latency = 1;
+      for (int frame = 0; frame < 100; ++frame) {
+        rules::AdvanceRefresh(plan, phase, 100000, 1, 7200000 / hz, 0, hz);
+        rules::Advance(free_plan, phase, 100000, 1);
+        if (plan.target != free_plan.target) return false;
+      }
+    }
+  }
+  return true;
+}
+
+bool TestMeasuredPeriodBounds() {
+  constexpr int64_t frequency = 60'000'000;
+  RefreshMeasurement vrr;
+  vrr.Observe(240, 1, 1'000'000, frequency);
+  if (vrr.Observe(240, 31, 1'000'000 + 30 * 402'000, frequency) != 0) return false;
+  for (uint32_t hz : {59u, 60u}) {
+    RefreshMeasurement fixed;
+    fixed.Observe(hz, 1, 1'000'000, frequency);
+    if (fixed.Observe(hz, 31, 1'000'000 + 30 * 1'001'000, frequency) != 1'001'000) return false;
+  }
+  return true;
 }
 
 bool TestRefreshCarryRecovery() {
@@ -292,6 +342,8 @@ int main(int argc, char** argv) {
   // Exercise sustained display feedback in the range seen during holds, then at a higher load.
   bool pass = check("startup recovers with 8 ms display feedback", TestStartup(recover, 8.0));
   pass &= check("fractional refresh cadence preserves its mean", TestFractionalCadence());
+  pass &= check("unmeasured phase uses the free plan without drift ticks", TestNoStatistics());
+  pass &= check("refresh measurement rejects game-paced VRR", TestMeasuredPeriodBounds());
   pass &= check("refresh carry recovers after a stall", TestRefreshCarryRecovery());
   pass &= check("measured fractional refresh stays aligned", TestRefreshMeasuredPhase());
   pass &= check("late frame and live cap recover", TestRefreshLateAndLiveCap());
