@@ -32,6 +32,7 @@
 #include "draw_decode.h"
 #include "draw_constant_copy.h"
 #include "draw_delta_indices.h"
+#include "gather_constant_bank.h"
 #include "draw_state.h"
 #include "edram.h"
 #include "side_view_ui_map.h"
@@ -771,12 +772,16 @@ void GuestCapture::GatherDraw(const GuestCallToken& token, const uint8_t* base, 
 
   DeviceState& state = StateFor(device);
   c.state = &state;
-  CollectDeltas(DeviceBytes(base, device, guest::kDevVsConstantBank), state.vs_shadow.data(),
-                state.shadows_valid, token.vs_dirty, verify_constants_, c.vs_blocks,
-                c.vs_block_count, frame_.constant_blocks_masked, frame_.constant_blocks_unmasked);
-  CollectDeltas(DeviceBytes(base, device, guest::kDevPsConstantBank), state.ps_shadow.data(),
-                state.shadows_valid, token.ps_dirty, verify_constants_, c.ps_blocks,
-                c.ps_block_count, frame_.constant_blocks_masked, frame_.constant_blocks_unmasked);
+  GatherConstantBank(state.shadows_valid, verify_constants_, token.vs_dirty, c.vs_block_count, [&] {
+    CollectDeltas(DeviceBytes(base, device, guest::kDevVsConstantBank), state.vs_shadow.data(),
+                  state.shadows_valid, token.vs_dirty, verify_constants_, c.vs_blocks,
+                  c.vs_block_count, frame_.constant_blocks_masked, frame_.constant_blocks_unmasked);
+  });
+  GatherConstantBank(state.shadows_valid, verify_constants_, token.ps_dirty, c.ps_block_count, [&] {
+    CollectDeltas(DeviceBytes(base, device, guest::kDevPsConstantBank), state.ps_shadow.data(),
+                  state.shadows_valid, token.ps_dirty, verify_constants_, c.ps_blocks,
+                  c.ps_block_count, frame_.constant_blocks_masked, frame_.constant_blocks_unmasked);
+  });
   const uint32_t check_every = verify_constants_ ? kBankCheckInterval : kBankCheckIntervalQuiet;
   if (state.check_next || ++state.draws_since_check >= check_every) {
     c.bank_check = true;
