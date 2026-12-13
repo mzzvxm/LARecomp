@@ -242,9 +242,6 @@ inline void GiSample(const Chains& c, float px, float py, int level, float ax, f
   const uint32_t start = uint32_t(lo * 32.0f + 0.5f);
   const uint32_t stop = uint32_t(hi * 32.0f + 0.5f);
   uint32_t width = stop > start ? stop - start : 0u;
-  if (width == 0u && hi > lo + 1e-4f) {
-    width = 1u;
-  }
   uint32_t bits = 0;
   if (!(start >= 32u || width == 0u)) {
     width = std::min(width, 32u - start);
