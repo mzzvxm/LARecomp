@@ -30,6 +30,8 @@ constexpr uint32_t kReports = 256;
 PresentReport g_reports[kReports];
 std::atomic<uint32_t> g_report_head{0};  // next to write
 std::atomic<uint32_t> g_report_tail{0};  // next to read
+std::atomic<uint32_t> g_refresh_hz{0};
+std::atomic<int64_t> g_refresh_phase{0};
 
 #if defined(_WIN32)
 HANDLE QpcTimer() {
@@ -46,6 +48,18 @@ HANDLE QpcTimer() {
 #endif
 
 }  // namespace
+
+void SetPacingRefresh(uint32_t hz) {
+  if (g_refresh_hz.load(std::memory_order_relaxed) != hz) {
+    g_refresh_phase.store(0, std::memory_order_release);
+    g_refresh_hz.store(hz, std::memory_order_release);
+  }
+}
+uint32_t PacingRefresh() { return g_refresh_hz.load(std::memory_order_acquire); }
+int64_t PacingRefreshPhase(int64_t now) {
+  const int64_t phase = g_refresh_phase.load(std::memory_order_acquire);
+  return phase > 0 && now >= phase && now - phase < QpcFrequency() ? phase : 0;
+}
 
 int64_t QpcNow() {
 #if defined(_WIN32)
@@ -143,10 +157,33 @@ bool BlockUntilQpc(int64_t target, void* wake_event) {
   return false;
 }
 
-int64_t PresentSchedule::Due(int64_t target, int64_t ready, int64_t frequency) {
+int64_t PresentSchedule::Due(int64_t target, int64_t ready, int64_t frequency, int64_t refresh_period) {
+  if (refresh_period_ != refresh_period) {
+    carry_ = 0;
+    last_target_ = 0;
+    refresh_period_ = refresh_period;
+  }
   const int64_t step = last_target_ != 0 ? target - last_target_ : 0;
   last_target_ = target;
   ++stats_.frames;
+  if (refresh_period > 0) {
+    // Submit halfway before the intended refresh; retain whole missed refreshes
+    // so later frames keep their simulated display intervals.
+    const int64_t due = target + carry_ - refresh_period / 2;
+    if (ready >= due) {
+      const int64_t late = std::max<int64_t>(0, ready - target);
+      const int64_t missed = ((late + refresh_period - 1) / refresh_period) * refresh_period;
+      // A long suspension cannot be recovered by holding every later frame.
+      carry_ = std::min(2 * refresh_period, std::max(carry_, missed));
+      ++stats_.late;
+      return 0;
+    }
+    if (due - ready > frequency / 10) return 0;
+    ++stats_.held;
+    stats_.hold_total += due - ready;
+    stats_.hold_worst = std::max(stats_.hold_worst, due - ready);
+    return due;
+  }
   // The carried lateness fades: 0.15 ms a frame.
   carry_ = std::max<int64_t>(0, carry_ - frequency * 15 / 100000);
   const int64_t due = target + carry_;
@@ -176,7 +213,7 @@ void PresentSchedule::NotePresented(uint32_t present_count, int64_t target, int6
                                     int64_t ready, int64_t prior_deadline_wait) {
   Entry& e = entries_[present_count % kEntries];
   e.present_count = present_count;
-  e.due = due != 0 ? due : ready;
+  e.due = due != 0 ? due + refresh_period_ / 2 : ready;
   // Every frame reports how its readiness compared with its plan -- negative
   // when it was early and held -- with or without frame statistics (Vulkan has
   // none, and DXGI has none while the desktop composes the window).
@@ -186,6 +223,8 @@ void PresentSchedule::NotePresented(uint32_t present_count, int64_t target, int6
 }
 
 void PresentSchedule::NoteOnScreen(uint32_t on_screen_present, int64_t on_screen_qpc) {
+  if (on_screen_present && on_screen_qpc > 0 && PacingRefresh())
+    g_refresh_phase.store(on_screen_qpc, std::memory_order_release);
   if (on_screen_present == 0 || on_screen_present == last_on_screen_) {
     return;
   }

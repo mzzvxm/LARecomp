@@ -528,6 +528,7 @@ class Renderer final : public RenderThread::Executor {
   bool may_use_composed_copy_ = false;
   std::chrono::steady_clock::time_point composed_monitor_poll_{};
   std::atomic<uint32_t> composed_present_ceiling_{0};
+  std::chrono::steady_clock::time_point pacing_refresh_poll_{};
   int64_t last_composed_present_ = 0;
 #endif
   uint64_t early_releases_ = 0;
