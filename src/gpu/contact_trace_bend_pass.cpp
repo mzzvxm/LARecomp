@@ -150,15 +150,21 @@ bool ContactBendPass::Ensure(const HostImage& linear) {
   return true;
 }
 
-const HostImage* ContactBendPass::Record(plume::RenderCommandList* list, PassTiming& timing,
-                                         const HostImage& linear, const float projection[4],
-                                         const std::array<float, 4>& light, unsigned samples, contact_bend::Tuning tuning) {
-  if (!device_ || !list || !linear.texture || !linear.width || !linear.height) return nullptr;
+ContactBendPass::Result ContactBendPass::Record(plume::RenderCommandList* list, PassTiming& timing,
+                                               const HostImage& linear, const float projection[4],
+                                               const std::array<float, 4>& light, unsigned samples, contact_bend::Tuning tuning) {
+  using Status = contact_bend::RecordStatus;
+  if (!device_) return {nullptr, Status::kMissingFeature};
+  const auto wave = device_->wave_ops();
+  if ((wave.known && (!wave.basic || !wave.in_compute)) || !border_sampler_ || !prepare_layout_ || !shadow_layout_)
+    return {nullptr, Status::kMissingFeature};
+  if (!list || !linear.texture || !linear.width || !linear.height) return {nullptr, Status::kMissingInput};
   const unsigned variant = samples <= 24 ? 1 : samples <= 30 ? 2 : samples <= 40 ? 3 :
                            samples <= 60 ? 4 : samples <= 80 ? 5 : 6;
   auto* prepare = Pipeline(0);
   auto* bend = Pipeline(variant);
-  if (!prepare || !bend || !Ensure(linear)) return nullptr;
+  if (!prepare || !bend) return {nullptr, (failed_[0] || failed_[variant]) ? Status::kPipelineFailed : Status::kPending};
+  if (!Ensure(linear) || atomic_shadow_.slot == UINT32_MAX) return {nullptr, Status::kResources};
   using Layout = plume::RenderTextureLayout;
   namespace Stage = plume::RenderBarrierStage;
   contact_bend::PrepareBarriers(list, linear.texture.get(), depth_.texture.get(), atomic_shadow_.texture.get());
@@ -204,7 +210,7 @@ const HostImage* ContactBendPass::Record(plume::RenderCommandList* list, PassTim
   // bindless view, so the integer mask can be consumed without a resolve.
   list->barriers(Stage::GRAPHICS, plume::RenderTextureBarrier(atomic_shadow_.texture.get(), Layout::SHADER_READ));
   atomic_shadow_.layout = Layout::SHADER_READ;
-  return &atomic_shadow_;
+  return {&atomic_shadow_, Status::kReady};
 }
 
 void ContactBendPass::Release() {

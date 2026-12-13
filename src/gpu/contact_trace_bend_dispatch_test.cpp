@@ -104,6 +104,28 @@ int main() {
     std::puts("contact prepare barriers do not cover the later graphics reader");
     return 1;
   }
+  for (const auto failure : {RecordStatus::kPending, RecordStatus::kPipelineFailed, RecordStatus::kMissingFeature,
+                             RecordStatus::kMissingInput, RecordStatus::kResources}) {
+    FallbackTracker tracker;
+    unsigned logs = 0;
+    RecordStatus reported = RecordStatus::kReady;
+    auto log = [&](RecordStatus status) { ++logs; reported = status; };
+    const auto first = tracker.Select(true, false, failure, log);
+    const auto second = tracker.Select(true, false, failure, log);
+    if (first.use_bend || second.use_bend || logs != 1 || reported != failure ||
+        first.disable_bend != (failure == RecordStatus::kPipelineFailed || failure == RecordStatus::kMissingFeature)) {
+      std::puts("contact fallback did not select the march and log its first failed frame");
+      return 1;
+    }
+    if (tracker.Select(false, false, failure, log).use_bend ||
+        !tracker.Select(true, false, RecordStatus::kReady, log).use_bend ||
+        tracker.Select(true, false, failure, log).use_bend || logs != 2 ||
+        !tracker.Select(true, true, failure, log).use_bend || logs != 2) {
+      std::puts("contact fallback recovery or traced sun selection failed");
+      return 1;
+    }
+  }
+  std::puts("fallback: each failure selects the march on the first frame and logs once; recovery and traced sun pass");
   if (mcla::gpu::contact_trace::kBendFlag != 0x8000u ||
       mcla::gpu::contact_trace::kBendDebugFlag != 0x4000u ||
       (mcla::gpu::contact_trace::kBendFlag & mcla::gpu::contact_trace::kBendDebugFlag) != 0u ||
