@@ -31,6 +31,7 @@
 
 #include "larecomp_log.h"
 #include "mc_engine/core/logging.h"
+#include "settings/generated/settings_diagnostics.h"
 #include "spdlog_console.h"
 
 namespace {
@@ -117,6 +118,35 @@ int main() {
   CHECK(!larecomp::log::App.IsEnabled(rex::log::Level::kDebug));
   CHECK(larecomp::log::App.IsEnabled(rex::log::Level::kInfo));
   CHECK(larecomp::log::Crash.IsEnabled(rex::log::Level::kTrace));  // InitLarecompLogging's title-layer "trace"
+
+  // A command-line level is restored after a live on/off cycle; repeated on does not replace it.
+  auto& detailed = larecomp::settings::detailed_logs;
+  auto& level = rex::GetLogger().level;
+  CHECK(level.Set(rex::SettingLayer::kCommandLine, "warn"));
+  auto detail_guard = BindDetailedLogging(detailed, level);
+  CHECK(level.Get() == "warn");
+  CHECK(detailed.Set(rex::SettingLayer::kRuntime, true));
+  CHECK(level.Get() == "debug");
+  CHECK(larecomp::log::App.IsEnabled(rex::log::Level::kDebug));
+  CHECK(detailed.Set(rex::SettingLayer::kRuntime, true));
+  CHECK(detailed.Set(rex::SettingLayer::kRuntime, false));
+  CHECK(level.Get() == "warn");
+  CHECK(!larecomp::log::App.IsEnabled(rex::log::Level::kInfo));
+  detail_guard.Reset();
+
+  // A saved-on setting applies at startup and returns to the file's original level when turned off.
+  CHECK(level.Reset());
+  CHECK(detailed.Reset());
+  CHECK(level.Set(rex::SettingLayer::kFile, "error"));
+  CHECK(detailed.Set(rex::SettingLayer::kFile, true));
+  detail_guard = BindDetailedLogging(detailed, level);
+  CHECK(level.Get() == "debug");
+  CHECK(detailed.Set(rex::SettingLayer::kRuntime, false));
+  CHECK(level.Get() == "error");
+  detail_guard.Reset();
+  CHECK(detailed.Reset());
+  CHECK(level.Reset());
+  CHECK(level.Set(rex::SettingLayer::kTitle, "info"));
 
   // TWICE.
   InitLarecompLogging();
