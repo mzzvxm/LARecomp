@@ -907,7 +907,7 @@
   "type": "std::string",
   "default": "\"auto\"",
   "category": "MCLA/GPU",
-  "help": "\"Contact shadows: the short sun shadows the game does not draw (under a car's sills, at the foot \"\n    \"of a kerb or a wall, under props on the pavement), found from the picture's depth and put only \"\n    \"on the sun's light, so they never darken what the game's own shadows already cover. Early in the \"\n    \"morning and in the evening, when the game draws no sun shadows at all, they are the only ones. \"\n    \"They are left out at night, in rain and when ray-traced sun shadows are on. Choose off, high, \"\n    \"ultra or auto. Ultra reaches farther but costs more graphics time. Live.\"",
+  "help": "\"Contact shadows: the short sun shadows the game does not draw (under a car's sills, at the foot \"\n    \"of a kerb or a wall, under props on the pavement), found from the picture's depth and put only \"\n    \"on the sun's light, so they never darken what the game's own shadows already cover. Early in the \"\n    \"morning and in the evening, when the game draws no sun shadows at all, they are the only ones. \"\n    \"They are left out at night, in rain and when ray-traced sun shadows are on. Choose off, high, \"\n    \"ultra or auto. Ultra reaches farther but costs more graphics time. Auto chooses a level from your GPU and graphics memory; \"\n    \"it is usually off on integrated graphics. The shadows follow the render size. Live.\"",
   "traits": [
    "rex::Allowed(\"auto\", \"off\", \"high\", \"ultra\")"
   ],
