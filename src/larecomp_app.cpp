@@ -706,9 +706,6 @@ static void InstallTerminationSignals() {
 }
 
 rex::Result<void> LarecompApp::OnInit() {
-  // The SDK has applied the player's file, environment and command line. Earlier log lines used
-  // their startup level; the saved detailed-logging choice applies from here and changes live.
-  detailed_logging_ = BindDetailedLogging(ls::detailed_logs, rex::GetLogger().level);
   // The SDK has finished loading the file. Store the legacy words in their
   // canonical form so the menu, export and next configuration save agree.
   auto& mirrors = larecomp::settings::mcla_gpu_side_mirrors;
@@ -1562,6 +1559,9 @@ int LarecompApp::FinishProcess(int code) {
 }
 
 rex::platform::CrashReporterOptions LarecompApp::GetCrashOptions() {
+  // This is the first app callback after the SDK applies the file, environment and command line.
+  // Earlier log lines use their startup level; the player's detail choice applies here and live.
+  detailed_logging_ = BindDetailedLogging(ls::detailed_logs, rex::GetLogger().level);
   // CHECK (L3/L4): LARecomp's own crash handler (crash_handler.cpp: minidump, log of the last hook, Linux signal handlers)
   // and the SDK's reporter both want the process-wide filter; the SDK's is installed first, then InstallCrashLoggerAfterRuntime.
   rex::platform::CrashReporterOptions options = TitleApp::GetCrashOptions();
