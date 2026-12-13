@@ -81,6 +81,49 @@ constexpr Next NextStep(const Extras& extras, bool have_pipeline, bool pending) 
   return pending ? Next::kWait : Next::kDrop;
 }
 
+// A curve switch needs the guest draw and, when active, its float redraw to
+// agree. Until both requested pipelines exist, keep the curve already drawn.
+// The caller counts kKeep and retains the previous curve's constants and keys.
+enum class CurveSwitch : uint8_t { kUnchanged, kKeep, kSwitch };
+constexpr CurveSwitch ToneCurveSwitch(bool changed, bool guest_ready, bool float_active, bool float_ready) {
+  if (!changed) return CurveSwitch::kUnchanged;
+  return guest_ready && (!float_active || float_ready) ? CurveSwitch::kSwitch : CurveSwitch::kKeep;
+}
+
+// State is owned by the renderer; a host test can supply the same fields.
+// Calibration and both constant blocks are adopted atomically with the curve.
+template <typename State, typename Constants>
+constexpr CurveSwitch ApplyToneCurveSwitch(State& state, bool calibrated, bool guest_ready,
+                                           bool float_active, bool float_ready,
+                                           const Constants& guest, const Constants& hdr) {
+  const auto decision = ToneCurveSwitch(state.current != state.requested, calibrated && guest_ready,
+                                        float_active, calibrated && float_ready);
+  if (decision == CurveSwitch::kKeep) {
+    ++state.fallbacks;
+  } else if (calibrated) {
+    state.current = state.requested;
+    state.guest = guest;
+    state.hdr = hdr;
+  }
+  return decision;
+}
+
+// The grey target belongs to the same calibration as the retained blocks.
+template <typename State>
+constexpr void ApplyToneCurveGrey(State& state, CurveSwitch decision, bool calibrated, float grey) {
+  if (calibrated && decision != CurveSwitch::kKeep) state.grey = grey;
+}
+
+// Capture words are never chosen for an ordinary draw. Zero means no duplicate.
+constexpr uint32_t ToneCaptureWord(bool enabled, bool sampled, uint32_t drawn, bool hdr) {
+  namespace sp = larecomp::shaderpack;
+  namespace chain = sp::chain;
+  if (!enabled || !sampled || (drawn != 0 && drawn != chain::SoloWord(sp::kFeatureToneCurve))) return 0;
+  uint32_t features = chain::FeatureBit(sp::kFeatureToneCapture) | chain::FeaturesOf(drawn);
+  if (hdr) features |= chain::FeatureBit(sp::kFeatureHdrScene);
+  return chain::Word(features);
+}
+
 // The pixel word of the fallback that drops a feature (the pack's word for the other features the draw has when it has one, else the game's own
 // shader in the draw's spec variant: the alpha test twin stays). `pack_has(word)` says whether the pixel shader has that word in the variant pack.
 template <class Has>
@@ -96,6 +139,15 @@ constexpr uint32_t WordWithoutFeature(uint32_t word, uint32_t feature, Has&& pac
 template <class Has>
 constexpr uint32_t WordWithoutHeadlight(uint32_t word, Has&& pack_has) {
   return WordWithoutFeature(word, larecomp::shaderpack::kFeatureHeadlight, pack_has);
+}
+
+// An unsupported tone draw has no calibrated constants. Keep its other
+// features and specialization, but do not run the tone feature unconfigured.
+template <class Has>
+constexpr uint32_t ToneCurveDrawWord(uint32_t word, bool controlled, Has&& pack_has) {
+  const auto feature = larecomp::shaderpack::kFeatureToneCurve;
+  return controlled || !larecomp::shaderpack::chain::HasFeature(word, feature)
+             ? word : WordWithoutFeature(word, feature, pack_has);
 }
 
 constexpr bool HasHeadlight(uint32_t ps_word) {

@@ -37,6 +37,7 @@
 #include "edram.h"
 #include "effect_compare.h"
 #include "format.h"
+#include "hdr_tonemap_rules.h"
 #include "headlight_rig.h"
 #include "hitch.h"
 #include "layout.h"
@@ -135,6 +136,9 @@ uint32_t WantedFeatures(const ShaderStore::Entry& ps, bool startup = false) {
   uint32_t wanted = 0;
   const auto has = [&](uint32_t feature) { return (ps.features & ShaderStore::FeatureBit(feature)) != 0; };
   const auto want = [&](uint32_t feature) { wanted |= ShaderStore::FeatureBit(feature); };
+  if (has(sp::kFeatureToneCurve) && hdr_tonemap_rules::CurrentToneCurve() != hdr_tonemap_rules::ToneCurve::kGame) {
+    want(sp::kFeatureToneCurve);
+  }
   // (the compare key's flip, effect_compare.h, can force the bloom fix either way for a moment; the setting is not changed)
   if (has(sp::kFeatureBloomGauss) && compare::Global().Apply(compare::Effect::kBloomFix, larecomp::settings::mcla_gpu_bloom_scale.Get())) {
     want(sp::kFeatureBloomGauss);

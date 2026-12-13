@@ -18,14 +18,14 @@
 //   then the vertex element words (u32: address:12 | usage:4 | usage_index:4), then the blobs.
 // Offsets are u32, so a pack stays under 4 GiB (kMaxPackBytes).
 //
-// Variant pack, mcla_shaders_variants.v3.pack (the optional second pack: the shaders the renderer can draw with
+// Variant pack, mcla_shaders_variants.v5.pack (the optional second pack: the shaders the renderer can draw with
 // another version of the game's own text -- the HDR scene's tone map, the bloom's Gaussians at a render scale, the
 // car reflections' environment map at its scale, the sun shadow collector's soft lookup, ...; src/shaderpack/
 // variant_pack.h and variant_chain.h; read by src/gpu/shaders.cpp):
 //   header (32 bytes) : magic "MSHV" | version u32 | entry count u32 | formats u32 | contract u32 |
 //                       main pack version u32 | 8 reserved
 //   entries (88 bytes): key u64 | 4 vertex shader keys u64 (0 = none) | variant u32 | flags u32 |
-//                       vs_features u32 | reserved u32 | DXIL blob record | SPIR-V blob record
+//                       vs_features u32 | tone_registers u32 | DXIL blob record | SPIR-V blob record
 //                       sorted by (flags & vertex, variant, key), strictly increasing
 //       key             the pixel shader's identity, or the vertex shader's when flags bit 0 is set
 //       vertex shaders  of a pixel shader entry: the vertex shaders it is drawn with, when it reads their outputs
@@ -39,14 +39,16 @@
 //       flags           bit 0: a vertex shader entry (kVariantEntryVertex)
 //       vs_features     a pixel shader entry: the vertex shader features its draw's vertex shader must have (a vertex
 //                       entry with exactly those features, for the draw's own spec variant); 0 = none
+//       tone_registers  0: absent; bit 16: present, bits 0..7: white, bits 8..15: gamma,
+//                       bits 17..24: brightness pixel-bank registers
 //   blob record (16)  : offset u32 | size u32 | fnv u64 (FNV-1a 64 of the blob), as in the main pack
 //                       Entries whose blobs are byte for byte the same (the shadow collector's shaders
 //                       share one text per body shape) point at one copy: offsets need not be increasing.
 // Version 1 (mcla_shaders_hdr.v1.pack) held the HDR scene's tone map only; version 2
 // (mcla_shaders_variants.v2.pack) had 80 byte entries with `variant` as a single id 2..15 (one variant per shader,
-// 14 ids in all). Neither is read: the file names differ, the builder removes both old files when it writes the
-// new one, and the reader refuses a file whose version is not this one (ShaderStore::LoadVariants), so a pack
-// built for another version is never half read.
+// 14 ids in all). Version 3 kept the tone register word reserved. Version 4 carried white and gamma;
+// version 5 also carries brightness. Older files
+// are removed by the builder, and the reader refuses a different version rather than partly reading it.
 // ===========================================================================
 
 #include <cstdint>
@@ -56,7 +58,9 @@ namespace larecomp::shaderpack {
 // --- file names (a pack folder holds these) --------------------------------
 
 inline constexpr const char* kPackFileName = "mcla_shaders.v9.pack";
-inline constexpr const char* kVariantPackFileName = "mcla_shaders_variants.v3.pack";
+inline constexpr const char* kVariantPackFileName = "mcla_shaders_variants.v5.pack";
+inline constexpr const char* kPreviousToneVariantPackFileName = "mcla_shaders_variants.v4.pack";
+inline constexpr const char* kPreviousVariantPackFileName = "mcla_shaders_variants.v3.pack";
 // What version 2 of the variant pack was called: the builder removes it when it writes the new one.
 inline constexpr const char* kLegacyVariantPackFileName = "mcla_shaders_variants.v2.pack";
 // What version 1 of the variant pack was called: the builder removes it too.
@@ -126,7 +130,7 @@ inline constexpr uint32_t kSpirvMinBytes = 20;
 // --- variant pack ----------------------------------------------------------------
 
 inline constexpr char kVariantPackMagic[4] = {'M', 'S', 'H', 'V'};
-inline constexpr uint32_t kVariantPackVersion = 3;
+inline constexpr uint32_t kVariantPackVersion = 5;
 // The shared-constants layout the variants were compiled against: the main pack's 608 bytes (v7 and
 // v8), and for the variants that have extra constants the bytes after them, laid out by the chain
 // (variant_chain.h LayoutConstants: 1 had one block at byte 608 per variant, 2 allocates the blocks of the
@@ -183,7 +187,10 @@ inline constexpr uint32_t kFeatureCarChromeCity = 13;
 inline constexpr uint32_t kFeatureRoadMirrorBlur = 14;  // the road's planar reflection lookup and blend
 // BC1 chroma correction for the road reflection's light glow sprite.
 inline constexpr uint32_t kFeatureGlowNeutral = 15;
-// The next free index is 16: a new feature takes the next one, with its row in variant_chain.h's table.
+// The tone curve is reserved independently of the HDR scene variant.
+inline constexpr uint32_t kFeatureToneCurve = 17;
+// Private duplicate draws that capture the tone curve's input or output.
+inline constexpr uint32_t kFeatureToneCapture = 18;
 
 // Entry flags of the variant pack (the entry's `flags`).
 inline constexpr uint32_t kVariantEntryVertex = 1u << 0;  // the key is a vertex shader's

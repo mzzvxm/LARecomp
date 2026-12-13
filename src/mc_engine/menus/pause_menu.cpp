@@ -1516,6 +1516,8 @@ constexpr double kHdrHighlightVals[] = {1.0, 1.5, 2.0, 3.0};
 #if defined(LARECOMP_HAS_GPU)
 const char* const kPostAaVals[] = {"off", "fxaa", "smaa"};
 const char* const kPostAaNames[] = {"OFF", "FXAA", "SMAA"};
+const char* const kToneMapperVals[] = {"game", "gt7", "aces", "agx"};
+const char* const kToneMapperNames[] = {"GAME", "GT7", "ACES", "AGX"};
 #endif
 
 const ItemDef kVideoItems[] = {
@@ -1534,6 +1536,7 @@ const ItemDef kVideoItems[] = {
     // Width: "ASPECT RATIO: " 14 and "16X10" 5.
     NativeOnly(Str("PM_RxAspect", "aspect_ratio", "ASPECT RATIO: ", kAspectVals, kAspectNames, 5)),
     NativeOnly(Submenu("PM_RxSubGpuHdr", "HDR", "RxGpuHdrMenu")),
+    NativeOnly(Str("PM_RxToneMapper", "mcla_gpu_tone_mapper", "TONE MAPPING: ", kToneMapperVals, kToneMapperNames, 4)),
 #endif
     // Live, both renderers: the game's gamma ramp is set again at the next frame
     // (hooks/display_gamma.cpp). CONSOLE is the console's TV ramp, PC an sRGB one. Width: 13, values 7.

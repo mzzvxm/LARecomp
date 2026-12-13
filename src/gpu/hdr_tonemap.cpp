@@ -4,7 +4,6 @@
 #include "hdr_tonemap.h"
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <cstring>
 #include <format>
@@ -13,18 +12,22 @@
 #include <rex/logging/log_category.h>
 
 #include "draw_decode.h"
+#include "hdr_tonemap_rules.h"
 #include "pass_timing.h"
-#include "texture_bytes.h"
+#include "temporal_identities.h"
 
 namespace mcla::gpu {
+
+hdr_tonemap_rules::ToneCurve hdr_tonemap_rules::CurrentToneCurve() {
+  // Setting<std::string>::Get() takes the SDK's value lock and returns a copy.
+  // Reading it directly avoids losing a change between a read and watch setup.
+  return ParseToneCurve(larecomp::settings::mcla_gpu_tone_mapper.Get());
+}
 
 namespace {
 
 constexpr plume::RenderFormat kSceneFormat = plume::RenderFormat::R16G16B16A16_FLOAT;
 constexpr plume::RenderFormat kTargetFormat = plume::RenderFormat::R8G8B8A8_UNORM;
-
-// The game's PS constants: Gamma.x is c70.x of the pixel bank (4 floats of 16 bytes per register).
-constexpr uint32_t kGammaRegister = 70;
 
 const char* CauseName(HdrToneMap::Cause cause) {
   switch (cause) {
@@ -56,10 +59,6 @@ const char* CauseName(HdrToneMap::Cause cause) {
   return "?";
 }
 
-float LoadBeFloat(const uint8_t* p) {
-  return std::bit_cast<float>(LoadBe32(p));
-}
-
 // A depth or stencil test that can reject pixels: the second draw has no depth target. A bound depth
 // target the draw does not test (or tests with ALWAYS), writing or not, changes nothing a float
 // image without one would show.
@@ -81,6 +80,8 @@ bool DepthInUse(const PipelineKey& key) {
 }
 
 }  // namespace
+
+bool HdrToneMap::DepthCanReject(const PipelineKey& key) { return DepthInUse(key); }
 
 bool HdrToneMap::AddsLight(uint32_t packed_blend) {
   const plume::RenderBlendDesc blend = UnpackBlend(packed_blend);
@@ -185,7 +186,8 @@ HdrToneMap::Action HdrToneMap::Classify(const DrawFacts& f) {
     return Action::kNone;
   }
   // The tone map (also while a frame's float scene is under way: a second one starts again).
-  if (f.ps && f.ps->hdr_variant && f.vs) {
+  if (f.ps && f.ps->hdr_variant && f.vs &&
+      hdr_tonemap_rules::HdrToneMapView(f.ps->key, f.key->ps_variant)) {
     const ShaderStore::HdrVariant* variant = shaders_->FindHdrVariant(f.ps->key);
     if (variant && variant->DrawnWith(f.vs->key)) {
       return ClassifyToneMap(f);
@@ -235,7 +237,8 @@ HdrToneMap::Action HdrToneMap::ClassifyToneMap(const DrawFacts& f) {
   const uint8_t rgb = uint8_t(plume::RenderColorWriteEnable::RED) |
                       uint8_t(plume::RenderColorWriteEnable::GREEN) |
                       uint8_t(plume::RenderColorWriteEnable::BLUE);
-  if (blend.blendEnabled || (blend.renderTargetWriteMask & rgb) != rgb || key.ps_variant != 0 ||
+  if (blend.blendEnabled || (blend.renderTargetWriteMask & rgb) != rgb ||
+      !hdr_tonemap_rules::AcceptsToneMapWord(key.ps_variant) ||
       DepthInUse(key)) {
     return refuse(Cause::kState, std::format("blend {:#010x}, depth {:#x}, stencil {:#x}, "
                                              "variant {}",
@@ -260,10 +263,11 @@ HdrToneMap::Action HdrToneMap::ClassifyToneMap(const DrawFacts& f) {
                               tl_x, tl_y, br_x, br_y, vp.x, vp.y, vp.width, vp.height,
                               s.surface_pitch));
   }
-  // The shoulder's constants. The game's encode exponent is Gamma.x of its pixel bank.
-  float gamma = f.ps_bank ? LoadBeFloat(f.ps_bank + kGammaRegister * 16) : 0.0f;
-  if (!(gamma > 0.2f && gamma < 1.0f)) {
-    gamma = 1.0f / 2.2f;
+  // Use this shader's encode exponent, including on the float redraw.
+  float gamma;
+  if (!hdr_tonemap_rules::HdrDrawGamma(f.ps->tone_registers, f.ps->key == temporal::kToneMapPs,
+                                       f.ps_bank, &gamma)) {
+    return refuse(Cause::kState, "tone-map gamma register metadata is missing or invalid");
   }
   const float peak = PeakInGameUnits(gamma);
   constants_.knee = kKnee;
@@ -310,7 +314,7 @@ void HdrToneMap::NoteAfter(const DrawFacts& f, bool reproducible) {
                                                       : "ends the float scene"));
 }
 
-void HdrToneMap::VariantKey(Action action, const PipelineKey& key, PipelineKey* out) const {
+void HdrToneMap::VariantKey(Action action, const PipelineKey& key, PipelineKey* out) {
   *out = key;
   out->color_count = 1;
   out->color_format[0] = uint32_t(kSceneFormat);
@@ -326,7 +330,7 @@ void HdrToneMap::VariantKey(Action action, const PipelineKey& key, PipelineKey* 
   out->slope_scaled_depth_bias = 0.0f;
   out->sample_count = 1;
   if (action == Action::kToneMap) {
-    out->ps_variant = ShaderStore::kHdrVariant;
+    out->ps_variant = hdr_tonemap_rules::FloatToneMapWord(key.ps_variant);
   }
 }
 

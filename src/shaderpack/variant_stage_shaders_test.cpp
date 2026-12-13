@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <iostream>
 #include <fstream>
+#include <iterator>
 #include <stdexcept>
 #include <thread>
 
@@ -24,6 +25,106 @@ class Sink final : public sp::ProgressSink {
   std::vector<std::string> warnings;
   bool cancel_after_step = false;
 };
+
+bool CheckToneRegisters(uint64_t key, uint32_t feature) {
+  sp::ShaderSource source{.key = key, .name = "synthetic"};
+  sp::VariantDef def{.feature = feature, .name = "synthetic"};
+  def.transform = [](const auto&, std::string_view text, const auto&) {
+    return sp::VariantTransformResult{.ok = true, .hlsl = std::string(text)};
+  };
+  const std::string declarations =
+      "#define White vk::RawBufferLoad<float4>(g_PushConstants.PixelShaderConstants + 16, 0x10)\n"
+      "float4 White : packoffset(c1);\n"
+      "#define Gamma vk::RawBufferLoad<float4>(g_PushConstants.PixelShaderConstants + 32, 0x10)\n"
+      "float4 Gamma : packoffset(c2);\n"
+      "#define BrightPassValues vk::RawBufferLoad<float4>(g_PushConstants.PixelShaderConstants + 48, 0x10)\n"
+      "float4 BrightPassValues : packoffset(c3);\n";
+  std::string input = declarations;
+  const sp::StageHooks hooks{
+      .translate = [&](const auto&, auto* out, auto*) {
+        out->stage = sp::ShaderStage::kPixel;
+        out->hlsl = input;
+        return true;
+      },
+      .warn = [](const auto&) {}};
+  const std::vector<sp::Target> targets{{{"synthetic", key}, &source}};
+  const auto run = [&](bool valid) {
+    sp::StagePlan plan{&def};
+    std::vector<sp::StageCompile> jobs;
+    std::string error;
+    if (!sp::PlanStageShaders(def, *sp::chain::Find(def.feature), targets, hooks, &plan, &jobs, &error)) return false;
+    for (auto& job : jobs) job.verdict = sp::CompileVerdict::kOk;
+    Sink sink;
+    sp::StageShaders made;
+    if (!sp::BuildStageShaders(plan, jobs, sink, [](size_t) { return true; }, hooks, &made, &error)) return false;
+    if (!valid) return made.made.empty() && jobs.empty();
+    return made.made.size() == 1 && made.made[0].tone_registers == sp::variant_pack_detail::ToneRegisters(1, 2, 3);
+  };
+  const bool valid = run(true);
+  input = declarations.substr(0, declarations.find("#define Gamma"));
+  const bool missing = run(false);
+  input = declarations;
+  input.replace(input.find("packoffset(c2)"), 14, "packoffset(c3)");
+  const bool mismatch = run(false);
+  if (!valid || !missing || !mismatch) std::cerr << "Tone register metadata was lost or accepted invalid bindings\n";
+  std::cout << "Tone register metadata for " << key << ": 3 checks, " << unsigned(!valid) + unsigned(!missing) + unsigned(!mismatch)
+            << " failed\n";
+  return valid && missing && mismatch;
+}
+
+bool CheckComposedToneRegisters() {
+  const fs::path dir = larecomp::os::UniqueTempPath(fs::temp_directory_path() / "tone-register-pack-test");
+  fs::create_directory(dir);
+  sp::ContainerSet shaders;
+  shaders.shaders = {{.key = 42, .name = "synthetic"}};
+  std::vector<sp::VariantDef> defs;
+  for (const auto feature : {sp::kFeatureHdrScene, sp::kFeatureToneCurve}) {
+    auto& def = defs.emplace_back();
+    def.feature = feature;
+    def.name = sp::chain::Find(feature)->name;
+    def.pixel_shaders = {{"synthetic", 42}};
+    def.transform = [feature](const auto&, std::string_view text, const auto&) {
+      return sp::VariantTransformResult{.ok = true, .hlsl = std::string(text) + std::to_string(feature)};
+    };
+  }
+  const auto translate = [](const auto&, auto* out, auto*) {
+    out->stage = sp::ShaderStage::kPixel;
+    out->hlsl =
+        "#define White vk::RawBufferLoad<float4>(g_PushConstants.PixelShaderConstants + 16, 0x10)\n"
+        "float4 White : packoffset(c1);\n"
+        "#define Gamma vk::RawBufferLoad<float4>(g_PushConstants.PixelShaderConstants + 32, 0x10)\n"
+        "float4 Gamma : packoffset(c2);\n"
+        "#define BrightPassValues vk::RawBufferLoad<float4>(g_PushConstants.PixelShaderConstants + 48, 0x10)\n"
+        "float4 BrightPassValues : packoffset(c3);\n";
+    return true;
+  };
+  const auto start = [](sp::DxcStatus*) -> sp::StageCompiler {
+    return [](sp::StageCompile& job, const auto&) {
+      job.blobs.spirv = {3, 2, 35, 7};
+      return sp::CompileVerdict::kOk;
+    };
+  };
+  auto step = sp::variant_pack_detail::CreateVariantStep(std::move(defs), translate, start);
+  Sink sink;
+  const auto result = step->Build({.containers = &shaders, .out_dir = dir, .formats = sp::kSpirv, .threads = 1, .sink = &sink});
+  std::ifstream file(dir / sp::kVariantPackFileName, std::ios::binary);
+  const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  file.close();
+  sp::ParsedVariantPack pack;
+  std::string error;
+  bool ok = result.built && sp::ParseVariantPack(bytes, {.formats_needed = sp::kSpirv}, &pack, &error);
+  unsigned checked = 0;
+  for (const auto& entry : pack.entries) {
+    if (!sp::chain::HasFeature(entry.variant, sp::kFeatureToneCurve)) continue;
+    ++checked;
+    ok &= entry.tone_registers == sp::variant_pack_detail::ToneRegisters(1, 2, 3);
+  }
+  ok &= checked == 2;  // The tone-only and HDR-plus-tone entries both carry the bindings.
+  fs::remove_all(dir);
+  if (!ok) std::cerr << "Composed tone register metadata was lost: " << result.message << ' ' << error << '\n';
+  std::cout << "Composed tone register metadata: " << checked << " entries checked\n";
+  return ok;
+}
 
 bool CheckOrder(bool reverse) {
   const sp::VariantDef first{.feature = sp::kFeatureGBuffer, .name = "first"};
@@ -278,7 +379,9 @@ bool CheckVariantStampFixture() {
 }
 
 int main(int argc, char** argv) {
-  bool ok = CheckVariantStampFixture() && CheckOrder(true) && CheckOrder(false);
+  bool ok = CheckToneRegisters(42, sp::kFeatureToneCurve);
+  ok &= CheckToneRegisters(0x3CBEFE8CCD0B259Eull, sp::kFeatureHdrScene);
+  ok &= CheckComposedToneRegisters() && CheckVariantStampFixture() && CheckOrder(true) && CheckOrder(false);
   sp::BuildRequest fixture;
   sp::XexImage image;
   if (argc == 4) {

@@ -453,6 +453,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     vram_.Initialize(device_, textures_, resolve_, resolve_memory_, edram_);
     scene_.Initialize(upload_, pipelines_, samplers_, geometry_, edram_, textures_, resolve_,
                       guest_layout_, heap_, pass_timing_, post_);
+    scene_.SetCapturePasses(&passes_);
     title_puddle_capture_.Initialize(device_, frames_, heap_);
     if (title_puddle_capture_.enabled()) scene_.SetTitlePuddleCapture(&title_puddle_capture_);
     // The guest's occlusion queries (the sun's glare): never fails the renderer.
@@ -655,6 +656,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     textures_.Shutdown();
     resolve_.Shutdown();
     resolve_memory_.Shutdown();
+    scene_.ReleaseToneCapture();
     passes_.Shutdown();
     edram_.Shutdown();
     swap_chain_.Shutdown();
@@ -1004,6 +1006,7 @@ bool Renderer::Shutdown(bool fast_exit) {
   resolve_.Shutdown();
   resolve_memory_.Shutdown();
   clock.Stage("the host passes");
+  scene_.ReleaseToneCapture();
   passes_.Shutdown();
   clock.Stage("the swap chain");
   edram_.Shutdown();

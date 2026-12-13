@@ -27,6 +27,7 @@
 #include "ao.h"
 #include "car_dump.h"
 #include "car_frame.h"
+#include "hdr_tonemap_rules.h"
 #include "headlight_rig.h"
 #include "light_manager.h"
 #include "gi_apply.h"
@@ -682,6 +683,7 @@ void Scene::Initialize(UploadRing& upload, Pipelines& pipelines, Samplers& sampl
   layout_ = &layout;
   heap_ = &heap;
   base_shared_ = SharedConstants{};
+  tone_switch_ = {};
   for (uint32_t i = 0; i < kFetchSlotCount; ++i) {
     base_shared_.texture_2d[i] = kNullTexture2DSlot;
     base_shared_.texture_3d[i] = kNullTexture3DSlot;
@@ -705,6 +707,16 @@ void Scene::Initialize(UploadRing& upload, Pipelines& pipelines, Samplers& sampl
   ApplyRenderCpu();
   draw_census_.Configure();
   target_census_.Configure();
+}
+
+void Scene::ReleaseToneCapture() {
+  tone_capture_valid_ = false;
+  if (capture_passes_) {
+    capture_passes_->ReleaseImage(tone_capture_target_);
+    capture_passes_->ReleaseImage(tone_capture_input_);
+    capture_passes_->ReleaseImage(tone_capture_output_);
+  }
+  capture_passes_ = nullptr;
 }
 
 void Scene::ApplyRenderCpu() {
@@ -868,6 +880,9 @@ void Scene::BeginFrame(plume::RenderCommandList* list, uint32_t slot) {
   }
   if (frame_serial_ == 0) rendered_preset_ = gfx_preset::Current();
   ++frame_serial_;
+  tone_capture_valid_ = false;
+  tone_capture_stamp_ = {};
+  tone_capture_constants_ = {};
   if (title_puddle_capture_) title_puddle_capture_->BeginFrame(frame_serial_);
   sample_env_light_ = false;
   anchor_cut_ = false;
@@ -1073,7 +1088,7 @@ void Scene::PrepareHdrDraw(PreparedDraw& d, const PipelineInputs& inputs,
   facts.scale = d.scale;
   facts.state = &d.state;
   facts.viewport = &d.viewport.viewport;
-  facts.ps_bank = banks.ps.data();
+  facts.ps_bank = banks.ps;
   // FXAA and SMAA do not run at the marker while an upscaler is on (OnComposite): not a reason to
   // keep the float scene off. CHECK: HDR on + FSR + mcla_gpu_aa=fxaa gives the float scene.
   facts.aa_held_off = temporal_ && temporal_->HoldsAaOff(false);
@@ -1098,11 +1113,75 @@ void Scene::PrepareHdrDraw(PreparedDraw& d, const PipelineInputs& inputs,
   d.hdr_pipeline = pipeline;
 }
 
-void Scene::RecordHdrDuplicate(const PreparedDraw& d, plume::RenderCommandList* list) {
+void Scene::PrepareToneCapture(PreparedDraw& d, const PipelineInputs& inputs,
+                               const ConstantBanks::Banks& banks, const SharedConstants& shared,
+                               const PipelineKey& drawn_key, size_t tone_view) {
+  namespace sp = larecomp::shaderpack;
+  namespace chain = sp::chain;
+  namespace tone = hdr_tonemap_rules;
+  if (!larecomp::settings::mcla_capture_tone_curve.Get()) return;
+  const auto stamp = vis::CurrentFrameStamp(vis::Bit(vis::kToneCurve));
+  if (!vis::ToneCaptureRequested(true, stamp)) return;
+  tone_capture_valid_ = false;
+  if (!capture_passes_ || !d.ps || !d.vs || tone_view >= tone_switch_.size() ||
+      !tone::AcceptsToneMapWord(drawn_key.ps_variant) || drawn_key.color_count != 1 ||
+      drawn_key.sample_count != 1 || HdrToneMap::DepthCanReject(drawn_key) ||
+      UnpackBlend(drawn_key.blend[0]).blendEnabled) return;
+  const auto* hdr_variant = shaders_.FindHdrVariant(d.ps->key);
+  if (!hdr_variant || !hdr_variant->DrawnWith(d.vs->key)) return;
+  const auto& viewport = d.viewport.viewport;
+  if (viewport.x != 0.0f || viewport.y != 0.0f || !(viewport.width > 0.0f) ||
+      !(viewport.height > 0.0f) || viewport.width > 16384.0f || viewport.height > 16384.0f) return;
+  tone::ToneDrawParameters parameters{};
+  double grey = 0.0;
+  if (!tone::ToneDrawParametersFromBank(d.ps->tone_registers, banks.ps, &parameters) ||
+      !tone::GameCurveMidGrey(parameters.white_squared, &grey, parameters.brightness)) return;
+  const bool selected = chain::HasFeature(drawn_key.ps_variant, sp::kFeatureToneCurve);
+  const bool hdr = d.hdr_action == HdrToneMap::Action::kToneMap && d.hdr_shared;
+  const uint32_t word = variant_wait::ToneCaptureWord(true, true, drawn_key.ps_variant, hdr);
+  const uint32_t features = chain::FeaturesOf(word);
+  if (!d.ps->HasWord(word)) return;
+  PipelineKey key;
+  HdrToneMap::VariantKey(HdrToneMap::Action::kAfter, drawn_key, &key);
+  key.ps_variant = word;
+  const Deferral deferral{&Scene::AlwaysMaySkip, nullptr, sync_builds::Kind::kHdrVariant};
+  bool pending = false;
+  auto* pipeline = pipelines_->Get(key, inputs, &deferral, &pending);
+  if (!pipeline) return;
+  const auto layout = chain::LayoutConstants(features);
+  std::array<UploadSpan, 2> spans{};
+  for (uint32_t i = 0; i < spans.size(); ++i) {
+    spans[i] = upload_->Allocate(slot_, layout.total_bytes, kConstantAlignment);
+    if (!spans[i]) return;
+    std::memcpy(spans[i].cpu, &shared, sizeof(shared));
+    if (hdr) std::memcpy(spans[i].cpu + chain::OffsetOf(features, sp::kFeatureHdrScene),
+                         &hdr_tone_->constants(), sizeof(HdrSceneConstants));
+    if (selected) {
+      const auto& constants = hdr ? d.hdr_tone_constants : d.tone_constants;
+      std::memcpy(spans[i].cpu + chain::OffsetOf(features, sp::kFeatureToneCurve), &constants, sizeof(constants));
+    }
+    const float mode[4] = {float(i + 1), 0.0f, 0.0f, 0.0f};
+    std::memcpy(spans[i].cpu + chain::OffsetOf(features, sp::kFeatureToneCapture), mode, sizeof(mode));
+  }
+  const auto& hdr_constants = hdr ? hdr_tone_->constants() : HdrSceneConstants{};
+  const auto& chosen = hdr ? d.hdr_tone_constants : d.tone_constants;
+  if (++tone_capture_serial_ == 0) ++tone_capture_serial_;
+  d.tone_capture_constants = {tone_capture_serial_, selected ? uint32_t(chosen.choice) : 0u,
+      selected ? tone_switch_[tone_view].grey : float(grey), hdr ? hdr_constants.peak : 1.0f,
+      hdr ? hdr_tone_->paper_white() : 100.0f, parameters.white_squared, parameters.brightness,
+      hdr, hdr ? hdr_constants.knee : 0.0f, hdr ? hdr_constants.highlights : 0.0f};
+  d.tone_capture_stamp = stamp;
+  d.tone_capture_width = uint32_t(viewport.width);
+  d.tone_capture_height = uint32_t(viewport.height);
+  d.tone_capture_shared = spans;
+  d.tone_capture_pipeline = pipeline;
+}
+
+bool Scene::RecordHdrDuplicate(const PreparedDraw& d, plume::RenderCommandList* list) {
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kHdrDuplicate);
   HostImage* image = hdr_tone_->Image(d.hdr_action);
   if (!image) {
-    return;  // the frame has no float scene (the tone map's image failure is logged by Image)
+    return false;  // the frame has no float scene (the tone map's image failure is logged by Image)
   }
   pass_timing_->Mark(list, "hdr scene");
   // The layout change and a new image's first clear happen outside the game's render pass.
@@ -1175,6 +1254,65 @@ void Scene::RecordHdrDuplicate(const PreparedDraw& d, plume::RenderCommandList* 
   ResetListState();
   marked_framebuffer_ = nullptr;
   hdr_tone_->Duplicated(d.hdr_action);
+  return true;
+}
+
+void Scene::RecordToneCapture(const PreparedDraw& d, plume::RenderCommandList* list) {
+  if (!d.tone_capture_pipeline || !capture_passes_ || !list ||
+      !larecomp::settings::mcla_capture_tone_curve.Get()) return;
+  tone_capture_valid_ = false;
+  if (!capture_passes_->EnsureImage(tone_capture_target_, d.tone_capture_width, d.tone_capture_height,
+                                   plume::RenderFormat::R16G16B16A16_FLOAT, "tone curve capture")) return;
+  list->setFramebuffer(nullptr);
+  ResetListState();
+  marked_framebuffer_ = nullptr;
+  for (uint32_t i = 0; i < 2; ++i) {
+    if (tone_capture_target_.layout != plume::RenderTextureLayout::COLOR_WRITE) {
+      list->barriers(plume::RenderBarrierStage::GRAPHICS,
+                     plume::RenderTextureBarrier(tone_capture_target_.texture.get(), plume::RenderTextureLayout::COLOR_WRITE));
+      tone_capture_target_.layout = plume::RenderTextureLayout::COLOR_WRITE;
+    }
+    list->setFramebuffer(tone_capture_target_.framebuffer.get());
+    list->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 0.0f));
+    list->setGraphicsPipelineLayout(layout_->layout());
+    list->setGraphicsDescriptorSet(heap_->texture_set(), 0);
+    list->setGraphicsDescriptorSet(heap_->texture_set(), 1);
+    list->setGraphicsDescriptorSet(heap_->texture_set(), 2);
+    list->setGraphicsDescriptorSet(heap_->sampler_set(), 3);
+    list->setPipeline(d.tone_capture_pipeline);
+    if (ActiveBackend() == Backend::kD3D12) {
+      list->setGraphicsRootDescriptor(d.vs_constants.reference(), GuestLayout::kVertexConstants);
+      list->setGraphicsRootDescriptor(d.ps_constants.reference(), GuestLayout::kPixelConstants);
+      list->setGraphicsRootDescriptor(d.tone_capture_shared[i].reference(), GuestLayout::kSharedConstants);
+    } else {
+      const uint64_t addresses[3] = {d.vs_constants.device_address, d.ps_constants.device_address,
+                                     d.tone_capture_shared[i].device_address};
+      list->setGraphicsPushConstants(0, addresses, 0, sizeof(addresses));
+    }
+    list->setViewports(&d.viewport.viewport, 1);
+    list->setScissors(&d.scissor, 1);
+    if (pipelines_->dynamic_depth_bias()) list->setDepthBias(0.0f, 0.0f, 0.0f);
+    list->setStencilReference(d.state.stencil.stencilref);
+    const DrawGeometry& geometry = d.geometry;
+    if (geometry.slot_count)
+      list->setVertexBuffers(0, geometry.vertex_views.data(), geometry.slot_count, d.input_layout->slots.data());
+    if (geometry.indexed) {
+      list->setIndexBuffer(&geometry.index_view);
+      list->drawIndexedInstanced(geometry.count, 1, geometry.first, geometry.base_vertex, 0);
+    } else {
+      list->drawInstanced(geometry.count, 1, geometry.first, 0);
+    }
+    list->setFramebuffer(nullptr);
+    HostImage& snapshot = i == 0 ? tone_capture_input_ : tone_capture_output_;
+    if (!SnapshotVisualSource(list, *capture_passes_, VisualSource::Image(&tone_capture_target_), snapshot)) {
+      ResetListState();
+      return;
+    }
+  }
+  ResetListState();
+  tone_capture_stamp_ = d.tone_capture_stamp;
+  tone_capture_constants_ = d.tone_capture_constants;
+  tone_capture_valid_ = true;
 }
 
 void Scene::PrepareUpscalerMask(PreparedDraw& d, const PipelineInputs& inputs,
@@ -1631,9 +1769,8 @@ void Scene::OnDraw(const uint8_t* payload, plume::RenderCommandList* list, bool 
           ++window_.mirror_recorded;
         }
         ++draws_since_flush_;
-        if (d.hdr_action != HdrToneMap::Action::kNone) {
-          RecordHdrDuplicate(d, list);
-        }
+        const bool hdr_drawn = d.hdr_action != HdrToneMap::Action::kNone && RecordHdrDuplicate(d, list);
+        if (d.tone_capture_pipeline && (!d.tone_capture_constants.hdr || hdr_drawn)) RecordToneCapture(d, list);
         if (d.mask_pipeline) {
           RecordUpscalerMask(d, list, r.ps_identity);
         }
@@ -1965,6 +2102,69 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
   }
   PipelineKey pipeline_key = (gbuffer_ && gbuffer_->active() && !mirror_redirect) ? GBufferKey(s, r, d) : d.key;  // not const: the headlight's pending-pipeline fallback below drops its feature from it
   namespace chain = larecomp::shaderpack::chain;
+  namespace sp = larecomp::shaderpack;
+  namespace tone = hdr_tonemap_rules;
+  // Choose from the live setting here, after the key memo: the memo can hold
+  // a word selected before the setting changed. Both pipelines must be ready
+  // before changing either draw; a pending switch keeps the old blocks too.
+  const uint32_t tone_word = chain::SoloWord(sp::kFeatureToneCurve);
+  static_assert(tone::kNormalToneMap == temporal::kToneMapPs);
+  const size_t tone_view = d.ps ? tone::ToneViewIndex(d.ps->key) : tone::kToneViewCount;
+  if (tone_view < tone_switch_.size() && !d.ps->HasWord(tone_word) &&
+      tone::CurrentToneCurve() != tone::ToneCurve::kGame) ++tone_switch_[tone_view].fallbacks;
+  const bool tone_controlled = tone_view < tone_switch_.size() && d.ps->HasWord(tone_word) &&
+      chain::SpecOf(pipeline_key.ps_variant) == 0 && !d.gbuffer_attached && !mirror_redirect;
+  if (tone_view < tone_switch_.size()) {
+    pipeline_key.ps_variant = variant_wait::ToneCurveDrawWord(
+        pipeline_key.ps_variant, tone_controlled, [&](uint32_t word) { return d.ps->HasWord(word); });
+  }
+  if (tone_controlled) {
+    auto& tone_switch = tone_switch_[tone_view];
+    tone_switch.requested = tone::CurrentToneCurve();
+    const bool changed = tone_switch.requested != tone_switch.current;
+    const bool want_float = hdr_tone_ && hdr_tone_->FloatSceneLikely(
+        temporal_ && temporal_->HoldsAaOff(false));
+    tone::ToneCurveConstants guest{}, hdr{};
+    double grey = 0.0;
+    bool calibrated = tone_switch.requested == tone::ToneCurve::kGame;
+    if (!calibrated) {
+      tone::ToneDrawParameters parameters{};
+      calibrated = tone::ToneDrawParametersFromBank(d.ps->tone_registers, banks.ps, &parameters) &&
+          tone::GameCurveMidGrey(parameters.white_squared, &grey, parameters.brightness) &&
+          tone::MakeToneCurveConstants(tone_switch.requested, parameters.white_squared, 1.0, 100.0, &guest, parameters.brightness);
+      if (calibrated) {
+        hdr = guest;
+        if (want_float) {
+          calibrated = tone::MakeToneCurveConstants(tone_switch.requested, parameters.white_squared,
+              hdr_tone_->PeakInGameUnits(parameters.gamma), hdr_tone_->paper_white(), &hdr, parameters.brightness);
+        }
+      }
+    }
+    bool guest_ready = calibrated, float_ready = calibrated;
+    if (changed && calibrated) {
+      PipelineKey desired = pipeline_key;
+      desired.ps_variant = tone_switch.requested == tone::ToneCurve::kGame ? 0 : tone_word;
+      const Deferral waits{&Scene::AlwaysMaySkip, nullptr, sync_builds::Kind::kGuestDraw, true};
+      bool pending = false;
+      guest_ready = pipelines_->Get(desired, inputs, &waits, &pending) != nullptr;
+      if (want_float) {
+        PipelineKey float_key;
+        hdr_tone_->VariantKey(HdrToneMap::Action::kToneMap, desired, &float_key);
+        const auto* variant = shaders_.FindHdrVariant(d.ps->key);
+        float_ready = variant && variant->DrawnWith(d.vs->key) && d.ps->HasWord(float_key.ps_variant);
+        if (float_ready) {
+          const Deferral float_waits{&Scene::AlwaysMaySkip, nullptr, sync_builds::Kind::kHdrVariant, true};
+          pending = false;
+          float_ready = pipelines_->Get(float_key, inputs, &float_waits, &pending) != nullptr;
+        }
+      }
+    }
+    const auto switched = variant_wait::ApplyToneCurveSwitch(tone_switch, calibrated, guest_ready, want_float, float_ready, guest, hdr);
+    variant_wait::ApplyToneCurveGrey(tone_switch, switched, calibrated, float(grey));
+    pipeline_key.ps_variant = tone_switch.current == tone::ToneCurve::kGame ? 0 : tone_word;
+    d.tone_constants = tone_switch.guest;
+    d.hdr_tone_constants = tone_switch.hdr;
+  }
   constexpr uint32_t glow_feature = larecomp::shaderpack::kFeatureGlowNeutral;
   if (d.ps && (d.ps->features & chain::FeatureBit(glow_feature)) &&
       larecomp::settings::mcla_gpu_glow_neutral.Get() && d.key.color_count != 0 &&
@@ -2165,7 +2365,12 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
   // HDR stage 3: the tone map, and what the game draws into its target before the marker, are drawn
   // again into the float scene image (hdr_tonemap.h).
   if (hdr_tone_ && hdr_tone_->active() && d.key.color_count != 0 && !mirror_redirect && hdr_tone_->Wants(d.ps)) {
+    // Classify and build the float pipeline from the curve actually drawn.
+    // Keep the original guest key for the rest of the draw's bookkeeping.
+    const uint32_t guest_word = d.key.ps_variant;
+    d.key.ps_variant = hdr_tonemap_rules::DrawnToneMapWord(guest_word, pipeline_key.ps_variant);
     PrepareHdrDraw(d, inputs, banks, host_samples);
+    d.key.ps_variant = guest_word;
   }
   // A car's shadow decal, a particle, a light volume or a piece of glass is drawn again into the
   // coverage image of the mask the upscaler takes (upscaler_masks.h).
@@ -2221,13 +2426,19 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
     return Skip::kUpload;
   }
   if (d.hdr_action == HdrToneMap::Action::kToneMap) {
-    // The tone map's second draw reads 16 bytes after the shared constants: its own copy of them.
+    const bool tone_curve = chain::HasFeature(pipeline_key.ps_variant, sp::kFeatureToneCurve);
+    const uint32_t bytes = kHdrSceneConstantsOffset + sizeof(HdrSceneConstants) +
+                           (tone_curve ? sizeof(tone::ToneCurveConstants) : 0);
     const UploadSpan span = upload_->Allocate(
-        slot_, kHdrSceneConstantsOffset + sizeof(HdrSceneConstants), kConstantAlignment);
+        slot_, bytes, kConstantAlignment);
     if (span) {
       std::memcpy(span.cpu, &shared, sizeof(shared));
       std::memcpy(span.cpu + kHdrSceneConstantsOffset, &hdr_tone_->constants(),
                   sizeof(HdrSceneConstants));
+      if (tone_curve) {
+        std::memcpy(span.cpu + kHdrSceneConstantsOffset + sizeof(HdrSceneConstants),
+                    &d.hdr_tone_constants, sizeof(d.hdr_tone_constants));
+      }
       d.hdr_shared = span;
     } else {
       hdr_tone_->Failed(d.hdr_action, HdrToneMap::Cause::kUpload, false, false);
@@ -2235,6 +2446,7 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
       d.hdr_pipeline = nullptr;
     }
   }
+  if (tone_controlled) PrepareToneCapture(d, inputs, banks, shared, pipeline_key, tone_view);
   Lap(Stage::kUpload);
 
   ++window_.conversions[size_t(d.primitive.conversion)];
@@ -2865,6 +3077,11 @@ bool Scene::UploadConstants(uint32_t device, const ConstantBanks::Banks& banks,
 void Scene::FillVariantBlock(uint32_t feature, const ConstantBanks::Banks& banks, const PreparedDraw& d, uint8_t* out, uint32_t size) {
   namespace sp = larecomp::shaderpack;
   switch (feature) {
+    case sp::kFeatureToneCurve: {
+      static_assert(sizeof(hdr_tonemap_rules::ToneCurveConstants) == sp::chain::Find(sp::kFeatureToneCurve)->constants_bytes);
+      std::memcpy(out, &d.tone_constants, sizeof(d.tone_constants));
+      return;
+    }
     case sp::kFeatureShadowFilter: {
       static_assert(sizeof(shadow_filter::ShadowFilterConstants) == sp::chain::Find(sp::kFeatureShadowFilter)->constants_bytes);
       // The atlas the lookup reads is as fine as the cascades are made now (the sun shadows side view,
@@ -3859,6 +4076,8 @@ Scene::Skip Scene::Record(PreparedDraw& d, const DrawRecord& r, plume::RenderCom
             (scale * scale),
         coverage_check == EdramTargets::kNoCheck);
   }
+  const bool time_tone_map = pass_timing_ && pass_timing_->enabled() && r.ps_identity == temporal::kToneMapPs;
+  if (time_tone_map) pass_timing_->Mark(list, "tone map");
   if (g.indexed) {
     if (!bound_.index_bound || !SameIndexBuffer(bound_.index_view, g.index_view)) {
       list->setIndexBuffer(&g.index_view);
@@ -3873,6 +4092,7 @@ Scene::Skip Scene::Record(PreparedDraw& d, const DrawRecord& r, plume::RenderCom
     bindings_time.Stop();
     list->drawInstanced(g.count, 1, g.first, 0);
   }
+  if (time_tone_map) pass_timing_->Mark(list, PassLabel(colors, d.key.color_count, depth));
   if (gbuffer_ && d.gbuffer_mode == gbuffer::PlaneMode::kWrite && gbuffer::IsPauseWorld(MsaaSampleCount(s.msaa), view_context::Current())) {
     gbuffer_->NotePauseWrite();
   }
@@ -5043,6 +5263,13 @@ void Scene::Add(Stats& into, const Stats& from) const {
 }
 
 void Scene::CollectVisualSources(VisualSources& sources) const {
+  if (tone_capture_valid_) {
+    sources.images[vis::kToneCurve] = VisualSource::Image(&tone_capture_input_);
+    sources.tone_output = VisualSource::Image(&tone_capture_output_);
+    sources.images[vis::kToneCurve].origin = sources.tone_output.origin = tone_capture_stamp_;
+    sources.images[vis::kToneCurve].draw_serial = sources.tone_output.draw_serial = tone_capture_constants_.draw_serial;
+    sources.tone_constants = tone_capture_constants_;
+  }
   if (local_lights_ && (visual_mask_ & vis::Bit(vis::kLocalShadowHit))) {
     sources.images[vis::kLocalShadowHit] = VisualSource::Image(local_lights_->CaptureShadowDistance());
     sources.images[vis::kLocalShadowHit].stage = vis::Stage::kRaw;
@@ -5249,6 +5476,12 @@ void Scene::OnPresent() {
 
 void Scene::Finish() {
   Report("final");
+  uint64_t tone_fallbacks = 0;
+  for (const auto& view : tone_switch_) tone_fallbacks += view.fallbacks;
+  if (tone_fallbacks != 0) {
+    REXLOG_INFO("[gpu] tone curve: {} draws kept the previous curve while a switch was pending or unavailable",
+                tone_fallbacks);
+  }
   const Stats& t = total_;
   const double frames = t.frames ? double(t.frames) : 1.0;
   REXLOG_INFO("[gpu] scene total: {} frames, {} draws ({:.1f}/frame), {} prepared, {} skipped, "

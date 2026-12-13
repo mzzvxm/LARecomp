@@ -177,7 +177,7 @@ void Page(const std::string& dir) {
       "PM_RxGpuCarSelfReflRt", "PM_RxGpuRtCityRefl", "PM_RxGpuSideMirrors"};
   const std::vector<std::string> display_expected = {
       "PM_RxDisplayMode", "PM_RxVsync", "PM_RxResolution", "PM_RxAspect", "PM_RxSubGpuHdr",
-      "PM_RxDisplayGamma", "PM_RxFpsCap", "PM_RxMsaa", "PM_RxGpuAa"};
+      "PM_RxToneMapper", "PM_RxDisplayGamma", "PM_RxFpsCap", "PM_RxMsaa", "PM_RxGpuAa"};
   const std::vector<std::string> image_expected = {"PM_RxGpuAniso", "PM_RxXeAniso", "PM_RxDof", "PM_RxBlur"};
   const std::vector<std::string> world_expected = {
       "PM_RxUnspawn", "PM_RxPedDensity", "PM_RxParkedCars", "PM_RxFragDist", "PM_RxLodTraffic", "PM_RxLodCity"};

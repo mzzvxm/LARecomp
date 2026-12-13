@@ -100,6 +100,8 @@ add_library(larecomp_shaderpack STATIC
     variant_pack.cpp
     gbuffer_material_pack.cpp
     variants/hdr_scene.cpp
+    variants/tone_curve_embedded.cpp
+    variants/tone_curve_normal.cpp
     variants/bloom_gauss.cpp
     variants/env_map.cpp
     variants/shadow_filter.cpp
@@ -164,6 +166,28 @@ if(EXISTS "${_larecomp_hdr_hlsli}")
 else()
     message(STATUS "larecomp_shaderpack: ${_larecomp_hdr_hlsli} does not exist: no HDR scene variant, "
                    "the variant pack is built without it")
+endif()
+# Embed all tone-curve inputs together so their normalized assembled text and
+# fingerprint follow the shader source used by this build.
+set(_larecomp_tone_names tone_curve_select tone_curve_gt7 tone_curve_aces tone_curve_agx)
+set(_larecomp_tone_available TRUE)
+foreach(_name IN LISTS _larecomp_tone_names)
+    set(_file "${LARECOMP_SHADERPACK_REPO_ROOT}/src/gpu/hlsl/${_name}.hlsli")
+    if(NOT EXISTS "${_file}")
+        set(_larecomp_tone_available FALSE)
+    endif()
+endforeach()
+if(_larecomp_tone_available)
+    set(_larecomp_tone_generated "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    foreach(_name IN LISTS _larecomp_tone_names)
+        set(_file "${LARECOMP_SHADERPACK_REPO_ROOT}/src/gpu/hlsl/${_name}.hlsli")
+        file(READ "${_file}" _hex HEX)
+        string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _bytes "${_hex}")
+        file(GENERATE OUTPUT "${_larecomp_tone_generated}/${_name}_bytes.inc" CONTENT "${_bytes}0x00\n")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_file}")
+    endforeach()
+    target_include_directories(larecomp_shaderpack PRIVATE "${_larecomp_tone_generated}")
+    target_compile_definitions(larecomp_shaderpack PRIVATE LARECOMP_TONE_CURVES_EMBEDDED=1)
 endif()
 # ---- the G-buffer variant's helper -------------------------------------------------------------
 # variants/gbuffer.cpp pastes src/gpu/hlsl/gbuffer_common.hlsli (the interface's HLSL, shared with the host passes) into the game's lit shaders. Its
@@ -281,6 +305,12 @@ add_executable(larecomp_variant_chain_test EXCLUDE_FROM_ALL
     variants/variant_chain_test.cpp)
 target_compile_features(larecomp_variant_chain_test PRIVATE cxx_std_23)
 target_include_directories(larecomp_variant_chain_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
+
+add_executable(larecomp_tone_curve_sources_test EXCLUDE_FROM_ALL variants/tone_curve_sources_test.cpp)
+target_compile_features(larecomp_tone_curve_sources_test PRIVATE cxx_std_23)
+target_include_directories(larecomp_tone_curve_sources_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
+add_executable(larecomp_tone_curve_embedded_test EXCLUDE_FROM_ALL variants/tone_curve_embedded_test.cpp)
+target_link_libraries(larecomp_tone_curve_embedded_test PRIVATE larecomp_shaderpack)
 
 # The chain against the retail text (variants/variant_golden_test.cpp): every built-in variant alone gives byte for byte the text it gave before the
 # chain (against a golden file of hashes made by the pre-chain code), and each stage composed with a test stage compiles with dxc:
