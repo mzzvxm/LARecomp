@@ -29,6 +29,7 @@
 #include "cascade_schedule.h"
 #include "cycles.h"
 #include "hitch.h"
+#include "draw_be_words.h"
 #include "draw_decode.h"
 #include "draw_constant_copy.h"
 #include "draw_delta_indices.h"
@@ -832,9 +833,7 @@ void GuestCapture::WriteDraw(const uint8_t* base, uint32_t device, const DrawCap
   // One translation of the table's address serves its words (GuestPtr compares and adds the
   // 0xE0 heap's offset at every call; the table lies inside the device object).
   const uint8_t* colors = DeviceBytes(base, device, guest::kDevColorSurfaces);
-  for (uint32_t i = 0; i < 4; ++i) {
-    r->surfaces[i] = LoadBe32(colors + 4 * i);
-  }
+  CopyDrawBeWords(r->surfaces, colors, 4);
   r->surfaces[4] = DeviceU32(base, device, guest::kDevDepthSurface);
   {
     // The size of the image the draw's targets hold: inside a predicated
@@ -871,9 +870,7 @@ void GuestCapture::WriteDraw(const uint8_t* base, uint32_t device, const DrawCap
     }
   }
   const uint8_t* samplers = DeviceBytes(base, device, guest::kDevSamplerTextures);
-  for (uint32_t i = 0; i < guest::kSamplerCount; ++i) {
-    r->sampler_textures[i] = LoadBe32(samplers + 4 * i);
-  }
+  CopyDrawBeWords(r->sampler_textures, samplers, guest::kSamplerCount);
   std::memcpy(r->stream_strides, DeviceBytes(base, device, guest::kDevStreamStrides),
               sizeof(r->stream_strides));
   std::memcpy(r->fetch, DeviceBytes(base, device, guest::kDevFetchShadow), sizeof(r->fetch));
