@@ -22,8 +22,8 @@
 //      swap chain's present): QPC, the guest present's ordinal, DXGI's present
 //      count, DXGI's frame statistics (the newest present on screen and the QPC
 //      of the refresh it went out on; zeros while the desktop composes the
-//      window), and with frame_pacing the frame's planned time and when it was
-//      ready. Needs cam_trace on at startup.
+//      window), the frame's planned time, ready time, due time, and the update
+//      sequence stamped at hand-over. Needs cam_trace on at startup.
 //
 // Off (cam_trace = false, the default) every hook is one relaxed load.
 
@@ -128,7 +128,7 @@ class Writer {
         std::fprintf(file_, "#S,t,timed,useq\n");
         std::fprintf(file_,
                      "#P,t,guest_present,present_count,stats,on_screen_present,present_refresh,"
-                     "sync_refresh,sync_qpc,target,ready,due\n");
+                     "sync_refresh,sync_qpc,target,ready,due,update_seq\n");
         std::fflush(file_);
         MC_INFO("[cam_trace] writing {}", path.string());
         std::thread([this] { Run(); }).detach();
@@ -177,6 +177,7 @@ struct Shake {
 };
 Shake g_shake;
 std::atomic<uint64_t> g_update_seq{0};
+std::atomic<uint64_t> g_render_update_seq{0};
 
 void ReadPose(const uint8_t* base, uint32_t matrix, float* out) {
     out[0] = ReadGuestF32(base, matrix + 48);
@@ -209,11 +210,12 @@ uint32_t PlayerCarMatrix(const uint8_t* base, uint32_t r13) {
 #if defined(LARECOMP_HAS_GPU)
 void OnPresent(const mcla::gpu::PresentObservation& o) {
     if (!Tracing()) return;
-    Line("P,%lld,%llu,%u,%d,%u,%u,%u,%lld,%lld,%lld,%lld\n", static_cast<long long>(Qpc()),
+    Line("P,%lld,%llu,%u,%d,%u,%u,%u,%lld,%lld,%lld,%lld,%llu\n", static_cast<long long>(Qpc()),
          static_cast<unsigned long long>(o.guest_present), o.present_count, o.statistics ? 1 : 0,
          o.on_screen_present, o.present_refresh, o.sync_refresh,
          static_cast<long long>(o.sync_qpc), static_cast<long long>(o.target_qpc),
-         static_cast<long long>(o.ready_qpc), static_cast<long long>(o.due_qpc));
+         static_cast<long long>(o.ready_qpc), static_cast<long long>(o.due_qpc),
+         static_cast<unsigned long long>(o.update_seq));
 }
 #endif
 
@@ -301,8 +303,15 @@ extern "C" REX_FUNC(rex_sub_822C0320) {
 
 namespace mc::camtrace {
 
+void OnHandOver() {
+    if (Tracing()) g_render_update_seq.store(g_update_seq.load(std::memory_order_relaxed), std::memory_order_release);
+}
+
 void OnGuestSwap(bool timed) {
     if (!Tracing()) return;
+#if defined(LARECOMP_HAS_GPU)
+    mcla::gpu::SetNextPresentUpdate(g_render_update_seq.load(std::memory_order_acquire));
+#endif
     Line("S,%lld,%d,%llu\n", static_cast<long long>(Qpc()), timed ? 1 : 0,
          static_cast<unsigned long long>(g_update_seq.load(std::memory_order_relaxed)));
 }
@@ -326,6 +335,7 @@ void Install() {
 
 namespace mc::camtrace {
 void OnGuestSwap(bool) {}
+void OnHandOver() {}
 void Install() {}
 void NoteGameClock(int64_t) {}
 }  // namespace mc::camtrace
