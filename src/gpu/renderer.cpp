@@ -2310,6 +2310,16 @@ void Renderer::ExecutePresent(PresentSource source) {
   } presenting(presenting_);
   // Frame generation presents FIFO (or immediate by its own setting), whatever mcla_gpu_vsync says.
   const bool vsync = WantsSwapChainVsync();
+#if defined(_WIN32)
+  const auto refresh_now = std::chrono::steady_clock::now();
+  if (!vsync) {
+    SetPacingRefresh(0);
+    pacing_refresh_poll_ = {};
+  } else if (refresh_now >= pacing_refresh_poll_) {
+    SetPacingRefresh(ReadDisplayRefreshHz(swap_chain_.window()));
+    pacing_refresh_poll_ = refresh_now + std::chrono::seconds(1);
+  }
+#endif
   swap_chain_.SetVsync(vsync);
   if (ActiveBackend() != Backend::kD3D12) swap_chain_.RefreshPresentTopology();
   if (!swap_chain_.sdr_transport()) UpdateHdr();
@@ -2463,8 +2473,10 @@ void Renderer::ExecutePresent(PresentSource source) {
   // When to present it (present_schedule.h): its time plus the lateness carried
   // from late frames before it; 0 = at once.
   // Streamline's pacer owns the presents while DLSS frame generation runs (SchedulesPresents).
+  const uint32_t pacing_hz = PacingRefresh();
+  const int64_t refresh_period = pacing_hz ? (QpcFrequency() + pacing_hz / 2) / pacing_hz : 0;
   const int64_t due = source == PresentSource::kGuest && present_target_ != 0 && !dlssg_.active()
-                          ? schedule_.Due(present_target_, ready_qpc)
+                          ? schedule_.Due(present_target_, ready_qpc, QpcFrequency(), refresh_period)
                           : 0;
   if (due != 0) {
     deferred_ = {true, image, present_target_, due, ready_qpc, guest_presents_ + 1,
@@ -3550,8 +3562,7 @@ bool SchedulesPresents() {
   // Frame generation (FSR's or DLSS's) presents through a pacer of its own, which the game's
   // latency reducer paces: no frame is held to a target then.
   return g_capture_active.load(std::memory_order_acquire) != nullptr &&
-         !larecomp::settings::mcla_gpu_vsync.Get() && !FrameGenerationRunning() &&
-         !DlssFrameGenerationRunning() && !latency::XellBlocksSchedule();
+         !FrameGenerationRunning() && !DlssFrameGenerationRunning() && !latency::XellBlocksSchedule();
 #else
   return false;
 #endif
