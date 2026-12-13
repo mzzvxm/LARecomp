@@ -6,6 +6,34 @@ namespace mcla::gpu::contact_bend {
 
 constexpr bool Enabled(bool legacy, bool available) { return !legacy && available; }
 constexpr bool Dispatch(bool bend, bool city_rt) { return bend && !city_rt; }
+enum class RecordStatus { kReady, kPending, kPipelineFailed, kMissingFeature, kMissingInput, kResources };
+
+constexpr const char* FailureReason(RecordStatus status) {
+  switch (status) {
+    case RecordStatus::kPending: return "a compute pipeline is still compiling";
+    case RecordStatus::kPipelineFailed: return "a compute pipeline failed";
+    case RecordStatus::kMissingFeature: return "a required compute feature is unavailable";
+    case RecordStatus::kMissingInput: return "the input depth or command list is unavailable";
+    case RecordStatus::kResources: return "a depth image, mask, descriptor, or output slot is unavailable";
+    case RecordStatus::kReady: return "ready";
+  }
+  return "unknown";
+}
+
+struct FrameChoice { bool use_bend; bool disable_bend; };
+class FallbackTracker {
+ public:
+  template <typename Log>
+  FrameChoice Select(bool requested, bool city_rt, RecordStatus status, Log log) {
+    if (city_rt) { warned_ = false; return {true, false}; }
+    if (!requested) { warned_ = false; return {false, false}; }
+    if (status == RecordStatus::kReady) { warned_ = false; return {true, false}; }
+    if (!warned_) { log(status); warned_ = true; }
+    return {false, status == RecordStatus::kPipelineFailed || status == RecordStatus::kMissingFeature};
+  }
+ private:
+  bool warned_ = false;
+};
 constexpr unsigned Samples(unsigned height, bool ultra) {
   const unsigned high = height <= 900 ? 24u : height <= 1260 ? 30u : height <= 1800 ? 40u : 60u;
   return ultra ? (height <= 900 ? 40u : high * 2u) : high;

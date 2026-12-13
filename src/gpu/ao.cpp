@@ -4543,6 +4543,7 @@ vis::ContactSource<HostImage> AmbientOcclusion::RecordContact(
   HostImage& contact_dn = split ? contact_dn_ : denoised_;
   const bool city_rt = city_shadow_ && city_shadow_->wanted();
   uint32_t bend_slot = kNoSlot;
+  auto bend_status = contact_bend::RecordStatus::kReady;
   if (contact_bend::Dispatch(plan.contact_bend, city_rt)) {
     const auto light = contact_bend::ProjectLight(base.light, trigger_camera_.projection.m);
     const unsigned samples = contact_bend::Samples(plan.render[1], plan.contact.mode == Mode::kUltra);
@@ -4554,10 +4555,19 @@ vis::ContactSource<HostImage> AmbientOcclusion::RecordContact(
                      (larecomp::settings::mcla_gpu_contact_bend_offset.Get() ? 0x100u : 0u) |
                      (larecomp::settings::mcla_gpu_contact_bend_ignore_edges.Get() ? 0x200u : 0u) |
                      (larecomp::settings::mcla_gpu_contact_bend_precision.Get() ? 0x400u : 0u);
-    if (const HostImage* result = contact_bend_->Record(list, *pass_timing_, contact_depth, base.lin, light, samples, tuning)) {
-      bend_slot = result->slot;
+    if (contact_bend_) {
+      const auto result = contact_bend_->Record(list, *pass_timing_, contact_depth, base.lin, light, samples, tuning);
+      bend_status = result.status;
+      if (result.image && result.image->slot != kNoSlot) bend_slot = result.image->slot;
+      else if (bend_status == contact_bend::RecordStatus::kReady) bend_status = contact_bend::RecordStatus::kResources;
+    } else {
+      bend_status = contact_bend::RecordStatus::kMissingFeature;
     }
   }
+  const auto choice = contact_bend_fallback_.Select(plan.contact_bend, city_rt, bend_status, [](auto status) {
+    REXLOG_WARN("[gpu] contact shadows: {}; using the previous march for this frame", contact_bend::FailureReason(status));
+  });
+  if (choice.disable_bend) contact_bend_ready_ = false;
   passes->ActivateAliasedTarget(list, contact_raw);
   // Compose contact visibility from the Bend mask or the legacy march and the remaining shadow terms.
   pass_timing_->Mark(list, "ao contact");
@@ -4704,12 +4714,12 @@ vis::ContactSource<HostImage> AmbientOcclusion::RecordContact(
   }
   // The march does not read the host sample. The denoise and history keep the original push.
   Push march_push = push;
-  if (plan.contact_bend || city_rt) {
+  if (choice.use_bend) {
     march_push.slots2[3] = bend_slot;
   }
   march_push.slots[1] = (push.slots[1] & 0xFFFF0000u) | cabin_shadow::CabinSourceMode(plan.cabin_shadow_mode);
-  if (plan.contact_bend || city_rt) march_push.slots[1] |= contact_trace::kBendFlag;
-  if (plan.contact_bend && bend_slot != kNoSlot && std::clamp(larecomp::settings::mcla_gpu_contact_bend_view.Get(), 0, 2) != 0) march_push.slots[1] |= contact_trace::kBendDebugFlag;
+  if (choice.use_bend) march_push.slots[1] |= contact_trace::kBendFlag;
+  if (choice.use_bend && !city_rt && bend_slot != kNoSlot && std::clamp(larecomp::settings::mcla_gpu_contact_bend_view.Get(), 0, 2) != 0) march_push.slots[1] |= contact_trace::kBendDebugFlag;
   march_push.light[3] = c.map_owns ? c.march_strength : (mask_slot == kNoSlot ? 0.0f : float(mask_slot + 1u));
   if (c.map_owns) {
     march_push.slots2[2] |= contact_trace::kCarMapWorldFlag;
