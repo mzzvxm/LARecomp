@@ -237,6 +237,7 @@ void PresentSchedule::NotePresented(uint32_t present_count, int64_t target, int6
   Entry& e = entries_[present_count % kEntries];
   e.present_count = present_count;
   e.due = due != 0 ? due + refresh_period_ / 2 : ready;
+  e.ready = ready;
   // Every frame reports how its readiness compared with its plan -- negative
   // when it was early and held -- with or without frame statistics (Vulkan has
   // none, and DXGI has none while the desktop composes the window).
@@ -247,18 +248,35 @@ void PresentSchedule::NotePresented(uint32_t present_count, int64_t target, int6
 
 void PresentSchedule::NoteOnScreen(uint32_t on_screen_present, int64_t on_screen_qpc, uint32_t sync_refresh) {
   const uint32_t hz = PacingRefresh();
+  const uint32_t mode = PacingRefreshMode();
+  if (refresh_measurement_mode_ != mode) {
+    refresh_measurement_ = {};
+    refresh_measurement_mode_ = mode;
+  }
+  const Entry& e = entries_[on_screen_present % kEntries];
+  // Some drivers advance PresentCount while retaining an old sync timestamp.
+  // A frame cannot be on screen before its work was submitted.
+  if (!on_screen_present || on_screen_qpc <= 0 || e.present_count != on_screen_present ||
+      e.ready <= 0 || on_screen_qpc < e.ready ||
+      (last_on_screen_ && on_screen_present != last_on_screen_ && on_screen_qpc <= last_on_screen_qpc_)) {
+    refresh_measurement_ = {};
+    g_refresh_phase.store(0, std::memory_order_release);
+    g_refresh_period.store(0, std::memory_order_release);
+    return;
+  }
   if (on_screen_present && on_screen_qpc > 0 && hz) {
-    if (!g_refresh_phase.load(std::memory_order_acquire)) refresh_measurement_ = {};
     const int64_t period = refresh_measurement_.Observe(hz, sync_refresh, on_screen_qpc, QpcFrequency(),
                                                          g_refresh_nominal.load(std::memory_order_acquire));
     g_refresh_period.store(period, std::memory_order_release);
-    g_refresh_phase.store(on_screen_qpc, std::memory_order_release);
+    // Until a span of statistics establishes a fixed period, use interval pacing.
+    // A VRR cadence that follows presents is not a fixed refresh grid.
+    g_refresh_phase.store(period ? on_screen_qpc : 0, std::memory_order_release);
   }
   if (on_screen_present == 0 || on_screen_present == last_on_screen_) {
     return;
   }
   last_on_screen_ = on_screen_present;
-  const Entry& e = entries_[on_screen_present % kEntries];
+  last_on_screen_qpc_ = on_screen_qpc;
   if (e.present_count != on_screen_present || e.due == 0) {
     return;
   }
