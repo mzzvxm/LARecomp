@@ -1,6 +1,10 @@
 // Coverage of Bend's dispatch list, including the shader's pixel projection.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include "../../thirdparty/bend-sss/bend_sss_cpu.h"
 #include "contact_trace_bend.h"
+#include "contact_trace_bend_barriers.h"
 #include "hlsl/ao_contact_flags.hlsli"
 
 #include <algorithm>
@@ -81,6 +85,25 @@ bool Check(const char* name, std::array<float, 4> light, int width, int height) 
 
 int main() {
   using namespace mcla::gpu::contact_bend;
+  struct BarrierRecorder {
+    plume::RenderBarrierStages stages = 0;
+    std::vector<plume::RenderTextureBarrier> textures;
+    void barriers(plume::RenderBarrierStages s, const plume::RenderTextureBarrier* b, uint32_t count) {
+      stages = s;
+      textures.assign(b, b + count);
+    }
+  } recorder;
+  auto* linear = reinterpret_cast<plume::RenderTexture*>(uintptr_t(1));
+  auto* depth = reinterpret_cast<plume::RenderTexture*>(uintptr_t(2));
+  auto* mask = reinterpret_cast<plume::RenderTexture*>(uintptr_t(3));
+  PrepareBarriers(&recorder, linear, depth, mask);
+  if (recorder.stages != plume::RenderBarrierStage::GRAPHICS_AND_COMPUTE || recorder.textures.size() != 3 ||
+      recorder.textures[0].texture != linear || recorder.textures[0].layout != plume::RenderTextureLayout::SHADER_READ ||
+      recorder.textures[1].texture != depth || recorder.textures[1].layout != plume::RenderTextureLayout::GENERAL ||
+      recorder.textures[2].texture != mask || recorder.textures[2].layout != plume::RenderTextureLayout::GENERAL) {
+    std::puts("contact prepare barriers do not cover the later graphics reader");
+    return 1;
+  }
   if (mcla::gpu::contact_trace::kBendFlag != 0x8000u ||
       mcla::gpu::contact_trace::kBendDebugFlag != 0x4000u ||
       (mcla::gpu::contact_trace::kBendFlag & mcla::gpu::contact_trace::kBendDebugFlag) != 0u ||
