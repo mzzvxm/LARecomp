@@ -15,6 +15,10 @@ constexpr bool CanSchedulePresents(bool capture, bool fsr, bool dlss, bool xess_
   return capture && !fsr && !dlss && !xess_proxy && !xell_blocks;
 }
 
+constexpr bool WaitForXellBeforeGeneration(bool enabled, bool blocks, bool handover_paced) {
+  return enabled || blocks || handover_paced;
+}
+
 constexpr PresentTopology ClassifyPresentTopology(uint64_t render_luid, uint64_t output_luid) {
   if (!render_luid || !output_luid) {
     return PresentTopology::kUnknown;

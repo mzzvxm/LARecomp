@@ -315,6 +315,8 @@ void CheckExplicitOwnerTransitions() {
   const auto missed = mc::pacing::rules::Advance(plan, 125, 10, 1);
   Check(first == 0 && missed == 25 && plan.target == 145,
         "the game step follows the planned interval when the cap is missed");
+  Check(mc::pacing::rules::Advance(plan, 126, 20, 1) == 20 && plan.target == 165,
+        "a live lower cap changes the next planned interval while XeLL stays uncapped");
   Check(f.Step(game) == Result::kSettled && !f.pacing.OwnsPacing(),
         "low latency can be enabled while the game owns pacing");
   f.pending_deadline = true;
@@ -435,28 +437,28 @@ void CheckUnavailableFallback() {
 }
 
 void CheckModes() {
-  Check(StandaloneXellMode(true, true, false, false, 60) == XellMode{true, 16667},
+  Check(StandaloneXellMode(true, true, false, false, 60, true) == XellMode{true, 16667},
         "60 FPS uses a minimum interval in microseconds");
-  Check(StandaloneXellMode(true, true, false, false, 120) == XellMode{true, 8334},
+  Check(StandaloneXellMode(true, true, false, false, 120, true) == XellMode{true, 8334},
         "120 FPS rounds the minimum interval up");
-  Check(StandaloneXellMode(true, true, false, false, 0) == XellMode{true, 0},
+  Check(StandaloneXellMode(true, true, false, false, 0, true) == XellMode{true, 0},
         "uncapped keeps XeLL enabled without its cap");
-  Check(StandaloneXellMode(true, true, false, false, -1) == XellMode{true, 0} &&
-        StandaloneXellMode(true, true, false, false, 1'000'001) == XellMode{true, 1},
+  Check(StandaloneXellMode(true, true, false, false, -1, true) == XellMode{true, 0} &&
+        StandaloneXellMode(true, true, false, false, 1'000'001, true) == XellMode{true, 1},
         "negative overrides are uncapped and very high caps still use a positive interval");
-  Check(StandaloneXellMode(true, true, true, false, 60) == XellMode{},
+  Check(StandaloneXellMode(true, true, true, false, 60, false) == XellMode{},
         "fixed-step capture owns its own timing");
-  Check(StandaloneXellMode(true, true, false, true, 60) == XellMode{},
+  Check(StandaloneXellMode(true, true, false, true, 60, false) == XellMode{},
         "the current frame-generation provider owns its timing");
-  Check(StandaloneXellMode(false, true, false, false, 60) == XellMode{},
+  Check(StandaloneXellMode(false, true, false, false, 60, false) == XellMode{},
         "an ineligible output cannot use standalone XeLL");
-  Check(StandaloneXellMode(true, false, false, false, 60) == XellMode{},
+  Check(StandaloneXellMode(true, false, false, false, 60, false) == XellMode{},
         "the player can keep ordinary pacing");
   using mcla::gpu::PresentTopology;
   using mcla::gpu::latency::StandaloneXellEligible;
   Fixture f;
   const auto mode = [](PresentTopology topology) {
-    return StandaloneXellMode(StandaloneXellEligible(true, true, topology, false, false), true, false, false, 60);
+    return StandaloneXellMode(StandaloneXellEligible(true, true, topology, false, false), true, false, false, 60, true);
   };
   Check(f.Step(mode(PresentTopology::kUnknown)) == Result::kSettled && f.pacing.OwnsPacing(),
         "an unknown output starts standalone XeLL");
@@ -698,7 +700,7 @@ void CheckReplacementAndStop() {
   f.gpu_busy = false;
   Check(f.Step(capped) == Result::kSettled && f.replacements == 1 && f.mode_calls.size() == 2,
         "the drained wrap enables the new context even when the requested cap is unchanged");
-  const auto provider_mode = StandaloneXellMode(true, true, false, true, 60);
+  const auto provider_mode = StandaloneXellMode(true, true, false, true, 60, false);
   Check(f.Step(provider_mode) == Result::kSettled && !f.pacing.OwnsPacing(),
         "a provider switch returns pacing before the other provider starts");
   f.Step(capped);
