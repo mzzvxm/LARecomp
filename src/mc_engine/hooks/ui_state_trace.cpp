@@ -64,7 +64,7 @@ void LogState(const uint8_t* base, const char* what, uint32_t state, uint32_t va
     if (!Readable(state)) return;
     const uint32_t after = Read32(base, state + 16);
     if (after == before) return;
-    MC_INFO("[uitrace] {} {} {} flags {:03X} -> {:03X} from {:08X}", what, value,
+    MC_DEBUG("[uitrace] {} {} {} flags {:03X} -> {:03X} from {:08X}", what, value,
             StatePath(base, state), before, after, caller);
 }
 
@@ -100,7 +100,7 @@ void LogUiPhase(const uint8_t* base, uint32_t logic, double dt) {
     static double held = 0.0, next_report = kStuckSeconds;
     const uint32_t now = Read32(base, logic + kUiPhase);
     if (now != phase) {
-        MC_INFO("[uitrace] ui phase {} -> {} after {:.2f}s leave {} finish {} wait {}", phase, now, held,
+        MC_DEBUG("[uitrace] ui phase {} -> {} after {:.2f}s leave {} finish {} wait {}", phase, now, held,
                 Ring(base, logic + kUiLeaveRing), Ring(base, logic + kUiFinishRing),
                 Ring(base, logic + kUiWaitRing));
         phase = now;
@@ -112,7 +112,7 @@ void LogUiPhase(const uint8_t* base, uint32_t logic, double dt) {
     held += dt;
     if (held < next_report) return;
     next_report += kStuckSeconds;
-    MC_INFO("[uitrace] ui phase {} held {:.1f}s leave {} finish {} wait {}", now, held,
+    MC_DEBUG("[uitrace] ui phase {} held {:.1f}s leave {} finish {} wait {}", now, held,
             Ring(base, logic + kUiLeaveRing), Ring(base, logic + kUiFinishRing),
             Ring(base, logic + kUiWaitRing));
 }
@@ -159,6 +159,10 @@ extern "C" REX_FUNC(rex_sub_82637738) {
 }
 
 extern "C" REX_FUNC(rex_sub_8268B770) {
+    if (!mc::log::mc.IsEnabled(rex::log::Level::kDebug)) {
+        __imp__rex_sub_8268B770(ctx, base);
+        return;
+    }
     const std::string name = CString(base, ctx.r4.u32);
     const uint32_t arg = ctx.r5.u32;
     const uint32_t caller = static_cast<uint32_t>(ctx.lr);
@@ -166,21 +170,21 @@ extern "C" REX_FUNC(rex_sub_8268B770) {
     static thread_local std::string last;
     if (name != last) {
         last = name;
-        MC_INFO("[uitrace] event '{}' arg {:08X} from {:08X}", name, arg, caller);
+        MC_DEBUG("[uitrace] event '{}' arg {:08X} from {:08X}", name, arg, caller);
     }
     __imp__rex_sub_8268B770(ctx, base);
 }
 
 extern "C" REX_FUNC(rex_sub_822D4CC0) {
     const uint32_t object = ctx.r3.u32;
-    MC_INFO("[uitrace] tournament request, object {:08X} state {} from {:08X}", object,
+    MC_DEBUG("[uitrace] tournament request, object {:08X} state {} from {:08X}", object,
             Readable(object) ? Read32(base, object + 4) : 0, static_cast<uint32_t>(ctx.lr));
     __imp__rex_sub_822D4CC0(ctx, base);
 }
 
 extern "C" REX_FUNC(rex_sub_82641610) {
     const uint32_t form = ctx.r3.u32;
-    MC_INFO("[uitrace] tournament form shown {} from {:08X}", StatePath(base, form),
+    MC_DEBUG("[uitrace] tournament form shown {} from {:08X}", StatePath(base, form),
             static_cast<uint32_t>(ctx.lr));
     __imp__rex_sub_82641610(ctx, base);
 }
