@@ -3,6 +3,13 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 using namespace mcla::gpu;
 
@@ -26,5 +33,41 @@ int main() {
       }
     }
   }
+#if defined(_WIN32)
+  SYSTEM_INFO info;
+  GetSystemInfo(&info);
+  const size_t page = info.dwPageSize;
+  auto* memory = static_cast<uint8_t*>(VirtualAlloc(nullptr, page * 2, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+  DWORD old;
+  if (!memory || !VirtualProtect(memory + page, page, PAGE_NOACCESS, &old)) return 1;
+#else
+  const size_t page = size_t(sysconf(_SC_PAGESIZE));
+  auto* memory = static_cast<uint8_t*>(mmap(nullptr, page * 2, PROT_READ | PROT_WRITE,
+                                            MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+  if (memory == MAP_FAILED || mprotect(memory + page, page, PROT_NONE)) return 1;
+#endif
+  for (size_t count = 0; count <= 64; ++count) {
+    uint8_t* input_end = memory + page - 4 * count;
+    for (size_t i = 0; i < 4 * count; ++i) input_end[i] = uint8_t(i * 37);
+#if defined(MCLA_TEST_BAD_OVERREAD)
+    if (count == 1) {
+      volatile uint8_t byte = input_end[4 * count];
+      (void)byte;
+    }
+#endif
+    std::array<uint32_t, 64> out{};
+    CopyDrawBeWords(out.data(), input_end, count);
+    for (size_t i = 0; i < count; ++i) {
+      const uint8_t* p = input_end + 4 * i;
+      const uint32_t expected = uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 |
+                                uint32_t(p[2]) << 8 | p[3];
+      if (out[i] != expected) return 1;
+    }
+  }
+#if defined(_WIN32)
+  VirtualFree(memory, 0, MEM_RELEASE);
+#else
+  munmap(memory, page * 2);
+#endif
   return 0;
 }
