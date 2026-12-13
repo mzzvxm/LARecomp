@@ -2319,9 +2319,13 @@ void Renderer::ExecutePresent(PresentSource source) {
   if (!vsync) {
     SetPacingRefresh(0);
     pacing_refresh_poll_ = {};
+    pacing_refresh_cache_.Reset();
     pacing_phase_mode_ = 0;
   } else if (refresh_now >= pacing_refresh_poll_) {
-    const auto rate = ReadDisplayRefreshRate(swap_chain_.window());
+    const auto snapshot = ReadDisplayRefreshSnapshot(swap_chain_.window());
+    const auto rate = pacing_refresh_cache_.Poll(snapshot, [&] {
+      return ReadDisplayRefreshRate(swap_chain_.window());
+    });
     const uint32_t hz = rate.numerator && rate.denominator
                             ? uint32_t((uint64_t(rate.numerator) + rate.denominator / 2) / rate.denominator) : 0;
     const int64_t nominal = RefreshPeriodFromRate(QpcFrequency(), rate.numerator, rate.denominator);

@@ -79,6 +79,7 @@
 #include "shadow_atlas.h"
 #include "descriptors.h"
 #include "device.h"
+#include "display_refresh_rules.h"
 #include "dlss_frame_generation.h"
 #include "edram.h"
 #include "flicker_probe.h"
@@ -527,6 +528,7 @@ class Renderer final : public RenderThread::Executor {
   DeferredPresent deferred_;
   PresentSchedule schedule_;
   std::chrono::steady_clock::time_point pacing_refresh_poll_{};
+  DisplayRefreshCache pacing_refresh_cache_;
   bool pacing_refresh_warning_ = false;
   uint8_t pacing_phase_mode_ = 0;
 #if defined(_WIN32)
