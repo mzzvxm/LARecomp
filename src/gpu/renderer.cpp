@@ -1849,7 +1849,7 @@ void Renderer::PresentNow(uint32_t image, PresentSource source, int64_t target, 
                             prior_deadline_wait);
   }
   if (have_stats && stats.statistics) {
-    schedule_.NoteOnScreen(stats.on_screen_present, stats.sync_qpc);
+    schedule_.NoteOnScreen(stats.on_screen_present, stats.sync_qpc, stats.sync_refresh);
   }
   if (observer) {
     PresentObservation observation;
@@ -2320,7 +2320,14 @@ void Renderer::ExecutePresent(PresentSource source) {
     SetPacingRefresh(0);
     pacing_refresh_poll_ = {};
   } else if (refresh_now >= pacing_refresh_poll_) {
-    SetPacingRefresh(ReadDisplayRefreshHz(swap_chain_.window()));
+    const uint32_t hz = ReadDisplayRefreshHz(swap_chain_.window());
+    if (!hz && !pacing_refresh_warning_) {
+      REXLOG_WARN("[gpu] VSync refresh rate unavailable; frame pacing cannot align to refresh");
+      pacing_refresh_warning_ = true;
+    } else if (hz) {
+      pacing_refresh_warning_ = false;
+    }
+    SetPacingRefresh(hz);
     pacing_refresh_poll_ = refresh_now + std::chrono::seconds(1);
   }
   swap_chain_.SetVsync(vsync);
@@ -2476,8 +2483,7 @@ void Renderer::ExecutePresent(PresentSource source) {
   // When to present it (present_schedule.h): its time plus the lateness carried
   // from late frames before it; 0 = at once.
   // Streamline's pacer owns the presents while DLSS frame generation runs (SchedulesPresents).
-  const uint32_t pacing_hz = PacingRefresh();
-  const int64_t refresh_period = pacing_hz ? (QpcFrequency() + pacing_hz / 2) / pacing_hz : 0;
+  const int64_t refresh_period = PacingRefreshPeriod(ready_qpc);
   const int64_t due = source == PresentSource::kGuest && present_target_ != 0 && !dlssg_.active() &&
                               !swap_chain_.using_xess_proxy()
                           ? schedule_.Due(present_target_, ready_qpc, QpcFrequency(), refresh_period)
