@@ -72,6 +72,16 @@ bool TestFractionalCadence() {
     }
     if (std::abs((plan.target - first) - 1000 * period) > refresh) return false;
   }
+  // 60 FPS on a 144 Hz display: over 1,000 updates the mean is 60 FPS.
+  constexpr int64_t display_clock = 7'200'000;
+  rules::Plan sixty;
+  sixty.latency = 1;
+  rules::AdvanceRefresh(sixty, 1, display_clock / 60, 1, display_clock / 144, 1);
+  const int64_t first = sixty.target;
+  for (int i = 0; i < 1000; ++i)
+    rules::AdvanceRefresh(sixty, 1, display_clock / 60, 1, display_clock / 144, 1);
+  const double fps = 1000.0 * display_clock / (sixty.target - first);
+  if (fps < 59.99 || fps > 60.01) return false;
   rules::Plan fast;
   fast.latency = 1;
   rules::AdvanceRefresh(fast, 1, 3, 1, 10, 1);
@@ -91,9 +101,9 @@ bool TestRefreshMeasuredPhase() {
       const int64_t phase = frame * actual;
       const int64_t measured = measurement.Observe(nominal, frame, phase, frequency);
       const int64_t refresh = measured ? measured : frequency / nominal;
-      rules::AdvanceRefresh(plan, phase, actual, frequency / 1000.0, refresh, phase, nominal);
-      // Once feedback has enough samples, every target is on a real vblank.
-      if (frame > 32 && (plan.target - phase) % actual != 0) return false;
+      const int64_t step = rules::AdvanceRefresh(plan, phase, actual, frequency / 1000.0, refresh, phase, nominal);
+      // Once feedback has enough samples, no interval misses a real vblank.
+      if (frame > 32 && ((plan.target - phase) % actual != 0 || step != actual)) return false;
     }
     if (measurement.period != actual) return false;
     // Repeated samples must not divide by zero or erase a valid estimate.
