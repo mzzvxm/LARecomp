@@ -291,6 +291,10 @@ bool SaveCvarsToConfig(const std::filesystem::path& path, const HeldCvars& held)
   gp::Preset custom_base = gp::Preset::kCustom;
   gp::Parse(gp::MigrateId(from), &custom_base);
   for (const std::string& name : larecomp::cvar::ListFlags()) {
+    // Detailed Logs temporarily overrides this SDK setting; keep the player's file value.
+    if (name == "log_level" && larecomp::settings::detailed_logs.Get()) {
+      continue;
+    }
     const larecomp::cvar::FlagEntry* info = larecomp::cvar::GetFlagInfo(name);
     if (!info) {
       continue;
