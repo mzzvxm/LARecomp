@@ -1074,6 +1074,7 @@ class AmbientOcclusion {
   void ReleaseImages();
   plume::RenderPipeline* Pipeline(uint32_t variant);
   // The bitmask pass's pipeline for the counts and the acos this frame has (MainGiVariant), else the one that reads the counts.
+  plume::RenderPipeline* MainPipeline(bool fewer);
   plume::RenderPipeline* MainGiPipeline(const GiPlan& gi);
   std::unique_ptr<plume::RenderPipeline> MakePipeline(uint32_t variant);
   // The contact march's shader, made when it was not at the start (the contact shadows were off). Render thread.

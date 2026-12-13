@@ -73,6 +73,14 @@ enum class Counts : uint8_t { kGeneric, kUltra, kHigh };
 inline constexpr Counts PlainCounts(bool fewer) {
   return fewer ? Counts::kHigh : Counts::kUltra;
 }
+
+// Try the selected visibility pipeline, then the matching horizon quality if
+// the bitmask pipeline is unavailable. The callback returns a pipeline pointer.
+template <class F>
+auto VisibilityPipeline(bool fewer, bool bitmask, F acquire) {
+  auto* pipeline = acquire(bitmask, fewer);
+  return pipeline || !bitmask ? pipeline : acquire(false, fewer);
+}
 // The bitmask pass: `fewer` is the bounce light's own quality being high (2 slices and 2 steps), `far_steps` what the push block says
 // (0 when there is no ring, or a debug override).
 inline constexpr Counts GiCounts(bool fewer, uint32_t far_steps) {
