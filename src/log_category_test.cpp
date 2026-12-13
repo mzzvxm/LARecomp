@@ -19,6 +19,7 @@
 //   * TWICE: InitLarecompLogging a second time changes nothing (the app constructor may run it again in a restart path), and a second
 //     AddLarecompLogCategories is refused by the SDK (the error comes back, nothing is added twice).
 
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -122,12 +123,18 @@ int main() {
   // A command-line level is restored after a live on/off cycle; repeated on does not replace it.
   auto& detailed = larecomp::settings::detailed_logs;
   auto& level = rex::GetLogger().level;
+  constexpr std::array<const rex::log::LogCategory*, 2> sdk_categories = {&rex::log::cpu, &rex::log::gpu};
+  CHECK(rex::GetLogger().AddCategories(sdk_categories));
   CHECK(level.Set(rex::SettingLayer::kCommandLine, "warn"));
   auto detail_guard = BindDetailedLogging(detailed, level);
   CHECK(level.Get() == "warn");
   CHECK(detailed.Set(rex::SettingLayer::kRuntime, true));
   CHECK(level.Get() == "debug");
   CHECK(larecomp::log::App.IsEnabled(rex::log::Level::kDebug));
+  CHECK(!rex::log::cpu.IsEnabled(rex::log::Level::kDebug));
+  CHECK(!rex::log::gpu.IsEnabled(rex::log::Level::kDebug));
+  CHECK(rex::log::cpu.IsEnabled(rex::log::Level::kInfo));
+  CHECK(rex::log::gpu.IsEnabled(rex::log::Level::kInfo));
   CHECK(detailed.Set(rex::SettingLayer::kRuntime, true));
   CHECK(detailed.Set(rex::SettingLayer::kRuntime, false));
   CHECK(level.Get() == "warn");
@@ -151,6 +158,7 @@ int main() {
   CHECK(detailed.Reset());
   CHECK(level.Reset());
   CHECK(level.Set(rex::SettingLayer::kTitle, "info"));
+  rex::GetLogger().RemoveCategories(sdk_categories);
 
   // TWICE.
   InitLarecompLogging();
