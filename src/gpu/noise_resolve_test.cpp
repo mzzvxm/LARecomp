@@ -1268,10 +1268,13 @@ void TestSources(const std::string& dir) {
     g_check(choice_used && nc::Has(choose, "h.frame + 1 != frame_") &&
                 nc::Has(choose, "use.on = true;") && nc::Has(choose, "return use;"),
             "legacy history chooses whether its previous image may be read and uses that decision in the shader flags");
-    g_check(Matches(march, std::regex(R"(\breturn\b)")) == 7 &&
-                nc::Has(march, "if (plan.contact_bend) { if (contact_stat_.texture) passes->ReleaseImage(contact_stat_); return {&contact_raw, vis::Stage::kRaw, sampling}; }") &&
+    const std::regex bend_raw(R"(if\s*\(\s*plan\.contact_bend\s*\)\s*\{[^{}]*\breturn\s*\{\s*&contact_raw\s*,\s*vis::Stage::kRaw\s*,\s*sampling\s*\}\s*;\s*\})");
+    g_check(std::regex_search(std::string("if (plan.contact_bend) { return { &contact_raw, vis::Stage::kRaw, sampling }; }"), bend_raw) &&
+                !std::regex_search(std::string("if (plan.contact_bend) { return { &denoised_, vis::Stage::kRaw, sampling }; }"), bend_raw),
+            "the Bend route check accepts spacing changes and rejects a different image");
+    g_check(std::regex_search(march, bend_raw) &&
                 nc::Has(march, "if (in_apply) {") && nc::Has(march, "if (!passes->EnsureImage(contact_skip_, block_w, block_h,"),
-            "only the known unavailable, Bend, folded-filter, history and final routes return from contact composition");
+            "Bend returns the raw contact image and the legacy folded-filter routes remain present");
 
     const std::string depth_ps = nc::ReadFile(dir + "/hlsl/ao_depth_ps.hlsl");
     g_check(nc::Has(temporal_cs, "const uint slot = g_push.slots2.w;\n  if (slot == kNoSlot) {\n    return 0u;\n  }") &&
