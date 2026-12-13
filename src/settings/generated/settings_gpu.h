@@ -125,7 +125,7 @@ class GPUSettings final : public rex::SettingOwner {
     "out entirely; it starts to fade at half of it. Fog, rain and particles are not darkened "
     "either way: they are drawn over the picture afterwards. Live.", rex::kDebugOnly, rex::Range{20.0, 1000.0});
 
-  REX_SETTING(bool, mcla_gpu_ao_fast_math, true, "Diagnostic: the bounce light's sectors take the angle of each sample's horizon from a polynomial (Abramowitz and "
+  REX_SETTING(bool, mcla_gpu_ao_fast_math, true, "Diagnostic: the occlusion's and bounce light's sectors take the angle of each sample's horizon from a polynomial (Abramowitz and "
     "Stegun's, 6.8e-5 radians at the most, 0.0014 of one of the 32 sectors) in place of the hardware's acos, which "
     "costs less; every other saving of the occlusion's and the bounce light's shader passes is the same maths to a "
     "rounding error and has no switch. False: the hardware's acos (the shader as it was in that one respect), for "
@@ -1676,10 +1676,10 @@ class GPUSettings final : public rex::SettingOwner {
     "noise (the first version, 1.25 with no share of the history, made the accumulated bounce 2.5 to 3.5 times as "
     "noisy); wide keeps the history longer and leaves a ghost of a car that went by. Live.", rex::kDebugOnly, rex::Range{0.25, 8.0});
 
-  REX_SETTING(f64, mcla_gpu_ssgi_test_thickness, -1.0, "Diagnostic: how thick the surfaces the bitmask finds are assumed to be, in the game's world units "
+  REX_SETTING(f64, mcla_gpu_ssgi_test_thickness, -1.0, "Diagnostic: how thick surfaces are assumed to be for bounce light, in the game's world units "
     "(about metres): a sample blocks the directions between its front and its back, the back being "
     "this far behind the front along the view ray. 0: solid, a sample blocks everything below its "
-    "horizon (the occlusion's own horizon search, to within 1/32). -1: the strength level's value. Live.", rex::kDebugOnly, rex::Range{-1.0, 4.0});
+    "horizon (the solid horizon search, to within 1/32). -1: the strength level's value. The occlusion's thickness is separate. Live.", rex::kDebugOnly, rex::Range{-1.0, 4.0});
 
   REX_SETTING(i32, mcla_gpu_ssgi_test_view, 0, "Diagnostic: shows a stage of the bounce light test as a picture instead of the scene colour "
     "(only while mcla_gpu_ssgi_test is on, and instead of the other debug views): 1 the bounce light "
