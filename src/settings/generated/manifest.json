@@ -8047,6 +8047,17 @@
   ],
   "pp_depth": 0
  },
+ "xell_owns_pacing": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/Performance",
+  "help": "\"Let XeLL control frame pacing and the FPS limit instead of the game.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "frame_pacing_recovery": {
   "type": "bool",
   "default": "true",

@@ -5,6 +5,10 @@
 
 namespace mc::pacing::rules {
 
+constexpr bool Wanted(bool enabled, bool real_delta, bool fixed_step, bool schedules, bool xell_slept) {
+    return enabled && real_delta && !fixed_step && schedules && !xell_slept;
+}
+
 inline constexpr double kLatencyStartMs = 20.0;  // Initial update-to-present latency before learning.
 inline constexpr double kLatencyMinMs = 4.0;  // Floor on the requested latency.
 inline constexpr double kLatencyMaxMs = 45.0;  // Ceiling on the requested latency.
