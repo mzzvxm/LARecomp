@@ -63,9 +63,11 @@ bool Check(const char* name, std::array<float, 4> light, int width, int height) 
   }
   unsigned raw_missing = 0;
   for (unsigned n : writes) raw_missing += n == 0;
-  // The wrapper's first dispatch fills the radial singularity as lit.
+  // The prepare pass clears the radial singularity to lit when no ray covers it.
   int light_x = static_cast<int>(std::floor(lx)), light_y = static_cast<int>(std::floor(ly));
-  if (light_x >= 0 && light_x < width && light_y >= 0 && light_y < height) ++writes[light_y * width + light_x];
+  const bool light_inside = light_x >= 0 && light_x < width && light_y >= 0 && light_y < height;
+  const int singular = light_inside ? light_y * width + light_x : -1;
+  const unsigned cleared = singular >= 0 && !writes[singular] ? 1u : 0u;
   unsigned missing = 0, overlap = 0, max_writes = 0;
   for (unsigned n : writes) {
     missing += n == 0;
@@ -74,12 +76,12 @@ bool Check(const char* name, std::array<float, 4> light, int width, int height) 
   }
   for (int y = 0; y < height; ++y) {
     for (int x = 0; x < width; ++x) {
-      if (!writes[y * width + x]) std::printf("%s: missing at %d,%d (light %.3f,%.3f)\n", name, x, y, lx, ly);
+      if (!writes[y * width + x] && y * width + x != singular) std::printf("%s: missing at %d,%d (light %.3f,%.3f)\n", name, x, y, lx, ly);
     }
   }
-  std::printf("%s: dispatches=%d raw_missing=%u missing=%u overlapping=%u max_writes=%u outside=%u\n",
-              name, list.DispatchCount, raw_missing, missing, overlap, max_writes, outside);
-  return missing == 0;
+  std::printf("%s: dispatches=%d raw_missing=%u cleared=%u missing=%u overlapping=%u max_writes=%u outside=%u\n",
+              name, list.DispatchCount, raw_missing, cleared, missing - cleared, overlap, max_writes, outside);
+  return missing == cleared;
 }
 }  // namespace
 
