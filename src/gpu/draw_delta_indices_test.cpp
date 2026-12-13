@@ -26,6 +26,12 @@ int main() {
       std::printf("delta index copy differs for count %zu\n", count);
       return 1;
     }
+    actual.fill(0xa5);
+    CopyDrawDeltaIndices(actual.data() + 2, source.data(), count);
+    if (actual != expected) {
+      std::printf("production delta index overload differs for count %zu\n", count);
+      return 1;
+    }
   }
   std::puts("delta index records match for every count");
 }

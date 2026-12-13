@@ -306,8 +306,11 @@ add_executable(larecomp_draw_layout_once_test EXCLUDE_FROM_ALL draw_layout_once_
 target_include_directories(larecomp_draw_layout_once_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
 # Build and run larecomp_draw_be_words_test to check captured word order.
 add_executable(larecomp_draw_be_words_test EXCLUDE_FROM_ALL draw_be_words_test.cpp)
+add_executable(larecomp_draw_be_words_scalar_test EXCLUDE_FROM_ALL draw_be_words_test.cpp)
+target_compile_definitions(larecomp_draw_be_words_scalar_test PRIVATE MCLA_DRAW_BE_FORCE_SCALAR)
 # Build and run larecomp_gather_constant_bank_test to check empty bank handling.
 add_executable(larecomp_gather_constant_bank_test EXCLUDE_FROM_ALL gather_constant_bank_test.cpp)
+target_include_directories(larecomp_gather_constant_bank_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
 # The render-thread pipeline log test checks the rate limit, counts and message formats in sync_build_log.h.
 # Build larecomp_sync_build_log_test and run it to verify the format.
 #   cmake --build <dir> --target larecomp_sync_build_log_test, then run src/gpu/larecomp_sync_build_log_test (exit 0 = passed).
