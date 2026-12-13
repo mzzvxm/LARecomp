@@ -19,6 +19,8 @@ class DiagnosticsSettings final : public rex::SettingOwner {
     "car's position and the clock's time step, every guest swap, and when each frame was "
     "presented and reached the screen. For measuring camera judder.", rex::kDebugOnly);
 
+  REX_SETTING(bool, detailed_logs, false, "Writes more detail to the log file for bug reports. Leave off unless someone asks for it.");
+
   REX_SETTING(bool, lowcpu_probe, false, "Every 10 s, two lines in the log about a PC with few cores: how late the game's audio callback "
     "and its 1 ms clock tick were (counts of gaps over 8, 12 and 20 ms, clock staleness) and the "
     "CPU time of the audio worker and the timer-queue thread. Only reads. For crackling sound and "
@@ -77,6 +79,7 @@ inline larecomp::StaticImmortal<DiagnosticsSettings> g_diagnostics_storage;
 inline constexpr DiagnosticsSettings& g_diagnostics = g_diagnostics_storage.value;
 
 constinit inline auto& cam_trace = g_diagnostics.cam_trace;
+constinit inline auto& detailed_logs = g_diagnostics.detailed_logs;
 constinit inline auto& lowcpu_probe = g_diagnostics.lowcpu_probe;
 constinit inline auto& lzx_native_check_all = g_diagnostics.lzx_native_check_all;
 constinit inline auto& mcla_guest_timing = g_diagnostics.mcla_guest_timing;

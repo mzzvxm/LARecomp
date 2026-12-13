@@ -146,5 +146,6 @@ class LarecompApp final : public rex::app::TitleApp, private rex::ui::IUIEventLi
   std::atomic<bool> before_title_end_done_{false};
   rex::ScopeGuard ui_listener_;
   rex::ScopeGuard exit_listener_;
+  rex::ScopeGuard detailed_logging_;
   rex::kernel::TitleRuntime* title_ = nullptr;
 };

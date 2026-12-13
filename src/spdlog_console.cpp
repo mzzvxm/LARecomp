@@ -18,6 +18,7 @@
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -130,6 +131,25 @@ void InitLarecompLogging() {
 
 void ShutdownLarecompLogging() {
   rex::log::Flush();
+}
+
+rex::ScopeGuard BindDetailedLogging(rex::Setting<bool>& enabled, rex::Setting<std::string>& level) {
+  return enabled.Bind([&level, previous = std::optional<std::string>{}](const bool& detailed) mutable {
+    if (detailed && !previous) {
+      const std::string original = level.Get();
+      if (const auto result = level.Set(rex::SettingLayer::kRuntime, "debug"); result) {
+        previous = original;
+      } else {
+        std::fprintf(stderr, "log: could not enable detailed logging: %s\n", result.error().message.c_str());
+      }
+    } else if (!detailed && previous) {
+      if (const auto result = level.Set(rex::SettingLayer::kRuntime, *previous); result) {
+        previous.reset();
+      } else {
+        std::fprintf(stderr, "log: could not restore logging level: %s\n", result.error().message.c_str());
+      }
+    }
+  });
 }
 
 std::filesystem::path LarecompLogFile() {

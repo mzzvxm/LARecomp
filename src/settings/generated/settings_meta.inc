@@ -13,6 +13,7 @@
 {"build_city_hit", "MCLA/GPU"},
 {"build_city_hit_force", "MCLA/GPU"},
 {"cam_freelook_boom", "MCLA/Camera"},
+{"detailed_logs", "MCLA/Diagnostics"},
 {"cam_freelook_inplace_dist", "MCLA/Camera"},
 {"cam_orbit_record", "MCLA/Camera"},
 {"car_mesh_fixes", "MCLA/Patches"},
