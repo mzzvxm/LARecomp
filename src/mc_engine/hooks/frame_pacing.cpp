@@ -193,7 +193,7 @@ int64_t PlanFrame(int64_t now) {
     }
     const double ms = QpcPerMs();
 #if defined(LARECOMP_HAS_GPU)
-    const uint32_t refresh_hz = mcla::gpu::PacingRefresh();
+    const uint32_t refresh_hz = mcla::gpu::PacingRefreshMode();
     const int64_t refresh = mcla::gpu::PacingRefreshPeriod(now);
     const int64_t phase = mcla::gpu::PacingRefreshPhase(now);
 #else

@@ -121,13 +121,13 @@ inline int64_t AdvanceRefresh(Plan& plan, int64_t now, int64_t period, double ti
                               int64_t refresh, int64_t phase, int64_t mode = 0) {
     const bool phase_known = phase > 0;
     const int64_t mode_key = mode ? mode : refresh;
-    if (plan.refresh_mode != mode_key || (refresh > 0 && phase_known && !plan.refresh_phase_known)) {
+    if (plan.refresh_mode != mode_key || (refresh > 0 && phase_known != plan.refresh_phase_known)) {
         plan.active = false;
         plan.refresh_mode = mode_key;
     }
     plan.refresh_period = refresh;
     plan.refresh_phase_known = phase_known;
-    if (refresh <= 0) return Advance(plan, now, period, ticks_per_ms);
+    if (refresh <= 0 || !phase_known) return Advance(plan, now, std::max(period, refresh), ticks_per_ms);
     const int64_t earliest = now + static_cast<int64_t>(plan.latency);
     const auto boundary = [phase, refresh](int64_t t) {
         const int64_t delta = t - phase;
