@@ -527,6 +527,7 @@ class Renderer final : public RenderThread::Executor {
   DeferredPresent deferred_;
   PresentSchedule schedule_;
   std::chrono::steady_clock::time_point pacing_refresh_poll_{};
+  bool pacing_refresh_warning_ = false;
 #if defined(_WIN32)
   bool may_use_composed_copy_ = false;
   std::chrono::steady_clock::time_point composed_monitor_poll_{};

@@ -32,6 +32,7 @@ std::atomic<uint32_t> g_report_head{0};  // next to write
 std::atomic<uint32_t> g_report_tail{0};  // next to read
 std::atomic<uint32_t> g_refresh_hz{0};
 std::atomic<int64_t> g_refresh_phase{0};
+std::atomic<int64_t> g_refresh_period{0};
 
 #if defined(_WIN32)
 HANDLE QpcTimer() {
@@ -52,6 +53,7 @@ HANDLE QpcTimer() {
 void SetPacingRefresh(uint32_t hz) {
   if (g_refresh_hz.load(std::memory_order_relaxed) != hz) {
     g_refresh_phase.store(0, std::memory_order_release);
+    g_refresh_period.store(0, std::memory_order_release);
     g_refresh_hz.store(hz, std::memory_order_release);
   }
 }
@@ -59,6 +61,13 @@ uint32_t PacingRefresh() { return g_refresh_hz.load(std::memory_order_acquire); 
 int64_t PacingRefreshPhase(int64_t now) {
   const int64_t phase = g_refresh_phase.load(std::memory_order_acquire);
   return phase > 0 && now >= phase && now - phase < QpcFrequency() ? phase : 0;
+}
+
+int64_t PacingRefreshPeriod(int64_t now) {
+  const uint32_t hz = PacingRefresh();
+  if (!hz) return 0;
+  const int64_t measured = PacingRefreshPhase(now) ? g_refresh_period.load(std::memory_order_acquire) : 0;
+  return measured > 0 ? measured : (QpcFrequency() + hz / 2) / hz;
 }
 
 int64_t QpcNow() {
@@ -170,6 +179,7 @@ int64_t PresentSchedule::Due(int64_t target, int64_t ready, int64_t frequency, i
   if (refresh_period > 0) {
     // Submit halfway before the intended refresh; retain whole missed refreshes
     // so later frames keep their simulated display intervals.
+    carry_ = std::max<int64_t>(0, carry_ - frequency * 15 / 100000);
     const int64_t due = target + carry_ - refresh_period / 2;
     if (ready >= due) {
       const int64_t late = std::max<int64_t>(0, ready - target);
@@ -223,9 +233,14 @@ void PresentSchedule::NotePresented(uint32_t present_count, int64_t target, int6
   PushPresentReport(target, ReadinessLateness(target, ready, prior_deadline_wait), /*on_screen=*/false);
 }
 
-void PresentSchedule::NoteOnScreen(uint32_t on_screen_present, int64_t on_screen_qpc) {
-  if (on_screen_present && on_screen_qpc > 0 && PacingRefresh())
+void PresentSchedule::NoteOnScreen(uint32_t on_screen_present, int64_t on_screen_qpc, uint32_t sync_refresh) {
+  const uint32_t hz = PacingRefresh();
+  if (on_screen_present && on_screen_qpc > 0 && hz) {
+    if (!g_refresh_phase.load(std::memory_order_acquire)) refresh_measurement_ = {};
+    const int64_t period = refresh_measurement_.Observe(hz, sync_refresh, on_screen_qpc, QpcFrequency());
+    g_refresh_period.store(period, std::memory_order_release);
     g_refresh_phase.store(on_screen_qpc, std::memory_order_release);
+  }
   if (on_screen_present == 0 || on_screen_present == last_on_screen_) {
     return;
   }
