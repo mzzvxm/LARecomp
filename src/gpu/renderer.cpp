@@ -2549,7 +2549,7 @@ bool Renderer::ApplyFrameGenerationSetting() {
       {Provider::kXeSS, xess_active, xess},
   });
   if (transition.change == FrameGenerationChange::kOn &&
-      (latency::XellOwnsPacing() || present_xell_paced_)) {
+      WaitForXellBeforeGeneration(latency::XellEnabled(), latency::XellBlocksSchedule(), present_xell_paced_)) {
     frame_generation_waits_for_xell_ = true;
     return false;
   }

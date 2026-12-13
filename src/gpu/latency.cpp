@@ -547,6 +547,7 @@ bool XellPacingUnavailable() {
   auto& m = M();
   return !m.xell || m.xell_state.Failed() || m.xell_pacing.NeedsRecovery();
 }
+bool XellEnabled() { return M().xell_state.Enabled(); }
 bool XellBlocksSchedule() { return M().xell_state.BlocksSchedule(); }
 bool XellProxyInUse() { return M().xell_proxy.load(std::memory_order_acquire); }
 bool XellProxyTeardownReady() {
