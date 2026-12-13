@@ -32,6 +32,7 @@
 #include "draw_decode.h"
 #include "draw_constant_copy.h"
 #include "draw_delta_indices.h"
+#include "draw_layout_once.h"
 #include "gather_constant_bank.h"
 #include "draw_state.h"
 #include "edram.h"
@@ -791,9 +792,7 @@ void GuestCapture::GatherDraw(const GuestCallToken& token, const uint8_t* base, 
 }
 
 void GuestCapture::WriteDraw(const uint8_t* base, uint32_t device, const DrawCapture& c,
-                             uint8_t* payload) {
-  const DrawRecordLayout layout =
-      ComputeDrawLayout(c.decl_count, c.vs_block_count, c.ps_block_count, c.inline_bytes);
+                             const DrawRecordLayout& layout, uint8_t* payload) {
   // Default-initialized: every member but the two windows has an initializer
   // (zero), and the windows are copied whole below.
   auto* r = new (payload) DrawRecord;
@@ -929,18 +928,19 @@ void GuestCapture::AfterDraw(const GuestCallToken& token, const uint8_t* base, u
   c.start = start;
   c.base_vertex = base_vertex;
   GatherDraw(token, base, device, c);
-  const DrawRecordLayout layout =
-      ComputeDrawLayout(c.decl_count, c.vs_block_count, c.ps_block_count, 0);
-  uint8_t* payload = writer.Begin(RecordType::kDraw, layout.payload_bytes);
-  if (payload) {
-    WriteDraw(base, device, c, payload);
-    if (timing && IsUiMapDraw(*reinterpret_cast<const DrawRecord*>(payload))) {
-      timing.Also(gt::Section::kHudMapCapture);
-    }
-    writer.Commit(Publication::kBatched);
-    CountRecord(layout.payload_bytes);
-    ++frame_.draws;
-  }
+  WithDrawLayout(c.decl_count, c.vs_block_count, c.ps_block_count, c.inline_bytes,
+                 [&](const DrawRecordLayout& layout) {
+                   uint8_t* payload = writer.Begin(RecordType::kDraw, layout.payload_bytes);
+                   if (payload) {
+                     WriteDraw(base, device, c, layout, payload);
+                     if (timing && IsUiMapDraw(*reinterpret_cast<const DrawRecord*>(payload))) {
+                       timing.Also(gt::Section::kHudMapCapture);
+                     }
+                     writer.Commit(Publication::kBatched);
+                     CountRecord(layout.payload_bytes);
+                     ++frame_.draws;
+                   }
+                 });
   if (timed) {
     const auto spent = ElapsedCycles(t0) * kDrawTimingEvery;
     frame_.capture_cycles += spent;
@@ -989,10 +989,11 @@ void GuestCapture::AfterBeginVertices(const GuestCallToken& token, const uint8_t
   c.inline_stride = stride;
   c.inline_bytes = uint32_t(bytes);
   GatherDraw(token, base, device, c);
-  const DrawRecordLayout layout =
-      ComputeDrawLayout(c.decl_count, c.vs_block_count, c.ps_block_count, c.inline_bytes);
-  pending_.payload.assign(layout.payload_bytes, 0);
-  WriteDraw(base, device, c, pending_.payload.data());
+  WithDrawLayout(c.decl_count, c.vs_block_count, c.ps_block_count, c.inline_bytes,
+                 [&](const DrawRecordLayout& layout) {
+                   pending_.payload.assign(layout.payload_bytes, 0);
+                   WriteDraw(base, device, c, layout, pending_.payload.data());
+                 });
   if (timing && IsUiMapDraw(*reinterpret_cast<const DrawRecord*>(pending_.payload.data()))) {
     timing.Also(gt::Section::kHudMapCapture);
   }

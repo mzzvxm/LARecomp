@@ -248,7 +248,7 @@ class GuestCapture {
                   DrawCapture& capture);
   // Fills a draw payload of capture's exact layout and updates the shadows.
   void WriteDraw(const uint8_t* base, uint32_t device, const DrawCapture& capture,
-                 uint8_t* payload);
+                 const DrawRecordLayout& layout, uint8_t* payload);
   // Under the producer lock `writer` holds (it writes the record through it).
   void FlushPendingInline(CommandStream::Writer& writer, const uint8_t* base, bool terminated);
   bool CopyGuest(const uint8_t* base, uint32_t address, void* out, uint32_t bytes);
