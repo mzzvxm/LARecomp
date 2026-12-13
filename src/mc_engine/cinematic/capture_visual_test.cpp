@@ -1,4 +1,5 @@
 #include "capture_visual.h"
+#include "tone_curve_pair.h"
 
 #include <algorithm>
 #include <atomic>
@@ -63,6 +64,38 @@ void FinalCapturePlan() {
           "legacy SDR uses the SDR target format and RGBA metadata");
     const auto unused = MakePlan(false, false, false, Format::kBgra8, Format::kBgra8);
     Check(!unused.final && !unused.reject_legacy, "unrequested SDR final is absent");
+}
+
+void ToneCurvePairRows() {
+    const vis::FrameStamp stamp{vis::Bit(vis::kToneCurve), 10, 12, true};
+    Check(!vis::ToneCaptureRequested(false, stamp) && vis::ToneCaptureRequested(true, stamp) &&
+              !vis::ToneCaptureRequested(true, {}) &&
+              !vis::ToneCaptureRequested(true, {0, 10, 12, true}),
+          "tone capture is requested only when enabled for the sampled frame");
+    Check(vis::TonePairMatches(stamp, stamp, 10, 12, 3, 3, 3) &&
+              !vis::TonePairMatches({}, stamp, 10, 12, 3, 3, 3) &&
+              !vis::TonePairMatches(stamp, {stamp.mask, 10, 13, true}, 10, 12, 3, 3, 3) &&
+              !vis::TonePairMatches(stamp, stamp, 10, 12, 3, 4, 3) &&
+              !vis::TonePairMatches(stamp, stamp, 10, 12, 3, 3, 4) &&
+              !vis::TonePairMatches(stamp, stamp, 10, 12, 0, 0, 0),
+          "tone snapshots and constants must name the same frame and draw");
+    const std::array<uint8_t, 16> input{1, 2, 3, 4, 5, 6, 99, 99, 7, 8, 9, 10, 11, 12, 99, 99};
+    const std::array<uint8_t, 16> output{13, 14, 15, 16, 17, 18, 99, 99, 19, 20, 21, 22, 23, 24, 99, 99};
+    const std::array<uint8_t, 24> expected{1, 2, 3, 4, 5, 6, 13, 14, 15, 16, 17, 18,
+                                           7, 8, 9, 10, 11, 12, 19, 20, 21, 22, 23, 24};
+    std::array<uint8_t, 24> result{};
+    Check(vis::PackToneCurveRow(input, output, result, 2) && result == expected,
+          "tone pair interleaves input and output RGB without the alpha lanes");
+    for (int short_part = 0; short_part != 3; ++short_part) {
+        result.fill(42);
+        const auto in = std::span(input).first(short_part == 0 ? 15 : 16);
+        const auto out = std::span(output).first(short_part == 1 ? 15 : 16);
+        auto dst = std::span(result).first(short_part == 2 ? 23 : 24);
+        Check(!vis::PackToneCurveRow(in, out, dst, 2) &&
+                  std::all_of(result.begin(), result.end(), [](uint8_t x) { return x == 42; }),
+              "a truncated pair is rejected before any output is written");
+    }
+    Check(vis::PackToneCurveRow({}, {}, {}, 0), "an empty tone pair row is valid");
 }
 
 std::string Read(const fs::path& path) {
@@ -264,6 +297,7 @@ void Options() {
         {vis::kDepth, "depth", "f32le", "view-depth-metres", 1, 4},
         {vis::kMirror, "mirror", "f16le", "linear-scene", 3, 2},
         {vis::kLocalShadowHit, "local_shadow_hit", "f32le", "local-shadow-metres", 4, 4},
+        {vis::kToneCurve, "tone_curve", "f16le", "linear-rec709-tone-curve-pair", 6, 2},
     };
     for (const auto& e : expected) {
         const auto& s = vis::kStreams[e.id];
@@ -354,7 +388,7 @@ void Writers(const fs::path& take) {
     writer.Reset(take);
     vis::Frame frame{};
     uint64_t end = 0;
-    for (size_t i = 0; i < vis::kCount; ++i) {
+    for (size_t i = 0; i < vis::kToneCurve; ++i) {
         frame.planes[i] = vis::Place({2, 1, 2, 2}, 8, 4, vis::kStreams[i].max_source_bytes,
                                     (i == vis::kGi || i == vis::kShadowCar) ? 2 : i == vis::kShadowRtSun ? 1 : 0,
                                     i == vis::kFinal, end);
@@ -385,6 +419,7 @@ void Writers(const fs::path& take) {
     Check(odd.offset == 512 && odd.row_pitch == 512 && odd_end == 1024, "unaligned footprint");
     std::vector<uint8_t> bytes(end, 0xee);
     for (const auto& plane : frame.planes) {
+        if (!plane.crop.width) continue;
         for (uint32_t y = 0; y < 2; ++y) {
             for (uint32_t x = 0; x < 2; ++x) {
                 auto* pixel = bytes.data() + plane.offset + size_t(y) * plane.row_pitch + x * plane.pixel_bytes;
@@ -624,6 +659,57 @@ void Writers(const fs::path& take) {
           pause.absent[vis::kShadowRtSun] == vis::Absence::kNotUsed,
           "only missing requested auxiliary samples gain an unavailable record");
 }
+
+void ToneCurveWriter(const fs::path& take) {
+    vis::Writer writer;
+    writer.Reset(take);
+    uint64_t end = 0;
+    vis::Frame frame{};
+    auto& input = frame.planes[vis::kToneCurve];
+    input = vis::Place({0, 0, 2, 1}, 2, 1, 8, 0, false, end);
+    frame.tone_output = vis::Place({0, 0, 2, 1}, 2, 1, 8, 0, false, end);
+    input.produced_frame = frame.tone_output.produced_frame = 0;
+    input.draw_serial = frame.tone_output.draw_serial = 7;
+    frame.tone_constants = {7, 2, .18f, 4.f, 200.f, 2.f, .75f, true, .6f, 1.5f};
+    std::vector<uint8_t> bytes(end, 0);
+    for (uint32_t i = 0; i < 16; ++i) {
+        bytes[input.offset + i] = uint8_t(i + 1);
+        bytes[frame.tone_output.offset + i] = uint8_t(i + 21);
+    }
+    std::string why;
+    frame.tone_output.draw_serial = 8;
+    Check(!writer.Write(frame, bytes, why), "tone pair rejects another draw's output");
+    frame.tone_output.draw_serial = 7;
+    frame.tone_output.produced_frame = 1;
+    Check(!writer.Write(frame, bytes, why), "tone pair rejects another frame's output");
+    frame.tone_output.produced_frame = 0;
+    frame.tone_constants.peak = 0;
+    Check(!writer.Write(frame, bytes, why), "tone pair rejects invalid draw constants");
+    frame.tone_constants.peak = 4;
+    frame.tone_constants.white_squared = 0;
+    Check(!writer.Write(frame, bytes, why), "tone pair rejects invalid game white");
+    frame.tone_constants.white_squared = 2;
+    frame.tone_constants.brightness = 0;
+    Check(!writer.Write(frame, bytes, why), "tone pair rejects invalid brightness");
+    frame.tone_constants.brightness = .75f;
+    frame.tone_constants.knee = 1;
+    Check(!writer.Write(frame, bytes, why), "tone pair rejects invalid HDR shoulder");
+    frame.tone_constants.knee = .6f;
+    Check(!writer.Write(frame, std::span(bytes).first(bytes.size() - 1), why),
+          "tone pair rejects an incomplete second readback");
+    Check(writer.Write(frame, bytes, why) && writer.Finish(why), "valid tone pair writes after rejected inputs");
+    const auto pixels = Read(take / "buffers/tone_curve/frame_0.bin");
+    Check(pixels == std::string("\1\2\3\4\5\6\25\26\27\30\31\32\11\12\13\14\15\16\35\36\37\40\41\42", 24),
+          "tone stream writes the two RGB halves per pixel");
+    const auto metadata = Read(take / "buffers/tone_curve/meta.json");
+    Check(metadata.contains("\"space\":\"linear-rec709-tone-curve-pair\"") &&
+              metadata.contains("\"input_stage\":\"adapted-scene-linear-rec709\"") &&
+              metadata.contains("\"output_stage\":\"curve-linear-rec709-before-bloom-grade-encode\"") &&
+              metadata.contains("\"frame\":0,\"curve\":\"aces\"") &&
+              metadata.contains("\"peak\":4,\"paper_white\":200,\"white_squared\":2,\"brightness\":0.75,\"hdr\":true") &&
+              metadata.contains("\"highlights\":1.5"),
+          "tone stream identifies its stages and the drawn curve's constants");
+}
 void FinalStreamAfterHdr(const fs::path& take) {
     vis::Writer writer;
     writer.Reset(take);
@@ -665,9 +751,11 @@ int main() {
     const auto take = fs::temp_directory_path() / ("larecomp-visual-unit-" + std::to_string(stamp));
     Options();
     FinalCapturePlan();
+    ToneCurvePairRows();
     Classes();
     ReflectionIds();
     Writers(take);
+    ToneCurveWriter(take / "tone-pair");
     FinalStreamAfterHdr(take / "hdr-switch");
     std::error_code ec;
     fs::remove_all(take, ec);

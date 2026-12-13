@@ -401,7 +401,7 @@ std::string PassTiming::TakeSummary() {
           name == "road reflection cars" || name == "capture road reflection" || name.starts_with("env map ") ||
           name.starts_with("vol ") || name.starts_with("shafts ") || name == "atmosphere apply" ||
           name.starts_with("520 4x k_2_10_10_10_FLOAT@416") ||
-          name == "rtao denoise" || name == "rt lights denoise" || name == "city sun denoise") {
+          name == "rtao denoise" || name == "rt lights denoise" || name == "city sun denoise" || name == "tone map") {
         memory += std::format("{}{} {:.3f} ms", memory.empty() ? "" : ", ", names_[order[i]],
                               double(label_ns_[order[i]]) / double(frames_) / 1e6);
       }

@@ -46,7 +46,7 @@ inline constexpr uint32_t kBuilderVersion = 4;  // Rebuild packs when the genera
 // The names of the variant step's lines the builder itself writes and checks.
 inline constexpr const char* kStampVariantsFormats = "variants_formats";           // the formats the variant pack carries
 inline constexpr const char* kStampVariantsMainPackXxh3 = "variants_main_pack_xxh3";  // the main pack it was built beside
-inline constexpr const char* kStampVariantsPackSize = "variants_pack_size";         // size of mcla_shaders_variants.v3.pack
+inline constexpr const char* kStampVariantsPackSize = "variants_pack_size";         // size of mcla_shaders_variants.v5.pack
 inline constexpr const char* kStampVariantsPrefix = "variants_";
 inline constexpr const char* kStampVariantFailedShaders = "failed_shaders";
 inline constexpr const char* kStampVariantShaders = "shaders";

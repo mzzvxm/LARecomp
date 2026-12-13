@@ -3,8 +3,8 @@
   python pipeline_list.py info FILE...
   python pipeline_list.py merge -o assets/mcla_pipelines.bin FILE...
   python pipeline_list.py add --base assets/mcla_pipelines.bin [-o OUT] [--skip-level-copies] [--max-colour-targets N] FILE...
-  python pipeline_list.py check --pack mcla_shaders.v9.pack [--variant-pack mcla_shaders_variants.v3.pack] FILE...
-  python pipeline_list.py vertex-inputs --pack mcla_shaders.v9.pack [--variant-pack mcla_shaders_variants.v3.pack] [--details] FILE...
+  python pipeline_list.py check --pack mcla_shaders.v9.pack [--variant-pack mcla_shaders_variants.v5.pack] FILE...
+  python pipeline_list.py vertex-inputs --pack mcla_shaders.v9.pack [--variant-pack mcla_shaders_variants.v5.pack] [--details] FILE...
   python pipeline_list.py reorder -o assets/mcla_pipelines.bin --base assets/mcla_pipelines.bin FILE...
   python pipeline_list.py lacks --base assets/mcla_pipelines.bin FILE...
   python pipeline_list.py selftest
@@ -101,10 +101,10 @@ def word_name(word):
 
 # The shader pack (src/shaderpack/pack_format.h): "MSPK", version, count, formats, 16 reserved; entries of 88
 # bytes (key u64, stage u8, spec_mask u8, ...). The variant pack: "MSHV", version, count, ...; entries of 88
-# bytes (version 3), the shader's key first (a pixel shader's, or a vertex shader's when the flags at byte 44
+# bytes (version 4), the shader's key first (a pixel shader's, or a vertex shader's when the flags at byte 44
 # have bit 0), the variant word (u32) at byte 40.
 PACK_MAGIC, PACK_VERSION, PACK_HEADER, PACK_ENTRY = b"MSPK", 9, 32, 88
-VARIANT_PACK_MAGIC, VARIANT_PACK_VERSION, VARIANT_PACK_HEADER, VARIANT_PACK_ENTRY = b"MSHV", 3, 32, 88
+VARIANT_PACK_MAGIC, VARIANT_PACK_VERSION, VARIANT_PACK_HEADER, VARIANT_PACK_ENTRY = b"MSHV", 5, 32, 88
 VARIANT_AT = 40
 VARIANT_FLAGS_AT = 44
 
@@ -747,6 +747,12 @@ def selftest():
         # check against a pack and a variant pack (a shader 2 has the HDR scene variant 2, a shader 5 the bloom's 3)
         _pack(path("pack"), PACK_MAGIC, PACK_VERSION, [(n, 0) for n in range(1, 9)], PACK_ENTRY)
         _pack(path("variants"), VARIANT_PACK_MAGIC, VARIANT_PACK_VERSION, [(2, 2), (5, 3)], VARIANT_PACK_ENTRY)
+        _pack(path("old-variants"), VARIANT_PACK_MAGIC, 4, [(2, 2)], VARIANT_PACK_ENTRY)
+        try:
+            read_pack(path("old-variants"), VARIANT_PACK_MAGIC, VARIANT_PACK_VERSION, VARIANT_PACK_HEADER, VARIANT_PACK_ENTRY)
+            expect(False, "old variant packs are refused")
+        except Bad as error:
+            expect("pack version 4" in str(error), "old variant packs report their version")
         write("chk.bin", [(_key(1, 2), 0), (_key(1, 99), 0), (_key(77, 2), 0), (_key(1, 2, ps_variant=1), 0),
                           (_key(3, 4, ps_variant=2), 0), (_key(3, 5, ps_variant=3), 0),
                           (_key(3, 2, ps_variant=3), 0)], [_layout(10)])

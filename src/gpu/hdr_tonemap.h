@@ -68,6 +68,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <unordered_set>
 
@@ -127,7 +128,7 @@ class HdrToneMap : public SceneImageSource {
     Scale scale;                             // of its targets
     const XenosState* state = nullptr;
     const plume::RenderViewport* viewport = nullptr;  // host pixels
-    const uint8_t* ps_bank = nullptr;        // the guest's pixel constant bank (big-endian)
+    std::span<const uint8_t> ps_bank;         // the guest's pixel constant bank (big-endian)
     // An upscaler is on, which holds mcla_gpu_aa's FXAA and SMAA off (TemporalSystem::HoldsAaOff):
     // they do not run at the marker, so the setting is not a reason to keep the float scene off.
     bool aa_held_off = false;
@@ -183,6 +184,7 @@ class HdrToneMap : public SceneImageSource {
   // Whether a draw with this packed blend (PipelineKey::blend[0]) only adds light: colour ADD with
   // destination ONE.
   static bool AddsLight(uint32_t packed_blend);
+  static bool DepthCanReject(const PipelineKey& key);
 
   // Whether a draw with this pixel shader could be of interest (the tone map's shader, or any draw
   // while a float scene is under way): the Scene builds the facts for Classify only then.
@@ -197,9 +199,12 @@ class HdrToneMap : public SceneImageSource {
   Action Classify(const DrawFacts& facts);
   // The key of the second draw: the first's with the float format, no depth and no stencil, and
   // for the tone map the HDR variant of its pixel shader.
-  void VariantKey(Action action, const PipelineKey& key, PipelineKey* out) const;
+  static void VariantKey(Action action, const PipelineKey& key, PipelineKey* out);
   // The 16 bytes the tone map's variant reads after the shared constants (Classify read the bank).
   const HdrSceneConstants& constants() const { return constants_; }
+  // The same display transfer used by the shoulder, for curve calibration.
+  float PeakInGameUnits(float gamma) const;
+  float paper_white() const { return levels_.white; }
   // The float image for the second draw of `action`, made (at the tone map's region) when it is
   // the tone map; null (logged) when it could not be made.
   HostImage* Image(Action action);
@@ -233,8 +238,7 @@ class HdrToneMap : public SceneImageSource {
 
   Action ClassifyToneMap(const DrawFacts& facts);
   void NoteAfter(const DrawFacts& facts, bool reproducible);
-  // The peak in the game's linear units for the levels and the table.
-  float PeakInGameUnits(float gamma) const;
+  // The game's encode and display table, used to find the peak.
   float ViewingTransfer(float game_linear, float gamma) const;
   void Fail(Cause cause, const std::string& detail);
 

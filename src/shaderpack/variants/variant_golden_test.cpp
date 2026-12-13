@@ -58,6 +58,10 @@
 #include "shaderpack/variants/env_map.h"
 #include "shaderpack/variants/glow_soft.h"
 #include "shaderpack/variants/hdr_scene.h"
+#include "shaderpack/variants/hdr_scene_views.h"
+#include "shaderpack/variants/tone_curve_normal.h"
+#include "shaderpack/variants/tone_capture.h"
+#include "shaderpack/variants/tone_curve_sources.h"
 #include "shaderpack/variants/luminance_scale.h"
 #include "shaderpack/variants/shadow_filter.h"
 #include "shaderpack/variants/stage_constants.h"
@@ -100,6 +104,14 @@ void Check(bool ok, const std::string& what) {
     ++g_failed;
     std::printf("FAILED: %s\n", what.c_str());
   }
+}
+
+// A per-shader exception leaves the other shaders and the stage version pinned.
+std::string ExpectedChange(const std::set<std::string>& expected, const std::string& variant,
+                           const std::string& stem) {
+  if (expected.count(variant)) return variant;
+  const std::string specific = variant + ":" + stem;
+  return expected.count(specific) ? specific : std::string();
 }
 
 uint64_t Fnv(const std::string& s) {
@@ -228,7 +240,7 @@ sp::VariantDef TestStage(uint32_t feature, std::string name, std::string tag) {
 int main(int argc, char** argv) {
   std::vector<fs::path> roots;
   fs::path golden, write, hlsli, gbuffer_hlsli, dxc_dir, work;
-  std::set<std::string> expect_changes;  // --expect-changes NAME: the variant's texts are not part of the identity (its stage was edited on purpose); the golden's lines are only counted
+  std::set<std::string> expect_changes;  // NAME or NAME:STEM: count the intended changes without excluding other shader texts.
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     const bool more = i + 1 < argc;
@@ -241,15 +253,20 @@ int main(int argc, char** argv) {
     else if (a == "--work" && more) work = argv[++i];
     else if (a == "--expect-changes" && more) expect_changes.insert(argv[++i]);
     else {
-      std::printf("usage: larecomp_variant_golden_test --hlsl DIR... --hlsli FILE [--gbuffer-hlsli FILE] [--golden FILE | --write FILE] [--expect-changes VARIANT]... [--dxc DIR] [--work DIR]\n");
+      std::printf("usage: larecomp_variant_golden_test --hlsl DIR... --hlsli FILE [--gbuffer-hlsli FILE] [--golden FILE | --write FILE] [--expect-changes VARIANT[:SHADER]]... [--dxc DIR] [--work DIR]\n");
       return 2;
     }
   }
   if (roots.empty() || hlsli.empty()) {
-    std::printf("usage: larecomp_variant_golden_test --hlsl DIR... --hlsli FILE [--gbuffer-hlsli FILE] [--golden FILE | --write FILE] [--expect-changes VARIANT]... [--dxc DIR] [--work DIR]\n");
+    std::printf("usage: larecomp_variant_golden_test --hlsl DIR... --hlsli FILE [--gbuffer-hlsli FILE] [--golden FILE | --write FILE] [--expect-changes VARIANT[:SHADER]]... [--dxc DIR] [--work DIR]\n");
     return 2;
   }
   std::vector<Shader> files;
+  const std::set<std::string> sample_exceptions{"changed", "hdr_scene:fog"};
+  Check(ExpectedChange(sample_exceptions, "changed", "anything") == "changed" &&
+            ExpectedChange(sample_exceptions, "hdr_scene", "fog") == "hdr_scene:fog" &&
+            ExpectedChange(sample_exceptions, "hdr_scene", "normal").empty(),
+        "per-shader golden exceptions leave the normal HDR shader checked");
   for (const fs::path& root : roots) {
     for (const auto& e : fs::recursive_directory_iterator(root)) {
       if (e.is_regular_file() && e.path().extension() == ".hlsl") files.push_back({e.path().stem().string(), e.path()});
@@ -258,7 +275,20 @@ int main(int argc, char** argv) {
   std::sort(files.begin(), files.end(), [](const Shader& a, const Shader& b) { return a.stem < b.stem; });
 
   std::vector<sp::VariantDef> defs;
-  defs.push_back(sp::MakeHdrSceneVariantFromText(Slurp(hlsli)));
+  const std::string hdr_source = Slurp(hlsli);
+  defs.push_back(sp::MakeHdrSceneVariantFromText(hdr_source));
+  sp::AddHdrSceneViews(&defs.back(), hdr_source);
+  const fs::path tone_folder = hlsli.parent_path();
+  std::string tone_source, tone_error;
+  if (!sp::FlattenToneCurveSources(Slurp(tone_folder / "tone_curve_select.hlsli"),
+                                   Slurp(tone_folder / "tone_curve_gt7.hlsli"),
+                                   Slurp(tone_folder / "tone_curve_aces.hlsli"),
+                                   Slurp(tone_folder / "tone_curve_agx.hlsli"), &tone_source, &tone_error)) {
+    std::printf("FAIL: tone curve sources: %s\n", tone_error.c_str());
+    return 1;
+  }
+  defs.push_back(sp::MakeToneCurveVariantFromText(std::move(tone_source), 0));
+  defs.push_back(sp::MakeToneCaptureVariant());
   defs.push_back(sp::MakeBloomGaussVariant());
   defs.push_back(sp::MakeEnvMapVariant());
   defs.push_back(sp::MakeShadowFilterVariant());
@@ -345,8 +375,9 @@ int main(int argc, char** argv) {
     for (const Line& l : mine) {
       seen.insert({l.variant, l.stem});
       const auto it = want.find({l.variant, l.stem});
-      if (expect_changes.count(l.variant)) {
-        std::array<size_t, 4>& count = expected[l.variant];
+      const std::string exception = ExpectedChange(expect_changes, l.variant, l.stem);
+      if (!exception.empty()) {
+        std::array<size_t, 4>& count = expected[exception];
         if (it == want.end()) {
           ++count[2];
         } else if (it->second.status == l.status && it->second.size == l.size && it->second.fnv == l.fnv && it->second.error == l.error) {
@@ -377,7 +408,8 @@ int main(int argc, char** argv) {
     size_t gone = 0;
     for (const auto& [key, g] : want) {
       if (!seen.count(key)) {
-        if (expect_changes.count(key.first)) ++expected[key.first][3];
+        const std::string exception = ExpectedChange(expect_changes, key.first, key.second);
+        if (!exception.empty()) ++expected[exception][3];
         else ++gone;
       }
     }
@@ -398,6 +430,22 @@ int main(int argc, char** argv) {
     dxc.exe = dxc_dir / "dxc.exe";
     dxc.work = work.empty() ? fs::temp_directory_path() / "variant_golden_test" : work;
     fs::create_directories(dxc.work);
+  }
+  {
+    std::vector<sp::VariantShader> names;
+    const auto targets = TargetsOf(defs[1], files, &names);
+    Check(targets.size() == 3, "all three tone curves have translated targets");
+    for (size_t i = 0; i < targets.size(); ++i) {
+      const uint32_t features = chain::FeatureBit(sp::kFeatureHdrScene) | chain::FeatureBit(sp::kFeatureToneCurve);
+      const auto composed = sp::ComposeStages(defs, features, names[i], Slurp(targets[i]->path));
+      Check(composed.ok, targets[i]->stem + ": HDR and tone curve variants compose (" + composed.error + ")");
+      if (composed.ok && dxc.enabled()) {
+        const std::string label = "tone_hdr_" + std::to_string(i);
+        const bool dxil_ok = dxc.Compile(composed.hlsl, label + "_dxil", false, false, 0) == 0;
+        const bool spirv_ok = dxc.Compile(composed.hlsl, label + "_spv", true, false, 0) == 0;
+        Check(dxil_ok && spirv_ok, targets[i]->stem + ": HDR tone curve composition compiles for both backends");
+      }
+    }
   }
   struct Case {
     std::string variant;

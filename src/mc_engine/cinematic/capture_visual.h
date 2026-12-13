@@ -16,7 +16,8 @@
 namespace mc::cinematic::capture::visual {
 
 enum Buffer : uint8_t { kFinal, kHdr, kAo, kRefl, kGi, kClass, kMotion, kReflHit, kRoadRefl, kVol, kShafts,
-                        kShadowMask, kShadowCar, kShadowRtSun, kShadowContact, kDepth, kMirror, kLocalShadowHit, kCount };
+                        kShadowMask, kShadowCar, kShadowRtSun, kShadowContact, kDepth, kMirror, kLocalShadowHit,
+                        kToneCurve, kCount };
 constexpr uint32_t Bit(Buffer buffer) { return 1u << buffer; }
 inline constexpr uint32_t kMaskPage = 0x06ACD000u >> 12;
 inline constexpr uint32_t kMaskFormat = 6;
@@ -53,6 +54,7 @@ inline constexpr std::array<Stream, kCount> kStreams = {{
     {"depth", "f32le", "view-depth-metres", 1, 4, 4},
     {"mirror", "f16le", "linear-scene", 3, 2, 8},
     {"local_shadow_hit", "f32le", "local-shadow-metres", 4, 4, 16},
+    {"tone_curve", "f16le", "linear-rec709-tone-curve-pair", 6, 2, 8},
 }};
 
 bool ParseBuffers(std::string_view text, uint32_t& mask);
@@ -97,6 +99,16 @@ struct FrameStamp {
     uint64_t update = 0;
     bool tagged = false;
 };
+constexpr bool ToneCaptureRequested(bool enabled, FrameStamp stamp) {
+    return enabled && stamp.tagged && (stamp.mask & Bit(kToneCurve));
+}
+constexpr bool TonePairMatches(FrameStamp input, FrameStamp output, uint64_t first, uint64_t update,
+                               uint64_t input_draw, uint64_t output_draw, uint64_t constants_draw) {
+    return input.tagged && output.tagged && (input.mask & Bit(kToneCurve)) && (output.mask & Bit(kToneCurve)) &&
+           input.first == first && output.first == first &&
+           input.update == update && output.update == update && input_draw != 0 &&
+           input_draw == output_draw && input_draw == constants_draw;
+}
 class FrameMasks {
     static constexpr uint64_t kNone = ~uint64_t{0};
     struct Entry {
@@ -213,12 +225,23 @@ struct Plane {
     uint32_t depth_phase = 0;
     uint32_t render_width = 0, render_height = 0;
     uint64_t renderer_age = UINT64_MAX;
+    uint64_t draw_serial = 0;  // paired tone capture only; zero means no draw
+};
+struct ToneCurveCaptureConstants {
+    uint64_t draw_serial = 0;
+    uint32_t curve = 0;
+    float grey = 0.0f, peak = 0.0f, paper_white = 0.0f;
+    float white_squared = 0.0f, brightness = 0.0f;
+    bool hdr = false;
+    float knee = 0.0f, highlights = 0.0f;
 };
 struct Frame {
     uint64_t index = 0;
     uint32_t empty = 0;  // explicitly gated streams, distinct from missing readbacks
     std::array<Plane, kCount> planes{};
     std::array<Absence, kCount> absent{};
+    Plane tone_output;
+    ToneCurveCaptureConstants tone_constants;
 };
 
 constexpr void RecordUnavailable(Frame& frame, uint32_t requested) {
@@ -264,6 +287,7 @@ private:
         std::vector<uint64_t> empty_frames;
         std::vector<Missing> missing;
         std::vector<Origin> origins;
+        std::vector<ToneCurveCaptureConstants> tone_constants;
     };
     std::filesystem::path root_;
     std::array<Written, kCount> streams_;

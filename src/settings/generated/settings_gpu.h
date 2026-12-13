@@ -1081,7 +1081,11 @@ class GPUSettings final : public rex::SettingOwner {
     "the compose pass and its image as before, for comparing the two. A scaled present and the "
     "debug views of mcla_gpu_hdr_layers_view use the image whatever this says. Live.", rex::kDebugOnly);
 
-  REX_SETTING(f64, mcla_gpu_hdr_highlights, 2.0, "HDR output: how far the game's lights, the sun, the sky at dusk and the headlights go above "
+  REX_SETTING(std::string, mcla_gpu_tone_mapper, "game", "Tone mapping: game uses the original curve; "
+    "gt7 uses the Gran Turismo 7 curve; aces uses a cinematic ACES fit; agx uses the AgX curve. "
+    "Changes apply live.", rex::Allowed("game", "gt7", "aces", "agx"));
+
+  REX_SETTING(f64, mcla_gpu_hdr_highlights, 2.0, "HDR output with the game tone mapper: how far the game's lights, the sun, the sky at dusk and the headlights go above "
     "the game's white: 1 normal, 1.5 bright, 2 brighter, 3 brightest. It is the steepness of the "
     "HDR curve above where it leaves the game's, so the brightest light stays under the display's "
     "peak whatever it is. Changes at once, also in the world behind the pause menu and the map; "
@@ -2130,7 +2134,7 @@ class GPUSettings final : public rex::SettingOwner {
   REX_SETTING(i32, precache_pipelines_threads, 0, "With precache_pipelines: how many threads compile the pipelines. 0 uses every processor but "
     "one. A lower number leaves the PC more usable meanwhile, and the preparation takes longer.", rex::Range{0, 16}, rex::kRequiresRestart, rex::kDebugOnly);
 
-  REX_SETTING(std::string, shader_pack_dir, "", "The folder the shader packs (mcla_shaders.v9.pack and mcla_shaders_variants.v3.pack) are read from "
+  REX_SETTING(std::string, shader_pack_dir, "", "The folder the shader packs (mcla_shaders.v9.pack and mcla_shaders_variants.v4.pack) are read from "
     "and built into. Empty: the cache/shaders folder next to the program or, where that folder "
     "cannot be written to, larecomp/cache/shaders in the local application data folder; a pack "
     "left in the program's assets folder by an older install is still used when there is none "
@@ -2396,6 +2400,7 @@ constinit inline auto& mcla_gpu_gpu_based_validation = g_gpu.mcla_gpu_gpu_based_
 constinit inline auto& mcla_gpu_hdr = g_gpu.mcla_gpu_hdr;
 constinit inline auto& mcla_gpu_hdr_compose_in_present = g_gpu.mcla_gpu_hdr_compose_in_present;
 constinit inline auto& mcla_gpu_hdr_highlights = g_gpu.mcla_gpu_hdr_highlights;
+constinit inline auto& mcla_gpu_tone_mapper = g_gpu.mcla_gpu_tone_mapper;
 constinit inline auto& mcla_gpu_hdr_layers_view = g_gpu.mcla_gpu_hdr_layers_view;
 constinit inline auto& mcla_gpu_hdr_paper_white_nits = g_gpu.mcla_gpu_hdr_paper_white_nits;
 constinit inline auto& mcla_gpu_hdr_peak_nits = g_gpu.mcla_gpu_hdr_peak_nits;
