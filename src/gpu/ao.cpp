@@ -25,6 +25,7 @@
 #include "ao_halo.h"
 #include "ao_paint.h"
 #include "ao_rate_rules.h"
+#include "ao_visibility.h"
 #include "car_frame.h"
 #include "capture_readback.h"
 #include "mc_engine/cinematic/capture_mode.h"
@@ -96,7 +97,6 @@ constexpr uint32_t kVsReflectionParams = 43;
 // radius, the floor of the final visibility (no black blotches). The power of the visibility is
 // part of the look (mcla_gpu_ao_intensity).
 constexpr float kFalloffRatio = 0.615f;
-constexpr float kVisibilityThickness = 1.0f;  // metres along the view ray
 static_assert(kFalloffRatio == ssgi_light::kFalloffRatio);  // the far ring's falloff (ssgi_light.h) is the same shape
 constexpr float kMinVisibility = 0.1f;
 static_assert(kMinVisibility == ao_paint::kStoredFloor);  // the paint's twin (ao_paint.h) assumes the same floor
@@ -3397,7 +3397,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     // reads and this pass does not; extra.w is the bounce light's far reach, set below).
     push.extra[0] = look_.car_reach;
     // The visibility thickness is independent of the bounce light's colour and strength.
-    push.shape[2] = kVisibilityThickness;
+    push.shape[2] = ao_visibility::kThickness;
     if (plan.cheap) {
       push.slots2[2] |= ao_rate::kFilter | grid;
       push.slots[0] = use.on && use.pose != Pose::kStill && temporal::MaxAbsDiff(use.motion, temporal::Identity()) <= 1e-6 ? history_in.slot : kNoSlot;
@@ -3424,7 +3424,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
       gi_push.slots[1] = Colour(1).slot;
       gi_push.slots2[3] = Colour(2).slot;
       gi_push.lin[2] = plan.gi.cabin_id != 0u ? 1.0f : 0.0f;
-      gi_push.lin[3] = larecomp::settings::mcla_gpu_ao_bitmask.Get() ? kVisibilityThickness : 0.0f;
+      gi_push.lin[3] = larecomp::settings::mcla_gpu_ao_bitmask.Get() ? ao_visibility::kThickness : 0.0f;
       gi_push.shape[2] = plan.gi.thickness;
       gi_push.shape[3] = plan.gi.facing;
       // The far ring: its reach and its steps (hlsl/ao_main_ps.hlsl; none: the near samples only).
