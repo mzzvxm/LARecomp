@@ -491,6 +491,9 @@ help = "Open the languages settings."
 [rows.PM_RxSubCut]
 help = "Open the cutscenes settings."
 
+[rows.PM_RxDetailedLogs]
+help = "Writes more detail to the log file for bug reports. Leave off unless someone asks for it."
+
 [rows.PM_RxTexMods]
 help = "Use the texture mods (<mods>/<Mod>/textures_replace/)."
 
