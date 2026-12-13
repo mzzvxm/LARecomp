@@ -882,10 +882,15 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
                 in.units.occ[3] > 0.0f ? std::format("on (x {:.1f} y {:.4f} z {:.3f})", in.units.occ[0], in.units.occ[1], in.units.occ[2]) : std::string("not known"), in.units.exposure, in.units.gain,
                 votes_.draws(), votes_.distinct());
   }
-  if (voted && (!units_logged_ || bits != last_units_bits_)) {
+  // OcclusionInfo's x follows the camera and changes nearly every frame at night: the line
+  // is written when the night intensity or OcclusionInfo's y or z changes.
+  const auto changed = [](const std::array<uint32_t, 4>& a, const std::array<uint32_t, 4>& b) {
+    return a[0] != b[0] || a[2] != b[2] || a[3] != b[3];
+  };
+  if (voted && (!units_logged_ || changed(bits, last_units_bits_))) {
     units_logged_ = true;
     last_units_bits_ = bits;
-    REXLOG_INFO("{} frame {}: the units' vote: night light intensity (PS c63.w) {:.3f}, OcclusionInfo (PS c56) {:.4f} {:.5f} {:.4f}; {} colour draws, {} distinct values{} (logged when it changes)", kPrefix, frame_,
+    REXLOG_INFO("{} frame {}: the units' vote: night light intensity (PS c63.w) {:.3f}, OcclusionInfo (PS c56) {:.4f} {:.5f} {:.4f}; {} colour draws, {} distinct values{} (logged when the intensity or y or z changes)", kPrefix, frame_,
                 ll::BitsToFloat(bits[0]), ll::BitsToFloat(bits[1]), ll::BitsToFloat(bits[2]), ll::BitsToFloat(bits[3]), votes_.draws(), votes_.distinct(),
                 votes_.overflow() != 0 ? std::format(" ({} draws had values past the table)", votes_.overflow()) : std::string());
   }
