@@ -1113,6 +1113,14 @@ void AmbientOcclusion::HoldUntilBuilt(Mode* occlusion, Mode* contact, Mode* boun
   }
 }
 
+plume::RenderPipeline* AmbientOcclusion::MainPipeline(bool fewer) {
+  return ao_fast::VisibilityPipeline(fewer, larecomp::settings::mcla_gpu_ao_bitmask.Get(),
+      [this](bool bitmask, bool fewer_counts) {
+        const uint32_t variant = bitmask ? MainVariant(fewer_counts) : (fewer_counts ? kVMain2 : kVMain3);
+        return Pipeline(variant);
+      });
+}
+
 plume::RenderPipeline* AmbientOcclusion::MainGiPipeline(const GiPlan& gi) {
   const bool fast = larecomp::settings::mcla_gpu_ao_fast_math.Get();
   const uint32_t far_steps = gi.FarStepsSent();
@@ -2931,7 +2939,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
                                                 : (ms ? kVTemporalMs : kVTemporal);
   if (screen_ao) {
     // The plain pass with the occlusion's own counts compiled in (also the frame whose bounce light cannot run, below).
-    main_pipeline = Pipeline(MainVariant(!plan.cheap && plan.mode == Mode::kHigh));
+    main_pipeline = MainPipeline(!plan.cheap && plan.mode == Mode::kHigh);
     temporal_pipeline = Pipeline(temporal_variant);
   }
   if (plan.apply && ((screen_ao && !plan.cheap) || (contact && !plan.contact_bend))) {
@@ -3369,7 +3377,8 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     HostImage& history_in = history_pair[history_index_];
     HostImage& history_out = history_pair[out_index];
     // The visibility from the chain.
-    if (!plan.SharedGi() && larecomp::settings::mcla_gpu_ao_bitmask.Get()) {
+    if (!plan.SharedGi() && larecomp::settings::mcla_gpu_ao_bitmask.Get() &&
+        main_pipeline != pipelines_[kVMain3].get() && main_pipeline != pipelines_[kVMain2].get()) {
       pass_timing_->Mark(list, "ao bitmask visibility");
     } else {
       pass_timing_->Mark(list, plan.SharedGi() ? "ssgi visibility" : "ao visibility");
@@ -3647,7 +3656,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
       // succeeded. The Ultra passes were listed for the setting's fallback.
       plan.rtao.on = false;
       plan.rtao.screen_pass = true;
-      main_pipeline = Pipeline(MainVariant(!plan.cheap && plan.mode == Mode::kHigh));
+      main_pipeline = MainPipeline(!plan.cheap && plan.mode == Mode::kHigh);
       temporal_pipeline = Pipeline(temporal_variant);
       denoise_pipeline = plan.cheap ? nullptr : Pipeline(kVDenoise);
       if (main_pipeline && temporal_pipeline && (plan.cheap || denoise_pipeline) && EnsureImages(plan)) {
