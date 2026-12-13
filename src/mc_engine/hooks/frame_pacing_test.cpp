@@ -197,6 +197,18 @@ bool TestRefreshCarryRecovery() {
   return true;
 }
 
+bool TestRefreshCarryMode() {
+  PresentSchedule schedule;
+  constexpr int64_t refresh = 10 * kTicksPerMs;
+  constexpr int64_t target = 100 * kTicksPerMs;
+  schedule.Due(target, target - refresh, kFrequency, refresh, 1);
+  schedule.Due(target + refresh, target + refresh + kTicksPerMs, kFrequency, refresh, 1);
+  const int64_t retained = schedule.Due(target + 2 * refresh, target + refresh, kFrequency, refresh + 1, 1);
+  if (retained <= target + 2 * refresh - refresh / 2 + kTicksPerMs) return false;
+  const int64_t changed = schedule.Due(target + 3 * refresh, target + 2 * refresh, kFrequency, refresh + 1, 2);
+  return changed == target + 3 * refresh - (refresh + 1) / 2;
+}
+
 bool TestRefreshDeadline() {
   PresentSchedule schedule;
   const int64_t refresh = 10 * kTicksPerMs;
@@ -348,6 +360,7 @@ int main(int argc, char** argv) {
   pass &= check("measured fractional refresh stays aligned", TestRefreshMeasuredPhase());
   pass &= check("late frame and live cap recover", TestRefreshLateAndLiveCap());
   pass &= check("refresh boundaries, missed refresh and mode change", TestRefreshPlanning());
+  pass &= check("carry survives period updates but resets on mode change", TestRefreshCarryMode());
   pass &= check("refresh deadlines retain missed periods", TestRefreshDeadline());
   pass &= check("deadline holds frames at 10 ms; unheld control fails",
                 TestPresentDeadline(true) && !TestPresentDeadline(false));
