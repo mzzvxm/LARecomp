@@ -163,6 +163,7 @@ inline V3 NormalOf(const Chains& c, int px, int py) {
 struct GiParams {
   Params ao;
   float thickness = 0.0f;
+  float thickness_distance = 0.0f;  // Test a thickness that grows with sample distance; 0 matches the shader.
   float facing_weight = 1.0f;
   float far_reach = 9.0f;  // metres; 0: no ring
   int far_steps = 2;
@@ -200,7 +201,7 @@ inline float SectorPos(float theta, float n, float sin_n, float cos_n, float g_e
 // One sample of one side of a slice (AoGiSample). `lossless` and `fast_acos` as GiParams.
 inline void GiSample(const Chains& c, float px, float py, int level, float ax, float ay, float side, float low, V3 pc,
                      V3 view_vec, V3 axis, float falloff_mul, float falloff_add, float n, float sin_n, float cos_n,
-                     float g_end, float inv_total, float thickness, float facing_weight, bool limit_vehicles,
+                     float g_end, float inv_total, float thickness, float thickness_distance, float facing_weight, bool limit_vehicles,
                      float vehicle_mul, float vehicle_add, uint32_t* occupied, Rgb* light, bool lossless = false,
                      bool fast_acos = false) {
   if (!(px >= 0.0f && py >= 0.0f && px < float(c.width) && py < float(c.height))) {
@@ -232,7 +233,8 @@ inline void GiSample(const Chains& c, float px, float py, int level, float ax, f
   const float u_front = SectorPos(side * angle_of(cos_front), n, sin_n, cos_n, g_end, inv_total);
   float u_back = side > 0.0f ? 1.0f : 0.0f;
   if (thickness > 0.0f) {
-    const V3 behind = delta + sp * (thickness / std::max(Length(sp), 1e-6f));
+    const float sample_thickness = thickness + thickness_distance * dist;
+    const V3 behind = delta + sp * (sample_thickness / std::max(Length(sp), 1e-6f));
     const float cos_back = std::max(low + (Dot(Normalize(behind), view_vec) - low) * w, low);
     u_back = SectorPos(side * angle_of(cos_back), n, sin_n, cos_n, g_end, inv_total);
   }
@@ -369,10 +371,10 @@ inline GiOut GiMain(const Chains& c, const GiParams& g, int px, int py, int fram
         level = int(level_f);
       }
       GiSample(c, float(px) + 0.5f + ox, float(py) + 0.5f + oy, level, dpx, dpy, 1.0f, low0, pc, view_vec, axis,
-               falloff_mul, falloff_add, n, sin_n, cos_n, g_end, inv_total, g.thickness, g.facing_weight,
+               falloff_mul, falloff_add, n, sin_n, cos_n, g_end, inv_total, g.thickness, g.thickness_distance, g.facing_weight,
                limit_vehicles, vehicle_mul, vehicle_add, &occupied, &light, g.lossless, g.fast_acos);
       GiSample(c, float(px) + 0.5f - ox, float(py) + 0.5f - oy, level, -dpx, -dpy, -1.0f, low1, pc, view_vec, axis,
-               falloff_mul, falloff_add, n, sin_n, cos_n, g_end, inv_total, g.thickness, g.facing_weight,
+               falloff_mul, falloff_add, n, sin_n, cos_n, g_end, inv_total, g.thickness, g.thickness_distance, g.facing_weight,
                limit_vehicles, vehicle_mul, vehicle_add, &occupied, &light, g.lossless, g.fast_acos);
     }
     const uint32_t occupied_near = occupied;
@@ -387,10 +389,10 @@ inline GiOut GiMain(const Chains& c, const GiParams& g, int px, int py, int fram
                               ? (length_px >= 32.0f ? 2 : 1)
                               : ClampLevel(std::log2(std::max(length_px, 1.0f)) - 3.0f + float(g.level_bias), 1, 2);
         GiSample(c, float(px) + 0.5f + ox, float(py) + 0.5f + oy, level, dpx, dpy, 1.0f, low0, pc, view_vec, axis,
-                 far_falloff_mul, falloff_add, n, sin_n, cos_n, g_end, inv_total, g.thickness, g.facing_weight,
+                 far_falloff_mul, falloff_add, n, sin_n, cos_n, g_end, inv_total, g.thickness, g.thickness_distance, g.facing_weight,
                  limit_vehicles, vehicle_mul, vehicle_add, &occupied, &light, g.lossless, g.fast_acos);
         GiSample(c, float(px) + 0.5f - ox, float(py) + 0.5f - oy, level, -dpx, -dpy, -1.0f, low1, pc, view_vec, axis,
-                 far_falloff_mul, falloff_add, n, sin_n, cos_n, g_end, inv_total, g.thickness, g.facing_weight,
+                 far_falloff_mul, falloff_add, n, sin_n, cos_n, g_end, inv_total, g.thickness, g.thickness_distance, g.facing_weight,
                  limit_vehicles, vehicle_mul, vehicle_add, &occupied, &light, g.lossless, g.fast_acos);
       }
     }
