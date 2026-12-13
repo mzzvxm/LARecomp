@@ -1,6 +1,7 @@
 #include "frame_pacing_rules.h"
 #include "gpu/gpu.h"
 #include "gpu/present_schedule.h"
+#include "gpu/present_rules.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -14,6 +15,34 @@ using namespace mcla::gpu;
 constexpr int64_t kTicksPerMs = 10'000;
 constexpr int64_t kFrequency = 1000 * kTicksPerMs;
 constexpr int64_t kSubmitTail = kTicksPerMs / 2;
+
+bool TestWanted() {
+  using mcla::gpu::CanSchedulePresents;
+  const bool normal = CanSchedulePresents(true, false, false, false, false);
+  // The same eligibility applies to both backends, their present paths and
+  // VSync modes. Standalone XeLL does not set xell_paced when the game owns it.
+  for (bool d3d12 : {false, true}) {
+    for (bool vsync : {false, true}) {
+      for (auto topology : {PresentTopology::kSameAdapter, PresentTopology::kCrossAdapter}) {
+        const PresentPolicy policy{d3d12, true, vsync, false, false, false, false, false};
+        const auto path = ChoosePresentPath(topology, policy);
+        if (path == PresentPath::kD3D12Xell || !rules::Wanted(true, true, false, normal, false))
+          return false;
+      }
+    }
+  }
+  return rules::Wanted(true, true, false, normal, false) &&
+         !rules::Wanted(true, true, true, normal, false) &&
+         !rules::Wanted(true, true, false, normal, true) &&
+         !rules::Wanted(false, true, false, normal, false) &&
+         !rules::Wanted(true, false, false, normal, false) &&
+         !CanSchedulePresents(true, true, false, false, false) &&
+         !CanSchedulePresents(true, false, true, false, false) &&
+         !CanSchedulePresents(true, false, false, true, true) &&
+         !CanSchedulePresents(true, false, false, true, false) &&
+         !CanSchedulePresents(true, false, false, false, true) &&
+         !CanSchedulePresents(false, false, false, false, false);
+}
 
 bool TestRefreshPlanning() {
   rules::Plan plan;
@@ -140,6 +169,7 @@ int main(int argc, char** argv) {
   bool pass = check("startup recovers with 8 ms display feedback", TestStartup(recover, 8.0));
   pass &= check("refresh boundaries, missed refresh and mode change", TestRefreshPlanning());
   pass &= check("refresh deadlines retain missed periods", TestRefreshDeadline());
+  pass &= check("pacing eligibility and frame ownership", TestWanted());
   pass &= check("startup recovers with 12 ms display feedback", TestStartup(recover, 12.0));
   pass &= check("readiness excludes only the previous deadline wait", TestReadinessFeedback());
   pass &= check("latency covers 16 ms of work", TestSlowWork(8));

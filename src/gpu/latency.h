@@ -188,6 +188,7 @@ void RequestXellFgHandover(bool wanted);
 bool XellFgHandoverReady();
 bool XellPacingUnavailable();
 bool XellBlocksSchedule();
+bool XellProxyInUse();
 bool XellProxyTeardownReady();
 bool XellProxyCallsRetired();
 bool PollXellPacing(Device& device, SwapChain& chain,
