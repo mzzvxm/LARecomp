@@ -107,6 +107,8 @@ int main() {
   CHECK(HasSetting("log.categories.larecomp_crash"));
   CHECK(HasSetting("log.categories.mc"));
   CHECK(rex::GetLogger().level.Get() == "info");
+  CHECK(rex::GetLogger().flush_level.Get() == "error");
+  CHECK(rex::GetLogger().flush_interval.Get() == 1);
   CHECK(!larecomp::log::App.IsEnabled(rex::log::Level::kDebug));
   CHECK(larecomp::log::App.IsEnabled(rex::log::Level::kInfo));
   CHECK(larecomp::log::Crash.IsEnabled(rex::log::Level::kTrace));  // InitLarecompLogging's title-layer "trace"
