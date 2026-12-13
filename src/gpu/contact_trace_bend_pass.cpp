@@ -1,4 +1,5 @@
 #include "contact_trace_bend_pass.h"
+#include "contact_trace_bend_barriers.h"
 
 #include <algorithm>
 #include <cstring>
@@ -160,10 +161,7 @@ const HostImage* ContactBendPass::Record(plume::RenderCommandList* list, PassTim
   if (!prepare || !bend || !Ensure(linear)) return nullptr;
   using Layout = plume::RenderTextureLayout;
   namespace Stage = plume::RenderBarrierStage;
-  const plume::RenderTextureBarrier prepare_barriers[] = {{linear.texture.get(), Layout::SHADER_READ},
-                                                         {depth_.texture.get(), Layout::GENERAL},
-                                                         {atomic_shadow_.texture.get(), Layout::GENERAL}};
-  list->barriers(Stage::COMPUTE, prepare_barriers, 3);
+  contact_bend::PrepareBarriers(list, linear.texture.get(), depth_.texture.get(), atomic_shadow_.texture.get());
   timing.Mark(list, "ao contact bend prepare");
   list->setComputePipelineLayout(prepare_layout_.get());
   list->setComputeDescriptorSet(prepare_set_.get(), 0);
