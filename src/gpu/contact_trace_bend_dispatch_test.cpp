@@ -125,6 +125,19 @@ int main() {
       return 1;
     }
   }
+  {
+    FallbackTracker tracker;
+    std::vector<RecordStatus> reports;
+    auto log = [&](RecordStatus status) { reports.push_back(status); };
+    tracker.Select(true, false, RecordStatus::kPending, log);
+    tracker.Select(true, false, RecordStatus::kPending, log);
+    const auto failed = tracker.Select(true, false, RecordStatus::kPipelineFailed, log);
+    tracker.Select(true, false, RecordStatus::kPipelineFailed, log);
+    if (failed.use_bend || !failed.disable_bend || reports != std::vector<RecordStatus>{RecordStatus::kPending, RecordStatus::kPipelineFailed}) {
+      std::puts("contact fallback did not report a pipeline failure after compilation was pending");
+      return 1;
+    }
+  }
   std::puts("fallback: each failure selects the march on the first frame and logs once; recovery and traced sun pass");
   if (mcla::gpu::contact_trace::kBendFlag != 0x8000u ||
       mcla::gpu::contact_trace::kBendDebugFlag != 0x4000u ||

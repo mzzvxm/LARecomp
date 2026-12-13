@@ -25,14 +25,14 @@ class FallbackTracker {
  public:
   template <typename Log>
   FrameChoice Select(bool requested, bool city_rt, RecordStatus status, Log log) {
-    if (city_rt) { warned_ = false; return {true, false}; }
-    if (!requested) { warned_ = false; return {false, false}; }
-    if (status == RecordStatus::kReady) { warned_ = false; return {true, false}; }
-    if (!warned_) { log(status); warned_ = true; }
+    if (city_rt) { last_warning_ = RecordStatus::kReady; return {true, false}; }
+    if (!requested) { last_warning_ = RecordStatus::kReady; return {false, false}; }
+    if (status == RecordStatus::kReady) { last_warning_ = RecordStatus::kReady; return {true, false}; }
+    if (status != last_warning_) { log(status); last_warning_ = status; }
     return {false, status == RecordStatus::kPipelineFailed || status == RecordStatus::kMissingFeature};
   }
  private:
-  bool warned_ = false;
+  RecordStatus last_warning_ = RecordStatus::kReady;
 };
 constexpr unsigned Samples(unsigned height, bool ultra) {
   const unsigned high = height <= 900 ? 24u : height <= 1260 ? 30u : height <= 1800 ? 40u : 60u;
