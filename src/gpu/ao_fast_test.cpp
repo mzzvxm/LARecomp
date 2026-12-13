@@ -615,6 +615,25 @@ void TestFiles(const std::string& gpu_dir) {
           std::string(v.stem) + ": host_shaders.cpp includes both blobs");
     Check(Has(host_shaders, std::string("MCLA_GPU_HOST_SHADER_BLOB(") + v.stem + ")"), std::string(v.stem) + ": host_shaders.h hands the blob out");
   }
+  const Variant masks[] = {
+      {"ao_mask_3x3_ps", ao_fast::kUltraSlices, ao_fast::kUltraSteps, 0, false, true},
+      {"ao_mask_2x2_ps", ao_fast::kHighSlices, ao_fast::kHighSteps, 0, false, true},
+      {"ao_mask_3x3_exact_ps", ao_fast::kUltraSlices, ao_fast::kUltraSteps, 0, false, false},
+      {"ao_mask_2x2_exact_ps", ao_fast::kHighSlices, ao_fast::kHighSteps, 0, false, false},
+  };
+  for (const Variant& v : masks) {
+    std::string source; std::vector<std::string> defines;
+    const bool found = DefinesOf(cmake, v.stem, &source, &defines);
+    Check(found && source == "ao_main_ps" && HasDefine(defines, "AO_BITMASK=1") &&
+          HasDefine(defines, "AO_SLICES=" + std::to_string(v.slices)) &&
+          HasDefine(defines, "AO_STEPS=" + std::to_string(v.steps)) &&
+          HasDefine(defines, "AO_FAST_ACOS=1") == v.fast,
+          std::string(v.stem) + ": the visibility-only compile and quality");
+    Check(Has(shader_blobs, std::string("\"") + v.stem + ".hlsl.dxil.h\"") &&
+          Has(shader_blobs, std::string("\"") + v.stem + ".hlsl.spirv.h\"") &&
+          Has(host_shaders, std::string("MCLA_GPU_HOST_SHADER_BLOB(") + v.stem + ")"),
+          std::string(v.stem) + ": both host shader blobs are registered");
+  }
   // ao.cpp sends the counts the variants have compiled in
   Check(Has(ao_cpp, "ao_fewer ? ao_fast::kHighSlices : ao_fast::kUltraSlices") && Has(ao_cpp, "ao_fewer ? ao_fast::kHighSteps : ao_fast::kUltraSteps"),
         "ao.cpp: FillPush sends the slices and steps of ao_fast.h");
