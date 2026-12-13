@@ -209,6 +209,7 @@ class XellPacingState {
     if (sleep) {
       if (!accepted) {
         update_paced = false;
+        marker_failures_.fetch_add(1, std::memory_order_relaxed);
         if (pacing) failed_.store(true, std::memory_order_release);
       }
       return accepted;
