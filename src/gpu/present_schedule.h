@@ -38,6 +38,31 @@ int64_t QpcFrequency();
 void SetPacingRefresh(uint32_t hz);
 uint32_t PacingRefresh();
 int64_t PacingRefreshPhase(int64_t now);
+int64_t PacingRefreshPeriod(int64_t now);
+
+// Derive the display period from a span of refresh counts and timestamps.
+struct RefreshMeasurement {
+  uint32_t mode = 0;
+  uint32_t count = 0;
+  int64_t time = 0;
+  int64_t period = 0;
+  int64_t Observe(uint32_t hz, uint32_t refresh_count, int64_t qpc, int64_t frequency) {
+    if (!hz || qpc <= 0) { *this = {}; return 0; }
+    if (mode != hz || !time || qpc < time || qpc - time > 2 * frequency) {
+      mode = hz; count = refresh_count; time = qpc; period = 0; return 0;
+    }
+    const uint32_t elapsed = refresh_count - count;
+    if (elapsed >= 30 && elapsed < 10000) {
+      const int64_t measured = (qpc - time + elapsed / 2) / elapsed;
+      const int64_t nominal = frequency / hz;
+      period = measured > nominal / 2 && measured < nominal * 2 ? measured : 0;
+      count = refresh_count; time = qpc;
+    } else if (elapsed >= 10000) {
+      count = refresh_count; time = qpc; period = 0;
+    }
+    return period;
+  }
+};
 
 // Returns once QpcNow() >= target: a high-resolution waitable timer to a little
 // before, then a spin for the rest.
@@ -71,7 +96,7 @@ class PresentSchedule {
                      int64_t prior_deadline_wait);
   // The presentation's frame statistics: the newest present on screen and the
   // QPC time it went out. Reports that frame's lateness when it was scheduled.
-  void NoteOnScreen(uint32_t on_screen_present, int64_t on_screen_qpc);
+  void NoteOnScreen(uint32_t on_screen_present, int64_t on_screen_qpc, uint32_t sync_refresh);
   // One line for the renderer's stats: what the presents came to since the
   // last call. Empty when nothing was scheduled.
   std::string TakeSummary();
@@ -84,6 +109,7 @@ class PresentSchedule {
   static constexpr uint32_t kEntries = 64;
   Entry entries_[kEntries] = {};
   uint32_t last_on_screen_ = 0;
+  RefreshMeasurement refresh_measurement_;
   int64_t flip_delay_ = -1;  // learned present-to-screen delay of a frame on time; -1 = none yet
   int64_t carry_ = 0;        // lateness carried from late frames
   int64_t last_target_ = 0;

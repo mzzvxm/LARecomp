@@ -29,6 +29,8 @@ struct Plan {
     };
     bool active = false;
     int64_t refresh_period = 0;
+    int64_t refresh_mode = 0;
+    int64_t ideal_target = 0;
     bool refresh_phase_known = false;
     int64_t target = 0;
     double latency = 0;   // QPC ticks
@@ -114,30 +116,36 @@ inline int64_t Advance(Plan& plan, int64_t now, int64_t period, double ticks_per
     return step;
 }
 
-// The first target is aligned to the observed refresh phase. Once running,
-// advancing by whole refresh periods keeps each simulated step quantized.
+// Quantize the cumulative ideal time, retaining the fractional refresh remainder.
 inline int64_t AdvanceRefresh(Plan& plan, int64_t now, int64_t period, double ticks_per_ms,
-                              int64_t refresh, int64_t phase) {
+                              int64_t refresh, int64_t phase, int64_t mode = 0) {
     const bool phase_known = phase > 0;
-    if (plan.refresh_period != refresh || (refresh > 0 && phase_known && !plan.refresh_phase_known)) {
+    const int64_t mode_key = mode ? mode : refresh;
+    if (plan.refresh_mode != mode_key || (refresh > 0 && phase_known && !plan.refresh_phase_known)) {
         plan.active = false;
-        plan.refresh_period = refresh;
+        plan.refresh_mode = mode_key;
     }
+    plan.refresh_period = refresh;
     plan.refresh_phase_known = phase_known;
     if (refresh <= 0) return Advance(plan, now, period, ticks_per_ms);
     const int64_t earliest = now + static_cast<int64_t>(plan.latency);
+    const auto boundary = [phase, refresh](int64_t t) {
+        const int64_t delta = t - phase;
+        // C++ truncation toward zero already rounds negative deltas up.
+        return phase + (delta > 0 ? (delta + refresh - 1) / refresh : delta / refresh) * refresh;
+    };
     if (!plan.active) {
-        const int64_t delta = std::max<int64_t>(0, earliest - phase);
-        const int64_t target = phase + ((delta + refresh - 1) / refresh) * refresh;
-        plan.target = target;
+        plan.ideal_target = earliest;
+        plan.target = boundary(earliest);
         plan.active = true;
-        plan.planned[plan.planned_next] = {target, now};
+        plan.planned[plan.planned_next] = {plan.target, now};
         plan.planned_next = (plan.planned_next + 1) % 64;
         return 0;
     }
-    const int64_t needed = std::max(period, earliest - plan.target);
-    const int64_t step = ((needed + refresh - 1) / refresh) * refresh;
-    plan.target += step;
+    plan.ideal_target = std::max(plan.ideal_target + std::max(period, refresh), earliest);
+    const int64_t next = std::max(boundary(plan.ideal_target), boundary(plan.target + refresh / 2));
+    const int64_t step = next - plan.target;
+    plan.target = next;
     if (step < 250.0 * ticks_per_ms) {
         plan.step = plan.step > 0.0 ? plan.step + kStepAverage * (step - plan.step) : step;
     }
@@ -149,12 +157,12 @@ inline int64_t AdvanceRefresh(Plan& plan, int64_t now, int64_t period, double ti
 // Feed the reports for previous frames before choosing this update's target.
 template <typename FeedReports, typename ReadPeriod>
 int64_t Update(Plan& plan, int64_t now, double ticks_per_ms, FeedReports feed_reports,
-               ReadPeriod read_period, int64_t refresh = 0, int64_t phase = 0) {
+               ReadPeriod read_period, int64_t refresh = 0, int64_t phase = 0, int64_t mode = 0) {
     if (plan.latency <= 0.0) plan.latency = kLatencyStartMs * ticks_per_ms;
     feed_reports();
     plan.gpu_late_ms *= kGpuLateDecay;
     if (plan.sample_count >= kLatencySamplesToDecide) ChooseLatency(plan, Measure(plan), ticks_per_ms);
-    return AdvanceRefresh(plan, now, read_period(), ticks_per_ms, refresh, phase);
+    return AdvanceRefresh(plan, now, read_period(), ticks_per_ms, refresh, phase, mode);
 }
 
 }  // namespace mc::pacing::rules
