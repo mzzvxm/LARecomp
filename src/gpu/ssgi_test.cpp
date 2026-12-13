@@ -581,22 +581,31 @@ void LitRoadThicknessChecks() {
   twin::ChainInput input;
   input.width = width; input.height = height; input.tan_y = tan_y;
   input.radiance_cap = RadianceCap(2.0f, 0.3f, 1.0f);
-  input.depth = [](int, int y) {
+  // A sunlit green wall beside the road supplies actual coloured bounce. Its
+  // front edge is in front of the receiver and its bottom touches the road.
+  const auto wall_depth = [](int x, int y) {
+    const float dx = (2.0f * (float(x) + 0.5f) / width - 1.0f) * tan_y * width / height;
     const float dy = (1.0f - 2.0f * (float(y) + 0.5f) / height) * tan_y;
-    return dy < 0.0f ? std::min(-1.5f / dy, halo::kSky) : halo::kSky;
+    const float road = dy < 0.0f ? -1.5f / dy : halo::kSky;
+    const float z = dx > 0.0f ? 0.35f / dx : halo::kSky;
+    return z >= 3.0f && z <= 10.0f && dy * z >= -1.5f && dy * z <= 3.0f && z < road ? z : halo::kSky;
   };
-  input.colour = [](int, int) { return Rgb{0.4f, 0.4f, 0.4f}; };
+  input.depth = [&](int x, int y) {
+    const float dy = (1.0f - 2.0f * (float(y) + 0.5f) / height) * tan_y;
+    return std::min(dy < 0.0f ? -1.5f / dy : halo::kSky, wall_depth(x, y));
+  };
+  input.colour = [&](int x, int y) { return wall_depth(x, y) < halo::kSky ? Rgb{0.215f, 0.43f, 0.1075f} : Rgb{0.4f, 0.4f, 0.4f}; };
   const auto chains = twin::BuildChains(input, ao);
   const int x = width / 2, y = int((1.0f + 1.5f / (6.5f * tan_y)) * 0.5f * height);
   for (int i = 0; i < ssgi_level::kLevelCount; ++i) {
     const auto level = ssgi_level::Level(i);
     const auto& preset = ssgi_level::kPresets[i];
     const float chosen = ssgi_level::Thickness(level, -1.0);
-    Check(chosen > 0.0f && ssgi_level::Thickness(level, 0.0) == 0.0f &&
+    Check(chosen == 1.0f && ssgi_level::Thickness(level, 0.0) == 0.0f &&
           ssgi_level::Thickness(level, 9.0) == 4.0f, "bounce thickness uses its level, accepts zero and clamps the override");
     twin::GiParams gi;
     gi.ao = ao; gi.noise_lattice = 13; gi.far_reach = preset.reach; gi.far_steps = 2;
-    double net[2]{};
+    double net[2]{}, bounce[2]{};
     for (int frame = 0; frame < 13; ++frame) {
       gi.thickness = chosen;
       const auto finite = twin::GiMain(chains, gi, x, y, frame);
@@ -609,10 +618,15 @@ void LitRoadThicknessChecks() {
         in.bounce_radiance = j ? finite.bounce : solid.bounce;
         in.colour = {0.4f, 0.4f, 0.4f}; in.ambient = 0.3f; in.sun = 1.0f; in.sun_term = 1.0f;
         in.ao_part = ao_factor; in.strength = preset.strength; in.limit = preset.limit; in.cap = preset.cap;
-        net[j] += (ao_factor + BounceFactor(in).g) / 13.0;
+        const float light = BounceFactor(in).g;
+        bounce[j] += light / 13.0;
+        net[j] += (ao_factor + light) / 13.0;
       }
     }
-    std::printf("lit road %s: solid %.6f, thickness %.2f -> %.6f\n", ssgi_level::Name(level).data(), net[0], chosen, net[1]);
+    std::printf("lit road %s: solid net %.6f bounce %.6f, thickness %.2f net %.6f bounce %.6f\n",
+                ssgi_level::Name(level).data(), net[0], bounce[0], chosen, net[1], bounce[1]);
+    Check(bounce[1] > 0.0, std::string("lit road gathers bounce at ") + std::string(ssgi_level::Name(level)));
+    Check(net[1] < net[0], std::string("finite thickness reduces solid bounce at ") + std::string(ssgi_level::Name(level)));
     Check(net[1] <= 1.0 + 1e-5, std::string("lit road does not brighten at ") + std::string(ssgi_level::Name(level)));
   }
 }
