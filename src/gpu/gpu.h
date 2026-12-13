@@ -181,6 +181,7 @@ void OnGuestSwap(const uint8_t* base, uint32_t device, uint32_t front_buffer);
 // cam_trace. nullptr, the default, is off: a present then costs one load.
 struct PresentObservation {
   uint64_t guest_present = 0;
+  uint64_t update_seq = 0;
   uint32_t present_count = 0;      // GetLastPresentCount
   bool statistics = false;         // the four below are valid
   uint32_t on_screen_present = 0;  // DXGI_FRAME_STATISTICS::PresentCount
@@ -202,6 +203,7 @@ void SetPresentObserver(PresentObserver observer);
 // `qpc`, and the render thread holds the swap chain's present until then (after
 // the frame's GPU work is submitted and the guest released). 0 = when ready.
 void SetNextPresentTarget(int64_t qpc);
+void SetNextPresentUpdate(uint64_t seq);
 // Capture mode: the same mailbox for a tag the present record carries to the render thread
 // (mc_engine/cinematic/capture_mode.h: the update the frame shows, and whether it is a frame of the capture take; the hand-over of the
 // frame stamped it). Guest render thread, inside D3DDevice_Swap before OnGuestSwap. 0 = none.
