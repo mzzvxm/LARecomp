@@ -12,6 +12,8 @@
 // ===========================================================================
 
 #include <cstdint>
+#include <vector>
+#include <cwchar>
 
 #include <plume_render_interface.h>
 
@@ -59,6 +61,50 @@ inline uint32_t ReadDisplayRefreshHz(plume::RenderWindow window) {
   (void)window;
   return 0;
 #endif
+}
+
+// Keep the fractional rate for frame pacing. The older integer API remains
+// available to settings that use a whole-number frame rate.
+struct DisplayRefreshRate {
+  uint32_t numerator = 0;
+  uint32_t denominator = 1;
+};
+
+inline DisplayRefreshRate ReadDisplayRefreshRate(plume::RenderWindow window) {
+#if defined(_WIN32)
+  const HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+  MONITORINFOEXW info{};
+  info.cbSize = sizeof(info);
+  UINT32 paths_count = 0, modes_count = 0;
+  if (monitor && GetMonitorInfoW(monitor, &info) &&
+      GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &paths_count, &modes_count) == ERROR_SUCCESS) {
+    std::vector<DISPLAYCONFIG_PATH_INFO> paths(paths_count);
+    std::vector<DISPLAYCONFIG_MODE_INFO> modes(modes_count);
+    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &paths_count, paths.data(), &modes_count,
+                           modes.data(), nullptr) == ERROR_SUCCESS) {
+      for (UINT32 i = 0; i < paths_count; ++i) {
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME source{};
+        source.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+        source.header.size = sizeof(source);
+        source.header.adapterId = paths[i].sourceInfo.adapterId;
+        source.header.id = paths[i].sourceInfo.id;
+        const auto rate = paths[i].targetInfo.refreshRate;
+        if (DisplayConfigGetDeviceInfo(&source.header) == ERROR_SUCCESS &&
+            std::wcscmp(source.viewGdiDeviceName, info.szDevice) == 0 &&
+            rate.Numerator && rate.Denominator) {
+          return {rate.Numerator, rate.Denominator};
+        }
+      }
+    }
+  }
+#elif defined(PLUME_SDL_VULKAN_ENABLED)
+  const SDL_DisplayID display = window ? SDL_GetDisplayForWindow(window) : 0;
+  const SDL_DisplayMode* mode = display ? SDL_GetCurrentDisplayMode(display) : nullptr;
+  if (mode && mode->refresh_rate_numerator > 0 && mode->refresh_rate_denominator > 0) {
+    return {uint32_t(mode->refresh_rate_numerator), uint32_t(mode->refresh_rate_denominator)};
+  }
+#endif
+  return {ReadDisplayRefreshHz(window), 1};
 }
 
 }  // namespace mcla::gpu

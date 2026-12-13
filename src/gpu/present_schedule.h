@@ -33,10 +33,16 @@ namespace mcla::gpu {
 int64_t QpcNow();
 int64_t QpcFrequency();
 
+constexpr int64_t RefreshPeriodFromRate(int64_t frequency, uint32_t numerator, uint32_t denominator) {
+  return frequency > 0 && numerator && denominator
+             ? int64_t((uint64_t(frequency) * denominator + numerator / 2) / numerator) : 0;
+}
+
 // Published by the render thread for the update-thread planner. A zero phase
 // means that display statistics are unavailable (including Vulkan).
-void SetPacingRefresh(uint32_t hz);
+void SetPacingRefresh(uint32_t hz, int64_t nominal_period = 0);
 uint32_t PacingRefresh();
+uint32_t PacingRefreshMode();
 int64_t PacingRefreshPhase(int64_t now);
 int64_t PacingRefreshPeriod(int64_t now);
 
@@ -46,7 +52,8 @@ struct RefreshMeasurement {
   uint32_t count = 0;
   int64_t time = 0;
   int64_t period = 0;
-  int64_t Observe(uint32_t hz, uint32_t refresh_count, int64_t qpc, int64_t frequency) {
+  int64_t Observe(uint32_t hz, uint32_t refresh_count, int64_t qpc, int64_t frequency,
+                  int64_t nominal_period = 0) {
     if (!hz || qpc <= 0) { *this = {}; return 0; }
     if (mode != hz || !time || qpc < time || qpc - time > 2 * frequency) {
       mode = hz; count = refresh_count; time = qpc; period = 0; return 0;
@@ -54,8 +61,8 @@ struct RefreshMeasurement {
     const uint32_t elapsed = refresh_count - count;
     if (elapsed >= 30 && elapsed < 10000) {
       const int64_t measured = (qpc - time + elapsed / 2) / elapsed;
-      const int64_t nominal = frequency / hz;
-      period = measured > nominal / 2 && measured < nominal * 2 ? measured : 0;
+      const int64_t nominal = nominal_period > 0 ? nominal_period : frequency / hz;
+      period = measured >= nominal * 97 / 100 && measured <= nominal * 103 / 100 ? measured : 0;
       count = refresh_count; time = qpc;
     } else if (elapsed >= 10000) {
       count = refresh_count; time = qpc; period = 0;

@@ -32,6 +32,8 @@ std::atomic<uint32_t> g_report_head{0};  // next to write
 std::atomic<uint32_t> g_report_tail{0};  // next to read
 std::atomic<uint32_t> g_refresh_hz{0};
 std::atomic<int64_t> g_refresh_phase{0};
+std::atomic<int64_t> g_refresh_nominal{0};
+std::atomic<uint32_t> g_refresh_mode{0};
 std::atomic<int64_t> g_refresh_period{0};
 
 #if defined(_WIN32)
@@ -50,14 +52,19 @@ HANDLE QpcTimer() {
 
 }  // namespace
 
-void SetPacingRefresh(uint32_t hz) {
-  if (g_refresh_hz.load(std::memory_order_relaxed) != hz) {
+void SetPacingRefresh(uint32_t hz, int64_t nominal_period) {
+  if (hz && nominal_period <= 0) nominal_period = (QpcFrequency() + hz / 2) / hz;
+  if (g_refresh_hz.load(std::memory_order_relaxed) != hz ||
+      g_refresh_nominal.load(std::memory_order_relaxed) != nominal_period) {
     g_refresh_phase.store(0, std::memory_order_release);
     g_refresh_period.store(0, std::memory_order_release);
+    g_refresh_nominal.store(nominal_period, std::memory_order_release);
     g_refresh_hz.store(hz, std::memory_order_release);
+    g_refresh_mode.fetch_add(1, std::memory_order_release);
   }
 }
 uint32_t PacingRefresh() { return g_refresh_hz.load(std::memory_order_acquire); }
+uint32_t PacingRefreshMode() { return g_refresh_mode.load(std::memory_order_acquire); }
 int64_t PacingRefreshPhase(int64_t now) {
   const int64_t phase = g_refresh_phase.load(std::memory_order_acquire);
   return phase > 0 && now >= phase && now - phase < QpcFrequency() ? phase : 0;
@@ -67,7 +74,7 @@ int64_t PacingRefreshPeriod(int64_t now) {
   const uint32_t hz = PacingRefresh();
   if (!hz) return 0;
   const int64_t measured = PacingRefreshPhase(now) ? g_refresh_period.load(std::memory_order_acquire) : 0;
-  return measured > 0 ? measured : (QpcFrequency() + hz / 2) / hz;
+  return measured > 0 ? measured : g_refresh_nominal.load(std::memory_order_acquire);
 }
 
 int64_t QpcNow() {
@@ -237,7 +244,8 @@ void PresentSchedule::NoteOnScreen(uint32_t on_screen_present, int64_t on_screen
   const uint32_t hz = PacingRefresh();
   if (on_screen_present && on_screen_qpc > 0 && hz) {
     if (!g_refresh_phase.load(std::memory_order_acquire)) refresh_measurement_ = {};
-    const int64_t period = refresh_measurement_.Observe(hz, sync_refresh, on_screen_qpc, QpcFrequency());
+    const int64_t period = refresh_measurement_.Observe(hz, sync_refresh, on_screen_qpc, QpcFrequency(),
+                                                         g_refresh_nominal.load(std::memory_order_acquire));
     g_refresh_period.store(period, std::memory_order_release);
     g_refresh_phase.store(on_screen_qpc, std::memory_order_release);
   }
