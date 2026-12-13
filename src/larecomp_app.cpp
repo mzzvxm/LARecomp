@@ -774,8 +774,7 @@ rex::Result<void> LarecompApp::OnInit() {
   InstallTerminationSignals();  // Linux: from here on, before the long steps (the boot build pumps the frame loop and ends on a quit)
   MoveUserDataIfNeeded();
 
-  // log flush: a warning flushed the file at once, so a repeating warning cost a disk write each time (0.10 comment).
-  // CHECK: ILogger has no flush_on level: log.flush_interval (hot) covers it.
+  // Errors flush immediately; other lines are flushed by the one-second logger timer.
   larecomp::InitDebugMenu();  // the command line, the environment and larecomp.toml are all read by now
   // The game's language: LARecomp's `language` choice becomes the console's user language before the title launches
   // (kernel.user_language is kLockedInGame: writable until then). Needs the player's `language` line, so not before OnInit.

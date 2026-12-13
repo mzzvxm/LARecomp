@@ -118,6 +118,7 @@ void InitLarecompLogging() {
   // Keep ordinary player logs small. CPU and GPU keep their own info levels when the general level is raised;
   // the crash handler always retains its trace lines.
   set(rex::SettingLayer::kTitle, "log.level", "info");
+  set(rex::SettingLayer::kTitle, "log.flush_level", "error");
   set(rex::SettingLayer::kTitle, "log.pattern", kLinePattern);
   set(rex::SettingLayer::kTitle, "log.categories.cpu", "info");
   set(rex::SettingLayer::kTitle, "log.categories.gpu", "info");
