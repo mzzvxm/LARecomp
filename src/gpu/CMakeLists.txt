@@ -205,6 +205,19 @@ add_executable(larecomp_ssgi_stable_test EXCLUDE_FROM_ALL ssgi_stable_test.cpp)
 # Quarter trace sizing, history and bilateral filter math, plus shader and render wiring.
 #   cmake --build <build dir> --target larecomp_ssgi_quarter_test, then run src/gpu/larecomp_ssgi_quarter_test <src/gpu dir>.
 add_executable(larecomp_ssgi_quarter_test EXCLUDE_FROM_ALL ssgi_quarter_test.cpp)
+# Exercise the actual GI image preparation with a fake allocation backend.
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/ao.cpp" _gi_source)
+string(FIND "${_gi_source}" "bool AmbientOcclusion::EnsureGiImages(const Plan& plan) {" _gi_start)
+string(FIND "${_gi_source}" "void AmbientOcclusion::ReleaseGiImages() {" _gi_end)
+if(_gi_start LESS 0 OR _gi_end LESS _gi_start)
+  message(FATAL_ERROR "Cannot locate GI image preparation")
+endif()
+math(EXPR _gi_length "${_gi_end} - ${_gi_start}")
+string(SUBSTRING "${_gi_source}" ${_gi_start} ${_gi_length} _gi_body)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/ao_gi_images_test_body.inc" "${_gi_body}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/ao.cpp")
+add_executable(larecomp_ao_gi_images_test EXCLUDE_FROM_ALL ao_gi_images_test.cpp)
+target_include_directories(larecomp_ao_gi_images_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 # The cheaper forms of the occlusion's and the bounce light's shader maths (ao_fast.h: the polynomial acos and its error in sectors, the
 # blur's one exponential, the variants' counts; on the twins of the passes the cheaper arithmetic against before; given the src/gpu folder
 # it also checks that the shaders', CMake's and ao.cpp's constants are the header's) likewise:
