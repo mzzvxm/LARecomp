@@ -744,7 +744,7 @@ void CheckShader(const std::string& dir) {
     ++flag_count;
   }
   Check(rule_count == 2 && flag_count == 2, "ao_main_ps.hlsl applies the traced term in both variants: the plain pass and the bounce light's");
-  const size_t gi_begin = main_ps.find("#if AO_GI\n\nstatic const uint kSectors");
+  const size_t gi_begin = main_ps.find("#if AO_GI || AO_BITMASK\n\nstatic const uint kSectors");
   const size_t gi_end = main_ps.find("#else  // !AO_GI");
   const size_t gi_rule = main_ps.find("visibility = min(visibility, AoTracedVisibility(pixel));");
   const size_t gi_return = main_ps.find("return float4(visibility, bounce);");
