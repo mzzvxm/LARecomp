@@ -2111,3 +2111,6 @@ endif()
 add_executable(larecomp_draw_stats_test EXCLUDE_FROM_ALL ../mc_engine/core/draw_stats_test.cpp)
 target_include_directories(larecomp_draw_stats_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
 
+# Build and run to check constant bank address selection.
+add_executable(larecomp_draw_bank_address_test EXCLUDE_FROM_ALL draw_bank_address_test.cpp)
+target_include_directories(larecomp_draw_bank_address_test PRIVATE ${CMAKE_SOURCE_DIR}/src)

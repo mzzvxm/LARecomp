@@ -32,6 +32,7 @@
 #include "draw_be_words.h"
 #include "draw_decode.h"
 #include "draw_constant_copy.h"
+#include "draw_bank_address.h"
 #include "draw_delta_indices.h"
 #include "draw_layout_once.h"
 #include "gather_constant_bank.h"
@@ -821,8 +822,12 @@ void GuestCapture::WriteDraw(const uint8_t* base, uint32_t device, const DrawCap
   }
 
   DeviceState& state = *c.state;
-  const uint8_t* vs_bank = DeviceBytes(base, device, guest::kDevVsConstantBank);
-  const uint8_t* ps_bank = DeviceBytes(base, device, guest::kDevPsConstantBank);
+  const uint8_t* vs_bank = DrawBankAddress(c.vs_block_count, c.bank_check, [&] {
+    return DeviceBytes(base, device, guest::kDevVsConstantBank);
+  });
+  const uint8_t* ps_bank = DrawBankAddress(c.ps_block_count, c.bank_check, [&] {
+    return DeviceBytes(base, device, guest::kDevPsConstantBank);
+  });
   CopyDrawDeltaIndices(payload + layout.vs_indices, c.vs_blocks.data(), c.vs_block_count);
   CopyDrawDeltaIndices(payload + layout.ps_indices, c.ps_blocks.data(), c.ps_block_count);
   static_assert(guest::kConstantBlockBytes == kDrawConstantBlockBytes);
