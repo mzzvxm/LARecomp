@@ -1,4 +1,5 @@
 #include "gather_constant_bank.h"
+#include "collect_deltas.h"
 
 #include <array>
 #include <cstdint>
@@ -35,9 +36,14 @@ int main() {
       actual.indices.fill(0xa5);
       Collect(expected, valid, verify, dirty, changed);
       int calls = 0;
+      std::array<uint8_t, 64 * 64> bank{}, shadow{};
+      for (uint32_t i = 0; i < 64; ++i) {
+        if (changed & (uint64_t(1) << (63 - i))) bank[i * 64] = 1;
+      }
       GatherConstantBank(valid, verify, dirty, actual.count, [&] {
         ++calls;
-        Collect(actual, valid, verify, dirty, changed);
+        mcla::gpu::CollectDeltas(bank.data(), shadow.data(), valid, dirty, verify,
+                                 actual.indices, actual.count, actual.masked, actual.unmasked);
       });
       const bool empty_fast_path = valid && !verify && dirty == 0;
       if (!(expected == actual) || calls != (empty_fast_path ? 0 : 1)) {

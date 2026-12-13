@@ -3,7 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#if defined(_M_X64) || defined(__x86_64__)
+#if (defined(_M_X64) || defined(__x86_64__)) && !defined(MCLA_DRAW_BE_FORCE_SCALAR)
 #include <emmintrin.h>
 #endif
 
@@ -12,7 +12,7 @@ namespace mcla::gpu {
 // The input is a guest byte window and the output is a separate record.
 inline void CopyDrawBeWords(uint32_t* out, const uint8_t* input, size_t count) {
   size_t i = 0;
-#if defined(_M_X64) || defined(__x86_64__)
+#if (defined(_M_X64) || defined(__x86_64__)) && !defined(MCLA_DRAW_BE_FORCE_SCALAR)
   for (; count - i >= 4; i += 4) {
     const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(input + 4 * i));
     const __m128i bytes = _mm_or_si128(_mm_srli_epi16(v, 8), _mm_slli_epi16(v, 8));
