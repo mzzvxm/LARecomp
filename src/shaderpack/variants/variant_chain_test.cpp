@@ -72,7 +72,20 @@ void TestWord() {
 void TestTable_() {
   const char* why = nullptr;
   Check(chain::TableIsValid(chain::kFeatures, &why), std::string("the built-in table is valid ") + (why ? why : ""));
-  Check(chain::kFeatureCount == 15, "fifteen built-in features");
+  Check(chain::kFeatureCount == 17, "seventeen built-in features");
+  {
+    const uint32_t hdr = chain::FeatureBit(sp::kFeatureHdrScene);
+    const uint32_t curve = chain::FeatureBit(sp::kFeatureToneCurve);
+    const uint32_t capture = chain::FeatureBit(sp::kFeatureToneCapture);
+    Check(sp::kFeatureToneCurve == 17 && chain::CanCompose(hdr | curve), "tone curve feature 17 composes with HDR");
+    Check(chain::OffsetOf(curve, sp::kFeatureToneCurve) == 608 &&
+              chain::OffsetOf(hdr | curve, sp::kFeatureHdrScene) == 608 &&
+              chain::OffsetOf(hdr | curve, sp::kFeatureToneCurve) == 624,
+          "the composed HDR and curve constant blocks do not overlap");
+    Check(sp::kFeatureToneCapture == 18 && chain::CanCompose(hdr | curve | capture) &&
+              chain::OffsetOf(hdr | curve | capture, sp::kFeatureToneCapture) == 640,
+          "capture feature 18 composes with HDR and curve after their constants");
+  }
   {
     const chain::FeatureInfo* city_row = chain::Find(sp::kFeatureCarChromeCity);
     Check(sp::kFeatureCarChromeCity == 13 && city_row && city_row->name == "car_chrome_city" && city_row->stage == chain::Stage::kPixel && city_row->constants_bytes == 0 && !city_row->spec_twin &&
@@ -113,7 +126,8 @@ void TestTable_() {
   } expect[] = {{sp::kFeatureHdrScene, 16, false},  {sp::kFeatureBloomGauss, 0, false}, {sp::kFeatureEnvMap, 0, false},  {sp::kFeatureShadowFilter, 16, false},
                 {sp::kFeatureGlowSoft, 0, false},   {sp::kFeatureCarSelfRefl, 112, false}, {sp::kFeatureLuminanceScale, 0, false},
                 {sp::kFeatureCarChrome, 112, false}, {sp::kFeatureUiSharp, 16, true},   {sp::kFeatureHeadlight, 1072, true}, {sp::kFeatureGBuffer, 48, true},
-                {sp::kFeatureCarChromeCity, 0, false}, {sp::kFeatureRoadMirrorBlur, 0, true}, {sp::kFeatureGlowNeutral, 0, true}};
+                {sp::kFeatureCarChromeCity, 0, false}, {sp::kFeatureRoadMirrorBlur, 0, true}, {sp::kFeatureGlowNeutral, 0, true},
+                {sp::kFeatureToneCurve, 16, false}, {sp::kFeatureToneCapture, 16, false}};
   for (const auto& e : expect) {
     const chain::FeatureInfo* row = chain::Find(e.feature);
     Check(row && row->constants_bytes == e.bytes && row->spec_twin == e.twin && row->stage == chain::Stage::kPixel, "row of feature " + std::to_string(e.feature));
@@ -122,6 +136,9 @@ void TestTable_() {
   // pixel stage of the table needs a vertex stage (needs_vs): the G-buffer's pixel words read the vertex stage's export where it is and take a derivative normal where it is not.
   for (const chain::FeatureInfo& row : chain::kFeatures) {
     uint32_t partner = 0;
+    if (row.feature == sp::kFeatureHdrScene) partner = chain::FeatureBit(sp::kFeatureToneCurve) | chain::FeatureBit(sp::kFeatureToneCapture);
+    if (row.feature == sp::kFeatureToneCurve) partner = chain::FeatureBit(sp::kFeatureHdrScene) | chain::FeatureBit(sp::kFeatureToneCapture);
+    if (row.feature == sp::kFeatureToneCapture) partner = chain::FeatureBit(sp::kFeatureHdrScene) | chain::FeatureBit(sp::kFeatureToneCurve);
     if (row.feature == sp::kFeatureCarSelfRefl) partner = chain::FeatureBit(sp::kFeatureGBuffer);
     if (row.feature == sp::kFeatureHeadlight) partner = chain::FeatureBit(sp::kFeatureGBuffer) | chain::FeatureBit(sp::kFeatureRoadMirrorBlur);
     if (row.feature == sp::kFeatureRoadMirrorBlur) partner = chain::FeatureBit(sp::kFeatureGBuffer) | chain::FeatureBit(sp::kFeatureHeadlight);
@@ -194,22 +211,29 @@ void TestLayout() {
           std::string(row.name) + " alone is at byte 608");
     Check(chain::OffsetOf(chain::FeatureBit(row.feature), row.feature) == (row.constants_bytes ? 608u : 0u), std::string(row.name) + ": OffsetOf alone");
   }
-  // Every subset of the built-in features: dense, in order, 16 byte aligned, never overlapping, total as the sum.
+  // Every subset of the earlier feature bits, with and without each tone stage:
+  // dense, ordered, 16-byte aligned, and never overlapping.
   bool all_disjoint = true;
   bool all_dense = true;
   const uint32_t all = (1u << (sp::kFeatureGlowNeutral + 1)) - 1;  // every subset of the built-in feature bits (11 is reserved)
-  for (uint32_t set = 0; set <= all; ++set) {
-    const chain::ConstantsLayout layout = chain::LayoutConstants(set);
-    all_disjoint &= Disjoint(layout);
-    uint32_t sum = 608;
-    for (const chain::FeatureInfo& row : chain::kFeatures) {
-      if ((set & chain::FeatureBit(row.feature)) != 0) sum += row.constants_bytes;
+  for (uint32_t lower = 0; lower <= all; ++lower) {
+    for (bool tone_curve : {false, true}) {
+      for (bool tone_capture : {false, true}) {
+        const uint32_t set = lower | (tone_curve ? chain::FeatureBit(sp::kFeatureToneCurve) : 0) |
+                             (tone_capture ? chain::FeatureBit(sp::kFeatureToneCapture) : 0);
+        const chain::ConstantsLayout layout = chain::LayoutConstants(set);
+        all_disjoint &= Disjoint(layout);
+        uint32_t sum = 608;
+        for (const chain::FeatureInfo& row : chain::kFeatures) {
+          if ((set & chain::FeatureBit(row.feature)) != 0) sum += row.constants_bytes;
+        }
+        all_dense &= layout.total_bytes == sum && layout.total_bytes <= chain::MaxConstantsBytes();
+      }
     }
-    all_dense &= layout.total_bytes == sum && layout.total_bytes <= chain::MaxConstantsBytes();
   }
-  Check(all_disjoint, "no two blocks overlap in any of the 16384 subsets of the table's feature bits");
+  Check(all_disjoint, "no two blocks overlap in any tested subset of the table's feature bits");
   Check(all_dense, "the layouts are dense: shared constants plus the blocks of the active features, never more than MaxConstantsBytes");
-  Check(chain::MaxConstantsBytes() == 608 + 16 + 16 + 112 + 112 + 16 + 1072 + 48, "the most a draw uploads is every block of the table");
+  Check(chain::MaxConstantsBytes() == 608 + 16 + 16 + 112 + 112 + 16 + 1072 + 48 + 16 + 16, "the most a draw uploads is every block of the table");
 
   // A table of 31 features with blocks of different sizes, random subsets (a fixed generator).
   std::vector<chain::FeatureInfo> wide;
@@ -606,15 +630,18 @@ void TestPackFile() {
   add(0x20, chain::SoloWord(sp::kFeatureUiSharp), false, "DXBC-two", "spirv-two");
   add(0x20, chain::Word(chain::FeatureBit(sp::kFeatureUiSharp), 1), false, "DXBC-twin", "spirv-twin");
   add(0x30, chain::SoloWord(sp::kFeatureHdrScene), false, "DXBC-hdr", "spirv-hdr");
+  add(0x30, chain::SoloWord(sp::kFeatureToneCurve), false, "DXBC-tone", "spirv-tone");
   std::stable_sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
     return sp::variant_pack_detail::SortKey(a.vertex(), a.variant, a.key) < sp::variant_pack_detail::SortKey(b.vertex(), b.variant, b.key);
   });
   entries[0].vs_keys[0] = 0xAAAA;
+  entries[0].tone_registers = sp::variant_pack_detail::ToneRegisters(0, 255, 129);
+  entries.back().tone_registers = entries[0].tone_registers;
   std::vector<uint8_t> bytes;
   std::string error;
   Check(sp::LayOutVariantPack(entries, sp::kDxil | sp::kSpirv, sp::kPackVersion, &Fnv, &bytes, &error), "the pack is laid out: " + error);
   Check(bytes.size() >= sp::kVariantPackHeaderBytes + entries.size() * sp::kVariantPackEntryBytes, "header and entries, then blobs");
-  Check(std::string(bytes.begin(), bytes.begin() + 4) == "MSHV" && bytes[4] == 3, "magic MSHV and version 3");
+  Check(std::string(bytes.begin(), bytes.begin() + 4) == "MSHV" && bytes[4] == 5, "magic MSHV and version 5");
   // Shared blobs are one copy: the file is smaller than the sum of the blobs.
   size_t blob_sum = 0;
   for (const auto& e : entries) blob_sum += e.dxil.size() + e.spirv.size();
@@ -629,7 +656,7 @@ void TestPackFile() {
   for (size_t i = 0; same && i < entries.size(); ++i) {
     const sp::VariantPackEntry& got = parsed.entries[i];
     same &= got.key == entries[i].key && got.variant == entries[i].variant && got.flags == entries[i].flags && got.vs_keys == entries[i].vs_keys &&
-            got.vs_features == entries[i].vs_features;
+            got.vs_features == entries[i].vs_features && got.tone_registers == entries[i].tone_registers;
     same &= got.spirv.size == entries[i].spirv.size() && got.spirv.fnv == Fnv(entries[i].spirv.data(), entries[i].spirv.size());
     same &= std::equal(entries[i].spirv.begin(), entries[i].spirv.end(), bytes.begin() + got.spirv.offset);
     same &= std::equal(entries[i].dxil.begin(), entries[i].dxil.end(), bytes.begin() + got.dxil.offset);
@@ -647,9 +674,15 @@ void TestPackFile() {
     std::vector<uint8_t> v2 = bytes;  // a version 2 header on 80 byte entries
     v2[4] = 2;
     refused(v2, "another version of the variant pack", "version 2");
+    std::vector<uint8_t> v3 = bytes;
+    v3[4] = 3;
+    refused(v3, "another version of the variant pack", "version 3");
     std::vector<uint8_t> v4 = bytes;
     v4[4] = 4;
-    refused(v4, "another version of the variant pack", "version 4 (a newer build's)");
+    refused(v4, "another version of the variant pack", "version 4");
+    std::vector<uint8_t> v6 = bytes;
+    v6[4] = 6;
+    refused(v6, "another version of the variant pack", "version 6 (a newer build's)");
     std::vector<uint8_t> contract = bytes;
     contract[16] = 1;
     refused(contract, "constants contract 1", "contract 1");
@@ -671,6 +704,18 @@ void TestPackFile() {
     refused(only_spirv, "format this backend reads", "no DXIL in the file", need_dxil);
     std::vector<uint8_t> word_one = bytes;  // the first entry's word -> 1 (the main pack's)
     const size_t first = sp::kVariantPackHeaderBytes;
+    std::vector<uint8_t> bad_tone = bytes;
+    bad_tone[first + 54] &= ~1u;  // Register bytes without the presence flag.
+    refused(bad_tone, "invalid tone register metadata", "registers without a presence flag");
+    bad_tone = bytes;
+    bad_tone[first + 55] |= 2;
+    refused(bad_tone, "invalid tone register metadata", "unknown metadata bits");
+    bad_tone = bytes;
+    const size_t tone = first + (entries.size() - 1) * sp::kVariantPackEntryBytes;
+    bad_tone[tone + 52] = 1;
+    refused(bad_tone, "inconsistent tone registers", "inconsistent registers for one shader");
+    bad_tone[tone + 52] = bad_tone[tone + 53] = bad_tone[tone + 54] = bad_tone[tone + 55] = 0;
+    refused(bad_tone, "invalid tone register metadata", "missing tone registers");
     word_one[first + 40] = 1;
     word_one[first + 41] = word_one[first + 42] = word_one[first + 43] = 0;
     refused(word_one, "the main pack's", "a word that is the main pack's");
@@ -679,6 +724,7 @@ void TestPackFile() {
     unknown[first + 41] = 0;
     unknown[first + 42] = 0;
     unknown[first + 43] = 0x02;  // bit 25 of the word is feature 24
+    unknown[first + 52] = unknown[first + 53] = unknown[first + 54] = unknown[first + 55] = 0;  // No tone feature remains.
     refused(unknown, "does not know", "an unknown feature");
     std::vector<uint8_t> flags = bytes;
     flags[first + 44] = 0x04;
@@ -711,6 +757,17 @@ void TestPackFile() {
     std::swap(wrong[0], wrong[2]);
     std::vector<uint8_t> file;
     Check(!sp::LayOutVariantPack(wrong, sp::kDxil, sp::kPackVersion, &Fnv, &file, &error), "the writer refuses entries out of order");
+  }
+  {
+    std::vector<sp::VariantPackNewEntry> wrong = entries;
+    std::vector<uint8_t> file;
+    wrong[0].tone_registers = 1;
+    Check(!sp::LayOutVariantPack(wrong, sp::kDxil, sp::kPackVersion, &Fnv, &file, &error),
+          "the writer refuses register bytes without the presence flag");
+    wrong[0].tone_registers = sp::variant_pack_detail::ToneRegisters(0, 0, 0);
+    wrong[0].flags = sp::kVariantEntryVertex;
+    Check(!sp::LayOutVariantPack(wrong, sp::kDxil, sp::kPackVersion, &Fnv, &file, &error),
+          "the writer refuses tone metadata on a vertex shader");
   }
   // Too many variants of one shader.
   {

@@ -95,7 +95,7 @@ struct FeatureInfo {
 // shaderpack/variants/variant_overlap_test.cpp checks it on the retail text), so every one is built alone, as before; the G-buffer's stage is the exception below.
 // A feature that is added here and composes lists the partners in BOTH rows.
 inline constexpr FeatureInfo kFeatures[] = {
-    {kFeatureHdrScene, "hdr_scene", Stage::kPixel, 16, 0, false, 0},
+    {kFeatureHdrScene, "hdr_scene", Stage::kPixel, 16, FeatureBit(kFeatureToneCurve) | FeatureBit(kFeatureToneCapture), false, 0},
     {kFeatureBloomGauss, "bloom_gauss", Stage::kPixel, 0, 0, false, 0},
     {kFeatureEnvMap, "env_map", Stage::kPixel, 0, 0, false, 0},
     {kFeatureShadowFilter, "shadow_filter", Stage::kPixel, 16, 0, false, 0},
@@ -127,6 +127,8 @@ inline constexpr FeatureInfo kFeatures[] = {
     {kFeatureCarChromeCity, "car_chrome_city", Stage::kPixel, 0, FeatureBit(kFeatureCarChrome) | FeatureBit(kFeatureGBuffer), false, 0},
     {kFeatureRoadMirrorBlur, "road_mirror_blur", Stage::kPixel, 0, FeatureBit(kFeatureHeadlight) | FeatureBit(kFeatureGBuffer), true, 0},
     {kFeatureGlowNeutral, "glow_neutral", Stage::kPixel, 0, 0, true, 0},
+    {kFeatureToneCurve, "tone_curve", Stage::kPixel, 16, FeatureBit(kFeatureHdrScene) | FeatureBit(kFeatureToneCapture), false, 0},
+    {kFeatureToneCapture, "tone_capture", Stage::kPixel, 16, FeatureBit(kFeatureHdrScene) | FeatureBit(kFeatureToneCurve), false, 0},
 };
 
 constexpr size_t kFeatureCount = sizeof(kFeatures) / sizeof(kFeatures[0]);

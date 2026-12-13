@@ -40,7 +40,7 @@
 // specialization constant cannot change.
 //
 // Shader variants: a second, optional file next to the pack (in the folder the main pack came
-// from, folder()), mcla_shaders_variants.v3.pack, built from the same HLSL tree (the layout is in
+// from, folder()), mcla_shaders_variants.v5.pack, built from the same HLSL tree (the layout is in
 // shaderpack/pack_format.h; the builder is src/shaderpack's variant step, variant_pack.h: it works on the
 // game's translated shaders, none of it is part of the game's content). It carries, for shaders the
 // renderer can draw with another version of their text, a blob per backend of that version, keyed by the
@@ -194,6 +194,7 @@ class ShaderStore {
     // themselves, composed ones and spec variant 1 twins included (at most kMaxWordsPerShader), `needs[i]` the vertex features
     // the pixel shader's word i wants its draw's vertex shader to have.
     uint32_t features = 0;
+    uint32_t tone_registers = 0;  // packed white and gamma pixel-bank registers, or zero when absent
     uint8_t word_count = 0;
     uint32_t words[larecomp::shaderpack::chain::kMaxWordsPerShader] = {};
     uint32_t needs[larecomp::shaderpack::chain::kMaxWordsPerShader] = {};
@@ -218,6 +219,7 @@ class ShaderStore {
     // The vertex shaders the variant is drawn with (the ones whose outputs it reads: 0 = none).
     uint64_t vs_keys[kVariantVertexShaders] = {};
     uint32_t vs_features = 0;  // a pixel shader's: the vertex features its draw's vertex shader must have
+    uint32_t tone_registers = 0;
     bool vertex = false;
     Blob dxil;
     Blob spirv;

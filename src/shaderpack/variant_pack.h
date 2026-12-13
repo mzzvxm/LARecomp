@@ -8,7 +8,7 @@
 // variant is not written by hand: it is the HLSL the translator makes of the game's shader with a few
 // anchored text edits, so its sampling, constants, grade and encode are the game's own.
 //
-// One pack, mcla_shaders_variants.v3.pack (MSHV v3, pack_format.h), holds every variant: one entry per
+// One pack, mcla_shaders_variants.v5.pack (MSHV v5, pack_format.h), holds every variant: one entry per
 // (variant word, shader identity), with the DXIL and the SPIR-V blob. A variant is a STAGE of the transform chain
 // (variant_chain.h): a VariantDef. A shader can have the edits of several stages at once (a composed shader: the stages
 // applied one after the other in chain order, each on the text the one before left), and a vertex shader can have stages too.

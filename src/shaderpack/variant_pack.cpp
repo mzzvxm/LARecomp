@@ -54,6 +54,9 @@
 #include "shaderpack/variants/glow_soft.h"
 #include "shaderpack/variants/headlight.h"
 #include "shaderpack/variants/hdr_scene.h"
+#include "shaderpack/variants/hdr_scene_views.h"
+#include "shaderpack/variants/tone_curve_normal.h"
+#include "shaderpack/variants/tone_capture.h"
 #include "shaderpack/variants/luminance_scale.h"
 #include "shaderpack/variants/road_mirror_blur.h"
 #include "shaderpack/variants/shadow_filter.h"
@@ -62,6 +65,12 @@
 namespace larecomp::shaderpack {
 
 namespace {
+
+#ifdef LARECOMP_HDR_HLSLI_EMBEDDED
+const unsigned char kViewShoulder[] = {
+#include "hdr_hlsli_bytes.inc"
+};
+#endif
 
 // By identity first; when the game is not the retail one, by name, which has to be unique.
 // The name fallback looks in every container read (the Python builder looked in the executable's
@@ -444,6 +453,7 @@ class VariantStepImpl final : public VariantStep {
       uint32_t set = 0;
       std::string name;
       std::vector<std::pair<uint32_t, size_t>> words;  // (spec bit 0 or 1, job)
+      uint32_t tone_registers = 0;
     };
     std::vector<StageCompile> jobs;
     std::map<std::string, size_t> job_of;  // by the text and the spec mask
@@ -475,6 +485,14 @@ class VariantStepImpl final : public VariantStep {
         std::vector<uint32_t> specs = {0};
         if (translated.spec_mask != 0 && chain::HasTwin(set)) specs.push_back(translated.spec_mask);
         Planned plan_entry{first.key, first.vertex, set, first.source->name, {}};
+        if ((set & chain::FeatureBit(kFeatureToneCurve)) != 0) {
+          ToneParameterRegisters registers;
+          if (!ToneParameterRegistersFromHlsl(translated.hlsl, &registers)) {
+            left_out->push_back(first.source->name + ": tone parameter registers are missing or disagree between backends");
+            continue;
+          }
+          plan_entry.tone_registers = variant_pack_detail::ToneRegisters(uint8_t(registers.white), uint8_t(registers.gamma), uint8_t(registers.brightness));
+        }
         for (const uint32_t spec_mask : specs) {
           const std::string cache_key = text.hlsl + std::format("\n//spec {}", spec_mask);
           auto found = job_of.find(cache_key);
@@ -523,6 +541,7 @@ class VariantStepImpl final : public VariantStep {
         entry.flags = plan_entry.vertex ? kVariantEntryVertex : 0;
         entry.key = plan_entry.key;
         entry.vs_features = chain::VertexNeedsOf(plan_entry.set);
+        entry.tone_registers = plan_entry.tone_registers;
         entry.dxil = jobs[job].blobs.dxil;
         entry.spirv = jobs[job].blobs.spirv;
         entries->push_back(std::move(entry));
@@ -538,10 +557,12 @@ class VariantStepImpl final : public VariantStep {
     const std::filesystem::path temporary_path = larecomp::os::TempPathFor(final_path);
     {
       // Whatever variant pack is there was built beside a main pack that is being replaced (or from
-      // older edits): it must not be read while this step runs or when it fails. Nor the first and second
-      // versions' files, which nothing reads any more (the reader refuses a file of another version anyway).
+      // older edits): it must not be read while this step runs or when it fails. Remove older versioned
+      // files too; the reader refuses a file of another version.
       std::error_code ec;
       std::filesystem::remove(final_path, ec);
+      std::filesystem::remove(input.out_dir / kPreviousVariantPackFileName, ec);
+      std::filesystem::remove(input.out_dir / kPreviousToneVariantPackFileName, ec);
       std::filesystem::remove(input.out_dir / kLegacyHdrPackFileName, ec);
       std::filesystem::remove(input.out_dir / kLegacyVariantPackFileName, ec);
     }
@@ -754,10 +775,20 @@ std::vector<VariantDef> BuiltInVariants(std::vector<std::string>* left_out) {
   VariantDef hdr;
   std::string why;
   if (MakeHdrSceneVariant(&hdr, &why)) {
+#ifdef LARECOMP_HDR_HLSLI_EMBEDDED
+    AddHdrSceneViews(&hdr, std::string(reinterpret_cast<const char*>(kViewShoulder), sizeof(kViewShoulder) - 1));
+#endif
     variants.push_back(std::move(hdr));
   } else if (left_out) {
     left_out->push_back("hdr_scene: " + why);
   }
+  VariantDef tone;
+  if (MakeToneCurveVariant(&tone, &why)) {
+    variants.push_back(std::move(tone));
+  } else if (left_out) {
+    left_out->push_back("tone_curve: " + why);
+  }
+  variants.push_back(MakeToneCaptureVariant());
   variants.push_back(MakeBloomGaussVariant());
   variants.push_back(MakeEnvMapVariant());
   variants.push_back(MakeShadowFilterVariant());

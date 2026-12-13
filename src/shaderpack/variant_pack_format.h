@@ -2,7 +2,7 @@
 // ===========================================================================
 // LARecomp shader pack builder -- the variant pack's file layout, written and read
 // ===========================================================================
-// The layout itself is documented in pack_format.h (mcla_shaders_variants.v3.pack, MSHV version 3). This header is its two
+// The layout itself is documented in pack_format.h (mcla_shaders_variants.v5.pack, MSHV version 5). This header is its two
 // directions as pure functions on bytes: the builder (variant_pack.cpp) lays the file out with LayOutVariantPack, the renderer
 // (src/gpu/shaders.cpp ShaderStore::LoadVariants) reads it with ParseVariantPack, and the unit test round-trips them and feeds
 // the reader the files of other versions. Header only: no I/O, no compiler, no renderer.
@@ -40,7 +40,7 @@ struct VariantPackEntry {
   uint32_t variant = 0;      // the word
   uint32_t flags = 0;
   uint32_t vs_features = 0;  // the vertex features the draw's vertex shader must have
-  uint32_t reserved = 0;
+  uint32_t tone_registers = 0;
   VariantBlobRecord dxil;
   VariantBlobRecord spirv;
 
@@ -54,6 +54,7 @@ struct VariantPackNewEntry {
   uint32_t variant = 0;
   uint32_t flags = 0;
   uint32_t vs_features = 0;
+  uint32_t tone_registers = 0;
   std::vector<uint8_t> dxil;
   std::vector<uint8_t> spirv;
 
@@ -61,6 +62,21 @@ struct VariantPackNewEntry {
 };
 
 namespace variant_pack_detail {
+// The presence bit distinguishes valid zero registers from no metadata.
+inline constexpr uint32_t kToneRegistersPresent = 1u << 16;
+inline constexpr uint32_t kToneRegistersMask = (1u << 25) - 1;
+constexpr uint32_t ToneRegisters(uint8_t white, uint8_t gamma, uint8_t brightness) {
+  return kToneRegistersPresent | uint32_t(white) | (uint32_t(gamma) << 8) | (uint32_t(brightness) << 17);
+}
+constexpr bool ToneRegistersValid(uint32_t value) {
+  return value == 0 || ((value & ~kToneRegistersMask) == 0 && (value & kToneRegistersPresent) != 0);
+}
+constexpr bool ToneMetadataValid(bool vertex, uint32_t word, uint32_t value) {
+  const bool curve = chain::HasFeature(word, kFeatureToneCurve);
+  const bool hdr = chain::HasFeature(word, kFeatureHdrScene);
+  return ToneRegistersValid(value) && (!curve || value != 0) &&
+         (value == 0 || (!vertex && (curve || hdr)));
+}
 inline void Put32(std::vector<uint8_t>& out, uint32_t value) {
   for (int shift = 0; shift < 32; shift += 8) out.push_back(uint8_t(value >> shift));
 }
@@ -112,7 +128,11 @@ inline bool LayOutVariantPack(std::span<const VariantPackNewEntry> entries, uint
     Put32(*out, entry.variant);
     Put32(*out, entry.flags);
     Put32(*out, entry.vs_features);
-    Put32(*out, 0);  // reserved
+    if (!ToneMetadataValid(entry.vertex(), entry.variant, entry.tone_registers)) {
+      *error = "invalid tone register metadata";
+      return false;
+    }
+    Put32(*out, entry.tone_registers);
     for (const std::vector<uint8_t>* blob : {&entry.dxil, &entry.spirv}) {
       if (blob->empty()) {
         Put32(*out, 0);
@@ -207,6 +227,7 @@ inline bool ParseVariantPackTable(std::span<const uint8_t> bytes, uint64_t file_
   parsed.main_pack_version = main_version;
   parsed.entries.reserve(count);
   std::map<std::pair<bool, uint64_t>, uint32_t> words_of_shader;  // (vertex?, key) -> its entries
+  std::map<uint64_t, uint32_t> tone_registers_of_shader;
   for (uint32_t i = 0; i < count; ++i) {
     const uint8_t* e = bytes.data() + kVariantPackHeaderBytes + uint64_t(i) * kVariantPackEntryBytes;
     VariantPackEntry entry;
@@ -215,12 +236,18 @@ inline bool ParseVariantPackTable(std::span<const uint8_t> bytes, uint64_t file_
     entry.variant = Get32(e + 40);
     entry.flags = Get32(e + 44);
     entry.vs_features = Get32(e + 48);
-    entry.reserved = Get32(e + 52);
+    entry.tone_registers = Get32(e + 52);
     entry.dxil = {Get32(e + 56), Get32(e + 60), Get64(e + 64)};
     entry.spirv = {Get32(e + 72), Get32(e + 76), Get64(e + 80)};
     const std::string at = "entry " + std::to_string(i);
     if (entry.variant < kFirstPackedVariant) return fail(at + " has the variant word " + std::to_string(entry.variant) + ", which is the main pack's");
-    if ((entry.flags & ~kVariantEntryVertex) != 0 || entry.reserved != 0) return fail(at + " has flags this build does not know");
+    if ((entry.flags & ~kVariantEntryVertex) != 0) return fail(at + " has flags this build does not know");
+    if (!ToneMetadataValid(entry.vertex(), entry.variant, entry.tone_registers))
+      return fail(at + " has invalid tone register metadata");
+    if (entry.tone_registers != 0) {
+      const auto [it, inserted] = tone_registers_of_shader.emplace(entry.key, entry.tone_registers);
+      if (!inserted && it->second != entry.tone_registers) return fail(at + " has inconsistent tone registers");
+    }
     const uint32_t features = chain::FeaturesOf(entry.variant);
     for (uint32_t feature = 0; feature < kMaxFeatures; ++feature) {
       if ((features & chain::FeatureBit(feature)) != 0 && !chain::Find(feature, expect.table)) {

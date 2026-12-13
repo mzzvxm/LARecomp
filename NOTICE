@@ -11,6 +11,13 @@ SPIRV-Cross is Apache-2.0.
 Bend Studio screen-space shadows: Copyright 2023 Sony Interactive Entertainment,
 Apache-2.0. See thirdparty/bend-sss/LICENSE.txt.
 
+The ACES fitted tone curve is by Stephen Hill, from Baking Lab by MJP and
+David Neubelt, under the MIT licence. See LICENSES/bakinglab_mit.txt.
+The GT7 tone-mapping reference is Copyright (c) 2025 Polyphony Digital Inc.,
+under the MIT licence. See LICENSES/gt7_mit.txt.
+Minimal AgX is Copyright (c) 2024 Missing Deadlines (Benjamin Wrensch), under
+the MIT licence. See LICENSES/minimal_agx_mit.txt.
+
 The optional NVIDIA Real-Time Denoisers (NRD) build installs NRD-LICENSE.txt,
 ShaderMake-LICENSE.txt, ShaderMake-ThirdPartyLicenses.txt, MathLib-LICENSE.txt
 and DXC-LICENSE-LLVM.txt beside the local library in nrd/. On Windows that

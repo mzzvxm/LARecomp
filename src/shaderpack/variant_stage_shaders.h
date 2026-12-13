@@ -40,6 +40,7 @@
 #include "shaderpack/variant_pack.h"
 #include "shaderpack/variant_pack_format.h"
 #include "shaderpack/variant_shader_fate.h"
+#include "shaderpack/variants/tone_curve_registers.h"
 
 namespace larecomp::shaderpack {
 
@@ -107,6 +108,7 @@ struct PlannedTarget {
   uint32_t spec_mask;
   size_t zero = kNoStageCompile;
   size_t twin = kNoStageCompile;
+  uint32_t tone_registers = 0;
 };
 
 struct StagePlan {
@@ -173,6 +175,18 @@ inline bool PlanStageShaders(const VariantDef& def, const chain::FeatureInfo& ro
     const size_t target_index = plan->targets.size();
     auto& shader = plan->targets.emplace_back(PlannedTarget{target, def.transform(target.shader, translated.hlsl, context), translated.spec_mask});
     if (FateOf(shader.edit) != ShaderFate::kBuilt) continue;
+    const bool special_hdr = def.feature == kFeatureHdrScene &&
+        (target.shader.key == 0x3CBEFE8CCD0B259Eull || target.shader.key == 0x8CD1E132C87ED1ABull);
+    if (def.feature == kFeatureToneCurve || special_hdr) {
+      ToneParameterRegisters registers;
+      if (!ToneParameterRegistersFromHlsl(translated.hlsl, &registers)) {
+        shader.edit.ok = false;
+        shader.edit.hlsl.clear();
+        shader.edit.error = "tone parameter registers are missing or disagree between backends";
+        continue;
+      }
+      shader.tone_registers = variant_pack_detail::ToneRegisters(uint8_t(registers.white), uint8_t(registers.gamma), uint8_t(registers.brightness));
+    }
     const std::string hlsl = std::move(shader.edit.hlsl);
     // Assign the first target's label to each distinct text and spec, including when that compile fails.
     const auto add = [&](uint32_t spec, auto& seen, std::string key) {
@@ -259,6 +273,7 @@ inline bool BuildStageShaders(const StagePlan& plan, const std::vector<StageComp
     entry.key = source->key;
     entry.vs_keys = vs_keys;
     entry.vs_features = chain::VertexNeedsOf(chain::FeatureBit(def.feature));
+    entry.tone_registers = shader.tone_registers;
     entry.dxil = zero->dxil;
     entry.spirv = zero->spirv;
     made.made.push_back(std::move(entry));
@@ -269,6 +284,7 @@ inline bool BuildStageShaders(const StagePlan& plan, const std::vector<StageComp
       at.key = source->key;
       at.vs_keys = vs_keys;
       at.vs_features = chain::VertexNeedsOf(chain::FeatureBit(def.feature));
+      at.tone_registers = shader.tone_registers;
       at.dxil = twin->dxil;
       at.spirv = twin->spirv;
       made.made.push_back(std::move(at));
