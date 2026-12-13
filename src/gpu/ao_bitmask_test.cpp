@@ -1,5 +1,6 @@
 // Finite-thickness AO against a cosine-weighted geometric reference.
 #include "ao_stable_twin.h"
+#include "ao_visibility.h"
 
 #include <algorithm>
 #include <array>
@@ -200,7 +201,7 @@ int main_impl(int height, std::array<Candidate, 8>& candidates) {
     if ((scene.kind == Kind::kPole || scene.kind == Kind::kBars) && horizon.mean >= truth - tolerance) {
       std::printf("FAIL %s: horizon control did not exceed the fixed tolerance\n", scene.name); ++failures;
     }
-    constexpr float thicknesses[] = {0.1f, 0.25f, 0.5f, 1.0f};
+    constexpr float thicknesses[] = {0.1f, 0.25f, 0.5f, mcla::gpu::ao_visibility::kThickness};
     static_assert(thicknesses[3] == 1.0f, "the chosen visibility thickness is one metre");
     for (int distance = 0; distance < 2; ++distance) {
       for (int i = 0; i < 4; ++i) {
@@ -276,7 +277,7 @@ int GrazingRoad() {
   for (int slices : {1, 3}) {
     params.slices = slices;
     t::GiParams gi;
-    gi.ao = params; gi.thickness = 1.0f; gi.noise_lattice = 13;
+    gi.ao = params; gi.thickness = mcla::gpu::ao_visibility::kThickness; gi.noise_lattice = 13;
     gi.far_reach = 0; gi.far_steps = 0; gi.facing_weight = 0;
     double finite = 0, horizon = 0;
     int count = 0;
@@ -306,7 +307,7 @@ int main(int argc, char** argv) {
   std::array<Candidate, 8> candidates{};
   int failed = GrazingRoad() + main_impl(smoke ? 270 : 1080, candidates);
   if (!smoke) failed += main_impl(2160, candidates);
-  constexpr float thicknesses[] = {0.1f, 0.25f, 0.5f, 1.0f};
+  constexpr float thicknesses[] = {0.1f, 0.25f, 0.5f, mcla::gpu::ao_visibility::kThickness};
   for (int i = 0; i < 8; ++i) {
     const auto& c = candidates[i];
     std::printf("candidate thickness=%.2f distance=%.2f worst_thin/tolerance=%.3f worst_relative_leak=%.5f\n",
