@@ -1274,12 +1274,12 @@
  },
  "mcla_gpu_ssgi_test_thickness": {
   "type": "f64",
-  "default": "0.0",
+  "default": "-1.0",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic: how thick the surfaces the bitmask finds are assumed to be, in the game's world units \"\n    \"(about metres): a sample blocks the directions between its front and its back, the back being \"\n    \"this far behind the front along the view ray. 0: solid, a sample blocks everything below its \"\n    \"horizon (the occlusion's own horizon search, to within 1/32). Live.\"",
+  "help": "\"Diagnostic: how thick the surfaces the bitmask finds are assumed to be, in the game's world units \"\n    \"(about metres): a sample blocks the directions between its front and its back, the back being \"\n    \"this far behind the front along the view ray. 0: solid, a sample blocks everything below its \"\n    \"horizon (the occlusion's own horizon search, to within 1/32). -1: the strength level's value. Live.\"",
   "traits": [
    "rex::kDebugOnly",
-   "rex::Range{0.0, 4.0}"
+   "rex::Range{-1.0, 4.0}"
   ],
   "comments": [],
   "pp_depth": 0

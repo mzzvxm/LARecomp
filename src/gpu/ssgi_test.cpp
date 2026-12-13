@@ -18,6 +18,7 @@
 
 #include "ssgi_level.h"
 #include "ssgi_light.h"
+#include "ao_stable_twin.h"
 
 using namespace mcla::gpu;
 using namespace mcla::gpu::ssgi_light;
@@ -571,6 +572,51 @@ void LevelChecks() {
   Check(std::string("BOUNCE LIGHT STRENGTH: ").size() + longest <= 41, "the row fits the page's 41 characters");
 }
 
+void LitRoadThicknessChecks() {
+  namespace twin = mcla::gpu::ao_stable_twin;
+  namespace halo = mcla::gpu::ao_halo;
+  constexpr int width = 320, height = 180;
+  constexpr float tan_y = 0.5773503f;
+  twin::Params ao;
+  twin::ChainInput input;
+  input.width = width; input.height = height; input.tan_y = tan_y;
+  input.radiance_cap = RadianceCap(2.0f, 0.3f, 1.0f);
+  input.depth = [](int, int y) {
+    const float dy = (1.0f - 2.0f * (float(y) + 0.5f) / height) * tan_y;
+    return dy < 0.0f ? std::min(-1.5f / dy, halo::kSky) : halo::kSky;
+  };
+  input.colour = [](int, int) { return Rgb{0.4f, 0.4f, 0.4f}; };
+  const auto chains = twin::BuildChains(input, ao);
+  const int x = width / 2, y = int((1.0f + 1.5f / (6.5f * tan_y)) * 0.5f * height);
+  for (int i = 0; i < ssgi_level::kLevelCount; ++i) {
+    const auto level = ssgi_level::Level(i);
+    const auto& preset = ssgi_level::kPresets[i];
+    const float chosen = ssgi_level::Thickness(level, -1.0);
+    Check(chosen > 0.0f && ssgi_level::Thickness(level, 0.0) == 0.0f &&
+          ssgi_level::Thickness(level, 9.0) == 4.0f, "bounce thickness uses its level, accepts zero and clamps the override");
+    twin::GiParams gi;
+    gi.ao = ao; gi.noise_lattice = 13; gi.far_reach = preset.reach; gi.far_steps = 2;
+    double net[2]{};
+    for (int frame = 0; frame < 13; ++frame) {
+      gi.thickness = chosen;
+      const auto finite = twin::GiMain(chains, gi, x, y, frame);
+      gi.thickness = 0.0f;
+      const auto solid = twin::GiMain(chains, gi, x, y, frame);
+      // The AO's visibility has its own fixed thickness on both runs.
+      const float ao_factor = 1.0f + (finite.visibility - 1.0f) * (0.3f / 1.3f);
+      for (int j = 0; j < 2; ++j) {
+        ApplyIn in;
+        in.bounce_radiance = j ? finite.bounce : solid.bounce;
+        in.colour = {0.4f, 0.4f, 0.4f}; in.ambient = 0.3f; in.sun = 1.0f; in.sun_term = 1.0f;
+        in.ao_part = ao_factor; in.strength = preset.strength; in.limit = preset.limit; in.cap = preset.cap;
+        net[j] += (ao_factor + BounceFactor(in).g) / 13.0;
+      }
+    }
+    std::printf("lit road %s: solid %.6f, thickness %.2f -> %.6f\n", ssgi_level::Name(level).data(), net[0], chosen, net[1]);
+    Check(net[1] <= 1.0 + 1e-5, std::string("lit road does not brighten at ") + std::string(ssgi_level::Name(level)));
+  }
+}
+
 // ---------------------------------------------------------------------------
 // the shaders' constants
 // ---------------------------------------------------------------------------
@@ -668,6 +714,7 @@ int main(int argc, char** argv) {
   ApplyChecks();
   VehicleChecks();
   LevelChecks();
+  LitRoadThicknessChecks();
   if (argc > 1) {
     ShaderConstantsMatch(argv[1]);
   } else {
