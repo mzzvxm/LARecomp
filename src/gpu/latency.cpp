@@ -528,7 +528,7 @@ XellAvailability GetXellAvailability() {
   const auto reason = ResolveXellReason(m.xell_reason.load(std::memory_order_acquire),
       topology != PresentTopology::kUnknown, topology == PresentTopology::kSameAdapter,
       m.xell_state.Failed() || !context_present || m.xell_pacing.Stopped());
-  return {reason, m.xell_proxy.load(std::memory_order_acquire), m.xell_state.OwnsPacing(),
+  return {reason, m.xell_proxy.load(std::memory_order_acquire), m.xell_state.Enabled(),
           XellFgUsable(context_present, m.xell_pacing.Stopped(), m.xell_state.Failed()),
           topology == PresentTopology::kUnknown ? std::nullopt :
               std::optional{topology == PresentTopology::kSameAdapter},
@@ -610,6 +610,7 @@ void DiscardXell(FrameId id) {
 
 static void PauseXellFrames(Module& m) {
   m.xell_active.store(false, std::memory_order_release);
+  m.xell_state.SetEnabled(false);
   m.xell_ids.Detach();
   m.handover = {};
 }
@@ -695,7 +696,8 @@ bool PollXellPacing(Device& device, SwapChain& chain,
                                               chain.through_wrapper(), m.xell_state.Failed());
   auto want = StandaloneXellMode(eligible,
       ModeWanted(larecomp::settings::mcla_gpu_low_latency.Get(), true, false, false).on,
-      mc::cinematic::FixedStepActive(), generated, mc::pacing::FpsLimit());
+      mc::cinematic::FixedStepActive(), generated, mc::pacing::FpsLimit(),
+      larecomp::settings::xell_owns_pacing.Get());
   if (chain.using_xess_proxy()) {
     static Clock::time_point refresh_at{};
     static uint32_t refresh_hz = 0;
@@ -771,7 +773,9 @@ bool PollXellPacing(Device& device, SwapChain& chain,
     m.xell_test_wrap_pending = false;
     REXLOG_INFO("[gpu] XeLL: starting frame IDs near the limit on a fresh context");
   }
-  m.xell_active.store(result == Result::kSettled && m.xell_ids.Attach(installed), std::memory_order_release);
+  const bool active = result == Result::kSettled && m.xell_ids.Attach(installed);
+  m.xell_state.SetEnabled(active && want.enabled);
+  m.xell_active.store(active, std::memory_order_release);
   m.xell_state.SetDraining(false);
   if (!want.enabled || m.xell_pacing.NeedsRecovery()) {
     RequestFgHandover(m.xell_fg_handover, m.xell_pacing, false,
@@ -779,6 +783,8 @@ bool PollXellPacing(Device& device, SwapChain& chain,
   }
   if (owned) {
     REXLOG_INFO("[gpu] XeLL pacing active, minimum interval {} us", want.interval_us);
+  } else if (result == Result::kSettled && want.enabled) {
+    REXLOG_INFO("[gpu] XeLL low latency active; game controls pacing");
   } else if (result == Result::kSettled) {
     REXLOG_INFO("[gpu] ordinary pacing restored after XeLL went inactive");
   } else {
