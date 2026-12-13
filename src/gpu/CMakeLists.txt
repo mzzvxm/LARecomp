@@ -197,6 +197,7 @@ add_executable(larecomp_ao_paint_test EXCLUDE_FROM_ALL ao_paint_test.cpp)
 # the src/gpu folder it also checks that the shaders' and ao.cpp's constants are the header's) likewise:
 #   cmake --build <dir> --target larecomp_ao_stable_test, then run src/gpu/larecomp_ao_stable_test <src/gpu dir> (exit 0 = passed).
 add_executable(larecomp_ao_stable_test EXCLUDE_FROM_ALL ao_stable_test.cpp)
+add_executable(larecomp_ao_bitmask_test EXCLUDE_FROM_ALL ao_bitmask_test.cpp)
 # The bounce light's clip box and a-trous passes (ssgi_stable.h; given the src/gpu folder it also checks that the shaders' and ao.cpp's
 # constants are the header's) likewise:
 #   cmake --build <dir> --target larecomp_ssgi_stable_test, then run src/gpu/larecomp_ssgi_stable_test <src/gpu dir> (exit 0 = passed).
