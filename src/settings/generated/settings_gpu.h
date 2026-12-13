@@ -1676,10 +1676,10 @@ class GPUSettings final : public rex::SettingOwner {
     "noise (the first version, 1.25 with no share of the history, made the accumulated bounce 2.5 to 3.5 times as "
     "noisy); wide keeps the history longer and leaves a ghost of a car that went by. Live.", rex::kDebugOnly, rex::Range{0.25, 8.0});
 
-  REX_SETTING(f64, mcla_gpu_ssgi_test_thickness, 0.0, "Diagnostic: how thick the surfaces the bitmask finds are assumed to be, in the game's world units "
+  REX_SETTING(f64, mcla_gpu_ssgi_test_thickness, -1.0, "Diagnostic: how thick the surfaces the bitmask finds are assumed to be, in the game's world units "
     "(about metres): a sample blocks the directions between its front and its back, the back being "
     "this far behind the front along the view ray. 0: solid, a sample blocks everything below its "
-    "horizon (the occlusion's own horizon search, to within 1/32). Live.", rex::kDebugOnly, rex::Range{0.0, 4.0});
+    "horizon (the occlusion's own horizon search, to within 1/32). -1: the strength level's value. Live.", rex::kDebugOnly, rex::Range{-1.0, 4.0});
 
   REX_SETTING(i32, mcla_gpu_ssgi_test_view, 0, "Diagnostic: shows a stage of the bounce light test as a picture instead of the scene colour "
     "(only while mcla_gpu_ssgi_test is on, and instead of the other debug views): 1 the bounce light "

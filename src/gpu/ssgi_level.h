@@ -67,6 +67,15 @@ inline constexpr std::array<Preset, kLevelCount> kPresets = {{
     {7.0f, 10.2f, 16.0f, 3.5f},   // strongest
 }};
 
+// Assumed surface depth for the bounce's near samples, in metres. Kept per level
+// so a future strength can be tuned without changing the visibility's thickness.
+inline constexpr std::array<float, kLevelCount> kThickness = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+
+inline float Thickness(Level level, double override_value) {
+  return override_value < 0.0 ? kThickness[static_cast<size_t>(level)]
+                              : static_cast<float>(std::min(override_value, 4.0));
+}
+
 // What a number may be (the override cvars' ranges; ssgi_light.h's pack codes hold the limit and the cap).
 inline constexpr float kStrengthMax = 12.0f;
 inline constexpr float kLimitMin = 0.05f;
