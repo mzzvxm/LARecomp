@@ -34,7 +34,8 @@ ConstantBuffer<BendPush> g_push : register(b0, space1);
 [numthreads(WAVE_SIZE, 1, 1)]
 void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
   // Bend's radial projection has no ray through the pixel containing an
-  // on-screen light. The first dispatch fills that singular pixel as lit.
+  // on-screen light. The prepare pass has already cleared it to lit;
+  // this atomic minimum preserves that value.
   if ((g_push.debug_view & 0x80000000u) != 0u && all(group == 0u) && lane == 0u) {
     int2 pixel = int2(floor(g_push.light.xy));
     int2 size = int2(round(1.0 / g_push.inverse_size));
