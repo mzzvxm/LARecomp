@@ -2499,7 +2499,7 @@ void Renderer::ExecutePresent(PresentSource source) {
   const int64_t refresh_period = phase ? PacingRefreshPeriod(ready_qpc) : 0;
   const int64_t due = source == PresentSource::kGuest && present_target_ != 0 && !dlssg_.active() &&
                               !swap_chain_.using_xess_proxy()
-                          ? schedule_.Due(present_target_, ready_qpc, QpcFrequency(), refresh_period)
+                          ? schedule_.Due(present_target_, ready_qpc, QpcFrequency(), refresh_period, PacingRefreshMode())
                           : 0;
   if (due != 0) {
     deferred_ = {true, image, present_target_, due, ready_qpc, guest_presents_ + 1,
