@@ -4,7 +4,7 @@
 // ===========================================================================
 // The game has baked vertex occlusion in the world and a contact shadow under cars, and nothing that
 // darkens creases, kerbs and wheel arches. This adds a screen-space term of its own: GTAO after
-// Intel's XeGTAO (MIT) written as pixel shaders (hlsl/ao_*_ps.hlsl), applied as a weighted multiply
+// Intel's XeGTAO (MIT), with finite-thickness visibility sectors, written as pixel shaders (hlsl/ao_*_ps.hlsl), applied as a weighted multiply
 // on the scene colour.
 //
 // WHERE: at the game's mid-scene depth resolve (the first resolve per frame of the main view's depth,
@@ -22,7 +22,7 @@
 //   depth    the linear view-space distance, R32_FLOAT, at the AO's size (the render size, or half of
 //            it where Plan::low says half size), and two coarser levels, R16_FLOAT; the lowest bit of each level-0 depth says
 //            whether the pixel is a vehicle (the stencil IDs 1 to 23)
-//   main     the GTAO visibility (R16_FLOAT), its noise changing every frame; what a car blocks of the
+//   main     the finite-thickness visibility (R16_FLOAT), its noise changing every frame; what a car blocks of the
 //            sky light reaches a share of the radius on the road (mcla_gpu_ao_car_reach), not all of
 //            it, so the road does not get a halo round every car, and the sum over the slices is
 //            divided by what it is for a surface nothing blocks (an open road is 1, not 0.9)
