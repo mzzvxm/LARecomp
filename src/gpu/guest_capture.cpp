@@ -36,6 +36,7 @@
 #include "draw_layout_once.h"
 #include "gather_constant_bank.h"
 #include "collect_deltas.h"
+#include "readable_page_lookup.h"
 #include "draw_state.h"
 #include "edram.h"
 #include "side_view_ui_map.h"
@@ -304,14 +305,10 @@ bool GuestCapture::Readable(uint32_t address, uint64_t size) {
   const bool keep = page_cache_ && last - first < FramePages::kMaxPages &&
                     (first >> 12) == (last >> 12);
   const uint64_t generation = uint64_t(frame_pages_.generation) << 32;
-  const auto slot_of = [](uint32_t page) { return (page * 2654435761u) >> 21; };
+  const auto slot_of = readable_page::Slot;
   static_assert(FramePages::kSlots == (1u << 11), "slot_of keeps the top 11 bits");
   if (keep) {
-    uint32_t page = first;
-    while (page <= last && frame_pages_.slot[slot_of(page)] == (generation | page)) {
-      ++page;
-    }
-    if (page > last) {
+    if (readable_page::Contains(frame_pages_.slot, generation, first, last)) {
       cache_hits_.store(cache_hits_.load(std::memory_order_relaxed) + 1,
                         std::memory_order_relaxed);
       if (page_cache_check_ && !nfx::IsGuestRangeReadable(address, size)) {
