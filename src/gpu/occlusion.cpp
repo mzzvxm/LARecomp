@@ -472,7 +472,7 @@ void GuestOcclusion::Finish(uint64_t serial) {
   if (logged_ < 16 || delivered_ % 600 == 0 || first_seen) {
     ++logged_;
     logged_seen_ += first_seen ? 1 : 0;
-    REXLOG_INFO("[gpu] occlusion: query {:#010x}, use {}: {} draws, {} host samples, {} guest "
+    REXLOG_DEBUG("[gpu] occlusion: query {:#010x}, use {}: {} draws, {} host samples, {} guest "
                 "samples told to the game, {:.1f} ms after its end ({} delivered so far)",
                 use.query, use.use, use.draws, uint64_t(use.raw), samples, latency_ms, delivered_);
   }

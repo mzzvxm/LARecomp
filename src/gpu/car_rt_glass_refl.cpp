@@ -290,7 +290,7 @@ void CarRtGlassRefl::NoteNotRun(glass::Why why, uint64_t frame) {
 }
 
 void CarRtGlassRefl::LogWindow(uint64_t frame) {
-  REXLOG_INFO("{}", glass::WindowText(window_, frame));
+  REXLOG_DEBUG("{}", glass::WindowText(window_, frame));
   window_ = glass::Window{};
 }
 

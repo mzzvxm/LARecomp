@@ -963,7 +963,7 @@ void LogScenePolice() {
         ++present;
         active += guest.U8(car + kPoliceActive) != 0;
     }
-    LARECOMP_APP_INFO("[scene] police hold: {} present, {} active", present, active);
+    LARECOMP_APP_DEBUG("[scene] police hold: {} present, {} active", present, active);
 }
 
 // Once an update (Patch_DeltaTimePre, game thread): the spawn test's cvar, the probe's samples, the follow-up of a spawn.

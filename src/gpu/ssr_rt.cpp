@@ -555,9 +555,9 @@ void ScreenReflectionsRt::ProcessReadback(uint64_t generation, uint32_t rt_frame
   if (!have_line_ || frame >= last_log_frame_ + kLogEveryFrames) {
     last_log_frame_ = frame;
     have_line_ = true;
-    REXLOG_INFO("{}", ssr_rt::FormatFrameLine(line));
+    REXLOG_DEBUG("{}", ssr_rt::FormatFrameLine(line));
     using namespace ssr_rt::buf;
-    REXLOG_INFO("{} frame {} detail: car hits shaded {}; no data LOD {} placeholder {} unavailable {}; raster proxy fills {} environment misses {}; "
+    REXLOG_DEBUG("{} frame {} detail: car hits shaded {}; no data LOD {} placeholder {} unavailable {}; raster proxy fills {} environment misses {}; "
                 "miss probes {} beyond reach to {:.0f} m {} open upward {}",
                 kPrefix, frame, census[kCarShaded], census[kNoDataLod], census[kNoDataDefault], census[kNoDataMissing], census[kProxyRecovered], census[kEnvMiss], census[kMissProbed], 2.0f * line.reach,
                 census[kMissBeyond], census[kMissOpenUp]);

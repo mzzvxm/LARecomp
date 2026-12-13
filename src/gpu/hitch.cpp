@@ -112,7 +112,7 @@ void Log(const Frame& f, uint64_t city_gpu_ns, uint64_t suppressed) {
   }
   const double guest_other = std::max(0.0, f.guest_ms - f.guest_present_wait_ms -
                                      f.guest_fence_wait_ms - f.guest_stream_wait_ms);
-  REXLOG_INFO("[hitch] frame={} guest_swap={:.2f}ms(median={:.2f}) guest_step={:.2f}ms "
+  REXLOG_DEBUG("[hitch] frame={} guest_swap={:.2f}ms(median={:.2f}) guest_step={:.2f}ms "
               "step_cap={:.2f}ms guest_prev_present_wait={:.2f}ms guest_fence_wait={:.2f}ms guest_stream_wait={:.2f}ms "
               "guest_other={:.2f}ms "
               "render_interval={:.2f}ms(median={:.2f}) render_work={:.2f}ms render_idle={:.2f}ms "
