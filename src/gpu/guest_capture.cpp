@@ -30,6 +30,7 @@
 #include "cycles.h"
 #include "hitch.h"
 #include "draw_be_words.h"
+#include "draw_record_arrays.h"
 #include "draw_decode.h"
 #include "draw_constant_copy.h"
 #include "draw_bank_address.h"
@@ -733,8 +734,7 @@ void GuestCapture::GatherDraw(const GuestCallToken& token, const uint8_t* base, 
 
 void GuestCapture::WriteDraw(const uint8_t* base, uint32_t device, const DrawCapture& c,
                              const DrawRecordLayout& layout, uint8_t* payload) {
-  // Default-initialized: every member but the two windows has an initializer
-  // (zero), and the windows are copied whole below.
+  // Default-initialized: the members without initializers are copied whole below.
   auto* r = new (payload) DrawRecord;
   r->device = device;
   r->kind = c.kind;
@@ -809,9 +809,8 @@ void GuestCapture::WriteDraw(const uint8_t* base, uint32_t device, const DrawCap
     }
   }
   const uint8_t* samplers = DeviceBytes(base, device, guest::kDevSamplerTextures);
-  CopyDrawBeWords(r->sampler_textures, samplers, guest::kSamplerCount);
-  std::memcpy(r->stream_strides, DeviceBytes(base, device, guest::kDevStreamStrides),
-              sizeof(r->stream_strides));
+  const uint8_t* strides = DeviceBytes(base, device, guest::kDevStreamStrides);
+  CopyDrawSamplerAndStrides(*r, samplers, strides);
   std::memcpy(r->fetch, DeviceBytes(base, device, guest::kDevFetchShadow), sizeof(r->fetch));
   std::memcpy(r->registers, DeviceBytes(base, device, guest::kRegisterWindowBegin),
               sizeof(r->registers));
