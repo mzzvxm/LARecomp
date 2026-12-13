@@ -2088,3 +2088,8 @@ if(LARECOMP_PUBLIC_ARCHIVE_ONLY OR LARECOMP_PUBLIC_ARCHIVE)
     get_target_property(sources larecomp_xess_loader SOURCES)
     larecomp_check_local_sources(larecomp_xess_loader ${sources})
 endif()
+
+# Build and run with on and off to check draw timing counters.
+add_executable(larecomp_draw_stats_test EXCLUDE_FROM_ALL ../mc_engine/core/draw_stats_test.cpp)
+target_include_directories(larecomp_draw_stats_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
+
