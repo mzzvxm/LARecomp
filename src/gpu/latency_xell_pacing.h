@@ -134,7 +134,7 @@ constexpr bool StandaloneXellEligible(bool standalone, bool chain_present, Prese
 }
 
 constexpr XellMode StandaloneXellMode(bool eligible, bool enabled, bool fixed_step,
-                                     bool generated, int32_t fps_limit, bool xell_owns = true) {
+                                     bool generated, int32_t fps_limit, bool xell_owns) {
   if (!eligible || !enabled || fixed_step || generated) return {};
   // Round up so that the resulting frame rate does not exceed the requested cap.
   const auto cap = fps_limit > 0 ? static_cast<uint32_t>(fps_limit) : 0;
@@ -143,7 +143,7 @@ constexpr XellMode StandaloneXellMode(bool eligible, bool enabled, bool fixed_st
 
 constexpr XellMode XellFgMode(bool requested, bool acknowledged, bool fixed_step,
                              bool failed, int32_t fps_limit) {
-  return StandaloneXellMode(requested && acknowledged && !failed, true, fixed_step, false, fps_limit);
+  return StandaloneXellMode(requested && acknowledged && !failed, true, fixed_step, false, fps_limit, true);
 }
 
 constexpr int32_t XellFgCap(int32_t override_cap, int32_t player_cap, uint32_t refresh_hz, uint32_t multiplier) {
