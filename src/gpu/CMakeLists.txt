@@ -290,6 +290,8 @@ add_executable(larecomp_draw_delta_indices_test EXCLUDE_FROM_ALL draw_delta_indi
 # Build and run larecomp_draw_layout_once_test to check captured draw layouts.
 add_executable(larecomp_draw_layout_once_test EXCLUDE_FROM_ALL draw_layout_once_test.cpp)
 target_include_directories(larecomp_draw_layout_once_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
+# Build and run larecomp_draw_be_words_test to check captured word order.
+add_executable(larecomp_draw_be_words_test EXCLUDE_FROM_ALL draw_be_words_test.cpp)
 # Build and run larecomp_gather_constant_bank_test to check empty bank handling.
 add_executable(larecomp_gather_constant_bank_test EXCLUDE_FROM_ALL gather_constant_bank_test.cpp)
 # The render-thread pipeline log test checks the rate limit, counts and message formats in sync_build_log.h.
