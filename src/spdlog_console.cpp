@@ -115,10 +115,9 @@ void InitLarecompLogging() {
     }
   }
 
-  // The 0.10 defaults: debug for everything (core, kernel, mc, larecomp.app ...) except cpu and gpu at info, and the crash
-  // handler's category at trace. log.flush_level (warn) and log.flush_interval (1 s) are the SDK's defaults and were
-  // LARecomp's flush_on(warn) / flush_every(1 s).
-  set(rex::SettingLayer::kTitle, "log.level", "debug");
+  // Keep ordinary player logs small. CPU and GPU keep their own info levels when the general level is raised;
+  // the crash handler always retains its trace lines.
+  set(rex::SettingLayer::kTitle, "log.level", "info");
   set(rex::SettingLayer::kTitle, "log.pattern", kLinePattern);
   set(rex::SettingLayer::kTitle, "log.categories.cpu", "info");
   set(rex::SettingLayer::kTitle, "log.categories.gpu", "info");
