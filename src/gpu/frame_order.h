@@ -394,7 +394,7 @@ inline constexpr std::array<Row, kStepCount> kRows = {{
        .call = "rtao_->RecordFilter(list, rtao_filter_in)", .label_file = "rtao.cpp", .label = "rtao denoise", .reads = data::kRtAoSignal,
        .note = "the history is the last frame's result by the camera's and the vehicles' motion (the AO's FrameMotion and vehicle table, made inside this frame by the AO's own history planning)"},
     {.step = Step::kAoVisibility, .phase = Phase::kTrigger, .kind = Kind::kInner, .umbrella = Step::kAo, .name = "visibility, bounce, denoise, accumulation", .file = "ao.cpp",
-     .call = "pass_timing_->Mark(list, plan.SharedGi() ? \"ssgi visibility\" : \"ao visibility\");", .label_file = "ao.cpp", .label = "ao visibility", .reads = data::kAoDepth,
+     .call = "pass_timing_->Mark(list, \"ao bitmask visibility\");", .label_file = "ao.cpp", .label = "ao bitmask visibility", .reads = data::kAoDepth,
      .soft_reads = data::kAoNormal | data::kColourChain | data::kRtOcclusion, .makes = data::kAoTerm},
       {.step = Step::kRtAoCompose, .phase = Phase::kTrigger, .kind = Kind::kInner, .umbrella = Step::kAo, .name = "RTAO: the AO term image (power, floor, upsample, the screen-space term where RTAO has no answer)", .file = "ao.cpp",
        .call = "rtao_slot = rtao_->RecordCompose(list, rtao_compose_in)", .label_file = "rtao.cpp", .label = "rtao compose", .reads = data::kAoDepth | data::kRtAoSignal,
