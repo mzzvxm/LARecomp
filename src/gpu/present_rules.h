@@ -11,6 +11,10 @@ enum class AcquireResult : uint8_t { kAcquired, kUnavailable, kFailed };
 enum class PresentTopology : uint8_t { kUnknown, kSameAdapter, kCrossAdapter };
 enum class PresentPath : uint8_t { kDefault, kDxgiNowait, kVulkanTryAcquire, kD3D12Xell };
 
+constexpr bool CanSchedulePresents(bool capture, bool fsr, bool dlss, bool xess_proxy, bool xell_blocks) {
+  return capture && !fsr && !dlss && !xess_proxy && !xell_blocks;
+}
+
 constexpr PresentTopology ClassifyPresentTopology(uint64_t render_luid, uint64_t output_luid) {
   if (!render_luid || !output_luid) {
     return PresentTopology::kUnknown;

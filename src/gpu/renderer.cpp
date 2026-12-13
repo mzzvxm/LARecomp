@@ -36,6 +36,7 @@
 #include "backend.h"
 #include "device_fault_format.h"
 #include "display_refresh.h"
+#include "present_rules.h"
 #include "draw_decode.h"
 #include "draw_state.h"
 #include "frame_generation_switch.h"
@@ -2475,7 +2476,8 @@ void Renderer::ExecutePresent(PresentSource source) {
   // Streamline's pacer owns the presents while DLSS frame generation runs (SchedulesPresents).
   const uint32_t pacing_hz = PacingRefresh();
   const int64_t refresh_period = pacing_hz ? (QpcFrequency() + pacing_hz / 2) / pacing_hz : 0;
-  const int64_t due = source == PresentSource::kGuest && present_target_ != 0 && !dlssg_.active()
+  const int64_t due = source == PresentSource::kGuest && present_target_ != 0 && !dlssg_.active() &&
+                              !swap_chain_.using_xess_proxy()
                           ? schedule_.Due(present_target_, ready_qpc, QpcFrequency(), refresh_period)
                           : 0;
   if (due != 0) {
@@ -3561,8 +3563,9 @@ bool SchedulesPresents() {
 #if defined(_WIN32)
   // Frame generation (FSR's or DLSS's) presents through a pacer of its own, which the game's
   // latency reducer paces: no frame is held to a target then.
-  return g_capture_active.load(std::memory_order_acquire) != nullptr &&
-         !FrameGenerationRunning() && !DlssFrameGenerationRunning() && !latency::XellBlocksSchedule();
+  return CanSchedulePresents(g_capture_active.load(std::memory_order_acquire) != nullptr,
+                             FrameGenerationRunning(), DlssFrameGenerationRunning(),
+                             latency::XellProxyInUse(), latency::XellBlocksSchedule());
 #else
   return false;
 #endif
