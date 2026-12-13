@@ -399,6 +399,7 @@
 #include "ao_gbuffer.h"
 #include "ao_push.h"
 #include "car_body_shadow.h"
+#include "contact_trace_bend.h"
 #include "ao_size.h"
 #include "rtao_rules.h"
 #include "constants.h"
@@ -1351,6 +1352,7 @@ class AmbientOcclusion {
   CityRtShadow* city_shadow_ = nullptr;  // the city's ray traced sun shadows (SetCityRtShadow), not owned
   std::unique_ptr<ContactBendPass> contact_bend_;
   bool contact_bend_ready_ = false;
+  contact_bend::FallbackTracker contact_bend_fallback_;
   uint32_t rt_contact_slot_ = 0xFFFFFFFFu;
   bool rt_contact_logged_ = false;
 
