@@ -174,12 +174,17 @@ bool BlockUntilQpc(int64_t target, void* wake_event) {
   return false;
 }
 
-int64_t PresentSchedule::Due(int64_t target, int64_t ready, int64_t frequency, int64_t refresh_period) {
-  if (refresh_period_ != refresh_period) {
+int64_t PresentSchedule::Due(int64_t target, int64_t ready, int64_t frequency, int64_t refresh_period,
+                             uint32_t refresh_mode) {
+  const uint64_t mode = refresh_period > 0
+                            ? (refresh_mode ? refresh_mode : (PacingRefresh() ? PacingRefresh() : uint64_t(refresh_period)))
+                            : 0;
+  if (refresh_mode_ != mode) {
     carry_ = 0;
     last_target_ = 0;
-    refresh_period_ = refresh_period;
+    refresh_mode_ = mode;
   }
+  refresh_period_ = refresh_period;
   const int64_t step = last_target_ != 0 ? target - last_target_ : 0;
   last_target_ = target;
   ++stats_.frames;
