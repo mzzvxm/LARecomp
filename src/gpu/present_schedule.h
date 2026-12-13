@@ -17,9 +17,8 @@
 // little faster than they were simulated -- about 1.5% at 100 FPS, for half a
 // second -- instead.
 //
-// Times are QPC ticks (QueryPerformanceCounter), the clock DXGI's frame
-// statistics report in. Outside Windows nothing is held (WaitUntilQpc returns
-// at once) and no lateness is reported.
+// Times are QPC ticks on Windows and steady-clock nanoseconds elsewhere.
+// Vulkan does not provide on-screen frame statistics.
 //
 // Threading: WaitUntilQpc and PresentSchedule on the render thread; the
 // reports (gpu.h TakePresentReports) are read by any one thread.

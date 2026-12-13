@@ -154,7 +154,7 @@ class CommandStream {
   // Optionally spins briefly, then sleeps until a record is published, the stream stops,
   // or `timeout` passes. True when there is work (or stop), false on timeout.
   bool WaitForWork(std::chrono::milliseconds timeout, bool spin);
-  // Same wake conditions with a precise Windows QPC deadline and no spin.
+  // Same wake conditions with a precise present deadline and no spin.
   bool WaitForPresentWork(int64_t due);
   // Wakes WaitExecuted callers of every sequence up to `sequence`.
   void MarkExecuted(uint64_t sequence);
