@@ -338,6 +338,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_ao_bitmask": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/GPU",
+  "help": "\"Diagnostic: use finite-thickness visibility sectors for screen-space ambient occlusion. Off uses the horizon search. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_ao_intensity": {
   "type": "std::string",
   "default": "\"default\"",

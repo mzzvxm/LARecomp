@@ -713,11 +713,16 @@ class AmbientOcclusion {
     kPassNormalMs,
     kPassMainGiQuarterHigh,
     kPassMainGiQuarterHighExact,
+    kPassMask3,
+    kPassMask2,
+    kPassMask3Exact,
+    kPassMask2Exact,
     kPassCount,
   };
   // A pass the occlusion needs (made at the start with the others), against the bounce light's (made when it is on).
   static constexpr bool CorePass(uint32_t pass) {
-    return pass < kCorePassCount || pass == kPassMain3 || pass == kPassMain2;
+    return pass < kCorePassCount || pass == kPassMain3 || pass == kPassMain2 ||
+           (pass >= kPassMask3 && pass <= kPassMask2Exact);
   }
   static constexpr bool NormalPass(uint32_t pass) { return pass == kPassNormal || pass == kPassNormalMs; }
 
@@ -764,6 +769,10 @@ class AmbientOcclusion {
     kVTemporalCheapMs = kVTemporalCheap + 1,
     kVMainGiQuarterHigh = kVTemporalCheapMs + 1,
     kVMainGiQuarterHighExact,
+    kVMask3,
+    kVMask2,
+    kVMask3Exact,
+    kVMask2Exact,
     kVariantCount,
   };
   static uint32_t ApplyVariant(bool debug, uint32_t host_samples);

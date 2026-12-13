@@ -443,7 +443,8 @@ inline HostShaderBlob DlssFrameGenerationUiPixelShader(bool hdr) {
 // compiled with AO_GI; G7c), then the visibility pass with its counts compiled in (ao_fast.h; ao_main_ps.hlsl with
 // AO_SLICES, AO_STEPS and for the bitmask AO_FAR_STEPS): 21 the occlusion's at 3 slices of 3 steps, 22 at 2 of 2, 23 the
 // bitmask's at 3x3 with 2 ring steps and the polynomial acos, 24 at 2x2 with 1, 25 and 26 the same with the hardware's acos, then the normal image's pass (
-// ao_normal_ps.hlsl): 27 for a G-buffer plane with one sample, 28 for the host's MSAA level.
+// ao_normal_ps.hlsl): 27 for a G-buffer plane with one sample, 28 for the host's MSAA level. Passes 31 to 34 are the
+// visibility-only sector variants at 3x3 and 2x2, with fast and exact acos.
 inline HostShaderBlob AmbientOcclusionPixelShader(uint32_t pass) {
   switch (pass) {
     case 0: return MCLA_GPU_HOST_SHADER_BLOB(ao_depth_ps);
@@ -476,6 +477,10 @@ inline HostShaderBlob AmbientOcclusionPixelShader(uint32_t pass) {
     case 28: return MCLA_GPU_HOST_SHADER_BLOB(ao_normal_ms_ps);
     case 29: return MCLA_GPU_HOST_SHADER_BLOB(ao_main_gi_2x4_far1_ps);
     case 30: return MCLA_GPU_HOST_SHADER_BLOB(ao_main_gi_2x4_far1_exact_ps);
+    case 31: return MCLA_GPU_HOST_SHADER_BLOB(ao_mask_3x3_ps);
+    case 32: return MCLA_GPU_HOST_SHADER_BLOB(ao_mask_2x2_ps);
+    case 33: return MCLA_GPU_HOST_SHADER_BLOB(ao_mask_3x3_exact_ps);
+    case 34: return MCLA_GPU_HOST_SHADER_BLOB(ao_mask_2x2_exact_ps);
     default: return MCLA_GPU_HOST_SHADER_BLOB(ao_contact_ps);
   }
 }

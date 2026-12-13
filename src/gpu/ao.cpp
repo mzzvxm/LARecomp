@@ -96,6 +96,7 @@ constexpr uint32_t kVsReflectionParams = 43;
 // radius, the floor of the final visibility (no black blotches). The power of the visibility is
 // part of the look (mcla_gpu_ao_intensity).
 constexpr float kFalloffRatio = 0.615f;
+constexpr float kVisibilityThickness = 1.0f;  // metres along the view ray
 static_assert(kFalloffRatio == ssgi_light::kFalloffRatio);  // the far ring's falloff (ssgi_light.h) is the same shape
 constexpr float kMinVisibility = 0.1f;
 static_assert(kMinVisibility == ao_paint::kStoredFloor);  // the paint's twin (ao_paint.h) assumes the same floor
@@ -484,6 +485,11 @@ uint32_t AmbientOcclusion::GiViewVariant(uint32_t host_samples) {
 }
 
 uint32_t AmbientOcclusion::MainVariant(bool fewer) {
+  if (larecomp::settings::mcla_gpu_ao_bitmask.Get()) {
+    const bool fast = larecomp::settings::mcla_gpu_ao_fast_math.Get();
+    if (ao_fast::PlainCounts(fewer) == ao_fast::Counts::kHigh) return fast ? kVMask2 : kVMask2Exact;
+    return fast ? kVMask3 : kVMask3Exact;
+  }
   return ao_fast::PlainCounts(fewer) == ao_fast::Counts::kHigh ? kVMain2 : kVMain3;
 }
 
@@ -514,6 +520,10 @@ std::string AmbientOcclusion::VariantName(uint32_t variant) {
     case kVContact: return "ao contact shadows";
     case kVMain3: return "ao visibility 3x3";
     case kVMain2: return "ao visibility 2x2";
+    case kVMask3: return "ao bitmask 3x3";
+    case kVMask2: return "ao bitmask 2x2";
+    case kVMask3Exact: return "ao bitmask 3x3 (exact acos)";
+    case kVMask2Exact: return "ao bitmask 2x2 (exact acos)";
     case kVMainGi: return "ssgi visibility bitmask";
     case kVMainGi3: return "ssgi visibility bitmask 3x3+2";
     case kVMainGi2: return "ssgi visibility bitmask 2x2+1";
@@ -786,8 +796,8 @@ std::vector<uint32_t> AmbientOcclusion::VariantsFor(const host_plan::AmbientNeed
   if (needs.occlusion) {
     // The visibility pass with its counts compiled in, for both qualities (the setting is live: a switch of the level finds the other
     // made; ao_fast.h). The compilation that reads the counts is made on first use, where a count no variant has is asked for.
-    variants.push_back(kVMain3);
-    variants.push_back(kVMain2);
+    variants.push_back(MainVariant(false));
+    variants.push_back(MainVariant(true));
   }
   if (needs.denoise) {
     variants.push_back(kVDenoise);
@@ -930,6 +940,10 @@ std::unique_ptr<plume::RenderPipeline> AmbientOcclusion::MakePipeline(uint32_t v
     case kVMainGi2: return make(kPassMainGi2, kGiFormat, copy, 1);
     case kVMainGi3Exact: return make(kPassMainGi3Exact, kGiFormat, copy, 1);
     case kVMainGi2Exact: return make(kPassMainGi2Exact, kGiFormat, copy, 1);
+    case kVMask3: return make(kPassMask3, plume::RenderFormat::R16_FLOAT, copy, 1);
+    case kVMask2: return make(kPassMask2, plume::RenderFormat::R16_FLOAT, copy, 1);
+    case kVMask3Exact: return make(kPassMask3Exact, plume::RenderFormat::R16_FLOAT, copy, 1);
+    case kVMask2Exact: return make(kPassMask2Exact, plume::RenderFormat::R16_FLOAT, copy, 1);
     case kVColor: return make(kPassColor, kGiFormat, copy, 1);
     case kVColorMs: return make(kPassColorMs, kGiFormat, copy, 1);
     case kVColorMip: return make(kPassColorMip, kGiFormat, copy, 1);
@@ -3355,7 +3369,8 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     HostImage& history_in = history_pair[history_index_];
     HostImage& history_out = history_pair[out_index];
     // The visibility from the chain.
-    pass_timing_->Mark(list, plan.SharedGi() ? "ssgi visibility" : "ao visibility");
+    pass_timing_->Mark(list, plan.SharedGi() ? "ssgi visibility" :
+                       larecomp::settings::mcla_gpu_ao_bitmask.Get() ? "ao bitmask visibility" : "ao visibility");
     push = base;
     // The normal image's slot (0: none): in lin.y for the main pass (a number, as the traced image's in lin.x; the pass reads no projection row) and in slots2.w for the denoise passes
     // below (hlsl/ao_common.hlsli AoPush); the bounce light's push copy sets its own slots2.w after this.
@@ -3369,6 +3384,8 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     // How far a car's samples reach on the road, as a share of the radius (extra.x, the sun's luma that the apply
     // reads and this pass does not; extra.w is the bounce light's far reach, set below).
     push.extra[0] = look_.car_reach;
+    // The visibility thickness is independent of the bounce light's colour and strength.
+    push.shape[2] = kVisibilityThickness;
     if (plan.cheap) {
       push.slots2[2] |= ao_rate::kFilter | grid;
       push.slots[0] = use.on && use.pose != Pose::kStill && temporal::MaxAbsDiff(use.motion, temporal::Identity()) <= 1e-6 ? history_in.slot : kNoSlot;
@@ -3395,6 +3412,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
       gi_push.slots[1] = Colour(1).slot;
       gi_push.slots2[3] = Colour(2).slot;
       gi_push.lin[2] = plan.gi.cabin_id != 0u ? 1.0f : 0.0f;
+      gi_push.lin[3] = larecomp::settings::mcla_gpu_ao_bitmask.Get() ? kVisibilityThickness : 0.0f;
       gi_push.shape[2] = plan.gi.thickness;
       gi_push.shape[3] = plan.gi.facing;
       // The far ring: its reach and its steps (hlsl/ao_main_ps.hlsl; none: the near samples only).

@@ -2,6 +2,8 @@
 //
 // One pixel of the AO image = the cosine-weighted visibility of the hemisphere above the surface
 // the pixel shows, from the linear depth chain (ao_depth_ps, ao_mip_ps), R16_FLOAT, 1 = open.
+// AO_BITMASK replaces the two horizon accumulators with finite-thickness sectors; the sampling,
+// vehicle reach, noise and output shaping remain the same.
 // See ao_common.hlsli for where the technique comes from. Per pixel:
 //
 //   position and normal from the depth (the neighbour on each axis whose depth is nearer, so that
@@ -39,7 +41,7 @@
 
 //
 // SCREEN-SPACE GLOBAL ILLUMINATION (G7a; compiled a second time as ao_main_gi_ps with AO_GI=1, the
-// plain pass above is the source without it, bit for bit): the same slices, steps and horizon search,
+// plain pass above can also use its visibility sectors without colour): the same slices and steps,
 // but the horizons are a visibility BITMASK (Therrien, Levesque and Gilet 2023, "Screen Space
 // Indirect Lighting with Visibility Bitmask"; written from the paper's idea, not copied): per slice a
 // 32 bit mask over the arc of the hemisphere around the normal, one bit a sector of equal measure
@@ -127,6 +129,9 @@
 #ifndef AO_GI
 #define AO_GI 0
 #endif
+#ifndef AO_BITMASK
+#define AO_BITMASK 0
+#endif
 
 #include "nan_guard.hlsli"
 #if AO_GI
@@ -183,9 +188,10 @@ float2 AoVehicleFalloff(float car_share, float radius, float falloff_ratio) {
   return float2(-1.0f / (falloff_ratio * car_radius), 1.0f / falloff_ratio);
 }
 
-#if AO_GI
+#if AO_GI || AO_BITMASK
 
 static const uint kSectors = 32u;
+#if AO_GI
 static const uint kFastGatherFlag = 1u << 25;
 
 bool AoFastGather() { return (g_push.slots2.z & kFastGatherFlag) != 0u; }
@@ -207,6 +213,9 @@ float3 ChainColour(float2 p, uint level) {
       .Load(int3(clamp(ip >> 2, int2(0, 0), max((size0 + 3) >> 2, int2(1, 1)) - 1), 0))
       .rgb;
 }
+#else
+bool AoFastGather() { return false; }
+#endif
 
 // The angle of a cosine, 0 to pi: acos of the cosine kept within -1 to 1 (a NaN counts as 1, as the hardware's min does), or
 // with AO_FAST_ACOS the polynomial of Abramowitz and Stegun 4.4.45, sqrt(1 - |c|) times a cubic in |c|, mirrored for a
@@ -265,7 +274,35 @@ uint AoSectorBits(float lo, float hi) {
   width = min(width, kSectors - start);
   return (width >= kSectors ? 0xFFFFFFFFu : ((1u << width) - 1u)) << start;
 }
+#endif  // AO_GI || AO_BITMASK
 
+#if AO_GI || AO_BITMASK
+// A visibility-only sample: the same sectors and falloff as the bounce pass, without colour reads.
+void AoMaskSample(float2 p, uint level, float side, float low, float3 pc, float3 view_vec,
+                  float falloff_mul, float falloff_add, float n, float sin_n, float cos_n,
+                  float g_end, float inv_total, float thickness, bool limit_vehicles,
+                  float2 vehicle_fall, float2 clip_scale, inout uint occupied) {
+  if (!(all(p >= 0.0f) && all(p < g_push.sizes.zw))) return;
+  const float3 sp = AoViewPosInv(floor(p) + 0.5f, clip_scale, ChainDepth(p, level));
+  const float3 delta = sp - pc;
+  const float dist = length(delta);
+  float w = saturate(dist * falloff_mul + falloff_add);
+  if (limit_vehicles && w > 0.0f && AoSampleIsVehicle(p)) {
+    w = min(w, saturate(dist * vehicle_fall.x + vehicle_fall.y));
+  }
+  const float cos_front = max(lerp(low, dot(delta / max(dist, 1e-6f), view_vec), w), low);
+  const float front = AoHorizonSector(cos_front, side, n, sin_n, cos_n, g_end, inv_total);
+  float back = side > 0.0f ? 1.0f : 0.0f;
+  if (thickness > 0.0f) {
+    const float3 behind = delta + sp * (thickness / max(length(sp), 1e-6f));
+    const float cos_back = max(lerp(low, dot(normalize(behind), view_vec), w), low);
+    back = AoHorizonSector(cos_back, side, n, sin_n, cos_n, g_end, inv_total);
+  }
+  occupied |= AoSectorBits(min(front, back), max(front, back));
+}
+#endif
+
+#if AO_GI
 // One sample of one side of a slice: the front horizon (as the plain pass takes it, with its falloff),
 // the sectors it blocks, and for the sectors that are new the sample's radiance. `side` is +1 for the
 // slice's +direction and -1 for the other; `away` is the screen direction (pixels, y down) from the
@@ -440,6 +477,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
     const float g_end = (2.0f * cos_n + (2.0f * n - kPi) * sin_n) * 0.25f;
 
     uint occupied = 0u;
+    uint visibility_occupied = 0u;
     float3 light = float3(0.0f, 0.0f, 0.0f);
     AO_UNROLL for (uint s = 0u; s < steps; ++s) {
       if (!near_ring) {
@@ -460,10 +498,16 @@ float4 main(float4 position : SV_Position) : SV_Target {
       AoGiSample(centre - offset, level, -dir_px, -1.0f, low1, pc, view_vec, axis, falloff_mul,
                  falloff_add, n, sin_n, cos_n, g_end, inv_total, thickness, facing_weight,
                  limit_vehicles, vehicle_fall, clip_scale, occupied, light);
+      if (!quarter) {
+        AoMaskSample(centre + offset, level, 1.0f, low0, pc, view_vec, falloff_mul, falloff_add,
+                     n, sin_n, cos_n, g_end, inv_total, g_push.lin.w, limit_vehicles, vehicle_fall, clip_scale, visibility_occupied);
+        AoMaskSample(centre - offset, level, -1.0f, low1, pc, view_vec, falloff_mul, falloff_add,
+                     n, sin_n, cos_n, g_end, inv_total, g_push.lin.w, limit_vehicles, vehicle_fall, clip_scale, visibility_occupied);
+      }
     }
     // The far ring: more samples of this slice, out to the reach, into the sectors still open. The mask
     // the visibility is counted from is the near samples' (occupied_near).
-    const uint occupied_near = occupied;
+    const uint occupied_near = visibility_occupied;
     if (far_ring && (!AoFastGather() || occupied != 0xFFFFFFFFu)) {
       AO_FAR_UNROLL for (uint s = 0u; s < far_steps; ++s) {
         const float step_noise = frac(noise.y + float(slice + (steps + s) * slices) * 0.6180339887f);
@@ -508,6 +552,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
 }
 
 #else  // !AO_GI
+
 
 // One sample of one side of a slice: the horizon cosine after it, `h` before it, `low` the surface's own
 // tangent on that side. The sample pulls the horizon towards the cosine of its direction by its falloff
@@ -605,6 +650,12 @@ float4 main(float4 position : SV_Position) : SV_Target {
     const float low1 = sin_n;   // the -direction side
     float hcos0 = low0;
     float hcos1 = low1;
+#if AO_BITMASK
+    const float total = cos_n + n * sin_n;
+    const float inv_total = 1.0f / max(total, 1e-3f);
+    const float g_end = (2.0f * cos_n + (2.0f * n - kPi) * sin_n) * 0.25f;
+    uint occupied = 0u;
+#endif
     AO_UNROLL for (uint s = 0u; s < steps; ++s) {
       const float step_noise = frac(trace_noise.y + float(slice + s * slices) * 0.6180339887f);
       float share = (float(s) + step_noise) / float(steps);
@@ -616,13 +667,23 @@ float4 main(float4 position : SV_Position) : SV_Target {
       const float2 offset = dir_px * length_px;
       const uint level = (length_px >= 16.0f ? 1u : 0u) + (length_px >= 32.0f ? 1u : 0u);
 
+#if AO_BITMASK
+      AoMaskSample(centre + offset, level, 1.0f, low0, pc, view_vec, falloff_mul, falloff_add,
+                   n, sin_n, cos_n, g_end, inv_total, g_push.shape.z, limit_vehicles, vehicle_fall, clip_scale, occupied);
+      AoMaskSample(centre - offset, level, -1.0f, low1, pc, view_vec, falloff_mul, falloff_add,
+                   n, sin_n, cos_n, g_end, inv_total, g_push.shape.z, limit_vehicles, vehicle_fall, clip_scale, occupied);
+#else
       hcos0 = AoHorizonAfter(centre + offset, level, pc, view_vec, low0, hcos0, falloff_mul,
                              falloff_add, limit_vehicles, vehicle_fall, clip_scale);
       hcos1 = AoHorizonAfter(centre - offset, level, pc, view_vec, low1, hcos1, falloff_mul,
                              falloff_add, limit_vehicles, vehicle_fall, clip_scale);
+#endif
     }
 
     // The horizon angles, kept within the hemisphere around the normal, and the arc integral.
+#if AO_BITMASK
+    visibility += projected_len * total * float(kSectors - countbits(occupied)) * (1.0f / float(kSectors));
+#else
     float h0 = -acos(clamp(hcos1, -1.0f, 1.0f));
     float h1 = acos(clamp(hcos0, -1.0f, 1.0f));
     h0 = n + clamp(h0 - n, -kHalfPi, kHalfPi);
@@ -630,6 +691,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
     const float arc0 = (cos_n + 2.0f * h0 * sin_n - cos(2.0f * h0 - n)) * 0.25f;
     const float arc1 = (cos_n + 2.0f * h1 * sin_n - cos(2.0f * h1 - n)) * 0.25f;
     visibility += projected_len * (arc0 + arc1);
+#endif
     // With nothing in the way both horizons are the hemisphere's edges and the arcs add up to
     // cos(n) + n sin(n).
     open_sum += projected_len * (cos_n + n * sin_n);
