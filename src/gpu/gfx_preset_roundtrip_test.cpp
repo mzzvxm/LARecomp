@@ -150,7 +150,7 @@ void SaveLogLevel(const std::filesystem::path& path, std::string_view phase) {
     Check(!saved.contains("log_level"), "temporary debug does not add a log level");
   } else {
     const char* expected = phase == "log-on-present" ? "warn" : phase == "log-off-write" ? "error" : "debug";
-    Check(saved["log_level"].value_or("") == expected, "saved log level preserves the player's choice");
+    Check(saved["log_level"].value_or(std::string_view{}) == expected, "saved log level preserves the player's choice");
   }
   if (phase == "log-on-present" || phase == "log-on-absent") {
     Check(saved["detailed_logs"].value_or(false), "detailed logs remains saved");
