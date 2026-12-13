@@ -3586,11 +3586,15 @@ void SetNextPresentTag(uint64_t tag) {
 }
 
 bool SchedulesPresents() {
+#if defined(__APPLE__)
+  return false;
+#else
   // Frame generation (FSR's or DLSS's) presents through a pacer of its own, which the game's
   // latency reducer paces: no frame is held to a target then.
   return CanSchedulePresents(g_capture_active.load(std::memory_order_acquire) != nullptr,
                              FrameGenerationRunning(), DlssFrameGenerationRunning(),
                              latency::XellProxyInUse(), latency::XellBlocksSchedule());
+#endif
 }
 
 int32_t LimitFrameRateForComposedPresents(int32_t limit) {
