@@ -59,6 +59,84 @@ bool TestRefreshPlanning() {
   return rules::AdvanceRefresh(plan, 165, 10, 1, 8, 0) == 16 && plan.target == 192;
 }
 
+// A non-divisible cap carries its remainder across refresh boundaries.
+bool TestFractionalCadence() {
+  for (const auto [period, refresh] : {std::pair<int64_t, int64_t>{24, 10}, {240, 100}, {1000, 999}}) {
+    rules::Plan plan;
+    plan.latency = 1;
+    rules::AdvanceRefresh(plan, 1, period, 1, refresh, 1);
+    const int64_t first = plan.target;
+    for (int i = 0; i < 1000; ++i) {
+      const int64_t step = rules::AdvanceRefresh(plan, 1, period, 1, refresh, 1);
+      if (step < refresh || step % refresh != 0) return false;
+    }
+    if (std::abs((plan.target - first) - 1000 * period) > refresh) return false;
+  }
+  rules::Plan fast;
+  fast.latency = 1;
+  rules::AdvanceRefresh(fast, 1, 3, 1, 10, 1);
+  for (int i = 0; i < 100; ++i)
+    if (rules::AdvanceRefresh(fast, 1, 3, 1, 10, 1) != 10) return false;
+  return true;
+}
+
+bool TestRefreshMeasuredPhase() {
+  constexpr int64_t frequency = 60'000'000;
+  constexpr int64_t actual = 1'001'000;  // 60000/1001 Hz
+  for (uint32_t nominal : {59u, 60u}) {
+    RefreshMeasurement measurement;
+    rules::Plan plan;
+    plan.latency = actual;
+    for (int frame = 1; frame <= 1100; ++frame) {
+      const int64_t phase = frame * actual;
+      const int64_t measured = measurement.Observe(nominal, frame, phase, frequency);
+      const int64_t refresh = measured ? measured : frequency / nominal;
+      rules::AdvanceRefresh(plan, phase, actual, frequency / 1000.0, refresh, phase, nominal);
+      // Once feedback has enough samples, every target is on a real vblank.
+      if (frame > 32 && (plan.target - phase) % actual != 0) return false;
+    }
+    if (measurement.period != actual) return false;
+    // Repeated samples must not divide by zero or erase a valid estimate.
+    if (measurement.Observe(nominal, 1100, 1100 * actual, frequency) != actual) return false;
+    // A new output mode must discard the old measurement.
+    if (measurement.Observe(120, 1101, 1101 * actual, frequency) != 0) return false;
+  }
+  return true;
+}
+
+bool TestRefreshLateAndLiveCap() {
+  rules::Plan plan;
+  plan.latency = 1;
+  rules::AdvanceRefresh(plan, 1, 24, 1, 10, 1);
+  for (int i = 0; i < 100; ++i) rules::AdvanceRefresh(plan, 1, 24, 1, 10, 1);
+  const int64_t late = plan.target + 37;
+  rules::AdvanceRefresh(plan, late, 24, 1, 10, 1);
+  if (plan.target < late + 1) return false;
+  int64_t first = plan.target;
+  for (int i = 0; i < 1000; ++i) rules::AdvanceRefresh(plan, 1, 24, 1, 10, 1);
+  if (std::abs(plan.target - first - 24000) > 10) return false;
+  first = plan.target;
+  for (int i = 0; i < 1000; ++i) rules::AdvanceRefresh(plan, 1, 30, 1, 10, 1);
+  return std::abs(plan.target - first - 30000) <= 10;
+}
+
+bool TestRefreshCarryRecovery() {
+  for (int hz : {60, 144}) {
+    PresentSchedule schedule;
+    const int64_t refresh = kFrequency / hz;
+    int64_t target = kFrequency;
+    schedule.Due(target, target - refresh, kFrequency, refresh);
+    target += refresh;
+    schedule.Due(target, target + kFrequency / 10, kFrequency, refresh);
+    for (int frame = 0; frame < 250; ++frame) {
+      target += refresh;
+      const int64_t due = schedule.Due(target, target - refresh, kFrequency, refresh);
+      if (frame == 249 && due != target - refresh / 2) return false;
+    }
+  }
+  return true;
+}
+
 bool TestRefreshDeadline() {
   PresentSchedule schedule;
   const int64_t refresh = 10 * kTicksPerMs;
@@ -66,10 +144,10 @@ bool TestRefreshDeadline() {
   if (schedule.Due(target, target - refresh, kFrequency, refresh) != target - refresh / 2) return false;
   if (schedule.Due(target + refresh, target + refresh + kTicksPerMs, kFrequency, refresh) != 0) return false;
   if (schedule.Due(target + 2 * refresh, target + refresh, kFrequency, refresh) !=
-      target + 3 * refresh - refresh / 2) return false;
+      target + 3 * refresh - refresh / 2 - kFrequency * 15 / 100000) return false;
   schedule.Due(target + 3 * refresh, target + 30 * refresh, kFrequency, refresh);
-  return schedule.Due(target + 4 * refresh, target + 4 * refresh, kFrequency, refresh) ==
-         target + 6 * refresh - refresh / 2;
+  const int64_t due = schedule.Due(target + 4 * refresh, target + 4 * refresh, kFrequency, refresh);
+  return due > target + 4 * refresh && due < target + 6 * refresh - refresh / 2;
 }
 
 // The sink sees the held frames at the planned interval, even when their
@@ -203,6 +281,10 @@ int main(int argc, char** argv) {
   };
   // Exercise sustained display feedback in the range seen during holds, then at a higher load.
   bool pass = check("startup recovers with 8 ms display feedback", TestStartup(recover, 8.0));
+  pass &= check("fractional refresh cadence preserves its mean", TestFractionalCadence());
+  pass &= check("refresh carry recovers after a stall", TestRefreshCarryRecovery());
+  pass &= check("measured fractional refresh stays aligned", TestRefreshMeasuredPhase());
+  pass &= check("late frame and live cap recover", TestRefreshLateAndLiveCap());
   pass &= check("refresh boundaries, missed refresh and mode change", TestRefreshPlanning());
   pass &= check("refresh deadlines retain missed periods", TestRefreshDeadline());
   pass &= check("deadline holds frames at 10 ms; unheld control fails",

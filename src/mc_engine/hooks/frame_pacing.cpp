@@ -194,10 +194,11 @@ int64_t PlanFrame(int64_t now) {
     const double ms = QpcPerMs();
 #if defined(LARECOMP_HAS_GPU)
     const uint32_t refresh_hz = mcla::gpu::PacingRefresh();
-    const int64_t refresh = refresh_hz ? static_cast<int64_t>(1000.0 * ms / refresh_hz + 0.5) : 0;
+    const int64_t refresh = mcla::gpu::PacingRefreshPeriod(now);
     const int64_t phase = mcla::gpu::PacingRefreshPhase(now);
 #else
     const int64_t refresh = 0, phase = 0;
+    const uint32_t refresh_hz = 0;
 #endif
     const int64_t step = rules::Update(g_plan, now, ms, [&] { FeedReports(ms); }, [&] {
         LogPlan(now);
@@ -207,7 +208,7 @@ int64_t PlanFrame(int64_t now) {
 #endif
         // No limit: at least a millisecond apart.
         return static_cast<int64_t>(limit > 0 ? 1000.0 * ms / limit : ms);
-    }, refresh, phase);
+    }, refresh, phase, refresh_hz);
     if (step > 0) {
         // Into guest timebase ticks; MCLAFrameDelta's hitch clamp still applies.
         const double hz = static_cast<double>(rex::Clock::GetGuestTickFrequency());
