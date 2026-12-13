@@ -240,6 +240,7 @@ const ItemDef kDebugRendererFixesItems[] = {
     NativeOnly(Bool("PM_RxDbgEnvHold", "mcla_gpu_env_hold", "ENVIRONMENT MAP HOLD: ")),
     NativeOnly(Bool("PM_RxDbgEnvFallback", "mcla_gpu_env_fallback", "REFLECTION ENVIRONMENT FALLBACK: ")),
     NativeOnly(Bool("PM_RxDbgAoCheap", "mcla_gpu_ao_cheap", "COMBINED AO FILTER: ")),
+    NativeOnly(Bool("PM_RxDbgAoBitmask", "mcla_gpu_ao_bitmask", "FINITE THICKNESS AO: ")),
     NativeOnly(Str("PM_RxDbgRtAoDenoise", "mcla_gpu_rtao_denoise", "RT AO FILTER: ",
                    kRtAoDenoiseVals, kRtAoDenoiseNames, Len(kRtAoDenoiseVals))),
     NativeOnly(Bool("PM_RxDbgVramSavings", "mcla_gpu_vram_savings", "VRAM SAVINGS: ")),
