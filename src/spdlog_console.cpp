@@ -134,16 +134,18 @@ void ShutdownLarecompLogging() {
 }
 
 rex::ScopeGuard BindDetailedLogging(rex::Setting<bool>& enabled, rex::Setting<std::string>& level) {
-  return enabled.Bind([&level, previous = std::optional<std::string>{}](const bool& detailed) mutable {
+  return enabled.Bind([&level, previous = std::optional<rex::SettingEntry>{}](const bool& detailed) mutable {
     if (detailed && !previous) {
-      const std::string original = level.Get();
+      const rex::SettingEntry original = level.GetEntry();
       if (const auto result = level.Set(rex::SettingLayer::kRuntime, "debug"); result) {
         previous = original;
       } else {
         std::fprintf(stderr, "log: could not enable detailed logging: %s\n", result.error().message.c_str());
       }
     } else if (!detailed && previous) {
-      if (const auto result = level.Set(rex::SettingLayer::kRuntime, *previous); result) {
+      if (const auto reset = level.Reset(); !reset) {
+        std::fprintf(stderr, "log: could not clear detailed logging: %s\n", reset.error().message.c_str());
+      } else if (const auto result = level.SetText(previous->layer, previous->text); result) {
         previous.reset();
       } else {
         std::fprintf(stderr, "log: could not restore logging level: %s\n", result.error().message.c_str());

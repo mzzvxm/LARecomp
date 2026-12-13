@@ -131,6 +131,7 @@ int main() {
   CHECK(detailed.Set(rex::SettingLayer::kRuntime, true));
   CHECK(detailed.Set(rex::SettingLayer::kRuntime, false));
   CHECK(level.Get() == "warn");
+  CHECK(level.GetLayer() == rex::SettingLayer::kCommandLine);
   CHECK(!larecomp::log::App.IsEnabled(rex::log::Level::kInfo));
   detail_guard.Reset();
 
@@ -143,6 +144,9 @@ int main() {
   CHECK(level.Get() == "debug");
   CHECK(detailed.Set(rex::SettingLayer::kRuntime, false));
   CHECK(level.Get() == "error");
+  CHECK(level.GetLayer() == rex::SettingLayer::kFile);
+  CHECK(level.Set(rex::SettingLayer::kEnvironment, "warn"));
+  CHECK(level.Get() == "warn");
   detail_guard.Reset();
   CHECK(detailed.Reset());
   CHECK(level.Reset());

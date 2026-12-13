@@ -24,7 +24,7 @@ rex::Result<void> AddLarecompLogCategories();
 void InitLarecompLogging();
 
 // Applies the player's detailed-logging choice now and on later changes. The SDK keeps only the
-// winning setting layer, so switching off restores the value captured when the switch was enabled.
+// winning setting layer, so switching off restores the value and layer captured when it was enabled.
 [[nodiscard]] rex::ScopeGuard BindDetailedLogging(rex::Setting<bool>& enabled,
                                                   rex::Setting<std::string>& level);
 
