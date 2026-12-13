@@ -188,6 +188,7 @@ add_library(larecomp_gpu OBJECT
 #   cmake --build <dir> --target larecomp_ao_halo_test, then run src/gpu/larecomp_ao_halo_test <src/gpu dir> (exit 0 = passed).
 add_executable(larecomp_ao_halo_test EXCLUDE_FROM_ALL ao_halo_test.cpp)
 add_executable(larecomp_contact_trace_bend_dispatch_test EXCLUDE_FROM_ALL contact_trace_bend_dispatch_test.cpp)
+target_include_directories(larecomp_contact_trace_bend_dispatch_test PRIVATE "${CMAKE_SOURCE_DIR}/thirdparty/plume")
 # The occlusion on a car's paint (ao_paint.h: the stored visibility raised to a power below 1 on a vehicle's pixel; given the src/gpu folder it
 # also checks that the shader's and ao.cpp's constants and flags are the header's) likewise:
 #   cmake --build <dir> --target larecomp_ao_paint_test, then run src/gpu/larecomp_ao_paint_test <src/gpu dir> [--print] (exit 0 = passed).
