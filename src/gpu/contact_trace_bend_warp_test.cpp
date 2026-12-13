@@ -430,10 +430,11 @@ ReachResult ReachAndGap(Rig& rig, int height, int samples) {
 
 int main(int argc, char** argv) {
   try {
-    Require(argc == 2, "expected path to src/gpu");
-    Require(DepthConversionCheck(argv[1]), "linear-to-stored depth conversion mismatch");
+    // The shader folder, by default this file's own: the build check runs test programs without arguments.
+    const fs::path gpu_dir = argc > 1 ? fs::path(argv[1]) : fs::path(__FILE__).parent_path();
+    Require(DepthConversionCheck(gpu_dir), "linear-to-stored depth conversion mismatch");
     Rig rig;
-    rig.Init(argv[1], 60);
+    rig.Init(gpu_dir, 60);
     constexpr int width = 191, height = 107;
     std::vector<float> depth(width * height, 0.5f);
     for (int y = 0; y < height; ++y) for (int x = width / 2; x < width; ++x) depth[y * width + x] = 0.8f;
@@ -474,28 +475,28 @@ int main(int argc, char** argv) {
     bool wrong_light_ok = GroundChecks(rig, 0x1200u, {0.6f, 0.8f, 0.5f});
     Require(!wrong_light_ok, "wrong light sign control did not fail");
     Rig wrong_depth;
-    wrong_depth.Init(argv[1], 60, true);
+    wrong_depth.Init(gpu_dir, 60, true);
     Require(!GroundChecks(wrong_depth, 0x200u, {0.6f, 0.8f, 0.5f}), "wrong depth control did not fail");
     Require(ground_ok, "synthetic ground or box shadow mismatch");
     ReachResult low = ReachAndGap(rig, 1080, 60);
     Rig high_rig;
-    high_rig.Init(argv[1], 120);
+    high_rig.Init(gpu_dir, 120);
     ReachResult high = ReachAndGap(high_rig, 2160, 120);
     Require(low.gap_pixels && high.gap_pixels && !low.gap_dark && !high.gap_dark,
             "raised-body ground should remain lit outside the sample reach");
     Require(low.fraction > 0 && high.fraction > 0 && std::abs(low.fraction - high.fraction) < 0.004f,
             "1080p and 2160p shadow reach differs by more than 0.4% of screen height");
     Rig high_1080;
-    high_1080.Init(argv[1], 30);
+    high_1080.Init(gpu_dir, 30);
     const ReachResult high_low = ReachAndGap(high_1080, 1080, 30);
     const ReachResult high_high = ReachAndGap(rig, 2160, 60);
     Require(high_low.gap_pixels && high_high.gap_pixels && !high_low.gap_dark && !high_high.gap_dark &&
             high_low.fraction > 0 && high_high.fraction > 0 && std::abs(high_low.fraction - high_high.fraction) < 0.004f,
             "high shadow reach or raised-body gap differs between 1080p and 2160p");
     Rig at_24, at_40, at_80;
-    at_24.Init(argv[1], 24);
-    at_40.Init(argv[1], 40);
-    at_80.Init(argv[1], 80);
+    at_24.Init(gpu_dir, 24);
+    at_40.Init(gpu_dir, 40);
+    at_80.Init(gpu_dir, 80);
     bool more_heights_match = true;
     for (const auto& reach : {ReachAndGap(at_24, 720, 24), ReachAndGap(at_40, 1440, 40)}) {
       more_heights_match &= reach.gap_pixels && !reach.gap_dark && reach.fraction > 0 &&
