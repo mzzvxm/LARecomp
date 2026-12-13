@@ -207,12 +207,70 @@ int main_impl(int height, std::array<Candidate, 8>& candidates) {
   }
   return failures;
 }
+
+t::Chains GrazingRoadChains() {
+  constexpr int width = 640, height = 360;
+  constexpr float tan_y = 0.39391077f;  // 43-degree vertical field of view
+  constexpr float camera_height = 0.55f;
+  constexpr float pitch = 0.095f;
+  h::Params params;
+  t::ChainInput input;
+  input.width = width;
+  input.height = height;
+  input.tan_y = tan_y;
+  input.depth = [=](int, int y) {
+    const float ry = (1.0f - 2.0f * (float(y) + 0.5f) / float(height)) * tan_y;
+    const float denominator = std::cos(pitch) * ry + std::sin(pitch);
+    return denominator < -1e-6f ? std::min(-camera_height / denominator, kInf) : kInf;
+  };
+  input.colour = [](int, int) { return t::Rgb{}; };
+  return t::BuildChains(input, params);
+}
+
+// An unobstructed road seen from a low, slightly upward-facing camera. The normal and depth
+// come from one plane; the final visibility uses the game's power, not unshaped sector counts.
+int GrazingRoad() {
+  constexpr int width = 640, height = 360;
+  constexpr float tan_y = 0.39391077f;
+  h::Params params;
+  params.noise_lattice = 13;
+  const auto chains = GrazingRoadChains();
+  h::Scene raster;
+  raster.width = width; raster.height = height; raster.tan_y = tan_y; raster.tan_x = chains.tan_x;
+  raster.depth = [&](int x, int y) { return t::Depth0(chains, x, y); };
+  raster.vehicle = [](int, int) { return false; };
+  int failures = 0;
+  for (int slices : {1, 3}) {
+    params.slices = slices;
+    t::GiParams gi;
+    gi.ao = params; gi.thickness = 1.0f; gi.noise_lattice = 13;
+    gi.far_reach = 0; gi.far_steps = 0; gi.facing_weight = 0;
+    double finite = 0, horizon = 0;
+    int count = 0;
+    for (int y = 310; y <= 330; y += 5) for (int x = 270; x <= 370; x += 20) {
+      for (int frame = 0; frame < 13; ++frame) {
+        finite += t::GiMain(chains, gi, x, y, frame).visibility;
+        horizon += h::Visibility(raster, params, x, y, frame);
+        ++count;
+      }
+    }
+    finite /= count; horizon /= count;
+    // At one slice the legacy search itself falls below 0.97 at this grazing angle. It is a
+    // useful local reference: discretisation should not add more than 0.004 darkening.
+    const double minimum = slices == 1 ? 0.955 : 0.97;
+    const bool ok = finite >= minimum && finite >= horizon - 0.004;
+    std::printf("%s grazing open road (%d slices): bitmask %.6f horizon %.6f; minimum %.3f, max extra darkening 0.004\n",
+                ok ? "PASS" : "FAIL", slices, finite, horizon, minimum);
+    failures += !ok;
+  }
+  return failures;
+}
 }  // namespace
 
 int main(int argc, char** argv) {
   const bool smoke = argc == 2 && std::string_view(argv[1]) == "--smoke";
   std::array<Candidate, 8> candidates{};
-  int failed = main_impl(smoke ? 270 : 1080, candidates);
+  int failed = GrazingRoad() + main_impl(smoke ? 270 : 1080, candidates);
   if (!smoke) failed += main_impl(2160, candidates);
   constexpr float thicknesses[] = {0.1f, 0.25f, 0.5f, 1.0f};
   int best = -1;
