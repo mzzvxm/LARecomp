@@ -3369,8 +3369,11 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     HostImage& history_in = history_pair[history_index_];
     HostImage& history_out = history_pair[out_index];
     // The visibility from the chain.
-    pass_timing_->Mark(list, plan.SharedGi() ? "ssgi visibility" :
-                       larecomp::settings::mcla_gpu_ao_bitmask.Get() ? "ao bitmask visibility" : "ao visibility");
+    if (!plan.SharedGi() && larecomp::settings::mcla_gpu_ao_bitmask.Get()) {
+      pass_timing_->Mark(list, "ao bitmask visibility");
+    } else {
+      pass_timing_->Mark(list, plan.SharedGi() ? "ssgi visibility" : "ao visibility");
+    }
     push = base;
     // The normal image's slot (0: none): in lin.y for the main pass (a number, as the traced image's in lin.x; the pass reads no projection row) and in slots2.w for the denoise passes
     // below (hlsl/ao_common.hlsli AoPush); the bounce light's push copy sets its own slots2.w after this.
