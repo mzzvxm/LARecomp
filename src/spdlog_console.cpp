@@ -119,6 +119,8 @@ void InitLarecompLogging() {
   // the crash handler always retains its trace lines.
   set(rex::SettingLayer::kTitle, "log.level", "info");
   set(rex::SettingLayer::kTitle, "log.flush_level", "error");
+  set(rex::SettingLayer::kTitle, "log.folder_budget", "100000000");
+  set(rex::SettingLayer::kTitle, "log.folder_sessions", "10");
   set(rex::SettingLayer::kTitle, "log.pattern", kLinePattern);
   set(rex::SettingLayer::kTitle, "log.categories.cpu", "info");
   set(rex::SettingLayer::kTitle, "log.categories.gpu", "info");
