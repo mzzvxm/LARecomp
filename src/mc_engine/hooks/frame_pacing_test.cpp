@@ -15,6 +15,29 @@ constexpr int64_t kTicksPerMs = 10'000;
 constexpr int64_t kFrequency = 1000 * kTicksPerMs;
 constexpr int64_t kSubmitTail = kTicksPerMs / 2;
 
+bool TestRefreshPlanning() {
+  rules::Plan plan;
+  plan.latency = 20;
+  if (rules::AdvanceRefresh(plan, 95, 10, 1, 10, 0) != 0 || plan.target != 120) return false;
+  if (rules::AdvanceRefresh(plan, 105, 10, 1, 10, 0) != 10 || plan.target != 130) return false;
+  if (rules::AdvanceRefresh(plan, 131, 10, 1, 10, 0) != 30 || plan.target != 160) return false;
+  if (rules::AdvanceRefresh(plan, 150, 10, 1, 8, 0) != 0 || plan.target != 176) return false;
+  return rules::AdvanceRefresh(plan, 165, 10, 1, 8, 0) == 16 && plan.target == 192;
+}
+
+bool TestRefreshDeadline() {
+  PresentSchedule schedule;
+  const int64_t refresh = 10 * kTicksPerMs;
+  const int64_t target = 100 * kTicksPerMs;
+  if (schedule.Due(target, target - refresh, kFrequency, refresh) != target - refresh / 2) return false;
+  if (schedule.Due(target + refresh, target + refresh + kTicksPerMs, kFrequency, refresh) != 0) return false;
+  if (schedule.Due(target + 2 * refresh, target + refresh, kFrequency, refresh) !=
+      target + 3 * refresh - refresh / 2) return false;
+  schedule.Due(target + 3 * refresh, target + 30 * refresh, kFrequency, refresh);
+  return schedule.Due(target + 4 * refresh, target + 4 * refresh, kFrequency, refresh) ==
+         target + 6 * refresh - refresh / 2;
+}
+
 bool TestReadinessFeedback() {
   PresentSchedule schedule;
   const int64_t target = 20 * kTicksPerMs;
@@ -115,6 +138,8 @@ int main(int argc, char** argv) {
   };
   // Exercise sustained display feedback in the range seen during holds, then at a higher load.
   bool pass = check("startup recovers with 8 ms display feedback", TestStartup(recover, 8.0));
+  pass &= check("refresh boundaries, missed refresh and mode change", TestRefreshPlanning());
+  pass &= check("refresh deadlines retain missed periods", TestRefreshDeadline());
   pass &= check("startup recovers with 12 ms display feedback", TestStartup(recover, 12.0));
   pass &= check("readiness excludes only the previous deadline wait", TestReadinessFeedback());
   pass &= check("latency covers 16 ms of work", TestSlowWork(8));
