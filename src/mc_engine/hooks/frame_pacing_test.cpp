@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <deque>
 #include <string_view>
+#include <vector>
 
 namespace {
 namespace rules = mc::pacing::rules;
@@ -69,6 +70,37 @@ bool TestRefreshDeadline() {
   schedule.Due(target + 3 * refresh, target + 30 * refresh, kFrequency, refresh);
   return schedule.Due(target + 4 * refresh, target + 4 * refresh, kFrequency, refresh) ==
          target + 6 * refresh - refresh / 2;
+}
+
+// The sink sees the held frames at the planned interval, even when their
+// readiness alternates. The unheld control must fail the same assertion.
+bool TestPresentDeadline(bool hold) {
+  struct Clock { int64_t now = 100 * kTicksPerMs; } clock;
+  struct Sink { std::vector<int64_t> shown; void Present(int64_t now) { shown.push_back(now); } } sink;
+  rules::Plan plan;
+  plan.latency = 20 * kTicksPerMs;
+  PresentSchedule schedule;
+  for (int i = 0; i < 8; ++i) {
+    const int64_t start = (100 + 10 * i) * kTicksPerMs;
+    rules::Advance(plan, start, 10 * kTicksPerMs, kTicksPerMs);
+    clock.now = start + (i % 2 ? 7 : 3) * kTicksPerMs;
+    const int64_t due = schedule.Due(plan.target, clock.now, kFrequency);
+    if (hold && due) clock.now = std::max(clock.now, due);
+    sink.Present(clock.now);
+  }
+  for (size_t i = 1; i < sink.shown.size(); ++i) {
+    if (sink.shown[i] - sink.shown[i - 1] != 10 * kTicksPerMs) return false;
+  }
+  return true;
+}
+
+bool TestPlatformClockWait() {
+  const int64_t frequency = QpcFrequency();
+  const int64_t start = QpcNow();
+  if (frequency <= 0 || start <= 0) return false;
+  const int64_t deadline = start + frequency / 500;
+  BlockUntilQpc(deadline);
+  return QpcNow() >= deadline;
 }
 
 bool TestReadinessFeedback() {
@@ -173,6 +205,9 @@ int main(int argc, char** argv) {
   bool pass = check("startup recovers with 8 ms display feedback", TestStartup(recover, 8.0));
   pass &= check("refresh boundaries, missed refresh and mode change", TestRefreshPlanning());
   pass &= check("refresh deadlines retain missed periods", TestRefreshDeadline());
+  pass &= check("deadline holds frames at 10 ms; unheld control fails",
+                TestPresentDeadline(true) && !TestPresentDeadline(false));
+  pass &= check("platform clock waits until the deadline", TestPlatformClockWait());
   pass &= check("pacing eligibility and frame ownership", TestWanted());
   pass &= check("startup recovers with 12 ms display feedback", TestStartup(recover, 12.0));
   pass &= check("readiness excludes only the previous deadline wait", TestReadinessFeedback());
