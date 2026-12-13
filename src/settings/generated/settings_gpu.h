@@ -622,7 +622,8 @@ class GPUSettings final : public rex::SettingOwner {
     "on the sun's light, so they never darken what the game's own shadows already cover. Early in the "
     "morning and in the evening, when the game draws no sun shadows at all, they are the only ones. "
     "They are left out at night, in rain and when ray-traced sun shadows are on. Choose off, high, "
-    "ultra or auto. Ultra reaches farther but costs more graphics time. Live.", rex::Allowed("auto", "off", "high", "ultra"));
+    "ultra or auto. Ultra reaches farther but costs more graphics time. Auto chooses a level from your GPU and graphics memory; "
+    "it is usually off on integrated graphics. The shadows follow the render size. Live.", rex::Allowed("auto", "off", "high", "ultra"));
 
   REX_SETTING(f64, mcla_gpu_contact_bend_thickness, 0.005, "Diagnostic: assumed depth thickness of a contact shadow caster. Live.", rex::kDebugOnly, rex::Range{0.0001, 0.1});
   REX_SETTING(f64, mcla_gpu_contact_bend_threshold, 0.02, "Diagnostic: depth difference used to detect contact shadow edges. Live.", rex::kDebugOnly, rex::Range{0.001, 1.0});
