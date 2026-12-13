@@ -3441,6 +3441,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
       DrawPass(list, gi_, MainGiPipeline(plan.gi), gi_push);
       main_out = &gi_;
     } else {
+      passes_->ActivateAliasedTarget(list, raw_);
       DrawPass(list, raw_, main_pipeline, push);
     }
     push.lin[0] = base.lin[0];  // the denoise passes below take the push as it was
@@ -5526,6 +5527,7 @@ void AmbientOcclusion::RecordQuarterGi(plume::RenderCommandList* list, const Pla
   trace.extra[0] = look_.car_reach;
   trace.extra[3] = plan.gi.reach;
   pass_timing_->Mark(list, "ssgi visibility");
+  passes_->ActivateAliasedTarget(list, gi_);
   DrawPass(list, gi_, main, trace);
 
   const HistoryUse use = ChooseQuarterHistory(plan);
