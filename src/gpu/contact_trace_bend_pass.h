@@ -16,12 +16,13 @@ class PassTiming;
 // Screen-space sun visibility, fed by a full-size linear depth image.
 class ContactBendPass {
  public:
+  struct Result { const HostImage* image; contact_bend::RecordStatus status; };
   bool Initialize(Device& device, FrameRing& frames, HostPasses& passes, bool listed_at_start);
   void Release();
   void Shutdown();
-  const HostImage* Record(plume::RenderCommandList* list, PassTiming& timing,
-                          const HostImage& linear, const float projection[4],
-                          const std::array<float, 4>& light, unsigned samples, contact_bend::Tuning tuning);
+  Result Record(plume::RenderCommandList* list, PassTiming& timing,
+                const HostImage& linear, const float projection[4],
+                const std::array<float, 4>& light, unsigned samples, contact_bend::Tuning tuning);
 
  private:
   bool Ensure(const HostImage& linear);
