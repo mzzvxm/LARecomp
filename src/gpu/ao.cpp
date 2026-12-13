@@ -5124,7 +5124,7 @@ void AmbientOcclusion::PlanGi(Plan* plan) {
   }
   g.radius = float(std::clamp(larecomp::settings::mcla_gpu_ssgi_radius.Get(), 0.5, 3.0));
   g.apply_view = uint32_t(std::clamp(larecomp::settings::mcla_gpu_ssgi_view.Get(), 0, 6));
-  g.thickness = float(std::clamp(larecomp::settings::mcla_gpu_ssgi_test_thickness.Get(), 0.0, 4.0));
+  g.thickness = ssgi_level::Thickness(level, larecomp::settings::mcla_gpu_ssgi_test_thickness.Get());
   g.facing = float(std::clamp(larecomp::settings::mcla_gpu_ssgi_test_facing.Get(), 0.0, 1.0));
   g.view_gain = float(std::clamp(larecomp::settings::mcla_gpu_ssgi_test_view_gain.Get(), 0.1, 16.0));
   g.view = uint32_t(std::clamp(larecomp::settings::mcla_gpu_ssgi_test_view.Get(), 0, 9));
