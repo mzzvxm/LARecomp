@@ -211,8 +211,9 @@ class GuestCapture {
     uint32_t index_object = 0;
     uint32_t index_dword0 = 0;
     uint32_t index_address = 0;
-    std::array<uint8_t, guest::kConstantBlocksPerBank> vs_blocks{};
-    std::array<uint8_t, guest::kConstantBlocksPerBank> ps_blocks{};
+    // Gather writes the prefix named by each count; WriteDraw reads only that prefix.
+    std::array<uint8_t, guest::kConstantBlocksPerBank> vs_blocks;
+    std::array<uint8_t, guest::kConstantBlocksPerBank> ps_blocks;
     uint32_t vs_block_count = 0;
     uint32_t ps_block_count = 0;
     bool bank_check = false;
