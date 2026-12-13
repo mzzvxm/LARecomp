@@ -636,13 +636,13 @@ void GiUpdate::LogInterval(uint64_t frame, const rules::StatSummary& stats, uint
   info.cuts = cuts_;
   info.budget_scale = 1.0f;
   info.finest_dirty_share = field_ ? double(field_->scheduler().DirtyShare(0)) : 0.0;
-  REXLOG_INFO("{} {}", kPrefix, rules::IntervalLine(info, stats));
-  REXLOG_INFO("{} frame {}: {} settled far probes slept, {} inside probes skipped", kPrefix, frame, stats.probes_sleeping, stats.probes_skipped);
+  REXLOG_DEBUG("{} {}", kPrefix, rules::IntervalLine(info, stats));
+  REXLOG_DEBUG("{} frame {}: {} settled far probes slept, {} inside probes skipped", kPrefix, frame, stats.probes_sleeping, stats.probes_skipped);
   if (pass_timing_ && pass_timing_->enabled() && frames > 0) {
     const double trace_ms = pass_timing_->LabelMsPerFrame("rt gi trace");
     const double blend_ms = pass_timing_->LabelMsPerFrame("rt gi blend");
     if (trace_ms > 0.0 || blend_ms > 0.0) {
-      REXLOG_INFO("{} {}", kPrefix, rules::RateLine(frame, double(stats.rays) / double(frames), trace_ms, blend_ms));
+      REXLOG_DEBUG("{} {}", kPrefix, rules::RateLine(frame, double(stats.rays) / double(frames), trace_ms, blend_ms));
     }
   }
 }
