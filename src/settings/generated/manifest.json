@@ -3243,6 +3243,18 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_pipeline_trace": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"Log the queue and build times of pipelines requested by draws while they are pending. Takes effect on restart.\"",
+  "traits": [
+   "rex::kDebugOnly",
+   "rex::kRequiresRestart"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_ui_sharp_background": {
   "type": "bool",
   "default": "true",
@@ -3412,6 +3424,18 @@
   "default": "false",
   "category": "MCLA/GPU",
   "help": "\"Measure GPU frame and overlay time. Pass timing also includes these measurements.\"",
+  "traits": [
+   "rex::kDebugOnly",
+   "rex::kRequiresRestart"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_metal_frame_log": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"Log Metal frame, presentation and shader creation timings. Read when the renderer starts.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::kRequiresRestart"

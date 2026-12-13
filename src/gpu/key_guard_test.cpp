@@ -296,7 +296,9 @@ constexpr Audited kAudited[] = {
     {"light_manager_rules.h", "memcmp(&", 4,
      "the passive light manager: three lines compare single floats bit for bit on purpose (a volume lamp's shape), one compares the replay's published frame with the last one as bytes "
      "(ShadowCarry::Differs): a padding byte or a member left unset can only make it say 'differs', which costs one refresh of the carry and a line in the census; nothing reads the manager"},
-    {"pipelines.cpp", "bytes of &", 4, "the cache file's writer: a uint32, the 104-byte key record, the layout hash"},
+    {"pipelines.cpp", "bytes of &", 6,
+     "the cache file's writer: a uint32, the 104-byte key record, the layout hash; the pending-pipeline trace prints the "
+     "same 104-byte key record as hex (two lines), a debug log only"},
 };
 
 void CheckSources(const std::filesystem::path& gpu) {

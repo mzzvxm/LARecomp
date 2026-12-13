@@ -1,7 +1,14 @@
 #include "hitch_rules.h"
 #include "pipeline_warm_order.h"
+#include "metal_compile_counts.h"
+#include "metal_timestamp.h"
+#include "metal_frame_log_rules.h"
+#include "metal_pass_hitch.h"
 
 #include <cstdio>
+#include <cstring>
+#include <limits>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -56,6 +63,127 @@ void TestRateLimit() {
   CHECK(limit.TakeSuppressed() == 0);
 }
 
+void TestMetalCompileCounts() {
+  using namespace mcla::gpu::metal_compile_counts;
+  Counter counter;
+  const auto before = counter.Read();
+  counter.Completed(Kind::kShader);
+  counter.Completed(Kind::kShader);
+  counter.Completed(Kind::kGraphics);
+  const auto first = counter.Read();
+  CHECK(Difference(first, before) == (Counts{2, 1, 0}));
+  counter.Completed(Kind::kCompute);
+  CHECK(Difference(counter.Read(), first) == (Counts{0, 0, 1}));
+  CHECK(counter.Read() == (Counts{2, 1, 1}));
+  std::thread worker([&counter] {
+    for (int i = 0; i < 1000; ++i) counter.Completed(Kind::kShader);
+  });
+  for (int i = 0; i < 1000; ++i) counter.Completed(Kind::kShader);
+  worker.join();
+  CHECK(Difference(counter.Read(), first) == (Counts{2000, 0, 1}));
+}
+
+void TestMetalTimestamp(bool bad_scale) {
+  using mcla::gpu::metal_timestamp::Duration;
+  using mcla::gpu::metal_timestamp::Sample;
+  const Sample start{1000, 1000};
+  const Sample end{bad_scale ? 9000u : 5000u, 3000};
+  CHECK(Duration(start, end, 1250, 1750) == 1000);
+  CHECK(Duration(start, end, 1000, 1000) == 0);
+  CHECK(!Duration(start, end, 999, 1750));
+  CHECK(!Duration(start, end, 1250, 3001));
+  CHECK(!Duration(start, end, 1750, 1250));
+  CHECK(!Duration(start, Sample{1000, 3000}, 1250, 1750));
+  CHECK(!Duration(start, Sample{5000, 1000}, 1250, 1750));
+}
+
+void TestMetalFrameLog() {
+  using mcla::gpu::metal_frame_log::DisplayHitch;
+  CHECK(!DisplayHitch({}));
+  CHECK(!DisplayHitch(0.0));
+  CHECK(!DisplayHitch(50.0));
+  CHECK(DisplayHitch(50.001));
+  CHECK(!DisplayHitch(std::numeric_limits<double>::quiet_NaN()));
+  CHECK(!DisplayHitch(std::numeric_limits<double>::infinity()));
+  using mcla::gpu::metal_frame_log::Frame;
+  using mcla::gpu::metal_frame_log::Present;
+  Frame frame;
+  Present generated{2.0}, real{2.1};
+  frame.AddCommand();
+  frame.AddCommand();
+  frame.FinishCpu(12.0);
+  frame.CloseCommands();
+  CHECK(!frame.AddCommand());
+  CHECK(!generated.Ready(frame));
+  frame.CommandFinished(1.0, 1.002);
+  CHECK(!generated.Ready(frame));
+  frame.CommandFinished(1.001, 1.004);
+  CHECK(generated.Ready(frame));
+  CHECK(real.Ready(frame));
+  CHECK(frame.GpuMs() && *frame.GpuMs() > 4.999 && *frame.GpuMs() < 5.001);
+  CHECK(frame.CpuMs() == 12.0);
+  generated.reported = true;
+  CHECK(!generated.Ready(frame));
+  CHECK(real.Ready(frame));
+
+  Frame failed;
+  failed.AddCommand();
+  failed.CommandFinished(0, 0);
+  failed.CloseCommands();
+  failed.FinishCpu(3.0);
+  CHECK(failed.Ready());
+  CHECK(!failed.GpuMs());
+  CHECK(!Present{}.Ready(failed));
+  CHECK(!Present{std::numeric_limits<double>::infinity()}.Ready(failed));
+
+  Frame empty;
+  empty.CloseCommands();
+  empty.FinishCpu(1.0);
+  CHECK(empty.Ready());
+  CHECK(!empty.GpuMs());
+
+  Frame malformed;
+  CHECK(malformed.AddCommand());
+  malformed.CommandFinished(1.0, std::numeric_limits<double>::quiet_NaN());
+  malformed.CloseCommands();
+  malformed.FinishCpu(1.0);
+  CHECK(!malformed.GpuMs());
+
+  mcla::gpu::metal_frame_log::DisplayCadence display;
+  CHECK(display.Observe(1.0) == 0);
+  const auto gap = display.Observe(1.1);
+  CHECK(gap && *gap > 99.99 && *gap < 100.01);
+  CHECK(!display.Observe(1.05));
+  const auto next = display.Observe(1.2);
+  CHECK(next && *next > 99.99 && *next < 100.01);
+  CHECK(!display.Observe(std::numeric_limits<double>::quiet_NaN()));
+  const auto duration = mcla::gpu::metal_frame_log::DisplayDuration(1.0, 1.025);
+  CHECK(duration && *duration > 24.99 && *duration < 25.01);
+  CHECK(!mcla::gpu::metal_frame_log::DisplayDuration(1.0, 1.0));
+  CHECK(!mcla::gpu::metal_frame_log::DisplayDuration(1.0, 0.9));
+
+  struct DisplayRow { double displayed; int frame; };
+  mcla::gpu::metal_frame_log::DisplayOrder<DisplayRow> ordered(2);
+  ordered.Push({3.0, 3});
+  ordered.Push({1.0, 1});
+  CHECK(!ordered.Ready());
+  ordered.Push({2.0, 2});
+  CHECK(ordered.Ready());
+  CHECK(ordered.PopOldest().frame == 1);
+  CHECK(!ordered.Ready());
+  CHECK(ordered.PopOldest().frame == 2);
+  CHECK(ordered.PopOldest().frame == 3);
+  CHECK(ordered.Empty());
+
+  // Shutdown must write the buffered tail even when it never fills the window.
+  ordered.Push({6.0, 6});
+  ordered.Push({4.0, 4});
+  std::vector<int> tail;
+  ordered.Drain([&](DisplayRow row) { tail.push_back(row.frame); });
+  CHECK((tail == std::vector<int>{4, 6}));
+  CHECK(ordered.Empty());
+}
+
 void TestPipelineWarmup() {
   using namespace mcla::gpu::pipeline_warm_order;
   constexpr auto refused = [] { return false; };
@@ -90,11 +218,31 @@ void TestPipelineWarmup() {
   CHECK(tied[131] == &records[130]);
 }
 
+void TestMetalSlowPass() {
+  mcla::gpu::metal_pass_hitch::Passes passes(3);
+  passes.Add(0, 4);
+  passes.Add(1, 3);
+  passes.Add(1, 3);
+  passes.Add(2, 5);
+  CHECK(passes.Largest() == 1);
+  CHECK(passes.Total(1) == 6);
+  CHECK(passes.Top(2) == std::vector<size_t>({1, 2}));
+  CHECK(passes.Top(0).empty());
+  mcla::gpu::metal_pass_hitch::Passes tied(3);
+  tied.Add(2, 4);
+  tied.Add(1, 4);
+  CHECK(tied.Top(3) == std::vector<size_t>({1, 2}));
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
   TestCadence();
   TestRateLimit();
+  TestMetalCompileCounts();
+  TestMetalTimestamp(argc > 1 && std::strcmp(argv[1], "--bad-timestamp-scale") == 0);
+  TestMetalFrameLog();
+  TestMetalSlowPass();
   TestPipelineWarmup();
   std::printf("hitch_rules_test: %d checks, %d failures\n", checks, failures);
   return failures != 0;

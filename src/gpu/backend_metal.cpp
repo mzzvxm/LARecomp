@@ -1,5 +1,6 @@
 #include "backend_impl.h"
 #include "metal_frame_generation_fence.h"
+#include "metal_timestamp.h"
 #include <plume_metal.h>
 #include <format>
 
@@ -16,6 +17,12 @@ bool WaitFrameGenerationFence(plume::RenderCommandFence* fence, uint64_t timeout
 }
 
 namespace mcla::gpu::backend::metal {
+metal_timestamp::Sample SampleTimestamp(plume::RenderDevice* p) {
+  metal_timestamp::Sample sample;
+  auto* device = static_cast<plume::MetalDevice*>(p);
+  if (device && device->mtl) device->mtl->sampleTimestamps(&sample.cpu, &sample.gpu);
+  return sample;
+}
 bool EnableDebugLayer() { return false; }
 void InstallDebugMessageSink(plume::RenderDevice*, bool) {}
 void* CaptureDebugDevice(plume::RenderDevice*) { return nullptr; }

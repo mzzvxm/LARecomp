@@ -2,13 +2,26 @@
 
 #include "document.h"
 #include "gpu/latency_xell_status.h"
+#include "gpu/gpu.h"
 
 namespace larecomp::machine {
+
+inline void SetXessSrCapabilityFacts(GpuFacts& out, const mcla::gpu::UpscalerAvailability& upscalers) {
+  using namespace mcla::gpu;
+  if (upscalers.xess_probe_enabled && upscalers.xess_probed) {
+    out.xess = upscalers.CanRun(Upscaler::kXeSS);
+    const char* reason = XeSSSrReasonText(upscalers.xess_reason);
+    out.xess_reason = *reason ? std::optional{std::string(reason)} : std::nullopt;
+  } else {
+    out.xess.reset();
+    out.xess_reason.reset();
+  }
+}
 
 inline void SetXessFgCapabilityFacts(GpuFacts& out, const mcla::gpu::XessFgAvailability& fg) {
   using namespace mcla::gpu;
   const auto capability = XessProbedCapability(fg);
-  const bool known = capability != XessFgReason::kUnknown && capability != XessFgReason::kProbing;
+  const bool known = capability != XessFgReason::kUnknown && capability != XessFgReason::kProbing && capability != XessFgReason::kNeedsWindow;
   out.xess_fg = known ? std::optional{capability == XessFgReason::kReady} : std::nullopt;
   const char* reason = XessFgReasonText(capability);
   out.xess_fg_reason = *reason ? std::optional{std::string(reason)} : std::nullopt;
@@ -19,7 +32,7 @@ inline void SetXessFgCapabilityFacts(GpuFacts& out, const mcla::gpu::XessFgAvail
 inline void SetXellCapabilityFacts(GpuFacts& out, const mcla::gpu::latency::XellAvailability& xell) {
   using namespace mcla::gpu::latency;
   const auto probe = XellCapabilityReason(xell.probe_reason);
-  const bool known = probe != XellReason::kUnknown && probe != XellReason::kPending;
+  const bool known = probe != XellReason::kUnknown && probe != XellReason::kPending && probe != XellReason::kNeedsWindow;
   out.xell = known ? std::optional{probe == XellReason::kReady} : std::nullopt;
   const char* reason = XellReasonText(probe);
   out.xell_reason = *reason ? std::optional{std::string(reason)} : std::nullopt;

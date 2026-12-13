@@ -597,7 +597,7 @@ class VariantStepImpl final : public VariantStep {
         auto& made = stage_shaders.made;
         const std::string failed_stamp = stage_shaders.fates.StampText();
         AddVariantLines(def, &variant_lines);
-        if (!failed_stamp.empty()) variant_lines.push_back({StampKey(def, "failed_shaders"), failed_stamp});  // informational: shaders whose text the edits did not fit, which keep the game's own
+        if (!failed_stamp.empty()) variant_lines.push_back({StampKey(def, kStampVariantFailedShaders), failed_stamp});  // informational: shaders whose text the edits did not fit, which keep the game's own
         std::string keys;
         size_t shader_count_made = 0;  // the shaders, not the entries (an alpha test twin is the same shader)
         for (const PackEntry& entry : made) {
@@ -606,7 +606,7 @@ class VariantStepImpl final : public VariantStep {
           keys += Hex64(entry.key);
           ++shader_count_made;
         }
-        variant_lines.push_back({StampKey(def, "shaders"), keys});  // informational
+        variant_lines.push_back({StampKey(def, kStampVariantShaders), keys});  // informational
         if (!made.empty() && made.front().vs_keys[0] != 0) {
           std::string vertex_keys;
           for (const uint64_t key : made.front().vs_keys) {
@@ -614,7 +614,7 @@ class VariantStepImpl final : public VariantStep {
             if (!vertex_keys.empty()) vertex_keys += ',';
             vertex_keys += Hex64(key);
           }
-          variant_lines.push_back({StampKey(def, "vs_keys"), vertex_keys});  // informational
+          variant_lines.push_back({StampKey(def, kStampVariantVsKeys), vertex_keys});  // informational
         }
         if (!built_text.empty()) built_text += ", ";
         built_text += std::format("{} ({} shader{}{}{})", def.name, shader_count_made, shader_count_made == 1 ? "" : "s",
@@ -658,11 +658,11 @@ class VariantStepImpl final : public VariantStep {
     std::vector<std::string> composition_left_out;
     ComposePass(input, hooks, start, worker, solo, &entries, &composition_left_out, &composed, &composed_compiles);
     if (sink.Cancelled()) return fail("The shader build was cancelled.");
-    variant_lines.push_back({std::string(kStampVariantsPrefix) + "composed", std::to_string(composed)});  // informational
+    variant_lines.push_back({kStampVariantsComposed, std::to_string(composed)});  // informational
     if (!composition_left_out.empty()) {
       std::string reasons;
       for (const std::string& why : composition_left_out) reasons += (reasons.empty() ? "" : "; ") + why;
-      variant_lines.push_back({std::string(kStampVariantsPrefix) + "composed_left_out", reasons});  // informational
+      variant_lines.push_back({kStampVariantsComposedLeftOut, reasons});  // informational
     }
 
     // A pixel shader that two variants made an entry for and that the chain does not compose is drawn with one of them only
@@ -736,9 +736,9 @@ class VariantStepImpl final : public VariantStep {
     result->message += material.written ? "; " + material.message : "; the G-buffer material table was not written: " + material.message;
     result->stamp_lines = StepLines();
     for (StampLine& line : variant_lines) result->stamp_lines.push_back(std::move(line));
-    // Informational (CheckStamp compares only the lines it expects).
+    // Informational: identifies the written pack for diagnostics.
     result->stamp_lines.push_back(
-        {std::string(kStampVariantsPrefix) + "pack_xxh3", Hex64(Xxh3(bytes.data(), bytes.size()))});
+        {kStampVariantsPackXxh3, Hex64(Xxh3(bytes.data(), bytes.size()))});
     SHADERPACK_LOG_INFO("shader variant pack: {}", result->message);
   }
 

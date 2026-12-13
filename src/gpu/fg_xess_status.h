@@ -7,7 +7,7 @@ namespace mcla::gpu {
 
 enum class XessFgReason : uint8_t {
   kUnknown, kProbing, kReady, kWindows, kD3d12, kFiles, kLatency,
-  kDevice, kDriver, kMemory, kFailed, kDeviceLost,
+  kDevice, kDriver, kMemory, kFailed, kDeviceLost, kNeedsWindow,
 };
 
 enum class XessProxyFailure : uint8_t {
@@ -53,6 +53,7 @@ constexpr const char* XessFgReasonText(XessFgReason reason) {
     case XessFgReason::kMemory: return "Not enough video memory";
     case XessFgReason::kFailed: return "Could not start XeSS";
     case XessFgReason::kDeviceLost: return "Graphics device lost";
+    case XessFgReason::kNeedsWindow: return "Start the game once to check";
     default: return "";
   }
 }

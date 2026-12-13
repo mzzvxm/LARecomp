@@ -479,11 +479,39 @@ class D3D12Xell final : public XellReducer {
 }  // namespace
 
 const char* XellAdapterRefusal(const Device& device) {
-  if (device.description().vendor != plume::RenderDeviceVendor::INTEL) return "unsupported device (not Intel)";
-  if (std::string_view(device.description().name).find("Arc") == std::string_view::npos) {
-    return "unsupported device (Intel Arc required)";
-  }
+  const auto reason = XellAdapterReason(device.description().vendor == plume::RenderDeviceVendor::INTEL,
+                                        device.description().name);
+  if (reason == XellReason::kNeedsFg) return "unsupported device (not Intel)";
+  if (reason == XellReason::kDevice) return "unsupported device (Intel Arc required)";
   return nullptr;
+}
+
+XellAvailability ProbeXellHeadless(Device& device) {
+  const char* refusal = XellAdapterRefusal(device);
+  const auto adapter = XellAdapterReason(device.description().vendor == plume::RenderDeviceVendor::INTEL,
+                                         device.description().name);
+  if (device.CheckLost("before XeLL probe")) return {};
+#ifdef LARECOMP_XESS_ENABLED
+  const auto* api = xess::GetLlApi();
+  if (!api) {
+    const auto verdict = xess::StartupStatus()[1].verdict;
+    const bool files = verdict == xess::Verdict::kMissing || verdict == xess::Verdict::kWrongFile ||
+                       verdict == xess::Verdict::kWrongVersion;
+    const auto reason = XellProbeResult(adapter, bool(refusal), false, files ? XellReason::kFiles : XellReason::kFailed);
+    return {.reason = reason, .fg_capability = false, .probe_reason = reason};
+  }
+  auto* native = static_cast<ID3D12Device*>(backend::NativeDeviceOf(device.device()).device);
+  std::string why = "no D3D12 device";
+  xell_result_t result = XELL_RESULT_ERROR_UNKNOWN;
+  auto reducer = native ? D3D12Xell::Create(native, *api, why, result) : nullptr;
+  if (device.CheckLost("XeLL probe")) return {};
+  const auto failure = XellStartFailureReason(result);
+  const auto reason = XellProbeResult(adapter, bool(refusal), bool(reducer), failure);
+  return {.reason = reason, .fg_capability = XellFgProbeAccepted(bool(reducer), failure), .probe_reason = reason};
+#else
+  const auto reason = refusal ? adapter : XellReason::kFiles;
+  return {.reason = reason, .fg_capability = false, .probe_reason = reason};
+#endif
 }
 
 std::shared_ptr<XellReducer> CreateXellReducer(Device& device, SwapChain& chain, bool pass_through) {
