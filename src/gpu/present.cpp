@@ -230,6 +230,7 @@ void PresentPass::Shutdown() {
   pipeline_ = nullptr;
   rcas_pipeline_ = nullptr;
   stretch_pipeline_ = nullptr;
+  sdr_rgb10_pipeline_.reset();
   for (Output& out : outputs_) {
     out = Output{};
   }
@@ -574,6 +575,47 @@ void PresentPass::Draw(plume::RenderCommandList* list, uint32_t width, uint32_t 
     }
   }
   ++stats_.drawn;
+}
+
+bool PresentPass::BuildSdrTransport(PresentOutput output, plume::RenderFormat target_format) {
+  if (output == PresentOutput::kSdrPaperWhite) {
+    return BuildOutput(target_format, true);
+  }
+  if (output != PresentOutput::kSdrRgb10 || sdr_rgb10_pipeline_) {
+    return true;
+  }
+  if (!passes_ || !stretch_shader_) {
+    return false;
+  }
+  sdr_rgb10_pipeline_ = passes_->CreatePipeline(*stretch_shader_, target_format, "present SDR RGB10A2");
+  return sdr_rgb10_pipeline_ != nullptr;
+}
+
+void PresentPass::DrawSdrTransport(plume::RenderCommandList& list, const HostImage& sdr,
+                                   PresentOutput output, float white) const {
+  const bool pq = UsesHdr10(output);
+  const auto& pipeline = pq ? outputs_[1].stretch_pipeline : sdr_rgb10_pipeline_;
+  if (!passes_ || !pipeline) {
+    return;
+  }
+  const plume::RenderViewport viewport{0.0f, 0.0f, float(sdr.width), float(sdr.height)};
+  const plume::RenderRect scissor(0, 0, int32_t(sdr.width), int32_t(sdr.height));
+  list.setViewports(&viewport, 1);
+  list.setScissors(&scissor, 1);
+  passes_->Bind(&list);
+  list.setPipeline(pipeline.get());
+  Push push{};
+  push.source = sdr.slot;
+  push.source_width = sdr.width;
+  push.source_height = sdr.height;
+  push.scale_x = push.scale_y = 1.0f;
+  // The SDR stretch loads the final 8-bit RGB codes one-to-one with dither disabled. The
+  // HDR stretch decodes sRGB and encodes PQ, with equal knee and peak skipping the shoulder.
+  if (pq) {
+    push.hdr_white = push.hdr_peak = push.hdr_knee = white;
+  }
+  list.setGraphicsPushConstants(0, &push, 0, sizeof(push));
+  list.drawInstanced(3, 1, 0, 0);
 }
 
 void PresentPass::DrawUnscaled(plume::RenderCommandList* list) {

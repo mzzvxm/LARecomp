@@ -4,8 +4,8 @@
 // ===========================================================================
 // mcla_shaders.stamp is a small key=value text file next to the packs, written LAST, after the
 // packs were moved into place. A pack is used only while every line still matches what is true
-// now, and the check is stat-only (a few file stats, no hashing, no DLL loaded) unless a size or
-// time moved:
+// now. The check reads the variant entry table and file stats, without hashing or loading DLLs
+// unless a size or time moved:
 //
 //   stamp_format, builder_version     the port's own rules (flags, masks, checks, layout): bump
 //                                     kBuilderVersion by hand when they change
@@ -48,6 +48,12 @@ inline constexpr const char* kStampVariantsFormats = "variants_formats";        
 inline constexpr const char* kStampVariantsMainPackXxh3 = "variants_main_pack_xxh3";  // the main pack it was built beside
 inline constexpr const char* kStampVariantsPackSize = "variants_pack_size";         // size of mcla_shaders_variants.v3.pack
 inline constexpr const char* kStampVariantsPrefix = "variants_";
+inline constexpr const char* kStampVariantFailedShaders = "failed_shaders";
+inline constexpr const char* kStampVariantShaders = "shaders";
+inline constexpr const char* kStampVariantVsKeys = "vs_keys";
+inline constexpr const char* kStampVariantsComposed = "variants_composed";
+inline constexpr const char* kStampVariantsComposedLeftOut = "variants_composed_left_out";
+inline constexpr const char* kStampVariantsPackXxh3 = "variants_pack_xxh3";
 // variants_<name>_left_out: the reason a variant that was tried was left out of the pack (informational; the
 // variant's version line is there too, so its absence from the pack does not make the stamp stale).
 inline constexpr const char* kStampVariantLeftOut = "left_out";

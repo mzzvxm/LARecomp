@@ -6,6 +6,7 @@
 #import <MetalFX/MetalFX.h>
 #include <rex/logging/logger.h>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -15,6 +16,7 @@
 #include <new>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace plume { std::unique_ptr<RenderInterface> CreateMetalInterface(); }
 using namespace mcla::gpu;
@@ -42,6 +44,128 @@ static bool OwnsAllocationFunctions() {
          dladdr(reinterpret_cast<void*>(deleteFunction), &release) && release.dli_fbase == self.dli_fbase;
 }
 
+// Feed the same history and current frame to separate scaler contexts. A full
+// reactive mask should preserve more of the changed current frame than zero.
+static std::vector<float> ReactiveResult(plume::RenderDevice* device, id<MTLDevice> native, uint8_t maskValue,
+                                         bool combined, bool resetLast=false,
+                                         bool transparencyOnly=false, bool omitMask=false) {
+  constexpr unsigned in=64, out=128;
+  auto backend=MakeMetalBackendForTest(device);
+  BackendRequest request;
+  request.render_size[0]=request.render_size[1]=in;
+  request.output_size[0]=request.output_size[1]=out;
+  backend->Request(request);
+  if (!Wait(*backend, request, false)) return {};
+  auto make=[&](plume::RenderFormat format) {
+    return device->createTexture(plume::RenderTextureDesc::Texture2D(in,in,1,format));
+  };
+  auto color=make(plume::RenderFormat::R16G16B16A16_FLOAT), depth=make(plume::RenderFormat::R32_FLOAT);
+  auto motion=make(plume::RenderFormat::R16G16_FLOAT), reactive=make(plume::RenderFormat::R8_UNORM);
+  auto transparency=make(plume::RenderFormat::R8_UNORM);
+  auto output=device->createTexture(plume::RenderTextureDesc::Texture2D(out,out,1,
+      plume::RenderFormat::R16G16B16A16_FLOAT, OutputFlagsFor(Upscaler::kMetalFx)));
+  auto nativeTexture=[](const auto& value) -> id<MTLTexture> {
+    return (__bridge id<MTLTexture>)(void*)plume::GetMetalTexture(value.get());
+  };
+  if (!color || !depth || !motion || !reactive || !transparency || !output) return {};
+  auto queue=device->createCommandQueue(plume::RenderCommandListType::DIRECT);
+  auto list=queue ? queue->createCommandList() : nullptr;
+  auto* metalList=dynamic_cast<plume::MetalCommandList*>(list.get());
+  id<MTLBuffer> colors=[native newBufferWithLength:in*in*8 options:MTLResourceStorageModeShared];
+  id<MTLBuffer> depths=[native newBufferWithLength:in*in*4 options:MTLResourceStorageModeShared];
+  id<MTLBuffer> motions=[native newBufferWithLength:in*in*4 options:MTLResourceStorageModeShared];
+  id<MTLBuffer> masks=[native newBufferWithLength:in*in options:MTLResourceStorageModeShared];
+  id<MTLBuffer> zeros=[native newBufferWithLength:in*in options:MTLResourceStorageModeShared];
+  id<MTLBuffer> result=[native newBufferWithLength:out*out*8 options:MTLResourceStorageModeShared];
+  if (!metalList || !colors || !depths || !motions || !masks || !zeros || !result) return {};
+  std::memset(masks.contents,maskValue,in*in); std::memset(zeros.contents,0,in*in);
+  std::memset(motions.contents,0,in*in*4);
+  for (unsigned i=0; i<in*in; ++i) static_cast<float*>(depths.contents)[i]=0.5f;
+  for (unsigned frame=0; frame<9; ++frame) {
+    auto* pixels=static_cast<_Float16*>(colors.contents);
+    for (unsigned i=0; i<in*in; ++i) {
+      const bool bright=((i/in+i%in) & 1) != 0;
+      const float red=bright ? (frame==8 ? 0.78f : 0.8f) : (frame==8 ? 0.22f : 0.2f);
+      pixels[i*4]=red; pixels[i*4+1]=0.25f; pixels[i*4+2]=0.25f; pixels[i*4+3]=1;
+    }
+    list->begin();
+    id<MTLCommandBuffer> cb=(__bridge id<MTLCommandBuffer>)(void*)metalList->mtl;
+    metalList->checkActiveBlitEncoder();
+    id<MTLBlitCommandEncoder> blit=(__bridge id<MTLBlitCommandEncoder>)(void*)metalList->activeBlitEncoder;
+    auto upload=[&](id<MTLBuffer> src,id<MTLTexture> dst,unsigned pitch) {
+      [blit copyFromBuffer:src sourceOffset:0 sourceBytesPerRow:pitch sourceBytesPerImage:pitch*in
+                sourceSize:MTLSizeMake(in,in,1) toTexture:dst destinationSlice:0 destinationLevel:0
+         destinationOrigin:MTLOriginMake(0,0,0)];
+    };
+    upload(colors,nativeTexture(color),in*8); upload(depths,nativeTexture(depth),in*4);
+    upload(motions,nativeTexture(motion),in*4); upload(masks,nativeTexture(reactive),in);
+    if (combined || transparencyOnly) upload(transparencyOnly ? masks : zeros,nativeTexture(transparency),in);
+    TemporalInputs inputs;
+    inputs.render_size[0]=inputs.render_size[1]=in; inputs.output_size[0]=inputs.output_size[1]=out;
+    inputs.color.texture=color.get(); inputs.depth.texture=depth.get(); inputs.motion.texture=motion.get();
+    inputs.output.texture=output.get();
+    if (!transparencyOnly && !omitMask) inputs.mask.texture=reactive.get();
+    if (combined || transparencyOnly) inputs.transparency.texture=transparency.get();
+    inputs.reset=frame == 0 || (resetLast && frame == 8);
+    inputs.jitter[0]=(frame % 2 ? 0.25f : -0.25f);
+    if (!backend->Upscale(list.get(),inputs)) return {};
+    metalList->checkActiveBlitEncoder();
+    blit=(__bridge id<MTLBlitCommandEncoder>)(void*)metalList->activeBlitEncoder;
+    [blit copyFromTexture:nativeTexture(output) sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0)
+               sourceSize:MTLSizeMake(out,out,1) toBuffer:result destinationOffset:0
+       destinationBytesPerRow:out*8 destinationBytesPerImage:out*out*8];
+    list->end(); queue->executeCommandLists(list.get()); [cb waitUntilCompleted];
+    if (cb.status != MTLCommandBufferStatusCompleted) return {};
+  }
+  const auto* pixels=static_cast<const _Float16*>(result.contents);
+  std::vector<float> red;
+  for (unsigned y=32; y<96; ++y) for (unsigned x=32; x<96; ++x) red.push_back(pixels[(y*out+x)*4]);
+  backend->Shutdown();
+  return red;
+}
+
+// The producer uses an untracked texture, as Plume does. The long blit before
+// the write makes an omitted producer-to-combine fence visible in the output.
+static bool ReactiveProducerWait(id<MTLDevice> native) {
+  constexpr unsigned size=64, bytes=size*size;
+  MTLTextureDescriptor* desc=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
+      width:size height:size mipmapped:NO];
+  desc.storageMode=MTLStorageModePrivate; desc.hazardTrackingMode=MTLHazardTrackingModeUntracked;
+  desc.usage=MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+  id<MTLTexture> a=[native newTextureWithDescriptor:desc], b=[native newTextureWithDescriptor:desc];
+  id<MTLBuffer> zero=[native newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+  id<MTLBuffer> full=[native newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+  id<MTLBuffer> result=[native newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+  id<MTLBuffer> work=[native newBufferWithLength:32*1024*1024 options:MTLResourceStorageModePrivate];
+  id<MTLCommandQueue> queue=[native newCommandQueue]; id<MTLFence> fence=[native newFence];
+  NSError* error=nil; id<MTLComputePipelineState> pipeline=MakeMetalReactiveMaskPipeline(native,&error);
+  if (!a || !b || !zero || !full || !result || !work || !queue || !fence || !pipeline) return false;
+  std::memset(zero.contents,0,bytes); std::memset(full.contents,255,bytes);
+  auto upload=[&](id<MTLBlitCommandEncoder> encoder,id<MTLBuffer> src,id<MTLTexture> dst) {
+    [encoder copyFromBuffer:src sourceOffset:0 sourceBytesPerRow:size sourceBytesPerImage:bytes
+                 sourceSize:MTLSizeMake(size,size,1) toTexture:dst destinationSlice:0 destinationLevel:0
+          destinationOrigin:MTLOriginMake(0,0,0)];
+  };
+  id<MTLCommandBuffer> init=[queue commandBuffer]; id<MTLBlitCommandEncoder> blit=[init blitCommandEncoder];
+  upload(blit,zero,a); upload(blit,zero,b); [blit endEncoding]; [init commit]; [init waitUntilCompleted];
+  if (init.status != MTLCommandBufferStatusCompleted) return false;
+  id<MTLCommandBuffer> cb=[queue commandBuffer]; blit=[cb blitCommandEncoder];
+  for (unsigned i=0; i<32; ++i) [blit fillBuffer:work range:NSMakeRange(0,work.length) value:uint8_t(i)];
+  upload(blit,full,a); [blit updateFence:fence]; [blit endEncoding];
+  id<MTLTexture> combined=EncodeMetalReactiveMask(native,cb,fence,pipeline,a,b);
+  if (!combined) return false;
+  blit=[cb blitCommandEncoder]; [blit waitForFence:fence];
+  [blit copyFromTexture:combined sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0)
+             sourceSize:MTLSizeMake(size,size,1) toBuffer:result destinationOffset:0
+      destinationBytesPerRow:size destinationBytesPerImage:bytes];
+  [blit endEncoding]; [cb commit]; [cb waitUntilCompleted];
+  if (cb.status != MTLCommandBufferStatusCompleted) return false;
+  const auto* values=static_cast<const uint8_t*>(result.contents);
+  unsigned wrong=0; for (unsigned i=0; i<bytes; ++i) wrong += values[i] != 255;
+  std::printf("reactive producer wait: %u wrong pixels\n",wrong);
+  return wrong == 0;
+}
+
 int main(int argc, char** argv) {
   if (!OwnsAllocationFunctions()) {
     std::puts("operator new and delete are not this executable's own: link the SDK's host allocator");
@@ -51,7 +175,8 @@ int main(int argc, char** argv) {
     const bool badWait=argc == 2 && std::string(argv[1]) == "--bad-wait";
     const bool expectRetained=argc == 2 && std::string(argv[1]) == "--expect-retained";
     const bool dropTransparency=argc == 2 && std::string(argv[1]) == "--drop-transparency";
-    if (argc > 2 || (argc == 2 && !badWait && !expectRetained && !dropTransparency)) return 2;
+    const bool maskResponse=argc == 2 && std::string(argv[1]) == "--mask-response";
+    if (argc > 2 || (argc == 2 && !badWait && !expectRetained && !dropTransparency && !maskResponse)) return 2;
     {
       rex::log::LogCaptureSink probeLog;
       auto guard = rex::GetLogger().AddSink(probeLog);
@@ -71,6 +196,34 @@ int main(int argc, char** argv) {
     auto* nativeDevice=dynamic_cast<plume::MetalDevice*>(device.get());
     if (!nativeDevice || !nativeDevice->mtl) return 2;
     id<MTLDevice> native=(__bridge id<MTLDevice>)(void*)nativeDevice->mtl;
+    if (maskResponse || argc == 1) {
+      if (!ReactiveProducerWait(native)) return 1;
+      const auto zero=ReactiveResult(device.get(),native,0,true);
+      const auto full=ReactiveResult(device.get(),native,255,true);
+      const auto single=ReactiveResult(device.get(),native,255,false);
+      const auto transparency=ReactiveResult(device.get(),native,255,false,false,true);
+      const auto absent=ReactiveResult(device.get(),native,0,false,false,false,true);
+      const auto reset=ReactiveResult(device.get(),native,0,true,true);
+      if (zero.empty() || full.size()!=zero.size() || single.size()!=zero.size() ||
+          transparency.size()!=zero.size() || absent.size()!=zero.size() || reset.size()!=zero.size()) return 1;
+      double zeroError=0, fullError=0, singleError=0, transparencyError=0, difference=0;
+      for (size_t i=0;i<zero.size();++i) {
+        if (!std::isfinite(zero[i]) || !std::isfinite(full[i]) || !std::isfinite(single[i]) ||
+            !std::isfinite(transparency[i]) || !std::isfinite(absent[i]) || !std::isfinite(reset[i])) return 1;
+        zeroError+=std::abs(zero[i]-reset[i]); fullError+=std::abs(full[i]-reset[i]);
+        singleError+=std::abs(single[i]-reset[i]); transparencyError+=std::abs(transparency[i]-reset[i]);
+        difference+=std::abs(full[i]-zero[i]);
+      }
+      std::printf("reactive errors against reset: zero=%f full=%f single=%f transparency=%f difference=%f\n",
+                  zeroError/zero.size(),fullError/zero.size(),singleError/zero.size(),
+                  transparencyError/zero.size(),difference/zero.size());
+      // On the M4 the zero/full gap was 0.055 in three identical runs; the
+      // missing-assignment control made it zero. Keep a substantial margin.
+      constexpr double margin=0.005;
+      if (fullError + margin*zero.size() >= zeroError || singleError + margin*zero.size() >= zeroError ||
+          transparencyError + margin*zero.size() >= zeroError) return 1;
+      if (maskResponse) return 0;
+    }
     {
       NSError* error=nil;
       id<MTLComputePipelineState> pipeline=MakeMetalReactiveMaskPipeline(native, &error);

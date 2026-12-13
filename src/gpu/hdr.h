@@ -12,6 +12,9 @@
 // the SDR image placed at paper white. Frame layering (frame_layers.h) keeps the UI separate, and
 // tone mapping (hdr_tonemap.h) puts the scene's lights above paper white.
 //
+// SDR via HDR10 sends the complete SDR picture at Windows' SDR white level. Active() names
+// native HDR content. SwapChain::output() names the chosen transport and content mode.
+//
 // The setting (mcla_gpu_hdr: off / auto / on) is live: the renderer asks at the end of every guest
 // frame (SwitchWanted) and, when the output the setting and the display ask for is not the one the
 // swap chain has, makes the swap chain again in the other format at that frame boundary
@@ -40,6 +43,8 @@
 #include <string>
 
 #include <plume_render_interface.h>
+
+#include "output_policy.h"
 
 namespace mcla::gpu {
 
@@ -71,36 +76,33 @@ namespace hdr {
 // Lifecycle thread, before the swap chain: reads the settings and, when it is not off, reads the
 // display once; starts the thread that reads it again each second while it matters. `window` is
 // the HWND (Windows); anywhere else no display is known.
-void Start(plume::RenderWindow window);
+void Start(plume::RenderWindow window, bool sdr_transport_eligible);
 // Lifecycle thread: stops the thread. Safe to call more than once.
 void Stop();
 
-// Lifecycle thread, after Start and before the swap chain: whether to try an HDR10 swap chain.
-// Logs the reason when not.
-bool Wanted();
-// After the swap chain: whether it is HDR10. An HDR10 chain that was asked for and refused is not
+// Lifecycle thread, after Start and before the swap chain: which output to try.
+PresentOutput Wanted();
+// After the swap chain: publish the native HDR content state. A chain that was asked for and refused is not
 // asked for again for this state of the setting and the display (SwitchWanted).
-void SetActive(bool active);
+void SetActive(PresentOutput wanted, PresentOutput actual);
 
-// Render thread, at a frame boundary (no list open, nothing in flight is needed again): reads the
-// setting (a change of it is taken here) and says whether the output the setting and the display
-// ask for differs from `current_hdr`, the swap chain's. True with `*to_hdr` the format to switch to
-// and `*why` (when given) what asked for it, in plain words for the log. False while the output is
-// right, or while an earlier attempt to reach it was refused and neither the setting nor the
-// display's state has changed since. One cvar read and a few atomic loads.
-bool SwitchWanted(bool current_hdr, bool* to_hdr, std::string* why = nullptr);
-// Render thread: how the attempt SwitchWanted proposed ended. `now_hdr` is what the swap chain is
-// now (the old format when the attempt failed). Publishes Active() and, for a refusal
-// (`wanted_hdr` != `now_hdr`), remembers it.
-void SwitchDone(bool wanted_hdr, bool now_hdr);
+// Render thread, at a frame boundary: select the output for the current settings and display.
+// A refusal is retried after the relevant settings or display state change.
+bool SwitchWanted(PresentOutput current, bool sdr_transport_eligible, PresentOutput& desired,
+                  std::string& why);
+// Render thread: publish the adopted content state and remember any refusal.
+void SwitchDone(PresentOutput wanted, PresentOutput actual);
 
-// Any thread: the swap chain is HDR10.
+// Any thread: the scene and UI use native HDR.
 bool Active();
+
+// The last confirmed Windows SDR white level for a frame already committed to this transport.
+float DesktopSdrWhite();
 
 // Render thread, per frame: the levels the settings and the display give.
 HdrLevels Levels();
 // Render thread: what the display is told about the content (the peak as its brightest light).
-plume::RenderHdrMetadata Metadata();
+plume::RenderHdrMetadata Metadata(float sdr_white = 0.0f);
 
 // What the settings' AUTO stands for right now: the display's report, else the fallbacks.
 // Any thread; `from_display` is false while nothing was read (the numbers are the fallbacks).

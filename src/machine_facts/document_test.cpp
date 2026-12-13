@@ -50,6 +50,42 @@ void CheckDlssCard(const json::Json& doc, std::optional<bool> expected) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  {
+    using namespace mcla::gpu;
+    using namespace mcla::gpu::latency;
+    machine::GpuFacts headless;
+    SetXessFgCapabilityFacts(headless, {.reason = XessFgReason::kReady, .device_max = 3, .maximum = 3});
+    Check(headless.xess_fg == true && headless.xess_fg_maximum == 3,
+          "headless frame generation exports the device probe");
+    const auto nvidia = XellAdapterReason(false, "NVIDIA GeForce RTX 5080");
+    SetXellCapabilityFacts(headless, {.reason = nvidia, .fg_capability = true, .probe_reason = nvidia});
+    Check(headless.xell == false && headless.xell_listed == false && headless.xell_fg == true &&
+          !headless.xell_display_same, "non-Intel hides standalone XeLL while preserving FG capability");
+    const auto intel = XellAdapterReason(true, "Intel Arc Graphics");
+    Check(intel == XellReason::kUnknown && XellAdapterReason(true, "Intel UHD") == XellReason::kDevice,
+          "adapter descriptions distinguish Arc from other Intel devices");
+    SetXellCapabilityFacts(headless, {.reason = XellReason::kReady, .fg_capability = true,
+                                     .probe_reason = XellReason::kReady});
+    Check(headless.xell == true && headless.xell_listed == true && !headless.xell_display_same,
+          "Intel device verdict is fresh while display topology remains unknown");
+  }
+  {
+    machine::GpuFacts fresh;
+    fresh.xess = true;
+    fresh.xess_reason = "stale";
+    mcla::gpu::UpscalerAvailability status;
+    machine::SetXessSrCapabilityFacts(fresh, status);
+    Check(!fresh.xess && !fresh.xess_reason, "an unfinished probe clears stale XeSS facts");
+    status.xess_probe_enabled = status.xess_probed = true;
+    status.xess_reason = mcla::gpu::XeSSSrReason::kDriver;
+    machine::SetXessSrCapabilityFacts(fresh, status);
+    Check(fresh.xess == false && fresh.xess_reason == "Update the graphics driver",
+          "a fresh refusal exports its actual reason");
+    status.xess_available = true;
+    status.xess_reason = mcla::gpu::XeSSSrReason::kNone;
+    machine::SetXessSrCapabilityFacts(fresh, status);
+    Check(fresh.xess == true && !fresh.xess_reason, "a fresh successful probe clears the refusal");
+  }
   Check(machine::Sha256("") ==
         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "empty SHA-256");
   Check(machine::Sha256("abc") ==

@@ -571,7 +571,7 @@ void UpdateLookAngles() {
     params.pitch_limit = float(larecomp::settings::cam_freelook_pitch_limit.Get());
     state.yaw = g_yaw;
     state.pitch = g_pitch;
-    larecomp::mouselook::StepLook(state, active, dx, dy, dt, params);
+    larecomp::mouselook::StepLook(state, active, larecomp::mouselook::LookCountsX(dx), larecomp::mouselook::LookCountsY(dy), dt, params);
     g_yaw = state.yaw;
     g_pitch = state.pitch;
 

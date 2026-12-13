@@ -8,11 +8,14 @@
 #include "gpu/gpu.h"
 #include "gpu/gpu_class.h"
 #include "gpu/latency.h"
+#include "gpu/latency_backend.h"
+#include "gpu/swap_chain.h"
 #include "gpu/ray_regen_plan.h"
 #include "gpu/rt_tier.h"
 #include "gpu/temporal_dlss.h"
 #include "gpu/upscale_modes.h"
 #include "gpu/vram_warning.h"
+#include "gpu/xess_sr.h"
 #include "settings/larecomp_settings.h"
 
 #include <algorithm>
@@ -347,7 +350,20 @@ GpuFacts ReadGpuFacts(bool probe, const std::filesystem::path& folder) {
     // CHECK: both backends should open without a window, shader pack or guest runtime.
     const auto options = ProbeOptions();
     Device device;
-    if (device.Initialize(options)) ReadDevice(out, device);
+    if (device.Initialize(options)) {
+      ReadDevice(out, device);
+#if defined(_WIN32)
+      ProbeXeSSSrHeadless(device);
+      SetXessSrCapabilityFacts(out, GetUpscalerAvailability());
+#if defined(LARECOMP_GPU_HAS_D3D12)
+      if (out.api == "d3d12") {
+        SwapChain::ProbeXessHeadless(device);
+        SetXessFgCapabilityFacts(out, GetXessFrameGenerationAvailability());
+        SetXellCapabilityFacts(out, latency::ProbeXellHeadless(device));
+      }
+#endif
+#endif
+    }
     else ReadProbeAdapters(out, options);
     ReadTier(out);
   } else if (const Device* device = MachineFactsDevice()) {
@@ -371,14 +387,7 @@ void RefreshGpuFacts(GpuFacts& out) {
   out.peak_nits = static_cast<uint32_t>(std::lround(HdrAutoPeakNits()));
 
   const auto upscalers = GetUpscalerAvailability();
-  if (upscalers.xess_probe_enabled && upscalers.xess_probed) {
-    out.xess = upscalers.CanRun(Upscaler::kXeSS);
-    const char* reason = XeSSSrReasonText(upscalers.xess_reason);
-    out.xess_reason = *reason ? std::optional{std::string(reason)} : std::nullopt;
-  } else {
-    out.xess.reset();
-    out.xess_reason.reset();
-  }
+  SetXessSrCapabilityFacts(out, upscalers);
   if (upscalers.xess_modes_known) {
     out.xess_refused_modes.emplace();
     out.xess_pending_modes.emplace();
