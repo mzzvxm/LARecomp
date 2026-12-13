@@ -112,11 +112,14 @@ class PresentSchedule {
   struct Entry {
     uint32_t present_count = 0;
     int64_t due = 0;
+    int64_t ready = 0;
   };
   static constexpr uint32_t kEntries = 64;
   Entry entries_[kEntries] = {};
   uint32_t last_on_screen_ = 0;
+  int64_t last_on_screen_qpc_ = 0;
   RefreshMeasurement refresh_measurement_;
+  uint32_t refresh_measurement_mode_ = 0;
   int64_t flip_delay_ = -1;  // learned present-to-screen delay of a frame on time; -1 = none yet
   int64_t carry_ = 0;        // lateness carried from late frames
   int64_t last_target_ = 0;
