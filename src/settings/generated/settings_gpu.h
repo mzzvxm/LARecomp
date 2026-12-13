@@ -1294,6 +1294,8 @@ class GPUSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, mcla_gpu_frame_timing, false, "Measure GPU frame and overlay time. Pass timing also includes these measurements.", rex::kDebugOnly, rex::kRequiresRestart);
 
+  REX_SETTING(bool, mcla_gpu_metal_frame_log, false, "Log Metal frame, presentation and shader creation timings. Read when the renderer starts.", rex::kDebugOnly, rex::kRequiresRestart);
+
   REX_SETTING(bool, mcla_gpu_mirror_census, false, "Count and time the rear-view mirror's draws in the renderer log.", rex::kDebugOnly, rex::kRequiresRestart);
 
   REX_SETTING(bool, mcla_gpu_gate_unused_rt_scene, true, "Skip ray tracing scene preparation and camera tracking when no effect needs them. Live.", rex::kDebugOnly);
@@ -1336,6 +1338,7 @@ class GPUSettings final : public rex::SettingOwner {
     "Read when a frame starts.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_gpu_pipeline_warm, true, "Move costly pipelines that a draw had to wait for earlier in the next start's pipeline cache. Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_pipeline_trace, false, "Log the queue and build times of pipelines requested by draws while they are pending. Takes effect on restart.", rex::kDebugOnly, rex::kRequiresRestart);
 
   REX_SETTING(bool, mcla_gpu_ui_sharp_background, true, "Draw with the original UI shader when its pipeline is ready while the sharper one builds. Live.", rex::kDebugOnly);
 
@@ -2449,6 +2452,7 @@ constinit inline auto& mcla_gpu_rtao_raw_scale = g_gpu.mcla_gpu_rtao_raw_scale;
 constinit inline auto& mcla_gpu_object_names = g_gpu.mcla_gpu_object_names;
 constinit inline auto& mcla_gpu_draw_timing = g_gpu.mcla_gpu_draw_timing;
 constinit inline auto& mcla_gpu_frame_timing = g_gpu.mcla_gpu_frame_timing;
+constinit inline auto& mcla_gpu_metal_frame_log = g_gpu.mcla_gpu_metal_frame_log;
 constinit inline auto& mcla_gpu_mirror_census = g_gpu.mcla_gpu_mirror_census;
 constinit inline auto& mcla_gpu_gate_unused_rt_scene = g_gpu.mcla_gpu_gate_unused_rt_scene;
 constinit inline auto& mcla_gpu_skip_identity_bloom = g_gpu.mcla_gpu_skip_identity_bloom;
@@ -2468,6 +2472,7 @@ constinit inline auto& mcla_gpu_online_view_legacy = g_gpu.mcla_gpu_online_view_
 constinit inline auto& mcla_gpu_perf_markers = g_gpu.mcla_gpu_perf_markers;
 constinit inline auto& mcla_gpu_perf_markers_level = g_gpu.mcla_gpu_perf_markers_level;
 constinit inline auto& mcla_gpu_pipeline_warm = g_gpu.mcla_gpu_pipeline_warm;
+constinit inline auto& mcla_gpu_pipeline_trace = g_gpu.mcla_gpu_pipeline_trace;
 constinit inline auto& mcla_gpu_ui_sharp_background = g_gpu.mcla_gpu_ui_sharp_background;
 constinit inline auto& mcla_gpu_pipeline_cache = g_gpu.mcla_gpu_pipeline_cache;
 constinit inline auto& mcla_gpu_vulkan_pipeline_cache = g_gpu.mcla_gpu_vulkan_pipeline_cache;

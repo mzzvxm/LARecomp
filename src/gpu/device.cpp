@@ -18,6 +18,7 @@
 #include "xess_sr_vulkan.h"
 #endif
 #if defined(LARECOMP_GPU_HAS_METAL)
+#include "metal_compile_counts.h"
 #include "metal_shader.h"
 #include <chrono>
 #endif
@@ -577,6 +578,9 @@ std::unique_ptr<plume::RenderShader> Device::CreateShader(const void* data, uint
     if (!work) return nullptr;
     std::string error;
     auto shader = metal_shader::Create(device_.get(), data, size, entry_point, name, names_, error);
+    if (shader && larecomp::settings::mcla_gpu_metal_frame_log.Get()) {
+      metal_compile_counts::session.Completed(metal_compile_counts::Kind::kShader);
+    }
     if (!shader) {
       const auto first = error.substr(0, error.find('\n'));
       if (LogThisFailure()) {
@@ -705,6 +709,9 @@ std::unique_ptr<plume::RenderPipeline> Device::CreateGraphicsPipeline(
   }
 #if defined(LARECOMP_GPU_HAS_METAL)
   if (ActiveBackend() == Backend::kMetal) {
+    if (larecomp::settings::mcla_gpu_metal_frame_log.Get()) {
+      metal_compile_counts::session.Completed(metal_compile_counts::Kind::kGraphics);
+    }
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - metal_start).count();
     metal_shader::RecordFirstPipeline(desc.vertexShader, ms);
     metal_shader::RecordFirstPipeline(desc.pixelShader, ms);
@@ -737,6 +744,9 @@ std::unique_ptr<plume::RenderPipeline> Device::CreateComputePipeline(
   }
 #if defined(LARECOMP_GPU_HAS_METAL)
   if (ActiveBackend() == Backend::kMetal) {
+    if (larecomp::settings::mcla_gpu_metal_frame_log.Get()) {
+      metal_compile_counts::session.Completed(metal_compile_counts::Kind::kCompute);
+    }
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - metal_start).count();
     metal_shader::RecordFirstPipeline(desc.computeShader, ms);
   }

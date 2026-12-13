@@ -14,7 +14,7 @@
 // by mzzvxm that this replaces: v2, v3 and v8 in one pass).
 //
 // Usage (the app, at LaunchModule; the tool, from a flat image file):
-//   StampCheck check = CheckStamp(out_dir, formats, {game_root, dxc_dir}, variant_step);   // stat only
+//   StampCheck check = CheckStamp(out_dir, formats, {game_root, dxc_dir}, variant_step);   // stats and variant entry table
 //   if (!(check.main_ok && check.variants_ok)) {
 //     BuildRequest request; ... ; BuildResult result = BuildShaderPacks(request);
 //   }
@@ -185,7 +185,7 @@ struct GameFilesQuick {
   std::filesystem::path dxc_dir;
 };
 
-// What the stamp says (stat only; the hash of a DLL is read only when its size or time moved).
+// What the stamp says (the variant entry table is read; DLLs are hashed only when size or time moved).
 struct StampCheck {
   bool main_ok = false;  // the main pack is current and carries the formats asked
   // The variant pack is current too (true when there is no variant step). Judged whenever inputs_match,
@@ -201,6 +201,10 @@ struct StampCheck {
   std::string why;  // for a log line; names the first line that is stale
   Stamp stamp;      // what was read (empty when there is no stamp)
 };
+
+// Judge the variant stamp and entry table independently of game files.
+bool CheckVariantStamp(const Stamp& stamp, const VariantStep& step, const std::filesystem::path& out_dir,
+                       uint32_t formats_needed, std::string* why);
 
 StampCheck CheckStamp(const std::filesystem::path& out_dir, uint32_t formats_needed,
                       const GameFilesQuick& files, const VariantStep* variant_step);

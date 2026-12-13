@@ -131,6 +131,5 @@ larecomp_ffx_check_lookups(frameinterpolation "${ffx_fg}" frameInterpolationGetP
     "OPTICAL_FLOW_VECTOR_FIELD _optical_flow_vector_field_pass 0" "DISOCCLUSION_MASK _disocclusion_mask_pass 0"
     "INTERPOLATION _pass 0" "INPAINTING_PYRAMID _compute_inpainting_pyramid_pass 0" "INPAINTING _inpainting_pass 0"
     "GAME_VECTOR_FIELD_INPAINTING_PYRAMID _compute_game_vector_field_inpainting_pyramid_pass 0" "DEBUG_VIEW _debug_view_pass 0")
-add_custom_command(TARGET larecomp_ffx_vk POST_BUILD
-    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${ffx_vendor}/docs/license.md"
-            "$<TARGET_FILE_DIR:larecomp_ffx_vk>/amd_fidelityfx_license.md" VERBATIM)
+include("${CMAKE_CURRENT_LIST_DIR}/../InstallManifest.cmake")
+larecomp_stage_copy(larecomp_ffx_vk amd_fidelityfx_license.md "${ffx_vendor}/docs/license.md" "")

@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <functional>
 #include <format>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -66,6 +67,9 @@
 #include "mc_engine/display/display_mode.h"
 #include "mc_engine/display/ultrawide.h"
 #include "watch.h"
+#if defined(LARECOMP_GPU_HAS_METAL)
+#include "metal_compile_counts.h"
+#endif
 
 #if defined(LARECOMP_GPU_HAS_VULKAN)
 namespace mcla::gpu::backend::vulkan {
@@ -202,11 +206,8 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     return false;
   }
   overlay_host_ = std::move(overlay_host);
-  // mcla_gpu_hdr: reads the setting and the display the window is on; the swap chain asks whether
-  // to try HDR10 (hdr.h).
-  hdr::Start(render_window);
   SwapChain::Options swap_options = options.swap_chain;
-  swap_options.hdr10 = hdr::Wanted();
+  sdr_transport_image_failed_ = false;
   // Each step needs the ones before it; on a failure everything already made
   // is torn down in reverse (each Shutdown is a no-op on a component that was
   // never initialized).
@@ -214,6 +215,14 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
             heap_.Initialize(device_, frames_) && guest_layout_.Initialize(device_, heap_) &&
             shaders_.Initialize(device_);
   if (ok) {
+#if defined(_WIN32)
+    const bool vulkan = ActiveBackend() == Backend::kVulkan;
+    const auto adapter = vulkan && device_.device() ? backend::QueryAdapterIds(device_.device())
+                                                    : backend::AdapterIds{};
+    may_use_composed_copy_ = render_wait::MayUseComposedCopy(true, vulkan, adapter.vendor_id);
+#endif
+    hdr::Start(render_window, WantsSdrTransport());
+    swap_options.output = hdr::Wanted();
     // A pack that is in place is attached now, as before the store could start without one;
     // with none the store stays pending until AttachShaderPacks (the packs are built from the
     // player's game files after the renderer, which draws the ISO wizard, is up). Until then a
@@ -240,7 +249,8 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
          swap_chain_.Initialize(device_, render_window, swap_options);
   }
   if (ok) {
-    hdr::SetActive(swap_chain_.hdr());
+    hdr::SetActive(swap_options.output, swap_chain_.output());
+    present_output_ = swap_chain_.output();
     // The window's size: the swap chain's; a window with no area yet has none,
     // then what the window reports; with neither it measures as the game's
     // screen (1x).
@@ -486,9 +496,22 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     car_rt_.SetTextureCache(&textures_);  // the car ray tracing's materials ask it for the textures of the cars beside the player (TextureCache::Peek2D)
     ok = post_.Initialize(device_, heap_, upload_, passes_, edram_, pass_timing_) &&
          present_.Initialize(device_, frames_, heap_, upload_, passes_, textures_, pass_timing_,
-                             swap_chain_.format(), swap_chain_.hdr()) &&
+                             SwapChain::FormatFor(swap_chain_.hdr()), swap_chain_.hdr()) &&
          overlay_.Initialize(device_, frames_, heap_, upload_, std::move(overlay_channel),
-                             swap_chain_.format(), swap_chain_.hdr());
+                             SwapChain::FormatFor(swap_chain_.hdr()), swap_chain_.hdr());
+    if (ok && !present_.BuildSdrTransport(swap_chain_.output(), swap_chain_.format())) {
+      const auto failed_output = swap_chain_.output();
+      REXLOG_WARN("[gpu] {}: could not build the transport pass; using SDR",
+                  PresentOutputName(failed_output));
+      swap_chain_.Shutdown();
+      swap_options.output = PresentOutput::kSdr;
+      ok = swap_chain_.Initialize(device_, render_window, swap_options);
+      if (ok) {
+        present_output_ = swap_chain_.output();
+        hdr::SwitchDone(failed_output, present_output_);
+        PublishWindowSize(swap_chain_.width(), swap_chain_.height());
+      }
+    }
   }
   if (ok) {
     // The frame's scene and UI as two layers: HDR10 output keeps the UI at paper white with them
@@ -502,7 +525,9 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     }
   }
   if (ok) {
-    flicker_probe_.Initialize(device_, frames_, swap_chain_.format());
+    flicker_probe_.Initialize(device_, frames_, swap_chain_.sdr_transport()
+                                                   ? SwapChain::FormatFor(false)
+                                                   : swap_chain_.format());
     capture_readback_.Initialize(device_, frames_, pass_timing_);  // capture mode: made on a take's first frame
     // The temporal groundwork's passes: made on first use, never fail the renderer.
     // The upscaler backend (FidelityFX, when the build has it) is probed on a worker thread.
@@ -570,10 +595,6 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     latency::Initialize(device_, swap_chain_);
     check_release_ = release_early_ && larecomp::settings::mcla_gpu_present_release_check.Get();
 #if defined(_WIN32)
-    const bool vulkan = ActiveBackend() == Backend::kVulkan;
-    const auto adapter = vulkan && device_.device() ? backend::QueryAdapterIds(device_.device())
-                                                    : backend::AdapterIds{};
-    may_use_composed_copy_ = render_wait::MayUseComposedCopy(true, vulkan, adapter.vendor_id);
     UpdateComposedPresentCeiling();
 #endif
     ok = thread_.Start(*this, kIdlePeriod);
@@ -976,6 +997,7 @@ bool Renderer::Shutdown(bool fast_exit) {
   overlay_.Shutdown();
   if (!join_if_alive("joining the present pipeline builder", [this] { present_.Shutdown(); })) return true;
   if (!join_if_alive("joining the post pipeline builder", [this] { post_.Shutdown(); })) return true;
+  passes_.ReleaseImage(sdr_transport_image_);
   clock.Stage("the texture and resolve memory");
   vram_.Shutdown();
   textures_.Shutdown();
@@ -1489,6 +1511,21 @@ void Renderer::TraceHitch(const GuestHitchTiming& timing, uint32_t slot) {
   const double render_median = render_cadence_.median_ms();
   const bool guest_hitch = guest_cadence_.Observe(guest);
   const bool render_hitch = render_cadence_.Observe(wall);
+#if defined(LARECOMP_GPU_HAS_METAL)
+  if (larecomp::settings::mcla_gpu_metal_frame_log.Get()) {
+    static metal_compile_counts::Counts metal_compile_counts_{};
+    const auto total = metal_compile_counts::session.Read();
+    const auto frame = metal_compile_counts::Difference(total, metal_compile_counts_);
+    metal_compile_counts_ = total;
+    const double pacing = events[size_t(hitch::Event::kPace)].ms;
+    metal_frame_log::FinishCpu(frames_.TakeMetalLog(slot), guest_frames_ - 1, wall,
+        std::max(0.0, wall - idle - wait - pacing), false, frame[0], frame[1], frame[2]);
+    REXLOG_INFO("[gpu] Metal frame={} shader_created={} graphics_pipeline_created={} "
+                "compute_pipeline_created={} session_shader={} session_graphics_pipeline={} "
+                "session_compute_pipeline={}", guest_frames_ - 1, frame[0], frame[1], frame[2],
+                total[0], total[1], total[2]);
+  }
+#endif
   if (!guest_hitch && !render_hitch && timing.step_ms <= 50.0) return;
   const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
       std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -1681,6 +1718,9 @@ bool Renderer::RebuildSwapChain() {
   if (!rebuilt) {
     return false;
   }
+  if (swap_chain_.sdr_transport()) {
+    hdr_metadata_sent_ = false;
+  }
   // The new size is what the render scale is measured against from the next frame boundary on
   // (temporal.cpp ReadRenderScale: with the screen's scale or an FSR1 preset the images follow).
   PublishWindowSize(swap_chain_.width(), swap_chain_.height());
@@ -1715,7 +1755,11 @@ void Renderer::UpdateComposedPresentCeiling() {
 
 void Renderer::PresentNow(uint32_t image, PresentSource source, int64_t target, int64_t due,
                           int64_t ready, uint64_t guest_present, uint64_t latency_frame,
-                          latency::FrameId xell_frame, PresentPath path, int64_t prior_deadline_wait) {
+                          latency::FrameId xell_frame, PresentPath path, int64_t prior_deadline_wait
+#if defined(LARECOMP_GPU_HAS_METAL)
+                          , const metal_frame_log::Token& metal_log
+#endif
+                          ) {
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kPresent);
 #if defined(_WIN32)
   const uint32_t ceiling = composed_present_ceiling();
@@ -1743,7 +1787,11 @@ void Renderer::PresentNow(uint32_t image, PresentSource source, int64_t target, 
   const bool can_present = swap_chain_.BeforeXessPresent(xell_frame, xess_ready);
   if (!can_present && !device_.IsLost()) FailXessProxy(XessProxyFailure::kPresent);
   const PresentResult result = can_present
-      ? swap_chain_.Present(image, path, card_session ? &present_at : nullptr)
+      ? swap_chain_.Present(image, path, card_session ? &present_at : nullptr
+#if defined(LARECOMP_GPU_HAS_METAL)
+                            , metal_log
+#endif
+                            )
       : PresentResult::kDropped;
   if (result == PresentResult::kPresented && larecomp::settings::debug_menu.Get() &&
       larecomp::settings::mcla_gpu_frame_timing.Get()) {
@@ -1839,10 +1887,27 @@ int64_t Renderer::FlushDeferredPresent(bool wait, bool measure_deadline_wait) {
   }
   const hitch::Scope timing(hitch::Event::kDeferredPresent);
   PresentNow(d.image, PresentSource::kGuest, d.target, d.due, d.ready, d.guest_present,
-             d.latency_frame, d.xell_frame, d.path, d.prior_deadline_wait);
+             d.latency_frame, d.xell_frame, d.path, d.prior_deadline_wait
+#if defined(LARECOMP_GPU_HAS_METAL)
+             , d.metal_log
+#endif
+             );
   return deadline_wait;
 }
 
+
+bool Renderer::WantsSdrTransport() const {
+#if defined(_WIN32)
+  if (!may_use_composed_copy_) {
+    return false;
+  }
+  return SdrTransportEligible(may_use_composed_copy_,
+                              mcla::display::WantedMode() == mcla::display::Mode::kWindowed,
+                              larecomp::settings::mcla_gpu_vk_sdr_hdr_transport.Get());
+#else
+  return false;
+#endif
+}
 
 bool Renderer::ApplySwapChainSettings() {
   if (xess_chain_drain_) xess_chain_drain_ = KeepXellChainDrain(true, swap_chain_.NeedsRebuild());
@@ -1904,10 +1969,11 @@ bool Renderer::RecoverSwapChain() {
   const FrameGeneration::PauseScope pause(fg_);
   if (!pause) return false;
   frames_.WaitIdle();
+  const auto previous = present_output_;
   SwapChain::Recreated result;
   {
     latency::SwapChainChange latency_change;
-    result = swap_chain_.Recreate(present_.hdr_output(), WantsSwapChainVsync());
+    result = swap_chain_.Recreate(previous, WantsSwapChainVsync());
     latency_change.Replaced(swap_chain_);
   }
   if (result == SwapChain::Recreated::kLost) {
@@ -1923,20 +1989,22 @@ bool Renderer::RecoverSwapChain() {
   fg_.OnSwapChainChanged();
   dlssg_.OnSwapChainChanged();
   AdoptSwapChain();
-  hdr::SwitchDone(swap_chain_.hdr(), swap_chain_.hdr());
+  hdr::SwitchDone(previous, present_output_);
   REXLOG_INFO("[gpu] the swap chain was made again after it was lost: {}x{}, {}", swap_chain_.width(),
-              swap_chain_.height(), swap_chain_.hdr() ? "HDR10" : "SDR");
+              swap_chain_.height(), PresentOutputName(present_output_));
   return true;
 }
 
 bool Renderer::ApplyHdrSetting() {
   if (FrameGenerationWindowHidden() || fg_.PresentationBlocked()) return false;
-  bool to_hdr = false;
-  std::string why;
-  if (!hdr::SwitchWanted(swap_chain_.hdr(), &to_hdr, &why)) {
-    return false;
+  const bool eligible = WantsSdrTransport();
+  if (!eligible) {
+    sdr_transport_image_failed_ = false;
   }
-  return SwitchHdr(to_hdr, why);
+  PresentOutput desired = PresentOutput::kSdr;
+  std::string why;
+  return hdr::SwitchWanted(swap_chain_.output(), eligible && !sdr_transport_image_failed_,
+                           desired, why) && SwitchHdr(desired, why);
 }
 
 void Renderer::AdoptSwapChain() {
@@ -1945,6 +2013,11 @@ void Renderer::AdoptSwapChain() {
   // one's only after it was in use); a chain that came back in a format neither was built for is
   // not expected, and is logged.
   const bool hdr = swap_chain_.hdr();
+  const bool was_hdr = UsesNativeHdr(present_output_);
+  present_output_ = swap_chain_.output();
+  if (!swap_chain_.sdr_transport()) {
+    passes_.ReleaseImage(sdr_transport_image_);
+  }
   if (!present_.has_output(hdr)) {
     present_.BuildOutput(SwapChain::FormatFor(hdr), hdr);
   }
@@ -1959,15 +2032,14 @@ void Renderer::AdoptSwapChain() {
     present_.UseOutput(hdr);
     overlay_.UseTarget(hdr);
   }
-  // The scene half of HDR output follows the chain: layers, float scene and tone map up, or down
-  // (their images released at once; the idle wait frees them). Their failures leave an HDR10 output
-  // at stage 1 (the front buffer at paper white), as at a start.
+  // Native HDR content controls its layers, float scene and tone map. Their failures leave
+  // native HDR at stage 1 with the front buffer at paper white, as at startup.
   if (hdr) {
     // Also when frame generation already holds the layers up (frame_generation.h): the HDR scene
     // and the tone map are set up (and are no-ops when they are) whenever the output goes HDR10.
     layers_.Request(FrameLayers::kRequesterHdr, true);
     SetUpHdrScene(layers_.active());
-  } else if (!hdr && (layers_.active() || hdr_scene_.ready())) {
+  } else if (was_hdr && (layers_.active() || hdr_scene_.ready())) {
     layers_.Request(FrameLayers::kRequesterHdr, false);
     hdr_scene_.Release();
     hdr_tone_.Release();
@@ -1979,21 +2051,16 @@ void Renderer::AdoptSwapChain() {
   PublishWindowSize(swap_chain_.width(), swap_chain_.height());
 }
 
-//
-//
-//
-//
-//
-//
-bool Renderer::SwitchHdr(bool to_hdr, const std::string& why) {
+bool Renderer::SwitchHdr(PresentOutput desired, const std::string& why) {
   if (!DrainXellForChainChange()) return false;
   using Clock = std::chrono::steady_clock;
   const auto millis = [](Clock::time_point from, Clock::time_point to) {
     return std::chrono::duration<double, std::milli>(to - from).count();
   };
-  const char* const from_name = swap_chain_.hdr() ? "HDR10" : "SDR";
-  const char* const to_name = to_hdr ? "HDR10" : "SDR";
-  const bool from_hdr = swap_chain_.hdr();
+  const auto previous = swap_chain_.output();
+  const char* const from_name = PresentOutputName(previous);
+  const char* const to_name = PresentOutputName(desired);
+  const bool to_hdr = UsesNativeHdr(desired);
   const auto begin = Clock::now();
 #ifdef _WIN32
   constexpr bool parked = true;  // Windows pauses after preparing the passes.
@@ -2010,11 +2077,12 @@ bool Renderer::SwitchHdr(bool to_hdr, const std::string& why) {
   //    passes that draw into the new back buffer's format. A set that could not be made leaves
   //    everything as it was.
   if (!present_.BuildOutput(SwapChain::FormatFor(to_hdr), to_hdr) ||
-      !overlay_.BuildTarget(SwapChain::FormatFor(to_hdr), to_hdr)) {
+      !overlay_.BuildTarget(SwapChain::FormatFor(to_hdr), to_hdr) ||
+      !present_.BuildSdrTransport(desired, SwapChain::FormatFor(true))) {
     REXLOG_ERROR("[gpu] hdr: could not switch {} -> {}: the present or overlay passes for the {} "
                  "back buffer could not be made (reason above); the output stays {}",
                  from_name, to_name, to_name, from_name);
-    hdr::SwitchDone(to_hdr, from_hdr);
+    hdr::SwitchDone(desired, previous);
     return false;
   }
   if (to_hdr) {
@@ -2029,7 +2097,10 @@ bool Renderer::SwitchHdr(bool to_hdr, const std::string& why) {
   //    generation the pacer is paused for it (the new chain stays on the present queue).
 #ifdef _WIN32
   const FrameGeneration::PauseScope fg_pause(fg_);
-  if (!fg_pause) return false;
+  if (!fg_pause) {
+    if (RecordParkRefusal(previous, desired)) hdr::SwitchDone(desired, previous);
+    return false;
+  }
 #endif
   frames_.WaitIdle();
   if (device_.CheckLost("before HDR swap chain recreation")) return false;
@@ -2037,7 +2108,7 @@ bool Renderer::SwitchHdr(bool to_hdr, const std::string& why) {
   const bool had_xess = swap_chain_.using_xess_proxy();
   {
     latency::SwapChainChange latency_change;
-    result = swap_chain_.Recreate(to_hdr, WantsSwapChainVsync());
+    result = swap_chain_.Recreate(desired, WantsSwapChainVsync());
     latency_change.Replaced(swap_chain_);
   }
   if (had_xess && !swap_chain_.using_xess_proxy()) FailXessProxy(XessProxyFailure::kHdr);
@@ -2055,16 +2126,15 @@ bool Renderer::SwitchHdr(bool to_hdr, const std::string& why) {
                  from_name, to_name);
     swap_chain_lost_logged_ = true;
     swap_chain_retry_ = Clock::now();
-    hdr::SwitchDone(to_hdr, from_hdr);
+    hdr::SwitchDone(desired, previous);
     return false;
   }
   // 3. What draws into the back buffer takes the new format's set, and the scene half of HDR output
   //    (layers, float scene, tone map) comes up or goes down with it.
   AdoptSwapChain();
-  const bool now_hdr = swap_chain_.hdr();
-  hdr::SwitchDone(to_hdr, now_hdr);
+  hdr::SwitchDone(desired, present_output_);
   const auto done = Clock::now();
-  if (now_hdr == to_hdr) {
+  if (present_output_ == desired) {
     REXLOG_INFO("[gpu] hdr: switched {} -> {} in {:.0f} ms (passes {:.0f} ms, swap chain {:.0f} ms, "
                 "layers {:.0f} ms): swap chain {}x{}, {}",
                 from_name, to_name, millis(begin, done), millis(begin, built),
@@ -2072,33 +2142,40 @@ bool Renderer::SwitchHdr(bool to_hdr, const std::string& why) {
                 swap_chain_.height(), to_name);
     return true;
   }
-  REXLOG_WARN("[gpu] hdr: could not switch {} -> {} (the output does not present the HDR10 colour "
-              "space; the reason is above): the {} swap chain was made again and stays, {:.0f} ms; "
-              "not tried again until mcla_gpu_hdr or Windows' HDR state changes",
-              from_name, to_name, from_name, millis(begin, done));
+  REXLOG_WARN("[gpu] hdr: could not switch {} -> {} (reason above). Using {} after {:.0f} ms",
+              from_name, to_name, PresentOutputName(present_output_), millis(begin, done));
   return true;
 }
 
 void Renderer::UpdateHdr() {
-  if (!swap_chain_.hdr()) {
+  if (!UsesHdr10(swap_chain_.output())) {
     return;
   }
-  const HdrLevels levels = hdr::Levels();
-  present_.SetHdrLevels(levels);
-  overlay_.SetHdrLevels(levels);
-  // The scene's curve is bent towards the display's peak (stage 3): the levels, and the game's display
-  // gamma table the peak is inverted through.
-  float gamma_table[256];
-  hdr_tone_.SetDisplay(levels, present_.GreenGammaTable(gamma_table) ? gamma_table : nullptr);
+  sdr_transport_white_ = 0.0f;
+  if (swap_chain_.sdr_transport()) {
+    sdr_transport_white_ = hdr::DesktopSdrWhite();
+  } else {
+    const HdrLevels levels = hdr::Levels();
+    present_.SetHdrLevels(levels);
+    overlay_.SetHdrLevels(levels);
+    // The scene's curve is bent towards the display's peak (stage 3).
+    float gamma_table[256];
+    hdr_tone_.SetDisplay(levels, present_.GreenGammaTable(gamma_table) ? gamma_table : nullptr);
+  }
   // The display tone maps towards what it is told the content reaches: the peak setting.
-  const plume::RenderHdrMetadata metadata = hdr::Metadata();
+  const plume::RenderHdrMetadata metadata = hdr::Metadata(sdr_transport_white_);
   if (!hdr_metadata_sent_ || metadata.maxMasteringLuminance != hdr_metadata_.maxMasteringLuminance ||
       metadata.minMasteringLuminance != hdr_metadata_.minMasteringLuminance ||
       metadata.maxContentLightLevel != hdr_metadata_.maxContentLightLevel ||
       metadata.maxFrameAverageLightLevel != hdr_metadata_.maxFrameAverageLightLevel) {
     hdr_metadata_ = metadata;
     hdr_metadata_sent_ = true;
-    if (!swap_chain_.SetHdrMetadata(metadata)) {
+    const bool sent = swap_chain_.SetHdrMetadata(metadata);
+    if (swap_chain_.sdr_transport()) {
+      REXLOG_INFO("[gpu] SDR via HDR10: Windows SDR white {:.1f} nits, HDR metadata {}",
+                  sdr_transport_white_, sent ? "sent" : "unavailable");
+    }
+    if (!sent) {
       // Once per change: Vulkan without VK_EXT_hdr_metadata lands here, the display then uses its
       // own defaults.
       REXLOG_WARN("[gpu] hdr: the display could not be told the content's levels (peak {:.0f} "
@@ -2118,6 +2195,20 @@ void Renderer::UpdateDisplayAspect() {
   // while the setting follows it, a smaller one in the middle with black around it for a shape the
   // window is not. A 3D picture fills the frame, any other keeps its own shape inside it.
   present_.SetFrameAspect(mc::ultrawide::DisplayAspect());
+}
+
+bool Renderer::PrepareSdrTransportImage() {
+  if (!swap_chain_.sdr_transport()) {
+    return true;
+  }
+  if (larecomp::settings::mcla_test_vk_sdr_transport_image_failure.Get()) {
+    REXLOG_WARN("[gpu] testing SDR transport image allocation failure; falling back to BGRA8");
+  } else if (passes_.EnsureImage(sdr_transport_image_, swap_chain_.width(), swap_chain_.height(),
+                                 SwapChain::FormatFor(false), "SDR transport picture")) {
+    return true;
+  }
+  sdr_transport_image_failed_ = true;
+  return false;
 }
 
 void Renderer::ExecutePresent(PresentSource source) {
@@ -2218,7 +2309,7 @@ void Renderer::ExecutePresent(PresentSource source) {
   const bool vsync = WantsSwapChainVsync();
   swap_chain_.SetVsync(vsync);
   if (ActiveBackend() != Backend::kD3D12) swap_chain_.RefreshPresentTopology();
-  UpdateHdr();
+  if (!swap_chain_.sdr_transport()) UpdateHdr();
   UpdateDisplayAspect();
 
   // The SDK can forward a window event both directly and through ResizeSurface. Consume
@@ -2241,6 +2332,11 @@ void Renderer::ExecutePresent(PresentSource source) {
     // Minimised, or a rebuild the backend refused: nothing to present into.
     // The guest frame still runs (its targets and resolves feed later frames);
     // overlay uploads and deaths wait in the channel for the next frame.
+    SubmitFrameWithoutPresent();
+    ++skipped_;
+    return;
+  }
+  if (!PrepareSdrTransportImage()) {
     SubmitFrameWithoutPresent();
     ++skipped_;
     return;
@@ -2268,6 +2364,9 @@ void Renderer::ExecutePresent(PresentSource source) {
   }
   if (path == PresentPath::kD3D12Xell) present_target_ = 0;
   if (fg_.active()) {
+    if (swap_chain_.sdr_transport()) {
+      UpdateHdr();
+    }
     ExecutePresentGenerated(source);
     return;
   }
@@ -2283,6 +2382,12 @@ void Renderer::ExecutePresent(PresentSource source) {
     // A failed acquire did not signal the semaphore. If this present already rebuilt the
     // buffers, leave the failure pending so the next present can recover them.
     if (!rebuild_attempted && RebuildSwapChain()) {
+      // An acquire can lose the surface to a resize after the SDR image was prepared.
+      if (!PrepareSdrTransportImage()) {
+        SubmitFrameWithoutPresent();
+        ++skipped_;
+        return;
+      }
       acquired = swap_chain_.Acquire(frames_.acquire_semaphore(), &image, path);
     }
     if (acquired == AcquireResult::kFailed) {
@@ -2300,6 +2405,9 @@ void Renderer::ExecutePresent(PresentSource source) {
     ReportDroppedPresents(present_drops_.OnPresent(PresentResult::kDropped, PresentDrops::Clock::now()));
     ++skipped_;
     return;
+  }
+  if (swap_chain_.sdr_transport()) {
+    UpdateHdr();
   }
   if (dlssg_.active()) {
     // Streamline's fake swap chain image, which its frame generation may have left in GENERAL: the
@@ -2358,10 +2466,23 @@ void Renderer::ExecutePresent(PresentSource source) {
   if (due != 0) {
     deferred_ = {true, image, present_target_, due, ready_qpc, guest_presents_ + 1,
                  latency_frame, std::exchange(xell.id, {}), path, prior_deadline_wait};
+#if defined(LARECOMP_GPU_HAS_METAL)
+    deferred_.metal_log = frames_.MetalLog(slot);
+#endif
   } else {
     PresentNow(image, source, present_target_, 0, ready_qpc, guest_presents_ + 1,
-               latency_frame, std::exchange(xell.id, {}), path, prior_deadline_wait);
+               latency_frame, std::exchange(xell.id, {}), path, prior_deadline_wait
+#if defined(LARECOMP_GPU_HAS_METAL)
+               , frames_.MetalLog(slot)
+#endif
+               );
   }
+#if defined(LARECOMP_GPU_HAS_METAL)
+  if (source != PresentSource::kGuest)
+    metal_frame_log::FinishCpu(frames_.TakeMetalLog(slot), guest_frames_,
+        std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN(),
+        false, 0, 0, 0);
+#endif
   capture_.OnPresented();
   AdvanceFrame();
   // The slot about to be recorded had its fence waited by Advance.
@@ -2450,7 +2571,7 @@ bool Renderer::SwitchXessProxy(bool on) {
     FailXessProxy(XessProxyFailure::kInstall);
     return false;
   }
-  if (!on) swap_chain_.RecreateOn(nullptr, swap_chain_.hdr(), vsync);
+  if (!on) swap_chain_.RecreateOn(nullptr, swap_chain_.output(), vsync);
   latency_change.Replaced(swap_chain_);
   if (device_.CheckLost("after changing the XeSS proxy")) return false;
   if (!swap_chain_.using_xess_proxy()) {
@@ -2491,7 +2612,7 @@ bool Renderer::SwitchDlssFrameGeneration(DlssFrameGeneration::Change change, boo
   REXLOG_INFO("[gpu] dlss frame generation: switching {}{} (the swap chain is made again{})",
               on ? "on" : "off", resize ? " for a change of the window" : "",
               on ? " as Streamline's own" : ", plain");
-  const bool hdr = swap_chain_.hdr();
+  const auto output = swap_chain_.output();
   bool ok = true;
   frames_.WaitIdle();
   if (device_.CheckLost("before DLSS frame generation swap chain switch")) return false;
@@ -2508,7 +2629,7 @@ bool Renderer::SwitchDlssFrameGeneration(DlssFrameGeneration::Change change, boo
       };
     }
     swap_chain_.SetFactoryWrapper(wrap_factory);
-    result = swap_chain_.RecreateOn(nullptr, hdr,
+    result = swap_chain_.RecreateOn(nullptr, output,
                                     on ? dlssg_.WantsVsync() : larecomp::settings::mcla_gpu_vsync.Get(),
                                     on ? std::function<void()>{}
                                        : std::function<void()>([this] { dlssg_.BeforePlainChain(); }));
@@ -2522,7 +2643,7 @@ bool Renderer::SwitchDlssFrameGeneration(DlssFrameGeneration::Change change, boo
     ok = false;
     latency::SwapChainChange latency_change;
     swap_chain_.SetFactoryWrapper(nullptr);
-    result = swap_chain_.RecreateOn(nullptr, hdr, larecomp::settings::mcla_gpu_vsync.Get(),
+    result = swap_chain_.RecreateOn(nullptr, output, larecomp::settings::mcla_gpu_vsync.Get(),
                                     [this] { dlssg_.BeforePlainChain(); });
     latency_change.Replaced(swap_chain_);
   }
@@ -2536,6 +2657,9 @@ bool Renderer::SwitchDlssFrameGeneration(DlssFrameGeneration::Change change, boo
     swap_chain_lost_logged_ = true;
     swap_chain_retry_ = Clock::now();
     ok = false;
+  } else if (UsesSdrTransport(output) && swap_chain_.output() != output) {
+    AdoptSwapChain();
+    hdr::SwitchDone(output, present_output_);
   }
   // A new chain has no metadata (UpdateHdr sends it before the next present), and its size is what the
   // render scale is measured against.
@@ -2569,7 +2693,7 @@ bool Renderer::SwitchFrameGeneration(FrameGeneration::Change change) {
   // The swap chain on the other queue: nothing in flight may name the back buffers (on the render
   // queue by WaitIdle, on the present queue by the pacer's pause), and the latency reducer's calls
   // that name the chain wait until the new one is in.
-  const bool hdr = swap_chain_.hdr();
+  const auto output = swap_chain_.output();
   bool ok = true;
   {
     const FrameGeneration::PauseScope pause(fg_);
@@ -2581,7 +2705,7 @@ bool Renderer::SwitchFrameGeneration(FrameGeneration::Change change) {
     SwapChain::Recreated result;
     {
       latency::SwapChainChange latency_change;
-      result = swap_chain_.RecreateOn(on ? fg_.present_queue() : nullptr, hdr,
+      result = swap_chain_.RecreateOn(on ? fg_.present_queue() : nullptr, output,
                                       on ? fg_.WantsVsync() : larecomp::settings::mcla_gpu_vsync.Get());
       latency_change.Replaced(swap_chain_);
     }
@@ -2591,7 +2715,7 @@ bool Renderer::SwitchFrameGeneration(FrameGeneration::Change change) {
       // generation is off for the session.
       ok = false;
       latency::SwapChainChange latency_change;
-      result = swap_chain_.RecreateOn(nullptr, hdr, larecomp::settings::mcla_gpu_vsync.Get());
+      result = swap_chain_.RecreateOn(nullptr, output, larecomp::settings::mcla_gpu_vsync.Get());
       latency_change.Replaced(swap_chain_);
       dlss::SwapChainRecreated();
     }
@@ -2602,6 +2726,10 @@ bool Renderer::SwitchFrameGeneration(FrameGeneration::Change change) {
       swap_chain_lost_logged_ = true;
       swap_chain_retry_ = Clock::now();
       ok = false;
+    } else if (UsesSdrTransport(output) && swap_chain_.output() != output) {
+      fg_.OnSwapChainChanged();
+      AdoptSwapChain();
+      hdr::SwitchDone(output, present_output_);
     }
   }
   // A new chain has no metadata (UpdateHdr sends it before the next present), and its size is what the
@@ -2614,17 +2742,42 @@ bool Renderer::SwitchFrameGeneration(FrameGeneration::Change change) {
   return true;
 }
 
+void Renderer::BeginPresentTarget(plume::RenderCommandList& list, plume::RenderTexture* target,
+                                  plume::RenderFramebuffer* framebuffer) {
+  if (swap_chain_.sdr_transport()) {
+    target = sdr_transport_image_.texture.get();
+    framebuffer = sdr_transport_image_.framebuffer.get();
+  }
+  list.barriers(plume::RenderBarrierStage::GRAPHICS,
+                 plume::RenderTextureBarrier(target, plume::RenderTextureLayout::COLOR_WRITE));
+  list.setFramebuffer(framebuffer);
+  list.clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 1.0f));
+}
+
+void Renderer::EndPresentTarget(plume::RenderCommandList& list, plume::RenderTexture* target,
+                                plume::RenderFramebuffer* framebuffer) {
+  list.setFramebuffer(nullptr);
+  if (!swap_chain_.sdr_transport()) {
+    return;
+  }
+  // CHECK: on Windows Vulkan, validate the BGRA8 intermediate and the RGB10A2 target across a
+  // resize and with the real/generated frame paths. Both draws run on the render queue.
+  const plume::RenderTextureBarrier barriers[] = {
+      {sdr_transport_image_.texture.get(), plume::RenderTextureLayout::SHADER_READ},
+      {target, plume::RenderTextureLayout::COLOR_WRITE},
+  };
+  list.barriers(plume::RenderBarrierStage::GRAPHICS, barriers, 2);
+  list.setFramebuffer(framebuffer);
+  present_.DrawSdrTransport(list, sdr_transport_image_, swap_chain_.output(), sdr_transport_white_);
+  list.setFramebuffer(nullptr);
+}
+
 void Renderer::DrawPresentInto(plume::RenderCommandList* list, uint32_t slot, HostImage& target,
                                uint32_t width, uint32_t height) {
-  list->barriers(plume::RenderBarrierStage::GRAPHICS,
-                 plume::RenderTextureBarrier(target.texture.get(),
-                                             plume::RenderTextureLayout::COLOR_WRITE));
-  list->setFramebuffer(target.framebuffer.get());
-  // Black around the letterboxed picture (and a first use of the image is initialised).
-  list->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 1.0f));
+  BeginPresentTarget(*list, target.texture.get(), target.framebuffer.get());
   present_.Draw(list, width, height);
   overlay_draws_ += overlay_.Draw(list, slot, width, height);
-  list->setFramebuffer(nullptr);
+  EndPresentTarget(*list, target.texture.get(), target.framebuffer.get());
   // The pacer's copy pass reads it next (on the present queue, after a CPU wait for the frame).
   list->barriers(plume::RenderBarrierStage::GRAPHICS,
                  plume::RenderTextureBarrier(target.texture.get(),
@@ -2692,6 +2845,9 @@ void Renderer::ExecutePresentGenerated(PresentSource source) {
     return;
   }
   const uint32_t slot = frames_.slot();
+#if defined(LARECOMP_GPU_HAS_METAL)
+  pair.metal_log = frames_.MetalLog(slot);
+#endif
   markers_.Pop(list, PerfMarkers::kPhase);  // Scene
   markers_.Push(list, "EndOfFrame", PerfMarkers::kPhase);
   scene_.EndFrame(list);
@@ -2716,6 +2872,12 @@ void Renderer::ExecutePresentGenerated(PresentSource source) {
     ++skipped_;
     return;
   }
+#if defined(LARECOMP_GPU_HAS_METAL)
+  if (source != PresentSource::kGuest)
+    metal_frame_log::FinishCpu(frames_.TakeMetalLog(slot), guest_frames_,
+        std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN(),
+        false, 0, 0, 0);
+#endif
   capture_.OnPresented();
   AdvanceFrame();
   // The slot about to be recorded had its fence waited by Advance.
@@ -2763,18 +2925,14 @@ void Renderer::RecordPresentPass(plume::RenderCommandList* list, uint32_t slot, 
   markers_.Push(list, "Present", PerfMarkers::kPhase);
   present_.Prepare(list, slot, swap_chain_.width(), swap_chain_.height());
   if (source == PresentSource::kGuest && !swap_chain_.hdr()) {
-    // An idle present shows the same front buffer again: not a new frame. (Not with an HDR10 back
-    // buffer: the probe records 8-bit SDR, and a live HDR switch can turn the chain HDR10 under it.)
+    // An idle present repeats the last frame. The probe records the 8-bit SDR source.
     flicker_probe_.Record(list, present_, guest_presents_ + 1);
   }
   capture_readback_.Record(list, present_, gbuffer_, layers_);  // a no-op unless tagged
   ReleaseGuest();
   plume::RenderTexture* back = swap_chain_.texture(image);
-  list->barriers(plume::RenderBarrierStage::GRAPHICS,
-                 plume::RenderTextureBarrier(back, plume::RenderTextureLayout::COLOR_WRITE));
-  list->setFramebuffer(swap_chain_.framebuffer(image));
-  // Black around the letterboxed front buffer.
-  list->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 1.0f));
+  auto* framebuffer = swap_chain_.framebuffer(image);
+  BeginPresentTarget(*list, back, framebuffer);
   present_.Draw(list, swap_chain_.width(), swap_chain_.height());
   markers_.Pop(list, PerfMarkers::kPhase);  // Present
   timing_.Mark(list, slot, GpuTiming::kOverlayBegin);
@@ -2784,7 +2942,7 @@ void Renderer::RecordPresentPass(plume::RenderCommandList* list, uint32_t slot, 
   overlay_draws_ += overlay_draws;
   markers_.Pop(list, PerfMarkers::kPhase);
   timing_.Mark(list, slot, GpuTiming::kOverlayEnd);
-  list->setFramebuffer(nullptr);
+  EndPresentTarget(*list, back, framebuffer);
   list->barriers(plume::RenderBarrierStage::GRAPHICS,
                  plume::RenderTextureBarrier(back, plume::RenderTextureLayout::PRESENT));
   if (dlssg_.active()) {
@@ -2800,6 +2958,11 @@ void Renderer::RecordPresentPass(plume::RenderCommandList* list, uint32_t slot, 
     args.window_height = swap_chain_.height();
     args.back_buffers = swap_chain_.image_count();
     args.hdr = swap_chain_.hdr();
+    if (swap_chain_.sdr_transport()) {
+      args.sdr_transport_image = &sdr_transport_image_;
+      args.sdr_transport_output = swap_chain_.output();
+      args.sdr_transport_white = sdr_transport_white_;
+    }
     dlssg_.Record(list, args);
   }
   if (swap_chain_.using_xess_proxy()) {

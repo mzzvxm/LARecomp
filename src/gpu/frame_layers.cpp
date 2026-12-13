@@ -803,17 +803,29 @@ FrameLayers::Frame FrameLayers::presentable() const {
 bool FrameLayers::DrawFrameGenerationImages(plume::RenderCommandList* list, PresentPass& present,
                                            const Frame& layer, const HostImage* float_scene,
                                            HostImage& hudless, HostImage& ui,
-                                           plume::RenderPipeline& pipeline, bool hdr) {
+                                           plume::RenderPipeline& pipeline, bool hdr,
+                                           const HostImage* sdr, PresentOutput output, float sdr_white) {
   present.PrepareImage(list, hudless.width, hudless.height,
                        float_scene ? *float_scene : *layer.hudless, float_scene != nullptr, layer.gap);
   if (!present.source_ready()) return false;
 
+  const HostImage& target = sdr ? *sdr : hudless;
   list->barriers(plume::RenderBarrierStage::GRAPHICS,
-                 plume::RenderTextureBarrier(hudless.texture.get(), plume::RenderTextureLayout::COLOR_WRITE));
-  list->setFramebuffer(hudless.framebuffer.get());
+                 plume::RenderTextureBarrier(target.texture.get(), plume::RenderTextureLayout::COLOR_WRITE));
+  list->setFramebuffer(target.framebuffer.get());
   list->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 1.0f));
   present.Draw(list, hudless.width, hudless.height);
   list->setFramebuffer(nullptr);
+  if (sdr) {
+    const plume::RenderTextureBarrier barriers[] = {
+        {sdr->texture.get(), plume::RenderTextureLayout::SHADER_READ},
+        {hudless.texture.get(), plume::RenderTextureLayout::COLOR_WRITE},
+    };
+    list->barriers(plume::RenderBarrierStage::GRAPHICS, barriers, 2);
+    list->setFramebuffer(hudless.framebuffer.get());
+    present.DrawSdrTransport(*list, *sdr, output, sdr_white);
+    list->setFramebuffer(nullptr);
+  }
 
   // Put the premultiplied UI in the same fitted rectangle and output colour space as the scene.
   uint32_t x = 0, y = 0, w = 0, h = 0;
@@ -822,7 +834,9 @@ bool FrameLayers::DrawFrameGenerationImages(plume::RenderCommandList* list, Pres
                             float(x), float(y), w ? float(layer.width) / float(w) : 1.0f,
                             h ? float(layer.height) / float(h) : 1.0f,
                             0.0f, 0.0f, 0.0f, 0, layer.gap, UiAlphaFor(layer)};
-  if (hdr) {
+  if (sdr && UsesHdr10(output)) {
+    push.hdr_white = push.hdr_peak = push.hdr_knee = sdr_white;
+  } else if (hdr) {
     const HdrLevels& levels = present.hdr_levels();
     push.hdr_white = levels.white;
     push.hdr_peak = levels.peak;

@@ -133,6 +133,7 @@
 
 #include "edram.h"
 #include "host_passes.h"
+#include "output_policy.h"
 #include "pipelines.h"
 #include "records.h"
 #include "textures.h"
@@ -326,7 +327,8 @@ class FrameLayers {
   bool DrawFrameGenerationImages(plume::RenderCommandList* list, PresentPass& present,
                                  const Frame& layer, const HostImage* float_scene,
                                  HostImage& hudless, HostImage& ui, plume::RenderPipeline& pipeline,
-                                 bool hdr);
+                                 bool hdr, const HostImage* sdr = nullptr,
+                                 PresentOutput output = PresentOutput::kSdr, float sdr_white = 0.0f);
 
   std::string TakeSummary();
 

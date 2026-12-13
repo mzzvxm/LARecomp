@@ -849,6 +849,9 @@ bool FrameGeneration::Submit(const Pair& pair, bool has_generated, uint64_t late
   {
     std::lock_guard lock(mu_);
     Item item;
+#if defined(LARECOMP_GPU_HAS_METAL)
+    item.metal_log = pair.metal_log;
+#endif
     item.slot = pair.index;
     item.has_generated = has_generated;
     item.latency_frame = latency_frame;
@@ -1427,7 +1430,11 @@ void FrameGeneration::Process(const Item& item) {
   constexpr bool pace_from_attempts = false;
 #endif
   const auto timing = ffx_fg::PresentPair<pace_from_attempts>(item.has_generated, delay_us, now, [&](bool* ok) {
-    return PresentImage(slot.generated, 0, recent ? last_present_us_ + delay_us : now, 0, ok);
+    return PresentImage(slot.generated, 0, recent ? last_present_us_ + delay_us : now, 0, ok
+#if defined(LARECOMP_GPU_HAS_METAL)
+                        , item.metal_log
+#endif
+                        );
   });
   {
     std::lock_guard lock(mu_);
@@ -1438,11 +1445,19 @@ void FrameGeneration::Process(const Item& item) {
   }
   if (device_->IsLost()) return;
   bool real_presented;
-  PresentImage(slot.real, 1, timing.real_due, item.latency_frame, &real_presented);
+  PresentImage(slot.real, 1, timing.real_due, item.latency_frame, &real_presented
+#if defined(LARECOMP_GPU_HAS_METAL)
+               , item.metal_log
+#endif
+               );
 }
 
 int64_t FrameGeneration::PresentImage(HostImage& image, uint32_t lane_index, int64_t due_us,
-                                      uint64_t latency_frame, bool* ok) {
+                                      uint64_t latency_frame, bool* ok
+#if defined(LARECOMP_GPU_HAS_METAL)
+                                      , const metal_frame_log::Token& metal_log
+#endif
+                                      ) {
   *ok = false;
   if (pacer_timed_out_.load() || FrameGenerationWindowHidden()) return 0;
   const auto fail = [&]() {
@@ -1507,6 +1522,9 @@ int64_t FrameGeneration::PresentImage(HostImage& image, uint32_t lane_index, int
   list->barriers(plume::RenderBarrierStage::GRAPHICS,
                  plume::RenderTextureBarrier(target, plume::RenderTextureLayout::PRESENT));
   list->end();
+#if defined(LARECOMP_GPU_HAS_METAL)
+  const auto metal_copy = metal_log ? metal_frame_log::TrackCopy(list) : nullptr;
+#endif
   plume::RenderCommandSemaphore* waits[] = {lane.acquire.get()};
   plume::RenderCommandSemaphore* signals[] = {swap_chain_->render_semaphore(back)};
   const plume::RenderCommandList* lists[] = {list};
@@ -1529,7 +1547,11 @@ int64_t FrameGeneration::PresentImage(HostImage& image, uint32_t lane_index, int
   if (latency_frame != 0) {
     latency::OnPresentBegin(latency_frame);
   }
-  const bool presented = swap_chain_->Present(back) == PresentResult::kPresented;
+  const bool presented = swap_chain_->Present(back
+#if defined(LARECOMP_GPU_HAS_METAL)
+      , PresentPath::kDefault, nullptr, metal_log, lane_index == 0, metal_copy
+#endif
+      ) == PresentResult::kPresented;
   if (latency_frame != 0) {
     latency::OnPresentEnd(latency_frame);
   }

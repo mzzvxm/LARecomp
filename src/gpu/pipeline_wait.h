@@ -4,7 +4,7 @@
 // ===========================================================================
 // A draw that may not be left out (the rule of Scene::MaySkipForPipeline: it writes the stencil, goes into
 // a target that is not drawn every frame, or into a single-sample one) waits for the build a precache
-// worker has begun (Pipelines::TakePrecached, TakeRequested). The worker runs below normal priority
+// worker has begun (Pipelines::TakePrecached, TakeRequested). The worker runs at background priority
 // (os/thread_priority.h: the game's threads come first), which is the right level for work nobody waits for
 // and the wrong one for the build the render thread now sits on.
 //
@@ -31,7 +31,9 @@
 // no threads: Pipelines::WaitForBuild asks Next at every slice and does what it says.
 // ===========================================================================
 
+#include <algorithm>
 #include <cstdint>
+#include <vector>
 
 namespace mcla::gpu::pipeline_wait {
 
@@ -67,6 +69,68 @@ constexpr Step Next(const Facts& facts) {
     return Step::kRaise;
   }
   return Step::kKeepWaiting;
+}
+
+// A skippable draw needs its pipeline soon even though it does not block this frame.
+// Queue it once if nobody has started; if a worker already has it, raise that worker.
+// The builder index is published just after the building state, so an unknown index
+// must be retried on the next draw rather than recorded as a completed promotion.
+enum class VisibleStep : uint8_t { kNone, kQueue, kRaise };
+
+constexpr VisibleStep VisibleNext(bool queued, bool building, bool enqueued,
+                                  bool raised, bool builder_known) {
+  if (queued && !enqueued) return VisibleStep::kQueue;
+  if (building && !raised && builder_known) return VisibleStep::kRaise;
+  return VisibleStep::kNone;
+}
+
+constexpr bool NormalWorkerPriority(bool boot, bool setup, bool visible) {
+  return boot || setup || visible;
+}
+
+// A speculative request starts waiting only when a visible draw promotes it.
+constexpr uint64_t VisibleRequestFrame(uint64_t requested, uint64_t visible, bool speculative) {
+  return speculative ? visible : requested;
+}
+
+// Split the elapsed time after a draw asks, even when a worker was already building it.
+struct PendingTimes {
+  uint64_t queue_us;
+  uint64_t build_us;
+  uint64_t full_build_us;
+};
+
+constexpr uint64_t FramesWithoutLookup(uint64_t first, uint64_t ready, uint64_t looked_up) {
+  const uint64_t span = ready >= first ? ready - first + 1 : 0;
+  return span > looked_up ? span - looked_up : 0;
+}
+
+inline uint64_t FrameAt(const std::vector<uint64_t>& starts, uint64_t base, uint64_t time) {
+  const auto it = std::upper_bound(starts.begin(), starts.end(), time);
+  return base + (it == starts.begin() ? 0 : uint64_t(it - starts.begin() - 1));
+}
+
+constexpr PendingTimes SplitPendingTimes(uint64_t asked, uint64_t started, uint64_t ready) {
+  const uint64_t build_from = started > asked ? started : asked;
+  return {started > asked ? started - asked : 0,
+          ready > build_from ? ready - build_from : 0,
+          ready > started ? ready - started : 0};
+}
+
+// When a draw cannot wait any longer, the render thread may build a second copy.
+struct RenderFallbackTimes {
+  uint64_t queue_us, worker_us, between_us, render_us;
+};
+
+constexpr RenderFallbackTimes SplitRenderFallback(uint64_t asked, uint64_t worker_start,
+                                                    uint64_t worker_ready, uint64_t render_start,
+                                                    uint64_t render_ready) {
+  const uint64_t active = worker_start && worker_start < render_start
+                              ? (worker_start > asked ? worker_start : asked) : render_start;
+  const uint64_t end = worker_ready && worker_ready < render_start
+                           ? (worker_ready > active ? worker_ready : active) : render_start;
+  return {active > asked ? active - asked : 0, end - active, render_start - end,
+          render_ready - render_start};
 }
 
 }  // namespace mcla::gpu::pipeline_wait

@@ -9,6 +9,9 @@
 #include "device.h"
 #include "hitch.h"
 #include "thread_load.h"
+#if defined(LARECOMP_GPU_HAS_METAL)
+#include "settings/larecomp_settings.h"
+#endif
 
 namespace mcla::gpu {
 
@@ -107,6 +110,10 @@ plume::RenderCommandList* FrameRing::Begin() {
     return list();
   }
   slots_[slot_].next_list = 0;
+#if defined(LARECOMP_GPU_HAS_METAL)
+  slots_[slot_].metal_log = larecomp::settings::mcla_gpu_metal_frame_log.Get()
+      ? metal_frame_log::Begin() : nullptr;
+#endif
   return OpenNextList();
 }
 
@@ -127,6 +134,9 @@ plume::RenderCommandList* FrameRing::FlushBatch() {
   Slot& s = slots_[slot_];
   plume::RenderCommandList* current = s.lists[s.next_list - 1].get();
   current->end();
+#if defined(LARECOMP_GPU_HAS_METAL)
+  metal_frame_log::Command(s.metal_log, current);
+#endif
   open_ = false;
   const plume::RenderCommandList* lists[] = {current};
   device_->queue()->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, nullptr);
@@ -155,6 +165,10 @@ bool FrameRing::Submit(plume::RenderCommandSemaphore** waits, uint32_t wait_coun
   }
   plume::RenderCommandList* current = s.lists[s.next_list - 1].get();
   current->end();
+#if defined(LARECOMP_GPU_HAS_METAL)
+  metal_frame_log::Command(s.metal_log, current);
+  metal_frame_log::Close(s.metal_log);
+#endif
   open_ = false;
   const plume::RenderCommandList* lists[] = {current};
   device_->queue()->executeCommandLists(lists, 1, waits, wait_count, signals, signal_count,
@@ -176,6 +190,9 @@ void FrameRing::Abandon() {
   }
   Slot& s = slots_[slot_];
   s.lists[s.next_list - 1]->end();
+#if defined(LARECOMP_GPU_HAS_METAL)
+  metal_frame_log::Close(s.metal_log);
+#endif
   open_ = false;
   if (s.next_list > 1 && !device_->IsLost()) {
     // Batches of this frame already run without a fence: nothing may reset

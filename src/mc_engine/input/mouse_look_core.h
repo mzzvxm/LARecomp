@@ -183,6 +183,13 @@ constexpr float kYawAllRound = 3.14f;
 // Motion under this many counts in a frame is not "the player is looking around": a raw sensor does not jitter, so one count is real motion.
 constexpr float kMoveCounts = 0.5f;
 
+// The counts StepLook turns by, from the mouse's raw counts. The game turns its camera with RotateY (camera_look.cpp:
+// x' = x cos + z sin, z' = -x sin + z cos), which swings the view to the LEFT for a positive yaw, while the mouse's dx grows to the
+// right: a mouse moved right has to give a negative yaw. Up and down need no change: a positive pitch raises the camera's backward
+// row, which tilts the view down, and the mouse's dy grows downwards.
+inline float LookCountsX(float mouse_dx) { return -mouse_dx; }
+inline float LookCountsY(float mouse_dy) { return mouse_dy; }
+
 // One camera tick. `engaged` = relative mode is on and the mouse is steering. dx / dy are the raw counts since the last tick, dt the seconds.
 inline void StepLook(LookState& s, bool engaged, float dx, float dy, float dt, const LookParams& p) {
   const float ease = 1.0f - std::exp(-p.return_rate * dt);  // frame-rate independent

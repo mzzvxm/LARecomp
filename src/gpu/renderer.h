@@ -240,7 +240,11 @@ class Renderer final : public RenderThread::Executor {
   // `prior_deadline_wait` is the time this frame spent waiting for its predecessor's deadline.
   void PresentNow(uint32_t image, PresentSource source, int64_t target, int64_t due,
                   int64_t ready, uint64_t guest_present, uint64_t latency_frame,
-                  latency::FrameId xell_frame, PresentPath path, int64_t prior_deadline_wait = 0);
+                  latency::FrameId xell_frame, PresentPath path, int64_t prior_deadline_wait = 0
+#if defined(LARECOMP_GPU_HAS_METAL)
+                  , const metal_frame_log::Token& metal_log = {}
+#endif
+                  );
   void ReportDroppedPresents(uint64_t count) const;
   // A held present (deferred_) goes out: at once, or with `wait` not before its time.
   // With `measure_deadline_wait`, returns QPC ticks spent waiting up to that deadline.
@@ -311,7 +315,13 @@ class Renderer final : public RenderThread::Executor {
   bool RecoverSwapChain();
   // Apply the live mcla_gpu_hdr choice and display support at this frame boundary.
   bool ApplyHdrSetting();
-  bool SwitchHdr(bool to_hdr, const std::string& why);
+  bool SwitchHdr(PresentOutput desired, const std::string& why);
+  bool WantsSdrTransport() const;
+  bool PrepareSdrTransportImage();
+  void BeginPresentTarget(plume::RenderCommandList& list, plume::RenderTexture* target,
+                          plume::RenderFramebuffer* framebuffer);
+  void EndPresentTarget(plume::RenderCommandList& list, plume::RenderTexture* target,
+                        plume::RenderFramebuffer* framebuffer);
   bool SwitchXessProxy(bool on);
   bool DrainXellForChainChange();
   void FailXessProxy(XessProxyFailure failure);
@@ -452,6 +462,10 @@ class Renderer final : public RenderThread::Executor {
   // The last HDR10 metadata given to the swap chain (UpdateHdr).
   bool hdr_metadata_sent_ = false;
   plume::RenderHdrMetadata hdr_metadata_;
+  PresentOutput present_output_ = PresentOutput::kSdr;  // adopted mode, retained across chain loss
+  HostImage sdr_transport_image_;
+  bool sdr_transport_image_failed_ = false;
+  float sdr_transport_white_ = 0.0f;
   // The HUD fade (ApplyUiFade): the move in progress, the cvar's value last seen, whether this asked
   // for the frame layers, and whether the present composes them for it (false while they cannot be
   // made: the picture then stays as the game draws it).
@@ -504,6 +518,9 @@ class Renderer final : public RenderThread::Executor {
     latency::FrameId xell_frame;
     PresentPath path = PresentPath::kDefault;
     int64_t prior_deadline_wait = 0;
+#if defined(LARECOMP_GPU_HAS_METAL)
+    metal_frame_log::Token metal_log;
+#endif
   };
   DeferredPresent deferred_;
   PresentSchedule schedule_;
