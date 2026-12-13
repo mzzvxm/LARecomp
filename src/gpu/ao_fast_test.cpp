@@ -509,6 +509,24 @@ void TestVariantChoice() {
         "a ring's steps that no variant has (the debug override): the generic compilation");
   Check(ao_fast::kUltraSlices == 3 && ao_fast::kUltraSteps == 3 && ao_fast::kHighSlices == 2 && ao_fast::kHighSteps == 2, "the qualities' counts are 3x3 and 2x2");
   Check(ao_fast::kUltraFarSteps == 2 && ao_fast::kHighFarSteps == 1, "the ring's steps are 2 and 1");
+  for (bool fewer : {false, true}) {
+    int mask = 1, horizon = 2;
+    for (bool mask_ready : {false, true}) for (bool horizon_ready : {false, true}) {
+      std::vector<std::pair<bool, bool>> attempts;
+      auto* selected = ao_fast::VisibilityPipeline(fewer, true, [&](bool use_mask, bool requested_fewer) -> int* {
+        attempts.emplace_back(use_mask, requested_fewer);
+        return use_mask ? (mask_ready ? &mask : nullptr) : (horizon_ready ? &horizon : nullptr);
+      });
+      Check(selected == (mask_ready ? &mask : horizon_ready ? &horizon : nullptr), "mask failure uses the horizon or reports failure");
+      Check(attempts.size() == (mask_ready ? 1u : 2u) && attempts[0] == std::pair{true, fewer} &&
+            (mask_ready || attempts[1] == std::pair{false, fewer}), "fallback keeps the same counts and is requested only if needed");
+    }
+    int calls = 0;
+    auto* selected = ao_fast::VisibilityPipeline(fewer, false, [&](bool use_mask, bool requested_fewer) -> int* {
+      ++calls; return !use_mask && requested_fewer == fewer ? &horizon : nullptr;
+    });
+    Check(selected == &horizon && calls == 1, "horizon mode requests the horizon only once");
+  }
 }
 
 // "larecomp_gpu_host_shader(<stem> ps_6_0 SOURCE <source> DEFINES A=1 B=2)" -> the defines of the stem, or false
