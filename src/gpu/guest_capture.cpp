@@ -31,6 +31,7 @@
 #include "hitch.h"
 #include "draw_decode.h"
 #include "draw_constant_copy.h"
+#include "draw_delta_indices.h"
 #include "draw_state.h"
 #include "edram.h"
 #include "side_view_ui_map.h"
@@ -883,8 +884,8 @@ void GuestCapture::WriteDraw(const uint8_t* base, uint32_t device, const DrawCap
   DeviceState& state = *c.state;
   const uint8_t* vs_bank = DeviceBytes(base, device, guest::kDevVsConstantBank);
   const uint8_t* ps_bank = DeviceBytes(base, device, guest::kDevPsConstantBank);
-  std::memcpy(payload + layout.vs_indices, c.vs_blocks.data(), c.vs_block_count);
-  std::memcpy(payload + layout.ps_indices, c.ps_blocks.data(), c.ps_block_count);
+  CopyDrawDeltaIndices(payload + layout.vs_indices, c.vs_blocks.data(), c.vs_block_count);
+  CopyDrawDeltaIndices(payload + layout.ps_indices, c.ps_blocks.data(), c.ps_block_count);
   static_assert(guest::kConstantBlockBytes == kDrawConstantBlockBytes);
   CopyChangedConstantBlocks(vs_bank, state.vs_shadow.data(), c.vs_blocks.data(), c.vs_block_count,
                             payload + layout.vs_blocks);
