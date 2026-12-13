@@ -2315,7 +2315,6 @@ void Renderer::ExecutePresent(PresentSource source) {
   } presenting(presenting_);
   // Frame generation presents FIFO (or immediate by its own setting), whatever mcla_gpu_vsync says.
   const bool vsync = WantsSwapChainVsync();
-#if defined(_WIN32)
   const auto refresh_now = std::chrono::steady_clock::now();
   if (!vsync) {
     SetPacingRefresh(0);
@@ -2324,7 +2323,6 @@ void Renderer::ExecutePresent(PresentSource source) {
     SetPacingRefresh(ReadDisplayRefreshHz(swap_chain_.window()));
     pacing_refresh_poll_ = refresh_now + std::chrono::seconds(1);
   }
-#endif
   swap_chain_.SetVsync(vsync);
   if (ActiveBackend() != Backend::kD3D12) swap_chain_.RefreshPresentTopology();
   if (!swap_chain_.sdr_transport()) UpdateHdr();
@@ -3569,15 +3567,11 @@ void SetNextPresentTag(uint64_t tag) {
 }
 
 bool SchedulesPresents() {
-#if defined(_WIN32)
   // Frame generation (FSR's or DLSS's) presents through a pacer of its own, which the game's
   // latency reducer paces: no frame is held to a target then.
   return CanSchedulePresents(g_capture_active.load(std::memory_order_acquire) != nullptr,
                              FrameGenerationRunning(), DlssFrameGenerationRunning(),
                              latency::XellProxyInUse(), latency::XellBlocksSchedule());
-#else
-  return false;
-#endif
 }
 
 int32_t LimitFrameRateForComposedPresents(int32_t limit) {

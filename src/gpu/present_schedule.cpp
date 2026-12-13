@@ -67,7 +67,8 @@ int64_t QpcNow() {
   QueryPerformanceCounter(&t);
   return t.QuadPart;
 #else
-  return 0;
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+      std::chrono::steady_clock::now().time_since_epoch()).count();
 #endif
 }
 
@@ -80,7 +81,7 @@ int64_t QpcFrequency() {
   }();
   return frequency;
 #else
-  return 1;
+  return 1000000000;
 #endif
 }
 
@@ -115,7 +116,7 @@ void WaitUntilQpc(int64_t target) {
     YieldProcessor();
   }
 #else
-  (void)target;
+  std::this_thread::sleep_until(std::chrono::steady_clock::time_point(std::chrono::nanoseconds(target)));
 #endif
 }
 
@@ -151,8 +152,8 @@ bool BlockUntilQpc(int64_t target, void* wake_event) {
     std::this_thread::sleep_for(ms);
   }
 #else
-  (void)target;
   (void)wake_event;
+  WaitUntilQpc(target);
 #endif
   return false;
 }

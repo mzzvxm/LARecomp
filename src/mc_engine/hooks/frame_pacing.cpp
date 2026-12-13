@@ -59,6 +59,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 
@@ -111,7 +112,8 @@ int64_t Qpc() {
     QueryPerformanceCounter(&t);
     return t.QuadPart;
 #else
-    return 0;
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
 #endif
 }
 
@@ -124,7 +126,7 @@ double QpcPerMs() {
     }();
     return per_ms;
 #else
-    return 1.0;
+    return 1000000.0;
 #endif
 }
 
