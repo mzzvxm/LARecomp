@@ -34,6 +34,12 @@ namespace mcla::gpu {
 int64_t QpcNow();
 int64_t QpcFrequency();
 
+// Published by the render thread for the update-thread planner. A zero phase
+// means that display statistics are unavailable (including Vulkan).
+void SetPacingRefresh(uint32_t hz);
+uint32_t PacingRefresh();
+int64_t PacingRefreshPhase(int64_t now);
+
 // Returns once QpcNow() >= target: a high-resolution waitable timer to a little
 // before, then a spin for the rest.
 void WaitUntilQpc(int64_t target);
@@ -56,7 +62,8 @@ class PresentSchedule {
   // `target`: when to present it -- its target plus the lateness carried from
   // late frames before it -- or 0 for at once (late even so, or a time too far
   // away to be a frame's).
-  int64_t Due(int64_t target, int64_t ready, int64_t frequency = QpcFrequency());
+  int64_t Due(int64_t target, int64_t ready, int64_t frequency = QpcFrequency(),
+              int64_t refresh_period = 0);
   // After the swap chain's present of a scheduled guest frame: its present
   // count (GetLastPresentCount; 0 without one), its plan, the time it was held
   // to (`due`, 0 = none) and the time it was ready (submitted, before any hold).
@@ -81,6 +88,7 @@ class PresentSchedule {
   int64_t flip_delay_ = -1;  // learned present-to-screen delay of a frame on time; -1 = none yet
   int64_t carry_ = 0;        // lateness carried from late frames
   int64_t last_target_ = 0;
+  int64_t refresh_period_ = 0;
 
   struct Stats {
     uint64_t frames = 0;

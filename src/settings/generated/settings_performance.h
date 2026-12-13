@@ -49,7 +49,8 @@ class PerformanceSettings final : public rex::SettingOwner {
     "renderer holds a frame that is ready early until its planned time, and the game steps by the "
     "planned interval. Stops the camera's back-and-forth jumps when the game does not hold the FPS "
     "LIMIT, for a few milliseconds of latency. 0: the step is the measured frame time and frames are "
-    "shown when ready, as before. Needs the Plume renderer, and is idle with mcla_gpu_vsync.", rex::Range{0, 1}, rex::kDebugOnly);
+    "shown when ready, as before. With VSync the planned step uses whole display refresh periods. "
+    "Needs the Plume renderer and is disabled during frame generation.", rex::Range{0, 1}, rex::kDebugOnly);
 
   // ── rage::fragTuneStruct overrides ──────────────────────────────────────────
   // Both values live in the fragment tune the game parses out of
