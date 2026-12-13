@@ -192,10 +192,11 @@ struct DrawRecord {
   // the size RT0's surface was declared with, or the depth surface's without
   // RT0. 0 = no surface or its header unreadable.
   uint32_t target_size_bits = 0;
-  uint32_t sampler_textures[guest::kSamplerCount] = {};
+  // Capture fills both arrays in full before publishing the record.
+  uint32_t sampler_textures[guest::kSamplerCount];
   uint64_t bank_check_vs = 0;   // XXH3 of the device's VS bank, raw (kDrawBankCheck)
   uint64_t bank_check_ps = 0;
-  uint8_t stream_strides[guest::kStreamCount] = {};
+  uint8_t stream_strides[guest::kStreamCount];
   // The two windows have no initializer on purpose: the capture copies both whole
   // into every record it writes (GuestCapture::WriteDraw constructs the record by
   // default-initialization), and zeroing 1,520 bytes first only to overwrite them
