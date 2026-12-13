@@ -1,8 +1,11 @@
 #include "draw_be_words.h"
+#include "draw_record_arrays.h"
 
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <new>
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -13,7 +16,34 @@
 
 using namespace mcla::gpu;
 
+bool RecordArraysMatch(bool wrong) {
+  std::array<uint8_t, 4 * guest::kSamplerCount> samplers;
+  std::array<uint8_t, guest::kStreamCount> strides;
+  for (size_t i = 0; i < samplers.size(); ++i) samplers[i] = uint8_t(5 + 7 * i);
+  for (size_t i = 0; i < strides.size(); ++i) strides[i] = uint8_t(3 + 11 * i);
+  DrawRecord expected{};
+  for (size_t i = 0; i < guest::kSamplerCount; ++i) {
+    const auto* p = samplers.data() + 4 * i;
+    expected.sampler_textures[i] = uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 |
+                                   uint32_t(p[2]) << 8 | p[3];
+  }
+  std::memcpy(expected.stream_strides, strides.data(), strides.size());
+  alignas(DrawRecord) uint8_t storage[sizeof(DrawRecord)];
+  std::memset(storage, 0xa5, sizeof(storage));
+  auto* actual = new (storage) DrawRecord;
+  CopyDrawSamplerAndStrides(*actual, samplers.data(), strides.data());
+  if (wrong) actual->stream_strides[guest::kStreamCount - 1] ^= 1;
+  return std::memcmp(expected.sampler_textures, actual->sampler_textures,
+                     sizeof(expected.sampler_textures)) == 0 &&
+         std::memcmp(expected.stream_strides, actual->stream_strides,
+                     sizeof(expected.stream_strides)) == 0;
+}
+
 int main() {
+  if (!RecordArraysMatch(false) || RecordArraysMatch(true)) {
+    std::puts("draw sampler/stride record or wrong-value control failed");
+    return 1;
+  }
   std::array<uint8_t, 4 * 64 + 16> input{};
   for (size_t i = 0; i < input.size(); ++i) input[i] = uint8_t((i * 179 + 37) ^ (i >> 2));
   for (size_t offset = 0; offset < 16; ++offset) {
