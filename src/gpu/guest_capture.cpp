@@ -1383,7 +1383,7 @@ void GuestCapture::AfterEndTiling(const GuestCallToken& token, const uint8_t* ba
 // ---------------------------------------------------------------------------
 
 void GuestCapture::Present(const uint8_t* base, uint32_t device, uint32_t front_buffer,
-                           int64_t target_qpc, uint64_t tag) {
+                           int64_t target_qpc, uint64_t tag, uint64_t update_seq) {
   bool xell_paced;
   const auto xell_frame = latency::TakeXellHandOver(xell_paced);
   if (!enabled()) {
@@ -1407,6 +1407,7 @@ void GuestCapture::Present(const uint8_t* base, uint32_t device, uint32_t front_
       r->device = device;
       r->front_buffer = front_buffer;
       r->target_qpc = xell_paced ? 0 : target_qpc;
+      r->update_seq = update_seq;
       r->tag = tag;
       r->xell_frame = xell_frame;
       if (xell_paced) r->flags |= kPresentXeLLPaced;
