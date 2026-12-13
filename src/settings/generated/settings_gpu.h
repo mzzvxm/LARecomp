@@ -1570,7 +1570,7 @@ class GPUSettings final : public rex::SettingOwner {
   REX_SETTING(std::string, mcla_gpu_ssgi, "auto", "Bounce light: the light a lit wall or the ground sends back onto the road, the sides of cars and "
     "the walls beside it, found from the picture, so a red wall tints the pavement by it and a street "
     "lamp's pool lights the wall next to it. It takes the place of part of the sky light the ambient "
-    "occlusion darkens, so a lit area does not get brighter overall, and a flat surface stays as it "
+    "occlusion darkens. A lit area can get a little brighter only at the strongest strength; a flat surface stays as it "
     "was. Needs ambient occlusion (mcla_gpu_ao) on. off, high (a coarser search: 2 directions and 2 steps "
     "each; half resolution where the occlusion is high too), ultra (3 and 3 at full resolution) or auto (the "
     "default): high on the High class of graphics card (gpu_class.h), off on the others. The pause menu and the "
