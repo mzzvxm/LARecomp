@@ -103,6 +103,16 @@ void TestSensitivityRule() {
     const double rows[] = {0.0015, 0.0025, 0.0035, 0.005, 0.007, 0.01};
     CHECK(rows[2] == kLookRadiansPerCount);
 
+    // The mouse moved right turns the view right: the game's yaw swings the view left for a positive angle, so the counts change sign;
+    // down stays down.
+    CHECK(LookCountsX(100.0f) == -100.0f && LookCountsX(-3.5f) == 3.5f);
+    CHECK(LookCountsY(100.0f) == 100.0f && LookCountsY(-3.5f) == -3.5f);
+    {
+        LookState right;
+        StepLook(right, true, LookCountsX(100.0f), LookCountsY(0.0f), 1.0f / 60.0f, LookParams{});
+        CHECK(right.yaw < 0.0f);
+    }
+
     // One step of the look: dx counts turn the view by dx * sens, for any frame time.
     for (float dt : {1.0f / 30.0f, 1.0f / 60.0f, 1.0f / 240.0f}) {
         LookState s;

@@ -1,4 +1,7 @@
 #pragma once
+#if defined(LARECOMP_GPU_HAS_METAL)
+#include "metal_frame_log.h"
+#endif
 // ===========================================================================
 // MCLA GPU renderer -- FSR 3.1 frame generation
 // ===========================================================================
@@ -222,6 +225,9 @@ class FrameGeneration {
     uint32_t index = 0;
     HostImage* generated = nullptr;
     HostImage* real = nullptr;
+#if defined(LARECOMP_GPU_HAS_METAL)
+    metal_frame_log::Token metal_log;
+#endif
   };
 
   // What Generate needs of the present about to be recorded.
@@ -347,6 +353,9 @@ class FrameGeneration {
     std::unique_ptr<plume::RenderCommandFence> frame_done;
   };
   struct Item {
+#if defined(LARECOMP_GPU_HAS_METAL)
+    metal_frame_log::Token metal_log;
+#endif
     uint32_t slot = 0;
     bool has_generated = false;
     uint64_t latency_frame = 0;
@@ -411,7 +420,11 @@ class FrameGeneration {
   // One present image: acquire, copy, wait for the copy, wait for the time it is due, present.
   // Returns when the Present call started, or zero if no call was made or it found device loss.
   int64_t PresentImage(HostImage& image, uint32_t lane, int64_t due_us, uint64_t latency_frame,
-                       bool* ok);
+                       bool* ok
+#if defined(LARECOMP_GPU_HAS_METAL)
+                       , const metal_frame_log::Token& metal_log
+#endif
+                       );
   bool DrainPresentQueue();
   bool WaitFence(plume::RenderCommandFence* fence, ffx_fg::PacerWait kind,
                  const char* before, const char* after);

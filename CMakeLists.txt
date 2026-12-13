@@ -2236,28 +2236,33 @@ else()
     if(WIN32 AND TARGET larecomp_gpu)
         if(LARECOMP_XESS_KIT)
             # Verify the entire set before any of it is copied to the game folder.
-            add_custom_command(TARGET larecomp POST_BUILD
+            set(_larecomp_xess_verified "${CMAKE_CURRENT_BINARY_DIR}/xess-verified.stamp")
+            add_custom_command(OUTPUT "${_larecomp_xess_verified}"
                 COMMAND "${CMAKE_COMMAND}" "-Dkit_dir=${LARECOMP_XESS_KIT}"
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyXess.cmake"
+                COMMAND "${CMAKE_COMMAND}" -E touch "${_larecomp_xess_verified}"
+                DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyXess.cmake"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ReadDeps.cmake" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ReadXess.cmake"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/deps.json"
+                    "${LARECOMP_XESS_KIT}/bin/libxess.dll" "${LARECOMP_XESS_KIT}/bin/libxell.dll"
+                    "${LARECOMP_XESS_KIT}/bin/libxess_fg.dll" "${LARECOMP_XESS_KIT}/LICENSE.txt"
+                    "${LARECOMP_XESS_KIT}/third-party-programs.txt"
                 VERBATIM)
+            add_custom_target(larecomp_verify_xess DEPENDS "${_larecomp_xess_verified}")
             foreach(pair "libxess.dll;sr" "libxell.dll;low_latency" "libxess_fg.dll;frame_generation")
                 list(GET pair 0 dll)
                 list(GET pair 1 group)
                 larecomp_stage(larecomp "${dll}" dll GROUP "${group}"
-                    SOURCE "${LARECOMP_XESS_KIT}/bin/${dll}")
+                    SOURCE "${LARECOMP_XESS_KIT}/bin/${dll}" VERIFY larecomp_verify_xess)
             endforeach()
             larecomp_stage(larecomp xess_license.txt licence GROUP notices LICENCE_FOR "libxe*.dll"
-                SOURCE "${LARECOMP_XESS_KIT}/LICENSE.txt")
+                SOURCE "${LARECOMP_XESS_KIT}/LICENSE.txt" VERIFY larecomp_verify_xess)
             larecomp_stage(larecomp xess_third_party_programs.txt licence GROUP notices LICENCE_FOR "libxe*.dll"
-                SOURCE "${LARECOMP_XESS_KIT}/third-party-programs.txt")
+                SOURCE "${LARECOMP_XESS_KIT}/third-party-programs.txt" VERIFY larecomp_verify_xess)
         else()
             # Switching the kit off in an existing build removes its previously staged files.
-            set(_xess_output "$<TARGET_FILE_DIR:larecomp>")
-            add_custom_command(TARGET larecomp POST_BUILD
-                COMMAND "${CMAKE_COMMAND}" -E rm -f
-                    "${_xess_output}/libxess.dll" "${_xess_output}/libxell.dll" "${_xess_output}/libxess_fg.dll"
-                    "${_xess_output}/xess_license.txt" "${_xess_output}/xess_third_party_programs.txt"
-                VERBATIM)
+            larecomp_unstage(larecomp libxess.dll libxell.dll libxess_fg.dll
+                xess_license.txt xess_third_party_programs.txt)
         endif()
     endif()
 

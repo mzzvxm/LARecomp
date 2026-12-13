@@ -755,10 +755,27 @@ uint32_t Pipelines::UsableProcessors() {
 }
 
 void Pipelines::StartPrecache(uint32_t setup_threads) {
+  trace_pending_ = larecomp::settings::mcla_gpu_pipeline_trace.Get();
+  trace_base_frame_ = frame_;
+  trace_frame_starts_.clear();
+  if (trace_pending_) {
+    REXLOG_INFO("[gpu] pipelines: pending-key tracing enabled");
+    trace_frame_starts_.push_back(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count()));
+  }
   precached_.reserve(records_.size() + setup_copies_.size());
-  const auto add = [this](const Record& r) {
+  std::unordered_map<const Record*, const PipelineKey*> trace_sources;
+  if (trace_pending_) {
+    for (size_t i = 0; i < setup_copies_.size(); ++i) {
+      trace_sources.emplace(&setup_copies_[i], &records_[setup_copy_source_[i]].key);
+    }
+  }
+  const auto add = [this, &trace_sources](const Record& r) {
     auto p = std::make_unique<Precached>();
     p->key = r.key;
+    if (const auto it = trace_sources.find(&r); it != trace_sources.end()) {
+      p->trace_source = std::make_unique<PipelineKey>(*it->second);
+    }
     p->layout = stored_layouts_[r.layout].get();  // owned by a unique_ptr: stable
     p->index = uint32_t(precached_.size());
     precached_by_key_.emplace(r.key, p.get());
@@ -806,7 +823,7 @@ void Pipelines::StartPrecache(uint32_t setup_threads) {
                 "compiled; supported draws use matching pipelines", unsupported_samples);
   }
 #endif
-  // Half the processors, below normal priority: the guest boots meanwhile, and
+  // Half the processors, background priority: the guest boots meanwhile, and
   // a pipeline made here is one the render thread does not stop for later.
   // The workers run with an empty list too, and stay when it is done: they
   // make the pipelines the render thread hands them (background builds).
@@ -890,6 +907,13 @@ void Pipelines::StopPrecache() {
   // The workers are gone: a request that finished is taken (and recorded, so
   // the next session has it); one still queued is dropped.
   TakeFinishedRequests();
+  if (trace_pending_) {
+    for (const auto& p : precached_) TraceResult(p->key, p->trace, "list", p->trace_source.get());
+    for (const auto& [key, r] : requests_) {
+      TraceResult(PersistentKey(key, r->stored), r->trace, "request");
+    }
+    for (const auto& [key, p] : seeds_by_key_) TraceResult(key, p->trace, "seed");
+  }
   requests_.clear();
   urgent_.clear();
   low_.clear();
@@ -923,6 +947,7 @@ void Pipelines::PrecacheWorker(uint32_t index) {
     size_t entry = 0;
     bool from_list = false;
     bool from_seeds = false;
+    bool visible = false;
     {
       std::unique_lock<std::mutex> lock(work_mutex_);
       const auto leaves = [&] { return index >= steady_workers_ && !boot_mode_.load(); };
@@ -942,6 +967,7 @@ void Pipelines::PrecacheWorker(uint32_t index) {
       if (!urgent_.empty()) {
         urgent = std::move(urgent_.front());
         urgent_.pop_front();
+        visible = true;
       } else if (!low_.empty()) {
         // The copies for a coming MSAA level: nothing a draw waits for, and not the boot list.
         urgent = std::move(low_.front());
@@ -958,19 +984,20 @@ void Pipelines::PrecacheWorker(uint32_t index) {
         }
       }
     }
-    // Normal priority in boot mode, below normal after: the guest's threads come first once
-    // the render thread no longer waits for the list. The command line prebuild has no guest.
-    // Below normal, not the background level: a draw that may not be skipped waits for the
-    // build under way (Get), and on Linux the lower level could not be given back.
-    // The render thread may have given this worker normal priority for a draw that waited for the
-    // build it was making (WaitForBuild): that build is over, the worker takes its own level again.
+    // Visible work and the setup and boot lists run at normal priority; other work yields to the
+    // game. A raisable background intent uses a reversible scheduling policy on Linux, so a draw
+    // can raise a build already under way. After that build, restore the worker's own level.
     if (worker_raised_ && worker_raised_[index].exchange(false, std::memory_order_acq_rel)) {
+      // Refresh the calling thread's cached policy after the render thread changed it.
+      larecomp::os::SetCurrentThreadIntent(larecomp::os::ThreadIntent::kNormal,
+                                          larecomp::os::Lowering::kRaisable);
       priority_set = false;
     }
-    const bool boosted = boot_mode_.load() || setup_mode_;
+    const bool boosted = pipeline_wait::NormalWorkerPriority(boot_mode_.load(), setup_mode_, visible);
     if (!priority_set || boosted != priority_boosted) {
       larecomp::os::SetCurrentThreadIntent(boosted ? larecomp::os::ThreadIntent::kNormal
-                                                   : larecomp::os::ThreadIntent::kBelowNormal);
+                                                   : larecomp::os::ThreadIntent::kBackground,
+                                          larecomp::os::Lowering::kRaisable);
       priority_set = true;
       priority_boosted = boosted;
     }
@@ -1067,6 +1094,10 @@ void Pipelines::BuildPrecached(Precached& p) {
   if (!p.state.compare_exchange_strong(expected, kBuilding)) {
     return;  // the render thread claimed it, or another worker has it
   }
+  if (trace_pending_) {
+    p.trace.started_us.store(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count()), std::memory_order_relaxed);
+  }
   p.builder.store(t_worker_index, std::memory_order_release);
   plume::RenderGraphicsPipelineDesc desc;
   ShaderStore::ShaderResult vs_result = ShaderStore::ShaderResult::kOk;
@@ -1091,6 +1122,10 @@ void Pipelines::BuildPrecached(Precached& p) {
     p.pipeline = std::move(pipeline);
     p.vs_result = vs_result;
     p.ps_result = ps_result;
+    if (trace_pending_) {
+      p.trace.ready_us.store(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+          std::chrono::steady_clock::now().time_since_epoch()).count()), std::memory_order_relaxed);
+    }
     p.state = made ? kReady : kFailed;
   }
   if (p.seed) {
@@ -1109,6 +1144,10 @@ void Pipelines::BuildRequest(Request& r) {
   if (!r.state.compare_exchange_strong(expected, kBuilding)) {
     return;  // the render thread made it itself
   }
+  if (trace_pending_) {
+    r.trace.started_us.store(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count()), std::memory_order_relaxed);
+  }
   r.builder.store(t_worker_index, std::memory_order_release);
   plume::RenderGraphicsPipelineDesc desc;
   ShaderStore::ShaderResult vs_result = ShaderStore::ShaderResult::kOk;
@@ -1126,6 +1165,10 @@ void Pipelines::BuildRequest(Request& r) {
     r.pipeline = std::move(pipeline);
     r.vs_result = vs_result;
     r.ps_result = ps_result;
+    if (trace_pending_) {
+      r.trace.ready_us.store(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+          std::chrono::steady_clock::now().time_since_epoch()).count()), std::memory_order_relaxed);
+    }
     r.state = made ? kReady : kFailed;
   }
   precache_done_.notify_all();
@@ -1198,6 +1241,15 @@ plume::RenderPipeline* Pipelines::TakePrecached(const PipelineKey& key, Miss& mi
     return nullptr;
   }
   Precached& p = *listed;
+  const auto trace_here = [&] {
+    if (!trace_pending_ || !p.trace.asked_us) return;
+    miss.trace = std::make_unique<TraceContinuation>();
+    miss.trace->trace = &p.trace;
+    miss.trace->key = p.key;
+    miss.trace->source = p.seed ? "seed-render" : "list-render";
+    if (p.trace_source) miss.trace->list_source = *p.trace_source;
+    if (p.seed) miss.trace->owner = p.shared_from_this();
+  };
   if (p.taken) {
     // Another session key with the same persistent key went first: its
     // pipeline is this one's too.
@@ -1211,14 +1263,18 @@ plume::RenderPipeline* Pipelines::TakePrecached(const PipelineKey& key, Miss& mi
     return first->second.get();
   }
   uint8_t state = p.state.load();
+  if (trace_pending_ && (state == kQueued || state == kBuilding)) TraceLookup(p.trace);
   if ((state == kQueued || state == kBuilding) && MaySkip(miss)) {
     // The draw may wait for it: a worker makes it, and this one before the
     // rest of the list.
+    const bool enqueue = pipeline_wait::VisibleNext(state == kQueued, state == kBuilding,
+                                                     p.asked, p.visible_raised, false) ==
+                         pipeline_wait::VisibleStep::kQueue;
     if (!p.asked) {
       p.asked = true;
       p.asked_frame = frame_;
       ++stats_.pending_keys;
-      if (state == kQueued) {
+      if (enqueue) {
         Urgent urgent;
         if (p.seed) {
           urgent.seed = p.shared_from_this();  // it is still in seed_ too: the worker that finds it begun leaves it
@@ -1228,6 +1284,9 @@ plume::RenderPipeline* Pipelines::TakePrecached(const PipelineKey& key, Miss& mi
         PushUrgent(std::move(urgent));
       }
     }
+    if (state == kBuilding && !p.visible_raised) {
+      RaiseVisibleBuilder(p.state, p.builder, p.visible_raised);
+    }
     ++stats_.pending_draws;
     miss.take = Take::kPending;
     return nullptr;
@@ -1235,6 +1294,7 @@ plume::RenderPipeline* Pipelines::TakePrecached(const PipelineKey& key, Miss& mi
   state = kQueued;
   if (p.state.compare_exchange_strong(state, kClaimed)) {
     miss.take = Take::kMakeHere;
+    trace_here();
     if (p.seed) {
       seed_book_.Claimed(p.seed_gen);  // not an entry of the start's queue: no claim of it, no count
     } else {
@@ -1265,6 +1325,7 @@ plume::RenderPipeline* Pipelines::TakePrecached(const PipelineKey& key, Miss& mi
       // The worker is still at it (starved, or a slow driver): this thread makes the pipeline too, as if
       // no worker had begun it. The worker's result stays in the entry, unused, until the list is dropped.
       miss.take = Take::kMakeHere;
+      trace_here();
       p.taken = true;
       p.taken_as = key;
       return nullptr;
@@ -1273,6 +1334,7 @@ plume::RenderPipeline* Pipelines::TakePrecached(const PipelineKey& key, Miss& mi
   std::lock_guard<std::mutex> lock(precache_mutex_);
   if (p.state.load() != kReady) {
     if (miss.HasFallback()) {
+      if (trace_pending_) TraceResult(p.key, p.trace, p.seed ? "seed-failed" : "list-failed", p.trace_source.get());
       // Failed on a worker, and the draw has another pipeline to draw with: final for the key. Not made again here (the render thread would stall for a pipeline that
       // fails the same), reported once like any failed build, and remembered as failed, as a build that failed on this thread would be.
       LogFailure(key, p.vs_result, p.ps_result, true);
@@ -1280,6 +1342,7 @@ plume::RenderPipeline* Pipelines::TakePrecached(const PipelineKey& key, Miss& mi
       miss.take = Take::kReported;
       return nullptr;
     }
+    trace_here();
     miss.take = Take::kFailed;
     return nullptr;  // failed: made (and reported) on the caller's path
   }
@@ -1289,6 +1352,12 @@ plume::RenderPipeline* Pipelines::TakePrecached(const PipelineKey& key, Miss& mi
   if (p.asked) {
     NotePendingTaken(p.asked_frame);
   }
+  if (trace_pending_ && p.trace.asked_us) {
+    if (frame_ <= pipeline_wait::FrameAt(trace_frame_starts_, trace_base_frame_,
+                                          p.trace.ready_us.load(std::memory_order_relaxed))) TraceLookup(p.trace);
+    else p.trace.last_frame = frame_;
+  }
+  if (trace_pending_) TraceResult(p.key, p.trace, p.seed ? "seed" : "list", p.trace_source.get());
   plume::RenderPipeline* raw = p.pipeline.get();
   pipelines_.emplace(key, std::move(p.pipeline));
   ++stats_.precache_taken;
@@ -1322,6 +1391,7 @@ bool Pipelines::StartRequest(const PipelineKey& key, const PipelineInputs& input
   request->layout = stored_layouts_[stored].get();
   request->stored = stored;
   request->asked_frame = frame_;
+  if (trace_pending_) TraceLookup(request->trace);
   request->fallback = fallback;
   requests_.emplace(key, request);
   Urgent urgent;
@@ -1338,14 +1408,24 @@ plume::RenderPipeline* Pipelines::TakeRequested(const PipelineKey& key, Miss& mi
     return nullptr;
   }
   Request& r = *found->second;
+  const auto trace_here = [&] {
+    if (!trace_pending_ || !r.trace.asked_us) return;
+    miss.trace = std::make_unique<TraceContinuation>();
+    miss.trace->trace = &r.trace;
+    miss.trace->owner = found->second;
+    miss.trace->key = PersistentKey(key, r.stored);
+    miss.trace->source = "request-render";
+  };
   if (miss.HasFallback()) {
     r.fallback = true;  // a copy made for an MSAA level or another asker: the draw that takes it has a fallback key, so a failure is final and logged for the key
   }
   uint8_t state = r.state.load();
+  if (trace_pending_ && (state == kQueued || state == kBuilding)) TraceLookup(r.trace);
   if (state == kQueued || state == kBuilding) {
     if (MaySkip(miss)) {
       if (r.low && !r.promoted) {
         // A copy for the coming MSAA level that a draw already needs: a thread takes it next.
+        r.asked_frame = pipeline_wait::VisibleRequestFrame(r.asked_frame, frame_, r.low);
         r.promoted = true;
         ++stats_.pending_keys;
         if (state == kQueued) {
@@ -1353,6 +1433,9 @@ plume::RenderPipeline* Pipelines::TakeRequested(const PipelineKey& key, Miss& mi
           urgent.request = found->second;
           PushUrgent(std::move(urgent));
         }
+      }
+      if (state == kBuilding && !r.visible_raised) {
+        RaiseVisibleBuilder(r.state, r.builder, r.visible_raised);
       }
       ++stats_.pending_draws;
       miss.take = Take::kPending;
@@ -1363,6 +1446,7 @@ plume::RenderPipeline* Pipelines::TakeRequested(const PipelineKey& key, Miss& mi
       // No worker at it yet: made here now, and the worker that finds it in
       // the queue finds it claimed.
       ++stats_.made_here_new;
+      trace_here();
       requests_.erase(found);
       miss.take = Take::kMakeHere;
       return nullptr;
@@ -1382,11 +1466,17 @@ plume::RenderPipeline* Pipelines::TakeRequested(const PipelineKey& key, Miss& mi
         // Still being made by a starved worker or a slow driver: made here too (TakePrecached's way). The
         // worker's request is let go with its own reference.
         ++stats_.made_here_new;
+        trace_here();
         requests_.erase(found);
         miss.take = Take::kMakeHere;
         return nullptr;
       }
     }
+  }
+  if (trace_pending_ && r.trace.asked_us) {
+    if (frame_ <= pipeline_wait::FrameAt(trace_frame_starts_, trace_base_frame_,
+                                          r.trace.ready_us.load(std::memory_order_relaxed))) TraceLookup(r.trace);
+    else r.trace.last_frame = frame_;
   }
   plume::RenderPipeline* raw = AdoptRequest(key, r);
   requests_.erase(found);
@@ -1406,6 +1496,7 @@ plume::RenderPipeline* Pipelines::AdoptRequest(const PipelineKey& key, Request& 
     vs_result = r.vs_result;
     ps_result = r.ps_result;
   }
+  if (trace_pending_) TraceResult(PersistentKey(key, r.stored), r.trace, "request");
   if (pipeline) {
     ++stats_.background_taken;
     if (!r.low || r.promoted) {
@@ -1448,8 +1539,83 @@ void Pipelines::NotePendingTaken(uint64_t asked_frame) {
   stats_.pending_frames_max = std::max(stats_.pending_frames_max, frames);
 }
 
+void Pipelines::TraceLookup(PendingTrace& trace) {
+  if (!trace.asked_us) {
+    trace.asked_us = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+    trace.first_frame = frame_;
+    trace.last_frame = frame_;
+    trace.lookup_frames = 1;
+  } else if (trace.last_frame != frame_) {
+    trace.last_frame = frame_;
+    ++trace.lookup_frames;
+  }
+}
+
+void Pipelines::TraceResult(const PipelineKey& key, PendingTrace& trace, const char* source,
+                            const PipelineKey* list_source) {
+  if (!trace.asked_us || trace.logged) return;
+  trace.logged = true;
+  const auto* bytes = reinterpret_cast<const uint8_t*>(&key);
+  std::string hex;
+  hex.reserve(sizeof(key) * 2);
+  for (size_t i = 0; i < sizeof(key); ++i) hex += std::format("{:02x}", bytes[i]);
+  std::string original;
+  if (list_source) {
+    const auto* source_bytes = reinterpret_cast<const uint8_t*>(list_source);
+    original.reserve(sizeof(key) * 2);
+    for (size_t i = 0; i < sizeof(key); ++i) original += std::format("{:02x}", source_bytes[i]);
+  }
+  const uint64_t started = trace.started_us.load(std::memory_order_relaxed);
+  const uint64_t ready = trace.ready_us.load(std::memory_order_relaxed);
+  if (!started || !ready) {
+    REXLOG_INFO("[gpu] pending pipeline: source={} key={} list_source={} first={} last={} lookup_frames={} unfinished",
+                source, hex, original.empty() ? hex : original, trace.first_frame, trace.last_frame, trace.lookup_frames);
+    return;
+  }
+  const auto times = pipeline_wait::SplitPendingTimes(trace.asked_us, started, ready);
+  const uint64_t ready_frame = pipeline_wait::FrameAt(trace_frame_starts_, trace_base_frame_, ready);
+  const uint64_t idle = pipeline_wait::FramesWithoutLookup(trace.first_frame, ready_frame, trace.lookup_frames);
+  REXLOG_INFO("[gpu] pending pipeline: source={} key={} list_source={} first={} last={} ready={} lookup_frames={} "
+              "no_lookup_frames={} queue_ms={:.3f} build_after_ask_ms={:.3f} full_build_ms={:.3f}",
+              source, hex, original.empty() ? hex : original, trace.first_frame, trace.last_frame, ready_frame, trace.lookup_frames,
+              idle, double(times.queue_us) / 1000.0, double(times.build_us) / 1000.0,
+              double(times.full_build_us) / 1000.0);
+}
+
+void Pipelines::TraceRenderResult(TraceContinuation& continuation, uint64_t start, uint64_t ready) {
+  PendingTrace& trace = *continuation.trace;
+  if (!trace.asked_us || trace.logged) return;
+  trace.logged = true;
+  trace.last_frame = frame_;
+  const auto hex_key = [](const PipelineKey& key) {
+    const auto* bytes = reinterpret_cast<const uint8_t*>(&key);
+    std::string hex;
+    hex.reserve(sizeof(key) * 2);
+    for (size_t i = 0; i < sizeof(key); ++i) hex += std::format("{:02x}", bytes[i]);
+    return hex;
+  };
+  const std::string key = hex_key(continuation.key);
+  const std::string original = continuation.list_source ? hex_key(*continuation.list_source) : key;
+  const auto times = pipeline_wait::SplitRenderFallback(
+      trace.asked_us, trace.started_us.load(std::memory_order_relaxed),
+      trace.ready_us.load(std::memory_order_relaxed), start, ready);
+  const uint64_t idle = pipeline_wait::FramesWithoutLookup(trace.first_frame, frame_, trace.lookup_frames);
+  REXLOG_INFO("[gpu] pending pipeline: source={} key={} list_source={} first={} last={} ready={} "
+              "lookup_frames={} no_lookup_frames={} queue_ms={:.3f} worker_after_ask_ms={:.3f} "
+              "between_ms={:.3f} render_build_ms={:.3f}",
+              continuation.source, key, original, trace.first_frame, trace.last_frame, frame_,
+              trace.lookup_frames, idle, double(times.queue_us) / 1000.0,
+              double(times.worker_us) / 1000.0, double(times.between_us) / 1000.0,
+              double(times.render_us) / 1000.0);
+}
+
 void Pipelines::EndFrame() {
   ++frame_;
+  if (trace_pending_) {
+    trace_frame_starts_.push_back(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count()));
+  }
   sync_builds::EndFrame();
   if (boot_mode_.load(std::memory_order_relaxed) &&
       std::chrono::steady_clock::now() >= boot_deadline_) {
@@ -2605,6 +2771,20 @@ void Pipelines::RaiseWorker(int32_t index) {
   worker_raised_[size_t(index)].store(true, std::memory_order_release);
 }
 
+void Pipelines::RaiseVisibleBuilder(const std::atomic<uint8_t>& state,
+                                    const std::atomic<int32_t>& builder, bool& raised) {
+  // Completion is published under this mutex. Hold it until the priority change so that
+  // the worker cannot finish this build and begin unrelated work before it is raised.
+  std::lock_guard<std::mutex> lock(precache_mutex_);
+  const int32_t who = builder.load(std::memory_order_acquire);
+  if (pipeline_wait::VisibleNext(false, state.load() == kBuilding, true, raised,
+                                 who >= 0 && uint32_t(who) < workers_started_.load(std::memory_order_acquire)) ==
+      pipeline_wait::VisibleStep::kRaise) {
+    RaiseWorker(who);
+    raised = true;
+  }
+}
+
 bool Pipelines::WaitForBuild(const std::atomic<uint8_t>& state, const std::atomic<int32_t>& builder,
                              bool may_make_here, bool* raised) {
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kPipelineWait);
@@ -2688,9 +2868,14 @@ plume::RenderPipeline* Pipelines::ResolveMiss(const PipelineKey& key, const Pipe
       pipeline = device_->CreateGraphicsPipeline(desc, "guest pipeline");
     }
   }
+  const auto built_at = std::chrono::steady_clock::now();
   const uint64_t built_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                         std::chrono::steady_clock::now() - t0)
-                                         .count());
+                                         built_at - t0).count());
+  if (miss.trace) {
+    TraceRenderResult(*miss.trace,
+        uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(t0.time_since_epoch()).count()),
+        uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(built_at.time_since_epoch()).count()));
+  }
   stats_.create_ns += built_ns;
   hitch::NotePipeline(hitch::Event::kPipeline, double(built_ns) / 1e6, key.vs, key.ps);
   if (pipeline) {

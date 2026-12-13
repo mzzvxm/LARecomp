@@ -168,8 +168,8 @@ struct VariantPackExpect {
 // Reads and checks the whole file: the header (magic, version, contract, the main pack it was built beside, the formats), every
 // entry (a word the table knows, the flags, the vertex needs the features say, order, at most kMaxWordsPerShader words a shader) and
 // every blob range. False with *why in plain words; nothing is kept then.
-inline bool ParseVariantPack(std::span<const uint8_t> bytes, const VariantPackExpect& expect, ParsedVariantPack* out,
-                             std::string* why) {
+inline bool ParseVariantPackTable(std::span<const uint8_t> bytes, uint64_t file_size, const VariantPackExpect& expect,
+                                  ParsedVariantPack* out, std::string* why) {
   using namespace variant_pack_detail;
   const auto fail = [&](std::string text) {
     *out = ParsedVariantPack{};
@@ -201,7 +201,7 @@ inline bool ParseVariantPack(std::span<const uint8_t> bytes, const VariantPackEx
   if (uint64_t(kVariantPackHeaderBytes) + uint64_t(count) * kVariantPackEntryBytes > bytes.size()) {
     return fail("entry table past the end of the file");
   }
-  const auto in_file = [&](const VariantBlobRecord& blob) { return uint64_t(blob.offset) + blob.size <= bytes.size(); };
+  const auto in_file = [&](const VariantBlobRecord& blob) { return uint64_t(blob.offset) + blob.size <= file_size; };
   ParsedVariantPack parsed;
   parsed.formats = formats;
   parsed.main_pack_version = main_version;
@@ -236,8 +236,9 @@ inline bool ParseVariantPack(std::span<const uint8_t> bytes, const VariantPackEx
       if (chain::FeaturesOfStage(features, chain::Stage::kVertex, expect.table) != 0) return fail(at + " is a pixel shader with a vertex feature");
       if (entry.vs_features != chain::VertexNeedsOf(features, expect.table)) return fail(at + " names vertex features that its features do not need");
     }
-    const VariantBlobRecord& needed = (expect.formats_needed & kDxil) != 0 ? entry.dxil : entry.spirv;
-    if ((expect.formats_needed & (kDxil | kSpirv)) != 0 && needed.size == 0) return fail(at + " lacks a blob this backend needs");
+    if (((expect.formats_needed & kDxil) != 0 && entry.dxil.size == 0) ||
+        ((expect.formats_needed & kSpirv) != 0 && entry.spirv.size == 0))
+      return fail(at + " lacks a blob this backend needs");
     if (!in_file(entry.dxil) || !in_file(entry.spirv)) return fail(at + " has a blob past the end");
     if (!parsed.entries.empty()) {
       const VariantPackEntry& before = parsed.entries.back();
@@ -252,6 +253,11 @@ inline bool ParseVariantPack(std::span<const uint8_t> bytes, const VariantPackEx
   }
   *out = std::move(parsed);
   return true;
+}
+
+inline bool ParseVariantPack(std::span<const uint8_t> bytes, const VariantPackExpect& expect, ParsedVariantPack* out,
+                             std::string* why) {
+  return ParseVariantPackTable(bytes, bytes.size(), expect, out, why);
 }
 
 }  // namespace larecomp::shaderpack

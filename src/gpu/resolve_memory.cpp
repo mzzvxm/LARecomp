@@ -2243,6 +2243,11 @@ int64_t ResolveMemory::WriteBack(uint32_t address, uint32_t size,
   if (!queue || !readback_fence_) {
     return -1;
   }
+#if defined(LARECOMP_GPU_HAS_METAL)
+  if (frames_ && frames_->is_open()) {
+    metal_frame_log::Command(frames_->MetalLog(frames_->slot()), list);
+  }
+#endif
   queue->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, readback_fence_.get());
   if (device_->CheckLost("lock write-back")) {
     return -1;

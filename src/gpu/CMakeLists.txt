@@ -609,6 +609,8 @@ add_executable(larecomp_swap_chain_rules_test EXCLUDE_FROM_ALL swap_chain_rules_
 target_compile_features(larecomp_swap_chain_rules_test PRIVATE cxx_std_20)
 add_executable(larecomp_xess_frame_rules_test EXCLUDE_FROM_ALL xess_frame_rules_test.cpp)
 target_compile_features(larecomp_xess_frame_rules_test PRIVATE cxx_std_20)
+add_executable(larecomp_output_policy_test EXCLUDE_FROM_ALL output_policy_test.cpp)
+target_compile_features(larecomp_output_policy_test PRIVATE cxx_std_20)
 
 # Ray-traced ambient occlusion integration test
 # Compile the test, then run src/gpu/larecomp_rtao_integration_test [<src/gpu dir>] against the merged renderer sources.
@@ -1071,6 +1073,7 @@ target_link_libraries(larecomp_level_seeds_test PRIVATE Threads::Threads)
 add_executable(larecomp_precache_queue_test EXCLUDE_FROM_ALL precache_queue_test.cpp)
 add_executable(larecomp_vertex_input_locations_test EXCLUDE_FROM_ALL vertex_input_locations_test.cpp)
 add_executable(larecomp_hitch_rules_test EXCLUDE_FROM_ALL hitch_rules_test.cpp)
+target_link_libraries(larecomp_hitch_rules_test PRIVATE Threads::Threads)
 # The Windows builds the game's Direct3D 12 runtime needs (windows_floor.h, which only explains a refused start) likewise:
 #   cmake --build <dir> --target larecomp_windows_floor_test, then run src/gpu/larecomp_windows_floor_test (exit 0 = passed).
 add_executable(larecomp_windows_floor_test EXCLUDE_FROM_ALL windows_floor_test.cpp)
@@ -1147,7 +1150,7 @@ if("VULKAN" IN_LIST LARECOMP_GPU_BACKENDS)
 endif()
 if("METAL" IN_LIST LARECOMP_GPU_BACKENDS)
     include("${CMAKE_SOURCE_DIR}/cmake/FetchSpirvCross.cmake")
-    target_sources(larecomp_gpu PRIVATE backend_metal.cpp metal_shader.cpp temporal_metal.mm frame_generation_metal.mm)
+    target_sources(larecomp_gpu PRIVATE backend_metal.cpp metal_shader.cpp temporal_metal.mm frame_generation_metal.mm metal_frame_log.mm)
     add_executable(larecomp_metal_fg_fence_test EXCLUDE_FROM_ALL metal_frame_generation_fence_test.cpp)
     add_executable(larecomp_metal_frame_generation_test EXCLUDE_FROM_ALL frame_generation_metal_test.mm frame_generation_metal.mm)
     target_include_directories(larecomp_metal_frame_generation_test PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/metal-cpp")
@@ -1155,7 +1158,7 @@ if("METAL" IN_LIST LARECOMP_GPU_BACKENDS)
     target_compile_options(larecomp_metal_frame_generation_test PRIVATE -fobjc-arc)
     target_link_libraries(larecomp_metal_frame_generation_test PRIVATE plume rex::sdk "-framework MetalFX")
     rexglue_link_host_allocator(larecomp_metal_frame_generation_test)
-    set_source_files_properties(temporal_metal.mm frame_generation_metal.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    set_source_files_properties(temporal_metal.mm frame_generation_metal.mm metal_frame_log.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     target_link_libraries(larecomp_gpu PRIVATE spirv-cross-msl spirv-cross-glsl spirv-cross-core "-framework MetalFX")
     target_include_directories(larecomp_gpu PRIVATE "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/metal-cpp")
 endif()
@@ -1532,6 +1535,11 @@ if("METAL" IN_LIST LARECOMP_GPU_BACKENDS)
     # The SDK's libraries allocate every operator new block with a header. An executable without the SDK's forwarders hands
     # such a block to the system library, which frees it with plain free() when the backend's worker thread ends.
     rexglue_link_host_allocator(larecomp_metal_temporal_test)
+    add_executable(larecomp_metal_timestamp_test EXCLUDE_FROM_ALL metal_timestamp_test.cpp)
+    target_include_directories(larecomp_metal_timestamp_test PRIVATE "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/metal-cpp"
+        "$<TARGET_PROPERTY:plume,INTERFACE_INCLUDE_DIRECTORIES>")
+    target_link_libraries(larecomp_metal_timestamp_test PRIVATE plume rex::sdk)
+    rexglue_link_host_allocator(larecomp_metal_timestamp_test)
     add_executable(larecomp_metal_shader_errors_test EXCLUDE_FROM_ALL metal_shader_errors_test.cpp metal_shader.cpp)
     target_include_directories(larecomp_metal_shader_errors_test PRIVATE "${LARECOMP_GPU_SHADER_DIR}"
         "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/metal-cpp" "${spirv_cross_SOURCE_DIR}"

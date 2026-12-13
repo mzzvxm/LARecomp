@@ -421,6 +421,15 @@ struct SwapChain::XessProxy {
 #endif
 };
 
+void SwapChain::ProbeXessHeadless(Device& device) {
+#if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
+  XessProxy::Probe(device);
+#else
+  (void)device;
+  g_xess_fg_status.SetProbe(XessFgReason::kFiles);
+#endif
+}
+
 uint32_t SwapChain::XessConfiguredMultiplier() const {
 #if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
   return xess_proxy_ ? xess_proxy_->multiplier.effective() : 0;
@@ -548,7 +557,7 @@ bool SwapChain::Initialize(Device& device, plume::RenderWindow window, const Opt
     REXLOG_WARN("[gpu] present wait requested but {} does not support it; vsync paces presents",
                 device.backend_info());
   }
-  if (!MakeChain(options.hdr10)) {
+  if (!MakeChain(options.output)) {
     device_ = nullptr;
     return false;
   }
@@ -611,12 +620,12 @@ plume::RenderCommandQueue* SwapChain::Queue() const {
   return queue_ ? queue_ : device_->queue();
 }
 
-bool SwapChain::MakeChain(bool hdr10) {
+bool SwapChain::MakeChain(PresentOutput output) {
   if (device_->IsLost()) return false;
   ++display_revision_;
   recovery_requested_.store(false, std::memory_order_release);
   format_ = kSdrFormat;
-  hdr_ = false;
+  output_ = PresentOutput::kSdr;
   // NVIDIA Streamline's proxy factory, while DLSS frame generation is on (D3D12): the chains made in
   // this call are its own. The frame latency is then the number of buffers: its pacer presents the
   // generated frames behind the game's, and the guide asks for room for them ("raising the limit to
@@ -656,7 +665,7 @@ bool SwapChain::MakeChain(bool hdr10) {
 #endif
     return Queue()->createSwapChain(desc);
   };
-  if (hdr10) {
+  if (UsesHdr10(output)) {
     // The output has to take the HDR10 colour space (D3D12 CheckColorSpaceSupport, Vulkan's
     // surface formats); Plume says no by returning null, with the reason on stderr. The SDR chain
     // is the answer then, made after this one is gone (a window has one flip-model chain).
@@ -666,15 +675,36 @@ bool SwapChain::MakeChain(bool hdr10) {
         window_, FormatFor(true), kFramesInFlight + 1, present_wait_, latency,
         plume::RenderSwapChainColorSpace::HDR10_ST2084);
     swap_chain_ = create_chain(hdr_desc);
-    if (swap_chain_) {
-      format_ = FormatFor(true);
-      hdr_ = true;
-    } else {
+    if (!swap_chain_) {
       REXLOG_WARN("[gpu] hdr: {} would not make an HDR10 swap chain for this window (the output "
                   "does not present the HDR10 colour space, or the surface does not list it; "
                   "Plume's message is on stderr); the SDR swap chain is used",
                   device_->backend_info());
     }
+  }
+#if defined(_WIN32) && defined(LARECOMP_GPU_HAS_VULKAN)
+  if (output == PresentOutput::kSdrRgb10 && ActiveBackend() == Backend::kVulkan) {
+    const plume::RenderSwapChainDesc rgb10_desc(window_, FormatFor(true), kFramesInFlight + 1,
+                                               present_wait_, latency,
+                                               plume::RenderSwapChainColorSpace::SRGB_NONLINEAR);
+    swap_chain_ = Queue()->createSwapChain(rgb10_desc);
+    // Plume may pick another colour space or return an empty wrapper for an unsupported format.
+    // CHECK: confirm the exact pair on the SDR desktop, and the BGRA8 fallback on refusal.
+    if (swap_chain_) {
+      const auto& vk = static_cast<const plume::VulkanSwapChain&>(*swap_chain_);
+      if (vk.pickedSurfaceFormat.format != VK_FORMAT_A2B10G10R10_UNORM_PACK32 ||
+          vk.pickedSurfaceFormat.colorSpace != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+        swap_chain_.reset();
+      }
+    }
+    if (!swap_chain_) {
+      REXLOG_WARN("[gpu] SDR via RGB10A2: the Vulkan surface did not accept RGB10A2 with sRGB; using SDR");
+    }
+  }
+#endif
+  if (swap_chain_) {
+    format_ = FormatFor(true);
+    output_ = output;
   }
   if (!swap_chain_) {
     const plume::RenderSwapChainDesc desc(window_, kSdrFormat, kFramesInFlight + 1, present_wait_,
@@ -685,6 +715,19 @@ bool SwapChain::MakeChain(bool hdr10) {
     REXLOG_ERROR("[gpu] Plume could not create the swap chain");
     return false;
   }
+  if (InitializeBackBuffers(latency)) {
+    return true;
+  }
+  if (sdr_transport()) {
+    // CHECK: verify BGRA8 fallback when Vulkan accepts the pair but cannot create buffers.
+    REXLOG_WARN("[gpu] {}: could not initialize the Vulkan back buffers. Using SDR",
+                PresentOutputName(output_));
+    return MakeChain(PresentOutput::kSdr);
+  }
+  return false;
+}
+
+bool SwapChain::InitializeBackBuffers(uint32_t latency) {
   swap_chain_->setVsyncEnabled(vsync_);
   if (SwapChainNeedsInitialResize()) {
     swap_chain_->resize();
@@ -707,7 +750,7 @@ bool SwapChain::MakeChain(bool hdr10) {
   if (using_xess_proxy()) REXLOG_INFO("[gpu] XeSS FG: pass-through proxy installed");
   REXLOG_INFO("[gpu] swap chain {}x{}, {} buffers, latency {}, vsync {}, present wait {}, {}",
               width(), height(), image_count(), latency, vsync_ ? "on" : "off",
-              present_wait_ ? "on" : "off", hdr_ ? "HDR10" : "SDR");
+              present_wait_ ? "on" : "off", PresentOutputName(output_));
   return true;
 }
 
@@ -717,16 +760,21 @@ bool SwapChain::MakeChain(bool hdr10) {
 //
 //
 //
-SwapChain::Recreated SwapChain::Recreate(bool hdr10, bool vsync) {
+SwapChain::Recreated SwapChain::Recreate(PresentOutput output, bool vsync) {
+  if (SharesHdr10SwapChain(output_, output) && vsync == vsync_ &&
+      !empty() && !recovery_requested()) {
+    output_ = output;
+    return Recreated::kChanged;
+  }
 #if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
   if (xess_proxy_) {
     const auto xell = xess_proxy_->xell;
-    return RecreateOn(nullptr, hdr10, vsync, [&] {
+    return RecreateOn(nullptr, output, vsync, [&] {
       if (!device_->IsLost()) xess_proxy_ = XessProxy::Prepare(*device_, xell);
     });
   }
 #endif
-  return RecreateOn(queue_, hdr10, vsync);
+  return RecreateOn(queue_, output, vsync);
 }
 
 bool SwapChain::InstallXessProxy(bool vsync) {
@@ -737,7 +785,7 @@ bool SwapChain::InstallXessProxy(bool vsync) {
     if (device_->CheckLost("after preparing XeLL for the proxy")) return false;
     auto next = XessProxy::Prepare(*device_, std::move(xell));
     if (!next) return false;
-    RecreateOn(nullptr, hdr_, vsync, [&] { xess_proxy_ = std::move(next); });
+    RecreateOn(nullptr, output_, vsync, [&] { xess_proxy_ = std::move(next); });
     return true;
   }
 #else
@@ -750,7 +798,7 @@ bool SwapChain::InstallXessProxy(bool vsync) {
 void SwapChain::RecreateXessProxy(
     const std::function<std::shared_ptr<latency::XellReducer>()>& replace_xell) {
 #if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
-  RecreateOn(nullptr, hdr_, vsync_, [&] {
+  RecreateOn(nullptr, output_, vsync_, [&] {
     if (device_->CheckLost("before replacing XeLL for the proxy")) return;
     auto next = replace_xell();
     if (next && !device_->CheckLost("after replacing XeLL for the proxy")) {
@@ -762,12 +810,12 @@ void SwapChain::RecreateXessProxy(
 #endif
 }
 
-SwapChain::Recreated SwapChain::RecreateOn(plume::RenderCommandQueue* queue, bool hdr10,
+SwapChain::Recreated SwapChain::RecreateOn(plume::RenderCommandQueue* queue, PresentOutput output,
                                            bool vsync, const std::function<void()>& between) {
   if (!device_) {
     return Recreated::kLost;
   }
-  const bool was_hdr = hdr_;
+  const auto previous = output_;
   queue_ = queue;
   vsync_ = vsync;
   const bool released = ReleaseNativeChain();
@@ -776,11 +824,11 @@ SwapChain::Recreated SwapChain::RecreateOn(plume::RenderCommandQueue* queue, boo
   }
   // The format asked for, else the one it had: a refused HDR10 chain falls back to SDR inside
   // MakeChain (which says why), and an SDR chain that could not be made is tried in HDR10 again.
-  if (!MakeChain(hdr10) && !MakeChain(was_hdr)) {
-    hdr_ = false;
+  if (!MakeChain(output) && !MakeChain(previous)) {
+    output_ = PresentOutput::kSdr;
     return Recreated::kLost;
   }
-  return hdr_ == hdr10 ? Recreated::kChanged : Recreated::kKept;
+  return output_ == output ? Recreated::kChanged : Recreated::kKept;
 }
 
 bool SwapChain::ReleaseNativeChain() {
@@ -815,7 +863,7 @@ bool SwapChain::Rebuild() {
     return false;
   }
   if (using_xess_proxy() && recovery_requested()) {
-    return RecreateOn(nullptr, hdr_, vsync_) != Recreated::kLost;
+    return RecreateOn(nullptr, output_, vsync_) != Recreated::kLost;
   }
   // The pacer is paused: any pending failure referred to the buffers being replaced.
   recovery_requested_.store(false, std::memory_order_release);
@@ -836,10 +884,10 @@ bool SwapChain::Rebuild() {
                    swap_chain_->getHeight());
     }
   }
-  if (!CanResizeInPlace(*swap_chain_) || (using_xess_proxy() && width() && height())) {
+  if (!CanResizeInPlace(*swap_chain_) ||
+      ((using_xess_proxy() || sdr_transport()) && width() && height())) {
     // A failed ResizeBuffers or GetBuffer can leave DXGI's wrappers with no resources.
-    // Use the renderer's lost-chain retry. The Vulkan reducer keeps its chain wrapper.
-    //
+    // The SDR transport also uses lost-chain recovery so a failed resize can fall back to SDR.
     REXLOG_ERROR("[gpu] swap chain cannot resize in place; recreating");
     ReleaseNativeChain();
   }
@@ -871,7 +919,12 @@ AcquireResult SwapChain::Acquire(plume::RenderCommandSemaphore* signal, uint32_t
   return result;
 }
 
-PresentResult SwapChain::Present(uint32_t image, PresentPath path, int64_t* present_at) {
+PresentResult SwapChain::Present(uint32_t image, PresentPath path, int64_t* present_at
+#if defined(LARECOMP_GPU_HAS_METAL)
+                                 , const metal_frame_log::Token& metal_log, bool generated,
+                                 const metal_frame_log::CopyToken& metal_copy
+#endif
+                                 ) {
   if (!swap_chain_ || image >= render_semaphores_.size()) {
     return PresentResult::kFailed;
   }
@@ -883,6 +936,10 @@ PresentResult SwapChain::Present(uint32_t image, PresentPath path, int64_t* pres
   if (present_at) {
     *present_at = performance::NowNs();
   }
+#if defined(LARECOMP_GPU_HAS_METAL)
+  const auto metal_present = metal_frame_log::PreparePresent(
+      metal_log, swap_chain_->getTexture(image), generated, metal_copy, width(), height());
+#endif
   PresentResult result;
   if (path == PresentPath::kDxgiNowait) {
     result = backend::PresentD3D12Nowait(swap_chain_.get());
@@ -904,6 +961,9 @@ PresentResult SwapChain::Present(uint32_t image, PresentPath path, int64_t* pres
   if (result == PresentResult::kFailed) {
     recovery_requested_.store(true, std::memory_order_release);
   }
+#if defined(LARECOMP_GPU_HAS_METAL)
+  metal_frame_log::CompletePresent(metal_present, result == PresentResult::kPresented);
+#endif
   return result;
 }
 
@@ -915,7 +975,7 @@ void SwapChain::SetVsync(bool vsync) {
 }
 
 bool SwapChain::SetHdrMetadata(const plume::RenderHdrMetadata& metadata) {
-  if (!hdr_ || !swap_chain_) {
+  if (!UsesHdr10(output_) || !swap_chain_) {
     return false;
   }
   // Vulkan: vkSetHdrMetadataEXT needs the chain to itself too (as Present and Acquire).

@@ -638,6 +638,19 @@ class Pipelines {
   // the background (kFailed: made again, and reported, on the caller's path); a
   // request failed in the background and was reported (kReported).
   enum class Take : uint8_t { kNone, kPending, kMakeHere, kFailed, kReported };
+  struct PendingTrace {
+    // Worker timestamps are published independently of the render thread's draw observations.
+    std::atomic<uint64_t> started_us{0}, ready_us{0};
+    uint64_t asked_us = 0, first_frame = 0, last_frame = 0, lookup_frames = 0;
+    bool logged = false;
+  };
+  struct TraceContinuation {
+    PendingTrace* trace = nullptr;
+    std::shared_ptr<void> owner;
+    PipelineKey key;
+    std::optional<PipelineKey> list_source;
+    const char* source = "render";
+  };
   struct Miss {
     const Deferral* deferral = nullptr;  // null: the draw may not be skipped
     Take take = Take::kNone;
@@ -646,6 +659,7 @@ class Pipelines {
     bool held = false;
     bool ready_fallback = false;
     sync_build_log::Background background = sync_build_log::Background::kRequired;
+    std::unique_ptr<TraceContinuation> trace;
 
     bool HasFallback() const { return ready_fallback || (deferral && deferral->has_fallback); }
   };
@@ -744,6 +758,7 @@ class Pipelines {
   enum PrecacheState : uint8_t { kQueued, kBuilding, kReady, kFailed, kClaimed };
   struct Precached : std::enable_shared_from_this<Precached> {
     PipelineKey key;                  // persistent
+    std::unique_ptr<PipelineKey> trace_source;  // startup copy's original list key, when tracing
     const StoredLayout* layout = nullptr;
     std::unique_ptr<plume::RenderPipeline> pipeline;
     std::atomic<uint8_t> state{kQueued};
@@ -760,7 +775,9 @@ class Pipelines {
     // Render thread only: a draw that may be skipped asked for it, in this frame
     // (EndFrame's count); the worker is told to make it first.
     bool asked = false;
+    bool visible_raised = false;  // render thread: its in-progress builder was raised
     uint64_t asked_frame = 0;
+    PendingTrace trace;
     // A level seed (SeedForLevel): owned by seeds_by_key_ and shared with the queues and the worker
     // building it, outside the list's numbers (no index, no claim of the start, no count of the list's
     // end). `seed_gen` is the run it belongs to (level_seeds::SeedBook).
@@ -787,6 +804,8 @@ class Pipelines {
   bool WaitForBuild(const std::atomic<uint8_t>& state, const std::atomic<int32_t>& builder,
                     bool may_make_here, bool* raised);
   void RaiseWorker(int32_t index);
+  void RaiseVisibleBuilder(const std::atomic<uint8_t>& state, const std::atomic<int32_t>& builder,
+                           bool& raised);
   // Counts a wait that raised a worker or ended with the render thread making the pipeline too, and
   // writes the first few as a line ("[pipeline] sync wait handover ...").
   void NoteHandover(const PipelineKey& key, const char* source, bool raised, bool made_here,
@@ -809,7 +828,7 @@ class Pipelines {
   // slower than the guest asked. Until the list is done or kBootSeconds have passed, up to all
   // the processors but one make pipelines at normal priority, and a claim by the render thread
   // has the workers make the entries after it first (FollowRenderThread). Then the extra workers
-  // leave and the others drop to below normal, as with more processors, which never have it.
+  // leave and the others drop to background priority, as with more processors, which never have it.
   std::atomic<bool> boot_mode_{false};
   // The command line prebuild: set before the workers start, not changed while they run. Its
   // workers run at normal priority and drop each pipeline once it is made.
@@ -857,11 +876,13 @@ class Pipelines {
     const StoredLayout* layout = nullptr;    // owned by stored_layouts_
     uint32_t stored = 0;                     // its index there
     uint64_t asked_frame = 0;
+    PendingTrace trace;
     bool fallback = false;                  // the asking draw has a fallback key (Deferral::has_fallback)
     // A copy for a coming MSAA level (PrebuildForLevel), in low_ until a draw asks for it (then
     // `promoted`: it was moved up to urgent_). Render thread only.
     bool low = false;
     bool promoted = false;
+    bool visible_raised = false;
     std::atomic<uint8_t> state{kQueued};
     std::atomic<int32_t> builder{-1};       // the worker that began it (Precached::builder)
     std::unique_ptr<plume::RenderPipeline> pipeline;
@@ -909,6 +930,13 @@ class Pipelines {
   std::mutex work_mutex_;
   std::condition_variable work_cv_;
   uint64_t frame_ = 0;  // EndFrame's count, for the waits
+  bool trace_pending_ = false;
+  uint64_t trace_base_frame_ = 0;
+  std::vector<uint64_t> trace_frame_starts_;
+  void TraceLookup(PendingTrace& trace);
+  void TraceResult(const PipelineKey& key, PendingTrace& trace, const char* source,
+                   const PipelineKey* list_source = nullptr);
+  void TraceRenderResult(TraceContinuation& continuation, uint64_t start_us, uint64_t ready_us);
 
   // PrebuildForLevel's second half: the seeds (see the top of the file). `covered`: the persistent keys at
   // `level` that the first half dealt with.

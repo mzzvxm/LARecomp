@@ -2,6 +2,11 @@
 
 #include "pass_timing.h"
 
+#if defined(LARECOMP_GPU_HAS_METAL)
+#include "metal_pass_hitch.h"
+#include "metal_query_prefix.h"
+#endif
+
 #include <algorithm>
 #include <format>
 
@@ -9,6 +14,12 @@
 
 #include "backend.h"
 #include "device.h"
+
+#if defined(LARECOMP_GPU_HAS_METAL)
+namespace mcla::gpu::backend::metal {
+metal_timestamp::Sample SampleTimestamp(plume::RenderDevice* device);
+}
+#endif
 
 namespace mcla::gpu {
 
@@ -151,20 +162,65 @@ void PassTiming::Harvest(uint32_t slot) {
   if (!enabled_ || labels.size() < 2) {
     return;
   }
+#if defined(LARECOMP_GPU_HAS_METAL)
+  auto* pool = static_cast<plume::MetalQueryPool*>(pools_[slot].get());
+  const bool read = device_ && !device_->IsLost() &&
+                    metal_query::ReadPrefix(pool, uint32_t(labels.size()));
+  const uint64_t* t = read ? pool->getResults() : nullptr;
+  if (!read && device_ && !device_->IsLost()) {
+    static bool warned = false;
+    if (!warned) {
+      warned = true;
+      REXLOG_WARN("[gpu] Metal pass timestamp readback failed; frame discarded (reported once)");
+    }
+  }
+#else
   const uint64_t* t = device_ ? device_->ReadQueryResults(pools_[slot].get()) : nullptr;
+#endif
   if (!t) {
     ++discarded_;
     return;
   }
+#if defined(LARECOMP_GPU_HAS_METAL)
+  const auto clock_end = backend::metal::SampleTimestamp(device_->device());
+  const auto report_invalid = [&](const char* reason, size_t index) {
+    static uint32_t reports = 0;  // render thread only
+    if (reports++ < 3) {
+      REXLOG_WARN("[gpu] Metal pass timestamps discarded: {} at mark {} of {}; "
+                  "clock before {}/{}, after {}/{}, first {}, last {}, mark {}",
+                  reason, index, labels.size(), metal_clock_[slot].cpu, metal_clock_[slot].gpu,
+                  clock_end.cpu, clock_end.gpu, t[0], t[labels.size() - 1], t[index]);
+    }
+  };
+  const auto measured_frame = metal_timestamp::Duration(metal_clock_[slot], clock_end, t[0], t[labels.size() - 1]);
+  if (!measured_frame) {
+    report_invalid("frame outside calibration", labels.size() - 1);
+    ++discarded_;
+    return;
+  }
+  // Only allocate the per-label census for slow GPU frames. The normal pass
+  // summary still covers every frame while pass timing is enabled.
+  const bool slow_frame = *measured_frame > 50'000'000;
+  metal_pass_hitch::Passes slow_passes(slow_frame ? names_.size() : 0);
+#endif
   for (size_t i = 1; i < labels.size(); ++i) {
     if (t[i] < t[i - 1]) {
       // A counter that ran backwards (a GPU clock reset, a TDR recovery).
+#if defined(LARECOMP_GPU_HAS_METAL)
+      report_invalid("marks out of order", i);
+#endif
       ++discarded_;
       return;
     }
   }
   for (size_t i = 0; i + 1 < labels.size(); ++i) {
-    const uint64_t elapsed = t[i + 1] - t[i];
+    uint64_t elapsed = t[i + 1] - t[i];
+#if defined(LARECOMP_GPU_HAS_METAL)
+    const auto ns = metal_timestamp::Duration(metal_clock_[slot], clock_end, t[i], t[i + 1]);
+    if (!ns) { report_invalid("pass outside calibration", i + 1); ++discarded_; return; }
+    elapsed = *ns;
+    if (slow_frame) slow_passes.Add(labels[i], elapsed);
+#endif
     label_ns_[labels[i]] += elapsed;
     const int32_t sample = sample_indices_[labels[i]];
     if (sample >= 0) rt_samples_[sample].frame_ns += elapsed;
@@ -172,7 +228,22 @@ void PassTiming::Harvest(uint32_t slot) {
       car_body_shadow_ns_.push_back(elapsed);
     }
   }
-  const uint64_t elapsed = t[labels.size() - 1] - t[0];
+  uint64_t elapsed = t[labels.size() - 1] - t[0];
+#if defined(LARECOMP_GPU_HAS_METAL)
+  elapsed = *measured_frame;
+  if (slow_frame) {
+    const size_t label = slow_passes.Largest();
+    REXLOG_INFO("[gpu] slow GPU frame {:.3f} ms: largest pass {} {:.3f} ms",
+                double(elapsed) / 1e6, names_[label], double(slow_passes.Total(label)) / 1e6);
+    if (elapsed > 80'000'000) {
+      std::string top;
+      for (const size_t i : slow_passes.Top(5)) {
+        top += std::format(" | {} {:.3f} ms", names_[i], double(slow_passes.Total(i)) / 1e6);
+      }
+      REXLOG_INFO("[gpu] slow GPU frame {:.3f} ms: top passes{}", double(elapsed) / 1e6, top);
+    }
+  }
+#endif
   frame_ns_ += elapsed;
   if (frame_samples_ns_.size() < 4096) frame_samples_ns_.push_back(elapsed);
   for (auto& pass : rt_samples_) {
@@ -196,6 +267,9 @@ void PassTiming::BeginFrame(plume::RenderCommandList* list, uint32_t slot) {
     if (wanted_ > pools_[slot]->getCount() && device_) {
       Grow(*device_, wanted_);
     }
+#if defined(LARECOMP_GPU_HAS_METAL)
+    metal_clock_[slot] = backend::metal::SampleTimestamp(device_->device());
+#endif
     list->resetQueryPool(pools_[slot].get(), 0, pools_[slot]->getCount());
   }
   open_ = true;
@@ -228,14 +302,15 @@ void PassTiming::CompleteFrame(plume::RenderCommandList* list, uint32_t slot) {
     backend::RecordCrashPass(list, kFrameEnd);
   }
   std::vector<uint16_t>& labels = labels_[slot];
-  const uint32_t count = pools_[slot]->getCount();
   // Write reserves this one.
   list->writeTimestamp(pools_[slot].get(), uint32_t(labels.size()));
   labels.push_back(Intern(kFrameEnd));
   max_marks_ = std::max(max_marks_, uint32_t(labels.size()));
-  for (uint32_t i = uint32_t(labels.size()); i < count; ++i) {
+#if !defined(LARECOMP_GPU_HAS_METAL)
+  for (uint32_t i = uint32_t(labels.size()); i < pools_[slot]->getCount(); ++i) {
     list->writeTimestamp(pools_[slot].get(), i);
   }
+#endif
 }
 
 void PassTiming::OnSubmitted(uint32_t slot) {
