@@ -110,6 +110,10 @@ int main() {
   CHECK(rex::GetLogger().flush_level.Get() == "error");
   CHECK(rex::GetLogger().flush_interval.Get() == 1);
   CHECK(rex::GetLogger().folder_budget.Get() == 100000000);
+  auto sessions = rex::GetSettingsRegistry().Find("log.folder_sessions");
+  auto session_budget = rex::GetSettingsRegistry().Find("log.session_budget");
+  CHECK(sessions && *sessions && (*sessions)->GetText() == "10");
+  CHECK(session_budget && *session_budget && (*session_budget)->GetText() == "50000000");
   CHECK(!larecomp::log::App.IsEnabled(rex::log::Level::kDebug));
   CHECK(larecomp::log::App.IsEnabled(rex::log::Level::kInfo));
   CHECK(larecomp::log::Crash.IsEnabled(rex::log::Level::kTrace));  // InitLarecompLogging's title-layer "trace"
