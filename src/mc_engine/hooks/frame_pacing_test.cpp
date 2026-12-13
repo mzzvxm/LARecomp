@@ -32,6 +32,10 @@ bool TestWanted() {
     }
   }
   return rules::Wanted(true, true, false, normal, false) &&
+         !WaitForXellBeforeGeneration(false, false, false) &&
+         WaitForXellBeforeGeneration(true, false, false) &&
+         WaitForXellBeforeGeneration(false, true, false) &&
+         WaitForXellBeforeGeneration(false, false, true) &&
          !rules::Wanted(true, true, true, normal, false) &&
          !rules::Wanted(true, true, false, normal, true) &&
          !rules::Wanted(false, true, false, normal, false) &&

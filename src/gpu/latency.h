@@ -187,6 +187,7 @@ XellAvailability GetXellAvailability();
 void RequestXellFgHandover(bool wanted);
 bool XellFgHandoverReady();
 bool XellPacingUnavailable();
+bool XellEnabled();
 bool XellBlocksSchedule();
 bool XellProxyInUse();
 bool XellProxyTeardownReady();
