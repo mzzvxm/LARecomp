@@ -3,6 +3,7 @@
 #include <filesystem>
 
 #include <rex/result.h>
+#include <rex/setting.h>
 
 // LARecomp's logging set-up. The file name is historical: up to rexglue 0.10 this configured spdlog (console and file
 // sinks, category levels); on 0.11 the SDK's own logger (rex/logging/logger.h, REX_LOGGER()) writes the console, the
@@ -17,10 +18,15 @@
 rex::Result<void> AddLarecompLogCategories();
 
 // Call first thing in the app constructor, before the settings apply. Adds the categories (above), then sets, at the TITLE layer (a value from larecomp.toml,
-// the environment or the command line wins): log.level = debug, the 0.10 line layout (log.pattern), cpu and gpu at info
+// the environment or the command line wins): log.level = info, the 0.10 line layout (log.pattern), cpu and gpu at info
 // and the crash handler's category at trace. LARECOMP_LOG_FILE (a path, relative to the working folder) and the 0.10
 // spellings of REX_LOG_LEVEL ("warning", "err") are translated to the SDK's settings. Safe to call twice.
 void InitLarecompLogging();
+
+// Applies the player's detailed-logging choice now and on later changes. The SDK keeps only the
+// winning setting layer, so switching off restores the value captured when the switch was enabled.
+[[nodiscard]] rex::ScopeGuard BindDetailedLogging(rex::Setting<bool>& enabled,
+                                                  rex::Setting<std::string>& level);
 
 // Flushes every sink (the SDK ends the logging session itself, after the app stops).
 void ShutdownLarecompLogging();

@@ -706,6 +706,9 @@ static void InstallTerminationSignals() {
 }
 
 rex::Result<void> LarecompApp::OnInit() {
+  // The SDK has applied the player's file, environment and command line. Earlier log lines used
+  // their startup level; the saved detailed-logging choice applies from here and changes live.
+  detailed_logging_ = BindDetailedLogging(ls::detailed_logs, rex::GetLogger().level);
   // The SDK has finished loading the file. Store the legacy words in their
   // canonical form so the menu, export and next configuration save agree.
   auto& mirrors = larecomp::settings::mcla_gpu_side_mirrors;
@@ -1527,6 +1530,7 @@ void LarecompApp::OnShutdown() {
   mc::profiler::Shutdown();
   mc::DisableHighResTimer();
   g_post_render_close_phase.store("OnShutdown: unregister settings", std::memory_order_release);
+  detailed_logging_ = {};
   ls::UnregisterAll();
   g_post_render_close_phase.store("OnShutdown: flush log", std::memory_order_release);
   ShutdownLarecompLogging();

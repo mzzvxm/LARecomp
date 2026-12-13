@@ -2122,6 +2122,7 @@ const ItemDef kIfaceHubItems[] = {
 };
 const ItemDef kExtrasHubItems[] = {
     Submenu("PM_RxSubCut", "CUTSCENES", "RxCutMenu"),
+    Bool("PM_RxDetailedLogs", "detailed_logs", "DETAILED LOGS: "),
 #if defined(LARECOMP_HAS_GPU)
     // Texture mods on the Plume renderer (it had a page of its own on GRAPHICS). The two modder actions (DUMP SCENE TEXTURES, RELOAD
     // TEXTURE MODS) are on the DEBUG menu's TOOLS page (debug_menu_pages.cpp). Width: "TEXTURE MODS" 12.
