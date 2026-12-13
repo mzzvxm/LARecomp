@@ -201,6 +201,33 @@ bool TestMeasuredPeriodBounds() {
   return true;
 }
 
+bool TestStaleDisplayStatistics() {
+  const int64_t now = QpcNow();
+  const int64_t ms = QpcFrequency() / 1000;
+  SetPacingRefresh(240, QpcFrequency() / 240);
+  PresentSchedule schedule;
+  const int64_t refresh = QpcFrequency() / 240;
+  for (int n = 0; n <= 30; ++n) {
+    const int64_t shown = now - (31 - n) * refresh;
+    schedule.NotePresented(101 + n, shown - ms, shown - ms, shown - 2 * ms, 0);
+    schedule.NoteOnScreen(101 + n, shown, 100 + n);
+  }
+  const bool acquired = PacingRefreshPhase(now) == now - refresh;
+  // Advancing the present number with the same screen timestamp is invalid,
+  // even when both frames were already submitted.
+  schedule.NotePresented(132, now - 2 * refresh, now - 2 * refresh, now - 2 * refresh, 0);
+  schedule.NoteOnScreen(132, now - refresh, 130);
+  const bool repeated_rejected = PacingRefreshPhase(now) == 0;
+  // A second failure mode observed in traces: the timestamp predates work.
+  schedule.NotePresented(133, now - ms, now - ms, now - 2 * ms, 0);
+  schedule.NoteOnScreen(133, now - refresh, 130);
+  const bool stale_rejected = PacingRefreshPhase(now) == 0;
+  SetPacingRefresh(0);
+  PresentReport reports[128];
+  TakePresentReports(reports, 128);
+  return acquired && repeated_rejected && stale_rejected;
+}
+
 bool TestRefreshCarryRecovery() {
   for (int hz : {60, 144}) {
     PresentSchedule schedule;
@@ -379,6 +406,7 @@ int main(int argc, char** argv) {
   pass &= check("refresh measurement rejects game-paced VRR", TestMeasuredPeriodBounds());
   pass &= check("refresh carry recovers after a stall", TestRefreshCarryRecovery());
   pass &= check("measured fractional refresh stays aligned", TestRefreshMeasuredPhase());
+  pass &= check("stale display statistics cannot anchor the phase", TestStaleDisplayStatistics());
   pass &= check("late frame and live cap recover", TestRefreshLateAndLiveCap());
   pass &= check("refresh boundaries, missed refresh and mode change", TestRefreshPlanning());
   pass &= check("carry survives period updates but resets on mode change", TestRefreshCarryMode());
