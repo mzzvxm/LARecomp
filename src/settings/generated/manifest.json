@@ -3489,6 +3489,18 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_pass_timing_frames": {
+  "type": "i32",
+  "default": "3600",
+  "category": "MCLA/GPU",
+  "help": "\"Presented frames in each pass timing window: with \"\n    \"mcla_gpu_pass_timing on, one summary line every this many frames. Shorter windows make \"\n    \"timing runs on a slow GPU shorter.\"",
+  "traits": [
+   "rex::Range{60, 3600}",
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_shadow_ledger": {
   "type": "bool",
   "default": "false",
