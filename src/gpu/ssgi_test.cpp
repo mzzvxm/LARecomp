@@ -19,6 +19,7 @@
 #include "ssgi_level.h"
 #include "ssgi_light.h"
 #include "ao_stable_twin.h"
+#include "ao_visibility.h"
 
 using namespace mcla::gpu;
 using namespace mcla::gpu::ssgi_light;
@@ -607,12 +608,14 @@ void LitRoadThicknessChecks() {
     gi.ao = ao; gi.noise_lattice = 13; gi.far_reach = preset.reach; gi.far_steps = 2;
     double net[2]{}, bounce[2]{};
     for (int frame = 0; frame < 13; ++frame) {
+      gi.thickness = ao_visibility::kThickness;
+      const float visibility = twin::GiMain(chains, gi, x, y, frame).visibility;
       gi.thickness = chosen;
       const auto finite = twin::GiMain(chains, gi, x, y, frame);
       gi.thickness = 0.0f;
       const auto solid = twin::GiMain(chains, gi, x, y, frame);
       // The AO's visibility has its own fixed thickness on both runs.
-      const float ao_factor = 1.0f + (finite.visibility - 1.0f) * (0.3f / 1.3f);
+      const float ao_factor = 1.0f + (visibility - 1.0f) * (0.3f / 1.3f);
       for (int j = 0; j < 2; ++j) {
         ApplyIn in;
         in.bounce_radiance = j ? finite.bounce : solid.bounce;
