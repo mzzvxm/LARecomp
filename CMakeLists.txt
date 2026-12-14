@@ -850,6 +850,25 @@ add_executable(larecomp_browser_join_core_test EXCLUDE_FROM_ALL
     src/mc_engine/online/server_browser/browser_join_core_test.cpp)
 target_include_directories(larecomp_browser_join_core_test PRIVATE src/mc_engine/online/server_browser)
 
+# The game-side browser worker against loopback master and relay fakes:
+# cmake --build <build dir> --target larecomp_browser_client_offline_test, then run it.
+add_executable(larecomp_browser_client_offline_test EXCLUDE_FROM_ALL
+    src/mc_engine/online/server_browser/browser_client_offline_test.cpp
+    src/mc_engine/online/server_browser/browser_client.cpp
+    src/mc_engine/online/server_browser/browser_query.cpp
+    src/mc_engine/online/relay_info.cpp
+    src/mc_engine/online/relay_info_config.cpp
+    src/mc_engine/online/rate_my_ride/rmr_net.cpp)
+target_include_directories(larecomp_browser_client_offline_test BEFORE PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/mc_engine/online/identity/test/stubs")
+target_include_directories(larecomp_browser_client_offline_test PRIVATE src)
+if(WIN32)
+    target_link_libraries(larecomp_browser_client_offline_test PRIVATE ws2_32)
+endif()
+if(Threads_FOUND)
+    target_link_libraries(larecomp_browser_client_offline_test PRIVATE Threads::Threads)
+endif()
+
 add_executable(larecomp_run_ready_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/run_ready_test.cpp)
 add_executable(larecomp_title_puddle_probe_test EXCLUDE_FROM_ALL
