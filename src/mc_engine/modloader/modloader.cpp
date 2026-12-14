@@ -44,6 +44,7 @@
 #include "build_cache.h"
 #include "content_merge.h"
 #include "dlc_content.h"
+#include "gtr_restore.h"
 #include "gltf.h"
 #include "modsbrowser/mod_download_publish_rules.h"
 #include "objmesh.h"
@@ -5357,6 +5358,8 @@ std::string StockRimName(const std::string& car) {
     return "whl_stk_" + car.substr(std::min<size_t>(3, car.size()));
 }
 
+}  // namespace
+
 // Writes the catalog index of the car's own rim into a config that asks for it
 // by name. Returns the index written, or -1 when the config names a rim of its
 // own or the rim is not in the catalog.
@@ -5381,6 +5384,8 @@ int ResolveConfigRim(std::vector<uint8_t>& config, const std::vector<std::string
     config[kCarConfigRim] = static_cast<uint8_t>(index);
     return static_cast<int>(index);
 }
+
+namespace {
 
 // The game reads eight wheel lists, and two mods can pick the same file name.
 // Only one copy of a path can ship, so what the later ones add is moved to the
@@ -5856,14 +5861,9 @@ void AliasDriverAnimName(uint32_t buffer, size_t capacity) {
     }
 }
 
-void Init() {
-    // Called from OnPostSetup (through the boot progress overlay) and again
-    // from InitHooks, which is where it used to live. Building twice would
-    // rewrite the archive under a game that has already been told to mount it.
-    static bool built = false;
-    if (built) return;
-    built = true;
+namespace {
 
+void BuildModArchives() {
     g_mod_archive_ready = false;
     g_archives_to_mount.clear();
 
@@ -6683,6 +6683,27 @@ void Init() {
     // The first mod to ship a path is the one packed (the check above), so it is the one listed.
     for (size_t i = 0; i < taken_paths.size() && i < taken_sources.size(); ++i)
         g_raw_file_sources.emplace(taken_paths[i], taken_sources[i]);
+}
+
+}  // namespace
+
+void Init() {
+    // Called from OnPostSetup (through the boot progress overlay) and again
+    // from InitHooks, which is where it used to live. Building twice would
+    // rewrite the archive under a game that has already been told to mount it.
+    static bool built = false;
+    if (built) return;
+    built = true;
+
+    BuildModArchives();
+
+    // The GT-R the game leaves out. After the mods, so it is made from the files
+    // their archive ends up with.
+    auto* runtime = REX_RUNTIME();
+    if (!runtime || !larecomp::settings::restore_gtr_r35.Get()) return;
+    const std::filesystem::path game_root = runtime->GetTitlePaths().game_root.Get();
+    gtr::Prepare(game_root,
+                 g_mod_archive_ready ? game_root / kModArchiveName : std::filesystem::path());
 }
 
 std::filesystem::path ModRawFile(std::string_view archive_path) {
