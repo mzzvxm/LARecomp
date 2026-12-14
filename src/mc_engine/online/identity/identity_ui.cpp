@@ -33,6 +33,8 @@
 #include "profile/larecomp_profile_store.h"
 #include "../../modloader/modsbrowser/mod_browser_ui.h"
 #include "identity_client.h"
+#include "xb_live.h"
+#include "../online_platform.h"
 #include "identity_rename.h"
 #include "identity_store.h"
 #include "mc_engine/core/restart.h"
@@ -153,7 +155,23 @@ protected:
     void OnDraw(ImGuiIO& io) override {
         status_ = id::GetStatus();
         code_ = id::PendingRecoveryCode();
-        AutoOpen();
+        const auto account = xb::Update();
+        if (account.session_expired) {
+            LARECOMP_APP_WARN("[xb.live] Session expired. Scores and rides now use the signed-out destination.");
+            expiry_until_ = ImGui::GetTime() + 8.0;
+        }
+        if (ImGui::GetTime() < expiry_until_ && account.gamertag.empty() && xb::Enabled()) {
+            ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, 24.0f), ImGuiCond_Always, ImVec2(0.5f, 0));
+            if (ImGui::Begin("##xb_expiry", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+                             ImGuiWindowFlags_AlwaysAutoResize)) {
+                ImGui::TextColored(kWarn, "Your xb.live session expired. Press F8 to sign in again.");
+                ImGui::TextUnformatted("New scores and rides will stay on this PC.");
+            }
+            ImGui::End();
+        }
+        if (!xb::Available()) AutoOpen();
+        else if (xb::PumpMultiplayer() && !g_open.load()) Open_();
         if (!g_open.load()) return;
 
         bool b_pressed = false;
@@ -184,25 +202,14 @@ protected:
                 ImGui::SetWindowFocus();
                 first_frame_ = false;
             }
-            DrawWho();
-            ImGui::Separator();
-            DrawStatus();
-            if (!code_.empty()) {
+            if (xb::Available()) {
+                DrawAccount(account);
+            } else {
+                DrawWho();
                 ImGui::Separator();
-                DrawCode();
+                DrawStatus();
+                DrawCommunityAccount();
             }
-            if (status_.incoming_until) {
-                ImGui::Separator();
-                DrawIncoming();
-            }
-            if (status_.check == id::Check::kTaken || status_.check == id::Check::kClaimPending) {
-                ImGui::Separator();
-                DrawChangeNick();
-                ImGui::Separator();
-                DrawRecover();
-            }
-            ImGui::Separator();
-            DrawBackup();
         }
         if (panel) ImGui::EndChild();
         const bool close_clicked = mcla::ui::EndPanel() == 0;
@@ -275,6 +282,51 @@ private:
             ImGui::SameLine();
             DrawRestartButton("Restart now##imported_backup", RestartPage::kImportedBackup);
         }
+    }
+
+    void DrawAccount(const xb::Status& account) {
+        ImGui::TextColored(kDim, "xb.live  /  Multiplayer, leaderboards and Rate My Ride");
+        ImGui::TextWrapped("Sign in for this game session. Use Xbox Live to host or join a game. "
+                           "While signed out, scores and rides stay on this PC.");
+        if (settings::rmr_server.Get() == "local")
+            ImGui::TextWrapped("Your rmr_server setting keeps scores and rides local even when signed in.");
+        if (!account.message.empty()) ImGui::TextWrapped("%s", account.message.c_str());
+        if (!account.gamertag.empty()) {
+            ImGui::TextColored(kGood, "Signed in as %s for this game session", account.gamertag.c_str());
+            ImGui::TextUnformatted(account.multiplayer ? "Connected to Xbox Live via xb.live" : "Connecting to multiplayer...");
+            if (ImGui::Button("Sign out of xb.live")) xb::SignOut();
+        } else if (account.pending) {
+            if (account.code.empty()) ImGui::TextUnformatted("Requesting a sign-in code...");
+            else {
+                ImGui::Text("Open https://xb.live/link and approve code %s", account.code.c_str());
+                if (ImGui::Button("Copy code")) CopyToClipboard(account.code);
+                ImGui::SameLine();
+            }
+            if (ImGui::Button("Cancel sign-in")) xb::SignOut();
+        } else {
+            ImGui::TextWrapped("Signing in shares your gamertag, presence, network addresses, scores, cars and photos "
+                               "with xb.live, a third-party service. Other players can see your session and network addresses.");
+            if (ImGui::Button("Sign in with xb.live")) xb::Start();
+        }
+    }
+
+    void DrawCommunityAccount() {
+        if (!code_.empty()) {
+            ImGui::Separator();
+            DrawCode();
+        }
+        if (status_.incoming_until) {
+            ImGui::Separator();
+            DrawIncoming();
+        }
+        if (status_.check == id::Check::kTaken || status_.check == id::Check::kClaimPending) {
+            ImGui::Separator();
+            DrawChangeNick();
+            ImGui::Separator();
+            DrawRecover();
+        }
+        ImGui::Separator();
+        DrawBackup();
     }
 
     void DrawStatus() {
@@ -524,6 +576,7 @@ private:
     std::string shown_code_;
     int64_t shown_incoming_ = 0;
     bool shown_taken_ = false;
+    double expiry_until_ = 0;
     bool first_frame_ = false;
     char recover_[40] = {};
     char newnick_[16] = {};
@@ -548,7 +601,7 @@ void StartIdentity(rex::ui::IUISystem& ui) {
     // Always in the UI system's list, drawing nothing while closed (as on 0.10); AutoOpen opens it when something
     // needs the player. The UI system owns it; its destructor clears g_dialog.
     ui.AddDialog(std::make_unique<IdentityDialog>(ui));
-    id::StartClient();
+    if (!xb::Available()) id::StartClient();
 }
 
 void IdentityKeyPressed() {

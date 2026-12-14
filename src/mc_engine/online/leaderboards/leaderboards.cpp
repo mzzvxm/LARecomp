@@ -41,13 +41,15 @@
 // profile of the recomp as the same constant.
 //
 // Result rows carry the local profile's XUID for the local player (so the game
-// recognizes "you") and a made-up XUID for everyone else, remembered so a later
-// read by gamer can name them again.
+// recognizes "you") and the account XUID for other linked players. Community owners
+// have synthetic XUIDs remembered for later reads by gamer.
 //
 
 #include "../online_common.h"
 #include "settings/immortal.h"
 #include "lb_client.h"
+#include "lb_owners.h"
+#include "../rate_my_ride/rmr_client.h"
 #include "lb_protocol.h"
 #include "../online_tables.h"
 #include "larecomp_guest.h"
@@ -80,8 +82,7 @@ constexpr uint32_t kGamersAt = 4284;           // netmgr: gamer array
 constexpr uint32_t kGamerStride = 10832;
 constexpr uint32_t kGamerIdAt = 16 + 48;       // gamer: rlGamerInfo (+16), its gamer id (+48)
 constexpr uint32_t kGamertagAt = 92;
-constexpr uint64_t kLegacyLocalXuid = 0xB13EBABEBABEBABEull;  // SDKs without per-profile XUIDs
-constexpr uint64_t kOtherXuidTag = 0x0009000000000000ull;
+using lb::kLegacyLocalXuid;
 constexpr uint16_t kAttrHidden = 0xFFFA;       // 0x10008011, internal to LIVE
 
 constexpr uint32_t kStatusPending = 1;
@@ -198,7 +199,7 @@ std::string LocalGamertag(uint8_t* b) {
 
 // ── XUIDs handed to the game ───────────────────────────────────────────────
 std::mutex g_xuid_mutex;
-std::unordered_map<uint64_t, uint64_t>& g_owner_by_xuid = larecomp::Leak<std::unordered_map<uint64_t, uint64_t>>();  // made-up XUID -> owner
+lb::Owners& g_owners = larecomp::Leak<lb::Owners>();
 
 // The XUID the game itself signed in with.
 uint64_t LocalXuid() {
@@ -206,25 +207,18 @@ uint64_t LocalXuid() {
   return rt ? rt->GetUserProfile().GetXUID() : kLegacyLocalXuid;
 }
 
-uint64_t XuidForOwner(uint64_t owner) {
-  if (owner == lb::client::PlayerOwnerKey()) return LocalXuid();
-  const uint64_t xuid = kOtherXuidTag | (owner & 0x0000FFFFFFFFFFFFull);
-  std::lock_guard<std::mutex> lock(g_xuid_mutex);
-  g_owner_by_xuid[xuid] = owner;
-  return xuid;
-}
+// Use one snapshot for the input handles, queued job and every result row.
+struct ReadContext {
+  rmr::client::Target target = rmr::client::ResolveTarget();
+  lb::Viewer viewer{LocalXuid(), target.UsesLinkedAccount() ? target.linked_xuid
+                                                           : rmr::OwnerKeyFromToken(rmr::client::PlayerToken()),
+                    target.UsesLinkedAccount()};
 
-bool OwnerForXuid(uint64_t xuid, uint64_t& owner) {
-  if (xuid == LocalXuid() || xuid == kLegacyLocalXuid) {
-    owner = lb::client::PlayerOwnerKey();
-    return true;
+  uint64_t OwnerForXuid(uint64_t xuid) const {
+    std::lock_guard<std::mutex> lock(g_xuid_mutex);
+    return g_owners.OwnerForXuid(xuid, viewer);
   }
-  std::lock_guard<std::mutex> lock(g_xuid_mutex);
-  auto it = g_owner_by_xuid.find(xuid);
-  if (it == g_owner_by_xuid.end()) return false;
-  owner = it->second;
-  return true;
-}
+};
 
 // ── reads in flight ────────────────────────────────────────────────────────
 struct Pending {
@@ -237,6 +231,7 @@ struct Pending {
   std::vector<uint16_t> attrs;      // columns of each row, rating excluded
   bool answered = false;
   lb::Response resp;
+  lb::Viewer viewer{};
 };
 
 std::mutex g_pending_mutex;
@@ -267,11 +262,12 @@ void WriteResults(uint8_t* b, const Pending& p) {
   W32(b, view + 4, p.resp.total);
   W32(b, view + 8, rows);
   W32(b, view + 12, rows ? row0 : 0);
+  std::lock_guard<std::mutex> lock(g_xuid_mutex);
   for (uint32_t i = 0; i < rows; ++i) {
     const lb::Row& r = p.resp.rows[i];
     const uint32_t row = row0 + i * kRowSize;
     const uint32_t cols = col0 + i * static_cast<uint32_t>(p.attrs.size()) * kColumnSize;
-    W64(b, row + 0, XuidForOwner(r.owner));
+    W64(b, row + 0, g_owners.XuidForOwner(r.owner, p.viewer));
     W32(b, row + 8, r.rank);
     W64(b, row + 16, static_cast<uint64_t>(r.rating));
     std::memset(b + row + 24, 0, 16);
@@ -308,7 +304,7 @@ void WriteResults(uint8_t* b, const Pending& p) {
 
 // Shared tail of the four starters: buffer, pending status, request.
 bool StartRead(uint8_t* b, uint32_t mgr, uint32_t cmd, uint32_t type, uint32_t view,
-               uint32_t capacity, std::vector<uint16_t> attrs, lb::Request&& req) {
+               uint32_t capacity, std::vector<uint16_t> attrs, lb::Request&& req, ReadContext read = {}) {
   const uint32_t size = BufferSize(capacity, attrs.size());
   const uint32_t buf = AllocResults(b, cmd, size);
   if (!buf) {
@@ -330,13 +326,14 @@ bool StartRead(uint8_t* b, uint32_t mgr, uint32_t cmd, uint32_t type, uint32_t v
     p.view = view;
     p.capacity = capacity;
     p.attrs = std::move(attrs);
+    p.viewer = read.viewer;
   }
   if (lb::client::Diag()) {
     LARECOMP_APP_INFO("[leaderboards] {} view {} start {} count {} (cmd {:08X})", lb::OpName(req.op),
                       view, req.start, req.count, cmd);
   }
   req.view = view;
-  lb::client::Submit(std::move(req), [cmd, buf](lb::Response&& resp) {
+  lb::client::Submit(std::move(read.target), std::move(req), [cmd, buf](lb::Response&& resp) {
     std::lock_guard<std::mutex> lock(g_pending_mutex);
     auto it = g_pending.find(cmd);
     if (it == g_pending.end() || it->second.buffer != buf) return;
@@ -421,13 +418,13 @@ extern "C" REX_FUNC(rex_sub_824FE240) {
   const uint32_t count = std::min<uint32_t>(R32(b, cmd + 52), lb::kMaxOwners);
   lb::Request req;
   req.op = lb::Op::kByOwners;
+  ReadContext read;
   for (uint32_t i = 0; IsGuestPtr(handles) && i < count; ++i) {
-    uint64_t owner;
-    if (OwnerForXuid(R64(b, handles + 16 * i + 8), owner)) req.owners.push_back(owner);
+    if (const auto owner = read.OwnerForXuid(R64(b, handles + 16 * i + 8))) req.owners.push_back(owner);
   }
   req.count = count;
   ctx.r3.u64 = StartRead(b, mgr, cmd, 2, view, std::max<uint32_t>(count, 1), std::move(attrs),
-                         std::move(req))
+                         std::move(req), std::move(read))
                    ? 1
                    : 0;
 }
@@ -448,9 +445,9 @@ extern "C" REX_FUNC(rex_sub_824FE4A8) {
   lb::Request req;
   req.op = lb::Op::kByPivot;
   req.count = rows;
-  uint64_t owner = 0;
-  if (OwnerForXuid(R64(b, cmd + 56), owner)) req.pivot = owner;
-  ctx.r3.u64 = StartRead(b, mgr, cmd, 3, view, rows, std::move(attrs), std::move(req)) ? 1 : 0;
+  ReadContext read;
+  req.pivot = read.OwnerForXuid(R64(b, cmd + 56));
+  ctx.r3.u64 = StartRead(b, mgr, cmd, 3, view, rows, std::move(attrs), std::move(req), std::move(read)) ? 1 : 0;
 }
 
 // rlStats manager update: lands the answers before it looks at the status.
@@ -506,6 +503,7 @@ void Hook_LeaderboardWrite(PPCRegister& r25, PPCRegister& r5, PPCRegister& r6) {
     return;
   }
   const std::string tag = LocalGamertag(b);
+  const auto target = rmr::client::ResolveTarget();
   const uint32_t nviews = std::min<uint32_t>(r5.u32, 64);
   const uint32_t views = r6.u32;
   for (uint32_t v = 0; IsGuestPtr(views) && v < nviews; ++v) {
@@ -547,7 +545,7 @@ void Hook_LeaderboardWrite(PPCRegister& r25, PPCRegister& r5, PPCRegister& r6) {
     }
     if (req.columns.empty()) continue;
     LARECOMP_APP_INFO("[leaderboards] {} posts view {}:{}", tag, view_id, detail);
-    lb::client::Submit(std::move(req), [view_id](lb::Response&& resp) {
+    lb::client::Submit(target, std::move(req), [view_id](lb::Response&& resp) {
       if (resp.err != lb::kOk) {
         LARECOMP_APP_WARN("[leaderboards] write to view {} failed (err {})", view_id, resp.err);
       }

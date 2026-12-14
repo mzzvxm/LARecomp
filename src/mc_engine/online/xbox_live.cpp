@@ -14,7 +14,7 @@
 //   buffer = { obj, flags, public, private, xuid, &session_info, &nonce };
 //   XMsgStartIORequest(0xFB, 0xB0010, overlapped, buffer, 0x1C);
 //
-// XAM's session object is a placeholder here: XamSessionRefObjByHandle hands
+// In older SDKs, XamSessionRefObjByHandle hands
 // back 0xDEADF00D, and the 0xB0010 handler then stores 0xDEADF00D *at* that
 // address. 0xDEADF00D is not an invalid address on this memory map: the
 // 0xC0000000 physical view puts it on physical 0x1EADF00D, which the game's own
@@ -25,8 +25,8 @@
 // dereferenced the broken pointer (race_props.cpp has the measurement and a
 // guard that stays as a safety net).
 //
-// The handler only stores to that pointer when it is non-zero, and nothing on
-// either side reads the object, so the buffer goes out with 0 instead.
+// Discard only that placeholder. Live360 uses real handles to distinguish
+// concurrent sessions when updating membership or closing a room.
 //
 // Registered as a midasm hook in larecomp_config.toml:
 //   0x8274B584  `stw r11, buffer+0` (r11 = obj)   Hook_SessionCreateObject
@@ -37,6 +37,7 @@
 #include <atomic>
 
 void Hook_SessionCreateObject(PPCRegister& r11) {
+    if (static_cast<uint32_t>(r11.u64) != 0xDEADF00Du) return;
     static std::atomic<bool> logged{false};
     if (!logged.exchange(true)) {
         LARECOMP_APP_INFO(

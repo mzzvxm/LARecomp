@@ -408,7 +408,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/server_browser/browser_join.cpp
     src/mc_engine/online/server_browser/join_server.cpp
     src/mc_engine/online/server_browser/browser_ui.cpp
-    # Online identity (F7): the key that owns the gamertag, its XUID, the
+    # Online identity (F8): the key that owns the gamertag, its XUID, the
     # nick proof to relays that check, backup and recovery code.
     # (identity_core, identity_net and identity_rename are the SDK-free halves larecomp_online_tool links too.)
     src/mc_engine/online/identity/identity_core.cpp
@@ -417,6 +417,8 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/identity/identity_store.cpp
     src/mc_engine/online/identity/identity_client.cpp
     src/mc_engine/online/identity/identity_ui.cpp
+    src/mc_engine/online/identity/xb_live.cpp
+    src/mc_engine/online/identity/xb_settings.cpp
     thirdparty/monocypher/monocypher.c
     # Mod browser (F5) and the mod check/download the server browser uses too.
     src/mc_engine/modloader/modsbrowser/mod_download.cpp
@@ -1263,6 +1265,31 @@ else()
     # The launcher's file lists and tools/prebuilt-local must follow the new set (R7 of the plan).
     if(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
         rexglue_setup_target(larecomp)
+        # Keep the choice local to the executable, including when using the public archive.
+        option(LARECOMP_XB_LIVE "Use xb.live for Xbox Live multiplayer, scores and Rate My Ride" ON)
+        add_library(larecomp_xb_https STATIC src/mc_engine/online/identity/xb_https.cpp)
+        target_link_libraries(larecomp PRIVATE larecomp_xb_https)
+        if(LARECOMP_XB_LIVE)
+            include(cmake/Live360.cmake)
+            if(WIN32)
+                set(_xb_transport winhttp)
+            else()
+                find_package(CURL REQUIRED)
+                set(_xb_transport CURL::libcurl)
+            endif()
+            target_compile_definitions(larecomp_xb_https PRIVATE LARECOMP_HAS_XB_LIVE)
+            target_link_libraries(larecomp_xb_https PRIVATE ${_xb_transport})
+
+            # Run with identity/xb_https_test.py. Only this executable can talk to the loopback fixture.
+            add_executable(larecomp_xb_https_test EXCLUDE_FROM_ALL
+                src/mc_engine/online/identity/xb_https.cpp
+                src/mc_engine/online/identity/xb_https_test.cpp)
+            target_compile_definitions(larecomp_xb_https_test PRIVATE LARECOMP_HAS_XB_LIVE LARECOMP_XB_HTTPS_TEST)
+            target_link_libraries(larecomp_xb_https_test PRIVATE ${_xb_transport})
+            if(Threads_FOUND)
+                target_link_libraries(larecomp_xb_https_test PRIVATE Threads::Threads)
+            endif()
+        endif()
     endif()
     if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
         if(NOT LARECOMP_PUBLIC_ARCHIVE)
@@ -2005,6 +2032,21 @@ else()
     if(Threads_FOUND)
         target_link_libraries(larecomp_identity_adapter_test PRIVATE Threads::Threads)
     endif()
+    add_executable(larecomp_xb_live_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/identity/xb_live_test.cpp
+        src/mc_engine/online/identity/xb_live.cpp
+        src/mc_engine/online/leaderboards/lb_protocol.cpp
+        src/mc_engine/online/rate_my_ride/rmr_protocol.cpp
+        src/mc_engine/online/rate_my_ride/rmr_net.cpp
+        src/mc_engine/cinematic/director/json.cpp)
+    target_include_directories(larecomp_xb_live_test PRIVATE src)
+    if(WIN32)
+        target_link_libraries(larecomp_xb_live_test PRIVATE ws2_32)
+    endif()
+    if(Threads_FOUND)
+        target_link_libraries(larecomp_xb_live_test PRIVATE Threads::Threads)
+    endif()
+
     # The check of the rmr, lb and tournament commands: answers recorded from the real stores, hostile answers, and a
     # loopback server made of the real larecomp_rmr_server's own store code (rmr_store, lb_store, tournament_awards;
     # no SDK) on 127.0.0.1 only; the token read from a profile's key file; the file the game writes for the stats

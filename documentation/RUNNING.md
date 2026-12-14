@@ -70,7 +70,7 @@ Not in these menus: GRAPHICS API (the launcher's Graphics API row sets it; `--gr
 
 **DEBUG menu.** Start with `--debug_menu` (or `REX_DEBUG_MENU=1`, or `debug_menu = true` in `larecomp.toml`) and the SETTINGS tab gets a DEBUG button before QUIT. Its pages: FIXES, PERFORMANCE, RENDERING, CAMERA, TOOLS, LOGGING, INFO. Changes made there last for the session and are never written to `larecomp.toml`. Switches that are only read at start (tree impostors, screen blur, the diagnostics) are launch arguments, for example `larecomp.exe --perf_no_impostors=true`.
 
-**Function keys.** They work for everyone, with or without the debug menu: **F2** dumps the textures of the next frame (Plume renderer), **F3** shows the telemetry card, **F4** opens the settings panel, **F9** warps the car to a mod's warp point and back, **F10** writes a raw trace of the next frame (Plume renderer), **F11** captures the next frame with RenderDoc. Only the pause menu is cleaned up; these keys are as they always were.
+**Function keys.** They work for everyone, with or without the debug menu: **F2** dumps the textures of the next frame (Plume renderer), **F3** shows the telemetry card, **F4** opens the settings panel, **F8** opens Online Identity on supported builds, **F9** warps the car to a mod's warp point and back, **F10** writes a raw trace of the next frame (Plume renderer), **F11** captures the next frame with RenderDoc. Only the pause menu is cleaned up; these keys are as they always were.
 
 **F4** lists every setting, key bindings included. Settings that apply after a restart are yellow. A setting tagged debug (the ones the debug menu holds) can be changed there and applies for the session, but it is never written to `larecomp.toml`: Ctrl+S says how many it left out. To keep one, use a launch argument or a line in `larecomp.toml`. The denoiser A/B chooser uses launch arguments or the environment for persistent overrides because the old config key is reserved for migration.
 
@@ -105,6 +105,24 @@ Only these are read. Everything else is a cvar.
 | `logs/online_tables.json` | The game's own online tables, written once per run a few seconds in (and again after 90 s only if more of the table filled in; a file with the same text is not touched): the stats view ids with their columns (from the title's XDBF resource) and the session property names and values (what a room's GameMode and the like mean). A launcher (or a bug report) reads it to show names without the game running; it holds no player data and nothing is shipped with LARecomp (the game writes it from its own memory). `src/mc_engine/online/online_tables_core.h` documents the format. |
 | `larecomp.toml` | Saved settings, written when you leave a pause submenu with a changed value. |
 | `logs/join_server.txt` | Only in a run started with `--join_server`: `state=` (waiting, connecting, searching, joining, done, failed), `reason=` and `message=` for a failure, `updated=`. Rewritten on every change; `done` and `failed` are final. |
+
+### Multiplayer with xb.live
+
+The default build uses xb.live for Xbox Live sessions, UDP relay traffic, leaderboards and Rate My Ride. Sign-in is optional. System Link remains available for LAN play.
+
+1. Open **F8** and choose **Sign in with xb.live**. Approve the code at [xb.live/link](https://xb.live/link). You can close F8 while you approve it.
+2. Wait for **Connected to Xbox Live via xb.live**. Use the game's **Xbox Live** menu to host or search. A player on xrevive can use the same session with a different linked account.
+3. Choose **Sign out of xb.live** in F8 to disconnect. The game keeps the login in memory until sign-out or exit.
+
+Signing in shares your gamertag, presence, network addresses, scores, cars and photos with xb.live, a third-party service. Other players can see your session and network addresses. The game sends device and session requests to `https://360.xb.live` and registers its gameplay sockets on the UDP port that service returns.
+
+While signed out, scores and rides stay local. Signing in does not upload earlier records. To keep scores and rides local while playing online, set `rmr_server=local`. A failed linked request never goes to a community server.
+
+**Building from source.** Initialize the public submodules with `git submodule update --init --recursive` after pulling. The default `LARECOMP_XB_LIVE=ON` build uses the pinned RexLiveless network imports. Windows uses WinHTTP. Linux, Steam Deck and macOS require libcurl with HTTPS support and development headers.
+
+### Community relay builds
+
+Configure with `-DLARECOMP_XB_LIVE=OFF` to build the original SDK relay, F6 browser and community identity flow. That build uses an explicit `rmr_server` host or the relay host when Online is enabled. The default xb.live build ignores community server addresses and the launcher command below.
 
 **Joining a server from the command line.** `larecomp.exe --join_server=host:port` puts the game online on that relay for this run (the same as `--mcla_online_enable=true --mcla_online_server=host:port`, nothing is written to `larecomp.toml`) and, once the city is up and the pause menu is closed, joins by itself: Cruise on that server (a session on it, or one it hosts for the next player). `,race` does the same for a Race session, `,room:<gamertag>` joins the room that player hosts. There is no offer to accept and no time limit but the city loading (20 minutes). The log has `[join_server]` lines for every step, and `logs/join_server.txt` holds the state for the launcher; a failure (server down, room not found or full, a required mod missing) opens the server browser with the sentence in it.
 
@@ -208,5 +226,7 @@ Pass the manifest, not the config: the manifest includes `larecomp_config.toml` 
 ---
 
 ## Optional developer checks
+
+Build and run `larecomp_xb_live_test` to check sign-in, relay credentials, room cleanup, account changes and the score and ride request formats without a network connection. With xb.live enabled, build `larecomp_xb_https_test` and run `python src/mc_engine/online/identity/xb_https_test.py <path-to-test-executable>` to check the platform transport against a loopback server. If the OpenSSL command line is available, the loopback test also checks rejection of an untrusted certificate. Both tests use dummy data and require no game or xb.live account.
 
 `tools/static_analysis/` runs LLVM 23's lifetime, memory and thread-safety analysis over the game's own C++ sources. It is optional. What it checks, how to run it and how to review its findings: [STATIC-ANALYSIS.md](STATIC-ANALYSIS.md).

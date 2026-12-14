@@ -10504,7 +10504,7 @@
   "type": "std::string",
   "default": "\"\"",
   "category": "MCLA/Multiplayer",
-  "help": "\"Rate My Ride server as host[:port]. Empty = the online relay host \"\n                      \"(mcla_online_server) when online is enabled, otherwise a local store \"\n                      \"shared by the profiles on this PC. \\\"local\\\" forces the local store.\"",
+  "help": "\"The default build uses xb.live while signed in and local storage while signed out. \"\n                      \"Set \\\"local\\\" to keep scores and rides on this PC even while signed in. \"\n                      \"Community builds use host[:port] or the relay host when Online is on.\"",
   "traits": [],
   "comments": [],
   "pp_depth": 0

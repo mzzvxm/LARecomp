@@ -17,3 +17,7 @@
 [submodule "thirdparty/libmspack"]
 	path = thirdparty/libmspack
 	url = https://github.com/kyz/libmspack.git
+[submodule "thirdparty/rexliveless"]
+	path = thirdparty/rexliveless
+	url = https://github.com/SolarCookies/RexLiveless.git
+	branch = pr-9-sdk

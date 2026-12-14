@@ -1,0 +1,218 @@
+--- a/net.cpp
++++ b/net.cpp
+@@ -573,7 +573,8 @@
+   static auto at = std::chrono::steady_clock::time_point{};
+   std::lock_guard lock(mutex);
+-  if (std::chrono::steady_clock::now() - at < std::chrono::seconds(1)) return cached;
++  const auto live = live::Snapshot();
++  if (!live.signed_in) return cached = {};
++  if (cached.xuid == live.me.xuid && std::chrono::steady_clock::now() - at < std::chrono::seconds(1)) return cached;
+   at = std::chrono::steady_clock::now();
+-  const auto live = live::Snapshot();
+   Relay r;
+   if (live.signed_in && live.relay_port && live.relay_key.size() == 32 && !live.server_host.empty()) {
+@@ -601,24 +602,7 @@
+ }
+
+-// REXLIVELESS_FORCE_RELAY=1 sends peer traffic only through the relay (for
+-// testing it between copies on one PC).
+-bool ForceRelay() {
+-  static const bool force = [] {
+-    const char* env = std::getenv("REXLIVELESS_FORCE_RELAY");
+-    return env && env[0] == '1';
+-  }();
+-  return force;
+-}
+-
+-// Hearing from a peer directly shows only that its datagrams reach us, not
+-// that ours reach it (its router may drop them), so a peer on another network
+-// keeps getting a relayed copy as well; the receiver drops whichever arrives
+-// second.
++// Keep System Link local. For live360 peers, always use the authenticated relay.
+ bool UseRelay(const Peer& peer, const Relay& relay) {
+-  if (!relay.ok || !peer.addr.Xuid()) return false;
+-  if (ForceRelay()) return true;
+-  // Another network: a public address that isn't ours, and not this PC.
+-  return peer.addr.ina_online && relay.public_ip && peer.addr.ina_online != relay.public_ip &&
+-         !IsLocalAddress(peer.addr.ina);
++  return relay.ok && peer.addr.Xuid();
+ }
+
+@@ -638,7 +622,14 @@
+
+ // Keeps every bound title UDP socket registered (and its NAT mapping open).
++std::mutex g_registration_mutex;
++bool g_refresh = false;
++auto& g_registration = *new std::condition_variable;
++
+ void RelayThread() {
+   for (;;) {
+-    std::this_thread::sleep_for(std::chrono::seconds(5));
++    std::unique_lock lock(g_registration_mutex);
++    g_registration.wait_for(lock, std::chrono::seconds(5), [] { return g_refresh; });
++    g_refresh = false;
++    lock.unlock();
+     const Relay relay = CurrentRelay();
+     if (!relay.ok) continue;
+@@ -747,6 +738,10 @@
+     const Relay relay = CurrentRelay();
+     const bool relayed = UseRelay(peer, relay);
+-    if (!(relayed && ForceRelay()) &&
+-        SendNative(s.fd, packet.data(), packet.size(), Native(ip, port)) < 0 && !relayed) {
++    if (peer.addr.Xuid() && !relayed) {
++      t_last_error = 10051;  // WSAENETUNREACH, never fall back to direct online traffic
++      return -1;
++    }
++    if (!relayed &&
++        SendNative(s.fd, packet.data(), packet.size(), Native(ip, port)) < 0) {
+       t_last_error = NativeError();
+       return -1;
+@@ -959,4 +954,11 @@
+ // --------------------------------------------------------------- public --
+
++// A sign-in can finish after the game has bound its socket.
++void RefreshRegistration() {
++  std::lock_guard lock(g_registration_mutex);
++  g_refresh = true;
++  g_registration.notify_one();
++}
++
+ void XnAddr::Read(const uint8_t* g) {
+   std::memcpy(&ina, g, 4);
+@@ -1168,4 +1170,26 @@
+ }
+
++// MCLA checks the title port immediately after binding. The SDK has a
++// different socket table and must not receive a RexLiveless handle.
++extern "C" REX_FUNC(__imp__NetDll_getsockname) {
++  const auto s = SockArg(ctx, 1);
++  if (!s) return Return(ctx, kSocketError);
++  const uint32_t address = Arg(ctx, 2);
++  auto* length = At(Arg(ctx, 3));
++  if (!At(address) || !length || static_cast<int32_t>(Load32(length)) < 16) {
++    t_last_error = 10014;  // WSAEFAULT
++    return Return(ctx, kSocketError);
++  }
++  sockaddr_in local{};
++  socklen_t size = sizeof(local);
++  if (getsockname(s->fd, reinterpret_cast<sockaddr*>(&local), &size) != 0) {
++    t_last_error = NativeError();
++    return Return(ctx, kSocketError);
++  }
++  WriteAddr(address, ntohl(local.sin_addr.s_addr), s->title_port ? s->title_port : ntohs(local.sin_port));
++  Store32(length, 16);
++  Return(ctx, 0);
++}
++
+ // bind(s, name, namelen)
+ extern "C" REX_FUNC(__imp__NetDll_bind) {
+@@ -1173,5 +1197,4 @@
+   if (!s) return Return(ctx, kSocketError);
+   const GuestAddr name = ReadAddr(Arg(ctx, 2));
+-  s->title_port = name.port;
+   // Always ANY: a socket bound to one address doesn't get broadcasts on
+   // Windows. Non-zero ports move by this copy's slot offset.
+@@ -1190,4 +1213,5 @@
+   socklen_t len = sizeof(bound);
+   getsockname(s->fd, reinterpret_cast<sockaddr*>(&bound), &len);
++  s->title_port = name.port;
+   s->host_port = ntohs(bound.sin_port);
+   if (s->nonblocking) SetNonBlocking(s->fd, true);
+--- a/live_sessions.cpp
++++ b/live_sessions.cpp
+@@ -126,5 +126,5 @@
+ // Registers (or refreshes) the hosted session with the server. Call with
+ // g_mutex held.
+-void PublishLocked(const Session& s) {
++bool PublishLocked(const Session& s) {
+   json body = {{"id", Hex(s.info, 8)},
+                {"run", RunId()},
+@@ -140,4 +140,5 @@
+   const auto r = Api("POST", "/api/sessions", body);
+   if (r.status != 200) RG_WARN("RexLiveless: couldn't publish session ({} {})", r.status, r.error);
++  return r.status == 200;
+ }
+
+@@ -178,6 +179,6 @@
+   std::lock_guard lock(g_mutex);
+   if (s.host) {
++    if (!PublishLocked(s)) return 1231;  // ERROR_NETWORK_UNREACHABLE
+     g_hosted_id = Hex(s.info, 8);
+-    PublishLocked(s);
+   }
+   g_sessions[handle] = s;
+@@ -438,4 +439,14 @@
+
+ }  // namespace
++
++bool TryResetSessions() {
++  std::unique_lock lock(g_mutex, std::try_to_lock);
++  if (!lock) return false;
++  g_hosted_id.clear();
++  g_sessions.clear();
++  g_qos.clear();
++  g_attrs.clear();
++  return true;
++}
+
+ std::string HostedSessionId() {
+@@ -634,20 +645,9 @@
+         if (signed_in) return Complete(ctx, overlapped, SessionSearchById(buf));
+         break;
+-      case 0x000B0021:  // XUserReadStats
+-        if (signed_in) return Complete(ctx, overlapped, rexglue_guide::stats::ReadStats(buf));
+-        break;
+-      case 0x000B0025:  // XSessionWriteStats
+-        if (signed_in) return Complete(ctx, overlapped, rexglue_guide::stats::WriteStats(buf));
+-        break;
++      // MCLA uses the game's binary score and ride clients.
+       default:
+         break;
+     }
+   }
+-  if (app == 0xFC && message == 0x00050002 && signed_in) {
+-    // XInviteSend from the title. The marshaled arguments aren't decoded yet;
+-    // invites go out from the Guide instead.
+-    RG_INFO("RexLiveless: XInviteSend buffer {:08X} length {}", ctx.r6.u32, ctx.r7.u32);
+-    return Complete(ctx, overlapped, 0);
+-  }
+   CallOriginal("__imp__XMsgStartIORequest", ctx, base);
+ }
+--- a/xam_live.cpp
++++ b/xam_live.cpp
+@@ -51,10 +51,4 @@
+ }  // namespace
+
+-LiveSnapshot Snapshot(int user) {
+-  std::lock_guard lock(g_mutex);
+-  if (user < 0 || user >= kMaxUsers || !g_backends[user]) return LiveSnapshot{};
+-  return g_backends[user]->Snapshot();
+-}
+-
+ bool Online() {
+   const LiveSnapshot s = Snapshot();
+@@ -169,16 +163,4 @@
+   GUIDE_TRACE("XamUserGetXUID");
+   if (uint8_t* out = Guest(ctx.r5.u32)) store_and_swap<uint64_t>(out, s.me.xuid);
+-  SetResult(ctx, 0);
+-}
+-
+-// XamShowGamerCardUIForXUID(user_index, XUID, unused): XShowGamerCardUI. The
+-// runtime's is a stub that shows nothing; the Guide opens on the player's card.
+-extern "C" REX_FUNC(__imp__XamShowGamerCardUIForXUID) {
+-  const uint64_t xuid = ctx.r4.u64;
+-  if (!xuid || !rexglue_guide::live::Snapshot().signed_in) {
+-    return CallOriginal("__imp__XamShowGamerCardUIForXUID", ctx, base);
+-  }
+-  GUIDE_TRACE("XamShowGamerCardUIForXUID");
+-  rexglue_guide::live::RequestGamercard(xuid);
+   SetResult(ctx, 0);
+ }
+@@ -429,7 +411,4 @@
+         GUIDE_TRACE("XFriendsCreateEnumerator");
+         return SetResult(ctx, CreateFriendsEnumerator(ctx.r6.u32));
+-      case 0x00058035:  // XStorageBuildServerPath(ByXuid)
+-        GUIDE_TRACE("XStorageBuildServerPath");
+-        return SetResult(ctx, rexglue_guide::storage::BuildServerPath(ctx.r5.u32));
+       case 0x0005800E:  // XUserMuteListQuery: (user, xuid) in arg1, BOOL* in arg2
+         // Nobody is on a mute list here. Voice titles ask this for each remote
