@@ -22,26 +22,22 @@
 #include "larecomp_log.h"
 #include "../identity/identity_store.h"
 #include "rmr_net.h"
+#include "rmr_target.h"
 #include "rmr_store.h"
 #include "../leaderboards/lb_client.h"
+#include "../online_platform.h"
 
 // mcla_online_enable / mcla_online_server belong to the fork SDK's online
 // client (src/kernel/xam/mcla_online.cpp) and are read by name: declaring them
 // would leave an unresolved external on the stock SDK, which has no online
 // client. There they read as absent, online counts as off, and Rate My Ride
-// uses rmr_server or the local store.
+// uses the local store.
 
 namespace rmr::client {
 
 namespace fs = std::filesystem;
 
 namespace {
-
-struct Target {
-  bool remote = false;
-  std::string host;
-  uint16_t port = 0;
-};
 
 fs::path UserRoot() {
   auto* rt = REX_RUNTIME();
@@ -63,25 +59,9 @@ std::string ProfileName() {
 }
 
 Target ResolveTarget() {
-  Target t;
-  int cfg_port = larecomp::settings::rmr_server_port.Get();
-  uint16_t port = (cfg_port > 0 && cfg_port < 65536) ? static_cast<uint16_t>(cfg_port)
-                                                     : rmr::kDefaultPort;
-  const std::string server = larecomp::settings::rmr_server.Get();
-  if (server == "local") return t;
-  if (!server.empty()) {
-    net::SplitHostPort(server, t.host, port);
-    t.remote = !t.host.empty();
-    t.port = port;
-    return t;
-  }
-  if (larecomp::cvar::GetFlagByName("mcla_online_enable") == "true") {
-    uint16_t relay_port = 0;  // the relay's own UDP port is not ours
-    net::SplitHostPort(larecomp::cvar::GetFlagByName("mcla_online_server"), t.host, relay_port);
-    t.remote = !t.host.empty();
-    t.port = port;
-  }
-  return t;
+  return ResolveTargetRule(larecomp::settings::rmr_server.Get(), larecomp::settings::rmr_server_port.Get(),
+                           larecomp::kOnlineAvailable && larecomp::cvar::GetFlagByName("mcla_online_enable") == "true",
+                           larecomp::cvar::GetFlagByName("mcla_online_server"));
 }
 
 std::string Describe(const Target& t) {
@@ -114,7 +94,8 @@ Response Execute(const Target& target, const Request& req) {
   Response resp;
   const std::vector<uint8_t> body = EncodeRequest(req);
   std::vector<uint8_t> reply;
-  if (target.remote) {
+  if (target.remote && RemoteAllowed(larecomp::kOnlineAvailable &&
+                                    larecomp::cvar::GetFlagByName("mcla_online_enable") == "true")) {
     net::PostResult r = net::Post(target.host, target.port, kHttpPath, body, net::kConnectTimeoutMs,
                                   net::kIoTimeoutMs);
     if (!r.transport_ok) {
