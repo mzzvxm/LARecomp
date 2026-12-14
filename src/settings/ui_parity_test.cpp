@@ -649,6 +649,17 @@ void XessDisplay(const RuleBook& rules) {
     f.S("mcla_gpu_frame_generation", "xess");
     f.B("live.frame_generation_applying", true);
     f.State("PM_RxGpuFrameGen", true, " (BORDERLESS)", "FRAME GEN");
+    f.State("PM_RxGpuFrameGenMult", false);
+    {
+        const auto row = f.Row("PM_RxGpuFrameGenMult");
+        const auto* state = row.State();
+        Check(state && (*state)["reason"].value_or(std::string_view{}) ==
+                  "XeSS frame generation requires windowed or borderless display.",
+              "XeSS FG multiplier", "exclusive reason");
+    }
+    f.S("mcla_gpu_frame_generation", "dlss");
+    f.B("features.frame_generation.dlss", true);
+    f.State("PM_RxGpuFrameGenMult", true);
     f.S("mcla_gpu_frame_generation", "off");
     auto exclusive_ids = Ids(f.Row("PM_RxGpuFrameGen"));
     Check(std::find(exclusive_ids.begin(), exclusive_ids.end(), "xess") == exclusive_ids.end(), "XeSS FG", "exclusive hides choice");
@@ -656,6 +667,7 @@ void XessDisplay(const RuleBook& rules) {
     auto borderless_ids = Ids(f.Row("PM_RxGpuFrameGen"));
     Check(std::find(borderless_ids.begin(), borderless_ids.end(), "xess") != borderless_ids.end(), "XeSS FG", "borderless restores choice");
     f.S("mcla_gpu_frame_generation", "xess");
+    f.State("PM_RxGpuFrameGenMult", true);
     f.B("live.frame_generation_applying", false);
     f.B("live.frame_generation_running", true);
     f.N("features.frame_generation.xess_multiplier_max", 4);
