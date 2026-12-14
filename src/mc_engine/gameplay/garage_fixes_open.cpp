@@ -16,6 +16,7 @@
 #include "garage_fixes.h"
 
 #include "larecomp_log.h"
+#include "mc_engine/hooks/hooks_internal.h"
 #include "mc_engine/modloader/modloader.h"
 
 #include <algorithm>
@@ -44,7 +45,8 @@ constexpr uint32_t kStreamOpen = 0x821BDF20;
 constexpr uint32_t kStreamClose = 0x821BE610;
 constexpr uint32_t kDeviceRead = 24;        // vtable offset
 constexpr uint32_t kChunk = 4096;
-constexpr size_t kMaxText = 64 * 1024;      // the largest of these is ~2 KB
+constexpr size_t kMaxText = 128 * 1024;     // the largest is Vinyls.sc.xml, ~62 KB
+constexpr const char* kVinylMenu = "tune/ui/garage/vinyls.sc.xml";
 constexpr uint32_t kPathRoom = 160;
 
 struct Served {
@@ -88,6 +90,13 @@ std::string WantedFix(const uint8_t* base, uint32_t name, uint32_t ext) {
     for (const std::string& path : paths)
         if (Lower(path.substr(path.rfind('/') + 1)) == leaf) return path;
     return {};
+}
+
+// The menu's <include src="garage/Vinyls.sc">, opened with the "xml" extension.
+bool IsVinylMenu(const uint8_t* base, uint32_t name, uint32_t ext) {
+    if (Lower(GuestString(base, ext)) != "xml") return false;
+    const std::string full = Lower(GuestString(base, name));
+    return full == "garage/vinyls.sc" || full == "garage/vinyls.sc.xml";
 }
 
 // Calls a guest function on the thread's own register file, which comes back as
@@ -140,8 +149,11 @@ uint32_t OpenServed(const Served& served) {
 }  // namespace
 
 extern "C" REX_FUNC(rex_sub_821CA6A8) {
+    const bool read_only = (ctx.r7.u32 & 0xFF) != 0;
+    const bool vinyl_menu = read_only && IsVinylMenu(base, ctx.r4.u32, ctx.r5.u32);
     const std::string path =
-        larecomp::settings::garage_menu_fixes.Get() && (ctx.r7.u32 & 0xFF)
+        vinyl_menu ? std::string(kVinylMenu)
+        : larecomp::settings::garage_menu_fixes.Get() && read_only
             ? WantedFix(base, ctx.r4.u32, ctx.r5.u32)
             : std::string();
     // A file a mod ships is the mod's to keep.
@@ -159,7 +171,7 @@ extern "C" REX_FUNC(rex_sub_821CA6A8) {
     const PPCContext entry = ctx;  // the arguments, for a second open
     __imp__rex_sub_821CA6A8(ctx, base);
     const uint32_t original = ctx.r3.u32;
-    const bool new_file = mc::garage_fixes::IsNewFile(path);
+    const bool new_file = !vinyl_menu && mc::garage_fixes::IsNewFile(path);
     if (new_file ? original != 0 : original == 0) return;
 
     std::string text;
@@ -171,7 +183,7 @@ extern "C" REX_FUNC(rex_sub_821CA6A8) {
             g_scratch = memory->SystemHeapAlloc(kChunk, 0x10);
         if (!g_scratch) return;  // the original is untouched, hand it over
         amended = ReadAll(base, original, text) &&
-                  mc::garage_fixes::Apply(path, text);
+                  (vinyl_menu ? AmendVinylMenu(text) : mc::garage_fixes::Apply(path, text));
         // Read or not, this stream has moved: it is not handed to the game.
         CallGuest(kStreamClose, original);
     }
