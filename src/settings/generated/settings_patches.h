@@ -139,6 +139,9 @@ class PatchesSettings final : public rex::SettingOwner {
   REX_SETTING(bool, car_mesh_fixes, true, "Fix car part models the game ships broken: the Impala 64's second rear "
     "bumper, which sits lower than the others.");
 
+  REX_SETTING(bool, restore_gtr_r35, true, "Bring back the Nissan GT-R (R35), which the game ships but leaves out, as a "
+    "car of the base game. Built at startup from the game's own files.", rex::kRequiresRestart);
+
   REX_SETTING(bool, garage_camber, true, "Adds a CAMBER row to the garage wheel dimensions screen, editing the "
     "per-car Camber0/1 floats retail saves but was not found to use.");
 
@@ -205,6 +208,7 @@ constinit inline auto& unlock_wheel_fit = g_patches.unlock_wheel_fit;
 constinit inline auto& vehicle_records_relocate = g_patches.vehicle_records_relocate;
 constinit inline auto& warp_transition_fix = g_patches.warp_transition_fix;
 constinit inline auto& car_mesh_fixes = g_patches.car_mesh_fixes;
+constinit inline auto& restore_gtr_r35 = g_patches.restore_gtr_r35;
 constinit inline auto& garage_camber = g_patches.garage_camber;
 constinit inline auto& garage_menu_fixes = g_patches.garage_menu_fixes;
 constinit inline auto& garage_unlock_parts = g_patches.garage_unlock_parts;

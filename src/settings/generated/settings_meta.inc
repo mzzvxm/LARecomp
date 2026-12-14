@@ -17,6 +17,7 @@
 {"cam_freelook_inplace_dist", "MCLA/Camera"},
 {"cam_orbit_record", "MCLA/Camera"},
 {"car_mesh_fixes", "MCLA/Patches"},
+{"restore_gtr_r35", "MCLA/Patches"},
 {"check_city_hit", "MCLA/GPU"},
 {"check_city_hit_deep", "MCLA/GPU"},
 {"button_prompts", "MCLA/UI"},
