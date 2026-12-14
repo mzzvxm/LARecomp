@@ -53,7 +53,7 @@ class MultiplayerSettings final : public rex::SettingOwner {
   REX_SETTING(bool, rmr_enabled, true, "Rate My Ride: serve the mode from our own backend instead of Rockstar's "
                     "dead server. Off = stock behaviour (\"server not available\").");
 
-  REX_SETTING(std::string, rmr_server, "", "Rate My Ride server as host[:port]. Empty = the online relay host "
+  REX_SETTING(std::string, rmr_server, "", "Rate My Ride server as host[:port], used only while online is on. Empty = the online relay host "
                       "(mcla_online_server) when online is enabled, otherwise a local store "
                       "shared by the profiles on this PC. \"local\" forces the local store.");
 
