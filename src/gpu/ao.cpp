@@ -3745,7 +3745,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
   uint32_t material_code = 0;
   if (plan.apply && plan.gi.apply && gi_bounce && gbuffer_ != nullptr && pbr_screen::Enabled()) {
     const auto& frame = gbuffer_->frame();
-    if (frame.Has(gbuffer::kPlaneMaterial) && frame.width == plan.render[0] && frame.height == plan.render[1] &&
+    if (frame.Has(gbuffer::kPlaneMaterial) && frame.CoversPicture(plan.render[0], plan.render[1]) &&
         summary.source != nullptr && frame.host_samples == summary.source->host_samples && frame.sample0 == summary.host_sample &&
         frame.slot[gbuffer::kPlaneMaterial] < kBindlessTextureCount) {
       material_code = frame.slot[gbuffer::kPlaneMaterial] + 1u;
