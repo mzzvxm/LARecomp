@@ -10482,7 +10482,7 @@
   "type": "std::string",
   "default": "\"\"",
   "category": "MCLA/Multiplayer",
-  "help": "\"Rate My Ride server as host[:port]. Empty = the online relay host \"\n                      \"(mcla_online_server) when online is enabled, otherwise a local store \"\n                      \"shared by the profiles on this PC. \\\"local\\\" forces the local store.\"",
+  "help": "\"Rate My Ride server as host[:port], used only while online is on. Empty = the online relay host \"\n                      \"(mcla_online_server) when online is enabled, otherwise a local store \"\n                      \"shared by the profiles on this PC. \\\"local\\\" forces the local store.\"",
   "traits": [],
   "comments": [],
   "pp_depth": 0
