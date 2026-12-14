@@ -72,6 +72,9 @@ struct GBufferFrame {
   std::array<uint32_t, kPlaneCount> slot = {kNoSlot, kNoSlot, kNoSlot};  // bindless texture slots (SHADER_READ while the frame is published)
 
   bool Has(Plane plane) const { return (valid & PlaneBit(plane)) != 0 && slot[plane] != kNoSlot; }
+  bool CoversPicture(uint32_t picture_width, uint32_t picture_height) const {
+    return width >= picture_width && height >= picture_height;
+  }
 };
 
 // --- the class, the flags, the material word ---------------------------------------------------------------------------------------------
