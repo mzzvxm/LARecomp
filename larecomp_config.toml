@@ -29078,3 +29078,10 @@ address = 0x8269E384
 name = "RimSet_8269E384"
 registers = ["r4", "r29"]
 after_instruction = true
+
+# Ranked match arbitration (src/mc_engine/online/ranked_arbitration.cpp): before the
+# register task of sub_8252C0E8 drops the match members without bit 0x20.
+[[midasm_hook]]
+address = 0x8252C2A0
+name = "Hook_RankedArbitrationRegister"
+registers = ["r28"]
