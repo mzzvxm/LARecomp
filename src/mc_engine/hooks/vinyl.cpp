@@ -1,6 +1,6 @@
 // Car vinyls: the bumper layer caps, the GPU readback window the decal texture
-// needs outside the Vinyl Editor, and .vgp files as rows of the garage's
-// "Select Vinyl Package" list.
+// needs outside the Vinyl Editor, and .vgp files in the garage's own vinyl screens:
+// rows in "Select Vinyl Package" and an export row in "Save Preset".
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include "settings/larecomp_settings.h"
@@ -26,6 +26,7 @@
 #include "larecomp_log.h"
 #include "../menus/menu_items.h"
 #include "owned_cars.h"  // ShowroomGrowMenuElements
+#include "vehicle_rename_ui.h"
 #include "../online/online_common.h"  // shared guest-memory helpers (IsGuestPtr, ...)
 #include "larecomp_guest.h"
 
@@ -195,6 +196,21 @@ constexpr uint32_t kOffsetsTable = 0x827E9770;
 // online/online_common.cpp so the online translation units can link them too;
 // online_common.h (included above) declares them. They keep external linkage.
 
+// Reads the car name C-string at *(paint+76)+8; sanitizes to a filename token.
+std::string ReadCarName(rex::kernel::GuestAddressSpace* mem, uint32_t paint) {
+    std::string name;
+    uint32_t p76 = GuestRead32(mem, paint + 76);
+    if (IsGuestPtr(p76)) {
+        uint32_t str_addr = p76 + 8;
+        const auto* s = mem->TranslateVirtual<const char*>(str_addr);
+        for (int i = 0; i < 48 && s[i]; ++i) {
+            char c = s[i];
+            name += (std::isalnum(static_cast<unsigned char>(c))) ? c : '_';
+        }
+    }
+    return name.empty() ? "car" : name;
+}
+
 struct VgpLayer {
     uint32_t idx;
     uint8_t bytes[kLayerStride];
@@ -303,6 +319,11 @@ bool ReadVgp(const std::filesystem::path& file, VgpPackage& out) {
 //   sub_8269CA20  applies a save-slot block to the current car and starts the
 //                 regen: u8 used, then the 288 layers by absolute slot at +4.
 //
+// Export is a fourth row of "Save Preset" (AmendVinylMenu), which saves preset
+// kExportPreset through the game's sub_8269C960. That one is not a slot of the
+// save: the game's routine fills a block of ours with the current car's layers,
+// the rename window asks for a name, and the block is written as a .vgp.
+//
 // The files get the values from kFileRow up. They are read when the list is
 // built, so a row that is shown can always be applied: the screen that follows
 // waits for the regen and has no way out without one.
@@ -314,6 +335,8 @@ REX_EXTERN(__imp__rex_sub_8268DB80);  // state: enable and return the next free 
 REX_EXTERN(__imp__rex_sub_8268DA78);  // state: (name, create) data value {type, value}
 REX_EXTERN(__imp__rex_sub_8263B860);  // state: set the visible text from a string-table key
 REX_EXTERN(__imp__rex_sub_8269CA20);  // apply a save-slot vinyl block
+REX_EXTERN(__imp__rex_sub_8269C960);  // copy the current car's layers into a save-slot block
+REX_EXTERN(__imp__rex_sub_822A3998);  // (players, index): the local player
 
 namespace {
 
@@ -332,6 +355,13 @@ constexpr uint32_t kRowKeyBytes = 16;
 constexpr size_t kRowLabelBytes = 36;
 constexpr uint32_t kBlockLayers = 288;
 constexpr uint32_t kBlockBytes = 4 + kBlockLayers * kLayerStride;
+constexpr uint32_t kGarageVtable = 0x820B93DC;
+constexpr uint32_t kGaragePresets = 21856;  // the save's preset blocks
+constexpr uint32_t kPresetStride = 5764;
+constexpr uint32_t kExportPreset = 3;       // one past the save's three
+constexpr uint32_t kPlayers = 0x82874374;
+constexpr int kNameWindow = 1;              // our requests to the rename window
+constexpr const char* kExportKey = "LAR_VGP_EXPORT";
 
 // Game thread only.
 std::vector<VgpPackage> g_packages;
@@ -491,7 +521,114 @@ bool ApplyVgpPackage(uint8_t* base, const VgpPackage& package) {
     return true;
 }
 
+// The .vgp bytes of the car on screen, waiting for a name. Game thread only.
+std::vector<uint8_t> g_export;
+
+// Takes the current car's layers and asks for a name.
+void StartExport(uint8_t* base) {
+    using larecomp::guest::Call;
+    auto* mem = larecomp::guest::AddressSpace();
+    if (!mem || !EnsureBlock()) return;
+    const uint32_t player =
+        Call<uint32_t>(__imp__rex_sub_822A3998, ReadGuestU32(base, kPlayers), 0);
+    const uint32_t vehicle = player ? ReadGuestU32(base, player + 48) : 0;
+    if (!vehicle) {
+        LARECOMP_APP_ERROR("[Vinyl] Export: no car.");
+        return;
+    }
+    std::memset(base + g_block, 0, kBlockBytes);
+    Call<void>(__imp__rex_sub_8269C960, g_block);
+
+    const std::string car = ReadCarName(mem, vehicle);
+    std::vector<uint8_t> out;
+    auto put32 = [&](uint32_t v) {
+        out.push_back(v & 0xFF);
+        out.push_back((v >> 8) & 0xFF);
+        out.push_back((v >> 16) & 0xFF);
+        out.push_back((v >> 24) & 0xFF);
+    };
+    put32(kVgpMagic);
+    put32(kVgpVersion);
+    put32(static_cast<uint32_t>(car.size()));
+    out.insert(out.end(), car.begin(), car.end());
+    put32(kVinylSurfaces);
+
+    // Per surface {cap, used, [localIdx u32 + 20 raw bytes]...}.
+    uint32_t total = 0, unknown = 0, per_surface[kVinylSurfaces] = {};
+    for (uint32_t s = 0; s < kVinylSurfaces; ++s) {
+        const uint32_t cap = ReadGuestU32(base, kCapsTable + s * 4);
+        const uint32_t off = ReadGuestU32(base, kOffsetsTable + s * 4);
+        std::vector<uint32_t> used;
+        for (uint32_t k = 0; k < cap && off + k < kBlockLayers; ++k) {
+            const uint8_t* layer = base + g_block + 4 + kLayerStride * (off + k);
+            if (layer[16] == 0xFF && layer[17] == 0xFF) continue;  // empty
+            if (LayerShapeValid(layer))
+                used.push_back(k);
+            else
+                ++unknown;
+        }
+        put32(cap);
+        put32(static_cast<uint32_t>(used.size()));
+        for (uint32_t k : used) {
+            const uint8_t* layer = base + g_block + 4 + kLayerStride * (off + k);
+            put32(k);
+            out.insert(out.end(), layer, layer + kLayerStride);
+        }
+        per_surface[s] = static_cast<uint32_t>(used.size());
+        total += per_surface[s];
+    }
+    // Top, sides, front bumper, rear bumper.
+    LARECOMP_APP_INFO("[Vinyl] Export: {} layers on the car ({}/{}/{}/{}/{}), {} left out as unknown.",
+                      total, per_surface[0], per_surface[1], per_surface[2], per_surface[3],
+                      per_surface[4], unknown);
+    if (!total) {
+        LARECOMP_APP_INFO("[Vinyl] Export: the car has no vinyls.");
+        return;
+    }
+    g_export = std::move(out);
+
+    // "vp_lam_gallardo_06" is offered as "lam gallardo 06".
+    std::string name = car.rfind("vp_", 0) == 0 ? car.substr(3) : car;
+    std::replace(name.begin(), name.end(), '_', ' ');
+    larecomp::OpenVehicleRename(name, "EXPORT VINYL", kNameWindow);
+}
+
+void WriteExport(std::string name) {
+    for (char& c : name)
+        if (std::strchr("\\/:*?\"<>|", c)) c = '-';
+    while (!name.empty() && (name.back() == '.' || name.back() == ' ')) name.pop_back();
+    if (name.empty()) name = "vinyl";
+
+    std::error_code ec;
+    const std::filesystem::path dir = std::filesystem::current_path(ec) / "vinyls";
+    std::filesystem::create_directories(dir, ec);
+    std::filesystem::path file = dir / (name + ".vgp");
+    for (int n = 2; std::filesystem::exists(file, ec) && n < 1000; ++n)  // never overwrite
+        file = dir / (name + " " + std::to_string(n) + ".vgp");
+
+    std::ofstream f(file, std::ios::binary | std::ios::trunc);
+    f.write(reinterpret_cast<const char*>(g_export.data()),
+            static_cast<std::streamsize>(g_export.size()));
+    f.close();
+    if (!f)
+        LARECOMP_APP_ERROR("[Vinyl] Export: could not write {}.", file.string());
+    else
+        LARECOMP_APP_INFO("[Vinyl] Exported to {}", file.string());
+}
+
 }  // namespace
+
+void VinylExportTick(uint8_t*) {
+    // The row's text: put back now and then, a language switch rebuilds the table.
+    static uint32_t frame = 0;
+    if (frame++ % 30 == 0) mcla_menu::SetGameText(kExportKey, "EXPORT TO FILE");
+
+    std::string name;
+    if (!g_export.empty() && larecomp::TakeVehicleRename(name, kNameWindow)) {
+        WriteExport(name);
+        g_export.clear();
+    }
+}
 
 // Appends kExtraRows copies of the list's last row to the menu's XML, each with
 // the next index. False, and nothing changed, if the text is not the game's.
@@ -506,6 +643,25 @@ bool AmendVinylMenu(std::string& text) {
     if (at == std::string::npos) return false;
     at += std::strlen(kClose);
 
+    // "Save Preset": a fourth row with its own accept, without the overwrite box.
+    const size_t third = text.find("id=\"UserPreset3\"");
+    if (third != std::string::npos) {
+        const size_t end = text.find(kClose, third);
+        if (end != std::string::npos && end < list) {
+            const std::string row_xml =
+                "\r\n    <state id=\"UserPresetFile\" desc=\"" + std::string(kExportKey) +
+                "\">\r\n      <onenter expr=\"garage.SetVinylPresetIndex(" +
+                std::to_string(kExportPreset) +
+                ")\"></onenter>\r\n      <transition event=\"uinput.action_pressed\">"
+                "\r\n        <action expr=\"game.playSound('UI_MENU_SELECT')\"></action>"
+                "\r\n        <action expr=\"garage.SavePresetVinyl()\"></action>"
+                "\r\n      </transition>\r\n    </state>";
+            text.insert(end + std::strlen(kClose), row_xml);
+            at = text.find(kClose, text.find(last, text.find("id=\"Vinyl_Preset_Selection\""))) +
+                 std::strlen(kClose);
+        }
+    }
+
     std::string rows;
     for (uint32_t i = kXmlRows; i < kListRows; ++i)
         rows += "\r\n    <state type=\"Dynamic\">\r\n      <onenter expr=\"garage.SetVinylPresetIndex(" +
@@ -513,6 +669,17 @@ bool AmendVinylMenu(std::string& text) {
                 ")\"></onenter>\r\n      <data name=\"userdefined\" expr=\"-1\"></data>\r\n    </state>";
     text.insert(at, rows);
     return true;
+}
+
+extern "C" REX_FUNC(rex_sub_8269C960) {
+    // r3 = the preset block; for our row it lies past the save's three.
+    const uint32_t garage = ctx.r3.u32 - (kGaragePresets + kExportPreset * kPresetStride);
+    if (ReadGuestU32(base, garage) == kGarageVtable &&
+        ReadGuestU32(base, garage + kGarageRow) == kExportPreset) {
+        StartExport(base);
+        return;
+    }
+    __imp__rex_sub_8269C960(ctx, base);
 }
 
 extern "C" REX_FUNC(rex_sub_826A6BB0) {
