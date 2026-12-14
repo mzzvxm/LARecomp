@@ -116,6 +116,8 @@ void UiSmoothNoteStep(uint32_t context, int64_t step_ns, int64_t period_ns);
 // vinyl.cpp
 void ApplyVinylLayerCaps();
 void TickVinylReadbackWindow();
+// The rows the garage's vinyl screens gain, in the menu's XML.
+bool AmendVinylMenu(std::string& text);
 
 // vinyl_shapes.cpp
 void DumpVinylShapes();
