@@ -28174,11 +28174,16 @@ name = "Hook_NetBigSessionJoinFlag"
 registers = ["r8"]
 
 # Custom number plates sent to other players (src/mc_engine/online/privileges.cpp):
-# the "plate verified" test of sub_822761D0.
+# the two "plate verified" tests, sub_822761D0 and the car change in sub_826B2800.
 [[midasm_hook]]
 address = 0x82276224
 name = "Hook_NetPlateVerified"
 registers = ["r8"]
+
+[[midasm_hook]]
+address = 0x826B2CE0
+name = "Hook_NetPlateVerified"
+registers = ["r6"]
 
 [[midasm_hook]]
 address = 0x8228A0F0
