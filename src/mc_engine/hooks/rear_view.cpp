@@ -346,6 +346,16 @@ static bool SharedViewOn() {
 #endif
 }
 
+// The game's "the world is off" byte: DisableCity (sub_8263D120) sets it and EnableCity (sub_8263D1E0) clears it. While it is set the game draws no world
+// and leaves the picture it already has where it is. A photo grab depends on that: it reads the front buffer back, and the same memory is the float16
+// scratch of any frame that does draw the world.
+static constexpr uint32_t kWorldOffByte = 0x8290622Eu;
+
+static bool GameWorldOff() {
+    const auto* base = larecomp::guest::Membase();
+    return base && base[kWorldOffByte] != 0;
+}
+
 // What decides the three states, read live where a hook runs. The host's request is read only while the guest half is on (off: a request nobody withdrew changes nothing). The side mirrors'
 // need is the request's: the host copies the glass finder's flag into it once a frame (MirrorView::BeginFrame), so this half has one source for it.
 static shared::Mode CurrentMode() {
@@ -358,6 +368,9 @@ static shared::Mode CurrentMode() {
         mc::final_camera::CurrentPlayerCarView() == mc::final_camera::PlayerCarView::kExterior) {
         m.side_need = false;
     }
+    // The side mirrors' view is one the game did not ask for, so it must not outlive the game's own shut-off of the world. (The HUD mirror needs no rule:
+    // it follows its widget, which the game hides itself.)
+    if (GameWorldOff()) m.side_need = false;
     return m;
 }
 
