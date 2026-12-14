@@ -105,6 +105,8 @@ bool PhotoAlbumExportCommand(PPCContext& ctx, uint8_t* base, uint32_t cmd);
 // channel 0, before the game's dispatch. May call guest code through ctx.
 void VehicleSortOnEvent(PPCContext& ctx, uint8_t* base);
 void VehicleSortTick(PPCContext& ctx, uint8_t* base);
+// vinyl.cpp: the export's name window.
+void VinylExportTick(uint8_t* base);
 
 // ui_smooth.cpp (ui_interpolate): what ui.cpp's movie pacing tells the interpolation.
 // A paced movie came up for a step in this update, stepped or held back.
