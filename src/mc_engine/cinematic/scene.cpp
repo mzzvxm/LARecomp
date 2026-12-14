@@ -1184,8 +1184,6 @@ namespace {
 constexpr std::string_view kRefusedCvars[] = {
     "cl",                                // extra command line for the guest
     "user_name",                         // names the save's folder
-    "import_vinyl",                      // a .vgp file name, read from the game's folder
-    "export_vinyl",                      // writes a .vgp file
     "capture_vinyl_shapes",              // writes the vinyl shape map
     "allow_game_relative_writes",        // lets the game write below game://
     "lzx_stats",                         // appends to lzx_stats.txt
