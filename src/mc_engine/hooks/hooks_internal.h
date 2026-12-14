@@ -127,6 +127,7 @@ void ApplyVinylLayerCaps();
 void TickVinylReadbackWindow();
 // The rows the garage's vinyl screens gain, in the menu's XML.
 bool AmendVinylMenu(std::string& text);
+bool AmendPhotoDialog(std::string& text);  // photo_still.cpp: EXPORT PHOTO's message box
 
 // vinyl_shapes.cpp
 void DumpVinylShapes();

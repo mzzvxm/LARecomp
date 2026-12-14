@@ -13,7 +13,8 @@
 //                                the album).
 // The picture: the renderer hides the UI layer it keeps apart from the scene
 // (gpu.h HideUiForStill), a few updates pass, then the trailer toolkit's one-frame capture
-// (CaptureStillRequest) writes the PNG and the UI comes back.
+// (CaptureStillRequest) writes the PNG and the UI comes back. A message box then says
+// where it went: a state added to photo/dialog.sc.xml (AmendPhotoDialog).
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include <rex/ppc/recompiled_code.h>
@@ -57,22 +58,36 @@ constexpr int kSettleUpdates = 8;
 constexpr auto kCaptureTimeout = std::chrono::seconds(10);
 constexpr uint64_t kStillIdBase = uint64_t(1) << 62;  // apart from the Director's ids
 
+// The message box AmendPhotoDialog adds, and the string-table keys it reads.
+constexpr const char* kNoticeState = "LarPhotoExport";
+constexpr const char* kNoticeTitleKey = "LAR_PHOTO_NOTICE_TITLE";
+constexpr const char* kNoticeTextKey = "LAR_PHOTO_NOTICE_TEXT";
+constexpr uint32_t kUiManagerPtr = 0x8286D804;
+constexpr uint32_t kFindStateFn = 0x82691650;  // (hsm, name) -> state
+// UI.ActivateAndFocus(state) is three calls on the state (online/car_guard.cpp).
+constexpr uint32_t kStateActivate = 108;
+constexpr uint32_t kStateFocus = 64;
+constexpr uint32_t kStateShow = 96;
+
 struct LangText {
-    const char* button;
+    const char* button;  // the prompt and the box's title
+    const char* saved;
+    const char* failed;
 };
 // en es fr de it pt
 constexpr LangText kText[] = {
-    {"EXPORT PHOTO"},
-    {"EXPORTAR FOTO"},
-    {"EXPORTER PHOTO"},
-    {"FOTO EXPORTIEREN"},
-    {"ESPORTA FOTO"},
-    {"EXPORTAR FOTO"},
+    {"EXPORT PHOTO", "PHOTO SAVED!", "THE PHOTO COULD NOT BE SAVED."},
+    {"EXPORTAR FOTO", "FOTO GUARDADA!", "NO SE PUDO GUARDAR LA FOTO."},
+    {"EXPORTER PHOTO", "PHOTO ENREGISTREE!", "IMPOSSIBLE D'ENREGISTRER LA PHOTO."},
+    {"FOTO EXPORTIEREN", "FOTO GESPEICHERT!", "DAS FOTO KONNTE NICHT GESPEICHERT WERDEN."},
+    {"ESPORTA FOTO", "FOTO SALVATA!", "IMPOSSIBILE SALVARE LA FOTO."},
+    {"EXPORTAR FOTO", "FOTO SALVA!", "NAO FOI POSSIVEL SALVAR A FOTO."},
 };
 
 // All of this is touched by the game's UI thread only.
 enum class Phase { kIdle, kSettling, kCapturing };
 Phase g_phase = Phase::kIdle;
+std::string g_notice;  // what the box is to say, shown on the next tick
 int g_settle = 0;
 uint64_t g_still_id = kStillIdBase;
 std::chrono::steady_clock::time_point g_since;
@@ -129,8 +144,54 @@ const LangText& TextFor(const uint8_t* base) {
     return kText[lang < 6 ? lang : 0];
 }
 
-void Finish() {
+template <typename... Args>
+uint32_t CallAt(uint32_t address, Args... args) {
+    auto* rt = REX_RUNTIME();
+    PPCFunc* fn = rt ? rt->FindFunction(address).value_or(nullptr) : nullptr;
+    return fn ? larecomp::guest::Call<uint32_t>(fn, static_cast<uint32_t>(args)...) : 0;
+}
+
+void ShowNotice(uint8_t* base, const std::string& text) {
+    static uint32_t name = 0;
+    if (!name) {
+        auto* memory = larecomp::guest::AddressSpace();
+        name = memory ? memory->SystemHeapAlloc(32, 16) : 0;
+        if (!name) return;
+        std::snprintf(reinterpret_cast<char*>(base + name), 32, "%s", kNoticeState);
+    }
+    mcla_menu::SetGameText(kNoticeTitleKey, TextFor(base).button);
+    mcla_menu::SetGameText(kNoticeTextKey, text.substr(0, 127).c_str());
+
+    const uint32_t ui = ReadGuestU32(base, kUiManagerPtr);
+    const uint32_t nav = ui ? ReadGuestU32(base, ui + 52) : 0;
+    const uint32_t state = nav ? CallAt(kFindStateFn, nav + 4, name) : 0;
+    if (!state) {
+        LARECOMP_APP_WARN("[photo-still] no message box to show \"{}\" in", text);
+        return;
+    }
+    const uint32_t vtable = ReadGuestU32(base, state);
+    CallAt(ReadGuestU32(base, vtable + kStateActivate), state);
+    CallAt(ReadGuestU32(base, vtable + kStateFocus), state, 1u);
+    CallAt(ReadGuestU32(base, vtable + kStateShow), state, 1u);
+}
+
+// The folder and the file on a line each, the folder by its last two names
+// ("Pictures\LARecomp"): the whole path does not fit the box.
+std::string Where(const std::string& path_utf8) {
+    const fs::path path(std::u8string(path_utf8.begin(), path_utf8.end()));
+    const fs::path dir = path.parent_path();
+    const std::u8string shown = (dir.parent_path().filename() / dir.filename()).u8string();
+    const std::u8string file = path.filename().u8string();
+    return std::string(shown.begin(), shown.end()) + "\r" + std::string(file.begin(), file.end());
+}
+
+void Finish(const uint8_t* base, const std::string& saved_path) {
     HideUi(false);
+    const LangText& text = TextFor(base);
+    if (saved_path.empty())
+        g_notice = text.failed;
+    else
+        g_notice = std::string(text.saved) + "\r" + Where(saved_path);
     g_phase = Phase::kIdle;
 }
 
@@ -181,6 +242,13 @@ void PhotoStillOnEvent(PPCContext& ctx, uint8_t* base) {
 }
 
 void PhotoStillTick(PPCContext& ctx, uint8_t* base) {
+    if (!g_notice.empty()) {
+        const std::string text = std::move(g_notice);
+        g_notice.clear();
+        const PPCContext saved = ctx;
+        ShowNotice(base, text);
+        ctx = saved;
+    }
     switch (g_phase) {
         case Phase::kIdle:
             return;
@@ -192,7 +260,7 @@ void PhotoStillTick(PPCContext& ctx, uint8_t* base) {
             std::string why = "the export folder cannot be used";
             if (request.path.empty() || !mc::cinematic::CaptureStillRequest(request, &why)) {
                 LARECOMP_APP_WARN("[photo-still] not exported: {}", why);
-                Finish();
+                Finish(base, {});
                 return;
             }
             g_since = std::chrono::steady_clock::now();
@@ -206,21 +274,41 @@ void PhotoStillTick(PPCContext& ctx, uint8_t* base) {
                     LARECOMP_APP_INFO("[photo-still] {}x{} saved to {}", result.width, result.height, result.path);
                 else
                     LARECOMP_APP_WARN("[photo-still] not exported: {}", result.error);
-                Finish();
+                Finish(base, result.ok ? result.path : std::string());
             } else if (std::chrono::steady_clock::now() - g_since > kCaptureTimeout) {
                 LARECOMP_APP_WARN("[photo-still] not exported: the capture never finished");
-                Finish();
+                Finish(base, {});
             }
             return;
         }
     }
 }
 
+// Adds the export's message box to the photo album's dialogs.
+bool AmendPhotoDialog(std::string& text) {
+    const size_t at = text.rfind("</scxml>");
+    if (at == std::string::npos) return false;
+    const std::string box =
+        std::string("   <state id=\"") + kNoticeState + "\" class=\"UIMessageBox\">"
+        "\r\n      <transition event=\"uinput.cancel_pressed\"></transition>"
+        "\r\n      <data name=\"title\" expr=\"" + kNoticeTitleKey + "\"></data>"
+        "\r\n      <data name=\"description\" expr=\"" + kNoticeTextKey + "\"></data>"
+        "\r\n      <state id=\"" + kNoticeState + "_Ok\" desc=\"Common_Ok\" class=\"UIComponent\">"
+        "\r\n         <transition event=\"uinput.action_pressed\">"
+        "\r\n            <action expr=\"game.playSound('UI_MENU_SELECT')\"></action>"
+        "\r\n            <action expr=\"UI.DeactivateAndUnfocus(" + kNoticeState + ")\"></action>"
+        "\r\n         </transition>\r\n      </state>\r\n   </state>\r\n\r\n";
+    text.insert(at, box);
+    return true;
+}
+
 #else  // REXGLUE_HAS_XEO3_TARGET
 #include <rex/ppc/context.h>
+#include <string>
 #include "hooks_internal.h"
 
 void PhotoStillPrompts(PPCContext&, uint8_t*) {}
 void PhotoStillOnEvent(PPCContext&, uint8_t*) {}
 void PhotoStillTick(PPCContext&, uint8_t*) {}
+bool AmendPhotoDialog(std::string&) { return false; }
 #endif  // REXGLUE_HAS_XEO3_TARGET

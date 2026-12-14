@@ -47,6 +47,7 @@ constexpr uint32_t kDeviceRead = 24;        // vtable offset
 constexpr uint32_t kChunk = 4096;
 constexpr size_t kMaxText = 128 * 1024;     // the largest is Vinyls.sc.xml, ~62 KB
 constexpr const char* kVinylMenu = "tune/ui/garage/vinyls.sc.xml";
+constexpr const char* kPhotoDialog = "tune/ui/photo/dialog.sc.xml";
 constexpr uint32_t kPathRoom = 160;
 
 struct Served {
@@ -97,6 +98,13 @@ bool IsVinylMenu(const uint8_t* base, uint32_t name, uint32_t ext) {
     if (Lower(GuestString(base, ext)) != "xml") return false;
     const std::string full = Lower(GuestString(base, name));
     return full == "garage/vinyls.sc" || full == "garage/vinyls.sc.xml";
+}
+
+// photoalbum.sc.xml's <include src="photo/Dialog.sc">: EXPORT PHOTO adds its message box.
+bool IsPhotoDialog(const uint8_t* base, uint32_t name, uint32_t ext) {
+    if (Lower(GuestString(base, ext)) != "xml") return false;
+    const std::string full = Lower(GuestString(base, name));
+    return full == "photo/dialog.sc" || full == "photo/dialog.sc.xml";
 }
 
 // Calls a guest function on the thread's own register file, which comes back as
@@ -151,8 +159,10 @@ uint32_t OpenServed(const Served& served) {
 extern "C" REX_FUNC(rex_sub_821CA6A8) {
     const bool read_only = (ctx.r7.u32 & 0xFF) != 0;
     const bool vinyl_menu = read_only && IsVinylMenu(base, ctx.r4.u32, ctx.r5.u32);
+    const bool photo_dialog = read_only && IsPhotoDialog(base, ctx.r4.u32, ctx.r5.u32);
     const std::string path =
-        vinyl_menu ? std::string(kVinylMenu)
+        vinyl_menu     ? std::string(kVinylMenu)
+        : photo_dialog ? std::string(kPhotoDialog)
         : larecomp::settings::garage_menu_fixes.Get() && read_only
             ? WantedFix(base, ctx.r4.u32, ctx.r5.u32)
             : std::string();
@@ -171,7 +181,7 @@ extern "C" REX_FUNC(rex_sub_821CA6A8) {
     const PPCContext entry = ctx;  // the arguments, for a second open
     __imp__rex_sub_821CA6A8(ctx, base);
     const uint32_t original = ctx.r3.u32;
-    const bool new_file = !vinyl_menu && mc::garage_fixes::IsNewFile(path);
+    const bool new_file = !vinyl_menu && !photo_dialog && mc::garage_fixes::IsNewFile(path);
     if (new_file ? original != 0 : original == 0) return;
 
     std::string text;
@@ -183,7 +193,9 @@ extern "C" REX_FUNC(rex_sub_821CA6A8) {
             g_scratch = memory->SystemHeapAlloc(kChunk, 0x10);
         if (!g_scratch) return;  // the original is untouched, hand it over
         amended = ReadAll(base, original, text) &&
-                  (vinyl_menu ? AmendVinylMenu(text) : mc::garage_fixes::Apply(path, text));
+                  (vinyl_menu     ? AmendVinylMenu(text)
+                   : photo_dialog ? AmendPhotoDialog(text)
+                                  : mc::garage_fixes::Apply(path, text));
         // Read or not, this stream has moved: it is not handed to the game.
         CallGuest(kStreamClose, original);
     }
