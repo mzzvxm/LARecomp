@@ -26,22 +26,11 @@ class GarageSettings final : public rex::SettingOwner {
     "once so the shape library loads, then toggle ON; it fires once and flips back "
     "OFF. Used to build the image->vinyl decomposer's brush set.", rex::kDebugOnly);
 
-  REX_SETTING(bool, export_vinyl, false, "Export the current car's vinyl layers to a .vgp file in <exe dir>/vinyls/ "
-    "(auto-named vinyl_<car>_<timestamp>.vgp). Toggle ON while in the garage with "
-    "a car loaded; it fires once and flips back OFF. Share the file; import later.", rex::kDebugOnly);
-
   REX_SETTING(bool, extra_vinyl_layers, false, "Raise the front/rear BUMPER vinyl caps from 16 to 31 layers each "
     "(64/64/64/31/31). Top and side caps stay at 64 because MCLA's vinyl "
     "composite pipeline hard-caps a single surface at 64 layers (fixed-64 "
     "work-area buffers; >64 overflows and crashes). Bumpers stay <=64 and keep "
     "their 5-bit save field, so existing garage/online cars are 100% compatible.", rex::kRequiresRestart);
-
-  REX_SETTING(std::string, import_vinyl, "", "Import a .vgp vinyl package onto the current car. Type the file name (found "
-    "in <exe dir>/vinyls/, with or without the .vgp extension) and press Enter "
-    "while in the garage with a car loaded. It overwrites the car's current vinyl "
-    "layers and re-composites, then clears the field. Layers past the active "
-    "per-surface cap are dropped (enable extra_vinyl_layers first for 31 bumper "
-    "slots).", rex::kDebugOnly);
 
   REX_SETTING(bool, mod_bodykits, true, "Line N of a car's `body` part shows wide body kit N-1 (widebody, spoiler_wide, "
     "hood_wide, door_l_wide, door_r_wide, trunk_wide index N-1). Shipped cars only "
@@ -71,9 +60,7 @@ inline constexpr GarageSettings& g_garage = g_garage_storage.value;
 
 constinit inline auto& capture_vinyl_shapes = g_garage.capture_vinyl_shapes;
 constinit inline auto& dump_vinyl_shapes = g_garage.dump_vinyl_shapes;
-constinit inline auto& export_vinyl = g_garage.export_vinyl;
 constinit inline auto& extra_vinyl_layers = g_garage.extra_vinyl_layers;
-constinit inline auto& import_vinyl = g_garage.import_vinyl;
 constinit inline auto& mod_bodykits = g_garage.mod_bodykits;
 constinit inline auto& vinyl_auto_readback = g_garage.vinyl_auto_readback;
 constinit inline auto& vinyl_layers_per_frame = g_garage.vinyl_layers_per_frame;

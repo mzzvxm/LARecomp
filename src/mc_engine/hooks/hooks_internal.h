@@ -116,8 +116,6 @@ void UiSmoothNoteStep(uint32_t context, int64_t step_ns, int64_t period_ns);
 // vinyl.cpp
 void ApplyVinylLayerCaps();
 void TickVinylReadbackWindow();
-void ExportVinyl();
-void ImportVinyl(const std::string& name_in);
 
 // vinyl_shapes.cpp
 void DumpVinylShapes();
