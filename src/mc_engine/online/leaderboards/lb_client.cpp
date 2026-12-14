@@ -16,6 +16,8 @@
 #include "lb_store.h"
 #include "../rate_my_ride/rmr_client.h"
 #include "../rate_my_ride/rmr_net.h"
+#include "../rate_my_ride/rmr_target.h"
+#include "../online_platform.h"
 
 namespace lb::client {
 
@@ -81,11 +83,15 @@ Response RunLocal(const std::vector<uint8_t>& body, Op op) {
 
 Response Execute(const Target& target, const Request& req) {
   const std::vector<uint8_t> body = EncodeRequest(req);
-  if (!target.remote || g_no_service == Key(target)) return RunLocal(body, req.op);
+  const auto online = [] { return rmr::client::RemoteAllowed(larecomp::kOnlineAvailable &&
+      larecomp::cvar::GetFlagByName("mcla_online_enable") == "true"); };
+  if (!target.remote || !online() || g_no_service == Key(target)) return RunLocal(body, req.op);
 
   const int attempts = req.op == Op::kWrite ? kWriteAttempts : 1;
   Response resp;
+  resp.err = kConnection;
   for (int attempt = 1; attempt <= attempts; ++attempt) {
+    if (!online()) return resp;  // A previous attempt may already have reached the server.
     rmr::net::PostResult r = rmr::net::Post(target.host, target.port, kHttpPath, body,
                                             rmr::net::kConnectTimeoutMs, rmr::net::kIoTimeoutMs);
     if (r.transport_ok && r.status == 404) {
