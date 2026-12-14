@@ -24,6 +24,8 @@ std::atomic<bool> g_added{false};  // the dialog is in the UI system's list
 std::mutex g_mutex;
 std::string g_start_text;  // guarded: what the field starts with
 bool g_fresh = false;      // guarded: a new request is waiting
+const char* g_title = "";  // guarded
+int g_owner = 0;           // guarded: who asked
 std::string g_result;      // guarded
 bool g_has_result = false;  // guarded
 
@@ -53,6 +55,8 @@ protected:
                 pad_block_.Set(true);
                 focus_ = true;
                 leaving_ = false;
+                title_ = g_title;
+                settle_ = kSettleFrames;
             }
         }
         if (leaving_) {
@@ -72,7 +76,7 @@ protected:
             {"SAVE", "ENTER", mcla::ui::kPromptAccept},
             {"CANCEL", mcla::ui::CloseKeyLabel("rename window"), mcla::ui::kPromptBack}};
         bool save = false;
-        if (mcla::ui::BeginPanel("###larecomp_rename", "RENAME VEHICLE", mcla::ui::PanelIcon::kInfo,
+        if (mcla::ui::BeginPanel("###larecomp_rename", title_, mcla::ui::PanelIcon::kInfo,
                                  ImGuiWindowFlags_NoSavedSettings, prompts)) {
             if (focus_) ImGui::SetKeyboardFocusHere();
             focus_ = false;
@@ -89,10 +93,19 @@ protected:
         }
         const int clicked = mcla::ui::EndPanel();
 
+        // The press that opened the window (accept on a menu row) is not an answer:
+        // accept counts once it has been up for a few frames.
+        for (ImGuiKey key : {ImGuiKey_Enter, ImGuiKey_KeypadEnter, ImGuiKey_GamepadFaceDown})
+            if (ImGui::IsKeyDown(key) && settle_ > 0) settle_ = kSettleFrames;
+        if (settle_ > 0) {
+            --settle_;
+            save = false;
+        }
+
         const bool cancel = clicked == 1 || b_pressed || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
         if (cancel) {
             leaving_ = true;
-        } else if (save || clicked == 0) {
+        } else if (settle_ == 0 && (save || clicked == 0)) {
             const std::string name = vehicle_rename::Clean(text_);
             if (!name.empty()) {
                 std::lock_guard<std::mutex> lock(g_mutex);
@@ -125,6 +138,9 @@ private:
     char text_[vehicle_rename::kNameBytes] = {};
     bool focus_ = false;
     bool leaving_ = false;
+    static constexpr int kSettleFrames = 3;
+    const char* title_ = "";
+    int settle_ = 0;
 };
 
 }  // namespace
@@ -134,11 +150,13 @@ void StartVehicleRename(rex::ui::IUISystem& ui) {
     ui.AddDialog(std::make_unique<RenameDialog>());
 }
 
-void OpenVehicleRename(const std::string& current) {
+void OpenVehicleRename(const std::string& current, const char* title, int owner) {
     if (!g_added.load() || g_open.load()) return;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         g_start_text = current;
+        g_title = title;
+        g_owner = owner;
         g_fresh = true;
         g_has_result = false;
     }
@@ -147,10 +165,10 @@ void OpenVehicleRename(const std::string& current) {
 
 bool VehicleRenameCapturesInput() { return g_open.load(std::memory_order_relaxed); }
 
-bool TakeVehicleRename(std::string& name) {
+bool TakeVehicleRename(std::string& name, int owner) {
     if (g_open.load()) return false;  // not before the keys are up
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (!g_has_result) return false;
+    if (!g_has_result || g_owner != owner) return false;
     g_has_result = false;
     name = g_result;
     return true;
