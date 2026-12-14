@@ -712,6 +712,8 @@ void SourceChecks(const std::string& gpu) {
         "ao.cpp asks the G-buffer for the normal plane through GBuffer::Want, for the occlusion and the bounce light");
   Check(Has(cpp, "ao_gbuffer::Decide(") && Has(cpp, "ao_gbuffer::ChooseCamera(") && Has(cpp, "ao_gbuffer::RowsFromViewInverse(") && Has(cpp, "ao_gbuffer::RotationDifference("), "ao.cpp decides the frame with the header's rules");
   Check(Has(renderer, "ao_.SetGBuffer(&gbuffer_)"), "renderer.cpp gives the occlusion the G-buffer");
+  Check(Has(cpp, "frame.Has(gbuffer::kPlaneMaterial) && frame.CoversPicture(plan.render[0], plan.render[1])"),
+        "bounce apply accepts a material plane covering the picture");
 
   // the shared include: every consumer asks AoNormalAt, nobody else reconstructs
   Check(Has(common, "float3 AoNormalAt(") && Has(common, "#include \"gbuffer_common.hlsli\"") && Has(common, "float3 AoNormalFromImage("), "ao_common.hlsli: AoNormalAt picks the image or the depth, the old reconstruction stays");
@@ -759,6 +761,24 @@ int main(int argc, char** argv) {
       gpu = arg;
     }
   }
+  // The guest pads render targets; the old exact-size gate rejected these frames.
+  gb::GBufferFrame frame;
+  frame.valid = gb::PlaneBit(gb::kPlaneMaterial);
+  frame.slot[gb::kPlaneMaterial] = 3;
+  frame.width = 1920;
+  frame.height = 1104;
+  Check(frame.Has(gb::kPlaneMaterial) && !(frame.width == 1920 && frame.height == 1080),
+        "the old exact-size gate rejects the padded 1920x1104 material plane");
+  Check(frame.CoversPicture(1920, 1080), "padded height covers the picture");
+  frame.height = 1088;
+  Check(frame.CoversPicture(1920, 1080), "1088-line target covers 1080 lines");
+  frame.height = 1080;
+  Check(frame.CoversPicture(1920, 1080), "an exact target covers the picture");
+  frame.width = 1280;
+  frame.height = 736;
+  Check(frame.CoversPicture(1280, 720), "736-line target covers 720 lines");
+  Check(!frame.CoversPicture(1281, 720) && !frame.CoversPicture(1280, 737),
+        "a target short in either dimension does not cover the picture");
   RowChecks();
   PlaneChecks();
   PickChecks();
