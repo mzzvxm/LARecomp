@@ -68,7 +68,8 @@ class WorldSettings final : public rex::SettingOwner {
     "changes; a named sky pins that one and stops the automatic changes. 'real' "
     "follows the actual weather where you are, refreshed once an hour — it "
     "resolves your location from your IP through ipapi.co and reads the forecast "
-    "from open-meteo.com, so those two services see your IP while it is on. "
+    "from open-meteo.com. Both services see your IP; open-meteo also receives "
+    "your approximate location. "
     "Applies live.", rex::Allowed("game", "real", "nice", "cloudy", "stormy", "foggy"));
 
 };

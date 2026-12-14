@@ -7145,7 +7145,7 @@
   "type": "std::string",
   "default": "\"game\"",
   "category": "MCLA/World",
-  "help": "\"Force the weather. 'game' leaves it alone, including its own random \"\n    \"changes; a named sky pins that one and stops the automatic changes. 'real' \"\n    \"follows the actual weather where you are, refreshed once an hour \u2014 it \"\n    \"resolves your location from your IP through ipapi.co and reads the forecast \"\n    \"from open-meteo.com, so those two services see your IP while it is on. \"\n    \"Applies live.\"",
+  "help": "\"Force the weather. 'game' leaves it alone, including its own random \"\n    \"changes; a named sky pins that one and stops the automatic changes. 'real' \"\n    \"follows the actual weather where you are, refreshed once an hour \u2014 it \"\n    \"resolves your location from your IP through ipapi.co and reads the forecast \"\n    \"from open-meteo.com. Both services see your IP; open-meteo also receives \"\n    \"your approximate location. \"\n    \"Applies live.\"",
   "traits": [
    "rex::Allowed(\"game\", \"real\", \"nice\", \"cloudy\", \"stormy\", \"foggy\")"
   ],
