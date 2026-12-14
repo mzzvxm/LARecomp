@@ -21,6 +21,7 @@ namespace {
 // armed at alpha 1, and the alpha the renderer last applied.
 std::atomic<float> g_next_fade_seconds{0.0f};
 std::atomic<bool> g_armed{false};
+std::atomic<bool> g_hidden_for_still{false};
 std::atomic<float> g_shown{1.0f};
 
 double SecondsNow() {
@@ -34,6 +35,10 @@ void SetUiAlphaFade(float seconds) {
   g_next_fade_seconds.store(seconds > 0.0f ? seconds : 0.0f);
 }
 
+void HideUiForStill(bool hidden) {
+  g_hidden_for_still.store(hidden, std::memory_order_relaxed);
+}
+
 void ArmUiLayer(bool armed) {
   g_armed.store(armed, std::memory_order_relaxed);
 }
@@ -43,7 +48,9 @@ float UiAlpha() {
 }
 
 bool Renderer::ApplyUiFade() {
-  const float asked = ClampUiAlpha(larecomp::settings::mcla_cin_hud_alpha.Get());
+  const bool hidden = g_hidden_for_still.load(std::memory_order_relaxed);
+  layers_.SetUiHidden(hidden);
+  const float asked = hidden ? 0.0f : ClampUiAlpha(larecomp::settings::mcla_cin_hud_alpha.Get());
   const bool armed = g_armed.load(std::memory_order_relaxed);
   if (ui_fade_.AtRest(asked, armed, ui_fade_layers_)) {
     return false;  // at rest at 1: the game's frame, nothing asked for

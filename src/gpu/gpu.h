@@ -336,6 +336,9 @@ void ArmUiLayer(bool armed);
 // The alpha the present shows the game's UI at now, as the renderer last applied it (1: the game's
 // own frame; also 1 while the layers cannot be made).
 float UiAlpha();
+// Hide the whole UI layer, in a pause view too and whatever mcla_cin_hud_alpha says, while a still
+// without it is taken (hooks/photo_still.cpp). Any thread.
+void HideUiForStill(bool hidden);
 
 // UI thread, at app shutdown: stops the capture, disconnects the overlay passes,
 // stops the render thread (with a deadline), drains the GPU and releases its objects,

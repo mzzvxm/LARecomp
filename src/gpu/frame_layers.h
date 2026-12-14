@@ -322,7 +322,9 @@ class FrameLayers {
   // The alpha a consumer shows `frame`'s UI at: ui_alpha(), except that a pause view's frame (the
   // pause menu, the DEBUG menu, the race pause, the full map: the player's own menus) shows its UI
   // whole. What HdrScene::Compose and both frame generations read.
-  float UiAlphaFor(const Frame& frame) const { return ShownUiAlpha(frame.pause_view, ui_alpha_); }
+  float UiAlphaFor(const Frame& frame) const { return ui_hidden_ ? 0.0f : ShownUiAlpha(frame.pause_view, ui_alpha_); }
+  // A still without the UI (gpu.h HideUiForStill): no UI at all, a pause view's included.
+  void SetUiHidden(bool hidden) { ui_hidden_ = hidden; }
 
   bool DrawFrameGenerationImages(plume::RenderCommandList* list, PresentPass& present,
                                  const Frame& layer, const HostImage* float_scene,
@@ -467,6 +469,7 @@ class FrameLayers {
   uint64_t generation_ = 0;
   uint32_t idle_frames_ = 0;             // guest presents in a row without layers
   float ui_alpha_ = 1.0f;                // SetUiAlpha
+  bool ui_hidden_ = false;               // SetUiHidden
 
   std::array<bool, size_t(Cause::kCount)> cause_logged_{};
   std::unordered_set<uint64_t> blends_logged_;
