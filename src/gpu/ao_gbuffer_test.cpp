@@ -714,6 +714,17 @@ void SourceChecks(const std::string& gpu) {
   Check(Has(renderer, "ao_.SetGBuffer(&gbuffer_)"), "renderer.cpp gives the occlusion the G-buffer");
   Check(Has(cpp, "frame.Has(gbuffer::kPlaneMaterial) && frame.CoversPicture(plan.render[0], plan.render[1])"),
         "bounce apply accepts a material plane covering the picture");
+  Check(Has(apply, "const int2 pixel = int2(position.xy);") && Has(apply, "GiLoadMaterial(pixel, material_code - 1u)"),
+        "bounce material uses picture pixel coordinates");
+  std::string vpl, vpl_shader, composite;
+  Check(Slurp(gpu + "/vpl.cpp", &vpl) && Slurp(gpu + "/hlsl/vpl.hlsl", &vpl_shader) &&
+            Slurp(gpu + "/hlsl/light_composite.hlsl", &composite), "read virtual-light sources");
+  Check(Has(vpl, "gb.CoversPicture(sf.render[0], sf.render[1]) && gb.host_samples == samples"),
+        "virtual lights accept covering planes with matching samples");
+  Check(Has(vpl_shader, "clamp(base + int2(i, j), int2(0, 0), int2(v.sizes.xy) - 1)") &&
+            Has(vpl_shader, "Plane(v, v.guides.x, pixel)") &&
+            Has(composite, "all(int2(position.xy) < int2(v.sizes.xy))"),
+        "virtual-light picture reads avoid padding");
 
   // the shared include: every consumer asks AoNormalAt, nobody else reconstructs
   Check(Has(common, "float3 AoNormalAt(") && Has(common, "#include \"gbuffer_common.hlsli\"") && Has(common, "float3 AoNormalFromImage("), "ao_common.hlsli: AoNormalAt picks the image or the depth, the old reconstruction stays");

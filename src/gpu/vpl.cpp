@@ -602,7 +602,7 @@ bool VirtualBounce::Record(const ResolveCache::Summary& summary, plume::RenderCo
   uint32_t albedo = kNoSlot;
   if (planes && gbuffer_) {
     const auto& gb = gbuffer_->frame();
-    if (gb.width == sf.render[0] && gb.height == sf.render[1] && gb.host_samples == samples) {
+    if (gb.CoversPicture(sf.render[0], sf.render[1]) && gb.host_samples == samples) {
       if (gb.Has(gbuffer::kPlaneAlbedo)) albedo = gb.slot[gbuffer::kPlaneAlbedo];
       if (pbr_screen::Enabled() && gb.Has(gbuffer::kPlaneMaterial)) {
         in.right[3] = float(gb.slot[gbuffer::kPlaneMaterial] + 1u);
