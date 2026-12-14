@@ -309,6 +309,7 @@ extern "C" REX_FUNC(rex_sub_821FC588) {
     larecomp::UiPaletteTick(base);
     PartMenu_ScrollTick(base);  // the garage part list's scrollbar (hooks/part_menu.cpp)
     VehicleSortTick(ctx, base);     // a name typed for an owned car (hooks/vehicle_sort.cpp)
+    PhotoStillTick(ctx, base);      // EXPORT PHOTO in photo mode (hooks/photo_still.cpp)
     VinylExportTick(base);          // and one typed for a vinyl export (hooks/vinyl.cpp)
     larecomp::MenuMouseTick(base);  // the mouse in the menus: the pointer's hover / clicks / wheel (input/menu_mouse.cpp)
     ctx.r3.u64 = r3;
