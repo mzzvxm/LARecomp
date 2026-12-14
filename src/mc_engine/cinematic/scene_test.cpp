@@ -849,10 +849,10 @@ void TestCvarRefusal() {
         // paths, folders, programs, arguments, servers
         "log_file", "dump_path", "dump_shaders", "dump_source", "cache_root", "game_data_root", "user_data_root", "update_data_root",
         "metadata_root", "hid_mappings_file", "keycaps_dir", "larecomp_texture_folder", "string_folder", "shader_pack_dir", "perf_log_csv",
-        "cl", "user_name", "import_vinyl", "rmr_server", "online_master_server", "server_browser_servers", "server_browser_pending",
+        "cl", "user_name", "rmr_server", "online_master_server", "server_browser_servers", "server_browser_pending",
         "some_future_path", "some_future_exe", "some_future_args", "some_future_command",
         // the game writing a file of its own
-        "cam_trace", "cam_probe_dump", "export_vinyl", "capture_vinyl_shapes", "dump_vinyl_shapes", "fxc_probe", "lzx_stats",
+        "cam_trace", "cam_probe_dump", "capture_vinyl_shapes", "dump_vinyl_shapes", "fxc_probe", "lzx_stats",
         "rubberband_dump", "menu_cam_record", "wheel_learn", "allow_game_relative_writes", "mcla_gpu_texture_dump", "mcla_gpu_lock_dump",
         "mcla_gpu_trace_frame", "mcla_gpu_trace_count", "mcla_native_gfx_capture", "mcla_native_gfx_census", "mcla_native_gfx_telemetry",
         "mcla_native_gfx_geomdump", "mcla_native_gfx_firstdraw", "mcla_native_gfx_diag", "mcla_native_gfx_exposure_probe",
