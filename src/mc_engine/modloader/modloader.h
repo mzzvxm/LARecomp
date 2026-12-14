@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string_view>
+#include <vector>
 #include <system_error>
 
 #include "mod_paths.h"
@@ -83,6 +84,11 @@ std::filesystem::path ModRawFile(std::string_view archive_path);
 // its size in bytes, terminator included. Does nothing when the modloader is
 // inactive, when the archive is already listed, or when it would not fit.
 void AppendModArchiveTo(uint32_t buffer, size_t capacity);
+
+// Writes into a car config that asks for its rim by name (byte 0x844 past the
+// end of `catalog`) the rim's place in `catalog`. Returns it, or -1 with the
+// config untouched.
+int ResolveConfigRim(std::vector<uint8_t>& config, const std::vector<std::string>& catalog);
 
 // Renames a new car's driver animation name, in place, to the one it borrows
 // (its donor's unless parts.txt says `driver = <car>`). `buffer` is a guest
