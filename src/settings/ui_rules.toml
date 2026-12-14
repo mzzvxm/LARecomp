@@ -75,7 +75,7 @@ rt_city_choice.cases = [
   { value = "off" },
 ]
 renderer_choice = "live.renderer_choice ?? 'larecomp'"
-frame_gen_available = "live.frame_generation_choice_available ?? d.frame_gen_on"
+frame_gen_available = "(live.frame_generation_choice_available ?? d.frame_gen_on) && !(s.mcla_gpu_frame_generation == 'xess' && d.display_mode == 'fullscreen')"
 shown_per_rendered.cases = [
   { when = "s.mcla_gpu_frame_generation in ['dlss','xess']", value = { expr = "d.fg_multiplier" } },
   { value = 2 },
