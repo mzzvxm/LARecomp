@@ -765,6 +765,7 @@ values = [
 hidden_unless = "(live.frame_generation_multiplier_listed ?? (features.frame_generation.dlss_multiplier_max > 2)) || (d.xess_fg_supported && (features.frame_generation.xess_multiplier_max ?? 2) > 2)"
 states = [
   { when = "!(s.mcla_gpu_frame_generation in ['dlss','xess'])", enabled = false, reason = "Choose frame generation to change the multiplier." },
+  { when = "s.mcla_gpu_frame_generation == 'xess' && d.display_mode == 'fullscreen'", enabled = false, reason = "XeSS frame generation requires windowed or borderless display." },
   { when = "s.mcla_gpu_frame_generation == 'xess' && !d.xess_fg_eligible", enabled = false, reason = "XeSS frame generation is unavailable." },
 ]
 decode = "d.fg_multiplier"
