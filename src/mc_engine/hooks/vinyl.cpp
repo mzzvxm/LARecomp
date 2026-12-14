@@ -1,5 +1,6 @@
-// Car vinyls: the bumper layer caps and the GPU readback window the decal
-// texture needs outside the Vinyl Editor.
+// Car vinyls: the bumper layer caps, the GPU readback window the decal texture
+// needs outside the Vinyl Editor, and .vgp files as rows of the garage's
+// "Select Vinyl Package" list.
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include "settings/larecomp_settings.h"
@@ -23,6 +24,8 @@
 #include "hooks.h"
 #include "hooks_internal.h"
 #include "larecomp_log.h"
+#include "../menus/menu_items.h"
+#include "owned_cars.h"  // ShowroomGrowMenuElements
 #include "../online/online_common.h"  // shared guest-memory helpers (IsGuestPtr, ...)
 #include "larecomp_guest.h"
 
@@ -177,6 +180,362 @@ void Hook_CacheVinylPaint(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5, PPC
                           static_cast<uint32_t>(r3.u64), static_cast<uint32_t>(r4.u64),
                           static_cast<uint32_t>(r5.u64), static_cast<uint32_t>(r6.u64));
     }
+}
+
+namespace {
+
+constexpr uint32_t kVgpMagic = 0x47565852;  // "RXVG"
+constexpr uint32_t kVgpVersion = 1;
+constexpr uint32_t kVinylSurfaces = 5;
+constexpr uint32_t kLayerStride = 20;
+constexpr uint32_t kCapsTable = 0x820510B0;
+constexpr uint32_t kOffsetsTable = 0x827E9770;
+
+// The guest-memory helpers (IsGuestPtr, GuestRead/Write*, GuestCStr) moved to
+// online/online_common.cpp so the online translation units can link them too;
+// online_common.h (included above) declares them. They keep external linkage.
+
+struct VgpLayer {
+    uint32_t idx;
+    uint8_t bytes[kLayerStride];
+};
+
+struct VgpPackage {
+    std::string car;  // the car it was exported from
+    std::vector<VgpLayer> layers[kVinylSurfaces];
+};
+
+// Whether a layer names a shape the game has. A file that holds anything else
+// (an export taken from memory that was no longer the car's) crashes the regen.
+// The library's counts are checked once it is loaded (0x8288DFC4; lib+0 vector
+// shapes, lib+12+4*category bitmap shapes, the index being category*1000+local).
+bool LayerShapeValid(const uint8_t* layer) {
+    const uint32_t shape = (uint32_t(layer[16]) << 8) | layer[17];
+    const uint8_t vector = layer[19];
+    if (shape == 0xFFFF) return true;  // empty
+    if (vector > 1) return false;
+    if (!vector && shape / 1000 >= 23) return false;
+
+    auto* mem = larecomp::guest::AddressSpace();
+    const uint32_t lib = mem ? GuestRead32(mem, 0x8288DFC4) : 0;
+    if (!IsGuestPtr(lib)) return true;
+    const uint32_t count = GuestRead32(mem, vector ? lib : lib + 12 + 4 * (shape / 1000));
+    return !count || (vector ? shape : shape % 1000) < count;
+}
+
+// Reads a .vgp: header ints little-endian, layer bytes as they sit in guest memory.
+bool ReadVgp(const std::filesystem::path& file, VgpPackage& out) {
+    std::ifstream in(file, std::ios::binary);
+    std::vector<uint8_t> buf((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const auto u8 = file.filename().u8string();
+    const std::string shown(u8.begin(), u8.end());
+    size_t o = 0;
+    auto rd32 = [&](uint32_t& v) -> bool {
+        if (o + 4 > buf.size()) return false;
+        v = uint32_t(buf[o]) | (uint32_t(buf[o + 1]) << 8) | (uint32_t(buf[o + 2]) << 16) |
+            (uint32_t(buf[o + 3]) << 24);
+        o += 4;
+        return true;
+    };
+
+    uint32_t magic = 0, ver = 0, nlen = 0, nsurf = 0;
+    if (!rd32(magic) || magic != kVgpMagic) {
+        LARECOMP_APP_ERROR("[Vinyl] {} is not a RexGlue .vgp (bad magic).", shown);
+        return false;
+    }
+    rd32(ver);
+    if (ver != kVgpVersion)
+        LARECOMP_APP_INFO("[Vinyl] {}: file format v{} (reader is v{}); reading anyway.", shown, ver,
+                          kVgpVersion);
+    if (!rd32(nlen) || nlen > buf.size() - o) {
+        LARECOMP_APP_ERROR("[Vinyl] {} is truncated.", shown);
+        return false;
+    }
+    out.car.assign(reinterpret_cast<const char*>(buf.data() + o), nlen);
+    o += nlen;
+    if (!rd32(nsurf) || nsurf != kVinylSurfaces) {
+        LARECOMP_APP_ERROR("[Vinyl] {}: unexpected surface count ({}).", shown, nsurf);
+        return false;
+    }
+
+    // Per surface: {cap, used, [localIdx u32 + 20 raw bytes]...}. The file's cap is
+    // not used; layers are placed by the live caps.
+    for (uint32_t s = 0; s < kVinylSurfaces; ++s) {
+        uint32_t fcap = 0, used = 0;
+        if (!rd32(fcap) || !rd32(used)) {
+            LARECOMP_APP_ERROR("[Vinyl] {}: truncated surface {}.", shown, s);
+            return false;
+        }
+        for (uint32_t i = 0; i < used; ++i) {
+            VgpLayer layer;
+            if (!rd32(layer.idx) || o + kLayerStride > buf.size()) {
+                LARECOMP_APP_ERROR("[Vinyl] {}: truncated layer data (surface {}).", shown, s);
+                return false;
+            }
+            std::memcpy(layer.bytes, buf.data() + o, kLayerStride);
+            o += kLayerStride;
+            if (!LayerShapeValid(layer.bytes)) {
+                LARECOMP_APP_ERROR("[Vinyl] {} is damaged (surface {}, layer {}); not used.", shown,
+                                   s, layer.idx);
+                return false;
+            }
+            out.layers[s].push_back(layer);
+        }
+    }
+    return true;
+}
+
+}  // namespace
+
+// ===========================================================================
+// .vgp rows in the garage's "Select Vinyl Package" list
+// ===========================================================================
+//
+//   sub_826A6BB0  CreateVinylPresetMenu: enables one Dynamic child of the
+//                 Vinyl_Preset_Selection state per package (the game's own, then
+//                 the save's three). The XML holds 50 of them, and the game's
+//                 packages take most: AmendVinylMenu adds kExtraRows as the
+//                 game reads tune/ui/garage/Vinyls.sc.xml at boot
+//                 (gameplay/garage_fixes_open.cpp). The garage movie draws 70
+//                 rows of a list until its array is grown.
+//   sub_826A2520  LoadPresetVinyl: reads the highlighted row's "userdefined"
+//                 value (< 0 one of the game's, 0..2 a save slot).
+//   sub_8269CA20  applies a save-slot block to the current car and starts the
+//                 regen: u8 used, then the 288 layers by absolute slot at +4.
+//
+// The files get the values from kFileRow up. They are read when the list is
+// built, so a row that is shown can always be applied: the screen that follows
+// waits for the regen and has no way out without one.
+
+REX_EXTERN(__imp__rex_sub_826A6BB0);
+REX_EXTERN(__imp__rex_sub_826A2520);
+REX_EXTERN(__imp__rex_sub_821FA230);  // mcUIManager::FindElement(name)
+REX_EXTERN(__imp__rex_sub_8268DB80);  // state: enable and return the next free Dynamic child
+REX_EXTERN(__imp__rex_sub_8268DA78);  // state: (name, create) data value {type, value}
+REX_EXTERN(__imp__rex_sub_8263B860);  // state: set the visible text from a string-table key
+REX_EXTERN(__imp__rex_sub_8269CA20);  // apply a save-slot vinyl block
+
+namespace {
+
+constexpr uint32_t kPresetListName = 0x820B9E14;  // "Vinyl_Preset_Selection"
+constexpr uint32_t kUserDefinedName = 0x820B9878;  // "userdefined"
+constexpr uint32_t kGarageRow = 39348;       // highlighted row, -1 = none
+constexpr uint32_t kGarageRowState = 39352;  // its state
+constexpr uint32_t kGarageLoaded = 57712;    // the game's loader writes 2 when done
+constexpr uint32_t kFileRow = 100;
+constexpr uint32_t kXmlRows = 50;     // Dynamic children in the game's XML
+constexpr uint32_t kExtraRows = 100;  // added by AmendVinylMenu
+constexpr uint32_t kListRows = kXmlRows + kExtraRows;
+constexpr uint32_t kMovieRows = 70;
+constexpr uint32_t kMaxFileRows = kExtraRows;
+constexpr uint32_t kRowKeyBytes = 16;
+constexpr size_t kRowLabelBytes = 36;
+constexpr uint32_t kBlockLayers = 288;
+constexpr uint32_t kBlockBytes = 4 + kBlockLayers * kLayerStride;
+
+// Game thread only.
+std::vector<VgpPackage> g_packages;
+uint32_t g_row_keys = 0;
+uint32_t g_block = 0;
+
+// A row holds one line: a longer text wraps over the row below. An exported file
+// (vinyl_<car>_<YYYYMMDD>_<HHMMSS>) is shown as "<car>  <day> <month> <time>";
+// any other name as it is, '_' read as a space. Either is cut to fit.
+std::string RowLabel(const std::filesystem::path& file) {
+    const auto u8 = file.stem().u8string();
+    std::string name(u8.begin(), u8.end());
+
+    std::string date;
+    constexpr size_t kStampBytes = 16;  // "_YYYYMMDD_HHMMSS"
+    if (name.size() > kStampBytes) {
+        const std::string stamp = name.substr(name.size() - kStampBytes);
+        bool ok = stamp[0] == '_' && stamp[9] == '_';
+        for (size_t i = 1; ok && i < kStampBytes; ++i)
+            if (i != 9) ok = std::isdigit(static_cast<unsigned char>(stamp[i])) != 0;
+        const int month = ok ? (stamp[5] - '0') * 10 + (stamp[6] - '0') : 0;
+        if (month >= 1 && month <= 12) {
+            static constexpr const char* kMonths[12] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN",
+                                                        "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
+            date = "  " + stamp.substr(7, 2) + " " + kMonths[month - 1] + " " + stamp.substr(10, 2) +
+                   ":" + stamp.substr(12, 2);
+            name.resize(name.size() - kStampBytes);
+            for (const char* prefix : {"vinyl_", "vp_"})
+                if (name.rfind(prefix, 0) == 0) name.erase(0, std::strlen(prefix));
+        }
+    }
+
+    std::string label;
+    for (char c : name) {
+        if (c == '<' || c == '>') continue;  // '<' starts a table tag
+        if (c == '_') c = ' ';
+        if (c == ' ' && (label.empty() || label.back() == ' ')) continue;
+        label += c;
+    }
+    const size_t room = kRowLabelBytes - date.size();
+    if (label.size() > room) {
+        size_t cut = room - 2;
+        while (cut && (static_cast<uint8_t>(label[cut]) & 0xC0) == 0x80) --cut;
+        label.resize(cut);
+        label += "..";
+    }
+    while (!label.empty() && label.back() == ' ') label.pop_back();
+    return label + date;
+}
+
+std::vector<std::filesystem::path> ListVgpFiles() {
+    std::vector<std::filesystem::path> files;
+    std::error_code ec;
+    const std::filesystem::path dir = std::filesystem::current_path(ec) / "vinyls";
+    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+        if (it->path().extension() == ".vgp") files.push_back(it->path());
+    // Oldest first: what was just exported or dropped in is the last row, one
+    // step up from the top of the list.
+    std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> dated;
+    for (auto& file : files) {
+        std::error_code time_ec;
+        dated.emplace_back(std::filesystem::last_write_time(file, time_ec), std::move(file));
+    }
+    std::sort(dated.begin(), dated.end(), [](const auto& a, const auto& b) {
+        return a.first != b.first ? a.first < b.first : a.second < b.second;
+    });
+    files.clear();
+    for (auto& entry : dated) files.push_back(std::move(entry.second));
+    return files;
+}
+
+void AppendVgpRows(PPCContext& ctx, uint8_t* base) {
+    using larecomp::guest::Call;
+    g_packages.clear();
+    const uint32_t list = Call<uint32_t>(__imp__rex_sub_821FA230, kPresetListName);
+    if (!list) return;
+    if (!g_row_keys) {
+        auto* memory = larecomp::guest::AddressSpace();
+        g_row_keys = memory ? memory->SystemHeapAlloc(kRowKeyBytes * kMaxFileRows, 16) : 0;
+        if (!g_row_keys) return;
+    }
+
+    const auto files = ListVgpFiles();
+    if (!files.empty()) {
+        static_assert(kListRows > kMovieRows);
+        const auto r3 = ctx.r3.u64;
+        const int32_t elements = ShowroomGrowMenuElements(ctx, base, "GARAGEMOVIE", kListRows);
+        ctx.r3.u64 = r3;
+        if (elements < int32_t(kListRows))
+            LARECOMP_APP_ERROR("[Vinyl] Package list: the movie holds {} rows of {}.", elements,
+                               kListRows);
+    }
+    size_t left_out = 0;
+    for (const auto& file : files) {
+        VgpPackage package;
+        if (!ReadVgp(file, package)) continue;
+        const uint32_t row = uint32_t(g_packages.size());
+        const uint32_t state =
+            row < kMaxFileRows ? Call<uint32_t>(__imp__rex_sub_8268DB80, list) : 0;
+        if (!state) {
+            ++left_out;
+            continue;
+        }
+
+        char key[kRowKeyBytes] = {};
+        std::snprintf(key, sizeof(key), "LAR_VGP_%03u", row);
+        std::memcpy(base + g_row_keys + kRowKeyBytes * row, key, sizeof(key));
+        mcla_menu::SetGameText(key, RowLabel(file).c_str());
+        Call<void>(__imp__rex_sub_8263B860, state, g_row_keys + kRowKeyBytes * row);
+
+        const uint32_t value =
+            Call<uint32_t>(__imp__rex_sub_8268DA78, state, kUserDefinedName, 0);
+        if (value) {
+            WriteGuestU32(base, value + 0, 1);  // integer
+            WriteGuestU32(base, value + 4, kFileRow + row);
+        }
+        g_packages.push_back(std::move(package));
+    }
+    LARECOMP_APP_INFO("[Vinyl] Package list: {} of {} .vgp file(s) shown.", g_packages.size(),
+                      files.size());
+    if (left_out)
+        LARECOMP_APP_INFO("[Vinyl] Package list full: {} .vgp file(s) not shown.", left_out);
+}
+
+uint32_t EnsureBlock() {
+    if (!g_block) {
+        auto* memory = larecomp::guest::AddressSpace();
+        g_block = memory ? memory->SystemHeapAlloc(kBlockBytes, 16) : 0;
+    }
+    return g_block;
+}
+
+bool ApplyVgpPackage(uint8_t* base, const VgpPackage& package) {
+    if (!EnsureBlock()) return false;
+    std::memset(base + g_block, 0, kBlockBytes);
+    base[g_block] = 1;
+    for (uint32_t slot = 0; slot < kBlockLayers; ++slot)  // shape 0xFFFF = empty
+        std::memset(base + g_block + 4 + kLayerStride * slot + 16, 0xFF, 2);
+
+    uint32_t written = 0, dropped = 0;
+    for (uint32_t s = 0; s < kVinylSurfaces; ++s) {
+        const uint32_t cap = ReadGuestU32(base, kCapsTable + s * 4);
+        const uint32_t off = ReadGuestU32(base, kOffsetsTable + s * 4);
+        for (const auto& layer : package.layers[s]) {
+            if (layer.idx >= cap || off + layer.idx >= kBlockLayers) {
+                ++dropped;
+                continue;
+            }
+            std::memcpy(base + g_block + 4 + kLayerStride * (off + layer.idx), layer.bytes,
+                        kLayerStride);
+            ++written;
+        }
+    }
+    larecomp::guest::Call<void>(__imp__rex_sub_8269CA20, g_block);
+    LARECOMP_APP_INFO("[Vinyl] Applied {} layers ({} over-cap dropped), made for '{}'.", written,
+                      dropped, package.car);
+    return true;
+}
+
+}  // namespace
+
+// Appends kExtraRows copies of the list's last row to the menu's XML, each with
+// the next index. False, and nothing changed, if the text is not the game's.
+bool AmendVinylMenu(std::string& text) {
+    const size_t list = text.find("id=\"Vinyl_Preset_Selection\"");
+    if (list == std::string::npos) return false;
+    const std::string last = "garage.SetVinylPresetIndex(" + std::to_string(kXmlRows - 1) + ")";
+    const size_t row = text.find(last, list);
+    if (row == std::string::npos) return false;
+    constexpr const char* kClose = "</state>";
+    size_t at = text.find(kClose, row);
+    if (at == std::string::npos) return false;
+    at += std::strlen(kClose);
+
+    std::string rows;
+    for (uint32_t i = kXmlRows; i < kListRows; ++i)
+        rows += "\r\n    <state type=\"Dynamic\">\r\n      <onenter expr=\"garage.SetVinylPresetIndex(" +
+                std::to_string(i) +
+                ")\"></onenter>\r\n      <data name=\"userdefined\" expr=\"-1\"></data>\r\n    </state>";
+    text.insert(at, rows);
+    return true;
+}
+
+extern "C" REX_FUNC(rex_sub_826A6BB0) {
+    __imp__rex_sub_826A6BB0(ctx, base);
+    AppendVgpRows(ctx, base);
+}
+
+extern "C" REX_FUNC(rex_sub_826A2520) {
+    const uint32_t garage = ctx.r3.u32;
+    if (ReadGuestU32(base, garage + kGarageRow) != 0xFFFFFFFFu) {
+        const uint32_t state = ReadGuestU32(base, garage + kGarageRowState);
+        const uint32_t value = state ? larecomp::guest::Call<uint32_t>(__imp__rex_sub_8268DA78,
+                                                                       state, kUserDefinedName, 0)
+                                     : 0;
+        const uint32_t user = value ? ReadGuestU32(base, value + 4) : 0;
+        // A negative value (one of the game's) reads as a large unsigned one.
+        if (user >= kFileRow && user - kFileRow < g_packages.size() &&
+            ApplyVgpPackage(base, g_packages[user - kFileRow])) {
+            WriteGuestU32(base, garage + kGarageLoaded, 2);
+            return;
+        }
+    }
+    __imp__rex_sub_826A2520(ctx, base);
 }
 #else // REXGLUE_HAS_XEO3_TARGET
 // XEO3 stubs: empty implementations so the linker resolves codegen calls.
