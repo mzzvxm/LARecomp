@@ -362,6 +362,16 @@ constexpr uint32_t kExportPreset = 3;       // one past the save's three
 constexpr uint32_t kPlayers = 0x82874374;
 constexpr int kNameWindow = 1;              // our requests to the rename window
 constexpr const char* kExportKey = "LAR_VGP_EXPORT";
+// The message box AmendVinylMenu adds, and the string-table keys it reads.
+constexpr const char* kNoticeState = "LarVinylExport";
+constexpr const char* kNoticeTitleKey = "LAR_VGP_NOTICE_TITLE";
+constexpr const char* kNoticeTextKey = "LAR_VGP_NOTICE_TEXT";
+constexpr uint32_t kUiManagerPtr = 0x8286D804;
+constexpr uint32_t kFindStateFn = 0x82691650;  // (hsm, name) -> state
+// UI.ActivateAndFocus(state) is three calls on the state (online/car_guard.cpp).
+constexpr uint32_t kStateActivate = 108;
+constexpr uint32_t kStateFocus = 64;
+constexpr uint32_t kStateShow = 96;
 
 // Game thread only.
 std::vector<VgpPackage> g_packages;
@@ -524,6 +534,40 @@ bool ApplyVgpPackage(uint8_t* base, const VgpPackage& package) {
 // The .vgp bytes of the car on screen, waiting for a name. Game thread only.
 std::vector<uint8_t> g_export;
 
+// What the box is to say, shown on the next UI tick. Game thread only.
+std::string g_notice;
+
+template <typename... Args>
+uint32_t CallAt(uint32_t address, Args... args) {
+    auto* rt = REX_RUNTIME();
+    PPCFunc* fn = rt ? rt->FindFunction(address).value_or(nullptr) : nullptr;
+    return fn ? larecomp::guest::Call<uint32_t>(fn, static_cast<uint32_t>(args)...) : 0;
+}
+
+void ShowNotice(uint8_t* base, const std::string& text) {
+    static uint32_t name = 0;
+    if (!name) {
+        auto* mem = larecomp::guest::AddressSpace();
+        name = mem ? mem->SystemHeapAlloc(32, 16) : 0;
+        if (!name) return;
+        std::snprintf(reinterpret_cast<char*>(base + name), 32, "%s", kNoticeState);
+    }
+    mcla_menu::SetGameText(kNoticeTitleKey, "VINYL EXPORT");
+    mcla_menu::SetGameText(kNoticeTextKey, text.substr(0, 127).c_str());
+
+    const uint32_t ui = ReadGuestU32(base, kUiManagerPtr);
+    const uint32_t nav = ui ? ReadGuestU32(base, ui + 52) : 0;
+    const uint32_t state = nav ? CallAt(kFindStateFn, nav + 4, name) : 0;
+    if (!state) {
+        LARECOMP_APP_ERROR("[Vinyl] Export: no message box to show \"{}\" in.", text);
+        return;
+    }
+    const uint32_t vtbl = ReadGuestU32(base, state);
+    CallAt(ReadGuestU32(base, vtbl + kStateActivate), state);
+    CallAt(ReadGuestU32(base, vtbl + kStateFocus), state, 1u);
+    CallAt(ReadGuestU32(base, vtbl + kStateShow), state, 1u);
+}
+
 // Takes the current car's layers and asks for a name.
 void StartExport(uint8_t* base) {
     using larecomp::guest::Call;
@@ -583,6 +627,7 @@ void StartExport(uint8_t* base) {
                       per_surface[4], unknown);
     if (!total) {
         LARECOMP_APP_INFO("[Vinyl] Export: the car has no vinyls.");
+        g_notice = "THIS CAR HAS NO VINYLS.";
         return;
     }
     g_export = std::move(out);
@@ -610,15 +655,18 @@ void WriteExport(std::string name) {
     f.write(reinterpret_cast<const char*>(g_export.data()),
             static_cast<std::streamsize>(g_export.size()));
     f.close();
-    if (!f)
+    if (!f) {
         LARECOMP_APP_ERROR("[Vinyl] Export: could not write {}.", file.string());
-    else
+        g_notice = "COULD NOT SAVE THE FILE.";
+    } else {
         LARECOMP_APP_INFO("[Vinyl] Exported to {}", file.string());
+        g_notice = "EXPORT SAVED!\r" + file.filename().string();
+    }
 }
 
 }  // namespace
 
-void VinylExportTick(uint8_t*) {
+void VinylExportTick(uint8_t* base) {
     // The row's text: put back now and then, a language switch rebuilds the table.
     static uint32_t frame = 0;
     if (frame++ % 30 == 0) mcla_menu::SetGameText(kExportKey, "EXPORT TO FILE");
@@ -627,6 +675,11 @@ void VinylExportTick(uint8_t*) {
     if (!g_export.empty() && larecomp::TakeVehicleRename(name, kNameWindow)) {
         WriteExport(name);
         g_export.clear();
+    }
+    if (!g_notice.empty()) {
+        const std::string text = std::move(g_notice);
+        g_notice.clear();
+        ShowNotice(base, text);
     }
 }
 
@@ -660,6 +713,24 @@ bool AmendVinylMenu(std::string& text) {
             at = text.find(kClose, text.find(last, text.find("id=\"Vinyl_Preset_Selection\""))) +
                  std::strlen(kClose);
         }
+    }
+
+    // The export's message box, beside the game's own vinyl error boxes.
+    const size_t box = text.find("<state id=\"VinylPasteError\"");
+    if (box != std::string::npos) {
+        const std::string box_xml =
+            std::string("<state id=\"") + kNoticeState + "\" class=\"UIMessageBox\">"
+            "\r\n    <transition event=\"uinput.cancel_pressed\"></transition>"
+            "\r\n    <data name=\"title\" expr=\"" + kNoticeTitleKey + "\"></data>"
+            "\r\n    <data name=\"description\" expr=\"" + kNoticeTextKey + "\"></data>"
+            "\r\n    <state id=\"" + kNoticeState + "_Ok\" desc=\"Common_Ok\" class=\"UIComponent\">"
+            "\r\n      <transition event=\"uinput.action_pressed\">"
+            "\r\n        <action expr=\"game.playSound('UI_MENU_SELECT')\"></action>"
+            "\r\n        <action expr=\"UI.DeactivateAndUnfocus(" + kNoticeState + ")\"></action>"
+            "\r\n      </transition>\r\n    </state>\r\n  </state>\r\n\r\n  ";
+        text.insert(box, box_xml);
+        at = text.find(kClose, text.find(last, text.find("id=\"Vinyl_Preset_Selection\""))) +
+             std::strlen(kClose);
     }
 
     std::string rows;
