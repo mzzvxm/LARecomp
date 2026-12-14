@@ -74,6 +74,19 @@ std::atomic<uint32_t> g_raw[kMaxRaw] = {};
 std::atomic<int> g_raw_count{0};
 thread_local int t_raw_depth = 0;
 
+// The game's own clips whose color is a value the player is choosing, set by
+// Color.setRGB: the color picker's saturation/value square and the swatches of
+// the garage and vinyl editor. A theme must not recolor them.
+bool ShowsPlayerColor(const uint8_t* base, uint32_t inst) {
+    const uint32_t name = ReadGuestU32(base, inst + kInstName);
+    if (!Plausible(name)) return false;
+    const char first = char(base[name]);
+    if (first != 'c' && first != 's' && first != 'a') return false;
+    return NameIs(base, name, "colorpicker_colbg") || NameIs(base, name, "simple_swatche") ||
+           NameIs(base, name, "all_swatches") ||
+           std::memcmp(base + name, "swatches", 8) == 0;
+}
+
 }  // namespace
 
 bool FindMovie(const uint8_t* base, const char* name, Movie& out) {
@@ -271,7 +284,8 @@ bool DrawingRaw() { return t_raw_depth > 0; }
 // hooks/ui_theme.cpp leaves the colors they were given alone.
 extern "C" REX_FUNC(rex_sub_825FB348) {
     using namespace larecomp::swf;
-    bool raw = false;
+    // The game's clips showing a color the player is choosing count as ours.
+    bool raw = ShowsPlayerColor(base, ctx.r3.u32);
     const int n = g_raw_count.load(std::memory_order_acquire);
     for (int i = 0; i < n && !raw; ++i)
         raw = g_raw[i].load(std::memory_order_relaxed) == ctx.r3.u32;
