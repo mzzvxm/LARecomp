@@ -265,6 +265,14 @@ bool NoisyEvent(const std::string& ev) {
 }  // namespace
 
 // TakePicture (phase 6) until the grab is done (phase 3).
+// Photo mode itself (the "SnapShot" state) with no message box over it.
+bool PhotoSnapShotInFront(const uint8_t* base) {
+    const uint32_t nav = Navigator(base);
+    if (!nav || R32(base, nav + kNavLayerCount)) return false;
+    const uint32_t state = FindState(base, nav + 4, "SnapShot");
+    return state && (R32(base, state + kStateFlags) & kStateActive);
+}
+
 bool PhotoCaptureInProgress(const uint8_t* base) {
     const uint32_t state = g_album_ui_state.load(std::memory_order_relaxed);
     if (!state) return false;
@@ -358,6 +366,7 @@ extern "C" REX_FUNC(rex_sub_8221F160) {
             MC_INFO("[photo-ui] dispatch {} layers={}", ev, LayerFifo(base, machine - 4));
     }
     if (int8_t(ctx.r7.u8) == 0) VehicleSortOnEvent(ctx, base);
+    if (int8_t(ctx.r7.u8) == 0) PhotoStillOnEvent(ctx, base);
     __imp__rex_sub_8221F160(ctx, base);
 }
 
