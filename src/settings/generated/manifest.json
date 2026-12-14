@@ -9503,28 +9503,6 @@
   "comments": [],
   "pp_depth": 0
  },
- "export_vinyl": {
-  "type": "bool",
-  "default": "false",
-  "category": "MCLA/Garage",
-  "help": "\"Export the current car's vinyl layers to a .vgp file in <exe dir>/vinyls/ \"\n    \"(auto-named vinyl_<car>_<timestamp>.vgp). Toggle ON while in the garage with \"\n    \"a car loaded; it fires once and flips back OFF. Share the file; import later.\"",
-  "traits": [
-   "rex::kDebugOnly"
-  ],
-  "comments": [],
-  "pp_depth": 0
- },
- "import_vinyl": {
-  "type": "std::string",
-  "default": "\"\"",
-  "category": "MCLA/Garage",
-  "help": "\"Import a .vgp vinyl package onto the current car. Type the file name (found \"\n    \"in <exe dir>/vinyls/, with or without the .vgp extension) and press Enter \"\n    \"while in the garage with a car loaded. It overwrites the car's current vinyl \"\n    \"layers and re-composites, then clears the field. Layers past the active \"\n    \"per-surface cap are dropped (enable extra_vinyl_layers first for 31 bumper \"\n    \"slots).\"",
-  "traits": [
-   "rex::kDebugOnly"
-  ],
-  "comments": [],
-  "pp_depth": 0
- },
  "vinyl_auto_readback": {
   "type": "bool",
   "default": "true",

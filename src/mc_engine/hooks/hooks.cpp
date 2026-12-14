@@ -53,17 +53,6 @@ void InitHooks() {
 
     ApplyVinylLayerCaps();
 
-    // export_vinyl acts as a button: toggling it ON runs the export, then it
-    // flips back OFF so it can be triggered again.
-    larecomp::cvar::RegisterChangeCallback("export_vinyl",
-        [](std::string_view name, std::string_view new_value) {
-            if (new_value == "true" || new_value == "1") {
-                ExportVinyl();
-                larecomp::cvar::SetFlagByName("export_vinyl", "false");
-            }
-        }
-    );
-
     // cam_probe_mark / cam_probe_dump: buttons — snapshot the gameplay camera
     // and diff it, to find what the look-around actually moves. Same
     // flip-back-off shape as the dumps below.
@@ -105,16 +94,6 @@ void InitHooks() {
                 DumpRubberBandTuning();
                 larecomp::cvar::SetFlagByName("rubberband_dump", "false");
             }
-        }
-    );
-
-    // import_vinyl: type a .vgp file name + Enter to apply it, then the field
-    // clears itself. The empty write re-fires this callback, hence the guard.
-    larecomp::cvar::RegisterChangeCallback("import_vinyl",
-        [](std::string_view name, std::string_view new_value) {
-            if (new_value.empty()) return;
-            ImportVinyl(std::string(new_value));
-            larecomp::cvar::SetFlagByName("import_vinyl", "");
         }
     );
 
