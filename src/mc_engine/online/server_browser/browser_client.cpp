@@ -10,6 +10,7 @@
 #include "settings/larecomp_settings.h"
 
 #include "../relay_info.h"
+#include "../online_platform.h"
 
 // The network side (who is asked, how, what the answers mean) is browser_query.cpp, shared with
 // larecomp_online_tool; this file is the game's: it reads the three addresses from the settings and keeps the
@@ -83,6 +84,12 @@ void Worker(std::shared_ptr<Client::State> st) {
         {
             std::lock_guard<std::mutex> lk(st->mutex);
             known = st->icon_crcs;
+        }
+        if (!larecomp::kOnlineAvailable || larecomp::cvar::GetFlagByName("mcla_online_enable") != "true") {
+            std::lock_guard<std::mutex> lk(st->mutex);
+            st->snapshot.refreshing = false;
+            ++st->snapshot.generation;
+            continue;
         }
         Collected got = Collect(sources, Options{}, known);
         std::vector<ServerView>& results = got.servers;
