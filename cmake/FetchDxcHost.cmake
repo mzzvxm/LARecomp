@@ -36,9 +36,27 @@ if(LARECOMP_DXC_HOST_DIR)
     elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND EXISTS "${LARECOMP_DXC_HOST_DIR}/bin/dxc"
            AND EXISTS "${LARECOMP_DXC_HOST_DIR}/lib/libdxcompiler.so")
         set(_dxch_tool "LD_LIBRARY_PATH=${LARECOMP_DXC_HOST_DIR}/lib" "${LARECOMP_DXC_HOST_DIR}/bin/dxc")
+    elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin" AND EXISTS "${LARECOMP_DXC_HOST_DIR}/bin/dxc"
+           AND EXISTS "${LARECOMP_DXC_HOST_DIR}/lib/libdxcompiler.dylib")
+        set(_dxch_tool "DYLD_LIBRARY_PATH=${LARECOMP_DXC_HOST_DIR}/lib" "${LARECOMP_DXC_HOST_DIR}/bin/dxc")
+    elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
+        message(FATAL_ERROR "DXC: LARECOMP_DXC_HOST_DIR must contain bin/dxc and lib/libdxcompiler.dylib")
     else()
         message(WARNING "DXC: LARECOMP_DXC_HOST_DIR=${LARECOMP_DXC_HOST_DIR} holds no compiler for this host")
     endif()
+elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    # The setup-built library contains the compiler; the bundled executable is
+    # its command-line front end. Use the same compiler for packs and hosts.
+    get_filename_component(_dxch_lib_dir "${LARECOMP_DXC_MACOS_LIB}" DIRECTORY)
+    get_filename_component(_dxch_lib_name "${LARECOMP_DXC_MACOS_LIB}" NAME)
+    if(NOT _dxch_lib_name STREQUAL "libdxcompiler.dylib" OR NOT EXISTS "${LARECOMP_DXC_MACOS_LIB}")
+        message(FATAL_ERROR "DXC: LARECOMP_DXC_MACOS_LIB must name an existing libdxcompiler.dylib")
+    endif()
+    list(GET DIRECTX_DXC_TOOL -1 _dxch_macos_tool)
+    if(NOT EXISTS "${_dxch_macos_tool}")
+        message(FATAL_ERROR "DXC: the macOS command-line front end is missing: ${_dxch_macos_tool}")
+    endif()
+    set(_dxch_tool "DYLD_LIBRARY_PATH=${_dxch_lib_dir}" "${_dxch_macos_tool}")
 elseif(CMAKE_HOST_WIN32 AND CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64)$"
        AND (LARECOMP_DXC_HOST_FETCH OR LARECOMP_DXC_HOST_ARCHIVE))
     include("${CMAKE_CURRENT_LIST_DIR}/ReadDeps.cmake")
