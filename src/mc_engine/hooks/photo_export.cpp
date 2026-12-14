@@ -586,6 +586,8 @@ bool GuestStrIEquals(const uint8_t* base, uint32_t ea, std::string_view want) {
 
 }  // namespace
 
+std::string PhotoExportDirUtf8() { return PathUtf8(ExportDir()); }
+
 bool PhotoAlbumExportCommand(PPCContext& ctx, uint8_t* base, uint32_t cmd) {
     if (!larecomp::settings::photo_album_export.Get()) {
         RestoreKeyTexts(base);

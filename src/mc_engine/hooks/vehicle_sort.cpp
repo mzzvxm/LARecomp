@@ -385,6 +385,7 @@ extern "C" REX_FUNC(rex_sub_8220F040) {
 
 // entries = {icon, key} pairs; setPrompt 151 hands over accept, back and sell.
 extern "C" REX_FUNC(rex_sub_8262FFE0) {
+    PhotoStillPrompts(ctx, base);
     const uint32_t entries = ctx.r4.u32;
     if (ctx.r5.u32 == 3 && entries && ReadGuestU32(base, entries + 20) == kStrSellRide) {
         const uint32_t widget = ctx.r3.u32;
