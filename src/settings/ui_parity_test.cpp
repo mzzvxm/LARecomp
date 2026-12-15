@@ -439,7 +439,7 @@ void MetalFxRows(const RuleBook& rules) {
     f.Label("PM_RxGpuFrameGen", "metalfx", "", "MetalFX (NO ROOM)");
     f.native_metalfx_fg->no_room = false;
     f.native_metalfx_fg->recovering = true;
-    f.Label("PM_RxGpuFrameGen", "metalfx", "", "MetalFX (RECOVERING)");
+    f.Label("PM_RxGpuFrameGen", "metalfx", "", "MetalFX (RESUMING)");
     f.native_metalfx_fg->recovering = false;
     f.native_metalfx_fg->failed = true;
     f.native_metalfx_fg->available = false;
@@ -512,13 +512,17 @@ void FrameGenerationAndLatency(Fixture& f) {
             f.B("features.latency.auto_on", auto_on);
             f.B("live.frame_generation_running", running);
             f.State("PM_RxFpsCap", !running, running ? " (FRAME GEN)" : "");
-            const auto suffix = running ? " (FRAME GEN)" : std::string_view(health) == "paused" ?
-                " (PAUSED)" : std::string_view(health) == "failed" ? " (NOT WORKING)" : "";
             for (const auto& [row, expected, label] : {
                     std::tuple{"PM_RxGpuReflex", "reflex", "REFLEX"},
                     std::tuple{"PM_RxGpuAntiLag", "antilag2", "ANTI-LAG 2"}}) {
+                const auto suffix = running ? std::string_view(" (FRAME GEN)") :
+                    std::string_view(health) == "paused" ? std::string_view(" (PAUSED)") :
+                    std::string_view(health) == "failed" ?
+                        (std::string_view(expected) == "antilag2" ? std::string_view(" (NOT ACTIVE)") :
+                                                                     std::string_view(" (NOT WORKING)")) :
+                        std::string_view();
                 Check(f.Row(row).IsListed() == (std::string_view(kind) == expected), row, "listed");
-                f.State(row, !running, suffix, suffix[0] ? label : "");
+                f.State(row, !running, suffix, suffix.empty() ? "" : label);
                 f.S("mcla_gpu_low_latency", "auto");
                 f.Decodes(row, auto_on ? "on" : "off");
             }
@@ -606,7 +610,7 @@ void XessDisplay(const RuleBook& rules) {
     f.S("mcla_gpu_frame_generation", "xess");
     f.State("PM_RxGpuFrameGen", true, " (DISPLAY)", "FRAME GEN");
     f.facts.erase("live.xell_display_same");
-    f.State("PM_RxGpuFrameGen", true, " (CHECK DISPLAY)", "FRAME GEN");
+    f.State("PM_RxGpuFrameGen", true, " (CHECK)", "FRAME GEN");
     f.B("features.latency.xell_listed", true);
     f.B("features.latency.xell", true);
     f.State("PM_RxGpuXeLL", true, " (CHECK DISPLAY)", "XeLL");
@@ -1048,7 +1052,10 @@ void Denoiser(Fixture& f) {
     for (size_t i = 0; i < std::size(amd); ++i) {
         const auto gate = rg::Gate(i);
         f.F("live.denoiser_gate", amd[i]);
-        f.State("PM_RxGpuDenoiser", rg::RowEnabled(gate), rg::RowSuffix(gate), rg::RowLabel(gate));
+        const std::string_view suffix = rg::RowSuffix(gate);
+        const std::string_view label = std::string_view(rg::RowLabel(gate)) == rg::kMenuLabel
+            ? std::string_view("AMD FSR RAY REGEN") : std::string_view(rg::RowLabel(gate));
+        f.State("PM_RxGpuDenoiser", rg::RowEnabled(gate), suffix, label);
     }
     f.F("features.denoiser.vendor", "none");
     Check(!f.Row("PM_RxGpuDenoiser").IsListed(), "DENOISER", "listed");
@@ -1101,7 +1108,7 @@ void Denoiser(Fixture& f) {
     Check(f.Row(id).IsListed(), "DENOISER", "RX 9000 listed on Windows 11");
     f.State(id, false, " (D3D12 ONLY)", "RAY REGEN");
     f.F("api.name", "d3d12");
-    f.State(id, true, "", "AMD FSR RAY REGENERATION");
+    f.State(id, true, "", "AMD FSR RAY REGEN");
     f.F("os.name", "linux");
     Check(!f.Row(id).IsListed(), "DENOISER", "native Linux");
 }
