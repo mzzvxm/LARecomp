@@ -4,7 +4,7 @@
 //
 // Picks where requests go (re-evaluated per request, so toggling online at
 // runtime applies to the next one):
-//   rmr_server set            -> that server ("host[:port]")
+//   rmr_server set, online on -> that server ("host[:port]")
 //   mcla_online_enable on     -> the relay host (mcla_online_server) on
 //                                rmr_server_port, i.e. the shared server
 //   otherwise                 -> a local store in <user data>/ratemyride, which

@@ -23,6 +23,8 @@
 #include "../identity/identity_store.h"
 #include "rmr_net.h"
 #include "rmr_target.h"
+#include "execute_rule.h"
+#include "../online_enabled.h"
 #include "rmr_store.h"
 #include "../leaderboards/lb_client.h"
 #include "../online_platform.h"
@@ -60,7 +62,7 @@ std::string ProfileName() {
 
 Target ResolveTarget() {
   return ResolveTargetRule(larecomp::settings::rmr_server.Get(), larecomp::settings::rmr_server_port.Get(),
-                           larecomp::kOnlineAvailable && larecomp::cvar::GetFlagByName("mcla_online_enable") == "true",
+                           larecomp::OnlineEnabled(),
                            larecomp::cvar::GetFlagByName("mcla_online_server"));
 }
 
@@ -94,32 +96,33 @@ Response Execute(const Target& target, const Request& req) {
   Response resp;
   const std::vector<uint8_t> body = EncodeRequest(req);
   std::vector<uint8_t> reply;
-  if (target.remote && RemoteAllowed(larecomp::kOnlineAvailable &&
-                                    larecomp::cvar::GetFlagByName("mcla_online_enable") == "true")) {
+  const bool ok = ExecuteRide(target.remote, larecomp::OnlineEnabled, [&] {
     net::PostResult r = net::Post(target.host, target.port, kHttpPath, body, net::kConnectTimeoutMs,
                                   net::kIoTimeoutMs);
     if (!r.transport_ok) {
       LARECOMP_APP_WARN("[rmr] {} {}:{}: {}", OpName(req.op), target.host, target.port, r.error);
       resp.err = r.timed_out ? kTimedOut : kConnection;
-      return resp;
+      return false;
     }
     if (r.status != 200) {
-      LARECOMP_APP_WARN("[rmr] {} {}:{}: HTTP {}", OpName(req.op), target.host, target.port,
-                        r.status);
+      LARECOMP_APP_WARN("[rmr] {} {}:{}: HTTP {}", OpName(req.op), target.host, target.port, r.status);
       resp.err = kUnknown;
-      return resp;
+      return false;
     }
     reply = std::move(r.body);
-  } else {
+    return true;
+  }, [&] {
     Store* store = LocalStore();
     if (!store) {
       resp.err = kUnknown;
-      return resp;
+      return false;
     }
     std::string line;
     reply = store->HandleWire(body, &line);
     if (Diag()) LARECOMP_APP_INFO("[rmr] local: {}", line);
-  }
+    return true;
+  });
+  if (!ok) return resp;
   if (!DecodeResponse(reply, resp)) {
     LARECOMP_APP_WARN("[rmr] {}: undecodable reply ({} bytes)", OpName(req.op), reply.size());
     resp = Response{};

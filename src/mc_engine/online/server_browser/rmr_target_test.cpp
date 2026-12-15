@@ -1,5 +1,6 @@
 // Checks target selection and the guard used when a queued request or retry runs.
 #include "../rate_my_ride/rmr_target.h"
+#include "../rate_my_ride/execute_rule.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -18,6 +19,23 @@ int main() {
     Check(relay_target.remote && relay_target.host == "relay" && relay_target.port == 32000, "relay uses RMR port");
     Check(ResolveTargetRule("host", -1, true, "").port == rmr::kDefaultPort, "invalid port default");
     Check(!ResolveTargetRule("", 31002, true, "").remote, "empty relay is local");
-    Check(RemoteAllowed(true) && !RemoteAllowed(false), "queued job and every retry recheck");
+    int posts = 0, locals = 0, missing = 0;
+    auto local = [&] { ++locals; return 7; };
+    auto offline = [] { return false; };
+    Check(ExecuteRide(true, offline, [&] { ++posts; return 0; }, local) == 7 && posts == 0,
+          "queued ride stays local offline");
+    auto post = [&](int, int&) { ++posts; return PostAction::kRetry; };
+    auto mark = [&] { ++missing; };
+    auto wait = [](int) {};
+    Check(ExecuteLeaderboard(true, false, 3, offline, post, local, mark, wait, -1) == 7 && posts == 0,
+          "queued leaderboard stays local offline");
+    int checks = 0;
+    auto toggles = [&] { return ++checks <= 2; };
+    Check(ExecuteLeaderboard(true, false, 3, toggles, post, local, mark, wait, -1) == -1 && posts == 1,
+          "leaderboard stops before retry when offline");
+    posts = 0;
+    auto not_found = [&](int, int&) { ++posts; return PostAction::kNotFound; };
+    Check(ExecuteLeaderboard(true, false, 3, [] { return true; }, not_found, local, mark, wait, -1) == 7 &&
+          posts == 1 && missing == 1 && locals == 3, "404 falls back to local");
     std::puts("PASS remote target rules");
 }
