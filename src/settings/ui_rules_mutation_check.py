@@ -55,7 +55,7 @@ MUTATIONS = {
                                          "d.fg_multiplier_max >= 3"),
     "latency reason while frame generation runs": ('suffix = " (FRAME GEN)", label = "REFLEX"',
                                                   'suffix = " (PAUSED)", label = "REFLEX"'),
-    "Radeon denoiser label": ('label = "AMD FSR RAY REGENERATION"', 'label = "AMD RAY REGENERATION"'),
+    "Radeon denoiser label": ('label = "AMD FSR RAY REGEN"', 'label = "AMD RAY REGENERATION"'),
     "NVIDIA fallback allows unknown GPU generation": (
         "gpu.vendor == 'nvidia' && (gpu.rtx ?? false)", "gpu.vendor == 'nvidia' && (gpu.rtx ?? true)"),
     "AMD fallback allows unknown GPU generation": (
