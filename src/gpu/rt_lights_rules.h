@@ -464,6 +464,10 @@ constexpr uint32_t OwnedGroups(bool requested, bool available, uint32_t groups, 
   return owned;
 }
 
+// The owned filter's frame may be noted on the pending SIGMA record only when this frame's RecordSigma made that record. A
+// record left from an earlier frame belongs to that frame's route, and RecordSigma does nothing while one is pending.
+constexpr bool MarksThisFramesRecord(bool pending_before, bool pending_after) { return !pending_before && pending_after; }
+
 // Each selected light keeps its mask channel, including paired emitters.
 constexpr uint32_t SigmaChannels(const GpuRtLight* lights, uint32_t count) {
   uint32_t channels = 0;
