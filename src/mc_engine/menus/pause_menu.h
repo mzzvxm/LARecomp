@@ -17,6 +17,10 @@ void InitLanguageSetting();
 // before it starts a scene, since the game stays paused while any of it is up.
 bool PauseMenuPopStack();
 
+// Writes `text` under `key` in the game's string table, adding the entry when the
+// table has none, so a menu state can name it (desc="key"). Guest thread.
+void PauseMenuSetGameString(const char* key, const char* text);
+
 // True while the UI OPTIONS menu is the top form (the one the pad goes to).
 bool PauseMenuUiOptionsOpen();
 
