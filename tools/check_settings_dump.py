@@ -41,7 +41,7 @@ DEFAULT_OUT = os.path.join(tempfile.gettempdir(), "larecomp-settings-dump")
 SOURCES = ["menus/pause_menu.cpp", "menus/debug_menu_pages.cpp", "camera/camera_look.cpp", "menus/upscaling_menu.cpp",
            "menus/frame_generation_menu.cpp"]
 # The extra functions that build their rows at run time, and the tables whose union they can return (the exporter walks the superset).
-ALTERNATIVES = {"DisplayPageRows": ["kReflexRows", "kAntiLagRows", "kRows", "fg"], "CameraLookMenuItems": ["kCameraLookRows"]}
+ALTERNATIVES = {"DisplayPageRows": ["kReflexRows", "kAntiLagRows", "kXellRows", "kRows", "fg"], "CameraLookMenuItems": ["kCameraLookRows"]}
 
 
 def load(name, path):
@@ -128,7 +128,7 @@ def write_fixture(out):
             raise SystemExit(f"the extra function {extra} has no table list in ALTERNATIVES")
         names += ([a[4]] if a[4] != "nullptr" else []) + alts.get(extra, [])
 
-    lines = ['#include "settings_ui/action.h"', '#include "settings_ui/menu_catalog.h"', "#include <iterator>", "#include <optional>", '#include "mc_engine/menus/pause_parity_rows.h"',
+    lines = ['#include "settings_ui/action.h"', '#include "settings_ui/menu_catalog.h"', '#include "gpu/volumetrics_strength.h"', "#include <iterator>", "#include <optional>", '#include "mc_engine/menus/pause_parity_rows.h"',
              '#include "larecomp_version.h"', '#include "larecomp_build_id.h"',
              'const char* const larecomp::kBuildId = LARECOMP_BUILD_ID;',
              'const char* const larecomp::kBuildCommit = LARECOMP_BUILD_COMMIT_FULL;',
