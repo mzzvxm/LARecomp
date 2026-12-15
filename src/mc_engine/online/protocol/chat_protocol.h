@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <string>
 #include <string_view>
 
@@ -37,6 +38,14 @@ constexpr uint8_t kChatDeliverAck = 53;
 
 constexpr size_t kTextMax = 240;  // bytes of UTF-8
 constexpr size_t kNameMax = 15;   // bytes of the gamertag
+constexpr size_t kQueueMax = 16;  // lines waiting for one destination
+
+constexpr int64_t kResendMs = 400;
+constexpr int kTries = 8;  // the first send included
+
+// The relay's budget per sender: a burst of kBurst, then one line per kRefillMs.
+constexpr int kBurst = 4;
+constexpr int64_t kRefillMs = 700;
 
 #pragma pack(push, 1)
 // Bodies, after the protocol's MsgHeader. All little-endian; `len` bytes of text
@@ -96,5 +105,91 @@ inline bool ValidText(std::string_view s) {
 inline bool ValidName(std::string_view s) {
     return !s.empty() && s.size() <= kNameMax && ValidUtf8(s);
 }
+
+// One direction of a stop-and-wait line: what is queued, and when the head was
+// last sent. T is the payload.
+template <class T>
+class Outbox {
+public:
+    // False when the queue is full.
+    bool Push(T item) {
+        if (queue_.size() >= kQueueMax) return false;
+        queue_.push_back({++next_id_, std::move(item)});
+        return true;
+    }
+    // Numbers start at `seed` + 1, so a new process does not repeat the numbers
+    // the other side remembers from the old one.
+    void Seed(uint32_t seed) { next_id_ = seed; }
+    // Calls send(id, item) when the head is due. Returns true when the head was
+    // given up (never acknowledged) by this call.
+    template <class F>
+    bool Tick(int64_t now, F&& send) {
+        if (queue_.empty() || now < due_) return false;
+        if (tries_ >= kTries) {
+            Pop();
+            return true;
+        }
+        ++tries_;
+        due_ = now + kResendMs;
+        send(queue_.front().id, queue_.front().item);
+        return false;
+    }
+    void Ack(uint32_t id) {
+        if (!queue_.empty() && tries_ > 0 && queue_.front().id == id) Pop();
+    }
+    void Clear() {
+        queue_.clear();
+        tries_ = 0;
+        due_ = 0;
+    }
+    size_t size() const { return queue_.size(); }
+
+private:
+    struct Entry {
+        uint32_t id;
+        T item;
+    };
+    void Pop() {
+        queue_.pop_front();
+        tries_ = 0;
+        due_ = 0;
+    }
+    std::deque<Entry> queue_;
+    uint32_t next_id_ = 0;
+    int tries_ = 0;
+    int64_t due_ = 0;
+};
+
+// The relay's side of one player's incoming lines: the duplicate and rate rules.
+class Intake {
+public:
+    enum class Result {
+        kForward,    // new: acknowledge and forward
+        kDuplicate,  // already forwarded: acknowledge only
+        kTooFast,    // no budget: stay silent, the resend tries again
+        kBad,        // unusable text: acknowledge, so it is not resent
+    };
+    Result Take(uint32_t seq, std::string_view text, int64_t now) {
+        if (seen_ && seq == last_) return Result::kDuplicate;
+        if (!ValidText(text)) return Result::kBad;
+        if (refill_at_ == 0) refill_at_ = now;
+        while (tokens_ < kBurst && now - refill_at_ >= kRefillMs) {
+            ++tokens_;
+            refill_at_ += kRefillMs;
+        }
+        if (tokens_ >= kBurst) refill_at_ = now;
+        if (tokens_ <= 0) return Result::kTooFast;
+        --tokens_;
+        seen_ = true;
+        last_ = seq;
+        return Result::kForward;
+    }
+
+private:
+    bool seen_ = false;
+    uint32_t last_ = 0;
+    int tokens_ = kBurst;
+    int64_t refill_at_ = 0;
+};
 
 }  // namespace larecomp::chat
