@@ -47,11 +47,11 @@ struct Fake {
         sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         Check(bind(sock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0, "bind");
         if (tcp) Check(listen(sock, 8) == 0, "listen");
-        int len = sizeof(addr);
 #ifndef _WIN32
         socklen_t n = sizeof(addr);
         Check(getsockname(sock, reinterpret_cast<sockaddr*>(&addr), &n) == 0, "getsockname");
 #else
+        int len = sizeof(addr);
         Check(getsockname(sock, reinterpret_cast<sockaddr*>(&addr), &len) == 0, "getsockname");
 #endif
         port = ntohs(addr.sin_port);
