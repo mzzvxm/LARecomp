@@ -1814,10 +1814,179 @@ bool RunVulkan(const char* adapter, bool filter, const char* replay = nullptr, b
 }
 
 #if defined(_WIN32)
+bool software_device = false;
+
+// Plume picks a hardware adapter; this puts the Windows software adapter (WARP) in its place, so a fixture that drives the
+// descriptor heaps to their limits never reaches a vendor driver.
+void UseSoftwareDevice(void*, ID3D12Device8** device) {
+  IDXGIFactory4* factory = nullptr;
+  IDXGIAdapter* adapter = nullptr;
+  ID3D12Device8* warp = nullptr;
+  if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) && SUCCEEDED(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter))) &&
+      SUCCEEDED(D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&warp)))) {
+    (*device)->Release();
+    *device = warp;
+    software_device = true;
+    std::cout << "software adapter (WARP) in place of the hardware adapter\n";
+  } else {
+    std::cerr << "the software adapter could not be created\n";
+  }
+  if (adapter) adapter->Release();
+  if (factory) factory->Release();
+}
+
+uint32_t Used(const D3D12DescriptorHeapAllocator& heap) { return heap.heapSize - heap.freeSize; }
+
+// The game keeps several SIGMA instances for the lights near the camera, and each restarting one records 16 dispatches a
+// frame with two frames in flight. The dispatches' samplers are part of their pipelines, so the 512 sampler descriptors
+// Plume leaves free are not spent however many instances record (they used to be: two per dispatch, and the heap ran out
+// at eight instances). The second leg fills the view heap: a frame that cannot get its descriptors is turned down with a
+// reason, releases what it took, and records again once there is room.
+bool RunSamplerHeap(RenderDevice& device, RenderShaderFormat format) {
+  constexpr uint16_t width = 64, height = 48;
+  constexpr uint32_t instance_count = 12, frames_in_flight = 2;
+  if (!software_device) return Fail("this fixture runs on the software adapter only");
+  auto& native = static_cast<D3D12Device&>(device);
+  const auto views = [&] { return Used(*native.viewHeapAllocator); };
+  const auto samplers = [&] { return Used(*native.samplerHeapAllocator); };
+  // The game's bindless table holds half of the sampler heap, so the dispatches have 512 descriptors, not 1024.
+  constexpr uint32_t bindless_samplers = 512;
+  const uint32_t bindless = native.samplerHeapAllocator->allocate(bindless_samplers);
+  if (bindless == D3D12DescriptorHeapAllocator::INVALID_OFFSET) return Fail("take the bindless share of the sampler heap");
+  const uint32_t samplers_start = samplers();
+  std::cout << "free sampler descriptors " << native.samplerHeapAllocator->freeSize << " of " << native.samplerHeapAllocator->heapSize
+            << ", free view descriptors " << native.viewHeapAllocator->freeSize << " of " << native.viewHeapAllocator->heapSize << '\n';
+
+  Image motion, normal, view_z;
+  if (!motion.Init(device, kStorage, width, height, kFormat) ||
+      !normal.Init(device, RenderTextureFlag::NONE, width, height, RenderFormat::R10G10B10A2_UNORM) ||
+      !view_z.Init(device, RenderTextureFlag::NONE, width, height, RenderFormat::R32_FLOAT)) return Fail("create SIGMA guides");
+  struct Light {
+    std::unique_ptr<NrdDispatch> dispatch;
+    Image penumbra, output;
+  };
+  std::vector<Light> lights(instance_count);
+  for (auto& light : lights) {
+    light.dispatch = NrdDispatch::CreateSigma(device, format, kNrd, {}, width, height);
+    if (!light.dispatch || !light.penumbra.Init(device, kStorage, width, height, RenderFormat::R16_FLOAT) ||
+        !light.output.Init(device, kStorage, width, height, RenderFormat::R8_UNORM)) return Fail("create SIGMA instances");
+  }
+  auto queue = device.createCommandQueue(RenderCommandListType::DIRECT);
+  if (!queue) return Fail("create queue");
+  const uint32_t views_ready = views();
+  nrd::SigmaSettings settings;
+  settings.lightDirection[0] = 0.6f;
+  settings.lightDirection[2] = 0.8f;
+  const auto record = [&](Light& light, RenderCommandList& list, uint32_t index) {
+    auto common = CommonSettings(width, height);
+    common.frameIndex = index;
+    common.accumulationMode = nrd::AccumulationMode::CLEAR_AND_RESTART;
+    const NrdSigmaPlanes planes{motion.Plane(), normal.Plane(), view_z.Plane(), light.penumbra.Plane(), light.output.Plane()};
+    return light.dispatch->RecordSigma(list, common, settings, planes);
+  };
+
+  struct InFlight {
+    std::unique_ptr<RenderCommandList> list;
+    std::unique_ptr<RenderCommandFence> fence;
+    std::vector<std::unique_ptr<NrdDispatch::Frame>> frames;
+    bool sent = false;
+  };
+  std::array<InFlight, frames_in_flight> flight;
+  // Nothing recorded is dropped while the queue may still run it.
+  const auto drain = [&] {
+    for (auto& slot : flight) {
+      if (slot.sent) queue->waitForCommandFence(slot.fence.get());
+    }
+  };
+  uint32_t views_per_frame = 0;
+  std::array<uint32_t, frames_in_flight> sampler_growth{};
+  for (uint32_t i = 0; i < frames_in_flight; ++i) {
+    auto& slot = flight[i];
+    slot.list = queue->createCommandList();
+    slot.fence = device.createCommandFence();
+    if (!slot.list || !slot.fence) return Fail("create frame list");
+    slot.list->begin();
+    const uint32_t before = views();
+    uint32_t dispatches = 0;
+    for (auto& light : lights) {
+      auto frame = record(light, *slot.list, i);
+      if (!frame) {
+        slot.list->end();
+        std::cerr << "FAIL SIGMA instance " << slot.frames.size() << " of frame " << i << " was turned down: "
+                  << (light.dispatch->last_failure() ? light.dispatch->last_failure() : "no reason") << '\n';
+        drain();
+        return false;
+      }
+      dispatches = frame->dispatch_count();
+      slot.frames.push_back(std::move(frame));
+    }
+    slot.list->end();
+    queue->executeCommandLists(slot.list.get(), slot.fence.get());
+    slot.sent = true;
+    for (auto& frame : slot.frames) frame->MarkSubmitted();
+    views_per_frame = views() - before;
+    sampler_growth[i] = samplers() - samplers_start;
+    std::cout << "frame " << i << ": " << instance_count << " restarting SIGMA instances of " << dispatches << " dispatches, view descriptors +"
+              << views_per_frame << ", sampler descriptors +" << sampler_growth[i] << '\n';
+  }
+  drain();
+  if (views_per_frame == 0) return Fail("a SIGMA frame took no descriptors: the fixture records nothing");
+  if (samplers() != samplers_start) return Fail("SIGMA frames take descriptors from the sampler heap");
+  for (auto& slot : flight) slot.frames.clear();
+  if (views() != views_ready || samplers() != samplers_start) return Fail("released frames did not return their descriptors");
+
+  // Leg two: the view heap is full, but for half of one instance's frame.
+  const uint32_t per_instance = views_per_frame / instance_count;
+  const uint32_t keep = std::max(1u, per_instance / 2);
+  std::vector<std::pair<uint32_t, uint32_t>> taken;
+  for (uint32_t chunk = native.viewHeapAllocator->freeSize; native.viewHeapAllocator->freeSize > keep && chunk > 0;) {
+    chunk = std::min(chunk, native.viewHeapAllocator->freeSize - keep);
+    const uint32_t offset = native.viewHeapAllocator->allocate(chunk);
+    if (offset == D3D12DescriptorHeapAllocator::INVALID_OFFSET) chunk /= 2;
+    else taken.emplace_back(offset, chunk);
+  }
+  const uint32_t views_full = views();
+  std::cout << "view heap filled to " << native.viewHeapAllocator->freeSize << " free descriptors; one instance's frame takes " << per_instance << '\n';
+  auto list = queue->createCommandList();
+  auto fence = device.createCommandFence();
+  if (!list || !fence) return Fail("create failure leg list");
+  list->begin();
+  auto refused = record(lights[0], *list, 0);
+  const char* reason = lights[0].dispatch->last_failure();
+  std::cout << "full view heap: " << (refused ? "RECORDED" : "turned down") << ", reason \"" << (reason ? reason : "none") << "\"\n";
+  const bool kept_nothing = views() == views_full && samplers() == samplers_start;
+  for (const auto& [offset, size] : taken) native.viewHeapAllocator->free(offset, size);
+  if (refused) {
+    list->end();
+    return Fail("a SIGMA frame without descriptors was recorded");
+  }
+  if (!reason || std::string_view(reason).find("descriptor") == std::string_view::npos) {
+    list->end();
+    return Fail("the turned down frame names no descriptor reason");
+  }
+  if (!kept_nothing) {
+    list->end();
+    return Fail("a turned down frame kept descriptors");
+  }
+  auto again = record(lights[0], *list, 1);
+  list->end();
+  if (!again) return Fail("a SIGMA frame did not record once the view heap had room");
+  queue->executeCommandLists(list.get(), fence.get());
+  again->MarkSubmitted();
+  queue->waitForCommandFence(fence.get());
+  again.reset();
+  if (views() != views_ready || samplers() != samplers_start) return Fail("failure leg left descriptors taken");
+  native.samplerHeapAllocator->free(bindless, bindless_samplers);
+  std::cout << "SIGMA descriptors: the sampler heap stayed at " << samplers_start << " used; a full view heap turned a frame down and recovered\n";
+  return true;
+}
+
 bool RunD3D12(const char* adapter, bool filter, bool gpu_based, const char* replay = nullptr, bool history_fixture = false,
-              bool spherical_harmonics = false, DispatchFixture fixture = nullptr) {
+              bool spherical_harmonics = false, DispatchFixture fixture = nullptr, bool software = false) {
   if (!EnableD3D12Validation(gpu_based)) return false;
-  auto render_interface = CreateD3D12Interface();
+  D3D12InterfaceHooks hooks;
+  if (software) hooks.upgradeDevice = UseSoftwareDevice;
+  auto render_interface = CreateD3D12Interface(hooks);
   constexpr auto format = RenderShaderFormat::DXIL;
   std::vector<Pixel> resized;
   bool passed = true;
@@ -1879,6 +2048,11 @@ int main(int argc, char** argv) {
       if (backend == "d3d12") return RunD3D12(replay_adapter, false, false, argv[3], history_fixture) ? 0 : 1;
 #endif
     }
+#if defined(LARECOMP_NRD_TEST_HAS_D3D12)
+    if (backend == "d3d12" && fixture == "sampler-heap" && argc < 5) {
+      return RunD3D12(adapter, false, false, nullptr, false, false, RunSamplerHeap, true) ? 0 : 1;
+    }
+#endif
     if (filter || fixture == "reference" || fixture == "diffuse-sh") {
       const bool spherical_harmonics = fixture == "diffuse-sh";
 #if defined(LARECOMP_NRD_TEST_HAS_VULKAN)
@@ -1892,6 +2066,7 @@ int main(int argc, char** argv) {
     }
   }
   std::cerr << "Usage: larecomp_nrd_dispatch_test {d3d12|vulkan} {reference|filter|diffuse-sh|sigma|occlusion} [adapter]\n"
+               "       larecomp_nrd_dispatch_test d3d12 sampler-heap [adapter]   (software adapter; a hardware adapter is only asked for its name)\n"
                "       larecomp_nrd_dispatch_test {d3d12|vulkan} {replay|history} <bounce guide stream> [adapter]\n"
                "Use d3d12 filter <adapter> --gpu-validation for the GPU validation run.\n";
   return 2;
