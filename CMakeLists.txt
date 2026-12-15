@@ -1424,6 +1424,13 @@ else()
     configure_file(src/settings_ui/ui_data.h.in settings_ui_data.h @ONLY)
     target_include_directories(larecomp PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
+    add_executable(larecomp_sdk_modules_test EXCLUDE_FROM_ALL
+        src/sdk_modules_test.cpp src/native_gfx/nocp/nocp_driver.cpp src/settings/larecomp_settings.cpp)
+    target_compile_features(larecomp_sdk_modules_test PRIVATE cxx_std_23)
+    target_include_directories(larecomp_sdk_modules_test PRIVATE src)
+    target_link_libraries(larecomp_sdk_modules_test PRIVATE rex::sdk)
+    rexglue_link_host_allocator(larecomp_sdk_modules_test)
+
     add_executable(larecomp_settings_ui_test EXCLUDE_FROM_ALL
         src/settings_ui/export_test.cpp src/settings_ui/export.cpp src/os/file_replace.cpp)
     target_compile_features(larecomp_settings_ui_test PRIVATE cxx_std_23)
