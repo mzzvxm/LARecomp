@@ -13,6 +13,8 @@
 
 #include <imgui.h>
 
+#include "mc_engine/online/chat/chat.h"
+
 #include "settings/larecomp_settings.h"
 #include <rex/platform/file.h>
 #include <rex/ui/ui_system.h>
@@ -951,7 +953,7 @@ void ServerBrowserOpen() { g_open_asked.store(true); }
 
 bool ServerBrowserCapturesInput() {
     return g_open.load(std::memory_order_relaxed) || ModBrowserCapturesInput() || IdentityCapturesInput() ||
-           VehicleRenameCapturesInput();
+           VehicleRenameCapturesInput() || ChatCapturesInput();
 }
 
 bool ServerBrowserWindowOpen() { return g_open.load(std::memory_order_relaxed); }

@@ -28,7 +28,8 @@ void ServerBrowserKeyPressed();
 // Opens the window on its next frame. Any thread.
 void ServerBrowserOpen();
 
-// True while the window is open: the game must not read the keyboard or pad.
+// True while the window, another of LARecomp's online or mod windows, or the chat box is open: the game must not read
+// the keyboard or pad.
 bool ServerBrowserCapturesInput();
 
 // This window alone.
