@@ -164,7 +164,7 @@ hidden_unless = "features.latency.kind == 'antilag2'"
 states = [
   { when = "d.frame_gen_on", enabled = false, suffix = " (FRAME GEN)", label = "ANTI-LAG 2" },
   { when = "(live.latency_health ?? 'ok') == 'paused'", enabled = true, suffix = " (PAUSED)", label = "ANTI-LAG 2" },
-  { when = "(live.latency_health ?? 'ok') == 'failed'", enabled = true, suffix = " (NOT ACTIVE)", label = "ANTI-LAG 2" },
+  { when = "(live.latency_health ?? 'ok') == 'failed'", enabled = true, suffix = " (NOT WORKING)", label = "ANTI-LAG 2" },
 ]
 
 [rows.PM_RxGpuXeLL]
@@ -710,7 +710,7 @@ states = [
 
 [[rows.PM_RxGpuDenoiser.variants]]
 when = "d.denoiser_vendor == 'amd'"
-label = "AMD FSR RAY REGEN"
+label = "AMD FSR RAY REGENERATION"
 states = [
   { when = "d.denoiser_state == 'hidden'", enabled = false, reason = "This GPU cannot run AMD FSR Ray Regeneration." },
   { when = "d.denoiser_state == 'needs_d3d12'", enabled = false, suffix = " (D3D12 ONLY)", label = "RAY REGEN" },
@@ -750,12 +750,12 @@ values = [
   { id = "metalfx", label = "MetalFX", when = "(live.metalfx_frame_generation_listed ?? false) || s.mcla_gpu_frame_generation == 'metalfx'", label_rules = [
     { when = "(live.fsr_frame_generation_state ?? 'ok') == 'failed'", label = "MetalFX (FAILED)" },
     { when = "s.mcla_gpu_frame_generation == 'metalfx' && (live.fsr_frame_generation_state ?? 'ok') == 'no_room'", label = "MetalFX (NO ROOM)" },
-    { when = "s.mcla_gpu_frame_generation == 'metalfx' && (live.fsr_frame_generation_state ?? 'ok') == 'recovering'", label = "MetalFX (RESUMING)" }
+    { when = "s.mcla_gpu_frame_generation == 'metalfx' && (live.fsr_frame_generation_state ?? 'ok') == 'recovering'", label = "MetalFX (PAUSED)" }
   ] },
   { id = "fsr31", label = "FSR 3.1", when = "(live.fsr_frame_generation_listed ?? features.frame_generation.fsr31) || s.mcla_gpu_frame_generation == 'fsr31'", label_rules = [
     { when = "(live.fsr_frame_generation_state ?? 'ok') == 'failed'", label = "FSR 3.1 (FAILED)" },
     { when = "s.mcla_gpu_frame_generation == 'fsr31' && (live.fsr_frame_generation_state ?? 'ok') == 'no_room'", label = "FSR 3.1 (NO ROOM)" },
-    { when = "s.mcla_gpu_frame_generation == 'fsr31' && (live.fsr_frame_generation_state ?? 'ok') == 'recovering'", label = "FSR 3.1 (RESUMING)" }
+    { when = "s.mcla_gpu_frame_generation == 'fsr31' && (live.fsr_frame_generation_state ?? 'ok') == 'recovering'", label = "FSR 3.1 (PAUSED)" }
   ] },
   { id = "dlss", label = "DLSS", when = "(live.dlss_frame_generation_listed ?? features.frame_generation.dlss) || s.mcla_gpu_frame_generation == 'dlss'", label_rules = [{ when = "(live.dlss_frame_generation_state ?? 'ok') == 'failed'", label = "DLSS (FAILED)" }, { when = "s.mcla_gpu_frame_generation == 'dlss' && (live.dlss_frame_generation_state ?? 'ok') == 'unsupported'", label = "DLSS (N/A)" }] },
   { id = "xess", label = "XeSS", when = "(d.xess_fg_eligible && d.display_mode != 'fullscreen' && (live.xell_display_same ?? (features.latency.xell_display_same ?? true))) || s.mcla_gpu_frame_generation == 'xess'" },
