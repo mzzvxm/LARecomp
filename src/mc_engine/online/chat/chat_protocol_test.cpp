@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Checks of protocol/chat_protocol.h. No game, no SDK, no network:
+//   cmake --build <dir> --target larecomp_chat_protocol_test   (exit 0 = passed)
+
+#include <cstdio>
+#include <string>
+
+#include "../protocol/chat_protocol.h"
+
+using namespace larecomp::chat;
+
+static int g_checks = 0, g_failed = 0;
+#define CHECK(x)                                           \
+    do {                                                   \
+        ++g_checks;                                        \
+        if (!(x)) {                                        \
+            ++g_failed;                                    \
+            std::printf("FAIL line %d: %s\n", __LINE__, #x); \
+        }                                                  \
+    } while (0)
+
+int main() {
+    CHECK(ValidText("hi"));
+    CHECK(ValidText("ol\xC3\xA1, corrida?"));
+    CHECK(!ValidText(""));
+    CHECK(!ValidText("   "));
+    CHECK(!ValidText("a\nb"));
+    CHECK(!ValidText("a\x7F"));
+    CHECK(!ValidText("\xFF"));
+    CHECK(!ValidText("\xC0\xAF"));          // overlong
+    CHECK(!ValidText("\xED\xA0\x80"));      // surrogate
+    CHECK(!ValidText("\xE2\x80\xAE txet"));  // right-to-left override
+    CHECK(!ValidText(std::string(kTextMax + 1, 'x')));
+    CHECK(ValidText(std::string(kTextMax, 'x')));
+    CHECK(ValidName("Speed Demon"));
+    CHECK(ValidName("Jo\xC3\xA3o-2"));
+    CHECK(!ValidName("sixteen_chars_xx"));
+
+    // A line lost on the way is resent; the next one waits for it.
+    Outbox<std::string> out;
+    out.Seed(100);
+    CHECK(out.Push("one") && out.Push("two"));
+    int sends = 0;
+    uint32_t last = 0;
+    auto send = [&](uint32_t id, const std::string&) { ++sends, last = id; };
+    out.Tick(1000, send);
+    CHECK(sends == 1 && last == 101);
+    out.Tick(1100, send);
+    CHECK(sends == 1);
+    out.Tick(1400, send);
+    CHECK(sends == 2 && last == 101);
+    out.Ack(999);
+    CHECK(out.size() == 2);
+    out.Ack(101);
+    out.Tick(1401, send);
+    CHECK(sends == 3 && last == 102);
+    bool gave_up = false;
+    for (int i = 1; i <= kTries; ++i) gave_up |= out.Tick(1401 + i * kResendMs, send);
+    CHECK(gave_up && out.size() == 0 && sends == 2 + kTries);
+    Outbox<std::string> full;
+    for (size_t i = 0; i < kQueueMax; ++i) CHECK(full.Push("x"));
+    CHECK(!full.Push("x"));
+
+    // The relay: a duplicate is forwarded once; a line over the budget is left
+    // unanswered and goes through when resent later.
+    Intake in;
+    CHECK(in.Take(1, "a", 1000) == Intake::Result::kForward);
+    CHECK(in.Take(1, "a", 1001) == Intake::Result::kDuplicate);
+    CHECK(in.Take(2, "b", 1002) == Intake::Result::kForward);
+    CHECK(in.Take(3, "c", 1003) == Intake::Result::kForward);
+    CHECK(in.Take(4, "d", 1004) == Intake::Result::kForward);
+    CHECK(in.Take(5, "e", 1005) == Intake::Result::kTooFast);
+    CHECK(in.Take(5, "e", 1000 + kRefillMs) == Intake::Result::kForward);
+    CHECK(in.Take(6, "\n", 2000) == Intake::Result::kBad);
+
+    std::printf("%d checks, %d failed\n", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}
