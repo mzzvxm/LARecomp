@@ -122,6 +122,10 @@ NRD_LOCAL_EXPORT const char* LarecompNrdSigmaFailureV1(void* instance) noexcept 
   return instance ? static_cast<mcla::gpu::NrdDispatch*>(instance)->last_failure() : nullptr;
 }
 
+NRD_LOCAL_EXPORT void LarecompNrdSigmaFaultV1(void* instance, uint32_t on) noexcept {
+  if (instance) static_cast<mcla::gpu::NrdDispatch*>(instance)->InjectSetFailure(on != 0);
+}
+
 NRD_LOCAL_EXPORT void* LarecompNrdSigmaRecordHistoryFreeV1(void* instance, plume::RenderCommandList& list,
     const mcla::gpu::NrdBounceFrame& frame, const float (&to_light)[3],
     const mcla::gpu::NrdBounceImage (&images)[5]) noexcept {

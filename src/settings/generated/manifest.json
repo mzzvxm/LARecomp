@@ -638,6 +638,30 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_nrd_fault_every": {
+  "type": "i32",
+  "default": "0",
+  "category": "MCLA/GPU",
+  "help": "\"Debug: make NRD SIGMA's descriptor sets fail on purpose, to see the fallback frame. Every Nth frame, the first mcla_gpu_nrd_fault_burst frames of each period of N, the NRD component finds no set for its fourth dispatch, as when the descriptor heap is full: that frame's lights take the owned filter, one line in the log names the cause, and NRD is asked again on the next frame. 0 (the default) is off. Needs an NRD component built from the same game revision. Live.\"",
+  "traits": [
+   "rex::kDebugOnly",
+   "rex::Range{0, 100000}"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_nrd_fault_burst": {
+  "type": "i32",
+  "default": "1",
+  "category": "MCLA/GPU",
+  "help": "\"Debug: with mcla_gpu_nrd_fault_every, how many frames in a row fail at the start of each period; 3 in a row ends local NRD for the session, as a full descriptor heap would. Live.\"",
+  "traits": [
+   "rex::kDebugOnly",
+   "rex::Range{1, 64}"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_rt_lights_k": {
   "type": "i32",
   "default": "0",

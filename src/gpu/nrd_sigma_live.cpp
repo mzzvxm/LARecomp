@@ -1,5 +1,6 @@
 #include "nrd_sigma_live.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <mutex>
 #include <string>
@@ -14,6 +15,7 @@
 #include "nrd_bounce_live.h"
 #include "nrd_component.h"
 #include "nrd_location.h"
+#include "settings/larecomp_settings.h"
 
 namespace mcla::gpu {
 using Format = plume::RenderFormat;
@@ -26,6 +28,7 @@ struct NrdSigmaPass::Api {
   NrdSigmaShaderExport shader;
   NrdSigmaHistoryFreeRecord history_free = nullptr;
   NrdSigmaFailureExport failure = nullptr;
+  NrdSigmaFaultExport fault = nullptr;
 };
 
 namespace {
@@ -42,6 +45,7 @@ struct NrdSigmaPass::State {
   denoiser_capture::BounceGuidePass guides;
   std::shared_ptr<const Api> api;
   void* instance = nullptr;
+  bool fault_on = false;   // the debug fault is armed in the component's instance
   plume::RenderDescriptorSetBuilder bindings;
   std::unique_ptr<plume::RenderPipelineLayout> layout;
   std::array<std::unique_ptr<plume::RenderPipeline>, 2> pipelines;
@@ -61,6 +65,7 @@ NrdSigmaPass::NrdSigmaPass(Device& device, FrameRing& frames, HostPasses& passes
     api.shader = reinterpret_cast<NrdSigmaShaderExport>(module.Resolve(
         mode == Mode::kSun ? "LarecompNrdSigmaShaderV3" : "LarecompNrdLocalSigmaShaderV3"));
     api.failure = reinterpret_cast<NrdSigmaFailureExport>(module.Resolve("LarecompNrdSigmaFailureV1"));
+    api.fault = reinterpret_cast<NrdSigmaFaultExport>(module.Resolve("LarecompNrdSigmaFaultV1"));
     if (mode == Mode::kLocalHistoryFree) {
       api.history_free = reinterpret_cast<NrdSigmaHistoryFreeRecord>(module.Resolve("LarecompNrdSigmaRecordHistoryFreeV1"));
       if (!api.history_free) {
@@ -183,6 +188,22 @@ void NrdSigmaPass::Convert(plume::RenderCommandList& list, plume::RenderDescript
   output.layout = Layout::SHADER_READ;
 }
 
+void NrdSigmaPass::ApplyInjectedFault(uint64_t frame) {
+  const uint32_t every = uint32_t(std::max<int32_t>(0, larecomp::settings::mcla_gpu_nrd_fault_every.Get()));
+  if (!api_->fault || (every == 0 && !state_->fault_on)) return;
+  const bool on = denoiser::InjectedNrdFault(frame, every, uint32_t(std::max<int32_t>(1, larecomp::settings::mcla_gpu_nrd_fault_burst.Get())));
+  if (on == state_->fault_on) return;
+  state_->fault_on = on;
+  static std::once_flag said;
+  if (on) {
+    std::call_once(said, [&] {
+      REXLOG_WARN("[denoiser] debug fault injection (mcla_gpu_nrd_fault_every {}, burst {}): the NRD component refuses its descriptor sets on purpose; first on frame {}",
+                  every, larecomp::settings::mcla_gpu_nrd_fault_burst.Get(), frame);
+    });
+  }
+  api_->fault(state_->instance, on ? 1u : 0u);
+}
+
 void NrdSigmaPass::ReportDeclined(uint64_t frame) const {
   const char* reason = api_->failure ? api_->failure(state_->instance) : nullptr;
   const char* cause = reason ? reason : "the component gave no reason";
@@ -230,6 +251,7 @@ const HostImage* NrdSigmaPass::Record(plume::RenderCommandList& list, const Host
       before.camera.jitter->data(), uint16_t(legacy.width), uint16_t(legacy.height), uint32_t(frame), 0.0f,
       continuing ? NrdBounceHistory::kContinue : NrdBounceHistory::kClearAndRestart};
   const auto record = history_free ? api_->history_free : api_->dispatch.record;
+  ApplyInjectedFault(frame);
   void* recorded = record(state_->instance, list, settings, sun, planes);
   if (!recorded) {
     if (local) {
