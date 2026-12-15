@@ -659,6 +659,13 @@ void XessDisplay(const RuleBook& rules) {
     f.B("live.frame_generation_choice_available", true);
     f.State("PM_RxGpuFrameGenMult", false);
     {
+        const auto row = f.Row("PM_RxGpuFrameGenFps");
+        const auto* state = row.State();
+        Check(state && (*state)["reason"].value_or(std::string_view{}) ==
+                  "XeSS frame generation requires windowed or borderless display.",
+              "XeSS FG FPS limit", "exclusive reason");
+    }
+    {
         const auto row = f.Row("PM_RxGpuFrameGenMult");
         const auto* state = row.State();
         Check(state && (*state)["reason"].value_or(std::string_view{}) ==
@@ -678,6 +685,10 @@ void XessDisplay(const RuleBook& rules) {
     f.S("mcla_gpu_frame_generation", "xess");
     f.State("PM_RxGpuFrameGenMult", true);
     f.State("PM_RxGpuFrameGenFps", true);
+    f.settings["fullscreen"] = Value::Bool(false);
+    f.State("PM_RxGpuFrameGenMult", true);
+    f.State("PM_RxGpuFrameGenFps", true);
+    f.settings["fullscreen"] = Value::Bool(true);
     f.B("live.frame_generation_applying", false);
     f.B("live.frame_generation_running", true);
     f.N("features.frame_generation.xess_multiplier_max", 4);
