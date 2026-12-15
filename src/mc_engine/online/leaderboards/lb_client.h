@@ -2,7 +2,7 @@
 //
 // Game-side leaderboard backend.
 //
-// Requests go where Rate My Ride's go (rmr_server, else the relay host when
+// Requests go where Rate My Ride's go (rmr_server or the relay host while
 // online is on, else a local store under <user data>/leaderboards shared by the
 // profiles of this PC), on one background thread so the game never waits on
 // the network. A server that answers but predates the leaderboards (HTTP 404

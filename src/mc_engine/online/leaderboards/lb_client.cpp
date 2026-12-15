@@ -16,7 +16,8 @@
 #include "lb_store.h"
 #include "../rate_my_ride/rmr_client.h"
 #include "../rate_my_ride/rmr_net.h"
-#include "../rate_my_ride/rmr_target.h"
+#include "../rate_my_ride/execute_rule.h"
+#include "../online_enabled.h"
 #include "../online_platform.h"
 
 namespace lb::client {
@@ -83,41 +84,33 @@ Response RunLocal(const std::vector<uint8_t>& body, Op op) {
 
 Response Execute(const Target& target, const Request& req) {
   const std::vector<uint8_t> body = EncodeRequest(req);
-  const auto online = [] { return rmr::client::RemoteAllowed(larecomp::kOnlineAvailable &&
-      larecomp::cvar::GetFlagByName("mcla_online_enable") == "true"); };
-  if (!target.remote || !online() || g_no_service == Key(target)) return RunLocal(body, req.op);
-
   const int attempts = req.op == Op::kWrite ? kWriteAttempts : 1;
   Response resp;
   resp.err = kConnection;
-  for (int attempt = 1; attempt <= attempts; ++attempt) {
-    if (!online()) return resp;  // A previous attempt may already have reached the server.
+  using rmr::client::PostAction;
+  return rmr::client::ExecuteLeaderboard(target.remote, g_no_service == Key(target), attempts,
+      larecomp::OnlineEnabled, [&](int attempt, Response& result) {
     rmr::net::PostResult r = rmr::net::Post(target.host, target.port, kHttpPath, body,
                                             rmr::net::kConnectTimeoutMs, rmr::net::kIoTimeoutMs);
-    if (r.transport_ok && r.status == 404) {
-      g_no_service = Key(target);
-      LARECOMP_APP_WARN(
-          "[leaderboards] server {} has no leaderboards (an older larecomp_rmr_server); using "
-          "the local store until it is updated",
-          Key(target));
-      return RunLocal(body, req.op);
-    }
+    if (r.transport_ok && r.status == 404) return PostAction::kNotFound;
     if (r.transport_ok && r.status == 200) {
-      if (DecodeResponse(r.body, resp)) return resp;
-      LARECOMP_APP_WARN("[leaderboards] {}: undecodable reply ({} bytes)", OpName(req.op),
-                        r.body.size());
-      resp = Response{};
-      resp.err = kUnknown;
-      return resp;
+      if (DecodeResponse(r.body, result)) return PostAction::kDone;
+      LARECOMP_APP_WARN("[leaderboards] {}: undecodable reply ({} bytes)", OpName(req.op), r.body.size());
+      result = Response{};
+      result.err = kUnknown;
+      return PostAction::kDone;
     }
-    resp = Response{};
-    resp.err = !r.transport_ok ? (r.timed_out ? kTimedOut : kConnection) : kUnknown;
+    result = Response{};
+    result.err = !r.transport_ok ? (r.timed_out ? kTimedOut : kConnection) : kUnknown;
     LARECOMP_APP_WARN("[leaderboards] {} {} (attempt {}/{}): {}", OpName(req.op), Key(target),
-                      attempt, attempts,
-                      r.transport_ok ? "HTTP " + std::to_string(r.status) : r.error);
-    if (attempt < attempts) std::this_thread::sleep_for(std::chrono::seconds(2 * attempt));
-  }
-  return resp;
+                      attempt, attempts, r.transport_ok ? "HTTP " + std::to_string(r.status) : r.error);
+    return PostAction::kRetry;
+  }, [&] { return RunLocal(body, req.op); }, [&] {
+    g_no_service = Key(target);
+    LARECOMP_APP_WARN("[leaderboards] server {} has no leaderboards (an older larecomp_rmr_server); using "
+                      "the local store until it is updated", Key(target));
+  }, [](int attempt) { std::this_thread::sleep_for(std::chrono::seconds(2 * attempt)); }, resp);
+
 }
 
 struct Job {
