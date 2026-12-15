@@ -30,7 +30,6 @@ struct Binding {
 struct Pipeline {
   SetBuilders sets;
   std::vector<Binding> textures;
-  std::vector<Binding> samplers;
   Binding constants{};
   std::unique_ptr<RenderPipelineLayout> layout;
   std::unique_ptr<RenderPipeline> compute;
@@ -155,12 +154,20 @@ struct NrdDispatch::State {
   nrd::Instance* instance = nullptr;
   const nrd::InstanceDesc* desc = nullptr;
   nrd::SPIRVBindingOffsets shifts{};
+  // Declared before the pipelines: their layouts hold these samplers and are destroyed first.
   std::vector<std::unique_ptr<RenderSampler>> samplers;
   std::vector<Texture> permanent;
   std::vector<Texture> transient;
   std::vector<std::unique_ptr<Pipeline>> pipelines;
   NrdPoolBytes pool_bytes;
   History history = History::Restart;
+  // Why the last Record call returned nothing. A literal that outlives the instance, or null.
+  const char* failure = nullptr;
+
+  std::nullptr_t Reject(const char* message) {
+    failure = message;
+    return Fail(log, message);
+  }
 
   ~State() {
     if (instance) api.destroy_instance(*instance);
@@ -228,6 +235,8 @@ std::optional<NrdGpuTiming> NrdDispatch::Frame::ReadTiming() {
 
 NrdDispatch::NrdDispatch(std::shared_ptr<State> state) : state_(std::move(state)) {}
 NrdDispatch::~NrdDispatch() = default;
+const char* NrdDispatch::last_failure() const { return state_->failure; }
+void NrdDispatch::NoteFailure(const char* reason) { state_->failure = reason; }
 
 std::unique_ptr<NrdDispatch> NrdDispatch::CreateReference(
     RenderDevice& device, RenderShaderFormat format, NrdApi api, std::shared_ptr<const void> module,
@@ -357,9 +366,18 @@ Pipeline* NrdDispatch::State::GetPipeline(uint16_t index) {
     pipeline->constants = bind(constants_space, desc->constantBufferRegisterIndex + shifts.constantBufferOffset,
                                RenderDescriptorRangeType::CONSTANT_BUFFER, 'b');
   }
+  // NRD's two samplers never change, so they are part of the pipeline layout: D3D12 makes them static samplers and
+  // Vulkan immutable ones. No descriptor set takes a slot from the sampler heap for them, however many instances
+  // and dispatches a frame has. One call a sampler: the array form gives every static sampler the same register.
+  if (format == RenderShaderFormat::DXIL && !samplers.empty() && !source.hasConstantData) {
+    // D3D12 reserves view slots for immutable samplers but leaves them out of the root table. A set of nothing else has
+    // no table to bind them: NRD gives every pipeline constant data, and one that does not is refused here.
+    return nullptr;
+  }
   for (uint32_t i = 0; i < samplers.size(); ++i) {
-    pipeline->samplers.push_back(bind(constants_space, desc->samplersBaseRegisterIndex + shifts.samplerOffset + i,
-                                      RenderDescriptorRangeType::SAMPLER, 's'));
+    const uint32_t binding = desc->samplersBaseRegisterIndex + shifts.samplerOffset + i;
+    pipeline->sets[constants_space].addImmutableSampler(binding, samplers[i].get());
+    if (log) *log << "  s set/space=" << constants_space << " binding/register=" << binding << " immutable\n";
   }
   RenderPipelineLayoutBuilder layout;
   layout.begin(false, false);
@@ -399,25 +417,34 @@ bool NrdDispatch::State::PreparePass(const Dispatch& dispatch, const ExternalPla
                                     NrdAllocationBytes& upload_bytes, const NrdRecordOptions& options,
                                     uint32_t pass_index) {
   pass.pipeline = GetPipeline(dispatch.pipeline);
-  if (!pass.pipeline || dispatch.resources.size() != pass.pipeline->textures.size()) return false;
+  if (!pass.pipeline || dispatch.resources.size() != pass.pipeline->textures.size()) {
+    failure = "NRD pipeline could not be made";
+    return false;
+  }
   const auto& pipeline = *pass.pipeline;
   pass.name = dispatch.name;
   for (size_t i = 0; i < pass.sets.size(); ++i) {
+    // The device gives no set when its descriptor heap or pool is full. Nothing may be written through a set that is not there.
     pass.sets[i] = pipeline.sets[i].create(&device);
-    if (!pass.sets[i]) return false;
-  }
-  for (size_t i = 0; i < pipeline.samplers.size(); ++i) {
-    const auto [space, slot] = pipeline.samplers[i];
-    pass.sets[space]->setSampler(slot, samplers[i].get());
+    if (!pass.sets[i]) {
+      failure = "descriptor set could not be allocated (descriptor heap or pool full)";
+      return false;
+    }
   }
   uint64_t buffer_size = 0;
   if (desc->pipelines[dispatch.pipeline].hasConstantData) {
-    if (dispatch.constants.empty()) return false;
+    if (dispatch.constants.empty()) {
+      failure = "dispatch has no constant data";
+      return false;
+    }
     buffer_size = (uint64_t(desc->constantBufferMaxDataSize) + kConstantBufferAlignment - 1) &
                   ~uint64_t(kConstantBufferAlignment - 1);
     pass.constants = device.createBuffer(RenderBufferDesc::UploadBuffer(buffer_size, RenderBufferFlag::CONSTANT));
     void* mapped = pass.constants ? pass.constants->map() : nullptr;
-    if (!mapped) return false;
+    if (!mapped) {
+      failure = "constant buffer could not be made";
+      return false;
+    }
     std::memset(mapped, 0, buffer_size);
     std::memcpy(mapped, dispatch.constants.data(), dispatch.constants.size());
     pass.constants->unmap();
@@ -433,12 +460,18 @@ bool NrdDispatch::State::PreparePass(const Dispatch& dispatch, const ExternalPla
   for (size_t i = 0; i < dispatch.resources.size(); ++i) {
     const auto& resource = dispatch.resources[i];
     const auto plane = FindPlane(resource, planes);
-    if (!plane.texture || !plane.view) return false;
+    if (!plane.texture || !plane.view) {
+      failure = "a guide or output image is missing";
+      return false;
+    }
     const auto layout = resource.descriptorType == nrd::DescriptorType::STORAGE_TEXTURE
                             ? RenderTextureLayout::GENERAL : RenderTextureLayout::SHADER_READ;
     const auto [space, slot] = pipeline.textures[i];
     const auto prior = std::ranges::find(pass.barriers, plane.texture, &RenderTextureBarrier::texture);
-    if (prior != pass.barriers.end() && prior->layout != layout) return false;
+    if (prior != pass.barriers.end() && prior->layout != layout) {
+      failure = "an image is used in two layouts by one dispatch";
+      return false;
+    }
     pass.sets[space]->setTexture(slot, plane.texture, layout, plane.view);
     if (prior == pass.barriers.end()) pass.barriers.emplace_back(plane.texture, layout);
     if (log) {
@@ -447,12 +480,17 @@ bool NrdDispatch::State::PreparePass(const Dispatch& dispatch, const ExternalPla
            << " set=" << space << " slot=" << slot << '\n';
     }
   }
-  return !options.test_finish_pass || options.test_finish_pass(options.test_context, pass_index);
+  if (options.test_finish_pass && !options.test_finish_pass(options.test_context, pass_index)) {
+    failure = "stopped by the test";
+    return false;
+  }
+  return true;
 }
 
 std::unique_ptr<NrdDispatch::Frame> NrdDispatch::Record(
     RenderCommandList& list, const nrd::CommonSettings& common, const NrdReferencePlanes& planes) {
-  if (state_->denoiser != nrd::Denoiser::REFERENCE) return Fail(state_->log, "expected REFERENCE instance");
+  state_->failure = nullptr;
+  if (state_->denoiser != nrd::Denoiser::REFERENCE) return state_->Reject("expected REFERENCE instance");
   const ExternalResource resources[] = {
       {nrd::ResourceType::IN_SIGNAL, planes.input}, {nrd::ResourceType::OUT_SIGNAL, planes.output, true}};
   return RecordPasses(list, common, {resources, planes.output}, {});
@@ -461,8 +499,9 @@ std::unique_ptr<NrdDispatch::Frame> NrdDispatch::Record(
 std::unique_ptr<NrdDispatch::Frame> NrdDispatch::RecordDiffuse(
     RenderCommandList& list, const nrd::CommonSettings& common, const NrdDiffusePlanes& planes,
     const NrdRecordOptions& options) {
+  state_->failure = nullptr;
   const bool sh = state_->denoiser == nrd::Denoiser::REBLUR_DIFFUSE_SH;
-  if (!sh && state_->denoiser != nrd::Denoiser::REBLUR_DIFFUSE) return Fail(state_->log, "expected diffuse REBLUR instance");
+  if (!sh && state_->denoiser != nrd::Denoiser::REBLUR_DIFFUSE) return state_->Reject("expected diffuse REBLUR instance");
   using enum nrd::ResourceType;
   const ExternalResource resources[] = {
       {IN_MV, planes.motion}, {IN_NORMAL_ROUGHNESS, planes.normal_roughness}, {IN_VIEWZ, planes.view_z},
@@ -471,7 +510,7 @@ std::unique_ptr<NrdDispatch::Frame> NrdDispatch::RecordDiffuse(
       {IN_DIFF_SH1, planes.direction}, {OUT_DIFF_SH1, planes.output_direction, true}};
   if (sh && (!planes.direction.texture || !planes.direction.view ||
              !planes.output_direction.texture || !planes.output_direction.view))
-    return Fail(state_->log, "missing diffuse SH coefficient plane");
+    return state_->Reject("missing diffuse SH coefficient plane");
   const auto active = std::span(resources).first(sh ? std::size(resources) : std::size(resources) - 2);
   return RecordPasses(list, common, {active, planes.output}, options);
 }
@@ -479,10 +518,11 @@ std::unique_ptr<NrdDispatch::Frame> NrdDispatch::RecordDiffuse(
 std::unique_ptr<NrdDispatch::Frame> NrdDispatch::RecordSigma(
     RenderCommandList& list, const nrd::CommonSettings& common, const nrd::SigmaSettings& settings,
     const NrdSigmaPlanes& planes, const NrdRecordOptions& options, bool history_free) {
-  if (state_->denoiser != nrd::Denoiser::SIGMA_SHADOW) return Fail(state_->log, "expected shadow SIGMA instance");
+  state_->failure = nullptr;
+  if (state_->denoiser != nrd::Denoiser::SIGMA_SHADOW) return state_->Reject("expected shadow SIGMA instance");
   if (history_free && (settings.maxStabilizedFrameNum != 0 ||
       common.accumulationMode != nrd::AccumulationMode::CLEAR_AND_RESTART)) {
-    return Fail(state_->log, "reused SIGMA requires clear history and zero stabilization");
+    return state_->Reject("reused SIGMA requires clear history and zero stabilization");
   }
   using enum nrd::ResourceType;
   const ExternalResource resources[] = {
@@ -494,8 +534,9 @@ std::unique_ptr<NrdDispatch::Frame> NrdDispatch::RecordSigma(
 std::unique_ptr<NrdDispatch::Frame> NrdDispatch::RecordOcclusion(
     RenderCommandList& list, const nrd::CommonSettings& common, const NrdOcclusionPlanes& planes,
     const NrdRecordOptions& options) {
+  state_->failure = nullptr;
   if (state_->denoiser != nrd::Denoiser::REBLUR_DIFFUSE_OCCLUSION)
-    return Fail(state_->log, "expected occlusion REBLUR instance");
+    return state_->Reject("expected occlusion REBLUR instance");
   using enum nrd::ResourceType;
   const ExternalResource resources[] = {
       {IN_MV, planes.motion}, {IN_NORMAL_ROUGHNESS, planes.normal_roughness}, {IN_VIEWZ, planes.view_z},
@@ -507,11 +548,12 @@ std::unique_ptr<NrdDispatch::Frame> NrdDispatch::RecordPasses(
     RenderCommandList& list, const nrd::CommonSettings& common, const ExternalPlanes& planes,
     const NrdRecordOptions& options, const void* denoiser_settings, bool history_free) {
   auto& state = *state_;
-  if (state.history == State::History::Discarded) return Fail(state.log, "recording discarded. Recreate dispatcher and clear history");
-  if (state.history == State::History::AwaitingSubmission) return Fail(state.log, "previous recording awaits submission");
+  if (state.history == State::History::Discarded) return state.Reject("recording discarded. Recreate dispatcher and clear history");
+  if (state.history == State::History::AwaitingSubmission) return state.Reject("previous recording awaits submission");
   for (const auto& [type, plane, output] : planes.resources) {
     if (!plane.texture || !plane.view) {
       if (state.log) *state.log << "NRD: missing " << ResourceName(type) << '\n';
+      state.failure = "a guide or output image is missing";
       return {};
     }
   }
@@ -520,27 +562,27 @@ std::unique_ptr<NrdDispatch::Frame> NrdDispatch::RecordPasses(
     const auto alias = std::ranges::find_if(planes.resources, [&](const ExternalResource& other) {
       return &output != &other && output.plane.texture == other.plane.texture;
     });
-    if (alias != planes.resources.end()) return Fail(state.log, "input and output alias");
+    if (alias != planes.resources.end()) return state.Reject("input and output alias");
   }
   if (common.resourceSize[0] != state.width || common.resourceSize[1] != state.height) {
-    return Fail(state.log, "resource size changed");
+    return state.Reject("resource size changed");
   }
   if (state.history == State::History::Restart && common.accumulationMode != nrd::AccumulationMode::CLEAR_AND_RESTART) {
-    return Fail(state.log, "history requires CLEAR_AND_RESTART");
+    return state.Reject("history requires CLEAR_AND_RESTART");
   }
   state.history = State::History::Restart;
   if (denoiser_settings &&
       state.api.set_denoiser_settings(*state.instance, kDenoiserId, denoiser_settings) != nrd::Result::SUCCESS) {
-    return Fail(state.log, "denoiser settings rejected");
+    return state.Reject("denoiser settings rejected");
   }
   if (state.api.set_common_settings(*state.instance, common) != nrd::Result::SUCCESS) {
-    return Fail(state.log, "common settings rejected");
+    return state.Reject("common settings rejected");
   }
   const nrd::DispatchDesc* descs = nullptr;
   uint32_t count = 0;
   if (state.api.get_compute_dispatches(*state.instance, &kDenoiserId, 1, descs, count) != nrd::Result::SUCCESS ||
       !descs || !count) {
-    return Fail(state.log, "no dispatches");
+    return state.Reject("no dispatches");
   }
   std::vector<Dispatch> dispatches;
   dispatches.reserve(count);
@@ -549,7 +591,7 @@ std::unique_ptr<NrdDispatch::Frame> NrdDispatch::RecordPasses(
     if (desc.constantBufferDataSize > state.desc->constantBufferMaxDataSize ||
         (desc.constantBufferDataSize && !desc.constantBufferData) || (desc.resourcesNum && !desc.resources) ||
         !desc.gridWidth || !desc.gridHeight) {
-      return Fail(state.log, "invalid dispatch");
+      return state.Reject("invalid dispatch");
     }
     auto& dispatch = dispatches.emplace_back(Dispatch{desc.name ? desc.name : "", {}, {}, desc.pipelineIndex,
                                                         desc.gridWidth, desc.gridHeight});
@@ -565,12 +607,12 @@ std::unique_ptr<NrdDispatch::Frame> NrdDispatch::RecordPasses(
   frame->passes_.resize(count);
   for (uint32_t i = 0; i < count; ++i) {
     if (!state.PreparePass(dispatches[i], planes, frame->passes_[i], frame->upload_bytes_, options, i)) {
-      return Fail(state.log, "could not prepare dispatch");
+      return state.Reject(state.failure ? state.failure : "could not prepare dispatch");
     }
   }
   if (options.timestamps) {
     frame->timestamps_ = state.device.createQueryPool(count + 1);
-    if (!frame->timestamps_) return Fail(state.log, "could not allocate timestamps");
+    if (!frame->timestamps_) return state.Reject("could not allocate timestamps");
     list.resetQueryPool(frame->timestamps_.get(), 0, count + 1);
   }
   std::unordered_map<RenderTexture*, RenderTextureLayout> last_use;
