@@ -287,6 +287,14 @@ def main():
                 if name == 'tools/pipelines/run_misses.py':
                     source = source.replace(r'C:\\x\\assets\\mcla_pipelines.bin', '<synthetic path>')
                 require(not machine_path(source), name + ': machine-specific path')
+            fixture_out = folder / 'settings-dump-fixture'
+            fixture_out.mkdir()
+            dump.write_fixture(str(fixture_out))
+            fixture = (fixture_out / 'fixture.cpp').read_text(encoding='utf-8')
+            require('#include "gpu/volumetrics_strength.h"' in fixture, 'fixture must include the light beam strength header')
+            require('PM_RxGpuXeLL' in fixture, 'fixture must include the XeLL row')
+            require('PM_RxDbgRenderer' in fixture, 'fixture must include the renderer debug row')
+            print('PASS settings dump fixture extraction')
             print('PASS temporary defaults, repository includes, SDK and compiler forwarding, retry and machine-path scan')
     return 0
 
