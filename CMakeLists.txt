@@ -1428,7 +1428,7 @@ else()
         src/sdk_modules_test.cpp src/native_gfx/nocp/nocp_driver.cpp src/settings/larecomp_settings.cpp)
     target_compile_features(larecomp_sdk_modules_test PRIVATE cxx_std_23)
     target_include_directories(larecomp_sdk_modules_test PRIVATE src)
-    target_link_libraries(larecomp_sdk_modules_test PRIVATE rex::sdk)
+    target_link_libraries(larecomp_sdk_modules_test PRIVATE rex::sdk larecomp_tomlplusplus)
     rexglue_link_host_allocator(larecomp_sdk_modules_test)
 
     add_executable(larecomp_settings_ui_test EXCLUDE_FROM_ALL
