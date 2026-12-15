@@ -161,21 +161,16 @@ inline std::unique_ptr<rex::IDriver> CreateDriver() { return std::make_unique<Ou
 inline constexpr std::array<rex::DriverRegistration, 1> kDrivers = {
     rex::DriverRegistration{rex::DriverType::kAudio, kDriverName, rex::GraphicsFamily::kNone, &CreateDriver}};
 
-class Module final : public rex::IModule, public rex::IDriverModule {
+class Module final : public rex::Module, public rex::IDriverModule {
  public:
-  REX_MODULE_SERVES(::rex::IDriverModule)
-
-  std::string_view GetName() const override { return "larecomp-audio"; }
+  REX_MODULE_NAME("larecomp-audio")
+  REX_SERVES(::rex::IDriverModule)
+  REX_NEEDS()
   rex::Result<void> Connect(rex::IInterfaceFactory& factory) override {
     Factory() = &factory;
     return rex::Ok();
   }
   void Disconnect() override { Factory() = nullptr; }
-  rex::Result<void> Init() override { return rex::Ok(); }
-  void Shutdown() override {}
-  rex::IInterface* QueryInterface(std::string_view name, rex::u32 version) override {
-    return rex::FindModuleInterface<rex::IDriverModule>(*this, name, version);
-  }
   std::span<const rex::DriverRegistration> GetDrivers() const override { return kDrivers; }
 };
 
