@@ -954,6 +954,8 @@ bool ServerBrowserCapturesInput() {
            VehicleRenameCapturesInput();
 }
 
+bool ServerBrowserWindowOpen() { return g_open.load(std::memory_order_relaxed); }
+
 bool FeedBrowserGamepad(ImGuiIO& io, bool* b_pressed) { return FeedGamepad(io, b_pressed); }
 
 void ReleaseBrowserGamepad() {
