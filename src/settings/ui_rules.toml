@@ -597,11 +597,11 @@ when = "d.shown_upscaler == 'metalfx'"
 label = "MetalFX MODE"
 setting = "mcla_gpu_metalfx_mode"
 values = [
-  { id = "native_aa", label = "NATIVE AA (100%)", when = "contains(live.metalfx_modes, 'native_aa')" },
-  { id = "quality", label = "QUALITY (67%)", when = "contains(live.metalfx_modes, 'quality')" },
-  { id = "balanced", label = "BALANCED (59%)", when = "contains(live.metalfx_modes, 'balanced')" },
-  { id = "performance", label = "PERFORMANCE (50%)", when = "contains(live.metalfx_modes, 'performance')" },
-  { id = "ultra_performance", label = "ULTRA PERF. (33%)", when = "contains(live.metalfx_modes, 'ultra_performance')" },
+  { id = "native_aa", label = "NATIVE AA (100%)", when = "contains(live.metalfx_modes ?? null, 'native_aa')" },
+  { id = "quality", label = "QUALITY (67%)", when = "contains(live.metalfx_modes ?? null, 'quality')" },
+  { id = "balanced", label = "BALANCED (59%)", when = "contains(live.metalfx_modes ?? null, 'balanced')" },
+  { id = "performance", label = "PERFORMANCE (50%)", when = "contains(live.metalfx_modes ?? null, 'performance')" },
+  { id = "ultra_performance", label = "ULTRA PERF. (33%)", when = "contains(live.metalfx_modes ?? null, 'ultra_performance')" },
 ]
 
 [[rows.PM_RxGpuUpscMode.variants]]
@@ -730,7 +730,7 @@ states = [
   { when = "s.mcla_gpu_frame_generation == 'xess' && api.name != 'd3d12'", suffix = " (D3D12 ONLY)", label = "FRAME GEN", reason = "Requires Direct3D 12." },
   { when = "s.mcla_gpu_frame_generation == 'xess' && d.display_mode == 'fullscreen'", suffix = " (BORDERLESS)", label = "FRAME GEN", reason = "XeSS frame generation requires windowed or borderless display." },
   { when = "s.mcla_gpu_frame_generation == 'xess' && d.xess_fg_eligible && !(live.xell_display_same ?? (features.latency.xell_display_same ?? true))", suffix = " (DISPLAY)", label = "FRAME GEN", reason = "Connect the display to the graphics card running the game." },
-  { when = "s.mcla_gpu_frame_generation == 'xess' && d.xess_fg_eligible && !known(live.xell_display_same ?? features.latency.xell_display_same)", suffix = " (CHECK DISPLAY)", label = "FRAME GEN", reason = "Start the game once to check the display connection." },
+  { when = "s.mcla_gpu_frame_generation == 'xess' && d.xess_fg_eligible && !known(live.xell_display_same ?? features.latency.xell_display_same)", suffix = " (CHECK)", label = "FRAME GEN", reason = "Start the game once to check the display connection." },
   { when = "s.mcla_gpu_frame_generation == 'xess' && d.xess_fg_pending", suffix = " (CHECKING)", label = "FRAME GEN" },
   { when = "s.mcla_gpu_frame_generation == 'xess' && features.frame_generation.xess_reason == 'Update the graphics driver'", suffix = " (DRIVER)", label = "FRAME GEN", reason = "Update the graphics driver." },
   { when = "s.mcla_gpu_frame_generation == 'xess' && features.frame_generation.xess_reason == 'Run Setup to install the Intel XeSS files'", suffix = " (SETUP)", label = "FRAME GEN", reason = "Run Setup to install the Intel XeSS files." },
@@ -750,12 +750,12 @@ values = [
   { id = "metalfx", label = "MetalFX", when = "(live.metalfx_frame_generation_listed ?? false) || s.mcla_gpu_frame_generation == 'metalfx'", label_rules = [
     { when = "(live.fsr_frame_generation_state ?? 'ok') == 'failed'", label = "MetalFX (FAILED)" },
     { when = "s.mcla_gpu_frame_generation == 'metalfx' && (live.fsr_frame_generation_state ?? 'ok') == 'no_room'", label = "MetalFX (NO ROOM)" },
-    { when = "s.mcla_gpu_frame_generation == 'metalfx' && (live.fsr_frame_generation_state ?? 'ok') == 'recovering'", label = "MetalFX (RECOVERING)" }
+    { when = "s.mcla_gpu_frame_generation == 'metalfx' && (live.fsr_frame_generation_state ?? 'ok') == 'recovering'", label = "MetalFX (RETRY)" }
   ] },
   { id = "fsr31", label = "FSR 3.1", when = "(live.fsr_frame_generation_listed ?? features.frame_generation.fsr31) || s.mcla_gpu_frame_generation == 'fsr31'", label_rules = [
     { when = "(live.fsr_frame_generation_state ?? 'ok') == 'failed'", label = "FSR 3.1 (FAILED)" },
     { when = "s.mcla_gpu_frame_generation == 'fsr31' && (live.fsr_frame_generation_state ?? 'ok') == 'no_room'", label = "FSR 3.1 (NO ROOM)" },
-    { when = "s.mcla_gpu_frame_generation == 'fsr31' && (live.fsr_frame_generation_state ?? 'ok') == 'recovering'", label = "FSR 3.1 (RECOVERING)" }
+    { when = "s.mcla_gpu_frame_generation == 'fsr31' && (live.fsr_frame_generation_state ?? 'ok') == 'recovering'", label = "FSR 3.1 (RETRY)" }
   ] },
   { id = "dlss", label = "DLSS", when = "(live.dlss_frame_generation_listed ?? features.frame_generation.dlss) || s.mcla_gpu_frame_generation == 'dlss'", label_rules = [{ when = "(live.dlss_frame_generation_state ?? 'ok') == 'failed'", label = "DLSS (FAILED)" }, { when = "s.mcla_gpu_frame_generation == 'dlss' && (live.dlss_frame_generation_state ?? 'ok') == 'unsupported'", label = "DLSS (N/A)" }] },
   { id = "xess", label = "XeSS", when = "(d.xess_fg_eligible && d.display_mode != 'fullscreen' && (live.xell_display_same ?? (features.latency.xell_display_same ?? true))) || s.mcla_gpu_frame_generation == 'xess'" },
