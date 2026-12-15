@@ -27,6 +27,9 @@
 //   sub_826A0DA8  garage.MatchPickerToMiscColor(): the picker starts at the car's color
 //   sub_826A3BE8, sub_826A4088, sub_826A43D0  the picker's hue, saturation and brightness: the car follows while it is edited
 //
+// The footer under the closed row also names Y. The row asks for a prompt id of its own, which vehicle_sort.cpp's wrappers of game.setPrompt turn into the game's color row
+// prompts (115: back, change color) plus that entry.
+//
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include <rex/kernel/function_dispatcher.h>
@@ -56,8 +59,12 @@ REX_EXTERN(__imp__rex_sub_826A43D0);
 namespace {
 
 constexpr uint32_t kColorId = 22;    // unused by the game's color rows (2..21)
+constexpr uint32_t kFactoryId = 23;  // Y on the closed row
 constexpr uint32_t kCancelId = 24;   // B in the picker: the color it was opened with
 constexpr const char* kLabelKey = "RxTailColor";
+constexpr uint32_t kPromptId = 190;      // the closed row's footer; unused by the game
+constexpr uint32_t kColorRowPrompt = 115;
+constexpr uint32_t kIconY = 4;           // the prompt widget's button icons
 
 constexpr uint32_t kFindState = 0x821FA230;      // (name) -> menu state
 constexpr uint32_t kStateData = 0x8268DA78;      // (state, name, 0) -> {type, value}
@@ -91,7 +98,7 @@ uint32_t CallGuest(uint32_t address, Args... args) {
 }
 
 struct GuestStrings {
-    uint32_t fs_color = 0, closed = 0, open = 0;
+    uint32_t fs_color = 0, closed = 0, open = 0, stock = 0;
 };
 
 const GuestStrings& Strings(uint8_t* base) {
@@ -107,6 +114,7 @@ const GuestStrings& Strings(uint8_t* base) {
         s.fs_color = put(0, "fs_color");
         s.closed = put(16, "RxTail_Closed");
         s.open = put(40, "RxTail_Open");
+        s.stock = put(52, "RxTailStock");
         return s;
     }();
     return strings;
@@ -220,6 +228,7 @@ void ShowOnRow(uint8_t* base) {
     }
 }
 
+bool g_row_prompt = false;  // setPrompt is running for the closed row
 
 // The picker moved: the car takes its color.
 void FollowPicker(uint8_t* base, uint32_t garage) {
@@ -235,6 +244,28 @@ void FollowPicker(uint8_t* base, uint32_t garage) {
 }
 
 }  // namespace
+
+// vehicle_sort.cpp's wrapper of game.setPrompt (sub_8220F040) calls these around the game's.
+void TaillightPromptBegin(PPCContext& ctx) {
+    g_row_prompt = ctx.r4.u32 == kPromptId;
+    if (g_row_prompt) ctx.r4.u64 = kColorRowPrompt;
+}
+
+void TaillightPromptEnd() { g_row_prompt = false; }
+
+// And its wrapper of the prompt widget's list: entries = {icon, key} pairs, r5 of them.
+void TaillightPrompts(PPCContext& ctx, uint8_t* base) {
+    const uint32_t entries = ctx.r4.u32;
+    if (!g_row_prompt || !entries || ctx.r5.u32 != 2) return;
+    const PPCContext saved = ctx;
+    PauseMenuSetGameString("RxTailStock", "STOCK COLOR");
+    const uint32_t key = Strings(base).stock;
+    ctx = saved;
+    if (!key) return;
+    WriteGuestU32(base, entries + 16, kIconY);
+    WriteGuestU32(base, entries + 20, key);
+    ctx.r5.u64 = 3;
+}
 
 bool AmendPaintMenu(std::string& text) {
     constexpr const char* kLastOnEnter = "garage.MatchStateColorsToSavegame(PickColorB,6)\"></onenter>";
@@ -260,13 +291,19 @@ bool AmendPaintMenu(std::string& text) {
     };
     std::string rows =
         "\n<state id=\"RxTail_Closed\" desc=\"" + label + "\">\n"
-        "<onenter expr=\"game.setPrompt(115)\"></onenter>\n"
+        "<onenter expr=\"game.setPrompt(" + std::to_string(kPromptId) + ")\"></onenter>\n"
         "<onenter expr=\"garage.SetColorToModify(" + id + ")\"></onenter>\n" +
         hold("right", "lAnalogRight") + hold("left", "lAnalogLeft") +
         "<transition event=\"uinput.action_pressed\">\n"
         "<action expr=\"game.playSound('UI_MENU_SELECT')\"></action>\n"
         "<action expr=\"simpleEnable(RxTail_Open)\"></action>\n"
         "<action expr=\"goto(RxTail_Open)\"></action>\n"
+        "</transition>\n"
+        "<transition event=\"uinput.y_pressed\">\n"
+        "<action expr=\"game.playSound('UI_MENU_SELECT')\"></action>\n"
+        "<action expr=\"garage.SetMiscColor(" + std::to_string(kFactoryId) + ")\"></action>\n"
+        // The swatch keeps the old color until the menu changes state (moving the cursor does it), so the row is entered again.
+        "<action expr=\"goto(RxTail_Closed)\"></action>\n"
         "</transition>\n"
         "<data name=\"fs_type\" expr=\"30\"></data>\n"
         "<data name=\"fs_color\" expr=\"16711680\"></data>\n"
@@ -362,12 +399,17 @@ extern "C" REX_FUNC(rex_sub_826A33E0) {
 extern "C" REX_FUNC(rex_sub_82699A58) {
     const uint32_t state = ctx.r4.u32;
     const uint32_t id = ctx.r5.u32;
-    if (id != kColorId && id != kCancelId) {
+    if (id != kColorId && id != kFactoryId && id != kCancelId) {
         __imp__rex_sub_82699A58(ctx, base);
         return;
     }
     const uint32_t config = GarageCarConfig(base);
     if (!config) return;
+    if (id == kFactoryId) {
+        RestoreFactory(base, config);
+        ShowOnRow(base);
+        return;
+    }
     if (id == kCancelId) {
         if (g_picker_entry) Pick(base, config, g_picker_entry);
         return;
@@ -428,5 +470,8 @@ extern "C" REX_FUNC(rex_sub_826A43D0) {
 #else
 #include <rex/ppc/context.h>
 #include <string>
+void TaillightPromptBegin(PPCContext&) {}
+void TaillightPromptEnd() {}
+void TaillightPrompts(PPCContext&, uint8_t*) {}
 bool AmendPaintMenu(std::string&) { return false; }
 #endif  // REXGLUE_HAS_XEO3_TARGET
