@@ -5947,6 +5947,10 @@ bool PauseMenuPopStack() {
     return GuestStackPop();
 }
 
+void PauseMenuSetGameString(const char* key, const char* text) {
+    EnsureStringTableText(key, text);
+}
+
 // Closes whatever of ours is open, top first, the way B would, for the exits
 // that are not a B press. The cutscene gallery is one: it unpauses the game to
 // play a scene, and a menu of ours left open over the pause screen would keep
@@ -6110,6 +6114,7 @@ bool PauseMenuColorButtons(PauseMenuColorRows* out) {
 #include "pause_menu.h"
 
 bool PauseMenuPopStack() { return false; }
+void PauseMenuSetGameString(const char*, const char*) {}
 bool PauseMenuUiOptionsOpen() { return false; }
 bool PauseMenuColorButtons(PauseMenuColorRows* out) {
     if (out) *out = PauseMenuColorRows{};
