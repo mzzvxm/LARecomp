@@ -153,8 +153,10 @@ class RtLights {
   bool EnsureSlot(uint32_t frame_slot);
   bool MakeDistancePipeline();
   bool RecordDistance(plume::RenderCommandList& list, uint32_t row_index, uint32_t side = 0);
-  bool RecordSigma(plume::RenderCommandList& list, bool owned_input,
-                   bool* start_failed = nullptr, bool* start_ready = nullptr);
+  // `recorded`: the channels of each group that SIGMA finished this frame (none when it recorded nothing).
+  bool RecordSigma(plume::RenderCommandList& list, bool owned_input, bool* start_failed = nullptr,
+                   bool* start_ready = nullptr,
+                   std::array<uint32_t, larecomp::gpu::rt_lights::kMaxImages>* recorded = nullptr);
   void FinishSigma();
   void ReleaseSigma();
   void ReleaseImages();

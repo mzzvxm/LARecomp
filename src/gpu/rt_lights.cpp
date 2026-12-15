@@ -787,10 +787,12 @@ void RtLights::ConfirmSigmaMasks(const rt::MaskFrame& masks, uint32_t drawn_chan
   if (work.used) work.outcome.nrd = denoiser::NrdResult::kRecorded;
 }
 
-bool RtLights::RecordSigma(plume::RenderCommandList& list, bool owned_input, bool* start_failed, bool* start_ready) {
+bool RtLights::RecordSigma(plume::RenderCommandList& list, bool owned_input, bool* start_failed, bool* start_ready,
+                           std::array<uint32_t, rt::kMaxImages>* recorded_channels) {
   using namespace denoiser;
   if (start_failed) *start_failed = false;
   if (start_ready) *start_ready = false;
+  if (recorded_channels) recorded_channels->fill(0);
   if (!sigma_requested_) {
     if (sigma_route_) ReleaseSigma();
     sigma_route_.reset();
@@ -923,6 +925,7 @@ bool RtLights::RecordSigma(plume::RenderCommandList& list, bool owned_input, boo
   uint32_t recorded = 0;
   for (uint32_t channels : pending.channels) recorded |= channels;
   const bool complete = rt::SigmaComplete(expected, recorded);
+  if (recorded_channels) *recorded_channels = pending.channels;
   sigma_work_ = std::move(pending);
   return complete;
 }
@@ -1025,6 +1028,7 @@ void RtLights::RecordDenoise(plume::RenderCommandList* list) {
     adapter = std::make_unique<NrdSigmaPass>(*device_, *frames_, *passes_, mode);
   }
   bool nrd_available = sigma_requested_ && adapter && adapter->available() && !sigma_start_.unavailable();
+  std::array<uint32_t, rt::kMaxImages> sigma_recorded{};
   if (nrd_available) {
     for (uint32_t g = 0; g < groups_; ++g) {
       list->barriers(Stage::GRAPHICS_AND_COMPUTE, plume::RenderTextureBarrier(signal_[g].texture.get(), Layout::SHADER_READ));
@@ -1032,25 +1036,30 @@ void RtLights::RecordDenoise(plume::RenderCommandList* list) {
       result_[g] = &signal_[g];
     }
     bool start_failed = false, start_ready = false;
-    all = RecordSigma(*list, false, &start_failed, &start_ready);
+    all = RecordSigma(*list, false, &start_failed, &start_ready, &sigma_recorded);
     const auto attempt = start_failed ? denoiser::StartAttempt::kFailed : start_ready
         ? denoiser::StartAttempt::kReady : denoiser::StartAttempt::kNone;
     if (sigma_start_.Observe(attempt, image_width_, image_height_)) {
-      REXLOG_WARN("{} local-shadow NRD unavailable for this session: three consecutive failures preparing SIGMA or its distance pass", kPrefix);
+      REXLOG_WARN("{} local-shadow NRD unavailable for this session: three consecutive frames in which SIGMA, its distance pass or its record failed", kPrefix);
       ReleaseSigma();
       nrd_available = false;
       all = true;
     }
   }
-  if (nrd_available && !all && !sigma_retry_logged_) {
-    REXLOG_WARN("{} NRD did not complete all local shadows; this frame omits the ray-traced mask and retries", kPrefix);
+  // The lights NRD did not finish this frame get the owned filter's image, as when NRD is absent: a frame never leaves a light without its mask.
+  const uint32_t owned_groups = rt::OwnedGroups(sigma_requested_, nrd_available, groups_, rt::SigmaChannels(rows_.data(), light_count_), sigma_recorded);
+  const bool use_owned = rt::UseOwnedLocal(sigma_requested_, nrd_available) || owned_groups != 0;
+  const bool nrd_fell_short = nrd_available && !all && owned_groups != 0;
+  if (nrd_fell_short) all = true;   // the owned filter's groups below say whether the frame is whole
+  if (nrd_fell_short && !sigma_retry_logged_) {
+    REXLOG_WARN("{} NRD did not complete all local shadows; the owned filter makes the lights it missed this frame and NRD is tried again", kPrefix);
     sigma_retry_logged_ = true;
-  } else if (sigma_retry_logged_ && (!nrd_available || all)) {
+  } else if (sigma_retry_logged_ && (!nrd_available || (all && !nrd_fell_short))) {
     REXLOG_INFO("{} local-shadow NRD retry ended", kPrefix);
     sigma_retry_logged_ = false;
   }
-  const bool use_owned = rt::UseOwnedLocal(sigma_requested_, nrd_available);
-  for (uint32_t g = 0; use_owned && g < groups_; ++g) {
+  for (uint32_t g = 0; g < groups_; ++g) {
+    if ((owned_groups & (1u << g)) == 0) continue;
     v.signal_slot = signal_[g].slot;
     v.length = gi_pixel::AssumedLength(history_frames_);
     RtDenoise::Frame stage;
@@ -1089,6 +1098,8 @@ void RtLights::RecordDenoise(plume::RenderCommandList* list) {
       sigma_work_->plan.try_nrd_after_vendor = false;
       sigma_work_->plan.otherwise = denoiser::Reason::kNrdUnavailable;
       sigma_work_->outcome.owned = true;
+    } else if (sigma_work_) {
+      sigma_work_->outcome.owned = true;   // this frame's SIGMA fell short: the owned filter made the groups it lacked
     } else {
       RecordSigma(*list, true);
     }
