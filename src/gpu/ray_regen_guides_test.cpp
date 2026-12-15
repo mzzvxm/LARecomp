@@ -748,7 +748,7 @@ void CheckWiring(const std::string& dir) {
   const std::string ui_rules = Read(dir, "../settings/ui_rules.toml");
   Check(Has(menu, "rg::GateOf(rg::MenuFacts(), rg::ReadDebugSwitch(), mcla::gpu::denoiser::ConsumersOn(), rg::ContextMaking())") &&
         Has(menu, "gpu::denoiser::RowFor(gpu::rayregen::RowListed(), gpu::denoiser::RtxAdapter())") &&
-        Has(ui_rules, "\"AMD FSR RAY REGEN\"") && Has(ui_rules, "\" (D3D12 ONLY)\""),
+        Has(ui_rules, "\"AMD FSR RAY REGENERATION\"") && Has(ui_rules, "\" (D3D12 ONLY)\""),
         "the Radeon denoiser row uses the AMD gate and declares its label and API reason");
   // the settings (the three generated files)
   Check(Has(manifest, "\"mcla_gpu_ray_regen_ssr\": {") && Has(header, "i32, mcla_gpu_ray_regen_ssr, 1, \"Debug (A/B, AMD FSR Ray Regeneration") && Has(header, "inline auto& mcla_gpu_ray_regen_ssr = g_gpu.mcla_gpu_ray_regen_ssr;") && Has(meta, "{\"mcla_gpu_ray_regen_ssr\", \"MCLA/GPU\"},"),
