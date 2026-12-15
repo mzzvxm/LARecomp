@@ -1,5 +1,6 @@
 ﻿#include "action.h"
 #include "catalog_identity.h"
+#include "catalog_app_info.h"
 #include "export.h"
 #include "settings_ui_data.h"
 
@@ -31,19 +32,6 @@ constexpr struct Alias {
     std::string_view full;
 } kAliases[] = {
 #include "settings/sdk_names.inc"
-};
-
-// The system modules need app information during Connect even for metadata collection.
-class CatalogAppInfo final : public rex::Module, public rex::IAppInfo {
-public:
-    REX_MODULE_NAME("settings-ui")
-    REX_SERVES(::rex::IAppInfo)
-    REX_NEEDS()
-
-private:
-    const rex::AppSysRequirements& GetRequirements() const override { return requirements_; }
-    std::string_view GetAppName() const override { return "larecomp"; }
-    const rex::AppSysRequirements requirements_{rex::GraphicsFamily::kXenos};
 };
 
 // CHECK: these are the title defaults that don't require the host adapter. Share the
