@@ -85,12 +85,28 @@ int main() {
     SetFlagByName("online_master_server", master.Address());
     SetFlagByName("server_browser_servers", relay.Address());
     SetFlagByName("mcla_online_server", "");
-    SetFlagByName("mcla_online_enable", "false");
     {
         larecomp::browser::Client client;
+        const auto wait_pass = [&](uint64_t before) {
+            const auto limit = std::chrono::steady_clock::now() + 8s;
+            while (std::chrono::steady_clock::now() < limit) {
+                auto snap = client.Take();
+                if (snap.generation >= before + 2 && !snap.refreshing) return snap;
+                std::this_thread::sleep_for(20ms);
+            }
+            Check(false, "browser worker did not finish a pass");
+            return client.Take();
+        };
+        auto absent = wait_pass(0);
+        Check(absent.servers.empty() && absent.master_status == "Online is off. Turn it on in SYSTEM LINK.",
+              "absent online setting should show offline status and no rows");
+        Check(master.hits == 0 && relay.hits == 0, "absent setting contacted a server");
+        SetFlagByName("mcla_online_enable", "false");
         client.Refresh(); client.SetAutoRefresh(true);
+        auto offline = wait_pass(absent.generation);
         std::this_thread::sleep_for(9000ms); // includes the automatic refresh interval
-        Check(master.hits == 0 && relay.hits == 0, "offline startup, refresh and auto refresh contacted a server");
+        Check(client.Take().generation > offline.generation, "automatic refresh did not run");
+        Check(master.hits == 0 && relay.hits == 0, "offline refresh contacted a server");
 #ifdef _WIN32
         SetFlagByName("mcla_online_enable", "true");
         client.SetAutoRefresh(false); client.Refresh();
@@ -98,6 +114,13 @@ int main() {
         while ((master.hits == 0 || relay.hits == 0 || client.Take().refreshing) && std::chrono::steady_clock::now() < end)
             std::this_thread::sleep_for(20ms);
         Check(master.hits > 0 && relay.hits > 0, "online refresh did not contact both fakes");
+        auto online = client.Take();
+        Check(!online.servers.empty(), "online refresh did not populate rows");
+        SetFlagByName("mcla_online_enable", "false");
+        client.Refresh();
+        auto cleared = wait_pass(online.generation);
+        Check(cleared.servers.empty() && cleared.master_status == "Online is off. Turn it on in SYSTEM LINK.",
+              "offline refresh did not clear stale rows and explain why");
 #endif
     }
     std::puts("PASS browser offline and online");
