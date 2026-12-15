@@ -45,6 +45,7 @@
 // of anyone else gets no ack, so their game finds no server.
 
 #define _CRT_SECURE_NO_WARNINGS
+#include "../protocol/chat_protocol.h"
 #include "../protocol/larecomp_net_protocol.h"
 #include "../protocol/identity_protocol.h"
 #include "../protocol/browser_protocol.h"
@@ -173,6 +174,11 @@ struct Bucket {
   }
 };
 
+struct ChatLine {
+  char name[larecomp::chat::kNameMax + 1] = {};
+  std::string text;
+};
+
 struct Peer {
   sockaddr_in addr{};       // control socket address (where we send to this peer)
   uint64_t sid = 0;         // the client's session id: this peer's identity
@@ -197,6 +203,11 @@ struct Peer {
   uint32_t peak_pkts[kClassCount] = {};
   uint64_t over_budget[kClassCount] = {};  // dropped since the last budget log line
   int64_t last_budget_log_ms = 0;
+  // Lobby chat (protocol/chat_protocol.h): the duplicate and rate rules for
+  // this player's lines, and the lines waiting to be acknowledged by it.
+  larecomp::chat::Intake chat_in;
+  larecomp::chat::Outbox<ChatLine> chat_out;
+  bool chat_seeded = false;
 };
 
 // A register / heartbeat from an address that has not echoed a ping yet.
@@ -1747,7 +1758,7 @@ int main(int argc, char** argv) {
   fcntl(sock, F_SETFL, fcntl(sock, F_GETFL, 0) | O_NONBLOCK);
 #endif
   LogInfo("relay v6 (2026-11-16): identity by game session id, rooms by game traffic, server browser, "
-          "nick check, address proof, traffic budgets\n");
+          "nick check, address proof, traffic budgets, lobby chat\n");
   LogInfo("matchmaker+relay listening on %s:%u\n", bind_ip.c_str(), port);
   LogInfo("bind: %s%s, from %s\n", bind_ip.c_str(),
           bind_net == htonl(INADDR_ANY) ? " (every interface)" : (ntohl(bind_net) >> 24) == 127 ? " (this machine only)" : "",
@@ -2280,6 +2291,73 @@ int main(int argc, char** argv) {
     return sizes;
   };
 
+  // Lobby chat. Text is forwarded and dropped: never logged, never stored.
+  auto chat_header = [&](void* out, uint8_t type) {
+    auto* h = static_cast<MsgHeader*>(out);
+    h->magic = kMagic;
+    h->version = kProtocolVersion;
+    h->type = type;
+  };
+
+  auto chat_tick = [&](Peer& p, int64_t now) {
+    p.chat_out.Tick(now, [&](uint32_t id, const ChatLine& line) {
+      uint8_t out[sizeof(MsgHeader) + sizeof(larecomp::chat::DeliverBody) + larecomp::chat::kTextMax];
+      chat_header(out, larecomp::chat::kChatDeliver);
+      larecomp::chat::DeliverBody body{};
+      body.id = id;
+      std::memcpy(body.name, line.name, sizeof(body.name));
+      body.len = static_cast<uint16_t>(line.text.size());
+      std::memcpy(out + sizeof(MsgHeader), &body, sizeof(body));
+      std::memcpy(out + sizeof(MsgHeader) + sizeof(body), line.text.data(), line.text.size());
+      send_to(out, static_cast<int>(sizeof(MsgHeader) + sizeof(body) + line.text.size()), p.addr);
+    });
+  };
+
+  // A chat message from a game: its own line, or the ack of a delivered one.
+  auto chat_message = [&](uint8_t type, const uint8_t* body, size_t len, const sockaddr_in& src) {
+    Peer* sp = peer_by_addr(src);  // only an address that echoed a ping
+    if (!sp) return;
+    const int64_t now = NowMs();
+    if (type == larecomp::chat::kChatDeliverAck) {
+      larecomp::chat::AckBody ack{};
+      if (len != sizeof(ack)) return;
+      std::memcpy(&ack, body, sizeof(ack));
+      sp->chat_out.Ack(ack.id);
+      chat_tick(*sp, now);  // the next queued line, if any
+      return;
+    }
+    larecomp::chat::SendBody head{};
+    if (len < sizeof(head)) return;
+    std::memcpy(&head, body, sizeof(head));
+    if (head.len > larecomp::chat::kTextMax || len != sizeof(head) + head.len) return;
+    const std::string_view text(reinterpret_cast<const char*>(body + sizeof(head)), head.len);
+    const auto result = sp->chat_in.Take(head.seq, text, now);
+    if (result == larecomp::chat::Intake::Result::kTooFast) return;
+    uint8_t out[sizeof(MsgHeader) + sizeof(larecomp::chat::AckBody)];
+    chat_header(out, larecomp::chat::kChatSendAck);
+    const larecomp::chat::AckBody ack{head.seq};
+    std::memcpy(out + sizeof(MsgHeader), &ack, sizeof(ack));
+    send_to(out, static_cast<int>(sizeof(out)), src);
+    if (result != larecomp::chat::Intake::Result::kForward) return;
+
+    // The sender is named here, from what it registered with, never by the line.
+    ChatLine line;
+    const std::string_view tag(sp->info.gamertag, strnlen(sp->info.gamertag, sizeof(sp->info.gamertag)));
+    const std::string_view name = larecomp::chat::ValidName(tag) ? tag : std::string_view("Player");
+    std::memcpy(line.name, name.data(), name.size());
+    line.text.assign(text);
+    const uint32_t room = sp->room;
+    for (auto& [sid, pr] : peers) {
+      if (pr.room != room) continue;
+      if (!pr.chat_seeded) {
+        pr.chat_out.Seed(static_cast<uint32_t>(now));
+        pr.chat_seeded = true;
+      }
+      pr.chat_out.Push(line);  // full queue: that player misses the line
+      chat_tick(pr, now);
+    }
+  };
+
   // "active": advertised host with proof of a live session; "idle": advertised
   // but no sign of one (its game left the session, or nobody searched lately);
   // "": not a host.
@@ -2598,6 +2676,11 @@ int main(int argc, char** argv) {
             }
             send_to(&a, static_cast<int>(sizeof(a)), src);
           }
+          continue;
+        }
+
+        if (hdr->type == larecomp::chat::kChatSend || hdr->type == larecomp::chat::kChatDeliverAck) {
+          chat_message(hdr->type, rbuf + sizeof(MsgHeader), static_cast<size_t>(n) - sizeof(MsgHeader), src);
           continue;
         }
 
@@ -2936,6 +3019,9 @@ int main(int argc, char** argv) {
     }
 
     int64_t now = NowMs();
+
+    for (auto& kv : peers)
+      if (kv.second.chat_out.size()) chat_tick(kv.second, now);
 
     // Drain admin commands from the dashboard (kick / ban / unban).
     {
