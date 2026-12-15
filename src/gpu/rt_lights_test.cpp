@@ -2359,6 +2359,13 @@ void TestSigmaRules() {
     for (int i = 0; i < 100; ++i) log.First("cause " + std::to_string(i));
     CHECK(!log.First("one more cause"));   // a flood of new texts is capped
   }
+  {
+    // The owned filter's note goes on a SIGMA record only if this frame's RecordSigma made it, not on one left from an earlier frame.
+    CHECK(rl::MarksThisFramesRecord(false, true));    // this frame made the record
+    CHECK(!rl::MarksThisFramesRecord(true, true));    // an earlier frame's record is still pending: RecordSigma did nothing
+    CHECK(!rl::MarksThisFramesRecord(false, false));  // no record at all
+    CHECK(!rl::MarksThisFramesRecord(true, false));
+  }
   CHECK(rl::SigmaComplete(0x5u, 0x7u));
   CHECK(!rl::SigmaComplete(0x7u, 0x3u));
   CHECK(!rl::SigmaComplete(0x1u, 0x0u));
