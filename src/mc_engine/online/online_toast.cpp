@@ -18,6 +18,8 @@
 
 #include "larecomp_log.h"
 #include "online_platform.h"
+#include "online_enabled.h"
+#include "online_toast_worker.h"
 #include "relay_info.h"
 #include "server_browser/browser_query.h"
 #include "system_link.h"
@@ -78,7 +80,7 @@ void Worker(std::shared_ptr<Shared> shared) {
     Clock::time_point next{};
     for (;;) {
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
-        if (!shared->want_info.load() || Clock::now() < next) continue;
+        PollOnlineToast(shared->want_info.load(), Clock::now() >= next, OnlineEnabled, [&] {
         next = Clock::now() + kQueryEvery;
 
         std::string host;
@@ -100,6 +102,7 @@ void Worker(std::shared_ptr<Shared> shared) {
             shared->icon_png = std::move(icon);
             shared->icon_crc = info.icon_crc;
         }
+        });
     }
 }
 

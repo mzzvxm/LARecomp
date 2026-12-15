@@ -1,6 +1,7 @@
 // Checks target selection and the guard used when a queued request or retry runs.
 #include "../rate_my_ride/rmr_target.h"
 #include "../rate_my_ride/execute_rule.h"
+#include "../online_toast_worker.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -37,5 +38,10 @@ int main() {
     auto not_found = [&](int, int&) { ++posts; return PostAction::kNotFound; };
     Check(ExecuteLeaderboard(true, false, 3, [] { return true; }, not_found, local, mark, wait, -1) == 7 &&
           posts == 1 && missing == 1 && locals == 3, "404 falls back to local");
-    std::puts("PASS remote target rules");
+    int queries = 0;
+    larecomp::PollOnlineToast(true, true, [] { return false; }, [&] { ++queries; });
+    Check(queries == 0, "offline toast must not query or fetch an icon");
+    larecomp::PollOnlineToast(true, true, [] { return true; }, [&] { ++queries; });
+    Check(queries == 1, "online toast must query");
+    std::puts("PASS remote target rules and toast gate");
 }
