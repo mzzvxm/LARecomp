@@ -1029,6 +1029,7 @@ void RtLights::RecordDenoise(plume::RenderCommandList* list) {
   }
   bool nrd_available = sigma_requested_ && adapter && adapter->available() && !sigma_start_.unavailable();
   std::array<uint32_t, rt::kMaxImages> sigma_recorded{};
+  const bool sigma_pending_before = sigma_work_.has_value();
   if (nrd_available) {
     for (uint32_t g = 0; g < groups_; ++g) {
       list->barriers(Stage::GRAPHICS_AND_COMPUTE, plume::RenderTextureBarrier(signal_[g].texture.get(), Layout::SHADER_READ));
@@ -1098,7 +1099,7 @@ void RtLights::RecordDenoise(plume::RenderCommandList* list) {
       sigma_work_->plan.try_nrd_after_vendor = false;
       sigma_work_->plan.otherwise = denoiser::Reason::kNrdUnavailable;
       sigma_work_->outcome.owned = true;
-    } else if (sigma_work_) {
+    } else if (rt::MarksThisFramesRecord(sigma_pending_before, sigma_work_.has_value())) {
       sigma_work_->outcome.owned = true;   // this frame's SIGMA fell short: the owned filter made the groups it lacked
     } else {
       RecordSigma(*list, true);
