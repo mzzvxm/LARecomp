@@ -5,8 +5,8 @@
 
 // The generated image of the game (generated/larecomp_init.cpp). Declared here as that file does instead of including the
 // whole generated surface (larecomp_init.h pulls in every recompiled function's declaration).
-#include <rex/ppc/image.h>
-extern const rex::ppc::PPCImage kPPCImageConfig;
+#include <rex/kernel/recompiled_module.h>
+rex::kernel::RecompiledModule& GetRecompiledModule();
 
 #include <algorithm>
 #include <array>
@@ -293,7 +293,7 @@ std::filesystem::path FindGameRoot(const std::filesystem::path& user_root, std::
 }  // namespace
 
 // -----------------------------------------------------------------------------------------------------------------
-LarecompApp::LarecompApp() : TitleApp("larecomp", kPPCImageConfig) {
+LarecompApp::LarecompApp() : TitleApp("larecomp", GetRecompiledModule()) {
   // Before anything reads the environment (the SDK's app root and its Relaunch, RESTART GAME): the launcher is an AppImage and a
   // game it starts inherits APPIMAGE and its siblings, which would move larecomp.toml and logs/ to ~/.config and make a restart
   // start the launcher (os/appimage_env.h). Linux only; the log line waits until the log is open.
