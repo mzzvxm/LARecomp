@@ -173,6 +173,11 @@ class NrdDispatch {
       const nrd::ReblurSettings& settings, std::ostream* log = nullptr);
   ~NrdDispatch();
 
+  // Why the last Record call returned no frame, or null when it returned one. Points at text that lives as long as the program.
+  const char* last_failure() const;
+  // For a caller that turns a frame down before it reaches Record: the reason last_failure() reports until the next call.
+  void NoteFailure(const char* reason);
+
   // Failure records no NRD commands and returns no output. The caller owns the
   // input and output transitions outside NRD and rebinds its next compute pass.
   // If preparation fails after NRD accepts the settings, use CLEAR_AND_RESTART
