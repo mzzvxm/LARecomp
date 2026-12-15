@@ -1,5 +1,5 @@
 //
-// TAILLIGHTS in the garage's paint shop: the color of the car's rear lamps.
+// TAILLIGHTS and HEADLIGHTS in the garage's paint shop: the color of the car's rear and front lamps.
 //
 // A car's config (mcCarConfig, the .xcc) holds one record per lamp kind from +0x230: 19 records of 48 bytes, in the order of the game's kind names (brake light, taillight,
 // turn signal, headlight, ...):
@@ -18,7 +18,7 @@
 //   +0x24  the factory lit color, as ARGB with alpha 0xFF
 //   +0x28  the factory tint of the two channels other than the strongest
 //
-// The menu is the game's own color row. For each row of kRows, AmendPaintMenu adds two states to tune/ui/garage/paint.sc.xml, built like the neon color rows of colors.sc.xml,
+// The menu is the game's own color row. For each of the two, AmendPaintMenu adds two states to tune/ui/garage/paint.sc.xml, built like the neon color rows of colors.sc.xml,
 // under a color id the game does not use. A swatch takes X (edit the color slot, in the game's picker) and Y (reset the slot) as the neon swatches do. The game's handlers ignore an unknown id,
 // so the ones that matter are overridden for it:
 //   sub_826A33E0  garage.MatchMiscColor(id): shows the car's color on the row
@@ -86,9 +86,10 @@ struct Row {
     uint32_t lamp_count;
 };
 
-// Brake light, taillight, third brake light and red reflector (the unlit red part of many rear clusters).
+// Brake light, taillight, third brake light and red reflector (the unlit red part of many rear clusters); headlight and high beam.
 constexpr Row kRows[] = {
     {22, 23, 24, "RxTailColor", "TAILLIGHTS", "RxTail", {0, 1, 9, 12}, 4},
+    {25, 26, 27, "RxHeadColor", "HEADLIGHTS", "RxHead", {3, 4}, 2},
 };
 
 const Row* RowOfColor(uint32_t id) {
