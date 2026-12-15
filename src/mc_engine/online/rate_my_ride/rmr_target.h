@@ -11,12 +11,10 @@ struct Target {
   uint16_t port = 0;
 };
 
-inline bool RemoteAllowed(bool online) { return online; }
-
 inline Target ResolveTargetRule(const std::string& server, int configured_port, bool online,
                                 const std::string& relay) {
   Target target;
-  if (!RemoteAllowed(online) || server == "local") return target;
+  if (!online || server == "local") return target;
   uint16_t port = configured_port > 0 && configured_port < 65536
                       ? static_cast<uint16_t>(configured_port) : kDefaultPort;
   if (!server.empty()) {
