@@ -23,6 +23,7 @@
 #include "larecomp_log.h"
 #include "profile/larecomp_profile_store.h"
 #include "../online_platform.h"
+#include "../online_enabled.h"
 #include "../online_toast.h"
 #include "../relay_info.h"
 #include "../system_link.h"
@@ -399,7 +400,7 @@ private:
         });
         if (rows.empty()) {
             ImGui::TextDisabled(snapshot_.refreshing ? "Looking for servers..." : "No servers.");
-            ImGui::TextDisabled("Add one below, or set online_master_server.");
+            if (larecomp::OnlineEnabled()) ImGui::TextDisabled("Add one below, or set online_master_server.");
         }
         const bool icons = larecomp::cvar::GetFlagByName("server_browser_show_icons") != "false";
         const float row_h = icons ? 48.0f : ImGui::GetTextLineHeightWithSpacing() * 2.0f;
@@ -604,6 +605,7 @@ private:
     }
 
     void Join(const br::ServerView& s, const br::RoomView& r) {
+        if (!larecomp::OnlineEnabled()) return;
         bool cruise = false, lan = true;
         br::ClassifyRoom(r.props, &cruise, &lan);
         const std::string label = (r.gamertag.empty() ? VipText(r.host_vip) : r.gamertag) + " @ " +
@@ -622,7 +624,9 @@ private:
         const std::string host = s.host;
         const uint16_t port = s.port;
         const uint32_t vip = r.host_vip;
-        std::thread([host, port, vip] { br::SendTargetHint(host, port, vip, 800); }).detach();
+        std::thread([host, port, vip] {
+            if (larecomp::OnlineEnabled()) br::SendTargetHint(host, port, vip, 800);
+        }).detach();
         br::RequestJoin(req);
         Close_();
     }
