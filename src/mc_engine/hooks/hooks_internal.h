@@ -108,6 +108,10 @@ void VehicleSortTick(PPCContext& ctx, uint8_t* base);
 
 // EXPORT PHOTO in photo mode (photo_still.cpp).
 void PhotoStillPrompts(PPCContext& ctx, uint8_t* base);  // before the prompt widget (sub_8262FFE0)
+// taillight_color.cpp: Y on the paint shop's closed TAILLIGHTS row, in the footer.
+void TaillightPromptBegin(PPCContext& ctx);
+void TaillightPromptEnd();
+void TaillightPrompts(PPCContext& ctx, uint8_t* base);
 void PhotoStillOnEvent(PPCContext& ctx, uint8_t* base);  // statechart dispatch, channel 0
 void PhotoStillTick(PPCContext& ctx, uint8_t* base);     // once a frame
 bool PhotoSnapShotInFront(const uint8_t* base);          // photo_album.cpp
