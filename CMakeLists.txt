@@ -391,6 +391,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/relay_info.cpp
     src/mc_engine/online/relay_info_config.cpp
     src/mc_engine/online/online_toast.cpp
+    src/mc_engine/online/chat/chat.cpp
     src/mc_engine/online/xbox_live.cpp
     src/mc_engine/online/privileges.cpp
     src/mc_engine/online/ranked_arbitration.cpp
