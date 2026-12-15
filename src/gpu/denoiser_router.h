@@ -116,6 +116,12 @@ class ReasonLog {
   std::vector<std::string> seen_;
 };
 
+// Debug fault injection for the NRD dispatcher (mcla_gpu_nrd_fault_every and mcla_gpu_nrd_fault_burst): in a period of `every`
+// frames the first `burst` frames refuse their descriptor set. `every` of 0 is off; a burst of 3 is three failed frames in a row.
+constexpr bool InjectedNrdFault(uint64_t frame, uint32_t every, uint32_t burst) {
+  return every != 0 && frame % every < burst;
+}
+
 enum class Reason {
   kNoInputs, kForcedOwned, kReplayRaw, kVendorAccepted, kVendorDeclined, kVendorIneligible, kVendorRawFallback,
   kNoAdapter, kNrdUnavailable, kMissingGuides, kNrdStartFailed, kNrdRecordFailed,
