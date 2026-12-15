@@ -793,6 +793,19 @@ endif()
 add_executable(larecomp_nrd_location_test EXCLUDE_FROM_ALL nrd_location_test.cpp)
 target_compile_features(larecomp_nrd_location_test PRIVATE cxx_std_20)
 
+# A descriptor set that the device cannot hold is refused, not half built: Plume's D3D12 view and sampler heaps on the software adapter, and its Vulkan pools with a
+# fault injected at the loader. A machine without the adapter or the loader prints SKIPPED:
+#   cmake --build <dir> --target larecomp_plume_descriptor_set_test, then run src/gpu/larecomp_plume_descriptor_set_test (no arguments; exit 0 = passed).
+add_executable(larecomp_plume_descriptor_set_test EXCLUDE_FROM_ALL plume_descriptor_set_test.cpp)
+target_compile_features(larecomp_plume_descriptor_set_test PRIVATE cxx_std_23)
+target_link_libraries(larecomp_plume_descriptor_set_test PRIVATE plume)
+foreach(_descriptor_backend IN LISTS LARECOMP_GPU_BACKENDS)
+  target_compile_definitions(larecomp_plume_descriptor_set_test PRIVATE LARECOMP_PLUME_DESCRIPTOR_TEST_HAS_${_descriptor_backend}=1)
+endforeach()
+if(WIN32)
+  target_link_libraries(larecomp_plume_descriptor_set_test PRIVATE d3d12 dxgi)
+endif()
+
 set(LARECOMP_NRD_TEST_ROOT "" CACHE PATH "Local NRD build for the optional GPU dispatch test")
 if(LARECOMP_NRD_TEST_ROOT)
   if(MINGW)
