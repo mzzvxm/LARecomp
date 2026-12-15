@@ -2366,6 +2366,22 @@ void TestSigmaRules() {
     CHECK(!rl::MarksThisFramesRecord(false, false));  // no record at all
     CHECK(!rl::MarksThisFramesRecord(true, false));
   }
+  {
+    // The debug fault schedule: the first `burst` frames of each period of `every` refuse their sets.
+    using mcla::gpu::denoiser::InjectedNrdFault;
+    for (uint64_t frame = 0; frame < 100; ++frame) CHECK(!InjectedNrdFault(frame, 0, 3));   // off
+    uint32_t refused = 0, longest = 0, run = 0;
+    for (uint64_t frame = 1000; frame < 1120; ++frame) {
+      const bool fail = InjectedNrdFault(frame, 12, 3);
+      refused += fail;
+      run = fail ? run + 1 : 0;
+      longest = std::max(longest, run);
+    }
+    CHECK(refused == 30 && longest == 3);             // three in a row, once every twelve frames
+    CHECK(InjectedNrdFault(1200, 12, 3) && InjectedNrdFault(1202, 12, 3) && !InjectedNrdFault(1203, 12, 3));
+    for (uint64_t frame = 5; frame < 50; ++frame) CHECK(InjectedNrdFault(frame, 4, 4) == true);   // a burst as long as the period never recovers
+    for (uint64_t frame = 5; frame < 50; ++frame) CHECK(InjectedNrdFault(frame, 3, 1) == (frame % 3 == 0));
+  }
   CHECK(rl::SigmaComplete(0x5u, 0x7u));
   CHECK(!rl::SigmaComplete(0x7u, 0x3u));
   CHECK(!rl::SigmaComplete(0x1u, 0x0u));

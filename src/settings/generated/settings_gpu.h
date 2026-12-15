@@ -1259,6 +1259,10 @@ class GPUSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, mcla_gpu_rt_lights_history_free, false, "Debug: Run local NRD shadows without per-light history for comparison. Live.", rex::kDebugOnly);
 
+  REX_SETTING(i32, mcla_gpu_nrd_fault_every, 0, "Debug: make NRD SIGMA's descriptor sets fail on purpose, to see the fallback frame. Every Nth frame, the first mcla_gpu_nrd_fault_burst frames of each period of N, the NRD component finds no set for its fourth dispatch, as when the descriptor heap is full: that frame's lights take the owned filter, one line in the log names the cause, and NRD is asked again on the next frame. 0 (the default) is off. Needs an NRD component built from the same game revision. Live.", rex::kDebugOnly, rex::Range{0, 100000});
+
+  REX_SETTING(i32, mcla_gpu_nrd_fault_burst, 1, "Debug: with mcla_gpu_nrd_fault_every, how many frames in a row fail at the start of each period; 3 in a row ends local NRD for the session, as a full descriptor heap would. Live.", rex::kDebugOnly, rex::Range{1, 64});
+
   REX_SETTING(i32, mcla_gpu_rt_lights_k, 0, "Debug: how many lights get a ray (the top K), 1 to 9; 0 (the default) is the level's (3, and 6 at the largest LIGHT SHADOWS level). A group of three lights is one "
     "set of images: 1 to 3 lights cost one group, 4 to 6 two, 7 to 9 three. Headlights come first, then neon, then the nearest street lamps. Live.", rex::kDebugOnly, rex::Range{0, 9});
 
@@ -2449,6 +2453,8 @@ constinit inline auto& mcla_gpu_rtao_view = g_gpu.mcla_gpu_rtao_view;
 constinit inline auto& mcla_gpu_rtao_blend_car = g_gpu.mcla_gpu_rtao_blend_car;
 constinit inline auto& mcla_gpu_rt_lights = g_gpu.mcla_gpu_rt_lights;
 constinit inline auto& mcla_gpu_rt_lights_history_free = g_gpu.mcla_gpu_rt_lights_history_free;
+constinit inline auto& mcla_gpu_nrd_fault_every = g_gpu.mcla_gpu_nrd_fault_every;
+constinit inline auto& mcla_gpu_nrd_fault_burst = g_gpu.mcla_gpu_nrd_fault_burst;
 constinit inline auto& mcla_gpu_rt_lights_k = g_gpu.mcla_gpu_rt_lights_k;
 constinit inline auto& mcla_gpu_rt_lights_radius = g_gpu.mcla_gpu_rt_lights_radius;
 constinit inline auto& mcla_gpu_rt_lights_rays = g_gpu.mcla_gpu_rt_lights_rays;

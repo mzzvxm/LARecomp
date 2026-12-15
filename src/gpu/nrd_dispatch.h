@@ -177,6 +177,9 @@ class NrdDispatch {
   const char* last_failure() const;
   // For a caller that turns a frame down before it reaches Record: the reason last_failure() reports until the next call.
   void NoteFailure(const char* reason);
+  // Debug: while on, the descriptor set of the fourth dispatch of a record call is not made, as when the device's heap is full, so
+  // the frame is refused with the reason of a full heap. For the fallback frame to be seen without filling a heap.
+  void InjectSetFailure(bool on);
 
   // Failure records no NRD commands and returns no output. The caller owns the
   // input and output transitions outside NRD and rebinds its next compute pass.
