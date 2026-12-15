@@ -2240,9 +2240,10 @@ def selftest_recipe_presets(check):
     from tempfile import TemporaryDirectory
 
     recipe = load_json(REPO_ROOT / 'launcher-recipe.json')
-    recipe['presets'] = {'windows': 'test-windows', 'linux': 'test-linux'}
+    recipe['presets'] = {'windows': 'test-windows', 'linux': 'test-linux', 'macos': 'test-macos'}
     windows = {'type': 'equals', 'lhs': '${hostSystemName}', 'rhs': 'Windows'}
     linux = {**windows, 'rhs': 'Linux'}
+    macos = {**windows, 'rhs': 'Darwin'}
     presets = {
         'version': 6,
         'configurePresets': [
@@ -2250,11 +2251,14 @@ def selftest_recipe_presets(check):
             {'name': 'test-linux', 'inherits': ['linux-base', 'win-base']},
             {'name': 'win-base', 'hidden': True, 'condition': windows, 'generator': 'Ninja'},
             {'name': 'linux-base', 'hidden': True, 'condition': linux, 'generator': 'Ninja'},
+            {'name': 'test-macos', 'inherits': 'mac-base'},
+            {'name': 'mac-base', 'hidden': True, 'condition': macos, 'generator': 'Ninja'},
         ],
         'buildPresets': [
             {'name': 'test-windows', 'configurePreset': 'test-windows'},
             {'name': 'test-linux', 'inherits': 'linux-build'},
             {'name': 'linux-build', 'hidden': True, 'configurePreset': 'test-linux', 'condition': linux},
+            {'name': 'test-macos', 'configurePreset': 'test-macos'},
         ],
     }
     with TemporaryDirectory(prefix='lfg-presets-') as temp:
@@ -2292,6 +2296,8 @@ def selftest_recipe_presets(check):
             check(not rep.errors and not rep.warnings, f'no checkout for preset {name!r}: {rep.errors + rep.warnings}')
         candidate = {**recipe, 'presets': {**recipe['presets'], 'linux': 'test-windows'}}
         verify('Windows preset on Linux', candidate, json.dumps(presets), "presets.linux: CMakePresets.json configure preset 'test-windows' is disabled on host 'Linux'")
+        candidate = {**recipe, 'presets': {'windows': 'test-macos'}}
+        verify('macOS preset on Windows', candidate, json.dumps(presets), "disabled on host 'Windows'")
         candidate = {**recipe, 'presets': {'macos': 'test-windows'}}
         verify('Windows preset on macOS', candidate, json.dumps(presets), "disabled on host 'Darwin'")
         candidate = {**recipe, 'presets': {'unknown-os': 'test-windows'}}
@@ -2358,25 +2364,30 @@ def selftest_recipe_targets(check):
             passed = len(rep.errors) == len(expected) and not pending and not rep.warnings
             check(passed, f'checkout targets {label}: {rep.errors + rep.warnings}')
 
-        def both(fragment):
-            return [(f'presets.{os_name}', fragment) for os_name in ('windows', 'linux')]
+        route_names = tuple(recipe['presets'])
+
+        def every(fragment):
+            return [(f'presets.{os_name}', fragment) for os_name in route_names]
+
+        def except_route(kept, fragment):
+            return [(f'presets.{os_name}', fragment) for os_name in route_names if os_name != kept]
 
         def with_option(name, **entry):
             options = [o for o in recipe['options'] if o['name'] != name]
             return {**recipe, 'options': [*options, {'name': name, **entry}]}
 
-        verify('actual Windows and Linux routes')
+        verify('actual Windows, Linux and macOS routes')
         verify('renamed declaration', cmake=source.replace('add_executable(larecomp_online_tool\n',
                                                            'add_executable(renamed_online_tool\n'),
-               expected=both('has no declaration'))
+               expected=every('has no declaration'))
         for label, target, expected in (
-            ('misspelling', 'larecomp_online_too', both('has no declaration')),
-            ('wrong case', 'LARECOMP_ONLINE_TOOL', both('names are case-sensitive')),
+            ('misspelling', 'larecomp_online_too', every('has no declaration')),
+            ('wrong case', 'LARECOMP_ONLINE_TOOL', every('names are case-sensitive')),
             ('duplicate', 'larecomp', [('targets[1]', 'duplicates targets[0]')]),
             ('command argument', 'larecomp --clean-first', [('targets[1]', 'not a literal CMake target name')]),
-            ('explicit test executable', 'larecomp_online_tool_test', both('EXCLUDE_FROM_ALL')),
-            ('custom target', 'larecomp_race_line_twin', both('add_custom_target')),
-            ('library target', 'larecomp_o1heap', both('add_library')),
+            ('explicit test executable', 'larecomp_online_tool_test', every('EXCLUDE_FROM_ALL')),
+            ('custom target', 'larecomp_race_line_twin', every('add_custom_target')),
+            ('library target', 'larecomp_o1heap', every('add_library')),
         ):
             candidate = {**recipe, 'targets': ['larecomp', target]}
             verify(label, candidate=candidate, expected=expected)
@@ -2395,48 +2406,52 @@ def selftest_recipe_targets(check):
              'if(OFF)\n  add_executable(setup_probe EXCLUDE_FROM_ALL test.cpp)\nendif()\n', ()),
             ('false occurrences only', '# add_executable(setup_probe probe.cpp)\n'
              '#[[\nadd_executable(setup_probe probe.cpp)\n]]\n'
-             'message(STATUS "add_executable(setup_probe probe.cpp)")\n', both('has no declaration')),
+             'message(STATUS "add_executable(setup_probe probe.cpp)")\n', every('has no declaration')),
             ('exclusive declarations', 'if(WIN32)\n' + decl + 'elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")\n'
-             + decl + 'else()\nadd_executable(setup_probe EXCLUDE_FROM_ALL test.cpp)\nendif()\n', ()),
-            ('grouped guards', 'if((WIN32 OR UNIX) AND NOT APPLE)\n' + decl + 'endif()\n', ()),
-            ('left-to-right AND/OR', 'if(ON OR OFF AND OFF)\n' + decl + 'endif()\n', both('no active declaration')),
-            ('Debug only', 'if(CMAKE_BUILD_TYPE STREQUAL "Debug")\n' + decl + 'endif()\n', both('no active declaration')),
-            ('Windows only', 'if(WIN32)\n' + decl + 'endif()\n', [('presets.linux', 'no active declaration')]),
+             + decl + 'elseif(APPLE)\n' + decl + 'else()\nadd_executable(setup_probe EXCLUDE_FROM_ALL test.cpp)\nendif()\n', ()),
+            ('grouped guards exclude macOS', 'if((WIN32 OR UNIX) AND NOT APPLE)\n' + decl + 'endif()\n',
+             [('presets.macos', 'no active declaration')]),
+            ('left-to-right AND/OR', 'if(ON OR OFF AND OFF)\n' + decl + 'endif()\n', every('no active declaration')),
+            ('Debug only', 'if(CMAKE_BUILD_TYPE STREQUAL "Debug")\n' + decl + 'endif()\n', every('no active declaration')),
+            ('Windows only', 'if(WIN32)\n' + decl + 'endif()\n', except_route('windows', 'no active declaration')),
             ('Linux only', 'if(WIN32)\nelseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")\n' + decl + 'endif()\n',
-             [('presets.windows', 'no active declaration')]),
-            ('developer-only route', 'if(LARECOMP_DEV_TOOLS)\n' + decl + 'endif()\n', both('no active declaration')),
+             except_route('linux', 'no active declaration')),
+            ('macOS only', 'if(APPLE)\n' + decl + 'endif()\n', except_route('macos', 'no active declaration')),
+            ('macOS system name', 'if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")\n' + decl + 'endif()\n',
+             except_route('macos', 'no active declaration')),
+            ('developer-only route', 'if(LARECOMP_DEV_TOOLS)\n' + decl + 'endif()\n', every('no active declaration')),
             ('built Release', 'if("${CMAKE_BUILD_TYPE}" STREQUAL "Release")\n' + decl + 'endif()\n', ()),
             ('normal variable', 'set(FIXTURE ON)\nif(FIXTURE)\n' + decl + 'endif()\n', ()),
             ('forced cache', 'set(LARECOMP_GPU OFF CACHE BOOL "test" FORCE)\nif(LARECOMP_GPU)\n' + decl + 'endif()\n',
-             both('no active declaration')),
+             every('no active declaration')),
             ('excluded Windows executable', 'add_executable(setup_probe WIN32 EXCLUDE_FROM_ALL probe.cpp)\n',
-             both('EXCLUDE_FROM_ALL')),
+             every('EXCLUDE_FROM_ALL')),
             ('quoted exclusion flag', 'add_executable(setup_probe "EXCLUDE_FROM_ALL" probe.cpp)\n',
-             both('EXCLUDE_FROM_ALL')),
-            ('import', 'add_executable(setup_probe IMPORTED)\n', both('IMPORTED')),
-            ('alias', 'add_executable(setup_probe ALIAS larecomp)\n', both('ALIAS')),
-            ('duplicate active declarations', decl + decl, both('multiple active declarations')),
-            ('unsupported guard', 'if(TARGET external::provided)\n' + decl + 'endif()\n', both('cannot verify')),
-            ('possible duplicate', decl + 'if(UNKNOWN_FLAG)\n' + decl + 'endif()\n', both('cannot verify')),
+             every('EXCLUDE_FROM_ALL')),
+            ('import', 'add_executable(setup_probe IMPORTED)\n', every('IMPORTED')),
+            ('alias', 'add_executable(setup_probe ALIAS larecomp)\n', every('ALIAS')),
+            ('duplicate active declarations', decl + decl, every('multiple active declarations')),
+            ('unsupported guard', 'if(TARGET external::provided)\n' + decl + 'endif()\n', every('cannot verify')),
+            ('possible duplicate', decl + 'if(UNKNOWN_FLAG)\n' + decl + 'endif()\n', every('cannot verify')),
             ('dynamic target', 'add_executable(${EXTERNAL_NAME} probe.cpp)\n' + decl,
-             [('nonliteral target declaration',)] * 6),
-            ('unsupported loop', 'foreach(PROBE IN ITEMS ON)\n' + decl + 'endforeach()\n', both('cannot verify')),
+             [('nonliteral target declaration',)] * (len(route_names) * len(probe['targets']))),
+            ('unsupported loop', 'foreach(PROBE IN ITEMS ON)\n' + decl + 'endforeach()\n', every('cannot verify')),
             ('unterminated command', 'add_executable(setup_probe', [('unterminated add_executable',)]),
-            ('unterminated block', 'if(ON)\n' + decl, both('unterminated if() block')),
+            ('unterminated block', 'if(ON)\n' + decl, every('unterminated if() block')),
         ):
             verify(label, candidate=probe, cmake=source + '\n' + cmake, expected=expected)
 
         verify('missing CMakeLists', cmake=None, expected=[('cannot verify', 'CMakeLists.txt')])
         verify('XEO3 configuration', candidate=with_option('REXGLUE_ENABLE_XEO3_TARGET', value='ON'),
-               expected=both('no active declaration') * 2)
+               expected=every('no active declaration') * 2)
         gpu_source = source + '\nif(LARECOMP_GPU)\n' + decl + 'endif()\n'
         for label, option, expected in (
-            ('recipe option takes precedence', {'value': 'OFF'}, both('no active declaration')),
+            ('recipe option takes precedence', {'value': 'OFF'}, every('no active declaration')),
             ('conditional OS override', {'value': 'OFF', 'when': "os.name == 'windows'"},
              [('presets.windows', 'no active declaration')]),
             ('conditional GPU override', {'value': 'OFF', 'when': "os.name == 'windows' && gpu.vendor != 'nvidia'"},
              [('presets.windows', 'cannot verify')]),
-            ('launcher-supplied option', {'from': 'launcher.cpu_level'}, both('cannot verify')),
+            ('launcher-supplied option', {'from': 'launcher.cpu_level'}, every('cannot verify')),
         ):
             candidate = {**with_option('LARECOMP_GPU', **option), 'targets': probe['targets']}
             verify(label, candidate=candidate, cmake=gpu_source, expected=expected)
@@ -2460,6 +2475,13 @@ def selftest_recipe_targets(check):
         windows['toolchainFile'] = 'cross.cmake'
         verify('unsupported cross-toolchain route', preset_doc=inherited,
                expected=[('cannot verify presets.windows', 'native single-configuration Ninja')])
+        mac_presets = copy.deepcopy(presets)
+        mac_by_name = {p['name']: p for p in mac_presets['configurePresets']}
+        mac_preset = mac_by_name[recipe['presets']['macos']]
+        mac_by_name[mac_preset['inherits']]['cacheVariables']['CMAKE_BUILD_TYPE'] = {'type': 'STRING', 'value': 'Debug'}
+        del mac_preset['cacheVariables']['CMAKE_BUILD_TYPE']
+        verify('macOS preset own typed Debug cache', candidate=probe, cmake=if_release, preset_doc=mac_presets,
+               expected=[('presets.macos', 'no active declaration')])
 
 
 def selftest_recipe_kits(check):
@@ -2494,8 +2516,14 @@ def selftest_recipe_kits(check):
                 path.write_text(json.dumps(dependency) if dep_text is None else dep_text, encoding='utf-8')
             cmake.write_text(source, encoding='utf-8')
             rep = validate(candidate, strict=True, recipe_root=checkout)
-            passed = (not rep.warnings and len(rep.errors) == bool(expected)
-                      and (not expected or all(text in rep.errors[0] for text in expected)))
+            expected_errors = ([expected] if expected and isinstance(expected[0], str)
+                               else [tuple(item) for item in expected])
+            pending = list(rep.errors)
+            for fragments in expected_errors:
+                match = next((item for item in pending if all(text in item for text in fragments)), None)
+                if match is not None:
+                    pending.remove(match)
+            passed = not rep.warnings and not pending and len(rep.errors) == len(expected_errors)
             check(passed, f'checkout kits {label}: {rep.errors + rep.warnings}')
             rep = validate(candidate, strict=True)
             check(not rep.errors and not rep.warnings, f'standalone v1 kits {label}: {rep.errors + rep.warnings}')
@@ -2543,6 +2571,8 @@ def selftest_recipe_kits(check):
                source=cmake_source.replace('larecomp_read_kit(dxc_host ', 'larecomp_read_kit(renamed_host '))
         verify('generic Linux archive option', change_recipe=lambda r, o: o.update(name='FIXTURE_ARCHIVE', when="os.name in ['linux']"),
                change_deps=group(when=linux))
+        verify('generic macOS archive option', change_recipe=lambda r, o: o.update(name='FIXTURE_ARCHIVE', when="os.name == 'macos'"),
+               change_deps=group(when="os.name == 'macos'"))
         verify('group vendor matches the option', change_recipe=lambda r, o: o.update(when=f'{win} && {amd}'),
                change_deps=group(when=win, gpu_vendor='amd'))
         shared_guard = f"{win} && gpu.name == 'Fixture adapter'"
@@ -2591,10 +2621,21 @@ def selftest_recipe_kits(check):
         verify('kit group vendor mismatch', ('no applicable file group', "gpu.vendor 'nvidia'"), change_deps=group(gpu_vendor='amd'))
         verify('kit group name requires adapter evidence', ('applicability that cannot be verified offline',),
                change_deps=group(gpu_name='RTX'))
-        verify('literal true activates the Windows archive on Linux', ('only consumes this archive option on Windows', 'presets.linux'),
+        verify('literal true activates the Windows archive on Linux and macOS',
+               [('only consumes this archive option on Windows', 'presets.linux'),
+                ('only consumes this archive option on Windows', 'presets.macos')],
                change_recipe=lambda r, o: o.update(when='true'))
-        verify('Windows guard with a runtime-dependent Linux arm', ('only consumes this archive option on Windows', 'presets.linux'),
+        verify('Windows guard with a runtime-dependent Linux arm',
+               [('only consumes this archive option on Windows', 'presets.linux'),
+                ('only consumes this archive option on Windows', 'presets.macos')],
                change_recipe=lambda r, o: o.update(when=f'{win} || {amd}'))
+        verify('DXC archive option selected on macOS',
+               ('only consumes this archive option on Windows', 'presets.macos'),
+               change_recipe=lambda r, o: o.update(when="os.name == 'macos'"))
+        verify('kit guarded for Linux on a macOS route',
+               ('no applicable file group', 'presets.macos', "'mac-arm64-release'"),
+               change_recipe=lambda r, o: o.update(name='FIXTURE_ARCHIVE', when="os.name == 'macos'"),
+               change_deps=group(when=linux))
         verify('file group declared with the wrong case', ('files refer to undeclared groups: core',),
                change_deps=lambda kits, k: k['groups'].update(Core=k['groups'].pop('core')))
         verify('optional group cannot override core', ('no applicable file group', 'presets.windows'),
