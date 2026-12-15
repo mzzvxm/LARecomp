@@ -163,6 +163,9 @@ struct NrdDispatch::State {
   History history = History::Restart;
   // Why the last Record call returned nothing. A literal that outlives the instance, or null.
   const char* failure = nullptr;
+  // Debug: refuse the set of the dispatch at kInjectedFaultPass while this is on (the passes before it have their sets, as in a real shortage).
+  bool inject_set_failure = false;
+  static constexpr uint32_t kInjectedFaultPass = 3;
 
   std::nullptr_t Reject(const char* message) {
     failure = message;
@@ -237,6 +240,7 @@ NrdDispatch::NrdDispatch(std::shared_ptr<State> state) : state_(std::move(state)
 NrdDispatch::~NrdDispatch() = default;
 const char* NrdDispatch::last_failure() const { return state_->failure; }
 void NrdDispatch::NoteFailure(const char* reason) { state_->failure = reason; }
+void NrdDispatch::InjectSetFailure(bool on) { state_->inject_set_failure = on; }
 
 std::unique_ptr<NrdDispatch> NrdDispatch::CreateReference(
     RenderDevice& device, RenderShaderFormat format, NrdApi api, std::shared_ptr<const void> module,
@@ -425,7 +429,7 @@ bool NrdDispatch::State::PreparePass(const Dispatch& dispatch, const ExternalPla
   pass.name = dispatch.name;
   for (size_t i = 0; i < pass.sets.size(); ++i) {
     // The device gives no set when its descriptor heap or pool is full. Nothing may be written through a set that is not there.
-    pass.sets[i] = pipeline.sets[i].create(&device);
+    pass.sets[i] = inject_set_failure && pass_index == kInjectedFaultPass ? nullptr : pipeline.sets[i].create(&device);
     if (!pass.sets[i]) {
       failure = "descriptor set could not be allocated (descriptor heap or pool full)";
       return false;

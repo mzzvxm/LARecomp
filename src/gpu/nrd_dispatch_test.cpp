@@ -1976,8 +1976,44 @@ bool RunSamplerHeap(RenderDevice& device, RenderShaderFormat format) {
   queue->waitForCommandFence(fence.get());
   again.reset();
   if (views() != views_ready || samplers() != samplers_start) return Fail("failure leg left descriptors taken");
+
+  // Leg three: the debug injection refuses the set of the fourth dispatch while the heap has room. The frame is turned down with
+  // the reason of a full heap, the sets the first three dispatches took are given back, and the next frame records.
+  {
+    auto injected_list = queue->createCommandList();
+    auto injected_fence = device.createCommandFence();
+    if (!injected_list || !injected_fence) return Fail("create injection leg list");
+    injected_list->begin();
+    const uint32_t views_before = views();
+    lights[0].dispatch->InjectSetFailure(true);
+    auto injected = record(lights[0], *injected_list, 2);
+    const char* injected_reason = lights[0].dispatch->last_failure();
+    const bool injected_kept_nothing = views() == views_before && samplers() == samplers_start;
+    lights[0].dispatch->InjectSetFailure(false);
+    std::cout << "injected set failure: " << (injected ? "RECORDED" : "turned down") << ", reason \"" << (injected_reason ? injected_reason : "none") << "\"\n";
+    if (injected) {
+      injected_list->end();
+      return Fail("a SIGMA frame recorded while its descriptor set failure was injected");
+    }
+    if (!injected_reason || std::string_view(injected_reason).find("descriptor") == std::string_view::npos) {
+      injected_list->end();
+      return Fail("the injected failure names no descriptor reason");
+    }
+    if (!injected_kept_nothing) {
+      injected_list->end();
+      return Fail("an injected failure kept descriptors");
+    }
+    auto recovered = record(lights[0], *injected_list, 3);
+    injected_list->end();
+    if (!recovered) return Fail("a SIGMA frame did not record once the injection was off");
+    queue->executeCommandLists(injected_list.get(), injected_fence.get());
+    recovered->MarkSubmitted();
+    queue->waitForCommandFence(injected_fence.get());
+    recovered.reset();
+    if (views() != views_ready || samplers() != samplers_start) return Fail("injection leg left descriptors taken");
+  }
   native.samplerHeapAllocator->free(bindless, bindless_samplers);
-  std::cout << "SIGMA descriptors: the sampler heap stayed at " << samplers_start << " used; a full view heap turned a frame down and recovered\n";
+  std::cout << "SIGMA descriptors: the sampler heap stayed at " << samplers_start << " used; a full view heap and an injected failure each turned a frame down and recovered\n";
   return true;
 }
 
