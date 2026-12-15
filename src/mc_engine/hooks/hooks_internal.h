@@ -128,6 +128,7 @@ void TickVinylReadbackWindow();
 // The rows the garage's vinyl screens gain, in the menu's XML.
 bool AmendVinylMenu(std::string& text);
 bool AmendPhotoDialog(std::string& text);  // photo_still.cpp: EXPORT PHOTO's message box
+bool AmendPaintMenu(std::string& text);    // taillight_color.cpp: the paint shop's TAILLIGHTS row
 
 // vinyl_shapes.cpp
 void DumpVinylShapes();

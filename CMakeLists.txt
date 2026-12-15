@@ -220,6 +220,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/checkpoint_effect_fade.cpp
     src/mc_engine/hooks/neon_pulse.cpp
     src/mc_engine/hooks/neon_light.cpp
+    src/mc_engine/hooks/taillight_color.cpp
     src/mc_engine/hooks/inflate_fast.cpp
     src/mc_engine/hooks/host_helpers.cpp
     src/mc_engine/hooks/race_line.cpp
