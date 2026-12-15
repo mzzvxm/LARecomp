@@ -19,10 +19,14 @@
 //   +0x28  the factory tint of the two channels other than the strongest
 //
 // The menu is the game's own color row. AmendPaintMenu adds two states to tune/ui/garage/paint.sc.xml, built like the neon color rows of colors.sc.xml, under a color id the
-// game does not use. The game's handlers ignore an unknown id,
+// game does not use. A swatch takes X (edit the color slot, in the game's picker) and Y (reset the slot) as the neon swatches do. The game's handlers ignore an unknown id,
 // so the ones that matter are overridden for it:
 //   sub_826A33E0  garage.MatchMiscColor(id): shows the car's color on the row
 //   sub_82699A58  garage.SetMiscColor(id) and ResetMiscColor(id): take the color from the state's fs_color
+//   sub_826A3280  garage.RememberMiscColor(id): which swatch the picker writes back to
+//   sub_826A0DA8  garage.MatchPickerToMiscColor(): the picker starts at the car's color
+//   sub_826A3BE8, sub_826A4088, sub_826A43D0  the picker's hue, saturation and brightness: the car follows while it is edited
+//
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include <rex/kernel/function_dispatcher.h>
@@ -43,16 +47,23 @@
 
 REX_EXTERN(__imp__rex_sub_826A33E0);
 REX_EXTERN(__imp__rex_sub_82699A58);
+REX_EXTERN(__imp__rex_sub_826A3280);
+REX_EXTERN(__imp__rex_sub_826A0DA8);
+REX_EXTERN(__imp__rex_sub_826A3BE8);
+REX_EXTERN(__imp__rex_sub_826A4088);
+REX_EXTERN(__imp__rex_sub_826A43D0);
 
 namespace {
 
 constexpr uint32_t kColorId = 22;    // unused by the game's color rows (2..21)
+constexpr uint32_t kCancelId = 24;   // B in the picker: the color it was opened with
 constexpr const char* kLabelKey = "RxTailColor";
 
 constexpr uint32_t kFindState = 0x821FA230;      // (name) -> menu state
 constexpr uint32_t kStateData = 0x8268DA78;      // (state, name, 0) -> {type, value}
 constexpr uint32_t kGarageCtxFn = 0x822A3998;    // (*kGarageCtxGlobal, 0) -> +48 is the car in the garage
 constexpr uint32_t kGarageCtxGlobal = 0x82874374;
+constexpr uint32_t kReadPicker = 0x826A1F50;     // (garage, float4*) -> the picker's color as RGB
 constexpr uint32_t kVehicle_Config = 132;
 constexpr uint32_t kCfg_Lamps = 0x230;
 constexpr uint32_t kLampStride = 0x30;
@@ -61,6 +72,16 @@ constexpr uint32_t kLamp_Kept = 0x24;   // factory lit color
 constexpr uint32_t kLamp_Tint = 0x28;   // factory tint, two channels
 // Brake light, taillight, third brake light and red reflector (the unlit red part of many rear clusters).
 constexpr uint32_t kRearLamps[] = {0, 1, 9, 12};
+
+// The garage menu object, as the command handlers receive it.
+constexpr uint32_t kGarage_ColorId = 39356;     // garage.SetColorToModify
+constexpr uint32_t kGarage_SlotState = 57664;   // the swatch being edited in the picker
+constexpr uint32_t kGarage_SlotIndex = 57668;   // and its place among the 40
+constexpr uint32_t kState_ChildVfunc = 336;     // state -> index of the current child
+constexpr uint32_t kNeonColorId = 20;
+constexpr uint32_t kCfg_NeonColor = 0x50;
+
+uint32_t g_picker_entry = 0;  // ARGB the picker was opened with (guest thread only)
 
 template <typename... Args>
 uint32_t CallGuest(uint32_t address, Args... args) {
@@ -200,6 +221,19 @@ void ShowOnRow(uint8_t* base) {
 }
 
 
+// The picker moved: the car takes its color.
+void FollowPicker(uint8_t* base, uint32_t garage) {
+    if (ReadGuestU32(base, garage + kGarage_ColorId) != kColorId) return;
+    const uint32_t config = GarageCarConfig(base);
+    auto* memory = larecomp::guest::AddressSpace();
+    static const uint32_t rgb = memory ? memory->SystemHeapAlloc(16, 0x10) : 0;
+    if (!config || !rgb) return;
+    CallGuest(kReadPicker, garage, rgb);
+    float picked[3];
+    for (int c = 0; c < 3; ++c) picked[c] = std::clamp(ReadGuestF32(base, rgb + 4 * c), 0.0f, 1.0f);
+    Pick(base, config, Display(picked, 1.0f));
+}
+
 }  // namespace
 
 bool AmendPaintMenu(std::string& text) {
@@ -260,13 +294,56 @@ bool AmendPaintMenu(std::string& text) {
     // The 40 swatches. MatchStateColorsToSavegame paints them with the garage's palette.
     for (int i = 0; i < 40; ++i) {
         rows += "<state id=\"RxTail_Open.s" + std::to_string(i) + "\">\n"
+                "<transition event=\"uinput.x_pressed\">\n"
+                "<action expr=\"game.playSound('UI_MENU_SELECT')\"></action>\n"
+                "<action expr=\"garage.RememberMiscColor(" + id + ")\"></action>\n"
+                "<action expr=\"goto(RxTail_Picker)\"></action>\n"
+                "</transition>\n"
+                "<transition event=\"uinput.y_pressed\">\n"
+                "<action expr=\"game.playSound('UI_MENU_SELECT')\"></action>\n"
+                "<action expr=\"garage.RememberMiscColor(" + id + ")\"></action>\n"
+                "<action expr=\"garage.ResetDefaultColor(2," + id + ")\"></action>\n"
+                "</transition>\n"
                 "<onenter expr=\"garage.SetMiscColor(" + id + ")\"></onenter>\n"
                 "<data name=\"fs_color\" expr=\"16711680\"></data>\n"
                 "</state>\n";
     }
     rows += "</state>";
 
-    // Back to front, so the earlier position still holds.
+    // The picker, a copy of the paint one beside it, on the misc color commands.
+    const size_t picker = text.find("id=\"ColorPicker\"", after);
+    if (picker == std::string::npos) return false;
+    size_t picker_end = text.find(kClose, picker);
+    if (picker_end == std::string::npos) return false;
+    picker_end += std::strlen(kClose);
+    const auto step = [](const char* event, const char* command) {
+        return std::string("<transition event=\"uinput.") + event + "\"><action expr=\"garage." + command + "\"></action></transition>\n";
+    };
+    const std::string state =
+        "\n<state id=\"RxTail_Picker\" desc=\"Color Picker\">\n"
+        "<transition event=\"uinput.action_pressed\">\n"
+        "<action expr=\"game.playSound('UI_MENU_SELECT')\"></action>\n"
+        "<action expr=\"garage.SaveCustomColor(0)\"></action>\n"
+        "<action expr=\"goto(PartColorMenu)\"></action>\n"
+        "</transition>\n"
+        "<transition event=\"uinput.cancel_pressed\">\n"
+        "<action expr=\"game.playSound('UI_MENU_BACK')\"></action>\n"
+        "<action expr=\"garage.SetMiscColor(" + std::to_string(kCancelId) + ")\"></action>\n"
+        "<action expr=\"goto(PartColorMenu)\"></action>\n"
+        "</transition>\n"
+        "<onenter expr=\"game.setPrompt(116)\"></onenter>\n"
+        "<onenter expr=\"nav.setFlashVar('cur_tab',3)\"></onenter>\n"
+        "<onenter expr=\"garage.SetInputDelays()\"></onenter>\n"
+        "<onenter expr=\"garage.MatchPickerToMiscColor()\"></onenter>\n"
+        "<onexit expr=\"garage.ResetInputDelays()\"></onexit>\n"
+        "<data name=\"fs_template\" expr=\"117\"></data>\n" +
+        step("l1", "ChangeHue(2,-1)") + step("r1", "ChangeHue(2,1)") +
+        "<transition event=\"uinput.lAnalogNotResting\" target=\"garage.ChangeSaturationBrightness(2)\"></transition>\n" +
+        step("up", "ChangeBrightness(2,1)") + step("down", "ChangeBrightness(2,-1)") +
+        step("right", "ChangeSaturation(2,1)") + step("left", "ChangeSaturation(2,-1)") +
+        "</state>";
+    // Back to front, so the earlier positions still hold.
+    text.insert(picker_end, state);
     text.insert(after, rows);
     text.insert(enter + std::strlen(kLastOnEnter),
                 "\n<onenter expr=\"garage.MatchStateColorsToSavegame(RxTail_Open," + id + ")\"></onenter>\n"
@@ -285,14 +362,68 @@ extern "C" REX_FUNC(rex_sub_826A33E0) {
 extern "C" REX_FUNC(rex_sub_82699A58) {
     const uint32_t state = ctx.r4.u32;
     const uint32_t id = ctx.r5.u32;
-    if (id != kColorId) {
+    if (id != kColorId && id != kCancelId) {
         __imp__rex_sub_82699A58(ctx, base);
         return;
     }
     const uint32_t config = GarageCarConfig(base);
     if (!config) return;
+    if (id == kCancelId) {
+        if (g_picker_entry) Pick(base, config, g_picker_entry);
+        return;
+    }
     const uint32_t data = state ? CallGuest(kStateData, state, Strings(base).fs_color, 0u) : 0;
     if (data) Pick(base, config, ReadGuestU32(base, data + 4));
+}
+extern "C" REX_FUNC(rex_sub_826A3280) {
+    if (ctx.r5.u32 != kColorId) {
+        __imp__rex_sub_826A3280(ctx, base);
+        return;
+    }
+    const uint32_t garage = ctx.r3.u32;
+    const uint32_t swatch = ctx.r4.u32;
+    const uint32_t open = CallGuest(kFindState, Strings(base).open);
+    if (!open) return;
+    WriteGuestU32(base, garage + kGarage_SlotState, swatch);
+    WriteGuestU32(base, garage + kGarage_SlotIndex, CallGuest(ReadGuestU32(base, ReadGuestU32(base, open) + kState_ChildVfunc), open));
+}
+
+extern "C" REX_FUNC(rex_sub_826A0DA8) {
+    const uint32_t garage = ctx.r3.u32;
+    const uint32_t config = GarageCarConfig(base);
+    if (ReadGuestU32(base, garage + kGarage_ColorId) != kColorId || !config) {
+        __imp__rex_sub_826A0DA8(ctx, base);
+        return;
+    }
+    // The game's own picker setup knows the neon color, not this one: lend it the car's color for the call.
+    g_picker_entry = Current(base, config);
+    uint32_t neon[3];
+    for (int c = 0; c < 3; ++c) {
+        neon[c] = ReadGuestU32(base, config + kCfg_NeonColor + 4 * c);
+        WriteGuestF32(base, config + kCfg_NeonColor + 4 * c, float((g_picker_entry >> (16 - 8 * c)) & 0xFF) / 255.0f);
+    }
+    WriteGuestU32(base, garage + kGarage_ColorId, kNeonColorId);
+    __imp__rex_sub_826A0DA8(ctx, base);
+    WriteGuestU32(base, garage + kGarage_ColorId, kColorId);
+    for (int c = 0; c < 3; ++c) WriteGuestU32(base, config + kCfg_NeonColor + 4 * c, neon[c]);
+}
+
+extern "C" REX_FUNC(rex_sub_826A3BE8) {
+    const uint32_t garage = ctx.r3.u32;
+    __imp__rex_sub_826A3BE8(ctx, base);
+    FollowPicker(base, garage);
+}
+
+extern "C" REX_FUNC(rex_sub_826A4088) {
+    const uint32_t garage = ctx.r3.u32;
+    __imp__rex_sub_826A4088(ctx, base);
+    FollowPicker(base, garage);
+}
+
+extern "C" REX_FUNC(rex_sub_826A43D0) {
+    const uint32_t garage = ctx.r3.u32;
+    __imp__rex_sub_826A43D0(ctx, base);
+    FollowPicker(base, garage);
 }
 #else
 #include <rex/ppc/context.h>
