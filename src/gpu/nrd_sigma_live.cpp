@@ -1,6 +1,8 @@
 #include "nrd_sigma_live.h"
 
 #include <cstdlib>
+#include <mutex>
+#include <string>
 #include <utility>
 
 #include <rex/logging/log_category.h>
@@ -23,7 +25,14 @@ struct NrdSigmaPass::Api {
   NrdSigmaDispatchApi dispatch;
   NrdSigmaShaderExport shader;
   NrdSigmaHistoryFreeRecord history_free = nullptr;
+  NrdSigmaFailureExport failure = nullptr;
 };
+
+namespace {
+// The causes that made SIGMA decline a frame, once each for the session: the component has no log of its own.
+std::mutex g_reasons_mutex;
+denoiser::ReasonLog g_reasons;
+}  // namespace
 
 struct NrdSigmaPass::State {
   State(Device& device, std::shared_ptr<const Api> component, Mode mode)
@@ -51,6 +60,7 @@ NrdSigmaPass::NrdSigmaPass(Device& device, FrameRing& frames, HostPasses& passes
     const auto* table = load ? load() : nullptr;
     api.shader = reinterpret_cast<NrdSigmaShaderExport>(module.Resolve(
         mode == Mode::kSun ? "LarecompNrdSigmaShaderV3" : "LarecompNrdLocalSigmaShaderV3"));
+    api.failure = reinterpret_cast<NrdSigmaFailureExport>(module.Resolve("LarecompNrdSigmaFailureV1"));
     if (mode == Mode::kLocalHistoryFree) {
       api.history_free = reinterpret_cast<NrdSigmaHistoryFreeRecord>(module.Resolve("LarecompNrdSigmaRecordHistoryFreeV1"));
       if (!api.history_free) {
@@ -173,6 +183,18 @@ void NrdSigmaPass::Convert(plume::RenderCommandList& list, plume::RenderDescript
   output.layout = Layout::SHADER_READ;
 }
 
+void NrdSigmaPass::ReportDeclined(uint64_t frame) const {
+  const char* reason = api_->failure ? api_->failure(state_->instance) : nullptr;
+  const char* cause = reason ? reason : "the component gave no reason";
+  const char* site = mode_ == Mode::kSun ? "city sun" : "local shadows";
+  {
+    const std::lock_guard lock(g_reasons_mutex);
+    if (!g_reasons.First(std::string(site) + ": " + cause)) return;
+  }
+  REXLOG_WARN("[denoiser] {} NRD SIGMA declined frame {}: {}; the owned filter makes that frame and NRD is asked again, "
+              "until three frames in a row decline", site, frame, cause);
+}
+
 const HostImage* NrdSigmaPass::Record(plume::RenderCommandList& list, const HostImage& depth,
     const HostImage& legacy, const denoiser_capture::GuideView& camera, const float (&sun)[3],
     float tangent, uint64_t frame, bool reset, const LocalShadow* local, denoiser::StartAttempt* start) {
@@ -216,6 +238,9 @@ const HostImage* NrdSigmaPass::Record(plume::RenderCommandList& list, const Host
                     plume::RenderTextureBarrier(legacy.texture.get(), Layout::SHADER_READ));
     }
     submitted_ = false;
+    // A declined frame counts against the start latch: three in a row end NRD for the session.
+    if (start) *start = denoiser::StartAttempt::kFailed;
+    ReportDeclined(frame);
     return nullptr;
   }
   std::shared_ptr<void> keep(recorded, [api = api_](void* ptr) { api->dispatch.release(ptr); });

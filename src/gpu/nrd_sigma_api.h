@@ -40,6 +40,9 @@ struct NrdSigmaDispatchApi {
   void (*release)(void*) noexcept;
 };
 using NrdSigmaDispatchExport = const NrdSigmaDispatchApi* (*)() noexcept;
+// Optional. Why the instance's last record call returned nothing: text that outlives the instance, or null. A
+// component without the export gives the game no reason, and nothing else changes.
+using NrdSigmaFailureExport = const char* (*)(void* instance) noexcept;
 // The history-free entry accepts only CLEAR_AND_RESTART frames. Several lights
 // may reuse one instance in command order. Each returned recording lives until its fence.
 using NrdSigmaHistoryFreeRecord = decltype(NrdSigmaDispatchApi::record);
