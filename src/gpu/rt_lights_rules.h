@@ -448,6 +448,22 @@ static_assert(offsetof(GpuRtLight, row0) == 0 && offsetof(GpuRtLight, row1) == 1
 
 constexpr bool UseOwnedLocal(bool requested, bool available) { return !requested || !available; }
 
+// The mask groups (images of three channels) whose result the owned filter makes this frame. Without NRD it makes all
+// of them. With NRD, a group in which a light's SIGMA did not finish (its record was declined, or it could not start)
+// takes the owned filter's image, so the light is shadowed this frame instead of left out; the groups SIGMA finished
+// keep SIGMA's. `active` is the channels that have a light, `recorded[g]` the channels of group g that SIGMA finished.
+constexpr uint32_t OwnedGroups(bool requested, bool available, uint32_t groups, uint32_t active,
+                               const std::array<uint32_t, kMaxImages>& recorded) {
+  groups = std::min(groups, kMaxImages);
+  if (UseOwnedLocal(requested, available)) return (1u << groups) - 1u;
+  uint32_t owned = 0;
+  for (uint32_t group = 0; group < groups; ++group) {
+    const uint32_t channels = ((1u << kChannelsPerImage) - 1u) << (group * kChannelsPerImage);
+    if ((active & channels & ~recorded[group]) != 0) owned |= 1u << group;
+  }
+  return owned;
+}
+
 // Each selected light keeps its mask channel, including paired emitters.
 constexpr uint32_t SigmaChannels(const GpuRtLight* lights, uint32_t count) {
   uint32_t channels = 0;

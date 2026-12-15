@@ -3,7 +3,9 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include "denoiser_history.h"
 #include "dlss_rr_rules.h"
@@ -69,6 +71,7 @@ constexpr Modes ScopeVendorClaims(Override chooser, Modes modes, const VendorCla
 }
 
 enum class Route { kFallback, kOwned, kNrd, kRayReconstruction, kRayRegeneration, kRaw };
+// kFailed: the effect could not start, or its dispatcher declined the frame. Three in a row end it for the session.
 enum class StartAttempt { kNone, kReady, kFailed };
 
 // A device that repeatedly cannot start an effect is unavailable for the session.
@@ -94,6 +97,25 @@ class StartLatch {
   uint32_t width_ = 0, height_ = 0, failures_ = 0;
   bool latched_ = false;
 };
+// Names each cause of a failure once. The first time a text is passed it returns true, so the log carries one line a cause.
+// A session meets a handful of texts; a flood of new ones is no cause and is not named.
+class ReasonLog {
+ public:
+  bool First(std::string_view reason) {
+    for (const auto& seen : seen_) {
+      if (seen == reason) return false;
+    }
+    if (seen_.size() >= kMaxReasons) return false;
+    seen_.emplace_back(reason);
+    return true;
+  }
+  void Reset() { seen_.clear(); }
+
+ private:
+  static constexpr size_t kMaxReasons = 32;
+  std::vector<std::string> seen_;
+};
+
 enum class Reason {
   kNoInputs, kForcedOwned, kReplayRaw, kVendorAccepted, kVendorDeclined, kVendorIneligible, kVendorRawFallback,
   kNoAdapter, kNrdUnavailable, kMissingGuides, kNrdStartFailed, kNrdRecordFailed,

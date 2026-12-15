@@ -35,6 +35,7 @@ class NrdSigmaPass {
  private:
   struct Api;
   struct State;
+  void ReportDeclined(uint64_t frame) const;
   void Convert(plume::RenderCommandList& list, plume::RenderDescriptorSet& set, bool resolve,
                const HostImage& signal, const HostImage& legacy, HostImage& output, float tangent,
                const LocalShadow* local, const HostImage& depth);
