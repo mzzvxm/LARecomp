@@ -31,4 +31,7 @@ void ServerBrowserOpen();
 // True while the window is open: the game must not read the keyboard or pad.
 bool ServerBrowserCapturesInput();
 
+// This window alone.
+bool ServerBrowserWindowOpen();
+
 }  // namespace larecomp
