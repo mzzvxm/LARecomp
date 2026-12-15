@@ -48,13 +48,10 @@ constexpr float SigmaSampleShift(float raster_shift, uint32_t render_size, uint3
 // A surface whose cosine to the sun is below this is left to the lit shader's own N.L (as the contact march's kSunFacingLow): the pass writes "open" there.
 inline constexpr float kSunFacingLow = 0.03f;
 
-// A transient failure leaves this frame without a city-sun term and retries.
-constexpr bool RetryNrdSun(bool requested, bool available, bool recorded) {
-  return requested && available && !recorded;
-}
-constexpr bool UseOwnedSun(bool requested, bool available, bool recorded) {
-  return !recorded && !RetryNrdSun(requested, available, recorded);
-}
+// A frame without SIGMA's image (NRD absent or latched off, or its record failed this frame) takes the owned filter's
+// image: the sun term is never left out. After a failed record NRD is asked again next frame, until the start latch
+// (denoiser::StartLatch) has seen three frames in a row fail.
+constexpr bool UseOwnedSun(bool recorded) { return !recorded; }
 // The sine of the lowest sun elevation the pass runs at (3 degrees: the contact shadows' own gate, where the sun's share of the light goes to nothing).
 inline constexpr float kMinSunSin = 0.0523f;
 // The tallest thing the city can cast a shadow from, metres: a ray that rises above it has left every caster.

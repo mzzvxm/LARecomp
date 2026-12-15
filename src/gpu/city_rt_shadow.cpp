@@ -515,13 +515,12 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
     }
   }
   if (sigma_start_.Observe(start_attempt, in.depth->width, in.depth->height)) {
-    REXLOG_WARN("[denoiser] city sun NRD unavailable for this session: three consecutive failures preparing SIGMA or its trace");
+    REXLOG_WARN("[denoiser] city sun NRD unavailable for this session: three consecutive frames in which SIGMA, its trace or its record failed");
     component_ready = false;
     route = denoiser::Select({.choice = Choice::kNrd, .usable = live, .has_adapter = true,
         .component_ready = false, .guides_ready = bool(in.camera)});
   }
-  const bool retry_nrd = rules::RetryNrdSun(wants_sigma, component_ready, bool(sigma_image));
-  const bool use_owned = rules::UseOwnedSun(wants_sigma, component_ready, bool(sigma_image));
+  const bool use_owned = rules::UseOwnedSun(bool(sigma_image));
   if (use_owned) dispatch(false);
   outcome.owned = use_owned && live;
   std::optional<uint64_t> update;
@@ -557,14 +556,14 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
   ++passes_run_;
   rays_estimated_ += uint64_t(in.depth->width) * in.depth->height * (check ? 1u : rays);
   // The check's picture stands in for the shadow only with the view on (the contact shadow view 7 shows it); else the check records no result for the march.
-  if ((!check || check_view) && !retry_nrd) {
+  if (!check || check_view) {
     result.recorded = true;
     result.image = sigma_image ? sigma_image : &image_;
     result.slot = result.image->slot;
     if (!check && vehicle_receivers) result.receiver_range = range;
   }
   const uint32_t state = (rays << 0) | (uint32_t(alpha) << 8) | (uint32_t(level_) << 12) | (check ? 1u << 16 : 0u) | (have_car ? 1u << 17 : 0u) | (alpha_view ? 1u << 18 : 0u) | (selective ? 1u << 19 : 0u) | (rules::PackAlphaReference(alpha_reference) << 20) | (vehicle_receivers ? 1u << 28 : 0u) | (in.cabin_sun ? 1u << 29 : 0u) | (distance_view ? 1u << 30 : 0u);
-  if (!check && !alpha_view && !distance_view && !sigma_image && !retry_nrd && RtDenoise::V2Enabled()) {
+  if (!check && !alpha_view && !distance_view && !sigma_image && RtDenoise::V2Enabled()) {
     pass_timing_->Mark(list, "city sun denoise");
     if (const HostImage* filtered = denoise_.RecordVisibility(list, image_, *in.depth, in.denoise, in.frame, in.tan_x, in.tan_y, range, state)) {
       result.slot = filtered->slot;

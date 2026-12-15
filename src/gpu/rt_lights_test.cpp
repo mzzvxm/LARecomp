@@ -2308,6 +2308,57 @@ void TestSigmaRules() {
     for (int i = 0; i < 3; ++i) start.Observe(StartAttempt::kFailed, 640, 360);
     CHECK(rl::UseOwnedLocal(true, !start.unavailable()));
   }
+  {
+    // A frame in which NRD's record failed: the owned filter makes the groups SIGMA did not finish, NRD is asked again next
+    // frame, and only three failed frames in a row stop the asking for the session.
+    using mcla::gpu::denoiser::StartAttempt;
+    const std::array<uint32_t, rl::kMaxImages> none{};
+    const std::array<uint32_t, rl::kMaxImages> all_three{0x7u, 0x38u, 0x1c0u};
+    // Channels 0, 1 and 2 are group 0's; 3 to 5 group 1's; 6 to 8 group 2's.
+    CHECK(rl::OwnedGroups(true, false, 3, 0x1FFu, all_three) == 0x7u);   // NRD latched off: every group
+    CHECK(rl::OwnedGroups(false, true, 2, 0x3Fu, all_three) == 0x3u);    // NRD not asked: every group
+    CHECK(rl::OwnedGroups(true, true, 3, 0x1FFu, all_three) == 0u);      // everything recorded: none
+    CHECK(rl::OwnedGroups(true, true, 3, 0x1FFu, none) == 0x7u);         // nothing recorded (the record failed): every group
+    CHECK(rl::OwnedGroups(true, true, 3, 0u, none) == 0u);               // no lights: nothing to filter
+    CHECK(rl::OwnedGroups(true, true, 2, 0x3Fu, {0x7u, 0x18u, 0u}) == 0x2u);   // light 5 of group 1 missing: that group only
+    CHECK(rl::OwnedGroups(true, true, 2, 0x0Fu, {0x7u, 0x8u, 0u}) == 0u);      // the missing channel has no light: complete
+    CHECK(rl::OwnedGroups(true, true, 1, 0x7u, {0x3u, 0u, 0u}) == 0x1u);       // groups past the count are not asked
+    CHECK(rl::OwnedGroups(true, true, 3, 0x7u, {0x7u, 0x20u, 0u}) == 0u);      // channels with no light are not asked
+    mcla::gpu::denoiser::StartLatch start;
+    uint32_t owned_frames = 0, nrd_frames = 0;
+    const auto frame = [&](StartAttempt attempt, const std::array<uint32_t, rl::kMaxImages>& recorded) {
+      const bool available = !start.unavailable();
+      const uint32_t owned = rl::OwnedGroups(true, available, 3, 0x1FFu, recorded);
+      (owned ? owned_frames : nrd_frames) += 1;
+      if (available) start.Observe(attempt, 1280, 720);
+      return owned;
+    };
+    CHECK(frame(StartAttempt::kFailed, none) == 0x7u);
+    CHECK(frame(StartAttempt::kFailed, none) == 0x7u);
+    CHECK(!start.unavailable());
+    CHECK(frame(StartAttempt::kReady, all_three) == 0u);   // a finished frame ends the run of failures
+    CHECK(frame(StartAttempt::kFailed, none) == 0x7u);
+    CHECK(frame(StartAttempt::kFailed, none) == 0x7u);
+    CHECK(!start.unavailable());
+    CHECK(frame(StartAttempt::kFailed, {0x7u, 0x38u, 0u}) == 0x4u);   // one light short: only its group, still a failed frame
+    CHECK(start.unavailable());                                       // the third in a row
+    CHECK(frame(StartAttempt::kReady, all_three) == 0x7u);            // no longer asked: the owned filter makes everything
+    CHECK(start.unavailable());
+    CHECK(nrd_frames == 1 && owned_frames == 6);
+  }
+  {
+    // One log line a cause, however many frames decline.
+    mcla::gpu::denoiser::ReasonLog log;
+    CHECK(log.First("local shadows: descriptor set could not be allocated"));
+    CHECK(!log.First("local shadows: descriptor set could not be allocated"));
+    CHECK(log.First("city sun: descriptor set could not be allocated"));
+    CHECK(log.First("local shadows: light direction is not a unit vector"));
+    CHECK(!log.First("city sun: descriptor set could not be allocated"));
+    log.Reset();
+    CHECK(log.First("local shadows: descriptor set could not be allocated"));
+    for (int i = 0; i < 100; ++i) log.First("cause " + std::to_string(i));
+    CHECK(!log.First("one more cause"));   // a flood of new texts is capped
+  }
   CHECK(rl::SigmaComplete(0x5u, 0x7u));
   CHECK(!rl::SigmaComplete(0x7u, 0x3u));
   CHECK(!rl::SigmaComplete(0x1u, 0x0u));

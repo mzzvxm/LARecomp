@@ -757,26 +757,35 @@ void TestDescriptorSetCounts(const std::string& dir) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  CHECK(RetryNrdSun(true, true, false));
-  CHECK(!RetryNrdSun(true, false, false));
-  CHECK(!RetryNrdSun(false, true, false));
-  CHECK(!RetryNrdSun(true, true, true));
-  CHECK(!UseOwnedSun(true, true, false));
-  for (bool recorded : {false, true}) CHECK(!UseOwnedSun(true, true, recorded));
+  // A frame whose SIGMA record failed takes the owned image whether or not NRD is still asked next frame, and one that recorded keeps SIGMA's.
+  CHECK(UseOwnedSun(false));
+  CHECK(!UseOwnedSun(true));
   {
+    // The frames in a row that fail stop the asking after three, and a frame that records resets the count.
     mcla::gpu::denoiser::StartLatch start;
     using mcla::gpu::denoiser::StartAttempt;
-    start.Observe(StartAttempt::kFailed, 640, 360);
-    CHECK(!UseOwnedSun(true, !start.unavailable(), false));
-    start.Observe(StartAttempt::kFailed, 640, 360);
-    CHECK(!UseOwnedSun(true, !start.unavailable(), false));
-    start.Observe(StartAttempt::kReady, 640, 360);
-    for (int i = 0; i < 3; ++i) start.Observe(StartAttempt::kFailed, 640, 360);
-    CHECK(UseOwnedSun(true, !start.unavailable(), false));
+    int owned_frames = 0, nrd_frames = 0;
+    const auto frame = [&](StartAttempt attempt, bool recorded) {
+      if (start.unavailable()) {
+        owned_frames += UseOwnedSun(false) ? 1 : 0;
+        return;
+      }
+      (recorded ? nrd_frames : owned_frames) += 1;
+      CHECK(UseOwnedSun(recorded) == !recorded);
+      start.Observe(attempt, 640, 360);
+    };
+    frame(StartAttempt::kFailed, false);
+    frame(StartAttempt::kFailed, false);
+    CHECK(!start.unavailable());
+    frame(StartAttempt::kReady, true);   // a recorded frame ends the run of failures
+    for (int i = 0; i < 2; ++i) frame(StartAttempt::kFailed, false);
+    CHECK(!start.unavailable());
+    frame(StartAttempt::kFailed, false);
+    CHECK(start.unavailable());          // the third in a row: the session stops asking NRD
+    frame(StartAttempt::kReady, true);   // ignored: NRD is not asked, the owned image is made
+    CHECK(start.unavailable());
+    CHECK(nrd_frames == 1 && owned_frames == 6);
   }
-  CHECK(!UseOwnedSun(true, true, true));
-  CHECK(UseOwnedSun(true, false, false));
-  CHECK(UseOwnedSun(false, true, false));
   // A fixed world-space penumbra occupies fewer SIGMA pixels on the FSR
   // grid, but the same number of output pixels after the image is scaled.
   const float distance = 6.0f, tangent = 0.013959f, view_z = 12.0f, tan_y = 0.6f;

@@ -68,7 +68,10 @@ void* CreateSigma(plume::RenderDevice& device, uint16_t width, uint16_t height, 
 template <bool HistoryFree>
 void* RecordSigma(void* instance, plume::RenderCommandList& list, const NrdBounceFrame& frame,
                   const float (&to_light)[3], const NrdBounceImage (&images)[5]) noexcept try {
-  if (!IsSigmaUnitDirection(to_light)) return nullptr;
+  if (!IsSigmaUnitDirection(to_light)) {
+    static_cast<NrdDispatch*>(instance)->NoteFailure("light direction is not a unit vector");
+    return nullptr;
+  }
   nrd::SigmaSettings settings;
   if constexpr (HistoryFree) settings.maxStabilizedFrameNum = 0;
   std::copy_n(to_light, 3, settings.lightDirection);
@@ -76,6 +79,7 @@ void* RecordSigma(void* instance, plume::RenderCommandList& list, const NrdBounc
   return static_cast<NrdDispatch*>(instance)->RecordSigma(list, CommonSettings(frame), settings,
       {plane(0), plane(1), plane(2), plane(3), plane(4)}, {}, HistoryFree).release();
 } catch (...) {
+  static_cast<NrdDispatch*>(instance)->NoteFailure("NRD recording threw an exception");
   return nullptr;
 }
 
@@ -112,6 +116,10 @@ NRD_LOCAL_EXPORT const mcla::gpu::NrdSigmaDispatchApi* LarecompNrdSigmaDispatchV
 
 NRD_LOCAL_EXPORT const mcla::gpu::NrdOcclusionDispatchApi* LarecompNrdOcclusionDispatchV1() noexcept {
   return &mcla::gpu::kOcclusionDispatch;
+}
+
+NRD_LOCAL_EXPORT const char* LarecompNrdSigmaFailureV1(void* instance) noexcept {
+  return instance ? static_cast<mcla::gpu::NrdDispatch*>(instance)->last_failure() : nullptr;
 }
 
 NRD_LOCAL_EXPORT void* LarecompNrdSigmaRecordHistoryFreeV1(void* instance, plume::RenderCommandList& list,
