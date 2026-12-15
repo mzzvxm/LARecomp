@@ -239,10 +239,6 @@ const ItemDef kDebugRendererFixesItems[] = {
     NativeOnly(Bool("PM_RxDbgCarRtPaintOneRay", "mcla_gpu_car_rt_paint_one_ray", "RT PAINT ONE RAY: ")),
     NativeOnly(Bool("PM_RxDbgEnvHold", "mcla_gpu_env_hold", "ENVIRONMENT MAP HOLD: ")),
     NativeOnly(Bool("PM_RxDbgEnvFallback", "mcla_gpu_env_fallback", "REFLECTION ENVIRONMENT FALLBACK: ")),
-    NativeOnly(Bool("PM_RxDbgAoCheap", "mcla_gpu_ao_cheap", "COMBINED AO FILTER: ")),
-    NativeOnly(Bool("PM_RxDbgAoBitmask", "mcla_gpu_ao_bitmask", "FINITE THICKNESS AO: ")),
-    NativeOnly(Str("PM_RxDbgRtAoDenoise", "mcla_gpu_rtao_denoise", "RT AO FILTER: ",
-                   kRtAoDenoiseVals, kRtAoDenoiseNames, Len(kRtAoDenoiseVals))),
     NativeOnly(Bool("PM_RxDbgVramSavings", "mcla_gpu_vram_savings", "VRAM SAVINGS: ")),
     NativeOnly(Bool("PM_RxDbgRtDesc", "mcla_gpu_rt_descriptor_memo", "RT DESCRIPTOR CACHE: ")),
     NativeOnly(Bool("PM_RxDbgResolveLayout", "mcla_gpu_resolve_layout_memo", "RESOLVE LAYOUT CACHE: ")),
@@ -271,6 +267,10 @@ const ItemDef kDebugLightingFixesItems[] = {
     NativeOnly(Bool("PM_RxDbgAtmViews", "mcla_gpu_atmosphere_menu_views", "MENU ATMOSPHERE: ")),
     NativeOnly(Bool("PM_RxDbgVolAmortize", "mcla_gpu_vol_amortize", "REUSE VOLUME SAMPLES: ")),
     NativeOnly(Bool("PM_RxDbgSsgiQuarter", "mcla_gpu_ssgi_quarter", "QUARTER-SIZE BOUNCE: ")),
+    NativeOnly(Bool("PM_RxDbgAoCheap", "mcla_gpu_ao_cheap", "COMBINED AO FILTER: ")),
+    NativeOnly(Bool("PM_RxDbgAoBitmask", "mcla_gpu_ao_bitmask", "FINITE THICKNESS AO: ")),
+    NativeOnly(Str("PM_RxDbgRtAoDenoise", "mcla_gpu_rtao_denoise", "RT AO FILTER: ",
+                   kRtAoDenoiseVals, kRtAoDenoiseNames, Len(kRtAoDenoiseVals))),
     NativeOnly(Bool("PM_RxDbgCityCarCover", "mcla_gpu_city_rt_car_coverage", "CITY RT CAR COVERAGE: ")),
 };
 
