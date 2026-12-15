@@ -18,7 +18,7 @@
 //   +0x24  the factory lit color, as ARGB with alpha 0xFF
 //   +0x28  the factory tint of the two channels other than the strongest
 //
-// The menu is the game's own color row. AmendPaintMenu adds two states to tune/ui/garage/paint.sc.xml, built like the neon color rows of colors.sc.xml,
+// The menu is the game's own color row. For each row of kRows, AmendPaintMenu adds two states to tune/ui/garage/paint.sc.xml, built like the neon color rows of colors.sc.xml,
 // under a color id the game does not use. A swatch takes X (edit the color slot, in the game's picker) and Y (reset the slot) as the neon swatches do. The game's handlers ignore an unknown id,
 // so the ones that matter are overridden for it:
 //   sub_826A33E0  garage.MatchMiscColor(id): shows the car's color on the row
@@ -267,6 +267,106 @@ void FollowPicker(uint8_t* base, uint32_t garage) {
     Pick(base, *row, config, Display(picked, 1.0f));
 }
 
+// The closed and open states of one row.
+std::string RowStates(const Row& row) {
+    const std::string label = row.label_key;
+    const std::string name = row.name;
+    const std::string id = std::to_string(row.color_id);
+    const auto hold = [](const char* a, const char* b) {
+        std::string s;
+        for (const char* event : {a, b}) s += std::string("<transition event=\"uinput.") + event + "\"></transition>\n";
+        return s;
+    };
+    std::string rows =
+        "\n<state id=\"" + name + "_Closed\" desc=\"" + label + "\">\n"
+        "<onenter expr=\"game.setPrompt(" + std::to_string(kPromptId) + ")\"></onenter>\n"
+        "<onenter expr=\"garage.SetColorToModify(" + id + ")\"></onenter>\n" +
+        hold("right", "lAnalogRight") + hold("left", "lAnalogLeft") +
+        "<transition event=\"uinput.action_pressed\">\n"
+        "<action expr=\"game.playSound('UI_MENU_SELECT')\"></action>\n"
+        "<action expr=\"simpleEnable(" + name + "_Open)\"></action>\n"
+        "<action expr=\"goto(" + name + "_Open)\"></action>\n"
+        "</transition>\n"
+        "<transition event=\"uinput.y_pressed\">\n"
+        "<action expr=\"game.playSound('UI_MENU_SELECT')\"></action>\n"
+        "<action expr=\"garage.SetMiscColor(" + std::to_string(row.factory_id) + ")\"></action>\n"
+        // The swatch keeps the old color until the menu changes state (moving the cursor does it), so the row is entered again.
+        "<action expr=\"goto(" + name + "_Closed)\"></action>\n"
+        "</transition>\n"
+        "<data name=\"fs_type\" expr=\"30\"></data>\n"
+        "<data name=\"fs_color\" expr=\"16711680\"></data>\n"
+        "<state id=\"" + name + "_Dummy\"><onenter expr=\"disable(" + name + "_Open)\"></onenter></state>\n"
+        "</state>\n"
+        "<state id=\"" + name + "_Open\" desc=\"" + label + "\" type=\"Disabled\">\n"
+        "<onenter expr=\"disable(" + name + "_Closed)\"></onenter>\n"
+        "<onenter expr=\"garage.SetColorToModify(" + id + ")\"></onenter>\n"
+        "<onenter expr=\"game.setPrompt(114)\"></onenter>\n" +
+        hold("up", "lAnalogUp") + hold("down", "lAnalogDown") +
+        "<transition event=\"uinput.action_pressed\">\n"
+        "<action expr=\"game.playSound('GARAGE_PAINTJOB_MASTER')\"></action>\n"
+        "<action expr=\"garage.MatchMiscColor(" + id + ")\"></action>\n"
+        "<action expr=\"simpleEnable(" + name + "_Closed)\"></action>\n"
+        "<action expr=\"goto(" + name + "_Closed)\"></action>\n"
+        "</transition>\n"
+        "<transition event=\"uinput.cancel_pressed\">\n"
+        "<action expr=\"game.playSound('UI_MENU_BACK')\"></action>\n"
+        "<action expr=\"garage.ResetMiscColor(" + id + ")\"></action>\n"
+        "<action expr=\"simpleEnable(" + name + "_Closed)\"></action>\n"
+        "<action expr=\"goto(" + name + "_Closed)\"></action>\n"
+        "</transition>\n"
+        "<data name=\"fs_type\" expr=\"31\"></data>\n"
+        "<data name=\"fs_color\" expr=\"16711680\"></data>\n";
+    // The 40 swatches. MatchStateColorsToSavegame paints them with the garage's palette.
+    for (int i = 0; i < 40; ++i) {
+        rows += "<state id=\"" + name + "_Open.s" + std::to_string(i) + "\">\n"
+                "<transition event=\"uinput.x_pressed\">\n"
+                "<action expr=\"game.playSound('UI_MENU_SELECT')\"></action>\n"
+                "<action expr=\"garage.RememberMiscColor(" + id + ")\"></action>\n"
+                "<action expr=\"goto(" + name + "_Picker)\"></action>\n"
+                "</transition>\n"
+                "<transition event=\"uinput.y_pressed\">\n"
+                "<action expr=\"game.playSound('UI_MENU_SELECT')\"></action>\n"
+                "<action expr=\"garage.RememberMiscColor(" + id + ")\"></action>\n"
+                "<action expr=\"garage.ResetDefaultColor(2," + id + ")\"></action>\n"
+                "</transition>\n"
+                "<onenter expr=\"garage.SetMiscColor(" + id + ")\"></onenter>\n"
+                "<data name=\"fs_color\" expr=\"16711680\"></data>\n"
+                "</state>\n";
+    }
+    return rows + "</state>";
+}
+
+// Its color picker, a copy of the paint one beside it, on the misc color commands.
+std::string PickerState(const Row& row) {
+    const std::string name = row.name;
+    const auto step = [](const char* event, const char* command) {
+        return std::string("<transition event=\"uinput.") + event + "\"><action expr=\"garage." + command + "\"></action></transition>\n";
+    };
+    return
+        "\n<state id=\"" + name + "_Picker\" desc=\"Color Picker\">\n"
+        "<transition event=\"uinput.action_pressed\">\n"
+        "<action expr=\"game.playSound('UI_MENU_SELECT')\"></action>\n"
+        "<action expr=\"garage.SaveCustomColor(0)\"></action>\n"
+        "<action expr=\"goto(PartColorMenu)\"></action>\n"
+        "</transition>\n"
+        "<transition event=\"uinput.cancel_pressed\">\n"
+        "<action expr=\"game.playSound('UI_MENU_BACK')\"></action>\n"
+        "<action expr=\"garage.SetMiscColor(" + std::to_string(row.cancel_id) + ")\"></action>\n"
+        "<action expr=\"goto(PartColorMenu)\"></action>\n"
+        "</transition>\n"
+        "<onenter expr=\"game.setPrompt(116)\"></onenter>\n"
+        "<onenter expr=\"nav.setFlashVar('cur_tab',3)\"></onenter>\n"
+        "<onenter expr=\"garage.SetInputDelays()\"></onenter>\n"
+        "<onenter expr=\"garage.MatchPickerToMiscColor()\"></onenter>\n"
+        "<onexit expr=\"garage.ResetInputDelays()\"></onexit>\n"
+        "<data name=\"fs_template\" expr=\"117\"></data>\n" +
+        step("l1", "ChangeHue(2,-1)") + step("r1", "ChangeHue(2,1)") +
+        "<transition event=\"uinput.lAnalogNotResting\" target=\"garage.ChangeSaturationBrightness(2)\"></transition>\n" +
+        step("up", "ChangeBrightness(2,1)") + step("down", "ChangeBrightness(2,-1)") +
+        step("right", "ChangeSaturation(2,1)") + step("left", "ChangeSaturation(2,-1)") +
+        "</state>";
+}
+
 }  // namespace
 
 // vehicle_sort.cpp's wrapper of game.setPrompt (sub_8220F040) calls these around the game's.
@@ -303,113 +403,24 @@ bool AmendPaintMenu(std::string& text) {
     size_t after = text.find(kClose, include);
     if (after == std::string::npos) return false;
     after += std::strlen(kClose);
-    // The row's name must be in the string table before the menu is built from this text.
-    const Row& row = kRows[0];
-    PauseMenuSetGameString(row.label_key, row.label);
-
-    const std::string label = row.label_key;
-    const std::string id = std::to_string(row.color_id);
-    const auto hold = [](const char* a, const char* b) {
-        std::string s;
-        for (const char* event : {a, b}) s += std::string("<transition event=\"uinput.") + event + "\"></transition>\n";
-        return s;
-    };
-    std::string rows =
-        "\n<state id=\"RxTail_Closed\" desc=\"" + label + "\">\n"
-        "<onenter expr=\"game.setPrompt(" + std::to_string(kPromptId) + ")\"></onenter>\n"
-        "<onenter expr=\"garage.SetColorToModify(" + id + ")\"></onenter>\n" +
-        hold("right", "lAnalogRight") + hold("left", "lAnalogLeft") +
-        "<transition event=\"uinput.action_pressed\">\n"
-        "<action expr=\"game.playSound('UI_MENU_SELECT')\"></action>\n"
-        "<action expr=\"simpleEnable(RxTail_Open)\"></action>\n"
-        "<action expr=\"goto(RxTail_Open)\"></action>\n"
-        "</transition>\n"
-        "<transition event=\"uinput.y_pressed\">\n"
-        "<action expr=\"game.playSound('UI_MENU_SELECT')\"></action>\n"
-        "<action expr=\"garage.SetMiscColor(" + std::to_string(row.factory_id) + ")\"></action>\n"
-        // The swatch keeps the old color until the menu changes state (moving the cursor does it), so the row is entered again.
-        "<action expr=\"goto(RxTail_Closed)\"></action>\n"
-        "</transition>\n"
-        "<data name=\"fs_type\" expr=\"30\"></data>\n"
-        "<data name=\"fs_color\" expr=\"16711680\"></data>\n"
-        "<state id=\"RxTail_Dummy\"><onenter expr=\"disable(RxTail_Open)\"></onenter></state>\n"
-        "</state>\n"
-        "<state id=\"RxTail_Open\" desc=\"" + label + "\" type=\"Disabled\">\n"
-        "<onenter expr=\"disable(RxTail_Closed)\"></onenter>\n"
-        "<onenter expr=\"garage.SetColorToModify(" + id + ")\"></onenter>\n"
-        "<onenter expr=\"game.setPrompt(114)\"></onenter>\n" +
-        hold("up", "lAnalogUp") + hold("down", "lAnalogDown") +
-        "<transition event=\"uinput.action_pressed\">\n"
-        "<action expr=\"game.playSound('GARAGE_PAINTJOB_MASTER')\"></action>\n"
-        "<action expr=\"garage.MatchMiscColor(" + id + ")\"></action>\n"
-        "<action expr=\"simpleEnable(RxTail_Closed)\"></action>\n"
-        "<action expr=\"goto(RxTail_Closed)\"></action>\n"
-        "</transition>\n"
-        "<transition event=\"uinput.cancel_pressed\">\n"
-        "<action expr=\"game.playSound('UI_MENU_BACK')\"></action>\n"
-        "<action expr=\"garage.ResetMiscColor(" + id + ")\"></action>\n"
-        "<action expr=\"simpleEnable(RxTail_Closed)\"></action>\n"
-        "<action expr=\"goto(RxTail_Closed)\"></action>\n"
-        "</transition>\n"
-        "<data name=\"fs_type\" expr=\"31\"></data>\n"
-        "<data name=\"fs_color\" expr=\"16711680\"></data>\n";
-    // The 40 swatches. MatchStateColorsToSavegame paints them with the garage's palette.
-    for (int i = 0; i < 40; ++i) {
-        rows += "<state id=\"RxTail_Open.s" + std::to_string(i) + "\">\n"
-                "<transition event=\"uinput.x_pressed\">\n"
-                "<action expr=\"game.playSound('UI_MENU_SELECT')\"></action>\n"
-                "<action expr=\"garage.RememberMiscColor(" + id + ")\"></action>\n"
-                "<action expr=\"goto(RxTail_Picker)\"></action>\n"
-                "</transition>\n"
-                "<transition event=\"uinput.y_pressed\">\n"
-                "<action expr=\"game.playSound('UI_MENU_SELECT')\"></action>\n"
-                "<action expr=\"garage.RememberMiscColor(" + id + ")\"></action>\n"
-                "<action expr=\"garage.ResetDefaultColor(2," + id + ")\"></action>\n"
-                "</transition>\n"
-                "<onenter expr=\"garage.SetMiscColor(" + id + ")\"></onenter>\n"
-                "<data name=\"fs_color\" expr=\"16711680\"></data>\n"
-                "</state>\n";
+    std::string states, rows, onenter;
+    for (const Row& row : kRows) {
+        // The row's name must be in the string table before the menu is built from this text.
+        PauseMenuSetGameString(row.label_key, row.label);
+        states += PickerState(row);
+        rows += RowStates(row);
+        onenter += "\n<onenter expr=\"garage.MatchStateColorsToSavegame(" + std::string(row.name) + "_Open," + std::to_string(row.color_id) + ")\"></onenter>\n"
+                   "<onenter expr=\"garage.MatchMiscColor(" + std::to_string(row.color_id) + ")\"></onenter>";
     }
-    rows += "</state>";
-
-    // The picker, a copy of the paint one beside it, on the misc color commands.
     const size_t picker = text.find("id=\"ColorPicker\"", after);
     if (picker == std::string::npos) return false;
     size_t picker_end = text.find(kClose, picker);
     if (picker_end == std::string::npos) return false;
     picker_end += std::strlen(kClose);
-    const auto step = [](const char* event, const char* command) {
-        return std::string("<transition event=\"uinput.") + event + "\"><action expr=\"garage." + command + "\"></action></transition>\n";
-    };
-    const std::string state =
-        "\n<state id=\"RxTail_Picker\" desc=\"Color Picker\">\n"
-        "<transition event=\"uinput.action_pressed\">\n"
-        "<action expr=\"game.playSound('UI_MENU_SELECT')\"></action>\n"
-        "<action expr=\"garage.SaveCustomColor(0)\"></action>\n"
-        "<action expr=\"goto(PartColorMenu)\"></action>\n"
-        "</transition>\n"
-        "<transition event=\"uinput.cancel_pressed\">\n"
-        "<action expr=\"game.playSound('UI_MENU_BACK')\"></action>\n"
-        "<action expr=\"garage.SetMiscColor(" + std::to_string(row.cancel_id) + ")\"></action>\n"
-        "<action expr=\"goto(PartColorMenu)\"></action>\n"
-        "</transition>\n"
-        "<onenter expr=\"game.setPrompt(116)\"></onenter>\n"
-        "<onenter expr=\"nav.setFlashVar('cur_tab',3)\"></onenter>\n"
-        "<onenter expr=\"garage.SetInputDelays()\"></onenter>\n"
-        "<onenter expr=\"garage.MatchPickerToMiscColor()\"></onenter>\n"
-        "<onexit expr=\"garage.ResetInputDelays()\"></onexit>\n"
-        "<data name=\"fs_template\" expr=\"117\"></data>\n" +
-        step("l1", "ChangeHue(2,-1)") + step("r1", "ChangeHue(2,1)") +
-        "<transition event=\"uinput.lAnalogNotResting\" target=\"garage.ChangeSaturationBrightness(2)\"></transition>\n" +
-        step("up", "ChangeBrightness(2,1)") + step("down", "ChangeBrightness(2,-1)") +
-        step("right", "ChangeSaturation(2,1)") + step("left", "ChangeSaturation(2,-1)") +
-        "</state>";
     // Back to front, so the earlier positions still hold.
-    text.insert(picker_end, state);
+    text.insert(picker_end, states);
     text.insert(after, rows);
-    text.insert(enter + std::strlen(kLastOnEnter),
-                "\n<onenter expr=\"garage.MatchStateColorsToSavegame(RxTail_Open," + id + ")\"></onenter>\n"
-                "<onenter expr=\"garage.MatchMiscColor(" + id + ")\"></onenter>");
+    text.insert(enter + std::strlen(kLastOnEnter), onenter);
     return true;
 }
 
