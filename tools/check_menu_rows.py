@@ -80,7 +80,7 @@ def eval_condition(expr, defines):
 
 
 # The macros a build of this check decides; any other macro is read as defined.
-KNOWN_MACROS = {"LARECOMP_HAS_GPU"}
+KNOWN_MACROS = {"LARECOMP_HAS_GPU", "LARECOMP_MAC_NATIVE_ONLY"}
 
 
 def resolve(text, gpu):
@@ -297,6 +297,7 @@ def selftest():
     check(resolve("a\n#if defined(LARECOMP_HAS_GPU)\nb\n#else\nc\n#endif\nd", True).split() == ["a", "b", "d"], "the GPU branch of an #if / #else")
     check(resolve("a\n#if defined(LARECOMP_HAS_GPU)\nb\n#else\nc\n#endif\nd", False).split() == ["a", "c", "d"], "the other branch of an #if / #else")
     check(resolve("#ifndef LARECOMP_HAS_GPU\nx\n#endif", True).split() == [], "#ifndef")
+    check(resolve("#if !defined(LARECOMP_MAC_NATIVE_ONLY)\nx\n#endif", True).split() == ["x"], "the Mac-only macro is off in the desktop builds")
     check(resolve("#if defined(_WIN32)\nw\n#endif", False).split() == ["w"], "an unknown macro counts as defined")
     check(resolve("#if defined(LARECOMP_HAS_GPU)\n#if defined(_WIN32)\nn\n#endif\n#endif", False).split() == [], "a nested #if under a false #if")
     check(entry_renderers('NativeOnly(Bool("PM_a", "c", "A: "))') == "native", "NativeOnly")
