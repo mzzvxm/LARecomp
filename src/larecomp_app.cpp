@@ -90,6 +90,7 @@ extern const rex::ppc::PPCImage kPPCImageConfig;
 #include "mc_engine/online/identity/identity_ui.h"
 #include "mc_engine/online/online_platform.h"
 #include "mc_engine/online/online_toast.h"
+#include "mc_engine/online/chat/chat.h"
 #include "mc_engine/online/server_browser/browser_ui.h"
 #include "mc_engine/online/server_browser/join_server_core.h"
 #include "mc_engine/menus/pause_menu.h"
@@ -899,6 +900,13 @@ void LarecompApp::StartOverlays() {
   overlays.push_back({"mod_browser", {rex::VirtualKey::kF5}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&larecomp::ModBrowserKeyPressed>)});
   overlays.push_back({"server_browser", {rex::VirtualKey::kF6}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&larecomp::ServerBrowserKeyPressed>)});
   overlays.push_back({"identity", {rex::VirtualKey::kF8}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&larecomp::IdentityKeyPressed>)});
+  // The chat of an online session. A development build has the SDK's console on the grave key, so chat takes Ctrl there.
+#if defined(LARECOMP_DEV_TOOLS)
+  const rex::KeyChord chat_key{rex::VirtualKey::kOem3, rex::KeyModifiers::kCtrl};
+#else
+  const rex::KeyChord chat_key{rex::VirtualKey::kOem3};
+#endif
+  overlays.push_back({"chat", chat_key, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&larecomp::ChatKeyPressed>)});
   overlays.push_back({"map_warp", {rex::VirtualKey::kF9}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&MapWarpKeyPressed>)});
 #if defined(LARECOMP_HAS_GPU)
   // The keys of the Plume renderer (they do nothing without it): F2 texture dump, F10 raw frame trace, F11 RenderDoc capture.
@@ -916,6 +924,7 @@ void LarecompApp::StartOverlays() {
   if (auto added = ui.AddOverlays(overlays); !added) {
     LARECOMP_APP_ERROR("[ui] the overlays were not added, so no F-key menu works: {}", added.error().GetDescription());
   }
+  larecomp::StartChat(ui);              // the chat box of an online session (draws nothing outside one)
   mcla::ui::StartControllerToasts(ui);  // the connect / disconnect panels (always on the screen's list, drawing nothing between pads)
   mcla::ui::StartDirectorPanel(ui);     // the Director panel's dialog (always on the list; draws nothing and asks for no repaint while mcla_director_panel is off)
   mcla::display::Initialize(ui);        // the DISPLAY MODE rows: follows the fullscreen / resolution settings (0.10 did this in SetupPresentation)
