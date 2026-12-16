@@ -3075,13 +3075,14 @@ void Scene::FillVariantBlock(uint32_t feature, const ConstantBanks::Banks& banks
   namespace sp = larecomp::shaderpack;
   switch (feature) {
     case sp::kFeatureToneCurve: {
-      static_assert(sizeof(hdr_tonemap_rules::ToneCurveConstants) == sp::chain::Find(sp::kFeatureToneCurve)->constants_bytes);
-      assert(size == sizeof(d.tone_constants));
+      static_assert(sizeof(hdr_tonemap_rules::ToneCurveConstants) ==
+                    sp::chain::LayoutConstants(sp::chain::FeatureBit(sp::kFeatureToneCurve)).windows[0].bytes);
       std::memcpy(out, &d.tone_constants, sizeof(d.tone_constants));
       return;
     }
     case sp::kFeatureShadowFilter: {
-      static_assert(sizeof(shadow_filter::ShadowFilterConstants) == sp::chain::Find(sp::kFeatureShadowFilter)->constants_bytes);
+      static_assert(sizeof(shadow_filter::ShadowFilterConstants) ==
+                    sp::chain::LayoutConstants(sp::chain::FeatureBit(sp::kFeatureShadowFilter)).windows[0].bytes);
       // The atlas the lookup reads is as fine as the cascades are made now (the sun shadows side view,
       // side_view_shadow.cpp: 1x, 2x, 3x): the radius follows it, so the filter keeps its width in atlas texels
       // and its edge is that much narrower in the world. The class's scale is what the cascade targets and
@@ -3093,15 +3094,16 @@ void Scene::FillVariantBlock(uint32_t feature, const ConstantBanks::Banks& banks
       // averages it out); without one the pattern stays where it is.
       const shadow_filter::ShadowFilterConstants block =
           shadow_filter::CurrentConstants(UpscalerRunning(), scene_noise::NoiseIndex(frame_serial_));
-      assert(size == sizeof(block));
       std::memcpy(out, &block, sizeof(block));
       return;
     }
     case sp::kFeatureCarSelfRefl:
     case sp::kFeatureCarChrome: {
       // The paint's and the chrome's (the same history image and numbers): the game's paint, with no history to read, until the frame has one.
-      static_assert(sizeof(car_selfrefl::CarSelfReflConstants) == sp::chain::Find(sp::kFeatureCarSelfRefl)->constants_bytes);
-      static_assert(sizeof(car_selfrefl::CarSelfReflConstants) == sp::chain::Find(sp::kFeatureCarChrome)->constants_bytes);
+      static_assert(sizeof(car_selfrefl::CarSelfReflConstants) ==
+                    sp::chain::LayoutConstants(sp::chain::FeatureBit(sp::kFeatureCarSelfRefl)).windows[0].bytes);
+      static_assert(sizeof(car_selfrefl::CarSelfReflConstants) ==
+                    sp::chain::LayoutConstants(sp::chain::FeatureBit(sp::kFeatureCarChrome)).windows[0].bytes);
       car_selfrefl::CarSelfReflConstants block = car_selfrefl::OffConstants();
       if (car_refl_) {
         car_refl_->FillConstants(d.state, UpscalerRunning(), d.ps ? d.ps->key : 0, &block);
@@ -3110,21 +3112,20 @@ void Scene::FillVariantBlock(uint32_t feature, const ConstantBanks::Banks& banks
           d.key.color_count != 0 && temporal::MainColorSamples(ColorEdramKey(d.state, 0)) != 0) {
         block.c[3] |= spec_occlusion::kPaintFlag;
       }
-      assert(size == sizeof(block));
       std::memcpy(out, &block, sizeof(block));
       return;
     }
     case sp::kFeatureUiSharp: {
-      static_assert(sizeof(ui_sharp::UiSharpConstants) == sp::chain::Find(sp::kFeatureUiSharp)->constants_bytes);
+      static_assert(sizeof(ui_sharp::UiSharpConstants) ==
+                    sp::chain::LayoutConstants(sp::chain::FeatureBit(sp::kFeatureUiSharp)).windows[0].bytes);
       const ui_sharp::UiSharpConstants block = ui_sharp::ConstantsFor(ui_sharp::Strength(), d.ui_sharp_slots);
-      assert(size == sizeof(block));
       std::memcpy(out, &block, sizeof(block));
       return;
     }
     case sp::kFeatureHeadlight: {
       // The frame's lights (headlight_rig.h). Without a rig the block is zeros: no light, count 0.
-      static_assert(sizeof(headlight_rules::HeadlightConstants) == sp::chain::Find(sp::kFeatureHeadlight)->constants_bytes);
-      assert(size == sizeof(headlight_rules::HeadlightConstants));
+      static_assert(sizeof(headlight_rules::HeadlightConstants) ==
+                    sp::chain::LayoutConstants(sp::chain::FeatureBit(sp::kFeatureHeadlight)).windows[0].bytes);
       if (!headlights_) {
         std::memset(out, 0, size);
         return;
@@ -3155,7 +3156,8 @@ void Scene::FillVariantBlock(uint32_t feature, const ConstantBanks::Banks& banks
       // The planes the frame writes (gbuffer_types.h kModeWrite*: the host's per-draw switch; a plane whose bit is clear is written as "no data"), the camera rows for the
       // derivative normal (the permission bit kModeDerivativeNormal is set with them), the back face flip for a two sided draw (cull none), and the draw's material word. The
       // draws that carry no sidecar never get here (no word).
-      static_assert(sizeof(gbuffer::GBufferConstants) == sp::chain::Find(sp::kFeatureGBuffer)->constants_bytes);
+      static_assert(sizeof(gbuffer::GBufferConstants) ==
+                    sp::chain::LayoutConstants(sp::chain::FeatureBit(sp::kFeatureGBuffer)).windows[0].bytes);
       gbuffer::GBufferConstants block;
       const bool camera = FillGBufferCamera(&block, d);
       if (gbuffer_) {
@@ -3172,7 +3174,6 @@ void Scene::FillVariantBlock(uint32_t feature, const ConstantBanks::Banks& banks
       block.material = gbuffer_texmat_.Finish(block.material, d.gbuffer_texture, d.ps ? d.ps->key : 0, d.geometry.count);
       block.mode |= gbuffer::VehicleLampGridMode(d.ps ? d.ps->key : 0);
       block.frame = uint32_t(frame_serial_);
-      assert(size == sizeof(block));
       std::memcpy(out, &block, sizeof(block));
       return;
     }
