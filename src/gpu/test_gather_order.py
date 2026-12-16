@@ -32,11 +32,52 @@ def counts_uninitialized(header: str) -> bool:
                ('vs_block_count', 'ps_block_count'))
 
 
+def check_sampler_publication_order(source: str, arrays: str) -> bool:
+    write_start = source.find('void GuestCapture::WriteDraw(')
+    write_end = source.find('void GuestCapture::CountRecord(', write_start + 1)
+    if write_start < 0 or write_end < 0:
+        return False
+    write = source[write_start:write_end]
+    if write.count('CopyDrawSamplerAndStrides(*r, samplers, strides);') != 1:
+        return False
+
+    helper_start = arrays.find('inline void CopyDrawSamplerAndStrides(')
+    helper_end = arrays.find('\n}', helper_start + 1)
+    if helper_start < 0 or helper_end < 0:
+        return False
+    helper = arrays[helper_start:helper_end]
+    sampler = helper.find('CopyDrawBeWords(record.sampler_textures, samplers, guest::kSamplerCount);')
+    stride = helper.find('std::memcpy(record.stream_strides, strides, sizeof(record.stream_strides));')
+    if sampler < 0 or stride <= sampler:
+        return False
+
+    after_draw = source[source.find('void GuestCapture::AfterDraw('):
+                        source.find('void GuestCapture::AfterBeginVertices(')]
+    write_at = after_draw.find('WriteDraw(base, device, c, layout, payload);')
+    commit_at = after_draw.find('writer.Commit(Publication::kBatched);')
+    if write_at < 0 or commit_at <= write_at:
+        return False
+
+    inline_draw = source[source.find('void GuestCapture::AfterBeginVertices('):
+                         source.find('void GuestCapture::AfterEndVertices(')]
+    inline_write = inline_draw.find('WriteDraw(base, device, c, layout, pending_.payload.data());')
+    publish_pending = inline_draw.find('pending_.active = true;')
+    if inline_write < 0 or publish_pending <= inline_write:
+        return False
+
+    flush = source[source.find('void GuestCapture::FlushPendingInline('):
+                   source.find('// ---------------------------------------------------------------------------\n// clear, resolve, tiling')]
+    copied = flush.find('std::memcpy(payload, pending_.payload.data(), pending_.payload.size());')
+    commit_pending = flush.find('writer.Commit(Publication::kBatched);')
+    return copied >= 0 and commit_pending > copied
+
+
 class GatherOrderTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.source = Path(__file__).with_name('guest_capture.cpp').read_text(encoding='utf-8')
         cls.header = Path(__file__).with_name('guest_capture.h').read_text(encoding='utf-8')
+        cls.arrays = Path(__file__).with_name('draw_record_arrays.h').read_text(encoding='utf-8')
 
     def test_counts_are_written_before_both_draws(self):
         self.assertTrue(check_order(self.source))
@@ -57,6 +98,18 @@ class GatherOrderTest(unittest.TestCase):
 
     def test_unchecked_extra_writer_is_detected(self):
         self.assertFalse(check_order(self.source + '\nvoid f() { WriteDraw(x); }\n'))
+
+    def test_sampler_and_stride_bytes_precede_publication(self):
+        self.assertTrue(check_sampler_publication_order(self.source, self.arrays))
+
+    def test_array_fill_moved_after_publish_is_detected(self):
+        broken = self.source.replace('CopyDrawSamplerAndStrides(*r, samplers, strides);', '', 1)
+        self.assertFalse(check_sampler_publication_order(broken, self.arrays))
+
+    def test_stride_copy_omitted_from_array_fill_is_detected(self):
+        broken = self.arrays.replace(
+            '  std::memcpy(record.stream_strides, strides, sizeof(record.stream_strides));\n', '', 1)
+        self.assertFalse(check_sampler_publication_order(self.source, broken))
 
 
 if __name__ == '__main__':
