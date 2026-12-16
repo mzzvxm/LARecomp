@@ -1026,6 +1026,7 @@
 {"rearview_window_w", "MCLA/HUD"},
 {"render_cpu_mask", "MCLA/Performance"},
 {"right_stick_deadzone", "MCLA/Input"},
+{"ring_skip_payload", "MCLA/Performance"},
 {"rmr_diag", "MCLA/Multiplayer"},
 {"rmr_enabled", "MCLA/Multiplayer"},
 {"rmr_server", "MCLA/Multiplayer"},

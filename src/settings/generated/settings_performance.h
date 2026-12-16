@@ -74,6 +74,13 @@ class PerformanceSettings final : public rex::SettingOwner {
     "the native version cannot reproduce exactly (overlapping ranges, register or physical-window "
     "addresses, a command-ring wrap) always goes to the recompiled code. Read at start.", rex::Range{0, 255}, rex::kDebugOnly, rex::kRequiresRestart);
 
+  REX_SETTING(bool, ring_skip_payload, true, "Leave the packet words out of the game's command ring when the native renderer runs. The game's "
+    "D3D layer writes its draw packets (constant banks, fetch constants, registers) into a ring that only "
+    "the Xenia renderer executes; with the native renderer nothing reads them, so the helpers that write them "
+    "(constant-bank flush, fetch-constant bank flush, register block write: see host_helpers_mask) can store "
+    "only the new ring pointer. Has no effect, and writes every byte, when the Xenia renderer is selected or "
+    "host_helpers_mask has those bits off. For measuring the saving (A/B); debug only. Read at start.", rex::kDebugOnly, rex::kRequiresRestart);
+
   // Where the frame limiter waits. The game updates on its main loop
   // (sub_82131508) and presents from "[MC] Render Thread" (sub_82306238), one
   // frame behind. Waiting before the update leaves the present wherever the
@@ -302,6 +309,7 @@ constinit inline auto& race_line_stats = g_performance.race_line_stats;
 constinit inline auto& race_line_twin = g_performance.race_line_twin;
 constinit inline auto& race_line_twin_mask = g_performance.race_line_twin_mask;
 constinit inline auto& render_cpu_mask = g_performance.render_cpu_mask;
+constinit inline auto& ring_skip_payload = g_performance.ring_skip_payload;
 constinit inline auto& single_tile = g_performance.single_tile;
 constinit inline auto& submit_on_primary_buffer_end = g_performance.submit_on_primary_buffer_end;
 constinit inline auto& thread_qos = g_performance.thread_qos;
