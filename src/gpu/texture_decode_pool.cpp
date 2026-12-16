@@ -19,13 +19,27 @@
 #include <windows.h>
 #endif
 
+#include "render_wait_rules.h"
+
+#ifndef LARECOMP_DECODE_POOL_TEST
 #include <rex/platform/thread.h>
 
 #include "mc_engine/core/threading.h"
-#include "os/thread_priority.h"
 #include "os/thread_name.h"
-#include "render_wait_rules.h"
+#include "os/thread_priority.h"
 #include "settings/larecomp_app_settings.h"
+#include "settings/generated/settings_gpu.h"
+#define DECODE_POOL_OBSERVE(event, job) ((void)0)
+#endif
+
+// The supported LLVM-MinGW libc++ polls in its atomic wait. Its measured wake latency was
+// milliseconds, so use the targeted CV on Windows libc++.
+#if defined(__cpp_lib_atomic_wait) && __cpp_lib_atomic_wait >= 201907L && \
+    !(defined(_WIN32) && defined(_LIBCPP_VERSION))
+#define LARECOMP_DECODE_POOL_ATOMIC_WAIT 1
+#else
+#define LARECOMP_DECODE_POOL_ATOMIC_WAIT 0
+#endif
 
 namespace mcla::gpu {
 
@@ -39,7 +53,7 @@ inline void CpuRelax() {
 #endif
 }
 
-// How long Finish polls for a job a worker is running before it sleeps on the condition: a job is
+// How long explicit spin mode polls a running job before it sleeps: a job is
 // tens to a few hundred microseconds, a wake-up costs about as much.
 constexpr uint32_t kSpinsBeforeSleep = 2000;
 
@@ -90,6 +104,7 @@ void DecodePool::Stop() {
     std::lock_guard<std::mutex> lock(mutex_);
     stop_ = true;
   }
+  DECODE_POOL_OBSERVE(kStop, nullptr);
   work_cv_.notify_all();
   for (std::thread& worker : workers_) {
     if (worker.joinable()) {
@@ -104,9 +119,10 @@ void DecodePool::Stop() {
 }
 
 void DecodePool::Submit(const std::shared_ptr<DecodeJob>& job) {
-  if (workers_.empty()) {
+  if (!job || workers_.empty()) {
     return;
   }
+  job->targeted_wake_ = larecomp::settings::mcla_gpu_texture_decode_job_wake.Get();
   // The finished and cancelled ones go from the list when it grows (it is cleared by Quiesce
   // at every fence too).
   if (submitted_.size() >= 512) {
@@ -133,31 +149,95 @@ void DecodePool::Submit(const std::shared_ptr<DecodeJob>& job) {
   }
 }
 
-void DecodePool::NotifyDone() {
+void DecodePool::CompleteOnWorker(DecodeJob& job) {
+  const bool targeted = job.targeted_wake_;
+  uint32_t waiting = DecodeJob::kRunning;
+  if (targeted) {
+    DECODE_POOL_OBSERVE(kReleaseExchange, &job);
+    waiting = job.state_.exchange(DecodeJob::kDone, std::memory_order_release);
+  } else {
+    DECODE_POOL_OBSERVE(kReleaseStore, &job);
+    job.state_.store(DecodeJob::kDone, std::memory_order_release);
+  }
+  ran_on_workers_.fetch_add(1, std::memory_order_relaxed);
+
+  // The worker owns a shared_ptr through notification even if the render thread saw kDone.
+#if LARECOMP_DECODE_POOL_ATOMIC_WAIT
+  if (waiting == DecodeJob::kWaitingOnJob) {
+    DECODE_POOL_OBSERVE(kJobNotify, &job);
+    job.state_.notify_one();
+    return;
+  }
+#endif
+  if (targeted) {
+    if (waiting == DecodeJob::kWaitingOnPool) {
+      DECODE_POOL_OBSERVE(kCompletionLock, &job);
+      std::lock_guard lock(done_mutex_);
+      // The waiter may already have observed kDone and moved on. Check its identity while
+      // holding the lock through notify so this completion cannot wake the next job's wait.
+      if (waiting_job_ == &job) {
+        DECODE_POOL_OBSERVE(kTargetedCvNotify, &job);
+        job_cv_.notify_one();
+      }
+    }
+    return;
+  }
   {
     // The waiter checks the state under this lock before it sleeps: taking it here, after the
     // state was stored, means a wake-up is never lost.
+    DECODE_POOL_OBSERVE(kCompletionLock, &job);
     std::lock_guard<std::mutex> lock(done_mutex_);
   }
+  DECODE_POOL_OBSERVE(kPoolBroadcast, &job);
   done_cv_.notify_all();
 }
 
 void DecodePool::WaitUntilSettled(DecodeJob& job) {
   const auto settled = [&job] { return job.state() >= DecodeJob::kDone; };
   if (settled()) return;
-  if (!render_wait::ShouldSpin(larecomp::settings::render_wait_mode.Get())) {
-    // The worker stores the final state and calls NotifyDone under the same wait protocol.
-    std::unique_lock lock(done_mutex_);
-    done_cv_.wait(lock, settled);
-    return;
-  }
-  for (uint32_t spin = 0; job.state() < DecodeJob::kDone; ++spin) {
-    if (spin < kSpinsBeforeSleep) {
+  const bool spin = render_wait::ShouldSpin(larecomp::settings::render_wait_mode.Get());
+  if (spin) {
+    DECODE_POOL_OBSERVE(kSpin, &job);
+    for (uint32_t i = 0; i < kSpinsBeforeSleep && !settled(); ++i) {
       CpuRelax();
-      continue;
     }
-    std::unique_lock<std::mutex> lock(done_mutex_);
-    done_cv_.wait_for(lock, std::chrono::milliseconds(1), settled);
+    if (settled()) return;
+  }
+  const bool targeted = job.targeted_wake_;
+  if (targeted) {
+    // Spin retains the old 1 ms timed park after its initial polls. In blocking modes,
+    // use the atomic's address when the standard library has an efficient wait.
+    const uint32_t waiting = LARECOMP_DECODE_POOL_ATOMIC_WAIT && !spin
+                                 ? DecodeJob::kWaitingOnJob : DecodeJob::kWaitingOnPool;
+    uint32_t expected = DecodeJob::kRunning;
+    DECODE_POOL_OBSERVE(kRegister, &job);
+    if (!job.state_.compare_exchange_strong(expected, waiting, std::memory_order_acquire)) {
+      return;  // The worker published kDone before registration, and the failed CAS acquired it.
+    }
+#if LARECOMP_DECODE_POOL_ATOMIC_WAIT
+    if (waiting == DecodeJob::kWaitingOnJob) {
+      DECODE_POOL_OBSERVE(kJobWait, &job);
+      job.state_.wait(waiting, std::memory_order_acquire);
+      return;
+    }
+#endif
+  }
+  DECODE_POOL_OBSERVE(kCvWait, &job);
+  std::unique_lock lock(done_mutex_);
+  std::condition_variable& cv = targeted ? job_cv_ : done_cv_;
+  if (targeted) {
+    waiting_job_ = &job;
+    DECODE_POOL_OBSERVE(kCvAttached, &job);
+  }
+  if (spin) {
+    while (!settled()) {
+      cv.wait_for(lock, std::chrono::milliseconds(1), settled);
+    }
+  } else {
+    cv.wait(lock, settled);
+  }
+  if (targeted) {
+    waiting_job_ = nullptr;
   }
 }
 
@@ -235,9 +315,8 @@ void DecodePool::WorkerMain(uint32_t index) {
       continue;  // the render thread took it over, or it was cancelled
     }
     job->Run();
-    job->state_.store(DecodeJob::kDone, std::memory_order_release);
-    ran_on_workers_.fetch_add(1, std::memory_order_relaxed);
-    NotifyDone();
+    CompleteOnWorker(*job);
+    DECODE_POOL_OBSERVE(kWorkerDone, job.get());
   }
 }
 
