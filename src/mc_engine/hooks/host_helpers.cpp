@@ -69,28 +69,30 @@ uint32_t Mask() {
 inline bool On(Helper h) { return (Mask() >> h) & 1u; }
 
 std::atomic<uint64_t> g_skipped_calls{0};
+host_helpers::RingSkipLatch g_ring_skip_latch;
+std::atomic<bool> g_ring_skip_logged{false};
 
-// Whether the ring writers leave the packet words out (ring_skip_payload and a renderer that never reads the ring). Decided once, on the
-// first call: the guest runs only after the graphics driver is up, gpu.driver cannot change while the process runs, and an undecided
-// renderer counts as "not native", which is the safe answer.
+// Whether the ring writers leave the packet words out (ring_skip_payload and a renderer that never reads the ring). Early calls keep
+// writing the packet and leave the decision pending until the native driver and renderer are both ready.
 bool RingSkip() {
-    static const bool skip = [] {
-        const bool setting = larecomp::settings::ring_skip_payload.Get();
-        const bool no_cp = mcla::native_gfx::nocp::WantNoCommandProcessor();
+    bool decided;
+    if (g_ring_skip_latch.TryGet(decided)) return decided;
+
+    const bool no_cp = mcla::native_gfx::nocp::WantNoCommandProcessor();
 #if defined(LARECOMP_HAS_GPU)
-        const bool native = mcla::gpu::Enabled();
+    const bool native = mcla::gpu::Enabled();
 #else
-        const bool native = false;
+    const bool native = false;
 #endif
-        const bool on = host_helpers::RingSkipAllowed(setting, no_cp, native);
-        if (setting || on) {
-            LARECOMP_APP_INFO("[HostHelpers] ring payload skip: {} (ring_skip_payload {}, no-command-processor driver {}, native renderer {})",
-                              on ? "ON, the packet words of the ring writers are not written" : "off", setting ? "set" : "not set", no_cp ? "yes" : "no",
-                              native ? "yes" : "no");
-        }
-        return on;
-    }();
-    return skip;
+    const bool setting = larecomp::settings::ring_skip_payload.Get();
+    const bool on = g_ring_skip_latch.Get(setting, no_cp || native, no_cp, native);
+    if (!g_ring_skip_latch.TryGet(decided)) return false;
+    if (!g_ring_skip_logged.exchange(true, std::memory_order_relaxed) && (setting || on)) {
+        LARECOMP_APP_INFO("[HostHelpers] ring payload skip: {} (ring_skip_payload {}, no-command-processor driver {}, native renderer {})",
+                          on ? "ON, the packet words of the ring writers are not written" : "off", setting ? "set" : "not set", no_cp ? "yes" : "no",
+                          native ? "yes" : "no");
+    }
+    return on;
 }
 
 // The first, 100th, 10,000th ... skipped call is logged, so an A/B run's log says the switch did something.
