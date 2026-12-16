@@ -1158,6 +1158,8 @@ target_link_libraries(larecomp_background_build_test PRIVATE Threads::Threads)
 #   cmake --build <dir> --target larecomp_render_cpu_test, then run src/gpu/larecomp_render_cpu_test [--bench] (exit 0 = passed).
 add_executable(larecomp_render_cpu_test EXCLUDE_FROM_ALL render_cpu_test.cpp)
 target_include_directories(larecomp_render_cpu_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_executable(larecomp_variant_constants_upload_test EXCLUDE_FROM_ALL variant_constants_upload_test.cpp)
+target_include_directories(larecomp_variant_constants_upload_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
 # The fixture drives the real decode pool, worker and decoder.
 add_executable(larecomp_render_wait_rules_test EXCLUDE_FROM_ALL
     render_wait_rules_test.cpp texture_decode_pool.cpp texture_decode.cpp
