@@ -1,4 +1,4 @@
-// TEST ONLY: byte comparison of the in-process dxc against the existing v8 pack (see dxc_selftest.h).
+// TEST ONLY: byte comparison of the in-process dxc against an existing v9 pack (see dxc_selftest.h).
 
 #include "dxc_selftest.h"
 

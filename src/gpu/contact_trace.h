@@ -475,9 +475,9 @@ float EdgeFilter(const Camera& c, DepthAt&& depth_at, VisAt&& vis_at, int x, int
 // against 0.0559, the reference's 0.0567); with the map in the frame nothing of the lid is marked but the grazing pixels (769 of 588,732, whose weight is 0), the
 // filtered lid is the old one to the half's last unit and the map's edges keep their width; the road beside a car differs from the old filter by 0.00017 at most
 // (the marked neighbours' decode); the mirror on a door keeps its darkness (14315 against 14314). The march's own values are the old ones to the bit.
-// COST (DXIL 6.0 static instructions, dxc 1.9.2609): the march +4 (2004 to 2008: a vehicle test it had, a compare and a subtract); the apply's folded filter +51 on
-// every variant (1044 to 1095 for the plain one: about 6 a tap and 3 for the pixel's own; they run for every pixel the contact term can darken, vehicle or not,
-// as the filter did); the denoise pass's filter +9 (334 to 343, a loop). A vehicle pixel pays the same filter as any other and +4 in the march.
+// COST of this change in its original shaders (DXIL 6.0 static instructions, dxc 1.10.2611): the march +4 (2008 to 2012: a vehicle test it had, a compare and a
+// subtract); the apply's plain folded filter +54 (1056 to 1110, about 6 per tap, for every pixel the contact term can darken, vehicle or not, as the filter did);
+// the denoise pass's filter +9 (334 to 343, a loop). A vehicle pixel pays the same filter as any other and +4 in the march.
 
 // ---------------------------------------------------------------------------
 // the ground under a vehicle
