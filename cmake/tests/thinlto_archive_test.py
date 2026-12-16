@@ -1,9 +1,12 @@
 """Build a small public archive and check its ThinLTO objects for source paths."""
 
 import argparse
-import re
 import subprocess
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools' / 'prebuilt'))
+from checks import check_bitcode_paths
 
 
 def main():
@@ -25,8 +28,9 @@ def main():
 project(archive_fixture LANGUAGES C CXX)
 include("{module}")
 foreach(lib IN LISTS LARECOMP_PREBUILT_LIBRARIES ITEMS larecomp_gpu)
-  set(one "${{CMAKE_CURRENT_SOURCE_DIR}}/${{lib}}_one.cpp")
-  set(two "${{CMAKE_CURRENT_SOURCE_DIR}}/${{lib}}_two.c")
+  file(MAKE_DIRECTORY "${{CMAKE_CURRENT_SOURCE_DIR}}/${{lib}}")
+  set(one "${{CMAKE_CURRENT_SOURCE_DIR}}/${{lib}}/shared.cpp")
+  set(two "${{CMAKE_CURRENT_SOURCE_DIR}}/${{lib}}/${{lib}}_two.c")
   file(WRITE "${{one}}" "const char *path() {{ return __FILE__; }}\\n")
   file(WRITE "${{two}}" "const char *other(void) {{ return __FILE__; }}\\n")
   add_library(${{lib}} STATIC "${{one}}" "${{two}}")
@@ -44,29 +48,35 @@ larecomp_public_archive()
     archive = build / 'larecomp-public.a'
     members = subprocess.run([args.ar, 't', str(archive)], check=True, capture_output=True,
                              text=True).stdout.splitlines()
-    extracted = root / 'extracted'
-    extracted.mkdir(exist_ok=True)
-    subprocess.run([args.ar, 'x', str(archive)], cwd=extracted, check=True)
     if not members:
         raise RuntimeError('public archive contains no members')
-    absolute_path = re.compile(
-        r'(?i)(?<![A-Za-z0-9_.+/:])(?:[A-Z]:[\\/]|\\\\|/(?!/|[A-Z][A-Z0-9_-]*:))[^\s"\']*')
-    checked = 0
-    for member in members:
-        path = extracted / member
-        if not path.is_file():
-            raise RuntimeError(f'archive member was not extracted: {member}')
-        ir = extracted / (member + '.ll')
-        result = subprocess.run([args.llvm_dis, member, '-o', ir.name], cwd=extracted,
-                                capture_output=True, text=True)
-        if result.returncode:
-            raise RuntimeError(f'archive member is not LLVM bitcode: {member}: {result.stderr.strip()}')
-        text = ir.read_text(encoding='utf-8', errors='replace')
-        match = absolute_path.search(text)
-        if match:
-            raise RuntimeError(f'archive member {member} contains absolute path: {match.group(0)}')
-        checked += 1
-    print(f'PASS: disassembled and path-scanned {checked} bitcode archive members')
+    check_bitcode_paths(archive, members, args.ar, args.llvm_dis)
+    print(f'PASS: disassembled and path-scanned {len(members)} bitcode archive members')
+
+    # The scan must find bitcode strings under arbitrary home and toolchain roots,
+    # not only paths known to the fixture's byte-oriented archive scan.
+    controls = {
+        'home': ('C:/Users/test-user/AppData/Local/LLVM/bin/clang.exe',
+                 'const char *path() { return "C:/Users/test-user/AppData/Local/LLVM/bin/clang.exe"; }'),
+        'toolchain': ('/home/test-user/larecomp-kit/bin/clang++',
+                      'const char *path() { return "/home/test-user/larecomp-kit/bin/clang++"; }'),
+    }
+    for name, (expected, contents) in controls.items():
+        leak_source = source / f'absolute_path_{name}.cpp'
+        leak_source.write_text(contents + '\n', encoding='utf-8', newline='\n')
+        leak_bitcode = build / f'absolute_path_{name}.bc'
+        subprocess.run([args.cxx, '-emit-llvm', '-c', leak_source.name, '-o', str(leak_bitcode)],
+                       cwd=source, check=True)
+        leak_archive = build / f'absolute_path_{name}.a'
+        subprocess.run([args.ar, 'rc', str(leak_archive), str(leak_bitcode)], check=True)
+        try:
+            check_bitcode_paths(leak_archive, [leak_bitcode.name], args.ar, args.llvm_dis)
+        except ValueError as error:
+            if expected not in str(error):
+                raise
+            print(f'PASS: disassembly rejects {name} absolute path ({expected})')
+        else:
+            raise RuntimeError(f'bitcode disassembly did not reject the {name} absolute path')
 
 
 if __name__ == '__main__':
