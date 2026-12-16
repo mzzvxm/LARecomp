@@ -57,7 +57,7 @@ class Fixture(unittest.TestCase):
         registry = self.build / 'prebuilt-local-sources.txt'
         registry.write_text('src/gpu/private_adapter.cpp\n', encoding='utf-8')
         self.archive.write_bytes(b'public code')
-        args = Namespace(source=self.source, build=self.build, ninja='ninja', ar='ar',
+        args = Namespace(source=self.source, build=self.build, ninja='ninja', ar='ar', llvm_dis='llvm-dis',
                          input_root=[], path_root=[])
         for obj, deps, reason in (
             (self.obj.with_name('private_adapter.cpp.obj'), '', 'outside the public target set'),
@@ -82,7 +82,7 @@ class Fixture(unittest.TestCase):
         sdk.mkdir()
         header = sdk / 'header.data'
         header.write_bytes(b'vendor bytes')
-        args = Namespace(source=self.source, build=self.build, ninja='ninja', ar='ar',
+        args = Namespace(source=self.source, build=self.build, ninja='ninja', ar='ar', llvm_dis='llvm-dis',
                          input_root=[sdk], path_root=[], vendor_root=[sdk])
         records = f'{relative}: #deps 1, deps mtime 0 (VALID)\n    {header.as_posix()}\n'
         with patch('checks.output', side_effect=[relative, self.obj.name, records, '']), \
@@ -364,6 +364,33 @@ class Fixture(unittest.TestCase):
         self.archive.write_bytes(b' ' * (1024 * 1024 - 3) + needle)
         with self.assertRaisesRegex(ValueError, 'embeds an absolute path'):
             check_strings(self.archive, [self.source])
+
+    def test_bitcode_member_disassembly_finds_absolute_paths(self):
+        archive = self.root / 'archive.a'
+        archive.write_bytes(b'archive')
+
+        def fake_run(command, cwd, **kwargs):
+            if command[1] == 'x':
+                (Path(cwd) / 'member.o').write_bytes(b'bitcode')
+                return subprocess.CompletedProcess(command, 0, stdout=b'', stderr=b'')
+            return subprocess.CompletedProcess(
+                command, 0, stdout=b'; producer: https://github.com/llvm/llvm-project\n'
+                                  b'source_filename = "../src/member.cpp"\n', stderr=b'')
+
+        with patch('checks.subprocess.run', side_effect=fake_run):
+            checks.check_bitcode_paths(archive, ['member.o'], 'llvm-ar', 'llvm-dis')
+
+        def fake_leaking_run(command, cwd, **kwargs):
+            if command[1] == 'x':
+                (Path(cwd) / 'member.o').write_bytes(b'bitcode')
+                return subprocess.CompletedProcess(command, 0, stdout=b'', stderr=b'')
+            return subprocess.CompletedProcess(
+                command, 0, stdout=b'source_filename = "C:\\\\Users\\\\test-user\\\\toolchain.cpp"\n',
+                stderr=b'')
+
+        with patch('checks.subprocess.run', side_effect=fake_leaking_run), \
+                self.assertRaisesRegex(ValueError, 'contains absolute path'):
+            checks.check_bitcode_paths(archive, ['member.o'], 'llvm-ar', 'llvm-dis')
 
     def package_key(self, toolchain):
         platform = 'linux' if toolchain == 'linux-kit-5' else 'windows'
