@@ -2470,7 +2470,8 @@ else()
         include(cmake/LarecompAsan.cmake)
     endif()
 
-    foreach(_lto_target IN ITEMS larecomp larecomp_recompiled larecomp_gpu)
+    foreach(_lto_target IN ITEMS larecomp larecomp_recompiled larecomp_gpu larecomp_online_tool
+            larecomp_shaderpack larecomp_citypack larecomp_file_replace)
         larecomp_apply_thinlto(${_lto_target})
     endforeach()
 endif()
