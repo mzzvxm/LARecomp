@@ -324,18 +324,20 @@ ABSOLUTE_PATH = re.compile(
 
 
 def check_bitcode_paths(archive, members, ar, llvm_dis):
+    occurrences = {}
     with tempfile.TemporaryDirectory(prefix='larecomp-public-archive-') as temporary:
         work = Path(temporary)
-        subprocess.run([str(ar), 'x', str(archive)], cwd=work, check=True,
-                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
-        extracted = [path for path in work.iterdir() if path.is_file()]
-        if len(extracted) != len(members):
-            raise ValueError('archive members have duplicate names; cannot disassemble every member safely')
-        for member in members:
-            path = work / member
+        for index, member in enumerate(members, start=1):
+            occurrences[member] = occurrences.get(member, 0) + 1
+            member_dir = work / str(index)
+            member_dir.mkdir()
+            subprocess.run([str(ar), 'xN', str(occurrences[member]), str(archive), member],
+                           cwd=member_dir, check=True, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, timeout=180)
+            path = member_dir / member
             if not path.is_file():
                 raise ValueError(f'archive member was not extracted: {member}')
-            result = subprocess.run([str(llvm_dis), member, '-o', '-'], cwd=work, check=False,
+            result = subprocess.run([str(llvm_dis), member, '-o', '-'], cwd=member_dir, check=False,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
             if result.returncode:
                 detail = result.stderr.decode('utf-8', errors='replace').strip()
