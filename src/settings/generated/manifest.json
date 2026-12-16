@@ -3906,9 +3906,9 @@
  },
  "mcla_gpu_target_sig": {
   "type": "bool",
-  "default": "true",
+  "default": "false",
   "category": "MCLA/GPU",
-  "help": "\"Debug A/B: memoize draw target scale, samples and depth layer using the target signature. Live.\"",
+  "help": "\"Debug A/B (off by default): reuse the draw target scale, sample count and depth layer when the target signature matches; off uses the full target lookup. Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
