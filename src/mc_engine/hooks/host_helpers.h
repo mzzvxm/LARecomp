@@ -51,6 +51,13 @@
 //               per set bit from `source`, a header word per run, into the ring at device+48. Declines like
 //               the two above.
 //
+// Skipping the packet bytes: the three ring writers above take a last argument,
+// `skip_payload`. With it set they decide exactly what they decide without it (the same declines, the same dry run) and
+// then store only the new ring pointer at device+48: the packet words (NOP padding, headers, payload, trailer) are not
+// written. That is only right while nothing executes or reads the command ring: the no-command-processor driver with the
+// native renderer (RingSkipAllowed below). The pointer arithmetic, the registers and every other byte of guest memory
+// are the same as with the bytes written; the stale ring bytes are the only difference.
+//
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -176,7 +183,7 @@ inline bool ShaderConstF(uint8_t* base, uint32_t dev, uint32_t reg, uint32_t src
 }
 
 // ---- constant bank flush (D3DDevice_FlushConstantBank) --------------------------------------------
-inline bool FlushBank(uint8_t* base, uint32_t dev, uint64_t mask, uint32_t first_reg, uint32_t bank) {
+inline bool FlushBank(uint8_t* base, uint32_t dev, uint64_t mask, uint32_t first_reg, uint32_t bank, bool skip_payload = false) {
     if (mask == 0 || dev > kPhysicalWindow - 64 || !PlainRange(dev + 48u, 8)) return false;
     const uint32_t ptr0 = Ld32(base, dev + 48u);
     const uint32_t limit = Ld32(base, dev + 52u);
@@ -222,6 +229,10 @@ inline bool FlushBank(uint8_t* base, uint32_t dev, uint64_t mask, uint32_t first
         const uint64_t bytes = 64ull * runs[i].blocks;
         if (!PlainRange(runs[i].src, bytes) || !Disjoint(runs[i].src, bytes, ptr0, static_cast<uint64_t>(p - ptr0))) return false;
     }
+    if (skip_payload) {
+        St32(base, dev + 48u, p);  // the dry run already walked every run: p is where the last packet word would sit
+        return true;
+    }
     p = ptr0;
     for (uint32_t i = 0; i < n; ++i) {
         for (uint32_t k = 0; k < runs[i].pads; ++k) {
@@ -244,7 +255,7 @@ inline bool FlushBank(uint8_t* base, uint32_t dev, uint64_t mask, uint32_t first
 // copies 24 bytes per block from device + 1152 + 24 * bit. The first register of the first run is 0x4800 + 6 * bit and the next
 // run continues from the end of this one. After the last run: the pointer is stored (last written word + 16) and a 16-byte
 // trailer (two doublewords of 37 << 44) is written after it. The ring pointer is read once, the limit before every run.
-inline bool FlushFetchBank(uint8_t* base, uint32_t dev, uint64_t mask) {
+inline bool FlushFetchBank(uint8_t* base, uint32_t dev, uint64_t mask, bool skip_payload = false) {
     if (mask == 0 || dev > kPhysicalWindow - 4096 || !PlainRange(dev, 1152u + 24u * 64u)) return false;
     const uint32_t ptr0 = Ld32(base, dev + 48u);
     const uint32_t limit = Ld32(base, dev + 52u);
@@ -283,6 +294,10 @@ inline bool FlushFetchBank(uint8_t* base, uint32_t dev, uint64_t mask) {
         const uint64_t bytes = 24ull * runs[i].blocks;
         if (!Disjoint(runs[i].src, bytes, ptr0 + 4u, ring_len)) return false;
     }
+    if (skip_payload) {
+        St32(base, dev + 48u, p + 16u);  // after the last run's payload, plus the trailer's 16 bytes
+        return true;
+    }
     p = ptr0;
     for (uint32_t i = 0; i < n; ++i) {
         St32(base, p + 4u, kNopWord);
@@ -301,7 +316,7 @@ inline bool FlushFetchBank(uint8_t* base, uint32_t dev, uint64_t mask) {
 // indexed by the bit). Per run of set bits: when ptr + 4 * run >= limit the original calls the ring-wrap routine (declined);
 // else the header ((run - 1) << 16 | first register of the run) at ptr + 4 and then the run's words; the pointer is stored
 // once at the end. No padding, no trailer.
-inline bool WriteRegBlock(uint8_t* base, uint32_t dev, uint64_t mask, uint32_t first_reg, uint32_t src) {
+inline bool WriteRegBlock(uint8_t* base, uint32_t dev, uint64_t mask, uint32_t first_reg, uint32_t src, bool skip_payload = false) {
     if (mask == 0 || dev > kPhysicalWindow - 64 || !PlainRange(dev + 48u, 8)) return false;
     const uint32_t ptr0 = Ld32(base, dev + 48u);
     const uint32_t limit = Ld32(base, dev + 52u);
@@ -337,6 +352,10 @@ inline bool WriteRegBlock(uint8_t* base, uint32_t dev, uint64_t mask, uint32_t f
         const uint64_t bytes = 4ull * runs[i].words;
         if (!PlainRange(runs[i].src, bytes) || !Disjoint(runs[i].src, bytes, ptr0 + 4u, ring_len)) return false;
     }
+    if (skip_payload) {
+        St32(base, dev + 48u, p);
+        return true;
+    }
     p = ptr0;
     for (uint32_t i = 0; i < n; ++i) {
         St32(base, p + 4u, ((runs[i].words - 1u) << 16) | runs[i].first);
@@ -345,6 +364,14 @@ inline bool WriteRegBlock(uint8_t* base, uint32_t dev, uint64_t mask, uint32_t f
     }
     St32(base, dev + 48u, p);
     return true;
+}
+
+// ---- when the packet bytes may be skipped ------------------------------------------------------------
+// The command ring is read by nothing but the Xenia renderer's command processor (and its PM4 tools): the native renderer works
+// from the draw records the hooks capture and the device's register shadow, and the guest never reads a packet back. So the bytes may be left out only while the no-command-processor driver runs AND the native renderer is the one drawing;
+// with the Xenia renderer selected (`no_command_processor` false) the switch is always off, whatever the setting says.
+inline constexpr bool RingSkipAllowed(bool setting, bool no_command_processor, bool native_renderer) {
+    return setting && no_command_processor && native_renderer;
 }
 
 }  // namespace host_helpers

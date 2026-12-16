@@ -15,6 +15,11 @@
 // row writer, 3 the shader-constant copy, 4 the constant-bank flush, 5 the C runtime's memcpy, 6 the fetch-constant
 // bank flush (rex_sub_82423788), 7 D3DDevice_WriteRegisterBlock. 0 = all recompiled, 255 = all native (the default);
 // 63 = the first six only (the A side of a test of bits 6 and 7).
+//
+// ring_skip_payload (debug only, read at start, default on): the three ring
+// writers (bits 4, 6, 7) then leave the packet words out of the command ring and only advance the ring pointer. It is
+// always off unless the no-command-processor driver and the native renderer are running (nothing reads the ring then);
+// the Xenia renderer executes the ring and gets every byte whatever the setting says.
 
 #if !defined(REXGLUE_HAS_XEO3_TARGET)
 #include <rex/ppc/context.h>
@@ -25,7 +30,11 @@
 
 #include "host_helpers.h"
 #include "larecomp_log.h"
+#include "native_gfx/nocp/nocp_app.h"
 #include "settings/larecomp_settings.h"
+#if defined(LARECOMP_HAS_GPU)
+#include "gpu/gpu.h"
+#endif
 
 REX_EXTERN(__imp__rex_sub_8244D5C0);              // memcpy
 REX_EXTERN(__imp__rex_sub_823D9890);              // memset
@@ -56,6 +65,39 @@ uint32_t Mask() {
 }
 
 inline bool On(Helper h) { return (Mask() >> h) & 1u; }
+
+std::atomic<uint64_t> g_skipped_calls{0};
+
+// Whether the ring writers leave the packet words out (ring_skip_payload and a renderer that never reads the ring). Decided once, on the
+// first call: the guest runs only after the graphics driver is up, gpu.driver cannot change while the process runs, and an undecided
+// renderer counts as "not native", which is the safe answer.
+bool RingSkip() {
+    static const bool skip = [] {
+        const bool setting = larecomp::settings::ring_skip_payload.Get();
+        const bool no_cp = mcla::native_gfx::nocp::WantNoCommandProcessor();
+#if defined(LARECOMP_HAS_GPU)
+        const bool native = mcla::gpu::Enabled();
+#else
+        const bool native = false;
+#endif
+        const bool on = host_helpers::RingSkipAllowed(setting, no_cp, native);
+        if (setting || on) {
+            LARECOMP_APP_INFO("[HostHelpers] ring payload skip: {} (ring_skip_payload {}, no-command-processor driver {}, native renderer {})",
+                              on ? "ON, the packet words of the ring writers are not written" : "off", setting ? "set" : "not set", no_cp ? "yes" : "no",
+                              native ? "yes" : "no");
+        }
+        return on;
+    }();
+    return skip;
+}
+
+// The first, 100th, 10,000th ... skipped call is logged, so an A/B run's log says the switch did something.
+void Skipped() {
+    const uint64_t n = g_skipped_calls.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (n == 1 || n == 100 || n == 10000 || n == 1000000 || n == 100000000) {
+        LARECOMP_APP_INFO("[HostHelpers] ring payload skip: {} call(s) so far wrote only the ring pointer", n);
+    }
+}
 
 // A decline is rare (overlap, a window address, a ring wrap): the first few of each kind are logged.
 void Declined(Helper h) {
@@ -115,7 +157,11 @@ extern "C" REX_FUNC(rex_sub_82417678) {
 extern "C" REX_FUNC(D3DDevice_FlushConstantBank) {
     // r3 device, r4 the 64-bit dirty mask, r5 first register, r6 bank base.
     if (On(kFlushBank)) {
-        if (host_helpers::FlushBank(base, ctx.r3.u32, ctx.r4.u64, ctx.r5.u32, ctx.r6.u32)) return;
+        const bool skip = RingSkip();
+        if (host_helpers::FlushBank(base, ctx.r3.u32, ctx.r4.u64, ctx.r5.u32, ctx.r6.u32, skip)) {
+            if (skip) Skipped();
+            return;
+        }
         Declined(kFlushBank);
     }
     __imp__D3DDevice_FlushConstantBank(ctx, base);
@@ -124,7 +170,11 @@ extern "C" REX_FUNC(D3DDevice_FlushConstantBank) {
 extern "C" REX_FUNC(rex_sub_82423788) {
     // r3 device, r4 the 64-bit dirty mask of the fetch-constant banks.
     if (On(kFlushFetch)) {
-        if (host_helpers::FlushFetchBank(base, ctx.r3.u32, ctx.r4.u64)) return;
+        const bool skip = RingSkip();
+        if (host_helpers::FlushFetchBank(base, ctx.r3.u32, ctx.r4.u64, skip)) {
+            if (skip) Skipped();
+            return;
+        }
         Declined(kFlushFetch);
     }
     __imp__rex_sub_82423788(ctx, base);
@@ -133,7 +183,11 @@ extern "C" REX_FUNC(rex_sub_82423788) {
 extern "C" REX_FUNC(D3DDevice_WriteRegisterBlock) {
     // r3 device, r4 the 64-bit mask, r5 the first register, r6 the source words.
     if (On(kWriteRegBlock)) {
-        if (host_helpers::WriteRegBlock(base, ctx.r3.u32, ctx.r4.u64, ctx.r5.u32, ctx.r6.u32)) return;
+        const bool skip = RingSkip();
+        if (host_helpers::WriteRegBlock(base, ctx.r3.u32, ctx.r4.u64, ctx.r5.u32, ctx.r6.u32, skip)) {
+            if (skip) Skipped();
+            return;
+        }
         Declined(kWriteRegBlock);
     }
     __imp__D3DDevice_WriteRegisterBlock(ctx, base);
