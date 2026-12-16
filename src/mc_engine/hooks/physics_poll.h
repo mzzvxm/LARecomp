@@ -7,6 +7,23 @@ namespace mcla::hooks {
 
 enum class PhysicsPollAction { kContinue, kPause, kYield, kSleep };
 
+template <typename Sink>
+void DispatchPhysicsPollAction(PhysicsPollAction action, Sink&& sink) {
+    switch (action) {
+    case PhysicsPollAction::kContinue:
+        break;
+    case PhysicsPollAction::kPause:
+        sink.Pause();
+        break;
+    case PhysicsPollAction::kYield:
+        sink.Yield();
+        break;
+    case PhysicsPollAction::kSleep:
+        sink.Sleep();
+        break;
+    }
+}
+
 // Count only consecutive empty claims while the producer can still add pairs.
 // Saturate so a delayed producer keeps the worker parked between attempts.
 constexpr PhysicsPollAction PhysicsPollBackoff(int32_t claimed, bool producer_active,
@@ -30,7 +47,7 @@ void InvokePhysicsPairPoll(ClaimRegister& claim, const ProducerRegister& produce
                            unsigned& empty_claims, Sink&& sink) {
     const PhysicsPollAction action =
         PhysicsPollBackoff(claim.s32, producer_active.u32 != 0, empty_claims);
-    std::forward<Sink>(sink)(action);
+    DispatchPhysicsPollAction(action, std::forward<Sink>(sink));
 }
 
 }  // namespace mcla::hooks
