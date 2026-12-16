@@ -2,25 +2,16 @@
 // ===========================================================================
 // TEST ONLY -- not used by the game or by the pack build.
 // ===========================================================================
-// Proves the in-process dxc path (dxc.h) gives the same bytes as the Python
-// v8 builder's dxc.exe: for each translated .hlsl file of the existing tree
-// (for example native/hlsl/mcla_shaders_hlsl_v8) it compiles every variant,
-// finds the file's entry in the existing v8 pack, and compares the blobs byte
-// for byte. It also runs the contract checks (contract_checks.h) on the HLSL
-// and on the blobs it just built, which exercises them on real data: the whole
-// v8 pack passes them, so any problem reported here is a port bug.
+// Compares compiled variants of translated HLSL with blobs in an existing v9
+// pack. The pack must be built with the same compiler and settings. When the
+// game's own builder produced it, this checks consistency with that build; it
+// is not an independent proof of compiler correctness. Contract checks also run
+// on the HLSL and compiled blobs.
 //
-// How the entry is found: the pack is keyed by microcode, which an .hlsl file
-// does not carry. So the DXIL variant 0 blob is compiled first and its FNV-1a
-// 64 is looked up among the pack's DXIL 0 blob hashes (SPIR-V 0 as a second
-// try). When the bytes differ that lookup finds nothing: pass the key of the
-// entry (from compare_packs.py or the generator's report) and the file is
-// compared against exactly that entry, naming the first differing byte; with a
-// dump folder the two blobs are written side by side for `dxc -dumpbin` /
-// spirv-dis.
-//
-// Intended use (tools/shaderpack_tool dxc-selftest): 20 sampled files from
-// the v8 tree with the pack in native/work/pack, `ok` must be true.
+// Entries are found by the hash of DXIL variant 0 (or SPIR-V variant 0). If
+// those bytes differ, supply the pack key to compare against the intended entry.
+// A dump folder saves differing blobs for inspection with dxc or spirv-dis.
+// Run through tools/shaderpack_tool dxc-selftest with translated HLSL files.
 // ===========================================================================
 
 #include <cstdint>
@@ -39,7 +30,7 @@ struct SelfTestFile {
 };
 
 struct SelfTestOptions {
-  std::filesystem::path dxc_dir;  // dxcompiler.dll + dxil.dll of the pinned dxc (assets/D3D12, 1.9.2609.5)
+  std::filesystem::path dxc_dir;  // dxcompiler.dll + dxil.dll of the pinned dxc (assets/D3D12, 1.10.2611.19)
   std::filesystem::path pack;     // the existing mcla_shaders.v9.pack
   std::vector<SelfTestFile> files;
   unsigned threads = 1;           // files in parallel, one DxcWorker each (0 or 1: the calling thread only)
