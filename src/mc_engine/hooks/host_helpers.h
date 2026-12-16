@@ -23,6 +23,8 @@
 //  - arguments the original reads in a different way (counts of zero or negative, a row size that
 //    is not a multiple of 4, pointers whose arithmetic wraps).
 // Guest accesses below are big-endian: Ld32 / Ld64 / St32 / St64 swap, byte copies do not.
+
+#include <atomic>
 //
 // What each one is (read from the recompiled code in generated/; the arguments' meaning for the
 // D3D ones is INFERENCE from the code, the semantics are what the generated function does):
@@ -373,5 +375,36 @@ inline bool WriteRegBlock(uint8_t* base, uint32_t dev, uint64_t mask, uint32_t f
 inline constexpr bool RingSkipAllowed(bool setting, bool no_command_processor, bool native_renderer) {
     return setting && no_command_processor && native_renderer;
 }
+
+enum class RingSkipState : uint8_t { kPending, kOff, kOn };
+
+constexpr RingSkipState ResolveRingSkip(bool setting, bool driver_known, bool no_command_processor,
+                                        bool native_renderer) {
+    if (!driver_known || (no_command_processor && !native_renderer)) return RingSkipState::kPending;
+    return RingSkipAllowed(setting, no_command_processor, native_renderer) ? RingSkipState::kOn
+                                                                           : RingSkipState::kOff;
+}
+
+class RingSkipLatch {
+ public:
+    bool TryGet(bool& enabled) const {
+        const RingSkipState state = state_.load(std::memory_order_relaxed);
+        if (state == RingSkipState::kPending) return false;
+        enabled = state == RingSkipState::kOn;
+        return true;
+    }
+
+    bool Get(bool setting, bool driver_known, bool no_command_processor, bool native_renderer) {
+        RingSkipState state = state_.load(std::memory_order_relaxed);
+        if (state != RingSkipState::kPending) return state == RingSkipState::kOn;
+        const RingSkipState resolved = ResolveRingSkip(setting, driver_known, no_command_processor, native_renderer);
+        if (resolved == RingSkipState::kPending) return false;
+        state_.compare_exchange_strong(state, resolved, std::memory_order_relaxed);
+        return state_.load(std::memory_order_relaxed) == RingSkipState::kOn;
+    }
+
+ private:
+    std::atomic<RingSkipState> state_{RingSkipState::kPending};
+};
 
 }  // namespace host_helpers

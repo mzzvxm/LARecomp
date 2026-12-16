@@ -223,6 +223,9 @@ void TestMemsetModel(Arena& a, Rng& rng) {
 #include <rex/ppc/fpu.h>
 #include <rex/ppc/vmx.h>
 
+#if defined(_M_X64) || defined(__x86_64__)
+#include <immintrin.h>
+#endif
 
 #include <cassert>
 #include <utility>
@@ -690,6 +693,7 @@ void SyncCsr(PPCContext& c, bool flush) {
 
 void DiffHullTest(Arena& a, Arena& b, Arena& c, Rng& rng) {
     long results[2] = {0, 0}, first_block_exits = 0, declined = 0;
+    long mxcsr_cases = 0;
     const uint32_t tab = 0x30000, list = 0x34000, hull = 0x38000;
     const uint32_t flags[] = {0, 1, 0x80, 0xF0, 0x100, 0xFF, 0x2, 0x7F00};
     for (int it = 0; it < 60000; ++it) {
@@ -722,11 +726,31 @@ void DiffHullTest(Arena& a, Arena& b, Arena& c, Rng& rng) {
         b.CopyFrom(a);
         c.CopyFrom(a);
         PPCContext co = in, cn = in;
+#if defined(_M_X64) || defined(__x86_64__)
+        const unsigned saved_mxcsr = _mm_getcsr();
+#endif
         SyncCsr(co, flush0);
+#if defined(_M_X64) || defined(__x86_64__)
+        const unsigned initial_mxcsr = _mm_getcsr();
+#endif
         orig_hull_test(co, b.base);
+#if defined(_M_X64) || defined(__x86_64__)
+        const unsigned original_mxcsr_flags = _mm_getcsr() & 0x3Fu;
+#endif
         SyncCsr(cn, flush0);
+#if defined(_M_X64) || defined(__x86_64__)
+        _mm_setcsr(initial_mxcsr);
+#endif
         vmx_twins::Mem mem{c.base};
         const uint32_t res = vmx_twins::HullTest(mem, cn.r3.u32, cn.r4.s32, cn.r5.u32, cn.r6.u32, cn.r8.u32, [&cn] { cn.fpscr.SetFlushMode(cn.vscr.nj); });
+#if defined(_M_X64) || defined(__x86_64__)
+        const unsigned native_mxcsr_flags = _mm_getcsr() & 0x3Fu;
+        _mm_setcsr(saved_mxcsr);
+        EXPECT(original_mxcsr_flags == native_mxcsr_flags,
+               "hull case %d: hardware MXCSR sticky flags differ (%x vs %x)", it,
+               original_mxcsr_flags, native_mxcsr_flags);
+        mxcsr_cases += original_mxcsr_flags != 0 || native_mxcsr_flags != 0;
+#endif
         EXPECT(!mem.bad, "hull case %d: the twin declined on plain RAM", it);
         declined += mem.bad;
         EXPECT(res == co.r3.u64, "hull case %d: result %u, the recompiled function returned %llu (mode %u, count %d, flags %llx)", it, res, static_cast<unsigned long long>(co.r3.u64),
@@ -739,6 +763,9 @@ void DiffHullTest(Arena& a, Arena& b, Arena& c, Rng& rng) {
         first_block_exits += (in.r8.u32 & 0xFF) != 0 && res == 0 && cnt >= 0;
     }
     EXPECT(results[0] > 8000 && results[1] > 8000, "hull test: results 0: %ld, 255: %ld, both needed", results[0], results[1]);
+#if defined(_M_X64) || defined(__x86_64__)
+    EXPECT(mxcsr_cases > 0, "hull test: inputs exercised hardware MXCSR sticky flags");
+#endif
     // addresses in the physical window or the register blocks are declined (the recompiled code reaches them differently)
     {
         a.Randomise(rng);
@@ -1053,6 +1080,24 @@ void TestSkipGate() {
                 EXPECT(allowed == (setting && no_cp && native), "RingSkipAllowed(setting %d, no_cp %d, native %d) = %d", setting, no_cp, native, allowed);
                 if (!no_cp) EXPECT(!allowed, "the Xenia renderer must never skip (setting %d native %d)", setting, native);
             }
+
+    RingSkipLatch late_driver;
+    bool enabled = true;
+    EXPECT(!late_driver.Get(true, false, false, false) && !late_driver.TryGet(enabled),
+           "an early writer leaves the driver decision pending");
+    EXPECT(!late_driver.Get(true, true, true, false) && !late_driver.TryGet(enabled),
+           "the selected native driver waits for renderer readiness");
+    EXPECT(late_driver.Get(true, true, true, true) && late_driver.TryGet(enabled) && enabled,
+           "the ready native renderer enables skipping");
+    EXPECT(late_driver.Get(false, false, false, false) && late_driver.TryGet(enabled) && enabled,
+           "the decision stays fixed for the process");
+
+    RingSkipLatch disabled;
+    EXPECT(!disabled.Get(false, true, true, true) && disabled.TryGet(enabled) && !enabled,
+           "the launch setting can decide skipping off");
+    RingSkipLatch compatibility;
+    EXPECT(!compatibility.Get(true, true, false, false) && compatibility.TryGet(enabled) && !enabled,
+           "a known compatibility renderer decides skipping off");
 }
 
 }  // namespace
