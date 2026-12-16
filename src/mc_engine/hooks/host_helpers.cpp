@@ -27,6 +27,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <string>
 
 #include "host_helpers.h"
 #include "vmx_twins.h"
@@ -78,6 +79,8 @@ bool RingSkip() {
     bool decided;
     if (g_ring_skip_latch.TryGet(decided)) return decided;
 
+    const std::string driver = larecomp::cvar::GetFlagByName("gpu.driver");
+    const bool driver_known = !driver.empty();
     const bool no_cp = mcla::native_gfx::nocp::WantNoCommandProcessor();
 #if defined(LARECOMP_HAS_GPU)
     const bool native = mcla::gpu::Enabled();
@@ -85,7 +88,7 @@ bool RingSkip() {
     const bool native = false;
 #endif
     const bool setting = larecomp::settings::ring_skip_payload.Get();
-    const bool on = g_ring_skip_latch.Get(setting, no_cp || native, no_cp, native);
+    const bool on = g_ring_skip_latch.Get(setting, driver_known, no_cp, native);
     if (!g_ring_skip_latch.TryGet(decided)) return false;
     if (!g_ring_skip_logged.exchange(true, std::memory_order_relaxed) && (setting || on)) {
         LARECOMP_APP_INFO("[HostHelpers] ring payload skip: {} (ring_skip_payload {}, no-command-processor driver {}, native renderer {})",
