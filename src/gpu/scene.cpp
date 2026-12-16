@@ -6,6 +6,7 @@
 #include "car_body_decal_link.h"
 
 #include <algorithm>
+#include <cassert>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -3075,6 +3076,7 @@ void Scene::FillVariantBlock(uint32_t feature, const ConstantBanks::Banks& banks
   switch (feature) {
     case sp::kFeatureToneCurve: {
       static_assert(sizeof(hdr_tonemap_rules::ToneCurveConstants) == sp::chain::Find(sp::kFeatureToneCurve)->constants_bytes);
+      assert(size == sizeof(d.tone_constants));
       std::memcpy(out, &d.tone_constants, sizeof(d.tone_constants));
       return;
     }
@@ -3091,6 +3093,7 @@ void Scene::FillVariantBlock(uint32_t feature, const ConstantBanks::Banks& banks
       // averages it out); without one the pattern stays where it is.
       const shadow_filter::ShadowFilterConstants block =
           shadow_filter::CurrentConstants(UpscalerRunning(), scene_noise::NoiseIndex(frame_serial_));
+      assert(size == sizeof(block));
       std::memcpy(out, &block, sizeof(block));
       return;
     }
@@ -3107,18 +3110,21 @@ void Scene::FillVariantBlock(uint32_t feature, const ConstantBanks::Banks& banks
           d.key.color_count != 0 && temporal::MainColorSamples(ColorEdramKey(d.state, 0)) != 0) {
         block.c[3] |= spec_occlusion::kPaintFlag;
       }
+      assert(size == sizeof(block));
       std::memcpy(out, &block, sizeof(block));
       return;
     }
     case sp::kFeatureUiSharp: {
       static_assert(sizeof(ui_sharp::UiSharpConstants) == sp::chain::Find(sp::kFeatureUiSharp)->constants_bytes);
       const ui_sharp::UiSharpConstants block = ui_sharp::ConstantsFor(ui_sharp::Strength(), d.ui_sharp_slots);
+      assert(size == sizeof(block));
       std::memcpy(out, &block, sizeof(block));
       return;
     }
     case sp::kFeatureHeadlight: {
       // The frame's lights (headlight_rig.h). Without a rig the block is zeros: no light, count 0.
       static_assert(sizeof(headlight_rules::HeadlightConstants) == sp::chain::Find(sp::kFeatureHeadlight)->constants_bytes);
+      assert(size == sizeof(headlight_rules::HeadlightConstants));
       if (!headlights_) {
         std::memset(out, 0, size);
         return;
@@ -3166,6 +3172,7 @@ void Scene::FillVariantBlock(uint32_t feature, const ConstantBanks::Banks& banks
       block.material = gbuffer_texmat_.Finish(block.material, d.gbuffer_texture, d.ps ? d.ps->key : 0, d.geometry.count);
       block.mode |= gbuffer::VehicleLampGridMode(d.ps ? d.ps->key : 0);
       block.frame = uint32_t(frame_serial_);
+      assert(size == sizeof(block));
       std::memcpy(out, &block, sizeof(block));
       return;
     }
