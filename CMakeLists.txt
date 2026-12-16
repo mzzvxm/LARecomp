@@ -2470,10 +2470,7 @@ else()
         include(cmake/LarecompAsan.cmake)
     endif()
 
-    foreach(_lto_target IN ITEMS larecomp larecomp_recompiled larecomp_gpu larecomp_online_tool
-            larecomp_shaderpack larecomp_citypack larecomp_file_replace)
-        larecomp_apply_thinlto(${_lto_target})
-    endforeach()
+    larecomp_apply_thinlto_project_targets("${CMAKE_SOURCE_DIR}")
 endif()
 
 # Every test executable (larecomp_*_test, any directory) gets src/ as its LAST include directory: shared headers include
