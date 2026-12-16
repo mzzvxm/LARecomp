@@ -2,6 +2,7 @@
 
 import argparse
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -44,14 +45,17 @@ void OnNotify();
 
 def build(compiler, scratch, source, name):
     stream = scratch / (name + ".cpp")
-    binary = scratch / (name + ".exe")
+    binary = scratch / (name + (".exe" if sys.platform == "win32" else ""))
     stream.write_text(instrument(source), encoding="utf-8")
-    subprocess.run(
-        [compiler, "/nologo", "/std:c++20", "/O2", "/EHsc", "/W4", "/WX",
-         f"/I{HERE}", f"/I{HERE.parent}", f"/I{scratch}", str(stream),
-         str(HERE / "stream_completion_test.cpp"), f"/Fe:{binary}", "kernel32.lib"],
-        cwd=scratch, check=True, timeout=30,
-    )
+    if sys.platform == "win32":
+        command = [compiler, "/nologo", "/std:c++20", "/O2", "/EHsc", "/W4", "/WX",
+                   f"/I{HERE}", f"/I{HERE.parent}", f"/I{scratch}", str(stream),
+                   str(HERE / "stream_completion_test.cpp"), f"/Fe:{binary}", "kernel32.lib"]
+    else:
+        command = [compiler, "-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror", "-pthread",
+                   f"-I{HERE}", f"-I{HERE.parent}", f"-I{scratch}", str(stream),
+                   str(HERE / "stream_completion_test.cpp"), "-o", str(binary)]
+    subprocess.run(command, cwd=scratch, check=True, timeout=30)
     return binary
 
 
@@ -92,7 +96,9 @@ def mutations(source):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--compiler", default="clang-cl", help="MSVC-compatible compiler in a configured developer shell")
+    default_compiler = "clang-cl" if sys.platform == "win32" else "clang++"
+    parser.add_argument("--compiler", default=default_compiler,
+                        help="clang-cl on Windows or clang++/g++ on Linux")
     parser.add_argument("--mutations", action="store_true")
     args = parser.parse_args()
     source = (HERE / "stream.cpp").read_text(encoding="utf-8")
