@@ -11,6 +11,7 @@
 //     registers. The tests of the constant-bank flush also require that the native version declines exactly when
 //     the recompiled one calls its ring-wrap routine.
 //
+// The skip variants must preserve the arena except for the intentionally unwritten packet window.
 // Compile with the SDK and compiler include and library paths available.
 //   clang++ -std=c++23 -O1 -msse4.1 -I src/mc_engine/hooks host_helpers_test.cpp                         (1 only)
 //   clang++ -std=c++23 -O1 -msse4.1 -DHH_WITH_ORIGINALS -I <dir of hh_originals.inc> -I <rexglue 0.11 install>/include
@@ -435,7 +436,22 @@ void DiffShaderConstF(Arena& a, Arena& b, Arena& c, Rng& rng) {
     EXPECT(declined == 0, "shader constant copy: %ld declined", declined);
 }
 
-void DiffFlushBank(Arena& a, Arena& b, Arena& c, Rng& rng) {
+// The rule of the skip variants (see the header of this file, (3)): `a` is the initial arena, `b` the one the recompiled function ran on, `c` the one the
+// skip variant ran on. c must equal b except in the packet window [ptr0 + 4, final pointer + 4), which must still hold a's bytes.
+void CheckSkipped(const Arena& a, const Arena& b, const Arena& c, uint32_t dev, uint32_t ptr0, const char* name, int it) {
+    static Arena e;
+    const uint32_t newptr = Ld32(b.base, dev + 48);
+    const uint32_t lo = ptr0 + 4;
+    const uint32_t hi = newptr + 4;
+    e.CopyFrom(b);
+    if (hi > lo) std::memcpy(e.base + lo, a.base + lo, hi - lo);
+    uint32_t where = 0;
+    EXPECT(e.SameAs(c, &where), "%s case %d (skip): memory differs at %#x (window %#x..%#x)", name, it, where, lo, hi);
+    EXPECT(Ld32(c.base, dev + 48) == newptr, "%s case %d (skip): ring pointer %#x, the recompiled function stored %#x", name, it, Ld32(c.base, dev + 48), newptr);
+    EXPECT(hi > lo, "%s case %d (skip): the original wrote no packet (pointer %#x -> %#x)", name, it, ptr0, newptr);
+}
+
+void DiffFlushBank(Arena& a, Arena& b, Arena& c, Rng& rng, bool skip = false) {
     long wrapped = 0, total = 0;
     for (int it = 0; it < 40000; ++it) {
         a.Randomise(rng);
@@ -467,12 +483,16 @@ void DiffFlushBank(Arena& a, Arena& b, Arena& c, Rng& rng) {
         g_stub_calls = 0;
         orig_flush_bank(co, b.base);
         const bool orig_wrapped = g_stub_calls > 0;
-        const bool did = FlushBank(c.base, dev, mask, static_cast<uint32_t>(in.r5.u64), bank);
+        const bool did = FlushBank(c.base, dev, mask, static_cast<uint32_t>(in.r5.u64), bank, skip);
         EXPECT(did == !orig_wrapped, "flush bank case %d: native %s but the recompiled one %s the ring-wrap routine (mask %llx, room %u)", it, did ? "did it" : "declined",
                orig_wrapped ? "called" : "did not call", static_cast<unsigned long long>(mask), limit - ring);
         if (did && !orig_wrapped) {
             uint32_t where = 0;
-            EXPECT(b.SameAs(c, &where), "flush bank case %d: memory differs at %#x (mask %llx ring %x)", it, where, static_cast<unsigned long long>(mask), ring);
+            if (skip) {
+                CheckSkipped(a, b, c, dev, ring, "flush bank", it);
+            } else {
+                EXPECT(b.SameAs(c, &where), "flush bank case %d: memory differs at %#x (mask %llx ring %x)", it, where, static_cast<unsigned long long>(mask), ring);
+            }
             EXPECT(SameKeptRegs(co, in, true), "flush bank case %d: the recompiled function changed r3 or a kept register", it);
         }
         wrapped += orig_wrapped;
@@ -505,7 +525,7 @@ uint64_t RandomMask(Rng& rng) {
 // The two ring writers with a wrap path: the recompiled function runs on `b`, the native one on `c`; the native one must decline exactly
 // when the recompiled one calls the ring-wrap routine, and otherwise leave the same memory and the same kept registers.
 template <class OrigFn, class NativeFn>
-void DiffRingWriter(Arena& a, Arena& b, Arena& c, Rng& rng, OrigFn original, NativeFn native, const char* name, uint32_t words_per_bit, uint32_t words_per_run) {
+void DiffRingWriter(Arena& a, Arena& b, Arena& c, Rng& rng, OrigFn original, NativeFn native, const char* name, uint32_t words_per_bit, uint32_t words_per_run, bool skip = false) {
     long wrapped = 0, total = 0;
     for (int it = 0; it < 40000; ++it) {
         a.Randomise(rng);
@@ -531,12 +551,16 @@ void DiffRingWriter(Arena& a, Arena& b, Arena& c, Rng& rng, OrigFn original, Nat
         g_stub_calls = 0;
         original(co, b.base);
         const bool orig_wrapped = g_stub_calls > 0;
-        const bool did = native(c.base, dev, mask, static_cast<uint32_t>(in.r5.u64), src);
+        const bool did = native(c.base, dev, mask, static_cast<uint32_t>(in.r5.u64), src, skip);
         EXPECT(did == !orig_wrapped, "%s case %d: native %s but the recompiled one %s the ring-wrap routine (mask %llx, room %u)", name, it, did ? "did it" : "declined",
                orig_wrapped ? "called" : "did not call", static_cast<unsigned long long>(mask), limit - ring);
         if (did && !orig_wrapped) {
             uint32_t where = 0;
-            EXPECT(b.SameAs(c, &where), "%s case %d: memory differs at %#x (mask %llx ring %x)", name, it, where, static_cast<unsigned long long>(mask), ring);
+            if (skip) {
+                CheckSkipped(a, b, c, dev, ring, name, it);
+            } else {
+                EXPECT(b.SameAs(c, &where), "%s case %d: memory differs at %#x (mask %llx ring %x)", name, it, where, static_cast<unsigned long long>(mask), ring);
+            }
             EXPECT(SameKeptRegs(co, in, true), "%s case %d: the recompiled function changed r3 or a kept register", name, it);
         }
         wrapped += orig_wrapped;
@@ -546,28 +570,87 @@ void DiffRingWriter(Arena& a, Arena& b, Arena& c, Rng& rng, OrigFn original, Nat
     a.Randomise(rng);
     St32(a.base, 0x10000 + 48, 0x20000);
     St32(a.base, 0x10000 + 52, 0x30000);
-    EXPECT(!native(a.base, 0x10000, 0, 0, 0x40000), "%s: an empty mask declines", name);
+    EXPECT(!native(a.base, 0x10000, 0, 0, 0x40000, skip), "%s: an empty mask declines", name);
     St32(a.base, 0x10000 + 48, 0x20002);
-    EXPECT(!native(a.base, 0x10000, 1, 0, 0x40000), "%s: an unaligned ring pointer declines", name);
+    EXPECT(!native(a.base, 0x10000, 1, 0, 0x40000, skip), "%s: an unaligned ring pointer declines", name);
 }
 
-void DiffFlushFetch(Arena& a, Arena& b, Arena& c, Rng& rng) {
-    DiffRingWriter(a, b, c, rng, orig_flush_fetch, [](u8* base, uint32_t dev, uint64_t mask, uint32_t, uint32_t) { return FlushFetchBank(base, dev, mask); }, "fetch bank flush", 6, 4);
+void DiffFlushFetch(Arena& a, Arena& b, Arena& c, Rng& rng, bool skip = false) {
+    DiffRingWriter(a, b, c, rng, orig_flush_fetch, [](u8* base, uint32_t dev, uint64_t mask, uint32_t, uint32_t, bool sk) { return FlushFetchBank(base, dev, mask, sk); }, "fetch bank flush", 6, 4, skip);
     // the bank (device + 1152) inside the ring declines (the original interleaves its loads and stores)
     a.Randomise(rng);
     St32(a.base, 0x10000 + 48, 0x10000 + 1152 + 4);
     St32(a.base, 0x10000 + 52, 0x30000);
-    EXPECT(!FlushFetchBank(a.base, 0x10000, 1ull << 63), "fetch bank flush: a bank that overlaps the ring declines");
+    EXPECT(!FlushFetchBank(a.base, 0x10000, 1ull << 63, skip), "fetch bank flush: a bank that overlaps the ring declines");
 }
 
-void DiffWriteRegBlock(Arena& a, Arena& b, Arena& c, Rng& rng) {
-    DiffRingWriter(a, b, c, rng, orig_write_reg_block, [](u8* base, uint32_t dev, uint64_t mask, uint32_t reg, uint32_t src) { return WriteRegBlock(base, dev, mask, reg, src); },
-                   "register block write", 1, 1);
+void DiffWriteRegBlock(Arena& a, Arena& b, Arena& c, Rng& rng, bool skip = false) {
+    DiffRingWriter(a, b, c, rng, orig_write_reg_block, [](u8* base, uint32_t dev, uint64_t mask, uint32_t reg, uint32_t src, bool sk) { return WriteRegBlock(base, dev, mask, reg, src, sk); },
+                   "register block write", 1, 1, skip);
     a.Randomise(rng);
     St32(a.base, 0x10000 + 48, 0x20000);
     St32(a.base, 0x10000 + 52, 0x30000);
-    EXPECT(!WriteRegBlock(a.base, 0x10000, 1ull << 63, 0, 0x20008), "register block write: a source that overlaps the ring declines");
-    EXPECT(WriteRegBlock(a.base, 0x10000, 1ull << 63, 0, 0x20000), "register block write: a source right before the ring is fine");
+    EXPECT(!WriteRegBlock(a.base, 0x10000, 1ull << 63, 0, 0x20008, skip), "register block write: a source that overlaps the ring declines");
+    EXPECT(WriteRegBlock(a.base, 0x10000, 1ull << 63, 0, 0x20000, skip), "register block write: a source right before the ring is fine");
+}
+
+// A chain of the three ring writers on one device, ring pointer moving from one call to the next (no wrap: the room is large): the originals
+// run on `b`, the skip variants on `c`. After every call the two ring pointers must agree; at the end c must equal b except in the union of the
+// packet windows, which must still hold a's bytes.
+void DiffSkipSequence(Arena& a, Arena& b, Arena& c, Rng& rng) {
+    for (int it = 0; it < 6000; ++it) {
+        a.Randomise(rng);
+        const uint32_t dev = 0x10000 + rng.U(2) * 0x40;
+        const uint32_t ring0 = 0x20000 + rng.U(16) * 4;
+        St32(a.base, dev + 48, ring0);
+        St32(a.base, dev + 52, 0x5C000);  // room for any chain
+        b.CopyFrom(a);
+        c.CopyFrom(a);
+        std::vector<std::pair<uint32_t, uint32_t>> windows;
+        const int steps = static_cast<int>(rng.R(1, 6));
+        bool ok = true;
+        for (int k = 0; k < steps && ok; ++k) {
+            const uint32_t kind = rng.U(3);
+            const uint64_t mask = RandomMask(rng);
+            const uint32_t src = 0x40000 + rng.U(3) * 0x100;
+            const uint32_t reg = rng.U(400);
+            PPCContext in = MakeCtx(rng);
+            in.r3.u64 = dev;
+            in.r4.u64 = mask;
+            in.r5.u64 = kind == 1 ? 0 : reg;
+            in.r6.u64 = src;
+            const uint32_t before = Ld32(b.base, dev + 48);
+            PPCContext co = in;
+            g_stub_calls = 0;
+            bool did = false;
+            if (kind == 0) {
+                orig_flush_bank(co, b.base);
+                did = FlushBank(c.base, dev, mask, reg, src, true);
+            } else if (kind == 1) {
+                orig_flush_fetch(co, b.base);
+                did = FlushFetchBank(c.base, dev, mask, true);
+            } else {
+                orig_write_reg_block(co, b.base);
+                did = WriteRegBlock(c.base, dev, mask, reg, src, true);
+            }
+            EXPECT(g_stub_calls == 0 && did, "sequence %d step %d: the ring was meant to have room (stub calls %d, native %s)", it, k, g_stub_calls, did ? "did it" : "declined");
+            if (g_stub_calls != 0 || !did) {
+                ok = false;
+                break;
+            }
+            const uint32_t after = Ld32(b.base, dev + 48);
+            EXPECT(Ld32(c.base, dev + 48) == after, "sequence %d step %d: ring pointer %#x, the recompiled one stored %#x", it, k, Ld32(c.base, dev + 48), after);
+            EXPECT(SameKeptRegs(co, in, true), "sequence %d step %d: the recompiled function changed r3 or a kept register", it, k);
+            windows.emplace_back(before + 4, after + 4);
+        }
+        if (!ok) continue;
+        static Arena e;
+        e.CopyFrom(b);
+        for (const auto& w : windows)
+            if (w.second > w.first) std::memcpy(e.base + w.first, a.base + w.first, w.second - w.first);
+        uint32_t where = 0;
+        EXPECT(e.SameAs(c, &where), "sequence %d (%zu calls): memory differs at %#x", it, windows.size(), where);
+    }
 }
 
 
@@ -642,6 +725,8 @@ void Bench(Arena& a, Rng& rng) {
         const double o = TimeNs([&](int) { St32(a.base, 0x10000 + 48, 0x20000); St32(a.base, 0x10000 + 52, 0x28000); ctx.r3.u64 = 0x10000; ctx.r4.u64 = mask; ctx.r5.u64 = 0; ctx.r6.u64 = 0x40000; orig_flush_bank(ctx, a.base); }, calls / 2);
         const double v = TimeNs([&](int) { St32(a.base, 0x10000 + 48, 0x20000); St32(a.base, 0x10000 + 52, 0x28000); FlushBank(a.base, 0x10000, mask, 0, 0x40000); }, calls / 2);
         report(what, o, v);
+        const double sk = TimeNs([&](int) { St32(a.base, 0x10000 + 48, 0x20000); St32(a.base, 0x10000 + 52, 0x28000); FlushBank(a.base, 0x10000, mask, 0, 0x40000, true); }, calls / 2);
+        std::printf("      ... with skip_payload: native %7.1f ns -> %7.1f ns (x%.2f)\n", v, sk, v / sk);
     }
     for (uint64_t mask : {0x8000000000000000ull, 0xF000000000000000ull, 0xAAAA000000000000ull, 0xFFFFFFFF00000000ull}) {
         char what[64];
@@ -649,6 +734,8 @@ void Bench(Arena& a, Rng& rng) {
         const double o = TimeNs([&](int) { St32(a.base, 0x10000 + 48, 0x20000); St32(a.base, 0x10000 + 52, 0x28000); ctx.r3.u64 = 0x10000; ctx.r4.u64 = mask; orig_flush_fetch(ctx, a.base); }, calls / 2);
         const double v = TimeNs([&](int) { St32(a.base, 0x10000 + 48, 0x20000); St32(a.base, 0x10000 + 52, 0x28000); FlushFetchBank(a.base, 0x10000, mask); }, calls / 2);
         report(what, o, v);
+        const double sk = TimeNs([&](int) { St32(a.base, 0x10000 + 48, 0x20000); St32(a.base, 0x10000 + 52, 0x28000); FlushFetchBank(a.base, 0x10000, mask, true); }, calls / 2);
+        std::printf("      ... with skip_payload: native %7.1f ns -> %7.1f ns (x%.2f)\n", v, sk, v / sk);
     }
     for (uint64_t mask : {0x8000000000000000ull, 0xF000000000000000ull, 0xAAAA000000000000ull, 0xFFFFFFFF00000000ull}) {
         char what[64];
@@ -656,6 +743,8 @@ void Bench(Arena& a, Rng& rng) {
         const double o = TimeNs([&](int) { St32(a.base, 0x10000 + 48, 0x20000); St32(a.base, 0x10000 + 52, 0x28000); ctx.r3.u64 = 0x10000; ctx.r4.u64 = mask; ctx.r5.u64 = 0; ctx.r6.u64 = 0x40000; orig_write_reg_block(ctx, a.base); }, calls / 2);
         const double v = TimeNs([&](int) { St32(a.base, 0x10000 + 48, 0x20000); St32(a.base, 0x10000 + 52, 0x28000); WriteRegBlock(a.base, 0x10000, mask, 0, 0x40000); }, calls / 2);
         report(what, o, v);
+        const double sk = TimeNs([&](int) { St32(a.base, 0x10000 + 48, 0x20000); St32(a.base, 0x10000 + 52, 0x28000); WriteRegBlock(a.base, 0x10000, mask, 0, 0x40000, true); }, calls / 2);
+        std::printf("      ... with skip_payload: native %7.1f ns -> %7.1f ns (x%.2f)\n", v, sk, v / sk);
     }
 }
 #endif  // HH_WITH_ORIGINALS
@@ -798,6 +887,73 @@ void TestWriteRegBlockModel(Arena& a, Rng& rng) {
     EXPECT(!WriteRegBlock(a.base, dev, mask, 100, src) && std::memcmp(snap.data(), a.base + kWorkLo, snap.size()) == 0, "a full ring declines and writes nothing");
 }
 
+// A random 64-bit dirty mask of the kinds the game makes (the same mix as RandomMask, which only exists with the originals).
+uint64_t RandomMaskModel(Rng& rng) {
+    uint64_t mask;
+    switch (rng.U(6)) {
+        case 0: mask = 1ull << rng.U(64); break;
+        case 1: mask = ~0ull >> rng.U(60); break;
+        case 2: mask = (~0ull << rng.U(64)) & rng.Next(); break;
+        case 3: mask = 0x5555555555555555ull << rng.U(2); break;
+        default: mask = rng.Next() & (rng.U(2) ? rng.Next() : ~0ull);
+    }
+    return mask == 0 ? 1 : mask;
+}
+
+// The skip variants without the originals: the same decisions as the full ones, and the ring pointer is the only byte that changes.
+void TestSkipModels(Arena& a, Rng& rng) {
+    const uint32_t dev = 0x10000, ring = 0x20000, bank = 0x40000, src = 0x40000;
+    static Arena full;
+    for (int it = 0; it < 4000; ++it) {
+        a.Randomise(rng);
+        const uint32_t r = ring + rng.U(16) * 4;
+        const uint32_t limit = rng.U(5) == 0 ? r + rng.U(300) : r + 0x4000;
+        St32(a.base, dev + 48, r);
+        St32(a.base, dev + 52, limit);
+        const uint64_t mask = RandomMaskModel(rng);
+        const std::vector<uint8_t> snap(a.base + kWorkLo, a.base + kWorkHi);
+        for (int kind = 0; kind < 3; ++kind) {
+            full.CopyFrom(a);  // a still holds the initial state: the skip variant runs on a copy of it below
+            static Arena skipped;
+            skipped.CopyFrom(a);
+            bool did_full, did_skip;
+            if (kind == 0) {
+                did_full = FlushBank(full.base, dev, mask, 10, bank, false);
+                did_skip = FlushBank(skipped.base, dev, mask, 10, bank, true);
+            } else if (kind == 1) {
+                did_full = FlushFetchBank(full.base, dev, mask, false);
+                did_skip = FlushFetchBank(skipped.base, dev, mask, true);
+            } else {
+                did_full = WriteRegBlock(full.base, dev, mask, 100, src, false);
+                did_skip = WriteRegBlock(skipped.base, dev, mask, 100, src, true);
+            }
+            EXPECT(did_full == did_skip, "skip model kind %d case %d: full %s, skip %s", kind, it, did_full ? "did it" : "declined", did_skip ? "did it" : "declined");
+            if (!did_skip) {
+                EXPECT(std::memcmp(snap.data(), skipped.base + kWorkLo, snap.size()) == 0, "skip model kind %d case %d: a declined skip call wrote something", kind, it);
+                continue;
+            }
+            const uint32_t newptr = Ld32(full.base, dev + 48);
+            EXPECT(Ld32(skipped.base, dev + 48) == newptr, "skip model kind %d case %d: pointer %#x, the full variant stored %#x", kind, it, Ld32(skipped.base, dev + 48), newptr);
+            // everything but the pointer cell is what it was
+            std::vector<uint8_t> expect = snap;
+            const uint32_t pc = dev + 48 - kWorkLo;
+            for (uint32_t i = 0; i < 4; ++i) expect[pc + i] = skipped.base[dev + 48 + i];
+            EXPECT(std::memcmp(expect.data(), skipped.base + kWorkLo, expect.size()) == 0, "skip model kind %d case %d: the skip variant wrote more than the ring pointer", kind, it);
+        }
+    }
+}
+
+// RingSkipAllowed: the setting alone is not enough, and the Xenia renderer (it executes the ring: no_command_processor false) is always off.
+void TestSkipGate() {
+    for (int setting = 0; setting < 2; ++setting)
+        for (int no_cp = 0; no_cp < 2; ++no_cp)
+            for (int native = 0; native < 2; ++native) {
+                const bool allowed = RingSkipAllowed(setting != 0, no_cp != 0, native != 0);
+                EXPECT(allowed == (setting && no_cp && native), "RingSkipAllowed(setting %d, no_cp %d, native %d) = %d", setting, no_cp, native, allowed);
+                if (!no_cp) EXPECT(!allowed, "the Xenia renderer must never skip (setting %d native %d)", setting, native);
+            }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -813,6 +969,8 @@ int main(int argc, char** argv) {
     TestFlushBankModel(a, rng);
     TestFlushFetchModel(a, rng);
     TestWriteRegBlockModel(a, rng);
+    TestSkipModels(a, rng);
+    TestSkipGate();
 #ifdef HH_WITH_ORIGINALS
     {
         Arena b, c;
@@ -824,6 +982,10 @@ int main(int argc, char** argv) {
         DiffFlushBank(a, b, c, rng);
         DiffFlushFetch(a, b, c, rng);
         DiffWriteRegBlock(a, b, c, rng);
+        DiffFlushBank(a, b, c, rng, true);
+        DiffFlushFetch(a, b, c, rng, true);
+        DiffWriteRegBlock(a, b, c, rng, true);
+        DiffSkipSequence(a, b, c, rng);
         std::printf("differential against the recompiled originals: done\n");
         if (argc > 1 && std::string(argv[1]) == "--bench") Bench(a, rng);
     }

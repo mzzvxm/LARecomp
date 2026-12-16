@@ -8383,6 +8383,18 @@
   "comments": [],
   "pp_depth": 0
  },
+ "ring_skip_payload": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/Performance",
+  "help": "\"Leave the packet words out of the game's command ring when the native renderer runs. The game's \"\n    \"D3D layer writes its draw packets (constant banks, fetch constants, registers) into a ring that only \"\n    \"the Xenia renderer executes; with the native renderer nothing reads them, so the helpers that write them \"\n    \"(constant-bank flush, fetch-constant bank flush, register block write: see host_helpers_mask) can store \"\n    \"only the new ring pointer. Has no effect, and writes every byte, when the Xenia renderer is selected or \"\n    \"host_helpers_mask has those bits off. For measuring the saving (A/B); debug only. Read at start.\"",
+  "traits": [
+   "rex::kDebugOnly",
+   "rex::kRequiresRestart"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "lzx_native_check_all": {
   "type": "bool",
   "default": "false",
