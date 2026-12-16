@@ -1095,6 +1095,11 @@ void TestSkipGate() {
     EXPECT(late_driver.Get(false, false, false, false) && late_driver.TryGet(enabled) && enabled,
            "the decision stays fixed for the process");
 
+    RingSkipLatch compatibility_driver;
+    EXPECT(!compatibility_driver.Get(true, true, false, false) &&
+               compatibility_driver.TryGet(enabled) && !enabled,
+           "a known Xenia driver latches ring skipping off");
+
     RingSkipLatch disabled;
     EXPECT(!disabled.Get(false, true, true, true) && disabled.TryGet(enabled) && !enabled,
            "the launch setting can decide skipping off");
