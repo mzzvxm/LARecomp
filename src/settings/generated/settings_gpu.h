@@ -1952,6 +1952,8 @@ class GPUSettings final : public rex::SettingOwner {
     "below 4 processors. 0: the render thread decodes every texture itself, when its draw needs "
     "it. The threads run below the game's.", rex::kDebugOnly, rex::Range{-1, 8}, rex::kRequiresRestart);
 
+  REX_SETTING(bool, mcla_gpu_texture_decode_job_wake, true, "Wake only the waiter for each finished texture decode job. Off uses the shared completion wake.", rex::kDebugOnly);
+
   REX_SETTING(bool, mcla_gpu_texture_decode_verify, false, "Test only: every texture level the game uploads is decoded a second time with the plain "
     "per-block decoder and compared byte for byte with the fast one's; a difference is logged "
     "once per texture. Slow: it brings the old cost back.", rex::kDebugOnly);
@@ -2635,6 +2637,7 @@ constinit inline auto& mcla_gpu_light_frame = g_gpu.mcla_gpu_light_frame;
 constinit inline auto& mcla_gpu_temporal_jitter_hold = g_gpu.mcla_gpu_temporal_jitter_hold;
 constinit inline auto& mcla_gpu_texture_decode_selftest = g_gpu.mcla_gpu_texture_decode_selftest;
 constinit inline auto& mcla_gpu_texture_decode_threads = g_gpu.mcla_gpu_texture_decode_threads;
+constinit inline auto& mcla_gpu_texture_decode_job_wake = g_gpu.mcla_gpu_texture_decode_job_wake;
 constinit inline auto& mcla_gpu_texture_decode_verify = g_gpu.mcla_gpu_texture_decode_verify;
 constinit inline auto& mcla_gpu_texture_dump = g_gpu.mcla_gpu_texture_dump;
 constinit inline auto& mcla_gpu_trace_count = g_gpu.mcla_gpu_trace_count;
