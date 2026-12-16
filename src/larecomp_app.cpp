@@ -530,18 +530,9 @@ void LarecompApp::ApplyStartupDefaults(rex::SettingsRegistry&) {
     }
   };
 
-  // --build_shader_packs / --precache_pipelines: no window, no sound, no pad, no graphics driver (GetRequirements() asks
-  // for nothing, but the driver settings choose what rex::Init loads: "none" for each). Read from the SDK: ui.driver, apu.driver
-  // ("none for silence in an app that does not require audio"), hid.drivers (a comma list, "none" skipped) and gpu.driver
-  // ("none for no driver in an app that does not require one") all take "none" exactly when GetRequirements() does not ask for the
-  // system (AudioModule::Init fails with "no audio driver is available" only when it does); DetectHeadless() reads ui.driver.
-  if (batch_ != BatchMode::kNone) {
-    def("ui.driver", "none");
-    def("apu.driver", "none");
-    def("hid.drivers", "none");
-    def("gpu.driver", "none");
-    return;
-  }
+  // Mode defaults are applied before the shared helper chooses the batch drivers and returns. The prebuild therefore sees the
+  // same startup upscaler variants as the interactive game without starting the renderer.
+  if (ls::ApplyStartupDefaults(def, batch_)) return;
 
   // The audio output: the SDK's apu.driver. "larecomp" wraps the SDL3 driver and turns a device that does not open (or an SDL audio
   // system that does not start) into the SDK's own silent mix (audio_output.h); mcla_audio_output = null forces the silence.
@@ -564,9 +555,6 @@ void LarecompApp::ApplyStartupDefaults(rex::SettingsRegistry&) {
   // every platform (the SDK's SDL window takes it at creation). A ui.title in larecomp.toml, the environment or the command line
   // still wins, as it is a higher layer.
   def("ui.title", "LARecomp");
-
-  // The SDK's runtime settings: the title's memory cap (settings/runtime_defaults.h has the reason and the check).
-  ls::ApplyRuntimeDefaults(def);
 
   // The relay online play uses until the player picks another one: LARecomp's server, the host the default server list
   // (online_master_server) is on. Rate My Ride, the leaderboards and the weekly tournament go to the same host while online is
