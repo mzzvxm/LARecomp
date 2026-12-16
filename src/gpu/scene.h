@@ -93,6 +93,7 @@
 #include "ui_sharp.h"
 #include "upload.h"
 #include "upscaler_masks.h"
+#include "variant_constants_upload.h"
 #include "viewport.h"
 #include "mc_engine/display/frame_fit.h"
 #include "mc_engine/cinematic/capture_visual.h"
@@ -680,17 +681,7 @@ class Scene {
   }
   SharedConstants last_shared_{};
   UploadSpan last_shared_span_;
-  // The last uploads of UploadVariantConstants, one per feature set (round robin over four): the shadow collector's draws and the UI's
-  // repeat their constants for hundreds of draws.
-  struct VariantUpload {
-    uint32_t features = 0;
-    uint32_t block_bytes = 0;
-    SharedConstants shared{};
-    std::array<uint8_t, larecomp::shaderpack::chain::MaxConstantsBytes() - sizeof(SharedConstants)> block{};
-    UploadSpan span;
-  };
-  std::array<VariantUpload, 4> variant_uploads_{};
-  uint32_t variant_upload_next_ = 0;
+  VariantConstantsUpload<SharedConstants, UploadSpan> variant_uploads_;
   ui_sharp::Census ui_sharp_census_;
   uint64_t draws_since_flush_ = 0;
   // What the open list has bound (ResetListState forgets it).
