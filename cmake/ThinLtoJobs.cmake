@@ -27,3 +27,29 @@ function(larecomp_thinlto_jobs out physical commit processors fixed per_job)
     endif()
     set(${out} "${_jobs}" PARENT_SCOPE)
 endfunction()
+
+# Provisional until representative links have been measured on each lane.
+set(LARECOMP_THINLTO_FIXED_MIB 4096)
+set(LARECOMP_THINLTO_PER_JOB_MIB 2048)
+
+function(larecomp_thinlto_safe_jobs out _physical _processors)
+    # On Windows CMake's available virtual memory is not available commit.
+    # Use physical memory only until the launcher supplies its build-time count.
+    if(NOT _physical MATCHES "^[0-9]+$" OR _physical LESS 1 OR
+       NOT _processors MATCHES "^[0-9]+$" OR _processors LESS 1)
+        set(_jobs 1)
+        message(WARNING "larecomp: ThinLTO host memory or CPU reading unavailable; using 1 job")
+    else()
+        larecomp_thinlto_jobs(_jobs "${_physical}" "" "${_processors}"
+            "${LARECOMP_THINLTO_FIXED_MIB}" "${LARECOMP_THINLTO_PER_JOB_MIB}")
+    endif()
+    set(${out} "${_jobs}" PARENT_SCOPE)
+endfunction()
+
+function(larecomp_thinlto_detect_jobs out)
+    cmake_host_system_information(RESULT _physical QUERY AVAILABLE_PHYSICAL_MEMORY)
+    cmake_host_system_information(RESULT _processors QUERY NUMBER_OF_LOGICAL_CORES)
+    larecomp_thinlto_safe_jobs(_jobs "${_physical}" "${_processors}")
+    message(STATUS "larecomp: ThinLTO configure-time estimate: ${_jobs} jobs; available physical=${_physical} MiB, logical processors=${_processors}, reserve=2048 MiB, provisional fixed=${LARECOMP_THINLTO_FIXED_MIB} MiB, provisional per-job=${LARECOMP_THINLTO_PER_JOB_MIB} MiB (commit not sampled)")
+    set(${out} "${_jobs}" PARENT_SCOPE)
+endfunction()
