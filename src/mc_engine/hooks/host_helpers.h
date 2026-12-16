@@ -64,6 +64,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <string_view>
+
+#include "gpu/renderer_choice.h"
 
 namespace host_helpers {
 
@@ -378,11 +381,15 @@ inline constexpr bool RingSkipAllowed(bool setting, bool no_command_processor, b
 
 enum class RingSkipState : uint8_t { kPending, kOff, kOn };
 
-constexpr RingSkipState ResolveRingSkip(bool setting, bool driver_known, bool no_command_processor,
-                                        bool native_renderer) {
-    if (!driver_known || (no_command_processor && !native_renderer)) return RingSkipState::kPending;
-    return RingSkipAllowed(setting, no_command_processor, native_renderer) ? RingSkipState::kOn
-                                                                           : RingSkipState::kOff;
+constexpr RingSkipState ResolveRingSkip(bool setting, std::string_view driver_name,
+                                        bool driver_selected, bool native_renderer) {
+    const mcla::gpu::RendererChoice choice = mcla::gpu::RendererChoiceOf(driver_name);
+    if (choice == mcla::gpu::RendererChoice::kNotSet ||
+        (choice == mcla::gpu::RendererChoice::kLarecomp && !driver_selected)) {
+        return RingSkipState::kPending;
+    }
+    return RingSkipAllowed(setting, driver_selected, native_renderer) ? RingSkipState::kOn
+                                                                       : RingSkipState::kOff;
 }
 
 class RingSkipLatch {
@@ -394,10 +401,10 @@ class RingSkipLatch {
         return true;
     }
 
-    bool Get(bool setting, bool driver_known, bool no_command_processor, bool native_renderer) {
+    bool Get(bool setting, std::string_view driver_name, bool driver_selected, bool native_renderer) {
         RingSkipState state = state_.load(std::memory_order_relaxed);
         if (state != RingSkipState::kPending) return state == RingSkipState::kOn;
-        const RingSkipState resolved = ResolveRingSkip(setting, driver_known, no_command_processor, native_renderer);
+        const RingSkipState resolved = ResolveRingSkip(setting, driver_name, driver_selected, native_renderer);
         if (resolved == RingSkipState::kPending) return false;
         state_.compare_exchange_strong(state, resolved, std::memory_order_relaxed);
         return state_.load(std::memory_order_relaxed) == RingSkipState::kOn;
