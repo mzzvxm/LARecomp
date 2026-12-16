@@ -155,7 +155,11 @@ def configure_options(root, platform):
             'usr/lib/x86_64-linux-gnu/pkgconfig', 'usr/lib/pkgconfig', 'usr/share/pkgconfig'))
         env.pop('PKG_CONFIG_PATH', None)
     env['PATH'] = os.pathsep.join([*map(str, path), env['PATH']])
-    return (cmake, ninja, llvm / f'llvm-ar{exe}', llvm / f'llvm-dis{exe}', env,
+    llvm_dis = llvm / f'llvm-dis{exe}'
+    if not llvm_dis.is_file():
+        # Some llvm-mingw kits ship clang and llvm-ar but omit llvm-dis.
+        llvm_dis = llvm / f'clang{exe}'
+    return (cmake, ninja, llvm / f'llvm-ar{exe}', llvm_dis, env,
             [f'-D{key}={value.as_posix()}' for key, value in options.items()])
 
 
