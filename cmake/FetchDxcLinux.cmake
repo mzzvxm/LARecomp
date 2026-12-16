@@ -1,7 +1,7 @@
 # Microsoft's DirectX Shader Compiler for Linux (libdxcompiler.so): what LARecomp builds its SPIR-V shader
 # packs with on Linux, as dxcompiler.dll is on Windows (src/shaderpack/dxc.h, bootprogress/
 # larecomp_shader_build.cpp: the compiler is looked for in <exe folder>/D3D12/). Same release as the
-# Windows DLL in assets/D3D12 (v1.9.2609, SOURCE-dxc.txt). Nothing is committed: the release archive is
+# Windows DLL in assets/D3D12 (v1.10.2611, SOURCE-dxc.txt). Nothing is committed: the release archive is
 # fetched once into the build folder and checked against its SHA-256, and the two files the game folder
 # needs are taken out of it. libdxil.so (the DXIL signer, Microsoft's licence "solely for use on
 # Windows") is not used and not copied: Linux builds SPIR-V only.
@@ -27,7 +27,7 @@ set(LARECOMP_DXC_LINUX_TOOL_SHA256 "")
 set(LARECOMP_DXC_LINUX_DIR "" CACHE PATH
     "An unpacked DXC Linux release (the folder holding lib/libdxcompiler.so); empty fetches the pinned one")
 set(LARECOMP_DXC_LINUX_ARCHIVE "" CACHE FILEPATH
-    "A local copy of linux_dxc_2026_09_28.x86_x64.tar.gz, used instead of the download")
+    "A local copy of linux_dxc_2026_11_25.x86_x64.tar.gz, used instead of the download")
 option(LARECOMP_DXC_LINUX_FETCH "Fetch the pinned DXC Linux release when LARECOMP_DXC_LINUX_DIR is unset" ON)
 
 include("${CMAKE_CURRENT_LIST_DIR}/ReadDeps.cmake")
