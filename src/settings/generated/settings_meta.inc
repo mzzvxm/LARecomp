@@ -647,6 +647,7 @@
 {"mcla_gpu_sun_shafts_view", "MCLA/GPU"},
 {"mcla_gpu_sync_builds", "MCLA/GPU"},
 {"mcla_gpu_temporal_jitter_hold", "MCLA/GPU"},
+{"mcla_gpu_texture_decode_job_wake", "MCLA/GPU"},
 {"mcla_gpu_texture_decode_selftest", "MCLA/GPU"},
 {"mcla_gpu_texture_decode_threads", "MCLA/GPU"},
 {"mcla_gpu_texture_decode_verify", "MCLA/GPU"},

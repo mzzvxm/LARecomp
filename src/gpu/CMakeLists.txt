@@ -1027,6 +1027,10 @@ rexglue_link_host_allocator(larecomp_upscale_modes_test)
 add_executable(larecomp_upscaler_load_policy_test EXCLUDE_FROM_ALL upscaler_load_policy_test.cpp)
 find_package(Threads REQUIRED)
 target_link_libraries(larecomp_upscaler_load_policy_test PRIVATE Threads::Threads)
+# The decode pool's completion and fence ordering with real worker threads and synthetic jobs.
+add_executable(larecomp_texture_decode_pool_test EXCLUDE_FROM_ALL texture_decode_pool_test.cpp)
+target_include_directories(larecomp_texture_decode_pool_test PRIVATE ..)
+target_link_libraries(larecomp_texture_decode_pool_test PRIVATE Threads::Threads)
 # The side views' scale rules (side_views.h: the shadow, car reflection and road reflection detail rows, which are live: a setting's word to a level on each
 # GPU class, a level to a scale, the step down when the video memory is short, the class that follows the render scale, the declared sizes) have a check that
 # needs no renderer: cmake --build <dir> --target larecomp_side_view_scales_test, then run src/gpu/larecomp_side_view_scales_test (exit 0 = passed).

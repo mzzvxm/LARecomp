@@ -5480,6 +5480,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_texture_decode_job_wake": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/GPU",
+  "help": "\"Wake only the waiter for each finished texture decode job. Off uses the shared completion wake.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_texture_decode_verify": {
   "type": "bool",
   "default": "false",
