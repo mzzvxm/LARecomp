@@ -319,6 +319,33 @@ def check_strings(archive, roots):
             tail = block[-overlap:]
 
 
+ABSOLUTE_PATH = re.compile(
+    r'(?i)(?<![A-Za-z0-9_.+/:])(?:[A-Z]:[\\/]|\\\\|/(?!/|[A-Z][A-Z0-9_-]*:))[^\s"\']*')
+
+
+def check_bitcode_paths(archive, members, ar, llvm_dis):
+    with tempfile.TemporaryDirectory(prefix='larecomp-public-archive-') as temporary:
+        work = Path(temporary)
+        subprocess.run([str(ar), 'x', str(archive)], cwd=work, check=True,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
+        extracted = [path for path in work.iterdir() if path.is_file()]
+        if len(extracted) != len(members):
+            raise ValueError('archive members have duplicate names; cannot disassemble every member safely')
+        for member in members:
+            path = work / member
+            if not path.is_file():
+                raise ValueError(f'archive member was not extracted: {member}')
+            result = subprocess.run([str(llvm_dis), member, '-o', '-'], cwd=work, check=False,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
+            if result.returncode:
+                detail = result.stderr.decode('utf-8', errors='replace').strip()
+                raise ValueError(f'archive member is not LLVM bitcode: {member}: {detail}')
+            text = result.stdout.decode('utf-8', errors='replace')
+            match = ABSOLUTE_PATH.search(text)
+            if match:
+                raise ValueError(f'archive member {member} contains absolute path: {match.group(0)}')
+
+
 def check_archive(args):
     source, build = args.source.resolve(), args.build.resolve()
     archive = build / 'larecomp-public.a'
@@ -329,7 +356,8 @@ def check_archive(args):
     ninja = [str(args.ninja), '-C', str(build), '-t']
     inputs = {(build / line).resolve() for line in output(*ninja, 'inputs', TARGET).splitlines() if line}
     objects = object_paths(inputs, build, local_sources)
-    check_members(objects, output(str(args.ar), 't', str(archive)).splitlines())
+    members = output(str(args.ar), 't', str(archive)).splitlines()
+    check_members(objects, members)
     headers = set(compiled_dependencies(output(*ninja, 'deps'), build, objects))
     headers = {path.resolve() for path in headers}
     inputs.update(headers)
@@ -340,6 +368,7 @@ def check_archive(args):
     check_closure(inputs, source, build, [path.resolve() for path in args.input_root], tracked, local_sources,
                   hashes, vendor_roots, headers, getattr(args, 'tracked', False))
     check_strings(archive, [source, build, Path.home(), *args.input_root, *args.path_root])
+    check_bitcode_paths(archive, members, args.ar, args.llvm_dis)
     print(f'Checked {len(objects)} archive members and {len(inputs)} distinct inputs.')
 
 
@@ -350,6 +379,7 @@ def main():
     parser.add_argument('--build', type=Path)
     parser.add_argument('--ninja', type=Path)
     parser.add_argument('--ar', type=Path)
+    parser.add_argument('--llvm-dis', type=Path)
     parser.add_argument('--input-root', type=Path, action='append', default=[])
     parser.add_argument('--path-root', type=Path, action='append', default=[])
     parser.add_argument('--vendor-root', type=Path, action='append', default=[])
@@ -364,8 +394,8 @@ def main():
             check_commit_headers(args.source, args.scan_commit, hashes)
             print('Checked tracked headers at the requested commit.')
         else:
-            if not all((args.build, args.ninja, args.ar)):
-                parser.error('--build, --ninja and --ar are required when checking an archive')
+            if not all((args.build, args.ninja, args.ar, args.llvm_dis)):
+                parser.error('--build, --ninja, --ar and --llvm-dis are required when checking an archive')
             check_archive(args)
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print(error, file=sys.stderr)

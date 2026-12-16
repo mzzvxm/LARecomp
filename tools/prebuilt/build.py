@@ -155,13 +155,14 @@ def configure_options(root, platform):
             'usr/lib/x86_64-linux-gnu/pkgconfig', 'usr/lib/pkgconfig', 'usr/share/pkgconfig'))
         env.pop('PKG_CONFIG_PATH', None)
     env['PATH'] = os.pathsep.join([*map(str, path), env['PATH']])
-    return cmake, ninja, llvm / f'llvm-ar{exe}', env, [f'-D{key}={value.as_posix()}' for key, value in options.items()]
+    return (cmake, ninja, llvm / f'llvm-ar{exe}', llvm / f'llvm-dis{exe}', env,
+            [f'-D{key}={value.as_posix()}' for key, value in options.items()])
 
 
 def archive_build(source, root, build, platform, cpu, jobs, vendor_roots=()):
     if (source / 'generated').exists() or any(source.rglob('*.xex')):
         raise ValueError('The archive source tree must be free of game files and translated code.')
-    cmake, ninja, ar, env, options = configure_options(root, platform)
+    cmake, ninja, ar, llvm_dis, env, options = configure_options(root, platform)
     preset = 'win-amd64-release' if platform == 'windows' else 'linux-amd64-release'
     subprocess.run([cmake, '--preset', preset, '-B', build, *options, '-DLARECOMP_PUBLIC_ARCHIVE_ONLY=ON',
                     f'-DLARECOMP_CPU_LEVEL={cpu}', '-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF',
@@ -172,6 +173,7 @@ def archive_build(source, root, build, platform, cpu, jobs, vendor_roots=()):
         raise ValueError('The archive build generated game code.')
     roots = [root / name for name in ('llvm', 'sdk', 'sysroot') if (root / name).is_dir()]
     check_archive(argparse.Namespace(source=source, build=build, ninja=ninja, ar=ar,
+                                     llvm_dis=llvm_dis,
                                      input_root=roots, path_root=[root], vendor_root=vendor_roots, tracked=True))
 
 
