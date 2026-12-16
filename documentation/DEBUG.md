@@ -149,7 +149,7 @@ To test memory pressure, repeat the same scene with a positive `mcla_gpu_vram_bu
 
 ## Render-thread CPU experiments
 
-`mcla_gpu_target_sig` (F4 or a launch argument, off by default) reuses the draw target's scale, sample count and depth layer on the host render thread when the target signature matches.
+`mcla_gpu_target_sig` (F4 or a launch argument, off by default) reuses the draw target's scale, sample count and depth layer on the host render thread when the target signature matches; off uses the full target lookup.
 
 `mcla_gpu_layout_two_way` (F4 or a launch argument, off by default) keeps two recent input layouts, two pipeline keys and two successful lookups of ready pipelines on the host render thread.
 
@@ -344,10 +344,13 @@ Which renderer runs is the SDK's `gpu.driver` (`larecomp`, `d3d12` or `vulkan`; 
 **Legacy native D3D12 runtime (Windows, experimental)** (11)
 `mcla_native_gfx_present`, `mcla_native_gfx_aniso`, `mcla_native_gfx_gen_mips`, `mcla_native_gfx_mrt`, `mcla_native_gfx_msaa`, `mcla_native_gfx_own_device`, `mcla_native_gfx_own_heap_kb`, `mcla_native_gfx_own_swapchain`, `mcla_native_gfx_surface_key`, `mcla_native_gfx_upload_mb`, `mcla_gfx_probe`
 
-**Speed experiments read at start** (16)
-`perf_no_race_shadows`, `perf_no_impostors`, `perf_no_fullscreen_blur`, `fma_float_fast`, `vsync_fast_poll`, `submit_on_primary_buffer_end`, `lzx_native`, `lzx_native_check_all`, `host_helpers_mask`, `ring_skip_payload`, `race_line_native_mask`, `race_line_check_calls`, `race_line_twin`, `race_line_twin_mask`, `thread_qos`, `mcla_gpu_texture_decode_job_wake`
+**Speed experiments read at start** (15)
+`perf_no_race_shadows`, `perf_no_impostors`, `perf_no_fullscreen_blur`, `fma_float_fast`, `vsync_fast_poll`, `submit_on_primary_buffer_end`, `lzx_native`, `lzx_native_check_all`, `host_helpers_mask`, `ring_skip_payload`, `race_line_native_mask`, `race_line_check_calls`, `race_line_twin`, `race_line_twin_mask`, `thread_qos`
 
 `thread_qos` controls Windows execution speed throttling at the next start. `0` is off (default). `1` requests process HighQoS while the game window has focus and hands control of process throttling back to Windows when it loses focus. `2` does the same and requests HighQoS for the render thread, audio threads and frame generation pacer even when the window loses focus. On hybrid CPUs, `2` selects Pro Audio for the audio threads when `audio_mixer_priority` is automatic (`-1`). An explicit `audio_mixer_priority` overrides that choice. Windows chooses core placement at every level. `-1` (automatic) selects `1` on Windows 10 1709 or later. Thread QoS is off on other platforms and older Windows versions. The `[qos]` log lines say what was applied.
+
+**Live speed experiment read per decode job** (1)
+`mcla_gpu_texture_decode_job_wake`
 
 **Render-thread CPU savings read at start** (1)
 `render_cpu_mask`
