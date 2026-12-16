@@ -1576,6 +1576,8 @@ if("METAL" IN_LIST LARECOMP_GPU_BACKENDS)
         "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/metal-cpp" "${spirv_cross_SOURCE_DIR}"
         "$<TARGET_PROPERTY:plume,INTERFACE_INCLUDE_DIRECTORIES>")
     target_link_libraries(larecomp_metal_render_test PRIVATE plume rex::sdk spirv-cross-msl spirv-cross-glsl spirv-cross-core)
+    # SDK-linked test executables need its matching global allocator forwarders.
+    rexglue_link_host_allocator(larecomp_metal_render_test)
     add_dependencies(larecomp_metal_render_test larecomp_host_shaders_test)
     add_executable(larecomp_metalfx_test EXCLUDE_FROM_ALL metalfx_test.mm temporal_metal.mm)
     target_compile_definitions(larecomp_metalfx_test PRIVATE LARECOMP_GPU_HAS_METAL=1)
