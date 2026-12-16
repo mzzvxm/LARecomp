@@ -694,7 +694,9 @@ void SyncCsr(PPCContext& c, bool flush) {
 void DiffHullTest(Arena& a, Arena& b, Arena& c, Rng& rng) {
     long results[2] = {0, 0}, first_block_exits = 0, declined = 0;
 #if defined(_M_X64) || defined(__x86_64__)
-    long mxcsr_cases = 0;
+    constexpr unsigned kHullStickyFlags = 0x01u | 0x02u | 0x08u | 0x10u;  // invalid, denormal, overflow, underflow
+    unsigned original_mxcsr_flags_seen = 0;
+    unsigned native_mxcsr_flags_seen = 0;
 #endif
     const uint32_t tab = 0x30000, list = 0x34000, hull = 0x38000;
     const uint32_t flags[] = {0, 1, 0x80, 0xF0, 0x100, 0xFF, 0x2, 0x7F00};
@@ -752,7 +754,8 @@ void DiffHullTest(Arena& a, Arena& b, Arena& c, Rng& rng) {
         EXPECT(original_mxcsr_flags == native_mxcsr_flags,
                "hull case %d: hardware MXCSR sticky flags differ (%x vs %x)", it,
                original_mxcsr_flags, native_mxcsr_flags);
-        mxcsr_cases += original_mxcsr_flags != 0 || native_mxcsr_flags != 0;
+        original_mxcsr_flags_seen |= original_mxcsr_flags;
+        native_mxcsr_flags_seen |= native_mxcsr_flags;
 #endif
         EXPECT(!mem.bad, "hull case %d: the twin declined on plain RAM", it);
         declined += mem.bad;
@@ -767,7 +770,10 @@ void DiffHullTest(Arena& a, Arena& b, Arena& c, Rng& rng) {
     }
     EXPECT(results[0] > 8000 && results[1] > 8000, "hull test: results 0: %ld, 255: %ld, both needed", results[0], results[1]);
 #if defined(_M_X64) || defined(__x86_64__)
-    EXPECT(mxcsr_cases > 0, "hull test: inputs exercised hardware MXCSR sticky flags");
+    EXPECT((original_mxcsr_flags_seen & kHullStickyFlags) == kHullStickyFlags,
+           "hull test: original raised invalid, denormal, overflow and underflow flags (%x)", original_mxcsr_flags_seen);
+    EXPECT((native_mxcsr_flags_seen & kHullStickyFlags) == kHullStickyFlags,
+           "hull test: twin raised invalid, denormal, overflow and underflow flags (%x)", native_mxcsr_flags_seen);
 #endif
     // addresses in the physical window or the register blocks are declined (the recompiled code reaches them differently)
     {
