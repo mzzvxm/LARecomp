@@ -183,6 +183,16 @@ function(larecomp_public_archive)
     list(FILTER roots EXCLUDE REGEX "^$")
     list(REMOVE_DUPLICATES roots)
     foreach(target IN LISTS libraries ITEMS larecomp_gpu)
+        # Clang's bitcode records the input spelling independently of prefix maps.
+        # Keep it relative before placing objects into a distributable archive.
+        foreach(lang IN ITEMS C CXX)
+            get_target_property(launcher ${target} ${lang}_COMPILER_LAUNCHER)
+            if(NOT launcher OR launcher MATCHES "-NOTFOUND$")
+                set(launcher "")
+            endif()
+            set_property(TARGET ${target} PROPERTY ${lang}_COMPILER_LAUNCHER
+                "${CMAKE_COMMAND};-P;${CMAKE_CURRENT_FUNCTION_LIST_DIR}/RelativeCompile.cmake;--;${launcher}")
+        endforeach()
         foreach(root IN LISTS roots)
             file(REAL_PATH "${root}" native_root)
             target_compile_options(${target} PRIVATE "-ffile-prefix-map=${native_root}=.")
