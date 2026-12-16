@@ -3,7 +3,7 @@ include_guard(GLOBAL)
 set(LARECOMP_LTO_CACHE_DIR "${CMAKE_BINARY_DIR}/lto-cache" CACHE PATH
     "Persistent ThinLTO backend cache")
 file(MAKE_DIRECTORY "${LARECOMP_LTO_CACHE_DIR}")
-message(STATUS "larecomp: ThinLTO cache ${LARECOMP_LTO_CACHE_DIR}; provisional lld cap 2 GiB (Apple: 10% of free space)")
+message(STATUS "larecomp: ThinLTO cache ${LARECOMP_LTO_CACHE_DIR}; lld cap 2 GiB (Apple: 10% of free space)")
 
 function(larecomp_thinlto_cache_options target scope)
     # Until the game's cache has been measured, cap lld's cache at 2 GiB.
