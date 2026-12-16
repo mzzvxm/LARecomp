@@ -91,6 +91,20 @@ void SleepDuringPhysicsPoll() {
 #endif
 }
 
+struct PhysicsPollOperations {
+    void Pause() const {
+#if defined(_WIN32)
+        YieldProcessor();
+#elif defined(__x86_64__) || defined(__i386__)
+        _mm_pause();
+#endif
+    }
+
+    void Yield() const { larecomp::os::YieldThread(); }
+
+    void Sleep() const { SleepDuringPhysicsPoll(); }
+};
+
 // Applies the priority to the calling thread, if it is one of the physics pool's, and logs one
 // line about the thread. `slot` is the guest address of the thread's slot (the argument of the
 // body), which starts with the thread's name.
@@ -117,27 +131,8 @@ void ApplyToThisThread(const uint8_t* base, uint32_t slot) {
 // The claim is published and the lock released. The original loop still
 // decides whether to process the claim, try again, or leave the task.
 void Hook_PhysicsPairPoll(PPCRegister& claim, PPCRegister& producer_active) {
-    using mcla::hooks::PhysicsPollAction;
     static thread_local unsigned empty_claims = 0;
-    mcla::hooks::InvokePhysicsPairPoll(claim, producer_active, empty_claims, [](PhysicsPollAction action) {
-        switch (action) {
-        case PhysicsPollAction::kContinue:
-            break;
-        case PhysicsPollAction::kPause:
-#if defined(_WIN32)
-            YieldProcessor();
-#elif defined(__x86_64__) || defined(__i386__)
-            _mm_pause();
-#endif
-            break;
-        case PhysicsPollAction::kYield:
-            larecomp::os::YieldThread();
-            break;
-        case PhysicsPollAction::kSleep:
-            SleepDuringPhysicsPoll();
-            break;
-        }
-    });
+    mcla::hooks::InvokePhysicsPairPoll(claim, producer_active, empty_claims, PhysicsPollOperations{});
 }
 
 // Runs on each pool thread, once, as it starts, and does not return until the pool ends.

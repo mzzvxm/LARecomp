@@ -15,6 +15,13 @@ union TestRegister {
     uint64_t u64;
 };
 
+struct RecordingSink {
+    std::vector<PhysicsPollAction>& actions;
+    void Pause() { actions.push_back(PhysicsPollAction::kPause); }
+    void Yield() { actions.push_back(PhysicsPollAction::kYield); }
+    void Sleep() { actions.push_back(PhysicsPollAction::kSleep); }
+};
+
 void Check(bool condition, const char* message) {
     if (!condition) {
         std::fprintf(stderr, "FAIL %s\n", message);
@@ -55,9 +62,9 @@ int main() {
     const uint64_t producer_before = producer.u64;
     unsigned empty_claims = 0;
     std::vector<PhysicsPollAction> actions;
+    RecordingSink sink{actions};
     for (unsigned i = 0; i < 33; ++i) {
-        mcla::hooks::InvokePhysicsPairPoll(claim, producer, empty_claims,
-                                          [&](PhysicsPollAction action) { actions.push_back(action); });
+        mcla::hooks::InvokePhysicsPairPoll(claim, producer, empty_claims, sink);
         Check(claim.u64 == claim_before, "claim register remains unchanged");
         Check(producer.u64 == producer_before, "producer register remains unchanged");
     }
@@ -68,10 +75,10 @@ int main() {
 
     claim.s32 = 1;
     const uint64_t claim_before_continue = claim.u64;
-    mcla::hooks::InvokePhysicsPairPoll(claim, producer, empty_claims,
-                                      [&](PhysicsPollAction action) { actions.push_back(action); });
-    Check(actions.back() == PhysicsPollAction::kContinue && empty_claims == 0,
-          "a positive claim resumes work and resets the backoff");
+    const size_t actions_before_continue = actions.size();
+    mcla::hooks::InvokePhysicsPairPoll(claim, producer, empty_claims, sink);
+    Check(actions.size() == actions_before_continue && empty_claims == 0,
+          "a positive claim resumes work without dispatching a wait action");
     Check(claim.u64 == claim_before_continue && producer.u64 == producer_before,
           "the resume action also preserves both argument registers");
     std::puts("physics_poll_test: runtime register and sink checks passed");
