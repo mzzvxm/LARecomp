@@ -16,6 +16,7 @@ set(LARECOMP_PUBLIC_ARCHIVE "" CACHE FILEPATH "Link a public archive from a pack
 include(cmake/PrebuiltArchive.cmake)
 
 option(LARECOMP_ASAN "Instrument the Windows host and Plume with AddressSanitizer" OFF)
+include(cmake/ThinLto.cmake)
 if(LARECOMP_ASAN)
     if(NOT WIN32 OR NOT CMAKE_C_COMPILER_ID STREQUAL "Clang"
        OR NOT CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC"
@@ -2468,6 +2469,10 @@ else()
     if(LARECOMP_ASAN)
         include(cmake/LarecompAsan.cmake)
     endif()
+
+    foreach(_lto_target IN ITEMS larecomp larecomp_recompiled larecomp_gpu)
+        larecomp_apply_thinlto(${_lto_target})
+    endforeach()
 endif()
 
 # Every test executable (larecomp_*_test, any directory) gets src/ as its LAST include directory: shared headers include
