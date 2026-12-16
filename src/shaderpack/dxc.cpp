@@ -251,8 +251,8 @@ void FreeCoString(char* text) {
 #endif
 }
 
-// The compiler's version for the log and the stamp, e.g. "1.9 commit-count 5512 01b62ad4
-// [1.9.2609.5]": IDxcVersionInfo, IDxcVersionInfo2 (the commit) and IDxcVersionInfo3 (the
+// The compiler's version for the log and the stamp, e.g. a major and minor version, commit count and hash,
+// followed by a release string: IDxcVersionInfo, IDxcVersionInfo2 (the commit) and IDxcVersionInfo3 (the
 // release), each optional.
 std::string ReadVersion(IDxcCompiler3* compiler) {
   std::string version;
