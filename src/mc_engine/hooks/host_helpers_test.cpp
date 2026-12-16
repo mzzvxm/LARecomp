@@ -13,9 +13,9 @@
 //
 // The skip variants must preserve the arena except for the intentionally unwritten packet window.
 // Compile with the SDK and compiler include and library paths available.
-//   clang++ -std=c++23 -O1 -msse4.1 -I src/mc_engine/hooks host_helpers_test.cpp                         (1 only)
+//   clang++ -std=c++23 -O1 -msse4.1 -I src -I src/mc_engine/hooks host_helpers_test.cpp                  (1 only)
 //   clang++ -std=c++23 -O1 -msse4.1 -DHH_WITH_ORIGINALS -I <dir of hh_originals.inc> -I <rexglue 0.11 install>/include
-//           -I src/mc_engine/hooks host_helpers_test.cpp                                                 (1 and 2)
+//           -I src -I src/mc_engine/hooks host_helpers_test.cpp                                          (1 and 2)
 // Exit code 0 = all passed.
 
 #include <algorithm>
@@ -1086,25 +1086,25 @@ void TestSkipGate() {
 
     RingSkipLatch late_driver;
     bool enabled = true;
-    EXPECT(!late_driver.Get(true, false, false, false) && !late_driver.TryGet(enabled),
-           "an early writer leaves the driver decision pending");
-    EXPECT(!late_driver.Get(true, true, true, false) && !late_driver.TryGet(enabled),
-           "the selected native driver waits for renderer readiness");
-    EXPECT(late_driver.Get(true, true, true, true) && late_driver.TryGet(enabled) && enabled,
-           "the ready native renderer enables skipping");
-    EXPECT(late_driver.Get(false, false, false, false) && late_driver.TryGet(enabled) && enabled,
+    EXPECT(!late_driver.Get(true, "", false, false) && !late_driver.TryGet(enabled),
+           "an unset driver leaves the decision pending");
+    EXPECT(!late_driver.Get(true, "larecomp", false, false) && !late_driver.TryGet(enabled),
+           "a configured native driver waits until DriverSelected");
+    EXPECT(late_driver.Get(true, "larecomp", true, true) && late_driver.TryGet(enabled) && enabled,
+           "the selected native renderer enables skipping");
+    EXPECT(late_driver.Get(false, "d3d12", false, false) && late_driver.TryGet(enabled) && enabled,
            "the decision stays fixed for the process");
 
     RingSkipLatch compatibility_driver;
-    EXPECT(!compatibility_driver.Get(true, true, false, false) &&
+    EXPECT(!compatibility_driver.Get(true, "d3d12", false, false) &&
                compatibility_driver.TryGet(enabled) && !enabled,
-           "a known Xenia driver latches ring skipping off");
+           "the selected Xenia driver latches ring skipping off without waiting for DriverSelected");
 
     RingSkipLatch disabled;
-    EXPECT(!disabled.Get(false, true, true, true) && disabled.TryGet(enabled) && !enabled,
+    EXPECT(!disabled.Get(false, "larecomp", true, true) && disabled.TryGet(enabled) && !enabled,
            "the launch setting can decide skipping off");
     RingSkipLatch compatibility;
-    EXPECT(!compatibility.Get(true, true, false, false) && compatibility.TryGet(enabled) && !enabled,
+    EXPECT(!compatibility.Get(true, "vulkan", false, false) && compatibility.TryGet(enabled) && !enabled,
            "a known compatibility renderer decides skipping off");
 }
 
