@@ -1004,9 +1004,7 @@ void Scene::BeginFrame(plume::RenderCommandList* list, uint32_t slot) {
   // Uploads of the previous frame live in another slot's memory.
   ForgetDeviceUploads();
   last_shared_span_ = UploadSpan{};
-  for (VariantUpload& upload : variant_uploads_) {
-    upload.span = UploadSpan{};  // a span of the previous frame's slot must not be handed out again
-  }
+  variant_uploads_.ForgetSpans();
   draws_since_flush_ = 0;
 }
 
@@ -1030,9 +1028,7 @@ void Scene::EndFrame(plume::RenderCommandList* list) {
   list_ = nullptr;
   ForgetDeviceUploads();
   last_shared_span_ = UploadSpan{};
-  for (VariantUpload& upload : variant_uploads_) {
-    upload.span = UploadSpan{};  // a span of the previous frame's slot must not be handed out again
-  }
+  variant_uploads_.ForgetSpans();
   draws_since_flush_ = 0;
 }
 
@@ -3192,41 +3188,20 @@ bool Scene::UploadVariantConstants(const ConstantBanks::Banks& banks, const Shar
   namespace chain = larecomp::shaderpack::chain;
   const uint32_t features = chain::FeaturesOf(ps_word);
   const chain::ConstantsLayout layout = chain::LayoutConstants(features);
-  if (layout.count == 0) {
-    return true;  // none of the draw's features reads constants of its own (the bloom's, the glow's ...): the draw's shared constants as they are
+  using Result = decltype(variant_uploads_)::Result;
+  const Result result = variant_uploads_.Upload(
+      features, layout, shared, d.shared_constants,
+      [&](const chain::ConstantsWindow& window, uint8_t* out) {
+        FillVariantBlock(window.feature, banks, d, out, window.bytes);
+      },
+      [&](uint32_t bytes) {
+        return upload_ ? upload_->Allocate(slot_, bytes, kConstantAlignment) : UploadSpan{};
+      });
+  if (result == Result::kUploaded) {
+    ++window_.shared_uploads;
+    window_.upload_bytes += layout.total_bytes;
   }
-  VariantUpload scratch;
-  scratch.features = features;
-  scratch.block_bytes = layout.total_bytes - uint32_t(sizeof(SharedConstants));
-  for (uint32_t i = 0; i < layout.count; ++i) {
-    const chain::ConstantsWindow& window = layout.windows[i];
-    FillVariantBlock(window.feature, banks, d, scratch.block.data() + (window.offset - sizeof(SharedConstants)), window.bytes);
-  }
-  // The draws of one feature set repeat their constants (the shadow collector's, the UI's): the span of the last draw that had the same
-  // shared constants and the same blocks is handed out again.
-  for (VariantUpload& kept : variant_uploads_) {
-    if (kept.span && kept.features == features && std::memcmp(&kept.shared, &shared, sizeof(shared)) == 0 &&
-        std::memcmp(kept.block.data(), scratch.block.data(), scratch.block_bytes) == 0) {
-      d.shared_constants = kept.span;
-      return true;
-    }
-  }
-  const UploadSpan span = upload_->Allocate(slot_, layout.total_bytes, kConstantAlignment);
-  if (!span) {
-    return false;
-  }
-  std::memcpy(span.cpu, &shared, sizeof(shared));
-  std::memcpy(span.cpu + sizeof(shared), scratch.block.data(), scratch.block_bytes);
-  VariantUpload& slot = variant_uploads_[variant_upload_next_++ % variant_uploads_.size()];
-  slot.features = features;
-  slot.block_bytes = scratch.block_bytes;
-  slot.shared = shared;
-  slot.block = scratch.block;
-  slot.span = span;
-  ++window_.shared_uploads;
-  window_.upload_bytes += layout.total_bytes;
-  d.shared_constants = span;
-  return true;
+  return result != Result::kFailed;
 }
 
 PipelineKey Scene::GBufferKey(const XenosState& state, const DrawRecord& r, PreparedDraw& d) {
