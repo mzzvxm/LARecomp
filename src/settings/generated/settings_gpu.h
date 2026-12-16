@@ -1510,7 +1510,7 @@ class GPUSettings final : public rex::SettingOwner {
     "(constant banks, state decode, shaders and layout, geometry, pipeline, constants, textures, upload, targets, "
     "draw), one line per window of 600 frames. Off: nothing is timed.", rex::kDebugOnly, rex::kRequiresRestart);
 
-  REX_SETTING(bool, mcla_gpu_target_sig, false, "Debug A/B: memoize draw target scale, samples and depth layer using the target signature. Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_target_sig, true, "Debug A/B: memoize draw target scale, samples and depth layer using the target signature. Live.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_gpu_layout_two_way, false, "Debug A/B: keep two recent input layouts, pipeline keys and ready pipelines. Live.", rex::kDebugOnly);
 
