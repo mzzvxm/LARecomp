@@ -10,7 +10,7 @@
 //
 // A job is claimed once: kQueued -> kRunning by whoever gets there first (a worker, or the render
 // thread in Finish), then kDone; kQueued -> kCancelled by Quiesce. Whatever a job writes is
-// published by the release store of kDone and read after Finish saw it.
+// published by the release transition to kDone and read after Finish saw it.
 //
 // The workers run below the game's threads (the below-normal intent of os/thread_priority.h:
 // THREAD_PRIORITY_BELOW_NORMAL on Windows, nice +5 on Linux): they take the cores the
@@ -23,7 +23,8 @@
 // before the fence is published.
 //
 //
-// Threading: Start, Stop, Submit, Finish and Quiesce from the render thread only; Run on workers.
+// Threading: once started, Submit, Finish and Quiesce are render-thread only. Start and Stop
+// may also run outside that thread, before it starts or after it joins. Run has one owner.
 // ===========================================================================
 
 #include <atomic>
@@ -49,7 +50,7 @@ class DecodeJob {
   DecodeJob& operator=(const DecodeJob&) = delete;
   virtual ~DecodeJob() { ReleaseBytes(); }
 
-  State state() const { return State(state_.load(std::memory_order_acquire)); }
+  State state() const { return State(state_.load(std::memory_order_acquire) & kStateMask); }
   // Done: Run finished and its results may be read.
   bool done() const { return state() == kDone; }
 
@@ -72,7 +73,14 @@ class DecodeJob {
     }
   }
 
+  // The sole waiter can register its park in the running state. Both kinds of registration
+  // leave the low bits at kRunning and disappear when the worker publishes kDone.
+  static constexpr uint32_t kStateMask = 0b11u;
+  static constexpr uint32_t kWaitingOnJob = kRunning | 0b100u;
+  static constexpr uint32_t kWaitingOnPool = kRunning | 0b1000u;
   std::atomic<uint32_t> state_{kQueued};
+  // Set before enqueue and immutable until the job settles, including across debug setting edits.
+  bool targeted_wake_ = false;
   std::shared_ptr<std::atomic<uint64_t>> budget_;
   uint64_t bytes_ = 0;
 };
@@ -105,7 +113,7 @@ class DecodePool {
   }
   uint64_t held_bytes() const { return held_->load(std::memory_order_relaxed); }
 
-  // Queues `job` for the workers. Without workers nothing is queued (Finish still runs it).
+  // Queues a fresh `job` for the workers. Without workers nothing is queued (Finish still runs it).
   void Submit(const std::shared_ptr<DecodeJob>& job);
 
   // The job is done, or false when it was cancelled. Runs it here when no worker has started it;
@@ -127,7 +135,7 @@ class DecodePool {
   void PrepareStart();
   void WorkerMain(uint32_t index);
   void WaitUntilSettled(DecodeJob& job);
-  void NotifyDone();
+  void CompleteOnWorker(DecodeJob& job);
 
   std::shared_ptr<std::atomic<uint64_t>> held_;
 
@@ -143,7 +151,9 @@ class DecodePool {
   std::chrono::microseconds spin_{0};
 
   std::mutex done_mutex_;
-  std::condition_variable done_cv_;
+  std::condition_variable done_cv_;  // Legacy broadcast.
+  std::condition_variable job_cv_;
+  const DecodeJob* waiting_job_ = nullptr;  // Identity of the job_cv_ waiter, under done_mutex_ only.
 
   // Render thread only: the jobs submitted and not yet settled by a Quiesce, oldest first.
   std::vector<std::shared_ptr<DecodeJob>> submitted_;
