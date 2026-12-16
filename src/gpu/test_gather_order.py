@@ -102,8 +102,24 @@ class GatherOrderTest(unittest.TestCase):
     def test_sampler_and_stride_bytes_precede_publication(self):
         self.assertTrue(check_sampler_publication_order(self.source, self.arrays))
 
-    def test_array_fill_moved_after_publish_is_detected(self):
-        broken = self.source.replace('CopyDrawSamplerAndStrides(*r, samplers, strides);', '', 1)
+    def test_write_draw_moved_after_publish_is_detected(self):
+        write = 'WriteDraw(base, device, c, layout, payload);'
+        publish = 'writer.Commit(Publication::kBatched);'
+        self.assertEqual(self.source.count(write), 1)
+        start = self.source.find('void GuestCapture::AfterDraw(')
+        end = self.source.find('void GuestCapture::AfterBeginVertices(', start + 1)
+        self.assertGreaterEqual(start, 0)
+        self.assertGreater(end, start)
+        body = self.source[start:end]
+        self.assertEqual(body.count(write), 1)
+        self.assertEqual(body.count(publish), 1)
+        broken_body = body.replace(write, '', 1)
+        publish_at = broken_body.find(publish)
+        self.assertGreaterEqual(publish_at, 0)
+        insert_at = publish_at + len(publish)
+        broken_body = broken_body[:insert_at] + '\n                     ' + write + broken_body[insert_at:]
+        broken = self.source[:start] + broken_body + self.source[end:]
+        self.assertEqual(broken.count(write), 1)
         self.assertFalse(check_sampler_publication_order(broken, self.arrays))
 
     def test_stride_copy_omitted_from_array_fill_is_detected(self):
