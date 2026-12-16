@@ -13,13 +13,13 @@ void DispatchPhysicsPollAction(PhysicsPollAction action, Sink&& sink) {
     case PhysicsPollAction::kContinue:
         break;
     case PhysicsPollAction::kPause:
-        sink.Pause();
+        sink.DoPause();
         break;
     case PhysicsPollAction::kYield:
-        sink.Yield();
+        sink.DoYield();
         break;
     case PhysicsPollAction::kSleep:
-        sink.Sleep();
+        sink.DoSleep();
         break;
     }
 }
