@@ -370,8 +370,8 @@ class Fixture(unittest.TestCase):
         archive.write_bytes(b'archive')
 
         def fake_run(command, cwd, **kwargs):
-            if command[1] == 'x':
-                (Path(cwd) / 'member.o').write_bytes(b'bitcode')
+            if command[1] == 'xN':
+                (Path(cwd) / command[4]).write_bytes(b'bitcode')
                 return subprocess.CompletedProcess(command, 0, stdout=b'', stderr=b'')
             return subprocess.CompletedProcess(
                 command, 0, stdout=b'; producer: https://github.com/llvm/llvm-project\n'
@@ -381,8 +381,8 @@ class Fixture(unittest.TestCase):
             checks.check_bitcode_paths(archive, ['member.o'], 'llvm-ar', 'llvm-dis')
 
         def fake_leaking_run(command, cwd, **kwargs):
-            if command[1] == 'x':
-                (Path(cwd) / 'member.o').write_bytes(b'bitcode')
+            if command[1] == 'xN':
+                (Path(cwd) / command[4]).write_bytes(b'bitcode')
                 return subprocess.CompletedProcess(command, 0, stdout=b'', stderr=b'')
             return subprocess.CompletedProcess(
                 command, 0, stdout=b'source_filename = "C:\\\\Users\\\\test-user\\\\toolchain.cpp"\n',
@@ -391,6 +391,28 @@ class Fixture(unittest.TestCase):
         with patch('checks.subprocess.run', side_effect=fake_leaking_run), \
                 self.assertRaisesRegex(ValueError, 'contains absolute path'):
             checks.check_bitcode_paths(archive, ['member.o'], 'llvm-ar', 'llvm-dis')
+
+    def test_bitcode_member_disassembly_handles_duplicate_names(self):
+        archive = self.root / 'archive.a'
+        archive.write_bytes(b'archive')
+        extracted = []
+
+        def fake_run(command, cwd, **kwargs):
+            if command[1] == 'xN':
+                count, member = int(command[2]), command[4]
+                self.assertEqual(member, 'shared.o')
+                path = Path(cwd) / member
+                path.write_bytes(f'bitcode {count}'.encode())
+                extracted.append(path)
+                return subprocess.CompletedProcess(command, 0, stdout=b'', stderr=b'')
+            return subprocess.CompletedProcess(
+                command, 0, stdout=b'source_filename = "relative.cpp"\n', stderr=b'')
+
+        with patch('checks.subprocess.run', side_effect=fake_run):
+            checks.check_bitcode_paths(archive, ['shared.o', 'shared.o'], 'llvm-ar', 'llvm-dis')
+
+        self.assertEqual(len(extracted), 2)
+        self.assertNotEqual(extracted[0], extracted[1])
 
     def package_key(self, toolchain):
         platform = 'linux' if toolchain == 'linux-kit-5' else 'windows'
