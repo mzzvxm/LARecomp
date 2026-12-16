@@ -92,7 +92,7 @@ void SleepDuringPhysicsPoll() {
 }
 
 struct PhysicsPollOperations {
-    void Pause() const {
+    void DoPause() const {
 #if defined(_WIN32)
         YieldProcessor();
 #elif defined(__x86_64__) || defined(__i386__)
@@ -100,9 +100,9 @@ struct PhysicsPollOperations {
 #endif
     }
 
-    void Yield() const { larecomp::os::YieldThread(); }
+    void DoYield() const { larecomp::os::YieldThread(); }
 
-    void Sleep() const { SleepDuringPhysicsPoll(); }
+    void DoSleep() const { SleepDuringPhysicsPoll(); }
 };
 
 // Applies the priority to the calling thread, if it is one of the physics pool's, and logs one
