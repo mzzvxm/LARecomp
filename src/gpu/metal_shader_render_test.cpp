@@ -10,6 +10,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "overlay_vs.hlsl.spirv.h"
 #include "overlay_ps.hlsl.spirv.h"
@@ -140,6 +141,152 @@ bool ReadTarget(Context& c, RenderCommandList* list, RenderTexture* target, Rend
 const uint8_t* Pixel(const void* data, unsigned x, unsigned y) {
   return static_cast<const uint8_t*>(data) + kOffset + (y * kPitch + x) * 4;
 }
+struct ClearFoldDraw {
+  std::unique_ptr<RenderTexture> texture;
+  std::unique_ptr<RenderDescriptorSet> textures, samplers;
+  std::unique_ptr<RenderSampler> sampler;
+  std::unique_ptr<RenderPipelineLayout> layout;
+  std::unique_ptr<RenderShader> vs, ps;
+  std::unique_ptr<RenderPipeline> pipeline, pipeline_after;
+  std::unique_ptr<RenderBuffer> vertices;
+  RenderInputSlot slot{0, 20};
+
+  bool Init(Context& c, RenderSampleCounts samples) {
+    texture = c.device->createTexture(RenderTextureDesc::Texture2D(1, 1, 1, kFormat));
+    const RenderDescriptorRange ranges[] = {{RenderDescriptorRangeType::TEXTURE, 0, 1},
+                                            {RenderDescriptorRangeType::SAMPLER, 0, 1}};
+    const RenderDescriptorSetDesc sets[] = {{&ranges[0], 1}, {&ranges[1], 1}};
+    const RenderPushConstantRange push(0, 0, 0, 48, RenderShaderStageFlag::VERTEX | RenderShaderStageFlag::PIXEL);
+    const RenderPipelineLayoutDesc desc(&push, 1, sets, 2, false, true);
+    textures = c.device->createDescriptorSet(sets[0]);
+    samplers = c.device->createDescriptorSet(sets[1]);
+    sampler = c.device->createSampler(RenderSamplerDesc{});
+    layout = c.device->createPipelineLayout(desc);
+    vs = c.shader(g_overlay_vs_spirv, sizeof(g_overlay_vs_spirv));
+    ps = c.shader(g_overlay_ps_spirv, sizeof(g_overlay_ps_spirv));
+    pipeline = layout && vs && ps ? Graphics(c, layout.get(), vs.get(), ps.get(), true, samples) : nullptr;
+    pipeline_after = layout && vs && ps ? Graphics(c, layout.get(), vs.get(), ps.get(), true, samples) : nullptr;
+    if (!texture || !textures || !samplers || !sampler || !layout || !pipeline || !pipeline_after) return false;
+    textures->setTexture(0, texture.get(), RenderTextureLayout::SHADER_READ);
+    samplers->setSampler(0, sampler.get());
+    struct Vertex { float x, y, u, v; uint32_t color; };
+    const Vertex data[] = {{0,0,0,0,0xff0000ff}, {64,0,0,0,0xff0000ff}, {0,64,0,0,0xff0000ff},
+                           {64,0,0,0,0xff0000ff}, {64,64,0,0,0xff0000ff}, {0,64,0,0,0xff0000ff}};
+    vertices = c.device->createBuffer(RenderBufferDesc::VertexBuffer(sizeof(data), RenderHeapType::UPLOAD));
+    if (!vertices) return false;
+    if (void* mapped = vertices->map()) { std::memcpy(mapped, data, sizeof(data)); vertices->unmap(); }
+    else return false;
+    return true;
+  }
+
+  void Draw(RenderCommandList* list, const RenderRect& scissor, bool after_clear = false,
+            const RenderPipeline* pipeline_override = nullptr) const {
+    struct OverlayPush { float scale[2], translate[2]; uint32_t texture, sampler; float white, peak, knee; uint32_t flags; };
+    const OverlayPush push{{2.0f / kSize, -2.0f / kSize}, {-1, 1}, 0xffffffffu, 0, 0, 0, 0, 0};
+    list->setViewports(RenderViewport(0, 0, kSize, kSize));
+    list->setScissors(scissor);
+    list->setGraphicsPipelineLayout(layout.get());
+    list->setPipeline(pipeline_override ? pipeline_override : (after_clear ? pipeline_after.get() : pipeline.get()));
+    list->setGraphicsDescriptorSet(textures.get(), 0);
+    list->setGraphicsDescriptorSet(samplers.get(), 1);
+    const RenderVertexBufferView view(vertices->at(0), sizeof(float) * 4 * 6 + sizeof(uint32_t) * 6);
+    list->setVertexBuffers(0, &view, 1, &slot);
+    list->setGraphicsPushConstants(0, &push);
+    list->drawInstanced(6, 1, 0, 0);
+  }
+};
+
+std::vector<uint8_t> ClearFoldImage(Context& c, bool full_attachment_clear, bool draw_before_clear,
+                                    RenderSampleCounts samples, ClearFoldDraw& draw) {
+  auto target = c.device->createTexture(RenderTextureDesc::ColorTarget(kSize, kSize, kFormat, RenderMultisampling(samples)));
+  auto resolved = samples == RenderSampleCount::COUNT_1 ? nullptr :
+      c.device->createTexture(RenderTextureDesc::ColorTarget(kSize, kSize, kFormat));
+  auto readback = c.device->createBuffer(RenderBufferDesc::ReadbackBuffer(kOffset + kPitch * kSize * 4));
+  if (!target || !readback || (samples != RenderSampleCount::COUNT_1 && !resolved)) return {};
+  const RenderTexture* attachments[] = {target.get()};
+  auto fb = c.device->createFramebuffer(RenderFramebufferDesc(attachments, 1));
+  if (!fb) return {};
+
+  auto init = c.queue->createCommandList();
+  if (!init) return {};
+  init->begin();
+  init->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(target.get(), RenderTextureLayout::COLOR_WRITE));
+  init->setFramebuffer(fb.get());
+  init->clearColor(0, RenderColor(0, 0, 0, 1));
+  init->setFramebuffer(nullptr);
+  if (!c.submit(init.get())) return {};
+
+  auto list = c.queue->createCommandList();
+  if (!list) return {};
+  list->begin();
+  list->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(draw.texture.get(), RenderTextureLayout::SHADER_READ));
+  list->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(target.get(), RenderTextureLayout::COLOR_WRITE));
+  list->setFramebuffer(fb.get());
+  const RenderColor clear(0.1f, 0.25f, 0.7f, 1.0f);
+  const RenderRect full(0, 0, kSize, kSize);
+  const RenderRect left(0, 0, 28, kSize), right(36, 0, kSize, kSize);
+  const auto clear_target = [&] {
+    if (full_attachment_clear) {
+      list->clearColor(0, clear);
+    } else {
+      list->clearColor(0, clear, &full, 1);
+    }
+  };
+  if (draw_before_clear) {
+    draw.Draw(list.get(), left);
+    clear_target();
+    draw.Draw(list.get(), right, true);
+  } else {
+    clear_target();
+    draw.Draw(list.get(), left, true);
+  }
+  if (resolved) {
+    list->setFramebuffer(nullptr);
+    list->resolveTexture(resolved.get(), target.get());
+  }
+  if (!ReadTarget(c, list.get(), resolved ? resolved.get() : target.get(), readback.get())) return {};
+  const auto* data = static_cast<const uint8_t*>(readback->map());
+  if (!data) return {};
+  std::vector<uint8_t> result;
+  for (unsigned y = 0; y < kSize; ++y) {
+    const auto* row = Pixel(data, 0, y);
+    result.insert(result.end(), row, row + kSize * 4);
+  }
+  readback->unmap();
+  return result;
+}
+
+bool ClearFoldTests(Context& c) {
+  for (const auto samples : {RenderSampleCount::COUNT_1, RenderSampleCount::COUNT_2, RenderSampleCount::COUNT_4}) {
+    ClearFoldDraw draw;
+    if (!draw.Init(c, samples)) return false;
+    for (const bool draw_before_clear : {false, true}) {
+      const auto quad = ClearFoldImage(c, false, draw_before_clear, samples, draw);
+      const auto folded = ClearFoldImage(c, true, draw_before_clear, samples, draw);
+      if (quad.size() != kSize * kSize * 4 || quad != folded) {
+        std::fprintf(stderr, "clear fold mismatch samples=%u draw_before_clear=%d\n", unsigned(samples), draw_before_clear);
+        if (quad.size() == folded.size()) {
+          size_t differing_pixels = 0;
+          for (size_t i = 0; i < quad.size(); i += 4) {
+            if (!std::equal(quad.begin() + i, quad.begin() + i + 4, folded.begin() + i)) {
+              if (!differing_pixels++) {
+                std::fprintf(stderr, "first pixel differs at (%zu,%zu): quad=%u,%u,%u,%u folded=%u,%u,%u,%u\n",
+                             (i / 4) % kSize, (i / 4) / kSize, quad[i], quad[i + 1], quad[i + 2], quad[i + 3],
+                             folded[i], folded[i + 1], folded[i + 2], folded[i + 3]);
+              }
+            }
+          }
+          std::fprintf(stderr, "differing pixels=%zu\n", differing_pixels);
+        }
+        return false;
+      }
+      std::printf("PASS Plume pending full-clear fold samples=%u draw_before_clear=%d matches rectangle clear\n",
+                  unsigned(samples), draw_before_clear);
+    }
+  }
+  return true;
+}
+
 bool Near(const uint8_t* pixel, int r, int g, int b, int a = 255) {
   const int wanted[] = {r, g, b, a};
   for (int i = 0; i < 4; ++i) if (std::abs(int(pixel[i]) - wanted[i]) > 1) return false;
@@ -425,5 +572,7 @@ int main(int argc, char** argv) {
   if (never_signaled) context.queue->waitForCommandFence(never_signaled.get());
   const bool lost_wait = never_signaled && native_device->commandBufferError->load() == 4;
   std::printf("%s unsignaled fence returns after Metal failure\n", lost_wait ? "PASS" : "FAIL");
-  return loss && loss_unknown && native_texture && samples && orientation && binding && compute && upload_compute && bindless && sparse && high && lost_wait ? 0 : 1;
+  const bool clear_fold = ClearFoldTests(context);
+  std::printf("%s pending clear fold test\n", clear_fold ? "PASS" : "FAIL");
+  return loss && loss_unknown && native_texture && samples && orientation && binding && compute && upload_compute && bindless && sparse && high && lost_wait && clear_fold ? 0 : 1;
 }
