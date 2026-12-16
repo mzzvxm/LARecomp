@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -29,6 +30,9 @@
 #include <vector>
 
 #include "host_helpers.h"
+#ifdef HH_WITH_ORIGINALS
+#include "vmx_twins.h"
+#endif
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -286,6 +290,7 @@ extern "C" void orig_shader_const_f(PPCContext&, u8*);
 extern "C" void orig_flush_bank(PPCContext&, u8*);
 extern "C" void orig_flush_fetch(PPCContext&, u8*);
 extern "C" void orig_write_reg_block(PPCContext&, u8*);
+extern "C" void orig_hull_test(PPCContext&, u8*);
 
 #include "hh_originals.inc"
 
@@ -654,6 +659,102 @@ void DiffSkipSequence(Arena& a, Arena& b, Arena& c, Rng& rng) {
 }
 
 
+// ---- the hull test (rex_sub_821747E8, vmx_twins.h): reads only, returns 0 or 255 in r3 ---------------------------------------------------
+// One float of the kinds the game's data and the edge cases have: uniform [-3, 3], zeros, denormals, infinities and NaN, huge values (the dot
+// product overflows), with the sign forced by `sign` (-1, +1, 0 = free) except for a few percent.
+float RandFloat(Rng& r, int sign) {
+    const uint32_t k = r.U(100);
+    float v;
+    if (k < 3) v = r.U(2) ? 0.0f : -0.0f;
+    else if (k < 5) v = (r.U(2) ? 1.0f : -1.0f) * 1e-40f;
+    else if (k == 5) { const uint32_t bits = r.U(2) ? 0x7F800000u : 0x7FC00001u; std::memcpy(&v, &bits, 4); }
+    else if (k == 6) v = (r.U(2) ? 1.0f : -1.0f) * 3.0e38f;
+    else v = static_cast<float>(r.U(1u << 20)) / static_cast<float>(1u << 20) * 6.0f - 3.0f;
+    if (sign != 0 && r.U(100) >= 6 && v == v) v = sign > 0 ? std::fabs(v) : -std::fabs(v);
+    return v;
+}
+
+void FillVec(Arena& a, uint32_t addr, Rng& r, int sign) {
+    for (uint32_t k = 0; k < 4; ++k) {
+        const float f = RandFloat(r, sign);
+        uint32_t bits;
+        std::memcpy(&bits, &f, 4);
+        St32(a.base, addr + 4 * k, bits);
+    }
+}
+
+void SyncCsr(PPCContext& c, bool flush) {
+    c.fpscr.csr = 0x1F80u | (flush ? static_cast<u32>(decltype(PPCContext::fpscr)::kFlushMask) : 0u);
+    c.fpscr.SetCSR(c.fpscr.csr);
+}
+
+void DiffHullTest(Arena& a, Arena& b, Arena& c, Rng& rng) {
+    long results[2] = {0, 0}, first_block_exits = 0, declined = 0;
+    const uint32_t tab = 0x30000, list = 0x34000, hull = 0x38000;
+    const uint32_t flags[] = {0, 1, 0x80, 0xF0, 0x100, 0xFF, 0x2, 0x7F00};
+    for (int it = 0; it < 60000; ++it) {
+        if (std::getenv("HH_TRACE") && it % 2000 == 0) {
+            std::printf("hull case %d\n", it);
+            std::fflush(stdout);
+        }
+        a.Randomise(rng);
+        const uint32_t mode = rng.U(3);  // 0: free signs, 1: planes mostly against the points (nothing rejects), 2: planes mostly with them
+        for (uint32_t v = 0; v < 256; ++v) FillVec(a, tab + 16 * v, rng, mode == 0 ? 0 : 1);
+        for (uint32_t k = 0; k < 6; ++k) St32(a.base, hull + 4 * k, rng.U(256));
+        for (uint32_t k = 0; k < 6; ++k) FillVec(a, hull + 128 + 16 * k, rng, mode == 0 ? 0 : (mode == 1 ? -1 : 1));
+        static const int32_t ns[] = {-1, 0, 1, 2, 3, 4, 4, 5, 8, 9, 12, 12, 13, 16};
+        for (uint32_t e = 0; e < 4; ++e) {
+            const uint32_t ent = hull + 400 * e;
+            for (uint32_t w = 0; w < 16; ++w) St32(a.base, ent + 64 + 4 * w, rng.U(256));
+            for (uint32_t q = 0; q < 16; ++q) FillVec(a, ent + 128 + 16 * q, rng, mode == 0 ? 0 : (mode == 1 ? -1 : 1));
+            St32(a.base, ent + 384, static_cast<uint32_t>(ns[rng.U(sizeof(ns) / sizeof(ns[0]))]));
+        }
+        const int32_t cnt = rng.U(40) == 0 ? static_cast<int32_t>(rng.U(3)) - 1 : static_cast<int32_t>(rng.U(6));
+        for (uint32_t k = 0; k < 6; ++k) St32(a.base, list + 4 * k, rng.U(4));
+        PPCContext in = MakeCtx(rng);
+        in.r3.u64 = list;
+        in.r4.s64 = cnt;
+        in.r5.u64 = tab;
+        in.r6.u64 = hull;
+        in.r8.u64 = flags[rng.U(sizeof(flags) / sizeof(flags[0]))] | (rng.U(4) == 0 ? (rng.Next() & 0xFFFFFF00u) : 0);
+        in.vscr.nj = static_cast<u8>(rng.U(2));
+        const bool flush0 = rng.U(2) != 0;
+        b.CopyFrom(a);
+        c.CopyFrom(a);
+        PPCContext co = in, cn = in;
+        SyncCsr(co, flush0);
+        orig_hull_test(co, b.base);
+        SyncCsr(cn, flush0);
+        vmx_twins::Mem mem{c.base};
+        const uint32_t res = vmx_twins::HullTest(mem, cn.r3.u32, cn.r4.s32, cn.r5.u32, cn.r6.u32, cn.r8.u32, [&cn] { cn.fpscr.SetFlushMode(cn.vscr.nj); });
+        EXPECT(!mem.bad, "hull case %d: the twin declined on plain RAM", it);
+        declined += mem.bad;
+        EXPECT(res == co.r3.u64, "hull case %d: result %u, the recompiled function returned %llu (mode %u, count %d, flags %llx)", it, res, static_cast<unsigned long long>(co.r3.u64),
+               mode, cnt, static_cast<unsigned long long>(in.r8.u64));
+        EXPECT(co.fpscr.csr == cn.fpscr.csr, "hull case %d: flush state differs (%x vs %x)", it, co.fpscr.csr, cn.fpscr.csr);
+        EXPECT(SameKeptRegs(co, in, false), "hull case %d: the recompiled function changed a kept register", it);
+        uint32_t where = 0;
+        EXPECT(b.SameAs(c, &where), "hull case %d: memory differs at %#x", it, where);
+        ++results[res == 0 ? 0 : 1];
+        first_block_exits += (in.r8.u32 & 0xFF) != 0 && res == 0 && cnt >= 0;
+    }
+    EXPECT(results[0] > 8000 && results[1] > 8000, "hull test: results 0: %ld, 255: %ld, both needed", results[0], results[1]);
+    // addresses in the physical window or the register blocks are declined (the recompiled code reaches them differently)
+    {
+        a.Randomise(rng);
+        for (uint32_t k = 0; k < 6; ++k) St32(a.base, hull + 4 * k, k);  // small vector indices: the only reads left are the flagged ones
+        vmx_twins::Mem m1{a.base};
+        vmx_twins::HullTest(m1, list, 0, 0xE0001000u, hull, 1, [] {});
+        EXPECT(m1.bad, "hull test: a vector table in the physical window is declined");
+        vmx_twins::Mem m2{a.base};
+        vmx_twins::HullTest(m2, list, 0, tab, 0x7FC80000u, 1, [] {});
+        EXPECT(m2.bad, "hull test: a hull set in the register block is declined");
+    }
+    (void)declined;
+    (void)first_block_exits;
+}
+
+
 // --bench: nanoseconds per call of the recompiled function and of the native one on cache-hot data, for the sizes the game uses. The ratio is
 // an upper bound of the gain in the game (the data there is colder, which hits both). Compile the test with -O2 for numbers that mean something.
 template <class F>
@@ -982,6 +1083,7 @@ int main(int argc, char** argv) {
         DiffFlushBank(a, b, c, rng);
         DiffFlushFetch(a, b, c, rng);
         DiffWriteRegBlock(a, b, c, rng);
+        DiffHullTest(a, b, c, rng);
         DiffFlushBank(a, b, c, rng, true);
         DiffFlushFetch(a, b, c, rng, true);
         DiffWriteRegBlock(a, b, c, rng, true);

@@ -13,7 +13,7 @@
 //
 // The A/B switch is host_helpers_mask (debug only, read at start): bit 0 memcpy, 1 memset, 2 the
 // row writer, 3 the shader-constant copy, 4 the constant-bank flush, 5 the C runtime's memcpy, 6 the fetch-constant
-// bank flush (rex_sub_82423788), 7 D3DDevice_WriteRegisterBlock. 0 = all recompiled, 255 = all native (the default);
+// bank flush (rex_sub_82423788), 7 D3DDevice_WriteRegisterBlock, 8 hull test. 0 = all recompiled, 511 = all native (the default);
 // 63 = the first six only (the A side of a test of bits 6 and 7).
 //
 // ring_skip_payload (debug only, read at start, default on): the three ring
@@ -29,6 +29,7 @@
 #include <cstdint>
 
 #include "host_helpers.h"
+#include "vmx_twins.h"
 #include "larecomp_log.h"
 #include "native_gfx/nocp/nocp_app.h"
 #include "settings/larecomp_settings.h"
@@ -43,13 +44,14 @@ REX_EXTERN(__imp__rex_sub_82417678);              // shader constant copy
 REX_EXTERN(__imp__D3DDevice_FlushConstantBank);   // constant bank flush
 REX_EXTERN(__imp__rex_sub_823DA950);              // the C runtime's memcpy
 REX_EXTERN(__imp__rex_sub_82423788);              // fetch-constant bank flush
+REX_EXTERN(__imp__rex_sub_821747E8);              // hull test
 REX_EXTERN(__imp__D3DDevice_WriteRegisterBlock);  // register block write
 
 namespace {
 
-enum Helper : uint32_t { kMemcpy = 0, kMemset, kRowWrite, kShaderConstF, kFlushBank, kCrtMemcpy, kFlushFetch, kWriteRegBlock, kHelperCount };
+enum Helper : uint32_t { kMemcpy = 0, kMemset, kRowWrite, kShaderConstF, kFlushBank, kCrtMemcpy, kFlushFetch, kWriteRegBlock, kHullTest, kHelperCount };
 
-const char* const kNames[kHelperCount] = {"memcpy", "memset", "row writer", "shader constant copy", "constant bank flush", "C runtime memcpy", "fetch-constant bank flush", "register block write"};
+const char* const kNames[kHelperCount] = {"memcpy", "memset", "row writer", "shader constant copy", "constant bank flush", "C runtime memcpy", "fetch-constant bank flush", "register block write", "hull test"};
 
 std::atomic<uint32_t> g_declined[kHelperCount];
 
@@ -58,7 +60,7 @@ uint32_t Mask() {
     static const uint32_t mask = [] {
         const uint32_t m = static_cast<uint32_t>(larecomp::settings::host_helpers_mask.Get()) & ((1u << kHelperCount) - 1u);
         LARECOMP_APP_INFO("[HostHelpers] native versions of the game's helpers: mask {:#x} ({})", m,
-                          m == 0 ? "all recompiled" : "bits set = native: 1 memcpy, 2 memset, 4 row writer, 8 shader constant copy, 16 constant bank flush, 32 C runtime memcpy, 64 fetch-constant bank flush, 128 register block write");
+                          m == 0 ? "all recompiled" : "bits set = native: 1 memcpy, 2 memset, 4 row writer, 8 shader constant copy, 16 constant bank flush, 32 C runtime memcpy, 64 fetch-constant bank flush, 128 register block write, 256 hull test");
         return m;
     }();
     return mask;
@@ -191,5 +193,19 @@ extern "C" REX_FUNC(D3DDevice_WriteRegisterBlock) {
         Declined(kWriteRegBlock);
     }
     __imp__D3DDevice_WriteRegisterBlock(ctx, base);
+}
+extern "C" REX_FUNC(rex_sub_821747E8) {
+    // The culling's hull test: r3 index list, r4 count, r5 vector table, r6 hull set, r8 flag; returns 0 or 255 in r3. Reads guest memory only,
+    // so a read outside plain RAM simply sends the call to the recompiled function.
+    if (On(kHullTest)) {
+        vmx_twins::Mem mem{base};
+        const uint32_t r = vmx_twins::HullTest(mem, ctx.r3.u32, ctx.r4.s32, ctx.r5.u32, ctx.r6.u32, ctx.r8.u32, [&ctx] { ctx.fpscr.SetFlushMode(ctx.vscr.nj); });
+        if (!mem.bad) {
+            ctx.r3.s64 = r;
+            return;
+        }
+        Declined(kHullTest);
+    }
+    __imp__rex_sub_821747E8(ctx, base);
 }
 #endif  // !REXGLUE_HAS_XEO3_TARGET

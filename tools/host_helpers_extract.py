@@ -29,6 +29,7 @@ FUNCS = {
     "D3DDevice_FlushConstantBank": "flush_bank",
     "rex_sub_82423788": "flush_fetch",
     "D3DDevice_WriteRegisterBlock": "write_reg_block",
+    "rex_sub_821747E8": "hull_test",
 }
 # callees that are stubs in the test: generated name -> test-side name (the test defines `extern "C" void <stub>(PPCContext&, u8*)`)
 STUBS = {
