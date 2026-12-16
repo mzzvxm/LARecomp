@@ -2461,6 +2461,16 @@ void TestStillUpdates() {
     x.Take(false, 6.6);
     Check(x.Pin(0) == 0 && y.Pin(0) == 0, "frame zero of a take uses the same seed after different amounts of preview");
     Check(x.Pin(42) == 42 && x.Take(false, 0.0) == 43, "the running count resumes after the last pinned take frame");
+    SceneUpdateCounter short_wait, long_wait;
+    for (int i = 0; i < 760; ++i) short_wait.Take(false, 0.0, true);
+    for (int i = 0; i < 798; ++i) long_wait.Take(false, 0.0, true);
+    bool ready_ok = true;
+    for (int i = 0; i < 360; ++i)
+        ready_ok = ready_ok && short_wait.Take(false, (i + 1) / 60.0) == long_wait.Take(false, (i + 1) / 60.0);
+    Check(ready_ok, "different ready gate waits leave the same seed sequence after the clock starts");
+    SceneUpdateCounter later_warmup;
+    Check(later_warmup.Take(false, 1.0, true) == 0 && later_warmup.Take(false, 1.0, true) == 1,
+          "a later preset warmup does not reset the scene seed counter");
 }
 
 // ---------------------------------------------------------------------------------------------------------------- the player's place, and cars near others (SCENE-PLAYER-POSE)

@@ -111,7 +111,7 @@ void ApplierApply(const Scene&, double t) {
     const SceneTransport transport = GetSceneTransport();
     const bool still = !taking && (larecomp::settings::mcla_scene_t.Get() >= 0.0 ||
                                   (transport.held && transport.pending_steps == 0));
-    const uint64_t update = taking ? g.counter.Pin(take_frame) : g.counter.Take(still, t);
+    const uint64_t update = taking ? g.counter.Pin(take_frame) : g.counter.Take(still, t, transport.holding_for_ready);
     ++g.ticks;
     if (still) ++g.still_ticks;
     const int32_t seed_value = larecomp::settings::mcla_scene_seed.Get();

@@ -134,7 +134,8 @@ struct SceneUpdateCounter {
         return update;
     }
     // `pinned`: the clock is held at `t` by a still. Returns this update's number.
-    uint64_t Take(bool pinned, double t) {
+    uint64_t Take(bool pinned, double t, bool waiting_for_ready = false) {
+        if (waiting_for_ready && t <= 0.0) return Pin(0);
         if (pinned) return Pin(StillUpdate(t));
         return next++;
     }
