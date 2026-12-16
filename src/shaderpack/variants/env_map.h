@@ -49,7 +49,7 @@
 //                  `void main(`
 //
 // CHECKED offline: both edited texts (the translator's HLSL of the baseline tree with these edits) compile with dxc
-// 1.9.2609 to DXIL (ps_6_0) and SPIR-V with the pack's arguments, no warning. CHECK in the pack step: the stamp says
+// 1.10.2611 to DXIL (ps_6_0) and SPIR-V with the pack's arguments, no warning. CHECK in the pack step: the stamp says
 // variants_env_map_shaders=4aa33d052d8aad13,f92316724cfa62ed. CHECK in a run at `high`: the three level draws and the
 // reduction have no alpha test or alpha to coverage (a draw that has them keeps the game's shader: a variant is made
 // for spec variant 0), so the picture of the levels and of the specular copy follows the scale.
