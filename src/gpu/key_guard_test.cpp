@@ -287,9 +287,10 @@ constexpr Audited kAudited[] = {
     {"pipelines.cpp", "XXH3(&", 1, "PipelineKeyHash: the same key"},
     {"textures.cpp", "XXH3(&", 1, "TextureKeyHash: the same key"},
     {"edram.cpp", "XXH3(&", 1, "FramebufferKeyHash: 104 bytes (eight pointers, five generations, the counts), no padding, every member set"},
-    {"scene.cpp", "memcmp(&", 2,
-     "the last uploaded SharedConstants (the plain draws' and the variant draws' kept copies): members of 4 bytes only, so no padding is possible; a difference costs one upload "
-     "(the variant blocks are compared as arrays of bytes: memcmp(block.data(), ...), not as structs)"},
+    {"scene.cpp", "memcmp(&", 1,
+     "the plain draws' last uploaded SharedConstants: members of 4 bytes only, so no padding is possible; a difference costs one upload"},
+    {"variant_constants_upload.h", "memcmp(&", 1,
+     "the variant draws' kept SharedConstants: the same fully populated 4-byte members; variant tails are compared as byte arrays"},
     {"local_shadow.cpp", "memcmp(&", 1,
      "the headlight shadow replay's collected SharedConstants (consecutive draws repeat the block): members of 4 bytes only, so no padding is possible; a difference costs one more copy"},
     {"car_rt_scene_rules.h", "memcmp(&", 1, "a float compared bit for bit on purpose (the check reads back what the shader read)"},
