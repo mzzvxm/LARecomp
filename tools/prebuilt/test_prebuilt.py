@@ -414,6 +414,22 @@ class Fixture(unittest.TestCase):
         self.assertEqual(len(extracted), 2)
         self.assertNotEqual(extracted[0], extracted[1])
 
+    def test_clang_bitcode_dump_finds_absolute_paths(self):
+        archive = self.root / 'archive.a'
+        archive.write_bytes(b'archive')
+
+        def fake_run(command, cwd, **kwargs):
+            if command[1] == 'xN':
+                (Path(cwd) / command[4]).write_bytes(b'bitcode')
+                return subprocess.CompletedProcess(command, 0, stdout=b'', stderr=b'')
+            self.assertEqual(command[1:5], ['-S', '-emit-llvm', '-x', 'ir'])
+            return subprocess.CompletedProcess(
+                command, 0, stdout=b'source_filename = "C:/Users/test-user/clang.exe"\n', stderr=b'')
+
+        with patch('checks.subprocess.run', side_effect=fake_run), \
+                self.assertRaisesRegex(ValueError, 'contains absolute path'):
+            checks.check_bitcode_paths(archive, ['member.o'], 'llvm-ar', 'clang++.exe')
+
     def package_key(self, toolchain):
         platform = 'linux' if toolchain == 'linux-kit-5' else 'windows'
         key = {'commit': '1' * 40, 'sdk_commit': '2' * 40, 'defines': ['FEATURE'], 'cpu_level': 'baseline',

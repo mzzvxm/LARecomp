@@ -337,8 +337,13 @@ def check_bitcode_paths(archive, members, ar, llvm_dis):
             path = member_dir / member
             if not path.is_file():
                 raise ValueError(f'archive member was not extracted: {member}')
-            result = subprocess.run([str(llvm_dis), member, '-o', '-'], cwd=member_dir, check=False,
-                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
+            disassembler = Path(llvm_dis)
+            if disassembler.name.casefold().startswith('clang'):
+                command = [str(disassembler), '-S', '-emit-llvm', '-x', 'ir', member, '-o', '-']
+            else:
+                command = [str(disassembler), member, '-o', '-']
+            result = subprocess.run(command, cwd=member_dir, check=False,
+                                    capture_output=True, timeout=180)
             if result.returncode:
                 detail = result.stderr.decode('utf-8', errors='replace').strip()
                 raise ValueError(f'archive member is not LLVM bitcode: {member}: {detail}')
