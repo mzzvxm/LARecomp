@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <utility>
 
 namespace mcla::hooks {
 
@@ -20,6 +21,16 @@ constexpr PhysicsPollAction PhysicsPollBackoff(int32_t claimed, bool producer_ac
         return PhysicsPollAction::kSleep;
     }
     return ++empty_claims <= kPausePolls ? PhysicsPollAction::kPause : PhysicsPollAction::kYield;
+}
+
+// The hook only observes the two argument registers. Keep the decision and its
+// action handoff in one callable path so the host test exercises the same code.
+template <typename ClaimRegister, typename ProducerRegister, typename Sink>
+void InvokePhysicsPairPoll(ClaimRegister& claim, const ProducerRegister& producer_active,
+                           unsigned& empty_claims, Sink&& sink) {
+    const PhysicsPollAction action =
+        PhysicsPollBackoff(claim.s32, producer_active.u32 != 0, empty_claims);
+    std::forward<Sink>(sink)(action);
 }
 
 }  // namespace mcla::hooks
