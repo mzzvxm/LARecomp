@@ -693,7 +693,9 @@ void SyncCsr(PPCContext& c, bool flush) {
 
 void DiffHullTest(Arena& a, Arena& b, Arena& c, Rng& rng) {
     long results[2] = {0, 0}, first_block_exits = 0, declined = 0;
+#if defined(_M_X64) || defined(__x86_64__)
     long mxcsr_cases = 0;
+#endif
     const uint32_t tab = 0x30000, list = 0x34000, hull = 0x38000;
     const uint32_t flags[] = {0, 1, 0x80, 0xF0, 0x100, 0xFF, 0x2, 0x7F00};
     for (int it = 0; it < 60000; ++it) {
@@ -742,7 +744,8 @@ void DiffHullTest(Arena& a, Arena& b, Arena& c, Rng& rng) {
         _mm_setcsr(initial_mxcsr);
 #endif
         vmx_twins::Mem mem{c.base};
-        const uint32_t res = vmx_twins::HullTest(mem, cn.r3.u32, cn.r4.s32, cn.r5.u32, cn.r6.u32, cn.r8.u32, [&cn] { cn.fpscr.SetFlushMode(cn.vscr.nj); });
+        const uint32_t res = vmx_twins::HullTest(mem, cn.r3.u32, cn.r4.s32, cn.r5.u32, cn.r6.u32, cn.r8.u32,
+                                                 [&cn] { cn.fpscr.SetFlushMode(cn.vscr.nj); });
 #if defined(_M_X64) || defined(__x86_64__)
         const unsigned native_mxcsr_flags = _mm_getcsr() & 0x3Fu;
         _mm_setcsr(saved_mxcsr);
