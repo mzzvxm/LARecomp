@@ -608,7 +608,7 @@ target_include_directories(larecomp_bound_node_guard_test PRIVATE src/mc_engine/
 # folder (the header of host_helpers_test.cpp has the command line).
 add_executable(larecomp_host_helpers_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/host_helpers_test.cpp)
-target_include_directories(larecomp_host_helpers_test PRIVATE src/mc_engine/hooks)
+target_include_directories(larecomp_host_helpers_test PRIVATE src src/mc_engine/hooks)
 # The native versions of the Race Line's two hottest functions (hooks/race_line_native.h) against reference checks (exit 0 = passed):
 #   cmake --build <build dir> --target larecomp_race_line_test, then run <build dir>/larecomp_race_line_test.
 # This target runs the reference checks without game codegen. For the comparisons against the recompiled functions and the path twins,
