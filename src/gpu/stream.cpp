@@ -484,6 +484,11 @@ bool CommandStream::WaitForWork(std::chrono::milliseconds timeout, bool spin,
 }
 
 void CommandStream::MarkExecuted(uint64_t sequence) {
+  // The render thread owns completion. Main can report a present again after
+  // ReleaseGuest published it at the point where guest memory is safe to reuse.
+  if (sequence <= executed_sequence_.load(std::memory_order_relaxed)) {
+    return;
+  }
   executed_sequence_.store(sequence, std::memory_order_release);
   {
     std::lock_guard lock(done_mutex_);
