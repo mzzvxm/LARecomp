@@ -1,11 +1,26 @@
 #include "physics_poll.h"
 
 #include <cstdio>
+#include <cstdlib>
+#include <vector>
 
 namespace {
 
 using mcla::hooks::PhysicsPollAction;
 using mcla::hooks::PhysicsPollBackoff;
+
+union TestRegister {
+    int32_t s32;
+    uint32_t u32;
+    uint64_t u64;
+};
+
+void Check(bool condition, const char* message) {
+    if (!condition) {
+        std::fprintf(stderr, "FAIL %s\n", message);
+        std::exit(1);
+    }
+}
 
 constexpr bool CheckPollSequence() {
     unsigned worker = 0;
@@ -32,6 +47,33 @@ static_assert(CheckPollSequence());
 }  // namespace
 
 int main() {
-    std::puts("physics_poll_test: all checks passed");
+    TestRegister claim{};
+    TestRegister producer{};
+    claim.u64 = 0xAABBCCDD00000000ull;
+    producer.u64 = 0x1122334400000001ull;
+    const uint64_t claim_before = claim.u64;
+    const uint64_t producer_before = producer.u64;
+    unsigned empty_claims = 0;
+    std::vector<PhysicsPollAction> actions;
+    for (unsigned i = 0; i < 33; ++i) {
+        mcla::hooks::InvokePhysicsPairPoll(claim, producer, empty_claims,
+                                          [&](PhysicsPollAction action) { actions.push_back(action); });
+        Check(claim.u64 == claim_before, "claim register remains unchanged");
+        Check(producer.u64 == producer_before, "producer register remains unchanged");
+    }
+    Check(actions.size() == 33, "every hook call reaches the action sink");
+    for (unsigned i = 0; i < 16; ++i) Check(actions[i] == PhysicsPollAction::kPause, "pause action reaches sink");
+    for (unsigned i = 16; i < 32; ++i) Check(actions[i] == PhysicsPollAction::kYield, "yield action reaches sink");
+    Check(actions[32] == PhysicsPollAction::kSleep, "sleep action reaches sink");
+
+    claim.s32 = 1;
+    const uint64_t claim_before_continue = claim.u64;
+    mcla::hooks::InvokePhysicsPairPoll(claim, producer, empty_claims,
+                                      [&](PhysicsPollAction action) { actions.push_back(action); });
+    Check(actions.back() == PhysicsPollAction::kContinue && empty_claims == 0,
+          "a positive claim resumes work and resets the backoff");
+    Check(claim.u64 == claim_before_continue && producer.u64 == producer_before,
+          "the resume action also preserves both argument registers");
+    std::puts("physics_poll_test: runtime register and sink checks passed");
     return 0;
 }

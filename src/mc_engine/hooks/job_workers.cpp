@@ -119,23 +119,25 @@ void ApplyToThisThread(const uint8_t* base, uint32_t slot) {
 void Hook_PhysicsPairPoll(PPCRegister& claim, PPCRegister& producer_active) {
     using mcla::hooks::PhysicsPollAction;
     static thread_local unsigned empty_claims = 0;
-    switch (mcla::hooks::PhysicsPollBackoff(claim.s32, producer_active.u32 != 0, empty_claims)) {
-    case PhysicsPollAction::kContinue:
-        break;
-    case PhysicsPollAction::kPause:
+    mcla::hooks::InvokePhysicsPairPoll(claim, producer_active, empty_claims, [](PhysicsPollAction action) {
+        switch (action) {
+        case PhysicsPollAction::kContinue:
+            break;
+        case PhysicsPollAction::kPause:
 #if defined(_WIN32)
-        YieldProcessor();
+            YieldProcessor();
 #elif defined(__x86_64__) || defined(__i386__)
-        _mm_pause();
+            _mm_pause();
 #endif
-        break;
-    case PhysicsPollAction::kYield:
-        larecomp::os::YieldThread();
-        break;
-    case PhysicsPollAction::kSleep:
-        SleepDuringPhysicsPoll();
-        break;
-    }
+            break;
+        case PhysicsPollAction::kYield:
+            larecomp::os::YieldThread();
+            break;
+        case PhysicsPollAction::kSleep:
+            SleepDuringPhysicsPoll();
+            break;
+        }
+    });
 }
 
 // Runs on each pool thread, once, as it starts, and does not return until the pool ends.
