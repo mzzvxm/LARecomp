@@ -33,6 +33,7 @@
 #include "vmx_twins.h"
 #include "larecomp_log.h"
 #include "native_gfx/nocp/nocp_app.h"
+#include "native_gfx/nocp/nocp_driver.h"
 #include "settings/larecomp_settings.h"
 #if defined(LARECOMP_HAS_GPU)
 #include "gpu/gpu.h"
@@ -73,26 +74,24 @@ std::atomic<uint64_t> g_skipped_calls{0};
 host_helpers::RingSkipLatch g_ring_skip_latch;
 std::atomic<bool> g_ring_skip_logged{false};
 
-// Whether the ring writers leave the packet words out (ring_skip_payload and a renderer that never reads the ring). Early calls keep
-// writing the packet and leave the decision pending until the native driver and renderer are both ready.
+// Whether the ring writers leave packet words out. An early call with the native driver configured waits until the SDK selects it.
 bool RingSkip() {
     bool decided;
     if (g_ring_skip_latch.TryGet(decided)) return decided;
 
     const std::string driver = larecomp::cvar::GetFlagByName("gpu.driver");
-    const bool driver_known = !driver.empty();
-    const bool no_cp = mcla::native_gfx::nocp::WantNoCommandProcessor();
+    const bool driver_selected = mcla::native_gfx::nocp::DriverSelected();
 #if defined(LARECOMP_HAS_GPU)
     const bool native = mcla::gpu::Enabled();
 #else
     const bool native = false;
 #endif
     const bool setting = larecomp::settings::ring_skip_payload.Get();
-    const bool on = g_ring_skip_latch.Get(setting, driver_known, no_cp, native);
+    const bool on = g_ring_skip_latch.Get(setting, driver, driver_selected, native);
     if (!g_ring_skip_latch.TryGet(decided)) return false;
     if (!g_ring_skip_logged.exchange(true, std::memory_order_relaxed) && (setting || on)) {
         LARECOMP_APP_INFO("[HostHelpers] ring payload skip: {} (ring_skip_payload {}, no-command-processor driver {}, native renderer {})",
-                          on ? "ON, the packet words of the ring writers are not written" : "off", setting ? "set" : "not set", no_cp ? "yes" : "no",
+                          on ? "ON, the packet words of the ring writers are not written" : "off", setting ? "set" : "not set", driver_selected ? "yes" : "no",
                           native ? "yes" : "no");
     }
     return on;
