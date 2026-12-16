@@ -17,9 +17,9 @@ union TestRegister {
 
 struct RecordingSink {
     std::vector<PhysicsPollAction>& actions;
-    void Pause() { actions.push_back(PhysicsPollAction::kPause); }
-    void Yield() { actions.push_back(PhysicsPollAction::kYield); }
-    void Sleep() { actions.push_back(PhysicsPollAction::kSleep); }
+    void DoPause() { actions.push_back(PhysicsPollAction::kPause); }
+    void DoYield() { actions.push_back(PhysicsPollAction::kYield); }
+    void DoSleep() { actions.push_back(PhysicsPollAction::kSleep); }
 };
 
 void Check(bool condition, const char* message) {
