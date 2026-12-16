@@ -7,6 +7,7 @@
 // Vanik, the Xenia authors, BSD-3-Clause).
 
 #include "pipelines.h"
+#include "pipeline_startup_samples.h"
 
 #include "cpu_timing.h"
 #include "settings/immortal.h"
@@ -395,14 +396,10 @@ void Pipelines::Initialize(Device& device, const GuestLayout& layout, ShaderStor
 // game's probe's to say, so both are made). Records of other levels need no copy: the game
 // remakes them when the player changes the level (PrebuildForLevel).
 std::vector<uint32_t> Pipelines::StartSampleCounts(Device& device) {
-  std::vector<uint32_t> counts;
   const EdramTargets::MsaaSetting setting = EdramTargets::ReadMsaaSetting();
   const uint32_t supported = EdramTargets::SupportedScreenSamples(device.device());
-  counts.push_back(EdramTargets::LevelWithin(supported, setting.level));
-  if (upscale_modes::HasStartupPath(ReadUpscalerSettings().upscaler) && counts.front() != 1) {
-    counts.push_back(1);
-  }
-  return counts;
+  return PipelineStartupSamples(EdramTargets::LevelWithin(supported, setting.level),
+                                upscale_modes::HasStartupPath(ReadUpscalerSettings().upscaler));
 }
 
 void Pipelines::StartPersistence(ShaderStore& shaders) {
