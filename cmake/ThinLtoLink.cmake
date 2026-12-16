@@ -5,7 +5,7 @@ set(LARECOMP_LTO_CACHE_DIR "${CMAKE_BINARY_DIR}/lto-cache" CACHE PATH
 file(MAKE_DIRECTORY "${LARECOMP_LTO_CACHE_DIR}")
 message(STATUS "larecomp: ThinLTO cache ${LARECOMP_LTO_CACHE_DIR}; provisional lld cap 2 GiB (Apple: 10% of free space)")
 
-function(larecomp_thinlto_cache_options target)
+function(larecomp_thinlto_cache_options target scope)
     # Until the game's cache has been measured, cap lld's cache at 2 GiB.
     if(APPLE)
         set(_options "LINKER:-cache_path_lto,${LARECOMP_LTO_CACHE_DIR}"
@@ -24,6 +24,6 @@ function(larecomp_thinlto_cache_options target)
             "LINKER:--thinlto-cache-policy=cache_size_bytes=2g:prune_after=604800s")
     endif()
     foreach(_option IN LISTS _options)
-        target_link_options(${target} PRIVATE "$<$<CONFIG:Release,RelWithDebInfo>:${_option}>")
+        target_link_options(${target} ${scope} "$<$<CONFIG:Release,RelWithDebInfo>:${_option}>")
     endforeach()
 endfunction()
