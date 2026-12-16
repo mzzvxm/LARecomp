@@ -67,12 +67,12 @@ class PerformanceSettings final : public rex::SettingOwner {
     "The first streams are decoded by both and compared; any difference switches the native decoder "
     "off for the rest of the session. Read at start.", rex::kDebugOnly, rex::kRequiresRestart);
 
-  REX_SETTING(i32, host_helpers_mask, 255, "Which of the game's small helper functions run as native host code instead of the recompiled "
+  REX_SETTING(i32, host_helpers_mask, 511, "Which of the game's small helper functions run as native host code instead of the recompiled "
     "version, as bits: 1 memcpy, 2 memset, 4 the row writer, 8 the shader-constant copy, 16 the "
     "constant-bank flush, 32 the C runtime's memcpy, 64 the fetch-constant bank flush, 128 the register block "
-    "write. 0 runs all of them recompiled (the A/B switch); 255 is the default (63 = the first six only). A call "
+    "write, 256 the culling hull test. 0 runs all of them recompiled (the A/B switch); 511 is the default (63 = the first six only). A call "
     "the native version cannot reproduce exactly (overlapping ranges, register or physical-window "
-    "addresses, a command-ring wrap) always goes to the recompiled code. Read at start.", rex::Range{0, 255}, rex::kDebugOnly, rex::kRequiresRestart);
+    "addresses, a command-ring wrap) always goes to the recompiled code. Read at start.", rex::Range{0, 511}, rex::kDebugOnly, rex::kRequiresRestart);
 
   REX_SETTING(bool, ring_skip_payload, true, "Leave the packet words out of the game's command ring when the native renderer runs. The game's "
     "D3D layer writes its draw packets (constant banks, fetch constants, registers) into a ring that only "
