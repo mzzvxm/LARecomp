@@ -11,7 +11,8 @@
 // Entries are found by the hash of DXIL variant 0 (or SPIR-V variant 0). If
 // those bytes differ, supply the pack key to compare against the intended entry.
 // A dump folder saves differing blobs for inspection with dxc or spirv-dis.
-// Run through tools/shaderpack_tool dxc-selftest with translated HLSL files.
+// Run through tools/shaderpack_tool dxc-selftest with the HLSL used by the pack
+// builder, including any edits it applies after translation.
 // ===========================================================================
 
 #include <cstdint>
@@ -25,7 +26,7 @@
 namespace larecomp::shaderpack {
 
 struct SelfTestFile {
-  std::filesystem::path hlsl;  // one translated shader, as the generator wrote it (the file name is the shader's name)
+  std::filesystem::path hlsl;  // the shader text used for the pack (the file name is the shader's name)
   std::optional<uint64_t> key;  // the pack key when known; otherwise found through the DXIL blob's hash
 };
 
