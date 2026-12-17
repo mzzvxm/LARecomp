@@ -1,0 +1,522 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "friends.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstring>
+#include <cstdio>
+#include <ctime>
+#include <deque>
+#include <mutex>
+#include <optional>
+#include <thread>
+#include <vector>
+
+#include <rex/memory/endian.h>
+#include <rex/ppc/context.h>
+#include <rex/ppc/recompiled_code.h>
+#include <rex/xam/friends.h>
+#include <rex/xam/title_channel.h>
+
+#include "../protocol/identity_protocol.h"
+#include "discord_rpc/discord_rpc.h"
+#include "friends_list.h"
+#include "friends_ui.h"
+#include "larecomp_log.h"
+#include "settings/immortal.h"
+#include "mc_engine/online/identity/identity_store.h"
+
+// Set when an accepted friend's invite is handed to the game; read by the join override below.
+static std::atomic<bool> g_native_join{false};
+
+namespace larecomp::friends {
+namespace {
+
+struct Message {
+    uint8_t type;
+    std::vector<uint8_t> body;
+};
+std::mutex& g_mutex = larecomp::Leak<std::mutex>();
+std::deque<Message>& g_inbox = larecomp::Leak<std::deque<Message>>();  // guarded by g_mutex
+
+constexpr auto kTick = std::chrono::milliseconds(500);
+constexpr auto kResend = std::chrono::seconds(1);
+constexpr int kActionTries = 5;
+
+struct Pending {
+    ActionBody body{};
+    int tries = 0;
+    std::chrono::steady_clock::time_point due{};
+};
+
+uint64_t XuidOf(const Id& id) {
+    uint8_t pub[kIdSize];
+    std::memcpy(pub, id.data(), kIdSize);
+    return identity::XuidFromPublicKey(pub);
+}
+
+// What the game's XAM calls are answered from (rex/xam/friends.h), published by
+// the worker every tick, and what they ask it to do.
+struct Shared {
+    std::mutex mutex;
+    std::vector<rex::xam::Friend> friends;
+    std::vector<std::pair<uint64_t, Id>> ids;  // the friends, by XUID
+    std::string code, invite_from, request_from, joinable, online;
+    std::string buttons[rex::xam::FriendsPrompt::kButtons];  // the command of each button of the last box
+    std::deque<std::string> commands;
+    std::deque<Id> invites;
+    std::deque<std::pair<std::string, Id>> actions;  // the window's buttons
+    View view;
+    std::deque<std::string> notices;
+    Activity activity = Activity::kUnknown;
+    std::string car;
+};
+Shared& g_shared = larecomp::Leak<Shared>();
+std::atomic<bool> g_active{false};  // a relay with friends has answered
+
+size_t ListFriends(void*, rex::xam::Friend* out, size_t max) {
+    std::lock_guard lock(g_shared.mutex);
+    const size_t n = std::min(max, g_shared.friends.size());
+    std::copy_n(g_shared.friends.begin(), n, out);
+    return n;
+}
+
+void Prompt(void*, rex::xam::FriendsPrompt& out) {
+    std::lock_guard lock(g_shared.mutex);
+    const Shared& s = g_shared;
+    std::string body, labels[rex::xam::FriendsPrompt::kButtons];
+    for (std::string& command : g_shared.buttons) command.clear();
+    auto button = [&](size_t i, const std::string& label, const std::string& command) {
+        labels[i] = label;
+        g_shared.buttons[i] = command;
+    };
+    if (!s.invite_from.empty()) {
+        body = s.invite_from + " invites you to play.";
+        button(0, "Join", "join " + s.invite_from);
+        button(1, "Dismiss", "dismiss " + s.invite_from);
+        button(2, "Close", "");
+    } else if (!s.request_from.empty()) {
+        body = s.request_from + " wants to be your friend.";
+        button(0, "Accept", "accept " + s.request_from);
+        button(1, "Decline", "decline " + s.request_from);
+        button(2, "Close", "");
+    } else {
+        body = "Your friend code: " + (s.code.empty() ? "(not connected)" : s.code) +
+               "\nOnline: " + (s.online.empty() ? "no friends" : s.online);
+        if (!s.joinable.empty()) button(0, "Join " + s.joinable, "join " + s.joinable);
+        button(1, "Close", "");
+    }
+    std::snprintf(out.body, sizeof(out.body), "%s", body.c_str());
+    for (size_t i = 0; i < rex::xam::FriendsPrompt::kButtons; ++i)
+        std::snprintf(out.buttons[i], sizeof(out.buttons[i]), "%s", labels[i].c_str());
+}
+
+void Choose(void*, size_t button) {
+    std::lock_guard lock(g_shared.mutex);
+    if (button < rex::xam::FriendsPrompt::kButtons && !g_shared.buttons[button].empty())
+        g_shared.commands.push_back(g_shared.buttons[button]);
+}
+
+// The game's own invite: those of `xuids` that are friends get one over the relay.
+bool Invite(const std::vector<uint64_t>& xuids) {
+    std::lock_guard lock(g_shared.mutex);
+    bool any = false;
+    for (const uint64_t xuid : xuids)
+        for (const auto& [known, id] : g_shared.ids)
+            if (known == xuid && g_shared.invites.size() < 32) g_shared.invites.push_back(id), any = true;
+    return any;
+}
+
+int64_t UnixNow() { return static_cast<int64_t>(std::time(nullptr)); }
+
+const char* What(Event::Type type) {
+    switch (type) {
+        case Event::Type::kAccepted: return "accepted your friend request";
+        case Event::Type::kRequest: return "wants to be your friend";
+        case Event::Type::kInvite: return "invites you to play";
+        case Event::Type::kOnline: return "is online";
+    }
+    return "";
+}
+
+class Worker {
+ public:
+    void Run() {
+        // The identity is set up after the window: wait for it.
+        while (!identity::Loaded() || identity::UserDataRoot().empty()) std::this_thread::sleep_for(kTick);
+        const std::filesystem::path root = identity::UserDataRoot();
+        const std::string tag = identity::KeyFingerprint();
+        list_file_ = root / ListFileName(tag);
+        // A list brought back with an identity backup replaces this one.
+        std::filesystem::path restore = list_file_;
+        restore += ".restore";
+        std::error_code restore_ec;
+        if (std::filesystem::exists(restore, restore_ec)) {
+            std::filesystem::path old = list_file_;
+            old += ".old";
+            if (std::filesystem::exists(list_file_, restore_ec)) std::filesystem::rename(list_file_, old, restore_ec);
+            std::filesystem::rename(restore, list_file_, restore_ec);
+        }
+        command_file_ = root / "friends_cmd.txt";
+        status_file_ = root / "friends_status.txt";
+        list_.Load(list_file_);
+        seq_ = static_cast<uint32_t>(UnixNow());
+        action_seq_ = seq_;
+
+        auto next_sync = std::chrono::steady_clock::now();
+        for (;;) {
+            std::this_thread::sleep_for(kTick);
+            const auto now = std::chrono::steady_clock::now();
+            Receive();
+            Commands();
+            Invites();
+            if (now >= next_sync) {
+                next_sync = now + std::chrono::milliseconds(kSyncEveryMs);
+                bool sent = false;
+                {
+                    std::lock_guard lock(g_shared.mutex);
+                    list_.activity = g_shared.activity;
+                    list_.car = g_shared.car;
+                }
+                for (auto& body : list_.BuildSync(++seq_)) sent = SendSigned(kSync, std::move(body)) || sent;
+                // Offline, or the relay stopped answering: nobody is online as far as we know.
+                if (!sent || now - heard_ > std::chrono::milliseconds(kStateStaleMs)) {
+                    list_.live.clear();
+                    server_ = Server::kNone;
+                }
+            }
+            Resend(now);
+            Publish();
+            if (list_.dirty && !list_.Save(list_file_)) LARECOMP_APP_WARN("[friends] the list could not be saved");
+            WriteStatus();
+        }
+    }
+
+ private:
+    void Receive() {
+        std::deque<Message> inbox;
+        {
+            std::lock_guard lock(g_mutex);
+            inbox.swap(g_inbox);
+        }
+        for (const Message& m : inbox) {
+            if (m.type == kState) {
+                StateHead head{};
+                if (m.body.size() < sizeof(head)) continue;
+                std::memcpy(&head, m.body.data(), sizeof(head));
+                heard_ = std::chrono::steady_clock::now();
+                server_ = head.status == kStateOk            ? Server::kOk
+                          : head.status == kStateNotVerified ? Server::kNotVerified
+                                                             : Server::kNone;
+                if (head.status == kStateOk && !g_active.exchange(true)) {
+                    const rex::xam::FriendsHandlers handlers{nullptr, ListFriends, Prompt, Choose};
+                    rex::xam::SetFriendsHandlers(&handlers);
+                }
+                if (head.status == kStateNotVerified && !told_unverified_) {
+                    told_unverified_ = true;
+                    LARECOMP_APP_WARN("[friends] this server has not verified the gamertag: no friends on it");
+                }
+                if (head.seq != seq_) continue;
+                for (const Event& e : list_.TakeState(m.body.data(), m.body.size(), UnixNow())) {
+                    LARECOMP_APP_INFO("[friends] {} {}", e.nick, What(e.type));
+                    std::lock_guard lock(g_shared.mutex);
+                    if (g_shared.notices.size() < 8) g_shared.notices.push_back(e.nick + " " + What(e.type) + ".");
+                }
+            } else if (m.type == kReply) {
+                Reply(m.body);
+            }
+        }
+    }
+
+    void Reply(const std::vector<uint8_t>& body) {
+        ReplyBody reply{};
+        if (body.size() != sizeof(reply) || !action_) return;
+        std::memcpy(&reply, body.data(), sizeof(reply));
+        if (reply.seq != action_->body.seq || reply.op != action_->body.op) return;
+        Id friend_id;
+        std::memcpy(friend_id.data(), action_->body.id, kIdSize);
+        action_.reset();
+        if (reply.op != static_cast<uint8_t>(Op::kJoin)) return;
+        if (!reply.ok || !reply.host_vip) {
+            LARECOMP_APP_INFO("[friends] that session cannot be joined now");
+            return;
+        }
+        // The game's own handling of an accepted invite: its confirmation box, then the join.
+        g_native_join.store(true);
+        rex::xam::AcceptGameInvite(XuidOf(friend_id), reply.host_vip);
+    }
+
+    void Commands() {
+        std::vector<std::string> lines;
+        {
+            std::lock_guard lock(g_shared.mutex);
+            lines.assign(g_shared.commands.begin(), g_shared.commands.end());
+            g_shared.commands.clear();
+        }
+        std::error_code ec;
+        if (std::filesystem::exists(command_file_, ec)) {
+            std::vector<std::string> read;
+            {
+                std::ifstream in(command_file_);
+                std::string line;
+                while (read.size() < 16 && std::getline(in, line))
+                    if (!line.empty() && line.size() <= 64) read.push_back(line);
+            }
+            std::filesystem::remove(command_file_, ec);
+            // Still held by the editor when it could not be removed: next tick.
+            if (!ec) lines.insert(lines.end(), read.begin(), read.end());
+        }
+        for (const std::string& line : lines) Carry(list_.Run(line, UnixNow()));
+        std::deque<std::pair<std::string, Id>> actions;
+        {
+            std::lock_guard lock(g_shared.mutex);
+            actions.swap(g_shared.actions);
+        }
+        for (const auto& [verb, id] : actions) Carry(list_.Act(verb, id, UnixNow()));
+    }
+
+    void Carry(const Command& c) {
+        LARECOMP_APP_INFO("[friends] {}", c.reply);
+        reply_ = c.reply;
+        ++replies_;
+        if (c.op) Act(*c.op, c.target);
+    }
+
+    // One action at a time: the next one replaces a pending one.
+    void Act(Op op, const Id& target) {
+        Pending p;
+        p.body.seq = ++action_seq_;
+        p.body.op = static_cast<uint8_t>(op);
+        std::memcpy(p.body.id, target.data(), kIdSize);
+        action_ = p;
+    }
+
+    void Invites() {
+        if (action_) return;  // one in flight at a time
+        std::optional<Id> next;
+        {
+            std::lock_guard lock(g_shared.mutex);
+            if (!g_shared.invites.empty()) next = g_shared.invites.front(), g_shared.invites.pop_front();
+        }
+        if (next) Act(Op::kInvite, *next);
+    }
+
+    void Publish() {
+        std::vector<rex::xam::Friend> friends;
+        std::vector<std::pair<uint64_t, Id>> ids;
+        std::string invite_from, request_from, joinable, online;
+        for (const auto& [id, c] : list_.contacts) {
+            if (c.kind != Kind::kFriend) continue;
+            const auto live = list_.live.find(id);
+            const uint16_t flags = live == list_.live.end() ? 0 : live->second.flags;
+            rex::xam::Friend f;
+            f.xuid = XuidOf(id);
+            std::snprintf(f.gamertag, sizeof(f.gamertag), "%s", c.nick.c_str());
+            if (flags & kOnline) {
+                f.state = rex::xam::kFriendOnline;
+                if (flags & (kRoomOpen | kInMyRoom)) f.state |= rex::xam::kFriendPlaying;
+                if (flags & kRoomOpen) f.state |= rex::xam::kFriendJoinable;
+                online += (online.empty() ? "" : ", ") + c.nick;
+            }
+            if (flags & kInvited) invite_from = c.nick;
+            if ((flags & kRoomOpen) && !(flags & kInMyRoom)) joinable = c.nick;
+            friends.push_back(f);
+            ids.push_back({f.xuid, id});
+        }
+        for (const auto& [id, l] : list_.live)
+            if ((l.flags & kIncoming) && !list_.contacts.count(id)) request_from = l.nick;
+
+        View view = MakeView();
+
+        std::lock_guard lock(g_shared.mutex);
+        g_shared.view = std::move(view);
+        g_shared.friends = std::move(friends);
+        g_shared.ids = std::move(ids);
+        g_shared.code = list_.my_code;
+        g_shared.invite_from = std::move(invite_from);
+        g_shared.request_from = std::move(request_from);
+        g_shared.joinable = std::move(joinable);
+        g_shared.online = std::move(online);
+    }
+
+    View MakeView() const {
+        View v;
+        v.server = server_;
+        v.code = list_.code_enabled ? list_.my_code : std::string();
+        v.visibility = list_.visibility;
+        v.policy = list_.policy;
+        v.inbox_open = list_.inbox_open;
+        v.code_enabled = list_.code_enabled;
+        v.show_last_seen = list_.show_last_seen;
+        v.show_presence = list_.show_presence;
+        v.reply = reply_;
+        v.replies = replies_;
+        const auto flags = [&](const Id& id) -> uint16_t {
+            const auto it = list_.live.find(id);
+            return it == list_.live.end() ? 0 : it->second.flags;
+        };
+        for (const auto& [id, c] : list_.contacts) {
+            Person p{id, c.nick, flags(id), c.favorite, c.since, c.last_seen, 0};
+            if (const auto it = list_.live.find(id); it != list_.live.end()) {
+                p.activity = it->second.activity;
+                p.car = it->second.car;
+            }
+            if (c.kind == Kind::kFriend) v.friends.push_back(p);
+            if (c.kind == Kind::kPendingOut) v.sent.push_back(p);
+            if (c.kind == Kind::kBlocked) v.blocked.push_back(p);
+        }
+        for (const auto& [id, l] : list_.live)
+            if ((l.flags & kIncoming) && !list_.contacts.count(id)) v.incoming.push_back({id, l.nick, l.flags});
+        for (const auto& [id, r] : list_.recents)
+            if (!list_.contacts.count(id))
+                v.recent.push_back({id, r.nick, flags(id), false, 0, 0, r.when, Activity::kUnknown, {}, r.guest});
+        v.waiting.assign(list_.codes.begin(), list_.codes.end());
+        // Invites first, then favorites, then whoever is online.
+        const auto rank = [](const Person& p) {
+            return (p.flags & kInvited ? 0 : 4) + (p.favorite ? 0 : 2) + (p.flags & kOnline ? 0 : 1);
+        };
+        std::stable_sort(v.friends.begin(), v.friends.end(),
+                         [&](const Person& a, const Person& b) { return rank(a) < rank(b); });
+        std::sort(v.recent.begin(), v.recent.end(), [](const Person& a, const Person& b) { return a.when > b.when; });
+        return v;
+    }
+
+    void Resend(std::chrono::steady_clock::time_point now) {
+        if (!action_ || now < action_->due) return;
+        if (action_->tries++ >= kActionTries) {
+            LARECOMP_APP_WARN("[friends] the server did not answer");
+            action_.reset();
+            return;
+        }
+        action_->due = now + kResend;
+        const auto* bytes = reinterpret_cast<const uint8_t*>(&action_->body);
+        SendSigned(kAction, {bytes, bytes + sizeof(action_->body)});
+    }
+
+    static bool SendSigned(uint8_t type, std::vector<uint8_t> body) {
+        const identity::KeyPair keys = identity::Keys();
+        SignBody(type, body, keys.secret);
+        return rex::xam::SendTitleMessage(type, body.data(), body.size());
+    }
+
+    void WriteStatus() {
+        std::string status = list_.Describe(UnixNow());
+        if (status == last_status_) return;
+        std::ofstream out(status_file_, std::ios::trunc);
+        if (out << status) last_status_ = std::move(status);
+    }
+
+    List list_;
+    std::filesystem::path list_file_, command_file_, status_file_;
+    std::string last_status_;
+    std::string reply_;
+    uint32_t replies_ = 0;
+    Server server_ = Server::kNone;
+    std::optional<Pending> action_;
+    uint32_t seq_ = 0, action_seq_ = 0;
+    std::chrono::steady_clock::time_point heard_{};
+    bool told_unverified_ = false;
+};
+
+}  // namespace
+
+View GetView() {
+    std::lock_guard lock(g_shared.mutex);
+    return g_shared.view;
+}
+
+bool TakeNotice(std::string& out) {
+    std::lock_guard lock(g_shared.mutex);
+    if (g_shared.notices.empty()) return false;
+    out = std::move(g_shared.notices.front());
+    g_shared.notices.pop_front();
+    return true;
+}
+
+void Do(const std::string& line) {
+    std::lock_guard lock(g_shared.mutex);
+    if (g_shared.commands.size() < 16) g_shared.commands.push_back(line);
+}
+
+void Do(const std::string& verb, const Id& id) {
+    std::lock_guard lock(g_shared.mutex);
+    if (g_shared.actions.size() < 16) g_shared.actions.emplace_back(verb, id);
+}
+
+void Start() {
+    static bool started = false;
+    if (started) return;
+    started = true;
+    std::thread([] { larecomp::Leak<Worker>().Run(); }).detach();
+}
+
+void GuestTick() {
+    static auto next = std::chrono::steady_clock::time_point{};
+    const auto now = std::chrono::steady_clock::now();
+    if (now < next) return;
+    next = now + std::chrono::seconds(2);
+    Activity activity = Activity::kMenu;
+    switch (RpcActivity()) {
+        case LarecompDiscordState::FreeRoam:
+        case LarecompDiscordState::Pause: activity = Activity::kFreeRoam; break;
+        case LarecompDiscordState::Race: activity = Activity::kRace; break;
+        case LarecompDiscordState::Garage: activity = Activity::kGarage; break;
+        default: break;
+    }
+    char car[64] = {};
+    if (activity != Activity::kMenu) RpcVehicleName(car, sizeof(car));
+    std::lock_guard lock(g_shared.mutex);
+    g_shared.activity = activity;
+    g_shared.car = car;
+}
+
+void OnTitleMessage(uint8_t type, const uint8_t* body, size_t len) {
+    if ((type != kState && type != kReply) || len > kBodyMax) return;
+    std::lock_guard lock(g_mutex);
+    if (g_inbox.size() < 64) g_inbox.push_back({type, std::vector<uint8_t>(body, body + len)});
+}
+
+}  // namespace larecomp::friends
+
+// The game's FRIENDS LIST, a jump to XamShowFriendsUI. The system call there
+// holds the game thread until its box is answered, and the box is never drawn
+// with that thread stopped. Ours returns at once.
+// The game types the session it joins from the invite: a request that carries no machine
+// address of the host is a Xbox Live match, one that does is a System Link session. An invite
+// has no such address (the platform would resolve it through Live), so a friend's invite would
+// create a Live session that has nothing to talk to here. The host's machine address is in the
+// session info the invite carries; handing it over makes the game join the way it joins a
+// session found on the network.
+REX_EXTERN(__imp__rex_sub_82273628);
+extern "C" REX_FUNC(rex_sub_82273628) {
+    if (g_native_join.exchange(false)) {
+        const uint32_t request = ctx.r5.u32;
+        uint8_t* address = base + request + 68;
+        const uint8_t* host_machine = base + request + 8 + 10;  // XSESSION_INFO: abEnet
+        if (std::all_of(address, address + 6, [](uint8_t b) { return b == 0; }))
+            std::memcpy(address, host_machine, 6);
+    }
+    __imp__rex_sub_82273628(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_82131C20);
+extern "C" REX_FUNC(sub_82131C20) {
+    larecomp::FriendsWindowOpen();
+    ctx.r3.u64 = 0;
+}
+
+// The game's XInviteSend wrapper: r4 holds the count at +20, 16 bytes per
+// invitee from +24 with the XUID at +8. Returns whether it was sent.
+REX_EXTERN(__imp__rex_sub_824E3690);
+extern "C" REX_FUNC(rex_sub_824E3690) {
+    const uint32_t invite = ctx.r4.u32;
+    if (!larecomp::friends::g_active || !invite) {
+        __imp__rex_sub_824E3690(ctx, base);
+        return;
+    }
+    const uint32_t count = rex::memory::load_and_swap<uint32_t>(base + invite + 20);
+    std::vector<uint64_t> xuids;
+    for (uint32_t i = 0; i < count && i < 32; ++i) xuids.push_back(rex::memory::load_and_swap<uint64_t>(base + invite + 24 + 16 * i + 8));
+    ctx.r3.u64 = larecomp::friends::Invite(xuids) ? 1 : 0;
+}
