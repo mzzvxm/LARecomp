@@ -60,8 +60,8 @@ int main(int argc, char** argv) {
   const std::string formatted(text.data(), text.size());
   for (const std::string_view expected : {
            "[1970-01-01 00:00:00.000] [error] [larecomp.crash] [t42] !!! CRASH DETECTED !!!",
-           "Build: build-id", "Main image base: 0x0000000000004000 slide: 123", "Title memory (sampled): unavailable", "Codigo: 0x0000000B",
-           "Access violation: ? em 0x0000000000000020", "Faulting instruction:",
+           "Build: build-id", "Main image base: 0x0000000000004000 slide: 123", "Title memory (sampled): unavailable", "Code: 0x0000000B",
+           "Access violation: ? at 0x0000000000000020", "Faulting instruction:",
            "Stack trace:", "#00 0x0000000000001000", "#01 0x0000000000002000", "Signal: SIGSEGV (11)", "Thread: t42  process 50", "Executable: /game/app"}) {
     if (formatted.find(expected) == std::string::npos) return 1;
   }

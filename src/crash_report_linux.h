@@ -511,23 +511,23 @@ inline bool Report(const Fault& f) {
   if (f.is_abort) {
     if (f.detail && *f.detail) {
       b.Clear();
-      b.Str("Detalhe: ");
+      b.Str("Detail: ");
       b.Str(f.detail);
       EmitBody(fd_log, fd_err, b);
     }
   } else {
     b.Clear();
-    b.Str("Codigo: 0x");
+    b.Str("Code: 0x");
     b.Hex(static_cast<uint64_t>(f.signo), 8);
-    b.Str(" no endereco 0x");
+    b.Str(" at address 0x");
     b.Hex(f.has_pc ? f.pc : f.addr, 16);
     EmitBody(fd_log, fd_err, b);
 
     if (f.has_addr && (f.signo == SIGSEGV || f.signo == SIGBUS)) {
       b.Clear();
       b.Str("Access violation: ");
-      b.Str(f.op == 1 ? "LEITURA" : f.op == 2 ? "ESCRITA" : f.op == 3 ? "EXEC(DEP)" : "?");
-      b.Str(" em 0x");
+      b.Str(f.op == 1 ? "read" : f.op == 2 ? "write" : f.op == 3 ? "execute (DEP)" : "?");
+      b.Str(" at 0x");
       b.Hex(f.addr, 16);
       if (f.addr < 0x10000) b.Str("  (null page)");
       EmitBody(fd_log, fd_err, b);

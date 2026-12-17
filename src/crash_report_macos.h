@@ -63,10 +63,10 @@ inline void Format(Text& text, const Report& r) {
   text.Str(" slide: "); text.Dec(r.image_slide); text.Char('\n');
   Prefix(text, r); title_memory::AppendSample(text, r.memory); text.Char('\n');
   if (!is_abort) {
-    Prefix(text, r); text.Str("Codigo: 0x"); text.Hex(r.signal, 8);
-    text.Str(" no endereco 0x"); text.Hex(r.pc, 16); text.Char('\n');
+    Prefix(text, r); text.Str("Code: 0x"); text.Hex(r.signal, 8);
+    text.Str(" at address 0x"); text.Hex(r.pc, 16); text.Char('\n');
     if (r.signal == SIGSEGV || r.signal == SIGBUS) {
-      Prefix(text, r); text.Str("Access violation: ? em 0x"); text.Hex(r.address, 16); text.Char('\n');
+      Prefix(text, r); text.Str("Access violation: ? at 0x"); text.Hex(r.address, 16); text.Char('\n');
     }
   }
   Prefix(text, r); text.Str("Faulting instruction:\n");
