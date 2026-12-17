@@ -22,6 +22,10 @@ inline std::filesystem::path ReadRememberedInstallPath(const std::filesystem::pa
     if (why) *why = reason;
     return {};
   };
+  // A folder in the marker's place opens as a stream on Linux and reads as empty; refuse it as unreadable,
+  // as Windows does when the open fails.
+  std::error_code kind_ec;
+  if (std::filesystem::is_directory(marker, kind_ec)) return reject("could not read the remembered install marker");
   std::ifstream input(marker, std::ios::binary);
   if (!input) {
     if (why) {
