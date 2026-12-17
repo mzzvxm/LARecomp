@@ -12,6 +12,7 @@
 
 #include "larecomp_log.h"
 #include "identity_core.h"
+#include "mc_engine/online/friends/friends_list.h"
 
 namespace larecomp::identity {
 
@@ -233,6 +234,14 @@ bool ExportBackup(const fs::path& path, const std::string& password, std::string
         return false;
     }
     LARECOMP_APP_INFO("[identity] backup written to {}", path.string());
+    // The friend list goes beside it, as <backup>.friends.
+    std::string list, sealed;
+    fs::path beside = path;
+    beside += ".friends";
+    if (core::ReadFile(UserDataRoot() / larecomp::friends::ListFileName(KeyFingerprint()), list) &&
+        core::SealBytes(password, list, sealed) && !core::WriteFileAtomic(beside, sealed)) {
+        LARECOMP_APP_WARN("[identity] the friend list could not be written to {}", beside.string());
+    }
     return true;
 }
 
@@ -247,6 +256,16 @@ bool ImportBackup(const fs::path& path, const std::string& password, std::string
     if (opened != core::BackupResult::kOk) {
         if (error) *error = core::BackupText(opened);
         return false;
+    }
+    // The friend list that came with it is taken up on the next launch.
+    fs::path beside = path;
+    beside += ".friends";
+    std::string sealed, list;
+    const fs::path root = UserDataRoot();
+    if (!root.empty() && core::ReadFile(beside, sealed) && core::OpenBytes(sealed, password, list)) {
+        const std::string tag = Fingerprint(KeyPairFromSeed(restored.seed).pub);
+        if (!core::WriteFileAtomic(root / (larecomp::friends::ListFileName(tag) + ".restore"), list))
+            LARECOMP_APP_WARN("[identity] the friend list of the backup could not be restored");
     }
     std::lock_guard<std::mutex> lk(g_mtx);
     if (!g.loaded) {
