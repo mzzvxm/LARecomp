@@ -53,6 +53,7 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include "bootprogress/larecomp_shader_build.h"
 #include "cpu_level.h"
 #include "crash_handler.h"
+#include "close_phases.h"
 #include "close_watchdog.h"
 #include "discord_rpc/discord_rpc.h"
 #include "exit_fast.h"
@@ -1379,9 +1380,15 @@ static std::atomic<bool> g_watchdog_renderer_finished{false};
 static std::atomic<const char*> g_watchdog_renderer_stage{nullptr};
 static std::atomic<bool> g_watchdog_renderer_driver_call{false};
 static std::atomic<long long> g_watchdog_renderer_quiet_ms{0};
-// The close phase after the renderer has stopped, named in the watchdog's report so a hung close says where it
-// stopped. Static strings: the watchdog reads it without waiting for the closing thread.
-static std::atomic<const char*> g_post_render_close_phase{"before app shutdown"};
+// Where the close was is in close_phases.h (set by the steps of the close, read here without waiting for the closing thread).
+// The hidden setting mcla_hang_close_at stops the close on purpose at one step (close_phases.h BlockAt): this parks the closing thread there until the watchdog ends the
+// process. A named function that is never inlined, so the thread report's frame for the blocked thread points at it.
+[[gnu::noinline]] static void BlockTheCloseOnPurpose(larecomp::closephase::Phase phase) {
+  LARECOMP_APP_WARN("[quit] mcla_hang_close_at: the close stops here on purpose ('{}'); the close watchdog ends the game", larecomp::closephase::Name(phase));
+  for (;;) std::this_thread::sleep_for(std::chrono::hours(1));
+}
+// The close reached a step: the phase moves forward (the watchdog's report names it) and, when the hidden setting names this step, the close stops here.
+static void EnterClosePhase(larecomp::closephase::Phase phase) { larecomp::closephase::Enter(phase, &BlockTheCloseOnPurpose); }
 static void WatchdogSaysSo() {
   larecomp::closewatch::RendererState renderer;
   renderer.started = g_watchdog_renderer_started.load(std::memory_order_acquire);
@@ -1391,8 +1398,9 @@ static void WatchdogSaysSo() {
   renderer.quiet_ms = g_watchdog_renderer_quiet_ms.load(std::memory_order_relaxed);
   const std::string text = larecomp::closewatch::EndText(g_watchdog_elapsed_ms.load(std::memory_order_relaxed), renderer);
   LARECOMP_APP_ERROR("[quit] {}", text);
-  LARECOMP_APP_ERROR("[quit] post-render close phase: {}",
-                     g_post_render_close_phase.load(std::memory_order_acquire));
+  const larecomp::closephase::Info& phase = larecomp::closephase::Describe(larecomp::closephase::Current());
+  LARECOMP_APP_ERROR("[quit] post-render close phase: {} (step {} of {}); what runs in it: {}", phase.name, static_cast<int>(phase.phase) + 1,
+                     static_cast<int>(larecomp::closephase::kPhaseCount), phase.inside);
 }
 static void WatchdogDone(const larecomp::exitfast::Report& report) {
   LARECOMP_APP_ERROR("[quit] close watchdog: {} flush hook(s) ran in {} ms{}; the process ends with code {} (a hung shutdown, not a normal exit)", report.ran,
@@ -1431,6 +1439,13 @@ void LarecompApp::FinishWindowCloseWork() {
   // calls into the graphics driver that took up to 4.7 s with another game running, so a close that is moving, or is inside such a call, is waited for
   // (8 s for a driver call, 12 s at the most); a close that is stuck anywhere else ends after 5 s as before.
   const auto armed = std::chrono::steady_clock::now();
+  // The proof that the report names a stuck step: the close is made to stop at the step the hidden setting names (close_phases.h), once, and the watchdog below
+  // ends the game. Read here, while the settings still work (OnShutdown unregisters them).
+  larecomp::closephase::Phase block_at = larecomp::closephase::Phase::kCount;
+  if (larecomp::closephase::FromKey(ls::mcla_hang_close_at.Get(), &block_at)) {
+    larecomp::closephase::BlockAt(block_at);
+    LARECOMP_APP_WARN("[quit] mcla_hang_close_at: the close will stop on purpose at '{}'", larecomp::closephase::Name(block_at));
+  }
   std::thread([armed]() {
     for (;;) {
       std::this_thread::sleep_for(std::chrono::milliseconds(larecomp::closewatch::kPollMs));
@@ -1474,6 +1489,7 @@ void LarecompApp::StopBeforeTitleEnds([[maybe_unused]] bool ran_title) {
   // Use one snapshot for the renderer's decision and FinishProcess, while settings still work.
   larecomp::exitfast::Arm(ls::mcla_fast_exit.Get());
   mcla::ui::SetAchievementManager(nullptr);  // the manager goes with the title
+  EnterClosePhase(larecomp::closephase::Phase::kRendererStop);
 #if defined(LARECOMP_HAS_GPU)
   if (mcla::gpu::Shutdown(ran_title && larecomp::exitfast::Armed())) {
     // The retained renderer still owns its workers and their driver objects.
@@ -1505,30 +1521,53 @@ void LarecompApp::OnRun() {
     }
   }
   StopBeforeTitleEnds(true);
+  EnterClosePhase(larecomp::closephase::Phase::kRunEnded);
+}
+
+// The SDK's stop of the title (TitleApp::OnStop: the frame loop, the terminate notifications, the guest threads, the title's threads, then OnTitleUnload and the
+// detach of the systems), named before and after for the close watchdog's report. None of its steps has a callback of ours except OnTitleUnload below.
+void LarecompApp::OnStop() {
+  EnterClosePhase(larecomp::closephase::Phase::kStopEntered);
+  TitleApp::OnStop();
+  EnterClosePhase(larecomp::closephase::Phase::kStopReturned);
+}
+
+// Between the title's threads stopping and the systems' detach (SDK title_state.cpp): the guest threads and the title's threads are gone when this runs.
+void LarecompApp::OnTitleUnload(rex::kernel::TitleRuntime& title) {
+  EnterClosePhase(larecomp::closephase::Phase::kTitleUnload);
+  TitleApp::OnTitleUnload(title);
 }
 
 // After the title stopped, before the drivers shut down (logging and settings still work).
 void LarecompApp::OnShutdown() {
-  g_post_render_close_phase.store("OnShutdown: listener and SDK references", std::memory_order_release);
+  EnterClosePhase(larecomp::closephase::Phase::kShutdownListener);
   g_termination_log_closed.store(true, std::memory_order_release);  // the signal helper thread (InstallTerminationSignals) stops logging
   // The UI system's event guard and the cached interface pointers go before rex::Stop takes the systems away.
   ui_listener_ = {};
   larecomp::sdk::Reset();
   StopBeforeTitleEnds();  // the latched work of OnRun's end, for a path that never ran (restart, setup failure, batch actions)
-  g_post_render_close_phase.store("OnShutdown: boot and city builds", std::memory_order_release);
+  EnterClosePhase(larecomp::closephase::Phase::kShutdownBuilds);
   larecomp::RequestBootBuildCancel();
   larecomp::WaitForBootBuild();
   larecomp::citypackbuild::StopBackgroundBuild();  // a background city pack build still running is cancelled between sectors and joined (before the log stops)
-  g_post_render_close_phase.store("OnShutdown: Discord and profiler", std::memory_order_release);
+  EnterClosePhase(larecomp::closephase::Phase::kShutdownDiscord);
   LARECOMP_Discord_Shutdown();
   mc::profiler::Shutdown();
+  EnterClosePhase(larecomp::closephase::Phase::kShutdownTimer);
   mc::DisableHighResTimer();
-  g_post_render_close_phase.store("OnShutdown: unregister settings", std::memory_order_release);
+  EnterClosePhase(larecomp::closephase::Phase::kShutdownSettings);
   detailed_logging_ = {};
   ls::UnregisterAll();
-  g_post_render_close_phase.store("OnShutdown: flush log", std::memory_order_release);
+  EnterClosePhase(larecomp::closephase::Phase::kShutdownLog);
   ShutdownLarecompLogging();
-  g_post_render_close_phase.store("after OnShutdown, before FinishProcess", std::memory_order_release);
+  EnterClosePhase(larecomp::closephase::Phase::kShutdownDone);
+}
+
+// After OnShutdown, in the SDK's Shutdown: TitleApp's release (COM), then the SDK unregisters the settings, stops its systems and tears down.
+void LarecompApp::OnRelease() {
+  EnterClosePhase(larecomp::closephase::Phase::kReleaseEntered);
+  TitleApp::OnRelease();
+  EnterClosePhase(larecomp::closephase::Phase::kReleased);
 }
 
 // After Shutdown() returned: the saves are finished, the settings and the log are written, the renderer, the audio and the guest are stopped.
@@ -1539,9 +1578,9 @@ void LarecompApp::OnShutdown() {
 // a developer setting) and the log session: a notice that came after the last Init is not logged on this path, the profiler's trace is not finished
 // (use mcla_fast_exit=false for a profile); the log itself is flushed (rex::log::Flush in OnShutdown and again in the note hook).
 int LarecompApp::FinishProcess(int code) {
-  g_post_render_close_phase.store("FinishProcess: flush hooks", std::memory_order_release);
+  EnterClosePhase(larecomp::closephase::Phase::kFinishFlush);
   const larecomp::exitfast::Report report = larecomp::exitfast::RunFlushes();
-  g_post_render_close_phase.store("FinishProcess: finish exit", std::memory_order_release);
+  EnterClosePhase(larecomp::closephase::Phase::kFinishExit);
   if (!larecomp::exitfast::Armed()) {
     // The exe's global objects are immortal (settings/immortal.h) whatever the switch says, so the C runtime's exit no longer destroys the
     // writers that finished a file in their destructor (the state log, the free camera's recording): their hooks run in this mode too.

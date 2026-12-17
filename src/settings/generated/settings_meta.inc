@@ -870,6 +870,7 @@
 {"mcla_test_player_model", "MCLA/Cinematic"},
 {"mcla_test_crash", "MCLA/Debug"},
 {"mcla_guest_timing", "MCLA/Diagnostics"},
+{"mcla_hang_close_at", "MCLA/Diagnostics"},
 {"mcla_traffic_probe", "MCLA/Diagnostics"},
 {"mcla_traffic_probe_ahead", "MCLA/Diagnostics"},
 {"mcla_traffic_probe_detail", "MCLA/Diagnostics"},
