@@ -3,8 +3,8 @@
 // Formatting and data rules for the trailer toolkit's per-update state log.
 //
 // One CSV row per game update with what a second take of the same scene has to agree on: the player's car and the scene's cars
-// (the entity's world matrix and the player's speed), the camera block the game publishes, the hour and weather, the game's
-// clocks, the scene clock and the random number generator state. Comparing two logs
+// (the entity's world matrix and the player's speed), the camera block the game publishes, ambient car and pedestrian positions,
+// the hour and weather, the game's clocks, the scene clock and the random number generator state. Comparing two logs
 // and names the first row, column and values where they differ, with a tolerance per column.
 //
 // This file knows nothing of the game, the SDK or the log: the format of a row, the hashes, where the file goes, the bounded
@@ -23,8 +23,9 @@
 //   dt dt_unscaled time_scale frame_ctr capture_update clock_total clock_game mode_timer
 //                             the engine timer: the step the game takes (after the time scale), before it, the scale, the
 //                             engine and capture update counters, the two float clocks, the seconds since the mode loaded
-//   rng rng_* hour weather paused live
-//                             SIM low word and other generator words, then hour (-1: not up), weather index, paused and free roam live
+//   rng rng_* hour weather paused live traffic_count traffic_positions ped_count ped_positions
+//                             SIM low word and other generator words, then hour (-1: not up), weather index, paused and free roam
+//                             live; ambient and pedestrian positions are semicolon-separated guest object id and x:y:z records
 //   p_ok p_m0..p_m14 p_speed  the player's racer: the live world matrix, rows right, up, back, position (the fourth word of each
 //                             row is padding, uninitialised memory in the game, and is not logged: p_m3, p_m7, p_m11, p_m15 do
 //                             not exist), and its speed in m/s
@@ -38,7 +39,9 @@
 //                             FNV-1a of the exact bits of each group's values, `hash` over the four of them (it leaves the
 //                             clocks, the generator and the wall time out, so two takes that start a few updates apart still
 //                             match row for row at a shift), and `chain`: a running hash of every `hash` so far (a whole take
-//                             in one value). The hashes are bit-exact; take_diff.py's tolerances do not use them.
+//                             in one value). The hashes are bit-exact. Ambient car and pedestrian snapshots are separate
+//                             diagnostics: their worker-owned lists can change concurrently, so take_diff.py compares their
+//                             identities and positions directly with the position tolerance.
 //
 // Floats are written with 9 significant digits, which reads back as the same float. The file starts with comment lines (`#`), the
 // column line comes next, and a log that was closed properly ends with `#end rows=N written=N dropped=N`.
@@ -105,6 +108,11 @@ struct PeerSample {
     std::optional<float> speed;
 };
 
+struct WorldPositionSample {
+    uint32_t id = 0;  // the guest object address, stable for the object's lifetime
+    float x = 0, y = 0, z = 0;
+};
+
 // The car matrix's back row and position to scene heading and world position.
 // False for an invalid position or a missing horizontal direction.
 bool PeerPoseFromMatrix(const float m[kMatrixWords], PeerSample* out);
@@ -129,6 +137,8 @@ struct Sample {
     float hour = 0;
     int32_t weather = 0;  // -1: not up
     uint32_t paused = 0, live = 0;
+    std::vector<WorldPositionSample> traffic_positions;  // live moving and parked ambient cars
+    std::vector<WorldPositionSample> pedestrian_positions;
     // the player
     bool p_ok = false;
     float p_m[kMatrixWords] = {};
