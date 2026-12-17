@@ -91,9 +91,11 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include "mc_engine/online/identity/identity_store.h"
 #include "mc_engine/hooks/vehicle_rename_ui.h"
 #include "mc_engine/online/identity/identity_ui.h"
+#include "mc_engine/online/friends/friends_ui.h"
 #include "mc_engine/online/online_platform.h"
 #include "mc_engine/online/online_toast.h"
 #include "mc_engine/online/chat/chat.h"
+#include "mc_engine/online/friends/friends.h"
 #include "mc_engine/online/server_browser/browser_ui.h"
 #include "mc_engine/online/server_browser/join_server_core.h"
 #include "mc_engine/menus/pause_menu.h"
@@ -913,6 +915,7 @@ void LarecompApp::StartOverlays() {
   const rex::KeyChord chat_key{rex::VirtualKey::kOem3};
 #endif
   overlays.push_back({"chat", chat_key, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&larecomp::ChatKeyPressed>)});
+  overlays.push_back({"friends", {rex::VirtualKey::kF, rex::KeyModifiers::kCtrl}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&larecomp::FriendsKeyPressed>)});
   overlays.push_back({"map_warp", {rex::VirtualKey::kF9}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&MapWarpKeyPressed>)});
 #if defined(LARECOMP_HAS_GPU)
   // The keys of the Plume renderer (they do nothing without it): F2 texture dump, F10 raw frame trace, F11 RenderDoc capture.
@@ -931,6 +934,7 @@ void LarecompApp::StartOverlays() {
     LARECOMP_APP_ERROR("[ui] the overlays were not added, so no F-key menu works: {}", added.error().GetDescription());
   }
   larecomp::StartChat(ui);              // the chat box of an online session (draws nothing outside one)
+  larecomp::friends::Start();           // the friend list; idle while offline
   mcla::ui::StartControllerToasts(ui);  // the connect / disconnect panels (always on the screen's list, drawing nothing between pads)
   mcla::ui::StartDirectorPanel(ui);     // the Director panel's dialog (always on the list; draws nothing and asks for no repaint while mcla_director_panel is off)
   mcla::display::Initialize(ui);        // the DISPLAY MODE rows: follows the fullscreen / resolution settings (0.10 did this in SetupPresentation)
@@ -1237,6 +1241,7 @@ bool LarecompApp::RunBootBuild(rex::kernel::TitleRuntime& title) {
   mcla::ui::StartModFileToasts(GetUI());  // after the boot build: the mod files it refused
   larecomp::StartServerBrowser(GetUI(), &GetInput());
   larecomp::StartIdentity(GetUI());
+  larecomp::StartFriendsWindow(GetUI());
   larecomp::StartVehicleRename(GetUI());
   InitMapMouse();
   InitStringTableTools();
