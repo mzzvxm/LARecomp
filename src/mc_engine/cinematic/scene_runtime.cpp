@@ -460,6 +460,13 @@ std::string& g_hold_load = larecomp::Leak<std::string>();
 std::string& g_director_load = larecomp::Leak<std::string>();
 bool g_capture_load = false;
 
+void ReconcileTransportPause() {
+    uint8_t* base = Membase();
+    const bool wants_pause = WantsWorldPause(g.transport_hold.held, g.transport_hold.frozen, g.paused);
+    ReconcileWorldPause(larecomp::settings::mcla_scene_pause_world.Get(), wants_pause, g.paused,
+                        g.transport_hold.pending_steps, base);
+}
+
 // District scripts finish clearing asynchronously. Keep the pending restoration
 // across a scene change or disarm, while the same free-roam world is still up.
 struct RacerHold {
@@ -658,8 +665,7 @@ void ApplyTimeScale(const WorldState& w, const uint8_t* base) {
     const bool loading_take = g.transport_hold.held && !g.transport_hold.frozen;
     const bool warming = ScenePresetWarming();
     const bool frozen = HoldsScaledTimer(g.transport_hold.held, g.transport_hold.frozen, warming, g.paused, g.transport_hold.pending_steps);
-    const bool wants_pause = WantsWorldPause(g.transport_hold.held, g.transport_hold.frozen, g.paused);
-    ReconcileWorldPause(larecomp::settings::mcla_scene_pause_world.Get(), wants_pause, g.paused, g.transport_hold.pending_steps, base);
+    ReconcileTransportPause();
     const bool authored = !loading_take && w.timescale_set;
     const double want = g.paused ? -1.0 : (frozen ? TimeScaleForEngine(0.0) : (authored ? TimeScaleForEngine(w.timescale) : -1.0));
     g_timescale_override.store(static_cast<float>(want), std::memory_order_relaxed);
@@ -1553,6 +1559,7 @@ void SceneHold(bool hold, bool freeze_world) {
     g.dir_staged_start = false;
     g.transport_hold.Hold(hold, freeze_world);
     if (!hold) g.dir_pin = -1.0;
+    ReconcileTransportPause();
 }
 
 void SceneSeekTo(double t, bool freeze_world) {
@@ -1562,9 +1569,11 @@ void SceneSeekTo(double t, bool freeze_world) {
     if (g.state == SceneState::kFinished) {  // handed back: it has to run again before it can show a time
         SceneRestartAt(t);
         if (g.transport_hold.held) g.transport_hold.Seek(freeze_world);
+        ReconcileTransportPause();
         return;
     }
     g.transport_hold.Seek(freeze_world);
+    ReconcileTransportPause();
     g.dir_staged_start = false;
     g.dir_pin = t;
 #if defined(LARECOMP_HAS_GPU)
@@ -1578,6 +1587,7 @@ void SceneStepUpdates(int updates) {
     g.transport_hold.Step(std::min(updates, 100000));
     g.dir_staged_start = false;
     g.dir_pin = -1.0;
+    ReconcileTransportPause();
 }
 
 void SceneRestartAt(double t) {
@@ -1591,6 +1601,7 @@ void SceneRestartAt(double t) {
     Restart("the Director", base && WorldReady(base));
     g.dir_pin = t > 0.0 ? t : -1.0;
     g.transport_hold.Hold(t > 0.0, true);
+    ReconcileTransportPause();
     if (t > 0.0 && g.clock.state() == SceneClock::State::kRunning) g.clock.SetTime(t, g.scene.Duration());
 }
 
