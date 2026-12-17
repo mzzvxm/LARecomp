@@ -53,6 +53,7 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include "bootprogress/larecomp_shader_build.h"
 #include "cpu_level.h"
 #include "crash_handler.h"
+#include "driver_module_pin.h"
 #include "close_phases.h"
 #include "close_watchdog.h"
 #include "discord_rpc/discord_rpc.h"
@@ -325,6 +326,7 @@ LarecompApp::LarecompApp() : TitleApp("larecomp", GetRecompiledModule()) {
                       dropped_appimage_variables);
   }
   InstallCrashLogger();
+  larecomp::driver_pin::Install();
   NoteMainThread();
 }
 
