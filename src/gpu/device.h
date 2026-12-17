@@ -212,11 +212,13 @@ class Device {
 
   backend::VideoMemory QueryVideoMemory() const;
 
+  // Adds a line to refusals(): the active backend's plain name, then `what`. The device says it
+  // while it opens; the swap chain says it when the window cannot be drawn on.
+  void Refuse(const std::string& what);
+
  private:
   // One attempt on the active backend; leaves nothing behind on failure.
   bool Open(const Options& options);
-  // Adds a line to refusals(): the active backend's plain name, then `what`.
-  void Refuse(const std::string& what);
   // Names `object` unless names are off or the caller gave none.
   template <class Object>
   void Name(Object& object, const char* name) const {
