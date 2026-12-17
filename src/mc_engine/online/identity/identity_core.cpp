@@ -413,6 +413,42 @@ BackupResult OpenBackup(const std::string& file, const std::string& password, Ke
     return BackupResult::kOk;
 }
 
+bool SealBytes(const std::string& password, const std::string& plain, std::string& file_bytes) {
+    static constexpr char kMagicBytes[8] = {'L', 'R', 'I', 'D', 'X', 'T', 'R', '1'};
+    if (password.size() < kMinPasswordLength) return false;
+    uint8_t salt[16], nonce[24], mac[16], key[32];
+    RandomBytes(salt, 16);
+    RandomBytes(nonce, 24);
+    BackupKey(password, salt, key);
+    std::string cipher(plain.size(), '\0');
+    crypto_aead_lock(reinterpret_cast<uint8_t*>(cipher.data()), mac, key, nonce,
+                     reinterpret_cast<const uint8_t*>(kMagicBytes), 8,
+                     reinterpret_cast<const uint8_t*>(plain.data()), plain.size());
+    crypto_wipe(key, 32);
+    file_bytes.assign(kMagicBytes, 8);
+    file_bytes.append(reinterpret_cast<const char*>(salt), 16);
+    file_bytes.append(reinterpret_cast<const char*>(nonce), 24);
+    file_bytes.append(reinterpret_cast<const char*>(mac), 16);
+    file_bytes += cipher;
+    return true;
+}
+
+bool OpenBytes(const std::string& file, const std::string& password, std::string& plain) {
+    if (file.size() < 64 || std::memcmp(file.data(), "LRIDXTR1", 8) != 0) return false;
+    uint8_t salt[16], nonce[24], mac[16], key[32];
+    std::memcpy(salt, file.data() + 8, 16);
+    std::memcpy(nonce, file.data() + 24, 24);
+    std::memcpy(mac, file.data() + 48, 16);
+    const std::string cipher = file.substr(64);
+    BackupKey(password, salt, key);
+    plain.assign(cipher.size(), '\0');
+    const bool ok = crypto_aead_unlock(reinterpret_cast<uint8_t*>(plain.data()), mac, key, nonce,
+                                       reinterpret_cast<const uint8_t*>(file.data()), 8,
+                                       reinterpret_cast<const uint8_t*>(cipher.data()), cipher.size()) == 0;
+    crypto_wipe(key, 32);
+    return ok;
+}
+
 std::string BackupFileName(const std::string& nick) {
     std::string clean = nick;
     for (char& c : clean)
