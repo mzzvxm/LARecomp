@@ -372,6 +372,11 @@ Which renderer runs is the SDK's `gpu.driver` (`larecomp`, `d3d12` or `vulkan`; 
 
 `mcla_test_crash=MODE[:SECONDS]` makes the game crash on purpose a few seconds after it started, to check the crash logger (needs `--debug_menu`; it is ignored while the menu is locked). Modes on Linux: `segv`, `guest` (reads the guest's null page, like the real guest crashes), `stack`, `abort`, `terminate`, `illegal`, `fpe`. macOS supports `segv` only. Windows supports `segv` and `unloaded` (loads and frees a system DLL, then starts a thread at an address inside it, as a driver's helper can when it leaves too early; the report's `[loader]` lines name the module that was there and the loader events just before). The log must end with a `!!! CRASH DETECTED !!!` (or `!!! ABORT DETECTED !!!`) report with a stack trace, and the game must die with the signal's exit status.
 
+**Graphics driver helper (Windows, AMD)** (1)
+`mcla_pin_driver_helper`
+
+The AMD display driver loads a helper DLL (`amdihk64.dll`) while a Direct3D 12 device exists on an AMD adapter and unloads it when the last device goes; the game keeps it mapped once it has been loaded, because a thread the helper starts late can otherwise begin in code that has been unloaded. `mcla_pin_driver_helper=false` turns that off, to compare or to rule it out. Put it on the command line (`--mcla_pin_driver_helper=false`): the game probes the adapters before it reads `larecomp.toml` or the environment, so only the command line covers the first probes. The start-up log's `[gpu] driver helper` line says whether the switch is off and how often the helper was loaded and unloaded so far.
+
 ## The game's own developer options
 
 `debug_options.txt` in the game folder (next to `larecomp.exe`) switches on options from the game's own developer list (`unlockall`, `money`, `timeofday` and the rest of 540, named in `src/mc_engine/debug_options_table.inc`) when the game starts. One option per line: `name`, or `name=value` (a bare name means `1`). `#` and `;` start a comment. An unknown name is logged as `[DbgOpt] unknown option`. It needs no unlock and has no menu row.
