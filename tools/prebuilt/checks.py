@@ -337,6 +337,9 @@ RUNTIME_PATHS = (
 GAME_VIRTUAL_PATH_PREFIXES = ('a:/archive/',)
 KNOWN_RELATIVE_URL_PATHS = ('/identity/v1', '/identity/v1/pubkey', '/mods/manifest', '/rmr/v1', '/lb/v1')
 KNOWN_RELATIVE_URL_PREFIXES = ('/mods/file/',)
+# A whole string that is one folder name between slashes is a piece joined between two others (the mod loader's
+# mod + "/files/" + path), not a place on a disk.
+JOIN_FRAGMENT = re.compile(r'/[A-Za-z0-9_.-]+/')
 
 
 def decode_llvm_string_literal(encoded):
@@ -375,6 +378,8 @@ def check_member_path_text(member, candidate_text):
         path = match.group(0).split('\x00', 1)[0].rstrip('.,;:')
         path = re.split(r'[\x00-\x1f\x7f]', path, maxsplit=1)[0]
         if not plausible_path_text(path):
+            continue
+        if JOIN_FRAGMENT.fullmatch(path) and candidate_text.strip('\x00 ') == path:
             continue
         runtime_path = path.rstrip('/')
         if (path.startswith(RUNTIME_PATH_PREFIXES)
