@@ -248,17 +248,17 @@ static LONG WINAPI CrashHandler(EXCEPTION_POINTERS* ep) {
     LARECOMP_CRASH_ERROR("!!! CRASH DETECTED !!!");
     LARECOMP_CRASH_ERROR("Build: {}", larecomp::kBuildId);
     LogTitleMemory();
-    LARECOMP_CRASH_ERROR("Codigo: 0x{:08X} no endereco 0x{:016X}",
+    LARECOMP_CRASH_ERROR("Code: 0x{:08X} at address 0x{:016X}",
                          static_cast<unsigned>(er->ExceptionCode),
                          reinterpret_cast<std::uintptr_t>(er->ExceptionAddress));
 
     // Access violations carry the operation (read/write/exec) and target address.
     if (er->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && er->NumberParameters >= 2) {
-        const char* op = er->ExceptionInformation[0] == 0   ? "LEITURA"
-                         : er->ExceptionInformation[0] == 1 ? "ESCRITA"
-                         : er->ExceptionInformation[0] == 8 ? "EXEC(DEP)"
+        const char* op = er->ExceptionInformation[0] == 0   ? "read"
+                         : er->ExceptionInformation[0] == 1 ? "write"
+                         : er->ExceptionInformation[0] == 8 ? "execute (DEP)"
                                                             : "?";
-        LARECOMP_CRASH_ERROR("Access violation: {} em 0x{:016X}", op,
+        LARECOMP_CRASH_ERROR("Access violation: {} at 0x{:016X}", op,
                              static_cast<std::uintptr_t>(er->ExceptionInformation[1]));
         LogLoaderContext(*er);
     }
@@ -323,7 +323,7 @@ void LogCurrentStack(const char* reason, const char* detail = nullptr) {
     LARECOMP_CRASH_ERROR("Build: {}", larecomp::kBuildId);
     LogTitleMemory();
     if (detail && *detail) {
-        LARECOMP_CRASH_ERROR("Detalhe: {}", detail);
+        LARECOMP_CRASH_ERROR("Detail: {}", detail);
     }
     LARECOMP_CRASH_ERROR("Stack trace:");
     void* frames[48] = {};
