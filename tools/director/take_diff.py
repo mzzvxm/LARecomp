@@ -543,7 +543,7 @@ MAX_CARS = 6
 RELATIVE = ("frame_ctr", "capture_update", "clock_total", "clock_game", "mode_timer")
 CLOCK_COLS = {"scene_t", "dt", "dt_unscaled", "time_scale", *RELATIVE}
 WORLD_COLS = {"weather", "paused", "live", "scene_state"}
-COUNT_COLS = {"p_ok", "cam_ok", "n_cars"}
+COUNT_COLS = {"p_ok", "cam_ok", "n_cars", "traffic_count", "ped_count"}
 META2 = {"tick", "mark", "wall_ms", "steady_us", "lost"}
 HASH2 = {"h_player", "h_cars", "h_world", "h_cam", "hash", "chain"}
 
@@ -571,6 +571,8 @@ def col_class(name):
         return "rng"
     if name == "hour":
         return "hour"
+    if name in ("traffic_positions", "ped_positions"):
+        return "pos"
     if name in WORLD_COLS:
         return "world"
     if name in COUNT_COLS or re.fullmatch(r"c\d+_(ok|id)", name):
@@ -658,6 +660,41 @@ def value_diff(va, vb):
     if fa == fb:
         return None
     return abs(fa - fb)
+
+
+def world_positions_diff(va, vb):
+    """Maximum per-object 3D displacement in the semicolon-separated ambient position columns."""
+    if va == vb:
+        return None
+
+    def parse(value):
+        positions = {}
+        if not value:
+            return positions
+        for record in value.split(";"):
+            fields = record.split(":")
+            if len(fields) != 4:
+                return None
+            try:
+                identity = int(fields[0], 16)
+                point = tuple(float(field) for field in fields[1:])
+            except ValueError:
+                return None
+            if identity in positions or not all(math.isfinite(component) for component in point):
+                return None
+            positions[identity] = point
+        return positions
+
+    a, b = parse(va), parse(vb)
+    if a is None or b is None or a.keys() != b.keys():
+        return float("inf")
+    return max((math.dist(a[key], b[key]) for key in a), default=0.0)
+
+
+def column_diff(name, va, vb):
+    if name in ("traffic_positions", "ped_positions"):
+        return world_positions_diff(va, vb)
+    return value_diff(va, vb)
 
 
 def scene_rows(log):
@@ -790,7 +827,7 @@ def compare_tol(a, b, align=None, tol_spec="", clocks=False, rng=False, strict=F
                 st = stats[c]
                 if st.first_diff is None:
                     st.first_diff = k
-                d = value_diff(ta[j], tb[j])
+                d = column_diff(c, ta[j], tb[j])
                 if d is None:
                     continue
                 if d > st.max_d:
@@ -1101,7 +1138,7 @@ def selftest(exe=None):
 # ------------------------------------------------------------------------------------------------------------------ self test: the product log (v2)
 def v2_columns():
     cols = ["tick", "mark", "wall_ms", "lost", "scene_state", "scene_t", "dt", "dt_unscaled", "time_scale", "frame_ctr", "clock_total",
-            "clock_game", "mode_timer", "rng", "hour", "weather", "paused", "live", "p_ok"]
+            "clock_game", "mode_timer", "rng", "hour", "weather", "paused", "live", "traffic_count", "traffic_positions", "ped_count", "ped_positions", "p_ok"]
     cols += [f"p_m{i}" for i in POSE_WORDS] + ["p_speed", "cam_ok"] + [f"cam_m{i}" for i in POSE_WORDS] + ["n_cars"]
     for c in range(MAX_CARS):
         cols += [f"c{c}_id", f"c{c}_ok"] + [f"c{c}_m{i}" for i in POSE_WORDS]
@@ -1130,7 +1167,8 @@ def synth2(path, rows=300, wait=20, dt=1 / 60, fixed=True, jitter=0.0, drift=Non
         v = {"tick": i, "mark": "go" if mark_at is not None and i == mark_at else "", "wall_ms": f"{i * 16.7:.3f}", "lost": lost_pending,
              "scene_state": state, "scene_t": f"{t_scene:.6f}", "dt": f"{step:.9g}", "dt_unscaled": f"{step:.9g}", "time_scale": 1, "frame_ctr": 1000 + i,
              "clock_total": f"{(i * dt * (1 + clock_skew)):.9g}", "clock_game": f"{(i * dt):.9g}", "mode_timer": f"{(30 + i * dt * (1 + clock_skew)):.9g}",
-             "rng": rng_seed + i + (rng_jump or 0), "hour": 17.3999996, "weather": 0, "paused": 0, "live": 1, "p_ok": 1,
+             "rng": rng_seed + i + (rng_jump or 0), "hour": 17.3999996, "weather": 0, "paused": 0, "live": 1,
+             "traffic_count": 0, "traffic_positions": "", "ped_count": 0, "ped_positions": "", "p_ok": 1,
              "p_speed": f"{speed:.9g}", "cam_ok": 1, "n_cars": n_cars}
         if script_seed is not None:
             v["rng_script_lo"] = script_seed + i
@@ -1170,11 +1208,37 @@ def synth2(path, rows=300, wait=20, dt=1 / 60, fixed=True, jitter=0.0, drift=Non
 
 def selftest_v2(run, check, p, exe=None):
     """The checks of the v2 comparison. `run(argv)` -> (rc, text); `check(name, ok, text)`; `p(name)` -> a path in the temp folder."""
+    def set_column(path, row, column, value):
+        lines = open(path, encoding="utf-8").read().splitlines()
+        cols = lines[1].split(",")
+        fields = lines[row + 2].split(",")
+        fields[cols.index(column)] = value
+        lines[row + 2] = ",".join(fields)
+        open(path, "w", encoding="utf-8", newline="").write("\n".join(lines) + "\n")
+
     synth2(p("v_a.csv"))
     synth2(p("v_a2.csv"))
     rc, text = run([p("v_a.csv"), p("v_a2.csv")])
     check("v2: identical logs", rc == 0 and "VERDICT: IDENTICAL over 280 rows" in text and "bit for bit" in text, text)
     check("v2:    ... compared while the scene runs, aligned on its start", "A row 20, B row 20" in text and "real time" not in text, text)
+    synth2(p("v_world_a.csv"))
+    synth2(p("v_world_b.csv"))
+    for path in (p("v_world_a.csv"), p("v_world_b.csv")):
+        set_column(path, 25, "traffic_count", "1")
+        set_column(path, 25, "traffic_positions", "a8cafbd0:1:2:3")
+        set_column(path, 25, "ped_count", "1")
+        set_column(path, 25, "ped_positions", "a8cb1810:4:5:6")
+    set_column(p("v_world_b.csv"), 25, "traffic_positions", "a8cafbd0:1.0005:2:3")
+    rc, text = run([p("v_world_a.csv"), p("v_world_b.csv")])
+    check("v2: ambient positions compare by object and 3D distance within the 1 mm position tolerance", rc == 0 and "IDENTICAL within tolerance" in text, text)
+    rc, text = run([p("v_world_a.csv"), p("v_world_b.csv"), "--strict"])
+    check("v2: --strict rejects any ambient position movement", rc == 1 and "traffic_positions" in text, text)
+    set_column(p("v_world_b.csv"), 25, "traffic_positions", "a8cafbd0:1.002:2:3")
+    rc, text = run([p("v_world_a.csv"), p("v_world_b.csv")])
+    check("v2: a 2 mm ambient movement names the position column and tolerance", rc == 1 and "traffic_positions" in text and "tolerance 0.001" in text, text)
+    set_column(p("v_world_b.csv"), 25, "traffic_positions", "a8cafbd1:1:2:3")
+    rc, text = run([p("v_world_a.csv"), p("v_world_b.csv")])
+    check("v2: a changed ambient object identity fails even at the same position", rc == 1 and "traffic_positions" in text, text)
     synth2(p("v_clock_a.csv"), extra_col="steady_us")
     synth2(p("v_clock_b.csv"), extra_col="steady_us")
     lines = open(p("v_clock_b.csv"), encoding="utf-8").read().splitlines()
