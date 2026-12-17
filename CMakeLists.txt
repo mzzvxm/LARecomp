@@ -571,6 +571,10 @@ add_executable(larecomp_hud_track_test EXCLUDE_FROM_ALL
     src/mc_engine/cinematic/hud_track_test.cpp
     src/mc_engine/cinematic/hud_track.cpp)
 target_include_directories(larecomp_hud_track_test PRIVATE src src/mc_engine/cinematic)
+# Friends: the player's list against the relay's rules (no game, no SDK, no network).
+add_executable(larecomp_friends_test EXCLUDE_FROM_ALL
+    src/mc_engine/online/friends/friends_test.cpp thirdparty/monocypher/monocypher.c)
+target_compile_features(larecomp_friends_test PRIVATE cxx_std_20)
 # The rules for a mod name or file path a server sends (src/mc_engine/modloader/modsbrowser/mod_path_rules.h) have a check that needs no game:
 #   cmake --build <build dir> --target larecomp_mod_path_rules_test, then run <build dir>/larecomp_mod_path_rules_test (exit 0 = passed).
 add_executable(larecomp_mod_path_rules_test EXCLUDE_FROM_ALL

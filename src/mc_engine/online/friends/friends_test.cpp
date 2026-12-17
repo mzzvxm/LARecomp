@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The friend list against the relay's rules, with the messages passed by hand.
+// Build and run: cmake --build <dir> --target larecomp_friends_test
+
+#include <cstdio>
+
+#include "../relay_server/friends_service.h"
+#include "friends_list.h"
+
+using namespace larecomp::friends;
+
+namespace {
+
+int g_checks = 0, g_failed = 0;
+#define CHECK(x)                                               \
+    do {                                                       \
+        ++g_checks;                                            \
+        if (!(x)) {                                            \
+            ++g_failed;                                        \
+            std::printf("FAIL line %d: %s\n", __LINE__, #x);   \
+        }                                                      \
+    } while (0)
+
+struct Player {
+    Id id{};
+    Member member;
+    List list;
+    uint32_t seq = 0, action = 100;
+    std::vector<Event> events;
+};
+
+struct World {
+    Service service;
+    std::vector<Player*> players;
+    int64_t now = 1000000;
+
+    void Join(Player& p, const char* nick, uint8_t key, uint32_t room, uint32_t host) {
+        p.id.fill(key);
+        p.member.id = p.id;
+        p.member.nick = nick;
+        p.member.room = room;
+        p.member.host_vip = host;
+        players.push_back(&p);
+    }
+    std::vector<Member> Online() const {
+        std::vector<Member> v;
+        for (const Player* p : players) v.push_back(p->member);
+        return v;
+    }
+    void Sync(Player& p) {
+        bool done = false;
+        for (const auto& body : p.list.BuildSync(++p.seq)) done = service.Sync(p.id, body.data(), body.size(), now);
+        if (!done) return;
+        for (const auto& body : service.State(p.id, Online(), now))
+            for (const Event& e : p.list.TakeState(body.data(), body.size(), now)) p.events.push_back(e);
+    }
+    // Two rounds: what one says in the first, the others hear in the second.
+    void Round() {
+        now += kSyncEveryMs;
+        for (int i = 0; i < 2; ++i)
+            for (Player* p : players) Sync(*p);
+    }
+    ReplyBody Do(Player& p, const std::string& command) {
+        const Command c = p.list.Run(command, now);
+        ReplyBody reply{};
+        if (!c.op) return reply;
+        ActionBody a{};
+        a.seq = ++p.action;
+        a.op = static_cast<uint8_t>(*c.op);
+        std::memcpy(a.id, c.target.data(), kIdSize);
+        service.Action(p.id, reinterpret_cast<const uint8_t*>(&a), sizeof(a), Online(), now, reply);
+        return reply;
+    }
+};
+
+uint16_t Flags(const Player& p, const Player& other) {
+    const auto it = p.list.live.find(other.id);
+    return it == p.list.live.end() ? 0 : it->second.flags;
+}
+bool IsFriend(const Player& p, const Player& other) {
+    const auto it = p.list.contacts.find(other.id);
+    return it != p.list.contacts.end() && it->second.kind == Kind::kFriend;
+}
+
+}  // namespace
+
+int main() {
+    World w;
+    Player ana, bob, eve;
+    w.Join(ana, "Ana", 1, 10, 0);
+    w.Join(bob, "Bob", 2, 20, 0x0A000014);
+    w.Join(eve, "Eve", 3, 30, 0);
+    w.Round();
+
+    // Strangers in other rooms know nothing of each other.
+    CHECK(ana.list.live.empty());
+    CHECK(ana.list.my_code.size() == kCodeChars);
+
+    // Add by code, accept, both friends.
+    ana.list.Run("add " + bob.list.my_code, w.now);
+    w.Round();
+    CHECK(Flags(bob, ana) & kIncoming);
+    CHECK(!(Flags(ana, bob) & kOnline));  // nothing before he accepts
+    bob.list.Run("accept ana", w.now);
+    w.Round();
+    w.Round();
+    CHECK(IsFriend(ana, bob));
+    CHECK(IsFriend(bob, ana));
+    CHECK(Flags(ana, bob) & kOnline);
+    CHECK(Flags(ana, bob) & kRoomOpen);
+    CHECK(!(Flags(eve, bob) & (kOnline | kRoomOpen)));
+
+    // Join gives the host's address to a friend and to nobody else.
+    CHECK(w.Do(ana, "join bob").host_vip == bob.member.host_vip);
+    {
+        ActionBody a{};
+        a.seq = 1;
+        a.op = static_cast<uint8_t>(Op::kJoin);
+        std::memcpy(a.id, bob.id.data(), kIdSize);
+        ReplyBody r{};
+        CHECK(w.service.Action(eve.id, reinterpret_cast<const uint8_t*>(&a), sizeof(a), w.Online(), w.now, r));
+        CHECK(!r.ok && !r.host_vip);
+    }
+
+    // Invite only: no join before an invite.
+    bob.list.Run("join_policy invite", w.now);
+    w.Round();
+    CHECK(!(Flags(ana, bob) & kRoomOpen));
+    CHECK(!w.Do(ana, "join bob").ok);
+    CHECK(w.Do(bob, "invite ana").ok);
+    w.Round();
+    CHECK(Flags(ana, bob) & kInvited);
+    CHECK(w.Do(ana, "join bob").ok);
+    bob.list.Run("join_policy friends", w.now);
+
+    // Hidden: looks the same as away.
+    bob.list.Run("visibility offline", w.now);
+    w.Round();
+    CHECK(!(Flags(ana, bob) & (kOnline | kMutual)));
+    CHECK(!w.Do(ana, "join bob").ok);
+    bob.list.Run("visibility online", w.now);
+
+    // Block: no request, no code, and the sender cannot tell.
+    bob.list.Run("block ana", w.now);
+    w.Round();
+    CHECK(!(Flags(ana, bob) & kOnline));
+    CHECK(w.Do(ana, "invite bob").ok == 1);
+    ana.list.Run("remove bob", w.now);
+    ana.list.Run("add " + bob.list.my_code, w.now);
+    w.Round();
+    CHECK(!(Flags(bob, ana) & kIncoming));
+    CHECK(ana.list.codes.size() == 1);
+    CHECK(!ana.list.contacts.count(bob.id));
+
+    // A new code kills the old one.
+    const std::string old = eve.list.my_code;
+    eve.list.Run("newcode", w.now);
+    w.Round();
+    CHECK(eve.list.my_code != old);
+    ana.list.codes.clear();
+    ana.list.Run("add " + old, w.now);
+    w.Round();
+    CHECK(!ana.list.contacts.count(eve.id));
+
+    // Same room: listed as recent, addable by name.
+    eve.member.room = ana.member.room;
+    w.Round();
+    CHECK(ana.list.recents.count(eve.id) == 1);
+    ana.list.Run("add Eve", w.now);
+    w.Round();
+    CHECK(Flags(eve, ana) & kIncoming);
+
+    // A guest in the room is a recent player nobody can add.
+    {
+        Member guest;
+        guest.id.fill(77);
+        guest.nick = "Visitor";
+        guest.room = ana.member.room;
+        guest.guest = true;
+        std::vector<Member> online = w.Online();
+        online.push_back(guest);
+        for (const auto& body : ana.list.BuildSync(++ana.seq)) w.service.Sync(ana.id, body.data(), body.size(), w.now);
+        for (const auto& body : w.service.State(ana.id, online, w.now)) ana.list.TakeState(body.data(), body.size(), w.now);
+        CHECK(ana.list.recents.count(guest.id) && ana.list.recents.at(guest.id).guest);
+        CHECK(ana.list.Act("add", guest.id, w.now).reply.find("guest") != std::string::npos);
+        CHECK(!ana.list.contacts.count(guest.id));
+    }
+
+    // Presence reaches a friend, unless switched off; an old sync is refused.
+    {
+        Player cid, dee;
+        World v;
+        v.Join(cid, "Cid", 41, 1, 0);
+        v.Join(dee, "Dee", 42, 2, 0);
+        cid.list.contacts[dee.id] = {Kind::kFriend, "Dee", false, 0, 0};
+        dee.list.contacts[cid.id] = {Kind::kFriend, "Cid", false, 0, 0};
+        dee.list.activity = Activity::kRace;
+        dee.list.car = "Nissan GT-R";
+        v.Round();
+        CHECK(cid.list.live.at(dee.id).activity == Activity::kRace);
+        CHECK(cid.list.live.at(dee.id).car == "Nissan GT-R");
+        dee.list.Run("presence off", v.now);
+        v.Round();
+        CHECK(cid.list.live.at(dee.id).activity == Activity::kUnknown);
+        CHECK(cid.list.live.at(dee.id).car.empty());
+        const auto old = dee.list.BuildSync(1);
+        CHECK(!v.service.Sync(dee.id, old[0].data(), old[0].size(), v.now));
+    }
+
+    // Signed by the key that is the id, and by no other.
+    {
+        uint8_t seed[32] = {5}, secret[64], pub[32];
+        crypto_eddsa_key_pair(secret, pub, seed);
+        std::vector<uint8_t> body = {1, 2, 3};
+        SignBody(kSync, body, secret);
+        CHECK(body.size() == 3 + kSigSize);
+        CHECK(CheckBody(kSync, body.data(), body.size(), pub));
+        CHECK(!CheckBody(kAction, body.data(), body.size(), pub));
+        body[0] ^= 1;
+        CHECK(!CheckBody(kSync, body.data(), body.size(), pub));
+    }
+
+    // Requests are limited per key.
+    {
+        Service s;
+        List list;
+        Id me{};
+        me.fill(9);
+        for (uint8_t i = 0; i < 20; ++i) {
+            Id other{};
+            other.fill(static_cast<uint8_t>(100 + i));
+            list.contacts[other] = {Kind::kPendingOut, "x", false, 0, 0};
+        }
+        std::vector<Member> online;
+        Member mine;
+        mine.id = me;
+        online.push_back(mine);
+        std::vector<Id> others;
+        for (const auto& [id, c] : list.contacts) {
+            List quiet;
+            for (const auto& body : quiet.BuildSync(1)) s.Sync(id, body.data(), body.size(), 1);
+            Member m;
+            m.id = id;
+            online.push_back(m);
+            others.push_back(id);
+        }
+        for (const auto& body : list.BuildSync(1)) s.Sync(me, body.data(), body.size(), 1);
+        int got = 0;
+        for (const Id& id : others)
+            for (const auto& body : s.State(id, online, 1)) got += body[offsetof(StateHead, count)] != 0;
+        CHECK(got == Service::kRequestsPerHour);
+    }
+
+    // Garbage is refused.
+    const uint8_t junk[64] = {0xFF};
+    CHECK(!w.service.Sync(eve.id, junk, sizeof(junk), w.now));
+    ReplyBody r{};
+    CHECK(!w.service.Action(eve.id, junk, 3, w.Online(), w.now, r));
+    CHECK(ana.list.TakeState(junk, sizeof(junk), w.now).empty());
+
+    // The file comes back as it was written.
+    const auto file = std::filesystem::temp_directory_path() / "larecomp_friends_test.v1";
+    bob.list.contacts[eve.id] = {Kind::kFriend, "Name With Space", true, 5, 6};
+    CHECK(bob.list.Save(file));
+    CHECK(bob.list.Save(file));  // replaces
+    List loaded;
+    loaded.Load(file);
+    CHECK(loaded.contacts.size() == bob.list.contacts.size());
+    CHECK(loaded.contacts[eve.id].nick == "Name With Space" && loaded.contacts[eve.id].favorite);
+    CHECK(loaded.code_epoch == bob.list.code_epoch);
+    std::filesystem::remove(file);
+
+    std::printf("%d checks, %d failed\n", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}
