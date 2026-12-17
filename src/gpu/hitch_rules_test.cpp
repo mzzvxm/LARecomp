@@ -224,6 +224,9 @@ void TestMetalSlowPass() {
   CHECK(!ShouldCapture(39999, 30000));
   CHECK(!ShouldCapture(100000, 29999));
   CHECK(ShouldCapture(40000, 30000));
+  using mcla::gpu::metal_hitch_sampler::ShouldReportFrame;
+  CHECK(!ShouldReportFrame(99999));
+  CHECK(ShouldReportFrame(100000));
   mcla::gpu::metal_pass_hitch::Passes passes(3);
   passes.Add(0, 4);
   passes.Add(1, 3);
