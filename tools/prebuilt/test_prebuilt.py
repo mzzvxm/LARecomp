@@ -556,6 +556,25 @@ class Fixture(unittest.TestCase):
         with patch('checks.subprocess.run', side_effect=fake_run):
             checks.check_bitcode_paths(archive, ['member.o'], 'llvm-ar', 'llvm-dis')
 
+    def test_bitcode_member_disassembly_allows_a_joined_folder_name(self):
+        archive = self.root / 'archive.a'
+        archive.write_bytes(b'archive')
+
+        def run_with(literal):
+            def fake_run(command, cwd, **kwargs):
+                if command[1] == 'xN':
+                    (Path(cwd) / command[4]).write_bytes(b'BC\xc0\xde')
+                    return subprocess.CompletedProcess(command, 0, stdout=b'', stderr=b'')
+                return subprocess.CompletedProcess(command, 0, stdout=b'@.str = c"' + literal + b'\\00"\n', stderr=b'')
+            with patch('checks.subprocess.run', side_effect=fake_run):
+                checks.check_bitcode_paths(archive, ['member.o'], 'llvm-ar', 'llvm-dis')
+
+        run_with(b'/files/')
+        for leaking in (b'/files/x', b'/home/test-user/', b'see /files/ here'):
+            with self.subTest(literal=leaking):
+                with self.assertRaisesRegex(ValueError, 'absolute path'):
+                    run_with(leaking)
+
     def test_bitcode_member_disassembly_allows_dollar_rooted_game_paths(self):
         archive = self.root / 'archive.a'
         archive.write_bytes(b'archive')
