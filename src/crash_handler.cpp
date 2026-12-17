@@ -28,6 +28,7 @@ bool CrashDialogSuppressed() {
 #endif
 #include <windows.h>
 #include <dbghelp.h>
+#include <tlhelp32.h>
 
 #include <csignal>
 #include <cstdio>
@@ -259,6 +260,26 @@ void OnPureCall() {
 }
 
 }  // namespace
+
+void LogAllThreadStacks(const char* reason) {
+    std::unique_lock<std::mutex> lock(g_sym_mtx, std::try_to_lock);
+    if (!lock.owns_lock()) return;  // a crash report is being written: it has the stacks it needs
+
+    LARECOMP_CRASH_ERROR("[threads] {} (build {})", reason, larecomp::kBuildId);
+
+    const DWORD self = GetCurrentThreadId();
+    const DWORD pid = GetCurrentProcessId();
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snap != INVALID_HANDLE_VALUE) {
+        THREADENTRY32 te{};
+        te.dwSize = sizeof(te);
+        for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te))
+            if (te.th32OwnerProcessID == pid && te.th32ThreadID != self)
+                LARECOMP_CRASH_ERROR("[threads] t{}", te.th32ThreadID);
+        CloseHandle(snap);
+    }
+    FlushLogs();
+}
 
 void InstallCrashLogger() {
     static bool installed = false;
@@ -674,6 +695,10 @@ void NoteProcessExiting() {}
 
 #endif  // __linux__ / __APPLE__
 
+#endif
+
+#if !defined(_WIN32)
+void LogAllThreadStacks(const char*) {}
 #endif
 
 void ConfigureWindowlessCrashPolicy(bool windowless) {
