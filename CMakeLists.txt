@@ -366,6 +366,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/modloader/objmesh.cpp
     src/mc_engine/modloader/gltf.cpp
     src/mc_engine/modloader/rsc5.cpp
+    src/mc_engine/modloader/placement_repair.cpp
     src/mc_engine/modloader/texture.cpp
     src/mc_engine/modloader/content_merge.cpp
     src/mc_engine/modloader/gtr_restore.cpp
