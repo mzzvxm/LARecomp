@@ -17,6 +17,7 @@
 #include <utility>
 
 #include "lzx_encode.h"
+#include "rsc5_placement.h"
 
 namespace mc::modloader {
 
@@ -1561,11 +1562,31 @@ bool ParseRsc5Header(const std::vector<uint8_t>& file, Rsc5Resource& out,
 }
 
 bool BuildRsc5File(Rsc5Resource& resource, std::vector<uint8_t>& out_file,
-                   uint32_t& out_flag, std::string& error) {
+                   uint32_t& out_flag, std::string& error, bool require_placeable) {
     size_t expected = static_cast<size_t>(resource.virtual_size) + resource.physical_size;
     if (resource.data.size() != expected) {
         error = "resource payload does not match its segment sizes";
         return false;
+    }
+
+    // A flag the game cannot map in full is not packed: the chunk table it
+    // builds is short, and a pointer into the missing tail stops it in its
+    // fixup. See rsc5_placement.h.
+    if (require_placeable) {
+        const SegmentPlacement segments[2] = {PlaceVirtualSegment(resource.flag),
+                                              PlacePhysicalSegment(resource.flag)};
+        for (int which = 0; which < 2; ++which) {
+            const SegmentPlacement& placement = segments[which];
+            if (placement.complete()) continue;
+            char reason[192];
+            std::snprintf(reason, sizeof reason,
+                          "flag %#010x: the game maps %llu of the %llu bytes of the %s segment",
+                          resource.flag, static_cast<unsigned long long>(placement.mapped),
+                          static_cast<unsigned long long>(placement.declared),
+                          which == 0 ? "virtual" : "physical");
+            error = reason;
+            return false;
+        }
     }
 
     // There is no upper budget on how long the file may be, and the padding
@@ -1643,11 +1664,14 @@ bool BuildRsc5File(Rsc5Resource& resource, std::vector<uint8_t>& out_file,
 
 bool EncodeSegmentSize(uint32_t size, uint32_t& mantissa, uint32_t& shift,
                        uint32_t preferred_shift) {
+    // The count is the smallest one, at or above what was asked for, that the
+    // game maps in full (rsc5_placement.h): a size it would map short is bumped
+    // to the next one it does not, and the caller pads to the size that comes
+    // back (mantissa << (shift + 8)).
     auto try_shift = [&](uint32_t candidate) {
         if (candidate < 3 || candidate > 15) return false;
-        const uint32_t unit = 1u << (candidate + 8);
-        const uint32_t count = (size + unit - 1) / unit;
-        if (count > 0x7FFu) return false;
+        uint32_t count = 0;
+        if (!SmallestPlaceableMantissa(size, candidate, count)) return false;
         mantissa = count;
         shift = candidate;
         return true;
@@ -4236,17 +4260,17 @@ bool SetPhysicalPageShift(Rsc5Resource& resource, uint32_t shift, std::string& e
         return false;
     }
     const uint32_t unit = 256u << shift;
-    const uint64_t pages = (uint64_t(resource.physical_size) + unit - 1) / unit;
-    if (pages > 0x7FF) {
+    // Rounded up to a page count the game maps in full, not only to a page.
+    uint32_t pages = 0;
+    if (!SmallestPlaceableMantissa(resource.physical_size, shift, pages)) {
         error = "a page of " + std::to_string(unit) + " cannot express " +
                 std::to_string(resource.physical_size) + " bytes";
         return false;
     }
-    const uint32_t encoded = static_cast<uint32_t>(pages) * unit;
+    const uint32_t encoded = pages * unit;
     resource.data.resize(static_cast<size_t>(resource.virtual_size) + encoded, 0);
     resource.physical_size = encoded;
-    resource.flag = (resource.flag & ~0x3FFF8000u) | (shift << 26) |
-                    (static_cast<uint32_t>(pages) << 15);
+    resource.flag = (resource.flag & ~0x3FFF8000u) | (shift << 26) | (pages << 15);
     return true;
 }
 
@@ -4256,19 +4280,21 @@ bool SetVirtualPageShift(Rsc5Resource& resource, uint32_t shift, std::string& er
         return false;
     }
     const uint32_t unit = 256u << shift;
-    const uint64_t pages = (uint64_t(resource.virtual_size) + unit - 1) / unit;
-    if (pages == 0 || pages > 0x7FF) {
+    // Rounded up to a page count the game maps in full, not only to a page.
+    uint32_t pages = 0;
+    if (resource.virtual_size == 0 ||
+        !SmallestPlaceableMantissa(resource.virtual_size, shift, pages)) {
         error = "a page of " + std::to_string(unit) + " cannot express " +
                 std::to_string(resource.virtual_size) + " bytes";
         return false;
     }
-    const uint32_t encoded = static_cast<uint32_t>(pages) * unit;
+    const uint32_t encoded = pages * unit;
     if (encoded > resource.virtual_size) {
         resource.data.insert(resource.data.begin() + resource.virtual_size,
                              encoded - resource.virtual_size, 0);
     }
     resource.virtual_size = encoded;
-    resource.flag = (resource.flag & ~0x7FFFu) | (shift << 11) | static_cast<uint32_t>(pages);
+    resource.flag = (resource.flag & ~0x7FFFu) | (shift << 11) | pages;
     return true;
 }
 

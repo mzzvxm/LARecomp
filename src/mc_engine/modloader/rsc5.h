@@ -54,6 +54,11 @@ bool ParseRsc5Header(const std::vector<uint8_t>& file, Rsc5Resource& out,
 // always a whole number of 2048-byte sectors. `preferred_shift` is tried first,
 // which lets a grown segment keep the page class the original resource used
 // instead of silently switching to a finer one.
+//
+// The size that comes back (mantissa << (shift + 8)) is the smallest at or above
+// the one asked for that the game maps in full (rsc5_placement.h). A size it
+// would map short -- at shift 3, a count of 3 modulo 4 -- comes back as the next
+// one it maps in full, and the caller pads to what comes back, not to what it asked.
 // A mantissa is a page count, and there was a moment where that looked like a
 // budget: sub_821BC140 walks a chunk array at +8 of the request with its count
 // at +1540, twelve bytes an entry, which reads as a ceiling of 127. It is not
@@ -72,8 +77,12 @@ bool EncodeSegmentSize(uint32_t size, uint32_t& mantissa, uint32_t& shift,
 // the payload straight after the 12-byte header -- see the implementation for
 // why the streamer cannot take more than one stored frame. `out_flag` is what
 // the archive entry must carry.
+//
+// A resource whose flag describes a segment the game cannot map in full is
+// refused, with the sizes in `error` (rsc5_placement.h), unless `require_placeable`
+// is false.
 bool BuildRsc5File(Rsc5Resource& resource, std::vector<uint8_t>& out_file,
-                   uint32_t& out_flag, std::string& error);
+                   uint32_t& out_flag, std::string& error, bool require_placeable = true);
 
 // Appends `bytes` of zeroes to the physical segment and declares it that much
 // larger. Nothing already in the resource moves, and no pointer changes.
@@ -138,7 +147,8 @@ bool RoundVirtualToBlock(Rsc5Resource& resource, std::string& error);
 // up to a whole number of pages. Every virtual address is unchanged -- only the
 // flag and the bytes after the end move -- and the point is the block size:
 // coarser pages mean bigger blocks, and a buffer that has to be contiguous can
-// only be as big as a block. Use before rewriting geometry, not after.
+// only be as big as a block. Use before rewriting geometry, not after. The
+// padding goes up to a page count the game maps in full, not only to a page.
 bool SetVirtualPageShift(Rsc5Resource& resource, uint32_t shift, std::string& error);
 
 // The same three for the physical segment, where a wheel keeps its buffers.
