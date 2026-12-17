@@ -651,6 +651,11 @@ void TestMath() {
     const ParseResult plain = ParseScene("scene a\nend 10\n");
     CheckNum(WorldTimeAt(plain.scene, 7.25), 7.25, "no time scale track: the scene's own time");
     CheckNum(WorldTimeAt(plain.scene, -1), 0.0, "negative time");
+    CheckNum(PathWorldTimeAt(plain.scene, 7.0, 1.0 / 60.0, true), 7.0 + 1.0 / 60.0, "a pinned route pose matches the next visible playback update", 1e-9);
+    CheckNum(PathWorldTimeAt(plain.scene, 7.0, 1.0 / 60.0, false), 7.0, "an unpinned route pose uses the current scene time", 1e-9);
+    CheckNum(PathWorldTimeAt(plain.scene, 7.0, 0.0, true), 7.0, "without a fixed step a pin has no route-time offset", 1e-9);
+    CheckNum(PathWorldTimeAt(plain.scene, 10.0, 1.0 / 60.0, true), 10.0, "the final pinned pose does not extrapolate past the scene end", 1e-9);
+    CheckNum(PathWorldTimeAt(pr.scene, 7.0, 1.0 / 60.0, true), WorldTimeAt(pr.scene, 7.0 + 1.0 / 60.0), "a pinned route pose honors the time-scale track", 1e-9);
     // scrub
     const ParseResult exact = ParseScene("scene a\nworld traffic off peds off\nat 0 car p1 path a.route\nend 10\n");
     Check(ScrubbableAt(exact.scene, 3).scrubbable, "traffic and peds off, kinematic car: exact");

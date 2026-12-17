@@ -117,8 +117,9 @@ constexpr bool SceneHoldPausesClock(SceneClock::State state, bool staged_load) {
 
 // Hold the scene clock and optionally request the game's simulation pause. Play releases both and drops a seek's pin.
 void SceneHold(bool hold, bool freeze_world = true);
-// Pins the clock at `t` (0 to the scene's end), held and frozen: exact for the camera, kinematic cars, the hour and the other tracks that are functions of the
-// time. A scene that has ended is run again first (its cars are made again).
+// Pins the clock at `t` (0 to the scene's end), held and frozen: exact for the camera, hour and other tracks that are functions of time. With a fixed step,
+// kinematic cars use the post-update route pose visible during normal playback at `t`; physical history is not rewound. A scene that has ended is run again first
+// (its cars are made again).
 void SceneSeekTo(double t, bool freeze_world = true);
 // While held: lets this many updates run (the clock moves by their steps, the world runs), then holds again. Exact steps need a fixed step (mcla_fixed_step_fps).
 void SceneStepUpdates(int updates);

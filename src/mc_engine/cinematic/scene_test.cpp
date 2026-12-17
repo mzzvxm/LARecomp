@@ -134,6 +134,15 @@ void TestDirectorHoldReaders() {
           "the cockpit mirror ignores the Director hold and yields to the game pause menu");
 }
 
+void TestPinnedPathPoseReader() {
+    const std::string cars = ReadSceneSource("cars.cpp");
+    Check(RuntimeBlockHas(cars, "void ApplierApply(const Scene& scene, double t)", "void ApplierEnd()", "PathWorldTimeAt(") &&
+              RuntimeBlockCount(cars, "void ApplierApply(const Scene& scene, double t)", "void ApplierEnd()", "g.dir.RequirePlacements();") == 3 &&
+              RuntimeBlockHas(cars, "void ApplierApply(const Scene& scene, double t)", "void ApplierEnd()",
+                          "g.was_transport_pinned && (transport.pending_steps > 0 || !transport.held)"),
+          "pinned route poses match playback, and the first step or play update after a pin counts once");
+}
+
 // The first diagnostic whose message holds `part`, or null.
 const Diagnostic* Find(const ParseResult& r, const std::string& part) {
     for (const Diagnostic& d : r.diagnostics) {
@@ -851,8 +860,8 @@ void TestPauseControl() {
              "play publishes the normal timer scale before its first update");
 
     WorldPauseLease lease;
-    Check(PauseManagerCode(WorldPauseRequest::kPauseSimulation) == 1, "world hold dispatches the game's full simulation pause callbacks");
-    Check(PauseManagerCode(WorldPauseRequest::kResumeSimulation) == 2, "play dispatches the matching full simulation resume callbacks");
+    Check(PauseManagerCode(WorldPauseRequest::kPauseSimulation) == 1, "world hold dispatches the game's full simulation pause request");
+    Check(PauseManagerCode(WorldPauseRequest::kResumeSimulation) == 2, "play dispatches the matching full simulation resume request");
     Check(PauseManagerCode(WorldPauseRequest::kFrameAdvance) == 6, "step keeps the game's FrameAdvance request");
     Check(PauseManagerCode(WorldPauseRequest::kYieldToGamePause) == 0, "yielding a pause lease queues no game-manager request");
     Check(lease.Request(true, true, false, false, 0) == WorldPauseRequest::kPauseSimulation, "the first frozen update requests PauseSimulation");
@@ -1273,6 +1282,7 @@ int main(int argc, char** argv) {
     TestPauseControl();
     TestRuntimePauseCallSites();
     TestDirectorHoldReaders();
+    TestPinnedPathPoseReader();
     TestCursor();
     TestClock();
     TestReload();

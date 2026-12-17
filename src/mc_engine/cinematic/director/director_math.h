@@ -38,6 +38,9 @@ void LookAtAngles(const double from[3], const double to[3], double* yaw, double*
 // The world time the scene's time t stands for: the integral of the scene's time scale track from 0 to t (a scene with none: t). A car on a route is a closed
 // form of THIS time, so a scrub lands where a run would have been. Steps of `step` seconds.
 double WorldTimeAt(const Scene& scene, double t, double step = 1.0 / 240.0);
+// The route pose used while the scene clock is pinned: a running update applies the car pose before its timer advances the scene clock, so the visible pose at
+// scene time t is one fixed update ahead of WorldTimeAt(t). With no fixed step or an unpinned clock, use the authored time directly.
+double PathWorldTimeAt(const Scene& scene, double t, double fixed_step, bool pinned);
 
 // Whether a seek to the scene's time `t` is exact, and if not why: no brain-mode car, no traffic, no peds in the scene at that time.
 struct ScrubInfo {

@@ -38,7 +38,7 @@ inline constexpr bool SceneUpdateBlockedByGamePause(bool manager_paused, bool sc
     return manager_paused && (!scene_owns_pause || pause_menu_open);
 }
 
-// The Director uses the game's full simulation pause callbacks without opening its pause menu.
+// The Director requests the game's full simulation pause without opening its pause menu.
 constexpr uint32_t PauseManagerCode(WorldPauseRequest request) {
     switch (request) {
         case WorldPauseRequest::kPauseSimulation: return 1;

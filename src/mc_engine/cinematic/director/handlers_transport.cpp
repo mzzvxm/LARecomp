@@ -72,7 +72,6 @@ void RegisterTransport() {
                 !larecomp::settings::mcla_scene_seed_each_frame.Get()) {
                 return r.Fail(ErrorCode::kRefused, "scene.freeze needs Director-owned time and per-update scene seeding");
             }
-            // The state log records ambient-car and pedestrian positions, but not individual particles; verify particle behavior with a visible plume.
             SceneSeekTo(t);
             r.Done(internal::TransportJson());
         },
@@ -182,7 +181,7 @@ void RegisterTransport() {
             res.Set("settled", false);
             ReplyWhenSettled(req, r, std::move(res), settle);
         },
-        MakeSchema("transport", "pin the clock at t with the world frozen: exact for the camera, kinematic cars, hour, weather, hud and split",
+        MakeSchema("transport", "pin the clock at t with the world frozen: exact for the camera, hour, weather, hud and split; with a fixed step, kinematic cars show the post-update route pose visible during playback at t",
                    {Arg("t", ArgType::kNumber, true, "scene seconds"), Arg("settle_frames", ArgType::kInt, false, "default 20: updates to wait for with wait:settled")},
                    "{t, paused, frozen, scrubbable, scrub_hint, settled}"));
 
