@@ -5,6 +5,8 @@
 //   old-encoder     EncodeSegmentSize as it was: the finest page that holds the size, whether or not the game maps it in full
 //   old-build       BuildRsc5File as it was: it packs whatever flag it is given
 //   old-logger      the fixup log's reading of the chunk table as it was: entries from +0, never stopping at the counts
+//   repair-flag     the repair pads the data but leaves the flag as it was
+//   repair-front    the repair puts the zeros at the start of the segment, which moves every pointer in it
 // The plain run also asks every planted version to fail, so a rule check that cannot tell it from the real one fails the run.
 
 #include <algorithm>
@@ -16,8 +18,12 @@
 #include <vector>
 
 #include "fixup_table.h"
+#include "lzx_encode.h"
+#include "placement_repair.h"
 #include "rsc5.h"
+#include "rpf3.h"
 #include "rsc5_placement.h"
+#include "xcompress.h"
 
 using namespace mc::modloader;
 
@@ -35,6 +41,11 @@ bool g_quiet = false;  // the planted run inside the plain run: its failures are
       if (!g_quiet) std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);  \
     }                                                              \
   } while (0)
+
+// A check that the rest of the block cannot go on without (it reads what the check found): leaves the do-while it is in.
+#define REQUIRE(cond) \
+  CHECK(cond);        \
+  if (!(cond)) break
 
 using PlaceFn = std::function<SegmentPlacement(uint32_t mantissa, uint32_t shift)>;
 
@@ -420,9 +431,272 @@ void CheckLoggerReport() {
   CHECK(!DescribeFixupTable(nullptr, 0, kFaultAddress).readable);
 }
 
+// ---- the repair: pad the segments the game maps short, move nothing ----
+
+constexpr uint32_t kRsc5Magic = 0x05435352u;
+constexpr uint32_t kMarker = 0x0FF512EFu;
+
+void PutBE32(std::vector<uint8_t>& out, uint32_t value) {
+  for (int shift = 24; shift >= 0; shift -= 8) out.push_back(static_cast<uint8_t>(value >> shift));
+}
+
+uint32_t GetBE32(const std::vector<uint8_t>& bytes, size_t at) { return FixupBe32(&bytes[at]); }
+
+// A resource's segments with a recognisable content: every word of the virtual segment is its own address, and a
+// pointer to the 0x7820 byte (the offset the tester's game stopped at) sits at offset 0x100.
+std::vector<uint8_t> Payload(size_t virtual_bytes, size_t physical_bytes) {
+  std::vector<uint8_t> out;
+  for (size_t at = 0; at < virtual_bytes; at += 4) PutBE32(out, 0x50000000u + static_cast<uint32_t>(at));
+  for (size_t at = 0; at < physical_bytes; at += 4) PutBE32(out, 0x60000000u + static_cast<uint32_t>(at));
+  if (virtual_bytes > 0x7820) {
+    out[0x100] = 0x50;
+    out[0x101] = 0x00;
+    out[0x102] = 0x78;
+    out[0x103] = 0x20;
+  }
+  return out;
+}
+
+// The file as the archive holds a compressed resource: RSC5 header with the XCompress marker and the stream length,
+// then the stream.
+std::vector<uint8_t> CompressedFile(uint32_t flag, uint32_t type, const std::vector<uint8_t>& payload) {
+  const std::vector<uint8_t> stream = LzxEncodeStored(payload.data(), payload.size());
+  std::vector<uint8_t> file;
+  PutBE32(file, kRsc5Magic);
+  PutBE32(file, type);
+  PutBE32(file, flag);
+  PutBE32(file, kMarker);
+  PutBE32(file, static_cast<uint32_t>(stream.size()));
+  file.insert(file.end(), stream.begin(), stream.end());
+  return file;
+}
+
+// And an uncompressed one: twelve bytes of header, then the segments.
+std::vector<uint8_t> UncompressedFile(uint32_t flag, uint32_t type, const std::vector<uint8_t>& payload) {
+  std::vector<uint8_t> file;
+  PutBE32(file, kRsc5Magic);
+  PutBE32(file, type);
+  PutBE32(file, flag);
+  file.insert(file.end(), payload.begin(), payload.end());
+  return file;
+}
+
+// The segments of a repaired file, whichever shape it came back in.
+bool Segments(const std::vector<uint8_t>& file, uint32_t flag, std::vector<uint8_t>& out) {
+  const uint64_t total = PlaceVirtualSegment(flag).declared + PlacePhysicalSegment(flag).declared;
+  if (file.size() < 12 || GetBE32(file, 0) != kRsc5Magic || GetBE32(file, 8) != flag) return false;
+  if (flag & 0x40000000u) {
+    if (file.size() <= 20 || GetBE32(file, 12) != kMarker || GetBE32(file, 16) != file.size() - 20) return false;
+    return LzxDecompress(file.data() + 20, file.size() - 20, out, static_cast<size_t>(total));
+  }
+  if (file.size() != 12 + total) return false;
+  out.assign(file.begin() + 12, file.end());
+  return true;
+}
+
+using RepairFn = std::function<PlacementRepair(std::vector<uint8_t>&, uint32_t&, uint32_t, std::string&)>;
+
+// Planted defect: the data is padded but the flag keeps declaring the old size.
+PlacementRepair RepairKeepsFlag(std::vector<uint8_t>& file, uint32_t& flag, uint32_t type, std::string& error) {
+  const uint32_t old_flag = flag;
+  const PlacementRepair result = RepairResourcePlacement(file, flag, type, error);
+  flag = old_flag;
+  return result;
+}
+
+// Planted defect: the zeros go in front of the virtual segment, so every virtual pointer is off by the padding.
+PlacementRepair RepairPadsFront(std::vector<uint8_t>& file, uint32_t& flag, uint32_t type, std::string& error) {
+  const SegmentPlacement v = PlaceVirtualSegment(flag);
+  uint32_t mantissa = 0, shift = 0;
+  Rsc5Resource resource;
+  resource.type = type;
+  resource.flag = flag;
+  resource.virtual_size = static_cast<uint32_t>(v.declared);
+  resource.physical_size = static_cast<uint32_t>(PlacePhysicalSegment(flag).declared);
+  // Only a compressed file with a short virtual segment is padded wrongly; the rest is the real repair.
+  if (!(flag & 0x40000000u) || file.size() <= 20 || v.complete() ||
+      !LzxDecompress(file.data() + 20, file.size() - 20, resource.data,
+                     size_t(resource.virtual_size) + resource.physical_size) ||
+      !SmallestPlaceableEncoding(v.declared, v.shift, mantissa, shift)) {
+    return RepairResourcePlacement(file, flag, type, error);
+  }
+  const uint32_t padded = static_cast<uint32_t>(SegmentBytes(mantissa, shift));
+  resource.data.insert(resource.data.begin(), padded - resource.virtual_size, 0);
+  resource.virtual_size = padded;
+  resource.flag = (flag & ~0x7FFFu) | (shift << 11) | mantissa;
+  std::vector<uint8_t> packed;
+  uint32_t packed_flag = 0;
+  if (!BuildRsc5File(resource, packed, packed_flag, error)) return PlacementRepair::kRefused;
+  file = packed;
+  flag = packed_flag;
+  return PlacementRepair::kRepaired;
+}
+
+void CheckRepair(const RepairFn& repair) {
+  // The tester's case: a compressed resource of 0x7C00 virtual bytes, a pointer at 0x7820. It comes back at 0x8000
+  // bytes (flag 0xc0001020), the old bytes first and zeros after, nothing moved.
+  do {
+    const uint32_t original = 0xC000101Fu;
+    const std::vector<uint8_t> payload = Payload(0x7C00, 0);
+    std::vector<uint8_t> file = CompressedFile(original, 63, payload);
+    uint32_t flag = original;
+    std::string error;
+    CHECK(repair(file, flag, 63, error) == PlacementRepair::kRepaired);
+    CHECK(flag == 0xC0001020u);
+    CHECK(FlagPlaceable(flag));
+    std::vector<uint8_t> segments;
+    REQUIRE(Segments(file, flag, segments));
+    REQUIRE(segments.size() == 0x8000);
+    CHECK(std::equal(payload.begin(), payload.end(), segments.begin()));
+    CHECK(std::all_of(segments.begin() + 0x7C00, segments.end(), [](uint8_t b) { return b == 0; }));
+    CHECK(segments.size() > 0x7820 && GetBE32(segments, 0x100) == 0x50007820u);  // the pointer is where it was ...
+    CHECK(PlaceVirtualSegment(flag).mapped > 0x7820);                           // ... and its target is mapped
+    CHECK(GetBE32(file, 4) == 63);
+  } while (false);
+
+  // Both segments short, compressed, past one LZX frame: it comes back in the shape the packer picks for that size
+  // (uncompressed, twelve bytes of header), with each segment padded at its own end.
+  do {
+    const uint32_t original = 0xC0000000u | (2u << 26) | (31u << 15) | (2u << 11) | 31u;  // 0x7C00 + 0x7C00
+    const std::vector<uint8_t> payload = Payload(0x7C00, 0x7C00);
+    std::vector<uint8_t> file = CompressedFile(original, 63, payload);
+    uint32_t flag = original;
+    std::string error;
+    CHECK(repair(file, flag, 63, error) == PlacementRepair::kRepaired);
+    CHECK(FlagPlaceable(flag) && PlaceVirtualSegment(flag).declared == 0x8000 &&
+          PlacePhysicalSegment(flag).declared == 0x8000);
+    CHECK((flag & 0xC0000000u) == 0x80000000u && file.size() == 12 + 0x10000);
+    std::vector<uint8_t> segments;
+    REQUIRE(Segments(file, flag, segments));
+    REQUIRE(segments.size() == 0x10000);
+    CHECK(std::equal(payload.begin(), payload.begin() + 0x7C00, segments.begin()));
+    CHECK(std::equal(payload.begin() + 0x7C00, payload.end(), segments.begin() + 0x8000));
+    CHECK(std::all_of(segments.begin() + 0x7C00, segments.begin() + 0x8000, [](uint8_t b) { return b == 0; }));
+    CHECK(std::all_of(segments.begin() + 0x8000 + 0x7C00, segments.end(), [](uint8_t b) { return b == 0; }));
+  } while (false);
+
+  // Only the physical segment short, the file uncompressed already.
+  do {
+    const uint32_t original = 0x80000000u | (2u << 26) | (31u << 15) | (2u << 11) | 32u;  // 0x8000 + 0x7C00
+    const std::vector<uint8_t> payload = Payload(0x8000, 0x7C00);
+    std::vector<uint8_t> file = UncompressedFile(original, 6, payload);
+    uint32_t flag = original;
+    std::string error;
+    CHECK(repair(file, flag, 6, error) == PlacementRepair::kRepaired);
+    CHECK(FlagPlaceable(flag) && PlaceVirtualSegment(flag).declared == 0x8000 &&
+          PlacePhysicalSegment(flag).declared == 0x8000);
+    CHECK((flag & 0x7FFu) == 32u && ((flag >> 11) & 0xFu) == 2u);  // the virtual field is untouched
+    std::vector<uint8_t> segments;
+    REQUIRE(Segments(file, flag, segments) && segments.size() == 0x10000);
+    CHECK(std::equal(payload.begin(), payload.end(), segments.begin()));
+    CHECK(GetBE32(file, 4) == 6);
+  } while (false);
+
+  // Sizes the game already maps in full go through untouched, and so does anything that is not a resource.
+  {
+    const std::vector<uint8_t> payload = Payload(0x8000, 0);
+    std::vector<uint8_t> file = CompressedFile(0xC0001810u, 63, payload);
+    const std::vector<uint8_t> before = file;
+    uint32_t flag = 0xC0001810u;
+    std::string error;
+    CHECK(repair(file, flag, 63, error) == PlacementRepair::kUnchanged && file == before && flag == 0xC0001810u);
+    std::vector<uint8_t> plain = {1, 2, 3};
+    flag = 3;
+    CHECK(repair(plain, flag, 0, error) == PlacementRepair::kUnchanged && flag == 3 && plain.size() == 3);
+  }
+
+  // What cannot be repaired is refused and left as it was: a stream that does not decode to the sizes of the flag, a
+  // file cut short, an uncompressed file of the wrong length, a header that is not RSC5.
+  {
+    const std::vector<uint8_t> payload = Payload(0x7C00, 0);
+    const std::vector<uint8_t> good = CompressedFile(0xC000101Fu, 63, payload);
+    std::string error;
+    const auto refused = [&](std::vector<uint8_t> file, uint32_t flag) {
+      const std::vector<uint8_t> before = file;
+      const uint32_t flag_before = flag;
+      error.clear();
+      return repair(file, flag, 63, error) == PlacementRepair::kRefused && file == before && flag == flag_before &&
+             !error.empty();
+    };
+    CHECK(refused(CompressedFile(0xC000101Fu, 63, Payload(0x4000, 0)), 0xC000101Fu));
+    std::vector<uint8_t> cut = good;
+    cut.resize(cut.size() / 2);
+    CHECK(refused(cut, 0xC000101Fu));
+    std::vector<uint8_t> no_length = good;
+    no_length[16] = no_length[17] = no_length[18] = no_length[19] = 0;
+    CHECK(refused(no_length, 0xC000101Fu));
+    std::vector<uint8_t> not_rsc5 = good;
+    not_rsc5[0] = 'X';
+    CHECK(refused(not_rsc5, 0xC000101Fu));
+    CHECK(refused(UncompressedFile(0x8000101Fu, 63, Payload(0x7000, 0)), 0x8000101Fu));  // twelve bytes + 0x7C00 wanted
+  }
+}
+
+// PadToPlaceable on its own, and the resource gate of the writer.
+void CheckPadAndGate() {
+  Rsc5Resource resource;
+  resource.type = 63;
+  resource.flag = 0x8000101Fu;
+  resource.virtual_size = 0x7C00;
+  resource.data = Payload(0x7C00, 0);
+  std::string error;
+  CHECK(PadToPlaceable(resource, error));
+  CHECK(resource.virtual_size == 0x8000 && resource.flag == 0x80001020u && resource.data.size() == 0x8000);
+  CHECK(PadToPlaceable(resource, error) && resource.flag == 0x80001020u);  // already mapped in full: no change
+  Rsc5Resource disagree = resource;
+  disagree.virtual_size = 0x7000;
+  CHECK(!PadToPlaceable(disagree, error) && !error.empty());
+
+  // The gate sees every resource the writer is given and no plain file; it may change what is kept or leave it out.
+  Rpf3Writer writer;
+  std::vector<std::string> seen;
+  writer.SetResourceGate([&](const std::string& path, std::vector<uint8_t>& data, uint32_t& flag, uint32_t type) {
+    seen.push_back(path);
+    if (path.find("refuse") != std::string::npos) return false;
+    if (path.find("pad") != std::string::npos) {
+      data.push_back(9);
+      flag |= 0x1;
+    }
+    (void)type;
+    return true;
+  });
+  std::vector<Rpf3Step> journal;
+  writer.SetJournal(&journal);
+
+  const uint32_t resource_flag = 0x80000000u | 0x40u;
+  CHECK(writer.Add("a/plain.bin", {1, 2, 3}, 3, 0).added);
+  CHECK(seen.empty());  // a plain file does not reach the gate
+  const Rpf3Added padded = writer.Add("a/pad.xrsc", {1, 2}, resource_flag, 63);
+  CHECK(padded && padded.flag == (resource_flag | 1) && padded.size == 3);
+  CHECK(!writer.Add("a/refuse.xrsc", {1}, resource_flag, 63) && writer.size() == 2);
+  const Rpf3Added hashed = writer.AddHashed("a/pad_h.xrsc", 0x1234, {7}, resource_flag, 63);
+  CHECK(hashed && hashed.size == 2);
+  CHECK(!writer.AddHashed("a/refuse_h.xrsc", 0x1235, {7}, resource_flag, 63) && writer.size() == 3);
+  CHECK(writer.Replace("a/pad.xrsc", {5}, resource_flag));                   // the gate pads it again
+  std::vector<uint8_t> kept;
+  CHECK(writer.Read("a/pad.xrsc", kept) && kept == (std::vector<uint8_t>{5, 9}));
+  // A refusing gate keeps the old payload on a Replace.
+  Rpf3Writer other;
+  other.Add("b/keep.xrsc", {1}, resource_flag, 63);
+  other.SetResourceGate([](const std::string&, std::vector<uint8_t>&, uint32_t&, uint32_t) { return false; });
+  CHECK(!other.Replace("b/keep.xrsc", {2}, resource_flag));
+  CHECK(other.Read("b/keep.xrsc", kept) && kept == (std::vector<uint8_t>{1}));
+
+  // The journal keeps what the gate made of each entry, so a replay does not need the gate again.
+  size_t adds = 0;
+  for (const Rpf3Step& step : journal) {
+    if (step.kind == Rpf3Step::Kind::kAdd && step.path == "a/pad.xrsc") {
+      CHECK(step.data == (std::vector<uint8_t>{1, 2, 9}) && step.flag == (resource_flag | 1));
+      ++adds;
+    }
+  }
+  CHECK(adds == 1);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+  std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash must not eat the lines before it
   std::string plant;
   for (int i = 1; i < argc; ++i) {
     if (std::strcmp(argv[i], "--plant") == 0 && i + 1 < argc) plant = argv[++i];
@@ -436,6 +710,10 @@ int main(int argc, char** argv) {
     CheckBuild(false);
   } else if (plant == "old-logger") {
     CheckLogger(ReadFromZero);
+  } else if (plant == "repair-flag") {
+    CheckRepair(RepairKeepsFlag);
+  } else if (plant == "repair-front") {
+    CheckRepair(RepairPadsFront);
   } else if (!plant.empty()) {
     std::printf("unknown planted defect '%s'\n", plant.c_str());
     return 2;
@@ -448,6 +726,10 @@ int main(int argc, char** argv) {
     CheckSegmentRoutes();
     CheckLogger(ReadRight);
     CheckLoggerReport();
+    CheckRepair([](std::vector<uint8_t>& file, uint32_t& flag, uint32_t type, std::string& error) {
+      return RepairResourcePlacement(file, flag, type, error);
+    });
+    CheckPadAndGate();
 
     // Today's encoder writes 512 of those 2047 sizes as a flag the game maps short (counted on its own by the notes'
     // script); the planted defects have to be told apart from the real thing.
@@ -468,6 +750,8 @@ int main(int argc, char** argv) {
         {"old-encoder", [] { CheckEncoder(EncodeLikeToday); }},
         {"old-build", [] { CheckBuild(false); }},
         {"old-logger", [] { CheckLogger(ReadFromZero); }},
+        {"repair-flag", [] { CheckRepair(RepairKeepsFlag); }},
+        {"repair-front", [] { CheckRepair(RepairPadsFront); }},
     };
     for (const auto& defect : planted) {
       const int before = g_failed;
