@@ -154,6 +154,73 @@ void TestThreads() {
     CHECK(ring.Count() >= 1000);
 }
 
+// A reader on the slots the writer is about to overwrite (the oldest held ones, where `Read` meets a rewrite in flight) while one writer
+// records events whose every field carries the same number. Read may refuse such a slot; whatever it returns must be one whole event.
+// FindCovering stops at the newest match, which no writer is rewriting, so it never meets this; this is the test that does.
+struct OldestSlotResult {
+    long reads = 0;
+    long refused = 0;
+    long torn = 0;
+};
+
+bool WholeEvent(const ModuleEvent& e) {
+    const uint64_t v = e.size;
+    char want[32];
+    std::snprintf(want, sizeof(want), "m%llu", static_cast<unsigned long long>(v));
+    return e.kind == ModuleEvent::kUnloaded && e.base == v * 0x10000ull && e.when_us == v &&
+           e.thread == static_cast<uint32_t>(v) && std::strcmp(e.name, want) == 0;
+}
+
+OldestSlotResult RunOldestSlotReaders(int milliseconds) {
+    ModuleRing ring;
+    std::atomic<bool> stop{false};
+    std::thread writer([&ring, &stop] {
+        for (uint64_t v = 1; !stop.load(std::memory_order_relaxed); ++v) {
+            char name[32];
+            std::snprintf(name, sizeof(name), "m%llu", static_cast<unsigned long long>(v));
+            ring.Record(ModuleEvent::kUnloaded, v * 0x10000ull, v, name, v, static_cast<uint32_t>(v));
+        }
+    });
+    while (ring.Count() < 2 * ModuleRing::kSlots) std::this_thread::yield();
+    std::atomic<long> reads{0}, refused{0}, torn{0};
+    std::vector<std::thread> readers;
+    for (int r = 0; r < 2; ++r) {
+        readers.emplace_back([&] {
+            long my_reads = 0, my_refused = 0, my_torn = 0;
+            const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(milliseconds);
+            while (std::chrono::steady_clock::now() < end) {
+                for (int pass = 0; pass < 256; ++pass) {
+                    const uint64_t count = ring.Count();
+                    for (uint64_t k = 0; k < 4; ++k) {
+                        ModuleEvent e;
+                        if (!ring.Read(count - ModuleRing::kSlots + k, &e)) {
+                            ++my_refused;
+                        } else {
+                            ++my_reads;
+                            if (!WholeEvent(e)) ++my_torn;
+                        }
+                    }
+                }
+            }
+            reads += my_reads;
+            refused += my_refused;
+            torn += my_torn;
+        });
+    }
+    for (auto& t : readers) t.join();
+    stop.store(true);
+    writer.join();
+    return {reads.load(), refused.load(), torn.load()};
+}
+
+void TestOldestSlotUnderRewrite() {
+    const OldestSlotResult r = RunOldestSlotReaders(400);
+    std::printf("oldest-slot readers: %ld whole events read, %ld refused, %ld torn\n", r.reads, r.refused, r.torn);
+    CHECK(r.torn == 0);
+    CHECK(r.reads > 1000);   // the readers did read
+    CHECK(r.refused > 0);    // and did meet a slot that was rewritten under them (otherwise the test saw nothing of the race)
+}
+
 }  // namespace
 
 int main() {
@@ -163,6 +230,7 @@ int main() {
     TestNames();
     TestText();
     TestThreads();
+    TestOldestSlotUnderRewrite();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }
