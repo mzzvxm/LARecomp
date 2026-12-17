@@ -26,6 +26,7 @@
 #include "larecomp_guest.h"
 #include "larecomp_log.h"
 #include "mc_engine/menus/swf_visibility.h"
+#include "mc_engine/menus/pause_menu.h"
 #include "preset_command.h"
 #include "session_settle.h"
 #include "shot_schedule_rules.h"
@@ -534,7 +535,7 @@ void TickCaptureHandlers() {
                 .loading_badge = readiness.badge.drawn,
                 .scene_at_start = at_start,
                 .world_ready = live,
-                .paused = !CanSettleScene(game.paused, SceneWorldPauseOwned()),
+                .paused = !CanSettleScene(game.paused, SceneWorldPauseOwned(), PauseMenuOpen()),
                 .cars_ready = SceneCarsReadyForTake() && (!at_start || needs_seek ||
                     PrepareDirectorSceneCapture(streaming.Ready() == true)),
                 .needs_seek = needs_seek,
