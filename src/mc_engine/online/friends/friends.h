@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+//
+// Friends over the relay (protocol/friends_protocol.h, friends_list.h). The list
+// is a file next to the save folders, one per identity key, never inside a save.
+//
+// The game's own friends calls are answered from it (rex/xam/friends.h) and its
+// invite goes over the relay. What it has no screen for is a text file in the same
+// folder: a line written to friends_cmd.txt is carried out (and the file taken
+// away), friends_status.txt says how things stand, the log says what happened.
+//
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "friends_list.h"
+
+namespace larecomp::friends {
+
+// Starts the worker, which waits for the profile identity. UI thread, once.
+void Start();
+
+// What the player is doing, for the friends who are told. Guest thread, once a frame.
+void GuestTick();
+
+// A title message of the friends types, from the SDK's receive thread.
+void OnTitleMessage(uint8_t type, const uint8_t* body, size_t len);
+
+// ---- the friends window (friends_ui.cpp); any thread ----
+
+struct Person {
+    Id id{};
+    std::string nick;
+    uint16_t flags = 0;  // StateFlags, 0 = not heard of now
+    bool favorite = false;
+    int64_t since = 0, last_seen = 0, when = 0;  // unix seconds
+    Activity activity = Activity::kUnknown;
+    std::string car;
+    bool guest = false;
+};
+
+enum class Server { kNone, kOk, kNotVerified };
+
+// The list as of the worker's last tick.
+struct View {
+    Server server = Server::kNone;
+    std::string code;  // empty: off, or not connected
+    std::vector<Person> friends, incoming, sent, recent, blocked;
+    std::vector<std::string> waiting;  // codes whose owner has not been online
+    Visibility visibility = Visibility::kOnline;
+    JoinPolicy policy = JoinPolicy::kFriends;
+    bool inbox_open = true, code_enabled = true, show_last_seen = false, show_presence = true;
+    std::string reply;    // what the last action said
+    uint32_t replies = 0;  // counts them
+};
+View GetView();
+
+// The next thing to tell the player on screen ("netb invites you to play."); false when there is none.
+bool TakeNotice(std::string& out);
+
+// Carried out by the worker: a line of friends_cmd.txt, or a verb on a player.
+void Do(const std::string& line);
+void Do(const std::string& verb, const Id& id);
+
+}  // namespace larecomp::friends

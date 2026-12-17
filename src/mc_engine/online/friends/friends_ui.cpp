@@ -1,0 +1,540 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "friends_ui.h"
+
+#include <chrono>
+#include <cfloat>
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+#include <memory>
+#include <string>
+
+#include <imgui.h>
+
+#include <rex/ui/ui_system.h>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
+#include "../../modloader/modsbrowser/mod_browser_ui.h"
+#include "friends.h"
+#include "mc_engine/ui/imgui_theme.h"
+#include "mc_engine/ui/overlay_support.h"
+
+namespace larecomp {
+
+namespace {
+
+namespace fr = larecomp::friends;
+
+constexpr float kTextSize = 18.0f;
+constexpr float kTitle = 26.0f;
+constexpr float kWidth = 620.0f;
+
+std::atomic<bool> g_open{false};
+std::atomic<bool> g_open_asked{false};
+
+std::string ClipboardText() {
+    std::string out;
+#ifdef _WIN32
+    if (!OpenClipboard(nullptr)) return out;
+    if (HANDLE data = GetClipboardData(CF_TEXT)) {
+        if (const char* text = static_cast<const char*>(GlobalLock(data))) {
+            out.assign(text, strnlen(text, 64));
+            GlobalUnlock(data);
+        }
+    }
+    CloseClipboard();
+#else
+    if (const char* text = ImGui::GetClipboardText()) out = text;
+#endif
+    return out;
+}
+
+void SetClipboard(const std::string& text) {
+#ifdef _WIN32
+    if (!OpenClipboard(nullptr)) return;
+    EmptyClipboard();
+    if (HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, text.size() + 1)) {
+        std::memcpy(GlobalLock(mem), text.c_str(), text.size() + 1);
+        GlobalUnlock(mem);
+        SetClipboardData(CF_TEXT, mem);
+    }
+    CloseClipboard();
+#else
+    ImGui::SetClipboardText(text.c_str());
+#endif
+}
+
+std::string Ago(int64_t when) {
+    const int64_t s = std::max<int64_t>(0, int64_t(std::time(nullptr)) - when);
+    if (s < 3600) return "just now";
+    if (s < 24 * 3600) return std::to_string(s / 3600) + " h ago";
+    return std::to_string(s / (24 * 3600)) + " days ago";
+}
+
+class FriendsDialog;
+FriendsDialog* g_dialog = nullptr;
+
+class FriendsDialog final : public mcla::ui::PanelDialog {
+public:
+    explicit FriendsDialog(rex::ui::IUISystem& ui) : ui_(&ui) { g_dialog = this; }
+    ~FriendsDialog() override {
+        g_dialog = nullptr;
+        pad_block_.Set(false);
+    }
+
+    void Toggle() {
+        if (g_open.load()) {
+            Close_();
+            return;
+        }
+        g_open.store(true);
+        pad_block_.Set(true);
+        first_frame_ = true;
+        tab_ = Tab::kFriends;
+        Go(Page::kTabs);
+        seen_reply_ = fr::GetView().replies;
+        said_.clear();
+    }
+
+protected:
+    void OnDraw(ImGuiIO& io) override {
+        if (g_open_asked.exchange(false) && !g_open.load()) Toggle();
+        if (!g_open.load()) return;
+        view_ = fr::GetView();
+        if (view_.replies != seen_reply_) {
+            seen_reply_ = view_.replies;
+            said_ = view_.reply;
+        }
+
+        bool b_pressed = false;
+        const bool pad = FeedBrowserGamepad(io, &b_pressed);
+        if (pad) io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard;
+
+        // As tall as the page asked for on the last frame.
+        const ImVec2 size(std::min(io.DisplaySize.x - 40.0f, kWidth), std::min(io.DisplaySize.y - 40.0f, height_));
+        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
+                                ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowSize(size, ImGuiCond_Always);
+        const bool sub_page = page_ != Page::kTabs;
+        const mcla::ui::Prompt prompts[] = {
+            {sub_page ? "BACK" : "CLOSE", mcla::ui::CloseKeyLabel("friends window"), mcla::ui::kPromptBack}};
+        ImGui::PushFont(nullptr, kTextSize);
+        const bool panel = mcla::ui::BeginPanel("###larecomp_friends", "FRIENDS", mcla::ui::PanelIcon::kInfo,
+                                                ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
+                                                    ImGuiWindowFlags_NoScrollWithMouse,
+                                                prompts, kTitle);
+        const float body_h = panel ? ImGui::GetContentRegionAvail().y - mcla::ui::PanelBottomReserve() : 0.0f;
+        const float chrome_h = panel ? ImGui::GetWindowHeight() - body_h : 0.0f;
+        const bool body = panel && ImGui::BeginChild("##friends_body", ImVec2(0.0f, body_h));
+        if (body) {
+            if (first_frame_) {
+                ImGui::SetWindowFocus();
+                first_frame_ = false;
+            }
+            DrawPage();
+            height_ = chrome_h + ImGui::GetCursorPosY() + ImGui::GetStyle().WindowPadding.y;
+        }
+        if (panel) ImGui::EndChild();
+        const bool close_clicked = mcla::ui::EndPanel() == 0;
+        ImGui::PopFont();
+
+        const bool typing = ImGui::GetIO().WantTextInput;
+        if (close_clicked || ((b_pressed || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) && !typing)) {
+            if (sub_page)
+                Go(Page::kTabs);
+            else
+                Close_();
+        }
+    }
+
+private:
+    enum class Tab { kFriends, kRequests, kRecent, kAdd, kPrivacy };
+    enum class Page { kTabs, kPlayer, kBlocked };
+
+    void Go(Page page) {
+        page_ = page;
+        confirm_ = 0;
+    }
+
+    static void Dim(const std::string& text) {
+        ImGui::PushStyleColor(ImGuiCol_Text, mcla::ui::kColorTextDim);
+        ImGui::TextWrapped("%s", text.c_str());
+        ImGui::PopStyleColor();
+    }
+
+    static void Section(const char* text) { ImGui::TextColored(mcla::ui::kColorYellow, "%s", text); }
+
+    static float ButtonWidth(const char* label) {
+        return ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    }
+
+    // Yellow: the thing a row is most likely opened for.
+    static bool Primary(const char* label) {
+        ImGui::PushStyleColor(ImGuiCol_Button, mcla::ui::kColorYellow);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1.0f, 0.96f, 0.35f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.80f, 0.75f, 0.0f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.05f, 0.05f, 0.05f, 1.0f));
+        const bool pressed = ImGui::Button(label);
+        ImGui::PopStyleColor(4);
+        return pressed;
+    }
+
+    struct RowButton {
+        const char* label;
+        bool primary;
+    };
+
+    // Name and one line under it on the left, buttons on the right. Returns the
+    // pressed button, or -1.
+    static int Row(const fr::Person& p, const std::string& under, std::initializer_list<RowButton> buttons) {
+        ImGui::PushID(fr::List::Hex(p.id).c_str());
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float top = ImGui::GetCursorPosY();
+        ImGui::BeginGroup();
+        ImGui::Text("%s%s", p.favorite ? "* " : "", p.nick.c_str());
+        ImGui::PushStyleColor(ImGuiCol_Text,
+                              p.flags & fr::kOnline ? mcla::ui::kColorCyan : mcla::ui::kColorTextDim);
+        ImGui::TextUnformatted(under.c_str());
+        ImGui::PopStyleColor();
+        ImGui::EndGroup();
+        const float row_h = ImGui::GetItemRectSize().y;
+        float width = 0.0f;
+        for (const RowButton& b : buttons) width += ButtonWidth(b.label) + style.ItemSpacing.x;
+        if (buttons.size())
+            ImGui::SetCursorPos(ImVec2(ImGui::GetContentRegionMax().x - width + style.ItemSpacing.x,
+                                       top + (row_h - ImGui::GetFrameHeight()) * 0.5f));
+        int pressed = -1, i = 0;
+        for (const RowButton& b : buttons) {
+            if (i) ImGui::SameLine();
+            if (b.primary ? Primary(b.label) : ImGui::Button(b.label)) pressed = i;
+            ++i;
+        }
+        ImGui::SetCursorPosY(top + row_h + style.ItemSpacing.y);
+        ImGui::Separator();
+        ImGui::PopID();
+        return pressed;
+    }
+
+    // A full width row with its value at the right. The text is drawn over the
+    // button: moving the cursor back onto it trips ImGui's boundary check.
+    static bool Option(const char* label, const std::string& value) {
+        const bool pressed = ImGui::Button((std::string("##") + label).c_str(), ImVec2(-1.0f, 0.0f));
+        const ImVec2 low = ImGui::GetItemRectMin();
+        const ImVec2 high = ImGui::GetItemRectMax();
+        const ImVec2 pad = ImGui::GetStyle().FramePadding;
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        draw->AddText(ImVec2(low.x + pad.x, low.y + pad.y), ImGui::GetColorU32(ImGuiCol_Text), label);
+        draw->AddText(ImVec2(high.x - ImGui::CalcTextSize(value.c_str()).x - pad.x, low.y + pad.y),
+                      ImGui::GetColorU32(mcla::ui::kColorCyan), value.c_str());
+        return pressed;
+    }
+
+    void DrawPage() {
+        if (view_.server != fr::Server::kOk) {
+            ImGui::TextColored(mcla::ui::kColorWarn, "%s",
+                               view_.server == fr::Server::kNotVerified
+                                   ? "This server has not verified your name: no friends on it."
+                                   : "Not connected to a server with friends.");
+            ImGui::Separator();
+        }
+        if (page_ == Page::kPlayer)
+            DrawPlayer();
+        else if (page_ == Page::kBlocked)
+            DrawBlocked();
+        else
+            DrawTabs();
+        if (!said_.empty()) {
+            ImGui::Spacing();
+            Dim(said_);
+        }
+    }
+
+    void TabButton(Tab tab, const std::string& label) {
+        const bool on = tab_ == tab;
+        if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        if (ImGui::Button((label + "###tab" + std::to_string(int(tab))).c_str())) tab_ = tab, said_.clear();
+        if (on) ImGui::PopStyleColor();
+    }
+
+    void DrawTabs() {
+        TabButton(Tab::kFriends, "Friends");
+        ImGui::SameLine();
+        TabButton(Tab::kRequests,
+                  view_.incoming.empty() ? "Requests" : "Requests (" + std::to_string(view_.incoming.size()) + ")");
+        ImGui::SameLine();
+        TabButton(Tab::kRecent, "Recent");
+        ImGui::SameLine();
+        TabButton(Tab::kAdd, "Add");
+        ImGui::SameLine();
+        TabButton(Tab::kPrivacy, "Privacy");
+        ImGui::Separator();
+        switch (tab_) {
+            case Tab::kFriends: DrawFriends(); break;
+            case Tab::kRequests: DrawRequests(); break;
+            case Tab::kRecent: DrawRecent(); break;
+            case Tab::kAdd: DrawAdd(); break;
+            case Tab::kPrivacy: DrawPrivacy(); break;
+        }
+    }
+
+    static std::string Doing(const fr::Person& p) {
+        std::string out;
+        if (p.activity != fr::Activity::kUnknown) out += std::string(" - ") + fr::List::ActivityText(p.activity);
+        if (!p.car.empty()) out += " - " + p.car;
+        return out;
+    }
+
+    static std::string Where(const fr::Person& p) {
+        if (p.flags & fr::kOnline) {
+            if (p.flags & fr::kInvited) return "Invites you";
+            if (p.flags & fr::kInMyRoom) return "In your session";
+            if (p.flags & fr::kRoomOpen) return "Online - can join" + Doing(p);
+            return "Online" + Doing(p);
+        }
+        return p.last_seen ? "Offline - last seen " + Ago(p.last_seen) : "Offline";
+    }
+
+    void OpenPlayer(const fr::Person& p) {
+        picked_ = p.id;
+        said_.clear();
+        Go(Page::kPlayer);
+    }
+
+    // Joining drives the game's menus, which get no input under this window.
+    void Join(const fr::Id& id) {
+        fr::Do("join", id);
+        Close_();
+    }
+
+    void DrawFriends() {
+        if (view_.friends.empty()) Dim("No friends yet. Add one with their friend code.");
+        for (const fr::Person& p : view_.friends) {
+            const std::string where = Where(p);
+            if (p.flags & fr::kInvited) {
+                const int b = Row(p, where, {{"Accept", true}, {"Dismiss", false}, {"...", false}});
+                if (b == 0) Join(p.id);
+                if (b == 1) fr::Do("dismiss", p.id);
+                if (b == 2) OpenPlayer(p);
+            } else if (p.flags & fr::kRoomOpen) {
+                const int b = Row(p, where, {{"Join", true}, {"Invite", false}, {"...", false}});
+                if (b == 0) Join(p.id);
+                if (b == 1) fr::Do("invite", p.id);
+                if (b == 2) OpenPlayer(p);
+            } else if (p.flags & fr::kOnline) {
+                const int b = Row(p, where, {{"Invite", false}, {"...", false}});
+                if (b == 0) fr::Do("invite", p.id);
+                if (b == 1) OpenPlayer(p);
+            } else if (Row(p, where, {{"...", false}}) == 0) {
+                OpenPlayer(p);
+            }
+        }
+    }
+
+    // Remove and Block ask once: the button has to be pressed again.
+    bool Confirmed(int which, const char* label) {
+        const std::string text = confirm_ == which ? std::string("Press again: ") + label : std::string(label);
+        if (!ImGui::Button((text + "###confirm" + std::to_string(which)).c_str(), ImVec2(-1.0f, 0.0f))) return false;
+        if (confirm_ == which) return true;
+        confirm_ = which;
+        return false;
+    }
+
+    void DrawPlayer() {
+        const auto it = std::find_if(view_.friends.begin(), view_.friends.end(),
+                                     [&](const fr::Person& p) { return p.id == picked_; });
+        if (it == view_.friends.end()) {
+            Go(Page::kTabs);
+            return;
+        }
+        ImGui::PushFont(nullptr, kTextSize * 1.3f);
+        ImGui::TextUnformatted(it->nick.c_str());
+        ImGui::PopFont();
+        if (it->since) {
+            const std::time_t t = std::time_t(it->since);
+            char date[32];
+            std::strftime(date, sizeof(date), "%d %b %Y", std::localtime(&t));
+            Dim(std::string("Friends since ") + date);
+        }
+        ImGui::Separator();
+        if (Option("Favorite", it->favorite ? "On" : "Off")) fr::Do("favorite", picked_);
+        if (Confirmed(1, "Remove friend")) {
+            fr::Do("remove", picked_);
+            Go(Page::kTabs);
+        }
+        ImGui::PushStyleColor(ImGuiCol_Text, mcla::ui::kColorBad);
+        const bool block = Confirmed(2, "Block");
+        ImGui::PopStyleColor();
+        if (block) {
+            fr::Do("block", picked_);
+            Go(Page::kTabs);
+        }
+        Dim("A blocked player is not told, and can no longer see you, invite you or ask again.");
+    }
+
+    void DrawRequests() {
+        Section("RECEIVED");
+        if (view_.incoming.empty()) Dim("Nothing waiting.");
+        for (const fr::Person& p : view_.incoming) {
+            const int b = Row(p, "Wants to be your friend", {{"Accept", true}, {"Decline", false}, {"Block", false}});
+            if (b == 0) fr::Do("accept", p.id);
+            if (b == 1) fr::Do("decline", p.id);
+            if (b == 2) fr::Do("block", p.id);
+        }
+        Section("SENT");
+        if (view_.sent.empty() && view_.waiting.empty()) Dim("Nothing waiting.");
+        for (const fr::Person& p : view_.sent)
+            if (Row(p, "Waiting for an answer", {{"Cancel", false}}) == 0) fr::Do("remove", p.id);
+        for (const std::string& code : view_.waiting)
+            Dim("Code " + code + ": the request goes when its owner is online.");
+    }
+
+    void DrawRecent() {
+        Dim("Players you shared a session with in the last 30 days.");
+        if (view_.recent.empty()) Dim("Nobody yet.");
+        for (const fr::Person& p : view_.recent) {
+            if (p.guest) {
+                Row(p, "Guest - " + Ago(p.when), {});
+                continue;
+            }
+            const int b = Row(p, Ago(p.when), {{"Add friend", false}, {"Block", false}});
+            if (b == 0) fr::Do("add", p.id);
+            if (b == 1) fr::Do("block", p.id);
+        }
+    }
+
+    void DrawAdd() {
+        Section("YOUR FRIEND CODE");
+        if (!view_.code_enabled) {
+            Dim("Turned off under Privacy.");
+        } else if (view_.code.empty()) {
+            Dim("Not connected.");
+        } else {
+            ImGui::PushFont(nullptr, kTextSize * 1.4f);
+            ImGui::TextUnformatted(view_.code.c_str());
+            ImGui::PopFont();
+            if (ImGui::Button("Copy")) SetClipboard(view_.code), said_ = "Code copied.";
+            ImGui::SameLine();
+            if (ImGui::Button("New code")) fr::Do("newcode");
+        }
+        ImGui::Separator();
+        Section("ADD SOMEONE");
+        const float buttons = ButtonWidth("Paste") + ButtonWidth("Send request") + ImGui::GetStyle().ItemSpacing.x * 2.0f;
+        ImGui::SetNextItemWidth(-buttons);
+        const bool enter = ImGui::InputTextWithHint("##friendcode", "their code", code_, sizeof(code_),
+                                                    ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SameLine();
+        if (ImGui::Button("Paste")) std::snprintf(code_, sizeof(code_), "%s", ClipboardText().c_str());
+        ImGui::SameLine();
+        if ((Primary("Send request") || enter) && code_[0]) {
+            fr::Do(std::string("add ") + code_);
+            std::memset(code_, 0, sizeof(code_));
+        }
+    }
+
+    void DrawPrivacy() {
+        using V = fr::Visibility;
+        using P = fr::JoinPolicy;
+        const V v = view_.visibility;
+        if (Option("Appear", v == V::kOnline ? "Online" : v == V::kOffline ? "Offline" : "Only in a session"))
+            fr::Do(std::string("visibility ") + (v == V::kOnline ? "session" : v == V::kSessionOnly ? "offline" : "online"));
+        const P p = view_.policy;
+        if (Option("Who can join me", p == P::kFriends ? "Friends" : p == P::kInviteOnly ? "Invited only" : "Nobody"))
+            fr::Do(std::string("join_policy ") + (p == P::kFriends ? "invite" : p == P::kInviteOnly ? "nobody" : "friends"));
+        if (Option("Friend requests", view_.inbox_open ? "On" : "Off"))
+            fr::Do(std::string("requests ") + (view_.inbox_open ? "off" : "on"));
+        if (Option("Add me by code", view_.code_enabled ? "On" : "Off"))
+            fr::Do(std::string("codes ") + (view_.code_enabled ? "off" : "on"));
+        if (Option("Show when I was last seen", view_.show_last_seen ? "On" : "Off"))
+            fr::Do(std::string("lastseen ") + (view_.show_last_seen ? "off" : "on"));
+        if (Option("Show what I'm doing", view_.show_presence ? "On" : "Off"))
+            fr::Do(std::string("presence ") + (view_.show_presence ? "off" : "on"));
+        if (Option("Blocked players", std::to_string(view_.blocked.size()))) Go(Page::kBlocked);
+    }
+
+    void DrawBlocked() {
+        Section("BLOCKED PLAYERS");
+        if (view_.blocked.empty()) Dim("Nobody.");
+        for (const fr::Person& p : view_.blocked)
+            if (Row(p, "Blocked", {{"Unblock", false}}) == 0) fr::Do("unblock", p.id);
+    }
+
+    void Close_() {
+        g_open.store(false);
+        pad_block_.Set(false);
+        auto& io = ui_->GetImGuiIO();
+        io.ConfigFlags &= ~(ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard);
+        io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
+        ReleaseBrowserGamepad();
+    }
+
+    rex::ui::IUISystem* ui_;
+    mcla::ui::InputBlock pad_block_;
+    fr::View view_;
+    Tab tab_ = Tab::kFriends;
+    Page page_ = Page::kTabs;
+    fr::Id picked_{};
+    int confirm_ = 0;  // the button waiting for its second press
+    bool first_frame_ = false;
+    float height_ = 360.0f;
+    uint32_t seen_reply_ = 0;
+    std::string said_;
+    char code_[40] = {};
+};
+
+}  // namespace
+
+namespace {
+
+// What happened while the window is shut, one line at a time, top right.
+class FriendNoticeDialog final : public mcla::ui::PanelDialog {
+protected:
+    void OnDraw(ImGuiIO& io) override {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= until_) {
+            if (!fr::TakeNotice(text_)) return;
+            until_ = now + std::chrono::seconds(6);
+        }
+        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 16.0f, 16.0f), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(320.0f, 0.0f), ImVec2(FLT_MAX, FLT_MAX));
+        const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav |
+                                       ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                                       ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing |
+                                       ImGuiWindowFlags_AlwaysAutoResize;
+        if (mcla::ui::BeginPanel("##larecomp_friend_notice", "FRIENDS", mcla::ui::PanelIcon::kInfo, flags, {}, 22.0f)) {
+            ImGui::TextUnformatted(text_.c_str());
+            ImGui::TextDisabled("Ctrl+F, or FRIENDS in the SYSTEM LINK menu");
+        }
+        mcla::ui::EndPanel();
+    }
+
+private:
+    std::string text_;
+    std::chrono::steady_clock::time_point until_{};
+};
+
+}  // namespace
+
+void FriendsWindowOpen() { g_open_asked.store(true); }
+
+void StartFriendsWindow(rex::ui::IUISystem& ui) {
+    if (g_dialog) return;
+    ui.AddDialog(std::make_unique<FriendsDialog>(ui));
+    ui.AddDialog(std::make_unique<FriendNoticeDialog>());
+}
+
+void FriendsKeyPressed() {
+    if (g_dialog) g_dialog->Toggle();
+}
+
+bool FriendsCapturesInput() { return g_open.load(std::memory_order_relaxed); }
+
+}  // namespace larecomp

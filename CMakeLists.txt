@@ -397,6 +397,8 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/online_toast.cpp
     src/mc_engine/online/chat/chat.cpp
     src/mc_engine/online/xbox_live.cpp
+    src/mc_engine/online/friends/friends.cpp
+    src/mc_engine/online/friends/friends_ui.cpp
     src/mc_engine/online/privileges.cpp
     src/mc_engine/online/ranked_arbitration.cpp
     src/mc_engine/online/race_props.cpp
