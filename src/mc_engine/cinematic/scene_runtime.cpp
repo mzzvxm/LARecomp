@@ -689,7 +689,7 @@ void ApplyTimeScale(const WorldState& w, const uint8_t* base) {
                                                    g.transport_hold.pending_steps, authored, scale);
     g_timescale_override.store(static_cast<float>(want), std::memory_order_relaxed);
     g.ts_used = want;
-    if (authored || frozen) {
+    if (authored || g.transport_hold.frozen) {
         if (!g.timescale_active) {
             g.timescale_active = true;
             LARECOMP_APP_INFO("[scene] timescale: the scene's scale goes into the engine timer from now on (the game's own is {:.3f}); "
