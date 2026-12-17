@@ -262,12 +262,40 @@ void OnPureCall() {
 
 }  // namespace
 
+namespace {
+
+// The copy of one stopped thread's stack that StackWalk64 reads from (it has no user pointer for its callback).
+struct StackCopy {
+    DWORD64 base = 0;
+    SIZE_T size = 0;
+    unsigned char* bytes = nullptr;
+};
+StackCopy* g_stack_copy = nullptr;  // only used under g_sym_mtx
+
+BOOL WINAPI ReadFromCopy(HANDLE process, DWORD64 address, PVOID buffer, DWORD size, LPDWORD read) {
+    const StackCopy* c = g_stack_copy;
+    if (c && address >= c->base && address + size <= c->base + c->size) {
+        std::memcpy(buffer, c->bytes + (address - c->base), size);
+        if (read) *read = size;
+        return TRUE;
+    }
+    SIZE_T got = 0;
+    const BOOL ok = ReadProcessMemory(process, reinterpret_cast<LPCVOID>(address), buffer, size, &got);
+    if (read) *read = static_cast<DWORD>(got);
+    return ok;
+}
+
+}  // namespace
+
 void LogAllThreadStacks(const char* reason) {
     std::unique_lock<std::mutex> lock(g_sym_mtx, std::try_to_lock);
     if (!lock.owns_lock()) return;  // a crash report is being written: it has the stacks it needs
 
     LARECOMP_CRASH_ERROR("[threads] {} (build {})", reason, larecomp::kBuildId);
 
+    // Every buffer is made before the first thread is stopped.
+    constexpr SIZE_T kCopyBytes = 64 * 1024;
+    constexpr int kMaxFrames = 24;
     std::vector<DWORD> ids;
     ids.reserve(256);
     const DWORD self = GetCurrentThreadId();
@@ -280,25 +308,63 @@ void LogAllThreadStacks(const char* reason) {
             if (te.th32OwnerProcessID == pid && te.th32ThreadID != self) ids.push_back(te.th32ThreadID);
         CloseHandle(snap);
     }
+    std::vector<unsigned char> bytes(kCopyBytes);
+    HANDLE proc = GetCurrentProcess();
 
     for (const DWORD id : ids) {
         HANDLE thr = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, id);
         if (!thr) continue;
         CONTEXT ctx{};
         ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+        StackCopy copy;
         bool have = false;
         if (SuspendThread(thr) != static_cast<DWORD>(-1)) {
             // Nothing between here and ResumeThread may allocate or log: the stopped thread can hold the heap or the log lock.
-            have = GetThreadContext(thr, &ctx) != FALSE;
+            if (GetThreadContext(thr, &ctx)) {
+                SIZE_T got = 0;
+#if defined(_M_X64) || defined(__x86_64__)
+                const DWORD64 sp = ctx.Rsp;
+#else
+                const DWORD64 sp = ctx.Esp;
+#endif
+                for (SIZE_T want = kCopyBytes; want >= 4096 && got == 0; want /= 4)
+                    ReadProcessMemory(proc, reinterpret_cast<LPCVOID>(sp), bytes.data(), want, &got);
+                copy.base = sp;
+                copy.size = got;
+                copy.bytes = bytes.data();
+                have = true;
+            }
             ResumeThread(thr);
         }
+
         LARECOMP_CRASH_ERROR("[threads] t{}{}", id, have ? "" : "  (could not be read)");
         if (have) {
+            STACKFRAME64 sf{};
 #if defined(_M_X64) || defined(__x86_64__)
-            LogAddr("PC", ctx.Rip);
+            sf.AddrPC.Offset = ctx.Rip;
+            sf.AddrFrame.Offset = ctx.Rbp;
+            sf.AddrStack.Offset = ctx.Rsp;
+            const DWORD machine = IMAGE_FILE_MACHINE_AMD64;
 #else
-            LogAddr("PC", ctx.Eip);
+            sf.AddrPC.Offset = ctx.Eip;
+            sf.AddrFrame.Offset = ctx.Ebp;
+            sf.AddrStack.Offset = ctx.Esp;
+            const DWORD machine = IMAGE_FILE_MACHINE_I386;
 #endif
+            sf.AddrPC.Mode = AddrModeFlat;
+            sf.AddrFrame.Mode = AddrModeFlat;
+            sf.AddrStack.Mode = AddrModeFlat;
+            g_stack_copy = &copy;
+            for (int frame = 0; frame < kMaxFrames; ++frame) {
+                if (!StackWalk64(machine, proc, thr, &sf, &ctx, ReadFromCopy, SymFunctionTableAccess64, SymGetModuleBase64,
+                                 nullptr))
+                    break;
+                if (sf.AddrPC.Offset == 0) break;
+                char lbl[8];
+                std::snprintf(lbl, sizeof(lbl), "#%02d", frame);
+                LogAddr(lbl, sf.AddrPC.Offset);
+            }
+            g_stack_copy = nullptr;
         }
         CloseHandle(thr);
     }
