@@ -138,6 +138,10 @@ BackupResult MakeBackup(const KeyRecord& record, const std::string& password, st
 // Opens a backup file's bytes. The pending code of `out` is empty.
 BackupResult OpenBackup(const std::string& file_bytes, const std::string& password, KeyRecord& out);
 
+// Another file that travels with a backup (the friend list), sealed with the same password.
+bool SealBytes(const std::string& password, const std::string& plain, std::string& file_bytes);
+bool OpenBytes(const std::string& file_bytes, const std::string& password, std::string& plain);
+
 // "LARecomp identity - <nick>.lrid" with the characters a file name cannot hold replaced by "_".
 std::string BackupFileName(const std::string& nick);
 // <Documents>/BackupFileName(nick) (the home folder elsewhere than Windows, the current folder as a last resort).
