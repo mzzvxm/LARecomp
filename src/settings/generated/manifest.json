@@ -10236,7 +10236,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/Mods",
-  "help": "\"For mod authors. Load a file the mod loader would leave out because the game cannot take it: a broken picture dictionary, a picture with the wrong texture name inside, or a compressed resource with an XCompress marker that cannot be repaired. Expect a crash, a hang or a black picture; the point is to reproduce one. The log and a pop-up still name the file.\"",
+  "help": "\"For mod authors. Load a file the mod loader would leave out because the game cannot take it: a broken picture dictionary, a picture with the wrong texture name inside, a compressed resource with an XCompress marker that cannot be repaired, or a resource whose segment sizes the game cannot map in full and that cannot be padded to ones it can. Expect a crash, a hang or a black picture; the point is to reproduce one. The log and a pop-up still name the file.\"",
   "traits": [
    "rex::kRequiresRestart",
    "rex::kDebugOnly"
