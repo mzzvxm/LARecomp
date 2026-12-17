@@ -3864,12 +3864,9 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
             std::vector<uint8_t> shipped;
             if (writer.Read(entry_path, shipped)) {
                 from_files = true;
-                Rsc5Resource probe;
-                size_t probe_offset = 0, probe_size = 0;
                 std::string probe_error;
                 const bool rewrite = is_tune || is_pack || is_manifest;
-                if (rewrite &&
-                    !ParseRsc5Header(shipped, probe, probe_offset, probe_size, probe_error)) {
+                if (rewrite && !CheckRsc5File(shipped, probe_error)) {
                     LARECOMP_APP_ERROR("[mods] {}/vehicles/{}: {} from files/ kept as shipped, "
                                        "not rewritten ({}): it has to be an archive resource "
                                        "with its RSC5 header",
@@ -3896,18 +3893,15 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
         };
 
         if (is_tune || is_pack || is_manifest) {
+            // With model_mods_repair_placement off nothing here refuses a flag the game maps
+            // short either: the file goes in as it would have before the setting existed.
+            const bool require_placeable = larecomp::settings::model_mods_repair_placement.Get();
+            // Either shape an archive entry has: a repaired or packed file above one
+            // LZX frame is in the 12-byte one.
             Rsc5Resource resource;
-            size_t payload_offset = 0, payload_size = 0;
-            if (!ParseRsc5Header(raw, resource, payload_offset, payload_size, error)) {
-                LARECOMP_APP_ERROR("[mods] {}/vehicles/{}: {}: {}", vehicle.mod_name, car,
-                                   target, error);
-                continue;
-            }
-            const size_t total =
-                static_cast<size_t>(resource.virtual_size) + resource.physical_size;
-            if (!LzxDecompress(raw.data() + payload_offset, payload_size, resource.data, total)) {
-                LARECOMP_APP_ERROR("[mods] {}/vehicles/{}: cannot unpack {}", vehicle.mod_name,
-                                   car, target);
+            if (!ReadRsc5File(raw, resource, error)) {
+                LARECOMP_APP_ERROR("[mods] {}/vehicles/{}: cannot read {}: {}", vehicle.mod_name,
+                                   car, target, error);
                 continue;
             }
 
@@ -3922,7 +3916,7 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
                 }
                 std::vector<uint8_t> file;
                 uint32_t flag = 0;
-                if (!BuildRsc5File(resource, file, flag, error)) {
+                if (!BuildRsc5File(resource, file, flag, error, require_placeable)) {
                     LARECOMP_APP_ERROR("[mods] {}/vehicles/{}: {}: {}", vehicle.mod_name, car,
                                        target, error);
                     continue;
@@ -4017,7 +4011,7 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
 
                 std::vector<uint8_t> file;
                 uint32_t flag = 0;
-                if (!BuildRsc5File(resource, file, flag, error)) {
+                if (!BuildRsc5File(resource, file, flag, error, require_placeable)) {
                     LARECOMP_APP_ERROR("[mods] {}/vehicles/{}: {}: {}", vehicle.mod_name, car,
                                        target, error);
                     continue;
@@ -4034,7 +4028,7 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
                 }
                 std::vector<uint8_t> file;
                 uint32_t flag = 0;
-                if (!BuildRsc5File(resource, file, flag, error)) {
+                if (!BuildRsc5File(resource, file, flag, error, require_placeable)) {
                     LARECOMP_APP_ERROR("[mods] {}/vehicles/{}: {}: {}", vehicle.mod_name, car,
                                        target, error);
                     continue;
@@ -5871,45 +5865,37 @@ namespace {
 // itself. Set by the pass over a mod's files/ folder; the build is one thread.
 std::string g_resource_gate_mod;
 
-constexpr const char* kUnplaceableProblem = "Resource size the game cannot load";
-
-// What the game would map short of a flag, for the log: "the virtual segment
-// holds 31744 bytes and the game maps 28672".
-std::string UnmappedSummary(uint32_t flag) {
-    std::string out;
-    const SegmentPlacement segments[2] = {PlaceVirtualSegment(flag), PlacePhysicalSegment(flag)};
-    for (int which = 0; which < 2; ++which) {
-        if (segments[which].complete()) continue;
-        if (!out.empty()) out += ", ";
-        out += std::format("the {} segment holds {} bytes and the game maps {}",
-                           which == 0 ? "virtual" : "physical", segments[which].declared,
-                           segments[which].mapped);
-    }
-    return out;
-}
+// The pop-up's line for a file the game would stop on and that could not be padded:
+// what is wrong in the file and what it would do.
+constexpr const char* kUnplaceableProblem = "Wrong sizes inside the file: it would crash the game";
 
 // How a resource is named in the log: the way files/ lines are, or by archive path.
 std::string ResourceLabel(const std::string& path) {
     return g_resource_gate_mod.empty() ? path : g_resource_gate_mod + "/files/" + path;
 }
 
-void LogPlacementRepaired(const std::string& label, uint32_t old_flag, uint32_t new_flag,
-                          const std::string& summary) {
-    LARECOMP_APP_INFO("[mods] {}: padded with zeros so the game maps all of it ({}): flag "
-                      "{:#010x} is now {:#010x}",
-                      label, summary, old_flag, new_flag);
-}
-
-// A resource the game maps short and that could not be padded: the log says why
-// and the pop-up names the file. True when it goes in anyway because
-// model_mods_load_refused is on; false leaves it out, and the game keeps its own copy.
-bool LetUnplaceableThrough(const std::string& mod, const std::string& path, const std::string& label,
-                           uint32_t flag, const std::string& summary, const std::string& reason) {
-    LARECOMP_APP_ERROR("[mods] {}: REFUSED, flag {:#010x} describes a segment the game cannot map "
-                       "in full ({}) and it could not be padded ({}); loading it would stop the "
-                       "game in its fixup",
-                       label, flag, summary, reason);
-    if (!larecomp::settings::model_mods_load_refused.Get()) {
+// Says what VetPlacement / VetBareResource decided, in the log and the pop-up, and
+// answers whether the resource goes into the archive. `new_flag` is the flag it
+// carries after a repair.
+bool ReportPlacement(const PlacementOutcome& outcome, const std::string& mod, const std::string& path,
+                     const std::string& label, uint32_t new_flag) {
+    switch (outcome.verdict) {
+        case PlacementVerdict::kFine:
+            return true;
+        case PlacementVerdict::kRepaired:
+            LARECOMP_APP_INFO("[mods] {}: padded with zeros so the game maps all of it ({}): flag "
+                              "{:#010x} is now {:#010x}",
+                              label, outcome.problem, outcome.old_flag, new_flag);
+            return true;
+        case PlacementVerdict::kLeftOut:
+        case PlacementVerdict::kLetThrough:
+            break;
+    }
+    LARECOMP_APP_ERROR("[mods] {}: REFUSED, flag {:#010x} describes sizes the game cannot place "
+                       "({}) and it could not be padded ({}); loading it would stop the game in "
+                       "its fixup or write past its chunk table",
+                       label, outcome.old_flag, outcome.problem, outcome.reason);
+    if (outcome.verdict == PlacementVerdict::kLeftOut) {
         mcla::ui::ReportRefusedModFile(mod, path, kUnplaceableProblem);
         return false;
     }
@@ -5919,27 +5905,17 @@ bool LetUnplaceableThrough(const std::string& mod, const std::string& path, cons
 }
 
 // The writer's resource gate: every resource goes through it on its way into the
-// archive, whichever pass added it. A flag the game maps in full goes on as it is.
-// Otherwise the segments are padded and the resource packed again
-// (RepairResourcePlacement), or, when that cannot be done, it is left out.
-bool VetResourcePlacement(const std::string& path, std::vector<uint8_t>& data, uint32_t& flag,
-                          uint32_t resource_type) {
-    if (!larecomp::settings::model_mods_repair_placement.Get() || FlagPlaceable(flag)) return true;
-
-    const uint32_t old_flag = flag;
-    const std::string summary = UnmappedSummary(flag);
-    std::string error;
-    switch (RepairResourcePlacement(data, flag, resource_type, error)) {
-        case PlacementRepair::kUnchanged:
-            return true;
-        case PlacementRepair::kRepaired:
-            LogPlacementRepaired(ResourceLabel(path), old_flag, flag, summary);
-            return true;
-        case PlacementRepair::kRefused:
-            break;
-    }
-    return LetUnplaceableThrough(g_resource_gate_mod.empty() ? "mod loader" : g_resource_gate_mod,
-                                 path, ResourceLabel(path), old_flag, summary, error);
+// archive, whichever pass added it. A flag the game places goes on as it is.
+// Otherwise the segments are padded and the resource packed again, or, when that
+// cannot be done, it is left out (MakePlacementGate, placement_repair.h).
+Rpf3ResourceGate PlacementGate() {
+    return MakePlacementGate(
+        larecomp::settings::model_mods_repair_placement.Get(),
+        larecomp::settings::model_mods_load_refused.Get(),
+        [](const PlacementOutcome& outcome, const std::string& path, uint32_t flag) {
+            ReportPlacement(outcome, g_resource_gate_mod.empty() ? "mod loader" : g_resource_gate_mod,
+                            path, ResourceLabel(path), flag);
+        });
 }
 
 void BuildModArchives() {
@@ -6092,7 +6068,7 @@ void BuildModArchives() {
     }
 
     Rpf3Writer writer;
-    writer.SetResourceGate(VetResourcePlacement);
+    writer.SetResourceGate(PlacementGate());
     // Banks fill one archive up to the payload limit and only then open the
     // next, so a normal library is a single archive.
     std::vector<Rpf3Writer> music_writers(kMaxMusicArchives);
@@ -6414,24 +6390,18 @@ void BuildModArchives() {
 
                 resource.data.assign(bytes.begin() + kRsc5HeaderSize, bytes.end());
 
-                // The segments are bare here, so a size the game would map short
-                // is padded now (BuildRsc5File refuses a flag like that).
-                bool require_placeable = larecomp::settings::model_mods_repair_placement.Get();
-                if (require_placeable && !FlagPlaceable(flag)) {
-                    const uint32_t old_flag = flag;
-                    const std::string summary = UnmappedSummary(flag);
-                    const std::string label = file.mod_name + "/files/" + file.archive_path;
-                    std::string pad_error;
-                    if (PadToPlaceable(resource, pad_error)) {
-                        flag = resource.flag;
-                        LogPlacementRepaired(label, old_flag, flag, summary);
-                    } else if (!LetUnplaceableThrough(file.mod_name, file.archive_path, label,
-                                                      old_flag, summary, pad_error)) {
-                        continue;
-                    } else {
-                        require_placeable = false;
-                    }
+                // The segments are bare here, so sizes the game cannot place are padded
+                // now (BuildRsc5File refuses a flag like that).
+                const bool repair = larecomp::settings::model_mods_repair_placement.Get();
+                const PlacementOutcome vetted = VetBareResource(
+                    resource, repair, larecomp::settings::model_mods_load_refused.Get());
+                if (!ReportPlacement(vetted, file.mod_name, file.archive_path,
+                                     file.mod_name + "/files/" + file.archive_path, resource.flag)) {
+                    continue;
                 }
+                flag = resource.flag;
+                const bool require_placeable =
+                    repair && vetted.verdict != PlacementVerdict::kLetThrough;
 
                 std::vector<uint8_t> packed;
                 std::string pack_error;
