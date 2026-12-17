@@ -13,6 +13,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <random>
@@ -370,6 +371,45 @@ std::vector<std::string> NamesIn(const fs::path& folder) {
   std::sort(names.begin(), names.end());
   return names;
 }
+
+// Looks at the stop from the first look after a temporary file exists (the copy of the body behind the head has begun) to the end of the build, and keeps a line per look: which of the
+// temporary file, the hit file and the texture file exist then. `stop` is asked at every look with the probe itself, and once it says yes the probe says "cancelled" from then on
+// (a close does not go back).
+class TailProbe final : public ProgressSink {
+ public:
+  struct Look {
+    bool temp;
+    bool hit;
+    bool tex;
+  };
+  TailProbe(fs::path folder, std::function<bool(const TailProbe&)> stop) : folder_(std::move(folder)), stop_(std::move(stop)) {}
+  bool Cancelled() const override {
+    std::error_code ec;
+    bool temp = false;
+    for (fs::directory_iterator it(folder_, ec), end; !ec && it != end; it.increment(ec)) {
+      if (it->path().extension() == ".tmp") temp = true;
+    }
+    if (!begun_ && !temp) return false;
+    begun_ = true;
+    trace.push_back({temp, fs::exists(folder_ / kHitFileName, ec), fs::exists(folder_ / kTexFileName, ec)});
+    if (!stopped_ && stop_ && stop_(*this)) stopped_ = true;
+    return stopped_;
+  }
+  size_t looks() const { return trace.size(); }
+  size_t looks_with_hit_file() const {
+    size_t n = 0;
+    for (const Look& l : trace) n += l.hit ? 1 : 0;
+    return n;
+  }
+  size_t looks_before_hit_file() const { return trace.size() - looks_with_hit_file(); }
+  mutable std::vector<Look> trace;
+
+ private:
+  fs::path folder_;
+  std::function<bool(const TailProbe&)> stop_;
+  mutable bool begun_ = false;
+  mutable bool stopped_ = false;
+};
 
 // ---------------------------------------------------------------------------
 // the parameters, the layouts, the quantisation
@@ -739,7 +779,7 @@ class FakeTextures final : public HitTextureSource {
     rgb[2] = 1.0f;
     return true;
   }
-  bool Finish(const fs::path& file, uint64_t hit_table_hash, std::string*) override {
+  bool Finish(const fs::path& file, uint64_t hit_table_hash, std::string*, const larecomp::os::MoveHooks*) override {
     finished_hash = hit_table_hash;
     TexHeader h;
     h.texture_count = 1;
@@ -757,6 +797,44 @@ class FakeTextures final : public HitTextureSource {
   mutable std::vector<std::string> names_;
   mutable std::vector<HitTexture> table_;
 };
+
+#if defined(LARECOMP_HIT_HAS_TEXTURE_SET)
+// The texture source of the tail tests: the names and the table of `names` (the very object the other builds use, so that the hit files come out the same), and a texture FILE
+// written by the real WriteTextureFile (texture_set.h) from a set made by hand, one picture after the other, so that the build's stop has the real loop and the real move to stop.
+class TextureFileWriting final : public HitTextureSource {
+ public:
+  TextureFileWriting(const FakeTextures* names, const TextureSet* set) : names_(names), set_(set) {}
+  std::string Identity() const override { return names_->Identity(); }
+  TextureEntry Resolve(uint32_t dictionary, std::string_view file_name) const override { return names_->Resolve(dictionary, file_name); }
+  const std::vector<HitTexture>& Table() const override { return names_->Table(); }
+  bool Average(uint32_t picture, float rgb[3]) const override { return names_->Average(picture, rgb); }
+  bool Finish(const fs::path& file, uint64_t hit_table_hash, std::string* error, const larecomp::os::MoveHooks* move) override {
+    return WriteTextureFile(file, *set_, hit_table_hash, error, move);
+  }
+
+ private:
+  const FakeTextures* names_;
+  const TextureSet* set_;
+};
+
+// A texture set of `count` small pictures, each on its own 16 byte boundary (what WriteTextureFile needs to write the file; nothing reads it back here).
+TextureSet MakeWrittenSet(size_t count) {
+  TextureSet set;
+  for (size_t i = 0; i < count; ++i) {
+    HitTexture t;
+    t.key = 0x5000 + i;
+    t.width = t.height = 4;
+    t.mip_count = 1;
+    t.data_offset = kTexHeaderBytes + i * 64;
+    t.data_size = 40;
+    set.textures.push_back(t);
+    set.blobs.emplace_back(40, uint8_t(i + 1));
+    set.average.push_back({0.5f, 0.5f, 0.5f});
+  }
+  set.data_bytes = count * 64;
+  return set;
+}
+#endif
 
 void TestMaterials() {
   // a CityBumpSpec: world class, the pixel shader's exponent, SSR off (walls), the lit weight 1
@@ -1508,6 +1586,149 @@ void TestBuilder() {
       CHECK(CheckCityHitPack(cut).current);
     }
   }
+
+#if defined(LARECOMP_HIT_HAS_TEXTURE_SET)
+  // THE TAIL OF THE BUILD (from the copy of the body behind the head to the stamp): every step of it is a chunk of the copy, a texture of the texture file, or a try or a slice of a wait
+  // of a move, and each looks at the stop. The copy is made small (the body in four chunks), the texture file is the real one (six pictures), and a move can be refused by a fake. A
+  // build that is stopped at each point ends as cancelled, leaves no temporary file and no stamp (the hit file and the texture file, where they were already moved into place, stay
+  // whole), is not taken for a finished build by the check, and a later build in the same folder makes the very files an uninterrupted one makes.
+  {
+    const std::vector<uint8_t> uninterrupted = ReadAll(one.hit_path);
+    const uint64_t body_bytes = one.census.file_bytes - one.census.head_bytes;
+    const size_t chunk = size_t((body_bytes + 3) / 4);
+    const size_t chunks = chunk != 0 ? size_t((body_bytes + chunk - 1) / chunk) : 0;
+    CHECK(chunks >= 3);
+    constexpr size_t kTextures = 6;
+    const TextureSet written = MakeWrittenSet(kTextures);
+    TextureFileWriting writer(&textures, &written);
+
+    const auto fresh = [&](const char* name) {
+      HitBuildRequest r = hit;
+      r.base.out_dir = g_scratch / (std::string("out_tail_") + name);
+      r.base.force = true;
+      r.textures = &writer;
+      r.test.copy_chunk_bytes = chunk;
+      fs::remove_all(r.base.out_dir);
+      fs::create_directories(r.base.out_dir);
+      fs::copy_file(request.out_dir / kPackFileName, r.base.out_dir / kPackFileName, fs::copy_options::overwrite_existing);
+      return r;
+    };
+    const auto names = [](std::vector<std::string> v) {
+      std::sort(v.begin(), v.end());
+      return v;
+    };
+
+    // an uninterrupted build, and what its looks are: one for each chunk of the copy, one after the copy, one before the hit file's move (all with a temporary file and no hit file);
+    // one before the texture file is begun; one for each texture and one before the texture file's move; one before the stamp
+    const HitBuildRequest calm_request = fresh("calm");
+    TailProbe calm(calm_request.base.out_dir, nullptr);
+    const HitBuildResult calm_result = BuildCityHitPack(calm_request, &calm);
+    if (!calm_result.ok) std::printf("  (the uninterrupted tail build failed: %s)\n", calm_result.error.c_str());
+    CHECK(calm_result.ok && !calm_result.cancelled);
+    {
+      const std::vector<uint8_t> got = ReadAll(calm_result.hit_path);
+      size_t first = 0;
+      while (first < got.size() && first < uninterrupted.size() && got[first] == uninterrupted[first]) ++first;
+      if (got != uninterrupted) std::printf("  (the tail build's hit file: %zu bytes, the first build's: %zu, the first difference at %zu)\n", got.size(), uninterrupted.size(), first);
+      CHECK(got == uninterrupted);
+    }
+    CHECK(fs::exists(calm_request.base.out_dir / kHitStampFileName));
+    CHECK(calm.looks_before_hit_file() == chunks + 2);
+    CHECK(calm.looks_with_hit_file() == 1 + kTextures + 1 + 1);
+    CHECK(calm.looks() == chunks + kTextures + 5);
+    const std::vector<uint8_t> calm_texture_file = ReadAll(calm_request.base.out_dir / kTexFileName);
+    CHECK(!calm_texture_file.empty());
+
+    // a move that is refused: the tries and the sum of the waits when nothing stops it (the same as before the stop was added), then a stop in the middle
+    const std::string hit_name = kHitFileName;
+    const std::string tex_name = kTexFileName;
+    std::vector<int> waits;
+    int tries = 0;
+    larecomp::os::MoveHooks refuse;
+    std::string refuse_name;
+    refuse.try_move = [&](const fs::path& from, const fs::path& to, std::string* why) {
+      if (to.filename().string() != refuse_name) {
+        std::error_code ec;
+        fs::rename(from, to, ec);
+        return ec ? larecomp::os::MoveError::kOther : larecomp::os::MoveError::kNone;
+      }
+      ++tries;
+      *why = "busy";
+      return larecomp::os::MoveError::kBusy;
+    };
+    refuse.wait = [&](int ms) { waits.push_back(ms); };
+    {
+      HitBuildRequest r = fresh("refused");
+      r.test.move_hooks = &refuse;
+      refuse_name = hit_name;
+      tries = 0;
+      waits.clear();
+      CountingSink quiet;
+      const HitBuildResult x = BuildCityHitPack(r, &quiet);
+      long total = 0;
+      for (int ms : waits) total += ms;
+      CHECK(!x.ok && !x.cancelled && x.error.find("hit file could not be moved into place") != std::string::npos);
+      CHECK(tries == 21 && total == 50L * (20 * 21 / 2));  // 21 tries, and between them 50 ms, 100 ms ... 1,000 ms: 10.5 s
+      CHECK(names(NamesIn(r.base.out_dir)) == names({kPackFileName}));
+    }
+
+    struct Case {
+      const char* name;
+      std::function<bool(const TailProbe&, int hit_tries, int tex_tries)> stop;
+      const char* refused;                 // the file whose move the fake refuses (empty: none)
+      std::vector<std::string> files_left;  // besides the base pack
+      const char* where;                   // what the stop met, for a failure's line
+    };
+    const std::vector<Case> cases = {
+        {"copy_after_chunk_1", [&](const TailProbe& p, int, int) { return p.looks() == 2; }, "", {}, "after chunk 1 of the copy"},
+        {"copy_before_last_chunk", [&](const TailProbe& p, int, int) { return p.looks() == chunks; }, "", {}, "before the last chunk of the copy"},
+        {"after_copy", [&](const TailProbe& p, int, int) { return p.looks() == chunks + 1; }, "", {}, "after the copy loop, before the move"},
+        {"hit_move_first_try", [&](const TailProbe& p, int, int) { return p.looks() == chunks + 2; }, "", {}, "in the hit file's move, before the first try"},
+        {"hit_move_retries", [&](const TailProbe&, int hit_tries, int) { return hit_tries >= 3; }, kHitFileName, {}, "in the hit file's move, after three refused tries"},
+        {"before_texture_file", [&](const TailProbe& p, int, int) { return p.looks_with_hit_file() == 1; }, "", {kHitFileName}, "after the hit file is in place, before the texture file"},
+        {"texture_first", [&](const TailProbe& p, int, int) { return p.looks_with_hit_file() == 2; }, "", {kHitFileName}, "before the first texture of the texture file"},
+        {"texture_middle", [&](const TailProbe& p, int, int) { return p.looks_with_hit_file() == 1 + kTextures / 2; }, "", {kHitFileName}, "in the middle of the texture file"},
+        {"texture_last", [&](const TailProbe& p, int, int) { return p.looks_with_hit_file() == 1 + kTextures; }, "", {kHitFileName}, "before the last texture of the texture file"},
+        {"texture_move_first_try", [&](const TailProbe& p, int, int) { return p.looks_with_hit_file() == 2 + kTextures; }, "", {kHitFileName}, "in the texture file's move, before the first try"},
+        {"texture_move_retries", [&](const TailProbe&, int, int tex_tries) { return tex_tries >= 3; }, kTexFileName, {kHitFileName}, "in the texture file's move, after three refused tries"},
+        {"before_stamp", [&](const TailProbe& p, int, int) { return p.looks_with_hit_file() == 3 + kTextures; }, "", {kHitFileName, kTexFileName}, "after the texture file, before the stamp"},
+    };
+    for (const Case& c : cases) {
+      HitBuildRequest r = fresh(c.name);
+      refuse_name = c.refused;
+      tries = 0;
+      waits.clear();
+      r.test.move_hooks = &refuse;
+      TailProbe probe(r.base.out_dir, [&](const TailProbe& p) { return c.stop(p, refuse_name == hit_name ? tries : 0, refuse_name == tex_name ? tries : 0); });
+      const HitBuildResult x = BuildCityHitPack(r, &probe);
+      if (!(x.cancelled && !x.ok)) std::printf("  (not cancelled: %s, %s)\n", c.name, c.where);
+      CHECK(!x.ok && x.cancelled && x.error.empty());
+      std::vector<std::string> expected = c.files_left;
+      expected.push_back(kPackFileName);
+      CHECK(names(NamesIn(r.base.out_dir)) == names(expected));  // no temporary file, no body, no stamp
+      CHECK(!fs::exists(r.base.out_dir / kHitStampFileName));
+      CHECK(!CheckCityHitPack(r).current);                       // the files that are there are not taken for a finished build
+      if (c.refused[0] != '\0') {
+        int slices_over_the_slice = 0;
+        long slept = 0;
+        for (int ms : waits) {
+          slices_over_the_slice += ms > larecomp::os::kCancelSliceMs ? 1 : 0;
+          slept += ms;
+        }
+        CHECK(tries == 3 && slices_over_the_slice == 0 && slept > 0 && slept <= 50 + 100 + 150);  // the stop came on the third try's wait, within a slice
+      }
+      // a later build, not stopped, in the same folder
+      HitBuildRequest again_request = r;
+      again_request.test.move_hooks = nullptr;
+      CountingSink quiet;
+      const HitBuildResult again = BuildCityHitPack(again_request, &quiet);
+      if (!again.ok) std::printf("  (the later build failed in %s: %s)\n", c.name, again.error.c_str());
+      CHECK(again.ok && !again.cancelled && !again.up_to_date);
+      CHECK(ReadAll(again.hit_path) == uninterrupted);
+      CHECK(ReadAll(r.base.out_dir / kTexFileName) == calm_texture_file && CheckCityHitPack(again_request).current);
+    }
+  }
+#endif
 
   // a base pack that is not of these files (the archive changed after it was built): the hit pass says so, nothing is written
   {

@@ -46,6 +46,7 @@
 #include "citypack/city_zstd.h"
 #include "citypack/rsc_image.h"
 #include "citypack/xtd_reader.h"
+#include "os/file_replace.h"
 
 namespace larecomp::citypack {
 
@@ -151,7 +152,10 @@ struct TextureSetResult {
 TextureSetResult BuildTextureSet(const TextureSetRequest& request, ProgressSink* sink);
 
 // Writes the texture file (temporary file, then rename): the header with `hit_table_hash`, then the blobs at their offsets. False (with `error`) when the disk refuses.
-bool WriteTextureFile(const std::filesystem::path& path, const TextureSet& set, uint64_t hit_table_hash, std::string* error);
+// `move` (may be null) is what the move into place uses (file_replace.h); its `cancelled` is also looked at before every texture, so a stop comes within one texture's write
+// (about 130 MiB in all, 8,342 textures) and within a slice of a wait of the move. A stopped write returns false with "cancelled" in `error`, leaves no temporary file and does not
+// touch an old texture file.
+bool WriteTextureFile(const std::filesystem::path& path, const TextureSet& set, uint64_t hit_table_hash, std::string* error, const larecomp::os::MoveHooks* move = nullptr);
 
 // The reader of the runtime: Open checks the header against the hit file's texture table and its table hash; ReadMips reads the levels [first_mip, mip_count) of a texture, tightly packed
 // (the bytes a texture of `mip_count - first_mip` levels is uploaded from), unpacking a zstd frame when the texture is one. One reader is used by one thread at a time (it keeps the file

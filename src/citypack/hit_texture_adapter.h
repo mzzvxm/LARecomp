@@ -64,9 +64,9 @@ class CityTextureSource final : public HitTextureSource {
     for (int k = 0; k < 3; ++k) rgb[k] = set_->average[picture][size_t(k)];
     return true;
   }
-  bool Finish(const std::filesystem::path& texture_file, uint64_t hit_table_hash, std::string* error) override {
+  bool Finish(const std::filesystem::path& texture_file, uint64_t hit_table_hash, std::string* error, const larecomp::os::MoveHooks* move) override {
     if (set_ == nullptr) return true;
-    return WriteTextureFile(texture_file, *set_, hit_table_hash, error);
+    return WriteTextureFile(texture_file, *set_, hit_table_hash, error, move);
   }
 
  private:

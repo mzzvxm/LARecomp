@@ -899,6 +899,80 @@ void TestSetBuilder(const fs::path& scratch) {
   const fs::path file4 = scratch / "out" / "four.pack";
   CHECK(WriteTextureFile(file4, four.set, hit_hash, &error) && ReadAll(file4) == ReadAll(file_path));
 
+  // the write looks at the stop before every texture and in the move: a stop leaves no temporary file, the old file as it was, and "cancelled" as the reason
+  {
+    const fs::path stop_folder = scratch / "stopped";
+    fs::create_directories(stop_folder);
+    const fs::path stop_path = stop_folder / kTexFileName;
+    const size_t texture_count = one.set.textures.size();
+    CHECK(texture_count >= 3);
+    const auto temps_in = [&](const fs::path& folder) {
+      size_t n = 0;
+      for (const auto& e : fs::directory_iterator(folder)) n += e.path().extension() == ".tmp" ? 1 : 0;
+      return n;
+    };
+    const std::vector<uint8_t> whole = ReadAll(file_path);
+    struct Case {
+      const char* name;
+      size_t stop_at_look;  // the look at which the hook says stop (1 = before the first texture)
+    };
+    // the looks: one before each texture, then one before the move's first try
+    const Case cases[] = {{"first_texture", 1}, {"middle", texture_count / 2}, {"last_texture", texture_count}, {"before_the_move", texture_count + 1}};
+    for (int old_file = 0; old_file < 2; ++old_file) {
+      for (const Case& c : cases) {
+        std::vector<uint8_t> old_bytes;
+        if (old_file != 0) {
+          old_bytes = ReadAll(file4);
+          std::ofstream(stop_path, std::ios::binary).write(reinterpret_cast<const char*>(old_bytes.data()), std::streamsize(old_bytes.size()));
+        } else {
+          fs::remove(stop_path);
+        }
+        size_t looks = 0;
+        int tries = 0;
+        larecomp::os::MoveHooks hooks;
+        hooks.cancelled = [&] { return ++looks >= c.stop_at_look; };
+        hooks.try_move = [&](const fs::path&, const fs::path&, std::string*) {
+          ++tries;
+          return larecomp::os::MoveError::kNone;
+        };
+        std::string why;
+        CHECK(!WriteTextureFile(stop_path, one.set, hit_hash, &why, &hooks) && why == "cancelled");
+        CHECK(looks == c.stop_at_look && tries == 0 && temps_in(stop_folder) == 0);
+        if (old_file != 0) {
+          CHECK(ReadAll(stop_path) == old_bytes);
+        } else {
+          CHECK(!fs::exists(stop_path));
+        }
+        if (looks != c.stop_at_look || temps_in(stop_folder) != 0) std::printf("  (case %s, old file %d)\n", c.name, old_file);
+      }
+    }
+    // a stop during the move's retries: a move that stays busy, a stop after the third refused try; the tries and the waits end there
+    {
+      std::vector<uint8_t> old_bytes = ReadAll(file4);
+      std::ofstream(stop_path, std::ios::binary).write(reinterpret_cast<const char*>(old_bytes.data()), std::streamsize(old_bytes.size()));
+      int tries = 0;
+      int slept = 0;
+      larecomp::os::MoveHooks hooks;
+      hooks.try_move = [&](const fs::path&, const fs::path&, std::string* why_busy) {
+        ++tries;
+        *why_busy = "busy";
+        return larecomp::os::MoveError::kBusy;
+      };
+      hooks.wait = [&](int ms) { slept += ms; };
+      hooks.cancelled = [&] { return tries >= 3; };
+      std::string why;
+      CHECK(!WriteTextureFile(stop_path, one.set, hit_hash, &why, &hooks) && why == "cancelled");
+      CHECK(tries == 3 && slept <= 50 + 100 + 150 && slept > 0 && temps_in(stop_folder) == 0 && ReadAll(stop_path) == old_bytes);
+    }
+    // no hook, or a hook that never says stop: the file is the same bytes as before
+    {
+      larecomp::os::MoveHooks hooks;
+      hooks.cancelled = [] { return false; };
+      CHECK(WriteTextureFile(stop_path, one.set, hit_hash, &error, &hooks) && ReadAll(stop_path) == whole);
+      CHECK(WriteTextureFile(stop_path, one.set, hit_hash, &error, nullptr) && ReadAll(stop_path) == whole && temps_in(stop_folder) == 0);
+    }
+  }
+
   // a cancelled build leaves nothing and says so
   CountingSink stopper;
   stopper.cancel_after = 2;
