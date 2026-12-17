@@ -498,6 +498,7 @@ struct State {
     double path_clock = 0.0;                   // the scene's time with its time scale applied, in seconds
     double last_scene_t = 0.0;
     bool have_scene_t = false;
+    bool was_transport_pinned = false;
     std::optional<double> take_seek_t;
     std::map<std::string, ReadHealth> reads;  // how each scene car's matrix reads (for the log only)
     uint32_t ambient_manager = 0;               // the ambient manager the item cache belongs to
@@ -1493,6 +1494,7 @@ void ApplierBegin(const Scene& scene) {
     g.path_clock = 0.0;
     g.last_scene_t = 0.0;
     g.have_scene_t = false;
+    g.was_transport_pinned = false;
     g.take_seek_t.reset();
     g.reads.clear();
     g.ambient_items.clear();
@@ -1512,21 +1514,35 @@ void ApplierApply(const Scene& scene, double t) {
     uint64_t take_frame = 0;
     const bool take_start = CapturePinnedSceneTime(&take_frame) >= 0.0 && take_frame == 0;
     const bool take_seek = g.take_seek_t && t == *g.take_seek_t;
+    const SceneTransport transport = GetSceneTransport();
+    constexpr double kGuestTicksPerSecond = 49'875'000.0;
+    const double fixed_step = FixedStepActive() ? static_cast<double>(FixedStepTicks()) / kGuestTicksPerSecond : 0.0;
+    const bool pinned_pose = transport.pinned || take_start || take_seek;
+    const bool leaving_pin = !transport.pinned && g.was_transport_pinned && (transport.pending_steps > 0 || !transport.held);
     // The path clock: the scene's time, with the time scale the scene asked for at the last update applied to the step (the engine timer takes the
     // scale one update late, so a car follows the slowed-down world, not the scene's own wall time).
     if (take_start || take_seek) {
         // A take's route position starts at the pinned scene time, independent of the preview's frame sizes.
-        g.path_clock = director::WorldTimeAt(scene, t);
+        g.path_clock = director::PathWorldTimeAt(scene, t, fixed_step, pinned_pose);
         if (take_seek) {
             g.dir.RequirePlacements();
             g.take_seek_t.reset();
         }
+    } else if (leaving_pin) {
+        // A pinned pose already uses the next playback update. Both a frame step and play advance the scene clock from that pose;
+        // rebasing here prevents ApplierApply from adding the same update a second time.
+        g.path_clock = director::WorldTimeAt(scene, t);
+        g.dir.RequirePlacements();
+    } else if (transport.pinned && (!g.was_transport_pinned || t != g.last_scene_t)) {
+        // A seek can be small or land at the current time. Its held route pose still needs to match the post-update pose shown during playback.
+        g.path_clock = director::PathWorldTimeAt(scene, t, fixed_step, true);
+        g.dir.RequirePlacements();
     } else if (!g.have_scene_t) {
-        g.path_clock = t;
+        g.path_clock = director::PathWorldTimeAt(scene, t, fixed_step, pinned_pose);
     } else if (std::fabs(t - g.last_scene_t) > 0.3) {
         // A jump (the Director's seek, a restart at a time): the clock is the world time the scene time stands for, the integral of the time scale track, so
         // that a car on a route stands where a run would have it (closed form of the time).
-        g.path_clock = director::WorldTimeAt(scene, t);
+        g.path_clock = director::PathWorldTimeAt(scene, t, fixed_step, pinned_pose);
     } else if (t != g.last_scene_t) {
         // Forwards, and backwards too: a still (mcla_scene_t, the test harness's `scene_at`) pins the scene clock to a time the running clock has just passed by
         // a fraction of a step, and a scrub goes back by more. The car must stand where its route has it at THAT scene time, so the clock follows both ways
@@ -1538,6 +1554,7 @@ void ApplierApply(const Scene& scene, double t) {
     }
     g.last_scene_t = t;
     g.have_scene_t = true;
+    g.was_transport_pinned = transport.pinned;
     for (CarKey& k : g.keys) {
         if (k.t > t + 1e-9) break;  // the keys are in time order
         if (k.applied) continue;
