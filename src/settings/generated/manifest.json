@@ -3502,8 +3502,8 @@
   "type": "i32",
   "default": "0",
   "category": "MCLA/GPU",
-  "help": "\"Busy-wait on the render thread every N frames to check hitch sampling; zero disables it.\"",
-  "traits": ["rex::kDebugOnly", "rex::Range{0, 100000}"],
+  "help": "\"Plant a render-thread hitch every N frames: positive spins, negative sleeps, zero disables it.\"",
+  "traits": ["rex::kDebugOnly", "rex::Range{-100000, 100000}"],
   "comments": [],
   "pp_depth": 0
  },
