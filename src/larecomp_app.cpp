@@ -1498,6 +1498,8 @@ void LarecompApp::FinishWindowCloseWork() {
     // that have not run and the log's flush on a helper thread and waits for it at most kEndWaitMs (close_watchdog.h: the report's budget and a second for the hooks;
     // exit_fast.h), then ends the process with a status of its own (not 0: the hang was hidden behind a normal exit code). EndProcessNow inside: not std::_Exit,
     // process_exit.h says why (the 2026-11-18 Vulkan crash at exit).
+    static_assert(larecomp::closewatch::kReportWaitMs + larecomp::exitfast::detail::kRescueWaitMs + 1000 <= larecomp::closewatch::kEndWaitMs,
+                  "the report's wait and the rescue leave the hooks and the flush a second");
     larecomp::exitfast::EndAfterHang(larecomp::exitfast::kWatchdogExitCode, larecomp::closewatch::kEndWaitMs, &WatchdogSaysSo, &WatchdogDone,
                                      larecomp::closewatch::kReportWaitMs, &larecomp::hangreport::RescueSuspendedThread);
   }).detach();
