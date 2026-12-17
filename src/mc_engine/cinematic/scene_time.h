@@ -103,12 +103,32 @@ class WorldPauseLease {
     int last_step_request_ = -1;
 };
 
-// Use the same stand-down path in the runner and its host test. The callback
-// carries the runtime's manager state and request function without exposing
-// guest memory to the state-machine tests.
-template <typename Reconcile>
-void ReleaseScenePauseForStandDown(Reconcile reconcile, bool game_paused) {
-    reconcile(false, false, game_paused, 0);
+// Keep the lease transition and the request sent to the game's pause manager in
+// one host-testable path. `dispatch` returns false if the guest request could
+// not be sent, matching the runtime's missing-function behavior.
+template <typename Dispatch>
+WorldPauseRequest ReconcileWorldPauseLease(WorldPauseLease& lease, bool enabled, bool wants_hold, bool game_paused,
+                                          bool manager_paused, int pending_steps, Dispatch dispatch) {
+    const WorldPauseRequest request = lease.Request(enabled, wants_hold, game_paused, manager_paused, pending_steps);
+    if (request == WorldPauseRequest::kYieldToGamePause) {
+        lease.Queued(request, pending_steps);
+        return request;
+    }
+    if (request == WorldPauseRequest::kNone) return request;
+    if (!dispatch(request)) {
+        if (request == WorldPauseRequest::kResumeSimulation) lease.Reset();
+        return request;
+    }
+    lease.Queued(request, pending_steps);
+    return request;
+}
+
+// Scene end, failure, unload and menu stand-down all reconcile through this
+// same tested path so a Director lease cannot outlive the running scene.
+template <typename Dispatch>
+WorldPauseRequest ReleaseScenePauseForStandDown(WorldPauseLease& lease, bool manager_paused,
+                                                bool game_paused, Dispatch dispatch) {
+    return ReconcileWorldPauseLease(lease, false, false, game_paused, manager_paused, 0, dispatch);
 }
 
 inline constexpr bool WantsWorldPause(bool held, bool frozen, bool game_paused) {

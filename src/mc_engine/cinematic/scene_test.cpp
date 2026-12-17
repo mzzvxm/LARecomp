@@ -795,21 +795,23 @@ void TestPauseControl() {
     const char* exits[] = {"scene end", "failure", "unload", "menu"};
     for (const char* exit : exits) {
         hold.Hold(true, true);
-        lease.Queued(WorldPauseRequest::kPauseSimulation, 0);
+        lease.Reset();
+        std::vector<WorldPauseRequest> dispatched;
+        const auto dispatch = [&](WorldPauseRequest request) {
+            dispatched.push_back(request);
+            return true;
+        };
+        Check(ReconcileWorldPauseLease(lease, true, true, false, false, 0, dispatch) == WorldPauseRequest::kPauseSimulation,
+              std::string(exit) + " enters the tested lease path for a held scene");
+        Check(lease.Owns() && dispatched.size() == 1 && dispatched.back() == WorldPauseRequest::kPauseSimulation,
+              std::string(exit) + " dispatches the full pause before stand-down");
         hold.Clear();
         Check(!hold.held && !hold.frozen && hold.pending_steps == 0, std::string(exit) + " clears transport state");
-        WorldPauseRequest request = WorldPauseRequest::kNone;
-        bool reconciled = false;
-        ReleaseScenePauseForStandDown(
-            [&](bool enabled, bool wants_hold, bool game_paused, int pending_steps) {
-                reconciled = true;
-                request = lease.Request(enabled, wants_hold, game_paused, true, pending_steps);
-                lease.Queued(request, pending_steps);
-            },
-            false);
-        Check(reconciled, std::string(exit) + " reaches the shared runtime stand-down seam");
-        Check(request == WorldPauseRequest::kResumeSimulation, std::string(exit) + " releases the owned pause");
-        Check(!lease.Owns(), std::string(exit) + " clears pause ownership");
+        const WorldPauseRequest request = ReleaseScenePauseForStandDown(lease, true, false, dispatch);
+        Check(request == WorldPauseRequest::kResumeSimulation && dispatched.size() == 2 &&
+                  dispatched.back() == WorldPauseRequest::kResumeSimulation,
+              std::string(exit) + " dispatches the full resume through the runtime stand-down seam");
+        Check(!lease.Owns(), std::string(exit) + " clears pause ownership after resume");
     }
 
     lease.Queued(WorldPauseRequest::kPauseSimulation, 0);
