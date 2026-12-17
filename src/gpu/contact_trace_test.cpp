@@ -6,6 +6,7 @@
 //
 // With the hlsl folder as its argument it also checks that the shader's constants are the header's (the shader repeats them).
 
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -3339,6 +3340,14 @@ CarSunImage MakeCarSunImage(const double camera[3], Stored&& stored) {
 // A camera pose with some yaw and pitch, the game's way (the rows of the view inverse), in a world far from the origin and with negative coordinates (trunc goes
 // towards 0, not down): the lookup against what the game's shader works out from the world position.
 void CarSunLookupIsTheGames() {
+  // The resolve's red and blue components can disagree in building shade.
+  // The car fetch's X must select blue even when red reports full sun.
+  const std::array<float, 4> shade_texel = {1.0f, 0.5f, 0.1f, 1.0f};
+  const std::array<float, 4> sun_texel = {1.0f, 0.5f, 1.0f, 1.0f};
+  const uint32_t car_sun_component = kCarSunHostSwizzle & 7u;
+  Check(car_sun_component < shade_texel.size() && CarSunFromImage(shade_texel[car_sun_component]) == 0.0f &&
+            CarSunFromImage(sun_texel[car_sun_component]) > 0.999f,
+        "the car sun view reads shade from blue while retaining full sun");
   const double positions[][3] = {{817.62, 17.6, -808.4}, {-812.34, 20.0, 791.77}, {0.4, 3.0, -0.9}, {-0.2, 1.0, 0.3}, {1234.99, 5.0, -1234.01}};
   double worst = 0.0, worst_world = 0.0;
   int points = 0;
