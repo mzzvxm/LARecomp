@@ -153,6 +153,8 @@ class CinematicSettings final : public rex::SettingOwner {
   REX_SETTING(f64, mcla_scene_t, -1.0, "TRAILER TOOLKIT: 0 or more holds the scene's clock at this many seconds on every update (stills, scrubbing); -1 lets "
     "it run.", rex::Range{-1.0, 86400.0}, rex::kDebugOnly);
 
+  REX_SETTING(bool, mcla_scene_pause_world, true, "TRAILER TOOLKIT: hold a Director-paused world through the game's simulation pause manager. Off keeps the timer at its finite scaled-step floor for comparison.", rex::kDebugOnly);
+
   REX_SETTING(std::string, mcla_state_log, "", "TRAILER TOOLKIT: write one CSV row per game update (the player's and the scene's cars, the camera, the hour and weather, the "
     "clocks, the scene clock, the random number state) to this .csv file, or to state.csv in this folder, for take_diff.py. Rows "
     "are written while the player has a car. A scene's `statelog on` asks for the same. Empty: off.", rex::kDebugOnly);
@@ -213,6 +215,7 @@ constinit inline auto& mcla_scene_restart = g_cinematic.mcla_scene_restart;
 constinit inline auto& mcla_scene_seed = g_cinematic.mcla_scene_seed;
 constinit inline auto& mcla_scene_seed_each_frame = g_cinematic.mcla_scene_seed_each_frame;
 constinit inline auto& mcla_scene_t = g_cinematic.mcla_scene_t;
+constinit inline auto& mcla_scene_pause_world = g_cinematic.mcla_scene_pause_world;
 constinit inline auto& mcla_state_log = g_cinematic.mcla_state_log;
 constinit inline auto& mcla_test_player_model = g_cinematic.mcla_test_player_model;
 

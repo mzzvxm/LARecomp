@@ -1,7 +1,7 @@
 #ifndef REXGLUE_HAS_XEO3_TARGET
 //
 // The Director's transport commands (DIRECTOR-PROTOCOL.md "transport"): get, play, pause, restart, seek, step, mode. They drive the scene runner's handles
-// (scene_runtime.h): a pause or a seek holds the clock and freezes the world; a seek pins the clock at a time, which is exact for what is a function of the scene
+// (scene_runtime.h): a pause or a seek holds the clock and requests the game's simulation pause; a seek pins the clock at a time, which is exact for what is a function of the scene
 // time (camera, kinematic cars, hour, weather, hud, split). A reply that waits ("wait":"settled") comes when the frames are rendered, the cars are ready and the
 // streaming is done.
 //
@@ -14,6 +14,7 @@
 
 #include "../capture_mode.h"
 #include "../scene_runtime.h"
+#include "../scene_time.h"
 #include "director_internal.h"
 #include "director_math.h"
 #include "larecomp_log.h"
@@ -70,8 +71,7 @@ void RegisterTransport() {
                 !larecomp::settings::mcla_scene_seed_each_frame.Get()) {
                 return r.Fail(ErrorCode::kRefused, "scene.freeze needs Director-owned time and per-update scene seeding");
             }
-            // CHECK: The engine's existing held-world time floor can still advance
-            // some particles or cars. Repeat captures establish the residual floor.
+            // CHECK: repeat captures still need to confirm particles and pedestrians; the state log has no rows for either.
             SceneSeekTo(t);
             r.Done(internal::TransportJson());
         },
@@ -99,7 +99,7 @@ void RegisterTransport() {
                 bool stream_known = false;
                 const bool streamed = StreamingDone(&stream_known);
                 GameStateSample state;
-                const bool ready = SampleGameState(&state) && state.world_ready && !state.paused &&
+                const bool ready = SampleGameState(&state) && state.world_ready && CanSettleScene(state.paused, SceneWorldPauseOwned()) &&
                                    stream_known && streamed && internal::WorldSettled(since, 3, nullptr);
                 const uint64_t present = mcla::gpu::scene_noise::Get().presents.load(std::memory_order_relaxed);
                 // CHECK: Validate present counting and a warm history with the first D3D12 and Vulkan captures.
@@ -138,7 +138,7 @@ void RegisterTransport() {
             SceneHold(true);
             r.Done(internal::TransportJson());
         },
-        MakeSchema("transport", "hold the clock and freeze the world (time scale floor)", {}, "the fields of transport.get"));
+        MakeSchema("transport", "hold the scene clock and pause world simulation", {}, "the fields of transport.get"));
 
     RegisterCommand(
         "transport.restart",

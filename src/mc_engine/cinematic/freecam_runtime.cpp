@@ -16,7 +16,7 @@
 //
 // ONCE AN UPDATE. The hook may run more than once in an update (CHECK); the flight steps only when the game's frame counter has moved
 // (clock + 0x2C), by the engine timer's frame delta BEFORE its time scale (timer + 0x58, what a scene's clock adds): a slow-motion scene
-// does not slow the camera, and a recording's time is what a scene's camera track measures. A paused game keeps its own camera (the pause
+// does not slow the camera, and a recording's time is what a scene's camera track measures. An external game pause keeps its own camera (the pause
 // menu's view), a camera mode 6 is the front end's shot and is left alone, so the menus are always reachable.
 //
 // THE PAD. The camera takes the pad away from the game while it flies (FreecamObservePad, called when the XamInputGetState wrapper ends):
@@ -117,7 +117,7 @@ void WF(uint8_t* base, uint32_t ea, float f) {
 
 bool GamePaused(const uint8_t* base) {
     const uint32_t p = R32(base, kPauseStatePtr);
-    return p != 0 && base[p + 4] != 0 && base[p + 10] == 0;  // the test map_warp.cpp uses
+    return p != 0 && base[p + 4] != 0 && base[p + 10] == 0 && !SceneWorldPauseOwned();  // keep the free camera live during its own hold
 }
 
 std::filesystem::path PathFromUtf8(const std::string& s) {
