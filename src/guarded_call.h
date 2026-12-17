@@ -5,12 +5,22 @@
 // (hang_report.h) run code on a process that is already hung and that is about to be ended with code 124; a fault in that code must end the call, not the process
 // with a crash code.
 //
-// Not contained: a stack overflow, and on a MinGW build (its compiler has no __try) a fault: there the call is only wrapped in try/catch.
-// kContainsFaults says which one this build has, so a test that plants a fault can say it was skipped.
+// Not contained: a stack overflow, and a fault in a build whose compiler has no __try (MinGW with GCC): there the call is only wrapped in try/catch.
+// The MinGW build of this game is Clang with -fms-extensions (CMakeLists.txt sets it: mc_engine/camera/camera_look.cpp has a __try too), so it has structured exceptions like
+// the Microsoft one. kContainsFaults says which one this build has, so a test that plants a fault can say it was skipped.
+
+// 1 when this build can hold a __try: Windows with the Microsoft runtime, or with Clang when it takes __try (-fms-extensions).
+#if defined(_WIN32) && !defined(__MINGW32__)
+#define LARECOMP_GUARDED_SEH 1
+#elif defined(_WIN32) && defined(__clang__)
+#if !__is_identifier(__try)
+#define LARECOMP_GUARDED_SEH 1
+#endif
+#endif
 
 namespace larecomp::guarded {
 
-#if defined(_WIN32) && !defined(__MINGW32__)
+#if defined(LARECOMP_GUARDED_SEH)
 inline constexpr bool kContainsFaults = true;
 #else
 inline constexpr bool kContainsFaults = false;
@@ -19,7 +29,7 @@ inline constexpr bool kContainsFaults = false;
 using Fn = void (*)(void*);
 
 namespace detail {
-#if defined(_WIN32) && !defined(__MINGW32__)
+#if defined(LARECOMP_GUARDED_SEH)
 // Only the __try in this function (a function that has C++ objects to unwind cannot hold one), and never inlined into a caller that does.
 __attribute__((noinline)) inline bool CallWithFaultHandler(Fn fn, void* arg) {
   __try {
@@ -35,7 +45,7 @@ __attribute__((noinline)) inline bool CallWithFaultHandler(Fn fn, void* arg) {
 // Runs fn(arg). False: it threw or faulted (what it did before that stays done).
 inline bool Call(Fn fn, void* arg) noexcept {
   try {
-#if defined(_WIN32) && !defined(__MINGW32__)
+#if defined(LARECOMP_GUARDED_SEH)
     return detail::CallWithFaultHandler(fn, arg);
 #else
     fn(arg);
