@@ -48,10 +48,6 @@ class FrameRecorder {
     }
     if (store(Difference(current, previous_))) previous_ = current;
   }
-
-  template <typename Log>
-  void Finish(const Counts& total, Log log) const { log(total); }
-
  private:
   Counts previous_{};
 };

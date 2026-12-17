@@ -22,6 +22,8 @@ using CopyToken = std::shared_ptr<CopyState>;
 Token Begin();
 void Command(const Token& frame, plume::RenderCommandList* list);
 void Close(const Token& frame);
+// Creation counts are cumulative session snapshots; the CSV sink turns them
+// into deltas only when it writes a displayed frame.
 void FinishCpu(const Token& frame, uint64_t id, double frame_ms, double work_ms,
                bool resize, uint64_t shaders,
                uint64_t graphics, uint64_t compute);
