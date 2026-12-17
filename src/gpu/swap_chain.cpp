@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <format>
+#include <string>
 
 #include <rex/logging/log_category.h>
 
@@ -31,6 +32,9 @@
 #endif
 #if defined(LARECOMP_GPU_HAS_VULKAN)
 #include <plume_vulkan.h>
+#endif
+#if defined(PLUME_SDL_VULKAN_ENABLED) && !defined(_WIN32)
+#include <SDL3/SDL_video.h>
 #endif
 #if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
 #include "fg_xess_present_capture.h"
@@ -63,6 +67,31 @@ bool CanResizeInPlace(const plume::RenderSwapChain& chain) {
   (void)chain;
 #endif
   return true;
+}
+
+// Plume makes a Vulkan chain object even when the window gave it no surface, so a non-null chain is
+// not yet a usable one (swap_chain_rules.h).
+bool ChainHasNoSurface(const plume::RenderSwapChain& chain) {
+#if defined(LARECOMP_GPU_HAS_VULKAN)
+  const bool vulkan = ActiveBackend() == Backend::kVulkan;
+  return SwapChainSurfaceMissing(
+      vulkan, vulkan && static_cast<const plume::VulkanSwapChain&>(chain).surface == VK_NULL_HANDLE);
+#else
+  (void)chain;
+  return SwapChainSurfaceMissing(false, false);
+#endif
+}
+
+// What the window system is, for the line that says a window has no Vulkan surface.
+std::string WindowSystemName() {
+#if defined(PLUME_SDL_VULKAN_ENABLED) && !defined(_WIN32)
+  const char* driver = SDL_GetCurrentVideoDriver();
+  return std::format("SDL video driver {}", driver && *driver ? driver : "(none)");
+#elif defined(_WIN32)
+  return "Windows window";
+#else
+  return "this platform's window";
+#endif
 }
 
 bool HasBackBuffer(const plume::RenderTexture* texture) {
@@ -713,6 +742,17 @@ bool SwapChain::MakeChain(PresentOutput output) {
   }
   if (!swap_chain_) {
     REXLOG_ERROR("[gpu] Plume could not create the swap chain");
+    return false;
+  }
+  if (ChainHasNoSurface(*swap_chain_)) {
+    // The window system gave no Vulkan surface (Plume's message, with SDL's, is on stderr). Going on
+    // would hand the null surface to the driver at the first resize: end here, as any other swap chain
+    // failure does.
+    const std::string window_system = WindowSystemName();
+    REXLOG_ERROR("[gpu] no Vulkan surface for this window ({}); the swap chain cannot be made. "
+                 "Plume's message is on stderr", window_system);
+    device_->Refuse(std::format(": this window cannot show Vulkan pictures ({})", window_system));
+    swap_chain_.reset();
     return false;
   }
   if (InitializeBackBuffers(latency)) {
