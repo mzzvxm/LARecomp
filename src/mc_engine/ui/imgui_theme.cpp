@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cfloat>
 #include <cstring>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -126,15 +127,19 @@ void LoadMclaFonts(ImFontAtlas* atlas) {
 #if defined(_WIN32)
   // Optional Japanese font glyph merging from Windows system font, merged into
   // the body face right after it so fallback lookups find the glyphs.
-  const char* jp_font_path = "C:\\Windows\\Fonts\\msgothic.ttc";
-  if (fs::exists(jp_font_path) && g_fonts.body) {
-    ImFontConfig jp_cfg;
-    jp_cfg.MergeMode = true;
-    jp_cfg.OversampleH = 1;
-    jp_cfg.OversampleV = 1;
-    jp_cfg.PixelSnapH = true;
-    jp_cfg.FontNo = 0;
-    atlas->AddFontFromFileTTF(jp_font_path, kBodySize, &jp_cfg, atlas->GetGlyphRangesJapanese());
+  if (const char* windows_dir = std::getenv("WINDIR"); windows_dir && g_fonts.body) {
+    const fs::path jp_font_path = fs::path(windows_dir) / "Fonts" / "msgothic.ttc";
+    if (fs::exists(jp_font_path)) {
+      ImFontConfig jp_cfg;
+      jp_cfg.MergeMode = true;
+      jp_cfg.OversampleH = 1;
+      jp_cfg.OversampleV = 1;
+      jp_cfg.PixelSnapH = true;
+      jp_cfg.FontNo = 0;
+      const std::string jp_font_file = jp_font_path.string();
+      atlas->AddFontFromFileTTF(jp_font_file.c_str(), kBodySize, &jp_cfg,
+                                atlas->GetGlyphRangesJapanese());
+    }
   }
 #endif
 
