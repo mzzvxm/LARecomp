@@ -22,6 +22,14 @@ constexpr bool ShouldRebuildSwapChain(const SwapChainState& current, const SwapC
   return needs_recovery || current != requested;
 }
 
+// Plume's Vulkan chain object is made even when the window gave it no surface (SDL says why on stderr and
+// the chain keeps a null surface), and the first resize then hands that null surface to the driver. Such a
+// chain is refused before any back buffer is made. Direct3D 12 and Metal chains hold no separate surface:
+// a failed one is already null.
+constexpr bool SwapChainSurfaceMissing(bool vulkan, bool surface_is_null) {
+  return vulkan && surface_is_null;
+}
+
 // A missing chain owns this boundary even if recovery is deferred or succeeds.
 template <class Lost, class Recover, class ApplyHdr, class ApplyFrameGeneration>
 bool ApplySwapChainBoundary(Lost lost, Recover recover, ApplyHdr apply_hdr,
