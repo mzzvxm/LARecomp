@@ -452,6 +452,14 @@ void ApplyAreaPresence() {
 }  // namespace
 #endif
 
+void RpcVehicleName(char* out, size_t out_size) {
+  if (!out || !out_size) return;
+  out[0] = '\0';
+#ifndef REXGLUE_HAS_XEO3_TARGET
+  GetCurrentVehicleName(out, out_size);
+#endif
+}
+
 // Hook at 0x8268DDD8 inside sub_8268DD70 (core vhsmState activation).
 // r31 = state object guest address being activated.
 // Reads the state name from guest memory (+20) and updates Discord RPC.
