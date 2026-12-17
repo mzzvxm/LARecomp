@@ -115,13 +115,14 @@ Sample Parked(uint64_t tick) {
 void TestColumns() {
     const std::vector<std::string> names = ColumnNames();
     constexpr size_t wheels = 2 + 4 * 4;
-    const size_t want = 4 + 2 + 8 + 21 + 14 + wheels + 13 + 1 + 6 * (14 + wheels) + 2 + 6;
+    const size_t want = 4 + 2 + 8 + 21 + 14 + 4 + wheels + 13 + 1 + 6 * (14 + wheels) + 2 + 6;
     Check(names.size() == want, "the column count is " + std::to_string(want) + " (got " + std::to_string(names.size()) + ")");
     std::set<std::string> unique(names.begin(), names.end());
     Check(unique.size() == names.size(), "every column name is unique");
     Check(names.front() == "tick" && names[1] == "mark" && names[2] == "wall_ms", "the file starts tick, mark, wall_ms (take_diff.py's meta columns)");
     Check(names.back() == "chain" && names[names.size() - 2] == "hash", "the file ends hash, chain");
-    for (const char* n : {"p_m0", "p_m12", "p_m13", "p_m14", "p_speed", "cam_m12", "c0_id", "c5_m14", "n_cars", "rng", "scene_t", "frame_ctr", "steady_us", "peers"}) {
+    for (const char* n : {"p_m0", "p_m12", "p_m13", "p_m14", "p_speed", "cam_m12", "c0_id", "c5_m14", "n_cars", "rng", "scene_t", "frame_ctr", "steady_us", "peers",
+                          "traffic_count", "traffic_positions", "ped_count", "ped_positions"}) {
         Check(unique.count(n) == 1, std::string("column ") + n + " exists");
     }
     for (const char* n : {"p_m3", "p_m7", "p_m11", "p_m15", "cam_m3", "c0_m3", "c0_m15"}) {
@@ -150,6 +151,10 @@ void TestRow() {
     CheckEq(Field(row, "wall_ms"), "87.500", "wall_ms");
     CheckEq(Field(row, "p_ok"), "1", "p_ok");
     CheckEq(Field(row, "n_cars"), "0", "n_cars");
+    CheckEq(Field(row, "traffic_count"), "0", "empty ambient lists");
+    CheckEq(Field(row, "traffic_positions"), "", "empty ambient positions");
+    CheckEq(Field(row, "ped_count"), "0", "empty pedestrian list");
+    CheckEq(Field(row, "ped_positions"), "", "empty pedestrian positions");
     CheckEq(Field(row, "c0_id"), "", "an empty car slot has an empty id");
     CheckEq(Field(row, "c0_ok"), "0", "an empty car slot is not ok");
     CheckEq(Field(row, "c3_m14"), "0", "an empty car slot's matrix is zeros");
@@ -232,6 +237,15 @@ void TestRow() {
     CheckEq(Field(r2, "c0_w3_spin"), "1.25", "scene car wheel spin");
     CheckEq(Field(r2, "c1_contacts"), "", "unavailable contacts");
 
+    Sample world = Parked(7);
+    world.traffic_positions = {{0xA8CAFBD0u, 1.25f, 2.5f, -3.75f}, {0xA8CA0BB0u, -4.0f, 5.0f, 6.0f}};
+    world.pedestrian_positions = {{0xA8CB1810u, 7.0f, 8.0f, 9.0f}};
+    const std::string world_row = RowText(world, nullptr);
+    CheckEq(Field(world_row, "traffic_count"), "2", "both ambient car classes are counted together");
+    CheckEq(Field(world_row, "traffic_positions"), "a8cafbd0:1.25:2.5:-3.75;a8ca0bb0:-4:5:6", "ambient identities and positions are per row");
+    CheckEq(Field(world_row, "ped_count"), "1", "pedestrians are counted");
+    CheckEq(Field(world_row, "ped_positions"), "a8cb1810:7:8:9", "pedestrian positions are per row");
+
     // a mark with a comma
     Sample marked = Parked(7);
     marked.mark = "go,now";
@@ -292,6 +306,10 @@ void TestHashes() {
     hr.hour = 17.5f;
     Chain c6;
     Check(Field(RowText(hr, &c6), "h_world") != Field(ra, "h_world"), "the hour is in the world group");
+    Sample ambient = Parked(5);
+    ambient.traffic_positions.push_back({0xA8CAFBD0u, 1.0f, 2.0f, 3.0f});
+    Chain c_ambient;
+    CheckEq(Field(RowText(ambient, &c_ambient), "h_world"), Field(ra, "h_world"), "ambient position diagnostics stay outside the deterministic world hash");
     Sample car = Parked(5);
     car.n_cars = 1;
     SetId(car.car[0], "p1");
