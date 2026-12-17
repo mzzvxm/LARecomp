@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "objmesh.h"
+#include "rsc5_placement.h"
 #include "texture.h"
 
 namespace mc::modloader {
@@ -49,6 +50,13 @@ struct Rsc5Resource {
 bool ParseRsc5Header(const std::vector<uint8_t>& file, Rsc5Resource& out,
                      size_t& payload_offset, size_t& payload_size, std::string& error);
 
+// A resource as an archive entry holds it, in either shape BuildRsc5File and the
+// shipped archives use: a 20-byte header and an LZX stream (flag bit 30 set), or a
+// 12-byte header and the segments exactly as the flag declares them (bit 30
+// clear). CheckRsc5File looks at the header only; ReadRsc5File also inflates.
+bool CheckRsc5File(const std::vector<uint8_t>& file, std::string& error);
+bool ReadRsc5File(const std::vector<uint8_t>& file, Rsc5Resource& out, std::string& error);
+
 // Encodes a segment size the way the flag word does: mantissa << (shift + 8),
 // mantissa capped at 0x7FF. Shifts below 3 are never used, so a segment is
 // always a whole number of 2048-byte sectors. `preferred_shift` is tried first,
@@ -59,16 +67,21 @@ bool ParseRsc5Header(const std::vector<uint8_t>& file, Rsc5Resource& out,
 // the one asked for that the game maps in full (rsc5_placement.h). A size it
 // would map short -- at shift 3, a count of 3 modulo 4 -- comes back as the next
 // one it maps in full, and the caller pads to what comes back, not to what it asked.
+// `max_chunks` is how many of the table's chunks this segment may take (the table
+// holds 128 for both segments together, so a caller that knows the other segment
+// passes what it leaves); a page class that would need more gives way to the next
+// coarser one.
 // A mantissa is a page count, and there was a moment where that looked like a
 // budget: sub_821BC140 walks a chunk array at +8 of the request with its count
 // at +1540, twelve bytes an entry, which reads as a ceiling of 127. It is not
-// one, and the shipped data settles it -- of the 12,987 resources in
+// one on PAGES, and the shipped data settles it -- of the 12,987 resources in
 // xarchive_cache.rpf, 682 declare more than 127 pages and the largest declares
 // 1454. Whatever +1540 counts, it is not one entry per page, so nothing here
 // caps the page count. The page SIZE is what matters: it sets the blocks a
 // resource is split into -- see kCoarsestGrownShift and PadResourceTail.
 bool EncodeSegmentSize(uint32_t size, uint32_t& mantissa, uint32_t& shift,
-                       uint32_t preferred_shift = 0);
+                       uint32_t preferred_shift = 0,
+                       uint32_t max_chunks = kMaxResourceChunks);
 
 // Wraps a resource back into the on-disk .xrsc shape. A payload of one LZX
 // frame (32768 bytes) or less gets the 12-byte RSC5 header, the 8-byte
