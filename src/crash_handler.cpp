@@ -285,6 +285,26 @@ BOOL WINAPI ReadFromCopy(HANDLE process, DWORD64 address, PVOID buffer, DWORD si
     return ok;
 }
 
+std::string ThreadNameOf(HANDLE thread) {
+    using GetThreadDescriptionFn = HRESULT(WINAPI*)(HANDLE, PWSTR*);
+    static const auto fn = reinterpret_cast<GetThreadDescriptionFn>(
+        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetThreadDescription")));
+    if (!fn) return {};
+    PWSTR wide = nullptr;
+    if (FAILED(fn(thread, &wide)) || !wide) return {};
+    char narrow[96] = {};
+    WideCharToMultiByte(CP_UTF8, 0, wide, -1, narrow, sizeof(narrow) - 1, nullptr, nullptr);
+    LocalFree(wide);
+    return narrow;
+}
+
+long long MsOf(const FILETIME& t) {
+    ULARGE_INTEGER u;
+    u.LowPart = t.dwLowDateTime;
+    u.HighPart = t.dwHighDateTime;
+    return static_cast<long long>(u.QuadPart / 10000ull);
+}
+
 }  // namespace
 
 void LogAllThreadStacks(const char* reason) {
@@ -314,6 +334,10 @@ void LogAllThreadStacks(const char* reason) {
     for (const DWORD id : ids) {
         HANDLE thr = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, id);
         if (!thr) continue;
+        const std::string name = ThreadNameOf(thr);
+        FILETIME created{}, exited{}, kernel{}, user{};
+        GetThreadTimes(thr, &created, &exited, &kernel, &user);
+
         CONTEXT ctx{};
         ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
         StackCopy copy;
@@ -337,7 +361,8 @@ void LogAllThreadStacks(const char* reason) {
             ResumeThread(thr);
         }
 
-        LARECOMP_CRASH_ERROR("[threads] t{}{}", id, have ? "" : "  (could not be read)");
+        LARECOMP_CRASH_ERROR("[threads] t{} {} user {} ms, kernel {} ms{}", id, name.empty() ? "(no name)" : name.c_str(),
+                             MsOf(user), MsOf(kernel), have ? "" : "  (could not be read)");
         if (have) {
             STACKFRAME64 sf{};
 #if defined(_M_X64) || defined(__x86_64__)
