@@ -1,6 +1,7 @@
 #include "hitch_rules.h"
 #include "pipeline_warm_order.h"
 #include "metal_compile_counts.h"
+#include "metal_log_contract.h"
 #include "metal_timestamp.h"
 #include "metal_frame_log_rules.h"
 #include "metal_pass_hitch.h"
@@ -85,28 +86,46 @@ void TestMetalCompileCounts() {
 
   Counter frames;
   FrameRecorder recorder;
-  Counts recorded{}, logged{};
+  Counts recorded{};
   unsigned console_lines = 0;
   for (int i = 0; i < 4; ++i) {
     if (i == 0) frames.Completed(Kind::kShader);
     if (i == 2) frames.Completed(Kind::kGraphics);
     if (i == 3) frames.Completed(Kind::kCompute);
-    recorder.Frame(frames.Read(), [&](const Counts& frame) {
-      if (i == 0) return false;  // No presentation token for startup work.
-      for (size_t j = 0; j < recorded.size(); ++j) recorded[j] += frame[j];
-      return true;
-    });
-    CHECK(console_lines == 0);
+    mcla::gpu::metal_log_contract::RecordFrame(true, [&] {
+      recorder.Frame(frames.Read(), [&](const Counts& frame) {
+        if (i == 0) return false;  // No presentation token for startup work.
+        for (size_t j = 0; j < recorded.size(); ++j) recorded[j] += frame[j];
+        return true;
+      });
+    }, [&] { ++console_lines; });
   }
-  recorder.Finish(frames.Read(), [&](const Counts& total) { logged = total; ++console_lines; });
-  CHECK(console_lines == 1);
-  CHECK(logged == frames.Read());
+  CHECK(console_lines == 0);
+  mcla::gpu::metal_log_contract::RecordFrame(false, [&] { CHECK(false); }, [&] { ++console_lines; });
+  CHECK(console_lines == 0);
   CHECK(recorded == frames.Read());
   CHECK(recorded == (Counts{1, 1, 1}));
+  bool session_written = false;
+  unsigned session_lines = 0;
+  CHECK(mcla::gpu::metal_log_contract::LogSessionTotal(true, session_written, [&] { ++session_lines; }));
+  CHECK(!mcla::gpu::metal_log_contract::LogSessionTotal(true, session_written, [&] { ++session_lines; }));
+  CHECK(session_lines == 1);
+  CHECK(!mcla::gpu::metal_log_contract::LogSessionTotal(false, session_written, [&] { ++session_lines; }));
   recorder.Frame(Counts{0, 0, 0}, [&](const Counts& delta) {
     CHECK(delta == (Counts{0, 0, 0}));
     return true;
   });
+}
+
+void TestPassDetailLogging() {
+  using mcla::gpu::metal_log_contract::LogPassDetail;
+  unsigned details = 0;
+  CHECK(!LogPassDetail(49'999'999, [&] { ++details; }));
+  CHECK(details == 0);
+  CHECK(LogPassDetail(50'000'001, [&] { ++details; }));
+  CHECK(details == 1);
+  CHECK(!LogPassDetail(0, [&] { ++details; }));
+  CHECK(details == 1);
 }
 
 void TestMetalTimestamp(bool bad_scale) {
@@ -282,6 +301,7 @@ int main(int argc, char** argv) {
   TestCadence();
   TestRateLimit();
   TestMetalCompileCounts();
+  TestPassDetailLogging();
   TestMetalTimestamp(argc > 1 && std::strcmp(argv[1], "--bad-timestamp-scale") == 0);
   TestMetalFrameLog();
   TestMetalSlowPass();
