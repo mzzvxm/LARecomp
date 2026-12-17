@@ -4,6 +4,7 @@
 // category; what they share is in hooks_internal.h.
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
+#include "mc_engine/online/friends/friends.h"
 #include "settings/larecomp_settings.h"
 #include <atomic>
 #include <string>
@@ -155,6 +156,7 @@ void Patch_DeltaTimePre() {
     larecomp::triggers::Tick(); // DualSense triggers: spring, brake and slip vibration while a car is driven
     larecomp::impulse::Tick();  // Xbox triggers: starts the worker that shakes them on wheelspin and lock-up
     larecomp::browser::TickServerBrowserJoin();  // server browser: drive the picked join
+    larecomp::friends::GuestTick();             // friends: what the player is doing
     TickModGlows();             // guest scratch for the mods' light glows
     TickModBreakables();        // mods' breakable sector props: knock-over on a hard hit
     TickRaceProps();            // online race props: the watched owner word, if any
