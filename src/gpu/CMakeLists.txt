@@ -1400,6 +1400,12 @@ if(NOT _larecomp_gpu_xxhash_include)
         "git submodule update --init --recursive). Set LARECOMP_XXHASH_INCLUDE_DIR.")
 endif()
 target_include_directories(larecomp_gpu SYSTEM PRIVATE "${_larecomp_gpu_xxhash_include}")
+# How the renderer hashes its struct keys and what a keyed cache hands out after an insert (xxhash_inline.h, cache_insert.h): the hash of a
+# key built by the fill code must be the hash of its bytes, one object per key, the held object after an insert that finds the key.
+# Build it optimised (Release): a build that inlines nothing cannot show the fault it guards.
+#   cmake --build <dir> --target larecomp_xxhash_alias_test, then run src/gpu/larecomp_xxhash_alias_test (exit 0 = passed).
+add_executable(larecomp_xxhash_alias_test EXCLUDE_FROM_ALL xxhash_alias_test.cpp)
+target_include_directories(larecomp_xxhash_alias_test SYSTEM PRIVATE "${_larecomp_gpu_xxhash_include}")
 # plume first: see the note at the top.
 if(LARECOMP_PUBLIC_ARCHIVE)
     target_include_directories(larecomp_gpu PRIVATE "$<TARGET_PROPERTY:plume,INTERFACE_INCLUDE_DIRECTORIES>")
