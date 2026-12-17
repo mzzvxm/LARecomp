@@ -23,8 +23,10 @@
 
 #include "settings/larecomp_settings.h"
 #include "mc_engine/online/protocol/chat_protocol.h"
+#include "mc_engine/online/friends/friends.h"
 #include "mc_engine/online/system_link.h"
 #include "mc_engine/online/identity/identity_ui.h"
+#include "mc_engine/online/friends/friends_ui.h"
 #include "mc_engine/modloader/modsbrowser/mod_browser_ui.h"
 #include "mc_engine/hooks/vehicle_rename_ui.h"
 #include "mc_engine/ui/imgui_theme.h"
@@ -85,6 +87,11 @@ std::atomic<bool> g_captures{false};
 
 // Called on the SDK's receive thread. Everything here comes off the network.
 void OnTitleMessage(void*, uint8_t type, const uint8_t* body, size_t len) {
+    // The SDK has one handler; friends' messages share the channel.
+    if (type > chat::kChatDeliverAck) {
+        friends::OnTitleMessage(type, body, len);
+        return;
+    }
     Incoming& in = In();
     if (type == chat::kChatSendAck) {
         chat::AckBody ack{};
@@ -117,7 +124,7 @@ void OnTitleMessage(void*, uint8_t type, const uint8_t* body, size_t len) {
 }
 
 bool OtherOverlayOpen() {
-    return mcla::ui::SettingsOpen() || ModBrowserCapturesInput() || IdentityCapturesInput() ||
+    return mcla::ui::SettingsOpen() || ModBrowserCapturesInput() || IdentityCapturesInput() || FriendsCapturesInput() ||
            VehicleRenameCapturesInput() || ServerBrowserWindowOpen();
 }
 
