@@ -49,12 +49,14 @@
 #include "modsbrowser/mod_download_publish_rules.h"
 #include "objmesh.h"
 #include "picture_dict.h"
+#include "placement_repair.h"
 #include "read_failures.h"
 #include "mc_engine/ui/mod_file_toast.h"
 #include "rim_names.h"
 #include "rim_shop.h"
 #include "rpf3.h"
 #include "rsc5.h"
+#include "rsc5_placement.h"
 #include "../hooks/tire_choice.h"
 #include "texture.h"
 #include "xcompress.h"
@@ -4206,6 +4208,7 @@ BuildCacheKey ModBuildKey(const Rpf3Reader& archive) {
           std::format("{}", s::model_mods_passthrough.Get()),
           std::format("{}", s::model_mods_pitch.Get()),
           std::format("{}", s::model_mods_proportions.Get()),
+          std::format("{}", s::model_mods_repair_placement.Get()),
           std::format("{}", s::model_mods_rim_autoalign.Get()),
           std::format("{}", s::model_mods_rim_band_profile.Get()),
           std::format("{}", s::model_mods_rim_inherit_shade.Get()),
@@ -5863,6 +5866,82 @@ void AliasDriverAnimName(uint32_t buffer, size_t capacity) {
 
 namespace {
 
+// The mod whose file the next resource added to the archive comes from, for what
+// the log and the pop-up say about it. Empty for a resource the loader builds
+// itself. Set by the pass over a mod's files/ folder; the build is one thread.
+std::string g_resource_gate_mod;
+
+constexpr const char* kUnplaceableProblem = "Resource size the game cannot load";
+
+// What the game would map short of a flag, for the log: "the virtual segment
+// holds 31744 bytes and the game maps 28672".
+std::string UnmappedSummary(uint32_t flag) {
+    std::string out;
+    const SegmentPlacement segments[2] = {PlaceVirtualSegment(flag), PlacePhysicalSegment(flag)};
+    for (int which = 0; which < 2; ++which) {
+        if (segments[which].complete()) continue;
+        if (!out.empty()) out += ", ";
+        out += std::format("the {} segment holds {} bytes and the game maps {}",
+                           which == 0 ? "virtual" : "physical", segments[which].declared,
+                           segments[which].mapped);
+    }
+    return out;
+}
+
+// How a resource is named in the log: the way files/ lines are, or by archive path.
+std::string ResourceLabel(const std::string& path) {
+    return g_resource_gate_mod.empty() ? path : g_resource_gate_mod + "/files/" + path;
+}
+
+void LogPlacementRepaired(const std::string& label, uint32_t old_flag, uint32_t new_flag,
+                          const std::string& summary) {
+    LARECOMP_APP_INFO("[mods] {}: padded with zeros so the game maps all of it ({}): flag "
+                      "{:#010x} is now {:#010x}",
+                      label, summary, old_flag, new_flag);
+}
+
+// A resource the game maps short and that could not be padded: the log says why
+// and the pop-up names the file. True when it goes in anyway because
+// model_mods_load_refused is on; false leaves it out, and the game keeps its own copy.
+bool LetUnplaceableThrough(const std::string& mod, const std::string& path, const std::string& label,
+                           uint32_t flag, const std::string& summary, const std::string& reason) {
+    LARECOMP_APP_ERROR("[mods] {}: REFUSED, flag {:#010x} describes a segment the game cannot map "
+                       "in full ({}) and it could not be padded ({}); loading it would stop the "
+                       "game in its fixup",
+                       label, flag, summary, reason);
+    if (!larecomp::settings::model_mods_load_refused.Get()) {
+        mcla::ui::ReportRefusedModFile(mod, path, kUnplaceableProblem);
+        return false;
+    }
+    LARECOMP_APP_WARN("[mods] WARNING: {}: loaded anyway, model_mods_load_refused is on", label);
+    mcla::ui::ReportForcedModFile(mod, path, kUnplaceableProblem);
+    return true;
+}
+
+// The writer's resource gate: every resource goes through it on its way into the
+// archive, whichever pass added it. A flag the game maps in full goes on as it is.
+// Otherwise the segments are padded and the resource packed again
+// (RepairResourcePlacement), or, when that cannot be done, it is left out.
+bool VetResourcePlacement(const std::string& path, std::vector<uint8_t>& data, uint32_t& flag,
+                          uint32_t resource_type) {
+    if (!larecomp::settings::model_mods_repair_placement.Get() || FlagPlaceable(flag)) return true;
+
+    const uint32_t old_flag = flag;
+    const std::string summary = UnmappedSummary(flag);
+    std::string error;
+    switch (RepairResourcePlacement(data, flag, resource_type, error)) {
+        case PlacementRepair::kUnchanged:
+            return true;
+        case PlacementRepair::kRepaired:
+            LogPlacementRepaired(ResourceLabel(path), old_flag, flag, summary);
+            return true;
+        case PlacementRepair::kRefused:
+            break;
+    }
+    return LetUnplaceableThrough(g_resource_gate_mod.empty() ? "mod loader" : g_resource_gate_mod,
+                                 path, ResourceLabel(path), old_flag, summary, error);
+}
+
 void BuildModArchives() {
     g_mod_archive_ready = false;
     g_archives_to_mount.clear();
@@ -6013,6 +6092,7 @@ void BuildModArchives() {
     }
 
     Rpf3Writer writer;
+    writer.SetResourceGate(VetResourcePlacement);
     // Banks fill one archive up to the payload limit and only then open the
     // next, so a normal library is a single archive.
     std::vector<Rpf3Writer> music_writers(kMaxMusicArchives);
@@ -6048,8 +6128,14 @@ void BuildModArchives() {
     }
 
     if (!raw_files.empty()) boot::BeginPhase("Files", static_cast<int>(raw_files.size()));
+    // Names the mod of the file in hand for the resource gate, until the file is done.
+    struct GateMod {
+        explicit GateMod(const std::string& mod) { g_resource_gate_mod = mod; }
+        ~GateMod() { g_resource_gate_mod.clear(); }
+    };
     for (const RawFile& raw_file : raw_files) {
         RawFile file = raw_file;
+        const GateMod gate_mod(file.mod_name);
         boot::Step(file.archive_path);
         std::string key = file.archive_path;
         std::transform(key.begin(), key.end(), key.begin(),
@@ -6327,9 +6413,29 @@ void BuildModArchives() {
                 }
 
                 resource.data.assign(bytes.begin() + kRsc5HeaderSize, bytes.end());
+
+                // The segments are bare here, so a size the game would map short
+                // is padded now (BuildRsc5File refuses a flag like that).
+                bool require_placeable = larecomp::settings::model_mods_repair_placement.Get();
+                if (require_placeable && !FlagPlaceable(flag)) {
+                    const uint32_t old_flag = flag;
+                    const std::string summary = UnmappedSummary(flag);
+                    const std::string label = file.mod_name + "/files/" + file.archive_path;
+                    std::string pad_error;
+                    if (PadToPlaceable(resource, pad_error)) {
+                        flag = resource.flag;
+                        LogPlacementRepaired(label, old_flag, flag, summary);
+                    } else if (!LetUnplaceableThrough(file.mod_name, file.archive_path, label,
+                                                      old_flag, summary, pad_error)) {
+                        continue;
+                    } else {
+                        require_placeable = false;
+                    }
+                }
+
                 std::vector<uint8_t> packed;
                 std::string pack_error;
-                if (!BuildRsc5File(resource, packed, flag, pack_error)) {
+                if (!BuildRsc5File(resource, packed, flag, pack_error, require_placeable)) {
                     LARECOMP_APP_ERROR("[mods] {}/files/{}: cannot pack resource: {}",
                                        file.mod_name, file.archive_path, pack_error);
                     continue;
@@ -6340,8 +6446,11 @@ void BuildModArchives() {
             }
         }
 
-        const size_t stored = bytes.size();
-        writer.Add(file.archive_path, std::move(bytes), flag, resource_type);
+        // The resource gate looks at it here, and may pad it or leave it out.
+        const Rpf3Added added = writer.Add(file.archive_path, std::move(bytes), flag, resource_type);
+        if (!added) continue;
+        const size_t stored = static_cast<size_t>(added.size);
+        flag = added.flag;
         taken_paths.push_back(std::move(key));
         taken_sources.push_back(file.source);
         if (resource_type) {
