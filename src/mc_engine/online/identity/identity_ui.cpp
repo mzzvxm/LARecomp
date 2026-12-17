@@ -32,6 +32,7 @@
 #include "larecomp_log.h"
 #include "profile/larecomp_profile_store.h"
 #include "../../modloader/modsbrowser/mod_browser_ui.h"
+#include "../server_browser/browser_join.h"
 #include "identity_client.h"
 #include "identity_rename.h"
 #include "identity_store.h"
@@ -146,7 +147,7 @@ public:
         if (g_open.load())
             Close_();
         else
-            Open_();
+            Open_(Page::kManage);
     }
 
 protected:
@@ -161,58 +162,51 @@ protected:
         if (pad) io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
         io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard;
 
-        const ImVec2 size(std::min(io.DisplaySize.x - 40.0f, 760.0f), std::min(io.DisplaySize.y - 40.0f, 600.0f));
-        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Appearing,
+        // As tall as the page asks for (measured on the last frame), so a short
+        // page does not leave an empty box over the game.
+        const ImVec2 size(std::min(io.DisplaySize.x - 40.0f, 540.0f), std::min(io.DisplaySize.y - 40.0f, height_));
+        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
                                 ImVec2(0.5f, 0.5f));
-        ImGui::SetNextWindowSize(size, ImGuiCond_Appearing);
-        ImGui::SetNextWindowSizeConstraints(ImVec2(560.0f, 360.0f), io.DisplaySize);
+        ImGui::SetNextWindowSize(size, ImGuiCond_Always);
         // The word follows the device the player used last (B, CIRCLE or ESC), not whether a pad is plugged in.
-        const mcla::ui::Prompt prompts[] = {{"CLOSE", mcla::ui::CloseKeyLabel("identity window"), mcla::ui::kPromptBack}};
-        // Dense screen: rows a step smaller, like the game's mission lists.
-        ImGui::PushFont(nullptr, mcla::ui::kSmallSize);
+        const bool sub_page = !IsRoot(page_);
+        const mcla::ui::Prompt prompts[] = {
+            {sub_page ? "BACK" : "CLOSE", mcla::ui::CloseKeyLabel("identity window"), mcla::ui::kPromptBack}};
+        ImGui::PushFont(nullptr, kTextSize);
         const bool panel = mcla::ui::BeginPanel("###larecomp_identity", "ONLINE IDENTITY", mcla::ui::PanelIcon::kInfo,
                                                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
                                                     ImGuiWindowFlags_NoScrollWithMouse,
-                                                prompts);
-        // The sections scroll inside the body; the footer bar stays put. EndChild
+                                                prompts, kTitle);
+        // The page scrolls inside the body; the footer bar stays put. EndChild
         // pairs with every BeginChild, whatever it returns.
-        const bool body = panel && ImGui::BeginChild("##identity_body",
-                                                     ImVec2(0.0f, ImGui::GetContentRegionAvail().y -
-                                                                      mcla::ui::PanelBottomReserve()));
+        const float body_h = panel ? ImGui::GetContentRegionAvail().y - mcla::ui::PanelBottomReserve() : 0.0f;
+        const float chrome_h = panel ? ImGui::GetWindowHeight() - body_h : 0.0f;
+        const bool body = panel && ImGui::BeginChild("##identity_body", ImVec2(0.0f, body_h));
         if (body) {
             if (first_frame_) {
                 ImGui::SetWindowFocus();
                 first_frame_ = false;
             }
-            DrawWho();
-            ImGui::Separator();
-            DrawStatus();
-            if (!code_.empty()) {
-                ImGui::Separator();
-                DrawCode();
-            }
-            if (status_.incoming_until) {
-                ImGui::Separator();
-                DrawIncoming();
-            }
-            if (status_.check == id::Check::kTaken || status_.check == id::Check::kClaimPending) {
-                ImGui::Separator();
-                DrawChangeNick();
-                ImGui::Separator();
-                DrawRecover();
-            }
-            ImGui::Separator();
-            DrawBackup();
+            DrawPage();
+            height_ = chrome_h + ImGui::GetCursorPosY() + ImGui::GetStyle().WindowPadding.y;
         }
         if (panel) ImGui::EndChild();
         const bool close_clicked = mcla::ui::EndPanel() == 0;
         ImGui::PopFont();
 
         const bool typing = ImGui::GetIO().WantTextInput;
-        if (close_clicked || ((b_pressed || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) && !typing)) Close_();
+        if (close_clicked || ((b_pressed || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) && !typing)) {
+            if (sub_page)
+                Go(Parent());
+            else
+                Close_();
+        }
     }
 
 private:
+    // The setup is kName > kCode > kDone, with kTaken in place of kName when
+    // the nick belongs to someone else. kManage is what F8 shows.
+    enum class Page { kName, kTaken, kCode, kDone, kManage, kRecover, kChange, kBackup, kKeptCode };
     enum class RestartPage { kNone, kImportedBackup, kChangedNick };
 
     void DrawRestartButton(const char* label, RestartPage page) {
@@ -227,24 +221,30 @@ private:
     }
 
     // Opens once for each thing that needs the player: a code to write down,
-    // someone claiming the nick, the nick being taken.
+    // someone claiming the nick, the nick being taken. Never over a join under
+    // way; it waits for it to end.
     void AutoOpen() {
         if (g_open.load()) return;
+        const browser::JoinPhase join = browser::GetJoinStatus().phase;
+        if (join != browser::JoinPhase::kIdle && join != browser::JoinPhase::kFailed) return;
         std::string reason;
+        Page page = Page::kManage;
         if (!code_.empty() && code_ != shown_code_ && CodeReminderDue()) {
             shown_code_ = code_;
             reason = "code";
+            page = Page::kName;
         } else if (status_.incoming_until && status_.incoming_until != shown_incoming_) {
             shown_incoming_ = status_.incoming_until;
             reason = "incoming";
         } else if (status_.check == id::Check::kTaken && !shown_taken_) {
             shown_taken_ = true;
             reason = "taken";
+            page = Page::kTaken;
         }
         if (status_.check != id::Check::kTaken) shown_taken_ = false;
         if (!reason.empty()) {
             LARECOMP_APP_INFO("[identity] window opened ({})", reason);
-            Open_();
+            Open_(page);
         }
     }
 
@@ -256,76 +256,173 @@ private:
         return after == 0 || int64_t(std::time(nullptr)) >= after;
     }
 
-    void DrawWho() {
+    static bool IsRoot(Page p) { return p == Page::kName || p == Page::kTaken || p == Page::kDone || p == Page::kManage; }
+
+    void Go(Page p) {
+        if (IsRoot(p)) root_ = p;
+        page_ = p;
+        focus_primary_ = true;
+    }
+
+    // Where BACK leads from a page that is not a root.
+    Page Parent() const { return page_ == Page::kCode ? Page::kName : root_; }
+
+    void DrawPage() {
         if (!id::Loaded()) {
             ImGui::TextColored(kBad, "No online identity (no profile).");
             return;
         }
-        ImGui::Text("Gamertag: %s", id::Nick().c_str());
-        ImGui::TextColored(kDim, "XUID %016llX   key", static_cast<unsigned long long>(id::Xuid()));
-        // The key in the neon teal, so it stands out from the XUID.
-        ImGui::SameLine();
-        ImGui::TextColored(mcla::ui::kColorCyanGlow, "%s", id::KeyFingerprint().c_str());
-        ImGui::TextWrapped(
-            "Your gamertag is protected by a key kept on this PC, outside your save folder: "
-            "sharing a save does not share it. Use a backup or your recovery code to keep "
-            "the nick on another PC.");
+        // The nick turned out to be someone else's while the setup was up.
+        if (page_ == Page::kName && status_.check == id::Check::kTaken) Go(Page::kTaken);
         if (id::RestartNeeded()) {
             ImGui::TextColored(kWarn, "A backup was imported: restart the game to use it.");
-            ImGui::SameLine();
             DrawRestartButton("Restart now##imported_backup", RestartPage::kImportedBackup);
+            ImGui::Separator();
+        }
+        switch (page_) {
+            case Page::kName: DrawName(); break;
+            case Page::kTaken: DrawTaken(); break;
+            case Page::kCode: DrawCode(); break;
+            case Page::kDone: DrawDone(); break;
+            case Page::kManage: DrawManage(); break;
+            case Page::kRecover: DrawRecover(); break;
+            case Page::kChange: DrawChange(); break;
+            case Page::kBackup: DrawBackup(); break;
+            case Page::kKeptCode: DrawKeptCode(); break;
         }
     }
 
-    void DrawStatus() {
+    static void Heading(const char* text) {
+        ImGui::PushStyleColor(ImGuiCol_Text, mcla::ui::kColorYellow);
+        ImGui::PushFont(nullptr, kTextSize * 1.15f);
+        ImGui::TextWrapped("%s", text);
+        ImGui::PopFont();
+        ImGui::PopStyleColor();
+    }
+
+    static void Note(const char* text) {
+        ImGui::PushStyleColor(ImGuiCol_Text, kDim);
+        ImGui::TextWrapped("%s", text);
+        ImGui::PopStyleColor();
+        ImGui::Spacing();
+    }
+
+    // Three bars, the first `done` lit.
+    static void Steps(int done) {
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        for (int i = 0; i < 3; ++i) {
+            const float x = at.x + float(i) * 40.0f;
+            draw->AddRectFilled(ImVec2(x, at.y), ImVec2(x + 32.0f, at.y + 4.0f),
+                                ImGui::GetColorU32(i < done ? mcla::ui::kColorYellow : ImVec4(1, 1, 1, 0.18f)), 2.0f);
+        }
+        ImGui::Dummy(ImVec2(120.0f, 10.0f));
+    }
+
+    // The page's main button: yellow, and where pad and keyboard focus starts.
+    bool Primary(const char* label) {
+        ImGui::PushStyleColor(ImGuiCol_Button, mcla::ui::kColorYellow);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1.0f, 0.96f, 0.35f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.80f, 0.75f, 0.0f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.05f, 0.05f, 0.05f, 1.0f));
+        if (focus_primary_) {
+            ImGui::SetKeyboardFocusHere();
+            focus_primary_ = false;
+        }
+        const bool pressed = ImGui::Button(label);
+        ImGui::PopStyleColor(4);
+        return pressed;
+    }
+
+    // What the server says about the nick, in one line.
+    void DrawNickState() {
         ImVec4 color = kDim;
         const char* title = "";
         switch (status_.check) {
-            case id::Check::kOff: title = "Online is off."; break;
+            case id::Check::kOff: title = "Online is off"; break;
             case id::Check::kWorking: title = "Checking..."; break;
-            case id::Check::kNoAnswer: title = "No nick check from the server"; color = kDim; break;
-            case id::Check::kNotChecked: title = "Server does not check nicks"; color = kWarn; break;
-            case id::Check::kVerified: title = "Nick verified"; color = kGood; break;
-            case id::Check::kTaken: title = "Nick taken"; color = kBad; break;
-            case id::Check::kClaimPending: title = "Nick coming to you"; color = kWarn; break;
-            case id::Check::kMasterDown: title = "Nick server unreachable"; color = kBad; break;
-            case id::Check::kFailed: title = "Nick check failed"; color = kBad; break;
+            case id::Check::kNoAnswer: title = "Not checked by this server"; break;
+            case id::Check::kNotChecked: title = "This server does not check names"; color = kWarn; break;
+            case id::Check::kVerified: title = "Verified"; color = kGood; break;
+            case id::Check::kTaken: title = "Taken"; color = kBad; break;
+            case id::Check::kClaimPending: title = "Coming to you"; color = kWarn; break;
+            case id::Check::kMasterDown: title = "Name server unreachable"; color = kBad; break;
+            case id::Check::kFailed: title = "Name check failed"; color = kBad; break;
         }
         ImGui::TextColored(color, "%s", title);
-        if (!status_.relay.empty()) {
-            ImGui::SameLine();
-            ImGui::TextColored(kDim, "  server %s%s%s", status_.relay.c_str(),
-                               status_.master.empty() ? "" : ", nicks by ", status_.master.c_str());
-        }
-        if (!status_.detail.empty()) ImGui::TextWrapped("%s", status_.detail.c_str());
-        if (status_.check == id::Check::kTaken)
-            ImGui::TextWrapped(
-                "Use another gamertag below, or, if this nick is yours from another PC, restore its "
-                "backup or enter its recovery code.");
         if (status_.check == id::Check::kClaimPending && status_.claim_until)
-            ImGui::TextWrapped("It moves to you on %s, unless its current owner cancels. Until then, "
-                               "this server keeps refusing it.",
+            ImGui::TextWrapped("It moves to you on %s, unless its current owner cancels.",
                                When(status_.claim_until).c_str());
-        if (status_.check != id::Check::kOff && ImGui::Button("Check again")) id::CheckNow();
     }
 
-    void DrawCode() {
-        ImGui::TextColored(kWarn, "Your recovery code");
+    void DrawBigNick() {
+        ImGui::PushFont(nullptr, kTextSize * 1.3f);
+        ImGui::TextUnformatted(id::Nick().c_str());
+        ImGui::PopFont();
+    }
+
+    void DrawName() {
+        Steps(1);
+        Heading("Your online name");
+        Note("Other players will see this name.");
+        DrawBigNick();
+        DrawNickState();
+        ImGui::Spacing();
+        if (Primary("Continue")) Go(code_.empty() ? Page::kDone : Page::kCode);
+        ImGui::SameLine();
+        if (ImGui::Button("Change name")) Go(Page::kChange);
+        // A verified name is already this PC's: there is nothing to recover.
+        if (status_.check != id::Check::kVerified) {
+            ImGui::Spacing();
+            if (ImGui::Button("I already have this name on another PC")) Go(Page::kRecover);
+        }
+    }
+
+    void DrawTaken() {
+        Steps(1);
+        Heading("That name is taken");
+        Note("Pick another one, or bring it back if it is yours.");
+        if (status_.check != id::Check::kTaken) {
+            DrawNickState();
+            if (Primary("Continue")) Go(Page::kName);
+            return;
+        }
+        DrawChangeNick();
+        ImGui::Spacing();
+        if (ImGui::Button("It is mine")) Go(Page::kRecover);
+    }
+
+    void DrawCodeText() {
         // Large enough to copy out by hand. PushFont with a size, since
         // SetWindowFontScale is ImGui's legacy scaling.
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
-        ImGui::PushFont(nullptr, mcla::ui::kBodySize * 1.4f);
+        ImGui::PushFont(nullptr, kTextSize * 1.4f);
         ImGui::TextUnformatted(code_.c_str());
         ImGui::PopFont();
         ImGui::PopStyleColor();
-        ImGui::TextWrapped(
-            "Write it down somewhere safe (paper, a password manager). It is the only way to get this "
-            "nick back without a backup, and it is shown only now. Anyone with it can claim the nick, "
-            "but you get days to cancel from the game.");
+        ImGui::Spacing();
+    }
+
+    void DrawCode() {
+        Steps(2);
+        Heading("Save your recovery code");
+        Note("It is the only way to get your name back on a new PC without a backup file, and it is shown only "
+             "until you confirm. Anyone with it can claim the name.");
+        if (code_.empty()) {
+            Go(Page::kDone);
+            return;
+        }
+        DrawCodeText();
         if (ImGui::Button("Copy")) CopyToClipboard(code_);
         ImGui::SameLine();
-        if (ImGui::Button("I wrote it down")) id::AcknowledgeRecoveryCode();
+        if (ImGui::Button("Save backup file")) Go(Page::kBackup);
         ImGui::SameLine();
+        if (Primary("I saved it")) {
+            id::AcknowledgeRecoveryCode();
+            root_ = page_ = Page::kDone;
+            focus_primary_ = true;
+        }
+        ImGui::Spacing();
         if (ImGui::Button("Remind me in 30 days")) {
             id::SetRecoveryCodeRemindAfter(int64_t(std::time(nullptr)) + 30 * 24 * 60 * 60);
             Close_();
@@ -335,15 +432,70 @@ private:
             id::SetRecoveryCodeRemindAfter(id::kNeverRemind);
             Close_();
         }
-        const int64_t after = id::RecoveryCodeRemindAfter();
-        if (after == id::kNeverRemind)
-            ImGui::TextColored(kDim, "Not shown at startup any more; it stays here (F8) until you confirm.");
-        else if (after > 0)
-            ImGui::TextColored(kDim, "Shown at startup again on %s.", When(after).c_str());
+    }
+
+    void DrawDone() {
+        Steps(3);
+        Heading("You are ready");
+        Note("You can change any of this later with F8.");
+        if (Primary("Play")) Close_();
+    }
+
+    // The code again, from kManage, while it is not confirmed yet.
+    void DrawKeptCode() {
+        Heading("Recovery code");
+        if (code_.empty()) {
+            Go(Page::kManage);
+            return;
+        }
+        Note("Write it down somewhere safe (paper, a password manager). It goes away once you confirm.");
+        DrawCodeText();
+        if (ImGui::Button("Copy")) CopyToClipboard(code_);
+        ImGui::SameLine();
+        if (Primary("I saved it")) {
+            id::AcknowledgeRecoveryCode();
+            Go(Page::kManage);
+        }
+    }
+
+    bool Row(const char* label) { return ImGui::Button(label, ImVec2(-1.0f, 0.0f)); }
+
+    void DrawManage() {
+        DrawBigNick();
+        DrawNickState();
+        // The detail only says more than the line above when something is wrong.
+        if (status_.check != id::Check::kVerified && !status_.detail.empty())
+            ImGui::TextWrapped("%s", status_.detail.c_str());
+        if (status_.incoming_until) {
+            ImGui::Separator();
+            DrawIncoming();
+        }
+        ImGui::Separator();
+        if (status_.check == id::Check::kTaken || status_.check == id::Check::kClaimPending) {
+            if (Row("Recover this name with its code")) Go(Page::kRecover);
+        }
+        if (!code_.empty() && Row("Recovery code")) Go(Page::kKeptCode);
+        if (Row("Change name")) Go(Page::kChange);
+        if (Row("Backup file")) Go(Page::kBackup);
+        if (status_.check != id::Check::kOff && Row("Check again")) id::CheckNow();
+        ImGui::Spacing();
+        if (ImGui::CollapsingHeader("Details")) {
+            ImGui::TextColored(kDim, "XUID %016llX", static_cast<unsigned long long>(id::Xuid()));
+            ImGui::TextColored(kDim, "Key %s", id::KeyFingerprint().c_str());
+            if (!status_.relay.empty()) ImGui::TextColored(kDim, "Server %s", status_.relay.c_str());
+            if (!status_.master.empty()) ImGui::TextColored(kDim, "Names by %s", status_.master.c_str());
+            Note("The key stays on this PC, outside your save folder: sharing a save does not share it.");
+        }
+    }
+
+    void DrawChange() {
+        Heading("Change name");
+        Note("Your save and your key stay with you; only the name changes.");
+        DrawChangeNick();
     }
 
     void DrawIncoming() {
-        ImGui::TextColored(kBad, "Someone is claiming your nick");
+        ImGui::TextColored(kBad, "Someone is claiming your name");
         ImGui::TextWrapped(
             "Your recovery code was used to move \"%s\" to another PC. It moves on %s. If that was "
             "not you, cancel now: you will get a new code.",
@@ -357,16 +509,15 @@ private:
     // editing user_name by hand), so the key, the XUID and the save stay with
     // the player; only the name changes. Takes effect after a restart.
     void DrawChangeNick() {
-        ImGui::Text("Use another gamertag");
         if (nick_done_) {
-            ImGui::TextColored(kGood, "Gamertag set to %s. Restart the game to use it.", nick_done_name_.c_str());
+            ImGui::TextColored(kGood, "Name set to %s. Restart the game to use it.", nick_done_name_.c_str());
             DrawRestartButton("Restart now##changed_nick", RestartPage::kChangedNick);
             return;
         }
-        ImGui::SetNextItemWidth(FieldWidth("new gamertag (up to 15)"));
-        ImGui::InputTextWithHint("##newnick", "new gamertag (up to 15)", newnick_, sizeof(newnick_));
+        ImGui::SetNextItemWidth(FieldWidth("new name (up to 15)"));
+        ImGui::InputTextWithHint("##newnick", "new name (up to 15)", newnick_, sizeof(newnick_));
         ImGui::SameLine();
-        if (ImGui::Button("Change gamertag")) ApplyNewNick();
+        if (Primary("Use this name")) ApplyNewNick();
         if (!nick_msg_.empty()) ImGui::TextColored(kBad, "%s", nick_msg_.c_str());
     }
 
@@ -402,14 +553,19 @@ private:
     }
 
     void DrawRecover() {
-        ImGui::Text("Recover this nick with its code");
+        Heading("Bring your name back");
+        Note("Enter the recovery code. The name moves after a few days, so its current owner can cancel.");
         ImGui::SetNextItemWidth(FieldWidth("XXXXX-XXXXX-XXXXX-XXXXX"));
         ImGui::InputTextWithHint("##code", "XXXXX-XXXXX-XXXXX-XXXXX", recover_, sizeof(recover_));
-        ImGui::SameLine();
-        if (ImGui::Button("Recover") && recover_[0]) {
+        if (Primary("Recover") && recover_[0]) {
             id::RequestRecover(recover_);
             std::memset(recover_, 0, sizeof(recover_));
         }
+        ImGui::SameLine();
+        if (ImGui::Button("Use a backup file")) Go(Page::kBackup);
+        ImGui::Spacing();
+        DrawNickState();
+        if (!status_.detail.empty()) ImGui::TextWrapped("%s", status_.detail.c_str());
     }
 
     // A text field as wide as what it is meant to hold, in the current font.
@@ -418,8 +574,8 @@ private:
     }
 
     void DrawBackup() {
-        ImGui::Text("Backup");
-        ImGui::TextWrapped("A file with your key, locked with a password. Keep it off this PC.");
+        Heading("Backup file");
+        Note("A file with your key, locked with a password. Keep it off this PC.");
         ImGui::SetNextItemWidth(220.0f);
         ImGui::InputTextWithHint("##pw1", "password", pw1_, sizeof(pw1_), ImGuiInputTextFlags_Password);
         ImGui::SameLine();
@@ -499,10 +655,11 @@ private:
         }).detach();
     }
 
-    void Open_() {
+    void Open_(Page page) {
         g_open.store(true);
         pad_block_.Set(true);
         first_frame_ = true;
+        Go(page);
     }
 
     void Close_() {
@@ -525,6 +682,12 @@ private:
     int64_t shown_incoming_ = 0;
     bool shown_taken_ = false;
     bool first_frame_ = false;
+    static constexpr float kTextSize = 18.0f;
+    static constexpr float kTitle = 26.0f;
+    float height_ = 360.0f;  // the window, as the last frame's page needed it
+    bool focus_primary_ = false;
+    Page page_ = Page::kManage;
+    Page root_ = Page::kManage;  // the last root page shown
     char recover_[40] = {};
     char newnick_[16] = {};
     std::string nick_msg_;
