@@ -43,9 +43,10 @@
 //               0x82004288; forced back to 1.0 when sub_82387A18 is true, probably a network game [CHECK]; the time-warp
 //               effects of sub_82653920 and the replay camera sub_822A76B8 write that global), so a scene's write to the word
 //               was undone before the timer read it (the first run: "something else set the time scale" 100 times, engine
-//               step ratio 1.000). Overriding in the timer beats all of that and goes below 0.1 (the timer's own floor, 1e-4 s on the scaled step, is what is left).
+//               step ratio 1.000). Overriding in the timer beats all of that and goes below 0.1. A frozen transport asks the game's
+//               pause manager to skip simulation; the timer keeps its finite 1e-4 s minimum step and reciprocal 10000 for consumers that still run.
 //               The state line says what the engine really did: the scaled step over the unscaled one (timer + 0x08 / + 0x58);
-//               "game" is the scale the game's own code gave the timer. Not applied while paused, in a menu or a load.
+//               "game" is the scale the game's own code gave the timer. Not applied during an external pause, in a menu or a load.
 //   set         a setting through larecomp::SetCvarForScene (SetFlagByName, and the old value and its origin are kept: the value comes back
 //               when the scene ends, and a save of the settings in the middle of the scene does not write the scene's value). Only live
 //               (hot reload) settings, and not the ones CvarRefusal (scene.h) names: a scene cannot start a program or write a file.
@@ -113,6 +114,7 @@
 #endif
 
 #include "../hooks/hooks.h"  // MCLATimeScaleOverride, defined at the end of this file
+#include "scene_time.h"
 #include "scenery_phase.h"
 #include "police_hold.h"
 #include "larecomp_guest.h"
@@ -140,6 +142,13 @@ constexpr uint32_t kEntityMatrixAt = 28;   // entity + 28: a pointer to the live
 constexpr uint32_t kPlayerValidFn = 0x821E80F8;       // (playerMgr, index) -> bool
 constexpr uint32_t kPlayerRacerFn = 0x822A3998;       // (playerMgr, index) -> racer
 constexpr uint32_t kPlayerSweep = 4;
+constexpr uint32_t kPauseRequestFn = 0x822D26D0;  // queues a request on the pause manager
+constexpr uint32_t kRequestPauseOnly = 7;
+constexpr uint32_t kRequestResumeOnly = 8;
+constexpr uint32_t kRequestFrameAdvance = 6;
+
+WorldPauseLease g_world_pause;
+bool g_world_pause_warned = false;
 
 struct ToggleDef {
     const char* name;
@@ -177,9 +186,54 @@ PPCFunc* GuestFn(uint32_t addr) {
     return rt->FindFunction(addr).value_or(nullptr);
 }
 
-bool GamePaused(const uint8_t* base) {
+bool EnginePaused(const uint8_t* base) {
     const uint32_t p = R32(base, kPauseStatePtr);
-    return p != 0 && base[p + 4] != 0 && base[p + 10] == 0;  // the test map_warp.cpp uses
+    return p != 0 && base[p + 4] != 0 && base[p + 10] == 0;  // pause manager state used by map_warp.cpp
+}
+
+bool GamePaused(const uint8_t* base) {
+    return EnginePaused(base) && !g_world_pause.Owns();
+}
+
+void ReconcileWorldPause(bool enabled, bool wants_hold, bool game_paused, int pending_steps, const uint8_t* base) {
+    if (!base) {
+        g_world_pause.Reset();
+        return;
+    }
+    g_world_pause.ObserveSteps(pending_steps);
+    const uint32_t manager = R32(base, kPauseStatePtr);
+    if (!manager) {
+        if (!enabled || !wants_hold) g_world_pause.Reset();
+        else if (!g_world_pause_warned) {
+            g_world_pause_warned = true;
+            LARECOMP_APP_WARN("[scene] the pause manager is not ready; the timer stays finite but the world hold cannot be applied yet");
+        }
+        return;
+    }
+    const bool manager_paused = base[manager + 4] != 0;
+    const WorldPauseRequest request = g_world_pause.Next(enabled, wants_hold, game_paused, manager_paused, pending_steps);
+    if (request == WorldPauseRequest::kNone) return;
+
+    PPCFunc* fn = GuestFn(kPauseRequestFn);
+    if (!fn) {
+        if (request == WorldPauseRequest::kResumeOnly) g_world_pause.Reset();
+        else if (request == WorldPauseRequest::kPauseOnly && !g_world_pause_warned) {
+            g_world_pause_warned = true;
+            LARECOMP_APP_WARN("[scene] the pause manager request is unavailable; the timer stays finite but the world hold cannot be applied");
+        }
+        return;
+    }
+    uint32_t code = 0;
+    switch (request) {
+        case WorldPauseRequest::kPauseOnly: code = kRequestPauseOnly; break;
+        case WorldPauseRequest::kResumeOnly: code = kRequestResumeOnly; break;
+        case WorldPauseRequest::kFrameAdvance: code = kRequestFrameAdvance; break;
+        case WorldPauseRequest::kNone: return;
+    }
+    larecomp::guest::Call<void>(fn, manager, code);
+    g_world_pause.Queued(request, pending_steps);
+    if (request == WorldPauseRequest::kPauseOnly) LARECOMP_APP_INFO("[scene] paused the world through the game's pause manager");
+    else if (request == WorldPauseRequest::kResumeOnly) LARECOMP_APP_INFO("[scene] resumed the world through the game's pause manager");
 }
 
 // The player's racer (0 in a menu, the garage, a loading screen).
@@ -354,7 +408,7 @@ struct Runner {
     bool hour_active = false;
     bool weather_active = false;
     bool timescale_active = false;
-    bool paused = false;          // this update: the game is paused (the time scale override stands down)
+    bool paused = false;          // this update: an external game pause is active (the scene's own pause is ignored here)
     double ts_used = -1.0;        // the scale the timer was given for the frame it just timed (the previous update's), -1 = none
     int ts_unfollowed = 0;        // updates in a row in which the engine's step ratio was not that scale
     bool ts_warned = false;
@@ -375,8 +429,7 @@ struct Runner {
     int waiting_ticks = 0;
 
     // The Director's handles (SceneHold, SceneSeekTo, ... in scene_runtime.h). Reset with the rest when a scene is armed.
-    bool dir_held = false;      // the transport holds the clock (a pause or a seek)
-    bool dir_frozen = false;    // ... and the world is held at the engine's time scale floor
+    SceneHoldState transport_hold;
     bool dir_staged_start = false;
     bool capture_warmup = false;
     bool capture_ready = false;
@@ -388,7 +441,6 @@ struct Runner {
     uint64_t capture_env = 0;
 #endif
     double dir_pin = -1.0;      // >= 0: the clock is put at this time every update (a seek; it stays until play, pause or another seek)
-    int dir_steps = 0;          // updates still to run of a step: the clock moves and the world runs for them, then the hold is back
     bool dir_override_on = false;
     WorldState dir_override;    // the live preview of the world (world.set without commit): its set fields replace the timeline's
     bool ready_open = true;     // the ready gate let the clock go from t = 0 (true when no gate is installed)
@@ -597,14 +649,17 @@ void ApplyTimeScale(const WorldState& w, const uint8_t* base) {
         } else if (++g.ts_unfollowed >= 120 && !g.ts_warned) {
             g.ts_warned = true;
             LARECOMP_APP_WARN("[scene] timescale: the engine's step ratio is {:.3f} and the scene asks for {:.3f}, {} updates in a row: "
-                              "the timer hook (MCLATimeScaleOverride) may not be in this build, or the engine's own floor of 1e-4 s "
-                              "under the scaled step holds a very small scale at this frame rate",
+                              "the timer hook (MCLATimeScaleOverride) may not be in this build, or the engine's 1e-4 s minimum step "
+                              "limits this scale at the current frame rate",
                               ratio, g.ts_used, g.ts_unfollowed);
         }
     }
-    // Take readiness holds only the timeline, including when the authored time scale is zero.
-    const bool loading_take = g.dir_held && !g.dir_frozen;
-    const bool frozen = !loading_take && (g.dir_frozen || ScenePresetWarming()) && g.dir_steps == 0;
+    // A staged take holds only the timeline. A frozen hold keeps the timer finite and asks the game's pause manager to stop simulation.
+    const bool loading_take = g.transport_hold.held && !g.transport_hold.frozen;
+    const bool warming = ScenePresetWarming();
+    const bool frozen = HoldsScaledTimer(g.transport_hold.held, g.transport_hold.frozen, warming, g.paused, g.transport_hold.pending_steps);
+    const bool wants_pause = WantsWorldPause(g.transport_hold.held, g.transport_hold.frozen, warming, g.paused);
+    ReconcileWorldPause(larecomp::settings::mcla_scene_pause_world.Get(), wants_pause, g.paused, g.transport_hold.pending_steps, base);
     const bool authored = !loading_take && w.timescale_set;
     const double want = g.paused ? -1.0 : (frozen ? TimeScaleForEngine(0.0) : (authored ? TimeScaleForEngine(w.timescale) : -1.0));
     g_timescale_override.store(static_cast<float>(want), std::memory_order_relaxed);
@@ -625,6 +680,7 @@ void ApplyTimeScale(const WorldState& w, const uint8_t* base) {
 // Not running now (a menu, a load): the engine runs at its own scale until the next update that runs the scene.
 void StandDownTimeScale() {
     g_timescale_override.store(-1.0f, std::memory_order_relaxed);
+    ReconcileWorldPause(false, false, false, 0, Membase());
     g.ts_used = -1.0;
     g.ts_unfollowed = 0;
 }
@@ -832,6 +888,8 @@ void EndCaptureWarmup() {
 
 // Everything the scene changed goes back: the world, the settings, the other packages' tracks.
 void ReleaseAll(const char* why) {
+    StandDownTimeScale();
+    g.transport_hold.Clear();
     g_police_hold.Set(-1);
     CaptureSceneInterrupted();
     EndCaptureWarmup();
@@ -847,6 +905,7 @@ void ReleaseAll(const char* why) {
         g.calls_this_tick = 0;
         ApplyWorld(WorldState{}, base, 8);
     }
+    StandDownTimeScale();
     RestoreCvars();
     EndAppliers();
     LogUnapplied();
@@ -854,6 +913,7 @@ void ReleaseAll(const char* why) {
 
 // The cvars and the other packages' tracks of the scene that is going; the world stays as it is until the next one says.
 void ReleaseEvents() {
+    StandDownTimeScale();
     g_police_hold.Set(-1);
     CaptureSceneInterrupted();
     EndCaptureWarmup();
@@ -1173,7 +1233,7 @@ void Step(uint8_t* base, bool staged_load) {
     ++g.updates;
     // The Director's hold: the clock does not move for a pause or a seek (except in the updates of a step). Before t = 0 the clock also waits until the scene's
     // cars are made and the streaming is done (the ready gate: a camera attached to a car that is still being made would hold the origin).
-    const bool hold_clock = g.dir_held && g.dir_steps == 0;
+    const bool hold_clock = g.transport_hold.held && g.transport_hold.pending_steps == 0;
     const bool warming = g.clock.state() == SceneClock::State::kRunning && ScenePresetWarming();
     const bool was_ready = g.ready_open;
     bool gate_wait = false;
@@ -1248,7 +1308,7 @@ void Step(uint8_t* base, bool staged_load) {
         g.clock.Disarm();
         return;
     }
-    if (g.dir_steps > 0 && ready && !warming) --g.dir_steps;  // one update of a step is done
+    if (g.transport_hold.pending_steps > 0 && ready && !warming) g.transport_hold.StepFinished();  // one update of a step is done
 #if defined(LARECOMP_HAS_GPU)
     if (g.preset.failed) {
         ReleaseAll("preset unavailable");
@@ -1278,6 +1338,10 @@ SceneWant& g_want = larecomp::Leak<SceneWant>(SceneWant::Source{
 }  // namespace
 
 // ---------------------------------------------------------------- the public side
+
+bool SceneWorldPauseOwned() {
+    return g_world_pause.Owns();
+}
 
 void SceneRequestFile(const std::string& path, bool hold_at_start, bool capture_warmup) {
     g_director_load = path;
@@ -1425,7 +1489,7 @@ bool SampleGameState(GameStateSample* out) {
     out->time_scale = RF(base, kGuestTimeScale);
     out->dt = RF(base, kGuestScaledDelta);
     out->dt_unscaled = RF(base, kGuestUnscaledDelta);
-    out->paused = GamePaused(base);
+    out->paused = EnginePaused(base);
     out->player = PlayerRacer(base);
     out->world_ready = R32(base, kAmbientMgrPtr) != 0 && out->player != 0;
     if (out->player != 0) {
@@ -1475,9 +1539,9 @@ SceneTransport GetSceneTransport() {
     if (!g.armed || !g.have_scene) return t;
     t.t = g.clock.time();
     t.duration = g.scene.Duration();
-    t.held = g.dir_held;
-    t.frozen = g.dir_frozen;
-    t.pending_steps = g.dir_steps;
+    t.held = g.transport_hold.held;
+    t.frozen = g.transport_hold.frozen;
+    t.pending_steps = g.transport_hold.pending_steps;
     t.pinned = g.dir_pin >= 0.0;
     t.holding_for_ready = (!g.ready_open || ScenePresetWarming()) && g.clock.state() == SceneClock::State::kRunning;
     t.updates = g.updates;
@@ -1486,16 +1550,9 @@ SceneTransport GetSceneTransport() {
 
 void SceneHold(bool hold, bool freeze_world) {
     if (!g.armed) return;
-    g.dir_steps = 0;
     g.dir_staged_start = false;
-    if (hold) {
-        g.dir_held = true;
-        g.dir_frozen = freeze_world;
-    } else {
-        g.dir_held = false;
-        g.dir_frozen = false;
-        g.dir_pin = -1.0;
-    }
+    g.transport_hold.Hold(hold, freeze_world);
+    if (!hold) g.dir_pin = -1.0;
 }
 
 void SceneSeekTo(double t, bool freeze_world) {
@@ -1504,23 +1561,21 @@ void SceneSeekTo(double t, bool freeze_world) {
     if (g.scene.Duration() >= 0.0) t = std::min(t, g.scene.Duration());
     if (g.state == SceneState::kFinished) {  // handed back: it has to run again before it can show a time
         SceneRestartAt(t);
-        if (g.dir_held) g.dir_frozen = freeze_world;
+        if (g.transport_hold.held) g.transport_hold.Seek(freeze_world);
         return;
     }
-    g.dir_held = true;
-    g.dir_frozen = freeze_world;
+    g.transport_hold.Seek(freeze_world);
     g.dir_staged_start = false;
     g.dir_pin = t;
 #if defined(LARECOMP_HAS_GPU)
     g.preset.preview.reset();
 #endif
-    g.dir_steps = 0;
     if (g.clock.state() == SceneClock::State::kRunning) g.clock.SetTime(t, g.scene.Duration());
 }
 
 void SceneStepUpdates(int updates) {
     if (!g.armed || !g.have_scene || updates < 1) return;
-    g.dir_steps = std::min(updates, 100000);
+    g.transport_hold.Step(std::min(updates, 100000));
     g.dir_staged_start = false;
     g.dir_pin = -1.0;
 }
@@ -1528,15 +1583,14 @@ void SceneStepUpdates(int updates) {
 void SceneRestartAt(double t) {
     if (!g.armed || !g.have_scene) return;
     uint8_t* base = Membase();
-    g.dir_steps = 0;
+    g.transport_hold.Clear();
     g.dir_staged_start = false;
 #if defined(LARECOMP_HAS_GPU)
     g.preset.preview.reset();
 #endif
     Restart("the Director", base && WorldReady(base));
     g.dir_pin = t > 0.0 ? t : -1.0;
-    g.dir_held = t > 0.0;
-    g.dir_frozen = t > 0.0;
+    g.transport_hold.Hold(t > 0.0, true);
     if (t > 0.0 && g.clock.state() == SceneClock::State::kRunning) g.clock.SetTime(t, g.scene.Duration());
 }
 
@@ -1696,6 +1750,7 @@ bool SceneDone() { return false; }
 double SceneTime() { return 0.0; }
 std::string SceneFilePath() { return std::string(); }
 std::string SceneName() { return std::string(); }
+bool SceneWorldPauseOwned() { return false; }
 bool SampleGameState(GameStateSample* out) { *out = GameStateSample{}; return false; }
 bool RegisterTrackApplier(const TrackApplier*) { return false; }
 const Scene* LoadedScene() { return nullptr; }

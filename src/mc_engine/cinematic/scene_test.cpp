@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "scene.h"
+#include "scene_time.h"
 #include "police_hold.h"
 #include "scenery_phase.h"
 #include "spots.h"
@@ -691,7 +692,7 @@ void TestReload() {
 void TestTimeScale() {
     CheckNum(TimeScaleForEngine(0.2), 0.2, "a scene's 0.2 goes to the engine as it is");
     CheckNum(TimeScaleForEngine(0.02), 0.02, "0.02 too: the engine is overridden inside the timer, not held to the game's own floor of 0.1");
-    CheckNum(TimeScaleForEngine(0.0), 0.0, "0 is a value (a world held as far as the engine's step floor lets it)");
+    CheckNum(TimeScaleForEngine(0.0), 0.0, "zero is a requested scale; the timer keeps its finite minimum step");
     CheckNum(TimeScaleForEngine(1.0), 1.0, "1");
     CheckNum(TimeScaleForEngine(25.0), 10.0, "held to the range the parser takes");
     CheckNum(TimeScaleForEngine(-0.5), 0.0, "never negative");
@@ -723,6 +724,66 @@ void TestTimeScale() {
     Check(TimeScaleFollowed(0.0, 0.0), "0 asked, 0 seen");
     Check(!TimeScaleFollowed(std::nan(""), 0.2), "NaN asked");
     Check(!TimeScaleFollowed(0.2, std::nan("")), "NaN seen");
+}
+
+void TestPauseControl() {
+    SceneHoldState hold;
+    hold.Hold(true, true);
+    Check(hold.held && hold.frozen && hold.pending_steps == 0, "pause holds the clock and requests a world freeze");
+    Check(WantsWorldPause(hold.held, hold.frozen, false, false), "a frozen pause asks the pause manager to hold simulation");
+    Check(HoldsScaledTimer(hold.held, hold.frozen, false, false, 0), "the paused transport keeps the timer at its finite minimum while the manager pauses simulation");
+    CheckNum(ClampEngineScaledStep(0.0), kEngineMinimumScaledStep, "zero scale leaves the engine's positive scaled-step floor intact");
+    Check(std::isfinite(1.0 / ClampEngineScaledStep(0.0)), "the reciprocal derived from the held step stays finite");
+    CheckNum(1.0 / ClampEngineScaledStep(0.0), 10000.0, "the held timer reciprocal is 10000, not infinity");
+    Check(!WantsWorldPause(true, false, false, false) && !WantsWorldPause(true, false, true, false), "a staged load keeps world updates live, even during preset warming");
+    Check(WantsWorldPause(false, false, true, false), "preset warming also uses the pause manager");
+    Check(HoldsScaledTimer(false, false, true, false, 0), "preset warm-up keeps the timer finite while the manager pauses simulation");
+    Check(!WantsWorldPause(true, true, false, true), "an external game pause is not taken over");
+    Check(!CanSettleScene(true, false) && CanSettleScene(true, true) && CanSettleScene(false, false),
+          "scene.settle accepts the scene-owned pause but still rejects an external pause");
+
+    hold.Seek(true);
+    Check(hold.held && hold.frozen, "scene.freeze uses the same frozen transport state");
+    hold.Step(2);
+    Check(!HoldsScaledTimer(hold.held, hold.frozen, false, false, hold.pending_steps), "a requested step leaves the timer at its authored scale");
+    hold.StepFinished();
+    Check(hold.pending_steps == 1, "one update consumes exactly one requested frame");
+    hold.StepFinished();
+    Check(hold.pending_steps == 0 && hold.held && hold.frozen, "the hold returns after the requested steps");
+    hold.Hold(false, true);
+    Check(!hold.held && !hold.frozen, "play clears the transport hold");
+
+    WorldPauseLease lease;
+    Check(lease.Next(true, true, false, false, 0) == WorldPauseRequest::kPauseOnly, "the first frozen update requests PauseOnly");
+    lease.Queued(WorldPauseRequest::kPauseOnly, 0);
+    Check(lease.Owns(), "a queued PauseOnly belongs to the scene runner");
+    Check(lease.Next(true, true, false, true, 0) == WorldPauseRequest::kNone, "an owned pause stays quiet while held");
+    Check(lease.Next(true, true, false, true, 2) == WorldPauseRequest::kFrameAdvance, "a pending step requests one native frame advance");
+    lease.Queued(WorldPauseRequest::kFrameAdvance, 2);
+    Check(lease.Next(true, true, false, true, 2) == WorldPauseRequest::kNone, "the same pending step is not queued twice");
+    Check(lease.Next(true, true, false, true, 1) == WorldPauseRequest::kFrameAdvance, "the next requested update gets its own frame advance");
+    lease.Queued(WorldPauseRequest::kFrameAdvance, 1);
+    lease.ObserveSteps(0);
+    Check(lease.Next(true, true, false, true, 1) == WorldPauseRequest::kFrameAdvance, "a later one-frame step can be queued after the previous step finishes");
+    Check(lease.Next(false, false, false, true, 0) == WorldPauseRequest::kResumeOnly, "play releases the owned pause");
+    lease.Queued(WorldPauseRequest::kResumeOnly, 0);
+    Check(!lease.Owns(), "a queued ResumeOnly clears the owned-pause state");
+    Check(lease.Next(true, true, true, false, 0) == WorldPauseRequest::kNone, "an external game pause is not taken over");
+
+    const char* exits[] = {"scene end", "failure", "unload", "menu"};
+    for (const char* exit : exits) {
+        hold.Hold(true, true);
+        lease.Queued(WorldPauseRequest::kPauseOnly, 0);
+        hold.Clear();
+        Check(!hold.held && !hold.frozen && hold.pending_steps == 0, std::string(exit) + " clears transport state");
+        const auto request = lease.Next(false, false, false, true, 0);
+        Check(request == WorldPauseRequest::kResumeOnly, std::string(exit) + " releases the owned pause");
+        lease.Queued(request, 0);
+        Check(!lease.Owns(), std::string(exit) + " clears pause ownership");
+    }
+
+    lease.Queued(WorldPauseRequest::kPauseOnly, 0);
+    Check(lease.Next(false, true, false, true, 0) == WorldPauseRequest::kResumeOnly, "turning off the same-build control releases the pause");
 }
 
 // Parse files given on the command line and say what the game would say. Returns 1 when one has an error.
@@ -1080,6 +1141,7 @@ int main(int argc, char** argv) {
     TestEase();
     TestEvaluate();
     TestTimeScale();
+    TestPauseControl();
     TestCursor();
     TestClock();
     TestReload();
