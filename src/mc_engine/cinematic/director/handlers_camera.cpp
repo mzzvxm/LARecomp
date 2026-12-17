@@ -14,6 +14,7 @@
 #include "../freecam.h"
 #include "../freecam_runtime.h"
 #include "../scene_runtime.h"
+#include "../scene_time.h"
 #include "director_internal.h"
 #include "director_math.h"
 #include "larecomp_log.h"
@@ -144,7 +145,7 @@ void RegisterCamera() {
                 return r.Fail(ErrorCode::kNotReady, "camera.rig requires the native input mapper");
             }
             GameStateSample state;
-            if (!SampleGameState(&state) || !state.world_ready || state.paused) {
+            if (!SampleGameState(&state) || !state.world_ready || !CanSettleScene(state.paused, SceneWorldPauseOwned())) {
                 return r.Fail(ErrorCode::kNoWorld, "camera.rig requires an unpaused car on the road");
             }
             // CHECK: Direct selection still reaches the game rig while Director transport is held.

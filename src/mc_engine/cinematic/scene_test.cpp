@@ -744,6 +744,8 @@ void TestPauseControl() {
     Check(HoldsScaledTimer(false, false, true, false, 0), "preset warm-up keeps the timer finite without stopping world updates");
     Check(!CanSettleScene(true, false) && CanSettleScene(true, true) && CanSettleScene(false, false),
           "scene.settle accepts the scene-owned pause but still rejects an external pause");
+    Check(CanSettleScene(true, true) && !CanSettleScene(true, false),
+          "camera.rig and capture readiness allow the Director lease but reject a game-owned pause");
 
     hold.Seek(true);
     Check(hold.held && hold.frozen, "scene.freeze uses the same frozen transport state");

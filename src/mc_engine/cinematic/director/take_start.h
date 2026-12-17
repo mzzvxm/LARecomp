@@ -41,7 +41,7 @@ struct TakeStartSignals {
     std::optional<bool> loading_badge;
     bool scene_at_start = false;
     bool world_ready = false;
-    bool paused = false;
+    bool paused = false;  // an external game pause; a Director-owned world hold is eligible
     bool cars_ready = false;
     bool cars_expired = false;
     bool needs_seek = false;
