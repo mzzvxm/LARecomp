@@ -31,6 +31,7 @@
 #include <rex/xenos/format.h>
 #include <rex/logging/log_category.h>
 
+#include "cache_insert.h"
 #include "cpu_timing.h"
 #include "descriptors.h"
 #include "device.h"
@@ -989,8 +990,8 @@ ResolveCache::Product* ResolveCache::Activate(const TextureKey& key, plume::Rend
     }
     list->setFramebuffer(nullptr);
     ++stats_.created;
-    p = product.get();
-    products_.emplace(key, std::move(product));
+    // What the map holds, not the object just made (cache_insert.h).
+    p = cache_insert::Held(products_, key, std::move(product));
   }
   p->last_frame = frame_;
   if (!p->active) {

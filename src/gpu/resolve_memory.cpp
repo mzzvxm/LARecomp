@@ -18,6 +18,7 @@
 #include <rex/xenos/texture.h>
 #include <rex/logging/log_category.h>
 
+#include "cache_insert.h"
 #include "cpu_timing.h"
 #include "descriptors.h"
 #include "device.h"
@@ -1757,22 +1758,24 @@ ResolveMemory::BindResult ResolveMemory::Bind(const TextureKey& key, uint16_t ho
     list->setFramebuffer(nullptr);
     *state_changed = true;
     GuestRanges(key, fresh->ranges);
-    for (uint32_t i = 0; i < 2; ++i) {
-      if (!fresh->ranges[i][1]) {
+    // Stored before anything points at it: when the map already holds the key (the lookup above missed, so it should not), that
+    // entry is the answer and this one is dropped, not yet registered in the region index (cache_insert.h).
+    bool stored = false;
+    d = cache_insert::Held(decoded_, key, std::move(fresh), &stored);
+    for (uint32_t i = 0; stored && i < 2; ++i) {
+      if (!d->ranges[i][1]) {
         continue;
       }
-      RegionIndex::Id id = decoded_regions_.Find(fresh->ranges[i][0], fresh->ranges[i][1]);
+      RegionIndex::Id id = decoded_regions_.Find(d->ranges[i][0], d->ranges[i][1]);
       if (id == RegionIndex::kNone) {
-        id = decoded_regions_.Insert(fresh->ranges[i][0], fresh->ranges[i][1]);
+        id = decoded_regions_.Insert(d->ranges[i][0], d->ranges[i][1]);
       }
       if (decoded_owners_.size() < decoded_regions_.id_bound()) {
         decoded_owners_.resize(decoded_regions_.id_bound());
       }
-      decoded_owners_[id].push_back(fresh.get());
-      fresh->region_ids[i] = id;
+      decoded_owners_[id].push_back(d);
+      d->region_ids[i] = id;
     }
-    d = fresh.get();
-    decoded_.emplace(key, std::move(fresh));
   }
   d->last_frame = frame_;
 
