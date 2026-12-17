@@ -845,6 +845,15 @@ add_executable(larecomp_title_memory_test EXCLUDE_FROM_ALL
     src/title_memory_test.cpp)
 target_include_directories(larecomp_title_memory_test PRIVATE src)
 
+# Which driver helper DLLs the loader's notification keeps mapped (src/driver_module_pin.h) has a check that needs no game and no driver:
+#   cmake --build <build dir> --target larecomp_driver_module_pin_test, then run <build dir>/larecomp_driver_module_pin_test (exit 0 = passed).
+add_executable(larecomp_driver_module_pin_test EXCLUDE_FROM_ALL
+    src/driver_module_pin_test.cpp)
+target_include_directories(larecomp_driver_module_pin_test PRIVATE src)
+if(WIN32)
+    target_compile_definitions(larecomp_driver_module_pin_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
+
 # The modloader's folder lookups that ignore the case of a name (src/mc_engine/modloader/mod_paths.h; ModRootDir and IsReservedModFolder use them) have a
 # check that needs no game. On a Linux file system it also checks the spellings a Windows-made mod has ("Rims", "Mods"):
 #   cmake --build <build dir> --target larecomp_mod_paths_test, then run <build dir>/larecomp_mod_paths_test (exit 0 = passed).
