@@ -1422,10 +1422,30 @@ static void WatchdogSaysSo() {
   options.capture_ms = larecomp::closewatch::kReportCaptureMs;
   options.main_tid = g_main_thread_id.load(std::memory_order_acquire);
   options.watcher_tid = g_watchdog_watcher_thread.load(std::memory_order_acquire);
+  // The helper that waits for this report and then runs the flush hooks, and the rescue's thread (which may start after the list of threads is made): never suspended.
+  options.helper_tid = larecomp::exitfast::HelperThreadId();
+  options.is_close_thread = &larecomp::exitfast::IsCloseThread;
   HangReportLog sink;
   larecomp::hangreport::RunInThisProcess(options, sink);
 }
+// The report did not finish in its time (it is stuck): lets go of the thread it left suspended and says so. Runs on a thread of its own, bounded by exit_fast.h kRescueWaitMs.
+static void WatchdogRescue() {
+  const larecomp::hangreport::RescueResult rescue = larecomp::hangreport::RescueSuspendedThread();
+  switch (rescue.what) {
+    case larecomp::hangreport::Rescue::kNothingSuspended:
+      LARECOMP_APP_ERROR("[quit] hang report: still running after {} ms; no thread was left suspended", larecomp::closewatch::kReportWaitMs);
+      break;
+    case larecomp::hangreport::Rescue::kResumed:
+      LARECOMP_APP_ERROR("[quit] hang report: still running after {} ms; resumed thread {}, which it had suspended{}", larecomp::closewatch::kReportWaitMs, rescue.tid,
+                         rescue.suspended_before > 0 ? " (something else had suspended it too: that stays)" : "");
+      break;
+    case larecomp::hangreport::Rescue::kResumeFailed:
+      LARECOMP_APP_ERROR("[quit] hang report: still running after {} ms; resuming thread {} threw or faulted: it may stay suspended", larecomp::closewatch::kReportWaitMs, rescue.tid);
+      break;
+  }
+}
 static void WatchdogDone(const larecomp::exitfast::Report& report) {
+  if (report.before_skipped) LARECOMP_APP_ERROR("[quit] hang report: skipped, its thread could not be started (it never runs on the thread that runs the flush hooks)");
   LARECOMP_APP_ERROR("[quit] close watchdog: {} flush hook(s) ran in {} ms{}; the process ends with code {} (a hung shutdown, not a normal exit)", report.ran,
                      report.ms, report.threw > 0 ? ", some threw" : "", larecomp::exitfast::kWatchdogExitCode);
   if (auto* logger = rex::AppInterfaces::Get<rex::ILogger>()) logger->Flush();
@@ -1501,7 +1521,7 @@ void LarecompApp::FinishWindowCloseWork() {
     static_assert(larecomp::closewatch::kReportWaitMs + larecomp::exitfast::detail::kRescueWaitMs + 1000 <= larecomp::closewatch::kEndWaitMs,
                   "the report's wait and the rescue leave the hooks and the flush a second");
     larecomp::exitfast::EndAfterHang(larecomp::exitfast::kWatchdogExitCode, larecomp::closewatch::kEndWaitMs, &WatchdogSaysSo, &WatchdogDone,
-                                     larecomp::closewatch::kReportWaitMs, &larecomp::hangreport::RescueSuspendedThread);
+                                     larecomp::closewatch::kReportWaitMs, &WatchdogRescue);
   }).detach();
 }
 

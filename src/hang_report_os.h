@@ -16,11 +16,12 @@ uint32_t CurrentThreadId();
 Ops& PlatformOps();
 
 // Runs the report on this process through PlatformOps, with a report that is made now and never freed. May allocate and lock before the first suspend, so it
-// runs on the close watchdog's helper thread (exit_fast.h EndAfterHang's `before`), never on the watcher.
-void RunInThisProcess(const Options& options, Sink& sink);
+// runs on the close watchdog's helper thread (exit_fast.h EndAfterHang's `before`), never on the watcher. `ops` (the tests' fake; null: PlatformOps) is what the report and
+// RescueSuspendedThread then use.
+void RunInThisProcess(const Options& options, Sink& sink, Ops* ops = nullptr);
 
-// The close watchdog's `rescue` (exit_fast.h EndAfterHang): when the report has not finished in its time, lets go of the thread it has suspended, if any. Safe to call
-// whether or not a report ever started.
-void RescueSuspendedThread();
+// The close watchdog's `rescue` (exit_fast.h EndAfterHang): when the report has not finished in its time, lets go of the thread it has suspended, if any, once, and says what it
+// did. Safe to call whether or not a report ever started (nothing suspended).
+RescueResult RescueSuspendedThread();
 
 }  // namespace larecomp::hangreport

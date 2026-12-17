@@ -21,6 +21,9 @@
 //     run, and the status is kWatchdogExitCode (not 0). When the helper itself is stuck (a hook that never returns) the process still ends within the bound.
 //   * THE REPORT MAY FAIL: the thread report (hang_report.h) runs as the watchdog's `before` hook. A `before` that throws, one that never returns, a report whose capture
 //     faults (Windows) and one whose capture never returns with a thread suspended must each leave the flush hooks their turn, resume the thread and end with 124.
+//   * THE CLOSE'S OWN THREADS: the helper's and the rescue's thread ids are published (HelperThreadId, IsCloseThread) so that the thread report leaves them running; a helper
+//     that is frozen for good (suspended, as the report once could do) does not hold the process past the watcher's bound; the watcher's wait takes no lock (WaitForFlag);
+//     a `before` whose thread cannot be started is skipped, never run on the helper.
 //   * THE TABLE: AddFlush keeps a function once, refuses a null hook and the 33rd one, RunFlushes runs each hook once.
 // The straggler's table says "destroyed" through a flag instead of reading freed memory, so the control is a clean status, not an access violation.
 
@@ -31,7 +34,9 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <latch>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
@@ -135,6 +140,7 @@ void DrainHook() { if (g_writer) g_writer->Drain(); }
 
 // ---- the order check's hooks write into a file named by g_order_path
 std::string g_order_path;
+uint32_t g_helper_id = 0;
 void AppendOrder(const char* word) {
   std::ofstream out(g_order_path, std::ios::app | std::ios::binary);
   out << word << "\n";
@@ -327,6 +333,62 @@ int RunReportFails(const char* mode, const char* path) {
   larecomp::exitfast::EndAfterHang(larecomp::exitfast::kWatchdogExitCode, 2000, before, after, 300, rescue);
 }
 
+// ---- the close's own threads
+struct RefusesThreads {
+  bool operator()(std::function<void()>) const noexcept { return false; }
+};
+
+void AppendNumber(const char* word, unsigned long long value) {
+  const std::string text = std::string(word) + "=" + std::to_string(value);
+  AppendOrder(text.c_str());
+}
+void OrderWritesTheIds() {  // `before`, on its own thread: the helper's id as the report is given it, and whether it is told to leave that thread alone
+  AppendNumber("before-thread-is-the-helper", larecomp::exitfast::detail::ThisThreadId() == larecomp::exitfast::HelperThreadId() ? 1 : 0);
+  AppendNumber("helper-is-close", larecomp::exitfast::IsCloseThread(larecomp::exitfast::HelperThreadId()) ? 1 : 0);
+  AppendNumber("helper-id-known", larecomp::exitfast::HelperThreadId() != 0 ? 1 : 0);
+  AppendNumber("zero-is-close", larecomp::exitfast::IsCloseThread(0) ? 1 : 0);
+  g_helper_id = larecomp::exitfast::HelperThreadId();
+}
+void OrderFlushWritesItsThread() { AppendNumber("hook-thread-is-the-helper", larecomp::exitfast::detail::ThisThreadId() == g_helper_id ? 1 : 0); }
+void OrderRescueWritesItsThread() {
+  g_helper_id = larecomp::exitfast::HelperThreadId();
+  AppendNumber("rescue-thread-is-close", larecomp::exitfast::IsCloseThread(larecomp::exitfast::detail::ThisThreadId()) ? 1 : 0);
+  AppendNumber("rescue-thread-is-not-the-helper", larecomp::exitfast::detail::ThisThreadId() != larecomp::exitfast::HelperThreadId() ? 1 : 0);
+}
+int RunCloseThreadIds(const char* mode, const char* path) {
+  g_order_path = path;
+  StartWatchdog();
+  larecomp::exitfast::AddFlush("thread", &OrderFlushWritesItsThread);
+  if (std::strcmp(mode, "ids-helper") == 0) larecomp::exitfast::EndAfterHang(larecomp::exitfast::kWatchdogExitCode, 2000, &OrderWritesTheIds, nullptr, 300, nullptr);
+  // ids-rescue: the report never returns, the rescue is told its own thread is the close's
+  larecomp::exitfast::EndAfterHang(larecomp::exitfast::kWatchdogExitCode, 2000, &OrderBeforeNeverReturns, nullptr, 300, &OrderRescueWritesItsThread);
+}
+
+// The report's thread cannot be started: `before` is skipped (it never runs on the helper), the hooks run, and `after` is told.
+void OrderAfterSaysSkipped(const larecomp::exitfast::Report& report) { AppendOrder(report.before_skipped ? "after skipped=1" : "after skipped=0"); }
+int RunBeforeRefused(const char* path) {
+  g_order_path = path;
+  StartWatchdog();
+  larecomp::exitfast::AddFlush("one", &OrderFlush1);
+  larecomp::exitfast::EndAfterHangWith(RefusesThreads{}, larecomp::exitfast::kWatchdogExitCode, 2000, &OrderBefore, &OrderAfterSaysSkipped, 300, &OrderRescue);
+}
+
+#if defined(_WIN32)
+// What the report once did to the helper: stops it. It is stopped for good (nothing resumes it), `before` returns, and the process still ends at the watcher's bound with the
+// watchdog's status: the watcher waits for a flag with no lock, so a stopped helper (which may hold any lock it likes) cannot hold it.
+void OrderFreezesTheHelper() {
+  HANDLE helper = OpenThread(THREAD_SUSPEND_RESUME, FALSE, larecomp::exitfast::HelperThreadId());
+  if (helper) SuspendThread(helper);
+  AppendOrder(helper ? "froze-helper" : "could-not-freeze-helper");
+}
+int RunHelperFrozen(const char* path) {
+  g_order_path = path;
+  StartWatchdog();
+  larecomp::exitfast::AddFlush("one", &OrderFlush1);
+  larecomp::exitfast::EndAfterHang(larecomp::exitfast::kWatchdogExitCode, 700, &OrderFreezesTheHelper, &OrderAfter, 300, nullptr);
+}
+#endif
+
 int RunLegacyFlush(const char* path) {
   g_order_path = path;
   StartWatchdog();
@@ -443,6 +505,80 @@ void CheckTable() {
   CHECK(Finish(7) == 7);  // off: the code comes back and the process goes on
   Arm(true);
   CHECK(Armed());
+}
+
+// The pieces of EndAfterHang that can be run in this process: the lock-free wait, and a `before` whose thread cannot be started.
+std::atomic<int> g_hook_runs{0};
+void CountingHook() { g_hook_runs.fetch_add(1); }
+struct StartsOnlyTheFirst {  // the report's thread starts, the rescue's does not
+  std::shared_ptr<int> started = std::make_shared<int>(0);
+  bool operator()(std::function<void()> body) const noexcept {
+    if ((*started)++ != 0) return false;
+    return larecomp::exitfast::detail::StartDetached{}(std::move(body));
+  }
+};
+void NeverReturnsQuietly() {
+  for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));
+}
+
+void CheckTheWait() {
+  using namespace larecomp::exitfast::detail;
+  const auto ms_since = [](std::chrono::steady_clock::time_point t) {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t).count();
+  };
+  // a flag that is set already, or set by another thread soon, ends the wait at once; one that is never set ends it at the bound, and a bound of nothing returns at once
+  std::atomic<bool> set{true};
+  auto t0 = std::chrono::steady_clock::now();
+  CHECK(WaitForFlag(set, 5000) && ms_since(t0) < 500);
+  std::atomic<bool> later{false};
+  std::thread setter([&later] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    later.store(true, std::memory_order_release);
+  });
+  t0 = std::chrono::steady_clock::now();
+  CHECK(WaitForFlag(later, 5000));
+  CHECK(ms_since(t0) >= 40 && ms_since(t0) < 1500);
+  setter.join();
+  std::atomic<bool> never{false};
+  t0 = std::chrono::steady_clock::now();
+  CHECK(!WaitForFlag(never, 150));
+  CHECK(ms_since(t0) >= 140 && ms_since(t0) < 1500);
+  t0 = std::chrono::steady_clock::now();
+  CHECK(!WaitForFlag(never, 0) && !WaitForFlag(never, -5) && ms_since(t0) < 500);
+  // A thread that holds a lock for ever does not hold the wait: the wait has no lock to ask for (the watcher's final wait is this call).
+  std::mutex held_for_ever;
+  std::thread holder([&held_for_ever] {
+    held_for_ever.lock();
+    std::this_thread::sleep_for(std::chrono::seconds(3));
+    held_for_ever.unlock();
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(30));
+  t0 = std::chrono::steady_clock::now();
+  CHECK(!WaitForFlag(never, 120) && ms_since(t0) < 1500);
+  holder.join();
+
+  // `before` whose thread cannot be started: it is skipped (false), never run here, and the rescue is not asked for either
+  g_hook_runs = 0;
+  auto* shared = new HangShared();
+  CHECK(!RunBeforeBounded(shared, &CountingHook, 100, &CountingHook, RefusesThreads{}));
+  CHECK(g_hook_runs == 0);
+  // the same call with threads that start: it runs, on a thread of its own, and is waited for
+  auto* shared2 = new HangShared();
+  CHECK(RunBeforeBounded(shared2, &CountingHook, 2000, nullptr));
+  CHECK(g_hook_runs == 1 && shared2->before_done.load());
+  // a report that times out and a rescue that cannot start: the helper goes on (true), the rescue never ran
+  g_hook_runs = 0;
+  auto* shared3 = new HangShared();
+  t0 = std::chrono::steady_clock::now();
+  CHECK(RunBeforeBounded(shared3, &NeverReturnsQuietly, 100, &CountingHook, StartsOnlyTheFirst{}));
+  CHECK(g_hook_runs == 0 && !shared3->before_done.load() && !shared3->rescue_done.load() && ms_since(t0) < 2000);
+  // the rescue's thread id is published as it starts
+  auto* shared4 = new HangShared();
+  g_close_threads.rescue.store(0);
+  CHECK(RunBeforeBounded(shared4, &NeverReturnsQuietly, 100, &CountingHook));
+  CHECK(shared4->rescue_done.load() && g_hook_runs == 1);
+  if (ThisThreadId() != 0) CHECK(larecomp::exitfast::IsCloseThread(g_close_threads.rescue.load()));
+  CHECK(!larecomp::exitfast::IsCloseThread(0));
 }
 
 void CheckDeviceTeardown() {
@@ -624,12 +760,18 @@ int main(int argc, char** argv) {
   if (argc >= 3 && std::strcmp(argv[1], "hang-other") == 0) return RunHangOtherThread(argv[2]);
   if (argc >= 3 && std::strcmp(argv[1], "hang-helper") == 0) return RunHangInHelper(argv[2]);
   if (argc >= 3 && std::strncmp(argv[1], "report-", 7) == 0) return RunReportFails(argv[1], argv[2]);
+  if (argc >= 3 && std::strncmp(argv[1], "ids-", 4) == 0) return RunCloseThreadIds(argv[1], argv[2]);
+  if (argc >= 3 && std::strcmp(argv[1], "before-refused") == 0) return RunBeforeRefused(argv[2]);
+#if defined(_WIN32)
+  if (argc >= 3 && std::strcmp(argv[1], "helper-frozen") == 0) return RunHelperFrozen(argv[2]);
+#endif
   if (argc >= 3 && std::strcmp(argv[1], "queued-hook") == 0) return RunQueued(true, argv[2]);
   if (argc >= 3 && std::strcmp(argv[1], "queued-nohook") == 0) return RunQueued(false, argv[2]);
   if (argc >= 3 && std::strcmp(argv[1], "stdio-finish") == 0) return RunStdio(true, argv[2]);
   if (argc >= 3 && std::strcmp(argv[1], "stdio-raw") == 0) return RunStdio(false, argv[2]);
 
   CheckTable();
+  CheckTheWait();
   CheckDeviceTeardown();
   CheckShutdownLossProbes();
   CheckGuestRecordSaveAtExit();
@@ -734,6 +876,48 @@ int main(int argc, char** argv) {
       CHECK(ms < 6000);
     }
   }
+
+  // the close's own threads: the report is given the helper's id (the helper is the thread that runs the hooks), and the rescue's thread is the close's
+  {
+    const std::string ids_path = file("ids-helper.txt");
+    const int status = Spawn(argv[0], "ids-helper", ids_path);
+    const std::string text = Strip(ReadAll(ids_path));
+    std::printf("the helper's id: status %d, text '%s'\n", status, text.c_str());
+    CHECK(status == larecomp::exitfast::kWatchdogExitCode);
+    const bool has_ids = larecomp::exitfast::detail::ThisThreadId() != 0;  // false on a platform with no thread id: nothing to publish
+    if (has_ids) {
+      CHECK(text == "before-thread-is-the-helper=0\nhelper-is-close=1\nhelper-id-known=1\nzero-is-close=0\nhook-thread-is-the-helper=1\n");
+    } else {
+      std::printf("SKIPPED the helper's id: this platform has no thread id\n");
+    }
+    const std::string rescue_path = file("ids-rescue.txt");
+    const int rescue_status = Spawn(argv[0], "ids-rescue", rescue_path);
+    const std::string rescue_text = Strip(ReadAll(rescue_path));
+    std::printf("the rescue's id: status %d, text '%s'\n", rescue_status, rescue_text.c_str());
+    CHECK(rescue_status == larecomp::exitfast::kWatchdogExitCode);
+    if (has_ids) CHECK(rescue_text == "before-never-returns\nrescue-thread-is-close=1\nrescue-thread-is-not-the-helper=1\nhook-thread-is-the-helper=1\n");
+  }
+  // the report's thread cannot be started: the report is skipped and the hooks still run, with the process ending at 124
+  {
+    const std::string refused_path = file("before-refused.txt");
+    const int status = Spawn(argv[0], "before-refused", refused_path);
+    std::printf("the report's thread refused: status %d, text '%s'\n", status, Strip(ReadAll(refused_path)).c_str());
+    CHECK(status == larecomp::exitfast::kWatchdogExitCode);
+    CHECK(Strip(ReadAll(refused_path)) == "flush1\nafter skipped=1\n");  // `before` ("before") never ran, on the helper or anywhere
+  }
+#if defined(_WIN32)
+  // a helper that is stopped for good: the process ends at the watcher's bound (700 ms), with the watchdog's status, and the hook behind it never ran
+  {
+    const std::string frozen_path = file("helper-frozen.txt");
+    const auto t0 = std::chrono::steady_clock::now();
+    const int status = Spawn(argv[0], "helper-frozen", frozen_path);
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    std::printf("a frozen helper: status %d in %lld ms, text '%s'\n", status, static_cast<long long>(ms), Strip(ReadAll(frozen_path)).c_str());
+    CHECK(status == larecomp::exitfast::kWatchdogExitCode);
+    CHECK(Strip(ReadAll(frozen_path)) == "froze-helper\n");
+    CHECK(ms < 6000);
+  }
+#endif
 
   // a write queued just before the exit
   const std::string hook_path = file("queued-hook.txt");
