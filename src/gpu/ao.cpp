@@ -4487,7 +4487,7 @@ uint32_t AmbientOcclusion::FindCarSunSlot() {
   }
   const uint32_t slot =
       product->views.Slot(*device_, *heap_, *product->texture, product->format,
-                          car_sun_key_.levels(), format::kHostSwizzleRGBA, "ao car sun image view");
+                          car_sun_key_.levels(), contact_trace::kCarSunHostSwizzle, "ao car sun image view");
   return slot == kInvalidBindlessSlot ? kNoSlot : slot;
 }
 
