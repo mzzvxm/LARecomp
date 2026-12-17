@@ -15,12 +15,16 @@
 // DllMain runs in, where GetModuleHandleEx with the pin flag is the documented way to keep a module. It logs nothing and
 // allocates nothing; Describe() reads what it noted, from an ordinary thread. The pure part (which names, the text) is
 // checked by driver_module_pin_test.cpp.
+//
+// The hidden setting mcla_pin_driver_helper turns the pin off (SetEnabled), to compare or to rule it out. The notification
+// still counts how often the helper was loaded and unloaded, so the log shows the difference either way.
 
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <string_view>
 
 namespace larecomp::driver_pin {
 
@@ -45,20 +49,41 @@ inline int PinnedIndex(const wchar_t* name, size_t length) {
 
 inline bool ShouldPin(const wchar_t* name, size_t length) { return PinnedIndex(name, length) >= 0; }
 
+// The switch (mcla_pin_driver_helper): on until the app says otherwise. The loader's notification reads it.
+namespace detail {
+inline std::atomic<bool> g_enabled{true};
+}  // namespace detail
+inline void SetEnabled(bool on) { detail::g_enabled.store(on, std::memory_order_relaxed); }
+inline bool Enabled() { return detail::g_enabled.load(std::memory_order_relaxed); }
+
+// What a setting's text says about the switch: off for false, 0, off or no (any case); on for any other text and when
+// nothing was given.
+inline bool WantedByText(std::string_view text, bool given) {
+    if (!given) return true;
+    std::string lower;
+    for (const char c : text) lower += (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+    return !(lower == "false" || lower == "0" || lower == "off" || lower == "no");
+}
+
 // What the callback noted about one name, in words an atomic holds.
 struct PinNote {
-    std::atomic<uint64_t> base{0};   // where it was mapped when the loader announced it
+    std::atomic<uint64_t> base{0};     // where it was mapped when the loader last announced it
     std::atomic<uint64_t> size{0};
-    std::atomic<uint32_t> pinned{0}; // times the loader announced it (and the pin was asked for)
+    std::atomic<uint32_t> loads{0};    // times the loader announced it as loaded
+    std::atomic<uint32_t> unloads{0};  // times it announced it as unloaded
+    std::atomic<uint32_t> pins{0};     // loads at which the pin was taken
 };
 
-// One line for the log, empty when nothing was pinned. `mapped_now` says whether the module is still mapped at its base.
-inline std::string DescribeNote(const char* name, uint64_t base, uint64_t size, uint32_t pinned, bool mapped_now) {
-    if (pinned == 0) return {};
-    char text[256];
-    std::snprintf(text, sizeof(text), "driver helper %s: loaded by the graphics driver %u time(s) and pinned (base 0x%016llX, size 0x%llX); %s",
-                  name, pinned, static_cast<unsigned long long>(base), static_cast<unsigned long long>(size),
-                  mapped_now ? "still mapped" : "NOT mapped any more");
+// One line for the log, empty when the module was never loaded. `mapped_now` says whether it is still mapped at its base.
+inline std::string DescribeNote(const char* name, uint64_t base, uint64_t size, uint32_t loads, uint32_t unloads,
+                                uint32_t pins, bool mapped_now) {
+    if (loads == 0) return {};
+    char text[320];
+    std::snprintf(text, sizeof(text),
+                  "driver helper %s: loaded by the graphics driver %u time(s), unloaded %u; %s (base 0x%016llX, size 0x%llX); %s",
+                  name, loads, unloads, pins ? "pinned" : "not pinned", static_cast<unsigned long long>(base),
+                  static_cast<unsigned long long>(size),
+                  mapped_now ? "still mapped" : (pins ? "NOT mapped any more" : "not mapped now"));
     return text;
 }
 
@@ -90,18 +115,23 @@ struct NotificationData {  // LDR_DLL_NOTIFICATION_DATA, the loaded form
 inline PinNote g_notes[kPinnedCount];
 
 inline void NTAPI OnDllNotification(ULONG reason, const NotificationData* data, PVOID) {
-    if (reason != 1 /* loaded */ || !data || !data->BaseDllName || !data->BaseDllName->Buffer || !data->DllBase) return;
+    if ((reason != 1 && reason != 2) || !data || !data->BaseDllName || !data->BaseDllName->Buffer || !data->DllBase) return;
     const int index = PinnedIndex(data->BaseDllName->Buffer, data->BaseDllName->Length / sizeof(wchar_t));
     if (index < 0) return;
-    HMODULE pinned = nullptr;
-    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-                            static_cast<LPCWSTR>(data->DllBase), &pinned)) {
+    PinNote& note = g_notes[index];
+    if (reason == 2 /* unloaded */) {
+        note.unloads.fetch_add(1, std::memory_order_release);
         return;
     }
-    PinNote& note = g_notes[index];
     note.base.store(reinterpret_cast<uint64_t>(data->DllBase), std::memory_order_relaxed);
     note.size.store(data->SizeOfImage, std::memory_order_relaxed);
-    note.pinned.fetch_add(1, std::memory_order_release);
+    note.loads.fetch_add(1, std::memory_order_release);
+    if (!g_enabled.load(std::memory_order_relaxed)) return;
+    HMODULE pinned = nullptr;
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                           static_cast<LPCWSTR>(data->DllBase), &pinned)) {
+        note.pins.fetch_add(1, std::memory_order_release);
+    }
 }
 
 }  // namespace detail
@@ -118,20 +148,25 @@ inline void Install() {
     if (reg) reg(0, &detail::OnDllNotification, nullptr, &cookie);
 }
 
-// The log line about the pinned helpers, for an ordinary thread (never the loader's callback); empty when none was loaded.
+// The log line about the helpers, for an ordinary thread (never the loader's callback): that the switch is off, if it is,
+// and for each helper the driver loaded, how often it was loaded and unloaded so far and whether it is mapped now.
 inline std::string Describe() {
     std::string out;
+    if (!Enabled()) out = "driver helper pin is off (mcla_pin_driver_helper)";
     for (size_t k = 0; k < kPinnedCount; ++k) {
         const PinNote& note = detail::g_notes[k];
-        const uint32_t pinned = note.pinned.load(std::memory_order_acquire);
+        const uint32_t loads = note.loads.load(std::memory_order_acquire);
+        const uint32_t unloads = note.unloads.load(std::memory_order_acquire);
+        const uint32_t pins = note.pins.load(std::memory_order_acquire);
         char name[64];
         std::snprintf(name, sizeof(name), "%ls", kPinnedModules[k]);
         const uint64_t base = note.base.load(std::memory_order_relaxed);
         MEMORY_BASIC_INFORMATION info{};
-        const bool mapped = pinned != 0 && GetModuleHandleW(kPinnedModules[k]) != nullptr &&
+        const bool mapped = loads != 0 && GetModuleHandleW(kPinnedModules[k]) != nullptr &&
                             VirtualQuery(reinterpret_cast<LPCVOID>(base), &info, sizeof(info)) == sizeof(info) &&
                             info.State == MEM_COMMIT && info.Type == MEM_IMAGE;
-        const std::string line = DescribeNote(name, base, note.size.load(std::memory_order_relaxed), pinned, mapped);
+        const std::string line =
+            DescribeNote(name, base, note.size.load(std::memory_order_relaxed), loads, unloads, pins, mapped);
         if (!line.empty()) out += (out.empty() ? "" : "; ") + line;
     }
     return out;
@@ -141,6 +176,6 @@ inline std::string Describe() {
 #else
 namespace larecomp::driver_pin {
 inline void Install() {}
-inline std::string Describe() { return {}; }
+inline std::string Describe() { return Enabled() ? std::string() : std::string("driver helper pin is off (mcla_pin_driver_helper)"); }
 }  // namespace larecomp::driver_pin
 #endif
