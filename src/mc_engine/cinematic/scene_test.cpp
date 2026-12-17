@@ -798,9 +798,17 @@ void TestPauseControl() {
         lease.Queued(WorldPauseRequest::kPauseSimulation, 0);
         hold.Clear();
         Check(!hold.held && !hold.frozen && hold.pending_steps == 0, std::string(exit) + " clears transport state");
-        const auto request = lease.Request(false, false, false, true, 0);
+        WorldPauseRequest request = WorldPauseRequest::kNone;
+        bool reconciled = false;
+        ReleaseScenePauseForStandDown(
+            [&](bool enabled, bool wants_hold, bool game_paused, int pending_steps) {
+                reconciled = true;
+                request = lease.Request(enabled, wants_hold, game_paused, true, pending_steps);
+                lease.Queued(request, pending_steps);
+            },
+            false);
+        Check(reconciled, std::string(exit) + " reaches the shared runtime stand-down seam");
         Check(request == WorldPauseRequest::kResumeSimulation, std::string(exit) + " releases the owned pause");
-        lease.Queued(request, 0);
         Check(!lease.Owns(), std::string(exit) + " clears pause ownership");
     }
 

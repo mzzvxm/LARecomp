@@ -707,7 +707,12 @@ void ApplyTimeScale(const WorldState& w, const uint8_t* base) {
 void StandDownTimeScale() {
     g_timescale_override.store(-1.0f, std::memory_order_relaxed);
     uint8_t* base = Membase();
-    ReconcileWorldPause(false, false, base && GamePaused(base), 0, base);
+    const bool game_paused = base && GamePaused(base);
+    ReleaseScenePauseForStandDown(
+        [&](bool enabled, bool wants_hold, bool paused, int pending_steps) {
+            ReconcileWorldPause(enabled, wants_hold, paused, pending_steps, base);
+        },
+        game_paused);
     g.ts_used = -1.0;
     g.ts_unfollowed = 0;
 }
