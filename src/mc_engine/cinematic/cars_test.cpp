@@ -74,6 +74,7 @@ void TestStationaryWheelReset() {
 void TestScenePauseOwnership() {
     Check(!SceneUpdateBlockedByGamePause(true, true), "a Director-owned pause leaves scene car updates eligible");
     Check(SceneUpdateBlockedByGamePause(true, false), "a game-owned pause blocks scene car updates");
+    Check(SceneUpdateBlockedByGamePause(true, true, true), "the game's pause menu blocks scene car updates during a Director hold");
 }
 
 std::vector<std::string> Words(const std::string& line) {

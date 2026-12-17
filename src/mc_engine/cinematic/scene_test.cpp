@@ -729,6 +729,7 @@ void TestTimeScale() {
 void TestPauseControl() {
     Check(!SceneUpdateBlockedByGamePause(true, true), "the Director's own lease does not block scene updates");
     Check(SceneUpdateBlockedByGamePause(true, false), "a game-owned pause still blocks scene updates");
+    Check(SceneUpdateBlockedByGamePause(true, true, true), "an open pause menu takes control of the scene camera and transport");
     Check(!SceneUpdateBlockedByGamePause(false, false), "an unpaused manager allows scene updates");
 
     SceneHoldState hold;
@@ -767,6 +768,7 @@ void TestPauseControl() {
     Check(PauseManagerCode(WorldPauseRequest::kPauseOnly) == 7, "world hold uses PauseOnly without dispatching pause-menu callbacks");
     Check(PauseManagerCode(WorldPauseRequest::kResumeOnly) == 8, "play uses the matching ResumeOnly request");
     Check(PauseManagerCode(WorldPauseRequest::kFrameAdvance) == 6, "step keeps the game's FrameAdvance request");
+    Check(PauseManagerCode(WorldPauseRequest::kYieldToGamePause) == 0, "yielding a pause lease queues no game-manager request");
     Check(lease.Next(true, true, false, false, 0) == WorldPauseRequest::kPauseOnly, "the first frozen update requests PauseOnly");
     lease.Queued(WorldPauseRequest::kPauseOnly, 0);
     Check(lease.Owns(), "a queued PauseOnly belongs to the scene runner");
@@ -782,6 +784,13 @@ void TestPauseControl() {
     lease.Queued(WorldPauseRequest::kResumeOnly, 0);
     Check(!lease.Owns(), "a queued ResumeOnly clears the owned-pause state");
     Check(lease.Next(true, true, true, false, 0) == WorldPauseRequest::kNone, "an external game pause is not taken over");
+
+    lease.Queued(WorldPauseRequest::kPauseOnly, 0);
+    Check(lease.Next(true, true, true, true, 0) == WorldPauseRequest::kYieldToGamePause,
+          "an open game pause menu takes ownership of an existing Director pause");
+    lease.Queued(WorldPauseRequest::kYieldToGamePause, 0);
+    Check(!lease.Owns(), "yielding leaves the pause lease with the game menu");
+    Check(lease.Next(false, false, true, true, 0) == WorldPauseRequest::kNone, "play never clears a pause owned by the game menu");
 
     const char* exits[] = {"scene end", "failure", "unload", "menu"};
     for (const char* exit : exits) {

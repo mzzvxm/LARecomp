@@ -32,10 +32,10 @@ struct SceneHoldState {
     void Clear() { *this = SceneHoldState{}; }
 };
 
-enum class WorldPauseRequest { kNone, kPauseOnly, kResumeOnly, kFrameAdvance };
+enum class WorldPauseRequest { kNone, kPauseOnly, kResumeOnly, kFrameAdvance, kYieldToGamePause };
 
-inline constexpr bool SceneUpdateBlockedByGamePause(bool manager_paused, bool scene_owns_pause) {
-    return manager_paused && !scene_owns_pause;
+inline constexpr bool SceneUpdateBlockedByGamePause(bool manager_paused, bool scene_owns_pause, bool pause_menu_open = false) {
+    return manager_paused && (!scene_owns_pause || pause_menu_open);
 }
 
 // The Director owns the pause manager's latch without running the game's pause-menu callbacks.
@@ -44,6 +44,7 @@ constexpr uint32_t PauseManagerCode(WorldPauseRequest request) {
         case WorldPauseRequest::kPauseOnly: return 7;
         case WorldPauseRequest::kResumeOnly: return 8;
         case WorldPauseRequest::kFrameAdvance: return 6;
+        case WorldPauseRequest::kYieldToGamePause: return 0;
         case WorldPauseRequest::kNone: return 0;
     }
     return 0;
@@ -53,7 +54,8 @@ constexpr uint32_t PauseManagerCode(WorldPauseRequest request) {
 class WorldPauseLease {
   public:
     WorldPauseRequest Next(bool enabled, bool wants_hold, bool game_paused, bool manager_paused, int pending_steps) const {
-        if (!enabled || !wants_hold || (game_paused && !owned_)) return owned_ ? WorldPauseRequest::kResumeOnly : WorldPauseRequest::kNone;
+        if (game_paused && owned_) return WorldPauseRequest::kYieldToGamePause;
+        if (!enabled || !wants_hold || game_paused) return owned_ ? WorldPauseRequest::kResumeOnly : WorldPauseRequest::kNone;
         if (!owned_ || !manager_paused) return WorldPauseRequest::kPauseOnly;
         if (pending_steps > 0 && pending_steps != last_step_request_) return WorldPauseRequest::kFrameAdvance;
         return WorldPauseRequest::kNone;
@@ -65,6 +67,10 @@ class WorldPauseLease {
                 owned_ = true;
                 break;
             case WorldPauseRequest::kResumeOnly:
+                owned_ = false;
+                last_step_request_ = -1;
+                break;
+            case WorldPauseRequest::kYieldToGamePause:
                 owned_ = false;
                 last_step_request_ = -1;
                 break;
