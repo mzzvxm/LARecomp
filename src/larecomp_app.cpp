@@ -396,6 +396,13 @@ rex::Result<void> LarecompApp::OnConfigure(rex::SettingsRegistry& settings) {
   REX_TRY_VOID(ls::RegisterAll(settings));  // the owners and the aliases of the old flat names
   ls::ApplyLegacyEnvironment();             // REX_DEBUG_MENU, REX_MCLA_GPU_AO ... as 0.10 spelled them
 
+  // The game probes the graphics adapters (ApplyStartupDefaults, next) before any setting is applied, so the hidden switch
+  // of the driver-helper pin is read from the command line here; OnInit reads the setting itself once every layer is in.
+  {
+    const std::optional<std::string> typed = larecomp::cli::LastValueOf(cli_options_, "mcla_pin_driver_helper");
+    larecomp::driver_pin::SetEnabled(larecomp::driver_pin::WantedByText(typed.value_or(std::string()), typed.has_value()));
+  }
+
   // Defaults first (title layer), then the player's file: the file's migrated values (renderer, resolution_scale,
   // input_backend) are written at the same layer, and the last write wins.
   ApplyStartupDefaults(settings);
@@ -775,6 +782,7 @@ rex::Result<void> LarecompApp::OnInit() {
 
   // Errors flush immediately; other lines are flushed by the one-second logger timer.
   larecomp::InitDebugMenu();  // the command line, the environment and larecomp.toml are all read by now
+  larecomp::driver_pin::SetEnabled(ls::mcla_pin_driver_helper.Get());
   // The game's language: LARecomp's `language` choice becomes the console's user language before the title launches
   // (kernel.user_language is kLockedInGame: writable until then). Needs the player's `language` line, so not before OnInit.
   InitLanguageSetting();
