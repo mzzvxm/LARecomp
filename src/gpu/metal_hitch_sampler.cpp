@@ -27,7 +27,12 @@ struct Lane {
   std::atomic<mach_port_t> port{MACH_PORT_NULL};
 };
 struct Sample { std::array<uint64_t, 16> pc{}; size_t count = 0; uint64_t time_us = 0; int run_state = 0; };
-struct History { uint64_t generation = 0; unsigned reports = 0; size_t count = 0; std::array<Sample, 8> samples{}; };
+struct History {
+  uint64_t generation = 0, frame = 0, cpu_us = 0;
+  bool slow = false;
+  size_t count = 0;
+  std::array<Sample, 8> samples{};
+};
 struct State {
   Lane lanes[2];
   std::atomic<bool> running{false};
@@ -110,10 +115,14 @@ void Run() {
       const uint64_t frame = lane.frame.load(std::memory_order_relaxed);
       const mach_port_t port = lane.port.load(std::memory_order_relaxed);
       std::atomic_thread_fence(std::memory_order_acquire);
-      if (!start || port == MACH_PORT_NULL || lane.generation.load(std::memory_order_acquire) != seq) continue;
+      if (lane.generation.load(std::memory_order_acquire) != seq) continue;
       History& h = history[i];
-      if (h.generation != seq) { h = {}; h.generation = seq; }
-      if (h.reports >= 2 || WallUs() - start < 40000) continue;
+      if (h.generation != seq) {
+        if (h.slow && h.count) Report(i == 0 ? "render" : "guest", h.frame, h.cpu_us, h);
+        h = {};
+        h.generation = seq;
+      }
+      if (!start || port == MACH_PORT_NULL || WallUs() - start < 40000) continue;
       uint64_t cpu = 0;
       int run_state = 0;
       const uint64_t wall = WallUs() - start;
@@ -129,12 +138,16 @@ void Run() {
         h.samples[h.count++] = sample;
       }
       if (sample.count && (cpu - base >= kThresholdUs || wall >= kThresholdUs)) {
-        Report(i == 0 ? "render" : "guest", frame, cpu - base, h);
-        ++h.reports;
-        h.count = 0;
+        h.slow = true;
+        h.frame = frame;
+        h.cpu_us = cpu - base;
       }
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  for (unsigned i = 0; i < 2; ++i) {
+    if (history[i].slow && history[i].count)
+      Report(i == 0 ? "render" : "guest", history[i].frame, history[i].cpu_us, history[i]);
   }
 }
 
