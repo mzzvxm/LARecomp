@@ -1350,11 +1350,14 @@ inline float CarSunVisibility(bool vehicle, float mask_visibility) { return vehi
 // vehicle table's pass: texel 0 (ax, ox), texel 1 (az, oz).
 //
 // CHECKS the first run settles (the scene car-shade.scene): (1) the stored value of a lit car's ground is 1 (visibility 1 on a lit car, a flat
-// view 13 on the car), a shaded one 0.25 or below; (2) the image's .x is the red channel of the host's RGBA view (the mask's is); (3) the player's own
+// view 13 on the car), a shaded one 0.25 or below; (2) the image's .x follows the guest fetch's blue-channel mapping; (3) the player's own
 // cast shadow is not in the image under him (the sun's side of a lit car reads 1), else a lit car reads dark over its own footprint.
 inline constexpr float kCarSunWindow = 256.0f;  // metres a side of the image
 inline constexpr float kCarSunFloor = 0.25f;    // saturate(s - 0.25)
 inline constexpr float kCarSunGain = 1.3333325f;  // c249.y = 0x3FAAAA8F: a hair under 4/3, so a lit car (stored 1) reads 0.9999994
+// The guest's FastShadowCollectorSampler fetch maps its X component to the
+// resolve product's blue channel. TextureViews encodes components X first.
+inline constexpr uint16_t kCarSunHostSwizzle = 2u | (1u << 3) | (0u << 6) | (3u << 9);
 
 // The sun's visibility a car shader makes of the image's stored value.
 inline float CarSunFromImage(float stored) { return std::min(Saturate(stored - kCarSunFloor) * kCarSunGain, 1.0f); }
