@@ -743,13 +743,24 @@ HitBuildResult BuildCityHitPack(const HitBuildRequest& request, ProgressSink* si
   }
 
   // The file: the head, then the body copied behind it, under a temporary name; then moved into place.
+  // From here to the stamp every step is short or looks at the stop: the copy a chunk at a time, the move a try (and a slice of a wait) at a time, the texture file a texture at a time.
+  // A stop leaves no temporary file and writes no stamp. A hit file or texture file that was already moved into place stays: it is whole, and a stamp that an earlier build left matches
+  // it only when it was built from the same inputs (the bytes are the same then); otherwise the next start builds again.
+  const auto stopped = [&] {
+    result.cancelled = true;
+    result.seconds = SecondsSince(started);
+    return result;
+  };
+  // The build's stop goes into every move (and the texture source's write) on top of the test seams' hooks.
+  os::MoveHooks move_hooks = request.test.move_hooks != nullptr ? *request.test.move_hooks : os::MoveHooks{};
+  move_hooks.cancelled = [&sink] { return sink.Cancelled(); };
   // A temporary name of its own (file_replace.h): parallel processes that build the same data at the same time share the cache folder.
   const std::filesystem::path temp_path = os::TempPathFor(result.hit_path);
   {
     std::ofstream out(temp_path, std::ios::binary | std::ios::trunc);
     std::ifstream in(body_path, std::ios::binary);
     bool ok = bool(out) && bool(in) && WriteAll(out, head.bytes().data(), head.size());
-    std::vector<char> buffer(size_t(4) << 20);
+    std::vector<char> buffer(request.test.copy_chunk_bytes != 0 ? request.test.copy_chunk_bytes : size_t(4) << 20);
     uint64_t left = body_pos;
     bool cancelled = false;
     while (ok && left != 0) {
@@ -772,11 +783,11 @@ HitBuildResult BuildCityHitPack(const HitBuildRequest& request, ProgressSink* si
     in.close();
     std::error_code ec;
     std::filesystem::remove(body_path, ec);
+    // The look after the last chunk, before the move: a close that came during the last chunk (or the flush) does not go on to the move.
+    if (ok && !cancelled && sink.Cancelled()) cancelled = true;
     if (cancelled) {
       std::filesystem::remove(temp_path, ec);
-      result.cancelled = true;
-      result.seconds = SecondsSince(started);
-      return result;
+      return stopped();
     }
     if (!ok) {
       std::filesystem::remove(temp_path, ec);
@@ -785,19 +796,27 @@ HitBuildResult BuildCityHitPack(const HitBuildRequest& request, ProgressSink* si
   }
   {
     std::string why;
-    if (os::MoveIntoPlace(temp_path, result.hit_path, &why, os::kLargeFileMoveOptions) == os::MoveResult::kFailed) return fail("the hit file could not be moved into place: " + why);
+    const os::MoveResult moved = os::MoveIntoPlace(temp_path, result.hit_path, &why, os::kLargeFileMoveOptions, move_hooks);
+    if (moved == os::MoveResult::kCancelled) return stopped();  // the temporary file is removed
+    if (moved == os::MoveResult::kFailed) return fail("the hit file could not be moved into place: " + why);
   }
 
   // The texture file (the set's), with the hit table's hash in its header.
   uint64_t tex_size = 0;
   if (request.textures != nullptr) {
+    if (sink.Cancelled()) return stopped();
     const std::filesystem::path tex_path = TextureFilePath(base_request);
     // No removal of the old file first: another process may have written (or be reading) the same one, and the move replaces it in one step. A file left from
     // another hit table is refused by the reader (its header holds the hit table's hash).
-    if (!request.textures->Finish(tex_path, header.table_hash, &error)) return fail("the texture set could not write its file: " + error);
+    if (!request.textures->Finish(tex_path, header.table_hash, &error, &move_hooks)) {
+      if (sink.Cancelled()) return stopped();  // the write stopped for the close (it leaves no file of its own)
+      return fail("the texture set could not write its file: " + error);
+    }
     const FileStat tex = StatFile(tex_path);
     tex_size = tex.exists ? tex.size : 0;
   }
+  // The last look before the stamp: with no stamp, the files that are in place are not taken as a finished build.
+  if (sink.Cancelled()) return stopped();
 
   HitStampInputs stamp_in;
   stamp_in.base_inputs = stamp_base;

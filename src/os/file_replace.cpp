@@ -54,6 +54,27 @@ MoveError RealTryMove(const fs::path& from, const fs::path& to, std::string* why
 
 void RealWait(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 
+// `ms` of waiting (the hook's, or a real one). With a cancel hook it is done in slices, with a look at the hook after each: a stop is never more than a slice away.
+void WaitFor(int ms, const MoveHooks& hooks) {
+  const auto wait = [&](int n) {
+    if (hooks.wait) {
+      hooks.wait(n);
+    } else {
+      RealWait(n);
+    }
+  };
+  if (!hooks.cancelled) {
+    wait(ms);
+    return;
+  }
+  while (ms > 0) {
+    const int n = std::min(ms, kCancelSliceMs);
+    wait(n);
+    ms -= n;
+    if (hooks.cancelled()) return;
+  }
+}
+
 // A path as text for a message: UTF-8, which cannot fail (path::string() goes through the ANSI code page on Windows).
 std::string TextOf(const fs::path& path) {
   const std::u8string text = path.u8string();
@@ -121,7 +142,7 @@ fs::path TempPathFor(const fs::path& target) {
 
 bool ShouldRetryMove(MoveError error, int attempts_made, int max_attempts) { return error == MoveError::kBusy && attempts_made < max_attempts; }
 
-bool SameFileContent(const fs::path& a, const fs::path& b) {
+bool SameFileContent(const fs::path& a, const fs::path& b, const std::function<bool()>& cancelled) {
   std::error_code ec;
   const uintmax_t size_a = fs::file_size(a, ec);
   if (ec) return false;
@@ -135,6 +156,7 @@ bool SameFileContent(const fs::path& a, const fs::path& b) {
   std::vector<char> buffer_b(kChunk);
   uintmax_t left = size_a;
   while (left != 0) {
+    if (cancelled && cancelled()) return false;
     const size_t chunk = size_t(std::min<uintmax_t>(left, kChunk));
     in_a.read(buffer_a.data(), std::streamsize(chunk));
     in_b.read(buffer_b.data(), std::streamsize(chunk));
@@ -150,7 +172,15 @@ MoveResult MoveIntoPlace(const fs::path& temp, const fs::path& target, std::stri
   std::string last;
   int made = 0;
   MoveError error;
+  const auto stop = [&] {
+    std::error_code ec;
+    fs::remove(temp, ec);
+    if (attempts) *attempts = made;
+    if (why) *why = "cancelled";
+    return MoveResult::kCancelled;
+  };
   for (;;) {
+    if (hooks.cancelled && hooks.cancelled()) return stop();
     ++made;
     last.clear();
     error = hooks.try_move ? hooks.try_move(temp, target, &last) : RealTryMove(temp, target, &last);
@@ -159,16 +189,12 @@ MoveResult MoveIntoPlace(const fs::path& temp, const fs::path& target, std::stri
       return MoveResult::kMoved;
     }
     if (!ShouldRetryMove(error, made, max_attempts)) break;
-    const int ms = std::max(0, options.retry_ms) * made;
-    if (hooks.wait) {
-      hooks.wait(ms);
-    } else {
-      RealWait(ms);
-    }
+    WaitFor(std::max(0, options.retry_ms) * made, hooks);
   }
   if (attempts) *attempts = made;
   // The target stayed out of reach. When it already holds these exact bytes, another process wrote it first and nothing is left to do.
-  const bool identical = SameFileContent(temp, target);
+  const bool identical = SameFileContent(temp, target, hooks.cancelled);
+  if (!identical && hooks.cancelled && hooks.cancelled()) return stop();
   const bool keep_temp = !identical && error == MoveError::kBusy && options.keep_temp_if_busy;
   if (!keep_temp) {
     std::error_code ec;

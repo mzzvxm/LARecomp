@@ -41,6 +41,7 @@
 #include "citypack/sector_parse.h"
 #include "gpu/gbuffer_material.h"
 #include "gpu/gbuffer_materials.h"
+#include "os/file_replace.h"
 
 namespace larecomp::citypack {
 
@@ -137,11 +138,14 @@ class HitTextureSource {
     (void)rgb;
     return false;
   }
-  // Called once the hit file is in place: write the texture file (kTexFileName) with `hit_table_hash` (HitHeader::table_hash) in its header.
-  virtual bool Finish(const std::filesystem::path& texture_file, uint64_t hit_table_hash, std::string* error) {
+  // Called once the hit file is in place: write the texture file (kTexFileName) with `hit_table_hash` (HitHeader::table_hash) in its header. `move` (may be null) carries the build's
+  // stop (`move->cancelled`, which the write looks at often: a close does not wait for the whole file) and the hooks of the move into place. A write that was stopped returns false and
+  // leaves no file of its own.
+  virtual bool Finish(const std::filesystem::path& texture_file, uint64_t hit_table_hash, std::string* error, const larecomp::os::MoveHooks* move = nullptr) {
     (void)texture_file;
     (void)hit_table_hash;
     (void)error;
+    (void)move;
     return true;
   }
 };
