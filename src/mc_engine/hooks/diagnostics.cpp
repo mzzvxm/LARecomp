@@ -10,17 +10,20 @@
 #include <thread>
 #include <rex/kernel/title_runtime.h>
 #include <rex/kernel/guest_memory.h>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <set>
 #include <string>
 #include <string_view>
+#include <vector>
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -34,6 +37,7 @@
 #include "hooks.h"
 #include "larecomp_log.h"
 #include "mc_engine/camera/camera_look.h"
+#include "mc_engine/modloader/fixup_table.h"
 #include "../sdk_access.h"
 #include "../online/online_common.h"  // shared guest-memory helpers (GuestRead32, ...)
 #include "larecomp_guest.h"
@@ -208,11 +212,10 @@ void MCLA_FileOpenResult(const PPCRegister& r1, PPCRegister& r3) {
 // is only reached on the way to the fatal.
 //
 // r3 is the resource descriptor: +0 the segment table, +8 the name. r5 is the
-// address that fit no segment. The table starts with two 16-bit counts -- how
-// many virtual segments and how many physical -- followed by twelve-byte
-// entries, and the two lookups that disagree here (sub_82187A38 and
-// sub_8217D828) read it from different offsets, so the raw words go in the log
-// and the layout can be settled by looking at them rather than by guessing.
+// address that fit no segment. The table is two 16-bit counts -- how many
+// virtual chunks and how many physical -- then twelve-byte entries {built for,
+// landed at, size} from +4 (modloader/fixup_table.h reads it), so the log says
+// what the table maps and how far past its end the address is.
 void MCLA_ResourceFixupError(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5) {
     const auto* base = larecomp::guest::Membase();
     if (!base) return;
@@ -240,10 +243,7 @@ void MCLA_ResourceFixupError(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5) 
     LARECOMP_APP_ERROR("[fixup] {} | resource '{}' | address {:#010x}",
                        text(static_cast<uint32_t>(r4.u64)), text(word(desc + 8)), addr);
 
-    // The descriptor first: whatever says how many of the table's entries
-    // belong to this resource lives here, not in the table. The table's own
-    // first word turned out to be the first entry's size, so reading it as a
-    // pair of counts was wrong.
+    // The descriptor's raw words, for whatever else turns out to matter in it.
     std::string head;
     for (uint32_t i = 0; i < 12; ++i) {
         char part[16] = {};
@@ -258,23 +258,21 @@ void MCLA_ResourceFixupError(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5) 
         return;
     }
 
-    // An entry is twelve bytes: size, the address the resource was built for,
-    // and the address it actually landed at. sub_8217D890 takes its delta from
-    // the second and third, which is what pins the order down.
-    uint64_t virtual_total = 0, physical_total = 0;
-    for (uint32_t i = 0; i < 16; ++i) {
-        const uint32_t at = table + i * 12;
-        const uint32_t size = word(at), declared = word(at + 4), real = word(at + 8);
-        if (declared == 0 && size == 0) break;
-        if ((declared & 0xF0000000u) == 0x50000000u) virtual_total += size;
-        if ((declared & 0xF0000000u) == 0x60000000u) physical_total += size;
-        LARECOMP_APP_ERROR("[fixup]   entry {:2}: size {:#010x} built for {:#010x} landed at "
-                           "{:#010x} delta {:#010x}{}",
-                           i, size, declared, real, real - declared,
-                           (addr >= declared && addr < declared + size) ? "   <-- holds it" : "");
+    // The table is two 16-bit counts (virtual, physical) and then twelve-byte
+    // entries {built for, landed at, size}, only as many as the counts say: the
+    // rest of the slot is whatever it held before. Only that much is copied, so
+    // the reading is the one the host test checks (modloader/fixup_table.h).
+    const uint32_t counted = std::min<uint32_t>(
+        mc::modloader::kFixupSlotEntries,
+        static_cast<uint32_t>((base[table] << 8) | base[table + 1]) +
+            static_cast<uint32_t>((base[table + 2] << 8) | base[table + 3]));
+    std::vector<uint8_t> copy(4 + size_t(counted) * 12);
+    std::memcpy(copy.data(), base + table, copy.size());
+    const mc::modloader::FixupTableReport report =
+        mc::modloader::DescribeFixupTable(copy.data(), copy.size(), addr);
+    for (const std::string& line : mc::modloader::FormatFixupTable(report, addr)) {
+        LARECOMP_APP_ERROR("[fixup] {}", line);
     }
-    LARECOMP_APP_ERROR("[fixup] totals so far: virtual {} bytes, physical {} bytes",
-                       virtual_total, physical_total);
 }
 
 // 0x821E5908, just after sub_821E57B8 has filled the table. r31 is the table.

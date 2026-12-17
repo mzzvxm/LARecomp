@@ -4,8 +4,10 @@
 //   chunk-per-bit   the chunk count adds one chunk for every set bit below 8192 instead of one for the whole remainder
 //   old-encoder     EncodeSegmentSize as it was: the finest page that holds the size, whether or not the game maps it in full
 //   old-build       BuildRsc5File as it was: it packs whatever flag it is given
+//   old-logger      the fixup log's reading of the chunk table as it was: entries from +0, never stopping at the counts
 // The plain run also asks every planted version to fail, so a rule check that cannot tell it from the real one fails the run.
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -13,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "fixup_table.h"
 #include "rsc5.h"
 #include "rsc5_placement.h"
 
@@ -303,6 +306,120 @@ void CheckSegmentRoutes() {
   }
 }
 
+// ---- the fixup log: the chunk table read the way the game lays it out ----
+
+// The table of the tester's fixup stop (address 0x50007820), word by word as it lay in guest memory: 3 virtual chunks and no
+// physical (word 0), three entries {built for, landed at, size}, then stale words of the slot. Rebuilt from the lines the old
+// log printed, whose column "size" of entry i is word 3i, "built for" word 3i+1 and "landed at" word 3i+2.
+constexpr uint32_t kTableWords[] = {
+    0x00030000, 0x50000000, 0xbcaf8000, 0x00004000, 0x50004000, 0xbcaee000, 0x00002000, 0x50006000, 0xbca97000,
+    0x00001000, 0x50180000, 0xb21a0000, 0x00080000, 0x50200000, 0xb2220000, 0x00080000, 0x50280000, 0xb7ca0000,
+    0x00080000, 0x50300000, 0xb7d20000, 0x00080000, 0x50380000, 0xb4da0000, 0x00080000, 0x50400000, 0xb4e20000,
+    0x00080000, 0x50480000, 0xb3ea0000, 0x00080000, 0x50500000, 0xb3f20000, 0x00080000, 0x50580000, 0xb3fa0000,
+};
+constexpr uint32_t kFaultAddress = 0x50007820;
+
+std::vector<uint8_t> BigEndian(const uint32_t* words, size_t count) {
+  std::vector<uint8_t> out;
+  for (size_t i = 0; i < count; ++i) {
+    for (int shift = 24; shift >= 0; shift -= 8) out.push_back(static_cast<uint8_t>(words[i] >> shift));
+  }
+  return out;
+}
+
+// What a reading of the table says, whichever way it reads.
+struct TableView {
+  size_t entries = 0;
+  uint64_t virtual_bytes = 0;
+  int holder = -1;
+  uint64_t past_end = 0;
+};
+using ReadFn = std::function<TableView(const std::vector<uint8_t>& bytes, uint32_t address)>;
+
+TableView ReadRight(const std::vector<uint8_t>& bytes, uint32_t address) {
+  const FixupTableReport report = DescribeFixupTable(bytes.data(), bytes.size(), address);
+  return {report.entries.size(), report.virtual_bytes, report.holder, report.past_end};
+}
+
+// Planted defect: the log as it was. Entries from +0 with a stride of twelve (column "size" first), never stopping at the
+// counts, the sum of what it took for sizes, and "holds it" on every entry whose misread range covers the address.
+TableView ReadFromZero(const std::vector<uint8_t>& bytes, uint32_t address) {
+  TableView view;
+  std::vector<uint8_t> padded = bytes;
+  padded.resize(std::max<size_t>(padded.size(), 16 * 12), 0);
+  for (uint32_t i = 0; i < 16; ++i) {
+    const uint32_t size = FixupBe32(&padded[i * 12]);
+    const uint32_t declared = FixupBe32(&padded[i * 12 + 4]);
+    if (declared == 0 && size == 0) break;
+    if ((declared & 0xF0000000u) == 0x50000000u) view.virtual_bytes += size;
+    if (view.holder < 0 && address >= declared && address < declared + size) view.holder = static_cast<int>(i);
+    ++view.entries;
+  }
+  return view;
+}
+
+void CheckLogger(const ReadFn& read) {
+  const std::vector<uint8_t> table = BigEndian(kTableWords, sizeof kTableWords / sizeof kTableWords[0]);
+
+  // The table maps 0x4000 + 0x2000 + 0x1000 and has three entries, whatever follows them in the slot; no entry holds the
+  // address, which is 0x820 past the end of what the table maps.
+  const TableView view = read(table, kFaultAddress);
+  CHECK(view.entries == 3);
+  CHECK(view.virtual_bytes == 0x7000);
+  CHECK(view.holder == -1);
+  CHECK(view.past_end == 0x820);
+
+  // An address a chunk does hold names that chunk and is not past anything.
+  const TableView inside = read(table, 0x50004800);
+  CHECK(inside.holder == 1 && inside.past_end == 0);
+}
+
+// The pieces of the report and its lines (only the reading that is meant to stay).
+void CheckLoggerReport() {
+  const std::vector<uint8_t> table = BigEndian(kTableWords, sizeof kTableWords / sizeof kTableWords[0]);
+  const FixupTableReport report = DescribeFixupTable(table.data(), table.size(), kFaultAddress);
+  CHECK(report.readable && report.counts_fit);
+  CHECK(report.virtual_count == 3 && report.physical_count == 0);
+  CHECK(report.entries.size() == 3);
+  CHECK(report.entries[0].built_for == 0x50000000 && report.entries[0].landed_at == 0xbcaf8000 &&
+        report.entries[0].size == 0x4000);
+  CHECK(report.entries[1].built_for == 0x50004000 && report.entries[1].landed_at == 0xbcaee000 &&
+        report.entries[1].size == 0x2000);
+  CHECK(report.entries[2].built_for == 0x50006000 && report.entries[2].landed_at == 0xbca97000 &&
+        report.entries[2].size == 0x1000);
+  CHECK(report.entries[0].is_virtual && report.entries[2].is_virtual);
+  CHECK(report.physical_bytes == 0);
+  CHECK(report.in_virtual && !report.in_physical && report.mapped_end == 0x50007000);
+
+  const std::vector<std::string> lines = FormatFixupTable(report, kFaultAddress);
+  CHECK(lines.size() == 5);  // the totals, three entries, the verdict
+  CHECK(lines.front().find("28672 virtual") != std::string::npos);
+  CHECK(lines.back().find("no entry holds 0x50007820") != std::string::npos);
+  CHECK(lines.back().find("0x820 bytes past") != std::string::npos);
+  for (const std::string& line : lines) CHECK(line.find("<-- holds it") == std::string::npos);
+
+  // Physical chunks follow the virtual ones; an address after the physical ones is measured from 0x60000000 up.
+  const uint32_t words[] = {0x00010001, 0x50000000, 0xA0000000, 0x00008000, 0x60000000, 0xB0000000, 0x00004000};
+  const std::vector<uint8_t> mixed = BigEndian(words, 7);
+  const FixupTableReport both = DescribeFixupTable(mixed.data(), mixed.size(), 0x60004100);
+  CHECK(both.virtual_count == 1 && both.physical_count == 1 && both.entries.size() == 2);
+  CHECK(both.entries[0].is_virtual && !both.entries[1].is_virtual);
+  CHECK(both.virtual_bytes == 0x8000 && both.physical_bytes == 0x4000);
+  CHECK(both.holder == -1 && both.in_physical && both.past_end == 0x100);
+  CHECK(DescribeFixupTable(mixed.data(), mixed.size(), 0x60003FFF).holder == 1);
+
+  // An address in neither segment, counts that do not fit the slot, bytes shorter than the counts, no bytes at all.
+  CHECK(!DescribeFixupTable(mixed.data(), mixed.size(), 0x82000000).in_virtual);
+  const uint32_t huge[] = {0x007D0001, 0x50000000, 0xA0000000, 0x00008000};
+  const std::vector<uint8_t> too_many = BigEndian(huge, 4);
+  const FixupTableReport many = DescribeFixupTable(too_many.data(), too_many.size(), kFaultAddress);
+  CHECK(many.readable && !many.counts_fit && many.entries.empty());
+  const FixupTableReport cut = DescribeFixupTable(table.data(), 4 + 12 * 2 + 5, kFaultAddress);
+  CHECK(cut.entries.size() == 2 && !cut.counts_fit);
+  CHECK(!DescribeFixupTable(table.data(), 3, kFaultAddress).readable);
+  CHECK(!DescribeFixupTable(nullptr, 0, kFaultAddress).readable);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -317,6 +434,8 @@ int main(int argc, char** argv) {
     CheckEncoder(EncodeLikeToday);
   } else if (plant == "old-build") {
     CheckBuild(false);
+  } else if (plant == "old-logger") {
+    CheckLogger(ReadFromZero);
   } else if (!plant.empty()) {
     std::printf("unknown planted defect '%s'\n", plant.c_str());
     return 2;
@@ -327,6 +446,8 @@ int main(int argc, char** argv) {
     });
     CheckBuild(true);
     CheckSegmentRoutes();
+    CheckLogger(ReadRight);
+    CheckLoggerReport();
 
     // Today's encoder writes 512 of those 2047 sizes as a flag the game maps short (counted on its own by the notes'
     // script); the planted defects have to be told apart from the real thing.
@@ -346,6 +467,7 @@ int main(int argc, char** argv) {
         {"chunk-per-bit", [] { CheckPlacement(PlaceChunkPerBit); }},
         {"old-encoder", [] { CheckEncoder(EncodeLikeToday); }},
         {"old-build", [] { CheckBuild(false); }},
+        {"old-logger", [] { CheckLogger(ReadFromZero); }},
     };
     for (const auto& defect : planted) {
       const int before = g_failed;
