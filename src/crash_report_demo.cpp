@@ -142,7 +142,7 @@ void* TwinThread(void*) {
 }
 
 // The same as the game's OnTerminate (crash_handler.cpp): the uncaught exception's message becomes
-// the report's "Detalhe:" line, so crash-test.sh can check "uncaught std::exception: demo..." here
+// the report's "Detail:" line, so crash-test.sh can check "uncaught std::exception: demo..." here
 // (and with the kit's libc++ too: that is the library the game is built with).
 void OnDemoTerminate() {
   char detail[512] = {};
