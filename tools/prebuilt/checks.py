@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import unicodedata
 from collections import Counter
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -320,11 +321,78 @@ def check_strings(archive, roots):
 
 
 ABSOLUTE_PATH = re.compile(
-    r'(?i)(?<![A-Za-z0-9_.+/:])(?:[A-Z]:[\\/]|\\\\|/(?!/|[A-Z][A-Z0-9_-]*:))[^\s"\']*')
+    r"(?i)(?<![A-Za-z0-9_.+/:])(?:[A-Z]:[\\/]|\\\\\\\\(?=[A-Za-z0-9_.-]{2,}\\\\)|/(?!/|[A-Z][A-Z0-9_-]*:|\x60|[0-9]+%(?:\s|$)|\*(?:\s|$))(?=[A-Za-z_.][A-Za-z0-9_.-]*/))[^\s\"'/][^\s\"']*")
+LLVM_STRING_LITERAL = re.compile(r'"((?:[^"\\]|\\(?:[0-9A-Fa-f]{2}|.))*)"')
+PATH_ROOT_PLACEHOLDER = re.compile(r'(?:<[^<>]+>|\{[^{}]*\}|%[A-Za-z_][A-Za-z0-9_]*%|\$)$', re.IGNORECASE)
+RUNTIME_PATH_PREFIXES = ('/proc/', '/tmp/larecomp-', '/run/user/')
+RUNTIME_PATHS = (
+    '/sys/devices/cpu_core/cpus',
+    '/sys/devices/cpu_atom/cpus',
+    '/dev/urandom',
+    '/dev/hidraw*',
+    '/proc/meminfo',
+    '/bin/sh',
+    '/etc/machine-id',
+)
+GAME_VIRTUAL_PATH_PREFIXES = ('a:/archive/',)
+KNOWN_RELATIVE_URL_PATHS = ('/identity/v1', '/identity/v1/pubkey', '/mods/manifest')
+KNOWN_RELATIVE_URL_PREFIXES = ('/mods/file/',)
+
+
+def decode_llvm_string_literal(encoded):
+    data = bytearray()
+    index = 0
+    while index < len(encoded):
+        if encoded[index] == '\\' and index + 1 < len(encoded):
+            if (index + 2 < len(encoded)
+                    and re.fullmatch(r'[0-9A-Fa-f]{2}', encoded[index + 1:index + 3])):
+                data.append(int(encoded[index + 1:index + 3], 16))
+                index += 3
+            else:
+                data.extend(encoded[index + 1].encode('utf-8'))
+                index += 2
+        else:
+            data.extend(encoded[index].encode('utf-8'))
+            index += 1
+    return data.decode('utf-8', errors='replace')
+
+
+def plausible_path_text(path):
+    for char in path:
+        if char.isascii():
+            if not char.isprintable():
+                return False
+            continue
+        category = unicodedata.category(char)
+        if category[0] in {'L', 'M', 'P', 'Z'} or category == 'Nd':
+            continue
+        return False
+    return '\ufffd' not in path
+
+
+def check_member_path_text(member, candidate_text):
+    for match in ABSOLUTE_PATH.finditer(candidate_text):
+        path = match.group(0).split('\x00', 1)[0].rstrip('.,;:')
+        path = re.split(r'[\x00-\x1f\x7f]', path, maxsplit=1)[0]
+        if not plausible_path_text(path):
+            continue
+        runtime_path = path.rstrip('/')
+        if (path.startswith(RUNTIME_PATH_PREFIXES)
+                or path.startswith(GAME_VIRTUAL_PATH_PREFIXES)
+                or path in KNOWN_RELATIVE_URL_PATHS
+                or path.startswith(KNOWN_RELATIVE_URL_PREFIXES)
+                or runtime_path in RUNTIME_PATHS):
+            continue
+        prefix = candidate_text[:match.start()]
+        if PATH_ROOT_PLACEHOLDER.search(prefix):
+            continue
+        raise ValueError(f'archive member {member} contains absolute path: {path}')
 
 
 def check_bitcode_paths(archive, members, ar, llvm_dis):
     occurrences = {}
+    bitcode_members = 0
+    native_members = 0
     with tempfile.TemporaryDirectory(prefix='larecomp-public-archive-') as temporary:
         work = Path(temporary)
         for index, member in enumerate(members, start=1):
@@ -337,6 +405,14 @@ def check_bitcode_paths(archive, members, ar, llvm_dis):
             path = member_dir / member
             if not path.is_file():
                 raise ValueError(f'archive member was not extracted: {member}')
+            data = path.read_bytes()
+            if data.startswith((b'BC\xc0\xde', b'\xde\xc0\x17\x0b')):
+                bitcode_members += 1
+            else:
+                native_members += 1
+                for string in re.findall(rb'[ -~]{4,}', data):
+                    check_member_path_text(member, string.decode('ascii'))
+                continue
             disassembler = Path(llvm_dis)
             if disassembler.name.casefold().startswith('clang'):
                 command = [str(disassembler), '-S', '-emit-llvm', '-x', 'ir', member, '-o', '-']
@@ -348,9 +424,12 @@ def check_bitcode_paths(archive, members, ar, llvm_dis):
                 detail = result.stderr.decode('utf-8', errors='replace').strip()
                 raise ValueError(f'archive member is not LLVM bitcode: {member}: {detail}')
             text = result.stdout.decode('utf-8', errors='replace')
-            match = ABSOLUTE_PATH.search(text)
-            if match:
-                raise ValueError(f'archive member {member} contains absolute path: {match.group(0)}')
+            strings = list(LLVM_STRING_LITERAL.finditer(text))
+            scan_text = LLVM_STRING_LITERAL.sub(lambda match: '\n' * match.group(0).count('\n'), text)
+            check_member_path_text(member, scan_text)
+            for literal in strings:
+                check_member_path_text(member, decode_llvm_string_literal(literal.group(1)))
+    return bitcode_members, native_members
 
 
 def check_archive(args):
@@ -375,7 +454,8 @@ def check_archive(args):
     check_closure(inputs, source, build, [path.resolve() for path in args.input_root], tracked, local_sources,
                   hashes, vendor_roots, headers, getattr(args, 'tracked', False))
     check_strings(archive, [source, build, Path.home(), *args.input_root, *args.path_root])
-    check_bitcode_paths(archive, members, args.ar, args.llvm_dis)
+    bitcode_members, native_members = check_bitcode_paths(archive, members, args.ar, args.llvm_dis)
+    print(f'Scanned {bitcode_members} LLVM bitcode and {native_members} native archive members for paths.')
     print(f'Checked {len(objects)} archive members and {len(inputs)} distinct inputs.')
 
 
