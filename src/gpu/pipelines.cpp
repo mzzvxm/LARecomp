@@ -31,6 +31,7 @@
 
 #include "backend.h"
 #include "cache_file_check.h"
+#include "cache_insert.h"
 #include "car_selfrefl.h"
 #include "city_refl.h"
 #include "constants.h"
@@ -1359,8 +1360,8 @@ plume::RenderPipeline* Pipelines::TakePrecached(const PipelineKey& key, Miss& mi
     else p.trace.last_frame = frame_;
   }
   if (trace_pending_) TraceResult(p.key, p.trace, p.seed ? "seed" : "list", p.trace_source.get());
-  plume::RenderPipeline* raw = p.pipeline.get();
-  pipelines_.emplace(key, std::move(p.pipeline));
+  // What the map holds, not the object just made (cache_insert.h).
+  plume::RenderPipeline* raw = cache_insert::Held(pipelines_, key, std::move(p.pipeline));
   ++stats_.precache_taken;
   if (p.seed) {
     seed_book_.Taken(p.seed_gen);
@@ -1509,9 +1510,8 @@ plume::RenderPipeline* Pipelines::AdoptRequest(const PipelineKey& key, Request& 
   } else {
     LogFailure(key, vs_result, ps_result, r.fallback);
   }
-  plume::RenderPipeline* raw = pipeline.get();
-  pipelines_.emplace(key, std::move(pipeline));
-  return raw;
+  // What the map holds, not the object just made (cache_insert.h).
+  return cache_insert::Held(pipelines_, key, std::move(pipeline));
 }
 
 void Pipelines::TakeFinishedRequests() {
@@ -2888,9 +2888,8 @@ plume::RenderPipeline* Pipelines::ResolveMiss(const PipelineKey& key, const Pipe
   } else {
     LogFailure(key, vs_result, ps_result, miss.HasFallback());
   }
-  plume::RenderPipeline* raw = pipeline.get();
-  pipelines_.emplace(key, std::move(pipeline));
-  return raw;
+  // What the map holds, not the object just made (cache_insert.h).
+  return cache_insert::Held(pipelines_, key, std::move(pipeline));
 }
 
 bool Pipelines::PendingDraws() const {

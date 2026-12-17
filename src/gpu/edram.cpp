@@ -14,6 +14,7 @@
 #include "xxhash_inline.h"
 #include <rex/logging/log_category.h>
 
+#include "cache_insert.h"
 #include "color_clear_rules.h"
 #include "descriptors.h"
 #include "device.h"
@@ -1783,9 +1784,8 @@ plume::RenderFramebuffer* EdramTargets::Framebuffer(Target* const* colors, uint3
     return nullptr;
   }
   ++stats_.framebuffers_created;
-  plume::RenderFramebuffer* raw = framebuffer.get();
-  framebuffers_.emplace(key, std::move(framebuffer));
-  return raw;
+  // What the map holds, not the object just made: when the insert finds the key already there the new framebuffer is dropped.
+  return cache_insert::Held(framebuffers_, key, std::move(framebuffer));
 }
 
 void EdramTargets::RetireFramebuffersWithExtra(const plume::RenderTexture* extra) {
