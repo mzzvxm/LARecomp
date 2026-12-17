@@ -17,6 +17,7 @@
 
 #include "hooks.h"
 #include "hooks_internal.h"
+#include "crash_handler.h"
 #include "larecomp_log.h"
 #include "larecomp_guest.h"
 
@@ -412,7 +413,14 @@ void StartFreezeWatchdog() {
                 continue;
             }
             if (now == 0) continue;  // not running yet
-            if (++stalled < 5 || reported) continue;
+            ++stalled;
+            // Where every thread is, once the report below has been written and again if the frame is still stuck: two looks
+            // that agree say a thread is blocked, two that differ say the process is running, only not drawing.
+            if (stalled == 6 || stalled == 12) {
+                LogAllThreadStacks(stalled == 6 ? "frame stalled, first look" : "frame still stalled, second look");
+                continue;
+            }
+            if (stalled < 5 || reported) continue;
             reported = true;
 
             auto* base = larecomp::guest::Membase();
