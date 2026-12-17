@@ -218,8 +218,8 @@ void ReconcileWorldPause(bool enabled, bool wants_hold, bool game_paused, int pe
 
     PPCFunc* fn = GuestFn(kPauseRequestFn);
     if (!fn) {
-        if (request == WorldPauseRequest::kResumeOnly) g_world_pause.Reset();
-        else if (request == WorldPauseRequest::kPauseOnly && !g_world_pause_warned) {
+        if (request == WorldPauseRequest::kResumeSimulation) g_world_pause.Reset();
+        else if (request == WorldPauseRequest::kPauseSimulation && !g_world_pause_warned) {
             g_world_pause_warned = true;
             LARECOMP_APP_WARN("[scene] the pause manager request is unavailable; the timer stays finite but the world hold cannot be applied");
         }
@@ -227,16 +227,16 @@ void ReconcileWorldPause(bool enabled, bool wants_hold, bool game_paused, int pe
     }
     uint32_t code = 0;
     switch (request) {
-        case WorldPauseRequest::kPauseOnly:
-        case WorldPauseRequest::kResumeOnly:
+        case WorldPauseRequest::kPauseSimulation:
+        case WorldPauseRequest::kResumeSimulation:
         case WorldPauseRequest::kFrameAdvance: code = PauseManagerCode(request); break;
         case WorldPauseRequest::kYieldToGamePause:
         case WorldPauseRequest::kNone: return;
     }
     larecomp::guest::Call<void>(fn, manager, code);
     g_world_pause.Queued(request, pending_steps);
-    if (request == WorldPauseRequest::kPauseOnly) LARECOMP_APP_INFO("[scene] paused the world through the game's pause manager");
-    else if (request == WorldPauseRequest::kResumeOnly) LARECOMP_APP_INFO("[scene] resumed the world through the game's pause manager");
+    if (request == WorldPauseRequest::kPauseSimulation) LARECOMP_APP_INFO("[scene] paused the world through the game's full simulation pause");
+    else if (request == WorldPauseRequest::kResumeSimulation) LARECOMP_APP_INFO("[scene] resumed the world through the game's full simulation pause");
 }
 
 // The player's racer (0 in a menu, the garage, a loading screen).
