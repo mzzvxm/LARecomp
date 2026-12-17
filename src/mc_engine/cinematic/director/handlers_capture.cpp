@@ -19,6 +19,7 @@
 #include "../capture_mode.h"
 #include "settings/immortal.h"
 #include "../scene_runtime.h"
+#include "../scene_time.h"
 #include "../take_folder.h"
 #include "director_internal.h"
 #include "director_math.h"
@@ -533,7 +534,7 @@ void TickCaptureHandlers() {
                 .loading_badge = readiness.badge.drawn,
                 .scene_at_start = at_start,
                 .world_ready = live,
-                .paused = game.paused,
+                .paused = !CanSettleScene(game.paused, SceneWorldPauseOwned()),
                 .cars_ready = SceneCarsReadyForTake() && (!at_start || needs_seek ||
                     PrepareDirectorSceneCapture(streaming.Ready() == true)),
                 .needs_seek = needs_seek,
