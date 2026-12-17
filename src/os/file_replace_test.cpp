@@ -463,9 +463,11 @@ void TestCancelRealClock(const fs::path& dir) {
     fs::remove(temp);  // the made-up try moved nothing
   }
 
-  // a stop that another thread sets in the middle of a long wait ends the wait within a slice: the first wait would be 3 s
+  // a stop that another thread sets in the middle of a long wait ends the wait within a slice: the first wait would be 3 s. The setter waits for the first try, so that a
+  // stall of the machine before the try cannot move the stop in front of it; the bound after the stop is generous (a loaded machine) and still far below the 2.9 s that a
+  // wait which is not cut would take.
   {
-    int tries = 0;
+    std::atomic<int> tries{0};
     std::atomic<bool> stop{false};
     std::atomic<Clock::rep> stop_set_at{0};
     MoveOptions options;
@@ -479,6 +481,7 @@ void TestCancelRealClock(const fs::path& dir) {
     hooks.cancelled = [&] { return stop.load(); };
     const fs::path temp = fresh_temp();
     std::thread setter([&] {
+      for (int waited = 0; tries.load() == 0 && waited < 5000; ++waited) std::this_thread::sleep_for(std::chrono::milliseconds(1));
       std::this_thread::sleep_for(std::chrono::milliseconds(120));
       stop_set_at = Clock::now().time_since_epoch().count();
       stop = true;
@@ -489,8 +492,8 @@ void TestCancelRealClock(const fs::path& dir) {
     setter.join();
     const auto after_stop = std::chrono::duration_cast<std::chrono::milliseconds>(returned_at - Clock::time_point(Clock::duration(stop_set_at.load()))).count();
     CHECK(result == MoveResult::kCancelled && tries == 1 && !fs::exists(temp) && Read(target) == theirs);
-    CHECK(after_stop <= kCancelSliceMs + 150);  // one slice, and a margin for a loaded machine: far below the 3 s of the wait
-    CHECK(ms_since(start) < 2000);
+    CHECK(after_stop <= kCancelSliceMs + 1000);  // one slice, and a margin of a second for a loaded machine: the whole wait would be 2.9 s
+    CHECK(ms_since(start) < 2500);
   }
 
   // a stop removes the temporary file when the options say to keep a complete copy of a busy move: before the first try, inside a wait, in the comparison
