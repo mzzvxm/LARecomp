@@ -87,6 +87,41 @@ void TestThePhases() {
   phase::BlockAt(phase::Phase::kShutdownBuilds);
   phase::Enter(phase::Phase::kShutdownLog, blocker);
   Check(blocked_calls == 1, "a step the close jumped over blocks nothing");
+  // ... not even when the close enters it late: the phase is already past it, so it is no step of this close any more.
+  phase::Enter(phase::Phase::kShutdownBuilds, blocker);
+  Check(blocked_calls == 1 && phase::BlockedAt() == phase::Phase::kShutdownBuilds && phase::Current() == phase::Phase::kShutdownLog,
+        "a skipped step entered late neither blocks nor moves the phase back");
+  phase::ResetForTest();
+}
+
+// A title unload that is not a close (the in-process restart, a failed launch) moves nothing, and the next real close is named from its first step.
+void TestATitleUnloadOutsideAClose() {
+  static int blocked_calls;
+  static phase::Phase blocked_at;
+  blocked_calls = 0;
+  blocked_at = phase::Phase::kCount;
+  auto blocker = [](phase::Phase p) {
+    ++blocked_calls;
+    blocked_at = p;
+  };
+  phase::ResetForTest();
+  phase::BlockAt(phase::Phase::kStopEntered);
+  Check(!phase::EnterTitleUnload(blocker) && phase::Current() == phase::Phase::kArmed, "a title unload before any close moves no phase");
+  phase::Enter(phase::Phase::kRunEnded, blocker);
+  Check(!phase::EnterTitleUnload(blocker) && phase::Current() == phase::Phase::kRunEnded, "nor one after the end of OnRun when OnStop has not been entered");
+  Check(blocked_calls == 0 && phase::BlockedAt() == phase::Phase::kStopEntered, "and blocks nothing");
+  phase::Enter(phase::Phase::kStopEntered, blocker);
+  Check(blocked_calls == 1 && blocked_at == phase::Phase::kStopEntered && phase::Current() == phase::Phase::kStopEntered,
+        "the close that follows blocks at OnStop, the earlier step, and the report would name that step (not title unload)");
+
+  // During a close the unload is a step like the others: it moves the phase, once, and blocks when it is the one named.
+  phase::ResetForTest();
+  blocked_calls = 0;
+  phase::BlockAt(phase::Phase::kTitleUnload);
+  phase::Enter(phase::Phase::kStopEntered, blocker);
+  Check(blocked_calls == 0 && phase::EnterTitleUnload(blocker) && phase::Current() == phase::Phase::kTitleUnload, "inside a close the title unload moves the phase");
+  Check(blocked_calls == 1 && blocked_at == phase::Phase::kTitleUnload, "and blocks when it is the step named");
+  Check(!phase::EnterTitleUnload(blocker) && blocked_calls == 1, "a second unload moves nothing");
   phase::ResetForTest();
 }
 
@@ -94,6 +129,7 @@ void TestThePhases() {
 
 int main() {
   TestThePhases();
+  TestATitleUnloadOutsideAClose();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;
 }

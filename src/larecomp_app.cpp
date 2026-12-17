@@ -1524,8 +1524,8 @@ void LarecompApp::StopBeforeTitleEnds([[maybe_unused]] bool ran_title) {
 #endif
 }
 
-// rexglue 0.11 made TitleApp::OnStop final (0.10's ReXApp could override it), and App::Shutdown calls it right after IUISystem
-// BeginStop, so the pre-stop work moves to the end of the run: Run() returns on every path that ends the title (the window's close, the
+// App::Shutdown calls OnStop right after IUISystem BeginStop, so the pre-stop work (the renderer's stop and the latched work) is done at the end of the run, not in
+// OnStop (which below only names its start and end for the close watchdog's report): Run() returns on every path that ends the title (the window's close, the
 // pause menu's QUIT, a restart, the guest's own exit) and main calls Shutdown at once. A path that never reaches Run (Init or LaunchTitle
 // failed, a batch action) takes the latch in OnShutdown, after the title stopped.
 // CHECK: DrawOverlays is still served here (BeginStop comes later in Shutdown): the renderer's last overlay passes may post to a UI
@@ -1561,7 +1561,9 @@ void LarecompApp::OnStop() {
 
 // Between the title's threads stopping and the systems' detach (SDK title_state.cpp): the guest threads and the title's threads are gone when this runs.
 void LarecompApp::OnTitleUnload(rex::kernel::TitleRuntime& title) {
-  EnterClosePhase(larecomp::closephase::Phase::kTitleUnload);
+  // The SDK calls this for every title unload, not only the one of a close (the in-process restart and a failed launch unload the title too): the phase moves only
+  // when the close has entered OnStop (close_phases.h EnterTitleUnload).
+  larecomp::closephase::EnterTitleUnload(&BlockTheCloseOnPurpose);
   TitleApp::OnTitleUnload(title);
 }
 
