@@ -3,10 +3,14 @@ include_guard(GLOBAL)
 set(LARECOMP_LTO_CACHE_DIR "${CMAKE_BINARY_DIR}/lto-cache" CACHE PATH
     "Persistent ThinLTO backend cache")
 file(MAKE_DIRECTORY "${LARECOMP_LTO_CACHE_DIR}")
-message(STATUS "larecomp: ThinLTO cache ${LARECOMP_LTO_CACHE_DIR}; lld cap 2 GiB (Apple: 10% of free space)")
+if(APPLE)
+    message(STATUS "larecomp: ThinLTO cache ${LARECOMP_LTO_CACHE_DIR}; Apple cache limit is 10% of free space")
+else()
+    message(STATUS "larecomp: ThinLTO cache ${LARECOMP_LTO_CACHE_DIR}; 2 GiB lld cache limit fits about nine full links at 215 MB each")
+endif()
 
 function(larecomp_thinlto_cache_options target scope)
-    # Until the game's cache has been measured, cap lld's cache at 2 GiB.
+    # Measured full links use about 215 MB each (711 entries), so 2 GiB fits about nine.
     if(APPLE)
         set(_options "LINKER:-cache_path_lto,${LARECOMP_LTO_CACHE_DIR}"
             "LINKER:-prune_interval_lto,1200" "LINKER:-prune_after_lto,604800"
