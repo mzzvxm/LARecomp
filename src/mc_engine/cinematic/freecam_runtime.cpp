@@ -43,6 +43,7 @@
 //
 
 #include "freecam_runtime.h"
+#include "scene_time.h"
 #include "settings/immortal.h"
 
 #include "settings/larecomp_settings.h"
@@ -117,7 +118,8 @@ void WF(uint8_t* base, uint32_t ea, float f) {
 
 bool GamePaused(const uint8_t* base) {
     const uint32_t p = R32(base, kPauseStatePtr);
-    return p != 0 && base[p + 4] != 0 && base[p + 10] == 0 && !SceneWorldPauseOwned();  // keep the free camera live during its own hold
+    const bool paused = p != 0 && base[p + 4] != 0 && base[p + 10] == 0;
+    return SceneUpdateBlockedByGamePause(paused, SceneWorldPauseOwned());  // keep the free camera live during its own hold
 }
 
 std::filesystem::path PathFromUtf8(const std::string& s) {
