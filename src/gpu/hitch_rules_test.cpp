@@ -84,16 +84,23 @@ void TestMetalCompileCounts() {
   CHECK(Difference(counter.Read(), first) == (Counts{2000, 0, 1}));
 
   Counter frames;
-  Counts previous{}, recorded{};
+  FrameRecorder recorder;
+  Counts recorded{}, logged{};
+  unsigned console_lines = 0;
   for (int i = 0; i < 4; ++i) {
-    if (i == 1) frames.Completed(Kind::kShader);
+    if (i == 0) frames.Completed(Kind::kShader);
     if (i == 2) frames.Completed(Kind::kGraphics);
     if (i == 3) frames.Completed(Kind::kCompute);
-    const auto total = frames.Read();
-    const auto frame = Difference(total, previous);
-    for (size_t j = 0; j < recorded.size(); ++j) recorded[j] += frame[j];
-    previous = total;
+    recorder.Frame(frames.Read(), [&](const Counts& frame) {
+      if (i == 0) return false;  // No presentation token for startup work.
+      for (size_t j = 0; j < recorded.size(); ++j) recorded[j] += frame[j];
+      return true;
+    });
+    CHECK(console_lines == 0);
   }
+  recorder.Finish(frames.Read(), [&](const Counts& total) { logged = total; ++console_lines; });
+  CHECK(console_lines == 1);
+  CHECK(logged == frames.Read());
   CHECK(recorded == frames.Read());
   CHECK(recorded == (Counts{1, 1, 1}));
 }
@@ -234,6 +241,14 @@ void TestPipelineWarmup() {
 }
 
 void TestMetalSlowPass() {
+  using mcla::gpu::metal_hitch_sampler::WithSuspended;
+  int reads = 0, resumes = 0;
+  CHECK(!WithSuspended([] { return false; }, [&] { ++reads; }, [&] { ++resumes; return true; }));
+  CHECK(reads == 0 && resumes == 0);
+  CHECK(WithSuspended([] { return true; }, [&] { ++reads; }, [&] { ++resumes; return true; }));
+  CHECK(reads == 1 && resumes == 1);
+  CHECK(!WithSuspended([] { return true; }, [&] { ++reads; }, [&] { ++resumes; return false; }));
+  CHECK(reads == 2 && resumes == 2);
   using mcla::gpu::metal_hitch_sampler::ShouldCapture;
   CHECK(!ShouldCapture(39999, 30000));
   CHECK(!ShouldCapture(99999, 29999));

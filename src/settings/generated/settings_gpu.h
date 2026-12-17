@@ -1307,7 +1307,7 @@ class GPUSettings final : public rex::SettingOwner {
   REX_SETTING(bool, mcla_gpu_metal_frame_log, false, "Log Metal frame, presentation and shader creation timings. Read when the renderer starts.", rex::kDebugOnly, rex::kRequiresRestart);
 
   REX_SETTING(bool, mcla_gpu_metal_hitch_stack, false, "Sample slow render and guest thread stacks on Metal. Read when the renderer starts.", rex::kDebugOnly, rex::kRequiresRestart);
-  REX_SETTING(i32, mcla_gpu_metal_hitch_plant, 0, "Plant a render-thread hitch every N frames: positive spins, negative sleeps, zero disables it.", rex::kDebugOnly, rex::Range{-100000, 100000});
+  REX_SETTING(i32, mcla_gpu_metal_hitch_plant, 0, "Plant a render-thread hitch every N frames: positive spins, negative sleeps, zero disables it. Requires mcla_gpu_metal_hitch_stack.", rex::kDebugOnly, rex::Range{-100000, 100000});
 
   REX_SETTING(bool, mcla_gpu_mirror_census, false, "Count and time the rear-view mirror's draws in the renderer log.", rex::kDebugOnly, rex::kRequiresRestart);
 
