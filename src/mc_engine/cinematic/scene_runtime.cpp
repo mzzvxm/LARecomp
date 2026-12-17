@@ -462,6 +462,21 @@ void ReconcileTransportPause() {
     const bool wants_pause = WantsWorldPause(g.transport_hold.held, g.transport_hold.frozen, g.paused);
     ReconcileWorldPause(larecomp::settings::mcla_scene_pause_world.Get(), wants_pause, g.paused,
                         g.transport_hold.pending_steps, base);
+    if (!g.have_scene) {
+        g_timescale_override.store(-1.0f, std::memory_order_relaxed);
+        return;
+    }
+    WorldState world = EvaluateWorld(g.scene, g.clock.time());
+    if (g.dir_override_on && g.dir_override.timescale_set) {
+        world.timescale_set = true;
+        world.timescale = g.dir_override.timescale;
+    }
+    const bool loading = g.transport_hold.held && !g.transport_hold.frozen;
+    const bool authored = !loading && world.timescale_set;
+    const double scale = authored ? TimeScaleForEngine(world.timescale) : -1.0;
+    const double want = TransportTimeScaleOverride(g.transport_hold.held, g.transport_hold.frozen, ScenePresetWarming(), g.paused,
+                                                   g.transport_hold.pending_steps, authored, scale);
+    g_timescale_override.store(static_cast<float>(want), std::memory_order_relaxed);
 }
 
 // District scripts finish clearing asynchronously. Keep the pending restoration
@@ -661,10 +676,11 @@ void ApplyTimeScale(const WorldState& w, const uint8_t* base) {
     // A staged take holds only the timeline. A frozen hold keeps the timer finite and asks the game's pause manager to stop simulation.
     const bool loading_take = g.transport_hold.held && !g.transport_hold.frozen;
     const bool warming = ScenePresetWarming();
-    const bool frozen = HoldsScaledTimer(g.transport_hold.held, g.transport_hold.frozen, warming, g.paused, g.transport_hold.pending_steps);
     ReconcileTransportPause();
     const bool authored = !loading_take && w.timescale_set;
-    const double want = g.paused ? -1.0 : (frozen ? TimeScaleForEngine(0.0) : (authored ? TimeScaleForEngine(w.timescale) : -1.0));
+    const double scale = authored ? TimeScaleForEngine(w.timescale) : -1.0;
+    const double want = TransportTimeScaleOverride(g.transport_hold.held, g.transport_hold.frozen, warming, g.paused,
+                                                   g.transport_hold.pending_steps, authored, scale);
     g_timescale_override.store(static_cast<float>(want), std::memory_order_relaxed);
     g.ts_used = want;
     if (authored || frozen) {
@@ -1311,7 +1327,10 @@ void Step(uint8_t* base, bool staged_load) {
         g.clock.Disarm();
         return;
     }
-    if (g.transport_hold.pending_steps > 0 && ready && !warming) g.transport_hold.StepFinished();  // one update of a step is done
+    if (g.transport_hold.pending_steps > 0 && ready && !warming) {
+        g.transport_hold.StepFinished();  // one update of a step is done
+        ReconcileTransportPause();       // publish the held step before the next timer read
+    }
 #if defined(LARECOMP_HAS_GPU)
     if (g.preset.failed) {
         ReleaseAll("preset unavailable");

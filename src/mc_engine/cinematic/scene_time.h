@@ -5,15 +5,6 @@
 
 namespace mc::cinematic {
 
-// The engine clamps a zero scaled step before deriving its reciprocal. Keep that finite timer contract during a hold.
-inline constexpr double kEngineMinimumScaledStep = 0.0001;
-inline constexpr double kEngineMaximumScaledStep = 0.1;
-
-inline constexpr double ClampEngineScaledStep(double step) {
-    return step < kEngineMinimumScaledStep ? kEngineMinimumScaledStep
-                                           : (step > kEngineMaximumScaledStep ? kEngineMaximumScaledStep : step);
-}
-
 // The transport state is shared with the host tests so its lifecycle matches the state the scene runner uses.
 struct SceneHoldState {
     bool held = false;
@@ -108,6 +99,16 @@ inline constexpr bool WantsWorldPause(bool held, bool frozen, bool game_paused) 
 inline constexpr bool HoldsScaledTimer(bool held, bool frozen, bool warming, bool game_paused, int pending_steps) {
     const bool loading = held && !frozen;
     return !game_paused && !loading && (frozen || warming) && pending_steps == 0;
+}
+
+// A transport command can arrive between scene ticks, after the timer has already been given its previous override.
+// Return the value to publish at that command boundary as well as from the ordinary scene update.
+inline constexpr double TransportTimeScaleOverride(bool held, bool frozen, bool warming, bool game_paused, int pending_steps,
+                                                   bool authored, double authored_scale) {
+    if (game_paused) return -1.0;
+    if (HoldsScaledTimer(held, frozen, warming, false, pending_steps)) return 0.0;
+    if (held && !frozen) return -1.0;
+    return authored ? authored_scale : -1.0;
 }
 
 inline constexpr bool CanSettleScene(bool engine_paused, bool scene_owns_pause) {
