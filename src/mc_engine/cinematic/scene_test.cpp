@@ -727,6 +727,10 @@ void TestTimeScale() {
 }
 
 void TestPauseControl() {
+    Check(!SceneUpdateBlockedByGamePause(true, true), "the Director's own lease does not block scene updates");
+    Check(SceneUpdateBlockedByGamePause(true, false), "a game-owned pause still blocks scene updates");
+    Check(!SceneUpdateBlockedByGamePause(false, false), "an unpaused manager allows scene updates");
+
     SceneHoldState hold;
     hold.Hold(true, true);
     Check(hold.held && hold.frozen && hold.pending_steps == 0, "pause holds the clock and requests a world freeze");
@@ -753,6 +757,9 @@ void TestPauseControl() {
     Check(!hold.held && !hold.frozen, "play clears the transport hold");
 
     WorldPauseLease lease;
+    Check(PauseManagerCode(WorldPauseRequest::kPauseOnly) == 7, "world hold uses PauseOnly without dispatching pause-menu callbacks");
+    Check(PauseManagerCode(WorldPauseRequest::kResumeOnly) == 8, "play uses the matching ResumeOnly request");
+    Check(PauseManagerCode(WorldPauseRequest::kFrameAdvance) == 6, "step keeps the game's FrameAdvance request");
     Check(lease.Next(true, true, false, false, 0) == WorldPauseRequest::kPauseOnly, "the first frozen update requests PauseOnly");
     lease.Queued(WorldPauseRequest::kPauseOnly, 0);
     Check(lease.Owns(), "a queued PauseOnly belongs to the scene runner");

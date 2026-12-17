@@ -23,6 +23,7 @@
 #include "car_verbs.h"
 #include "gpu/scene_noise.h"
 #include "scene_wheels.h"
+#include "scene_time.h"
 
 using namespace mc::cinematic;
 
@@ -68,6 +69,11 @@ void TestStationaryWheelReset() {
     Check(reset(true) == 2, "a placed held car can have an old ground-speed sample");
     words[right + kOwner] = 0;
     Check(reset(true) == 0 && writes.empty(), "a wheel no longer owned by the car prevents a partial axle reset");
+}
+
+void TestScenePauseOwnership() {
+    Check(!SceneUpdateBlockedByGamePause(true, true), "a Director-owned pause leaves scene car updates eligible");
+    Check(SceneUpdateBlockedByGamePause(true, false), "a game-owned pause blocks scene car updates");
 }
 
 std::vector<std::string> Words(const std::string& line) {
@@ -3134,6 +3140,7 @@ void TestNearDirector() {
 }
 
 int main() {
+    TestScenePauseOwnership();
     TestStationaryWheelReset();
     TestVerbs();
     TestPathVerbs();
