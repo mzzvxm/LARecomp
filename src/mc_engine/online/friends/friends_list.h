@@ -1,0 +1,579 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+//
+// The player's own friend list: what is kept on this PC, what the relay is told,
+// and what the relay's answers change. No SDK, no sockets, no threads
+// (friends.cpp has those), so the test drives it against the relay's side.
+//
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <optional>
+#include <set>
+#include <sstream>
+#include <string>
+#include <system_error>
+#include <vector>
+
+#include "../protocol/friends_protocol.h"
+
+namespace larecomp::friends {
+
+using Id = std::array<uint8_t, kIdSize>;
+
+enum class Kind : uint8_t { kFriend = 1, kPendingOut = 2, kBlocked = 3, kDeclined = 4 };
+
+struct Contact {
+    Kind kind = Kind::kFriend;
+    std::string nick;
+    bool favorite = false;
+    int64_t since = 0;      // unix seconds
+    int64_t last_seen = 0;  // 0 = never, or the friend does not share it
+};
+
+struct Recent {
+    std::string nick;
+    int64_t when = 0;
+    bool guest = false;  // had no identity: cannot be added
+};
+
+// The list's file, next to the save folders; `fingerprint` names the identity key.
+inline std::string ListFileName(const std::string& fingerprint) {
+    std::string safe;
+    for (char c : fingerprint)
+        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) safe += c;
+    return "friends_" + safe + ".v1";
+}
+
+struct Event {
+    enum class Type { kAccepted, kRequest, kInvite, kOnline };
+    Type type;
+    std::string nick;
+};
+
+struct Command {
+    std::string reply;          // what to show
+    std::optional<Op> op;       // an action to send
+    Id target{};
+};
+
+class List {
+ public:
+    static constexpr size_t kMaxRecents = 50;
+    static constexpr int64_t kRecentSeconds = 30 * 24 * 3600;
+
+    Visibility visibility = Visibility::kOnline;
+    JoinPolicy policy = JoinPolicy::kFriends;
+    bool inbox_open = true, code_enabled = true, show_last_seen = false;
+    uint32_t code_epoch = 0;
+    bool show_presence = true;
+    Activity activity = Activity::kUnknown;  // what this player is doing, not saved
+    std::string car;
+    std::map<Id, Contact> contacts;
+    std::set<std::string> codes;  // friend codes waiting to be found online
+    std::map<Id, Recent> recents;
+
+    // From the relay, not saved.
+    struct Live {
+        std::string nick;
+        uint16_t flags = 0;
+        Activity activity = Activity::kUnknown;
+        std::string car;
+    };
+    std::map<Id, Live> live;
+    std::string my_code;
+    bool dirty = false;
+
+    static std::string Hex(const Id& id) {
+        static const char* kHex = "0123456789abcdef";
+        std::string s;
+        for (uint8_t b : id) s += kHex[b >> 4], s += kHex[b & 15];
+        return s;
+    }
+    static bool FromHexId(const std::string& s, Id& out) {
+        if (s.size() != 2 * kIdSize) return false;
+        for (size_t i = 0; i < s.size(); ++i) {
+            const char c = s[i];
+            const int v = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+            if (v < 0) return false;
+            out[i / 2] = static_cast<uint8_t>(i % 2 ? out[i / 2] | v : v << 4);
+        }
+        return true;
+    }
+    // Printable ASCII only: it is shown and written to the list file.
+    static std::string Clean(const char* field, size_t size) {
+        std::string s;
+        for (size_t i = 0; i < size && i < kNickSize - 1 && field[i]; ++i)
+            if (field[i] >= 32 && field[i] < 127) s += field[i];
+        return s.empty() ? "Player" : s;
+    }
+
+    size_t Count(Kind kind) const {
+        size_t n = 0;
+        for (const auto& [id, c] : contacts) n += c.kind == kind;
+        return n;
+    }
+
+    // What a button does: the verb of a command, on a player picked from the
+    // list rather than named. `add` is a request, or the answer to one.
+    Command Act(const std::string& verb, const Id& id, int64_t now) {
+        Command out;
+        if (verb == "add")
+            AddPlayer(id, now, out);
+        else
+            WithId(verb, id, NickOf(id), now, out);
+        return out;
+    }
+
+    // ---- disk ----
+
+    void Load(const std::filesystem::path& file) {
+        std::ifstream in(file);
+        std::string line;
+        if (!in || !std::getline(in, line) || line != "friends 1") return;
+        for (int n = 0; n < 2000 && std::getline(in, line); ++n) {
+            std::istringstream s(line);
+            std::string tag, hex, nick;
+            s >> tag;
+            Id id{};
+            if (tag == "set") {
+                int v = 0, p = 0, inbox = 1, code = 1, seen = 0;
+                uint32_t epoch = 0;
+                if (s >> v >> p >> inbox >> code >> seen >> epoch && v >= 0 && v <= 2 && p >= 0 && p <= 2) {
+                    visibility = static_cast<Visibility>(v);
+                    policy = static_cast<JoinPolicy>(p);
+                    inbox_open = inbox != 0;
+                    code_enabled = code != 0;
+                    show_last_seen = seen != 0;
+                    code_epoch = epoch;
+                    int presence = 1;
+                    if (s >> presence) show_presence = presence != 0;
+                }
+            } else if (tag == "c") {
+                int kind = 0, fav = 0;
+                Contact c;
+                if (!(s >> kind >> hex >> fav >> c.since >> c.last_seen) || kind < 1 || kind > 4 ||
+                    !FromHexId(hex, id)) {
+                    continue;
+                }
+                std::getline(s >> std::ws, nick);
+                c.kind = static_cast<Kind>(kind);
+                c.favorite = fav != 0;
+                c.nick = Clean(nick.c_str(), nick.size());
+                contacts[id] = c;
+            } else if (tag == "code") {
+                s >> hex;
+                const std::string code = CleanCode(hex);
+                if (!code.empty() && codes.size() < kMaxPendingCodes) codes.insert(code);
+            } else if (tag == "r" || tag == "g") {
+                Recent r;
+                if (!(s >> hex >> r.when) || !FromHexId(hex, id)) continue;
+                std::getline(s >> std::ws, nick);
+                r.nick = Clean(nick.c_str(), nick.size());
+                r.guest = tag == "g";
+                if (recents.size() < kMaxRecents) recents[id] = r;
+            }
+        }
+    }
+
+    // Written to a temporary file first, so a crash never leaves half a list.
+    bool Save(const std::filesystem::path& file) {
+        std::filesystem::path temp = file;
+        temp += ".new";
+        {
+            std::ofstream out(temp, std::ios::trunc);
+            if (!out) return false;
+            out << "friends 1\nset " << int(visibility) << ' ' << int(policy) << ' ' << inbox_open << ' '
+                << code_enabled << ' ' << show_last_seen << ' ' << code_epoch << ' ' << show_presence << '\n';
+            for (const auto& [id, c] : contacts)
+                out << "c " << int(c.kind) << ' ' << Hex(id) << ' ' << c.favorite << ' ' << c.since << ' '
+                    << c.last_seen << ' ' << c.nick << '\n';
+            for (const auto& code : codes) out << "code " << code << '\n';
+            for (const auto& [id, r] : recents) out << (r.guest ? "g " : "r ") << Hex(id) << ' ' << r.when << ' ' << r.nick << '\n';
+            out.flush();
+            if (!out) return false;
+        }
+        std::error_code ec;
+        std::filesystem::rename(temp, file, ec);
+        if (ec) return false;
+        dirty = false;
+        return true;
+    }
+
+    // ---- relay ----
+
+    // The sync, as message bodies.
+    std::vector<std::vector<uint8_t>> BuildSync(uint32_t seq) const {
+        std::vector<SyncEntry> all;
+        auto add = [&](EntryKind kind, const void* data, size_t n) {
+            SyncEntry e{};
+            e.kind = static_cast<uint8_t>(kind);
+            std::memcpy(e.id, data, n);
+            all.push_back(e);
+        };
+        for (const auto& [id, c] : contacts) {
+            if (c.kind == Kind::kFriend) add(EntryKind::kFriend, id.data(), kIdSize);
+            if (c.kind == Kind::kPendingOut) add(EntryKind::kPendingOut, id.data(), kIdSize);
+            if (c.kind == Kind::kBlocked) add(EntryKind::kBlocked, id.data(), kIdSize);
+        }
+        for (const auto& code : codes) add(EntryKind::kCode, code.data(), code.size());
+        const size_t parts =
+            std::min(kMaxSyncParts, std::max<size_t>(1, (all.size() + kSyncPerPart - 1) / kSyncPerPart));
+        std::vector<std::vector<uint8_t>> out;
+        for (size_t part = 0; part < parts; ++part) {
+            const size_t first = part * kSyncPerPart;
+            const size_t count = std::min(kSyncPerPart, all.size() - std::min(all.size(), first));
+            SyncHead head{};
+            head.seq = seq;
+            head.part = static_cast<uint8_t>(part);
+            head.parts = static_cast<uint8_t>(parts);
+            head.visibility = static_cast<uint8_t>(visibility);
+            head.policy = static_cast<uint8_t>(policy);
+            head.flags = static_cast<uint8_t>((inbox_open ? 0 : kSyncInboxClosed) |
+                                              (code_enabled ? kSyncCodeEnabled : 0) |
+                                              (show_last_seen ? kSyncShowLastSeen : 0) |
+                                              (show_presence ? 0 : kSyncHidePresence));
+            if (show_presence) {
+                head.activity = static_cast<uint8_t>(activity);
+                std::memcpy(head.car, car.data(), std::min(car.size(), kCarSize - 1));
+            }
+            head.code_epoch = code_epoch;
+            head.count = static_cast<uint8_t>(count);
+            std::vector<uint8_t> body(sizeof(head) + count * sizeof(SyncEntry));
+            std::memcpy(body.data(), &head, sizeof(head));
+            if (count) std::memcpy(body.data() + sizeof(head), &all[first], count * sizeof(SyncEntry));
+            out.push_back(std::move(body));
+        }
+        return out;
+    }
+
+    // Takes one part of the relay's state. When the answer is complete it
+    // replaces `live` and returns what is new.
+    std::vector<Event> TakeState(const uint8_t* body, size_t len, int64_t now) {
+        StateHead head{};
+        if (len < sizeof(head)) return {};
+        std::memcpy(&head, body, sizeof(head));
+        if (head.status != kStateOk || !head.parts || head.part >= head.parts || head.count > kStatePerPart ||
+            len != sizeof(head) + head.count * sizeof(StateEntry)) {
+            return {};
+        }
+        if (head.seq != state_seq_ || parts_.size() != head.parts) {
+            state_seq_ = head.seq;
+            parts_.assign(head.parts, std::nullopt);
+        }
+        std::vector<StateEntry> entries(head.count);
+        if (head.count) std::memcpy(entries.data(), body + sizeof(head), head.count * sizeof(StateEntry));
+        parts_[head.part] = std::move(entries);
+        for (const auto& part : parts_)
+            if (!part) return {};
+
+        my_code = CleanCode({head.code, strnlen(head.code, kCodeSize)});
+        std::vector<Event> events;
+        std::map<Id, Live> next;
+        for (const auto& part : parts_) {
+            for (const StateEntry& e : *part) {
+                Id id;
+                std::memcpy(id.data(), e.id, kIdSize);
+                const std::string nick = Clean(e.nick, kNickSize);
+                if (e.flags & kGuest) {
+                    Met(id, nick, now, true);
+                    continue;
+                }
+                if (e.flags & kFromCode) {
+                    // Only for a code this list is waiting on.
+                    if (!codes.erase(CleanCode({e.code, strnlen(e.code, kCodeSize)}))) continue;
+                    if (!contacts.count(id) && Count(Kind::kPendingOut) < kMaxPendingOut)
+                        contacts[id] = {Kind::kPendingOut, nick, false, now, 0};
+                    dirty = true;
+                    continue;
+                }
+                auto c = contacts.find(id);
+                if (c != contacts.end() && c->second.kind == Kind::kBlocked) continue;
+                Live& l = next[id];
+                l.nick = nick;
+                l.flags |= e.flags;
+                l.activity = static_cast<Activity>(e.activity <= 4 ? e.activity : 0);
+                l.car.clear();
+                for (size_t i = 0; i + 1 < kCarSize && e.car[i]; ++i)
+                    if (e.car[i] >= 32 && e.car[i] < 127) l.car += e.car[i];
+                const uint16_t before = live.count(id) ? live.at(id).flags : 0;
+                if ((e.flags & kMutual) && c != contacts.end()) {
+                    if (c->second.kind == Kind::kPendingOut) {
+                        c->second.kind = Kind::kFriend;
+                        c->second.since = now;
+                        dirty = true;
+                        events.push_back({Event::Type::kAccepted, nick});
+                    } else if (c->second.kind == Kind::kFriend && !(before & kOnline)) {
+                        events.push_back({Event::Type::kOnline, nick});
+                    }
+                    if (c->second.nick != nick) c->second.nick = nick, dirty = true;
+                    if ((e.flags & kShowLastSeen) && now - c->second.last_seen >= 60)
+                        c->second.last_seen = now, dirty = true;
+                    if (!(e.flags & kShowLastSeen) && c->second.last_seen) c->second.last_seen = 0, dirty = true;
+                }
+                const bool declined = c != contacts.end() && c->second.kind == Kind::kDeclined;
+                if ((e.flags & kIncoming) && !(before & kIncoming) && !declined)
+                    events.push_back({Event::Type::kRequest, nick});
+                if ((e.flags & kInvited) && !(before & kInvited)) events.push_back({Event::Type::kInvite, nick});
+                if (e.flags & kInMyRoom) Met(id, nick, now);
+            }
+        }
+        live = std::move(next);
+        parts_.clear();
+        return events;
+    }
+
+    // ---- what the player does ----
+
+    // "verb [who]". `who` is a gamertag, or a friend code for add.
+    Command Run(const std::string& line, int64_t now) {
+        std::istringstream in(line);
+        std::string verb, who;
+        in >> verb;
+        std::getline(in >> std::ws, who);
+        while (!who.empty() && (who.back() == ' ' || who.back() == '\r')) who.pop_back();
+        Command out;
+        if (verb == "list") {
+            out.reply = Describe(now);
+        } else if (verb == "add") {
+            Add(who, now, out);
+        } else if (verb == "newcode") {
+            ++code_epoch;
+            dirty = true;
+            out.reply = "A new friend code comes with the next answer; the old one is dead.";
+        } else if (verb == "visibility" && (who == "online" || who == "offline" || who == "session")) {
+            visibility = who == "online"    ? Visibility::kOnline
+                         : who == "offline" ? Visibility::kOffline
+                                            : Visibility::kSessionOnly;
+            Set(out, verb, who);
+        } else if (verb == "join_policy" && (who == "friends" || who == "invite" || who == "nobody")) {
+            policy = who == "friends" ? JoinPolicy::kFriends
+                     : who == "invite" ? JoinPolicy::kInviteOnly
+                                       : JoinPolicy::kNobody;
+            Set(out, verb, who);
+        } else if ((verb == "requests" || verb == "codes" || verb == "lastseen" || verb == "presence") &&
+                   (who == "on" || who == "off")) {
+            (verb == "requests"   ? inbox_open
+             : verb == "codes"    ? code_enabled
+             : verb == "presence" ? show_presence
+                                  : show_last_seen) = who == "on";
+            Set(out, verb, who);
+        } else {
+            WithPlayer(verb, who, now, out);
+        }
+        return out;
+    }
+
+    static const char* ActivityText(Activity a) {
+        switch (a) {
+            case Activity::kFreeRoam: return "free roam";
+            case Activity::kRace: return "racing";
+            case Activity::kGarage: return "in the garage";
+            case Activity::kMenu: return "in menus";
+            default: return "";
+        }
+    }
+
+    std::string Describe(int64_t now) const {
+        std::ostringstream out;
+        out << "my code: " << (code_enabled ? (my_code.empty() ? "(not connected)" : my_code) : "(off)") << '\n';
+        std::vector<std::pair<Id, const Contact*>> friends;
+        for (const auto& [id, c] : contacts)
+            if (c.kind == Kind::kFriend) friends.push_back({id, &c});
+        std::sort(friends.begin(), friends.end(), [](const auto& a, const auto& b) {
+            if (a.second->favorite != b.second->favorite) return a.second->favorite;
+            return a.second->nick < b.second->nick;
+        });
+        for (const auto& [id, c] : friends) {
+            const uint16_t f = Flags(id);
+            out << (c->favorite ? "* " : "  ") << c->nick;
+            if (f & kOnline) {
+                const Live& l = live.at(id);
+                out << "  online";
+                if (l.activity != Activity::kUnknown) out << ", " << ActivityText(l.activity);
+                if (!l.car.empty()) out << ", " << l.car;
+                if (f & kRoomOpen) out << ", can join";
+                if (f & kInvited) out << ", INVITES YOU";
+            } else if (c->last_seen) {
+                out << "  offline, last seen " << (now - c->last_seen) / 3600 << " h ago";
+            } else {
+                out << "  offline";
+            }
+            out << '\n';
+        }
+        for (const auto& [id, l] : live) {
+            const auto c = contacts.find(id);
+            if ((l.flags & kIncoming) && c == contacts.end()) out << "request from: " << l.nick << '\n';
+        }
+        for (const auto& [id, c] : contacts) {
+            if (c.kind == Kind::kPendingOut) out << "asked: " << c.nick << '\n';
+            if (c.kind == Kind::kBlocked) out << "blocked: " << c.nick << '\n';
+        }
+        for (const auto& code : codes) out << "looking for code: " << code << '\n';
+        for (const auto& [id, r] : recents)
+            if (!contacts.count(id)) out << "recent: " << r.nick << (r.guest ? " (guest)" : "") << '\n';
+        return out.str();
+    }
+
+ private:
+    static bool SameNick(const std::string& a, const std::string& b) {
+        return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
+                   auto low = [](char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c; };
+                   return low(x) == low(y);
+               });
+    }
+    uint16_t Flags(const Id& id) const {
+        const auto it = live.find(id);
+        return it == live.end() ? 0 : it->second.flags;
+    }
+    static void Set(Command& out, const std::string& verb, const std::string& value) {
+        out.reply = verb + " = " + value;
+    }
+    void Met(const Id& id, const std::string& nick, int64_t now, bool guest = false) {
+        const auto it = recents.find(id);
+        if (it != recents.end() && now - it->second.when < 600) return;
+        recents[id] = {nick, now, guest};
+        for (auto r = recents.begin(); r != recents.end();)
+            r = now - r->second.when > kRecentSeconds ? recents.erase(r) : std::next(r);
+        while (recents.size() > kMaxRecents) {
+            auto oldest = std::min_element(recents.begin(), recents.end(),
+                                           [](const auto& a, const auto& b) { return a.second.when < b.second.when; });
+            recents.erase(oldest);
+        }
+        dirty = true;
+    }
+    // Every player this list knows by that name. Two keys under one name is
+    // possible over time (a nick can change hands), so none is picked then.
+    std::optional<Id> Find(const std::string& nick, Command& out) const {
+        std::set<Id> hits;
+        for (const auto& [id, c] : contacts)
+            if (SameNick(c.nick, nick)) hits.insert(id);
+        for (const auto& [id, l] : live)
+            if (SameNick(l.nick, nick)) hits.insert(id);
+        if (hits.empty())
+            for (const auto& [id, r] : recents)
+                if (SameNick(r.nick, nick)) hits.insert(id);
+        if (hits.size() == 1) return *hits.begin();
+        out.reply = hits.empty() ? "Nobody here goes by " + nick : "More than one player goes by " + nick;
+        return std::nullopt;
+    }
+    std::string NickOf(const Id& id) const {
+        if (live.count(id)) return live.at(id).nick;
+        if (contacts.count(id)) return contacts.at(id).nick;
+        return recents.count(id) ? recents.at(id).nick : "Player";
+    }
+    void Put(const Id& id, Kind kind, int64_t now) {
+        Contact& c = contacts[id];
+        if (c.nick.empty()) c.nick = NickOf(id);
+        c.kind = kind;
+        c.since = now;
+        dirty = true;
+    }
+
+    void Add(const std::string& who, int64_t now, Command& out) {
+        const std::string code = CleanCode(who);
+        if (!code.empty()) {
+            if (code == my_code) {
+                out.reply = "That is your own code.";
+            } else if (codes.size() >= kMaxPendingCodes) {
+                out.reply = "Too many codes waiting.";
+            } else {
+                codes.insert(code);
+                dirty = true;
+                out.reply = "Code kept: the request goes when its owner is online.";
+            }
+            return;
+        }
+        const auto id = Find(who, out);
+        if (id) AddPlayer(*id, now, out);
+    }
+    void AddPlayer(const Id& id, int64_t now, Command& out) {
+        const auto c = contacts.find(id);
+        if (recents.count(id) && recents.at(id).guest) {
+            out.reply = "A guest has no identity and cannot be added.";
+        } else if (c != contacts.end() && c->second.kind == Kind::kFriend) {
+            out.reply = "Already a friend.";
+        } else if (Flags(id) & kIncoming) {
+            Accept(id, now, out);
+        } else if (Count(Kind::kPendingOut) >= kMaxPendingOut || Count(Kind::kFriend) >= kMaxFriends) {
+            out.reply = "The list is full.";
+        } else {
+            Put(id, Kind::kPendingOut, now);
+            out.reply = "Request sent to " + NickOf(id);
+        }
+    }
+    void Accept(const Id& id, int64_t now, Command& out) {
+        if (Count(Kind::kFriend) >= kMaxFriends) {
+            out.reply = "The list is full.";
+            return;
+        }
+        Put(id, Kind::kFriend, now);
+        out.reply = NickOf(id) + " is now a friend.";
+    }
+
+    void WithPlayer(const std::string& verb, const std::string& who, int64_t now, Command& out) {
+        static const std::set<std::string> kVerbs = {"accept", "decline", "remove", "block", "unblock",
+                                                     "favorite", "invite",  "join",  "dismiss"};
+        if (!kVerbs.count(verb) || who.empty()) {
+            out.reply =
+                "Commands: list, add <code|name>, accept, decline, remove, block, unblock, favorite, invite, join, "
+                "dismiss <name>, newcode, visibility online|offline|session, join_policy friends|invite|nobody, "
+                "requests|codes|lastseen on|off";
+            return;
+        }
+        const auto id = Find(who, out);
+        if (id) WithId(verb, *id, who, now, out);
+    }
+    void WithId(const std::string& verb, const Id& id, const std::string& who, int64_t now, Command& out) {
+        const auto c = contacts.find(id);
+        const bool is_friend = c != contacts.end() && c->second.kind == Kind::kFriend;
+        if (verb == "accept") {
+            if (Flags(id) & kIncoming)
+                Accept(id, now, out);
+            else
+                out.reply = "No request from " + who;
+        } else if (verb == "decline") {
+            Put(id, Kind::kDeclined, now);
+            out.reply = "Request declined.";
+        } else if (verb == "remove") {
+            contacts.erase(id);
+            dirty = true;
+            out.reply = "Removed.";
+        } else if (verb == "block") {
+            if (Count(Kind::kBlocked) >= kMaxBlocked) {
+                out.reply = "The block list is full.";
+                return;
+            }
+            Put(id, Kind::kBlocked, now);
+            live.erase(id);
+            out.reply = "Blocked.";
+        } else if (verb == "unblock") {
+            if (c != contacts.end() && c->second.kind == Kind::kBlocked) contacts.erase(c), dirty = true;
+            out.reply = "Unblocked.";
+        } else if (verb == "favorite") {
+            if (!is_friend) {
+                out.reply = "Not a friend.";
+                return;
+            }
+            c->second.favorite = !c->second.favorite;
+            dirty = true;
+            out.reply = c->second.favorite ? "Favorite." : "Not a favorite.";
+        } else if (!is_friend) {
+            out.reply = "Not a friend.";
+        } else {
+            out.op = verb == "invite" ? Op::kInvite : verb == "join" ? Op::kJoin : Op::kDismiss;
+            out.target = id;
+            out.reply = verb + ": sent.";
+        }
+    }
+
+    uint32_t state_seq_ = 0;
+    std::vector<std::optional<std::vector<StateEntry>>> parts_;
+};
+
+}  // namespace larecomp::friends
