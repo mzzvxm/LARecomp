@@ -40,15 +40,18 @@ inline constexpr int64_t kDriverCallQuietMs = 8000;
 inline constexpr int64_t kCapMs = 12000;
 // The watcher looks this often.
 inline constexpr int64_t kPollMs = 100;
-// What the watchdog does once it has decided (exit_fast.h EndAfterHang): its helper thread writes the report and the log lines, runs the flush hooks and flushes the log,
-// and the watcher waits for the helper at most kEndWaitMs, then ends the process whatever the helper is doing. The thread report (hang_report.h) is the helper's
-// first job and gets kReportBudgetMs of it (the capture of the stacks at most kReportCaptureMs, the symbols until the budget ends); the rest is left for the hooks and
-// the flush (a few ms normally). The wait was 2000 ms before the report; a normal hang now ends about 0.3 s after the watchdog decides, and the worst case, a report
-// that is stuck itself, one second later than before.
+// What the watchdog does once it has decided (exit_fast.h EndAfterHang): a helper thread runs `before` (the log lines and the thread report, on a thread of its own, see
+// below), then the flush hooks, then the log's flush; the watcher waits for the helper at most kEndWaitMs and then ends the process whatever the helper is doing.
+// The thread report (hang_report.h) gets kReportBudgetMs of its own time (the capture of the stacks at most kReportCaptureMs, the symbols until the budget ends)
+// and the helper waits for it at most kReportWaitMs: a report that is stuck, throws or faults does not hold the flush hooks, which then have the rest of kEndWaitMs
+// (a few ms are what they need normally). The wait was 2000 ms before the report; a normal hang now ends about 0.3 s after the watchdog decides, and the worst
+// case, a report that is stuck itself, one second later than before.
 inline constexpr int kEndWaitMs = 3000;
 inline constexpr int kReportBudgetMs = 1500;
 inline constexpr int kReportCaptureMs = 500;
-static_assert(kReportCaptureMs < kReportBudgetMs && kReportBudgetMs + 1000 <= kEndWaitMs, "the report leaves the hooks and the flush a second");
+inline constexpr int kReportWaitMs = 1800;
+static_assert(kReportCaptureMs < kReportBudgetMs && kReportBudgetMs < kReportWaitMs && kReportWaitMs + 1000 <= kEndWaitMs,
+              "the report fits its wait, and the wait leaves the hooks and the flush a second");
 
 struct Look {
   int64_t elapsed_ms = 0;       // since the watchdog was armed (the window was asked to close)

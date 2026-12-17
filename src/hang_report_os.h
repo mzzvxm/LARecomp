@@ -19,4 +19,8 @@ Ops& PlatformOps();
 // runs on the close watchdog's helper thread (exit_fast.h EndAfterHang's `before`), never on the watcher.
 void RunInThisProcess(const Options& options, Sink& sink);
 
+// The close watchdog's `rescue` (exit_fast.h EndAfterHang): when the report has not finished in its time, lets go of the thread it has suspended, if any. Safe to call
+// whether or not a report ever started.
+void RescueSuspendedThread();
+
 }  // namespace larecomp::hangreport

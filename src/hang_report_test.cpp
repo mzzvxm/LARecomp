@@ -5,7 +5,9 @@
 //   * THE REPORT ON FAKE THREADS. A fake operating system (FakeOps) counts what the report does while a thread is suspended and fails on anything but the capture itself:
 //     an allocation (the program replaces operator new and counts per thread), a log line, any other call, a second suspend, a resume that does not come. The same
 //     fake, told to do each of those on purpose (a planted capture), must report a violation: that is what shows the check has teeth. The caps, the order, the lines, the
-//     budget, a symbol lookup that never returns, a platform that cannot suspend and one with no report are checked on it too.
+//     budget, a symbol lookup that never returns, a platform that cannot suspend and one with no report are checked on it too. A capture that faults (Windows: an
+//     access violation, skipped where the build cannot contain one), one that never returns while its thread is suspended (another thread lets that thread go), the
+//     capture budget counted from the first suspend, and return addresses looked up one byte earlier are checked on it as well.
 //   * THE REAL THING ON THIS MACHINE'S OWN THREADS: a named thread parked in a known function shows up with its name and (Windows) a stack that starts in this
 //     program; no thread is left suspended afterwards.
 //
@@ -23,6 +25,7 @@
 #include <new>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
@@ -32,6 +35,7 @@
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00  // SetThreadDescription
 #endif
+#include <malloc.h>
 #include <windows.h>
 
 #include <tlhelp32.h>
@@ -39,6 +43,7 @@
 #include <pthread.h>
 #endif
 
+#include "guarded_call.h"
 #include "hang_report.h"
 #include "hang_report_os.h"
 
@@ -88,6 +93,8 @@ struct FakeThread {
   bool suspend_fails = false;
   bool context_fails = false;
   bool throws = false;
+  bool faults = false;  // the capture touches memory that is not there (an unwind through a bad frame)
+  bool stalls = false;  // the capture never returns until the test lets it
   const char* state = "";
   const char* wait_channel = "";
   const char* syscall = "";
@@ -105,13 +112,23 @@ class FakeOps final : public Ops {
   bool virtual_clock = true;
   int64_t clock = 0;
   int64_t clock_step_per_suspend = 0;
+  int64_t clock_step_per_describe = 0;  // a step 1 that takes long
   Plant plant = Plant::kNone;
   CollectSink* sink = nullptr;
   int64_t symbol_delay_ms = 0;
   bool symbols_block_forever = false;
   bool symbols_resolve = true;
+  int symbols_misbehave = 0;  // 1: the lookup throws, 2: it touches memory that is not there
+  bool tolerate_late_resume = false;  // a second Resume of a thread that is already running is allowed (another thread let it go, then the report did)
 
   // what the checks read
+  std::mutex symbol_mutex;
+  std::vector<std::pair<uint64_t, bool>> symbol_requests;  // (address, is_return), in the order they were asked
+  std::atomic<bool> stall_entered{false};
+  std::mutex stall_mutex;
+  std::condition_variable stall_cv;
+  bool stall_release = false;
+  std::thread::id suspender;  // the thread that did the last Suspend
   uint32_t suspended_tid = 0;  // 0: none
   int suspend_calls = 0;     // asked for
   int suspends_done = 0;     // that worked
@@ -169,6 +186,7 @@ class FakeOps final : public Ops {
   }
   void Describe(ThreadRow& row) override {
     NotAllowedWhileSuspended("Describe");
+    clock += clock_step_per_describe;
     const FakeThread* t = Find(row.tid);
     if (!t) return;
     row.os = t->no_handle ? 0 : row.tid;
@@ -192,21 +210,31 @@ class FakeOps final : public Ops {
     if (suspended_count < 1024) suspended_order[suspended_count++] = row.tid;
     clock += clock_step_per_suspend;
     allocations_mark = t_allocations;
+    suspender = std::this_thread::get_id();
     return true;
   }
   bool Capture(ThreadRow& row) override;  // below: the planted ones live here
   void Resume(ThreadRow& row) override {
     if (suspended_tid != row.tid) {
-      Violation("Resume of a thread that is not the suspended one");
-    } else if (t_allocations != allocations_mark) {
+      if (!tolerate_late_resume) Violation("Resume of a thread that is not the suspended one");
+    } else if (std::this_thread::get_id() == suspender && t_allocations != allocations_mark) {  // another thread's allocations are not the report's
       Violation("an allocation between a suspend and its resume");
     }
     ++resume_calls;
     suspended_tid = 0;
   }
   void Close(ThreadRow&) override { NotAllowedWhileSuspended("Close"); }
-  bool Symbolize(uint64_t addr, char* text, size_t cap) override {
+  bool Symbolize(uint64_t addr, bool is_return, char* text, size_t cap) override {
     ++symbolize_calls;
+    {
+      std::lock_guard<std::mutex> lock(symbol_mutex);
+      symbol_requests.emplace_back(addr, is_return);
+    }
+    if (symbols_misbehave == 1) throw 42;
+    if (symbols_misbehave == 2) {
+      volatile int* nowhere = reinterpret_cast<volatile int*>(8);
+      *nowhere = 1;
+    }
     if (symbols_block_forever) {
       std::mutex never;
       std::condition_variable cv;
@@ -272,6 +300,15 @@ bool FakeOps::Capture(ThreadRow& row) {
   const FakeThread* t = Find(row.tid);
   if (!t || t->context_fails) return false;
   if (t->throws || plant == Plant::kThrowAfterWork) throw 42;
+  if (t->faults) {
+    volatile int* nowhere = reinterpret_cast<volatile int*>(8);
+    *nowhere = 1;  // an access violation (only reached where the build contains faults; the test is skipped elsewhere)
+  }
+  if (t->stalls) {
+    stall_entered.store(true);
+    std::unique_lock<std::mutex> lock(stall_mutex);
+    stall_cv.wait(lock, [this] { return stall_release; });
+  }
   row.depth = static_cast<uint8_t>(t->depth);
   const int n = t->depth < kMaxFrames ? t->depth : kMaxFrames;  // a fake that claims more than fits writes what fits
   for (int i = 0; i < n; ++i) row.frames[i] = t->frames[i];
@@ -499,6 +536,157 @@ void TestThePlantedViolationsAreCaught() {
   Check(skip->violations > 0 && skip->suspended_tid != 0, "a missed resume shows as a second suspend while one is held, and a thread still suspended at the end");
 }
 
+// A fault inside the capture (Windows: an access violation in an unwind through a bad frame) ends that capture, not the process: the thread is resumed, the others
+// are read, and the row says the registers could not be read.
+void TestAFaultInTheCapture() {
+  if (!larecomp::guarded::kContainsFaults) {
+    std::printf("SKIPPED TestAFaultInTheCapture: this build has no structured exceptions to contain a fault with\n");
+    return;
+  }
+  FakeOps* ops = NewOps();
+  CollectSink sink;
+  sink.ops = ops;
+  FakeThread first = Thread(1, "first", 2, 0x140000000ull);
+  FakeThread bad = Thread(2, "bad", 2, 0x140000000ull);
+  bad.faults = true;
+  FakeThread last = Thread(3, "last", 2, 0x140000000ull);
+  ops->threads = {first, bad, last};
+  Options options = TestOptions();
+  options.main_tid = 1;
+  Report* report = NewReport();
+  Run(*ops, *report, options, sink);
+  Check(ops->violations == 0, std::string("a fault in the capture leaves the rules unbroken: ") + ops->first_violation);
+  Check(ops->suspends_done == 3 && ops->resume_calls == 3 && ops->suspended_tid == 0, "every thread was resumed, the one that faulted too");
+  Check(report->suspended_row.load() == -1, "and the report does not think one is still suspended");
+  Check(sink.Find("thread 2") && Has(*sink.Find("thread 2"), "registers could not be read"), "the thread whose capture faulted says so");
+  Check(sink.Find("thread 3") && Has(*sink.Find("thread 3"), " <- "), "the thread behind it was captured");
+  Check(sink.Find("stacks: 2 captured") != nullptr, "the summary counts the two that were read");
+}
+
+// A symbol lookup that throws or faults (dbghelp on a bad module list) ends the lookups, not the process: the raw lines are already written, and the report says
+// that nothing was resolved.
+void TestAFailureInTheSymbolWorker() {
+  for (int kind = 1; kind <= 2; ++kind) {
+    if (kind == 2 && !larecomp::guarded::kContainsFaults) {
+      std::printf("SKIPPED TestAFailureInTheSymbolWorker (fault): this build has no structured exceptions to contain a fault with\n");
+      continue;
+    }
+    const std::string what = kind == 1 ? "a lookup that throws" : "a lookup that faults";
+    FakeOps* ops = NewOps();
+    CollectSink sink;
+    sink.ops = ops;
+    ops->virtual_clock = false;
+    ops->symbols_misbehave = kind;
+    ops->threads = {Thread(1, "main", 3, 0x140000100ull)};
+    Options options = TestOptions();
+    options.budget_ms = 2000;
+    options.main_tid = 1;
+    Report* report = NewReport();
+    const auto began = std::chrono::steady_clock::now();
+    Run(*ops, *report, options, sink);
+    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count();
+    Check(sink.Find("thread 1 'main' [MAIN") != nullptr, "the raw lines were written before the lookups (" + what + ")");
+    Check(sink.Find("symbols: 0 of 3 address(es) resolved") != nullptr, "the report says nothing was resolved (" + what + ")");
+    Check(took < 1500, "and it did not wait for the budget (" + what + "): " + std::to_string(took) + " ms");
+  }
+}
+
+// A capture that never returns (a GetThreadContext that waits): the thread stays suspended until another thread, the close watchdog's helper, calls ResumeSuspended.
+void TestAStalledCaptureIsLetGo() {
+  FakeOps* ops = NewOps();
+  ops->tolerate_late_resume = true;
+  CollectSink* sink = new CollectSink();
+  sink->ops = ops;
+  FakeThread main_thread = Thread(7, "main", 2, 0x140000000ull);
+  main_thread.stalls = true;
+  ops->threads = {main_thread, Thread(8, "other", 2, 0x140000000ull)};
+  Options options = TestOptions();
+  options.main_tid = 7;
+  Report* report = NewReport();
+  std::thread reporter([ops, report, options, sink] { Run(*ops, *report, options, *sink); });
+  while (!ops->stall_entered.load()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  Check(ops->suspended_tid == 7 && report->suspended_row.load() == 0, "the report is inside the capture of the main thread, which is suspended");
+  ResumeSuspended(*ops, *report);
+  Check(ops->resume_calls == 1 && ops->suspended_tid == 0, "ResumeSuspended let the suspended thread go");
+  Check(report->suspended_row.load() == -1, "and the report's mark is clear");
+  ResumeSuspended(*ops, *report);
+  Check(ops->resume_calls == 1, "a second call has nothing left to let go");
+  {
+    std::lock_guard<std::mutex> lock(ops->stall_mutex);
+    ops->stall_release = true;
+  }
+  ops->stall_cv.notify_all();
+  reporter.join();
+  Check(ops->violations == 0, std::string("no rule broken on the way: ") + ops->first_violation);
+  Check(ops->suspended_tid == 0 && ops->suspends_done == 2, "the report went on to the next thread and nothing is left suspended");
+}
+
+// With nothing suspended, ResumeSuspended does nothing.
+void TestNothingToLetGo() {
+  FakeOps* ops = NewOps();
+  CollectSink sink;
+  sink.ops = ops;
+  ops->threads = {Thread(1, "a", 1, 0x140000000ull)};
+  Report* report = NewReport();
+  Run(*ops, *report, TestOptions(), sink);
+  const int resumes = ops->resume_calls;
+  ResumeSuspended(*ops, *report);
+  Check(ops->resume_calls == resumes, "after a finished report ResumeSuspended resumes nothing");
+}
+
+// A return address points at the instruction after the call, which may belong to the next function: the lookup is one byte earlier, for every frame but the first.
+void TestReturnAddressesAreLookedUpEarlier() {
+  FakeOps* ops = NewOps();
+  CollectSink sink;
+  sink.ops = ops;
+  ops->virtual_clock = false;
+  FakeThread main_thread = Thread(1, "main", 3);
+  main_thread.frames[0] = 0x140000200ull;
+  main_thread.frames[1] = 0x140000100ull;  // a return address here ...
+  main_thread.frames[2] = 0x140000300ull;
+  FakeThread other = Thread(2, "other", 2);
+  other.frames[0] = 0x140000100ull;  // ... and the first frame of another thread: the plain address wins
+  other.frames[1] = 0x140000400ull;
+  ops->threads = {main_thread, other};
+  Options options = TestOptions();
+  options.main_tid = 1;
+  options.budget_ms = 2000;
+  Report* report = NewReport();
+  Run(*ops, *report, options, sink);
+  bool first_is_plain = false, shared_is_plain = false, return_is_marked = false, others_marked = true;
+  {
+    std::lock_guard<std::mutex> lock(ops->symbol_mutex);
+    for (const auto& request : ops->symbol_requests) {
+      if (request.first == 0x140000200ull) first_is_plain = !request.second;
+      if (request.first == 0x140000100ull) shared_is_plain = !request.second;
+      if (request.first == 0x140000300ull) return_is_marked = request.second;
+      if (request.first == 0x140000400ull) others_marked = others_marked && request.second;
+    }
+    Check(ops->symbol_requests.size() == 4, "four distinct addresses were asked for");
+  }
+  Check(first_is_plain, "the first frame of a thread is looked up at its own address");
+  Check(shared_is_plain, "an address that is the first frame of one thread and a return address of another stays plain");
+  Check(return_is_marked && others_marked, "the other frames are looked up as return addresses");
+}
+
+// The capture budget starts at the first suspend, so a long step 1 (a slow thread list) does not leave the main thread out.
+void TestTheCaptureBudgetStartsAtTheFirstSuspend() {
+  FakeOps* ops = NewOps();
+  CollectSink sink;
+  sink.ops = ops;
+  ops->clock_step_per_describe = 900;  // ten threads: nine seconds before the first suspend
+  ops->clock_step_per_suspend = 100;
+  for (uint32_t i = 0; i < 10; ++i) ops->threads.push_back(Thread(100 + i, "t", 1, 0x140000000ull));
+  Options options = TestOptions();
+  options.capture_ms = 250;
+  options.budget_ms = 1000000;
+  options.main_tid = 109;
+  Report* report = NewReport();
+  Run(*ops, *report, options, sink);
+  Check(ops->suspend_calls == 3, "three threads fit in the 250 ms of capture, however long step 1 took: " + std::to_string(ops->suspend_calls));
+  Check(ops->suspended_order[0] == 109, "and the first is the main thread");
+}
+
 void TestOneThreadAtATime() {
   FakeOps* ops = NewOps();
   CollectSink sink;
@@ -616,6 +804,26 @@ void ParkedHere() {
   g_park_cv.wait(lock, [] { return g_park_release; });
 }
 
+// A thread that runs (never waits) in a function that keeps its frame pointer in RBP: the dynamic allocation, whose size the compiler cannot know, makes it do that.
+// Unwinding out of this frame reads RBP from the captured registers, so a capture that asked for less than the integer registers (CONTEXT_CONTROL, say) walks to a
+// bad address, every time: "a thread that is running is captured too" must then fail as a check, and the fault must not end the program.
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+void SpinInAFrameWithAFramePointer(const std::atomic<bool>& stop) {
+#if defined(_WIN32)
+  volatile char* frame = static_cast<volatile char*>(_alloca(128 + static_cast<size_t>(g_parked.load()) % 7));
+#else
+  volatile char frame_storage[1] = {};
+  volatile char* frame = frame_storage;
+#endif
+  volatile unsigned long long x = 0;
+  while (!stop.load(std::memory_order_relaxed)) {
+    x = x + 1;
+    frame[0] = static_cast<char>(x);
+  }
+}
+
 void NameThisThread(const wchar_t* wide_name, const char* narrow_name) {
 #if defined(_WIN32)
   (void)narrow_name;
@@ -665,8 +873,7 @@ void TestTheRealThreads() {
   std::atomic<bool> stop_spin{false};
   std::thread spinner([&stop_spin] {
     NameThisThread(L"hangtest-spin", "hangtest-spin");
-    volatile unsigned long long x = 0;
-    while (!stop_spin.load(std::memory_order_relaxed)) x = x + 1;
+    SpinInAFrameWithAFramePointer(stop_spin);
   });
   while (g_parked.load() == 0) std::this_thread::sleep_for(std::chrono::milliseconds(2));
   std::this_thread::sleep_for(std::chrono::milliseconds(50));  // the names are set before the park, the spin starts a moment later
@@ -704,6 +911,7 @@ void TestTheRealThreads() {
     Check(Has(*parked_line, (exe_name + "+0x").c_str()), "and the stack goes through this program (module+offset): " + *parked_line);
   }
   Check(spin_line && Has(*spin_line, (exe_name + "+0x").c_str()), "a thread that is running is captured too, in this program");
+  Check(spin_line && Has(*spin_line, " <- ") && Has(*spin_line, "ntdll.dll+0x"), "and its stack goes on to the system's thread start, not just one frame: " + (spin_line ? *spin_line : std::string("(no line)")));
   Check(Has(all, "stacks: "), "the summary line is there");
   Check(ThreadsLeftSuspended() == 0, "no thread is left suspended after the report");
 #elif defined(__linux__)
@@ -734,6 +942,12 @@ int main(int argc, char** argv) {
   TestSkippedThreadsAndFailures();
   TestTheBudget();
   TestThePlantedViolationsAreCaught();
+  TestAFaultInTheCapture();
+  TestAFailureInTheSymbolWorker();
+  TestAStalledCaptureIsLetGo();
+  TestNothingToLetGo();
+  TestReturnAddressesAreLookedUpEarlier();
+  TestTheCaptureBudgetStartsAtTheFirstSuspend();
   TestOneThreadAtATime();
   TestSymbols();
   TestOtherPlatforms();

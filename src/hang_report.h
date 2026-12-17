@@ -2,19 +2,21 @@
 //
 // The thread report of a hung close: when the close watchdog ends the process (larecomp_app.cpp, close_watchdog.h), the log says which thread was where.
 //
-// WHY. The watchdog ended three of a tester's clean sessions with status 124 and its log held the renderer's stage and a phase name and nothing else:
-// no thread, no stack, nobody to ask (2026-12-16). A hang is a thread stuck in a wait, so the report lists every thread of the process with its name, its CPU
-// time and a stack, and marks the thread that runs the close (the main thread: App::Shutdown runs on it).
+// WHY. The watchdog can end a session with status 124, and its log used to hold the renderer's stage and a phase name and nothing else: no thread, no stack,
+// and nobody to ask. A hang is a thread stuck in a wait, so the report lists every thread of the process with its name, its CPU time and a stack, and marks the
+// thread that runs the close (the main thread: App::Shutdown runs on it).
 //
-// HOW IT RUNS. As the `before` hook of exitfast::EndAfterHang, on its helper thread, never on the watcher (exit_fast.h: the watcher takes no lock a stuck
-// thread may hold). EndAfterHang waits for the helper a fixed time and then ends the process, so a report that itself gets stuck (a lock the stuck thread
-// holds) costs that time and nothing else. The report is made in four steps, in this order, and the order is the safety:
+// HOW IT RUNS. As the `before` hook of exitfast::EndAfterHang, on a thread of its own, never on the watcher (exit_fast.h: the watcher takes no lock a stuck thread
+// may hold). The helper waits for it at most close_watchdog.h's kReportWaitMs and then goes on with the flush hooks without it; the process ends after kEndWaitMs
+// whatever it is doing. A report that throws or, on Windows, faults ends only itself (guarded_call.h); one that is stuck (a lock the stuck thread holds) costs
+// the hooks that long and nothing else, and a thread it has left suspended is let go by ResumeSuspended before the hooks run. The report is made in four steps, in
+// this order, and the order is the safety:
 //   1. BEFORE ANY THREAD IS SUSPENDED, everything that allocates or locks: the thread list, each thread opened, its name (GetThreadDescription allocates), its CPU
 //      times, the module table. The report's memory is made now, once, in fixed arrays (kMaxThreads x kMaxFrames), and never freed.
 //   2. THE CAPTURE, one thread at a time, never two: Suspend, Capture (the registers, then the unwind into the thread's prepared array), Resume. Resume runs on
 //      every path (SuspendGuard: a thread that is not resumed would stay stopped while the report waits for a lock it holds). Between a suspend and its resume
 //      nothing is called but Capture: no allocation, no log line, no module lookup (the loader lock), no dbghelp, no clock. The report's own thread and the
-//      watcher are not suspended. A budget (Options::capture_ms) stops the capture from starting another thread, main first so it is never the one left out.
+//      watcher are not suspended. A budget (Options::capture_ms, counted from the first suspend) stops the capture from starting another thread, main first so it is never the one left out.
 //   3. EVERY THREAD RESUMED, the raw lines: id, name, CPU time, frames as module+offset from the module table of step 1 (no lookup).
 //   4. SYMBOLS, only for what is left of the budget, on a thread of their own: dbghelp has a lock that the stuck thread may hold, so the report waits for
 //      the symbols at most until the budget ends and logs the ones that were ready.
@@ -31,6 +33,8 @@
 #include <cstdio>
 #include <cstring>
 #include <thread>
+
+#include "guarded_call.h"
 
 namespace larecomp::hangreport {
 
@@ -81,6 +85,7 @@ struct ModuleRow {
 
 struct SymbolRow {
   uint64_t addr = 0;
+  bool is_return = false;        // only ever seen as the return address of a frame after the first: the call may be the last instruction of its function, so look up addr - 1
   std::atomic<uint8_t> done{0};  // 0 not yet, 1 resolved (text), 2 no symbol
   char text[kSymbolBytes] = {};
 };
@@ -99,6 +104,9 @@ struct Report {
   uint32_t main_tid = 0;
   std::atomic<bool> symbols_finished{false};
   std::atomic<bool> symbols_stop{false};
+  // The row whose thread is suspended right now (-1: none), set before the suspend and cleared after the resume: what ResumeSuspended reads when the report
+  // is stuck inside the capture and another thread has to let that thread go.
+  std::atomic<int> suspended_row{-1};
 };
 
 struct Options {
@@ -135,8 +143,9 @@ class Ops {
 
   // After every thread is resumed.
   virtual void Close(ThreadRow& row) = 0;
-  // STEP 4, on the symbol worker thread. text = "name+0xdisp"; false: no symbol.
-  virtual bool Symbolize(uint64_t addr, char* text, size_t cap) = 0;
+  // STEP 4, on the symbol worker thread. text = "name+0xdisp", the offset from addr's own function (for a return address, `is_return`, the lookup is at addr - 1
+  // and the offset still counts from the start of the function to addr); false: no symbol.
+  virtual bool Symbolize(uint64_t addr, bool is_return, char* text, size_t cap) = 0;
 };
 
 class Sink {
@@ -275,7 +284,41 @@ inline void OrderRows(Report& report) {
   }
 }
 
-inline void CaptureAll(Ops& ops, Report& report, const Options& options, int64_t started_ms) {
+// What the symbol worker needs, for guarded::Call.
+struct SymbolWork {
+  Report* report;
+  Ops* ops;
+};
+
+inline void SymbolThunk(void* arg) {
+  auto* work = static_cast<SymbolWork*>(arg);
+  Report* shared = work->report;
+  for (int s = 0; s < shared->symbols_used; ++s) {
+    if (shared->symbols_stop.load(std::memory_order_acquire)) return;
+    SymbolRow& row = shared->symbols[s];
+    char buffer[kSymbolBytes] = {};
+    const bool found = work->ops->Symbolize(row.addr, row.is_return, buffer, sizeof(buffer));
+    if (found) std::memcpy(row.text, buffer, sizeof(row.text));
+    row.done.store(found ? 1 : 2, std::memory_order_release);
+  }
+}
+
+// What one capture needs, for guarded::Call (a plain function pointer and one argument).
+struct CaptureCall {
+  Ops* ops;
+  ThreadRow* row;
+  bool read;
+};
+
+inline void CaptureThunk(void* arg) {
+  auto* call = static_cast<CaptureCall*>(arg);
+  call->read = call->ops->Capture(*call->row);
+}
+
+// The capture budget (Options::capture_ms) counts from the first suspend, not from the start of the report: the main thread is first in the rows, so however long
+// step 1 took, it is always captured.
+inline void CaptureAll(Ops& ops, Report& report, const Options& options) {
+  int64_t first_suspend_ms = -1;
   for (int i = 0; i < report.rows_used; ++i) {
     ThreadRow& row = report.rows[i];
     if (row.tid == report.self_tid) {
@@ -290,23 +333,33 @@ inline void CaptureAll(Ops& ops, Report& report, const Options& options, int64_t
       row.outcome = Outcome::kOpenFailed;
       continue;
     }
-    if (ops.NowMs() - started_ms >= options.capture_ms) {
+    if (first_suspend_ms >= 0 && ops.NowMs() - first_suspend_ms >= options.capture_ms) {
       row.outcome = Outcome::kNoTime;
       continue;
     }
+    if (first_suspend_ms < 0) first_suspend_ms = ops.NowMs();
+    report.suspended_row.store(i, std::memory_order_release);
     if (!ops.Suspend(row)) {
+      report.suspended_row.store(-1, std::memory_order_release);
       row.outcome = Outcome::kSuspendFailed;
       continue;
     }
     bool read = false;
-    try {
-      SuspendGuard resume(ops, row);  // the one way out of a suspended thread, an exception included: it resumes before the handler below runs
-      read = ops.Capture(row);
-    } catch (...) {
-      read = false;
+    {
+      SuspendGuard resume(ops, row);  // the one way out of a suspended thread: it resumes after the call below, whether that returned, threw or faulted
+      CaptureCall call{&ops, &row, false};
+      read = guarded::Call(&CaptureThunk, &call) && call.read;  // a throw or (Windows) a fault in the unwind is this thread's failure, not the process'
     }
+    report.suspended_row.store(-1, std::memory_order_release);
     row.outcome = read ? Outcome::kCaptured : Outcome::kContextFailed;
   }
+}
+
+inline int FindSymbolIndex(const Report& report, uint64_t addr) {
+  for (int s = 0; s < report.symbols_used; ++s) {
+    if (report.symbols[s].addr == addr) return s;
+  }
+  return 0;
 }
 
 inline void CollectSymbolAddresses(Report& report) {
@@ -317,9 +370,13 @@ inline void CollectSymbolAddresses(Report& report) {
     for (int f = 0; f < row.depth && f < kMaxFrames; ++f) {
       bool seen = false;
       for (int s = 0; s < report.symbols_used && !seen; ++s) seen = report.symbols[s].addr == row.frames[f];
-      if (seen) continue;
+      if (seen) {
+        if (f == 0) report.symbols[FindSymbolIndex(report, row.frames[f])].is_return = false;  // also a first frame somewhere: a plain address
+        continue;
+      }
       if (report.symbols_used >= kMaxSymbols) return;
       report.symbols[report.symbols_used].addr = row.frames[f];
+      report.symbols[report.symbols_used].is_return = f > 0;
       ++report.symbols_used;
     }
   }
@@ -333,6 +390,19 @@ inline const SymbolRow* FindSymbol(const Report& report, uint64_t addr) {
 }
 
 }  // namespace detail
+
+// For a thread that is not the report's: lets go of the thread the report has suspended right now, if there is one. The report calls Resume on every way out of a
+// capture, but not when it is itself stuck inside one (a GetThreadContext that waits, say); the close watchdog calls this when the report has not finished in its time
+// (exit_fast.h EndAfterHang's `rescue`). Resuming a thread that is not suspended does nothing, so it does not matter that the report may do it again later.
+inline void ResumeSuspended(Ops& ops, Report& report) {
+  const int i = report.suspended_row.exchange(-1, std::memory_order_acq_rel);
+  if (i < 0 || i >= report.rows_used) return;
+  detail::CaptureCall call{&ops, &report.rows[i], false};
+  (void)guarded::Call([](void* arg) {
+    auto* c = static_cast<detail::CaptureCall*>(arg);
+    c->ops->Resume(*c->row);
+  }, &call);
+}
 
 // Runs the report. `ops` and `report` must stay alive for as long as the process may run (a symbol worker that is stuck is left behind): make both on the heap and
 // never free them. Reads the clock through ops.NowMs, so a test can run it on a clock of its own.
@@ -370,7 +440,7 @@ inline void Run(Ops& ops, Report& report, const Options& options, Sink& sink) {
   // STEP 2: the capture.
   const bool suspends = ops.SuspendsThreads();
   if (suspends) {
-    detail::CaptureAll(ops, report, options, started);
+    detail::CaptureAll(ops, report, options);
   } else {
     for (int i = 0; i < report.rows_used; ++i) {
       ThreadRow& row = report.rows[i];
@@ -415,18 +485,10 @@ inline void Run(Ops& ops, Report& report, const Options& options, Sink& sink) {
     return;
   }
   try {
-    Report* shared = &report;
-    Ops* os = &ops;
-    std::thread([shared, os]() {
-      for (int s = 0; s < shared->symbols_used; ++s) {
-        if (shared->symbols_stop.load(std::memory_order_acquire)) return;
-        SymbolRow& row = shared->symbols[s];
-        char buffer[kSymbolBytes] = {};
-        const bool found = os->Symbolize(row.addr, buffer, sizeof(buffer));
-        if (found) std::memcpy(row.text, buffer, sizeof(row.text));
-        row.done.store(found ? 1 : 2, std::memory_order_release);
-      }
-      shared->symbols_finished.store(true, std::memory_order_release);
+    auto* work = new detail::SymbolWork{&report, &ops};  // never freed: the worker may still run when the process ends
+    std::thread([work]() {
+      (void)guarded::Call(&detail::SymbolThunk, work);  // dbghelp faulting ends the lookups, not the process
+      work->report->symbols_finished.store(true, std::memory_order_release);
     }).detach();
   } catch (...) {
     sink.Line("symbols: the symbol thread could not be started; the frames above are module+offset");
