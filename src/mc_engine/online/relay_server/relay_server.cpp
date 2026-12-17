@@ -48,6 +48,7 @@
 #include "../protocol/chat_protocol.h"
 #include "../protocol/larecomp_net_protocol.h"
 #include "../protocol/identity_protocol.h"
+#include "friends_service.h"
 #include "../protocol/browser_protocol.h"
 #include "../bind_address.h"
 
@@ -208,6 +209,7 @@ struct Peer {
   larecomp::chat::Intake chat_in;
   larecomp::chat::Outbox<ChatLine> chat_out;
   bool chat_seeded = false;
+  Bucket friends_budget;  // friends messages (protocol/friends_protocol.h)
 };
 
 // A register / heartbeat from an address that has not echoed a ping yet.
@@ -1819,6 +1821,9 @@ int main(int argc, char** argv) {
   // Nick check: (source ip, normalized nick) -> admitted until (ms). A
   // register with a gamertag is only taken from an ip that proved it.
   std::map<std::pair<uint32_t, std::string>, int64_t> admitted;
+  // The key that proved each of them: the player's friend id.
+  std::map<std::pair<uint32_t, std::string>, larecomp::friends::Id> proven;
+  larecomp::friends::Service friends;
   // Grace: game session id -> first seen (ms). Per session, not per name: the
   // SDK's probe always says "Player", and every launch is a new session. Kept
   // an hour, so a session dropped for no proof gets no second grace; at most
@@ -2313,6 +2318,92 @@ int main(int argc, char** argv) {
     });
   };
 
+  // Friends (friends_service.h). Who a peer is comes from the nick check: the
+  // key that proved its address and gamertag. Without it there are no friends.
+  auto friend_id = [&](const Peer& p, int64_t now, larecomp::friends::Id& id) {
+    namespace ident = larecomp::identity;
+    const std::pair<uint32_t, std::string> who{
+        p.addr.sin_addr.s_addr, ident::NormalizeNick(ident::NickFromField(p.info.gamertag, sizeof(p.info.gamertag)))};
+    const auto ad = admitted.find(who);
+    const auto key = proven.find(who);
+    if (ad == admitted.end() || ad->second < now || key == proven.end()) return false;
+    id = key->second;
+    return true;
+  };
+
+  auto friends_online = [&](int64_t now) {
+    std::unordered_map<uint32_t, const Peer*> hosts;  // room -> its host
+    for (const auto& kv : peers)
+      if (kv.second.info.is_host) hosts.emplace(kv.second.room, &kv.second);
+    std::vector<larecomp::friends::Member> online;
+    for (const auto& kv : peers) {
+      const Peer& p = kv.second;
+      larecomp::friends::Member m;
+      if (!friend_id(p, now, m.id)) continue;
+      m.nick = larecomp::identity::NickFromField(p.info.gamertag, sizeof(p.info.gamertag));
+      m.room = p.room;
+      const auto h = hosts.find(p.room);
+      if (h != hosts.end()) {
+        const SessionInfo& s = h->second->info;
+        m.host_vip = h->second->virtual_ip;
+        m.room_full = s.max_players && s.cur_players >= s.max_players;
+        for (uint16_t i = 0; i < s.prop_count && i < kMaxSessionProps; ++i)
+          m.props.push_back({s.props[i].id, s.props[i].value});
+      }
+      online.push_back(std::move(m));
+    }
+    // Who plays without a proven key: a name, for the recent players of its room.
+    for (const auto& kv : peers) {
+      const Peer& p = kv.second;
+      larecomp::friends::Member m;
+      if (friend_id(p, now, m.id)) continue;
+      m.nick = larecomp::identity::NickFromField(p.info.gamertag, sizeof(p.info.gamertag));
+      if (m.nick.empty()) continue;
+      const std::string stand_in = "guest" + m.nick;
+      crypto_blake2b(m.id.data(), m.id.size(), reinterpret_cast<const uint8_t*>(stand_in.data()), stand_in.size());
+      m.room = p.room;
+      m.guest = true;
+      online.push_back(std::move(m));
+    }
+    return online;
+  };
+
+  auto friends_message = [&](uint8_t type, const uint8_t* body, size_t len, const sockaddr_in& src) {
+    namespace nf = larecomp::friends;
+    Peer* sp = peer_by_addr(src);  // only an address that echoed a ping
+    if (!sp) return;
+    const int64_t now = NowMs();
+    if (len > nf::kBodyMax || !sp->friends_budget.Take(20, now)) return;
+    auto reply = [&](uint8_t kind, const void* data, size_t size) {
+      std::vector<uint8_t> out(sizeof(MsgHeader) + size);
+      auto* h = reinterpret_cast<MsgHeader*>(out.data());
+      h->magic = kMagic;
+      h->version = kProtocolVersion;
+      h->type = kind;
+      std::memcpy(out.data() + sizeof(MsgHeader), data, size);
+      send_to(out.data(), static_cast<int>(out.size()), src);
+    };
+    nf::Id id;
+    if (!friend_id(*sp, now, id)) {
+      if (type != nf::kSync) return;
+      nf::StateHead head{};
+      head.parts = 1;
+      head.status = nf::kStateNotVerified;
+      reply(nf::kState, &head, sizeof(head));
+      return;
+    }
+    // Signed by the same key that proved the gamertag, or nothing.
+    if (!nf::CheckBody(type, body, len, id.data())) return;
+    len -= nf::kSigSize;
+    if (type == nf::kSync) {
+      if (!friends.Sync(id, body, len, now)) return;
+      for (const auto& part : friends.State(id, friends_online(now), now)) reply(nf::kState, part.data(), part.size());
+      return;
+    }
+    nf::ReplyBody answer{};
+    if (friends.Action(id, body, len, friends_online(now), now, answer)) reply(nf::kReply, &answer, sizeof(answer));
+  };
+
   // A chat message from a game: its own line, or the ack of a delivered one.
   auto chat_message = [&](uint8_t type, const uint8_t* body, size_t len, const sockaddr_in& src) {
     Peer* sp = peer_by_addr(src);  // only an address that echoed a ping
@@ -2477,6 +2568,9 @@ int main(int argc, char** argv) {
             a.admit_sec = static_cast<uint32_t>(ident::kAdmitSec);
             if (admitted.size() > 65536) admitted.clear();
             auto& until = admitted[{src.sin_addr.s_addr, ident::NormalizeNick(nick)}];
+            if (proven.size() > 65536) proven.clear();
+            std::copy_n(pub, larecomp::friends::kIdSize,
+                        proven[{src.sin_addr.s_addr, ident::NormalizeNick(nick)}].begin());
             if (until < NowMs()) {
               char ip[64];
               IpToStr(src.sin_addr.s_addr, ip, sizeof(ip));
@@ -2676,6 +2770,11 @@ int main(int argc, char** argv) {
             }
             send_to(&a, static_cast<int>(sizeof(a)), src);
           }
+          continue;
+        }
+
+        if (hdr->type == larecomp::friends::kSync || hdr->type == larecomp::friends::kAction) {
+          friends_message(hdr->type, rbuf + sizeof(MsgHeader), static_cast<size_t>(n) - sizeof(MsgHeader), src);
           continue;
         }
 
@@ -3283,11 +3382,14 @@ int main(int argc, char** argv) {
           ++it;
       }
       for (auto it = admitted.begin(); it != admitted.end();) {
-        if (it->second < now)
+        if (it->second < now) {
+          proven.erase(it->first);
           it = admitted.erase(it);
-        else
+        } else {
           ++it;
+        }
       }
+      friends.Sweep(now);
       for (auto it = grace_start.begin(); it != grace_start.end();) {
         if (now - it->second > kGraceMemoryMs)
           it = grace_start.erase(it);
