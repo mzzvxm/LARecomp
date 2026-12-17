@@ -209,7 +209,7 @@ void ReconcileWorldPause(bool enabled, bool wants_hold, bool game_paused, int pe
         return;
     }
     const bool manager_paused = base[manager + 4] != 0;
-    const WorldPauseRequest request = g_world_pause.Next(enabled, wants_hold, game_paused, manager_paused, pending_steps);
+    const WorldPauseRequest request = g_world_pause.Request(enabled, wants_hold, game_paused, manager_paused, pending_steps);
     if (request == WorldPauseRequest::kNone) return;
     if (request == WorldPauseRequest::kYieldToGamePause) {
         g_world_pause.Queued(request, pending_steps);
