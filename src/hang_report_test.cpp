@@ -1,0 +1,743 @@
+// Check of the thread report a hung close writes (hang_report.h, hang_report_os.cpp). A program of its own: it needs no game, no renderer and no ReXGlue, and exits 0
+// when every check holds.
+//
+// Two parts:
+//   * THE REPORT ON FAKE THREADS. A fake operating system (FakeOps) counts what the report does while a thread is suspended and fails on anything but the capture itself:
+//     an allocation (the program replaces operator new and counts per thread), a log line, any other call, a second suspend, a resume that does not come. The same
+//     fake, told to do each of those on purpose (a planted capture), must report a violation: that is what shows the check has teeth. The caps, the order, the lines, the
+//     budget, a symbol lookup that never returns, a platform that cannot suspend and one with no report are checked on it too.
+//   * THE REAL THING ON THIS MACHINE'S OWN THREADS: a named thread parked in a known function shows up with its name and (Windows) a stack that starts in this
+//     program; no thread is left suspended afterwards.
+//
+//   cmake --build <build dir> --target larecomp_hang_report_test, then run <build dir>/larecomp_hang_report_test (exit 0 = passed).
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdarg>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+#include <new>
+#include <string>
+#include <thread>
+#include <vector>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00  // SetThreadDescription
+#endif
+#include <windows.h>
+
+#include <tlhelp32.h>
+#elif defined(__linux__)
+#include <pthread.h>
+#endif
+
+#include "hang_report.h"
+#include "hang_report_os.h"
+
+using namespace larecomp::hangreport;
+
+// ---- allocation counting: every allocation of the calling thread ----
+namespace {
+thread_local size_t t_allocations = 0;
+}
+void* operator new(size_t size) {
+  ++t_allocations;
+  if (void* p = std::malloc(size ? size : 1)) return p;
+  throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, size_t) noexcept { std::free(p); }
+
+namespace {
+
+int g_checks = 0;
+int g_failed = 0;
+
+void Check(bool ok, const std::string& what) {
+  ++g_checks;
+  if (!ok) {
+    ++g_failed;
+    std::printf("FAILED: %s\n", what.c_str());
+  }
+}
+
+bool Has(const std::string& text, const char* part) { return text.find(part) != std::string::npos; }
+
+// ---- the fake operating system ----
+
+enum class Plant { kNone, kAllocate, kLogLine, kOtherCall, kThrowAfterWork };
+
+int* volatile g_planted_allocation = nullptr;
+
+struct FakeThread {
+  uint32_t tid = 0;
+  const char* name = "";
+  uint64_t user_ms = 0;
+  uint64_t kernel_ms = 0;
+  int depth = 0;
+  uint64_t frames[40] = {};
+  bool no_handle = false;
+  bool suspend_fails = false;
+  bool context_fails = false;
+  bool throws = false;
+  const char* state = "";
+  const char* wait_channel = "";
+  const char* syscall = "";
+};
+
+class CollectSink;
+
+class FakeOps final : public Ops {
+ public:
+  std::vector<FakeThread> threads;
+  std::vector<ModuleRow> modules;
+  bool suspends = true;
+  const char* unsupported = nullptr;
+  uint32_t self_tid = 9000;
+  bool virtual_clock = true;
+  int64_t clock = 0;
+  int64_t clock_step_per_suspend = 0;
+  Plant plant = Plant::kNone;
+  CollectSink* sink = nullptr;
+  int64_t symbol_delay_ms = 0;
+  bool symbols_block_forever = false;
+  bool symbols_resolve = true;
+
+  // what the checks read
+  uint32_t suspended_tid = 0;  // 0: none
+  int suspend_calls = 0;     // asked for
+  int suspends_done = 0;     // that worked
+  int resume_calls = 0;
+  int max_suspended_at_once = 0;
+  int violations = 0;
+  char first_violation[200] = {};
+  size_t allocations_mark = 0;
+  uint32_t suspended_order[1024] = {};
+  int suspended_count = 0;
+  int lines_when_modules_listed = -1;
+  int calls_after_unsupported = 0;
+  std::atomic<int> symbolize_calls{0};
+
+  void Violation(const char* what) {
+    if (!violations) std::snprintf(first_violation, sizeof(first_violation), "%s", what);
+    ++violations;
+  }
+  void NotAllowedWhileSuspended(const char* name) {
+    if (!suspended_tid) return;
+    char text[120];
+    std::snprintf(text, sizeof(text), "%s called while thread %u is suspended", name, suspended_tid);
+    Violation(text);
+  }
+
+  const char* Unsupported() const override { return unsupported; }
+  bool SuspendsThreads() const override { return suspends; }
+  uint32_t CurrentThreadId() override {
+    NotAllowedWhileSuspended("CurrentThreadId");
+    if (unsupported) ++calls_after_unsupported;
+    return self_tid;
+  }
+  int64_t NowMs() override {
+    NotAllowedWhileSuspended("NowMs");
+    if (virtual_clock) return clock;
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  }
+
+  int ListThreads(uint32_t* tids, int max, int* total) override {
+    NotAllowedWhileSuspended("ListThreads");
+    if (unsupported) ++calls_after_unsupported;
+    *total = static_cast<int>(threads.size());
+    int n = 0;
+    for (const FakeThread& t : threads) {
+      if (n >= max) break;
+      tids[n++] = t.tid;
+    }
+    return n;
+  }
+  const FakeThread* Find(uint32_t tid) const {
+    for (const FakeThread& t : threads) {
+      if (t.tid == tid) return &t;
+    }
+    return nullptr;
+  }
+  void Describe(ThreadRow& row) override {
+    NotAllowedWhileSuspended("Describe");
+    const FakeThread* t = Find(row.tid);
+    if (!t) return;
+    row.os = t->no_handle ? 0 : row.tid;
+    std::snprintf(row.name, sizeof(row.name), "%s", t->name);
+    row.cpu_user_ms = t->user_ms;
+    row.cpu_kernel_ms = t->kernel_ms;
+    std::snprintf(row.state, sizeof(row.state), "%s", t->state);
+    std::snprintf(row.wait_channel, sizeof(row.wait_channel), "%s", t->wait_channel);
+    std::snprintf(row.syscall, sizeof(row.syscall), "%s", t->syscall);
+  }
+  void ListModules(Report& report) override;
+
+  bool Suspend(ThreadRow& row) override {
+    NotAllowedWhileSuspended("Suspend");
+    ++suspend_calls;
+    const FakeThread* t = Find(row.tid);
+    if (!t || t->suspend_fails) return false;
+    suspended_tid = row.tid;
+    ++suspends_done;
+    max_suspended_at_once = 1;
+    if (suspended_count < 1024) suspended_order[suspended_count++] = row.tid;
+    clock += clock_step_per_suspend;
+    allocations_mark = t_allocations;
+    return true;
+  }
+  bool Capture(ThreadRow& row) override;  // below: the planted ones live here
+  void Resume(ThreadRow& row) override {
+    if (suspended_tid != row.tid) {
+      Violation("Resume of a thread that is not the suspended one");
+    } else if (t_allocations != allocations_mark) {
+      Violation("an allocation between a suspend and its resume");
+    }
+    ++resume_calls;
+    suspended_tid = 0;
+  }
+  void Close(ThreadRow&) override { NotAllowedWhileSuspended("Close"); }
+  bool Symbolize(uint64_t addr, char* text, size_t cap) override {
+    ++symbolize_calls;
+    if (symbols_block_forever) {
+      std::mutex never;
+      std::condition_variable cv;
+      std::unique_lock<std::mutex> lock(never);
+      cv.wait(lock, [] { return false; });
+    }
+    if (symbol_delay_ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(symbol_delay_ms));
+    if (!symbols_resolve) return false;
+    std::snprintf(text, cap, "fn_%llx+0x4", static_cast<unsigned long long>(addr & 0xffff));
+    return true;
+  }
+};
+
+class CollectSink final : public Sink {
+ public:
+  FakeOps* ops = nullptr;
+  std::vector<std::string> lines;
+  void Line(const char* text) override {
+    if (ops) ops->NotAllowedWhileSuspended("Sink::Line");
+    lines.emplace_back(text);
+  }
+  std::string All() const {
+    std::string all;
+    for (const std::string& line : lines) all += line + "\n";
+    return all;
+  }
+  const std::string* Find(const char* part) const {
+    for (const std::string& line : lines) {
+      if (Has(line, part)) return &line;
+    }
+    return nullptr;
+  }
+};
+
+void FakeOps::ListModules(Report& report) {
+  NotAllowedWhileSuspended("ListModules");
+  if (sink) lines_when_modules_listed = static_cast<int>(sink->lines.size());
+  report.modules_used = 0;
+  for (const ModuleRow& m : modules) report.modules[report.modules_used++] = m;
+}
+
+bool FakeOps::Capture(ThreadRow& row) {
+  // The planted ones: each does what the report must never do between a suspend and its resume.
+  switch (plant) {
+    case Plant::kAllocate: {
+      g_planted_allocation = new int(7);  // a volatile store: the compiler may not drop the new and the delete as a pair
+      delete g_planted_allocation;
+      break;
+    }
+    case Plant::kLogLine:
+      if (sink) sink->Line("a log line while a thread is suspended");
+      break;
+    case Plant::kOtherCall: {
+      uint32_t ignore[4];
+      int total = 0;
+      ListThreads(ignore, 4, &total);
+      break;
+    }
+    case Plant::kThrowAfterWork:
+    case Plant::kNone:
+      break;
+  }
+  const FakeThread* t = Find(row.tid);
+  if (!t || t->context_fails) return false;
+  if (t->throws || plant == Plant::kThrowAfterWork) throw 42;
+  row.depth = static_cast<uint8_t>(t->depth);
+  const int n = t->depth < kMaxFrames ? t->depth : kMaxFrames;  // a fake that claims more than fits writes what fits
+  for (int i = 0; i < n; ++i) row.frames[i] = t->frames[i];
+  return true;
+}
+
+FakeThread Thread(uint32_t tid, const char* name, int depth = 0, uint64_t first_frame = 0) {
+  FakeThread t;
+  t.tid = tid;
+  t.name = name;
+  t.user_ms = 100 + tid;
+  t.kernel_ms = 5;
+  t.depth = depth;
+  for (int i = 0; i < depth && i < 40; ++i) t.frames[i] = first_frame + static_cast<uint64_t>(i) * 0x10;
+  return t;
+}
+
+ModuleRow Module(const char* name, uint64_t base, uint64_t size) {
+  ModuleRow m;
+  m.base = base;
+  m.size = size;
+  std::snprintf(m.name, sizeof(m.name), "%s", name);
+  return m;
+}
+
+// The report's memory is never freed (a stuck symbol worker may still write to it), here too.
+Report* NewReport() { return new Report(); }
+FakeOps* NewOps() {
+  auto* ops = new FakeOps();
+  ops->modules.push_back(Module("game.exe", 0x140000000ull, 0x2000000));
+  ops->modules.push_back(Module("sdk.dll", 0x180000000ull, 0x100000));
+  ops->modules.push_back(Module("ntdll.dll", 0x7ff800000000ull, 0x200000));
+  return ops;
+}
+
+Options TestOptions() {
+  Options o;
+  o.budget_ms = 1500;
+  o.capture_ms = 500;
+  return o;
+}
+
+// ---- the report on fake threads ----
+
+void TestTheLines() {
+  FakeOps* ops = NewOps();
+  CollectSink sink;
+  sink.ops = ops;
+  ops->sink = &sink;
+  ops->symbols_resolve = false;
+  // Threads out of order, with the main thread in the middle; frames in two modules and one that is in none.
+  FakeThread a = Thread(300, "worker-a", 3, 0x180000040ull);
+  FakeThread m = Thread(120, "main", 4, 0x140000100ull);
+  m.frames[3] = 0xdeadbeefull;
+  FakeThread b = Thread(50, "", 0);
+  ops->threads = {a, m, b};
+  Options options = TestOptions();
+  options.main_tid = 120;
+  Report* report = NewReport();
+  Run(*ops, *report, options, sink);
+
+  Check(report->rows_used == 3 && report->threads_seen == 3, "all three threads are listed");
+  Check(report->rows[0].tid == 120 && report->rows[0].main, "the main thread is first");
+  Check(report->rows[1].tid == 50 && report->rows[2].tid == 300, "the others follow by id");
+  Check(ops->violations == 0, std::string("no rule broken on a plain run: ") + ops->first_violation);
+  Check(ops->suspends_done == 3 && ops->resume_calls == 3, "every suspended thread was resumed");
+  Check(ops->suspended_order[0] == 120, "the main thread is suspended first");
+
+  const std::string* main_line = sink.Find("thread 120 'main'");
+  Check(main_line != nullptr, "the main thread has a line");
+  if (main_line) {
+    Check(Has(*main_line, "[MAIN, runs the close]"), "the main thread is marked");
+    Check(Has(*main_line, "cpu 225 ms (user 220, kernel 5)"), "CPU time: total, user and kernel");
+    Check(Has(*main_line, "game.exe+0x100 <- game.exe+0x110 <- game.exe+0x120 <- 0xdeadbeef"), "frames are module+offset, an unknown address stays raw");
+  }
+  const std::string* a_line = sink.Find("thread 300 'worker-a'");
+  Check(a_line && Has(*a_line, "sdk.dll+0x40 <- sdk.dll+0x50 <- sdk.dll+0x60") && !Has(*a_line, "[MAIN"), "another thread: its module, not marked");
+  const std::string* b_line = sink.Find("thread 50 '?'");
+  Check(b_line && Has(*b_line, ": no frames"), "a thread with no name and no frames says so");
+  Check(sink.Find("3 thread(s) in the process, the main thread (it runs the close) is 120, budget 1500 ms") != nullptr, "the header line");
+  Check(sink.Find("stacks: 3 captured, 0 not suspended") != nullptr, "the summary line counts");
+  Check(ops->lines_when_modules_listed == 1, "the header line is logged before the modules and the capture (what the log keeps if either stalls)");
+}
+
+void TestTheCapsAndTheOrder() {
+  FakeOps* ops = NewOps();
+  CollectSink sink;
+  sink.ops = ops;
+  for (uint32_t i = 0; i < 300; ++i) ops->threads.push_back(Thread(1000 + (299 - i), "t"));  // 300 threads, descending
+  Options options = TestOptions();
+  options.main_tid = 1150;
+  options.capture_ms = 100000;
+  Report* report = NewReport();
+  Run(*ops, *report, options, sink);
+  Check(report->rows_used == kMaxThreads, "the list is cut at the cap");
+  Check(report->threads_seen == 300, "the real count is kept");
+  Check(sink.Find("300 thread(s) in the process, 256 listed (the list is cut at 256)") != nullptr, "the header says the list is cut");
+  Check(ops->violations == 0 && ops->suspends_done == 256 && ops->resume_calls == 256, "the cap leaves the rules unbroken: 256 suspended, 256 resumed");
+  // The thread list cut at 256 held the first 256 of the 300 the fake gave, which are the highest ids: 1299 down to 1044. The main thread 1150 is among them.
+  Check(report->rows[0].tid == 1150, "the main thread is first of the 256");
+  bool ascending = true;
+  for (int i = 2; i < report->rows_used; ++i) ascending = ascending && report->rows[i - 1].tid < report->rows[i].tid;
+  Check(ascending, "after the main thread the rows are by id");
+
+  // Frames: 40 claimed, 16 kept, and the formatter does not run past them.
+  FakeOps* deep_ops = NewOps();
+  CollectSink deep_sink;
+  deep_sink.ops = deep_ops;
+  deep_ops->threads = {Thread(7, "deep", 40, 0x140000000ull)};
+  Report* deep = NewReport();
+  Run(*deep_ops, *deep, TestOptions(), deep_sink);
+  const std::string* deep_line = deep_sink.Find("thread 7 'deep'");
+  size_t arrows = 0;
+  if (deep_line) {
+    for (size_t at = deep_line->find(" <- "); at != std::string::npos; at = deep_line->find(" <- ", at + 1)) ++arrows;
+  }
+  Check(deep_line && arrows == static_cast<size_t>(kMaxFrames) - 1, "at most 16 frames are written");
+
+  // The line builder does not run past a small buffer.
+  char tiny[24];
+  ThreadRow row;
+  row.tid = 5;
+  std::snprintf(row.name, sizeof(row.name), "%s", "a-name-that-does-not-fit");
+  row.outcome = Outcome::kCaptured;
+  row.depth = 2;
+  Report* none = NewReport();
+  const size_t written = FormatThread(*none, row, tiny, sizeof(tiny));
+  Check(written < sizeof(tiny) && std::strlen(tiny) == written, "a line into a small buffer is cut and ends with a zero");
+}
+
+void TestSkippedThreadsAndFailures() {
+  FakeOps* ops = NewOps();
+  CollectSink sink;
+  sink.ops = ops;
+  ops->self_tid = 9000;
+  FakeThread self = Thread(9000, "report");
+  FakeThread watcher = Thread(9001, "watcher");
+  FakeThread no_open = Thread(9002, "unopened");
+  no_open.no_handle = true;
+  FakeThread no_suspend = Thread(9003, "nosuspend");
+  no_suspend.suspend_fails = true;
+  FakeThread no_context = Thread(9004, "nocontext", 2, 0x140000000ull);
+  no_context.context_fails = true;
+  FakeThread throws = Thread(9005, "throws", 2, 0x140000000ull);
+  throws.throws = true;
+  FakeThread fine = Thread(9006, "fine", 2, 0x140000000ull);
+  ops->threads = {self, watcher, no_open, no_suspend, no_context, throws, fine};
+  Options options = TestOptions();
+  options.watcher_tid = 9001;
+  Report* report = NewReport();
+  Run(*ops, *report, options, sink);
+  Check(ops->violations == 0, std::string("failures leave the rules unbroken: ") + ops->first_violation);
+  Check(ops->suspend_calls == 4, "only the four threads that can be suspended were tried (not self, not the watcher, not the one that did not open)");
+  Check(ops->suspends_done == 3 && ops->resume_calls == 3, "every thread that was suspended was resumed: the failed suspend had nothing to resume, the failed read and the throw were resumed");
+  Check(sink.Find("thread 9000") && Has(*sink.Find("thread 9000"), "the report's own thread"), "self is named as the report's");
+  Check(sink.Find("thread 9001") && Has(*sink.Find("thread 9001"), "the close watchdog's watcher thread"), "the watcher is named");
+  Check(sink.Find("thread 9002") && Has(*sink.Find("thread 9002"), "could not be opened"), "an unopened thread says so");
+  Check(sink.Find("thread 9003") && Has(*sink.Find("thread 9003"), "could not be suspended"), "a thread that could not be suspended says so");
+  Check(sink.Find("thread 9004") && Has(*sink.Find("thread 9004"), "registers could not be read"), "a thread whose registers failed says so");
+  Check(sink.Find("thread 9005") && Has(*sink.Find("thread 9005"), "registers could not be read"), "a capture that threw is a failed read, the thread is resumed");
+  Check(sink.Find("stacks: 1 captured, 2 not suspended") != nullptr, "the summary counts");
+}
+
+void TestTheBudget() {
+  FakeOps* ops = NewOps();
+  CollectSink sink;
+  sink.ops = ops;
+  ops->clock_step_per_suspend = 100;  // each capture "takes" 100 ms
+  for (uint32_t i = 0; i < 10; ++i) ops->threads.push_back(Thread(100 + i, "t", 1, 0x140000000ull));
+  Options options = TestOptions();
+  options.capture_ms = 250;
+  options.budget_ms = 250;
+  options.main_tid = 109;
+  Report* report = NewReport();
+  Run(*ops, *report, options, sink);
+  Check(ops->suspend_calls == 3, "after 250 ms of capture no new thread is started (three took 300 ms)");
+  Check(ops->suspended_order[0] == 109, "the main thread is the first to be captured, so a budget never leaves it out");
+  int late = 0;
+  for (int i = 0; i < report->rows_used; ++i) late += report->rows[i].outcome == Outcome::kNoTime ? 1 : 0;
+  Check(late == 7, "the seven that were not reached are marked");
+  Check(sink.Find("the capture budget ended before this thread") != nullptr, "the line says why");
+  Check(sink.Find("7 not reached") != nullptr, "the summary counts them");
+  Check(sink.Find("symbols: no time left in the budget") != nullptr, "no symbols when the budget is spent (the clock is past it)");
+  Check(ops->symbolize_calls == 0, "and no symbol lookup is started");
+}
+
+void TestThePlantedViolationsAreCaught() {
+  const struct {
+    Plant plant;
+    const char* what;
+    const char* expected;
+  } cases[] = {
+      {Plant::kAllocate, "an allocation between a suspend and its resume", "allocation"},
+      {Plant::kLogLine, "a log line between a suspend and its resume", "Sink::Line"},
+      {Plant::kOtherCall, "another call between a suspend and its resume", "ListThreads called while thread"},
+  };
+  for (const auto& c : cases) {
+    FakeOps* ops = NewOps();
+    CollectSink sink;
+    sink.ops = ops;
+    ops->sink = &sink;
+    ops->plant = c.plant;
+    ops->threads = {Thread(1, "a", 1, 0x140000000ull), Thread(2, "b", 1, 0x140000000ull)};
+    Report* report = NewReport();
+    Run(*ops, *report, TestOptions(), sink);
+    Check(ops->violations > 0, std::string("the check fails on ") + c.what);
+    Check(Has(ops->first_violation, c.expected), std::string("and names it: ") + c.what + " -> " + ops->first_violation);
+  }
+  // A resume that does not come: the fake, which plays a core that forgot it, never gets Resume called for a thread: the end-of-run count differs.
+  FakeOps* ops = NewOps();
+  CollectSink sink;
+  sink.ops = ops;
+  ops->threads = {Thread(1, "a", 1, 0x140000000ull)};
+  Report* report = NewReport();
+  Run(*ops, *report, TestOptions(), sink);
+  Check(ops->suspends_done == ops->resume_calls && ops->suspended_tid == 0, "an honest run ends with every suspend matched and nothing left suspended");
+  // The fake as a harness: a Resume that is skipped leaves suspended_tid set and a second Suspend is refused with a violation.
+  FakeOps* skip = NewOps();
+  ThreadRow r1, r2;
+  r1.tid = 1;
+  r2.tid = 2;
+  skip->threads = {Thread(1, "a"), Thread(2, "b")};
+  skip->Suspend(r1);
+  skip->Suspend(r2);  // r1 was never resumed
+  Check(skip->violations > 0 && skip->suspended_tid != 0, "a missed resume shows as a second suspend while one is held, and a thread still suspended at the end");
+}
+
+void TestOneThreadAtATime() {
+  FakeOps* ops = NewOps();
+  CollectSink sink;
+  sink.ops = ops;
+  for (uint32_t i = 0; i < 40; ++i) ops->threads.push_back(Thread(500 + i, "t", 2, 0x140000000ull));
+  Report* report = NewReport();
+  Run(*ops, *report, TestOptions(), sink);
+  Check(ops->violations == 0 && ops->max_suspended_at_once == 1 && ops->suspends_done == 40 && ops->resume_calls == 40, "40 threads, one at a time, each resumed");
+  Check(ops->suspended_tid == 0, "nothing is left suspended");
+}
+
+void TestSymbols() {
+  // They are looked up on a thread of their own and logged after the raw lines.
+  FakeOps* ops = NewOps();
+  CollectSink sink;
+  sink.ops = ops;
+  ops->virtual_clock = false;
+  ops->threads = {Thread(1, "main", 3, 0x140000100ull), Thread(2, "other", 3, 0x140000100ull)};
+  Options options = TestOptions();
+  options.main_tid = 1;
+  options.budget_ms = 2000;
+  Report* report = NewReport();
+  Run(*ops, *report, options, sink);
+  Check(ops->symbolize_calls == 3, "an address that two threads share is looked up once");
+  const std::string* symbols = sink.Find("thread 1 'main' symbols:");
+  Check(symbols && Has(*symbols, "game.exe!fn_100+0x4 <- game.exe!fn_110+0x4 <- game.exe!fn_120+0x4"), "the symbol line has module!name for each frame");
+  Check(sink.Find("symbols: 3 of 3 address(es) resolved") != nullptr, "the summary counts them");
+  size_t raw = 0, sym = 0;
+  for (size_t i = 0; i < sink.lines.size(); ++i) {
+    if (Has(sink.lines[i], "' symbols:")) sym = i;
+    if (Has(sink.lines[i], "thread 2 'other' cpu")) raw = i;
+  }
+  Check(raw < sym, "the raw lines come before the symbols");
+
+  // A lookup that never returns (the symbol lock is held by the stuck thread): the report ends inside its budget with what it has.
+  FakeOps* stuck = NewOps();
+  CollectSink stuck_sink;
+  stuck_sink.ops = stuck;
+  stuck->virtual_clock = false;
+  stuck->symbols_block_forever = true;
+  stuck->threads = {Thread(1, "main", 3, 0x140000100ull)};
+  Options stuck_options = TestOptions();
+  stuck_options.budget_ms = 300;
+  stuck_options.main_tid = 1;
+  Report* stuck_report = NewReport();
+  const auto began = std::chrono::steady_clock::now();
+  Run(*stuck, *stuck_report, stuck_options, stuck_sink);
+  const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count();
+  Check(took >= 250 && took < 1500, "a symbol lookup that never returns costs the budget and no more: " + std::to_string(took) + " ms");
+  Check(stuck_sink.Find("symbols: 0 of 3 address(es) resolved within the budget; 3 were not ready") != nullptr, "and the report says what was not ready");
+  Check(stuck_sink.Find("thread 1 'main' [MAIN") != nullptr, "the raw lines were written before the wait");
+
+  // Lookups that are slow but finish: the ones done in time are logged, the rest are not.
+  FakeOps* slow = NewOps();
+  CollectSink slow_sink;
+  slow_sink.ops = slow;
+  slow->virtual_clock = false;
+  slow->symbol_delay_ms = 120;
+  slow->threads = {Thread(1, "main", 6, 0x140000100ull)};
+  Options slow_options = TestOptions();
+  slow_options.budget_ms = 350;
+  slow_options.main_tid = 1;
+  Report* slow_report = NewReport();
+  Run(*slow, *slow_report, slow_options, slow_sink);
+  int done = 0;
+  for (int s = 0; s < slow_report->symbols_used; ++s) done += slow_report->symbols[s].done.load() == 1 ? 1 : 0;
+  Check(done >= 1 && done < 6, "a slow lookup gets what the budget allows (" + std::to_string(done) + " of 6)");
+  Check(slow_sink.Find("were not ready") != nullptr, "and the line says the rest were not ready");
+}
+
+void TestOtherPlatforms() {
+  FakeOps* none = NewOps();
+  CollectSink none_sink;
+  none_sink.ops = none;
+  none->unsupported = "no thread report on this platform";
+  none->threads = {Thread(1, "main")};
+  Report* r0 = NewReport();
+  Run(*none, *r0, TestOptions(), none_sink);
+  Check(none_sink.lines.size() == 1 && none_sink.lines[0] == "no thread report on this platform", "a platform with no report logs one line saying so");
+  Check(none->calls_after_unsupported == 0 && none->suspend_calls == 0, "and touches no thread");
+
+  // Linux: no suspend, name/state/wait channel/syscall read up front.
+  FakeOps* lin = NewOps();
+  CollectSink lin_sink;
+  lin_sink.ops = lin;
+  lin->suspends = false;
+  FakeThread futex = Thread(42, "game-main");
+  futex.state = "S";
+  futex.wait_channel = "futex_wait_queue";
+  futex.syscall = "202 0x7f00 0x80";
+  lin->threads = {futex, Thread(43, "other")};
+  Options o = TestOptions();
+  o.main_tid = 42;
+  Report* r1 = NewReport();
+  Run(*lin, *r1, o, lin_sink);
+  const std::string* line = lin_sink.Find("thread 42 'game-main'");
+  Check(line && Has(*line, ", state S, wchan futex_wait_queue, syscall 202 0x7f00 0x80") && Has(*line, "[MAIN"), "Linux: state, wait channel and system call are on the line");
+  Check(lin->suspend_calls == 0 && lin->resume_calls == 0, "Linux: nothing is suspended");
+  Check(lin_sink.Find("0 captured") != nullptr, "Linux: no stack is claimed");
+}
+
+// ---- the real thing, on this machine's own threads ----
+
+std::mutex g_park_mutex;
+std::condition_variable g_park_cv;
+bool g_park_release = false;
+std::atomic<int> g_parked{0};
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+void ParkedHere() {
+  std::unique_lock<std::mutex> lock(g_park_mutex);
+  ++g_parked;
+  g_park_cv.wait(lock, [] { return g_park_release; });
+}
+
+void NameThisThread(const wchar_t* wide_name, const char* narrow_name) {
+#if defined(_WIN32)
+  (void)narrow_name;
+  SetThreadDescription(GetCurrentThread(), wide_name);
+#elif defined(__linux__)
+  (void)wide_name;
+  pthread_setname_np(pthread_self(), narrow_name);
+#else
+  (void)wide_name;
+  (void)narrow_name;
+#endif
+}
+
+#if defined(_WIN32)
+// Every thread of this process but the caller: suspend and resume it once, and the count it had before says whether the report left it suspended.
+int ThreadsLeftSuspended() {
+  int left = 0;
+  HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+  if (snapshot == INVALID_HANDLE_VALUE) return -1;
+  THREADENTRY32 entry{};
+  entry.dwSize = sizeof(entry);
+  if (Thread32First(snapshot, &entry)) {
+    do {
+      if (entry.th32OwnerProcessID != GetCurrentProcessId() || entry.th32ThreadID == GetCurrentThreadId()) continue;
+      HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME, FALSE, entry.th32ThreadID);
+      if (!thread) continue;
+      const DWORD before = SuspendThread(thread);
+      if (before != 0 && before != static_cast<DWORD>(-1)) ++left;
+      ResumeThread(thread);
+      CloseHandle(thread);
+    } while (Thread32Next(snapshot, &entry));
+  }
+  CloseHandle(snapshot);
+  return left;
+}
+#endif
+
+bool g_print = false;  // --print: show the real report
+
+void TestTheRealThreads() {
+  std::atomic<uint32_t> parked_tid{0};
+  std::thread parked([&parked_tid] {
+    NameThisThread(L"hangtest-parked", "hangtest-parked");
+    parked_tid.store(CurrentThreadId());
+    ParkedHere();
+  });
+  std::atomic<bool> stop_spin{false};
+  std::thread spinner([&stop_spin] {
+    NameThisThread(L"hangtest-spin", "hangtest-spin");
+    volatile unsigned long long x = 0;
+    while (!stop_spin.load(std::memory_order_relaxed)) x = x + 1;
+  });
+  while (g_parked.load() == 0) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));  // the names are set before the park, the spin starts a moment later
+
+  // This thread plays the report's own (the helper of EndAfterHang); the parked one plays the main thread that is stuck.
+  class Lines final : public Sink {
+   public:
+    std::vector<std::string> lines;
+    void Line(const char* text) override { lines.emplace_back(text); }
+  } sink;
+  Options options;
+  options.budget_ms = 1500;
+  options.capture_ms = 1000;
+  options.main_tid = parked_tid.load();
+  RunInThisProcess(options, sink);
+  std::string all;
+  for (const std::string& line : sink.lines) all += line + "\n";
+  if (g_print) std::printf("%s", all.c_str());
+  const std::string* parked_line = nullptr;
+  const std::string* spin_line = nullptr;
+  for (const std::string& line : sink.lines) {
+    if (Has(line, "'hangtest-parked'")) parked_line = &line;
+    if (Has(line, "'hangtest-spin'")) spin_line = &line;
+  }
+
+#if defined(_WIN32)
+  char exe_path[MAX_PATH] = {};
+  GetModuleFileNameA(nullptr, exe_path, MAX_PATH);
+  const char* slash = std::strrchr(exe_path, '\\');
+  const std::string exe_name = slash ? slash + 1 : exe_path;
+  Check(parked_line != nullptr, "the parked thread has a line, with its name");
+  if (parked_line) {
+    Check(Has(*parked_line, "[MAIN, runs the close]"), "and is marked as the main thread");
+    Check(Has(*parked_line, "ntdll.dll+0x"), "and has a stack that starts in the system: " + *parked_line);
+    Check(Has(*parked_line, (exe_name + "+0x").c_str()), "and the stack goes through this program (module+offset): " + *parked_line);
+  }
+  Check(spin_line && Has(*spin_line, (exe_name + "+0x").c_str()), "a thread that is running is captured too, in this program");
+  Check(Has(all, "stacks: "), "the summary line is there");
+  Check(ThreadsLeftSuspended() == 0, "no thread is left suspended after the report");
+#elif defined(__linux__)
+  Check(parked_line && Has(*parked_line, ", state S") && Has(*parked_line, "[MAIN"), "Linux: the parked thread is asleep and marked");
+  Check(spin_line != nullptr, "Linux: the spinning thread is listed");
+#else
+  Check(sink.lines.size() == 1 && Has(all, "no thread report"), "this platform: one line, no thread report");
+  (void)parked_line;
+  (void)spin_line;
+#endif
+
+  {
+    std::lock_guard<std::mutex> lock(g_park_mutex);
+    g_park_release = true;
+  }
+  g_park_cv.notify_all();
+  stop_spin.store(true);
+  parked.join();
+  spinner.join();
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  for (int i = 1; i < argc; ++i) g_print = g_print || std::strcmp(argv[i], "--print") == 0;
+  TestTheLines();
+  TestTheCapsAndTheOrder();
+  TestSkippedThreadsAndFailures();
+  TestTheBudget();
+  TestThePlantedViolationsAreCaught();
+  TestOneThreadAtATime();
+  TestSymbols();
+  TestOtherPlatforms();
+  TestTheRealThreads();
+  std::printf("%d checks, %d failed\n", g_checks, g_failed);
+  return g_failed == 0 ? 0 : 1;
+}
