@@ -193,6 +193,32 @@ bool GamePaused(const uint8_t* base) {
     return SceneUpdateBlockedByGamePause(EnginePaused(base), g_world_pause.Owns(), PauseMenuOpen());
 }
 
+bool DispatchWorldPauseRequest(WorldPauseRequest request, const uint8_t* base) {
+    if (!base || request == WorldPauseRequest::kNone || request == WorldPauseRequest::kYieldToGamePause) return false;
+    const uint32_t manager = R32(base, kPauseStatePtr);
+    if (!manager) return false;
+    PPCFunc* fn = GuestFn(kPauseRequestFn);
+    if (!fn) {
+        if (request == WorldPauseRequest::kPauseSimulation && !g_world_pause_warned) {
+            g_world_pause_warned = true;
+            LARECOMP_APP_WARN("[scene] the pause manager request is unavailable; the timer stays finite but the world hold cannot be applied");
+        }
+        return false;
+    }
+    uint32_t code = 0;
+    switch (request) {
+        case WorldPauseRequest::kPauseSimulation:
+        case WorldPauseRequest::kResumeSimulation:
+        case WorldPauseRequest::kFrameAdvance: code = PauseManagerCode(request); break;
+        case WorldPauseRequest::kYieldToGamePause:
+        case WorldPauseRequest::kNone: return false;
+    }
+    larecomp::guest::Call<void>(fn, manager, code);
+    if (request == WorldPauseRequest::kPauseSimulation) LARECOMP_APP_INFO("[scene] paused the world through the game's full simulation pause");
+    else if (request == WorldPauseRequest::kResumeSimulation) LARECOMP_APP_INFO("[scene] resumed the world through the game's full simulation pause");
+    return true;
+}
+
 void ReconcileWorldPause(bool enabled, bool wants_hold, bool game_paused, int pending_steps, const uint8_t* base) {
     if (!base) {
         g_world_pause.Reset();
@@ -208,35 +234,8 @@ void ReconcileWorldPause(bool enabled, bool wants_hold, bool game_paused, int pe
         }
         return;
     }
-    const bool manager_paused = base[manager + 4] != 0;
-    const WorldPauseRequest request = g_world_pause.Request(enabled, wants_hold, game_paused, manager_paused, pending_steps);
-    if (request == WorldPauseRequest::kNone) return;
-    if (request == WorldPauseRequest::kYieldToGamePause) {
-        g_world_pause.Queued(request, pending_steps);
-        return;
-    }
-
-    PPCFunc* fn = GuestFn(kPauseRequestFn);
-    if (!fn) {
-        if (request == WorldPauseRequest::kResumeSimulation) g_world_pause.Reset();
-        else if (request == WorldPauseRequest::kPauseSimulation && !g_world_pause_warned) {
-            g_world_pause_warned = true;
-            LARECOMP_APP_WARN("[scene] the pause manager request is unavailable; the timer stays finite but the world hold cannot be applied");
-        }
-        return;
-    }
-    uint32_t code = 0;
-    switch (request) {
-        case WorldPauseRequest::kPauseSimulation:
-        case WorldPauseRequest::kResumeSimulation:
-        case WorldPauseRequest::kFrameAdvance: code = PauseManagerCode(request); break;
-        case WorldPauseRequest::kYieldToGamePause:
-        case WorldPauseRequest::kNone: return;
-    }
-    larecomp::guest::Call<void>(fn, manager, code);
-    g_world_pause.Queued(request, pending_steps);
-    if (request == WorldPauseRequest::kPauseSimulation) LARECOMP_APP_INFO("[scene] paused the world through the game's full simulation pause");
-    else if (request == WorldPauseRequest::kResumeSimulation) LARECOMP_APP_INFO("[scene] resumed the world through the game's full simulation pause");
+    ReconcileWorldPauseLease(g_world_pause, enabled, wants_hold, game_paused, base[manager + 4] != 0, pending_steps,
+                             [&](WorldPauseRequest request) { return DispatchWorldPauseRequest(request, base); });
 }
 
 // The player's racer (0 in a menu, the garage, a loading screen).
@@ -707,12 +706,13 @@ void ApplyTimeScale(const WorldState& w, const uint8_t* base) {
 void StandDownTimeScale() {
     g_timescale_override.store(-1.0f, std::memory_order_relaxed);
     uint8_t* base = Membase();
-    const bool game_paused = base && GamePaused(base);
-    ReleaseScenePauseForStandDown(
-        [&](bool enabled, bool wants_hold, bool paused, int pending_steps) {
-            ReconcileWorldPause(enabled, wants_hold, paused, pending_steps, base);
-        },
-        game_paused);
+    const uint32_t manager = base ? R32(base, kPauseStatePtr) : 0;
+    if (!base || !manager) {
+        g_world_pause.Reset();
+    } else {
+        ReleaseScenePauseForStandDown(g_world_pause, base[manager + 4] != 0, GamePaused(base),
+                                      [&](WorldPauseRequest request) { return DispatchWorldPauseRequest(request, base); });
+    }
     g.ts_used = -1.0;
     g.ts_unfollowed = 0;
 }
