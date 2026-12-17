@@ -48,6 +48,7 @@
 #include "mc_engine/input/mouse_look.h"
 #include "mc_engine/input/mouse_look_core.h"
 #include "mc_engine/input/prompt_glyphs.h"
+#include "mc_engine/cinematic/scene_runtime.h"
 #include "sdk_access.h"
 #include "ui_events.h"
 #include "ui/imgui_theme.h"
@@ -959,6 +960,12 @@ void UpdateCameraJump(uint8_t* b, const larecomp::kbm::KeySnapshot& snap) {
         const bool down = snap.Test(keys[i].vk);
         if (down && !g_cam.was_down[i] && i < views.size()) wanted = views[i];
         g_cam.was_down[i] = down;
+    }
+    if (mc::cinematic::SceneWorldPauseOwned()) {
+        // The camera hook renders a requested rig without advancing the game camera manager.
+        // Leave the native input request pending until play resumes.
+        virt = 0;
+        return;
     }
     if (!ctl) {  // not on the road: nothing to drive, and let go of the button
         g_cam.target = -1;
@@ -1997,6 +2004,8 @@ void RequestCameraRig(int rig) {
     g_cam.presses = 0;
 }
 
+int RequestedCameraRig() { return g_cam.target; }
+
 bool MenuScreenUp() { return g_screen_menu.load(std::memory_order_relaxed); }
 bool PhoneScreenUp() { return g_screen_phone.load(std::memory_order_relaxed); }
 bool MouseDragButtonHeld() { return g_keys.Held(0x01) || g_keys.Held(0x02); }  // LMB, RMB (kbm_input.h kMouseKeys)
@@ -2098,6 +2107,7 @@ extern "C" REX_FUNC(rex_sub_822A4B80) {
 
 namespace larecomp::keyboard {
 bool MenuScreenUp() { return true; }
+int RequestedCameraRig() { return -1; }
 bool PhoneScreenUp() { return false; }
 bool MouseDragButtonHeld() { return false; }
 
