@@ -1,0 +1,42 @@
+name: Problem report
+description: Report a problem with LARecomp or its launcher.
+title: "[Problem] "
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    id: what-you-were-doing
+    attributes:
+      label: What you were doing
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows
+        - Linux
+        - Steam Deck
+        - Mac
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: The launcher's report button copies a report. Issues and attachments are public; review the report before posting it.
+  - type: textarea
+    id: launcher-report
+    attributes:
+      label: Launcher report
+      render: text
+  - type: upload
+    id: game-log
+    attributes:
+      label: Game log
+      description: The newest larecomp_NNN.log is in <install>\game\logs on every system. You can also attach the saved problem-report.txt here. Remove names, addresses and other personal information before uploading; attachments are public.
+    validations:
+      required: false
+      accept: ".log,.txt,.zip"
