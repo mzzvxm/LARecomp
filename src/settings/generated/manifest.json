@@ -10236,7 +10236,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/Mods",
-  "help": "\"For mod authors. Load a file the mod loader would leave out because the game cannot take it: a broken picture dictionary, a picture with the wrong texture name inside, a compressed resource with an XCompress marker that cannot be repaired, or a resource whose segment sizes the game cannot map in full and that cannot be padded to ones it can. Expect a crash, a hang or a black picture; the point is to reproduce one. The log and a pop-up still name the file.\"",
+  "help": "\"For mod authors. Load a file the mod loader would leave out because the game cannot take it: a broken picture dictionary, a picture with the wrong texture name inside, a compressed resource with an XCompress marker that cannot be repaired, or a resource whose segment sizes the game cannot place (a part left unmapped, or more pieces than its table holds) and that cannot be fixed. Expect a crash, a hang or a black picture; the point is to reproduce one. The log and a pop-up still name the file.\"",
   "traits": [
    "rex::kRequiresRestart",
    "rex::kDebugOnly"
@@ -10248,7 +10248,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/Mods",
-  "help": "\"For mod authors. The mod loader pads a resource whose segment sizes the game cannot map in full, so a pointer into the part it would leave out does not stop the game, and leaves out a file it cannot pad. Off passes such a file through unchanged, to reproduce that stop: expect a crash or a hang as soon as the game loads it. The log names each file that was padded or left out.\"",
+  "help": "\"For mod authors. The mod loader fixes a resource whose segment sizes the game cannot place: sizes that leave part of a segment unmapped (a pointer into that part stops the game) and sizes that need more pieces than its table of 128 holds (the game writes past the table). It pads the segment with zeros or writes it in a coarser page size, and leaves out a file it cannot fix. Off passes such a file through unchanged, to reproduce the problem: expect a crash or a hang as soon as the game loads it. The log names each file that was fixed or left out.\"",
   "traits": [
    "rex::kRequiresRestart",
    "rex::kDebugOnly"
