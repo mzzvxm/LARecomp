@@ -138,6 +138,17 @@ struct Out {
             Maybe(name, w.ground_speed);
         }
     }
+    void WorldPositions(const char* name, const std::vector<WorldPositionSample>& positions) {
+        if (Name(name)) return;
+        std::string encoded;
+        char record[112];
+        for (const WorldPositionSample& p : positions) {
+            if (!encoded.empty()) encoded += ';';
+            std::snprintf(record, sizeof record, "%08x:%.9g:%.9g:%.9g", p.id, double(p.x), double(p.y), double(p.z));
+            encoded += record;
+        }
+        Raw(encoded);
+    }
     // The twelve words of a matrix (the fourth word of each row is padding and is not logged).
     void Pose(const char* prefix, const float m[kMatrixWords]) {
         char nm[48];
@@ -186,6 +197,11 @@ void Format(Out& o, const Sample& s, Hashes& h, uint64_t* master_out) {
     o.I("weather", s.weather);
     o.U("paused", s.paused);
     o.U("live", s.live);
+    o.group = nullptr;  // these diagnostics can change on the ambient worker; compare positions with a spatial tolerance
+    o.U("traffic_count", s.traffic_positions.size());
+    o.WorldPositions("traffic_positions", s.traffic_positions);
+    o.U("ped_count", s.pedestrian_positions.size());
+    o.WorldPositions("ped_positions", s.pedestrian_positions);
 
     o.group = &h.player;
     o.U("p_ok", s.p_ok ? 1 : 0);

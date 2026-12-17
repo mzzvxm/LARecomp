@@ -93,6 +93,13 @@ constexpr uint32_t kPauseStatePtr = 0x828CCEA0;     // +4 paused, +10 run one fr
 constexpr uint32_t kLeftTitle = 0x82836A28;
 constexpr uint32_t kGameState = 0x8288D000;
 constexpr uint32_t kCityPending = 0x8286CF54;
+constexpr uint32_t kAmbientMgrPtr = 0x8286D8E4;
+constexpr uint32_t kAmbientPoolAt = 12;
+constexpr uint32_t kAmbientDescriptorBytes = 52;
+constexpr uint32_t kAmbientLiveHeadAt = 8;
+constexpr uint32_t kAmbientObjectPositionAt = 128 + 48;
+constexpr uint32_t kAmbientClassCount = 3;
+constexpr uint32_t kWorldPositionCap = 512;
 constexpr uint32_t kPlayerMgrPtr = 0x82874374;
 constexpr uint32_t kPlayerValidFn = 0x821E80F8;     // (playerMgr, index) -> bool
 constexpr uint32_t kPlayerRacerFn = 0x822A3998;     // (playerMgr, index) -> racer
@@ -283,6 +290,37 @@ void ReadPeers(Sample& sample) {
     }
 }
 
+// The game's ambient manager has live lists for moving cars, parked cars and pedestrians. The
+// traffic probe reads their update matrices at the same offset for each class. Each row gets a
+// bounded snapshot; the worker may change a list concurrently, so every pointer hop is checked.
+void ReadWorldPositions(Sample& sample) {
+    const uint32_t manager = ScriptPointer(U32Or0(kAmbientMgrPtr), kAmbientPoolAt + 4);
+    if (!manager) return;
+    const uint32_t pool = ScriptPointer(U32Or0(manager + kAmbientPoolAt), kAmbientClassCount * kAmbientDescriptorBytes);
+    if (!pool) return;
+
+    auto read_class = [&](uint32_t cls, std::vector<WorldPositionSample>& out) {
+        const uint32_t descriptor = pool + cls * kAmbientDescriptorBytes;
+        uint32_t node = ScriptPointer(U32Or0(descriptor + kAmbientLiveHeadAt), 12);
+        for (uint32_t n = 0; node && n < kWorldPositionCap; ++n) {
+            const uint32_t object = ScriptPointer(U32Or0(node), kAmbientObjectPositionAt + 12);
+            if (object) {
+                float position[3]{};
+                if (ReadFloats(object + kAmbientObjectPositionAt, position, 3) &&
+                    std::isfinite(position[0]) && std::isfinite(position[1]) && std::isfinite(position[2]) &&
+                    std::fabs(position[0]) < 1.0e7f && std::fabs(position[1]) < 1.0e7f && std::fabs(position[2]) < 1.0e7f) {
+                    out.push_back({object, position[0], position[1], position[2]});
+                }
+            }
+            node = ScriptPointer(U32Or0(node + 4), 12);
+        }
+    };
+
+    read_class(0, sample.traffic_positions);
+    read_class(1, sample.traffic_positions);
+    read_class(2, sample.pedestrian_positions);
+}
+
 // ---------------------------------------------------------------- the log's state
 
 std::string Stamp() {
@@ -423,6 +461,7 @@ void Gather(Sample& m) {
         m.paused = (a != 0 && b == 0) ? 1 : 0;
     }
     m.live = (U32Or0(kLeftTitle) == 1 && U32Or0(kGameState) == 0 && U32Or0(kCityPending) == 0) ? 1 : 0;
+    ReadWorldPositions(m);
     ReadPeers(m);
     // the player: the racer's entity's world matrix
     if (const uint32_t racer = PlayerRacer()) {
