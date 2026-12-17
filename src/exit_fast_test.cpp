@@ -31,6 +31,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -38,6 +39,7 @@
 #include <latch>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -61,6 +63,20 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
+
+// Allocation that a test can make fail: the next allocation of the thread that asks (and only that one) throws std::bad_alloc. Everything else is malloc, as before.
+thread_local bool t_fail_next_allocation = false;
+
+void* operator new(std::size_t size) {
+  if (t_fail_next_allocation) {
+    t_fail_next_allocation = false;
+    throw std::bad_alloc();
+  }
+  if (void* memory = std::malloc(size != 0 ? size : 1)) return memory;
+  throw std::bad_alloc();
+}
+void operator delete(void* memory) noexcept { std::free(memory); }
+void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
 
 namespace {
 
@@ -337,6 +353,9 @@ int RunReportFails(const char* mode, const char* path) {
 struct RefusesThreads {
   bool operator()(std::function<void()>) const noexcept { return false; }
 };
+struct ThrowsOnStart {  // a starter that fails the way an allocation does
+  bool operator()(std::function<void()>) const { throw std::bad_alloc(); }
+};
 
 void AppendNumber(const char* word, unsigned long long value) {
   const std::string text = std::string(word) + "=" + std::to_string(value);
@@ -579,6 +598,35 @@ void CheckTheWait() {
   CHECK(shared4->rescue_done.load() && g_hook_runs == 1);
   if (ThisThreadId() != 0) CHECK(larecomp::exitfast::IsCloseThread(g_close_threads.rescue.load()));
   CHECK(!larecomp::exitfast::IsCloseThread(0));
+
+  // A thread that cannot be made, whatever the reason, is a `before` that was skipped: a starter that throws, and an allocation that fails on the way (the std::function
+  // that carries the thread's body is made at the call, inside the try: a standard library whose inline buffer is smaller than the body allocates for it, and an exception
+  // out of a noexcept function would end the process instead of skipping the report).
+  g_hook_runs = 0;
+  CHECK(!RunBeforeBounded(new HangShared(), &CountingHook, 100, &CountingHook, ThrowsOnStart{}));
+  CHECK(RunOnThreadBounded(new HangShared(), &CountingHook, &HangShared::before_done, 100, nullptr, ThrowsOnStart{}) == Ran::kNotStarted);
+  CHECK(g_hook_runs == 0);
+  bool body_allocates = false;
+  {
+    void* a = &g_hook_runs;
+    void* b = &g_hook_runs;
+    void* c = &g_hook_runs;
+    void* d = &g_hook_runs;
+    t_fail_next_allocation = true;
+    try {
+      std::function<void()> body([a, b, c, d]() { (void)a, (void)b, (void)c, (void)d; });  // the size of the thread's body
+      (void)body;
+    } catch (const std::bad_alloc&) {
+      body_allocates = true;
+    }
+    t_fail_next_allocation = false;
+  }
+  std::printf("the thread's body %s in this standard library's std::function; the next allocation is refused at the call\n", body_allocates ? "does not fit" : "fits");
+  auto* shared_for_refusal = new HangShared();
+  t_fail_next_allocation = true;
+  const Ran refused = RunOnThreadBounded(shared_for_refusal, &CountingHook, &HangShared::before_done, 100);
+  t_fail_next_allocation = false;
+  CHECK(refused == Ran::kNotStarted && g_hook_runs == 0);
 }
 
 void CheckDeviceTeardown() {
