@@ -128,7 +128,12 @@ class WindowsOps final : public Ops {
   }
 
   // From here to Resume: no allocation, no log, no lock the target may hold.
-  bool Suspend(ThreadRow& row) override { return SuspendThread(reinterpret_cast<HANDLE>(row.os)) != static_cast<DWORD>(-1); }
+  bool Suspend(ThreadRow& row) override {
+    const DWORD before = SuspendThread(reinterpret_cast<HANDLE>(row.os));  // the thread's suspend count before this one
+    if (before == static_cast<DWORD>(-1)) return false;
+    row.suspended_before = static_cast<uint8_t>(before < 255 ? before : 255);
+    return true;
+  }
 
   bool Capture(ThreadRow& row) override {
 #if defined(__x86_64__) || defined(_M_X64)
@@ -150,7 +155,7 @@ class WindowsOps final : public Ops {
         // A function with no unwind data is a leaf that has not moved the stack pointer: its return address is at the top of the stack (the x64 convention). Only the
         // first frame can be one; anywhere else the walk ends here.
         if (n != 1) break;
-        context.Rip = *reinterpret_cast<const DWORD64*>(context.Rsp);  // a bad stack pointer faults here: the guard around Capture ends the capture, the thread is resumed
+        context.Rip = *reinterpret_cast<const DWORD64*>(context.Rsp);  // a bad stack pointer faults here: the guard around Capture (guarded_call.h) ends the capture, the thread is resumed
         context.Rsp += sizeof(DWORD64);
         continue;
       }
@@ -317,17 +322,24 @@ Ops& PlatformOps() {
 }
 
 namespace {
-std::atomic<Report*> g_report{nullptr};  // the report of this process, once there is one: what RescueSuspendedThread looks at
-}
+// The report of this process and the Ops it runs on, once there is one: what RescueSuspendedThread looks at.
+std::atomic<Ops*> g_ops{nullptr};
+std::atomic<Report*> g_report{nullptr};
+}  // namespace
 
-void RunInThisProcess(const Options& options, Sink& sink) {
+void RunInThisProcess(const Options& options, Sink& sink, Ops* ops) {
   auto* report = new Report();  // never freed: a symbol worker that is stuck may still write to it
+  Ops& use = ops ? *ops : PlatformOps();
+  g_ops.store(&use, std::memory_order_release);
   g_report.store(report, std::memory_order_release);
-  Run(PlatformOps(), *report, options, sink);
+  Run(use, *report, options, sink);
 }
 
-void RescueSuspendedThread() {
-  if (Report* report = g_report.load(std::memory_order_acquire)) ResumeSuspended(PlatformOps(), *report);
+RescueResult RescueSuspendedThread() {
+  Report* report = g_report.load(std::memory_order_acquire);
+  Ops* ops = g_ops.load(std::memory_order_acquire);
+  if (!report || !ops) return {};
+  return ResumeSuspended(*ops, *report);
 }
 
 }  // namespace larecomp::hangreport

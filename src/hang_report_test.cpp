@@ -38,6 +38,7 @@
 #include <malloc.h>
 #include <windows.h>
 
+#include <dbghelp.h>
 #include <tlhelp32.h>
 #elif defined(__linux__)
 #include <pthread.h>
@@ -95,6 +96,8 @@ struct FakeThread {
   bool throws = false;
   bool faults = false;  // the capture touches memory that is not there (an unwind through a bad frame)
   bool stalls = false;  // the capture never returns until the test lets it
+  uint8_t suspended_before = 0;  // what the thread's suspend count was before the report's suspend (somebody else had stopped it already)
+  bool resume_throws = false;
   const char* state = "";
   const char* wait_channel = "";
   const char* syscall = "";
@@ -142,6 +145,11 @@ class FakeOps final : public Ops {
   int lines_when_modules_listed = -1;
   int calls_after_unsupported = 0;
   std::atomic<int> symbolize_calls{0};
+  uint32_t never_suspend[8] = {};   // threads of the close: a suspend of one is a violation
+  Report* report_seen = nullptr;     // the report this fake runs for: what Suspend reads of its mark
+  int mark_when_suspending = -2;     // the mark of the last Suspend call, taken before the suspend: -1 means no thread is claimed as suspended yet
+  uint32_t resumed_tids[64] = {};    // in order
+  int resumed_count = 0;
 
   void Violation(const char* what) {
     if (!violations) std::snprintf(first_violation, sizeof(first_violation), "%s", what);
@@ -202,8 +210,13 @@ class FakeOps final : public Ops {
   bool Suspend(ThreadRow& row) override {
     NotAllowedWhileSuspended("Suspend");
     ++suspend_calls;
+    for (uint32_t tid : never_suspend) {
+      if (tid != 0 && tid == row.tid) Violation("a thread of the close was suspended");
+    }
+    if (report_seen) mark_when_suspending = report_seen->suspended_row.load();
     const FakeThread* t = Find(row.tid);
     if (!t || t->suspend_fails) return false;
+    row.suspended_before = t->suspended_before;
     suspended_tid = row.tid;
     ++suspends_done;
     max_suspended_at_once = 1;
@@ -221,7 +234,9 @@ class FakeOps final : public Ops {
       Violation("an allocation between a suspend and its resume");
     }
     ++resume_calls;
+    if (resumed_count < 64) resumed_tids[resumed_count++] = row.tid;
     suspended_tid = 0;
+    if (const FakeThread* t = Find(row.tid); t && t->resume_throws) throw 42;
   }
   void Close(ThreadRow&) override { NotAllowedWhileSuspended("Close"); }
   bool Symbolize(uint64_t addr, bool is_return, char* text, size_t cap) override {
@@ -594,7 +609,6 @@ void TestAFailureInTheSymbolWorker() {
 // A capture that never returns (a GetThreadContext that waits): the thread stays suspended until another thread, the close watchdog's helper, calls ResumeSuspended.
 void TestAStalledCaptureIsLetGo() {
   FakeOps* ops = NewOps();
-  ops->tolerate_late_resume = true;
   CollectSink* sink = new CollectSink();
   sink->ops = ops;
   FakeThread main_thread = Thread(7, "main", 2, 0x140000000ull);
@@ -606,11 +620,11 @@ void TestAStalledCaptureIsLetGo() {
   std::thread reporter([ops, report, options, sink] { Run(*ops, *report, options, *sink); });
   while (!ops->stall_entered.load()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
   Check(ops->suspended_tid == 7 && report->suspended_row.load() == 0, "the report is inside the capture of the main thread, which is suspended");
-  ResumeSuspended(*ops, *report);
+  const RescueResult let_go = ResumeSuspended(*ops, *report);
+  Check(let_go.what == Rescue::kResumed && let_go.tid == 7 && let_go.suspended_before == 0, "ResumeSuspended says it let thread 7 go");
   Check(ops->resume_calls == 1 && ops->suspended_tid == 0, "ResumeSuspended let the suspended thread go");
   Check(report->suspended_row.load() == -1, "and the report's mark is clear");
-  ResumeSuspended(*ops, *report);
-  Check(ops->resume_calls == 1, "a second call has nothing left to let go");
+  Check(ResumeSuspended(*ops, *report).what == Rescue::kNothingSuspended && ops->resume_calls == 1, "a second call has nothing left to let go");
   {
     std::lock_guard<std::mutex> lock(ops->stall_mutex);
     ops->stall_release = true;
@@ -619,6 +633,8 @@ void TestAStalledCaptureIsLetGo() {
   reporter.join();
   Check(ops->violations == 0, std::string("no rule broken on the way: ") + ops->first_violation);
   Check(ops->suspended_tid == 0 && ops->suspends_done == 2, "the report went on to the next thread and nothing is left suspended");
+  Check(ops->resume_calls == 2 && ops->resumed_count == 2 && ops->resumed_tids[0] == 7 && ops->resumed_tids[1] == 8,
+        "thread 7 was resumed once, by the rescue, and not again by the report when its capture came back; thread 8 once, by the report");
 }
 
 // With nothing suspended, ResumeSuspended does nothing.
@@ -630,8 +646,149 @@ void TestNothingToLetGo() {
   Report* report = NewReport();
   Run(*ops, *report, TestOptions(), sink);
   const int resumes = ops->resume_calls;
-  ResumeSuspended(*ops, *report);
+  Check(ResumeSuspended(*ops, *report).what == Rescue::kNothingSuspended, "after a finished report ResumeSuspended says there was nothing");
   Check(ops->resume_calls == resumes, "after a finished report ResumeSuspended resumes nothing");
+}
+
+// The threads of the close itself (the watchdog's helper that waits for the report and runs the hooks, the rescue's thread that starts later) are listed and never suspended: a
+// thread that is stopped while it holds a lock would stop the close, not only the report. A control run with no helper given suspends it, so the check has teeth.
+bool IsTheLateCloseThread(uint32_t tid) { return tid == 9011; }
+void TestTheCloseThreadsAreLeftRunning() {
+  for (int given = 0; given < 2; ++given) {
+    FakeOps* ops = NewOps();
+    CollectSink sink;
+    sink.ops = ops;
+    ops->self_tid = 9000;
+    ops->never_suspend[0] = given ? 9010 : 0;
+    ops->never_suspend[1] = given ? 9011 : 0;
+    ops->threads = {Thread(9000, "report"), Thread(9001, "watcher"), Thread(9010, "helper", 2, 0x140000000ull), Thread(9011, "rescue", 2, 0x140000000ull),
+                    Thread(9012, "other", 2, 0x140000000ull)};
+    Options options = TestOptions();
+    options.watcher_tid = 9001;
+    if (given) {
+      options.helper_tid = 9010;
+      options.is_close_thread = &IsTheLateCloseThread;
+    }
+    Report* report = NewReport();
+    Run(*ops, *report, options, sink);
+    if (given) {
+      Check(ops->violations == 0, std::string("neither the helper nor the rescue's thread was suspended: ") + ops->first_violation);
+      Check(ops->suspend_calls == 1 && ops->suspended_order[0] == 9012, "only the thread that is not the close's was suspended");
+      Check(sink.Find("thread 9010") && Has(*sink.Find("thread 9010"), "thread of the close watchdog itself") && !Has(*sink.Find("thread 9010"), " <- "), "the helper is listed, and says it was left running");
+      Check(sink.Find("thread 9011") && Has(*sink.Find("thread 9011"), "thread of the close watchdog itself"), "the rescue's thread too (it is asked before each suspend: it may be newer than the list)");
+      Check(sink.Find("stacks: 1 captured, 4 not suspended") != nullptr, "the summary counts the four that were not");
+    } else {
+      Check(ops->suspend_calls == 3 && sink.Find("stacks: 3 captured") != nullptr, "control: with no close thread given the report suspends them (so the rule above is what holds them back)");
+    }
+  }
+}
+
+// The rescue lets go of what the report suspended, and only that: the mark is set once the suspend has worked (not before: a failed suspend, or one not yet made, leaves
+// nothing for it to resume), the thread is resumed once by whoever takes the mark, and a thread that was already suspended by something else (a profiler, a debugger) is
+// brought back to what it was, not released.
+void TestTheRescueResumesOnlyWhatTheReportSuspended() {
+  // a suspend that fails: the mark was clear while it was tried, and stays clear
+  {
+    FakeOps* ops = NewOps();
+    CollectSink sink;
+    sink.ops = ops;
+    FakeThread no_suspend = Thread(5, "nosuspend", 2, 0x140000000ull);
+    no_suspend.suspend_fails = true;
+    ops->threads = {no_suspend};
+    Report* report = NewReport();
+    ops->report_seen = report;
+    Run(*ops, *report, TestOptions(), sink);
+    Check(ops->mark_when_suspending == -1 && report->suspended_row.load() == -1, "a suspend that failed never published a mark");
+    Check(ResumeSuspended(*ops, *report).what == Rescue::kNothingSuspended && ops->resume_calls == 0, "so the rescue has nothing to resume for it");
+  }
+  // a thread that was suspended already (count 1): the rescue undoes the report's one suspend and says the thread had another; the report does not resume it again
+  {
+    FakeOps* ops = NewOps();
+    CollectSink* sink = new CollectSink();
+    sink->ops = ops;
+    FakeThread held = Thread(7, "held", 2, 0x140000000ull);
+    held.stalls = true;
+    held.suspended_before = 1;
+    ops->threads = {held};
+    Options options = TestOptions();
+    options.main_tid = 7;
+    Report* report = NewReport();
+    ops->report_seen = report;
+    std::thread reporter([ops, report, options, sink] { Run(*ops, *report, options, *sink); });
+    while (!ops->stall_entered.load()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    Check(ops->mark_when_suspending == -1 && report->suspended_row.load() == 0, "the mark was clear while the suspend was made and is set once it has worked");
+    const RescueResult result = ResumeSuspended(*ops, *report);
+    Check(result.what == Rescue::kResumed && result.tid == 7 && result.suspended_before == 1, "the rescue resumed it and knows it had been suspended before");
+    {
+      std::lock_guard<std::mutex> lock(ops->stall_mutex);
+      ops->stall_release = true;
+    }
+    ops->stall_cv.notify_all();
+    reporter.join();
+    Check(ops->violations == 0 && ops->resume_calls == 1, std::string("one suspend, one resume: the report did not resume it again after the rescue: ") + ops->first_violation);
+    const std::string* line = sink->Find("thread 7");
+    Check(line && Has(*line, "already suspended 1 time(s) when the report stopped it"), "the report's line says the thread had been suspended already");
+  }
+  // a resume that throws, in the rescue and in the report's own path: said, not swallowed, and the process goes on
+  {
+    FakeOps* ops = NewOps();
+    CollectSink* sink = new CollectSink();
+    sink->ops = ops;
+    FakeThread held = Thread(7, "held", 2, 0x140000000ull);
+    held.stalls = true;
+    held.resume_throws = true;
+    ops->threads = {held};
+    Report* report = NewReport();
+    std::thread reporter([ops, report, sink] { Run(*ops, *report, TestOptions(), *sink); });
+    while (!ops->stall_entered.load()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    const RescueResult result = ResumeSuspended(*ops, *report);
+    Check(result.what == Rescue::kResumeFailed && result.tid == 7, "a rescue whose resume throws says so");
+    {
+      std::lock_guard<std::mutex> lock(ops->stall_mutex);
+      ops->stall_release = true;
+    }
+    ops->stall_cv.notify_all();
+    reporter.join();
+  }
+  {
+    FakeOps* ops = NewOps();
+    CollectSink sink;
+    sink.ops = ops;
+    FakeThread thrower = Thread(7, "thrower", 2, 0x140000000ull);
+    thrower.resume_throws = true;
+    ops->threads = {thrower, Thread(8, "after", 2, 0x140000000ull)};
+    Report* report = NewReport();
+    Run(*ops, *report, TestOptions(), sink);
+    Check(sink.Find("thread 7") && Has(*sink.Find("thread 7"), "RESUME FAILED"), "a resume of the report's own that throws is written on the thread's line");
+    Check(sink.Find("thread 8") && Has(*sink.Find("thread 8"), " <- ") && sink.Find("1 thread(s) could not be resumed by the report") != nullptr, "the report went on to the next thread, and counts the failure");
+  }
+}
+
+// The entry points the close watchdog uses (RunInThisProcess records the report, RescueSuspendedThread lets go of its thread), on a fake operating system: a rescue that does
+// nothing, or one that does not know the report, leaves the thread suspended and fails here.
+void TestTheRescueEntryPoint() {
+  FakeOps* ops = NewOps();
+  CollectSink* sink = new CollectSink();
+  sink->ops = ops;
+  FakeThread main_thread = Thread(7, "main", 2, 0x140000000ull);
+  main_thread.stalls = true;
+  ops->threads = {main_thread, Thread(8, "other", 2, 0x140000000ull)};
+  Options options = TestOptions();
+  options.main_tid = 7;
+  std::thread reporter([ops, sink, options] { RunInThisProcess(options, *sink, ops); });
+  while (!ops->stall_entered.load()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  Check(ops->suspended_tid == 7, "the report is inside the capture of thread 7, which is suspended");
+  const RescueResult result = RescueSuspendedThread();
+  Check(result.what == Rescue::kResumed && result.tid == 7, "RescueSuspendedThread found the report and let thread 7 go");
+  Check(ops->suspended_tid == 0 && ops->resume_calls == 1, "thread 7 is running again");
+  {
+    std::lock_guard<std::mutex> lock(ops->stall_mutex);
+    ops->stall_release = true;
+  }
+  ops->stall_cv.notify_all();
+  reporter.join();
+  Check(ops->violations == 0 && ops->resume_calls == 2, std::string("the report finished, resuming only thread 8 itself: ") + ops->first_violation);
+  Check(RescueSuspendedThread().what == Rescue::kNothingSuspended, "and afterwards there is nothing to let go");
 }
 
 // A return address points at the instruction after the call, which may belong to the next function: the lookup is one byte earlier, for every frame but the first.
@@ -933,6 +1090,247 @@ void TestTheRealThreads() {
   spinner.join();
 }
 
+// The real operating system, with a note of every thread the report tried to suspend: what a test needs to say "this thread was never touched".
+class RecordingOps final : public Ops {
+ public:
+  explicit RecordingOps(Ops& inner) : inner_(inner) {}
+  uint32_t tried[kMaxThreads] = {};  // fixed: Suspend is called before the thread is stopped, but nothing here allocates
+  int tried_count = 0;
+  bool Tried(uint32_t tid) const {
+    for (int i = 0; i < tried_count; ++i) {
+      if (tried[i] == tid) return true;
+    }
+    return false;
+  }
+  const char* Unsupported() const override { return inner_.Unsupported(); }
+  bool SuspendsThreads() const override { return inner_.SuspendsThreads(); }
+  uint32_t CurrentThreadId() override { return inner_.CurrentThreadId(); }
+  int64_t NowMs() override { return inner_.NowMs(); }
+  int ListThreads(uint32_t* tids, int max, int* total) override { return inner_.ListThreads(tids, max, total); }
+  void Describe(ThreadRow& row) override { inner_.Describe(row); }
+  void ListModules(Report& report) override { inner_.ListModules(report); }
+  bool Suspend(ThreadRow& row) override {
+    if (tried_count < kMaxThreads) tried[tried_count++] = row.tid;
+    return inner_.Suspend(row);
+  }
+  bool Capture(ThreadRow& row) override { return inner_.Capture(row); }
+  void Resume(ThreadRow& row) override { inner_.Resume(row); }
+  void Close(ThreadRow& row) override { inner_.Close(row); }
+  bool Symbolize(uint64_t addr, bool is_return, char* text, size_t cap) override { return inner_.Symbolize(addr, is_return, text, cap); }
+
+ private:
+  Ops& inner_;
+};
+
+// The real report on this machine's own threads, with one of them named as the watchdog's helper: it is listed (the real thread list has it), never suspended, and its
+// line says why; a thread that is not the helper is suspended (the control), and no thread is left suspended.
+void TestTheRealHelperIsLeftRunning() {
+  if (!PlatformOps().SuspendsThreads()) {
+    std::printf("SKIPPED TestTheRealHelperIsLeftRunning: this platform has no thread suspend in the report\n");
+    return;
+  }
+  std::atomic<uint32_t> helper_tid{0}, other_tid{0};
+  std::atomic<bool> release{false};
+  const auto park = [&release](std::atomic<uint32_t>& tid, const wchar_t* wide, const char* narrow) {
+    NameThisThread(wide, narrow);
+    tid.store(CurrentThreadId());
+    while (!release.load(std::memory_order_acquire)) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  };
+  std::thread helper([&] { park(helper_tid, L"hangtest-helper", "hangtest-helper"); });
+  std::thread other([&] { park(other_tid, L"hangtest-other", "hangtest-other"); });
+  while (helper_tid.load() == 0 || other_tid.load() == 0) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  std::this_thread::sleep_for(std::chrono::milliseconds(30));
+  for (int given = 1; given >= 0; --given) {
+    RecordingOps ops(PlatformOps());
+    CollectSink sink;
+    Options options;
+    options.budget_ms = 1500;
+    options.capture_ms = 1000;
+    options.helper_tid = given ? helper_tid.load() : 0;
+    Report* report = NewReport();
+    Run(ops, *report, options, sink);
+    bool listed = false;
+    for (int i = 0; i < report->rows_used; ++i) listed = listed || report->rows[i].tid == helper_tid.load();
+    Check(listed, "the real thread list has the helper thread");
+    Check(ops.Tried(other_tid.load()), "the other thread was suspended");
+    if (given) {
+      Check(!ops.Tried(helper_tid.load()), "the helper thread was never suspended");
+      const std::string* line = sink.Find("'hangtest-helper'");
+      Check(line && Has(*line, "thread of the close watchdog itself"), "and its line says it was left running: " + (line ? *line : std::string("(no line)")));
+    } else {
+      Check(ops.Tried(helper_tid.load()), "control: a thread that is not named as the helper is suspended like any other");
+    }
+  }
+#if defined(_WIN32)
+  Check(ThreadsLeftSuspended() == 0, "no thread is left suspended");
+#endif
+  release.store(true, std::memory_order_release);
+  helper.join();
+  other.join();
+}
+
+#if defined(_WIN32)
+// A real thread that something else (a profiler, a debugger) has suspended already: the report stops it again, notes that it had one suspend, reads it, and takes it back to
+// that one suspend (not to running: it is not the report's to let go).
+void TestARealThreadThatWasSuspendedAlready() {
+  std::atomic<uint32_t> tid{0};
+  std::atomic<bool> release{false};
+  std::thread thread([&] {
+    NameThisThread(L"hangtest-held", "hangtest-held");
+    tid.store(CurrentThreadId());
+    while (!release.load(std::memory_order_acquire)) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  });
+  while (tid.load() == 0) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  std::this_thread::sleep_for(std::chrono::milliseconds(30));
+  HANDLE handle = OpenThread(THREAD_SUSPEND_RESUME, FALSE, tid.load());
+  Check(handle != nullptr && SuspendThread(handle) == 0, "the test stops the thread first (its suspend count is 1)");
+  class Lines final : public Sink {
+   public:
+    void Line(const char*) override {}
+  } sink;
+  Options options;
+  options.budget_ms = 1500;
+  options.capture_ms = 1000;
+  Report* report = NewReport();
+  Run(PlatformOps(), *report, options, sink);
+  const ThreadRow* row = nullptr;
+  for (int i = 0; i < report->rows_used; ++i) {
+    if (report->rows[i].tid == tid.load()) row = &report->rows[i];
+  }
+  Check(row != nullptr && row->suspended_before == 1, "the report saw that the thread already had one suspend");
+  Check(row != nullptr && row->outcome == Outcome::kCaptured && row->depth > 0, "and read its stack");
+  if (handle) {
+    Check(ResumeThread(handle) == 1, "after the report the thread has exactly the one suspend it had (the report took back only its own)");
+    CloseHandle(handle);
+  }
+  release.store(true, std::memory_order_release);
+  thread.join();
+}
+#endif
+
+#if defined(_WIN32) && (defined(__x86_64__) || defined(_M_X64))
+// Code made by hand, with unwind data for two of its functions, so that the two things the stack walk of hang_report_os.cpp does for a real thread can be shown on code whose
+// layout is known:
+//   * a leaf (the first frame is a function with no unwind data that has not moved the stack pointer): its caller's address is the one at the top of the stack;
+//   * a call that is the last instruction of its function: the return address is the first byte of the NEXT function, so the function that made the call is the one that holds the
+//     address before it (Rip - 1). The next function has another frame size, so a walk that looks the address itself up unwinds the wrong amount and loses the thread's own frames.
+//   offset 0x00  A:  sub rsp,0x28 ; mov rax,C ; call rax          (ends with the call: 16 bytes; unwind data: allocation of 0x28)
+//   offset 0x10  B:  sub rsp,0x48 ; add rsp,0x48 ; ret            (9 bytes; unwind data: allocation of 0x48)
+//   offset 0x20  C:  pause ; jmp back to the pause                (a leaf with no unwind data)
+struct HandMadeCode {
+  uint8_t* base = nullptr;
+  RUNTIME_FUNCTION table[2] = {};
+  static constexpr uint32_t kA = 0x00, kAEnd = 0x10, kB = 0x10, kBEnd = 0x19, kC = 0x20;
+  bool Make() {
+    base = static_cast<uint8_t*>(VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+    if (!base) return false;
+    std::memset(base, 0xCC, 4096);
+    const uint8_t a_head[] = {0x48, 0x83, 0xEC, 0x28, 0x48, 0xB8};  // sub rsp,0x28 ; mov rax, imm64
+    std::memcpy(base + kA, a_head, sizeof(a_head));
+    const uint64_t c_address = reinterpret_cast<uint64_t>(base + kC);
+    std::memcpy(base + kA + sizeof(a_head), &c_address, 8);
+    base[kA + 14] = 0xFF;  // call rax
+    base[kA + 15] = 0xD0;
+    const uint8_t b_code[] = {0x48, 0x83, 0xEC, 0x48, 0x48, 0x83, 0xC4, 0x48, 0xC3};
+    std::memcpy(base + kB, b_code, sizeof(b_code));
+    const uint8_t c_code[] = {0xF3, 0x90, 0xEB, 0xFC};  // pause ; jmp -4
+    std::memcpy(base + kC, c_code, sizeof(c_code));
+    // unwind data: version 1, no flags, prolog of 4 bytes, one code (offset 4, UWOP_ALLOC_SMALL, size = 8 * info + 8), no frame register
+    const uint8_t unwind_a[] = {0x01, 0x04, 0x01, 0x00, 0x04, 0x42, 0x00, 0x00};  // 0x28 = 8 * 4 + 8
+    const uint8_t unwind_b[] = {0x01, 0x04, 0x01, 0x00, 0x04, 0x82, 0x00, 0x00};  // 0x48 = 8 * 8 + 8
+    std::memcpy(base + 0x100, unwind_a, sizeof(unwind_a));
+    std::memcpy(base + 0x110, unwind_b, sizeof(unwind_b));
+    table[0].BeginAddress = kA;
+    table[0].EndAddress = kAEnd;
+    table[0].UnwindData = 0x100;
+    table[1].BeginAddress = kB;
+    table[1].EndAddress = kBEnd;
+    table[1].UnwindData = 0x110;
+    return RtlAddFunctionTable(table, 2, reinterpret_cast<DWORD64>(base)) != FALSE;
+  }
+  uint64_t At(uint32_t offset) const { return reinterpret_cast<uint64_t>(base) + offset; }
+  void Run() const { reinterpret_cast<void (*)()>(base + kA)(); }
+};
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+void RunTheHandMadeCode(const HandMadeCode* code) {
+  code->Run();
+  g_parked.fetch_add(1);  // never reached: the code spins; keeps the call from being the end of this function
+}
+
+void TestTheStackWalkOfARealThread() {
+  HandMadeCode& code = *new HandMadeCode();  // never freed: the thread that spins in it is left running, and the function table it registers must stay
+  if (!code.Make()) {
+    std::printf("SKIPPED TestTheStackWalkOfARealThread: no executable memory or no function table\n");
+    return;
+  }
+  std::atomic<uint32_t> tid{0};
+  std::thread spinner([&] {
+    NameThisThread(L"hangtest-handmade", "hangtest-handmade");
+    tid.store(CurrentThreadId());
+    RunTheHandMadeCode(&code);
+  });
+  while (tid.load() == 0) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  class Lines final : public Sink {
+   public:
+    void Line(const char*) override {}
+  } sink;
+  Options options;
+  options.budget_ms = 1500;
+  options.capture_ms = 1000;
+  Report* report = NewReport();
+  Run(PlatformOps(), *report, options, sink);
+  const ThreadRow* row = nullptr;
+  for (int i = 0; i < report->rows_used; ++i) {
+    if (report->rows[i].tid == tid.load()) row = &report->rows[i];
+  }
+  Check(row != nullptr && row->outcome == Outcome::kCaptured, "the thread that spins in the hand-made code was captured");
+  if (row && row->outcome == Outcome::kCaptured) {
+    Check(row->depth >= 4, "the walk went through the leaf, the hand-made caller and on into this program: " + std::to_string(row->depth) + " frames");
+    Check(row->depth >= 1 && row->frames[0] >= code.At(HandMadeCode::kC) && row->frames[0] < code.At(HandMadeCode::kC) + 4,
+          "the first frame is in the leaf (the pause or the jump back), which has no unwind data");
+    Check(row->depth >= 2 && row->frames[1] == code.At(HandMadeCode::kAEnd), "its caller's address is read from the top of the stack: the byte after the call, the first of B");
+    DWORD64 base_of_thread_function = 0;
+    PRUNTIME_FUNCTION thread_function = RtlLookupFunctionEntry(reinterpret_cast<DWORD64>(&RunTheHandMadeCode), &base_of_thread_function, nullptr);
+    DWORD64 base_of_frame = 0;
+    PRUNTIME_FUNCTION frame = row->depth >= 3 ? RtlLookupFunctionEntry(row->frames[2] - 1, &base_of_frame, nullptr) : nullptr;
+    Check(thread_function && frame && frame->BeginAddress == thread_function->BeginAddress && base_of_frame == base_of_thread_function,
+          "the third frame is in the function that called the hand-made code: the call that ended A was unwound with A's data, not B's");
+    Check(row->depth >= 1 && row->frames[row->depth - 1] != 0, "no frame is zero");
+  }
+  spinner.detach();  // it never returns (the code spins), and the process ends at the end of main; the code and its function table are never freed
+}
+
+// WindowsOps::Symbolize looks a return address up one byte earlier: with symbols named for A and B (a user module made for the test), the address that is both the end of A
+// and the start of B is "A+0x10" as a return address and "B+0x0" as a plain one.
+void TestSymbolizeLooksReturnAddressesUpEarlier() {
+  HandMadeCode& code = *new HandMadeCode();
+  if (!code.Make()) {
+    std::printf("SKIPPED TestSymbolizeLooksReturnAddressesUpEarlier: no executable memory\n");
+    return;
+  }
+  const HANDLE process = GetCurrentProcess();
+  SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
+  const bool initialized = SymInitialize(process, nullptr, FALSE) != FALSE || GetLastError() == ERROR_INVALID_PARAMETER;  // already initialized is fine
+  const DWORD64 module = initialized ? SymLoadModuleEx(process, nullptr, "handmade.dll", "handmade", reinterpret_cast<DWORD64>(code.base), 4096, nullptr, SLMFLAG_VIRTUAL) : 0;
+  const bool named = module != 0 && SymAddSymbol(process, module, "HandMadeA", code.At(HandMadeCode::kA), HandMadeCode::kAEnd - HandMadeCode::kA, 0) &&
+                     SymAddSymbol(process, module, "HandMadeB", code.At(HandMadeCode::kB), HandMadeCode::kBEnd - HandMadeCode::kB, 0);
+  if (!named) {
+    std::printf("SKIPPED TestSymbolizeLooksReturnAddressesUpEarlier: dbghelp would not take the hand-made symbols (error %lu)\n", GetLastError());
+    return;
+  }
+  char as_return[128] = {};
+  char as_plain[128] = {};
+  const bool found_return = PlatformOps().Symbolize(code.At(HandMadeCode::kAEnd), true, as_return, sizeof(as_return));
+  const bool found_plain = PlatformOps().Symbolize(code.At(HandMadeCode::kAEnd), false, as_plain, sizeof(as_plain));
+  Check(found_return && std::strcmp(as_return, "HandMadeA+0x10") == 0, std::string("a return address names the function that made the call: ") + as_return);
+  Check(found_plain && std::strcmp(as_plain, "HandMadeB+0x0") == 0, std::string("a plain address names the function it is in: ") + as_plain);
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -946,12 +1344,25 @@ int main(int argc, char** argv) {
   TestAFailureInTheSymbolWorker();
   TestAStalledCaptureIsLetGo();
   TestNothingToLetGo();
+  TestTheCloseThreadsAreLeftRunning();
+  TestTheRescueResumesOnlyWhatTheReportSuspended();
+  TestTheRescueEntryPoint();
   TestReturnAddressesAreLookedUpEarlier();
   TestTheCaptureBudgetStartsAtTheFirstSuspend();
   TestOneThreadAtATime();
   TestSymbols();
   TestOtherPlatforms();
   TestTheRealThreads();
+  TestTheRealHelperIsLeftRunning();
+#if defined(_WIN32)
+  TestARealThreadThatWasSuspendedAlready();
+#endif
+#if defined(_WIN32) && (defined(__x86_64__) || defined(_M_X64))
+  TestTheStackWalkOfARealThread();
+  TestSymbolizeLooksReturnAddressesUpEarlier();
+#else
+  std::printf("SKIPPED TestTheStackWalkOfARealThread and TestSymbolizeLooksReturnAddressesUpEarlier: Windows x64 only\n");
+#endif
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;
 }
