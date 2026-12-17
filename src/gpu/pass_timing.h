@@ -56,7 +56,7 @@ class PassTiming {
 
   // Outside any render pass, on a freshly opened list for `slot`: harvests the
   // slot's previous frame, resets the pool, marks the frame start.
-  void BeginFrame(plume::RenderCommandList* list, uint32_t slot);
+  void BeginFrame(plume::RenderCommandList* list, uint32_t slot, uint64_t frame);
   // A pass boundary on the frame being recorded: what follows is `label`.
   void Mark(plume::RenderCommandList* list, std::string_view label);
   // Carry an open pass into the next command list of the same frame.
@@ -102,6 +102,7 @@ class PassTiming {
   bool pending_[kFramesInFlight] = {};
 #if defined(LARECOMP_GPU_HAS_METAL)
   metal_timestamp::Sample metal_clock_[kFramesInFlight]{};
+  uint64_t metal_frame_[kFramesInFlight]{};
 #endif
   uint32_t slot_ = 0;
   bool open_ = false;
