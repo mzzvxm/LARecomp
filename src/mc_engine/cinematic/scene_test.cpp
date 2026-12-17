@@ -736,9 +736,8 @@ void TestPauseControl() {
     Check(hold.held && hold.frozen && hold.pending_steps == 0, "pause holds the clock and requests a world freeze");
     Check(WantsWorldPause(hold.held, hold.frozen, false), "a frozen pause asks the pause manager to hold simulation");
     Check(HoldsScaledTimer(hold.held, hold.frozen, false, false, 0), "the paused transport keeps the timer at its finite minimum while the manager pauses simulation");
-    CheckNum(ClampEngineScaledStep(0.0), kEngineMinimumScaledStep, "zero scale leaves the engine's positive scaled-step floor intact");
-    Check(std::isfinite(1.0 / ClampEngineScaledStep(0.0)), "the reciprocal derived from the held step stays finite");
-    CheckNum(1.0 / ClampEngineScaledStep(0.0), 10000.0, "the held timer reciprocal is 10000, not infinity");
+    CheckNum(TransportTimeScaleOverride(hold.held, hold.frozen, false, false, 0, false, -1.0), 0.0,
+             "a hold requests the engine's finite minimum-step path");
     Check(!WantsWorldPause(true, false, false) && !WantsWorldPause(false, false, false), "staged loads and preset warming keep world updates available");
     Check(!WantsWorldPause(true, true, true), "an external game pause is not taken over");
     Check(HoldsScaledTimer(false, false, true, false, 0), "preset warm-up keeps the timer finite without stopping world updates");
@@ -749,12 +748,20 @@ void TestPauseControl() {
     Check(hold.held && hold.frozen, "scene.freeze uses the same frozen transport state");
     hold.Step(2);
     Check(!HoldsScaledTimer(hold.held, hold.frozen, false, false, hold.pending_steps), "a requested step leaves the timer at its authored scale");
+    CheckNum(TransportTimeScaleOverride(hold.held, hold.frozen, false, false, hold.pending_steps, false, -1.0), -1.0,
+             "the step publishes the normal timer scale before the next timer read");
     hold.StepFinished();
     Check(hold.pending_steps == 1, "one update consumes exactly one requested frame");
+    CheckNum(TransportTimeScaleOverride(hold.held, hold.frozen, false, false, hold.pending_steps, false, -1.0), -1.0,
+             "a multi-frame step keeps the next requested update at its normal timer scale");
     hold.StepFinished();
     Check(hold.pending_steps == 0 && hold.held && hold.frozen, "the hold returns after the requested steps");
+    CheckNum(TransportTimeScaleOverride(hold.held, hold.frozen, false, false, hold.pending_steps, false, -1.0), 0.0,
+             "the held timer is restored before the update after the last step");
     hold.Hold(false, true);
     Check(!hold.held && !hold.frozen, "play clears the transport hold");
+    CheckNum(TransportTimeScaleOverride(hold.held, hold.frozen, false, false, hold.pending_steps, false, -1.0), -1.0,
+             "play publishes the normal timer scale before its first update");
 
     WorldPauseLease lease;
     Check(PauseManagerCode(WorldPauseRequest::kPauseOnly) == 7, "world hold uses PauseOnly without dispatching pause-menu callbacks");
