@@ -300,6 +300,131 @@ void TestRetryRule() {
   CHECK(!ShouldRetryMove(MoveError::kNone, 1, 6));
 }
 
+// A stop (MoveHooks::cancelled) for a move that a scanner holds up: seen before the first try, between the tries, inside a wait (no wait is longer than kCancelSliceMs once a
+// stop can come), and in the comparison after a busy move; the temporary file goes and the target is not touched. With no stop hook nothing changes.
+void TestCancel(const fs::path& dir) {
+  const fs::path folder = dir / "cancel";
+  fs::create_directories(folder);
+  const std::string mine = Bytes(4096, 21);
+  const std::string theirs = Bytes(4096, 22);
+  const fs::path target = folder / "t.bin";
+  const auto fresh_temp = [&] {
+    const fs::path temp = TempPathFor(target);
+    Write(temp, mine);
+    return temp;
+  };
+  CHECK(!Succeeded(MoveResult::kCancelled) && !Succeeded(MoveResult::kFailed) && Succeeded(MoveResult::kMoved) && Succeeded(MoveResult::kAlreadyThere));
+  MoveOptions options = kLargeFileMoveOptions;  // 21 tries, up to 10.5 s of waiting
+
+  // a stop that is there before the first try: no try, no wait, the temporary file removed, the old file as it was
+  {
+    Write(target, theirs);
+    int tries = 0;
+    MoveHooks hooks;
+    hooks.try_move = [&](const fs::path&, const fs::path&, std::string*) {
+      ++tries;
+      return MoveError::kNone;
+    };
+    hooks.cancelled = [] { return true; };
+    int attempts = -1;
+    std::string why;
+    const fs::path temp = fresh_temp();
+    CHECK(MoveIntoPlace(temp, target, &why, options, hooks, &attempts) == MoveResult::kCancelled);
+    CHECK(tries == 0 && attempts == 0 && why == "cancelled" && !fs::exists(temp) && CountTemps(folder) == 0 && Read(target) == theirs);
+  }
+
+  // a stop that comes after the second refused try: the tries end there, and the waits that were slept stay far below the 10.5 s of the whole budget
+  {
+    int tries = 0;
+    std::vector<int> waits;
+    MoveHooks hooks;
+    hooks.try_move = [&](const fs::path&, const fs::path&, std::string* why) {
+      ++tries;
+      *why = "busy";
+      return MoveError::kBusy;
+    };
+    hooks.wait = [&](int ms) { waits.push_back(ms); };
+    hooks.cancelled = [&] { return tries >= 2; };
+    int attempts = 0;
+    std::string why;
+    const fs::path temp = fresh_temp();
+    CHECK(MoveIntoPlace(temp, target, &why, options, hooks, &attempts) == MoveResult::kCancelled);
+    int slept = 0;
+    for (int ms : waits) {
+      CHECK(ms > 0 && ms <= kCancelSliceMs);
+      slept += ms;
+    }
+    CHECK(tries == 2 && attempts == 2 && slept <= 50 + 100 && !fs::exists(temp) && CountTemps(folder) == 0 && Read(target) == theirs);
+  }
+
+  // a stop that comes in the middle of a wait: the wait ends after the slice that saw it (a 1 s wait is not slept to its end)
+  {
+    int tries = 0;
+    int slices = 0;
+    MoveOptions long_wait;
+    long_wait.max_attempts = 5;
+    long_wait.retry_ms = 1000;
+    MoveHooks hooks;
+    hooks.try_move = [&](const fs::path&, const fs::path&, std::string*) {
+      ++tries;
+      return MoveError::kBusy;
+    };
+    hooks.wait = [&](int) { ++slices; };
+    hooks.cancelled = [&] { return slices >= 3; };
+    const fs::path temp = fresh_temp();
+    CHECK(MoveIntoPlace(temp, target, nullptr, long_wait, hooks) == MoveResult::kCancelled);
+    CHECK(tries == 1 && slices == 3 && !fs::exists(temp) && Read(target) == theirs);
+  }
+
+  // a stop that comes in the comparison after the tries ran out: the temporary file is removed and the answer is the stop, not a failure or "already there"
+  {
+    const std::string big_a = Bytes(size_t(3) << 20, 31);
+    Write(target, big_a);
+    const fs::path temp = TempPathFor(target);
+    Write(temp, big_a);  // the same bytes: without the stop this is kAlreadyThere
+    int looks = 0;
+    MoveOptions one_try;
+    one_try.max_attempts = 1;
+    MoveHooks hooks;
+    hooks.try_move = [](const fs::path&, const fs::path&, std::string*) { return MoveError::kBusy; };
+    hooks.wait = [](int) {};
+    hooks.cancelled = [&] { return ++looks >= 3; };  // 1: before the try, 2: before the first chunk of the comparison, 3: before the second (it stops there), 4: after it
+    CHECK(MoveIntoPlace(temp, target, nullptr, one_try, hooks) == MoveResult::kCancelled);
+    CHECK(looks == 4 && !fs::exists(temp) && Read(target) == big_a);
+    CHECK(!SameFileContent(target, target, [] { return true; }));  // the comparison itself, stopped at its first chunk
+    CHECK(SameFileContent(target, target, [] { return false; }) && SameFileContent(target, target));
+    CHECK(SameFileContent(folder / "none", folder / "none") == false);
+  }
+
+  // a stop that never comes, or no hook at all: the same as before (kMoved, the temporary file gone, the same waits)
+  {
+    std::vector<int> waits;
+    int tries = 0;
+    MoveHooks hooks;
+    hooks.try_move = [&](const fs::path&, const fs::path&, std::string*) { return ++tries < 3 ? MoveError::kBusy : MoveError::kNone; };
+    hooks.wait = [&](int ms) { waits.push_back(ms); };
+    const fs::path temp = fresh_temp();
+    CHECK(MoveIntoPlace(temp, target, nullptr, MoveOptions{}, hooks) == MoveResult::kMoved && waits == std::vector<int>({40, 80}));
+    fs::remove(temp);  // the made-up try moved nothing
+    hooks.cancelled = [] { return false; };
+    tries = 0;
+    waits.clear();
+    const fs::path temp2 = fresh_temp();
+    CHECK(MoveIntoPlace(temp2, target, nullptr, MoveOptions{}, hooks) == MoveResult::kMoved && waits == std::vector<int>({25, 15, 25, 25, 25, 5}));  // 40 and 80 ms, in slices
+    fs::remove(temp2);
+    fs::remove(target);
+    CHECK(CountTemps(folder) == 0);
+  }
+
+  // WriteFileReplacing passes the stop on
+  {
+    MoveHooks hooks;
+    hooks.cancelled = [] { return true; };
+    const fs::path file = folder / "w.bin";
+    CHECK(WriteFileReplacing(file, "abc", 3, nullptr, {}, hooks) == MoveResult::kCancelled && !fs::exists(file) && CountTemps(folder) == 0);
+  }
+}
+
 // The decision, with the tries made up and the waits recorded instead of slept.
 void TestDecision(const fs::path& dir) {
   const fs::path folder = dir / "decision";
@@ -519,6 +644,9 @@ void TestRace(const fs::path& dir) {
           case MoveResult::kFailed:
             ++failed;
             std::printf("  race: a move failed: %s\n", why.c_str());
+            break;
+          case MoveResult::kCancelled:  // no stop hook here
+            ++failed;
             break;
         }
       }
@@ -1295,6 +1423,7 @@ int main(int argc, char** argv) {
   TestSame(dir);
   TestRetryRule();
   TestDecision(dir);
+  TestCancel(dir);
   TestFiles(dir);
   TestRace(dir);
   TestUniqueTempPath(dir);

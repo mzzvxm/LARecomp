@@ -44,7 +44,8 @@ class ProgressSink {
   virtual void BeginPhase(const std::string& name, int total) { (void)name; (void)total; }
   virtual void Step(const std::string& item) { (void)item; }
   virtual void Log(LogLevel level, const std::string& text) { (void)level; (void)text; }
-  // Polled between sectors; true stops the build (a cancelled build leaves nothing behind).
+  // Polled between sectors, and in the hit build's tail between the chunks of the copy, the textures of the texture file and the tries and waits of a move; true stops the build (a
+  // cancelled build leaves no temporary file and no stamp). Once it says true it keeps saying true.
   virtual bool Cancelled() const { return false; }
 };
 
