@@ -2,6 +2,8 @@
 //   cmake --build <build dir> --target larecomp_rsc5_placement_test, then run it; exit 0 = passed.
 // `--plant <name>` runs the same checks on a deliberately wrong version of the rule under test and must exit 1:
 //   chunk-per-bit   the chunk count adds one chunk for every set bit below 8192 instead of one for the whole remainder
+//   old-encoder     EncodeSegmentSize as it was: the finest page that holds the size, whether or not the game maps it in full
+//   old-build       BuildRsc5File as it was: it packs whatever flag it is given
 // The plain run also asks every planted version to fail, so a rule check that cannot tell it from the real one fails the run.
 
 #include <cstdint>
@@ -11,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "rsc5.h"
 #include "rsc5_placement.h"
 
 using namespace mc::modloader;
@@ -130,6 +133,176 @@ void CheckPlacement(const PlaceFn& place) {
   }
 }
 
+
+// ---- the encoder: no flag it emits is one the game cannot map in full ----
+
+using EncodeFn = std::function<bool(uint32_t size, uint32_t& mantissa, uint32_t& shift, uint32_t preferred)>;
+
+// Planted defect: EncodeSegmentSize as it was before the game's chunk table was read: shift 3 first, then every coarser
+// one, the first that holds the size.
+bool EncodeLikeToday(uint32_t size, uint32_t& mantissa, uint32_t& shift, uint32_t preferred) {
+  auto try_shift = [&](uint32_t candidate) {
+    if (candidate < 3 || candidate > 15) return false;
+    const uint32_t unit = 1u << (candidate + 8);
+    const uint32_t count = (size + unit - 1) / unit;
+    if (count > 0x7FFu) return false;
+    mantissa = count;
+    shift = candidate;
+    return true;
+  };
+  if (preferred != 0 && try_shift(preferred)) return true;
+  for (uint32_t candidate = 3; candidate <= 15; ++candidate) {
+    if (try_shift(candidate)) return true;
+  }
+  return false;
+}
+
+// The smallest size of at least `size` that fits a flag at `shift` and that the game maps in full, by trying every page
+// count in turn (the rule is RuleMapsInFull, not the header's search).
+bool SmallestInFull(uint64_t size, uint32_t shift, uint64_t& out) {
+  const uint64_t unit = uint64_t(256) << shift;
+  for (uint64_t count = (size + unit - 1) / unit; count <= 0x7FF; ++count) {
+    if (RuleMapsInFull(static_cast<uint32_t>(count), shift)) {
+      out = count * unit;
+      return true;
+    }
+  }
+  return false;
+}
+
+void CheckEncoder(const EncodeFn& encode) {
+  // The 2047 sizes in 2 KiB steps that shift 3 could write: none may come out as a flag the game maps short, and none may
+  // grow when the size it first came to is already mapped in full.
+  int unplaceable = 0, grown_needlessly = 0, too_small = 0, failed = 0, not_smallest = 0;
+  for (uint32_t size = 2048; size < 4u * 1024 * 1024; size += 2048) {
+    uint32_t mantissa = 0, shift = 0;
+    if (!encode(size, mantissa, shift, 0)) {
+      ++failed;
+      continue;
+    }
+    const uint64_t encoded = uint64_t(mantissa) << (shift + 8);
+    if (!RuleMapsInFull(mantissa, shift)) ++unplaceable;
+    if (encoded < size) ++too_small;
+    uint64_t today = 0;
+    uint32_t old_m = 0, old_s = 0;
+    EncodeLikeToday(size, old_m, old_s, 0);
+    today = uint64_t(old_m) << (old_s + 8);
+    if (RuleMapsInFull(old_m, old_s) && encoded != today) ++grown_needlessly;
+    uint64_t smallest = 0;
+    if (!SmallestInFull(size, shift, smallest) || smallest != encoded) ++not_smallest;
+  }
+  CHECK(failed == 0);
+  CHECK(unplaceable == 0);
+  CHECK(too_small == 0);
+  CHECK(grown_needlessly == 0);
+  CHECK(not_smallest == 0);
+
+  // Sizes that are not whole pages, and every page class a caller can prefer.
+  uint32_t seed = 12345;
+  int bad = 0;
+  for (int i = 0; i < 20000; ++i) {
+    seed = seed * 1664525u + 1013904223u;
+    const uint32_t size = 1 + (seed >> 8) % (8u * 1024 * 1024);
+    const uint32_t preferred = (seed >> 4) % 17;  // 0 (none) to 16 (not a shift at all)
+    uint32_t mantissa = 0, shift = 0;
+    if (!encode(size, mantissa, shift, preferred)) {
+      ++bad;
+      continue;
+    }
+    if (!RuleMapsInFull(mantissa, shift) || (uint64_t(mantissa) << (shift + 8)) < size) ++bad;
+  }
+  CHECK(bad == 0);
+
+  // The preferred page class is kept when the size fits it, and the largest a 32-bit size can be still writes.
+  uint32_t mantissa = 0, shift = 0;
+  CHECK(encode(0x7400, mantissa, shift, 3) && shift == 3 && (uint64_t(mantissa) << 11) == 0x8000);
+  CHECK(encode(0x7400, mantissa, shift, 5) && shift == 5 && (uint64_t(mantissa) << 13) == 0x8000);
+  CHECK(encode(0, mantissa, shift, 0) && mantissa == 0);
+  CHECK(encode(0xFFFFFFFFu, mantissa, shift, 0) && shift == 14 && mantissa == 1024);
+}
+
+// Planted defect for BuildRsc5File: pack whatever flag it is given, as it used to.
+void CheckBuild(bool require_placeable) {
+  const auto resource_of = [](uint32_t flag) {
+    Rsc5Resource resource;
+    resource.type = 63;
+    resource.flag = flag;
+    resource.virtual_size = (flag & 0x7FFu) << (((flag >> 11) & 0xFu) + 8);
+    resource.physical_size = ((flag >> 15) & 0x7FFu) << (((flag >> 26) & 0xFu) + 8);
+    resource.data.assign(size_t(resource.virtual_size) + resource.physical_size, 0xAB);
+    return resource;
+  };
+  std::vector<uint8_t> file;
+  uint32_t out_flag = 0;
+  std::string error;
+
+  // The flag the tester's game stopped on is refused, with the sizes the game would map.
+  Rsc5Resource bad_virtual = resource_of(0x8000101Fu);
+  CHECK(!BuildRsc5File(bad_virtual, file, out_flag, error, require_placeable));
+  CHECK(error.find("virtual") != std::string::npos && error.find("28672") != std::string::npos &&
+        error.find("31744") != std::string::npos);
+
+  // A bad physical segment too, whatever the virtual one is.
+  Rsc5Resource bad_physical = resource_of(0x80000000u | (2u << 26) | (31u << 15) | (2u << 11) | 32u);
+  error.clear();
+  CHECK(!BuildRsc5File(bad_physical, file, out_flag, error, require_placeable));
+  CHECK(error.find("physical") != std::string::npos);
+
+  // A flag the game places goes through: one frame or less compressed, more uncompressed.
+  Rsc5Resource small = resource_of(0x80001810u);  // 0x8000 bytes of virtual segment
+  CHECK(BuildRsc5File(small, file, out_flag, error));
+  CHECK((out_flag & 0xC0000000u) == 0xC0000000u && file.size() > 20);
+  Rsc5Resource large = resource_of(0x80001811u);  // 0x8800: more than one LZX frame
+  CHECK(BuildRsc5File(large, file, out_flag, error));
+  CHECK((out_flag & 0xC0000000u) == 0x80000000u && file.size() == 12 + 0x8800u);
+
+  // The switch that lets it through unchanged is only for the mod loader's own switch (model_mods_repair_placement off).
+  Rsc5Resource unchecked = resource_of(0x8000101Fu);
+  CHECK(BuildRsc5File(unchecked, file, out_flag, error, false));
+}
+
+// Every route that changes a segment's size writes a flag the game maps in full.
+void CheckSegmentRoutes() {
+  int bad = 0;
+  for (uint32_t shift = 3; shift <= 15; ++shift) {
+    for (uint32_t size = 0x100; size < 0x40000; size += 0x300) {
+      for (int physical = 0; physical < 2; ++physical) {
+        Rsc5Resource resource;
+        resource.type = 63;
+        resource.flag = 0;
+        resource.virtual_size = physical ? 0x1000 : size;
+        resource.physical_size = physical ? size : 0;
+        resource.data.assign(size_t(resource.virtual_size) + resource.physical_size, 1);
+        std::string error;
+        const bool ok = physical ? SetPhysicalPageShift(resource, shift, error)
+                                 : SetVirtualPageShift(resource, shift, error);
+        if (!ok) continue;  // a size the page cannot write at all is refused
+        const uint32_t now = physical ? resource.physical_size : resource.virtual_size;
+        if (!FlagPlaceable(resource.flag) || now < size ||
+            resource.data.size() != size_t(resource.virtual_size) + resource.physical_size) {
+          ++bad;
+        }
+      }
+    }
+  }
+  CHECK(bad == 0);
+
+  // Growing a segment by a few bytes lands on a size the game maps in full, with the bytes to match.
+  for (uint32_t extra = 1; extra < 0x6000; extra += 0x1D1) {
+    Rsc5Resource resource;
+    resource.type = 63;
+    resource.flag = 0x2u | (3u << 11) | (2u << 15) | (3u << 26);  // 0x1000 virtual, 0x1000 physical
+    resource.virtual_size = 0x1000;
+    resource.physical_size = 0x1000;
+    resource.data.assign(0x2000, 7);
+    std::string error;
+    CHECK(GrowVirtualSegment(resource, extra, error));
+    CHECK(GrowPhysicalSegment(resource, extra, error));
+    CHECK(FlagPlaceable(resource.flag));
+    CHECK(resource.data.size() == size_t(resource.virtual_size) + resource.physical_size);
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -140,22 +313,52 @@ int main(int argc, char** argv) {
 
   if (plant == "chunk-per-bit") {
     CheckPlacement(PlaceChunkPerBit);
+  } else if (plant == "old-encoder") {
+    CheckEncoder(EncodeLikeToday);
+  } else if (plant == "old-build") {
+    CheckBuild(false);
   } else if (!plant.empty()) {
     std::printf("unknown planted defect '%s'\n", plant.c_str());
     return 2;
   } else {
     CheckPlacement([](uint32_t m, uint32_t s) { return PlaceSegment(m, s); });
+    CheckEncoder([](uint32_t size, uint32_t& m, uint32_t& s, uint32_t preferred) {
+      return EncodeSegmentSize(size, m, s, preferred);
+    });
+    CheckBuild(true);
+    CheckSegmentRoutes();
 
-    // The planted defect has to be told apart from the real thing.
-    const int before = g_failed;
-    const int checks_before = g_checks;
-    g_quiet = true;
-    CheckPlacement(PlaceChunkPerBit);
-    g_quiet = false;
-    const int caught = g_failed - before;
-    g_failed = before;  // the planted run's failures are the expected result, not this run's
-    g_checks = checks_before;
-    CHECK(caught > 0);
+    // Today's encoder writes 512 of those 2047 sizes as a flag the game maps short (counted on its own by the notes'
+    // script); the planted defects have to be told apart from the real thing.
+    {
+      int short_today = 0;
+      for (uint32_t size = 2048; size < 4u * 1024 * 1024; size += 2048) {
+        uint32_t m = 0, s = 0;
+        EncodeLikeToday(size, m, s, 0);
+        if (!RuleMapsInFull(m, s)) ++short_today;
+      }
+      CHECK(short_today == 512);
+    }
+    const struct {
+      const char* name;
+      std::function<void()> run;
+    } planted[] = {
+        {"chunk-per-bit", [] { CheckPlacement(PlaceChunkPerBit); }},
+        {"old-encoder", [] { CheckEncoder(EncodeLikeToday); }},
+        {"old-build", [] { CheckBuild(false); }},
+    };
+    for (const auto& defect : planted) {
+      const int before = g_failed;
+      const int checks_before = g_checks;
+      g_quiet = true;
+      defect.run();
+      g_quiet = false;
+      const int caught = g_failed - before;
+      g_failed = before;  // the planted run's failures are the expected result, not this run's
+      g_checks = checks_before;
+      if (caught == 0) std::printf("the planted defect '%s' was not caught\n", defect.name);
+      CHECK(caught > 0);
+    }
   }
 
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
