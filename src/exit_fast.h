@@ -38,6 +38,7 @@
 #include <system_error>
 #include <thread>
 
+#include "guarded_call.h"
 #include "process_exit.h"
 #include "settings/immortal.h"
 
@@ -184,10 +185,46 @@ namespace detail {
 
 // What the watcher thread and its helper share. Made on the heap and never freed: the helper may still run when the watcher ends the process.
 struct HangShared {
-  std::mutex mutex;  // private to the two threads, held for an instant: the watcher never waits on a lock any other thread may hold
+  std::mutex mutex;  // private to the threads of EndAfterHang, held for an instant: the watcher never waits on a lock any other thread may hold
   std::condition_variable cv;
-  bool done = false;
+  bool done = false;         // the helper has run the flush hooks and `after`
+  bool before_done = false;  // `before` has returned, thrown or faulted
 };
+
+// Runs a hook where nothing it does (a throw, a fault) leaves it.
+inline bool RunGuarded(Hook hook) noexcept {
+  return guarded::Call([](void* p) { (*static_cast<Hook*>(p))(); }, &hook);
+}
+
+// `before` on a thread of its own, and the caller waits for it at most `wait_ms`. When it has not finished by then (it is stuck, say on a lock the hung thread holds),
+// `rescue` runs on the caller before it goes on, and the caller goes on: the flush hooks must not wait for a report. A `before` that throws or faults ends there and is
+// not waited for any longer. When the thread cannot be started, `before` runs on the caller, guarded.
+inline void RunBeforeBounded(HangShared* shared, Hook before, int wait_ms, Hook rescue) noexcept {
+  bool started = false;
+  try {
+    std::thread([shared, before]() {
+      (void)RunGuarded(before);
+      {
+        std::lock_guard<std::mutex> lock(shared->mutex);
+        shared->before_done = true;
+      }
+      shared->cv.notify_all();
+    }).detach();
+    started = true;
+  } catch (...) {
+  }
+  if (!started) {
+    (void)RunGuarded(before);
+    return;
+  }
+  bool finished = false;
+  try {
+    std::unique_lock<std::mutex> lock(shared->mutex);
+    finished = shared->cv.wait_for(lock, std::chrono::milliseconds(wait_ms > 0 ? wait_ms : 0), [shared] { return shared->before_done; });
+  } catch (...) {
+  }
+  if (!finished && rescue) (void)RunGuarded(rescue);
+}
 
 }  // namespace detail
 
@@ -195,18 +232,26 @@ struct HangShared {
 // process ends with `code`. Never returns, and never waits for longer than `max_ms`.
 //
 // WHY A HELPER THREAD. The watchdog fires because some thread is stuck, and it may be stuck holding a lock that a hook, a log line or a stream flush
-// needs (the state log's mutex, the logger's sink, a C stream's lock). So nothing that can take such a lock runs on the watcher: `before` (the log line),
-// the hooks, `after` (the log's flush) and fflush(nullptr) run one after the other on a detached helper thread, and the watcher only waits for it on a
+// needs (the state log's mutex, the logger's sink, a C stream's lock). So nothing that can take such a lock runs on the watcher: `before` (the log lines and
+// the thread report), the hooks, `after` (the log's flush) and fflush(nullptr) run on a detached helper thread, and the watcher only waits for it on a
 // condition variable of their own, at most `max_ms`. If the helper is stuck, the watcher ends the process anyway, with what was done up to then.
 // A hook the hung thread is running right now is not run again and not waited for (RunFlushes marks a hook as taken before it calls it, and holds no lock
 // during the call); the hooks behind it do run. The note hook does NOT run: "Process exiting normally" would say the opposite of what happened.
 // If the helper cannot be started the process ends at once.
-[[noreturn]] inline void EndAfterHang(int code, int max_ms, Hook before = nullptr, void (*after)(const Report&) = nullptr) {
+//
+// WHY `before` HAS A THREAD AND A BOUND OF ITS OWN. `before` writes the thread report, which suspends other threads, reads their registers and takes locks (the
+// loader's, dbghelp's, the heap's), and a report that throws, faults or waits for a lock the stuck thread holds must not cost the flush hooks behind it, nor the
+// exit code (a crash code is not 124). So `before` runs on a second thread, guarded (guarded_call.h: a throw or, on Windows, a fault ends only that thread), and
+// the helper waits for it `before_ms` (default: half of max_ms), then goes on with the hooks. A `before` that is still running then gets `rescue` first: it
+// resumes a thread that the stuck report left suspended. The process ends at max_ms whatever either thread is doing, and TerminateProcess needs no thread to
+// be running.
+[[noreturn]] inline void EndAfterHang(int code, int max_ms, Hook before = nullptr, void (*after)(const Report&) = nullptr, int before_ms = -1, Hook rescue = nullptr) {
   auto* shared = new detail::HangShared();
+  const int before_wait_ms = before_ms >= 0 ? before_ms : max_ms / 2;
   try {
-    std::thread([shared, before, after]() {
+    std::thread([shared, before, after, before_wait_ms, rescue]() {
+      if (before) detail::RunBeforeBounded(shared, before, before_wait_ms, rescue);
       try {
-        if (before) before();
         const Report report = RunFlushes();
         if (after) after(report);
       } catch (...) {

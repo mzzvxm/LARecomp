@@ -1415,8 +1415,8 @@ static void WatchdogSaysSo() {
   const larecomp::closephase::Info& phase = larecomp::closephase::Describe(larecomp::closephase::Current());
   LARECOMP_APP_ERROR("[quit] post-render close phase: {} (step {} of {}); what runs in it: {}", phase.name, static_cast<int>(phase.phase) + 1,
                      static_cast<int>(larecomp::closephase::kPhaseCount), phase.inside);
-  // Then which thread was where. This hook already runs on EndAfterHang's helper thread, never on the watcher; the report is inside its own time budget
-  // (close_watchdog.h kReportBudgetMs) and the process ends after kEndWaitMs whatever it is doing.
+  // Then which thread was where. This hook runs on a thread of EndAfterHang's own for it, never on the watcher: a report that throws, faults or gets stuck costs
+  // the flush hooks nothing (they run after kReportWaitMs at the latest), and the process ends after kEndWaitMs whatever it is doing.
   larecomp::hangreport::Options options;
   options.budget_ms = larecomp::closewatch::kReportBudgetMs;
   options.capture_ms = larecomp::closewatch::kReportCaptureMs;
@@ -1498,7 +1498,8 @@ void LarecompApp::FinishWindowCloseWork() {
     // that have not run and the log's flush on a helper thread and waits for it at most kEndWaitMs (close_watchdog.h: the report's budget and a second for the hooks;
     // exit_fast.h), then ends the process with a status of its own (not 0: the hang was hidden behind a normal exit code). EndProcessNow inside: not std::_Exit,
     // process_exit.h says why (the 2026-11-18 Vulkan crash at exit).
-    larecomp::exitfast::EndAfterHang(larecomp::exitfast::kWatchdogExitCode, larecomp::closewatch::kEndWaitMs, &WatchdogSaysSo, &WatchdogDone);
+    larecomp::exitfast::EndAfterHang(larecomp::exitfast::kWatchdogExitCode, larecomp::closewatch::kEndWaitMs, &WatchdogSaysSo, &WatchdogDone,
+                                     larecomp::closewatch::kReportWaitMs, &larecomp::hangreport::RescueSuspendedThread);
   }).detach();
 }
 
