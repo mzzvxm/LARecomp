@@ -371,7 +371,7 @@ class Fixture(unittest.TestCase):
 
         def fake_run(command, cwd, **kwargs):
             if command[1] == 'xN':
-                (Path(cwd) / command[4]).write_bytes(b'bitcode')
+                (Path(cwd) / command[4]).write_bytes(b'BC\xc0\xde')
                 return subprocess.CompletedProcess(command, 0, stdout=b'', stderr=b'')
             return subprocess.CompletedProcess(
                 command, 0, stdout=b'; producer: https://github.com/llvm/llvm-project\n'
@@ -382,13 +382,212 @@ class Fixture(unittest.TestCase):
 
         def fake_leaking_run(command, cwd, **kwargs):
             if command[1] == 'xN':
-                (Path(cwd) / command[4]).write_bytes(b'bitcode')
+                (Path(cwd) / command[4]).write_bytes(b'BC\xc0\xde')
                 return subprocess.CompletedProcess(command, 0, stdout=b'', stderr=b'')
             return subprocess.CompletedProcess(
                 command, 0, stdout=b'source_filename = "C:\\\\Users\\\\test-user\\\\toolchain.cpp"\n',
                 stderr=b'')
 
         with patch('checks.subprocess.run', side_effect=fake_leaking_run), \
+                self.assertRaisesRegex(ValueError, 'contains absolute path'):
+            checks.check_bitcode_paths(archive, ['member.o'], 'llvm-ar', 'llvm-dis')
+
+    def test_bitcode_member_disassembly_finds_linux_home_and_toolchain_paths(self):
+        archive = self.root / 'archive.a'
+        archive.write_bytes(b'archive')
+
+        for path in ('/home/test-user/.cache/clang/member.cpp', '/opt/llvm/bin/clang'):
+            def fake_run(command, cwd, path=path, **kwargs):
+                if command[1] == 'xN':
+                    (Path(cwd) / command[4]).write_bytes(b'BC\xc0\xde')
+                    return subprocess.CompletedProcess(command, 0, stdout=b'', stderr=b'')
+                return subprocess.CompletedProcess(
+                    command, 0, stdout=f'source_filename = "{path}"\n'.encode(), stderr=b'')
+
+            with patch('checks.subprocess.run', side_effect=fake_run), \
+                    self.assertRaisesRegex(ValueError, 'contains absolute path'):
+                checks.check_bitcode_paths(archive, ['member.o'], 'llvm-ar', 'llvm-dis')
+
+    def test_bitcode_member_disassembly_decodes_llvm_byte_escaped_paths(self):
+        archive = self.root / 'archive.a'
+        archive.write_bytes(b'archive')
+
+        for text in (br'source_filename = "C:\5CUsers\5Ctest-user\5Ctoolchain.cpp"' + b'\n',
+                     br'source_filename = "C:\5CUsers\5Ctest-user\5Ctoolchain.cpp\00\01\02\03\04\05\06\07\08"' + b'\n',
+                     br'source_filename = "\2Fhome\2Ftest-user\2Ftoolchain.cpp"' + b'\n'):
+            def fake_run(command, cwd, text=text, **kwargs):
+                if command[1] == 'xN':
+                    (Path(cwd) / command[4]).write_bytes(b'BC\xc0\xde')
+                    return subprocess.CompletedProcess(command, 0, stdout=b'', stderr=b'')
+                return subprocess.CompletedProcess(command, 0, stdout=text, stderr=b'')
+
+            with patch('checks.subprocess.run', side_effect=fake_run), \
+                    self.assertRaisesRegex(ValueError, 'contains absolute path'):
+                checks.check_bitcode_paths(archive, ['member.o'], 'llvm-ar', 'llvm-dis')
+
+    def test_bitcode_member_disassembly_decodes_utf8_path_bytes(self):
+        archive = self.root / 'archive.a'
+        archive.write_bytes(b'archive')
+        text = br'source_filename = "\2Fhome\2FJos\C3\A9\2Ftoolchain.cpp"' + b'\n'
+
+        def fake_run(command, cwd, **kwargs):
+            if command[1] == 'xN':
+                (Path(cwd) / command[4]).write_bytes(b'BC\xc0\xde')
+                return subprocess.CompletedProcess(command, 0, stdout=b'', stderr=b'')
+            return subprocess.CompletedProcess(command, 0, stdout=text, stderr=b'')
+
+        with patch('checks.subprocess.run', side_effect=fake_run), \
+                self.assertRaisesRegex(ValueError, 'contains absolute path'):
+            checks.check_bitcode_paths(archive, ['member.o'], 'llvm-ar', 'llvm-dis')
+
+    def test_bitcode_member_disassembly_ignores_bitpacked_non_path_bytes(self):
+        archive = self.root / 'archive.a'
+        archive.write_bytes(b'archive')
+        text = br'@.packed = c"/dgigd/\C2\BD\01{\C2\BD\02\04\08\06\07"' + b'\n'
+
+        def fake_run(command, cwd, **kwargs):
+            if command[1] == 'xN':
+                (Path(cwd) / command[4]).write_bytes(b'BC\xc0\xde')
+                return subprocess.CompletedProcess(command, 0, stdout=b'', stderr=b'')
+            return subprocess.CompletedProcess(command, 0, stdout=text, stderr=b'')
+
+        with patch('checks.subprocess.run', side_effect=fake_run):
+            checks.check_bitcode_paths(archive, ['member.o'], 'llvm-ar', 'llvm-dis')
+
+    def test_native_archive_member_scans_printable_paths_without_disassembly(self):
+        archive = self.root / 'archive.a'
+        archive.write_bytes(b'archive')
+
+        for data, leaks in ((b'\x7fELF\x00ordinary native member\x00', False),
+                            (b'\x7fELF\x00/home/test-user/toolchain/clang\x00', True)):
+            def fake_run(command, cwd, data=data, **kwargs):
+                if command[1] != 'xN':
+                    raise AssertionError('native archive member was sent to llvm-dis')
+                (Path(cwd) / command[4]).write_bytes(data)
+                return subprocess.CompletedProcess(command, 0, stdout=b'', stderr=b'')
+
+            with patch('checks.subprocess.run', side_effect=fake_run):
+                if leaks:
+                    with self.assertRaisesRegex(ValueError, 'contains absolute path'):
+                        checks.check_bitcode_paths(archive, ['native.o'], 'llvm-ar', 'llvm-dis')
+                else:
+                    checks.check_bitcode_paths(archive, ['native.o'], 'llvm-ar', 'llvm-dis')
+
+    def test_bitcode_member_disassembly_ignores_drive_like_llvm_nul_escape(self):
+        archive = self.root / 'archive.a'
+        archive.write_bytes(b'archive')
+
+        def fake_run(command, cwd, **kwargs):
+            if command[1] == 'xN':
+                (Path(cwd) / command[4]).write_bytes(b'BC\xc0\xde')
+                return subprocess.CompletedProcess(command, 0, stdout=b'', stderr=b'')
+            return subprocess.CompletedProcess(
+                command, 0, stdout=br'@.str = c"Could not read the mods of %s:\00"' + b'\n', stderr=b'')
+
+        with patch('checks.subprocess.run', side_effect=fake_run):
+            checks.check_bitcode_paths(archive, ['member.o'], 'llvm-ar', 'llvm-dis')
+
+    def test_bitcode_member_disassembly_allows_slash_command_token(self):
+        archive = self.root / 'archive.a'
+        archive.write_bytes(b'archive')
+
+        def fake_run(command, cwd, **kwargs):
+            if command[1] == 'xN':
+                (Path(cwd) / command[4]).write_bytes(b'BC\xc0\xde')
+                return subprocess.CompletedProcess(command, 0, stdout=b'', stderr=b'')
+            return subprocess.CompletedProcess(
+                command, 0, stdout=(b'@.str = c\"Use \x60/\x60 to dump every resource; 61%/51% matching, {:.1f}/255, '
+                        b'/{}/{} formatting, and /* (psub pnorm) */ are ordinary text here.\\0A\"\\n'
+                        b'@.blob = c\"opaque\\00\\01\\02\\03\\04\\05\\06\\07\\08\"\\n'
+                        b'@.runtime = c\"/proc/\\00\"\\n'
+                        b'@.runtime = c\"/proc/self/exe\\00\"\\n'
+                        b'@.runtime = c\"/proc/self/maps\\00\"\\n'
+                        b'@.runtime = c\"/tmp/larecomp-\\00\"\\n'
+                        b'@.runtime = c\"/run/user/1000/discord-ipc-0\\00\"\\n'
+                        b'@.runtime = c\"/sys/devices/cpu_core/cpus\\00\"\\n'
+                        b'@.runtime = c\"/sys/devices/cpu_atom/cpus\\00\"\\n'
+                        b'@.runtime = c\"/dev/urandom\\00\"\\n'
+                        b'@.runtime = c\"/proc/meminfo\\00\"\\n'
+                        b'@.runtime = c\"/bin/sh\\00\"\\n'
+                        b'@.runtime = c\"/etc/machine-id\\00\"\\n'
+                        b'@.runtime = c\"/dev/hidraw*,\\00\"\\n'
+                        b'@.game_mount = c\"a:/archive/\\00\"\\n'),
+                stderr=b'')
+
+        with patch('checks.subprocess.run', side_effect=fake_run):
+            checks.check_bitcode_paths(archive, ['member.o'], 'llvm-ar', 'llvm-dis')
+
+    def test_bitcode_path_match_distinguishes_unc_paths_from_llvm_escapes(self):
+        self.assertIsNotNone(checks.ABSOLUTE_PATH.search(r'\\\\server\\share\\toolchain\\clang.exe'))
+        for text in (r'\\t\00', r'\\n\00', r'\\r\00', r'\\22\00', r'/\\00\\00\\DC.\\/\\00', r'/-0-0/102030'):
+            with self.subTest(text=text):
+                self.assertIsNone(checks.ABSOLUTE_PATH.search(text))
+
+    def test_bitcode_member_disassembly_allows_placeholder_rooted_app_paths(self):
+        archive = self.root / 'archive.a'
+        archive.write_bytes(b'archive')
+
+        def fake_run(command, cwd, **kwargs):
+            if command[1] == 'xN':
+                (Path(cwd) / command[4]).write_bytes(b'BC\xc0\xde')
+                return subprocess.CompletedProcess(command, 0, stdout=b'', stderr=b'')
+            return subprocess.CompletedProcess(
+                command, 0,
+                stdout=(b'@.str = c"<exe>/music/*.mp3 and <exe>/cam_fields.txt. '
+                        b'<mods>/ <mods>/<Mod>/textures_replace/ <game data>/strings '
+                        b'%USERPROFILE%/Documents"\n'
+                        b'@.mod = c"[mods] {}/files/{}: already shipped by another mod"\n'
+                        b'@.mod = c"[mods] {}/rigs/{}: dynamic mod path"\n'), stderr=b'')
+
+        with patch('checks.subprocess.run', side_effect=fake_run):
+            checks.check_bitcode_paths(archive, ['member.o'], 'llvm-ar', 'llvm-dis')
+
+    def test_bitcode_member_disassembly_allows_dollar_rooted_game_paths(self):
+        archive = self.root / 'archive.a'
+        archive.write_bytes(b'archive')
+
+        def fake_run(command, cwd, **kwargs):
+            if command[1] == 'xN':
+                (Path(cwd) / command[4]).write_bytes(b'BC\xc0\xde')
+                return subprocess.CompletedProcess(command, 0, stdout=b'', stderr=b'')
+            return subprocess.CompletedProcess(
+                command, 0, stdout=b'@.str = c"relative path $/script_obj, next frame"\n', stderr=b'')
+
+        with patch('checks.subprocess.run', side_effect=fake_run):
+            checks.check_bitcode_paths(archive, ['member.o'], 'llvm-ar', 'llvm-dis')
+
+    def test_bitcode_member_disassembly_allows_relative_identity_api_routes(self):
+        archive = self.root / 'archive.a'
+        archive.write_bytes(b'archive')
+
+        def fake_run(command, cwd, **kwargs):
+            if command[1] == 'xN':
+                (Path(cwd) / command[4]).write_bytes(b'BC\xc0\xde')
+                return subprocess.CompletedProcess(command, 0, stdout=b'', stderr=b'')
+            return subprocess.CompletedProcess(
+                command, 0,
+                stdout=b'@.path = private unnamed_addr constant [13 x i8] c"/identity/v1\\00"\n'
+                       b'@.key_path = private unnamed_addr constant [20 x i8] c"/identity/v1/pubkey\\00"\n'
+                       b'@.manifest_path = private unnamed_addr constant [15 x i8] c"/mods/manifest\\00"\n'
+                       b'@.file_prefix = private unnamed_addr constant [12 x i8] c"/mods/file/\\00"\n',
+                stderr=b'')
+
+        with patch('checks.subprocess.run', side_effect=fake_run):
+            checks.check_bitcode_paths(archive, ['member.o'], 'llvm-ar', 'llvm-dis')
+
+    def test_dollar_rooted_game_path_does_not_hide_host_path(self):
+        archive = self.root / 'archive.a'
+        archive.write_bytes(b'archive')
+
+        def fake_run(command, cwd, **kwargs):
+            if command[1] == 'xN':
+                (Path(cwd) / command[4]).write_bytes(b'BC\xc0\xde')
+                return subprocess.CompletedProcess(command, 0, stdout=b'', stderr=b'')
+            return subprocess.CompletedProcess(
+                command, 0,
+                stdout=b'@.str = c"relative $/script_obj, /home/test-user/secret.cpp"\n', stderr=b'')
+
+        with patch('checks.subprocess.run', side_effect=fake_run), \
                 self.assertRaisesRegex(ValueError, 'contains absolute path'):
             checks.check_bitcode_paths(archive, ['member.o'], 'llvm-ar', 'llvm-dis')
 
@@ -402,7 +601,7 @@ class Fixture(unittest.TestCase):
                 count, member = int(command[2]), command[4]
                 self.assertEqual(member, 'shared.o')
                 path = Path(cwd) / member
-                path.write_bytes(f'bitcode {count}'.encode())
+                path.write_bytes(b'BC\xc0\xde' + str(count).encode())
                 extracted.append(path)
                 return subprocess.CompletedProcess(command, 0, stdout=b'', stderr=b'')
             return subprocess.CompletedProcess(
@@ -420,7 +619,7 @@ class Fixture(unittest.TestCase):
 
         def fake_run(command, cwd, **kwargs):
             if command[1] == 'xN':
-                (Path(cwd) / command[4]).write_bytes(b'bitcode')
+                (Path(cwd) / command[4]).write_bytes(b'BC\xc0\xde')
                 return subprocess.CompletedProcess(command, 0, stdout=b'', stderr=b'')
             self.assertEqual(command[1:5], ['-S', '-emit-llvm', '-x', 'ir'])
             return subprocess.CompletedProcess(
