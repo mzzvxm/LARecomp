@@ -1209,12 +1209,14 @@ def synth2(path, rows=300, wait=20, dt=1 / 60, fixed=True, jitter=0.0, drift=Non
 def selftest_v2(run, check, p, exe=None):
     """The checks of the v2 comparison. `run(argv)` -> (rc, text); `check(name, ok, text)`; `p(name)` -> a path in the temp folder."""
     def set_column(path, row, column, value):
-        lines = open(path, encoding="utf-8").read().splitlines()
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
         cols = lines[1].split(",")
         fields = lines[row + 2].split(",")
         fields[cols.index(column)] = value
         lines[row + 2] = ",".join(fields)
-        open(path, "w", encoding="utf-8", newline="").write("\n".join(lines) + "\n")
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write("\n".join(lines) + "\n")
 
     synth2(p("v_a.csv"))
     synth2(p("v_a2.csv"))
