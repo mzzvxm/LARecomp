@@ -299,13 +299,14 @@ void MCLA_ResourceSegments(PPCRegister& r31) {
 
     const uint32_t virtuals = half(table), physicals = half(table + 2);
     const uint32_t total = virtuals + physicals;
-    // The table lives in a 1540-byte streamer slot starting at +44, so 124
-    // entries is all the room there is. A count past that is its own answer, and
-    // reading it as a real count would walk off the slot.
-    if (total == 0 || total > 124) {
-        if (total > 124) {
-            LARECOMP_APP_ERROR("[segments] {} + {} blocks, past the 124 the streamer slot holds",
-                               virtuals, physicals);
+    // The table lives in a 1540-byte streamer slot: four bytes of counts and room
+    // for 128 entries. A count past that is its own answer, and reading it as a
+    // real count would walk off the slot.
+    constexpr uint32_t kSlotEntries = mc::modloader::kFixupSlotEntries;
+    if (total == 0 || total > kSlotEntries) {
+        if (total > kSlotEntries) {
+            LARECOMP_APP_ERROR("[segments] {} + {} blocks, past the {} the streamer slot holds",
+                               virtuals, physicals, kSlotEntries);
         }
         return;
     }
