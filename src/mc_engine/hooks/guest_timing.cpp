@@ -8,6 +8,9 @@
 
 #include "larecomp_log.h"
 #include "settings/generated/settings_diagnostics.h"
+#if defined(__APPLE__) && defined(LARECOMP_HAS_GPU)
+#include "gpu/metal_hitch_sampler.h"
+#endif
 
 namespace mc::guest_timing {
 namespace {
@@ -90,10 +93,16 @@ void EnterUpdate() {
 }
 
 void BeginUpdate() {
+#if defined(__APPLE__) && defined(LARECOMP_HAS_GPU)
+    mcla::gpu::metal_hitch_sampler::BeginGuest();
+#endif
     if (session && session->in_update && !active_frame) Begin(session->update);
 }
 
 void EndUpdate() {
+#if defined(__APPLE__) && defined(LARECOMP_HAS_GPU)
+    mcla::gpu::metal_hitch_sampler::EndGuest();
+#endif
     if (!session) return;
     session->in_update = false;
     if (active_frame == &session->update.frame) Finish(session->update, Section::kUpdate, "update", Now());
