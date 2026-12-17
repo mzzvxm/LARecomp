@@ -36,7 +36,7 @@ body:
     id: game-log
     attributes:
       label: Game log
-      description: The newest larecomp_NNN.log is in <install>\game\logs on every system. You can also attach the saved problem-report.txt here. Remove names, addresses and other personal information before uploading; attachments are public.
+      description: Attach the cleaned game-log-for-report.txt saved next to problem-report.txt in the install's logs folder. Install & updates shows the install folder. The original game log is in `<install>/game/logs` on every system and can contain names and paths, so do not attach it. Attachments are public.
     validations:
       required: false
       accept: ".log,.txt,.zip"
