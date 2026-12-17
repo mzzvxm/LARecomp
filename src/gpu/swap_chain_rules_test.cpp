@@ -104,6 +104,12 @@ int main(int argc, char** argv) {
   check(ShouldRebuildSwapChain(resized, resized, true), "backend failure forces recovery at the same size");
   check(ShouldRebuildSwapChain(current, resized, true), "backend failure and resize still rebuild");
 
+  using mcla::gpu::SwapChainSurfaceMissing;
+  check(SwapChainSurfaceMissing(true, true), "a Vulkan chain with no surface is refused");
+  check(!SwapChainSurfaceMissing(true, false), "a Vulkan chain with a surface is kept");
+  check(!SwapChainSurfaceMissing(false, true), "a chain of another backend has no Vulkan surface to miss");
+  check(!SwapChainSurfaceMissing(false, false), "a chain of another backend is kept");
+
   bool lost = true;
   bool recovery_succeeds = false;
   bool hdr_loses_chain = false;
@@ -305,6 +311,15 @@ int main(int argc, char** argv) {
   check(Before(make_chain, "return CreateSwapChainWithFallback(", "XessProxy::Create") &&
             Before(make_chain, "XessProxy::Release(xess_proxy_)", "return Queue()->createSwapChain(desc)"),
         "the native XeSS create hook restores plain presentation after proxy refusal");
+  const auto no_surface = FunctionBody(chain_source, "bool ChainHasNoSurface(");
+  check(no_surface.find("SwapChainSurfaceMissing(") != std::string_view::npos &&
+            no_surface.find(".surface == VK_NULL_HANDLE") != std::string_view::npos,
+        "the chain check reads the Vulkan chain's own surface through the rule");
+  check(Before(make_chain, "if (!swap_chain_) {\n    REXLOG_ERROR(\"[gpu] Plume could not create the swap chain\");",
+               "ChainHasNoSurface(*swap_chain_)") &&
+            Before(make_chain, "ChainHasNoSurface(*swap_chain_)", "device_->Refuse(") &&
+            Before(make_chain, "device_->Refuse(", "InitializeBackBuffers(latency)"),
+        "a chain with no surface is refused, with its reason for the box, before any back buffer is made");
   const auto release_chain = FunctionBody(chain_source, "bool SwapChain::ReleaseNativeChain()");
   check(Before(release_chain, "framebuffers_.clear();", "swap_chain_.reset();") &&
             Before(release_chain, "swap_chain_.reset();", "XessProxy::Release(xess_proxy_);"),
