@@ -3502,7 +3502,7 @@
   "type": "i32",
   "default": "0",
   "category": "MCLA/GPU",
-  "help": "\"Plant a render-thread hitch every N frames: positive spins, negative sleeps, zero disables it.\"",
+  "help": "\"Plant a render-thread hitch every N frames: positive spins, negative sleeps, zero disables it. Requires mcla_gpu_metal_hitch_stack.\"",
   "traits": ["rex::kDebugOnly", "rex::Range{-100000, 100000}"],
   "comments": [],
   "pp_depth": 0
