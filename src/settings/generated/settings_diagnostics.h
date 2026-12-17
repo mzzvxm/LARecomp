@@ -32,7 +32,7 @@ class DiagnosticsSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, mcla_guest_timing, false, "Log mean and p95 elapsed time per frame for game updates, graphics submission and recomp hooks. Live.", rex::kDebugOnly);
 
-  REX_SETTING(std::string, mcla_hang_close_at, "", "Debug, read when the window is closed: the close stops on purpose at the named step and the close watchdog ends the game with status 124, so the thread report it writes can be checked. "
+  REX_SETTING(std::string, mcla_hang_close_at, "", "Debug, read when a close starts (the window's close or the pause menu's Quit): the close stops on purpose at the named step and the close watchdog ends the game with status 124, so the thread report it writes can be checked. "
     "The names are the steps of a close in order: renderer_stop, run_ended, stop, title_unload, stop_returned, shutdown_listener, shutdown_builds, shutdown_discord, shutdown_timer, "
     "shutdown_settings, shutdown_log, shutdown_done, release, released, finish_flush, finish_exit. Empty (the default) or any other text = the close runs as usual.", rex::kDebugOnly);
 

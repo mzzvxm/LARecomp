@@ -3,15 +3,16 @@
 // The steps of a close, in the order they run, named so that a hung close says where it stopped (close_watchdog.h's report, larecomp_app.cpp).
 //
 // WHY. The close watchdog used to know three or four places (OnShutdown's steps and FinishProcess), all after the SDK's stop of the title, so a hang
-// before them was always "before app shutdown" (2026-12-16: three of a tester's sessions on one build ended that way, and nothing said which thread
-// or which step). The game can set a phase only where the SDK calls it: the end of OnRun, OnStop (the SDK's frame-loop and title unload), OnTitleUnload
-// (between the title's threads stopping and the systems detaching), OnShutdown (each of its steps) and OnRelease, then FinishProcess. What the SDK does
-// between OnStop's entry and OnTitleUnload (the terminate notifications, the guest threads' stop, the title's threads' stop) and between OnTitleUnload
-// and OnStop's return (the systems' detach and destroy) has no callback: the phase line says so (Info::inside) instead of guessing.
+// before them was always "before app shutdown", and nothing said which step it was in. The game can set a phase only where the SDK calls it: the end of
+// OnRun, OnStop (the SDK's frame-loop and title unload), OnTitleUnload (between the title's threads stopping and the systems detaching), OnShutdown (each of its
+// steps) and OnRelease, then FinishProcess. What the SDK does between OnStop's entry and OnTitleUnload (the terminate notifications, the guest threads' stop, the
+// title's threads' stop) and between OnTitleUnload and OnStop's return (the systems' detach and destroy) has no callback: the phase line says so (Info::inside)
+// instead of guessing.
 //
 // The phases only move forward: a path that runs a step twice or out of order (StopBeforeTitleEnds runs from OnRun's end and again from OnShutdown, a
-// batch action never runs OnRun) never makes the report say the close went back. No SDK in this header: close_phases_test (inside hang_report_test.cpp)
-// checks the order, the names and the keys.
+// batch action never runs OnRun) never makes the report say the close went back. A phase is also set only during a close: a title unload that is not one
+// (the in-process restart, a failed launch) leaves them alone (larecomp_app.cpp OnTitleUnload). No SDK in this header: close_phases_test.cpp checks the order, the
+// names and the keys.
 
 #include <atomic>
 #include <cstddef>
@@ -64,7 +65,7 @@ inline constexpr Info kTable[] = {
     {Phase::kStopReturned, "stop_returned", "OnStop returned: the title is unloaded",
      "the SDK between OnStop and OnShutdown"},
     {Phase::kShutdownListener, "shutdown_listener", "OnShutdown: the UI listener and the SDK references",
-     "the first lines of OnShutdown"},
+     "the first lines of OnShutdown and, when OnRun never ran (a failed setup, a batch action), the renderer's stop, which then runs in this step"},
     {Phase::kShutdownBuilds, "shutdown_builds", "OnShutdown: the boot and city pack builds",
      "the wait for a boot build and the stop of a background city pack build"},
     {Phase::kShutdownDiscord, "shutdown_discord", "OnShutdown: Discord and the profiler",
@@ -134,6 +135,14 @@ inline bool Enter(Phase phase, void (*block)(Phase) = nullptr) {
     if (detail::g_block_at.compare_exchange_strong(target, static_cast<uint8_t>(Phase::kCount), std::memory_order_acq_rel)) block(phase);
   }
   return moved;
+}
+
+// The SDK unloaded the title. That is a step of a close only once the close has entered OnStop: the in-process restart (the "Title exited" prompt) and a failed
+// launch unload a title too, and a phase that only moves forward would then leave the next real close's steps 2 to 4 unnamed (and a blocked step among them
+// unreached). False: not during a close (nothing moved) or already there.
+inline bool EnterTitleUnload(void (*block)(Phase) = nullptr) {
+  if (Current() < Phase::kStopEntered) return false;
+  return Enter(Phase::kTitleUnload, block);
 }
 
 // Test only: back to the start.
