@@ -109,7 +109,7 @@ void Run() {
       if (h.generation != seq) { h = {}; h.generation = seq; }
       if (h.reported || WallUs() - start < 40000) continue;
       uint64_t cpu = 0;
-      if (!CpuUs(port, cpu) || cpu < base) continue;
+      if (!CpuUs(port, cpu) || cpu < base || !ShouldCapture(WallUs() - start, cpu - base)) continue;
       Sample sample = Capture(port);
       if (lane.generation.load(std::memory_order_acquire) != seq) continue;
       if (sample.count) {
