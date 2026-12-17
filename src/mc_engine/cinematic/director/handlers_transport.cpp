@@ -72,7 +72,7 @@ void RegisterTransport() {
                 !larecomp::settings::mcla_scene_seed_each_frame.Get()) {
                 return r.Fail(ErrorCode::kRefused, "scene.freeze needs Director-owned time and per-update scene seeding");
             }
-            // CHECK: repeat captures still need to confirm particles and pedestrians; the state log has no rows for either.
+            // The state log records ambient-car and pedestrian positions, but not individual particles; verify particle behavior with a visible plume.
             SceneSeekTo(t);
             r.Done(internal::TransportJson());
         },
