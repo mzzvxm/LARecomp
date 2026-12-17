@@ -7,6 +7,11 @@
 
 namespace mcla::gpu::metal_pass_hitch {
 
+// Keep all slow frames and periodic normal frames for comparisons on a repeated route.
+inline bool RecordPassDetail(uint64_t frame_ns, uint64_t frame) {
+  return frame_ns > 45'000'000 || frame % 10 == 0;
+}
+
 // A label can occur many times in one frame. Combine its intervals before
 // picking the largest contributor, rather than picking the largest single mark.
 class Passes {

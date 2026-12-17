@@ -1588,7 +1588,7 @@ plume::RenderCommandList* Renderer::OpenFrameList() {
   latency::OnRenderFrameOpen();
   // Outside any render pass: timestamp pool reset, one-time heap transitions.
   timing_.BeginFrame(device_, list, slot);
-  pass_timing_.BeginFrame(list, slot);
+  pass_timing_.BeginFrame(list, slot, guest_frames_);
   if (device_.IsLost()) {
     frames_.Abandon();
     return nullptr;

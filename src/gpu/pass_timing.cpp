@@ -198,10 +198,10 @@ void PassTiming::Harvest(uint32_t slot) {
     ++discarded_;
     return;
   }
-  // Only allocate the per-label census for slow GPU frames. The normal pass
-  // summary still covers every frame while pass timing is enabled.
+  // Capture all slow frames and a periodic normal frame for comparison.
   const bool slow_frame = *measured_frame > 50'000'000;
-  metal_pass_hitch::Passes slow_passes(slow_frame ? names_.size() : 0);
+  const bool record_detail = metal_pass_hitch::RecordPassDetail(*measured_frame, metal_frame_[slot]);
+  metal_pass_hitch::Passes slow_passes(record_detail ? names_.size() : 0);
 #endif
   for (size_t i = 1; i < labels.size(); ++i) {
     if (t[i] < t[i - 1]) {
@@ -219,7 +219,7 @@ void PassTiming::Harvest(uint32_t slot) {
     const auto ns = metal_timestamp::Duration(metal_clock_[slot], clock_end, t[i], t[i + 1]);
     if (!ns) { report_invalid("pass outside calibration", i + 1); ++discarded_; return; }
     elapsed = *ns;
-    if (slow_frame) slow_passes.Add(labels[i], elapsed);
+    if (record_detail) slow_passes.Add(labels[i], elapsed);
 #endif
     label_ns_[labels[i]] += elapsed;
     const int32_t sample = sample_indices_[labels[i]];
@@ -231,6 +231,13 @@ void PassTiming::Harvest(uint32_t slot) {
   uint64_t elapsed = t[labels.size() - 1] - t[0];
 #if defined(LARECOMP_GPU_HAS_METAL)
   elapsed = *measured_frame;
+  if (record_detail) {
+    std::string detail;
+    for (const size_t i : slow_passes.Top(names_.size())) {
+      detail += std::format(" | {} {:.3f}ms", names_[i], double(slow_passes.Total(i)) / 1e6);
+    }
+    REXLOG_INFO("[gpu pass detail] frame={} GPU={:.3f}ms{}", metal_frame_[slot], double(elapsed) / 1e6, detail);
+  }
   if (slow_frame) {
     const size_t label = slow_passes.Largest();
     REXLOG_INFO("[gpu] slow GPU frame {:.3f} ms: largest pass {} {:.3f} ms",
@@ -253,11 +260,16 @@ void PassTiming::Harvest(uint32_t slot) {
   ++frames_;
 }
 
-void PassTiming::BeginFrame(plume::RenderCommandList* list, uint32_t slot) {
+void PassTiming::BeginFrame(plume::RenderCommandList* list, uint32_t slot, uint64_t frame) {
   if (!records_labels() || !list) {
     return;
   }
   Harvest(slot);
+#if defined(LARECOMP_GPU_HAS_METAL)
+  metal_frame_[slot] = frame;
+#else
+  (void)frame;
+#endif
   if (device_ && device_->IsLost()) {
     return;
   }
