@@ -560,36 +560,22 @@ void TickRearView() {
 // Hooked at 0x8236051C, the second instruction of mcCarModel's draw (sub_82360518, vtbl+8 of
 // the items in the mcCarModelClass client; r3 = the item, r4 = the phase).
 //
-// Two things keep a car out of the mirror, and both are fixed here.
-//
-// 1. The draw is a ladder over the phases it knows -- 0x10000 (the colour pass), 0x2,
-//    0x400000, 0x800000, 0x8000 and so on -- and for 0x1000000, the mirror's, it falls through
-//    every rung and draws nothing. Telling it the phase is 0x10000 makes it draw the car the
-//    way it does in the main view.
-// 2. The colour pass only draws a car whose [item+116] is non-zero, and that word is the car's
-//    visibility, worked out by sub_8235F738 in phase 0x200 against the camera that is current
-//    then: the main one. A car behind you is outside that frustum, so [item+116] is 0 and no
-//    pass draws it (measured: every car in a race has [+116]=0 except the one almost on top of
-//    the camera, whatever its distance). So in the mirror phase, with the mirror's camera now
-//    current, sub_8235F738 is run again and the car drawn only if it is in the mirror's view.
-//
-// [item+116] is put back on the car's next call, whatever phase that is, because the phases
-// after the mirror's (the car blur ones) are meant to see the main view's value.
+// The draw is a ladder over the phases it knows -- 0x10000 (the colour pass), 0x2,
+// 0x400000, 0x800000, 0x8000 and so on -- and for 0x1000000, the mirror's, it falls through
+// every rung and draws nothing. Telling it the phase is 0x10000 makes it draw the car the
+// way it does in the main view.
+// The mirror phase calls sub_8235F738 so the guest can test cars against the mirror camera.
+// The guest's visible-car block calls sub_8235D500 for the body and part draws,
+// sub_8235A628 for the tyre draws, and sub_823553F8 for the lamp and neon update. A
+// mirror-only car needs the update; a car the main view updated skips just the
+// duplicate lamp/neon call.
 static constexpr uint32_t kCarVisibilityPrep = 0x8235F738u;
-static constexpr uint32_t kCarVisibleWord    = 116u;
+static constexpr uint32_t kCarVisibleWord = 116u;
 
-// True only while the mirror's own run of sub_8235F738 is in progress (same thread).
-static thread_local bool g_in_mirror_prep = false;
-
-// Hooked at 0x8235F9EC, right after `bl sub_82175F20` in sub_8235F738 (r3 = its result).
-// That call tests the car's sphere against the frustums the renderer keeps for the MAIN view
-// (the per-view block at [mgr]+57792*viewIndex) and answers 0x4000000 (outside) or 0x10000000
-// (occluded); sub_8235F738 then zeroes [item+116] on either. Those frustums are the main
-// camera's, whatever camera is current, so a car behind you always fails it. During the
-// mirror's own run the two bits are cleared, which leaves the frustum test against the current
-// (mirror) camera, done earlier in the same function, as the only visibility test.
+// This query returns main-view cull bits. SelectMirrorCars filters by range and
+// budget; the guest's prep does the mirror-camera test. Let that test run.
 void Patch_RearViewCullBits(PPCRegister& r3) {
-    if (g_in_mirror_prep) r3.u64 &= ~uint64_t(0x14000000u);
+    if (shared::g_mirror_prep_active) r3.u64 &= ~uint64_t(0x14000000u);
 }
 
 // Vehicle layout and render client links match the census in car_model_walk.cpp.
@@ -634,8 +620,9 @@ static void RestoreMirrorCars(uint8_t* base) {
     g_cars_selected = false;
 }
 
-// Called from the first racer draw, when the rear camera is current. Rank
-// the renderer's list once and test visibility in order until the budget fills.
+// Called from the first racer draw, when the rear camera is current. Rank the
+// renderer's list once and select by distance and budget. Guest prep tests the
+// selected cars against the mirror camera.
 // CHECK: the live mirror phase visits the same slot-7 items on both backends.
 static void SelectMirrorCars(uint8_t* base, PPCFunc* prep, bool shared_view) {
     if (!base || !prep) return;
@@ -674,16 +661,30 @@ static void SelectMirrorCars(uint8_t* base, PPCFunc* prep, bool shared_view) {
     for (size_t i = 0; i < count && (cap == 0 || g_mirror_car_count < size_t(cap)); ++i) {
         const uint32_t item = cars[i].item;
         if (i > 0 && cars[i - 1].item == item) continue;
-        const CarState saved{item, CarVisibility(base, item), ReadGuestU32(base, item + kVehicleForcedLod),
+        const uint16_t saved_visibility = CarVisibility(base, item);
+        const CarState saved{item, saved_visibility,
+                            ReadGuestU32(base, item + kVehicleForcedLod),
                             ReadGuestU32(base, item + kVehicleBodyLod), ReadGuestU32(base, item + kVehiclePartLod)};
         if (lod > 0) {
             const int forced = int(int32_t(saved.forced));
             WriteGuestU32(base, item + kVehicleForcedLod, uint32_t(std::max(lod, std::min(forced, cheap::kLodCoarsest))));
         }
-        g_in_mirror_prep = true;
-        larecomp::guest::Call<uint32_t>(prep, item);
-        g_in_mirror_prep = false;
-        if (CarVisibility(base, item) == 0) {
+        const bool main_view_updated = shared::g_main_view_lamp_updates.Contains(item);
+        {
+            shared::MirrorPrepLightUpdateScope light_scope(main_view_updated);
+            larecomp::guest::Call<uint32_t>(prep, item);
+        }
+        const uint16_t visible = CarVisibility(base, item);
+        if (larecomp::settings::rearview_lamp_update_trace.Get()) {
+            const auto counts = shared::g_lamp_update_counter.For(item);
+            LARECOMP_APP_INFO("[rearview lamp update] frame={} car=0x{:08x} visible={} main_prepared={} main={} mirror={}",
+                              shared::g_lamp_update_frame_number, item, visible != 0 ? 1 : 0,
+                              main_view_updated ? 1 : 0, counts.main, counts.mirror);
+        }
+        // The colour pass reads [item+116], so keep the mirror result through
+        // that pass for visible cars. Restore the main-view value afterward for
+        // later passes; invisible cars can restore it immediately.
+        if (visible == 0) {
             RestoreCar(base, saved);
             continue;
         }
@@ -960,10 +961,14 @@ static void RearViewCadenceStep(PPCRegister& r17, PPCRegister& r21, PPCRegister&
 // A bracket still open at the frame's first look at the phase loop lost its END. Close it before applying the cadence.
 void Patch_RearViewCadence(PPCRegister& r17, PPCRegister& r21, PPCRegister& r27) {
     const mc::guest_timing::Scope timing(mc::guest_timing::Section::kMirrorHooks);
-    SendMirrorMarker(g_markers.OnFrameStart());
-    ApplyEnvViewHold(r21, r27);
-    RearViewCadenceStep(r17, r21, r27);
-    mc::guest_timing::BeginPhases(r21.u32);
+    // This hook runs before this frame's main and mirror car phases.
+    shared::RunLampUpdateFrame(shared::g_main_view_lamp_updates, shared::g_lamp_update_counter,
+                               shared::g_lamp_update_frame_number, [&] {
+        SendMirrorMarker(g_markers.OnFrameStart());
+        ApplyEnvViewHold(r21, r27);
+        RearViewCadenceStep(r17, r21, r27);
+        mc::guest_timing::BeginPhases(r21.u32);
+    });
 }
 
 // Hooked at 0x822E6908, before the phase increment. The mirror end callback (sub_82306758 -> sub_823082B0) draws its sky via sub_82494258 while the rear viewport

@@ -13,7 +13,9 @@
 // ===========================================================================
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 
 #include "gpu/mirror_view_link.h"
@@ -22,6 +24,138 @@
 namespace larecomp::rearview_shared {
 
 namespace vlink = mcla::gpu::mirror_view;  // the link header's namespace; not `link`: unistd.h declares a function of that name
+
+// Keep identities of cars whose main-view prep reached the lamp update this
+// guest frame, so mirror prep skips only a real duplicate, not a stale
+// visibility result. Cars beyond this bounded set get a mirror update rather
+// than risking that their only update is skipped.
+inline constexpr size_t kMainViewLampUpdateCapacity = 512;
+static_assert((kMainViewLampUpdateCapacity & (kMainViewLampUpdateCapacity - 1)) == 0);
+
+enum class LampUpdateView { kMain, kMirror };
+
+struct LampUpdateCounts {
+  uint32_t car = 0;
+  uint16_t main = 0;
+  uint16_t mirror = 0;
+};
+
+class LampUpdateCounter {
+ public:
+  void Reset() { cars_.fill(LampUpdateCounts{}); }
+
+  void Record(uint32_t car, LampUpdateView view) {
+    if (!car) return;
+    const size_t start = (car >> 4) & (kMainViewLampUpdateCapacity - 1);
+    for (size_t offset = 0; offset < cars_.size(); ++offset) {
+      LampUpdateCounts& slot = cars_[(start + offset) & (kMainViewLampUpdateCapacity - 1)];
+      if (slot.car == car || slot.car == 0) {
+        slot.car = car;
+        uint16_t& count = view == LampUpdateView::kMirror ? slot.mirror : slot.main;
+        if (count < 0xffff) ++count;
+        return;
+      }
+    }
+  }
+
+  LampUpdateCounts For(uint32_t car) const {
+    if (!car) return {};
+    const size_t start = (car >> 4) & (kMainViewLampUpdateCapacity - 1);
+    for (size_t offset = 0; offset < cars_.size(); ++offset) {
+      const LampUpdateCounts& slot = cars_[(start + offset) & (kMainViewLampUpdateCapacity - 1)];
+      if (slot.car == car) return slot;
+      if (slot.car == 0) return {};
+    }
+    return {};
+  }
+
+ private:
+  std::array<LampUpdateCounts, kMainViewLampUpdateCapacity> cars_{};
+};
+
+class MainViewLampUpdateSet {
+ public:
+  void Reset() { cars_.fill(0); }
+
+  void Record(uint32_t car) {
+    if (!car) return;
+    const size_t start = (car >> 4) & (kMainViewLampUpdateCapacity - 1);
+    for (size_t offset = 0; offset < cars_.size(); ++offset) {
+      uint32_t& slot = cars_[(start + offset) & (kMainViewLampUpdateCapacity - 1)];
+      if (slot == car) return;
+      if (slot == 0) {
+        slot = car;
+        return;
+      }
+    }
+  }
+
+  bool Contains(uint32_t car) const {
+    if (!car) return false;
+    const size_t start = (car >> 4) & (kMainViewLampUpdateCapacity - 1);
+    for (size_t offset = 0; offset < cars_.size(); ++offset) {
+      const uint32_t slot = cars_[(start + offset) & (kMainViewLampUpdateCapacity - 1)];
+      if (slot == car) return true;
+      if (slot == 0) return false;
+    }
+    return false;
+  }
+
+ private:
+  std::array<uint32_t, kMainViewLampUpdateCapacity> cars_{};
+};
+
+inline thread_local MainViewLampUpdateSet g_main_view_lamp_updates;
+inline thread_local LampUpdateCounter g_lamp_update_counter;
+inline thread_local uint64_t g_lamp_update_frame_number = 0;
+inline thread_local bool g_mirror_prep_active = false;
+inline thread_local bool g_skip_mirror_prep_light_update = false;
+
+// The lamp hook uses this decision for both the main and mirror views. The
+// mirror flag is set only when mirror prep would repeat a main-view update.
+inline bool ShouldRunLampUpdate(const MainViewLampUpdateSet& main_view_updates, uint32_t car,
+                               bool mirror_prep_active, bool skip_mirror_update) {
+  return !mirror_prep_active || !skip_mirror_update || !main_view_updates.Contains(car);
+}
+
+template <typename Update>
+inline bool RunLampUpdate(MainViewLampUpdateSet& main_view_updates, uint32_t car,
+                          bool mirror_prep_active, bool skip_mirror_update, Update update,
+                          LampUpdateCounter* counter = nullptr) {
+  if (!ShouldRunLampUpdate(main_view_updates, car, mirror_prep_active, skip_mirror_update)) return false;
+  update();
+  if (!mirror_prep_active) main_view_updates.Record(car);
+  if (counter) counter->Record(car, mirror_prep_active ? LampUpdateView::kMirror : LampUpdateView::kMain);
+  return true;
+}
+
+template <typename Frame>
+inline void RunLampUpdateFrame(MainViewLampUpdateSet& main_view_updates, LampUpdateCounter& counter,
+                               uint64_t& frame_number, Frame frame) {
+  main_view_updates.Reset();
+  counter.Reset();
+  ++frame_number;
+  frame();
+}
+
+class MirrorPrepLightUpdateScope {
+ public:
+  explicit MirrorPrepLightUpdateScope(bool main_view_update_ran)
+      : previous_skip_(g_skip_mirror_prep_light_update), previous_active_(g_mirror_prep_active) {
+    g_skip_mirror_prep_light_update = previous_skip_ || main_view_update_ran;
+    g_mirror_prep_active = true;
+  }
+  ~MirrorPrepLightUpdateScope() {
+    g_skip_mirror_prep_light_update = previous_skip_;
+    g_mirror_prep_active = previous_active_;
+  }
+  MirrorPrepLightUpdateScope(const MirrorPrepLightUpdateScope&) = delete;
+  MirrorPrepLightUpdateScope& operator=(const MirrorPrepLightUpdateScope&) = delete;
+
+ private:
+  bool previous_skip_;
+  bool previous_active_;
+};
 
 // ---------------------------------------------------------------------------
 // 1. the three states
