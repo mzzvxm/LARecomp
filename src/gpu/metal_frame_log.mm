@@ -13,6 +13,7 @@
 
 #include "exit_fast.h"
 #include "metal_frame_log_rules.h"
+#include "metal_compile_counts.h"
 #include "spdlog_console.h"
 
 namespace mcla::gpu::metal_frame_log {
@@ -39,6 +40,7 @@ struct Sink {
   DisplayCadence cadence;
   std::optional<Row> previous;
   std::optional<double> previous_gap;
+  metal_compile_counts::FrameRecorder counts;
 
   Sink() {
     const auto path = LarecompLogFolder() / std::format("metal-presents-{}.csv", getpid());
@@ -52,12 +54,19 @@ struct Sink {
   void Write(const Row& r, std::optional<double> gap, std::optional<double> duration) {
     if (file) {
       const auto display_duration = duration ? std::format("{:.6f}", *duration) : "NA";
+      metal_compile_counts::Counts delta{};
+      if (std::isfinite(r.cpu_frame)) {
+        counts.Frame({r.shaders, r.graphics, r.compute}, [&](const auto& value) {
+          delta = value;
+          return true;
+        });
+      }
       std::fprintf(file, "%d,metal,%lld,%.6f,Metal,%s,%.9f,%.6f,%.6f,%.6f,%llu,%d,%d,%d,%llu,%llu,%llu,%.6f,%d\n",
           getpid(), static_cast<long long>(r.call_ns), r.call_interval, display_duration.c_str(), r.displayed,
           r.cpu_frame, r.cpu_work, r.gpu, static_cast<unsigned long long>(r.id), r.generated,
           DisplayHitch(gap), r.resize,
-          static_cast<unsigned long long>(r.shaders), static_cast<unsigned long long>(r.graphics),
-          static_cast<unsigned long long>(r.compute), gap.value_or(NAN), !gap.has_value());
+          static_cast<unsigned long long>(delta[0]), static_cast<unsigned long long>(delta[1]),
+          static_cast<unsigned long long>(delta[2]), gap.value_or(NAN), !gap.has_value());
       if (++rows % 120 == 0) std::fflush(file);
     }
   }

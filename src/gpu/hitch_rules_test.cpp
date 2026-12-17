@@ -103,6 +103,10 @@ void TestMetalCompileCounts() {
   CHECK(logged == frames.Read());
   CHECK(recorded == frames.Read());
   CHECK(recorded == (Counts{1, 1, 1}));
+  recorder.Frame(Counts{0, 0, 0}, [&](const Counts& delta) {
+    CHECK(delta == (Counts{0, 0, 0}));
+    return true;
+  });
 }
 
 void TestMetalTimestamp(bool bad_scale) {
