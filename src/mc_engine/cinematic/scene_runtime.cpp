@@ -658,7 +658,7 @@ void ApplyTimeScale(const WorldState& w, const uint8_t* base) {
     const bool loading_take = g.transport_hold.held && !g.transport_hold.frozen;
     const bool warming = ScenePresetWarming();
     const bool frozen = HoldsScaledTimer(g.transport_hold.held, g.transport_hold.frozen, warming, g.paused, g.transport_hold.pending_steps);
-    const bool wants_pause = WantsWorldPause(g.transport_hold.held, g.transport_hold.frozen, warming, g.paused);
+    const bool wants_pause = WantsWorldPause(g.transport_hold.held, g.transport_hold.frozen, g.paused);
     ReconcileWorldPause(larecomp::settings::mcla_scene_pause_world.Get(), wants_pause, g.paused, g.transport_hold.pending_steps, base);
     const bool authored = !loading_take && w.timescale_set;
     const double want = g.paused ? -1.0 : (frozen ? TimeScaleForEngine(0.0) : (authored ? TimeScaleForEngine(w.timescale) : -1.0));
