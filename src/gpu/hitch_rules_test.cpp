@@ -4,6 +4,7 @@
 #include "metal_timestamp.h"
 #include "metal_frame_log_rules.h"
 #include "metal_pass_hitch.h"
+#include "metal_hitch_sampler.h"
 
 #include <cstdio>
 #include <cstring>
@@ -219,6 +220,15 @@ void TestPipelineWarmup() {
 }
 
 void TestMetalSlowPass() {
+  using mcla::gpu::metal_hitch_sampler::ShouldCapture;
+  CHECK(!ShouldCapture(39999, 30000));
+  CHECK(!ShouldCapture(100000, 29999));
+  CHECK(ShouldCapture(40000, 30000));
+  using mcla::gpu::metal_pass_hitch::RecordPassDetail;
+  CHECK(!RecordPassDetail(45'000'000, 1));
+  CHECK(RecordPassDetail(45'000'001, 1));
+  CHECK(RecordPassDetail(20'000'000, 10));
+  CHECK(!RecordPassDetail(20'000'000, 11));
   mcla::gpu::metal_pass_hitch::Passes passes(3);
   passes.Add(0, 4);
   passes.Add(1, 3);
