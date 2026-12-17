@@ -730,15 +730,14 @@ void TestPauseControl() {
     SceneHoldState hold;
     hold.Hold(true, true);
     Check(hold.held && hold.frozen && hold.pending_steps == 0, "pause holds the clock and requests a world freeze");
-    Check(WantsWorldPause(hold.held, hold.frozen, false, false), "a frozen pause asks the pause manager to hold simulation");
+    Check(WantsWorldPause(hold.held, hold.frozen, false), "a frozen pause asks the pause manager to hold simulation");
     Check(HoldsScaledTimer(hold.held, hold.frozen, false, false, 0), "the paused transport keeps the timer at its finite minimum while the manager pauses simulation");
     CheckNum(ClampEngineScaledStep(0.0), kEngineMinimumScaledStep, "zero scale leaves the engine's positive scaled-step floor intact");
     Check(std::isfinite(1.0 / ClampEngineScaledStep(0.0)), "the reciprocal derived from the held step stays finite");
     CheckNum(1.0 / ClampEngineScaledStep(0.0), 10000.0, "the held timer reciprocal is 10000, not infinity");
-    Check(!WantsWorldPause(true, false, false, false) && !WantsWorldPause(true, false, true, false), "a staged load keeps world updates live, even during preset warming");
-    Check(WantsWorldPause(false, false, true, false), "preset warming also uses the pause manager");
-    Check(HoldsScaledTimer(false, false, true, false, 0), "preset warm-up keeps the timer finite while the manager pauses simulation");
-    Check(!WantsWorldPause(true, true, false, true), "an external game pause is not taken over");
+    Check(!WantsWorldPause(true, false, false) && !WantsWorldPause(false, false, false), "staged loads and preset warming keep world updates available");
+    Check(!WantsWorldPause(true, true, true), "an external game pause is not taken over");
+    Check(HoldsScaledTimer(false, false, true, false, 0), "preset warm-up keeps the timer finite without stopping world updates");
     Check(!CanSettleScene(true, false) && CanSettleScene(true, true) && CanSettleScene(false, false),
           "scene.settle accepts the scene-owned pause but still rejects an external pause");
 

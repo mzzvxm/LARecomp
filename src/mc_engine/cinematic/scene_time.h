@@ -85,9 +85,8 @@ class WorldPauseLease {
     int last_step_request_ = -1;
 };
 
-inline constexpr bool WantsWorldPause(bool held, bool frozen, bool warming, bool game_paused) {
-    const bool loading = held && !frozen;
-    return !game_paused && !loading && ((held && frozen) || warming);
+inline constexpr bool WantsWorldPause(bool held, bool frozen, bool game_paused) {
+    return !game_paused && held && frozen;
 }
 
 inline constexpr bool HoldsScaledTimer(bool held, bool frozen, bool warming, bool game_paused, int pending_steps) {
