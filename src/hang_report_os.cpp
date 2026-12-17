@@ -140,10 +140,20 @@ class WindowsOps final : public Ops {
     // RtlLookupFunctionEntry and RtlVirtualUnwind read the modules' static unwind tables: the supported way to walk a suspended thread in this process (dbghelp
     // takes a lock the target may hold).
     while (n < kMaxFrames && context.Rip) {
+      // After the first frame Rip is a return address: the function that made the call is the one that holds the address before it (a call that ends its function
+      // would otherwise find the unwind data of the function behind it).
+      const DWORD64 lookup = n == 0 ? context.Rip : context.Rip - 1;
       row.frames[n++] = context.Rip;
       DWORD64 image_base = 0;
-      PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(context.Rip, &image_base, nullptr);
-      if (!function) break;  // a leaf with no unwind data: the walk ends here
+      PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(lookup, &image_base, nullptr);
+      if (!function) {
+        // A function with no unwind data is a leaf that has not moved the stack pointer: its return address is at the top of the stack (the x64 convention). Only the
+        // first frame can be one; anywhere else the walk ends here.
+        if (n != 1) break;
+        context.Rip = *reinterpret_cast<const DWORD64*>(context.Rsp);  // a bad stack pointer faults here: the guard around Capture ends the capture, the thread is resumed
+        context.Rsp += sizeof(DWORD64);
+        continue;
+      }
       PVOID handler_data = nullptr;
       DWORD64 establisher = 0;
       const DWORD64 previous_sp = context.Rsp;
@@ -165,16 +175,18 @@ class WindowsOps final : public Ops {
     row.os = 0;
   }
 
-  bool Symbolize(uint64_t addr, char* text, size_t cap) override {
+  bool Symbolize(uint64_t addr, bool is_return, char* text, size_t cap) override {
     // dbghelp is set up by the crash logger (SymInitialize at start); without it the call just fails.
+    // A return address is looked up one byte earlier: a call that ends its function (a function that never returns) would otherwise name the function behind it.
+    const uint64_t at = is_return ? addr - 1 : addr;
     alignas(SYMBOL_INFO) char buffer[sizeof(SYMBOL_INFO) + 256];
     std::memset(buffer, 0, sizeof(buffer));
     auto* symbol = reinterpret_cast<SYMBOL_INFO*>(buffer);
     symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
     symbol->MaxNameLen = 255;
     DWORD64 displacement = 0;
-    if (!SymFromAddr(GetCurrentProcess(), addr, &displacement, symbol)) return false;
-    std::snprintf(text, cap, "%s+0x%llx", symbol->Name, static_cast<unsigned long long>(displacement));
+    if (!SymFromAddr(GetCurrentProcess(), at, &displacement, symbol)) return false;
+    std::snprintf(text, cap, "%s+0x%llx", symbol->Name, static_cast<unsigned long long>(displacement + (addr - at)));
     return true;
   }
 };
@@ -256,7 +268,7 @@ class LinuxOps final : public Ops {
   bool Capture(ThreadRow&) override { return false; }
   void Resume(ThreadRow&) override {}
   void Close(ThreadRow&) override {}
-  bool Symbolize(uint64_t, char*, size_t) override { return false; }
+  bool Symbolize(uint64_t, bool, char*, size_t) override { return false; }
 };
 
 }  // namespace
@@ -284,7 +296,7 @@ class NoReportOps final : public Ops {
   bool Capture(ThreadRow&) override { return false; }
   void Resume(ThreadRow&) override {}
   void Close(ThreadRow&) override {}
-  bool Symbolize(uint64_t, char*, size_t) override { return false; }
+  bool Symbolize(uint64_t, bool, char*, size_t) override { return false; }
 };
 
 }  // namespace
@@ -304,9 +316,18 @@ Ops& PlatformOps() {
   return *ops;  // never destroyed
 }
 
+namespace {
+std::atomic<Report*> g_report{nullptr};  // the report of this process, once there is one: what RescueSuspendedThread looks at
+}
+
 void RunInThisProcess(const Options& options, Sink& sink) {
   auto* report = new Report();  // never freed: a symbol worker that is stuck may still write to it
+  g_report.store(report, std::memory_order_release);
   Run(PlatformOps(), *report, options, sink);
+}
+
+void RescueSuspendedThread() {
+  if (Report* report = g_report.load(std::memory_order_acquire)) ResumeSuspended(PlatformOps(), *report);
 }
 
 }  // namespace larecomp::hangreport

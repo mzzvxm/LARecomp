@@ -19,6 +19,8 @@
 //   * THE WATCHDOG: The 5 s close watchdog calls EndAfterHang when shutdown stalls. Hooks that have not run execute on a helper
 //     thread. The stalled hook is skipped. The "before" and "after" lines come in order, the note hook does not
 //     run, and the status is kWatchdogExitCode (not 0). When the helper itself is stuck (a hook that never returns) the process still ends within the bound.
+//   * THE REPORT MAY FAIL: the thread report (hang_report.h) runs as the watchdog's `before` hook. A `before` that throws, one that never returns, a report whose capture
+//     faults (Windows) and one whose capture never returns with a thread suspended must each leave the flush hooks their turn, resume the thread and end with 124.
 //   * THE TABLE: AddFlush keeps a function once, refuses a null hook and the 33rd one, RunFlushes runs each hook once.
 // The straggler's table says "destroyed" through a flag instead of reading freed memory, so the control is a clean status, not an access violation.
 
@@ -41,6 +43,8 @@
 
 #include "exit_fast.h"
 #include "gpu/shutdown_rules.h"
+#include "guarded_call.h"
+#include "hang_report.h"
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -200,6 +204,96 @@ int RunHangInHelper(const char* path) {
   larecomp::exitfast::AddFlush("three", &OrderFlush3);
   larecomp::exitfast::SetNote(&OrderNote);
   larecomp::exitfast::EndAfterHang(larecomp::exitfast::kWatchdogExitCode, 300, &OrderBefore, &OrderAfter);
+}
+
+// ---- the thread report's failure modes. `before` is the report (or a stand-in for it), `rescue` what lets go of a thread a stuck report left suspended.
+void OrderBeforeThrows() {
+  AppendOrder("before-throws");
+  throw std::runtime_error("a report that fails");
+}
+void OrderBeforeNeverReturns() {
+  AppendOrder("before-never-returns");
+  for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));
+}
+void OrderRescue() { AppendOrder("rescue"); }
+
+// A fake operating system for the real report (hang_report.h Run): two threads, the first (the main one) is read first. What its Capture does is the case: it
+// faults, or it never returns while the thread is suspended. Every call writes a line, so the file says what happened and in which order.
+class MiniOps final : public larecomp::hangreport::Ops {
+ public:
+  enum class Mode { kFaults, kStalls };
+  explicit MiniOps(Mode mode) : mode_(mode) {}
+  bool SuspendsThreads() const override { return true; }
+  uint32_t CurrentThreadId() override { return 1; }
+  int64_t NowMs() override { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+  int ListThreads(uint32_t* tids, int, int* total) override {
+    tids[0] = 10;
+    tids[1] = 11;
+    *total = 2;
+    return 2;
+  }
+  void Describe(larecomp::hangreport::ThreadRow& row) override { row.os = row.tid; }
+  void ListModules(larecomp::hangreport::Report& report) override { report.modules_used = 0; }
+  bool Suspend(larecomp::hangreport::ThreadRow& row) override {
+    AppendOrder(("suspend:" + std::to_string(row.tid)).c_str());
+    return true;
+  }
+  bool Capture(larecomp::hangreport::ThreadRow& row) override {
+    if (row.tid != 10) return true;  // the second thread reads fine
+    if (mode_ == Mode::kFaults) {
+      AppendOrder("capture:fault");
+      volatile int* nowhere = reinterpret_cast<volatile int*>(8);
+      *nowhere = 1;  // an access violation inside the capture, as an unwind through a bad frame would make
+      return true;
+    }
+    AppendOrder("capture:stalls");
+    for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));
+  }
+  void Resume(larecomp::hangreport::ThreadRow& row) override { AppendOrder(("resume:" + std::to_string(row.tid)).c_str()); }
+  void Close(larecomp::hangreport::ThreadRow&) override {}
+  bool Symbolize(uint64_t, bool, char*, size_t) override { return false; }
+
+ private:
+  Mode mode_;
+};
+
+MiniOps* g_mini = nullptr;
+larecomp::hangreport::Report* g_mini_report = nullptr;  // both never freed: a stuck report may still use them while the process ends
+
+void OrderTheReport() {
+  class Quiet final : public larecomp::hangreport::Sink {
+   public:
+    void Line(const char*) override {}
+  } sink;
+  larecomp::hangreport::Options options;
+  options.budget_ms = 500;
+  options.capture_ms = 300;
+  options.main_tid = 10;
+  larecomp::hangreport::Run(*g_mini, *g_mini_report, options, sink);
+  AppendOrder("report-returned");
+}
+void OrderLetGoOfTheReport() {
+  larecomp::hangreport::ResumeSuspended(*g_mini, *g_mini_report);
+  AppendOrder("rescue");
+}
+
+// `before` runs and fails in one of four ways; the hooks one and three are registered, the helper waits for `before` 300 ms.
+int RunReportFails(const char* mode, const char* path) {
+  g_order_path = path;
+  StartWatchdog();
+  larecomp::exitfast::AddFlush("one", &OrderFlush1);
+  larecomp::exitfast::AddFlush("three", &OrderFlush3);
+  larecomp::exitfast::Hook before = &OrderBeforeThrows;
+  larecomp::exitfast::Hook rescue = &OrderRescue;
+  if (std::strcmp(mode, "report-never-returns") == 0) {
+    before = &OrderBeforeNeverReturns;
+  } else if (std::strcmp(mode, "report-faults") == 0 || std::strcmp(mode, "report-stalls") == 0) {
+    g_mini = new MiniOps(std::strcmp(mode, "report-faults") == 0 ? MiniOps::Mode::kFaults : MiniOps::Mode::kStalls);
+    g_mini_report = new larecomp::hangreport::Report();
+    before = &OrderTheReport;
+    rescue = &OrderLetGoOfTheReport;
+  }
+  larecomp::exitfast::EndAfterHang(larecomp::exitfast::kWatchdogExitCode, 2000, before, &OrderAfter, 300, rescue);
 }
 
 int RunLegacyFlush(const char* path) {
@@ -498,6 +592,7 @@ int main(int argc, char** argv) {
   if (argc >= 3 && std::strcmp(argv[1], "legacy-note") == 0) return RunLegacyNote(argv[2]);
   if (argc >= 3 && std::strcmp(argv[1], "hang-other") == 0) return RunHangOtherThread(argv[2]);
   if (argc >= 3 && std::strcmp(argv[1], "hang-helper") == 0) return RunHangInHelper(argv[2]);
+  if (argc >= 3 && std::strncmp(argv[1], "report-", 7) == 0) return RunReportFails(argv[1], argv[2]);
   if (argc >= 3 && std::strcmp(argv[1], "queued-hook") == 0) return RunQueued(true, argv[2]);
   if (argc >= 3 && std::strcmp(argv[1], "queued-nohook") == 0) return RunQueued(false, argv[2]);
   if (argc >= 3 && std::strcmp(argv[1], "stdio-finish") == 0) return RunStdio(true, argv[2]);
@@ -574,6 +669,35 @@ int main(int argc, char** argv) {
   CHECK(hang_helper_status == larecomp::exitfast::kWatchdogExitCode);  // the bound held: not the test's own 10 s watchdog (status 99)
   CHECK(Strip(ReadAll(hang_helper_path)) == "before\nhang-start\n");  // the hooks behind the stuck one and the "after" line never ran
   CHECK(hang_helper_ms < 6000);
+
+  // the thread report may fail without costing the hooks, a suspended thread or the exit code
+  {
+    struct Case {
+      const char* mode;
+      const char* what;
+      const char* expected;  // the order file
+    };
+    const Case cases[] = {
+        {"report-throws", "a report that throws", "before-throws\nflush1\nflush3\nafter ran=other\n"},
+        {"report-never-returns", "a report that never returns", "before-never-returns\nrescue\nflush1\nflush3\nafter ran=other\n"},
+        {"report-faults", "a capture that faults", "suspend:10\ncapture:fault\nresume:10\nsuspend:11\nresume:11\nreport-returned\nflush1\nflush3\nafter ran=other\n"},
+        {"report-stalls", "a capture that never returns, a thread suspended", "suspend:10\ncapture:stalls\nresume:10\nrescue\nflush1\nflush3\nafter ran=other\n"},
+    };
+    for (const Case& c : cases) {
+      if (std::strcmp(c.mode, "report-faults") == 0 && !larecomp::guarded::kContainsFaults) {
+        std::printf("SKIPPED %s: this build has no structured exceptions to contain a fault with\n", c.what);
+        continue;
+      }
+      const std::string path = file((std::string(c.mode) + ".txt").c_str());
+      const auto t0 = std::chrono::steady_clock::now();
+      const int status = Spawn(argv[0], c.mode, path);
+      const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+      std::printf("report fails (%s): status %d in %lld ms, text '%s'\n", c.what, status, static_cast<long long>(ms), Strip(ReadAll(path)).c_str());
+      CHECK(status == larecomp::exitfast::kWatchdogExitCode);  // 124, not a crash code, not the test's own watchdog
+      CHECK(Strip(ReadAll(path)) == c.expected);                // the hooks ran, in order, once; a suspended thread was resumed
+      CHECK(ms < 6000);
+    }
+  }
 
   // a write queued just before the exit
   const std::string hook_path = file("queued-hook.txt");
