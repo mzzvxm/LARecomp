@@ -132,6 +132,16 @@ bool Begin(unsigned i, uint64_t frame) {
   uint64_t cpu = 0;
   if (!CpuUs(port, cpu)) return false;
   Lane& lane = state.lanes[i];
+  // Wall time can include preemption; report the thread's actual CPU time too.
+  if (i == 0 && lane.port.load(std::memory_order_relaxed) == port) {
+    const uint64_t start = lane.start_us.load(std::memory_order_relaxed);
+    const uint64_t previous_cpu = lane.cpu_us.load(std::memory_order_relaxed);
+    const uint64_t now = WallUs();
+    if (start && now >= start && cpu >= previous_cpu && ShouldReportFrame(now - start)) {
+      REXLOG_INFO("[hitch cpu] render frame={} wall_us={} thread_cpu_us={}",
+                  lane.frame.load(std::memory_order_relaxed), now - start, cpu - previous_cpu);
+    }
+  }
   lane.generation.fetch_add(1, std::memory_order_acq_rel);
   lane.port.store(port, std::memory_order_relaxed);
   lane.frame.store(frame, std::memory_order_relaxed);
