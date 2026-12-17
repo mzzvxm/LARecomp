@@ -1306,6 +1306,9 @@ class GPUSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, mcla_gpu_metal_frame_log, false, "Log Metal frame, presentation and shader creation timings. Read when the renderer starts.", rex::kDebugOnly, rex::kRequiresRestart);
 
+  REX_SETTING(bool, mcla_gpu_metal_hitch_stack, false, "Sample slow render and guest thread stacks on Metal. Read when the renderer starts.", rex::kDebugOnly, rex::kRequiresRestart);
+  REX_SETTING(i32, mcla_gpu_metal_hitch_plant, 0, "Busy-wait on the render thread every N frames to check hitch sampling; zero disables it.", rex::kDebugOnly, rex::Range{0, 100000});
+
   REX_SETTING(bool, mcla_gpu_mirror_census, false, "Count and time the rear-view mirror's draws in the renderer log.", rex::kDebugOnly, rex::kRequiresRestart);
 
   REX_SETTING(bool, mcla_gpu_gate_unused_rt_scene, true, "Skip ray tracing scene preparation and camera tracking when no effect needs them. Live.", rex::kDebugOnly);
@@ -2473,6 +2476,8 @@ constinit inline auto& mcla_gpu_object_names = g_gpu.mcla_gpu_object_names;
 constinit inline auto& mcla_gpu_draw_timing = g_gpu.mcla_gpu_draw_timing;
 constinit inline auto& mcla_gpu_frame_timing = g_gpu.mcla_gpu_frame_timing;
 constinit inline auto& mcla_gpu_metal_frame_log = g_gpu.mcla_gpu_metal_frame_log;
+constinit inline auto& mcla_gpu_metal_hitch_stack = g_gpu.mcla_gpu_metal_hitch_stack;
+constinit inline auto& mcla_gpu_metal_hitch_plant = g_gpu.mcla_gpu_metal_hitch_plant;
 constinit inline auto& mcla_gpu_mirror_census = g_gpu.mcla_gpu_mirror_census;
 constinit inline auto& mcla_gpu_gate_unused_rt_scene = g_gpu.mcla_gpu_gate_unused_rt_scene;
 constinit inline auto& mcla_gpu_skip_identity_bloom = g_gpu.mcla_gpu_skip_identity_bloom;

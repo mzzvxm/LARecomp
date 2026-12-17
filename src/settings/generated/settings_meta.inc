@@ -546,6 +546,8 @@
 {"mcla_gpu_draw_timing", "MCLA/GPU"},
 {"mcla_gpu_frame_timing", "MCLA/GPU"},
 {"mcla_gpu_metal_frame_log", "MCLA/GPU"},
+{"mcla_gpu_metal_hitch_stack", "MCLA/GPU"},
+{"mcla_gpu_metal_hitch_plant", "MCLA/GPU"},
 {"mcla_gpu_mirror_census", "MCLA/GPU"},
 {"mcla_gpu_gate_unused_rt_scene", "MCLA/GPU"},
 {"mcla_gpu_skip_identity_bloom", "MCLA/GPU"},
