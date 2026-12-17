@@ -839,10 +839,15 @@ add_executable(larecomp_mod_paths_test EXCLUDE_FROM_ALL
     src/mc_engine/modloader/mod_paths_test.cpp)
 
 # What the game maps of a resource flag (src/mc_engine/modloader/rsc5_placement.h: the chunks its table holds for each segment, and the sizes it
-# maps in full) has a check that needs no game. `--plant chunk-per-bit` runs it on a wrong rule and must fail:
+# maps in full), and that the sizes the encoder and the packer write are ones it maps in full, have a check that needs no game. `--plant NAME`
+# (chunk-per-bit, old-encoder, old-build) runs it on a wrong version of one of them and must fail:
 #   cmake --build <build dir> --target larecomp_rsc5_placement_test, then run <build dir>/larecomp_rsc5_placement_test (exit 0 = passed).
 add_executable(larecomp_rsc5_placement_test EXCLUDE_FROM_ALL
-    src/mc_engine/modloader/rsc5_placement_test.cpp)
+    src/mc_engine/modloader/rsc5_placement_test.cpp
+    src/mc_engine/modloader/rsc5.cpp
+    src/mc_engine/modloader/lzx_encode.cpp
+    src/mc_engine/modloader/objmesh.cpp
+    src/mc_engine/modloader/texture.cpp)
 target_include_directories(larecomp_rsc5_placement_test PRIVATE src/mc_engine/modloader)
 
 # What LARecomp does with each option of the command line (src/settings/cli_rules.h: which options the SDK keeps, which setting
