@@ -425,6 +425,156 @@ void TestCancel(const fs::path& dir) {
   }
 }
 
+// A stop hook together with the real clock, which is how the city hit build runs MoveIntoPlace (it gives a stop and no wait hook, so every retry sleeps in slices): the
+// waits add up to what the options say, a stop that comes from another thread ends the wait within a slice, and a stop removes the temporary file whatever the options
+// say about keeping it. Also the comparison after a busy move: it looks at the stop before it reads each chunk.
+void TestCancelRealClock(const fs::path& dir) {
+  using Clock = std::chrono::steady_clock;
+  const fs::path folder = dir / "cancel-real";
+  fs::create_directories(folder);
+  const std::string mine = Bytes(4096, 41);
+  const std::string theirs = Bytes(4096, 42);
+  const fs::path target = folder / "t.bin";
+  const auto fresh_temp = [&] {
+    const fs::path temp = TempPathFor(target);
+    Write(temp, mine);
+    return temp;
+  };
+  const auto ms_since = [](Clock::time_point from) { return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - from).count(); };
+  Write(target, theirs);
+
+  // the waits are slept: three refused tries, then the move works; the waits are 30, 60 and 90 ms. A sleep that did nothing would give 21 tries in a moment (a file held by
+  // a scanner would then fail at once instead of being waited for 10.5 s), a wait that was longer than asked would show above the other margin.
+  for (const bool with_stop_hook : {true, false}) {
+    int tries = 0;
+    MoveOptions options;
+    options.max_attempts = 5;
+    options.retry_ms = 30;
+    MoveHooks hooks;  // no wait hook: the real sleeps
+    hooks.try_move = [&](const fs::path&, const fs::path&, std::string*) { return ++tries < 4 ? MoveError::kBusy : MoveError::kNone; };
+    if (with_stop_hook) hooks.cancelled = [] { return false; };
+    const fs::path temp = fresh_temp();
+    const auto start = Clock::now();
+    const MoveResult result = MoveIntoPlace(temp, target, nullptr, options, hooks);
+    const auto elapsed = ms_since(start);
+    CHECK(result == MoveResult::kMoved && tries == 4);
+    CHECK(elapsed >= 150);   // 180 ms of waiting asked for (a margin for a timer that wakes a little early)
+    CHECK(elapsed < 3000);   // not the seconds of a wait that is not cut or is made longer
+    fs::remove(temp);  // the made-up try moved nothing
+  }
+
+  // a stop that another thread sets in the middle of a long wait ends the wait within a slice: the first wait would be 3 s
+  {
+    int tries = 0;
+    std::atomic<bool> stop{false};
+    std::atomic<Clock::rep> stop_set_at{0};
+    MoveOptions options;
+    options.max_attempts = 3;
+    options.retry_ms = 3000;
+    MoveHooks hooks;
+    hooks.try_move = [&](const fs::path&, const fs::path&, std::string*) {
+      ++tries;
+      return MoveError::kBusy;
+    };
+    hooks.cancelled = [&] { return stop.load(); };
+    const fs::path temp = fresh_temp();
+    std::thread setter([&] {
+      std::this_thread::sleep_for(std::chrono::milliseconds(120));
+      stop_set_at = Clock::now().time_since_epoch().count();
+      stop = true;
+    });
+    const auto start = Clock::now();
+    const MoveResult result = MoveIntoPlace(temp, target, nullptr, options, hooks);
+    const auto returned_at = Clock::now();
+    setter.join();
+    const auto after_stop = std::chrono::duration_cast<std::chrono::milliseconds>(returned_at - Clock::time_point(Clock::duration(stop_set_at.load()))).count();
+    CHECK(result == MoveResult::kCancelled && tries == 1 && !fs::exists(temp) && Read(target) == theirs);
+    CHECK(after_stop <= kCancelSliceMs + 150);  // one slice, and a margin for a loaded machine: far below the 3 s of the wait
+    CHECK(ms_since(start) < 2000);
+  }
+
+  // a stop removes the temporary file when the options say to keep a complete copy of a busy move: before the first try, inside a wait, in the comparison
+  {
+    MoveOptions keep;
+    keep.max_attempts = 4;
+    keep.retry_ms = 1000;
+    keep.keep_temp_if_busy = true;
+    const auto busy = [](const fs::path&, const fs::path&, std::string* why) {
+      *why = "busy";
+      return MoveError::kBusy;
+    };
+    {  // control: with no stop the complete copy is kept, and the answer says so
+      MoveHooks hooks;
+      hooks.try_move = busy;
+      hooks.wait = [](int) {};
+      hooks.cancelled = [] { return false; };
+      std::string why;
+      const fs::path temp = fresh_temp();
+      CHECK(MoveIntoPlace(temp, target, &why, keep, hooks) == MoveResult::kFailed && fs::exists(temp) && why.find("The complete copy was kept at") != std::string::npos);
+      fs::remove(temp);
+    }
+    {  // before the first try
+      MoveHooks hooks;
+      hooks.try_move = busy;
+      hooks.cancelled = [] { return true; };
+      const fs::path temp = fresh_temp();
+      CHECK(MoveIntoPlace(temp, target, nullptr, keep, hooks) == MoveResult::kCancelled && !fs::exists(temp) && CountTemps(folder) == 0 && Read(target) == theirs);
+    }
+    {  // inside the first wait
+      int slices = 0;
+      MoveHooks hooks;
+      hooks.try_move = busy;
+      hooks.wait = [&](int) { ++slices; };
+      hooks.cancelled = [&] { return slices >= 2; };
+      const fs::path temp = fresh_temp();
+      CHECK(MoveIntoPlace(temp, target, nullptr, keep, hooks) == MoveResult::kCancelled && slices == 2 && !fs::exists(temp) && CountTemps(folder) == 0 && Read(target) == theirs);
+    }
+    {  // in the comparison, once the tries ran out: the same bytes are in place, so without the stop this is kAlreadyThere
+      const std::string big = Bytes(size_t(3) << 20, 43);
+      const fs::path big_target = folder / "big.bin";
+      Write(big_target, big);
+      const fs::path temp = TempPathFor(big_target);
+      Write(temp, big);
+      keep.max_attempts = 1;
+      int looks = 0;
+      MoveHooks hooks;
+      hooks.try_move = busy;
+      hooks.wait = [](int) {};
+      hooks.cancelled = [&] { return ++looks >= 3; };  // 1: before the try, 2: before the first chunk, 3: before the second
+      CHECK(MoveIntoPlace(temp, big_target, nullptr, keep, hooks) == MoveResult::kCancelled && !fs::exists(temp) && CountTemps(folder) == 0 && Read(big_target) == big);
+    }
+  }
+
+  // the comparison looks at the stop BEFORE it reads a chunk: the first look in it changes a byte of the first chunk of the target and says "go on"; a comparison that read
+  // the chunk before it looked would have read the old byte, and call the files equal
+  {
+    const std::string big = Bytes(size_t(3) << 20, 44);
+    const fs::path big_target = folder / "look.bin";
+    Write(big_target, big);
+    const fs::path temp = TempPathFor(big_target);
+    Write(temp, big);
+    MoveOptions one_try;
+    one_try.max_attempts = 1;
+    int looks = 0;
+    MoveHooks hooks;
+    hooks.try_move = [](const fs::path&, const fs::path&, std::string*) { return MoveError::kBusy; };
+    hooks.wait = [](int) {};
+    hooks.cancelled = [&] {
+      if (++looks == 2) {  // the first look of the comparison (1 was before the try)
+        std::fstream file(big_target, std::ios::in | std::ios::out | std::ios::binary);
+        file.seekp(100);
+        file.put(char(big[100] ^ 0x5A));
+      }
+      return false;
+    };
+    const MoveResult result = MoveIntoPlace(temp, big_target, nullptr, one_try, hooks);
+    const std::string now = Read(big_target);
+    CHECK(now.size() == big.size() && now[100] != big[100]);  // the change was made while the look was done
+    CHECK(result == MoveResult::kFailed && !fs::exists(temp));  // the comparison read the changed byte: not the same, so not "already there"
+  }
+  CHECK(CountTemps(folder) == 0);
+}
+
 // The decision, with the tries made up and the waits recorded instead of slept.
 void TestDecision(const fs::path& dir) {
   const fs::path folder = dir / "decision";
@@ -1424,6 +1574,7 @@ int main(int argc, char** argv) {
   TestRetryRule();
   TestDecision(dir);
   TestCancel(dir);
+  TestCancelRealClock(dir);
   TestFiles(dir);
   TestRace(dir);
   TestUniqueTempPath(dir);
