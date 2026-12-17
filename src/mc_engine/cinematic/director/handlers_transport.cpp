@@ -15,6 +15,7 @@
 #include "../capture_mode.h"
 #include "../scene_runtime.h"
 #include "../scene_time.h"
+#include "mc_engine/menus/pause_menu.h"
 #include "director_internal.h"
 #include "director_math.h"
 #include "larecomp_log.h"
@@ -99,7 +100,8 @@ void RegisterTransport() {
                 bool stream_known = false;
                 const bool streamed = StreamingDone(&stream_known);
                 GameStateSample state;
-                const bool ready = SampleGameState(&state) && state.world_ready && CanSettleScene(state.paused, SceneWorldPauseOwned()) &&
+                const bool ready = SampleGameState(&state) && state.world_ready &&
+                                   CanSettleScene(state.paused, SceneWorldPauseOwned(), PauseMenuOpen()) &&
                                    stream_known && streamed && internal::WorldSettled(since, 3, nullptr);
                 const uint64_t present = mcla::gpu::scene_noise::Get().presents.load(std::memory_order_relaxed);
                 // CHECK: Validate present counting and a warm history with the first D3D12 and Vulkan captures.

@@ -20,6 +20,7 @@
 #include "larecomp_log.h"
 #include "mc_engine/camera/camera_look.h"
 #include "mc_engine/keyboard_native.h"
+#include "mc_engine/menus/pause_menu.h"
 #include "settings/larecomp_settings.h"
 
 namespace mc::cinematic::director {
@@ -145,7 +146,8 @@ void RegisterCamera() {
                 return r.Fail(ErrorCode::kNotReady, "camera.rig requires the native input mapper");
             }
             GameStateSample state;
-            if (!SampleGameState(&state) || !state.world_ready || !CanSettleScene(state.paused, SceneWorldPauseOwned())) {
+            if (!SampleGameState(&state) || !state.world_ready ||
+                !CanSettleScene(state.paused, SceneWorldPauseOwned(), PauseMenuOpen())) {
                 return r.Fail(ErrorCode::kNoWorld, "camera.rig requires an unpaused car on the road");
             }
             // CHECK: Direct selection still reaches the game rig while Director transport is held.

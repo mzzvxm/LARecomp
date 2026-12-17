@@ -169,8 +169,8 @@ inline constexpr double TransportTimeScaleOverride(bool held, bool frozen, bool 
     return authored ? authored_scale : -1.0;
 }
 
-inline constexpr bool CanSettleScene(bool engine_paused, bool scene_owns_pause) {
-    return !engine_paused || scene_owns_pause;
+inline constexpr bool CanSettleScene(bool engine_paused, bool scene_owns_pause, bool pause_menu_open = false) {
+    return !pause_menu_open && (!engine_paused || scene_owns_pause);
 }
 
 }  // namespace mc::cinematic

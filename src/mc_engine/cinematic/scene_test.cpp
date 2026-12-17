@@ -83,37 +83,52 @@ bool RuntimeBlockHas(const std::string& source, const std::string& begin, const 
     return first != std::string::npos && last != std::string::npos && source.find(token, first) < last;
 }
 
+size_t RuntimeBlockCount(const std::string& source, const std::string& begin, const std::string& end, const std::string& token) {
+    const size_t first = source.find(begin);
+    const size_t last = first == std::string::npos ? std::string::npos : source.find(end, first + begin.size());
+    if (first == std::string::npos || last == std::string::npos) return 0;
+    size_t count = 0;
+    for (size_t at = first; (at = source.find(token, at)) != std::string::npos && at < last; at += token.size()) ++count;
+    return count;
+}
+
 void TestRuntimePauseCallSites() {
     const std::string source = ReadRuntimeSource();
     Check(RuntimeBlockHas(source, "void StandDownTimeScale()", "// What the timeline wants a density setting", "ReleaseScenePauseForStandDown("),
           "scene stand-down releases the pause lease through the tested lifecycle seam");
-    Check(RuntimeBlockHas(source, "void ReleaseAll(const char* why)", "void ReleaseEvents()", "StandDownTimeScale();"),
-          "scene end, failure and unload stand down the pause lease");
-    Check(RuntimeBlockHas(source, "void ReleaseEvents()", "bool AuthoredCaptureWarmup()", "StandDownTimeScale();"),
+    Check(RuntimeBlockCount(source, "void ReleaseAll(const char* why)", "void ReleaseEvents()", "StandDownTimeScale();") == 2,
+          "both scene end and post-reset paths stand down the pause lease");
+    Check(RuntimeBlockCount(source, "void ReleaseEvents()", "bool AuthoredCaptureWarmup()", "StandDownTimeScale();") == 1,
           "scene replacement and menu stand-down release the pause lease");
-    Check(RuntimeBlockHas(source, "void Step(uint8_t* base, bool staged_load)", "// ---------------------------------------------------------------- mcla_scene", "else StandDownTimeScale();"),
+    Check(RuntimeBlockCount(source, "void Step(uint8_t* base, bool staged_load)", "// ---------------------------------------------------------------- mcla_scene", "else StandDownTimeScale();") == 1,
           "a scene that cannot run stands down its pause lease");
-    Check(RuntimeBlockHas(source, "void SceneHold(bool hold, bool freeze_world)", "void SceneSeekTo(", "ReconcileTransportPause();"),
+    Check(RuntimeBlockCount(source, "void SceneHold(bool hold, bool freeze_world)", "void SceneSeekTo(", "ReconcileTransportPause();") == 1,
           "transport.pause and transport.play reconcile the world-pause lease");
-    Check(RuntimeBlockHas(source, "void SceneSeekTo(double t, bool freeze_world)", "void SceneStepUpdates(", "ReconcileTransportPause();"),
-          "seek and freeze reconcile the world-pause lease");
-    Check(RuntimeBlockHas(source, "void SceneStepUpdates(int updates)", "void SceneRestartAt(", "ReconcileTransportPause();"),
+    Check(RuntimeBlockCount(source, "void SceneSeekTo(double t, bool freeze_world)", "void SceneStepUpdates(", "ReconcileTransportPause();") == 2,
+          "both seek paths reconcile the world-pause lease");
+    Check(RuntimeBlockCount(source, "void SceneStepUpdates(int updates)", "void SceneRestartAt(", "ReconcileTransportPause();") == 1,
           "frame step reconciles the world-pause lease");
-    Check(RuntimeBlockHas(source, "void SceneRestartAt(double t)", "bool SceneSetLiveSetting(", "ReconcileTransportPause();"),
+    Check(RuntimeBlockCount(source, "void SceneRestartAt(double t)", "bool SceneSetLiveSetting(", "ReconcileTransportPause();") == 1,
           "restart reconciles the world-pause lease");
-    Check(RuntimeBlockHas(source, "void Step(uint8_t* base, bool staged_load)", "// ---------------------------------------------------------------- mcla_scene",
-                          "g.transport_hold.StepFinished();  // one update of a step is done\n        ReconcileTransportPause();"),
+    Check(RuntimeBlockCount(source, "void Step(uint8_t* base, bool staged_load)", "// ---------------------------------------------------------------- mcla_scene",
+                            "g.transport_hold.StepFinished();  // one update of a step is done\n        ReconcileTransportPause();") == 1,
           "the last frame step restores the pause before the following timer read");
 }
 
 void TestDirectorHoldReaders() {
     const std::string camera = ReadSceneSource("director/handlers_camera.cpp");
     const std::string capture = ReadSceneSource("director/handlers_capture.cpp");
+    const std::string transport = ReadSceneSource("director/handlers_transport.cpp");
     const std::string rear_view = ReadSceneSource("../hooks/rear_view.cpp");
-    Check(RuntimeBlockHas(camera, "\"camera.rig\"", "\"camera.set\"", "CanSettleScene(state.paused, SceneWorldPauseOwned())"),
+    Check(RuntimeBlockHas(camera, "\"camera.rig\"", "\"camera.set\"",
+                          "CanSettleScene(state.paused, SceneWorldPauseOwned(), PauseMenuOpen())"),
           "camera.rig accepts the Director hold but rejects a game-owned pause");
-    Check(RuntimeBlockHas(capture, "TakeStartSignals signals{", "if (!signals.WorldReady()", ".paused = !CanSettleScene(game.paused, SceneWorldPauseOwned()),"),
+    Check(RuntimeBlockHas(capture, "TakeStartSignals signals{", "if (!signals.WorldReady()",
+                          ".paused = !CanSettleScene(game.paused, SceneWorldPauseOwned(), PauseMenuOpen()),"),
           "take readiness accepts the Director hold but rejects a game-owned pause");
+    Check(RuntimeBlockHas(transport, "\"scene.settle\"", "\"scene.freeze\"",
+                          "CanSettleScene(state.paused, SceneWorldPauseOwned(), PauseMenuOpen())"),
+          "scene.settle does not run through the game's pause menu");
     Check(RuntimeBlockHas(rear_view, "static bool CabinCameraActive()", "static uint32_t CabinEyeRequest()",
                           "SceneUpdateBlockedByGamePause("),
           "the cockpit mirror ignores the Director hold and yields to the game pause menu");
@@ -812,8 +827,9 @@ void TestPauseControl() {
     Check(HoldsScaledTimer(false, false, true, false, 0), "preset warm-up keeps the timer finite without stopping world updates");
     Check(!CanSettleScene(true, false) && CanSettleScene(true, true) && CanSettleScene(false, false),
           "scene.settle accepts the scene-owned pause but still rejects an external pause");
-    Check(CanSettleScene(true, true) && !CanSettleScene(true, false),
-          "camera.rig and capture readiness allow the Director lease but reject a game-owned pause");
+    Check(CanSettleScene(true, true) && !CanSettleScene(true, false) && !CanSettleScene(true, true, true) &&
+              !CanSettleScene(false, true, true),
+          "camera, capture and settle allow the Director lease but not a game-owned pause menu");
 
     hold.Seek(true);
     Check(hold.held && hold.frozen, "scene.freeze uses the same frozen transport state");
