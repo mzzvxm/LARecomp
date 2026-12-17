@@ -100,20 +100,22 @@ struct SceneTransport {
     double t = 0.0;                  // scene time
     double duration = -1.0;          // the scene's `end`, -1 = none
     bool held = false;               // the Director holds the clock (pause or seek)
-    bool frozen = false;             // ... and the world at the engine's time scale floor
+    bool frozen = false;             // ... and simulation is paused by the game's pause manager
     int pending_steps = 0;           // updates left of a step
     bool pinned = false;             // a seek keeps the clock at its time
     bool holding_for_ready = false;  // before t = 0 the clock waits for the cars and the streaming (SetSceneReadyGate)
     uint64_t updates = 0;            // updates run with a scene loaded
 };
 SceneTransport GetSceneTransport();
+// True while the scene runner owns PauseOnly. Camera and Director code use this to keep their controls live.
+bool SceneWorldPauseOwned();
 
 // Only a staged load can finish waiting for the world while the scene clock is held.
 constexpr bool SceneHoldPausesClock(SceneClock::State state, bool staged_load) {
     return !staged_load || state != SceneClock::State::kWaiting;
 }
 
-// Hold the scene clock and optionally freeze the world. Play releases both and drops a seek's pin.
+// Hold the scene clock and optionally request the game's simulation pause. Play releases both and drops a seek's pin.
 void SceneHold(bool hold, bool freeze_world = true);
 // Pins the clock at `t` (0 to the scene's end), held and frozen: exact for the camera, kinematic cars, the hour and the other tracks that are functions of the
 // time. A scene that has ended is run again first (its cars are made again).

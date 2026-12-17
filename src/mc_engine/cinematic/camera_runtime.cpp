@@ -26,7 +26,7 @@
 //
 // STALE. The hook only overrides while the runner is ticking (the scene time was stored in the last two game frames): in a menu, the
 // front end or a loading screen the runner does not tick, and the game's camera is left alone; when it ticks again the rig starts
-// over (a take-over, a cut). A paused game keeps its own camera too, so the pause menu's view works.
+// over (a take-over, a cut). An external game pause keeps its own camera, so the pause menu's view works.
 //
 // Cvar (debug only, live):
 //   mcla_cam_log    log the scene's camera every this many frames ([cam] lines); 0: only the cuts.
@@ -117,7 +117,7 @@ PPCFunc* GuestFn(uint32_t addr) {
 
 bool GamePaused(const uint8_t* base) {
     const uint32_t p = R32(base, kPauseStatePtr);
-    return p != 0 && base[p + 4] != 0 && base[p + 10] == 0;  // the test map_warp.cpp uses
+    return p != 0 && base[p + 4] != 0 && base[p + 10] == 0 && !SceneWorldPauseOwned();  // keep the scene camera live during its own hold
 }
 
 // The player's racer (0 in a menu, the garage, a loading screen).
