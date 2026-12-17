@@ -89,7 +89,7 @@ float RF(const uint8_t* base, uint32_t ea) {
 }
 bool GamePaused(const uint8_t* base) {
     const uint32_t p = R32(base, kPauseStatePtr);
-    return p != 0 && base[p + 4] != 0 && base[p + 10] == 0;
+    return p != 0 && base[p + 4] != 0 && base[p + 10] == 0 && !SceneWorldPauseOwned();
 }
 
 // The scene camera's own rig, evaluated the way camera_runtime.cpp's hook does, to know what the scene's camera shows (see NoteCameraHook).

@@ -1,0 +1,102 @@
+#pragma once
+
+#include <algorithm>
+
+namespace mc::cinematic {
+
+// The engine clamps a zero scaled step before deriving its reciprocal. Keep that finite timer contract during a hold.
+inline constexpr double kEngineMinimumScaledStep = 0.0001;
+inline constexpr double kEngineMaximumScaledStep = 0.1;
+
+inline constexpr double ClampEngineScaledStep(double step) {
+    return step < kEngineMinimumScaledStep ? kEngineMinimumScaledStep
+                                           : (step > kEngineMaximumScaledStep ? kEngineMaximumScaledStep : step);
+}
+
+// The transport state is shared with the host tests so its lifecycle matches the state the scene runner uses.
+struct SceneHoldState {
+    bool held = false;
+    bool frozen = false;
+    int pending_steps = 0;
+
+    void Hold(bool on, bool freeze_world) {
+        pending_steps = 0;
+        held = on;
+        frozen = on && freeze_world;
+    }
+
+    void Seek(bool freeze_world) {
+        pending_steps = 0;
+        held = true;
+        frozen = freeze_world;
+    }
+
+    void Step(int updates) { pending_steps = std::max(0, updates); }
+
+    void StepFinished() {
+        if (pending_steps > 0) --pending_steps;
+    }
+
+    void Clear() { *this = SceneHoldState{}; }
+};
+
+enum class WorldPauseRequest { kNone, kPauseOnly, kResumeOnly, kFrameAdvance };
+
+// Tracks only pause requests owned by the scene runner. The game's pause flag remains authoritative when another system owns it.
+class WorldPauseLease {
+  public:
+    WorldPauseRequest Next(bool enabled, bool wants_hold, bool game_paused, bool manager_paused, int pending_steps) const {
+        if (!enabled || !wants_hold || (game_paused && !owned_)) return owned_ ? WorldPauseRequest::kResumeOnly : WorldPauseRequest::kNone;
+        if (!owned_ || !manager_paused) return WorldPauseRequest::kPauseOnly;
+        if (pending_steps > 0 && pending_steps != last_step_request_) return WorldPauseRequest::kFrameAdvance;
+        return WorldPauseRequest::kNone;
+    }
+
+    void Queued(WorldPauseRequest request, int pending_steps) {
+        switch (request) {
+            case WorldPauseRequest::kPauseOnly:
+                owned_ = true;
+                break;
+            case WorldPauseRequest::kResumeOnly:
+                owned_ = false;
+                last_step_request_ = -1;
+                break;
+            case WorldPauseRequest::kFrameAdvance:
+                last_step_request_ = pending_steps;
+                break;
+            case WorldPauseRequest::kNone:
+                break;
+        }
+    }
+
+    void ObserveSteps(int pending_steps) {
+        if (pending_steps == 0) last_step_request_ = -1;
+    }
+
+    void Reset() {
+        owned_ = false;
+        last_step_request_ = -1;
+    }
+
+    bool Owns() const { return owned_; }
+
+  private:
+    bool owned_ = false;
+    int last_step_request_ = -1;
+};
+
+inline constexpr bool WantsWorldPause(bool held, bool frozen, bool warming, bool game_paused) {
+    const bool loading = held && !frozen;
+    return !game_paused && !loading && ((held && frozen) || warming);
+}
+
+inline constexpr bool HoldsScaledTimer(bool held, bool frozen, bool warming, bool game_paused, int pending_steps) {
+    const bool loading = held && !frozen;
+    return !game_paused && !loading && (frozen || warming) && pending_steps == 0;
+}
+
+inline constexpr bool CanSettleScene(bool engine_paused, bool scene_owns_pause) {
+    return !engine_paused || scene_owns_pause;
+}
+
+}  // namespace mc::cinematic
