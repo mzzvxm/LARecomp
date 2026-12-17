@@ -4,6 +4,7 @@
 // This file is yours to edit. 'rexglue migrate' will NOT overwrite it.
 
 #include "crash_handler.h"
+#include "crash_module_ring.h"
 #include "crash_options.h"
 #include "exit_fast.h"
 #include "larecomp_log.h"
@@ -30,6 +31,7 @@ bool CrashDialogSuppressed() {
 #include <dbghelp.h>
 #include <tlhelp32.h>
 
+#include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -38,7 +40,11 @@ bool CrashDialogSuppressed() {
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
+
+#include "mc_engine/menus/debug_menu.h"
+#include "settings/larecomp_settings.h"
 
 #pragma comment(lib, "dbghelp.lib")
 
@@ -69,6 +75,116 @@ void LogTitleMemory() {
     larecomp::crash::Text text(buffer, sizeof(buffer));
     larecomp::title_memory::AppendSample(text, larecomp::title_memory::latest.Load());
     LARECOMP_CRASH_ERROR("{}", std::string_view(text.data(), text.size()));
+}
+
+// The modules the process loaded and unloaded since InstallCrashLogger, for a fault at an address no module covers (a thread
+// that starts in a DLL that has gone: crash_module_ring.h). The loader calls OnDllNotification with its lock held.
+larecomp::crash::ModuleRing g_modules;
+LARGE_INTEGER g_clock_frequency{};
+
+uint64_t NowMicros() {
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    return g_clock_frequency.QuadPart ? static_cast<uint64_t>(now.QuadPart) * 1000000ull /
+                                            static_cast<uint64_t>(g_clock_frequency.QuadPart)
+                                      : 0;
+}
+
+struct LdrUnicodeString {
+    USHORT Length;
+    USHORT MaximumLength;
+    PWSTR Buffer;
+};
+struct LdrNotificationData {  // LDR_DLL_NOTIFICATION_DATA; the loaded and the unloaded form have the same layout
+    ULONG Flags;
+    const LdrUnicodeString* FullDllName;
+    const LdrUnicodeString* BaseDllName;
+    PVOID DllBase;
+    ULONG SizeOfImage;
+};
+
+void NTAPI OnDllNotification(ULONG reason, const LdrNotificationData* data, PVOID) {
+    if ((reason != 1 && reason != 2) || !data) return;  // 1 loaded, 2 unloaded
+    char name[larecomp::crash::ModuleEvent::kNameBytes] = {};
+    if (data->BaseDllName && data->BaseDllName->Buffer) {
+        larecomp::crash::NarrowName(data->BaseDllName->Buffer, data->BaseDllName->Length / sizeof(wchar_t), name,
+                                    sizeof(name));
+    }
+    g_modules.Record(reason == 1 ? larecomp::crash::ModuleEvent::kLoaded : larecomp::crash::ModuleEvent::kUnloaded,
+                     reinterpret_cast<uint64_t>(data->DllBase), data->SizeOfImage, name, NowMicros(),
+                     GetCurrentThreadId());
+}
+
+using NtQueryInformationThreadFn = LONG(NTAPI*)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+NtQueryInformationThreadFn g_query_thread = nullptr;  // looked up once, at install: the report asks for nothing at crash time
+
+void StartModuleHistory() {
+    using Register = LONG(NTAPI*)(ULONG, void(NTAPI*)(ULONG, const LdrNotificationData*, PVOID), PVOID, PVOID*);
+    QueryPerformanceFrequency(&g_clock_frequency);
+    const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    if (!ntdll) return;
+    g_query_thread = reinterpret_cast<NtQueryInformationThreadFn>(GetProcAddress(ntdll, "NtQueryInformationThread"));
+    const auto reg = reinterpret_cast<Register>(GetProcAddress(ntdll, "LdrRegisterDllNotification"));
+    PVOID cookie = nullptr;
+    if (reg) reg(0, &OnDllNotification, nullptr, &cookie);  // for the life of the process
+}
+
+// Where the crashing thread began (what CreateThread was given), by NtQueryInformationThread(ThreadQuerySetWin32StartAddress).
+uint64_t CurrentThreadStartAddress() {
+    PVOID start = nullptr;
+    if (!g_query_thread || g_query_thread(GetCurrentThread(), 9, &start, sizeof(start), nullptr) < 0) return 0;
+    return reinterpret_cast<uint64_t>(start);
+}
+
+// Whether an image is mapped at the address. VirtualQuery reads the memory manager's own records: it takes no loader lock, so
+// it answers while another thread is in the middle of a load or an unload, which is when a report like this is written.
+bool AddressInMappedImage(uint64_t address) {
+    MEMORY_BASIC_INFORMATION info{};
+    return VirtualQuery(reinterpret_cast<LPCVOID>(address), &info, sizeof(info)) == sizeof(info) &&
+           info.State == MEM_COMMIT && info.Type == MEM_IMAGE;
+}
+
+// After an access violation: the thread's first address, and, for a faulting address (the instruction or, for an
+// execute fault, the address it jumped to) at which no image is mapped, which module covered it last and the
+// loader events around the end of it.
+void LogLoaderContext(const EXCEPTION_RECORD& er) {
+    const uint64_t now = NowMicros();
+    const uint64_t start = CurrentThreadStartAddress();
+    if (start) {
+        LARECOMP_CRASH_ERROR("[loader] this thread began at 0x{:016X}{}", start,
+                             AddressInMappedImage(start) ? "" : ", which is in no loaded module");
+    }
+    uint64_t targets[2] = {reinterpret_cast<uint64_t>(er.ExceptionAddress), 0};
+    if (er.NumberParameters >= 2 && er.ExceptionInformation[0] == 8 && er.ExceptionInformation[1] != targets[0]) {
+        targets[1] = er.ExceptionInformation[1];
+    }
+    bool uncovered = false;
+    for (const uint64_t address : targets) {
+        if (address == 0 || AddressInMappedImage(address)) continue;
+        uncovered = true;
+        char text[400];
+        larecomp::crash::DescribeUncovered(g_modules, address, now, text, sizeof(text));
+        LARECOMP_CRASH_ERROR("[loader] {}", text);
+    }
+    if (start && start != targets[0] && start != targets[1] && !AddressInMappedImage(start)) {
+        uncovered = true;
+        char text[400];
+        larecomp::crash::DescribeUncovered(g_modules, start, now, text, sizeof(text));
+        LARECOMP_CRASH_ERROR("[loader] thread start: {}", text);
+    }
+    if (!uncovered) return;
+    // The last loader events, newest first: what was going away or arriving just before.
+    const uint64_t count = g_modules.Count();
+    const uint64_t oldest = count > larecomp::crash::ModuleRing::kSlots ? count - larecomp::crash::ModuleRing::kSlots : 0;
+    int shown = 0;
+    for (uint64_t index = count; index-- > oldest && shown < 16;) {
+        larecomp::crash::ModuleEvent event;
+        if (!g_modules.Read(index, &event)) continue;  // dropped, or being written by another thread
+        char line[200];
+        larecomp::crash::FormatModuleEvent(event, now, line, sizeof(line));
+        LARECOMP_CRASH_ERROR("[loader]   {}", line);
+        ++shown;
+    }
 }
 
 // Resolve one host address to "module+off  symbol+off (file:line)" and log it.
@@ -144,6 +260,7 @@ static LONG WINAPI CrashHandler(EXCEPTION_POINTERS* ep) {
                                                             : "?";
         LARECOMP_CRASH_ERROR("Access violation: {} em 0x{:016X}", op,
                              static_cast<std::uintptr_t>(er->ExceptionInformation[1]));
+        LogLoaderContext(*er);
     }
 
     // Faulting instruction pointer, resolved.
@@ -396,11 +513,107 @@ void LogAllThreadStacks(const char* reason) {
     FlushLogs();
 }
 
+namespace {
+
+// ---- the crash test (mcla_test_crash) -------------------------------------------------------------
+
+// segv: a write to address 0x10 on a worker thread, a fault inside the game's own code (the report's control: the module
+// lines say nothing is missing).
+[[noreturn]] void TestWriteNull() {
+    volatile int* p = reinterpret_cast<volatile int*>(0x10);
+    *p = 1;
+    std::abort();
+}
+
+// unloaded: a thread that starts at an address inside a DLL that has just been freed, as one does when a driver's helper
+// leaves while a timer of its own is about to start a thread in it. A system DLL this process has not loaded is loaded and
+// freed; the test goes on only if the module really left (nothing mapped at its entry point any more).
+void TestStartThreadInUnloadedModule() {
+    static const char* const kCandidates[] = {"msimg32.dll", "dpapi.dll", "slc.dll", "tzres.dll", "mfperfhelper.dll"};
+    for (const char* name : kCandidates) {
+        if (GetModuleHandleA(name)) {
+            LARECOMP_CRASH_WARN("[crash-test] unloaded: {} is loaded in this process already; not used", name);
+            continue;
+        }
+        const HMODULE module = LoadLibraryExA(name, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!module) {
+            LARECOMP_CRASH_WARN("[crash-test] unloaded: {} would not load (error {}); not used", name, GetLastError());
+            continue;
+        }
+        auto* const base = reinterpret_cast<std::uint8_t*>(module);
+        const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+        const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+        const std::uintptr_t entry_rva = nt->OptionalHeader.AddressOfEntryPoint;
+        const std::uintptr_t address = reinterpret_cast<std::uintptr_t>(base) + (entry_rva ? entry_rva : 0x1000);
+        const std::uint32_t image_size = nt->OptionalHeader.SizeOfImage;
+        FreeLibrary(module);
+        MEMORY_BASIC_INFORMATION info{};
+        const bool mapped = VirtualQuery(reinterpret_cast<LPCVOID>(address), &info, sizeof(info)) == sizeof(info) &&
+                            info.State != MEM_FREE;
+        if (GetModuleHandleA(name) || mapped) {
+            LARECOMP_CRASH_ERROR("[crash-test] unloaded: {} did not leave the process after FreeLibrary (0x{:016X} is still "
+                                 "mapped); the test is not run",
+                                 name, address);
+            return;
+        }
+        LARECOMP_CRASH_WARN("[crash-test] unloaded: {} (base 0x{:016X}, size 0x{:X}) was loaded and freed; starting a thread "
+                            "at 0x{:016X}, where it was",
+                            name, reinterpret_cast<std::uintptr_t>(base), image_size, address);
+        FlushLogs();
+        const HANDLE thread = CreateThread(nullptr, 0, reinterpret_cast<LPTHREAD_START_ROUTINE>(address), nullptr, 0, nullptr);
+        if (!thread) {
+            LARECOMP_CRASH_ERROR("[crash-test] unloaded: CreateThread failed (error {})", GetLastError());
+            return;
+        }
+        // The new thread faults at once; the crash report ends the process. Wait for it.
+        WaitForSingleObject(thread, 10000);
+        LARECOMP_CRASH_ERROR("[crash-test] unloaded: the thread ended without a crash");
+        return;
+    }
+    LARECOMP_CRASH_ERROR("[crash-test] unloaded: no candidate DLL could be loaded and freed");
+}
+
+void RunCrashTest(const std::string& mode) {
+    if (mode == "segv") {
+        TestWriteNull();
+    } else if (mode == "unloaded") {
+        TestStartThreadInUnloadedModule();
+    } else {
+        LARECOMP_CRASH_ERROR("[crash-test] unknown mode '{}' (segv, unloaded)", mode);
+    }
+}
+
+// mcla_test_crash=MODE[:SECONDS], 5 seconds by default, behind the same gate as everything hidden.
+void ArmCrashTest() {
+    const std::string spec = larecomp::settings::mcla_test_crash.Get();
+    if (spec.empty()) return;
+    if (!larecomp::DebugMenuUnlocked()) {
+        LARECOMP_CRASH_WARN("[crash-test] mcla_test_crash='{}' ignored: the debug menu is locked (--debug_menu)", spec);
+        return;
+    }
+    std::string mode = spec;
+    int seconds = 5;
+    if (const auto colon = spec.find(':'); colon != std::string::npos) {
+        mode = spec.substr(0, colon);
+        seconds = std::atoi(spec.c_str() + colon + 1);
+        if (seconds < 0) seconds = 0;
+    }
+    LARECOMP_CRASH_WARN("[crash-test] mcla_test_crash: '{}' in {} s on a worker thread; the game will die", mode, seconds);
+    std::thread([mode, seconds]() {
+        std::this_thread::sleep_for(std::chrono::seconds(seconds));
+        RunCrashTest(mode);
+    }).detach();
+}
+
+}  // namespace
+
 void InstallCrashLogger() {
     static bool installed = false;
     if (installed) return;
     installed = true;
     g_no_dialog.store(CrashDialogSuppressed());
+
+    StartModuleHistory();
 
     SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES | SYMOPT_FAIL_CRITICAL_ERRORS);
     SymInitialize(GetCurrentProcess(), nullptr, TRUE);
@@ -436,6 +649,14 @@ void NoteProcessExiting() {
     if (noted.exchange(true)) return;  // once, whichever of the two ways of ending the process gets here
     LARECOMP_CRASH_INFO("Process exiting normally (exit/return from main)");
     FlushLogs();
+}
+
+// Once the title's memory exists (OnTitleLaunch): the hidden crash test is armed here, so it runs with the game up.
+void InstallCrashLoggerAfterRuntime() {
+    static bool armed = false;
+    if (armed) return;
+    armed = true;
+    ArmCrashTest();
 }
 
 #else
