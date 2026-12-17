@@ -317,6 +317,60 @@ class CountingSink final : public ProgressSink {
   std::vector<std::string> lines;
 };
 
+// Cancels at one chosen point of the build, to show that each long step looks at the flag (a close that comes during it must not wait for it to end).
+//   kBeforeAnyStep:   at the first look, before the far level of detail's first step (the loop over the far blobs)
+//   kAfterLastSector: at the second look after the last sector's step (the first look is the sector loop's own; the second is the one before the head and the copy)
+//   kInCopy:          at the first look after the temporary hit file exists, which is the copy of the body behind the head
+class CancelAtSink final : public ProgressSink {
+ public:
+  enum class At { kBeforeAnyStep, kAfterLastSector, kInCopy };
+  CancelAtSink(At at, int steps_when_sectors_are_done, fs::path folder) : at_(at), last_step_(steps_when_sectors_are_done), folder_(std::move(folder)) {}
+  void Step(const std::string&) override { ++steps; }
+  bool Cancelled() const override {
+    switch (at_) {
+      case At::kBeforeAnyStep:
+        return steps == 0;
+      case At::kAfterLastSector:
+        if (steps >= last_step_) ++looks_after_sectors;
+        if (looks_after_sectors == 2 && !decided_) {
+          decided_ = true;
+          temp_file_at_cancel = HasTempFile();  // the second look must come before the copy has started its temporary file
+        }
+        return looks_after_sectors >= 2;
+      case At::kInCopy:
+        if (!saw_temp_file) saw_temp_file = HasTempFile();
+        return saw_temp_file;
+    }
+    return false;
+  }
+  int steps = 0;
+  mutable int looks_after_sectors = 0;
+  mutable bool saw_temp_file = false;
+  mutable bool temp_file_at_cancel = false;
+
+ private:
+  bool HasTempFile() const {
+    std::error_code ec;
+    for (fs::directory_iterator it(folder_, ec), end; !ec && it != end; it.increment(ec)) {
+      if (it->path().extension() == ".tmp") return true;
+    }
+    return false;
+  }
+  mutable bool decided_ = false;
+  At at_;
+  int last_step_;
+  fs::path folder_;
+};
+
+// The names in a folder, sorted: what a cancelled build left behind.
+std::vector<std::string> NamesIn(const fs::path& folder) {
+  std::vector<std::string> names;
+  std::error_code ec;
+  for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) names.push_back(it->path().filename().string());
+  std::sort(names.begin(), names.end());
+  return names;
+}
+
 // ---------------------------------------------------------------------------
 // the parameters, the layouts, the quantisation
 // ---------------------------------------------------------------------------
@@ -1422,6 +1476,37 @@ void TestBuilder() {
     const HitBuildResult x = BuildCityHitPack(cancel, &stopper);
     CHECK(!x.ok && x.cancelled);
     CHECK(!fs::exists(cancel.base.out_dir / kHitFileName) && !fs::exists(cancel.base.out_dir / kHitStampFileName) && !fs::exists(cancel.base.out_dir / (std::string(kHitFileName) + ".body")));
+  }
+
+  // A close that comes during a long step of the build: each of the three places below looks at the cancel flag, ends the build as cancelled, leaves nothing but the base pack in
+  // the folder (no hit file, no stamp, no body, no temporary copy), and a later build with no cancel makes the very file an uninterrupted build made.
+  {
+    const std::vector<uint8_t> uninterrupted = ReadAll(one.hit_path);
+    CHECK(!uninterrupted.empty());
+    struct Case {
+      const char* name;
+      CancelAtSink::At at;
+    };
+    const Case cases[] = {{"before_any_step", CancelAtSink::At::kBeforeAnyStep}, {"after_last_sector", CancelAtSink::At::kAfterLastSector}, {"in_copy", CancelAtSink::At::kInCopy}};
+    for (const Case& c : cases) {
+      HitBuildRequest cut = hit;
+      cut.base.out_dir = g_scratch / (std::string("out_cancel_") + c.name);
+      cut.base.force = true;
+      fs::create_directories(cut.base.out_dir);
+      fs::copy_file(request.out_dir / kPackFileName, cut.base.out_dir / kPackFileName, fs::copy_options::overwrite_existing);
+      CancelAtSink stopper(c.at, /*the far level of detail's step and the three sectors'*/ 4, cut.base.out_dir);
+      const HitBuildResult x = BuildCityHitPack(cut, &stopper);
+      CHECK(!x.ok && x.cancelled);
+      CHECK(NamesIn(cut.base.out_dir) == std::vector<std::string>{kPackFileName});
+      if (c.at == CancelAtSink::At::kInCopy) CHECK(stopper.saw_temp_file && stopper.steps == 4);  // it was the copy that was cancelled, with every sector done
+      if (c.at == CancelAtSink::At::kAfterLastSector) CHECK(stopper.steps == 4 && stopper.looks_after_sectors == 2 && !stopper.temp_file_at_cancel);  // the look that cancelled came before the copy began
+      if (c.at == CancelAtSink::At::kBeforeAnyStep) CHECK(stopper.steps == 0);
+      CountingSink calm;
+      const HitBuildResult again = BuildCityHitPack(cut, &calm);
+      CHECK(again.ok && !again.cancelled && !again.up_to_date);
+      CHECK(ReadAll(again.hit_path) == uninterrupted);
+      CHECK(CheckCityHitPack(cut).current);
+    }
   }
 
   // a base pack that is not of these files (the archive changed after it was built): the hit pass says so, nothing is written
