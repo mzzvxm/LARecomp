@@ -838,6 +838,13 @@ target_include_directories(larecomp_title_memory_test PRIVATE src)
 add_executable(larecomp_mod_paths_test EXCLUDE_FROM_ALL
     src/mc_engine/modloader/mod_paths_test.cpp)
 
+# What the game maps of a resource flag (src/mc_engine/modloader/rsc5_placement.h: the chunks its table holds for each segment, and the sizes it
+# maps in full) has a check that needs no game. `--plant chunk-per-bit` runs it on a wrong rule and must fail:
+#   cmake --build <build dir> --target larecomp_rsc5_placement_test, then run <build dir>/larecomp_rsc5_placement_test (exit 0 = passed).
+add_executable(larecomp_rsc5_placement_test EXCLUDE_FROM_ALL
+    src/mc_engine/modloader/rsc5_placement_test.cpp)
+target_include_directories(larecomp_rsc5_placement_test PRIVATE src/mc_engine/modloader)
+
 # What LARecomp does with each option of the command line (src/settings/cli_rules.h: which options the SDK keeps, which setting
 # belongs to a driver that is not loaded this run, what a name nothing knows costs) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_cli_rules_test, then run <build dir>/larecomp_cli_rules_test (exit 0 = passed).
