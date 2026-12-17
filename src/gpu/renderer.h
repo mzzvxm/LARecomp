@@ -452,6 +452,9 @@ class Renderer final : public RenderThread::Executor {
   inline static std::atomic<bool> shutting_down_{false};
   std::atomic<uint8_t> resize_requests_{0};  // ResizeSource bits since the last present
   bool initialized_ = false;
+#if defined(LARECOMP_GPU_HAS_METAL)
+  bool metal_session_total_logged_ = false;
+#endif
   bool validate_ = false;       // mcla_gpu_validate, read at Initialize
   bool teardown_diagnostics_ = false;
   uint32_t batch_draws_ = 0;    // mcla_gpu_batch_draws, read at Initialize

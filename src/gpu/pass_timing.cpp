@@ -14,6 +14,7 @@
 
 #include "backend.h"
 #include "device.h"
+#include "metal_log_contract.h"
 
 #if defined(LARECOMP_GPU_HAS_METAL)
 namespace mcla::gpu::backend::metal {
@@ -199,7 +200,7 @@ void PassTiming::Harvest(uint32_t slot) {
     return;
   }
   // Only collect details for slow frames: the console sink can block rendering.
-  const bool slow_frame = *measured_frame > 50'000'000;
+  const bool slow_frame = metal_log_contract::ShouldDetail(*measured_frame);
   metal_pass_hitch::Passes slow_passes(slow_frame ? names_.size() : 0);
 #endif
   for (size_t i = 1; i < labels.size(); ++i) {
@@ -231,21 +232,23 @@ void PassTiming::Harvest(uint32_t slot) {
 #if defined(LARECOMP_GPU_HAS_METAL)
   elapsed = *measured_frame;
   if (slow_frame) {
-    std::string detail;
-    for (const size_t i : slow_passes.Top(names_.size())) {
-      detail += std::format(" | {} {:.3f}ms", names_[i], double(slow_passes.Total(i)) / 1e6);
-    }
-    REXLOG_INFO("[gpu pass detail] frame={} GPU={:.3f}ms{}", metal_frame_[slot], double(elapsed) / 1e6, detail);
-    const size_t label = slow_passes.Largest();
-    REXLOG_INFO("[gpu] slow GPU frame {:.3f} ms: largest pass {} {:.3f} ms",
-                double(elapsed) / 1e6, names_[label], double(slow_passes.Total(label)) / 1e6);
-    if (elapsed > 80'000'000) {
-      std::string top;
-      for (const size_t i : slow_passes.Top(5)) {
-        top += std::format(" | {} {:.3f} ms", names_[i], double(slow_passes.Total(i)) / 1e6);
+    metal_log_contract::LogPassDetail(elapsed, [&] {
+      std::string detail;
+      for (const size_t i : slow_passes.Top(names_.size())) {
+        detail += std::format(" | {} {:.3f}ms", names_[i], double(slow_passes.Total(i)) / 1e6);
       }
-      REXLOG_INFO("[gpu] slow GPU frame {:.3f} ms: top passes{}", double(elapsed) / 1e6, top);
-    }
+      REXLOG_INFO("[gpu pass detail] frame={} GPU={:.3f}ms{}", metal_frame_[slot], double(elapsed) / 1e6, detail);
+      const size_t label = slow_passes.Largest();
+      REXLOG_INFO("[gpu] slow GPU frame {:.3f} ms: largest pass {} {:.3f} ms",
+                  double(elapsed) / 1e6, names_[label], double(slow_passes.Total(label)) / 1e6);
+      if (elapsed > 80'000'000) {
+        std::string top;
+        for (const size_t i : slow_passes.Top(5)) {
+          top += std::format(" | {} {:.3f} ms", names_[i], double(slow_passes.Total(i)) / 1e6);
+        }
+        REXLOG_INFO("[gpu] slow GPU frame {:.3f} ms: top passes{}", double(elapsed) / 1e6, top);
+      }
+    });
   }
 #endif
   frame_ns_ += elapsed;
