@@ -21,6 +21,9 @@
 #include "render_wait_rules.h"
 #include "settings/larecomp_app_settings.h"
 #include "thread_load.h"
+#if defined(LARECOMP_GPU_HAS_METAL)
+#include "metal_hitch_sampler.h"
+#endif
 
 namespace mcla::gpu {
 
@@ -88,6 +91,9 @@ void RenderThread::Main() {
   constexpr uint32_t kRecordsPerClockRead = 64;
   uint32_t records_since_clock = 0;
   ThreadLoad& load = CurrentThreadLoad();
+#if defined(LARECOMP_GPU_HAS_METAL)
+  metal_hitch_sampler::Start();
+#endif
   cpu_timing::BeginSession();
   while (!stream_.stopped()) {
     // A held present goes out within a record's time of when it is due.
@@ -144,6 +150,9 @@ void RenderThread::Main() {
       next_idle = Clock::now() + idle_period_;
     }
   }
+#if defined(LARECOMP_GPU_HAS_METAL)
+  metal_hitch_sampler::Stop();
+#endif
   executor_->OnRenderThreadExit();
   {
     cpu_timing::EndSession();

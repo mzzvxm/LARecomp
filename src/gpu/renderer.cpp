@@ -70,6 +70,7 @@
 #include "watch.h"
 #if defined(LARECOMP_GPU_HAS_METAL)
 #include "metal_compile_counts.h"
+#include "metal_hitch_sampler.h"
 #endif
 
 #if defined(LARECOMP_GPU_HAS_VULKAN)
@@ -1496,6 +1497,9 @@ void Renderer::ReadCityTiming(uint32_t slot) {
 }
 
 void Renderer::TraceHitch(const GuestHitchTiming& timing, uint32_t slot) {
+#if defined(LARECOMP_GPU_HAS_METAL)
+  metal_hitch_sampler::RenderFrame(guest_frames_);
+#endif
   if (cycles::NsPerCycle() == 0.0) cycles::Measure();
   const uint64_t now = cycles::Now();
   const auto ms = [](uint64_t count) { return cycles::ToNs(count) / 1e6; };

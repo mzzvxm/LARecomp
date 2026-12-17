@@ -3489,6 +3489,24 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_metal_hitch_stack": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"Sample slow render and guest thread stacks on Metal. Read when the renderer starts.\"",
+  "traits": ["rex::kDebugOnly", "rex::kRequiresRestart"],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_metal_hitch_plant": {
+  "type": "i32",
+  "default": "0",
+  "category": "MCLA/GPU",
+  "help": "\"Busy-wait on the render thread every N frames to check hitch sampling; zero disables it.\"",
+  "traits": ["rex::kDebugOnly", "rex::Range{0, 100000}"],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_mirror_census": {
   "type": "bool",
   "default": "false",
