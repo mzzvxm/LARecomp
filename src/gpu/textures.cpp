@@ -23,6 +23,7 @@
 #include "xxhash_inline.h"
 #include <rex/logging/log_category.h>
 
+#include "cache_insert.h"
 #include "constants.h"
 #include "citypack/city_texture.h"
 #include "cpu_timing.h"
@@ -998,6 +999,13 @@ TextureCache::Entry* TextureCache::Create(const TextureKey& key, const TextureFe
     e.bytes += uint64_t((w + bw - 1) / bw) * ((h + bw - 1) / bw) *
                plume::RenderFormatSize(e.host_format);
   }
+  // Stored before anything points at the entry: when the map already holds the key (the lookup above missed, so it should not),
+  // that entry is the answer and this one is dropped, not yet registered anywhere (cache_insert.h).
+  bool stored = false;
+  Entry* raw = cache_insert::Held(entries_, key, std::move(entry), &stored);
+  if (!stored) {
+    return raw;
+  }
   for (uint32_t i = 0; i < 2; ++i) {
     if (!e.ranges[i][1]) {
       continue;
@@ -1017,8 +1025,6 @@ TextureCache::Entry* TextureCache::Create(const TextureKey& key, const TextureFe
     ++stats_.decompressed;
   }
   NoteCreated();
-  Entry* raw = entry.get();
-  entries_.emplace(key, std::move(entry));
   return raw;
 }
 
