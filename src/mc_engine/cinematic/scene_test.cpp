@@ -126,7 +126,7 @@ void TestDirectorHoldReaders() {
     Check(RuntimeBlockHas(capture, "TakeStartSignals signals{", "if (!signals.WorldReady()",
                           ".paused = !CanSettleScene(game.paused, SceneWorldPauseOwned(), PauseMenuOpen()),"),
           "take readiness accepts the Director hold but rejects a game-owned pause");
-    Check(RuntimeBlockHas(transport, "\"scene.settle\"", "\"scene.freeze\"",
+    Check(RuntimeBlockHas(transport, "\"scene.settle\"", "MakeSchema(\"scene\", \"wait for known streaming",
                           "CanSettleScene(state.paused, SceneWorldPauseOwned(), PauseMenuOpen())"),
           "scene.settle does not run through the game's pause menu");
     Check(RuntimeBlockHas(rear_view, "static bool CabinCameraActive()", "static uint32_t CabinEyeRequest()",
