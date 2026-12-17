@@ -16,4 +16,19 @@
 #define XXH_INLINE_ALL
 #endif
 
+// xxHash reads its input through typed unaligned 64-bit loads by default on GNU-style compilers (clang for MinGW, clang and gcc on
+// Linux). The renderer hashes whole structs of pointers and 32-bit integers, and a typed load of memory that was last written as
+// another type breaks the strict aliasing rule: under ThinLTO the hash is inlined next to the stores that fill the key, the
+// optimiser takes the loads to be unaffected by them, and a lookup and the insert after it can hash the same key to two different
+// values, so the lookup never finds what the insert stored. Reading through memcpy has no such rule and is the same load on x86-64
+// (the MSVC-style compiler already reads this way).
+#ifndef XXH_FORCE_MEMORY_ACCESS
+#define XXH_FORCE_MEMORY_ACCESS 0
+#endif
+
 #include <xxhash.h>
+
+// If xxhash.h was already included by someone else, or the build set the mode, the define above did not take effect.
+#if XXH_FORCE_MEMORY_ACCESS != 0
+#error "xxHash must read through memcpy (XXH_FORCE_MEMORY_ACCESS 0) in the renderer: see the note above"
+#endif

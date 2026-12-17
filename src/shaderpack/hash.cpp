@@ -6,6 +6,11 @@
 #ifndef XXH_INLINE_ALL
 #define XXH_INLINE_ALL
 #endif
+// Reads through memcpy (XXH_FORCE_MEMORY_ACCESS 0), as the renderer does (src/gpu/xxhash_inline.h explains why): the default typed loads
+// break strict aliasing when the hashed memory was written as another type.
+#ifndef XXH_FORCE_MEMORY_ACCESS
+#define XXH_FORCE_MEMORY_ACCESS 0
+#endif
 #include <xxhash.h>
 
 #include <format>
