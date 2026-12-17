@@ -335,7 +335,7 @@ RUNTIME_PATHS = (
     '/etc/machine-id',
 )
 GAME_VIRTUAL_PATH_PREFIXES = ('a:/archive/',)
-KNOWN_RELATIVE_URL_PATHS = ('/identity/v1', '/identity/v1/pubkey', '/mods/manifest', '/rmr/v1')
+KNOWN_RELATIVE_URL_PATHS = ('/identity/v1', '/identity/v1/pubkey', '/mods/manifest', '/rmr/v1', '/lb/v1')
 KNOWN_RELATIVE_URL_PREFIXES = ('/mods/file/',)
 
 
