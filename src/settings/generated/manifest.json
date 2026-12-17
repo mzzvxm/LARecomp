@@ -12276,7 +12276,7 @@
   "type": "std::string",
   "default": "\"\"",
   "category": "MCLA/Diagnostics",
-  "help": "\"Debug, read when the window is closed: the close stops on purpose at the named step and the close watchdog ends the game with status 124, so the thread report it writes can be checked. \"\n    \"The names are the steps of a close in order: renderer_stop, run_ended, stop, title_unload, stop_returned, shutdown_listener, shutdown_builds, shutdown_discord, shutdown_timer, \"\n    \"shutdown_settings, shutdown_log, shutdown_done, release, released, finish_flush, finish_exit. Empty (the default) or any other text = the close runs as usual.\"",
+  "help": "\"Debug, read when a close starts (the window's close or the pause menu's Quit): the close stops on purpose at the named step and the close watchdog ends the game with status 124, so the thread report it writes can be checked. \"\n    \"The names are the steps of a close in order: renderer_stop, run_ended, stop, title_unload, stop_returned, shutdown_listener, shutdown_builds, shutdown_discord, shutdown_timer, \"\n    \"shutdown_settings, shutdown_log, shutdown_done, release, released, finish_flush, finish_exit. Empty (the default) or any other text = the close runs as usual.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
