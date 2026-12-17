@@ -70,6 +70,7 @@
 #include "watch.h"
 #if defined(LARECOMP_GPU_HAS_METAL)
 #include "metal_compile_counts.h"
+#include "metal_log_contract.h"
 #include "metal_hitch_sampler.h"
 #endif
 
@@ -792,13 +793,12 @@ bool Renderer::Shutdown(bool fast_exit) {
     return true;
   }
 #if defined(LARECOMP_GPU_HAS_METAL)
-  if (larecomp::settings::mcla_gpu_metal_frame_log.Get()) {
+  metal_log_contract::LogSessionTotal(larecomp::settings::mcla_gpu_metal_frame_log.Get(),
+                                      metal_session_total_logged_, [&] {
     const auto total = metal_compile_counts::session.Read();
-    metal_compile_counts::frame_recorder.Finish(total, [](const auto& counts) {
-      REXLOG_INFO("[gpu] Metal session shader={} graphics_pipeline={} compute_pipeline={}",
-                  counts[0], counts[1], counts[2]);
-    });
-  }
+    REXLOG_INFO("[gpu] Metal session shader={} graphics_pipeline={} compute_pipeline={}",
+                total[0], total[1], total[2]);
+  });
 #endif
   const auto plan_teardown = [this, fast_exit](const char* checkpoint) {
     return PlanDeviceTeardown(device_.CheckLost(checkpoint),
@@ -1532,13 +1532,21 @@ void Renderer::TraceHitch(const GuestHitchTiming& timing, uint32_t slot) {
   const bool guest_hitch = guest_cadence_.Observe(guest);
   const bool render_hitch = render_cadence_.Observe(wall);
 #if defined(LARECOMP_GPU_HAS_METAL)
-  if (larecomp::settings::mcla_gpu_metal_frame_log.Get()) {
-    const auto total = metal_compile_counts::session.Read();
-    const double pacing = events[size_t(hitch::Event::kPace)].ms;
-    const auto token = frames_.TakeMetalLog(slot);
-    metal_frame_log::FinishCpu(token, guest_frames_ - 1, wall,
-        std::max(0.0, wall - idle - wait - pacing), false, total[0], total[1], total[2]);
-  }
+  metal_log_contract::RecordFrame(
+      larecomp::settings::mcla_gpu_metal_frame_log.Get(),
+      [&] {
+        const auto total = metal_compile_counts::session.Read();
+        const double pacing = events[size_t(hitch::Event::kPace)].ms;
+        const auto token = frames_.TakeMetalLog(slot);
+        metal_frame_log::FinishCpu(token, guest_frames_ - 1, wall,
+                                   std::max(0.0, wall - idle - wait - pacing), false, total[0],
+                                   total[1], total[2]);
+      },
+      [&] {
+        const auto total = metal_compile_counts::session.Read();
+        REXLOG_INFO("[gpu] Metal frame={} shaders={} graphics_pipeline={} compute_pipeline={}",
+                    guest_frames_ - 1, total[0], total[1], total[2]);
+      });
 #endif
   if (!guest_hitch && !render_hitch && timing.step_ms <= 50.0) return;
   const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
