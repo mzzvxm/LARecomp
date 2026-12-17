@@ -30,6 +30,7 @@
 #include "mc_engine/online/online_platform.h"
 #include "mc_engine/online/online_toast.h"
 #include "mc_engine/online/server_browser/browser_ui.h"
+#include "mc_engine/online/friends/friends_ui.h"
 #include "ui_forms.h"
 #include "ui_palette.h"
 #include "mc_engine/core/save_protect.h"
@@ -1297,6 +1298,11 @@ uint32_t LanMovie(uint32_t lan) {
     const uint32_t ui = ReadGuestBE32(kVHSMGlobal);
     const uint32_t mgr = ui ? ReadGuestBE32(ui + 0x34) : 0;
     const uint32_t holder = mgr ? ReadGuestBE32(mgr + 0x40710) : 0;
+// FRIENDS rows (online/friends/friends_ui.h), beside the SERVER BROWSER ones.
+constexpr const char* kLanFriendsKey = "PM_RxFriendsLan";
+constexpr const char* kLiveFriendsKey = "PM_RxFriendsLive";
+std::atomic<uint32_t> g_lan_friends{0};
+std::atomic<uint32_t> g_live_friends{0};
     return holder ? ReadGuestBE32(holder + 0x38) : 0;
 }
 
@@ -1353,6 +1359,11 @@ void LanOnlineTick() {
     const int checked = LanOnlineChecked() ? 1 : 0;
     if (g_lan_drawn_checked < 0 || checked == g_lan_drawn_checked) return;
     if (SteadyMs() - g_lan_redraw_ms < 500) return;
+    if (const uint32_t row = CreateNewMenuState(kLanFriendsKey)) {
+        EnsureStringTableText(kLanFriendsKey, "FRIENDS");
+        GuestAppendMenuItem(lan, row);
+        g_lan_friends.store(row, std::memory_order_relaxed);
+    }
     g_lan_drawn_checked = checked;
     RefreshLanPopup();
 }
@@ -1365,6 +1376,11 @@ int LanguageIndexFromCvar() {
     std::string v = CvarGet("language");
     for (int i = 0; i < kNumLangs; ++i)
         if (v == kLangVals[i])
+        if (const uint32_t friends = CreateNewMenuState(kLiveFriendsKey)) {
+            EnsureStringTableText(kLiveFriendsKey, "FRIENDS");
+            GuestAppendMenuItem(live, friends);
+            g_live_friends.store(friends, std::memory_order_relaxed);
+        }
             return kLangIndex[i] == kPtIndex && !PortugueseAvailable() ? -1 : kLangIndex[i];
     return -1;
 }
@@ -5962,6 +5978,14 @@ void PauseMenuLeaveSubmenu() {
          form = larecomp::ui::TopmostOurForm()) {
         larecomp::ui::CloseForm(form);
         ++closed;
+    }
+    const uint32_t friends = (menu == lan ? g_lan_friends : g_live_friends).load(std::memory_order_relaxed);
+    if (friends && child == friends) {
+        MC_INFO("[online] FRIENDS from the {} menu", menu == lan ? "SYSTEM LINK" : "XBOX LIVE");
+        larecomp::FriendsWindowOpen();
+        if (const uint32_t sound = ReadGuestBE32(kMenuSelectSound))
+            CallGuestFn1(kPlaySoundFn, sound);
+        return true;
     }
     if (!closed) return;
     MC_INFO("[pause-menu] {} menu(s) of ours closed without a B press", closed);
