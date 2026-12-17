@@ -253,12 +253,15 @@ bool Rpf3Reader::ReadPlainFile(const Rpf3Entry& entry, std::vector<uint8_t>& out
     return true;
 }
 
-void Rpf3Writer::Add(std::string path, std::vector<uint8_t> data, uint32_t flag,
-                     uint32_t resource_type) {
+Rpf3Added Rpf3Writer::Add(std::string path, std::vector<uint8_t> data, uint32_t flag,
+                          uint32_t resource_type) {
+    if (!PassesGate(path, data, flag, resource_type)) return {};
     if (journal_) {
         journal_->push_back({Rpf3Step::Kind::kAdd, path, data, flag, resource_type});
     }
+    const uint64_t size = data.size();
     files_.push_back(PendingFile{std::move(path), std::move(data), flag, resource_type, false, 0});
+    return {true, flag, size};
 }
 
 namespace {
@@ -303,6 +306,7 @@ bool Rpf3Writer::ReadEntry(std::string_view path, std::vector<uint8_t>& out) con
 bool Rpf3Writer::Replace(std::string_view path, std::vector<uint8_t> data, uint32_t flag) {
     for (auto it = files_.rbegin(); it != files_.rend(); ++it) {
         if (it->hashed || !SamePath(it->path, path)) continue;
+        if (!PassesGate(it->path, data, flag, it->resource_type)) return false;
         if (journal_) {
             journal_->push_back({Rpf3Step::Kind::kReplace, std::string(path), data, flag});
         }
@@ -343,14 +347,17 @@ std::vector<std::string> Rpf3Writer::DropRepeats() {
     return dropped;
 }
 
-void Rpf3Writer::AddHashed(std::string path, uint32_t name_hash, std::vector<uint8_t> data,
-                           uint32_t flag, uint32_t resource_type) {
+Rpf3Added Rpf3Writer::AddHashed(std::string path, uint32_t name_hash, std::vector<uint8_t> data,
+                                uint32_t flag, uint32_t resource_type) {
+    if (!PassesGate(path, data, flag, resource_type)) return {};
     if (journal_) {
         journal_->push_back(
             {Rpf3Step::Kind::kAddHashed, path, data, flag, resource_type, name_hash});
     }
+    const uint64_t size = data.size();
     files_.push_back(
         PendingFile{std::move(path), std::move(data), flag, resource_type, true, name_hash});
+    return {true, flag, size};
 }
 
 void Rpf3Writer::Apply(Rpf3Step step) {
