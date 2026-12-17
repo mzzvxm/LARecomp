@@ -1108,7 +1108,7 @@ rex::Result<void> LarecompApp::OnTitleLaunch(rex::kernel::TitleRuntime& title) {
   // watches the GPU caches rely on, the register blocks) on rex::platform::ExceptionHandler's list while TitleRuntime::Load makes the
   // guest memory, and the list is called in the order it was filled: the logger's callback, which treats every fault it sees as a crash,
   // has to come after it (crash_handler.cpp). In OnInit it came before, and the first write to a watched guest page killed the game
-  // (Linux boot check 2026-11-21: SIGSEGV SEGV_ACCERR on a guest store ~30 s in). No-op on Windows.
+  // (Linux boot check 2026-11-21: SIGSEGV SEGV_ACCERR on a guest store ~30 s in). Windows: arms the hidden crash test.
   InstallCrashLoggerAfterRuntime();
   larecomp::title_memory::Start(title);
 

@@ -829,6 +829,15 @@ if(WIN32)
     target_compile_definitions(larecomp_crash_options_test PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
 
+# The history of loaded and unloaded modules that a crash report reads for an address no module covers (src/crash_module_ring.h) has a check that needs no game:
+#   cmake --build <build dir> --target larecomp_crash_module_ring_test, then run <build dir>/larecomp_crash_module_ring_test (exit 0 = passed).
+add_executable(larecomp_crash_module_ring_test EXCLUDE_FROM_ALL
+    src/crash_module_ring_test.cpp)
+target_include_directories(larecomp_crash_module_ring_test PRIVATE src)
+if(WIN32)
+    target_compile_definitions(larecomp_crash_module_ring_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
+
 # The log's "Title memory" line (src/title_memory.h: when a line is due, how the numbers are written, what a crash report reads before the
 # first sample) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_title_memory_test, then run <build dir>/larecomp_title_memory_test (exit 0 = passed).
