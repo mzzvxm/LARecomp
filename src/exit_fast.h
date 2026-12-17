@@ -254,11 +254,18 @@ struct StartDetached {
 template <class Start = StartDetached>
 inline Ran RunOnThreadBounded(HangShared* shared, Hook hook, std::atomic<bool> HangShared::*done_flag, int wait_ms, std::atomic<uint32_t>* tid_slot = nullptr,
                               Start start = Start()) noexcept {
-  const bool started = start([shared, hook, done_flag, tid_slot]() {
-    if (tid_slot) tid_slot->store(ThisThreadId(), std::memory_order_release);
-    (void)RunGuarded(hook);
-    (shared->*done_flag).store(true, std::memory_order_release);
-  });
+  // Everything that can fail on the way to a running thread is inside the try, the std::function that carries the body included (a standard library with a small inline
+  // buffer allocates for it, and an allocation that fails in a noexcept function ends the process): any failure is a thread that was not started.
+  bool started = false;
+  try {
+    started = start([shared, hook, done_flag, tid_slot]() {
+      if (tid_slot) tid_slot->store(ThisThreadId(), std::memory_order_release);
+      (void)RunGuarded(hook);
+      (shared->*done_flag).store(true, std::memory_order_release);
+    });
+  } catch (...) {
+    started = false;
+  }
   if (!started) return Ran::kNotStarted;
   return WaitForFlag(shared->*done_flag, wait_ms) ? Ran::kFinished : Ran::kTimedOut;
 }
