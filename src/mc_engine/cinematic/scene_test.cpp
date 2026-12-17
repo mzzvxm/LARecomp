@@ -11,6 +11,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -51,6 +52,47 @@ void CheckNum(double got, double want, const std::string& what, double tol = 1e-
         ++g_failed;
         std::printf("FAILED: %s: got %.9g, want %.9g\n", what.c_str(), got, want);
     }
+}
+
+std::string ReadRuntimeSource() {
+    std::filesystem::path path(__FILE__);
+    if (!path.is_absolute()) path = std::filesystem::current_path() / path;
+    path.replace_filename("scene_runtime.cpp");
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        Check(false, "scene_runtime.cpp is available for the pause call-site checks");
+        return {};
+    }
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+bool RuntimeBlockHas(const std::string& source, const std::string& begin, const std::string& end, const std::string& token) {
+    const size_t first = source.find(begin);
+    const size_t last = first == std::string::npos ? std::string::npos : source.find(end, first + begin.size());
+    return first != std::string::npos && last != std::string::npos && source.find(token, first) < last;
+}
+
+void TestRuntimePauseCallSites() {
+    const std::string source = ReadRuntimeSource();
+    Check(RuntimeBlockHas(source, "void StandDownTimeScale()", "// What the timeline wants a density setting", "ReleaseScenePauseForStandDown("),
+          "scene stand-down releases the pause lease through the tested lifecycle seam");
+    Check(RuntimeBlockHas(source, "void ReleaseAll(const char* why)", "void ReleaseEvents()", "StandDownTimeScale();"),
+          "scene end, failure and unload stand down the pause lease");
+    Check(RuntimeBlockHas(source, "void ReleaseEvents()", "bool AuthoredCaptureWarmup()", "StandDownTimeScale();"),
+          "scene replacement and menu stand-down release the pause lease");
+    Check(RuntimeBlockHas(source, "void Step(uint8_t* base, bool staged_load)", "// ---------------------------------------------------------------- mcla_scene", "else StandDownTimeScale();"),
+          "a scene that cannot run stands down its pause lease");
+    Check(RuntimeBlockHas(source, "void SceneHold(bool hold, bool freeze_world)", "void SceneSeekTo(", "ReconcileTransportPause();"),
+          "transport.pause and transport.play reconcile the world-pause lease");
+    Check(RuntimeBlockHas(source, "void SceneSeekTo(double t, bool freeze_world)", "void SceneStepUpdates(", "ReconcileTransportPause();"),
+          "seek and freeze reconcile the world-pause lease");
+    Check(RuntimeBlockHas(source, "void SceneStepUpdates(int updates)", "void SceneRestartAt(", "ReconcileTransportPause();"),
+          "frame step reconciles the world-pause lease");
+    Check(RuntimeBlockHas(source, "void SceneRestartAt(double t)", "bool SceneSetLiveSetting(", "ReconcileTransportPause();"),
+          "restart reconciles the world-pause lease");
+    Check(RuntimeBlockHas(source, "void Step(uint8_t* base, bool staged_load)", "// ---------------------------------------------------------------- mcla_scene",
+                          "g.transport_hold.StepFinished();  // one update of a step is done\n        ReconcileTransportPause();"),
+          "the last frame step restores the pause before the following timer read");
 }
 
 // The first diagnostic whose message holds `part`, or null.
@@ -1187,6 +1229,7 @@ int main(int argc, char** argv) {
     TestEvaluate();
     TestTimeScale();
     TestPauseControl();
+    TestRuntimePauseCallSites();
     TestCursor();
     TestClock();
     TestReload();
