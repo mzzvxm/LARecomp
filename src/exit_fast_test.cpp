@@ -216,6 +216,22 @@ void OrderBeforeNeverReturns() {
   for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));
 }
 void OrderRescue() { AppendOrder("rescue"); }
+void OrderRescueThrows() {
+  AppendOrder("rescue-throws");
+  throw std::runtime_error("a rescue that fails");
+}
+void OrderRescueNeverReturns() {
+  AppendOrder("rescue-never-returns");
+  for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));
+}
+void OrderBeforeThrowsAnInt() {
+  AppendOrder("before-throws-int");
+  throw 42;  // not a std::exception
+}
+void OrderAfterThrows(const larecomp::exitfast::Report&) {
+  AppendOrder("after-throws");
+  throw std::runtime_error("an after hook that fails");
+}
 
 // A fake operating system for the real report (hang_report.h Run): two threads, the first (the main one) is read first. What its Capture does is the case: it
 // faults, or it never returns while the thread is suspended. Every call writes a line, so the file says what happened and in which order.
@@ -285,15 +301,30 @@ int RunReportFails(const char* mode, const char* path) {
   larecomp::exitfast::AddFlush("three", &OrderFlush3);
   larecomp::exitfast::Hook before = &OrderBeforeThrows;
   larecomp::exitfast::Hook rescue = &OrderRescue;
+  void (*after)(const larecomp::exitfast::Report&) = &OrderAfter;
   if (std::strcmp(mode, "report-never-returns") == 0) {
     before = &OrderBeforeNeverReturns;
+  } else if (std::strcmp(mode, "report-throws-int") == 0) {
+    before = &OrderBeforeThrowsAnInt;
+  } else if (std::strcmp(mode, "report-and-hook-hang") == 0) {
+    before = &OrderBeforeNeverReturns;
+    larecomp::exitfast::AddFlush("hangs", &OrderHangs);  // registered last: the report is let go of, the hooks run, and the last one never returns (the watcher ends it)
+  } else if (std::strcmp(mode, "report-rescue-throws") == 0) {
+    before = &OrderBeforeNeverReturns;
+    rescue = &OrderRescueThrows;
+  } else if (std::strcmp(mode, "report-rescue-never-returns") == 0) {
+    before = &OrderBeforeNeverReturns;
+    rescue = &OrderRescueNeverReturns;
+  } else if (std::strcmp(mode, "report-after-throws") == 0) {
+    before = &OrderBefore;
+    after = &OrderAfterThrows;
   } else if (std::strcmp(mode, "report-faults") == 0 || std::strcmp(mode, "report-stalls") == 0) {
     g_mini = new MiniOps(std::strcmp(mode, "report-faults") == 0 ? MiniOps::Mode::kFaults : MiniOps::Mode::kStalls);
     g_mini_report = new larecomp::hangreport::Report();
     before = &OrderTheReport;
     rescue = &OrderLetGoOfTheReport;
   }
-  larecomp::exitfast::EndAfterHang(larecomp::exitfast::kWatchdogExitCode, 2000, before, &OrderAfter, 300, rescue);
+  larecomp::exitfast::EndAfterHang(larecomp::exitfast::kWatchdogExitCode, 2000, before, after, 300, rescue);
 }
 
 int RunLegacyFlush(const char* path) {
@@ -682,6 +713,11 @@ int main(int argc, char** argv) {
         {"report-never-returns", "a report that never returns", "before-never-returns\nrescue\nflush1\nflush3\nafter ran=other\n"},
         {"report-faults", "a capture that faults", "suspend:10\ncapture:fault\nresume:10\nsuspend:11\nresume:11\nreport-returned\nflush1\nflush3\nafter ran=other\n"},
         {"report-stalls", "a capture that never returns, a thread suspended", "suspend:10\ncapture:stalls\nresume:10\nrescue\nflush1\nflush3\nafter ran=other\n"},
+        {"report-throws-int", "a report that throws something that is not a std::exception", "before-throws-int\nflush1\nflush3\nafter ran=other\n"},
+        {"report-and-hook-hang", "a report that never returns and a hook that never returns", "before-never-returns\nrescue\nflush1\nflush3\nhang-start\n"},
+        {"report-rescue-throws", "a report that never returns and a rescue that throws", "before-never-returns\nrescue-throws\nflush1\nflush3\nafter ran=other\n"},
+        {"report-rescue-never-returns", "a report that never returns and a rescue that never returns", "before-never-returns\nrescue-never-returns\nflush1\nflush3\nafter ran=other\n"},
+        {"report-after-throws", "an `after` hook that throws", "before\nflush1\nflush3\nafter-throws\n"},
     };
     for (const Case& c : cases) {
       if (std::strcmp(c.mode, "report-faults") == 0 && !larecomp::guarded::kContainsFaults) {
