@@ -100,6 +100,7 @@
 #include "larecomp_log.h"
 #include "native_call.h"
 #include "scene_runtime.h"
+#include "scene_time.h"
 #include "scene_seed_runtime.h"
 #include "scene_want.h"
 #include "settings/larecomp_settings.h"
@@ -292,7 +293,7 @@ PPCFunc* GuestFn(uint32_t addr) {
 
 bool GamePaused(const uint8_t* base) {
     const uint32_t p = R32(base, kPauseStatePtr);
-    return p != 0 && base[p + 4] != 0 && base[p + 10] == 0;  // the test map_warp.cpp uses
+    return p != 0 && SceneUpdateBlockedByGamePause(base[p + 4] != 0 && base[p + 10] == 0, SceneWorldPauseOwned());
 }
 
 // The player's racer (0 in a menu, the garage, a loading screen, or off a guest thread).

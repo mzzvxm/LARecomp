@@ -52,6 +52,7 @@
 #include "director/director_game.h"
 #include "larecomp_log.h"
 #include "scene_runtime.h"
+#include "scene_time.h"
 #include "larecomp_guest.h"
 
 #if defined(LARECOMP_HAS_GPU)
@@ -117,7 +118,8 @@ PPCFunc* GuestFn(uint32_t addr) {
 
 bool GamePaused(const uint8_t* base) {
     const uint32_t p = R32(base, kPauseStatePtr);
-    return p != 0 && base[p + 4] != 0 && base[p + 10] == 0 && !SceneWorldPauseOwned();  // keep the scene camera live during its own hold
+    const bool paused = p != 0 && base[p + 4] != 0 && base[p + 10] == 0;
+    return SceneUpdateBlockedByGamePause(paused, SceneWorldPauseOwned());  // keep the scene camera live during its own hold
 }
 
 // The player's racer (0 in a menu, the garage, a loading screen).
