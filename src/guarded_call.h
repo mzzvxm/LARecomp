@@ -1,7 +1,7 @@
 #pragma once
 //
-// A call that cannot take the process down with it: a C++ exception that comes out of it is caught, and where the platform has structured exceptions (Windows, built
-// for the Microsoft runtime) so is a fault (an access violation in a stack unwind, a divide by zero). The close watchdog (exit_fast.h) and the thread report
+// A call that cannot take the process down with it: a C++ exception that comes out of it is caught, and where the build has structured exceptions (Windows with the
+// Microsoft compiler, or with Clang when it takes __try, MinGW's included) so is a fault (an access violation in a stack unwind, a divide by zero). The close watchdog (exit_fast.h) and the thread report
 // (hang_report.h) run code on a process that is already hung and that is about to be ended with code 124; a fault in that code must end the call, not the process
 // with a crash code.
 //

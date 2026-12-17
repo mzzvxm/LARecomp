@@ -531,7 +531,7 @@ inline void Run(Ops& ops, Report& report, const Options& options, Sink& sink) {
   }
   {
     LineBuilder line(text, sizeof(text));
-    line.Add("stacks: %d captured, %d not suspended (the report's own thread, the watcher, the watchdog's helper, no capture on this platform), %d failed, %d not reached; capture took %lld ms",
+    line.Add("stacks: %d captured, %d not suspended (the report's own thread, the watcher, the close watchdog's own threads, the helper and the rescue's, or no capture on this platform), %d failed, %d not reached; capture took %lld ms",
              captured, skipped, failed, late, static_cast<long long>(captured_at - started));
     if (resume_failed > 0) line.Add("; %d thread(s) could not be resumed by the report", resume_failed);
     sink.Line(text);
