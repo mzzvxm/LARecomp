@@ -1,12 +1,18 @@
 // A check that needs no game and no driver: which modules the loader's notification pins (driver_module_pin.h).
 // Build: cmake --build <build dir> --target larecomp_driver_module_pin_test, then run it; exit 0 = passed.
 //
-// On Windows, given the path of a real amdihk64.dll as the argument, it also loads and frees that file and checks the module is
-// still mapped (pinned).
+// On Windows the pin itself is tried on any PC: a copy of a small system DLL is made under the pinned name (amdihk64.dll) in a
+// temporary folder and another under a name that is not pinned, and a child process of this program loads and frees them. The
+// pinned name must stay mapped, the other must go, and with the switch off the pinned name must go too. The child is a process of
+// its own so that the folder can be deleted afterwards (a mapped image cannot be). Given the path of a real amdihk64.dll as the
+// argument, the program also does the same with that file, as an extra.
 
 #include <cstdio>
 #include <cstring>
 #include <string>
+#if defined(_WIN32)
+#include <cwchar>
+#endif
 
 #include "driver_module_pin.h"
 
@@ -76,6 +82,94 @@ void TestNamesAndText() {
 
 #if defined(_WIN32)
 
+std::wstring SystemFile(const wchar_t* name) {
+    wchar_t dir[MAX_PATH];
+    const UINT length = GetSystemDirectoryW(dir, MAX_PATH);
+    return std::wstring(dir, length) + L"\\" + name;
+}
+
+bool Mapped(const wchar_t* name) { return GetModuleHandleW(name) != nullptr; }
+
+// In the child: the notification is installed once, the pinned name is loaded and freed with the switch off (it must go), then
+// with it on (it must stay), and a name that is not pinned goes in both cases.
+int ChildChecks(const std::wstring& folder) {
+    larecomp::driver_pin::Install();
+    larecomp::driver_pin::Install();  // twice is the same as once
+    const std::wstring pinned_file = folder + L"\\amdihk64.dll";
+    const std::wstring other_file = folder + L"\\notpinned.dll";
+
+    larecomp::driver_pin::SetEnabled(false);
+    HMODULE off = LoadLibraryW(pinned_file.c_str());
+    CHECK(off != nullptr);
+    if (off) {
+        FreeLibrary(off);
+        CHECK(!Mapped(L"amdihk64.dll"));  // the switch is off: the helper leaves as the driver wants
+        const std::string line = larecomp::driver_pin::Describe();
+        CHECK(line.find("pin is off") != std::string::npos);
+        CHECK(line.find("loaded by the graphics driver 1 time(s), unloaded 1; not pinned") != std::string::npos);
+    }
+
+    larecomp::driver_pin::SetEnabled(true);
+    HMODULE on = LoadLibraryW(pinned_file.c_str());
+    CHECK(on != nullptr);
+    if (on) {
+        FreeLibrary(on);
+        CHECK(Mapped(L"amdihk64.dll"));  // pinned: it stays
+        const std::string line = larecomp::driver_pin::Describe();
+        std::printf("%s\n", line.c_str());
+        CHECK(line.find("loaded by the graphics driver 2 time(s), unloaded 1; pinned") != std::string::npos);
+        CHECK(line.find("still mapped") != std::string::npos && line.find("pin is off") == std::string::npos);
+        // Loading it again takes the mapping that is there: no second notification, nothing unloads.
+        HMODULE again = LoadLibraryW(pinned_file.c_str());
+        CHECK(again != nullptr && again == on);
+        if (again) FreeLibrary(again);
+        CHECK(Mapped(L"amdihk64.dll"));
+    }
+
+    HMODULE other = LoadLibraryW(other_file.c_str());
+    CHECK(other != nullptr);
+    if (other) {
+        FreeLibrary(other);
+        CHECK(!Mapped(L"notpinned.dll"));
+    }
+    std::printf("child: %d checks, %d failed\n", g_checks, g_failed);
+    return g_failed == 0 ? 0 : 1;
+}
+
+// In the parent: the folder, the two copies, the child, the clean-up. Returns the child's exit code, or -1 when it could not run.
+int RunChild(const wchar_t* self) {
+    wchar_t temp[MAX_PATH];
+    const DWORD temp_length = GetTempPathW(MAX_PATH, temp);
+    wchar_t folder[MAX_PATH * 2];
+    std::swprintf(folder, sizeof(folder) / sizeof(folder[0]), L"%.*ls" L"larecomp_pin_test_%lu_%llu", static_cast<int>(temp_length), temp,
+                  static_cast<unsigned long>(GetCurrentProcessId()), static_cast<unsigned long long>(GetTickCount64()));
+    CHECK(CreateDirectoryW(folder, nullptr) != 0);
+    const std::wstring pinned_file = std::wstring(folder) + L"\\amdihk64.dll";
+    const std::wstring other_file = std::wstring(folder) + L"\\notpinned.dll";
+    const bool copied = CopyFileW(SystemFile(L"msimg32.dll").c_str(), pinned_file.c_str(), FALSE) &&
+                        CopyFileW(SystemFile(L"tzres.dll").c_str(), other_file.c_str(), FALSE);
+    CHECK(copied);
+    int code = -1;
+    if (copied) {
+        std::wstring command = L"\"" + std::wstring(self) + L"\" --child \"" + folder + L"\"";
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION process{};
+        if (CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process)) {
+            WaitForSingleObject(process.hProcess, 60000);
+            DWORD exit_code = 1;
+            GetExitCodeProcess(process.hProcess, &exit_code);
+            code = static_cast<int>(exit_code);
+            CloseHandle(process.hThread);
+            CloseHandle(process.hProcess);
+        }
+    }
+    DeleteFileW(pinned_file.c_str());
+    DeleteFileW(other_file.c_str());
+    RemoveDirectoryW(folder);
+    return code;
+}
+
 // The extra: a real driver helper, if one was named on the command line, loaded and freed in this process.
 void RealHelperCheck(const char* path) {
     larecomp::driver_pin::Install();
@@ -96,13 +190,24 @@ void RealHelperCheck(const char* path) {
 }  // namespace
 
 int main(int argc, char** argv) {
+#if defined(_WIN32)
+    if (argc > 2 && std::strcmp(argv[1], "--child") == 0) {
+        // The folder is the quoted rest of the command line RunChild made (the narrow argv would lose a non-ASCII user name).
+        const std::wstring command = GetCommandLineW();
+        const size_t at = command.find(L"--child \"");
+        if (at == std::wstring::npos || command.size() < at + 11) return 2;
+        return ChildChecks(command.substr(at + 9, command.size() - (at + 9) - 1));
+    }
+#endif
     TestNamesAndText();
 #if defined(_WIN32)
-    if (argc > 1) {
-        RealHelperCheck(argv[1]);
-    } else {
-        std::printf("no amdihk64.dll path given: the pin itself was not tried\n");
-    }
+    wchar_t self[MAX_PATH * 2];
+    const DWORD self_length = GetModuleFileNameW(nullptr, self, static_cast<DWORD>(sizeof(self) / sizeof(self[0])));
+    CHECK(self_length > 0 && self_length < sizeof(self) / sizeof(self[0]));
+    const int child = RunChild(self);
+    std::printf("pin check in a child process: exit %d\n", child);
+    CHECK(child == 0);
+    if (argc > 1) RealHelperCheck(argv[1]);
 #else
     (void)argc;
     (void)argv;
