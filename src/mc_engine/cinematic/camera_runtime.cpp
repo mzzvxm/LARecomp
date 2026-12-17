@@ -53,6 +53,7 @@
 #include "larecomp_log.h"
 #include "scene_runtime.h"
 #include "scene_time.h"
+#include "mc_engine/menus/pause_menu.h"
 #include "larecomp_guest.h"
 
 #if defined(LARECOMP_HAS_GPU)
@@ -119,7 +120,7 @@ PPCFunc* GuestFn(uint32_t addr) {
 bool GamePaused(const uint8_t* base) {
     const uint32_t p = R32(base, kPauseStatePtr);
     const bool paused = p != 0 && base[p + 4] != 0 && base[p + 10] == 0;
-    return SceneUpdateBlockedByGamePause(paused, SceneWorldPauseOwned());  // keep the scene camera live during its own hold
+    return SceneUpdateBlockedByGamePause(paused, SceneWorldPauseOwned(), PauseMenuOpen());  // leave the game's pause-menu view alone
 }
 
 // The player's racer (0 in a menu, the garage, a loading screen).

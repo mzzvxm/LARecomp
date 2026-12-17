@@ -44,6 +44,7 @@
 #include "../native_call.h"
 #include "../scene_runtime.h"
 #include "../scene_time.h"
+#include "mc_engine/menus/pause_menu.h"
 #include "../spots.h"
 #include "command.h"
 #include "director_game.h"
@@ -91,7 +92,7 @@ float RF(const uint8_t* base, uint32_t ea) {
 bool GamePaused(const uint8_t* base) {
     const uint32_t p = R32(base, kPauseStatePtr);
     const bool paused = p != 0 && base[p + 4] != 0 && base[p + 10] == 0;
-    return SceneUpdateBlockedByGamePause(paused, SceneWorldPauseOwned());
+    return SceneUpdateBlockedByGamePause(paused, SceneWorldPauseOwned(), PauseMenuOpen());
 }
 
 // The scene camera's own rig, evaluated the way camera_runtime.cpp's hook does, to know what the scene's camera shows (see NoteCameraHook).
