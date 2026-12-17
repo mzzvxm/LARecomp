@@ -385,6 +385,16 @@ int RunCloseThreadIds(const char* mode, const char* path) {
 
 // The report's thread cannot be started: `before` is skipped (it never runs on the helper), the hooks run, and `after` is told.
 void OrderAfterSaysSkipped(const larecomp::exitfast::Report& report) { AppendOrder(report.before_skipped ? "after skipped=1" : "after skipped=0"); }
+// The allocation of the helper's shared state is refused (the first allocation of EndAfterHang, in the main thread): there is no helper, no hook runs, and the process still ends
+// at once with the watchdog's status, not with the crash status of an exception that left a noexcept-like path.
+int RunSharedRefused(const char* path) {
+  g_order_path = path;
+  StartWatchdog();
+  larecomp::exitfast::AddFlush("one", &OrderFlush1);
+  t_fail_next_allocation = true;
+  larecomp::exitfast::EndAfterHang(larecomp::exitfast::kWatchdogExitCode, 2000, &OrderBefore, &OrderAfterSaysSkipped, 300, &OrderRescue);
+}
+
 int RunBeforeRefused(const char* path) {
   g_order_path = path;
   StartWatchdog();
@@ -810,6 +820,7 @@ int main(int argc, char** argv) {
   if (argc >= 3 && std::strncmp(argv[1], "report-", 7) == 0) return RunReportFails(argv[1], argv[2]);
   if (argc >= 3 && std::strncmp(argv[1], "ids-", 4) == 0) return RunCloseThreadIds(argv[1], argv[2]);
   if (argc >= 3 && std::strcmp(argv[1], "before-refused") == 0) return RunBeforeRefused(argv[2]);
+  if (argc >= 3 && std::strcmp(argv[1], "shared-refused") == 0) return RunSharedRefused(argv[2]);
 #if defined(_WIN32)
   if (argc >= 3 && std::strcmp(argv[1], "helper-frozen") == 0) return RunHelperFrozen(argv[2]);
 #endif
@@ -952,6 +963,14 @@ int main(int argc, char** argv) {
     std::printf("the report's thread refused: status %d, text '%s'\n", status, Strip(ReadAll(refused_path)).c_str());
     CHECK(status == larecomp::exitfast::kWatchdogExitCode);
     CHECK(Strip(ReadAll(refused_path)) == "flush1\nafter skipped=1\n");  // `before` ("before") never ran, on the helper or anywhere
+  }
+  // the helper's shared state cannot be allocated: no helper, so no hook runs, and the process ends at once with the watchdog's status
+  {
+    const std::string shared_path = file("shared-refused.txt");
+    const int status = Spawn(argv[0], "shared-refused", shared_path);
+    std::printf("the helper's shared state refused: status %d, text '%s'\n", status, Strip(ReadAll(shared_path)).c_str());
+    CHECK(status == larecomp::exitfast::kWatchdogExitCode);
+    CHECK(Strip(ReadAll(shared_path)).empty());
   }
 #if defined(_WIN32)
   // a helper that is stopped for good: the process ends at the watcher's bound (700 ms), with the watchdog's status, and the hook behind it never ran
