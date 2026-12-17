@@ -124,6 +124,12 @@ double WorldTimeAt(const Scene& scene, double t, double step) {
     return world;
 }
 
+double PathWorldTimeAt(const Scene& scene, double t, double fixed_step, bool pinned) {
+    double sample_t = pinned && fixed_step > 0.0 ? t + fixed_step : t;
+    if (scene.Duration() >= 0.0) sample_t = std::min(sample_t, scene.Duration());
+    return WorldTimeAt(scene, sample_t);
+}
+
 ScrubInfo ScrubbableAt(const Scene& scene, double t) {
     ScrubInfo info;
     std::vector<std::string> why;
