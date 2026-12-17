@@ -26,7 +26,7 @@ struct Lane {
   std::atomic<uint64_t> frame{0};
   std::atomic<mach_port_t> port{MACH_PORT_NULL};
 };
-struct Sample { std::array<uint64_t, 16> pc{}; size_t count = 0; uint64_t time_us = 0; };
+struct Sample { std::array<uint64_t, 16> pc{}; size_t count = 0; uint64_t time_us = 0; int run_state = 0; };
 struct History { uint64_t generation = 0; bool reported = false; size_t count = 0; std::array<Sample, 8> samples{}; };
 struct State {
   Lane lanes[2];
@@ -43,12 +43,13 @@ uint64_t WallUs() {
   auto& t = Get().timebase;
   return mach_absolute_time() * t.numer / t.denom / 1000;
 }
-bool CpuUs(mach_port_t port, uint64_t& result) {
+bool CpuUs(mach_port_t port, uint64_t& result, int* run_state = nullptr) {
   thread_basic_info_data_t info{};
   mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
   if (thread_info(port, THREAD_BASIC_INFO, reinterpret_cast<thread_info_t>(&info), &count) != KERN_SUCCESS) return false;
   result = uint64_t(info.user_time.seconds + info.system_time.seconds) * 1000000 +
            info.user_time.microseconds + info.system_time.microseconds;
+  if (run_state) *run_state = info.run_state;
   return true;
 }
 
@@ -89,7 +90,7 @@ void Report(const char* name, uint64_t frame, uint64_t cpu, const History& histo
         line += std::format(" 0x{:x}", sample.pc[j]);
       }
     }
-    REXLOG_INFO("[hitch stack] {} frame={} sample_us={}{}", name, frame, sample.time_us, line);
+    REXLOG_INFO("[hitch stack] {} frame={} sample_us={} run_state={}{}", name, frame, sample.time_us, sample.run_state, line);
   }
 }
 
@@ -109,8 +110,11 @@ void Run() {
       if (h.generation != seq) { h = {}; h.generation = seq; }
       if (h.reported || WallUs() - start < 40000) continue;
       uint64_t cpu = 0;
-      if (!CpuUs(port, cpu) || cpu < base || !ShouldCapture(WallUs() - start, cpu - base)) continue;
+      int run_state = 0;
+      const uint64_t wall = WallUs() - start;
+      if (!CpuUs(port, cpu, &run_state) || cpu < base || !ShouldCapture(wall, cpu - base)) continue;
       Sample sample = Capture(port);
+      sample.run_state = run_state;  // Read before suspending the thread.
       if (lane.generation.load(std::memory_order_acquire) != seq) continue;
       if (sample.count) {
         if (h.count == h.samples.size()) {
@@ -119,7 +123,10 @@ void Run() {
         }
         h.samples[h.count++] = sample;
       }
-      if (cpu - base >= kThresholdUs) { h.reported = true; Report(i == 0 ? "render" : "guest", frame, cpu - base, h); }
+      if (sample.count && (cpu - base >= kThresholdUs || wall >= kThresholdUs)) {
+        h.reported = true;
+        Report(i == 0 ? "render" : "guest", frame, cpu - base, h);
+      }
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
@@ -155,6 +162,9 @@ __attribute__((noinline)) void PlantedBusyWait() {
   const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(150);
   while (std::chrono::steady_clock::now() < end) std::atomic_signal_fence(std::memory_order_seq_cst);
 }
+__attribute__((noinline)) void PlantedSleep() {
+  std::this_thread::sleep_for(std::chrono::milliseconds(150));
+}
 }  // namespace
 
 void Start() {
@@ -175,7 +185,12 @@ void RenderFrame(uint64_t frame) {
   if (!g_enabled.load(std::memory_order_relaxed)) return;
   Begin(0, frame);
   const auto n = larecomp::settings::mcla_gpu_metal_hitch_plant.Get();
-  if (Get().running.load(std::memory_order_relaxed) && n > 0 && frame % uint64_t(n) == 0) PlantedBusyWait();
+  if (!Get().running.load(std::memory_order_relaxed) || n == 0) return;
+  const auto period = uint64_t(n < 0 ? -int64_t(n) : int64_t(n));
+  if (frame % period == 0) {
+    if (n > 0) PlantedBusyWait();
+    else PlantedSleep();
+  }
 }
 void BeginGuest() {
   if (!g_guest_active && g_enabled.load(std::memory_order_relaxed)) {

@@ -222,7 +222,8 @@ void TestPipelineWarmup() {
 void TestMetalSlowPass() {
   using mcla::gpu::metal_hitch_sampler::ShouldCapture;
   CHECK(!ShouldCapture(39999, 30000));
-  CHECK(!ShouldCapture(100000, 29999));
+  CHECK(!ShouldCapture(99999, 29999));
+  CHECK(ShouldCapture(100000, 0));
   CHECK(ShouldCapture(40000, 30000));
   using mcla::gpu::metal_hitch_sampler::ShouldReportFrame;
   CHECK(!ShouldReportFrame(99999));
