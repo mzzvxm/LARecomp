@@ -143,9 +143,6 @@ constexpr uint32_t kPlayerValidFn = 0x821E80F8;       // (playerMgr, index) -> b
 constexpr uint32_t kPlayerRacerFn = 0x822A3998;       // (playerMgr, index) -> racer
 constexpr uint32_t kPlayerSweep = 4;
 constexpr uint32_t kPauseRequestFn = 0x822D26D0;  // queues a request on the pause manager
-constexpr uint32_t kRequestPauseOnly = 7;
-constexpr uint32_t kRequestResumeOnly = 8;
-constexpr uint32_t kRequestFrameAdvance = 6;
 
 WorldPauseLease g_world_pause;
 bool g_world_pause_warned = false;
@@ -192,7 +189,7 @@ bool EnginePaused(const uint8_t* base) {
 }
 
 bool GamePaused(const uint8_t* base) {
-    return EnginePaused(base) && !g_world_pause.Owns();
+    return SceneUpdateBlockedByGamePause(EnginePaused(base), g_world_pause.Owns());
 }
 
 void ReconcileWorldPause(bool enabled, bool wants_hold, bool game_paused, int pending_steps, const uint8_t* base) {
@@ -225,9 +222,9 @@ void ReconcileWorldPause(bool enabled, bool wants_hold, bool game_paused, int pe
     }
     uint32_t code = 0;
     switch (request) {
-        case WorldPauseRequest::kPauseOnly: code = kRequestPauseOnly; break;
-        case WorldPauseRequest::kResumeOnly: code = kRequestResumeOnly; break;
-        case WorldPauseRequest::kFrameAdvance: code = kRequestFrameAdvance; break;
+        case WorldPauseRequest::kPauseOnly:
+        case WorldPauseRequest::kResumeOnly:
+        case WorldPauseRequest::kFrameAdvance: code = PauseManagerCode(request); break;
         case WorldPauseRequest::kNone: return;
     }
     larecomp::guest::Call<void>(fn, manager, code);

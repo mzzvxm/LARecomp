@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdint>
 
 namespace mc::cinematic {
 
@@ -41,6 +42,21 @@ struct SceneHoldState {
 };
 
 enum class WorldPauseRequest { kNone, kPauseOnly, kResumeOnly, kFrameAdvance };
+
+inline constexpr bool SceneUpdateBlockedByGamePause(bool manager_paused, bool scene_owns_pause) {
+    return manager_paused && !scene_owns_pause;
+}
+
+// The Director owns the pause manager's latch without running the game's pause-menu callbacks.
+constexpr uint32_t PauseManagerCode(WorldPauseRequest request) {
+    switch (request) {
+        case WorldPauseRequest::kPauseOnly: return 7;
+        case WorldPauseRequest::kResumeOnly: return 8;
+        case WorldPauseRequest::kFrameAdvance: return 6;
+        case WorldPauseRequest::kNone: return 0;
+    }
+    return 0;
+}
 
 // Tracks only pause requests owned by the scene runner. The game's pause flag remains authoritative when another system owns it.
 class WorldPauseLease {
