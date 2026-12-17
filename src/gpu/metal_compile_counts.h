@@ -36,13 +36,17 @@ inline Counts Difference(const Counts& newer, const Counts& older) {
   return result;
 }
 
-// Only advance when a frame was actually recorded. In particular, work done
-// before the first present belongs to the next row, not to a missing token.
+// Only advance when a frame was actually written. Snapshots from late or
+// generated presentations must not move a cumulative counter backwards.
 class FrameRecorder {
  public:
   template <typename Store>
   void Frame(const Counts& total, Store store) {
-    if (store(Difference(total, previous_))) previous_ = total;
+    Counts current{};
+    for (size_t i = 0; i < current.size(); ++i) {
+      current[i] = total[i] > previous_[i] ? total[i] : previous_[i];
+    }
+    if (store(Difference(current, previous_))) previous_ = current;
   }
 
   template <typename Log>
