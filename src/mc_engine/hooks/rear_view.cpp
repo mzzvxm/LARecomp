@@ -122,9 +122,12 @@
 #include "gpu/mirror_draws.h"
 #include "gpu/mirror_view_link.h"
 #include "mc_engine/camera/camera_look.h"
+#include "mc_engine/cinematic/scene_runtime.h"
+#include "mc_engine/cinematic/scene_time.h"
 #include "mc_engine/cinematic/capture_mode.h"
 #include "mc_engine/camera/final_camera.h"
 #include "mc_engine/input/adaptive_triggers.h"
+#include "mc_engine/menus/pause_menu.h"
 #include "rear_view_cheap.h"
 #include "rear_view_shared.h"
 #if defined(LARECOMP_HAS_GPU)
@@ -389,7 +392,9 @@ static bool g_frame_held = false;                     // this frame is a held on
 static std::atomic<bool> g_form_visible{true};
 
 static bool CabinCameraActive() {
-    return !larecomp::triggers::IsGamePaused() && mc::final_camera::PlayerCarCabin();
+    const bool paused = mc::cinematic::SceneUpdateBlockedByGamePause(
+        larecomp::triggers::IsGamePaused(), mc::cinematic::SceneWorldPauseOwned(), PauseMenuOpen());
+    return !paused && mc::final_camera::PlayerCarCabin();
 }
 
 static uint32_t CabinEyeRequest() {

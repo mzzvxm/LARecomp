@@ -731,6 +731,8 @@ void TestPauseControl() {
     Check(SceneUpdateBlockedByGamePause(true, false), "a game-owned pause still blocks scene updates");
     Check(SceneUpdateBlockedByGamePause(true, true, true), "an open pause menu takes control of the scene camera and transport");
     Check(!SceneUpdateBlockedByGamePause(false, false), "an unpaused manager allows scene updates");
+    Check(!SceneUpdateBlockedByGamePause(true, true, false) && SceneUpdateBlockedByGamePause(true, true, true),
+          "the cockpit mirror keeps its cabin view under the Director lease and respects the game menu");
 
     SceneHoldState hold;
     hold.Hold(true, true);
