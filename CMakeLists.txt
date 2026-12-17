@@ -838,19 +838,6 @@ target_include_directories(larecomp_title_memory_test PRIVATE src)
 add_executable(larecomp_mod_paths_test EXCLUDE_FROM_ALL
     src/mc_engine/modloader/mod_paths_test.cpp)
 
-# What the game maps of a resource flag (src/mc_engine/modloader/rsc5_placement.h: the chunks its table holds for each segment, and the sizes it
-# maps in full), that the sizes the encoder and the packer write are ones it maps in full, and how the fixup log reads the game's chunk table
-# (src/mc_engine/modloader/fixup_table.h), have a check that needs no game. `--plant NAME` (chunk-per-bit, old-encoder, old-build,
-# old-logger) runs it on a wrong version of one of them and must fail:
-#   cmake --build <build dir> --target larecomp_rsc5_placement_test, then run <build dir>/larecomp_rsc5_placement_test (exit 0 = passed).
-add_executable(larecomp_rsc5_placement_test EXCLUDE_FROM_ALL
-    src/mc_engine/modloader/rsc5_placement_test.cpp
-    src/mc_engine/modloader/rsc5.cpp
-    src/mc_engine/modloader/lzx_encode.cpp
-    src/mc_engine/modloader/objmesh.cpp
-    src/mc_engine/modloader/texture.cpp)
-target_include_directories(larecomp_rsc5_placement_test PRIVATE src/mc_engine/modloader)
-
 # What LARecomp does with each option of the command line (src/settings/cli_rules.h: which options the SDK keeps, which setting
 # belongs to a driver that is not loaded this run, what a name nothing knows costs) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_cli_rules_test, then run <build dir>/larecomp_cli_rules_test (exit 0 = passed).
@@ -1547,6 +1534,28 @@ else()
     set_source_files_properties(src/mc_engine/modloader/xcompress.cpp PROPERTIES
         INCLUDE_DIRECTORIES "${LARECOMP_MSPACK_DIR}")
     target_link_libraries(larecomp PRIVATE larecomp_mspack)
+
+    # What the game maps of a resource flag (src/mc_engine/modloader/rsc5_placement.h: the chunks its table holds for each segment, and the sizes it
+    # maps in full), that the sizes the encoder and the packer write are ones it maps in full, how the fixup log reads the game's chunk table
+    # (fixup_table.h), and the mod loader's repair of a resource the game would map short (placement_repair.h, with the writer's resource gate in
+    # rpf3.cpp), have a check that needs no game. `--plant NAME` (chunk-per-bit, old-encoder, old-build, old-logger, repair-flag, repair-front) runs
+    # it on a wrong version of one of them and must fail. It builds the LZX decoder the way larecomp does, from the same source, here and not
+    # beside the other tests because the decoder's folder is only known in this block:
+    #   cmake --build <build dir> --target larecomp_rsc5_placement_test, then run <build dir>/larecomp_rsc5_placement_test (exit 0 = passed).
+    add_executable(larecomp_rsc5_placement_test EXCLUDE_FROM_ALL
+        src/mc_engine/modloader/rsc5_placement_test.cpp
+        src/mc_engine/modloader/placement_repair.cpp
+        src/mc_engine/modloader/rsc5.cpp
+        src/mc_engine/modloader/rpf3.cpp
+        src/mc_engine/modloader/aes256.cpp
+        src/mc_engine/modloader/lzx_encode.cpp
+        src/mc_engine/modloader/objmesh.cpp
+        src/mc_engine/modloader/texture.cpp
+        src/mc_engine/modloader/xcompress.cpp
+        "${LARECOMP_MSPACK_DIR}/lzxd.c")
+    target_include_directories(larecomp_rsc5_placement_test PRIVATE src/mc_engine/modloader)
+    set_source_files_properties("${LARECOMP_MSPACK_DIR}/lzxd.c" PROPERTIES
+        INCLUDE_DIRECTORIES "${LARECOMP_MSPACK_DIR}" COMPILE_OPTIONS "-w")
     endif()
 
     # No GTK: the ISO installer and the save importer ask the SDK's file dialog (SDL3's: the xdg desktop portal, then zenity) on Linux and show a

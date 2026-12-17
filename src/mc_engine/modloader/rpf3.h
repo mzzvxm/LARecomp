@@ -26,6 +26,8 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <utility>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -138,6 +140,22 @@ struct Rpf3Step {
     bool found = false;  // reads only
 };
 
+// What an Add did: whether the entry was kept and, when it was, the flag and the
+// payload size it was kept with (a resource gate may have changed both).
+struct Rpf3Added {
+    bool added = false;
+    uint32_t flag = 0;
+    uint64_t size = 0;
+    explicit operator bool() const { return added; }
+};
+
+// Looks at every resource (a flag with bit 31 set) before the writer keeps it, at
+// the one point they all go through: Add, AddHashed and Replace. It may change
+// the payload and the flag (a repaired resource) and returns false to leave the
+// entry out. `path` is the entry's archive path.
+using Rpf3ResourceGate = std::function<bool(const std::string& path, std::vector<uint8_t>& data,
+                                            uint32_t& flag, uint32_t resource_type)>;
+
 // Builds a fresh archive from a set of resource files held in memory.
 class Rpf3Writer {
  public:
@@ -145,15 +163,20 @@ class Rpf3Writer {
     // payload the engine will stream: for an uncompressed resource that is the
     // virtual segment followed by the physical segment, and `flag` must have
     // bit30 clear.
-    void Add(std::string path, std::vector<uint8_t> data, uint32_t flag, uint32_t resource_type);
+    Rpf3Added Add(std::string path, std::vector<uint8_t> data, uint32_t flag, uint32_t resource_type);
 
     // The same, for a file whose name is not known -- only the hash the shipped
     // archive filed it under. The last component of `path` is a label: it has
     // to be unique within its directory and is never hashed, `name_hash` is
     // written into the entry instead. Anything that looks the file up by name
     // therefore finds it exactly as it found the original.
-    void AddHashed(std::string path, uint32_t name_hash, std::vector<uint8_t> data, uint32_t flag,
-                   uint32_t resource_type);
+    Rpf3Added AddHashed(std::string path, uint32_t name_hash, std::vector<uint8_t> data,
+                        uint32_t flag, uint32_t resource_type);
+
+    // Every resource added from now on passes through `gate` first (see
+    // Rpf3ResourceGate). A plain file never does, nor does AddFromFile, which
+    // only holds plain files.
+    void SetResourceGate(Rpf3ResourceGate gate) { gate_ = std::move(gate); }
 
     // The same, for a payload that is already a file on disk and goes in
     // unchanged. It is copied straight from `source` into the archive at Write
@@ -188,7 +211,8 @@ class Rpf3Writer {
     // goes in from disk, that garage. lines add to. False when there is none.
     bool Read(std::string_view path, std::vector<uint8_t>& out) const;
     // Replaces that payload and its flag; an entry copied from disk is held in
-    // memory from then on. False when there is nothing to replace.
+    // memory from then on. False when there is nothing to replace, or when the
+    // resource gate leaves the new payload out (the old one stays).
     bool Replace(std::string_view path, std::vector<uint8_t> data, uint32_t flag);
     // Write refuses the whole archive when two entries share a path, so this
     // keeps the first entry of every path (compared without regard to case)
@@ -215,8 +239,16 @@ class Rpf3Writer {
         uint64_t payload_size() const { return on_disk() ? source_size : data.size(); }
     };
 
+    // Runs the resource gate on a resource; true when there is none or it keeps the entry.
+    bool PassesGate(const std::string& path, std::vector<uint8_t>& data, uint32_t& flag,
+                    uint32_t resource_type) const {
+        if (!gate_ || (flag & 0x80000000u) == 0) return true;
+        return gate_(path, data, flag, resource_type);
+    }
+
     std::vector<PendingFile> files_;
     std::vector<Rpf3Step>* journal_ = nullptr;
+    Rpf3ResourceGate gate_;
 };
 
 }  // namespace mc::modloader
