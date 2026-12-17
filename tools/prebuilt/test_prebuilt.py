@@ -454,6 +454,20 @@ class Fixture(unittest.TestCase):
         with patch('checks.subprocess.run', side_effect=fake_run):
             checks.check_bitcode_paths(archive, ['member.o'], 'llvm-ar', 'llvm-dis')
 
+    def test_bitcode_member_disassembly_ignores_binary_blob_with_path_like_bytes(self):
+        archive = self.root / 'archive.a'
+        archive.write_bytes(b'archive')
+        text = br'@.shader = c"DXBC\2Fxi\2F\06A\00"' + b'\n'
+
+        def fake_run(command, cwd, **kwargs):
+            if command[1] == 'xN':
+                (Path(cwd) / command[4]).write_bytes(b'BC\xc0\xde')
+                return subprocess.CompletedProcess(command, 0, stdout=b'', stderr=b'')
+            return subprocess.CompletedProcess(command, 0, stdout=text, stderr=b'')
+
+        with patch('checks.subprocess.run', side_effect=fake_run):
+            checks.check_bitcode_paths(archive, ['member.o'], 'llvm-ar', 'llvm-dis')
+
     def test_native_archive_member_scans_printable_paths_without_disassembly(self):
         archive = self.root / 'archive.a'
         archive.write_bytes(b'archive')
