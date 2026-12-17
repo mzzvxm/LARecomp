@@ -307,7 +307,7 @@ inline bool IsCloseThread(uint32_t tid) {
 // If the helper is stuck, the watcher ends the process anyway, with what was done up to then.
 // A hook the hung thread is running right now is not run again and not waited for (RunFlushes marks a hook as taken before it calls it, and holds no lock
 // during the call); the hooks behind it do run. The note hook does NOT run: "Process exiting normally" would say the opposite of what happened.
-// If the helper cannot be started the process ends at once.
+// If the helper cannot be started (its shared state included) the process ends at once.
 //
 // WHY `before` HAS A THREAD AND A BOUND OF ITS OWN. `before` writes the thread report, which suspends other threads, reads their registers and takes locks (the
 // loader's, dbghelp's, the heap's), and a report that throws, faults or waits for a lock the stuck thread holds must not cost the flush hooks behind it, nor the
@@ -322,9 +322,9 @@ inline bool IsCloseThread(uint32_t tid) {
 // `start` makes the threads of `before` and `rescue` (detail::StartDetached; a test passes one that refuses).
 template <class Start>
 [[noreturn]] inline void EndAfterHangWith(Start start, int code, int max_ms, Hook before, void (*after)(const Report&), int before_ms, Hook rescue) {
-  auto* shared = new detail::HangShared();
   const int before_wait_ms = before_ms >= 0 ? before_ms : max_ms / 2;
   try {
+    auto* shared = new detail::HangShared();  // inside the try as well: an allocation that fails is a helper that was not started, and the process ends at once
     std::thread([shared, before, after, before_wait_ms, rescue, start]() {
       detail::g_close_threads.helper.store(detail::ThisThreadId(), std::memory_order_release);
       bool before_started = true;
