@@ -456,6 +456,12 @@ HitBuildResult BuildCityHitPack(const HitBuildRequest& request, ProgressSink* si
       return fail(error);
     lod_shader_instances = shaders.size();
     for (uint32_t i = 0; i < count; ++i) {
+      // Nothing is on disk yet: a close that comes here costs only this loop (the zstd pass over every far blob).
+      if (sink.Cancelled()) {
+        result.cancelled = true;
+        result.seconds = SecondsSince(started);
+        return result;
+      }
       const SectorRecord& rec = base.sector(i);
       std::string problem;
       bool has_blob = false;
@@ -649,6 +655,13 @@ HitBuildResult BuildCityHitPack(const HitBuildRequest& request, ProgressSink* si
     result.seconds = SecondsSince(started);
     return result;
   }
+  // A close that came after the last sector's check (the loop looks once per sector): the same way out, before the head and the copy.
+  if (sink.Cancelled()) {
+    discard_body();
+    result.cancelled = true;
+    result.seconds = SecondsSince(started);
+    return result;
+  }
   if (writing) {
     body.flush();
     if (!body) {
@@ -738,13 +751,20 @@ HitBuildResult BuildCityHitPack(const HitBuildRequest& request, ProgressSink* si
     bool ok = bool(out) && bool(in) && WriteAll(out, head.bytes().data(), head.size());
     std::vector<char> buffer(size_t(4) << 20);
     uint64_t left = body_pos;
+    bool cancelled = false;
     while (ok && left != 0) {
+      // The longest step that does not end with a sector: the whole body, a chunk at a time. The game runs this build at a low disk priority, so a close that comes
+      // here would otherwise wait for all of the copy.
+      if (sink.Cancelled()) {
+        cancelled = true;
+        break;
+      }
       const size_t chunk = size_t(std::min<uint64_t>(left, buffer.size()));
       in.read(buffer.data(), std::streamsize(chunk));
       ok = size_t(in.gcount()) == chunk && WriteAll(out, buffer.data(), chunk);
       left -= chunk;
     }
-    if (ok) {
+    if (ok && !cancelled) {
       out.flush();
       ok = bool(out);
     }
@@ -752,6 +772,12 @@ HitBuildResult BuildCityHitPack(const HitBuildRequest& request, ProgressSink* si
     in.close();
     std::error_code ec;
     std::filesystem::remove(body_path, ec);
+    if (cancelled) {
+      std::filesystem::remove(temp_path, ec);
+      result.cancelled = true;
+      result.seconds = SecondsSince(started);
+      return result;
+    }
     if (!ok) {
       std::filesystem::remove(temp_path, ec);
       return fail("the hit file could not be written completely (disk full?)");
