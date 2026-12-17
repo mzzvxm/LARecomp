@@ -6,6 +6,7 @@
 #include "env_hold_link.h"
 
 #include "cpu_timing.h"
+#include "driver_module_pin.h"
 #include "os/process_uptime.h"
 
 #include "mc_engine/cinematic/capture_mode.h"
@@ -686,6 +687,10 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
               batch_draws_ ? "a batch every " + std::to_string(batch_draws_) + " draws"
                            : std::string("one submission per guest frame"),
               release_early_ ? (check_release_ ? "early, checked" : "early") : "after the present");
+  // The adapters were probed before the device was made: say what the driver left mapped (an ordinary thread, not the loader's).
+  if (const std::string helper = larecomp::driver_pin::Describe(); !helper.empty()) {
+    REXLOG_INFO("[gpu] {}", helper);
+  }
   return true;
 }
 
