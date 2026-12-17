@@ -82,6 +82,20 @@ void TestMetalCompileCounts() {
   for (int i = 0; i < 1000; ++i) counter.Completed(Kind::kShader);
   worker.join();
   CHECK(Difference(counter.Read(), first) == (Counts{2000, 0, 1}));
+
+  Counter frames;
+  Counts previous{}, recorded{};
+  for (int i = 0; i < 4; ++i) {
+    if (i == 1) frames.Completed(Kind::kShader);
+    if (i == 2) frames.Completed(Kind::kGraphics);
+    if (i == 3) frames.Completed(Kind::kCompute);
+    const auto total = frames.Read();
+    const auto frame = Difference(total, previous);
+    for (size_t j = 0; j < recorded.size(); ++j) recorded[j] += frame[j];
+    previous = total;
+  }
+  CHECK(recorded == frames.Read());
+  CHECK(recorded == (Counts{1, 1, 1}));
 }
 
 void TestMetalTimestamp(bool bad_scale) {
