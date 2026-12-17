@@ -256,7 +256,7 @@ struct SnapTransport {
     double fps = 0;             // the scene's header fps, 0 = not given
     double step = 0;            // the fixed step in seconds when one is in force, else 0
     bool paused = false;        // the transport holds the clock (pause, or a seek)
-    bool frozen = false;        // the scene runner has paused simulation through the game's pause manager
+    bool frozen = false;        // the scene runner has paused simulation through the game's full pause request
     uint64_t frame = 0;         // updates the Director has seen
     std::string mode = "realtime";  // "fixed" when a fixed step is in force
     bool scrubbable = true;     // a seek is exact: no brain car, traffic or peds in the scene
