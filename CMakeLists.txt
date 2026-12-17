@@ -969,6 +969,13 @@ add_executable(larecomp_close_watchdog_test EXCLUDE_FROM_ALL
     src/close_watchdog_test.cpp)
 target_include_directories(larecomp_close_watchdog_test PRIVATE src)
 
+# The steps of a close that the watchdog's report names (src/close_phases.h: their order, names and keys, forward-only, and the blocker of the hidden setting
+# mcla_hang_close_at) have a check that needs no game:
+#   cmake --build <build dir> --target larecomp_close_phases_test, then run <build dir>/larecomp_close_phases_test (exit 0 = passed).
+add_executable(larecomp_close_phases_test EXCLUDE_FROM_ALL
+    src/close_phases_test.cpp)
+target_include_directories(larecomp_close_phases_test PRIVATE src)
+
 # Which folder the shader packs go in (src/bootprogress/pack_folder_rules.h: only a cache folder the player named moves them, not LARecomp's
 # own default for cache_root) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_pack_folder_test, then run <build dir>/larecomp_pack_folder_test (exit 0 = passed).

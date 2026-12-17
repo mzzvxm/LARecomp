@@ -13,7 +13,7 @@
 //   OnPostSetup / OnPostLoadXexImage / LaunchModule    -> OnTitleLaunch(TitleRuntime&): after Load, before the guest starts
 //   OnWindowCloseRequested (veto + FinishWindowClose)  -> IUIEventListener kClose (saves, devices: the UI thread, before RequestShutdown),
 //                                                         the end of OnRun (the same work again if it did not run, then the renderer stops), then the SDK
-//                                                         stops the title (TitleApp::OnStop is final in 0.11: nothing of ours can run in it)
+//                                                         stops the title (OnStop, which only names the close phase around TitleApp::OnStop, and OnTitleUnload)
 //   OnShutdown                                         -> OnShutdown (the SDK ends the process through App::Shutdown)
 //   OnWindowPixelSizeChanged / OnWindowFocusChanged    -> IUIEventListener kResize / kFocus
 //
@@ -95,8 +95,11 @@ class LarecompApp final : public rex::app::TitleApp, private rex::ui::IUIEventLi
   rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override;
   void OnTitleExit(rex::kernel::TitleExitReason reason) override;
   void ReportError(std::string_view message) override;  // TitleApp's modal error box, except after the player ended the boot build
-  void OnRun() override;   // TitleApp::OnRun, then StopBeforeTitleEnds (TitleApp::OnStop is final in 0.11)
+  void OnRun() override;   // TitleApp::OnRun, then StopBeforeTitleEnds (the pre-stop work moved here when TitleApp::OnStop was final in 0.11)
+  void OnStop() override;  // TitleApp::OnStop, with the close phase named before and after it (close_phases.h)
+  void OnTitleUnload(rex::kernel::TitleRuntime& title) override;  // the close phase only: the title's threads have stopped
   void OnShutdown() override;
+  void OnRelease() override;  // TitleApp::OnRelease, with the close phase named before and after it
   rex::platform::CrashReporterOptions GetCrashOptions() override;
 
  private:
