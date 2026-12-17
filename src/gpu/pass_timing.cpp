@@ -198,10 +198,9 @@ void PassTiming::Harvest(uint32_t slot) {
     ++discarded_;
     return;
   }
-  // Capture all slow frames and a periodic normal frame for comparison.
+  // Record each measured frame so it can be matched to the presentation log.
   const bool slow_frame = *measured_frame > 50'000'000;
-  const bool record_detail = metal_pass_hitch::RecordPassDetail(*measured_frame, metal_frame_[slot]);
-  metal_pass_hitch::Passes slow_passes(record_detail ? names_.size() : 0);
+  metal_pass_hitch::Passes slow_passes(names_.size());
 #endif
   for (size_t i = 1; i < labels.size(); ++i) {
     if (t[i] < t[i - 1]) {
@@ -219,7 +218,7 @@ void PassTiming::Harvest(uint32_t slot) {
     const auto ns = metal_timestamp::Duration(metal_clock_[slot], clock_end, t[i], t[i + 1]);
     if (!ns) { report_invalid("pass outside calibration", i + 1); ++discarded_; return; }
     elapsed = *ns;
-    if (record_detail) slow_passes.Add(labels[i], elapsed);
+    slow_passes.Add(labels[i], elapsed);
 #endif
     label_ns_[labels[i]] += elapsed;
     const int32_t sample = sample_indices_[labels[i]];
@@ -231,13 +230,11 @@ void PassTiming::Harvest(uint32_t slot) {
   uint64_t elapsed = t[labels.size() - 1] - t[0];
 #if defined(LARECOMP_GPU_HAS_METAL)
   elapsed = *measured_frame;
-  if (record_detail) {
-    std::string detail;
-    for (const size_t i : slow_passes.Top(names_.size())) {
-      detail += std::format(" | {} {:.3f}ms", names_[i], double(slow_passes.Total(i)) / 1e6);
-    }
-    REXLOG_INFO("[gpu pass detail] frame={} GPU={:.3f}ms{}", metal_frame_[slot], double(elapsed) / 1e6, detail);
+  std::string detail;
+  for (const size_t i : slow_passes.Top(names_.size())) {
+    detail += std::format(" | {} {:.3f}ms", names_[i], double(slow_passes.Total(i)) / 1e6);
   }
+  REXLOG_INFO("[gpu pass detail] frame={} GPU={:.3f}ms{}", metal_frame_[slot], double(elapsed) / 1e6, detail);
   if (slow_frame) {
     const size_t label = slow_passes.Largest();
     REXLOG_INFO("[gpu] slow GPU frame {:.3f} ms: largest pass {} {:.3f} ms",
