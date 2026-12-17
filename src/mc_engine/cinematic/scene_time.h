@@ -103,6 +103,14 @@ class WorldPauseLease {
     int last_step_request_ = -1;
 };
 
+// Use the same stand-down path in the runner and its host test. The callback
+// carries the runtime's manager state and request function without exposing
+// guest memory to the state-machine tests.
+template <typename Reconcile>
+void ReleaseScenePauseForStandDown(Reconcile reconcile, bool game_paused) {
+    reconcile(false, false, game_paused, 0);
+}
+
 inline constexpr bool WantsWorldPause(bool held, bool frozen, bool game_paused) {
     return !game_paused && held && frozen;
 }
