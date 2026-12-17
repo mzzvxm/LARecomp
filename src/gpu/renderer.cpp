@@ -1536,12 +1536,8 @@ void Renderer::TraceHitch(const GuestHitchTiming& timing, uint32_t slot) {
     const auto total = metal_compile_counts::session.Read();
     const double pacing = events[size_t(hitch::Event::kPace)].ms;
     const auto token = frames_.TakeMetalLog(slot);
-    metal_compile_counts::frame_recorder.Frame(total, [&](const auto& frame) {
-      if (!token) return false;
-      metal_frame_log::FinishCpu(token, guest_frames_ - 1, wall,
-          std::max(0.0, wall - idle - wait - pacing), false, frame[0], frame[1], frame[2]);
-      return true;
-    });
+    metal_frame_log::FinishCpu(token, guest_frames_ - 1, wall,
+        std::max(0.0, wall - idle - wait - pacing), false, total[0], total[1], total[2]);
   }
 #endif
   if (!guest_hitch && !render_hitch && timing.step_ms <= 50.0) return;
