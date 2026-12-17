@@ -153,7 +153,7 @@ class CinematicSettings final : public rex::SettingOwner {
   REX_SETTING(f64, mcla_scene_t, -1.0, "TRAILER TOOLKIT: 0 or more holds the scene's clock at this many seconds on every update (stills, scrubbing); -1 lets "
     "it run.", rex::Range{-1.0, 86400.0}, rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_scene_pause_world, true, "TRAILER TOOLKIT: hold a Director-paused world through the game's simulation pause manager. Off keeps the timer at its finite scaled-step floor for comparison.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_scene_pause_world, true, "TRAILER TOOLKIT: hold the world while the Director is paused. Off leaves the world running at the finite minimum timer step for comparison.", rex::kDebugOnly);
 
   REX_SETTING(std::string, mcla_state_log, "", "TRAILER TOOLKIT: write one CSV row per game update (the player's and the scene's cars, the camera, the hour and weather, the "
     "clocks, the scene clock, the random number state) to this .csv file, or to state.csv in this folder, for take_diff.py. Rows "
