@@ -127,6 +127,8 @@ set(LARECOMP_SOURCES
     # LARecomp's side of the rexglue settings: the owners, the aliases of the old names, the by-name API.
     src/settings/larecomp_settings.cpp
     src/crash_handler.cpp
+    # The thread report of a hung close (hang_report.h): the operating system's side.
+    src/hang_report_os.cpp
     src/title_memory.cpp
     # The named object a running game holds, so the launcher can tell the game runs without listing processes.
     src/game_marker.cpp
@@ -975,6 +977,21 @@ target_include_directories(larecomp_close_watchdog_test PRIVATE src)
 add_executable(larecomp_close_phases_test EXCLUDE_FROM_ALL
     src/close_phases_test.cpp)
 target_include_directories(larecomp_close_phases_test PRIVATE src)
+
+# The thread report that a hung close writes (src/hang_report.h, hang_report_os.cpp) has a check that needs no game: the report on fake threads (the caps, the order, the
+# lines, a planted allocation, log line or missed resume between a suspend and its resume, a symbol lookup that never returns) and the real thing on this machine's own
+# threads (a thread parked in a known function shows up with a stack, and none is left suspended):
+#   cmake --build <build dir> --target larecomp_hang_report_test, then run <build dir>/larecomp_hang_report_test (exit 0 = passed).
+add_executable(larecomp_hang_report_test EXCLUDE_FROM_ALL
+    src/hang_report_test.cpp
+    src/hang_report_os.cpp)
+target_include_directories(larecomp_hang_report_test PRIVATE src)
+if(Threads_FOUND)
+    target_link_libraries(larecomp_hang_report_test PRIVATE Threads::Threads)
+endif()
+if(WIN32 AND MINGW)
+    target_link_libraries(larecomp_hang_report_test PRIVATE dbghelp)
+endif()
 
 # Which folder the shader packs go in (src/bootprogress/pack_folder_rules.h: only a cache folder the player named moves them, not LARecomp's
 # own default for cache_root) has a check that needs no game:

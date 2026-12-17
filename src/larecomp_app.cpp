@@ -58,6 +58,7 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include "discord_rpc/discord_rpc.h"
 #include "exit_fast.h"
 #include "game_marker.h"
+#include "hang_report_os.h"
 #include "isoinstaller/larecomp_iso_installer.h"
 #include "larecomp_log.h"
 #include "larecomp_version.h"
@@ -291,6 +292,11 @@ std::filesystem::path FindGameRoot(const std::filesystem::path& user_root, std::
   return {};
 }
 
+// The thread that runs the app (main: the constructor, Init, Run, Shutdown and, with them, the SDK's unload of the title). The close watchdog's thread report marks it:
+// a close that hangs is a hang of this thread.
+std::atomic<uint32_t> g_main_thread_id{0};
+void NoteMainThread() { g_main_thread_id.store(larecomp::hangreport::CurrentThreadId(), std::memory_order_release); }
+
 }  // namespace
 
 // -----------------------------------------------------------------------------------------------------------------
@@ -319,6 +325,7 @@ LarecompApp::LarecompApp() : TitleApp("larecomp", GetRecompiledModule()) {
                       dropped_appimage_variables);
   }
   InstallCrashLogger();
+  NoteMainThread();
 }
 
 LarecompApp::~LarecompApp() = default;
@@ -1380,7 +1387,9 @@ static std::atomic<bool> g_watchdog_renderer_finished{false};
 static std::atomic<const char*> g_watchdog_renderer_stage{nullptr};
 static std::atomic<bool> g_watchdog_renderer_driver_call{false};
 static std::atomic<long long> g_watchdog_renderer_quiet_ms{0};
-// Where the close was is in close_phases.h (set by the steps of the close, read here without waiting for the closing thread).
+// Where the close was, from close_phases.h (set by the steps of the close, read here without waiting for the closing thread), and the watcher's own thread id, which
+// the thread report does not suspend.
+static std::atomic<uint32_t> g_watchdog_watcher_thread{0};
 // The hidden setting mcla_hang_close_at stops the close on purpose at one step (close_phases.h BlockAt): this parks the closing thread there until the watchdog ends the
 // process. A named function that is never inlined, so the thread report's frame for the blocked thread points at it.
 [[gnu::noinline]] static void BlockTheCloseOnPurpose(larecomp::closephase::Phase phase) {
@@ -1389,6 +1398,11 @@ static std::atomic<long long> g_watchdog_renderer_quiet_ms{0};
 }
 // The close reached a step: the phase moves forward (the watchdog's report names it) and, when the hidden setting names this step, the close stops here.
 static void EnterClosePhase(larecomp::closephase::Phase phase) { larecomp::closephase::Enter(phase, &BlockTheCloseOnPurpose); }
+// The log's end of the thread report: one error line each, under one tag.
+class HangReportLog final : public larecomp::hangreport::Sink {
+ public:
+  void Line(const char* text) override { LARECOMP_APP_ERROR("[quit] hang report: {}", text); }
+};
 static void WatchdogSaysSo() {
   larecomp::closewatch::RendererState renderer;
   renderer.started = g_watchdog_renderer_started.load(std::memory_order_acquire);
@@ -1401,6 +1415,15 @@ static void WatchdogSaysSo() {
   const larecomp::closephase::Info& phase = larecomp::closephase::Describe(larecomp::closephase::Current());
   LARECOMP_APP_ERROR("[quit] post-render close phase: {} (step {} of {}); what runs in it: {}", phase.name, static_cast<int>(phase.phase) + 1,
                      static_cast<int>(larecomp::closephase::kPhaseCount), phase.inside);
+  // Then which thread was where. This hook already runs on EndAfterHang's helper thread, never on the watcher; the report is inside its own time budget
+  // (close_watchdog.h kReportBudgetMs) and the process ends after kEndWaitMs whatever it is doing.
+  larecomp::hangreport::Options options;
+  options.budget_ms = larecomp::closewatch::kReportBudgetMs;
+  options.capture_ms = larecomp::closewatch::kReportCaptureMs;
+  options.main_tid = g_main_thread_id.load(std::memory_order_acquire);
+  options.watcher_tid = g_watchdog_watcher_thread.load(std::memory_order_acquire);
+  HangReportLog sink;
+  larecomp::hangreport::RunInThisProcess(options, sink);
 }
 static void WatchdogDone(const larecomp::exitfast::Report& report) {
   LARECOMP_APP_ERROR("[quit] close watchdog: {} flush hook(s) ran in {} ms{}; the process ends with code {} (a hung shutdown, not a normal exit)", report.ran,
@@ -1447,6 +1470,7 @@ void LarecompApp::FinishWindowCloseWork() {
     LARECOMP_APP_WARN("[quit] mcla_hang_close_at: the close will stop on purpose at '{}'", larecomp::closephase::Name(block_at));
   }
   std::thread([armed]() {
+    g_watchdog_watcher_thread.store(larecomp::hangreport::CurrentThreadId(), std::memory_order_release);
     for (;;) {
       std::this_thread::sleep_for(std::chrono::milliseconds(larecomp::closewatch::kPollMs));
       const long long elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - armed).count();
@@ -1470,10 +1494,11 @@ void LarecompApp::FinishWindowCloseWork() {
       g_watchdog_renderer_started.store(started, std::memory_order_release);
       break;
     }
-    // Something hung, possibly holding a lock that a log line or a flush hook needs: EndAfterHang runs the log line, the hooks that have not run and the
-    // log's flush on a helper thread and waits for it at most 2 s (exit_fast.h), then ends the process with a status of its own (not 0: the hang was
-    // hidden behind a normal exit code). EndProcessNow inside: not std::_Exit, process_exit.h says why (the 2026-11-18 Vulkan crash at exit).
-    larecomp::exitfast::EndAfterHang(larecomp::exitfast::kWatchdogExitCode, 2000, &WatchdogSaysSo, &WatchdogDone);
+    // Something hung, possibly holding a lock that a log line or a flush hook needs: EndAfterHang runs the log lines and the thread report (hang_report.h), the hooks
+    // that have not run and the log's flush on a helper thread and waits for it at most kEndWaitMs (close_watchdog.h: the report's budget and a second for the hooks;
+    // exit_fast.h), then ends the process with a status of its own (not 0: the hang was hidden behind a normal exit code). EndProcessNow inside: not std::_Exit,
+    // process_exit.h says why (the 2026-11-18 Vulkan crash at exit).
+    larecomp::exitfast::EndAfterHang(larecomp::exitfast::kWatchdogExitCode, larecomp::closewatch::kEndWaitMs, &WatchdogSaysSo, &WatchdogDone);
   }).detach();
 }
 
@@ -1506,6 +1531,7 @@ void LarecompApp::StopBeforeTitleEnds([[maybe_unused]] bool ran_title) {
 // thread that no longer runs frames; the 0.10 order stopped the renderer after BeginStop. Run a quit from the pause menu and from the
 // window's close and look for a hang at exit (the 5 s watchdog in FinishWindowCloseWork would end the process with a log line).
 void LarecompApp::OnRun() {
+  NoteMainThread();
   // MF: follow TitleApp's UI pump and check published facts on the same thread.
   if (!rex::app::IsShutdownRequested()) {
     const auto paths = CurrentPaths();
