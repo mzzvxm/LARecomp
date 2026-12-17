@@ -772,6 +772,8 @@ void TestPauseControl() {
     Check(lease.Request(true, true, false, false, 0) == WorldPauseRequest::kPauseSimulation, "the first frozen update requests PauseSimulation");
     lease.Queued(WorldPauseRequest::kPauseSimulation, 0);
     Check(lease.Owns(), "a queued full pause belongs to the scene runner");
+    Check(lease.Request(true, true, false, false, 0) == WorldPauseRequest::kNone,
+          "a queued pause is not sent twice before the manager acknowledges it");
     Check(lease.Request(true, true, false, true, 0) == WorldPauseRequest::kNone, "an owned pause stays quiet while held");
     Check(lease.Request(true, true, false, true, 2) == WorldPauseRequest::kFrameAdvance, "a pending step requests one native frame advance");
     lease.Queued(WorldPauseRequest::kFrameAdvance, 2);
@@ -782,7 +784,14 @@ void TestPauseControl() {
     Check(lease.Request(true, true, false, true, 1) == WorldPauseRequest::kFrameAdvance, "a later one-frame step can be queued after the previous step finishes");
     Check(lease.Request(false, false, false, true, 0) == WorldPauseRequest::kResumeSimulation, "play releases the owned pause");
     lease.Queued(WorldPauseRequest::kResumeSimulation, 0);
-    Check(!lease.Owns(), "a queued full resume clears the owned-pause state");
+    Check(lease.Owns(), "a queued full resume stays owned until the manager acknowledges it");
+    Check(lease.Request(false, false, false, true, 0) == WorldPauseRequest::kNone,
+          "the pending resume is not sent twice while the manager remains paused");
+    Check(lease.Owns() && !SceneUpdateBlockedByGamePause(true, lease.Owns()),
+          "the manager's delayed pause byte is still recognized as Director-owned");
+    Check(lease.Request(false, false, false, false, 0) == WorldPauseRequest::kNone,
+          "the unpaused manager byte acknowledges the queued resume");
+    Check(!lease.Owns(), "the manager acknowledgement retires the pause lease");
     Check(lease.Request(true, true, true, false, 0) == WorldPauseRequest::kNone, "an external game pause is not taken over");
 
     lease.Queued(WorldPauseRequest::kPauseSimulation, 0);
