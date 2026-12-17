@@ -68,6 +68,7 @@
 
 #include "scene_runtime.h"
 #include "settings/immortal.h"
+#include "mc_engine/menus/pause_menu.h"
 #include "scene_want.h"
 #include "spots.h"
 
@@ -189,7 +190,7 @@ bool EnginePaused(const uint8_t* base) {
 }
 
 bool GamePaused(const uint8_t* base) {
-    return SceneUpdateBlockedByGamePause(EnginePaused(base), g_world_pause.Owns());
+    return SceneUpdateBlockedByGamePause(EnginePaused(base), g_world_pause.Owns(), PauseMenuOpen());
 }
 
 void ReconcileWorldPause(bool enabled, bool wants_hold, bool game_paused, int pending_steps, const uint8_t* base) {
@@ -210,6 +211,10 @@ void ReconcileWorldPause(bool enabled, bool wants_hold, bool game_paused, int pe
     const bool manager_paused = base[manager + 4] != 0;
     const WorldPauseRequest request = g_world_pause.Next(enabled, wants_hold, game_paused, manager_paused, pending_steps);
     if (request == WorldPauseRequest::kNone) return;
+    if (request == WorldPauseRequest::kYieldToGamePause) {
+        g_world_pause.Queued(request, pending_steps);
+        return;
+    }
 
     PPCFunc* fn = GuestFn(kPauseRequestFn);
     if (!fn) {
@@ -225,6 +230,7 @@ void ReconcileWorldPause(bool enabled, bool wants_hold, bool game_paused, int pe
         case WorldPauseRequest::kPauseOnly:
         case WorldPauseRequest::kResumeOnly:
         case WorldPauseRequest::kFrameAdvance: code = PauseManagerCode(request); break;
+        case WorldPauseRequest::kYieldToGamePause:
         case WorldPauseRequest::kNone: return;
     }
     larecomp::guest::Call<void>(fn, manager, code);
@@ -459,8 +465,9 @@ bool g_capture_load = false;
 
 void ReconcileTransportPause() {
     uint8_t* base = Membase();
-    const bool wants_pause = WantsWorldPause(g.transport_hold.held, g.transport_hold.frozen, g.paused);
-    ReconcileWorldPause(larecomp::settings::mcla_scene_pause_world.Get(), wants_pause, g.paused,
+    const bool game_paused = base && GamePaused(base);
+    const bool wants_pause = WantsWorldPause(g.transport_hold.held, g.transport_hold.frozen, game_paused);
+    ReconcileWorldPause(larecomp::settings::mcla_scene_pause_world.Get(), wants_pause, game_paused,
                         g.transport_hold.pending_steps, base);
     if (!g.have_scene) {
         g_timescale_override.store(-1.0f, std::memory_order_relaxed);
@@ -474,7 +481,7 @@ void ReconcileTransportPause() {
     const bool loading = g.transport_hold.held && !g.transport_hold.frozen;
     const bool authored = !loading && world.timescale_set;
     const double scale = authored ? TimeScaleForEngine(world.timescale) : -1.0;
-    const double want = TransportTimeScaleOverride(g.transport_hold.held, g.transport_hold.frozen, ScenePresetWarming(), g.paused,
+    const double want = TransportTimeScaleOverride(g.transport_hold.held, g.transport_hold.frozen, ScenePresetWarming(), game_paused,
                                                    g.transport_hold.pending_steps, authored, scale);
     g_timescale_override.store(static_cast<float>(want), std::memory_order_relaxed);
 }
@@ -699,7 +706,8 @@ void ApplyTimeScale(const WorldState& w, const uint8_t* base) {
 // Not running now (a menu, a load): the engine runs at its own scale until the next update that runs the scene.
 void StandDownTimeScale() {
     g_timescale_override.store(-1.0f, std::memory_order_relaxed);
-    ReconcileWorldPause(false, false, false, 0, Membase());
+    uint8_t* base = Membase();
+    ReconcileWorldPause(false, false, base && GamePaused(base), 0, base);
     g.ts_used = -1.0;
     g.ts_unfollowed = 0;
 }

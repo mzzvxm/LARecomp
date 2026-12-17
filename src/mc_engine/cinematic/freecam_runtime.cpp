@@ -68,6 +68,7 @@
 #include "freecam.h"
 #include "larecomp_log.h"
 #include "scene_runtime.h"
+#include "mc_engine/menus/pause_menu.h"
 
 #if defined(LARECOMP_HAS_GPU)
 #include "gpu/cut_request.h"
@@ -119,7 +120,7 @@ void WF(uint8_t* base, uint32_t ea, float f) {
 bool GamePaused(const uint8_t* base) {
     const uint32_t p = R32(base, kPauseStatePtr);
     const bool paused = p != 0 && base[p + 4] != 0 && base[p + 10] == 0;
-    return SceneUpdateBlockedByGamePause(paused, SceneWorldPauseOwned());  // keep the free camera live during its own hold
+    return SceneUpdateBlockedByGamePause(paused, SceneWorldPauseOwned(), PauseMenuOpen());  // leave the game's pause-menu view alone
 }
 
 std::filesystem::path PathFromUtf8(const std::string& s) {

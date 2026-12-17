@@ -105,6 +105,7 @@
 #include "scene_want.h"
 #include "settings/larecomp_settings.h"
 #include "larecomp_guest.h"
+#include "mc_engine/menus/pause_menu.h"
 
 #if __has_include("camera_runtime.h")
 #include "camera_runtime.h"  // SetCarResolver wires the car registry into the scene camera.
@@ -293,7 +294,7 @@ PPCFunc* GuestFn(uint32_t addr) {
 
 bool GamePaused(const uint8_t* base) {
     const uint32_t p = R32(base, kPauseStatePtr);
-    return p != 0 && SceneUpdateBlockedByGamePause(base[p + 4] != 0 && base[p + 10] == 0, SceneWorldPauseOwned());
+    return p != 0 && SceneUpdateBlockedByGamePause(base[p + 4] != 0 && base[p + 10] == 0, SceneWorldPauseOwned(), PauseMenuOpen());
 }
 
 // The player's racer (0 in a menu, the garage, a loading screen, or off a guest thread).
