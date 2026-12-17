@@ -178,6 +178,8 @@ class ModsSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, model_mods_load_refused, false, "For mod authors. Load a file the mod loader would leave out because the game cannot take it: a broken picture dictionary, a picture with the wrong texture name inside, or a compressed resource with an XCompress marker that cannot be repaired. Expect a crash, a hang or a black picture; the point is to reproduce one. The log and a pop-up still name the file.", rex::kRequiresRestart, rex::kDebugOnly);
 
+  REX_SETTING(bool, model_mods_repair_placement, true, "For mod authors. The mod loader pads a resource whose segment sizes the game cannot map in full, so a pointer into the part it would leave out does not stop the game, and leaves out a file it cannot pad. Off passes such a file through unchanged, to reproduce that stop: expect a crash or a hang as soon as the game loads it. The log names each file that was padded or left out.", rex::kRequiresRestart, rex::kDebugOnly);
+
   REX_SETTING(bool, model_mods_diag, false, "Write a `.diag` folder beside the mods: one .txt per rebuilt asset "
     "holding the template's submesh table, both rigs with the joint-to-bone "
     "mapping, and how the mesh was dealt across the submeshes -- plus the mesh "
@@ -505,6 +507,7 @@ constinit inline auto& model_mods_part_probe = g_mods.model_mods_part_probe;
 constinit inline auto& model_mods_passthrough = g_mods.model_mods_passthrough;
 constinit inline auto& model_mods_pitch = g_mods.model_mods_pitch;
 constinit inline auto& model_mods_proportions = g_mods.model_mods_proportions;
+constinit inline auto& model_mods_repair_placement = g_mods.model_mods_repair_placement;
 constinit inline auto& model_mods_rim_autoalign = g_mods.model_mods_rim_autoalign;
 constinit inline auto& model_mods_rim_band_profile = g_mods.model_mods_rim_band_profile;
 constinit inline auto& model_mods_rim_inherit_shade = g_mods.model_mods_rim_inherit_shade;
