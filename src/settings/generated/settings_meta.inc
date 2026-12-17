@@ -917,6 +917,7 @@
 {"model_mods_decimate", "MCLA/Mods"},
 {"model_mods_cache", "MCLA/Mods"},
 {"model_mods_load_refused", "MCLA/Mods"},
+{"model_mods_repair_placement", "MCLA/Mods"},
 {"model_mods_diag", "MCLA/Mods"},
 {"model_mods_glass_band", "MCLA/Mods"},
 {"model_mods_grow", "MCLA/Mods"},
