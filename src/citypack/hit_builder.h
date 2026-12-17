@@ -21,6 +21,7 @@
 // ===========================================================================
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -54,6 +55,12 @@ struct HitBuildRequest {
   HitRules rules;
   // zstd level of the blobs' corner streams (city_zstd.h; 0: stored as they are). The level is the builder's choice: every level's file reads alike, so it is not in the stamp.
   int zstd_level = kZstdLevelDefault;
+  // For the host tests: they shrink the copy's chunk (so that a body of a few kilobytes is copied in several) and replace the file moves' tries and waits (a move that is
+  // refused, a wait that is not slept). Both are empty in the game. The build's own stop is added to the hooks; a stop the hooks have is replaced by it.
+  struct TestSeams {
+    size_t copy_chunk_bytes = 0;  // 0: 4 MiB
+    const os::MoveHooks* move_hooks = nullptr;
+  } test;
 };
 
 struct HitCensus {

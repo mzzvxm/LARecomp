@@ -408,11 +408,12 @@ TextureSetResult BuildTextureSet(const TextureSetRequest& request, ProgressSink*
   return result;
 }
 
-bool WriteTextureFile(const std::filesystem::path& path, const TextureSet& set, uint64_t hit_table_hash, std::string* error) {
+bool WriteTextureFile(const std::filesystem::path& path, const TextureSet& set, uint64_t hit_table_hash, std::string* error, const os::MoveHooks* move) {
   const auto fail = [&](const std::string& why) {
     if (error) *error = why;
     return false;
   };
+  const auto stop_asked = [&] { return move != nullptr && move->cancelled && move->cancelled(); };
   TexHeader header;
   header.texture_count = uint32_t(set.textures.size());
   header.flags = set.zstd ? kTexFlagZstd : 0;
@@ -431,6 +432,12 @@ bool WriteTextureFile(const std::filesystem::path& path, const TextureSet& set, 
     uint64_t written = kTexHeaderBytes;
     static const char zeros[kTextureDataAlignment] = {};
     for (size_t i = 0; i < set.textures.size(); ++i) {
+      // The longest step of the build that has no sector in it: all the textures, one after the other. A close that comes here waits for one texture, not for the file.
+      if (stop_asked()) {
+        out.close();
+        std::filesystem::remove(temp, ec);
+        return fail("cancelled");
+      }
       const uint64_t at = set.textures[i].data_offset;
       if (at > written) out.write(zeros, std::streamsize(at - written));  // the 16 byte alignment
       out.write(reinterpret_cast<const char*>(set.blobs[i].data()), std::streamsize(set.blobs[i].size()));
@@ -445,7 +452,9 @@ bool WriteTextureFile(const std::filesystem::path& path, const TextureSet& set, 
   }
   // One step over the old file, tried again while another process has it open; the same bytes already there (another process built it first) count as done.
   std::string why;
-  if (os::MoveIntoPlace(temp, path, &why, os::kLargeFileMoveOptions) == os::MoveResult::kFailed) return fail("the texture file could not be moved into place: " + why);
+  const os::MoveResult moved = os::MoveIntoPlace(temp, path, &why, os::kLargeFileMoveOptions, move != nullptr ? *move : os::MoveHooks{});
+  if (moved == os::MoveResult::kCancelled) return fail("cancelled");
+  if (moved == os::MoveResult::kFailed) return fail("the texture file could not be moved into place: " + why);
   return true;
 }
 

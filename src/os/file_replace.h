@@ -64,17 +64,19 @@ enum class MoveError {
 // attempts are left.
 bool ShouldRetryMove(MoveError error, int attempts_made, int max_attempts);
 
-// The same bytes in both files (sizes first, then the content in chunks). False when either cannot be read.
-bool SameFileContent(const std::filesystem::path& a, const std::filesystem::path& b);
+// The same bytes in both files (sizes first, then the content in chunks). False when either cannot be read, or when `cancelled` (looked at before every chunk; may be empty)
+// says stop.
+bool SameFileContent(const std::filesystem::path& a, const std::filesystem::path& b, const std::function<bool()>& cancelled = {});
 
 enum class MoveResult {
   kMoved,         // the temporary file is the target now
   kAlreadyThere,  // the move failed, but the target holds exactly the bytes of the temporary file (another process wrote it first); the temporary file is removed
   kFailed,        // the target is untouched; the temporary file is cleaned up according to MoveOptions
+  kCancelled,     // MoveHooks::cancelled said stop before the file was in place: the target is untouched and the temporary file is removed (only with that hook)
 };
 
 // The file is in place: moved there by this call, or there already with the same bytes.
-inline bool Succeeded(MoveResult result) { return result != MoveResult::kFailed; }
+inline bool Succeeded(MoveResult result) { return result == MoveResult::kMoved || result == MoveResult::kAlreadyThere; }
 
 struct MoveOptions {
   int max_attempts = 6;  // tries in all; the waits between them grow (retry_ms, 2 x, 3 x ...): 0.6 s at most with the default
@@ -93,7 +95,14 @@ struct MoveHooks {
   std::function<MoveError(const std::filesystem::path& from, const std::filesystem::path& to, std::string* why)> try_move;
   std::function<void(int ms)> wait;
   std::function<void(TempFileStep, std::ofstream&, const std::filesystem::path&)> after_temp_file_step{};
+  // A stop for a long move (a close that comes while a scanner holds the file for seconds): looked at before every try, between short slices of every wait
+  // (kCancelSliceMs, so that a wait is never longer than a slice) and before every chunk of the comparison that follows a busy move. True: the temporary file is
+  // removed and MoveIntoPlace returns kCancelled. A try that already moved the file is not taken back, and a single try (one system call) is not interrupted. Empty: never.
+  std::function<bool()> cancelled{};
 };
+
+// The longest wait between two looks at MoveHooks::cancelled.
+inline constexpr int kCancelSliceMs = 25;
 
 // Moves `temp` over `target` as the header above says. `why` (may be null) gets the system's reason for a kFailed. `attempts` (may be null) gets the number of tries made.
 MoveResult MoveIntoPlace(const std::filesystem::path& temp, const std::filesystem::path& target, std::string* why, const MoveOptions& options = {},
