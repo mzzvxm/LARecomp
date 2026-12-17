@@ -36,6 +36,23 @@ inline Counts Difference(const Counts& newer, const Counts& older) {
   return result;
 }
 
+// Only advance when a frame was actually recorded. In particular, work done
+// before the first present belongs to the next row, not to a missing token.
+class FrameRecorder {
+ public:
+  template <typename Store>
+  void Frame(const Counts& total, Store store) {
+    if (store(Difference(total, previous_))) previous_ = total;
+  }
+
+  template <typename Log>
+  void Finish(const Counts& total, Log log) const { log(total); }
+
+ private:
+  Counts previous_{};
+};
+
 inline Counter session;
+inline FrameRecorder frame_recorder;
 
 }  // namespace mcla::gpu::metal_compile_counts
