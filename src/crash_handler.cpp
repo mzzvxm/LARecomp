@@ -38,6 +38,7 @@ bool CrashDialogSuppressed() {
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #pragma comment(lib, "dbghelp.lib")
 
@@ -267,6 +268,8 @@ void LogAllThreadStacks(const char* reason) {
 
     LARECOMP_CRASH_ERROR("[threads] {} (build {})", reason, larecomp::kBuildId);
 
+    std::vector<DWORD> ids;
+    ids.reserve(256);
     const DWORD self = GetCurrentThreadId();
     const DWORD pid = GetCurrentProcessId();
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
@@ -274,9 +277,30 @@ void LogAllThreadStacks(const char* reason) {
         THREADENTRY32 te{};
         te.dwSize = sizeof(te);
         for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te))
-            if (te.th32OwnerProcessID == pid && te.th32ThreadID != self)
-                LARECOMP_CRASH_ERROR("[threads] t{}", te.th32ThreadID);
+            if (te.th32OwnerProcessID == pid && te.th32ThreadID != self) ids.push_back(te.th32ThreadID);
         CloseHandle(snap);
+    }
+
+    for (const DWORD id : ids) {
+        HANDLE thr = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, id);
+        if (!thr) continue;
+        CONTEXT ctx{};
+        ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+        bool have = false;
+        if (SuspendThread(thr) != static_cast<DWORD>(-1)) {
+            // Nothing between here and ResumeThread may allocate or log: the stopped thread can hold the heap or the log lock.
+            have = GetThreadContext(thr, &ctx) != FALSE;
+            ResumeThread(thr);
+        }
+        LARECOMP_CRASH_ERROR("[threads] t{}{}", id, have ? "" : "  (could not be read)");
+        if (have) {
+#if defined(_M_X64) || defined(__x86_64__)
+            LogAddr("PC", ctx.Rip);
+#else
+            LogAddr("PC", ctx.Eip);
+#endif
+        }
+        CloseHandle(thr);
     }
     FlushLogs();
 }
