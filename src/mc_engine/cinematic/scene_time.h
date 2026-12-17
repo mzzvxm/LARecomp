@@ -55,11 +55,13 @@ class WorldPauseLease {
   public:
     WorldPauseRequest Request(bool enabled, bool wants_hold, bool game_paused, bool manager_paused, int pending_steps) {
         ObserveSteps(pending_steps);
+        ObserveManagerPause(manager_paused);
         return Next(enabled, wants_hold, game_paused, manager_paused, pending_steps);
     }
 
     WorldPauseRequest Next(bool enabled, bool wants_hold, bool game_paused, bool manager_paused, int pending_steps) const {
         if (game_paused && owned_) return WorldPauseRequest::kYieldToGamePause;
+        if (pause_pending_ || resume_pending_) return WorldPauseRequest::kNone;
         if (!enabled || !wants_hold || game_paused) return owned_ ? WorldPauseRequest::kResumeSimulation : WorldPauseRequest::kNone;
         if (!owned_ || !manager_paused) return WorldPauseRequest::kPauseSimulation;
         if (pending_steps > 0 && pending_steps != last_step_request_) return WorldPauseRequest::kFrameAdvance;
@@ -70,13 +72,17 @@ class WorldPauseLease {
         switch (request) {
             case WorldPauseRequest::kPauseSimulation:
                 owned_ = true;
+                pause_pending_ = true;
+                resume_pending_ = false;
                 break;
             case WorldPauseRequest::kResumeSimulation:
-                owned_ = false;
-                last_step_request_ = -1;
+                resume_pending_ = true;
+                pause_pending_ = false;
                 break;
             case WorldPauseRequest::kYieldToGamePause:
                 owned_ = false;
+                pause_pending_ = false;
+                resume_pending_ = false;
                 last_step_request_ = -1;
                 break;
             case WorldPauseRequest::kFrameAdvance:
@@ -91,8 +97,20 @@ class WorldPauseLease {
         if (pending_steps == 0) last_step_request_ = -1;
     }
 
+    void ObserveManagerPause(bool manager_paused) {
+        if (manager_paused) {
+            pause_pending_ = false;
+        } else if (resume_pending_) {
+            owned_ = false;
+            resume_pending_ = false;
+            last_step_request_ = -1;
+        }
+    }
+
     void Reset() {
         owned_ = false;
+        pause_pending_ = false;
+        resume_pending_ = false;
         last_step_request_ = -1;
     }
 
@@ -100,6 +118,8 @@ class WorldPauseLease {
 
   private:
     bool owned_ = false;
+    bool pause_pending_ = false;
+    bool resume_pending_ = false;
     int last_step_request_ = -1;
 };
 
@@ -116,7 +136,6 @@ WorldPauseRequest ReconcileWorldPauseLease(WorldPauseLease& lease, bool enabled,
     }
     if (request == WorldPauseRequest::kNone) return request;
     if (!dispatch(request)) {
-        if (request == WorldPauseRequest::kResumeSimulation) lease.Reset();
         return request;
     }
     lease.Queued(request, pending_steps);
