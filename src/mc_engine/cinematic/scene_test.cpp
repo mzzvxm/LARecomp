@@ -66,6 +66,17 @@ std::string ReadRuntimeSource() {
     return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 }
 
+std::string ReadSceneSource(const std::filesystem::path& relative) {
+    std::filesystem::path path(__FILE__);
+    if (!path.is_absolute()) path = std::filesystem::current_path() / path;
+    std::ifstream in(path.parent_path() / relative, std::ios::binary);
+    if (!in) {
+        Check(false, ("scene pause caller is available: " + relative.string()).c_str());
+        return {};
+    }
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
 bool RuntimeBlockHas(const std::string& source, const std::string& begin, const std::string& end, const std::string& token) {
     const size_t first = source.find(begin);
     const size_t last = first == std::string::npos ? std::string::npos : source.find(end, first + begin.size());
@@ -93,6 +104,19 @@ void TestRuntimePauseCallSites() {
     Check(RuntimeBlockHas(source, "void Step(uint8_t* base, bool staged_load)", "// ---------------------------------------------------------------- mcla_scene",
                           "g.transport_hold.StepFinished();  // one update of a step is done\n        ReconcileTransportPause();"),
           "the last frame step restores the pause before the following timer read");
+}
+
+void TestDirectorHoldReaders() {
+    const std::string camera = ReadSceneSource("director/handlers_camera.cpp");
+    const std::string capture = ReadSceneSource("director/handlers_capture.cpp");
+    const std::string rear_view = ReadSceneSource("../hooks/rear_view.cpp");
+    Check(RuntimeBlockHas(camera, "\"camera.rig\"", "\"camera.set\"", "CanSettleScene(state.paused, SceneWorldPauseOwned())"),
+          "camera.rig accepts the Director hold but rejects a game-owned pause");
+    Check(RuntimeBlockHas(capture, "TakeStartSignals signals{", "if (!signals.WorldReady()", ".paused = !CanSettleScene(game.paused, SceneWorldPauseOwned()),"),
+          "take readiness accepts the Director hold but rejects a game-owned pause");
+    Check(RuntimeBlockHas(rear_view, "static bool CabinCameraActive()", "static uint32_t CabinEyeRequest()",
+                          "SceneUpdateBlockedByGamePause("),
+          "the cockpit mirror ignores the Director hold and yields to the game pause menu");
 }
 
 // The first diagnostic whose message holds `part`, or null.
@@ -866,7 +890,9 @@ void TestPauseControl() {
         Check(request == WorldPauseRequest::kResumeSimulation && dispatched.size() == 2 &&
                   dispatched.back() == WorldPauseRequest::kResumeSimulation,
               std::string(exit) + " dispatches the full resume through the runtime stand-down seam");
-        Check(!lease.Owns(), std::string(exit) + " clears pause ownership after resume");
+        Check(lease.Owns(), std::string(exit) + " remains owned until the manager acknowledges resume");
+        lease.ObserveManagerPause(false);
+        Check(!lease.Owns(), std::string(exit) + " clears pause ownership after manager acknowledgement");
     }
 
     lease.Queued(WorldPauseRequest::kPauseSimulation, 0);
@@ -1230,6 +1256,7 @@ int main(int argc, char** argv) {
     TestTimeScale();
     TestPauseControl();
     TestRuntimePauseCallSites();
+    TestDirectorHoldReaders();
     TestCursor();
     TestClock();
     TestReload();
