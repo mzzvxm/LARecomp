@@ -765,13 +765,13 @@ void TestPauseControl() {
              "play publishes the normal timer scale before its first update");
 
     WorldPauseLease lease;
-    Check(PauseManagerCode(WorldPauseRequest::kPauseOnly) == 7, "world hold uses PauseOnly without dispatching pause-menu callbacks");
-    Check(PauseManagerCode(WorldPauseRequest::kResumeOnly) == 8, "play uses the matching ResumeOnly request");
+    Check(PauseManagerCode(WorldPauseRequest::kPauseSimulation) == 1, "world hold dispatches the game's full simulation pause callbacks");
+    Check(PauseManagerCode(WorldPauseRequest::kResumeSimulation) == 2, "play dispatches the matching full simulation resume callbacks");
     Check(PauseManagerCode(WorldPauseRequest::kFrameAdvance) == 6, "step keeps the game's FrameAdvance request");
     Check(PauseManagerCode(WorldPauseRequest::kYieldToGamePause) == 0, "yielding a pause lease queues no game-manager request");
-    Check(lease.Request(true, true, false, false, 0) == WorldPauseRequest::kPauseOnly, "the first frozen update requests PauseOnly");
-    lease.Queued(WorldPauseRequest::kPauseOnly, 0);
-    Check(lease.Owns(), "a queued PauseOnly belongs to the scene runner");
+    Check(lease.Request(true, true, false, false, 0) == WorldPauseRequest::kPauseSimulation, "the first frozen update requests PauseSimulation");
+    lease.Queued(WorldPauseRequest::kPauseSimulation, 0);
+    Check(lease.Owns(), "a queued full pause belongs to the scene runner");
     Check(lease.Request(true, true, false, true, 0) == WorldPauseRequest::kNone, "an owned pause stays quiet while held");
     Check(lease.Request(true, true, false, true, 2) == WorldPauseRequest::kFrameAdvance, "a pending step requests one native frame advance");
     lease.Queued(WorldPauseRequest::kFrameAdvance, 2);
@@ -780,12 +780,12 @@ void TestPauseControl() {
     lease.Queued(WorldPauseRequest::kFrameAdvance, 1);
     lease.ObserveSteps(0);
     Check(lease.Request(true, true, false, true, 1) == WorldPauseRequest::kFrameAdvance, "a later one-frame step can be queued after the previous step finishes");
-    Check(lease.Request(false, false, false, true, 0) == WorldPauseRequest::kResumeOnly, "play releases the owned pause");
-    lease.Queued(WorldPauseRequest::kResumeOnly, 0);
-    Check(!lease.Owns(), "a queued ResumeOnly clears the owned-pause state");
+    Check(lease.Request(false, false, false, true, 0) == WorldPauseRequest::kResumeSimulation, "play releases the owned pause");
+    lease.Queued(WorldPauseRequest::kResumeSimulation, 0);
+    Check(!lease.Owns(), "a queued full resume clears the owned-pause state");
     Check(lease.Request(true, true, true, false, 0) == WorldPauseRequest::kNone, "an external game pause is not taken over");
 
-    lease.Queued(WorldPauseRequest::kPauseOnly, 0);
+    lease.Queued(WorldPauseRequest::kPauseSimulation, 0);
     Check(lease.Request(true, true, true, true, 0) == WorldPauseRequest::kYieldToGamePause,
           "an open game pause menu takes ownership of an existing Director pause");
     lease.Queued(WorldPauseRequest::kYieldToGamePause, 0);
@@ -795,17 +795,17 @@ void TestPauseControl() {
     const char* exits[] = {"scene end", "failure", "unload", "menu"};
     for (const char* exit : exits) {
         hold.Hold(true, true);
-        lease.Queued(WorldPauseRequest::kPauseOnly, 0);
+        lease.Queued(WorldPauseRequest::kPauseSimulation, 0);
         hold.Clear();
         Check(!hold.held && !hold.frozen && hold.pending_steps == 0, std::string(exit) + " clears transport state");
         const auto request = lease.Request(false, false, false, true, 0);
-        Check(request == WorldPauseRequest::kResumeOnly, std::string(exit) + " releases the owned pause");
+        Check(request == WorldPauseRequest::kResumeSimulation, std::string(exit) + " releases the owned pause");
         lease.Queued(request, 0);
         Check(!lease.Owns(), std::string(exit) + " clears pause ownership");
     }
 
-    lease.Queued(WorldPauseRequest::kPauseOnly, 0);
-    Check(lease.Request(false, true, false, true, 0) == WorldPauseRequest::kResumeOnly, "turning off the same-build control releases the pause");
+    lease.Queued(WorldPauseRequest::kPauseSimulation, 0);
+    Check(lease.Request(false, true, false, true, 0) == WorldPauseRequest::kResumeSimulation, "turning off the same-build control releases the pause");
 }
 
 // Parse files given on the command line and say what the game would say. Returns 1 when one has an error.

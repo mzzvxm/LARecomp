@@ -107,7 +107,7 @@ struct SceneTransport {
     uint64_t updates = 0;            // updates run with a scene loaded
 };
 SceneTransport GetSceneTransport();
-// True while the scene runner owns PauseOnly. Camera and Director code use this to keep their controls live.
+// True while the scene runner owns the simulation pause. Camera and Director code use this to keep their controls live.
 bool SceneWorldPauseOwned();
 
 // Only a staged load can finish waiting for the world while the scene clock is held.
