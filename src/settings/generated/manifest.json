@@ -7802,6 +7802,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_scene_pause_world": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/Cinematic",
+  "help": "\"TRAILER TOOLKIT: hold the world while the Director is paused. Off leaves the world running at the finite minimum timer step for comparison.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_state_log": {
   "type": "std::string",
   "default": "\"\"",
