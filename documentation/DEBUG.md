@@ -367,10 +367,10 @@ Which renderer runs is the SDK's `gpu.driver` (`larecomp`, `d3d12` or `vulkan`; 
 **Model mod tuning (all `model_mods_*`; the `model_mods` switch itself has a launcher row)** (38)
 `model_mods_anchor_bones`, `model_mods_bone`, `model_mods_cabin_light`, `model_mods_car_budget`, `model_mods_car_pack_write`, `model_mods_car_scale`, `model_mods_car_space_only`, `model_mods_car_textures`, `model_mods_car_verbatim`, `model_mods_car_yaw`, `model_mods_decimate`, `model_mods_diag`, `model_mods_glass_band`, `model_mods_grow`, `model_mods_grow_probe`, `model_mods_grow_slack`, `model_mods_offset_x`, `model_mods_offset_y`, `model_mods_offset_z`, `model_mods_part_growth`, `model_mods_passthrough`, `model_mods_pitch`, `model_mods_proportions`, `model_mods_rim_autoalign`, `model_mods_rim_inherit_shade`, `model_mods_rim_offset_x`, `model_mods_rim_pitch`, `model_mods_rim_roll`, `model_mods_rim_scale`, `model_mods_rim_shade_occlusion`, `model_mods_rim_yaw`, `model_mods_roll`, `model_mods_scale`, `model_mods_share_images`, `model_mods_submeshes`, `model_mods_textures`, `model_mods_weight_smoothing`, `model_mods_yaw`
 
-**Crash logger test (Linux)** (1)
+**Crash logger test (Linux, macOS, Windows)** (1)
 `mcla_test_crash`
 
-`mcla_test_crash=MODE[:SECONDS]` makes the game crash on purpose a few seconds after it started, to check the Linux or macOS crash logger (needs `--debug_menu`; it is ignored while the menu is locked). Modes on Linux: `segv`, `guest` (reads the guest's null page, like the real guest crashes), `stack`, `abort`, `terminate`, `illegal`, `fpe`. macOS supports `segv` only. The log must end with a `!!! CRASH DETECTED !!!` (or `!!! ABORT DETECTED !!!`) report with a stack trace, and the game must die with the signal's exit status.
+`mcla_test_crash=MODE[:SECONDS]` makes the game crash on purpose a few seconds after it started, to check the crash logger (needs `--debug_menu`; it is ignored while the menu is locked). Modes on Linux: `segv`, `guest` (reads the guest's null page, like the real guest crashes), `stack`, `abort`, `terminate`, `illegal`, `fpe`. macOS supports `segv` only. Windows supports `segv` and `unloaded` (loads and frees a system DLL, then starts a thread at an address inside it, as a driver's helper can when it leaves too early; the report's `[loader]` lines name the module that was there and the loader events just before). The log must end with a `!!! CRASH DETECTED !!!` (or `!!! ABORT DETECTED !!!`) report with a stack trace, and the game must die with the signal's exit status.
 
 ## The game's own developer options
 
