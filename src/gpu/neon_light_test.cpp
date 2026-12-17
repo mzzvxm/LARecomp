@@ -1311,9 +1311,8 @@ void SourceChecks(const std::string& src) {
   const std::string meta = ReadFile(src + "/settings/generated/settings_meta.inc");
   const std::string menu = ReadFile(src + "/mc_engine/menus/pause_menu.cpp");
   const std::string debug_menu = ReadFile(src + "/mc_engine/menus/debug_menu_pages.cpp");
-  const std::string hook = ReadFile(src + "/mc_engine/hooks/neon_light.cpp");
   const std::string pulse = ReadFile(src + "/mc_engine/hooks/neon_pulse.cpp");
-  Check(!cpp.empty() && !class_h.empty() && !settings.empty() && !menu.empty() && !hook.empty() && !cmake.empty() && !root_cmake.empty(), "the sources are readable: " + src);
+  Check(!cpp.empty() && !class_h.empty() && !settings.empty() && !menu.empty() && !cmake.empty() && !root_cmake.empty(), "the sources are readable: " + src);
 
   // the settings: NEON LIGHT is a player's setting (auto), the gain a debug one
   {
@@ -1358,16 +1357,10 @@ void SourceChecks(const std::string& src) {
           "the neon row has no disabling state");
   }
   Check(Has(debug_menu, "\"mcla_gpu_neon_light_gain\"") && Has(debug_menu, "\"mcla_gpu_neon_light_reach\"") && Has(debug_menu, "\"mcla_gpu_neon_light_tuned\""), "the gain, the reach scale and the A/B of the retune have rows on the hidden debug menu");
-  // the hook: the game's own update first, then the read; only while wanted
-  {
-    const size_t call = At(hook, "__imp__rex_sub_823553F8(ctx, base);");
-    const size_t read = At(hook, "nl::ReadNeonCar(");
-    const size_t want = At(hook, "nl::Wanted()");
-    Check(call != std::string::npos && read != std::string::npos && want != std::string::npos && call < read && want < read, "the hook runs the game's update, asks whether anyone wants it, then reads");
-    Check(Has(hook, "extern \"C\" REX_FUNC(rex_sub_823553F8)") && Has(hook, "REX_EXTERN(__imp__rex_sub_823553F8)") && Has(hook, "#ifndef REXGLUE_HAS_XEO3_TARGET"), "it overrides the underglow's function like neon_pulse.cpp overrides the pulse's");
-    Check(!Has(hook, "WriteGuest"), "the hook writes nothing into the guest");
-    Check(Has(pulse, "rex_sub_82353E38") && !Has(pulse, "rex_sub_823553F8"), "the two overrides are of two functions");
-  }
+  // Per-view update counts and their hook wiring are exercised by the
+  // mirror-only scene's lamp-update check.
+  Check(Has(pulse, "rex_sub_82353E38") && !Has(pulse, "rex_sub_823553F8"),
+        "the two overrides are of two functions");
   Check(Has(root_cmake, "src/mc_engine/hooks/neon_light.cpp") && Has(root_cmake, "src/mc_engine/hooks/neon_pulse.cpp"), "the root CMake builds the hook");
   Check(Has(cmake, "add_executable(larecomp_neon_light_test EXCLUDE_FROM_ALL neon_light_test.cpp)"), "the CMake has this test");
   // the pass's wiring

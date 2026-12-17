@@ -8654,7 +8654,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/HUD",
-  "help": "\"Show the racers' cars in the mirror. Retail's mirror phase leaves them out, and the game only \"\n    \"treats a car as visible when the main camera sees it, so this runs the car's visibility test \"\n    \"again with the mirror's camera and draws it with the colour pass. Needs rearview on.\"",
+  "help": "\"Show racers' cars in the mirror. The mirror camera selects cars and the colour pass draws their bodies and wheels. \"\n    \"Needs rearview on.\"",
   "traits": [],
   "comments": [],
   "pp_depth": 0
@@ -8675,6 +8675,17 @@
   "default": "false",
   "category": "MCLA/HUD",
   "help": "\"Log, every couple of seconds, how many objects each render client holds when the mirror's \"\n    \"phase begins. For working out why cars and traffic do not draw in it.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "rearview_lamp_update_trace": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/HUD",
+  "help": "\"Debug: log each selected mirror car's lamp and neon update counts by view and refresh. Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
