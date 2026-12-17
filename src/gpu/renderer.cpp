@@ -794,8 +794,10 @@ bool Renderer::Shutdown(bool fast_exit) {
 #if defined(LARECOMP_GPU_HAS_METAL)
   if (larecomp::settings::mcla_gpu_metal_frame_log.Get()) {
     const auto total = metal_compile_counts::session.Read();
-    REXLOG_INFO("[gpu] Metal session shader={} graphics_pipeline={} compute_pipeline={}",
-                total[0], total[1], total[2]);
+    metal_compile_counts::frame_recorder.Finish(total, [](const auto& counts) {
+      REXLOG_INFO("[gpu] Metal session shader={} graphics_pipeline={} compute_pipeline={}",
+                  counts[0], counts[1], counts[2]);
+    });
   }
 #endif
   const auto plan_teardown = [this, fast_exit](const char* checkpoint) {
@@ -1531,14 +1533,15 @@ void Renderer::TraceHitch(const GuestHitchTiming& timing, uint32_t slot) {
   const bool render_hitch = render_cadence_.Observe(wall);
 #if defined(LARECOMP_GPU_HAS_METAL)
   if (larecomp::settings::mcla_gpu_metal_frame_log.Get()) {
-    static metal_compile_counts::Counts metal_compile_counts_{};
     const auto total = metal_compile_counts::session.Read();
-    const auto frame = metal_compile_counts::Difference(total, metal_compile_counts_);
-    metal_compile_counts_ = total;
     const double pacing = events[size_t(hitch::Event::kPace)].ms;
-    metal_frame_log::FinishCpu(frames_.TakeMetalLog(slot), guest_frames_ - 1, wall,
-        std::max(0.0, wall - idle - wait - pacing), false, frame[0], frame[1], frame[2]);
-    // The CSV retains per-frame counts without a synchronous console write here.
+    const auto token = frames_.TakeMetalLog(slot);
+    metal_compile_counts::frame_recorder.Frame(total, [&](const auto& frame) {
+      if (!token) return false;
+      metal_frame_log::FinishCpu(token, guest_frames_ - 1, wall,
+          std::max(0.0, wall - idle - wait - pacing), false, frame[0], frame[1], frame[2]);
+      return true;
+    });
   }
 #endif
   if (!guest_hitch && !render_hitch && timing.step_ms <= 50.0) return;

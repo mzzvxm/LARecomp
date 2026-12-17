@@ -27,7 +27,7 @@ struct Lane {
   std::atomic<mach_port_t> port{MACH_PORT_NULL};
 };
 struct Sample { std::array<uint64_t, 16> pc{}; size_t count = 0; uint64_t time_us = 0; int run_state = 0; };
-struct History { uint64_t generation = 0; bool reported = false; size_t count = 0; std::array<Sample, 8> samples{}; };
+struct History { uint64_t generation = 0; unsigned reports = 0; size_t count = 0; std::array<Sample, 8> samples{}; };
 struct State {
   Lane lanes[2];
   std::atomic<bool> running{false};
@@ -57,22 +57,26 @@ Sample Capture(mach_port_t port) {
   Sample sample{};
   arm_thread_state64_t state{};
   mach_msg_type_number_t count = ARM_THREAD_STATE64_COUNT;
-  if (thread_suspend(port) != KERN_SUCCESS) return sample;
-  if (thread_get_state(port, ARM_THREAD_STATE64, reinterpret_cast<thread_state_t>(&state), &count) == KERN_SUCCESS) {
-    sample.pc[sample.count++] = arm_thread_state64_get_pc(state);
-    uint64_t fp = arm_thread_state64_get_fp(state);
-    while (sample.count < sample.pc.size() && fp && !(fp & 15)) {
-      struct Pair { uint64_t next, ret; } pair{};
-      mach_vm_size_t copied = 0;
-      if (mach_vm_read_overwrite(mach_task_self(), fp, sizeof(pair),
-                                 reinterpret_cast<mach_vm_address_t>(&pair), &copied) != KERN_SUCCESS || copied != sizeof(pair)) break;
-      sample.pc[sample.count++] = pair.ret;
-      if (pair.next <= fp || pair.next - fp > (1u << 20)) break;
-      fp = pair.next;
-    }
-  }
+  const bool resumed = WithSuspended(
+      [&] { return thread_suspend(port) == KERN_SUCCESS; },
+      [&] {
+        if (thread_get_state(port, ARM_THREAD_STATE64, reinterpret_cast<thread_state_t>(&state), &count) == KERN_SUCCESS) {
+          sample.pc[sample.count++] = arm_thread_state64_get_pc(state);
+          uint64_t fp = arm_thread_state64_get_fp(state);
+          while (sample.count < sample.pc.size() && fp && !(fp & 15)) {
+            struct Pair { uint64_t next, ret; } pair{};
+            mach_vm_size_t copied = 0;
+            if (mach_vm_read_overwrite(mach_task_self(), fp, sizeof(pair),
+                                       reinterpret_cast<mach_vm_address_t>(&pair), &copied) != KERN_SUCCESS || copied != sizeof(pair)) break;
+            sample.pc[sample.count++] = pair.ret;
+            if (pair.next <= fp || pair.next - fp > (1u << 20)) break;
+            fp = pair.next;
+          }
+        }
+      },
+      [&] { return thread_resume(port) == KERN_SUCCESS; });
   // Resume before formatting, resolving names, allocating or logging anything.
-  if (thread_resume(port) != KERN_SUCCESS) sample.count = 0;
+  if (!resumed) sample.count = 0;
   sample.time_us = WallUs();
   return sample;
 }
@@ -105,10 +109,11 @@ void Run() {
       const uint64_t base = lane.cpu_us.load(std::memory_order_relaxed);
       const uint64_t frame = lane.frame.load(std::memory_order_relaxed);
       const mach_port_t port = lane.port.load(std::memory_order_relaxed);
+      std::atomic_thread_fence(std::memory_order_acquire);
       if (!start || port == MACH_PORT_NULL || lane.generation.load(std::memory_order_acquire) != seq) continue;
       History& h = history[i];
       if (h.generation != seq) { h = {}; h.generation = seq; }
-      if (h.reported || WallUs() - start < 40000) continue;
+      if (h.reports >= 2 || WallUs() - start < 40000) continue;
       uint64_t cpu = 0;
       int run_state = 0;
       const uint64_t wall = WallUs() - start;
@@ -124,8 +129,9 @@ void Run() {
         h.samples[h.count++] = sample;
       }
       if (sample.count && (cpu - base >= kThresholdUs || wall >= kThresholdUs)) {
-        h.reported = true;
         Report(i == 0 ? "render" : "guest", frame, cpu - base, h);
+        ++h.reports;
+        h.count = 0;
       }
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
