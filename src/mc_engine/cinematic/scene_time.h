@@ -53,6 +53,11 @@ constexpr uint32_t PauseManagerCode(WorldPauseRequest request) {
 // Tracks only pause requests owned by the scene runner. The game's pause flag remains authoritative when another system owns it.
 class WorldPauseLease {
   public:
+    WorldPauseRequest Request(bool enabled, bool wants_hold, bool game_paused, bool manager_paused, int pending_steps) {
+        ObserveSteps(pending_steps);
+        return Next(enabled, wants_hold, game_paused, manager_paused, pending_steps);
+    }
+
     WorldPauseRequest Next(bool enabled, bool wants_hold, bool game_paused, bool manager_paused, int pending_steps) const {
         if (game_paused && owned_) return WorldPauseRequest::kYieldToGamePause;
         if (!enabled || !wants_hold || game_paused) return owned_ ? WorldPauseRequest::kResumeOnly : WorldPauseRequest::kNone;
