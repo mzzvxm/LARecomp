@@ -421,10 +421,35 @@ void CheckLoggerReport() {
 
   // An address in neither segment, counts that do not fit the slot, bytes shorter than the counts, no bytes at all.
   CHECK(!DescribeFixupTable(mixed.data(), mixed.size(), 0x82000000).in_virtual);
-  const uint32_t huge[] = {0x007D0001, 0x50000000, 0xA0000000, 0x00008000};
+  const uint32_t huge[] = {0x00810000, 0x50000000, 0xA0000000, 0x00008000};  // 129 chunks
   const std::vector<uint8_t> too_many = BigEndian(huge, 4);
   const FixupTableReport many = DescribeFixupTable(too_many.data(), too_many.size(), kFaultAddress);
-  CHECK(many.readable && !many.counts_fit && many.entries.empty());
+  CHECK(many.readable && !many.counts_fit && many.over_slot && many.chunk_total == 129 && many.entries.size() == 1);
+  bool says_over = false;
+  for (const std::string& line : FormatFixupTable(many, kFaultAddress)) {
+    if (line.find("129 chunks") != std::string::npos && line.find("128 entries") != std::string::npos) says_over = true;
+  }
+  CHECK(says_over);
+  // 126 chunks the slot holds but the bytes do not: short, not over.
+  const uint32_t short_words[] = {0x007D0001, 0x50000000, 0xA0000000, 0x00008000};
+  const std::vector<uint8_t> short_bytes = BigEndian(short_words, 4);
+  const FixupTableReport shorter = DescribeFixupTable(short_bytes.data(), short_bytes.size(), kFaultAddress);
+  CHECK(shorter.readable && !shorter.counts_fit && !shorter.over_slot && shorter.chunk_total == 126);
+
+  // The slot holds 128 entries: a table of 128 reads in full, one of 129 is over it (the 128 that are there are read).
+  CHECK(kFixupSlotEntries == 128);
+  for (uint32_t physical : {28u, 29u}) {
+    std::vector<uint32_t> words(1 + 3 * 128, 0);
+    words[0] = (100u << 16) | physical;
+    for (uint32_t i = 0; i < 128; ++i) {
+      words[1 + 3 * i] = (i < 100 ? 0x50000000u : 0x60000000u) + i * 0x1000;
+      words[1 + 3 * i + 2] = 0x1000;
+    }
+    const std::vector<uint8_t> slot = BigEndian(words.data(), words.size());
+    const FixupTableReport full = DescribeFixupTable(slot.data(), slot.size(), 0x50000000);
+    CHECK(full.entries.size() == 128 && full.chunk_total == 100 + physical && full.holder == 0);
+    CHECK(full.counts_fit == (physical == 28) && full.over_slot == (physical == 29));
+  }
   const FixupTableReport cut = DescribeFixupTable(table.data(), 4 + 12 * 2 + 5, kFaultAddress);
   CHECK(cut.entries.size() == 2 && !cut.counts_fit);
   CHECK(!DescribeFixupTable(table.data(), 3, kFaultAddress).readable);

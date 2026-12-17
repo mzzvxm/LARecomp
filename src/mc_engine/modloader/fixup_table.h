@@ -2,8 +2,8 @@
 // log line printed when its fixup stops ("Invalid fixup, address is neither
 // virtual nor physical").
 //
-// The table lives in a streamer slot (1540 bytes, so room for 124 entries) and
-// is big-endian guest memory:
+// The table lives in a streamer slot (1540 bytes: the four bytes of counts and
+// room for 128 entries) and is big-endian guest memory:
 //
 //   +0   u16 virtual chunk count
 //   +2   u16 physical chunk count
@@ -18,6 +18,7 @@
 // type, so the log and a host test read the table the same way.
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -26,7 +27,7 @@
 
 namespace mc::modloader {
 
-constexpr uint32_t kFixupSlotEntries = 124;
+constexpr uint32_t kFixupSlotEntries = 128;
 
 struct FixupTableEntry {
     uint32_t built_for = 0;
@@ -40,9 +41,13 @@ struct FixupTableReport {
     bool readable = false;  // the bytes held at least the two counts
     uint32_t virtual_count = 0;
     uint32_t physical_count = 0;
-    // False when the counts add up to more than the slot holds, or the bytes
-    // given are shorter than the counts say. Then `entries` is what could be read.
+    // False when the counts add up to more than the slot holds (`over_slot`, which
+    // no resource the loader writes should do: the game does not check it), or the
+    // bytes given are shorter than the counts say. Then `entries` is what could be
+    // read, never more than the slot's 128.
     bool counts_fit = true;
+    bool over_slot = false;
+    uint32_t chunk_total = 0;  // virtual + physical, as the table says
     std::vector<FixupTableEntry> entries;
     uint64_t virtual_bytes = 0;   // what the table maps
     uint64_t physical_bytes = 0;
@@ -75,11 +80,14 @@ inline FixupTableReport DescribeFixupTable(const uint8_t* bytes, size_t length, 
     out.physical_count = FixupBe16(bytes + 2);
 
     const uint64_t total = uint64_t(out.virtual_count) + out.physical_count;
+    out.chunk_total = static_cast<uint32_t>(total);
     if (total > kFixupSlotEntries) {
         out.counts_fit = false;
-        return out;
+        out.over_slot = true;
     }
-    for (uint32_t i = 0; i < total; ++i) {
+    // Past the slot's 128 entries there is nothing of this resource's table to read.
+    const uint64_t readable = std::min<uint64_t>(total, kFixupSlotEntries);
+    for (uint32_t i = 0; i < readable; ++i) {
         const size_t at = 4 + size_t(i) * 12;
         if (at + 12 > length) {
             out.counts_fit = false;
@@ -127,10 +135,16 @@ inline std::vector<std::string> FormatFixupTable(const FixupTableReport& report,
                   static_cast<unsigned long long>(report.virtual_bytes),
                   static_cast<unsigned long long>(report.physical_bytes));
     lines.push_back(text);
-    if (!report.counts_fit) {
+    if (report.over_slot) {
         std::snprintf(text, sizeof text,
-                      "the counts add up to more than the %u entries the streamer slot holds",
-                      kFixupSlotEntries);
+                      "the counts add up to %u chunks, more than the %u entries the streamer slot "
+                      "holds: the resource's chunks overran the table",
+                      report.chunk_total, kFixupSlotEntries);
+        lines.push_back(text);
+    } else if (!report.counts_fit) {
+        std::snprintf(text, sizeof text,
+                      "the counts say %u chunks but the bytes copied hold fewer entries",
+                      report.chunk_total);
         lines.push_back(text);
     }
     for (size_t i = 0; i < report.entries.size(); ++i) {
