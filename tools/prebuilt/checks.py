@@ -389,6 +389,14 @@ def check_member_path_text(member, candidate_text):
         raise ValueError(f'archive member {member} contains absolute path: {path}')
 
 
+def check_bitcode_string_literal(member, value):
+    # LLVM prints binary constants as escaped string literals too. Search printable
+    # NUL-delimited strings, but do not interpret arbitrary shader bytes as paths.
+    for segment in value.split('\x00'):
+        if segment and all(character.isprintable() for character in segment):
+            check_member_path_text(member, segment)
+
+
 def check_bitcode_paths(archive, members, ar, llvm_dis):
     occurrences = {}
     bitcode_members = 0
@@ -428,7 +436,7 @@ def check_bitcode_paths(archive, members, ar, llvm_dis):
             scan_text = LLVM_STRING_LITERAL.sub(lambda match: '\n' * match.group(0).count('\n'), text)
             check_member_path_text(member, scan_text)
             for literal in strings:
-                check_member_path_text(member, decode_llvm_string_literal(literal.group(1)))
+                check_bitcode_string_literal(member, decode_llvm_string_literal(literal.group(1)))
     return bitcode_members, native_members
 
 
