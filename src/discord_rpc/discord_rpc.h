@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string_view>
 
@@ -85,3 +86,6 @@ bool RpcInFreeRoam();
 // The activity the same activations say (Boot until the first one): the server browser's join refuses to start from a race or the
 // garage and waits for free roam in the others (online/server_browser/browser_join_core.h). A pause menu in free roam is FreeRoam.
 LarecompDiscordState RpcActivity();
+
+// The player's current car as the presence names it, empty when unknown. Guest thread.
+void RpcVehicleName(char* out, size_t out_size);
