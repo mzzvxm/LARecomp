@@ -2,12 +2,12 @@
 // The car's neon underglow as a light of the renderer's deferred local light pass (src/gpu/neon_light.h has the story, the layout of what is read and the CHECKs; src/gpu/local_lights_sources.h
 // makes the lights).
 //
-// The car effect object's light update (sub_823553F8) runs once per update and ends by
+// The car effect object's lamp and neon update (sub_823553F8) ends by
 // storing the exterior neon's colour (ExtNeonColor x ExtNeonIntensity x the pulse x the fade) and its enable byte in the light object at this + 560, whose geometry (four points of a tube, a matrix)
-// sub_823511F8 filled. This overrides that function exactly as hooks/neon_pulse.cpp overrides the pulse's (sub_82353E38): the game's own update runs first, untouched, and then the object is READ,
-// so the colour the light pass uses is the game's own, with the pulse as the game made it (the console's 30 Hz hold included: mcla_fix_neon_30hz), the day and night constants and the fade.
+// sub_823511F8 filled. Whenever this hook runs the guest function, it then reads the object so the light pass uses the game's own colour, pulse (including the console's 30 Hz hold: mcla_fix_neon_30hz),
+// day and night constants and fade. In mirror prep, a car already updated in the main view skips the duplicate guest call; a car seen only in the mirror gets its update there.
 //
-// NOTHING IS WRITTEN INTO THE GUEST. While nothing wants it (NEON LIGHT off, or no pass) the cost is one relaxed load; while it is wanted, a few dozen loads of guest memory a car and an update, and
+// The neon sampling code reads guest memory; the guest update it calls may write to it. While nothing wants it (NEON LIGHT off, or no pass) the sampling cost is one relaxed load; while it is wanted, a few dozen loads of guest memory a car and an update, and
 // a mutex. The symbol is the only one this file defines; neon_pulse.cpp's is another function's, and both are in the [functions] table of larecomp_config.toml, so there is no codegen.
 //
 // neon_light.h lists the guest offsets. The first lit vehicle's log line includes the tube data and how the four
@@ -24,11 +24,13 @@
 
 #include "gpu/light_points.h"
 #include "gpu/neon_light.h"
+#include "settings/larecomp_settings.h"
+#include "rear_view_shared.h"
 #include "hooks_internal.h"
 #include "guest_timing.h"
 #include "larecomp_log.h"
 
-REX_EXTERN(__imp__rex_sub_823553F8);  // the car effect object's light update (the neon's colour is its last step)
+REX_EXTERN(__imp__rex_sub_823553F8);  // lamp and neon update (the neon's colour is its last step)
 
 namespace {
 
@@ -47,10 +49,17 @@ std::atomic<bool> g_logged_unplaced{false};
 
 }  // namespace
 
-// Runs the game's update, then reads the car's exterior neon light while the pass wants it.
+// Do not rerun the game's lamp and neon update for a car the main view already prepared.
 extern "C" REX_FUNC(rex_sub_823553F8) {
     const uint32_t self = ctx.r3.u32;
-    __imp__rex_sub_823553F8(ctx, base);
+    const bool trace = larecomp::settings::rearview_lamp_update_trace.Get();
+    const bool ran = larecomp::rearview_shared::RunLampUpdate(
+        larecomp::rearview_shared::g_main_view_lamp_updates, self,
+        larecomp::rearview_shared::g_mirror_prep_active,
+        larecomp::rearview_shared::g_skip_mirror_prep_light_update,
+        [&] { __imp__rex_sub_823553F8(ctx, base); },
+        trace ? &larecomp::rearview_shared::g_lamp_update_counter : nullptr);
+    if (!ran) return;
 
     const mc::guest_timing::Scope timing(mc::guest_timing::Section::kLights);
     if (!base || !nl::Wanted()) return;

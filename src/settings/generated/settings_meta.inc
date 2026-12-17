@@ -1013,6 +1013,7 @@
 {"rearview_cars_lod", "MCLA/HUD"},
 {"rearview_cars_max", "MCLA/HUD"},
 {"rearview_diag", "MCLA/HUD"},
+{"rearview_lamp_update_trace", "MCLA/HUD"},
 {"rearview_every", "MCLA/HUD"},
 {"rearview_far", "MCLA/HUD"},
 {"rearview_fov_scale", "MCLA/HUD"},

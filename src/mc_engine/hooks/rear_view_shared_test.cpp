@@ -628,6 +628,78 @@ void TestHudField() {
 // the cadence
 // ---------------------------------------------------------------------------
 
+void TestLampUpdateFlow() {
+  rs::MainViewLampUpdateSet updates;
+  rs::LampUpdateCounter counter;
+  int calls = 0;
+  const uint32_t main_car = 0x1000u;
+  const uint32_t mirror_only_car = 0x5000u;
+
+  Check(rs::RunLampUpdate(updates, main_car, false, false, [&] { ++calls; }, &counter) &&
+            calls == 1 && updates.Contains(main_car) && counter.For(main_car).main == 1 &&
+            counter.For(main_car).mirror == 0,
+        "main-view car runs and records one lamp update");
+  updates.Record(0x3000u);
+  Check(updates.Contains(main_car) && updates.Contains(0x3000u),
+        "colliding car identities remain findable in the frame set");
+
+  Check(rs::RunLampUpdate(updates, mirror_only_car, true, false, [&] { ++calls; }, &counter) &&
+            calls == 2 && !updates.Contains(mirror_only_car) &&
+            counter.For(mirror_only_car).main == 0 && counter.For(mirror_only_car).mirror == 1,
+        "mirror-only car updates once in the mirror without entering the main-view set");
+
+  Check(!rs::RunLampUpdate(updates, main_car, true, true, [&] { ++calls; }, &counter) &&
+            calls == 2 && counter.For(main_car).main == 1 && counter.For(main_car).mirror == 0,
+        "a car in both views skips the duplicate mirror update");
+  Check(rs::ShouldRunLampUpdate(updates, mirror_only_car, true, true),
+        "a mirror flag cannot skip a car absent from the current frame set");
+
+  rs::MainViewLampUpdateSet full;
+  for (uint32_t i = 0; i < rs::kMainViewLampUpdateCapacity; ++i) {
+    full.Record(0x100000u + (i + 1) * 0x1000u);
+  }
+  const uint32_t not_recorded = 0x80000000u;
+  const int before_full_set = calls;
+  const bool full_fallback = rs::RunLampUpdate(full, not_recorded, true, true, [&] { ++calls; }, &counter);
+  Check(full_fallback && calls == before_full_set + 1 && !full.Contains(not_recorded) &&
+            counter.For(not_recorded).mirror == 1,
+        "a full set fails open and counts the unrecorded mirror-only car");
+
+  updates.Reset();
+  updates.Record(main_car);
+  {
+    rs::MirrorPrepLightUpdateScope mirror_scope(true);
+    Check(rs::g_mirror_prep_active && rs::g_skip_mirror_prep_light_update &&
+              !rs::RunLampUpdate(updates, main_car, rs::g_mirror_prep_active,
+                                 rs::g_skip_mirror_prep_light_update, [&] { ++calls; }, &counter),
+          "mirror scope skips the main-view car's duplicate update");
+  }
+  Check(!rs::g_mirror_prep_active && !rs::g_skip_mirror_prep_light_update,
+        "the duplicate scope restores the prior hook state");
+  {
+    rs::MirrorPrepLightUpdateScope mirror_scope(false);
+    Check(rs::g_mirror_prep_active && !rs::g_skip_mirror_prep_light_update &&
+              rs::RunLampUpdate(updates, mirror_only_car, rs::g_mirror_prep_active,
+                                rs::g_skip_mirror_prep_light_update, [&] { ++calls; }, &counter),
+          "mirror-only scope runs its first update");
+  }
+  Check(!rs::g_mirror_prep_active && !rs::g_skip_mirror_prep_light_update,
+        "the mirror-only scope restores the prior hook state");
+
+  updates.Record(main_car);
+  const uint32_t next_car = 0x7000u;
+  uint64_t frame_number = 40;
+  rs::RunLampUpdateFrame(updates, counter, frame_number, [&] {
+    Check(!updates.Contains(main_car) && counter.For(main_car).main == 0 &&
+              counter.For(mirror_only_car).mirror == 0 &&
+              rs::RunLampUpdate(updates, next_car, false, false, [&] { ++calls; }, &counter),
+          "the frame reset precedes and records the new main-view call");
+  });
+  Check(updates.Contains(next_car) && !updates.Contains(main_car) && frame_number == 41 &&
+            counter.For(next_car).main == 1,
+        "frame reset keeps new calls, removes stale calls, and advances its count");
+}
+
 void TestEffectiveEvery() {
   vlink::Request r;
   r.every = 2;
@@ -660,6 +732,7 @@ int main() {
   TestSharedCamera();
   TestBuildCamera();
   TestHudField();
+  TestLampUpdateFlow();
   TestEffectiveEvery();
   std::printf("rear_view_shared_test: %d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;

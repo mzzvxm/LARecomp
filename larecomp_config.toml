@@ -25691,10 +25691,11 @@ name = "Patch_RearViewDiag"
 after_instruction = false
 
 # 0x8235F9EC: right after `bl sub_82175F20` in sub_8235F738 (a car's visibility prep), r3 =
-# the result. That query tests the car against the frustums kept for the main view and the
-# prep zeroes the car's visible word on the "outside"/"occluded" bits. During the mirror's own
-# run of the prep (rear_view.cpp) the hook clears those bits so only the current-camera
-# frustum test decides.
+# the result. That query tests the car against the main view's frustums and prep zeroes the
+# car's visible word on the "outside"/"occluded" bits. SelectMirrorCars filters candidates
+# by range and budget; the guest's prep performs the mirror-camera test. During mirror prep,
+# the hook clears the main-view cull bits so that test can run, then restores [item+116] after
+# the mirror colour pass.
 [[midasm_hook]]
 address = 0x8235F9EC
 name = "Patch_RearViewCullBits"

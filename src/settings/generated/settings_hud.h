@@ -18,9 +18,8 @@ class HUDSettings final : public rex::SettingOwner {
   REX_SETTING(bool, rearview, false, "Show the rear view mirror at the top right of the screen (a feature the retail game "
     "ships switched off). Takes effect immediately.");
 
-  REX_SETTING(bool, rearview_cars, false, "Show the racers' cars in the mirror. Retail's mirror phase leaves them out, and the game only "
-    "treats a car as visible when the main camera sees it, so this runs the car's visibility test "
-    "again with the mirror's camera and draws it with the colour pass. Needs rearview on.");
+  REX_SETTING(bool, rearview_cars, false, "Show racers' cars in the mirror. The mirror camera selects cars and the colour pass draws their bodies and wheels. "
+    "Needs rearview on.");
 
   REX_SETTING(i32, rearview_cars_lod, 2, "Debug: minimum model level for racers in the shared rear view. 2 uses the coarsest, 1 uses medium or coarser, 0 uses the game choice. Live.", rex::kDebugOnly, rex::Range{0, 2});
 
@@ -28,6 +27,8 @@ class HUDSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, rearview_diag, false, "Log, every couple of seconds, how many objects each render client holds when the mirror's "
     "phase begins. For working out why cars and traffic do not draw in it.", rex::kDebugOnly);
+
+  REX_SETTING(bool, rearview_lamp_update_trace, false, "Debug: log each selected mirror car's lamp and neon update counts by view and refresh. Live.", rex::kDebugOnly);
 
   REX_SETTING(i32, rearview_every, 1, "Debug: draw the shared rear view only every Nth frame when its timed refresh is disabled. 1 draws every frame. Live.", rex::kDebugOnly, rex::Range{1, 8});
 
@@ -95,6 +96,7 @@ constinit inline auto& rearview_cars = g_hud.rearview_cars;
 constinit inline auto& rearview_cars_lod = g_hud.rearview_cars_lod;
 constinit inline auto& rearview_cars_max = g_hud.rearview_cars_max;
 constinit inline auto& rearview_diag = g_hud.rearview_diag;
+constinit inline auto& rearview_lamp_update_trace = g_hud.rearview_lamp_update_trace;
 constinit inline auto& rearview_every = g_hud.rearview_every;
 constinit inline auto& rearview_far = g_hud.rearview_far;
 constinit inline auto& rearview_interior = g_hud.rearview_interior;
