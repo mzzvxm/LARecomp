@@ -7,6 +7,11 @@
 //   old-logger      the fixup log's reading of the chunk table as it was: entries from +0, never stopping at the counts
 //   repair-flag     the repair pads the data but leaves the flag as it was
 //   repair-front    the repair puts the zeros at the start of the segment, which moves every pointer in it
+//   no-count-rule     the placeable rule as it was before the chunk table's size was known: both segments mapped in full, in any
+//                     number of chunks
+//   no-count-encoder  EncodeSegmentSize with no limit on the chunks
+//   no-count-repair   PadToPlaceable with no limit on the chunks
+//   gate-forgets      the loader's decision for a resource it cannot repair lets it through while load_refused is off
 // The plain run also asks every planted version to fail, so a rule check that cannot tell it from the real one fails the run.
 
 #include <algorithm>
@@ -58,6 +63,38 @@ bool RuleMapsInFull(uint32_t mantissa, uint32_t shift) {
   return (rest & (rest - 1)) == 0;
 }
 
+// The chunks the game builds for a segment, stated without its routines: whole chunks of the largest size (4096 << shift),
+// one more for each bit of what is left from 8192 up, and one for whatever is left below that (below 4096 at shift 0).
+uint32_t RuleChunks(uint32_t mantissa, uint32_t shift) {
+  const uint64_t size = uint64_t(mantissa) << (shift + 8);
+  const uint64_t largest = uint64_t(4096) << shift;
+  const uint64_t limit = shift == 0 ? 4096 : 8192;
+  const uint64_t rest = size % largest;
+  uint32_t chunks = static_cast<uint32_t>(size / largest);
+  for (uint64_t bit = largest >> 1; bit >= limit; bit >>= 1) {
+    if (rest & bit) ++chunks;
+  }
+  if (rest % limit != 0) ++chunks;
+  return chunks;
+}
+
+// One segment is placeable on its own when the game maps it in full and the 128 entries of its chunk table hold it.
+constexpr uint32_t kTableEntries = 128;
+bool PlaceableAlone(uint32_t mantissa, uint32_t shift) {
+  return RuleMapsInFull(mantissa, shift) && RuleChunks(mantissa, shift) <= kTableEntries;
+}
+
+// A flag is placeable when both its segments are mapped in full and the chunks of the two fit the table TOGETHER.
+bool RulePlaceable(uint32_t flag) {
+  const uint32_t vm = flag & 0x7FF, vs = (flag >> 11) & 0xF, pm = (flag >> 15) & 0x7FF, ps = (flag >> 26) & 0xF;
+  return RuleMapsInFull(vm, vs) && RuleMapsInFull(pm, ps) && RuleChunks(vm, vs) + RuleChunks(pm, ps) <= kTableEntries;
+}
+
+// A flag with a resource's two segments (bit 31 only: no compression).
+uint32_t FlagOf(uint32_t virtual_mantissa, uint32_t virtual_shift, uint32_t physical_mantissa, uint32_t physical_shift) {
+  return 0x80000000u | (physical_shift << 26) | (physical_mantissa << 15) | (virtual_shift << 11) | virtual_mantissa;
+}
+
 // Planted defect: one chunk for every set bit of what the whole chunks leave, instead of one chunk for all of it. Every
 // size then maps in full, and 0xc000101f would be fine.
 SegmentPlacement PlaceChunkPerBit(uint32_t mantissa, uint32_t shift) {
@@ -75,8 +112,8 @@ SegmentPlacement PlaceChunkPerBit(uint32_t mantissa, uint32_t shift) {
   return out;
 }
 
-// The 35 flags (other than the failing one) that the game was given in the tester's seven sessions: all of them are
-// mapped in full.
+// The 35 flags (other than the failing one) that a crash report's log shows the game was given: all of them are mapped in
+// full, in at most 15 chunks.
 constexpr uint32_t kFlagsTheGamePlaced[] = {
     0xc0001010, 0xc0001014, 0xc0001810, 0xc0001814, 0xc0001815, 0xc000181a, 0xc000182d, 0xc0002010, 0xc0002014,
     0xc0002016, 0xc0002018, 0xc0002019, 0xc000201c, 0xc000202b, 0xc0002810, 0xc0002812, 0xc0002813, 0xc0002814,
@@ -91,8 +128,8 @@ void CheckPlacement(const PlaceFn& place) {
   const auto virtual_of = [&](uint32_t flag) { return place(flag & 0x7FF, (flag >> 11) & 0xF); };
   const auto physical_of = [&](uint32_t flag) { return place((flag >> 15) & 0x7FF, (flag >> 26) & 0xF); };
 
-  // The flag the tester's game stopped on: 31 pages of 1 KiB, so 0x7C00 declared, and a table of 0x4000 + 0x2000 +
-  // 0x1000 that ends 0xC00 short. The fault address 0x50007820 is inside the declared size and outside the table.
+  // The flag a crash report shows the game stopped on: 31 pages of 1 KiB, so 0x7C00 declared, and a table of 0x4000 +
+  // 0x2000 + 0x1000 that ends 0xC00 short. The fault address 0x50007820 is inside the declared size and outside the table.
   {
     const SegmentPlacement v = virtual_of(kFlagTheGameStoppedOn);
     CHECK(v.declared == 0x7C00);
@@ -105,7 +142,7 @@ void CheckPlacement(const PlaceFn& place) {
     CHECK(0x7820 < v.declared && 0x7820 >= v.mapped);
   }
 
-  // What the game placed in the tester's sessions, all of it. 0xc000182d is the one with an odd tail: 0x16800 bytes,
+  // What the logged flags show the game placed, all of it. 0xc000182d is the one with an odd tail: 0x16800 bytes,
   // of which the last 0x800 is a chunk of its own.
   for (uint32_t flag : kFlagsTheGamePlaced) {
     const SegmentPlacement v = virtual_of(flag);
@@ -113,6 +150,7 @@ void CheckPlacement(const PlaceFn& place) {
     CHECK(v.complete());
     CHECK(p.complete());
     CHECK(v.declared > 0);
+    CHECK(v.chunks.size() + p.chunks.size() <= 15);
   }
   CHECK(Chunks(virtual_of(0xc000182d)) == (std::vector<uint32_t>{0x8000, 0x8000, 0x4000, 0x2000, 0x800}));
   CHECK(Chunks(virtual_of(0xc0003810)) == (std::vector<uint32_t>{0x80000}));
@@ -129,13 +167,15 @@ void CheckPlacement(const PlaceFn& place) {
       // The two fields of a flag are the same rule: nothing but the field differs.
       const uint32_t flag_v = (shift << 11) | mantissa;
       const uint32_t flag_p = (shift << 26) | (mantissa << 15);
-      if (v.complete() != rule || sum != v.mapped || virtual_of(flag_v).complete() != rule ||
+      if (v.complete() != rule || sum != v.mapped || v.chunks.size() != RuleChunks(mantissa, shift) ||
+          virtual_of(flag_v).complete() != rule ||
           physical_of(flag_p).complete() != rule || Chunks(virtual_of(flag_v)) != Chunks(physical_of(flag_p))) {
         if (++disagree <= 3 && !g_quiet) std::printf("  shift %u, %u page(s) disagrees with the rule\n", shift, mantissa);
       }
     }
   }
-  CHECK(disagree == 0);  // 32768 pairs, both fields
+  CHECK(disagree == 0);  // 32768 pairs, both fields, the chunks counted as well as the bytes
+  CHECK(kMaxResourceChunks == kTableEntries);
 
   // Physical segments: the failing size in the physical field is short the same way, and a flag with a good virtual
   // segment and a bad physical one is bad.
@@ -171,12 +211,17 @@ bool EncodeLikeToday(uint32_t size, uint32_t& mantissa, uint32_t& shift, uint32_
   return false;
 }
 
-// The smallest size of at least `size` that fits a flag at `shift` and that the game maps in full, by trying every page
-// count in turn (the rule is RuleMapsInFull, not the header's search).
+// Planted defect: EncodeSegmentSize with no limit on the chunks it takes.
+bool EncodeWithoutCount(uint32_t size, uint32_t& mantissa, uint32_t& shift, uint32_t preferred) {
+  return EncodeSegmentSize(size, mantissa, shift, preferred, 0xFFFFFFFFu);
+}
+
+// The smallest size of at least `size` that fits a flag at `shift`, that the game maps in full and whose chunks fit its
+// table, by trying every page count in turn (the rule is PlaceableAlone, not the header's search).
 bool SmallestInFull(uint64_t size, uint32_t shift, uint64_t& out) {
   const uint64_t unit = uint64_t(256) << shift;
   for (uint64_t count = (size + unit - 1) / unit; count <= 0x7FF; ++count) {
-    if (RuleMapsInFull(static_cast<uint32_t>(count), shift)) {
+    if (PlaceableAlone(static_cast<uint32_t>(count), shift)) {
       out = count * unit;
       return true;
     }
@@ -187,7 +232,7 @@ bool SmallestInFull(uint64_t size, uint32_t shift, uint64_t& out) {
 void CheckEncoder(const EncodeFn& encode) {
   // The 2047 sizes in 2 KiB steps that shift 3 could write: none may come out as a flag the game maps short, and none may
   // grow when the size it first came to is already mapped in full.
-  int unplaceable = 0, grown_needlessly = 0, too_small = 0, failed = 0, not_smallest = 0;
+  int unplaceable = 0, grown_needlessly = 0, too_small = 0, failed = 0, not_smallest = 0, coarser_needlessly = 0;
   for (uint32_t size = 2048; size < 4u * 1024 * 1024; size += 2048) {
     uint32_t mantissa = 0, shift = 0;
     if (!encode(size, mantissa, shift, 0)) {
@@ -195,21 +240,41 @@ void CheckEncoder(const EncodeFn& encode) {
       continue;
     }
     const uint64_t encoded = uint64_t(mantissa) << (shift + 8);
-    if (!RuleMapsInFull(mantissa, shift)) ++unplaceable;
+    if (!PlaceableAlone(mantissa, shift)) ++unplaceable;
     if (encoded < size) ++too_small;
     uint64_t today = 0;
     uint32_t old_m = 0, old_s = 0;
     EncodeLikeToday(size, old_m, old_s, 0);
     today = uint64_t(old_m) << (old_s + 8);
-    if (RuleMapsInFull(old_m, old_s) && encoded != today) ++grown_needlessly;
+    if (PlaceableAlone(old_m, old_s) && encoded != today) ++grown_needlessly;
     uint64_t smallest = 0;
     if (!SmallestInFull(size, shift, smallest) || smallest != encoded) ++not_smallest;
+    // A coarser page class only when no finer one can write the size.
+    for (uint32_t finer = 3; finer < shift; ++finer) {
+      if (SmallestInFull(size, finer, smallest)) ++coarser_needlessly;
+    }
   }
   CHECK(failed == 0);
   CHECK(unplaceable == 0);
   CHECK(too_small == 0);
   CHECK(grown_needlessly == 0);
   CHECK(not_smallest == 0);
+  CHECK(coarser_needlessly == 0);
+
+  // Every size a flag can describe, in each page class, and one byte more, whichever class is preferred.
+  int unwritable = 0;
+  for (uint32_t page = 3; page <= 15; ++page) {
+    for (uint32_t count = 1; count <= 0x7FF; count += 7) {
+      const uint64_t size = uint64_t(count) << (page + 8);
+      if (size + 1 > 0xFFFFFFFFu) continue;  // past what a 32-bit size holds
+      for (uint32_t extra = 0; extra < 2; ++extra) {
+        uint32_t m = 0, s = 0;
+        const uint32_t wanted = static_cast<uint32_t>(size + extra);
+        if (!encode(wanted, m, s, page) || !PlaceableAlone(m, s) || (uint64_t(m) << (s + 8)) < wanted) ++unwritable;
+      }
+    }
+  }
+  CHECK(unwritable == 0);
 
   // Sizes that are not whole pages, and every page class a caller can prefer.
   uint32_t seed = 12345;
@@ -223,7 +288,7 @@ void CheckEncoder(const EncodeFn& encode) {
       ++bad;
       continue;
     }
-    if (!RuleMapsInFull(mantissa, shift) || (uint64_t(mantissa) << (shift + 8)) < size) ++bad;
+    if (!PlaceableAlone(mantissa, shift) || (uint64_t(mantissa) << (shift + 8)) < size) ++bad;
   }
   CHECK(bad == 0);
 
@@ -250,7 +315,7 @@ void CheckBuild(bool require_placeable) {
   uint32_t out_flag = 0;
   std::string error;
 
-  // The flag the tester's game stopped on is refused, with the sizes the game would map.
+  // The flag the crash report shows is refused, with the sizes the game would map.
   Rsc5Resource bad_virtual = resource_of(0x8000101Fu);
   CHECK(!BuildRsc5File(bad_virtual, file, out_flag, error, require_placeable));
   CHECK(error.find("virtual") != std::string::npos && error.find("28672") != std::string::npos &&
@@ -270,9 +335,29 @@ void CheckBuild(bool require_placeable) {
   CHECK(BuildRsc5File(large, file, out_flag, error));
   CHECK((out_flag & 0xC0000000u) == 0x80000000u && file.size() == 12 + 0x8800u);
 
+  // The chunk table has 128 entries for both segments together: 128 chunks pack, 129 are refused with the count, whichever
+  // segment they are in.
+  Rsc5Resource full_table = resource_of(FlagOf(2036, 3, 0, 0));
+  error.clear();
+  CHECK(BuildRsc5File(full_table, file, out_flag, error, require_placeable));
+  CHECK(file.size() == 12 + size_t(2036) * 2048);
+  Rsc5Resource over_table = resource_of(FlagOf(2037, 3, 0, 0));
+  error.clear();
+  CHECK(!BuildRsc5File(over_table, file, out_flag, error, require_placeable));
+  CHECK(error.find("129 chunks") != std::string::npos);
+  Rsc5Resource shared_ok = resource_of(FlagOf(1024, 3, 1024, 3));  // 64 + 64
+  error.clear();
+  CHECK(BuildRsc5File(shared_ok, file, out_flag, error, require_placeable));
+  Rsc5Resource shared_over = resource_of(FlagOf(1024, 3, 1040, 3));  // 64 + 65
+  error.clear();
+  CHECK(!BuildRsc5File(shared_over, file, out_flag, error, require_placeable));
+  CHECK(error.find("129 chunks (virtual 64, physical 65)") != std::string::npos);
+
   // The switch that lets it through unchanged is only for the mod loader's own switch (model_mods_repair_placement off).
   Rsc5Resource unchecked = resource_of(0x8000101Fu);
   CHECK(BuildRsc5File(unchecked, file, out_flag, error, false));
+  Rsc5Resource unchecked_over = resource_of(FlagOf(2037, 3, 0, 0));
+  CHECK(BuildRsc5File(unchecked_over, file, out_flag, error, false));
 }
 
 // Every route that changes a segment's size writes a flag the game maps in full.
@@ -315,11 +400,47 @@ void CheckSegmentRoutes() {
     CHECK(FlagPlaceable(resource.flag));
     CHECK(resource.data.size() == size_t(resource.virtual_size) + resource.physical_size);
   }
+
+  // The other segment already holds 100 of the table's 128 chunks (1600 pages of 2 KiB): what is written for this one
+  // fits the 28 that are left, or is refused, in every route that sets a size.
+  int crowded = 0, written = 0;
+  for (uint32_t shift = 3; shift <= 8; ++shift) {
+    for (uint32_t size = 0x1000; size < 0x300000; size += 0x2F000) {
+      for (int physical = 0; physical < 2; ++physical) {
+        Rsc5Resource resource;
+        resource.type = 63;
+        const uint32_t other_bytes = 1600u << 11;
+        resource.flag = physical ? FlagOf(1600, 3, 0, 0) : FlagOf(0, 0, 1600, 3);
+        resource.virtual_size = physical ? other_bytes : size;
+        resource.physical_size = physical ? size : other_bytes;
+        resource.data.assign(size_t(resource.virtual_size) + resource.physical_size, 1);
+        std::string error;
+        const bool ok = physical ? SetPhysicalPageShift(resource, shift, error) : SetVirtualPageShift(resource, shift, error);
+        if (!ok) continue;
+        ++written;
+        if (!RulePlaceable(resource.flag)) ++crowded;
+      }
+    }
+  }
+  CHECK(written > 20 && crowded == 0);
+  for (uint32_t extra = 1; extra < 0x400000; extra += 0x9A3D1) {
+    for (int physical = 0; physical < 2; ++physical) {
+      Rsc5Resource resource;
+      resource.type = 63;
+      resource.flag = physical ? FlagOf(1600, 3, 4, 3) : FlagOf(4, 3, 1600, 3);
+      resource.virtual_size = physical ? 1600u << 11 : 4u << 11;
+      resource.physical_size = physical ? 4u << 11 : 1600u << 11;
+      resource.data.assign(size_t(resource.virtual_size) + resource.physical_size, 1);
+      std::string error;
+      const bool ok = physical ? GrowPhysicalSegment(resource, extra, error) : GrowVirtualSegment(resource, extra, error);
+      if (ok) CHECK(RulePlaceable(resource.flag));
+    }
+  }
 }
 
 // ---- the fixup log: the chunk table read the way the game lays it out ----
 
-// The table of the tester's fixup stop (address 0x50007820), word by word as it lay in guest memory: 3 virtual chunks and no
+// The table of a fixup stop (address 0x50007820), word by word as it lay in guest memory: 3 virtual chunks and no
 // physical (word 0), three entries {built for, landed at, size}, then stale words of the slot. Rebuilt from the lines the old
 // log printed, whose column "size" of entry i is word 3i, "built for" word 3i+1 and "landed at" word 3i+2.
 constexpr uint32_t kTableWords[] = {
@@ -468,7 +589,7 @@ void PutBE32(std::vector<uint8_t>& out, uint32_t value) {
 uint32_t GetBE32(const std::vector<uint8_t>& bytes, size_t at) { return FixupBe32(&bytes[at]); }
 
 // A resource's segments with a recognisable content: every word of the virtual segment is its own address, and a
-// pointer to the 0x7820 byte (the offset the tester's game stopped at) sits at offset 0x100.
+// pointer to the 0x7820 byte (the offset that stop was at) sits at offset 0x100.
 std::vector<uint8_t> Payload(size_t virtual_bytes, size_t physical_bytes) {
   std::vector<uint8_t> out;
   for (size_t at = 0; at < virtual_bytes; at += 4) PutBE32(out, 0x50000000u + static_cast<uint32_t>(at));
@@ -558,7 +679,7 @@ PlacementRepair RepairPadsFront(std::vector<uint8_t>& file, uint32_t& flag, uint
 }
 
 void CheckRepair(const RepairFn& repair) {
-  // The tester's case: a compressed resource of 0x7C00 virtual bytes, a pointer at 0x7820. It comes back at 0x8000
+  // The logged case: a compressed resource of 0x7C00 virtual bytes, a pointer at 0x7820. It comes back at 0x8000
   // bytes (flag 0xc0001020), the old bytes first and zeros after, nothing moved.
   do {
     const uint32_t original = 0xC000101Fu;
@@ -718,6 +839,366 @@ void CheckPadAndGate() {
   CHECK(adds == 1);
 }
 
+// ---- the chunk table holds 128 entries, for both segments together ----
+
+// What the budget checks put to the test: the rule that says whether a flag is placeable, the encoder for one segment's
+// size, and the repair of a whole resource.
+struct BudgetRules {
+  std::function<bool(uint32_t flag)> placeable;
+  EncodeFn encode;
+  std::function<bool(Rsc5Resource&, std::string&)> pad;
+};
+
+// Planted defect for the rule: a flag is placeable when both segments are mapped in full, however many chunks that takes.
+bool PlaceableNoCount(uint32_t flag) { return PlaceVirtualSegment(flag).complete() && PlacePhysicalSegment(flag).complete(); }
+
+// Planted defect for the repair: each segment to the smallest size the game maps in full, in its own page class or a
+// coarser one, with no limit on the chunks.
+bool PadWithoutCount(Rsc5Resource& resource, std::string& error) {
+  const uint32_t flag = resource.flag;
+  const SegmentPlacement v = PlaceVirtualSegment(flag);
+  const SegmentPlacement p = PlacePhysicalSegment(flag);
+  if (v.declared != resource.virtual_size || p.declared != resource.physical_size) {
+    error = "the flag and the segment sizes do not agree";
+    return false;
+  }
+  uint32_t vm = v.mantissa, vs = v.shift, pm = p.mantissa, ps = p.shift;
+  if (v.declared != 0 && !SmallestPlaceableEncoding(v.declared, v.shift, vm, vs, 0xFFFFFFFFu)) return false;
+  if (p.declared != 0 && !SmallestPlaceableEncoding(p.declared, p.shift, pm, ps, 0xFFFFFFFFu)) return false;
+  const uint32_t virtual_size = static_cast<uint32_t>(SegmentBytes(vm, vs));
+  const uint32_t physical_size = static_cast<uint32_t>(SegmentBytes(pm, ps));
+  resource.data.insert(resource.data.begin() + resource.virtual_size, virtual_size - resource.virtual_size, 0);
+  resource.data.resize(size_t(virtual_size) + physical_size, 0);
+  resource.virtual_size = virtual_size;
+  resource.physical_size = physical_size;
+  resource.flag = (flag & 0xC0000000u) | (ps << 26) | (pm << 15) | (vs << 11) | vm;
+  return true;
+}
+
+// `after` is `before` padded: each segment starts where it did, holds the old bytes first and zeros after.
+bool PaddedLikeThis(const Rsc5Resource& before, const Rsc5Resource& after) {
+  const uint64_t v = PlaceVirtualSegment(after.flag).declared;
+  const uint64_t p = PlacePhysicalSegment(after.flag).declared;
+  if (after.virtual_size != v || after.physical_size != p || after.data.size() != v + p) return false;
+  if (v < before.virtual_size || p < before.physical_size) return false;
+  const auto zeros = [](std::vector<uint8_t>::const_iterator from, std::vector<uint8_t>::const_iterator to) {
+    return std::all_of(from, to, [](uint8_t b) { return b == 0; });
+  };
+  return std::equal(before.data.begin(), before.data.begin() + before.virtual_size, after.data.begin()) &&
+         zeros(after.data.begin() + before.virtual_size, after.data.begin() + v) &&
+         std::equal(before.data.begin() + before.virtual_size, before.data.end(), after.data.begin() + v) &&
+         zeros(after.data.begin() + v + before.physical_size, after.data.end());
+}
+
+Rsc5Resource ResourceOf(uint32_t flag) {
+  Rsc5Resource resource;
+  resource.type = 63;
+  resource.flag = flag;
+  resource.virtual_size = static_cast<uint32_t>(PlaceVirtualSegment(flag).declared);
+  resource.physical_size = static_cast<uint32_t>(PlacePhysicalSegment(flag).declared);
+  resource.data = Payload(resource.virtual_size, resource.physical_size);
+  return resource;
+}
+
+void CheckChunkBudget(const BudgetRules& rules) {
+  // One segment alone, at the edge of the table: 127 chunks of 32 KiB and one of 8 KiB are 128, and a page of 2 KiB more
+  // is 129 chunks, every one of them mapped.
+  CHECK(RuleChunks(2036, 3) == 128 && RuleMapsInFull(2036, 3));
+  CHECK(rules.placeable(FlagOf(2036, 3, 0, 0)) && rules.placeable(FlagOf(0, 0, 2036, 3)));
+  CHECK(RuleChunks(2037, 3) == 129 && RuleMapsInFull(2037, 3));
+  CHECK(!rules.placeable(FlagOf(2037, 3, 0, 0)) && !rules.placeable(FlagOf(0, 0, 2037, 3)));
+  // 131 chunks, the most one segment can take: 2047 pages of 4 KiB are 127 chunks of 64 KiB and four smaller ones.
+  CHECK(RuleChunks(0x7FF, 4) == 131 && RuleMapsInFull(0x7FF, 4));
+  CHECK(!rules.placeable(FlagOf(0x7FF, 4, 0, 0)) && !rules.placeable(FlagOf(0, 0, 0x7FF, 4)));
+
+  // The two segments share the table: each is fine alone and together they are 128 chunks, or 129.
+  CHECK(RuleChunks(1024, 3) == 64 && RuleChunks(1040, 3) == 65 && RuleChunks(2032, 3) == 127);
+  CHECK(rules.placeable(FlagOf(1024, 3, 0, 0)) && rules.placeable(FlagOf(0, 0, 1040, 3)));
+  CHECK(rules.placeable(FlagOf(1024, 3, 1024, 3)));   // 64 + 64
+  CHECK(!rules.placeable(FlagOf(1024, 3, 1040, 3)));  // 64 + 65
+  CHECK(!rules.placeable(FlagOf(1040, 3, 1024, 3)));
+  CHECK(rules.placeable(FlagOf(2032, 3, 16, 3)));     // 127 + 1
+  CHECK(!rules.placeable(FlagOf(2032, 3, 32, 3)));    // 127 + 2
+  CHECK(!rules.placeable(FlagOf(2036, 3, 16, 3)));    // 128 + 1
+
+  // Flags made of segments the game maps in full (so only the count tells them apart), from any page class: the rule
+  // under test and the one stated here agree, and many of them are over the table.
+  std::vector<uint32_t> in_full[16];
+  for (uint32_t shift = 0; shift <= 15; ++shift) {
+    for (uint32_t mantissa = 0; mantissa <= 0x7FF; ++mantissa) {
+      if (RuleMapsInFull(mantissa, shift)) in_full[shift].push_back(mantissa);
+    }
+  }
+  uint32_t seed = 777;
+  int differ = 0, over_table = 0;
+  const auto next = [&seed]() {
+    seed = seed * 1664525u + 1013904223u;
+    return seed >> 8;
+  };
+  for (int i = 0; i < 100000; ++i) {
+    const uint32_t vs = next() % 16, ps = next() % 16;
+    const uint32_t vm = in_full[vs][next() % in_full[vs].size()];
+    const uint32_t pm = in_full[ps][next() % in_full[ps].size()];
+    const uint32_t flag = FlagOf(vm, vs, pm, ps);
+    if (rules.placeable(flag) != RulePlaceable(flag)) ++differ;
+    if (!RulePlaceable(flag)) ++over_table;
+  }
+  CHECK(differ == 0);
+  CHECK(over_table > 5000);  // the sweep does reach flags the table cannot hold
+
+  // The encoder steps to a coarser page class when the one asked for would take more chunks than the table has.
+  uint32_t mantissa = 0, shift = 0;
+  CHECK(rules.encode(0x7FF000, mantissa, shift, 4) && shift == 5 && mantissa == 1024);  // 131 chunks at 4, 64 at 5
+  CHECK(rules.encode(2037u * 2048u, mantissa, shift, 3) && shift == 3 && mantissa == 2040);  // 2037, 2038: 129 chunks
+
+  // A segment that may take only part of the table (the other one holds the rest) is sized within what is left, or
+  // refused when no page class can.
+  int over_room = 0, wrong_answer = 0;
+  for (uint32_t room : {1u, 3u, 20u, 64u}) {
+    for (uint32_t size = 0x800; size < 0x3000000; size += size / 5 + 0x1801) {
+      uint32_t m = 0, s = 0;
+      const bool ok = EncodeSegmentSize(size, m, s, 0, room);
+      bool possible = false;
+      for (uint32_t page = 3; page <= 15 && !possible; ++page) {
+        const uint64_t unit = uint64_t(256) << page;
+        for (uint64_t count = (size + unit - 1) / unit; count <= 0x7FF; ++count) {
+          if (RuleMapsInFull(static_cast<uint32_t>(count), page) && RuleChunks(static_cast<uint32_t>(count), page) <= room) {
+            possible = true;
+            break;
+          }
+        }
+      }
+      if (ok && (!RuleMapsInFull(m, s) || RuleChunks(m, s) > room || (uint64_t(m) << (s + 8)) < size)) ++over_room;
+      if (ok != possible) ++wrong_answer;
+    }
+  }
+  CHECK(over_room == 0 && wrong_answer == 0);
+
+  // PadToPlaceable: a resource whose segments the game maps in full, with chunks past the table together, is written in
+  // a coarser page class (the same bytes), and one whose chunks fit is left alone.
+  {
+    const Rsc5Resource before = ResourceOf(FlagOf(2036, 3, 16, 3));  // 128 + 1
+    Rsc5Resource after = before;
+    std::string error;
+    CHECK(rules.pad(after, error));
+    CHECK(RulePlaceable(after.flag) && PaddedLikeThis(before, after));
+    CHECK(PlaceVirtualSegment(after.flag).shift == 4 && PlacePhysicalSegment(after.flag).shift == 3);
+    CHECK(after.virtual_size == before.virtual_size && after.physical_size == before.physical_size);  // nothing added
+  }
+  {
+    const Rsc5Resource before = ResourceOf(FlagOf(1600, 3, 1600, 3));  // 100 + 100
+    Rsc5Resource after = before;
+    std::string error;
+    CHECK(rules.pad(after, error));
+    CHECK(RulePlaceable(after.flag) && PaddedLikeThis(before, after));
+    CHECK(after.data.size() == before.data.size());
+  }
+  {
+    const Rsc5Resource before = ResourceOf(FlagOf(2037, 3, 0, 0));  // one segment, 129 chunks
+    Rsc5Resource after = before;
+    std::string error;
+    CHECK(rules.pad(after, error));
+    CHECK(RulePlaceable(after.flag) && PaddedLikeThis(before, after));
+  }
+  {
+    const Rsc5Resource before = ResourceOf(FlagOf(1024, 3, 1024, 3));  // 64 + 64: fits as it is
+    Rsc5Resource after = before;
+    std::string error;
+    CHECK(rules.pad(after, error));
+    CHECK(after.flag == before.flag && after.data == before.data);
+  }
+}
+
+// What a segment of 2047 pages of 1 KiB (the largest count in the page class of shift 2: 2,096,128 bytes) comes back as:
+// the class has no larger count that the game maps in full, so it is written in the next one, 1024 pages of 2 KiB.
+void CheckCoarserPageClass() {
+  const uint32_t flag = FlagOf(2047, 2, 0, 0);
+  CHECK(!FlagPlaceable(flag) && PlaceVirtualSegment(flag).declared == 2096128);
+  const Rsc5Resource before = ResourceOf(flag);
+  Rsc5Resource after = before;
+  std::string error;
+  CHECK(PadToPlaceable(after, error));
+  CHECK(after.flag == FlagOf(1024, 3, 0, 0) && after.virtual_size == 2097152 && PaddedLikeThis(before, after));
+
+  // The same through a file in the shape the archive holds it.
+  std::vector<uint8_t> file = UncompressedFile(flag, 63, before.data);
+  uint32_t file_flag = flag;
+  CHECK(RepairResourcePlacement(file, file_flag, 63, error) == PlacementRepair::kRepaired);
+  CHECK(file_flag == FlagOf(1024, 3, 0, 0) && file.size() == 12 + 2097152);
+  std::vector<uint8_t> segments;
+  CHECK(Segments(file, file_flag, segments) && segments.size() >= before.data.size() &&
+        std::equal(before.data.begin(), before.data.end(), segments.begin()));
+}
+
+// A file in either shape is read the same way (the vehicle pass of the mod loader reads one), and a file that is neither
+// is said so.
+void CheckReadFile() {
+  const Rsc5Resource small = ResourceOf(FlagOf(16, 3, 0, 0) | 0x40000000u);  // 32 KiB, one LZX frame
+  const Rsc5Resource large = ResourceOf(FlagOf(34, 3, 0, 0));                 // 0x11000 bytes: more than a frame
+  const struct {
+    const Rsc5Resource& resource;
+    std::vector<uint8_t> file;
+  } cases[] = {{small, CompressedFile(small.flag, 63, small.data)}, {large, UncompressedFile(large.flag, 63, large.data)}};
+  for (const auto& c : cases) {
+    std::string error;
+    Rsc5Resource read;
+    CHECK(CheckRsc5File(c.file, error));
+    CHECK(ReadRsc5File(c.file, read, error));
+    CHECK(read.type == 63 && read.flag == c.resource.flag && read.virtual_size == c.resource.virtual_size &&
+          read.physical_size == c.resource.physical_size && read.data == c.resource.data);
+  }
+
+  std::string error;
+  Rsc5Resource read;
+  std::vector<uint8_t> cut = cases[1].file;
+  cut.pop_back();
+  CHECK(!CheckRsc5File(cut, error) && !error.empty());  // a byte short of what the flag declares
+  cut = cases[1].file;
+  cut.push_back(0);
+  CHECK(!ReadRsc5File(cut, read, error));
+  std::vector<uint8_t> not_rsc5 = cases[1].file;
+  not_rsc5[0] = 'X';
+  CHECK(!CheckRsc5File(not_rsc5, error) && !ReadRsc5File(not_rsc5, read, error));
+  CHECK(!CheckRsc5File({1, 2, 3}, error));
+  std::vector<uint8_t> broken = cases[0].file;
+  broken.resize(broken.size() / 2);
+  CHECK(!ReadRsc5File(broken, read, error));
+}
+
+// ---- the mod loader's use of the repair: the writer's gate, and the bare-segment path ----
+
+using GateMaker = std::function<Rpf3ResourceGate(bool repair, bool load_refused, PlacementReport report)>;
+
+// Planted defect: a gate that lets a resource it could not repair through whatever the setting says.
+Rpf3ResourceGate ForgetfulGate(bool repair, bool, PlacementReport report) {
+  return MakePlacementGate(repair, true, std::move(report));
+}
+
+// A report the gate was given, or an empty one when it was not given that many.
+const PlacementOutcome& ReportAt(const std::vector<PlacementOutcome>& reports, size_t index) {
+  static const PlacementOutcome none{PlacementVerdict::kFine, 0, "", ""};
+  return index < reports.size() ? reports[index] : none;
+}
+
+void CheckGate(const GateMaker& make_gate) {
+  struct Case {
+    const char* path;
+    uint32_t flag;
+    std::vector<uint8_t> file;
+  };
+  const uint32_t over_table = FlagOf(2036, 3, 16, 3);  // 129 chunks of 128
+  const Rsc5Resource over = ResourceOf(over_table);
+  const std::vector<Case> cases = {
+      {"a/fine.xrsc", 0xC0001810u, CompressedFile(0xC0001810u, 63, Payload(0x8000, 0))},
+      {"a/short.xrsc", 0xC000101Fu, CompressedFile(0xC000101Fu, 63, Payload(0x7C00, 0))},
+      {"a/crowded.xrsc", over_table, UncompressedFile(over_table, 63, over.data)},
+      {"a/broken.xrsc", 0xC000101Fu, CompressedFile(0xC000101Fu, 63, Payload(0x4000, 0))},
+  };
+
+  struct Result {
+    std::vector<Rpf3Added> added;
+    std::vector<PlacementOutcome> reports;
+    size_t entries = 0;
+  };
+  const auto run = [&](bool repair, bool load_refused) {
+    Result result;
+    Rpf3Writer writer;
+    writer.SetResourceGate(make_gate(repair, load_refused, [&](const PlacementOutcome& outcome, const std::string&, uint32_t) {
+      result.reports.push_back(outcome);
+    }));
+    for (const Case& c : cases) result.added.push_back(writer.Add(c.path, c.file, c.flag, 63));
+    result.entries = writer.size();
+    return result;
+  };
+
+  // Repair on, load_refused off: the fine one as it is, the two that can be padded padded, the broken one left out.
+  {
+    const Result r = run(true, false);
+    CHECK(r.added[0] && r.added[0].flag == 0xC0001810u && r.added[0].size == cases[0].file.size());
+    CHECK(r.added[1] && r.added[1].flag == 0xC0001020u && r.added[1].size == 32806);
+    CHECK(r.added[2] && RulePlaceable(r.added[2].flag) && r.added[2].flag != over_table);
+    CHECK(!r.added[3] && r.entries == 3);
+    CHECK(r.reports.size() == 3);
+    const PlacementOutcome& short_one = ReportAt(r.reports, 0);
+    const PlacementOutcome& crowded = ReportAt(r.reports, 1);
+    const PlacementOutcome& broken = ReportAt(r.reports, 2);
+    CHECK(short_one.verdict == PlacementVerdict::kRepaired && short_one.old_flag == 0xC000101Fu &&
+          !short_one.problem.empty());
+    CHECK(crowded.verdict == PlacementVerdict::kRepaired && crowded.old_flag == over_table &&
+          crowded.problem.find("129 chunks") != std::string::npos);
+    CHECK(broken.verdict == PlacementVerdict::kLeftOut && !broken.reason.empty() && broken.old_flag == 0xC000101Fu);
+  }
+  // load_refused on: the broken one goes in as it is, and says so.
+  {
+    const Result r = run(true, true);
+    CHECK(r.added[3] && r.added[3].flag == 0xC000101Fu && r.added[3].size == cases[3].file.size());
+    CHECK(r.entries == 4);
+    CHECK(r.reports.size() == 3);
+    CHECK(ReportAt(r.reports, 2).verdict == PlacementVerdict::kLetThrough);
+    CHECK(r.added[1].flag == 0xC0001020u);  // the others are padded all the same
+  }
+  // Repair off: nothing is looked at, nothing is changed, nobody is told.
+  {
+    const Result r = run(false, false);
+    CHECK(r.entries == 4 && r.reports.empty());
+    for (size_t i = 0; i < cases.size(); ++i) {
+      CHECK(r.added[i] && r.added[i].flag == cases[i].flag && r.added[i].size == cases[i].file.size());
+    }
+  }
+
+  // Replace and AddHashed go through the same gate.
+  {
+    Rpf3Writer writer;
+    writer.SetResourceGate(make_gate(true, false, nullptr));
+    writer.Add("a/old.xrsc", cases[0].file, cases[0].flag, 63);
+    CHECK(writer.Replace("a/old.xrsc", cases[1].file, cases[1].flag));
+    std::vector<uint8_t> kept;
+    CHECK(writer.Read("a/old.xrsc", kept) && kept.size() == 32806);
+    CHECK(!writer.Replace("a/old.xrsc", cases[3].file, cases[3].flag));
+    CHECK(writer.Read("a/old.xrsc", kept) && kept.size() == 32806);  // the refused replacement left the old one
+    const Rpf3Added hashed = writer.AddHashed("a/h.xrsc", 0x1234, cases[1].file, cases[1].flag, 63);
+    CHECK(hashed && hashed.flag == 0xC0001020u);
+    CHECK(!writer.AddHashed("a/h2.xrsc", 0x1235, cases[3].file, cases[3].flag, 63));
+  }
+}
+
+void CheckBareResource() {
+  const auto bare = [](uint32_t flag, uint32_t virtual_size) {
+    Rsc5Resource resource = ResourceOf(flag);
+    resource.virtual_size = virtual_size;  // a size the flag does not declare, when a case wants one
+    return resource;
+  };
+  // Padded.
+  {
+    Rsc5Resource resource = ResourceOf(0x8000101Fu);
+    const Rsc5Resource before = resource;
+    const PlacementOutcome outcome = VetBareResource(resource, true, false);
+    CHECK(outcome.verdict == PlacementVerdict::kRepaired && outcome.old_flag == 0x8000101Fu);
+    CHECK(resource.flag == 0x80001020u && PaddedLikeThis(before, resource));
+  }
+  // Fine as it is, and repair off: untouched.
+  {
+    Rsc5Resource resource = ResourceOf(0x80001810u);
+    const Rsc5Resource before = resource;
+    CHECK(VetBareResource(resource, true, false).verdict == PlacementVerdict::kFine);
+    CHECK(resource.flag == before.flag && resource.data == before.data);
+    resource = ResourceOf(0x8000101Fu);
+    const Rsc5Resource short_one = resource;
+    CHECK(VetBareResource(resource, false, false).verdict == PlacementVerdict::kFine);
+    CHECK(resource.flag == short_one.flag && resource.data == short_one.data);
+  }
+  // Cannot be padded (the sizes disagree with the flag): left out, or let through when load_refused is on.
+  {
+    Rsc5Resource resource = bare(0x8000101Fu, 0x7000);
+    const Rsc5Resource before = resource;
+    PlacementOutcome outcome = VetBareResource(resource, true, false);
+    CHECK(outcome.verdict == PlacementVerdict::kLeftOut && !outcome.reason.empty());
+    CHECK(resource.flag == before.flag && resource.data == before.data && resource.virtual_size == before.virtual_size);
+    outcome = VetBareResource(resource, true, true);
+    CHECK(outcome.verdict == PlacementVerdict::kLetThrough && resource.flag == before.flag && resource.data == before.data);
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -727,26 +1208,63 @@ int main(int argc, char** argv) {
     if (std::strcmp(argv[i], "--plant") == 0 && i + 1 < argc) plant = argv[++i];
   }
 
-  if (plant == "chunk-per-bit") {
-    CheckPlacement(PlaceChunkPerBit);
-  } else if (plant == "old-encoder") {
-    CheckEncoder(EncodeLikeToday);
-  } else if (plant == "old-build") {
-    CheckBuild(false);
-  } else if (plant == "old-logger") {
-    CheckLogger(ReadFromZero);
-  } else if (plant == "repair-flag") {
-    CheckRepair(RepairKeepsFlag);
-  } else if (plant == "repair-front") {
-    CheckRepair(RepairPadsFront);
-  } else if (!plant.empty()) {
-    std::printf("unknown planted defect '%s'\n", plant.c_str());
-    return 2;
+  const EncodeFn real_encode = [](uint32_t size, uint32_t& m, uint32_t& s, uint32_t preferred) {
+    return EncodeSegmentSize(size, m, s, preferred);
+  };
+  const auto real_pad = [](Rsc5Resource& resource, std::string& error) { return PadToPlaceable(resource, error); };
+  const GateMaker real_gate = [](bool repair, bool load_refused, PlacementReport report) {
+    return MakePlacementGate(repair, load_refused, std::move(report));
+  };
+  const BudgetRules real_rules{FlagPlaceable, real_encode, real_pad};
+
+  // Each planted defect, as the run that has to fail.
+  const struct {
+    const char* name;
+    std::function<void()> run;
+  } planted[] = {
+      {"chunk-per-bit", [] { CheckPlacement(PlaceChunkPerBit); }},
+      {"old-encoder", [] { CheckEncoder(EncodeLikeToday); }},
+      {"old-build", [] { CheckBuild(false); }},
+      {"old-logger", [] { CheckLogger(ReadFromZero); }},
+      {"repair-flag", [] { CheckRepair(RepairKeepsFlag); }},
+      {"repair-front", [] { CheckRepair(RepairPadsFront); }},
+      {"no-count-rule",
+       [&] {
+         BudgetRules rules = real_rules;
+         rules.placeable = PlaceableNoCount;
+         CheckChunkBudget(rules);
+       }},
+      {"no-count-encoder",
+       [&] {
+         BudgetRules rules = real_rules;
+         rules.encode = EncodeWithoutCount;
+         CheckChunkBudget(rules);
+         CheckEncoder(EncodeWithoutCount);
+       }},
+      {"no-count-repair",
+       [&] {
+         BudgetRules rules = real_rules;
+         rules.pad = PadWithoutCount;
+         CheckChunkBudget(rules);
+       }},
+      {"gate-forgets", [&] { CheckGate(ForgetfulGate); }},
+  };
+
+  if (!plant.empty()) {
+    bool known = false;
+    for (const auto& defect : planted) {
+      if (plant == defect.name) {
+        defect.run();
+        known = true;
+      }
+    }
+    if (!known) {
+      std::printf("unknown planted defect '%s'\n", plant.c_str());
+      return 2;
+    }
   } else {
     CheckPlacement([](uint32_t m, uint32_t s) { return PlaceSegment(m, s); });
-    CheckEncoder([](uint32_t size, uint32_t& m, uint32_t& s, uint32_t preferred) {
-      return EncodeSegmentSize(size, m, s, preferred);
-    });
+    CheckEncoder(real_encode);
     CheckBuild(true);
     CheckSegmentRoutes();
     CheckLogger(ReadRight);
@@ -755,9 +1273,14 @@ int main(int argc, char** argv) {
       return RepairResourcePlacement(file, flag, type, error);
     });
     CheckPadAndGate();
+    CheckChunkBudget(real_rules);
+    CheckCoarserPageClass();
+    CheckReadFile();
+    CheckGate(real_gate);
+    CheckBareResource();
 
-    // Today's encoder writes 512 of those 2047 sizes as a flag the game maps short (counted on its own by the notes'
-    // script); the planted defects have to be told apart from the real thing.
+    // The old encoder writes 512 of those 2047 sizes as a flag the game maps short (each flag counted by the rule above,
+    // not by the code under test); the planted defects have to be told apart from the real thing.
     {
       int short_today = 0;
       for (uint32_t size = 2048; size < 4u * 1024 * 1024; size += 2048) {
@@ -767,17 +1290,6 @@ int main(int argc, char** argv) {
       }
       CHECK(short_today == 512);
     }
-    const struct {
-      const char* name;
-      std::function<void()> run;
-    } planted[] = {
-        {"chunk-per-bit", [] { CheckPlacement(PlaceChunkPerBit); }},
-        {"old-encoder", [] { CheckEncoder(EncodeLikeToday); }},
-        {"old-build", [] { CheckBuild(false); }},
-        {"old-logger", [] { CheckLogger(ReadFromZero); }},
-        {"repair-flag", [] { CheckRepair(RepairKeepsFlag); }},
-        {"repair-front", [] { CheckRepair(RepairPadsFront); }},
-    };
     for (const auto& defect : planted) {
       const int before = g_failed;
       const int checks_before = g_checks;

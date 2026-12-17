@@ -18,6 +18,7 @@
 
 #include "lzx_encode.h"
 #include "rsc5_placement.h"
+#include "xcompress.h"
 
 namespace mc::modloader {
 
@@ -1561,6 +1562,50 @@ bool ParseRsc5Header(const std::vector<uint8_t>& file, Rsc5Resource& out,
     return true;
 }
 
+bool CheckRsc5File(const std::vector<uint8_t>& file, std::string& error) {
+    if (file.size() < 12) {
+        error = "file too small for an RSC5 header";
+        return false;
+    }
+    if (LoadBE32(file.data()) != kRsc5Magic) {
+        error = "not an RSC5 resource";
+        return false;
+    }
+    const uint32_t flag = LoadBE32(file.data() + 8);
+    if (flag & 0x40000000u) {
+        Rsc5Resource header;
+        size_t payload_offset = 0, payload_size = 0;
+        return ParseRsc5Header(file, header, payload_offset, payload_size, error);
+    }
+    const uint64_t total = PlaceVirtualSegment(flag).declared + PlacePhysicalSegment(flag).declared;
+    if (total == 0 || file.size() != 12 + total) {
+        error = "an uncompressed resource is 12 bytes of header and the segments its flag declares";
+        return false;
+    }
+    return true;
+}
+
+bool ReadRsc5File(const std::vector<uint8_t>& file, Rsc5Resource& out, std::string& error) {
+    if (!CheckRsc5File(file, error)) return false;
+    out.type = LoadBE32(file.data() + 4);
+    out.flag = LoadBE32(file.data() + 8);
+    out.virtual_size = static_cast<uint32_t>(PlaceVirtualSegment(out.flag).declared);
+    out.physical_size = static_cast<uint32_t>(PlacePhysicalSegment(out.flag).declared);
+    const size_t total = static_cast<size_t>(out.virtual_size) + out.physical_size;
+    if (out.flag & 0x40000000u) {
+        Rsc5Resource header;
+        size_t payload_offset = 0, payload_size = 0;
+        if (!ParseRsc5Header(file, header, payload_offset, payload_size, error)) return false;
+        if (!LzxDecompress(file.data() + payload_offset, payload_size, out.data, total)) {
+            error = "LZX decompression failed";
+            return false;
+        }
+        return true;
+    }
+    out.data.assign(file.begin() + 12, file.end());
+    return true;
+}
+
 bool BuildRsc5File(Rsc5Resource& resource, std::vector<uint8_t>& out_file,
                    uint32_t& out_flag, std::string& error, bool require_placeable) {
     size_t expected = static_cast<size_t>(resource.virtual_size) + resource.physical_size;
@@ -1569,9 +1614,10 @@ bool BuildRsc5File(Rsc5Resource& resource, std::vector<uint8_t>& out_file,
         return false;
     }
 
-    // A flag the game cannot map in full is not packed: the chunk table it
-    // builds is short, and a pointer into the missing tail stops it in its
-    // fixup. See rsc5_placement.h.
+    // A flag the game cannot map in full, or whose chunks do not fit its table, is
+    // not packed: the table it builds is short, and a pointer into the missing
+    // tail stops it in its fixup (or, past the table's 128 entries, the chunks
+    // overwrite what lies after it). See rsc5_placement.h.
     if (require_placeable) {
         const SegmentPlacement segments[2] = {PlaceVirtualSegment(resource.flag),
                                               PlacePhysicalSegment(resource.flag)};
@@ -1584,6 +1630,16 @@ bool BuildRsc5File(Rsc5Resource& resource, std::vector<uint8_t>& out_file,
                           resource.flag, static_cast<unsigned long long>(placement.mapped),
                           static_cast<unsigned long long>(placement.declared),
                           which == 0 ? "virtual" : "physical");
+            error = reason;
+            return false;
+        }
+        const size_t chunks = segments[0].chunks.size() + segments[1].chunks.size();
+        if (chunks > kMaxResourceChunks) {
+            char reason[192];
+            std::snprintf(reason, sizeof reason,
+                          "flag %#010x: the segments take %zu chunks (virtual %zu, physical %zu) and the game's table holds %u",
+                          resource.flag, chunks, segments[0].chunks.size(), segments[1].chunks.size(),
+                          kMaxResourceChunks);
             error = reason;
             return false;
         }
@@ -1663,15 +1719,16 @@ bool BuildRsc5File(Rsc5Resource& resource, std::vector<uint8_t>& out_file,
 }
 
 bool EncodeSegmentSize(uint32_t size, uint32_t& mantissa, uint32_t& shift,
-                       uint32_t preferred_shift) {
+                       uint32_t preferred_shift, uint32_t max_chunks) {
     // The count is the smallest one, at or above what was asked for, that the
-    // game maps in full (rsc5_placement.h): a size it would map short is bumped
-    // to the next one it does not, and the caller pads to the size that comes
-    // back (mantissa << (shift + 8)).
+    // game maps in full (rsc5_placement.h) in at most `max_chunks` chunks: a size
+    // it would map short is bumped to the next one it does not, a page class whose
+    // chunks are too many gives way to the next coarser one, and the caller pads to
+    // the size that comes back (mantissa << (shift + 8)).
     auto try_shift = [&](uint32_t candidate) {
         if (candidate < 3 || candidate > 15) return false;
         uint32_t count = 0;
-        if (!SmallestPlaceableMantissa(size, candidate, count)) return false;
+        if (!SmallestPlaceableMantissa(size, candidate, count, max_chunks)) return false;
         mantissa = count;
         shift = candidate;
         return true;
@@ -4134,8 +4191,9 @@ bool RewriteDrawableGeometry(Rsc5Resource& resource, Mesh mesh, uint32_t bone,
 //
 // Nothing about the page COUNT needs guarding: 682 of the 12,987 resources the
 // game ships declare more than 127 pages and the largest declares 1454, so the
-// streamer's chunk map is not one entry per page and a grown segment is free to
-// ask for as many as it needs.
+// streamer's chunk map is not one entry per page. What is bounded is the number
+// of CHUNKS, 128 for both segments together (rsc5_placement.h), and a grown
+// segment is sized within what the other segment leaves of them.
 //
 // The page SIZE needed guarding while every resource went down the compressed
 // road: a page class of 32768 or coarser can only express multiples of the
@@ -4146,9 +4204,19 @@ bool RewriteDrawableGeometry(Rsc5Resource& resource, Mesh mesh, uint32_t bone,
 // single frame take that road now; see EncodeGrownSize.
 constexpr uint32_t kCoarsestGrownShift = 6;  // 256 << 6 = 16384
 
+// The chunks of the table that the segment being sized may take: what the game's
+// table holds less what the other segment of the resource already needs (as its
+// flag describes it now).
+static uint32_t ChunkRoomFor(const Rsc5Resource& resource, bool virtual_segment) {
+    const size_t other = (virtual_segment ? PlacePhysicalSegment(resource.flag)
+                                          : PlaceVirtualSegment(resource.flag)).chunks.size();
+    return other >= kMaxResourceChunks ? 0u : kMaxResourceChunks - static_cast<uint32_t>(other);
+}
+
 // Re-encodes `size`, keeping the page class the resource already uses unless it
 // is one padding cannot work with.
-bool EncodeGrownSize(uint32_t size, uint32_t preferred, uint32_t& mantissa, uint32_t& shift) {
+bool EncodeGrownSize(uint32_t size, uint32_t preferred, uint32_t& mantissa, uint32_t& shift,
+                     uint32_t max_chunks) {
     // The cap above exists to keep a padding step able to move the answer, and
     // padding only happens on the compressed road, which is the one a payload of
     // a single LZX frame or less takes. Past that the resource ships
@@ -4158,11 +4226,11 @@ bool EncodeGrownSize(uint32_t size, uint32_t preferred, uint32_t& mantissa, uint
     // MeshOffset::block_align.
     const uint32_t coarsest = size > 32768 ? 15u : kCoarsestGrownShift;
     const uint32_t wanted = (preferred == 0 || preferred > coarsest) ? coarsest : preferred;
-    if (EncodeSegmentSize(size, mantissa, shift, wanted) && shift == wanted) return true;
+    if (EncodeSegmentSize(size, mantissa, shift, wanted, max_chunks) && shift == wanted) return true;
     for (uint32_t candidate = 3; candidate <= coarsest; ++candidate) {
-        if (EncodeSegmentSize(size, mantissa, shift, candidate) && shift == candidate) return true;
+        if (EncodeSegmentSize(size, mantissa, shift, candidate, max_chunks) && shift == candidate) return true;
     }
-    return EncodeSegmentSize(size, mantissa, shift, preferred);
+    return EncodeSegmentSize(size, mantissa, shift, preferred, max_chunks);
 }
 
 bool GrowPhysicalSegment(Rsc5Resource& resource, uint32_t bytes, std::string& error) {
@@ -4174,7 +4242,8 @@ bool GrowPhysicalSegment(Rsc5Resource& resource, uint32_t bytes, std::string& er
 
     uint32_t mantissa = 0, shift = 0;
     const uint32_t preferred = (resource.flag >> 26) & 0xF;
-    if (!EncodeGrownSize(resource.physical_size + bytes, preferred, mantissa, shift)) {
+    if (!EncodeGrownSize(resource.physical_size + bytes, preferred, mantissa, shift,
+                         ChunkRoomFor(resource, false))) {
         error = "physical segment cannot be encoded at " +
                 std::to_string(resource.physical_size + bytes) + " bytes";
         return false;
@@ -4197,7 +4266,8 @@ bool GrowVirtualSegment(Rsc5Resource& resource, uint32_t bytes, std::string& err
 
     uint32_t mantissa = 0, shift = 0;
     const uint32_t preferred = (resource.flag >> 11) & 0xF;
-    if (!EncodeGrownSize(resource.virtual_size + bytes, preferred, mantissa, shift)) {
+    if (!EncodeGrownSize(resource.virtual_size + bytes, preferred, mantissa, shift,
+                         ChunkRoomFor(resource, true))) {
         error = "virtual segment cannot be encoded at " +
                 std::to_string(resource.virtual_size + bytes) + " bytes";
         return false;
@@ -4262,7 +4332,7 @@ bool SetPhysicalPageShift(Rsc5Resource& resource, uint32_t shift, std::string& e
     const uint32_t unit = 256u << shift;
     // Rounded up to a page count the game maps in full, not only to a page.
     uint32_t pages = 0;
-    if (!SmallestPlaceableMantissa(resource.physical_size, shift, pages)) {
+    if (!SmallestPlaceableMantissa(resource.physical_size, shift, pages, ChunkRoomFor(resource, false))) {
         error = "a page of " + std::to_string(unit) + " cannot express " +
                 std::to_string(resource.physical_size) + " bytes";
         return false;
@@ -4283,7 +4353,7 @@ bool SetVirtualPageShift(Rsc5Resource& resource, uint32_t shift, std::string& er
     // Rounded up to a page count the game maps in full, not only to a page.
     uint32_t pages = 0;
     if (resource.virtual_size == 0 ||
-        !SmallestPlaceableMantissa(resource.virtual_size, shift, pages)) {
+        !SmallestPlaceableMantissa(resource.virtual_size, shift, pages, ChunkRoomFor(resource, true))) {
         error = "a page of " + std::to_string(unit) + " cannot express " +
                 std::to_string(resource.virtual_size) + " bytes";
         return false;

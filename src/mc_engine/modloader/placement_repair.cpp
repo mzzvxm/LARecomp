@@ -20,15 +20,31 @@ uint32_t LoadBE32(const uint8_t* p) {
     return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | uint32_t(p[3]);
 }
 
-std::string Describe(const char* which, const SegmentPlacement& placement) {
-    char text[128];
-    std::snprintf(text, sizeof text, "the %s segment declares %llu bytes and the game maps %llu", which,
-                  static_cast<unsigned long long>(placement.declared),
-                  static_cast<unsigned long long>(placement.mapped));
-    return text;
-}
-
 }  // namespace
+
+std::string DescribePlacement(uint32_t flag) {
+    const SegmentPlacement segments[2] = {PlaceVirtualSegment(flag), PlacePhysicalSegment(flag)};
+    std::string out;
+    char text[192];
+    for (int which = 0; which < 2; ++which) {
+        if (segments[which].complete()) continue;
+        std::snprintf(text, sizeof text, "the %s segment holds %llu bytes and the game maps %llu",
+                      which == 0 ? "virtual" : "physical",
+                      static_cast<unsigned long long>(segments[which].declared),
+                      static_cast<unsigned long long>(segments[which].mapped));
+        if (!out.empty()) out += ", ";
+        out += text;
+    }
+    const size_t chunks = segments[0].chunks.size() + segments[1].chunks.size();
+    if (chunks > kMaxResourceChunks) {
+        std::snprintf(text, sizeof text,
+                      "its segments take %zu chunks (virtual %zu, physical %zu) and the game's table holds %u",
+                      chunks, segments[0].chunks.size(), segments[1].chunks.size(), kMaxResourceChunks);
+        if (!out.empty()) out += ", ";
+        out += text;
+    }
+    return out;
+}
 
 bool PadToPlaceable(Rsc5Resource& resource, std::string& error) {
     const uint32_t flag = resource.flag;
@@ -41,27 +57,16 @@ bool PadToPlaceable(Rsc5Resource& resource, std::string& error) {
         return false;
     }
 
-    uint32_t flag_out = flag;
-    uint32_t virtual_size = resource.virtual_size;
-    uint32_t physical_size = resource.physical_size;
-    uint32_t mantissa = 0, shift = 0;
-
-    if (!virtual_segment.complete()) {
-        if (!SmallestPlaceableEncoding(resource.virtual_size, virtual_segment.shift, mantissa, shift)) {
-            error = Describe("virtual", virtual_segment) + ", and no larger size can be written in a flag";
-            return false;
-        }
-        virtual_size = static_cast<uint32_t>(SegmentBytes(mantissa, shift));
-        flag_out = (flag_out & ~0x7FFFu) | (shift << 11) | mantissa;
+    SegmentEncoding virtual_out, physical_out;
+    if (!ChoosePlaceablePair(resource.virtual_size, virtual_segment.shift, resource.physical_size,
+                             physical_segment.shift, virtual_out, physical_out)) {
+        error = DescribePlacement(flag) + ", and no larger sizes can be written in a flag that fits its chunk table";
+        return false;
     }
-    if (!physical_segment.complete()) {
-        if (!SmallestPlaceableEncoding(resource.physical_size, physical_segment.shift, mantissa, shift)) {
-            error = Describe("physical", physical_segment) + ", and no larger size can be written in a flag";
-            return false;
-        }
-        physical_size = static_cast<uint32_t>(SegmentBytes(mantissa, shift));
-        flag_out = (flag_out & ~0x3FFF8000u) | (shift << 26) | (mantissa << 15);
-    }
+    const uint32_t virtual_size = static_cast<uint32_t>(virtual_out.bytes);
+    const uint32_t physical_size = static_cast<uint32_t>(physical_out.bytes);
+    uint32_t flag_out = (flag & ~0x7FFFu) | (virtual_out.shift << 11) | virtual_out.mantissa;
+    flag_out = (flag_out & ~0x3FFF8000u) | (physical_out.shift << 26) | (physical_out.mantissa << 15);
 
     // The zeros go at the end of each segment, so nothing inside either one moves.
     resource.data.insert(resource.data.begin() + resource.virtual_size, virtual_size - resource.virtual_size, 0);
@@ -118,6 +123,47 @@ PlacementRepair RepairResourcePlacement(std::vector<uint8_t>& file, uint32_t& fl
     file = std::move(packed);
     flag = packed_flag;
     return PlacementRepair::kRepaired;
+}
+
+PlacementOutcome VetPlacement(std::vector<uint8_t>& file, uint32_t& flag, uint32_t resource_type,
+                              bool repair, bool load_refused) {
+    PlacementOutcome out;
+    out.old_flag = flag;
+    if (!repair || (flag & 0x80000000u) == 0 || FlagPlaceable(flag)) return out;
+    out.problem = DescribePlacement(flag);
+    switch (RepairResourcePlacement(file, flag, resource_type, out.reason)) {
+        case PlacementRepair::kUnchanged:
+            out.problem.clear();
+            return out;
+        case PlacementRepair::kRepaired:
+            out.verdict = PlacementVerdict::kRepaired;
+            return out;
+        case PlacementRepair::kRefused:
+            break;
+    }
+    out.verdict = load_refused ? PlacementVerdict::kLetThrough : PlacementVerdict::kLeftOut;
+    return out;
+}
+
+PlacementOutcome VetBareResource(Rsc5Resource& resource, bool repair, bool load_refused) {
+    PlacementOutcome out;
+    out.old_flag = resource.flag;
+    if (!repair || FlagPlaceable(resource.flag)) return out;
+    out.problem = DescribePlacement(resource.flag);
+    if (PadToPlaceable(resource, out.reason)) {
+        out.verdict = PlacementVerdict::kRepaired;
+        return out;
+    }
+    out.verdict = load_refused ? PlacementVerdict::kLetThrough : PlacementVerdict::kLeftOut;
+    return out;
+}
+
+Rpf3ResourceGate MakePlacementGate(bool repair, bool load_refused, PlacementReport report) {
+    return [=](const std::string& path, std::vector<uint8_t>& data, uint32_t& flag, uint32_t resource_type) {
+        const PlacementOutcome outcome = VetPlacement(data, flag, resource_type, repair, load_refused);
+        if (outcome.verdict != PlacementVerdict::kFine && report) report(outcome, path, flag);
+        return outcome.verdict != PlacementVerdict::kLeftOut;
+    };
 }
 
 }  // namespace mc::modloader
