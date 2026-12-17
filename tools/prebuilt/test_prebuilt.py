@@ -570,7 +570,7 @@ class Fixture(unittest.TestCase):
         with patch('checks.subprocess.run', side_effect=fake_run):
             checks.check_bitcode_paths(archive, ['member.o'], 'llvm-ar', 'llvm-dis')
 
-    def test_bitcode_member_disassembly_allows_relative_identity_api_routes(self):
+    def test_bitcode_member_disassembly_allows_relative_api_routes(self):
         archive = self.root / 'archive.a'
         archive.write_bytes(b'archive')
 
@@ -583,7 +583,8 @@ class Fixture(unittest.TestCase):
                 stdout=b'@.path = private unnamed_addr constant [13 x i8] c"/identity/v1\\00"\n'
                        b'@.key_path = private unnamed_addr constant [20 x i8] c"/identity/v1/pubkey\\00"\n'
                        b'@.manifest_path = private unnamed_addr constant [15 x i8] c"/mods/manifest\\00"\n'
-                       b'@.file_prefix = private unnamed_addr constant [12 x i8] c"/mods/file/\\00"\n',
+                       b'@.file_prefix = private unnamed_addr constant [12 x i8] c"/mods/file/\\00"\n'
+                       b'@.rmr_path = private unnamed_addr constant [8 x i8] c"/rmr/v1\\00"\n',
                 stderr=b'')
 
         with patch('checks.subprocess.run', side_effect=fake_run):
