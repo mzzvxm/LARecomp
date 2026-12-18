@@ -27,7 +27,7 @@
   "type": "std::string",
   "default": "\"\"",
   "category": "MCLA/Debug",
-  "help": "\"Crash test for the crash logger: MODE or MODE:SECONDS (5 seconds by default), a few \"\n    \"seconds after the game has started. segv writes to address 0x10 on a worker thread; guest \"\n    \"reads the guest's null page (the runtime logs 'Unhandled guest access violation' first, as for \"\n    \"a real guest crash); stack runs a worker thread out of stack (it has a signal stack); abort \"\n    \"calls abort(); terminate throws an exception nobody catches; illegal runs an illegal \"\n    \"instruction; fpe divides by zero. The log must end with '!!! CRASH DETECTED !!!' (or '!!! \"\n    \"ABORT DETECTED !!!') and a stack trace, and the game dies with the signal's status. Only works \"\n    \"with the debug menu unlocked. macOS supports segv only. Windows supports segv and unloaded: unloaded \"\n    \"loads and frees a system DLL and starts a thread at an address inside it, as a driver's helper \"\n    \"can when it leaves too early; the report's [loader] lines name the module that was there.\"",
+  "help": "\"Crash test for the crash logger: MODE or MODE:SECONDS (5 seconds by default), a few \"\n    \"seconds after the game has started. segv writes to address 0x10 on a worker thread; guest \"\n    \"reads the guest's null page (the runtime logs 'Unhandled guest access violation' first, as for \"\n    \"a real guest crash); stack runs a worker thread out of stack (it has a signal stack); abort \"\n    \"calls abort(); terminate throws an exception nobody catches; illegal runs an illegal \"\n    \"instruction; fpe divides by zero. The log must end with '!!! CRASH DETECTED !!!' (or '!!! \"\n    \"ABORT DETECTED !!!') and a stack trace, and the game dies with the signal's status. Only works \"\n    \"with the debug menu unlocked. macOS supports segv only. Windows supports segv, unloaded, segv-held and invalid-held: unloaded \"\n    \"loads and frees a system DLL and starts a thread at an address inside it, as a driver's helper \"\n    \"can when it leaves too early; the report's [loader] lines name the module that was there. \"\n    \"segv-held and invalid-held first keep dbghelp's lock on another thread for good, as a symbol \"\n    \"lookup that never returns does, and then crash: segv-held as segv does, invalid-held by calling the \"\n    \"C library's invalid-parameter handler, which writes the abort report. The report waits for the \"\n    \"lock for 3 seconds, says that it has no names, and lists the module and offset of each frame.\"",
   "traits": [
    "rex::kRequiresRestart",
    "rex::kDebugOnly"
@@ -12320,6 +12320,18 @@
   "help": "\"Debug, read when a close starts (the window's close or the pause menu's Quit): the close stops on purpose at the named step and the close watchdog ends the game with status 124, so the thread report it writes can be checked. \"\n    \"The names are the steps of a close in order: renderer_stop, run_ended, stop, title_unload, stop_returned, shutdown_listener, shutdown_builds, shutdown_discord, shutdown_timer, \"\n    \"shutdown_settings, shutdown_log, shutdown_done, release, released, finish_flush, finish_exit. Empty (the default) or any other text = the close runs as usual.\"",
   "traits": [
    "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_stall_frame_seconds": {
+  "type": "i32",
+  "default": "0",
+  "category": "MCLA/Diagnostics",
+  "help": "\"Debug, read once, about 10 s after the first frame: the game's frame stops on purpose for this many seconds, so the frame stall watchdog's thread report (its looks at 6 s and 12 s into a stall) can be checked, and the game then goes on. 0 (the default) = off.\"",
+  "traits": [
+   "rex::kDebugOnly",
+   "rex::Range{0, 600}"
   ],
   "comments": [],
   "pp_depth": 0

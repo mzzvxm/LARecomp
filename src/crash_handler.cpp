@@ -6,6 +6,7 @@
 #include "crash_handler.h"
 #include "crash_module_ring.h"
 #include "crash_options.h"
+#include "dbghelp_lock.h"
 #include "exit_fast.h"
 #include "larecomp_log.h"
 #include "larecomp_version.h"
@@ -29,19 +30,20 @@ bool CrashDialogSuppressed() {
 #endif
 #include <windows.h>
 #include <dbghelp.h>
-#include <tlhelp32.h>
+
+#include "context_unwind.h"  // after NOMINMAX and windows.h: it brings windows.h in itself
 
 #include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <atomic>
 #include <exception>
 #include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
-#include <vector>
 
 #include "mc_engine/menus/debug_menu.h"
 #include "settings/larecomp_settings.h"
@@ -50,7 +52,7 @@ bool CrashDialogSuppressed() {
 
 namespace {
 
-std::mutex g_sym_mtx;  // dbghelp is single-threaded; serialize handler entry
+larecomp::OwnedMutex& g_sym_mtx = larecomp::DbghelpMutex();  // dbghelp is single-threaded; serialize handler entry (the thread report's symbol lookups take it too)
 std::atomic<bool> g_no_dialog{false};
 
 // An action can fault before the SDK opens a log or the title installs its crash logger.
@@ -189,8 +191,8 @@ void LogLoaderContext(const EXCEPTION_RECORD& er) {
 
 // Resolve one host address to "module+off  symbol+off (file:line)" and log it.
 // Recompiled guest functions appear in the PDB as rex_sub_82XXXXXX, so a symbol
-// like that is a direct pointer to a GUEST address to open in the IDB.
-void LogAddr(const char* label, DWORD64 a) {
+// like that is a direct pointer to a GUEST address to open in the IDB. `names` false (dbghelp is not ours): the module and the offset only.
+void LogAddr(const char* label, DWORD64 a, bool names = true) {
     HANDLE proc = GetCurrentProcess();
 
     char modname[64] = "?";
@@ -210,6 +212,11 @@ void LogAddr(const char* label, DWORD64 a) {
 
     // std::format (the SDK's log macros) takes a C string by pointer; an array argument is the one spelling left to doubt.
     const char* const mod_name = modname;
+
+    if (!names) {
+        LARECOMP_CRASH_ERROR("  {} 0x{:016X}  {}+0x{:X}  <no names: dbghelp is busy>", label, a, mod_name, a - modbase);
+        return;
+    }
 
     char symbuf[sizeof(SYMBOL_INFO) + 512] = {};
     auto* si = reinterpret_cast<SYMBOL_INFO*>(symbuf);
@@ -242,10 +249,12 @@ static LONG WINAPI CrashHandler(EXCEPTION_POINTERS* ep) {
     if (!ep || !ep->ExceptionRecord || !ep->ContextRecord) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
-    std::lock_guard<std::mutex> lock(g_sym_mtx);
+    std::unique_lock<larecomp::OwnedMutex> lock(g_sym_mtx, std::defer_lock);
+    const bool names = larecomp::LockWithin(lock, larecomp::kCrashReportWait);
 
     const auto* er = ep->ExceptionRecord;
     LARECOMP_CRASH_ERROR("!!! CRASH DETECTED !!!");
+    if (!names) LARECOMP_CRASH_ERROR("dbghelp is held by a symbol lookup that has not returned: this report has addresses, not names");
     LARECOMP_CRASH_ERROR("Build: {}", larecomp::kBuildId);
     LogTitleMemory();
     LARECOMP_CRASH_ERROR("Code: 0x{:08X} at address 0x{:016X}",
@@ -265,7 +274,7 @@ static LONG WINAPI CrashHandler(EXCEPTION_POINTERS* ep) {
 
     // Faulting instruction pointer, resolved.
     LARECOMP_CRASH_ERROR("Faulting instruction:");
-    LogAddr("PC", reinterpret_cast<DWORD64>(er->ExceptionAddress));
+    LogAddr("PC", reinterpret_cast<DWORD64>(er->ExceptionAddress), names);
 
     // Walk the call stack from the crash context (not the handler's own stack).
     LARECOMP_CRASH_ERROR("Stack trace:");
@@ -288,7 +297,7 @@ static LONG WINAPI CrashHandler(EXCEPTION_POINTERS* ep) {
 
     HANDLE proc = GetCurrentProcess();
     HANDLE thr = GetCurrentThread();
-    for (int frame = 0; frame < 48; ++frame) {
+    for (int frame = 0; names && frame < 48; ++frame) {
         if (!StackWalk64(machine, proc, thr, &sf, &ctx, nullptr, SymFunctionTableAccess64,
                          SymGetModuleBase64, nullptr)) {
             break;
@@ -298,6 +307,18 @@ static LONG WINAPI CrashHandler(EXCEPTION_POINTERS* ep) {
         std::snprintf(lbl, sizeof(lbl), "#%02d", frame);
         LogAddr(lbl, sf.AddrPC.Offset);
     }
+#if defined(_M_X64) || defined(__x86_64__)
+    if (!names) {
+        // Without dbghelp the stack is walked with the modules' own unwind tables (context_unwind.h), under the fault guard a walk through a bad stack needs.
+        uint64_t frames[48];
+        const int count = larecomp::UnwindContextGuarded(*ep->ContextRecord, frames, 48);
+        for (int frame = 0; frame < count; ++frame) {
+            char lbl[8];
+            std::snprintf(lbl, sizeof(lbl), "#%02d", frame);
+            LogAddr(lbl, frames[frame], false);
+        }
+    }
+#endif
 
     FlushLogs();
 
@@ -318,8 +339,10 @@ namespace {
 // Filter never sees these - the process is gone before any exception is raised,
 // which is what "it crashed and left no log" looks like.
 void LogCurrentStack(const char* reason, const char* detail = nullptr) {
-    std::lock_guard<std::mutex> lock(g_sym_mtx);
+    std::unique_lock<larecomp::OwnedMutex> lock(g_sym_mtx, std::defer_lock);
+    const bool names = larecomp::LockWithin(lock, larecomp::kCrashReportWait);
     LARECOMP_CRASH_ERROR("!!! ABORT DETECTED !!! ({})", reason);
+    if (!names) LARECOMP_CRASH_ERROR("dbghelp is held by a symbol lookup that has not returned: this report has addresses, not names");
     LARECOMP_CRASH_ERROR("Build: {}", larecomp::kBuildId);
     LogTitleMemory();
     if (detail && *detail) {
@@ -331,7 +354,7 @@ void LogCurrentStack(const char* reason, const char* detail = nullptr) {
     for (USHORT i = 0; i < captured; ++i) {
         char lbl[8];
         std::snprintf(lbl, sizeof(lbl), "#%02d", int(i));
-        LogAddr(lbl, reinterpret_cast<DWORD64>(frames[i]));
+        LogAddr(lbl, reinterpret_cast<DWORD64>(frames[i]), names);
     }
     FlushLogs();
 }
@@ -378,140 +401,6 @@ void OnPureCall() {
 }
 
 }  // namespace
-
-namespace {
-
-// The copy of one stopped thread's stack that StackWalk64 reads from (it has no user pointer for its callback).
-struct StackCopy {
-    DWORD64 base = 0;
-    SIZE_T size = 0;
-    unsigned char* bytes = nullptr;
-};
-StackCopy* g_stack_copy = nullptr;  // only used under g_sym_mtx
-
-BOOL WINAPI ReadFromCopy(HANDLE process, DWORD64 address, PVOID buffer, DWORD size, LPDWORD read) {
-    const StackCopy* c = g_stack_copy;
-    if (c && address >= c->base && address + size <= c->base + c->size) {
-        std::memcpy(buffer, c->bytes + (address - c->base), size);
-        if (read) *read = size;
-        return TRUE;
-    }
-    SIZE_T got = 0;
-    const BOOL ok = ReadProcessMemory(process, reinterpret_cast<LPCVOID>(address), buffer, size, &got);
-    if (read) *read = static_cast<DWORD>(got);
-    return ok;
-}
-
-std::string ThreadNameOf(HANDLE thread) {
-    using GetThreadDescriptionFn = HRESULT(WINAPI*)(HANDLE, PWSTR*);
-    static const auto fn = reinterpret_cast<GetThreadDescriptionFn>(
-        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetThreadDescription")));
-    if (!fn) return {};
-    PWSTR wide = nullptr;
-    if (FAILED(fn(thread, &wide)) || !wide) return {};
-    char narrow[96] = {};
-    WideCharToMultiByte(CP_UTF8, 0, wide, -1, narrow, sizeof(narrow) - 1, nullptr, nullptr);
-    LocalFree(wide);
-    return narrow;
-}
-
-long long MsOf(const FILETIME& t) {
-    ULARGE_INTEGER u;
-    u.LowPart = t.dwLowDateTime;
-    u.HighPart = t.dwHighDateTime;
-    return static_cast<long long>(u.QuadPart / 10000ull);
-}
-
-}  // namespace
-
-void LogAllThreadStacks(const char* reason) {
-    std::unique_lock<std::mutex> lock(g_sym_mtx, std::try_to_lock);
-    if (!lock.owns_lock()) return;  // a crash report is being written: it has the stacks it needs
-
-    LARECOMP_CRASH_ERROR("[threads] {} (build {})", reason, larecomp::kBuildId);
-
-    // Every buffer is made before the first thread is stopped.
-    constexpr SIZE_T kCopyBytes = 64 * 1024;
-    constexpr int kMaxFrames = 24;
-    std::vector<DWORD> ids;
-    ids.reserve(256);
-    const DWORD self = GetCurrentThreadId();
-    const DWORD pid = GetCurrentProcessId();
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-    if (snap != INVALID_HANDLE_VALUE) {
-        THREADENTRY32 te{};
-        te.dwSize = sizeof(te);
-        for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te))
-            if (te.th32OwnerProcessID == pid && te.th32ThreadID != self) ids.push_back(te.th32ThreadID);
-        CloseHandle(snap);
-    }
-    std::vector<unsigned char> bytes(kCopyBytes);
-    HANDLE proc = GetCurrentProcess();
-
-    for (const DWORD id : ids) {
-        HANDLE thr = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, id);
-        if (!thr) continue;
-        const std::string name = ThreadNameOf(thr);
-        FILETIME created{}, exited{}, kernel{}, user{};
-        GetThreadTimes(thr, &created, &exited, &kernel, &user);
-
-        CONTEXT ctx{};
-        ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
-        StackCopy copy;
-        bool have = false;
-        if (SuspendThread(thr) != static_cast<DWORD>(-1)) {
-            // Nothing between here and ResumeThread may allocate or log: the stopped thread can hold the heap or the log lock.
-            if (GetThreadContext(thr, &ctx)) {
-                SIZE_T got = 0;
-#if defined(_M_X64) || defined(__x86_64__)
-                const DWORD64 sp = ctx.Rsp;
-#else
-                const DWORD64 sp = ctx.Esp;
-#endif
-                for (SIZE_T want = kCopyBytes; want >= 4096 && got == 0; want /= 4)
-                    ReadProcessMemory(proc, reinterpret_cast<LPCVOID>(sp), bytes.data(), want, &got);
-                copy.base = sp;
-                copy.size = got;
-                copy.bytes = bytes.data();
-                have = true;
-            }
-            ResumeThread(thr);
-        }
-
-        LARECOMP_CRASH_ERROR("[threads] t{} {} user {} ms, kernel {} ms{}", id, name.empty() ? "(no name)" : name.c_str(),
-                             MsOf(user), MsOf(kernel), have ? "" : "  (could not be read)");
-        if (have) {
-            STACKFRAME64 sf{};
-#if defined(_M_X64) || defined(__x86_64__)
-            sf.AddrPC.Offset = ctx.Rip;
-            sf.AddrFrame.Offset = ctx.Rbp;
-            sf.AddrStack.Offset = ctx.Rsp;
-            const DWORD machine = IMAGE_FILE_MACHINE_AMD64;
-#else
-            sf.AddrPC.Offset = ctx.Eip;
-            sf.AddrFrame.Offset = ctx.Ebp;
-            sf.AddrStack.Offset = ctx.Esp;
-            const DWORD machine = IMAGE_FILE_MACHINE_I386;
-#endif
-            sf.AddrPC.Mode = AddrModeFlat;
-            sf.AddrFrame.Mode = AddrModeFlat;
-            sf.AddrStack.Mode = AddrModeFlat;
-            g_stack_copy = &copy;
-            for (int frame = 0; frame < kMaxFrames; ++frame) {
-                if (!StackWalk64(machine, proc, thr, &sf, &ctx, ReadFromCopy, SymFunctionTableAccess64, SymGetModuleBase64,
-                                 nullptr))
-                    break;
-                if (sf.AddrPC.Offset == 0) break;
-                char lbl[8];
-                std::snprintf(lbl, sizeof(lbl), "#%02d", frame);
-                LogAddr(lbl, sf.AddrPC.Offset);
-            }
-            g_stack_copy = nullptr;
-        }
-        CloseHandle(thr);
-    }
-    FlushLogs();
-}
 
 namespace {
 
@@ -573,13 +462,37 @@ void TestStartThreadInUnloadedModule() {
     LARECOMP_CRASH_ERROR("[crash-test] unloaded: no candidate DLL could be loaded and freed");
 }
 
+// segv-held and invalid-held: another thread takes dbghelp's lock and never lets go, as a symbol lookup that never returns does, and then this thread crashes: segv-held with the
+// exception filter's report, invalid-held with the abort report (the one the C library's invalid-parameter handler writes). Either report must wait for the lock for no more than its
+// limit, say that it has no names, and write the addresses it can still read (the module and the offset of each frame). On the Microsoft runtime an uncaught exception on a worker
+// thread is not a way to reach the abort report: its terminate handler belongs to the thread that set it, and the runtime's own report takes the abort. Whether the libc++ build
+// behaves the same has not been looked at, so nothing here depends on it.
+void HoldDbghelpForever(const std::string& mode) {
+    static std::atomic<bool> holding{false};
+    std::thread([]() {
+        std::lock_guard<larecomp::OwnedMutex> hold(g_sym_mtx);
+        holding.store(true);
+        for (;;) std::this_thread::sleep_for(std::chrono::hours(1));
+    }).detach();
+    for (int waited = 0; !holding.load() && waited < 5000; ++waited) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    LARECOMP_CRASH_WARN("[crash-test] {}: dbghelp's lock is {} by another thread", mode, holding.load() ? "held" : "NOT held (no thread took it in 5 s)");
+}
+
 void RunCrashTest(const std::string& mode) {
     if (mode == "segv") {
         TestWriteNull();
     } else if (mode == "unloaded") {
         TestStartThreadInUnloadedModule();
+    } else if (mode == "segv-held") {
+        HoldDbghelpForever(mode);
+        TestWriteNull();
+    } else if (mode == "invalid-held") {
+        HoldDbghelpForever(mode);
+        const auto handler = _get_invalid_parameter_handler();
+        if (handler) handler(L"mcla_test_crash=invalid-held", L"RunCrashTest", L"crash_handler.cpp", 0, 0);
+        LARECOMP_CRASH_ERROR("[crash-test] invalid-held: the invalid-parameter handler returned or is not set");
     } else {
-        LARECOMP_CRASH_ERROR("[crash-test] unknown mode '{}' (segv, unloaded)", mode);
+        LARECOMP_CRASH_ERROR("[crash-test] unknown mode '{}' (segv, unloaded, segv-held, invalid-held)", mode);
     }
 }
 
@@ -1031,10 +944,6 @@ void NoteProcessExiting() {}
 
 #endif  // __linux__ / __APPLE__
 
-#endif
-
-#if !defined(_WIN32)
-void LogAllThreadStacks(const char*) {}
 #endif
 
 void ConfigureWindowlessCrashPolicy(bool windowless) {
