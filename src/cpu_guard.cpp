@@ -52,6 +52,9 @@
 #include <windows.h>
 #else
 #include <unistd.h>
+#if defined(__linux__)
+#include <sys/auxv.h>
+#endif
 #endif
 
 namespace larecomp::cpu {
@@ -240,6 +243,12 @@ constexpr unsigned kExitCode = 0x4C43;  // "LC"
 
 CpuState DetectState() {
     CpuState state;
+#if defined(_WIN32)
+    state.os_fsgsbase = IsProcessorFeaturePresent(PF_RDWRFSGSBASE_AVAILABLE) != FALSE;
+#elif defined(__linux__)
+    // Linux x86 HWCAP2 bit 1 reports that the kernel enabled FSGSBASE for user space.
+    state.os_fsgsbase = (getauxval(AT_HWCAP2) & (1ul << 1)) != 0;
+#endif
     unsigned a = 0, b = 0, c = 0, d = 0;
     __cpuid_count(0, 0, a, b, c, d);
     const unsigned max_leaf = a;
