@@ -1,0 +1,3 @@
+#pragma once
+#define LARECOMP_TRANSLATED_CPU_NAME "@_translated_cpu@"
+#define LARECOMP_TRANSLATED_CPU_FEATURES "@_translated_features_text@"
