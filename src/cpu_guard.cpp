@@ -290,6 +290,8 @@ CpuState DetectState() {
 }
 
 void CheckThisCpu() {
+    // x86 hybrid processors expose the same usable instruction features across cores,
+    // so the starting thread's CPUID and OS state describe the process target.
     const CpuState state = DetectState();
     char missing[8192] = {};
 #if defined(LARECOMP_CPU_LEVEL_V4)
