@@ -177,7 +177,7 @@ WorldPauseRequest ReconcileWorldPauseLease(WorldPauseLease& lease, bool enabled,
 // same tested path so a Director lease cannot outlive the running scene.
 template <typename Dispatch>
 WorldPauseRequest ReleaseScenePauseForStandDown(WorldPauseLease& lease, bool manager_paused,
-                                                bool game_paused, Dispatch dispatch, bool keep_hold = false) {
+                                                bool game_paused, Dispatch dispatch, bool keep_hold) {
     if (keep_hold) return WorldPauseRequest::kNone;
     return ReconcileWorldPauseLease(lease, false, false, game_paused, manager_paused, 0, dispatch);
 }
@@ -186,7 +186,7 @@ WorldPauseRequest ReleaseScenePauseForStandDown(WorldPauseLease& lease, bool man
 // acknowledge the pause and the subsequent resume on different updates.
 template <typename Dispatch>
 void ServiceScenePauseRelease(WorldPauseLease& lease, bool manager_paused, bool game_paused, Dispatch dispatch) {
-    if (lease.ReleasePending()) ReleaseScenePauseForStandDown(lease, manager_paused, game_paused, dispatch);
+    if (lease.ReleasePending()) ReleaseScenePauseForStandDown(lease, manager_paused, game_paused, dispatch, false);
 }
 
 inline constexpr bool WantsWorldPause(bool held, bool frozen, bool game_paused) {
