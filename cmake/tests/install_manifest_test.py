@@ -956,9 +956,14 @@ def check_dxc_host(cmake, source, out, deps):
     write(source / 'cmake/deps.json', json.dumps(deps))
     configure_dxc(cmake, source, out / 'bad-file', fallback, local_zip, error='of the zip does not match its SHA-256')
     archive.unlink()
+    # An unreachable release stops the configure with the address and the developer option in the message;
+    # with that option the bundled compiler is used on purpose (dxc_fetch_failure_test.py covers the rest).
     offline = out / 'offline'
-    assert 'could not fetch' in configure_dxc(cmake, source, offline, fallback)
+    configure_dxc(cmake, source, offline, fallback, error='could not download the shader compiler fixture from')
     assert not (offline / '_deps/fixture-dxc.zip.part').exists()
+    allowed = out / 'offline-allowed'
+    assert 'could not download' in configure_dxc(cmake, source, allowed, fallback, '-DLARECOMP_DXC_ALLOW_BUNDLED=ON')
+    assert not (allowed / '_deps/fixture-dxc.zip.part').exists()
 
 
 MUTATIONS = (
@@ -1071,7 +1076,7 @@ def main():
         check_fetchers(args.cmake, source, temp / 'fetch-cache', deps)
         print('3 kit caches checked, 2 dependency files and recipe validated')
         check_dxc_host(args.cmake, source, temp / 'dxc-host', deps)
-        print('10 DXC host configure cases checked')
+        print('11 DXC host configure cases checked')
         check_dlss_linux(args.cmake, temp / 'dlss-linux')
         print('Linux DLSS verified downloads, hash failures, offline fallback and retry, missing pins, fetch gates and runtime/licence staging checked')
         check_fidelityfx_linux(args.cmake, temp / 'fidelityfx-linux')
