@@ -525,6 +525,117 @@ void EnsureStringTableText(const char* key, const char* text) {
         CreateStringTableEntry(key, text);
 }
 
+// -- "Xbox LIVE" reads as "online" --------------------------------------
+//
+// The game's own strings that name the service. Each one is rewritten in the
+// buffer the game already holds (rows cache that pointer), so a replacement is
+// never longer in bytes than what it replaces. Phrases are matched per language;
+// the last two pairs catch anything else, a mod's table included.
+constexpr const char* kOnlineTextKeys[] = {
+    "pause_play_online",
+    "Online_Upload_Photo_Error_NotSignedIn",
+    "msg_ol_connectionneeded_title",
+    "msg_ol_connectionneeded_desc",
+    "ol_signedOffline_desc",
+    "msg_ol_WarningChatIsOff_desc",
+    "msg_ol_goldneeded_desc",
+    "tutorial_rate_my_ride_desc_detailed_page1",
+};
+
+struct TextSwap { const char* from; const char* to; };
+constexpr TextSwap kOnlineTextSwaps[] = {
+    // en
+    {"XBOX LIVE REQUIRED", "SIGN-IN REQUIRED"},
+    {"signed into Xbox LIVE", "signed in"},
+    {"Xbox LIVE game play features", "online features"},
+    {"signed out of Xbox LIVE", "signed out"},
+    {"Xbox LIVE gamer profile", "gamer profile"},
+    {"Xbox LIVE functionality", "online features"},
+    {"Xbox LIVE option", "ONLINE option"},
+    // es
+    {"SE REQUIERE XBOX LIVE", "SE REQUIERE CONEXIÓN"},
+    {"conectado a Xbox LIVE", "conectado"},
+    {"elementos de juego de Xbox LIVE", "elementos online"},
+    {"elementos de Xbox LIVE", "elementos online"},
+    {"sesión en Xbox LIVE", "sesión"},
+    {"cuenta de Xbox LIVE", "cuenta online"},
+    {"través de Xbox LIVE", "través de ONLINE"},
+    // fr
+    {"XBOX LIVE REQUIS", "SANS CONNEXION"},
+    {"connecté à Xbox LIVE", "connecté"},
+    {"déconnecté de Xbox LIVE", "déconnecté"},
+    {"fonctionnalités Xbox LIVE", "fonctionnalités en ligne"},
+    {"options Xbox LIVE", "options en ligne"},
+    {"compte Xbox LIVE", "compte en ligne"},
+    {"option Xbox LIVE", "option ONLINE"},
+    // de
+    {"XBOX LIVE ERFORDERLICH", "ANMELDUNG ERFORDERLICH"},
+    {"bei Xbox LIVE angemeldet", "online angemeldet"},
+    {"Spielfunktionen von Xbox LIVE", "Online-Funktionen"},
+    {"von Xbox LIVE getrennt", "vom Netz getrennt"},
+    {"Xbox LIVE Spielerprofils", "Spielerprofils"},
+    // it
+    {"XBOX LIVE NECESSARIO", "ACCESSO NECESSARIO"},
+    {"disconnesso da Xbox LIVE", "disconnesso"},
+    {"connesso a Xbox LIVE", "connesso"},
+    {"funzionalità di gioco Xbox LIVE", "funzionalità online"},
+    {"funzionalità di Xbox LIVE", "funzionalità online"},
+    // pt (translations/pt.csv)
+    {"XBOX LIVE NECESSÁRIO", "LOGIN NECESSÁRIO"},
+    {"conectado ao Xbox LIVE", "conectado"},
+    {"desconectado do Xbox LIVE", "desconectado"},
+    {"recursos de jogo do Xbox LIVE", "recursos online"},
+    {"perfil do Xbox LIVE", "perfil"},
+    {"funçoes do Xbox LIVE", "funçoes online"},
+    {"opção Xbox LIVE", "opção ONLINE"},
+    // anything else
+    {"XBOX LIVE", "ONLINE"},
+    {"Xbox LIVE", "ONLINE"},
+};
+
+bool SwapOnlineText(uint32_t buf) {
+    uint8_t* base = GetMembase();
+    if (!base || !buf) return false;
+    char* guest = reinterpret_cast<char*>(base + buf);
+    const std::string before = guest;
+    std::string text = before;
+    for (const TextSwap& swap : kOnlineTextSwaps) {
+        const std::string_view from = swap.from;
+        for (size_t at = text.find(from); at != std::string::npos; at = text.find(from, at))
+            text.replace(at, from.size(), swap.to);
+    }
+    if (text == before || text.size() > before.size()) return false;
+    std::memcpy(guest, text.c_str(), text.size() + 1);
+    return true;
+}
+
+// The loaded table (mgr+4: {buckets, buckets*}, node {hash, entry, next}, text at
+// entry+8) and the display cache (mgr+16). A language switch rebuilds the table,
+// so this runs again each time the pause menu opens.
+void ApplyOnlineWording() {
+    const uint32_t mgr = ReadGuestBE32(kStringTableGlobal);
+    if (!mgr) return;
+    const uint32_t map = ReadGuestBE32(mgr + 4);
+    if (!map) return;
+    const uint32_t buckets = ReadGuestBE32(map);
+    const uint32_t array = ReadGuestBE32(map + 4);
+    if (!buckets || !array) return;
+
+    int changed = 0;
+    for (const char* key : kOnlineTextKeys) {
+        const uint32_t hash = MCLAHashString(key);
+        uint32_t node = ReadGuestBE32(array + 4 * (hash % buckets));
+        for (int guard = 0; node && guard < 4096; ++guard, node = ReadGuestBE32(node + 8)) {
+            if (ReadGuestBE32(node) != hash) continue;
+            if (const uint32_t entry = ReadGuestBE32(node + 4))
+                changed += SwapOnlineText(ReadGuestBE32(entry + 8));
+            break;
+        }
+        changed += SwapOnlineText(HashMapLookup(mgr + 16, hash));
+    }
+    if (changed) MC_INFO("[online] reworded {} 'Xbox LIVE' strings", changed);
+}
+
 // -- Language ----------------------------------------------------------
 //
 // The .strtbl files carry eleven language blocks in the order of the engine's
@@ -4279,6 +4390,7 @@ bool Hook_EnablePMSave(PPCRegister& r3, PPCRegister& r4) {
             g_pending_language.exchange(-1, std::memory_order_relaxed);
         if (lang >= 0) ApplyLanguageNow(lang);
     }
+    ApplyOnlineWording();
 
     // This only runs with the pause menu on screen, which makes it the right
     // place to arm the probe — state names cannot do it, the whole tree
