@@ -13,6 +13,10 @@
 #include "crash_names.h"
 #include "crash_symtab_build.h"
 
+#ifdef _WIN32
+#include <winioctl.h>  // FSCTL_SET_SPARSE
+#endif
+
 using namespace larecomp::crash;
 using namespace larecomp::crash::names;
 using larecomp::crash::symtab::ImageId;
