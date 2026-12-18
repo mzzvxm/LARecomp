@@ -5304,6 +5304,50 @@
         56
       ],
       "check": "-Wlifetime-safety-invalidation"
+    },
+    {
+      "id": "11e9cb7bbdfe3586ee5fc011c49d0f058c0eac9a48b8798a4e4309383131c168",
+      "path": "src/hang_report_test.cpp",
+      "check": "-Wlifetime-safety-invalidation",
+      "count": 1,
+      "category": "false-positive",
+      "reason": "The deliberately planted global pointer is not read after its allocation is freed.",
+      "lines": [
+        406
+      ]
+    },
+    {
+      "id": "fa09a22e1d2d4e102a81d592e6ab5de451206c2da60d0539e3ae75a0b28ef778",
+      "path": "src/hang_report_test.cpp",
+      "check": "clang-analyzer-unix.Malloc",
+      "count": 1,
+      "category": "false-positive",
+      "reason": "The report must remain alive for a capture thread that can be stuck after the run returns.",
+      "lines": [
+        1310
+      ]
+    },
+    {
+      "id": "a85e8bfc003c899ac5ff78b7a3b82a7867a077b7deb8f492d68331a2eba6e178",
+      "path": "src/hang_report_test.cpp",
+      "check": "clang-analyzer-unix.Malloc",
+      "count": 1,
+      "category": "false-positive",
+      "reason": "The report must remain alive for a capture thread that can be stuck after the run returns.",
+      "lines": [
+        1345
+      ]
+    },
+    {
+      "id": "a7da13e1bbe2fe8b5d8cc09fed234f7fb1c2b3070321faececbe3859c5a7d60b",
+      "path": "src/hang_report_test.cpp",
+      "check": "clang-analyzer-unix.Malloc",
+      "count": 1,
+      "category": "false-positive",
+      "reason": "The report must remain alive for a capture thread that can be stuck after the run returns.",
+      "lines": [
+        1480
+      ]
     }
   ]
 }
