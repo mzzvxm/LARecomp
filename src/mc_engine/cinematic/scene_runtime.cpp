@@ -1438,6 +1438,14 @@ SceneCaptureResets ConsumeSceneCaptureResets() {
 }
 
 void TickScene() {
+    if (g_world_pause.ReleasePending()) {
+        uint8_t* base = Membase();
+        const uint32_t manager = base ? R32(base, kPauseStatePtr) : 0;
+        if (manager) {
+            ServiceScenePauseRelease(g_world_pause, base[manager + 4] != 0, GamePaused(base),
+                                     [&](WorldPauseRequest request) { return DispatchWorldPauseRequest(request, base); });
+        }
+    }
     scenery::SetUpdateTime(scenery::kGameTime);
     statelog::Tick();  // the per-update state log (mcla_state_log or a scene's `statelog on`): the row is the state after the update before; one string test when off
 #if defined(LARECOMP_HAS_GPU)
