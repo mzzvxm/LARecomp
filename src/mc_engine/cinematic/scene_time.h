@@ -32,6 +32,10 @@ struct SceneHoldState {
     void Clear() { *this = SceneHoldState{}; }
 };
 
+inline constexpr void HoldAfterSeekRestart(SceneHoldState& hold, bool freeze_world) {
+    hold.Seek(freeze_world);
+}
+
 enum class WorldPauseRequest { kNone, kPauseSimulation, kResumeSimulation, kFrameAdvance, kYieldToGamePause };
 
 inline constexpr bool SceneUpdateBlockedByGamePause(bool manager_paused, bool scene_owns_pause, bool pause_menu_open = false) {
