@@ -87,7 +87,8 @@ for the build PC's CPU and features. A build for another PC can use the explicit
 probe. The game checks the required CPU and operating system features at startup; use Repair to
 rebuild after moving an installation to an incompatible PC. Native and explicit targets require
 Clang or clang-cl. The native target explicitly disables `xsaves`, `shstk`, `uintr`, `enqcmd`,
-`sgx`, `kl`, `widekl`, `pconfig`, `invpcid` and `wbnoinvd`: those instructions need privileged
+`sgx`, `kl`, `widekl`, `pconfig`, `invpcid`, `wbnoinvd`, `hreset`, `rdpru`, `usermsr` and
+`waitpkg`: those instructions need privileged
 execution or operating-system setup beyond the startup guard. `ptwrite` remains enabled when
 supported: it runs in user mode and emits trace data only when tracing has been configured. The
 same filter applies to an explicit target, and its signed feature list records the disabled values.
