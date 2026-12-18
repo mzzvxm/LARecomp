@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdio>
 #include <fstream>
+#include <set>
 
 namespace lb {
 
@@ -120,6 +121,21 @@ Response Store::Write(const Request& req, uint64_t owner, std::string& log) {
   if (req.view == 0 || req.view > kMaxViewId || req.columns.empty()) {
     resp.err = kInvalidArgs;
     log += " rejected (view/columns)";
+    return resp;
+  }
+  // Validate the entire request before creating or changing a row.
+  std::set<uint16_t> attributes;
+  auto view = views_.find(req.view);
+  if (view != views_.end()) {
+    auto entry = view->second.find(owner);
+    if (entry != view->second.end())
+      for (const auto& [attr, cell] : entry->second.cells) attributes.insert(attr);
+  }
+  for (const Value& v : req.columns)
+    if (!ServiceColumn(v.attr) && KnownAgg(v.agg)) attributes.insert(v.attr);
+  if (attributes.size() > kMaxColumns) {
+    resp.err = kInvalidArgs;
+    log += " rejected (too many columns)";
     return resp;
   }
   Entry& e = views_[req.view][owner];
@@ -291,11 +307,12 @@ bool Store::Load(std::string* error) {
     return false;
   }
   rmr::Reader rd(bytes.data(), bytes.size());
+  bool trimmed = false;
   uint32_t magic, version, nviews;
   bool ok = rd.U32(magic) && magic == kDbMagic && rd.U32(version) && version == kDbVersion &&
             rd.U32(nviews);
   for (uint32_t v = 0; ok && v < nviews; ++v) {
-    uint32_t id, nrows;
+    uint32_t id = 0, nrows = 0;
     ok = rd.U32(id) && rd.U32(nrows);
     View& view = views_[id];
     for (uint32_t r = 0; ok && r < nrows; ++r) {
@@ -303,20 +320,49 @@ bool Store::Load(std::string* error) {
       Entry e;
       uint32_t ncells;
       ok = rd.U64(owner) && rd.Str(e.gamertag, rmr::kGamertagMax) && rd.I64(e.updated) &&
-           rd.I64(e.reached) && rd.U32(ncells) && ncells <= kMaxColumns;
+           rd.I64(e.reached) && rd.U32(ncells);
+      if (ok && ncells > kMaxColumns) trimmed = true;
+      std::vector<uint16_t> kept;
       for (uint32_t c = 0; ok && c < ncells; ++c) {
         uint32_t attr;
         Cell cell;
         ok = rd.U32(attr) && attr <= 0xFFFF && rd.U8(cell.type) && rd.I64(cell.bits);
-        if (ok) e.cells[static_cast<uint16_t>(attr)] = cell;
+        if (!ok) break;
+        const auto key = static_cast<uint16_t>(attr);
+        if (e.cells.count(key)) {
+          e.cells[key] = cell;
+        } else if (e.cells.size() < kMaxColumns) {
+          e.cells[key] = cell;
+          kept.push_back(key);
+        } else if (key == kAttrRating) {
+          e.cells.erase(kept.back());
+          kept.pop_back();
+          e.cells[key] = cell;
+          trimmed = true;
+        } else {
+          trimmed = true;
+        }
       }
       if (ok) view[owner] = std::move(e);
     }
   }
-  if (!ok) {
+  if (!ok || !rd.AtEnd()) {
     views_.clear();
     if (error) *error = path.string() + " is damaged";
     return false;
+  }
+  if (trimmed) {
+    fs::path backup = path;
+    backup += ".oversized.bak";
+    for (unsigned i = 1; fs::exists(backup, ec) && !ec; ++i)
+      backup = path.string() + ".oversized.bak." + std::to_string(i);
+    if (ec || !fs::copy_file(path, backup, fs::copy_options::none, ec)) {
+      views_.clear();
+      if (error) *error = "cannot back up " + path.string() + ": " + ec.message();
+      return false;
+    }
+    std::fprintf(stderr, "leaderboards: trimmed oversized rows; original saved to %s\n",
+                 backup.string().c_str());
   }
   return true;
 }
