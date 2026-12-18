@@ -98,6 +98,7 @@ Sample Parked(uint64_t tick) {
     s.rng = 12345u + static_cast<uint32_t>(tick);
     s.hour = 17.4f;
     s.weather = 0;
+    s.scene_pause_owned = 1;
     s.live = 1;
     s.p_ok = true;
     const float m[16] = {-0.880069196f, 0.0443580896f, -0.472769111f, 1e19f,   0.0215489343f, 0.998332322f, 0.0535558723f, -1.0e30f,
@@ -115,7 +116,7 @@ Sample Parked(uint64_t tick) {
 void TestColumns() {
     const std::vector<std::string> names = ColumnNames();
     constexpr size_t wheels = 2 + 4 * 4;
-    const size_t want = 4 + 2 + 8 + 21 + 14 + 4 + wheels + 13 + 1 + 6 * (14 + wheels) + 2 + 6;
+    const size_t want = 4 + 2 + 8 + 21 + 15 + 4 + wheels + 13 + 1 + 6 * (14 + wheels) + 2 + 6;
     Check(names.size() == want, "the column count is " + std::to_string(want) + " (got " + std::to_string(names.size()) + ")");
     std::set<std::string> unique(names.begin(), names.end());
     Check(unique.size() == names.size(), "every column name is unique");
@@ -146,6 +147,7 @@ void TestRow() {
     Check(f.size() == ColumnNames().size(), "a row has one field a column (" + std::to_string(f.size()) + ")");
     CheckEq(Field(row, "tick"), "7", "tick");
     CheckEq(Field(row, "scene_state"), "3", "scene_state");
+    CheckEq(Field(row, "scene_pause_owned"), "1", "the row records scene pause ownership");
     CheckEq(Field(row, "scene_t"), "0.116667", "scene_t is printed with six decimals");
     CheckEq(Field(row, "frame_ctr"), "1007", "frame_ctr");
     CheckEq(Field(row, "wall_ms"), "87.500", "wall_ms");
