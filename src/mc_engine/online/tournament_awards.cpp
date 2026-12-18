@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "leaderboards/lb_store.h"
+#include "durable_file.h"
 
 namespace tournament {
 namespace {
@@ -17,24 +18,6 @@ namespace fs = std::filesystem;
 
 constexpr char kWeeksFile[] = "tournament_weeks.txt";
 constexpr char kAwardsFile[] = "tournament_awards.txt";
-
-// Write to a temporary name, then swap it in, so a crash never leaves half a file.
-bool WriteAtomic(const fs::path& path, const std::string& text) {
-  const fs::path tmp = path.string() + ".tmp";
-  {
-    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-    if (!out) return false;
-    out << text;
-    if (!out) return false;
-  }
-  std::error_code ec;
-  fs::rename(tmp, path, ec);
-  if (ec) {
-    fs::remove(path, ec);
-    fs::rename(tmp, path, ec);
-  }
-  return !ec;
-}
 
 std::string Hex64(uint64_t v) {
   char buf[24];
@@ -85,24 +68,29 @@ bool Awards::SaveWeeks() const {
             std::to_string(w.prize_first) + " " + std::to_string(w.prize_podium) + " " +
             std::to_string(w.podium) + " " + (w.settled ? "2" : "0") + "\n";
   }
-  return WriteAtomic(dir_ / kWeeksFile, text);
+  return larecomp::online::DurableWrite(dir_ / kWeeksFile, text);
 }
 
 bool Awards::SaveAwards() const {
   std::string text;
   for (const auto& [owner, mask] : awards_) text += Hex64(owner) + " " + std::to_string(mask) + "\n";
-  return WriteAtomic(dir_ / kAwardsFile, text);
+  return larecomp::online::DurableWrite(dir_ / kAwardsFile, text);
 }
 
 void Awards::NoteServed(const Definition& d) {
   Load();
   // The weeks that ended before this one began are settled now, before the slot's old rows are dropped below.
   Settle(d.starts, nullptr);
+  // Never discard a slot while an ended week still needs its results saved.
+  for (const auto& [number, week] : weeks_)
+    if (!week.settled && d.starts >= week.ends) return;
   auto it = weeks_.find(d.week);
   if (it != weeks_.end() && !it->second.settled && it->second.slot == d.table_id &&
       it->second.prize_first == d.prize_first && it->second.prize_podium == d.prize_podium &&
-      it->second.podium == d.podium)
+      it->second.podium == d.podium) {
+    if (boards_) boards_->DropWrittenBefore(StatsViewForSlot(d.table_id), d.starts);
     return;
+  }
   if (it != weeks_.end() && it->second.settled) return;  // a closed week never changes
   Week w;
   w.week = d.week;
@@ -112,14 +100,24 @@ void Awards::NoteServed(const Definition& d) {
   w.prize_first = d.prize_first;
   w.prize_podium = d.prize_podium;
   w.podium = d.podium;
+  const bool had_week = it != weeks_.end();
+  const Week old = had_week ? it->second : Week{};
   weeks_[d.week] = w;
-  SaveWeeks();
+  if (!SaveWeeks()) {
+    if (had_week) weeks_[d.week] = old;
+    else weeks_.erase(d.week);
+    std::fprintf(stderr, "tournament: cannot save weeks\n");
+    return;
+  }
   // Times left in this slot from an earlier week are not part of this one.
   if (boards_) boards_->DropWrittenBefore(StatsViewForSlot(d.table_id), d.starts);
 }
 
 void Awards::Settle(int64_t now, std::string* log) {
   if (!boards_) return;
+  const auto old_weeks = weeks_;
+  const auto old_awards = awards_;
+  const size_t old_log_size = log ? log->size() : 0;
   bool weeks_changed = false, awards_changed = false;
   for (auto& [n, w] : weeks_) {
     if (w.settled || now < w.ends) continue;
@@ -140,8 +138,14 @@ void Awards::Settle(int64_t now, std::string* log) {
               ", " + std::to_string(top.size()) + " winner(s))";
     }
   }
-  if (weeks_changed) SaveWeeks();
-  if (awards_changed) SaveAwards();
+  // Awards go first: if the second write fails, retrying is safe because
+  // prizes only add bits. Marking a week settled first could lose prizes.
+  if ((awards_changed && !SaveAwards()) || (weeks_changed && !SaveWeeks())) {
+    weeks_ = old_weeks;
+    awards_ = old_awards;
+    if (log) { log->resize(old_log_size); *log += " (tournament save failed)"; }
+    std::fprintf(stderr, "tournament: cannot save settlement\n");
+  }
 }
 
 uint32_t Awards::RewardsFor(uint64_t owner, int64_t now, std::string* log) {

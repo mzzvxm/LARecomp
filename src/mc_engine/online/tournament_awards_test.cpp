@@ -400,6 +400,34 @@ void TestEmptyAndOpenWeeks() {
   CheckEq(awards.RewardsFor(OwnerOf(2), later.ends, nullptr), 0, "empty: a row written before the week began does not count");
 }
 
+void TestFailedSettlement() {
+  const int64_t now = Now();
+  Scratch s("save_failure");
+  lb::Store boards(s.lb());
+  std::string error;
+  Check(boards.Open(&error), "save failure: store opens");
+  Awards awards(s.rmr());
+  awards.Attach(&boards);
+  const Definition first = WeekAround(500, 351, now);
+  awards.NoteServed(first);
+  WriteTime(boards, 1, StatsViewForSlot(first.table_id), 60000);
+  Definition next = WeekAround(501, 351, now);
+  next.starts = first.ends;
+  next.ends = first.ends + 86400;
+  fs::create_directory(s.rmr() / "tournament_awards.txt.tmp");
+  awards.NoteServed(next);
+  CheckEq(RowsIn(boards, StatsViewForSlot(first.table_id)), 1,
+          "save failure: retain board until awards are saved");
+  CheckEq(SettledOf(WeeksFile(s.rmr()), first.week), 0,
+          "save failure: do not mark week settled");
+  fs::remove(s.rmr() / "tournament_awards.txt.tmp");
+  awards.NoteServed(next);
+  CheckEq(RowsIn(boards, StatsViewForSlot(first.table_id)), 0,
+          "save failure: retry clears board after settlement");
+  CheckEq(awards.RewardsFor(OwnerOf(1), next.starts, nullptr), kRewardAudiR8,
+          "save failure: retry preserves the winner's prize");
+}
+
 }  // namespace
 
 int main() {
@@ -408,6 +436,7 @@ int main() {
   TestOlderServerFile();
   TestNextWeekSettlesFirst();
   TestEmptyAndOpenWeeks();
+  TestFailedSettlement();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;
 }

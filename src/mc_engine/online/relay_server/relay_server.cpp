@@ -52,6 +52,7 @@
 #include "../protocol/browser_protocol.h"
 #include "../bind_address.h"
 #include "../http_connections.h"
+#include "../durable_file.h"
 #include "../log_address.h"
 #include "relay_admin_key.h"
 
@@ -342,24 +343,47 @@ uint64_t LinkKey(uint32_t a, uint32_t b) {
 // stopped instead of handing out vips that running games still hold.
 std::string g_state_path;
 
-void SaveState(uint32_t next_vip) {
-  if (g_state_path.empty()) return;
-  FILE* f = std::fopen(g_state_path.c_str(), "w");
-  if (!f) return;
-  std::fprintf(f, "next_vip %u\n", next_vip);
-  std::fclose(f);
+bool SaveState(uint32_t next_vip) {
+  if (!g_state_path.empty() && larecomp::online::DurableWrite(
+          g_state_path, "next_vip " + std::to_string(next_vip) + "\n")) return true;
+  LogInfo("cannot save relay state %s\n", g_state_path.c_str());
+  return false;
 }
 
-uint32_t LoadState(bool* loaded) {
+bool LoadState(bool* loaded, uint32_t* next_vip) {
+  namespace fs = std::filesystem;
   *loaded = false;
-  FILE* f = std::fopen(g_state_path.c_str(), "r");
-  if (!f) return kVipFirst;
-  unsigned v = 0;
-  int ok = std::fscanf(f, "next_vip %u", &v);
-  std::fclose(f);
-  if (ok != 1 || !InVipRange(v)) return kVipFirst;
+  *next_vip = kVipFirst;
+  const fs::path path = g_state_path, backup = g_state_path + ".bak";
+  std::error_code ec;
+  const bool primary_exists = fs::exists(path, ec);
+  if (ec) return false;
+  const bool backup_exists = fs::exists(backup, ec);
+  if (ec) return false;
+  if (!primary_exists && !backup_exists) return true;
+  auto read = [&](const fs::path& file) {
+    std::ifstream in(file);
+    std::string name;
+    unsigned value = 0;
+    if (!(in >> name >> value) || name != "next_vip" || !InVipRange(value)) return false;
+    in >> std::ws;
+    if (!in.eof()) return false;
+    *next_vip = value;
+    return true;
+  };
+  if (!(primary_exists && read(path))) {
+    if (!backup_exists || !read(backup)) {
+      LogInfo("cannot load relay state %s or %s\n", path.string().c_str(), backup.string().c_str());
+      return false;
+    }
+    if (!larecomp::online::DurableWrite(path, "next_vip " + std::to_string(*next_vip) + "\n", false, false)) {
+      LogInfo("cannot restore relay state %s from %s\n", path.string().c_str(), backup.string().c_str());
+      return false;
+    }
+    LogInfo("restored relay state %s from %s\n", path.string().c_str(), backup.string().c_str());
+  }
   *loaded = true;
-  return v;
+  return true;
 }
 
 // Peer-supplied strings (gamertag, session name) arrive straight off the wire,
@@ -1694,6 +1718,13 @@ int main(int argc, char** argv) {
     const auto setting = config.find("log_full_addresses");
     g_log_full_addresses.store(setting != config.end() && setting->second == "true");
   }
+  bool state_loaded = false;
+  uint32_t next_vip = kVipFirst;
+  if (!LoadState(&state_loaded, &next_vip)) {
+    LogInfo("cannot start without valid relay state (%s and %s.bak)\n",
+            g_state_path.c_str(), g_state_path.c_str());
+    return 1;
+  }
 
   // Resolve the bind address. Aliases for "all interfaces" map to INADDR_ANY;
   // anything else must be a valid local IPv4. Bad input -> warn + fall back to
@@ -1833,8 +1864,6 @@ int main(int argc, char** argv) {
   // Browser target hints: source ip (network order) -> {host vip, expiry ms}.
   // The next host list sent to that ip starts with that host.
   std::unordered_map<uint32_t, std::pair<uint32_t, int64_t>> target_hints;
-  bool state_loaded = false;
-  uint32_t next_vip = LoadState(&state_loaded);
   LogInfo("vip allocator: next %s (%s %s)\n", VipStr(next_vip).c_str(),
           state_loaded ? "resumed from" : "new state file", g_state_path.c_str());
 
@@ -1928,7 +1957,7 @@ int main(int argc, char** argv) {
       uint32_t v = next_vip;
       next_vip = (next_vip >= kVipLast) ? kVipFirst : next_vip + 1;
       if (!VipAllocatable(v) || vip_to_sid.count(v)) continue;
-      SaveState(next_vip);
+      if (!SaveState(next_vip)) return 0;
       return v;
     }
     return 0;  // 16M live peers: cannot happen
@@ -2057,8 +2086,9 @@ int main(int argc, char** argv) {
       // longer than the peer timeout.
       p.virtual_ip = claimed;
       if (claimed >= next_vip && claimed < kVipLast) {
+        const uint32_t previous_next = next_vip;
         next_vip = claimed + 1;
-        SaveState(next_vip);
+        if (!SaveState(next_vip)) { next_vip = previous_next; return nullptr; }
       }
       LogInfo("peer %s gt=\"%s\" from %s: re-adopted its vip\n", VipStr(claimed).c_str(),
               Safe(s.gamertag).c_str(), AddrStr(src).c_str());
@@ -2070,6 +2100,7 @@ int main(int argc, char** argv) {
                 vip_to_sid.count(claimed) ? "held by another game" : "outside 10.0.0.0/8");
       }
       p.virtual_ip = alloc_vip();
+      if (!p.virtual_ip) return nullptr;
       LogInfo("new peer %s  vip=%s\n", AddrStr(src).c_str(), VipStr(p.virtual_ip).c_str());
     }
     p.room = p.virtual_ip;

@@ -2043,6 +2043,26 @@ else()
         target_compile_definitions(larecomp_lb_store_limits_test PRIVATE _CRT_SECURE_NO_WARNINGS)
     endif()
 
+    add_executable(larecomp_server_store_durability_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/server_store_durability_test.cpp
+        src/mc_engine/online/rate_my_ride/rmr_store.cpp
+        src/mc_engine/online/rate_my_ride/rmr_protocol.cpp
+        src/mc_engine/online/leaderboards/lb_store.cpp
+        src/mc_engine/online/leaderboards/lb_protocol.cpp
+        src/mc_engine/online/tournament_schedule.cpp
+        src/mc_engine/online/tournament_awards.cpp
+    )
+    if(WIN32)
+        target_compile_definitions(larecomp_server_store_durability_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
+
+    add_executable(larecomp_durable_file_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/durable_file_test.cpp
+    )
+    if(WIN32)
+        target_compile_definitions(larecomp_durable_file_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
+
     add_executable(larecomp_http_server_test EXCLUDE_FROM_ALL
         src/mc_engine/online/http_server_test.cpp
         src/mc_engine/online/rate_my_ride/rmr_net.cpp
@@ -2069,6 +2089,16 @@ else()
     )
     if(WIN32)
         target_link_libraries(larecomp_relay_privacy_test PRIVATE ws2_32)
+    endif()
+
+    add_executable(larecomp_relay_state_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/relay_server/relay_state_test.cpp
+        thirdparty/monocypher/monocypher.c
+    )
+    if(WIN32)
+        target_link_libraries(larecomp_relay_state_test PRIVATE ws2_32)
+    elseif(Threads_FOUND)
+        target_link_libraries(larecomp_relay_state_test PRIVATE Threads::Threads)
     endif()
 
     add_executable(larecomp_online_server_compat_test EXCLUDE_FROM_ALL

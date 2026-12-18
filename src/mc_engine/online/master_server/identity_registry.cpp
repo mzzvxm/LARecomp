@@ -1,6 +1,7 @@
 #include "identity_registry.h"
 #include "identity_display.h"
 #include "../log_address.h"
+#include "../durable_file.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -62,14 +63,29 @@ bool Registry::Open(const RegistryConfig& config, std::string* error) {
     // the new public key and every ticket in the wild stops working.
     uint8_t seed[32];
     {
-        std::ifstream in(config_.dir + kKeyFile);
+        const std::filesystem::path path = config_.dir + kKeyFile;
+        std::error_code ec;
+        const bool exists = std::filesystem::exists(path, ec);
+        if (ec) { if (error) *error = "cannot inspect " + path.string(); return false; }
+        std::ifstream in(path);
         std::string hex;
-        if (in && (in >> hex) && FromHex(hex, seed, sizeof(seed))) {
-        } else if (!in) {
+        if (exists && in && (in >> hex) && FromHex(hex, seed, sizeof(seed))) {
+#ifndef _WIN32
+            struct stat info{};
+            if (lstat(path.c_str(), &info) != 0 || !S_ISREG(info.st_mode) || info.st_uid != geteuid() ||
+                chmod(path.c_str(), 0600) != 0) {
+                if (error) *error = "cannot protect " + path.string();
+                return false;
+            }
+#endif
+        } else if (!exists) {
+            if (std::filesystem::exists(path.string() + ".bak", ec) || ec) {
+                if (error) *error = "missing " + path.string() + "; check its backup before starting";
+                return false;
+            }
             RandomBytes(seed, sizeof(seed));
-            std::ofstream out(config_.dir + kKeyFile, std::ios::trunc);
-            out << ToHex(seed, sizeof(seed)) << "\n";
-            if (!out) {
+            hex = ToHex(seed, sizeof(seed));
+            if (!larecomp::online::DurableWrite(path, hex + "\n", true)) {
                 if (error) *error = "cannot write " + config_.dir + kKeyFile;
                 return false;
             }
@@ -77,6 +93,24 @@ bool Registry::Open(const RegistryConfig& config, std::string* error) {
             if (error) *error = config_.dir + kKeyFile + " is unreadable; refusing to replace it";
             return false;
         }
+        in.close();
+        // The signing seed normally never changes; create its backup even on
+        // first use, rather than waiting for a rewrite that may never happen.
+        if (!std::filesystem::exists(path.string() + ".bak", ec) &&
+            !larecomp::online::DurableWrite(path, hex + "\n", true)) {
+            if (error) *error = "cannot back up " + path.string();
+            return false;
+        }
+        if (ec) { if (error) *error = "cannot inspect backup of " + path.string(); return false; }
+#ifndef _WIN32
+        const std::string backup = path.string() + ".bak";
+        struct stat backup_info{};
+        if (lstat(backup.c_str(), &backup_info) != 0 || !S_ISREG(backup_info.st_mode) ||
+            backup_info.st_uid != geteuid() || chmod(backup.c_str(), 0600) != 0) {
+            if (error) *error = "cannot protect " + backup;
+            return false;
+        }
+#endif
     }
     keys_ = KeyPairFromSeed(seed);
     crypto_wipe(seed, sizeof(seed));
@@ -108,26 +142,19 @@ size_t Registry::size() const {
     return db_.size();
 }
 
-void Registry::Save() const {
+bool Registry::Save() const {
     const std::string path = config_.dir + kDbFile;
-    const std::string tmp = path + ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::trunc | std::ios::binary);
-        out << kDbHeader << "\n";
-        for (const auto& [norm, r] : db_) {
-            out << norm << '\t' << r.display << '\t' << ToHex(r.pub, 32) << '\t' << r.created << '\t'
-                << r.last_seen << '\t' << r.recovery_hash << '\t'
-                << (Zero(r.pending_pub) ? std::string() : ToHex(r.pending_pub, 32)) << '\t'
-                << r.pending_until << "\n";
-        }
-        if (!out) {
-            std::printf("identity: cannot write %s\n", tmp.c_str());
-            return;
-        }
+    std::ostringstream out;
+    out << kDbHeader << "\n";
+    for (const auto& [norm, r] : db_) {
+        out << norm << '\t' << r.display << '\t' << ToHex(r.pub, 32) << '\t' << r.created << '\t'
+            << r.last_seen << '\t' << r.recovery_hash << '\t'
+            << (Zero(r.pending_pub) ? std::string() : ToHex(r.pending_pub, 32)) << '\t'
+            << r.pending_until << "\n";
     }
-    std::error_code ec;
-    std::filesystem::rename(tmp, path, ec);
-    if (ec) std::printf("identity: cannot replace %s: %s\n", path.c_str(), ec.message().c_str());
+    if (larecomp::online::DurableWrite(path, out.str())) return true;
+    std::printf("identity: cannot save %s\n", path.c_str());
+    return false;
 }
 
 bool Registry::RateLimited(std::unordered_map<std::string, std::pair<int64_t, int>>& table,
@@ -218,17 +245,24 @@ std::string Registry::Claim(const std::map<std::string, std::string>& f, int64_t
         r.last_seen = now;
         const std::string code = NewRecoveryCode();
         r.recovery_hash = RecoveryHash(norm, code);
+        const bool had_record = it != db_.end();
+        const Record old = had_record ? it->second : Record{};
         db_[norm] = r;
-        Save();
+        if (!Save()) {
+            if (had_record) db_[norm] = old;
+            else db_.erase(norm);
+            return Reply({{"status", "storage_error"}});
+        }
         std::printf("identity: registered \"%s\" key %s\n", nick.c_str(), Fingerprint(pub).c_str());
         return Reply({{"status", "ok"}, {"ticket", IssueTicket(r, now)}, {"recovery", code}});
     }
 
     Record& r = it->second;
     if (std::memcmp(r.pub, pub, 32) == 0) {
+        const Record old = r;
         r.last_seen = now;
         r.display = nick;  // the owner may change case or spacing
-        Save();
+        if (!Save()) { r = old; return Reply({{"status", "storage_error"}}); }
         std::string reply = Reply({{"status", "ok"}, {"ticket", IssueTicket(r, now)}});
         if (r.pending_until) reply += Reply({{"transfer_pending_until", std::to_string(r.pending_until)}});
         return reply;
@@ -240,6 +274,7 @@ std::string Registry::Claim(const std::map<std::string, std::string>& f, int64_t
         // The hold ran out and the owner never cancelled: the nick moves.
         std::printf("identity: \"%s\" moved to key %s (recovery code, hold over)\n", nick.c_str(),
                     Fingerprint(pub).c_str());
+        const Record old = r;
         std::memcpy(r.pub, pub, 32);
         std::memset(r.pending_pub, 0, 32);
         r.pending_until = 0;
@@ -247,7 +282,7 @@ std::string Registry::Claim(const std::map<std::string, std::string>& f, int64_t
         r.last_seen = now;
         const std::string code = NewRecoveryCode();
         r.recovery_hash = RecoveryHash(norm, code);
-        Save();
+        if (!Save()) { r = old; return Reply({{"status", "storage_error"}}); }
         return Reply({{"status", "ok"}, {"ticket", IssueTicket(r, now)}, {"recovery", code},
                       {"transferred", "1"}});
     }
@@ -275,9 +310,10 @@ std::string Registry::Recover(const std::map<std::string, std::string>& f, int64
                     larecomp::online::LogAddress(peer_ip, config_.log_full_addresses).c_str());
         return Reply({{"status", "bad_code"}});
     }
+    const Record old = r;
     std::memcpy(r.pending_pub, pub, 32);
     r.pending_until = now + config_.transfer_hold_sec;
-    Save();
+    if (!Save()) { r = old; return Reply({{"status", "storage_error"}}); }
     std::printf("identity: transfer of \"%s\" to key %s pending until %lld\n", r.display.c_str(),
                 Fingerprint(pub).c_str(), static_cast<long long>(r.pending_until));
     return Reply({{"status", "pending"}, {"until", std::to_string(r.pending_until)}});
@@ -293,12 +329,13 @@ std::string Registry::Cancel(const std::map<std::string, std::string>& f, int64_
     Record& r = it->second;
     if (!r.pending_until) return Reply({{"status", "nothing_pending"}});
     // Whoever asked had the code, so it is no secret any more: a new one.
+    const Record old = r;
     std::memset(r.pending_pub, 0, 32);
     r.pending_until = 0;
     r.last_seen = now;
     const std::string code = NewRecoveryCode();
     r.recovery_hash = RecoveryHash(it->first, code);
-    Save();
+    if (!Save()) { r = old; return Reply({{"status", "storage_error"}}); }
     std::printf("identity: owner of \"%s\" cancelled a transfer\n", r.display.c_str());
     return Reply({{"status", "ok"}, {"recovery", code}});
 }
