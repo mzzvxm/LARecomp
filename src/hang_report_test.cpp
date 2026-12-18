@@ -1096,6 +1096,24 @@ bool FinishesWithin(int ms, std::function<void()> body, std::function<void()> un
   return in_time;
 }
 
+void KeepSinkOnTimeout(std::unique_ptr<CollectSink>& sink, bool returned) {
+  if (!returned) sink.release();  // Keep the sink alive if the timed-out run could still use it.
+}
+
+void TestSinkSurvivesTimeout() {
+  const int before = g_live_collect_sinks.load();
+  auto sink = std::make_unique<CollectSink>();
+  CollectSink* saved = sink.get();
+  Gate gate;
+  const bool returned = FinishesWithin(0, [&] { gate.Wait(); }, [&] { gate.Open(); });
+  KeepSinkOnTimeout(sink, returned);
+  Check(!returned && !sink && g_live_collect_sinks.load() == before + 1, "a timed-out run keeps its sink alive");
+  saved->Line("still alive");
+  Check(saved->Find("still alive") != nullptr, "the retained sink remains usable");
+  delete saved;
+  Check(g_live_collect_sinks.load() == before, "the timeout test releases its retained sink");
+}
+
 void LetTheStallGo(FakeOps* ops) {
   {
     std::lock_guard<std::mutex> lock(ops->stall_mutex);
@@ -1161,7 +1179,7 @@ void TestARunIsRefusedWhileAnEarlierOneIsBusy() {
 
 // A capture that never returns (a GetThreadContext that waits) is given up on by the run itself, with no rescue from outside: the thread it holds is resumed, the run goes on
 // and says so, the capture thread starts no other thread when it wakes, and no run ends with a thread left suspended.
-void TestACaptureThatOverrunsIsLetGoByTheRun() {
+bool TestACaptureThatOverrunsIsLetGoByTheRun() {
   FakeOps* ops = NewOps();
   ops->virtual_clock = false;
   FakeThread stuck = Thread(7, "main", 2, 0x140000000ull);
@@ -1171,11 +1189,12 @@ void TestACaptureThatOverrunsIsLetGoByTheRun() {
   options.main_tid = 7;
   options.capture_ms = 100;  // and the grace after it is TestOptions'
   Report* report = NewReport();
-  CollectSink sink_storage;
-  CollectSink* sink = &sink_storage;
+  auto sink_storage = std::make_unique<CollectSink>();
+  CollectSink* sink = sink_storage.get();
   sink->ops = ops;  // no line is written while a thread is suspended
   options.budget_ms = 600000;  // ten minutes: a run that waited for the budget of the whole report, not for its capture budget and grace, would not return in the time given below
   const bool returned = FinishesWithin(60000, [&] { Run(*ops, *report, options, *sink); }, [&] { LetTheStallGo(ops); });
+  KeepSinkOnTimeout(sink_storage, returned);
   Check(returned, "the run returns although its capture never does, after its capture budget and grace and not the budget of the whole report");
   Check(ops->suspended_tid == 0 && ops->resume_calls == 1 && ops->resumed_tids[0] == 7 && report->suspended_row.load() == -1, "the thread it was inside was resumed, once, by the run");
   Check(ops->suspend_calls == 1, "and no other thread was suspended");
@@ -1210,6 +1229,7 @@ void TestACaptureThatOverrunsIsLetGoByTheRun() {
   }
   Check(accepted && ops->suspends_done == 4 && ops->suspended_tid == 0, "the next run captures all three threads");
   Check(ops->close_calls == 6, "and closes its own three handles itself: " + std::to_string(ops->close_calls.load()));
+  return returned;
 }
 
 // A symbol lookup of an earlier report that never returns (dbghelp waits for a lock a stuck thread holds, in a process whose threads are stuck: what the report is for) must not
@@ -1285,7 +1305,7 @@ bool HoldTheCaptureAtTheChosenThread(uint32_t tid) {
 
 // The run gives up while the capture thread is between two threads (here, asked whether the second is a thread of the close). When the thread comes back it suspends nothing more
 // and writes nothing: its claim on the next thread fails, the rows the run marked stay as they were, and the handles are closed by the capture thread, once.
-void TestAGivenUpCaptureSuspendsNothingMore() {
+bool TestAGivenUpCaptureSuspendsNothingMore() {
   FakeOps* ops = NewOps();
   ops->threads = {Thread(7, "main", 2, 0x140000000ull), Thread(8, "second", 2, 0x140000000ull), Thread(9, "third", 2, 0x140000000ull)};
   Options options = TestOptions();
@@ -1296,10 +1316,11 @@ void TestAGivenUpCaptureSuspendsNothingMore() {
   g_hold_gate = new Gate();
   g_hold_tid.store(8);
   Report* report = NewReport();
-  CollectSink sink_storage;
-  CollectSink* sink = &sink_storage;
+  auto sink_storage = std::make_unique<CollectSink>();
+  CollectSink* sink = sink_storage.get();
   sink->ops = ops;
   const bool returned = FinishesWithin(60000, [&] { Run(*ops, *report, options, *sink); }, [&] { g_hold_gate->Open(); });
+  KeepSinkOnTimeout(sink_storage, returned);
   g_hold_tid.store(0);
   Check(returned, "the run returns although its capture thread is held between two threads");
   Check(g_hold_gate->entered.load() && !g_hold_gate->passed.load(), "and the capture thread was still held when it did");
@@ -1316,12 +1337,13 @@ void TestAGivenUpCaptureSuspendsNothingMore() {
   Check(report->rows[0].outcome == before[0] && report->rows[1].outcome == before[1] && report->rows[2].outcome == before[2], "and wrote no row: the run's marks stand");
   Check(ops->close_calls == 3, "it closed the three handles the run left to it, once: " + std::to_string(ops->close_calls.load()));
   Check(ops->violations == 0, std::string("no rule broken on the way: ") + ops->first_violation);
+  return returned;
 }
 
 // A suspend that never returns (SuspendThread waits for a thread that is inside the kernel): at the give-up the thread is not suspended yet, so there is nothing to resume, and the
 // capture thread is the only one that will ever see it. The run says that capture got no further than that thread, and when the suspend comes back the capture thread
 // resumes the thread at once, without reading it, and suspends nothing else.
-void TestASuspendThatNeverReturnsIsGivenUpOn() {
+bool TestASuspendThatNeverReturnsIsGivenUpOn() {
   FakeOps* ops = NewOps();
   FakeThread stuck = Thread(7, "main", 2, 0x140000000ull);
   stuck.suspend_stalls = true;
@@ -1331,10 +1353,11 @@ void TestASuspendThatNeverReturnsIsGivenUpOn() {
   options.capture_ms = 100;
   options.budget_ms = 600000;
   Report* report = NewReport();
-  CollectSink sink_storage;
-  CollectSink* sink = &sink_storage;
+  auto sink_storage = std::make_unique<CollectSink>();
+  CollectSink* sink = sink_storage.get();
   sink->ops = ops;
   const bool returned = FinishesWithin(60000, [&] { Run(*ops, *report, options, *sink); }, [&] { ops->suspend_gate.Open(); });
+  KeepSinkOnTimeout(sink_storage, returned);
   Check(returned, "the run returns although a suspend never does");
   Check(ops->suspend_gate.entered.load() && !ops->suspend_gate.passed.load() && ops->suspended_tid == 0, "the suspend is still inside, so no thread is suspended");
   Check(ops->resume_calls == 0 && ops->capture_calls.load() == 0, "and nothing was resumed or read");
@@ -1351,6 +1374,7 @@ void TestASuspendThatNeverReturnsIsGivenUpOn() {
   Check(ops->capture_calls.load() == 0 && ops->suspend_calls == 1, "without reading it and without suspending another");
   Check(report->rows[0].outcome == before[0] && report->rows[1].outcome == before[1] && report->rows[2].outcome == before[2], "and the rows are as the run left them");
   Check(ops->close_calls == 3 && ops->violations == 0, std::string("it closed the handles once and broke no rule: ") + ops->first_violation);
+  return returned;
 }
 
 // The signal that the run has stopped the capture, which lets the held suspend of the next test go on: the one place that test reads the engine's own state.
@@ -1462,7 +1486,7 @@ void TestARescueNeverUsesAClosedHandle() {
 }
 
 // A rescue whose resume throws or faults leaves the thread suspended, and says so on the thread's line and in the summary.
-void TestAFailedRescueIsOnTheRow() {
+bool TestAFailedRescueIsOnTheRow() {
   FakeOps* ops = NewOps();
   FakeThread stuck = Thread(7, "main", 2, 0x140000000ull);
   stuck.stalls = true;
@@ -1473,10 +1497,11 @@ void TestAFailedRescueIsOnTheRow() {
   options.capture_ms = 100;
   options.budget_ms = 600000;
   Report* report = NewReport();
-  CollectSink sink_storage;
-  CollectSink* sink = &sink_storage;
+  auto sink_storage = std::make_unique<CollectSink>();
+  CollectSink* sink = sink_storage.get();
   sink->ops = ops;
   const bool returned = FinishesWithin(60000, [&] { Run(*ops, *report, options, *sink); }, [&] { LetTheStallGo(ops); });
+  KeepSinkOnTimeout(sink_storage, returned);
   Check(returned, "the run returns");
   const std::string* held = sink->Find("thread 7 'main'");
   Check(held && Has(*held, "THE REPORT'S RESUME FAILED: the thread may still be suspended"), "the thread's line says its resume failed: " + (held ? *held : std::string("(no line)")));
@@ -1487,6 +1512,7 @@ void TestAFailedRescueIsOnTheRow() {
   LetTheStallGo(ops);
   Check(WaitUntil(30000, [&] { return report->capture_threads.load() == 0; }), "the stuck capture ends");
   Check(ops->violations == 0, std::string("no rule broken: ") + ops->first_violation);
+  return returned;
 }
 
 // dbghelp's lock for the crash report: a wait with a limit, which is given up when something else holds the lock for good.
@@ -2134,9 +2160,9 @@ int main(int argc, char** argv) {
   TestAStuckSymbolLookupDoesNotCostALaterReport();
   auto check_sink_lifetime = [](auto test, const char* name) {
     const int before = g_live_collect_sinks.load();
-    test();
-    Check(g_live_collect_sinks.load() == before, name);
+    if (test()) Check(g_live_collect_sinks.load() == before, name);
   };
+  TestSinkSurvivesTimeout();
   check_sink_lifetime(TestACaptureThatOverrunsIsLetGoByTheRun, "the overrun test releases its sink");
   check_sink_lifetime(TestAGivenUpCaptureSuspendsNothingMore, "the given-up capture test releases its sink");
   check_sink_lifetime(TestASuspendThatNeverReturnsIsGivenUpOn, "the stuck suspend test releases its sink");
