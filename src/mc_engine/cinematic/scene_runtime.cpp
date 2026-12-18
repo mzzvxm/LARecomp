@@ -921,8 +921,7 @@ void EndCaptureWarmup() {
 
 // Everything the scene changed goes back: the world, the settings, the other packages' tracks.
 void ReleaseAll(const char* why) {
-    StandDownTimeScale();
-    g.transport_hold.Clear();
+    TransitionSceneHold(g.transport_hold, SceneHoldTransition::kClear, false, false, 0, [] { StandDownTimeScale(); });
     g_police_hold.Set(-1);
     CaptureSceneInterrupted();
     EndCaptureWarmup();
@@ -1342,8 +1341,8 @@ void Step(uint8_t* base, bool staged_load) {
         return;
     }
     if (g.transport_hold.pending_steps > 0 && ready && !warming) {
-        g.transport_hold.StepFinished();  // one update of a step is done
-        ReconcileTransportPause();       // publish the held step before the next timer read
+        TransitionSceneHold(g.transport_hold, SceneHoldTransition::kStepFinished, false, false, 0,
+                            [] { ReconcileTransportPause(); });
     }
 #if defined(LARECOMP_HAS_GPU)
     if (g.preset.failed) {
@@ -1595,9 +1594,9 @@ SceneTransport GetSceneTransport() {
 void SceneHold(bool hold, bool freeze_world) {
     if (!g.armed) return;
     g.dir_staged_start = false;
-    g.transport_hold.Hold(hold, freeze_world);
     if (!hold) g.dir_pin = -1.0;
-    ReconcileTransportPause();
+    TransitionSceneHold(g.transport_hold, SceneHoldTransition::kHold, hold, freeze_world, 0,
+                        [] { ReconcileTransportPause(); });
 }
 
 void SceneSeekTo(double t, bool freeze_world) {
@@ -1606,12 +1605,12 @@ void SceneSeekTo(double t, bool freeze_world) {
     if (g.scene.Duration() >= 0.0) t = std::min(t, g.scene.Duration());
     if (g.state == SceneState::kFinished) {  // handed back: it has to run again before it can show a time
         SceneRestartAt(t);
-        g.transport_hold.Seek(freeze_world);
-        ReconcileTransportPause();
+        TransitionSceneHold(g.transport_hold, SceneHoldTransition::kSeek, false, freeze_world, 0,
+                            [] { ReconcileTransportPause(); });
         return;
     }
-    g.transport_hold.Seek(freeze_world);
-    ReconcileTransportPause();
+    TransitionSceneHold(g.transport_hold, SceneHoldTransition::kSeek, false, freeze_world, 0,
+                        [] { ReconcileTransportPause(); });
     g.dir_staged_start = false;
     g.dir_pin = t;
 #if defined(LARECOMP_HAS_GPU)
@@ -1622,10 +1621,10 @@ void SceneSeekTo(double t, bool freeze_world) {
 
 void SceneStepUpdates(int updates) {
     if (!g.armed || !g.have_scene || updates < 1) return;
-    g.transport_hold.Step(std::min(updates, 100000));
     g.dir_staged_start = false;
     g.dir_pin = -1.0;
-    ReconcileTransportPause();
+    TransitionSceneHold(g.transport_hold, SceneHoldTransition::kStep, false, false, std::min(updates, 100000),
+                        [] { ReconcileTransportPause(); });
 }
 
 void SceneRestartAt(double t) {
@@ -1638,8 +1637,8 @@ void SceneRestartAt(double t) {
 #endif
     Restart("the Director", base && WorldReady(base), t > 0.0);
     g.dir_pin = t > 0.0 ? t : -1.0;
-    g.transport_hold.Hold(t > 0.0, true);
-    ReconcileTransportPause();
+    TransitionSceneHold(g.transport_hold, SceneHoldTransition::kRestart, t > 0.0, true, 0,
+                        [] { ReconcileTransportPause(); });
     if (t > 0.0 && g.clock.state() == SceneClock::State::kRunning) g.clock.SetTime(t, g.scene.Duration());
 }
 
