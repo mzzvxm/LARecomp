@@ -28,6 +28,7 @@
 //
 
 #include <cstdint>
+#include <chrono>
 #include <cstdio>
 #include <functional>
 #include <mutex>
@@ -238,6 +239,9 @@ class Session {
         double fps = 60.0;
         uint32_t channels = 2;      // 2, or 6 for the game's 5.1
         int timeout_ms = 2000;      // the wait for one step's frames
+        // The clock that bounds a step's wait for the mixer and measures it. Empty: std::chrono::steady_clock::now.
+        // Tests can supply one that their port's Wait advances, so the timeout count is exact.
+        std::function<std::chrono::steady_clock::time_point()> now;
         std::string wav_path;
         Logger log;                                 // may be empty
         std::function<void(const StepRow&)> row;    // called at the end of every StepEnd that closed a video frame; may be empty
