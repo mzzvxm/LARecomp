@@ -159,6 +159,14 @@ bool ReadMemory(void* context, uint64_t offset, void* buffer, size_t size) {
 }
 Io IoOf(MemoryFile& file) { return Io{&ReadMemory, &file}; }
 
+// An Io with no read callback that the optimiser cannot see is empty. Called as Io{}, a read that is never there is a call of a null function, which is undefined, so at the
+// gate's optimisation level the compiler drops that call and a test passes without the guard it is meant to bind. Read through a volatile pointer, the callback is only known at run time.
+Io EmptyIo() {
+    static Io empty;
+    Io* volatile hidden = &empty;
+    return *hidden;
+}
+
 // The loaded image as a view: the file placed at its RVAs (the test image's sections are the only ones).
 struct LoadedImage {
     std::vector<uint8_t> memory;
@@ -395,13 +403,13 @@ void TestFallbacks() {
     CHECK(open(std::vector<uint8_t>(4096, 0x5A), id).first == Table::State::kNotATable);
     MemoryFile closed{made.file};
     Table without_io;
-    CHECK(without_io.Open(Io{}, closed.bytes.size(), id, 0x3000) == Table::State::kNotATable);
+    CHECK(without_io.Open(EmptyIo(), closed.bytes.size(), id, 0x3000) == Table::State::kNotATable);
 
     // an open table asked through an Io with no read callback: no name, and no call of a null function
     MemoryFile opened{made.file};
     Table open_table;
     CHECK(open_table.Open(IoOf(opened), opened.bytes.size(), id, 0x3000) == Table::State::kOpen);
-    CHECK(!open_table.Lookup(Io{}, 0x1100, text, sizeof(text), nullptr));
+    CHECK(!open_table.Lookup(EmptyIo(), 0x1100, text, sizeof(text), nullptr));
     CHECK(open_table.Lookup(IoOf(opened), 0x1100, text, sizeof(text), nullptr));
 
     // every kind of damage in the header
