@@ -866,6 +866,13 @@ add_executable(larecomp_crash_symtab_test EXCLUDE_FROM_ALL
     src/crash_symtab_test.cpp)
 target_include_directories(larecomp_crash_symtab_test PRIVATE src)
 
+# Which source names an address of a crash report (src/crash_names.h: the names file, "<no symbol>", or dbghelp) and the arithmetic of a named frame have a check that
+# needs no game; on Windows it also reads a real temporary file through the positioned read the crash handler uses:
+#   cmake --build <build dir> --target larecomp_crash_names_test, then run <build dir>/larecomp_crash_names_test (exit 0 = passed).
+add_executable(larecomp_crash_names_test EXCLUDE_FROM_ALL
+    src/crash_names_test.cpp)
+target_include_directories(larecomp_crash_names_test PRIVATE src)
+
 # The log's "Title memory" line (src/title_memory.h: when a line is due, how the numbers are written, what a crash report reads before the
 # first sample) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_title_memory_test, then run <build dir>/larecomp_title_memory_test (exit 0 = passed).

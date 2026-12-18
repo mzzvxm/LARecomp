@@ -2137,29 +2137,59 @@ void TestSymbolizeLooksReturnAddressesUpEarlier() {
   Check(!while_held, "a lookup gives up while the crash report holds dbghelp's lock");
   Check(after, "and works again once the lock is let go");
 
-  // The executable's own names (SetNameLookup) are asked first, at the same address dbghelp is asked: the byte before a return address.
-  // Here the lookup knows the last byte of A only; its answer carries the distance of that byte, and the report adds the one byte back.
-  static uint64_t last_byte_of_a = 0;
-  static uint64_t asked_at = 0;
-  last_byte_of_a = reinterpret_cast<uint64_t>(code.At(HandMadeCode::kAEnd)) - 1;
-  SetNameLookup([](uint64_t address, char* name, size_t cap, uint64_t* displacement) {
-    asked_at = address;
-    if (address != last_byte_of_a) return false;
-    std::snprintf(name, cap, "OwnNameA");
-    *displacement = 0xF;
-    return true;
+  // The executable's own names (SetNameLookup) are asked first, with the address and whether it is a return address (crash_names.h makes the byte
+  // before it, crash_names_test.cpp checks that). A name it gives is used as it is; "no name" ends the lookup (dbghelp would name an address in
+  // the executable with the executable's only export); "not mine" goes on to dbghelp.
+  static NameAnswer next_answer = NameAnswer::kNamed;
+  static uint64_t asked_address = 0;
+  static bool asked_return = false;
+  SetNameLookup([](uint64_t address, bool is_return, char* name, size_t cap, uint64_t* displacement) {
+    asked_address = address;
+    asked_return = is_return;
+    if (next_answer == NameAnswer::kNamed) {
+      std::snprintf(name, cap, "OwnNameA");
+      *displacement = 0x10;
+    }
+    return next_answer;
   });
-  char own_return[128] = {};
-  char own_plain[128] = {};
-  const bool own_found_return = PlatformOps().Symbolize(code.At(HandMadeCode::kAEnd), true, own_return, sizeof(own_return));
-  const uint64_t asked_for_return = asked_at;
-  const bool own_found_plain = PlatformOps().Symbolize(code.At(HandMadeCode::kAEnd), false, own_plain, sizeof(own_plain));
+  char own_named[128] = {};
+  next_answer = NameAnswer::kNamed;
+  const bool own_found = PlatformOps().Symbolize(code.At(HandMadeCode::kAEnd), true, own_named, sizeof(own_named));
+  Check(own_found && std::strcmp(own_named, "OwnNameA+0x10") == 0, std::string("an own name answers as it is: ") + own_named);
+  Check(asked_address == reinterpret_cast<uint64_t>(code.At(HandMadeCode::kAEnd)) && asked_return, "the own names are asked with the address and that it is a return address");
+  char own_none[128] = {};
+  next_answer = NameAnswer::kNoName;
+  const bool own_none_found = PlatformOps().Symbolize(code.At(HandMadeCode::kAEnd), false, own_none, sizeof(own_none));
+  Check(!own_none_found, "an address the own names claim but cannot name is left without a name: dbghelp is not asked");
+  char own_pass[128] = {};
+  next_answer = NameAnswer::kNotMine;
+  const bool own_pass_found = PlatformOps().Symbolize(code.At(HandMadeCode::kAEnd), false, own_pass, sizeof(own_pass));
   SetNameLookup(nullptr);
-  Check(own_found_return && std::strcmp(own_return, "OwnNameA+0x10") == 0, std::string("an own name answers for a return address, with the byte added back: ") + own_return);
-  Check(asked_for_return == last_byte_of_a, "the own names are asked at the byte before a return address");
-  Check(own_found_plain && std::strcmp(own_plain, "HandMadeB+0x0") == 0, std::string("where the own names have none, dbghelp answers: ") + own_plain);
+  Check(own_pass_found && std::strcmp(own_pass, "HandMadeB+0x0") == 0, std::string("where the address is not the own names', dbghelp answers: ") + own_pass);
 }
 #endif
+
+
+// The symbol text of a thread report is "name+0xoffset" in a fixed buffer: a long name (a C++ one can run to hundreds of bytes) is cut, the offset is not.
+void TestSymbolText() {
+  char text[kSymbolBytes];
+  FormatSymbol(text, sizeof(text), "rex_sub_82135DC0", 0xC9);
+  Check(std::strcmp(text, "rex_sub_82135DC0+0xc9") == 0, std::string("a short name is whole: ") + text);
+  const std::string long_name = "void* std::__1::__thread_proxy[abi:nqe230107]<std::__1::tuple<std::__1::unique_ptr<std::__1::__thread_struct, "
+                                "std::__1::default_delete<std::__1::__thread_struct>>, (anonymous namespace)::ArmCrashTest()::$_0>>(void*)";
+  Check(long_name.size() > kSymbolBytes, "the test name is longer than the buffer");
+  FormatSymbol(text, sizeof(text), long_name.c_str(), 0xBDF);
+  Check(std::strlen(text) == kSymbolBytes - 1, "a long name fills the buffer and no more");
+  Check(std::strcmp(text + std::strlen(text) - 6, "+0xbdf") == 0, std::string("a long name keeps its offset: ") + text);
+  Check(std::strncmp(text, "void* std::__1::__thread_proxy", 30) == 0, "a long name keeps its start");
+  Check(std::strstr(text, "...+0xbdf") != nullptr, "a cut name says so");
+  FormatSymbol(text, sizeof(text), long_name.c_str(), 0xFFFFFFFFFFFFFFFFull);
+  Check(std::strcmp(text + std::strlen(text) - 19, "+0xffffffffffffffff") == 0, std::string("the widest offset fits: ") + text);
+  char tiny[8];
+  FormatSymbol(tiny, sizeof(tiny), "abcdefghij", 0x1234);
+  Check(std::strcmp(tiny, "+0x1234") == 0, std::string("a buffer with room for the offset only keeps the offset: ") + tiny);
+  FormatSymbol(tiny, 0, "x", 1);  // no room at all: nothing is written
+}
 
 }  // namespace
 
@@ -2197,6 +2227,7 @@ int main(int argc, char** argv) {
   TestTheCaptureBudgetStartsAtTheFirstSuspend();
   TestOneThreadAtATime();
   TestSymbols();
+  TestSymbolText();
   TestOtherPlatforms();
   TestTheRealThreads();
   TestTheRealHelperIsLeftRunning();

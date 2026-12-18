@@ -176,9 +176,14 @@ class WindowsOps final : public Ops {
     if (const NameLookup own = g_name_lookup.load(std::memory_order_acquire)) {
       char name[256];
       uint64_t displacement = 0;
-      if (own(at, name, sizeof(name), &displacement)) {
-        std::snprintf(text, cap, "%s+0x%llx", name, static_cast<unsigned long long>(displacement + (addr - at)));
-        return true;
+      switch (own(addr, is_return, name, sizeof(name), &displacement)) {
+        case NameAnswer::kNamed:
+          FormatSymbol(text, cap, name, displacement);
+          return true;
+        case NameAnswer::kNoName:
+          return false;
+        case NameAnswer::kNotMine:
+          break;
       }
     }
     alignas(SYMBOL_INFO) char buffer[sizeof(SYMBOL_INFO) + 256];
@@ -188,7 +193,7 @@ class WindowsOps final : public Ops {
     symbol->MaxNameLen = 255;
     DWORD64 displacement = 0;
     if (!SymFromAddr(GetCurrentProcess(), at, &displacement, symbol)) return false;
-    std::snprintf(text, cap, "%s+0x%llx", symbol->Name, static_cast<unsigned long long>(displacement + (addr - at)));
+    FormatSymbol(text, cap, symbol->Name, displacement + (addr - at));
     return true;
   }
 };
