@@ -826,6 +826,13 @@ if(WIN32)
     target_compile_definitions(larecomp_online_tables_test PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
 
+# The launcher's run ID is consumed and validated without starting the game.
+add_executable(larecomp_run_id_test EXCLUDE_FROM_ALL src/run_id_test.cpp)
+target_include_directories(larecomp_run_id_test PRIVATE src)
+if(WIN32)
+    target_compile_definitions(larecomp_run_id_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
+
 # The switch that skips the crash box for a test run (src/crash_options.h: LARECOMP_NO_CRASH_DIALOG, the exit status) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_crash_options_test, then run <build dir>/larecomp_crash_options_test (exit 0 = passed).
 add_executable(larecomp_crash_options_test EXCLUDE_FROM_ALL

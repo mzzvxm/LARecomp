@@ -72,6 +72,7 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include "mc_engine/music/audio_output.h"
 #include "os/file_replace.h"
 #include "process_exit.h"
+#include "run_id.h"
 #include "mc_engine/core/config_save.h"
 #include "mc_engine/menus/debug_menu.h"
 #include "mc_engine/input/device_watch.h"
@@ -304,6 +305,7 @@ void NoteMainThread() { g_main_thread_id.store(larecomp::hangreport::CurrentThre
 
 // -----------------------------------------------------------------------------------------------------------------
 LarecompApp::LarecompApp() : TitleApp("larecomp", GetRecompiledModule()) {
+  const std::string run_id = larecomp::TakeRunId();
   // Before anything reads the environment (the SDK's app root and its Relaunch, RESTART GAME): the launcher is an AppImage and a
   // game it starts inherits APPIMAGE and its siblings, which would move larecomp.toml and logs/ to ~/.config and make a restart
   // start the launcher (os/appimage_env.h). Linux only; the log line waits until the log is open.
@@ -320,7 +322,7 @@ LarecompApp::LarecompApp() : TitleApp("larecomp", GetRecompiledModule()) {
   if (restarted) {
     MC_INFO("[restart] waited for the previous game to exit");
   }
-  LARECOMP_APP_INFO("LA Recompiled - LARecomp Team | {}", larecomp::kBuildId);
+  LARECOMP_APP_INFO("{}", larecomp::SessionLine(larecomp::kBuildId, run_id));
   LARECOMP_APP_INFO("[cpu] built for {}; CPU: {}", larecomp::cpu::BuiltLevel(), larecomp::cpu::DescribeFeatures());
   LARECOMP_APP_INFO("[marker] {}", larecomp::marker::Describe());
   if (!dropped_appimage_variables.empty()) {
