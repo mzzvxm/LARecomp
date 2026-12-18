@@ -200,9 +200,9 @@ void TestTheStateLines() {
     DescribeState(line, sizeof(line), State::kHeadersUnreadable, nullptr, 0, false);
     CHECK(std::strstr(line, "PDB") != nullptr && std::strstr(line, "no names") == nullptr);
     // a line that does not fit is cut, never run over
-    char small[16];
-    DescribeState(small, sizeof(small), State::kNoFile, id, 0, true);
-    CHECK(std::strlen(small) == sizeof(small) - 1);
+    char tight[16];
+    DescribeState(tight, sizeof(tight), State::kNoFile, id, 0, true);
+    CHECK(std::strlen(tight) == sizeof(tight) - 1);
 }
 
 #ifdef _WIN32
