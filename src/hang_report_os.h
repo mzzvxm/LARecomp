@@ -10,10 +10,12 @@
 
 namespace larecomp::hangreport {
 
-// Where the names of the executable's own functions come from (crash_symtab.h; the crash logger sets it). The lookup gets an address, fills `name`
-// (at most `cap` bytes with the NUL) and the distance from the start of that function; false: no name. With none set, or when it names nothing,
-// the platform's own symbols are used (dbghelp on Windows).
-using NameLookup = bool (*)(uint64_t address, char* name, size_t cap, uint64_t* displacement);
+// Where the names of the executable's own functions come from (crash_symtab.h, crash_names.h; the crash logger sets it). The lookup gets an address
+// (`is_return`: where a call returns to) and answers: kNamed, with `name` (at most `cap` bytes with the NUL) and the distance of the address from
+// the start of that function; kNoName, the address is the executable's and has no name, so "<no symbol>" is what the report shows (the platform's
+// own symbols would name it wrongly); or kNotMine, so the platform's own symbols are used (dbghelp on Windows). With no lookup set, all of them are.
+enum class NameAnswer { kNotMine, kNamed, kNoName };
+using NameLookup = NameAnswer (*)(uint64_t address, bool is_return, char* name, size_t cap, uint64_t* displacement);
 void SetNameLookup(NameLookup lookup);
 
 // The operating system's id of the calling thread, the id the report lists (GetCurrentThreadId; gettid on Linux; 0 where there is no report).
