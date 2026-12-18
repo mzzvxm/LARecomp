@@ -272,6 +272,11 @@ CpuState DetectState() {
         __cpuid_count(0x0d, 1, a, b, c, d);
         state.leafd_1_eax = a;
     }
+    // Leaf 14 is valid only when Intel Processor Trace is enumerated.
+    if (max_leaf >= 0x14 && (state.leaf7_ebx & (1u << 25))) {
+        __cpuid_count(0x14, 0, a, b, c, d);
+        state.leaf14_ebx = b;
+    }
     __cpuid_count(0x80000000u, 0, a, b, c, d);
     const unsigned max_extended = a;
     if (max_extended >= 0x80000001u) {
