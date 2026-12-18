@@ -150,7 +150,6 @@ void RegisterCamera() {
                 !CanSettleScene(state.paused, SceneWorldPauseOwned(), PauseMenuOpen())) {
                 return r.Fail(ErrorCode::kNoWorld, "camera.rig requires an unpaused car on the road");
             }
-            // CHECK: Direct selection still reaches the game rig while Director transport is held.
             larecomp::keyboard::RequestCameraRig(static_cast<int>(rig));
             r.Defer([rig](const Responder& d) {
                 if (CurrentCameraRig() != rig) return;
