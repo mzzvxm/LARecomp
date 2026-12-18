@@ -87,7 +87,7 @@ for the build PC's CPU and features. A build for another PC can use the explicit
 probe. The game checks the required CPU and operating system features at startup; use Repair to
 rebuild after moving an installation to an incompatible PC. Native and explicit targets require
 Clang or clang-cl. The native target explicitly disables `xsaves`, `shstk`, `uintr`, `enqcmd`,
-`sgx`, `kl`, `widekl`, `pconfig`, `invpcid`, `wbnoinvd`, `hreset`, `rdpru`, `usermsr` and
+`sgx`, `kl`, `widekl`, `pconfig`, `invpcid`, `wbnoinvd`, `hreset`, `rdpru`, `usermsr`,
 `waitpkg`, `amx-tile`, `amx-int8`, `amx-bf16`, `amx-fp16`, `amx-fp8`, `amx-complex`,
 `amx-avx512` and `amx-movrs`: those instructions need privileged
 execution or operating-system setup beyond the startup guard. `ptwrite` remains enabled when
