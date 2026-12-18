@@ -258,6 +258,7 @@ CpuState DetectState() {
         if (max_subleaf >= 1) {
             __cpuid_count(7, 1, a, b, c, d);
             state.leaf7_1_eax = a;
+            state.leaf7_1_edx = d;
         }
     }
     if (max_leaf >= 0x0d && (state.leaf1_ecx & (1u << 26))) {
@@ -265,10 +266,10 @@ CpuState DetectState() {
         state.leafd_1_eax = a;
     }
     // Leaf 14 is valid only when Intel Processor Trace is enumerated.
-    if (max_leaf >= 0x14 && (state.leaf7_ebx & (1u << 25))) {
+    DetectTraceState(state, max_leaf, [&]() {
         __cpuid_count(0x14, 0, a, b, c, d);
-        state.leaf14_ebx = b;
-    }
+        return b;
+    });
     __cpuid_count(0x80000000u, 0, a, b, c, d);
     const unsigned max_extended = a;
     if (max_extended >= 0x80000001u) {
@@ -279,6 +280,10 @@ CpuState DetectState() {
     if (max_extended >= 0x80000008u) {
         __cpuid_count(0x80000008u, 0, a, b, c, d);
         state.ext8_ebx = b;
+    }
+    if (max_extended >= 0x80000021u) {
+        __cpuid_count(0x80000021u, 0, a, b, c, d);
+        state.ext21_eax = a;
     }
     if (state.leaf1_ecx & (1u << 27)) state.xcr0 = ReadXcr0();
     return state;
