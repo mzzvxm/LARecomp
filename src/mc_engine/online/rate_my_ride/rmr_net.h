@@ -50,7 +50,7 @@ struct HttpResponse {
 using Handler = std::function<void(const HttpRequest&, HttpResponse&)>;
 
 // Serves until `stop` turns true (checked about once a second). Connections are
-// handled one at a time. Returns false when the port cannot be bound.
+// handled by a bounded pool with per-IP connection limits. Returns false when the port cannot be bound.
 // `bind_ipv4` is the local IPv4 address to listen on as a number (127.0.0.1 =
 // 0x7F000001, BindAddress::host_order); 0 (the default) is every interface.
 // 127.0.0.1 keeps the server on this machine (the --bind option of the

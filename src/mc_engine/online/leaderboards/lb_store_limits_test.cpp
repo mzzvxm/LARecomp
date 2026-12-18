@@ -1,3 +1,5 @@
+// Standalone, from this folder: clang++ -std=c++20 lb_store_limits_test.cpp
+// lb_store.cpp lb_protocol.cpp ../rate_my_ride/rmr_protocol.cpp -o lb_store_limits_test
 #include "lb_store.h"
 
 #include <chrono>
