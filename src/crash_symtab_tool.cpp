@@ -6,11 +6,11 @@
 // wrong command line returns another status.
 
 #include "crash_symtab_build.h"
+#include "crash_symtab_names.h"
 
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
-#include <cxxabi.h>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -23,33 +23,6 @@ bool ReadAll(const char* path, std::vector<uint8_t>* bytes) {
   if (!file) return false;
   bytes->assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
   return !file.bad();
-}
-
-// ThinLTO renames a function it made internal to "<name>.llvm.<digits>", and a demangled one then ends in " (.llvm.<digits>)": digits
-// that tell the reader nothing and cost bytes in 20,000 names. The suffix is left off.
-std::string WithoutLtoSuffix(const std::string& name) {
-  const size_t at = name.rfind(".llvm.");
-  if (at == std::string::npos || at + 6 >= name.size()) return name;
-  for (size_t i = at + 6; i < name.size(); ++i) {
-    if (name[i] < '0' || name[i] > '9') return name;
-  }
-  return name.substr(0, at);
-}
-
-// C++ names are shown demangled; a name that is not one (the translated code's rex_sub_82XXXXXX, C functions) stays as it is.
-std::string Readable(const std::string& original) {
-  const std::string name = WithoutLtoSuffix(original);
-  if (name.size() > 2 && name[0] == '_' && name[1] == 'Z') {
-    int status = 0;
-    char* text = abi::__cxa_demangle(name.c_str(), nullptr, nullptr, &status);
-    if (status == 0 && text) {
-      std::string result(text);
-      std::free(text);
-      return result;
-    }
-    std::free(text);
-  }
-  return name;
 }
 
 }  // namespace
@@ -81,7 +54,7 @@ int main(int argc, char** argv) {
     return 0;
   }
   const size_t raw = extracted.symbols.size();
-  for (symtab::Symbol& symbol : extracted.symbols) symbol.name = symtab::CutName(Readable(symbol.name));
+  for (symtab::Symbol& symbol : extracted.symbols) symbol.name = symtab::FileName(symbol.name);
   const std::vector<uint8_t> file =
       symtab::BuildFile(std::move(extracted.symbols), extracted.sections, extracted.id);
 

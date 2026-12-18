@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "crash_symtab_build.h"
+#include "crash_symtab_names.h"
 
 using namespace larecomp::crash::symtab;
 
@@ -186,7 +187,7 @@ Made MakeFile(const std::vector<uint8_t>& pe) {
     const bool ok = ExtractFromPe(pe.data(), pe.size(), &made.extracted, &error);
     CHECK(ok);
     if (!ok) std::printf("  error: %s\n", error.c_str());
-    for (Symbol& s : made.extracted.symbols) s.name = CutName(s.name);
+    for (Symbol& s : made.extracted.symbols) s.name = FileName(s.name);  // as the tool shapes them
     made.file = BuildFile(made.extracted.symbols, made.extracted.sections, made.extracted.id);
     return made;
 }
@@ -296,7 +297,8 @@ void TestLookup() {
     CHECK(Name(table, file, 0x10FF, &start) == "WinMainCRTStartup" && start == 0x1000);  // the byte before the next symbol
     CHECK(Name(table, file, 0x1100, &start) == "sub_82123456" && start == 0x1100);
     CHECK(Name(table, file, 0x1101) == "sub_82123456");
-    CHECK(Name(table, file, 0x1180) == "larecomp::crash::FrameTwo(int volatile*)" || Name(table, file, 0x1180) == "_ZN8larecomp5crash8FrameTwoEPVi");
+    // the tool demangles; only a build with no demangler (kCanDemangle false) leaves the linker's name
+    CHECK(Name(table, file, 0x1180) == (kCanDemangle ? "larecomp::crash::FrameTwo(int volatile*)" : "_ZN8larecomp5crash8FrameTwoEPVi"));
     CHECK(Name(table, file, 0x1200) == "alias_global");  // the global name of the pair
     CHECK(Name(table, file, 0x12FF) == "alias_global");
     CHECK(Name(table, file, 0x1300) == "<none>");        // the end of .text: nothing is named from there on
@@ -490,11 +492,46 @@ void TestSorting() {
 
 }  // namespace
 
+// The shaping of a name before it goes into the file (crash_symtab_names.h).
+void TestNameShaping() {
+    // ThinLTO's suffix: dropped from ".llvm." and digits to the end
+    CHECK(WithoutLtoSuffix("rex_sub_82135DC0.llvm.1234567890123456789") == "rex_sub_82135DC0");
+    CHECK(WithoutLtoSuffix("a.llvm.1.llvm.22") == "a.llvm.1");  // the last one only
+    // names that only look like it are kept
+    CHECK(WithoutLtoSuffix("a.llvm.") == "a.llvm.");              // no digits
+    CHECK(WithoutLtoSuffix("a.llvm.12x") == "a.llvm.12x");        // not only digits
+    CHECK(WithoutLtoSuffix("a.llvm.x12") == "a.llvm.x12");
+    CHECK(WithoutLtoSuffix("llvm.123") == "llvm.123");            // no dot before it
+    CHECK(WithoutLtoSuffix(".llvm.5") == ".llvm.5");              // nothing would be left
+    CHECK(WithoutLtoSuffix("a_llvm_123") == "a_llvm_123");
+    CHECK(WithoutLtoSuffix("a.llvm.12 (x)") == "a.llvm.12 (x)");
+    CHECK(WithoutLtoSuffix("") == "");
+    // names that are not C++ stay as they are
+    CHECK(Readable("rex_sub_82135DC0") == "rex_sub_82135DC0");
+    CHECK(Readable("memcpy.llvm.4242") == "memcpy");
+    CHECK(Readable("_Z") == "_Z");
+    CHECK(Readable("_Zxx_not_a_name") == "_Zxx_not_a_name");  // the demangler refuses it: kept
+    CHECK(Readable("_start") == "_start");
+    if (kCanDemangle) {
+        CHECK(Readable("_ZN8larecomp5crash8FrameTwoEPVi") == "larecomp::crash::FrameTwo(int volatile*)");
+        CHECK(Readable("_ZN12_GLOBAL__N_113TestWriteNullEv.llvm.1234567890") == "(anonymous namespace)::TestWriteNull()");
+        // the demangled name is not the mangled one: a name left mangled fails here
+        CHECK(Readable("_ZN8larecomp5crash8FrameTwoEPVi") != "_ZN8larecomp5crash8FrameTwoEPVi");
+        CHECK(FileName("_ZN8larecomp5crash8FrameTwoEPVi.llvm.77").find("llvm") == std::string::npos);
+        CHECK(FileName(std::string("_ZN") + std::string("8larecomp") + "5crash8FrameTwoEPVi").rfind("larecomp::crash", 0) == 0);
+    } else {
+        std::printf("skipped: no demangler in this build (the demangling checks)\n");
+    }
+    // the file's name is cut at kMaxNameBytes after shaping
+    CHECK(FileName(std::string(400, 'a')).size() <= kMaxNameBytes);
+}
+
 int main() {
     TestExtract();
     TestIds();
     TestLookup();
     TestCutNames();
+    TestNameShaping();
     TestFallbacks();
     TestSorting();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
