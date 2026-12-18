@@ -29,6 +29,8 @@
 #include <unistd.h>
 #endif
 
+#include "../http_connections.h"
+
 namespace rmr::net {
 
 namespace {
@@ -108,20 +110,23 @@ std::string Lower(std::string s) {
 // Content-Length the peer may announce. Without Content-Length (responses
 // only), reads until the peer closes.
 bool ReadMessage(socket_t s, std::string& head, std::vector<uint8_t>& body, size_t max_body,
-                 bool allow_until_close, bool& timed_out) {
+                 bool allow_until_close, bool& timed_out,
+                 const larecomp::online::http::Deadline* deadline = nullptr) {
   std::string buf;
   size_t header_end = std::string::npos;
   char chunk[8192];
   timed_out = false;
   while (header_end == std::string::npos) {
-    const int n = recv(s, chunk, sizeof(chunk), 0);
+    const int n = deadline ? larecomp::online::http::Receive(s, chunk, sizeof(chunk), *deadline)
+                           : recv(s, chunk, sizeof(chunk), 0);
     if (n <= 0) {
       timed_out = n < 0;
       return false;
     }
     buf.append(chunk, static_cast<size_t>(n));
     header_end = buf.find("\r\n\r\n");
-    if (header_end == std::string::npos && buf.size() > kMaxHeaderBytes) return false;
+    if ((header_end == std::string::npos && buf.size() > kMaxHeaderBytes) ||
+        (header_end != std::string::npos && header_end + 4 > kMaxHeaderBytes)) return false;
   }
   head = buf.substr(0, header_end);
   body.assign(buf.begin() + static_cast<std::ptrdiff_t>(header_end + 4), buf.end());
@@ -131,7 +136,8 @@ bool ReadMessage(socket_t s, std::string& head, std::vector<uint8_t>& body, size
   if (cl == std::string::npos) {
     if (!allow_until_close) return body.empty();
     for (;;) {
-      const int n = recv(s, chunk, sizeof(chunk), 0);
+      const int n = deadline ? larecomp::online::http::Receive(s, chunk, sizeof(chunk), *deadline)
+                             : recv(s, chunk, sizeof(chunk), 0);
       if (n == 0) return true;
       if (n < 0) {
         timed_out = true;
@@ -144,7 +150,8 @@ bool ReadMessage(socket_t s, std::string& head, std::vector<uint8_t>& body, size
   const unsigned long long want = std::strtoull(lower.c_str() + cl + 17, nullptr, 10);
   if (want > max_body) return false;
   while (body.size() < want) {
-    const int n = recv(s, chunk, sizeof(chunk), 0);
+    const int n = deadline ? larecomp::online::http::Receive(s, chunk, sizeof(chunk), *deadline)
+                           : recv(s, chunk, sizeof(chunk), 0);
     if (n <= 0) {
       timed_out = n < 0;
       return false;
@@ -296,6 +303,40 @@ bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
     return false;
   }
 
+  namespace http = larecomp::online::http;
+  http::Connections connections([&](socket_t cs, uint32_t, http::Deadline deadline) {
+    sockaddr_in peer{};
+    socklen_t plen = sizeof(peer);
+    if (getpeername(cs, reinterpret_cast<sockaddr*>(&peer), &plen) != 0) return;
+    HttpRequest req;
+    char ip[64] = {};
+    inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof(ip));
+    req.peer = std::string(ip) + ":" + std::to_string(ntohs(peer.sin_port));
+
+    HttpResponse resp;
+    std::string head;
+    bool timed_out = false;
+    if (!ReadMessage(cs, head, req.body, kMaxRequestBytes, false, timed_out, &deadline)) {
+      resp.status = 400;
+    } else {
+      const size_t a = head.find(' ');
+      const size_t b = a == std::string::npos ? a : head.find(' ', a + 1);
+      if (a == std::string::npos || b == std::string::npos) {
+        resp.status = 400;
+      } else {
+        req.method = head.substr(0, a);
+        req.path = head.substr(a + 1, b - a - 1);
+        handler(req, resp);
+      }
+    }
+    const auto write_deadline = http::Clock::now() + std::chrono::seconds(30);
+    std::string out = "HTTP/1.1 " + std::to_string(resp.status) + " " + StatusText(resp.status) +
+                      "\r\nContent-Type: " + resp.content_type +
+                      "\r\nContent-Length: " + std::to_string(resp.body.size()) +
+                      "\r\nConnection: close\r\n\r\n";
+    if (http::Send(cs, out.data(), out.size(), write_deadline))
+      http::Send(cs, reinterpret_cast<const char*>(resp.body.data()), resp.body.size(), write_deadline);
+  });
   while (!stop.load()) {
     fd_set rd;
     FD_ZERO(&rd);
@@ -307,42 +348,7 @@ bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
     socklen_t plen = sizeof(peer);
     socket_t cs = accept(ls, reinterpret_cast<sockaddr*>(&peer), &plen);
     if (cs == kBadSocket) continue;
-    SetIoTimeouts(cs, 5000);
-
-    HttpRequest req;
-    char ip[64] = {};
-    inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof(ip));
-    req.peer = std::string(ip) + ":" + std::to_string(ntohs(peer.sin_port));
-
-    HttpResponse resp;
-    std::string head;
-    bool timed_out = false;
-    if (!ReadMessage(cs, head, req.body, kMaxRequestBytes, false, timed_out)) {
-      resp.status = 400;
-    } else {
-      // "POST /rmr/v1 HTTP/1.1"
-      const size_t a = head.find(' ');
-      const size_t b = a == std::string::npos ? a : head.find(' ', a + 1);
-      if (a == std::string::npos || b == std::string::npos) {
-        resp.status = 400;
-      } else {
-        req.method = head.substr(0, a);
-        req.path = head.substr(a + 1, b - a - 1);
-        handler(req, resp);
-      }
-    }
-    std::string out = "HTTP/1.1 " + std::to_string(resp.status) + " " + StatusText(resp.status) +
-                      "\r\nContent-Type: " + resp.content_type +
-                      "\r\nContent-Length: " + std::to_string(resp.body.size()) +
-                      "\r\nConnection: close\r\n\r\n";
-    SendAll(cs, reinterpret_cast<const uint8_t*>(out.data()), out.size());
-    SendAll(cs, resp.body.data(), resp.body.size());
-#if defined(_WIN32)
-    shutdown(cs, SD_SEND);
-#else
-    shutdown(cs, SHUT_WR);
-#endif
-    CloseSocket(cs);
+    if (!connections.Add(cs, peer.sin_addr.s_addr)) CloseSocket(cs);
   }
   CloseSocket(ls);
   return true;
