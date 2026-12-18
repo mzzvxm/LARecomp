@@ -12,6 +12,7 @@ namespace larecomp::cpu {
 const char* BuiltLevel();
 const char* BuiltTranslatedCpu();
 const char* BuiltTranslatedFeatures();
+const char* BuiltTranslatedFallback();
 
 // The features the CPU reports, as one line of text for the log: "<vendor>; avx2 fma ...; ...".
 // "AVX" is only listed when the OS has enabled the AVX register state too.

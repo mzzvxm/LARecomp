@@ -100,6 +100,7 @@ int main(int argc, char** argv) {
   facts.cpu_level = "x86-64-v3";
   facts.cpu_translated = "znver5";
   facts.cpu_translated_features = {"+avx512vbmi", "-avx512fp16"};
+  facts.cpu_translated_fallback = "future-feature";
   facts.game_version = "PATCH 11 - PREVIEW 1";
   facts.commit = std::string(40, '1');
   facts.title_id = "545407F8";
@@ -158,6 +159,8 @@ int main(int argc, char** argv) {
     const auto doc = Parse(probe);
     const auto* cpu = doc.Path("cpu.translated.cpu");
     const auto* features = doc.Path("cpu.translated.features");
+    const auto* fallback = doc.Path("cpu.translated.fallback_feature");
+    Check(fallback && fallback->IsString() && fallback->s == "future-feature", "translated fallback feature");
     Check(cpu && cpu->IsString() && cpu->s == "znver5" && features && features->IsArray() &&
           features->a.size() == 2 && features->a[0].s == "+avx512vbmi" &&
           features->a[1].s == "-avx512fp16", "translated CPU target and features");

@@ -249,6 +249,7 @@ Facts ReadFacts(const Paths& paths, bool probe) {
   out.cpu_threads = std::max(1u, std::thread::hardware_concurrency());
   out.cpu_level = cpu::BuiltLevel();
   out.cpu_translated = cpu::BuiltTranslatedCpu();
+  out.cpu_translated_fallback = cpu::BuiltTranslatedFallback();
   std::string_view features = cpu::BuiltTranslatedFeatures();
   while (!features.empty()) {
     const auto end = features.find(',');
