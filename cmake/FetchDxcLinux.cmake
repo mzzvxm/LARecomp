@@ -11,7 +11,9 @@
 # Also exposes the matching bin/dxc path and its archive pin to FetchDxcHost.cmake.
 # LARECOMP_DXC_LINUX_DIR names an unpacked archive (a folder holding lib/libdxcompiler.so) and
 # LARECOMP_DXC_LINUX_ARCHIVE a local copy of the .tar.gz, for a build without network. When neither
-# works, the older dxc of the thirdparty/dxc-bin submodule (v1.8.2407) is used with a warning.
+# works, the configure stops when the download fails (DxcFetchPolicy.cmake); a developer who wants the
+# older dxc of the thirdparty/dxc-bin submodule (v1.8.2407) on purpose sets LARECOMP_DXC_ALLOW_BUNDLED, and
+# LARECOMP_DXC_LINUX_FETCH=OFF skips the download.
 #
 # The archive name uses the release's spelling, "x86_x64". The SHA-256 values in deps.json come
 # from the Microsoft DXC 1.10.2611 release archive and its extracted files.
@@ -28,6 +30,7 @@ set(LARECOMP_DXC_LINUX_ARCHIVE "" CACHE FILEPATH
 option(LARECOMP_DXC_LINUX_FETCH "Fetch the pinned DXC Linux release when LARECOMP_DXC_LINUX_DIR is unset" ON)
 
 include("${CMAKE_CURRENT_LIST_DIR}/ReadDeps.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/DxcFetchPolicy.cmake")
 string(JSON _dxcl_kit GET "${LARECOMP_DEPS}" local_kits dxc_linux)
 string(JSON _dxcl_version GET "${_dxcl_kit}" version)
 string(JSON _dxcl_url GET "${_dxcl_kit}" url)
@@ -82,7 +85,7 @@ elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
                 else()
                     list(GET _dxcl_status 1 _dxcl_message)
                     file(REMOVE "${_dxcl_archive}.part")
-                    message(WARNING "DXC: could not fetch ${_dxcl_url} (${_dxcl_message})")
+                    larecomp_dxc_fetch_failed("${_dxcl_version}" "${_dxcl_url}" "${_dxcl_message}")
                     set(_dxcl_archive "")
                 endif()
             endif()
