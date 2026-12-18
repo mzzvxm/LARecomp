@@ -38,9 +38,13 @@ class DebugSettings final : public rex::SettingOwner {
     "calls abort(); terminate throws an exception nobody catches; illegal runs an illegal "
     "instruction; fpe divides by zero. The log must end with '!!! CRASH DETECTED !!!' (or '!!! "
     "ABORT DETECTED !!!') and a stack trace, and the game dies with the signal's status. Only works "
-    "with the debug menu unlocked. macOS supports segv only. Windows supports segv and unloaded: unloaded "
+    "with the debug menu unlocked. macOS supports segv only. Windows supports segv, unloaded, segv-held and invalid-held: unloaded "
     "loads and frees a system DLL and starts a thread at an address inside it, as a driver's helper "
-    "can when it leaves too early; the report's [loader] lines name the module that was there.", rex::kRequiresRestart, rex::kDebugOnly);  // was inside a #if in the .cpp: check
+    "can when it leaves too early; the report's [loader] lines name the module that was there. "
+    "segv-held and invalid-held first keep dbghelp's lock on another thread for good, as a symbol "
+    "lookup that never returns does, and then crash: segv-held as segv does, invalid-held by calling the "
+    "C library's invalid-parameter handler, which writes the abort report. The report waits for the "
+    "lock for 3 seconds, says that it has no names, and lists the module and offset of each frame.", rex::kRequiresRestart, rex::kDebugOnly);  // was inside a #if in the .cpp: check
 
   REX_SETTING(bool, mcla_pin_driver_helper, true, "Keep the graphics driver's helper DLL (the AMD driver's amdihk64.dll) loaded once the game has loaded it, so a thread it starts late cannot begin in code that has been unloaded. On by default; off lets the driver unload it as before, to compare or to rule the pin out. Read at start: put it on the command line (--mcla_pin_driver_helper=false) to cover the game's first graphics probes; a value that only larecomp.toml or the environment gives is read after them, and a helper they loaded stays loaded. The start-up log's [gpu] driver helper line says what happened.", rex::kDebugOnly, rex::kRequiresRestart);
 

@@ -36,6 +36,8 @@ class DiagnosticsSettings final : public rex::SettingOwner {
     "The names are the steps of a close in order: renderer_stop, run_ended, stop, title_unload, stop_returned, shutdown_listener, shutdown_builds, shutdown_discord, shutdown_timer, "
     "shutdown_settings, shutdown_log, shutdown_done, release, released, finish_flush, finish_exit. Empty (the default) or any other text = the close runs as usual.", rex::kDebugOnly);
 
+  REX_SETTING(i32, mcla_stall_frame_seconds, 0, "Debug, read once, about 10 s after the first frame: the game's frame stops on purpose for this many seconds, so the frame stall watchdog's thread report (its looks at 6 s and 12 s into a stall) can be checked, and the game then goes on. 0 (the default) = off.", rex::kDebugOnly, rex::Range{0, 600});
+
   REX_SETTING(i32, mcla_traffic_probe, 0, "Debug, live, never saved: every this many updates log the ambient (traffic) cars one by one (model, position, heading, speed, the rail, "
     "the LOD), the ambient and layout pools (capacity, live count, free slots), the opponent and racer pools and the police patrols, and one "
     "SUMMARY line, all as '[traffic-probe]' lines. It reads the game and changes nothing. 0 = off.", rex::kDebugOnly, rex::Range{0, 36000});
@@ -88,6 +90,7 @@ constinit inline auto& lowcpu_probe = g_diagnostics.lowcpu_probe;
 constinit inline auto& lzx_native_check_all = g_diagnostics.lzx_native_check_all;
 constinit inline auto& mcla_guest_timing = g_diagnostics.mcla_guest_timing;
 constinit inline auto& mcla_hang_close_at = g_diagnostics.mcla_hang_close_at;
+constinit inline auto& mcla_stall_frame_seconds = g_diagnostics.mcla_stall_frame_seconds;
 constinit inline auto& mcla_traffic_probe = g_diagnostics.mcla_traffic_probe;
 constinit inline auto& mcla_traffic_probe_ahead = g_diagnostics.mcla_traffic_probe_ahead;
 constinit inline auto& mcla_traffic_probe_detail = g_diagnostics.mcla_traffic_probe_detail;
