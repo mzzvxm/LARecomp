@@ -7,9 +7,9 @@
 // build an address inside larecomp.exe is named from the names file or it is "<no symbol>"; dbghelp is asked for every other module.
 // A build that makes no names file (the native Windows build, which has a PDB) asks dbghelp for everything, as before.
 
-#include <stddef.h>
-#include <stdint.h>
-#include <stdio.h>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
 
 #include "crash_symtab.h"
 
