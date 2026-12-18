@@ -79,6 +79,15 @@ cmake --build out/build/win-amd64-relwithdebinfo
 
 The executable lands in `out/build/win-amd64-relwithdebinfo/larecomp.exe`.
 
+`LARECOMP_CPU_LEVEL` selects the host code and prebuilt package level: `baseline` (the default,
+compatible with x86-64-v2), `x86-64-v3`, or `x86-64-v4`. `LARECOMP_TRANSLATED_CPU` selects the
+translated game code separately. Its default, `same`, uses the package level; `native` asks Clang
+for the build PC's CPU and features. A build for another PC can use the explicit form
+`CPU:+feature,-feature,...`, with the complete signed feature list from Clang's native target
+probe. The game checks the required CPU and operating system features at startup; use Repair to
+rebuild after moving an installation to an incompatible PC. Native and explicit targets require
+Clang or clang-cl.
+
 The build ID records the channel, eight-digit Git commit, and UTC configure date. CMake adds `+dirty` when it configures a modified checkout. Reconfigure after an unstaged edit to update that marker. The channel defaults to `DEV`. Set `-DLARECOMP_BUILD_CHANNEL=PREVIEW` for a preview or `-DLARECOMP_RELEASE_VERSION=1.0.0` for a `v1.0.0` release. Set `SOURCE_DATE_EPOCH` to reproduce the date. When Git HEAD is unavailable, `-DLARECOMP_BUILD_COMMIT=<full-hash>` identifies a source archive.
 
 In Visual Studio, open the repo folder, pick **Windows AMD64 RelWithDebInfo**, and run.

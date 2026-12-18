@@ -248,6 +248,14 @@ Facts ReadFacts(const Paths& paths, bool probe) {
   out.os_build = OsBuild();
   out.cpu_threads = std::max(1u, std::thread::hardware_concurrency());
   out.cpu_level = cpu::BuiltLevel();
+  out.cpu_translated = cpu::BuiltTranslatedCpu();
+  std::string_view features = cpu::BuiltTranslatedFeatures();
+  while (!features.empty()) {
+    const auto end = features.find(',');
+    out.cpu_translated_features.emplace_back(features.substr(0, end));
+    if (end == std::string_view::npos) break;
+    features.remove_prefix(end + 1);
+  }
   out.game_version = kBuildId;
   out.commit = kBuildCommit;
 #if defined(LARECOMP_MIN_LAUNCHER)
