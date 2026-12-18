@@ -68,6 +68,10 @@ int main() {
   CHECK(union_missing.find("BMI2;") != std::string::npos);
   CHECK(union_missing.find("avx512vbmi;") != std::string::npos);
   CHECK(union_missing.find("avx512vbmi2") == std::string::npos);
+  std::string excluded_missing;
+  CheckRequirements(full, CpuLevel::Baseline, "-xsaves,-shstk,-uintr,-enqcmd,-sgx,-kl,-widekl,-pconfig,-invpcid,-wbnoinvd",
+                    [&](std::string_view name, bool) { excluded_missing += name; });
+  CHECK(excluded_missing.empty());
   auto fsgsbase = full;
   CheckFeature(fsgsbase, "fsgsbase", [&](std::string_view name, bool os) {
     CHECK(name == "fsgsbase" && os);
