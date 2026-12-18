@@ -890,7 +890,7 @@ void TestPauseControl() {
               std::string(exit) + " dispatches the full pause before stand-down");
         hold.Clear();
         Check(!hold.held && !hold.frozen && hold.pending_steps == 0, std::string(exit) + " clears transport state");
-        const WorldPauseRequest request = ReleaseScenePauseForStandDown(lease, true, false, dispatch);
+        const WorldPauseRequest request = ReleaseScenePauseForStandDown(lease, true, false, dispatch, false);
         Check(request == WorldPauseRequest::kResumeSimulation && dispatched.size() == 2 &&
                   dispatched.back() == WorldPauseRequest::kResumeSimulation,
               std::string(exit) + " dispatches the full resume through the runtime stand-down seam");
@@ -914,7 +914,7 @@ void TestPauseControl() {
         std::vector<WorldPauseRequest> requests;
         const auto dispatch = [&](WorldPauseRequest request) { requests.push_back(request); return true; };
         ReconcileWorldPauseLease(lease, true, true, false, manager_paused, 0, dispatch);
-        ReleaseScenePauseForStandDown(lease, manager_paused, false, dispatch);
+        ReleaseScenePauseForStandDown(lease, manager_paused, false, dispatch, false);
         Check(requests.size() == 1 && lease.Owns(), std::string(exit) + " waits for the pending pause");
         manager_paused = true;
         ServiceScenePauseRelease(lease, manager_paused, false, dispatch);
@@ -962,7 +962,7 @@ void TestPauseControl() {
         pump();
         reconcile();
         TransitionSceneHold(state, SceneHoldTransition::kClear, false, false, 0, [&] {
-            ReleaseScenePauseForStandDown(scene_lease, manager, menu, send);
+            ReleaseScenePauseForStandDown(scene_lease, manager, menu, send, false);
         });
         pump();
         pump();

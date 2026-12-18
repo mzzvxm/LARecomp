@@ -703,7 +703,7 @@ void ApplyTimeScale(const WorldState& w, const uint8_t* base) {
 }
 
 // Not running now (a menu, a load): the engine runs at its own scale until the next update that runs the scene.
-void StandDownTimeScale(bool keep_world_pause = false) {
+void StandDownTimeScale(bool keep_world_pause) {
     g_timescale_override.store(-1.0f, std::memory_order_relaxed);
     uint8_t* base = Membase();
     const uint32_t manager = base ? R32(base, kPauseStatePtr) : 0;
@@ -921,7 +921,7 @@ void EndCaptureWarmup() {
 
 // Everything the scene changed goes back: the world, the settings, the other packages' tracks.
 void ReleaseAll(const char* why) {
-    TransitionSceneHold(g.transport_hold, SceneHoldTransition::kClear, false, false, 0, [] { StandDownTimeScale(); });
+    TransitionSceneHold(g.transport_hold, SceneHoldTransition::kClear, false, false, 0, [] { StandDownTimeScale(false); });
     g_police_hold.Set(-1);
     CaptureSceneInterrupted();
     EndCaptureWarmup();
@@ -937,14 +937,14 @@ void ReleaseAll(const char* why) {
         g.calls_this_tick = 0;
         ApplyWorld(WorldState{}, base, 8);
     }
-    StandDownTimeScale();
+    StandDownTimeScale(false);
     RestoreCvars();
     EndAppliers();
     LogUnapplied();
 }
 
 // The cvars and the other packages' tracks of the scene that is going; the world stays as it is until the next one says.
-void ReleaseEvents(bool keep_world_pause = false) {
+void ReleaseEvents(bool keep_world_pause) {
     StandDownTimeScale(keep_world_pause);
     g_police_hold.Set(-1);
     CaptureSceneInterrupted();
@@ -1132,7 +1132,7 @@ bool ApplyScene(ParseResult&& r, const char* by) {
         SoftReload(std::move(r.scene), by);
         return true;
     }
-    if (g.have_scene) ReleaseEvents();
+    if (g.have_scene) ReleaseEvents(false);
 #if defined(LARECOMP_HAS_GPU)
     if (g.have_scene) ReleasePresets();
 #endif
@@ -1234,7 +1234,7 @@ void Disarm(const char* why) {
     LARECOMP_APP_INFO("[scene] off ({})", why);
 }
 
-void Restart(const char* why, bool world_ready, bool keep_world_pause = false) {
+void Restart(const char* why, bool world_ready, bool keep_world_pause) {
     ReleaseEvents(keep_world_pause);
     if (world_ready && SceneCanStart(g_observer, g.path)) {
         g.clock.Restart();
@@ -1259,7 +1259,7 @@ void Step(uint8_t* base, bool staged_load) {
     if (g.restart_seen != larecomp::settings::mcla_scene_restart.Get()) {
         g.restart_seen = larecomp::settings::mcla_scene_restart.Get();
         g.dir_staged_start = staged_load;
-        Restart("restart requested", ready);
+        Restart("restart requested", ready, false);
     }
 
     ++g.updates;
@@ -1332,7 +1332,7 @@ void Step(uint8_t* base, bool staged_load) {
     g.state = SceneState::kRunning;
     g.paused = paused;
     if (ready) RunAt(g.clock.time(), base);
-    else StandDownTimeScale();
+    else StandDownTimeScale(false);
     if (!g.capture_error.empty()) {
         LARECOMP_APP_ERROR("[scene] capture could not start: {}", g.capture_error);
         ReleaseAll("the capture could not start");
@@ -1437,7 +1437,7 @@ SceneCaptureResets ConsumeSceneCaptureResets() {
     return std::exchange(g.capture_resets, {});
 }
 
-void TickScene() {
+void ServiceScenePause() {
     if (g_world_pause.ReleasePending()) {
         uint8_t* base = Membase();
         const uint32_t manager = base ? R32(base, kPauseStatePtr) : 0;
@@ -1446,6 +1446,9 @@ void TickScene() {
                                      [&](WorldPauseRequest request) { return DispatchWorldPauseRequest(request, base); });
         }
     }
+}
+
+void TickSceneBody() {
     scenery::SetUpdateTime(scenery::kGameTime);
     statelog::Tick();  // the per-update state log (mcla_state_log or a scene's `statelog on`): the row is the state after the update before; one string test when off
 #if defined(LARECOMP_HAS_GPU)
@@ -1488,6 +1491,11 @@ void TickScene() {
     PollFile();
     if (g.have_scene) Step(base, staged_load);
     if (g_racer_hold.releasing) ApplyRacers(-1, base);
+}
+
+void TickScene() {
+    ServiceScenePause();
+    TickSceneBody();
 }
 
 SceneState CurrentSceneState() {
