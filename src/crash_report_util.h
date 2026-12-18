@@ -1,11 +1,12 @@
 #pragma once
 // The pure half of the Linux crash reporter (crash_handler.cpp, crash_report_linux.h): text
-// building, a timestamp, the /proc/self/maps parser and an ELF symbol lookup.
+// building, a timestamp, the /proc/self/maps parser, a stack walk from the registers and an ELF
+// symbol lookup.
 //
 // Everything here may run inside a signal handler, so it uses no heap, no locks, no iostreams and
 // no libc function that is not async-signal-safe: not even memcpy (the compiler's builtin is
-// used). The only outside calls are the two reader callbacks the caller passes in (read(2) and
-// pread(2) on Linux, a memory buffer in the unit test, src/crash_report_test.cpp, which compiles
+// used). The only outside calls are the reader callbacks the caller passes in (read(2), pread(2) and a
+// probing write(2) on Linux, a memory buffer in the unit test, src/crash_report_test.cpp, which compiles
 // on any host).
 
 #include <stddef.h>
@@ -295,6 +296,58 @@ inline void FindRegions(ReadFn read_fn, void* ctx, const uint64_t* addrs, Region
     have = tail;
     if (eof) return;
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// A stack from the registers alone
+// ---------------------------------------------------------------------------------------------
+
+// The caller's view of the process's memory. read(ctx, addr, buf, n) is true when all n bytes were read
+// without a fault (the reporter answers it with a write(2) to a pipe, which fails with EFAULT where a
+// load would signal). is_code(ctx, addr) is true when addr lies in executable memory; null counts every
+// address as code.
+struct MemoryProbe {
+  bool (*read)(void* ctx, uint64_t addr, void* buf, size_t n) = nullptr;
+  bool (*is_code)(void* ctx, uint64_t addr) = nullptr;
+  void* ctx = nullptr;
+};
+
+// The frames of a fault from pc, sp and bp alone, for when the unwinder cannot be asked: backtrace()
+// reads the code at the faulting pc to tell what kind of frame it is looking at, and where the pc points
+// at memory that cannot be read (a call through a null function pointer) that read faults inside the
+// handler, with the signal blocked, and the process ends with no report. out[0] is pc; returns the
+// number of frames written, at most max_frames.
+//   * When the pc is not readable (pc_readable false) the code that jumped there either called (the
+//     return address is the word at sp) or tail-called (the word at sp is the return address of the
+//     function that jumped): that word is the next frame when it lies in code.
+//   * Then the frame pointers are followed from bp (a frame record holds the caller's bp and the return
+//     address). Code built without frame pointers ends the walk early or skips a frame. The walk stops at
+//     a pointer that is misaligned, below sp, more than 16 MiB above it, or unreadable, and at a return
+//     address under 4096.
+inline size_t FramesFromRegisters(const MemoryProbe& mem, uint64_t pc, uint64_t sp, uint64_t bp,
+                                  bool pc_readable, uint64_t* out, size_t max_frames) {
+  if (max_frames == 0) return 0;
+  size_t n = 0;
+  out[n++] = pc;
+  if (!mem.read) return n;
+  if (!pc_readable && n < max_frames && (sp & 7) == 0) {
+    uint64_t word;
+    if (mem.read(mem.ctx, sp, &word, sizeof(word)) && word >= 4096 &&
+        (!mem.is_code || mem.is_code(mem.ctx, word))) {
+      out[n++] = word;
+    }
+  }
+  uint64_t fp = bp;
+  while (n < max_frames) {
+    if ((fp & 7) != 0 || fp < sp || fp - sp > (uint64_t(16) << 20)) break;
+    uint64_t pair[2];
+    if (!mem.read(mem.ctx, fp, pair, sizeof(pair))) break;
+    if (pair[1] < 4096) break;
+    out[n++] = pair[1];
+    if (pair[0] <= fp) break;
+    fp = pair[0];
+  }
+  return n;
 }
 
 // ---------------------------------------------------------------------------------------------
