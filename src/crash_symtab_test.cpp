@@ -527,7 +527,8 @@ void TestNameShaping() {
         CHECK(FileName("_ZN8larecomp5crash8FrameTwoEPVi.llvm.77").find("llvm") == std::string::npos);
         CHECK(FileName(std::string("_ZN") + std::string("8larecomp") + "5crash8FrameTwoEPVi").rfind("larecomp::crash", 0) == 0);
     } else {
-        std::printf("skipped: no demangler in this build (the demangling checks)\n");
+        // Only the MinGW build writes the names file, and it has a demangler; this build has no use for the checks.
+        std::printf("no demangler in this build: the demangling checks belong to the MinGW build\n");
     }
     // the file's name is cut at kMaxNameBytes after shaping
     CHECK(FileName(std::string(400, 'a')).size() <= kMaxNameBytes);
