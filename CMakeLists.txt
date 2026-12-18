@@ -2968,6 +2968,10 @@ else()
         target_compile_definitions(larecomp_cpuguard PRIVATE LARECOMP_CPU_LEVEL_V4=1)
     endif()
     add_executable(larecomp_cpu_requirements_test EXCLUDE_FROM_ALL src/cpu_requirements_test.cpp)
+    add_executable(larecomp_translated_cpu_test EXCLUDE_FROM_ALL src/translated_cpu_test.cpp)
+    target_compile_definitions(larecomp_translated_cpu_test PRIVATE
+        LARECOMP_TEST_CMAKE="${CMAKE_COMMAND}"
+        LARECOMP_TEST_SCRIPT="${CMAKE_CURRENT_SOURCE_DIR}/cmake/tests/translated_cpu_test.cmake")
     if(LARECOMP_PUBLIC_ARCHIVE_ONLY)
         larecomp_public_archive()
     else()
