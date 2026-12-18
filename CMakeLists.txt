@@ -858,6 +858,14 @@ if(WIN32)
     target_compile_definitions(larecomp_crash_module_ring_test PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
 
+# The names of larecomp.exe's own functions in a crash report (src/crash_symtab.h, crash_symtab_build.h: the file the build writes and the lookup the
+# crash handler makes) have a check that needs no game: a small PE image made by hand, the file made from it, the lookups, and every spoiled file the
+# handler must survive:
+#   cmake --build <build dir> --target larecomp_crash_symtab_test, then run <build dir>/larecomp_crash_symtab_test (exit 0 = passed).
+add_executable(larecomp_crash_symtab_test EXCLUDE_FROM_ALL
+    src/crash_symtab_test.cpp)
+target_include_directories(larecomp_crash_symtab_test PRIVATE src)
+
 # The log's "Title memory" line (src/title_memory.h: when a line is due, how the numbers are written, what a crash report reads before the
 # first sample) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_title_memory_test, then run <build dir>/larecomp_title_memory_test (exit 0 = passed).
@@ -1939,6 +1947,24 @@ else()
                 ntdll
                 uuid
             )
+            # The names of larecomp.exe's own functions, for the crash report and the thread report (src/crash_symtab.h). dbghelp reads PDB
+            # files, not the DWARF this build has, and a PDB lld writes holds only the symbols that are visible outside their object file:
+            # ThinLTO makes about a third of the functions internal, and for those dbghelp would answer with the nearest public symbol before
+            # them, a wrong name. So the program below reads the executable's own symbol table, right after the link and before the strip
+            # that follows, and writes larecomp.exe.sym beside it, with every function in it (the translated code's too, rex_sub_82XXXXXX).
+            # The game reads the file when a report is written; without it a frame shows its offset, as before.
+            if(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
+                add_executable(larecomp_symtab_tool src/crash_symtab_tool.cpp)
+                target_include_directories(larecomp_symtab_tool PRIVATE src)
+                # Runs on the build machine in the middle of the build, before the C++ runtime DLLs are beside anything.
+                target_link_options(larecomp_symtab_tool PRIVATE -static)
+                add_dependencies(larecomp larecomp_symtab_tool)
+                larecomp_stage(larecomp "$<TARGET_FILE_NAME:larecomp>.sym" other OPTIONAL)
+                add_custom_command(TARGET larecomp POST_BUILD
+                    COMMAND larecomp_symtab_tool "$<TARGET_FILE:larecomp>" "$<TARGET_FILE:larecomp>.sym"
+                    COMMENT "Writing the names of larecomp.exe's functions (larecomp.exe.sym)"
+                    VERBATIM)
+            endif()
             # The line tables of the generated code (-gline-tables-only, from
             # generated/rexglue.cmake) are 37 MB of the executable: split into
             # larecomp.exe.debug beside it, as the MCLA fork does for mcla.exe.
