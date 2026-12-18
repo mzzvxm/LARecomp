@@ -935,8 +935,25 @@ void TestPauseControl() {
                   dispatched.back() == WorldPauseRequest::kResumeSimulation,
               std::string(exit) + " dispatches the full resume through the runtime stand-down seam");
         Check(lease.Owns(), std::string(exit) + " remains owned until the manager acknowledges resume");
-        lease.ObserveManagerPause(false);
+        ServiceScenePauseRelease(lease, false, false, dispatch);
         Check(!lease.Owns(), std::string(exit) + " clears pause ownership after manager acknowledgement");
+    }
+
+    for (const char* exit : exits) {
+        lease.Reset();
+        bool manager_paused = false;
+        std::vector<WorldPauseRequest> requests;
+        const auto dispatch = [&](WorldPauseRequest request) { requests.push_back(request); return true; };
+        ReconcileWorldPauseLease(lease, true, true, false, manager_paused, 0, dispatch);
+        ReleaseScenePauseForStandDown(lease, manager_paused, false, dispatch);
+        Check(requests.size() == 1 && lease.Owns(), std::string(exit) + " waits for the pending pause");
+        manager_paused = true;
+        ServiceScenePauseRelease(lease, manager_paused, false, dispatch);
+        Check(requests.size() == 2 && requests.back() == WorldPauseRequest::kResumeSimulation,
+              std::string(exit) + " resumes after the pending pause lands");
+        manager_paused = false;
+        ServiceScenePauseRelease(lease, manager_paused, false, dispatch);
+        Check(!lease.Owns(), std::string(exit) + " retires ownership after the pending pause and resume");
     }
 
     lease.Queued(WorldPauseRequest::kPauseSimulation, 0);

@@ -58,6 +58,7 @@ constexpr uint32_t PauseManagerCode(WorldPauseRequest request) {
 class WorldPauseLease {
   public:
     WorldPauseRequest Request(bool enabled, bool wants_hold, bool game_paused, bool manager_paused, int pending_steps) {
+        release_requested_ = !enabled || !wants_hold;
         ObserveSteps(pending_steps);
         ObserveManagerPause(manager_paused);
         return Next(enabled, wants_hold, game_paused, manager_paused, pending_steps);
@@ -87,6 +88,7 @@ class WorldPauseLease {
                 owned_ = false;
                 pause_pending_ = false;
                 resume_pending_ = false;
+                release_requested_ = false;
                 last_step_request_ = -1;
                 break;
             case WorldPauseRequest::kFrameAdvance:
@@ -107,6 +109,7 @@ class WorldPauseLease {
         } else if (resume_pending_) {
             owned_ = false;
             resume_pending_ = false;
+            release_requested_ = false;
             last_step_request_ = -1;
         }
     }
@@ -115,15 +118,18 @@ class WorldPauseLease {
         owned_ = false;
         pause_pending_ = false;
         resume_pending_ = false;
+        release_requested_ = false;
         last_step_request_ = -1;
     }
 
     bool Owns() const { return owned_; }
+    bool ReleasePending() const { return owned_ && release_requested_; }
 
   private:
     bool owned_ = false;
     bool pause_pending_ = false;
     bool resume_pending_ = false;
+    bool release_requested_ = false;
     int last_step_request_ = -1;
 };
 
@@ -152,6 +158,13 @@ template <typename Dispatch>
 WorldPauseRequest ReleaseScenePauseForStandDown(WorldPauseLease& lease, bool manager_paused,
                                                 bool game_paused, Dispatch dispatch) {
     return ReconcileWorldPauseLease(lease, false, false, game_paused, manager_paused, 0, dispatch);
+}
+
+// Continue a stand-down after the scene has stopped ticking. The manager can
+// acknowledge the pause and the subsequent resume on different updates.
+template <typename Dispatch>
+void ServiceScenePauseRelease(WorldPauseLease& lease, bool manager_paused, bool game_paused, Dispatch dispatch) {
+    if (lease.ReleasePending()) ReleaseScenePauseForStandDown(lease, manager_paused, game_paused, dispatch);
 }
 
 inline constexpr bool WantsWorldPause(bool held, bool frozen, bool game_paused) {
