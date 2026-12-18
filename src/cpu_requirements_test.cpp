@@ -1,6 +1,7 @@
 #include "cpu_requirements.h"
 
 #include <cstdlib>
+#include <initializer_list>
 #include <string>
 
 using namespace larecomp::cpu;
@@ -68,40 +69,28 @@ int main() {
   CHECK(union_missing.find("BMI2;") != std::string::npos);
   CHECK(union_missing.find("avx512vbmi;") != std::string::npos);
   CHECK(union_missing.find("avx512vbmi2") == std::string::npos);
-  constexpr std::string_view excluded = "-xsaves,-shstk,-uintr,-enqcmd,-sgx,-kl,-widekl,-pconfig,-invpcid,-wbnoinvd,-hreset,-rdpru,-usermsr,-waitpkg,-amx-tile,-amx-int8,-amx-bf16,-amx-fp16,-amx-fp8,-amx-complex,-amx-avx512,-amx-movrs";
+  constexpr std::string_view excluded = "-xsaves,-shstk,-uintr,-enqcmd,-sgx,-kl,-widekl,-pconfig,-invpcid,-wbnoinvd,-hreset,-rdpru,-usermsr,-waitpkg,-lwp,-fsgsbase,-ptwrite,-amx-tile,-amx-int8,-amx-bf16,-amx-fp16,-amx-fp8,-amx-complex,-amx-avx512,-amx-movrs";
   auto without_excluded = full;
   without_excluded.leaf1_edx = without_excluded.leaf7_ecx = without_excluded.leaf7_edx = 0xffffffffu;
   without_excluded.leaf7_1_eax = without_excluded.ext_edx = without_excluded.ext8_ebx = 0xffffffffu;
   without_excluded.leafd_1_eax = without_excluded.leaf14_ebx = 0xffffffffu;
-  const auto excluded_names = std::string(",") + std::string(excluded) + ",";
-  for (const auto& feature : kFeatures) {
-    if (excluded_names.find(",-" + std::string(feature.name) + ",") != std::string::npos)
-      (without_excluded.*feature.reg) &= ~(uint32_t{1} << feature.bit);
-  }
+  without_excluded.leaf7_ebx &= ~((1u << 0) | (1u << 2) | (1u << 10) | (1u << 25));
+  without_excluded.leaf7_ecx &= ~((1u << 5) | (1u << 7) | (1u << 23) | (1u << 29));
+  without_excluded.leaf7_edx &= ~((1u << 5) | (1u << 18) | (1u << 22) | (1u << 24) | (1u << 25));
+  without_excluded.leaf7_1_eax &= ~(1u << 22);
+  without_excluded.extended_ecx &= ~(1u << 15);
+  without_excluded.ext8_ebx &= ~((1u << 4) | (1u << 9));
+  without_excluded.leafd_1_eax &= ~(1u << 3);
+  without_excluded.leaf14_ebx &= ~(1u << 4);
   std::string excluded_missing;
   const auto usable = std::string(excluded) + ",+avx,+avx2,+fma,+avx512f,+avx512vbmi";
   CheckRequirements(without_excluded, CpuLevel::Baseline, usable,
                     [&](std::string_view name, bool) { excluded_missing += name; });
   CHECK(excluded_missing.empty());
-  auto fsgsbase = full;
-  CheckFeature(fsgsbase, "fsgsbase", [&](std::string_view name, bool os) {
-    CHECK(name == "fsgsbase" && os);
-    ++missing;
-  });
-  CHECK(missing == 4);
-  fsgsbase.os_fsgsbase = true;
-  CheckFeature(fsgsbase, "fsgsbase", [&](std::string_view, bool) { ++missing; });
-  CHECK(missing == 4);
-  auto ptwrite = full;
-  CheckFeature(ptwrite, "ptwrite", [&](std::string_view name, bool os) {
-    CHECK(name == "ptwrite" && !os);
-    ++missing;
-  });
-  CHECK(missing == 5);
-  ptwrite.leaf14_ebx = 1u << 4;
-  CheckFeature(ptwrite, "ptwrite", [&](std::string_view, bool) { ++missing; });
-  CHECK(missing == 5);
-  ptwrite.leaf7_ebx &= ~(1u << 25);
-  CheckFeature(ptwrite, "ptwrite", [&](std::string_view, bool) { ++missing; });
-  CHECK(missing == 6);
+  for (const auto name : {"xsaves", "shstk", "hreset", "invpcid", "wbnoinvd",
+                          "rdpru", "waitpkg", "lwp", "fsgsbase", "ptwrite"}) {
+    int refused = 0;
+    CheckFeature(full, name, [&](std::string_view, bool) { ++refused; });
+    CHECK(refused == 1);
+  }
 }

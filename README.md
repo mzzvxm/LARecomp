@@ -88,11 +88,9 @@ probe. The game checks the required CPU and operating system features at startup
 rebuild after moving an installation to an incompatible PC. Native and explicit targets require
 Clang or clang-cl. The native target explicitly disables `xsaves`, `shstk`, `uintr`, `enqcmd`,
 `sgx`, `kl`, `widekl`, `pconfig`, `invpcid`, `wbnoinvd`, `hreset`, `rdpru`, `usermsr`,
-`waitpkg`, `amx-tile`, `amx-int8`, `amx-bf16`, `amx-fp16`, `amx-fp8`, `amx-complex`,
-`amx-avx512` and `amx-movrs`: those instructions need privileged
-execution or operating-system setup beyond the startup guard. `ptwrite` remains enabled when
-supported: it runs in user mode and emits trace data only when tracing has been configured. The
-same filter applies to an explicit target. Reported features record the disabled values, and
+`waitpkg`, `lwp`, `fsgsbase`, `ptwrite` and every `amx-*` feature: these instructions need
+privileged execution, operating-system setup beyond the startup guard, or a check stricter than
+Clang's native probe. The same filter applies to an explicit target. Reported features record the disabled values, and
 explicit disable flags cover the entire list even when the compiler omits a feature from its answer.
 If Clang reports a feature the startup guard cannot check, translated code uses the package level
 instead. The configure output, game log and `machine.json` identify the feature that caused the fallback.

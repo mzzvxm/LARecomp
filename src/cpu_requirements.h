@@ -14,7 +14,6 @@ struct CpuState {
   uint64_t xcr0 = 0;
   uint32_t leaf1_edx = 0, leaf7_ecx = 0, leaf7_edx = 0, leaf7_1_eax = 0;
   uint32_t ext_edx = 0, ext8_ebx = 0, leafd_1_eax = 0, leaf14_ebx = 0;
-  bool os_fsgsbase = false;
 };
 
 enum class CpuLevel { Baseline, V3, V4 };
@@ -67,14 +66,12 @@ template <typename Report>
 void CheckFeature(const CpuState& cpu, std::string_view name, Report report) {
   for (const auto& feature : kFeatures) {
     if (feature.name != name) continue;
-    const bool cpu_has = ((cpu.*feature.reg) & (uint32_t{1} << feature.bit)) != 0 &&
-                         (name != "ptwrite" || (cpu.leaf7_ebx & (uint32_t{1} << 25)));
+    const bool cpu_has = ((cpu.*feature.reg) & (uint32_t{1} << feature.bit)) != 0;
     const bool os_has_xcr0 = !feature.xcr0 ||
                              ((cpu.leaf1_ecx & (uint32_t{1} << 27)) &&
                               (cpu.xcr0 & feature.xcr0) == feature.xcr0);
     // OSPKE reports that the OS enabled protection keys in CR4.
-    const bool os_has = os_has_xcr0 && (name != "pku" || (cpu.leaf7_ecx & (uint32_t{1} << 4))) &&
-                        (name != "fsgsbase" || cpu.os_fsgsbase);
+    const bool os_has = os_has_xcr0 && (name != "pku" || (cpu.leaf7_ecx & (uint32_t{1} << 4)));
     if (!cpu_has || !os_has) report(name, cpu_has && !os_has);
     return;
   }
