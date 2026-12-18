@@ -169,7 +169,18 @@
     },
     "cpu": {
       "type": "object",
-      "properties": { "threads": { "type": "integer", "minimum": 1 }, "level": { "type": "string" } }
+      "properties": {
+        "threads": { "type": "integer", "minimum": 1 },
+        "level": { "type": "string" },
+        "translated": {
+          "type": "object",
+          "required": ["cpu", "features"],
+          "properties": {
+            "cpu": { "type": "string" },
+            "features": { "type": "array", "items": { "type": "string" } }
+          }
+        }
+      }
     },
     "build": {
       "type": "object",
