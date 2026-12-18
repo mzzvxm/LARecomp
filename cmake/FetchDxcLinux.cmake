@@ -11,9 +11,10 @@
 # Also exposes the matching bin/dxc path and its archive pin to FetchDxcHost.cmake.
 # LARECOMP_DXC_LINUX_DIR names an unpacked archive (a folder holding lib/libdxcompiler.so) and
 # LARECOMP_DXC_LINUX_ARCHIVE a local copy of the .tar.gz, for a build without network. When neither
-# works, the configure stops when the download fails (DxcFetchPolicy.cmake); a developer who wants the
-# older dxc of the thirdparty/dxc-bin submodule (v1.8.2407) on purpose sets LARECOMP_DXC_ALLOW_BUNDLED, and
-# LARECOMP_DXC_LINUX_FETCH=OFF skips the download.
+# works, the configure stops when the download fails, and when a named folder or archive is not there
+# (DxcFetchPolicy.cmake); a developer who wants the older dxc of the thirdparty/dxc-bin submodule
+# (v1.8.2407) on purpose sets LARECOMP_DXC_ALLOW_BUNDLED, and LARECOMP_DXC_LINUX_FETCH=OFF skips the
+# download.
 #
 # The archive name uses the release's spelling, "x86_x64". The SHA-256 values in deps.json come
 # from the Microsoft DXC 1.10.2611 release archive and its extracted files.
@@ -61,8 +62,10 @@ if(LARECOMP_DXC_LINUX_DIR)
         if(EXISTS "${LARECOMP_DXC_LINUX_DIR}/LICENSE-LLVM.txt")
             set(LARECOMP_DXC_LINUX_LICENCE "${LARECOMP_DXC_LINUX_DIR}/LICENSE-LLVM.txt")
         endif()
+    elseif(NOT IS_DIRECTORY "${LARECOMP_DXC_LINUX_DIR}")
+        larecomp_dxc_named_unusable(LARECOMP_DXC_LINUX_DIR "${LARECOMP_DXC_LINUX_DIR}" "does not exist")
     else()
-        message(WARNING "LARECOMP_DXC_LINUX_DIR=${LARECOMP_DXC_LINUX_DIR} holds no lib/libdxcompiler.so")
+        larecomp_dxc_named_unusable(LARECOMP_DXC_LINUX_DIR "${LARECOMP_DXC_LINUX_DIR}" "holds no lib/libdxcompiler.so")
     endif()
 elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
     # Already unpacked and still matching its hash: nothing to do.
@@ -75,7 +78,12 @@ elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
     endif()
     if(NOT _dxcl_have_lib AND LARECOMP_DXC_LINUX_FETCH)
         set(_dxcl_archive "${LARECOMP_DXC_LINUX_ARCHIVE}")
-        if(NOT _dxcl_archive)
+        if(_dxcl_archive)
+            if(NOT EXISTS "${_dxcl_archive}")
+                larecomp_dxc_named_unusable(LARECOMP_DXC_LINUX_ARCHIVE "${_dxcl_archive}" "does not exist")
+                set(_dxcl_archive "")
+            endif()
+        else()
             set(_dxcl_archive "${CMAKE_BINARY_DIR}/_deps/linux_dxc_${_dxcl_version}.tar.gz")
             if(NOT EXISTS "${_dxcl_archive}")
                 file(DOWNLOAD "${_dxcl_url}" "${_dxcl_archive}.part" STATUS _dxcl_status TLS_VERIFY ON)

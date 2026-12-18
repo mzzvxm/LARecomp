@@ -3,7 +3,8 @@
 # the host shaders use the same archive. Include after adding dxc-bin, which
 # supplies dxcapi.h and, for a developer who asks for it with
 # LARECOMP_DXC_ALLOW_BUNDLED (DxcFetchPolicy.cmake), an older compiler. A fetch
-# that fails otherwise stops the configure.
+# that fails, or a named archive or folder that is not there, otherwise stops
+# the configure.
 
 include("${CMAKE_CURRENT_LIST_DIR}/DxcFetchPolicy.cmake")
 
@@ -45,8 +46,10 @@ if(LARECOMP_DXC_HOST_DIR)
         set(_dxch_tool "DYLD_LIBRARY_PATH=${LARECOMP_DXC_HOST_DIR}/lib" "${LARECOMP_DXC_HOST_DIR}/bin/dxc")
     elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
         message(FATAL_ERROR "DXC: LARECOMP_DXC_HOST_DIR must contain bin/dxc and lib/libdxcompiler.dylib")
+    elseif(NOT IS_DIRECTORY "${LARECOMP_DXC_HOST_DIR}")
+        larecomp_dxc_named_unusable(LARECOMP_DXC_HOST_DIR "${LARECOMP_DXC_HOST_DIR}" "does not exist")
     else()
-        message(WARNING "DXC: LARECOMP_DXC_HOST_DIR=${LARECOMP_DXC_HOST_DIR} holds no compiler for this host")
+        larecomp_dxc_named_unusable(LARECOMP_DXC_HOST_DIR "${LARECOMP_DXC_HOST_DIR}" "holds no compiler for this host")
     endif()
 elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     # The setup-built library contains the compiler; the bundled executable is
@@ -75,7 +78,12 @@ elseif(CMAKE_HOST_WIN32 AND CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64)
     _larecomp_check_dxc_host_files("${_dxch_root}" "${_dxch_files}" FALSE _dxch_have)
     if(NOT _dxch_have)
         set(_dxch_zip "${LARECOMP_DXC_HOST_ARCHIVE}")
-        if(NOT _dxch_zip)
+        if(_dxch_zip)
+            if(NOT EXISTS "${_dxch_zip}")
+                larecomp_dxc_named_unusable(LARECOMP_DXC_HOST_ARCHIVE "${_dxch_zip}" "does not exist")
+                set(_dxch_zip "")
+            endif()
+        else()
             get_filename_component(_dxch_zip_name "${_dxch_url}" NAME)
             set(_dxch_zip "${CMAKE_BINARY_DIR}/_deps/${_dxch_zip_name}")
             if(NOT EXISTS "${_dxch_zip}")
