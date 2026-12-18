@@ -369,8 +369,11 @@ class FakeOps final : public Ops {
   }
 };
 
+std::atomic<int> g_live_collect_sinks{0};
 class CollectSink final : public Sink {
  public:
+  CollectSink() { ++g_live_collect_sinks; }
+  ~CollectSink() override { --g_live_collect_sinks; }
   FakeOps* ops = nullptr;
   std::vector<std::string> lines;
   void Line(const char* text) override {
@@ -1167,7 +1170,8 @@ void TestACaptureThatOverrunsIsLetGoByTheRun() {
   options.main_tid = 7;
   options.capture_ms = 100;  // and the grace after it is TestOptions'
   Report* report = NewReport();
-  CollectSink* sink = new CollectSink();
+  CollectSink sink_storage;
+  CollectSink* sink = &sink_storage;
   sink->ops = ops;  // no line is written while a thread is suspended
   options.budget_ms = 600000;  // ten minutes: a run that waited for the budget of the whole report, not for its capture budget and grace, would not return in the time given below
   const bool returned = FinishesWithin(60000, [&] { Run(*ops, *report, options, *sink); }, [&] { LetTheStallGo(ops); });
@@ -1291,7 +1295,8 @@ void TestAGivenUpCaptureSuspendsNothingMore() {
   g_hold_gate = new Gate();
   g_hold_tid.store(8);
   Report* report = NewReport();
-  CollectSink* sink = new CollectSink();
+  CollectSink sink_storage;
+  CollectSink* sink = &sink_storage;
   sink->ops = ops;
   const bool returned = FinishesWithin(60000, [&] { Run(*ops, *report, options, *sink); }, [&] { g_hold_gate->Open(); });
   g_hold_tid.store(0);
@@ -1325,7 +1330,8 @@ void TestASuspendThatNeverReturnsIsGivenUpOn() {
   options.capture_ms = 100;
   options.budget_ms = 600000;
   Report* report = NewReport();
-  CollectSink* sink = new CollectSink();
+  CollectSink sink_storage;
+  CollectSink* sink = &sink_storage;
   sink->ops = ops;
   const bool returned = FinishesWithin(60000, [&] { Run(*ops, *report, options, *sink); }, [&] { ops->suspend_gate.Open(); });
   Check(returned, "the run returns although a suspend never does");
@@ -1466,7 +1472,8 @@ void TestAFailedRescueIsOnTheRow() {
   options.capture_ms = 100;
   options.budget_ms = 600000;
   Report* report = NewReport();
-  CollectSink* sink = new CollectSink();
+  CollectSink sink_storage;
+  CollectSink* sink = &sink_storage;
   sink->ops = ops;
   const bool returned = FinishesWithin(60000, [&] { Run(*ops, *report, options, *sink); }, [&] { LetTheStallGo(ops); });
   Check(returned, "the run returns");
@@ -2096,12 +2103,17 @@ int main(int argc, char** argv) {
   TestTwoRunsOnOneReport();
   TestARunIsRefusedWhileAnEarlierOneIsBusy();
   TestAStuckSymbolLookupDoesNotCostALaterReport();
-  TestACaptureThatOverrunsIsLetGoByTheRun();
-  TestAGivenUpCaptureSuspendsNothingMore();
-  TestASuspendThatNeverReturnsIsGivenUpOn();
+  auto check_sink_lifetime = [](auto test, const char* name) {
+    const int before = g_live_collect_sinks.load();
+    test();
+    Check(g_live_collect_sinks.load() == before, name);
+  };
+  check_sink_lifetime(TestACaptureThatOverrunsIsLetGoByTheRun, "the overrun test releases its sink");
+  check_sink_lifetime(TestAGivenUpCaptureSuspendsNothingMore, "the given-up capture test releases its sink");
+  check_sink_lifetime(TestASuspendThatNeverReturnsIsGivenUpOn, "the stuck suspend test releases its sink");
   TestASuspendThatReturnsAsTheRunGivesUp();
   TestARescueNeverUsesAClosedHandle();
-  TestAFailedRescueIsOnTheRow();
+  check_sink_lifetime(TestAFailedRescueIsOnTheRow, "the failed rescue test releases its sink");
   TestTheDbghelpLockHasALimit();
   TestTheStallLookWords();
   TestReturnAddressesAreLookedUpEarlier();
