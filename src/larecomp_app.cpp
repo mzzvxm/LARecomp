@@ -329,6 +329,10 @@ LarecompApp::LarecompApp() : TitleApp("larecomp", GetRecompiledModule()) {
   LARECOMP_APP_INFO("[cpu] package {}; translated {} ({}); CPU: {}", larecomp::cpu::BuiltLevel(),
                     larecomp::cpu::BuiltTranslatedCpu(), larecomp::cpu::BuiltTranslatedFeatures(),
                     larecomp::cpu::DescribeFeatures());
+  if (*larecomp::cpu::BuiltTranslatedFallback()) {
+    LARECOMP_APP_INFO("[cpu] translated native target fell back to {}: unguarded feature {}",
+                      larecomp::cpu::BuiltLevel(), larecomp::cpu::BuiltTranslatedFallback());
+  }
   LARECOMP_APP_INFO("[marker] {}", larecomp::marker::Describe());
   if (!dropped_appimage_variables.empty()) {
     LARECOMP_APP_INFO("[env] the launcher's AppImage variables ({}) are not the game's: removed from its environment",

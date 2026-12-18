@@ -71,6 +71,7 @@ const char* BuiltLevel() {
 
 const char* BuiltTranslatedCpu() { return LARECOMP_TRANSLATED_CPU_NAME; }
 const char* BuiltTranslatedFeatures() { return LARECOMP_TRANSLATED_CPU_FEATURES; }
+const char* BuiltTranslatedFallback() { return LARECOMP_TRANSLATED_CPU_FALLBACK; }
 
 #if LARECOMP_CPUCHECK_X86
 

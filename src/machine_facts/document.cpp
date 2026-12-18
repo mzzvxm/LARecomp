@@ -333,7 +333,8 @@ std::string Serialize(const Facts& facts, bool probe, std::string_view written_u
       .Field("wheel_ffb", facts.wheel_ffb).Field("frame_pacing_wake", facts.frame_pacing_wake)
       .EndObject().Key("cpu").BeginObject().Field("threads", facts.cpu_threads)
       .Field("level", facts.cpu_level).Key("translated").BeginObject()
-      .Field("cpu", facts.cpu_translated).Key("features").BeginArray();
+      .Field("cpu", facts.cpu_translated).Field("fallback_feature", facts.cpu_translated_fallback)
+      .Key("features").BeginArray();
   for (const auto& feature : facts.cpu_translated_features) out.String(feature);
   out.EndArray().EndObject().EndObject().Key("build").BeginObject();
   Field(out, "rt_gi_update_built", gpu.gi_update);
