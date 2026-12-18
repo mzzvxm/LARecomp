@@ -313,7 +313,8 @@ void Session::StepBegin(uint64_t video_frames) {
 
 void Session::StepEnd() {
     if (!armed_) return;
-    const auto t0 = Clock::now();
+    const auto clock_now = [this] { return cfg_.now ? cfg_.now() : Clock::now(); };
+    const auto t0 = clock_now();
     bool timed_out = false;
     NoteClosed();
     if (!dead_) {
@@ -327,7 +328,7 @@ void Session::StepEnd() {
             const uint64_t more = HandSome();  // the rest of the video frame's mixer frames, when the mixer's room was smaller than they
             step_.released += more;
             if (book_.Outstanding() == 0 && book_.Wanted(frames_) == 0) break;
-            const auto now = Clock::now();
+            const auto now = clock_now();
             if (now >= deadline) {
                 timed_out = true;
                 break;
@@ -356,7 +357,7 @@ void Session::StepEnd() {
             timeouts_in_a_row_ = 0;
         }
     }
-    const double wait_ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+    const double wait_ms = std::chrono::duration<double, std::milli>(clock_now() - t0).count();
     wait_sum_ms_ += wait_ms;
     wait_max_ms_ = std::max(wait_max_ms_, wait_ms);
     ++steps_;
