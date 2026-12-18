@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -484,6 +485,105 @@ void TestRealElf(const char* path, const char* function) {
         "file offset and virtual address agree on the real file");
 }
 
+// ---- FramesFromRegisters -------------------------------------------------------------------------
+
+// A process's memory as 8-byte words, and one range of addresses that counts as code.
+struct FakeMemory {
+  std::map<uint64_t, uint64_t> words;
+  uint64_t code_lo = 0x400000;
+  uint64_t code_hi = 0x500000;
+};
+
+bool FakeRead(void* ctx, uint64_t addr, void* buf, size_t n) {
+  const auto& words = static_cast<FakeMemory*>(ctx)->words;
+  for (size_t off = 0; off < n; off += 8) {
+    const auto it = words.find(addr + off);
+    if (it == words.end()) return false;
+    std::memcpy(static_cast<char*>(buf) + off, &it->second, 8);
+  }
+  return true;
+}
+
+bool FakeIsCode(void* ctx, uint64_t addr) {
+  const auto* mem = static_cast<FakeMemory*>(ctx);
+  return addr >= mem->code_lo && addr < mem->code_hi;
+}
+
+// The fixture: sp at 0x7000 holds the word the caller's call pushed; the frame records are a chain of
+// three, the last one ending the walk with a return address of 0.
+FakeMemory Fixture() {
+  FakeMemory mem;
+  mem.words[0x7000] = 0x405000;                        // at sp: the return address of the call
+  mem.words[0x7100] = 0x7200; mem.words[0x7108] = 0x401234;
+  mem.words[0x7200] = 0x7300; mem.words[0x7208] = 0x402345;
+  mem.words[0x7300] = 0x7400; mem.words[0x7308] = 0;
+  return mem;
+}
+
+std::vector<uint64_t> Frames(FakeMemory& mem, uint64_t pc, uint64_t sp, uint64_t bp, bool pc_readable,
+                             size_t max = 48, bool with_code_check = true, bool with_read = true) {
+  MemoryProbe probe;
+  probe.read = with_read ? &FakeRead : nullptr;
+  probe.is_code = with_code_check ? &FakeIsCode : nullptr;
+  probe.ctx = &mem;
+  std::vector<uint64_t> out(max + 1, 0xDEADBEEF);  // one sentinel past the limit
+  const size_t n = FramesFromRegisters(probe, pc, sp, bp, pc_readable, out.data(), max);
+  Check(out[max] == 0xDEADBEEF, "the walk never writes past max_frames");
+  out.resize(n);
+  return out;
+}
+
+using Vec = std::vector<uint64_t>;
+
+void TestFramesFromRegisters() {
+  FakeMemory mem = Fixture();
+  const uint64_t pc = 0x10;
+  Check(Frames(mem, 0x401000, 0x7000, 0x7100, true) == Vec({0x401000, 0x401234, 0x402345}),
+        "a readable pc: the pc, then the return addresses of the frame records");
+  Check(Frames(mem, pc, 0x7000, 0x7100, false) == Vec({pc, 0x405000, 0x401234, 0x402345}),
+        "an unreadable pc: the word at sp is the next frame, then the frame records");
+  Check(Frames(mem, 0x401000, 0x7000, 0x7100, true) != Frames(mem, 0x401000, 0x7000, 0x7100, false),
+        "the word at sp is only used when the pc cannot be read");
+
+  mem.code_hi = 0x402000;
+  Check(Frames(mem, pc, 0x7000, 0x7100, false) == Vec({pc, 0x401234, 0x402345}),
+        "a word at sp that is not in code is dropped, and the frame records are still followed");
+  mem = Fixture();
+  Check(Frames(mem, pc, 0x7000, 0x7100, false, 48, false) == Vec({pc, 0x405000, 0x401234, 0x402345}),
+        "without a code check every word counts");
+
+  mem.words[0x7000] = 0xFFF;
+  Check(Frames(mem, pc, 0x7000, 0x7100, false) == Vec({pc, 0x401234, 0x402345}),
+        "a word at sp under 4096 is dropped");
+  mem.words.erase(0x7000);
+  Check(Frames(mem, pc, 0x7000, 0x7100, false) == Vec({pc, 0x401234, 0x402345}),
+        "an unreadable word at sp is dropped");
+  mem = Fixture();
+  Check(Frames(mem, pc, 0x7004, 0x7100, false) == Vec({pc, 0x401234, 0x402345}),
+        "a misaligned sp reads no word");
+
+  Check(Frames(mem, pc, 0x7000, 0, false) == Vec({pc, 0x405000}), "no frame pointer: the pc and the word at sp");
+  Check(Frames(mem, pc, 0x7000, 0x7101, false) == Vec({pc, 0x405000}), "a misaligned frame pointer ends the walk");
+  Check(Frames(mem, pc, 0x7000, 0x6000, false) == Vec({pc, 0x405000}), "a frame pointer under sp ends the walk");
+  Check(Frames(mem, pc, 0x7000, 0x7000 + (uint64_t(16) << 20) + 8, false) == Vec({pc, 0x405000}),
+        "a frame pointer more than 16 MiB above sp ends the walk");
+  Check(Frames(mem, pc, 0x7000, 0x7500, false) == Vec({pc, 0x405000}), "an unreadable frame record ends the walk");
+
+  mem.words[0x7208] = 0xFFF;
+  Check(Frames(mem, 0x401000, 0x7000, 0x7100, true) == Vec({0x401000, 0x401234}),
+        "a return address under 4096 ends the walk before it");
+  mem = Fixture();
+  mem.words[0x7200] = 0x7200;  // a record that points at itself
+  Check(Frames(mem, 0x401000, 0x7000, 0x7100, true) == Vec({0x401000, 0x401234, 0x402345}),
+        "a frame record that does not lead upward ends the walk after its return address");
+
+  Check(Frames(mem, pc, 0x7000, 0x7100, false, 3) == Vec({pc, 0x405000, 0x401234}), "the limit cuts the walk");
+  Check(Frames(mem, pc, 0x7000, 0x7100, false, 1) == Vec({pc}), "a limit of one keeps the pc only");
+  Check(Frames(mem, pc, 0x7000, 0x7100, false, 0).empty(), "a limit of zero writes nothing");
+  Check(Frames(mem, pc, 0x7000, 0x7100, false, 48, true, false) == Vec({pc}),
+        "with no way to read memory only the pc is known");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -492,6 +592,7 @@ int main(int argc, char** argv) {
   TestMapsLine();
   TestRegions();
   TestElf();
+  TestFramesFromRegisters();
   if (argc >= 3) TestRealElf(argv[1], argv[2]);
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;
