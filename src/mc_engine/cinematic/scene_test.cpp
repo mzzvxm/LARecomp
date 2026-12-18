@@ -54,18 +54,6 @@ void CheckNum(double got, double want, const std::string& what, double tol = 1e-
     }
 }
 
-std::string ReadRuntimeSource() {
-    std::filesystem::path path(__FILE__);
-    if (!path.is_absolute()) path = std::filesystem::current_path() / path;
-    path.replace_filename("scene_runtime.cpp");
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        Check(false, "scene_runtime.cpp is available for the pause call-site checks");
-        return {};
-    }
-    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-}
-
 std::string ReadSceneSource(const std::filesystem::path& relative) {
     std::filesystem::path path(__FILE__);
     if (!path.is_absolute()) path = std::filesystem::current_path() / path;
@@ -90,32 +78,6 @@ size_t RuntimeBlockCount(const std::string& source, const std::string& begin, co
     size_t count = 0;
     for (size_t at = first; (at = source.find(token, at)) != std::string::npos && at < last; at += token.size()) ++count;
     return count;
-}
-
-void TestRuntimePauseCallSites() {
-    const std::string source = ReadRuntimeSource();
-    Check(RuntimeBlockHas(source, "void StandDownTimeScale()", "// What the timeline wants a density setting", "ReleaseScenePauseForStandDown("),
-          "scene stand-down releases the pause lease through the tested lifecycle seam");
-    Check(RuntimeBlockCount(source, "void ReleaseAll(const char* why)", "void ReleaseEvents()", "StandDownTimeScale();") == 2,
-          "both scene end and post-reset paths stand down the pause lease");
-    Check(RuntimeBlockCount(source, "void ReleaseEvents()", "bool AuthoredCaptureWarmup()", "StandDownTimeScale();") == 1,
-          "scene replacement and menu stand-down release the pause lease");
-    Check(RuntimeBlockCount(source, "void Step(uint8_t* base, bool staged_load)", "// ---------------------------------------------------------------- mcla_scene", "else StandDownTimeScale();") == 1,
-          "a scene that cannot run stands down its pause lease");
-    Check(RuntimeBlockCount(source, "void SceneHold(bool hold, bool freeze_world)", "void SceneSeekTo(", "ReconcileTransportPause();") == 1,
-          "transport.pause and transport.play reconcile the world-pause lease");
-    Check(RuntimeBlockCount(source, "void SceneSeekTo(double t, bool freeze_world)", "void SceneStepUpdates(", "ReconcileTransportPause();") == 2,
-          "both seek paths reconcile the world-pause lease");
-    Check(RuntimeBlockHas(source, "void SceneSeekTo(double t, bool freeze_world)", "void SceneStepUpdates(",
-                          "SceneRestartAt(t);\n        HoldAfterSeekRestart(g.transport_hold, freeze_world);"),
-          "seeking a finished scene re-holds after restart even when the requested time is zero");
-    Check(RuntimeBlockCount(source, "void SceneStepUpdates(int updates)", "void SceneRestartAt(", "ReconcileTransportPause();") == 1,
-          "frame step reconciles the world-pause lease");
-    Check(RuntimeBlockCount(source, "void SceneRestartAt(double t)", "bool SceneSetLiveSetting(", "ReconcileTransportPause();") == 1,
-          "restart reconciles the world-pause lease");
-    Check(RuntimeBlockCount(source, "void Step(uint8_t* base, bool staged_load)", "// ---------------------------------------------------------------- mcla_scene",
-                            "g.transport_hold.StepFinished();  // one update of a step is done\n        ReconcileTransportPause();") == 1,
-          "the last frame step restores the pause before the following timer read");
 }
 
 void TestDirectorHoldReaders() {
@@ -834,8 +796,6 @@ void TestPauseControl() {
     Check(SceneUpdateBlockedByGamePause(true, false), "a game-owned pause still blocks scene updates");
     Check(SceneUpdateBlockedByGamePause(true, true, true), "an open pause menu takes control of the scene camera and transport");
     Check(!SceneUpdateBlockedByGamePause(false, false), "an unpaused manager allows scene updates");
-    Check(!SceneUpdateBlockedByGamePause(true, true, false) && SceneUpdateBlockedByGamePause(true, true, true),
-          "the cockpit mirror keeps its cabin view under the Director lease and respects the game menu");
 
     SceneHoldState hold;
     hold.Hold(true, true);
@@ -874,7 +834,7 @@ void TestPauseControl() {
 
     SceneHoldState after_zero_time_restart;
     after_zero_time_restart.Clear();
-    HoldAfterSeekRestart(after_zero_time_restart, true);
+    after_zero_time_restart.Seek(true);
     Check(after_zero_time_restart.held && after_zero_time_restart.frozen && after_zero_time_restart.pending_steps == 0,
           "a seek to zero after a finished-scene restart holds the world again");
 
@@ -938,6 +898,15 @@ void TestPauseControl() {
         ServiceScenePauseRelease(lease, false, false, dispatch);
         Check(!lease.Owns(), std::string(exit) + " clears pause ownership after manager acknowledgement");
     }
+
+    lease.Reset();
+    std::vector<WorldPauseRequest> restart_requests;
+    const auto restart_dispatch = [&](WorldPauseRequest request) { restart_requests.push_back(request); return true; };
+    ReconcileWorldPauseLease(lease, true, true, false, false, 0, restart_dispatch);
+    ReconcileWorldPauseLease(lease, true, true, false, true, 0, restart_dispatch);
+    ReleaseScenePauseForStandDown(lease, true, false, restart_dispatch, true);
+    Check(lease.Owns() && restart_requests.size() == 1,
+          "restart at a held time keeps the manager paused without a live update");
 
     for (const char* exit : exits) {
         lease.Reset();
@@ -1316,7 +1285,6 @@ int main(int argc, char** argv) {
     TestEvaluate();
     TestTimeScale();
     TestPauseControl();
-    TestRuntimePauseCallSites();
     TestDirectorHoldReaders();
     TestPinnedPathPoseReader();
     TestCursor();

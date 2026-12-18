@@ -32,10 +32,6 @@ struct SceneHoldState {
     void Clear() { *this = SceneHoldState{}; }
 };
 
-inline constexpr void HoldAfterSeekRestart(SceneHoldState& hold, bool freeze_world) {
-    hold.Seek(freeze_world);
-}
-
 enum class WorldPauseRequest { kNone, kPauseSimulation, kResumeSimulation, kFrameAdvance, kYieldToGamePause };
 
 inline constexpr bool SceneUpdateBlockedByGamePause(bool manager_paused, bool scene_owns_pause, bool pause_menu_open = false) {
@@ -156,7 +152,8 @@ WorldPauseRequest ReconcileWorldPauseLease(WorldPauseLease& lease, bool enabled,
 // same tested path so a Director lease cannot outlive the running scene.
 template <typename Dispatch>
 WorldPauseRequest ReleaseScenePauseForStandDown(WorldPauseLease& lease, bool manager_paused,
-                                                bool game_paused, Dispatch dispatch) {
+                                                bool game_paused, Dispatch dispatch, bool keep_hold = false) {
+    if (keep_hold) return WorldPauseRequest::kNone;
     return ReconcileWorldPauseLease(lease, false, false, game_paused, manager_paused, 0, dispatch);
 }
 
