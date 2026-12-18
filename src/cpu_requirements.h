@@ -91,4 +91,17 @@ void CheckLevel(const CpuState& cpu, CpuLevel level, Report report) {
   }
 }
 
+// Check both the package level and every enabled translated-code feature.
+template <typename Report>
+void CheckRequirements(const CpuState& cpu, CpuLevel level, std::string_view features, Report report) {
+  CheckLevel(cpu, level, [&](const char* name, bool os) { report(std::string_view(name), os); });
+  while (!features.empty()) {
+    const auto end = features.find(',');
+    const auto feature = features.substr(0, end);
+    if (!feature.empty() && feature.front() == '+') CheckFeature(cpu, feature.substr(1), report);
+    if (end == std::string_view::npos) break;
+    features.remove_prefix(end + 1);
+  }
+}
+
 }  // namespace larecomp::cpu

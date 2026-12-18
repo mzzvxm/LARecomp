@@ -57,4 +57,15 @@ int main() {
   pku.leaf7_ecx |= 1u << 4;
   CheckFeature(pku, "pku", [&](std::string_view, bool) { ++missing; });
   CHECK(missing == 3);
+  auto combined = no_bmi2;
+  combined.leaf7_ecx = 0;  // VBMI is absent too.
+  std::string union_missing;
+  CheckRequirements(combined, CpuLevel::V3, "-avx512vbmi2,+avx512vbmi",
+                    [&](std::string_view name, bool os) {
+    union_missing += name;
+    union_missing += os ? "(OS);" : ";";
+  });
+  CHECK(union_missing.find("BMI2;") != std::string::npos);
+  CHECK(union_missing.find("avx512vbmi;") != std::string::npos);
+  CHECK(union_missing.find("avx512vbmi2") == std::string::npos);
 }
