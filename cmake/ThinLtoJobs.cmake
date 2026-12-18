@@ -83,12 +83,16 @@ function(larecomp_thinlto_query_windows_commit out_commit out_status)
     endif()
     find_program(_powershell NAMES powershell.exe pwsh.exe HINTS ${_powershell_hints} NO_CACHE)
     if(_powershell)
-        execute_process(COMMAND "${_powershell}" -NoProfile -NonInteractive -ExecutionPolicy Bypass
-                -File "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ReadWindowsCommit.ps1"
-            RESULT_VARIABLE _commit_result OUTPUT_VARIABLE _commit_bytes
+        # Win32_OperatingSystem's FreeVirtualMemory is the commit limit less the commit charge, in KiB.
+        # It is read with a plain system query rather than a script that calls the Windows API:
+        # antivirus programs take such a script for malware and delete it from the checkout, and
+        # git then cannot update the sources.
+        execute_process(COMMAND "${_powershell}" -NoProfile -NonInteractive
+                -Command "(Get-CimInstance Win32_OperatingSystem).FreeVirtualMemory"
+            RESULT_VARIABLE _commit_result OUTPUT_VARIABLE _commit_kib
             ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
-        if(_commit_result EQUAL 0 AND _commit_bytes MATCHES "^[0-9]+$")
-            math(EXPR _commit "${_commit_bytes} / 1048576")
+        if(_commit_result EQUAL 0 AND _commit_kib MATCHES "^[0-9]+$")
+            math(EXPR _commit "${_commit_kib} / 1024")
             if(_commit GREATER 0)
                 set(_commit_status "available")
             endif()
