@@ -12,4 +12,8 @@ set(LARECOMP_NATIVE_EXCLUDED_FEATURES
     pconfig     # PCONFIG is privileged system configuration.
     invpcid     # INVPCID is privileged.
     wbnoinvd    # WBNOINVD is privileged.
+    hreset      # HRESET is privileged.
+    rdpru       # User-mode RDPRU requires the OS to enable CR4.PCE.
+    usermsr     # USERMSR requires OS configuration of accessible registers.
+    waitpkg     # UMWAIT and TPAUSE can be disabled in user mode by the OS.
 )

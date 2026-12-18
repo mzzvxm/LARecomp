@@ -68,8 +68,17 @@ int main() {
   CHECK(union_missing.find("BMI2;") != std::string::npos);
   CHECK(union_missing.find("avx512vbmi;") != std::string::npos);
   CHECK(union_missing.find("avx512vbmi2") == std::string::npos);
+  constexpr std::string_view excluded = "-xsaves,-shstk,-uintr,-enqcmd,-sgx,-kl,-widekl,-pconfig,-invpcid,-wbnoinvd,-hreset,-rdpru,-usermsr,-waitpkg";
+  auto without_excluded = full;
+  without_excluded.leaf1_edx = without_excluded.leaf7_ecx = without_excluded.leaf7_edx = 0xffffffffu;
+  without_excluded.leaf7_1_eax = without_excluded.ext_edx = without_excluded.ext8_ebx = 0xffffffffu;
+  without_excluded.leafd_1_eax = without_excluded.leaf14_ebx = 0xffffffffu;
+  for (const auto& feature : kFeatures) {
+    if (excluded.find(std::string("-") + std::string(feature.name)) != std::string_view::npos)
+      (without_excluded.*feature.reg) &= ~(uint32_t{1} << feature.bit);
+  }
   std::string excluded_missing;
-  CheckRequirements(full, CpuLevel::Baseline, "-xsaves,-shstk,-uintr,-enqcmd,-sgx,-kl,-widekl,-pconfig,-invpcid,-wbnoinvd",
+  CheckRequirements(without_excluded, CpuLevel::Baseline, excluded,
                     [&](std::string_view name, bool) { excluded_missing += name; });
   CHECK(excluded_missing.empty());
   auto fsgsbase = full;
