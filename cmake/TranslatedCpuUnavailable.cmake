@@ -38,7 +38,6 @@ set(LARECOMP_UNAVAILABLE_CPU_FEATURES
     "cf=7/1.edx:21,xcr0:0x80000"
     "zu=7/1.edx:21,xcr0:0x80000"
     "jmpabs=7/1.edx:21,xcr0:0x80000"
-    "ptwrite=14/0.ebx:4,xcr0:0"
     "widekl=7/0.ecx:23+19/0.ebx:2,xcr0:0"
     "amx-fp8=1e/1.eax:4,xcr0:0x60000"
     "amx-avx512=1e/1.eax:7,xcr0:0x60000"
