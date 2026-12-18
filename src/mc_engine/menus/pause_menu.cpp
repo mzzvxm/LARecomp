@@ -1187,6 +1187,11 @@ constexpr const char* kLiveBrowserKey = "PM_RxServerBrowserLive";
 std::atomic<uint32_t> g_live_state{0};
 std::atomic<uint32_t> g_lan_browser{0};
 std::atomic<uint32_t> g_live_browser{0};
+// FRIENDS rows (online/friends/friends_ui.h), beside the SERVER BROWSER ones.
+constexpr const char* kLanFriendsKey = "PM_RxFriendsLan";
+constexpr const char* kLiveFriendsKey = "PM_RxFriendsLive";
+std::atomic<uint32_t> g_lan_friends{0};
+std::atomic<uint32_t> g_live_friends{0};
 std::atomic<bool> g_lan_items_added{false};
 // The highlight is in the SYSTEM LINK menu: a row of it was the last state
 // activated (activation follows the highlight). Keeps the online pop-up up.
@@ -1243,6 +1248,11 @@ void EnsureLanOnlineItems() {
         GuestAppendMenuItem(lan, row);
         g_lan_browser.store(row, std::memory_order_relaxed);
     }
+    if (const uint32_t row = CreateNewMenuState(kLanFriendsKey)) {
+        EnsureStringTableText(kLanFriendsKey, "FRIENDS");
+        GuestAppendMenuItem(lan, row);
+        g_lan_friends.store(row, std::memory_order_relaxed);
+    }
     const uint32_t live_name = AllocGuestString(kLiveMenuName);
     const uint32_t live = live_name ? CallGuestFn2(kFindStateByNameFn, engine, live_name) : 0;
     if (!live) {
@@ -1255,6 +1265,11 @@ void EnsureLanOnlineItems() {
         GuestAppendMenuItem(live, row);
         g_live_browser.store(row, std::memory_order_relaxed);
         g_live_state.store(live, std::memory_order_relaxed);
+        if (const uint32_t friends = CreateNewMenuState(kLiveFriendsKey)) {
+            EnsureStringTableText(kLiveFriendsKey, "FRIENDS");
+            GuestAppendMenuItem(live, friends);
+            g_live_friends.store(friends, std::memory_order_relaxed);
+        }
         MC_INFO("[online] SERVER BROWSER rows added (SYSTEM LINK, XBOX LIVE 0x{:08X})", live);
     }
 }
@@ -1298,11 +1313,6 @@ uint32_t LanMovie(uint32_t lan) {
     const uint32_t ui = ReadGuestBE32(kVHSMGlobal);
     const uint32_t mgr = ui ? ReadGuestBE32(ui + 0x34) : 0;
     const uint32_t holder = mgr ? ReadGuestBE32(mgr + 0x40710) : 0;
-// FRIENDS rows (online/friends/friends_ui.h), beside the SERVER BROWSER ones.
-constexpr const char* kLanFriendsKey = "PM_RxFriendsLan";
-constexpr const char* kLiveFriendsKey = "PM_RxFriendsLive";
-std::atomic<uint32_t> g_lan_friends{0};
-std::atomic<uint32_t> g_live_friends{0};
     return holder ? ReadGuestBE32(holder + 0x38) : 0;
 }
 
@@ -1359,11 +1369,6 @@ void LanOnlineTick() {
     const int checked = LanOnlineChecked() ? 1 : 0;
     if (g_lan_drawn_checked < 0 || checked == g_lan_drawn_checked) return;
     if (SteadyMs() - g_lan_redraw_ms < 500) return;
-    if (const uint32_t row = CreateNewMenuState(kLanFriendsKey)) {
-        EnsureStringTableText(kLanFriendsKey, "FRIENDS");
-        GuestAppendMenuItem(lan, row);
-        g_lan_friends.store(row, std::memory_order_relaxed);
-    }
     g_lan_drawn_checked = checked;
     RefreshLanPopup();
 }
@@ -1376,11 +1381,6 @@ int LanguageIndexFromCvar() {
     std::string v = CvarGet("language");
     for (int i = 0; i < kNumLangs; ++i)
         if (v == kLangVals[i])
-        if (const uint32_t friends = CreateNewMenuState(kLiveFriendsKey)) {
-            EnsureStringTableText(kLiveFriendsKey, "FRIENDS");
-            GuestAppendMenuItem(live, friends);
-            g_live_friends.store(friends, std::memory_order_relaxed);
-        }
             return kLangIndex[i] == kPtIndex && !PortugueseAvailable() ? -1 : kLangIndex[i];
     return -1;
 }
@@ -5867,6 +5867,14 @@ bool Hook_LanAccept(PPCRegister& r30, PPCRegister& r28) {
             CallGuestFn1(kPlaySoundFn, sound);
         return true;
     }
+    const uint32_t friends = (menu == lan ? g_lan_friends : g_live_friends).load(std::memory_order_relaxed);
+    if (friends && child == friends) {
+        MC_INFO("[online] FRIENDS from the {} menu", menu == lan ? "SYSTEM LINK" : "XBOX LIVE");
+        larecomp::FriendsWindowOpen();
+        if (const uint32_t sound = ReadGuestBE32(kMenuSelectSound))
+            CallGuestFn1(kPlaySoundFn, sound);
+        return true;
+    }
     if (menu != lan) return false;
     MC_INFO("[online] A in SYSTEM LINK on row {} (0x{:08X}{})", row, child,
             child && child == online ? ", ONLINE" : "");
@@ -5978,14 +5986,6 @@ void PauseMenuLeaveSubmenu() {
          form = larecomp::ui::TopmostOurForm()) {
         larecomp::ui::CloseForm(form);
         ++closed;
-    }
-    const uint32_t friends = (menu == lan ? g_lan_friends : g_live_friends).load(std::memory_order_relaxed);
-    if (friends && child == friends) {
-        MC_INFO("[online] FRIENDS from the {} menu", menu == lan ? "SYSTEM LINK" : "XBOX LIVE");
-        larecomp::FriendsWindowOpen();
-        if (const uint32_t sound = ReadGuestBE32(kMenuSelectSound))
-            CallGuestFn1(kPlaySoundFn, sound);
-        return true;
     }
     if (!closed) return;
     MC_INFO("[pause-menu] {} menu(s) of ours closed without a B press", closed);
