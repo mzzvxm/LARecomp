@@ -115,6 +115,10 @@ endif()
 set_source_files_properties(thirdparty/libmspack/libmspack/mspack/lzxd.c PROPERTIES HEADER_FILE_ONLY ON)
 include(setup-stage.cmake)
 set_target_properties(larecomp_mspack PROPERTIES LINKER_LANGUAGE CXX)
+if(fixture_mingw)
+    include(symtab-stage.cmake)
+    set_target_properties(larecomp_symtab_tool PROPERTIES LINKER_LANGUAGE CXX)
+endif()
 include(game-stage.cmake)
 include(exe-wiring.cmake)
 set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/lfg/describe_json.cpp" PROPERTIES HEADER_FILE_ONLY ON)
@@ -272,6 +276,12 @@ def prepare_tree(source, deps):
     assert header and definition, 'CMakeLists.txt no longer hands min_launcher to the settings-ui.json and machine.json writers'
     assert 'machine_facts.cpp' in definition.group(0)
     write(source / 'exe-wiring.cmake', header.group(0) + definition.group(0) + WIRING_REPORT)
+    # The MinGW build's names file (larecomp.exe.sym): the program that writes it and the line that stages it, as they are.
+    symtab = re.search(r'^ *if\(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY\)\n *add_executable\(larecomp_symtab_tool .*?^ *endif\(\)\n',
+                       cmakelists, re.M | re.S)
+    assert symtab and 'larecomp_stage(larecomp' in symtab.group(0), 'CMakeLists.txt no longer builds and stages larecomp.exe.sym'
+    write(source / 'symtab-stage.cmake', symtab.group(0))
+    write(source / 'src/crash_symtab_tool.cpp')
     write(source / 'CMakeLists.txt', FIXTURE)
 
 
@@ -281,7 +291,7 @@ def configure(cmake, source, output, *, windows, mingw=False, gpu=True, full=Fal
     write(output / 'copies.txt', '')
     log = run([cmake, '-S', str(source), '-B', str(output), '-G', 'Ninja',
                f'-Dfixture_windows={int(windows)}', f'-Dfixture_gpu={int(gpu)}',
-               f'-Dfixture_full={int(full)}', f'-Dfixture_exports={int(exports)}',
+               f'-Dfixture_full={int(full)}', f'-Dfixture_exports={int(exports)}', f'-Dfixture_mingw={int(mingw)}',
                '-Dfixture_suffix=' + ('.exe' if windows else ''),
                '-Dfixture_lib_prefix=' + ('lib' if mingw or not windows else ''),
                '-Dfixture_lib_suffix=' + ('.dll' if windows else '.so'), *options], error=error)
@@ -416,6 +426,12 @@ def check_runtime(cmake, source, out, *, windows, mingw=False, gpu=True, full=Fa
     assert 'assets/**' not in stage and 'assets/default.xex' not in stage
     assert stage['gamecontrollerdb.txt']['required']
     assert stage['install-manifest.json']['required']
+    # The MinGW build writes larecomp.exe.sym beside the executable, and the manifest lists it (not required: a build without the tool has none).
+    # The build check and the smoke read the build folder, so only this notices a manifest that leaves it out and players get no names.
+    if mingw:
+        assert stage['larecomp.exe.sym'] == {'from': 'larecomp.exe.sym', 'to': 'larecomp.exe.sym', 'kind': 'other', 'required': False}
+    else:
+        assert not [name for name in stage if name.endswith('.sym')]
     assert ('D3D12/**' in stage) == windows
     assert ('keycaps/**' in stage) != windows
     assert ('D3D12/libdxcompiler.so' in stage) != windows
@@ -1013,6 +1029,11 @@ MUTATIONS = (
     ('cmake/InstallManifest.cmake', '        set(${out} "" PARENT_SCOPE)\n        return()', '        set(${out} "1.0.0" PARENT_SCOPE)\n        return()'),
     ('cmake/InstallManifest.cmake', 'if(NOT "${min_launcher}" STREQUAL "")', 'if(min_launcher)'),
     ('setup-stage.cmake', 'larecomp_recipe_min_launcher(LARECOMP_MIN_LAUNCHER)', ''),
+    # The names file of the MinGW build: the manifest drops it, lists it under another name, or requires it.
+    ('symtab-stage.cmake', 'larecomp_stage(larecomp "$<TARGET_FILE_NAME:larecomp>.sym" other OPTIONAL)', ''),
+    ('symtab-stage.cmake', '"$<TARGET_FILE_NAME:larecomp>.sym" other', '"$<TARGET_FILE_NAME:larecomp>.names" other'),
+    ('symtab-stage.cmake', '.sym" other OPTIONAL)', '.sym" other)'),
+    ('symtab-stage.cmake', '.sym" other OPTIONAL)', '.sym" data OPTIONAL)'),
     ('exe-wiring.cmake', 'set(GX_MIN_LAUNCHER "${LARECOMP_MIN_LAUNCHER}")', 'set(GX_MIN_LAUNCHER "")'),
     ('exe-wiring.cmake', '"LARECOMP_MIN_LAUNCHER=\\"${LARECOMP_MIN_LAUNCHER}\\""', '"LARECOMP_MIN_LAUNCHER=\\"1.0.0\\""'),
     ('exe-wiring.cmake', 'if(NOT "${LARECOMP_MIN_LAUNCHER}" STREQUAL "")', 'if(TRUE)'),
