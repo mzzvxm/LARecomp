@@ -23,7 +23,7 @@
 //   dt dt_unscaled time_scale frame_ctr capture_update clock_total clock_game mode_timer
 //                             the engine timer: the step the game takes (after the time scale), before it, the scale, the
 //                             engine and capture update counters, the two float clocks, the seconds since the mode loaded
-//   rng rng_* hour weather paused live traffic_count traffic_positions ped_count ped_positions
+//   rng rng_* hour weather paused scene_pause_owned live traffic_count traffic_positions ped_count ped_positions
 //                             SIM low word and other generator words, then hour (-1: not up), weather index, paused and free roam
 //                             live; ambient and pedestrian positions are semicolon-separated guest object id and x:y:z records
 //   p_ok p_m0..p_m14 p_speed  the player's racer: the live world matrix, rows right, up, back, position (the fourth word of each
@@ -136,7 +136,7 @@ struct Sample {
     ScriptGenerators script;
     float hour = 0;
     int32_t weather = 0;  // -1: not up
-    uint32_t paused = 0, live = 0;
+    uint32_t paused = 0, scene_pause_owned = 0, live = 0;
     std::vector<WorldPositionSample> traffic_positions;  // live moving and parked ambient cars
     std::vector<WorldPositionSample> pedestrian_positions;
     // the player
