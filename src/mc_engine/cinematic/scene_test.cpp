@@ -951,8 +951,9 @@ void TestPauseControl() {
         Check(manager && scene_lease.Owns(), std::string(exit) + " holds after load");
         TransitionSceneHold(state, SceneHoldTransition::kSeek, false, true, 0, reconcile);
         Check(manager && queued == WorldPauseRequest::kNone, std::string(exit) + " stays paused on seek");
-        ReleaseScenePauseForStandDown(scene_lease, manager, menu, send, true);
-        TransitionSceneHold(state, SceneHoldTransition::kRestart, true, true, 0, reconcile);
+        RestartSceneHold(state, true, [&](bool keep_pause) {
+            ReleaseScenePauseForStandDown(scene_lease, manager, menu, send, keep_pause);
+        }, reconcile);
         Check(manager && queued == WorldPauseRequest::kNone, std::string(exit) + " stays paused on restart");
         TransitionSceneHold(state, SceneHoldTransition::kHold, false, true, 0, reconcile);
         pump();
