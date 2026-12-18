@@ -1437,7 +1437,9 @@ SceneCaptureResets ConsumeSceneCaptureResets() {
     return std::exchange(g.capture_resets, {});
 }
 
-void ServiceScenePause() {
+struct ScenePauseServiced {};
+
+ScenePauseServiced ServiceScenePause() {
     uint8_t* base = Membase();
     const uint32_t manager = base ? R32(base, kPauseStatePtr) : 0;
     if (manager) {
@@ -1451,9 +1453,10 @@ void ServiceScenePause() {
                                      [&](WorldPauseRequest request) { return DispatchWorldPauseRequest(request, base); });
         }
     }
+    return {};
 }
 
-void TickSceneBody() {
+void TickSceneBody(ScenePauseServiced) {
     scenery::SetUpdateTime(scenery::kGameTime);
     statelog::Tick();  // the per-update state log (mcla_state_log or a scene's `statelog on`): the row is the state after the update before; one string test when off
 #if defined(LARECOMP_HAS_GPU)
@@ -1499,8 +1502,7 @@ void TickSceneBody() {
 }
 
 void TickScene() {
-    ServiceScenePause();
-    TickSceneBody();
+    TickSceneBody(ServiceScenePause());
 }
 
 SceneState CurrentSceneState() {
