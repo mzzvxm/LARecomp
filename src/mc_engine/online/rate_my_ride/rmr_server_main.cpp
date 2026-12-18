@@ -38,6 +38,7 @@
 #include "../bind_address.h"
 #include "../leaderboards/lb_protocol.h"
 #include "../leaderboards/lb_store.h"
+#include "../log_address.h"
 #include "rmr_net.h"
 #include "rmr_protocol.h"
 #include "rmr_store.h"
@@ -90,6 +91,7 @@ std::filesystem::path ExeDir(const char* argv0) {
 int main(int argc, char** argv) {
   uint16_t port = rmr::kDefaultPort;
   const char* bind_option = nullptr;
+  bool log_full_addresses = false;
   std::filesystem::path data = ExeDir(argv[0]) / "rmr_data";
 
   for (int i = 1; i < argc; ++i) {
@@ -107,8 +109,11 @@ int main(int argc, char** argv) {
       bind_option = argv[i] + 7;
     } else if ((arg == "--data" || arg == "-d") && i + 1 < argc) {
       data = argv[++i];
+    } else if (arg == "--log-full-addresses") {
+      log_full_addresses = true;
     } else if (arg == "--help" || arg == "-h") {
-      std::printf("usage: %s [--port %u] [--bind <ip>] [--data <dir>]\n", argv[0], rmr::kDefaultPort);
+      std::printf("usage: %s [--port %u] [--bind <ip>] [--data <dir>] [--log-full-addresses]\n", argv[0], rmr::kDefaultPort);
+      std::printf("Client addresses are masked by default; --log-full-addresses enables full logging.\n");
       return 0;
     } else {
       std::fprintf(stderr, "unknown argument '%s' (try --help)\n", arg.c_str());
@@ -138,12 +143,12 @@ int main(int argc, char** argv) {
   }
   store.AttachBoards(&boards);
   Log("Rate My Ride server on TCP " + std::to_string(port) + ", data in " + data.string());
-  Log("bind: " + bind_to.text + (bind_to.any ? " (every interface)" : bind_to.loopback ? " (this machine only)" : "") +
+  Log("bind: " + larecomp::online::LogAddress(bind_to.text, log_full_addresses) + (bind_to.any ? " (every interface)" : bind_to.loopback ? " (this machine only)" : "") +
       ", from " + bind_to.source);
   Log(store.Summary());
   Log(boards.Summary());
 
-  auto handler = [&store, &boards](const rmr::net::HttpRequest& req, rmr::net::HttpResponse& resp) {
+  auto handler = [&store, &boards, log_full_addresses](const rmr::net::HttpRequest& req, rmr::net::HttpResponse& resp) {
     if (req.path == lb::kHttpPath) {
       if (req.method == "GET") {
         const std::string text = "Leaderboards: " + boards.Summary() + "\n";
@@ -157,7 +162,7 @@ int main(int argc, char** argv) {
       }
       std::string line;
       resp.body = boards.HandleWire(req.body, &line);
-      Log(req.peer + "  lb " + line);
+      Log(larecomp::online::LogAddress(req.peer, log_full_addresses) + "  lb " + line);
       return;
     }
     if (req.path != rmr::kHttpPath) {
@@ -176,11 +181,11 @@ int main(int argc, char** argv) {
     }
     std::string line;
     resp.body = store.HandleWire(req.body, &line);
-    Log(req.peer + "  " + line);
+    Log(larecomp::online::LogAddress(req.peer, log_full_addresses) + "  " + line);
   };
 
   if (!rmr::net::Serve(port, handler, g_stop, &error, bind_to.host_order)) {
-    std::fprintf(stderr, "%s\n", error.c_str());
+    std::fprintf(stderr, "%s\n", log_full_addresses ? error.c_str() : "cannot start HTTP listener");
     return 1;
   }
   Log("stopped (" + store.Summary() + "; " + boards.Summary() + ")");

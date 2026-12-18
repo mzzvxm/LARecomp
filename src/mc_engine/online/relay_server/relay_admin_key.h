@@ -1,0 +1,168 @@
+#pragma once
+
+#include <cstdint>
+#include <cerrno>
+#include <filesystem>
+#include <random>
+#include <string>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <aclapi.h>
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
+namespace larecomp::online {
+
+inline bool ValidAdminKey(const std::string& key) {
+  if (key.size() != 32) return false;
+  for (char c : key)
+    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+  return true;
+}
+
+inline std::string NewAdminKey() {
+  std::random_device random;
+  constexpr char hex[] = "0123456789abcdef";
+  std::string key;
+  for (int i = 0; i < 16; ++i) {
+    const uint8_t b = static_cast<uint8_t>(random());
+    key += hex[b >> 4];
+    key += hex[b & 15];
+  }
+  return key;
+}
+
+#ifdef _WIN32
+// Resolve security APIs at runtime so the standalone server needs no extra
+// linker option on either the MSVC or MinGW toolchain.
+struct AdminSecurity {
+  HMODULE library = LoadLibraryW(L"advapi32.dll");
+  decltype(&::OpenProcessToken) open_token = nullptr;
+  decltype(&::GetTokenInformation) token_info = nullptr;
+  decltype(&::GetLengthSid) sid_length = nullptr;
+  decltype(&::EqualSid) equal_sid = nullptr;
+  decltype(&::InitializeAcl) init_acl = nullptr;
+  decltype(&::AddAccessAllowedAce) add_ace = nullptr;
+  decltype(&::InitializeSecurityDescriptor) init_descriptor = nullptr;
+  decltype(&::SetSecurityDescriptorOwner) set_owner = nullptr;
+  decltype(&::SetSecurityDescriptorDacl) set_dacl = nullptr;
+  decltype(&::SetSecurityDescriptorControl) set_control = nullptr;
+  decltype(&::GetSecurityInfo) get_security = nullptr;
+  decltype(&::SetSecurityInfo) set_security = nullptr;
+  AdminSecurity() {
+    if (!library) return;
+#define LAR_SECURITY_API(field, name) field = reinterpret_cast<decltype(field)>(GetProcAddress(library, name))
+    LAR_SECURITY_API(open_token, "OpenProcessToken");
+    LAR_SECURITY_API(token_info, "GetTokenInformation");
+    LAR_SECURITY_API(sid_length, "GetLengthSid");
+    LAR_SECURITY_API(equal_sid, "EqualSid");
+    LAR_SECURITY_API(init_acl, "InitializeAcl");
+    LAR_SECURITY_API(add_ace, "AddAccessAllowedAce");
+    LAR_SECURITY_API(init_descriptor, "InitializeSecurityDescriptor");
+    LAR_SECURITY_API(set_owner, "SetSecurityDescriptorOwner");
+    LAR_SECURITY_API(set_dacl, "SetSecurityDescriptorDacl");
+    LAR_SECURITY_API(set_control, "SetSecurityDescriptorControl");
+    LAR_SECURITY_API(get_security, "GetSecurityInfo");
+    LAR_SECURITY_API(set_security, "SetSecurityInfo");
+#undef LAR_SECURITY_API
+  }
+  ~AdminSecurity() { if (library) FreeLibrary(library); }
+  bool Ready() const {
+    return open_token && token_info && sid_length && equal_sid && init_acl && add_ace &&
+           init_descriptor && set_owner && set_dacl && set_control && get_security && set_security;
+  }
+};
+#endif
+
+inline bool LoadOrCreateAdminKey(const std::filesystem::path& path, std::string& key) {
+#ifdef _WIN32
+  AdminSecurity api;
+  if (!api.Ready()) return false;
+  HANDLE token = nullptr;
+  if (!api.open_token(GetCurrentProcess(), TOKEN_QUERY, &token)) return false;
+  DWORD needed = 0;
+  api.token_info(token, TokenUser, nullptr, 0, &needed);
+  std::vector<uint8_t> token_data(needed);
+  const bool got_user = needed && api.token_info(token, TokenUser, token_data.data(), needed, &needed);
+  CloseHandle(token);
+  if (!got_user) return false;
+  PSID sid = reinterpret_cast<TOKEN_USER*>(token_data.data())->User.Sid;
+  const DWORD acl_size = sizeof(ACL) + sizeof(ACCESS_ALLOWED_ACE) - sizeof(DWORD) + api.sid_length(sid);
+  std::vector<uint8_t> acl_data(acl_size);
+  PACL acl = reinterpret_cast<PACL>(acl_data.data());
+  SECURITY_DESCRIPTOR descriptor;
+  if (!api.init_acl(acl, acl_size, ACL_REVISION) ||
+      !api.add_ace(acl, ACL_REVISION, FILE_ALL_ACCESS, sid) ||
+      !api.init_descriptor(&descriptor, SECURITY_DESCRIPTOR_REVISION) ||
+      !api.set_owner(&descriptor, sid, FALSE) || !api.set_dacl(&descriptor, TRUE, acl, FALSE) ||
+      !api.set_control(&descriptor, SE_DACL_PROTECTED, SE_DACL_PROTECTED)) return false;
+  SECURITY_ATTRIBUTES attrs{sizeof(attrs), &descriptor, FALSE};
+  HANDLE file = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE | READ_CONTROL | WRITE_DAC,
+                            0, &attrs, CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  bool created = file != INVALID_HANDLE_VALUE;
+  if (!created && (GetLastError() == ERROR_FILE_EXISTS || GetLastError() == ERROR_ALREADY_EXISTS))
+    file = CreateFileW(path.c_str(), GENERIC_READ | READ_CONTROL | WRITE_DAC, 0, nullptr, OPEN_EXISTING,
+                       FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  if (file == INVALID_HANDLE_VALUE) return false;
+  FILE_ATTRIBUTE_TAG_INFO info{};
+  PSID owner = nullptr;
+  PSECURITY_DESCRIPTOR existing = nullptr;
+  bool ok = GetFileInformationByHandleEx(file, FileAttributeTagInfo, &info, sizeof(info)) &&
+            !(info.FileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) &&
+            api.get_security(file, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr,
+                             nullptr, &existing) == ERROR_SUCCESS && owner && api.equal_sid(owner, sid) &&
+            api.set_security(file, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                             nullptr, nullptr, acl, nullptr) == ERROR_SUCCESS;
+  if (existing) LocalFree(existing);
+  if (ok && created) {
+    try { key = NewAdminKey(); } catch (...) { ok = false; }
+    const std::string text = key + "\n";
+    DWORD written = 0;
+    ok = ok && WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) &&
+         written == text.size() && FlushFileBuffers(file);
+  } else if (ok) {
+    char bytes[34]{};
+    DWORD read = 0;
+    ok = ReadFile(file, bytes, sizeof(bytes), &read, nullptr) && read == 33 && bytes[32] == '\n';
+    if (ok) key.assign(bytes, 32);
+  }
+  CloseHandle(file);
+  if (!ok && created) DeleteFileW(path.c_str());
+#else
+  int file = open(path.c_str(), O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+  bool created = file >= 0;
+  if (!created && errno == EEXIST) file = open(path.c_str(), O_RDONLY | O_NOFOLLOW);
+  if (file < 0) return false;
+  struct stat st{};
+  bool ok = fstat(file, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() && fchmod(file, 0600) == 0;
+  if (ok && created) {
+    try { key = NewAdminKey(); } catch (...) { ok = false; }
+    const std::string text = key + "\n";
+    size_t offset = 0;
+    while (ok && offset < text.size()) {
+      const ssize_t n = write(file, text.data() + offset, text.size() - offset);
+      if (n <= 0) { ok = false; break; }
+      offset += static_cast<size_t>(n);
+    }
+    ok = ok && fsync(file) == 0;
+  } else if (ok) {
+    char bytes[34]{};
+    const ssize_t n = read(file, bytes, sizeof(bytes));
+    ok = n == 33 && bytes[32] == '\n';
+    if (ok) key.assign(bytes, 32);
+  }
+  if (close(file) != 0) ok = false;
+  if (!ok && created) unlink(path.c_str());
+#endif
+  return ok && ValidAdminKey(key);
+}
+
+}  // namespace larecomp::online

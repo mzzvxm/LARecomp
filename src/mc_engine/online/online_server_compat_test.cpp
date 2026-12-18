@@ -1,0 +1,152 @@
+// Standalone, from this folder: clang++ -std=c++20 -pthread online_server_compat_test.cpp
+// master_server/identity_registry.cpp rate_my_ride/rmr_net.cpp rate_my_ride/rmr_protocol.cpp
+// rate_my_ride/rmr_store.cpp leaderboards/lb_protocol.cpp leaderboards/lb_store.cpp
+// tournament_schedule.cpp tournament_awards.cpp ../../../thirdparty/monocypher/monocypher.c
+// -o online_server_compat_test  (Windows: link ws2_32 instead of -pthread).
+#include <cstring>
+#include <string>
+#ifdef _WIN32
+#include <winsock2.h>
+#include <windows.h>
+static std::string g_test_module;
+static DWORD WINAPI TestModuleName(HMODULE, LPSTR buffer, DWORD size) {
+  if (g_test_module.size() >= size) return 0;
+  std::memcpy(buffer, g_test_module.c_str(), g_test_module.size() + 1);
+  return static_cast<DWORD>(g_test_module.size());
+}
+#define GetModuleFileNameA TestModuleName
+#endif
+#define main larecomp_master_program_main
+#include "master_server/master_server_main.cpp"
+#undef main
+#ifdef _WIN32
+#undef GetModuleFileNameA
+#endif
+
+#include "leaderboards/lb_store.h"
+#include "rate_my_ride/rmr_store.h"
+#include <filesystem>
+
+namespace fs = std::filesystem;
+
+static uint16_t FreePort() {
+  socket_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (s == INVALID_SOCKET) return 0;
+  sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(0x7f000001);
+  socklen_t size = sizeof(addr);
+  const bool ok = bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0 &&
+                  getsockname(s, reinterpret_cast<sockaddr*>(&addr), &size) == 0;
+  MASTER_CLOSESOCK(s);
+  return ok ? ntohs(addr.sin_port) : 0;
+}
+
+int main() {
+  std::setvbuf(stdout, nullptr, _IONBF, 0);
+#ifdef _WIN32
+  WSADATA wsa;
+  if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 1;
+#endif
+  int failures = 0;
+  auto check = [&](bool ok, const char* name) {
+    if (!ok) { std::printf("FAIL: %s\n", name); ++failures; }
+  };
+  const fs::path dir = fs::temp_directory_path() /
+      ("larecomp_server_compat_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  fs::create_directories(dir);
+  const std::string module = (dir / "master.exe").string();
+#ifdef _WIN32
+  g_test_module = module;
+#endif
+  const uint16_t master_port = FreePort();
+  uint16_t ride_port = FreePort();
+  for (int i = 0; i < 10 && ride_port == master_port; ++i) ride_port = FreePort();
+  if (!master_port || !ride_port || master_port == ride_port) return 1;
+  std::string port_text = std::to_string(master_port);
+  std::string bind = "127.0.0.1";
+  char port_flag[] = "--port", bind_flag[] = "--bind";
+  char* args[] = {const_cast<char*>(module.c_str()), port_flag, port_text.data(), bind_flag, bind.data()};
+  std::atomic<int> master_result{-1};
+  g_stop = false;
+  std::thread master([&] { master_result = larecomp_master_program_main(5, args); });
+
+  rmr::Store rides(dir / "rides");
+  lb::Store boards(dir / "boards");
+  std::string error;
+  const bool opened = rides.Open(&error) && boards.Open(&error);
+  check(opened, "open synthetic stores");
+  rides.AttachBoards(&boards);
+  std::atomic<bool> ride_stop{false};
+  std::thread ride_server([&] {
+    rmr::net::Serve(ride_port, [&](const auto& req, auto& resp) {
+      if (req.path == rmr::kHttpPath) resp.body = rides.HandleWire(req.body);
+      else if (req.path == lb::kHttpPath) resp.body = boards.HandleWire(req.body);
+      else resp.status = 404;
+    }, ride_stop, &error, 0x7f000001);
+  });
+  auto post = [](uint16_t port, const char* path, const std::vector<uint8_t>& bytes) {
+    return rmr::net::Post("127.0.0.1", port, path, bytes, 500, 2000);
+  };
+  rmr::net::PostResult list;
+  for (int i = 0; i < 100; ++i) {
+    list = post(master_port, "/servers", {});
+    if (list.transport_ok) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  check(list.transport_ok && list.status == 200 && list.body.empty(), "game HTTP client reads master list");
+  rmr::Request upload;
+  upload.op = rmr::Op::kUpload; upload.gamertag = "Driver"; upload.files = {{1, 2, 3}};
+  rmr::net::PostResult uploaded;
+  for (int i = 0; i < 100; ++i) {
+    uploaded = post(ride_port, rmr::kHttpPath, rmr::EncodeRequest(upload));
+    if (uploaded.transport_ok) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  rmr::Response ride;
+  check(uploaded.status == 200 && rmr::DecodeResponse(uploaded.body, ride) &&
+            ride.err == rmr::kOk && ride.records.size() == 1, "game codec uploads a ride");
+  rmr::Request rate;
+  rate.op = rmr::Op::kRate; rate.token[0] = 1; rate.rating = 8;
+  rate.record_id = ride.records.empty() ? 0 : ride.records[0].id;
+  auto rated = post(ride_port, rmr::kHttpPath, rmr::EncodeRequest(rate));
+  rmr::Response rating;
+  check(rated.status == 200 && rmr::DecodeResponse(rated.body, rating) && rating.err == rmr::kOk &&
+            rating.num_ratings == 1, "game codec rates a ride");
+  lb::Request write;
+  write.op = lb::Op::kWrite; write.view = 1; write.gamertag = "Driver";
+  write.columns = {{lb::kAttrRating, lb::kTypeInt64, lb::kAggLast, 123}};
+  auto written = post(ride_port, lb::kHttpPath, lb::EncodeRequest(write));
+  lb::Response board;
+  check(written.status == 200 && lb::DecodeResponse(written.body, board) && board.err == lb::kOk,
+        "game codec writes leaderboard");
+  lb::Request read;
+  read.op = lb::Op::kByRank; read.view = 1; read.count = 1;
+  auto fetched = post(ride_port, lb::kHttpPath, lb::EncodeRequest(read));
+  check(fetched.status == 200 && lb::DecodeResponse(fetched.body, board) && board.err == lb::kOk &&
+            board.rows.size() == 1 && board.rows[0].rating == 123, "game codec reads leaderboard");
+  lb::Request fill = write;
+  fill.columns.clear();
+  for (uint16_t attr = 1; attr <= 63; ++attr)
+    fill.columns.push_back({attr, lb::kTypeInt64, lb::kAggLast, attr});
+  auto filled = post(ride_port, lb::kHttpPath, lb::EncodeRequest(fill));
+  check(filled.status == 200 && lb::DecodeResponse(filled.body, board) && board.err == lb::kOk,
+        "game codec fills leaderboard row");
+  lb::Request overflow = write;
+  overflow.columns = {{lb::kAttrRating, lb::kTypeInt64, lb::kAggLast, 999},
+                      {64, lb::kTypeInt64, lb::kAggLast, 1}};
+  auto refused = post(ride_port, lb::kHttpPath, lb::EncodeRequest(overflow));
+  check(refused.status == 200 && lb::DecodeResponse(refused.body, board) &&
+            board.err == lb::kInvalidArgs, "overfull write returns a protocol error over HTTP 200");
+  fetched = post(ride_port, lb::kHttpPath, lb::EncodeRequest(read));
+  check(fetched.status == 200 && lb::DecodeResponse(fetched.body, board) &&
+            board.rows.size() == 1 && board.rows[0].rating == 123,
+        "refused write leaves the leaderboard row unchanged");
+  ride_stop = true;
+  g_stop = true;
+  g_resolve_cv.notify_all();
+  ride_server.join();
+  master.join();
+  check(master_result == 0 && error.empty(), "servers shut down cleanly");
+  fs::remove_all(dir);
+  std::printf("online client compatibility: %d failure(s)\n", failures);
+  return failures ? 1 : 0;
+}
