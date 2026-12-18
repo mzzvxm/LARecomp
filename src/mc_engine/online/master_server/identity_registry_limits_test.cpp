@@ -1,0 +1,70 @@
+#include "identity_display.h"
+#include "identity_registry.h"
+
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+
+namespace id = larecomp::identity;
+namespace fs = std::filesystem;
+
+static std::string Claim(id::Registry& registry, const id::KeyPair& key, const std::string& nick,
+                         const std::string& salt) {
+    const int64_t now = id::NowUnix();
+    const std::string pub = id::ToHex(key.pub, 32);
+    uint8_t sig[64];
+    id::Sign(sig, key, id::RequestMessage("claim", nick, pub, now, salt, ""));
+    return registry.Handle("op=claim\nnick=" + nick + "\npubkey=" + pub + "\ntime=" +
+                               std::to_string(now) + "\nsalt=" + salt + "\nsig=" +
+                               id::ToHex(sig, sizeof(sig)) + "\n", "127.0.0.1");
+}
+
+int main() {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    int failures = 0;
+    auto check = [&](bool ok, const char* name) {
+        if (!ok) { std::printf("FAIL: %s\n", name); ++failures; }
+    };
+    id::TicketBody body{};
+    std::puts("checking ticket and display");
+    std::memset(body.pubkey, 0xa5, sizeof(body.pubkey));
+    id::SetTicketNick(body, std::string(500, 'X'));
+    check(body.nick_len == id::kNickMax && body.nick[15] == 0 && body.pubkey[0] == 0xa5,
+          "ticket name is bounded and leaves the key intact");
+    check(id::CleanStoredDisplay("A\tB\nC\rD\x01\x7f" "EF") == "ABCDEF",
+          "stored display strips control characters");
+
+    const fs::path dir = fs::temp_directory_path() /
+        ("larecomp_identity_limits_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(dir);
+    std::puts("preparing registry");
+    uint8_t a[32] = {1}, b[32] = {2};
+    const auto owner = id::KeyPairFromSeed(a);
+    const auto visitor = id::KeyPairFromSeed(b);
+    {
+        std::ofstream db(dir / "identity_db.txt", std::ios::binary);
+        db << "player\tABC\x01" "DEFGHIJKLMNOPQRSTUVWXYZ\t" << id::ToHex(owner.pub, 32)
+           << "\t1\t" << id::NowUnix() << "\thash\t\t0\n";
+    }
+    id::Registry registry;
+    std::puts("opening registry");
+    id::RegistryConfig config;
+    config.dir = dir.string() + "/";
+    std::string error;
+    check(registry.Open(config, &error), "open registry");
+    std::puts("checking claims");
+    check(Claim(registry, visitor, "player", "0123456789ABCDEF").find("owner_nick=ABCDEFGHIJKLMNO\n") !=
+              std::string::npos, "loaded display is cleaned and capped");
+    check(Claim(registry, visitor, "another", "0123456789ABCDE0").find("status=ok\n") != std::string::npos,
+          "registration saves the loaded registry");
+    std::ifstream saved(dir / "identity_db.txt", std::ios::binary);
+    const std::string contents{std::istreambuf_iterator<char>(saved), {}};
+    saved.close();
+    check(contents.find("player\tABCDEFGHIJKLMNO\t") != std::string::npos &&
+              contents.find('\x01') == std::string::npos, "save preserves the cleaned display");
+    fs::remove_all(dir);
+    std::printf("identity registry limits: %d failure(s)\n", failures);
+    return failures ? 1 : 0;
+}
