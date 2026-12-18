@@ -397,6 +397,13 @@ void TestFallbacks() {
     Table without_io;
     CHECK(without_io.Open(Io{}, closed.bytes.size(), id, 0x3000) == Table::State::kNotATable);
 
+    // an open table asked through an Io with no read callback: no name, and no call of a null function
+    MemoryFile opened{made.file};
+    Table open_table;
+    CHECK(open_table.Open(IoOf(opened), opened.bytes.size(), id, 0x3000) == Table::State::kOpen);
+    CHECK(!open_table.Lookup(Io{}, 0x1100, text, sizeof(text), nullptr));
+    CHECK(open_table.Lookup(IoOf(opened), 0x1100, text, sizeof(text), nullptr));
+
     // every kind of damage in the header
     auto damaged = [&](auto change) {
         auto bytes = made.file;

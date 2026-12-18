@@ -1972,10 +1972,12 @@ else()
                     COMMENT "Writing the names of larecomp.exe's functions (larecomp.exe.sym)"
                     VERBATIM)
             endif()
-            # The line tables of the generated code (-gline-tables-only, from
-            # generated/rexglue.cmake) are 37 MB of the executable: split into
-            # larecomp.exe.debug beside it, as the MCLA fork does for mcla.exe.
-            # Nothing reads them at run time; llvm-symbolizer does, with the exe's address.
+            # What the strip below takes out of the executable is split into
+            # larecomp.exe.debug beside it, as the MCLA fork does for mcla.exe. In a player
+            # build (ThinLTO) that is 6.7 MB, 6.6 MB of it the COFF symbol table (the names
+            # larecomp.exe.sym above is made from) and 173 KB DWARF, 15 KB of that line
+            # tables: llvm-symbolizer can name an address from it, not give a file and line.
+            # Nothing reads it at run time.
             get_filename_component(_larecomp_compiler_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
             find_program(LARECOMP_OBJCOPY NAMES llvm-objcopy objcopy HINTS "${_larecomp_compiler_dir}")
             if(LARECOMP_OBJCOPY AND NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
