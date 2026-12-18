@@ -73,7 +73,7 @@ public:
 
     std::string IssueTicket(const Record& r, int64_t now) const;
     bool Expired(const Record& r, int64_t now) const;
-    void Save() const;
+    bool Save() const;
 
     mutable std::mutex mtx_;
     RegistryConfig config_;
