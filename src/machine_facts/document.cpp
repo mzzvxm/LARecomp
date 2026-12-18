@@ -332,7 +332,10 @@ std::string Serialize(const Facts& facts, bool probe, std::string_view written_u
       .Field("real_weather", facts.real_weather).Field("mouse_look", facts.mouse_look)
       .Field("wheel_ffb", facts.wheel_ffb).Field("frame_pacing_wake", facts.frame_pacing_wake)
       .EndObject().Key("cpu").BeginObject().Field("threads", facts.cpu_threads)
-      .Field("level", facts.cpu_level).EndObject().Key("build").BeginObject();
+      .Field("level", facts.cpu_level).Key("translated").BeginObject()
+      .Field("cpu", facts.cpu_translated).Key("features").BeginArray();
+  for (const auto& feature : facts.cpu_translated_features) out.String(feature);
+  out.EndArray().EndObject().EndObject().Key("build").BeginObject();
   Field(out, "rt_gi_update_built", gpu.gi_update);
   out.EndObject().Key("install").BeginObject();
   Field(out, "portuguese_text", facts.portuguese_text);
