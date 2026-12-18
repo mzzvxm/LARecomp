@@ -17,9 +17,10 @@
 
 #include "hooks.h"
 #include "hooks_internal.h"
-#include "crash_handler.h"
+#include "hang_report_os.h"
 #include "larecomp_log.h"
 #include "larecomp_guest.h"
+#include "stall_look.h"
 
 #if defined(LARECOMP_HAS_GPU)
 #include "gpu/cut_request.h"
@@ -54,6 +55,8 @@ static constexpr uint32_t kShadowPhaseBitsDefault = 0x65E0u;
 
 // Bumped once per frame from Patch_DeltaTimePre; read by the freeze watchdog.
 std::atomic<uint64_t> g_frame_heartbeat{0};
+// The operating system's id of the thread that bumps it (0 until the first frame): the thread the watchdog's thread report marks.
+std::atomic<uint32_t> g_frame_thread_id{0};
 
 // 0x823126A4: `bl sub_8230D988` inside the sun-cascade shadow phase (phase bit
 // 0x20) of sub_823120C8, with r3 already loaded from dword_8288D0A0.
@@ -373,7 +376,9 @@ void ApplyRenderPhaseMask() {
 // A hang leaves nothing in the log: no exception, no crash handler, just the
 // last line before it stopped. This bumps a counter every frame and a host
 // thread reports the guest's render state when the counter stalls, so the next
-// freeze says which render phase it died in instead of nothing at all.
+// freeze says which render phase it died in instead of nothing at all. At 6 s
+// and again at 12 s into a stall it also asks for a thread report (hang_report.h,
+// stall_look.h): where every thread is, with the thread that ticks the frame marked.
 //
 // renderer+356 is the phase bit sub_822E6408 was on when it stopped advancing.
 static constexpr uint32_t kPhaseCurrent = 356u;
@@ -382,6 +387,29 @@ struct FreezeWatchdogState {
     std::mutex mutex;
     bool stopped = false;
 };
+
+// The log's end of a stall look: one error line each, under one tag.
+class StallReportLog final : public larecomp::hangreport::Sink {
+public:
+    void Line(const char* text) override { LARECOMP_APP_ERROR("[Watchdog] thread report: {}", text); }
+};
+
+// Takes one look on a thread of its own, so the watchdog's thread (and StopFreezeWatchdog, which waits for its mutex) never waits for a report: the report holds its own
+// bounds (hang_report.h), and one that finds an earlier look still busy says so and does nothing else.
+static void StartStallLook(larecomp::stalllook::Look look, uint32_t watcher_tid) {
+    const uint32_t frame_tid = g_frame_thread_id.load(std::memory_order_relaxed);
+    try {
+        std::thread([look, frame_tid, watcher_tid] {
+            try {
+                static larecomp::Immortal<StallReportLog> sink;
+                larecomp::hangreport::RunInThisProcess(larecomp::stalllook::OptionsFor(look, frame_tid, watcher_tid), *sink);
+            } catch (...) {
+            }
+        }).detach();
+    } catch (...) {
+        LARECOMP_APP_ERROR("[Watchdog] thread report: its thread could not be started");
+    }
+}
 
 static FreezeWatchdogState& FreezeWatchdog() {
     static larecomp::Immortal<FreezeWatchdogState> state;
@@ -398,6 +426,7 @@ void StopFreezeWatchdog() {
 void StartFreezeWatchdog() {
     std::thread([] {
         auto& watchdog = FreezeWatchdog();
+        const uint32_t watcher_tid = larecomp::hangreport::CurrentThreadId();
         uint64_t last = 0;
         int stalled = 0;
         bool reported = false;
@@ -416,8 +445,8 @@ void StartFreezeWatchdog() {
             ++stalled;
             // Where every thread is, once the report below has been written and again if the frame is still stuck: two looks
             // that agree say a thread is blocked, two that differ say the process is running, only not drawing.
-            if (stalled == 6 || stalled == 12) {
-                LogAllThreadStacks(stalled == 6 ? "frame stalled, first look" : "frame still stalled, second look");
+            if (const auto look = larecomp::stalllook::LookDue(stalled); look != larecomp::stalllook::Look::kNone) {
+                StartStallLook(look, watcher_tid);
                 continue;
             }
             if (stalled < 5 || reported) continue;
@@ -447,6 +476,29 @@ void StartFreezeWatchdog() {
                                larecomp::cvar::GetFlagByName("perf_no_impostors"));
         }
     }).detach();
+}
+
+// The hidden setting mcla_stall_frame_seconds stops the frame on purpose, once, about 10 s after the first frame: this parks the thread that ticks the frame for that many
+// seconds, so the watchdog above has a stall to look at and the thread report has a known function to name. A named function that is never inlined.
+[[gnu::noinline]] static void ParkTheFrameOnPurpose(int seconds) {
+    LARECOMP_APP_WARN("[Watchdog] mcla_stall_frame_seconds: the frame stops here on purpose for {} s", seconds);
+    std::this_thread::sleep_for(std::chrono::seconds(seconds));
+    LARECOMP_APP_WARN("[Watchdog] mcla_stall_frame_seconds: the frame goes on");
+}
+
+void TickPlantedFrameStall() {
+    static bool done = false;
+    static std::chrono::steady_clock::time_point first_frame{};
+    if (done) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (first_frame == std::chrono::steady_clock::time_point{}) {
+        first_frame = now;
+        return;
+    }
+    if (now - first_frame < std::chrono::seconds(10)) return;
+    done = true;  // read once: the setting is a debug probe, not a switch
+    const int seconds = larecomp::settings::mcla_stall_frame_seconds.Get();
+    if (seconds > 0) ParkTheFrameOnPurpose(seconds);
 }
 
 // One-shot probe for the render phase switches. Prints, the first frame the

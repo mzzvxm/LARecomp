@@ -18,6 +18,9 @@
 #include <psapi.h>
 #include <tlhelp32.h>
 
+#include "context_unwind.h"
+#include "dbghelp_lock.h"
+
 #pragma comment(lib, "dbghelp.lib")  // MinGW links it by name in CMakeLists.txt
 #elif defined(__linux__)
 #include <dirent.h>
@@ -141,30 +144,8 @@ class WindowsOps final : public Ops {
     std::memset(&context, 0, sizeof(context));
     context.ContextFlags = CONTEXT_FULL;  // CONTEXT_CONTROL is not enough: the unwind restores callee-saved registers from the integer set
     if (!GetThreadContext(reinterpret_cast<HANDLE>(row.os), &context)) return false;
-    int n = 0;
-    // RtlLookupFunctionEntry and RtlVirtualUnwind read the modules' static unwind tables: the supported way to walk a suspended thread in this process (dbghelp
-    // takes a lock the target may hold).
-    while (n < kMaxFrames && context.Rip) {
-      // After the first frame Rip is a return address: the function that made the call is the one that holds the address before it (a call that ends its function
-      // would otherwise find the unwind data of the function behind it).
-      const DWORD64 lookup = n == 0 ? context.Rip : context.Rip - 1;
-      row.frames[n++] = context.Rip;
-      DWORD64 image_base = 0;
-      PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(lookup, &image_base, nullptr);
-      if (!function) {
-        // A function with no unwind data is a leaf that has not moved the stack pointer: its return address is at the top of the stack (the x64 convention). Only the
-        // first frame can be one; anywhere else the walk ends here.
-        if (n != 1) break;
-        context.Rip = *reinterpret_cast<const DWORD64*>(context.Rsp);  // a bad stack pointer faults here: the guard around Capture (guarded_call.h) ends the capture, the thread is resumed
-        context.Rsp += sizeof(DWORD64);
-        continue;
-      }
-      PVOID handler_data = nullptr;
-      DWORD64 establisher = 0;
-      const DWORD64 previous_sp = context.Rsp;
-      RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, context.Rip, function, &context, &handler_data, &establisher, nullptr);
-      if (context.Rsp <= previous_sp) break;  // the unwind data is wrong for this address: stop rather than spin
-    }
+    // The modules' static unwind tables (context_unwind.h): the supported way to walk a suspended thread in this process (dbghelp takes a lock the target may hold).
+    const int n = UnwindContext(context, row.frames, kMaxFrames);
     row.depth = static_cast<uint8_t>(n);
     return true;
 #else
@@ -181,7 +162,10 @@ class WindowsOps final : public Ops {
   }
 
   bool Symbolize(uint64_t addr, bool is_return, char* text, size_t cap) override {
-    // dbghelp is set up by the crash logger (SymInitialize at start); without it the call just fails.
+    // dbghelp is set up by the crash logger (SymInitialize at start); without it the call just fails. It is single-threaded, and the crash report owns it while it writes:
+    // a lookup that finds it taken gives up, so a crash during a report is written by itself.
+    std::unique_lock<OwnedMutex> gate(DbghelpMutex(), std::try_to_lock);
+    if (!gate.owns_lock()) return false;
     // A return address is looked up one byte earlier: a call that ends its function (a function that never returns) would otherwise name the function behind it.
     const uint64_t at = is_return ? addr - 1 : addr;
     alignas(SYMBOL_INFO) char buffer[sizeof(SYMBOL_INFO) + 256];
@@ -322,22 +306,28 @@ Ops& PlatformOps() {
 }
 
 namespace {
-// The report of this process and the Ops it runs on, once there is one: what RescueSuspendedThread looks at.
-std::atomic<Ops*> g_ops{nullptr};
+// The one report of this process, made the first time one runs and never freed (a capture or symbol thread that is stuck may write to it at any time), and reused by every
+// later run: what RescueSuspendedThread looks at. A run that starts while an earlier one is busy is refused by Run itself (hang_report.h TryBegin).
 std::atomic<Report*> g_report{nullptr};
+
+Report& ProcessReport() {
+  static Report* report = [] {
+    auto* made = new Report();
+    g_report.store(made, std::memory_order_release);
+    return made;
+  }();
+  return *report;
+}
 }  // namespace
 
 void RunInThisProcess(const Options& options, Sink& sink, Ops* ops) {
-  auto* report = new Report();  // never freed: a symbol worker that is stuck may still write to it
   Ops& use = ops ? *ops : PlatformOps();
-  g_ops.store(&use, std::memory_order_release);
-  g_report.store(report, std::memory_order_release);
-  Run(use, *report, options, sink);
+  Run(use, ProcessReport(), options, sink);
 }
 
 RescueResult RescueSuspendedThread() {
   Report* report = g_report.load(std::memory_order_acquire);
-  Ops* ops = g_ops.load(std::memory_order_acquire);
+  Ops* ops = report ? report->ops.load(std::memory_order_acquire) : nullptr;
   if (!report || !ops) return {};
   return ResumeSuspended(*ops, *report);
 }

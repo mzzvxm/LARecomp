@@ -1,27 +1,37 @@
 #pragma once
 //
-// The thread report of a hung close: when the close watchdog ends the process (larecomp_app.cpp, close_watchdog.h), the log says which thread was where.
+// The thread report: which thread of the process was where, for a hung close and for a frame that stopped advancing.
 //
-// WHY. The watchdog can end a session with status 124, and its log used to hold the renderer's stage and a phase name and nothing else: no thread, no stack,
-// and nobody to ask. A hang is a thread stuck in a wait, so the report lists every thread of the process with its name, its CPU time and a stack, and marks the
-// thread that runs the close (the main thread: App::Shutdown runs on it).
+// WHY. A hang is a thread stuck in a wait, and the log of one used to hold the renderer's stage and a phase name and nothing else: no thread, no stack, and nobody to ask. The
+// report lists every thread of the process with its name, its CPU time and a stack, and marks the thread the caller names (for the close: the main thread, which runs
+// App::Shutdown; for a stalled frame: the thread that ticks the frame). Two callers use it, with words of their own (Words):
+//   * the close watchdog, when it ends the process with status 124 (larecomp_app.cpp, close_watchdog.h): once, as the `before` hook of exitfast::EndAfterHang;
+//   * the frame stall watchdog (stall_look.h, render_phases.cpp): at 6 s and at 12 s into a stall, in a process that goes on, so it runs more than once.
 //
-// HOW IT RUNS. As the `before` hook of exitfast::EndAfterHang, on a thread of its own, never on the watcher (exit_fast.h: the watcher takes no lock a stuck thread
-// may hold). The helper waits for it at most close_watchdog.h's kReportWaitMs and then goes on with the flush hooks without it; the process ends after kEndWaitMs
-// whatever it is doing. A report that throws or, where the build has structured exceptions, faults ends only itself (guarded_call.h); one that is stuck (a lock the
-// stuck thread holds) costs the hooks that long and nothing else, and a thread it has left suspended is let go by ResumeSuspended before the hooks run. The report is
-// made in four steps, in this order, and the order is the safety:
+// HOW IT RUNS. On a thread of its own, never on a watcher (exit_fast.h: the watcher takes no lock a stuck thread may hold). The close's helper waits for it at most close_watchdog.h's
+// kReportWaitMs and then goes on with the flush hooks without it; the process ends after kEndWaitMs whatever it is doing. A report that throws or, where the build has structured
+// exceptions, faults ends only itself (guarded_call.h). The report is made in four steps, in this order, and the order is the safety:
 //   1. BEFORE ANY THREAD IS SUSPENDED, everything that allocates or locks: the thread list, each thread opened, its name (GetThreadDescription allocates), its CPU
-//      times, the module table. The report's memory is made now, once, in fixed arrays (kMaxThreads x kMaxFrames), and never freed.
-//   2. THE CAPTURE, one thread at a time, never two: Suspend, Capture (the registers, then the unwind into the thread's prepared array), Resume. Resume runs on
-//      every path (SuspendGuard: a thread that is not resumed would stay stopped while the report waits for a lock it holds). Between a suspend and its resume
-//      nothing is called but Capture: no allocation, no log line, no module lookup (the loader lock), no dbghelp, no clock. The threads of the close itself are
-//      not suspended: the report's own, the watcher, the helper that waits for the report and runs the hooks, and the rescue's. A budget (Options::capture_ms, counted
-//      from the first suspend) stops the capture from starting another thread, main first so it is never the one left out.
+//      times, the module table. The report's memory is made once, in fixed arrays (kMaxThreads x kMaxFrames), never freed, and reset at the start of each run.
+//   2. THE CAPTURE, one thread at a time, never two, on a capture thread of the report's own while the report's thread only waits: Suspend, Capture (the registers, then the
+//      unwind into the thread's prepared array), Resume. Resume runs on every path (SuspendGuard: a thread that is not resumed would stay stopped while the report waits for a lock
+//      it holds). Between a suspend and its resume nothing is called but Capture: no allocation, no log line, no module lookup (the loader lock), no dbghelp, no clock. The
+//      threads of the close itself are not suspended: the report's own, the watcher, the helper that waits for the report and runs the hooks, and the rescue's. A budget
+//      (Options::capture_ms, counted from the first suspend) stops the capture from starting another thread, main first so it is never the one left out. A capture that has not
+//      finished capture_grace_ms after that budget (a GetThreadContext that waits, say) is given up on by the report itself: the thread it holds is resumed, the capture thread is
+//      told to start nothing more, and the report goes on without the stacks. The give-up is one atomic step (Report::capture_state): the capture thread claims a thread before
+//      it suspends it and the report takes the claim away when it gives up, so a suspend is never begun after the give-up, and a suspend that was already begun is resumed by
+//      the capture thread as soon as it returns, without a capture. No run ends with a thread left suspended, a suspend that never returns excepted: that one is not a suspended
+//      thread yet.
 //   3. EVERY THREAD RESUMED, the raw lines: id, name, CPU time, frames as module+offset from the module table of step 1 (no lookup).
 //   4. SYMBOLS, only for what is left of the budget, on a thread of their own: dbghelp has a lock that the stuck thread may hold, so the report waits for
 //      the symbols at most until the budget ends and logs the ones that were ready.
 // Where a platform cannot suspend (Linux: /proc has the name, state, wait channel and system call without it), step 2 is skipped and step 1 reads them.
+//
+// ONE REPORT AT A TIME. The capture thread and the symbol thread may outlive a run (a symbol lookup that never returns), and they write into the report's memory. A run that
+// starts while an earlier run, or the capture thread of one, is still busy writes one line saying so and does nothing else. A run that starts while only the symbol thread of an
+// earlier one is still busy (a lookup that never returns: a hung process is what the report is for) lists the threads and their stacks as usual and skips the names, with one
+// line saying so: the symbol thread reads only the symbol table, which that run leaves alone (Report::TryBegin).
 //
 // No OS and no SDK in this header: Ops is the OS (hang_report_os.cpp), Sink is the log; hang_report_test.cpp runs the whole report on fakes that fail a
 // planted allocation, log line or missed resume between a suspend and its resume.
@@ -62,6 +72,8 @@ enum class Outcome : uint8_t {
   kSuspendFailed,
   kContextFailed,   // suspended and resumed, but its registers could not be read
   kNoTime,          // the capture budget ended first
+  kStuck,           // the capture of this thread did not finish in time: the report let the thread go and went on without its stack
+  kGaveUp,          // the report gave up on the capture (or could not start it) before this thread
 };
 
 struct ThreadRow {
@@ -73,7 +85,6 @@ struct ThreadRow {
   uint64_t cpu_user_ms = 0;
   uint64_t cpu_kernel_ms = 0;
   uint8_t suspended_before = 0;      // how many suspends the thread already had when the report stopped it (Ops::Suspend sets it; 0: none, or not known)
-  bool resume_failed = false;        // the report's own resume of this thread threw or faulted: the thread may still be suspended
   char name[kNameBytes] = {};
   char state[kStateBytes] = {};      // Linux: the scheduler state letter
   char wait_channel[kWaitBytes] = {};  // Linux: /proc/<pid>/task/<tid>/wchan
@@ -94,7 +105,35 @@ struct SymbolRow {
   char text[kSymbolBytes] = {};
 };
 
-// All of the report's memory. Made on the heap before the first suspend and never freed: a symbol worker that is stuck may still write to it while the process ends.
+// The words a caller wants in the lines. The defaults are the close's.
+struct Words {
+  const char* reason = nullptr;          // what this report is about, first in the header line ("frame stalled, first look"); null: nothing
+  const char* main_tag = "MAIN";         // in brackets on the marked thread's line
+  const char* main_name = "main thread"; // the marked thread, in the header line
+  const char* main_role = "runs the close";  // what it does, after the tag and in the header line
+  const char* watchdog = "close watchdog";   // whose watcher thread and own threads are left running
+};
+
+struct Options {
+  int64_t budget_ms = 1500;   // the whole report
+  int64_t capture_ms = 500;   // of it, the most the capture may run before it stops starting new threads
+  int64_t capture_grace_ms = 250;  // after that, how much longer the report waits for a capture that is inside one thread before it resumes that thread and goes on without it
+  int64_t capture_settle_ms = 50;  // and, when the capture was inside a suspend that had not returned yet (no thread to resume), how long it waits for that suspend to come back and be undone
+  uint32_t main_tid = 0;      // the thread the report marks: the one that runs the close, or the one that ticks the frame (0: unknown)
+  uint32_t watcher_tid = 0;   // the watchdog's watcher thread, not suspended (0: none)
+  uint32_t helper_tid = 0;    // the thread that waits for the report and then runs the flush hooks (exit_fast.h EndAfterHang's helper), not suspended (0: none)
+  // Asked before every suspend, for a thread of the close that may have started after the list of threads was made (the rescue's): true leaves it running. May be empty;
+  // it is called on the capture thread with no thread suspended, and must take no lock.
+  bool (*is_close_thread)(uint32_t tid) = nullptr;
+  Words words;
+};
+
+// Report::capture_state once the run has given up on the capture.
+inline constexpr int kCaptureGivenUp = -1;
+
+// All of the report's memory. Made on the heap before the first suspend and never freed: a capture or symbol thread that is stuck may still write to it, at any time. One
+// Report serves every run of a process, one at a time (TryBegin); Run resets it at the start of each.
+class Ops;
 struct Report {
   ThreadRow rows[kMaxThreads];
   int rows_used = 0;
@@ -107,23 +146,35 @@ struct Report {
   uint32_t watcher_tid = 0;
   uint32_t helper_tid = 0;
   uint32_t main_tid = 0;
-  std::atomic<bool> symbols_finished{false};
   std::atomic<bool> symbols_stop{false};
+  // Where the capture thread is, for the run to give up on it in one atomic step. 2 * i: it has not begun row i (the rows below it have their verdict); 2 * i + 1: it has begun
+  // row i (it may be inside the suspend, the capture or the resume of that thread); kCaptureGivenUp: the run has stopped it, and every step the capture thread takes from
+  // then on fails: it suspends nothing, and writes no verdict. All the operations on it, and on suspended_row below, are sequentially consistent: the capture thread publishes
+  // a suspend (suspended_row) and then reads this word, the run writes this word and then reads suspended_row, and one of the two always sees the other.
+  std::atomic<int> capture_state{0};
+  // The capture thread's verdict for each row it has finished (rows below capture_state / 2); the run copies them into the rows once the capture has ended or been given up
+  // on, so a row's outcome has one writer. The capture thread never writes the rows' outcome itself.
+  Outcome capture_outcome[kMaxThreads] = {};
+  // Who ends the capture: the capture thread when it returns (kEndedByCapture) or the run when it gives up first (kEndedByRun), whichever sets it first, and the run only after
+  // its rescue. The other one leaves the thread handles to the first: the run closes them when the capture ended, the capture thread closes them when the run gave up.
+  std::atomic<uint8_t> capture_end{0};
+  // Per row: the report's resume of that thread threw or faulted, so the thread may still be suspended. Written by whoever resumed it (the capture, the rescue), read by the
+  // run's lines.
+  std::atomic<uint8_t> resume_failed[kMaxThreads] = {};
+  bool symbols_blocked = false;  // this run's: the symbol thread of an earlier run is still busy, so this one has no names (it reads and writes the symbol table of that thread's run)
+  // The words of this run (Options::words), read by the formatting only; and what the capture thread needs of the run's options.
+  Words words;
+  Options options;
+  std::atomic<Ops*> ops{nullptr};  // the Ops of the run in progress or of the last run: what RescueSuspendedThread resumes with
+  // One run at a time. `running` is held from the start of Run to its end; the capture thread and the symbol thread (1 while one runs) may still be running when Run has
+  // returned (a lookup that never returns) and write to this memory until they end. A run starts only when all three are clear.
+  std::atomic<bool> running{false};
+  std::atomic<int> capture_threads{0};
+  std::atomic<int> symbol_threads{0};
   // The row whose thread the report has suspended and not yet resumed (-1: none): set once the suspend has worked (a thread the report did not suspend is never let go
   // by anyone), and taken by whoever resumes the thread, the report after its capture or ResumeSuspended when the report is stuck inside it. Whoever takes it resumes the
   // thread, once: the other finds it gone and does nothing, so one suspend is undone by one resume, never two.
   std::atomic<int> suspended_row{-1};
-};
-
-struct Options {
-  int64_t budget_ms = 1500;   // the whole report
-  int64_t capture_ms = 500;   // of it, the most the capture may run before it stops starting new threads
-  uint32_t main_tid = 0;      // the thread that runs the close (0: unknown)
-  uint32_t watcher_tid = 0;   // the watchdog's watcher thread, not suspended (0: none)
-  uint32_t helper_tid = 0;    // the thread that waits for the report and then runs the flush hooks (exit_fast.h EndAfterHang's helper), not suspended (0: none)
-  // Asked before every suspend, for a thread of the close that may have started after the list of threads was made (the rescue's): true leaves it running. May be empty;
-  // it is called on the report's thread with no thread suspended, and must take no lock.
-  bool (*is_close_thread)(uint32_t tid) = nullptr;
 };
 
 // The OS, and in the tests a fake. Only Capture and Resume may be called while a thread is suspended.
@@ -211,30 +262,41 @@ inline void AddAddress(LineBuilder& line, const Report& report, uint64_t addr) {
   }
 }
 
-inline const char* WhyNoStack(Outcome outcome) {
+// Why a thread has no stack, in words that fit the line: `watchdog` is Words::watchdog, whose watcher and own threads are left running.
+inline void AddWhyNoStack(LineBuilder& line, Outcome outcome, const char* watchdog) {
   switch (outcome) {
-    case Outcome::kCaptured: return "";
-    case Outcome::kNoStacks: return "no stack capture on this platform";
-    case Outcome::kSelf: return "this is the report's own thread";
-    case Outcome::kWatcher: return "this is the close watchdog's watcher thread";
-    case Outcome::kCloseThread: return "this is a thread of the close watchdog itself (its helper or its rescue), left running";
-    case Outcome::kOpenFailed: return "the thread could not be opened";
-    case Outcome::kSuspendFailed: return "the thread could not be suspended";
-    case Outcome::kContextFailed: return "the thread's registers could not be read";
-    case Outcome::kNoTime: return "the capture budget ended before this thread";
+    case Outcome::kCaptured: return;
+    case Outcome::kNoStacks: line.Add("no stack capture on this platform"); return;
+    case Outcome::kSelf: line.Add("this is the report's own thread"); return;
+    case Outcome::kWatcher: line.Add("this is the %s's watcher thread", watchdog); return;
+    case Outcome::kCloseThread: line.Add("this is a thread of the %s itself (its helper or its rescue), left running", watchdog); return;
+    case Outcome::kOpenFailed: line.Add("the thread could not be opened"); return;
+    case Outcome::kSuspendFailed: line.Add("the thread could not be suspended"); return;
+    case Outcome::kContextFailed: line.Add("the thread's registers could not be read"); return;
+    case Outcome::kNoTime: line.Add("the capture budget ended before this thread"); return;
+    case Outcome::kStuck: line.Add("its capture did not finish in time: the report went on without its stack"); return;
+    case Outcome::kGaveUp: line.Add("the report gave up on the capture before this thread"); return;
     case Outcome::kNotTried: break;
   }
-  return "not captured";
+  line.Add("not captured");
 }
 
 // One thread's raw line: "thread 1234 'name' [main] cpu 12 ms (user 10, kernel 2) ...: frame <- frame <- ..." (frames as module+offset).
 inline size_t FormatThread(const Report& report, const ThreadRow& row, char* out, size_t capacity) {
   LineBuilder line(out, capacity);
-  line.Add("thread %u '%s'%s cpu %llu ms (user %llu, kernel %llu)", row.tid, row.name[0] ? row.name : "?", row.main ? " [MAIN, runs the close]" : "",
+  const Words& words = report.words;
+  line.Add("thread %u '%s'", row.tid, row.name[0] ? row.name : "?");
+  if (row.main) line.Add(" [%s, %s]", words.main_tag, words.main_role);
+  line.Add(" cpu %llu ms (user %llu, kernel %llu)",
            static_cast<unsigned long long>(row.cpu_user_ms + row.cpu_kernel_ms), static_cast<unsigned long long>(row.cpu_user_ms),
            static_cast<unsigned long long>(row.cpu_kernel_ms));
-  if (row.suspended_before > 0) line.Add(", already suspended %u time(s) when the report stopped it", static_cast<unsigned>(row.suspended_before));
-  if (row.resume_failed) line.Add(", THE REPORT'S RESUME FAILED: the thread may still be suspended");
+  // (not for a thread whose capture the run gave up on: the capture thread may still be writing this, and the summary line says what the rescue found)
+  if (row.suspended_before > 0 && row.outcome != Outcome::kStuck) line.Add(", already suspended %u time(s) when the report stopped it", static_cast<unsigned>(row.suspended_before));
+  const char* const at = reinterpret_cast<const char*>(&row);
+  const char* const first = reinterpret_cast<const char*>(report.rows);
+  if (at >= first && at < first + sizeof(report.rows) && report.resume_failed[&row - report.rows].load(std::memory_order_acquire)) {  // a row of the report's own (tests may pass a copy)
+    line.Add(", THE REPORT'S RESUME FAILED: the thread may still be suspended");
+  }
   if (row.state[0]) line.Add(", state %s", row.state);
   if (row.wait_channel[0]) line.Add(", wchan %s", row.wait_channel);
   if (row.syscall[0]) line.Add(", syscall %s", row.syscall);
@@ -247,17 +309,20 @@ inline size_t FormatThread(const Report& report, const ThreadRow& row, char* out
   } else if (row.outcome == Outcome::kCaptured) {
     line.Add(": no frames");
   } else if (row.outcome != Outcome::kNoStacks || row.main) {
-    line.Add(": %s", WhyNoStack(row.outcome));
+    line.Add(": ");
+    AddWhyNoStack(line, row.outcome, words.watchdog);
   }
   return line.size();
 }
 
-// The header line: how many threads, which one runs the close, the budget.
+// The header line: what the report is about, how many threads, which one is marked, the budget.
 inline size_t FormatHeader(const Report& report, const Options& options, char* out, size_t capacity) {
   LineBuilder line(out, capacity);
+  const Words& words = report.words;
+  if (words.reason && words.reason[0]) line.Add("%s: ", words.reason);
   line.Add("%d thread(s) in the process", report.threads_seen);
   if (report.threads_seen > report.rows_used) line.Add(", %d listed (the list is cut at %d)", report.rows_used, kMaxThreads);
-  if (report.main_tid) line.Add(", the main thread (it runs the close) is %u", report.main_tid);
+  if (report.main_tid) line.Add(", the %s (it %s) is %u", words.main_name, words.main_role, report.main_tid);
   line.Add(", budget %lld ms", static_cast<long long>(options.budget_ms));
   return line.size();
 }
@@ -293,7 +358,7 @@ class SuspendGuard {
     if (!TakeSuspended(report_, index_)) return;  // the rescue has let this thread go
     ThreadRow& row = report_.rows[index_];
     ResumeCall call{&ops_, &row};
-    if (!guarded::Call(&ResumeThunk, &call)) row.resume_failed = true;
+    if (!guarded::Call(&ResumeThunk, &call)) report_.resume_failed[index_].store(1, std::memory_order_release);
   }
   SuspendGuard(const SuspendGuard&) = delete;
   SuspendGuard& operator=(const SuspendGuard&) = delete;
@@ -324,20 +389,15 @@ inline void OrderRows(Report& report) {
   }
 }
 
-// What the symbol worker needs, for guarded::Call.
-struct SymbolWork {
-  Report* report;
-  Ops* ops;
-};
-
+// The symbol worker's body, for guarded::Call (the argument is the Report: it holds the Ops and the addresses).
 inline void SymbolThunk(void* arg) {
-  auto* work = static_cast<SymbolWork*>(arg);
-  Report* shared = work->report;
+  auto* shared = static_cast<Report*>(arg);
+  Ops* ops = shared->ops.load(std::memory_order_acquire);
   for (int s = 0; s < shared->symbols_used; ++s) {
     if (shared->symbols_stop.load(std::memory_order_acquire)) return;
     SymbolRow& row = shared->symbols[s];
     char buffer[kSymbolBytes] = {};
-    const bool found = work->ops->Symbolize(row.addr, row.is_return, buffer, sizeof(buffer));
+    const bool found = ops->Symbolize(row.addr, row.is_return, buffer, sizeof(buffer));
     if (found) std::memcpy(row.text, buffer, sizeof(row.text));
     row.done.store(found ? 1 : 2, std::memory_order_release);
   }
@@ -355,47 +415,64 @@ inline void CaptureThunk(void* arg) {
   call->read = call->ops->Capture(*call->row);
 }
 
+// The capture thread's one step from `from` to `to` of Report::capture_state: false when the run has given up (the state is kCaptureGivenUp then): the capture thread leaves
+// at once, and has done nothing the run did not see.
+inline bool Step(Report& report, int from, int to) {
+  int expected = from;
+  return report.capture_state.compare_exchange_strong(expected, to);  // sequentially consistent: see Report::capture_state
+}
+
 // The capture budget (Options::capture_ms) counts from the first suspend, not from the start of the report: the main thread is first in the rows, so however long
-// step 1 took, it is always captured.
+// step 1 took, it is always captured. A thread is claimed (state 2 * i + 1) before it is suspended and the claim is the only way to a suspend: one the run has taken away
+// (it gave up) fails the claim and nothing is suspended. The verdicts go to Report::capture_outcome, never to the rows.
 inline void CaptureAll(Ops& ops, Report& report, const Options& options) {
   int64_t first_suspend_ms = -1;
   for (int i = 0; i < report.rows_used; ++i) {
+    if (report.capture_state.load() == kCaptureGivenUp) return;  // only a short cut: the claim below is what decides
     ThreadRow& row = report.rows[i];
+    Outcome passed_over = Outcome::kNotTried;
     if (row.tid == report.self_tid) {
-      row.outcome = Outcome::kSelf;
+      passed_over = Outcome::kSelf;
+    } else if (report.watcher_tid && row.tid == report.watcher_tid) {
+      passed_over = Outcome::kWatcher;
+    } else if ((report.helper_tid && row.tid == report.helper_tid) || (options.is_close_thread && options.is_close_thread(row.tid))) {
+      // The threads of the close itself: a thread that is suspended with a lock in its hand (the helper keeps one for an instant) would stop the close, not only the report.
+      passed_over = Outcome::kCloseThread;
+    } else if (!row.os) {
+      passed_over = Outcome::kOpenFailed;
+    } else if (first_suspend_ms >= 0 && ops.NowMs() - first_suspend_ms >= options.capture_ms) {
+      passed_over = Outcome::kNoTime;
+    }
+    if (passed_over != Outcome::kNotTried) {
+      report.capture_outcome[i] = passed_over;
+      if (!Step(report, 2 * i, 2 * i + 2)) return;
       continue;
     }
-    if (report.watcher_tid && row.tid == report.watcher_tid) {
-      row.outcome = Outcome::kWatcher;
-      continue;
-    }
-    // The threads of the close itself: a thread that is suspended with a lock in its hand (the helper keeps one for an instant) would stop the close, not only the report.
-    if ((report.helper_tid && row.tid == report.helper_tid) || (options.is_close_thread && options.is_close_thread(row.tid))) {
-      row.outcome = Outcome::kCloseThread;
-      continue;
-    }
-    if (!row.os) {
-      row.outcome = Outcome::kOpenFailed;
-      continue;
-    }
-    if (first_suspend_ms >= 0 && ops.NowMs() - first_suspend_ms >= options.capture_ms) {
-      row.outcome = Outcome::kNoTime;
-      continue;
-    }
+    if (!Step(report, 2 * i, 2 * i + 1)) return;  // the run gave up while this thread was looked at: nothing is suspended
     if (first_suspend_ms < 0) first_suspend_ms = ops.NowMs();
     if (!ops.Suspend(row)) {
-      row.outcome = Outcome::kSuspendFailed;
+      report.capture_outcome[i] = Outcome::kSuspendFailed;
+      if (!Step(report, 2 * i + 1, 2 * i + 2)) return;
       continue;
     }
-    report.suspended_row.store(i, std::memory_order_release);  // only now: a thread that was not suspended by this report is nobody's to let go
+    report.suspended_row.store(i);  // only now: a thread that was not suspended by this report is nobody's to let go
     bool read = false;
     {
       SuspendGuard resume(ops, report, i);  // the one way out of a suspended thread: it resumes after the call below, whether that returned, threw or faulted
-      CaptureCall call{&ops, &row, false};
-      read = guarded::Call(&CaptureThunk, &call) && call.read;  // a throw or (where the build has structured exceptions) a fault in the unwind is this thread's failure, not the process'
+      if (report.capture_state.load() == 2 * i + 1) {  // given up while the suspend was made: nothing to read, the guard lets the thread go
+        CaptureCall call{&ops, &row, false};
+        read = guarded::Call(&CaptureThunk, &call) && call.read;  // a throw or (where the build has structured exceptions) a fault in the unwind is this thread's failure, not the process'
+      }
     }
-    row.outcome = read ? Outcome::kCaptured : Outcome::kContextFailed;
+    report.capture_outcome[i] = read ? Outcome::kCaptured : Outcome::kContextFailed;
+    if (!Step(report, 2 * i + 1, 2 * i + 2)) return;  // given up while this thread was read: the run did not look at this row
   }
+}
+
+// The capture thread's body: the whole capture, where a throw or a fault ends only it (rows it did not reach stay not tried).
+inline void CaptureAllThunk(void* arg) {
+  auto* report = static_cast<Report*>(arg);
+  CaptureAll(*report->ops.load(std::memory_order_acquire), *report, report->options);
 }
 
 inline int FindSymbolIndex(const Report& report, uint64_t addr) {
@@ -418,8 +495,11 @@ inline void CollectSymbolAddresses(Report& report) {
         continue;
       }
       if (report.symbols_used >= kMaxSymbols) return;
-      report.symbols[report.symbols_used].addr = row.frames[f];
-      report.symbols[report.symbols_used].is_return = f > 0;
+      SymbolRow& symbol = report.symbols[report.symbols_used];
+      symbol.addr = row.frames[f];
+      symbol.is_return = f > 0;
+      symbol.done.store(0, std::memory_order_relaxed);  // this memory served an earlier run
+      symbol.text[0] = 0;
       ++report.symbols_used;
     }
   }
@@ -452,18 +532,143 @@ struct RescueResult {
 // second time and a thread that something else suspended (a debugger, the profiler) is never released: this undoes exactly the one suspend the report made.
 inline RescueResult ResumeSuspended(Ops& ops, Report& report) {
   RescueResult result;
-  const int i = report.suspended_row.exchange(-1, std::memory_order_acq_rel);
+  const int i = report.suspended_row.exchange(-1);  // sequentially consistent: see Report::capture_state
   if (i < 0 || i >= report.rows_used) return result;
   ThreadRow& row = report.rows[i];
   result.tid = row.tid;
   result.suspended_before = row.suspended_before;
   detail::ResumeCall call{&ops, &row};
-  result.what = guarded::Call(&detail::ResumeThunk, &call) ? Rescue::kResumed : Rescue::kResumeFailed;
+  if (guarded::Call(&detail::ResumeThunk, &call)) {
+    result.what = Rescue::kResumed;
+  } else {
+    result.what = Rescue::kResumeFailed;
+    report.resume_failed[i].store(1, std::memory_order_release);  // on the row too: its line says the thread may still be suspended
+  }
   return result;
 }
 
-// Runs the report. `ops` and `report` must stay alive for as long as the process may run (a symbol worker that is stuck is left behind): make both on the heap and
-// never free them. Reads the clock through ops.NowMs, so a test can run it on a clock of its own.
+// Whether a run may start on a Report, and what held it back.
+enum class Begin : uint8_t {
+  kStarted,
+  kRunning,       // another run is in progress
+  kCaptureBusy,   // the capture thread of an earlier run has not ended
+};
+
+// Starts a run on `report`: refused (nothing is touched) while another run is in progress or the capture thread of an earlier one still writes to the memory; otherwise the
+// report is reset for a run of `ops` with `options` and the caller holds it until the run's guard lets go. The symbol thread of an earlier run does not hold a run back: it
+// reads only the symbol table, so that table (symbols, symbols_used, symbols_stop) is left alone while it lives and the run has no names (symbols_blocked).
+inline Begin TryBegin(Report& report, Ops& ops, const Options& options) {
+  if (report.running.exchange(true, std::memory_order_acq_rel)) return Begin::kRunning;
+  if (report.capture_threads.load(std::memory_order_acquire) != 0) {
+    report.running.store(false, std::memory_order_release);
+    return Begin::kCaptureBusy;
+  }
+  report.symbols_blocked = report.symbol_threads.load(std::memory_order_acquire) != 0;
+  report.rows_used = 0;
+  report.threads_seen = 0;
+  report.modules_used = 0;
+  if (!report.symbols_blocked) {
+    report.symbols_used = 0;
+    report.symbols_stop.store(false, std::memory_order_relaxed);
+  }
+  report.self_tid = report.watcher_tid = report.helper_tid = report.main_tid = 0;
+  report.capture_state.store(0);
+  report.capture_end.store(0);
+  for (int i = 0; i < kMaxThreads; ++i) {
+    report.resume_failed[i].store(0, std::memory_order_relaxed);
+    report.capture_outcome[i] = Outcome::kNotTried;  // the rows a capture that ended early did not reach
+  }
+  report.suspended_row.store(-1);
+  report.options = options;
+  report.words = options.words;
+  report.ops.store(&ops, std::memory_order_release);
+  return Begin::kStarted;
+}
+
+namespace detail {
+
+// Clears `running` on every way out of a run, an exception included.
+class RunGuard {
+ public:
+  explicit RunGuard(Report& report) : report_(report) {}
+  ~RunGuard() { report_.running.store(false, std::memory_order_release); }
+  RunGuard(const RunGuard&) = delete;
+  RunGuard& operator=(const RunGuard&) = delete;
+
+ private:
+  Report& report_;
+};
+
+constexpr uint8_t kCaptureRunning = 0, kEndedByCapture = 1, kEndedByRun = 2;
+
+// How a capture ended, for the run.
+struct CaptureEnd {
+  bool gave_up = false;          // the capture did not finish: the rows from done_rows on have no stack
+  bool thread_started = true;
+  bool run_closes = true;        // the run closes the thread handles (the capture ended, or never started); false: the capture thread does, when it ends
+  int done_rows = 0;             // the rows whose verdict the capture thread had written when the run stopped it: Report::capture_outcome is final for them
+  int in_flight = -1;            // the row the capture thread was in (suspend, capture or resume of that thread), or -1
+  RescueResult let_go;           // what the run's resume of the thread it held did
+};
+
+// Runs the capture on a thread of its own and waits for it, at most Options::capture_ms + capture_grace_ms of real time (the capture's own budget runs on the Ops clock: a test
+// may drive that one). The waiting thread only sleeps and reads atomics: it holds nothing a suspended thread could hold. A capture that has not finished then is given up on:
+// the capture thread is stopped in one atomic step (the state word), the thread it holds is resumed here by the same one-resume rule as the close watchdog's rescue, and, when
+// it was inside a suspend that had not returned yet, the run waits a moment (capture_settle_ms) for that suspend to come back and be undone by the capture thread. The thread
+// handles are decided last, after the rescue, because the rescue uses one: whoever sets capture_end first closes them.
+inline CaptureEnd CaptureWithRescue(Ops& ops, Report& report, const Options& options) {
+  CaptureEnd end;
+  report.capture_threads.fetch_add(1, std::memory_order_acq_rel);
+  try {
+    std::thread([shared = &report]() {
+      (void)guarded::Call(&CaptureAllThunk, shared);
+      uint8_t expected = kCaptureRunning;
+      if (!shared->capture_end.compare_exchange_strong(expected, kEndedByCapture)) {  // the run gave up on it: it left the handles to this thread
+        Ops& closing = *shared->ops.load(std::memory_order_acquire);
+        for (int i = 0; i < shared->rows_used; ++i) closing.Close(shared->rows[i]);
+      }
+      shared->capture_threads.fetch_sub(1, std::memory_order_acq_rel);  // the last thing this thread does with the report
+    }).detach();
+  } catch (...) {
+    report.capture_threads.fetch_sub(1, std::memory_order_acq_rel);
+    end.thread_started = false;
+    end.gave_up = true;
+    return end;
+  }
+  const auto wait_for_the_thread = [&report](std::chrono::steady_clock::time_point limit) {
+    while (report.capture_threads.load(std::memory_order_acquire) > 0) {
+      if (std::chrono::steady_clock::now() >= limit) return false;
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
+  };
+  const int64_t wait_ms = (options.capture_ms > 0 ? options.capture_ms : 0) + (options.capture_grace_ms > 0 ? options.capture_grace_ms : 0);
+  if (wait_for_the_thread(std::chrono::steady_clock::now() + std::chrono::milliseconds(wait_ms))) {
+    end.done_rows = report.rows_used;  // it ended: its handles are the run's
+    return end;
+  }
+  const int at = report.capture_state.exchange(kCaptureGivenUp);
+  if (at == 2 * report.rows_used) {
+    end.done_rows = report.rows_used;  // it had done every row and is only ending: not a give-up
+  } else {
+    end.gave_up = true;
+    end.done_rows = at / 2;
+    if (at % 2 == 1) end.in_flight = at / 2;
+    end.let_go = ResumeSuspended(ops, report);
+    if (end.in_flight >= 0 && end.let_go.what == Rescue::kNothingSuspended) {
+      wait_for_the_thread(std::chrono::steady_clock::now() + std::chrono::milliseconds(options.capture_settle_ms > 0 ? options.capture_settle_ms : 0));
+    }
+  }
+  uint8_t expected = kCaptureRunning;
+  end.run_closes = !report.capture_end.compare_exchange_strong(expected, kEndedByRun);  // lost: the capture thread has ended, and the handles are the run's
+  return end;
+}
+
+}  // namespace detail
+
+// Runs the report. `ops` and `report` must stay alive for as long as the process may run (a capture or symbol thread that is stuck is left behind): make both on the heap and
+// never free them. One Report serves every run, one at a time: a run that starts while an earlier one (or a thread of it) is still busy says so in one line and does nothing
+// else. Reads the clock through ops.NowMs, so a test can run it on a clock of its own.
 inline void Run(Ops& ops, Report& report, const Options& options, Sink& sink) {
   const int64_t started = ops.NowMs();
   if (const char* note = ops.Unsupported()) {
@@ -471,6 +676,16 @@ inline void Run(Ops& ops, Report& report, const Options& options, Sink& sink) {
     return;
   }
   char text[kLineBytes];
+  const Begin begin = TryBegin(report, ops, options);
+  if (begin != Begin::kStarted) {
+    LineBuilder line(text, sizeof(text));
+    if (options.words.reason && options.words.reason[0]) line.Add("%s: ", options.words.reason);
+    line.Add(begin == Begin::kRunning ? "thread report not started: another one is running"
+                                      : "thread report not started: the capture of an earlier one has not ended");
+    sink.Line(text);
+    return;
+  }
+  detail::RunGuard running(report);
 
   // STEP 1: everything that allocates or locks, before the first suspend.
   report.self_tid = ops.CurrentThreadId();
@@ -496,22 +711,33 @@ inline void Run(Ops& ops, Report& report, const Options& options, Sink& sink) {
   sink.Line(text);  // before the modules and the capture: if either stalls, this is what the log has
   ops.ListModules(report);
 
-  // STEP 2: the capture.
+  // STEP 2: the capture, on a thread of its own, which this thread waits for and, when it overruns, lets go of.
   const bool suspends = ops.SuspendsThreads();
+  detail::CaptureEnd capture_end;
   if (suspends) {
-    detail::CaptureAll(ops, report, options);
+    capture_end = detail::CaptureWithRescue(ops, report, options);
+    // The verdicts are the capture thread's, and the run writes the rows': the capture thread may still be inside the row it was reading (its verdict is not looked at), and
+    // writes none of the rows from there on.
+    for (int i = 0; i < report.rows_used; ++i) {
+      ThreadRow& row = report.rows[i];
+      if (i < capture_end.done_rows) row.outcome = report.capture_outcome[i];
+      else if (i == capture_end.in_flight) row.outcome = Outcome::kStuck;
+      else row.outcome = Outcome::kGaveUp;
+    }
   } else {
     for (int i = 0; i < report.rows_used; ++i) {
       ThreadRow& row = report.rows[i];
       row.outcome = row.tid == report.self_tid ? Outcome::kSelf : Outcome::kNoStacks;
     }
   }
+  const bool gave_up = capture_end.gave_up;
+  const RescueResult& let_go = capture_end.let_go;
   const int64_t captured_at = ops.NowMs();
   int captured = 0, skipped = 0, failed = 0, late = 0, resume_failed = 0;
   for (int i = 0; i < report.rows_used; ++i) {
     ThreadRow& row = report.rows[i];
-    ops.Close(row);
-    if (row.resume_failed) ++resume_failed;
+    if (capture_end.run_closes) ops.Close(row);  // when the capture was given up on its thread closes them: it may still use a handle
+    if (report.resume_failed[i].load(std::memory_order_acquire)) ++resume_failed;
     switch (row.outcome) {
       case Outcome::kCaptured: ++captured; break;
       case Outcome::kSelf:
@@ -519,6 +745,7 @@ inline void Run(Ops& ops, Report& report, const Options& options, Sink& sink) {
       case Outcome::kCloseThread:
       case Outcome::kNoStacks: ++skipped; break;
       case Outcome::kNoTime:
+      case Outcome::kGaveUp:
       case Outcome::kNotTried: ++late; break;
       default: ++failed; break;
     }
@@ -531,14 +758,30 @@ inline void Run(Ops& ops, Report& report, const Options& options, Sink& sink) {
   }
   {
     LineBuilder line(text, sizeof(text));
-    line.Add("stacks: %d captured, %d not suspended (the report's own thread, the watcher, the close watchdog's own threads, the helper and the rescue's, or no capture on this platform), %d failed, %d not reached; capture took %lld ms",
-             captured, skipped, failed, late, static_cast<long long>(captured_at - started));
+    line.Add("stacks: %d captured, %d not suspended (the report's own thread, the watcher, the %s's own threads, the helper and the rescue's, or no capture on this platform), %d failed, %d not reached; capture took %lld ms",
+             captured, skipped, report.words.watchdog, failed, late, static_cast<long long>(captured_at - started));
     if (resume_failed > 0) line.Add("; %d thread(s) could not be resumed by the report", resume_failed);
+    if (gave_up && !capture_end.thread_started) {
+      line.Add("; the capture thread could not be started");
+    } else if (gave_up) {
+      line.Add("; the capture did not finish in time and was given up on");
+      if (let_go.what == Rescue::kResumed) {
+        line.Add(" (thread %u, which it had stopped, was resumed%s)", let_go.tid, let_go.suspended_before > 0 ? "; something else had stopped it too, and that stays" : "");
+      } else if (let_go.what == Rescue::kResumeFailed) {
+        line.Add(" (resuming thread %u threw or faulted: it may stay suspended)", let_go.tid);
+      } else if (capture_end.in_flight >= 0) {
+        line.Add(" (thread %u was inside a suspend that had not returned; the capture resumes it as soon as that returns, without reading it)", report.rows[capture_end.in_flight].tid);
+      }
+    }
     sink.Line(text);
   }
 
   // STEP 4: symbols, on a thread of their own, for what is left of the budget.
   if (captured == 0) return;
+  if (report.symbols_blocked) {  // the symbol thread of an earlier report has not returned (a lookup that is stuck): its table is not ours to change, and a second lookup would wait behind it
+    sink.Line("symbols: skipped, a symbol lookup of an earlier report has not returned; the frames above are module+offset");
+    return;
+  }
   detail::CollectSymbolAddresses(report);
   const int64_t deadline = started + options.budget_ms;
   if (report.symbols_used == 0) return;  // no frames at all
@@ -546,17 +789,18 @@ inline void Run(Ops& ops, Report& report, const Options& options, Sink& sink) {
     sink.Line("symbols: no time left in the budget; the frames above are module+offset");
     return;
   }
+  report.symbol_threads.fetch_add(1, std::memory_order_acq_rel);
   try {
-    auto* work = new detail::SymbolWork{&report, &ops};  // never freed: the worker may still run when the process ends
-    std::thread([work]() {
-      (void)guarded::Call(&detail::SymbolThunk, work);  // dbghelp faulting ends the lookups, not the process
-      work->report->symbols_finished.store(true, std::memory_order_release);
+    std::thread([shared = &report]() {
+      (void)guarded::Call(&detail::SymbolThunk, shared);  // dbghelp faulting ends the lookups, not the process
+      shared->symbol_threads.fetch_sub(1, std::memory_order_acq_rel);  // the last thing this thread does with the report
     }).detach();
   } catch (...) {
+    report.symbol_threads.fetch_sub(1, std::memory_order_acq_rel);
     sink.Line("symbols: the symbol thread could not be started; the frames above are module+offset");
     return;
   }
-  while (!report.symbols_finished.load(std::memory_order_acquire) && ops.NowMs() < deadline) {
+  while (report.symbol_threads.load(std::memory_order_acquire) > 0 && ops.NowMs() < deadline) {
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
   }
   report.symbols_stop.store(true, std::memory_order_release);

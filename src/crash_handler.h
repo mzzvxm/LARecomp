@@ -8,11 +8,6 @@ bool CrashDialogSuppressed();
 // fast exit (exit_fast.h) calls it itself, because it ends the process before any atexit handler runs. Registered by InstallCrashLogger.
 void NoteProcessExiting();
 
-// Logs where every thread of the process is, one stack each (Windows; no-op elsewhere), for a freeze that leaves nothing else in
-// the log. Each thread is stopped for the few microseconds a copy of its context and stack takes (no allocation, no log call
-// while it is stopped) and walked afterwards from that copy, so it cannot deadlock on a lock the stopped thread held.
-void LogAllThreadStacks(const char* reason);
-
 // The second half of the crash logger, for after TitleRuntime::Load made the guest memory (call it from OnTitleLaunch,
 // never earlier: on Linux it refuses to install while g_guest_mem is not set).
 // Linux: the runtime puts its own SIGSEGV and SIGILL handling in place while Load makes the guest memory, and the crash logger
