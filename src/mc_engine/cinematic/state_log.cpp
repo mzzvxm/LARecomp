@@ -451,6 +451,7 @@ void Gather(Sample& m) {
     ReadScriptGenerators(m.script);
     m.hour = TimeOfDay_GetHour();
     m.weather = Weather_GetIndex();
+    m.scene_pause_owned = SceneWorldPauseOwned() ? 1 : 0;
     {
         const uint32_t p = U32Or0(kPauseStatePtr);
         uint8_t a = 0, b = 0;
