@@ -39,7 +39,15 @@ public:
     // caller's address (rate limits). Returns the response text.
     std::string Handle(const std::string& body, const std::string& peer_ip);
 
-private:
+    // Rate limits: each key counts tries in a window that starts at its first
+    // counted try and lasts window_sec from there; a try after the window opens
+    // a new one. table maps key -> {window start (unix seconds), tries in it}.
+    // True = the try is over max (and counted). The table is cleared when it
+    // holds more than 65536 keys.
+    static bool RateLimited(std::unordered_map<std::string, std::pair<int64_t, int>>& table,
+                            const std::string& key, int64_t window_sec, int max, int64_t now);
+
+ private:
     struct Record {
         std::string display;  // as last claimed
         uint8_t pub[32] = {};
@@ -65,8 +73,6 @@ private:
     std::string IssueTicket(const Record& r, int64_t now) const;
     bool Expired(const Record& r, int64_t now) const;
     void Save() const;
-    bool RateLimited(std::unordered_map<std::string, std::pair<int64_t, int>>& table,
-                     const std::string& key, int64_t window_sec, int max, int64_t now);
 
     mutable std::mutex mtx_;
     RegistryConfig config_;
