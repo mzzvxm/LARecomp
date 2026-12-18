@@ -2136,6 +2136,28 @@ void TestSymbolizeLooksReturnAddressesUpEarlier() {
   std::thread([&] { char text[128] = {}; after = PlatformOps().Symbolize(code.At(HandMadeCode::kAEnd), true, text, sizeof(text)); }).join();
   Check(!while_held, "a lookup gives up while the crash report holds dbghelp's lock");
   Check(after, "and works again once the lock is let go");
+
+  // The executable's own names (SetNameLookup) are asked first, at the same address dbghelp is asked: the byte before a return address.
+  // Here the lookup knows the last byte of A only; its answer carries the distance of that byte, and the report adds the one byte back.
+  static uint64_t last_byte_of_a = 0;
+  static uint64_t asked_at = 0;
+  last_byte_of_a = reinterpret_cast<uint64_t>(code.At(HandMadeCode::kAEnd)) - 1;
+  SetNameLookup([](uint64_t address, char* name, size_t cap, uint64_t* displacement) {
+    asked_at = address;
+    if (address != last_byte_of_a) return false;
+    std::snprintf(name, cap, "OwnNameA");
+    *displacement = 0xF;
+    return true;
+  });
+  char own_return[128] = {};
+  char own_plain[128] = {};
+  const bool own_found_return = PlatformOps().Symbolize(code.At(HandMadeCode::kAEnd), true, own_return, sizeof(own_return));
+  const uint64_t asked_for_return = asked_at;
+  const bool own_found_plain = PlatformOps().Symbolize(code.At(HandMadeCode::kAEnd), false, own_plain, sizeof(own_plain));
+  SetNameLookup(nullptr);
+  Check(own_found_return && std::strcmp(own_return, "OwnNameA+0x10") == 0, std::string("an own name answers for a return address, with the byte added back: ") + own_return);
+  Check(asked_for_return == last_byte_of_a, "the own names are asked at the byte before a return address");
+  Check(own_found_plain && std::strcmp(own_plain, "HandMadeB+0x0") == 0, std::string("where the own names have none, dbghelp answers: ") + own_plain);
 }
 #endif
 

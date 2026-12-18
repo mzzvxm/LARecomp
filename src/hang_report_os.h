@@ -3,11 +3,18 @@
 // The thread report's operating system side (hang_report.h has the report and the rules): the Windows, Linux and "no report" versions of Ops, and the
 // one call the close watchdog and the frame stall watchdog make.
 
+#include <cstddef>
 #include <cstdint>
 
 #include "hang_report.h"
 
 namespace larecomp::hangreport {
+
+// Where the names of the executable's own functions come from (crash_symtab.h; the crash logger sets it). The lookup gets an address, fills `name`
+// (at most `cap` bytes with the NUL) and the distance from the start of that function; false: no name. With none set, or when it names nothing,
+// the platform's own symbols are used (dbghelp on Windows).
+using NameLookup = bool (*)(uint64_t address, char* name, size_t cap, uint64_t* displacement);
+void SetNameLookup(NameLookup lookup);
 
 // The operating system's id of the calling thread, the id the report lists (GetCurrentThreadId; gettid on Linux; 0 where there is no report).
 uint32_t CurrentThreadId();
