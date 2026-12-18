@@ -1,6 +1,7 @@
 #include "hang_report_os.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -46,7 +47,11 @@ void CopyText(char* dst, size_t cap, const char* src) {
   dst[n] = 0;
 }
 
+std::atomic<NameLookup> g_name_lookup{nullptr};
+
 }  // namespace
+
+void SetNameLookup(NameLookup lookup) { g_name_lookup.store(lookup, std::memory_order_release); }
 
 #if defined(_WIN32)
 
@@ -168,6 +173,14 @@ class WindowsOps final : public Ops {
     if (!gate.owns_lock()) return false;
     // A return address is looked up one byte earlier: a call that ends its function (a function that never returns) would otherwise name the function behind it.
     const uint64_t at = is_return ? addr - 1 : addr;
+    if (const NameLookup own = g_name_lookup.load(std::memory_order_acquire)) {
+      char name[256];
+      uint64_t displacement = 0;
+      if (own(at, name, sizeof(name), &displacement)) {
+        std::snprintf(text, cap, "%s+0x%llx", name, static_cast<unsigned long long>(displacement + (addr - at)));
+        return true;
+      }
+    }
     alignas(SYMBOL_INFO) char buffer[sizeof(SYMBOL_INFO) + 256];
     std::memset(buffer, 0, sizeof(buffer));
     auto* symbol = reinterpret_cast<SYMBOL_INFO*>(buffer);
