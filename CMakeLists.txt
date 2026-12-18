@@ -48,28 +48,40 @@ if(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY AND NOT LARECOMP_PUBLIC_ARCHIVE)
     rexglue_project(larecomp OUTPUT_DIR generated)
 endif()
 
-# CPU level of the generated code and of larecomp's own sources (applied at the end of this file).
+# Package CPU level (applied to host code and, by default, translated code at the end of this file).
 #   baseline   what the SDK builds for: x86-64 with SSE4.1, no -march flag from here. The default.
 #   x86-64-v3  adds -march=x86-64-v3: AVX2, FMA, BMI1/BMI2, MOVBE, LZCNT, F16C (Intel Haswell and
 #              later, AMD Excavator and Zen, the Steam Deck). The guest code gains from MOVBE (every
 #              guest load and store byte-swaps), BMI2 and LZCNT (rlwinm, cntlzw) and inline FMA
 #              (std::fma is a call into the C runtime at baseline). The executable then refuses to
-#              start on a CPU without these (src/cpu_level.cpp) and a build for another PC has to
+#              start on a CPU without these (src/cpu_guard.cpp) and a build for another PC has to
 #              be made with the launcher's Repair.
+#   x86-64-v4  adds AVX-512 F, BW, CD, DQ and VL.
 # The level is chosen when the build folder is configured; keep -march out of CMAKE_CXX_FLAGS.
-set(LARECOMP_CPU_LEVEL "baseline" CACHE STRING "CPU level to compile larecomp for: baseline or x86-64-v3")
-set_property(CACHE LARECOMP_CPU_LEVEL PROPERTY STRINGS baseline x86-64-v3)
-if(NOT LARECOMP_CPU_LEVEL STREQUAL "baseline" AND NOT LARECOMP_CPU_LEVEL STREQUAL "x86-64-v3")
-    message(FATAL_ERROR "LARECOMP_CPU_LEVEL is '${LARECOMP_CPU_LEVEL}': it has to be baseline or x86-64-v3")
-endif()
-if(LARECOMP_CPU_LEVEL STREQUAL "x86-64-v3")
+set(LARECOMP_CPU_LEVEL "baseline" CACHE STRING "CPU level to compile larecomp for: baseline, x86-64-v3 or x86-64-v4")
+set_property(CACHE LARECOMP_CPU_LEVEL PROPERTY STRINGS baseline x86-64-v3 x86-64-v4)
+include(cmake/TranslatedCpu.cmake)
+larecomp_validate_cpu_level("${LARECOMP_CPU_LEVEL}")
+if(NOT LARECOMP_CPU_LEVEL STREQUAL "baseline")
     if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
-        message(FATAL_ERROR "LARECOMP_CPU_LEVEL=x86-64-v3 is for x86-64 targets, not ${CMAKE_SYSTEM_PROCESSOR}")
+        message(FATAL_ERROR "LARECOMP_CPU_LEVEL=${LARECOMP_CPU_LEVEL} is for x86-64 targets, not ${CMAKE_SYSTEM_PROCESSOR}")
     endif()
     if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-        message(FATAL_ERROR "LARECOMP_CPU_LEVEL=x86-64-v3 needs Clang (or GCC), not ${CMAKE_CXX_COMPILER_ID}")
+        message(FATAL_ERROR "LARECOMP_CPU_LEVEL=${LARECOMP_CPU_LEVEL} needs Clang (or GCC), not ${CMAKE_CXX_COMPILER_ID}")
     endif()
 endif()
+
+set(LARECOMP_TRANSLATED_CPU "same" CACHE STRING
+    "Translated code target: same, native, or CPU:signed-feature,...")
+set(_translated_cpu "${LARECOMP_CPU_LEVEL}")
+set(_translated_features "")
+set(_translated_flags "")
+if(NOT LARECOMP_TRANSLATED_CPU STREQUAL "same")
+    larecomp_resolve_translated_cpu("${LARECOMP_TRANSLATED_CPU}" "${CMAKE_CURRENT_SOURCE_DIR}/src/cpu_features.inc"
+        _translated_cpu _translated_features _translated_flags)
+endif()
+string(JOIN "," _translated_features_text ${_translated_features})
+configure_file(cmake/cpu_target.h.in "${CMAKE_CURRENT_BINARY_DIR}/cpu_target.h" @ONLY)
 
 # Developer tools: code for the people who work on the game, never in a release. OFF by default: with it off there is no key and no
 # code of them in the build (the compile definition LARECOMP_DEV_TOOLS is not set; the compare keys' two settings stay as debug-only
@@ -2918,7 +2930,7 @@ else()
     #    fmul then an fadd) and so changes results, physics included. The console's own fused
     #    multiply-adds are explicit std::fma calls in the generated code and stay fused. At baseline
     #    there is no FMA to fuse into, so this changes no code there.
-    #  * -march=x86-64-v3 for that level. Nothing else: no -ffast-math.
+    #  * -march for a non-baseline package level. Nothing else: no -ffast-math.
     # Order on the compile line: the SDK's -msse4.1 (rexglue_apply_target_settings) comes first, then
     # these, which target_compile_options appends in the order the targets get them; a source's own
     # COMPILE_OPTIONS (-fasync-exceptions, -gline-tables-only of the generated code) follow. Clang
@@ -2926,8 +2938,8 @@ else()
     # not matter (checked with -dM -E: both orders enable AVX2, FMA, BMI1/2, MOVBE, LZCNT, F16C).
     # Only C++ sources get them (not the .rc). With clang-cl the flags go through /clang:.
     set(_larecomp_cpu_flags -ffp-contract=off)
-    if(LARECOMP_CPU_LEVEL STREQUAL "x86-64-v3")
-        list(APPEND _larecomp_cpu_flags -march=x86-64-v3)
+    if(NOT LARECOMP_CPU_LEVEL STREQUAL "baseline")
+        list(APPEND _larecomp_cpu_flags -march=${LARECOMP_CPU_LEVEL})
     endif()
     if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
         list(TRANSFORM _larecomp_cpu_flags PREPEND "/clang:")
@@ -2938,16 +2950,23 @@ else()
                 "$<$<COMPILE_LANGUAGE:CXX>:${_larecomp_cpu_flags}>")
         endif()
     endforeach()
+    if(TARGET larecomp_recompiled AND _translated_flags)
+        target_compile_options(larecomp_recompiled PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${_translated_flags}>")
+    endif()
 
-    # The CPU level the log reports, and for a build for x86-64-v3 the check that stops the
+    # The CPU targets the log reports, and the check that stops the
     # executable on a CPU that lacks it, before any code compiled with -march runs (including the
     # static initializers of those files). Its own OBJECT library so that it gets none of the
     # flags above; its objects are linked into the executable directly (an archive would drop it:
     # nothing references the start-up hook).
-    add_library(larecomp_cpuguard OBJECT src/cpu_level.cpp)
+    add_library(larecomp_cpuguard OBJECT src/cpu_guard.cpp)
+    target_include_directories(larecomp_cpuguard PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     if(LARECOMP_CPU_LEVEL STREQUAL "x86-64-v3")
         target_compile_definitions(larecomp_cpuguard PRIVATE LARECOMP_CPU_LEVEL_V3=1)
+    elseif(LARECOMP_CPU_LEVEL STREQUAL "x86-64-v4")
+        target_compile_definitions(larecomp_cpuguard PRIVATE LARECOMP_CPU_LEVEL_V4=1)
     endif()
+    add_executable(larecomp_cpu_requirements_test EXCLUDE_FROM_ALL src/cpu_requirements_test.cpp)
     if(LARECOMP_PUBLIC_ARCHIVE_ONLY)
         larecomp_public_archive()
     else()
