@@ -68,13 +68,14 @@ int main() {
   CHECK(union_missing.find("BMI2;") != std::string::npos);
   CHECK(union_missing.find("avx512vbmi;") != std::string::npos);
   CHECK(union_missing.find("avx512vbmi2") == std::string::npos);
-  constexpr std::string_view excluded = "-xsaves,-shstk,-uintr,-enqcmd,-sgx,-kl,-widekl,-pconfig,-invpcid,-wbnoinvd,-hreset,-rdpru,-usermsr,-waitpkg";
+  constexpr std::string_view excluded = "-xsaves,-shstk,-uintr,-enqcmd,-sgx,-kl,-widekl,-pconfig,-invpcid,-wbnoinvd,-hreset,-rdpru,-usermsr,-waitpkg,-amx-tile,-amx-int8,-amx-bf16,-amx-fp16,-amx-fp8,-amx-complex,-amx-avx512,-amx-movrs";
   auto without_excluded = full;
   without_excluded.leaf1_edx = without_excluded.leaf7_ecx = without_excluded.leaf7_edx = 0xffffffffu;
   without_excluded.leaf7_1_eax = without_excluded.ext_edx = without_excluded.ext8_ebx = 0xffffffffu;
   without_excluded.leafd_1_eax = without_excluded.leaf14_ebx = 0xffffffffu;
+  const auto excluded_names = std::string(",") + std::string(excluded) + ",";
   for (const auto& feature : kFeatures) {
-    if (excluded.find(std::string("-") + std::string(feature.name)) != std::string_view::npos)
+    if (excluded_names.find(",-" + std::string(feature.name) + ",") != std::string::npos)
       (without_excluded.*feature.reg) &= ~(uint32_t{1} << feature.bit);
   }
   std::string excluded_missing;
