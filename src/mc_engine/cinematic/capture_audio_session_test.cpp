@@ -57,8 +57,11 @@ void CheckU(uint64_t got, uint64_t want, const std::string& what) {
 
 // ---------------------------------------------------------------------------------------------------------------- the fake mixer
 
-// One frame per ticket, made after `delay_ms(n)` ms (n = 1, 2, ... in the order made), pushed on a queue of `queue_max` (the thread waits for
-// room, as the SDK's audio worker waits for a credit). Frame n's samples are n + 0.25 * channel; frames queued before the take are -1.
+// One frame per ticket, made after `delay_ms(n)` ms of the mixer's own clock (n = 1, 2, ... in the order made), pushed on a queue of
+// `queue_max` (the thread waits for room, as the SDK's audio worker waits for a credit). Frame n's samples are n + 0.25 * channel;
+// frames queued before the take are -1. The clock only moves in Wait: a wait advances it to the next frame that becomes due or by the
+// time it was given, whichever comes first, and returns when the mixer has done all it can at that time. The same calls therefore
+// always give the same frames, timeouts and waits, however busy the machine is.
 class FakeMixer final : public MixerPort {
   public:
     explicit FakeMixer(uint32_t stale = 8, uint32_t queue_max = 8) : queue_max_(queue_max) {
@@ -81,6 +84,24 @@ class FakeMixer final : public MixerPort {
     uint64_t made() {
         std::lock_guard<std::mutex> lock(mutex_);
         return made_;
+    }
+    uint64_t handed() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return handed_;
+    }
+    // The clock the take reads (Session::Config::now): moves only in Wait.
+    std::chrono::steady_clock::time_point Now() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return origin_ + std::chrono::milliseconds(now_ms_);
+    }
+    // The game closes (capture_audio::Abort) `ms` of the fake clock after this call.
+    void CloseAfter(uint32_t ms) {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            close_at_ms_ = now_ms_ + static_cast<int64_t>(ms);
+            if (now_ms_ >= close_at_ms_) closed_ = true;
+        }
+        cv_.notify_all();
     }
 
     int64_t Arm(uint32_t channels) override {
@@ -110,6 +131,7 @@ class FakeMixer final : public MixerPort {
         ++pulled_;
         for (uint32_t s = 0; s < kMixerFrame; ++s)
             for (uint32_t c = 0; c < channels; ++c) out[s * channels + c] = v + 0.25f * static_cast<float>(c);
+        if (tickets_ > 0 && queue_.size() < queue_max_ && !due_waiting_) settled_ = false;
         cv_.notify_all();
         return true;
     }
@@ -119,12 +141,20 @@ class FakeMixer final : public MixerPort {
             tickets_ += n;
             handed_ += n;
             max_out = std::max(max_out, handed_ - pulled_);
+            if (n > 0 && queue_.size() < queue_max_ && !due_waiting_) settled_ = false;
         }
         cv_.notify_all();
     }
     void Wait(uint32_t ms) override {
         std::unique_lock<std::mutex> lock(mutex_);
-        cv_.wait_for(lock, std::chrono::milliseconds(ms));
+        cv_.wait(lock, [&] { return stop_ || settled_ || !queue_.empty(); });
+        if (stop_ || !queue_.empty()) return;
+        int64_t target = now_ms_ + static_cast<int64_t>(ms);
+        if (due_waiting_ && waiting_due_ms_ <= target) target = waiting_due_ms_;
+        now_ms_ = target;
+        if (close_at_ms_ >= 0 && now_ms_ >= close_at_ms_) closed_ = true;
+        cv_.notify_all();
+        cv_.wait(lock, [&] { return stop_ || settled_ || !queue_.empty(); });
     }
     uint64_t Cap() override { return queue_max_ - 1; }
     bool Closed() override {
@@ -144,17 +174,32 @@ class FakeMixer final : public MixerPort {
     void Run() {
         std::unique_lock<std::mutex> lock(mutex_);
         for (;;) {
+            if (stop_) return;
+            if (tickets_ > 0 && queue_.size() < queue_max_) {
+                settled_ = false;
+                --tickets_;
+                const uint64_t n = ++made_;
+                const int d = delay_ms(n);
+                if (d > 0) {  // the mixer is busy for d ms of the fake clock; a stop ends it
+                    const int64_t due = now_ms_ + d;
+                    due_waiting_ = true;
+                    waiting_due_ms_ = due;
+                    settled_ = true;
+                    cv_.notify_all();
+                    cv_.wait(lock, [&] { return stop_ || now_ms_ >= due; });
+                    if (stop_) return;
+                    due_waiting_ = false;
+                    waiting_due_ms_ = -1;
+                    settled_ = false;
+                }
+                queue_.push_back(static_cast<float>(n));
+                cv_.notify_all();
+                continue;
+            }
+            settled_ = true;
+            cv_.notify_all();
             cv_.wait(lock, [&] { return stop_ || (tickets_ > 0 && queue_.size() < queue_max_); });
             if (stop_) return;
-            --tickets_;
-            const uint64_t n = ++made_;
-            const int d = delay_ms(n);
-            if (d > 0) {  // the mixer is busy (the lock is free meanwhile); a stop ends it
-                cv_.wait_for(lock, std::chrono::milliseconds(d), [&] { return stop_; });
-                if (stop_) return;
-            }
-            queue_.push_back(static_cast<float>(n));
-            cv_.notify_all();
         }
     }
 
@@ -166,6 +211,12 @@ class FakeMixer final : public MixerPort {
     bool armed_ = false;
     bool closed_ = false;
     bool stop_ = false;
+    bool settled_ = false;        // the worker has no work it can do at the current fake time
+    bool due_waiting_ = false;    // the worker waits for its clock to reach waiting_due_ms_
+    int64_t waiting_due_ms_ = -1;
+    int64_t now_ms_ = 0;          // the fake clock, moved only in Wait
+    int64_t close_at_ms_ = -1;    // the game closes when the clock reaches this (CloseAfter)
+    const std::chrono::steady_clock::time_point origin_ = std::chrono::steady_clock::now();
     uint64_t tickets_ = 0, made_ = 0, handed_ = 0, pulled_ = 0;
     std::thread thread_;
 };
@@ -201,7 +252,7 @@ struct Run {
 };
 
 // The calls capture mode makes: for each video frame n = 1..frames: StepBegin(n), (the readback), StepEnd(); then Finish(frames).
-Run Take(FakeMixer& mixer, double fps, uint64_t frames, uint32_t channels, int timeout_ms, const char* name, uint64_t extra_quiet_ms = 0) {
+Run Take(FakeMixer& mixer, double fps, uint64_t frames, uint32_t channels, int timeout_ms, const char* name) {
     Run r;
     const std::string path = TempWav(name);
     std::filesystem::remove(path);
@@ -210,6 +261,7 @@ Run Take(FakeMixer& mixer, double fps, uint64_t frames, uint32_t channels, int t
     cfg.fps = fps;
     cfg.channels = channels;
     cfg.timeout_ms = timeout_ms;
+    cfg.now = [&mixer] { return mixer.Now(); };
     cfg.wav_path = path;
     cfg.log = [&](int level, const std::string& line) {
         if (level >= 1) r.warnings.push_back(line);
@@ -226,7 +278,6 @@ Run Take(FakeMixer& mixer, double fps, uint64_t frames, uint32_t channels, int t
         session.StepEnd();
         if (last_frame + 1 != n) ++r.bad_cut;
     }
-    if (extra_quiet_ms) std::this_thread::sleep_for(std::chrono::milliseconds(extra_quiet_ms));
     r.summary = session.Finish(frames);
     r.wav = ReadWav(path, channels);
     std::filesystem::remove(path);
@@ -300,11 +351,11 @@ void TestExact() {
 // A mixer slower than the readback is waited for, not given up on (the frames are in the file, in order).
 void TestSlowMixer() {
     FakeMixer mixer;
-    mixer.delay_ms = [](uint64_t) { return 1; };  // 1 ms a frame
+    mixer.delay_ms = [](uint64_t) { return 1; };  // 1 ms a frame of the fake clock
     Run r = Take(mixer, 60.0, 100, 2, 2000, "larecomp_cap_session_slow.wav");
     CheckU(r.summary.samples, SamplesThrough(100, 60.0), "slow mixer: exact length");
     Check(r.summary.ok && r.summary.timeouts == 0, "slow mixer: waited for, no timeout");
-    Check(r.summary.wait_ms_max > 0.5, "slow mixer: the game thread did wait for it (" + std::to_string(r.summary.wait_ms_max) + " ms)");
+    Check(r.summary.wait_ms_max == 4.0, "slow mixer: the game thread waited exactly for the delayed frames (" + std::to_string(r.summary.wait_ms_max) + " ms)");
     uint64_t bad = 0;
     CheckContent(r.wav, 2, SamplesThrough(100, 60.0), bad);
     CheckU(bad, 0, "slow mixer: the sound is the mixer's, in order");
@@ -314,12 +365,13 @@ void TestSlowMixer() {
 void TestOneStall() {
     FakeMixer mixer;
     mixer.delay_ms = [](uint64_t n) { return n == 41 ? 70 : 0; };
-    Run r = Take(mixer, 60.0, 120, 2, 30, "larecomp_cap_session_stall.wav", 150);
+    Run r = Take(mixer, 60.0, 120, 2, 30, "larecomp_cap_session_stall.wav");
     const uint64_t want = SamplesThrough(120, 60.0);
     CheckU(r.summary.samples, want, "one stall: the file keeps its exact length");
-    Check(r.summary.timeouts >= 1 && r.summary.timeouts < 3 && !r.summary.dead, "one stall: it timed out once or twice and the take's sound went on");
+    CheckU(r.summary.timeouts, 2, "one stall: exactly two steps timed out");
+    Check(!r.summary.dead, "one stall: and the take's sound went on");
     Check(!r.summary.ok, "one stall: and the summary says the take is not clean");
-    Check(r.summary.silent_frames >= 1, "one stall: silence went in for the frames that did not come");
+    CheckU(r.summary.silent_frames, 4, "one stall: four frames of silence went in for the frames that did not come");
     CheckU(r.summary.late_dropped, r.summary.silent_frames, "one stall: the same number of late frames were thrown away");
     CheckU(r.summary.padded_samples, 0, "one stall: nothing needed padding");
     CheckU(r.bad_rows, 0, "one stall: the file was exact after every frame");
@@ -342,6 +394,7 @@ void TestDeadMixer() {
     CheckU(r.summary.samples, want, "dead mixer: the file keeps its exact length");
     Check(r.summary.dead && !r.summary.ok, "dead mixer: the summary says so");
     CheckU(r.summary.timeouts, 3, "dead mixer: three steps waited");
+    Check(r.summary.wait_ms_max == 20.0, "dead mixer: each waited its full timeout (" + std::to_string(r.summary.wait_ms_max) + " ms)");
     Check(r.summary.padded_samples > 0, "dead mixer: the rest was padded with silence");
     CheckU(r.bad_rows, 0, "dead mixer: the file was exact after every frame");
     // the frames that did come are in the file, in order
@@ -409,6 +462,7 @@ void TestRepeatedGate() {
     Session session;
     Session::Config cfg;
     cfg.fps = 60.0;
+    cfg.now = [&mixer] { return mixer.Now(); };
     cfg.wav_path = TempWav("larecomp_cap_session_repeat.wav");
     uint64_t rows = 0;
     cfg.row = [&](const StepRow&) { ++rows; };
@@ -432,6 +486,7 @@ void TestFinishCovers() {
     Session session;
     Session::Config cfg;
     cfg.fps = 60.0;
+    cfg.now = [&mixer] { return mixer.Now(); };
     cfg.wav_path = TempWav("larecomp_cap_session_finish.wav");
     Check(session.Begin(mixer, cfg), "finish: Begin");
     session.StepBegin(10);
@@ -450,6 +505,7 @@ void TestCutByExit() {
     Session session;
     Session::Config cfg;
     cfg.fps = 60.0;
+    cfg.now = [&mixer] { return mixer.Now(); };
     cfg.wav_path = TempWav("larecomp_cap_session_exit.wav");
     Check(session.Begin(mixer, cfg), "exit: Begin");
     session.StepBegin(10);
@@ -495,34 +551,35 @@ void TestClosedWhileWaiting() {
     Session::Config cfg;
     cfg.fps = 60.0;
     cfg.timeout_ms = 5000;
+    cfg.now = [&mixer] { return mixer.Now(); };
     cfg.wav_path = TempWav("larecomp_cap_session_closed.wav");
     std::vector<std::string> warnings;
     cfg.log = [&](int level, const std::string& line) {
         if (level >= 1) warnings.push_back(line);
     };
+    std::vector<double> row_wait;
+    cfg.row = [&](const StepRow& row) { row_wait.push_back(row.wait_ms); };
     Check(session.Begin(mixer, cfg), "closed: Begin");
     for (uint64_t n = 1; n <= 6; ++n) {
         session.StepBegin(n);
         session.StepEnd();
     }
     Check(warnings.empty(), "closed: nothing wrong before the close");
-    std::thread closer([&] {
-        std::this_thread::sleep_for(std::chrono::milliseconds(80));
-        mixer.SetClosed();
-    });
-    const auto t0 = std::chrono::steady_clock::now();
+    mixer.CloseAfter(80);
     session.StepBegin(7);
     session.StepEnd();  // the mixer has stopped: this step waits until the close
-    const double stuck_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    closer.join();
-    Check(stuck_ms >= 60 && stuck_ms < 1500, "closed: the step that waited ended at the close, not at its timeout (" + std::to_string(stuck_ms) + " ms of 5000)");
-    const auto t1 = std::chrono::steady_clock::now();
+    Check(row_wait.size() == 7 && row_wait[6] == 80.0,
+          "closed: the step that waited ended at the close, not at its 5000 ms timeout (" +
+              std::to_string(row_wait.size() == 7 ? row_wait[6] : -1.0) + " ms)");
+    const size_t rows_before = row_wait.size();
     for (uint64_t n = 8; n <= 30; ++n) {
         session.StepBegin(n);
         session.StepEnd();
     }
-    const double after_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
-    Check(after_ms < 500, "closed: the steps after the close do not wait (" + std::to_string(after_ms) + " ms for 23 steps)");
+    bool after_zero = row_wait.size() == 30;
+    for (size_t i = rows_before; i < row_wait.size(); ++i)
+        if (row_wait[i] != 0.0) after_zero = false;
+    Check(after_zero, "closed: the steps after the close do not wait at all");
     const Summary s = session.Finish(30);
     CheckU(s.samples, SamplesThrough(30, 60.0), "closed: the file keeps the video's exact length");
     CheckU(s.timeouts, 0, "closed: a close is not a timeout");
@@ -539,19 +596,19 @@ void TestClosedBeforeStep() {
     Session::Config cfg;
     cfg.fps = 60.0;
     cfg.timeout_ms = 5000;
+    cfg.now = [&mixer] { return mixer.Now(); };
     cfg.wav_path = TempWav("larecomp_cap_session_closed_before.wav");
     Check(session.Begin(mixer, cfg), "closed first: Begin");
     session.StepBegin(1);
     session.StepEnd();
-    const uint64_t handed_before = mixer.made();
+    const uint64_t handed_before = mixer.handed();
     mixer.SetClosed();
-    const auto t0 = std::chrono::steady_clock::now();
+    const auto t0 = mixer.Now();
     session.StepBegin(2);
     session.StepEnd();
-    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    Check(ms < 500, "closed first: the step does not wait (" + std::to_string(ms) + " ms)");
-    std::this_thread::sleep_for(std::chrono::milliseconds(30));
-    CheckU(mixer.made(), handed_before, "closed first: no ticket is handed after the close");
+    const double ms = std::chrono::duration<double, std::milli>(mixer.Now() - t0).count();
+    Check(ms == 0.0, "closed first: the step does not wait (" + std::to_string(ms) + " ms)");
+    CheckU(mixer.handed(), handed_before, "closed first: no ticket is handed after the close");
     const Summary s = session.Finish(2);
     CheckU(s.samples, SamplesThrough(2, 60.0), "closed first: the file keeps the video's exact length");
     std::error_code ec;
