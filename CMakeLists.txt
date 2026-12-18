@@ -563,6 +563,13 @@ if(APPLE)
     add_executable(larecomp_mac_compat_test EXCLUDE_FROM_ALL src/os/mac_compat_test.cpp src/gpu/cycles.cpp)
     target_include_directories(larecomp_mac_compat_test PRIVATE src)
 endif()
+# The pure half of the Linux crash reporter (src/crash_report_util.h: the text builder, the log timestamp, the /proc/self/maps parser, the ELF
+# symbol lookup and the stack rebuilt from the registers) has a check that needs no game, no SDK and no Linux (it builds its ELF files in memory):
+#   cmake --build <build dir> --target larecomp_crash_report_test, then run <build dir>/larecomp_crash_report_test (exit 0 = passed).
+# Given the path of a real ELF file and the name of a function in it, it also looks that function up as the reporter would.
+add_executable(larecomp_crash_report_test EXCLUDE_FROM_ALL src/crash_report_test.cpp)
+target_include_directories(larecomp_crash_report_test PRIVATE src)
+target_compile_features(larecomp_crash_report_test PRIVATE cxx_std_20)
 add_executable(larecomp_cocoa_window_test EXCLUDE_FROM_ALL src/gpu/cocoa_window_test.cpp)
 target_link_libraries(larecomp_cocoa_window_test PRIVATE rex::sdk)
 add_executable(larecomp_backend_choice_test EXCLUDE_FROM_ALL src/gpu/backend_choice_test.cpp)
