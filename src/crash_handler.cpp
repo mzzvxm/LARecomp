@@ -6,10 +6,12 @@
 #include "crash_handler.h"
 #include "crash_module_ring.h"
 #include "crash_options.h"
+#include "crash_symtab.h"
 #include "dbghelp_lock.h"
 #include "exit_fast.h"
 #include "larecomp_log.h"
 #include "larecomp_version.h"
+#include "hang_report_os.h"
 #include "process_exit.h"
 #include "title_memory.h"
 
@@ -44,6 +46,8 @@ bool CrashDialogSuppressed() {
 #include <string>
 #include <string_view>
 #include <thread>
+
+#include <rex/ppc/recompiled_code.h>  // kPPCFuncMappings, for the crash test that checks the names of the translated code
 
 #include "mc_engine/menus/debug_menu.h"
 #include "settings/larecomp_settings.h"
@@ -189,11 +193,104 @@ void LogLoaderContext(const EXCEPTION_RECORD& er) {
     }
 }
 
-// Resolve one host address to "module+off  symbol+off (file:line)" and log it.
-// Recompiled guest functions appear in the PDB as rex_sub_82XXXXXX, so a symbol
-// like that is a direct pointer to a GUEST address to open in the IDB. `names` false (dbghelp is not ours): the module and the offset only.
-void LogAddr(const char* label, DWORD64 a, bool names = true) {
+// The names of larecomp.exe's own functions (crash_symtab.h). A MinGW build has no PDB and dbghelp does not read its DWARF, so
+// without this a frame inside the executable has no name; the build writes larecomp.exe.sym beside the executable from the
+// symbol table it is about to strip. The translated game code's functions are in it too, named rex_sub_82XXXXXX or sub_82XXXXXX
+// after the guest address. A missing, damaged or other build's file is "no names": the frames then show offsets, as before.
+larecomp::crash::symtab::Table g_names;
+HANDLE g_names_file = INVALID_HANDLE_VALUE;
+uint64_t g_exe_base = 0;
+uint64_t g_exe_size = 0;
+larecomp::crash::symtab::ImageId g_exe_id;
+char g_names_state[200] = "names not looked for";
+
+bool ReadNamesFile(void*, uint64_t offset, void* buffer, size_t size) {
+    if (g_names_file == INVALID_HANDLE_VALUE || size > 0xFFFFu) return false;
+    OVERLAPPED at{};  // the offset travels with the call: two threads can read at once
+    at.Offset = static_cast<DWORD>(offset);
+    at.OffsetHigh = static_cast<DWORD>(offset >> 32);
+    DWORD got = 0;
+    return ReadFile(g_names_file, buffer, static_cast<DWORD>(size), &got, &at) != FALSE && got == size;
+}
+
+const uint8_t* AtLoadedExe(void*, uint32_t rva, uint32_t size) {
+    if (static_cast<uint64_t>(rva) + size > g_exe_size) return nullptr;
+    return reinterpret_cast<const uint8_t*>(g_exe_base) + rva;
+}
+
+// Opens larecomp.exe.sym and keeps the handle (the report reads it with nothing to allocate or open). Fills g_names_state.
+void OpenOwnNames() {
+    namespace symtab = larecomp::crash::symtab;
+    g_exe_base = reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr));
+    g_exe_size = 0xFFFFFFFFull;  // until the headers say
+    uint32_t image_size = 0;
+    if (!g_exe_base || !symtab::ImageIdOf(symtab::ImageView{&AtLoadedExe, nullptr}, &g_exe_id, &image_size)) {
+        g_exe_size = 0;
+        std::snprintf(g_names_state, sizeof(g_names_state), "no names: the executable's headers cannot be read");
+        return;
+    }
+    g_exe_size = image_size;
+    char id[33];
+    symtab::IdText(g_exe_id, id);
+    std::wstring path(32768, L'\0');
+    const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+    if (length == 0 || length >= path.size()) {
+        std::snprintf(g_names_state, sizeof(g_names_state), "no names: the executable's path is not readable (build id %s)", id);
+        return;
+    }
+    path.resize(length);
+    path += L".sym";
+    g_names_file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (g_names_file == INVALID_HANDLE_VALUE) {
+        std::snprintf(g_names_state, sizeof(g_names_state),
+                      "no names: larecomp.exe.sym is not beside the executable (build id %s)", id);
+        return;
+    }
+    LARGE_INTEGER bytes{};
+    const bool sized = GetFileSizeEx(g_names_file, &bytes) != FALSE;
+    const auto state = sized ? g_names.Open(symtab::Io{&ReadNamesFile, nullptr}, static_cast<uint64_t>(bytes.QuadPart), g_exe_id,
+                                            image_size)
+                             : symtab::Table::State::kNotATable;
+    if (state == symtab::Table::State::kOpen) {
+        std::snprintf(g_names_state, sizeof(g_names_state), "larecomp.exe.sym, %u names (build id %s)",
+                      static_cast<unsigned>(g_names.count()), id);
+        return;
+    }
+    CloseHandle(g_names_file);
+    g_names_file = INVALID_HANDLE_VALUE;
+    std::snprintf(g_names_state, sizeof(g_names_state),
+                  state == symtab::Table::State::kOtherBuild
+                      ? "no names: larecomp.exe.sym is from another build than this executable (build id %s)"
+                      : "no names: larecomp.exe.sym is damaged or not a name file (build id %s)",
+                  id);
+}
+
+// A name for an address inside larecomp.exe: the function that covers it, and how far in the address is. False: not in the
+// executable, or no name. Reads the file through its open handle; allocates nothing.
+bool ResolveOwnName(uint64_t address, char* name, size_t cap, uint64_t* displacement) {
+    if (g_names_file == INVALID_HANDLE_VALUE || address < g_exe_base || address - g_exe_base >= g_exe_size) return false;
+    const uint32_t rva = static_cast<uint32_t>(address - g_exe_base);
+    uint32_t start = 0;
+    if (!g_names.Lookup(larecomp::crash::symtab::Io{&ReadNamesFile, nullptr}, rva, name, cap, &start)) return false;
+    *displacement = rva - start;
+    return true;
+}
+
+// The line of a crash report that says whether the frames in larecomp.exe could be named, and which build the names are for.
+void LogOwnNamesState() {
+    const char* const state = g_names_state;
+    LARECOMP_CRASH_ERROR("Names: {}", state);
+}
+
+// Resolve one host address to "module+off  symbol+off (file:line)" and log it. `is_return`: the address is where a call
+// returns to, so the function is the one that holds the byte before it (a call that ends a function, as one to abort() does,
+// returns to the next function). The offset printed is that of the address itself.
+// A name in larecomp.exe comes from larecomp.exe.sym (ResolveOwnName); other modules are named by dbghelp. `names` false (dbghelp is not ours): the module
+// and the offset only.
+void LogAddr(const char* label, DWORD64 a, bool names = true, bool is_return = false) {
     HANDLE proc = GetCurrentProcess();
+    const DWORD64 at = is_return && a != 0 ? a - 1 : a;
 
     char modname[64] = "?";
     DWORD64 modbase = 0;
@@ -224,12 +321,20 @@ void LogAddr(const char* label, DWORD64 a, bool names = true) {
     si->MaxNameLen = 512;
     DWORD64 sdisp = 0;
     const char* sym = nullptr;
-    if (SymFromAddr(proc, a, &sdisp, si)) sym = si->Name;
+    char own[larecomp::crash::symtab::kMaxNameBytes + 1];
+    uint64_t own_disp = 0;
+    if (ResolveOwnName(at, own, sizeof(own), &own_disp)) {
+        sym = own;
+        sdisp = own_disp + (a - at);
+    } else if (SymFromAddr(proc, at, &sdisp, si)) {
+        sym = si->Name;
+        sdisp += a - at;
+    }
 
     IMAGEHLP_LINE64 line{};
     line.SizeOfStruct = sizeof(line);
     DWORD ldisp = 0;
-    bool haveline = SymGetLineFromAddr64(proc, a, &ldisp, &line) != FALSE;
+    bool haveline = SymGetLineFromAddr64(proc, at, &ldisp, &line) != FALSE;
 
     if (sym && haveline) {
         LARECOMP_CRASH_ERROR("  {} 0x{:016X}  {}+0x{:X}  {}+0x{:X}  ({}:{})", label, a, mod_name,
@@ -256,6 +361,7 @@ static LONG WINAPI CrashHandler(EXCEPTION_POINTERS* ep) {
     LARECOMP_CRASH_ERROR("!!! CRASH DETECTED !!!");
     if (!names) LARECOMP_CRASH_ERROR("dbghelp is held by a symbol lookup that has not returned: this report has addresses, not names");
     LARECOMP_CRASH_ERROR("Build: {}", larecomp::kBuildId);
+    LogOwnNamesState();
     LogTitleMemory();
     LARECOMP_CRASH_ERROR("Code: 0x{:08X} at address 0x{:016X}",
                          static_cast<unsigned>(er->ExceptionCode),
@@ -305,7 +411,7 @@ static LONG WINAPI CrashHandler(EXCEPTION_POINTERS* ep) {
         if (sf.AddrPC.Offset == 0) break;
         char lbl[8];
         std::snprintf(lbl, sizeof(lbl), "#%02d", frame);
-        LogAddr(lbl, sf.AddrPC.Offset);
+        LogAddr(lbl, sf.AddrPC.Offset, true, frame != 0);
     }
 #if defined(_M_X64) || defined(__x86_64__)
     if (!names) {
@@ -315,7 +421,7 @@ static LONG WINAPI CrashHandler(EXCEPTION_POINTERS* ep) {
         for (int frame = 0; frame < count; ++frame) {
             char lbl[8];
             std::snprintf(lbl, sizeof(lbl), "#%02d", frame);
-            LogAddr(lbl, frames[frame], false);
+            LogAddr(lbl, frames[frame], false, frame != 0);
         }
     }
 #endif
@@ -344,6 +450,7 @@ void LogCurrentStack(const char* reason, const char* detail = nullptr) {
     LARECOMP_CRASH_ERROR("!!! ABORT DETECTED !!! ({})", reason);
     if (!names) LARECOMP_CRASH_ERROR("dbghelp is held by a symbol lookup that has not returned: this report has addresses, not names");
     LARECOMP_CRASH_ERROR("Build: {}", larecomp::kBuildId);
+    LogOwnNamesState();
     LogTitleMemory();
     if (detail && *detail) {
         LARECOMP_CRASH_ERROR("Detail: {}", detail);
@@ -354,7 +461,7 @@ void LogCurrentStack(const char* reason, const char* detail = nullptr) {
     for (USHORT i = 0; i < captured; ++i) {
         char lbl[8];
         std::snprintf(lbl, sizeof(lbl), "#%02d", int(i));
-        LogAddr(lbl, reinterpret_cast<DWORD64>(frames[i]), names);
+        LogAddr(lbl, reinterpret_cast<DWORD64>(frames[i]), names, true);
     }
     FlushLogs();
 }
@@ -478,9 +585,56 @@ void HoldDbghelpForever(const std::string& mode) {
     LARECOMP_CRASH_WARN("[crash-test] {}: dbghelp's lock is {} by another thread", mode, holding.load() ? "held" : "NOT held (no thread took it in 5 s)");
 }
 
+// The log's end of the thread report the names test asks for: one error line each, under one tag.
+class CrashTestReportLog final : public larecomp::hangreport::Sink {
+ public:
+  void Line(const char* text) override { LARECOMP_CRASH_ERROR("[threads] {}", text); }
+};
+
+// names: what larecomp.exe.sym says about the translated game code, then the stack of every thread (the guest's threads are
+// inside translated functions), then the crash of segv. The translated code's functions are named after the guest address
+// (rex_sub_82XXXXXX, or sub_82XXXXXX in the other partition), and kPPCFuncMappings holds every one with its host function: so
+// each can be looked up in the name file and compared with the name it has to have.
+void TestNames() {
+    std::uint64_t total = 0, same = 0, other = 0, none = 0;
+    int shown = 0;
+    for (const PPCFuncMapping* m = kPPCFuncMappings; m->host; ++m) {
+        ++total;
+        char name[larecomp::crash::symtab::kMaxNameBytes + 1];
+        std::uint64_t displacement = 0;
+        const auto host = reinterpret_cast<std::uint64_t>(m->host);
+        if (!ResolveOwnName(host, name, sizeof(name), &displacement)) {
+            ++none;
+            continue;
+        }
+        char wanted[32], wanted_plain[32];
+        std::snprintf(wanted, sizeof(wanted), "rex_sub_%08X", static_cast<unsigned>(m->address));
+        std::snprintf(wanted_plain, sizeof(wanted_plain), "sub_%08X", static_cast<unsigned>(m->address));
+        if (displacement == 0 && (std::strcmp(name, wanted) == 0 || std::strcmp(name, wanted_plain) == 0)) {
+            ++same;
+            continue;
+        }
+        ++other;
+        if (shown++ < 5) {
+            LARECOMP_CRASH_WARN("[crash-test] names: guest 0x{:08X} at host 0x{:016X} is named {}+0x{:X}", static_cast<unsigned>(m->address),
+                                host, std::string_view(name), displacement);
+        }
+    }
+    LARECOMP_CRASH_WARN("[crash-test] names: {} translated functions: {} named after their guest address at their start, {} named otherwise "
+                        "(functions the linker folded into one, or a stub of another name), {} not named",
+                        total, same, other, none);
+    CrashTestReportLog sink;
+    larecomp::hangreport::Options options;
+    options.words.reason = "mcla_test_crash=names";
+    larecomp::hangreport::RunInThisProcess(options, sink);
+    TestWriteNull();
+}
+
 void RunCrashTest(const std::string& mode) {
     if (mode == "segv") {
         TestWriteNull();
+    } else if (mode == "names") {
+        TestNames();
     } else if (mode == "unloaded") {
         TestStartThreadInUnloadedModule();
     } else if (mode == "segv-held") {
@@ -492,7 +646,7 @@ void RunCrashTest(const std::string& mode) {
         if (handler) handler(L"mcla_test_crash=invalid-held", L"RunCrashTest", L"crash_handler.cpp", 0, 0);
         LARECOMP_CRASH_ERROR("[crash-test] invalid-held: the invalid-parameter handler returned or is not set");
     } else {
-        LARECOMP_CRASH_ERROR("[crash-test] unknown mode '{}' (segv, unloaded, segv-held, invalid-held)", mode);
+        LARECOMP_CRASH_ERROR("[crash-test] unknown mode '{}' (segv, names, unloaded, segv-held, invalid-held)", mode);
     }
 }
 
@@ -527,6 +681,8 @@ void InstallCrashLogger() {
     g_no_dialog.store(CrashDialogSuppressed());
 
     StartModuleHistory();
+    OpenOwnNames();
+    larecomp::hangreport::SetNameLookup(&ResolveOwnName);
 
     SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES | SYMOPT_FAIL_CRITICAL_ERRORS);
     SymInitialize(GetCurrentProcess(), nullptr, TRUE);
@@ -569,6 +725,8 @@ void InstallCrashLoggerAfterRuntime() {
     static bool armed = false;
     if (armed) return;
     armed = true;
+    const char* const state = g_names_state;
+    LARECOMP_CRASH_INFO("[crash] names for this build: {}", state);
     ArmCrashTest();
 }
 
