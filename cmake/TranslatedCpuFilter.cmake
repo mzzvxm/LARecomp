@@ -16,6 +16,9 @@ set(LARECOMP_NATIVE_EXCLUDED_FEATURES
     rdpru       # CR4.TSD can disable RDPRU in user mode.
     usermsr     # USERMSR requires OS configuration of accessible registers.
     waitpkg     # UMWAIT and TPAUSE can be disabled in user mode by the OS.
+    lwp         # Lightweight profiling requires OS-managed extended state.
+    fsgsbase    # Clang's probe does not check that the OS enabled FSGSBASE.
+    ptwrite     # Clang's probe can disagree with the Processor Trace parent bit.
     amx-tile    # Tile data needs OS permission and dynamically allocated thread state.
     amx-int8    # Each AMX operation uses the same tile state.
     amx-bf16
