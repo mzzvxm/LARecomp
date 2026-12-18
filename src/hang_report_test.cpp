@@ -29,6 +29,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <new>
 #include <string>
@@ -1905,7 +1906,7 @@ struct HandMadeCode {
   uint8_t* base = nullptr;
   RUNTIME_FUNCTION table[2] = {};
   static constexpr uint32_t kA = 0x00, kAEnd = 0x10, kB = 0x10, kBEnd = 0x19, kC = 0x20;
-  bool Make() {
+  bool Make(decltype(&RtlAddFunctionTable) add_table = &RtlAddFunctionTable) {
     base = static_cast<uint8_t*>(VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
     if (!base) return false;
     std::memset(base, 0xCC, 4096);
@@ -1930,11 +1931,36 @@ struct HandMadeCode {
     table[1].BeginAddress = kB;
     table[1].EndAddress = kBEnd;
     table[1].UnwindData = 0x110;
-    return RtlAddFunctionTable(table, 2, reinterpret_cast<DWORD64>(base)) != FALSE;
+    if (!add_table(table, 2, reinterpret_cast<DWORD64>(base))) {
+      VirtualFree(base, 0, MEM_RELEASE);
+      base = nullptr;
+      return false;
+    }
+    return true;
   }
   uint64_t At(uint32_t offset) const { return reinterpret_cast<uint64_t>(base) + offset; }
   void Run() const { reinterpret_cast<void (*)()>(base + kA)(); }
 };
+
+DWORD64 g_rejected_code = 0;
+BOOLEAN WINAPI RejectHandMadeFunctionTable(PRUNTIME_FUNCTION, DWORD, DWORD64 base) {
+  g_rejected_code = base;
+  return FALSE;
+}
+
+void TestHandMadeCodeRegistrationFailure() {
+  HandMadeCode code;
+  g_rejected_code = 0;
+  const bool made = code.Make(&RejectHandMadeFunctionTable);
+  if (!g_rejected_code) {
+    std::printf("SKIPPED TestHandMadeCodeRegistrationFailure: no executable memory\n");
+    return;
+  }
+  MEMORY_BASIC_INFORMATION info{};
+  Check(!made && code.base == nullptr, "failed function-table registration releases its code");
+  Check(VirtualQuery(reinterpret_cast<void*>(g_rejected_code), &info, sizeof(info)) != 0 && info.State == MEM_FREE,
+        "the executable page is free after function-table registration fails");
+}
 
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noinline))
@@ -1945,11 +1971,12 @@ void RunTheHandMadeCode(const HandMadeCode* code) {
 }
 
 void TestTheStackWalkOfARealThread() {
-  HandMadeCode& code = *new HandMadeCode();  // never freed: the thread that spins in it is left running, and the function table it registers must stay
-  if (!code.Make()) {
+  auto pending = std::make_unique<HandMadeCode>();
+  if (!pending->Make()) {
     std::printf("SKIPPED TestTheStackWalkOfARealThread: no executable memory or no function table\n");
     return;
   }
+  HandMadeCode& code = *pending.release();  // the spinning thread and its function table stay until the process ends
   std::atomic<uint32_t> tid{0};
   std::thread spinner([&] {
     NameThisThread(L"hangtest-handmade", "hangtest-handmade");
@@ -1990,11 +2017,12 @@ void TestTheStackWalkOfARealThread() {
 // The crash report's walk of a stack that has been damaged keeps the frames it found before the damage, and a call through a null pointer is walked to its caller. The stacks are made
 // by hand for the hand-made code above: a frame of A is 5 slots and its return address the slot after them (6 slots in all), and every return address is the byte after A's call.
 void TestTheFramesBeforeAFaultAreKept() {
-  HandMadeCode& code = *new HandMadeCode();  // never freed: its function table stays registered
-  if (!code.Make()) {
+  auto pending = std::make_unique<HandMadeCode>();
+  if (!pending->Make()) {
     std::printf("SKIPPED TestTheFramesBeforeAFaultAreKept: no executable memory or no function table\n");
     return;
   }
+  HandMadeCode& code = *pending.release();  // its function table stays registered until the process ends
   const uint64_t body = code.At(HandMadeCode::kA) + 4;  // after A's prolog, where the whole of its frame is in use
   const uint64_t after_call = code.At(HandMadeCode::kAEnd);
   if (larecomp::guarded::kContainsFaults) {
@@ -2050,11 +2078,12 @@ void TestTheFramesBeforeAFaultAreKept() {
 // WindowsOps::Symbolize looks a return address up one byte earlier: with symbols named for A and B (a user module made for the test), the address that is both the end of A
 // and the start of B is "A+0x10" as a return address and "B+0x0" as a plain one.
 void TestSymbolizeLooksReturnAddressesUpEarlier() {
-  HandMadeCode& code = *new HandMadeCode();
-  if (!code.Make()) {
+  auto pending = std::make_unique<HandMadeCode>();
+  if (!pending->Make()) {
     std::printf("SKIPPED TestSymbolizeLooksReturnAddressesUpEarlier: no executable memory\n");
     return;
   }
+  HandMadeCode& code = *pending.release();  // its function table stays registered until the process ends
   const HANDLE process = GetCurrentProcess();
   SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
   const bool initialized = SymInitialize(process, nullptr, FALSE) != FALSE || GetLastError() == ERROR_INVALID_PARAMETER;  // already initialized is fine
@@ -2127,6 +2156,7 @@ int main(int argc, char** argv) {
   TestARealThreadThatWasSuspendedAlready();
 #endif
 #if defined(_WIN32) && (defined(__x86_64__) || defined(_M_X64))
+  TestHandMadeCodeRegistrationFailure();
   TestTheStackWalkOfARealThread();
   TestTheFramesBeforeAFaultAreKept();
   TestSymbolizeLooksReturnAddressesUpEarlier();
