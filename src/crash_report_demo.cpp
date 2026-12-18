@@ -10,6 +10,7 @@
 // MODE:
 //   segv            write to address 0x10 on the main thread (has the signal stack)
 //   segv-thread     the same on a worker thread (no signal stack of its own)
+//   exec-null       call through address 0x10: the program counter itself is in the null page
 //   stack           endless recursion on a worker thread that has a signal stack
 //   abort           abort()
 //   terminate       an uncaught exception: std::terminate, then abort
@@ -61,6 +62,12 @@ void Say(const char* text) {
 [[gnu::noinline]] void WriteNull() {
   volatile int* p = reinterpret_cast<volatile int*>(0x10);
   *p = 1;
+}
+
+// A call through a null-page function pointer: the fault's program counter is not readable.
+[[gnu::noinline]] void CallNull() {
+  void (*volatile fn)() = reinterpret_cast<void (*)()>(0x10);
+  fn();
 }
 
 // The recursion has no end on purpose.
@@ -192,6 +199,9 @@ int main(int argc, char** argv) {
   if (strcmp(mode, "segv") == 0) {
     Say("writing to address 0x10 on the main thread");
     WriteNull();
+  } else if (strcmp(mode, "exec-null") == 0) {
+    Say("calling through address 0x10 on the main thread");
+    CallNull();
   } else if (strcmp(mode, "segv-thread") == 0) {
     Say("writing to address 0x10 on a worker thread");
     pthread_create(&th, nullptr, &NullThread, nullptr);

@@ -27,6 +27,9 @@
 //     thread may hold the sink's lock; a report that hangs anyway ends the process after 15 s with
 //     SIGALRM), then writes the lines with write(2) to the log file (opened
 //     again by path, O_APPEND, the same file the sink appends to) and to stderr, and fsync()s.
+//     A fault whose program counter cannot be read (a call through a null function pointer) never
+//     goes through backtrace(), which would fault again inside the handler: the stack is rebuilt
+//     from the registers (FramesFromRegisters in crash_report_util.h).
 //   * Last, the default action is restored and the signal raised again, so the exit status is the
 //     normal "killed by SIGSEGV" and a core dump is still written.
 //
@@ -183,6 +186,23 @@ inline size_t ProbeRead(const void* p, void* out, size_t n) {
   if (w <= 0) return 0;
   ssize_t r = read(s.probe_pipe[0], out, static_cast<size_t>(w));
   return r > 0 ? static_cast<size_t>(r) : 0;
+}
+
+// ProbeRead as util.h's MemoryProbe::read.
+inline bool ProbeReadExact(void*, uint64_t addr, void* out, size_t n) {
+  return ProbeRead(reinterpret_cast<const void*>(addr), out, n) == n;
+}
+
+// util.h's MemoryProbe::is_code: the mapping that holds addr is executable. When /proc/self/maps cannot
+// be opened there is no telling: the address counts.
+inline bool ProbeIsCode(void*, uint64_t addr) {
+  State& s = S();
+  int maps = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+  if (maps < 0) return true;
+  Region region;
+  FindRegions(&ReadFd, &maps, &addr, &region, 1, s.maps_chunk, sizeof(s.maps_chunk));
+  close(maps);
+  return region.found && region.x;
 }
 
 inline void SleepMs(long ms) {
@@ -409,35 +429,42 @@ inline bool Report(const Fault& f) {
   pthread_sigmask(SIG_UNBLOCK, &unblock_alarm, nullptr);
   alarm(15);
 
-  // 1. The stack, before anything else disturbs it.
-  const int got = backtrace(s.frames, kFrameSlots);
-  int nframes = got > 0 ? got : 0;
+  // 1. The stack, before anything else disturbs it. backtrace() reads the code at the faulting pc to tell
+  // what kind of frame it is in, and where the pc is in memory that cannot be read (a call through a null
+  // function pointer: the pc is 0x10) that read faults inside this handler, with SIGSEGV blocked, and the
+  // kernel ends the process with no report at all. So when the pc cannot be read the unwinder is not asked
+  // and the stack is rebuilt from the registers.
+  bool pc_readable = true;
+  if (f.has_pc) {
+    unsigned char first_byte;
+    pc_readable = ProbeRead(reinterpret_cast<const void*>(f.pc), &first_byte, 1) == 1;
+  }
+  int nframes = 0;
+  if (pc_readable) {
+    const int got = backtrace(s.frames, kFrameSlots);
+    nframes = got > 0 ? got : 0;
+  }
   int first = 0;
   bool pc_in_frames = false;
   if (f.has_pc) {
-    for (int i = 0; i < nframes; ++i) {
-      if (reinterpret_cast<uint64_t>(s.frames[i]) == f.pc) {
-        first = i;  // the frames above it are the handlers; the fault is the one under them
-        pc_in_frames = true;
-        break;
+    if (pc_readable) {
+      for (int i = 0; i < nframes; ++i) {
+        if (reinterpret_cast<uint64_t>(s.frames[i]) == f.pc) {
+          first = i;  // the frames above it are the handlers; the fault is the one under them
+          pc_in_frames = true;
+          break;
+        }
       }
     }
     if (!pc_in_frames && f.has_regs) {
-      // No usable backtrace (libgcc missing, or it stopped in the handler): walk the frame
-      // pointers from the register state. Code built without frame pointers ends the walk early.
-      nframes = 0;
-      s.frames[nframes++] = reinterpret_cast<void*>(f.pc);
-      uint64_t fp = f.gpr[5];
-      const uint64_t sp = f.gpr[4];
-      while (nframes < kMaxFrames) {
-        if ((fp & 7) != 0 || fp < sp || fp - sp > (uint64_t(16) << 20)) break;
-        uint64_t pair[2];
-        if (ProbeRead(reinterpret_cast<const void*>(fp), pair, 16) != 16) break;
-        if (pair[1] < 4096) break;
-        s.frames[nframes++] = reinterpret_cast<void*>(pair[1]);
-        if (pair[0] <= fp) break;
-        fp = pair[0];
-      }
+      // No usable backtrace (the pc cannot be read, libgcc is missing, or the unwinder stopped in the
+      // handler): rebuild it from the register state. s.lookup holds the frames until step 3 fills it.
+      MemoryProbe probe;
+      probe.read = &ProbeReadExact;
+      probe.is_code = &ProbeIsCode;
+      nframes = static_cast<int>(
+          FramesFromRegisters(probe, f.pc, f.gpr[4], f.gpr[5], pc_readable, s.lookup, kMaxFrames));
+      for (int i = 0; i < nframes; ++i) s.frames[i] = reinterpret_cast<void*>(s.lookup[i]);
       first = 0;
       pc_in_frames = true;
     }
