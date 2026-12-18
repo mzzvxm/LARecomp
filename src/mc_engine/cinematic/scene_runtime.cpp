@@ -1597,7 +1597,7 @@ void SceneSeekTo(double t, bool freeze_world) {
     if (g.scene.Duration() >= 0.0) t = std::min(t, g.scene.Duration());
     if (g.state == SceneState::kFinished) {  // handed back: it has to run again before it can show a time
         SceneRestartAt(t);
-        if (g.transport_hold.held) g.transport_hold.Seek(freeze_world);
+        HoldAfterSeekRestart(g.transport_hold, freeze_world);
         ReconcileTransportPause();
         return;
     }
