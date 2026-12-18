@@ -16,4 +16,12 @@ set(LARECOMP_NATIVE_EXCLUDED_FEATURES
     rdpru       # User-mode RDPRU requires the OS to enable CR4.PCE.
     usermsr     # USERMSR requires OS configuration of accessible registers.
     waitpkg     # UMWAIT and TPAUSE can be disabled in user mode by the OS.
+    amx-tile    # Tile data needs OS permission and dynamically allocated thread state.
+    amx-int8    # Each AMX operation uses the same tile state.
+    amx-bf16
+    amx-fp16
+    amx-fp8
+    amx-complex
+    amx-avx512
+    amx-movrs
 )

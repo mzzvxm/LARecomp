@@ -88,7 +88,8 @@ probe. The game checks the required CPU and operating system features at startup
 rebuild after moving an installation to an incompatible PC. Native and explicit targets require
 Clang or clang-cl. The native target explicitly disables `xsaves`, `shstk`, `uintr`, `enqcmd`,
 `sgx`, `kl`, `widekl`, `pconfig`, `invpcid`, `wbnoinvd`, `hreset`, `rdpru`, `usermsr` and
-`waitpkg`: those instructions need privileged
+`waitpkg`, `amx-tile`, `amx-int8`, `amx-bf16`, `amx-fp16`, `amx-fp8`, `amx-complex`,
+`amx-avx512` and `amx-movrs`: those instructions need privileged
 execution or operating-system setup beyond the startup guard. `ptwrite` remains enabled when
 supported: it runs in user mode and emits trace data only when tracing has been configured. The
 same filter applies to an explicit target. Reported features record the disabled values, and
