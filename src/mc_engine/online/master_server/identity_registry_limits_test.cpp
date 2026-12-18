@@ -1,3 +1,5 @@
+// Standalone, from this folder: clang++ -std=c++20 identity_registry_limits_test.cpp
+// identity_registry.cpp ../../../../thirdparty/monocypher/monocypher.c -o identity_registry_limits_test
 #include "identity_display.h"
 #include "identity_registry.h"
 
