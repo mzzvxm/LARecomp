@@ -837,6 +837,15 @@ void TestPauseControl() {
     after_zero_time_restart.Seek(true);
     Check(after_zero_time_restart.held && after_zero_time_restart.frozen && after_zero_time_restart.pending_steps == 0,
           "a seek to zero after a finished-scene restart holds the world again");
+    {
+        SceneHoldState restarted;
+        restarted.Hold(true, true);
+        bool preserved = true;
+        int reconciled = 0;
+        RestartSceneHold(restarted, false, [&](bool keep_pause) { preserved = keep_pause; }, [&] { ++reconciled; });
+        Check(!preserved && !restarted.held && !restarted.frozen && restarted.pending_steps == 0 && reconciled == 1,
+              "an unpinned restart at zero releases the hold and reconciles once");
+    }
 
     WorldPauseLease lease;
     {
