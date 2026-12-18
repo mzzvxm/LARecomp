@@ -146,6 +146,8 @@ void ApplyLoadTimeDevOptions();
 
 // render_phases.cpp
 extern std::atomic<uint64_t> g_frame_heartbeat;  // bumped by Patch_DeltaTimePre
+extern std::atomic<uint32_t> g_frame_thread_id;  // the operating system's id of the thread that bumps it
+void TickPlantedFrameStall();  // mcla_stall_frame_seconds (debug): parks the frame thread once, about 10 s after the first frame
 void ApplyRenderPhaseMask();
 void LogRenderPhaseMaskOnce();
 void StartFreezeWatchdog();

@@ -13,6 +13,7 @@
 #include "hooks.h"
 #include "hooks_internal.h"
 #include "guest_timing.h"
+#include "hang_report_os.h"
 #include "discord_rpc/discord_rpc.h"
 #include "mc_engine/input/adaptive_triggers.h"
 #include "mc_engine/input/impulse_triggers.h"
@@ -183,6 +184,8 @@ void Patch_DeltaTimePre() {
     mc::cinematic::director::Tick();  // trailer toolkit Director: runs the queued commands and publishes the snapshot (after the scene's tick, before the cars'); one setting read when off
     mc::cinematic::TickCars();    // trailer toolkit: the scene's cars (spawn, delete, the player's garage car) and their poses; one flag test when no scene uses cars
     LogRenderPhaseMaskOnce();     // a few samples of the real per-frame masks
+    TickPlantedFrameStall();      // mcla_stall_frame_seconds (debug): parks this thread once, to check the frame stall watchdog's thread report
+    g_frame_thread_id.store(larecomp::hangreport::CurrentThreadId(), std::memory_order_relaxed);  // the frame stall watchdog's thread report marks this thread
     g_frame_heartbeat.fetch_add(1, std::memory_order_relaxed);
 }
 #else // REXGLUE_HAS_XEO3_TARGET
