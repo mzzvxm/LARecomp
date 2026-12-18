@@ -2971,6 +2971,7 @@ else()
     add_executable(larecomp_translated_cpu_test EXCLUDE_FROM_ALL src/translated_cpu_test.cpp)
     target_compile_definitions(larecomp_translated_cpu_test PRIVATE
         LARECOMP_TEST_CMAKE="${CMAKE_COMMAND}"
+        LARECOMP_TEST_COMPILER="${CMAKE_CXX_COMPILER}"
         LARECOMP_TEST_SCRIPT="${CMAKE_CURRENT_SOURCE_DIR}/cmake/tests/translated_cpu_test.cmake")
     if(LARECOMP_PUBLIC_ARCHIVE_ONLY)
         larecomp_public_archive()
