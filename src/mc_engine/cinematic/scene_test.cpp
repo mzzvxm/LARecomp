@@ -870,6 +870,18 @@ void TestPauseControl() {
         WorldPauseLease dropped;
         const auto dispatch = [](WorldPauseRequest) { return true; };
         ReconcileWorldPauseLease(dropped, true, true, false, false, 0, dispatch);
+        ReleaseScenePauseForStandDown(dropped, false, false, dispatch, false);
+        for (int i = 1; i < WorldPauseLease::kAcknowledgementLimit; ++i) {
+            dropped.AdvanceManagerWait(false);
+            ServiceScenePauseRelease(dropped, false, false, dispatch);
+        }
+        Check(dropped.AdvanceManagerWait(false) == WorldPauseTimeout::kPause && !dropped.Owns() && !dropped.ReleasePending(),
+              "stand-down after a dropped pending pause completes without owning a pause");
+    }
+    {
+        WorldPauseLease dropped;
+        const auto dispatch = [](WorldPauseRequest) { return true; };
+        ReconcileWorldPauseLease(dropped, true, true, false, false, 0, dispatch);
         ReconcileWorldPauseLease(dropped, true, true, false, true, 0, dispatch);
         ReleaseScenePauseForStandDown(dropped, true, false, dispatch, false);
         for (int i = 1; i < WorldPauseLease::kAcknowledgementLimit; ++i)
