@@ -288,27 +288,12 @@ void CheckThisCpu() {
 #else
     constexpr CpuLevel level = CpuLevel::Baseline;
 #endif
-    CheckLevel(state, level, [&](const char* name, bool os) {
+    CheckRequirements(state, level, BuiltTranslatedFeatures(), [&](std::string_view name, bool os) {
         char label[128];
-        std::snprintf(label, sizeof(label), "%s%s", name,
+        std::snprintf(label, sizeof(label), "%.*s%s", static_cast<int>(name.size()), name.data(),
                       os ? " (not enabled by the operating system)" : "");
         AppendName(missing, sizeof(missing), label);
     });
-    std::string_view features = BuiltTranslatedFeatures();
-    while (!features.empty()) {
-        const auto end = features.find(',');
-        const auto feature = features.substr(0, end);
-        if (!feature.empty() && feature.front() == '+') {
-            CheckFeature(state, feature.substr(1), [&](std::string_view name, bool os) {
-                char label[128];
-                std::snprintf(label, sizeof(label), "%.*s%s", static_cast<int>(name.size()), name.data(),
-                              os ? " (not enabled by the operating system)" : "");
-                AppendName(missing, sizeof(missing), label);
-            });
-        }
-        if (end == std::string_view::npos) break;
-        features.remove_prefix(end + 1);
-    }
     if (missing[0]) Refuse(missing);
 }
 
