@@ -32,6 +32,24 @@ struct SceneHoldState {
     void Clear() { *this = SceneHoldState{}; }
 };
 
+enum class SceneHoldTransition { kHold, kSeek, kStep, kStepFinished, kRestart, kClear };
+
+// Apply the transport change and publish the corresponding pause request at
+// the same command boundary. The callback also updates the timer override.
+template <typename Reconcile>
+void TransitionSceneHold(SceneHoldState& hold, SceneHoldTransition transition, bool value, bool freeze_world,
+                         int steps, Reconcile reconcile) {
+    switch (transition) {
+        case SceneHoldTransition::kHold: hold.Hold(value, freeze_world); break;
+        case SceneHoldTransition::kSeek: hold.Seek(freeze_world); break;
+        case SceneHoldTransition::kStep: hold.Step(steps); break;
+        case SceneHoldTransition::kStepFinished: hold.StepFinished(); break;
+        case SceneHoldTransition::kRestart: hold.Hold(value, true); break;
+        case SceneHoldTransition::kClear: hold.Clear(); break;
+    }
+    reconcile();
+}
+
 enum class WorldPauseRequest { kNone, kPauseSimulation, kResumeSimulation, kFrameAdvance, kYieldToGamePause };
 
 inline constexpr bool SceneUpdateBlockedByGamePause(bool manager_paused, bool scene_owns_pause, bool pause_menu_open = false) {

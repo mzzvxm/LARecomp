@@ -925,6 +925,64 @@ void TestPauseControl() {
         Check(!lease.Owns(), std::string(exit) + " retires ownership after the pending pause and resume");
     }
 
+    // Drive the same transport transitions used by the runtime against an
+    // asynchronous pause manager: a request takes effect on the next update.
+    for (const char* exit : {"unload", "scene end", "scene failure"}) {
+        SceneHoldState state;
+        WorldPauseLease scene_lease;
+        bool manager = false;
+        bool menu = false;
+        WorldPauseRequest queued = WorldPauseRequest::kNone;
+        const auto send = [&](WorldPauseRequest request) { queued = request; return true; };
+        const auto reconcile = [&] {
+            ReconcileWorldPauseLease(scene_lease, true, WantsWorldPause(state.held, state.frozen, menu),
+                                     menu, manager, state.pending_steps, send);
+        };
+        const auto pump = [&] {
+            if (queued == WorldPauseRequest::kPauseSimulation) manager = true;
+            if (queued == WorldPauseRequest::kResumeSimulation) manager = false;
+            queued = WorldPauseRequest::kNone;
+            ServiceScenePauseRelease(scene_lease, manager, menu, send);
+        };
+        TransitionSceneHold(state, SceneHoldTransition::kClear, false, false, 0, reconcile); // load
+        TransitionSceneHold(state, SceneHoldTransition::kHold, true, true, 0, reconcile);
+        pump();
+        reconcile();
+        Check(manager && scene_lease.Owns(), std::string(exit) + " holds after load");
+        TransitionSceneHold(state, SceneHoldTransition::kSeek, false, true, 0, reconcile);
+        Check(manager && queued == WorldPauseRequest::kNone, std::string(exit) + " stays paused on seek");
+        ReleaseScenePauseForStandDown(scene_lease, manager, menu, send, true);
+        TransitionSceneHold(state, SceneHoldTransition::kRestart, true, true, 0, reconcile);
+        Check(manager && queued == WorldPauseRequest::kNone, std::string(exit) + " stays paused on restart");
+        TransitionSceneHold(state, SceneHoldTransition::kClear, false, false, 0, [&] {
+            ReleaseScenePauseForStandDown(scene_lease, manager, menu, send);
+        });
+        pump();
+        pump();
+        Check(!manager && !scene_lease.Owns(), std::string(exit) + " retires the lease after updates");
+    }
+
+    {
+        SceneHoldState state;
+        WorldPauseLease scene_lease;
+        std::vector<WorldPauseRequest> requests;
+        const auto send = [&](WorldPauseRequest request) { requests.push_back(request); return true; };
+        bool manager = false;
+        bool menu = false;
+        const auto reconcile = [&] {
+            ReconcileWorldPauseLease(scene_lease, true, WantsWorldPause(state.held, state.frozen, menu),
+                                     menu, manager, state.pending_steps, send);
+        };
+        TransitionSceneHold(state, SceneHoldTransition::kHold, true, true, 0, reconcile);
+        manager = true;
+        reconcile();
+        menu = true;
+        reconcile();
+        TransitionSceneHold(state, SceneHoldTransition::kHold, false, true, 0, reconcile);
+        Check(manager && !scene_lease.Owns() && requests.size() == 1,
+              "play under the game's menu leaves its pause owned by the game");
+    }
+
     lease.Queued(WorldPauseRequest::kPauseSimulation, 0);
     Check(lease.Request(false, true, false, true, 0) == WorldPauseRequest::kResumeSimulation, "turning off the same-build control releases the pause");
 }
