@@ -76,9 +76,10 @@ set(LARECOMP_TRANSLATED_CPU "same" CACHE STRING
 set(_translated_cpu "${LARECOMP_CPU_LEVEL}")
 set(_translated_features "")
 set(_translated_flags "")
+set(_translated_fallback "")
 if(NOT LARECOMP_TRANSLATED_CPU STREQUAL "same")
     larecomp_resolve_translated_cpu("${LARECOMP_TRANSLATED_CPU}" "${CMAKE_CURRENT_SOURCE_DIR}/src/cpu_features.inc"
-        _translated_cpu _translated_features _translated_flags)
+        _translated_cpu _translated_features _translated_flags _translated_fallback)
 endif()
 string(JOIN "," _translated_features_text ${_translated_features})
 configure_file(cmake/cpu_target.h.in "${CMAKE_CURRENT_BINARY_DIR}/cpu_target.h" @ONLY)
