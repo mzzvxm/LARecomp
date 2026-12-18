@@ -196,6 +196,7 @@ void Format(Out& o, const Sample& s, Hashes& h, uint64_t* master_out) {
     o.F("hour", s.hour);
     o.I("weather", s.weather);
     o.U("paused", s.paused);
+    o.U("scene_pause_owned", s.scene_pause_owned);
     o.U("live", s.live);
     o.group = nullptr;  // these diagnostics can change on the ambient worker; compare positions with a spatial tolerance
     o.U("traffic_count", s.traffic_positions.size());

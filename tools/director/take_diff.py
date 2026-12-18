@@ -69,7 +69,7 @@ import struct
 import sys
 import tempfile
 
-INT_COLS = {"tick", "step_ticks", "frame_ctr", "substeps", "rng", "weather", "paused", "live", "p_ok", "n_cars", "cam_ok",
+INT_COLS = {"tick", "step_ticks", "frame_ctr", "substeps", "rng", "weather", "paused", "scene_pause_owned", "live", "p_ok", "n_cars", "cam_ok",
             "amb_en", "traffic", "rec_mode", "rec_pos", "audio_ms"}
 HEX_COLS = {"amb_hash", "h_player", "h_racers", "h_world", "h_cam", "h_amb", "h_clock", "hash", "chain"}
 STR_COLS = {"mark"}
@@ -542,7 +542,7 @@ MAX_CARS = 6
 # Compared as the time elapsed since the first compared row (two takes reach the scene at different game ages: the absolute clocks differ by the offset).
 RELATIVE = ("frame_ctr", "capture_update", "clock_total", "clock_game", "mode_timer")
 CLOCK_COLS = {"scene_t", "dt", "dt_unscaled", "time_scale", *RELATIVE}
-WORLD_COLS = {"weather", "paused", "live", "scene_state"}
+WORLD_COLS = {"weather", "paused", "scene_pause_owned", "live", "scene_state"}
 COUNT_COLS = {"p_ok", "cam_ok", "n_cars", "traffic_count", "ped_count"}
 META2 = {"tick", "mark", "wall_ms", "steady_us", "lost"}
 HASH2 = {"h_player", "h_cars", "h_world", "h_cam", "hash", "chain"}
