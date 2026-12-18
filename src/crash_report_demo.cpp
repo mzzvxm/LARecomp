@@ -11,6 +11,8 @@
 //   segv            write to address 0x10 on the main thread (has the signal stack)
 //   segv-thread     the same on a worker thread (no signal stack of its own)
 //   exec-null       call through address 0x10: the program counter itself is in the null page
+//   segv-nopipe     the same write as segv, with the reporter's memory probe taken away (as when its pipe
+//                   could not be made at start-up): the stack must still be found by the unwinder
 //   stack           endless recursion on a worker thread that has a signal stack
 //   abort           abort()
 //   terminate       an uncaught exception: std::terminate, then abort
@@ -198,6 +200,13 @@ int main(int argc, char** argv) {
   pthread_t th;
   if (strcmp(mode, "segv") == 0) {
     Say("writing to address 0x10 on the main thread");
+    WriteNull();
+  } else if (strcmp(mode, "segv-nopipe") == 0) {
+    lx::State& state = lx::S();
+    close(state.probe_pipe[0]);
+    close(state.probe_pipe[1]);
+    state.probe_pipe[0] = state.probe_pipe[1] = -1;
+    Say("writing to address 0x10 on the main thread, with no memory probe");
     WriteNull();
   } else if (strcmp(mode, "exec-null") == 0) {
     Say("calling through address 0x10 on the main thread");

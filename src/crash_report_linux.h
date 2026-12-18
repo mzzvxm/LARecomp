@@ -434,8 +434,10 @@ inline bool Report(const Fault& f) {
   // function pointer: the pc is 0x10) that read faults inside this handler, with SIGSEGV blocked, and the
   // kernel ends the process with no report at all. So when the pc cannot be read the unwinder is not asked
   // and the stack is rebuilt from the registers.
+  // With no probe pipe (it could not be made at start-up) nothing can be told, and the pc counts as
+  // readable: the unwinder is asked, as it was before the probe.
   bool pc_readable = true;
-  if (f.has_pc) {
+  if (f.has_pc && s.probe_pipe[1] >= 0) {
     unsigned char first_byte;
     pc_readable = ProbeRead(reinterpret_cast<const void*>(f.pc), &first_byte, 1) == 1;
   }
@@ -579,9 +581,10 @@ inline bool Report(const Fault& f) {
   b.Str("Stack trace:");
   EmitBody(fd_log, fd_err, b);
   bool any_mangled = false;
-  if (n == 0) {
+  if (n <= frame_index_base) {  // not a single frame line below
     b.Clear();
-    b.Str("  <no stack: backtrace() returned nothing>");
+    b.Str(pc_readable ? "  <no stack: backtrace() returned nothing>"
+                      : "  <no stack: the pc cannot be read and there are no registers to walk>");
     EmitBody(fd_log, fd_err, b);
   }
   for (size_t i = frame_index_base; i < n; ++i) {
