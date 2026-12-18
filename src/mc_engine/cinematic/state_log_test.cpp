@@ -148,6 +148,12 @@ void TestRow() {
     CheckEq(Field(row, "tick"), "7", "tick");
     CheckEq(Field(row, "scene_state"), "3", "scene_state");
     CheckEq(Field(row, "scene_pause_owned"), "1", "the row records scene pause ownership");
+    Sample unowned = s;
+    unowned.scene_pause_owned = 0;
+    const std::string unowned_row = RowText(unowned, nullptr);
+    CheckEq(Field(unowned_row, "scene_pause_owned"), "0", "the ownership diagnostic changes independently");
+    CheckEq(Field(unowned_row, "h_world"), Field(row, "h_world"), "pause ownership does not change the world hash");
+    CheckEq(Field(unowned_row, "hash"), Field(row, "hash"), "pause ownership does not change the master hash");
     CheckEq(Field(row, "scene_t"), "0.116667", "scene_t is printed with six decimals");
     CheckEq(Field(row, "frame_ctr"), "1007", "frame_ctr");
     CheckEq(Field(row, "wall_ms"), "87.500", "wall_ms");
