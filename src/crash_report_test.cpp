@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -487,19 +488,36 @@ void TestRealElf(const char* path, const char* function) {
 
 // ---- FramesFromRegisters -------------------------------------------------------------------------
 
-// A process's memory as 8-byte words, and one range of addresses that counts as code.
+// A process's memory as 8-byte words, and one range of addresses that counts as code. An address that is
+// in `words` holds that word; one in `holes` cannot be read; every other address answers with `fill`
+// when `dense` is set (a memory that is readable everywhere, so a guard that refuses an address is the
+// only thing that keeps the walk off it) and cannot be read when it is not.
 struct FakeMemory {
   std::map<uint64_t, uint64_t> words;
+  std::set<uint64_t> holes;
+  bool dense = false;
+  uint64_t fill = 0x405000;  // in code
   uint64_t code_lo = 0x400000;
   uint64_t code_hi = 0x500000;
 };
 
 bool FakeRead(void* ctx, uint64_t addr, void* buf, size_t n) {
-  const auto& words = static_cast<FakeMemory*>(ctx)->words;
+  const auto* mem = static_cast<FakeMemory*>(ctx);
   for (size_t off = 0; off < n; off += 8) {
-    const auto it = words.find(addr + off);
-    if (it == words.end()) return false;
-    std::memcpy(static_cast<char*>(buf) + off, &it->second, 8);
+    const uint64_t at = addr + off;
+    uint64_t word;
+    if (mem->holes.count(at) != 0) {
+      return false;
+    }
+    const auto it = mem->words.find(at);
+    if (it != mem->words.end()) {
+      word = it->second;
+    } else if (mem->dense) {
+      word = mem->fill;
+    } else {
+      return false;
+    }
+    std::memcpy(static_cast<char*>(buf) + off, &word, 8);
   }
   return true;
 }
@@ -510,9 +528,11 @@ bool FakeIsCode(void* ctx, uint64_t addr) {
 }
 
 // The fixture: sp at 0x7000 holds the word the caller's call pushed; the frame records are a chain of
-// three, the last one ending the walk with a return address of 0.
+// three, the last one ending the walk with a return address of 0. Every other address is readable and
+// holds an address in code, so a case that must stop at a guard stops there or walks on visibly.
 FakeMemory Fixture() {
   FakeMemory mem;
+  mem.dense = true;
   mem.words[0x7000] = 0x405000;                        // at sp: the return address of the call
   mem.words[0x7100] = 0x7200; mem.words[0x7108] = 0x401234;
   mem.words[0x7200] = 0x7300; mem.words[0x7208] = 0x402345;
@@ -538,6 +558,7 @@ using Vec = std::vector<uint64_t>;
 void TestFramesFromRegisters() {
   FakeMemory mem = Fixture();
   const uint64_t pc = 0x10;
+  const uint64_t sixteen_mib = uint64_t(16) << 20;
   Check(Frames(mem, 0x401000, 0x7000, 0x7100, true) == Vec({0x401000, 0x401234, 0x402345}),
         "a readable pc: the pc, then the return addresses of the frame records");
   Check(Frames(mem, pc, 0x7000, 0x7100, false) == Vec({pc, 0x405000, 0x401234, 0x402345}),
@@ -552,36 +573,73 @@ void TestFramesFromRegisters() {
   Check(Frames(mem, pc, 0x7000, 0x7100, false, 48, false) == Vec({pc, 0x405000, 0x401234, 0x402345}),
         "without a code check every word counts");
 
+  // The guards one by one. Memory is readable at every address here, so each case below ends at its guard
+  // and at nothing else: with the guard gone the walk reads the address and adds a frame.
   mem.words[0x7000] = 0xFFF;
+  Check(Frames(mem, pc, 0x7000, 0x7100, false, 48, false) == Vec({pc, 0x401234, 0x402345}),
+        "a word at sp under 4096 is dropped (no code check to do it)");
   Check(Frames(mem, pc, 0x7000, 0x7100, false) == Vec({pc, 0x401234, 0x402345}),
-        "a word at sp under 4096 is dropped");
-  mem.words.erase(0x7000);
+        "a word at sp under 4096 is dropped (with a code check too)");
+  mem.words[0x7000] = 4096;
+  Check(Frames(mem, pc, 0x7000, 0x7100, false, 48, false) == Vec({pc, 4096, 0x401234, 0x402345}),
+        "a word at sp of exactly 4096 is kept");
+  mem = Fixture();
+  mem.holes.insert(0x7000);
   Check(Frames(mem, pc, 0x7000, 0x7100, false) == Vec({pc, 0x401234, 0x402345}),
         "an unreadable word at sp is dropped");
   mem = Fixture();
+  mem.words[0x7004] = 0x405000;  // where an unaligned sp points
   Check(Frames(mem, pc, 0x7004, 0x7100, false) == Vec({pc, 0x401234, 0x402345}),
         "a misaligned sp reads no word");
+  Check(Frames(mem, pc, 0x7004, 0x7100, false, 48, false) == Vec({pc, 0x401234, 0x402345}),
+        "a misaligned sp reads no word (no code check)");
 
   Check(Frames(mem, pc, 0x7000, 0, false) == Vec({pc, 0x405000}), "no frame pointer: the pc and the word at sp");
   Check(Frames(mem, pc, 0x7000, 0x7101, false) == Vec({pc, 0x405000}), "a misaligned frame pointer ends the walk");
+  Check(Frames(mem, pc, 0x7000, 0x7104, false) == Vec({pc, 0x405000}), "a frame pointer at a half word ends the walk");
   Check(Frames(mem, pc, 0x7000, 0x6000, false) == Vec({pc, 0x405000}), "a frame pointer under sp ends the walk");
-  Check(Frames(mem, pc, 0x7000, 0x7000 + (uint64_t(16) << 20) + 8, false) == Vec({pc, 0x405000}),
+  Check(Frames(mem, pc, 0x7000, 0x7000 + sixteen_mib + 8, false) == Vec({pc, 0x405000}),
         "a frame pointer more than 16 MiB above sp ends the walk");
+  Check(Frames(mem, pc, 0x7000, 0x7000 + sixteen_mib, false) == Vec({pc, 0x405000, 0x405000}),
+        "a frame pointer exactly 16 MiB above sp is followed");
+  Check(Frames(mem, pc, 0x7000, 0x7000 + sixteen_mib / 2, false) == Vec({pc, 0x405000, 0x405000}),
+        "a frame pointer 8 MiB above sp is followed");
+  mem.holes.insert(0x7500);
   Check(Frames(mem, pc, 0x7000, 0x7500, false) == Vec({pc, 0x405000}), "an unreadable frame record ends the walk");
+  mem = Fixture();
+  mem.holes.insert(0x7508);  // the second word of the record is the one that cannot be read
+  Check(Frames(mem, pc, 0x7000, 0x7500, false) == Vec({pc, 0x405000}),
+        "a frame record whose return address cannot be read ends the walk");
 
+  mem = Fixture();
   mem.words[0x7208] = 0xFFF;
   Check(Frames(mem, 0x401000, 0x7000, 0x7100, true) == Vec({0x401000, 0x401234}),
         "a return address under 4096 ends the walk before it");
+  mem.words[0x7208] = 4096;
+  Check(Frames(mem, 0x401000, 0x7000, 0x7100, true) == Vec({0x401000, 0x401234, 4096}),
+        "a return address of exactly 4096 is kept, and the walk goes on to the next record");
   mem = Fixture();
   mem.words[0x7200] = 0x7200;  // a record that points at itself
   Check(Frames(mem, 0x401000, 0x7000, 0x7100, true) == Vec({0x401000, 0x401234, 0x402345}),
         "a frame record that does not lead upward ends the walk after its return address");
+  mem = Fixture();
+  mem.words[0x7200] = 0x7100;  // a record that leads back down to an earlier one
+  Check(Frames(mem, 0x401000, 0x7000, 0x7100, true) == Vec({0x401000, 0x401234, 0x402345}),
+        "a frame record that leads downward ends the walk after its return address");
 
+  mem = Fixture();
   Check(Frames(mem, pc, 0x7000, 0x7100, false, 3) == Vec({pc, 0x405000, 0x401234}), "the limit cuts the walk");
   Check(Frames(mem, pc, 0x7000, 0x7100, false, 1) == Vec({pc}), "a limit of one keeps the pc only");
   Check(Frames(mem, pc, 0x7000, 0x7100, false, 0).empty(), "a limit of zero writes nothing");
   Check(Frames(mem, pc, 0x7000, 0x7100, false, 48, true, false) == Vec({pc}),
         "with no way to read memory only the pc is known");
+
+  // A memory that is readable nowhere but at the records: the same answers, so the dense fill above only
+  // sharpens the guard cases and is not what the ordinary walk leans on.
+  mem = Fixture();
+  mem.dense = false;
+  Check(Frames(mem, pc, 0x7000, 0x7100, false) == Vec({pc, 0x405000, 0x401234, 0x402345}),
+        "the ordinary walk gives the same frames on a sparse memory");
 }
 
 }  // namespace
