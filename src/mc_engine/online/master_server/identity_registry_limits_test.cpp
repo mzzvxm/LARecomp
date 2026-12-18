@@ -8,6 +8,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 namespace id = larecomp::identity;
 namespace fs = std::filesystem;
@@ -66,6 +69,20 @@ int main() {
     saved.close();
     check(contents.find("player\tABCDEFGHIJKLMNO\t") != std::string::npos &&
               contents.find('\x01') == std::string::npos, "save preserves the cleaned display");
+    const size_t before = registry.size();
+    fs::create_directory(dir / "identity_db.txt.tmp");
+    check(Claim(registry, visitor, "storagefail", "0123456789ABCDE1").find("status=ok\n") ==
+              std::string::npos && registry.size() == before,
+          "failed registry save does not issue a successful claim");
+    fs::remove(dir / "identity_db.txt.tmp");
+    check(fs::exists(dir / "identity_master.key.bak"), "signing key has a backup");
+#ifndef _WIN32
+    struct stat primary{}, backup{};
+    check(stat((dir / "identity_master.key").c_str(), &primary) == 0 &&
+              stat((dir / "identity_master.key.bak").c_str(), &backup) == 0 &&
+              (primary.st_mode & 0777) == 0600 && (backup.st_mode & 0777) == 0600,
+          "signing key and backup are owner-only");
+#endif
     fs::remove_all(dir);
     std::printf("identity registry limits: %d failure(s)\n", failures);
     return failures ? 1 : 0;

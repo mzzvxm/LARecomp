@@ -70,6 +70,8 @@ class Store {
   bool WriteFile(uint32_t id, const std::vector<uint8_t>& data, bool is_photo);
   bool ReadFile(uint32_t id, std::vector<uint8_t>& data);
   void DeleteFiles(const Record& r);
+  void ArchiveFiles(const Record& r);
+  void PruneArchivedFiles();
   bool StoreFiles(const Request& req, Record& r, std::string* why);
   bool Save();
   bool Load(std::string* error);

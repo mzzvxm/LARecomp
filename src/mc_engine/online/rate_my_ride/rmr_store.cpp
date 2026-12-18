@@ -1,11 +1,14 @@
 #include "rmr_store.h"
 
 #include "../tournament_schedule.h"
+#include "../durable_file.h"
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <fstream>
+#include <set>
 #include <system_error>
 
 namespace rmr {
@@ -36,24 +39,6 @@ std::string Hex64(uint64_t v) {
 
 bool IsJpeg(const std::vector<uint8_t>& d) {
   return d.size() >= 4 && d[0] == 0xFF && d[1] == 0xD8;
-}
-
-bool AtomicWrite(const fs::path& path, const std::vector<uint8_t>& data) {
-  fs::path tmp = path;
-  tmp += ".tmp";
-  {
-    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-    if (!f) return false;
-    f.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
-    if (!f) return false;
-  }
-  std::error_code ec;
-  fs::rename(tmp, path, ec);
-  if (ec) {
-    fs::remove(tmp, ec);
-    return false;
-  }
-  return true;
 }
 
 bool ReadAll(const fs::path& path, std::vector<uint8_t>& out) {
@@ -162,7 +147,7 @@ void Store::Recount(Record& r) {
 // ------------------------------------------------------------ files -------
 
 bool Store::WriteFile(uint32_t id, const std::vector<uint8_t>& data, bool is_photo) {
-  return AtomicWrite(dir_ / "files" / (Hex32(id) + (is_photo ? ".jpg" : ".car")), data);
+  return larecomp::online::DurableWrite(dir_ / "files" / (Hex32(id) + (is_photo ? ".jpg" : ".car")), data);
 }
 
 bool Store::ReadFile(uint32_t id, std::vector<uint8_t>& data) {
@@ -171,7 +156,78 @@ bool Store::ReadFile(uint32_t id, std::vector<uint8_t>& data) {
     std::error_code ec;
     if (fs::exists(p, ec)) return ReadAll(p, data);
   }
+  bool active = false;
+  for (const auto& record : records_)
+    for (uint32_t i = 0; i < record.file_count && i < kMaxFiles; ++i)
+      if (record.file_ids[i] == id) active = true;
+  if (!active) return false;
+  for (const char* ext : {".car.bak", ".jpg.bak"}) {
+    const fs::path p = dir_ / "files" / (Hex32(id) + ext);
+    std::error_code ec;
+    if (fs::exists(p, ec)) return ReadAll(p, data);
+  }
   return false;
+}
+
+void Store::ArchiveFiles(const Record& r) {
+  for (uint32_t i = 0; i < r.file_count && i < kMaxFiles; ++i) {
+    for (const char* ext : {".car", ".jpg"}) {
+      const fs::path path = dir_ / "files" / (Hex32(r.file_ids[i]) + ext);
+      std::error_code ec;
+      if (!fs::exists(path, ec) || ec) continue;
+      fs::path backup = path; backup += ".bak";
+      fs::rename(path, backup, ec);
+      if (!ec) larecomp::online::durable_detail::SyncDirectory(path);
+    }
+  }
+}
+
+// A database backup can reference the files of the previous ride. Keep those
+// files until a later database backup no longer references them.
+void Store::PruneArchivedFiles() {
+  std::vector<uint8_t> bytes;
+  if (!ReadAll(dir_ / "rmr.db.bak", bytes)) return;
+  Reader rd(bytes.data(), bytes.size());
+  uint32_t magic, version, next_record, next_file, count;
+  if (!rd.U32(magic) || magic != kDbMagic || !rd.U32(version) || version != kDbVersion ||
+      !rd.U32(next_record) || !rd.U32(next_file) || !rd.U32(count)) return;
+  std::set<uint32_t> keep;
+  auto keep_files = [&](const Record& r) {
+    for (uint32_t i = 0; i < r.file_count && i < kMaxFiles; ++i) keep.insert(r.file_ids[i]);
+  };
+  for (const auto& r : records_) keep_files(r);
+  for (uint32_t i = 0; i < count; ++i) {
+    Record r;
+    if (!ReadRecord(rd, r)) return;
+    keep_files(r);
+  }
+  uint32_t rated = 0;
+  if (!rd.U32(rated)) return;
+  for (uint32_t i = 0; i < rated; ++i) {
+    uint32_t id, count_raters;
+    if (!rd.U32(id) || !rd.U32(count_raters)) return;
+    for (uint32_t j = 0; j < count_raters; ++j) {
+      uint64_t owner;
+      uint8_t rating;
+      if (!rd.U64(owner) || !rd.U8(rating)) return;
+    }
+  }
+  if (!rd.AtEnd()) return;
+  std::error_code ec;
+  fs::directory_iterator it(dir_ / "files", ec), end;
+  while (!ec && it != end) {
+    const std::string name = it->path().filename().string();
+    if (name.size() == 16 && (name.substr(8) == ".car.bak" || name.substr(8) == ".jpg.bak")) {
+      char* after = nullptr;
+      const unsigned long number = std::strtoul(name.c_str(), &after, 16);
+      const uint32_t id = static_cast<uint32_t>(number);
+      if (after == name.c_str() + 8 && Hex32(id) == name.substr(0, 8) && !keep.count(id)) {
+        std::error_code ignored;
+        fs::remove(it->path(), ignored);
+      }
+    }
+    it.increment(ec);
+  }
 }
 
 void Store::DeleteFiles(const Record& r) {
@@ -197,6 +253,7 @@ bool Store::StoreFiles(const Request& req, Record& r, std::string* why) {
     const auto& d = req.files[i];
     if (i > 0 && (d.empty() || d.size() > kMaxPhotoBytes || !IsJpeg(d))) break;
     if (next_file_ > kMaxSeq) {
+      DeleteFiles(r);
       if (why) *why = "file id space exhausted";
       return false;
     }
@@ -232,7 +289,7 @@ bool Store::Save() {
       w.U8(v);
     }
   }
-  return AtomicWrite(dir_ / "rmr.db", w.buffer());
+  return larecomp::online::DurableWrite(dir_ / "rmr.db", w.buffer());
 }
 
 bool Store::Load(std::string* error) {
@@ -240,42 +297,58 @@ bool Store::Load(std::string* error) {
   ratings_.clear();
   next_record_ = next_file_ = 1;
   const fs::path path = dir_ / "rmr.db";
+  const fs::path backup = dir_ / "rmr.db.bak";
   std::error_code ec;
-  if (!fs::exists(path, ec)) return true;
-
+  const bool exists = fs::exists(path, ec);
+  if (ec) { if (error) *error = "cannot inspect " + path.string(); return false; }
+  const bool backup_exists = fs::exists(backup, ec);
+  if (ec) { if (error) *error = "cannot inspect " + backup.string(); return false; }
+  if (!exists && !backup_exists) return true;
   std::vector<uint8_t> bytes;
-  if (!ReadAll(path, bytes)) {
-    if (error) *error = "cannot read " + path.string();
-    return false;
-  }
-  Reader rd(bytes.data(), bytes.size());
-  uint32_t magic, version, nrec, nrated;
-  bool ok = rd.U32(magic) && magic == kDbMagic && rd.U32(version) && version == kDbVersion &&
-            rd.U32(next_record_) && rd.U32(next_file_) && rd.U32(nrec);
-  for (uint32_t i = 0; ok && i < nrec; ++i) {
-    Record r;
-    ok = ReadRecord(rd, r);
-    if (ok) records_.push_back(std::move(r));
-  }
-  ok = ok && rd.U32(nrated);
-  for (uint32_t i = 0; ok && i < nrated; ++i) {
-    uint32_t id, n;
-    ok = rd.U32(id) && rd.U32(n);
-    Ratings& raters = ratings_[id];
-    for (uint32_t j = 0; ok && j < n; ++j) {
-      uint64_t rater;
-      uint8_t v;
-      ok = rd.U64(rater) && rd.U8(v);
-      if (ok) raters[rater] = v;
+  auto parse = [&](const fs::path& file) {
+    records_.clear(); ratings_.clear(); next_record_ = next_file_ = 1;
+    bytes.clear();
+    if (!ReadAll(file, bytes)) return false;
+    Reader rd(bytes.data(), bytes.size());
+    uint32_t magic, version, nrec, nrated;
+    bool ok = rd.U32(magic) && magic == kDbMagic && rd.U32(version) && version == kDbVersion &&
+              rd.U32(next_record_) && rd.U32(next_file_) && rd.U32(nrec);
+    for (uint32_t i = 0; ok && i < nrec; ++i) {
+      Record r;
+      ok = ReadRecord(rd, r);
+      if (ok) records_.push_back(std::move(r));
     }
-  }
-  if (!ok || !rd.AtEnd()) {
-    records_.clear();
-    ratings_.clear();
-    if (error) *error = "corrupt index " + path.string();
+    ok = ok && rd.U32(nrated);
+    for (uint32_t i = 0; ok && i < nrated; ++i) {
+      uint32_t id, n;
+      ok = rd.U32(id) && rd.U32(n);
+      Ratings& raters = ratings_[id];
+      for (uint32_t j = 0; ok && j < n; ++j) {
+        uint64_t rater;
+        uint8_t v;
+        ok = rd.U64(rater) && rd.U8(v);
+        if (ok) raters[rater] = v;
+      }
+    }
+    if (!ok || !rd.AtEnd()) {
+      records_.clear();
+      ratings_.clear();
+      return false;
+    }
+    for (auto& r : records_) Recount(r);
+    return true;
+  };
+  if (exists && parse(path)) return true;
+  if (!backup_exists || !parse(backup)) {
+    if (error) *error = "cannot load " + path.string() + " or " + backup.string();
     return false;
   }
-  for (auto& r : records_) Recount(r);
+  // Restore before any new save can rotate the damaged primary into the backup.
+  if (!larecomp::online::DurableWrite(path, bytes, false, false)) {
+    if (error) *error = "cannot restore " + path.string() + " from " + backup.string();
+    return false;
+  }
+  std::fprintf(stderr, "Rate My Ride: restored %s from %s\n", path.string().c_str(), backup.string().c_str());
   return true;
 }
 
@@ -295,7 +368,9 @@ Response Store::Upload(const Request& req, uint64_t requester, std::string& log)
   r.content = static_cast<uint8_t>(req.content & 31);
   r.userdata = req.userdata;
   std::string why;
+  const uint32_t old_next_file = next_file_;
   if (!StoreFiles(req, r, &why)) {
+    next_file_ = old_next_file;
     log += " rejected: " + why;
     resp.err = kInvalidArgs;
     return resp;
@@ -303,7 +378,15 @@ Response Store::Upload(const Request& req, uint64_t requester, std::string& log)
   r.id = kIdTag | next_record_++;
   r.created = r.updated = Now();
   records_.push_back(r);
-  Save();
+  if (!Save()) {
+    records_.pop_back();
+    --next_record_;
+    next_file_ = old_next_file;
+    DeleteFiles(r);
+    resp.err = kUnknown;
+    log += " (SAVE FAILED)";
+    return resp;
+  }
   log += " -> new ride " + Hex32(r.id) + " '" + r.gamertag + "' files=" + std::to_string(r.file_count);
   resp.records.push_back(r);
   FillRanks(resp.records, kDefaultMinRanked);
@@ -328,18 +411,33 @@ Response Store::Overwrite(const Request& req, uint64_t requester, Record& r, std
     StoreBe32(&nr.userdata[kUdPendingReward], owed);
   }
   std::string why;
+  const uint32_t old_next_file = next_file_;
   if (!StoreFiles(req, nr, &why)) {
+    next_file_ = old_next_file;
     log += " rejected: " + why;
     resp.err = kInvalidArgs;
     return resp;
   }
-  DeleteFiles(r);
+  const Record old = r;
+  const auto old_ratings = ratings_.find(r.id);
+  const bool had_ratings = old_ratings != ratings_.end();
+  const Ratings previous_ratings = had_ratings ? old_ratings->second : Ratings{};
   ratings_.erase(r.id);
   nr.num_ratings = 0;
   nr.average = 0.0f;
   nr.updated = Now();
   r = nr;
-  Save();
+  if (!Save()) {
+    r = old;
+    if (had_ratings) ratings_[old.id] = previous_ratings;
+    next_file_ = old_next_file;
+    DeleteFiles(nr);
+    resp.err = kUnknown;
+    log += " (SAVE FAILED)";
+    return resp;
+  }
+  ArchiveFiles(old);
+  PruneArchivedFiles();
   log += " -> replaced ride " + Hex32(r.id) + " '" + r.gamertag + "' files=" +
          std::to_string(r.file_count) + " (ratings reset)";
   resp.records.push_back(r);
@@ -422,9 +520,20 @@ Response Store::Handle(const Request& req, std::string* log_line) {
         break;
       }
       const uint8_t v = static_cast<uint8_t>(std::clamp<int>(req.rating, 1, 10));
+      const Record old = *r;
+      const auto previous = ratings_.find(r->id);
+      const bool had_ratings = previous != ratings_.end();
+      const Ratings old_ratings = had_ratings ? previous->second : Ratings{};
       ratings_[r->id][me] = v;
       Recount(*r);
-      Save();
+      if (!Save()) {
+        *r = old;
+        if (had_ratings) ratings_[r->id] = old_ratings;
+        else ratings_.erase(r->id);
+        resp.err = kUnknown;
+        log += " (SAVE FAILED)";
+        break;
+      }
       resp.num_ratings = r->num_ratings;
       resp.average = r->average;
       resp.records.push_back(*r);
@@ -455,6 +564,7 @@ Response Store::Handle(const Request& req, std::string* log_line) {
         log += " " + Hex32(req.record_id) + " -> no such ride";
         break;
       }
+      const Record old = *r;
       if (r->owner == me) {
         if (req.userdata.size() > kUserDataMax) {
           resp.err = kInvalidArgs;
@@ -476,7 +586,12 @@ Response Store::Handle(const Request& req, std::string* log_line) {
                std::to_string(LoadBe32(&r->userdata[kUdPurchases])) + "x)";
       }
       r->updated = Now();
-      Save();
+      if (!Save()) {
+        *r = old;
+        resp.err = kUnknown;
+        log += " (SAVE FAILED)";
+        break;
+      }
       resp.records.push_back(*r);
       FillRanks(resp.records, kDefaultMinRanked);
       break;
