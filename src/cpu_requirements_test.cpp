@@ -78,7 +78,8 @@ int main() {
       (without_excluded.*feature.reg) &= ~(uint32_t{1} << feature.bit);
   }
   std::string excluded_missing;
-  CheckRequirements(without_excluded, CpuLevel::Baseline, excluded,
+  const auto usable = std::string(excluded) + ",+avx,+avx2,+fma,+avx512f,+avx512vbmi";
+  CheckRequirements(without_excluded, CpuLevel::Baseline, usable,
                     [&](std::string_view name, bool) { excluded_missing += name; });
   CHECK(excluded_missing.empty());
   auto fsgsbase = full;
