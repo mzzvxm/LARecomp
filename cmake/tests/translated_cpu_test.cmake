@@ -19,6 +19,23 @@ elseif(CASE STREQUAL "omitted")
 elseif(CASE STREQUAL "duplicate")
     larecomp_validate_translated_target("cpu" "+avx;-avx" "${features}" "${map}")
 else()
+    # This contract is independent of the list being tested: it is also the
+    # ordered comma-separated text sent to the launcher's build key.
+    set(expected_excluded xsaves shstk uintr enqcmd sgx kl widekl pconfig invpcid wbnoinvd hreset
+        rdpru usermsr waitpkg lwp fsgsbase ptwrite amx-tile amx-int8 amx-bf16 amx-fp16 amx-fp8
+        amx-complex amx-avx512 amx-movrs)
+    if(NOT LARECOMP_NATIVE_EXCLUDED_FEATURES STREQUAL expected_excluded)
+        message(FATAL_ERROR "Native excluded feature contract changed: ${LARECOMP_NATIVE_EXCLUDED_FEATURES}")
+    endif()
+    string(JOIN "," expected_excluded_text ${expected_excluded})
+    if(DEFINED TEST_COMPILER)
+        execute_process(COMMAND "${CMAKE_COMMAND}" "-DCMAKE_CXX_COMPILER=${TEST_COMPILER}"
+            -DLARECOMP_CPU_LEVEL=x86-64-v3 -P "${CMAKE_CURRENT_LIST_DIR}/../ProbeTranslatedCpu.cmake"
+            RESULT_VARIABLE probe_result OUTPUT_VARIABLE probe_out ERROR_VARIABLE probe_err)
+        if(NOT probe_result EQUAL 0 OR NOT probe_out MATCHES "LARECOMP_PROBE_EXCLUDED=${expected_excluded_text}")
+            message(FATAL_ERROR "Launcher excluded text differs: ${probe_out} ${probe_err}")
+        endif()
+    endif()
     foreach(level baseline x86-64-v3 x86-64-v4)
         larecomp_validate_cpu_level("${level}")
     endforeach()

@@ -87,10 +87,15 @@ int main() {
   CheckRequirements(without_excluded, CpuLevel::Baseline, usable,
                     [&](std::string_view name, bool) { excluded_missing += name; });
   CHECK(excluded_missing.empty());
+  auto all_bits = full;
+  all_bits.leaf1_edx = all_bits.leaf7_ecx = all_bits.leaf7_edx = 0xffffffffu;
+  all_bits.leaf7_1_eax = all_bits.leaf7_1_edx = all_bits.ext_edx = 0xffffffffu;
+  all_bits.ext8_ebx = all_bits.leafd_1_eax = all_bits.leaf14_ebx = all_bits.ext21_eax = 0xffffffffu;
+  all_bits.xcr0 = ~uint64_t{0};
   for (const auto name : {"xsaves", "shstk", "hreset", "invpcid", "wbnoinvd",
                           "rdpru", "waitpkg", "lwp", "fsgsbase", "ptwrite"}) {
     int refused = 0;
-    CheckFeature(full, name, [&](std::string_view, bool) { ++refused; });
+    CheckFeature(all_bits, name, [&](std::string_view, bool) { ++refused; });
     CHECK(refused == 1);
   }
   // Every newly supported bit must both admit a matching state and reject its absence.
