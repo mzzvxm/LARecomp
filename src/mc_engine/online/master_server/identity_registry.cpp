@@ -1,5 +1,6 @@
 #include "identity_registry.h"
 #include "identity_display.h"
+#include "../log_address.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -271,7 +272,7 @@ std::string Registry::Recover(const std::map<std::string, std::string>& f, int64
     if (std::memcmp(r.pub, pub, 32) == 0) return Reply({{"status", "already_yours"}});
     if (r.recovery_hash != RecoveryHash(norm, code)) {
         std::printf("identity: wrong recovery code for \"%s\" from %s\n", r.display.c_str(),
-                    peer_ip.c_str());
+                    larecomp::online::LogAddress(peer_ip, config_.log_full_addresses).c_str());
         return Reply({{"status", "bad_code"}});
     }
     std::memcpy(r.pending_pub, pub, 32);

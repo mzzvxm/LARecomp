@@ -2064,6 +2064,32 @@ else()
         target_link_libraries(larecomp_relay_http_test PRIVATE Threads::Threads)
     endif()
 
+    add_executable(larecomp_relay_privacy_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/relay_server/relay_privacy_test.cpp
+    )
+    if(WIN32)
+        target_link_libraries(larecomp_relay_privacy_test PRIVATE ws2_32)
+    endif()
+
+    add_executable(larecomp_online_server_compat_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/online_server_compat_test.cpp
+        src/mc_engine/online/master_server/identity_registry.cpp
+        src/mc_engine/online/rate_my_ride/rmr_net.cpp
+        src/mc_engine/online/rate_my_ride/rmr_protocol.cpp
+        src/mc_engine/online/rate_my_ride/rmr_store.cpp
+        src/mc_engine/online/leaderboards/lb_protocol.cpp
+        src/mc_engine/online/leaderboards/lb_store.cpp
+        src/mc_engine/online/tournament_schedule.cpp
+        src/mc_engine/online/tournament_awards.cpp
+        thirdparty/monocypher/monocypher.c
+    )
+    if(WIN32)
+        target_link_libraries(larecomp_online_server_compat_test PRIVATE ws2_32)
+        target_compile_definitions(larecomp_online_server_compat_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+    elseif(Threads_FOUND)
+        target_link_libraries(larecomp_online_server_compat_test PRIVATE Threads::Threads)
+    endif()
+
     # The online relay (UDP 31000) anyone can host, and the master server
     # (UDP+TCP 31003) that lists those relays in the in-game server browser.
     # Standalone, no SDK.
@@ -2085,6 +2111,7 @@ else()
     )
     if(WIN32)
         target_compile_definitions(larecomp_identity_registry_limits_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+        target_link_libraries(larecomp_identity_registry_limits_test PRIVATE ws2_32)
     endif()
     if(WIN32)
         target_link_libraries(larecomp_relay_server PRIVATE ws2_32)

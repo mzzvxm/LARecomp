@@ -25,6 +25,7 @@ struct RegistryConfig {
     std::string dir;                              // with a trailing slash; empty = cwd
     int64_t transfer_hold_sec = 7 * 24 * 3600;    // recovery code -> new key, cancelable
     int64_t expire_sec = 90 * 24 * 3600;          // unused this long = free again
+    bool log_full_addresses = false;
 };
 
 class Registry {
