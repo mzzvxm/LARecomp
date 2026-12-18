@@ -50,6 +50,13 @@ void TransitionSceneHold(SceneHoldState& hold, SceneHoldTransition transition, b
     reconcile();
 }
 
+template <typename Restart, typename Reconcile>
+void RestartSceneHold(SceneHoldState& hold, bool pinned, Restart restart, Reconcile reconcile) {
+    hold.Clear();
+    restart(pinned);
+    TransitionSceneHold(hold, SceneHoldTransition::kRestart, pinned, true, 0, reconcile);
+}
+
 enum class WorldPauseRequest { kNone, kPauseSimulation, kResumeSimulation, kFrameAdvance, kYieldToGamePause };
 
 inline constexpr bool SceneUpdateBlockedByGamePause(bool manager_paused, bool scene_owns_pause, bool pause_menu_open = false) {

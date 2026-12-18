@@ -1630,15 +1630,14 @@ void SceneStepUpdates(int updates) {
 void SceneRestartAt(double t) {
     if (!g.armed || !g.have_scene) return;
     uint8_t* base = Membase();
-    g.transport_hold.Clear();
     g.dir_staged_start = false;
 #if defined(LARECOMP_HAS_GPU)
     g.preset.preview.reset();
 #endif
-    Restart("the Director", base && WorldReady(base), t > 0.0);
-    g.dir_pin = t > 0.0 ? t : -1.0;
-    TransitionSceneHold(g.transport_hold, SceneHoldTransition::kRestart, t > 0.0, true, 0,
-                        [] { ReconcileTransportPause(); });
+    RestartSceneHold(g.transport_hold, t > 0.0, [&](bool keep_pause) {
+        Restart("the Director", base && WorldReady(base), keep_pause);
+        g.dir_pin = t > 0.0 ? t : -1.0;
+    }, [] { ReconcileTransportPause(); });
     if (t > 0.0 && g.clock.state() == SceneClock::State::kRunning) g.clock.SetTime(t, g.scene.Duration());
 }
 
