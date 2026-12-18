@@ -1,4 +1,5 @@
 #include "identity_registry.h"
+#include "identity_display.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -89,7 +90,7 @@ bool Registry::Open(const RegistryConfig& config, std::string* error) {
         const auto c = SplitTabs(line);
         if (c.size() != 8) continue;
         Record r;
-        r.display = c[1];
+        r.display = CleanStoredDisplay(c[1]);
         if (!FromHex(c[2], r.pub, 32)) continue;
         r.created = std::atoll(c[3].c_str());
         r.last_seen = std::atoll(c[4].c_str());
@@ -144,8 +145,7 @@ bool Registry::Expired(const Record& r, int64_t now) const {
 std::string Registry::IssueTicket(const Record& r, int64_t now) const {
     Ticket t{};
     t.body.version = kTicketVersion;
-    t.body.nick_len = uint8_t(r.display.size());
-    std::memcpy(t.body.nick, r.display.data(), r.display.size());
+    SetTicketNick(t.body, r.display);
     std::memcpy(t.body.pubkey, r.pub, 32);
     t.body.expires = uint64_t(now + kTicketLifetimeSec);
     Sign(t.sig, keys_, TicketMessage(t.body));

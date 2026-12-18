@@ -2057,6 +2057,14 @@ else()
         src/mc_engine/online/rate_my_ride/rmr_protocol.cpp
         thirdparty/monocypher/monocypher.c
     )
+    add_executable(larecomp_identity_registry_limits_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/master_server/identity_registry_limits_test.cpp
+        src/mc_engine/online/master_server/identity_registry.cpp
+        thirdparty/monocypher/monocypher.c
+    )
+    if(WIN32)
+        target_compile_definitions(larecomp_identity_registry_limits_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
     if(WIN32)
         target_link_libraries(larecomp_relay_server PRIVATE ws2_32)
         target_compile_definitions(larecomp_master_server PRIVATE _CRT_SECURE_NO_WARNINGS)
