@@ -61,6 +61,27 @@ inline constexpr size_t kWaitBytes = 48;
 inline constexpr size_t kSyscallBytes = 112;
 inline constexpr size_t kLineBytes = 1536;
 
+// "name+0xdisp" in `text` (`cap` bytes with the NUL). A name too long for the room is cut to make it ("..." at its end); the offset is never cut,
+// it is what a report is read for.
+inline void FormatSymbol(char* text, size_t cap, const char* name, uint64_t displacement) {
+  if (cap == 0) return;
+  char tail[24];
+  const int tail_length = std::snprintf(tail, sizeof(tail), "+0x%llx", static_cast<unsigned long long>(displacement));
+  const size_t tail_bytes = tail_length > 0 ? static_cast<size_t>(tail_length) : 0;
+  const size_t room = cap > tail_bytes + 1 ? cap - 1 - tail_bytes : 0;
+  size_t name_bytes = std::strlen(name);
+  bool cut = false;
+  if (name_bytes > room) {
+    name_bytes = room;
+    cut = true;
+  }
+  std::memcpy(text, name, name_bytes);
+  if (cut && name_bytes >= 4) std::memcpy(text + name_bytes - 3, "...", 3);
+  size_t length = name_bytes;
+  for (size_t i = 0; i < tail_bytes && length + 1 < cap; ++i) text[length++] = tail[i];
+  text[length] = 0;
+}
+
 enum class Outcome : uint8_t {
   kNotTried = 0,    // the capture did not reach this thread
   kCaptured,        // suspended, read, resumed
