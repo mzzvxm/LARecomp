@@ -216,6 +216,11 @@ const uint8_t* AtLoadedExe(void*, uint32_t rva, uint32_t size) {
     return reinterpret_cast<const uint8_t*>(g_exe_base) + rva;
 }
 
+void Describe(larecomp::crash::names::State state, const char* id, unsigned count) {
+    larecomp::crash::names::DescribeState(g_names_state, sizeof(g_names_state), state, id, count,
+                                          larecomp::crash::names::kBuildMakesNamesFile);
+}
+
 // Opens larecomp.exe.sym and keeps the handle (the report reads it with nothing to allocate or open). Fills g_names_state.
 void OpenOwnNames() {
     namespace symtab = larecomp::crash::symtab;
@@ -224,10 +229,7 @@ void OpenOwnNames() {
     uint32_t image_size = 0;
     if (!g_exe_base || !symtab::ImageIdOf(symtab::ImageView{&AtLoadedExe, nullptr}, &g_exe_id, &image_size)) {
         g_exe_size = 0;
-        std::snprintf(g_names_state, sizeof(g_names_state),
-                      larecomp::crash::names::kBuildMakesNamesFile
-                          ? "no names: the executable's headers cannot be read"
-                          : "names come from the PDB (the executable's headers cannot be read for its build id)");
+        Describe(larecomp::crash::names::State::kHeadersUnreadable, nullptr, 0);
         return;
     }
     g_exe_size = image_size;
@@ -235,14 +237,13 @@ void OpenOwnNames() {
     symtab::IdText(g_exe_id, id);
     if (!larecomp::crash::names::kBuildMakesNamesFile) {
         // The native Windows build: a PDB, read by dbghelp, names the frames, and no larecomp.exe.sym is made for it.
-        std::snprintf(g_names_state, sizeof(g_names_state),
-                      "names come from the PDB (this build makes no larecomp.exe.sym) (build id %s)", id);
+        Describe(larecomp::crash::names::State::kFromPdb, id, 0);
         return;
     }
     std::wstring path(32768, L'\0');
     const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
     if (length == 0 || length >= path.size()) {
-        std::snprintf(g_names_state, sizeof(g_names_state), "no names: the executable's path is not readable (build id %s)", id);
+        Describe(larecomp::crash::names::State::kPathUnreadable, id, 0);
         return;
     }
     path.resize(length);
@@ -250,8 +251,7 @@ void OpenOwnNames() {
     g_names_file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (g_names_file == INVALID_HANDLE_VALUE) {
-        std::snprintf(g_names_state, sizeof(g_names_state),
-                      "no names: larecomp.exe.sym is not beside the executable (build id %s)", id);
+        Describe(larecomp::crash::names::State::kNoFile, id, 0);
         return;
     }
     LARGE_INTEGER bytes{};
@@ -260,17 +260,14 @@ void OpenOwnNames() {
                                             image_size)
                              : symtab::Table::State::kNotATable;
     if (state == symtab::Table::State::kOpen) {
-        std::snprintf(g_names_state, sizeof(g_names_state), "larecomp.exe.sym, %u names (build id %s)",
-                      static_cast<unsigned>(g_names.count()), id);
+        Describe(larecomp::crash::names::State::kOpen, id, static_cast<unsigned>(g_names.count()));
         return;
     }
     CloseHandle(g_names_file);
     g_names_file = INVALID_HANDLE_VALUE;
-    std::snprintf(g_names_state, sizeof(g_names_state),
-                  state == symtab::Table::State::kOtherBuild
-                      ? "no names: larecomp.exe.sym is from another build than this executable (build id %s)"
-                      : "no names: larecomp.exe.sym is damaged or not a name file (build id %s)",
-                  id);
+    Describe(state == symtab::Table::State::kOtherBuild ? larecomp::crash::names::State::kOtherBuild
+                                                        : larecomp::crash::names::State::kDamaged,
+             id, 0);
 }
 
 // A name for an address in larecomp.exe (crash_names.h decides who names it): the function that covers it, and how far in the
@@ -613,6 +610,9 @@ class CrashTestReportLog final : public larecomp::hangreport::Sink {
 // (rex_sub_82XXXXXX, or sub_82XXXXXX in the other partition), and kPPCFuncMappings holds every one with its host function: so
 // each can be looked up in the name file and compared with the name it has to have.
 void TestNames() {
+    if (!larecomp::crash::names::kBuildMakesNamesFile) {
+        LARECOMP_CRASH_WARN("[crash-test] names: this build makes no larecomp.exe.sym, its frames are named from the PDB by dbghelp: nothing to count");
+    }
     std::uint64_t total = 0, same = 0, other = 0, none = 0;
     int shown = 0;
     for (const PPCFuncMapping* m = kPPCFuncMappings; m->host; ++m) {

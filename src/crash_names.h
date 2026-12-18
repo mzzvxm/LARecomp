@@ -9,6 +9,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #include "crash_symtab.h"
 
@@ -27,6 +28,47 @@ inline constexpr bool kBuildMakesNamesFile = true;
 #else
 inline constexpr bool kBuildMakesNamesFile = false;
 #endif
+
+// What the report's "Names:" line (and the start-up line "[crash] names for this build:") says about the names of larecomp.exe's own functions.
+enum class State {
+  kOpen,               // larecomp.exe.sym is open: N names
+  kHeadersUnreadable,  // the executable's own headers could not be read, so there is no build id and no image to name
+  kPathUnreadable,
+  kNoFile,             // larecomp.exe.sym is not beside the executable
+  kOtherBuild,         // it is from another build than this executable
+  kDamaged,            // it is not a names file, or short, or inconsistent
+  kFromPdb,            // this build makes no names file: its PDB names the frames, through dbghelp
+};
+
+// Writes the line's text into `out`. `id` is the executable's build id as text (null when unknown); `count` is the number of names (kOpen).
+inline void DescribeState(char* out, size_t cap, State state, const char* id, unsigned count, bool build_makes_names_file) {
+  char tail[64] = "";
+  if (id) std::snprintf(tail, sizeof(tail), " (build id %s)", id);
+  switch (state) {
+    case State::kOpen:
+      std::snprintf(out, cap, "larecomp.exe.sym, %u names%s", count, tail);
+      break;
+    case State::kHeadersUnreadable:
+      std::snprintf(out, cap, build_makes_names_file ? "no names: the executable's headers cannot be read"
+                                                      : "names come from the PDB (the executable's headers cannot be read for its build id)");
+      break;
+    case State::kPathUnreadable:
+      std::snprintf(out, cap, "no names: the executable's path is not readable%s", tail);
+      break;
+    case State::kNoFile:
+      std::snprintf(out, cap, "no names: larecomp.exe.sym is not beside the executable%s", tail);
+      break;
+    case State::kOtherBuild:
+      std::snprintf(out, cap, "no names: larecomp.exe.sym is from another build than this executable%s", tail);
+      break;
+    case State::kDamaged:
+      std::snprintf(out, cap, "no names: larecomp.exe.sym is damaged or not a name file%s", tail);
+      break;
+    case State::kFromPdb:
+      std::snprintf(out, cap, "names come from the PDB (this build makes no larecomp.exe.sym)%s", tail);
+      break;
+  }
+}
 
 enum class Source {
   kNames,     // larecomp.exe.sym (and "<no symbol>" when it has no name for the address)
