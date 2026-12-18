@@ -13,7 +13,7 @@ set(LARECOMP_NATIVE_EXCLUDED_FEATURES
     invpcid     # INVPCID is privileged.
     wbnoinvd    # WBNOINVD is privileged.
     hreset      # HRESET is privileged.
-    rdpru       # User-mode RDPRU requires the OS to enable CR4.PCE.
+    rdpru       # CR4.TSD can disable RDPRU in user mode.
     usermsr     # USERMSR requires OS configuration of accessible registers.
     waitpkg     # UMWAIT and TPAUSE can be disabled in user mode by the OS.
     amx-tile    # Tile data needs OS permission and dynamically allocated thread state.
