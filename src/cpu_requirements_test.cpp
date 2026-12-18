@@ -77,4 +77,16 @@ int main() {
   fsgsbase.os_fsgsbase = true;
   CheckFeature(fsgsbase, "fsgsbase", [&](std::string_view, bool) { ++missing; });
   CHECK(missing == 4);
+  auto ptwrite = full;
+  CheckFeature(ptwrite, "ptwrite", [&](std::string_view name, bool os) {
+    CHECK(name == "ptwrite" && !os);
+    ++missing;
+  });
+  CHECK(missing == 5);
+  ptwrite.leaf14_ebx = 1u << 4;
+  CheckFeature(ptwrite, "ptwrite", [&](std::string_view, bool) { ++missing; });
+  CHECK(missing == 5);
+  ptwrite.leaf7_ebx &= ~(1u << 25);
+  CheckFeature(ptwrite, "ptwrite", [&](std::string_view, bool) { ++missing; });
+  CHECK(missing == 6);
 }
