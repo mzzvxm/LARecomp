@@ -32,6 +32,7 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <mutex>
 #include <string>
 
 #include "../bind_address.h"
@@ -58,9 +59,17 @@ std::atomic<bool> g_stop{false};
 void OnSignal(int) { g_stop.store(true); }
 
 void Log(const std::string& msg) {
+  static std::mutex mutex;
+  std::lock_guard<std::mutex> lock(mutex);
   char stamp[32];
   const std::time_t t = std::time(nullptr);
-  std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", std::localtime(&t));
+  std::tm local{};
+#if defined(_WIN32)
+  localtime_s(&local, &t);
+#else
+  localtime_r(&t, &local);
+#endif
+  std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &local);
   std::printf("[%s] %s\n", stamp, msg.c_str());
   std::fflush(stdout);
 }
