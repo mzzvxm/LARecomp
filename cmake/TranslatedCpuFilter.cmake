@@ -1,0 +1,15 @@
+# Native translated code does not use privileged instructions or instructions that need
+# additional OS/thread setup beyond the CPUID and XCR0 checks in the startup guard.
+# Keep this list parseable by the launcher when computing its build key.
+set(LARECOMP_NATIVE_EXCLUDED_FEATURES
+    xsaves      # XSAVES/XRSTORS require supervisor privilege.
+    shstk       # Shadow-stack instructions need per-thread OS enablement.
+    uintr       # User interrupts need OS-enabled state and a per-thread target table.
+    enqcmd      # ENQCMD needs a per-thread PASID set up by the OS.
+    sgx         # Enclave instructions require OS-provisioned enclave state.
+    kl          # Key Locker needs OS-enabled CR4.KL and a wrapping key.
+    widekl      # Wide Key Locker has the same OS prerequisites.
+    pconfig     # PCONFIG is privileged system configuration.
+    invpcid     # INVPCID is privileged.
+    wbnoinvd    # WBNOINVD is privileged.
+)
