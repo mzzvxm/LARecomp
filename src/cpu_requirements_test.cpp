@@ -93,4 +93,62 @@ int main() {
     CheckFeature(full, name, [&](std::string_view, bool) { ++refused; });
     CHECK(refused == 1);
   }
+  // Every newly supported bit must both admit a matching state and reject its absence.
+  const Feature expected[] = {
+    {"sha512", &CpuState::leaf7_1_eax, 0, 0x6}, {"sm3", &CpuState::leaf7_1_eax, 1, 0x6},
+    {"sm4", &CpuState::leaf7_1_eax, 2, 0x6}, {"raoint", &CpuState::leaf7_1_eax, 3, 0},
+    {"cmpccxadd", &CpuState::leaf7_1_eax, 7, 0}, {"avxifma", &CpuState::leaf7_1_eax, 23, 0x6},
+    {"avxvnniint8", &CpuState::leaf7_1_edx, 4, 0x6}, {"avxneconvert", &CpuState::leaf7_1_edx, 5, 0x6},
+    {"avxvnniint16", &CpuState::leaf7_1_edx, 10, 0x6}, {"prefetchi", &CpuState::leaf7_1_edx, 14, 0},
+  };
+  for (const auto& feature : expected) {
+    const auto name = feature.name;
+    CpuState state{};
+    state.leaf1_ecx = (1u << 27) | (1u << 28);
+    state.xcr0 = 0xe6;
+    state.*(feature.reg) |= 1u << feature.bit;
+    int refused = 0;
+    CheckFeature(state, name, [&](std::string_view, bool) { ++refused; });
+    CHECK(refused == 0);
+    state.*(feature.reg) &= ~(1u << feature.bit);
+    CheckFeature(state, name, [&](std::string_view, bool) { ++refused; });
+    CHECK(refused == 1);
+    if (feature.xcr0) {
+      state.*(feature.reg) |= 1u << feature.bit;
+      state.xcr0 = 0;
+      CheckFeature(state, name, [&](std::string_view, bool os) { CHECK(os); ++refused; });
+      CHECK(refused == 2);
+      state.xcr0 = 0xe6;
+      state.leaf1_ecx &= ~(1u << 28);
+      CheckFeature(state, name, [&](std::string_view, bool os) { CHECK(!os); ++refused; });
+      CHECK(refused == 3);
+    }
+  }
+  CpuState amd_prefetch{};
+  amd_prefetch.ext21_eax = 1u << 20;
+  CheckFeature(amd_prefetch, "prefetchi", [&](std::string_view, bool) { std::abort(); });
+  CpuState trace{};
+  int trace_reads = 0;
+  auto read_trace = [&]() { ++trace_reads; return 123u; };
+  DetectTraceState(trace, 0x14, read_trace);
+  CHECK(trace_reads == 0 && trace.leaf14_ebx == 0);
+  trace.leaf7_ebx = 1u << 25;
+  DetectTraceState(trace, 0x13, read_trace);
+  CHECK(trace_reads == 0 && trace.leaf14_ebx == 0);
+  DetectTraceState(trace, 0x14, read_trace);
+  CHECK(trace_reads == 1 && trace.leaf14_ebx == 123);
+  // Exercise both outcomes for every mapped bit, including features absent on this host.
+  for (const auto& feature : kFeatures) {
+    CpuState state{};
+    state.leaf1_ecx = (1u << 27) | (1u << 28);
+    state.leaf7_ecx = 1u << 4;  // OSPKE, when testing PKU.
+    state.xcr0 = 0xe7;
+    state.*(feature.reg) |= 1u << feature.bit;
+    int refused = 0;
+    CheckFeature(state, feature.name, [&](std::string_view, bool) { ++refused; });
+    CHECK(refused == 0);
+    state.*(feature.reg) &= ~(1u << feature.bit);
+    CheckFeature(state, feature.name, [&](std::string_view, bool) { ++refused; });
+    CHECK(refused == 1);
+  }
 }
