@@ -106,6 +106,9 @@ void TestRuntimePauseCallSites() {
           "transport.pause and transport.play reconcile the world-pause lease");
     Check(RuntimeBlockCount(source, "void SceneSeekTo(double t, bool freeze_world)", "void SceneStepUpdates(", "ReconcileTransportPause();") == 2,
           "both seek paths reconcile the world-pause lease");
+    Check(RuntimeBlockHas(source, "void SceneSeekTo(double t, bool freeze_world)", "void SceneStepUpdates(",
+                          "SceneRestartAt(t);\n        HoldAfterSeekRestart(g.transport_hold, freeze_world);"),
+          "seeking a finished scene re-holds after restart even when the requested time is zero");
     Check(RuntimeBlockCount(source, "void SceneStepUpdates(int updates)", "void SceneRestartAt(", "ReconcileTransportPause();") == 1,
           "frame step reconciles the world-pause lease");
     Check(RuntimeBlockCount(source, "void SceneRestartAt(double t)", "bool SceneSetLiveSetting(", "ReconcileTransportPause();") == 1,
@@ -868,6 +871,12 @@ void TestPauseControl() {
     Check(!hold.held && !hold.frozen, "play clears the transport hold");
     CheckNum(TransportTimeScaleOverride(hold.held, hold.frozen, false, false, hold.pending_steps, false, -1.0), -1.0,
              "play publishes the normal timer scale before its first update");
+
+    SceneHoldState after_zero_time_restart;
+    after_zero_time_restart.Clear();
+    HoldAfterSeekRestart(after_zero_time_restart, true);
+    Check(after_zero_time_restart.held && after_zero_time_restart.frozen && after_zero_time_restart.pending_steps == 0,
+          "a seek to zero after a finished-scene restart holds the world again");
 
     WorldPauseLease lease;
     Check(PauseManagerCode(WorldPauseRequest::kPauseSimulation) == 1, "world hold dispatches the game's full simulation pause request");
