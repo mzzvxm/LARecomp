@@ -839,6 +839,36 @@ void TestPauseControl() {
           "a seek to zero after a finished-scene restart holds the world again");
 
     WorldPauseLease lease;
+    {
+        WorldPauseLease dropped;
+        std::vector<WorldPauseRequest> sent;
+        const auto dispatch = [&](WorldPauseRequest request) { sent.push_back(request); return true; };
+        ReconcileWorldPauseLease(dropped, true, true, false, false, 0, dispatch);
+        for (int i = 1; i < WorldPauseLease::kAcknowledgementLimit; ++i) {
+            Check(dropped.AdvanceManagerWait(false) == WorldPauseTimeout::kNone, "pending pause has time to be acknowledged");
+            ReconcileWorldPauseLease(dropped, true, true, false, false, 0, dispatch);
+        }
+        Check(dropped.AdvanceManagerWait(false) == WorldPauseTimeout::kPause && !dropped.Owns(),
+              "a dropped pause request expires and releases ownership");
+        ReconcileWorldPauseLease(dropped, true, true, false, false, 0, dispatch);
+        Check(sent.size() == 1 && dropped.AdvanceManagerWait(false) == WorldPauseTimeout::kNone,
+              "a failed hold does not repeatedly send or report the same request");
+        ReconcileWorldPauseLease(dropped, true, false, false, false, 0, dispatch);
+        ReconcileWorldPauseLease(dropped, true, true, false, false, 0, dispatch);
+        Check(sent.size() == 2 && dropped.Owns(), "a later hold can request a pause again");
+    }
+    {
+        WorldPauseLease dropped;
+        const auto dispatch = [](WorldPauseRequest) { return true; };
+        ReconcileWorldPauseLease(dropped, true, true, false, false, 0, dispatch);
+        ReconcileWorldPauseLease(dropped, true, true, false, true, 0, dispatch);
+        ReleaseScenePauseForStandDown(dropped, true, false, dispatch, false);
+        for (int i = 1; i < WorldPauseLease::kAcknowledgementLimit; ++i)
+            Check(dropped.AdvanceManagerWait(true) == WorldPauseTimeout::kNone, "pending resume has time to be acknowledged");
+        Check(dropped.AdvanceManagerWait(true) == WorldPauseTimeout::kResume && !dropped.Owns(),
+              "an unacknowledged resume eventually yields pause ownership");
+        Check(dropped.AdvanceManagerWait(true) == WorldPauseTimeout::kNone, "a resume timeout is reported once");
+    }
     Check(PauseManagerCode(WorldPauseRequest::kPauseSimulation) == 1, "world hold dispatches the game's full simulation pause request");
     Check(PauseManagerCode(WorldPauseRequest::kResumeSimulation) == 2, "play dispatches the matching full simulation resume request");
     Check(PauseManagerCode(WorldPauseRequest::kFrameAdvance) == 6, "step keeps the game's FrameAdvance request");
