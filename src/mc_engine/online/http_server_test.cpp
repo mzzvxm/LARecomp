@@ -99,8 +99,9 @@ int main() {
   {
     Socket s = Connect(port);
     const std::string body(20000, 'b');
-    check(s != kInvalid && Send(s, "POST / HTTP/1.1\r\nContent-Len") &&
-          Send(s, "gth: 20000\r\n\r\n" + body), "send split header with body");
+    const bool first = s != kInvalid && Send(s, "POST / HTTP/1.1\r\nContent-Len");
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    check(first && Send(s, "gth: 20000\r\n\r\n" + body), "send split header with body");
     check(Read(s, 3).find(" 200 ") != std::string::npos, "body bytes do not count against header limit");
     Close(s);
   }
