@@ -185,7 +185,7 @@ class Table {
   // The name of the code symbol that covers `rva`: the last entry at or before it, unless that is the end of a code
   // section. `symbol_rva` is where the symbol starts. False: no name (not open, no entry, a read failed).
   bool Lookup(const Io& io, uint32_t rva, char* name, size_t cap, uint32_t* symbol_rva) const {
-    if (state_ != State::kOpen || !name || cap < 2) return false;
+    if (state_ != State::kOpen || !io.read || !name || cap < 2) return false;
     uint32_t low = 0;
     uint32_t high = header_.count;  // the answer is in [low, high): entries below `low` start at or before rva
     Entry best{};
