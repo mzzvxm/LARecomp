@@ -703,7 +703,7 @@ void ApplyTimeScale(const WorldState& w, const uint8_t* base) {
 }
 
 // Not running now (a menu, a load): the engine runs at its own scale until the next update that runs the scene.
-void StandDownTimeScale() {
+void StandDownTimeScale(bool keep_world_pause = false) {
     g_timescale_override.store(-1.0f, std::memory_order_relaxed);
     uint8_t* base = Membase();
     const uint32_t manager = base ? R32(base, kPauseStatePtr) : 0;
@@ -711,7 +711,8 @@ void StandDownTimeScale() {
         g_world_pause.Reset();
     } else {
         ReleaseScenePauseForStandDown(g_world_pause, base[manager + 4] != 0, GamePaused(base),
-                                      [&](WorldPauseRequest request) { return DispatchWorldPauseRequest(request, base); });
+                                      [&](WorldPauseRequest request) { return DispatchWorldPauseRequest(request, base); },
+                                      keep_world_pause);
     }
     g.ts_used = -1.0;
     g.ts_unfollowed = 0;
@@ -944,8 +945,8 @@ void ReleaseAll(const char* why) {
 }
 
 // The cvars and the other packages' tracks of the scene that is going; the world stays as it is until the next one says.
-void ReleaseEvents() {
-    StandDownTimeScale();
+void ReleaseEvents(bool keep_world_pause = false) {
+    StandDownTimeScale(keep_world_pause);
     g_police_hold.Set(-1);
     CaptureSceneInterrupted();
     EndCaptureWarmup();
@@ -1234,8 +1235,8 @@ void Disarm(const char* why) {
     LARECOMP_APP_INFO("[scene] off ({})", why);
 }
 
-void Restart(const char* why, bool world_ready) {
-    ReleaseEvents();
+void Restart(const char* why, bool world_ready, bool keep_world_pause = false) {
+    ReleaseEvents(keep_world_pause);
     if (world_ready && SceneCanStart(g_observer, g.path)) {
         g.clock.Restart();
         g.state = SceneState::kRunning;
@@ -1605,7 +1606,7 @@ void SceneSeekTo(double t, bool freeze_world) {
     if (g.scene.Duration() >= 0.0) t = std::min(t, g.scene.Duration());
     if (g.state == SceneState::kFinished) {  // handed back: it has to run again before it can show a time
         SceneRestartAt(t);
-        HoldAfterSeekRestart(g.transport_hold, freeze_world);
+        g.transport_hold.Seek(freeze_world);
         ReconcileTransportPause();
         return;
     }
@@ -1635,7 +1636,7 @@ void SceneRestartAt(double t) {
 #if defined(LARECOMP_HAS_GPU)
     g.preset.preview.reset();
 #endif
-    Restart("the Director", base && WorldReady(base));
+    Restart("the Director", base && WorldReady(base), t > 0.0);
     g.dir_pin = t > 0.0 ? t : -1.0;
     g.transport_hold.Hold(t > 0.0, true);
     ReconcileTransportPause();
