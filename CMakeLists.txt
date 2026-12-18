@@ -1626,7 +1626,10 @@ else()
     # project's fork (mzzvxm/plume, branch larecomp) of the zolaware revision
     # reblue ships (SDL3 Vulkan path, fill mode, R11G11B10/D24S8), plus the
     # teardown leak fixes. FetchDxcHost.cmake selects the shader pack builder's
-    # DXC release for the host shaders, with thirdparty/dxc-bin as the fallback.
+    # DXC release for the host shaders: the pinned release, and a configure that
+    # cannot get it (a failed download, or an archive or folder named and not there)
+    # stops. The older compiler of thirdparty/dxc-bin is used only for a developer who
+    # sets LARECOMP_DXC_ALLOW_BUNDLED; otherwise dxc-bin supplies the headers.
     # On Linux it renders through Vulkan.
     option(LARECOMP_GPU "Build the Plume renderer (src/gpu)" ON)
     if(LARECOMP_GPU)
