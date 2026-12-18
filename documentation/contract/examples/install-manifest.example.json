@@ -11,6 +11,7 @@
   "stage": [
     { "from": "larecomp.exe", "to": "larecomp.exe", "kind": "program", "required": true },
     { "from": "larecomp.exe.debug", "to": "larecomp.exe.debug", "kind": "other", "required": false },
+    { "from": "larecomp.exe.sym", "to": "larecomp.exe.sym", "kind": "other", "required": false },
     { "from": "gamecontrollerdb.txt", "to": "gamecontrollerdb.txt", "kind": "data", "required": true },
     { "from": "larecomp_online_tool.exe", "to": "larecomp_online_tool.exe", "kind": "program", "required": false, "os": ["windows"] },
     { "from": "amd_fidelityfx_denoiser_dx12.dll", "to": "amd_fidelityfx_denoiser_dx12.dll", "kind": "dll", "os": ["windows"], "required": false, "group": "ray_reconstruction" },
