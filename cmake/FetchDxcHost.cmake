@@ -1,7 +1,11 @@
 # Selects the build-time compiler for src/gpu/hlsl. On Windows the launcher
 # and CMake share the kit in deps.json; on Linux the shader pack builder and
 # the host shaders use the same archive. Include after adding dxc-bin, which
-# supplies dxcapi.h and the fallback compiler for offline builds.
+# supplies dxcapi.h and, for a developer who asks for it with
+# LARECOMP_DXC_ALLOW_BUNDLED (DxcFetchPolicy.cmake), an older compiler. A fetch
+# that fails otherwise stops the configure.
+
+include("${CMAKE_CURRENT_LIST_DIR}/DxcFetchPolicy.cmake")
 
 set(LARECOMP_DXC_HOST_DIR "" CACHE PATH "An unpacked DXC release for the host shaders")
 set(LARECOMP_DXC_HOST_ARCHIVE "" CACHE FILEPATH "A local copy of the pinned Windows DXC zip")
@@ -85,7 +89,7 @@ elseif(CMAKE_HOST_WIN32 AND CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64)
                 else()
                     list(GET _dxch_status 1 _dxch_message)
                     file(REMOVE "${_dxch_zip}.part")
-                    message(WARNING "DXC: could not fetch ${_dxch_url} (${_dxch_message})")
+                    larecomp_dxc_fetch_failed("${_dxch_version}" "${_dxch_url}" "${_dxch_message}")
                     set(_dxch_zip "")
                 endif()
             endif()
