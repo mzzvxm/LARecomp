@@ -69,16 +69,19 @@ bool CanResizeInPlace(const plume::RenderSwapChain& chain) {
   return true;
 }
 
-// Plume makes a Vulkan chain object even when the window gave it no surface, so a non-null chain is
-// not yet a usable one (swap_chain_rules.h).
-bool ChainHasNoSurface(const plume::RenderSwapChain& chain) {
+// Plume makes a Vulkan chain object even when its constructor returned early, so a non-null chain is not
+// yet a usable one (swap_chain_rules.h). The surface is null when the window system gave none; the picked
+// format is still undefined when the constructor stopped after making the surface.
+bool ChainIsUnusable(const plume::RenderSwapChain& chain) {
 #if defined(LARECOMP_GPU_HAS_VULKAN)
   const bool vulkan = ActiveBackend() == Backend::kVulkan;
-  return SwapChainSurfaceMissing(
-      vulkan, vulkan && static_cast<const plume::VulkanSwapChain&>(chain).surface == VK_NULL_HANDLE);
+  if (!vulkan) return SwapChainUnusable(false, false, false);
+  const auto& vk = static_cast<const plume::VulkanSwapChain&>(chain);
+  return SwapChainUnusable(true, vk.surface == VK_NULL_HANDLE,
+                           vk.pickedSurfaceFormat.format == VK_FORMAT_UNDEFINED);
 #else
   (void)chain;
-  return SwapChainSurfaceMissing(false, false);
+  return SwapChainUnusable(false, false, false);
 #endif
 }
 
@@ -744,12 +747,12 @@ bool SwapChain::MakeChain(PresentOutput output) {
     REXLOG_ERROR("[gpu] Plume could not create the swap chain");
     return false;
   }
-  if (ChainHasNoSurface(*swap_chain_)) {
-    // The window system gave no Vulkan surface (Plume's message, with SDL's, is on stderr). Going on
-    // would hand the null surface to the driver at the first resize: end here, as any other swap chain
-    // failure does.
+  if (ChainIsUnusable(*swap_chain_)) {
+    // The window system gave no Vulkan surface, or the surface cannot be presented to (Plume's message,
+    // with SDL's, is on stderr). Going on would hand the chain to the driver at the first resize: end
+    // here, as any other swap chain failure does.
     const std::string window_system = WindowSystemName();
-    REXLOG_ERROR("[gpu] no Vulkan surface for this window ({}); the swap chain cannot be made. "
+    REXLOG_ERROR("[gpu] no usable Vulkan surface for this window ({}); the swap chain cannot be made. "
                  "Plume's message is on stderr", window_system);
     device_->Refuse(std::format(": this window cannot show Vulkan pictures ({})", window_system));
     swap_chain_.reset();
