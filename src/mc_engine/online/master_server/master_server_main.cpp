@@ -50,6 +50,7 @@
 #include <unordered_map>
 
 #include "../bind_address.h"
+#include "../log_address.h"
 #include "../rate_my_ride/rmr_net.h"
 #include "../protocol/browser_protocol.h"
 #include "identity_registry.h"
@@ -87,6 +88,7 @@ constexpr int64_t kProbeTimeoutMs = 3000;
 constexpr size_t kMaxPendingProbes = 4096;
 
 std::atomic<bool> g_stop{false};
+bool g_log_full_addresses = false;
 
 void OnSignal(int) { g_stop.store(true); }
 
@@ -305,7 +307,9 @@ void UdpLoop() {
       l.players = a->players;
       l.rooms = a->rooms;
       l.verified_ms = now;
-      if (fresh) Log("listed " + p.key + " \"" + l.name + "\" (announced from " + IpStr(p.announcer_ip) + ")");
+      if (fresh) Log("listed " + larecomp::online::LogAddress(p.key, g_log_full_addresses) +
+                     " \"" + l.name + "\" (announced from " +
+                     larecomp::online::LogAddress(IpStr(p.announcer_ip), g_log_full_addresses) + ")");
     }
   }
 }
@@ -349,11 +353,15 @@ int main(int argc, char** argv) {
       id_config.transfer_hold_sec = std::atoll(argv[++i]);
     } else if (arg == "--expire-sec" && i + 1 < argc) {  // tests
       id_config.expire_sec = std::atoll(argv[++i]);
+    } else if (arg == "--log-full-addresses") {
+      g_log_full_addresses = true;
+      id_config.log_full_addresses = true;
     } else {
       std::printf("usage: larecomp_master_server [--port %u] [--bind <ip>] [--transfer-hold-hours 168] "
-                  "[--expire-days 90]\n",
+                  "[--expire-days 90] [--log-full-addresses]\n",
                   unsigned(br::kMasterPort));
-      return 2;
+      std::printf("Client addresses are masked by default; --log-full-addresses enables full logging.\n");
+      return (arg == "--help" || arg == "-h") ? 0 : 2;
     }
   }
   larecomp::online::BindAddress bind_to;
@@ -390,7 +398,7 @@ int main(int argc, char** argv) {
   a.sin_port = htons(port);
   a.sin_addr.s_addr = htonl(bind_to.host_order);
   if (g_sock == INVALID_SOCKET || bind(g_sock, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0) {
-    Log("cannot bind UDP " + bind_to.text + ":" + std::to_string(port) +
+    Log("cannot bind UDP " + larecomp::online::LogAddress(bind_to.text + ":" + std::to_string(port), g_log_full_addresses) +
         " (in use, or not an address of this machine?)");
     return 1;
   }
@@ -405,7 +413,7 @@ int main(int argc, char** argv) {
 #endif
   Log("master server: announces on UDP " + std::to_string(port) + ", list on http://<this host>:" +
       std::to_string(port) + "/servers");
-  Log("bind: " + bind_to.text + (bind_to.any ? " (every interface)" : bind_to.loopback ? " (this machine only)" : "") +
+  Log("bind: " + larecomp::online::LogAddress(bind_to.text, g_log_full_addresses) + (bind_to.any ? " (every interface)" : bind_to.loopback ? " (this machine only)" : "") +
       ", from " + bind_to.source);
   Log("nick registry: " + std::to_string(registry.size()) +
       " nick(s); relays that check nicks set identity_master_key = \"" + master_pub +
