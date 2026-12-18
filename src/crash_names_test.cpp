@@ -174,6 +174,33 @@ void TestNoNamesOpen() {
     CHECK(Ask(OwnOf(&closed, &empty), kBase + 0x1010).answer == Answer::kNoName);
 }
 
+void TestTheStateLines() {
+    char line[200];
+    const char* id = "A6F16943A80928BB4C4C44205044422E";
+    DescribeState(line, sizeof(line), State::kOpen, id, 61830, true);
+    CHECK(std::strcmp(line, "larecomp.exe.sym, 61830 names (build id A6F16943A80928BB4C4C44205044422E)") == 0);
+    DescribeState(line, sizeof(line), State::kNoFile, id, 0, true);
+    CHECK(std::strcmp(line, "no names: larecomp.exe.sym is not beside the executable (build id A6F16943A80928BB4C4C44205044422E)") == 0);
+    DescribeState(line, sizeof(line), State::kOtherBuild, id, 0, true);
+    CHECK(std::strstr(line, "from another build") != nullptr && std::strstr(line, id) != nullptr);
+    DescribeState(line, sizeof(line), State::kDamaged, id, 0, true);
+    CHECK(std::strstr(line, "damaged") != nullptr);
+    DescribeState(line, sizeof(line), State::kPathUnreadable, id, 0, true);
+    CHECK(std::strstr(line, "path is not readable") != nullptr);
+    DescribeState(line, sizeof(line), State::kHeadersUnreadable, nullptr, 0, true);
+    CHECK(std::strcmp(line, "no names: the executable's headers cannot be read") == 0);
+    // the native build has a PDB and no names file: its line says where the names come from, and never claims a file is missing
+    DescribeState(line, sizeof(line), State::kFromPdb, id, 0, false);
+    CHECK(std::strstr(line, "PDB") != nullptr && std::strstr(line, id) != nullptr);
+    CHECK(std::strstr(line, "not beside") == nullptr && std::strstr(line, "no names") == nullptr);
+    DescribeState(line, sizeof(line), State::kHeadersUnreadable, nullptr, 0, false);
+    CHECK(std::strstr(line, "PDB") != nullptr && std::strstr(line, "no names") == nullptr);
+    // a line that does not fit is cut, never run over
+    char small[16];
+    DescribeState(small, sizeof(small), State::kNoFile, id, 0, true);
+    CHECK(std::strlen(small) == sizeof(small) - 1);
+}
+
 #ifdef _WIN32
 struct HandleFile {
     HANDLE handle = INVALID_HANDLE_VALUE;
@@ -274,6 +301,7 @@ int main() {
     TestWhichSourceNamesAnAddress();
     TestAnAddressInTheImage();
     TestNoNamesOpen();
+    TestTheStateLines();
 #ifdef _WIN32
     TestThePositionedRead();
 #else
