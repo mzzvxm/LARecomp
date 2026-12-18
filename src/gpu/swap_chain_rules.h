@@ -22,12 +22,18 @@ constexpr bool ShouldRebuildSwapChain(const SwapChainState& current, const SwapC
   return needs_recovery || current != requested;
 }
 
-// Plume's Vulkan chain object is made even when the window gave it no surface (SDL says why on stderr and
-// the chain keeps a null surface), and the first resize then hands that null surface to the driver. Such a
-// chain is refused before any back buffer is made. Direct3D 12 and Metal chains hold no separate surface:
-// a failed one is already null.
-constexpr bool SwapChainSurfaceMissing(bool vulkan, bool surface_is_null) {
-  return vulkan && surface_is_null;
+// Plume's Vulkan chain object is made even when its constructor could not finish (plume_vulkan.cpp,
+// VulkanSwapChain::VulkanSwapChain): it prints the reason on stderr and returns early, and the caller
+// still gets a non-null chain. The early returns leave two kinds of unusable chain:
+//   * no surface: the window system gave none (SDL says why), so the surface stays null;
+//   * a surface but no format: querying present support failed, the queue cannot present, no known
+//     alpha mode is supported, or the surface lists no format of the requested kind. The format picked
+//     at the end of the constructor is still VK_FORMAT_UNDEFINED.
+// The first resize would hand either chain to the driver, so both are refused before any back buffer
+// is made. A chain whose constructor finished has a surface and a picked format. Direct3D 12 and Metal
+// chains hold no separate surface and no picked format: a failed one is already null.
+constexpr bool SwapChainUnusable(bool vulkan, bool surface_is_null, bool format_is_undefined) {
+  return vulkan && (surface_is_null || format_is_undefined);
 }
 
 // A missing chain owns this boundary even if recovery is deferred or succeeds.

@@ -104,11 +104,30 @@ int main(int argc, char** argv) {
   check(ShouldRebuildSwapChain(resized, resized, true), "backend failure forces recovery at the same size");
   check(ShouldRebuildSwapChain(current, resized, true), "backend failure and resize still rebuild");
 
-  using mcla::gpu::SwapChainSurfaceMissing;
-  check(SwapChainSurfaceMissing(true, true), "a Vulkan chain with no surface is refused");
-  check(!SwapChainSurfaceMissing(true, false), "a Vulkan chain with a surface is kept");
-  check(!SwapChainSurfaceMissing(false, true), "a chain of another backend has no Vulkan surface to miss");
-  check(!SwapChainSurfaceMissing(false, false), "a chain of another backend is kept");
+  // One row per way Plume's Vulkan constructor can end: the whole of it, with a surface and a picked
+  // format, or one of its early returns (plume_vulkan.cpp, VulkanSwapChain::VulkanSwapChain).
+  using mcla::gpu::SwapChainUnusable;
+  struct VulkanEnd {
+    const char* what;
+    bool surface_is_null;
+    bool format_is_undefined;
+    bool unusable;
+  };
+  const VulkanEnd vulkan_ends[] = {
+      {"a Vulkan chain whose constructor finished is kept", false, false, false},
+      {"a Vulkan chain with no surface from the window system is refused", true, true, true},
+      {"a Vulkan chain whose surface support query failed is refused", false, true, true},
+      {"a Vulkan chain whose queue cannot present is refused", false, true, true},
+      {"a Vulkan chain with no known alpha compositing mode is refused", false, true, true},
+      {"a Vulkan chain whose surface lists no format of the requested kind is refused", false, true, true},
+      {"a Vulkan chain with no surface is refused even if a format was picked", true, false, true},
+  };
+  for (const VulkanEnd& end : vulkan_ends) {
+    check(SwapChainUnusable(true, end.surface_is_null, end.format_is_undefined) == end.unusable, end.what);
+    // Direct3D 12 and Metal chains have no Vulkan surface or format to look at: the rule never applies.
+    check(!SwapChainUnusable(false, end.surface_is_null, end.format_is_undefined),
+          "a chain of another backend is never refused by the Vulkan rule");
+  }
 
   bool lost = true;
   bool recovery_succeeds = false;
@@ -311,15 +330,16 @@ int main(int argc, char** argv) {
   check(Before(make_chain, "return CreateSwapChainWithFallback(", "XessProxy::Create") &&
             Before(make_chain, "XessProxy::Release(xess_proxy_)", "return Queue()->createSwapChain(desc)"),
         "the native XeSS create hook restores plain presentation after proxy refusal");
-  const auto no_surface = FunctionBody(chain_source, "bool ChainHasNoSurface(");
-  check(no_surface.find("SwapChainSurfaceMissing(") != std::string_view::npos &&
-            no_surface.find(".surface == VK_NULL_HANDLE") != std::string_view::npos,
-        "the chain check reads the Vulkan chain's own surface through the rule");
+  const auto unusable = FunctionBody(chain_source, "bool ChainIsUnusable(");
+  check(unusable.find("SwapChainUnusable(") != std::string_view::npos &&
+            unusable.find(".surface == VK_NULL_HANDLE") != std::string_view::npos &&
+            unusable.find("pickedSurfaceFormat.format == VK_FORMAT_UNDEFINED") != std::string_view::npos,
+        "the chain check reads the Vulkan chain's own surface and picked format through the rule");
   check(Before(make_chain, "if (!swap_chain_) {\n    REXLOG_ERROR(\"[gpu] Plume could not create the swap chain\");",
-               "ChainHasNoSurface(*swap_chain_)") &&
-            Before(make_chain, "ChainHasNoSurface(*swap_chain_)", "device_->Refuse(") &&
+               "ChainIsUnusable(*swap_chain_)") &&
+            Before(make_chain, "ChainIsUnusable(*swap_chain_)", "device_->Refuse(") &&
             Before(make_chain, "device_->Refuse(", "InitializeBackBuffers(latency)"),
-        "a chain with no surface is refused, with its reason for the box, before any back buffer is made");
+        "an unusable chain is refused, with its reason for the box, before any back buffer is made");
   const auto release_chain = FunctionBody(chain_source, "bool SwapChain::ReleaseNativeChain()");
   check(Before(release_chain, "framebuffers_.clear();", "swap_chain_.reset();") &&
             Before(release_chain, "swap_chain_.reset();", "XessProxy::Release(xess_proxy_);"),
