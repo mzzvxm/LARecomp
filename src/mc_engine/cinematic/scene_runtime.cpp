@@ -1438,10 +1438,15 @@ SceneCaptureResets ConsumeSceneCaptureResets() {
 }
 
 void ServiceScenePause() {
-    if (g_world_pause.ReleasePending()) {
-        uint8_t* base = Membase();
-        const uint32_t manager = base ? R32(base, kPauseStatePtr) : 0;
-        if (manager) {
+    uint8_t* base = Membase();
+    const uint32_t manager = base ? R32(base, kPauseStatePtr) : 0;
+    if (manager) {
+        const WorldPauseTimeout timeout = g_world_pause.AdvanceManagerWait(base[manager + 4] != 0);
+        if (timeout == WorldPauseTimeout::kPause)
+            LARECOMP_APP_WARN("[scene] pause request was not acknowledged; releasing the scene pause lease");
+        else if (timeout == WorldPauseTimeout::kResume)
+            LARECOMP_APP_WARN("[scene] resume request was not acknowledged; releasing the scene pause lease");
+        if (g_world_pause.ReleasePending()) {
             ServiceScenePauseRelease(g_world_pause, base[manager + 4] != 0, GamePaused(base),
                                      [&](WorldPauseRequest request) { return DispatchWorldPauseRequest(request, base); });
         }

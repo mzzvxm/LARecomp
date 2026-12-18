@@ -58,6 +58,7 @@ void RestartSceneHold(SceneHoldState& hold, bool pinned, Restart restart, Reconc
 }
 
 enum class WorldPauseRequest { kNone, kPauseSimulation, kResumeSimulation, kFrameAdvance, kYieldToGamePause };
+enum class WorldPauseTimeout { kNone, kPause, kResume };
 
 inline constexpr bool SceneUpdateBlockedByGamePause(bool manager_paused, bool scene_owns_pause, bool pause_menu_open = false) {
     return manager_paused && (!scene_owns_pause || pause_menu_open);
@@ -78,8 +79,13 @@ constexpr uint32_t PauseManagerCode(WorldPauseRequest request) {
 // Tracks only pause requests owned by the scene runner. The game's pause flag remains authoritative when another system owns it.
 class WorldPauseLease {
   public:
+    // At 60 updates per second this allows five seconds for the manager to
+    // acknowledge a request. Count updates, not reconciliation calls.
+    static constexpr int kAcknowledgementLimit = 300;
+
     WorldPauseRequest Request(bool enabled, bool wants_hold, bool game_paused, bool manager_paused, int pending_steps) {
         release_requested_ = !enabled || !wants_hold;
+        if (release_requested_) pause_timed_out_ = false;
         ObserveSteps(pending_steps);
         ObserveManagerPause(manager_paused);
         return Next(enabled, wants_hold, game_paused, manager_paused, pending_steps);
@@ -89,6 +95,7 @@ class WorldPauseLease {
         if (game_paused && owned_) return WorldPauseRequest::kYieldToGamePause;
         if (pause_pending_ || resume_pending_) return WorldPauseRequest::kNone;
         if (!enabled || !wants_hold || game_paused) return owned_ ? WorldPauseRequest::kResumeSimulation : WorldPauseRequest::kNone;
+        if (pause_timed_out_) return WorldPauseRequest::kNone;
         if (!owned_ || !manager_paused) return WorldPauseRequest::kPauseSimulation;
         if (pending_steps > 0 && pending_steps != last_step_request_) return WorldPauseRequest::kFrameAdvance;
         return WorldPauseRequest::kNone;
@@ -100,16 +107,19 @@ class WorldPauseLease {
                 owned_ = true;
                 pause_pending_ = true;
                 resume_pending_ = false;
+                pending_updates_ = 0;
                 break;
             case WorldPauseRequest::kResumeSimulation:
                 resume_pending_ = true;
                 pause_pending_ = false;
+                pending_updates_ = 0;
                 break;
             case WorldPauseRequest::kYieldToGamePause:
                 owned_ = false;
                 pause_pending_ = false;
                 resume_pending_ = false;
                 release_requested_ = false;
+                pending_updates_ = 0;
                 last_step_request_ = -1;
                 break;
             case WorldPauseRequest::kFrameAdvance:
@@ -127,12 +137,26 @@ class WorldPauseLease {
     void ObserveManagerPause(bool manager_paused) {
         if (manager_paused) {
             pause_pending_ = false;
+            if (!resume_pending_) pending_updates_ = 0;
         } else if (resume_pending_) {
             owned_ = false;
             resume_pending_ = false;
             release_requested_ = false;
             last_step_request_ = -1;
+            pending_updates_ = 0;
         }
+    }
+
+    WorldPauseTimeout AdvanceManagerWait(bool manager_paused) {
+        ObserveManagerPause(manager_paused);
+        if ((!pause_pending_ && !resume_pending_) || ++pending_updates_ < kAcknowledgementLimit)
+            return WorldPauseTimeout::kNone;
+        const bool pause_failed = pause_pending_;
+        Reset();
+        // Do not repeatedly request a pause the manager is dropping. A new
+        // transport hold can try again after the current hold is released.
+        pause_timed_out_ = pause_failed;
+        return pause_failed ? WorldPauseTimeout::kPause : WorldPauseTimeout::kResume;
     }
 
     void Reset() {
@@ -140,6 +164,8 @@ class WorldPauseLease {
         pause_pending_ = false;
         resume_pending_ = false;
         release_requested_ = false;
+        pause_timed_out_ = false;
+        pending_updates_ = 0;
         last_step_request_ = -1;
     }
 
@@ -151,6 +177,8 @@ class WorldPauseLease {
     bool pause_pending_ = false;
     bool resume_pending_ = false;
     bool release_requested_ = false;
+    bool pause_timed_out_ = false;
+    int pending_updates_ = 0;
     int last_step_request_ = -1;
 };
 
