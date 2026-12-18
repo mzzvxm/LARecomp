@@ -132,8 +132,8 @@ bool Registry::RateLimited(std::unordered_map<std::string, std::pair<int64_t, in
                            const std::string& key, int64_t window_sec, int max, int64_t now) {
     if (table.size() > 65536) table.clear();
     auto& slot = table[key];
-    const int64_t window = now / window_sec;
-    if (slot.first != window) slot = {window, 0};
+    // The window starts at the first try counted in it, not at the clock's hour or day.
+    if (slot.second == 0 || now < slot.first || now - slot.first >= window_sec) slot = {now, 0};
     return ++slot.second > max;
 }
 
