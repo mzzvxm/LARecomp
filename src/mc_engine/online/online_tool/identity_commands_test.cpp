@@ -42,6 +42,8 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "game_guard.h"
@@ -1127,6 +1129,52 @@ void TestRename(const fs::path& tmp) {
 
 // ---- the commands that talk to a relay and a master ---------------------------------------------------------------
 
+// The master's limiter windows start at the first try counted in each and last window_sec from there:
+// neither the clock's hour nor its day restarts a count.
+void TestRateWindows() {
+    using Table = std::unordered_map<std::string, std::pair<int64_t, int>>;
+    auto Try = [](Table& table, const std::string& key, int64_t now) {
+        return idn::Registry::RateLimited(table, key, 3600, 5, now);
+    };
+
+    {
+        // Five tries an hour: tries just before and after the top of the hour count together.
+        Table table;
+        for (int i = 0; i < 5; ++i) {
+            const int64_t now = i == 0 ? 3599 : 3600 + (i - 1);
+            Check(!Try(table, "Nova", now), "rate window: try " + std::to_string(i + 1) + " across the hour mark is allowed");
+        }
+        Check(Try(table, "Nova", 3604), "rate window: the sixth try across the hour mark is refused");
+    }
+    {
+        // A window ends window_sec after its first try, not at the top of the hour.
+        Table table;
+        const int64_t first = 3000;
+        for (int i = 0; i < 5; ++i)
+            Check(!Try(table, "Nova", first), "rate window: allowed try " + std::to_string(i + 1) + " of the first window");
+        Check(Try(table, "Nova", first + 3599), "rate window: still limited just before window_sec after the first try");
+        Check(!Try(table, "Nova", first + 3600), "rate window: a try window_sec after the first opens a new window");
+        for (int i = 1; i < 5; ++i)
+            Check(!Try(table, "Nova", first + 3600), "rate window: allowed try " + std::to_string(i + 1) + " of the new window");
+        Check(Try(table, "Nova", first + 3600 + 3599), "rate window: the new window lasts window_sec from its own first try");
+        Check(!Try(table, "Nova", first + 3600 + 3600), "rate window: and after it a try counts again");
+    }
+    {
+        // Limits are per key, and the table is cleared when it grows past 65536 keys.
+        Table table;
+        for (int i = 0; i < 5; ++i) Check(!Try(table, "a", 100), "rate window: key a try " + std::to_string(i + 1));
+        Check(Try(table, "a", 100), "rate window: key a is limited after 5");
+        Check(!Try(table, "b", 100), "rate window: key b starts its own count");
+        Table full;
+        for (int i = 0; i < 65537; ++i) full.emplace("old" + std::to_string(i), std::make_pair(int64_t{100}, 1));
+        Check(!Try(full, "fresh", 100), "rate window: a try into a table over its cap is allowed");
+        CheckInt(int64_t(full.size()), 1, "rate window: the table was cleared to the new key");
+        Check(full.count("fresh") == 1, "rate window: the new key is in it");
+        for (int i = 1; i < 5; ++i) Check(!Try(full, "fresh", 100), "rate window: the new key's limit still holds");
+        Check(Try(full, "fresh", 100), "rate window: the new key is limited after 5");
+    }
+}
+
 void TestNetwork(const fs::path& tmp) {
     const fs::path root = tmp / "net";
     idtest::FakeMaster master;
@@ -1476,6 +1524,7 @@ int main(int argc, char** argv) {
     TestBackupRestore(tmp);
     TestRecoveryCode(tmp);
     TestRename(tmp);
+    TestRateWindows();
     TestNetwork(tmp);
 
     // Nothing printed holds a secret.
