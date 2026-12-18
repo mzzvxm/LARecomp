@@ -1,4 +1,5 @@
 #include "lb_store.h"
+#include "../durable_file.h"
 
 #include <algorithm>
 #include <chrono>
@@ -20,24 +21,6 @@ int64_t Now() {
   return std::chrono::duration_cast<std::chrono::seconds>(
              std::chrono::system_clock::now().time_since_epoch())
       .count();
-}
-
-bool AtomicWrite(const fs::path& path, const std::vector<uint8_t>& data) {
-  fs::path tmp = path;
-  tmp += ".tmp";
-  {
-    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-    if (!f) return false;
-    f.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
-    if (!f) return false;
-  }
-  std::error_code ec;
-  fs::rename(tmp, path, ec);
-  if (ec) {
-    fs::remove(tmp, ec);
-    return false;
-  }
-  return true;
 }
 
 bool ReadAll(const fs::path& path, std::vector<uint8_t>& out) {
@@ -138,6 +121,10 @@ Response Store::Write(const Request& req, uint64_t owner, std::string& log) {
     log += " rejected (too many columns)";
     return resp;
   }
+  const bool had_view = view != views_.end();
+  const bool had_entry = had_view && view->second.count(owner);
+  Entry old;
+  if (had_entry) old = view->second.at(owner);
   Entry& e = views_[req.view][owner];
   const std::string tag = rmr::SanitizeGamertag(req.gamertag);
   if (!tag.empty()) e.gamertag = tag;
@@ -159,6 +146,11 @@ Response Store::Write(const Request& req, uint64_t owner, std::string& log) {
   e.updated = now;
   if (rating_moved || e.reached == 0) e.reached = now;
   if (!Save()) {
+    if (had_entry) e = std::move(old);
+    else {
+      views_[req.view].erase(owner);
+      if (!had_view) views_.erase(req.view);
+    }
     resp.err = kUnknown;
     log += " (SAVE FAILED)";
   }
@@ -258,6 +250,7 @@ size_t Store::DropWrittenBefore(uint32_t view, int64_t before) {
   std::lock_guard<std::mutex> lock(mutex_);
   auto vit = views_.find(view);
   if (vit == views_.end()) return 0;
+  View old = vit->second;
   size_t dropped = 0;
   for (auto it = vit->second.begin(); it != vit->second.end();) {
     if (it->second.updated < before) {
@@ -268,7 +261,11 @@ size_t Store::DropWrittenBefore(uint32_t view, int64_t before) {
     }
   }
   if (vit->second.empty()) views_.erase(vit);
-  if (dropped) Save();
+  if (dropped && !Save()) {
+    views_[view] = std::move(old);
+    std::fprintf(stderr, "leaderboards: cannot save dropped rows\n");
+    return 0;
+  }
   return dropped;
 }
 
@@ -293,63 +290,79 @@ bool Store::Save() {
       }
     }
   }
-  return AtomicWrite(dir_ / "leaderboards.db", w.buffer());
+  return larecomp::online::DurableWrite(dir_ / "leaderboards.db", w.buffer());
 }
 
 bool Store::Load(std::string* error) {
   views_.clear();
   const fs::path path = dir_ / "leaderboards.db";
+  const fs::path backup = dir_ / "leaderboards.db.bak";
   std::error_code ec;
-  if (!fs::exists(path, ec)) return true;
+  const bool exists = fs::exists(path, ec);
+  if (ec) { if (error) *error = "cannot inspect " + path.string(); return false; }
+  const bool backup_exists = fs::exists(backup, ec);
+  if (ec) { if (error) *error = "cannot inspect " + backup.string(); return false; }
+  if (!exists && !backup_exists) return true;
   std::vector<uint8_t> bytes;
-  if (!ReadAll(path, bytes)) {
-    if (error) *error = "cannot read " + path.string();
-    return false;
-  }
-  rmr::Reader rd(bytes.data(), bytes.size());
   bool trimmed = false;
-  uint32_t magic, version, nviews;
-  bool ok = rd.U32(magic) && magic == kDbMagic && rd.U32(version) && version == kDbVersion &&
-            rd.U32(nviews);
-  for (uint32_t v = 0; ok && v < nviews; ++v) {
-    uint32_t id = 0, nrows = 0;
-    ok = rd.U32(id) && rd.U32(nrows);
-    View& view = views_[id];
-    for (uint32_t r = 0; ok && r < nrows; ++r) {
-      uint64_t owner;
-      Entry e;
-      uint32_t ncells;
-      ok = rd.U64(owner) && rd.Str(e.gamertag, rmr::kGamertagMax) && rd.I64(e.updated) &&
-           rd.I64(e.reached) && rd.U32(ncells);
-      if (ok && ncells > kMaxColumns) trimmed = true;
-      std::vector<uint16_t> kept;
-      for (uint32_t c = 0; ok && c < ncells; ++c) {
-        uint32_t attr;
-        Cell cell;
-        ok = rd.U32(attr) && attr <= 0xFFFF && rd.U8(cell.type) && rd.I64(cell.bits);
-        if (!ok) break;
-        const auto key = static_cast<uint16_t>(attr);
-        if (e.cells.count(key)) {
-          e.cells[key] = cell;
-        } else if (e.cells.size() < kMaxColumns) {
-          e.cells[key] = cell;
-          kept.push_back(key);
-        } else if (key == kAttrRating) {
-          e.cells.erase(kept.back());
-          kept.pop_back();
-          e.cells[key] = cell;
-          trimmed = true;
-        } else {
-          trimmed = true;
+  auto parse = [&](const fs::path& file) {
+    views_.clear(); bytes.clear(); trimmed = false;
+    if (!ReadAll(file, bytes)) return false;
+    rmr::Reader rd(bytes.data(), bytes.size());
+    uint32_t magic, version, nviews;
+    bool ok = rd.U32(magic) && magic == kDbMagic && rd.U32(version) && version == kDbVersion &&
+              rd.U32(nviews);
+    for (uint32_t v = 0; ok && v < nviews; ++v) {
+      uint32_t id = 0, nrows = 0;
+      ok = rd.U32(id) && rd.U32(nrows);
+      View& view = views_[id];
+      for (uint32_t r = 0; ok && r < nrows; ++r) {
+        uint64_t owner;
+        Entry e;
+        uint32_t ncells;
+        ok = rd.U64(owner) && rd.Str(e.gamertag, rmr::kGamertagMax) && rd.I64(e.updated) &&
+             rd.I64(e.reached) && rd.U32(ncells);
+        if (ok && ncells > kMaxColumns) trimmed = true;
+        std::vector<uint16_t> kept;
+        for (uint32_t c = 0; ok && c < ncells; ++c) {
+          uint32_t attr;
+          Cell cell;
+          ok = rd.U32(attr) && attr <= 0xFFFF && rd.U8(cell.type) && rd.I64(cell.bits);
+          if (!ok) break;
+          const auto key = static_cast<uint16_t>(attr);
+          if (e.cells.count(key)) {
+            e.cells[key] = cell;
+          } else if (e.cells.size() < kMaxColumns) {
+            e.cells[key] = cell;
+            kept.push_back(key);
+          } else if (key == kAttrRating) {
+            e.cells.erase(kept.back());
+            kept.pop_back();
+            e.cells[key] = cell;
+            trimmed = true;
+          } else {
+            trimmed = true;
+          }
         }
+        if (ok) view[owner] = std::move(e);
       }
-      if (ok) view[owner] = std::move(e);
     }
-  }
-  if (!ok || !rd.AtEnd()) {
-    views_.clear();
-    if (error) *error = path.string() + " is damaged";
-    return false;
+    if (!ok || !rd.AtEnd()) {
+      views_.clear();
+      return false;
+    }
+    return true;
+  };
+  if (!(exists && parse(path))) {
+    if (!backup_exists || !parse(backup)) {
+      if (error) *error = "cannot load " + path.string() + " or " + backup.string();
+      return false;
+    }
+    if (!larecomp::online::DurableWrite(path, bytes, false, false)) {
+      if (error) *error = "cannot restore " + path.string() + " from " + backup.string();
+      return false;
+    }
+    std::fprintf(stderr, "leaderboards: restored %s from %s\n", path.string().c_str(), backup.string().c_str());
   }
   if (trimmed) {
     fs::path backup = path;
