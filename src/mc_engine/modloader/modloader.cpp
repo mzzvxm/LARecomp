@@ -5973,8 +5973,16 @@ void BuildModArchives() {
     std::vector<ModEntry> mods, rim_mods, tire_mods;
     std::vector<VehicleMod> car_mods;
     std::vector<RawFile> raw_files;
-    if (enable_models && have_models)
+    if (enable_models && have_models) {
         ScanMods(models_dir, mods, rim_mods, tire_mods, car_mods, raw_files);
+        const auto accept = [](const auto& name) { larecomp::mods::NoteActiveMod(name); };
+        larecomp::mods::AcceptScannedMods(mods, accept);
+        larecomp::mods::AcceptScannedMods(rim_mods, accept);
+        larecomp::mods::AcceptScannedMods(tire_mods, accept);
+        larecomp::mods::AcceptScannedMods(car_mods, accept);
+        larecomp::mods::AcceptScannedMods(raw_files, accept);
+    }
+    larecomp::mods::ActiveSession().FinishScan();
 
     // <tire>.name beside a tire mod: what the garage calls it.
     for (const ModEntry& tire : tire_mods) {
