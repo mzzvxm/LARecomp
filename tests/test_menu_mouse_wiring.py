@@ -34,6 +34,7 @@ def main(argv=None):
     context = between(source, 'uint64_t MenuGestureContext() {', '\n}\n') + '\n}\n'
     photo_wheel = between(source, 'void ProcessPhotoWheel(', '\n}\n') + '\n}\n'
     photo_gate = between(source, 'bool PhotoZoomEnabled(', '\n}\n') + '\n}\n'
+    capture_focus = between(source, 'bool MenuMouseCaptureFocus(bool focused) {', '\n}\n') + '\n}\n'
     photo_output = between(source, 'int MenuMousePhotoZoom(const uint8_t* base) {', '\n}\n') + '\n}\n'
     hint = between(source, 'uint64_t MenuSelectionHint() {', '\n}\n') + '\n}\n'
     button_of = between(source, 'mm::Button ButtonOfEvent(', '\n}\n') + '\n}\n'
@@ -87,7 +88,7 @@ static mcla::gpu::gbuffer::MenuState screen = mcla::gpu::gbuffer::MenuState::kNo
 std::atomic<mcla::gpu::gbuffer::MenuState> g_menu_state{mcla::gpu::gbuffer::MenuState::kNone};
 std::atomic<bool> g_screen_menu{false};
 std::string g_ui_movie_name;
-namespace larecomp::settings { struct BoolSetting { bool value = true; bool Get() { return value; } } mouse_menu_drag; }
+namespace larecomp::settings { struct BoolSetting { bool value = true; bool Get() { return value; } } mouse_menu_drag, input_test_camera_focus{false}; }
 static bool menu_up = true;
 static bool phone_up = false, map_up = false, snapshot_up = true;
 static uint32_t top = 0, list = 300, ui_menu = 400, list_seq = 1, ui_seq = 2;
@@ -225,6 +226,21 @@ int main() {
     check(MenuMousePhotoZoom(&dummy) == 1, "photo output follows snapshot when the photo byte remains zero");
     screen = mcla::gpu::gbuffer::MenuState::kPhoto;
     window_focused = false; check(MenuMousePhotoZoom(&dummy) == 0, "focus loss cancels output immediately"); window_focused = true;
+    window_focused = false; larecomp::settings::input_test_camera_focus.value = true;
+    check(MenuMousePhotoZoom(&dummy) == 0, "capture focus does not apply on the road");
+    g_photo_context = true;
+    check(MenuMousePhotoZoom(&dummy) == 1, "capture focus lets a photo wheel reach the pad");
+    phone_up = true; check(!MenuMouseCaptureFocus(false), "capture focus excludes phone over photo"); phone_up = false;
+    map_up = true; check(!MenuMouseCaptureFocus(false), "capture focus excludes map over photo"); map_up = false;
+    g_photo_context = false; menu_up = true; movie = "PAUSEMOVIE";
+    check(!MenuMouseCaptureFocus(false), "capture focus excludes the pause menu");
+    movie = "GARAGEMOVIE";
+    check(MenuMouseCaptureFocus(false), "capture focus applies in the garage");
+    phone_up = true; check(!MenuMouseCaptureFocus(false), "capture focus excludes phone"); phone_up = false;
+    map_up = true; check(!MenuMouseCaptureFocus(false), "capture focus excludes map"); map_up = false;
+    larecomp::settings::input_test_camera_focus.value = false;
+    check(!MenuMouseCaptureFocus(false), "capture focus defaults off");
+    movie = ""; menu_up = false; window_focused = true;
     overlay_open = true; check(MenuMousePhotoZoom(&dummy) == 0, "overlay cancels output immediately"); overlay_open = false;
     snapshot_up = false; check(MenuMousePhotoZoom(&dummy) == 0, "photo dialog cancels output immediately"); snapshot_up = true;
     ProcessPhotoWheel(wheel_events, 1001, false);
@@ -407,7 +423,7 @@ int main() {
     args.out.mkdir(parents=True, exist_ok=True)
     test = args.out / 'menu_mouse_wiring.cpp'
     exe = args.out / 'menu_mouse_wiring.exe'
-    test.write_text(harness + photo_wheel + photo_gate + photo_output + context + hint + button_of + on_input + publish + publish_seam + reader + reset + guard_seam + add + take + tick + menu_tick + tick_seams + dispatch_seam + feed_test + photo_tick + camera_feed_test + checks, encoding='utf-8', newline='\n')
+    test.write_text(harness + photo_wheel + photo_gate + capture_focus + photo_output + context + hint + button_of + on_input + publish + publish_seam + reader + reset + guard_seam + add + take + tick + menu_tick + tick_seams + dispatch_seam + feed_test + photo_tick + camera_feed_test + checks, encoding='utf-8', newline='\n')
     if args.compiler.name.lower() in ('cl.exe', 'clang-cl.exe'):
         command = [str(args.compiler), '/nologo', '/std:c++20', '/EHsc', '/I' + str(args.include), str(test), '/Fe:' + str(exe)]
     else:
