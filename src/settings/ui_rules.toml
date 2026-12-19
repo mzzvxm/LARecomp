@@ -396,6 +396,7 @@ decode = { cases = [
 ] }
 states = [
   { when = "gpu.rt_tier == 'none'", enabled = false, suffix = " (NO RT GPU)", label = "CAR AO RT" },
+  { when = "s.mcla_gpu_ao_rt == 'ao' && !d.ao_on", enabled = false, reason = "Ambient occlusion is off." },
 ]
 
 [rows.PM_RxGpuRtLights]

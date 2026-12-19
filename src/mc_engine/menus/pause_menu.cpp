@@ -64,6 +64,7 @@
 #include <vector>
 
 #include "settings/larecomp_settings.h"
+#include "settings/retired_setting_rules.h"
 #include <rex/platform/file.h>
 #include <rex/xam/input.h>
 #include <rex/hid/input_system.h>
@@ -4228,7 +4229,8 @@ void PauseMenuRestartGame() {
 }
 
 // The graphics settings whose stored words changed (the stored word is the shown word, nothing is called low):
-// the ambient occlusion, the contact shadows and the bounce light are off / high / ultra, the car self-reflections off / on. No
+// the ambient occlusion and the bounce light are off / high / ultra, the car self-reflections off / on. The old contact choice
+// has been retired; a saved value is reset below. No
 // older value is read as a new one. A larecomp.toml from before still says "low" (or "high" for the self-reflections): the SDK
 // refuses a toml value outside the setting's list when it reads the file (cvar.cpp ValidateConstraints, "not in allowed values"),
 // so the setting runs at its default, auto, but the line stays in the file, because a save writes only what the player changed.
@@ -4237,17 +4239,23 @@ void PauseMenuRestartGame() {
 // that is no value as auto (gpu/host_plan.h), and the file is left alone (only a cvar the toml alone set is touched here).
 static void ResetDeadGraphicsWords() {
     // The retired contact choice has no effect, including its formerly valid values.
-    if (const auto* contact = larecomp::cvar::GetFlagInfo("mcla_gpu_contact_shadows");
-        contact && contact->source == larecomp::cvar::Source::kConfig) {
-        larecomp::cvar::SetFlagByName("mcla_gpu_contact_shadows", contact->default_value);
+    if (const auto* contact = larecomp::cvar::GetFlagInfo(larecomp::settings::retired::kRetiredContactSetting.data())) {
+        const bool config_value = contact->source == larecomp::cvar::Source::kConfig;
+        const bool reset = larecomp::settings::retired::ResetContactChoice(
+            contact->source, larecomp::cvar::Source::kConfig, contact->default_value,
+            [](std::string_view name, std::string_view value) { return larecomp::cvar::SetFlagByName(name, value); });
+        if (config_value && !reset) {
+            MC_WARN("[settings] could not reset the saved value of the retired {} setting",
+                    larecomp::settings::retired::kRetiredContactSetting);
+        }
     }
-    static const char* const kNames[] = {"mcla_gpu_ao", "mcla_gpu_contact_shadows", "mcla_gpu_ssgi",
-                                         "mcla_gpu_car_selfrefl"};
-    for (const char* name : kNames) {
-        const larecomp::cvar::FlagEntry* info = larecomp::cvar::GetFlagInfo(name);
+    static constexpr std::string_view kNames[] = {"mcla_gpu_ao", larecomp::settings::retired::kRetiredContactSetting,
+                                                   "mcla_gpu_ssgi", "mcla_gpu_car_selfrefl"};
+    for (const std::string_view name : kNames) {
+        const larecomp::cvar::FlagEntry* info = larecomp::cvar::GetFlagInfo(name.data());
         if (!info || info->source != larecomp::cvar::Source::kDefault || !info->constraints.HasAllowedValues())
             continue;
-        std::string saved = TomlLineValue(ConfigPath(), name);
+        std::string saved = TomlLineValue(ConfigPath(), name.data());
         // The toml's own quotes are not part of the value.
         if (saved.size() >= 2 && (saved.front() == '"' || saved.front() == '\x27') &&
             saved.back() == saved.front())

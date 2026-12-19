@@ -19,6 +19,7 @@
 #include "gpu/denoiser_setting.h"
 #include "gpu/env_hold_link.h"
 #include "settings/immortal.h"
+#include "settings/removed_setting_names.h"
 #include "settings/watch_table.h"
 
 namespace larecomp::settings {
@@ -33,26 +34,9 @@ constexpr SdkName kSdkNames[] = {
 #include "settings/sdk_names.inc"
 };
 
-// Settings removed in ReXGlue 0.11 include the Xenia presenter's FSR and CAS effects.
-// The former LARecomp renderer switches mcla_gpu and mcla_native_gfx_nocp are superseded by gpu.driver.
-// A removed name in an old larecomp.toml, on the
-// command line or in the environment is not an error and not an "unknown setting": the alias to "" makes the registry
-// ignore the value and note "<name> was removed and is ignored" in the log. The two renderer keys are still READ, from the
-// raw file, by ApplyPlayerConfig (below) to set gpu.driver for an old file, so that they need no setting to be read.
-constexpr const char* kRemovedNames[] = {
-    "present_effect",
-    "present_fsr_quality_mode",
-    "present_cas_additional_sharpness",
-    "present_fsr_sharpness_reduction",
-    "present_fsr_max_upsampling_passes",
-    "host_present_from_non_ui_thread",
-    "mcla_gpu",
-    "mcla_native_gfx_nocp",
-    "mcla_gpu_car_mirror_rt",
-    "mcla_gpu_car_mirror_rt_pixels",
-    "mcla_gpu_car_mirror_rt_strength",
-    "mcla_gpu_car_mirror_rt_world",
-};
+// Settings removed in ReXGlue 0.11 include the Xenia presenter's FSR and CAS effects. The former LARecomp renderer
+// switches mcla_gpu and mcla_native_gfx_nocp are superseded by gpu.driver and are still read from old config files below.
+// Other removed names in a config, command line or environment are ignored aliases rather than unknown settings.
 
 // Keys of the file ApplyPlayerConfig converts itself: their VALUE meaning changed, so applying the text to a setting of
 // the same name (there is none) would only add an "unknown setting" warning.
@@ -142,10 +126,12 @@ rex::Result<void> RegisterAll(rex::ISettingsRegistry& registry) {
   for (const auto& [old_name, new_name] : s.sdk_by_old_name) {
     registry.AddAlias(old_name, new_name);
   }
-  for (const char* removed : kRemovedNames) {
-    registry.AddAlias(removed, "");
-    if (std::string_view(removed).starts_with("mcla_gpu_car_mirror_rt")) {
-      registry.AddAlias(std::string("larecomp.") + removed, "");
+  for (const std::string_view removed : kRemovedNames) {
+    registry.AddAlias(std::string(removed), "");
+    if (removed.starts_with("mcla_gpu_car_mirror_rt")) {
+      std::string qualified = "larecomp.";
+      qualified.append(removed);
+      registry.AddAlias(std::move(qualified), "");
     }
   }
   return rex::Ok();
