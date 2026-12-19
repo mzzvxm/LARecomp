@@ -102,4 +102,23 @@ constexpr std::string_view FallbackDriver(bool windows) {
   return DriverOfPick(windows ? RendererPick::kXeniaD3d12 : RendererPick::kXeniaVulkan);
 }
 
+// ---------------------------------------------------------------------------
+// Whether a graphics-backend fallback warns with a box or only logs
+// ---------------------------------------------------------------------------
+// graphics_backend = "auto" lets the renderer pick the API for the PC, so a fallback to the other API is
+// logged only. A player who chose d3d12 or vulkan is told with the warning box. Pure:
+// gpu/renderer_choice_test.cpp checks every case.
+enum class FallbackNotice {
+  kNone,     // the requested API runs
+  kLogOnly,  // auto: log which API could not start and which runs, no box
+  kBox,      // the player chose the API: the warning box
+};
+
+constexpr FallbackNotice FallbackNoticeFor(bool automatic, bool fell_back) {
+  if (!fell_back) {
+    return FallbackNotice::kNone;
+  }
+  return automatic ? FallbackNotice::kLogOnly : FallbackNotice::kBox;
+}
+
 }  // namespace mcla::gpu

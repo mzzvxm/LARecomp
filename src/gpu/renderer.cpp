@@ -3255,16 +3255,21 @@ Backend g_requested_backend = kDefaultBackend;
 // Set only when "auto" chose Vulkan: the GPU that choice was made on, which the Vulkan device is
 // created on. Empty otherwise.
 std::string& g_auto_adapter = larecomp::Leak<std::string>();
+// Whether graphics_backend was "auto" (the player chose no API), decided with
+// g_requested_backend.
+bool g_graphics_backend_auto = false;
 
 // The SDK's graphics_backend -- the cvar that also picks the
 // emulated GPU's backend -- as a backend this build has.
 Backend RequestedBackend() {
   if (!larecomp::cvar::GetFlagInfo("graphics_backend")) {
+    g_graphics_backend_auto = true;  // no API asked for: the default runs, as "auto" would
     REXLOG_INFO("[gpu] this SDK has no graphics_backend cvar; {} runs",
                 BackendName(kDefaultBackend));
     return kDefaultBackend;
   }
   const std::string text = larecomp::cvar::GetFlagByName("graphics_backend");
+  g_graphics_backend_auto = text == "auto";
   const auto choice = ChooseBackend(text, kCompiledBackends);
   Backend backend = choice.selected;
   if (!choice.known) {
@@ -3454,12 +3459,20 @@ bool Startup(rex::ui::IUISystem& ui, const rex::NativeWindow& window) {
     g_overlay_host->Disconnect();
     return false;
   }
-  if (g_renderer->device().fell_back() && !g_auto_adapter.empty()) {
-    // "auto" picked Vulkan, not the player, and D3D12 is what "auto" ran before: no box.
-    REXLOG_WARN("[gpu] Vulkan, which graphics_backend auto picked for '{}', could not be started "
-                "(the reason is above); D3D12 runs",
-                g_auto_adapter);
-  } else if (g_renderer->device().fell_back()) {
+  const FallbackNotice fallback_notice =
+      FallbackNoticeFor(g_graphics_backend_auto, g_renderer->device().fell_back());
+  if (fallback_notice == FallbackNotice::kLogOnly) {
+    // "auto" picked the API, not the player: a fallback is logged only, no box.
+    if (!g_auto_adapter.empty()) {
+      REXLOG_WARN("[gpu] Vulkan, which graphics_backend auto picked for '{}', could not be started "
+                  "(the reason is above); D3D12 runs",
+                  g_auto_adapter);
+    } else {
+      REXLOG_WARN("[gpu] {}, which graphics_backend auto picked, could not be started (the reason "
+                  "is above); {} runs",
+                  BackendName(g_renderer->device().requested_backend()), BackendName());
+    }
+  } else if (fallback_notice == FallbackNotice::kBox) {
     // The log has the reason; the player chose the API in the menu and would
     // otherwise never learn that another one runs.
     rex::ShowMessageBox(
