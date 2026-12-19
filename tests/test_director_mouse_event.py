@@ -18,10 +18,11 @@ class MouseEventTest(unittest.TestCase):
             (temp / 'SDL3/SDL.h').write_text('''
 #pragma once
 #include <cstdint>
-enum { SDL_EVENT_MOUSE_MOTION = 1, SDL_EVENT_MOUSE_BUTTON_DOWN = 2, SDL_EVENT_MOUSE_BUTTON_UP = 3 };
+enum { SDL_EVENT_MOUSE_MOTION = 1, SDL_EVENT_MOUSE_BUTTON_DOWN = 2, SDL_EVENT_MOUSE_BUTTON_UP = 3, SDL_EVENT_MOUSE_WHEEL = 4 };
 struct Motion { int type; uint32_t windowID; uint32_t state; float x, y, xrel, yrel; };
 struct Button { int type; uint32_t windowID; uint8_t button; bool down; uint8_t clicks; float x, y; };
-union SDL_Event { int type; Motion motion; Button button; };
+struct Wheel { int type; uint32_t windowID; float x, y, mouse_x, mouse_y; };
+union SDL_Event { int type; Motion motion; Button button; Wheel wheel; };
 ''', encoding='utf-8', newline='\n')
             source = temp / 'mouse_test.cpp'
             production = (root / 'src/mc_engine/cinematic/director/handlers_input.cpp').read_text(encoding='utf-8')
@@ -63,6 +64,9 @@ int main() {
     if (MakeMouseEvent(e, 42, "down", 2, 0, 0, 0, 0, 0) ||
         MakeMouseEvent(e, 42, "move", 0, 0, 0, 9000, 0, 0) ||
         MakeMouseEvent(e, 42, "bogus", 1, 0, 0, 0, 0, 0)) return 7;
+    if (!MakeMouseEvent(e, 42, "wheel", 0, 120, 210, 0, -2, 0) ||
+        e.type != SDL_EVENT_MOUSE_WHEEL || e.wheel.windowID != 42 || e.wheel.x != 0 || e.wheel.y != -2 ||
+        e.wheel.mouse_x != 120 || e.wheel.mouse_y != 210) return 11;
     if (Dispatch("move", 0, 120, 210, 20, 10, 1) != 1 || pushed != 1 ||
         last.type != SDL_EVENT_MOUSE_MOTION || last.motion.windowID != 42 || last.motion.xrel != 20) return 8;
     window_count = 2;

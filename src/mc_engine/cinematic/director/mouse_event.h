@@ -12,6 +12,16 @@ inline bool MakeMouseEvent(SDL_Event& event, uint32_t window, std::string_view a
     if (!window || x < -32768 || x > 32768 || y < -32768 || y > 32768 ||
         dx < -4096 || dx > 4096 || dy < -4096 || dy > 4096 || buttons < 0 || buttons > 7) return false;
     event = {};
+    if (action == "wheel") {
+        if (button != 0 || buttons != 0 || dx < -32 || dx > 32 || dy < -32 || dy > 32) return false;
+        event.type = SDL_EVENT_MOUSE_WHEEL;
+        event.wheel.windowID = window;
+        event.wheel.x = static_cast<float>(dx);
+        event.wheel.y = static_cast<float>(dy);
+        event.wheel.mouse_x = static_cast<float>(x);
+        event.wheel.mouse_y = static_cast<float>(y);
+        return true;
+    }
     if (action == "move") {
         if (button != 0) return false;
         event.type = SDL_EVENT_MOUSE_MOTION;
