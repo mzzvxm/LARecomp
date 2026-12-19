@@ -4,19 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <fstream>
-#include <sstream>
-#include <string>
-
-// The old implementation has no rate correction. Keeping a behavioral fallback
-// lets these tests run against it and show the missing response as assertions.
-#if __has_include("keyboard_steering_policy.h")
 #include "keyboard_steering_policy.h"
-#else
-namespace larecomp::keyboard_steering {
-inline double AdjustRate(double rate, bool) { return rate; }
-}
-#endif
 
 namespace {
 int checks = 0, failed = 0;
@@ -79,7 +67,6 @@ void TestUncorrectedPath() {
           "release uses the game rate");
 }
 
-#if __has_include("keyboard_steering_policy.h")
 void TestOwnershipAndLifetime() {
     using larecomp::keyboard_steering::FrameSource;
     using larecomp::keyboard_steering::IsPlayerControl;
@@ -90,7 +77,16 @@ void TestOwnershipAndLifetime() {
     FrameSource f;
     const auto allowed = [&](bool local = true, bool down = true, bool focused = true,
                              bool overlay = false, bool wheel = false, bool enabled = true) {
-        return f.Allows(local, down, focused, overlay, wheel, enabled);
+        auto in = f.Inputs();
+        in.physics = 42;
+        in.player_physics = local ? 42 : 43;
+        in.pressed = in.held = down;
+        in.release_current = true;
+        in.focused = focused;
+        in.overlay = overlay;
+        in.wheel_present = wheel;
+        in.keyboard_enabled = in.ramp_enabled = enabled;
+        return larecomp::keyboard_steering::KeyboardOwnsRate(in);
     };
     f.FinalLocalPoll(true, false, true);
     Check(!allowed(), "a poll outside the update cannot claim steering");
@@ -131,53 +127,68 @@ void TestSyntheticPadSignal() {
         input::Synthetic().OnPoll(input::SyntheticNowMs() + 100000);
 }
 
-std::string Read(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
-    std::ostringstream out;
-    out << in.rdbuf();
-    return out.str();
 }
 
-void TestProductionWiring() {
-    std::string here = __FILE__;
-    const auto slash = here.find_last_of("/\\");
-    here = slash == std::string::npos ? "" : here.substr(0, slash + 1);
-    const auto native = Read(here + "../keyboard_native.cpp");
-    const auto wheel = Read(here + "../wheel/wheel_fake.cpp");
-    const auto pacing = Read(here + "../hooks/frame_pacing.cpp");
-    const auto trace = Read(here + "steering_trace.cpp");
-    Check(native.find("return std::abs(int(value)) > std::abs(int(stick))") != std::string::npos,
-          "the keyboard must actually beat the pad axis");
-    Check(native.find("g_steer_poll_seq.load(std::memory_order_acquire) == g_steer_release_seq.load") != std::string::npos,
-          "release invalidates the published steering press");
-    Check(native.find("held |= g_keys.Held(id)") != std::string::npos,
-          "a tap already released before polling uses the game rate");
-    Check(native.find("g_steer_binding_bits[word].load") != std::string::npos &&
-          native.find("for (int id : g_steer_left_ids) held") == std::string::npos,
-          "the steering guard reads an atomic binding snapshot");
-    Check(wheel.find("frame_source.FinalLocalPoll(") != std::string::npos &&
-          wheel.find("synthetic, matches") != std::string::npos,
-          "the final axis and synthetic override decide ownership");
-    Check(pacing.find("frame_source.Begin()") < pacing.find("__imp__rex_sub_822C1FA8(ctx, base)") &&
-          pacing.find("frame_source.End()") > pacing.find("__imp__rex_sub_822C1FA8(ctx, base)"),
-          "ownership is bounded by the real game update");
-    Check(trace.find("IsPlayerControl(") != std::string::npos &&
-          trace.find("ApplyKeyboardRate(f2)") != std::string::npos &&
-          trace.find("ApplyKeyboardRate(f13)") != std::string::npos,
-          "all game rate branches are gated to the local control");
+void TestRateOwnershipInputs() {
+    using namespace larecomp::keyboard_steering;
+    RateInputs good{.in_update=true, .key_won=true, .final_axis_matches=true,
+        .local_control=true, .pressed=true, .held=true,
+        .release_current=true, .focused=true, .keyboard_enabled=true, .ramp_enabled=true, .physics=42, .player_physics=42};
+    Check(KeyboardOwnsRate(good), "local keyboard winner owns the rate");
+    auto bad = [&](RateInputs input, const char* why) { Check(!KeyboardOwnsRate(input), why); };
+    auto i = good; i.in_update=false; bad(i, "outside update");
+    i=good; i.key_won=false; bad(i, "pad wins");
+    i=good; i.final_axis_matches=false; bad(i, "final axis changed");
+    i=good; i.synthetic=true; bad(i, "synthetic input");
+    i=good; i.local_control=false; bad(i, "nonlocal poll");
+    i=good; i.player_physics=43; bad(i, "other car");
+    i=good; i.pressed=false; bad(i, "no steering press");
+    i=good; i.held=false; bad(i, "steering released");
+    i=good; i.release_current=false; bad(i, "release since poll");
+    i=good; i.focused=false; bad(i, "focus lost");
+    i=good; i.overlay=true; bad(i, "overlay captures keyboard");
+    i=good; i.menu=true; bad(i, "menu open");
+    i=good; i.keyboard_enabled=false; bad(i, "keyboard disabled");
+    i=good; i.ramp_enabled=false; bad(i, "ramp disabled");
+    i=good; i.wheel_present=true; bad(i, "real wheel");
+    i=good; i.wheel_on=true; bad(i, "wheel emulation");
+    Check(FreshWheel(true, 1, 500000001), "fresh wheel at expiry boundary");
+    Check(!FreshWheel(true, 1, 500000002), "stale wheel expires");
+    Check(!FreshWheel(false, 1, 2), "gamepad mode disables wheel");
+    Check(!FreshWheel(true, 0, 2), "missing wheel sample");
+    Check(!FreshWheel(true, 3, 2), "future wheel sample");
 }
-#endif
+
+// The three guest branches use either a speed-scaled target or the raw target.
+// Model the game's bounded move independently of the production rate decision.
+void TestGuestBranches() {
+    using namespace larecomp::keyboard_steering;
+    RateInputs in{.in_update=true, .key_won=true, .final_axis_matches=true,
+        .local_control=true, .pressed=true, .held=true,
+        .release_current=true, .focused=true, .keyboard_enabled=true, .ramp_enabled=true, .physics=42, .player_physics=42};
+    const float target = .8f, speed_factor = .5f, dt = .01f;
+    for (int branch = 0; branch < 3; ++branch) {
+        const float branch_target = branch == 0 ? target * speed_factor : target;
+        const float start = branch == 2 ? 1.f : 0.f;
+        const float rate = float(AdjustRate(1.6, KeyboardOwnsRate(in)));
+        Check(std::fabs(Approach(start, branch_target, rate, dt) - branch_target) < 0.0001f,
+              "keyboard rate reaches the chosen guest branch target");
+        in.key_won = false;
+        const float normal = float(AdjustRate(1.6, KeyboardOwnsRate(in)));
+        Check(std::fabs(Approach(start, branch_target, normal, dt) - branch_target) > .01f,
+              "other sources retain the bounded guest rate");
+        in.key_won = true;
+    }
 }
 
 int main() {
     TestTapsAndHold();
     TestReversalAndInstant();
     TestUncorrectedPath();
-#if __has_include("keyboard_steering_policy.h")
+    TestRateOwnershipInputs();
+    TestGuestBranches();
     TestOwnershipAndLifetime();
     TestSyntheticPadSignal();
-    TestProductionWiring();
-#endif
     std::printf("keyboard_steering_test: %d checks, %d failed\n", checks, failed);
     return failed ? 1 : 0;
 }

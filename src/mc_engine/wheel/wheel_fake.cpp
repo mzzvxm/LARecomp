@@ -155,21 +155,28 @@ constexpr uint32_t kStLy = 10;
 constexpr uint32_t kStRx = 12;
 constexpr uint32_t kStRy = 14;
 
-// Constructed first so it sees the final result after the other pad scopes have returned.
-struct PadDiagnosticsScope {
+// Constructed first so ownership sees the state after every other pad scope.
+struct KeyboardSteerOwnerScope {
     uint8_t* base;
     uint32_t user, state;
     uint64_t& result;
     const larecomp::keyboard::KeySteerOutcome& key;
     const bool& synthetic;
-    ~PadDiagnosticsScope() {
+    ~KeyboardSteerOwnerScope() {
         const uint32_t local = user & 0xFF;
         if (local == 0 || local == 0xFF) {
             const bool valid = base && state && (result & 0xFFFFFFFFull) == 0;
             const bool matches = valid && int16_t(RdU16(base, state + kStLx)) == key.axis;
-            larecomp::keyboard_steering::frame_source.FinalLocalPoll(
-                key.won && !WheelOn() && larecomp::keyboard::KeyboardSteeringEngaged(), synthetic, matches);
+            larecomp::keyboard_steering::frame_source.FinalLocalPoll(key.won, synthetic, matches);
         }
+    }
+};
+
+struct PadDiagnosticsScope {
+    uint8_t* base;
+    uint32_t user, state;
+    uint64_t& result;
+    ~PadDiagnosticsScope() {
         auto& diag = larecomp::pad_diagnostics::counters;
         const bool pad_diag = diag.Enabled();
         const bool steer_diag = mc::steering_trace::gate.Enabled();
@@ -307,7 +314,8 @@ extern "C" REX_FUNC(rex_sub_8275CB78) {
     const uint32_t state = ctx.r4.u32;
     larecomp::keyboard::KeySteerOutcome key_outcome;
     bool synthetic_applied = false;
-    PadDiagnosticsScope pad_diag{base, user, state, ctx.r3.u64, key_outcome, synthetic_applied};
+    KeyboardSteerOwnerScope steer_owner{base, user, state, ctx.r3.u64, key_outcome, synthetic_applied};
+    PadDiagnosticsScope pad_diag{base, user, state, ctx.r3.u64};
     // When this function ends (the SDK's state, the dead zones and any test pad done) a flying free camera takes the pad and clears the game's copy.
     mc::cinematic::FreecamPadScope freecam_pad(base, user, state, ctx.r3.u64);
     // Synthetic pad input goes in after the activity check and the keyboard steering ramp.
