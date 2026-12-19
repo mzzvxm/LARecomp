@@ -36,6 +36,7 @@
 #include "upscaler_load_policy.h"
 #include "upscaler_math.h"
 #include "temporal_output.h"
+#include "temporal_output_scale.h"
 #include "vram_room.h"
 #include "xess_sr.h"
 #include "xess_sr_policy.h"
@@ -702,12 +703,7 @@ bool TemporalSystem::UpscalerOwnsOutput() const {
 Scale TemporalSystem::UpscalerOutputScale(Scale fallback) const {
   // The window's size comes with any choice WantedRenderScale gives; the output is the screen's for it.
   const RenderScaleChoice window = WantedRenderScale();
-  if (window.window_width == 0 || window.window_height == 0) {
-    return fallback;
-  }
-  return ChooseUpscalerOutputScale(window.asked, window.fsr, window.preset, window.window_width,
-                                   window.window_height)
-      .scale;
+  return UpscalerOutputForBackend(window, fallback, ActiveBackend() == Backend::kMetal);
 }
 
 #if defined(__APPLE__)

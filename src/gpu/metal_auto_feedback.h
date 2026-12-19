@@ -79,6 +79,7 @@ inline bool HoldsTarget(const MeasuredGpu& measured, int fps, double refresh_hz)
     return std::ceil(ms * refresh / 1000.0 - 1e-9) * 1000.0 / refresh;
   };
   const double budget = 1000.0 / fps + 1e-9;
+  // Two frames at or above the limit fail the window; one outlier is tolerated.
   return measured.second_worst_ms < kMaxFrameMs && displayed(measured.median_ms) <= budget &&
       (fps != kFastFps || displayed(measured.p99_ms) <= budget);
 }

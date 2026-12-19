@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 // MCLA GPU renderer -- the internal resolution scale the renderer works at
 //, which is also the scale of the output: the images of the screen are
 // made at it and the upscalers' output is one of them. It is
@@ -263,7 +265,8 @@ inline SceneScaleChoice RoundSceneRatio(Scale output, double ratio) {
 // in mcla_gpu_upscaler counts as the active choice here: whether this PC can run it is known only
 // later (its probe has not ended when the renderer starts), and the temporal system takes the render
 // scale back to the settings' own (ReadRenderScale) once it finds that it cannot.
-RenderScaleChoice ChooseStartRenderScale(uint32_t window_width, uint32_t window_height);
+RenderScaleChoice ChooseStartRenderScale(uint32_t window_width, uint32_t window_height,
+                                         const std::function<Scale(Scale)>& admit = {});
 
 struct PublishedWindowExtent { uint32_t width = 0, height = 0; };
 PublishedWindowExtent GetPublishedWindowExtent();

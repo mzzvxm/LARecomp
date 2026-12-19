@@ -85,8 +85,7 @@ inline Match ReadLocked(const std::filesystem::path& path, const Key& key,
     std::istringstream fields(line);
     if (!(fields >> std::quoted(device) >> std::quoted(build) >> width >> height >> kind) ||
         (fields >> std::ws && !fields.eof()) || kind > static_cast<uint32_t>(Kind::kFramebuffer)) {
-      error = std::make_error_code(std::errc::illegal_byte_sequence);
-      return Match::kUnavailable;
+      continue;
     }
     if (device == key.device && build == key.build && width == key.width && height == key.height) {
       return Match::kYes;
@@ -122,7 +121,8 @@ inline bool Record(const std::filesystem::path& path, const Key& key, Kind kind,
   if (old == Match::kUnavailable) return false;
   if (old == Match::kYes) return true;
   std::ofstream file(path, std::ios::binary | std::ios::app);
-  file << std::quoted(key.device) << ' ' << std::quoted(key.build) << ' '
+  // A previous interrupted write may have left a partial final line.
+  file << '\n' << std::quoted(key.device) << ' ' << std::quoted(key.build) << ' '
        << key.width << ' ' << key.height << ' ' << unsigned(kind) << '\n';
   file.close();
   if (!file) error = std::make_error_code(std::errc::io_error);
@@ -136,6 +136,8 @@ class Session {
  public:
   Session(std::filesystem::path path, std::string device, std::string build)
       : path_(std::move(path)), device_(std::move(device)), build_(std::move(build)) {}
+
+  const std::filesystem::path& path() const { return path_; }
 
   Match Previous(uint32_t width, uint32_t height, std::error_code& error) {
     const auto size = std::pair{width, height};

@@ -1,5 +1,6 @@
 #include "output_guard.h"
 #include "output_test_directory.h"
+#include "temporal_output_scale.h"
 
 #include <array>
 #include <cstdio>
@@ -28,6 +29,17 @@ int main(int argc, char** argv) {
           "5K is admitted only on the backend with a memory guard");
     check(output_guard::BackendCeiling(Scale{120}, metal).n == (metal ? 120u : 60u),
           "8K is admitted only on the backend with a memory guard");
+    for (const auto [width, height, expected] : {
+             std::array{3840u, 2160u, 60u}, std::array{5120u, 2880u, metal ? 80u : 60u},
+             std::array{7680u, 4320u, metal ? 120u : 60u}}) {
+      RenderScaleChoice window{};
+      window.window_width = width;
+      window.window_height = height;
+      check(UpscalerOutputForBackend(window, Scale{40}, metal).n == expected,
+            "probe and prewarm use the backend's output ceiling");
+    }
+    check(UpscalerOutputForBackend(RenderScaleChoice{}, Scale{80}, metal).n == (metal ? 80u : 60u),
+          "missing window also respects the backend ceiling");
   }
   {
     const auto quality = output_guard::RequestFor(5120, 2880, 4, true, false, true);
