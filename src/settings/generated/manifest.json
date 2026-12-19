@@ -12557,7 +12557,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/Input",
-  "help": "\"Debug: the same dump (menu_mouse_dump) once for every new menu the mouse meets (a new movie, list or UIMenu, or one that is read differently than before), fallbacks included, up to \"\n    \"24 a run. For the tours: set it before the first menu opens.\"",
+  "help": "\"Debug: the same dump (menu_mouse_dump) once for every new menu the mouse meets (a new movie, list or UIMenu, or one that is read differently than before), fallbacks included, up to \"\n    \"24 per session. Set it before the first menu opens.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -12568,7 +12568,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/Input",
-  "help": "\"Debug: use the rows read from the clip tree of a movie other than the pause menu (the garage's other pages, dialogs) for the hover and for clicks on rows. The garage's first menu and its two-row pop-ups do not need it \"\n    \"(their card is fitted to pictures). Off: those menus are read and \"\n    \"logged (`[menu-mouse] menu ...: FALLBACK (the layout ... is not checked against a picture yet ...)`) but treated as a fallback menu: no hover, a left click does nothing in the garage and presses the highlighted row elsewhere, \"\n    \"the wheel and the right button work. Every page of those movies is a quad in the game's 3D menu scene whose size follows its list, so a scale and offset read from the clip tree \"\n    \"cannot be assumed right (round 1: the garage's first row at stage (39.8, 75.3), in the picture at about (860, 233), rows 22.7 apart, not 35); a page gets a card of its own when its pictures are measured.\"",
+  "help": "\"Debug: use the rows read from the clip tree of a movie other than the pause menu (the garage's other pages, dialogs) for the hover and for clicks on rows. The garage's first menu and its two-row pop-ups do not need it \"\n    \"(their card is fitted to pictures). Off: those menus are read and \"\n    \"logged (`[menu-mouse] menu ...: FALLBACK (the layout ... is not checked against a picture yet ...)`) but treated as a fallback menu: no hover, a left click does nothing in the garage and presses the highlighted row elsewhere, \"\n    \"the wheel and the right button work. Every page of those movies is a quad in the game's 3D menu scene whose size follows its list, so a scale and offset read from the clip tree \"\n    \"cannot be assumed right; a page gets a card of its own when its pictures are measured.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
