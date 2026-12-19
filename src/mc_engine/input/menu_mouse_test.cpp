@@ -376,14 +376,30 @@ void TestClickOrDrag() {
     g.Down(Button::Left, 1, 1, 11);
     CHECK(g.Consume(12).left == 0 && !g.Holding());
     CHECK(g.Up(Button::Left, 11) == GestureEnd::None);  // tick cancels an old press
-    const auto form_a = GestureMenu(true, 101, 300, 400, 1, 2);
-    const auto form_b = GestureMenu(true, 102, 300, 400, 1, 2);
+    MenuSelector selector;
+    selector.Publish(101, 0);
+    const auto form_a = selector.Select(true, 300, 400, 1, 2).items[0];
+    selector.Publish(102, 0);
+    const auto form_b = selector.Select(true, 300, 400, 1, 2).items[0];
     CHECK(form_a.list && form_a.object == 101 && form_b.object == 102);
-    CHECK(GestureMenu(true, 0, 300, 400, 1, 2).object == 300);
-    CHECK(GestureMenu(true, 101, 300, 401, 2, 3).object == form_a.object);
+    selector.Publish(0, 0);
+    CHECK(selector.Select(true, 300, 400, 1, 2).items[0].object == 300);
+    selector.Publish(101, 0);
+    CHECK(selector.Select(true, 300, 401, 2, 3).items[0].object == form_a.object);
     g.Down(Button::Left, 1, 1, form_a.object);
     CHECK(g.Up(Button::Left, form_b.object) == GestureEnd::None);
     CHECK(g.Consume(form_b.object).left == 0);
+
+    selector.Publish(0, 400);
+    auto selected = selector.Select(false, 300, 400, 1, 2);
+    CHECK(selected.count == 1 && selected.items[0].object == 300 && selected.items[0].list);
+    selector.Publish(101, 0);
+    selected = selector.Select(false, 300, 400, 1, 2);
+    CHECK(selected.count == 2 && selected.items[0].object == 400 && !selected.items[0].list);
+    CHECK(selected.items[1].object == 300 && selected.items[1].list);
+    g.Down(Button::Left, 1, 1, 101); g.Up(Button::Left, 101);
+    g.Cancel();
+    CHECK(g.Consume(101).left == 0);  // cancellation also discards completed clicks
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
