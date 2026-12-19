@@ -4480,6 +4480,8 @@ int main(int argc, char** argv) {
         ContactPassWanted(false, false, false, false, Blockers::kMarch), "either debug blocker needs the pass");
   Check(BlockerSteps(Blockers::kOff, 16) == 0 && BlockerSteps(Blockers::kBend, 16) == 16 &&
         BlockerSteps(Blockers::kMarch, 16) == 16, "only the debug blockers allow march steps, including Bend fallback");
+  Check(CarMapDiagnostic(0) == 0 && CarMapDiagnostic(7) == 0 && CarMapDiagnostic(8) == 1 &&
+        CarMapDiagnostic(14) == 7 && CarMapDiagnostic(15) == 8 && CarMapDiagnostic(16) == 0, "map diagnostics have a distinct bounded selector");
   if (argc > 1) {
     std::string host, shader, map, menu;
     Check(ReadFile(std::string(argv[1]) + "/../ao.cpp", &host) &&
@@ -4487,9 +4489,18 @@ int main(int argc, char** argv) {
           host.find("c.steps != 0 && !plan.contact_bend") != std::string::npos &&
           host.find("mcla_gpu_contact_shadows_view.Get() == 0 && plan.contact.steps != 0") != std::string::npos,
           "the pass uses blocker steps and does not skip other terms when blockers are off");
+    Check(host.find("if (plan.contact_bend || diagnostic != 0)") != std::string::npos &&
+          host.find("return {&contact_raw, vis::Stage::kRaw, sampling};", host.find("if (plan.contact_bend || diagnostic != 0)")) != std::string::npos,
+          "map diagnostic captures bypass the contact filter and history");
     Check(ReadFile(std::string(argv[1]) + "/ao_contact_ps.hlsl", &shader) &&
           shader.find("uint(max(g_push.shape.y, 0.0f))") != std::string::npos,
           "the shader accepts zero march steps");
+    const auto ray_view = shader.find("if (diagnostic == 7u)");
+    const auto ray_view_end = shader.find("if ((flags & kCarMapFlag)", ray_view);
+    Check(ray_view != std::string::npos && ray_view_end != std::string::npos &&
+          shader.substr(ray_view, ray_view_end - ray_view).find(
+              "SampleLevel(g_samplers[kSamplerPointClamp], (float2(pixel) + 0.5f) / size, 0)") != std::string::npos,
+          "the ray diagnostic samples by normalized receiver position at any ray image size");
     Check(ReadFile(std::string(argv[1]) + "/../car_shadow_map.cpp", &map) &&
           map.find("mcla_gpu_contact_shadows\"") == std::string::npos,
           "the car map does not read the retired setting");
