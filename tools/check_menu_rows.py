@@ -392,6 +392,9 @@ def main():
         import importlib.util
         import json
         spec = importlib.util.spec_from_file_location("settings_ui_width", os.path.join(HERE, "check_settings_ui.py"))
+        if spec is None or spec.loader is None:
+            print("cannot load the settings UI width checker")
+            return 2
         ui = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(ui)
         try:
