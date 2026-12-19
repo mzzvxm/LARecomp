@@ -11,6 +11,7 @@
 #include <rex/setting.h>
 #include <rex/settings_registry.h>
 #include "settings/generated/settings_mods.h"
+#include "mc_engine/modloader/mod_session_setting.h"
 
 namespace {
 namespace fs = std::filesystem;
@@ -129,11 +130,26 @@ int main() {
   passed &= Check(Write(config, "[app]\nuser_root = \"kept\"\n") &&
                       registry.SetText(rex::SettingLayer::kCommandLine,
                                        "larecomp.play_without_mods", "true").has_value() &&
+                      larecomp::mods::LockWithoutMods(registry, mods.play_without_mods).has_value() &&
                       mods.play_without_mods.Get() && registry.Save(config).has_value(),
                   "apply the one-session switch and save another setting");
   passed &= Check(!Read(config).contains("play_without_mods") && Read(config).contains("kept"),
                   "the one-session switch is not saved");
+  passed &= Check(Write(config, "[larecomp]\nplay_without_mods = false\n") &&
+                      registry.Save(config).has_value() &&
+                      Read(config).contains("play_without_mods = false"),
+                  "a pre-existing switch key keeps its value when the SDK saves");
   registry.Unregister(mods);
+  larecomp::settings::ModsSettings file_mods;
+  passed &= Check(registry.Register(file_mods).has_value() &&
+                      Write(config, "[larecomp]\nplay_without_mods = true\n") &&
+                      registry.Load(config, rex::SettingLayer::kFile).has_value() &&
+                      larecomp::mods::LockWithoutMods(registry, file_mods.play_without_mods).has_value() &&
+                      !larecomp::mods::WithoutMods(file_mods.play_without_mods) &&
+                      registry.Save(config).has_value() &&
+                      Read(config).contains("play_without_mods = true"),
+                  "a hand-written key is kept but cannot start a no-mod session");
+  registry.Unregister(file_mods);
   passed &= Check(scratch.Clean(), "remove SDK config test directory");
   return passed ? 0 : 1;
 }

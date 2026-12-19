@@ -217,6 +217,9 @@ int RunFixtures(const char* self) {
   }
   if (WriteFixture(path, "kb_drive_gas = \"W,Up\"\nkb_drive_brake = \"S,Down\"\nkb_drive_camera_1_view = 9\n"))
     Check(RunPhase(self, "keyboard-exclusion", "none", path) == 0, "save other settings without keyboard edits");
+  for (const char* fixture : {"flat", "scoped", "absent"}) {
+    Check(RunPhase(self, "mod-save", fixture, path) == 0, "the clean-launch switch is not written by either game save");
+  }
   std::filesystem::remove(path);
   std::filesystem::remove(dir);
   std::printf("preset round trip fixtures: %d checks, %d failed\n", g_checks, g_failed);
@@ -229,6 +232,28 @@ int main(int argc, char** argv) {
   if (argc == 1) return RunFixtures(argv[0]);
   if (argc == 4 && std::string_view(argv[1]) == "keyboard-exclusion") {
     SaveWithoutKeyboard(argv[3]);
+    return g_failed == 0 ? 0 : 1;
+  }
+  if (argc == 4 && std::string_view(argv[1]) == "mod-save") {
+    auto& registry = rex::GetSettingsRegistry();
+    if (!ls::RegisterAll(registry)) return 2;
+    const std::filesystem::path path = argv[3];
+    const std::string_view fixture = argv[2];
+    const std::string initial = fixture == "flat" ? "play_without_mods = false\n" :
+                                fixture == "scoped" ? "[larecomp]\nplay_without_mods = false\n" : "";
+    const larecomp::HeldCvars held{{"play_without_mods", "true"}, {"larecomp.play_without_mods", "true"}};
+    for (bool held_only : {false, true}) {
+      Check(WriteFixture(path, initial), "write the clean-launch config fixture");
+      Check(held_only ? larecomp::SaveHeldCvarsToConfig(path, held) : larecomp::SaveCvarsToConfig(path, held),
+            "save the clean-launch config fixture");
+      const auto saved = toml::parse_file(path.string());
+      const bool unchanged = fixture == "flat" ? saved["play_without_mods"].value_or(true) == false :
+                             fixture == "scoped" ? saved["larecomp"]["play_without_mods"].value_or(true) == false :
+                             !saved.contains("play_without_mods") && !saved["larecomp"].is_table();
+      Check(unchanged,
+            "the game save preserves the pre-existing key or leaves it absent");
+    }
+    ls::UnregisterAll();
     return g_failed == 0 ? 0 : 1;
   }
   if (argc == 4 && std::string_view(argv[1]).starts_with("log-")) {
