@@ -24,6 +24,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include "mc_engine/display/frame_fit.h"
@@ -628,7 +629,8 @@ public:
     explicit WheelAccum(int per_detent = 120, int cap = 6) : per_(per_detent > 0 ? per_detent : 120), cap_(cap > 0 ? cap : 1) {}
 
     void Add(int units) {
-        pending_ = std::clamp(pending_ + units, -cap_ * per_, cap_ * per_);
+        const int64_t limit = std::min(int64_t(cap_) * per_, int64_t(std::numeric_limits<int>::max()));
+        pending_ = int(std::clamp(int64_t(pending_) + units, -limit, limit));
     }
     // One whole step (+1 up, -1 down, 0 none) out of what waits; the rest stays for the next call.
     int TakeOne() {
@@ -866,7 +868,15 @@ public:
     }
     void AddEvents(uint64_t context, const std::vector<ButtonGestures::Event>& events) {
         Sync(context);
-        if (context) events_.insert(events_.end(), events.begin(), events.end());
+        if (!context) return;
+        for (const auto& event : events) {
+            if (event.button == Button::Wheel && !events_.empty() && events_.back().button == Button::Wheel) {
+                const int64_t sum = int64_t(events_.back().units) + event.units;
+                events_.back().units = int(std::clamp(sum, int64_t(std::numeric_limits<int>::min()), int64_t(std::numeric_limits<int>::max())));
+            } else {
+                events_.push_back(event);
+            }
+        }
     }
     bool Take(uint64_t context, bool ready, ButtonGestures::Position* position) {
         ButtonGestures::Event event;
