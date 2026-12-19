@@ -30,6 +30,10 @@ def main(argv=None):
     feed = between(keyboard, 'void Hook_KeyboardFeed() {', '\n}\n')
     overlay = next(line for line in feed.splitlines() if line.strip().startswith('const bool overlay ='))
     context = between(source, 'uint64_t MenuGestureContext() {', '\n}\n') + '\n}\n'
+    hint = between(source, 'uint64_t MenuSelectionHint() {', '\n}\n') + '\n}\n'
+    publish = between(source, 'void PublishResolvedMenu(', '\n}\n') + '\n}\n'
+    read_menu = source[source.index('void ReadMenu(const uint8_t* b, MenuView& view) {'):]
+    publish_line = next(line for line in read_menu.splitlines() if 'PublishResolvedMenu(view);' in line)
     reader = between(source, 'void ReadMenuRaw(const uint8_t* b, MenuView& view) {', '    struct Cand {')
     reader = reader.replace('void ReadMenuRaw(', 'mm::MenuCandidates TestReadMenuRaw(', 1).replace('return;', 'return {};')
     reader += '    return choices;\n}\n'
@@ -43,6 +47,7 @@ def main(argv=None):
     dequeue_line = next(line for line in tick_body.splitlines() if 'TakeMenuInput(s,' in line)
     work_line = next(line for line in tick_body.splitlines() if 'const bool work =' in line)
     clear_line = next(line for line in tick_body.splitlines() if 's.click_positions.Pending()' in line and 'ResetWork()' in line)
+    resolved_guard = between(tick_body, '    if (click_context != MenuGestureContext()) {', '\n    }') + '\n    }\n'
     harness = r'''
 #include <atomic>
 #include <cstdint>
@@ -70,10 +75,12 @@ uint32_t PauseMenuLastUiMenu() { return ui_menu; }
 uint32_t PauseMenuLastListSeq() { return list_seq; }
 uint32_t PauseMenuLastUiMenuSeq() { return ui_seq; }
 mm::MenuSelector g_menu_selector;
+std::atomic<uint64_t> g_resolved_menu{0};
 std::atomic<uint64_t> g_move_seq{0}, g_press_seq{0};
 std::atomic<bool> g_holding{false}, g_wants_pointer{false};
 std::atomic<uint32_t> g_back_downs{0};
-struct MenuView { char movie[48]{}; };
+enum class Kind { None, List, UiMenu };
+struct MenuView { char movie[48]{}; Kind kind = Kind::None; uint32_t obj = 0; };
 struct Dummy { void Step() {} void Reset() {} void Leave() {} };
 struct State {
     int tick = 0, walk_target = -1;
@@ -83,6 +90,7 @@ struct State {
     mm::WheelAccum wheel{120, 6};
     int queued = 0;
     uint64_t input_context = 0;
+    uint64_t menu_hint = 0;
     bool dump_armed = true;
     uint64_t last_press_seq = 0, last_move_seq = 0;
     uint32_t gave_up_obj = 0;
@@ -109,12 +117,14 @@ bool TestTake(uint64_t click_context, mm::ButtonGestures::Event* output) {
     return false;
 }
 bool TestWork() {
-    auto& s = g_state; bool moved = false, dump = false, dump_new = false; int left_clicks = 0;
+    auto& s = g_state; bool menu_changed = false, moved = false, dump = false, dump_new = false; int left_clicks = 0;
 ''' + work_line + '''
     return work;
 }
 void TestMenuGone() { auto& s = g_state;
 ''' + clear_line + '\n}\n'
+    publish_seam = '\nvoid TestResolvedRead(MenuView& view) {\n' + publish_line + '\n}\n'
+    guard_seam = '\nbool guard_passed = false;\nvoid TestResolvedGuard(uint64_t click_context) {\n' + resolved_guard + '    guard_passed = true;\n}\n'
     feed_test = '\nint FeedAxis() {\n' + overlay + '''
     larecomp::mouselook::SteerGate gate;
     return gate.Advance(1, .1f, {}, true, false, overlay).axis;
@@ -125,17 +135,29 @@ int main() {
     int failed = 0;
     auto check = [&](bool ok, const char* name) { if (!ok) { std::printf("FAIL %s\n", name); ++failed; } };
     MenuView view;
-    top = 101; Tick(nullptr);
+    top = 101; view.kind = Kind::List; view.obj = 101; TestResolvedRead(view); Tick(nullptr);
     auto first = TestReadMenuRaw(nullptr, view);
     uint64_t first_context = captured_context;
     check(first.count == 1 && first.items[0].object == 101, "first form read");
-    top = 102; Tick(nullptr);
+    top = 102; view.obj = 102; TestResolvedRead(view); Tick(nullptr);
     auto second = TestReadMenuRaw(nullptr, view);
     check(second.count == 1 && second.items[0].object == 102, "second form read");
     check(first_context != captured_context, "form context changes");
-    movie = "GARAGEMOVIE"; g_state.gave_up_obj = 400; Tick(nullptr);
+    movie = "GARAGEMOVIE"; g_state.gave_up_obj = 400; view.obj = 300; TestResolvedRead(view); Tick(nullptr);
     auto garage = TestReadMenuRaw(nullptr, view);
     check(garage.count == 1 && garage.items[0].object == 300 && garage.items[0].list, "gave-up UI excluded");
+    g_state.gave_up_obj = 0; list_seq = 1; ui_seq = 2; Tick(nullptr);
+    check(TestReadMenuRaw(nullptr, view).items[0].object == 400, "unreadable first candidate considered first");
+    const uint64_t fallback_context = MenuGestureContext();
+    const uint64_t hint_before = MenuSelectionHint();
+    ui_menu = 401; Tick(nullptr);
+    check(MenuGestureContext() == fallback_context, "unreadable first candidate does not own context");
+    check(MenuSelectionHint() != hint_before, "changed candidates wake reader");
+    view.kind = Kind::List; view.obj = 301; TestResolvedRead(view);
+    check(MenuGestureContext() != fallback_context, "resolved fallback form owns context");
+    g_state.pending.active = true; g_state.pending.context = fallback_context;
+    TestResolvedGuard(fallback_context);
+    check(!guard_passed && !g_state.pending.active, "resolved change cancels stale work");
     movie = "PAUSEMOVIE"; top = 0; Tick(nullptr);
     check(TestReadMenuRaw(nullptr, view).items[0].object == 300, "game form fallback");
     check(FeedAxis() != 0, "feed steers with no overlay");
@@ -176,7 +198,7 @@ int main() {
     args.out.mkdir(parents=True, exist_ok=True)
     test = args.out / 'menu_mouse_wiring.cpp'
     exe = args.out / 'menu_mouse_wiring.exe'
-    test.write_text(harness + context + reader + reset + add + take + tick + tick_seams + feed_test + checks, encoding='utf-8', newline='\n')
+    test.write_text(harness + context + hint + publish + publish_seam + reader + reset + guard_seam + add + take + tick + tick_seams + feed_test + checks, encoding='utf-8', newline='\n')
     subprocess.run([str(args.compiler), '-std=c++20', '-O0', *(['-static'] if os.name == 'nt' else []), '-I', str(args.include), str(test), '-o', str(exe)], check=True)
     return subprocess.run([str(exe)], check=False).returncode
 class CompiledWiringTest(unittest.TestCase):
