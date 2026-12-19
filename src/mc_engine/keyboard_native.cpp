@@ -2002,7 +2002,7 @@ void Hook_KeyboardFeed() {
 
     // The keys of this poll, from the window's events (once a poll: the taps since the last one are used up here). While an overlay has the
     // keyboard the game gets none, and what the latch held is let go: the overlay may have swallowed the key-up.
-    const bool overlay = larecomp::mouselook::KeyboardFeedOverlay(larecomp::ServerBrowserCapturesInput, mcla::ui::OverlayWantsKeyboard);
+    const bool overlay = larecomp::mouselook::KeyboardOverlayCapturesInput(larecomp::ServerBrowserCapturesInput, mcla::ui::OverlayWantsKeyboard);
     if (overlay && !g_overlay_had_keys) g_keys.ReleaseAll();
     g_overlay_had_keys = overlay;
     const uint64_t release_seq = g_steer_release_seq.load(std::memory_order_acquire);
