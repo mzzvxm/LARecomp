@@ -131,11 +131,11 @@ static bool RefusalWithLateRequest() {
   {
     http::Connections pool([](Socket, uint32_t, http::Deadline, const http::Connections::Lease&) {
       return false;
-    });
+    }, 16, std::chrono::seconds(30), std::chrono::seconds(3));
     if (ok) {
       pool.Refuse(accepted);
-      std::this_thread::sleep_for(std::chrono::milliseconds(30));
-      ok = Send(client, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n") &&
+      ok = http::Ready(client, false, http::Clock::now() + std::chrono::seconds(2)) &&
+           Send(client, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n") &&
            Read(client, 2).find(" 503 ") != std::string::npos;
     }
     if (client != kInvalid) Close(client);
