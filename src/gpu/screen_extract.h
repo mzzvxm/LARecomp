@@ -25,6 +25,7 @@
 
 #include <cstdint>
 
+#include "ao_gbuffer.h"
 #include "ao_push.h"
 #include "screen_frame.h"
 #include "screen_rules.h"
@@ -137,7 +138,7 @@ struct NormalRecipe {
   uint32_t plane_samples = 1;    // its host sample count (above 1: Texture2DMS: the other pipeline)
   uint32_t plane_sample0 = 0;    // the host sample that is the guest's sample 0
   uint32_t plane_size[2] = {};   // RT1's size
-  float agree_cos = 0.85f;        // the cosine a plane normal must have with the depth's to be kept (ao_gbuffer.h kAgreeCos; lens.z)
+  float agree_cos = ao_gbuffer::kAgreeCos;  // the cosine a plane normal must have with the depth's to be kept (lens.z)
   float rows_x[4] = {};          // the rotation's rows (ao_gbuffer.h Rows)
   float rows_y[4] = {};
   float rows_z[4] = {};
