@@ -324,32 +324,32 @@ void TestPlans() {
 
 void TestClickOrDrag() {
     ButtonGestures g;
-    g.Down(Button::Left, 100, 100);
+    g.Down(Button::Left, 100, 100, 1);
     CHECK(g.Holding());
     CHECK(!g.Dragging());
-    g.Move(102, 101);
+    g.Move(102, 101, 1);
     CHECK(!g.Dragging());
-    CHECK(g.Up(Button::Left) == GestureEnd::Click);
+    CHECK(g.Up(Button::Left, 1) == GestureEnd::Click);
     CHECK(!g.Holding());
-    CHECK(g.Up(Button::Left) == GestureEnd::None);
+    CHECK(g.Up(Button::Left, 1) == GestureEnd::None);
 
-    g.Down(Button::Right, 100, 100);
-    g.Move(104, 100);  // the threshold itself starts a drag
+    g.Down(Button::Right, 100, 100, 1);
+    g.Move(104, 100, 1);  // the threshold itself starts a drag
     CHECK(g.Dragging());
-    g.Move(100, 100);  // returning to the press does not make it a click
-    CHECK(g.Up(Button::Right) == GestureEnd::Drag);
+    g.Move(100, 100, 1);  // returning to the press does not make it a click
+    CHECK(g.Up(Button::Right, 1) == GestureEnd::Drag);
     CHECK(!g.Dragging());
 
-    g.Down(Button::Left, 20, 30);
-    g.Down(Button::Right, 20, 30);
-    g.Move(23, 34);
+    g.Down(Button::Left, 20, 30, 1);
+    g.Down(Button::Right, 20, 30, 1);
+    g.Move(23, 34, 1);
     CHECK(g.Dragging());
-    CHECK(g.Up(Button::Left) == GestureEnd::Drag);
+    CHECK(g.Up(Button::Left, 1) == GestureEnd::Drag);
     CHECK(g.Dragging());
-    CHECK(g.Up(Button::Right) == GestureEnd::Drag);
-    g.Down(Button::Left, 0, 0);
+    CHECK(g.Up(Button::Right, 1) == GestureEnd::Drag);
+    g.Down(Button::Left, 0, 0, 1);
     g.Cancel();
-    CHECK(g.Up(Button::Left) == GestureEnd::None);
+    CHECK(g.Up(Button::Left, 1) == GestureEnd::None);
     CHECK(!g.Dragging());
 
     // A press cannot become a click in another screen or a different menu.
@@ -365,10 +365,25 @@ void TestClickOrDrag() {
     CHECK(g.Up(Button::Right, 13) == GestureEnd::None);
     g.Down(Button::Left, 100, 100, 12);
     CHECK(g.Up(Button::Left, 12) == GestureEnd::Click);
-    CHECK(ContextClicks(2, 12, 12, 12) == 2);
-    CHECK(ContextClicks(2, 12, 12, 11) == 1);
-    CHECK(ContextClicks(1, 11, 12, 11) == 0);
-    CHECK(ContextClicks(1, 0, 0, 0) == 0);
+    CHECK(g.Consume(12).left == 1);
+    g.Down(Button::Left, 1, 1, 11); g.Up(Button::Left, 11);
+    g.Down(Button::Left, 1, 1, 12); g.Up(Button::Left, 12);
+    g.Down(Button::Left, 1, 1, 12); g.Up(Button::Left, 12);
+    g.Down(Button::Right, 1, 1, 12); g.Up(Button::Right, 12);
+    const auto clicks = g.Consume(12);
+    CHECK(clicks.left == 2 && clicks.right == 1);  // old-menu click is discarded, both new clicks survive
+    CHECK(g.Consume(12).left == 0 && g.Consume(12).right == 0);
+    g.Down(Button::Left, 1, 1, 11);
+    CHECK(g.Consume(12).left == 0 && !g.Holding());
+    CHECK(g.Up(Button::Left, 11) == GestureEnd::None);  // tick cancels an old press
+    const auto form_a = GestureMenu(true, 101, 300, 400, 1, 2);
+    const auto form_b = GestureMenu(true, 102, 300, 400, 1, 2);
+    CHECK(form_a.list && form_a.object == 101 && form_b.object == 102);
+    CHECK(GestureMenu(true, 0, 300, 400, 1, 2).object == 300);
+    CHECK(GestureMenu(true, 101, 300, 401, 2, 3).object == form_a.object);
+    g.Down(Button::Left, 1, 1, form_a.object);
+    CHECK(g.Up(Button::Left, form_b.object) == GestureEnd::None);
+    CHECK(g.Consume(form_b.object).left == 0);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -1231,8 +1246,11 @@ void TestNoImGuiOnTheGameThread() {
         CHECK(press.find("g_gestures.Down(button, pick.x, pick.y, context)") != std::string::npos);
         CHECK(press.find("g_left_downs.fetch_add") == std::string::npos);
         CHECK(press.find("g_right_downs.fetch_add") == std::string::npos);
-        CHECK(release.find("result == mm::GestureEnd::Click") < release.find("g_left_downs.fetch_add"));
-        CHECK(release.find("result == mm::GestureEnd::Click") < release.find("g_right_downs.fetch_add"));
+        CHECK(release.find("g_gestures.Up(button, context)") != std::string::npos);
+        CHECK(source.find("clicks = g_gestures.Consume(click_context)") != std::string::npos);
+        CHECK(source.find("const int left_clicks = clicks.left;") != std::string::npos);
+        CHECK(source.find("const int right_clicks = clicks.right + int(backs - s.last_back);") != std::string::npos);
+        CHECK(source.find("g_left_context") == std::string::npos);
     }
     CHECK(source.find("const bool fallback_accept = std::strcmp(view.movie, \"GARAGEMOVIE\") != 0;") != std::string::npos);
     CHECK(source.find("PlanLeftClick(rows_known, hit, zone, value_row, fallback_accept)") != std::string::npos);
