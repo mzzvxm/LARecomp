@@ -494,10 +494,12 @@ target_link_libraries(larecomp_host_image_test PRIVATE plume)
 # pipelines in a minute on some runs, 230 on others. Given the src/gpu folder it also reads the sources:
 #   cmake --build <dir> --target larecomp_key_guard_test, then run src/gpu/larecomp_key_guard_test <src/gpu dir> (exit 0 = passed).
 add_executable(larecomp_key_guard_test EXCLUDE_FROM_ALL key_guard_test.cpp)
-# The contact shadows' trace rules and the C++ twin of their march (contact_trace.h: the depth tolerance in pixel footprints, the
-# ray's fade and steps, the filter weights, the cost model) likewise:
-#   cmake --build <dir> --target larecomp_contact_trace_test, then run src/gpu/larecomp_contact_trace_test [<src/gpu/hlsl dir>] (exit 0 = passed; given the shaders' folder it also compares their constants and texts with the header's, else it says it did not).
+# The contact shadows' trace and pass rules need no renderer or GPU; the row-binding checks use the SDK's real setting values:
+#   cmake --build <dir> --target larecomp_contact_trace_test, then run src/gpu/larecomp_contact_trace_test [<src/gpu/hlsl dir>].
 add_executable(larecomp_contact_trace_test EXCLUDE_FROM_ALL contact_trace_test.cpp)
+target_include_directories(larecomp_contact_trace_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(larecomp_contact_trace_test PRIVATE rex::base)
+rexglue_link_host_allocator(larecomp_contact_trace_test)
 add_executable(larecomp_car_body_shadow_test EXCLUDE_FROM_ALL car_body_shadow_test.cpp)
 add_executable(larecomp_cabin_shadow_test EXCLUDE_FROM_ALL cabin_shadow_test.cpp)
 add_executable(larecomp_interior_camera_test EXCLUDE_FROM_ALL interior_camera_test.cpp)
@@ -1941,6 +1943,7 @@ larecomp_gpu_host_shader(ao_apply_ps ps_6_0 DEFINES AO_DEPTH_MS=0)
 larecomp_gpu_host_shader(ao_apply_ms_ps ps_6_0 SOURCE ao_apply_ps DEFINES AO_DEPTH_MS=1)
 # The contact shadows' ray march over the occlusion's linear depth (ao.h).
 larecomp_gpu_host_shader(ao_contact_ps ps_6_0)
+larecomp_gpu_host_shader(ao_contact_diag_ps ps_6_0 SOURCE ao_contact_ps DEFINES AO_CONTACT_DIAGNOSTICS=1)
 larecomp_gpu_host_shader(car_body_shadow_vs vs_6_0)
 larecomp_gpu_host_shader(car_body_shadow_ps ps_6_0 DEFINES AO_DEPTH_MS=0)
 larecomp_gpu_host_shader(car_body_shadow_ms_ps ps_6_0 SOURCE car_body_shadow_ps DEFINES AO_DEPTH_MS=1)

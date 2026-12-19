@@ -360,8 +360,10 @@ void CheckCarRefl() {
 }
 
 void CheckDescribe() {
+  CheckEq(Describe(Pass::kContact, Choice{.level = Level::kHigh}, GpuClass::kHigh),
+          "contact shadows high (the active terms' level)", "Describe: contact reports the level selected by its terms");
   CheckEq(Describe(Pass::kContact, Resolve(Pass::kContact, GpuClass::kMid, true, "auto"), GpuClass::kMid),
-          "contact shadows high (legacy default)", "Describe: auto on Mid");
+          "contact shadows high (the active terms' level)", "Describe: contact does not report its retired setting");
   CheckEq(Describe(Pass::kShafts, Resolve(Pass::kShafts, GpuClass::kLow, true, "auto"), GpuClass::kLow),
           "sun shafts default (legacy default)", "Describe: auto on Low");
   CheckEq(Describe(Pass::kOcclusion, Resolve(Pass::kOcclusion, GpuClass::kHigh, true, "ultra"), GpuClass::kHigh),
@@ -382,7 +384,7 @@ void CheckDescribe() {
           "sun shafts default (unrecognized value: using the legacy default)",
           "Describe: a word the shafts take as auto, on Low");
   CheckEq(Describe(Pass::kContact, Resolve(Pass::kContact, GpuClass::kHigh, true, "hgih"), GpuClass::kHigh),
-          "contact shadows high (unrecognized value: using the legacy default)", "Describe: a word taken as auto");
+          "contact shadows high (the active terms' level)", "Describe: contact ignores its retired setting value");
   CheckEq(Describe(Pass::kOcclusion, Resolve(Pass::kOcclusion, GpuClass::kMid, true, "low"), GpuClass::kMid),
           "ambient occlusion ultra (unrecognized value: using the legacy default)",
           "Describe: the low of an older larecomp.toml is taken as auto");
