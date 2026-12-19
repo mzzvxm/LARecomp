@@ -781,7 +781,8 @@ void InstallCrashLoggerAfterRuntime() {
 // still has the default action, and InstallCrashLogger() runs in the app constructor, before rex::Init:
 // on Linux our handlers already hold SIGSEGV, SIGBUS, SIGILL, SIGFPE and SIGABRT, so the SDK's reporter
 // leaves all five to us and a crash writes one report, ours. (On Windows it is the other way round for
-// SIGABRT: see InstallCrashLogger.)
+// SIGABRT: see InstallCrashLogger.) SIGTRAP is ours too, and the SDK's reporter has no handler for it: without
+// ours a trap would end the process with no report at all.
 //
 // InstallCrashLoggerAfterRuntime() therefore (1) registers OnUnconsumedFault AFTER the runtime's own
 // callback (the SDK adds that one when TitleRuntime::Load makes the guest memory, so the call belongs in

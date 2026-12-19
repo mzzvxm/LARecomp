@@ -891,6 +891,18 @@ if(Threads_FOUND)
     target_link_libraries(larecomp_rage_fatal_note_test PRIVATE Threads::Threads)
 endif()
 
+# The Linux crash reporter's handling of a trap, and of the line that repeats what the game's fatal-error routine said (src/crash_report_trap_test.cpp:
+# a child process dies of a trap, an abort and a fault, and the log it wrote is read). Needs nothing of the game:
+#   cmake --build <build dir> --target larecomp_crash_report_trap_test, then run <build dir>/larecomp_crash_report_trap_test (exit 0 = passed).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(larecomp_crash_report_trap_test EXCLUDE_FROM_ALL src/crash_report_trap_test.cpp)
+    target_include_directories(larecomp_crash_report_trap_test PRIVATE src)
+    target_compile_features(larecomp_crash_report_trap_test PRIVATE cxx_std_20)
+    if(Threads_FOUND)
+        target_link_libraries(larecomp_crash_report_trap_test PRIVATE Threads::Threads)
+    endif()
+endif()
+
 # Which driver helper DLLs the loader's notification keeps mapped (src/driver_module_pin.h) has a check that needs no game and no driver:
 #   cmake --build <build dir> --target larecomp_driver_module_pin_test, then run <build dir>/larecomp_driver_module_pin_test (exit 0 = passed).
 add_executable(larecomp_driver_module_pin_test EXCLUDE_FROM_ALL
