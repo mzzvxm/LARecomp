@@ -1,0 +1,87 @@
+"""Check the Director's game-window mouse event construction without a game."""
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+
+class MouseEventTest(unittest.TestCase):
+    def test_mouse_events(self):
+        root = Path(__file__).resolve().parents[1]
+        compiler = os.environ.get('CXX') or shutil.which('c++')
+        self.assertIsNotNone(compiler, 'set CXX to a C++20 compiler')
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            (temp / 'SDL3').mkdir()
+            (temp / 'SDL3/SDL.h').write_text('''
+#pragma once
+#include <cstdint>
+enum { SDL_EVENT_MOUSE_MOTION = 1, SDL_EVENT_MOUSE_BUTTON_DOWN = 2, SDL_EVENT_MOUSE_BUTTON_UP = 3 };
+struct Motion { int type; uint32_t windowID; uint32_t state; float x, y, xrel, yrel; };
+struct Button { int type; uint32_t windowID; uint8_t button; bool down; uint8_t clicks; float x, y; };
+union SDL_Event { int type; Motion motion; Button button; };
+''', encoding='utf-8', newline='\n')
+            source = temp / 'mouse_test.cpp'
+            production = (root / 'src/mc_engine/cinematic/director/handlers_input.cpp').read_text(encoding='utf-8')
+            start = production.index('            ui->PostTask([action, button, x, y, dx, dy, buttons, posted] {')
+            end = production.index('\n            });', start) + len('\n            });')
+            dispatch = production[start:end]
+            source.write_text(r'''
+#include "mc_engine/cinematic/director/mouse_event.h"
+#include <atomic>
+#include <memory>
+#include <string>
+using mc::cinematic::director::internal::MakeMouseEvent;
+struct SDL_Window {};
+SDL_Window window;
+int window_count = 1, pushed = 0;
+bool accepts_event = true;
+SDL_Event last{};
+SDL_Window** SDL_GetWindows(int* count) { static SDL_Window* one[] = {&window}; *count = window_count; return one; }
+uint32_t SDL_GetWindowID(SDL_Window*) { return 42; }
+void SDL_free(SDL_Window**) {}
+bool SDL_PushEvent(SDL_Event* event) { if (!accepts_event) return false; last = *event; ++pushed; return true; }
+struct UI { template<class F> void PostTask(F task) { task(); } } value;
+int Dispatch(std::string action, int64_t button, int64_t x, int64_t y, int64_t dx, int64_t dy, int64_t buttons) {
+    auto posted = std::make_shared<std::atomic<int>>(0);
+    UI* ui = &value;
+''' + dispatch + r'''
+    return posted->load();
+}
+int main() {
+    SDL_Event e{};
+    if (!MakeMouseEvent(e, 42, "down", 1, 100, 200, 0, 0, 0)) return 1;
+    if (e.type != SDL_EVENT_MOUSE_BUTTON_DOWN || e.button.windowID != 42 || e.button.button != 1 ||
+        !e.button.down || e.button.x != 100 || e.button.y != 200) return 2;
+    if (!MakeMouseEvent(e, 42, "move", 0, 120, 210, 20, 10, 1)) return 3;
+    if (e.type != SDL_EVENT_MOUSE_MOTION || e.motion.windowID != 42 || e.motion.state != 1 ||
+        e.motion.x != 120 || e.motion.y != 210 || e.motion.xrel != 20 || e.motion.yrel != 10) return 4;
+    if (!MakeMouseEvent(e, 42, "up", 3, 120, 210, 0, 0, 0)) return 5;
+    if (e.type != SDL_EVENT_MOUSE_BUTTON_UP || e.button.button != 3 || e.button.down) return 6;
+    if (MakeMouseEvent(e, 42, "down", 2, 0, 0, 0, 0, 0) ||
+        MakeMouseEvent(e, 42, "move", 0, 0, 0, 9000, 0, 0) ||
+        MakeMouseEvent(e, 42, "bogus", 1, 0, 0, 0, 0, 0)) return 7;
+    if (Dispatch("move", 0, 120, 210, 20, 10, 1) != 1 || pushed != 1 ||
+        last.type != SDL_EVENT_MOUSE_MOTION || last.motion.windowID != 42 || last.motion.xrel != 20) return 8;
+    window_count = 2;
+    if (Dispatch("down", 1, 100, 200, 0, 0, 0) != -1 || pushed != 1) return 9;
+    window_count = 1; accepts_event = false;
+    if (Dispatch("down", 1, 100, 200, 0, 0, 0) != -1 || pushed != 1) return 10;
+    return 0;
+}
+''', encoding='utf-8', newline='\n')
+            executable = temp / ('mouse_test.exe' if os.name == 'nt' else 'mouse_test')
+            if Path(compiler).name.lower() in ('cl.exe', 'clang-cl.exe'):
+                command = [compiler, '/nologo', '/std:c++20', '/EHsc', '/I' + str(temp),
+                           '/I' + str(root / 'src'), str(source), '/Fe:' + str(executable)]
+            else:
+                command = [compiler, '-std=c++20', *(['-static'] if os.name == 'nt' else []),
+                           '-I', str(temp), '-I', str(root / 'src'), str(source), '-o', str(executable)]
+            subprocess.run(command, cwd=temp, check=True)
+            subprocess.run([str(executable)], check=True)
+
+
+if __name__ == '__main__':
+    unittest.main()
