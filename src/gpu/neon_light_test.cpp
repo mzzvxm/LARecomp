@@ -149,6 +149,63 @@ nl::NeonCar CarAt(uint32_t object, const float origin[3], float intensity = 1.5f
   return car;
 }
 
+// The measured dim blue neon (garage profile 23): its config colour times the intensity and the pulse has its brightest
+// channel 0.9604, so the game's stored colour is 0.9604 x the fade: 0.1164 at rest (fade 0.1212) and 0.0953 lifted 0.55 m
+// (fade 0.0992).
+nl::NeonCar MeasuredDimCar(uint32_t object, const float origin[3], float fade, float pulse = 1.0f) {
+  FakeMem mem;
+  Layout l;
+  l.cfg_rgb[0] = 0.02f;
+  l.cfg_rgb[1] = 0.04f;
+  l.cfg_rgb[2] = 0.9604f;
+  l.intensity = 1.0f;
+  l.pulse = pulse;
+  l.fade = fade;
+  for (int i = 0; i < 3; ++i) {
+    l.origin[i] = origin[i];
+  }
+  const uint32_t d = (object - kSelf);
+  LayOut(mem, l, object, kRecord + d, kCfg + d, kLight + d);
+  nl::NeonCar car;
+  const bool ok = nl::ReadNeonCar(mem, object, 0, &car);
+  Check(ok, "the measured dim neon decodes");
+  return car;
+}
+
+// The floor's smooth weight expected in the tests: 0 at 0.05 and below, 1 at 0.1 and above, smoothstep between.
+float RampWeight(float brightest) {
+  const float t = std::clamp((brightest - 0.05f) / 0.05f, 0.0f, 1.0f);
+  return t * t * (3.0f - 2.0f * t);
+}
+
+// The weight the gather applied to a car's stored colour: the strength of its lights over the stored colour's strength, or 0
+// when the gather skipped it as dim. Read through the lights the gather made, so the same checks run on the old rules too.
+float GatheredWeight(const nl::NeonCar& car, const float camera[3]) {
+  const std::vector<nl::NeonCar> cars = {car};
+  lp::NeonSourceInputs in;
+  in.cars = &cars;
+  in.tier = lp::Tier::kUltra;
+  std::memcpy(in.camera, camera, sizeof(float) * 3);
+  std::vector<Light> lights;
+  lp::NeonReport report;
+  lp::GatherNeonLights(in, &lights, &report);
+  if (report.lit == 0) {
+    return 0.0f;
+  }
+  int best = 0;
+  for (int k = 1; k < 3; ++k) {
+    if (car.colour[k] > car.colour[best]) best = k;
+  }
+  const float brightest = std::max({car.colour[0], car.colour[1], car.colour[2], 0.0f});
+  if (!(brightest > 0.0f)) {
+    return 0.0f;
+  }
+  double sum = 0.0;
+  for (const Light& l : lights) sum += l.color[best];
+  const double strength = sum / double(lp::kNeonIntensity);
+  return float(strength / (double(brightest) / double(lp::kNeonFullColour)));
+}
+
 // ---------------------------------------------------------------------------
 // the decode
 // ---------------------------------------------------------------------------
@@ -611,6 +668,197 @@ void LightChecks() {
       lp::GatherNeonLights(in, &none, &none_report);
       Check(none.empty() && none_report.lit == 0 && none_report.cut + none_report.unseen == 5, "a picture with no tube in it lights nothing" + at);
     }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// the floor: a smooth weight on the stored colour, 0 at 0.05 and 1 at 0.1
+// ---------------------------------------------------------------------------
+
+void FloorChecks() {
+  const float origin[3] = {820.0f, 17.4f, -795.0f};
+  const float camera[3] = {820.0f, 18.0f, -800.0f};
+  // The weight function: 1 at and above 0.1, 0 at and below 0.05, smoothstep between, whichever channel is brightest.
+  {
+    nl::NeonCar car = MeasuredDimCar(kSelf + 0x10000u, origin, 0.1212f);
+    const float rgb[3] = {0.02f, 0.03f, 0.07f};
+    const int perms[6][3] = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
+    for (const auto& p : perms) {
+      for (int k = 0; k < 3; ++k) car.colour[k] = rgb[p[k]];
+      CheckNear(GatheredWeight(car, camera), RampWeight(0.07f), 1.0e-4, "the floor's weight is the same for every channel order");
+    }
+    for (const float x : {0.1f, 0.1001f, 0.1164f, 0.2f}) {
+      car.colour[0] = 0.01f;
+      car.colour[1] = 0.02f;
+      car.colour[2] = x;
+      CheckNear(GatheredWeight(car, camera), 1.0, 1.0e-4, "the floor's weight is 1 at and above 0.1");
+    }
+    for (const float x : {0.05f, 0.0499f, 0.02f, 0.0f}) {
+      car.colour[0] = 0.01f;
+      car.colour[1] = 0.02f;
+      car.colour[2] = x;
+      CheckNear(GatheredWeight(car, camera), 0.0, 0.0, "the floor's weight is 0 at and below 0.05");
+      const std::vector<nl::NeonCar> cars = {car};
+      lp::NeonSourceInputs in;
+      in.cars = &cars;
+      in.tier = lp::Tier::kUltra;
+      std::memcpy(in.camera, camera, sizeof(camera));
+      std::vector<Light> lights;
+      lp::NeonReport report;
+      lp::GatherNeonLights(in, &lights, &report);
+      Check(lights.empty() && report.dim == 1 && report.lit == 0 && report.cut == 0, "a stored colour at or below 0.05 is skipped as dim with no budget");
+      nl::Table table;
+      table.Note(car);
+      Check(!table.AnyLit(lp::kNeonMinColour), "a stored colour at or below 0.05 asks for no G-buffer planes");
+    }
+    // a fine sweep between 0.05 and 0.1: smoothstep, monotonic, and no step larger than the slope allows
+    const int samples = 1000;
+    float previous = 0.0f, largest_step = 0.0f;
+    bool rising = true, follows = true;
+    for (int i = 0; i <= samples; ++i) {
+      const float x = 0.05f + 0.05f * float(i) / float(samples);
+      car.colour[0] = 0.01f;
+      car.colour[1] = 0.02f;
+      car.colour[2] = x;
+      const float weight = GatheredWeight(car, camera);
+      if (std::fabs(weight - RampWeight(x)) > 2.0e-4f) follows = false;
+      if (i > 0) {
+        const float step = weight - previous;
+        if (step < -1.0e-6f) rising = false;
+        largest_step = std::max(largest_step, std::fabs(step));
+      }
+      previous = weight;
+    }
+    const float dx = 0.05f / float(samples);
+    const float max_slope = 1.5f / 0.05f;  // smoothstep's steepest slope: 1.5 over the ramp's width
+    Check(follows, "the floor's weight follows smoothstep between 0.05 and 0.1");
+    Check(rising, "the floor's weight rises between 0.05 and 0.1");
+    Check(largest_step <= max_slope * dx + 1.0e-5f, "the floor's weight has no jump between 0.05 and 0.1 (" + std::to_string(largest_step) + " largest step)");
+    // the floor no longer reads the fade: one stored colour has one weight whatever the fade says
+    car.colour[0] = 0.01f;
+    car.colour[1] = 0.02f;
+    car.colour[2] = 0.07f;
+    for (const float fade : {-1.0f, 0.05f, 0.1212f, 1.5f}) {
+      car.fade = fade;
+      CheckNear(GatheredWeight(car, camera), RampWeight(0.07f), 1.0e-4, "the floor's weight does not read the fade");
+    }
+    car.fade = 0.1212f;
+  }
+  // The measured dim blue neon (garage profile 23) rises from 0.1164 at rest (fade 0.1212) through 0.1011 at 0.40 m to
+  // 0.0953 at 0.55 m (fade 0.0992): each step's light is the stored colour times the floor's weight.
+  const struct {
+    const char* name;
+    float fade;
+    float colour;
+  } steps[] = {
+      {"level, rest", 0.1212f, 0.1164f}, {"roll 15, 0.25 m", 0.1120f, 0.1076f}, {"roll 25, 0.40 m", 0.1074f, 0.1032f}, {"level, 0.40 m", 0.1052f, 0.1011f},
+      {"level, 0.45 m", 0.1032f, 0.0992f}, {"level, 0.50 m", 0.1012f, 0.0972f}, {"level, 0.55 m", 0.0992f, 0.0953f}, {"roll 35, 0.55 m", 0.1034f, 0.0993f},
+  };
+  float step_weights[std::size(steps)];
+  float step_colours[std::size(steps)];
+  for (size_t i = 0; i < std::size(steps); ++i) {
+    const nl::NeonCar car = MeasuredDimCar(kSelf + 0x10000u * uint32_t(i + 2), origin, steps[i].fade);
+    const std::string at = std::string(" (") + steps[i].name + ")";
+    CheckNear(car.colour[2], steps[i].colour, 1.0e-4, "the measured colour is stored" + at);
+    const float weight = RampWeight(nl::Brightest(car.colour));
+    const std::vector<nl::NeonCar> cars = {car};
+    lp::NeonSourceInputs in;
+    in.cars = &cars;
+    in.tier = lp::Tier::kUltra;
+    std::memcpy(in.camera, camera, sizeof(camera));
+    std::vector<Light> lights;
+    lp::NeonReport report;
+    lp::GatherNeonLights(in, &lights, &report);
+    Check(report.seen == 1 && report.dim == 0 && report.lit == 1 && !lights.empty(), "the measured neon stays lit through the lift" + at);
+    float hue[3], strength = 0.0f;
+    lp::NeonHueStrength(car.colour, hue, &strength);
+    if (!lights.empty()) {
+      const float share = 1.0f / float(lights.size());
+      for (const Light& l : lights) {
+        for (int k = 0; k < 3; ++k) {
+          CheckNear(l.color[k], double(hue[k]) * double(strength) * double(weight) * double(lp::kNeonIntensity) * double(share), 1.0e-6,
+                    "the light is the stored colour times the floor's weight" + at);
+        }
+      }
+      CheckNear(GatheredWeight(car, camera), weight, 1.0e-4, "the gathered strength follows the floor's weight" + at);
+    }
+    nl::Table table;
+    table.Note(car);
+    Check(table.AnyLit(lp::kNeonMinColour), "the measured neon asks for the G-buffer planes through the lift" + at);
+    step_weights[i] = weight;
+    step_colours[i] = nl::Brightest(car.colour);
+  }
+  // No step from one lift to the next is larger than the sweep's slope allows for its change of stored colour.
+  const float lift_slope = 1.5f / 0.05f;
+  for (size_t i = 1; i < std::size(steps); ++i) {
+    const float allowed = lift_slope * std::fabs(step_colours[i] - step_colours[i - 1]) + 1.0e-4f;
+    Check(std::fabs(step_weights[i] - step_weights[i - 1]) <= allowed, std::string("the weight has no step above the slope between ") + steps[i - 1].name + " and " + steps[i].name);
+  }
+  // Pulse cases for the measured car at rest (stored 0.1164 at pulse 1.0): pulse 1.0 is full strength, 0.5 is weighted, and
+  // 0.3 and 0.05 are under the ramp and skipped as dim.
+  const struct {
+    float pulse;
+    float stored;
+    bool lit;
+  } pulses[] = {{1.0f, 0.1164f, true}, {0.5f, 0.0582f, true}, {0.3f, 0.03492f, false}, {0.05f, 0.00582f, false}};
+  for (size_t i = 0; i < std::size(pulses); ++i) {
+    const nl::NeonCar car = MeasuredDimCar(kSelf + 0x20000u + 0x10000u * uint32_t(i), origin, 0.1212f, pulses[i].pulse);
+    const std::string at = " (pulse " + std::to_string(pulses[i].pulse) + ")";
+    CheckNear(car.colour[2], pulses[i].stored, 1.0e-4, "the pulse's stored colour is read" + at);
+    const float weight = RampWeight(nl::Brightest(car.colour));
+    const std::vector<nl::NeonCar> cars = {car};
+    lp::NeonSourceInputs in;
+    in.cars = &cars;
+    in.tier = lp::Tier::kUltra;
+    std::memcpy(in.camera, camera, sizeof(camera));
+    std::vector<Light> lights;
+    lp::NeonReport report;
+    lp::GatherNeonLights(in, &lights, &report);
+    if (pulses[i].lit) {
+      Check(weight > 0.0f && report.dim == 0 && report.lit == 1 && !lights.empty(), "the pulse is lit as the ramp says" + at);
+      CheckNear(GatheredWeight(car, camera), weight, 1.0e-4, "the pulse's light strength is the stored strength times the weight" + at);
+      float hue[3], strength = 0.0f;
+      lp::NeonHueStrength(car.colour, hue, &strength);
+      const float share = 1.0f / float(lights.size());
+      for (const Light& l : lights) {
+        for (int k = 0; k < 3; ++k) {
+          CheckNear(l.color[k], double(hue[k]) * double(strength) * double(weight) * double(lp::kNeonIntensity) * double(share), 1.0e-6,
+                    "the pulse's light is the stored colour times the weight" + at);
+        }
+      }
+      if (pulses[i].pulse == 1.0f) {
+        CheckNear(weight, 1.0, 0.0, "pulse 1.0 is at full weight");
+      }
+      nl::Table table;
+      table.Note(car);
+      Check(table.AnyLit(lp::kNeonMinColour), "a lit pulse asks for the G-buffer planes" + at);
+    } else {
+      Check(weight == 0.0f && lights.empty() && report.dim == 1 && report.lit == 0 && report.cut == 0, "the pulse under the ramp is skipped as dim" + at);
+      nl::Table table;
+      table.Note(car);
+      Check(!table.AnyLit(lp::kNeonMinColour), "a pulse under the ramp asks for no G-buffer planes" + at);
+    }
+  }
+  // The G-buffer planes' question is the ramp too: a stored colour in the ramp asks, one at or below 0.05 does not, and the
+  // dim car takes none of the budget from a lit one.
+  {
+    const nl::NeonCar lifted = MeasuredDimCar(kSelf + 0x30000u, origin, 0.0992f);
+    nl::Table above, below;
+    above.Note(lifted);
+    Check(above.AnyLit(lp::kNeonMinColour), "a stored colour above the ramp's zero asks for the G-buffer planes");
+    nl::NeonCar dim = lifted;
+    dim.colour[2] = 0.049f;
+    below.Note(dim);
+    Check(!below.AnyLit(lp::kNeonMinColour), "a stored colour below the ramp's zero asks for no G-buffer planes");
+    const std::vector<nl::NeonCar> cars = {dim, lifted};
+    lp::NeonSourceInputs in;
+    in.cars = &cars;
+    in.tier = lp::Tier::kUltra;
+    std::memcpy(in.camera, camera, sizeof(camera));
+    std::vector<Light> lights;
+    lp::NeonReport report;
+    lp::GatherNeonLights(in, &lights, &report);
+    Check(report.seen == 2 && report.dim == 1 && report.lit == 1 && report.cut == 0 && !lights.empty(), "the dim car takes no budget slot from the lit one");
   }
 }
 
@@ -1407,6 +1655,11 @@ void SourceChecks(const std::string& src) {
       Check(Has(cpp, "neon_on_ && NeonLightReachesPicture()") && !Has(cpp, "neon_on_ && nl::Global().AnyLit(ll::kNeonMinColour)"), "the table's lit car alone does not make the planes wanted any more");
     }
   }
+  {
+    const std::string vpl = ReadFile(gpu + "vpl.cpp");
+    Check(Has(vpl, "ll::GatherNeonLights(in, &candidates_.neon);"), "the bounce light gathers the neon lights");
+    Check(Has(cpp, "neon_dim_ += neon_report.dim;") && Has(header, "neon_dim_") && Has(cpp, "{} too dim"), "the interval line counts the neon cars too dim");
+  }
   Check(Has(header, "neon_light.h") && Has(header, "neon_active_") && Has(header, "NEON"), "local_lights.h tells the neon's story");
 }
 
@@ -1529,6 +1782,7 @@ int main(int argc, char** argv) {
   TwinChecks();
   TubeChecks();
   LightChecks();
+  FloorChecks();
   SelectionChecks();
   BudgetChecks();
   PixelChecks();

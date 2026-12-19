@@ -281,7 +281,8 @@ class LocalLights {
   std::array<uint64_t, larecomp::gpu::local_lights::kSourceClassCount> class_drawn_{};  // lights taken, by SourceClass
   std::array<uint64_t, larecomp::gpu::local_lights::kSourceClassCount> class_cut_{};    // wanted and cut by the class's budget or the pass's 32
   uint64_t cars_seen_ = 0;                                                               // sum over the frames of the cars the manager held
-  uint64_t neon_lit_ = 0;       // over the interval: the neon cars lit (placed, bright, near, in the budget), and the ones not placed, too far, cut
+  uint64_t neon_lit_ = 0;       // over the interval: the neon cars lit (placed, bright, near, in the budget), and the ones dim, not placed, too far, cut
+  uint64_t neon_dim_ = 0;
   uint64_t neon_unplaced_ = 0;
   uint64_t neon_far_ = 0;
   uint64_t neon_cut_ = 0;

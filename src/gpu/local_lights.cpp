@@ -519,6 +519,7 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
     ll::NeonReport neon_report;
     ll::GatherNeonLights(neon_in, &candidates_.neon, &neon_report);
     neon_lit_ += neon_report.lit;
+    neon_dim_ += neon_report.dim;
     neon_unplaced_ += neon_report.unplaced;
     neon_far_ += neon_report.distant;
     neon_cut_ += neon_report.cut;
@@ -907,7 +908,7 @@ void LocalLights::OnPresent() {
   ++frames_run_;
   if (frames_run_ % kIntervalFrames == 0) {
     // With the pass on only for NEON LIGHT (the default) and no neon car in view all interval there is nothing to say: the line would be in every player's log every ten seconds.
-    LogInterval(on_for_lights_ || lights_drawn_ != 0 || neon_lit_ != 0 || neon_unplaced_ != 0);
+    LogInterval(on_for_lights_ || lights_drawn_ != 0 || neon_lit_ != 0 || neon_dim_ != 0 || neon_unplaced_ != 0);
   }
 }
 
@@ -927,10 +928,10 @@ void LocalLights::LogInterval(bool say) {
   }
   if (say) {
     REXLOG_INFO("{} {} frames with the pass on: {} lights drawn ({}), {:.1f} MPixels scissored; the trigger frames: {}; the frame's own camera pose in {} frames; the manager held {:.1f} cars a frame; "
-              "neon: {} cars lit in {} frames (the last tube read as {} space), {} not placed, {} too far, {} cut by the budget, {} of {} selected tubes without a readable body; "
+              "neon: {} cars lit in {} frames (the last tube read as {} space), {} too dim, {} not placed, {} too far, {} cut by the budget, {} of {} selected tubes without a readable body; "
               "budget tier {}; headlight route {}, {} lights drawn with the shadow lookup ({} views) in {} frames with the table; street lamps: {} lights drawn with the lamps' table in {} frames; buffers {} B; {} draw calls (cost savings off: {})",
               kPrefix, kIntervalFrames, lights_drawn_, classes.empty() ? std::string("none by class") : classes, double(pixels_scissored_) * 1.0e-6, why.empty() ? std::string("none") : why,
-              frames_own_pose_, double(cars_seen_) / double(kIntervalFrames), neon_lit_, neon_frames_, nl::SpaceName(neon_space_), neon_unplaced_, neon_far_, neon_cut_, neon_bodies_missing_,
+              frames_own_pose_, double(cars_seen_) / double(kIntervalFrames), neon_lit_, neon_frames_, nl::SpaceName(neon_space_), neon_dim_, neon_unplaced_, neon_far_, neon_cut_, neon_bodies_missing_,
               neon_bodies_checked_, ll::TierName(tier_), hp::RouteName(route_), shadowed_lights_, shadow_views_, shadow_frames_, lamp_lights_, lamp_frames_, HeldBytes(), draws_, cost_off_);
   }
   counts_.fill(0);
@@ -942,6 +943,7 @@ void LocalLights::LogInterval(bool say) {
   class_cut_.fill(0);
   cars_seen_ = 0;
   neon_lit_ = 0;
+  neon_dim_ = 0;
   neon_unplaced_ = 0;
   neon_far_ = 0;
   neon_cut_ = 0;
