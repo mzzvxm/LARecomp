@@ -6,6 +6,7 @@
 #define main larecomp_relay_program_main
 #include "relay_server.cpp"
 #undef main
+#include "../test_log_capture.h"
 
 static socket_t TestConnect(uint16_t port) {
   socket_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -51,6 +52,10 @@ int main() {
   const uint16_t port = ntohs(addr.sin_port);
   LARECOMP_CLOSESOCK(probe);
   g_token = "local-test-token";
+  const fs::path log_path = fs::temp_directory_path() /
+      ("larecomp_relay_log_" + std::to_string(http::Clock::now().time_since_epoch().count()));
+  TestLogCapture capture(log_path);
+  check(capture.good(), "capture relay log");
   std::thread(HttpServer, port, htonl(0x7f000001), 16).detach();
   for (int i = 0; i < 100 && !g_http_bound; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
   check(g_http_bound, "relay HTTP listener starts on loopback");
@@ -61,6 +66,14 @@ int main() {
   if (other != INVALID_SOCKET) send(other, request.data(), static_cast<int>(request.size()), 0);
   check(other != INVALID_SOCKET && TestRead(other, 2).find(" 200 ") != std::string::npos,
         "slow relay connection does not block public mod manifest");
+  LogAdminAction(true, "127.0.0.1");
+  const std::string log = capture.Finish();
+  check(log.find("admin dashboard:") != std::string::npos && log.find(g_token) == std::string::npos,
+        "relay dashboard log never prints the admin key");
+  check(log.find("admin BAN 127.0.0.x") != std::string::npos &&
+            log.find("admin BAN 127.0.0.1") == std::string::npos,
+        "relay admin action log masks the player address");
+  fs::remove(log_path);
   if (other != INVALID_SOCKET) LARECOMP_CLOSESOCK(other);
   if (slow != INVALID_SOCKET) LARECOMP_CLOSESOCK(slow);
   std::this_thread::sleep_for(std::chrono::milliseconds(200));

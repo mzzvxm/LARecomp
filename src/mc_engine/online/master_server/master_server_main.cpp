@@ -34,6 +34,7 @@
 //
 
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <condition_variable>
 #include <csignal>
@@ -119,6 +120,12 @@ std::string IpStr(uint32_t net_ip) {
   return b;
 }
 
+// Announced host names are public server names; numeric addresses are masked.
+std::string LogRelayAddress(const std::string& address) {
+  const std::string masked = larecomp::online::LogAddress(address, g_log_full_addresses);
+  return masked == "[address hidden]" ? address : masked;
+}
+
 // A host name or IPv4 as announced: letters, digits, dots and dashes only.
 bool CleanHost(const char (&raw)[64], std::string& out) {
   out.clear();
@@ -174,7 +181,7 @@ socket_t g_sock = INVALID_SOCKET;
 void Expire(int64_t now) {
   for (auto it = g_listed.begin(); it != g_listed.end();) {
     if (now - it->second.verified_ms > int64_t(br::kListingTtlSec) * 1000) {
-      Log("unlisted " + it->first + " \"" + it->second.name + "\" (stopped answering)");
+      Log("unlisted " + LogRelayAddress(it->first) + " \"" + it->second.name + "\" (stopped answering)");
       it = g_listed.erase(it);
     } else {
       ++it;
@@ -307,7 +314,7 @@ void UdpLoop() {
       l.players = a->players;
       l.rooms = a->rooms;
       l.verified_ms = now;
-      if (fresh) Log("listed " + larecomp::online::LogAddress(p.key, g_log_full_addresses) +
+      if (fresh) Log("listed " + LogRelayAddress(p.key) +
                      " \"" + l.name + "\" (announced from " +
                      larecomp::online::LogAddress(IpStr(p.announcer_ip), g_log_full_addresses) + ")");
     }
@@ -407,8 +414,13 @@ int main(int argc, char** argv) {
   a.sin_port = htons(port);
   a.sin_addr.s_addr = htonl(bind_to.host_order);
   if (g_sock == INVALID_SOCKET || bind(g_sock, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0) {
-    Log("cannot bind UDP " + larecomp::online::LogAddress(bind_to.text + ":" + std::to_string(port), g_log_full_addresses) +
-        " (in use, or not an address of this machine?)");
+#if defined(_WIN32)
+    const int socket_error = WSAGetLastError();
+#else
+    const int socket_error = errno;
+#endif
+    Log("cannot bind UDP " + bind_to.text + ":" + std::to_string(port) +
+        " (error " + std::to_string(socket_error) + ")");
     return 1;
   }
 #if defined(_WIN32)
@@ -422,7 +434,7 @@ int main(int argc, char** argv) {
 #endif
   Log("master server: announces on UDP " + std::to_string(port) + ", list on http://<this host>:" +
       std::to_string(port) + "/servers");
-  Log("bind: " + larecomp::online::LogAddress(bind_to.text, g_log_full_addresses) + (bind_to.any ? " (every interface)" : bind_to.loopback ? " (this machine only)" : "") +
+  Log("bind: " + bind_to.text + (bind_to.any ? " (every interface)" : bind_to.loopback ? " (this machine only)" : "") +
       ", from " + bind_to.source);
   Log("nick registry: " + std::to_string(registry.size()) +
       " nick(s); relays that check nicks set identity_master_key = \"" + master_pub +

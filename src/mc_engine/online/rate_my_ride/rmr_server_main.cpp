@@ -152,7 +152,7 @@ int main(int argc, char** argv) {
   }
   store.AttachBoards(&boards);
   Log("Rate My Ride server on TCP " + std::to_string(port) + ", data in " + data.string());
-  Log("bind: " + larecomp::online::LogAddress(bind_to.text, log_full_addresses) + (bind_to.any ? " (every interface)" : bind_to.loopback ? " (this machine only)" : "") +
+  Log("bind: " + bind_to.text + (bind_to.any ? " (every interface)" : bind_to.loopback ? " (this machine only)" : "") +
       ", from " + bind_to.source);
   Log(store.Summary());
   Log(boards.Summary());
@@ -194,7 +194,7 @@ int main(int argc, char** argv) {
   };
 
   if (!rmr::net::Serve(port, handler, g_stop, &error, bind_to.host_order, http_per_ip)) {
-    std::fprintf(stderr, "%s\n", log_full_addresses ? error.c_str() : "cannot start HTTP listener");
+    std::fprintf(stderr, "%s\n", error.c_str());
     return 1;
   }
   Log("stopped (" + store.Summary() + "; " + boards.Summary() + ")");
