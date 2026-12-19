@@ -71,12 +71,11 @@ class InputKeyboardDrivingSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, kb_steer_ramp, true, "Debug: the steering ramp above. Off = the old key pair, full lock at once and centre at once (it rebuilds the driving mapper).", rex::kDebugOnly);
 
-  REX_SETTING(f64, kb_steer_return, 0.25, "Keyboard steering: seconds from full lock back to centre when the steering key is let go, and the time the wheel takes to come through the centre when you steer the other "
-    "way. Shorter = the car straightens up quicker.", rex::Range{0.05, 2.0});
+  REX_SETTING(f64, kb_steer_return, 0.25, "Keyboard steering: seconds from full lock back to centre when the steering key is let go. Shorter = the car straightens up quicker.", rex::Range{0.05, 2.0});
 
   // Keyboard steering is not a 0 / 100 % switch: full lock builds up while a key is held and returns to centre when it is let go (mouse_look_core.h StepSteer). The ramp
-  // rides the left stick's X axis of the state the game reads (KeySteerScope, XamInputGetState wrapper), so the game steers exactly as it does for a stick pushed that far.
-  REX_SETTING(f64, kb_steer_rise, 0.40, "Keyboard steering: seconds from centre to full lock while a steering key is held (a tap is a small correction). Shorter = twitchier, 0.05 is nearly the old on / off steering.", rex::Range{0.05, 2.0});
+  // maps onto the responsive range of the left stick's X axis (KeySteerScope, XamInputGetState wrapper).
+  REX_SETTING(f64, kb_steer_rise, 0.40, "Keyboard steering: seconds from centre to full lock while a steering key is held (a tap is a small correction). Shorter = twitchier; 0 gives full lock immediately.", rex::Range{0.0, 2.0});
 
 };
 
