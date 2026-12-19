@@ -22,6 +22,8 @@ int main() {
   fs::create_directories(root / "rides");
   fs::create_directories(root / "boards");
   std::string error;
+  fs::path old_file;
+  const auto orphan_file = root / "rides" / "files" / "52ABCDEF.car";
   {
     rmr::Store store(root / "rides");
     check(store.Open(&error), "open ride store");
@@ -37,6 +39,16 @@ int main() {
     check(first.err == rmr::kOk && first.records.size() == 1, "upload succeeds when storage works");
     if (first.records.empty()) return 1;
     const auto old = first.records[0];
+    char name[32];
+    std::snprintf(name, sizeof(name), "%08X.car", old.file_ids[0]);
+    old_file = root / "rides" / "files" / name;
+    // Simulate a process ending after the new file was written but before
+    // its record was saved.
+    std::ofstream(orphan_file, std::ios::binary) << "orphan";
+    rmr::Request orphan_download;
+    orphan_download.op = rmr::Op::kDownload; orphan_download.file_id = 0x52ABCDEF;
+    check(store.Handle(orphan_download).err == rmr::kFileNotFound,
+          "a file without a record cannot be downloaded");
     fs::create_directory(tmp);
     upload.files = {{9, 8, 7}}; upload.userdata = {2};
     check(store.Handle(upload).err != rmr::kOk, "failed overwrite reports failure");
@@ -59,8 +71,19 @@ int main() {
     fs::remove(tmp);
     check(store.Handle(rate).err == rmr::kOk, "successful rating creates a backup");
     check(store.Handle(upload).err == rmr::kOk, "overwrite succeeds when storage works");
+    // Put the previous file back where it would be if the process ended
+    // after saving the replacement record but before archiving the old file.
+    fs::path old_backup = old_file; old_backup += ".bak";
+    fs::rename(old_backup, old_file);
     check(store.Handle(download).err == rmr::kFileNotFound,
           "overwritten ride files are not available to new downloads");
+  }
+  {
+    rmr::Store reopened(root / "rides");
+    check(reopened.Open(&error), "reopen ride store after interrupted uploads");
+    fs::path old_backup = old_file; old_backup += ".bak";
+    check(!fs::exists(orphan_file) && !fs::exists(old_file) && fs::exists(old_backup),
+          "startup removes orphaned active files and preserves the previous backup's file");
   }
   {
     std::ofstream(root / "rides" / "rmr.db", std::ios::trunc) << "damaged";
@@ -116,6 +139,32 @@ int main() {
     lb::Store damaged(root / "boards");
     check(!damaged.Open(&error) && error.find("leaderboards.db.bak") != std::string::npos,
           "leaderboard refuses two damaged copies and names the backup");
+  }
+  {
+    // Version 1 database bytes from the existing format, independent of the
+    // current store writer. The single record refers to a three-byte car.
+    static constexpr uint8_t original[] = {
+      0x52,0x4d,0x52,0x44,0x01,0,0,0,0x02,0,0,0,0x02,0,0,0,0x01,0,0,0,
+      0x01,0,0,0x52,0x7b,0,0,0,0,0,0,0,0x03,0,0,0,0x6f,0x6c,0x64,
+      0x01,0,0,0,0x01,0,0,0x52,0,0,0,0,0,0,0,0,0x03,0,0,0,
+      0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0x01,0,0,0,
+      0x58,0x01,0x64,0,0,0,0,0,0,0,0xc8,0,0,0,0,0,0,0,0,0,0,0
+    };
+    const fs::path legacy = root / "legacy";
+    fs::create_directories(legacy / "files");
+    {
+      std::ofstream db(legacy / "rmr.db", std::ios::binary);
+      db.write(reinterpret_cast<const char*>(original), sizeof(original));
+      std::ofstream(legacy / "files" / "52000001.car", std::ios::binary) << "car";
+    }
+    rmr::Store store(legacy);
+    rmr::Request read;
+    read.op = rmr::Op::kByOwner; read.owner = 123; read.count = 1;
+    const bool opened = store.Open(&error);
+    const auto state = store.Handle(read);
+    check(opened && state.records.size() == 1 && state.records[0].gamertag == "old" &&
+              state.records[0].userdata == std::vector<uint8_t>({'X'}),
+          "load a version 1 ride database written in the existing format");
   }
   fs::remove_all(root);
   std::printf("server store durability: %d failure(s)\n", failures);
