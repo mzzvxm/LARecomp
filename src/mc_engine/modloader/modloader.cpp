@@ -1,6 +1,7 @@
 #include "modloader.h"
 #include "mod_session_setting.h"
 #include "mod_session_active.h"
+#include "archive_mount_internal.h"
 #include "../hooks/part_menu.h"
 #include "settings/immortal.h"
 
@@ -73,7 +74,7 @@ namespace {
 
 struct ModOrigin {
     Rpf3Writer& writer;
-    ModOrigin(Rpf3Writer& w, const std::string& name) : writer(w) { writer.SetOrigin("mod:" + name); }
+    ModOrigin(Rpf3Writer& w, const std::string& name) : writer(w) { writer.SetOrigin(larecomp::mods::ModFolderOrigin(name)); }
     ModOrigin(Rpf3Writer& w, std::vector<std::string> names) : writer(w) { writer.SetOrigins(std::move(names)); }
     ~ModOrigin() { writer.SetOrigin({}); }
 };
@@ -322,7 +323,7 @@ struct RawFile {
 std::vector<std::string> RawOrigins(const RawFile& file) {
     if (!file.origins.empty()) return file.origins;
     if (file.synthetic) return {};
-    return {"mod:" + file.mod_name};
+    return {larecomp::mods::ModFolderOrigin(file.mod_name)};
 }
 
 // Name a mesh this and it stands in for every character -- or, in the rims
@@ -5802,73 +5803,19 @@ void AppendModArchiveTo(uint32_t buffer, size_t capacity) {
                       reinterpret_cast<const char*>(list));
 }
 
-void PromoteModArchives(uint32_t manager) {
-    // sub_822C4630 keeps the list it mounted as `count` fiPackfile objects in a
-    // row, and fiDevice::GetDevice (sub_821CB488) keeps one table of mount
-    // points, each with its devices in the order they were mounted, searched
-    // from the last one back (sub_821CB9D8 builds it).
-    constexpr uint32_t kPackfileSize = 1144;
-    constexpr uint32_t kMountTable = 0x82860844;
-    constexpr uint32_t kMountCount = 0x82860848;
-    constexpr uint32_t kMountSize = 276;
-    constexpr uint32_t kMountNameRoom = 260;
-    constexpr uint32_t kMountDevices = 268;
-    constexpr uint32_t kMountDeviceCount = 272;
-    constexpr std::string_view kArchiveMount = "a:/archive/";
-
-    uint32_t appended;
-    std::vector<std::vector<std::string>> origins;
-    {
-        const std::lock_guard lock(g_appended_origins_mutex);
-        appended = g_appended_archives.load();
-        origins = g_appended_origins;
-    }
-    const uint8_t* object = GuestPointer(manager);
-    if (!appended || !object) return;
-    const uint32_t count = LoadBE32(object + 4);
-    const uint32_t packfiles = LoadBE32(object + 8);
-    if (!packfiles || appended > count || count > 64) return;
-    const uint32_t first = packfiles + (count - appended) * kPackfileSize;
-
-    const uint8_t* count_bytes = GuestPointer(kMountCount);
-    const uint8_t* table_bytes = GuestPointer(kMountTable);
-    if (!count_bytes || !table_bytes) return;
-    const uint32_t mounts = (static_cast<uint32_t>(count_bytes[0]) << 8) | count_bytes[1];
-    const uint32_t table = LoadBE32(table_bytes);
-    for (uint32_t i = 0; table && i < mounts && i < 256; ++i) {
-        const uint8_t* mount = GuestPointer(table + i * kMountSize);
-        if (!mount) return;
-        const char* name = reinterpret_cast<const char*>(mount);
-        if (!EqualsNoCase(std::string_view(name, strnlen(name, kMountNameRoom)), kArchiveMount))
-            continue;
-        const uint32_t devices = (static_cast<uint32_t>(mount[kMountDeviceCount]) << 8) |
-                                 mount[kMountDeviceCount + 1];
-        uint8_t* array = GuestPointer(LoadBE32(mount + kMountDevices));
-        if (!array || devices > 64) return;
-        // Ours go last, both groups keeping their own order.
-        std::vector<uint8_t> others, ours;
-        for (uint32_t n = 0; n < devices; ++n) {
-            const uint32_t device = LoadBE32(array + n * 4);
-            const bool is_ours = device >= first && device < first + appended * kPackfileSize &&
-                                 (device - first) % kPackfileSize == 0;
-            if (is_ours) {
-                const size_t index = (device - first) / kPackfileSize;
-                if (index < origins.size())
-                    for (const auto& origin : origins[index])
-                        larecomp::mods::ActiveSession().Accept(origin);
-            }
-            std::vector<uint8_t>& group = is_ours ? ours : others;
-            group.insert(group.end(), array + n * 4, array + n * 4 + 4);
-        }
-        const size_t moved = ours.size() / 4;
-        others.insert(others.end(), ours.begin(), ours.end());
-        if (std::equal(others.begin(), others.end(), array)) return;
-        std::memcpy(array, others.data(), others.size());
-        LARECOMP_APP_INFO("[mods] downloadable content was mounted after the mod archives; moved "
-                          "{} of {} archive(s) back to the end", moved, devices);
-        return;
-    }
+namespace mount {
+uint8_t* GuestPointer(uint32_t address) { return mc::modloader::GuestPointer(address); }
+uint32_t AppendedOrigins(std::vector<std::vector<std::string>>& origins) {
+    const std::lock_guard lock(g_appended_origins_mutex);
+    origins = g_appended_origins;
+    return g_appended_archives.load();
 }
+void AcceptOrigin(std::string_view origin) { larecomp::mods::ActiveSession().Accept(origin); }
+void ReportMoved(size_t moved, size_t total) {
+    LARECOMP_APP_INFO("[mods] downloadable content was mounted after the mod archives; moved "
+                      "{} of {} archive(s) back to the end", moved, total);
+}
+}  // namespace mount
 
 void AliasDriverAnimName(uint32_t buffer, size_t capacity) {
     if (capacity == 0) return;
