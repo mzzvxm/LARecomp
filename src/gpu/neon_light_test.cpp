@@ -167,7 +167,7 @@ void DecodeChecks() {
   LayOut(mem, l);
   nl::NeonCar car;
   Check(nl::ReadNeonCar(mem, kSelf, 0, &car), "the effect object decodes");
-  Check(car.object == kSelf && car.record == kRecord && car.on && !car.player, "the object, the record, the enable byte; no player without a player's record");
+  Check(car.object == kSelf && car.record == kRecord && car.on && !car.player, "the object, the record, the enable byte; no player without a player's vehicle");
   float want[3];
   nl::GameColour(l.cfg_rgb, l.intensity, l.pulse, l.fade, want);
   for (int i = 0; i < 3; ++i) {
@@ -178,7 +178,8 @@ void DecodeChecks() {
   Check(car.twin_ok, "the colour follows the game's arithmetic of the config and the pulse");
   CheckNear(car.car_matrix[12], l.origin[0], 1.0e-4, "the body matrix's position row");
   Check(car.point_w[0] == 2.5f && car.point_w[3] == 2.5f, "the points' w");
-  Check(nl::ReadNeonCar(mem, kSelf, kRecord, &car) && car.player, "the player's record marks the player's car");
+  Check(nl::ReadNeonCar(mem, kSelf, kSelf, &car) && car.player, "the player's vehicle marks the player's car");
+  Check(nl::ReadNeonCar(mem, kSelf, kRecord, &car) && !car.player, "a different vehicle does not mark the player's car");
   // off: the enable byte 0
   FakeMem off;
   l.on = false;
