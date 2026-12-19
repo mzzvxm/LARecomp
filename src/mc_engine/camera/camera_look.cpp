@@ -997,8 +997,7 @@ void Hook_CameraSystem(PPCRegister& r20, PPCRegister& r24) {
 
     UpdateLookAngles();
 
-    // A Director hold must keep the world stopped. Show a requested game-camera rig
-    // on the render path and let the native manager accept it after play resumes.
+    // A held request remains pending until the native camera can advance.
     r24.s32 = mc::cinematic::HeldCameraRigOverride(mc::cinematic::SceneWorldPauseOwned(), PauseMenuOpen(),
                                                    larecomp::keyboard::RequestedCameraRig(), r24.s32);
 
