@@ -65,6 +65,7 @@ class Device {
   friend struct MetalScalerFailureTest;
   friend struct EdramTargetFailureTest;
   friend struct MetalAutoFrameTest;
+  friend struct HostOutputImageFailureTest;
  public:
   struct Options {
     // Passed to RenderInterface::createDevice; empty picks Plume's default.

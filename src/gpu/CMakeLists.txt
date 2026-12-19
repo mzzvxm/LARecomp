@@ -94,6 +94,7 @@ add_library(larecomp_gpu OBJECT
     gpu_class.cpp
     gfx_preset_apply.cpp
     host_passes.cpp
+    host_output_image.cpp
     host_shaders.cpp
     host_precache.cpp
     guest_capture.cpp
@@ -1039,6 +1040,36 @@ add_executable(larecomp_upscaler_math_test EXCLUDE_FROM_ALL upscaler_math_test.c
 add_executable(larecomp_render_scale_test EXCLUDE_FROM_ALL render_scale_test.cpp)
 add_executable(larecomp_output_memory_test EXCLUDE_FROM_ALL output_memory_test.cpp)
 add_executable(larecomp_output_fallback_test EXCLUDE_FROM_ALL output_fallback_test.cpp)
+set(_host_output_image_failure_sources
+    host_output_image_failure_test.cpp host_output_image.cpp edram_framebuffer.cpp output_failure.cpp)
+# COFF resolves references in discarded functions before /OPT:REF can remove
+# them. The allocation callers are checked on the other host platforms; the
+# shared recorder remains covered here on Windows.
+if(NOT WIN32)
+    list(APPEND _host_output_image_failure_sources
+        gbuffer.cpp upscaler_masks.cpp temporal_mv.cpp present.cpp hdr_scene.cpp post.cpp)
+endif()
+add_executable(larecomp_host_output_image_failure_test EXCLUDE_FROM_ALL
+    ${_host_output_image_failure_sources})
+target_include_directories(larecomp_host_output_image_failure_test PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/thirdparty")
+foreach(_backend IN LISTS LARECOMP_GPU_BACKENDS)
+    target_compile_definitions(larecomp_host_output_image_failure_test PRIVATE LARECOMP_GPU_HAS_${_backend}=1)
+endforeach()
+target_link_libraries(larecomp_host_output_image_failure_test PRIVATE plume rex::sdk Threads::Threads)
+rexglue_link_host_allocator(larecomp_host_output_image_failure_test)
+if(MSVC)
+    target_compile_options(larecomp_host_output_image_failure_test PRIVATE /Gy /Gw)
+    target_link_options(larecomp_host_output_image_failure_test PRIVATE /OPT:REF)
+elseif(MINGW OR (NOT WIN32 AND NOT APPLE))
+    target_compile_options(larecomp_host_output_image_failure_test PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(larecomp_host_output_image_failure_test PRIVATE -Wl,--gc-sections)
+elseif(APPLE)
+    target_compile_options(larecomp_host_output_image_failure_test PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(larecomp_host_output_image_failure_test PRIVATE -Wl,-dead_strip)
+else()
+    target_compile_options(larecomp_host_output_image_failure_test PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(larecomp_host_output_image_failure_test PRIVATE -Wl,/OPT:REF)
+endif()
 add_executable(larecomp_edram_framebuffer_failure_test EXCLUDE_FROM_ALL
     edram_framebuffer_failure_test.cpp edram_framebuffer.cpp output_failure.cpp)
 target_include_directories(larecomp_edram_framebuffer_failure_test PRIVATE "${CMAKE_SOURCE_DIR}/src")
@@ -1672,6 +1703,7 @@ set(LARECOMP_GPU_LOCAL_HOST_SHADERS
     mirror_view_stamp_ps vehicle_fx_vs vehicle_fx_ps)
 file(GENERATE OUTPUT "${LARECOMP_GPU_SHADER_DIR}/host_shader_stems.inc"
     CONTENT "$<TARGET_PROPERTY:larecomp_gpu,HOST_SHADER_STEMS>")
+target_include_directories(larecomp_host_output_image_failure_test PRIVATE "${LARECOMP_GPU_SHADER_DIR}")
 
 add_executable(larecomp_host_shaders_test EXCLUDE_FROM_ALL host_shaders_test.cpp host_shaders.cpp)
 target_include_directories(larecomp_host_shaders_test PRIVATE "${LARECOMP_GPU_SHADER_DIR}"

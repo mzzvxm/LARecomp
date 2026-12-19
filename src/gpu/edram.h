@@ -178,6 +178,7 @@ class EdramTargets {
   friend struct FrameLayerFailureTest;
   friend struct ResolveFramebufferFailureTest;
   friend struct EdramTargetFailureTest;
+  friend struct HostOutputImageFailureTest;
  public:
   static constexpr uint32_t kHeightAlignment = 32;
   static constexpr uint32_t kMaxExtent = 8192;

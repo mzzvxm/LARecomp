@@ -20,8 +20,9 @@ HostPasses::~HostPasses() {
   Shutdown();
 }
 
-bool HostPasses::Initialize(Device& device, FrameRing& frames, BindlessHeap& heap) {
+bool HostPasses::Initialize(Device& device, FrameRing& frames, BindlessHeap& heap, EdramTargets& edram) {
   device_ = &device;
+  output_targets_ = &edram;
   frames_ = &frames;
   heap_ = &heap;
   layout_ = CreateLayout(kPushConstantBytes, "host pass layout");
@@ -57,6 +58,7 @@ void HostPasses::Shutdown() {
   vertex_shader_.reset();
   layout_.reset();
   device_ = nullptr;
+  output_targets_ = nullptr;
   frames_ = nullptr;
   heap_ = nullptr;
 }
