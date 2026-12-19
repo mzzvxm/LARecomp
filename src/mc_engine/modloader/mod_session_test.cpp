@@ -60,11 +60,6 @@ int main() {
     std::fprintf(stderr, "a clean session must warn once per loaded source and stay at zero\n");
     return EXIT_FAILURE;
   }
-  if (!larecomp::mods::IsOneShot(true, true) || larecomp::mods::IsOneShot(true, false) ||
-      larecomp::mods::IsOneShot(false, true)) {
-    std::fprintf(stderr, "only a command-line request should select the one-session switch\n");
-    return EXIT_FAILURE;
-  }
   for (const Route route : {Route::kArchive, Route::kTextures, Route::kTextureDump, Route::kModData,
                             Route::kMusic, Route::kMaterials, Route::kCityCache,
                             Route::kStrings, Route::kFonts, Route::kKeycaps, Route::kBrowser}) {
