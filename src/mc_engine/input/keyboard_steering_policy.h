@@ -65,9 +65,13 @@ inline RateInputs InputsFromSnapshot(const SteeringSnapshot& s) {
             .replay_playing=s.replay_playing, .index=s.index, .physics=s.physics, .player_physics=s.player_physics};
 }
 
+inline bool KeyboardPollOwnsAxis(bool in_update, bool local, bool won, bool synthetic, bool axis_matches) {
+    return in_update && local && won && !synthetic && axis_matches;
+}
+
 inline bool KeyboardOwnsRate(const RateInputs& i) {
-    return i.in_update && i.key_won && !i.synthetic && i.final_axis_matches &&
-           i.local_control && IsPlayerControl(i.index, i.physics, i.player_physics) && i.pressed && i.held && i.release_current &&
+    return KeyboardPollOwnsAxis(i.in_update, i.local_control, i.key_won, i.synthetic, i.final_axis_matches) &&
+           IsPlayerControl(i.index, i.physics, i.player_physics) && i.pressed && i.held && i.release_current &&
            i.focused && !i.overlay && !i.menu && i.keyboard_enabled && i.ramp_enabled &&
            !i.wheel_present && !i.wheel_on && !i.replay_playing;
 }
@@ -89,8 +93,8 @@ public:
     }
     PollSnapshot Poll() const { return poll_; }
     bool MaybeKeyboard() const {
-        return poll_.in_update && poll_.local && poll_.keyboard_won && !poll_.synthetic &&
-               poll_.valid && poll_.final_axis == poll_.keyboard_axis;
+        return KeyboardPollOwnsAxis(poll_.in_update, poll_.local, poll_.keyboard_won, poll_.synthetic,
+                                    poll_.valid && poll_.final_axis == poll_.keyboard_axis);
     }
 private:
     PollSnapshot poll_{};

@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[3]
 NATIVE = 'src/mc_engine/keyboard_native.cpp'
 WHEEL = 'src/mc_engine/wheel/wheel_fake.cpp'
 DEVICE = 'src/mc_engine/wheel/wheel_input.cpp'
+FRAME = 'src/mc_engine/hooks/frame_pacing.cpp'
 
 
 def section(source, start, end):
@@ -17,7 +18,7 @@ def section(source, start, end):
 
 
 def main():
-    native, wheel, device = [(ROOT / name).read_text(encoding='utf-8') for name in (NATIVE, WHEEL, DEVICE)]
+    native, wheel, device, frame = [(ROOT / name).read_text(encoding='utf-8') for name in (NATIVE, WHEEL, DEVICE, FRAME)]
     release = section(native, 'void NoteSteerRelease(int id) {', '\n}\n') + '\n}\n'
     keyup = section(native, 'case Type::kKeyUp: {', '        case Type::kButtonDown:')
     snapshot = section(native, 'static larecomp::keyboard_steering::SteeringSnapshot SteeringRateSnapshot(', '\nbool GameEntered()')
@@ -27,6 +28,7 @@ def main():
     owner = section(wheel, 'struct KeyboardSteerOwnerScope {', '\nstruct PadDiagnosticsScope')
     getters = section(device, 'bool SteeringWheelPresent() {', '\nvoid NoteInputFrame()')
     code = section(native, 'thread_local bool g_keyboard_local_control', '\n// sub_822A4B80')
+    update = section(frame, 'extern "C" REX_FUNC(rex_sub_822C1FA8) {', '\n}\n') + '\n}\n'
     harness = r'''
 #include <array>
 #include <atomic>
@@ -42,12 +44,25 @@ bool focused=true, browser=false, overlay=false, readable=true;
 uint32_t manager=1000; int warnings=0;
 uint32_t car_index=0, car_physics=42, player_physics=42;
 uint8_t memory[4096]{};
-larecomp::kbm::KeyLatch g_keys;
+void NoteSteerRelease(int id);
+struct Keys {
+    larecomp::kbm::KeyLatch latch;
+    mutable bool release_after_held=false;
+    void Down(int id, bool repeat) { latch.Down(id, repeat); }
+    void Up(int id) { latch.Up(id); }
+    bool Held(int id) const {
+        const bool held = latch.Held(id);
+        if (release_after_held && id == 65) {
+            release_after_held = false;
+            auto& self = const_cast<Keys&>(*this);
+            self.Up(id);
+            NoteSteerRelease(id);
+        }
+        return held;
+    }
+} g_keys;
 struct Gate { bool Focused() { return focused; } int Axis(bool captured) { return focused && !captured ? 12000 : 0; } } g_steer_gate;
-struct Pressed { mutable int reads=0; bool release_during_hook=false; std::atomic<bool> value{true};
-    bool load(std::memory_order order) const { return release_during_hook ? reads++ < 2 : value.load(order); }
-    Pressed& operator=(bool v) { value=v; return *this; }
-} g_steer_pressed;
+std::atomic<bool> g_steer_pressed{true};
 std::atomic<bool> g_screen_menu{false};
 std::atomic<uint64_t> g_steer_release_seq{0}, g_steer_poll_seq{0};
 std::array<std::atomic<uint64_t>, 4> g_steer_binding_bits{};
@@ -62,7 +77,9 @@ namespace settings { struct Setting { bool value=true; bool Get() { return value
 }
 namespace mcla::ui { bool OverlayWantsKeyboard() { return overlay; } }
 namespace mcla::native_gfx { bool IsGuestRangeReadable(uint32_t address, int) { return address != 3620 || readable; } }
+int guest_reads=0;
 uint32_t ReadGuestU32(uint8_t*, uint32_t address) {
+    ++guest_reads;
     if (address == 0x8286EC70) return manager;
     if (address == 0x8288DCF8) return 200;
     if (address == 220) return 300;
@@ -78,10 +95,13 @@ void KeyboardSteerApproach(PPCRegister&); void KeyboardSteerRise(PPCRegister&); 
 int chosen=0; double result=0; bool local_seen=false;
 namespace { extern thread_local bool g_keyboard_local_control; }
 void __imp__rex_sub_822A1520(Context&, uint8_t*);
+void __imp__rex_sub_822C1FA8(Context&, uint8_t*);
 namespace mc::steering_trace {
 struct Gate { bool Enabled() { return false; } } gate;
 void RampBegin(uint8_t*, uint32_t, double) {} void RampEnd(double) {} void Branch(int, double) {}
+void Begin() {} void End(uint8_t*) {}
 }
+namespace mc::guest_timing { void EnterUpdate() {} void EndUpdate() {} }
 namespace larecomp::mouselook { bool MenuDragAxes(int16_t&, int16_t&) { return false; } }
 namespace larecomp::wheel { bool SteeringWheelPresent(); }
 namespace larecomp::keyboard {
@@ -115,6 +135,8 @@ void Poll(bool won=true, bool synthetic=false, int16_t final=12000, uint32_t use
     { KeyboardSteerOwnerScope scope{memory,user,1,status,key,synthetic}; }
 }
 double Run(int branch) { chosen=branch; Context ctx; ctx.r3.u32=100; rex_sub_822A1520(ctx,memory); return result; }
+double update_rate=0;
+void __imp__rex_sub_822C1FA8(Context&, uint8_t*) { Poll(); update_rate=Run(0); }
 bool Axis() {
     memory[9]=memory[10]=0; uint64_t status=0; larecomp::keyboard::KeySteerOutcome outcome{};
     { larecomp::keyboard::KeySteerScope scope{memory,0,1,status,&outcome}; }
@@ -125,10 +147,13 @@ int main() {
     auto check=[&](bool ok,const char* name) { if (!ok) { std::printf("FAIL %s\n",name); ++fails; } };
     g_steer_binding_bits[1]=2; g_keys.Down(65,false); frame_source.Begin(); Poll();
     for (int i=0;i<3;++i) check(Run(i)==4096,"each hook applies keyboard rate");
-    g_steer_pressed.release_during_hook=true; check(Run(0)==1.6,"release between hook and snapshot"); g_steer_pressed.release_during_hook=false;
+    g_keys.release_after_held=true;
+    check(Run(0)==1.6 && g_steer_pressed.load(),"key-up after held read cancels ownership by release sequence");
+    g_keys.Down(65,false); g_steer_poll_seq=g_steer_release_seq.load();
     Poll(false); check(Run(0)==1.6 && !local_seen,"pad winner");
     Poll(true,true); check(Run(0)==1.6,"synthetic poll");
-    Poll(true,false,11999); check(Run(0)==1.6,"final axis replaced");
+    Poll(true,false,11999); check(Run(0)==1.6 && !local_seen,"final axis replaced");
+    Poll(); Poll(false,false,0,1); check(Run(0)==4096 && local_seen,"remote poll preserves local ownership");
     Poll(); car_index=1; check(Run(0)==1.6,"remote index"); car_index=0;
     player_physics=43; check(Run(0)==1.6,"other vehicle"); player_physics=42;
     focused=false; check(Run(0)==1.6,"focus"); focused=true;
@@ -154,15 +179,19 @@ int main() {
     overlay=true; check(!Axis(),"overlay gates axis"); overlay=false;
     browser=true; check(!Axis(),"browser gates axis"); browser=false;
     g_keys.Up(65); check(Run(0)==1.6,"held key"); g_keys.Down(65,false);
-    g_steer_pressed=false; check(Run(0)==1.6 && !local_seen,"pressed key"); g_steer_pressed=true;
+    g_steer_pressed=false; guest_reads=0;
+    check(Run(0)==1.6 && !local_seen && guest_reads==0,"released press exits before guest and replay reads"); g_steer_pressed=true;
     KeyUp(65); g_keys.Down(65,false); check(Run(0)==1.6,"release followed by repress before poll");
     g_steer_poll_seq=g_steer_release_seq.load(); check(Run(0)==4096,"fresh poll after release");
     frame_source.End(); check(Run(0)==1.6,"outside update");
+    Context frame_ctx; rex_sub_822C1FA8(frame_ctx,memory);
+    check(update_rate==4096,"game update begins frame ownership before polling");
+    check(Run(0)==1.6 && !frame_source.MaybeKeyboard(),"game update ends frame ownership");
     std::printf("keyboard_steering_wiring_test: %d failed\n",fails); return fails != 0;
 }
 '''
     parts = [harness, replay_reader, release, keyup_wrapper, 'namespace larecomp::wheel {\n', getters, '}\n',
-             'namespace larecomp::keyboard {\n', snapshot, merge, axis, '}\n', owner, 'namespace {\n', code, tail]
+             'namespace larecomp::keyboard {\n', snapshot, merge, axis, '}\n', owner, 'namespace {\n', code, update, tail]
     with tempfile.TemporaryDirectory() as temp:
         source, exe = Path(temp) / 'wiring.cpp', Path(temp) / 'wiring.exe'
         source.write_text(''.join(parts), encoding='utf-8', newline='\n')
