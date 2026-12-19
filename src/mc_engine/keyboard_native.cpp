@@ -125,6 +125,9 @@ bool HeapPtr(uint32_t ea) { return ea >= 0x40000000u && ea < 0xE0000000u; }
 // larecomp::kbm::KeyLatch on the UI thread, and the input poll reads it once per frame. That is the same on Windows, Linux and the
 // Steam Deck, and a key tapped between two polls still reaches the game (kbm_input.h).
 larecomp::kbm::KeyLatch g_keys;
+std::atomic<int32_t> g_key_steer{0};
+std::atomic<bool> g_key_focused{true};
+std::atomic<uint64_t> g_focus_loss_count{0};
 
 // The mouse is an overlay's: over one of the ImGui overlays (F4, the browsers, the Director panel's dock), or the Director panel is up and holds the pointer over the whole picture (a click on
 // the ground, a car dragged, the right button's look). A click or a wheel turn there is not the game's (kbm_input.h MouseGoesToGame).
@@ -277,7 +280,12 @@ void OnInput(rex::InputEvent& e) {
 // Nothing stays down while the window is not the player's: SDL ends a held key's events at the focus loss, and a key released
 // elsewhere would never be heard.
 void OnFocus(bool focused) {
-    if (!focused) g_keys.ReleaseAll();
+    g_key_focused.store(focused, std::memory_order_release);
+    if (!focused) {
+        g_key_steer.store(0, std::memory_order_release);
+        g_focus_loss_count.fetch_add(1, std::memory_order_release);
+        g_keys.ReleaseAll();
+    }
 }
 
 std::atomic<bool> g_listener_attached{false};
@@ -289,6 +297,7 @@ void EnsureKeyListener() {
     if (!ui || !ui->HasWindow() || g_listener_attached.exchange(true)) return;
     larecomp::uievents::AddInputHandler(&OnInput);
     larecomp::uievents::AddFocusHandler(&OnFocus);
+    OnFocus(ui->IsFocused());
     MC_INFO("[kbnative] always on (kbm-always-on-v1): keys and the mouse buttons come from the window's events");
 }
 
@@ -1906,7 +1915,6 @@ bool g_overlay_had_keys = false;  // an overlay had the keyboard at the last pol
 // The steering keys are the ones of kb_drive_steer_left / _right (any key of a list counts: A and the left arrow both steer left). Once per input poll the ramp takes a step
 // towards what the keys say; its value, as a stick axis, goes into g_key_steer for the XamInputGetState wrapper (KeySteerScope) to add to the left stick. The ramp is the
 // road's: it is zero while a menu screen is up, before the game is entered, with an overlay on the keyboard and with kb_steer_ramp off.
-std::atomic<int32_t> g_key_steer{0};
 std::vector<uint8_t>& g_steer_left_ids = larecomp::Leak<std::vector<uint8_t>>();
 std::vector<uint8_t>& g_steer_right_ids = larecomp::Leak<std::vector<uint8_t>>();
 uint32_t g_steer_keys_gen = 0;
@@ -1923,32 +1931,31 @@ void RefreshSteerKeys() {
     for (const KeyRef& k : ParseKeyList(larecomp::settings::kb_drive_steer_right.Get())) g_steer_right_ids.push_back(k.vk);
 }
 
-void UpdateSteerRamp(const larecomp::kbm::KeySnapshot& keys) {
+void UpdateSteerRamp(const larecomp::kbm::KeySnapshot& keys, bool overlay) {
     using Clock = std::chrono::steady_clock;
     static Clock::time_point last = Clock::now();
     const Clock::time_point now = Clock::now();
     const float dt = std::chrono::duration<float>(now - last).count();
     last = now;
 
-    const bool road = larecomp::settings::kb_steer_ramp.Get() && !g_screen_menu.load(std::memory_order_relaxed);  // g_screen_menu: a menu screen is up or the game is not entered (PollPrompts, this poll)
+    static uint64_t seen_focus_losses = 0;
+    const uint64_t losses = g_focus_loss_count.load(std::memory_order_acquire);
+    if (losses != seen_focus_losses) g_steer_value = 0.0f;
+    seen_focus_losses = losses;
+    const bool road = larecomp::settings::kb_steer_ramp.Get() && !g_screen_menu.load(std::memory_order_relaxed) &&
+                      g_key_focused.load(std::memory_order_acquire) && !overlay;
     int dir = 0;
     if (road) {
         RefreshSteerKeys();
-        bool left = false, right = false;
-        for (uint8_t id : g_steer_left_ids) left = left || keys.Test(id);
-        for (uint8_t id : g_steer_right_ids) right = right || keys.Test(id);
-        dir = larecomp::mouselook::SteerDirection(left, right);
+        dir = larecomp::kbm::SteerDirection(keys, g_steer_left_ids, g_steer_right_ids);
     }
     const float before = g_steer_value;
-    if (!road) {
-        g_steer_value = 0.0f;  // a menu opened, the ramp is off: nothing is left over to steer with
-    } else {
-        larecomp::mouselook::SteerParams params;
-        params.rise_s = static_cast<float>(larecomp::settings::kb_steer_rise.Get());
-        params.return_s = static_cast<float>(larecomp::settings::kb_steer_return.Get());
-        g_steer_value = larecomp::mouselook::StepSteer(g_steer_value, dir, dt, params);
-    }
-    const int16_t axis = larecomp::mouselook::KeyboardSteerToAxis(g_steer_value);
+    larecomp::mouselook::SteerParams params;
+    params.rise_s = static_cast<float>(larecomp::settings::kb_steer_rise.Get());
+    params.return_s = static_cast<float>(larecomp::settings::kb_steer_return.Get());
+    const auto step = larecomp::mouselook::StepKeyboardSteer(g_steer_value, dir, dt, params, road);
+    g_steer_value = step.value;
+    const int16_t axis = step.axis;
     g_key_steer.store(axis, std::memory_order_relaxed);
     if (larecomp::settings::kb_steer_log.Get() && (dir != 0 || before != 0.0f || g_steer_value != 0.0f) && g_steer_log_lines < 3000) {
         ++g_steer_log_lines;
@@ -1988,7 +1995,7 @@ void Hook_KeyboardFeed() {
     EnsureNavKeys(b);
     UpdateNavEntries(b);
     UpdateSteering(b);
-    UpdateSteerRamp(keys);
+    UpdateSteerRamp(keys, overlay);
     UpdateCameraJump(b, keys);
     if (g_drive_gen_applied != 0 && BindingsGen() != g_drive_gen_applied) {
         g_drive_gen_applied = BindingsGen();  // before: the rebuild below refreshes it again
@@ -2070,7 +2077,8 @@ void MergeStateAxis(uint8_t* p, int16_t value) {
 }  // namespace
 
 KeySteerScope::~KeySteerScope() {
-    const int32_t key = g_key_steer.load(std::memory_order_relaxed);
+    const int32_t key = g_key_focused.load(std::memory_order_acquire) && !larecomp::ServerBrowserCapturesInput()
+                            ? g_key_steer.load(std::memory_order_relaxed) : 0;
     int16_t rx = 0, ry = 0;
     const bool drag = larecomp::mouselook::MenuDragAxes(rx, ry);
     if ((key == 0 && !drag) || !base_ || state_ == 0) return;

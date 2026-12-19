@@ -7,6 +7,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <fstream>
+#include <sstream>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -497,13 +500,6 @@ void TestSteerRamp() {
     CHECK(Near(Run(1.0f, -1, 0.2f, 1.0f / 240.0f, p), -0.5, 0.02));
     CHECK(Run(1.0f, -1, 0.4f, 1.0f / 240.0f, p) == -1.0f);
 
-    // Both keys (or neither) cancel: the direction is 0 and the wheel returns to centre. One key is its own side.
-    CHECK(SteerDirection(false, false) == 0);
-    CHECK(SteerDirection(true, true) == 0);
-    CHECK(SteerDirection(true, false) == -1);
-    CHECK(SteerDirection(false, true) == +1);
-    CHECK(Near(Run(0.8f, SteerDirection(true, true), 0.05f, 1.0f / 240.0f, p), 0.8 - 0.2, 0.02));
-
     // A stall must not become a jump: dt is clamped to 0.1 s.
     CHECK(Near(StepSteer(0.0f, +1, 5.0f, p), 0.25, 1e-6));
     CHECK(StepSteer(0.3f, +1, -1.0f, p) == 0.3f);  // no negative time
@@ -568,6 +564,12 @@ void TestSteerAxis() {
     CHECK(KeyboardSteerToAxis(-1.0f) == -32767);
     CHECK(KeyboardSteerToAxis(5.0f) == 32767 && KeyboardSteerToAxis(-5.0f) == -32767);
 
+    auto step = StepKeyboardSteer(0.5f, 0, 0.01f, params, false);
+    CHECK(step.value == 0.0f && step.axis == 0);  // focus loss or an overlay clears immediately
+    step = StepKeyboardSteer(0.0f, 1, 0.1f, params, true);
+    CHECK(Near(step.value, 0.5, 1e-6));
+    CHECK(step.axis == KeyboardSteerToAxis(step.value));
+
     // Key and stick on one axis: the larger magnitude wins, a tie is the stick's.
     CHECK(MergeAxis(0, 16000) == 16000);
     CHECK(MergeAxis(0, -16000) == -16000);
@@ -578,6 +580,27 @@ void TestSteerAxis() {
     CHECK(MergeAxis(-15000, 15000) == -15000);
     CHECK(MergeAxis(-32768, 100) == -32768);  // the int16 minimum has no overflow in the comparison
     CHECK(MergeAxis(0, 0) == 0);
+}
+
+// Check the game feed uses the tested step and publishes its axis. Otherwise
+// a correct standalone mapper could be bypassed by the actual input path.
+void TestSteerFeedWiring() {
+    std::string path = __FILE__;
+    const auto slash = path.find_last_of("/\\");
+    path = (slash == std::string::npos ? std::string() : path.substr(0, slash + 1)) + "../keyboard_native.cpp";
+    std::ifstream in(path, std::ios::binary);
+    CHECK(bool(in));
+    std::stringstream stream;
+    stream << in.rdbuf();
+    const auto text = stream.str();
+    const auto begin = text.find("void UpdateSteerRamp(");
+    const auto end = text.find("}  // namespace", begin);
+    CHECK(begin != std::string::npos && end != std::string::npos);
+    if (begin == std::string::npos || end == std::string::npos) return;
+    const auto feed = text.substr(begin, end - begin);
+    CHECK(feed.find("StepKeyboardSteer(g_steer_value, dir, dt, params, road)") != std::string::npos);
+    CHECK(feed.find("axis = step.axis") != std::string::npos);
+    CHECK(feed.find("SteerToAxis(") == std::string::npos);
 }
 
 }  // namespace
@@ -592,6 +615,7 @@ int main() {
     TestGate();
     TestSteerRamp();
     TestSteerAxis();
+    TestSteerFeedWiring();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

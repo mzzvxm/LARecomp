@@ -299,9 +299,6 @@ struct SteerParams {
   float return_s = 0.25f;  // seconds from full lock back to centre when it is let go
 };
 
-// -1 left, 0 none or both (they cancel, the old key pair's rule), +1 right.
-inline int SteerDirection(bool left, bool right) { return (right ? 1 : 0) - (left ? 1 : 0); }
-
 // One step of the ramp: `value` (-1 full left .. +1 full right) moves towards `dir` at 1 / rise_s per second, towards the centre at 1 / return_s per second when the key
 // is let go. Opposite steering starts from centre immediately; zero rise means full lock at once. A tap is a small correction, a held key sweeps to full lock.
 // dt is clamped to 0.1 s so that a stall is not a jump.
@@ -328,13 +325,21 @@ inline int16_t SteerToAxis(float v) {
 
 // A vehicle steering trace fitted response = ((|stick| - 0.19) / 0.81)^3
 // above the edge, over 146 samples from one car. Invert that measured curve so
-// the game's steering follows the keyboard ramp. This is an end-to-end fit,
-// not the wheel input's separately configured dead-zone compensation.
+// the game's steering follows the keyboard ramp. This is an end-to-end pad
+// path fit: a wheel reports a different subtype and uses Steering_Wheel's map
+// (wheel_fake.cpp), with separate 0.05 compensation (wheel_input.cpp).
 inline int16_t KeyboardSteerToAxis(float v) {
   if (v == 0.0f) return 0;
   constexpr float kSteeringDeadZone = 0.19f;
   const float ramp = std::min(std::fabs(v), 1.0f);
   return SteerToAxis(std::copysign(kSteeringDeadZone + (1.0f - kSteeringDeadZone) * std::cbrt(ramp), v));
+}
+
+struct KeyboardSteerStep { float value; int16_t axis; };
+inline KeyboardSteerStep StepKeyboardSteer(float value, int dir, float dt, const SteerParams& p, bool enabled) {
+  if (!enabled) return {0.0f, 0};
+  const float next = StepSteer(value, dir, dt, p);
+  return {next, KeyboardSteerToAxis(next)};
 }
 
 // The key steering and the pad's stick on the same axis: the larger magnitude wins (the game's own rule for two sources of one output).

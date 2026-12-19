@@ -15,6 +15,7 @@
 // stand-in ("None", rex::input::nop::NopInputDriver, always the last driver of CreateDefaultInputSystem, assigned to user 0 by
 // SharedAssignment, idle state, caps of a gamepad) answers for it. Nothing in LARecomp has to fake a pad for a keyboard player.
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -128,6 +129,7 @@ inline const MouseKey* FindMouseKeyByName(std::string_view name) {
 // ---------------------------------------------------------------------------------------------------------------------------
 struct KeySnapshot {
     std::array<uint64_t, 4> bits{};
+    std::array<uint64_t, kKeyIdCount> press_order{};
 
     bool Test(int id) const { return id > 0 && id < kKeyIdCount && ((bits[size_t(id) >> 6] >> (id & 63)) & 1u) != 0; }
     bool Any() const { return (bits[0] | bits[1] | bits[2] | bits[3]) != 0; }
@@ -146,6 +148,17 @@ struct KeySnapshot {
     }
 };
 
+template <typename Left, typename Right>
+inline int SteerDirection(const KeySnapshot& keys, const Left& left, const Right& right) {
+    uint64_t l = 0, r = 0;
+    for (int id : left) if (keys.Test(id)) l = std::max(l, keys.press_order[size_t(id)]);
+    for (int id : right) if (keys.Test(id)) r = std::max(r, keys.press_order[size_t(id)]);
+    // Events from one poll retain their order. If the same physical key is
+    // bound on both sides, left wins the otherwise indistinguishable tie.
+    if (l == 0 && r == 0) return 0;
+    return l >= r ? -1 : 1;
+}
+
 class KeyLatch {
 public:
     // ---- UI thread (window events) ----
@@ -155,6 +168,8 @@ public:
         if (!Valid(id)) return;
         const uint64_t mask = Mask(id);
         const size_t w = Word(id);
+        if (!repeat || (held_[w].load(std::memory_order_relaxed) & mask) == 0)
+            order_[size_t(id)].store(next_order_.fetch_add(1, std::memory_order_relaxed) + 1, std::memory_order_release);
         if (!repeat) {
             tapped_[w].fetch_or(mask, std::memory_order_acq_rel);
         }
@@ -167,6 +182,7 @@ public:
     // A wheel notch: no up event follows, so it is down for exactly the next poll.
     void Pulse(int id) {
         if (!Valid(id)) return;
+        order_[size_t(id)].store(next_order_.fetch_add(1, std::memory_order_relaxed) + 1, std::memory_order_release);
         tapped_[Word(id)].fetch_or(Mask(id), std::memory_order_acq_rel);
     }
     // The window lost the focus, or an overlay took the keyboard: nothing is down, nothing is waiting. (A key still held on the keyboard
@@ -187,6 +203,7 @@ public:
             const uint64_t tapped = tapped_[w].exchange(0, std::memory_order_acq_rel);
             s.bits[w] = tapped | held_[w].load(std::memory_order_acquire);
         }
+        s.ForEach([&](int id) { s.press_order[size_t(id)] = order_[size_t(id)].load(std::memory_order_acquire); });
         return s;
     }
 
@@ -200,6 +217,8 @@ private:
 
     std::array<std::atomic<uint64_t>, 4> held_{};
     std::array<std::atomic<uint64_t>, 4> tapped_{};
+    std::array<std::atomic<uint64_t>, kKeyIdCount> order_{};
+    std::atomic<uint64_t> next_order_{0};  // menu pulses may come from the game thread
 };
 
 // ---------------------------------------------------------------------------------------------------------------------------
