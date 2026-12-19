@@ -20,6 +20,7 @@
 // No game, no SDK, no window in this file.
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -768,12 +769,35 @@ enum class Button : uint8_t { Left, Right, Back, Other };
 enum class GestureEnd : uint8_t { None, Click, Drag };
 
 struct MenuIdentity { uint32_t object; bool list; };
-inline MenuIdentity GestureMenu(bool pause, uint32_t top_list, uint32_t last_list, uint32_t last_ui,
-                                uint32_t list_seq, uint32_t ui_seq) {
-    if (pause) return {top_list ? top_list : last_list, true};
-    const bool list = list_seq >= ui_seq;
-    return {list ? last_list : last_ui, list};
-}
+struct MenuCandidates { MenuIdentity items[2]{}; int count = 0; bool excluded_ui = false; };
+
+// The game thread publishes its form and rejected UI menu for both readers.
+class MenuSelector {
+public:
+    void Publish(uint32_t top_list, uint32_t gave_up_ui) {
+        state_.store((uint64_t(top_list) << 32) | gave_up_ui, std::memory_order_release);
+    }
+    MenuCandidates Select(bool pause, uint32_t last_list, uint32_t last_ui,
+                          uint32_t list_seq, uint32_t ui_seq) const {
+        const uint64_t state = state_.load(std::memory_order_acquire);
+        const uint32_t top_list = uint32_t(state >> 32), gave_up = uint32_t(state);
+        MenuCandidates result;
+        const auto add = [&](uint32_t object, bool list) {
+            if (object) result.items[result.count++] = {object, list};
+        };
+        if (pause) {
+            add(top_list ? top_list : last_list, true);
+        } else {
+            result.excluded_ui = last_ui && last_ui == gave_up;
+            if (result.excluded_ui) last_ui = 0;
+            if (list_seq >= ui_seq) { add(last_list, true); add(last_ui, false); }
+            else { add(last_ui, false); add(last_list, true); }
+        }
+        return result;
+    }
+private:
+    std::atomic<uint64_t> state_{0};
+};
 
 // Four physical pixels distinguish a deliberate drag from small hand motion on a click.
 // This is one threshold for both buttons and both axes, measured from the press position.
