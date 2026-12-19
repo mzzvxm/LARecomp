@@ -26,5 +26,7 @@ toml::table BuildDocument(toml::table settings, std::span<const Menu> menus, con
 std::string Json(const toml::table& table);
 std::string SettingsHash(const toml::table& settings);
 void WriteDocument(const std::filesystem::path& path, std::string_view json);
+// Publish over an existing catalog while its CatalogWriteGuard is held.
+void WriteGuardedDocument(const std::filesystem::path& path, std::string_view json);
 
 }  // namespace larecomp::settings_ui
