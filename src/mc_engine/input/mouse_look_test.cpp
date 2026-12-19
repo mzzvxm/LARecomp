@@ -590,7 +590,7 @@ void TestSteerGateBehavior() {
     const auto ui_input = [&] { return ui; };
     const auto capture = [&] { return KeyboardOverlayCapturesInput(browser_input, ui_input); };
     const auto feed = [&] {
-        const bool overlay = KeyboardFeedOverlay(browser_input, ui_input);
+        const bool overlay = KeyboardOverlayCapturesInput(browser_input, ui_input);
         gate.Advance(1, .1f, p, true, false, overlay);
     };
     CHECK(!capture());

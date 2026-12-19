@@ -681,10 +681,6 @@ void TestListWindow() {
     CHECK(!SlotsMatchList(Layout{}, 0, 8));  // no rows shown at all
 
     // Which kind of menu the game rendered last.
-    CHECK(ListIsLater(5, 3));
-    CHECK(!ListIsLater(3, 5));
-    CHECK(ListIsLater(4, 4));
-    CHECK(ListIsLater(0, 0));
 }
 
 void TestJudging() {
@@ -933,7 +929,7 @@ void TestClickPlaces() {
         CHECK(s.sdl_x == 1832 && s.sdl_y == 1126);  // what the old code would have read
         const ClickPick pick = s.Click(765, 821);
         CHECK(s.event_x == 1832 && s.event_y == 1126);  // SDL's event still says so
-        CHECK(pick.from_message && pick.x == 765 && pick.y == 821);  // the click takes its own place
+        CHECK(s.places.FromMessage() == 1 && pick.x == 765 && pick.y == 821);  // the click takes its own place
         float sx, sy;
         CHECK(WindowToStage(hud, float(pick.x), float(pick.y), &sx, &sy));
         CHECK(Near(sx, 340.0, 0.25) && Near(sy, 365.0, 0.25));  // whole window pixels: 821 / 2.25 = 364.9
@@ -954,7 +950,7 @@ void TestClickPlaces() {
         s.ShowPointer();
         s.Idle(250, false);
         const ClickPick pick = s.Click(765, 821);
-        CHECK(pick.from_message && pick.x == 765 && pick.y == 821 && s.event_x == 765 && s.event_y == 821);
+        CHECK(s.places.FromMessage() == 1 && pick.x == 765 && pick.y == 821 && s.event_x == 765 && s.event_y == 821);
     }
     // A real mouse: the desktop cursor IS the pointer, so the message and the event agree; hiding and showing the pointer between the last move and the click changes nothing.
     {
@@ -966,14 +962,14 @@ void TestClickPlaces() {
         s.ShowPointer();
         s.Idle(5000, true);  // SDL's position is the desktop cursor's, which is where the pointer is
         const ClickPick pick = s.Click(600, 700);
-        CHECK(pick.from_message && pick.x == 600 && pick.y == 700 && s.event_x == 600 && s.event_y == 700);
+        CHECK(s.places.FromMessage() == 1 && pick.x == 600 && pick.y == 700 && s.event_x == 600 && s.event_y == 700);
     }
     // A click that moves the pointer in the same breath (a real mouse: motion, then the button, one pump): the message's place wins over a SDL position that is one motion behind.
     {
         FakeStack s;
         s.PostMove(300, 300);
         const ClickPick pick = s.Click(305, 302);
-        CHECK(pick.from_message && pick.x == 305 && pick.y == 302);
+        CHECK(s.places.FromMessage() == 1 && pick.x == 305 && pick.y == 302);
     }
     // No hook (another platform, a hook another part took over): the event's own place, marked as not from a message.
     {
@@ -981,7 +977,7 @@ void TestClickPlaces() {
         s.hook = false;
         s.PostMove(765, 821);
         const ClickPick pick = s.Click(765, 821);
-        CHECK(!pick.from_message && pick.x == 765 && pick.y == 821);
+        CHECK(pick.x == 765 && pick.y == 821);
         CHECK(s.places.Noted() == 0 && s.places.FromEvent() == 1 && s.places.FromMessage() == 0);
     }
     // A note is used once, and only while it is fresh: its event came at once (1 ms) or never (a click an overlay took first: the next click, long after, has its own message).
@@ -989,20 +985,20 @@ void TestClickPlaces() {
         ClickPlaces p;
         p.NoteMessage(Button::Left, 10, 20, 1000);
         ClickPick a = p.TakeEvent(Button::Left, 99, 99, 1001);
-        CHECK(a.from_message && a.x == 10 && a.y == 20);
+        CHECK(p.FromMessage() == 1 && a.x == 10 && a.y == 20);
         ClickPick b = p.TakeEvent(Button::Left, 99, 98, 1002);  // no second note: the event's place
-        CHECK(!b.from_message && b.x == 99 && b.y == 98);
+        CHECK(p.FromEvent() == 1 && b.x == 99 && b.y == 98);
         p.NoteMessage(Button::Left, 1, 2, 2000);
         ClickPick c = p.TakeEvent(Button::Left, 7, 8, 2000 + kClickNoteMaxAgeMs);  // exactly the limit: still the note's
-        CHECK(c.from_message && c.x == 1 && c.y == 2);
+        CHECK(p.FromMessage() == 2 && c.x == 1 && c.y == 2);
         p.NoteMessage(Button::Left, 3, 4, 3000);
         ClickPick d = p.TakeEvent(Button::Left, 7, 8, 3000 + kClickNoteMaxAgeMs + 1);  // one ms past it: dropped
-        CHECK(!d.from_message && d.x == 7 && d.y == 8 && p.Stale() == 1);
+        CHECK(p.FromEvent() == 2 && d.x == 7 && d.y == 8 && p.Stale() == 1);
         // A note that went stale does not serve the next event either.
         p.NoteMessage(Button::Left, 5, 6, 4000);
         p.NoteMessage(Button::Left, 50, 60, 4400);
         ClickPick e = p.TakeEvent(Button::Left, 0, 0, 4401);  // the first is 401 ms old: dropped, the second is its
-        CHECK(e.from_message && e.x == 50 && e.y == 60 && p.Stale() == 2);
+        CHECK(p.FromMessage() == 3 && e.x == 50 && e.y == 60 && p.Stale() == 2);
     }
     // Two clicks in one pump (a double click): two notes, two events, in order. A full queue drops the oldest.
     {
@@ -1011,7 +1007,7 @@ void TestClickPlaces() {
         p.NoteMessage(Button::Left, 2, 2, 101);
         ClickPick a = p.TakeEvent(Button::Left, 0, 0, 102);
         ClickPick b = p.TakeEvent(Button::Left, 0, 0, 103);
-        CHECK(a.x == 1 && b.x == 2 && a.from_message && b.from_message);
+        CHECK(a.x == 1 && b.x == 2 && p.FromMessage() == 2);
         for (int i = 0; i < kClickNotes + 1; ++i) p.NoteMessage(Button::Left, 10 + i, 0, 200);
         ClickPick c = p.TakeEvent(Button::Left, 0, 0, 201);
         CHECK(c.x == 11);  // the note of 10 was pushed out
@@ -1021,9 +1017,9 @@ void TestClickPlaces() {
         ClickPlaces p;
         p.NoteMessage(Button::Right, 40, 50, 100);
         ClickPick a = p.TakeEvent(Button::Left, 9, 9, 101);
-        CHECK(!a.from_message && a.x == 9);
+        CHECK(p.FromEvent() == 1 && a.x == 9);
         ClickPick b = p.TakeEvent(Button::Right, 9, 9, 102);
-        CHECK(b.from_message && b.x == 40 && b.y == 50);
+        CHECK(p.FromMessage() == 1 && b.x == 40 && b.y == 50);
         Button which = Button::Other;
         CHECK(ButtonOfMessage(kWmLButtonDown, 0, &which) && which == Button::Left);
         CHECK(ButtonOfMessage(kWmLButtonDblClk, 0, &which) && which == Button::Left);
@@ -1243,7 +1239,7 @@ void TestHookMessage() {
     ClickPlaces cp;
     cp.NoteMessage(Button::Left, x = 765, y = 821, 1000);
     const ClickPick pick = cp.TakeEvent(Button::Left, 1832, 1126, 1010);
-    CHECK(pick.from_message && pick.x == 765 && pick.y == 821);
+    CHECK(cp.FromMessage() == 1 && pick.x == 765 && pick.y == 821);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------

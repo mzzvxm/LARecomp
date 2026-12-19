@@ -206,7 +206,6 @@ uint64_t MenuSelectionHint() {
 // a second thread that pumps SDL.
 std::mutex g_places_mutex;
 mm::ClickPlaces g_places;
-std::atomic<uint32_t> g_hook_buttons{0};  // button-down messages the hook saw: 0 with clicks arriving = the hook is not installed or was replaced (always 0 off Windows)
 
 mm::Button ButtonOfEvent(rex::MouseButton b) {
     switch (b) {
@@ -250,7 +249,6 @@ void NoteQueuedMessage(const MSG* msg) {
                 std::lock_guard<std::mutex> lock(g_places_mutex);
                 g_places.NoteMessage(b, x, y, NowMs());
             }
-            g_hook_buttons.fetch_add(1, std::memory_order_relaxed);
             const char* what = b == mm::Button::Left ? "WM_LBUTTONDOWN" : (b == mm::Button::Right ? "WM_RBUTTONDOWN" : "WM_XBUTTONDOWN");
             if (!g_hook_seen_button.exchange(true, std::memory_order_relaxed)) MC_INFO("[menu-mouse] message hook: the first button-down message is {} at client ({}, {})", what, x, y);
             if (larecomp::settings::menu_mouse_dump_new.Get()) HookLog(what, msg, true, x, y);
