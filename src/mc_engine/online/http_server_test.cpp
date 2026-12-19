@@ -30,8 +30,17 @@ static void Close(Socket s) { close(s); }
 
 static std::atomic<bool> g_tcp_nodelay_seen{false};
 
-static Socket Connect(uint16_t port) {
+static Socket Connect(uint16_t port, uint32_t source = 0) {
   Socket s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (source) {
+    sockaddr_in local{};
+    local.sin_family = AF_INET;
+    local.sin_addr.s_addr = htonl(source);
+    if (s == kInvalid || bind(s, reinterpret_cast<sockaddr*>(&local), sizeof(local)) != 0) {
+      if (s != kInvalid) Close(s);
+      return kInvalid;
+    }
+  }
   sockaddr_in a{};
   a.sin_family = AF_INET; a.sin_port = htons(port); a.sin_addr.s_addr = htonl(0x7f000001);
   if (s == kInvalid || connect(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0) {
@@ -62,6 +71,45 @@ static std::string Read(Socket s, int seconds) {
     result.append(data, n);
   }
   return result;
+}
+
+static bool PromptReject() {
+  Socket probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in local{}; local.sin_family = AF_INET; local.sin_addr.s_addr = htonl(0x7f000001);
+  if (probe == kInvalid || bind(probe, reinterpret_cast<sockaddr*>(&local), sizeof(local)) != 0) return false;
+  socklen_t len = sizeof(local);
+  if (getsockname(probe, reinterpret_cast<sockaddr*>(&local), &len) != 0) return false;
+  const uint16_t port = ntohs(local.sin_port);
+  Close(probe);
+  std::atomic<bool> stop{false};
+  std::string error;
+  std::thread server([&] {
+    rmr::net::Serve(port, [](const auto&, auto&) {}, stop, &error, 0x7f000001, 1, 3000);
+  });
+  Socket held = kInvalid;
+  for (int i = 0; i < 100 && held == kInvalid; ++i) {
+    held = Connect(port);
+    if (held == kInvalid) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  if (held != kInvalid) Send(held, "GET / HTTP/1.1\r\n");
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  const auto start = std::chrono::steady_clock::now();
+  std::vector<Socket> over;
+  for (int i = 0; i < 10; ++i) {
+    Socket s = Connect(port);
+    if (s != kInvalid) over.push_back(s);
+  }
+  Socket other = Connect(port, 0x7f000002);
+  bool ok = held != kInvalid && over.size() == 10 && other != kInvalid &&
+            Send(other, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n") &&
+            Read(other, 3).find(" 200 ") != std::string::npos &&
+            std::chrono::steady_clock::now() - start < std::chrono::milliseconds(1200);
+  if (other != kInvalid) Close(other);
+  for (Socket s : over) Close(s);
+  if (held != kInvalid) Close(held);
+  stop = true;
+  server.join();
+  return ok && error.empty();
 }
 
 static bool QueueCheck(bool check_deadline) {
@@ -139,6 +187,7 @@ int main() {
   };
   check(rmr::net::kServerReadTimeoutMs > rmr::net::kIoTimeoutMs,
         "server read deadline exceeds the game client timeout");
+  check(PromptReject(), "silent rejected peers do not delay another address");
   check(QueueCheck(true), "read deadline starts when a worker takes the connection");
   check(g_tcp_nodelay_seen, "accepted HTTP sockets use TCP_NODELAY");
   check(QueueCheck(false), "a connection left in the queue receives HTTP 503");
