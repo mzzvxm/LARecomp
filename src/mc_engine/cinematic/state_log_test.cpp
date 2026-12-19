@@ -105,6 +105,7 @@ Sample Parked(uint64_t tick) {
                          0.474356323f,  0.0369452015f, -0.879557371f,  0.0f,   819.610535f,   17.5570717f,  -808.407166f,  1.0f};
     std::memcpy(s.p_m, m, sizeof m);
     s.p_speed = 0.00022f;
+    s.p_steer = -0.375f;
     s.cam_ok = true;
     const float c[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 815.5f, 19.0f, -800.25f, 1};
     std::memcpy(s.cam, c, sizeof c);
@@ -116,13 +117,13 @@ Sample Parked(uint64_t tick) {
 void TestColumns() {
     const std::vector<std::string> names = ColumnNames();
     constexpr size_t wheels = 2 + 4 * 4;
-    const size_t want = 4 + 2 + 8 + 21 + 15 + 4 + wheels + 13 + 1 + 6 * (14 + wheels) + 2 + 6;
+    const size_t want = 4 + 2 + 8 + 21 + 16 + 4 + wheels + 13 + 1 + 6 * (14 + wheels) + 2 + 6;
     Check(names.size() == want, "the column count is " + std::to_string(want) + " (got " + std::to_string(names.size()) + ")");
     std::set<std::string> unique(names.begin(), names.end());
     Check(unique.size() == names.size(), "every column name is unique");
     Check(names.front() == "tick" && names[1] == "mark" && names[2] == "wall_ms", "the file starts tick, mark, wall_ms (take_diff.py's meta columns)");
     Check(names.back() == "chain" && names[names.size() - 2] == "hash", "the file ends hash, chain");
-    for (const char* n : {"p_m0", "p_m12", "p_m13", "p_m14", "p_speed", "cam_m12", "c0_id", "c5_m14", "n_cars", "rng", "scene_t", "frame_ctr", "steady_us", "peers",
+    for (const char* n : {"p_m0", "p_m12", "p_m13", "p_m14", "p_speed", "p_steer", "cam_m12", "c0_id", "c5_m14", "n_cars", "rng", "scene_t", "frame_ctr", "steady_us", "peers",
                           "traffic_count", "traffic_positions", "ped_count", "ped_positions"}) {
         Check(unique.count(n) == 1, std::string("column ") + n + " exists");
     }
@@ -196,6 +197,7 @@ void TestRow() {
         Check(back == s.p_m[i], name + " reads back as the same float");
     }
     Check(std::strtof(Field(row, "p_speed").c_str(), nullptr) == s.p_speed, "p_speed reads back as the same float");
+    Check(std::strtof(Field(row, "p_steer").c_str(), nullptr) == s.p_steer, "p_steer reads back as the same float");
     Check(std::strtof(Field(row, "dt").c_str(), nullptr) == s.dt, "dt reads back as the same float");
     Check(std::strtof(Field(row, "cam_m14").c_str(), nullptr) == s.cam[14], "cam_m14 reads back as the same float");
     // the padding (1e19, -1e30) is in no field
@@ -290,6 +292,7 @@ void TestHashes() {
     t.lost = 3;
     t.p_m[3] = 5.0f;  // padding
     t.p_m[7] = 6.0f;
+    t.p_steer = 0.25f;  // diagnostic only; keep existing player hashes
     const std::string rb = RowText(t, &b);
     CheckEq(Field(rb, "hash"), Field(ra, "hash"), "the hash leaves out the clocks, the generator, the scene clock, the wall time and the padding");
     CheckEq(Field(rb, "chain"), Field(ra, "chain"), "so the chains agree too");
