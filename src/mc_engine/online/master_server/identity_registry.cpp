@@ -25,6 +25,15 @@ constexpr int kRecoverPerIpPerHour = 10;
 constexpr int kRecoverPerNickPerHour = 5;
 constexpr int kRegistrationsPerIpPerDay = 3;
 
+#ifndef _WIN32
+const char* KeyFileProblem(const struct stat& info) {
+    if (S_ISLNK(info.st_mode)) return "symbolic link";
+    if (!S_ISREG(info.st_mode)) return "not a regular file";
+    if (info.st_uid != geteuid()) return "owned by another user";
+    return nullptr;
+}
+#endif
+
 std::string Field(const std::map<std::string, std::string>& f, const char* k) {
     auto it = f.find(k);
     return it == f.end() ? std::string() : it->second;
@@ -73,10 +82,8 @@ bool Registry::Open(const RegistryConfig& config, std::string* error) {
 #ifndef _WIN32
         struct stat key_info{};
         if (lstat(path.c_str(), &key_info) == 0) {
-            if (S_ISLNK(key_info.st_mode) || !S_ISREG(key_info.st_mode) || key_info.st_uid != geteuid()) {
-                if (error) *error = "cannot protect " + path.string() +
-                    (S_ISLNK(key_info.st_mode) ? ": symbolic link" :
-                     !S_ISREG(key_info.st_mode) ? ": not a regular file" : ": owned by another user");
+            if (const char* problem = KeyFileProblem(key_info)) {
+                if (error) *error = "cannot protect " + path.string() + ": " + problem;
                 return false;
             }
         } else if (errno != ENOENT) {
@@ -91,9 +98,16 @@ bool Registry::Open(const RegistryConfig& config, std::string* error) {
         if (exists && in && (in >> hex) && FromHex(hex, seed, sizeof(seed))) {
 #ifndef _WIN32
             struct stat info{};
-            if (lstat(path.c_str(), &info) != 0 || !S_ISREG(info.st_mode) || info.st_uid != geteuid() ||
-                chmod(path.c_str(), 0600) != 0) {
-                if (error) *error = "cannot protect " + path.string();
+            if (lstat(path.c_str(), &info) != 0) {
+                if (error) *error = "cannot inspect " + path.string();
+                return false;
+            }
+            if (const char* problem = KeyFileProblem(info)) {
+                if (error) *error = "cannot protect " + path.string() + ": " + problem;
+                return false;
+            }
+            if (chmod(path.c_str(), 0600) != 0) {
+                if (error) *error = "cannot protect " + path.string() + ": cannot set owner-only permissions";
                 return false;
             }
 #endif
