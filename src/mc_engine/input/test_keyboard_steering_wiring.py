@@ -196,7 +196,12 @@ int main() {
         source, exe = Path(temp) / 'wiring.cpp', Path(temp) / 'wiring.exe'
         source.write_text(''.join(parts), encoding='utf-8', newline='\n')
         compiler = os.environ.get('CXX', 'c++')
-        subprocess.run([compiler, '-std=c++20', '-O0', *(['-static'] if os.name == 'nt' else []), '-I', str(ROOT / 'src'), str(source), '-o', str(exe)], check=True)
+        if Path(compiler).name.lower() in ('cl', 'cl.exe', 'clang-cl', 'clang-cl.exe'):
+            command = [compiler, '/nologo', '/std:c++20', '/EHsc', '/I' + str(ROOT / 'src'), str(source), '/Fe:' + str(exe)]
+        else:
+            static = os.name == 'nt' and os.environ.get('LARECOMP_WIRING_MSVC') != '1'
+            command = [compiler, '-std=c++20', '-O0', *(['-static'] if static else []), '-I', str(ROOT / 'src'), str(source), '-o', str(exe)]
+        subprocess.run(command, check=True)
         return subprocess.run([str(exe)], check=False).returncode
 
 
