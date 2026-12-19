@@ -24,6 +24,7 @@
 #include "car_frame.h"
 #include "car_model_rt_rules.h"
 #include "car_rt_instances_rules.h"
+#include "city_rt_pane_rules.h"
 
 namespace mcla::gpu {
 
@@ -92,6 +93,7 @@ class CarRtInstances {
   car_rt_instances::List list_;
   std::vector<car_rt_instances::OtherCar> merged_cars_;    // the frame's cars and the remembered ones, for Build
   std::vector<car_rt_instances::OtherDraw> merged_draws_;
+  car_rt_instances::FrameParts frame_parts_;                // the player's parts, for the frame of its box (Build)
   Window window_;
   Work window_work_;
   bool started_ = false;

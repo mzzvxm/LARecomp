@@ -325,6 +325,7 @@ class GPUSettings final : public rex::SettingOwner {
   REX_SETTING(bool, mcla_gpu_city_rt_fixed_selection, true, "Use fixed city ray tracing build limits and charge sectors by their triangle count. Changing this refills the city streaming ring. Live.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_gpu_city_rt_car_coverage, true, "Trace city sun shadows on vehicles and include cars within 150 metres of the camera in the ray tracing scene. Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_city_rt_window_rule, true, "Leave the player's cabin, seen through its windows, out of the city sun shadows' trace: the glass is drawn without depth, so tracing the cabin puts the roof's and the buildings' edges on the windows. Off traces it as before, to compare. Live.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_gpu_city_rt_compaction, true, "Compact static city ray tracing structures to save memory. Changes apply to future compaction work. Start a fresh session for a memory comparison.", rex::kDebugOnly);
   REX_SETTING(bool, mcla_gpu_rt_tlas_reuse, true, "Reuse the frame slot's ray tracing top level when its ordered instances and bottom level generations match. Live.", rex::kDebugOnly);
@@ -2238,6 +2239,7 @@ constinit inline auto& mcla_gpu_city_rt_build_budget = g_gpu.mcla_gpu_city_rt_bu
 constinit inline auto& mcla_gpu_city_rt_distance_view = g_gpu.mcla_gpu_city_rt_distance_view;
 constinit inline auto& mcla_gpu_city_rt_fixed_selection = g_gpu.mcla_gpu_city_rt_fixed_selection;
 constinit inline auto& mcla_gpu_city_rt_car_coverage = g_gpu.mcla_gpu_city_rt_car_coverage;
+constinit inline auto& mcla_gpu_city_rt_window_rule = g_gpu.mcla_gpu_city_rt_window_rule;
 constinit inline auto& mcla_gpu_city_rt_compaction = g_gpu.mcla_gpu_city_rt_compaction;
 constinit inline auto& mcla_gpu_rt_tlas_reuse = g_gpu.mcla_gpu_rt_tlas_reuse;
 constinit inline auto& mcla_gpu_rt_tlas_fast_build = g_gpu.mcla_gpu_rt_tlas_fast_build;

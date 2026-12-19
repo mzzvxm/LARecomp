@@ -685,6 +685,8 @@ void TestShaderParity(const std::string& folder) {
   Check(ctext.find(mask) != std::string::npos, "the include's others mask is the header's");
   std::snprintf(mask, sizeof(mask), "CAR_RT_FLAG_AFTER_WORLD 0x%03X", rr::kFlagAfterWorld);
   Check(ctext.find(mask) != std::string::npos, "the include's after-world flag is the header's");
+  std::snprintf(mask, sizeof(mask), "CAR_RT_FLAG_SEE_THROUGH 0x%03X", rr::kFlagSeeThrough);
+  Check(ctext.find(mask) != std::string::npos, "the include's see-through flag is the header's (hlsl/city_rt_pane.hlsli and the glass passes read it)");
 }
 
 // What the build says about the ray query shaders (src/gpu/CMakeLists.txt): every HLSL source that traces with RayQuery is built through
