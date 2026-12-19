@@ -165,6 +165,24 @@ void DecodeChecks() {
   FakeMem mem;
   Layout l;
   LayOut(mem, l);
+  constexpr uint32_t player_ptr = 0x40004000u;
+  mem.u32[player_ptr] = kSelf;
+  mem.u8[kSelf + nl::kThisHidden] = 1;
+  const auto visibility = [&](bool wanted, int rig, uint32_t object, uint8_t hidden) {
+    return nl::CockpitLampVisibility(mem, object, player_ptr, wanted, hidden, [rig] { return rig; });
+  };
+  Check(visibility(true, 1, kSelf, 1) == 0, "the hook allows the player's cockpit lamp update");
+  Check(visibility(false, 1, kSelf, 1) == 1, "the hook respects disabled neon");
+  Check(visibility(true, 2, kSelf, 1) == 1, "the hook respects another camera rig");
+  Check(visibility(true, 1, kRecord, 1) == 1, "the hook leaves another car hidden");
+  Check(visibility(true, 1, kSelf, 0) == 0, "the hook leaves a visible car visible");
+  Check(mem.U8(kSelf + nl::kThisHidden) == 1, "the guest visibility byte stays hidden for its later native lamp submission check");
+  int camera_reads = 0;
+  nl::CockpitLampVisibility(mem, kSelf, player_ptr, false, 1, [&] { ++camera_reads; return 1; });
+  Check(camera_reads == 0, "disabled neon does not read the camera rig");
+  mem.f32[kCfg + nl::kCfgIntensity] = 0.0f;
+  Check(visibility(true, 1, kSelf, 1) == 1, "the hook skips an unconfigured neon");
+  mem.f32[kCfg + nl::kCfgIntensity] = l.intensity;
   nl::NeonCar car;
   Check(nl::ReadNeonCar(mem, kSelf, 0, &car), "the effect object decodes");
   Check(car.object == kSelf && car.record == kRecord && car.on && !car.player, "the object, the record, the enable byte; no player without a player's vehicle");
