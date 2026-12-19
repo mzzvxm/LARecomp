@@ -428,6 +428,34 @@ void TestFailedSettlement() {
           "save failure: retry preserves the winner's prize");
 }
 
+void TestDamagedFiles() {
+  Scratch s("damaged");
+  const Definition week = WeekAround(700, 20, Now());
+  const std::string weeks = "700 20 " + std::to_string(week.starts) + " " + std::to_string(week.ends) +
+      " 0 0 0 2\n";
+  std::ostringstream old_awards;
+  old_awards << std::hex << OwnerOf(1) << " " << std::dec << kRewardAudiR8 << "\n";
+  WriteFile(s.rmr() / "tournament_weeks.txt", "damaged\n");
+  WriteFile(s.rmr() / "tournament_weeks.txt.bak", weeks);
+  WriteFile(s.rmr() / "tournament_awards.txt", "damaged\n");
+  WriteFile(s.rmr() / "tournament_awards.txt.bak", old_awards.str());
+  Awards awards(s.rmr());
+  CheckEq(awards.RewardsFor(OwnerOf(1), week.starts, nullptr), kRewardAudiR8,
+          "damaged: rewards load from the backup");
+  awards.NoteServed(week);
+  Check(ReadFile(s.rmr() / "tournament_weeks.txt") == weeks &&
+        ReadFile(s.rmr() / "tournament_awards.txt") == old_awards.str(),
+        "damaged: both previous files are restored");
+
+  WriteFile(s.rmr() / "tournament_weeks.txt", "damaged\n");
+  WriteFile(s.rmr() / "tournament_weeks.txt.bak", "also damaged\n");
+  Awards unreadable(s.rmr());
+  unreadable.NoteServed(week);
+  Check(ReadFile(s.rmr() / "tournament_weeks.txt") == "damaged\n" &&
+        ReadFile(s.rmr() / "tournament_weeks.txt.bak") == "also damaged\n",
+        "damaged: two unreadable copies are not overwritten");
+}
+
 }  // namespace
 
 int main() {
@@ -437,6 +465,7 @@ int main() {
   TestNextWeekSettlesFirst();
   TestEmptyAndOpenWeeks();
   TestFailedSettlement();
+  TestDamagedFiles();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;
 }
