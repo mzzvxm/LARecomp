@@ -32,7 +32,8 @@ enum ActionId {
     // their default in the log, put their launch arguments on the clipboard, put them back to their
     // default, open the settings panel (F4) and the telemetry card (F3).
     kActionDebugShowChanged, kActionDebugCopyArgs, kActionDebugReset,
-    kActionDebugOpenSettings, kActionDebugTelemetry
+    kActionDebugOpenSettings, kActionDebugTelemetry,
+    kActionKeyboardPage
 };
 
 // Which renderer a row belongs to. The renderer is a restart-only choice, so

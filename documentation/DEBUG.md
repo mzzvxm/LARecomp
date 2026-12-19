@@ -2,6 +2,8 @@
 
 Notes for testers and contributors. The DEBUG menu of the pause menu stays hidden until someone unlocks it on purpose, and the pause menu, the launcher's normal pages and the README do not mention it. The function-key menus (F2, F4, F9, F10, F11) are not part of it: they work for everyone.
 
+The Keyboard and Mouse page can show `(?)` for a long unsupported key name and `?` for a supported name without a short form. Different keys can therefore look alike in a narrow cell; the full name remains in the slot list.
+
 ---
 
 ## Unlock

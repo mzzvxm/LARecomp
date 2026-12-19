@@ -40,11 +40,14 @@ struct FormHandler {
 // `rows` rows. Both keys must resolve already: the constructor looks each one
 // up once. 0 on failure.
 uint32_t CreateListForm(const char* title_key, const char* desc_key, int rows,
-                        const FormHandler& handler);
+                        const FormHandler& handler, int columns = 1);
 
 // Appends a row object (any of the game's row classes) to the form's list.
 // False when the list is full.
 bool AddFormRow(uint32_t form, uint32_t row);
+// Use a native string-table source for the list's columns. The source and
+// blank header key live for the life of the form.
+bool SetFormTable(uint32_t form, uint32_t source, const char* header_key, int columns);
 
 uint32_t FormList(uint32_t form);    // its mcListViewFixed (form+672)
 int FormSelectedRow(uint32_t form);  // the highlighted row, -1 for none
@@ -53,6 +56,10 @@ int FormScroll(uint32_t form);       // first row on screen
 // vfunc+0xB8, sub_8262FD20: TransitionLevel 1). The form's own render would
 // ask for TransitionLevel 0 -- the full transition, a fade out and in.
 void RefreshFormList(uint32_t form);
+// Restrict the visible/keyboard-selectable rows without discarding their objects.
+bool SetFormRowCount(uint32_t form, int count);
+// Refresh the description label after its string-table value changes.
+void RefreshFormDescription(uint32_t form);
 
 // Opens `form` on top of `from` -- PauseForm() for a first level, another form
 // for a nested one. No-op when it is open already.
