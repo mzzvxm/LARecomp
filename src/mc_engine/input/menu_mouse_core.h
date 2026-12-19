@@ -721,15 +721,17 @@ struct PendingClick {
     int row = -1;
     Act act = Act::None;
     int ticks = 0;
+    uint64_t context = 0;
 };
 inline constexpr int kPendingClickTicks = 30;
 
-inline PendingClick StartPending(const ClickPlan& plan) {
+inline PendingClick StartPending(const ClickPlan& plan, uint64_t context) {
     PendingClick p;
     p.active = true;
     p.row = plan.row;
     p.act = plan.act;
     p.ticks = kPendingClickTicks;
+    p.context = context;
     return p;
 }
 
@@ -764,7 +766,7 @@ inline Act StepPending(PendingClick& p, int selected, bool* done) {
 // WM_LBUTTONDOWN carries the click's own client position. The click takes its place from its own message: the window's message hook
 // (menu_mouse.cpp, a WH_GETMESSAGE hook on the UI thread: it sees the message before SDL does; SDL_SetWindowsMessageHook did not work, the exe has its own copy of SDL) notes the position of every button-down message, and the button-down event the listener gets
 // afterwards takes the oldest note of that button that is still fresh. No fresh note (a platform with no message hook, raw mouse input, a hook another part took over): the event's own place.
-enum class Button : uint8_t { Left, Right, Back, Other };
+enum class Button : uint8_t { Left, Right, Back, Wheel, Other };
 
 enum class GestureEnd : uint8_t { None, Click, Drag };
 
@@ -804,7 +806,10 @@ private:
 class ButtonGestures {
 public:
     struct Position { int32_t x, y; };
-    struct Clicks { int left = 0, right = 0; std::vector<Position> left_positions; };
+    struct Event { Button button = Button::Other; int32_t x = 0, y = 0; int units = 0; };
+    struct Clicks { int left = 0, right = 0; std::vector<Position> left_positions; std::vector<Event> events; };
+    void Back(uint64_t context) { if (context) clicks_.push_back({context, Button::Back, 0, 0, 0}); }
+    void Scroll(uint64_t context, int units) { if (context && units) clicks_.push_back({context, Button::Wheel, 0, 0, units}); }
     void Down(Button button, int32_t x, int32_t y, uint64_t context) {
         const int i = Index(button);
         if (i >= 0 && context && !state_[i].down) state_[i] = State{x, y, true, false, context};
@@ -821,7 +826,7 @@ public:
         const int i = Index(button);
         if (i < 0 || !state_[i].down) return GestureEnd::None;
         const GestureEnd result = state_[i].context != context ? GestureEnd::None : (state_[i].drag ? GestureEnd::Drag : GestureEnd::Click);
-        if (result == GestureEnd::Click) clicks_.push_back({context, button, state_[i].x, state_[i].y});
+        if (result == GestureEnd::Click) clicks_.push_back({context, button, state_[i].x, state_[i].y, 0});
         state_[i] = State{};
         return result;
     }
@@ -832,6 +837,7 @@ public:
             if (context && click.context == context) {
                 if (click.button == Button::Left) { ++result.left; result.left_positions.push_back({click.x, click.y}); }
                 if (click.button == Button::Right) ++result.right;
+                result.events.push_back({click.button, click.x, click.y, click.units});
             }
         }
         clicks_.clear();
@@ -843,7 +849,7 @@ public:
 
 private:
     struct State { int32_t x = 0, y = 0; bool down = false, drag = false; uint64_t context = 0; };
-    struct Click { uint64_t context; Button button; int32_t x, y; };
+    struct Click { uint64_t context; Button button; int32_t x, y; int units; };
     void KeepContext(uint64_t context) { for (auto& s : state_) if (s.down && s.context != context) s = State{}; }
     static int Index(Button b) { return b == Button::Left ? 0 : b == Button::Right ? 1 : -1; }
     State state_[2];
@@ -857,21 +863,31 @@ class ClickPositionQueue {
 public:
     void Add(uint64_t context, const std::vector<ButtonGestures::Position>& positions) {
         Sync(context);
-        if (context) positions_.insert(positions_.end(), positions.begin(), positions.end());
+        if (context) for (auto p : positions) events_.push_back({Button::Left, p.x, p.y, 0});
+    }
+    void AddEvents(uint64_t context, const std::vector<ButtonGestures::Event>& events) {
+        Sync(context);
+        if (context) events_.insert(events_.end(), events.begin(), events.end());
     }
     bool Take(uint64_t context, bool ready, ButtonGestures::Position* position) {
-        Sync(context);
-        if (!ready || positions_.empty() || !position) return false;
-        *position = positions_.front();
-        positions_.erase(positions_.begin());
+        ButtonGestures::Event event;
+        if (!position || !TakeEvent(context, ready, &event)) return false;
+        *position = {event.x, event.y};
         return true;
     }
-    bool Pending() const { return !positions_.empty(); }
-    void Clear() { positions_.clear(); context_ = 0; }
+    bool TakeEvent(uint64_t context, bool ready, ButtonGestures::Event* event) {
+        Sync(context);
+        if (!ready || events_.empty() || !event) return false;
+        *event = events_.front();
+        events_.erase(events_.begin());
+        return true;
+    }
+    bool Pending() const { return !events_.empty(); }
+    void Clear() { events_.clear(); context_ = 0; }
 private:
     void Sync(uint64_t context) { if (context != context_) { Clear(); context_ = context; } }
     uint64_t context_ = 0;
-    std::vector<ButtonGestures::Position> positions_;
+    std::vector<ButtonGestures::Event> events_;
 };
 
 inline constexpr int kButtonCount = 4;

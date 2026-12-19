@@ -147,15 +147,13 @@ void PlayScrollSound(const uint8_t* b, bool up) {
 
 // ── the window's mouse events (UI thread) -> atomics ────────────────────
 
-// The wheel's detent in the units of g_wheel_units and of the wheel accumulator. 0.10 gave integer wheel units (MouseEvent::kScrollPerDetent, 120 on Windows); 0.11 gives detents, fractional
+// The wheel's detent in the units of the wheel accumulator. 0.10 gave integer wheel units (MouseEvent::kScrollPerDetent, 120 on Windows); 0.11 gives detents, fractional
 // for a smooth wheel, so the sum keeps the old units (the same constant as map_mouse.cpp's).
 constexpr int32_t kScrollPerDetent = 120;
 
 std::atomic<uint64_t> g_pos{0};          // the last pointer position, window pixels, x in the high half
 std::atomic<uint64_t> g_move_seq{0};     // bumped by every motion event
 std::atomic<uint64_t> g_motion_pos{0};   // the pointer at the last MOTION event
-std::atomic<uint32_t> g_back_downs{0};   // the back button (X1)
-std::atomic<int32_t> g_wheel_units{0};
 std::atomic<bool> g_listener_attached{false};
 std::atomic<bool> g_wants_pointer{false};
 std::atomic<bool> g_dragging{false};
@@ -334,12 +332,9 @@ void OnInput(rex::InputEvent& e) {
             {
                 std::lock_guard<std::mutex> lock(g_gesture_mutex);
                 g_gestures.Down(button, pick.x, pick.y, context);
+                if (button == mm::Button::Back) g_gestures.Back(context);
                 g_holding.store(g_gestures.Holding(), std::memory_order_relaxed);
                 if (button == mm::Button::Left || button == mm::Button::Right) g_press_seq.fetch_add(1, std::memory_order_relaxed);
-            }
-            switch (button) {
-                case mm::Button::Back: g_back_downs.fetch_add(1, std::memory_order_relaxed); break;
-                default: break;
             }
             break;
         }
@@ -364,7 +359,8 @@ void OnInput(rex::InputEvent& e) {
         case Type::kWheel: {
             // CHECK: scroll_y is positive away from the player (wheel up), as MouseEvent::scroll_y was: the highlight moves up on a wheel turned up (map_mouse.cpp reads it the same way).
             const int32_t units = int32_t(std::lround(e.scroll_y * float(kScrollPerDetent)));
-            if (units) g_wheel_units.fetch_add(units, std::memory_order_relaxed);
+            std::lock_guard<std::mutex> lock(g_gesture_mutex);
+            g_gestures.Scroll(MenuGestureContext(), units);
             break;
         }
         default: break;
@@ -436,11 +432,11 @@ struct State {
     uint64_t tick = 0;
     uint64_t last_move_seq = 0;
     uint64_t last_press_seq = 0;
-    uint32_t last_back = 0;
     mm::WheelAccum wheel{int(kScrollPerDetent), 6};
     mm::PressPacer pacer{2};
     mm::PendingClick pending;
     mm::ClickPositionQueue click_positions;
+    uint64_t input_context = 0;
     mm::WalkWatch walk{8};
     mm::GarageTracker garage;          // which UIMenu is the garage's first menu (mm::GarageTracker)
     int walk_target = -1;
@@ -1260,10 +1256,27 @@ void ResetWork() {
     g_state.queued = 0;
     g_state.pending = mm::PendingClick{};
     g_state.click_positions.Clear();
+    g_state.input_context = 0;
     g_state.walk_target = -1;
     g_state.walk.Reset();
     g_state.wheel.Clear();
     g_state.pacer.Reset();
+}
+
+void AddMenuInput(State& s, uint64_t context, const mm::ButtonGestures::Clicks& clicks) {
+    if (s.input_context != context || (s.pending.active && s.pending.context != context)) {
+        s.pending = {};
+        s.queued = 0;
+        s.wheel.Clear();
+        s.walk_target = -1;
+        s.walk.Reset();
+    }
+    s.input_context = context;
+    s.click_positions.AddEvents(context, clicks.events);
+}
+
+bool TakeMenuInput(State& s, uint64_t context, mm::ButtonGestures::Event* event) {
+    return s.click_positions.TakeEvent(context, !s.pending.active && s.queued == 0 && !s.wheel.HasStep(), event);
 }
 
 // ── the tick ────────────────────────────────────────────────────────────
@@ -1580,7 +1593,6 @@ void Tick(uint8_t* b) {
         s.walk_target = -1;
         s.walk.Reset();
     }
-    const uint32_t backs = g_back_downs.load(std::memory_order_relaxed);
     g_menu_selector.Publish(PauseMenuTopOurList(), s.gave_up_obj);
     const uint64_t click_context = MenuGestureContext();
     mm::ButtonGestures::Clicks clicks;
@@ -1591,9 +1603,6 @@ void Tick(uint8_t* b) {
         g_holding.store(g_gestures.Holding(), std::memory_order_relaxed);
     }
     const int left_clicks = clicks.left;
-    const int right_clicks = clicks.right + int(backs - s.last_back);
-    s.last_back = backs;
-    const int wheel_units = g_wheel_units.exchange(0, std::memory_order_relaxed);
 
     const bool setting = larecomp::settings::menu_mouse.Get();
     const bool kbm_active = larecomp::input::ActiveInput() == larecomp::input::InputDevice::KeyboardMouse;
@@ -1625,13 +1634,12 @@ void Tick(uint8_t* b) {
         return;
     }
 
-    s.click_positions.Add(click_context, clicks.left_positions);
-    s.wheel.Add(wheel_units);
+    AddMenuInput(s, click_context, clicks);
     const bool dump = larecomp::settings::menu_mouse_dump.Get();
     const bool dump_new = larecomp::settings::menu_mouse_dump_new.Get();
     if (!dump) s.dump_armed = true;
     // With the new-menu dump on, every menu is read when it comes up, not only when the pointer does something.
-    const bool work = moved || left_clicks || right_clicks || s.click_positions.Pending() || s.wheel.HasStep() || s.pending.active || s.walk_target >= 0 || s.queued || (dump && s.dump_armed) || dump_new;
+    const bool work = moved || left_clicks || s.click_positions.Pending() || s.wheel.HasStep() || s.pending.active || s.walk_target >= 0 || s.queued || (dump && s.dump_armed) || dump_new;
     if (!work) return;
 
     MenuView view;
@@ -1652,25 +1660,18 @@ void Tick(uint8_t* b) {
     float sx = 0.0f, sy = 0.0f;
     mm::WindowToStage(hud, float(mx), float(my), &sx, &sy);
 
-    // Right button and back button: BACK, whatever is under them.
-    for (int i = 0; i < right_clicks; ++i) {
-        Queue(mm::Act::Back);
-        MM_LOG("[menu-mouse] {} right / back button: BACK", view.movie);
-    }
-
-    // The wheel: a step up or down per wheel notch, one press at a time.
-    if (s.queued == 0) {
-        const int step = s.wheel.TakeOne();
-        if (step != 0) {
-            Queue(step > 0 ? mm::Act::Up : mm::Act::Down);
-            MM_LOG("[menu-mouse] {} wheel {}", view.movie, step > 0 ? "up: UP" : "down: DOWN");
+    // Preserve event order while a click waits for its row to be selected.
+    mm::ButtonGestures::Event click_event{};
+    for (int i = 0; i < 1 && TakeMenuInput(s, click_context, &click_event); ++i) {
+        if (click_event.button == mm::Button::Back || click_event.button == mm::Button::Right) {
+            Queue(mm::Act::Back);
+            continue;
         }
-    }
-
-    // A left click.
-    mm::ButtonGestures::Position click_position{};
-    for (int i = 0; i < 1 && s.click_positions.Take(click_context, !s.pending.active && s.queued == 0, &click_position); ++i) {
-        const int32_t cx = click_position.x, cy = click_position.y;
+        if (click_event.button == mm::Button::Wheel) {
+            s.wheel.Add(click_event.units);
+            continue;
+        }
+        const int32_t cx = click_event.x, cy = click_event.y;
         float csx = 0.0f, csy = 0.0f;
         mm::WindowToStage(hud, float(cx), float(cy), &csx, &csy);
         // A click takes its own message's place. Note a different last motion place.
@@ -1701,7 +1702,7 @@ void Tick(uint8_t* b) {
         if (plan.row < 0 || plan.row == view.selected) {
             Queue(plan.act);
         } else {
-            s.pending = mm::StartPending(plan);
+            s.pending = mm::StartPending(plan, click_context);
             // The highlight goes there at once for a list; a UIMenu is walked there below.
             if (view.kind == Kind::List && SelectListRow(b, view.obj, plan.row)) PlayScrollSound(b, plan.row < view.selected);
             else {
@@ -1709,6 +1710,11 @@ void Tick(uint8_t* b) {
                 s.walk_obj = view.obj;
             }
         }
+    }
+
+    if (!s.pending.active && s.queued == 0) {
+        const int step = s.wheel.TakeOne();
+        if (step != 0) Queue(step > 0 ? mm::Act::Up : mm::Act::Down);
     }
 
     // Hover. A pointer that moved off every row lets go of a walk that was going to the row it had been over.
