@@ -490,14 +490,11 @@ void TestSteerRamp() {
     CHECK(Near(v, 0.125, 0.01));
     CHECK(Run(v, 0, 0.1f, 1.0f / 240.0f, p) < 0.01f);
 
-    // Steering the other way from full lock: back through the centre at the return rate (0.25 s), then on at the rise rate.
-    CHECK(Near(Run(1.0f, -1, 0.125f, 1.0f / 240.0f, p), 0.5, 0.02));
-    CHECK(Near(Run(1.0f, -1, 0.25f, 1.0f / 240.0f, p), 0.0, 0.02));
-    CHECK(Near(Run(1.0f, -1, 0.45f, 1.0f / 240.0f, p), -0.5, 0.02));
-    CHECK(Run(1.0f, -1, 0.7f, 1.0f / 240.0f, p) == -1.0f);
-    // The same in one big frame: it goes through the centre inside the step and out the other side, not a jump to the end.
-    CHECK(Near(StepSteer(0.25f, -1, 0.1f, p), -0.0f + (-(0.1f - 0.0625f) / 0.4f), 1e-5));
-    CHECK(StepSteer(0.25f, -1, 0.1f, p) < 0.0f && StepSteer(0.25f, -1, 0.1f, p) > -0.5f);
+    // Opposite steering passes through centre immediately, then builds from there.
+    CHECK(Near(StepSteer(1.0f, -1, 0.04f, p), -0.1, 1e-6));
+    CHECK(Near(StepSteer(-1.0f, +1, 0.04f, p), 0.1, 1e-6));
+    CHECK(Near(Run(1.0f, -1, 0.2f, 1.0f / 240.0f, p), -0.5, 0.02));
+    CHECK(Run(1.0f, -1, 0.4f, 1.0f / 240.0f, p) == -1.0f);
 
     // Both keys (or neither) cancel: the direction is 0 and the wheel returns to centre. One key is its own side.
     CHECK(SteerDirection(false, false) == 0);
@@ -520,6 +517,8 @@ void TestSteerRamp() {
     zero.return_s = 0.0f;
     const float z = StepSteer(0.0f, +1, 0.1f, zero);
     CHECK(std::isfinite(z) && z >= 0.0f && z <= 1.0f);
+    CHECK(StepSteer(0.0f, +1, 1.0f / 240.0f, zero) == 1.0f);
+    CHECK(StepSteer(1.0f, -1, 1.0f / 240.0f, zero) == -1.0f);
 
     // At every frame rate the value is the same function of time (a game at 30 FPS steers like one at 240).
     const float at240 = Run(0.0f, +1, 0.3f, 1.0f / 240.0f, p);

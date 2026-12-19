@@ -297,29 +297,26 @@ inline void StepDrag(DragStick& s, bool held, float dx, float dy, float dt, cons
 // ---------------------------------------------------------------------------------------------------------------------------------------
 struct SteerParams {
   float rise_s = 0.40f;    // seconds from centre to full lock while a steering key is held
-  float return_s = 0.25f;  // seconds from full lock back to centre when it is let go (and while turning through centre to the other side)
+  float return_s = 0.25f;  // seconds from full lock back to centre when it is let go
 };
 
 // -1 left, 0 none or both (they cancel, the old key pair's rule), +1 right.
 inline int SteerDirection(bool left, bool right) { return (right ? 1 : 0) - (left ? 1 : 0); }
 
 // One step of the ramp: `value` (-1 full left .. +1 full right) moves towards `dir` at 1 / rise_s per second, towards the centre at 1 / return_s per second when the key
-// is let go, and through the centre to the other side at the return rate until it crosses and then at the rise rate. A tap is a small correction, a held key sweeps to full lock.
+// is let go. Opposite steering starts from centre immediately; zero rise means full lock at once. A tap is a small correction, a held key sweeps to full lock.
 // dt is clamped to 0.1 s so that a stall is not a jump.
 inline float StepSteer(float value, int dir, float dt, const SteerParams& p) {
   dt = std::clamp(dt, 0.0f, 0.1f);
-  const float rise = 1.0f / std::max(p.rise_s, 0.01f);
   const float back = 1.0f / std::max(p.return_s, 0.01f);
   if (dir == 0) {
     const float step = back * dt;
     return value > 0.0f ? std::max(value - step, 0.0f) : std::min(value + step, 0.0f);
   }
   const float d = float(dir);
-  if (value * d < 0.0f) {  // on the other side of the centre: come back at the return rate first
-    const float to_centre = std::fabs(value) / back;
-    if (dt <= to_centre) return value + d * back * dt;
-    return d * std::min(rise * (dt - to_centre), 1.0f);  // through the centre and on at the rise rate
-  }
+  if (p.rise_s <= 0.0f) return d;
+  if (value * d < 0.0f) value = 0.0f;
+  const float rise = 1.0f / std::max(p.rise_s, 0.000001f);
   const float next = value + d * rise * dt;
   return std::clamp(next, -1.0f, 1.0f);
 }
