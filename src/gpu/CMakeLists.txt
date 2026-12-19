@@ -430,6 +430,11 @@ target_link_libraries(larecomp_resolve_variants_test PRIVATE plume)
 #   cmake --build <dir> --target larecomp_color_clear_rules_test, then run src/gpu/larecomp_color_clear_rules_test <src/gpu dir>.
 add_executable(larecomp_color_clear_rules_test EXCLUDE_FROM_ALL color_clear_rules_test.cpp)
 if(WIN32)
+    # The normal pass (hlsl/ao_normal_ps.hlsl, the text itself) compiled by dxc and run on WARP over a synthetic scene: the pane over a floor, a mapped surface, the sky, no data and the
+    # image's edge, at three agreement cosines, against the host rule; a planted defect must be caught.
+    add_executable(larecomp_ao_normal_warp_test EXCLUDE_FROM_ALL ao_normal_warp_test.cpp)
+    target_compile_definitions(larecomp_ao_normal_warp_test PRIVATE LARECOMP_TEST_DXC="${LARECOMP_DXC_HOST_TOOL}")
+    target_link_libraries(larecomp_ao_normal_warp_test PRIVATE d3d12 dxgi)
     add_executable(larecomp_ao_bitmask_warp_test EXCLUDE_FROM_ALL ao_bitmask_warp_test.cpp)
     target_compile_definitions(larecomp_ao_bitmask_warp_test PRIVATE LARECOMP_TEST_DXC="${LARECOMP_DXC_HOST_TOOL}")
     target_link_libraries(larecomp_ao_bitmask_warp_test PRIVATE d3d12 dxgi)
