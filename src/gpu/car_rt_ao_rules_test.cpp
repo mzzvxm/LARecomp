@@ -20,6 +20,7 @@
 #include <string>
 
 #include "car_rt_ao_rules.h"
+#include "contact_trace.h"
 
 namespace ra = mcla::gpu::car_rt_ao;
 namespace rr = mcla::gpu::car_rt_rules;
@@ -674,6 +675,8 @@ void TestCombine() {
 // the image, the flags, the cost
 // ---------------------------------------------------------------------------------------------------------------------
 void TestCodesAndFlags() {
+  Check(mcla::gpu::contact_trace::CarMapDiagnostic(15) == 8 && mcla::gpu::contact_trace::CarMapDiagnostic(16) == 0,
+        "the map boundary diagnostic has a distinct bounded selector");
   Check(ra::Encode8(0.0f) == 0 && ra::Encode8(1.0f) == 255 && ra::Encode8(2.0f) == 255 && ra::Encode8(-1.0f) == 0, "the 8 bit codes clamp");
   bool round_trip = true;
   for (int i = 0; i <= 1000; ++i) {
@@ -690,6 +693,8 @@ void TestCodesAndFlags() {
         "the contact march's two flags overlap none of its flags");
   Check((ra::kPushOcclusion & ra::kPushSun) == 0 && ((ra::kPushOcclusion | ra::kPushSun) >> ra::kPushRaysShift) == 0 && ra::kPushRaysShift == 8,
         "the push flags and the rays' bits do not overlap");
+  Check((ra::kPushExactSun & (ra::kPushOcclusion | ra::kPushSun | (1u << 2) | (ra::kMaxRays << ra::kPushRaysShift))) == 0,
+        "the diagnostic flag does not overlap the production terms, cabin or ray count");
   Check(((ra::kMaxRays << ra::kPushRaysShift) >> 12) == 0, "four rays fit the four bits");
 
   Check(ra::EstimatedRays(0, 4, true) == 0.0 && ra::EstimatedRays(2000, 4, true) > ra::EstimatedRays(2000, 2, true) &&
@@ -757,6 +762,23 @@ void CheckShader(const std::string& dir) {
 
   Check(Constant(cs, "kPushOcclusion", &v) && uint32_t(v) == ra::kPushOcclusion, "car_rt_ao_cs.hlsl kPushOcclusion is the header's");
   Check(Constant(cs, "kPushSun", &v) && uint32_t(v) == ra::kPushSun, "car_rt_ao_cs.hlsl kPushSun is the header's");
+  Check(Constant(cs, "kPushExactSun", &v) && uint32_t(v) == ra::kPushExactSun, "the diagnostic sun flag matches the header");
+  Check(cs.find("RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH") != std::string::npos &&
+            cs.find("query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE") != std::string::npos &&
+            cs.find("query.CommitNonOpaqueTriangleHit()") != std::string::npos,
+        "diagnostic rays continue through rejected candidates to the first accepted hit");
+  Check(cs.find("query.CandidateTriangleBarycentrics()") != std::string::npos &&
+            cs.find("dot(candidate_normal, own_normal) > kSelfCos") != std::string::npos,
+        "diagnostic rays continue past similarly oriented same-instance candidates");
+  Check(cs.find("exact_sun ? to_sun : normalize(") != std::string::npos &&
+            pass.find("mcla_gpu_contact_shadows_view.Get() == 14") != std::string::npos,
+        "only diagnostic view 14 requests an unspread sun ray");
+  Check(cs.find("vehicle && !own && (flags & kPushExactSun) != 0u") != std::string::npos &&
+            cs.find("return float4(1.0, 0.5, 1.0, 1.0)") != std::string::npos,
+        "a diagnostic car ray that cannot snap is marked unknown");
+  Check(cs.find("vehicle && (flags & kPushExactSun) != 0u && (!want_sun || dot(n, to_sun) <= kSunFacingLow)") != std::string::npos &&
+            cs.find("return float4(1.0, 0.25, 1.0, 1.0)") != std::string::npos,
+        "a diagnostic car ray that was not cast is distinguished from a lit ray");
   Check(Constant(cs, "kPushBoxesShift", &v) && uint32_t(v) == ra::kPushBoxesShift, "car_rt_ao_cs.hlsl kPushBoxesShift is the header's");
   Check(Constant(cs, "kOtherBoxMargin", &v) && Near(v, ra::kOtherBoxMargin, 1e-6), "car_rt_ao_cs.hlsl kOtherBoxMargin is the header's");
   Check(cs.find("(flags >> kPushBoxesShift) & 0xFu") != std::string::npos && cs.find("g_push.noise.w + (b - 1u) * 2u") != std::string::npos &&

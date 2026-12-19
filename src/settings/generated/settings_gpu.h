@@ -692,7 +692,9 @@ class GPUSettings final : public rex::SettingOwner {
     "of the light took (the game's mask on the world, the game's car sun image on a car, 1 on a car in a frame "
     "without that image), 7 the ray traced sun ray's term alone (white; black where the ray from the pixel toward the sun "
     "meets the player's car: its own parts on it, and its shadow on the road; white everywhere in a frame without it: "
-    "car_rt_ao.h). 0: off. Live.", rex::kDebugOnly, rex::Range{0, 7});
+    "car_rt_ao.h). Raw contact captures: 8 map u, 9 v, 10 receiver depth, 11 stored depth, 12 bias in metres, 13 sun facing, "
+    "14 car ray visibility (set mcla_gpu_rt_denoise_v2=false for raw rays); 15 distance to the nearest map shadow boundary in texels, "
+    "100 if none is in the filter footprint. -1 means unavailable. 0: off. Live.", rex::kDebugOnly, rex::Range{0, 15});
 
   REX_SETTING(i32, mcla_gpu_contact_skip_stat, 0, "Diagnostic: with mcla_gpu_contact_shadows_fast and the game's sun shadow mask in the frame, every N frames (0: never) the contact march's "
     "skip is counted: a second march pass classifies every pixel (skipped under the game's own shadow, the sky or past the fade, turned from "

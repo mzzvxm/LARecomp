@@ -1925,11 +1925,11 @@ bool AmbientOcclusion::OnResolve(const ResolveRecord& record, const ResolveCache
     plan.view = kVehicleView;  // the contact shadows' views are 8 to 11
   }
   if (contact) {
-    const int contact_view = std::clamp(larecomp::settings::mcla_gpu_contact_shadows_view.Get(), 0, kContactViewRt);
+    const int contact_view = std::clamp(larecomp::settings::mcla_gpu_contact_shadows_view.Get(), 0, 15);
     if (contact_view != 0) {
       // instead of the occlusion's; 5 (the car's shadow map's term) and 7 (the ray traced term) are shown as the contact visibility, which the march then holds;
       // 6 (the sun's visibility the share took) is the apply's view 13
-      plan.contact.car_map_view = contact_view == kContactViewCarMap;
+      plan.contact.car_map_view = contact_view == kContactViewCarMap || contact_trace::CarMapDiagnostic(contact_view) != 0;
       plan.contact.rt_view = contact_view == kContactViewRt;
       plan.view = contact_view == kContactViewCarSun
                       ? kVehicleSunView
@@ -3704,7 +3704,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
       if (gbuffer_ && summary.source) {
         const auto& frame = gbuffer_->frame();
         // The attachment can have padded rows beyond the displayed viewport.
-        if (frame.Has(gbuffer::kPlaneMaterial) && frame.width >= plan.render[0] && frame.height >= plan.render[1] &&
+        if (frame.Has(gbuffer::kPlaneMaterial) && frame.CoversPicture(plan.render[0], plan.render[1]) &&
             frame.host_samples == summary.source->host_samples && frame.sample0 == summary.host_sample) {
           material = frame.slot[gbuffer::kPlaneMaterial];
         }
@@ -4745,6 +4745,8 @@ vis::ContactSource<HostImage> AmbientOcclusion::RecordContact(
   }
   // The march does not read the host sample. The denoise and history keep the original push.
   Push march_push = push;
+  const uint32_t diagnostic = contact_trace::CarMapDiagnostic(larecomp::settings::mcla_gpu_contact_shadows_view.Get());
+  march_push.slots2[1] |= diagnostic << 16;
   if (choice.use_bend) {
     march_push.slots2[3] = bend_slot;
   }
@@ -4764,7 +4766,7 @@ vis::ContactSource<HostImage> AmbientOcclusion::RecordContact(
   push.slots[3] = base.slots[3];
   push.slots2[0] = base.slots2[0];
   push.slots2[2] &= ~(contact_trace::kCarMapFlag | contact_trace::kCarMapViewFlag | contact_trace::kCarMapKeepMarchFlag);
-  if (plan.contact_bend) {
+  if (plan.contact_bend || diagnostic != 0) {
     if (contact_stat_.texture) passes->ReleaseImage(contact_stat_);
     return {&contact_raw, vis::Stage::kRaw, sampling};
   }
