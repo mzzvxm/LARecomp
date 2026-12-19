@@ -21,6 +21,9 @@ def main():
     release = section(native, 'void NoteSteerRelease(int id) {', '\n}\n') + '\n}\n'
     keyup = section(native, 'case Type::kKeyUp: {', '        case Type::kButtonDown:')
     snapshot = section(native, 'static larecomp::keyboard_steering::SteeringSnapshot SteeringRateSnapshot(', '\nbool GameEntered()')
+    replay_reader = section(native, 'bool ReplayPlayback(uint8_t* base) {', '\n}\n') + '\n}\n'
+    merge = section(native, 'bool MergeStateAxis(', '\n}  // namespace')
+    axis = section(native, 'KeySteerScope::~KeySteerScope() {', '\n}  // namespace larecomp::keyboard')
     owner = section(wheel, 'struct KeyboardSteerOwnerScope {', '\nstruct PadDiagnosticsScope')
     getters = section(device, 'bool SteeringWheelPresent() {', '\nvoid NoteInputFrame()')
     code = section(native, 'thread_local bool g_keyboard_local_control', '\n// sub_822A4B80')
@@ -35,11 +38,12 @@ def main():
 #include "mc_engine/input/keyboard_steering_policy.h"
 using Clock = std::chrono::steady_clock;
 using namespace larecomp::keyboard_steering;
-bool focused=true, browser=false, overlay=false, replay=false;
+bool focused=true, browser=false, overlay=false, readable=true;
+uint32_t manager=1000; int warnings=0;
 uint32_t car_index=0, car_physics=42, player_physics=42;
-uint8_t memory[32]{};
+uint8_t memory[4096]{};
 larecomp::kbm::KeyLatch g_keys;
-struct Gate { bool Focused() { return focused; } } g_steer_gate;
+struct Gate { bool Focused() { return focused; } int Axis(bool captured) { return focused && !captured ? 12000 : 0; } } g_steer_gate;
 struct Pressed { mutable int reads=0; bool release_during_hook=false; std::atomic<bool> value{true};
     bool load(std::memory_order order) const { return release_during_hook ? reads++ < 2 : value.load(order); }
     Pressed& operator=(bool v) { value=v; return *this; }
@@ -51,13 +55,15 @@ std::atomic<bool> g_steer_wheel_allowed{false}, g_steer_fake_wheel{false};
 struct Shared { std::atomic<int64_t> steer_sample_ns{0}; } shared;
 Shared& S() { return shared; }
 uint8_t* GuestBase() { return memory; }
-bool ReplayPlayback(uint8_t*) { return replay; }
+#define MC_WARN(...) (++warnings)
+bool HeapPtr(uint32_t address) { return address >= 0x40000000u && address < 0xe0000000u; }
 namespace larecomp { bool ServerBrowserCapturesInput() { return browser; }
 namespace settings { struct Setting { bool value=true; bool Get() { return value; } } keyboard_native, kb_steer_ramp; }
 }
 namespace mcla::ui { bool OverlayWantsKeyboard() { return overlay; } }
-namespace mcla::native_gfx { bool IsGuestRangeReadable(uint32_t, int) { return true; } }
+namespace mcla::native_gfx { bool IsGuestRangeReadable(uint32_t address, int) { return address != 3620 || readable; } }
 uint32_t ReadGuestU32(uint8_t*, uint32_t address) {
+    if (address == 0x8286EC70) return manager;
     if (address == 0x8288DCF8) return 200;
     if (address == 220) return 300;
     if (address == 308) return player_physics;
@@ -76,7 +82,15 @@ namespace mc::steering_trace {
 struct Gate { bool Enabled() { return false; } } gate;
 void RampBegin(uint8_t*, uint32_t, double) {} void RampEnd(double) {} void Branch(int, double) {}
 }
-namespace larecomp::keyboard { struct KeySteerOutcome { bool won; int16_t axis; }; }
+namespace larecomp::mouselook { bool MenuDragAxes(int16_t&, int16_t&) { return false; } }
+namespace larecomp::wheel { bool SteeringWheelPresent(); }
+namespace larecomp::keyboard {
+struct KeySteerOutcome { bool won=false; int16_t axis=0; };
+struct KeySteerScope {
+    uint8_t* base_; uint32_t user_, state_; uint64_t& result_; KeySteerOutcome* outcome_;
+    ~KeySteerScope();
+};
+}
 uint16_t RdU16(uint8_t* base, uint32_t at) { return uint16_t(base[at] << 8 | base[at+1]); }
 constexpr uint32_t kStLx=8;
 '''
@@ -101,6 +115,11 @@ void Poll(bool won=true, bool synthetic=false, int16_t final=12000, uint32_t use
     { KeyboardSteerOwnerScope scope{memory,user,1,status,key,synthetic}; }
 }
 double Run(int branch) { chosen=branch; Context ctx; ctx.r3.u32=100; rex_sub_822A1520(ctx,memory); return result; }
+bool Axis() {
+    memory[9]=memory[10]=0; uint64_t status=0; larecomp::keyboard::KeySteerOutcome outcome{};
+    { larecomp::keyboard::KeySteerScope scope{memory,0,1,status,&outcome}; }
+    return outcome.won;
+}
 int main() {
     int fails=0;
     auto check=[&](bool ok,const char* name) { if (!ok) { std::printf("FAIL %s\n",name); ++fails; } };
@@ -124,7 +143,16 @@ int main() {
     g_steer_wheel_allowed=true;
     shared.steer_sample_ns=std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
     check(Run(0)==1.6,"physical wheel"); g_steer_wheel_allowed=false;
-    replay=true; check(Run(0)==1.6,"replay"); replay=false;
+    for (int flags : {0, 0x08, 0x05, 0x0c, 0x10}) {
+        memory[3620]=uint8_t(flags); const bool playing=(flags & 8)!=0;
+        check(Axis()!=playing && (Run(0)==1.6)==playing,"replay flags gate both paths");
+    }
+    manager=0; check(Axis() && Run(0)==4096,"missing replay manager permits keyboard"); manager=1000;
+    check(!ReplayPlayback(nullptr),"missing guest memory permits keyboard");
+    readable=false; check(Axis() && Run(0)==4096 && warnings==1,"unreadable manager warns once and permits keyboard"); readable=true;
+    manager=0xfffffff0u; check(Axis() && Run(0)==4096 && warnings==1,"overflowing manager is unreadable"); manager=1000;
+    overlay=true; check(!Axis(),"overlay gates axis"); overlay=false;
+    browser=true; check(!Axis(),"browser gates axis"); browser=false;
     g_keys.Up(65); check(Run(0)==1.6,"held key"); g_keys.Down(65,false);
     g_steer_pressed=false; check(Run(0)==1.6 && !local_seen,"pressed key"); g_steer_pressed=true;
     KeyUp(65); g_keys.Down(65,false); check(Run(0)==1.6,"release followed by repress before poll");
@@ -133,8 +161,8 @@ int main() {
     std::printf("keyboard_steering_wiring_test: %d failed\n",fails); return fails != 0;
 }
 '''
-    parts = [harness, release, keyup_wrapper, 'namespace larecomp::wheel {\n', getters, '}\n',
-             'namespace larecomp::keyboard {\n', snapshot, '}\n', owner, 'namespace {\n', code, tail]
+    parts = [harness, replay_reader, release, keyup_wrapper, 'namespace larecomp::wheel {\n', getters, '}\n',
+             'namespace larecomp::keyboard {\n', snapshot, merge, axis, '}\n', owner, 'namespace {\n', code, tail]
     with tempfile.TemporaryDirectory() as temp:
         source, exe = Path(temp) / 'wiring.cpp', Path(temp) / 'wiring.exe'
         source.write_text(''.join(parts), encoding='utf-8', newline='\n')

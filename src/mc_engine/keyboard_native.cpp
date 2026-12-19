@@ -124,12 +124,15 @@ uint8_t* GuestBase() {
 bool HeapPtr(uint32_t ea) { return ea >= 0x40000000u && ea < 0xE0000000u; }
 
 // ReplayMgr at 0x8286EC70 sets bit 3 at +2620 for playback (0x82261E10).
-// Fail closed until the manager pointer is initialized, so startup cannot alter a replay.
 bool ReplayPlayback(uint8_t* base) {
-    if (!base) return true;
-    const uint32_t manager = ReadGuestU32(base, 0x8286EC70);
-    if (!HeapPtr(manager) || !HeapPtr(manager + 2620)) return true;
-    return larecomp::keyboard_steering::ReplayPlaying(base[manager + 2620]);
+    static std::atomic_flag warned = ATOMIC_FLAG_INIT;
+    return larecomp::keyboard_steering::ReplayPlayback(base != nullptr,
+        [base](uint32_t address) { return ReadGuestU32(base, address); },
+        [base](uint32_t address) { return base[address]; },
+        [](uint32_t address, size_t size) { return mcla::native_gfx::IsGuestRangeReadable(address, size); },
+        [](uint32_t address) {
+            if (!warned.test_and_set(std::memory_order_relaxed)) MC_WARN("[kbnative] replay manager address 0x{:08X} is unreadable", address);
+        });
 }
 
 // ── keys and the mouse: window events -> one latch ──────────────────────
