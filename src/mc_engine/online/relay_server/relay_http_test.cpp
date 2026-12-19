@@ -206,16 +206,28 @@ int main() {
     }
   });
   size_t received = 0;
+  std::string response_head;
+  bool have_head = false;
   char data[8192];
   while (reader != INVALID_SOCKET) {
     const int n = recv(reader, data, sizeof(data), 0);
     if (n <= 0) break;
-    received += static_cast<size_t>(n);
+    if (have_head) {
+      received += static_cast<size_t>(n);
+    } else {
+      response_head.append(data, n);
+      const size_t end = response_head.find("\r\n\r\n");
+      if (end != std::string::npos) {
+        received = response_head.size() - end - 4;
+        have_head = true;
+        response_head.clear();
+      }
+    }
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
   if (reader != INVALID_SOCKET) LARECOMP_CLOSESOCK(reader);
   transfer.join();
-  check(progress_ok && received >= 16ull * block.size() &&
+  check(progress_ok && have_head && received == 16ull * block.size() &&
             http::Clock::now() - progress_start > std::chrono::milliseconds(500),
         "slow progressing download finishes past its idle interval");
   fs::remove_all(dir);
