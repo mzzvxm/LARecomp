@@ -438,10 +438,8 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
   push.lens[1] = in.tan_y;
   push.lens[2] = ray_length;
   push.lens[3] = range;
-  // Where the depth image's pixels sample the picture (the frame's raster shift), for the denoised route.
-  if (sigma_set && route.try_nrd_after_vendor) {
-    rules::FillSampleShift(in.raster_jitter, in.render_size, in.depth->width, in.depth->height, push.bounds_min[3], push.bounds_max[3]);
-  }
+  // Where the depth image's pixels sample the picture (the frame's raster shift): the sun trace's positions and the window rule's ray read it on every frame.
+  rules::FillSampleShift(in.raster_jitter, in.render_size, in.depth->width, in.depth->height, push.bounds_min[3], push.bounds_max[3]);
   for (int c = 0; c < 3; ++c) {
     push.light[c] = in.to_sun[c] / std::sqrt(sun_length);
   }
