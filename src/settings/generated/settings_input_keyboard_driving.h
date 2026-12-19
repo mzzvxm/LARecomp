@@ -27,6 +27,18 @@ class InputKeyboardDrivingSettings final : public rex::SettingOwner {
     "1 cockpit, 2/3/4 the chase views. Default: slot 1 action(4), 2 bumper(0), 3 classic(3), "
     "4 static(2), 5 cockpit(1). Swap numbers here if 3 and 4 turn out the other way round.");
 
+  REX_SETTING(std::string, kb_drive_camera_1_keys, "1", "Driving: camera 1 keys");
+  REX_SETTING(std::string, kb_drive_camera_2_keys, "2", "Driving: camera 2 keys");
+  REX_SETTING(std::string, kb_drive_camera_3_keys, "3", "Driving: camera 3 keys");
+  REX_SETTING(std::string, kb_drive_camera_4_keys, "4", "Driving: camera 4 keys");
+  REX_SETTING(std::string, kb_drive_camera_5_keys, "5", "Driving: camera 5 keys");
+  REX_SETTING(std::string, kb_drive_camera_1_view, "4", "Driving: camera 1 view");
+  REX_SETTING(std::string, kb_drive_camera_2_view, "0", "Driving: camera 2 view");
+  REX_SETTING(std::string, kb_drive_camera_3_view, "3", "Driving: camera 3 view");
+  REX_SETTING(std::string, kb_drive_camera_4_view, "2", "Driving: camera 4 view");
+  REX_SETTING(std::string, kb_drive_camera_5_view, "1", "Driving: camera 5 view");
+  REX_SETTING(bool, kb_drive_camera_migrated, false, "Camera key lists have been migrated from the older settings", rex::kDebugOnly);
+
   REX_SETTING(std::string, kb_drive_gas, "W,Up", "Driving: accelerate");
 
   REX_SETTING(std::string, kb_drive_handbrake, "Space", "Driving: handbrake (the pad's A)");
@@ -84,6 +96,17 @@ inline constexpr InputKeyboardDrivingSettings& g_input_keyboard_driving = g_inpu
 
 constinit inline auto& kb_drive_brake = g_input_keyboard_driving.kb_drive_brake;
 constinit inline auto& kb_drive_camera = g_input_keyboard_driving.kb_drive_camera;
+constinit inline auto& kb_drive_camera_1_keys = g_input_keyboard_driving.kb_drive_camera_1_keys;
+constinit inline auto& kb_drive_camera_2_keys = g_input_keyboard_driving.kb_drive_camera_2_keys;
+constinit inline auto& kb_drive_camera_3_keys = g_input_keyboard_driving.kb_drive_camera_3_keys;
+constinit inline auto& kb_drive_camera_4_keys = g_input_keyboard_driving.kb_drive_camera_4_keys;
+constinit inline auto& kb_drive_camera_5_keys = g_input_keyboard_driving.kb_drive_camera_5_keys;
+constinit inline auto& kb_drive_camera_1_view = g_input_keyboard_driving.kb_drive_camera_1_view;
+constinit inline auto& kb_drive_camera_2_view = g_input_keyboard_driving.kb_drive_camera_2_view;
+constinit inline auto& kb_drive_camera_3_view = g_input_keyboard_driving.kb_drive_camera_3_view;
+constinit inline auto& kb_drive_camera_4_view = g_input_keyboard_driving.kb_drive_camera_4_view;
+constinit inline auto& kb_drive_camera_5_view = g_input_keyboard_driving.kb_drive_camera_5_view;
+constinit inline auto& kb_drive_camera_migrated = g_input_keyboard_driving.kb_drive_camera_migrated;
 constinit inline auto& kb_drive_camera_keys = g_input_keyboard_driving.kb_drive_camera_keys;
 constinit inline auto& kb_drive_camera_views = g_input_keyboard_driving.kb_drive_camera_views;
 constinit inline auto& kb_drive_gas = g_input_keyboard_driving.kb_drive_gas;
