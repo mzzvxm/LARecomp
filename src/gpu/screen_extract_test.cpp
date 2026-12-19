@@ -127,7 +127,7 @@ struct NormalPlan {
   uint32_t plane_samples = 1;
   uint32_t plane_sample0 = 0;
   uint32_t plane_size[2] = {};
-  float agree_cos = 0.85f;
+  float agree_cos = mcla::gpu::ao_gbuffer::kAgreeCos;
   bool depth_source_bits = false;
   struct Rows {
     float x[4] = {}, y[4] = {}, z[4] = {};
@@ -616,6 +616,8 @@ void FieldChecks() {
   Check(changed(ex::DepthMipPush(l0, f, 1, 5)) == "slots slots2 sizes", "a coarser depth level keeps the block of level 0 apart from the slot and the sizes");
   const ex::NormalRecipe n = RecipeOf(e.normals);
   Check(changed(ex::NormalPush(e.base, f, n, 9)).find("lin") != std::string::npos, "the normal pass puts the camera's rows in lin, shape and light");
+  Check(ex::NormalRecipe{}.agree_cos == mcla::gpu::ao_gbuffer::kAgreeCos && NormalPlan{}.agree_cos == mcla::gpu::ao_gbuffer::kAgreeCos,
+        "a recipe starts at the rule's agreement cosine (ao_gbuffer.h kAgreeCos), not a number of its own");
   Check(ex::DepthMipPush(l0, f, 1, 5).slots2[3] == l0.slots2[3], "the coarser levels carry the depth pass's slots2.w (the old path kept one block through the three passes)");
 }
 
