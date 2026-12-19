@@ -530,6 +530,16 @@ void ScreenShared::RecordDepth(plume::RenderCommandList* list, const screen::ext
   }
 }
 
+void ScreenShared::RecordContactDepth(plume::RenderCommandList* list, HostImage& image, const AoPush& push, bool multisampled) {
+  pass_timing_->Mark(list, "ao contact depth");
+  DrawWide(list, image, ChainPipeline(multisampled ? Kind::kDepthMs : Kind::kDepth), push);
+}
+
+void ScreenShared::RecordContactNormal(plume::RenderCommandList* list, HostImage& image, const AoPush& push, bool multisampled) {
+  pass_timing_->Mark(list, "ao contact normals");
+  DrawWide(list, image, ChainPipeline(multisampled ? Kind::kNormalMs : Kind::kNormal), push);
+}
+
 void ScreenShared::RecordNormals(plume::RenderCommandList* list, const screen::extract::Frame& frame, const AoPush& base, const screen::extract::NormalRecipe& recipe) {
   plume::RenderPipeline* pipeline = ChainPipeline(recipe.plane_samples > 1 ? Kind::kNormalMs : Kind::kNormal);  // made: the AO asked ChainReady when it planned the normals
   if (!pipeline || !list) {

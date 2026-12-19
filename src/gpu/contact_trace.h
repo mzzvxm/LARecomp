@@ -33,7 +33,8 @@
 // Used by ao.cpp: LengthGrow (the ray's length for a low sun), the default fade, CostModel and CostModelFast (the log lines),
 // MaskSkipOn and kSkipFlag (the march's skip under the game's own shadow), UnderCastDistance (the player's car and the cars the
 // game's sun shadow map holds are left out of the ground-under-a-vehicle term), kCarMapFlag, kCarMapViewFlag and kCarMapKeepMarchFlag (the
-// push block's bits of the car's own shadow map); the rest is mirrored in the shader and run by the check.
+// push block's bits of the car's own shadow map), and kPlayerDepthTaggedFlag (the under-car probe excludes the player only when that
+// frame's depth pass wrote the player marker); the rest is mirrored in the shader and run by the check.
 // ===========================================================================
 
 #include <algorithm>
@@ -41,6 +42,9 @@
 #include <cmath>
 #include <cstdint>
 #include <vector>
+
+#include "hlsl/ao_contact_flags.hlsli"
+#include "hlsl/cabin_shadow_rules.hlsli"
 
 namespace mcla::gpu::contact_trace {
 
@@ -55,9 +59,12 @@ constexpr bool ContactPassWanted(bool map, bool city_sun, bool car_sun, bool und
 constexpr uint32_t BlockerSteps(Blockers blockers, uint32_t march_steps) {
   return blockers == Blockers::kOff ? 0u : march_steps;
 }
-// Views 8 through 14 put one raw map or ray value in the contact capture.
+// Views 8 through 15 put one raw map, ray or under-car probe value in the contact capture.
 constexpr uint32_t CarMapDiagnostic(int view) {
-  return view >= 8 && view <= 14 ? uint32_t(view - 7) : 0u;
+  return view >= 8 && view <= 15 ? uint32_t(view - 7) : 0u;
+}
+constexpr uint32_t PlayerDepthPushFlag(bool under_vehicle, bool depth_tagged) {
+  return under_vehicle && depth_tagged ? kPlayerDepthTaggedFlag : 0u;
 }
 
 // ---------------------------------------------------------------------------
@@ -572,15 +579,17 @@ inline constexpr float kUnderUpHigh = 0.9f;       // ... all from this
 // The second column runs along the sun's ray: the sun's height (its sine) is kept at least this, so that a very low sun
 // does not send the steps metres away (the steps' heights are then lower than the shares say).
 inline constexpr float kUnderSunSinMin = 0.25f;
-// A car the game now draws into the sun shadow map (TRAFFIC SHADOWS, traffic_shadow.h) has its shadow already: the
-// term leaves it out. The hook's distance is to the car's origin (its middle) and the shell the step lands on is
-// up to a car's half length nearer or farther, so the term fades in over twice this many metres around that distance.
+// A car inside the configured TRAFFIC SHADOWS radius may be drawn into the sun shadow map: the term leaves this
+// whole stable region to the guest decal or the cascade. The hook's selected cutoff can change after its census,
+// so the renderer uses the mode's configured radius here instead of following that per-frame cutoff.
 inline constexpr float kUnderCastBand = 3.0f;
-// The player's car is always in the game's sun shadow map, with or without TRAFFIC SHADOWS (traffic_shadow.h: it is the one
-// vehicle the guest draws into the cascades), so the term is always left out for a car this near; the host passes
-// UnderCastDistance(the traffic setting's distance). The camera is 4 to 9 m from the player's car in the chase view, the
+// The player's shell is kept inside the zero-weight side of that fade whether PLAYER CAR SHADOWS' map is on or off.
+// The host passes the larger of the traffic mode radius and kPlayerCarStandAsideDistance. The camera is 4 to 9 m from the player's car in the chase view, the
 // pause menu and the photo mode, and its shell is within 11 m of it; the fade is kUnderCastBand either side.
 inline constexpr float kPlayerCarCastDistance = 12.0f;
+// UnderCastWeight fades in over kUnderCastBand on either side. Keep the whole player's
+// expected 11 m shell inside its zero-weight part, even with a short debug traffic radius.
+inline constexpr float kPlayerCarStandAsideDistance = kPlayerCarCastDistance + kUnderCastBand;
 inline float UnderCastDistance(float traffic_cast_distance) {
   return std::max(traffic_cast_distance, kPlayerCarCastDistance);
 }
@@ -1018,6 +1027,7 @@ struct Trace {
   Vec3 up;                // the world's up in view space (UpInView); zero: no ground-under-a-vehicle term
   float under = 0.0f;     // how strongly the ground under a vehicle is shadowed, 0 (off) to 1
   float cast_distance = 0.0f;  // cars within this many metres of the camera cast into the sun shadow map: the term leaves them out (0: none)
+  bool player_depth_tagged = false;  // CabinMarkedDepth is trusted only when this frame tagged the player in the depth pass
   bool vehicle_rule = true;    // a vehicle's own pixels march a short, thin ray (kVehicleReceiver*); false: the march as it was (the check's control)
   bool sun_column = true;      // the ground under a vehicle also needs the column along the sun's ray; false: the vertical column alone, as it was
   mutable int under_loads = 0;  // out: the depth reads of the under term, summed over the calls (for the check)
@@ -1045,7 +1055,7 @@ float UnderProbe(const Trace& t, DepthAt&& depth_at, Vec3 p) {
   const int qy = std::min(int(v * float(cam.height)), cam.height - 1);
   ++t.under_loads;
   const float td = depth_at(qx, qy);
-  if (!DepthIsVehicle(td)) {
+  if (!cabin_shadow::CabinUnderVehicleCaster(std::bit_cast<uint32_t>(td), t.player_depth_tagged)) {
     return 0.0f;
   }
   float weight = UnderHitWeight(p.z - td, FootprintUnit(cam.tan_y, float(cam.height)) * p.z);
@@ -1257,7 +1267,8 @@ float MarchStored(const Trace& t, DepthAt&& depth_at, int x, int y) {
 //   The adaptive count is off above kAdaptMaxHeight lines, where its 38 instructions cost more than the steps it saves.
 // The model is below (CostModelFast); the check recounts the shares it uses from the twin.
 //
-// Push fields (hlsl/ao_contact_ps.hlsl): flags bit 24 (kSkipFlag) on the march, bit 27 (kSideFlag) on the block pass; the
+// Push fields (hlsl/ao_contact_ps.hlsl): flags bit 22 (kPlayerDepthTaggedFlag) when this frame's depth has the player marker,
+// bit 24 (kSkipFlag) on the march, bit 27 (kSideFlag) on the block pass; the
 // march: slots2.w the block image's slot, sizes.xy the scale of the mask over the picture over kSkipBlock, extra.x and extra.z one
 // over the block image's width and height; the block pass: slots2.w the mask's slot, shape.w the limit, extra.x and extra.z one over
 // the mask's width and height.

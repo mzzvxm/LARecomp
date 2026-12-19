@@ -121,7 +121,8 @@ float AoDepthTexel(float2 position_xy) {
   if (quarter) {
     marked = SsgiQuarterMarkVehicle(marked, id);
   }
-  // In source-isolation modes, one more low depth bit marks the player, using the same sample as the vehicle tag.
+  // One more low depth bit marks the player's body and its wheel-blur proxies
+  // so the traffic under-car term can distinguish them from traffic vehicles.
   return asfloat(CabinMarkDepth(asuint(marked), g_push.slots.w, id));
 }
 

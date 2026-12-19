@@ -20,6 +20,9 @@ Rows ReadRows(const Settings& settings, std::string_view ambient_occlusion, gpu_
       .cls = cls,
       .rt_tier = rt_tier,
       .blockers = contact_trace::BlockersFor(settings.mcla_gpu_contact_blockers.Get()),
+      .traffic_radius = settings.mcla_gpu_traffic_shadows_radius.Get(),
+      .traffic_cars = settings.mcla_gpu_traffic_shadows_cars.Get(),
+      .traffic_cascades = settings.mcla_gpu_traffic_shadows_cascades.Get(),
   };
 }
 
