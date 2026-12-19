@@ -2291,7 +2291,7 @@ KeySteerScope::~KeySteerScope() {
     }
     int16_t rx = 0, ry = 0;
     const bool drag = larecomp::mouselook::MenuDragAxes(rx, ry);
-    const int zoom = larecomp::MenuMousePhotoZoom();
+    const int zoom = larecomp::MenuMousePhotoZoom(base_);
     if ((key == 0 && !drag && !zoom) || !base_ || state_ == 0) return;
     const uint32_t u = user_ & 0xFF;
     if (u != 0 && u != 0xFF) return;
