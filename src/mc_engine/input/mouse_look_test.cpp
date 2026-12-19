@@ -593,6 +593,9 @@ void TestSteerFeedWiring() {
     std::stringstream stream;
     stream << in.rdbuf();
     const auto text = stream.str();
+    CHECK(text.find("return larecomp::ServerBrowserCapturesInput() || mcla::ui::OverlayWantsKeyboard();") != std::string::npos);
+    CHECK(text.find("const bool overlay = KeyboardOverlayCapturesInput();") != std::string::npos);
+    CHECK(text.find("&& !KeyboardOverlayCapturesInput()") != std::string::npos);
     const auto begin = text.find("void UpdateSteerRamp(");
     const auto end = text.find("}  // namespace", begin);
     CHECK(begin != std::string::npos && end != std::string::npos);
