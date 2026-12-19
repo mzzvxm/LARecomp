@@ -166,7 +166,7 @@ std::atomic<bool> g_holding{false};
 std::atomic<uint64_t> g_press_seq{0};
 std::mutex g_gesture_mutex;
 mm::ButtonGestures g_gestures;
-std::atomic<uint32_t> g_pause_top_list{0};  // game-thread form choice, published to the input thread
+mm::MenuSelector g_menu_selector;
 
 uint64_t Pack(int32_t x, int32_t y) { return (uint64_t(uint32_t(x)) << 32) | uint32_t(y); }
 void Unpack(uint64_t v, int32_t* x, int32_t* y) {
@@ -188,9 +188,10 @@ uint64_t MenuGestureContext() {
     if (!movie[0]) return 0;
     uint64_t id = 14695981039346656037ull;
     for (const unsigned char* p = reinterpret_cast<const unsigned char*>(movie); *p; ++p) id = (id ^ *p) * 1099511628211ull;
-    const auto menu = mm::GestureMenu(std::strcmp(movie, "PAUSEMOVIE") == 0,
-        g_pause_top_list.load(std::memory_order_acquire), PauseMenuLastList(), PauseMenuLastUiMenu(),
+    const auto choices = g_menu_selector.Select(std::strcmp(movie, "PAUSEMOVIE") == 0,
+        PauseMenuLastList(), PauseMenuLastUiMenu(),
         PauseMenuLastListSeq(), PauseMenuLastUiMenuSeq());
+    const mm::MenuIdentity menu = choices.count ? choices.items[0] : mm::MenuIdentity{};
     id = (id ^ menu.object) * 1099511628211ull;
     id = (id ^ uint64_t(menu.list)) * 1099511628211ull;
     return id ? id : 1;
@@ -985,33 +986,19 @@ void ReadMenuRaw(const uint8_t* b, MenuView& view) {
     if (!view.movie[0]) return;
 
     const bool pause_movie = std::strcmp(view.movie, "PAUSEMOVIE") == 0;
-    uint32_t list = 0, ui = 0;
-    if (pause_movie) {
-        list = g_pause_top_list.load(std::memory_order_acquire);
-        if (!list) list = PauseMenuLastList();
-    } else {
-        list = PauseMenuLastList();
-        ui = PauseMenuLastUiMenu();
-        if (ui && ui == g_state.gave_up_obj) {
-            Note(view, "UIMenu 0x%08X was given up on (its arrows did not move the highlight); ", ui);
-            ui = 0;
-        }
-    }
+    const auto choices = g_menu_selector.Select(pause_movie, PauseMenuLastList(), PauseMenuLastUiMenu(),
+                                                 PauseMenuLastListSeq(), PauseMenuLastUiMenuSeq());
+    if (choices.excluded_ui)
+        Note(view, "UIMenu 0x%08X was given up on (its arrows did not move the highlight); ", PauseMenuLastUiMenu());
+    uint32_t ui = 0;
     struct Cand {
         Kind kind;
         uint32_t obj;
     } cands[2];
     int nc = 0;
-    const bool list_first = mm::ListIsLater(PauseMenuLastListSeq(), PauseMenuLastUiMenuSeq());
-    const auto add = [&](Kind k, uint32_t obj) {
-        if (obj) cands[nc++] = Cand{k, obj};
-    };
-    if (list_first) {
-        add(Kind::List, list);
-        add(Kind::UiMenu, ui);
-    } else {
-        add(Kind::UiMenu, ui);
-        add(Kind::List, list);
+    for (int i = 0; i < choices.count; ++i) {
+        cands[nc++] = Cand{choices.items[i].list ? Kind::List : Kind::UiMenu, choices.items[i].object};
+        if (!choices.items[i].list) ui = choices.items[i].object;
     }
     if (nc == 0) {
         Note(view, "no list or UIMenu was rendered yet");
@@ -1600,7 +1587,7 @@ void Tick(uint8_t* b) {
         s.walk.Reset();
     }
     const uint32_t backs = g_back_downs.load(std::memory_order_relaxed);
-    g_pause_top_list.store(PauseMenuTopOurList(), std::memory_order_release);
+    g_menu_selector.Publish(PauseMenuTopOurList(), s.gave_up_obj);
     const uint64_t click_context = MenuGestureContext();
     mm::ButtonGestures::Clicks clicks;
     {
