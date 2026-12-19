@@ -8132,6 +8132,18 @@
   ],
   "pp_depth": 0
  },
+ "frame_cap_minimize_test": {
+  "type": "i32",
+  "default": "0",
+  "category": "MCLA/Performance",
+  "help": "\"Frame cap test: select 1 or 2 at startup to record frame times; 2 also minimizes the window for five seconds once.\"",
+  "traits": [
+   "rex::Range{0, 2}",
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "fps_limit": {
   "type": "i32",
   "default": "60",

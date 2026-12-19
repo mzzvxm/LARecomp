@@ -44,6 +44,7 @@ struct Plan {
     double need_ms = 0;
     double bound_ms = 0;
     int64_t last_log = 0;
+    uint64_t reanchors = 0;
 };
 
 inline int64_t StartOf(const Plan& plan, int64_t target) {
@@ -162,7 +163,17 @@ int64_t Update(Plan& plan, int64_t now, double ticks_per_ms, FeedReports feed_re
     feed_reports();
     plan.gpu_late_ms *= kGpuLateDecay;
     if (plan.sample_count >= kLatencySamplesToDecide) ChooseLatency(plan, Measure(plan), ticks_per_ms);
-    return AdvanceRefresh(plan, now, read_period(), ticks_per_ms, refresh, phase, mode);
+    const int64_t period = read_period();
+    // A skipped hold can let the target outrun the deadline wait's 100 ms
+    // horizon. Reanchor, but allow the lead a held plan keeps: two cap steps,
+    // the hold's refresh rounding and the learned latency.
+    const int64_t horizon = std::max(static_cast<int64_t>(100.0 * ticks_per_ms),
+        2 * std::max(period, refresh) + refresh + static_cast<int64_t>(plan.latency));
+    if (plan.active && plan.target > now && plan.target - now > horizon) {
+        plan.active = false;
+        ++plan.reanchors;
+    }
+    return AdvanceRefresh(plan, now, period, ticks_per_ms, refresh, phase, mode);
 }
 
 }  // namespace mc::pacing::rules
