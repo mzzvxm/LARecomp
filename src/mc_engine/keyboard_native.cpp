@@ -57,6 +57,7 @@
 #include "mc_engine/core/logging.h"
 #include "modloader/texture.h"
 #include "mc_engine/input/mouse_look.h"
+#include "mc_engine/input/menu_mouse.h"
 #include "mc_engine/input/mouse_look_core.h"
 #include "mc_engine/input/keyboard_steering_policy.h"
 #include "mc_engine/input/steering_trace.h"
@@ -2286,11 +2287,14 @@ KeySteerScope::~KeySteerScope() {
     }
     int16_t rx = 0, ry = 0;
     const bool drag = larecomp::mouselook::MenuDragAxes(rx, ry);
-    if ((key == 0 && !drag) || !base_ || state_ == 0) return;
+    const int zoom = larecomp::MenuMousePhotoZoom();
+    if ((key == 0 && !drag && !zoom) || !base_ || state_ == 0) return;
     const uint32_t u = user_ & 0xFF;
     if (u != 0 && u != 0xFF) return;
     if ((result_ & 0xFFFFFFFFull) != 0) return;  // no pad answered (a lost controller's "not connected", a failed call)
     uint8_t* p = base_ + state_ + 8;              // X_INPUT_STATE: be32 packet, be16 buttons, u8 LT, u8 RT, then be16 LX, LY, RX, RY
+    if (zoom > 0) p[-1] = 255;  // RT: zoom in
+    else if (zoom < 0) p[-2] = 255;  // LT: zoom out
     if (drag) {
         MergeStateAxis(p + 4, rx);
         MergeStateAxis(p + 6, ry);

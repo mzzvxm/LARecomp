@@ -31,6 +31,26 @@ void Check(bool ok, const char* what, int line) {
 
 bool Near(double a, double b, double eps) { return std::fabs(a - b) <= eps; }
 
+void TestPhotoWheelZoom() {
+    PhotoWheelZoom zoom;
+    CHECK(zoom.Step(1000, 120, true) == 1);
+    CHECK(zoom.Step(1050, 0, true) == 1);
+    CHECK(zoom.Step(1081, 0, true) == 0);
+    CHECK(zoom.Step(1100, -120, true) == -1);
+    CHECK(zoom.Step(1110, 120, true) == 1);  // reversing the wheel responds at once
+    CHECK(zoom.Step(1111, 0, false) == 0);   // leaving photo or losing focus cancels
+    CHECK(zoom.Step(1112, 0, true) == 0);    // no delayed zoom when returning
+    CHECK(zoom.Step(1200, 30, true) == 1);   // smooth wheels also zoom
+    CHECK(zoom.Step(1221, 0, true) == 0);
+
+    ButtonGestures::Clicks events;
+    events.events = {{Button::Left, 1, 2, 0}, {Button::Wheel, 0, 0, 120}, {Button::Wheel, 0, 0, -30}};
+    CHECK(RoutePhotoWheel(events, false) == 0);
+    CHECK(events.events.size() == 3);  // other screens still scroll their menus
+    CHECK(RoutePhotoWheel(events, true) == 90);
+    CHECK(events.events.size() == 1 && events.events[0].button == Button::Left);
+}
+
 // A pause-style slot: `slot<i>` at (x, y0 + i * pitch) under a `menu` clip at (mx, my) under a root at the origin.
 Affine Slot(float mx, float my, float x, float y) {
     Affine slot;
@@ -1337,6 +1357,7 @@ void TestNoImGuiOnTheGameThread() {
 }  // namespace
 
 int main() {
+    TestPhotoWheelZoom();
     TestGarageCard();
     TestGarageTracker();
     TestHookMessage();
