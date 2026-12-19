@@ -128,6 +128,15 @@ larecomp::kbm::KeyLatch g_keys;
 std::atomic<int32_t> g_key_steer{0};
 std::atomic<bool> g_key_focused{true};
 std::atomic<uint64_t> g_focus_loss_count{0};
+std::atomic<bool> g_steer_pressed{false};
+std::atomic<uint64_t> g_steer_release_seq{0}, g_steer_poll_seq{0};
+std::array<std::atomic<uint64_t>, 4> g_steer_binding_bits{};
+
+void NoteSteerRelease(int id) {
+    if (id > 0 && id < 256 &&
+        (g_steer_binding_bits[size_t(id) >> 6].load(std::memory_order_acquire) & (uint64_t(1) << (id & 63))))
+        g_steer_release_seq.fetch_add(1, std::memory_order_release);
+}
 
 // The mouse is an overlay's: over one of the ImGui overlays (F4, the browsers, the Director panel's dock), or the Director panel is up and holds the pointer over the whole picture (a click on
 // the ground, a car dragged, the right button's look). A click or a wheel turn there is not the game's (kbm_input.h MouseGoesToGame).
@@ -246,6 +255,7 @@ void OnInput(rex::InputEvent& e) {
             const int id = static_cast<int>(e.key);
             if (id <= 0 || id > 254) return;
             g_keys.Up(id);
+            NoteSteerRelease(id);
             break;
         }
         case Type::kButtonDown:
@@ -264,6 +274,7 @@ void OnInput(rex::InputEvent& e) {
                 if (!MouseOverOverlay()) g_keys.Down(id, false);
             } else {
                 g_keys.Up(id);
+                NoteSteerRelease(id);
             }
             break;
         }
@@ -283,6 +294,7 @@ void OnFocus(bool focused) {
     g_key_focused.store(focused, std::memory_order_release);
     if (!focused) {
         g_key_steer.store(0, std::memory_order_release);
+        g_steer_pressed.store(false, std::memory_order_release);
         g_focus_loss_count.fetch_add(1, std::memory_order_release);
         g_keys.ReleaseAll();
     }
@@ -1932,9 +1944,13 @@ void RefreshSteerKeys() {
     g_steer_right_ids.clear();
     for (const KeyRef& k : ParseKeyList(larecomp::settings::kb_drive_steer_left.Get())) g_steer_left_ids.push_back(k.vk);
     for (const KeyRef& k : ParseKeyList(larecomp::settings::kb_drive_steer_right.Get())) g_steer_right_ids.push_back(k.vk);
+    std::array<uint64_t, 4> bits{};
+    for (int id : g_steer_left_ids) bits[size_t(id) >> 6] |= uint64_t(1) << (id & 63);
+    for (int id : g_steer_right_ids) bits[size_t(id) >> 6] |= uint64_t(1) << (id & 63);
+    for (size_t i = 0; i < bits.size(); ++i) g_steer_binding_bits[i].store(bits[i], std::memory_order_release);
 }
 
-void UpdateSteerRamp(const larecomp::kbm::KeySnapshot& keys, bool overlay) {
+void UpdateSteerRamp(const larecomp::kbm::KeySnapshot& keys, bool overlay, uint64_t release_seq) {
     using Clock = std::chrono::steady_clock;
     static Clock::time_point last = Clock::now();
     const Clock::time_point now = Clock::now();
@@ -1952,6 +1968,8 @@ void UpdateSteerRamp(const larecomp::kbm::KeySnapshot& keys, bool overlay) {
         RefreshSteerKeys();
         dir = larecomp::kbm::SteerDirection(keys, g_steer_left_ids, g_steer_right_ids);
     }
+    g_steer_poll_seq.store(release_seq, std::memory_order_release);
+    g_steer_pressed.store(dir != 0, std::memory_order_release);
     const float before = g_steer_value;
     larecomp::mouselook::SteerParams params;
     params.rise_s = static_cast<float>(larecomp::settings::kb_steer_rise.Get());
@@ -1982,6 +2000,7 @@ void Hook_KeyboardFeed() {
     const bool overlay = KeyboardOverlayCapturesInput();
     if (overlay && !g_overlay_had_keys) g_keys.ReleaseAll();
     g_overlay_had_keys = overlay;
+    const uint64_t release_seq = g_steer_release_seq.load(std::memory_order_acquire);
     larecomp::kbm::KeySnapshot keys = g_keys.Poll();
     if (overlay) keys = {};
     lat::OnPoll(keys);
@@ -1993,12 +2012,13 @@ void Hook_KeyboardFeed() {
     if (!keyboard) {
         g_steer_value = 0.0f;
         g_key_steer.store(0, std::memory_order_relaxed);
+        g_steer_pressed.store(false, std::memory_order_release);
         return;
     }
     EnsureNavKeys(b);
     UpdateNavEntries(b);
     UpdateSteering(b);
-    UpdateSteerRamp(keys, overlay);
+    UpdateSteerRamp(keys, overlay, release_seq);
     UpdateCameraJump(b, keys);
     if (g_drive_gen_applied != 0 && BindingsGen() != g_drive_gen_applied) {
         g_drive_gen_applied = BindingsGen();  // before: the rebuild below refreshes it again
@@ -2019,6 +2039,17 @@ int RequestedCameraRig() { return g_cam.target; }
 bool MenuScreenUp() { return g_screen_menu.load(std::memory_order_relaxed); }
 bool PhoneScreenUp() { return g_screen_phone.load(std::memory_order_relaxed); }
 bool MouseDragButtonHeld() { return g_keys.Held(0x01) || g_keys.Held(0x02); }  // LMB, RMB (kbm_input.h kMouseKeys)
+
+bool KeyboardSteeringEngaged() {
+    bool held = false;
+    for (int id : g_steer_left_ids) held |= g_keys.Held(id);
+    for (int id : g_steer_right_ids) held |= g_keys.Held(id);
+    return g_steer_pressed.load(std::memory_order_acquire) && g_key_focused.load(std::memory_order_acquire) &&
+           held &&
+           g_steer_poll_seq.load(std::memory_order_acquire) == g_steer_release_seq.load(std::memory_order_acquire) &&
+           !KeyboardOverlayCapturesInput() && !g_screen_menu.load(std::memory_order_relaxed) &&
+           larecomp::settings::keyboard_native.Get() && larecomp::settings::kb_steer_ramp.Get() && !larecomp::wheel::WheelPresent();
+}
 
 bool GameEntered() { return g_entered_flag.load(std::memory_order_relaxed); }
 mcla::gpu::gbuffer::MenuState CurrentMenuState() { return g_menu_state.load(std::memory_order_relaxed); }
@@ -2071,11 +2102,12 @@ larecomp::input::KeyRole RoleOfKey(uint16_t vk) {
 // The XamInputGetState wrapper has finished (the SDK's state, the dead zones, the device state machine's look at it): the keyboard's steering goes into the left stick's X axis.
 namespace {
 // One be16 stick axis of the state the game reads: the larger magnitude of the pad's and ours wins.
-void MergeStateAxis(uint8_t* p, int16_t value) {
+bool MergeStateAxis(uint8_t* p, int16_t value) {
     const int16_t stick = static_cast<int16_t>((uint16_t(p[0]) << 8) | p[1]);
     const int16_t merged = larecomp::mouselook::MergeAxis(stick, value);
     p[0] = static_cast<uint8_t>(uint16_t(merged) >> 8);
     p[1] = static_cast<uint8_t>(uint16_t(merged));
+    return std::abs(int(value)) > std::abs(int(stick));
 }
 }  // namespace
 
@@ -2093,7 +2125,10 @@ KeySteerScope::~KeySteerScope() {
         MergeStateAxis(p + 4, rx);
         MergeStateAxis(p + 6, ry);
     }
-    if (key != 0 && !larecomp::wheel::WheelPresent()) MergeStateAxis(p, static_cast<int16_t>(key));  // a wheel owns the left stick's X
+    if (key != 0 && !larecomp::wheel::WheelPresent()) {
+        const bool won = MergeStateAxis(p, static_cast<int16_t>(key));  // a wheel owns the left stick's X
+        if (outcome_) *outcome_ = {won, static_cast<int16_t>(key)};
+    }
 }
 
 }  // namespace larecomp::keyboard
@@ -2121,6 +2156,7 @@ bool MenuScreenUp() { return true; }
 int RequestedCameraRig() { return -1; }
 bool PhoneScreenUp() { return false; }
 bool MouseDragButtonHeld() { return false; }
+bool KeyboardSteeringEngaged() { return false; }
 
 bool GameEntered() { return false; }
 mcla::gpu::gbuffer::MenuState CurrentMenuState() { return mcla::gpu::gbuffer::MenuState::kNone; }

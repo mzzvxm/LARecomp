@@ -130,9 +130,18 @@ larecomp::input::KeyRole RoleOfKey(uint16_t vk);
 // stick's X axis of the state the game is about to read when the wrapper returns (the larger magnitude of the key and the stick wins; a wheel, a failed call, user other than 0
 // and a ramp at rest leave the state alone). It must be constructed BEFORE input_state.h's InputActivityScope, so that it runs after it: the ramp is the keyboard, and the
 // device state machine must not count it as a controller's stick. The mouse's drag off the road (mouse_look.h MenuDragAxes) goes into the right stick the same way.
+struct KeySteerOutcome {
+  bool won = false;
+  int16_t axis = 0;
+};
+
+// True only while the current steering press is still valid for this poll.
+bool KeyboardSteeringEngaged();
+
 class KeySteerScope {
  public:
-  KeySteerScope(uint8_t* base, uint32_t user, uint32_t state, uint64_t& result) : base_(base), user_(user), state_(state), result_(result) {}
+  KeySteerScope(uint8_t* base, uint32_t user, uint32_t state, uint64_t& result, KeySteerOutcome* outcome = nullptr)
+      : base_(base), user_(user), state_(state), result_(result), outcome_(outcome) {}
   ~KeySteerScope();
   KeySteerScope(const KeySteerScope&) = delete;
   KeySteerScope& operator=(const KeySteerScope&) = delete;
@@ -142,6 +151,7 @@ class KeySteerScope {
   [[maybe_unused]] uint32_t user_;
   [[maybe_unused]] uint32_t state_;
   [[maybe_unused]] uint64_t& result_;
+  [[maybe_unused]] KeySteerOutcome* outcome_;
 };
 
 }  // namespace larecomp::keyboard
