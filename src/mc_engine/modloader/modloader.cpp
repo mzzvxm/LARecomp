@@ -1,6 +1,7 @@
 #include "modloader.h"
 #include "mod_session_setting.h"
 #include "mod_session_active.h"
+#include "features/mod_data_scan.h"
 #include "archive_mount_internal.h"
 #include "../hooks/part_menu.h"
 #include "settings/immortal.h"
@@ -5981,6 +5982,10 @@ void BuildModArchives() {
         larecomp::mods::AcceptScannedMods(tire_mods, accept);
         larecomp::mods::AcceptScannedMods(car_mods, accept);
         larecomp::mods::AcceptScannedMods(raw_files, accept);
+    }
+    if (have_models) {
+        mc::modloader::AcceptPresentModData(models_dir, larecomp::mods::WithoutMods(),
+            [](const auto& name) { larecomp::mods::NoteActiveMod(name); });
     }
     larecomp::mods::ActiveSession().FinishScan();
 

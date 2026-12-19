@@ -54,4 +54,13 @@ inline std::vector<ModDataFile> ScanModDataFolderFiles(const std::filesystem::pa
     return out;
 }
 
+// Index data sources before their consumers run, so a startup failure can still
+// identify the installed mod. The normal readers validate the contents later.
+template <typename Accept>
+void AcceptPresentModData(const std::filesystem::path& root, bool without_mods, Accept accept) {
+    for (const char* name : {"warps.txt", "glows.bin", "lights.bin", "breakables.bin"})
+        for (const auto& file : ScanModDataFiles(root, name, without_mods)) accept(file.mod_name);
+    for (const auto& file : ScanModDataFolderFiles(root, "rigs", ".toml", without_mods)) accept(file.mod_name);
+}
+
 }  // namespace mc::modloader
