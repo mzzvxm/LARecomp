@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 
 namespace larecomp::keyboard_steering {
@@ -22,6 +23,35 @@ struct RateInputs {
     uint32_t index = 0, physics = 0, player_physics = 0;
 };
 
+struct PollSnapshot {
+    bool in_update = false, local = false, keyboard_won = false, synthetic = false, valid = false;
+    int16_t final_axis = 0, keyboard_axis = 0;
+};
+
+// Raw facts sampled by the game thread; key words identify both bindings and
+// currently held keys so an unrelated key cannot keep ownership alive.
+struct SteeringSnapshot {
+    PollSnapshot poll{};
+    bool local_control = false, pressed = false, focused = false, overlay = false, menu = false;
+    bool keyboard_enabled = false, ramp_enabled = false, wheel_present = false, wheel_on = false;
+    bool replay_playing = false;
+    std::array<uint64_t, 4> bindings{}, held_keys{};
+    uint64_t poll_release = 0, current_release = 0;
+    uint32_t index = 0, physics = 0, player_physics = 0;
+};
+
+inline RateInputs InputsFromSnapshot(const SteeringSnapshot& s) {
+    bool held = false;
+    for (size_t i = 0; i < s.bindings.size(); ++i) held |= (s.bindings[i] & s.held_keys[i]) != 0;
+    return {.in_update=s.poll.in_update, .key_won=s.poll.keyboard_won, .synthetic=s.poll.synthetic,
+            .final_axis_matches=s.poll.valid && s.poll.final_axis == s.poll.keyboard_axis,
+            .local_control=s.local_control && s.poll.local, .pressed=s.pressed, .held=held,
+            .release_current=s.poll_release == s.current_release, .focused=s.focused,
+            .overlay=s.overlay, .menu=s.menu, .keyboard_enabled=s.keyboard_enabled,
+            .ramp_enabled=s.ramp_enabled, .wheel_present=s.wheel_present, .wheel_on=s.wheel_on,
+            .replay_playing=s.replay_playing, .index=s.index, .physics=s.physics, .player_physics=s.player_physics};
+}
+
 inline bool KeyboardOwnsRate(const RateInputs& i) {
     return i.in_update && i.key_won && !i.synthetic && i.final_axis_matches &&
            i.local_control && IsPlayerControl(i.index, i.physics, i.player_physics) && i.pressed && i.held && i.release_current &&
@@ -37,23 +67,20 @@ inline bool FreshWheel(bool mode_allows, int64_t sample_ns, int64_t now_ns) {
 // Only the final local pad state can mark keyboard steering as the winner.
 class FrameSource {
 public:
-    void Begin() { inputs_ = {}; inputs_.in_update = true; }
-    void End() { inputs_ = {}; }
-    void FinalLocalPoll(bool keyboard_won, bool synthetic, bool final_axis_matches) {
-        if (inputs_.in_update) {
-            inputs_.local_control = true;
-            inputs_.key_won = keyboard_won;
-            inputs_.synthetic = synthetic;
-            inputs_.final_axis_matches = final_axis_matches;
-        }
+    void Begin() { poll_ = {}; poll_.in_update = true; }
+    void End() { poll_ = {}; }
+    void FinalPoll(uint32_t user, bool valid, bool keyboard_won, bool synthetic, int16_t final_axis, int16_t keyboard_axis) {
+        const uint32_t local = user & 0xff;
+        if (poll_.in_update && (local == 0 || local == 0xff))
+            poll_ = {true, true, keyboard_won, synthetic, valid, final_axis, keyboard_axis};
     }
-    RateInputs Inputs() const { return inputs_; }
+    PollSnapshot Poll() const { return poll_; }
     bool MaybeKeyboard() const {
-        return inputs_.in_update && inputs_.local_control && inputs_.key_won &&
-               !inputs_.synthetic && inputs_.final_axis_matches;
+        return poll_.in_update && poll_.local && poll_.keyboard_won && !poll_.synthetic &&
+               poll_.valid && poll_.final_axis == poll_.keyboard_axis;
     }
 private:
-    RateInputs inputs_{};
+    PollSnapshot poll_{};
 };
 
 inline thread_local FrameSource frame_source;
@@ -63,6 +90,10 @@ inline thread_local FrameSource frame_source;
 // in one update down to 1/2048 s, without changing the game's other sources.
 inline double AdjustRate(double rate, bool keyboard) {
     return keyboard ? std::max(rate, 4096.0) : rate;
+}
+
+inline double ApplyRate(double rate, const SteeringSnapshot& snapshot) {
+    return AdjustRate(rate, KeyboardOwnsRate(InputsFromSnapshot(snapshot)));
 }
 
 }  // namespace larecomp::keyboard_steering
