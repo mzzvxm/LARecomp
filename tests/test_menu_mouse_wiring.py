@@ -1,6 +1,10 @@
 """Exercise menu selection using the production event and tick functions with fake inputs."""
 import argparse
+import os
+import shutil
 import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -14,13 +18,13 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual(between('a{first}b{second}', 'a{', '}'), 'a{first')
         with self.assertRaises(ValueError):
             between('a{first}', 'missing', '}')
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument('--source', type=Path, required=True)
     parser.add_argument('--include', type=Path, required=True)
     parser.add_argument('--compiler', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     source = args.source.read_text(encoding='utf-8')
     keyboard = (args.source.parent.parent / 'keyboard_native.cpp').read_text(encoding='utf-8')
     feed = between(keyboard, 'void Hook_KeyboardFeed() {', '\n}\n')
@@ -116,7 +120,19 @@ int main() {
     test = args.out / 'menu_mouse_wiring.cpp'
     exe = args.out / 'menu_mouse_wiring.exe'
     test.write_text(harness + context + reader + tick + feed_test + checks, encoding='utf-8', newline='\n')
-    subprocess.run([str(args.compiler), '-std=c++20', '-O0', '-static', '-I', str(args.include), str(test), '-o', str(exe)], check=True)
+    subprocess.run([str(args.compiler), '-std=c++20', '-O0', *(['-static'] if os.name == 'nt' else []), '-I', str(args.include), str(test), '-o', str(exe)], check=True)
     return subprocess.run([str(exe)], check=False).returncode
+class CompiledWiringTest(unittest.TestCase):
+    def test_production_wiring(self):
+        root = Path(__file__).resolve().parents[1]
+        compiler = os.environ.get('CXX') or shutil.which('c++')
+        self.assertIsNotNone(compiler, 'set CXX to a C++20 compiler')
+        with tempfile.TemporaryDirectory() as out:
+            self.assertEqual(main(['--source', str(root / 'src/mc_engine/input/menu_mouse.cpp'),
+                                   '--include', str(root / 'src'), '--compiler', compiler, '--out', out]), 0)
+
+
 if __name__ == '__main__':
-    raise SystemExit(main())
+    if len(sys.argv) > 1:
+        raise SystemExit(main())
+    unittest.main()
