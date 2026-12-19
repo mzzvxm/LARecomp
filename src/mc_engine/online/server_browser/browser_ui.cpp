@@ -275,7 +275,6 @@ protected:
             DrawDetails();
             ImGui::EndChild();
             DrawFooter();
-            DrawSwitchPopup();
             DrawModsPopup();
         }
         const bool close_clicked = mcla::ui::EndPanel() == 0;
@@ -806,38 +805,6 @@ private:
         ImGui::EndPopup();
     }
 
-    void DrawSwitchPopup() {
-        if (open_switch_) {
-            ImGui::OpenPopup("Switch server");
-            open_switch_ = false;
-        }
-        if (!ImGui::BeginPopupModal("Switch server", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
-        ImGui::Text("This is on another server:");
-        ImGui::TextColored(mcla::ui::kColorYellow, "%s", switch_.address.c_str());
-        ImGui::Spacing();
-        ImGui::TextWrapped("The game connects to one server per run. Switch to it and restart the game; "
-                           "the browser offers it again right after it is back.");
-        ImGui::Spacing();
-        if (ImGui::Button("Switch and restart the game")) {
-            SaveString("mcla_online_server", switch_.address);
-            SaveSetting("mcla_online_enable", "true", "true");
-            SaveString("server_browser_pending", PendingText(switch_));
-            LARECOMP_APP_INFO("[browser] switching to {} for {}; restarting", switch_.address, switch_.label);
-            ImGui::CloseCurrentPopup();
-            RestartGame();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Switch, restart later")) {
-            SaveString("mcla_online_server", switch_.address);
-            SaveSetting("mcla_online_enable", "true", "true");
-            SaveString("server_browser_pending", PendingText(switch_));
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-    }
-
     void RestartGame() {
         auto* ui = ui_;
         mcla::RequestGameRestart(*ui, [ui] {
@@ -916,8 +883,6 @@ private:
     bool hide_dead_ = false;
     int sort_ = 0;
     bool first_frame_ = false;
-    bool open_switch_ = false;
-    Pending switch_;
     // The mods pop-up.
     bool open_mods_ = false;
     bool mods_checking_ = false;
