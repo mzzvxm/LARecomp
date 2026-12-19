@@ -7,9 +7,11 @@ namespace larecomp::mods {
 
 inline SessionCount& ActiveSession() {
   // Keep it alive through shutdown, when other threads may still log.
-  static auto* count = new SessionCount(WithoutMods(), [](size_t n) {
-    LARECOMP_APP_INFO("[mods] active: {}", n);
-  });
+  static auto* count = [] {
+    const bool without_mods = WithoutMods();
+    if (without_mods) LARECOMP_APP_INFO("[mods] route policy: {}", RoutePolicy(without_mods));
+    return new SessionCount(without_mods, [](size_t n) { LARECOMP_APP_INFO("[mods] active: {}", n); });
+  }();
   return *count;
 }
 
