@@ -34,7 +34,7 @@ def main(argv=None):
     context = between(source, 'uint64_t MenuGestureContext() {', '\n}\n') + '\n}\n'
     photo_wheel = between(source, 'void ProcessPhotoWheel(', '\n}\n') + '\n}\n'
     photo_gate = between(source, 'bool PhotoZoomEnabled(', '\n}\n') + '\n}\n'
-    photo_output = between(source, 'int MenuMousePhotoZoom() {', '\n}\n') + '\n}\n'
+    photo_output = between(source, 'int MenuMousePhotoZoom(const uint8_t* base) {', '\n}\n') + '\n}\n'
     hint = between(source, 'uint64_t MenuSelectionHint() {', '\n}\n') + '\n}\n'
     button_of = between(source, 'mm::Button ButtonOfEvent(', '\n}\n') + '\n}\n'
     on_input = between(source, 'void OnInput(rex::InputEvent& e) {', '\n}\n') + '\n}\n'
@@ -204,6 +204,9 @@ int main() {
     movie = ""; menu_up = false; screen = mcla::gpu::gbuffer::MenuState::kPhoto;
     uint8_t dummy = 0;
     check(PhotoZoomEnabled(&dummy, true, false, true), "photo wheel is enabled at the camera");
+    screen = mcla::gpu::gbuffer::MenuState::kPause;
+    check(PhotoZoomEnabled(&dummy, true, false, true), "photo wheel follows snapshot when the photo byte remains zero");
+    screen = mcla::gpu::gbuffer::MenuState::kPhoto;
     check(!PhotoZoomEnabled(&dummy, false, false, true), "photo wheel requires focus");
     check(!PhotoZoomEnabled(&dummy, true, true, true), "photo wheel stops for an overlay");
     check(!PhotoZoomEnabled(&dummy, true, false, false), "photo wheel stops when a pad owns input");
@@ -214,9 +217,14 @@ int main() {
     wheel_events.events.push_back({mm::Button::Wheel, 0, 0, 120});
     ProcessPhotoWheel(wheel_events, 1000, true);
     check(g_photo_zoom == 1 && wheel_events.events.empty(), "photo wheel publishes zoom and does not scroll");
-    check(MenuMousePhotoZoom() == 1, "photo zoom reaches the pad path");
-    window_focused = false; check(MenuMousePhotoZoom() == 0, "focus loss cancels output immediately"); window_focused = true;
-    overlay_open = true; check(MenuMousePhotoZoom() == 0, "overlay cancels output immediately"); overlay_open = false;
+    check(MenuMousePhotoZoom(&dummy) == 1, "photo zoom reaches the pad path");
+    check(MenuMousePhotoZoom(nullptr) == 0, "photo zoom requires guest memory");
+    screen = mcla::gpu::gbuffer::MenuState::kPause;
+    check(MenuMousePhotoZoom(&dummy) == 1, "photo output follows snapshot when the photo byte remains zero");
+    screen = mcla::gpu::gbuffer::MenuState::kPhoto;
+    window_focused = false; check(MenuMousePhotoZoom(&dummy) == 0, "focus loss cancels output immediately"); window_focused = true;
+    overlay_open = true; check(MenuMousePhotoZoom(&dummy) == 0, "overlay cancels output immediately"); overlay_open = false;
+    snapshot_up = false; check(MenuMousePhotoZoom(&dummy) == 0, "photo dialog cancels output immediately"); snapshot_up = true;
     ProcessPhotoWheel(wheel_events, 1001, false);
     check(g_photo_zoom == 0, "photo zoom stops on focus or context loss");
     wheel_events.events.push_back({mm::Button::Wheel, 0, 0, -120});
@@ -233,6 +241,7 @@ int main() {
           g_gestures.Consume(photo_context).events.empty(), "photo drag does not click");
     screen = mcla::gpu::gbuffer::MenuState::kNone;
     check(MenuGestureContext() == 0, "road does not retain photo gesture context");
+    snapshot_up = false;
     check(!PhotoZoomEnabled(&dummy, true, false, true), "road does not zoom the photo camera");
     larecomp::kbm::KeyLatch buttons; buttons.Down(1, false); buttons.Down(2, false);
     const auto physical = buttons.Poll();

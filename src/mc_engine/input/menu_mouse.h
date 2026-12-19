@@ -42,6 +42,6 @@ bool MenuMouseWantsPointer();
 // True only after a held mouse button has crossed the menu drag threshold.
 bool MenuMouseDragging();
 // Photo-mode wheel zoom: +1 is zoom in, -1 is zoom out, 0 is idle.
-int MenuMousePhotoZoom();
+int MenuMousePhotoZoom(const uint8_t* base);
 
 }  // namespace larecomp
