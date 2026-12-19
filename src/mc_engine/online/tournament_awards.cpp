@@ -30,9 +30,8 @@ std::string Hex64(uint64_t v) {
 
 Awards::Awards(fs::path dir) : dir_(std::move(dir)) {}
 
-bool Awards::Load() {
-  if (loaded_) return load_ok_;
-  loaded_ = true;
+void Awards::Load() {
+  if (loaded_) return;
   auto load = [&](const fs::path& path, const auto& parse) {
     fs::path backup = path; backup += ".bak";
     std::error_code ec;
@@ -99,8 +98,8 @@ bool Awards::Load() {
     awards_ = std::move(parsed);
     return true;
   };
-  load_ok_ = load(dir_ / kWeeksFile, parse_weeks) && load(dir_ / kAwardsFile, parse_awards);
-  return load_ok_;
+  loaded_ = load(dir_ / kWeeksFile, parse_weeks) && load(dir_ / kAwardsFile, parse_awards);
+  if (!loaded_) { weeks_.clear(); awards_.clear(); }
 }
 
 bool Awards::SaveWeeks() const {
@@ -121,7 +120,8 @@ bool Awards::SaveAwards() const {
 }
 
 void Awards::NoteServed(const Definition& d) {
-  if (!Load()) return;
+  Load();
+  if (!loaded_) return;
   // The weeks that ended before this one began are settled now, before the slot's old rows are dropped below.
   Settle(d.starts, nullptr);
   // Never discard a slot while an ended week still needs its results saved.
@@ -192,7 +192,8 @@ void Awards::Settle(int64_t now, std::string* log) {
 }
 
 uint32_t Awards::RewardsFor(uint64_t owner, int64_t now, std::string* log) {
-  if (!Load()) return 0;
+  Load();
+  if (!loaded_) return 0;
   Settle(now, log);
   auto it = awards_.find(owner);
   return it == awards_.end() ? 0 : it->second;
