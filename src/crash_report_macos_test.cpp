@@ -89,6 +89,50 @@ int main(int argc, char** argv) {
       actual.find("Build: test") == std::string::npos ||
       actual.find("Executable: /game") == std::string::npos) return 7;
 
+  // What the game's fatal-error routine said is one line of the report, between the title memory line and the code line, and
+  // there is no such line when the game never called it.
+  {
+    larecomp::rage_fatal::Note fatal;
+    char quiet_storage[4096]; Text quiet_text(quiet_storage, sizeof(quiet_storage)); mac::Format(quiet_text, r, fatal);
+    if (std::string(quiet_text.data(), quiet_text.size()).find("Game fatal:") != std::string::npos) return 40;
+    fatal.Record("a fatal %s", "alpha", "", "", 0x11111111u, 0x22222222u, 0x33333333u);
+    mac::Report trap = r;
+    trap.signal = SIGTRAP;
+    char fatal_storage[4096]; Text fatal_text(fatal_storage, sizeof(fatal_storage)); mac::Format(fatal_text, trap, fatal);
+    const std::string with_fatal(fatal_text.data(), fatal_text.size());
+    const size_t memory_at = with_fatal.find("Title memory");
+    const size_t line_at = with_fatal.find(
+        "Game fatal: a fatal %s | r4=0x11111111 r5=0x22222222 r6=0x33333333 | text arguments: 'alpha'\n");
+    const size_t code_at = with_fatal.find("Code: 0x00000005");
+    if (memory_at == std::string::npos || line_at == std::string::npos || code_at == std::string::npos ||
+        !(memory_at < line_at && line_at < code_at)) return 41;
+    if (with_fatal.find("Signal: SIGTRAP (5)") == std::string::npos) return 42;
+  }
+
+  // A trap (the end of the game's fatal-error routine on arm64) is reported like any other fatal signal, with the fatal's line.
+  {
+    const int trap_clear = open(name.c_str(), O_TRUNC | O_WRONLY);
+    if (trap_clear < 0) return 43;
+    close(trap_clear);
+    const pid_t trap_child = fork();
+    if (trap_child == 0) {
+      InstallTestFallbacks();
+      if (!mac::Install("trap", "/game", 0, true, nullptr)) _exit(4);
+      if (!mac::SetLogFile(name.c_str())) _exit(15);
+      larecomp::rage_fatal::latest.Record("a fatal %s", "alpha", "", "", 0x11111111u, 0x22222222u, 0x33333333u);
+      __builtin_debugtrap();
+      _exit(5);
+    }
+    int trap_status = 0;
+    if (trap_child < 0 || waitpid(trap_child, &trap_status, 0) != trap_child || !WIFEXITED(trap_status) ||
+        WEXITSTATUS(trap_status) != 128 + SIGTRAP) return 44;
+    std::ifstream trap_file(name);
+    const std::string trap_log((std::istreambuf_iterator<char>(trap_file)), {});
+    if (trap_log.find("!!! CRASH DETECTED !!!") == std::string::npos ||
+        trap_log.find("Signal: SIGTRAP (5)") == std::string::npos ||
+        trap_log.find("Game fatal: a fatal %s | r4=0x11111111") == std::string::npos) return 45;
+  }
+
   // The real SDK must consume a protected-page fault and forward a fatal one.
   const int clear = open(name.c_str(), O_TRUNC | O_WRONLY);
   if (clear < 0) return 16;

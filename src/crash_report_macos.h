@@ -52,6 +52,7 @@ inline const char* SignalName(int sig) {
     case SIGILL: return "SIGILL";
     case SIGFPE: return "SIGFPE";
     case SIGABRT: return "SIGABRT";
+    case SIGTRAP: return "SIGTRAP";
     default: return "unknown";
   }
 }
@@ -285,7 +286,8 @@ inline bool Install(const char* build, const char* executable, int utc_offset,
   action.sa_flags = SA_SIGINFO | SA_ONSTACK;
   sigemptyset(&action.sa_mask);
   bool ok = stack_ok;
-  for (int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) {
+  // SIGTRAP: arm64 puts a trap (brk) after code the compiler takes for unreachable, as the game's fatal-error routine ends.
+  for (int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGTRAP}) {
     if (sigaction(sig, &action, &state.previous[sig]) != 0) ok = false;
   }
   return ok;

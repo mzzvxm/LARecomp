@@ -5,7 +5,7 @@
 // What it does, in the order a crash goes through it:
 //
 //   * InstallEarly(): the first thing the game does (the app constructor). A signal stack for the
-//     calling thread, sigaction for SIGSEGV, SIGBUS, SIGILL, SIGFPE and SIGABRT, a pipe for safe
+//     calling thread, sigaction for SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT and SIGTRAP, a pipe for safe
 //     memory reads, a helper thread that can flush the log sink, and one backtrace() call so that
 //     libgcc is loaded before a crash needs it.
 //   * InstallLate(): after Runtime::Setup. The runtime installs its own SIGSEGV and SIGILL
@@ -21,7 +21,9 @@
 //         under it (FatalSignalHandler here) or, with none, reports, restores SIG_DFL and
 //         re-raises (ForwardSignal); 0.10's handler did neither, so the instruction ran again and
 //         faulted again forever. The report is written once either way (State::reported).
-//       - SIGBUS, SIGFPE, SIGABRT (and any signal before InstallLate): FatalSignalHandler reports.
+//       - SIGBUS, SIGFPE, SIGABRT, SIGTRAP (and any signal before InstallLate): FatalSignalHandler reports. SIGTRAP is
+//         the trap a compiler leaves after code it takes for unreachable (the game's fatal-error routine ends that way on
+//         some targets) and what a breakpoint instruction raises.
 //   * The report (Report) is async-signal-safe: no malloc, no locks, no stdio, no iostreams. It
 //     asks the helper thread to flush the log sink and waits for it at most 300 ms (the crashing
 //     thread may hold the sink's lock; a report that hangs anyway ends the process after 15 s with
@@ -233,6 +235,7 @@ inline const char* SignalName(int sig) {
     case SIGILL: return "SIGILL";
     case SIGFPE: return "SIGFPE";
     case SIGABRT: return "SIGABRT";
+    case SIGTRAP: return "SIGTRAP";
     default: return "signal";
   }
 }
@@ -264,6 +267,11 @@ inline const char* SiCodeName(int sig, int code) {
       if (code == 1) return "FPE_INTDIV: integer divide by zero";
       if (code == 2) return "FPE_INTOVF: integer overflow";
       if (code == 3) return "FPE_FLTDIV: float divide by zero";
+      break;
+    case SIGTRAP:
+      if (code == 1) return "TRAP_BRKPT: process breakpoint";
+      if (code == 2) return "TRAP_TRACE: process trace trap";
+      if (code == 0x80) return "SI_KERNEL: raised by the kernel (a breakpoint instruction)";
       break;
     default:
       break;
@@ -908,7 +916,7 @@ inline void InstallEarly(const char* log_path, int utc_offset_seconds, void (*fl
   }
 
   EnableAltStack(s.altstack, sizeof(s.altstack));
-  static const int kSignals[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
+  static const int kSignals[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGTRAP};
   for (int sig : kSignals) SetHandler(sig, &FatalSignalHandler, true);
 }
 
