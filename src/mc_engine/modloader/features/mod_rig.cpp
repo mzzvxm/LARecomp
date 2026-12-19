@@ -70,6 +70,7 @@
 #include "larecomp_guest.h"
 #include "mc_engine/hooks/hooks_internal.h"
 #include "mc_engine/modloader/features/mod_data.h"
+#include "mc_engine/modloader/mod_session_active.h"
 #include "mc_engine/modloader/mod_paths.h"
 #include "mod_rig_rules.h"
 #include "mod_rig_visuals.h"
@@ -332,6 +333,7 @@ void LoadRigs(State& s) {
                                                   std::to_string(rig.visuals.sprites.size()) + " sprites"
                                             : std::string());
         s.rigs[car] = std::move(rig);
+        larecomp::mods::NoteActiveMod(file.mod_name);
     }
     s.suppresses.store(std::any_of(s.rigs.begin(), s.rigs.end(), [](const auto& r) { return r.second.without != 0; }),
                        std::memory_order_release);

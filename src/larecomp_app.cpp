@@ -91,6 +91,7 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include "mc_engine/ui_events.h"
 #include "os/thread_qos.h"
 #include "mc_engine/modloader/modloader.h"
+#include "mc_engine/modloader/mod_session_active.h"
 #include "mc_engine/online/identity/identity_store.h"
 #include "mc_engine/hooks/vehicle_rename_ui.h"
 #include "mc_engine/online/identity/identity_ui.h"
@@ -422,6 +423,7 @@ rex::Result<void> LarecompApp::OnConfigure(rex::SettingsRegistry& settings) {
 
   // The setting options of the command line, at the layer the SDK would have used (it parses the rest, which has none of them).
   ApplyCommandLineSettings(settings);
+  (void)larecomp::mods::ActiveSession();
   ApplyJoinServerLaunch(settings);
 #if defined(LARECOMP_MAC_NATIVE_ONLY)
   // The SDK will read the file and environment again after OnConfigure. Lock the
