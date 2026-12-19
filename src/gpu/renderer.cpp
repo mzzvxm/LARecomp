@@ -53,6 +53,7 @@
 #include "native_gfx/nocp/guest_gpu.h"
 #include "native_gfx/nocp/nocp_driver.h"
 #include "renderer_choice.h"
+#include "renderer_generated_args.h"
 #include "choice_box.h"
 #include "renderer_fallback.h"
 #include "rt_bench.h"
@@ -2893,7 +2894,7 @@ bool Renderer::RecordGeneratedPresent(plume::RenderCommandList* list, uint32_t s
     flicker_probe_.Record(list, present_, guest_presents_ + 1);
   }
   ReleaseGuest();
-  FrameGeneration::GenerateArgs args(edram_.resolution_scale());
+  FrameGeneration::GenerateArgs args = GeneratedPresentArgs(edram_);
   const bool have_front = present_.front_key(&args.front) && present_.source_ready();
   args.guest_frame = source == PresentSource::kGuest && have_front;
   args.front_width = present_.source_width();
