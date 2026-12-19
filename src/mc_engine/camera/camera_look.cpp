@@ -993,8 +993,6 @@ void Hook_CameraSystem(PPCRegister& r20, PPCRegister& r24) {
 
     UpdateLookAngles();
 
-    // A held request remains pending until the native camera can advance.
-
     // r24 is the camera rig the system settled on this frame -- 1 is the
     // cockpit view and 2 a static one, per the note on Patch_DebugCam. If this
     // moves when the player looks around, the on-screen angles are whole rig
