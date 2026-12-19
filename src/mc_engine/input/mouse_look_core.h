@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 
@@ -341,6 +342,43 @@ inline KeyboardSteerStep StepKeyboardSteer(float value, int dir, float dt, const
   const float next = StepSteer(value, dir, dt, p);
   return {next, KeyboardSteerToAxis(next)};
 }
+
+// Focus events arrive on the window thread; ramp steps arrive on the game thread.
+// An epoch prevents an in-flight poll from restoring steering after focus loss.
+class SteerGate {
+public:
+  void Focus(bool focused) {
+    focused_.store(focused, std::memory_order_release);
+    if (!focused) {
+      axis_.store(0, std::memory_order_release);
+      losses_.fetch_add(1, std::memory_order_acq_rel);
+    }
+  }
+  bool Focused() const { return focused_.load(std::memory_order_acquire); }
+  bool Enabled(bool ramp, bool menu, bool overlay) const { return ramp && !menu && Focused() && !overlay; }
+  int16_t Axis(bool overlay) const {
+    if (!Focused() || overlay || axis_epoch_.load(std::memory_order_acquire) != losses_.load(std::memory_order_acquire)) return 0;
+    return axis_.load(std::memory_order_acquire);
+  }
+  float Value() const { return value_; }  // game thread only
+  void Reset() { value_ = 0; axis_.store(0, std::memory_order_release); }
+  KeyboardSteerStep Advance(int dir, float dt, const SteerParams& params, bool ramp, bool menu, bool overlay) {
+    const uint64_t losses = losses_.load(std::memory_order_acquire);
+    if (losses != seen_losses_) value_ = 0;
+    seen_losses_ = losses;
+    const auto step = StepKeyboardSteer(value_, dir, dt, params, Enabled(ramp, menu, overlay));
+    value_ = step.value;
+    axis_.store(step.axis, std::memory_order_release);
+    axis_epoch_.store(losses, std::memory_order_release);
+    return step;
+  }
+private:
+  std::atomic<bool> focused_{true};
+  std::atomic<int16_t> axis_{0};
+  std::atomic<uint64_t> losses_{0}, axis_epoch_{0};
+  uint64_t seen_losses_ = 0;
+  float value_ = 0;
+};
 
 // The key steering and the pad's stick on the same axis: the larger magnitude wins (the game's own rule for two sources of one output).
 inline int16_t MergeAxis(int16_t stick, int16_t key) {

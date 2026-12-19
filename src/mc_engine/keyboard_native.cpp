@@ -125,9 +125,7 @@ bool HeapPtr(uint32_t ea) { return ea >= 0x40000000u && ea < 0xE0000000u; }
 // larecomp::kbm::KeyLatch on the UI thread, and the input poll reads it once per frame. That is the same on Windows, Linux and the
 // Steam Deck, and a key tapped between two polls still reaches the game (kbm_input.h).
 larecomp::kbm::KeyLatch g_keys;
-std::atomic<int32_t> g_key_steer{0};
-std::atomic<bool> g_key_focused{true};
-std::atomic<uint64_t> g_focus_loss_count{0};
+larecomp::mouselook::SteerGate g_steer_gate;
 std::atomic<bool> g_steer_pressed{false};
 std::atomic<uint64_t> g_steer_release_seq{0}, g_steer_poll_seq{0};
 std::array<std::atomic<uint64_t>, 4> g_steer_binding_bits{};
@@ -291,11 +289,9 @@ void OnInput(rex::InputEvent& e) {
 // Nothing stays down while the window is not the player's: SDL ends a held key's events at the focus loss, and a key released
 // elsewhere would never be heard.
 void OnFocus(bool focused) {
-    g_key_focused.store(focused, std::memory_order_release);
+    g_steer_gate.Focus(focused);
     if (!focused) {
-        g_key_steer.store(0, std::memory_order_release);
         g_steer_pressed.store(false, std::memory_order_release);
-        g_focus_loss_count.fetch_add(1, std::memory_order_release);
         g_keys.ReleaseAll();
     }
 }
@@ -1928,12 +1924,11 @@ bool KeyboardOverlayCapturesInput() {
 
 // ── keyboard steering with a ramp (mouse_look_core.h StepSteer) ─────────────────────────────────────────────────────
 // The steering keys are the ones of kb_drive_steer_left / _right (any key of a list counts: A and the left arrow both steer left). Once per input poll the ramp takes a step
-// towards what the keys say; its value, as a stick axis, goes into g_key_steer for the XamInputGetState wrapper (KeySteerScope) to add to the left stick. The ramp is the
+// towards what the keys say; the gate publishes its stick axis for the XamInputGetState wrapper (KeySteerScope) to add to the left stick. The ramp is the
 // road's: it is zero while a menu screen is up, before the game is entered, with an overlay on the keyboard and with kb_steer_ramp off.
 std::vector<uint8_t>& g_steer_left_ids = larecomp::Leak<std::vector<uint8_t>>();
 std::vector<uint8_t>& g_steer_right_ids = larecomp::Leak<std::vector<uint8_t>>();
 uint32_t g_steer_keys_gen = 0;
-float g_steer_value = 0.0f;
 int g_steer_log_lines = 0;
 
 void RefreshSteerKeys() {
@@ -1957,12 +1952,9 @@ void UpdateSteerRamp(const larecomp::kbm::KeySnapshot& keys, bool overlay, uint6
     const float dt = std::chrono::duration<float>(now - last).count();
     last = now;
 
-    static uint64_t seen_focus_losses = 0;
-    const uint64_t losses = g_focus_loss_count.load(std::memory_order_acquire);
-    if (losses != seen_focus_losses) g_steer_value = 0.0f;
-    seen_focus_losses = losses;
-    const bool road = larecomp::settings::kb_steer_ramp.Get() && !g_screen_menu.load(std::memory_order_relaxed) &&
-                      g_key_focused.load(std::memory_order_acquire) && !overlay;
+    const bool ramp = larecomp::settings::kb_steer_ramp.Get();
+    const bool menu = g_screen_menu.load(std::memory_order_relaxed);
+    const bool road = g_steer_gate.Enabled(ramp, menu, overlay);
     int dir = 0;
     if (road) {
         RefreshSteerKeys();
@@ -1970,17 +1962,15 @@ void UpdateSteerRamp(const larecomp::kbm::KeySnapshot& keys, bool overlay, uint6
     }
     g_steer_poll_seq.store(release_seq, std::memory_order_release);
     g_steer_pressed.store(dir != 0, std::memory_order_release);
-    const float before = g_steer_value;
+    const float before = g_steer_gate.Value();
     larecomp::mouselook::SteerParams params;
     params.rise_s = static_cast<float>(larecomp::settings::kb_steer_rise.Get());
     params.return_s = static_cast<float>(larecomp::settings::kb_steer_return.Get());
-    const auto step = larecomp::mouselook::StepKeyboardSteer(g_steer_value, dir, dt, params, road);
-    g_steer_value = step.value;
+    const auto step = g_steer_gate.Advance(dir, dt, params, ramp, menu, overlay);
     const int16_t axis = step.axis;
-    g_key_steer.store(axis, std::memory_order_relaxed);
-    if (larecomp::settings::kb_steer_log.Get() && (dir != 0 || before != 0.0f || g_steer_value != 0.0f) && g_steer_log_lines < 3000) {
+    if (larecomp::settings::kb_steer_log.Get() && (dir != 0 || before != 0.0f || step.value != 0.0f) && g_steer_log_lines < 3000) {
         ++g_steer_log_lines;
-        MC_INFO("[kbnative] steer dir={:+d} value={:+.3f} axis={} dt_ms={:.1f}", dir, g_steer_value, int(axis), dt * 1000.0f);
+        MC_INFO("[kbnative] steer dir={:+d} value={:+.3f} axis={} dt_ms={:.1f}", dir, step.value, int(axis), dt * 1000.0f);
     }
 }
 }  // namespace
@@ -2010,8 +2000,7 @@ void Hook_KeyboardFeed() {
     // The pad's extra buttons work with or without the native keyboard.
     FeedExtras(b, keys);
     if (!keyboard) {
-        g_steer_value = 0.0f;
-        g_key_steer.store(0, std::memory_order_relaxed);
+        g_steer_gate.Reset();
         g_steer_pressed.store(false, std::memory_order_release);
         return;
     }
@@ -2051,7 +2040,7 @@ bool KeyboardSteeringEngaged() {
             }
         }
     }
-    return g_steer_pressed.load(std::memory_order_acquire) && g_key_focused.load(std::memory_order_acquire) &&
+    return g_steer_pressed.load(std::memory_order_acquire) && g_steer_gate.Focused() &&
            held &&
            g_steer_poll_seq.load(std::memory_order_acquire) == g_steer_release_seq.load(std::memory_order_acquire) &&
            !KeyboardOverlayCapturesInput() && !g_screen_menu.load(std::memory_order_relaxed) &&
@@ -2119,8 +2108,7 @@ bool MergeStateAxis(uint8_t* p, int16_t value) {
 }  // namespace
 
 KeySteerScope::~KeySteerScope() {
-    const int32_t key = g_key_focused.load(std::memory_order_acquire) && !KeyboardOverlayCapturesInput()
-                            ? g_key_steer.load(std::memory_order_relaxed) : 0;
+    const int32_t key = g_steer_gate.Axis(KeyboardOverlayCapturesInput());
     int16_t rx = 0, ry = 0;
     const bool drag = larecomp::mouselook::MenuDragAxes(rx, ry);
     if ((key == 0 && !drag) || !base_ || state_ == 0) return;
