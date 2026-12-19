@@ -56,6 +56,7 @@ namespace larecomp::gpu::neon_light {
 // ---------------------------------------------------------------------------
 
 inline constexpr uint32_t kThisRecord = 20;        // this + 20: the vehicle record (hooks/neon_pulse.cpp)
+inline constexpr uint32_t kThisHidden = 123;        // local camera visibility byte
 inline constexpr uint32_t kRecordConfig = 132;     // record + 132: the car's config (mcCarConfig)
 inline constexpr uint32_t kThisExtPulse = 404;     // this + 404: the exterior pulse (sub_82353E38)
 inline constexpr uint32_t kThisExtLight = 560;     // this + 560: the exterior neon's light object (a pointer)
@@ -77,6 +78,24 @@ inline constexpr bool PlausiblePtr(uint32_t p) { return p >= 0x10000u && p < 0xE
 // renderer still needs its underglow to light nearby world surfaces.
 inline bool UpdateHiddenPlayerNeon(bool wanted, uint32_t car, uint32_t player, int rig, bool hidden, float intensity) {
   return wanted && PlausiblePtr(car) && car == player && rig == 1 && hidden && std::isfinite(intensity) && intensity > 0.0f;
+}
+
+// The register is a copy of the guest byte. Leave guest memory untouched: the
+// game's later visibility check still decides whether to submit native lamps.
+template <class Mem, class CameraRig>
+inline uint8_t CockpitLampVisibility(const Mem& mem, uint32_t car, uint32_t player_ptr,
+                                     bool wanted, uint8_t hidden, CameraRig camera_rig) {
+  if (!wanted || !hidden || !PlausiblePtr(car)) return hidden;
+  const int rig = camera_rig();
+  if (rig != 1) return hidden;
+  const uint32_t player = mem.U32(player_ptr);
+  if (car != player) return hidden;
+  const uint32_t record = mem.U32(car + kThisRecord);
+  if (!PlausiblePtr(record)) return hidden;
+  const uint32_t config = mem.U32(record + kRecordConfig);
+  if (!PlausiblePtr(config)) return hidden;
+  const float intensity = mem.F32(config + kCfgIntensity);
+  return UpdateHiddenPlayerNeon(wanted, car, player, rig, hidden != 0, intensity) ? 0 : hidden;
 }
 
 // ---------------------------------------------------------------------------

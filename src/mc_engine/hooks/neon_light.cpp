@@ -55,17 +55,11 @@ std::atomic<bool> g_logged_unplaced{false};
 // cockpit camera. Let the player's update run when its neon is needed; do not
 // change the car's visibility byte, or any other car's update.
 void Patch_NeonCockpitLamp(PPCRegister& car, PPCRegister& hidden) {
-    if (!hidden.u8 || !nl::Wanted() || CurrentCameraRig() != 1) return;
     const uint8_t* base = larecomp::guest::Membase();
-    if (!base || !nl::PlausiblePtr(car.u32)) return;
-    const uint32_t player = ReadGuestU32(base, larecomp::gpu::light_points::kPlayerVehiclePtr);
-    if (car.u32 != player) return;
-    const uint32_t record = ReadGuestU32(base, car.u32 + nl::kThisRecord);
-    if (!nl::PlausiblePtr(record)) return;
-    const uint32_t config = ReadGuestU32(base, record + nl::kRecordConfig);
-    if (!nl::PlausiblePtr(config)) return;
-    const float intensity = ReadGuestF32(base, config + nl::kCfgIntensity);
-    if (nl::UpdateHiddenPlayerNeon(true, car.u32, player, 1, true, intensity)) hidden.u64 = 0;
+    if (!base) return;
+    const GuestMemory mem{base};
+    hidden.u64 = nl::CockpitLampVisibility(mem, car.u32, larecomp::gpu::light_points::kPlayerVehiclePtr,
+                                          nl::Wanted(), hidden.u8, [] { return CurrentCameraRig(); });
 }
 
 // Do not rerun the game's lamp and neon update for a car the main view already prepared.
