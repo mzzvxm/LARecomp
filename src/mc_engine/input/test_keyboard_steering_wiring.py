@@ -78,6 +78,7 @@ namespace settings { struct Setting { bool value=true; bool Get() { return value
 namespace mcla::ui { bool OverlayWantsKeyboard() { return overlay; } }
 namespace mcla::native_gfx { bool IsGuestRangeReadable(uint32_t address, int) {
     if (address == 0x8286EC70) return singleton_readable;
+    if (address == 2620) return false;
     return address != 3620 || readable;
 } }
 int guest_reads=0;
