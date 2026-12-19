@@ -5,6 +5,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cerrno>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -69,6 +70,18 @@ bool Registry::Open(const RegistryConfig& config, std::string* error) {
     {
         const std::filesystem::path path = config_.dir + kKeyFile;
         std::error_code ec;
+#ifndef _WIN32
+        struct stat key_info{};
+        if (lstat(path.c_str(), &key_info) == 0) {
+            if (!S_ISREG(key_info.st_mode) || key_info.st_uid != geteuid()) {
+                if (error) *error = "cannot protect " + path.string();
+                return false;
+            }
+        } else if (errno != ENOENT) {
+            if (error) *error = "cannot inspect " + path.string();
+            return false;
+        }
+#endif
         const bool exists = std::filesystem::exists(path, ec);
         if (ec) { if (error) *error = "cannot inspect " + path.string(); return false; }
         std::ifstream in(path);
