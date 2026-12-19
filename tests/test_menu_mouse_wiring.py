@@ -35,6 +35,14 @@ def main(argv=None):
     reader += '    return choices;\n}\n'
     tick = between(source, 'void Tick(uint8_t* b) {', '    mm::ButtonGestures::Clicks clicks;')
     tick += '    captured_context = click_context;\n}\n'
+    reset = between(source, 'void ResetWork() {', '\n}\n') + '\n}\n'
+    add = between(source, 'void AddMenuInput(', '\n}\n') + '\n}\n'
+    take = between(source, 'bool TakeMenuInput(', '\n}\n') + '\n}\n'
+    tick_body = source[source.index('void Tick(uint8_t* b) {'):]
+    ingest_line = next(line for line in tick_body.splitlines() if 'AddMenuInput(s,' in line)
+    dequeue_line = next(line for line in tick_body.splitlines() if 'TakeMenuInput(s,' in line)
+    work_line = next(line for line in tick_body.splitlines() if 'const bool work =' in line)
+    clear_line = next(line for line in tick_body.splitlines() if 's.click_positions.Pending()' in line and 'ResetWork()' in line)
     harness = r'''
 #include <atomic>
 #include <cstdint>
@@ -70,7 +78,12 @@ struct Dummy { void Step() {} void Reset() {} void Leave() {} };
 struct State {
     int tick = 0, walk_target = -1;
     Dummy pacer, walk, garage;
-    struct { bool active = false; } pending;
+    mm::PendingClick pending;
+    mm::ClickPositionQueue click_positions;
+    mm::WheelAccum wheel{120, 6};
+    int queued = 0;
+    uint64_t input_context = 0;
+    bool dump_armed = true;
     uint64_t last_press_seq = 0, last_move_seq = 0;
     uint32_t gave_up_obj = 0;
 } g_state;
@@ -86,6 +99,22 @@ rex::hid::IInputSystem* Input() { static rex::hid::IInputSystem s; return &s; }
 }
 void EnsureListener(rex::ui::IUISystem&) {}
 '''
+    tick_seams = '\nvoid TestIngest(uint64_t click_context, const mm::ButtonGestures::Clicks& clicks) { auto& s = g_state;\n' + ingest_line + '''
+}
+bool TestTake(uint64_t click_context, mm::ButtonGestures::Event* output) {
+    auto& s = g_state; mm::ButtonGestures::Event click_event{};
+''' + dequeue_line + '''
+        *output = click_event; return true;
+    }
+    return false;
+}
+bool TestWork() {
+    auto& s = g_state; bool moved = false, dump = false, dump_new = false; int left_clicks = 0;
+''' + work_line + '''
+    return work;
+}
+void TestMenuGone() { auto& s = g_state;
+''' + clear_line + '\n}\n'
     feed_test = '\nint FeedAxis() {\n' + overlay + '''
     larecomp::mouselook::SteerGate gate;
     return gate.Advance(1, .1f, {}, true, false, overlay).axis;
@@ -112,6 +141,34 @@ int main() {
     check(FeedAxis() != 0, "feed steers with no overlay");
     browser_open = true; check(FeedAxis() == 0, "browser gates feed steering");
     browser_open = false; overlay_open = true; check(FeedAxis() == 0, "overlay gates feed steering");
+    ResetWork();
+    mm::ButtonGestures gestures;
+    gestures.Down(mm::Button::Left, 10, 20, 12); gestures.Up(mm::Button::Left, 12);
+    gestures.Back(12);
+    gestures.Down(mm::Button::Left, 70, 80, 12); gestures.Up(mm::Button::Left, 12);
+    gestures.Scroll(12, 120);
+    TestIngest(12, gestures.Consume(12));
+    check(TestWork(), "queued input wakes tick");
+    mm::ButtonGestures::Event event{};
+    check(TestTake(12, &event) && event.button == mm::Button::Left && event.x == 10, "first click enters tick");
+    g_state.pending.active = true; g_state.pending.context = 12;
+    check(!TestTake(12, &event), "pending click blocks back");
+    g_state.pending.active = false;
+    check(TestTake(12, &event) && event.button == mm::Button::Back, "back follows first click");
+    g_state.queued = 1;
+    check(!TestTake(12, &event), "queued action blocks second click");
+    g_state.queued = 0;
+    check(TestTake(12, &event) && event.button == mm::Button::Left && event.x == 70, "second click keeps position");
+    check(TestTake(12, &event) && event.button == mm::Button::Wheel, "wheel follows second click");
+    gestures.Down(mm::Button::Left, 3, 4, 12); gestures.Up(mm::Button::Left, 12);
+    TestIngest(12, gestures.Consume(12));
+    g_state.pending.active = true; g_state.pending.context = 12;
+    TestIngest(13, {});
+    check(!g_state.pending.active && !g_state.click_positions.Pending(), "menu change cancels pending and queued clicks");
+    gestures.Down(mm::Button::Left, 3, 4, 13); gestures.Up(mm::Button::Left, 13);
+    TestIngest(13, gestures.Consume(13));
+    TestMenuGone();
+    check(!g_state.click_positions.Pending() && !TestWork(), "leaving menu resets queued clicks");
     std::printf("menu_mouse_wiring_test: %d failed\n", failed);
     return failed ? 1 : 0;
 }
@@ -119,7 +176,7 @@ int main() {
     args.out.mkdir(parents=True, exist_ok=True)
     test = args.out / 'menu_mouse_wiring.cpp'
     exe = args.out / 'menu_mouse_wiring.exe'
-    test.write_text(harness + context + reader + tick + feed_test + checks, encoding='utf-8', newline='\n')
+    test.write_text(harness + context + reader + reset + add + take + tick + tick_seams + feed_test + checks, encoding='utf-8', newline='\n')
     subprocess.run([str(args.compiler), '-std=c++20', '-O0', *(['-static'] if os.name == 'nt' else []), '-I', str(args.include), str(test), '-o', str(exe)], check=True)
     return subprocess.run([str(exe)], check=False).returncode
 class CompiledWiringTest(unittest.TestCase):
