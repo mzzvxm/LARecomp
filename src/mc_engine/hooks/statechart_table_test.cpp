@@ -37,6 +37,10 @@ static_assert(kHeapHeaderBytes == kGameHeaderBytes && kHeapHeaderSize == kGameHe
                   kHeapHeaderFlags == kGameHeaderFlagsAt && kHeapInUse == kGameInUseFlag,
               "the header layout in statechart_table.h is the game's heap layout");
 
+// The class factory's "UIMenu" branch (sub_82222080) asks the heap for 56 bytes.
+constexpr uint32_t kGameMenuObjectBytes = 56;
+static_assert(kMenuStateBytes == kGameMenuObjectBytes, "the menu's state object is the size the game's factory makes");
+
 // Big-endian words, a bump heap with the game's header layout, and a switch to make the
 // heap refuse.
 class FakeMemory {
@@ -57,7 +61,7 @@ public:
     }
     uint32_t Allocate(uint32_t size) {
         ++allocations_;
-        if (refuse_ || next_ + kGameHeaderBytes + size + 64 > bytes_.size()) return 0;
+        if (refuse_ || size > refuse_above_ || next_ + kGameHeaderBytes + size + 64 > bytes_.size()) return 0;
         const uint32_t header = next_;
         Write32(header, kHeaderMagic);  // the word the heap keeps first in a header
         Write32(header + kGameHeaderSizeAt, size);
@@ -70,6 +74,7 @@ public:
     }
 
     void Refuse(bool refuse) { refuse_ = refuse; }
+    void RefuseAbove(uint32_t size) { refuse_above_ = size; }  // a heap with room for small blocks only
     uint32_t allocations() const { return allocations_; }
     uint32_t wild_writes() const { return wild_writes_; }
 
@@ -77,8 +82,55 @@ private:
     std::vector<uint8_t> bytes_;
     uint32_t next_ = 0x10000;  // the heap; the engine lives below it
     bool refuse_ = false;
+    uint32_t refuse_above_ = 0xFFFFFFFFu;
     uint32_t allocations_ = 0;
     uint32_t wild_writes_ = 0;
+};
+
+// What MakeMenuState asks of the game besides memory: give a block back to the heap (the flags
+// word of its header goes to "not in use", as the game's free does), and make the UIMenu object.
+class FakeGuest : public FakeMemory {
+public:
+    static constexpr uint32_t kMenuVtable = 0x4D454E55;  // "MENU"
+
+    uint32_t Allocate(uint32_t size) {
+        const uint32_t block = FakeMemory::Allocate(size);
+        if (block && size == kMenuStateBytes) objects_.push_back(block);
+        log_.push_back(size);
+        return block;
+    }
+    void Free(uint32_t block) {
+        const uint32_t flags_at = block - kGameHeaderBytes + kGameHeaderFlagsAt;
+        if (!(Read32(flags_at) & kGameInUseFlag)) ++bad_frees_;
+        Write32(flags_at, 0);
+        log_.push_back(0xF4EE0000u | (block & 0xFFFF));
+    }
+    void ConstructMenuState(uint32_t state) {
+        ++constructed_;
+        Write32(state, kMenuVtable);
+        log_.push_back(0xC0DE0000u);
+    }
+
+    // Menu objects the heap still holds in use: made, and not given back.
+    uint32_t LiveObjects() const {
+        uint32_t live = 0;
+        for (uint32_t block : objects_)
+            if (Read32(block - kGameHeaderBytes + kGameHeaderFlagsAt) & kGameInUseFlag) ++live;
+        return live;
+    }
+    uint32_t made() const { return uint32_t(objects_.size()); }
+    uint32_t constructed() const { return constructed_; }
+    uint32_t bad_frees() const { return bad_frees_; }
+    uint32_t last_object() const { return objects_.empty() ? 0 : objects_.back(); }
+    // Every call the game was asked for, in order: a block size, 0xC0DE0000 for a construction,
+    // 0xF4EE0000 | the block's low 16 bits for a free.
+    const std::vector<uint32_t>& log() const { return log_; }
+
+private:
+    std::vector<uint32_t> objects_;
+    std::vector<uint32_t> log_;
+    uint32_t constructed_ = 0;
+    uint32_t bad_frees_ = 0;
 };
 
 constexpr uint32_t kEngine = 0x1000;
@@ -87,7 +139,7 @@ constexpr uint32_t kNeighborSize = 64;
 // One load of a statechart: the table the game makes, the block its heap hands out next,
 // and the loader's store of one pointer per state.
 struct Load {
-    FakeMemory memory;
+    FakeGuest memory;
     uint32_t neighbor = 0;
     uint32_t first_table = 0;
     uint32_t grown = 0;  // moves of the table
@@ -303,6 +355,87 @@ void MenuStateNotStored() {
     }
 }
 
+// The hook on the game's own store (sub_8268D578) asks RoomForGameStore whether the store may go on.
+void GameStoreMayGoOnWithRoom() {
+    {
+        Load load;
+        load.Run(10, true);
+        Room room = Room::kGrown;
+        Check(RoomForGameStore(load.memory, kEngine, &room) && room == Room::kEnough, "room in the table: the game's store goes on");
+    }
+    {
+        Load load;
+        load.Run(5000, true);  // exactly full
+        Room room = Room::kEnough;
+        uint32_t bytes = 0;
+        Check(RoomForGameStore(load.memory, kEngine, &room, &bytes) && room == Room::kGrown && bytes == 2 * kGameTableBytes &&
+                  load.NeighborIntact(),
+              "a full table is moved and the game's store goes on in the new block");
+    }
+}
+
+void GameStoreRefusedWhenTheTableCannotTakeIt() {
+    {
+        Load load;
+        load.Run(5000, true);
+        load.memory.Refuse(true);
+        Room room = Room::kEnough;
+        Check(!RoomForGameStore(load.memory, kEngine, &room) && room == Room::kNoMemory &&
+                  load.memory.Read32(kEngine + kEngineCount) == 5000 && load.NeighborIntact(),
+              "no block to move the table to: the game's store is refused, nothing written");
+    }
+    {
+        Load load;
+        load.Run(5000, false);
+        UnguardedStore(load.memory, 1);  // the table holds 5,000 and counts 5,001: written past before this
+        const uint32_t allocations = load.memory.allocations();
+        Room room = Room::kEnough;
+        Check(!RoomForGameStore(load.memory, kEngine, &room) && room == Room::kOverfull,
+              "a table that is already overrun: the game's store is refused");
+        Check(load.memory.Read32(kEngine + kEngineCount) == 5001 && load.memory.allocations() == allocations,
+              "and nothing is moved, counted or allocated");
+    }
+    Check(Refuses(Room::kNoMemory) && Refuses(Room::kOverfull) && !Refuses(Room::kEnough) && !Refuses(Room::kGrown),
+          "only the two rooms that leave no place for a pointer refuse");
+}
+
+// A menu state the table cannot take: the object comes back to the heap, once, every time.
+void RefusedMenuStateGoesBackToTheHeap() {
+    {
+        Load load;  // exactly full, and the heap has room for small blocks only
+        load.Run(5000, true);
+        load.memory.RefuseAbove(1000);
+        uint32_t index = 77;
+        Room room = Room::kEnough;
+        Check(MakeMenuState(load.memory, kEngine, &index, &room) == 0 && room == Room::kNoMemory && index == 77,
+              "no block for a larger table: no state, no index");
+        Check(load.memory.made() == 1 && load.memory.constructed() == 1 && load.memory.LiveObjects() == 0 &&
+                  load.memory.bad_frees() == 0,
+              "the object that was made is given back, once");
+        Check(load.memory.Read32(kEngine + kEngineCount) == 5000 && load.NeighborIntact() && load.AllStatesThere(5000),
+              "and the table is as it was");
+        for (int n = 0; n < 999; ++n) MakeMenuState(load.memory, kEngine, &index);
+        Check(load.memory.made() == 1000 && load.memory.LiveObjects() == 0 && load.memory.bad_frees() == 0,
+              "a thousand retries leave no object behind");
+    }
+    {
+        Load load;  // a table already overrun
+        load.Run(5000, false);
+        UnguardedStore(load.memory, 1);
+        for (int n = 0; n < 10; ++n) MakeMenuState(load.memory, kEngine, nullptr);
+        Check(load.memory.made() == 10 && load.memory.LiveObjects() == 0 && load.memory.bad_frees() == 0 &&
+                  load.memory.Read32(kEngine + kEngineCount) == 5001,
+              "an overrun table: ten tries, ten objects given back, the count not touched");
+    }
+    {
+        FakeGuest memory;  // no table at all
+        memory.Write32(kEngine + kEngineTable, 0);
+        Check(MakeMenuState(memory, kEngine, nullptr) == 0 && memory.made() == 1 && memory.LiveObjects() == 0 &&
+                  memory.Read32(kEngine + kEngineCount) == 0,
+              "no table: no state, the object given back");
+    }
+}
+
 void Sizes() {
     Check(GrownBytes(20000, 20004) == 40000, "double");
     Check(GrownBytes(20000, 90000) == 160000, "doubled until it holds the pointers");
@@ -323,6 +456,9 @@ int main() {
     MenuStateAtTheSecondLimit();
     MenuStateWithRoomChangesNothingElse();
     MenuStateNotStored();
+    GameStoreMayGoOnWithRoom();
+    GameStoreRefusedWhenTheTableCannotTakeIt();
+    RefusedMenuStateGoesBackToTheHeap();
     Sizes();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

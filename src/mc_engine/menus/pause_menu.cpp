@@ -949,16 +949,12 @@ uint32_t CreateUIMenuState(const char* name) {
     uint32_t engine = GetEnginePtr();
     if (!engine) return 0;
 
-    uint32_t state = CallGuestFn1(kGuestMallocFn, 56);
+    // The object, its constructor and the table's store (table[count++] = state) are one
+    // call, made with room in the table first; a state the table cannot take is given
+    // back to the heap and the result is 0.
+    uint32_t cnt = 0;
+    const uint32_t state = mc::statechart::MakeMenuStateInEngine(engine, kUIObjectCtorFn, kUIMenuVtable, &cnt);
     if (!state) return 0;
-
-    CallGuestFn1(kUIObjectCtorFn, state);
-    WriteGuestBE32(state, kUIMenuVtable);
-
-    // The same store the factory makes (table[count++] = state), with room made in
-    // the table first: it holds 5,000 states and is moved when it is full.
-    const uint32_t cnt = mc::statechart::AppendStateToEngine(engine, state);
-    if (cnt == mc::statechart::kNoState) return 0;
 
     uint32_t hash = MCLAHashString(name);
     InsertHashMapEntry(engine + 88, hash, cnt);
