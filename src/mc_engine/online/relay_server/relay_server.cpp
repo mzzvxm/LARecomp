@@ -447,6 +447,28 @@ struct AdminCmd {
   uint32_t ip_net;  // target ip, network byte order
 };
 
+template <typename Remove>
+void ApplyAdminCommand(const AdminCmd& cm, int64_t now, std::unordered_map<uint64_t, Peer>& peers,
+                       std::unordered_set<uint32_t>& banned_ips, std::unordered_map<uint32_t, int64_t>& kick_until,
+                       Remove&& remove_peer) {
+  if (cm.type == 1) banned_ips.insert(cm.ip_net);
+  if (cm.type == 2) {
+    banned_ips.erase(cm.ip_net);
+    kick_until.erase(cm.ip_net);
+  }
+  if (cm.type == 0) kick_until[cm.ip_net] = now + 30000;
+  if (cm.type == 0 || cm.type == 1) {
+    char ip[64];
+    IpToStr(cm.ip_net, ip, sizeof(ip));
+    std::vector<uint64_t> doomed;
+    for (const auto& kv : peers)
+      if (kv.second.addr.sin_addr.s_addr == cm.ip_net) doomed.push_back(kv.first);
+    for (uint64_t sid : doomed)
+      remove_peer(sid, cm.type == 1 ? "banned by admin" : "kicked by admin");
+    if (!doomed.empty()) LogAdminAction(cm.type == 1, ip);
+  }
+}
+
 std::mutex g_mtx;
 std::string g_json = "{\"list\":[]}";  // latest state snapshot (built by main loop)
 std::vector<AdminCmd> g_cmds;          // pending admin actions (drained by main loop)
@@ -3179,24 +3201,7 @@ int main(int argc, char** argv) {
         std::lock_guard<std::mutex> lk(g_mtx);
         cmds.swap(g_cmds);
       }
-      for (const auto& cm : cmds) {
-        if (cm.type == 1) banned_ips.insert(cm.ip_net);
-        if (cm.type == 2) {
-          banned_ips.erase(cm.ip_net);
-          kick_until.erase(cm.ip_net);
-        }
-        if (cm.type == 0) kick_until[cm.ip_net] = now + 30000;  // 30s cool-off
-        if (cm.type == 0 || cm.type == 1) {
-          char ip[64];
-          IpToStr(cm.ip_net, ip, sizeof(ip));
-          std::vector<uint64_t> doomed;
-          for (const auto& kv : peers)
-            if (kv.second.addr.sin_addr.s_addr == cm.ip_net) doomed.push_back(kv.first);
-          for (uint64_t sid : doomed)
-            remove_peer(sid, cm.type == 1 ? "banned by admin" : "kicked by admin");
-          if (!doomed.empty()) LogAdminAction(cm.type == 1, ip);
-        }
-      }
+      for (const auto& cm : cmds) ApplyAdminCommand(cm, now, peers, banned_ips, kick_until, remove_peer);
     }
 
     // Rooms follow the game traffic; refresh a few times a second.
