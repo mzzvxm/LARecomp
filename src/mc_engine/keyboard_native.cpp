@@ -47,6 +47,8 @@
 #include "modloader/texture.h"
 #include "mc_engine/input/mouse_look.h"
 #include "mc_engine/input/mouse_look_core.h"
+#include "mc_engine/input/keyboard_steering_policy.h"
+#include "mc_engine/input/steering_trace.h"
 #include "mc_engine/input/prompt_glyphs.h"
 #include "mc_engine/cinematic/scene_runtime.h"
 #include "sdk_access.h"
@@ -54,6 +56,7 @@
 #include "ui/imgui_theme.h"
 #include "ui/overlay_support.h"
 #include "native_gfx/guest/texture_format.h"
+#include "native_gfx/guest/guest_resources.h"
 #include "online/server_browser/browser_ui.h"
 #include "wheel/wheel_input.h"
 
@@ -128,6 +131,9 @@ larecomp::kbm::KeyLatch g_keys;
 larecomp::mouselook::SteerGate g_steer_gate;
 std::atomic<bool> g_steer_pressed{false};
 std::atomic<uint64_t> g_steer_release_seq{0}, g_steer_poll_seq{0};
+// Refresh and the full snapshot read both run on the game thread. The UI
+// thread reads only the word containing the released key, so no multiword
+// snapshot is needed there.
 std::array<std::atomic<uint64_t>, 4> g_steer_binding_bits{};
 
 void NoteSteerRelease(int id) {
@@ -2029,7 +2035,9 @@ bool MenuScreenUp() { return g_screen_menu.load(std::memory_order_relaxed); }
 bool PhoneScreenUp() { return g_screen_phone.load(std::memory_order_relaxed); }
 bool MouseDragButtonHeld() { return g_keys.Held(0x01) || g_keys.Held(0x02); }  // LMB, RMB (kbm_input.h kMouseKeys)
 
-bool KeyboardSteeringEngaged() {
+static larecomp::keyboard_steering::RateInputs SteeringRateInputs(larecomp::keyboard_steering::RateInputs in) {
+    in.pressed = g_steer_pressed.load(std::memory_order_acquire);
+    if (!in.pressed) return in;
     bool held = false;
     for (size_t word = 0; word < g_steer_binding_bits.size(); ++word) {
         uint64_t bits = g_steer_binding_bits[word].load(std::memory_order_acquire);
@@ -2040,11 +2048,16 @@ bool KeyboardSteeringEngaged() {
             }
         }
     }
-    return g_steer_pressed.load(std::memory_order_acquire) && g_steer_gate.Focused() &&
-           held &&
-           g_steer_poll_seq.load(std::memory_order_acquire) == g_steer_release_seq.load(std::memory_order_acquire) &&
-           !KeyboardOverlayCapturesInput() && !g_screen_menu.load(std::memory_order_relaxed) &&
-           larecomp::settings::keyboard_native.Get() && larecomp::settings::kb_steer_ramp.Get() && !larecomp::wheel::WheelPresent();
+    in.held = held;
+    in.focused = g_steer_gate.Focused();
+    in.release_current = g_steer_poll_seq.load(std::memory_order_acquire) == g_steer_release_seq.load(std::memory_order_acquire);
+    in.overlay = KeyboardOverlayCapturesInput();
+    in.menu = g_screen_menu.load(std::memory_order_relaxed);
+    in.keyboard_enabled = larecomp::settings::keyboard_native.Get();
+    in.ramp_enabled = larecomp::settings::kb_steer_ramp.Get();
+    in.wheel_present = larecomp::wheel::SteeringWheelPresent();
+    in.wheel_on = larecomp::wheel::SteeringFakeWheelOn();
+    return in;
 }
 
 bool GameEntered() { return g_entered_flag.load(std::memory_order_relaxed); }
@@ -2120,13 +2133,70 @@ KeySteerScope::~KeySteerScope() {
         MergeStateAxis(p + 4, rx);
         MergeStateAxis(p + 6, ry);
     }
-    if (key != 0 && !larecomp::wheel::WheelPresent()) {
+    if (key != 0 && !larecomp::wheel::SteeringWheelPresent()) {
         const bool won = MergeStateAxis(p, static_cast<int16_t>(key));  // a wheel owns the left stick's X
         if (outcome_) *outcome_ = {won, static_cast<int16_t>(key)};
     }
 }
 
 }  // namespace larecomp::keyboard
+
+REX_EXTERN(__imp__rex_sub_822A1520);
+namespace {
+thread_local bool g_keyboard_local_control = false;
+struct SteeringControlIdentity { uint32_t index = 0, physics = 0, player_physics = 0; };
+thread_local SteeringControlIdentity g_steering_control;
+
+SteeringControlIdentity ReadSteeringControl(uint8_t* base, uint32_t control) {
+    if (!base || !control || !mcla::native_gfx::IsGuestRangeReadable(control, 100)) return {};
+    const uint32_t vehicle = ReadGuestU32(base, 0x8288DCF8);
+    if (!vehicle || !mcla::native_gfx::IsGuestRangeReadable(vehicle, 24)) return {};
+    const uint32_t entity = ReadGuestU32(base, vehicle + 20);
+    if (!entity || !mcla::native_gfx::IsGuestRangeReadable(entity, 12)) return {};
+    return {ReadGuestU32(base, control + 96), ReadGuestU32(base, control + 52), ReadGuestU32(base, entity + 8)};
+}
+
+void ApplyKeyboardSteeringRate(PPCRegister& rate) {
+    auto& source = larecomp::keyboard_steering::frame_source;
+    if (!g_keyboard_local_control || !source.MaybeKeyboard() ||
+        !g_steer_pressed.load(std::memory_order_acquire)) return;
+    if (!larecomp::keyboard_steering::IsPlayerControl(g_steering_control.index, g_steering_control.physics,
+                                                       g_steering_control.player_physics)) return;
+    auto inputs = larecomp::keyboard::SteeringRateInputs(source.Inputs());
+    inputs.index = g_steering_control.index;
+    inputs.physics = g_steering_control.physics;
+    inputs.player_physics = g_steering_control.player_physics;
+    rate.f64 = larecomp::keyboard_steering::AdjustRate(
+        rate.f64, larecomp::keyboard_steering::KeyboardOwnsRate(inputs));
+}
+}
+
+extern "C" REX_FUNC(rex_sub_822A1520) {
+    const bool trace = mc::steering_trace::gate.Enabled();
+    const bool previous = g_keyboard_local_control;
+    const auto previous_control = g_steering_control;
+    auto& source = larecomp::keyboard_steering::frame_source;
+    g_keyboard_local_control = source.MaybeKeyboard() && g_steer_pressed.load(std::memory_order_acquire);
+    g_steering_control = g_keyboard_local_control ? ReadSteeringControl(base, ctx.r3.u32) : SteeringControlIdentity{};
+    if (trace) mc::steering_trace::RampBegin(base, ctx.r3.u32, ctx.f1.f64);
+    __imp__rex_sub_822A1520(ctx, base);
+    if (trace) mc::steering_trace::RampEnd(ctx.f1.f64);
+    g_keyboard_local_control = previous;
+    g_steering_control = previous_control;
+}
+
+void KeyboardSteerApproach(PPCRegister& rate) {
+    ApplyKeyboardSteeringRate(rate);
+    if (mc::steering_trace::gate.Enabled()) mc::steering_trace::Branch(1, rate.f64);
+}
+void KeyboardSteerRise(PPCRegister& rate) {
+    ApplyKeyboardSteeringRate(rate);
+    if (mc::steering_trace::gate.Enabled()) mc::steering_trace::Branch(2, rate.f64);
+}
+void KeyboardSteerFall(PPCRegister& rate) {
+    ApplyKeyboardSteeringRate(rate);
+    if (mc::steering_trace::gate.Enabled()) mc::steering_trace::Branch(3, rate.f64);
+}
 
 // sub_822A4B80(controller): "SHIFT_UP and SHIFT_DOWN are both bound", read from the control map
 // of the controller's pad as entries 4 and 5 of {u32 type, u32 key}. The game tests only the TYPE
@@ -2151,7 +2221,6 @@ bool MenuScreenUp() { return true; }
 int RequestedCameraRig() { return -1; }
 bool PhoneScreenUp() { return false; }
 bool MouseDragButtonHeld() { return false; }
-bool KeyboardSteeringEngaged() { return false; }
 
 bool GameEntered() { return false; }
 mcla::gpu::gbuffer::MenuState CurrentMenuState() { return mcla::gpu::gbuffer::MenuState::kNone; }
@@ -2166,6 +2235,9 @@ KeySteerScope::~KeySteerScope() {}
 void Hook_KeyboardFeed() {}
 void Hook_ControlMapRebuilt(PPCRegister&) {}
 void Hook_PadBitsFinalize(PPCRegister&) {}
+void KeyboardSteerApproach(PPCRegister&) {}
+void KeyboardSteerRise(PPCRegister&) {}
+void KeyboardSteerFall(PPCRegister&) {}
 bool Hook_ControlCaptureKey(PPCRegister&, PPCRegister&) { return false; }
 bool Hook_ControlLabel(PPCRegister&, PPCRegister&, PPCRegister&) { return false; }
 

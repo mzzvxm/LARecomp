@@ -58,6 +58,7 @@
 
 #include "larecomp_log.h"
 #include "mc_engine/input/own_sdl.h"
+#include "mc_engine/input/keyboard_steering_policy.h"
 #include "mc_engine/input/sdl_instance.h"
 #include "wheel_dinput.h"
 
@@ -66,6 +67,8 @@ namespace larecomp::wheel {
 namespace {
 
 using Clock = std::chrono::steady_clock;
+std::atomic<bool> g_steer_wheel_allowed{false};
+std::atomic<bool> g_steer_fake_wheel{false};
 
 // X_INPUT_GAMEPAD bits.
 constexpr uint16_t kDpadUp = 0x0001, kDpadDown = 0x0002, kDpadLeft = 0x0004, kDpadRight = 0x0008;
@@ -173,6 +176,7 @@ struct Shared {
     bool snap_present = false;
     WheelFrame snap_frame;
     Clock::time_point snap_stamp{};
+    std::atomic<int64_t> steer_sample_ns{0};
 
     // Guest-side policy, behind its own lock.
     std::mutex policy_mutex;
@@ -1061,6 +1065,7 @@ void RunWizard(Shared& sh) {
     {
         std::lock_guard<std::mutex> l(sh.snap_mutex);
         sh.snap_present = false;
+        sh.steer_sample_ns.store(0, std::memory_order_release);
     }
 
     // Which joystick: the only candidate, or the one that moves.
@@ -1443,6 +1448,7 @@ void WheelThread() {
                 sh.sdl_up = false;
                 std::lock_guard<std::mutex> l(sh.snap_mutex);
                 sh.snap_present = false;
+                sh.steer_sample_ns.store(0, std::memory_order_release);
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(250));
             continue;
@@ -1548,6 +1554,8 @@ void WheelThread() {
                 frame_now = sh.snap_frame;
             }
             sh.snap_stamp = now;
+            const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
+            sh.steer_sample_ns.store(sh.snap_present ? ns : 0, std::memory_order_release);
         }
         if (sh.have_dev && larecomp::settings::wheel_trace.Get() && now - sh.trace_stamp > std::chrono::seconds(1)) {
             sh.trace_stamp = now;
@@ -1703,6 +1711,15 @@ const IgnoreDevicesAtProcessStart g_ignore_devices_at_process_start;
 #endif
 
 void EarlyInit() {
+    larecomp::cvar::RegisterChangeCallback("wheel_mode", [](std::string_view, std::string_view value) {
+        g_steer_wheel_allowed.store(Lower(std::string(value)) != "gamepad", std::memory_order_release);
+    });
+    larecomp::cvar::RegisterChangeCallback("wheel_fake", [](std::string_view, std::string_view value) {
+        g_steer_fake_wheel.store(value == "pad" || value == "keys", std::memory_order_release);
+    });
+    g_steer_wheel_allowed.store(Lower(larecomp::settings::wheel_mode.Get()) != "gamepad", std::memory_order_release);
+    const auto fake = larecomp::settings::wheel_fake.Get();
+    g_steer_fake_wheel.store(fake == "pad" || fake == "keys", std::memory_order_release);
     // Wheels SDL is likely to also map as a gamepad would otherwise be opened twice: by the SDK's SDL input
     // driver as a stick on user 0, and by us. Known models are hidden from the gamepad layer only; they stay
     // visible as joysticks. The list went into the environment at process start (above), the one moment before
@@ -1740,6 +1757,17 @@ bool WheelPresent() {
     if (Lower(larecomp::settings::wheel_mode.Get()) == "gamepad") return false;
     WheelFrame f;
     return Snapshot(f);
+}
+
+bool SteeringWheelPresent() {
+    const bool allowed = g_steer_wheel_allowed.load(std::memory_order_acquire);
+    const int64_t ns = S().steer_sample_ns.load(std::memory_order_acquire);
+    const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
+    return larecomp::keyboard_steering::FreshWheel(allowed, ns, now);
+}
+
+bool SteeringFakeWheelOn() {
+    return g_steer_fake_wheel.load(std::memory_order_acquire);
 }
 
 void NoteInputFrame() {
