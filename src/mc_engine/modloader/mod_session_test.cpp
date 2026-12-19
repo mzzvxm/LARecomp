@@ -12,6 +12,26 @@
 using larecomp::mods::Route;
 
 int main() {
+  // A crash immediately after scanning must leave a positive count in the log,
+  // before an archive is built or the guest mounts it.
+  struct Scanned { std::string mod_name; };
+  std::vector<size_t> startup;
+  larecomp::mods::SessionCount early(false, [&](size_t n) { startup.push_back(n); }, true);
+  const std::vector<Scanned> scanned{{"example"}, {"example"}};
+  larecomp::mods::AcceptScannedMods(scanned, [&](const auto& name) {
+    early.Accept(larecomp::mods::ModFolderOrigin(name));
+  });
+  if (startup != std::vector<size_t>{1}) {
+    std::fprintf(stderr, "a scan must report its mod before archive construction\n");
+    return EXIT_FAILURE;
+  }
+  early.FinishScan();
+  early.Accept(larecomp::mods::ModFolderOrigin("example"));
+  if (startup != std::vector<size_t>{1}) return EXIT_FAILURE;
+  std::vector<size_t> empty;
+  larecomp::mods::SessionCount no_mods(false, [&](size_t n) { empty.push_back(n); }, true);
+  no_mods.FinishScan();
+  if (empty != std::vector<size_t>{0}) return EXIT_FAILURE;
   std::vector<size_t> logged;
   larecomp::mods::SessionCount count(false, [&](size_t n) { logged.push_back(n); });
   if (logged != std::vector<size_t>{0}) {
