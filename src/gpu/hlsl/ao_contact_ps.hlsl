@@ -620,7 +620,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   float length_units = g_push.lens.z;
   float thickness = max(g_push.lens.w, 1e-3f);
   const float fade_start = min(saturate(g_push.shape.x), kFadeStartMax);
-  uint steps = uint(max(g_push.shape.y, 1.0f));
+  uint steps = uint(max(g_push.shape.y, 0.0f));
   if (AoIsVehicle(tc)) {
     // A car's own pixel (a trunk lid under a wing, a door, a roof): a short, thin ray, so that a wing's plate and its posts, which
     // are thinner than the thickness, do not hide the ray from the camera by overlapping it on the screen (THE CAR'S OWN PIXELS above).
@@ -696,7 +696,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
       }
     }
   }
-  const float inv_steps = 1.0f / float(steps);
+  const float inv_steps = 1.0f / float(max(steps, 1u));
   // A vehicle pixel that marches (the map did not take its steps) stores the marked value: THE VEHICLE MARCH'S STIPPLE above. Not one the traced sun ray holds in a
   // shadow: that term is exact and its edge stays crisp (THE MARK AND THE RAY TRACED TERM above). traced_shadow is 0 without the term, so the test is false then.
   const bool marked = (g_push.slots.y & kBendFlag) == 0u && AoIsVehicle(tc) && steps > 0u && traced_shadow < kRtUnmarkedShadow;

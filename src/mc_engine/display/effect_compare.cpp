@@ -80,7 +80,6 @@ cmp::Saved ReadSaved() {
   saved.rtao_built = gpu::rtao_setting::PassBuilt();
 #endif
   saved.occlusion = larecomp::cvar::GetFlagByName("mcla_gpu_ao");
-  saved.contact = larecomp::cvar::GetFlagByName("mcla_gpu_contact_shadows");
   saved.shafts = larecomp::cvar::GetFlagByName("mcla_gpu_sun_shafts");
   saved.bounce = larecomp::cvar::GetFlagByName("mcla_gpu_ssgi");
   saved.filter = larecomp::cvar::GetFlagByName("mcla_gpu_shadow_filter");
@@ -115,7 +114,7 @@ void OnKey() {
           std::string(cmp::Info(effect).cvar));
 }
 
-// The select key: the next of the six effects, written into mcla_compare_effect (the one place the selection is kept, so F4 and the
+// The select key: the next of the five effects, written into mcla_compare_effect (the one place the selection is kept, so F4 and the
 // command line see it). The write runs the change callback below, which drops a flip that was on and hides the label; the note comes
 // after it. It says what your setting shows of the effect now, which is what F1 flips away from.
 void OnSelectKey() {

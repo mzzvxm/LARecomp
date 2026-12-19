@@ -44,6 +44,18 @@
 
 namespace mcla::gpu::contact_trace {
 
+// The screen-space blockers are diagnostic; the shadow terms that share their pass are independent.
+enum class Blockers : uint8_t { kOff, kBend, kMarch };
+constexpr Blockers BlockersFor(int value) {
+  return value == 1 ? Blockers::kBend : value == 2 ? Blockers::kMarch : Blockers::kOff;
+}
+constexpr bool ContactPassWanted(bool map, bool city_sun, bool car_sun, bool under_vehicle, Blockers blockers) {
+  return map || city_sun || car_sun || under_vehicle || blockers != Blockers::kOff;
+}
+constexpr uint32_t BlockerSteps(Blockers blockers, uint32_t march_steps) {
+  return blockers == Blockers::kOff ? 0u : march_steps;
+}
+
 // ---------------------------------------------------------------------------
 // the ray
 // ---------------------------------------------------------------------------

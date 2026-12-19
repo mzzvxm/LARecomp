@@ -93,7 +93,7 @@ inline constexpr EffectInfo kEffects[kEffectCount] = {
     Legacy("mcla_gpu_shadow_filter"),
     Legacy("mcla_gpu_shadow_resolution"),
     Legacy("mcla_gpu_reflection_resolution"),
-    Legacy("mcla_gpu_contact_shadows"),
+    {"mcla_gpu_contact_shadows", "high"},  // Retained only for compatibility with saved settings.
     Legacy("mcla_gpu_sun_shafts"),
     Legacy("mcla_gpu_ssgi"),
     Legacy("mcla_gpu_traffic_shadows"),

@@ -45,13 +45,13 @@ class GPUSettings final : public rex::SettingOwner {
     "it, and every picture of the texture file. Exit code 0 when all are whole, 1 with the counts of the problems when not.", rex::kRequiresRestart, rex::kDebugOnly);
 
   REX_SETTING(std::string, mcla_compare_effect, "bounce", "Developer tool (builds with LARECOMP_DEV_TOOLS only): which graphics effect the compare key flips off and on, to see "
-    "what it does: bounce (the bounce light, the default), contact (contact shadows), shafts (sun shafts), occlusion "
+    "what it does: bounce (the bounce light, the default), shafts (sun shafts), occlusion "
     "(ambient occlusion), filter (the sun shadow filter), selfrefl (the car's reflection of its own body) or bloom (the glow "
     "size fix: the select key does not walk to it, set it here or on the command line). The select key is F12 and the "
     "compare key F1 until they are rebound in the key bindings of F4 (bind_mcla_compare_next, bind_mcla_compare). F12 "
     "selects the next effect and shows which one in a label at the top of the screen; F1 shows the selected effect the other "
     "way than your setting has it, the label says how, and the next press puts your setting back. The flip is never "
-    "saved, and it is dropped when the setting it flips is changed or this one is. Live.", rex::kDebugOnly, rex::Allowed("bounce", "contact", "shafts", "occlusion", "filter", "selfrefl", "bloom"));  // was inside a #if in the .cpp: check
+    "saved, and it is dropped when the setting it flips is changed or this one is. Live.", rex::kDebugOnly, rex::Allowed("bounce", "shafts", "occlusion", "filter", "selfrefl", "bloom"));  // was inside a #if in the .cpp: check
 
   REX_SETTING(f64, mcla_compare_label_seconds, 1.5, "Diagnostic: how long the compare key's label stays up before it fades out (about 0.35 s more), 0.5 to 30. "
     "A test run takes its pictures a second after the press and sets it higher. Live.", rex::kDebugOnly, rex::Range{0.5, 30.0});  // was inside a #if in the .cpp: check
@@ -171,7 +171,7 @@ class GPUSettings final : public rex::SettingOwner {
     "(3.6) out again, so the paint is darkened by the share of the sky a part can see. Rounded to sixteenths, 1/16 to 1. "
     "Live.", rex::kDebugOnly, rex::Range{0.0625, 1.0});
 
-  REX_SETTING(std::string, mcla_gpu_ao_rt, "off", "Ray traces short occlusion and sun shadows around cars. Off, ao, contact or both. Needs ambient occlusion or contact shadows and ray queries. Live.", rex::Allowed("auto", "off", "ao", "contact", "both"));
+  REX_SETTING(std::string, mcla_gpu_ao_rt, "off", "Ray traces short occlusion and sun shadows around cars. Off, ao, contact or both. Needs ray queries; occlusion also needs ambient occlusion. Live.", rex::Allowed("auto", "off", "ao", "contact", "both"));
 
   REX_SETTING(f64, mcla_gpu_ao_rt_length, 0.6, "Diagnostic: how far the ray traced occlusion's rays reach, in the game's world units (about metres): what your car blocks within it darkens "
     "the pixel, less the farther it is, nothing at the reach. A longer reach darkens more of the road round the car. Live.", rex::kDebugOnly, rex::Range{0.2, 2.0});
@@ -294,7 +294,7 @@ class GPUSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, mcla_gpu_rt_scene_independent_cars, true, "Place other cars in the ray-traced scene when the player's car is out of view. Live.", rex::kDebugOnly);
 
-  REX_SETTING(std::string, mcla_gpu_rt_shadows, "off", "Traces sun shadows from city geometry. Needs contact shadows and ray queries. Live.", rex::Allowed("auto", "off", "high", "ultra"));
+  REX_SETTING(std::string, mcla_gpu_rt_shadows, "off", "Traces sun shadows from city geometry. Needs ray queries. Live.", rex::Allowed("auto", "off", "high", "ultra"));
 
   REX_SETTING(f64, mcla_gpu_city_rt_sun, 3.0, "Debug: the size of the sun's disc for the ray traced city shadows, as a multiple of the real sun (0.53 degrees across), 0.25 to "
     "16. The real sun makes a penumbra 6 cm wide for a caster 10 m away; the few rays of a pixel and the filter turn that into noise farther off, so the default is 3. "
@@ -542,7 +542,7 @@ class GPUSettings final : public rex::SettingOwner {
     "yellow: a hit on the player's own part, orange: on another car), 6 the clear coat's layer's amount (its fresnel by the share of the hit on another car, white is 1), "
     "7 what that layer adds (the other car's colour by the amount). 2 is the ray traced reflection alone at full intensity. 0: off. Live.", rex::kDebugOnly, rex::Range{0, 7});
 
-  REX_SETTING(std::string, mcla_gpu_car_shadow_map, "auto", "Player car shadows: with SUN SHADOWS RT in use the body blocks sky and sunlight on the road (without it the original shadow under the car is kept), with a detailed sun shadow on the car and beside it when contact shadows are on. "
+  REX_SETTING(std::string, mcla_gpu_car_shadow_map, "auto", "Player car shadows: with SUN SHADOWS RT in use the body blocks sky and sunlight on the road (without it the original shadow under the car is kept), with a detailed sun shadow on the car and beside it. "
     "High draws the detailed shadow into a 1024-square map and Ultra into a 2048-square map. Off restores the original body shadow. Live.", rex::Allowed("auto", "off", "high", "ultra"));
 
   REX_SETTING(bool, mcla_gpu_car_shadow_map_owns, true, "Diagnostic: while the car shadow map is drawn and the contact shadows are at full strength "
@@ -621,14 +621,9 @@ class GPUSettings final : public rex::SettingOwner {
     "rt_bench.txt next to larecomp.toml; off: no benchmark, and a kept result is not read; force: run it at every start. "
     "Takes effect at the next start.", rex::Allowed("auto", "off", "force"), rex::kDebugOnly, rex::kRequiresRestart);
 
-  REX_SETTING(std::string, mcla_gpu_contact_shadows, "auto", "Contact shadows: the short sun shadows the game does not draw (under a car's sills, at the foot "
-    "of a kerb or a wall, under props on the pavement), found from the picture's depth and put only "
-    "on the sun's light, so they never darken what the game's own shadows already cover. Early in the "
-    "morning and in the evening, when the game draws no sun shadows at all, they are the only ones. "
-    "They are left out at night, in rain and when ray-traced sun shadows are on. Choose off, high, "
-    "ultra or auto. Ultra reaches farther but costs more graphics time. Auto chooses a level from your GPU and graphics memory; "
-    "it is usually off on integrated graphics. The shadows follow the render size. Live.", rex::Allowed("auto", "off", "high", "ultra"));
+  REX_SETTING(std::string, mcla_gpu_contact_shadows, "auto", "Retired setting: saved values have no effect. Live.", rex::Allowed("auto", "off", "high", "ultra"), rex::kDebugOnly);
 
+  REX_SETTING(i32, mcla_gpu_contact_blockers, 0, "Diagnostic: screen-space blockers: 0 off, 1 Bend, 2 previous march. Live.", rex::kDebugOnly, rex::Range{0, 2});
   REX_SETTING(f64, mcla_gpu_contact_bend_thickness, 0.005, "Diagnostic: assumed depth thickness of a contact shadow caster. Live.", rex::kDebugOnly, rex::Range{0.0001, 0.1});
   REX_SETTING(f64, mcla_gpu_contact_bend_threshold, 0.02, "Diagnostic: depth difference used to detect contact shadow edges. Live.", rex::kDebugOnly, rex::Range{0.001, 1.0});
   REX_SETTING(f64, mcla_gpu_contact_bend_contrast, 4.0, "Diagnostic: contact shadow contrast. Live.", rex::kDebugOnly, rex::Range{1.0, 16.0});
@@ -637,7 +632,7 @@ class GPUSettings final : public rex::SettingOwner {
   REX_SETTING(bool, mcla_gpu_contact_bend_precision, false, "Diagnostic: offset contact shadow samples for limited depth precision. Live.", rex::kDebugOnly);
   REX_SETTING(i32, mcla_gpu_contact_bend_view, 0, "Diagnostic: contact shadow view, 0 off, 1 depth edges, 2 wave index. Live.", rex::kDebugOnly, rex::Range{0, 2});
 
-  REX_SETTING(bool, mcla_gpu_contact_shadows_legacy, false, "Diagnostic: compare the previous contact shadow march with Bend's screen-space shadows. Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_contact_shadows_legacy, false, "Retired diagnostic: use mcla_gpu_contact_blockers to compare blocker methods. Live.", rex::kDebugOnly);
 
   REX_SETTING(i32, mcla_gpu_cabin_sun_shadow, 5, "Diagnostic: cockpit sun shadow. 0 keeps original visibility, 1 exempts the car from its own screen-space blockers, 2 exempts its shadow map, 3 exempts its car-only RT sun ray from its own body and tyres, 4 restores part of the combined sun loss, 5 exempts the car from its own contact shadow on all paths. Live.", rex::kDebugOnly);
 
@@ -679,20 +674,13 @@ class GPUSettings final : public rex::SettingOwner {
     "Look at mcla_gpu_contact_shadows_view 3 (white where lit) if shadows are darkened twice or not "
     "at all. Live.", rex::kDebugOnly, rex::Range{0.5, 4.0});
 
-  REX_SETTING(f64, mcla_gpu_contact_shadows_strength, 1.0, "Diagnostic: how strongly contact shadows darken the sun's light where they apply, 0 to 2 "
-    "(the sun's elevation and the wetness scale it further). Live.", rex::kDebugOnly, rex::Range{0.0, 2.0});
+  REX_SETTING(f64, mcla_gpu_contact_shadows_strength, 1.0, "Retired diagnostic: contact composition uses the sun and wetness gates. Live.", rex::kDebugOnly, rex::Range{0.0, 2.0});
 
   REX_SETTING(f64, mcla_gpu_contact_shadows_thickness, 0.3, "Diagnostic: how far in front of a step of the ray a surface may be and still hide it, in the "
     "game's world units: a thing nearer to the camera than that only overlaps on screen and hides "
     "nothing. Live.", rex::kDebugOnly, rex::Range{0.05, 3.0});
 
-  REX_SETTING(f64, mcla_gpu_contact_shadows_vehicles, 1.0, "Diagnostic: how strongly contact shadows darken the ground under a car, 0 to 1. The game's sun "
-    "shadow map holds only the player's car, so the ground under a traffic car is as lit as an open "
-    "road; a ground pixel with a car's body above it and in the way of the sun (found from the "
-    "picture's depth and the cars' pixels, seen through the gap under the car) gets the full contact "
-    "shadow, as the player's car gets its sun shadow from the game. Cars the game's sun shadow map "
-    "holds (the player's, and traffic with TRAFFIC SHADOWS) are left out. 0 is the contact shadows as "
-    "they were (only a strip along the car's edges and its wheels). Live.", rex::kDebugOnly, rex::Range{0.0, 1.0});
+  REX_SETTING(f64, mcla_gpu_contact_shadows_vehicles, 1.0, "Retired diagnostic setting; it no longer changes under-car shading.", rex::kDebugOnly, rex::Range{0.0, 1.0});
 
   REX_SETTING(i32, mcla_gpu_contact_shadows_view, 0, "Diagnostic: shows a stage of the contact shadows as a grey picture instead of applying them "
     "(only while they are on, and instead of mcla_gpu_ao_view): 1 the factor the picture is "
@@ -2305,6 +2293,7 @@ constinit inline auto& mcla_gpu_class = g_gpu.mcla_gpu_class;
 constinit inline auto& mcla_gpu_rt_tier = g_gpu.mcla_gpu_rt_tier;
 constinit inline auto& mcla_gpu_rt_bench = g_gpu.mcla_gpu_rt_bench;
 constinit inline auto& mcla_gpu_contact_shadows = g_gpu.mcla_gpu_contact_shadows;
+constinit inline auto& mcla_gpu_contact_blockers = g_gpu.mcla_gpu_contact_blockers;
 constinit inline auto& mcla_gpu_contact_bend_thickness = g_gpu.mcla_gpu_contact_bend_thickness;
 constinit inline auto& mcla_gpu_contact_bend_threshold = g_gpu.mcla_gpu_contact_bend_threshold;
 constinit inline auto& mcla_gpu_contact_bend_contrast = g_gpu.mcla_gpu_contact_bend_contrast;

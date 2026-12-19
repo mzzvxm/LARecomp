@@ -337,11 +337,6 @@ LiveText& AoSetting() {
   return text;
 }
 
-LiveText& ContactSetting() {
-  static LiveText text("mcla_gpu_contact_shadows");
-  return text;
-}
-
 LiveText& SsgiSetting() {
   static LiveText text("mcla_gpu_ssgi");
   return text;
@@ -387,10 +382,11 @@ std::string Lower(std::string value) {
   return value;
 }
 
-// mcla_gpu_contact_shadows with `auto` resolved for this GPU (gpu_class.h, host_plan.h).
+// The under-vehicle term needs this pass independently of the diagnostic blockers.
 host_plan::Choice ContactChoice() {
-  return host_plan::Resolve(host_plan::Pass::kContact, gpu_class::Current(), true,
-                            ContactSetting().Get());
+  const auto blockers = contact_trace::BlockersFor(larecomp::settings::mcla_gpu_contact_blockers.Get());
+  const bool wanted = contact_trace::ContactPassWanted(false, false, false, true, blockers);
+  return {.level = wanted ? host_plan::Level::kUltra : host_plan::Level::kOff};
 }
 
 AmbientOcclusion::Mode ReadContactMode() {
@@ -624,8 +620,10 @@ void AmbientOcclusion::Initialize(Device& device, FrameRing& frames, BindlessHea
   }
   ready_ = true;
   contact_bend_ = std::make_unique<ContactBendPass>();
-  contact_bend_ready_ = contact_bend_->Initialize(device, frames, passes, contact_at_start);
-  if (!contact_bend_ready_) REXLOG_WARN("[gpu] contact shadows: Bend's compute pass is unavailable; using the previous march");
+  contact_bend_ready_ = contact_bend_->Initialize(device, frames, passes,
+      contact_at_start && contact_trace::BlockersFor(larecomp::settings::mcla_gpu_contact_blockers.Get()) == contact_trace::Blockers::kBend);
+  if (!contact_bend_ready_ && contact_trace::BlockersFor(larecomp::settings::mcla_gpu_contact_blockers.Get()) == contact_trace::Blockers::kBend)
+    REXLOG_WARN("[gpu] contact shadows: Bend's compute pass is unavailable; using the previous march");
   if (bounce_at_start_choice.level != host_plan::Level::kOff && !EnsureGiShaders()) {
     bounce_at_start_choice.level = host_plan::Level::kOff;  // EnsureGiShaders said why
   }
@@ -1223,9 +1221,7 @@ void AmbientOcclusion::BeginFrame(gbuffer::PauseFxView pause_fx) {
   }
   if (uint32_t(contact) != last_contact_logged_) {
     last_contact_logged_ = uint32_t(contact);
-    const std::string setting = Lower(ContactSetting().Get());
-    REXLOG_INFO("[gpu] contact shadows {}{} (mcla_gpu_contact_shadows {}, live)", ModeName(contact),
-                setting == "auto" ? " (auto on this GPU)" : "", setting);
+    REXLOG_INFO("[gpu] contact terms {} (map, traced sun and under-vehicle terms)", ModeName(contact));
   }
   // The bounce light: the setting (its auto value resolved for this GPU) or the debug override
   // mcla_gpu_ssgi_test. It needs the occlusion's own images and passes (PlanGi says so again per frame).
@@ -1902,7 +1898,7 @@ bool AmbientOcclusion::OnResolve(const ResolveRecord& record, const ResolveCache
                      !menu_world::GarageFxRuns(trigger_world_, pause_fx_);
   PlanContact(&plan);
   const bool contact = plan.contact.mode != Mode::kOff;
-  plan.contact_bend = contact_bend::Enabled(larecomp::settings::mcla_gpu_contact_shadows_legacy.Get(), contact_bend_ready_);
+  plan.contact_bend = contact_trace::BlockersFor(larecomp::settings::mcla_gpu_contact_blockers.Get()) == contact_trace::Blockers::kBend && contact_bend_ready_;
   if (contact_bend_ && (!contact || !plan.contact_bend)) contact_bend_->Release();
   plan.probe = census_every_ != 0 && (probes_done_ < 3 || frame_ % census_every_ == 0);
   // The occlusion and the contact shadows are off but a consumer of the shared screen products (screen_shared.h) wants the depth chain: a frame of the depth pass alone, at the traced size.
@@ -1919,11 +1915,11 @@ bool AmbientOcclusion::OnResolve(const ResolveRecord& record, const ResolveCache
   // history length allows one (mcla_gpu_ao_history 2 and up) and no debug picture of the contact shadows is shown.
   plan.contact_history = contact && !plan.contact_bend && !upscaler_running && noise_resolve::ResolveOn(larecomp::settings::mcla_gpu_noise_resolve_no_upscaler.Get(), larecomp::settings::mcla_gpu_noise_resolve_contact.Get()) &&
                          larecomp::settings::mcla_gpu_ao_history.Get() >= 2 &&
-                         larecomp::settings::mcla_gpu_contact_shadows_view.Get() == 0;
+                         larecomp::settings::mcla_gpu_contact_shadows_view.Get() == 0 && plan.contact.steps != 0;
   // The same conditions with the upscaler running: the frames the history's images are kept over (HistoryLifetime), not made again at every plain frame of an upscaler session.
   plan.contact_history_gap = contact && !plan.contact_bend && upscaler_running && noise_resolve::ResolveOn(larecomp::settings::mcla_gpu_noise_resolve_no_upscaler.Get(), larecomp::settings::mcla_gpu_noise_resolve_contact.Get()) &&
                              larecomp::settings::mcla_gpu_ao_history.Get() >= 2 &&
-                             larecomp::settings::mcla_gpu_contact_shadows_view.Get() == 0;
+                             larecomp::settings::mcla_gpu_contact_shadows_view.Get() == 0 && plan.contact.steps != 0;
   plan.view = plan.occlusion ? uint32_t(std::clamp(larecomp::settings::mcla_gpu_ao_view.Get(), 0, 8)) : 0u;
   if (plan.view == 8u) {
     plan.view = kVehicleView;  // the contact shadows' views are 8 to 11
@@ -3971,7 +3967,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
       }
       const contact_trace::Vec3 up = contact_trace::UpInView(trigger_camera_.view.m);
       REXLOG_INFO("[gpu] contact shadows: the ground under a car {} (strength {:.2f}, "
-                  "mcla_gpu_contact_shadows_vehicles; the world's up in view space {:+.2f} {:+.2f} {:+.2f}, "
+                  "the world's up in view space {:+.2f} {:+.2f} {:+.2f}, "
                   "the cars' pixels from the depth pass's vehicle bit; it stands aside for the player's car and "
                   "for the cars TRAFFIC SHADOWS draws into the sun shadow map, within {:.1f} m of the camera "
                   "now)",
@@ -4270,8 +4266,7 @@ void AmbientOcclusion::PlanContact(Plan* plan) {
   contact_wet_ = wet;
   contact_gate_sun_ = Smoothstep(kGateOffDegrees, kGateFullDegrees, elevation);
   contact_gate_wet_ = 1.0f - std::clamp((wet - kWetDry) / kWetSpan, 0.0f, 1.0f);
-  const float setting = float(std::clamp(larecomp::settings::mcla_gpu_contact_shadows_strength.Get(), 0.0, 2.0));
-  contact_strength_ = contact_trace::LightStrength(setting, contact_gate_sun_, contact_gate_wet_, garage);
+  contact_strength_ = contact_trace::LightStrength(1.0f, contact_gate_sun_, contact_gate_wet_, garage);
   const bool lit = has_direction && Luma(sun) > 1e-4f;
   const bool active = contact_mode_ != Mode::kOff && lit && contact_strength_ > 0.002f;
   state = active ? ContactState::kActive : has_direction ? ContactState::kGated : ContactState::kNoLight;
@@ -4296,7 +4291,8 @@ void AmbientOcclusion::PlanContact(Plan* plan) {
   c.length = float(std::clamp(larecomp::settings::mcla_gpu_contact_shadows_length.Get(), 0.1, 3.0) *
                    (garage ? 1.0 : contact_trace::LengthGrow(elevation)));
   c.thickness = float(std::clamp(larecomp::settings::mcla_gpu_contact_shadows_thickness.Get(), 0.05, 3.0));
-  c.steps = contact_mode_ == Mode::kHigh ? contact_trace::kStepsHigh : contact_trace::kStepsUltra;
+  c.steps = contact_trace::BlockerSteps(contact_trace::BlockersFor(larecomp::settings::mcla_gpu_contact_blockers.Get()),
+                                       contact_mode_ == Mode::kHigh ? contact_trace::kStepsHigh : contact_trace::kStepsUltra);
   c.end_fade_start = float(std::clamp(larecomp::settings::mcla_gpu_contact_shadows_fade.Get(),
                                       double(contact_trace::kFadeStartMin),
                                       double(contact_trace::kFadeStartMax)));
@@ -4309,7 +4305,7 @@ void AmbientOcclusion::PlanContact(Plan* plan) {
     c.fade_start = 0.5f * c.fade_end;
   }
   c.mask_gain = float(std::clamp(larecomp::settings::mcla_gpu_contact_shadows_mask_gain.Get(), 0.5, 4.0));
-  c.under_vehicle = active ? float(std::clamp(larecomp::settings::mcla_gpu_contact_shadows_vehicles.Get(), 0.0, 1.0)) : 0.0f;
+  c.under_vehicle = active ? 1.0f : 0.0f;
   c.light_chroma = contact_trace::PackChroma(ambient, sun);  // the shadow takes the sun's colour away, not a grey share of it (contact_trace.h)
   c.fast = larecomp::settings::mcla_gpu_contact_shadows_fast.Get();
   finish();
@@ -4656,7 +4652,7 @@ vis::ContactSource<HostImage> AmbientOcclusion::RecordContact(
   const float skip_limit = (c.fast && in_apply && mask_slot != kNoSlot)
                                ? contact_trace::SkipLimit(base.light[3], base.extra[0], c.strength, c.mask_gain)
                                : -1.0f;
-  const bool skip = !plan.contact_bend && !city_rt && contact_trace::MaskSkipOn(
+  const bool skip = c.steps != 0 && !plan.contact_bend && !city_rt && contact_trace::MaskSkipOn(
       c.fast, in_apply, mask_slot != kNoSlot, debug_picture, skip_limit,
       contact_trace::SkipScaleOk(int(mask_w), int(mask_h), int(plan.contact_size[0]), int(plan.contact_size[1])));
   if (skip) {
@@ -6122,7 +6118,7 @@ void AmbientOcclusion::Census() {
                         : contact_state_ == ContactState::kGated   ? "gated to nothing"
                         : contact_state_ == ContactState::kNoLight ? "no light constants"
                                                                    : "off";
-    REXLOG_INFO("{}   contact shadows: {} (mcla_gpu_contact_shadows), {}; sun at {:.1f} degrees (gate "
+    REXLOG_INFO("{}   contact terms: {}, {}; sun at {:.1f} degrees (gate "
                 "{:.2f}), wetness VS c43.x {} (gate {:.2f}), strength {:.2f}; the game's shadow "
                 "mask: a resolve into its page {} this frame; frames with contact shadows so far: "
                 "{} with the mask, {} without it, {} in all",

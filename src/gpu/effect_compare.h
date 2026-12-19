@@ -2,7 +2,7 @@
 // ===========================================================================
 // MCLA GPU renderer -- the compare keys: which effect they flip, and the flip itself
 // ===========================================================================
-// A graphics effect (the bounce light, the contact shadows ...) is hard to judge from memory. The compare
+// A graphics effect (the bounce light, the sun shafts ...) is hard to judge from memory. The compare
 // keys (mc_engine/display/effect_compare.h, F1 and F12 until they are rebound) flip ONE chosen effect off and on again at the
 // same spot, so the difference can be seen. They are a DEVELOPER TOOL: a build has them only with LARECOMP_DEV_TOOLS
 // (CMake option -DLARECOMP_DEV_TOOLS=ON, off by default). Without it nothing flips an effect: State below is
@@ -11,7 +11,7 @@
 //
 // The flip is not a setting. It never writes a cvar, so the saved setting stays what it was (the pause
 // menu's row, larecomp.toml, the launcher) and nothing needs to be put back; the readers ask here instead:
-//   LiveText::Get() (live_text.h)      the string settings of the occlusion, the contact shadows, the sun
+//   LiveText::Get() (live_text.h)      the string settings of the occlusion, the sun
 //                                      shafts, the bounce light and the car self-reflections
 //   shadow_filter::CurrentMode()       the sun shadow filter
 //   WantedFeatures() (pipelines)  the bloom size fix
@@ -33,7 +33,6 @@ namespace mcla::gpu::compare {
 // effect_compare_test.cpp.
 enum class Effect : uint8_t {
   kBounceLight,
-  kContactShadows,
   kSunShafts,
   kAmbientOcclusion,
   kShadowFilter,
@@ -41,7 +40,7 @@ enum class Effect : uint8_t {
   kBloomFix,
   kNone = 0xFF,
 };
-inline constexpr int kEffectCount = 7;
+inline constexpr int kEffectCount = 6;
 
 // What the flip says about an effect: nothing, forced off, or forced on.
 enum class Force : uint8_t { kNone, kOff, kOn };
@@ -59,7 +58,6 @@ struct EffectInfo {
 // strength; the old `high` would read as that too, but as a legacy value), and `soft` for the shadow filter.
 inline constexpr EffectInfo kEffects[kEffectCount] = {
     {"bounce", "mcla_gpu_ssgi", "BOUNCE LIGHT", "ultra"},
-    {"contact", "mcla_gpu_contact_shadows", "CONTACT SHADOWS", "ultra"},
     {"shafts", "mcla_gpu_sun_shafts", "SUN SHAFTS", "default"},
     {"occlusion", "mcla_gpu_ao", "AMBIENT OCCLUSION", "ultra"},
     {"filter", "mcla_gpu_shadow_filter", "SHADOW FILTER", "soft"},
