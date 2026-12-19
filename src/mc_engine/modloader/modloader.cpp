@@ -1,6 +1,7 @@
 #include "modloader.h"
 #include "mod_session_setting.h"
 #include "mod_session_active.h"
+#include "archive_build.h"
 #include "features/mod_data_scan.h"
 #include "archive_mount_internal.h"
 #include "../hooks/part_menu.h"
@@ -5935,14 +5936,7 @@ Rpf3ResourceGate PlacementGate() {
         });
 }
 
-void BuildModArchives() {
-    g_mod_archive_ready = false;
-    g_archives_to_mount.clear();
-    g_archive_origins.clear();
-
-    if (!larecomp::mods::Enabled(larecomp::mods::Route::kArchive,
-                                  larecomp::mods::WithoutMods())) return;
-
+void BuildModArchivesEnabled() {
     const bool enable_models = larecomp::settings::model_mods.Get();
 
     const std::filesystem::path exe_dir = ExeDir();
@@ -6809,6 +6803,15 @@ void BuildModArchives() {
 }
 
 }  // namespace
+
+namespace archive_build {
+void Reset() {
+    g_mod_archive_ready = false;
+    g_archives_to_mount.clear();
+    g_archive_origins.clear();
+}
+void BuildEnabled() { BuildModArchivesEnabled(); }
+}  // namespace archive_build
 
 void Init() {
     // Called from OnPostSetup (through the boot progress overlay) and again
