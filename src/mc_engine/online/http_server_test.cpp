@@ -157,7 +157,7 @@ static bool QueueCheck(bool check_deadline) {
       }
     }
     if (ok && check_deadline) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(500));
+      std::this_thread::sleep_for(std::chrono::milliseconds(200));
       { std::lock_guard<std::mutex> lock(gate_mutex); release = true; }
       gate_cv.notify_all();
       const auto end = http::Clock::now() + std::chrono::seconds(2);
@@ -297,7 +297,21 @@ int main() {
     Send(s, request);
     check(Read(s, 3).find(" 400 ") != std::string::npos && handled.load() == before,
           "oversized header rejected before handler");
+    namespace http = larecomp::online::http;
+    char byte;
+    check(http::Ready(s, false, http::Clock::now() + std::chrono::seconds(3)) && recv(s, &byte, 1, 0) == 0,
+          "oversized-header connection closes");
     Close(s);
+  }
+  {
+    bool released = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!released && std::chrono::steady_clock::now() < deadline) {
+      const auto reply = rmr::net::Post("127.0.0.1", port, "/", {}, 500, 500);
+      released = reply.transport_ok && reply.status == 200;
+      if (!released) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    check(released, "oversized-header lease is released before the cap test");
   }
   {
     std::vector<Socket> open;
