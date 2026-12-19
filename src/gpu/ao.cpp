@@ -1278,9 +1278,6 @@ void AmbientOcclusion::BeginFrame(gbuffer::PauseFxView pause_fx) {
                 rt_gate && ao_decision.rt ? "ray traced" : ModeName(mode), suffix, setting);
   }
   const auto contact_terms = ContactDecision(&traffic_frame_);
-  if (contact_pass::ShouldLogRadiusFallback(contact_terms, &traffic_frame_, traffic_radius_fallback_logged_)) {
-    REXLOG_WARN("[gpu] contact shadows: traffic frame or cutoff unavailable; using the configured traffic radius");
-  }
   Mode contact = Mode(uint8_t(contact_terms.level));
   if (!ready_ || !resolve_) {
     contact = Mode::kOff;  // the passes could not be made (Initialize said so)
@@ -4326,6 +4323,7 @@ bool AmbientOcclusion::PickWet(float* value) const {
 
 void AmbientOcclusion::PlanContact(Plan* plan, bool stencil_available) {
   plan->contact = ContactPlan{};
+  const contact_pass::Decision terms = ContactDecision(&traffic_frame_);
   ContactState state = ContactState::kOff;
   const bool garage = menu_world::GarageFxRuns(trigger_world_, pause_fx_);
   const bool map_owns = !garage && car_shadow_map_ && car_shadow_map_->View().world_caster;
@@ -4334,6 +4332,10 @@ void AmbientOcclusion::PlanContact(Plan* plan, bool stencil_available) {
     contact_map_owned_ = map_owns;
   }
   const auto finish = [&] {
+    if (contact_pass::ShouldLogRadiusFallback(terms, &traffic_frame_, plan->contact.under_vehicle > 0.0f,
+                                             traffic_radius_fallback_logged_)) {
+      REXLOG_WARN("[gpu] contact shadows: traffic frame or cutoff unavailable; using the configured traffic radius");
+    }
     contact_state_ = state;
     if (uint32_t(state) != contact_state_logged_) {
       contact_state_logged_ = uint32_t(state);
@@ -4396,7 +4398,6 @@ void AmbientOcclusion::PlanContact(Plan* plan, bool stencil_available) {
     return;
   }
   ContactPlan& c = plan->contact;
-  const contact_pass::Decision terms = ContactDecision(&traffic_frame_);
   if (terms.map) {
     contact_pass_level_ = host_plan::Level(uint8_t(terms.level));
   } else if (!map_owns) {
