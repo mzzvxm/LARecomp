@@ -474,6 +474,9 @@ if(WIN32)
     add_executable(larecomp_city_sun_sample_warp_test EXCLUDE_FROM_ALL city_sun_sample_warp_test.cpp)
     target_compile_definitions(larecomp_city_sun_sample_warp_test PRIVATE LARECOMP_TEST_DXC="${LARECOMP_DXC_HOST_TOOL}")
     target_link_libraries(larecomp_city_sun_sample_warp_test PRIVATE d3d12 dxgi)
+    add_executable(larecomp_city_rt_pane_warp_test EXCLUDE_FROM_ALL city_rt_pane_warp_test.cpp)
+    target_compile_definitions(larecomp_city_rt_pane_warp_test PRIVATE LARECOMP_TEST_DXC="${LARECOMP_DXC_HOST_TOOL}")
+    target_link_libraries(larecomp_city_rt_pane_warp_test PRIVATE d3d12 dxgi)
     add_executable(larecomp_puddle_mask_warp_test EXCLUDE_FROM_ALL resolve_range_warp_test.cpp)
     target_compile_definitions(larecomp_puddle_mask_warp_test PRIVATE LARECOMP_PUDDLE_MASK_WARP_TEST=1)
     target_link_libraries(larecomp_puddle_mask_warp_test PRIVATE d3d12 dxgi)
@@ -951,6 +954,12 @@ target_compile_features(larecomp_rt_world_frame_test PRIVATE cxx_std_23)
 # checks that hlsl/city_rt_shadow_cs.hlsl holds the header's numbers) likewise:
 #   cmake --build <dir> --target larecomp_city_rt_shadow_rules_test, then run src/gpu/larecomp_city_rt_shadow_rules_test <src/gpu dir> (exit 0 = passed).
 add_executable(larecomp_city_rt_shadow_rules_test EXCLUDE_FROM_ALL city_rt_shadow_rules_test.cpp)
+# The player's windows and the city's sun trace (hlsl/city_rt_pane.hlsli compiled as C++ through hlsl_cpp_shim.h against city_rt_pane_rules.h, the known answers of city_rt_pane_cases.h, the numbers of
+# the glass reflection pass, and the wiring of the shader and its host; its twin on the D3D12 software adapter is larecomp_city_rt_pane_warp_test):
+#   cmake --build <dir> --target larecomp_city_rt_pane_test, then run src/gpu/larecomp_city_rt_pane_test <src/gpu dir> (exit 0 = passed).
+add_executable(larecomp_city_rt_pane_test EXCLUDE_FROM_ALL city_rt_pane_test.cpp)
+target_include_directories(larecomp_city_rt_pane_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
+target_compile_features(larecomp_city_rt_pane_test PRIVATE cxx_std_23)
 # What the city's ray tracing needs to be right on Vulkan, read from the sources: every shader that traces is built through larecomp_gpu_host_shader_rt (SPIR-V 1.5 for
 # Vulkan 1.2), the format of every typed storage image in the shader (Vulkan takes it from there) is the one the C++ makes the image in, the alignments of the structures' inputs.
 # Takes the src/gpu folder (default: the folder of the test's own source):

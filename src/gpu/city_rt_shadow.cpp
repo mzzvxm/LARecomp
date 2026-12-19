@@ -8,6 +8,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <format>
 #include <string>
 #include <utility>
@@ -19,6 +20,7 @@
 
 #include "backend.h"
 #include "car_rt_scene.h"
+#include "city_rt_pane_rules.h"
 #include "city_rt_scene.h"
 #include "descriptors.h"
 #include "denoiser_setting.h"
@@ -426,6 +428,8 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
       push.slots[3] |= rules::kFlagBounds;
     }
   }
+  // The player's cabin behind a window is not traced (hlsl/city_rt_pane.hlsli): where the car's own box is known and the camera is outside the car. A hidden setting turns the rule off, to compare.
+  push.slots[3] |= city_rt_pane::FillPush(larecomp::settings::mcla_gpu_city_rt_window_rule.Get(), view.player_frame, push.car_centre, push.car_frame, rules::kFlagPaneBox);
   push.noise[0] = in.sun_frame;
   push.noise[1] = city_rt::kMaskCity | car_rt_rules::kMaskBody | car_rt_rules::kMaskTyres | car_rt_rules::kMaskOthers;
   push.noise[2] = uint32_t(in.frame);
@@ -434,9 +438,9 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
   push.lens[1] = in.tan_y;
   push.lens[2] = ray_length;
   push.lens[3] = range;
+  // Where the depth image's pixels sample the picture (the frame's raster shift), for the denoised route.
   if (sigma_set && route.try_nrd_after_vendor) {
-    push.bounds_min[3] = rules::SigmaSampleShift(in.raster_jitter[0], in.render_size[0], in.depth->width);
-    push.bounds_max[3] = rules::SigmaSampleShift(in.raster_jitter[1], in.render_size[1], in.depth->height);
+    rules::FillSampleShift(in.raster_jitter, in.render_size, in.depth->width, in.depth->height, push.bounds_min[3], push.bounds_max[3]);
   }
   for (int c = 0; c < 3; ++c) {
     push.light[c] = in.to_sun[c] / std::sqrt(sun_length);

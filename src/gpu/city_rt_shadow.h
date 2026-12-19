@@ -122,7 +122,7 @@ class CityRtShadow {
   std::string CensusText() const;
 
  private:
-  // The push block (hlsl/city_rt_shadow_cs.hlsl CityRtShadowPush), 96 bytes.
+  // The push block (hlsl/city_rt_shadow_cs.hlsl CityRtShadowPush), 128 bytes.
   struct Push {
     uint32_t slots[4];  // the depth image's slot, its width and height, the flags (city_rt_shadow_rules.h kFlag*)
     uint32_t noise[4];  // the noise's shift, the ray mask, the frame serial, the car image's slot
@@ -130,8 +130,10 @@ class CityRtShadow {
     float bounds_min[4];
     float bounds_max[4];
     float light[4];     // the direction to the sun in view space, the tangent of the sun disc's radius
+    float car_centre[4];    // the player's car's own box in view space (city_rt_pane_rules.h FillPush): centre and first half size ...
+    uint32_t car_frame[4];  // ... the other two half sizes (float bits) and the rotation (two 16 bit pairs); used where rules::kFlagPaneBox is set
   };
-  static_assert(sizeof(Push) == 96);
+  static_assert(sizeof(Push) == 128);
   static constexpr uint32_t kTextureSet = 0;
   static constexpr uint32_t kOutputSet = 1;
   static constexpr uint32_t kSceneSet = 2;

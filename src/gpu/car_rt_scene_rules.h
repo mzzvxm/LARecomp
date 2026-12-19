@@ -85,6 +85,13 @@ inline constexpr uint32_t kFlagAfterWorld = 0x100;
 // Windows can be ignored by queries that originate inside the cabin.
 inline constexpr uint32_t kFlagSeeThrough = 0x400;
 
+// Where a pane is looked for on the primary ray through a pixel (the glass reflection pass, hlsl/car_rt_refl_glass.hlsli, and the city sun trace's window rule, hlsl/city_rt_pane.hlsli: each
+// shader keeps its own copy of the numbers and a test holds it to these): the ray starts this far from the camera, and the pane may be this far behind the pixel's depth (the depth is read at
+// a texel and stored in a float) plus this share of it.
+inline constexpr float kPrimaryTMin = 0.001f;   // m
+inline constexpr float kDepthSlack = 0.02f;     // m
+inline constexpr float kDepthSlackRel = 0.01f;
+
 // The tyres' vertex shader (xWheelRubber VS_ParallaxRubber2: no palette, gWorld alone; car_dump_rules.h kKnownWorldOnlyVs).
 inline constexpr uint64_t kTyreVs = car_dump::kKnownWorldOnlyVs[0];
 static_assert(kTyreVs == 0xEDDAF3E3986AE099ull);

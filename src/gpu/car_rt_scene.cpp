@@ -940,6 +940,7 @@ bool CarRtScene::OnResolve(const ResolveRecord& record, const ResolveCache::Summ
     view_.car_count = uint32_t(cars.records.size());
     view_.records = cars.records;
     view_.player_box = cars.player_box;
+    view_.player_frame = cars.player_frame;
     view_.camera_view = frame.view;
     view_.player_world = frame.player_world;
     view_.denoise_instances = cars.items;
