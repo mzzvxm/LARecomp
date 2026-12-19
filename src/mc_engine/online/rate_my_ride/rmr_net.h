@@ -23,6 +23,7 @@ inline constexpr int kServerReadTimeoutMs = 30000;
 
 struct PostResult {
   bool transport_ok = false;  // connected, sent, and got a complete response
+  bool sent = false;          // the whole request went out, so the server may have run it
   bool timed_out = false;
   int status = 0;             // HTTP status code
   std::vector<uint8_t> body;

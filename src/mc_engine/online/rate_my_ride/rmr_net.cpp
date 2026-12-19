@@ -257,6 +257,7 @@ PostResult Post(const std::string& host, uint16_t port, const std::string& path,
     res.error = "send failed";
     return res;
   }
+  res.sent = true;
 
   std::string resp_head;
   bool timed_out = false;
