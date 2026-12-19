@@ -765,6 +765,8 @@ bool EdramTargets::Retarget(const RetargetChanges& changes,
                      resolution_scale_, output, scene_scale_, scene, msaa_level_, level, sides,
                      DescribeEdramKey(key), remade.size());
       }
+      device_->RecordLargeOutputFailure(output.Edge(kAssumedScreenWidth),
+                                       output.Edge(kAssumedScreenHeight), output_fallback::Kind::kTarget);
       return false;
     }
     samples_changed += wanted_samples != target->host_samples;
@@ -1024,6 +1026,7 @@ EdramTargets::Target* EdramTargets::Get(const EdramKey& key, uint32_t height, Sc
       made = Create(*target, wanted);
     }
     if (!made) {
+      RecordOutputFailure(output_fallback::Kind::kTarget);
       failed_.push_back(key);
       REXLOG_ERROR("[gpu] edram: no host target for {} format {} at tile {} pitch {} {}x "
                    "(reported once)",
@@ -1079,6 +1082,7 @@ EdramTargets::Target* EdramTargets::Get(const EdramKey& key, uint32_t height, Sc
     // Released for want of video memory (Trim): made again at the size it had
     // when the identity was made, cleared as a new target's texture is.
     if (!Create(t, wanted)) {
+      RecordOutputFailure(output_fallback::Kind::kTarget);
       if (remake_failures_logged_ < 8) {
         ++remake_failures_logged_;
         REXLOG_ERROR("[gpu] edram: could not make the texture of {} again after it was released "
@@ -1100,6 +1104,7 @@ EdramTargets::Target* EdramTargets::Get(const EdramKey& key, uint32_t height, Sc
   const plume::RenderTextureLayout old_layout = t.layout;
   const uint32_t old_height = t.height;
   if (!Create(t, wanted)) {
+    RecordOutputFailure(output_fallback::Kind::kTarget);
     t.texture = std::move(old);
     t.height = old_height;
     t.layout = old_layout;
@@ -1742,50 +1747,6 @@ void EdramTargets::Transition(plume::RenderCommandList* list, Target& target,
   list->barriers(stages, &barrier, 1);
   target.layout = layout;
   ++stats_.barriers;
-}
-
-plume::RenderFramebuffer* EdramTargets::Framebuffer(Target* const* colors, uint32_t color_count, Target* depth,
-                                                    const plume::RenderTexture* const* extras, uint32_t extra_count,
-                                                    uint32_t extras_generation) {
-  // The pipeline key has four colour slots: the EDRAM colours and the extra images share them.
-  const uint32_t colors_used = std::min(color_count, kMaxExtraColors);
-  const uint32_t extras_used =
-      extras ? std::min(std::min(extra_count, kMaxExtraColors - colors_used), 3u) : 0u;
-  FramebufferKey key;
-  key.color_count = color_count;
-  key.extra_count = extras_used;
-  key.extra_generation = extras_used ? extras_generation : 0;
-  for (uint32_t i = 0; i < extras_used; ++i) {
-    key.extras[i] = extras[i];
-  }
-  for (uint32_t i = 0; i < colors_used; ++i) {
-    key.targets[i] = colors[i];
-    key.generations[i] = colors[i] ? colors[i]->generation : 0;
-  }
-  key.targets[4] = depth;
-  key.generations[4] = depth ? depth->generation : 0;
-  auto it = framebuffers_.find(key);
-  if (it != framebuffers_.end()) {
-    return it->second.get();
-  }
-  const plume::RenderTexture* attachments[kMaxExtraColors + 1] = {};
-  uint32_t attachment_count = 0;
-  for (uint32_t i = 0; i < colors_used; ++i) {
-    attachments[attachment_count++] = colors[i]->texture.get();
-  }
-  for (uint32_t i = 0; i < extras_used; ++i) {
-    attachments[attachment_count++] = extras[i];
-  }
-  plume::RenderFramebufferDesc desc(attachments, attachment_count,
-                                    depth ? depth->texture.get() : nullptr);
-  std::unique_ptr<plume::RenderFramebuffer> framebuffer =
-      device_->CreateFramebuffer(desc, "edram framebuffer");
-  if (!framebuffer) {
-    return nullptr;
-  }
-  ++stats_.framebuffers_created;
-  // What the map holds, not the object just made: when the insert finds the key already there the new framebuffer is dropped.
-  return cache_insert::Held(framebuffers_, key, std::move(framebuffer));
 }
 
 void EdramTargets::RetireFramebuffersWithExtra(const plume::RenderTexture* extra) {

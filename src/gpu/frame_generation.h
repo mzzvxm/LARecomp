@@ -206,6 +206,7 @@ class SwapChain;
 class TemporalSystem;
 
 class FrameGeneration {
+  friend struct FrameGenerationSlotFailureTest;
  public:
   // Pairs of present images in flight: one being shown by the pacer, one being painted.
 #if defined(__APPLE__)
@@ -238,6 +239,8 @@ class FrameGeneration {
     uint32_t front_height = 0;
     uint32_t window_width = 0;         // the swap chain's size
     uint32_t window_height = 0;
+    uint32_t output_width = 0;         // the renderer's output, for allocation-failure state
+    uint32_t output_height = 0;
   };
   // What a generated frame is, for the present pass: the composed image (RGBA16F, the game's code
   // values, UI included) and whether the scene in it was HDR stage 3's float scene.
@@ -325,7 +328,8 @@ class FrameGeneration {
   // The pair a present is painted into, after the swap chain has width x height of `format`. False
   // when no slot is free (the pacer is stalled, the frame is dropped) or the images could not be
   // made.
-  bool AcquireSlot(uint32_t width, uint32_t height, plume::RenderFormat format, Pair* out);
+  bool AcquireSlot(uint32_t width, uint32_t height, plume::RenderFormat format,
+                   uint32_t output_width, uint32_t output_height, Pair* out);
   // The slot goes back unused (the frame was dropped before its submission).
   void ReturnSlot(const Pair& pair);
   // Outside a render pass, after the real frame's present pass was recorded and before the
@@ -344,6 +348,9 @@ class FrameGeneration {
   std::string TakeSummary();
 
  private:
+  bool EnsureGenerationImages(uint32_t width, uint32_t height, uint32_t output_width,
+                              uint32_t output_height, plume::RenderFormat format,
+                              plume::RenderTextureFlags output_flags);
   struct Slot {
     HostImage generated;
     HostImage real;

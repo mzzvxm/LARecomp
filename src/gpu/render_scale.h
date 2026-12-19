@@ -39,7 +39,10 @@
 namespace mcla::gpu {
 
 inline constexpr Scale kMinRenderScale{2};  // 0.1x, 128x72
-inline constexpr Scale kMaxRenderScale{60};  // 3x
+inline constexpr Scale kMaxRenderScale{120};  // 6x, 7680x4320
+// The range exposed by render-scale settings is independent of the size an
+// upscaler may be asked to output.
+inline constexpr Scale kMaxPlayerRenderScale{60};  // 3x
 
 // The game's screen (grcDevice's size) in every session logged so far. The
 // screen's scale and the presets measure the window against it before the game
@@ -140,8 +143,9 @@ struct RenderScaleChoice {
   bool from_window() const { return source != Source::kAsked; }
   // `scale` is not `wanted` (limits aside): the nearest step was taken.
   bool rounded() const {
+    const Scale upper = source == Source::kUpscaler ? kMaxRenderScale : kMaxPlayerRenderScale;
     const double limited_to = std::clamp(wanted, double(kMinRenderScale.n) / Scale::kDenominator,
-                                         double(kMaxRenderScale.n) / Scale::kDenominator);
+                                         double(upper.n) / Scale::kDenominator);
     return !invalid && std::abs(double(scale.n) / Scale::kDenominator - limited_to) > 1e-9;
   }
 };
@@ -180,17 +184,27 @@ inline RenderScaleChoice ChooseRenderScale(double asked, bool fsr, FsrPreset pre
     c.wanted = asked;
   }
   const double lo = double(kMinRenderScale.n) / Scale::kDenominator;
-  const double hi = double(kMaxRenderScale.n) / Scale::kDenominator;
+  const double hi = double(kMaxPlayerRenderScale.n) / Scale::kDenominator;
   const double within = std::clamp(c.wanted, lo, hi);
   c.limited = within != c.wanted;
   c.scale = Scale{uint32_t(std::lround(within * Scale::kDenominator))};
   return c;
 }
 
+namespace detail {
+inline void LimitUpscalerOutput(RenderScaleChoice& choice, Scale upper) {
+  const double lo = double(kMinRenderScale.n) / Scale::kDenominator;
+  const double hi = double(upper.n) / Scale::kDenominator;
+  const double within = std::clamp(choice.screen, lo, hi);
+  choice.limited = within != choice.screen;
+  choice.scale = Scale{uint32_t(std::lround(within * Scale::kDenominator))};
+}
+}  // namespace detail
+
 // The choice while a temporal upscaler is the active choice: the screen's scale, for the window of
 // that size, whatever `asked` and an FSR1 preset say (the settings' own values are kept in the result
 // for the logs, and the two are not used). The upscaler's output is then the window's 16:9 area
-// (on the grid of Scale, limited to kMaxRenderScale: a window above 4K is upscaled to 4K and stretched
+// (on the grid of Scale, limited to kMaxRenderScale: a larger window is stretched
 // by the present), and the scene-size solver takes the scene's scale from it.
 inline RenderScaleChoice ChooseUpscalerOutputScale(double asked, bool fsr, FsrPreset preset,
                                                    uint32_t window_width, uint32_t window_height) {
@@ -199,6 +213,8 @@ inline RenderScaleChoice ChooseUpscalerOutputScale(double asked, bool fsr, FsrPr
   c.asked = asked;
   c.fsr = fsr;
   c.preset = preset;
+  // This limit belongs to the output, not the player-facing render-scale setting.
+  detail::LimitUpscalerOutput(c, kMaxRenderScale);
   return c;
 }
 
@@ -248,6 +264,9 @@ inline SceneScaleChoice RoundSceneRatio(Scale output, double ratio) {
 // later (its probe has not ended when the renderer starts), and the temporal system takes the render
 // scale back to the settings' own (ReadRenderScale) once it finds that it cannot.
 RenderScaleChoice ChooseStartRenderScale(uint32_t window_width, uint32_t window_height);
+
+struct PublishedWindowExtent { uint32_t width = 0, height = 0; };
+PublishedWindowExtent GetPublishedWindowExtent();
 // The same choice for the settings as they are now, not logged (a live change reads it at every frame
 // boundary): an mcla_gpu_fsr_preset that is not a preset is reported once, and custom is used. It does
 // not know whether a temporal upscaler is on (the temporal system does): while one is, the caller takes

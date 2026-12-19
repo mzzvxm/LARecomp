@@ -278,6 +278,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     // The picture's frame in the window (ASPECT RATIO): "the screen" the scale measures is its 16:9 area.
     const mc::frame::Rect frame = mc::ultrawide::FrameFor(width, height);
     render_scale_ = ChooseStartRenderScale(frame.w, frame.h);
+    render_scale_.scale = device_.AdmitLargeOutput(render_scale_.scale, width, height);
     PublishWindowSize(width, height);
     edram_.Initialize(device_, frames_, heap_, render_scale_);
     // mcla_gpu_edram_capture: the detector asks for a RenderDoc capture.
@@ -2898,6 +2899,8 @@ bool Renderer::RecordGeneratedPresent(plume::RenderCommandList* list, uint32_t s
   args.front_height = present_.source_height();
   args.window_width = width;
   args.window_height = height;
+  args.output_width = edram_.resolution_scale().Edge(kAssumedScreenWidth);
+  args.output_height = edram_.resolution_scale().Edge(kAssumedScreenHeight);
   timing_.Mark(list, slot, GpuTiming::kOverlayBegin);
   DrawPresentInto(list, slot, *pair.real, width, height);
   timing_.Mark(list, slot, GpuTiming::kOverlayEnd);
@@ -2925,7 +2928,9 @@ void Renderer::ExecutePresentGenerated(PresentSource source) {
   // when it is a frame behind), the frame is painted into it and the pair is handed over.
   PresentPacingAttempt pacing_attempt(g_guest_presenting, source == PresentSource::kGuest);
   FrameGeneration::Pair pair;
-  if (!fg_.AcquireSlot(swap_chain_.width(), swap_chain_.height(), swap_chain_.format(), &pair)) {
+  if (!fg_.AcquireSlot(swap_chain_.width(), swap_chain_.height(), swap_chain_.format(),
+                       edram_.resolution_scale().Edge(kAssumedScreenWidth),
+                       edram_.resolution_scale().Edge(kAssumedScreenHeight), &pair)) {
     // No free slot in time (the pacer is stalled), or no image: this frame is not shown.
     SubmitFrameWithoutPresent();
     ++skipped_;
@@ -3820,6 +3825,11 @@ void RequestTextureReload() {
 static mc::frame::Rect FrameOfPublishedWindow() {
   const uint64_t size = g_window_size.load(std::memory_order_relaxed);
   return mc::ultrawide::FrameFor(uint32_t(size >> 32), uint32_t(size));
+}
+
+PublishedWindowExtent GetPublishedWindowExtent() {
+  const uint64_t size = g_window_size.load(std::memory_order_relaxed);
+  return {uint32_t(size >> 32), uint32_t(size)};
 }
 
 RenderScaleChoice PreviewRenderScale(double asked, bool fsr, FsrPreset preset) {

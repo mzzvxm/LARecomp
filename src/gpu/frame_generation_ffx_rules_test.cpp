@@ -1,10 +1,21 @@
 #include "frame_generation_ffx_rules.h"
+#include "display_refresh_rules.h"
 #include <cstdio>
 #include <initializer_list>
 
 using namespace mcla::gpu::ffx_fg;
 
 int main() {
+  int window_reads = 0, chain_reads = 0;
+  const auto window = [&] { ++window_reads; return 60u; };
+  const auto chain = [&] { ++chain_reads; return 240u; };
+  if (mcla::gpu::FrameGenerationRefresh(true, window, chain) != 240 ||
+      mcla::gpu::FrameGenerationRefresh(false, window, chain) != 60 ||
+      window_reads != 1 || chain_reads != 1 ||
+      mcla::gpu::FrameGenerationRefresh(true, window, [] { return 0u; }) != 0) {
+    std::fputs("frame generation read the wrong display refresh source\n", stderr);
+    return 1;
+  }
   struct Header { Header* pNext = nullptr; } create, version, backend, override_id;
   override_id.pNext = &create;
   LinkDescriptors(create, version, backend, override_id);
