@@ -2164,7 +2164,27 @@ void TestSymbolizeLooksReturnAddressesUpEarlier() {
   char own_pass[128] = {};
   next_answer = NameAnswer::kNotMine;
   const bool own_pass_found = PlatformOps().Symbolize(code.At(HandMadeCode::kAEnd), false, own_pass, sizeof(own_pass));
+
+  // The own names need no dbghelp, so they are asked before its lock: while the crash report (or a lookup that has not returned) holds it, an address the names
+  // file answers keeps its name, one it has no name for stays without, and only an address that goes on to dbghelp gives up.
+  struct HeldAnswer {
+    bool found = false;
+    char text[128] = {};
+  } held_named, held_none, held_pass;
+  {
+    std::lock_guard<larecomp::OwnedMutex> crash_report(larecomp::DbghelpMutex());
+    auto ask = [&](NameAnswer answer, HeldAnswer& result) {
+      next_answer = answer;
+      std::thread([&] { result.found = PlatformOps().Symbolize(code.At(HandMadeCode::kAEnd), true, result.text, sizeof(result.text)); }).join();
+    };
+    ask(NameAnswer::kNamed, held_named);
+    ask(NameAnswer::kNoName, held_none);
+    ask(NameAnswer::kNotMine, held_pass);
+  }
   SetNameLookup(nullptr);
+  Check(held_named.found && std::strcmp(held_named.text, "OwnNameA+0x10") == 0, std::string("an own name is given while the crash report holds dbghelp's lock: ") + held_named.text);
+  Check(!held_none.found, "an address with no own name has none while dbghelp's lock is held");
+  Check(!held_pass.found, "an address that is not the own names' gives up while dbghelp's lock is held");
   Check(own_pass_found && std::strcmp(own_pass, "HandMadeB+0x0") == 0, std::string("where the address is not the own names', dbghelp answers: ") + own_pass);
 }
 #endif

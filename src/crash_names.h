@@ -126,6 +126,28 @@ inline Answer NameAddress(const Own& own, uint64_t address, bool is_return, char
   return Answer::kNamed;
 }
 
+// What a frame line of the crash report shows, from the names file's answer and whether dbghelp may be asked (the report holds its lock; with the lock
+// held by a lookup that has not returned it does not, and the report has addresses where dbghelp would have named them). The names file is asked first and
+// needs no dbghelp: an address it answers keeps its name, or its "<no symbol>", while dbghelp is busy.
+enum class FrameName {
+  kOwnName,     // the name the names file gave
+  kNoSymbol,    // an address in larecomp.exe that the names file has no name for: "<no symbol>"
+  kFromDbghelp,  // dbghelp names it (and its source line)
+  kBusy,        // dbghelp is not ours to ask and the address needs it: the module and the offset only
+};
+
+inline FrameName ChooseFrameName(Answer answer, bool dbghelp_available) {
+  switch (answer) {
+    case Answer::kNamed:
+      return FrameName::kOwnName;
+    case Answer::kNoName:
+      return FrameName::kNoSymbol;
+    case Answer::kNotMine:
+      break;
+  }
+  return dbghelp_available ? FrameName::kFromDbghelp : FrameName::kBusy;
+}
+
 #ifdef _WIN32
 // Reads `size` bytes of `file` at `offset` and nothing else: the offset travels with the call, so two threads can read at once and no file
 // position is shared. False: the read failed or came back short.
