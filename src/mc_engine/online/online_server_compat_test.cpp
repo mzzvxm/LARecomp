@@ -25,6 +25,7 @@ static DWORD WINAPI TestModuleName(HMODULE, LPSTR buffer, DWORD size) {
 
 #include "leaderboards/lb_store.h"
 #include "rate_my_ride/rmr_store.h"
+#include "test_log_capture.h"
 #include <filesystem>
 
 namespace fs = std::filesystem;
@@ -53,6 +54,21 @@ int main() {
   const fs::path dir = fs::temp_directory_path() /
       ("larecomp_server_compat_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
   fs::create_directories(dir);
+  {
+    TestLogCapture capture(dir / "master.log");
+    check(capture.good(), "capture master log");
+    Listing listing;
+    listing.name = "test relay";
+    listing.verified_ms = 1;
+    g_listed["127.0.0.1:31000"] = listing;
+    Expire(int64_t(br::kListingTtlSec) * 1000 + 2);
+    const std::string log = capture.Finish();
+    check(log.find("unlisted 127.0.0.x") != std::string::npos &&
+              log.find("127.0.0.1:31000") == std::string::npos,
+          "master expiration log masks the relay address");
+    check(LogRelayAddress("relay.example:31000") == "relay.example:31000",
+          "master retains public relay host names in logs");
+  }
   const std::string module = (dir / "master.exe").string();
 #ifdef _WIN32
   g_test_module = module;
