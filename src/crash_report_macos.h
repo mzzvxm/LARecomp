@@ -3,6 +3,7 @@
 // Fatal signals are written without taking the logger's locks, which the
 // interrupted thread may hold. The SDK's protected-page handler runs first.
 #include "crash_report_util.h"
+#include "rage_fatal_note.h"
 #include "title_memory.h"
 
 #include <atomic>
@@ -55,13 +56,22 @@ inline const char* SignalName(int sig) {
   }
 }
 
-inline void Format(Text& text, const Report& r) {
+// `fatal_note` is what the game's fatal-error routine said (rage_fatal_note.h); a test hands in its own.
+inline void Format(Text& text, const Report& r, const rage_fatal::Note& fatal_note = rage_fatal::latest) {
   const bool is_abort = r.signal == SIGABRT;
   Prefix(text, r); text.Str(is_abort ? "!!! ABORT DETECTED !!! (abort())\n" : "!!! CRASH DETECTED !!!\n");
   Prefix(text, r); text.Str("Build: "); text.Str(r.build); text.Char('\n');
   Prefix(text, r); text.Str("Main image base: 0x"); text.Hex(r.image_base, 16);
   text.Str(" slide: "); text.Dec(r.image_slide); text.Char('\n');
   Prefix(text, r); title_memory::AppendSample(text, r.memory); text.Char('\n');
+  {
+    // What the game's own fatal-error routine said, when it was called. Built first: the line is only written when there is one.
+    char fatal[rage_fatal::kLineBufferBytes];
+    Text note(fatal, sizeof(fatal));
+    if (fatal_note.Append(note)) {
+      Prefix(text, r); text.Chars(note.data(), note.size()); text.Char('\n');
+    }
+  }
   if (!is_abort) {
     Prefix(text, r); text.Str("Code: 0x"); text.Hex(r.signal, 8);
     text.Str(" at address 0x"); text.Hex(r.pc, 16); text.Char('\n');
