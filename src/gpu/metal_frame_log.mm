@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <deque>
 #include <format>
 #include <mutex>
 #include <vector>
@@ -99,6 +100,15 @@ struct Sink {
 
 void FlushForExit();
 
+struct FeedbackQueue {
+  std::mutex mutex;
+  std::deque<FeedbackSample> samples;
+};
+FeedbackQueue& FeedbackSamples() {
+  static auto* queue = new FeedbackQueue;
+  return *queue;
+}
+
 std::shared_ptr<Sink> GetSink() {
   static auto sink = std::make_shared<Sink>();
   static const bool registered = larecomp::exitfast::AddFlush("Metal frame log", &FlushForExit);
@@ -136,7 +146,9 @@ struct PresentState {
 struct State {
   std::mutex mutex;
   Frame timing;
-  std::shared_ptr<Sink> sink = GetSink();
+  std::shared_ptr<Sink> sink;
+  FeedbackInfo feedback_info;
+  bool feedback = false, feedback_set = false, feedback_sent = false;
   std::vector<std::shared_ptr<PresentState>> presents;
   uint64_t id = 0, shaders = 0, graphics = 0, compute = 0;
   double work_ms = 0;
@@ -146,6 +158,14 @@ struct State {
   void Flush() {
     if (!timing.Ready()) return;
     const auto gpu = timing.GpuMs();
+    if (feedback && feedback_set && !feedback_sent) {
+      auto& queue = FeedbackSamples();
+      std::lock_guard queue_lock(queue.mutex);
+      if (queue.samples.size() == 1024) queue.samples.pop_front();
+      queue.samples.push_back({feedback_info, gpu.value_or(NAN)});
+      feedback_sent = true;
+    }
+    if (!sink) return;
     for (const auto& p : presents) {
       if (p->reported || !p->resolved) continue;
       if (!p->accepted) { p->reported = true; continue; }
@@ -165,7 +185,28 @@ struct State {
   }
 };
 
-Token Begin() { return std::make_shared<State>(); }
+Token Begin(bool csv, bool feedback) {
+  auto frame = std::make_shared<State>();
+  if (csv) frame->sink = GetSink();
+  frame->feedback = feedback;
+  return frame;
+}
+
+void SetFeedback(const Token& frame, const FeedbackInfo& info) {
+  if (!frame || !frame->feedback) return;
+  std::lock_guard lock(frame->mutex);
+  frame->feedback_info = info;
+  frame->feedback_set = true;
+  frame->Flush();
+}
+
+std::vector<FeedbackSample> TakeFeedback() {
+  auto& queue = FeedbackSamples();
+  std::lock_guard lock(queue.mutex);
+  std::vector<FeedbackSample> result(queue.samples.begin(), queue.samples.end());
+  queue.samples.clear();
+  return result;
+}
 
 void Command(const Token& frame, plume::RenderCommandList* list) {
   if (!frame || !list) return;
@@ -206,7 +247,7 @@ void FinishCpu(const Token& frame, uint64_t id, double frame_ms, double work_ms,
 
 PresentToken PreparePresent(const Token& frame, plume::RenderTexture* texture,
                             bool generated, const CopyToken& copy, uint32_t width, uint32_t height) {
-  if (!frame || !texture) return {};
+  if (!frame || !frame->sink || !texture) return {};
   auto* drawable = static_cast<plume::MetalDrawable*>(texture)->mtl;
   if (!drawable) return {};
   auto present = std::make_shared<PresentState>();

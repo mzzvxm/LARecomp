@@ -537,7 +537,7 @@ help = "Chooses the technology used to upscale the picture. Off draws it at the 
 
 [rows.PM_RxGpuUpscMode]
 native = "kModeDynamics"
-help = "Chooses the render scale or the upscaler's quality mode. XeSS sizes come from the graphics driver."
+help = "Chooses the render scale or the upscaler's quality mode. XeSS sizes come from the graphics driver. On the Mac, AUTO picks the mode for this Mac and screen, and caps the frame rate at 60 or 30 to match."
 
 [rows.PM_RxGpuUpscSharp]
 native = "kSharpnessDynamics"

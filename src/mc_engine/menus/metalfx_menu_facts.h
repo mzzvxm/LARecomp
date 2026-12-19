@@ -26,9 +26,14 @@ std::optional<larecomp::uiexpr::Value> MetalFxFrameGenerationFact(
 template <typename ReadAvailability>
 std::optional<larecomp::uiexpr::Value> MetalFxMenuFact(std::string_view path, ReadAvailability read) {
     using larecomp::uiexpr::Value;
-    if (path != "live.metalfx_available" && path != "live.metalfx_modes" && path != "live.active_upscaler") return std::nullopt;
+    if (path != "live.metalfx_available" && path != "live.metalfx_modes" &&
+        path != "live.metalfx_auto_mode" && path != "live.active_upscaler") return std::nullopt;
     const auto availability = read();
     if (path == "live.metalfx_available") return Value::Bool(availability.metalfx_probed && availability.metalfx);
+    if (path == "live.metalfx_auto_mode" && !availability.metalfx_auto_chosen) return Value{};
+    if (path == "live.metalfx_auto_mode")
+        return Value::String(mcla::gpu::upscale_modes::InfoOf(mcla::gpu::Upscaler::kMetalFx,
+                                                              availability.metalfx_auto_mode).cvar);
     if (path == "live.metalfx_modes") {
         std::vector<Value> modes;
         for (uint32_t i = 0; i < mcla::gpu::kFsrModeCount; ++i)

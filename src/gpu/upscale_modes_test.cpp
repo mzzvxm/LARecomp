@@ -26,6 +26,7 @@
 #include "upscale_modes.h"
 #include "xess_sr_policy.h"
 #include "upscale_sizes.h"
+#include "mc_engine/hooks/frame_limit.h"
 
 using namespace mcla::gpu;
 namespace um = mcla::gpu::upscale_modes;
@@ -497,9 +498,9 @@ void XeSSOptimumBounds() {
       {"optimum height above cap despite an overlapping range", {60}, hd, kUltraQualityPlus,
        {{3840, 2161}, half, {3840, 2161}}},
       {"Native AA optimum below floor with 1:1 in range", {20}, hd, kNativeAa, {{639, 359}, {639, 359}, hd}},
-      {"Native AA output above cap", {61}, hd, kNativeAa, {{3904, 2196}, {3904, 2196}, {3904, 2196}}},
-      {"Ultra Quality Plus optimum and output above cap", {61}, hd, kUltraQualityPlus,
-       {{3841, 2161}, {3841, 2161}, {3904, 2196}}},
+      {"optimum above a larger output", {61}, hd, kUltraQualityPlus,
+       {{3969, 2233}, {3969, 2233}, {3969, 2233}}},
+      {"unreasonably large scale", {65536}, hd, kNativeAa, {{1280, 720}, {1280, 720}, {1280, 720}}},
   };
   for (const auto& c : cases) {
     const StartUpscale choice{true, true, Upscaler::kXeSS, true, c.mode};
@@ -519,6 +520,23 @@ void XeSSOptimumBounds() {
                                              XeSSInputLimits{uhd, uhd, uhd});
   Check(above_output.verdict == UpscaleSizeVerdict::kReady && above_output.render == uhd,
         "the upper scene bound is the grid cap even for a smaller output");
+  for (const uint32_t n : {72u, 80u, 94u}) {
+    const Scale output{n};
+    const auto native = UpscaleSizeAt(output, hd);
+    const XeSSInputLimits limits{native, native, native};
+    const StartUpscale choice{true, true, Upscaler::kXeSS, true, kNativeAa};
+    const auto live = SolveUpscaleSize(output, hd, Upscaler::kXeSS, kNativeAa, limits);
+    const auto start = SolveStartUpscaleSize(output, hd, choice, limits);
+    Check(live.verdict == UpscaleSizeVerdict::kReady && live.render == native,
+          "XeSS native AA accepts an output above 4K at a live change");
+    Check(start.verdict == UpscaleSizeVerdict::kReady && start.render == native,
+          "XeSS native AA accepts an output above 4K at startup");
+  }
+  const UpscaleExtent large_scene{5120, 2880};
+  const auto large_quality = SolveUpscaleSize(Scale{94}, hd, Upscaler::kXeSS, kQuality,
+                                              XeSSInputLimits{large_scene, large_scene, large_scene});
+  Check(large_quality.verdict == UpscaleSizeVerdict::kReady && large_quality.render == large_scene,
+        "XeSS searches the larger scene grid for a non-native mode");
 }
 
 void SceneSizeCallSites(const std::filesystem::path& gpu) {
@@ -596,6 +614,43 @@ void MetalFxChoice() {
   Check(!GetUpscalerAvailability().CanRun(chosen) && GetUpscalerAvailability().ProbeEnded(chosen),
         "MetalFX refusal is published");
   PublishMetalFxAvailability(false, false);
+  PublishMetalFxAutoMode(UpscaleMode::kPerformance);
+  Check(GetUpscalerAvailability().metalfx_auto_mode == UpscaleMode::kPerformance,
+        "the automatic MetalFX mode reaches readers");
+  PublishMetalFxAutoFps(30);
+  Check(MetalFxAutoFpsLimit(60) == 30, "automatic MetalFX selects the 30 fps limit");
+  PublishMetalFxAutoFps(60);
+  Check(MetalFxAutoFpsLimit(30) == 30, "automatic MetalFX keeps a lower player limit");
+  Check(MetalFxAutoFpsLimit(0) == 60, "automatic MetalFX caps an uncapped player limit");
+  Check(MetalFxAutoFpsLimit(90) == 60, "automatic MetalFX lowers a higher player limit");
+  Check(MetalFxAutoFpsLimit(30, 58) == 58, "Auto keeps frame generation's lower cap");
+  Check(MetalFxAutoFpsLimit(0, 45) == 45, "Auto keeps a lower frame generation limit");
+  Check(MetalFxAutoFpsLimit(0, 0) == 60, "Auto caps uncapped player and frame generation limits");
+  const auto fg = [](int32_t) { return 120; };
+  const auto dlss = [](int32_t limit) { return limit; };
+  const auto automatic = [](int32_t player, int32_t other) { return MetalFxAutoFpsLimit(player, other); };
+  const auto composed = [](int32_t limit) { return limit; };
+  Check(mc::pacing::GuestFrameLimit(30, false, fg, dlss, automatic, composed) == 60,
+        "guest hook applies the real Auto cap after frame generation");
+  Check(mc::pacing::PresentFrameLimit(30, false, fg, dlss, automatic, composed) == 60,
+        "present hook applies the real Auto cap after frame generation");
+  Check(mc::pacing::ResolveFrameLimit(30, false, fg, dlss, automatic, composed) == 60,
+        "Auto follows frame generation and lowers its cap to 60");
+  const auto fg_58 = [](int32_t) { return 58; };
+  Check(mc::pacing::ResolveFrameLimit(30, false, fg_58, dlss, automatic, composed) == 58,
+        "Auto leaves frame generation's 58 fps limit above the player's 30 fps setting");
+  const auto identity = [](int32_t limit) { return limit; };
+  Check(mc::pacing::ResolveFrameLimit(30, false, identity, dlss, automatic, composed) == 30,
+        "without frame generation Auto keeps the player's 30 fps cap");
+  PublishMetalFxAutoFps(30);
+  Check(mc::pacing::ResolveFrameLimit(60, false, fg_58, dlss, automatic, composed) == 30,
+        "Auto may lower frame generation's own limit");
+  PublishMetalFxAutoFps(60);
+  Check(mc::pacing::ResolveFrameLimit(30, true, fg, dlss, automatic, composed) == 30,
+        "the environment override bypasses Auto and frame generation");
+  PublishMetalFxAutoFps(0);
+  Check(MetalFxAutoFpsLimit(45) == 45, "manual MetalFX keeps the player's limit");
+  Check(MetalFxAutoFpsLimit(30, 120) == 120, "manual mode keeps the frame generation policy");
 }
 #endif
 
