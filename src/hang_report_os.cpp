@@ -167,12 +167,8 @@ class WindowsOps final : public Ops {
   }
 
   bool Symbolize(uint64_t addr, bool is_return, char* text, size_t cap) override {
-    // dbghelp is set up by the crash logger (SymInitialize at start); without it the call just fails. It is single-threaded, and the crash report owns it while it writes:
-    // a lookup that finds it taken gives up, so a crash during a report is written by itself.
-    std::unique_lock<OwnedMutex> gate(DbghelpMutex(), std::try_to_lock);
-    if (!gate.owns_lock()) return false;
-    // A return address is looked up one byte earlier: a call that ends its function (a function that never returns) would otherwise name the function behind it.
-    const uint64_t at = is_return ? addr - 1 : addr;
+    // The executable's own names are asked first and without dbghelp's lock: they come from a file read at an offset (no state shared, no lock), so an address
+    // they name keeps its name while the crash report, or a lookup that has not returned, holds dbghelp.
     if (const NameLookup own = g_name_lookup.load(std::memory_order_acquire)) {
       char name[256];
       uint64_t displacement = 0;
@@ -186,6 +182,12 @@ class WindowsOps final : public Ops {
           break;
       }
     }
+    // dbghelp is set up by the crash logger (SymInitialize at start); without it the call just fails. It is single-threaded, and the crash report owns it while it writes:
+    // a lookup that finds it taken gives up, so a crash during a report is written by itself.
+    std::unique_lock<OwnedMutex> gate(DbghelpMutex(), std::try_to_lock);
+    if (!gate.owns_lock()) return false;
+    // A return address is looked up one byte earlier: a call that ends its function (a function that never returns) would otherwise name the function behind it.
+    const uint64_t at = is_return ? addr - 1 : addr;
     alignas(SYMBOL_INFO) char buffer[sizeof(SYMBOL_INFO) + 256];
     std::memset(buffer, 0, sizeof(buffer));
     auto* symbol = reinterpret_cast<SYMBOL_INFO*>(buffer);
