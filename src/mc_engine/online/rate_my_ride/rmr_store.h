@@ -72,6 +72,7 @@ class Store {
   void DeleteFiles(const Record& r);
   void ArchiveFiles(const Record& r);
   void PruneArchivedFiles();
+  bool RemoveUnreferencedFiles(std::string* error);
   bool StoreFiles(const Request& req, Record& r, std::string* why);
   bool Save();
   bool Load(std::string* error);
