@@ -114,6 +114,7 @@ constexpr uint32_t kRacerEntityAt = 48;             // racer -> entity
 constexpr uint32_t kEntityMatrixAt = 28;            // entity -> matrix block; the live matrix is at +16 of it
 constexpr uint32_t kEntityPhysAt = 8;               // entity -> the vehicle's physics object
 constexpr uint32_t kPhysSpeedAt = 224;              // its speed (Racer_GetSpeed, sub_822AE468)
+constexpr uint32_t kPhysSteerAt = 132;              // vehicle steering input
 constexpr uint32_t kVhsmGlobal = 0x8286D804;        // camera publish block owner
 constexpr uint32_t kPublishedCamera = 4272;         // + right, up, forward, position rows (camera_trace.cpp)
 
@@ -472,6 +473,7 @@ void Gather(Sample& m) {
             m.p_ok = true;
             const uint32_t phys = U32Or0(entity + kEntityPhysAt);
             m.p_speed = phys ? F32Or0(phys + kPhysSpeedAt) : 0.0f;
+            m.p_steer = phys ? F32Or0(phys + kPhysSteerAt) : 0.0f;
             m.p_wheels = SampleCarWheels(entity, m.p_m);
         }
     }

@@ -210,6 +210,9 @@ void Format(Out& o, const Sample& s, Hashes& h, uint64_t* master_out) {
     o.U("p_ok", s.p_ok ? 1 : 0);
     o.Pose("p_m", s.p_m);
     o.F("p_speed", s.p_speed);
+    o.group = nullptr;  // diagnostic input: do not change the state hash
+    o.F("p_steer", s.p_steer);
+    o.group = &h.player;
     o.Wheels("p", s.p_wheels);
 
     o.group = &h.cam;
