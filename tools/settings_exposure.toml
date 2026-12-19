@@ -52,7 +52,7 @@ names = [
 ]
 
 [[exception]]
-why = "The two keyboard steering ramp times are F4-only settings (0.40 s to full lock and 0.25 s back). Mouse look, sensitivity and inversion also have pause-menu and launcher rows."
+why = "The two keyboard steering ramp times are F4-only settings (0.20 s to full lock and 0.25 s back). Mouse look, sensitivity and inversion also have pause-menu and launcher rows."
 names = ["kb_steer_rise", "kb_steer_return"]
 
 [[exception]]
