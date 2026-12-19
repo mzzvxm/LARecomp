@@ -266,7 +266,10 @@ void Display(Fixture& f) {
         mac.settings["fullscreen_exclusive"] = Value::Bool(false);
         mac.F("display.primary.size", "4608X2592");
         mac.F("live.render_output_size", "3840X2160");
-        mac.State("PM_RxResolution", false, " (OUTPUT 3840X2160)");
+        for (const auto* size : {"3840X2160", "4608X2592", "5120X2880", "6016X3384", "7680X4320"}) {
+            mac.F("live.render_output_size", size);
+            mac.State("PM_RxResolution", false, std::string(" (") + size + ")");
+        }
         mac.S("mcla_gpu_metalfx_mode", "auto");
         mac.B("live.frame_generation_running", false);
         mac.N("live.metalfx_auto_fps", 30);
@@ -274,7 +277,9 @@ void Display(Fixture& f) {
         mac.N("live.metalfx_auto_fps", 60);
         mac.State("PM_RxFpsCap", true, " (AUTO MAX 60)");
         mac.B("live.frame_generation_running", true);
-        mac.State("PM_RxFpsCap", false, " (FRAME GEN; AUTO 60)");
+        mac.State("PM_RxFpsCap", false, " (GEN; AUTO 60)");
+        mac.N("live.metalfx_auto_fps", 30);
+        mac.State("PM_RxFpsCap", false, " (GEN; AUTO 30)");
         mac.S("mcla_gpu_metalfx_mode", "quality");
         mac.B("live.frame_generation_running", false);
         mac.State("PM_RxFpsCap", true);
