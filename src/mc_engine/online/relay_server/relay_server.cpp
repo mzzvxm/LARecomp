@@ -386,6 +386,19 @@ bool LoadState(bool* loaded, uint32_t* next_vip) {
   return true;
 }
 
+bool PrepareState(bool* loaded, uint32_t* next_vip) {
+  if (!LoadState(loaded, next_vip)) {
+    LogInfo("cannot start without valid relay state (%s and %s.bak)\n",
+            g_state_path.c_str(), g_state_path.c_str());
+    return false;
+  }
+  if (!SaveState(*next_vip)) {
+    LogInfo("cannot start without writable relay state %s\n", g_state_path.c_str());
+    return false;
+  }
+  return true;
+}
+
 // Peer-supplied strings (gamertag, session name) arrive straight off the wire,
 // so treat them as hostile: they may be unterminated -- printf would overread
 // past the field -- and may carry control characters or escape sequences aimed
@@ -1743,11 +1756,7 @@ int main(int argc, char** argv) {
   }
   bool state_loaded = false;
   uint32_t next_vip = kVipFirst;
-  if (!LoadState(&state_loaded, &next_vip)) {
-    LogInfo("cannot start without valid relay state (%s and %s.bak)\n",
-            g_state_path.c_str(), g_state_path.c_str());
-    return 1;
-  }
+  if (!PrepareState(&state_loaded, &next_vip)) return 1;
 
   // Resolve the bind address. Aliases for "all interfaces" map to INADDR_ANY;
   // anything else must be a valid local IPv4. Bad input -> warn + fall back to
