@@ -69,13 +69,17 @@ bool browser_open = false, overlay_open = false;
 namespace larecomp { bool ServerBrowserCapturesInput() { return browser_open; } }
 namespace mcla::ui { bool OverlayWantsKeyboard() { return overlay_open; } }
 static const char* movie = "PAUSEMOVIE";
+namespace mcla::gpu::gbuffer { enum class MenuState { kNone, kPause, kPhoto, kMap }; }
+static mcla::gpu::gbuffer::MenuState screen = mcla::gpu::gbuffer::MenuState::kNone;
+static bool menu_up = true;
 static uint32_t top = 0, list = 300, ui_menu = 400, list_seq = 1, ui_seq = 2;
 static uint64_t captured_context = 0;
 static bool captured_changed = false;
 namespace larecomp::keyboard {
 bool GameEntered() { return true; }
-bool MenuScreenUp() { return true; }
+bool MenuScreenUp() { return menu_up; }
 bool PhoneScreenUp() { return false; }
+mcla::gpu::gbuffer::MenuState CurrentMenuState() { return screen; }
 void CurrentMovieName(char* out, size_t n) { std::snprintf(out, n, "%s", movie); }
 }
 bool MapMouseWantsPointer() { return false; }
@@ -171,6 +175,17 @@ void TestWheelStep() { auto& s = g_state;
 int main() {
     int failed = 0;
     auto check = [&](bool ok, const char* name) { if (!ok) { std::printf("FAIL %s\n", name); ++failed; } };
+    movie = ""; menu_up = false; screen = mcla::gpu::gbuffer::MenuState::kPhoto;
+    auto photo_context = MenuGestureContext();
+    check(photo_context != 0, "photo camera accepts a drag without a menu movie");
+    g_gestures.Down(mm::Button::Left, 100, 100, photo_context);
+    g_gestures.Move(110, 100, photo_context);
+    check(g_gestures.Dragging(), "photo drag crosses the gesture threshold");
+    check(g_gestures.Up(mm::Button::Left, photo_context) == mm::GestureEnd::Drag &&
+          g_gestures.Consume(photo_context).events.empty(), "photo drag does not click");
+    screen = mcla::gpu::gbuffer::MenuState::kNone;
+    check(MenuGestureContext() == 0, "road does not retain photo gesture context");
+    movie = "PAUSEMOVIE"; menu_up = true;
     MenuView view;
     top = 101; view.kind = Kind::List; view.obj = 101; TestResolvedRead(view); Tick(nullptr);
     auto first = TestReadMenuRaw(nullptr, view);
