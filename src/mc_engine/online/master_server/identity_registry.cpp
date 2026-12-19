@@ -73,8 +73,10 @@ bool Registry::Open(const RegistryConfig& config, std::string* error) {
 #ifndef _WIN32
         struct stat key_info{};
         if (lstat(path.c_str(), &key_info) == 0) {
-            if (!S_ISREG(key_info.st_mode) || key_info.st_uid != geteuid()) {
-                if (error) *error = "cannot protect " + path.string();
+            if (S_ISLNK(key_info.st_mode) || !S_ISREG(key_info.st_mode) || key_info.st_uid != geteuid()) {
+                if (error) *error = "cannot protect " + path.string() +
+                    (S_ISLNK(key_info.st_mode) ? ": symbolic link" :
+                     !S_ISREG(key_info.st_mode) ? ": not a regular file" : ": owned by another user");
                 return false;
             }
         } else if (errno != ENOENT) {
