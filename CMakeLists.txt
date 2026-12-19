@@ -1621,6 +1621,24 @@ else()
     target_link_libraries(larecomp_texture_dump_entry_test PRIVATE rex::xenos rex::base larecomp_tomlplusplus)
     rexglue_link_host_allocator(larecomp_texture_dump_entry_test)
 
+    # Exercise city-pack requests with and without mod sources.
+    add_executable(larecomp_city_pack_mods_entry_test EXCLUDE_FROM_ALL
+        src/bootprogress/city_pack_mods_entry_test.cpp
+        src/settings/larecomp_settings.cpp)
+    target_include_directories(larecomp_city_pack_mods_entry_test PRIVATE src)
+    target_link_libraries(larecomp_city_pack_mods_entry_test PRIVATE rex::base larecomp_tomlplusplus)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(larecomp_city_pack_mods_entry_test PRIVATE -ffunction-sections -fdata-sections)
+    elseif(MSVC)
+        target_compile_options(larecomp_city_pack_mods_entry_test PRIVATE /Gy)
+    endif()
+    if(WIN32)
+        target_link_options(larecomp_city_pack_mods_entry_test PRIVATE "LINKER:/OPT:REF")
+    else()
+        target_link_options(larecomp_city_pack_mods_entry_test PRIVATE "LINKER:--gc-sections")
+    endif()
+    rexglue_link_host_allocator(larecomp_city_pack_mods_entry_test)
+
     # Real registry and config I/O with no game or GPU. The test's save and read
     # phases run in separate processes, just like closing and reopening the game.
     add_executable(larecomp_preset_roundtrip_test EXCLUDE_FROM_ALL
