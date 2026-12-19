@@ -314,17 +314,30 @@ int main() {
     check(released, "oversized-header lease is released before the cap test");
   }
   {
+    namespace http = larecomp::online::http;
     std::vector<Socket> open;
-    for (int i = 0; i < 4; ++i) {
-      Socket s = Connect(port);
-      if (s != kInvalid) { Send(s, "GET / HTTP/1.1\r\n"); open.push_back(s); }
+    const auto deadline = http::Clock::now() + std::chrono::seconds(5);
+    bool admitted = false;
+    while (!admitted && http::Clock::now() < deadline) {
+      for (int i = 0; i < 4; ++i) {
+        Socket s = Connect(port);
+        if (s != kInvalid) { Send(s, "GET / HTTP/1.1\r\n"); open.push_back(s); }
+      }
+      admitted = open.size() == 4;
+      for (Socket s : open)
+        if (http::Ready(s, false, (std::min)(deadline, http::Clock::now() + std::chrono::milliseconds(40))))
+          admitted = false;
+      if (!admitted) {
+        for (Socket s : open) Close(s);
+        open.clear();
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      }
     }
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
     const auto reply = rmr::net::Post("127.0.0.1", port, "/", {}, 1000, 1000);
     if (!(reply.transport_ok && reply.status == 503))
       std::printf("cap reply: open=%zu transport=%d status=%d error=%s\n", open.size(),
                   reply.transport_ok, reply.status, reply.error.c_str());
-    check(open.size() == 4 && reply.transport_ok && reply.status == 503,
+    check(admitted && open.size() == 4 && reply.transport_ok && reply.status == 503,
           "configured per-IP cap rejects a fifth open connection with HTTP 503");
     for (Socket s : open) Close(s);
   }
