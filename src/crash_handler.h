@@ -17,7 +17,16 @@ void NoteProcessExiting();
 void InstallCrashLoggerAfterRuntime();
 #if defined(_WIN32)
 inline void NoteCrashLogFile() {}
+// Windows: puts the crash logger's SIGABRT and terminate handlers back over the runtime's (crash_abort_chain.h). Call it from
+// LarecompApp::GetCrashOptions, which the runtime calls inside rex::Init, after it put its handlers in place and before any driver loads.
+void TakeBackCrashHandlers();
+// mcla_test_crash=abort-guest (Windows only): a worker thread cannot make a guest thread abort, so it only asks, and a hook that runs on the main
+// guest thread each frame calls this. True once, after the test asked: the hook then makes a call to a guest address no function holds, as the
+// game's own bad indirect call does, and the report is written on a guest thread.
+bool CrashTestGuestAbortDue();
 #else
+inline bool CrashTestGuestAbortDue() { return false; }
+inline void TakeBackCrashHandlers() {}  // Linux and macOS install their handlers in the right order already
 // Linux: tells the crash reports which file the SDK's log sink writes (call it from OnInit, once the SDK has opened it).
 void NoteCrashLogFile();
 #endif
