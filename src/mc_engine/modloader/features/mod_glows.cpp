@@ -66,6 +66,7 @@
 #include "mc_engine/core/logging.h"
 #include "mod_breakables.h"
 #include "mod_data.h"
+#include "mc_engine/modloader/mod_session_active.h"
 #include "mod_glows.h"
 #include "larecomp_guest.h"
 
@@ -154,6 +155,7 @@ void Load() {
             continue;
         }
         g_glow_mod.resize(g_glows.size(), file.mod);
+        if (hdr[2]) larecomp::mods::NoteActiveMod(file.mod_name);
         MC_INFO("[mod-glows] {}: {} glows", file.mod_name, hdr[2]);
     }
     g_slots.assign(g_glows.size(), 0xFFFFFFFFu);

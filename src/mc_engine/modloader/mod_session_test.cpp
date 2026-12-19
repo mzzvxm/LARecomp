@@ -7,10 +7,35 @@
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
+#include <vector>
 
 using larecomp::mods::Route;
 
 int main() {
+  std::vector<size_t> logged;
+  larecomp::mods::SessionCount count(false, [&](size_t n) { logged.push_back(n); });
+  if (logged != std::vector<size_t>{0}) {
+    std::fprintf(stderr, "a session starts with zero accepted mods\n");
+    return EXIT_FAILURE;
+  }
+  count.Accept("one");
+  count.Accept("one");
+  if (logged != std::vector<size_t>{0, 1}) {
+    std::fprintf(stderr, "a mod is counted once even when more than one input loads\n");
+    return EXIT_FAILURE;
+  }
+  count.Accept("two");
+  if (logged != std::vector<size_t>{0, 1, 2}) {
+    std::fprintf(stderr, "a later accepted mod updates the session count\n");
+    return EXIT_FAILURE;
+  }
+  std::vector<size_t> clean;
+  larecomp::mods::SessionCount disabled_count(true, [&](size_t n) { clean.push_back(n); });
+  disabled_count.Accept("one");
+  if (clean != std::vector<size_t>{0}) {
+    std::fprintf(stderr, "the no-mod session must stay at zero\n");
+    return EXIT_FAILURE;
+  }
   if (!larecomp::mods::IsOneShot(true, true) || larecomp::mods::IsOneShot(true, false) ||
       larecomp::mods::IsOneShot(false, true)) {
     std::fprintf(stderr, "only a command-line request should select the one-session switch\n");
