@@ -419,6 +419,21 @@ void RegisterCapture() {
                    "{name, fps, sink, from, to}"));
 
     RegisterCommand(
+        "capture.rig_guard",
+        [](const Request& req, const Responder& r) {
+            const int64_t rig = req.args.IntOr("rig", -1);
+            if (rig < -1 || rig > 4) return r.Fail(ErrorCode::kBadArgs, "capture.rig_guard: 'rig' must be -1 to 4");
+            if (!CaptureRequireCameraRig(static_cast<int>(rig))) {
+                return r.Fail(ErrorCode::kNotReady, "capture.rig_guard must be set before a capture starts");
+            }
+            Json result = Json::Object();
+            result.Set("rig", rig);
+            r.Done(std::move(result));
+        },
+        MakeSchema("capture", "require a native camera rig on captured frames; -1 clears the guard",
+                   {Arg("rig", ArgType::kInt, true, "-1 clears, 0 to 4 require that native rig")}, "{rig}"));
+
+    RegisterCommand(
         "take.status",
         [](const Request&, const Responder& r) {
             const CaptureStatus st = CaptureGetStatus();
