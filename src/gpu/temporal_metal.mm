@@ -24,6 +24,8 @@ struct Context {
 
 class MetalBackend final : public TemporalBackend {
  public:
+  explicit MetalBackend(std::function<void(uint32_t, uint32_t)> scaler_failure = {}, bool refuse_scaler = false)
+      : scaler_failure_(std::move(scaler_failure)), refuse_scaler_(refuse_scaler) {}
   ~MetalBackend() override { Shutdown(); }
   const char* Name() const override { return "MetalFX"; }
 
@@ -63,10 +65,15 @@ class MetalBackend final : public TemporalBackend {
   bool Ready(const BackendRequest& request) const override { return Has(0, request); }
   bool PreparedReady(const BackendRequest& request) const override { return Has(0, request) || Has(1, request); }
   bool Commit(const BackendRequest& request) override {
+    return CommitWithTargets(request, [] { return true; });
+  }
+  bool CommitWithTargets(const BackendRequest& request, const std::function<bool()>& targets) override {
     std::lock_guard lock(mu_);
     if (status_.failed) return false;
-    if (slots_[0].ready && slots_[0].ready->request == request) return true;
-    if (!slots_[1].ready || !(slots_[1].ready->request == request)) return false;
+    const bool current = slots_[0].ready && slots_[0].ready->request == request;
+    if (!current && (!slots_[1].ready || !(slots_[1].ready->request == request))) return false;
+    if (!targets()) return false;
+    if (current) return true;
     ++slots_[0].generation;
     slots_[0].wanted = false;
     slots_[0].ready = std::move(slots_[1].ready);
@@ -216,7 +223,7 @@ class MetalBackend final : public TemporalBackend {
         desc.autoExposureEnabled=YES;
         auto context=std::make_shared<Context>(); context->request=request;
         const bool valid_size = request.render_size[0] && request.render_size[1] && request.output_size[0] && request.output_size[1];
-        if (valid_size)
+        if (valid_size && !refuse_scaler_)
           context->scaler=[desc newTemporalScalerWithDevice:device_];
         std::lock_guard lock(mu_);
         auto& slot=slots_[index];
@@ -224,6 +231,7 @@ class MetalBackend final : public TemporalBackend {
         slot.building=false;
         if (context->scaler) { slot.ready=std::move(context); status_.reason.clear(); last_creation_refusal_.clear(); }
         else { slot.wanted=false; slot.refused=true;
+               if (valid_size && scaler_failure_) scaler_failure_(request.output_size[0], request.output_size[1]);
                status_.reason=(valid_size ? "MetalFX refused the " : "MetalFX scaler request has an empty size: ") + std::to_string(request.render_size[0]) + "x" +
                    std::to_string(request.render_size[1]) + " to " + std::to_string(request.output_size[0]) +
                    "x" + std::to_string(request.output_size[1]) + " scaler";
@@ -235,6 +243,8 @@ class MetalBackend final : public TemporalBackend {
   }
 
   mutable std::mutex mu_;
+  std::function<void(uint32_t, uint32_t)> scaler_failure_;
+  const bool refuse_scaler_ = false;
   std::condition_variable cv_;
   std::thread worker_;
   __strong id<MTLDevice> device_ = nil;
@@ -245,11 +255,24 @@ class MetalBackend final : public TemporalBackend {
   std::string last_size_mismatch_;
   bool stop_ = false;
 };
+std::unique_ptr<MetalBackend> MakeRecordedMetalBackend(Device& device, bool refuse_scaler) {
+  return std::make_unique<MetalBackend>(device.MetalScalerFailureRecorder(), refuse_scaler);
+}
 }  // namespace
 
-std::unique_ptr<TemporalBackend> MakeMetalBackend() { return std::make_unique<MetalBackend>(); }
-std::unique_ptr<TemporalBackend> MakeMetalBackendForTest(plume::RenderDevice* device) {
-  auto backend=std::make_unique<MetalBackend>(); backend->ProbeNative(device); return backend;
+std::unique_ptr<TemporalBackend> MakeMetalBackend(Device& device) {
+  return MakeRecordedMetalBackend(device, false);
+}
+std::unique_ptr<TemporalBackend> MakeMetalBackendForTest(
+    plume::RenderDevice* device, std::function<void(uint32_t, uint32_t)> scaler_failure, bool refuse_scaler) {
+  auto backend=std::make_unique<MetalBackend>(std::move(scaler_failure), refuse_scaler);
+  backend->ProbeNative(device); return backend;
+}
+std::unique_ptr<TemporalBackend> MakeRecordedMetalBackendForTest(
+    plume::RenderDevice* native_device, Device& device, bool refuse_scaler) {
+  auto backend = MakeRecordedMetalBackend(device, refuse_scaler);
+  backend->ProbeNative(native_device);
+  return backend;
 }
 
 }  // namespace mcla::gpu

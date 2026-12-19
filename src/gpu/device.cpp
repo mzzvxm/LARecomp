@@ -7,6 +7,9 @@
 #include "format.h"
 #include "car_rt_scene.h"
 #include "gpu_class.h"
+#include "msaa_plan.h"
+#include "output_guard.h"
+#include "render_scale.h"
 #include "rt_tier.h"
 #include "temporal_dlss.h"
 #if defined(LARECOMP_HAS_FFX)
@@ -21,6 +24,7 @@
 #include "metal_compile_counts.h"
 #include "metal_shader.h"
 #include <chrono>
+#include <sys/sysctl.h>
 #endif
 
 #include <fstream>
@@ -45,6 +49,16 @@
 namespace mcla::gpu {
 
 namespace {
+
+#if defined(LARECOMP_GPU_HAS_METAL)
+std::string ReadMetalOsBuild() {
+  char build[256]{};
+  size_t size = sizeof(build);
+  if (sysctlbyname("kern.osversion", build, &size, nullptr, 0) != 0 || size < 2 ||
+      size > sizeof(build) || build[size - 1] != '\0') return {};
+  return std::string(build, size - 1);
+}
+#endif
 
 // The Windows version and the update revision of its build (windows_floor.h); zeros where they cannot
 // be read (not Windows, or a failed call).
@@ -420,10 +434,29 @@ bool Device::Open(const Options& options) {
   REXLOG_INFO("[gpu] depth: D24_UNORM_S8_UINT targets {}",
               depth24 ? "are used"
                                    : "are not listed: kD24S8 surfaces use D32_FLOAT_S8_UINT");
+#if defined(LARECOMP_GPU_HAS_METAL)
+  if (options.game_session && ActiveBackend() == Backend::kMetal) {
+    const auto& desc = device_->getDescription();
+    const auto key = output_fallback::MetalDeviceKey(desc.name, desc.driverVersion,
+                                                      ReadMetalOsBuild());
+    if (!key.empty()) {
+      output_state_ = std::make_unique<output_fallback::Session>(
+          LarecompLogFolder() / "gpu-large-output-failures", key, larecomp::kBuildCommit);
+    } else {
+      REXLOG_WARN("[gpu] could not identify the Metal device or macOS build for large-output allocation state");
+    }
+  }
+#endif
   return true;
 }
 
 void Device::Shutdown(const std::function<void(const char*)>& part) {
+  {
+    const std::lock_guard lock(output_state_mutex_);
+    output_state_.reset();
+    output_failures_logged_.clear();
+    output_admissions_.clear();
+  }
   if (vulkan_pipeline_cache_) {
     if (part) part("the Vulkan pipeline cache");
     // The caller has stopped all workers. The final save owns the cache and
@@ -885,6 +918,59 @@ backend::VideoMemory Device::QueryVideoMemory() const {
     memory.budget = pretend;
   }
   return memory;
+}
+
+Scale Device::AdmitLargeOutput(Scale requested, uint32_t present_width, uint32_t present_height) {
+#if defined(LARECOMP_GPU_HAS_METAL)
+  const bool metal = ActiveBackend() == Backend::kMetal;
+#else
+  constexpr bool metal = false;
+#endif
+  requested = output_guard::BackendCeiling(requested, metal);
+#if defined(LARECOMP_GPU_HAS_METAL)
+  if (metal && requested.n > 60) {
+    const uint32_t width = requested.Edge(kAssumedScreenWidth);
+    const uint32_t height = requested.Edge(kAssumedScreenHeight);
+    const auto samples = msaa_plan::ParseText(larecomp::settings::mcla_gpu_msaa.Get()).level;
+    const bool upscaler = larecomp::settings::mcla_gpu_upscaler.Get() != "off";
+    const bool keep_msaa = larecomp::settings::mcla_gpu_msaa_with_upscaler.Get();
+    const bool generation = larecomp::settings::mcla_gpu_frame_generation.Get() != "off";
+    const auto key = std::tuple{requested.n, present_width, present_height, samples,
+                                upscaler, keep_msaa, generation};
+    const std::lock_guard lock(output_state_mutex_);
+    if (const auto found = output_admissions_.find(key); found != output_admissions_.end()) {
+      return found->second;
+    }
+    auto result = Scale{60};
+    const auto memory = QueryVideoMemory();
+    if (generation && (!present_width || !present_height)) {
+      REXLOG_WARN("[gpu] cannot determine the present size for {}x{} output; using 3840x2160", width, height);
+    } else if (output_state_) {
+      const auto request = output_guard::RequestFor(width, height, samples, upscaler, keep_msaa,
+                                                     generation, present_width, present_height);
+      const auto decision = output_guard::Choose(request, memory.used, memory.budget, *output_state_);
+      if (!decision.capped()) {
+        result = requested;
+        REXLOG_INFO("[gpu] using {}x{} output: estimated {} bytes plus {} already allocated fit the GPU budget of {} bytes with a 10% reserve",
+                    width, height, decision.estimate.total(), memory.used, memory.budget);
+      }
+      if (decision.reason == output_guard::Reason::kPreviousFailure) {
+        REXLOG_WARN("[gpu] {}x{} output failed on an earlier start; using 3840x2160", width, height);
+      } else if (decision.reason == output_guard::Reason::kBudget) {
+        REXLOG_WARN("[gpu] {}x{} output does not fit the GPU memory budget with a 10% reserve; using 3840x2160", width, height);
+      } else if (decision.reason == output_guard::Reason::kStateUnavailable) {
+        REXLOG_WARN("[gpu] cannot read the saved output failure state for {}x{}; using 3840x2160", width, height);
+      }
+    } else {
+      REXLOG_WARN("[gpu] cannot identify the GPU or read output failure state for {}x{}; using 3840x2160", width, height);
+    }
+    output_admissions_.emplace(key, result);
+    return result;
+  }
+#endif
+  (void)present_width;
+  (void)present_height;
+  return requested;
 }
 
 namespace {
