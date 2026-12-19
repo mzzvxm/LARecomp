@@ -47,6 +47,7 @@ def main(argv=None):
     reader += '    return choices;\n}\n'
     tick = between(source, 'void Tick(uint8_t* b) {', '    mm::ButtonGestures::Clicks clicks;')
     tick += '    captured_context = click_context; captured_changed = menu_changed;\n}\n'
+    menu_tick = between(source, 'void MenuMouseTick(uint8_t* base) {', '\n}\n') + '\n}\n'
     reset = between(source, 'void ResetWork() {', '\n}\n') + '\n}\n'
     add = between(source, 'void AddMenuInput(', '\n}\n') + '\n}\n'
     take = between(source, 'bool TakeMenuInput(', '\n}\n') + '\n}\n'
@@ -122,6 +123,7 @@ mm::ClickPlaces g_places;
 mm::ButtonGestures g_gestures;
 mm::PhotoWheelZoom g_photo_wheel;
 std::atomic<int> g_photo_zoom{0};
+std::atomic<bool> g_photo_context{false};
 uint64_t Pack(int32_t x, int32_t y) { return (uint64_t(uint32_t(x)) << 32) | uint32_t(y); }
 uint64_t NowMs() { return 1; }
 using mm::kScrollPerDetent;
@@ -232,6 +234,7 @@ int main() {
     check(g_photo_zoom == -1 && wheel_events.events.empty(), "tick routes photo wheel to zoom");
     TestPhotoTick(&dummy, wheel_events, false, false, true);
     check(g_photo_zoom == 0, "tick cancels photo zoom on focus loss");
+    MenuMouseTick(&dummy);
     auto photo_context = MenuGestureContext();
     check(photo_context != 0, "photo camera accepts a drag without a menu movie");
     g_gestures.Down(mm::Button::Left, 100, 100, photo_context);
@@ -239,7 +242,10 @@ int main() {
     check(g_gestures.Dragging(), "photo drag crosses the gesture threshold");
     check(g_gestures.Up(mm::Button::Left, photo_context) == mm::GestureEnd::Drag &&
           g_gestures.Consume(photo_context).events.empty(), "photo drag does not click");
+    screen = mcla::gpu::gbuffer::MenuState::kPause;
+    check(MenuGestureContext() != 0, "snapshot camera retains drag context when the photo byte is zero");
     screen = mcla::gpu::gbuffer::MenuState::kNone;
+    snapshot_up = false; MenuMouseTick(&dummy);
     check(MenuGestureContext() == 0, "road does not retain photo gesture context");
     snapshot_up = false;
     check(!PhotoZoomEnabled(&dummy, true, false, true), "road does not zoom the photo camera");
@@ -401,7 +407,7 @@ int main() {
     args.out.mkdir(parents=True, exist_ok=True)
     test = args.out / 'menu_mouse_wiring.cpp'
     exe = args.out / 'menu_mouse_wiring.exe'
-    test.write_text(harness + photo_wheel + photo_gate + photo_output + context + hint + button_of + on_input + publish + publish_seam + reader + reset + guard_seam + add + take + tick + tick_seams + dispatch_seam + feed_test + photo_tick + camera_feed_test + checks, encoding='utf-8', newline='\n')
+    test.write_text(harness + photo_wheel + photo_gate + photo_output + context + hint + button_of + on_input + publish + publish_seam + reader + reset + guard_seam + add + take + tick + menu_tick + tick_seams + dispatch_seam + feed_test + photo_tick + camera_feed_test + checks, encoding='utf-8', newline='\n')
     if args.compiler.name.lower() in ('cl.exe', 'clang-cl.exe'):
         command = [str(args.compiler), '/nologo', '/std:c++20', '/EHsc', '/I' + str(args.include), str(test), '/Fe:' + str(exe)]
     else:
