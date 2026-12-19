@@ -135,7 +135,10 @@ bool RestoreCvarForPreset(std::string_view name, bool keep);
 // before the scene took it: the scene's value is never written. `held` is the exception: a
 // value a menu holds for the next launch is written whatever the cvar is. The file is replaced in one step (see
 // profiles::EditConfig). False, with the file as it was, when it cannot be written.
-bool SaveCvarsToConfig(const std::filesystem::path& path, const HeldCvars& held = {});
+// An excluded cvar is left exactly as it was in the file, even when held.
+using CvarSaveExclusion = bool (*)(std::string_view name);
+bool SaveCvarsToConfig(const std::filesystem::path& path, const HeldCvars& held = {},
+                       CvarSaveExclusion exclude = nullptr);
 
 // Only `held`, none of the live cvars.
 bool SaveHeldCvarsToConfig(const std::filesystem::path& path, const HeldCvars& held);
