@@ -60,11 +60,15 @@ struct Decision {
   float under_vehicle_stand_aside = 0.0f;  // the frame's cascade/contact handoff distance
 };
 
-// Report only an active fallback, and only once for this renderer instance.
+// Report once per fallback episode, and re-arm after a usable frame arrives.
 inline bool ShouldLogRadiusFallback(const Decision& decision, const traffic_shadow::FrameSelection* frame,
-                                    bool& already_logged) {
+                                    bool active, bool& already_logged) {
   const bool usable = frame && frame->frame != 0 && std::isfinite(frame->cutoff) && frame->cutoff >= 0.0f;
-  if (already_logged || !decision.under_vehicle || usable) return false;
+  if (usable) {
+    already_logged = false;
+    return false;
+  }
+  if (already_logged || !decision.under_vehicle || !active) return false;
   already_logged = true;
   return true;
 }

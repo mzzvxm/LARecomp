@@ -15,6 +15,7 @@
 #include <fstream>
 #include <functional>
 #include <initializer_list>
+#include <limits>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -157,18 +158,29 @@ void ContactRowGateChecks() {
         "each queued contact decision reads its frame's traffic row and cutoff, not the newer setting");
   bool fallback_logged = false;
   const traffic_shadow::FrameSelection no_frame{};
-  Check(!contact_pass::ShouldLogRadiusFallback(off_frame, &no_frame, fallback_logged) && !fallback_logged,
+  Check(!contact_pass::ShouldLogRadiusFallback(off_frame, &no_frame, true, fallback_logged) && !fallback_logged,
         "no warning when the traffic term is off");
-  Check(!contact_pass::ShouldLogRadiusFallback(on_frame, &queued_near, fallback_logged) && !fallback_logged,
+  Check(!contact_pass::ShouldLogRadiusFallback(on_frame, &queued_near, true, fallback_logged) && !fallback_logged,
         "no warning when the frame-matched cutoff arrived");
-  Check(contact_pass::ShouldLogRadiusFallback(on_frame, &no_frame, fallback_logged) && fallback_logged &&
-            !contact_pass::ShouldLogRadiusFallback(on_frame, nullptr, fallback_logged),
+  Check(!contact_pass::ShouldLogRadiusFallback(on_frame, &no_frame, false, fallback_logged) && !fallback_logged,
+        "an inactive contact term cannot consume the fallback warning");
+  Check(contact_pass::ShouldLogRadiusFallback(on_frame, &no_frame, true, fallback_logged) && fallback_logged &&
+            !contact_pass::ShouldLogRadiusFallback(on_frame, nullptr, true, fallback_logged),
         "the configured-radius fallback is reported exactly once when a traffic frame is missing");
+  Check(!contact_pass::ShouldLogRadiusFallback(on_frame, &queued_near, false, fallback_logged) && !fallback_logged &&
+            contact_pass::ShouldLogRadiusFallback(on_frame, &no_frame, true, fallback_logged),
+        "a recovered frame rearms the warning for a later fallback");
   auto bad_cutoff = queued_near;
   bad_cutoff.cutoff = -1.0f;
   bool invalid_logged = false;
-  Check(contact_pass::ShouldLogRadiusFallback(on_frame, &bad_cutoff, invalid_logged),
+  Check(contact_pass::ShouldLogRadiusFallback(on_frame, &bad_cutoff, true, invalid_logged),
         "an invalid frame cutoff reports the radius fallback");
+  for (const float cutoff : {std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+    bad_cutoff.cutoff = cutoff;
+    invalid_logged = false;
+    Check(contact_pass::ShouldLogRadiusFallback(on_frame, &bad_cutoff, true, invalid_logged),
+          "a non-finite frame cutoff reports the radius fallback");
+  }
   rows.traffic_shadows = "near";
   rows.traffic_cutoff = 0.0f;
   decision = contact_pass::Decide(rows);
