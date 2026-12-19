@@ -41,7 +41,7 @@ int main() {
 #endif
   int failures = 0;
   auto check = [&](bool ok, const char* name) {
-    if (!ok) { std::printf("FAIL: %s\n", name); ++failures; }
+    if (!ok) { std::fprintf(stderr, "FAIL: %s\n", name); ++failures; }
   };
   socket_t probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   sockaddr_in addr{};
@@ -55,6 +55,7 @@ int main() {
   const fs::path log_path = fs::temp_directory_path() /
       ("larecomp_relay_log_" + std::to_string(http::Clock::now().time_since_epoch().count()));
   TestLogCapture capture(log_path);
+  if (std::getenv("LARECOMP_TEST_CAPTURE_FAILURE")) check(false, "diagnostic while stdout captured");
   check(capture.good(), "capture relay log");
   std::thread(HttpServer, port, htonl(0x7f000001), 16).detach();
   for (int i = 0; i < 100 && !g_http_bound; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
