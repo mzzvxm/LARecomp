@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <fstream>
+#include <limits>
 #include <set>
 #include <system_error>
 
@@ -73,7 +74,10 @@ bool Store::Open(std::string* error) {
     if (error) *error = "cannot create " + (dir_ / "files").string() + ": " + ec.message();
     return false;
   }
-  return Load(error) && RemoveUnreferencedFiles(error);
+  if (!Load(error) || !RemoveUnreferencedFiles(error)) return false;
+  // Load tournament backups at startup without settling any ordinary week.
+  awards_.RewardsFor(0, std::numeric_limits<int64_t>::min(), nullptr);
+  return true;
 }
 
 size_t Store::record_count() {

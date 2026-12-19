@@ -166,6 +166,26 @@ int main() {
               state.records[0].userdata == std::vector<uint8_t>({'X'}),
           "load a version 1 ride database written in the existing format");
   }
+  {
+    const fs::path dir = root / "tournament_startup";
+    fs::create_directories(dir);
+    std::ofstream(dir / "tournament_weeks.txt") << "damaged\n";
+    std::ofstream(dir / "tournament_weeks.txt.bak") << "7 20 1 2 0 0 0 2\n";
+    rmr::Store store(dir);
+    check(store.Open(&error), "ride startup restores damaged tournament data");
+    std::ifstream restored(dir / "tournament_weeks.txt");
+    std::string line;
+    std::getline(restored, line);
+    restored.close();
+    check(line == "7 20 1 2 0 0 0 2", "ride startup restored the tournament backup");
+    std::ofstream(dir / "tournament_weeks.txt") << "damaged\n";
+    std::ofstream(dir / "tournament_weeks.txt.bak") << "damaged too\n";
+    rmr::Store damaged(dir);
+    check(damaged.Open(&error), "ride startup keeps an unreadable tournament file unchanged");
+    std::ifstream unreadable(dir / "tournament_weeks.txt");
+    std::getline(unreadable, line);
+    check(line == "damaged", "ride startup does not overwrite two damaged tournament copies");
+  }
   fs::remove_all(root);
   std::printf("server store durability: %d failure(s)\n", failures);
   return failures ? 1 : 0;
