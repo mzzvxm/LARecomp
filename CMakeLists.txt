@@ -377,6 +377,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/modloader/gtr_restore.cpp
     src/mc_engine/modloader/dlc_content.cpp
     src/mc_engine/modloader/archive_mount.cpp
+    src/mc_engine/modloader/archive_build.cpp
     src/mc_engine/modloader/modloader.cpp
     src/mc_engine/modloader/rim_shop.cpp
     src/mc_engine/modloader/build_cache.cpp
@@ -1826,6 +1827,15 @@ else()
     target_include_directories(larecomp_archive_mount_entry_test PRIVATE src src/mc_engine/modloader)
     target_link_libraries(larecomp_archive_mount_entry_test PRIVATE rex::base)
     rexglue_link_host_allocator(larecomp_archive_mount_entry_test)
+
+    # Exercise the archive build entry point with both session choices.
+    add_executable(larecomp_archive_build_entry_test EXCLUDE_FROM_ALL
+        src/mc_engine/modloader/archive_build_entry_test.cpp
+        src/mc_engine/modloader/archive_build.cpp
+        src/settings/larecomp_settings.cpp)
+    target_include_directories(larecomp_archive_build_entry_test PRIVATE src)
+    target_link_libraries(larecomp_archive_build_entry_test PRIVATE rex::base larecomp_tomlplusplus)
+    rexglue_link_host_allocator(larecomp_archive_build_entry_test)
     set_source_files_properties("${LARECOMP_MSPACK_DIR}/lzxd.c" PROPERTIES
         INCLUDE_DIRECTORIES "${LARECOMP_MSPACK_DIR}" COMPILE_OPTIONS "-w")
     endif()
