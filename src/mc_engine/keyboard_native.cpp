@@ -2042,8 +2042,15 @@ bool MouseDragButtonHeld() { return g_keys.Held(0x01) || g_keys.Held(0x02); }  /
 
 bool KeyboardSteeringEngaged() {
     bool held = false;
-    for (int id : g_steer_left_ids) held |= g_keys.Held(id);
-    for (int id : g_steer_right_ids) held |= g_keys.Held(id);
+    for (size_t word = 0; word < g_steer_binding_bits.size(); ++word) {
+        uint64_t bits = g_steer_binding_bits[word].load(std::memory_order_acquire);
+        for (int bit = 0; bits; ++bit, bits >>= 1) {
+            if (bits & 1) {
+                const int id = int(word * 64) + bit;
+                held |= g_keys.Held(id);
+            }
+        }
+    }
     return g_steer_pressed.load(std::memory_order_acquire) && g_key_focused.load(std::memory_order_acquire) &&
            held &&
            g_steer_poll_seq.load(std::memory_order_acquire) == g_steer_release_seq.load(std::memory_order_acquire) &&
