@@ -67,7 +67,22 @@ int main() {
   if (other != INVALID_SOCKET) send(other, request.data(), static_cast<int>(request.size()), 0);
   check(other != INVALID_SOCKET && TestRead(other, 2).find(" 200 ") != std::string::npos,
         "slow relay connection does not block public mod manifest");
-  LogAdminAction(true, "127.0.0.1");
+  socket_t admin = TestConnect(port);
+  const std::string ban = "GET /api/ban?key=local-test-token&ip=127.0.0.1 HTTP/1.1\r\nHost: localhost\r\n\r\n";
+  if (admin != INVALID_SOCKET) send(admin, ban.data(), static_cast<int>(ban.size()), 0);
+  check(admin != INVALID_SOCKET && TestRead(admin, 2).find(" 200 ") != std::string::npos,
+        "dashboard accepts the admin command");
+  if (admin != INVALID_SOCKET) LARECOMP_CLOSESOCK(admin);
+  std::vector<AdminCmd> commands;
+  { std::lock_guard<std::mutex> lock(g_mtx); commands.swap(g_cmds); }
+  std::unordered_map<uint64_t, Peer> peers;
+  peers[1].addr.sin_addr.s_addr = htonl(0x7f000001);
+  std::unordered_set<uint32_t> banned;
+  std::unordered_map<uint32_t, int64_t> kicked;
+  for (const auto& command : commands)
+    ApplyAdminCommand(command, 0, peers, banned, kicked, [&](uint64_t sid, const char*) { peers.erase(sid); });
+  check(commands.size() == 1 && peers.empty() && banned.count(htonl(0x7f000001)),
+        "admin command removes and bans the player");
   const std::string log = capture.Finish();
   check(log.find("admin dashboard:") != std::string::npos && log.find(g_token) == std::string::npos,
         "relay dashboard log never prints the admin key");
