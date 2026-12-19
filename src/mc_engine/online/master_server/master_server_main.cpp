@@ -334,6 +334,7 @@ int main(int argc, char** argv) {
   std::setvbuf(stdout, nullptr, _IONBF, 0);  // registry lines show up as they happen
   uint16_t port = br::kMasterPort;
   const char* bind_option = nullptr;
+  size_t http_per_ip = 16;
   larecomp::identity::RegistryConfig id_config;
   id_config.dir = ExeDir(argc > 0 ? argv[0] : nullptr);
   for (int i = 1; i < argc; ++i) {
@@ -356,9 +357,17 @@ int main(int argc, char** argv) {
     } else if (arg == "--log-full-addresses") {
       g_log_full_addresses = true;
       id_config.log_full_addresses = true;
+    } else if (arg == "--http-per-ip" && i + 1 < argc) {
+      char* end = nullptr;
+      const long n = std::strtol(argv[++i], &end, 10);
+      if (!*argv[i] || *end || n < 1 || n > 32) {
+        std::fprintf(stderr, "invalid HTTP per-IP limit '%s' (use 1 to 32)\n", argv[i]);
+        return 2;
+      }
+      http_per_ip = static_cast<size_t>(n);
     } else {
       std::printf("usage: larecomp_master_server [--port %u] [--bind <ip>] [--transfer-hold-hours 168] "
-                  "[--expire-days 90] [--log-full-addresses]\n",
+                  "[--expire-days 90] [--http-per-ip 16] [--log-full-addresses]\n",
                   unsigned(br::kMasterPort));
       std::printf("Client addresses are masked by default; --log-full-addresses enables full logging.\n");
       return (arg == "--help" || arg == "-h") ? 0 : 2;
@@ -457,7 +466,7 @@ int main(int argc, char** argv) {
         }
         res.body.assign(body.begin(), body.end());
       },
-      g_stop, &error, bind_to.host_order);
+      g_stop, &error, bind_to.host_order, http_per_ip);
   if (!served) Log("cannot serve HTTP on TCP " + std::to_string(port) + ": " + error);
   g_stop.store(true);
   g_resolve_cv.notify_all();

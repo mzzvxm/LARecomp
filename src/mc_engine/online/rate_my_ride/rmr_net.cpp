@@ -276,7 +276,7 @@ PostResult Post(const std::string& host, uint16_t port, const std::string& path,
 }
 
 bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
-           std::string* error, uint32_t bind_ipv4) {
+           std::string* error, uint32_t bind_ipv4, size_t per_ip, int read_timeout_ms) {
   if (!EnsureStartup()) {
     if (error) *error = "socket startup failed";
     return false;
@@ -304,7 +304,7 @@ bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
   }
 
   namespace http = larecomp::online::http;
-  http::Connections connections([&](socket_t cs, uint32_t, http::Deadline deadline) {
+  http::Connections connections([&](socket_t cs, uint32_t, http::Deadline deadline, const http::Connections::Lease&) {
     sockaddr_in peer{};
     socklen_t plen = sizeof(peer);
     if (getpeername(cs, reinterpret_cast<sockaddr*>(&peer), &plen) != 0) return false;
@@ -337,7 +337,7 @@ bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
     if (http::Send(cs, out.data(), out.size(), write_deadline))
       http::Send(cs, reinterpret_cast<const char*>(resp.body.data()), resp.body.size(), write_deadline);
     return false;
-  });
+  }, per_ip, std::chrono::milliseconds(read_timeout_ms));
   while (!stop.load()) {
     fd_set rd;
     FD_ZERO(&rd);
@@ -349,7 +349,7 @@ bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
     socklen_t plen = sizeof(peer);
     socket_t cs = accept(ls, reinterpret_cast<sockaddr*>(&peer), &plen);
     if (cs == kBadSocket) continue;
-    if (!connections.Add(cs, peer.sin_addr.s_addr)) CloseSocket(cs);
+    if (!connections.Add(cs, peer.sin_addr.s_addr)) { http::Reject(cs); CloseSocket(cs); }
   }
   CloseSocket(ls);
   return true;
