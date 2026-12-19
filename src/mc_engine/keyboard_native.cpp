@@ -2041,30 +2041,34 @@ bool MenuScreenUp() { return g_screen_menu.load(std::memory_order_relaxed); }
 bool PhoneScreenUp() { return g_screen_phone.load(std::memory_order_relaxed); }
 bool MouseDragButtonHeld() { return g_keys.Held(0x01) || g_keys.Held(0x02); }  // LMB, RMB (kbm_input.h kMouseKeys)
 
-static larecomp::keyboard_steering::RateInputs SteeringRateInputs(larecomp::keyboard_steering::RateInputs in) {
-    in.pressed = g_steer_pressed.load(std::memory_order_acquire);
-    if (!in.pressed) return in;
-    in.replay_playing = ReplayPlayback(GuestBase());
-    bool held = false;
+static larecomp::keyboard_steering::SteeringSnapshot SteeringRateSnapshot(
+        larecomp::keyboard_steering::PollSnapshot poll, bool local_control,
+        uint32_t index, uint32_t physics, uint32_t player_physics) {
+    larecomp::keyboard_steering::SteeringSnapshot s{};
+    s.poll = poll;
+    s.local_control = local_control;
+    s.index = index;
+    s.physics = physics;
+    s.player_physics = player_physics;
+    s.pressed = g_steer_pressed.load(std::memory_order_acquire);
+    if (!s.pressed) return s;
+    s.replay_playing = ReplayPlayback(GuestBase());
     for (size_t word = 0; word < g_steer_binding_bits.size(); ++word) {
-        uint64_t bits = g_steer_binding_bits[word].load(std::memory_order_acquire);
+        uint64_t bits = s.bindings[word] = g_steer_binding_bits[word].load(std::memory_order_acquire);
         for (int bit = 0; bits; ++bit, bits >>= 1) {
-            if (bits & 1) {
-                const int id = int(word * 64) + bit;
-                held |= g_keys.Held(id);
-            }
+            if ((bits & 1) && g_keys.Held(int(word * 64) + bit)) s.held_keys[word] |= uint64_t(1) << bit;
         }
     }
-    in.held = held;
-    in.focused = g_steer_gate.Focused();
-    in.release_current = g_steer_poll_seq.load(std::memory_order_acquire) == g_steer_release_seq.load(std::memory_order_acquire);
-    in.overlay = larecomp::mouselook::KeyboardOverlayCapturesInput(larecomp::ServerBrowserCapturesInput, mcla::ui::OverlayWantsKeyboard);
-    in.menu = g_screen_menu.load(std::memory_order_relaxed);
-    in.keyboard_enabled = larecomp::settings::keyboard_native.Get();
-    in.ramp_enabled = larecomp::settings::kb_steer_ramp.Get();
-    in.wheel_present = larecomp::wheel::SteeringWheelPresent();
-    in.wheel_on = larecomp::wheel::SteeringFakeWheelOn();
-    return in;
+    s.focused = g_steer_gate.Focused();
+    s.poll_release = g_steer_poll_seq.load(std::memory_order_acquire);
+    s.current_release = g_steer_release_seq.load(std::memory_order_acquire);
+    s.overlay = larecomp::mouselook::KeyboardOverlayCapturesInput(larecomp::ServerBrowserCapturesInput, mcla::ui::OverlayWantsKeyboard);
+    s.menu = g_screen_menu.load(std::memory_order_relaxed);
+    s.keyboard_enabled = larecomp::settings::keyboard_native.Get();
+    s.ramp_enabled = larecomp::settings::kb_steer_ramp.Get();
+    s.wheel_present = larecomp::wheel::SteeringWheelPresent();
+    s.wheel_on = larecomp::wheel::SteeringFakeWheelOn();
+    return s;
 }
 
 bool GameEntered() { return g_entered_flag.load(std::memory_order_relaxed); }
@@ -2170,12 +2174,9 @@ void ApplyKeyboardSteeringRate(PPCRegister& rate) {
         !g_steer_pressed.load(std::memory_order_acquire)) return;
     if (!larecomp::keyboard_steering::IsPlayerControl(g_steering_control.index, g_steering_control.physics,
                                                        g_steering_control.player_physics)) return;
-    auto inputs = larecomp::keyboard::SteeringRateInputs(source.Inputs());
-    inputs.index = g_steering_control.index;
-    inputs.physics = g_steering_control.physics;
-    inputs.player_physics = g_steering_control.player_physics;
-    rate.f64 = larecomp::keyboard_steering::AdjustRate(
-        rate.f64, larecomp::keyboard_steering::KeyboardOwnsRate(inputs));
+    const auto snapshot = larecomp::keyboard::SteeringRateSnapshot(source.Poll(), g_keyboard_local_control,
+        g_steering_control.index, g_steering_control.physics, g_steering_control.player_physics);
+    rate.f64 = larecomp::keyboard_steering::ApplyRate(rate.f64, snapshot);
 }
 }
 

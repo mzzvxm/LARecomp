@@ -163,12 +163,9 @@ struct KeyboardSteerOwnerScope {
     const larecomp::keyboard::KeySteerOutcome& key;
     const bool& synthetic;
     ~KeyboardSteerOwnerScope() {
-        const uint32_t local = user & 0xFF;
-        if (local == 0 || local == 0xFF) {
-            const bool valid = base && state && (result & 0xFFFFFFFFull) == 0;
-            const bool matches = valid && int16_t(RdU16(base, state + kStLx)) == key.axis;
-            larecomp::keyboard_steering::frame_source.FinalLocalPoll(key.won, synthetic, matches);
-        }
+        const bool valid = base && state && (result & 0xFFFFFFFFull) == 0;
+        const int16_t axis = valid ? int16_t(RdU16(base, state + kStLx)) : 0;
+        larecomp::keyboard_steering::frame_source.FinalPoll(user, valid, key.won, synthetic, axis, key.axis);
     }
 };
 
