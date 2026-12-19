@@ -1948,7 +1948,7 @@ void UpdateSteerRamp(const larecomp::kbm::KeySnapshot& keys) {
         params.return_s = static_cast<float>(larecomp::settings::kb_steer_return.Get());
         g_steer_value = larecomp::mouselook::StepSteer(g_steer_value, dir, dt, params);
     }
-    const int16_t axis = larecomp::mouselook::SteerToAxis(g_steer_value);
+    const int16_t axis = larecomp::mouselook::KeyboardSteerToAxis(g_steer_value);
     g_key_steer.store(axis, std::memory_order_relaxed);
     if (larecomp::settings::kb_steer_log.Get() && (dir != 0 || before != 0.0f || g_steer_value != 0.0f) && g_steer_log_lines < 3000) {
         ++g_steer_log_lines;
