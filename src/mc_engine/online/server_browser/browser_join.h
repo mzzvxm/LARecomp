@@ -29,6 +29,7 @@ struct JoinRequest {
     bool cruise = false;  // the room's GameMode is Cruise (else a race/battle session)
     bool lan = true;      // System Link (else the XBOX LIVE menu)
     std::string label;    // for the log and the status line
+    std::string relay;    // "host:port" to move to first, empty = the one the game is on
 };
 
 enum class JoinPhase {
