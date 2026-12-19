@@ -687,7 +687,7 @@ class GPUSettings final : public rex::SettingOwner {
     "without that image), 7 the ray traced sun ray's term alone (white; black where the ray from the pixel toward the sun "
     "meets the player's car: its own parts on it, and its shadow on the road; white everywhere in a frame without it: "
     "car_rt_ao.h). Raw contact captures: 8 map u, 9 v, 10 receiver depth, 11 stored depth, 12 bias in metres, 13 sun facing, "
-    "14 car ray visibility (set mcla_gpu_rt_denoise_v2=false for raw rays), 15 under-car probe tags (no vehicle: black; marked player caster excluded: dark; missing player mark or untagged vehicle caster: bright, with a small added value for probes that contribute). -1 means unavailable. 0: off. Live.", rex::kDebugOnly, rex::Range{0, 16});
+    "14 car ray visibility (set mcla_gpu_rt_denoise_v2=false for raw rays), 15 under-car probe tags (no vehicle: black; marked player caster excluded: dark; missing player mark or untagged vehicle caster: bright, with a small added value for probes that contribute). -1 means unavailable. 0: off. Live.", rex::kDebugOnly, rex::Range{0, 15});
 
   REX_SETTING(i32, mcla_gpu_contact_skip_stat, 0, "Diagnostic: with mcla_gpu_contact_shadows_fast and the game's sun shadow mask in the frame, every N frames (0: never) the contact march's "
     "skip is counted: a second march pass classifies every pixel (skipped under the game's own shadow, the sky or past the fade, turned from "
@@ -1968,7 +1968,8 @@ class GPUSettings final : public rex::SettingOwner {
 
   REX_SETTING(i32, mcla_gpu_traffic_shadows_log, 0, "Diagnostic: every this many frames print, for each traffic car drawn into the sun shadow map, a "
     "`[traffic-shadows] yaw:` line (the body's heading, the heading of the transform the shadow draw used, their "
-    "difference and the car's turn rate) and, for each soft decal made, a `[traffic-shadows] decal:` line. "
+    "difference and the car's turn rate), a `[traffic-shadows] decal:` line for each soft decal, and "
+    "`[traffic-shadows] cascade frame` and `contact frame` lines for the cutoff handoff. "
     "0 is off. Live.", rex::kDebugOnly, rex::Range{0, 3600});
 
   REX_SETTING(f64, mcla_gpu_traffic_shadows_radius, 0.0, "Diagnostic: how far from the camera a car may be and still cast into the sun shadow map, in "

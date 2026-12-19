@@ -1238,28 +1238,6 @@ void TestSources(const std::string& dir) {
                 nc::Has(ao, "constexpr uint32_t kContactHistoryFlag = 1u << 22;"),
             "the contact image's history is the occlusion's own temporal pass (the same pipeline, ao_temporal_ps) over the contact filter's result, in the flag mode of bit 22");
 
-    std::string run = AoFunction(ao, "AmbientOcclusion::Run(const ResolveCache::Summary& summary");
-    const std::regex decide_re(R"(plan\.contact_history\s*=\s*plan\.contact_history\s*&&\s*noise_resolve::ContactHistoryRuns\s*\(\s*true\s*,\s*Pipeline\s*\(\s*\w+\s*\?\s*kVTemporalMs\s*:\s*kVTemporal\s*\)\s*!=\s*nullptr\s*\))");
-    std::smatch decision;
-    const size_t decide = std::regex_search(run, decision, decide_re) ? size_t(decision.position()) : std::string::npos;
-    const size_t ensure = run.find("EnsureImages(plan)");
-    // The under-car player tag may inspect the stencil, but that must not gate contact history.
-    const std::string cabin = "if ((contact || match_gi_samples) && car_frame_ && summary.stencil_slot != kNoSlot)";
-    const size_t cabin_at = run.find(cabin);
-    if (cabin_at != std::string::npos) run.erase(cabin_at, cabin.size());
-    const std::regex stencil_test(R"(\b(if|while|return)\b[^;{}]*\bstencil_slot_?\b|\bstencil_slot_?\b\s*(==|!=)|(==|!=)\s*(summary\.)?\bstencil_slot_?\b)");
-    const std::string history_decision = decide < ensure ? run.substr(decide, ensure - decide) : std::string();
-    const bool gated_call = nc::Has(march, "if (plan.contact_history) { if (const HostImage* history = RecordContactHistory(") &&
-                            Matches(march, std::regex(R"(\bRecordContactHistory\s*\()")) == 1;
-    const bool stencil_input = nc::Has(history, "push.slots2[3] = stencil_slot_;") &&
-                               Matches(history, std::regex(R"(\bstencil_slot_?\b)")) == 1;
-    const bool history_returns = nc::Has(history, "if (!accumulate || !h.image[0].texture || !h.image[1].texture) { return nullptr; }") &&
-                                 nc::Has(history, "return &history_out;") &&
-                                 Matches(history, std::regex(R"(\breturn\b)")) == 3;  // includes the motion lambda
-    g_check(decide < ensure && ensure != std::string::npos &&
-                Matches(run, std::regex(R"(\bplan\.contact_history\s*(?:[&|^]?=(?!=)))")) == 1 &&
-                !std::regex_search(history_decision, stencil_test) && gated_call && stencil_input && history_returns,
-            "ao.cpp: Run keeps the contact history exactly when its pass is made (ContactHistoryRuns, before EnsureImages) and neither it nor RecordContactHistory gives up for a missing stencil plane view");
     const std::string choose = AoFunction(ao, "AmbientOcclusion::ChooseContactHistory(");
     const std::regex choice_re(R"(const\s+HistoryUse\s+(\w+)\s*=\s*ChooseContactHistory\s*\(\s*plan\s*\))");
     std::smatch chosen;

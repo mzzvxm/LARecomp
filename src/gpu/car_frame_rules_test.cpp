@@ -50,6 +50,8 @@ void TestPlayerDepthStencilMask() {
         "all four independent wheel-proxy IDs are retained");
   const uint32_t body_and_proxies = fr::PlayerDepthStencilMask(1u, proxies);
   Check(body_and_proxies == (proxies | (1u << 1)), "the depth mask includes the tracked body and same-frame wheel proxies");
+  Check(fr::PlayerDepthStencilMask(0u, proxies) == 0u,
+        "without a current body ID, proxy IDs cannot exclude an unrelated vehicle");
   const auto generic_no_colour = cd::WheelProxyOf(0u, 0u, 0u);
   Check(generic_no_colour == cd::ProxyWhy::kNoColour &&
             fr::AddPlayerWheelProxyStencilId(proxies, 8u, generic_no_colour) == proxies,
@@ -223,13 +225,11 @@ void TestIdentity() {
   Check(!fr::CollectGeometry(fr::CollectionMode::kNone) && !fr::CollectGeometry(fr::CollectionMode::kPlayerIdentity) &&
             fr::CollectGeometry(fr::CollectionMode::kGeometry),
         "only a full request collects car meshes");
-  Check(fr::PlayerDepthTag(true, 1u) == 1u && fr::PlayerDepthTag(false, 1u) == 0u && fr::PlayerDepthTag(true, 0u) == 0u &&
-            fr::PlayerDepthTag(true, cd::kIdSlots) == 0u,
-        "the contact depth tag needs a confirmed in-range player ID");
-  Check(fr::PlayerDepthId(3u, 1u) == 3u && fr::PlayerDepthId(0u, 3u) == 3u &&
-            fr::PlayerDepthId(cd::kIdSlots, 3u) == 3u && fr::PlayerDepthId(0u, 0u) == 0u &&
-            fr::PlayerDepthId(0u, cd::kIdSlots) == 0u,
-        "the depth uses this frame's confirmed player ID or the previous frame's until confirmation");
+  fr::IdentityTracker empty_frame;
+  empty_frame.BeginFrame(3u);
+  Check(fr::PlayerDepthId(3u) == 3u && fr::PlayerDepthId(empty_frame.confirmed()) == 0u &&
+            fr::PlayerDepthId(cd::kIdSlots) == 0u,
+        "the depth uses only a player ID confirmed by this frame's draws, never the previous ID");
 
   // The player's car drawn first: its root draw (0.5 m from the vehicle) confirms the ID; a tyre whose gWorld is far is told by the ID.
   {
@@ -294,6 +294,17 @@ void TestIdentity() {
     p = at(105.0, 0, 0);
     v = t.OnDraw(1, p.data(), player);
     Check(v.confirmed_now && t.confirmed() == 1, "a draw 5 m from the vehicle is");
+  }
+
+  // A nearby traffic car reusing the previous player ID is indistinguishable
+  // from the player's draw. This is an accepted limit of the distance match.
+  {
+    fr::IdentityTracker t;
+    t.BeginFrame(3);
+    auto traffic = at(104, 0, 0);
+    const auto v = t.OnDraw(3, traffic.data(), player);
+    Check(v.standing == Standing::kConfirmed && fr::PlayerDepthId(t.confirmed()) == 3,
+          "a reused player ID on a traffic car within 5 m is treated as the player");
   }
 
   // A car alongside (another car's ID within 5 m of the vehicle, drawn before the player's): with a previous ID it takes no match beyond 1.5 m.

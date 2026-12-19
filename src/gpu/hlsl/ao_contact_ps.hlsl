@@ -128,9 +128,8 @@
 //   lin.xyz    the world's up in view space (unit length; zero: no under-a-vehicle term), lin.w how
 //              strongly that term shadows (0 to 1; 0: off, the pass is as it was)
 //              (the contact pass does not read the depth rows lin otherwise holds)
-//   extra.w    the stable stand-aside distance in metres: the traffic mode's configured radius, with a floor that
-//              puts the player's full shell inside the zero-weight side of the fade. It does not follow the selector's
-//              per-frame cutoff (contact_pass_rules.h), so the guest decal does not change on row activation.
+//   extra.w    this frame's traffic cascade cutoff in metres, or the configured-radius fallback if no frame arrived.
+//              The shell-distance fade straddles the cutoff (contact_pass_rules.h); the player is excluded by its tag.
 //   shape.w, extra.x, extra.z   for the skip only: the block pass's limit, and one over the block image's (the block pass: the
 //                               mask's) width and height
 //

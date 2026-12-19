@@ -15,8 +15,7 @@ constexpr uint32_t kPreviousPhaseShift = 29;
 constexpr uint32_t kMaxAge = kAoAgeRadix - 1;
 
 // Decide which depth sample grid the screen-space AO uses this frame.
-constexpr bool RotatingGrid(bool cheap, bool low, bool ray_traced, bool external_depth,
-                            bool /*contact*/, bool /*contact_full*/) {
+constexpr bool RotatingGrid(bool cheap, bool low, bool ray_traced, bool external_depth) {
   return cheap && low && !ray_traced && !external_depth;
 }
 

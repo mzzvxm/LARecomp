@@ -1298,6 +1298,7 @@ void Renderer::ExecuteRecord(const RecordHeader& header, const uint8_t* payload,
       present_update_seq_ = record.update_seq;
       present_xell_paced_ = (record.flags & kPresentXeLLPaced) != 0;
       ExecutePresent(PresentSource::kGuest);
+      ApplyTrafficFrame(header, payload, ao_);
       static_assert(Scene::kReportInterval == cpu_timing::kWindowFrames);
       cpu_timing::FinishFrame(guest_frames_);
       present_tag_ = 0;
@@ -1407,6 +1408,9 @@ void Renderer::ExecuteRecord(const RecordHeader& header, const uint8_t* payload,
       // the HUD, use the composite record as a one-way message to the render thread
       // (mc_engine/display/ultrawide.h, IsUiMessage): not a composition, no list to open.
       const uint32_t bucket = reinterpret_cast<const CompositeRecord*>(payload)->bucket;
+      if (ApplyTrafficFrame(header, payload, ao_)) {
+        return;
+      }
       if (bucket == hud_map_hold::kBegin || bucket == hud_map_hold::kSample || bucket == hud_map_hold::kEnd) {
         return;
       }
@@ -3493,6 +3497,14 @@ bool Startup(rex::ui::IUISystem& ui, const rex::NativeWindow& window) {
   mcla::native_gfx::nocp::AcquireFenceRetirement();
   g_holds_retired_fence.store(true, std::memory_order_release);
   g_capture = new GuestCapture(g_renderer->stream(), larecomp::settings::mcla_gpu_verify_constants.Get());
+  const auto initial_traffic = traffic_shadow::CaptureNextFrame(true);
+  if (!g_capture->InitialTrafficFrame(initial_traffic)) {
+    REXLOG_ERROR("[gpu] could not enqueue the initial traffic selector frame");
+    delete g_capture;
+    g_capture = nullptr;
+    Shutdown(false);
+    return false;
+  }
   g_capture_active.store(g_capture, std::memory_order_release);
   REXLOG_INFO("[gpu] guest capture on (constant verification {})",
               larecomp::settings::mcla_gpu_verify_constants.Get() ? "on" : "off");
@@ -3620,7 +3632,9 @@ void OnGuestSwap(const uint8_t* base, uint32_t device, uint32_t front_buffer) {
   const uint64_t tag = g_next_present_tag.exchange(0, std::memory_order_relaxed);  // capture mode
   const uint64_t update_seq = g_next_present_update.exchange(0, std::memory_order_relaxed);
   if (GuestCapture* c = g_capture_active.load(std::memory_order_acquire)) {
-    c->Present(base, device, front_buffer, target, tag, update_seq);
+    traffic_shadow::PresentNextFrame([&](const auto& selection) {
+      c->Present(base, device, front_buffer, target, tag, update_seq, selection);
+    });
   }
 }
 

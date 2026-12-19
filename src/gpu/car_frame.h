@@ -134,7 +134,6 @@ struct Draw {
 // The frame so far. Complete at the history trigger (every car draw of a frame comes before it); cleared at the guest present.
 struct Frame {
   bool valid = false;             // the player's car was found in this frame
-  bool player_id_valid = false;   // the player's stencil ID was confirmed, even if no mesh collection was requested
   uint64_t guest_frame = 0;
   uint32_t player_id = 0;         // its stencil ID
   temporal::Mat4 player_world;    // its body's gWorld (the vehicle's root; row 3 = its position in the world)
@@ -277,9 +276,8 @@ class CarFrame {
   void AddListener(car_frame::Listener* listener);
 
   bool wants_draws() const { return collecting_; }
-  // Confirmed this frame, or carried from the last confirmed frame until this
-  // frame's player draw has updated the tracker.
-  uint32_t PlayerDepthId() const { return car_frame_rules::PlayerDepthId(tracker_.confirmed(), tracker_.previous()); }
+  // Confirmed by a draw in this frame; a prior frame's ID can now belong to another car.
+  uint32_t PlayerDepthId() const { return car_frame_rules::PlayerDepthId(tracker_.confirmed()); }
   // Body and wheel-blur-proxy stencil IDs collected for the depth image this frame.
   uint32_t PlayerDepthStencilMask() const {
     return car_frame_rules::PlayerDepthStencilMask(PlayerDepthId(), player_proxy_stencil_mask_);
@@ -301,6 +299,7 @@ class CarFrame {
   void OnPresent();
 
  private:
+  friend struct CarFrameIdentityTest;
   // How a vertex shader (by identity) places its vertices: car_dump_rules.h's recipe, from its microcode when that was read.
   struct RecipeEntry {
     car_dump::RecipeChoice choice;
