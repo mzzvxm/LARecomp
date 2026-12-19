@@ -1,7 +1,7 @@
 // What a car of the base game has and vp_nsn_gtr_08 lacks, and where each comes
 // from.
 //
-//   vehicle.lst, performance samples   an entry appended
+//   vehicle.lst, performance samples   an entry appended (gtr_lists.h: samples go in _0)
 //   wheel_models0007.list              its own wheel, after every other
 //   ui/mc4stringtable_0003.strtbl      its two names
 //   game.dat                           the 350Z's records under the GT-R's names
@@ -38,6 +38,7 @@
 
 #include "content_merge.h"
 #include "dlc_content.h"
+#include "gtr_lists.h"
 #include "larecomp_guest.h"
 #include "larecomp_log.h"
 #include "mc_engine/music/audio_dat.h"
@@ -143,10 +144,6 @@ std::string Lower(std::string text) {
     return text;
 }
 
-bool Contains(const Bytes& data, const char* word) {
-    return Lower(std::string(data.begin(), data.end())).find(Lower(word)) != std::string::npos;
-}
-
 uint32_t LoadBE32(const uint8_t* p) {
     return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3];
 }
@@ -210,18 +207,6 @@ class Maker {
         Put(std::move(path), Bytes(text.begin(), text.end()));
     }
 
-    // Appends `block` to a text list that does not name the car yet.
-    bool AppendText(const std::string& path, const char* block) {
-        Bytes text;
-        if (!Current(path, text)) return Fail(path, "cannot read");
-        if (Contains(text, kCar)) return true;
-        while (!text.empty() && text.back() == 0) text.pop_back();
-        if (!text.empty() && text.back() != '\n') text.insert(text.end(), {'\r', '\n'});
-        text.insert(text.end(), block, block + std::strlen(block));
-        Put(path, std::move(text));
-        return true;
-    }
-
     bool Wheels() {
         const std::string path = "tune/vehicle/wheel_models0007.list";
         Bytes list;
@@ -240,6 +225,7 @@ class Maker {
         return true;
     }
 
+    bool Lists();
     bool Names();
     bool Sounds();
     bool Cameras();
@@ -281,6 +267,18 @@ class Maker {
     Rpf3Reader mods_;
     bool has_mods_ = false;
 };
+
+// The roster entry and the performance samples, put in the lists the game reads
+// them from (gtr_lists.h).
+bool Maker::Lists() {
+    std::vector<ListFile> lists;
+    std::string failed;
+    const ReadList read = [this](const std::string& path, Bytes& out) { return Current(path, out); };
+    if (!AddToLists(read, kCar, kVehicleEntry, kSamples, lists, failed))
+        return Fail(failed, "cannot read");
+    for (ListFile& list : lists) Put(std::move(list.path), std::move(list.data));
+    return true;
+}
 
 // A .strtbl block holding the car's two names, the same in every language.
 bool Maker::Names() {
@@ -555,9 +553,7 @@ void Prepare(const std::filesystem::path& game_root, const std::filesystem::path
         return;
     }
     // All of it or none: a listed car with a file missing stops the game.
-    if (!maker.AppendText("tune/vehicle/vehicle.lst", kVehicleEntry) ||
-        !maker.AppendText("tune/vehicle/car_performance_sample.lst", kSamples) ||
-        !maker.Wheels() || !maker.Names() || !maker.Sounds() || !maker.Cameras() ||
+    if (!maker.Lists() || !maker.Wheels() || !maker.Names() || !maker.Sounds() || !maker.Cameras() ||
         !maker.Garage() || !maker.Tune() || !maker.Config() || !maker.Pictures() ||
         !maker.Streamables())
         return;
