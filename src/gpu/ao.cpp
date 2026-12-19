@@ -109,6 +109,7 @@ constexpr uint32_t kMinRenderSize = 64;
 // (AoVehiclesAsWorld).
 constexpr uint32_t kHistoryFlag = 1u << 20;
 constexpr uint32_t kVehiclesAsWorldFlag = 1u << 21;
+static_assert(kHistoryFlag == rtao::kFilterHistory && kVehiclesAsWorldFlag == rtao::kFilterVehiclesAsWorld);  // the shared filter's helper (rtao_rules.h) sets the same bits
 // per-frame noise filtering: the temporal pass over the contact shadows' image (hlsl/ao_temporal_ps.hlsl AoContactHistory): no wide blur where the history does not hold.
 constexpr uint32_t kContactHistoryFlag = 1u << 22;
 constexpr uint32_t kNoSlot = 0xFFFFFFFFu;
@@ -3316,7 +3317,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
         filter.slots[3] = rtao_->depth_[rtao_->parity_].slot;
         filter.slots2[0] = rt_history.on ? input.slot : filter.slots[3];
         filter.slots2[1] = rtao_->id_share_.slot;
-        filter.slots2[2] = ao_rate::kFilter | ao_rate::kTraceGuide | (rt_history.on ? kHistoryFlag : 0u);
+        filter.slots2[2] = rtao::SharedFilterFlags(rt_history.on, trigger_pause_);
         filter.sizes[0] = filter.sizes[2] = float(output.width);
         filter.sizes[1] = filter.sizes[3] = float(output.height);
         filter.lens[2] = float(rt_cap);

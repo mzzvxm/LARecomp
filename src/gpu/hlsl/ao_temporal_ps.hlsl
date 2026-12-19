@@ -44,6 +44,12 @@
 // writes the confidence in place of the visibility (the apply pass then shows it); the frame's
 // own run, which makes the history, is made with the view cleared.
 //
+// THE TRACED VARIANT (flag bit 23, fused, and bit 24, trace: the shared ray traced filter, whose flags rtao_rules.h SharedFilterFlags composes). The same pass over the ray traced occlusion's raw samples
+// (rtao_trace_cs: one ray a texel at the trace's size, x open or blocked, z the share of the four rays that were cast, 0 for a texel not traced this frame), with the normals and the vehicle IDs read from
+// images of their own (slots.y, slots2.y). One plane-aware 3x3 gather gives the wide blur and the clamp; the history's state holds the age and the pixel's vehicle ID, and a history texel of another ID
+// has no weight. A pixel with no history takes that 3x3 mean in place of its own sample, and a lone blocked ray is then a round dark spot a few pixels wide, which the look's power makes deeper. The
+// pause, map and photo view has no vehicle table, so the host sets flag bit 21 there as for the other passes: a vehicle's pixels keep their history in that view like the world's.
+//
 // THE NORMAL. The pass's normal (the plane test of the history and of the wide blur, the vehicle rows' rotation) is the normal image's where the frame has one: its bindless slot is
 // in the high 16 bits of slots.y (the low bits are the host sample the stencil plane is read at, so those reads mask it; 0 in the high half is none: the depth's normal,
 // ao_common.hlsli AoNormalAt).

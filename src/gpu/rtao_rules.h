@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <string_view>
 
+#include "ao_rate_rules.h"
 #include "car_rt_ao_rules.h"
 #include "city_rt_rules.h"
 #include "rt_tier.h"
@@ -117,6 +118,17 @@ constexpr bool ScreenCabin(Interior policy, bool interior, bool closed) {
 }
 constexpr bool KeepHistory(bool previous_ours, bool consecutive, bool same_size, bool camera_valid, bool cut) {
   return previous_ours && consecutive && same_size && camera_valid && !cut;
+}
+
+// The flag bits of the temporal pass's push block (hlsl/ao_temporal_ps.hlsl AoHistoryOn and AoVehiclesAsWorld).
+constexpr uint32_t kFilterHistory = 1u << 20;
+constexpr uint32_t kFilterVehiclesAsWorld = 1u << 21;
+
+// The flags of the shared filter, the pass that accumulates the traced samples (the fused, traced variant). The pause, map and photo view has no vehicle table (ao.cpp
+// RecordVehicleTable), so a vehicle's pixel there takes the camera's motion like the world's, as in the filter's other passes: without the flag the pixel has no history and
+// shows one frame's samples under the wide blur, one blocked ray a round dark spot on a car's glass.
+constexpr uint32_t SharedFilterFlags(bool history_on, bool pause_view) {
+  return ao_rate::kFilter | ao_rate::kTraceGuide | (history_on ? kFilterHistory : 0u) | (pause_view ? kFilterVehiclesAsWorld : 0u);
 }
 
 enum class NrdFrameOutput : uint8_t { kRecorded, kPrevious, kRaw };
