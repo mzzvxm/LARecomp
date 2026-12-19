@@ -295,10 +295,11 @@ bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
   addr.sin_port = htons(port);
   addr.sin_addr.s_addr = htonl(bind_ipv4);
   if (bind(ls, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 || listen(ls, 16) != 0) {
+    const int socket_error = LastError();
     char ip[64] = {};
     inet_ntop(AF_INET, &addr.sin_addr, ip, sizeof(ip));
     if (error) *error = "cannot listen on TCP " + std::string(ip) + ":" + std::to_string(port) + " (" +
-                        std::to_string(LastError()) + ")";
+                        std::to_string(socket_error) + ")";
     CloseSocket(ls);
     return false;
   }
