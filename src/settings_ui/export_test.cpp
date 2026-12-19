@@ -1,6 +1,9 @@
 ﻿#include "export.h"
 #include "catalog_identity.h"
+#include "catalog_publication.h"
+#include "keyboard_availability.h"
 #include "sha256.h"
+#include "../mc_engine/input/key_bindings.h"
 #include "../gpu/volumetrics_strength.h"
 #include "../os/file_replace.h"
 
@@ -112,6 +115,92 @@ void CheckCatalogIdentity(const auto& check, const table& doc, const Inputs& inp
           "second start of the same build preserves the catalog and its timestamp");
     check(Field(Field(ReadContract(path), "generated"), "commit").s == input.commit,
           "refreshed catalog records the exact full commit");
+    const auto known = PatchKeyboardAvailability(json, {"F24"}, {"F1"}, {{"ui.bind.test", "F1", "F1"}});
+    check(known.has_value(), "runtime snapshot can be published before the next start");
+    if (known) WriteDocument(path, *known);
+    int invalidations = 0;
+    const auto invalidate = [&](const std::string& bytes) { WriteDocument(path, bytes); ++invalidations; };
+    check(!RefreshCatalogAtStartup(path, pinned, publish, invalidate) && invalidations == 1 && writes == 1,
+          "same-build startup invalidates without rebuilding the catalog");
+    const auto restarted = ReadContract(path);
+    const auto& keyboard = Field(restarted, "keyboard_bindings");
+    check(!keyboard.BoolOr("unsupported_keys_known", true), "a same-build restart invalidates runtime availability");
+    for (const char* key : {"unsupported_keys", "reserved_keys", "reserved_bindings"}) {
+        const auto* array = keyboard.Find(key);
+        check(array && array->IsArray() && array->a.empty(), std::string("restart clears ") + key);
+    }
+    check(!RefreshCatalogAtStartup(path, pinned, publish, invalidate) && invalidations == 1,
+          "already unknown availability does not cause another write");
+    if (known) WriteDocument(path, *known);
+    bool startup_failed = false;
+    try {
+        RefreshCatalogAtStartup(path, pinned, publish, [](const std::string&) {
+            throw std::runtime_error("injected catalog write failure");
+        });
+    } catch (const std::runtime_error&) { startup_failed = true; }
+    std::ifstream after_failed_reset(path, std::ios::binary);
+    const std::string after_failure(std::istreambuf_iterator<char>(after_failed_reset), {});
+    const bool unchanged = after_failed_reset && after_failure == *known;
+    after_failed_reset.close();
+    check(startup_failed && unchanged, "a failed startup invalidation preserves the existing catalog");
+    WriteDocument(path, json);
+    const KeyboardAvailability snapshot{{"F24"}, {"F1"}, {{"ui.bind.test", "F1", "F1", "default"}}};
+    const auto read_file = [&]() -> std::optional<std::string> {
+        std::ifstream file(path, std::ios::binary);
+        if (!file) return std::nullopt;
+        return std::string(std::istreambuf_iterator<char>(file), {});
+    };
+#ifdef _WIN32
+    {
+        bool denied_during_compare = false, denied_during_replace = false;
+        const auto direct_writer_denied = [&] {
+            HANDLE rival = CreateFileW(path.c_str(), GENERIC_WRITE,
+                                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                       nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            const bool denied = rival == INVALID_HANDLE_VALUE;
+            if (!denied) CloseHandle(rival);
+            return denied;
+        };
+        int comparisons = 0;
+        const auto guarded_read = [&]() {
+            if (++comparisons == 2) denied_during_compare = direct_writer_denied();
+            return read_file();
+        };
+        const auto guarded_write = [&](const std::string& bytes) {
+            denied_during_replace = direct_writer_denied();
+            WriteGuardedDocument(path, bytes);
+        };
+        const auto stamp = PublishCatalogLocked(path, pinned, snapshot, guarded_read, guarded_write, [] {});
+        check(stamp.has_value(), "guarded runtime publication replaces the real catalog");
+        check(denied_during_compare && denied_during_replace,
+              "direct writers are denied through comparison and replacement");
+        check(Field(ReadContract(path), "keyboard_bindings").BoolOr("unsupported_keys_known", false),
+              "guarded replacement publishes the snapshot");
+        WriteDocument(path, json);
+        auto lock_path = path;
+        lock_path += ".lock";
+        fs::remove(lock_path);
+    }
+#endif
+    int published_writes = 0;
+    const auto write_file = [&](const std::string& bytes) { WriteDocument(path, bytes); ++published_writes; };
+    check(PublishCatalogAvailability(pinned, snapshot, read_file, write_file) && published_writes == 1,
+          "runtime publication writes the real catalog");
+    const auto published_doc = ReadContract(path);
+    const auto* published_known = published_doc.Path("keyboard_bindings.unsupported_keys_known");
+    check(published_known && published_known->IsBool() && published_known->b,
+          "the published catalog is marked known");
+    check(PublishCatalogAvailability(pinned, snapshot, read_file, write_file) && published_writes == 1,
+          "an unchanged snapshot does not rewrite the catalog");
+    WriteDocument(path, json);
+    int reads = 0;
+    const auto competing_read = [&]() -> std::optional<std::string> {
+        if (++reads == 2) WriteDocument(path, json + " ");
+        return read_file();
+    };
+    check(!PublishCatalogAvailability(pinned, snapshot, competing_read, write_file) && published_writes == 1,
+          "runtime publication refuses a changed file");
+    check(read_file() == json + " ", "the competing file remains intact");
     fs::remove(path);
 }
 
@@ -741,10 +830,77 @@ fallback_values = [{id = "1", label = "100%"}]
         "1.336.600",
     };
     const auto doc = BuildDocument(catalog, menus, input);
+    check(!doc.contains("keyboard_bindings"), "an older catalog has no keyboard action extension");
+    auto keyboard_catalog = catalog;
+    for (const auto& action : larecomp::bindings::actions())
+        keyboard_catalog.insert(action.setting, metadata("string", std::string(action.defaults).c_str()));
+    for (int i = 1; i <= 5; ++i)
+        keyboard_catalog.insert("kb_drive_camera_" + std::to_string(i) + "_view", metadata("string", "0"));
+    keyboard_catalog.insert("kb_drive_camera_keys", metadata("string", "1,2,3,4,5"));
+    keyboard_catalog.insert("kb_drive_camera_views", metadata("string", "4,0,3,2,1"));
+    keyboard_catalog.insert("kb_drive_camera_migrated", metadata("bool", "false"));
+    const auto keyboard_doc = BuildDocument(keyboard_catalog, menus, input);
+    if (argc == 3 && std::string_view(argv[1]) == "--keyboard-export") WriteDocument(argv[2], Json(keyboard_doc));
+    const auto keyboard = keyboard_doc["keyboard_bindings"];
+    check(keyboard["version"].value_or(0) == 1, "keyboard extension has its own version");
+    check(!keyboard["unsupported_keys_known"].value_or(true) &&
+          keyboard["unsupported_keys"].as_array() && keyboard["unsupported_keys"].as_array()->empty() &&
+           keyboard["reserved_keys"].as_array() && keyboard["reserved_keys"].as_array()->empty() &&
+           keyboard["reserved_bindings"].as_array() && keyboard["reserved_bindings"].as_array()->empty(),
+          "headless export leaves runtime key restrictions unknown");
+    const auto* key_names = keyboard["key_names"].as_array();
+    bool mouse_alias = false;
+    if (key_names) for (const auto& value : *key_names) {
+        const auto* name = value.as_table();
+        if (name && (*name)["name"].value_or("") == std::string_view("Mouse1"))
+            mouse_alias = (*name)["canonical"].value_or("") == std::string_view("LMB") &&
+                          (*name)["identity"].value_or(0) == 1 && (*name)["case_insensitive"].value_or(false);
+    }
+    check(mouse_alias, "key identities and case-insensitive mouse aliases exported");
+    const auto* keyboard_actions = keyboard["actions"].as_array();
+    check(keyboard_actions && keyboard_actions->size() == 41, "complete ordered keyboard action list");
+    if (keyboard_actions && keyboard_actions->size() == 41) {
+        const auto& first = *(*keyboard_actions)[0].as_table();
+        const auto& camera = *(*keyboard_actions)[10].as_table();
+        const auto& accept = *(*keyboard_actions)[27].as_table();
+        const auto& last = *(*keyboard_actions)[40].as_table();
+        check(first["id"].value_or("") == std::string_view("drive.accelerate") &&
+              first["name"].value_or("") == std::string_view("Accelerate") &&
+              first["setting"].value_or("") == std::string_view("kb_drive_gas") &&
+              first["default"].value_or("") == std::string_view("W,Up"), "first action identity and full default");
+        check(camera["view_setting"].value_or("") == std::string_view("kb_drive_camera_1_view") &&
+              camera["default_view"].value_or(-1) == 4, "camera action includes its target view");
+        check(accept["id"].value_or("") == std::string_view("menu.accept") &&
+              accept["required"].value_or(false), "required menu action exported");
+        const auto* contexts = accept["contexts"].as_array();
+        check(contexts && contexts->size() == 2 && (*contexts)[0].value_or("") == std::string_view("menu") &&
+              (*contexts)[1].value_or("") == std::string_view("title"), "active contexts exported in order");
+        check(last["group"].value_or("") == std::string_view("extra") &&
+              last["intercepts"].value_or(false) &&
+              last["description"].value_or(std::string_view{}).find("Customize") != std::string_view::npos,
+              "extra buttons exported as interceptors with a description");
+    }
+    check(keyboard_doc["schema_version"].value_or(0) == 1 && keyboard_doc["min_reader"].value_or(0) == 1,
+          "extension does not raise the existing reader gate");
+    check(keyboard["legacy_camera"]["active_limit"].value_or(0) == 5 &&
+          keyboard["legacy_camera"]["keys"].value_or("") == std::string_view("kb_drive_camera_keys"),
+          "legacy camera sources are identified for readers");
+    check(keyboard["conflicts"]["default"].value_or("") == std::string_view("cancel") &&
+          keyboard["conflicts"]["share_disjoint_contexts"].value_or(false) &&
+          keyboard["capture"]["backspace"].value_or("") == std::string_view("clear"), "shared interaction rules are exported");
+    const auto* mapper_order = keyboard["menu_mapper"]["order"].as_array();
+    bool mapper_matches = mapper_order && mapper_order->size() == larecomp::bindings::kMenuMapperOrder.size();
+    if (mapper_matches) for (size_t i = 0; i < mapper_order->size(); ++i)
+        mapper_matches = mapper_matches && (*mapper_order)[i].value_or("") ==
+            larecomp::bindings::actions()[larecomp::bindings::kMenuMapperOrder[i]].id;
+    check(keyboard["menu_mapper"]["capacity"].value_or(0) == 34 && mapper_matches,
+          "menu mapper capacity and action order are exported for required-key checks");
+    check(CatalogMatchesBuild(Json(keyboard_doc), {input.game_version, input.commit, input.exe_id}),
+          "existing reader accepts the additive field");
     const auto json = Json(doc);
     const auto again = Json(BuildDocument(catalog, menus, input));
     check(json == again, "successive builds produce identical bytes");
-    CheckCatalogIdentity(check, doc, input);
+    CheckCatalogIdentity(check, keyboard_doc, input);
     auto commitless = input;
     commitless.commit = {};
     check(CatalogMatchesBuild(Json(BuildDocument(catalog, menus, commitless)), {input.game_version, {}, input.exe_id}),
@@ -908,7 +1064,7 @@ fallback_values = [{id = "1", label = "100%"}]
     check(Sha256("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq") ==
           "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1", "SHA-256 padding across blocks");
 
-    if (argc > 1) {
+    if (argc > 1 && std::string_view(argv[1]) != "--keyboard-export") {
         const auto path = std::filesystem::path(argv[1]);
         WriteDocument(path, json);
         WriteDocument(path, again);
