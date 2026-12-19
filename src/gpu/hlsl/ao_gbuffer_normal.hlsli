@@ -26,8 +26,21 @@ float3 AoGbToView(float3 world, float3 row_x, float3 row_y, float3 row_z) {
   return float3(dot(world, row_x), dot(world, row_y), dot(world, row_z));
 }
 
+// A G-buffer normal is the normal of the surface whose shader wrote it, and the depth is the depth of the surface the last depth write left there. They are one surface except where a
+// draw that blends (the glass of a shop front, a car's windows) writes the depth and, as a draw that does not define a surface, leaves the plane's texel alone: the pixel then holds
+// the pane's depth and the normal of the floor, the wall or the seat behind it, and the occlusion, which works from the normal and the depth together, comes out near 0 over the
+// whole pane (the shop windows and the car's glass black in the pause menu and the photo mode, the only views that always take the plane). A normal that is more than this far from
+// the depth's own (the cosine of 45.6 degrees) is not that surface's: the pixel takes the depth's, which is what the game view has always done. The depth's normal is the nearer-
+// neighbour one (AoNormalFromImage), so a pixel beside the pane's frame still has the pane's. A surface's own smooth or mapped normal stays well inside that angle of its depth's,
+// so the plane keeps what it gave there (the edges of a surface, where the depth's normal bends, are the case it was taken for); a NaN disagrees.
+static const float kAoGbAgreeCos = 0.7f;
+bool AoGbAgrees(float3 gb_normal, float3 depth_normal) {
+  return dot(gb_normal, depth_normal) >= kAoGbAgreeCos;
+}
+
 // The view-space normal a pixel takes from the G-buffer: xyz the unit normal facing the camera, w 1; w 0 (and xyz 0) where the pixel takes the depth's: the texel holds no data, or
-// holds a normal that faces away (kAoGbRejectFacing). `rt1` is what a load of RT1 returns, `pc` the pixel's view position (the camera is at the origin).
+// holds a normal that faces away (kAoGbRejectFacing). `rt1` is what a load of RT1 returns, `pc` the pixel's view position (the camera is at the origin). The pass then keeps it only
+// where AoGbAgrees says it is the depth's surface.
 float4 AoGbViewNormal(float2 rt1, float3 pc, float3 row_x, float3 row_y, float3 row_z) {
   if (!GbRt1Valid(rt1)) {
     return float4(0.0f, 0.0f, 0.0f, 0.0f);

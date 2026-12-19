@@ -359,6 +359,108 @@ void PickChecks() {
 }
 
 // ---------------------------------------------------------------------------
+// a pane over a room: the plane's texel under a blended draw that writes depth holds the normal of what is behind the pane
+// ---------------------------------------------------------------------------
+// A shop front's window and a car's glass draw blended and write depth: the pixel has the pane's depth, and the draw leaves RT1 as the opaque draw behind it wrote it (the floor, the
+// wall, the seat). Taking that normal with the pane's depth made the occlusion black over the whole pane in the pause menu and the photo mode (the views that always take the plane).
+void PaneChecks() {
+  const Lens lens;
+  // The case as measured: a pane facing the camera 6 m away, the room's floor (world up) in the plane's texel. The old pick takes the floor's normal; the pixel's normal must be the pane's.
+  {
+    const ag::Rows rows;  // identity: view space is the world's
+    const auto depth = [&](int px, int py) {
+      const gb::Vec3 d = ViewPos(lens, px + 0.5f, py + 0.5f, 1.0f);
+      return 6.0f / d.z;  // the plane z = 6, normal (0, 0, -1)
+    };
+    const gb::Vec3 pane = DepthNormal(lens, depth, 300, 200);
+    Check(AngleDegrees(pane, {0, 0, -1}) < 0.05, "the depth's normal of the pane faces the camera");
+    const gb::Vec3 pc = ViewPos(lens, 300.5f, 200.5f, depth(300, 200));
+    const gb::Vec2 floor_texel = gb::Rt1Load(gb::Rt1Pack({0, 1, 0}));
+    Check(ag::PickViewNormal(floor_texel, pc, rows).taken, "the plane's pick alone takes the floor's normal under the pane (what made the pane black)");
+    bool from_plane = true;
+    const gb::Vec3 chosen = ag::ChooseViewNormal(floor_texel, pc, rows, pane, &from_plane);
+    Check(!from_plane && AngleDegrees(chosen, pane) < 0.05, Num("the pixel takes the pane's normal, not the floor's (%.3f degrees from the pane's)", AngleDegrees(chosen, pane)));
+    // the ceiling behind a pane, a wall turned 60 degrees, and the pane's own normal
+    ag::ChooseViewNormal(gb::Rt1Load(gb::Rt1Pack({0, -1, 0})), pc, rows, pane, &from_plane);
+    Check(!from_plane, "the ceiling's normal is not taken either");
+    const gb::Vec3 turned60 = gb::Normalize({std::sin(1.0472f), 0.0f, -std::cos(1.0472f)});
+    ag::ChooseViewNormal(gb::Rt1Load(gb::Rt1Pack(turned60)), pc, rows, pane, &from_plane);
+    Check(!from_plane, "a wall turned 60 degrees from the pane is not taken");
+    const gb::Vec3 turned30 = gb::Normalize({std::sin(0.5236f), 0.0f, -std::cos(0.5236f)});
+    const gb::Vec3 mapped = ag::ChooseViewNormal(gb::Rt1Load(gb::Rt1Pack(turned30)), pc, rows, pane, &from_plane);
+    Check(from_plane && AngleDegrees(mapped, turned30) < 0.01, "a normal 30 degrees from the depth's (a mapped or smooth surface) is taken as it is");
+    ag::ChooseViewNormal(gb::Rt1Load(gb::Rt1Pack({0, 0, -1})), pc, rows, pane, &from_plane);
+    Check(from_plane, "the surface's own normal is taken");
+    ag::ChooseViewNormal({0.0f, 0.0f}, pc, rows, pane, &from_plane);
+    Check(!from_plane, "a texel with no data is still the depth's");
+    const float nan = std::nanf("");
+    ag::ChooseViewNormal(floor_texel, pc, rows, {nan, nan, nan}, &from_plane);
+    Check(!from_plane, "a depth normal that is not a number takes nothing from the plane");
+  }
+  // Planes through random cameras: the texel holds the plane's own normal turned by an angle about an axis in the plane.
+  Lcg rng;
+  const float angles[] = {0.0f, 15.0f, 30.0f, 40.0f, 50.0f, 65.0f, 90.0f, 120.0f};
+  int panes = 0, own_taken = 0, near_taken = 0, near_total = 0, far_total = 0, far_taken = 0, far_wrong = 0, agreeing_wrong = 0;
+  for (int i = 0; i < 600; ++i) {
+    const Camera cam = MakeCamera(rng);
+    ag::Rows rows;
+    if (!ag::RowsFromViewInverse(cam.m, &rows)) continue;
+    const gb::Vec3 fwd = V(cam.forward), pos = V(cam.position);
+    const gb::Vec3 p0 = pos + fwd * rng.Range(5.0f, 40.0f) + V(cam.right) * rng.Range(-3.0f, 3.0f) + V(cam.up) * rng.Range(-3.0f, 3.0f);
+    gb::Vec3 nw = rng.Direction();
+    if (gb::Dot(nw, fwd) > 0.0f) nw = nw * -1.0f;
+    gb::Vec3 nv = ag::ToView(nw, rows);
+    const gb::Vec3 p0v = ag::ToView(p0 - pos, rows);
+    const gb::Vec3 ray_here = ViewPos(lens, 300.5f, 200.5f, 1.0f);
+    if (gb::Dot(nv, ray_here) > 0.0f) {
+      nw = nw * -1.0f;
+      nv = nv * -1.0f;
+    }
+    if (gb::Dot(nv, gb::Normalize(ray_here)) > -0.5f) continue;  // a pane seen no more than 60 degrees off its normal
+    const auto depth = [&](int px, int py) {
+      const gb::Vec3 d = ViewPos(lens, px + 0.5f, py + 0.5f, 1.0f);
+      return gb::Dot(nv, p0v) / gb::Dot(nv, d);
+    };
+    if (depth(300, 200) < 1.0f || depth(299, 200) < 1.0f || depth(301, 200) < 1.0f || depth(300, 199) < 1.0f || depth(300, 201) < 1.0f) continue;
+    ++panes;
+    const gb::Vec3 from_depth = DepthNormal(lens, depth, 300, 200);
+    const gb::Vec3 pc = ViewPos(lens, 300.5f, 200.5f, depth(300, 200));
+    // an axis in the plane
+    gb::Vec3 axis = gb::Cross(nw, rng.Direction());
+    if (gb::Length(axis) < 0.1f) continue;
+    axis = gb::Normalize(axis);
+    for (float degrees : angles) {
+      const float a = degrees * 3.14159265f / 180.0f;
+      // Rodrigues: nw turned about `axis` (perpendicular to it) by a
+      const gb::Vec3 behind = gb::Normalize(nw * std::cos(a) + gb::Cross(axis, nw) * std::sin(a));
+      const gb::Vec2 texel = gb::Rt1Load(gb::Rt1Pack(behind));
+      bool from_plane = false;
+      const gb::Vec3 chosen = ag::ChooseViewNormal(texel, pc, rows, from_depth, &from_plane);
+      const bool picked = ag::PickViewNormal(texel, pc, rows).taken;
+      if (from_plane) {
+        // whatever the plane gives agrees with the depth's normal
+        if (AngleDegrees(chosen, from_depth) > 45.7) ++agreeing_wrong;
+      } else if (AngleDegrees(chosen, from_depth) > 0.05) {
+        ++far_wrong;  // not the plane's and not the depth's
+      }
+      if (degrees == 0.0f && from_plane) ++own_taken;
+      if (degrees <= 30.0f) {
+        ++near_total;
+        near_taken += from_plane ? 1 : 0;
+      } else if (degrees >= 65.0f) {
+        ++far_total;
+        far_taken += (from_plane && picked) ? 1 : 0;
+      }
+    }
+  }
+  Check(panes > 150, Num("panes tested: %.0f", panes));
+  Check(own_taken == panes, Num("a pane's own normal is always taken (%.0f of %.0f)", own_taken, panes));
+  Check(near_taken * 100 >= near_total * 99, Num("a normal within 30 degrees of the depth's is taken (%.0f of %.0f)", near_taken, near_total));
+  Check(far_taken == 0 && far_total > 0, Num("a normal 65 degrees or more from the depth's is never taken (%.0f of %.0f taken)", far_taken, far_total));
+  Check(agreeing_wrong == 0 && far_wrong == 0, Num("the pixel's normal is the plane's within 45.7 degrees of the depth's, else the depth's (%.0f and %.0f off)", agreeing_wrong, far_wrong));
+}
+
+// ---------------------------------------------------------------------------
 // the depth's low bits and the half size source
 // ---------------------------------------------------------------------------
 void DepthBitChecks() {
@@ -472,6 +574,17 @@ void FacingChecks() {
 // ---------------------------------------------------------------------------
 void ShaderChecks() {
   Check(hlsl_shim::kAoGbRejectFacing == ag::kRejectFacing && hlsl_shim::kAoGbMinFacing == ag::kMinFacing, "the .hlsli's two constants are the header's");
+  Check(hlsl_shim::kAoGbAgreeCos == ag::kAgreeCos, "the .hlsli's agreement cosine is the header's");
+  {
+    Lcg agree_rng;
+    int disagree = 0;
+    for (int i = 0; i < 100000; ++i) {
+      const gb::Vec3 a = agree_rng.Direction(), b = agree_rng.Direction();
+      const bool shader = hlsl_shim::AoGbAgrees(hlsl_shim::float3(a.x, a.y, a.z), hlsl_shim::float3(b.x, b.y, b.z));
+      if (shader != ag::NormalsAgree(a, b)) ++disagree;
+    }
+    Check(disagree == 0, Num("ao_gbuffer_normal.hlsli AoGbAgrees is the twin's rule (%.0f of 100000 differ)", disagree));
+  }
   Lcg rng;
   int compared = 0, different = 0;
   double worst = 0.0;
@@ -793,6 +906,7 @@ int main(int argc, char** argv) {
   RowChecks();
   PlaneChecks();
   PickChecks();
+  PaneChecks();
   DepthBitChecks();
   FacingChecks();
   ShaderChecks();
