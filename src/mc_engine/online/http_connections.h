@@ -58,8 +58,9 @@ inline bool Ready(Socket s, bool write, Deadline deadline) {
 #endif
   const auto remaining = std::chrono::duration_cast<std::chrono::microseconds>(deadline - Clock::now());
   if (remaining.count() <= 0) return false;
-  timeval tv{static_cast<long>(remaining.count() / 1000000),
-             static_cast<long>(remaining.count() % 1000000)};
+  timeval tv{};
+  tv.tv_sec = static_cast<decltype(tv.tv_sec)>(remaining.count() / 1000000);
+  tv.tv_usec = static_cast<decltype(tv.tv_usec)>(remaining.count() % 1000000);
   fd_set fds;
   FD_ZERO(&fds);
   FD_SET(s, &fds);
