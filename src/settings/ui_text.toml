@@ -46,7 +46,7 @@ help = "Windowed is a normal window. Borderless fills the screen with a window t
 
 [rows.PM_RxResolution]
 native = "kResolutionDynamics"
-help = "Sets the window size. In exclusive fullscreen, the game uses the selected display mode. Output shows the size the game renders to."
+help = "Sets the window size. In exclusive fullscreen, the game uses the selected display mode. The size in brackets shows the output the game renders to."
 
 [rows.PM_RxAspect]
 help = "Fits the picture to the window or keeps a fixed shape with black bars."
@@ -65,7 +65,7 @@ help = "Present on vertical blank."
 
 [rows.PM_RxFpsCap]
 native = "kFpsLimitDynamics"
-help = "Caps how many frames the game draws a second. Unlimited removes the cap. AUTO MAX is the maximum set by automatic MetalFX."
+help = "Caps how many frames the game draws a second. Unlimited removes the cap. AUTO MAX is the maximum set by automatic MetalFX. GEN means frame generation sets its own limit."
 value = { "0" = { "title" = "Unlimited" } }
 
 [rows.PM_RxHidePointer]
