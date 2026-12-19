@@ -188,7 +188,9 @@ int main() {
     memory[3620]=0x08;
     singleton_readable=false; check(Axis() && Run(0)==4096 && warnings==1,"unreadable singleton warns and permits keyboard"); singleton_readable=true;
     manager=0; check(Axis() && Run(0)==4096 && warnings==1,"missing replay manager permits keyboard without warning");
+    memory[2604]=0x08;
     manager=0xfffffff0u; check(Axis() && Run(0)==4096 && warnings==1,"overflowing manager warns before any wrapped read"); manager=1000;
+    memory[2604]=0;
     check(!ReplayPlayback(nullptr),"missing guest memory permits keyboard");
     readable=false; check(Axis() && Run(0)==4096 && warnings==1,"unreadable manager warns once and permits keyboard"); readable=true;
     memory[3620]=0;
