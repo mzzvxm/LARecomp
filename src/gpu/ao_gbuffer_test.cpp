@@ -400,6 +400,8 @@ void PaneChecks() {
   // Planes through random cameras: the texel holds the plane's own normal turned by an angle about an axis in the plane.
   Lcg rng;
   const float angles[] = {0.0f, 15.0f, 30.0f, 40.0f, 50.0f, 65.0f, 90.0f, 120.0f};
+  // the angle the rule's cosine allows (31.8 degrees at 0.85), and 0.1 for the octahedral code's and the turn's rounding
+  const double agree_limit = std::acos(double(ag::kAgreeCos)) * 180.0 / 3.14159265358979323846 + 0.1;
   int panes = 0, own_taken = 0, near_taken = 0, near_total = 0, far_total = 0, far_taken = 0, far_wrong = 0, agreeing_wrong = 0;
   for (int i = 0; i < 600; ++i) {
     const Camera cam = MakeCamera(rng);
@@ -439,7 +441,7 @@ void PaneChecks() {
       const bool picked = ag::PickViewNormal(texel, pc, rows).taken;
       if (from_plane) {
         // whatever the plane gives agrees with the depth's normal
-        if (AngleDegrees(chosen, from_depth) > 45.7) ++agreeing_wrong;
+        if (AngleDegrees(chosen, from_depth) > agree_limit) ++agreeing_wrong;
       } else if (AngleDegrees(chosen, from_depth) > 0.05) {
         ++far_wrong;  // not the plane's and not the depth's
       }
@@ -457,7 +459,7 @@ void PaneChecks() {
   Check(own_taken == panes, Num("a pane's own normal is always taken (%.0f of %.0f)", own_taken, panes));
   Check(near_taken * 100 >= near_total * 99, Num("a normal within 30 degrees of the depth's is taken (%.0f of %.0f)", near_taken, near_total));
   Check(far_taken == 0 && far_total > 0, Num("a normal 65 degrees or more from the depth's is never taken (%.0f of %.0f taken)", far_taken, far_total));
-  Check(agreeing_wrong == 0 && far_wrong == 0, Num("the pixel's normal is the plane's within 45.7 degrees of the depth's, else the depth's (%.0f and %.0f off)", agreeing_wrong, far_wrong));
+  Check(agreeing_wrong == 0 && far_wrong == 0, Num("the pixel's normal is the plane's within %.1f degrees of the depth's, else the depth's (%.0f and %.0f off)", agree_limit, agreeing_wrong, far_wrong));
 }
 
 // ---------------------------------------------------------------------------

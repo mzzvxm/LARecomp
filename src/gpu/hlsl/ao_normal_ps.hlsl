@@ -6,7 +6,7 @@
 // the image the passes load from, per pixel:
 //
 //   a pixel whose RT1 texel holds a normal that faces the camera (ao_gbuffer_normal.hlsli AoGbViewNormal: turned into view space with the camera's rotation, a normal that faces away
-//   by more than a margin is stale or wrong) and is the depth's surface's (AoGbAgrees: within 45.6 degrees of the depth's own normal; the texel under a blended pane that writes
+//   by more than a margin is stale or wrong) and is the depth's surface's (AoGbAgrees: within 31.8 degrees (cosine 0.85, lens.z) of the depth's own normal; the texel under a blended pane that writes
 //   depth holds the normal of what is behind the pane) takes it: the surface's own normal, no reconstruction, no bending across a depth edge;
 //   every other pixel takes the depth's normal, AoNormalFromImage, exactly as the passes had it.
 //
