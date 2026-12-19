@@ -435,6 +435,11 @@ if(WIN32)
     add_executable(larecomp_ao_normal_warp_test EXCLUDE_FROM_ALL ao_normal_warp_test.cpp)
     target_compile_definitions(larecomp_ao_normal_warp_test PRIVATE LARECOMP_TEST_DXC="${LARECOMP_DXC_HOST_TOOL}")
     target_link_libraries(larecomp_ao_normal_warp_test PRIVATE d3d12 dxgi)
+    # The traced occlusion's accumulation (hlsl/ao_temporal_ps.hlsl, the fused traced variant, the text itself, with the flags the host composes in rtao_rules.h) compiled by dxc and run on WARP frame after frame
+    # over a flat surface: a lone blocked sample, and a steady surface blocked in a few percent of its samples, for a world surface and for a car's in the pause view with the vehicle flag and without it.
+    add_executable(larecomp_rtao_temporal_warp_test EXCLUDE_FROM_ALL rtao_temporal_warp_test.cpp)
+    target_compile_definitions(larecomp_rtao_temporal_warp_test PRIVATE LARECOMP_TEST_DXC="${LARECOMP_DXC_HOST_TOOL}")
+    target_link_libraries(larecomp_rtao_temporal_warp_test PRIVATE d3d12 dxgi)
     add_executable(larecomp_ao_bitmask_warp_test EXCLUDE_FROM_ALL ao_bitmask_warp_test.cpp)
     target_compile_definitions(larecomp_ao_bitmask_warp_test PRIVATE LARECOMP_TEST_DXC="${LARECOMP_DXC_HOST_TOOL}")
     target_link_libraries(larecomp_ao_bitmask_warp_test PRIVATE d3d12 dxgi)

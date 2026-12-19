@@ -1,5 +1,7 @@
 #include "rtao_rules.h"
 
+#include "view_context.h"
+
 #include <cstddef>
 #include <cstdio>
 #include <filesystem>
@@ -315,14 +317,52 @@ void ShaderPins(const std::filesystem::path& gpu) {
   Check(host.find("uint32_t(in.noise_index & 0xFFFFF)") != std::string::npos, "the trace takes a 20-bit frame term");
 }
 
+// The flags of the shared filter in each view. Every case goes the way the game does: the guest's view context says whether the frame is the pause view (view_context::IsPause), and the
+// pause view is what ao.cpp hands the helper. A vehicle pixel keeps its history in the pause view only through bit 21, so each of those cases fails when the bit is dropped.
+void FilterFlagChecks(const std::filesystem::path& gpu) {
+  namespace view = mcla::gpu::view_context;
+  using mcla::gpu::gbuffer::MenuState;
+  struct Case { const char* name; view::Context context; bool pause; };
+  const Case cases[] = {
+      {"the pause menu", {true, MenuState::kPause, false}, true},
+      {"the map", {true, MenuState::kMap, false}, true},
+      {"the photo mode", {true, MenuState::kPhoto, false}, true},
+      {"the garage", {true, MenuState::kNone, true}, true},
+      {"a frame with no view context (the samples-only rule)", {}, true},
+      {"live play", {true, MenuState::kNone, false}, false},
+  };
+  constexpr uint32_t kBase = (1u << 23) | (1u << 24);  // the fused and the traced variants
+  for (const Case& c : cases) {
+    const bool pause = view::IsPause(4, c.context);
+    Check(pause == c.pause, c.name);
+    for (const bool history : {false, true}) {
+      const uint32_t flags = rtao::SharedFilterFlags(history, pause);
+      const uint32_t want = kBase | (history ? 1u << 20 : 0u) | (c.pause ? 1u << 21 : 0u);
+      Check(flags == want, (std::string("the shared filter's flags in ") + c.name + (history ? " with the history" : " without the history")).c_str());
+      Check(((flags & (1u << 21)) != 0) == c.pause, (std::string("a vehicle's pixel takes the camera's motion in ") + c.name + " only in the pause view").c_str());
+    }
+  }
+  const std::string shader = Read(gpu / "hlsl/ao_temporal_ps.hlsl");
+  for (const char* pin : {"bool AoHistoryOn() { return (g_push.slots2.z & (1u << 20)) != 0u; }",
+                          "bool AoVehiclesAsWorld() { return (g_push.slots2.z & (1u << 21)) != 0u; }",
+                          "const bool fused = (g_push.slots2.z & (1u << 23)) != 0u;",
+                          "const bool trace = fused && (g_push.slots2.z & (1u << 24)) != 0u;"}) {
+    Check(shader.find(pin) != std::string::npos, pin);
+  }
+  Check(rtao::kFilterHistory == (1u << 20) && rtao::kFilterVehiclesAsWorld == (1u << 21) && mcla::gpu::ao_rate::kFilter == (1u << 23) &&
+            mcla::gpu::ao_rate::kTraceGuide == (1u << 24),
+        "the helper's bits are the shader's");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+  const auto gpu = argc > 1 && argv[1][0] != '-' ? std::filesystem::path(argv[1]) : std::filesystem::path(__FILE__).parent_path();
   RuleChecks();
   PlanChecks();
   Calibration();
-  ShaderPins(argc > 1 && argv[1][0] != '-' ? std::filesystem::path(argv[1])
-                                          : std::filesystem::path(__FILE__).parent_path());
+  FilterFlagChecks(gpu);
+  ShaderPins(gpu);
   std::printf("rtao_rules_test: %d checks, %d failed\n", checks, failed);
   return failed != 0;
 }
