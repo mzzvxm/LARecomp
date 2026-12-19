@@ -166,7 +166,8 @@ void TestRateOwnershipInputs() {
     i=good; i.wheel_on=true; bad(i, "wheel emulation");
     i=good; i.replay_playing=true; bad(i, "replay playback retains the recorded steering rate");
     Check(ReplayPlaying(0x09) && ReplayPlaying(0x0d), "playback, including paused playback, is protected");
-    Check(!ReplayPlaying(0x11) && !ReplayPlaying(0x01), "recording and idle are not playback");
+    Check(ReplayPlaying(0x0c), "playback combined with other flags is protected");
+    Check(!ReplayPlaying(0x11) && !ReplayPlaying(0x01) && !ReplayPlaying(0x05), "recording and idle are not playback");
     Check(!AllowKeyboardAxis(true) && AllowKeyboardAxis(false), "keyboard axis is merged only outside replay");
     Check(FreshWheel(true, 1, 500000001), "fresh wheel at expiry boundary");
     Check(!FreshWheel(true, 1, 500000002), "stale wheel expires");
