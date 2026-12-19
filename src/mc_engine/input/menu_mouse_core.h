@@ -622,6 +622,9 @@ inline bool WantsPointer(bool setting_on, bool menu_up, bool kbm_active, bool fo
 // Wheel units -> whole steps. A wheel reports in units (a notch is `per_detent`, 120 on Windows; a smooth wheel or a trackpad reports fractions of it) and nothing may be rounded
 // away: the remainder stays. Positive units are a turn away from the player = the highlight goes UP. A flick of many notches is capped (`cap` steps waiting): the list does not run for a
 // second after the wheel stopped.
+inline constexpr int kScrollPerDetent = 120;
+inline constexpr int kMenuWheelCap = 6;
+
 class WheelAccum {
 public:
     explicit WheelAccum(int per_detent = 120, int cap = 6) : per_(per_detent > 0 ? per_detent : 120), cap_(cap > 0 ? cap : 1) {}
