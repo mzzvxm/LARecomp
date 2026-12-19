@@ -50,7 +50,7 @@ int main() {
     const auto visitor = id::KeyPairFromSeed(b);
     {
         std::ofstream db(dir / "identity_db.txt", std::ios::binary);
-        db << "player\tABC\x01" "DEFGHIJKLMNOPQRSTUVWXYZ\t" << id::ToHex(owner.pub, 32)
+        db << "player\tABC\t\x01" "DEFGHIJKLMNOPQRSTUVWXYZ\t" << id::ToHex(owner.pub, 32)
            << "\t1\t" << id::NowUnix() << "\thash\t\t0\n";
     }
     id::Registry registry;
@@ -61,7 +61,7 @@ int main() {
     check(registry.Open(config, &error), "open registry");
     std::puts("checking claims");
     check(Claim(registry, visitor, "player", "0123456789ABCDEF").find("owner_nick=ABCDEFGHIJKLMNO\n") !=
-              std::string::npos, "loaded display is cleaned and capped");
+              std::string::npos, "loaded display with an embedded tab is cleaned and capped");
     check(Claim(registry, visitor, "another", "0123456789ABCDE0").find("status=ok\n") != std::string::npos,
           "registration saves the loaded registry");
     std::ifstream saved(dir / "identity_db.txt", std::ios::binary);
