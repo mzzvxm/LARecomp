@@ -1595,6 +1595,14 @@ else()
         "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/tomlplusplus/include")
     target_link_libraries(larecomp PRIVATE larecomp_tomlplusplus)
 
+    # Exercise the texture replacement index with the one-session switch.
+    add_executable(larecomp_texture_mods_entry_test EXCLUDE_FROM_ALL
+        src/gpu/texture_mods_entry_test.cpp src/gpu/texture_mods.cpp
+        src/settings/larecomp_settings.cpp)
+    target_include_directories(larecomp_texture_mods_entry_test PRIVATE src thirdparty/plume)
+    target_link_libraries(larecomp_texture_mods_entry_test PRIVATE rex::base larecomp_tomlplusplus)
+    rexglue_link_host_allocator(larecomp_texture_mods_entry_test)
+
     # Real registry and config I/O with no game or GPU. The test's save and read
     # phases run in separate processes, just like closing and reopening the game.
     add_executable(larecomp_preset_roundtrip_test EXCLUDE_FROM_ALL
