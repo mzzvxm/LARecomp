@@ -52,7 +52,7 @@ const char* ClassWord(GpuClass cls) {
   return cls == GpuClass::kLow ? "low" : cls == GpuClass::kMid ? "mid" : "high";
 }
 
-Saved Make(GpuClass cls, bool known, const char* ao, const char* /*contact*/, const char* shafts, const char* bounce,
+Saved Make(GpuClass cls, bool known, const char* ao, const char* shafts, const char* bounce,
            const char* filter, bool bloom, const char* car_refl = "off") {
   Saved saved;
   saved.cls = cls;
@@ -160,12 +160,12 @@ void TestStanding() {
     for (const char* text : {"off", "high", "ultra", "auto", "garbage", "", "low"}) {
       const std::string word = text;
       const bool on = word == "high" || word == "ultra" || ((word == "auto" || word == "garbage" || word == "" || word == "low") && auto_on);
-      const Standing s = StandingOf(Effect::kAmbientOcclusion, Make(cls, true, text, "auto", "auto", "auto", "auto", true));
+      const Standing s = StandingOf(Effect::kAmbientOcclusion, Make(cls, true, text, "auto", "auto", "auto", true));
       Check(s.on == on && !s.blocked, "occlusion '" + word + "' on " + c);
     }
     // The sun shafts' named strengths and automatic choice.
     auto shafts = [&](const char* text) {
-      return Make(cls, true, "ultra", "off", text, "off", "game", true);
+      return Make(cls, true, "ultra", text, "off", "game", true);
     };
     Check(StandingOf(Effect::kSunShafts, shafts("auto")).on == auto_on, "shafts " + c + ": auto");
     Check(!StandingOf(Effect::kSunShafts, shafts("off")).on, "shafts " + c + ": off");
@@ -174,15 +174,15 @@ void TestStanding() {
     Check(!StandingOf(Effect::kSunShafts, shafts("auto")).blocked, "shafts " + c + ": never blocked");
     Check(StandingOf(Effect::kSunShafts, shafts("hgih")).on == auto_on, "shafts " + c + ": unknown is auto");
     // The shadow filter: auto is the class's cell (game on Low, soft above), game, soft and pcss (the variant: on).
-    Check(StandingOf(Effect::kShadowFilter, Make(cls, true, "off", "off", "off", "off", "auto", true)).on == auto_on,
+    Check(StandingOf(Effect::kShadowFilter, Make(cls, true, "off", "off", "off", "auto", true)).on == auto_on,
           "filter " + c + ": auto");
-    Check(!StandingOf(Effect::kShadowFilter, Make(cls, true, "off", "off", "off", "off", "game", true)).on,
+    Check(!StandingOf(Effect::kShadowFilter, Make(cls, true, "off", "off", "off", "game", true)).on,
           "filter " + c + ": game");
-    Check(StandingOf(Effect::kShadowFilter, Make(cls, true, "off", "off", "off", "off", "soft", true)).on,
+    Check(StandingOf(Effect::kShadowFilter, Make(cls, true, "off", "off", "off", "soft", true)).on,
           "filter " + c + ": soft");
-    Check(StandingOf(Effect::kShadowFilter, Make(cls, true, "off", "off", "off", "off", "pcss", true)).on,
+    Check(StandingOf(Effect::kShadowFilter, Make(cls, true, "off", "off", "off", "pcss", true)).on,
           "filter " + c + ": pcss is on (the variant)");
-    Check(StandingOf(Effect::kShadowFilter, Make(cls, true, "off", "off", "off", "off", "SOFT", true)).on,
+    Check(StandingOf(Effect::kShadowFilter, Make(cls, true, "off", "off", "off", "SOFT", true)).on,
           "filter " + c + ": SOFT");
     // The car self-reflections: auto is the class's cell (off on Low, on on Mid and High), the player's own value
     // otherwise, an unknown text (the older low and high are no values any more) counts as auto; nothing else is needed for them,
@@ -190,39 +190,39 @@ void TestStanding() {
     for (const char* text : {"auto", "off", "on", "ON", "low", "high", "HIGH", "hgih", ""}) {
       const std::string word = text;
       const bool on = (word == "on" || word == "ON") ? true : word == "off" ? false : auto_on;
-      const Standing car = StandingOf(Effect::kCarSelfRefl, Make(cls, true, "off", "off", "off", "off", "game", true, text));
+      const Standing car = StandingOf(Effect::kCarSelfRefl, Make(cls, true, "off", "off", "off", "game", true, text));
       Check(car.on == on && !car.blocked, "car self-reflections " + c + " '" + word + "'");
     }
     // The bloom fix is the switch.
-    Check(StandingOf(Effect::kBloomFix, Make(cls, true, "off", "off", "off", "off", "game", true)).on, "bloom on");
-    Check(!StandingOf(Effect::kBloomFix, Make(cls, true, "off", "off", "off", "off", "game", false)).on, "bloom off");
+    Check(StandingOf(Effect::kBloomFix, Make(cls, true, "off", "off", "off", "game", true)).on, "bloom on");
+    Check(!StandingOf(Effect::kBloomFix, Make(cls, true, "off", "off", "off", "game", false)).on, "bloom off");
     // The bounce light: `auto` is high on High only (gpu_class.h), by hand high or ultra; it needs the occlusion.
-    Check(!StandingOf(Effect::kBounceLight, Make(cls, true, "ultra", "off", "off", "auto", "game", true)).on,
+    Check(!StandingOf(Effect::kBounceLight, Make(cls, true, "ultra", "off", "auto", "game", true)).on,
           "bounce " + c + ": legacy auto is off");
     for (const char* text : {"high", "ultra"}) {
-      const Standing with_ao = StandingOf(Effect::kBounceLight, Make(cls, true, "ultra", "off", "off", text, "game", true));
+      const Standing with_ao = StandingOf(Effect::kBounceLight, Make(cls, true, "ultra", "off", text, "game", true));
       Check(with_ao.on && !with_ao.blocked, "bounce " + c + " " + text + " with the occlusion");
-      const Standing without = StandingOf(Effect::kBounceLight, Make(cls, true, "off", "off", "off", text, "game", true));
+      const Standing without = StandingOf(Effect::kBounceLight, Make(cls, true, "off", "off", text, "game", true));
       Check(!without.on && without.blocked, "bounce " + c + " " + text + " without the occlusion is held and blocked");
     }
-    Check(!StandingOf(Effect::kBounceLight, Make(cls, true, "ultra", "off", "off", "off", "game", true)).on,
+    Check(!StandingOf(Effect::kBounceLight, Make(cls, true, "ultra", "off", "off", "game", true)).on,
           "bounce " + c + ": off");
-    const Standing none = StandingOf(Effect::kBounceLight, Make(cls, true, "off", "off", "off", "off", "game", true));
+    const Standing none = StandingOf(Effect::kBounceLight, Make(cls, true, "off", "off", "off", "game", true));
     Check(!none.on && none.blocked, "bounce " + c + ": off with the occlusion off is blocked too");
   }
   // A class that is not known acts as Low for the shadow filter (gpu_class::Known()).
-  Check(StandingOf(Effect::kShadowFilter, Make(GpuClass::kHigh, false, "off", "off", "off", "off", "auto", true)).on,
+  Check(StandingOf(Effect::kShadowFilter, Make(GpuClass::kHigh, false, "off", "off", "off", "auto", true)).on,
         "filter: auto uses PCSS before the probe");
-  Check(!StandingOf(Effect::kShadowFilter, Make(GpuClass::kHigh, false, "off", "off", "off", "off", "game", true)).on,
+  Check(!StandingOf(Effect::kShadowFilter, Make(GpuClass::kHigh, false, "off", "off", "off", "game", true)).on,
         "filter: game on an unknown class");
-  Check(StandingOf(Effect::kShadowFilter, Make(GpuClass::kHigh, false, "off", "off", "off", "off", "soft", true)).on,
+  Check(StandingOf(Effect::kShadowFilter, Make(GpuClass::kHigh, false, "off", "off", "off", "soft", true)).on,
         "filter: soft on an unknown class");
-  Check(!StandingOf(Effect::kBounceLight, Make(GpuClass::kHigh, false, "ultra", "off", "off", "auto", "game", true)).on,
+  Check(!StandingOf(Effect::kBounceLight, Make(GpuClass::kHigh, false, "ultra", "off", "auto", "game", true)).on,
         "bounce: auto on an unknown class is off");
   // A handheld (the Steam Deck: Low with the soft shadow filter for `auto`): the filter is on for auto, so the compare key flips it OFF; the flag
   // is read only once the class is known, and means nothing on another class.
   {
-    Saved deck = Make(GpuClass::kLow, true, "off", "off", "off", "off", "auto", true);
+    Saved deck = Make(GpuClass::kLow, true, "off", "off", "off", "auto", true);
     Check(StandingOf(Effect::kShadowFilter, deck).on, "filter: auto uses PCSS on a Low class");
     deck.handheld = true;
     Check(StandingOf(Effect::kShadowFilter, deck).on, "filter: auto on a handheld is soft (on)");
@@ -231,24 +231,24 @@ void TestStanding() {
     deck.filter = "auto";
     deck.class_known = false;
     Check(StandingOf(Effect::kShadowFilter, deck).on, "filter: the probe does not change the handheld effect");
-    Saved mid = Make(GpuClass::kMid, true, "off", "off", "off", "off", "auto", true);
+    Saved mid = Make(GpuClass::kMid, true, "off", "off", "off", "auto", true);
     mid.handheld = true;
     Check(StandingOf(Effect::kShadowFilter, mid).on, "filter: the flag changes nothing on Mid (auto is pcss, on)");
     const Press flip = PressOf(Effect::kShadowFilter, Force::kNone, [&] {
-      Saved s = Make(GpuClass::kLow, true, "off", "off", "off", "off", "auto", true);
+      Saved s = Make(GpuClass::kLow, true, "off", "off", "off", "auto", true);
       s.handheld = true;
       return s;
     }());
     Check(flip.force == Force::kOff && !flip.shown_on, "filter: a press on a handheld turns the soft filter off");
   }
-  Check(!StandingOf(Effect::kNone, Make(GpuClass::kHigh, true, "ultra", "ultra", "default", "ultra", "soft", true)).on,
+  Check(!StandingOf(Effect::kNone, Make(GpuClass::kHigh, true, "ultra", "default", "ultra", "soft", true)).on,
         "no effect is never on");
 }
 
 void TestRayTracedOcclusion() {
   constexpr auto effect = Effect::kAmbientOcclusion;
   using mcla::gpu::gpu_class::RtTier;
-  Saved saved = Make(GpuClass::kHigh, true, "rt", "off", "off", "high", "game", true);
+  Saved saved = Make(GpuClass::kHigh, true, "rt", "off", "high", "game", true);
   saved.rt_tier = RtTier::kStrong;
   saved.rtao_built = true;
   // (a saved legacy "auto" is no longer the ray traced arm: the class's own level is shown, and presets are the only automatic choice)
@@ -310,8 +310,8 @@ void TestPress() {
       for (const bool saved_on : {true, false}) {
         // Settings that make the effect on, or off, whatever it is.
         // (the occlusion is what the bounce light needs, so it stays on unless the occlusion is the effect)
-        const Saved saved = saved_on ? Make(cls, true, "ultra", "ultra", "default", "ultra", "soft", true, "on")
-                                     : Make(cls, true, effect == Effect::kAmbientOcclusion ? "off" : "ultra", "off", "off", "off",
+        const Saved saved = saved_on ? Make(cls, true, "ultra", "default", "ultra", "soft", true, "on")
+                                     : Make(cls, true, effect == Effect::kAmbientOcclusion ? "off" : "ultra", "off", "off",
                                             "game", false, "off");
         const std::string name = std::string(Info(effect).choice) + (saved_on ? " saved on " : " saved off ") + ClassWord(cls);
         Check(StandingOf(effect, saved).on == saved_on, name + ": the settings are what the test says");
@@ -327,13 +327,13 @@ void TestPress() {
       }
     }
     // The bounce light with the occlusion off: nothing to show, the flip is left as it was.
-    const Saved held = Make(cls, true, "off", "off", "off", "ultra", "game", true);
+    const Saved held = Make(cls, true, "off", "off", "ultra", "game", true);
     const Press blocked = PressOf(Effect::kBounceLight, Force::kNone, held);
     Check(blocked.blocked && blocked.force == Force::kNone && !blocked.shown_on, std::string("bounce blocked while the occlusion is off ") + ClassWord(cls));
     const Press kept = PressOf(Effect::kBounceLight, Force::kOn, held);
     Check(kept.blocked && kept.force == Force::kOn, "a blocked press leaves the flip as it was");
     // The occlusion itself is never blocked, also with the bounce light on.
-    const Press ao = PressOf(Effect::kAmbientOcclusion, Force::kNone, Make(cls, true, "ultra", "off", "off", "ultra", "game", true));
+    const Press ao = PressOf(Effect::kAmbientOcclusion, Force::kNone, Make(cls, true, "ultra", "off", "ultra", "game", true));
     Check(!ao.blocked && ao.force == Force::kOff, "the occlusion flips off");
   }
 }

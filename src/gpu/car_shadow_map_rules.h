@@ -127,13 +127,12 @@ inline std::string Describe(const Choice& choice, gpu_class::GpuClass cls) {
 // when a frame draws a map
 // ---------------------------------------------------------------------------
 
-// The contact shadows are gated off below this sun height (ao.cpp kGateOffDegrees): a map nobody reads is not drawn. CHECK: keep in step.
+// The player's car map does not draw below this sun height, where its top-down sun direction is too shallow to cover the useful scene.
 inline constexpr double kMinSunDegrees = 3.0;
 
 enum class Why : uint8_t {
   kRun,
   kSettingOff,    // mcla_gpu_car_shadow_map is off
-  kContactOff,    // mcla_gpu_contact_shadows is off: nobody reads the map
   kNotPlayView,   // the pause menu's, the garage's and the map's worlds
   kNoCar,         // the player's car was not found in the frame (or has no usable draw)
   kNoSun,         // no direction to the sun
@@ -146,12 +145,9 @@ inline double SunSin(const double to_sun[3]) {
   return length > 0.5 && std::isfinite(length) ? to_sun[1] / length : -2.0;  // world y is up
 }
 
-inline Why Decide(Level map, bool contact_on, bool play_view, bool car_found, const double to_sun[3]) {
+inline Why Decide(Level map, bool play_view, bool car_found, const double to_sun[3]) {
   if (map == Level::kOff) {
     return Why::kSettingOff;
-  }
-  if (!contact_on) {
-    return Why::kContactOff;
   }
   if (!play_view) {
     return Why::kNotPlayView;
@@ -171,7 +167,6 @@ constexpr const char* WhyName(Why why) {
   switch (why) {
     case Why::kRun: return "drawn";
     case Why::kSettingOff: return "the setting is off";
-    case Why::kContactOff: return "the contact shadows are off";
     case Why::kNotPlayView: return "not the game view";
     case Why::kNoCar: return "no player car in the frame";
     case Why::kNoSun: return "no direction to the sun";

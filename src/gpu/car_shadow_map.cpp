@@ -558,10 +558,10 @@ bool CarShadowMap::OnResolve(const ResolveRecord& record, const ResolveCache::Su
       to_sun[2] = world[2];
     }
   }
-  rules::Why why = rules::Decide(choice_.level, /*contact_on=*/true, /*play_view=*/true, frame.valid && !frame.draws.empty(), to_sun);
+  rules::Why why = rules::Decide(choice_.level, /*play_view=*/true, frame.valid && !frame.draws.empty(), to_sun);
   if (world_caster && map_.size != 0) {
     // Keep the prepared size and a usable direction while the guest drains its earlier decisions.
-    if (rules::Decide(rules::Level::kHigh, true, true, true, to_sun) != rules::Why::kRun) {
+    if (rules::Decide(rules::Level::kHigh, true, true, to_sun) != rules::Why::kRun) {
       std::copy_n(last_sun_, 3, to_sun);
     }
     why = frame.valid ? rules::Why::kRun : rules::Why::kNoCar;
