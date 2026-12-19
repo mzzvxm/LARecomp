@@ -149,7 +149,7 @@ void PlayScrollSound(const uint8_t* b, bool up) {
 
 // The wheel's detent in the units of the wheel accumulator. 0.10 gave integer wheel units (MouseEvent::kScrollPerDetent, 120 on Windows); 0.11 gives detents, fractional
 // for a smooth wheel, so the sum keeps the old units (the same constant as map_mouse.cpp's).
-constexpr int32_t kScrollPerDetent = 120;
+using mm::kScrollPerDetent;
 
 std::atomic<uint64_t> g_pos{0};          // the last pointer position, window pixels, x in the high half
 std::atomic<uint64_t> g_move_seq{0};     // bumped by every motion event
@@ -440,7 +440,7 @@ struct State {
     uint64_t tick = 0;
     uint64_t last_move_seq = 0;
     uint64_t last_press_seq = 0;
-    mm::WheelAccum wheel{int(kScrollPerDetent), 6};
+    mm::WheelAccum wheel{int(kScrollPerDetent), mm::kMenuWheelCap};
     mm::PressPacer pacer{2};
     mm::PendingClick pending;
     mm::ClickPositionQueue click_positions;
