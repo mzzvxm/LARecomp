@@ -9786,6 +9786,18 @@
   "comments": [],
   "pp_depth": 0
  },
+ "play_without_mods": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/Mods",
+  "help": "\"Do not load mods for this launch.\"",
+  "traits": [
+   "rex::kInitOnly",
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "model_mods": {
   "type": "bool",
   "default": "true",
