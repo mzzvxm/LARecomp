@@ -5,6 +5,7 @@
 #include "output_guard.h"
 #include "output_warp_fixture.h"
 #include "output_memory.h"
+#include "renderer_generated_args.h"
 #include "thread_load.h"
 #include "vulkan_pipeline_cache.h"
 
@@ -23,6 +24,7 @@ namespace mcla::gpu {
 Device::Device() = default;
 Device::~Device() = default;
 HostPasses::~HostPasses() = default;
+EdramTargets::~EdramTargets() = default;
 HostPrecache::~HostPrecache() = default;
 FrameGeneration::FrameGeneration() = default;
 FrameGeneration::~FrameGeneration() = default;
@@ -113,7 +115,9 @@ struct FrameGenerationSlotFailureTest {
     auto guard = rex::GetLogger().AddSink(sink);
     const auto before = sink.GetLatestSequence();
     FrameGeneration::Pair pair;
-    const FrameGeneration::GenerateArgs args(Scale{80});
+    EdramTargets targets;
+    targets.resolution_scale_ = Scale{80};
+    const FrameGeneration::GenerateArgs args = GeneratedPresentArgs(targets);
     const bool made = generation_images
         ? generation.EnsureGenerationImages(2560, 1440, args.output_width, args.output_height,
               plume::RenderFormat::R16G16B16A16_FLOAT, plume::RenderTextureFlag::UNORDERED_ACCESS)
