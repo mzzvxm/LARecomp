@@ -16,6 +16,12 @@
 // alone. It is written against a small memory interface so a test can run it on a
 // made-up memory (statechart_table_test.cpp); the game's side is statechart_table.cpp.
 //
+// Two places store into the table: the game's own sub_8268D578 (a hook calls EnsureRoom
+// before it) and the pause menu's states, which it makes by hand (AppendState, which
+// makes room and then stores like the game does). Nothing else writes the table or the
+// count: the engine's constructor and destructor only reset the count, the loader only
+// makes the table.
+//
 //   struct Memory {
 //       uint32_t Read32(uint32_t at);                // big-endian guest word
 //       void Write32(uint32_t at, uint32_t value);
@@ -45,6 +51,7 @@ enum class Room {
     kEnough,    // the next pointer fits, or this is not a table this code knows
     kGrown,     // moved to a larger block
     kNoMemory,  // the game's heap had no block of the size: nothing was changed
+    kOverfull,  // the table holds fewer pointers than the count says: it was overrun before; nothing was changed
 };
 
 // The size of the block a table of `have` bytes moves to so `needed` bytes fit.
@@ -61,11 +68,14 @@ Room EnsureRoom(Memory& memory, uint32_t engine, uint32_t* grown_bytes = nullptr
     const uint32_t count = memory.Read32(engine + kEngineCount);
     const uint32_t header = table - kHeapHeaderBytes;
     const uint32_t have = memory.Read32(header + kHeapHeaderSize);
-    // A block of the game's heap in use, large enough for what it holds; anything
-    // else is not the loader's table and is left to the game.
+    // A block of the game's heap in use; anything else is not the loader's table and is
+    // left to the game.
     if ((memory.Read32(header + kHeapHeaderFlags) & kHeapInUse) == 0 || have % kPointerBytes != 0 ||
-        have > kLargestTableBytes || count > have / kPointerBytes)
+        have > kLargestTableBytes)
         return Room::kEnough;
+    // The block is smaller than what the count says it holds: something wrote past it
+    // already, and no move can undo that.
+    if (count > have / kPointerBytes) return Room::kOverfull;
     const uint32_t needed = (count + 1) * kPointerBytes;
     if (needed <= have) return Room::kEnough;
 
@@ -78,5 +88,29 @@ Room EnsureRoom(Memory& memory, uint32_t engine, uint32_t* grown_bytes = nullptr
     if (grown_bytes) *grown_bytes = bytes;
     return Room::kGrown;
 }
+
+constexpr uint32_t kNoState = 0xFFFFFFFFu;
+
+// The store the game makes after it has made a state (table[count++] = state), with room
+// made first. Returns the index the state has, or kNoState when it was not stored: no
+// table, a table already overrun, or no block from the game's heap. `room` and
+// `grown_bytes` report what EnsureRoom did.
+template <class Memory>
+uint32_t AppendState(Memory& memory, uint32_t engine, uint32_t state, Room* room = nullptr,
+                     uint32_t* grown_bytes = nullptr) {
+    const Room made = EnsureRoom(memory, engine, grown_bytes);
+    if (room) *room = made;
+    if (made == Room::kNoMemory || made == Room::kOverfull) return kNoState;
+    const uint32_t table = memory.Read32(engine + kEngineTable);
+    if (!table) return kNoState;
+    const uint32_t count = memory.Read32(engine + kEngineCount);
+    memory.Write32(table + count * kPointerBytes, state);
+    memory.Write32(engine + kEngineCount, count + 1);
+    return count;
+}
+
+// The game's side (statechart_table.cpp): AppendState on the guest memory, with the log
+// lines. Returns kNoState when the state was not stored.
+uint32_t AppendStateToEngine(uint32_t engine, uint32_t state);
 
 }  // namespace mc::statechart

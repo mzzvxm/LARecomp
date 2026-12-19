@@ -6,6 +6,7 @@
 #include "pause_menu.h"
 #include "mc_engine/gameplay/carbon_parts.h"
 #include "mc_engine/gameplay/tire_camber.h"
+#include "mc_engine/hooks/statechart_table.h"
 #include "mc_engine/hooks/tire_choice.h"
 #include "mc_engine/camera/camera_look.h"
 #include "mc_engine/core/config_save.h"
@@ -954,11 +955,10 @@ uint32_t CreateUIMenuState(const char* name) {
     CallGuestFn1(kUIObjectCtorFn, state);
     WriteGuestBE32(state, kUIMenuVtable);
 
-    uint32_t arr = ReadGuestBE32(engine + 76);
-    uint32_t cnt = ReadGuestBE32(engine + 80);
-    if (!arr) return 0;
-    WriteGuestBE32(arr + 4 * cnt, state);
-    WriteGuestBE32(engine + 80, cnt + 1);
+    // The same store the factory makes (table[count++] = state), with room made in
+    // the table first: it holds 5,000 states and is moved when it is full.
+    const uint32_t cnt = mc::statechart::AppendStateToEngine(engine, state);
+    if (cnt == mc::statechart::kNoState) return 0;
 
     uint32_t hash = MCLAHashString(name);
     InsertHashMapEntry(engine + 88, hash, cnt);
