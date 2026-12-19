@@ -120,7 +120,7 @@ class InputSettings final : public rex::SettingOwner {
     "place. For a menu that falls back: this is how its rows are found.", rex::kDebugOnly);
 
   REX_SETTING(bool, menu_mouse_dump_new, false, "Debug: the same dump (menu_mouse_dump) once for every new menu the mouse meets (a new movie, list or UIMenu, or one that is read differently than before), fallbacks included, up to "
-    "24 a run. For the tours: set it before the first menu opens.", rex::kDebugOnly);
+    "24 per session. Set it before the first menu opens.", rex::kDebugOnly);
 
   REX_SETTING(f64, menu_mouse_row_offset, 0.0, "Debug: moves every menu row's place for the mouse up or down, in the stage's pixels (a row hangs from the origin of its slot; if the highlight lands half a row off "
     "from the pointer, this is the number: about -12 puts the origin in the middle of the row).", rex::Range{-60.0, 60.0}, rex::kDebugOnly);
@@ -132,7 +132,7 @@ class InputSettings final : public rex::SettingOwner {
     "(their card is fitted to pictures). Off: those menus are read and "
     "logged (`[menu-mouse] menu ...: FALLBACK (the layout ... is not checked against a picture yet ...)`) but treated as a fallback menu: no hover, a left click does nothing in the garage and presses the highlighted row elsewhere, "
     "the wheel and the right button work. Every page of those movies is a quad in the game's 3D menu scene whose size follows its list, so a scale and offset read from the clip tree "
-    "cannot be assumed right (round 1: the garage's first row at stage (39.8, 75.3), in the picture at about (860, 233), rows 22.7 apart, not 35); a page gets a card of its own when its pictures are measured.", rex::kDebugOnly);
+    "cannot be assumed right; a page gets a card of its own when its pictures are measured.", rex::kDebugOnly);
 
   REX_SETTING(std::string, prompts_glyph_dump, "", "Debug: a folder; when the UI's texture dictionary is first found, every small DXT5 bitmap in it is written there as raw RGBA (<name>_<w>x<h>.rgba, plus index.txt), "
     "to see which bitmap is which glyph. Empty = off. Read once at start.", rex::kDebugOnly);
