@@ -16,7 +16,7 @@ class ModsSettings final : public rex::SettingOwner {
   ModsSettings() : SettingOwner("larecomp") {}
 
   REX_SETTING(bool, play_without_mods, false, "Do not load mods for this launch.",
-              rex::kInitOnly, rex::kDebugOnly, rex::kNoSave);
+              rex::kInitOnly, rex::kDebugOnly);
 
   REX_SETTING(bool, model_mods, true, "Load model replacements from <exe>/modloader/<mod>/<asset>.obj (or mods/, "
     "models/). Each .obj is "

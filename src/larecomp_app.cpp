@@ -423,6 +423,7 @@ rex::Result<void> LarecompApp::OnConfigure(rex::SettingsRegistry& settings) {
 
   // The setting options of the command line, at the layer the SDK would have used (it parses the rest, which has none of them).
   ApplyCommandLineSettings(settings);
+  REX_TRY_VOID(larecomp::mods::LockWithoutMods(settings, larecomp::settings::play_without_mods));
   (void)larecomp::mods::ActiveSession();
   ApplyJoinServerLaunch(settings);
 #if defined(LARECOMP_MAC_NATIVE_ONLY)
