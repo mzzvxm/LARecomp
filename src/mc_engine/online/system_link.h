@@ -14,8 +14,9 @@
 void SystemLinkOnlineRequest(bool on);
 
 // Moves the game to the relay at "host:port" without a restart, switching
-// online on if it was off. False, with nothing changed, inside a session or
-// while another switch is under way.
+// online on if it was off. A server that does not answer is dropped for the one
+// before. False, with nothing changed, inside a session or while another
+// switch is under way.
 bool SystemLinkRelayRequest(const std::string& address);
 
 // +1 while a switch on or a change of relay is under way, -1 a switch off, 0 none.

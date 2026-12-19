@@ -536,6 +536,9 @@ namespace {
 
 constexpr const char* kOnlineCvar = "mcla_online_enable";
 constexpr const char* kServerCvar = "mcla_online_server";
+// Net updates after the sockets closed before the new relay is judged: they
+// reopen two updates later and the SDK has given up on a silent server by then.
+constexpr uint32_t kRelaySettleUpdates = 30;
 
 constexpr uint32_t kNetMgrGlobal       = 0x8286D800;
 constexpr uint32_t kPresenceOffset     = 1184;  // presence manager in the net manager
@@ -567,10 +570,14 @@ std::atomic<int> g_link_applied{-1};
 // Set while this file writes the cvar itself, so the change callback in
 // pause_menu.cpp does not take that for the player's own switch.
 thread_local bool t_setting_cvar = false;
-// The relay a change moves to. Apart from g_link_request, which the SDK's own
-// switch-off overwrites.
+// A change of relay: the addresses, whether the game was online before it, and
+// the net update the new one went in at (0 = none to judge). Apart from
+// g_link_request, which the SDK's own switch-off overwrites.
 std::mutex g_relay_mutex;
 std::string g_relay_next;
+std::string g_relay_previous;
+bool g_relay_was_online = false;
+std::atomic<uint32_t> g_relay_settle{0};
 
 rex::kernel::GuestAddressSpace* Mem() {
     auto* rt = REX_RUNTIME();
@@ -612,6 +619,29 @@ void RefreshLocalPlayers(rex::kernel::GuestAddressSpace* mem) {
     }
 }
 
+// The new relay has had its time: keep it, or go back to the one before.
+void JudgeRelay() {
+    std::string next, previous;
+    bool was_online = false;
+    {
+        std::lock_guard<std::mutex> lock(g_relay_mutex);
+        next = g_relay_next;
+        previous = g_relay_previous;
+        was_online = g_relay_was_online;
+    }
+    if (OnlineLive()) {
+        LARECOMP_APP_INFO("[online] now on {}", next);
+        return;
+    }
+    LARECOMP_APP_WARN("[online] {} did not answer; back to {}", next, previous);
+    larecomp::cvar::SetFlagByName(kServerCvar, previous);
+    if (!was_online) return;
+    // Not flagged as this file's own write: pause_menu.cpp holds it again.
+    larecomp::cvar::SetFlagByName(kOnlineCvar, "true");
+    g_link_applied.store(0);
+    SystemLinkOnlineRequest(true);
+}
+
 }  // namespace
 
 bool SystemLinkRelayRequest(const std::string& address) {
@@ -620,6 +650,8 @@ bool SystemLinkRelayRequest(const std::string& address) {
     {
         std::lock_guard<std::mutex> lock(g_relay_mutex);
         g_relay_next = address;
+        g_relay_previous = larecomp::cvar::GetFlagByName(kServerCvar);
+        g_relay_was_online = was_online;
     }
     // Before the request is queued: the change callback queues a plain switch on.
     if (!was_online) larecomp::cvar::SetFlagByName(kOnlineCvar, "true");
@@ -641,6 +673,7 @@ void SystemLinkOnlineRequest(bool on) {
 }
 
 int SystemLinkOnlinePending() {
+    if (g_relay_settle.load() != 0) return 1;
     switch (g_link_request.load()) {
     case kLinkRelay:
     case kLinkRelayFlip:
@@ -663,6 +696,11 @@ bool SystemLinkSessionUp() { return g_session_up.load(std::memory_order_relaxed)
 // to 0 and sub_824FB560 closes every socket in this same update.
 void Hook_NetLinkWhileUp(PPCRegister& r3) {
     const uint32_t update = g_net_updates.fetch_add(1) + 1;
+    const uint32_t settle = g_relay_settle.load();
+    if (settle != 0 && update - settle >= kRelaySettleUpdates) {
+        g_relay_settle.store(0);
+        JudgeRelay();
+    }
     int req = g_link_request.load();
     if (req == kLinkRelay) {
         // As for a switch on: the menu's frame first, the wait for the server after.
@@ -715,6 +753,7 @@ void Hook_NetLinkWhileDown(PPCRegister& r3) {
             std::lock_guard<std::mutex> lock(g_relay_mutex);
             next = g_relay_next;
         }
+        g_relay_settle.store(g_net_updates.load() + 1);
         larecomp::cvar::SetFlagByName(kServerCvar, next);
         g_link_applied.store(1);
         RefreshLocalPlayers(mem);
