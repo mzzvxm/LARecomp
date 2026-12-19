@@ -924,6 +924,7 @@ void ReleaseAll(const char* why) {
     TransitionSceneHold(g.transport_hold, SceneHoldTransition::kClear, false, false, 0, [] { StandDownTimeScale(false); });
     g_police_hold.Set(-1);
     CaptureSceneInterrupted();
+    CaptureRequireCameraRig(-1);
     EndCaptureWarmup();
 #if defined(LARECOMP_HAS_GPU)
     ReleasePresets();
