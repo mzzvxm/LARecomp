@@ -382,10 +382,24 @@ def main():
     ap.add_argument("--max", type=int, default=None, help="the cap to hold the pages to (default: kMaxRowsPerMenu in pause_menu.cpp)")
     ap.add_argument("--strict", action="store_true", help="a page that cannot be read also fails")
     ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--width-dump", help="also check every exported page's label and value widths")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
     if args.selftest:
         return selftest()
+    width_problems = []
+    if args.width_dump:
+        import importlib.util
+        import json
+        spec = importlib.util.spec_from_file_location("settings_ui_width", os.path.join(HERE, "check_settings_ui.py"))
+        ui = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ui)
+        try:
+            with open(args.width_dump, encoding="utf-8") as file:
+                width_problems = list(ui.width_errors(json.load(file)))
+        except (OSError, ValueError, KeyError) as error:
+            print(f"cannot check page widths: {error}")
+            return 2
     src = os.path.abspath(args.src)
     if not os.path.isdir(src):
         print(f"no such source folder: {src}")
@@ -404,11 +418,15 @@ def main():
         print("  " + ("UNREADABLE " if args.strict else "warning: cannot count ") + w)
     for p in over:
         print("  " + p)
-    failed = len(over) + (len(warnings) if args.strict else 0)
+    for p in width_problems:
+        print("  WIDTH " + p)
+    failed = len(over) + len(width_problems) + (len(warnings) if args.strict else 0)
     if failed:
         print(f"{failed} problem(s)")
         return 1
     print("every page fits the row cap")
+    if args.width_dump:
+        print("every exported page fits the column cap for the checked text bounds")
     return 0
 
 
