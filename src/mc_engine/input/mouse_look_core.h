@@ -11,8 +11,7 @@
 //                a soft one (a HUD that skipped a beat), so that the pointer does not flap.
 //  LookState     the view angles the mouse has built up, and how they come back behind the car after a short idle (the game's own lookaround:
 //                LookaroundDelayTime, then LookaroundDecayRate, camera_look.h).
-//  Steer ramp    full lock builds up over a short time while a steering key is held and returns to centre when it is let go, so keyboard
-//                steering is not a 0 / 100 % switch.
+//  Steer ramp    full lock builds up while a steering key is held and returns to centre when it is let go. Rise time can also be set to zero.
 //
 // ---------------------------------------------------------------------------------------------------------------------------------------
 // THE SENSITIVITY RULE (kLookRadiansPerCount, cam_freelook_sens)
@@ -296,7 +295,7 @@ inline void StepDrag(DragStick& s, bool held, float dx, float dy, float dt, cons
 // Keyboard steering
 // ---------------------------------------------------------------------------------------------------------------------------------------
 struct SteerParams {
-  float rise_s = 0.40f;    // seconds from centre to full lock while a steering key is held
+  float rise_s = 0.20f;    // seconds from centre to full lock while a steering key is held
   float return_s = 0.25f;  // seconds from full lock back to centre when it is let go
 };
 
@@ -327,13 +326,15 @@ inline int16_t SteerToAxis(float v) {
   return static_cast<int16_t>(a);
 }
 
-// The game's steering response starts around 20% stick deflection. Map the
-// keyboard ramp onto the responsive range so short taps are not lost there.
+// A vehicle steering trace fitted response = ((|stick| - 0.19) / 0.81)^3
+// above the edge, over 146 samples from one car. Invert that measured curve so
+// the game's steering follows the keyboard ramp. This is an end-to-end fit,
+// not the wheel input's separately configured dead-zone compensation.
 inline int16_t KeyboardSteerToAxis(float v) {
   if (v == 0.0f) return 0;
-  constexpr float kSteeringDeadZone = 0.20f;
+  constexpr float kSteeringDeadZone = 0.19f;
   const float ramp = std::min(std::fabs(v), 1.0f);
-  return SteerToAxis(std::copysign(kSteeringDeadZone + (1.0f - kSteeringDeadZone) * ramp, v));
+  return SteerToAxis(std::copysign(kSteeringDeadZone + (1.0f - kSteeringDeadZone) * std::cbrt(ramp), v));
 }
 
 // The key steering and the pad's stick on the same axis: the larger magnitude wins (the game's own rule for two sources of one output).
