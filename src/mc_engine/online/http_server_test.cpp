@@ -246,7 +246,7 @@ int main() {
     rmr::net::Serve(port, [&](const auto& request, auto& response) {
       ++handled;
       response.body = request.body;
-    }, stop, &error, 0x7f000001, 4, 3000);
+    }, stop, &error, 0x7f000001, 3, 3000);
   });
   Socket slow = kInvalid;
   for (int i = 0; i < 100 && slow == kInvalid; ++i) {
@@ -319,11 +319,11 @@ int main() {
     const auto deadline = http::Clock::now() + std::chrono::seconds(5);
     bool admitted = false;
     while (!admitted && http::Clock::now() < deadline) {
-      for (int i = 0; i < 4; ++i) {
+      for (int i = 0; i < 3; ++i) {
         Socket s = Connect(port);
         if (s != kInvalid) { Send(s, "GET / HTTP/1.1\r\n"); open.push_back(s); }
       }
-      admitted = open.size() == 4;
+      admitted = open.size() == 3;
       for (Socket s : open)
         if (http::Ready(s, false, (std::min)(deadline, http::Clock::now() + std::chrono::milliseconds(40))))
           admitted = false;
@@ -337,8 +337,8 @@ int main() {
     if (!(reply.transport_ok && reply.status == 503))
       std::printf("cap reply: open=%zu transport=%d status=%d error=%s\n", open.size(),
                   reply.transport_ok, reply.status, reply.error.c_str());
-    check(admitted && open.size() == 4 && reply.transport_ok && reply.status == 503,
-          "configured per-IP cap rejects a fifth open connection with HTTP 503");
+    check(admitted && open.size() == 3 && reply.transport_ok && reply.status == 503,
+          "configured per-IP cap rejects a fourth open connection with HTTP 503");
     for (Socket s : open) Close(s);
   }
   {
