@@ -390,8 +390,6 @@ inline Verdict JudgeUiMenu(int rows, int highlight, int cap) {
     return Verdict::Ok;
 }
 
-// Which of the two kinds of menu the game rendered last: the list or the UIMenu (their counters; the larger is the later; 0 = never).
-
 // ---------------------------------------------------------------------------------------------------------------------------------
 // The pause card
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -898,6 +896,28 @@ private:
     uint64_t context_ = 0;
     std::vector<ButtonGestures::Event> events_;
 };
+
+// Dispatch non-left events in their queued order; left clicks need menu geometry.
+template <typename Queue>
+inline bool DispatchMenuEvent(const ButtonGestures::Event& event, WheelAccum& wheel, Queue queue) {
+    if (event.button == Button::Back || event.button == Button::Right) {
+        queue(Act::Back);
+        return true;
+    }
+    if (event.button == Button::Wheel) {
+        wheel.Add(event.units);
+        return true;
+    }
+    return false;
+}
+
+template <typename Queue>
+inline void DispatchWheelStep(bool click_pending, int queued, WheelAccum& wheel, Queue queue) {
+    if (!click_pending && queued == 0) {
+        const int step = wheel.TakeOne();
+        if (step != 0) queue(step > 0 ? Act::Up : Act::Down);
+    }
+}
 
 inline constexpr int kButtonCount = 4;
 inline constexpr int kClickNotes = 4;                   // button-down messages kept per button until their events arrive (a double click is two)
