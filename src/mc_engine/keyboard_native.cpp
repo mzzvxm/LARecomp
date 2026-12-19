@@ -1910,6 +1910,9 @@ bool Hook_ControlLabel(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5) {
 
 namespace {
 bool g_overlay_had_keys = false;  // an overlay had the keyboard at the last poll
+bool KeyboardOverlayCapturesInput() {
+    return larecomp::ServerBrowserCapturesInput() || mcla::ui::OverlayWantsKeyboard();
+}
 
 // ── keyboard steering with a ramp (mouse_look_core.h StepSteer) ─────────────────────────────────────────────────────
 // The steering keys are the ones of kb_drive_steer_left / _right (any key of a list counts: A and the left arrow both steer left). Once per input poll the ramp takes a step
@@ -1976,7 +1979,7 @@ void Hook_KeyboardFeed() {
 
     // The keys of this poll, from the window's events (once a poll: the taps since the last one are used up here). While an overlay has the
     // keyboard the game gets none, and what the latch held is let go: the overlay may have swallowed the key-up.
-    const bool overlay = larecomp::ServerBrowserCapturesInput();
+    const bool overlay = KeyboardOverlayCapturesInput();
     if (overlay && !g_overlay_had_keys) g_keys.ReleaseAll();
     g_overlay_had_keys = overlay;
     larecomp::kbm::KeySnapshot keys = g_keys.Poll();
@@ -2077,7 +2080,7 @@ void MergeStateAxis(uint8_t* p, int16_t value) {
 }  // namespace
 
 KeySteerScope::~KeySteerScope() {
-    const int32_t key = g_key_focused.load(std::memory_order_acquire) && !larecomp::ServerBrowserCapturesInput()
+    const int32_t key = g_key_focused.load(std::memory_order_acquire) && !KeyboardOverlayCapturesInput()
                             ? g_key_steer.load(std::memory_order_relaxed) : 0;
     int16_t rx = 0, ry = 0;
     const bool drag = larecomp::mouselook::MenuDragAxes(rx, ry);
