@@ -384,6 +384,42 @@ void CarMapGather(uint slot, float2 tex, float2 centre, float receiver_m, float2
   weight = float4((1.0f - f.x) * f.y, f.x * f.y, f.x * (1.0f - f.y), (1.0f - f.x) * (1.0f - f.y));
 }
 
+// Debug only: nearest change in the map's point shadow test on this receiver plane, in map texels. 100 means none within the
+// largest PCSS search and filter footprint. The plane, normal offset and bias match CarMapShadow, including its slope clamp.
+float CarMapBoundaryDistance(float3 pc, float3 normal, float footprint, float4 ru, float4 rv, float4 rd, float4 info) {
+  const float texel_m = info.x, depth_m = info.y, size = info.z;
+  if (!(texel_m > 0.0f && depth_m > 0.0f && size >= 2.0f)) return -1.0f;
+  const float side = size * texel_m;
+  const float facing = max(-dot(normal, rd.xyz * depth_m), 1.0f / kCarMapMaxTan);
+  const float3 p = pc + normal * (kCarMapNormalOffsetTexels * texel_m * sqrt(saturate(1.0f - facing * facing)));
+  const float2 centre = float2(dot(p, ru.xyz) + ru.w, dot(p, rv.xyz) + rv.w) * size;
+  const int2 origin = int2(floor(centre));
+  if (any(origin < 0) || any(origin >= int(size))) return -1.0f;
+  const float receiver_m = (dot(p, rd.xyz) + rd.w) * depth_m;
+  const float limit = kCarMapMaxTan * texel_m;
+  const float2 gradient = clamp(texel_m * float2(dot(normal, ru.xyz * side), dot(normal, rv.xyz * side)) / facing, -limit, limit);
+  const float bias = kCarMapBiasFloor + kCarMapBiasTexels * texel_m + kCarMapFootprintBias * footprint;
+  const uint slot = g_push.slots.w;
+  const float first = g_textures[BindlessTexture2DIndex(slot)].Load(int3(origin, 0)).x;
+  const float first_over = receiver_m + dot(gradient, float2(origin) + 0.5f - centre) - first * depth_m;
+  const bool first_blocked = first < kCarMapEmpty && first_over > bias;
+  const float reach = kCarMapFilterMaxRadii * kCarMapSoftRadiusMetres / texel_m + 1.5f;
+  if (reach > 32.0f) return -1.0f;
+  const int radius = int(ceil(reach));
+  float best = 100.0f;
+  [loop] for (int y = -radius; y <= radius; ++y) {
+    [loop] for (int x = -radius; x <= radius; ++x) {
+      const int2 q = origin + int2(x, y);
+      const float distance = length(float2(q) + 0.5f - centre);
+      if (distance > reach || any(q < 0) || any(q >= int(size))) continue;
+      const float stored = g_textures[BindlessTexture2DIndex(slot)].Load(int3(q, 0)).x;
+      const float over = receiver_m + dot(gradient, float2(q) + 0.5f - centre) - stored * depth_m;
+      if ((stored < kCarMapEmpty && over > bias) != first_blocked) best = min(best, distance);
+    }
+  }
+  return best;
+}
+
 // The car's shadow at a pixel, 0 (lit) to 1 (in the car's shadow), before the facing weight (contact_trace.h CarMapShadow is the twin: the
 // same operations in the same order). `covered` says whether the four texels at the pixel hold a part of the car. 0 outside the map.
 float CarMapShadow(float3 pc, float3 normal, float footprint, float noise, out bool covered) {
@@ -613,6 +649,36 @@ float4 main(float4 position : SV_Position) : SV_Target {
   // A surface that faces away from the sun gets none of its light: there is nothing to shadow, and
   // the apply pass's sun share is 0 there as well.
   const float facing = dot(normal, to_sun);
+  // Raw values for comparing the car map with the car-only sun ray. The contact capture is R16_FLOAT;
+  // each view carries one value, and -1 means that its source is unavailable.
+  const uint diagnostic = (g_push.slots2.y >> 16) & 15u;
+  if (diagnostic != 0u) {
+    if (diagnostic == 6u) return float4(facing, 0.0f, 0.0f, 0.0f);
+    if (diagnostic == 7u) {
+      const float ray = (flags & kRtContactFlag) != 0u
+          ? g_textures[BindlessTexture2DIndex(g_push.slots.x)].SampleLevel(g_samplers[kSamplerPointClamp], (float2(pixel) + 0.5f) / size, 0).y : -1.0f;
+      return float4(ray, 0.0f, 0.0f, 0.0f);
+    }
+    if ((flags & kCarMapFlag) == 0u) return float4(-1.0f, 0.0f, 0.0f, 0.0f);
+    const uint matrix = g_push.slots2.x;
+    const float4 ru = g_textures[BindlessTexture2DIndex(matrix)].Load(int3(0, 0, 0));
+    const float4 rv = g_textures[BindlessTexture2DIndex(matrix)].Load(int3(1, 0, 0));
+    const float4 rd = g_textures[BindlessTexture2DIndex(matrix)].Load(int3(2, 0, 0));
+    const float4 info = g_textures[BindlessTexture2DIndex(matrix)].Load(int3(3, 0, 0));
+    if (diagnostic == 8u) {
+      if (!AoIsVehicle(tc) || facing <= 0.0f) return float4(-1.0f, 0.0f, 0.0f, 0.0f);
+      return float4(CarMapBoundaryDistance(pc, normal, (2.0f * g_push.lens.y / size.y) * tc, ru, rv, rd, info), 0.0f, 0.0f, 0.0f);
+    }
+    const float facing_map = max(-dot(normal, rd.xyz * info.y), 1.0f / kCarMapMaxTan);
+    const float3 p = pc + normal * (kCarMapNormalOffsetTexels * info.x * sqrt(saturate(1.0f - facing_map * facing_map)));
+    const float2 uv = float2(dot(p, ru.xyz) + ru.w, dot(p, rv.xyz) + rv.w);
+    const float depth = dot(p, rd.xyz) + rd.w;
+    const bool in_map = all(uv >= 0.0f) && all(uv < 1.0f);
+    const float stored = in_map ? g_textures[BindlessTexture2DIndex(g_push.slots.w)].Load(int3(int2(uv * info.z), 0)).x : -1.0f;
+    const float bias = kCarMapBiasFloor + kCarMapBiasTexels * info.x + kCarMapFootprintBias * (2.0f * g_push.lens.y / size.y) * tc;
+    const float result = diagnostic == 1u ? uv.x : diagnostic == 2u ? uv.y : diagnostic == 3u ? depth : diagnostic == 4u ? stored : bias;
+    return float4(result, 0.0f, 0.0f, 0.0f);
+  }
   if (facing <= 0.0f || dot(to_sun, to_sun) < 0.5f) {
     return float4(1.0f, 0.0f, 0.0f, 0.0f);
   }
