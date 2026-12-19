@@ -803,7 +803,8 @@ private:
 // This is one threshold for both buttons and both axes, measured from the press position.
 class ButtonGestures {
 public:
-    struct Clicks { int left = 0, right = 0; };
+    struct Position { int32_t x, y; };
+    struct Clicks { int left = 0, right = 0; std::vector<Position> left_positions; };
     void Down(Button button, int32_t x, int32_t y, uint64_t context) {
         const int i = Index(button);
         if (i >= 0 && context && !state_[i].down) state_[i] = State{x, y, true, false, context};
@@ -820,7 +821,7 @@ public:
         const int i = Index(button);
         if (i < 0 || !state_[i].down) return GestureEnd::None;
         const GestureEnd result = state_[i].context != context ? GestureEnd::None : (state_[i].drag ? GestureEnd::Drag : GestureEnd::Click);
-        if (result == GestureEnd::Click) clicks_.push_back({context, button});
+        if (result == GestureEnd::Click) clicks_.push_back({context, button, state_[i].x, state_[i].y});
         state_[i] = State{};
         return result;
     }
@@ -829,7 +830,7 @@ public:
         Clicks result;
         for (const auto& click : clicks_) {
             if (context && click.context == context) {
-                if (click.button == Button::Left) ++result.left;
+                if (click.button == Button::Left) { ++result.left; result.left_positions.push_back({click.x, click.y}); }
                 if (click.button == Button::Right) ++result.right;
             }
         }
@@ -842,11 +843,35 @@ public:
 
 private:
     struct State { int32_t x = 0, y = 0; bool down = false, drag = false; uint64_t context = 0; };
-    struct Click { uint64_t context; Button button; };
+    struct Click { uint64_t context; Button button; int32_t x, y; };
     void KeepContext(uint64_t context) { for (auto& s : state_) if (s.down && s.context != context) s = State{}; }
     static int Index(Button b) { return b == Button::Left ? 0 : b == Button::Right ? 1 : -1; }
     State state_[2];
     std::vector<Click> clicks_;
+};
+
+// A row may need several ticks to select before its action can be fired.
+// Preserve later click positions until that work finishes, but never carry
+// them into a different menu.
+class ClickPositionQueue {
+public:
+    void Add(uint64_t context, const std::vector<ButtonGestures::Position>& positions) {
+        Sync(context);
+        if (context) positions_.insert(positions_.end(), positions.begin(), positions.end());
+    }
+    bool Take(uint64_t context, bool ready, ButtonGestures::Position* position) {
+        Sync(context);
+        if (!ready || positions_.empty() || !position) return false;
+        *position = positions_.front();
+        positions_.erase(positions_.begin());
+        return true;
+    }
+    bool Pending() const { return !positions_.empty(); }
+    void Clear() { positions_.clear(); context_ = 0; }
+private:
+    void Sync(uint64_t context) { if (context != context_) { Clear(); context_ = context; } }
+    uint64_t context_ = 0;
+    std::vector<ButtonGestures::Position> positions_;
 };
 
 inline constexpr int kButtonCount = 4;
