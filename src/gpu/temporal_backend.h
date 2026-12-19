@@ -54,6 +54,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -280,6 +281,13 @@ class TemporalBackend {
   // may use it): from now on Ready(next) holds and Upscale() uses it. False, nothing changed, when
   // there is no ready context for `next`. Render thread, between two frames.
   virtual bool Commit(const BackendRequest& next) = 0;
+#if defined(__APPLE__)
+  // Metal keeps the prepared context stable while the render targets move.
+  // If either is unavailable, neither context nor targets are committed.
+  virtual bool CommitWithTargets(const BackendRequest&, const std::function<bool()>&) {
+    return false;
+  }
+#endif
   // The prepared request is not wanted any more: its context, made or being made, is freed. Render
   // thread.
   virtual void CancelPrepared() = 0;
@@ -402,6 +410,8 @@ void PublishUpscalerSwitching(bool switching);
 // UpscalerAvailability::no_room).
 void PublishUpscalerNoRoom(bool no_room);
 #if defined(__APPLE__)
+// Used only when sizing the first scene. This is not the running Auto choice.
+void PublishMetalFxStartupSizingMode(UpscaleMode mode);
 void PublishMetalFxAutoMode(UpscaleMode mode);
 void PublishMetalFxAutoFps(int fps);
 void PublishMetalFxAvailability(bool probed, bool available, uint32_t modes = 31);

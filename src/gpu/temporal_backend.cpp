@@ -34,6 +34,7 @@ std::atomic<uint32_t> g_xess_probe{0};  // bit 0 enabled, bit 1 ended
 std::atomic<uint32_t> g_xess_modes{0};  // 7 refused bits, 7 pending bits, then known
 #if defined(__APPLE__)
 std::atomic<uint32_t> g_metalfx{0};
+std::atomic<UpscaleMode> g_metalfx_startup_sizing_mode{UpscaleMode::kNativeAa};
 std::atomic<UpscaleMode> g_metalfx_auto_mode{UpscaleMode::kNativeAa};
 std::atomic<int> g_metalfx_auto_fps{0};
 #endif
@@ -143,17 +144,16 @@ void PublishUpscalerNoRoom(bool no_room) {
 }
 
 #if defined(__APPLE__)
+void PublishMetalFxStartupSizingMode(UpscaleMode mode) {
+  g_metalfx_startup_sizing_mode.store(mode, std::memory_order_release);
+}
 void PublishMetalFxAutoMode(UpscaleMode mode) {
   g_metalfx_auto_mode.store(mode, std::memory_order_release);
 }
 void PublishMetalFxAutoFps(int fps) {
   g_metalfx_auto_fps.store(fps, std::memory_order_release);
 }
-int32_t MetalFxAutoFpsLimit(int32_t player_limit) {
-  return MetalFxAutoFpsLimit(player_limit, player_limit);
-}
-int32_t MetalFxAutoFpsLimit(int32_t player_limit, int32_t other_limit) {
-  (void)player_limit;  // The existing frame-generation policy has already used it.
+int32_t MetalFxAutoFpsLimit(int32_t other_limit) {
   const int fps = g_metalfx_auto_fps.load(std::memory_order_acquire);
   if (fps <= 0) return other_limit;
   return other_limit > 0 ? std::min(other_limit, fps) : fps;
@@ -172,7 +172,8 @@ UpscalerAvailability GetUpscalerAvailability() {
   a.metalfx_probed = (metal & 1u) != 0;
   a.metalfx = (metal & 2u) != 0;
   a.metalfx_modes = (metal >> 2) & 31u;
-  a.metalfx_auto_chosen = g_metalfx_auto_fps.load(std::memory_order_acquire) > 0;
+  a.metalfx_auto_fps = g_metalfx_auto_fps.load(std::memory_order_acquire);
+  a.metalfx_auto_chosen = a.metalfx_auto_fps > 0;
   a.metalfx_auto_mode = g_metalfx_auto_mode.load(std::memory_order_acquire);
 #endif
   a.probed = (v & 1u) != 0;
@@ -275,7 +276,13 @@ void DecideStartUpscale() {
     probed = a.ProbeEnded(chosen);
     runs = probed && a.CanRun(chosen);
   }
-  const UpscaleMode mode = SavedUpscaleMode(chosen);
+  UpscaleMode mode = SavedUpscaleMode(chosen);
+#if defined(__APPLE__)
+  if (chosen == Upscaler::kMetalFx &&
+      upscale_modes::Lower(larecomp::settings::mcla_gpu_metalfx_mode.Get()) == "auto") {
+    mode = g_metalfx_startup_sizing_mode.load(std::memory_order_acquire);
+  }
+#endif
   const StartUpscale start{
       .decided = true, .probed = probed, .upscaler = chosen, .runs = runs, .mode = mode};
   g_start_upscale.store(upscale_modes::PackStartUpscale(start), std::memory_order_release);

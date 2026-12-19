@@ -61,10 +61,13 @@ add_library(larecomp_gpu OBJECT
     dlss_frame_generation.cpp
     xess_frame_inputs.cpp
     edram.cpp
+    edram_framebuffer.cpp
     flicker_probe.cpp
     format.cpp
     frame_generation.cpp
+    frame_generation_slot.cpp
     frame_layers.cpp
+    frame_layers_images.cpp
     frame_trace.cpp
     frame.cpp
     gbuffer.cpp
@@ -111,6 +114,7 @@ add_library(larecomp_gpu OBJECT
     msaa_level.cpp
     native_window.cpp
     occlusion.cpp
+    output_failure.cpp
     overlay.cpp
     pass_timing.cpp
     hitch.cpp
@@ -126,6 +130,7 @@ add_library(larecomp_gpu OBJECT
     render_thread.cpp
     renderer.cpp
     resolve.cpp
+    resolve_framebuffer.cpp
     resolve_memory.cpp
     rt_bench.cpp
     rt_tier.cpp
@@ -157,6 +162,9 @@ add_library(larecomp_gpu OBJECT
     swap_chain.cpp
     sync_builds.cpp
     temporal.cpp
+    temporal_init.cpp
+    temporal_auto.cpp
+    temporal_output.cpp
     temporal_frame.cpp
     temporal_backend.cpp
     xess_sr.cpp
@@ -449,6 +457,9 @@ if(WIN32)
     target_link_libraries(larecomp_contact_trace_bend_warp_test PRIVATE d3d12 dxgi)
     add_executable(larecomp_resolve_range_warp_test EXCLUDE_FROM_ALL resolve_range_warp_test.cpp)
     target_link_libraries(larecomp_resolve_range_warp_test PRIVATE d3d12 dxgi)
+    add_executable(larecomp_resolve_scale_warp_test EXCLUDE_FROM_ALL resolve_scale_warp_test.cpp)
+    target_compile_definitions(larecomp_resolve_scale_warp_test PRIVATE LARECOMP_TEST_DXC="${LARECOMP_DXC_HOST_TOOL}")
+    target_link_libraries(larecomp_resolve_scale_warp_test PRIVATE d3d12 dxgi)
     add_executable(larecomp_nrd_bounce_msaa_warp_test EXCLUDE_FROM_ALL nrd_bounce_msaa_warp_test.cpp)
     target_link_libraries(larecomp_nrd_bounce_msaa_warp_test PRIVATE d3d12 dxgi)
     add_executable(larecomp_nan_guard_warp_test EXCLUDE_FROM_ALL nan_guard_warp_test.cpp)
@@ -1026,6 +1037,95 @@ add_executable(larecomp_upscaler_math_test EXCLUDE_FROM_ALL upscaler_math_test.c
 # which the renderer asks again at every frame boundary and moves the images of the screen to, has a check that needs no renderer:
 #   cmake --build <dir> --target larecomp_render_scale_test, then run src/gpu/larecomp_render_scale_test (exit 0 = passed).
 add_executable(larecomp_render_scale_test EXCLUDE_FROM_ALL render_scale_test.cpp)
+add_executable(larecomp_output_memory_test EXCLUDE_FROM_ALL output_memory_test.cpp)
+add_executable(larecomp_output_fallback_test EXCLUDE_FROM_ALL output_fallback_test.cpp)
+add_executable(larecomp_edram_framebuffer_failure_test EXCLUDE_FROM_ALL
+    edram_framebuffer_failure_test.cpp edram_framebuffer.cpp output_failure.cpp)
+target_include_directories(larecomp_edram_framebuffer_failure_test PRIVATE "${CMAKE_SOURCE_DIR}/src")
+foreach(_backend IN LISTS LARECOMP_GPU_BACKENDS)
+    target_compile_definitions(larecomp_edram_framebuffer_failure_test PRIVATE LARECOMP_GPU_HAS_${_backend}=1)
+endforeach()
+target_link_libraries(larecomp_edram_framebuffer_failure_test PRIVATE plume rex::sdk Threads::Threads)
+rexglue_link_host_allocator(larecomp_edram_framebuffer_failure_test)
+if(WIN32)
+    target_link_libraries(larecomp_edram_framebuffer_failure_test PRIVATE d3d12 dxgi)
+endif()
+add_executable(larecomp_frame_layers_failure_test EXCLUDE_FROM_ALL
+    frame_layers_failure_test.cpp frame_layers_images.cpp edram_framebuffer.cpp output_failure.cpp)
+target_include_directories(larecomp_frame_layers_failure_test PRIVATE "${CMAKE_SOURCE_DIR}/src")
+foreach(_backend IN LISTS LARECOMP_GPU_BACKENDS)
+    target_compile_definitions(larecomp_frame_layers_failure_test PRIVATE LARECOMP_GPU_HAS_${_backend}=1)
+endforeach()
+target_link_libraries(larecomp_frame_layers_failure_test PRIVATE plume rex::sdk Threads::Threads)
+rexglue_link_host_allocator(larecomp_frame_layers_failure_test)
+if(WIN32)
+    target_link_libraries(larecomp_frame_layers_failure_test PRIVATE d3d12 dxgi)
+endif()
+add_executable(larecomp_frame_generation_slot_failure_test EXCLUDE_FROM_ALL
+    frame_generation_slot_failure_test.cpp frame_generation_slot.cpp output_failure.cpp)
+target_include_directories(larecomp_frame_generation_slot_failure_test PRIVATE "${CMAKE_SOURCE_DIR}/src")
+foreach(_backend IN LISTS LARECOMP_GPU_BACKENDS)
+    target_compile_definitions(larecomp_frame_generation_slot_failure_test PRIVATE LARECOMP_GPU_HAS_${_backend}=1)
+endforeach()
+target_link_libraries(larecomp_frame_generation_slot_failure_test PRIVATE plume rex::sdk Threads::Threads)
+rexglue_link_host_allocator(larecomp_frame_generation_slot_failure_test)
+if(WIN32)
+    target_link_libraries(larecomp_frame_generation_slot_failure_test PRIVATE d3d12 dxgi)
+endif()
+add_executable(larecomp_resolve_framebuffer_failure_test EXCLUDE_FROM_ALL
+    resolve_framebuffer_failure_test.cpp resolve_framebuffer.cpp edram_framebuffer.cpp output_failure.cpp)
+target_include_directories(larecomp_resolve_framebuffer_failure_test PRIVATE "${CMAKE_SOURCE_DIR}/src")
+foreach(_backend IN LISTS LARECOMP_GPU_BACKENDS)
+    target_compile_definitions(larecomp_resolve_framebuffer_failure_test PRIVATE LARECOMP_GPU_HAS_${_backend}=1)
+endforeach()
+target_link_libraries(larecomp_resolve_framebuffer_failure_test PRIVATE plume rex::sdk Threads::Threads)
+rexglue_link_host_allocator(larecomp_resolve_framebuffer_failure_test)
+if(WIN32)
+    target_link_libraries(larecomp_resolve_framebuffer_failure_test PRIVATE d3d12 dxgi)
+endif()
+add_executable(larecomp_temporal_output_failure_test EXCLUDE_FROM_ALL
+    temporal_output_failure_test.cpp temporal_output.cpp output_failure.cpp)
+target_include_directories(larecomp_temporal_output_failure_test PRIVATE "${CMAKE_SOURCE_DIR}/src")
+foreach(_backend IN LISTS LARECOMP_GPU_BACKENDS)
+    target_compile_definitions(larecomp_temporal_output_failure_test PRIVATE LARECOMP_GPU_HAS_${_backend}=1)
+endforeach()
+target_link_libraries(larecomp_temporal_output_failure_test PRIVATE plume rex::sdk Threads::Threads)
+rexglue_link_host_allocator(larecomp_temporal_output_failure_test)
+if(WIN32)
+    target_link_libraries(larecomp_temporal_output_failure_test PRIVATE d3d12 dxgi)
+endif()
+add_executable(larecomp_edram_target_failure_test EXCLUDE_FROM_ALL
+    edram_target_failure_test.cpp edram.cpp edram_framebuffer.cpp output_failure.cpp format.cpp side_views.cpp)
+target_include_directories(larecomp_edram_target_failure_test PRIVATE "${CMAKE_SOURCE_DIR}/src")
+foreach(_backend IN LISTS LARECOMP_GPU_BACKENDS)
+    target_compile_definitions(larecomp_edram_target_failure_test PRIVATE LARECOMP_GPU_HAS_${_backend}=1)
+endforeach()
+if(MSVC)
+    target_compile_options(larecomp_edram_target_failure_test PRIVATE /Gy /Gw)
+    target_link_options(larecomp_edram_target_failure_test PRIVATE /OPT:REF)
+elseif(MINGW)
+    target_compile_options(larecomp_edram_target_failure_test PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(larecomp_edram_target_failure_test PRIVATE -Wl,--gc-sections)
+elseif(WIN32)
+    target_compile_options(larecomp_edram_target_failure_test PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(larecomp_edram_target_failure_test PRIVATE -Wl,/OPT:REF)
+elseif(APPLE)
+    target_compile_options(larecomp_edram_target_failure_test PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(larecomp_edram_target_failure_test PRIVATE -Wl,-dead_strip)
+else()
+    target_compile_options(larecomp_edram_target_failure_test PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(larecomp_edram_target_failure_test PRIVATE -Wl,--gc-sections)
+endif()
+target_link_libraries(larecomp_edram_target_failure_test PRIVATE plume rex::sdk Threads::Threads)
+rexglue_link_host_allocator(larecomp_edram_target_failure_test)
+if(WIN32)
+    target_link_libraries(larecomp_edram_target_failure_test PRIVATE d3d12 dxgi)
+endif()
+add_executable(larecomp_output_guard_test EXCLUDE_FROM_ALL output_guard_test.cpp)
+# The real viewport and scissor conversion at larger output scales.
+add_executable(larecomp_viewport_scale_test EXCLUDE_FROM_ALL viewport_scale_test.cpp viewport.cpp)
+target_link_libraries(larecomp_viewport_scale_test PRIVATE plume rex::sdk)
+rexglue_link_host_allocator(larecomp_viewport_scale_test)
 # The host MSAA level's rules (msaa_plan.h: what mcla_gpu_msaa says, the device's limit, and when MsaaLevel makes a live change: the settle, the pipelines'
 # wait, the retries after a failure, the upscaler's own path) are checked on a made-up clock, with no renderer:
 #   cmake --build <dir> --target larecomp_msaa_plan_test, then run src/gpu/larecomp_msaa_plan_test (exit 0 = passed).
@@ -1041,10 +1141,15 @@ add_executable(larecomp_upscale_modes_test EXCLUDE_FROM_ALL
     upscale_modes_test.cpp temporal_backend.cpp render_scale.cpp)
 add_executable(larecomp_metal_auto_model_test EXCLUDE_FROM_ALL metal_auto_model_test.cpp)
 if(APPLE)
-    add_executable(larecomp_metal_auto_frame_test EXCLUDE_FROM_ALL metal_auto_frame_test.cpp temporal_frame.cpp)
+    add_executable(larecomp_metal_auto_frame_test EXCLUDE_FROM_ALL metal_auto_frame_test.cpp temporal_frame.cpp temporal_auto.cpp temporal_init.cpp)
     target_include_directories(larecomp_metal_auto_frame_test PRIVATE ..)
+    target_compile_definitions(larecomp_metal_auto_frame_test PRIVATE LARECOMP_GPU_HAS_METAL=1)
     target_link_libraries(larecomp_metal_auto_frame_test PRIVATE plume rex::sdk Threads::Threads)
     rexglue_link_host_allocator(larecomp_metal_auto_frame_test)
+    add_executable(larecomp_metal_auto_startup_test EXCLUDE_FROM_ALL metal_auto_startup_test.cpp temporal_backend.cpp render_scale.cpp)
+    target_include_directories(larecomp_metal_auto_startup_test PRIVATE ..)
+    target_link_libraries(larecomp_metal_auto_startup_test PRIVATE plume rex::base Threads::Threads)
+    rexglue_link_host_allocator(larecomp_metal_auto_startup_test)
 endif()
 target_include_directories(larecomp_upscale_modes_test PRIVATE ..)
 target_link_libraries(larecomp_upscale_modes_test PRIVATE plume rex::base Threads::Threads)
@@ -1433,6 +1538,7 @@ if(NOT _larecomp_gpu_xxhash_include)
         "git submodule update --init --recursive). Set LARECOMP_XXHASH_INCLUDE_DIR.")
 endif()
 target_include_directories(larecomp_gpu SYSTEM PRIVATE "${_larecomp_gpu_xxhash_include}")
+target_include_directories(larecomp_edram_target_failure_test SYSTEM PRIVATE "${_larecomp_gpu_xxhash_include}")
 # How the renderer hashes its struct keys and what a keyed cache hands out after an insert (xxhash_inline.h, cache_insert.h): the hash of a
 # key built by the fill code must be the hash of its bytes, one object per key, the held object after an insert that finds the key.
 # Build it optimised (Release): a build that inlines nothing cannot show the fault it guards.
@@ -1627,14 +1733,14 @@ if("METAL" IN_LIST LARECOMP_GPU_BACKENDS)
     # SDK-linked test executables need its matching global allocator forwarders.
     rexglue_link_host_allocator(larecomp_metal_render_test)
     add_dependencies(larecomp_metal_render_test larecomp_host_shaders_test)
-    add_executable(larecomp_metalfx_test EXCLUDE_FROM_ALL metalfx_test.mm temporal_metal.mm)
+    add_executable(larecomp_metalfx_test EXCLUDE_FROM_ALL metalfx_test.mm temporal_metal.mm output_failure.cpp)
     target_compile_definitions(larecomp_metalfx_test PRIVATE LARECOMP_GPU_HAS_METAL=1)
     target_include_directories(larecomp_metalfx_test PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/metal-cpp"
         "$<TARGET_PROPERTY:plume,INTERFACE_INCLUDE_DIRECTORIES>")
     target_compile_options(larecomp_metalfx_test PRIVATE -fobjc-arc)
     target_link_libraries(larecomp_metalfx_test PRIVATE plume rex::sdk "-framework MetalFX")
     rexglue_link_host_allocator(larecomp_metalfx_test)
-    add_executable(larecomp_metal_temporal_test EXCLUDE_FROM_ALL metal_temporal_test.mm temporal_metal.mm)
+    add_executable(larecomp_metal_temporal_test EXCLUDE_FROM_ALL metal_temporal_test.mm temporal_metal.mm output_failure.cpp)
     target_include_directories(larecomp_metal_temporal_test PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/metal-cpp"
         "$<TARGET_PROPERTY:plume,INTERFACE_INCLUDE_DIRECTORIES>")
     target_compile_options(larecomp_metal_temporal_test PRIVATE -fobjc-arc)

@@ -777,10 +777,26 @@ class TemporalSystem {
   metal_frame_log::FeedbackInfo metal_auto_finished_frame_;
   uint64_t metal_auto_epoch_ = 0;
   uint64_t metal_auto_last_feedback_ = 0;
+  struct MetalAutoCandidate {
+    std::array<uint32_t, 6> key;
+    metal_auto::Decision decision;
+    std::array<metal_auto::Candidate, 5> candidates;
+  };
+  std::optional<MetalAutoCandidate> metal_auto_candidate_;
+  std::optional<MetalAutoCandidate> metal_auto_correction_candidate_;
+  void StageMetalAutoChoice(const MetalAutoCandidate& candidate);
+  void QueueMetalAutoCorrection(const metal_auto::Decision& correction);
+  bool PrioritizeMetalAutoCorrection();
+  std::optional<bool> ExistingMetalAutoChoice(const std::array<uint32_t, 6>& key,
+                                               UpscaleMode* mode);
+  bool FinishMetalAutoChoice(bool targets_ready, bool backend_ready);
+  bool RetargetMetalAuto(const std::function<bool(const std::function<bool()>&)>& commit,
+                         const std::function<bool()>& targets, bool& attempted, bool& ready);
   bool BeginMetalAutoChoice(const std::array<uint32_t, 6>& key);
   metal_auto::Decision RestoreMetalAutoChoice(const metal_auto::CorrectionHistory::Key& key,
                                               metal_auto::Decision decision) const;
   std::optional<metal_auto::MeasuredGpu> ObserveMetalAutoSample(const metal_frame_log::FeedbackSample& sample);
+  void InitializeMetalAutoChoice(Scale output, const uint32_t guest[2]);
   bool ChooseMetalAuto(Scale output, const uint32_t guest[2], UpscaleMode* mode);
 #endif
   bool xess_probe_enabled_ = false;

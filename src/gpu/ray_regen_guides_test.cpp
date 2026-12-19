@@ -688,6 +688,7 @@ void CheckWiring(const std::string& dir) {
   const std::string ssr_h = Read(dir, "ssr.h");
   const std::string scene = Read(dir, "scene.cpp");
   const std::string temporal = Read(dir, "temporal.cpp");
+  const std::string temporal_init = Read(dir, "temporal_init.cpp");
   const std::string temporal_h = Read(dir, "temporal.h");
   const std::string renderer = Read(dir, "renderer.cpp");
   const std::string runtime = Read(dir, "ray_regen.cpp");
@@ -733,7 +734,7 @@ void CheckWiring(const std::string& dir) {
   const size_t publish = temporal.find("denoiser::Publish(snapshot);");
   const size_t regeneration = temporal.find("regen_.Update(regen_in);", publish);
   const size_t frame_update_end = temporal.find("\n}", publish);
-  Check(publish < regeneration && regeneration < frame_update_end && Has(temporal, "regen_in.dlss_plan = rr_plan_;") && Has(temporal, "rayregen::NoteDevice(uint32_t(device.description().vendor), ActiveBackend() == Backend::kD3D12, device.description().name, WindowsBuildNumber());") &&
+  Check(publish < regeneration && regeneration < frame_update_end && Has(temporal, "regen_in.dlss_plan = rr_plan_;") && Has(temporal_init, "rayregen::NoteDevice(uint32_t(device.description().vendor), ActiveBackend() == Backend::kD3D12, device.description().name, WindowsBuildNumber());") &&
             Has(temporal, "rayregen::StopAll();") && Has(temporal_h, "rayregen::Planner regen_;") && Has(temporal_h, "rayregen::SignalModes RegenModes();"),
         "the plan is made at the frame boundary beside DLSS RR's, the vendor is noted at the start, the runtime stops with the system");
   Check(Has(renderer, "ssr_.Initialize(device_, heap_, passes_, edram_, pass_timing_, &frames_);") && Has(renderer, "rayregen::Current().context_bytes != 0 ? \", AMD FSR Ray Regeneration's context \""),
