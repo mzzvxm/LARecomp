@@ -73,13 +73,14 @@ int main() {
 #endif
   int failures = 0;
   auto check = [&](bool ok, const char* name) {
-    if (!ok) { std::printf("FAIL: %s\n", name); ++failures; }
+    if (!ok) { std::fprintf(stderr, "FAIL: %s\n", name); ++failures; }
   };
   const fs::path dir = fs::temp_directory_path() /
       ("larecomp_server_compat_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
   fs::create_directories(dir);
   {
     TestLogCapture capture(dir / "master.log");
+    if (std::getenv("LARECOMP_TEST_CAPTURE_FAILURE")) check(false, "diagnostic while stdout captured");
     check(capture.good(), "capture master log");
     Listing listing;
     listing.name = "test relay";
