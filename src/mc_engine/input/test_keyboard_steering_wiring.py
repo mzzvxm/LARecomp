@@ -102,7 +102,12 @@ uint32_t ReadGuestU32(uint8_t*, uint32_t address) {
     return 0;
 }
 struct PPCRegister { double f64=1.6; uint32_t u32=0; };
-struct Context { PPCRegister r3, f1; };
+struct Context { PPCRegister r3, f1; uint32_t last_indirect_target=0; };
+bool CrashTestGuestAbortDue() { return false; }
+namespace rex::ppc {
+using GuestFunction = void (*)(Context&, uint8_t*);
+GuestFunction ResolveFunction(uint32_t) { return +[](Context&, uint8_t*) {}; }
+}
 #define REX_FUNC(name) void name(Context& ctx, uint8_t* base)
 void KeyboardSteerApproach(PPCRegister&); void KeyboardSteerRise(PPCRegister&); void KeyboardSteerFall(PPCRegister&);
 int chosen=0; double result=0; bool local_seen=false;

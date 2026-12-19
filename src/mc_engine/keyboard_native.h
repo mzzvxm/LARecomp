@@ -68,6 +68,7 @@
 
 #include "mc_engine/input/input_state.h"
 #include "mc_engine/input/kbm_input.h"
+#include "mc_engine/ui/shortcut_lookup.h"
 #include "gpu/pause_world_fx.h"
 
 // Before `lis r30` at 0x82614CFC: the end of the keystroke poll, reached on every
@@ -118,6 +119,14 @@ mcla::gpu::gbuffer::MenuState CurrentMenuState();
 // The button goes in through the game's own menu mapper (EnsureNavKeys binds an always-live entry per button), so it is exactly the pad button's press. Two calls before the same
 // poll are one press, and presses in consecutive polls merge into one held press: leave a poll between them (menu_mouse_core.h PressPacer). Any thread.
 void PressMenuKey(larecomp::kbm::MenuKey key);
+// Release the input that opened a key-capture prompt before it takes events.
+void ReleaseKeysForCapture();
+// A recognized host key is usable only if the game has a scancode for it.
+bool KeyHasGameScancode(int key);
+// A plain key reserved by a UI shortcut cannot reach the game's key mapper.
+bool KeyIsUiShortcut(int key);
+// Apply legacy camera settings at normal startup, before settings pages open.
+void PrepareCameraBindings();
 
 // What the settings say about a key that just went down, for the active-device rules (input_state.h KeyRole): ExtraButton for a host key of an
 // extra_button_* setting (the pad's paddles: the key is a pad button, the keyboard feed does not pass it on as a key), Bound for a key that a kb_ui_* / kb_drive_* binding

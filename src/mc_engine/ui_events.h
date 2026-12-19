@@ -22,6 +22,7 @@
 
 #include <rex/input_keys.h>
 #include <rex/ui/ui_event.h>
+#include "mc_engine/menus/keyboard_capture.h"
 
 namespace larecomp::uievents {
 
@@ -68,6 +69,7 @@ inline Table<FocusHandler>& Focuses() {
   static Table<FocusHandler>* table = new Table<FocusHandler>();
   return *table;
 }
+inline thread_local bool capture_delivery = false;
 
 }  // namespace detail
 
@@ -75,12 +77,56 @@ inline Table<FocusHandler>& Focuses() {
 inline bool AddInputHandler(InputHandler fn) { return detail::Inputs().Add(fn); }
 inline bool AddWindowHandler(WindowHandler fn) { return detail::Windows().Add(fn); }
 inline bool AddFocusHandler(FocusHandler fn) { return detail::Focuses().Add(fn); }
+inline bool IsCaptureDelivery() { return detail::capture_delivery; }
 
 // UI thread, from LarecompApp's IUIEventListener.
 inline void DispatchInput(rex::InputEvent& event) {
+  // Give a binding capture first refusal, before the game's mouse and key
+  // listeners or SDK shortcuts see the same press.
+  using Type = rex::InputEvent::Type;
+  auto& gate = keyboard_menu::capture_gate();
+  int id = 0;
+  bool down = false;
+  bool pulse = false;
+  bool capture_delivery = false;
+  switch (event.type) {
+    case Type::kKeyDown: id = int(event.key); down = true; break;
+    case Type::kKeyUp: id = int(event.key); break;
+    case Type::kButtonDown:
+    case Type::kButtonUp:
+      down = event.type == Type::kButtonDown;
+      switch (event.button) {
+        case rex::MouseButton::kLeft: id = 1; break;
+        case rex::MouseButton::kRight: id = 2; break;
+        case rex::MouseButton::kMiddle: id = 4; break;
+        case rex::MouseButton::kX1: id = 5; break;
+        case rex::MouseButton::kX2: id = 6; break;
+        default: break;
+      }
+      break;
+    case Type::kWheel:
+      if (event.scroll_y != 0) { id = event.scroll_y > 0 ? 7 : 10; down = true; pulse = true; }
+      break;
+    default: break;
+  }
+  if (id) {
+    const bool consumed = gate.event(id, down, event.repeat);
+    if (pulse) gate.event(id, false, false);
+    if (consumed) {
+      event.handled = true;
+      // A left click may select the capture prompt's own controls. The
+      // keyboard latch skips handled input; menu_mouse performs its normal
+      // hit test and can send the form its synthetic accept.
+      if (id != 1) return;
+      capture_delivery = true;
+    }
+  }
+  const bool previous_capture_delivery = detail::capture_delivery;
+  detail::capture_delivery = capture_delivery;
   auto& table = detail::Inputs();
   const int n = table.count.load(std::memory_order_acquire);
   for (int i = 0; i < n; ++i) table.slots[size_t(i)](event);
+  detail::capture_delivery = previous_capture_delivery;
 }
 inline void DispatchWindow(const rex::ui::UIEvent& event) {
   auto& table = detail::Windows();
@@ -88,6 +134,7 @@ inline void DispatchWindow(const rex::ui::UIEvent& event) {
   for (int i = 0; i < n; ++i) table.slots[size_t(i)](event);
 }
 inline void DispatchFocus(bool focused) {
+  if (!focused) keyboard_menu::capture_gate().focus_lost();
   auto& table = detail::Focuses();
   const int n = table.count.load(std::memory_order_acquire);
   for (int i = 0; i < n; ++i) table.slots[size_t(i)](focused);

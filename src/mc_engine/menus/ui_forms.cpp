@@ -55,7 +55,6 @@ constexpr uint32_t kFormSize = 992;
 // its prompt strip -- prompt_edit + prompt_back, a static table the game fills
 // at boot.
 constexpr uint32_t kOptionsDescKey     = 0x82098BB0;
-constexpr uint32_t kOptionsHeaderCap   = 1;
 constexpr uint32_t kOptionsPrompts     = 0x829071FC;
 constexpr uint32_t kOptionsPromptCount = 2;
 
@@ -95,8 +94,8 @@ struct Entry {
     uint32_t form = 0;
     FormHandler handler;
 };
-// The pause menu makes one form per menu, on first open: 30 with the restart prompt, 39 with the hidden DEBUG
-// menu's hub and eight pages, and up to 4 more for a page built again (pause_menu.cpp kMaxFormRebuilds).
+// The pause menu makes one form per menu on first open, plus the keyboard page
+// and dialog, and up to 4 more for rebuilt pages (pause_menu.cpp kMaxFormRebuilds).
 constexpr int kMaxForms = 48;
 Entry g_forms[kMaxForms];  // guest thread only
 int g_form_count = 0;
@@ -219,10 +218,10 @@ void CheckContext(const PPCContext& ctx) {
 }  // namespace
 
 uint32_t CreateListForm(const char* title_key, const char* desc_key, int rows,
-                        const FormHandler& handler) {
+                        const FormHandler& handler, int columns) {
     uint8_t* base = Base();
     const uint32_t options = OptionsForm();
-    if (!base || !options || rows <= 0 || g_form_count >= kMaxForms) {
+    if (!base || !options || rows <= 0 || columns <= 0 || columns > 4 || g_form_count >= kMaxForms) {
         MC_WARN("[ui-forms] cannot create form '{}': options=0x{:08X} rows={} forms={}",
                 title_key, options, rows, g_form_count);
         return 0;
@@ -237,7 +236,7 @@ uint32_t CreateListForm(const char* title_key, const char* desc_key, int rows,
     if (!form) return 0;
     std::memset(base + form, 0, kFormSize);
     larecomp::guest::Call<uint32_t>(__imp__rex_sub_82654318, form, name, desc,
-                                            uint32_t(rows), kOptionsHeaderCap, kOptionsPrompts,
+                                            uint32_t(rows), uint32_t(columns), kOptionsPrompts,
                                             kOptionsPromptCount);
 
     // What OPTIONS' tune file gave it at boot (vfunc+0xC parses Template, Icon,
@@ -254,6 +253,19 @@ uint32_t CreateListForm(const char* title_key, const char* desc_key, int rows,
             title_key, form, rows, base[form + kFormTemplate], R32(form + kFormIcon),
             R32(form + kFormCameraIndex), registered ? "" : " (NOT registered with mcMainForm)");
     return form;
+}
+
+bool SetFormTable(uint32_t form, uint32_t source, const char* header_key, int columns) {
+    if (!Plausible(form) || !Plausible(source) || !header_key || columns <= 0 || columns > 4) return false;
+    const uint32_t list = form + kFormList;
+    const uint32_t headers = R32(list + 208);
+    if (!Plausible(headers) || R16(list + 214) < columns) return false;
+    const uint32_t name = NewGuestString(header_key);
+    if (!name) return false;
+    for (int i = 0; i < columns; ++i) W32(headers + uint32_t(i * 4), name);
+    W16(list + 212, uint16_t(columns));
+    W32(list + 192, source);
+    return true;
 }
 
 bool AddFormRow(uint32_t form, uint32_t row) {
@@ -289,6 +301,16 @@ int FormScroll(uint32_t form) {
 // whole menu fading out and back in.
 void RefreshFormList(uint32_t form) {
     if (FormIsOpen(form)) VCall(form + kFormList, kVfRender);
+}
+
+bool SetFormRowCount(uint32_t form, int count) {
+    if (!Plausible(form) || count < 0 || count > R16(form + kFormList + kListCap)) return false;
+    W16(form + kFormList + kListCount, uint16_t(count));
+    return true;
+}
+
+void RefreshFormDescription(uint32_t form) {
+    if (FormIsOpen(form)) VCall(form + 496, 0xB0);
 }
 
 void OpenForm(uint32_t form, uint32_t from) {
@@ -386,12 +408,15 @@ extern "C" REX_FUNC(rex_sub_826537D0) {
 #else  // REXGLUE_HAS_XEO3_TARGET
 
 namespace larecomp::ui {
-uint32_t CreateListForm(const char*, const char*, int, const FormHandler&) { return 0; }
+uint32_t CreateListForm(const char*, const char*, int, const FormHandler&, int) { return 0; }
 bool AddFormRow(uint32_t, uint32_t) { return false; }
+bool SetFormTable(uint32_t, uint32_t, const char*, int) { return false; }
 uint32_t FormList(uint32_t) { return 0; }
 int FormSelectedRow(uint32_t) { return -1; }
 int FormScroll(uint32_t) { return 0; }
 void RefreshFormList(uint32_t) {}
+bool SetFormRowCount(uint32_t, int) { return false; }
+void RefreshFormDescription(uint32_t) {}
 void OpenForm(uint32_t, uint32_t) {}
 void CloseForm(uint32_t) {}
 bool FormIsOpen(uint32_t) { return false; }

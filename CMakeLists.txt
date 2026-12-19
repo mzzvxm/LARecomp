@@ -1234,10 +1234,34 @@ target_include_directories(larecomp_config_save_test PRIVATE src src/mc_engine)
 add_executable(larecomp_kbm_input_test EXCLUDE_FROM_ALL
     src/mc_engine/input/kbm_input_test.cpp)
 target_include_directories(larecomp_kbm_input_test PRIVATE src src/mc_engine)
+# Keyboard page decisions and native-form callbacks, without a game process.
+add_executable(larecomp_keyboard_menu_test EXCLUDE_FROM_ALL
+    src/mc_engine/menus/keyboard_menu_test.cpp)
+target_include_directories(larecomp_keyboard_menu_test PRIVATE src)
+add_executable(larecomp_keyboard_menu_native_test EXCLUDE_FROM_ALL
+    src/mc_engine/menus/keyboard_menu_native_test.cpp)
+target_include_directories(larecomp_keyboard_menu_native_test PRIVATE src)
+add_executable(larecomp_keyboard_availability_test EXCLUDE_FROM_ALL
+    src/settings_ui/keyboard_availability_test.cpp)
+target_include_directories(larecomp_keyboard_availability_test PRIVATE src)
+add_executable(larecomp_keyboard_capture_stress_test EXCLUDE_FROM_ALL
+    src/mc_engine/menus/keyboard_capture_stress_test.cpp)
+target_include_directories(larecomp_keyboard_capture_stress_test PRIVATE src)
+add_executable(larecomp_catalog_startup_test EXCLUDE_FROM_ALL
+    src/settings_ui/catalog_startup_test.cpp)
+target_include_directories(larecomp_catalog_startup_test PRIVATE src)
 find_package(Threads)
 if(Threads_FOUND)
     target_link_libraries(larecomp_kbm_input_test PRIVATE Threads::Threads)
+    target_link_libraries(larecomp_keyboard_menu_native_test PRIVATE Threads::Threads)
+    target_link_libraries(larecomp_keyboard_capture_stress_test PRIVATE Threads::Threads)
+    target_link_libraries(larecomp_catalog_startup_test PRIVATE Threads::Threads)
 endif()
+enable_testing()
+add_test(NAME keyboard_capture_stress COMMAND larecomp_keyboard_capture_stress_test)
+foreach(case busy timeout refused)
+    add_test(NAME catalog_startup_${case} COMMAND larecomp_catalog_startup_test ${case})
+endforeach()
 # Mouse look and keyboard steering's pure part (src/mc_engine/input/mouse_look_core.h, header only: the raw delta sum, the relative-mode gate, the look angles and their return behind
 # the car, the steering ramp, the sensitivity rule) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_mouse_look_test, then run <build dir>/larecomp_mouse_look_test (exit 0 = passed).
@@ -1602,6 +1626,12 @@ else()
     target_compile_features(larecomp_settings_ui_test PRIVATE cxx_std_23)
     target_include_directories(larecomp_settings_ui_test PRIVATE src)
     target_link_libraries(larecomp_settings_ui_test PRIVATE larecomp_tomlplusplus)
+
+    add_executable(larecomp_keyboard_capture_events_test EXCLUDE_FROM_ALL
+        src/mc_engine/menus/keyboard_capture_events_test.cpp)
+    target_include_directories(larecomp_keyboard_capture_events_test PRIVATE src)
+    target_link_libraries(larecomp_keyboard_capture_events_test PRIVATE rex::sdk)
+    rexglue_link_host_allocator(larecomp_keyboard_capture_events_test)
 
     # Exercise the actual debug-page rows through the settings catalog exporter.
     add_executable(larecomp_debug_renderer_catalog_test EXCLUDE_FROM_ALL
