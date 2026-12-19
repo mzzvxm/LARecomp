@@ -82,6 +82,14 @@ int main() {
               stat((dir / "identity_master.key.bak").c_str(), &backup) == 0 &&
               (primary.st_mode & 0777) == 0600 && (backup.st_mode & 0777) == 0600,
           "signing key and backup are owner-only");
+    const fs::path link_dir = dir / "symlink";
+    fs::create_directories(link_dir);
+    fs::create_symlink(link_dir / "missing", link_dir / "identity_master.key");
+    id::RegistryConfig symlink_config = config;
+    symlink_config.dir = link_dir.string() + "/";
+    id::Registry symlink_registry;
+    check(!symlink_registry.Open(symlink_config, &error),
+          "refuse a dangling symlink signing key");
 #endif
     fs::remove_all(dir);
     std::printf("identity registry limits: %d failure(s)\n", failures);
