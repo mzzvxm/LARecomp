@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <utility>
@@ -11,8 +12,64 @@ enum class AcquireResult : uint8_t { kAcquired, kUnavailable, kFailed };
 enum class PresentTopology : uint8_t { kUnknown, kSameAdapter, kCrossAdapter };
 enum class PresentPath : uint8_t { kDefault, kDxgiNowait, kVulkanTryAcquire, kD3D12Xell };
 
-constexpr bool CanSchedulePresents(bool capture, bool fsr, bool dlss, bool xess_proxy, bool xell_blocks) {
-  return capture && !fsr && !dlss && !xess_proxy && !xell_blocks;
+class PresentPacingAvailability {
+ public:
+  using Clock = std::chrono::steady_clock;
+  enum class Event { kPresented, kSkipped, kNoSurface };
+
+  // Only the render thread records events; the game thread reads Presenting().
+  void Reset() {
+    missing_since_ = {};
+    missing_ = false;
+    presenting_.store(true, std::memory_order_release);
+  }
+  void Record(bool guest, Event event, Clock::time_point now) {
+    if (!guest) return;
+    if (event == Event::kPresented) {
+      missing_ = false;
+      presenting_.store(true, std::memory_order_release);
+    } else if (event == Event::kNoSurface) {
+      missing_ = false;
+      presenting_.store(false, std::memory_order_release);
+    } else {
+      if (!missing_) {
+        missing_since_ = now;
+        missing_ = true;
+      }
+      if (now - missing_since_ >= std::chrono::milliseconds(100))
+        presenting_.store(false, std::memory_order_release);
+    }
+  }
+  bool Presenting() const { return presenting_.load(std::memory_order_acquire); }
+
+ private:
+  Clock::time_point missing_since_{};
+  bool missing_ = false;
+  std::atomic<bool> presenting_{true};
+};
+
+// A return before scheduling a guest present records a skipped frame by default.
+class PresentPacingAttempt {
+ public:
+  PresentPacingAttempt(PresentPacingAvailability& state, bool guest) : state_(state), guest_(guest) {}
+  PresentPacingAttempt(const PresentPacingAttempt&) = delete;
+  PresentPacingAttempt& operator=(const PresentPacingAttempt&) = delete;
+  ~PresentPacingAttempt() {
+    if (pending_) state_.Record(guest_, event_, PresentPacingAvailability::Clock::now());
+  }
+  void NoSurface() { event_ = PresentPacingAvailability::Event::kNoSurface; }
+  void Done() { pending_ = false; }
+
+ private:
+  PresentPacingAvailability& state_;
+  bool guest_;
+  bool pending_ = true;
+  PresentPacingAvailability::Event event_ = PresentPacingAvailability::Event::kSkipped;
+};
+
+constexpr bool CanSchedulePresents(bool capture, bool fsr, bool dlss, bool xess_proxy, bool xell_blocks,
+                                   bool presenting) {
+  return capture && presenting && !fsr && !dlss && !xess_proxy && !xell_blocks;
 }
 
 constexpr bool WaitForXellBeforeGeneration(bool enabled, bool blocks, bool handover_paced) {

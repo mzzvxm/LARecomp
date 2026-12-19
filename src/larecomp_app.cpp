@@ -22,9 +22,9 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include <thread>
 
 #include <rex/app/app.h>
+#include <SDL3/SDL_video.h>
 #if defined(__linux__)
 #include <rex/kernel/runtime_settings.h>
-#include <SDL3/SDL_video.h>
 #endif
 #include <rex/kernel/title_paths.h>
 #include <rex/kernel/title_runtime.h>
@@ -1576,7 +1576,26 @@ void LarecompApp::OnRun() {
   if (!rex::app::IsShutdownRequested()) {
     const auto paths = CurrentPaths();
     machine_facts_.Tick(&paths);
+    bool minimize_test_started = false;
+    bool minimize_test_restored = false;
+    std::chrono::steady_clock::time_point minimize_test_at;
     while (RunFrame()) {
+      if (ls::frame_cap_minimize_test.Get() == 2 && !minimize_test_restored) {
+        const auto window = GetUI().GetNativeWindow();
+        if (window && window->sdl) {
+          auto* sdl = static_cast<SDL_Window*>(window->sdl);
+          const auto now = std::chrono::steady_clock::now();
+          const auto clock_us = std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count();
+          if (!minimize_test_started) {
+            minimize_test_started = true;
+            minimize_test_at = now;
+            LARECOMP_APP_INFO("[frame-cap test] minimize clock_us={} success={}", clock_us, SDL_MinimizeWindow(sdl));
+          } else if (now - minimize_test_at >= std::chrono::seconds(5)) {
+            minimize_test_restored = true;
+            LARECOMP_APP_INFO("[frame-cap test] restore clock_us={} success={}", clock_us, SDL_RestoreWindow(sdl));
+          }
+        }
+      }
 #if defined(LARECOMP_HAS_GPU) && defined(__linux__)
       const auto window = GetUI().GetNativeWindow();
       mcla::gpu::SetFrameGenerationWindowHidden(window && window->sdl &&

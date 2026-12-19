@@ -41,6 +41,9 @@ class PerformanceSettings final : public rex::SettingOwner {
   REX_SETTING(bool, frame_limit_spin, true, "Hit the frame-limit deadline with a PAUSE spin. Off restores the sleep-then-yield wait, "
     "which gives the core back instead of burning it.", rex::kDebugOnly);
 
+  REX_SETTING(i32, frame_cap_minimize_test, 0, "Frame cap test: select 1 or 2 at startup to record frame times; 2 also minimizes the window for five seconds once.",
+    rex::Range{0, 2}, rex::kDebugOnly);
+
   REX_SETTING(bool, frame_pacing_recovery, true, "Keep the previous frame's deadline wait out of frame pacing feedback.", rex::kDebugOnly);
 
   REX_SETTING(bool, xell_owns_pacing, false, "Let XeLL control frame pacing and the FPS limit instead of the game.", rex::kDebugOnly);
@@ -282,6 +285,7 @@ constinit inline auto& fence_spin_throttle = g_performance.fence_spin_throttle;
 constinit inline auto& fma_float_fast = g_performance.fma_float_fast;
 constinit inline auto& fps_limit = g_performance.fps_limit;
 constinit inline auto& frame_limit_spin = g_performance.frame_limit_spin;
+constinit inline auto& frame_cap_minimize_test = g_performance.frame_cap_minimize_test;
 constinit inline auto& frame_pacing = g_performance.frame_pacing;
 constinit inline auto& frame_pacing_recovery = g_performance.frame_pacing_recovery;
 constinit inline auto& xell_owns_pacing = g_performance.xell_owns_pacing;

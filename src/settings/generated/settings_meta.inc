@@ -97,6 +97,7 @@
 {"fov_1p_scale", "MCLA/Camera"},
 {"fov_3p_scale", "MCLA/Camera"},
 {"fps_limit", "MCLA/Performance"},
+{"frame_cap_minimize_test", "MCLA/Performance"},
 {"frame_limit_spin", "MCLA/Performance"},
 {"frame_pacing", "MCLA/Performance"},
 {"frame_pacing_recovery", "MCLA/Performance"},

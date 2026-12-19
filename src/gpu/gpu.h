@@ -208,9 +208,8 @@ void SetNextPresentUpdate(uint64_t seq);
 // (mc_engine/cinematic/capture_mode.h: the update the frame shows, and whether it is a frame of the capture take; the hand-over of the
 // frame stamped it). Guest render thread, inside D3DDevice_Swap before OnGuestSwap. 0 = none.
 void SetNextPresentTag(uint64_t tag);
-// Whether presents are held to their targets: the renderer runs (Startup
-// succeeded) without mcla_gpu_vsync and without frame generation, on Windows.
-// Any thread.
+// Whether the renderer can hold guest presents to their targets, including
+// presentation availability and frame generation ownership. Any thread.
 bool SchedulesPresents();
 // Apply the Windows NVIDIA Vulkan present ceiling to an existing rendered-frame limit. Any thread.
 int32_t LimitFrameRateForComposedPresents(int32_t limit);
