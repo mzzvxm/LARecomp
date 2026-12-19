@@ -580,8 +580,9 @@ void ShaderChecks() {
     int disagree = 0;
     for (int i = 0; i < 100000; ++i) {
       const gb::Vec3 a = agree_rng.Direction(), b = agree_rng.Direction();
-      const bool shader = hlsl_shim::AoGbAgrees(hlsl_shim::float3(a.x, a.y, a.z), hlsl_shim::float3(b.x, b.y, b.z));
-      if (shader != ag::NormalsAgree(a, b)) ++disagree;
+      const float cosine = i % 4 == 0 ? ag::kAgreeCos : agree_rng.Range(-1.0f, 1.0f);
+      const bool shader = hlsl_shim::AoGbAgrees(hlsl_shim::float3(a.x, a.y, a.z), hlsl_shim::float3(b.x, b.y, b.z), cosine);
+      if (shader != ag::NormalsAgree(a, b, cosine)) ++disagree;
     }
     Check(disagree == 0, Num("ao_gbuffer_normal.hlsli AoGbAgrees is the twin's rule (%.0f of 100000 differ)", disagree));
   }
@@ -611,6 +612,89 @@ void ShaderChecks() {
   }
   Check(different == 0, Num("ao_gbuffer_normal.hlsli AoGbViewNormal takes the same pixels as the twin (%.0f of %.0f differ)", different, compared));
   Check(worst < 0.001, Num("... and gives the same normal (worst %.5f degrees)", worst));
+}
+
+// ---------------------------------------------------------------------------
+// the whole choice of the normal pass, as the shader's text makes it (ao_normal_ps.hlsl calls AoGbChooseNormal and nothing else of the choice)
+// ---------------------------------------------------------------------------
+hlsl_shim::float3 H3(gb::Vec3 v) { return hlsl_shim::float3(v.x, v.y, v.z); }
+gb::Vec3 G3(hlsl_shim::float3 v) { return {v.x, v.y, v.z}; }
+
+// What the shader text gives a pixel: the .hlsli's function itself, compiled as C++.
+gb::Vec3 ShaderChoice(bool sky, bool border, gb::Vec2 rt1, gb::Vec3 pc, const ag::Rows& rows, gb::Vec3 depth_normal, float cosine) {
+  return G3(hlsl_shim::AoGbChooseNormal(sky, border, hlsl_shim::float2(rt1.x, rt1.y), H3(pc), hlsl_shim::float3(rows.x[0], rows.x[1], rows.x[2]),
+                                        hlsl_shim::float3(rows.y[0], rows.y[1], rows.y[2]), hlsl_shim::float3(rows.z[0], rows.z[1], rows.z[2]), H3(depth_normal), cosine));
+}
+
+void ChooseChecks() {
+  const Lens lens;
+  const ag::Rows rows;  // identity: view space is the world's
+  const auto depth = [&](int px, int py) {
+    const gb::Vec3 d = ViewPos(lens, px + 0.5f, py + 0.5f, 1.0f);
+    return 6.0f / d.z;
+  };
+  const gb::Vec3 pane = DepthNormal(lens, depth, 300, 200);
+  const gb::Vec3 pc = ViewPos(lens, 300.5f, 200.5f, depth(300, 200));
+  const gb::Vec2 floor_texel = gb::Rt1Load(gb::Rt1Pack({0, 1, 0}));
+  const gb::Vec2 own_texel = gb::Rt1Load(gb::Rt1Pack({0, 0, -1}));
+  const gb::Vec3 turned30 = gb::Normalize({std::sin(0.5236f), 0.0f, -std::cos(0.5236f)});
+  const gb::Vec2 mapped_texel = gb::Rt1Load(gb::Rt1Pack(turned30));
+  const float cosine = ag::kAgreeCos;
+  const gb::Vec3 up{0.0f, 0.0f, -1.0f};
+
+  // the sky: nothing is read, whatever the texel and the depth's normal hold
+  Check(AngleDegrees(ShaderChoice(true, false, floor_texel, pc, rows, pane, cosine), up) < 0.001, "the shader's choice: the sky gets (0, 0, -1) whatever its texel holds");
+  Check(AngleDegrees(ShaderChoice(true, true, mapped_texel, pc, rows, {0.0f, 1.0f, 0.0f}, cosine), up) < 0.001, "... on the edge too, and whatever the depth's normal is");
+  // the pane: the floor behind it is not its surface; the shader takes the depth's normal
+  Check(AngleDegrees(ShaderChoice(false, false, floor_texel, pc, rows, pane, cosine), pane) < 0.001, "the shader's choice: a pane over a floor takes the depth's normal (the floor's is refused)");
+  // agreeing
+  Check(AngleDegrees(ShaderChoice(false, false, mapped_texel, pc, rows, pane, cosine), turned30) < 0.01, "the shader's choice: a normal 30 degrees from the depth's is the plane's");
+  Check(AngleDegrees(ShaderChoice(false, false, own_texel, pc, rows, pane, cosine), up) < 0.01, "the shader's choice: the surface's own normal is the plane's");
+  // the cosine decides: the same texel is refused at 0.9 (30 degrees is cosine 0.866) and kept at 0.85, and -1 keeps every normal the plane has
+  Check(AngleDegrees(ShaderChoice(false, false, mapped_texel, pc, rows, pane, 0.9f), pane) < 0.001, "the shader's choice: a stricter cosine (0.9) refuses a normal 30 degrees away");
+  Check(AngleDegrees(ShaderChoice(false, false, mapped_texel, pc, rows, pane, 0.85f), turned30) < 0.01, "... 0.85 keeps it");
+  // the floor's normal as the plane gives it (a normal that faces across the view is turned a little towards the camera: kMinFacing)
+  const gb::Vec3 floor_view = ag::PickViewNormal(floor_texel, pc, rows).normal;
+  Check(AngleDegrees(ShaderChoice(false, false, floor_texel, pc, rows, pane, -1.0f), floor_view) < 0.001, "... and -1 keeps the floor's too (the choice as it was before the check)");
+  // no data: the depth's
+  Check(AngleDegrees(ShaderChoice(false, false, {0.0f, 0.0f}, pc, rows, pane, cosine), pane) < 0.001, "the shader's choice: a texel with no data takes the depth's normal");
+  // the image's edge: the depth's normal there is the placeholder, so a normal of the plane is kept without the check, and a texel with no data still takes the depth's
+  Check(AngleDegrees(ShaderChoice(false, true, floor_texel, pc, rows, {0.0f, 0.0f, -1.0f}, cosine), floor_view) < 0.001, "the shader's choice: on the image's edge the plane's normal is kept against the placeholder");
+  Check(AngleDegrees(ShaderChoice(false, true, {0.0f, 0.0f}, pc, rows, {0.0f, 0.0f, -1.0f}, cosine), up) < 0.001, "... a texel with no data on the edge takes the depth's");
+  Check(AngleDegrees(ShaderChoice(false, false, floor_texel, pc, rows, {0.0f, 0.0f, -1.0f}, cosine), up) < 0.001, "... and inside the image the same floor is refused");
+  // which pixels are on the edge
+  Check(hlsl_shim::AoGbOnBorder(0, 5, 100, 50) && hlsl_shim::AoGbOnBorder(5, 0, 100, 50) && hlsl_shim::AoGbOnBorder(99, 5, 100, 50) && hlsl_shim::AoGbOnBorder(5, 49, 100, 50) &&
+            !hlsl_shim::AoGbOnBorder(1, 1, 100, 50) && !hlsl_shim::AoGbOnBorder(98, 48, 100, 50),
+        "ao_gbuffer_normal.hlsli AoGbOnBorder: the outer ring of the image only");
+
+  // random: the shader's text against the twin, with and without sky and edge, at random cosines and with texels of every kind
+  Lcg rng;
+  int compared = 0, different = 0, sky_wrong = 0, kept = 0, refused = 0;
+  for (int i = 0; i < 100000; ++i) {
+    const Camera cam = MakeCamera(rng);
+    ag::Rows random_rows;
+    if (!ag::RowsFromViewInverse(cam.m, &random_rows)) continue;
+    const gb::Vec3 w = rng.Direction();
+    const gb::Vec3 position{rng.Range(-40.0f, 40.0f), rng.Range(-20.0f, 20.0f), rng.Range(1.0f, 200.0f)};
+    const gb::Vec2 load = rng.Next() < 0.08f ? gb::Vec2{0.0f, 0.0f} : gb::Rt1Load(gb::Rt1Pack(w));
+    // the depth's normal: a random direction, or near the plane's own (a surface and its depth agreeing)
+    gb::Vec3 from_depth = rng.Direction();
+    if (rng.Next() < 0.5f) {
+      from_depth = gb::Normalize(ag::ToView(w, random_rows) + rng.Direction() * rng.Range(0.0f, 0.8f));
+    }
+    const bool sky = rng.Next() < 0.1f, border = rng.Next() < 0.1f;
+    const float c = i % 3 == 0 ? ag::kAgreeCos : rng.Range(-1.0f, 1.0f);
+    bool from_plane = false;
+    const gb::Vec3 twin = ag::ChooseViewNormal(load, position, random_rows, from_depth, &from_plane, sky, border, c);
+    const gb::Vec3 shader = ShaderChoice(sky, border, load, position, random_rows, from_depth, c);
+    ++compared;
+    if (AngleDegrees(shader, twin) > 0.001) ++different;
+    if (sky && AngleDegrees(shader, up) > 0.001) ++sky_wrong;
+    if (!sky) (from_plane ? kept : refused)++;
+  }
+  Check(different == 0, Num("ao_gbuffer_normal.hlsli AoGbChooseNormal gives the twin's normal in every pixel (%.0f of %.0f differ)", different, compared));
+  Check(sky_wrong == 0, "... and (0, 0, -1) in every sky pixel");
+  Check(kept > 5000 && refused > 5000, Num("... with both outcomes well represented (%.0f from the plane, %.0f from the depth)", kept, refused));
 }
 
 // ---------------------------------------------------------------------------
@@ -810,6 +894,11 @@ void SourceChecks(const std::string& gpu) {
     Check(false, "the files of src/gpu could not be read (" + gpu + ")");
     return;
   }
+  std::string gb_normal_hlsli, screen_extract_h;
+  if (!Slurp(gpu + "/hlsl/ao_gbuffer_normal.hlsli", &gb_normal_hlsli) || !Slurp(gpu + "/screen_extract.h", &screen_extract_h)) {
+    Check(false, "ao_gbuffer_normal.hlsli or screen_extract.h could not be read (" + gpu + ")");
+    return;
+  }
   // the setting: debug-only, live, on by default
   std::string gi;
   Check(Slurp(gpu + "/gi_integration.cpp", &gi) &&
@@ -819,6 +908,10 @@ void SourceChecks(const std::string& gpu) {
   const setting_source::Info setting = setting_source::Find(gpu, cpp, "mcla_gpu_ao_gbuffer_normals");
   Check(setting.found && !setting_source::DefaultIsTrue(setting), "the setting mcla_gpu_ao_gbuffer_normals exists and defaults to false (2026-11-20: the G-buffer stays off by default until a feature that needs it lands; its cost)");
   Check(setting.debug_only && setting.live, "... it is debug-only and live");
+  const setting_source::Info agree = setting_source::Find(gpu, cpp, "mcla_gpu_ao_gbuffer_agree");
+  Check(agree.found && agree.default_text == "0.7" && agree.debug_only && agree.live && agree.has_range && agree.range_lo == -1.0 && agree.range_hi == 1.0,
+        "the setting mcla_gpu_ao_gbuffer_agree exists: debug-only, live, 0.7 by default (the rule's value, ao_gbuffer.h kAgreeCos), -1 to 1");
+  Check(std::fabs(std::stod(agree.default_text) - double(ag::kAgreeCos)) < 1e-6, "... and its default is the header's cosine");
   Check(Has(cpp, "larecomp::settings::mcla_gpu_ao_gbuffer_normals.Get()"), "ao.cpp reads the setting");
   // the ask
   Check(Has(cpp, "gbuffer::Consumer::kAmbientOcclusion") && Has(cpp, "gbuffer::Consumer::kBounceLight") && Has(cpp, "ao_gbuffer::PlanesWanted(") && Has(cpp, "ao_gbuffer::BouncePlanesWanted("),
@@ -860,7 +953,18 @@ void SourceChecks(const std::string& gpu) {
             Has(depth, "marked = g_push.slots2.w != 0u ? AoGbSetSource(marked, source_index) : marked;"),
         "the depth pass keeps the vehicle mark and writes the source index when asked");
   // the new pass and its registration
-  Check(Has(normal, "AoGbViewNormal(") && Has(normal, "AoNormalFromImage(") && Has(normal, "AoGbSourceOf("), "ao_normal_ps.hlsl: picks RT1's normal or the depth's, at the depth's source texel");
+  Check(Has(normal, "AoNormalFromImage(") && Has(normal, "AoGbSourceOf("), "ao_normal_ps.hlsl: reads RT1 and the depth's normal at the depth's source texel");
+  // the whole of the choice is the .hlsli's function, which the host test runs; the pass calls it with the sky flag, the edge, the texel, the pixel's position, the camera's rows, the depth's normal and the push block's cosine,
+  // and makes no part of the choice itself
+  Check(Has(normal, "const bool sky = tc >= kAoSky * 0.5f;") &&
+            Has(normal, "AoGbChooseNormal(sky, AoGbOnBorder(pixel.x, pixel.y, isize.x, isize.y), rt1, pc, g_push.lin.xyz, g_push.shape.xyz, g_push.light.xyz, depth_normal, g_push.lens.z)") &&
+            Has(normal, "rt1 = LoadRt1(source);") && Has(normal, "depth_normal = AoNormalFromImage(depth_slot, pixel, isize, tc, pc);"),
+        "ao_normal_ps.hlsl: gives the choice to AoGbChooseNormal (the function the host test runs) with its sky flag, its edge, its texel, its depth normal and the push block's cosine");
+  Check(Count(normal, "AoGbAgrees(") == 0 && Count(normal, "AoGbViewNormal(") == 0 && Count(normal, "return float4(GbOctEncode(float3(") == 0 && Count(normal, "normal = picked") == 0,
+        "ao_normal_ps.hlsl: no part of the choice (the agreement, the plane's pick, the sky's normal) is made in the pass itself");
+  Check(Has(gb_normal_hlsli, "if (picked.w > 0.5f && (border || AoGbAgrees(plane_normal, depth_normal, agree_cos)))"), "ao_gbuffer_normal.hlsli: AoGbChooseNormal asks the agreement of every plane normal inside the image");
+  Check(Has(screen_extract_h, "push.lens[2] = n.agree_cos;") && Has(cpp, "push.lens[2] = normals.agree_cos;") && Has(cpp, "out->agree_cos = float(std::clamp(larecomp::settings::mcla_gpu_ao_gbuffer_agree.Get(), -1.0, 1.0));"),
+        "the cosine reaches the pass in lens.z from both recorders, from the diagnostic setting");
   Check(Has(cmake, "larecomp_gpu_host_shader(ao_normal_ps ps_6_0 DEFINES AO_NORMAL_MS=0)") && Has(cmake, "larecomp_gpu_host_shader(ao_normal_ms_ps ps_6_0 SOURCE ao_normal_ps DEFINES AO_NORMAL_MS=1)"),
         "CMakeLists.txt builds the normal pass for one sample and for the host's MSAA level");
   Check(Has(cmake, "add_executable(larecomp_ao_gbuffer_test EXCLUDE_FROM_ALL ao_gbuffer_test.cpp)"), "CMakeLists.txt has this test's target");
@@ -907,6 +1011,7 @@ int main(int argc, char** argv) {
   PlaneChecks();
   PickChecks();
   PaneChecks();
+  ChooseChecks();
   DepthBitChecks();
   FacingChecks();
   ShaderChecks();
