@@ -52,13 +52,12 @@ const char* ClassWord(GpuClass cls) {
   return cls == GpuClass::kLow ? "low" : cls == GpuClass::kMid ? "mid" : "high";
 }
 
-Saved Make(GpuClass cls, bool known, const char* ao, const char* contact, const char* shafts, const char* bounce,
+Saved Make(GpuClass cls, bool known, const char* ao, const char* /*contact*/, const char* shafts, const char* bounce,
            const char* filter, bool bloom, const char* car_refl = "off") {
   Saved saved;
   saved.cls = cls;
   saved.class_known = known;
   saved.occlusion = ao;
-  saved.contact = contact;
   saved.shafts = shafts;
   saved.bounce = bounce;
   saved.filter = filter;
@@ -78,14 +77,13 @@ void TestTable() {
   };
   const Want want[] = {
       {Effect::kBounceLight, "bounce", "mcla_gpu_ssgi", "BOUNCE LIGHT"},
-      {Effect::kContactShadows, "contact", "mcla_gpu_contact_shadows", "CONTACT SHADOWS"},
       {Effect::kSunShafts, "shafts", "mcla_gpu_sun_shafts", "SUN SHAFTS"},
       {Effect::kAmbientOcclusion, "occlusion", "mcla_gpu_ao", "AMBIENT OCCLUSION"},
       {Effect::kShadowFilter, "filter", "mcla_gpu_shadow_filter", "SHADOW FILTER"},
       {Effect::kCarSelfRefl, "selfrefl", "mcla_gpu_car_selfrefl", "SELF-REFLECTIONS"},
       {Effect::kBloomFix, "bloom", "mcla_gpu_bloom_scale", "BLOOM FIX"},
   };
-  Check(kEffectCount == 7, "seven effects");
+  Check(kEffectCount == 6, "six effects");
   for (const Want& w : want) {
     const std::string name = w.choice;
     CheckEq(std::string(Info(w.effect).choice), w.choice, name + ": choice");
@@ -106,11 +104,12 @@ void TestTable() {
   }
   Check(ParseEffect("") == Effect::kBounceLight, "an empty choice is the bounce light");
   Check(ParseEffect("nonsense") == Effect::kBounceLight, "a text that is no choice is the bounce light");
+  Check(ParseEffect("contact") == Effect::kBounceLight, "the retired contact choice falls back to bounce");
+  Check(EffectOfCvar("mcla_gpu_contact_shadows") == Effect::kNone, "the retired contact setting is not a compare effect");
   Check(ParseEffect("BOUNCE") == Effect::kBounceLight, "a capitalised choice falls back to the bounce light");
   Check(EffectOfCvar("mcla_gpu_shadow_resolution") == Effect::kNone, "the shadow detail is not a compare effect");
   Check(EffectOfCvar("") == Effect::kNone, "an empty cvar name is no effect");
   // The names the owners use (gpu_class.h's table has the same cvar for the four that have an `auto`).
-  CheckEq(std::string(gc::CvarName(gc::Effect::kContactShadows)), std::string(Info(Effect::kContactShadows).cvar), "contact cvar agrees with gpu_class.h");
   CheckEq(std::string(gc::CvarName(gc::Effect::kSunShafts)), std::string(Info(Effect::kSunShafts).cvar), "shafts cvar agrees with gpu_class.h");
   CheckEq(std::string(gc::CvarName(gc::Effect::kSsgi)), std::string(Info(Effect::kBounceLight).cvar), "bounce cvar agrees with gpu_class.h");
   CheckEq(std::string(gc::CvarName(gc::Effect::kShadowFilter)), std::string(Info(Effect::kShadowFilter).cvar), "filter cvar agrees with gpu_class.h");
@@ -164,30 +163,16 @@ void TestStanding() {
       const Standing s = StandingOf(Effect::kAmbientOcclusion, Make(cls, true, text, "auto", "auto", "auto", "auto", true));
       Check(s.on == on && !s.blocked, "occlusion '" + word + "' on " + c);
     }
-    // The contact shadows and the sun shafts: `auto` is the class's cell (gpu_class.h): off, high, ultra.
-    for (const Effect effect : {Effect::kContactShadows, Effect::kSunShafts}) {
-      const std::string name = std::string(Info(effect).choice) + " " + c;
-      auto with = [&](const char* text) {
-        return effect == Effect::kContactShadows
-                   ? Make(cls, true, "ultra", text, "off", "off", "game", true)
-                   : Make(cls, true, "ultra", "off", text, "off", "game", true);
-      };
-      Check(StandingOf(effect, with("auto")).on == auto_on, name + ": auto");
-      Check(StandingOf(effect, with("off")).on == false, name + ": off");
-      // (the sun shafts' strengths are named, shafts_level.h; high and ultra are the contact shadows' levels, and the old low and
-      // high of the shafts are read as default)
-      Check(StandingOf(effect, with(effect == Effect::kContactShadows ? "high" : "default")).on == true, name + ": a level");
-      Check(StandingOf(effect, with(effect == Effect::kContactShadows ? "ultra" : "strong")).on == true, name + ": another level");
-      Check(StandingOf(effect, with(effect == Effect::kContactShadows ? "ULTRA" : "STRONG")).on == true, name + ": capitals are read as lower case");
-      Check(!StandingOf(effect, with("auto")).blocked, name + ": never blocked");
-    }
-    // The shafts and the contact shadows read a text they do not know as `auto`.
-    Check(StandingOf(Effect::kSunShafts, Make(cls, true, "ultra", "off", "hgih", "off", "game", true)).on == auto_on,
-          "shafts " + c + ": an unknown text counts as auto");
-    Check(StandingOf(Effect::kContactShadows, Make(cls, true, "ultra", "hgih", "off", "off", "game", true)).on == auto_on,
-          "contact " + c + ": an unknown text counts as auto");
-    Check(StandingOf(Effect::kContactShadows, Make(cls, true, "ultra", "low", "off", "off", "game", true)).on == auto_on,
-          "contact " + c + ": the low of an older larecomp.toml counts as auto");
+    // The sun shafts' named strengths and automatic choice.
+    auto shafts = [&](const char* text) {
+      return Make(cls, true, "ultra", "off", text, "off", "game", true);
+    };
+    Check(StandingOf(Effect::kSunShafts, shafts("auto")).on == auto_on, "shafts " + c + ": auto");
+    Check(!StandingOf(Effect::kSunShafts, shafts("off")).on, "shafts " + c + ": off");
+    for (const char* text : {"default", "strong", "STRONG"})
+      Check(StandingOf(Effect::kSunShafts, shafts(text)).on, "shafts " + c + ": named strength");
+    Check(!StandingOf(Effect::kSunShafts, shafts("auto")).blocked, "shafts " + c + ": never blocked");
+    Check(StandingOf(Effect::kSunShafts, shafts("hgih")).on == auto_on, "shafts " + c + ": unknown is auto");
     // The shadow filter: auto is the class's cell (game on Low, soft above), game, soft and pcss (the variant: on).
     Check(StandingOf(Effect::kShadowFilter, Make(cls, true, "off", "off", "off", "off", "auto", true)).on == auto_on,
           "filter " + c + ": auto");
@@ -225,7 +210,7 @@ void TestStanding() {
     const Standing none = StandingOf(Effect::kBounceLight, Make(cls, true, "off", "off", "off", "off", "game", true));
     Check(!none.on && none.blocked, "bounce " + c + ": off with the occlusion off is blocked too");
   }
-  // A class that is not known acts as Low for the shadow filter and the contact shadows (gpu_class::Known()).
+  // A class that is not known acts as Low for the shadow filter (gpu_class::Known()).
   Check(StandingOf(Effect::kShadowFilter, Make(GpuClass::kHigh, false, "off", "off", "off", "off", "auto", true)).on,
         "filter: auto uses PCSS before the probe");
   Check(!StandingOf(Effect::kShadowFilter, Make(GpuClass::kHigh, false, "off", "off", "off", "off", "game", true)).on,
@@ -295,8 +280,6 @@ void TestForcedOnText() {
   for (const GpuClass cls : kClasses) {
     const std::string c = ClassWord(cls);
     for (const bool known : {true, false}) {
-      const std::string on_text_contact(Info(Effect::kContactShadows).on_text);
-      Check(hp::Resolve(hp::Pass::kContact, cls, known, on_text_contact).level != hp::Level::kOff, "contact forced-on text is on " + c);
       Check(hp::Resolve(hp::Pass::kShafts, cls, known, std::string(Info(Effect::kSunShafts).on_text)).level != hp::Level::kOff,
             "shafts forced-on text is on " + c);
       // ... and a strength by its name (shafts_level.h), not an old value read as one and not a text read as auto.
@@ -311,7 +294,6 @@ void TestForcedOnText() {
     Check(sf::ModeFor(sf::ParseChoice(Info(Effect::kShadowFilter).on_text)) == sf::Mode::kSoft,
           "filter forced-on text is soft " + c);
     // And `off` is off for each of them (what a flip forces off is read as the word `off`).
-    Check(hp::Resolve(hp::Pass::kContact, cls, true, "off").level == hp::Level::kOff, "contact off is off");
     Check(hp::Resolve(hp::Pass::kShafts, cls, true, "off").level == hp::Level::kOff, "shafts off is off");
     Check(hp::Resolve(hp::Pass::kBounce, cls, true, "off").level == hp::Level::kOff, "bounce off is off");
     Check(hp::Resolve(hp::Pass::kOcclusion, cls, true, "off").level == hp::Level::kOff, "occlusion off is off");
@@ -361,7 +343,6 @@ void TestPress() {
 void TestLabel() {
   CheckEq(LabelText(Effect::kBounceLight, false, false), "BOUNCE LIGHT: OFF", "bounce light off");
   CheckEq(LabelText(Effect::kBounceLight, true, false), "BOUNCE LIGHT: ON", "bounce light on");
-  CheckEq(LabelText(Effect::kContactShadows, false, false), "CONTACT SHADOWS: OFF", "contact shadows off");
   CheckEq(LabelText(Effect::kSunShafts, true, false), "SUN SHAFTS: ON", "sun shafts on");
   CheckEq(LabelText(Effect::kAmbientOcclusion, false, false), "AMBIENT OCCLUSION: OFF", "occlusion off");
   CheckEq(LabelText(Effect::kShadowFilter, true, false), "SHADOW FILTER: ON", "shadow filter on");
@@ -371,11 +352,11 @@ void TestLabel() {
   CheckEq(LabelText(Effect::kBounceLight, false, true), "BOUNCE LIGHT NEEDS AMBIENT OCCLUSION", "blocked bounce light");
   CheckEq(LabelText(Effect::kNone, true, false), "", "no effect, no label");
   // The two parts the panel draws.
-  const Label on = LabelOf(Effect::kContactShadows, true, false);
-  CheckEq(on.name, "CONTACT SHADOWS", "label name");
+  const Label on = LabelOf(Effect::kSunShafts, true, false);
+  CheckEq(on.name, "SUN SHAFTS", "label name");
   CheckEq(on.state, "ON", "label state on");
   Check(on.good, "on is drawn in the good colour");
-  const Label off = LabelOf(Effect::kContactShadows, false, false);
+  const Label off = LabelOf(Effect::kSunShafts, false, false);
   CheckEq(off.state, "OFF", "label state off");
   Check(!off.good, "off is not drawn in the good colour");
   const Label blocked = LabelOf(Effect::kBounceLight, true, true);
@@ -386,26 +367,26 @@ void TestLabel() {
 
 // ---- how often, and how the label fades ------------------------------------------------------------------
 
-// The select key: the six effects in order, round to the first; the bloom fix and no effect go on to the first.
+// The select key: the five effects in order, round to the first; the bloom fix and no effect go on to the first.
 void TestSelect() {
-  const Effect order[] = {Effect::kBounceLight,      Effect::kContactShadows, Effect::kSunShafts,
+  const Effect order[] = {Effect::kBounceLight,      Effect::kSunShafts,
                           Effect::kAmbientOcclusion, Effect::kShadowFilter,   Effect::kCarSelfRefl};
-  Check(kSelectableCount == 6, "the select key walks six effects");
-  for (int i = 0; i < 6; ++i) {
-    const Effect next = order[(i + 1) % 6];
+  Check(kSelectableCount == 5, "the select key walks five effects");
+  for (int i = 0; i < 5; ++i) {
+    const Effect next = order[(i + 1) % 5];
     Check(NextEffect(order[i]) == next, "the effect after " + std::string(Info(order[i]).label));
   }
   Check(NextEffect(Effect::kBloomFix) == Effect::kBounceLight, "the bloom fix goes on to the bounce light");
   Check(NextEffect(Effect::kNone) == Effect::kBounceLight, "no effect goes on to the bounce light");
-  // Six presses are a full turn from wherever it starts.
-  for (int i = 0; i < 6; ++i) {
+  // Five presses are a full turn from wherever it starts.
+  for (int i = 0; i < 5; ++i) {
     Effect e = order[i];
-    for (int k = 0; k < 6; ++k) e = NextEffect(e);
-    Check(e == order[i], "six presses come back to " + std::string(Info(order[i]).label));
+    for (int k = 0; k < 5; ++k) e = NextEffect(e);
+    Check(e == order[i], "five presses come back to " + std::string(Info(order[i]).label));
   }
-  // The order of the list is the order of the six (the pause menu's old COMPARE KEY row): ParseEffect and Info agree.
-  for (int i = 0; i < 6; ++i) {
-    Check(static_cast<int>(order[i]) == i, "the effect list starts with the six in order");
+  // The order of the list is the order of the five (the pause menu's old COMPARE KEY row): ParseEffect and Info agree.
+  for (int i = 0; i < 5; ++i) {
+    Check(static_cast<int>(order[i]) == i, "the effect list starts with the five in order");
     Check(ParseEffect(Info(order[i]).choice) == order[i], "the choice word of " + std::string(Info(order[i]).label));
   }
   // The note: the effect with the prefix, and what the saved setting shows.

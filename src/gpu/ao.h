@@ -361,9 +361,9 @@
 //
 // Settings: mcla_gpu_ao (auto, off, high, ultra, rt; live; the pause menu's AMBIENT OCCLUSION row).
 // rtao_setting.h resolves Auto and supplies the screen-space quality for the RT level's fallback.
-// mcla_gpu_contact_shadows (auto, off, high, ultra; live; the CONTACT SHADOWS row; auto is off on an
-// integrated GPU, high on a discrete one with under 5.5 GiB, ultra on the rest; gpu_class.h) with the tuning cvars
-// mcla_gpu_contact_shadows_length / _strength / _thickness / _fade / _mask_gain / _view / _fast, and
+// mcla_gpu_contact_blockers selects the diagnostic screen-space blockers (off, Bend or the old march).
+// The contact pass also composes the player's car map, traced sun and under-vehicle terms. Its tuning cvars include
+// mcla_gpu_contact_shadows_length / _thickness / _fade / _mask_gain / _view / _fast, and
 // mcla_gpu_ao_intensity (light, default, strong, max; live; the AO INTENSITY row, grey while the
 // occlusion is off). An intensity is four numbers: strength, radius (in the game's world units,
 // about metres), power (the visibility's exponent) and direct (how much the sun-lit part is
@@ -1208,7 +1208,7 @@ class AmbientOcclusion {
 
   // Settings, read at the frame's start.
   Mode mode_ = Mode::kOff;
-  Mode contact_mode_ = Mode::kOff;    // mcla_gpu_contact_shadows, `auto` resolved for this GPU
+  Mode contact_mode_ = Mode::kOff;    // the contact composition's level, independent of the diagnostic blockers
   bool gi_test_ = false;              // mcla_gpu_ssgi_test (the debug override), shaders made
   Mode gi_mode_ = Mode::kOff;         // mcla_gpu_ssgi, `auto` resolved for this GPU (off until its pipelines are made)
   bool gi_active_ = false;            // the test or the setting is on, the occlusion is, the shaders exist

@@ -140,7 +140,7 @@ std::vector<std::string> Ids(const RuleView& row) {
 void Lighting(Fixture& f) {
     constexpr const char* class_rows[] = {
         "PM_RxGpuShadowFilter", "PM_RxGpuShadowDetail", "PM_RxGpuRoadRefl",
-        "PM_RxGpuContact", "PM_RxGpuSunShafts", "PM_RxGpuSsgi", "PM_RxGpuTrafficShadows", nullptr,
+        nullptr, "PM_RxGpuSunShafts", "PM_RxGpuSsgi", "PM_RxGpuTrafficShadows", nullptr,
         nullptr /* the occlusion: its AUTO is the class cell or `rt` (rtao_setting.h), held below with the other labels */,
         "PM_RxGpuHeadlights", "PM_RxGpuLightShadows", "PM_RxGpuVolumetrics", nullptr,
         "PM_RxGpuSsr", "PM_RxGpuNeonLight", "PM_RxGpuCarShadowMap",
@@ -189,10 +189,13 @@ void Lighting(Fixture& f) {
         for (bool api : flags) for (const auto contact : levels) {
             f.B("api.city_rt_shadows", api);
             f.S("mcla_gpu_contact_shadows", contact);
-            const auto resolved = gc::ResolveFor(cls, handheld, gc::Effect::kContactShadows, contact);
             const bool available = api && tier != gc::RtTier::kNone;
             const auto suffix = available ? "" : " (NO RT GPU)";
-            f.State("PM_RxGpuRtShadows", available && (resolved == "high" || resolved == "ultra"), suffix);
+            f.State("PM_RxGpuRtShadows", available, suffix);
+            f.S("mcla_gpu_ao", "off");
+            f.State("PM_RxGpuCarAoRt", tier != gc::RtTier::kNone,
+                    tier != gc::RtTier::kNone ? "" : " (NO RT GPU)",
+                    tier != gc::RtTier::kNone ? "" : "CAR AO RT");
             f.S("mcla_gpu_rt_shadows", "auto");
             f.Decodes("PM_RxGpuRtShadows", "off");
         }

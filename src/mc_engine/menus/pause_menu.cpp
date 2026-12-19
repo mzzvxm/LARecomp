@@ -1869,8 +1869,6 @@ const ItemDef kLightItems[] = {
                    kNativeTrafficShadowsVals, kQualityNames, 3)),
     NativeOnly(Str("PM_RxGpuCarShadowMap", "mcla_gpu_car_shadow_map", "PLAYER CAR SHADOWS: ",
                    kQualityVals, kQualityNames, 3)),
-    NativeOnly(Str("PM_RxGpuContact", "mcla_gpu_contact_shadows", "CONTACT SHADOWS: ",
-                   kQualityVals, kQualityNames, 3)),
     NativeOnly(Str("PM_RxGpuRtShadows", "mcla_gpu_rt_shadows", "SUN SHADOWS RT: ",
                    kQualityVals, kQualityNames, 3)),
     NativeOnly(Str("PM_RxGpuAo", "mcla_gpu_ao", "AMBIENT OCCLUSION / RT: ",
@@ -4238,6 +4236,11 @@ void PauseMenuRestartGame() {
 // that line to "auto". A value from the command line or the environment is not checked by the SDK: the renderer takes a word
 // that is no value as auto (gpu/host_plan.h), and the file is left alone (only a cvar the toml alone set is touched here).
 static void ResetDeadGraphicsWords() {
+    // The retired contact choice has no effect, including its formerly valid values.
+    if (const auto* contact = larecomp::cvar::GetFlagInfo("mcla_gpu_contact_shadows");
+        contact && contact->source == larecomp::cvar::Source::kConfig) {
+        larecomp::cvar::SetFlagByName("mcla_gpu_contact_shadows", contact->default_value);
+    }
     static const char* const kNames[] = {"mcla_gpu_ao", "mcla_gpu_contact_shadows", "mcla_gpu_ssgi",
                                          "mcla_gpu_car_selfrefl"};
     for (const char* name : kNames) {
