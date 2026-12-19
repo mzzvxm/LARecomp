@@ -162,6 +162,7 @@ std::atomic<uint64_t> g_press_seq{0};
 std::mutex g_gesture_mutex;
 mm::ButtonGestures g_gestures;
 mm::MenuSelector g_menu_selector;
+std::atomic<uint64_t> g_resolved_menu{0};
 
 uint64_t Pack(int32_t x, int32_t y) { return (uint64_t(uint32_t(x)) << 32) | uint32_t(y); }
 void Unpack(uint64_t v, int32_t* x, int32_t* y) {
@@ -173,8 +174,7 @@ uint64_t NowMs() {
     return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
-// Identity of the menu that owns a gesture. The published movie and active
-// menu pointers can be read on either thread; no guest memory is touched here.
+// The game thread publishes the form actually read, for the input thread.
 uint64_t MenuGestureContext() {
     if (!larecomp::keyboard::GameEntered() || !larecomp::keyboard::MenuScreenUp() ||
         larecomp::keyboard::PhoneScreenUp() || MapMouseWantsPointer()) return 0;
@@ -183,12 +183,21 @@ uint64_t MenuGestureContext() {
     if (!movie[0]) return 0;
     uint64_t id = 14695981039346656037ull;
     for (const unsigned char* p = reinterpret_cast<const unsigned char*>(movie); *p; ++p) id = (id ^ *p) * 1099511628211ull;
+    id = (id ^ g_resolved_menu.load(std::memory_order_acquire)) * 1099511628211ull;
+    return id ? id : 1;
+}
+
+// Candidate changes wake the reader even when the mouse is idle.
+uint64_t MenuSelectionHint() {
+    uint64_t id = MenuGestureContext();
+    if (!id) return 0;
+    char movie[48];
+    larecomp::keyboard::CurrentMovieName(movie, sizeof(movie));
     const auto choices = g_menu_selector.Select(std::strcmp(movie, "PAUSEMOVIE") == 0,
-        PauseMenuLastList(), PauseMenuLastUiMenu(),
-        PauseMenuLastListSeq(), PauseMenuLastUiMenuSeq());
-    const mm::MenuIdentity menu = choices.count ? choices.items[0] : mm::MenuIdentity{};
-    id = (id ^ menu.object) * 1099511628211ull;
-    id = (id ^ uint64_t(menu.list)) * 1099511628211ull;
+        PauseMenuLastList(), PauseMenuLastUiMenu(), PauseMenuLastListSeq(), PauseMenuLastUiMenuSeq());
+    for (int i = 0; i < choices.count; ++i) {
+        id = (id ^ ((uint64_t(choices.items[i].object) << 1) | uint64_t(choices.items[i].list))) * 1099511628211ull;
+    }
     return id ? id : 1;
 }
 
@@ -437,6 +446,7 @@ struct State {
     mm::PendingClick pending;
     mm::ClickPositionQueue click_positions;
     uint64_t input_context = 0;
+    uint64_t menu_hint = 0;
     mm::WalkWatch walk{8};
     mm::GarageTracker garage;          // which UIMenu is the garage's first menu (mm::GarageTracker)
     int walk_target = -1;
@@ -1192,8 +1202,14 @@ void ReadMenuRaw(const uint8_t* b, MenuView& view) {
 // and pop-ups by the one fitted to theirs (mm::GarageCardLayout, rms 0.06). Every other movie is a
 // clip-tree layout through the display state's scale and nothing else; a garage capture showed that this can be wrong. A plausible-looking list at the wrong place makes hover walk to the
 // wrong row and clicks land on no row at all. Until the layout is measured, those menus are fallback menus.
+void PublishResolvedMenu(const MenuView& view) {
+    const uint64_t id = view.kind == Kind::None ? 0 : (uint64_t(view.obj) << 1) | uint64_t(view.kind == Kind::List);
+    g_resolved_menu.store(id, std::memory_order_release);
+}
+
 void ReadMenu(const uint8_t* b, MenuView& view) {
     ReadMenuRaw(b, view);
+    PublishResolvedMenu(view);
     if (!view.rows_known || mm::LayoutTrusted(std::strcmp(view.movie, "PAUSEMOVIE") == 0 || view.garage != mm::GaragePage::None, larecomp::settings::menu_mouse_trust_layouts.Get())) return;
     const mm::RowBox& first = view.layout.rows[0];
     // In front of what each candidate lacked (the reading's notes can fill the line).
@@ -1595,6 +1611,9 @@ void Tick(uint8_t* b) {
     }
     g_menu_selector.Publish(PauseMenuTopOurList(), s.gave_up_obj);
     const uint64_t click_context = MenuGestureContext();
+    const uint64_t menu_hint = MenuSelectionHint();
+    const bool menu_changed = menu_hint != s.menu_hint;
+    s.menu_hint = menu_hint;
     mm::ButtonGestures::Clicks clicks;
     {
         std::lock_guard<std::mutex> lock(g_gesture_mutex);
@@ -1631,6 +1650,7 @@ void Tick(uint8_t* b) {
         s.reports_of_obj = 0;
         s.reported_movie[0] = 0;
         s.gave_up_obj = 0;
+        s.menu_hint = 0;
         return;
     }
 
@@ -1639,11 +1659,15 @@ void Tick(uint8_t* b) {
     const bool dump_new = larecomp::settings::menu_mouse_dump_new.Get();
     if (!dump) s.dump_armed = true;
     // With the new-menu dump on, every menu is read when it comes up, not only when the pointer does something.
-    const bool work = moved || left_clicks || s.click_positions.Pending() || s.wheel.HasStep() || s.pending.active || s.walk_target >= 0 || s.queued || (dump && s.dump_armed) || dump_new;
+    const bool work = menu_changed || moved || left_clicks || s.click_positions.Pending() || s.wheel.HasStep() || s.pending.active || s.walk_target >= 0 || s.queued || (dump && s.dump_armed) || dump_new;
     if (!work) return;
 
     MenuView view;
     ReadMenu(b, view);
+    if (click_context != MenuGestureContext()) {
+        ResetWork();
+        return;
+    }
     const mm::HudRect hud = HudNow(window_w, window_h);
     const bool reported = ReportMenu(view, hud);
 

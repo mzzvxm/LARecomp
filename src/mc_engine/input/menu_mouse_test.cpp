@@ -430,6 +430,8 @@ void TestClickOrDrag() {
     selected = selector.Select(false, 300, 400, 1, 2);
     CHECK(selected.count == 2 && selected.items[0].object == 400 && !selected.items[0].list);
     CHECK(selected.items[1].object == 300 && selected.items[1].list);
+    selected = selector.Select(false, 300, 400, 5, 5);
+    CHECK(selected.count == 2 && selected.items[0].object == 300 && selected.items[0].list);
     g.Down(Button::Left, 1, 1, 101); g.Up(Button::Left, 101);
     g.Cancel();
     CHECK(g.Consume(101).left == 0);  // cancellation also discards completed clicks
