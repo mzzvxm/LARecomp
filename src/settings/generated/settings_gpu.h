@@ -632,8 +632,6 @@ class GPUSettings final : public rex::SettingOwner {
   REX_SETTING(bool, mcla_gpu_contact_bend_precision, false, "Diagnostic: offset contact shadow samples for limited depth precision. Live.", rex::kDebugOnly);
   REX_SETTING(i32, mcla_gpu_contact_bend_view, 0, "Diagnostic: contact shadow view, 0 off, 1 depth edges, 2 wave index. Live.", rex::kDebugOnly, rex::Range{0, 2});
 
-  REX_SETTING(bool, mcla_gpu_contact_shadows_legacy, false, "Retired diagnostic: use mcla_gpu_contact_blockers to compare blocker methods. Live.", rex::kDebugOnly);
-
   REX_SETTING(i32, mcla_gpu_cabin_sun_shadow, 5, "Diagnostic: cockpit sun shadow. 0 keeps original visibility, 1 exempts the car from its own screen-space blockers, 2 exempts its shadow map, 3 exempts its car-only RT sun ray from its own body and tyres, 4 restores part of the combined sun loss, 5 exempts the car from its own contact shadow on all paths. Live.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_gpu_contact_shadows_car_map_march, false, "Diagnostic: with the player's car's own sun shadow map in the frame (car_shadow_map.h), the short march that "
@@ -674,13 +672,9 @@ class GPUSettings final : public rex::SettingOwner {
     "Look at mcla_gpu_contact_shadows_view 3 (white where lit) if shadows are darkened twice or not "
     "at all. Live.", rex::kDebugOnly, rex::Range{0.5, 4.0});
 
-  REX_SETTING(f64, mcla_gpu_contact_shadows_strength, 1.0, "Retired diagnostic: contact composition uses the sun and wetness gates. Live.", rex::kDebugOnly, rex::Range{0.0, 2.0});
-
   REX_SETTING(f64, mcla_gpu_contact_shadows_thickness, 0.3, "Diagnostic: how far in front of a step of the ray a surface may be and still hide it, in the "
     "game's world units: a thing nearer to the camera than that only overlaps on screen and hides "
     "nothing. Live.", rex::kDebugOnly, rex::Range{0.05, 3.0});
-
-  REX_SETTING(f64, mcla_gpu_contact_shadows_vehicles, 1.0, "Retired diagnostic setting; it no longer changes under-car shading.", rex::kDebugOnly, rex::Range{0.0, 1.0});
 
   REX_SETTING(i32, mcla_gpu_contact_shadows_view, 0, "Diagnostic: shows a stage of the contact shadows as a grey picture instead of applying them "
     "(only while they are on, and instead of mcla_gpu_ao_view): 1 the factor the picture is "
@@ -693,8 +687,7 @@ class GPUSettings final : public rex::SettingOwner {
     "without that image), 7 the ray traced sun ray's term alone (white; black where the ray from the pixel toward the sun "
     "meets the player's car: its own parts on it, and its shadow on the road; white everywhere in a frame without it: "
     "car_rt_ao.h). Raw contact captures: 8 map u, 9 v, 10 receiver depth, 11 stored depth, 12 bias in metres, 13 sun facing, "
-    "14 car ray visibility (set mcla_gpu_rt_denoise_v2=false for raw rays); 15 distance to the nearest map shadow boundary in texels, "
-    "100 if none is in the filter footprint. -1 means unavailable. 0: off. Live.", rex::kDebugOnly, rex::Range{0, 15});
+    "14 car ray visibility (set mcla_gpu_rt_denoise_v2=false for raw rays). -1 means unavailable. 0: off. Live.", rex::kDebugOnly, rex::Range{0, 14});
 
   REX_SETTING(i32, mcla_gpu_contact_skip_stat, 0, "Diagnostic: with mcla_gpu_contact_shadows_fast and the game's sun shadow mask in the frame, every N frames (0: never) the contact march's "
     "skip is counted: a second march pass classifies every pixel (skipped under the game's own shadow, the sky or past the fade, turned from "
@@ -2303,7 +2296,6 @@ constinit inline auto& mcla_gpu_contact_bend_ignore_edges = g_gpu.mcla_gpu_conta
 constinit inline auto& mcla_gpu_contact_bend_offset = g_gpu.mcla_gpu_contact_bend_offset;
 constinit inline auto& mcla_gpu_contact_bend_precision = g_gpu.mcla_gpu_contact_bend_precision;
 constinit inline auto& mcla_gpu_contact_bend_view = g_gpu.mcla_gpu_contact_bend_view;
-constinit inline auto& mcla_gpu_contact_shadows_legacy = g_gpu.mcla_gpu_contact_shadows_legacy;
 constinit inline auto& mcla_gpu_cabin_sun_shadow = g_gpu.mcla_gpu_cabin_sun_shadow;
 constinit inline auto& mcla_gpu_contact_shadows_car_map_march = g_gpu.mcla_gpu_contact_shadows_car_map_march;
 constinit inline auto& mcla_gpu_contact_shadows_car_sun = g_gpu.mcla_gpu_contact_shadows_car_sun;
@@ -2311,9 +2303,7 @@ constinit inline auto& mcla_gpu_contact_shadows_fade = g_gpu.mcla_gpu_contact_sh
 constinit inline auto& mcla_gpu_contact_shadows_fast = g_gpu.mcla_gpu_contact_shadows_fast;
 constinit inline auto& mcla_gpu_contact_shadows_length = g_gpu.mcla_gpu_contact_shadows_length;
 constinit inline auto& mcla_gpu_contact_shadows_mask_gain = g_gpu.mcla_gpu_contact_shadows_mask_gain;
-constinit inline auto& mcla_gpu_contact_shadows_strength = g_gpu.mcla_gpu_contact_shadows_strength;
 constinit inline auto& mcla_gpu_contact_shadows_thickness = g_gpu.mcla_gpu_contact_shadows_thickness;
-constinit inline auto& mcla_gpu_contact_shadows_vehicles = g_gpu.mcla_gpu_contact_shadows_vehicles;
 constinit inline auto& mcla_gpu_contact_shadows_view = g_gpu.mcla_gpu_contact_shadows_view;
 constinit inline auto& mcla_gpu_contact_skip_stat = g_gpu.mcla_gpu_contact_skip_stat;
 constinit inline auto& mcla_gpu_coverage_queries = g_gpu.mcla_gpu_coverage_queries;

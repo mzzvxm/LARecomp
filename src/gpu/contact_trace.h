@@ -55,9 +55,9 @@ constexpr bool ContactPassWanted(bool map, bool city_sun, bool car_sun, bool und
 constexpr uint32_t BlockerSteps(Blockers blockers, uint32_t march_steps) {
   return blockers == Blockers::kOff ? 0u : march_steps;
 }
-// Views 8 through 15 put one raw map or ray value in the contact capture.
+// Views 8 through 14 put one raw map or ray value in the contact capture.
 constexpr uint32_t CarMapDiagnostic(int view) {
-  return view >= 8 && view <= 15 ? uint32_t(view - 7) : 0u;
+  return view >= 8 && view <= 14 ? uint32_t(view - 7) : 0u;
 }
 
 // ---------------------------------------------------------------------------
@@ -537,7 +537,7 @@ float EdgeFilter(const Camera& c, DepthAt&& depth_at, VisAt&& vis_at, int x, int
 //
 // THE FALSE SLAB. The photo of an Audi R8 (the camera in front of the car on the left and low, the sun behind the car) and
 // the player's R34 in the same set-up: a dark slab rises from the sunlit road right behind the rear tyre up to the bumper. It is gone with
-// contact shadows off and with only this term off (mcla_gpu_contact_shadows_vehicles 0); the march does not make it (nor does the thickness).
+// screen-space blockers off and when the under-vehicle term is disabled; the march does not make it (nor does the thickness).
 // The mechanism (contact_trace_test.cpp GroundBeyondACar): a road pixel that the camera sees PAST the car's end, or through the gap under
 // it from a low camera, is behind the car's shell as much as a pixel under the car is, and the column above it falls on car pixels all the
 // same; so does the ground beyond the car seen from above its roof. A depth image has no underside, so the column alone cannot tell

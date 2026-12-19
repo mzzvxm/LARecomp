@@ -192,10 +192,21 @@ void Lighting(Fixture& f) {
             const bool available = api && tier != gc::RtTier::kNone;
             const auto suffix = available ? "" : " (NO RT GPU)";
             f.State("PM_RxGpuRtShadows", available, suffix);
-            f.S("mcla_gpu_ao", "off");
-            f.State("PM_RxGpuCarAoRt", tier != gc::RtTier::kNone,
-                    tier != gc::RtTier::kNone ? "" : " (NO RT GPU)",
-                    tier != gc::RtTier::kNone ? "" : "CAR AO RT");
+            for (const auto ao : {"off", "on", "rt"}) for (const auto car_rt : {"off", "ao", "contact", "both"}) {
+                f.S("mcla_gpu_ao", ao);
+                f.S("mcla_gpu_ao_rt", car_rt);
+                const bool disabled_for_ao = car_rt == std::string_view("ao") && ao == std::string_view("off");
+                const bool car_rt_available = tier != gc::RtTier::kNone && !disabled_for_ao;
+                f.State("PM_RxGpuCarAoRt", car_rt_available,
+                        tier == gc::RtTier::kNone ? " (NO RT GPU)" : "",
+                        tier == gc::RtTier::kNone ? "CAR AO RT" : "");
+                const auto state = f.Row("PM_RxGpuCarAoRt").State();
+                const std::string_view reason = state ? (*state)["reason"].value_or(std::string_view{}) : std::string_view{};
+                Check(reason == (disabled_for_ao && tier != gc::RtTier::kNone
+                                     ? std::string_view("Ambient occlusion is off.")
+                                     : std::string_view{}),
+                      "PM_RxGpuCarAoRt", "disable reason");
+            }
             f.S("mcla_gpu_rt_shadows", "auto");
             f.Decodes("PM_RxGpuRtShadows", "off");
         }

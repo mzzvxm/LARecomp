@@ -78,34 +78,23 @@
 // fails the plane, depth or clamp test and get the wide blur. The pause and map view moves nothing by
 // itself: its vehicle pixels take the camera's motion like the world's.
 //
-// CONTACT SHADOWS (hlsl/ao_contact_ps.hlsl, mcla_gpu_contact_shadows): the game has no shadow for the
-// small things of the world (its sun shadows are four cascades of 1 to 25 cm texels, 4-tap filtered,
-// and at 6 h, 18 h and in rain none at all). They are found here from the same depth chain, at the
-// same trigger, with the same camera and light constants as the occlusion, and applied in the same
-// apply pass (hlsl/ao_apply_ps.hlsl), so they work with the occlusion off, and the occlusion with
-// them off. A ray toward the sun is marched in view space over the linear depth over a short length
-// (0.6 m, longer when the sun is low: 0.7 / tan(elevation), 1 to 3 times; 8 steps at high, 16 at
-// ultra, closely spaced near the contact and wider apart toward the ray's end), the result is cleaned
-// by one pass of the occlusion's denoise shader in its contact mode (a 3x3 bilateral whose weights
-// also fall with the difference of the visibility, so noise goes and edges stay; the contact term has
-// no history of its own: the noise rotates every frame while a temporal upscaler runs and averages
-// it, and is a fixed pattern without one; a car's own pixel that marches stores its result marked, and the filter
-// averages the noise of two marked pixels outright: contact_trace.h "the vehicle march's stipple"), and the
-// apply pass darkens only the SUN's share of the light by it:
-//   sun_share = Ls * N.L * vis / (La + Ls * N.L * vis)
-//   factor    = 1 - sun_share * strength * (1 - contact) * distance_fade
-// where vis is the game's own sun shadow mask (the 1280x720 k_8_8_8_8 resolve product at 06ACD000,
-// the collector's output which the lit shaders read, stored as half the visibility: x2) in the
-// frames that have one (8 h to 17 h by day), so nothing the game already shadows is darkened twice,
-// and 1 where the game has none (6 h, 18 h and rain: the contact shadows are then the only shadow of
-// the sun there). The strength has two gates, both from the frame's own constants: the sun's
-// elevation (from VS c16: none at 3 degrees and below, all from 12: the night's light points up
-// and 19 h is at 2.5 degrees with a grey sun) and the wetness (VS c43.x, gReflectionParams.x: 0.095
-// dry, 1.17 in rain: the overcast key light has no shadows to draw). A gate of 0 records nothing:
-// the frame is the one without the setting.
-// With the setting on and the occlusion off the passes are the depth pass, the contact march, one
-// filter pass and the apply: the coarser depth levels, the visibility and the history are not
-// made. The pause menu's world, the garage and the map get them as the occlusion does.
+// CONTACT COMPOSITION (hlsl/ao_contact_ps.hlsl): the pass is planned from visible terms, not a
+// contact quality setting. The player's car map follows PLAYER CAR SHADOWS; the city and car traced
+// sun terms follow SUN SHADOWS RT and CAR OCCLUSION RT; the under-vehicle term follows TRAFFIC
+// SHADOWS. Raster terms select high, traced terms ultra. Optional screen-space blockers are off by
+// default and selected only by the hidden mcla_gpu_contact_blockers debug setting (Bend or the legacy
+// march). The pass reads the depth chain and its result is composed into the sun share by
+// hlsl/ao_apply_ps.hlsl. It can run with ambient occlusion off whenever a visible term needs it.
+// SCREEN-SPACE STRENGTH AND THE GAME'S SUN MASK: the optional blocker strength fades from zero at a sun height of
+// 3 degrees to full at 12 degrees, and from full to zero as the frame's wetness rises from 0.2 to 0.7 (ao.cpp).
+// The resolved game mask stores half visibility: the apply scales it by two, so 0 is shadow and 1 is fully lit.
+// Contact changes only the sun-lit share; on a vehicle pixel the apply uses the game's car sun image instead of the
+// world mask, because that mask is drawn before cars and contains the world behind them.
+// THE PLAYER CAR MAP (car_shadow_map.h, hlsl/ao_contact_ps.hlsl): PLAYER CAR SHADOWS adds a full-detail map of the
+// player's own geometry, independent of the optional blockers. Its receiver-plane depth comparison uses a 1 cm floor,
+// texel and pixel-footprint bias, and a half-texel normal offset. A blocker search estimates penumbra width from the
+// sun's angular size; bounded PCF taps filter the edge. The resulting term follows the sun share and does not darken
+// pixels the game's mask already shadows.
 // SHARPNESS (contact_trace.h has the rules and the reasons, contact_trace_test.cpp checks them): the
 // images are the render size at every render scale (a scale of 3 traces 3840x2160 pixels; only the
 // high setting with the occlusion not on ultra works at half of it, and the occlusion's own images being
@@ -143,19 +132,11 @@
 // writes what each pixel did (skipped, sky or past the fade, faces away from the sun, marches) with the mask's stored value at its
 // centre; the CPU counts the picture and the log says what share the skip took, how the mask's values spread (does the game's shade
 // store exactly 0?) and the model's march time for that share. It costs one extra march and a 16 MB readback in that frame.
-// THE CAR'S OWN SUN SHADOW MAP (SetCarShadowMap; car_shadow_map.h makes it, contact_trace.h "the player's car's own sun shadow map" has the story and
-// the check): the game's sun shadow map holds the player's car at a low level of detail, and a march over the picture's depth cannot see a thin
-// part's thickness, so the wing, the mirrors, the sills and the wheels cast no shadow of their own shape. In a frame that has the map (View().valid)
-// the contact march reads it (slots.w, slots2.x: the map and its 4 x 1 matrix texture; flag bit 28) for every pixel whose view position falls
-// inside it, with a receiver-plane bias and a filter as wide as the sun's penumbra at the blocker's distance (5 to 9 gathers), and the pixel takes the
-// darker of that and the march's. The apply pass still puts contact shadows only on the sun's share where the game's own mask says lit (a vehicle's
-// pixel takes the game's own car sun image instead, 1 where the frame has none: the mask is made before the cars are drawn and holds the world behind the car there, contact_trace.h "the game's sun shadow
-// mask is not a car's" and "a car's own sun visibility"), so a map shadow never darkens what the game already shadows on the world. A vehicle pixel the map covers takes no march steps (the map holds the car's own parts exactly;
-// the short vehicle march was a guess from the depth); every other pixel, and every pixel without a map, marches as before, to the bit
-// (mcla_gpu_contact_shadows_car_map_march keeps the vehicle march too, for the comparison). mcla_gpu_contact_shadows_view 5 shows the map's term
-// alone. car_shadow_map.h records the map and matrix texture in shader-read layout before
-// the AO passes.
-// The collector's mask polarity and range must match the apply shader.
+// THE CAR'S OWN SUN SHADOW MAP (SetCarShadowMap; car_shadow_map.h): PLAYER CAR SHADOWS controls a map
+// rendered from the player's own geometry. Contact composition reads this map to cast the wing,
+// mirrors, sills and wheels onto the car and nearby road. The map is an independent term; disabling
+// the optional screen-space blockers does not disable it. The collector's mask polarity and range
+// must match the apply shader.
 //
 //
 //
@@ -361,7 +342,7 @@
 //
 // Settings: mcla_gpu_ao (auto, off, high, ultra, rt; live; the pause menu's AMBIENT OCCLUSION row).
 // rtao_setting.h resolves Auto and supplies the screen-space quality for the RT level's fallback.
-// mcla_gpu_contact_blockers selects the diagnostic screen-space blockers (off, Bend or the old march).
+// mcla_gpu_contact_blockers selects diagnostic screen-space blockers (off by default, Bend or the old march).
 // The contact pass also composes the player's car map, traced sun and under-vehicle terms. Its tuning cvars include
 // mcla_gpu_contact_shadows_length / _thickness / _fade / _mask_gain / _view / _fast, and
 // mcla_gpu_ao_intensity (light, default, strong, max; live; the AO INTENSITY row, grey while the
@@ -380,7 +361,7 @@
 // Threading: render thread only; Initialize and Shutdown on the lifecycle thread. The pipelines are
 // made ahead on the host builder thread (host_precache.h), and only those the settings in force at the
 // start use (host_plan.h: the occlusion's own groups when it is on, the depth, denoise and apply
-// passes and the contact march when the contact shadows are, the bounce light's own passes (and its
+// passes and contact composition when a visible contact term is active, the bounce light's own passes (and its
 // shaders) when it is on, nothing for what is off). A setting switched on later lists what it lacks in
 // the background (HostPrecache::AddLive); until every pipeline is made the pass is not drawn
 // (HoldUntilBuilt), so no frame waits for a compile. The contact shadows and the bounce light are one
@@ -426,8 +407,8 @@ class RtSceneService;
 class CityRtScene;
 class CarRtAo;       // car_rt_ao.h: the ray traced occlusion and sun term around the player's car
 class CarRtScene;    // car_rt_scene.h: the player's car as ray tracing structures
-class CarShadowMap;  // car_shadow_map.h: the player's car's own sun shadow map; the contact march reads it
-class CityRtShadow;  // city_rt_shadow.h: the city's ray traced sun shadows; the contact march reads its image
+class CarShadowMap;  // car_shadow_map.h: the player's car's own sun shadow map, a contact composition term
+class CityRtShadow;  // city_rt_shadow.h: the city's ray traced sun shadows, a contact composition term
 class ContactBendPass;
 class Device;
 class FrameRing;
@@ -717,6 +698,7 @@ class AmbientOcclusion {
     kPassMask2,
     kPassMask3Exact,
     kPassMask2Exact,
+    kPassContactDiagnostic,
     kPassCount,
   };
   // A pass the occlusion needs (made at the start with the others), against the bounce light's (made when it is on).
@@ -725,6 +707,9 @@ class AmbientOcclusion {
            (pass >= kPassMask3 && pass <= kPassMask2Exact);
   }
   static constexpr bool NormalPass(uint32_t pass) { return pass == kPassNormal || pass == kPassNormalMs; }
+  static constexpr bool BounceShaderPass(uint32_t pass) {
+    return !CorePass(pass) && !NormalPass(pass) && pass != kPassContactDiagnostic;
+  }
 
   // The pipelines: one per pass and kind of depth plane, and the apply pass per colour target's
   // sample count and per kind of output (the multiply, or a debug view's write).
@@ -773,6 +758,7 @@ class AmbientOcclusion {
     kVMask2,
     kVMask3Exact,
     kVMask2Exact,
+    kVContactDiagnostic,
     kVariantCount,
   };
   static uint32_t ApplyVariant(bool debug, uint32_t host_samples);
@@ -859,6 +845,7 @@ class AmbientOcclusion {
     bool indoor = false;           // the garage key light has no outdoor mask
     bool fast = true;              // mcla_gpu_contact_shadows_fast: the adaptive step count and the filter in the apply pass
     bool car_map_view = false;     // mcla_gpu_contact_shadows_view 5: the contact image holds the car's shadow map's term alone (the apply shows it as view 9)
+    bool diagnostic_car_map = false;  // views 8 to 14 need the diagnostic shader variant
     bool rt_view = false;          // mcla_gpu_contact_shadows_view 7: ... the ray traced sun term alone (car_rt_ao.h)
     uint32_t light_chroma = 0;     // the ambient's and the sun's colours for the apply (contact_trace.h PackChroma; 0 = none planned: the apply takes grey)
   };
@@ -1079,6 +1066,7 @@ class AmbientOcclusion {
   std::unique_ptr<plume::RenderPipeline> MakePipeline(uint32_t variant);
   // The contact march's shader, made when it was not at the start (the contact shadows were off). Render thread.
   bool EnsureContactShader();
+  bool EnsureContactDiagnosticShader();
   // The pipeline variants the groups of `needs` use, in the order they are made (the likeliest first).
   std::vector<uint32_t> VariantsFor(const host_plan::AmbientNeeds& needs) const;
   // The start: lists what the settings in force use with the host precache and says so for its log line.
@@ -1342,6 +1330,7 @@ class AmbientOcclusion {
   float contact_gate_wet_ = 0.0f;
   float contact_strength_ = 0.0f;
   LightRaw contact_map_light_{};
+  host_plan::Level contact_pass_level_ = host_plan::Level::kOff;
   bool contact_map_owned_ = false;
   bool contact_mask_ = false;         // the last contact frame had the mask
   uint64_t contact_runs_ = 0;
@@ -1430,6 +1419,7 @@ class AmbientOcclusion {
   ResolveCache* resolve_ = nullptr;  // finds the game's shadow mask (contact shadows)
   bool ready_ = false;  // the layout and the shaders exist (the contact march's only when it is on: Initialize)
   bool contact_shader_failed_ = false;
+  bool contact_diagnostic_shader_failed_ = false;
   // The bounce light's shaders (the passes after kCorePassCount) exist: made at the start where the bounce
   // light is on then, when it is switched on later, or the first frame the debug override
   // mcla_gpu_ssgi_test is on (EnsureGiShaders); or they could not be made (they take only the bounce
