@@ -54,20 +54,28 @@ int main() {
       ("larecomp-mod-session-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
   if (!fs::create_directory(root)) return EXIT_FAILURE;
   fs::create_directories(root / "one" / "rigs");
-  std::ofstream(root / "one" / "warps.txt") << "test 0 0 0\n";
+  for (const char* file : {"warps.txt", "glows.bin", "lights.bin", "breakables.bin"})
+    std::ofstream(root / "one" / file) << "fixture\n";
   std::ofstream(root / "one" / "rigs" / "car.toml") << "# test\n";
-  const bool ordinary = mc::modloader::ScanModDataFiles(root, "warps.txt", false).size() == 1 &&
-      mc::modloader::ScanModDataFolderFiles(root, "rigs", ".toml", false).size() == 1;
-  const bool disabled = mc::modloader::ScanModDataFiles(root, "warps.txt", true).empty() &&
-      mc::modloader::ScanModDataFolderFiles(root, "rigs", ".toml", true).empty();
+  bool scans_ok = true;
+  for (const char* file : {"warps.txt", "glows.bin", "lights.bin", "breakables.bin"}) {
+    if (mc::modloader::ScanModDataFiles(root, file, false).size() != 1 ||
+        !mc::modloader::ScanModDataFiles(root, file, true).empty()) {
+      std::fprintf(stderr, "%s scan did not follow the one-session switch\n", file);
+      scans_ok = false;
+    }
+  }
+  if (mc::modloader::ScanModDataFolderFiles(root, "rigs", ".toml", false).size() != 1 ||
+      !mc::modloader::ScanModDataFolderFiles(root, "rigs", ".toml", true).empty()) {
+    std::fprintf(stderr, "rig scan did not follow the one-session switch\n");
+    scans_ok = false;
+  }
   fs::remove(root / "one" / "rigs" / "car.toml");
-  fs::remove(root / "one" / "warps.txt");
+  for (const char* file : {"warps.txt", "glows.bin", "lights.bin", "breakables.bin"})
+    fs::remove(root / "one" / file);
   fs::remove(root / "one" / "rigs");
   fs::remove(root / "one");
   fs::remove(root);
-  if (!ordinary || !disabled) {
-    std::fprintf(stderr, "mod data did not follow the one-session switch\n");
-    return EXIT_FAILURE;
-  }
+  if (!scans_ok) return EXIT_FAILURE;
   return EXIT_SUCCESS;
 }
