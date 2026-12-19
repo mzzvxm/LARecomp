@@ -158,6 +158,10 @@ void CheckTrafficFrameOrder() {
                                   RecordType::kComposite};
   Require(TrafficFrameFromRecord(short_marker, reinterpret_cast<const uint8_t*>(&short_traffic)) == nullptr,
           "a short traffic marker cannot become a traffic snapshot");
+  const PresentRecord short_present{};
+  const RecordHeader short_present_header{sizeof(RecordHeader), RecordType::kPresent};
+  Require(TrafficFrameFromRecord(short_present_header, reinterpret_cast<const uint8_t*>(&short_present)) == nullptr,
+          "a short present cannot become a traffic snapshot");
   const auto previous_callback = guest_boundary.exchange(nullptr);
   PresentNextFrame([](const FrameSelection& selection) {
     Require(selection.frame == 0, "a missing boundary callback delivers an unavailable selection");
