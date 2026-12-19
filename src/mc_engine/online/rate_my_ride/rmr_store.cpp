@@ -73,7 +73,7 @@ bool Store::Open(std::string* error) {
     if (error) *error = "cannot create " + (dir_ / "files").string() + ": " + ec.message();
     return false;
   }
-  return Load(error);
+  return Load(error) && RemoveUnreferencedFiles(error);
 }
 
 size_t Store::record_count() {
@@ -151,22 +151,60 @@ bool Store::WriteFile(uint32_t id, const std::vector<uint8_t>& data, bool is_pho
 }
 
 bool Store::ReadFile(uint32_t id, std::vector<uint8_t>& data) {
-  for (const char* ext : {".car", ".jpg"}) {
-    const fs::path p = dir_ / "files" / (Hex32(id) + ext);
-    std::error_code ec;
-    if (fs::exists(p, ec)) return ReadAll(p, data);
-  }
   bool active = false;
   for (const auto& record : records_)
     for (uint32_t i = 0; i < record.file_count && i < kMaxFiles; ++i)
       if (record.file_ids[i] == id) active = true;
   if (!active) return false;
+  for (const char* ext : {".car", ".jpg"}) {
+    const fs::path p = dir_ / "files" / (Hex32(id) + ext);
+    std::error_code ec;
+    if (fs::exists(p, ec)) return ReadAll(p, data);
+  }
   for (const char* ext : {".car.bak", ".jpg.bak"}) {
     const fs::path p = dir_ / "files" / (Hex32(id) + ext);
     std::error_code ec;
     if (fs::exists(p, ec)) return ReadAll(p, data);
   }
   return false;
+}
+
+bool Store::RemoveUnreferencedFiles(std::string* error) {
+  std::set<uint32_t> active;
+  for (const auto& r : records_)
+    for (uint32_t i = 0; i < r.file_count && i < kMaxFiles; ++i) active.insert(r.file_ids[i]);
+
+  std::error_code ec;
+  const bool have_backup = fs::exists(dir_ / "rmr.db.bak", ec);
+  if (ec) {
+    if (error) *error = "cannot inspect ride backup: " + ec.message();
+    return false;
+  }
+  fs::directory_iterator it(dir_ / "files", ec), end;
+  while (!ec && it != end) {
+    const fs::path path = it->path();
+    const std::string name = path.filename().string();
+    if (name.size() == 12 && (name.substr(8) == ".car" || name.substr(8) == ".jpg")) {
+      char* after = nullptr;
+      const auto number = std::strtoul(name.c_str(), &after, 16);
+      const uint32_t id = static_cast<uint32_t>(number);
+      if (after == name.c_str() + 8 && Hex32(id) == name.substr(0, 8) && !active.count(id)) {
+        fs::path backup = path; backup += ".bak";
+        const bool archived = have_backup && fs::exists(backup, ec);
+        if (ec) break;
+        if (!have_backup || archived) fs::remove(path, ec);
+        else fs::rename(path, backup, ec);
+        if (ec) break;
+      }
+    }
+    it.increment(ec);
+  }
+  if (ec) {
+    if (error) *error = "cannot clean unreferenced ride files: " + ec.message();
+    return false;
+  }
+  if (have_backup) PruneArchivedFiles();
+  return true;
 }
 
 void Store::ArchiveFiles(const Record& r) {
