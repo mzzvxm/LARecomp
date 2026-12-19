@@ -86,6 +86,16 @@ int main() {
   for (const char* file : {"warps.txt", "glows.bin", "lights.bin", "breakables.bin"})
     std::ofstream(root / "one" / file) << "fixture\n";
   std::ofstream(root / "one" / "rigs" / "car.toml") << "# test\n";
+  std::vector<size_t> data_startup;
+  larecomp::mods::SessionCount data_count(false, [&](size_t n) { data_startup.push_back(n); }, true);
+  auto accept_data = [&](const auto& name) { data_count.Accept(larecomp::mods::ModFolderOrigin(name)); };
+  mc::modloader::AcceptPresentModData(root, true, accept_data);
+  if (!data_startup.empty()) return EXIT_FAILURE;
+  mc::modloader::AcceptPresentModData(root, false, accept_data);
+  if (data_startup != std::vector<size_t>{1}) {
+    std::fprintf(stderr, "data-only mods must be counted before their consumers run\n");
+    return EXIT_FAILURE;
+  }
   bool scans_ok = true;
   for (const char* file : {"warps.txt", "glows.bin", "lights.bin", "breakables.bin"}) {
     if (mc::modloader::ScanModDataFiles(root, file, false).size() != 1 ||
