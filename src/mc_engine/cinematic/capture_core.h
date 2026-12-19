@@ -35,6 +35,15 @@ inline constexpr bool RefuseUnsettledPlayer(bool timed_out, bool player_settled)
     return timed_out && !player_settled;
 }
 
+// A negative expectation disables the capture rig guard.
+inline constexpr bool CaptureRigMatches(int expected, int native_rig) {
+    return expected < 0 || expected == native_rig;
+}
+
+inline constexpr bool CanArmCaptureRig(bool active, uint64_t scene_start_count, uint64_t finished_count) {
+    return !active && scene_start_count == finished_count;
+}
+
 // ---------------------------------------------------------------------------------------------------------------- the step
 
 // The game's tick: dt = ticks * this (a 49.875 MHz timebase, not the SDK's 50 MHz).
