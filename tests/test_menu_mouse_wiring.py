@@ -34,7 +34,7 @@ def main(argv=None):
     hint = between(source, 'uint64_t MenuSelectionHint() {', '\n}\n') + '\n}\n'
     publish = between(source, 'void PublishResolvedMenu(', '\n}\n') + '\n}\n'
     read_menu = source[source.index('void ReadMenu(const uint8_t* b, MenuView& view) {'):]
-    publish_line = next(line for line in read_menu.splitlines() if 'PublishResolvedMenu(view);' in line)
+    publish_line = between(read_menu, '    ReadMenuRaw(b, view);\n', '    if (!view.rows_known').split('\n', 1)[1]
     reader = between(source, 'void ReadMenuRaw(const uint8_t* b, MenuView& view) {', '    struct Cand {')
     reader = reader.replace('void ReadMenuRaw(', 'mm::MenuCandidates TestReadMenuRaw(', 1).replace('return;', 'return {};')
     reader += '    return choices;\n}\n'
@@ -44,11 +44,11 @@ def main(argv=None):
     add = between(source, 'void AddMenuInput(', '\n}\n') + '\n}\n'
     take = between(source, 'bool TakeMenuInput(', '\n}\n') + '\n}\n'
     tick_body = source[source.index('void Tick(uint8_t* b) {'):]
-    ingest_line = next(line for line in tick_body.splitlines() if 'AddMenuInput(s,' in line)
+    ingest_line = between(tick_body, '        s.menu_hint = 0;\n        return;\n    }\n', '    const bool dump =').split('\n', 3)[3]
     dequeue_line = next(line for line in tick_body.splitlines() if 'TakeMenuInput(s,' in line)
     work_line = next(line for line in tick_body.splitlines() if 'const bool work =' in line)
-    clear_line = next(line for line in tick_body.splitlines() if 's.click_positions.Pending()' in line and 'ResetWork()' in line)
-    resolved_guard = between(tick_body, '    if (click_context != MenuGestureContext()) {', '\n    }') + '\n    }\n'
+    clear_line = between(tick_body, '    if (!setting || !menu_up || over_overlay) {\n', '        s.reported_obj = 0;').split('\n', 1)[1]
+    resolved_guard = between(tick_body, '    ReadMenu(b, view);\n', '    const mm::HudRect hud =').split('\n', 1)[1]
     harness = r'''
 #include <atomic>
 #include <cstdint>
