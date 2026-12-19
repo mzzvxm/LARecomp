@@ -90,6 +90,21 @@ void MCLA_RageFatal(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5, PPCRegist
     // only after the host page behind it is known to be committed and readable:
     // walking off the end of a mapped region is what turned the one assert that
     // finally fired into an access violation inside this hook.
+    //
+    // The guest's own page table gives the same answer for the guest's pages on every host. Linux and macOS have no
+    // VirtualQuery, and there the answer used to be a plain "no": the message of every fatal read as <unreadable>. The page
+    // must be committed, not only mapped in the guest's table: the table keeps the protection of a page that is merely
+    // reserved or was decommitted, and the host page behind such a page is not readable (as the SDK's own
+    // MmQueryAddressProtect checks).
+    [[maybe_unused]] auto guest_readable = [&](uint32_t ea) {
+        auto* memory = larecomp::guest::AddressSpace();
+        auto* heap = memory ? memory->LookupHeap(ea) : nullptr;
+        uint32_t protect = 0;
+        uint32_t state = 0;
+        return heap && heap->QueryProtect(ea, &protect, &state) &&
+               (state & rex::kernel::kMemoryAllocationCommit) != 0 &&
+               (protect & rex::kernel::kMemoryProtectRead) != 0;
+    };
     auto readable = [&](uint32_t ea) {
 #if defined(_WIN32)
         MEMORY_BASIC_INFORMATION mbi{};
@@ -100,8 +115,7 @@ void MCLA_RageFatal(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5, PPCRegist
         return mbi.State == MEM_COMMIT && (mbi.Protect & kReadable) != 0 &&
                (mbi.Protect & PAGE_GUARD) == 0;
 #else
-        (void)ea;
-        return false;
+        return guest_readable(ea);
 #endif
     };
 
@@ -165,7 +179,8 @@ void MCLA_RageFatal(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5, PPCRegist
             return out;
         };
 
-        if (ctx >= 0x1000 && ctx < 0xC0000000 - 0x40) {
+        // The five words below are read as one block: both ends of it must be readable.
+        if (ctx >= 0x1000 && ctx < 0xC0000000 - 0x40 && readable(ctx) && readable(ctx + 19)) {
             // r4 is the inflater's context: +0 input left, +4 input pointer,
             // +8 consumed, +12 stream length, +16 output space.
             auto word = [&](uint32_t offset) {
