@@ -141,7 +141,7 @@ static bool QueueCheck(bool check_deadline) {
     for (int i = 0; i < 9; ++i) {
       Socket client = Connect(ntohs(local.sin_port));
       Socket accepted = client != kInvalid ? accept(listener, nullptr, nullptr) : kInvalid;
-      if (client == kInvalid || accepted == kInvalid || !pool.Add(accepted, 1)) { ok = false; break; }
+      if (client == kInvalid || accepted == kInvalid || !pool.Add(accepted, static_cast<uint32_t>(i + 1))) { ok = false; break; }
       if (i == 0) {
         int enabled = 0;
         socklen_t option_size = sizeof(enabled);
@@ -175,6 +175,46 @@ static bool QueueCheck(bool check_deadline) {
   return ok;
 }
 
+static bool FairWorkers() {
+  namespace http = larecomp::online::http;
+  Socket listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(0x7f000001);
+  if (listener == kInvalid || bind(listener, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0 ||
+      listen(listener, 16) != 0) return false;
+  socklen_t len = sizeof(a);
+  if (getsockname(listener, reinterpret_cast<sockaddr*>(&a), &len) != 0) return false;
+  std::atomic<int> first{0}, second{0};
+  std::mutex mutex;
+  std::condition_variable cv;
+  bool release = false, ok = true;
+  std::vector<Socket> clients;
+  {
+    http::Connections pool([&](Socket, uint32_t ip, http::Deadline, const http::Connections::Lease&) {
+      if (ip == 1) {
+        ++first;
+        std::unique_lock<std::mutex> lock(mutex);
+        cv.wait_for(lock, std::chrono::seconds(5), [&] { return release; });
+      } else ++second;
+      return false;
+    });
+    for (int i = 0; i < 5; ++i) {
+      Socket client = Connect(ntohs(a.sin_port));
+      Socket accepted = client == kInvalid ? kInvalid : accept(listener, nullptr, nullptr);
+      if (client == kInvalid || accepted == kInvalid || !pool.Add(accepted, i == 4 ? 2 : 1)) { ok = false; break; }
+      clients.push_back(client);
+    }
+    const auto end = http::Clock::now() + std::chrono::milliseconds(900);
+    while ((first.load() < 3 || second.load() == 0) && http::Clock::now() < end)
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    ok = ok && first.load() == 3 && second.load() == 1;
+    { std::lock_guard<std::mutex> lock(mutex); release = true; }
+    cv.notify_all();
+  }
+  for (Socket s : clients) Close(s);
+  Close(listener);
+  return ok;
+}
+
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
 #ifdef _WIN32
@@ -188,6 +228,7 @@ int main() {
   check(rmr::net::kServerReadTimeoutMs > rmr::net::kIoTimeoutMs,
         "server read deadline exceeds the game client timeout");
   check(PromptReject(), "silent rejected peers do not delay another address");
+  check(FairWorkers(), "one address cannot occupy more than three workers");
   check(QueueCheck(true), "read deadline starts when a worker takes the connection");
   check(g_tcp_nodelay_seen, "accepted HTTP sockets use TCP_NODELAY");
   check(QueueCheck(false), "a connection left in the queue receives HTTP 503");
