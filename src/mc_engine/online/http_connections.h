@@ -147,8 +147,9 @@ class Connections {
   using Lease = std::shared_ptr<ConnectionLease>;
   using Handler = std::function<bool(Socket, uint32_t, Deadline, const Lease&)>;
   explicit Connections(Handler handler, size_t per_ip = 16,
-                       std::chrono::milliseconds read_timeout = std::chrono::seconds(30))
-      : handler_(std::move(handler)), per_ip_(per_ip), read_timeout_(read_timeout) {
+                       std::chrono::milliseconds read_timeout = std::chrono::seconds(30),
+                       std::chrono::milliseconds reject_timeout = std::chrono::milliseconds(200))
+      : handler_(std::move(handler)), per_ip_(per_ip), read_timeout_(read_timeout), reject_timeout_(reject_timeout) {
     for (size_t i = 0; i < kWorkers; ++i) workers_.emplace_back([this] { Work(); });
     for (size_t i = 0; i < 4; ++i) reject_workers_.emplace_back([this] { DrainRejected(); });
     reaper_ = std::thread([this] { Reap(); });
@@ -197,7 +198,7 @@ class Connections {
       std::lock_guard<std::mutex> lock(reject_mutex_);
       if (reject_stopping_ || rejected_count_ >= 32) { Close(socket); return; }
       ++rejected_count_;
-      rejected_.push_back({socket, Clock::now() + std::chrono::milliseconds(200)});
+      rejected_.push_back({socket, Clock::now() + reject_timeout_});
     }
     reject_cv_.notify_one();
   }
@@ -296,6 +297,7 @@ class Connections {
   std::thread reaper_;
   size_t per_ip_;
   std::chrono::milliseconds read_timeout_;
+  std::chrono::milliseconds reject_timeout_;
   bool stopping_ = false;
 };
 
