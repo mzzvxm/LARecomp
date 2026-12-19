@@ -23,6 +23,7 @@
 #include "gfx_preset_apply.h"
 #include "gpu_class.h"
 #include "mc_engine/core/config_save.h"
+#include "mc_engine/menus/keyboard_save_filter.h"
 #include "rt_tier.h"
 #include "settings/larecomp_settings.h"
 
@@ -158,6 +159,25 @@ void SaveLogLevel(const std::filesystem::path& path, std::string_view phase) {
   ls::UnregisterAll();
 }
 
+void SaveWithoutKeyboard(const std::filesystem::path& path) {
+  auto& registry = rex::GetSettingsRegistry();
+  Check(static_cast<bool>(ls::RegisterAll(registry)), "register player settings");
+  (void)ls::ApplyPlayerConfig(registry, path);
+  Check(static_cast<bool>(registry.Load(path, rex::SettingLayer::kFile)), "load keyboard fixture");
+  Check(cv::SetFlagByName("kb_drive_gas", "J"), "change a keyboard key");
+  Check(cv::SetFlagByName("kb_drive_brake", "Q"), "change another keyboard key");
+  Check(cv::SetFlagByName("detailed_logs", "true"), "change an unrelated setting");
+  const larecomp::HeldCvars held{{"kb_drive_brake", "P"}, {"kb_drive_camera_1_view", "2"}};
+  Check(larecomp::SaveCvarsToConfig(path, held, &larecomp::keyboard_menu::IsKeyboardSetting),
+        "save while excluding keyboard values");
+  const auto saved = toml::parse_file(path.string());
+  Check(saved["kb_drive_gas"].value_or(std::string_view{}) == "W,Up", "keep the original keyboard line");
+  Check(saved["kb_drive_brake"].value_or(std::string_view{}) == "S,Down", "exclude a held keyboard value");
+  Check(saved["kb_drive_camera_1_view"].value_or(-1) == 9, "exclude a held camera view");
+  Check(saved["detailed_logs"].value_or(false), "save the unrelated setting");
+  ls::UnregisterAll();
+}
+
 int RunFixtures(const char* self) {
   const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
   const auto dir = std::filesystem::temp_directory_path() / ("larecomp_preset_roundtrip_" + std::to_string(stamp));
@@ -195,6 +215,8 @@ int RunFixtures(const char* self) {
       Check(RunPhase(self, phase, "none", path) == 0, "save the logging level fixture");
     }
   }
+  if (WriteFixture(path, "kb_drive_gas = \"W,Up\"\nkb_drive_brake = \"S,Down\"\nkb_drive_camera_1_view = 9\n"))
+    Check(RunPhase(self, "keyboard-exclusion", "none", path) == 0, "save other settings without keyboard edits");
   std::filesystem::remove(path);
   std::filesystem::remove(dir);
   std::printf("preset round trip fixtures: %d checks, %d failed\n", g_checks, g_failed);
@@ -205,6 +227,10 @@ int RunFixtures(const char* self) {
 
 int main(int argc, char** argv) {
   if (argc == 1) return RunFixtures(argv[0]);
+  if (argc == 4 && std::string_view(argv[1]) == "keyboard-exclusion") {
+    SaveWithoutKeyboard(argv[3]);
+    return g_failed == 0 ? 0 : 1;
+  }
   if (argc == 4 && std::string_view(argv[1]).starts_with("log-")) {
     SaveLogLevel(argv[3], argv[1]);
     return g_failed == 0 ? 0 : 1;
