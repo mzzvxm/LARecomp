@@ -81,6 +81,60 @@ static std::string Read(Socket s, int seconds) {
   return ReadUntil(s, larecomp::online::http::Clock::now() + std::chrono::seconds(seconds));
 }
 
+#ifdef __APPLE__
+// macOS has only 127.0.0.1 by default. Exercise the real connection pool with
+// distinct peer keys while using that address for all of the TCP sockets.
+static bool PromptReject() {
+  namespace http = larecomp::online::http;
+  Socket listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in local{}; local.sin_family = AF_INET; local.sin_addr.s_addr = htonl(0x7f000001);
+  if (listener == kInvalid || bind(listener, reinterpret_cast<sockaddr*>(&local), sizeof(local)) != 0 ||
+      listen(listener, 16) != 0) return false;
+  socklen_t len = sizeof(local);
+  if (getsockname(listener, reinterpret_cast<sockaddr*>(&local), &len) != 0) { Close(listener); return false; }
+  std::atomic<bool> held_entered{false};
+  std::vector<Socket> clients;
+  bool ok = true;
+  {
+    http::Connections pool([&](Socket s, uint32_t ip, http::Deadline deadline, const http::Connections::Lease&) {
+      if (ip == 1) held_entered = true;
+      const auto request = ReadUntil(s, deadline);
+      if (ip == 2 && request.find("\r\n\r\n") != std::string::npos)
+        Send(s, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+      return false;
+    }, 1, std::chrono::seconds(3), std::chrono::seconds(3));
+    auto connect_and_accept = [&]() {
+      Socket client = Connect(ntohs(local.sin_port));
+      if (client == kInvalid) return kInvalid;
+      Socket accepted = accept(listener, nullptr, nullptr);
+      if (accepted == kInvalid) { Close(client); return kInvalid; }
+      clients.push_back(client);
+      return accepted;
+    };
+    Socket held = connect_and_accept();
+    ok = held != kInvalid && pool.Add(held, 1) && Send(clients.back(), "GET / HTTP/1.1\r\n");
+    const auto ready_by = http::Clock::now() + std::chrono::seconds(2);
+    while (ok && !held_entered && http::Clock::now() < ready_by)
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    ok = ok && held_entered;
+    const auto start = http::Clock::now();
+    for (int i = 0; ok && i < 10; ++i) {
+      Socket rejected = connect_and_accept();
+      if (rejected == kInvalid) { ok = false; break; }
+      if (pool.Add(rejected, 1)) { ok = false; break; }
+      pool.Refuse(rejected);
+    }
+    Socket other = ok ? connect_and_accept() : kInvalid;
+    ok = ok && other != kInvalid && pool.Add(other, 2) &&
+         Send(clients.back(), "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n") &&
+         Read(clients.back(), 3).find(" 200 ") != std::string::npos &&
+         http::Clock::now() - start < std::chrono::milliseconds(1200);
+    for (Socket client : clients) Close(client);
+  }
+  Close(listener);
+  return ok;
+}
+#else
 static bool PromptReject() {
   Socket probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   sockaddr_in local{}; local.sin_family = AF_INET; local.sin_addr.s_addr = htonl(0x7f000001);
@@ -119,6 +173,7 @@ static bool PromptReject() {
   server.join();
   return ok && error.empty();
 }
+#endif
 
 static bool RefusalWithLateRequest() {
   namespace http = larecomp::online::http;
@@ -181,7 +236,7 @@ static bool QueueCheck(bool check_deadline) {
         int enabled = 0;
         socklen_t option_size = sizeof(enabled);
         g_tcp_nodelay_seen = getsockopt(accepted, IPPROTO_TCP, TCP_NODELAY,
-                                        reinterpret_cast<char*>(&enabled), &option_size) == 0 && enabled == 1;
+                                        reinterpret_cast<char*>(&enabled), &option_size) == 0 && enabled != 0;
       }
       clients.push_back(client);
       if (i == 7) {
