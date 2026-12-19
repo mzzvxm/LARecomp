@@ -119,22 +119,73 @@ void ContactRowGateChecks() {
         "the live traffic-radius override is the contact term's stable stand-aside distance");
   rows.traffic_shadows = "near";
   rows.traffic_radius = 0.0;
+  const auto limits = traffic_shadow::LimitsFor(traffic_shadow::Mode::kNear, 0.0, 0, 0);
+  const float crowded[] = {8.0f, 11.0f, 14.0f, 19.0f, 20.0f};
+  rows.traffic_cutoff = traffic_shadow::CutoffFor(crowded, 5, limits);
+  decision = contact_pass::Decide(rows);
+  const float selected_edge = UnderCastWeight(19.0f, decision.under_vehicle_stand_aside);
+  const float rejected_edge = UnderCastWeight(20.0f, decision.under_vehicle_stand_aside);
+  std::printf("crowded cutoff %.2f m: selected contact %.6f, rejected contact %.6f\n",
+              decision.under_vehicle_stand_aside, selected_edge, rejected_edge);
+  Check(rows.traffic_cutoff == 19.5f && decision.under_vehicle_stand_aside == 19.5f,
+        "the contact pass uses the selector's 19.5 m cutoff, not the configured radius");
+  Check(UnderCastWeight(8.0f, decision.under_vehicle_stand_aside) == 0.0f &&
+            UnderCastWeight(11.0f, decision.under_vehicle_stand_aside) == 0.0f &&
+            UnderCastWeight(14.0f, decision.under_vehicle_stand_aside) == 0.0f,
+        "selected cars outside the transition keep the full cascade and no contact term");
+  Check(std::fabs(selected_edge - 0.376157f) < 0.00001f &&
+            std::fabs(rejected_edge - 0.623843f) < 0.00001f &&
+            std::fabs(selected_edge + rejected_edge - 1.0f) < 0.00001f,
+        "the symmetric fade gives complementary contact weights around the cutoff");
+  Check(UnderCastWeight(23.0f, decision.under_vehicle_stand_aside) == 1.0f,
+        "outside the transition the unselected car keeps the full contact term");
+  const float spaced[] = {8.0f, 11.0f, 14.0f, 17.0f, 25.0f};
+  rows.traffic_cutoff = traffic_shadow::CutoffFor(spaced, 5, limits);
+  decision = contact_pass::Decide(rows);
+  Check(rows.traffic_cutoff == 21.0f && decision.under_vehicle_stand_aside == 21.0f &&
+            UnderCastWeight(25.0f, decision.under_vehicle_stand_aside) == 1.0f,
+        "the fifth car at 25 m retains full contact with near traffic shadows");
+  rows.traffic_cutoff = 5.0f;
+  Check(contact_pass::Decide(rows).under_vehicle_stand_aside == 5.0f,
+        "a frame-matched cutoff has no unrelated player-distance floor");
+  const traffic_shadow::FrameSelection queued_near{3u, traffic_shadow::Mode::kNear, limits, 19.5f};
+  const traffic_shadow::FrameSelection queued_off{4u, traffic_shadow::Mode::kOff, {}, 0.0f};
+  rows.traffic_shadows = "off";  // The live row has moved ahead of the queued frame.
+  const auto on_frame = contact_pass::Decide(contact_pass::WithTrafficFrame(rows, &queued_near));
+  const auto off_frame = contact_pass::Decide(contact_pass::WithTrafficFrame(rows, &queued_off));
+  Check(on_frame.under_vehicle && on_frame.under_vehicle_stand_aside == 19.5f && !off_frame.under_vehicle,
+        "each queued contact decision reads its frame's traffic row and cutoff, not the newer setting");
+  bool fallback_logged = false;
+  const traffic_shadow::FrameSelection no_frame{};
+  Check(!contact_pass::ShouldLogRadiusFallback(off_frame, &no_frame, fallback_logged) && !fallback_logged,
+        "no warning when the traffic term is off");
+  Check(!contact_pass::ShouldLogRadiusFallback(on_frame, &queued_near, fallback_logged) && !fallback_logged,
+        "no warning when the frame-matched cutoff arrived");
+  Check(contact_pass::ShouldLogRadiusFallback(on_frame, &no_frame, fallback_logged) && fallback_logged &&
+            !contact_pass::ShouldLogRadiusFallback(on_frame, nullptr, fallback_logged),
+        "the configured-radius fallback is reported exactly once when a traffic frame is missing");
+  auto bad_cutoff = queued_near;
+  bad_cutoff.cutoff = -1.0f;
+  bool invalid_logged = false;
+  Check(contact_pass::ShouldLogRadiusFallback(on_frame, &bad_cutoff, invalid_logged),
+        "an invalid frame cutoff reports the radius fallback");
+  rows.traffic_shadows = "near";
+  rows.traffic_cutoff = 0.0f;
   decision = contact_pass::Decide(rows);
   Check(decision.wanted && contact_pass::UnderVehicleWeight(decision, true, true) == 1.0f &&
         contact_pass::UnderVehicleWeight(decision, false, true) == 0.0f &&
         contact_pass::UnderVehicleWeight(decision, true, false) == 0.0f,
-        "TRAFFIC SHADOWS keeps the pass wanted, while under-car needs its row, sun, wetness and a writable player-depth tag");
+        "TRAFFIC SHADOWS keeps the pass wanted, while under-car needs its row, sun, wetness and stencil");
   const uint32_t proxy_ids = (1u << 4u) | (1u << 5u) | (1u << 6u) | (1u << 7u);
   Check(!contact_pass::PlayerDepthTagReady(true, 0u, proxy_ids) &&
             !contact_pass::PlayerDepthTagReady(true, 1u, proxy_ids) &&
             !contact_pass::PlayerDepthTagReady(false, 1u, proxy_ids | (1u << 1u)) &&
             contact_pass::PlayerDepthTagReady(true, 1u, proxy_ids | (1u << 1u)),
-        "proxy-only, missing-stencil and invalid player tags do not qualify the traffic term");
+        "proxy-only, missing-stencil and invalid player tags are not a confirmed body tag");
   Check(decision.wanted &&
-            contact_pass::UnderVehicleWeight(decision, true, contact_pass::PlayerDepthTagReady(true, 0u, proxy_ids)) == 0.0f &&
-            contact_pass::UnderVehicleWeight(
-                decision, true, contact_pass::PlayerDepthTagReady(true, 1u, proxy_ids | (1u << 1u))) == 1.0f,
-        "traffic under-car starts only when the player's body itself can be tagged");
+            contact_pass::UnderVehicleWeight(decision, true, true) == 1.0f &&
+            contact_pass::UnderVehicleWeight(decision, true, false) == 0.0f,
+        "traffic under-car remains available without a player ID, but requires the stencil image");
   rows.traffic_shadows = "off";
   rows.blockers = Blockers::kBend;
   decision = contact_pass::Decide(rows);
@@ -302,14 +353,32 @@ void ContactSettingsBindingChecks() {
     return d.wanted == wanted && d.wanted == (d.level != contact_pass::Level::kOff) && d.under_vehicle == under;
   };
   Check(matches(decision(), false, false), "real settings: all visible terms off disables the pass");
+  Check(!contact_pass::NeedsPlayerIdentity(decision()), "all rows off does not request player identity");
+  struct IdentityReceiver {
+    int requests = 0;
+    void RequestPlayerIdentity() { ++requests; }
+  } receiver;
+  Check(!contact_pass::RequestPlayerIdentityIfNeeded(&receiver, decision()) && receiver.requests == 0,
+        "the contact caller does not request player identity when traffic is off");
   SetRuntime(settings.mcla_gpu_car_shadow_map, "high");
   Check(matches(decision(), true, false), "real PLAYER CAR SHADOWS row alone enables only the map term");
+  Check(!contact_pass::NeedsPlayerIdentity(decision()), "player map alone does not request traffic identity");
   off();
   SetRuntime(settings.mcla_gpu_traffic_shadows, "near");
   const auto near_traffic = decision();
+  Check(contact_pass::NeedsPlayerIdentity(near_traffic), "traffic near requests the player's identity");
+  Check(contact_pass::RequestPlayerIdentityIfNeeded(&receiver, near_traffic) && receiver.requests == 1 &&
+            !contact_pass::RequestPlayerIdentityIfNeeded(static_cast<IdentityReceiver*>(nullptr), near_traffic),
+        "the contact caller requests identity once for active traffic and tolerates a missing receiver");
+  struct ContactPlanReceiver { float under_vehicle = -1.0f; } plan;
+  contact_pass::SetUnderVehicleWeight(plan, near_traffic, true, true);
+  Check(plan.under_vehicle == 1.0f, "a contact plan enables the traffic term with a stencil even without a player ID");
+  contact_pass::SetUnderVehicleWeight(plan, near_traffic, true, false);
+  Check(plan.under_vehicle == 0.0f, "a contact plan disables the traffic term without a stencil image");
   Check(matches(near_traffic, true, true) && near_traffic.under_vehicle_stand_aside == traffic_shadow::kNearRadius,
         "real TRAFFIC SHADOWS row alone enables the under-vehicle term with the immediate near-mode stand-aside distance");
   SetRuntime(settings.mcla_gpu_traffic_shadows, "all");
+  Check(contact_pass::NeedsPlayerIdentity(decision()), "traffic all requests the player's identity");
   Check(decision().under_vehicle_stand_aside == traffic_shadow::kAllRadius,
         "the real all-cars traffic row uses its full configured radius before any selector census");
   SetRuntime(settings.mcla_gpu_traffic_shadows, "near");
@@ -342,6 +411,17 @@ void ContactSettingsBindingChecks() {
       settings, settings.mcla_gpu_ao.Get(), GpuClass::kHigh, RtTier::kStrong);
   Check(map_without_traffic.wanted && !map_without_traffic.under_vehicle,
         "production reader keeps the under-car term off with only the player map enabled");
+  const traffic_shadow::FrameSelection queued_on{21, traffic_shadow::Mode::kNear, {40.0f, 4, 4}, 19.5f};
+  const auto from_on = contact_pass::DecideSettings(settings, settings.mcla_gpu_ao.Get(), GpuClass::kHigh,
+                                                     RtTier::kStrong, &queued_on);
+  Check(from_on.under_vehicle && from_on.under_vehicle_stand_aside == 19.5f,
+        "the production settings reader uses the queued traffic frame instead of the newer off row");
+  SetRuntime(settings.mcla_gpu_traffic_shadows, "near");
+  const traffic_shadow::FrameSelection queued_off{22, traffic_shadow::Mode::kOff, {0.0f, 0, 4}, 0.0f};
+  const auto from_off = contact_pass::DecideSettings(settings, settings.mcla_gpu_ao.Get(), GpuClass::kHigh,
+                                                      RtTier::kStrong, &queued_off);
+  Check(!from_off.under_vehicle && from_off.under_vehicle_stand_aside == 0.0f,
+        "the production settings reader keeps a queued off frame off after the live row changes");
 }
 
 void ContactSettingsWrongTrafficPlant() {
@@ -4849,6 +4929,16 @@ int main(int argc, char** argv) {
         BlockerSteps(Blockers::kMarch, 16) == 16, "only the debug blockers allow march steps, including Bend fallback");
   Check(CarMapDiagnostic(0) == 0 && CarMapDiagnostic(7) == 0 && CarMapDiagnostic(8) == 1 &&
         CarMapDiagnostic(14) == 7 && CarMapDiagnostic(15) == 8 && CarMapDiagnostic(16) == 0, "car map and under-probe diagnostics have a distinct bounded selector");
+  Check(BlankMissingMapView(false, true, 5) && !BlankMissingMapView(true, true, 5) &&
+        !BlankMissingMapView(false, false, 5) && !BlankMissingMapView(false, true, 8) &&
+        !BlankMissingMapView(false, true, 12) && !BlankMissingMapView(false, true, 13) &&
+        !BlankMissingMapView(false, true, 14) && !BlankMissingMapView(false, true, 15),
+        "only the map visibility view blanks without a map; raw diagnostics reach the shader");
+  struct DebugPush { float extra[4] = {0.0f, 80.0f, 0.0f, 0.0f}; } debug_push;
+  SetMissingMapView(debug_push, false, true, 9);
+  Check(debug_push.extra[1] == 80.0f, "the actual push keeps the range for a missing-map raw diagnostic");
+  SetMissingMapView(debug_push, false, true, 5);
+  Check(debug_push.extra[1] == 0.0f, "the actual push blanks the missing map visibility view");
   if (argc > 2 && std::string(argv[2]) == "gate") {
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;

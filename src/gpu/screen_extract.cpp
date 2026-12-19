@@ -530,14 +530,20 @@ void ScreenShared::RecordDepth(plume::RenderCommandList* list, const screen::ext
   }
 }
 
-void ScreenShared::RecordContactDepth(plume::RenderCommandList* list, HostImage& image, const AoPush& push, bool multisampled) {
+bool ScreenShared::RecordContactDepth(plume::RenderCommandList* list, HostImage& image, const AoPush& push, bool multisampled) {
+  const auto* pipeline = ChainPipeline(multisampled ? Kind::kDepthMs : Kind::kDepth);
+  if (!list || !pipeline) return false;
   pass_timing_->Mark(list, "ao contact depth");
-  DrawWide(list, image, ChainPipeline(multisampled ? Kind::kDepthMs : Kind::kDepth), push);
+  DrawWide(list, image, pipeline, push);
+  return true;
 }
 
-void ScreenShared::RecordContactNormal(plume::RenderCommandList* list, HostImage& image, const AoPush& push, bool multisampled) {
+bool ScreenShared::RecordContactNormal(plume::RenderCommandList* list, HostImage& image, const AoPush& push, bool multisampled) {
+  const auto* pipeline = ChainPipeline(multisampled ? Kind::kNormalMs : Kind::kNormal);
+  if (!list || !pipeline) return false;
   pass_timing_->Mark(list, "ao contact normals");
-  DrawWide(list, image, ChainPipeline(multisampled ? Kind::kNormalMs : Kind::kNormal), push);
+  DrawWide(list, image, pipeline, push);
+  return true;
 }
 
 void ScreenShared::RecordNormals(plume::RenderCommandList* list, const screen::extract::Frame& frame, const AoPush& base, const screen::extract::NormalRecipe& recipe) {

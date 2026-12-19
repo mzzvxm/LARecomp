@@ -33,6 +33,7 @@
 
 #include "guest_device.h"
 #include "latency_frame_ids.h"
+#include "traffic_shadow_frame.h"
 
 namespace mcla::gpu {
 
@@ -132,9 +133,14 @@ struct PresentRecord {
   latency::FrameId xell_frame;
   GuestHitchTiming hitch;
   GuestFrameStats stats;
+  traffic_shadow::FrameSelection next_traffic;
   uint8_t front_buffer_header[guest::kTextureHeaderBytes] = {};
   uint8_t gamma_ramp[guest::kGammaRampBytes] = {};  // dev+15004, raw big-endian
 };
+
+inline void StoreNextTrafficFrame(PresentRecord& present, const traffic_shadow::FrameSelection& selection) {
+  present.next_traffic = selection;
+}
 
 // --- draw ----------------------------------------------------------------------
 
@@ -381,6 +387,39 @@ struct CompositeRecord {
   uint32_t bucket = 0;  // the bucket's bit (bucket 28: 0x10000000)
   uint32_t tag = 0;     // a message's payload: the rear view mirror's begin marker carries the field its camera was built with (mirror_view_link.h PhaseField, packed); 0 for everything else
 };
+
+struct TrafficMarkerRecord {
+  CompositeRecord marker;
+  traffic_shadow::FrameSelection selection;
+};
+static_assert(std::is_trivially_copyable_v<TrafficMarkerRecord>);
+
+// A present carries the next frame's selection; the initial marker comes before
+// the first draw. Apply a present's selection only after executing that present.
+inline const traffic_shadow::FrameSelection* TrafficFrameFromRecord(const RecordHeader& header,
+                                                                     const uint8_t* payload) {
+  if (header.type == RecordType::kPresent &&
+      header.size >= sizeof(RecordHeader) + sizeof(PresentRecord)) {
+    return &reinterpret_cast<const PresentRecord*>(payload)->next_traffic;
+  }
+  if (header.type == RecordType::kComposite &&
+      header.size >= sizeof(RecordHeader) + sizeof(TrafficMarkerRecord)) {
+    const auto* marker = reinterpret_cast<const TrafficMarkerRecord*>(payload);
+    if (marker->marker.bucket == traffic_shadow::kInitialMarker) return &marker->selection;
+  }
+  return nullptr;
+}
+
+// The caller chooses the ordering: a present installs the next selection only
+// after the current frame has finished; an initial marker installs it at once.
+template <typename Receiver>
+inline bool ApplyTrafficFrame(const RecordHeader& header, const uint8_t* payload, Receiver& receiver) {
+  if (const auto* selection = TrafficFrameFromRecord(header, payload)) {
+    receiver.SetTrafficFrame(*selection);
+    return true;
+  }
+  return false;
+}
 
 // --- occlusion ---------------------------------------------------------------------
 

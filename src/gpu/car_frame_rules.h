@@ -45,18 +45,10 @@ constexpr CollectionMode MergeCollectionMode(CollectionMode current, CollectionM
 
 constexpr bool CollectGeometry(CollectionMode mode) { return mode == CollectionMode::kGeometry; }
 
-constexpr uint32_t PlayerDepthTag(bool identity_valid, uint32_t player_id) {
-  return identity_valid && player_id > 0u && player_id < car_dump::kIdSlots ? player_id : 0u;
-}
-
-// The depth resolve may run before this frame's player draw updates the tracker.
-// Until it does, the last confirmed stencil ID is still the best identity for
-// the player's car in this frame.
-constexpr uint32_t PlayerDepthId(uint32_t current_id, uint32_t previous_id) {
-  if (current_id > 0u && current_id < car_dump::kIdSlots) {
-    return current_id;
-  }
-  return previous_id > 0u && previous_id < car_dump::kIdSlots ? previous_id : 0u;
+// Stencil IDs can be reused each frame, so only a draw confirmed in this
+// frame may identify the player in its depth image.
+constexpr uint32_t PlayerDepthId(uint32_t current_id) {
+  return current_id > 0u && current_id < car_dump::kIdSlots ? current_id : 0u;
 }
 
 constexpr uint32_t StencilIdBit(uint32_t stencil_id) {
@@ -76,7 +68,8 @@ constexpr uint32_t AddPlayerWheelProxyStencilId(uint32_t mask, uint32_t stencil_
 
 constexpr uint32_t PlayerDepthStencilMask(uint32_t player_id, uint32_t proxy_mask) {
   constexpr uint32_t kValidStencilMask = (1u << car_dump::kIdSlots) - 2u;
-  return (StencilIdBit(player_id) | proxy_mask) & kValidStencilMask;
+  const uint32_t body = StencilIdBit(player_id);
+  return body ? (body | proxy_mask) & kValidStencilMask : 0u;
 }
 
 // ---------------------------------------------------------------------------

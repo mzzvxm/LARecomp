@@ -63,6 +63,15 @@ constexpr uint32_t BlockerSteps(Blockers blockers, uint32_t march_steps) {
 constexpr uint32_t CarMapDiagnostic(int view) {
   return view >= 8 && view <= 15 ? uint32_t(view - 7) : 0u;
 }
+// View 5 shows white without a map. Raw diagnostics must reach the shader so
+// that views which need a missing map can report their unavailable value (-1).
+constexpr bool BlankMissingMapView(bool has_map, bool map_view, int view) {
+  return !has_map && map_view && view == 5;
+}
+template <typename Push>
+void SetMissingMapView(Push& push, bool has_map, bool map_view, int view) {
+  if (BlankMissingMapView(has_map, map_view, view)) push.extra[1] = 0.0f;
+}
 constexpr uint32_t PlayerDepthPushFlag(bool under_vehicle, bool depth_tagged) {
   return under_vehicle && depth_tagged ? kPlayerDepthTaggedFlag : 0u;
 }
@@ -558,14 +567,12 @@ float EdgeFilter(const Camera& c, DepthAt&& depth_at, VisAt&& vis_at, int x, int
 //      the column alone put under the car stays there. The price is the strip along the sun's edge of the car where a low sun really does
 //      reach under it (0.25 m of clearance over the tangent of the sun's height: 14 cm at 60 degrees, 77 cm at 18): 93% of the ground seen under
 //      the check's car at 60 degrees, 97% before, and a ray that has the car's body in front of it by less than the sun's step is not seen.
-//   2. the PLAYER's car is always in the game's sun shadow map (traffic_shadow.h: it is the one vehicle the guest draws into the cascades),
-//      with or without TRAFFIC SHADOWS: its ground is shadowed or lit by the game's own mask and the term has nothing to add and a slab to
-//      take away. The host passes at least kPlayerCarCastDistance (UnderCastDistance), which UnderCastWeight turns into "nothing" for a
-//      shell nearer than 9 m (the chase camera, the pause menu and the photo mode are 4 to 9 m from the car) and "all" from 15 m. It also
-//      leaves out traffic that near, when TRAFFIC SHADOWS is off: the dark ground under traffic starts at 9 to 15 m.
+//   2. The player's car is excluded using this frame's confirmed depth tag. For traffic, the frame's cascade cutoff
+//      fades the term out around the selector boundary. If no selection arrived, the configured radius and player
+//      distance provide a conservative fallback; a confirmed player tag still excludes the player's shell.
 //   What is left, by construction: with the sun straight behind a car, the strip of road past the car's far end that a low camera sees
-//   through the gap (the check: 455 pixels beside 1282 under the car, for a car 20 m off). A depth image cannot give it up; for the player's car
-//   (and TRAFFIC SHADOWS' cars) it is gone, for a far traffic car it is a few pixels wide.
+//   through the gap (the check: 455 pixels beside 1282 under the car, for a car 20 m off). A depth image cannot give it up; the player tag
+//   removes it for the player, while traffic coverage varies through the cutoff fade.
 inline constexpr float kUnderHeight = 0.9f;       // m: how far up the column the steps reach
 inline constexpr float kUnderStepHigh = 1.0f;     // the heights of the two steps of a column, shares of kUnderHeight
 inline constexpr float kUnderStepLow = 0.4f;
@@ -579,13 +586,10 @@ inline constexpr float kUnderUpHigh = 0.9f;       // ... all from this
 // The second column runs along the sun's ray: the sun's height (its sine) is kept at least this, so that a very low sun
 // does not send the steps metres away (the steps' heights are then lower than the shares say).
 inline constexpr float kUnderSunSinMin = 0.25f;
-// A car inside the configured TRAFFIC SHADOWS radius may be drawn into the sun shadow map: the term leaves this
-// whole stable region to the guest decal or the cascade. The hook's selected cutoff can change after its census,
-// so the renderer uses the mode's configured radius here instead of following that per-frame cutoff.
+// Blend around the selector cutoff transported with this frame. Selection uses car centres while this fade uses
+// shell distance; a car can straddle the boundary or be culled from a cascade after selection.
 inline constexpr float kUnderCastBand = 3.0f;
-// The player's shell is kept inside the zero-weight side of that fade whether PLAYER CAR SHADOWS' map is on or off.
-// The host passes the larger of the traffic mode radius and kPlayerCarStandAsideDistance. The camera is 4 to 9 m from the player's car in the chase view, the
-// pause menu and the photo mode, and its shell is within 11 m of it; the fade is kUnderCastBand either side.
+// The fallback without a frame snapshot keeps the expected player's shell inside the zero-weight side of the fade.
 inline constexpr float kPlayerCarCastDistance = 12.0f;
 // UnderCastWeight fades in over kUnderCastBand on either side. Keep the whole player's
 // expected 11 m shell inside its zero-weight part, even with a short debug traffic radius.

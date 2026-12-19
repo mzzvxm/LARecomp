@@ -3,6 +3,7 @@
 // MCLA GPU renderer -- which visible settings need the contact composition pass
 // ===========================================================================
 
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -35,7 +36,19 @@ struct Rows {
   double traffic_radius = 0.0;  // debug override; 0 uses the selected traffic row's radius
   int traffic_cars = 0;         // debug override; 0 uses the selected traffic row's count
   int traffic_cascades = 0;     // debug override; 0 uses all cascades
+  float traffic_cutoff = -1.0f;  // frame-matched cascade boundary, or negative when unavailable
 };
+
+inline Rows WithTrafficFrame(Rows rows, const traffic_shadow::FrameSelection* frame) {
+  if (frame && frame->frame != 0) {
+    rows.traffic_shadows = std::string(traffic_shadow::ModeName(frame->mode));
+    rows.traffic_radius = frame->limits.radius;
+    rows.traffic_cars = int(frame->limits.cars);
+    rows.traffic_cascades = int(frame->limits.cascades);
+    rows.traffic_cutoff = frame->cutoff;
+  }
+  return rows;
+}
 
 struct Decision {
   Level level = Level::kOff;
@@ -44,8 +57,17 @@ struct Decision {
   bool car_sun = false;
   bool under_vehicle = false;
   bool wanted = false;
-  float under_vehicle_stand_aside = 0.0f;  // the stable radius where cascade and contact shadows do not overlap
+  float under_vehicle_stand_aside = 0.0f;  // the frame's cascade/contact handoff distance
 };
+
+// Report only an active fallback, and only once for this renderer instance.
+inline bool ShouldLogRadiusFallback(const Decision& decision, const traffic_shadow::FrameSelection* frame,
+                                    bool& already_logged) {
+  const bool usable = frame && frame->frame != 0 && std::isfinite(frame->cutoff) && frame->cutoff >= 0.0f;
+  if (already_logged || !decision.under_vehicle || usable) return false;
+  already_logged = true;
+  return true;
+}
 
 constexpr Level Max(Level a, Level b) {
   return static_cast<uint8_t>(a) < static_cast<uint8_t>(b) ? b : a;
@@ -54,6 +76,17 @@ constexpr Level Max(Level a, Level b) {
 constexpr Level KeepMapLevelDuringDrain(Level active_terms, Level map_level, bool map_owns) {
   const Level held_map = map_owns ? map_level : Level::kOff;
   return Max(active_terms, held_map);
+}
+
+constexpr bool NeedsPlayerIdentity(const Decision& decision) {
+  return decision.under_vehicle;
+}
+
+template <typename CarFrame>
+bool RequestPlayerIdentityIfNeeded(CarFrame* car_frame, const Decision& decision) {
+  if (!car_frame || !NeedsPlayerIdentity(decision)) return false;
+  car_frame->RequestPlayerIdentity();
+  return true;
 }
 
 inline Decision Decide(const Rows& rows) {
@@ -78,14 +111,12 @@ inline Decision Decide(const Rows& rows) {
   // The under-car term belongs to TRAFFIC SHADOWS. The player's car's own map
   // remains controlled by PLAYER CAR SHADOWS, and this row must not darken it.
   const bool under_vehicle = traffic;
-  // Use the configured mode radius, not the selector's per-frame cutoff. The contact pass runs
-  // before the first cascade census publishes that cutoff; using it made the under-car term begin
-  // at 12 m for one frame and then jump to the selected radius when TRAFFIC SHADOWS was enabled.
-  // Staying outside the row's maximum radius makes activation deterministic and keeps the guest's
-  // decal in that region. The extra player envelope covers the term's three-metre fade band.
+  // A frame-matched cutoff is the distance used by that frame's cascade draws.
+  // Without a snapshot, keep the conservative configured-radius fallback.
   const float under_vehicle_stand_aside = traffic
-      ? std::max(contact_trace::UnderCastDistance(traffic_limits.radius),
-                 contact_trace::kPlayerCarStandAsideDistance)
+      ? (std::isfinite(rows.traffic_cutoff) && rows.traffic_cutoff >= 0.0f ? rows.traffic_cutoff
+                                  : std::max(contact_trace::UnderCastDistance(traffic_limits.radius),
+                                             contact_trace::kPlayerCarStandAsideDistance))
       : 0.0f;
   const bool wanted = contact_trace::ContactPassWanted(map, city_level != city_rt::Level::kOff, car_sun,
                                                         under_vehicle, rows.blockers);
@@ -103,8 +134,13 @@ inline Decision Decide(const Rows& rows) {
           under_vehicle_stand_aside};
 }
 
-constexpr float UnderVehicleWeight(const Decision& decision, bool sun_and_weather_active, bool can_tag_player_depth) {
-  return decision.under_vehicle && sun_and_weather_active && can_tag_player_depth ? 1.0f : 0.0f;
+constexpr float UnderVehicleWeight(const Decision& decision, bool sun_and_weather_active, bool stencil_available) {
+  return decision.under_vehicle && sun_and_weather_active && stencil_available ? 1.0f : 0.0f;
+}
+
+template <typename ContactPlan>
+void SetUnderVehicleWeight(ContactPlan& plan, const Decision& decision, bool active, bool stencil_available) {
+  plan.under_vehicle = UnderVehicleWeight(decision, active, stencil_available);
 }
 
 constexpr bool PlayerDepthTagReady(bool stencil_available, uint32_t player_id, uint32_t stencil_mask) {

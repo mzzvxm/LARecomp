@@ -483,6 +483,7 @@ class AmbientOcclusion {
 
   // The Scene opened a frame's first list: reads the settings.
   void BeginFrame(gbuffer::PauseFxView pause_fx);
+  void SetTrafficFrame(const traffic_shadow::FrameSelection& selection);
   // True while the draw hooks have anything to do (the occlusion or the contact shadows are on, or
   // the census).
   bool wants_draws() const {
@@ -843,7 +844,7 @@ class AmbientOcclusion {
     float fade_end = 80.0f;
     float mask_gain = 2.0f;        // the mask's stored value times this is the sun's visibility
     float under_vehicle = 0.0f;    // how strongly the ground under a car is shadowed (contact_trace.h), 0 = off
-    float under_vehicle_stand_aside = 0.0f;  // stable traffic radius plus the player's full zero-weight fade margin
+    float under_vehicle_stand_aside = 0.0f;  // frame-matched traffic cutoff, or the configured-radius fallback
     bool indoor = false;           // the garage key light has no outdoor mask
     bool fast = true;              // mcla_gpu_contact_shadows_fast: the adaptive step count and the filter in the apply pass
     bool car_map_view = false;     // mcla_gpu_contact_shadows_view 5: the contact image holds the car's shadow map's term alone (the apply shows it as view 9)
@@ -977,7 +978,7 @@ class AmbientOcclusion {
   // Decides what they do in this frame: the setting, the sun's elevation and the wetness gates from
   // the light constants and the wetness the frame's draws carried before the trigger (the same
   // light the occlusion uses), the ray's length, the steps, the fades. Logs a change of state once.
-  void PlanContact(Plan* plan, bool can_tag_player_depth);
+  void PlanContact(Plan* plan, bool stencil_available);
   // The ray march into raw_ and its filter (one pass of the denoise shader's contact mode) into
   // denoised_, after the occlusion's own passes have finished with both. Returns the result with its
   // stage and sampling. With mcla_gpu_contact_shadows_fast and the passes at the picture's
@@ -1203,6 +1204,8 @@ class AmbientOcclusion {
   // Settings, read at the frame's start.
   Mode mode_ = Mode::kOff;
   Mode contact_mode_ = Mode::kOff;    // the contact composition's level, independent of the diagnostic blockers
+  traffic_shadow::FrameSelection traffic_frame_;
+  bool traffic_radius_fallback_logged_ = false;
   bool gi_test_ = false;              // mcla_gpu_ssgi_test (the debug override), shaders made
   Mode gi_mode_ = Mode::kOff;         // mcla_gpu_ssgi, `auto` resolved for this GPU (off until its pipelines are made)
   bool gi_active_ = false;            // the test or the setting is on, the occlusion is, the shaders exist
