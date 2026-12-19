@@ -240,10 +240,4 @@ inline constexpr bool CanSettleScene(bool engine_paused, bool scene_owns_pause, 
     return !pause_menu_open && (!engine_paused || scene_owns_pause);
 }
 
-inline constexpr int HeldCameraRigOverride(bool /*scene_owns_pause*/, bool /*pause_menu_open*/, int /*requested_rig*/,
-                                           int current_rig) {
-    // A pending request does not change the native camera while the world is held.
-    return current_rig;
-}
-
 }  // namespace mc::cinematic

@@ -148,5 +148,4 @@ class KeySteerScope {
 // Game thread. Uses the same camera control as the direct-selection keys.
 namespace larecomp::keyboard {
 void RequestCameraRig(int rig);
-int RequestedCameraRig();
 }

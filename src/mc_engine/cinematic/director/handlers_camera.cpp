@@ -17,6 +17,7 @@
 #include "../scene_time.h"
 #include "director_internal.h"
 #include "director_math.h"
+#include "camera_rig_command.h"
 #include "larecomp_log.h"
 #include "mc_engine/camera/camera_look.h"
 #include "mc_engine/keyboard_native.h"
@@ -150,13 +151,8 @@ void RegisterCamera() {
                 !CanSettleScene(state.paused, SceneWorldPauseOwned(), PauseMenuOpen())) {
                 return r.Fail(ErrorCode::kNoWorld, "camera.rig requires an unpaused car on the road");
             }
-            larecomp::keyboard::RequestCameraRig(static_cast<int>(rig));
-            r.Defer([rig](const Responder& d) {
-                if (CurrentCameraRig() != rig) return;
-                Json out = Json::Object();
-                out.Set("rig", rig);
-                d.Done(std::move(out));
-            });
+            RequestNativeCameraRig(r, static_cast<int>(rig), SceneWorldPauseOwned() && !PauseMenuOpen(),
+                                   [] { return CurrentCameraRig(); }, larecomp::keyboard::RequestCameraRig);
         },
         MakeSchema("camera", "select and verify a gameplay camera rig", {Arg("rig", ArgType::kInt, true, "0 bumper, 1 cockpit, 2 to 4 chase")}, "{rig}"));
 

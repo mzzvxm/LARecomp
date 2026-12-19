@@ -962,7 +962,6 @@ void UpdateCameraJump(uint8_t* b, const larecomp::kbm::KeySnapshot& snap) {
         g_cam.was_down[i] = down;
     }
     if (mc::cinematic::SceneWorldPauseOwned()) {
-        // The camera hook renders a requested rig without advancing the game camera manager.
         // Leave the native input request pending until play resumes.
         virt = 0;
         return;
@@ -2004,7 +2003,6 @@ void RequestCameraRig(int rig) {
     g_cam.presses = 0;
 }
 
-int RequestedCameraRig() { return g_cam.target; }
 
 bool MenuScreenUp() { return g_screen_menu.load(std::memory_order_relaxed); }
 bool PhoneScreenUp() { return g_screen_phone.load(std::memory_order_relaxed); }
@@ -2107,7 +2105,6 @@ extern "C" REX_FUNC(rex_sub_822A4B80) {
 
 namespace larecomp::keyboard {
 bool MenuScreenUp() { return true; }
-int RequestedCameraRig() { return -1; }
 bool PhoneScreenUp() { return false; }
 bool MouseDragButtonHeld() { return false; }
 
