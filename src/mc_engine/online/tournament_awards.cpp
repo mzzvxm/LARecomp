@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 #include <system_error>
 #include <utility>
@@ -29,35 +30,77 @@ std::string Hex64(uint64_t v) {
 
 Awards::Awards(fs::path dir) : dir_(std::move(dir)) {}
 
-void Awards::Load() {
-  if (loaded_) return;
+bool Awards::Load() {
+  if (loaded_) return load_ok_;
   loaded_ = true;
-  {
-    std::ifstream in(dir_ / kWeeksFile);
+  auto load = [&](const fs::path& path, const auto& parse) {
+    fs::path backup = path; backup += ".bak";
+    std::error_code ec;
+    const bool exists = fs::exists(path, ec);
+    if (ec) return false;
+    const bool backup_exists = fs::exists(backup, ec);
+    if (ec) return false;
+    if (!exists && !backup_exists) return true;
+    auto read = [&](const fs::path& file, std::string& text) {
+      std::ifstream in(file, std::ios::binary);
+      if (!in) return false;
+      text.assign(std::istreambuf_iterator<char>(in), {});
+      return !in.bad() && parse(text);
+    };
+    std::string text;
+    if (exists && read(path, text)) return true;
+    if (!backup_exists || !read(backup, text) ||
+        !larecomp::online::DurableWrite(path, text, false, false)) {
+      std::fprintf(stderr, "tournament: cannot load %s or %s\n", path.string().c_str(), backup.string().c_str());
+      return false;
+    }
+    std::fprintf(stderr, "tournament: restored %s from %s\n", path.string().c_str(), backup.string().c_str());
+    return true;
+  };
+  auto parse_weeks = [&](const std::string& text) {
+    std::map<uint32_t, Week> parsed;
+    std::istringstream in(text);
     std::string line;
     while (std::getline(in, line)) {
+      if (line.find_first_not_of(" \t\r") == std::string::npos) continue;
       std::istringstream ss(line);
       Week w;
       int settled = 0;
-      if (ss >> w.week >> w.slot >> w.starts >> w.ends >> w.prize_first >> w.prize_podium >>
-          w.podium >> settled) {
+      if (ss >> w.week >> w.slot >> w.starts >> w.ends >> w.prize_first >> w.prize_podium >> w.podium >> settled) {
+        ss >> std::ws;
+        if (!ss.eof()) return false;
         // 1 is what the servers before the view fix wrote: they looked for the winners in the board named by the slot, which
         // is the wrong one from slot 351 (the game keeps those times in slot + 31), so such a week is open again and settles
         // once more on the right board (the prizes only ever add up). 2 is a week settled on the right board.
         w.settled = settled >= 2 || (settled == 1 && StatsViewForSlot(w.slot) == w.slot);
-        weeks_[w.week] = w;
-      }
+        parsed[w.week] = w;
+      } else return false;
     }
-  }
-  {
-    std::ifstream in(dir_ / kAwardsFile);
-    std::string owner_hex;
-    uint32_t mask = 0;
-    while (in >> owner_hex >> mask) {
-      const uint64_t owner = std::strtoull(owner_hex.c_str(), nullptr, 16);
-      if (owner) awards_[owner] |= mask & kRewardsKnown;
+    weeks_ = std::move(parsed);
+    return true;
+  };
+  auto parse_awards = [&](const std::string& text) {
+    std::map<uint64_t, uint32_t> parsed;
+    std::istringstream in(text);
+    std::string line;
+    while (std::getline(in, line)) {
+      if (line.find_first_not_of(" \t\r") == std::string::npos) continue;
+      std::istringstream ss(line);
+      std::string owner_hex;
+      uint32_t mask = 0;
+      if (!(ss >> owner_hex >> mask)) return false;
+      ss >> std::ws;
+      if (!ss.eof()) return false;
+      char* end = nullptr;
+      const uint64_t owner = std::strtoull(owner_hex.c_str(), &end, 16);
+      if (!*owner_hex.c_str() || *end || !owner) return false;
+      parsed[owner] |= mask & kRewardsKnown;
     }
-  }
+    awards_ = std::move(parsed);
+    return true;
+  };
+  load_ok_ = load(dir_ / kWeeksFile, parse_weeks) && load(dir_ / kAwardsFile, parse_awards);
+  return load_ok_;
 }
 
 bool Awards::SaveWeeks() const {
@@ -78,7 +121,7 @@ bool Awards::SaveAwards() const {
 }
 
 void Awards::NoteServed(const Definition& d) {
-  Load();
+  if (!Load()) return;
   // The weeks that ended before this one began are settled now, before the slot's old rows are dropped below.
   Settle(d.starts, nullptr);
   // Never discard a slot while an ended week still needs its results saved.
@@ -149,7 +192,7 @@ void Awards::Settle(int64_t now, std::string* log) {
 }
 
 uint32_t Awards::RewardsFor(uint64_t owner, int64_t now, std::string* log) {
-  Load();
+  if (!Load()) return 0;
   Settle(now, log);
   auto it = awards_.find(owner);
   return it == awards_.end() ? 0 : it->second;
