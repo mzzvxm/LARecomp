@@ -32,6 +32,8 @@ def main(argv=None):
     overlay = next(line for line in feed.splitlines() if line.strip().startswith('const bool overlay ='))
     context = between(source, 'uint64_t MenuGestureContext() {', '\n}\n') + '\n}\n'
     hint = between(source, 'uint64_t MenuSelectionHint() {', '\n}\n') + '\n}\n'
+    button_of = between(source, 'mm::Button ButtonOfEvent(', '\n}\n') + '\n}\n'
+    on_input = between(source, 'void OnInput(rex::InputEvent& e) {', '\n}\n') + '\n}\n'
     publish = between(source, 'void PublishResolvedMenu(', '\n}\n') + '\n}\n'
     read_menu = source[source.index('void ReadMenu(const uint8_t* b, MenuView& view) {'):]
     publish_line = between(read_menu, '    ReadMenuRaw(b, view);\n', '    if (!view.rows_known').split('\n', 1)[1]
@@ -39,21 +41,26 @@ def main(argv=None):
     reader = reader.replace('void ReadMenuRaw(', 'mm::MenuCandidates TestReadMenuRaw(', 1).replace('return;', 'return {};')
     reader += '    return choices;\n}\n'
     tick = between(source, 'void Tick(uint8_t* b) {', '    mm::ButtonGestures::Clicks clicks;')
-    tick += '    captured_context = click_context;\n}\n'
+    tick += '    captured_context = click_context; captured_changed = menu_changed;\n}\n'
     reset = between(source, 'void ResetWork() {', '\n}\n') + '\n}\n'
     add = between(source, 'void AddMenuInput(', '\n}\n') + '\n}\n'
     take = between(source, 'bool TakeMenuInput(', '\n}\n') + '\n}\n'
     tick_body = source[source.index('void Tick(uint8_t* b) {'):]
     ingest_line = between(tick_body, '        s.menu_hint = 0;\n        return;\n    }\n', '    const bool dump =').split('\n', 3)[3]
     dequeue_line = next(line for line in tick_body.splitlines() if 'TakeMenuInput(s,' in line)
+    dispatch_line = next(line for line in tick_body.splitlines() if 'mm::DispatchMenuEvent(' in line)
+    wheel_step_line = next(line for line in tick_body.splitlines() if 'mm::DispatchWheelStep(' in line)
+    pending_line = next(line for line in tick_body.splitlines() if 's.pending = mm::StartPending(' in line)
     work_line = next(line for line in tick_body.splitlines() if 'const bool work =' in line)
     clear_line = between(tick_body, '    if (!setting || !menu_up || over_overlay) {\n', '        s.reported_obj = 0;').split('\n', 1)[1]
     resolved_guard = between(tick_body, '    ReadMenu(b, view);\n', '    const mm::HudRect hud =').split('\n', 1)[1]
     harness = r'''
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include "mc_engine/input/menu_mouse_core.h"
 #include "mc_engine/input/mouse_look_core.h"
 namespace mm = larecomp::menumouse;
@@ -63,6 +70,7 @@ namespace mcla::ui { bool OverlayWantsKeyboard() { return overlay_open; } }
 static const char* movie = "PAUSEMOVIE";
 static uint32_t top = 0, list = 300, ui_menu = 400, list_seq = 1, ui_seq = 2;
 static uint64_t captured_context = 0;
+static bool captured_changed = false;
 namespace larecomp::keyboard {
 bool GameEntered() { return true; }
 bool MenuScreenUp() { return true; }
@@ -78,8 +86,14 @@ uint32_t PauseMenuLastUiMenuSeq() { return ui_seq; }
 mm::MenuSelector g_menu_selector;
 std::atomic<uint64_t> g_resolved_menu{0};
 std::atomic<uint64_t> g_move_seq{0}, g_press_seq{0};
-std::atomic<bool> g_holding{false}, g_wants_pointer{false};
-std::atomic<uint32_t> g_back_downs{0};
+std::atomic<uint64_t> g_pos{0}, g_motion_pos{0};
+std::atomic<bool> g_holding{false}, g_wants_pointer{false}, g_dragging{false};
+std::mutex g_places_mutex, g_gesture_mutex;
+mm::ClickPlaces g_places;
+mm::ButtonGestures g_gestures;
+uint64_t Pack(int32_t x, int32_t y) { return (uint64_t(uint32_t(x)) << 32) | uint32_t(y); }
+uint64_t NowMs() { return 1; }
+constexpr int kScrollPerDetent = 120;
 enum class Kind { None, List, UiMenu };
 struct MenuView { char movie[48]{}; Kind kind = Kind::None; uint32_t obj = 0; Kind candidate_kind = Kind::None; };
 struct Dummy { void Step() {} void Reset() {} void Leave() {} };
@@ -98,6 +112,12 @@ struct State {
 } g_state;
 void Note(MenuView&, const char*, ...) {}
 namespace rex {
+enum class MouseButton { kLeft, kRight, kX1, kOther };
+struct InputEvent {
+    enum class Type { kMotion, kButtonDown, kButtonUp, kFocusLost, kWheel } type;
+    float x = 0, y = 0, scroll_y = 0;
+    MouseButton button = MouseButton::kOther;
+};
 struct PointerState { uint32_t window_width = 1280, window_height = 720; };
 namespace ui { struct IUISystem { bool HasWindow() { return true; } }; }
 namespace hid { struct IInputSystem { PointerState GetPointer() { return {}; } }; }
@@ -107,6 +127,8 @@ rex::ui::IUISystem* UI() { static rex::ui::IUISystem s; return &s; }
 rex::hid::IInputSystem* Input() { static rex::hid::IInputSystem s; return &s; }
 }
 void EnsureListener(rex::ui::IUISystem&) {}
+mm::Act last_action = mm::Act::None;
+void Queue(mm::Act act) { last_action = act; ++g_state.queued; }
 '''
     tick_seams = '\nvoid TestIngest(uint64_t click_context, const mm::ButtonGestures::Clicks& clicks) { auto& s = g_state;\n' + ingest_line + '''
 }
@@ -117,13 +139,20 @@ bool TestTake(uint64_t click_context, mm::ButtonGestures::Event* output) {
     }
     return false;
 }
-bool TestWork() {
-    auto& s = g_state; bool menu_changed = false, moved = false, dump = false, dump_new = false; int left_clicks = 0;
+bool TestWork(bool menu_changed = false) {
+    auto& s = g_state; bool moved = false, dump = false, dump_new = false; int left_clicks = 0;
 ''' + work_line + '''
     return work;
 }
 void TestMenuGone() { auto& s = g_state;
 ''' + clear_line + '\n}\n'
+    dispatch_seam = '\nbool TestDispatch(uint64_t click_context, mm::ButtonGestures::Event* output) {\n    auto& s = g_state; mm::ButtonGestures::Event click_event{};\n' + dequeue_line + '\n' + dispatch_line + '''
+        *output = click_event; return true;
+    }
+    return false;
+}
+void TestWheelStep() { auto& s = g_state;
+''' + wheel_step_line + '\n}\n' + '\nvoid TestStartPending(const mm::ClickPlan& plan, uint64_t click_context) { auto& s = g_state;\n' + pending_line + '\n}\n'
     publish_seam = '\nvoid TestResolvedRead(MenuView& view) {\n' + publish_line + '\n}\n'
     guard_seam = '\nbool guard_passed = false;\nvoid TestResolvedGuard(uint64_t click_context) {\n' + resolved_guard + '    guard_passed = true;\n}\n'
     feed_test = '\nint FeedAxis() {\n' + overlay + '''
@@ -154,6 +183,11 @@ int main() {
     ui_menu = 401; Tick(nullptr);
     check(MenuGestureContext() == fallback_context, "unreadable first candidate does not own context");
     check(MenuSelectionHint() != hint_before, "changed candidates wake reader");
+    const uint64_t second_before = MenuSelectionHint();
+    list = 301; check(MenuSelectionHint() != second_before, "second candidate changes wake reader"); list = 300;
+    list = 777; ui_menu = 0; const uint64_t list_hint = MenuSelectionHint();
+    list = 0; ui_menu = 777; check(MenuSelectionHint() != list_hint, "candidate kind changes wake reader");
+    list = 300; ui_menu = 401;
     view.kind = Kind::List; view.obj = 301; TestResolvedRead(view);
     check(MenuGestureContext() != fallback_context, "resolved fallback form owns context");
     view.kind = Kind::None; view.obj = 301; view.candidate_kind = Kind::List; TestResolvedRead(view);
@@ -202,6 +236,64 @@ int main() {
     TestIngest(13, gestures.Consume(13));
     TestMenuGone();
     check(!g_state.click_positions.Pending() && !TestWork(), "leaving menu resets queued clicks");
+
+    ResetWork(); g_gestures.Cancel(); movie = "PAUSEMOVIE"; top = 101;
+    view.kind = Kind::List; view.obj = 101; TestResolvedRead(view);
+    g_state.menu_hint = 0; Tick(nullptr);
+    check(captured_changed && TestWork(captured_changed), "idle menu change wakes tick");
+    Tick(nullptr); check(!captured_changed, "stable menu does not wake reader");
+    top = 102; Tick(nullptr); check(captured_changed && TestWork(captured_changed), "new pause form wakes idle reader");
+    const uint64_t ctx = captured_context;
+    rex::InputEvent input{};
+    input.type = rex::InputEvent::Type::kButtonDown; input.button = rex::MouseButton::kX1; OnInput(input);
+    input.button = rex::MouseButton::kRight; OnInput(input);
+    input.type = rex::InputEvent::Type::kButtonUp; OnInput(input);
+    input.type = rex::InputEvent::Type::kWheel; input.scroll_y = 1; OnInput(input);
+    TestIngest(ctx, g_gestures.Consume(ctx));
+    last_action = mm::Act::None; TestDispatch(ctx, &event);
+    check(last_action == mm::Act::Back, "recorded back dispatches Back");
+    g_state.queued = 0; last_action = mm::Act::None; TestDispatch(ctx, &event);
+    check(last_action == mm::Act::Back, "recorded right click dispatches Back");
+    g_state.queued = 0; TestDispatch(ctx, &event);
+    check(g_state.wheel.Pending() == 120, "recorded wheel adds scaled positive units");
+    last_action = mm::Act::None; TestWheelStep();
+    check(last_action == mm::Act::Up, "positive wheel queues Up");
+    g_state.queued = 0; input.scroll_y = -1; OnInput(input); TestIngest(ctx, g_gestures.Consume(ctx));
+    TestDispatch(ctx, &event); last_action = mm::Act::None; TestWheelStep();
+    check(last_action == mm::Act::Down, "negative wheel queues Down");
+
+    ResetWork(); TestIngest(ctx, {});
+    mm::ClickPlan pending_plan; pending_plan.row = 5; pending_plan.act = mm::Act::Accept;
+    TestStartPending(pending_plan, ctx); TestIngest(ctx, {});
+    check(g_state.pending.active && g_state.pending.context == ctx, "new pending click survives same-context tick");
+    g_state.wheel.Add(120); last_action = mm::Act::None; TestWheelStep();
+    check(last_action == mm::Act::None && g_state.wheel.Pending() == 120, "pending click blocks wheel step");
+    g_state.queued = 1; g_state.walk_target = 7;
+    TestIngest(ctx, {});
+    check(g_state.pending.active && g_state.queued == 1 && g_state.wheel.Pending() == 120 && g_state.walk_target == 7,
+          "same context preserves click and other work");
+    TestIngest(ctx + 1, {});
+    check(!g_state.pending.active && !g_state.queued && !g_state.wheel.Pending() && g_state.walk_target < 0,
+          "context change clears all pending work");
+    g_state.queued = 1; g_state.wheel.Add(120); g_state.walk_target = 7;
+    TestIngest(ctx + 2, {});
+    check(!g_state.queued && !g_state.wheel.Pending() && g_state.walk_target < 0,
+          "context change clears work without a pending click");
+    TestStartPending(pending_plan, ctx + 3); TestIngest(ctx + 2, {});
+    check(!g_state.pending.active, "pending click with stale context is cleared");
+    g_gestures.Down(mm::Button::Left, 4, 5, ctx + 2); g_gestures.Up(mm::Button::Left, ctx + 2);
+    TestIngest(ctx + 2, g_gestures.Consume(ctx + 2));
+    g_state.wheel.Add(120); check(!TestTake(ctx + 2, &event), "waiting wheel step blocks later events");
+    ResetWork(); g_gestures.Cancel();
+    input.type = rex::InputEvent::Type::kWheel; input.scroll_y = 1;
+    for (int i = 0; i < 30; ++i) OnInput(input);
+    TestIngest(ctx, g_gestures.Consume(ctx)); TestDispatch(ctx, &event);
+    check(g_state.wheel.Pending() == 720 && !g_state.click_positions.Pending(), "wheel burst is capped in one dispatch");
+    ResetWork();
+    input.scroll_y = 0.125f;
+    for (int i = 0; i < 240; ++i) OnInput(input);
+    TestIngest(ctx, g_gestures.Consume(ctx)); TestDispatch(ctx, &event);
+    check(g_state.wheel.Pending() == 720 && !g_state.click_positions.Pending(), "smooth burst reaches cap in one dispatch");
     std::printf("menu_mouse_wiring_test: %d failed\n", failed);
     return failed ? 1 : 0;
 }
@@ -209,7 +301,7 @@ int main() {
     args.out.mkdir(parents=True, exist_ok=True)
     test = args.out / 'menu_mouse_wiring.cpp'
     exe = args.out / 'menu_mouse_wiring.exe'
-    test.write_text(harness + context + hint + publish + publish_seam + reader + reset + guard_seam + add + take + tick + tick_seams + feed_test + checks, encoding='utf-8', newline='\n')
+    test.write_text(harness + context + hint + button_of + on_input + publish + publish_seam + reader + reset + guard_seam + add + take + tick + tick_seams + dispatch_seam + feed_test + checks, encoding='utf-8', newline='\n')
     if args.compiler.name.lower() in ('cl.exe', 'clang-cl.exe'):
         command = [str(args.compiler), '/nologo', '/std:c++20', '/EHsc', '/I' + str(args.include), str(test), '/Fe:' + str(exe)]
     else:

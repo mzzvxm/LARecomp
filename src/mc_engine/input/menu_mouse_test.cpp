@@ -572,6 +572,7 @@ void TestPending() {
     plan.row = 3;
     plan.act = Act::Accept;
     PendingClick p = StartPending(plan, 1);
+    CHECK(p.context == 1);
     bool done = true;
     // The highlight is not there yet: nothing is pressed, the click waits.
     CHECK(StepPending(p, 1, &done) == Act::None && !done && p.active);
@@ -700,7 +701,6 @@ void TestListWindow() {
     CHECK(!SlotsMatchList(lay, 0, 4));       // row 4 is outside
     CHECK(!SlotsMatchList(Layout{}, 0, 8));  // no rows shown at all
 
-    // Which kind of menu the game rendered last.
 }
 
 void TestJudging() {
