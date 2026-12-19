@@ -1268,17 +1268,28 @@ add_executable(larecomp_menu_mouse_test EXCLUDE_FROM_ALL
     src/mc_engine/input/menu_mouse_test.cpp)
 target_include_directories(larecomp_menu_mouse_test PRIVATE src src/mc_engine)
 find_package(Python3 3.10 QUIET COMPONENTS Interpreter)
-if(Python3_Interpreter_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_menu_mouse_wiring.py")
+if(Python3_Interpreter_FOUND)
     enable_testing()
-    set(_menu_wiring_msvc)
-    if(MSVC)
-        set(_menu_wiring_msvc --msvc)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_menu_mouse_wiring.py")
+        set(_menu_wiring_msvc)
+        if(MSVC)
+            set(_menu_wiring_msvc --msvc)
+        endif()
+        add_test(NAME larecomp_menu_mouse_wiring
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_menu_mouse_wiring.py"
+                --source "${CMAKE_CURRENT_SOURCE_DIR}/src/mc_engine/input/menu_mouse.cpp"
+                --include "${CMAKE_CURRENT_SOURCE_DIR}/src" --compiler "${CMAKE_CXX_COMPILER}"
+                --out "${CMAKE_CURRENT_BINARY_DIR}/menu-mouse-wiring" ${_menu_wiring_msvc})
     endif()
-    add_test(NAME larecomp_menu_mouse_wiring
-        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_menu_mouse_wiring.py"
-            --source "${CMAKE_CURRENT_SOURCE_DIR}/src/mc_engine/input/menu_mouse.cpp"
-            --include "${CMAKE_CURRENT_SOURCE_DIR}/src" --compiler "${CMAKE_CXX_COMPILER}"
-            --out "${CMAKE_CURRENT_BINARY_DIR}/menu-mouse-wiring" ${_menu_wiring_msvc})
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/mc_engine/input/test_keyboard_steering_wiring.py")
+        set(_steering_wiring_msvc 0)
+        if(MSVC)
+            set(_steering_wiring_msvc 1)
+        endif()
+        add_test(NAME larecomp_keyboard_steering_wiring
+            COMMAND "${CMAKE_COMMAND}" -E env "CXX=${CMAKE_CXX_COMPILER}" "LARECOMP_WIRING_MSVC=${_steering_wiring_msvc}"
+                "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/src/mc_engine/input/test_keyboard_steering_wiring.py")
+    endif()
 endif()
 # The live button prompts' pure part (src/mc_engine/input/prompt_glyphs.h, header only: the slot tables, the menu / road context, which art each glyph family shows, the PlayStation sources and
 # their override, the reading back of the game's DXT5 bitmaps) has a check that needs no game:
