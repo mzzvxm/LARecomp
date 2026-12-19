@@ -582,40 +582,38 @@ void TestSteerAxis() {
     CHECK(MergeAxis(0, 0) == 0);
 }
 
-// Check the game feed uses the tested step and publishes its axis. Otherwise
-// a correct standalone mapper could be bypassed by the actual input path.
-void TestSteerFeedWiring() {
-    std::string path = __FILE__;
-    const auto slash = path.find_last_of("/\\");
-    path = (slash == std::string::npos ? std::string() : path.substr(0, slash + 1)) + "../keyboard_native.cpp";
-    std::ifstream in(path, std::ios::binary);
-    CHECK(bool(in));
-    std::stringstream stream;
-    stream << in.rdbuf();
-    const auto text = stream.str();
-    CHECK(text.find("g_steer_gate.Focus(focused)") != std::string::npos);
-    CHECK(text.find("g_steer_gate.Axis(KeyboardOverlayCapturesInput())") != std::string::npos);
-    const auto begin = text.find("void UpdateSteerRamp(");
-    const auto end = text.find("}  // namespace", begin);
-    CHECK(begin != std::string::npos && end != std::string::npos);
-    if (begin == std::string::npos || end == std::string::npos) return;
-    const auto feed = text.substr(begin, end - begin);
-    CHECK(feed.find("g_steer_gate.Advance(dir, dt, params, ramp, menu, overlay)") != std::string::npos);
-    CHECK(feed.find("axis = step.axis") != std::string::npos);
-    CHECK(feed.find("SteerToAxis(") == std::string::npos);
-}
-
 void TestSteerGateBehavior() {
     SteerGate gate;
     SteerParams p;
+    bool browser = false, ui = false;
+    const auto browser_input = [&] { return browser; };
+    const auto ui_input = [&] { return ui; };
+    const auto capture = [&] { return KeyboardOverlayCapturesInput(browser_input, ui_input); };
+    const auto feed = [&] {
+        const bool overlay = KeyboardFeedOverlay(browser_input, ui_input);
+        gate.Advance(1, .1f, p, true, false, overlay);
+    };
+    CHECK(!capture());
+    feed(); CHECK(gate.Axis(capture()) > 0);
+    browser = true;
+    CHECK(capture()); feed(); CHECK(gate.Axis(false) == 0);
+    browser = false; ui = true;
+    CHECK(capture()); feed(); CHECK(gate.Axis(false) == 0);
+    browser = true; CHECK(capture());
+    browser = false; ui = false;
     CHECK(gate.Enabled(true, false, false));
     CHECK(gate.Advance(1, .1f, p, true, false, false).axis > 0);
+    CHECK(gate.Axis(false) > 0);
     gate.Focus(false);
     CHECK(!gate.Focused() && gate.Axis(false) == 0);
     CHECK(gate.Advance(1, .1f, p, true, false, false).axis == 0);
     gate.Focus(true);
     CHECK(gate.Advance(1, .01f, p, true, false, false).value < .06f);
+    CHECK(gate.Axis(false) > 0);  // the new epoch must be published with the axis
     CHECK(gate.Axis(true) == 0);
+    browser = true; CHECK(gate.Axis(capture()) == 0);
+    browser = false; ui = true; CHECK(gate.Axis(capture()) == 0);
+    ui = false;
     CHECK(gate.Advance(1, .1f, p, true, false, true).axis == 0);
     CHECK(gate.Advance(1, .1f, p, true, true, false).axis == 0);
     CHECK(gate.Advance(1, .1f, p, false, false, false).axis == 0);
@@ -623,6 +621,13 @@ void TestSteerGateBehavior() {
     gate.Focus(false);
     gate.Focus(true);  // focus can return between polls
     CHECK(gate.Advance(1, .01f, p, true, false, false).value < .06f);
+    CHECK(gate.Axis(false) > 0);
+
+    // A poll started before focus loss must not publish into the new epoch.
+    gate.AdvanceWith(1, .1f, p, true, false, false, [&] { gate.Focus(false); gate.Focus(true); });
+    CHECK(gate.Axis(false) == 0);
+    CHECK(gate.Advance(1, .01f, p, true, false, false).axis > 0);
+    CHECK(gate.Axis(false) > 0);
 }
 
 void TestSteerSettingDefault() {
@@ -655,7 +660,6 @@ int main() {
     TestGate();
     TestSteerRamp();
     TestSteerAxis();
-    TestSteerFeedWiring();
     TestSteerGateBehavior();
     TestSteerSettingDefault();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);

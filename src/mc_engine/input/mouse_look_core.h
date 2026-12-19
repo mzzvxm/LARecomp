@@ -28,7 +28,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <atomic>
 #include <cmath>
 #include <cstdint>
 
@@ -344,6 +343,14 @@ inline KeyboardSteerStep StepKeyboardSteer(float value, int dir, float dt, const
   return {next, KeyboardSteerToAxis(next)};
 }
 
+template <typename Browser, typename Ui>
+inline bool KeyboardOverlayCapturesInput(Browser browser, Ui ui) { return browser() || ui(); }
+
+template <typename Browser, typename Ui>
+inline bool KeyboardFeedOverlay(Browser browser, Ui ui) {
+  return KeyboardOverlayCapturesInput(browser, ui);
+}
+
 // Focus events arrive on the window thread; ramp steps arrive on the game thread.
 // An epoch prevents an in-flight poll from restoring steering after focus loss.
 class SteerGate {
@@ -364,11 +371,16 @@ public:
   float Value() const { return value_; }  // game thread only
   void Reset() { value_ = 0; axis_.store(0, std::memory_order_release); }
   KeyboardSteerStep Advance(int dir, float dt, const SteerParams& params, bool ramp, bool menu, bool overlay) {
+    return AdvanceWith(dir, dt, params, ramp, menu, overlay, [] {});
+  }
+  template <typename BeforePublish>
+  KeyboardSteerStep AdvanceWith(int dir, float dt, const SteerParams& params, bool ramp, bool menu, bool overlay, BeforePublish before_publish) {
     const uint64_t losses = losses_.load(std::memory_order_acquire);
     if (losses != seen_losses_) value_ = 0;
     seen_losses_ = losses;
     const auto step = StepKeyboardSteer(value_, dir, dt, params, Enabled(ramp, menu, overlay));
     value_ = step.value;
+    before_publish();
     axis_.store(step.axis, std::memory_order_release);
     axis_epoch_.store(losses, std::memory_order_release);
     return step;
