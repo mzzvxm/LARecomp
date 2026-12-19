@@ -593,17 +593,36 @@ void TestSteerFeedWiring() {
     std::stringstream stream;
     stream << in.rdbuf();
     const auto text = stream.str();
-    CHECK(text.find("return larecomp::ServerBrowserCapturesInput() || mcla::ui::OverlayWantsKeyboard();") != std::string::npos);
-    CHECK(text.find("const bool overlay = KeyboardOverlayCapturesInput();") != std::string::npos);
-    CHECK(text.find("&& !KeyboardOverlayCapturesInput()") != std::string::npos);
+    CHECK(text.find("g_steer_gate.Focus(focused)") != std::string::npos);
+    CHECK(text.find("g_steer_gate.Axis(KeyboardOverlayCapturesInput())") != std::string::npos);
     const auto begin = text.find("void UpdateSteerRamp(");
     const auto end = text.find("}  // namespace", begin);
     CHECK(begin != std::string::npos && end != std::string::npos);
     if (begin == std::string::npos || end == std::string::npos) return;
     const auto feed = text.substr(begin, end - begin);
-    CHECK(feed.find("StepKeyboardSteer(g_steer_value, dir, dt, params, road)") != std::string::npos);
+    CHECK(feed.find("g_steer_gate.Advance(dir, dt, params, ramp, menu, overlay)") != std::string::npos);
     CHECK(feed.find("axis = step.axis") != std::string::npos);
     CHECK(feed.find("SteerToAxis(") == std::string::npos);
+}
+
+void TestSteerGateBehavior() {
+    SteerGate gate;
+    SteerParams p;
+    CHECK(gate.Enabled(true, false, false));
+    CHECK(gate.Advance(1, .1f, p, true, false, false).axis > 0);
+    gate.Focus(false);
+    CHECK(!gate.Focused() && gate.Axis(false) == 0);
+    CHECK(gate.Advance(1, .1f, p, true, false, false).axis == 0);
+    gate.Focus(true);
+    CHECK(gate.Advance(1, .01f, p, true, false, false).value < .06f);
+    CHECK(gate.Axis(true) == 0);
+    CHECK(gate.Advance(1, .1f, p, true, false, true).axis == 0);
+    CHECK(gate.Advance(1, .1f, p, true, true, false).axis == 0);
+    CHECK(gate.Advance(1, .1f, p, false, false, false).axis == 0);
+    CHECK(gate.Advance(1, .1f, p, true, false, false).axis > 0);
+    gate.Focus(false);
+    gate.Focus(true);  // focus can return between polls
+    CHECK(gate.Advance(1, .01f, p, true, false, false).value < .06f);
 }
 
 }  // namespace
@@ -619,6 +638,7 @@ int main() {
     TestSteerRamp();
     TestSteerAxis();
     TestSteerFeedWiring();
+    TestSteerGateBehavior();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }
