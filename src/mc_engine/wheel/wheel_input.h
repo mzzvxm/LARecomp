@@ -36,6 +36,11 @@ void EarlyInit();
 // the capabilities hook every frame, so it is cheap and never blocks.
 bool WheelPresent();
 
+// Lock-free snapshots for the keyboard steering rate's hot path. Updated by
+// the wheel thread and setting callbacks; stale wheel samples expire.
+bool SteeringWheelPresent();
+bool SteeringFakeWheelOn();
+
 // One input poll. `pad` is what the pad / keyboard-and-mouse underneath reported;
 // on return it is what the guest should see. Does nothing and returns false when no
 // wheel is present. Called from the guest's input thread.

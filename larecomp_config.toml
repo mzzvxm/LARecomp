@@ -24985,17 +24985,17 @@ registers = ["r31", "f0"]
 
 [[midasm_hook]]
 address = 0x822A16A0
-name = "SteeringTraceApproach"
+name = "KeyboardSteerApproach"
 registers = ["f2"]
 
 [[midasm_hook]]
 address = 0x822A16C0
-name = "SteeringTraceRise"
+name = "KeyboardSteerRise"
 registers = ["f13"]
 
 [[midasm_hook]]
 address = 0x822A16E4
-name = "SteeringTraceFall"
+name = "KeyboardSteerFall"
 registers = ["f13"]
 
 [[midasm_hook]]
