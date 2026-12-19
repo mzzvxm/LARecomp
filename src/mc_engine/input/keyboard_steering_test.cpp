@@ -152,6 +152,9 @@ void TestProductionWiring() {
           "release invalidates the published steering press");
     Check(native.find("held |= g_keys.Held(id)") != std::string::npos,
           "a tap already released before polling uses the game rate");
+    Check(native.find("g_steer_binding_bits[word].load") != std::string::npos &&
+          native.find("for (int id : g_steer_left_ids) held") == std::string::npos,
+          "the steering guard reads an atomic binding snapshot");
     Check(wheel.find("frame_source.FinalLocalPoll(") != std::string::npos &&
           wheel.find("synthetic, matches") != std::string::npos,
           "the final axis and synthetic override decide ownership");
