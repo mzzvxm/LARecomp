@@ -30,11 +30,11 @@ float3 AoGbToView(float3 world, float3 row_x, float3 row_y, float3 row_z) {
 // draw that blends (the glass of a shop front, a car's windows) writes the depth and, as a draw that does not define a surface, leaves the plane's texel alone: the pixel then holds
 // the pane's depth and the normal of the floor, the wall or the seat behind it, and the occlusion, which works from the normal and the depth together, comes out near 0 over the
 // whole pane (the shop windows and the car's glass black in the pause menu and the photo mode, the only views that always take the plane). A normal that is more than this far from
-// the depth's own (the cosine of 45.6 degrees) is not that surface's: the pixel takes the depth's, which is what the game view has always done. The depth's normal is the nearer-
+// the depth's own (the cosine of 31.8 degrees) is not that surface's: the pixel takes the depth's, which is what the game view has always done. The depth's normal is the nearer-
 // neighbour one (AoNormalFromImage), so a pixel beside the pane's frame still has the pane's. A surface's own smooth or mapped normal stays well inside that angle of its depth's,
 // so the plane keeps what it gave there (the edges of a surface, where the depth's normal bends, are the case it was taken for); a NaN disagrees. The cosine is a parameter of the
 // check (the normal pass passes its push block's, a diagnostic setting's); this is its value.
-static const float kAoGbAgreeCos = 0.7f;
+static const float kAoGbAgreeCos = 0.85f;
 bool AoGbAgrees(float3 gb_normal, float3 depth_normal, float agree_cos) {
   return dot(gb_normal, depth_normal) >= agree_cos;
 }
