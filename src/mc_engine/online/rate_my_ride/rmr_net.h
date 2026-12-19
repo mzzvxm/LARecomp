@@ -19,6 +19,7 @@ namespace rmr::net {
 // them; larecomp_online_tool asks with the same).
 inline constexpr int kConnectTimeoutMs = 3000;
 inline constexpr int kIoTimeoutMs = 15000;
+inline constexpr int kServerReadTimeoutMs = 30000;
 
 struct PostResult {
   bool transport_ok = false;  // connected, sent, and got a complete response
@@ -56,6 +57,7 @@ using Handler = std::function<void(const HttpRequest&, HttpResponse&)>;
 // 127.0.0.1 keeps the server on this machine (the --bind option of the
 // servers, ../bind_address.h).
 bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
-           std::string* error, uint32_t bind_ipv4 = 0);
+           std::string* error, uint32_t bind_ipv4 = 0, size_t per_ip = 16,
+           int read_timeout_ms = kServerReadTimeoutMs);
 
 }  // namespace rmr::net

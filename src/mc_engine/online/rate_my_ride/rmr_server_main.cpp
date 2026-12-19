@@ -92,6 +92,7 @@ int main(int argc, char** argv) {
   uint16_t port = rmr::kDefaultPort;
   const char* bind_option = nullptr;
   bool log_full_addresses = false;
+  size_t http_per_ip = 16;
   std::filesystem::path data = ExeDir(argv[0]) / "rmr_data";
 
   for (int i = 1; i < argc; ++i) {
@@ -111,8 +112,16 @@ int main(int argc, char** argv) {
       data = argv[++i];
     } else if (arg == "--log-full-addresses") {
       log_full_addresses = true;
+    } else if (arg == "--http-per-ip" && i + 1 < argc) {
+      char* end = nullptr;
+      const long n = std::strtol(argv[++i], &end, 10);
+      if (!*argv[i] || *end || n < 1 || n > 32) {
+        std::fprintf(stderr, "invalid HTTP per-IP limit '%s' (use 1 to 32)\n", argv[i]);
+        return 2;
+      }
+      http_per_ip = static_cast<size_t>(n);
     } else if (arg == "--help" || arg == "-h") {
-      std::printf("usage: %s [--port %u] [--bind <ip>] [--data <dir>] [--log-full-addresses]\n", argv[0], rmr::kDefaultPort);
+      std::printf("usage: %s [--port %u] [--bind <ip>] [--data <dir>] [--http-per-ip 16] [--log-full-addresses]\n", argv[0], rmr::kDefaultPort);
       std::printf("Client addresses are masked by default; --log-full-addresses enables full logging.\n");
       return 0;
     } else {
@@ -184,7 +193,7 @@ int main(int argc, char** argv) {
     Log(larecomp::online::LogAddress(req.peer, log_full_addresses) + "  " + line);
   };
 
-  if (!rmr::net::Serve(port, handler, g_stop, &error, bind_to.host_order)) {
+  if (!rmr::net::Serve(port, handler, g_stop, &error, bind_to.host_order, http_per_ip)) {
     std::fprintf(stderr, "%s\n", log_full_addresses ? error.c_str() : "cannot start HTTP listener");
     return 1;
   }

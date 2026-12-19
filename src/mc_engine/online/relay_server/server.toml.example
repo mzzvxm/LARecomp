@@ -35,6 +35,10 @@ mods_required = ""
 # it elsewhere. 0 = the relay port + 1.
 public_http_port = 0
 
+# Maximum simultaneous HTTP connections from one IP, including downloads.
+# Use 1 to 32. Changes take effect when the relay restarts.
+http_per_ip = 16
+
 # Log complete client IP addresses and ports when investigating abuse.
 # False masks addresses and omits ports.
 log_full_addresses = false
