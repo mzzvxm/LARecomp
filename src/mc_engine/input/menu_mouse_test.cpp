@@ -1174,7 +1174,7 @@ void TestHookMessage() {
     CHECK(x == 765 && y == 821);
     ClientOfLParam((uint64_t(uint16_t(int16_t(-5))) << 16) | uint16_t(int16_t(-3)), &x, &y);
     CHECK(x == -3 && y == -5);  // a click that is a little outside the window
-    // The place a message hook gives is the one a click takes, even when the window layer said another one 2.2 s later (the run-3 case, with the same numbers as TestClickPlaces).
+    // The click takes its message's place even when the window layer reports a different one later.
     ClickPlaces cp;
     cp.NoteMessage(Button::Left, x = 765, y = 821, 1000);
     const ClickPick pick = cp.TakeEvent(Button::Left, 1832, 1126, 1010);
