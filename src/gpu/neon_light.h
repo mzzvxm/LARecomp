@@ -87,7 +87,7 @@ struct NeonCar {
   uint32_t object = 0;      // the car effect object (the key: it stays with the car)
   uint32_t record = 0;      // this[20]
   bool on = false;          // the light object's enable byte
-  bool player = false;      // the record is the player's vehicle record  // CHECK N4: that the record is the vehicle (the light points' `vehicle` is [[object] + 12] - 16)
+  bool player = false;      // the effect object is the player's vehicle
   float colour[3] = {};     // the light object's colour: ExtNeonColor x intensity x pulse x fade, as the game stored it (finite, 0 or more)
   float pulse = 0.0f;       // this[404], what the colour was made with (with the 30 Hz hold on, the held one)
   float fade = -1.0f;       // the fade the stored colour implies (ImpliedFade); < 0 when it cannot be told
@@ -247,9 +247,9 @@ inline bool ResolveTube(const NeonCar& car, Tube* out) {
 // ---------------------------------------------------------------------------
 
 // Reads the car effect object after the game's update (sub_823553F8). The memory reader provides U8, U32 and F32 in guest byte order. Returns false when a pointer
-// is not plausible (nothing is noted). `player_record` is the player's vehicle record (0: none known).
+// is not plausible (nothing is noted). `player_vehicle` is the player's vehicle object (0: none known).
 template <class Mem>
-inline bool ReadNeonCar(const Mem& mem, uint32_t self, uint32_t player_record, NeonCar* out) {
+inline bool ReadNeonCar(const Mem& mem, uint32_t self, uint32_t player_vehicle, NeonCar* out) {
   if (!PlausiblePtr(self)) {
     return false;
   }
@@ -265,7 +265,7 @@ inline bool ReadNeonCar(const Mem& mem, uint32_t self, uint32_t player_record, N
   NeonCar c;
   c.object = self;
   c.record = record;
-  c.player = player_record != 0 && record == player_record;
+  c.player = player_vehicle != 0 && self == player_vehicle;
   c.on = mem.U8(light + kLightEnable) != 0;
   float cfg_rgb[3];
   for (uint32_t i = 0; i < 3; ++i) {
