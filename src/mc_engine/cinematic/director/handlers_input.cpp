@@ -119,7 +119,7 @@ void RegisterInputCommands() {
             });
         },
         MakeSchema("input", "Queue a mouse event for the game window",
-                   {Arg("action", ArgType::kString, true, "down, up or move"),
+                   {Arg("action", ArgType::kString, true, "down, up, move or wheel"),
                     Arg("button", ArgType::kInt, false, "1 left, 3 right, 0 for motion"),
                     Arg("x", ArgType::kInt, false, "window X"), Arg("y", ArgType::kInt, false, "window Y"),
                     Arg("dx", ArgType::kInt, false, "relative X"), Arg("dy", ArgType::kInt, false, "relative Y"),
