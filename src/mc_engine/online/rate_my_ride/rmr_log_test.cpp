@@ -69,7 +69,7 @@ int main() {
   bool conflict = occupied != static_cast<decltype(occupied)>(-1) &&
                   bind(occupied, reinterpret_cast<sockaddr*>(&local), sizeof(local)) == 0 &&
                   listen(occupied, 1) == 0 && getsockname(occupied, reinterpret_cast<sockaddr*>(&local), &local_len) == 0;
-  std::atomic<bool> stop{false};
+  std::atomic<bool> stop{true};
   std::string error;
   if (conflict) {
     const auto used_port = ntohs(local.sin_port);

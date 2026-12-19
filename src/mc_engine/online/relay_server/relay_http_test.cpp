@@ -28,9 +28,8 @@ static socket_t TestConnect(uint16_t port, uint32_t source = 0) {
   return s;
 }
 
-static std::string TestRead(socket_t s, int seconds) {
+static std::string TestReadUntil(socket_t s, http::Deadline deadline) {
   std::string result;
-  const auto deadline = http::Clock::now() + std::chrono::seconds(seconds);
   while (result.find("\r\n\r\n") == std::string::npos && http::Ready(s, false, deadline)) {
     char buf[512];
     const int n = recv(s, buf, sizeof(buf), 0);
@@ -38,6 +37,30 @@ static std::string TestRead(socket_t s, int seconds) {
     result.append(buf, n);
   }
   return result;
+}
+
+static std::string TestRead(socket_t s, int seconds) {
+  return TestReadUntil(s, http::Clock::now() + std::chrono::seconds(seconds));
+}
+
+static socket_t TestConnectUntil(uint16_t port, http::Deadline deadline) {
+  socket_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_port = htons(port);
+  addr.sin_addr.s_addr = htonl(0x7f000001);
+  if (s == INVALID_SOCKET || !http::Nonblocking(s)) {
+    if (s != INVALID_SOCKET) LARECOMP_CLOSESOCK(s);
+    return INVALID_SOCKET;
+  }
+  if (connect(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+    int error = 0;
+    socklen_t size = sizeof(error);
+    if (!http::Ready(s, true, deadline) ||
+        getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&error), &size) != 0 || error) {
+      LARECOMP_CLOSESOCK(s);
+      return INVALID_SOCKET;
+    }
+  }
+  return s;
 }
 
 int main() {
@@ -128,11 +151,12 @@ int main() {
   for (socket_t s : open) LARECOMP_CLOSESOCK(s);
 
   bool released = false;
-  for (int i = 0; i < 100 && !released; ++i) {
-    socket_t s = TestConnect(cap_port);
+  const auto release_deadline = http::Clock::now() + std::chrono::seconds(5);
+  while (!released && http::Clock::now() < release_deadline) {
+    socket_t s = TestConnectUntil(cap_port, release_deadline);
     if (s != INVALID_SOCKET) {
       send(s, request.data(), static_cast<int>(request.size()), 0);
-      released = TestRead(s, 1).find(" 200 ") != std::string::npos;
+      released = TestReadUntil(s, (std::min)(release_deadline, http::Clock::now() + std::chrono::seconds(1))).find(" 200 ") != std::string::npos;
       LARECOMP_CLOSESOCK(s);
     }
     if (!released) std::this_thread::sleep_for(std::chrono::milliseconds(20));
