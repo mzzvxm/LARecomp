@@ -19,7 +19,8 @@
 #include "join_server.h"
 #include "join_server_core.h"
 #include "larecomp_guest.h"
-#include "mc_engine/keyboard_native.h"  // CurrentMovieName: the UI's current movie
+#include "mc_engine/input/synthetic_start.h"  // PressPadStart: the pause menu is opened the way a player does
+#include "mc_engine/keyboard_native.h"  // CurrentMovieName, MenuScreenUp: the UI's current movie and menu
 #include "mc_engine/menus/pause_menu.h"
 
 #if defined(_WIN32)
@@ -105,6 +106,9 @@ PauseGate g_pause_gate;  // what the join does about an open pause menu (browser
 // game's error box is gone (when it shows one) the join does what PM_Continue does (sub_8265F428: goto HudPlayerList), back to free roam.
 bool g_left_free_roam = false;     // the goto into the net menu was made from free roam for this join
 std::string g_relay_to;            // the relay still to move to, empty once asked for
+joinserver::PauseOpener g_menu_opener;  // the pause menu is opened before a join that found none (join_server_core.h, PauseOpener)
+bool g_menu_opener_started = false;     // the opener ran for this join (it found no pause menu)
+bool g_menu_opener_done = false;        // the pause menu is up, or the opener is over
 bool g_recover_pending = false;    // a failed join is waiting to put the game back in free roam
 bool g_recover_wait_box = false;   // the failure is the game's own error box (the room is gone): the player closes it first
 int g_recover_tries = 0;
@@ -506,6 +510,9 @@ void TickServerBrowserJoin() {
         g_roam_wait_logged = false;
         g_message_gate = joinserver::QuietGate{};
         g_message_wait_logged = false;
+        g_menu_opener = joinserver::PauseOpener{};
+        g_menu_opener_started = false;
+        g_menu_opener_done = false;
         g_pause_gate.Reset();
         g_page_wait = PageWait{};
         g_search_verify = SearchVerify{};
@@ -616,6 +623,36 @@ void TickServerBrowserJoin() {
             }
             const char* net_state = req.lan ? "LAN" : "Online";
             const Look look = LookAtPause();
+            // A game that never opened the pause menu drops the search of a join made by goto (join_server_core.h, PauseOpener): the
+            // goto returns 0, the retry posts the SEARCHING panel, and no search runs. So a join that finds no pause menu opens it the
+            // way a player does first; the pause gate below then closes it and the join goes on from free roam, as --join_server does.
+            // A join that finds the menu already up (from its page, or --join_server, which opened it) skips this.
+            if (!g_menu_opener_done) {
+                const bool menu_up = look.pause_movie && larecomp::keyboard::GameEntered() && larecomp::keyboard::MenuScreenUp();
+                if (!g_menu_opener_started && (look.pause_screen || menu_up)) {
+                    g_menu_opener_done = true;
+                } else {
+                    g_menu_opener_started = true;
+                    const joinserver::PauseOpener::Step menu = g_menu_opener.Update(menu_up, !ModalMessageUp(), now_ms);
+                    if (menu == joinserver::PauseOpener::Step::kPress) {
+                        LARECOMP_APP_INFO("[browser] opening the pause menu before the join (Start, press {} of up to {})", g_menu_opener.Presses(),
+                                          joinserver::PauseOpener::kMaxPresses);
+                        larecomp::input::PressPadStart();
+                    }
+                    if (menu == joinserver::PauseOpener::Step::kPress || menu == joinserver::PauseOpener::Step::kWait) {
+                        SetStatus(JoinPhase::kStarting, "Opening the pause menu to join " + req.label + "...");
+                        if (now > g_phase_deadline) Finish(JoinPhase::kFailed, reason::kPauseOpen, "Join cancelled: the pause menu did not open");
+                        break;
+                    }
+                    if (menu == joinserver::PauseOpener::Step::kReady)
+                        LARECOMP_APP_INFO("[browser] the pause menu is open (after {} ms): the join goes on from it", g_menu_opener.WaitedMs(now_ms));
+                    else
+                        LARECOMP_APP_WARN("[browser] the pause menu did not open ({} press(es), {} ms): the join goes on without it", g_menu_opener.Presses(),
+                                          g_menu_opener.WaitedMs(now_ms));
+                    g_menu_opener_done = true;
+                    break;  // the next tick looks at the pause menu again, now open
+                }
+            }
             // The pause screen is open on the very page the join needs (SYSTEM LINK for a System Link join, XBOX LIVE for a Live one:
             // the browser was opened from its row): that is where the game itself starts its online searches, the page has been up for
             // seconds, and the search is entered from it with no transition of ours (browser_join_core.h, ChoosePath).
