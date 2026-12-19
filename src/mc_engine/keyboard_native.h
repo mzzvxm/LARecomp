@@ -136,7 +136,6 @@ struct KeySteerOutcome {
 };
 
 // True only while the current steering press is still valid for this poll.
-bool KeyboardSteeringEngaged();
 
 class KeySteerScope {
  public:

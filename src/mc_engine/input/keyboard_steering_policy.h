@@ -9,21 +9,46 @@ inline bool IsPlayerControl(uint32_t index, uint32_t physics, uint32_t player_ph
     return index == 0 && physics != 0 && physics == player_physics;
 }
 
+struct RateInputs {
+    bool in_update = false, key_won = false, synthetic = false, final_axis_matches = false;
+    bool local_control = false, pressed = false, held = false;
+    bool release_current = false, focused = false, overlay = false, menu = false;
+    bool keyboard_enabled = false, ramp_enabled = false, wheel_present = false, wheel_on = false;
+    uint32_t index = 0, physics = 0, player_physics = 0;
+};
+
+inline bool KeyboardOwnsRate(const RateInputs& i) {
+    return i.in_update && i.key_won && !i.synthetic && i.final_axis_matches &&
+           i.local_control && IsPlayerControl(i.index, i.physics, i.player_physics) && i.pressed && i.held && i.release_current &&
+           i.focused && !i.overlay && !i.menu && i.keyboard_enabled && i.ramp_enabled &&
+           !i.wheel_present && !i.wheel_on;
+}
+
+inline bool FreshWheel(bool mode_allows, int64_t sample_ns, int64_t now_ns) {
+    return mode_allows && sample_ns != 0 && now_ns >= sample_ns && now_ns - sample_ns <= 500'000'000;
+}
+
 // Never carry ownership across an update or infer it from the prompt device.
 // Only the final local pad state can mark keyboard steering as the winner.
 class FrameSource {
 public:
-    void Begin() { in_update_ = true; keyboard_ = false; }
-    void End() { in_update_ = false; keyboard_ = false; }
+    void Begin() { inputs_ = {}; inputs_.in_update = true; }
+    void End() { inputs_ = {}; }
     void FinalLocalPoll(bool keyboard_won, bool synthetic, bool final_axis_matches) {
-        if (in_update_) keyboard_ = keyboard_won && !synthetic && final_axis_matches;
+        if (inputs_.in_update) {
+            inputs_.local_control = true;
+            inputs_.key_won = keyboard_won;
+            inputs_.synthetic = synthetic;
+            inputs_.final_axis_matches = final_axis_matches;
+        }
     }
-    bool Allows(bool local_control, bool key_down, bool focused, bool overlay, bool wheel, bool enabled) const {
-        return in_update_ && keyboard_ && local_control && key_down && focused && !overlay && !wheel && enabled;
+    RateInputs Inputs() const { return inputs_; }
+    bool MaybeKeyboard() const {
+        return inputs_.in_update && inputs_.local_control && inputs_.key_won &&
+               !inputs_.synthetic && inputs_.final_axis_matches;
     }
 private:
-    bool in_update_ = false;
-    bool keyboard_ = false;
+    RateInputs inputs_{};
 };
 
 inline thread_local FrameSource frame_source;
