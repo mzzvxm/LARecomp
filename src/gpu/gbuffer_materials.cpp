@@ -10,6 +10,7 @@
 #include "gbuffer_texture_rows.h"
 #include "mc_engine/modloader/modloader.h"
 #include "mc_engine/modloader/mod_session_setting.h"
+#include "mc_engine/modloader/mod_session_active.h"
 #include "os/environment.h"
 #include "settings/larecomp_settings.h"
 #include "texture_names.h"
@@ -64,10 +65,12 @@ void TextureMaterials::Prepare(const std::filesystem::path& pack_folder, uint64_
     files_.SetSources(std::move(sources));
   }
   // The layers the rows are read from (the live setting: 0 none, 1 compiled-in and files, 2 compiled-in only, 3 files only): once a frame is enough, and a change makes every texture's answer again.
+  bool changed = false;
   if (frame != layers_frame_) {
     layers_frame_ = frame;
     const uint32_t layers = env_off_ ? 0u : RowLayersOfSetting(larecomp::settings::mcla_gpu_gbuffer_texture_rows.Get());
     if (layers != layers_) {
+      changed = true;
       if (layers_ != kLayersUnset) REXLOG_INFO("[gbuffer] texture materials: rows are read from {} now (mcla_gpu_gbuffer_texture_rows)", LayersName(layers));
       layers_ = layers;
       cache_.clear();
@@ -76,11 +79,18 @@ void TextureMaterials::Prepare(const std::filesystem::path& pack_folder, uint64_
   }
   TextureTableFiles::Report report;
   if (files_.Poll(frame, &report)) {
+    changed = true;
     if (report.files != 0 || report.errors != 0) {
       REXLOG_INFO("[gbuffer] texture materials: {} rows from {} file(s), {} bad row(s)", report.rows, report.files, report.errors);
     }
     for (const std::string& line : report.lines) {
       REXLOG_WARN("[gbuffer] texture materials: {}", line);
+    }
+  }
+  if (changed && (layers_ & kRowLayerFiles) != 0) {
+    for (const auto& source : files_.contributors()) {
+      if (source != pack_folder / kTextureTableFileName)
+        larecomp::mods::NoteActiveSource("material overrides");
     }
   }
 }

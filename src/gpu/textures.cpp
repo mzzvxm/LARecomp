@@ -32,6 +32,9 @@
 #include "hitch.h"
 #include "mc_engine/core/texture_dump.h"
 #include "mc_engine/modloader/mod_session_setting.h"
+#include "mc_engine/modloader/mod_session_active.h"
+#include "mc_engine/modloader/modloader.h"
+#include <rex/platform/file.h>
 #include "puddle_mask_rules.h"
 #include "resolve.h"
 #include "resolve_memory.h"
@@ -1392,6 +1395,15 @@ TextureCache::Replacement* TextureCache::ReplacementFor(uint64_t hash,
                  plume::RenderTextureBarrier(r->texture.get(),
                                              plume::RenderTextureLayout::SHADER_READ));
   ++stats_.replacements_loaded;
+  const auto mod_root = mc::modloader::ModRootDir(rex::platform::GetExecutableFolder());
+  const auto relative = path->lexically_relative(mod_root);
+  if (!relative.empty() && relative.begin() != relative.end()) {
+    const std::string first = relative.begin()->string();
+    if (mc::modloader::EqualsNoCase(first, "textures_replace"))
+      larecomp::mods::NoteActiveSource("loose textures");
+    else
+      larecomp::mods::NoteActiveMod(first);
+  }
   REXLOG_INFO("[gpu] texture mods: {:016x} replaced by {} ({} {}x{}, {} levels)", hash,
               path->string(), format::PlumeFormatName(r->format), r->width, r->height, r->levels);
   Replacement* raw = r.get();

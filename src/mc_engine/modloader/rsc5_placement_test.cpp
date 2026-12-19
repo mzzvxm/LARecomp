@@ -837,6 +837,25 @@ void CheckPadAndGate() {
     }
   }
   CHECK(adds == 1);
+
+  Rpf3Writer origins;
+  origins.SetOrigin("first");
+  origins.Add("a/one", {1}, 1, 0);
+  origins.SetOrigin("shadowed");
+  origins.Add("A/ONE", {2}, 1, 0);
+  origins.SetOrigin("late");
+  origins.AddHashed("a/two", 3, {3}, 1, 0);
+  origins.AddFromFile("a/three", "invented.bin", 1, 1, 0);
+  origins.SetOrigin("amended");
+  CHECK(origins.Replace("a/one", {4}, 1));
+  origins.DropRepeats();
+  CHECK(origins.Origins() == (std::vector<std::string>{"first", "amended", "late", "late"}));
+
+  Rpf3Writer refused;
+  refused.SetResourceGate([](const std::string&, std::vector<uint8_t>&, uint32_t&, uint32_t) { return false; });
+  refused.SetOrigin("rejected");
+  CHECK(!refused.Add("a/bad", {1}, 0x80000000u, 0));
+  CHECK(refused.Origins().empty());
 }
 
 // ---- the chunk table holds 128 entries, for both segments together ----

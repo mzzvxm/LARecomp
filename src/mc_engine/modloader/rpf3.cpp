@@ -261,6 +261,7 @@ Rpf3Added Rpf3Writer::Add(std::string path, std::vector<uint8_t> data, uint32_t 
     }
     const uint64_t size = data.size();
     files_.push_back(PendingFile{std::move(path), std::move(data), flag, resource_type, false, 0});
+    files_.back().origins = origins_;
     return {true, flag, size};
 }
 
@@ -314,6 +315,7 @@ bool Rpf3Writer::Replace(std::string_view path, std::vector<uint8_t> data, uint3
         it->flag = flag;
         it->source.clear();      // a file that was copied from disk is held in memory from now on
         it->source_size = 0;
+        it->origins.insert(it->origins.end(), origins_.begin(), origins_.end());
         return true;
     }
     return false;
@@ -357,6 +359,7 @@ Rpf3Added Rpf3Writer::AddHashed(std::string path, uint32_t name_hash, std::vecto
     const uint64_t size = data.size();
     files_.push_back(
         PendingFile{std::move(path), std::move(data), flag, resource_type, true, name_hash});
+    files_.back().origins = origins_;
     return {true, flag, size};
 }
 
@@ -382,6 +385,7 @@ void Rpf3Writer::AddFromFile(std::string path, std::filesystem::path source, uin
     PendingFile pending{std::move(path), {}, flag, resource_type, false, 0};
     pending.source = std::move(source);
     pending.source_size = size;
+    pending.origins = origins_;
     files_.push_back(std::move(pending));
 }
 

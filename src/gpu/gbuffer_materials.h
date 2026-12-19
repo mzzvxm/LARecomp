@@ -485,12 +485,14 @@ class TextureTableFiles {
     size_t rows = 0;
     size_t errors = 0;
     std::vector<std::string> lines;  // what to log
+    std::vector<std::filesystem::path> contributors;  // files with accepted rows
   };
 
   // The files, lowest priority first (a later file's row replaces an earlier one's). Forgets what was read: the next Poll reads them.
   void SetSources(std::vector<std::filesystem::path> files) {
     sources_ = std::move(files);
     loaded_.clear();
+    contributors_.clear();
     pending_.clear();
     pending_set_ = false;
     first_ = true;
@@ -527,6 +529,7 @@ class TextureTableFiles {
   }
 
   const TextureTable& table() const { return table_; }
+  const std::vector<std::filesystem::path>& contributors() const { return contributors_; }
   // Bumped whenever the table is made again.
   uint32_t epoch() const { return epoch_; }
 
@@ -557,6 +560,7 @@ class TextureTableFiles {
     size_t errors = 0;
     size_t shown = 0;
     std::vector<std::string> lines;
+    std::vector<std::filesystem::path> contributors;
     TableParse total;
     for (size_t i = 0; i < sources_.size(); ++i) {
       if (!stamps[i].exists) continue;
@@ -566,6 +570,7 @@ class TextureTableFiles {
       ++files;
       TableParse parse;
       ParseTextureTable(text, &table, &parse);
+      if (parse.rows) contributors.push_back(sources_[i]);
       total.rows += parse.rows;
       errors += parse.errors.size();
       for (const TableDiagnostic& error : parse.errors) {
@@ -577,6 +582,7 @@ class TextureTableFiles {
     }
     if (errors > shown) lines.push_back("... and " + std::to_string(errors - shown) + " more bad rows");
     table_ = std::move(table);
+    contributors_ = contributors;
     loaded_ = stamps;
     ++epoch_;
     if (report != nullptr) {
@@ -584,11 +590,13 @@ class TextureTableFiles {
       report->rows = table_.size();
       report->errors = errors;
       report->lines = std::move(lines);
+      report->contributors = std::move(contributors);
     }
   }
 
   std::vector<std::filesystem::path> sources_;
   std::vector<Stamp> loaded_;
+  std::vector<std::filesystem::path> contributors_;
   std::vector<Stamp> pending_;
   bool pending_set_ = false;
   bool first_ = true;
