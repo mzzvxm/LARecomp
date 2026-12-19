@@ -130,7 +130,7 @@ class InputSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, menu_mouse_trust_layouts, false, "Debug: use the rows read from the clip tree of a movie other than the pause menu (the garage's other pages, dialogs) for the hover and for clicks on rows. The garage's first menu and its two-row pop-ups do not need it "
     "(their card is fitted to pictures). Off: those menus are read and "
-    "logged (`[menu-mouse] menu ...: FALLBACK (the layout ... is not checked against a picture yet ...)`) but treated as a fallback menu: no hover, a left click presses the highlighted row, "
+    "logged (`[menu-mouse] menu ...: FALLBACK (the layout ... is not checked against a picture yet ...)`) but treated as a fallback menu: no hover, a left click does nothing in the garage and presses the highlighted row elsewhere, "
     "the wheel and the right button work. Every page of those movies is a quad in the game's 3D menu scene whose size follows its list, so a scale and offset read from the clip tree "
     "cannot be assumed right (round 1: the garage's first row at stage (39.8, 75.3), in the picture at about (860, 233), rows 22.7 apart, not 35); a page gets a card of its own when its pictures are measured.", rex::kDebugOnly);
 

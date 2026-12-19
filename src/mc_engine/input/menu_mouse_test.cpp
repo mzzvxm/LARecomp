@@ -298,6 +298,11 @@ void TestPlans() {
     CHECK(p.act == Act::Accept && p.row == -1);
     p = PlanLeftClick(false, 2, Zone::ValueRight, true);
     CHECK(p.act == Act::Accept && p.row == -1);
+    // An unplaced garage page must never accept whichever unrelated row is selected.
+    p = PlanLeftClick(false, -1, Zone::Label, false, false);
+    CHECK(p.act == Act::None && p.row == -1);
+    p = PlanLeftClick(true, 3, Zone::Label, false, false);
+    CHECK(p.act == Act::Accept && p.row == 3);
 
     // Hover.
     CHECK(HoverTarget(true, true, true, true, 3, 1) == 3);

@@ -1297,7 +1297,8 @@ bool ReportMenu(const MenuView& view, const mm::HudRect& hud) {
     if (s.reports_of_obj > 4) return false;  // the same menu flapping between ways of reading: the first few lines say it
     static const char* const kKind[] = {"unreadable", "list", "UIMenu"};
     if (state == 0) {
-        MM_LOG("[menu-mouse] menu {} (0x{:08X}): FALLBACK ({}; hover off, click = ACCEPT)", view.movie, view.obj, view.why[0] ? view.why : "nothing to read");
+        MM_LOG("[menu-mouse] menu {} (0x{:08X}): FALLBACK ({}; hover off, click = {})", view.movie, view.obj, view.why[0] ? view.why : "nothing to read",
+               std::strcmp(view.movie, "GARAGEMOVIE") == 0 ? "NONE" : "ACCEPT");
         return true;
     }
     float px0, py0, px1, py1;
@@ -1704,9 +1705,11 @@ void Tick(uint8_t* b) {
             value_row = view.kind == Kind::List && IsValueRow(b, view.obj, hit, view.count);
             if (const mm::RowBox* box = mm::BoxOfRow(view.layout, hit)) zone = mm::ZoneOf(view.layout, *box, csx, value_row);
         }
-        const mm::ClickPlan plan = mm::PlanLeftClick(rows_known, hit, zone, value_row);
+        // A garage page whose rows cannot be placed must not accept a different, highlighted row.
+        const bool fallback_accept = std::strcmp(view.movie, "GARAGEMOVIE") != 0;
+        const mm::ClickPlan plan = mm::PlanLeftClick(rows_known, hit, zone, value_row, fallback_accept);
         MM_LOG("[menu-mouse] {} left click at window ({}, {}) = stage ({:.1f}, {:.1f}): row {}{} -> {}{}{}", view.movie, cx, cy, csx, csy, hit, value_row ? " (a value row)" : "", ActName(plan.act),
-            plan.row >= 0 && plan.row != view.selected ? " after moving the highlight there" : (rows_known ? "" : " (fallback: on the highlighted row)"), motion_note);
+            plan.row >= 0 && plan.row != view.selected ? " after moving the highlight there" : (rows_known ? "" : (fallback_accept ? " (fallback: on the highlighted row)" : " (garage rows not placed)")), motion_note);
         if (plan.act == mm::Act::None) continue;
         if (plan.row < 0 || plan.row == view.selected) {
             Queue(plan.act);
