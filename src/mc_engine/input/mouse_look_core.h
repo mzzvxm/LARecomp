@@ -324,8 +324,8 @@ inline int16_t SteerToAxis(float v) {
 }
 
 // A vehicle steering trace fitted response = ((|stick| - 0.19) / 0.81)^3
-// above the edge, over 146 samples from one car. Invert that measured curve so
-// the game's steering follows the keyboard ramp. This is an end-to-end pad
+// above the edge, over 146 samples from one car. Invert that measured curve for
+// the game's steering target; a separate game-side ramp follows it. This is a pad
 // path fit: a wheel reports a different subtype and uses Steering_Wheel's map
 // (wheel_fake.cpp), with separate 0.05 compensation (wheel_input.cpp).
 inline int16_t KeyboardSteerToAxis(float v) {
