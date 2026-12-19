@@ -176,9 +176,10 @@ void LogPlan(int64_t now) {
     if (g_plan.last_log != 0 && static_cast<double>(now - g_plan.last_log) < 30000.0 * ms) return;
     if (g_plan.last_log != 0) {
         MC_INFO("[pacing] latency {:.1f} ms (frames need {:.1f}, bound {:.1f}), step {:.2f} ms, GPU "
-                "past the hold {:.2f} ms, {} latency samples",
+                "past the hold {:.2f} ms, {} latency samples, {} reanchors",
                 g_plan.latency / ms, g_plan.need_ms, g_plan.bound_ms, g_plan.step / ms,
-                g_plan.gpu_late_ms, g_plan.sample_count);
+                g_plan.gpu_late_ms, g_plan.sample_count, g_plan.reanchors);
+        g_plan.reanchors = 0;
     }
     g_plan.last_log = now;
 }

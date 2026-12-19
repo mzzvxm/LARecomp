@@ -41,7 +41,7 @@ constexpr double kHistogramWindowSec = 30.0;
 bool TimingLogEnabled() {
     static const bool enabled = [] {
         const auto e = larecomp::os::ReadEnvironment("MCLA_TIMING_LOG");
-        return e && e->starts_with('1');
+        return (e && e->starts_with('1')) || larecomp::settings::frame_cap_minimize_test.Get() != 0;
     }();
     return enabled;
 }
@@ -264,11 +264,12 @@ void RecordFrameTime() {
 
         std::fprintf(log,
             "[%6.1fs] fps=%llu  spikes: >20ms=%u >33ms=%u >50ms=%u >100ms=%u"
-            "  | measured_dt=%.2fms  engine_dt=%.2fms (%.1f fps)  ratio=%.2f\n",
+            "  | measured_dt=%.2fms  engine_dt=%.2fms (%.1f fps)  ratio=%.2f clock_us=%llu\n",
             (now - start) / 1e6, static_cast<unsigned long long>(frames),
             spikes[0], spikes[1], spikes[2], spikes[3],
             measured_dt_ms, engine_dt * 1000.0f, engine_fps,
-            (engine_dt > 0.0f) ? (measured_dt_ms / (engine_dt * 1000.0f)) : 0.0);
+            (engine_dt > 0.0f) ? (measured_dt_ms / (engine_dt * 1000.0f)) : 0.0,
+            static_cast<unsigned long long>(now));
 
         // Where the frame actually went. Totals are PER SECOND, accumulated in
         // SampleCounters() every frame, because the counters are reset each

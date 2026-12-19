@@ -100,6 +100,10 @@ std::atomic<uint64_t> g_window_size{0};
 std::atomic<mcla::gpu::PresentObserver> g_present_observer{nullptr};
 // gpu.h SetNextPresentTarget: the due time OnGuestSwap hands the next present.
 std::atomic<int64_t> g_next_present_target{0};
+// The render thread publishes whether scheduled guest presents can currently
+// enforce their deadlines. The game thread falls back to its own limiter when
+// a guest frame cannot be presented.
+mcla::gpu::PresentPacingAvailability g_guest_presenting;
 std::atomic<uint64_t> g_next_present_update{0};
 // gpu.h SetNextPresentTag (capture mode): the tag OnGuestSwap hands the next present.
 std::atomic<uint64_t> g_next_present_tag{0};
@@ -1820,6 +1824,10 @@ void Renderer::PresentNow(uint32_t image, PresentSource source, int64_t target, 
 #endif
                             )
       : PresentResult::kDropped;
+  g_guest_presenting.Record(source == PresentSource::kGuest,
+      result == PresentResult::kPresented ? PresentPacingAvailability::Event::kPresented
+                                          : PresentPacingAvailability::Event::kSkipped,
+      PresentPacingAvailability::Clock::now());
   if (result == PresentResult::kPresented && larecomp::settings::debug_menu.Get() &&
       larecomp::settings::mcla_gpu_frame_timing.Get()) {
     static bool logged_first_present = false;
@@ -1904,6 +1912,8 @@ int64_t Renderer::FlushDeferredPresent(bool wait, bool measure_deadline_wait) {
   const DeferredPresent d = deferred_;
   deferred_ = {};
   if (device_.IsLost()) {
+    g_guest_presenting.Record(true, PresentPacingAvailability::Event::kSkipped,
+                              PresentPacingAvailability::Clock::now());
     latency::DiscardXell(d.xell_frame);
     return 0;
   }
@@ -2241,6 +2251,7 @@ bool Renderer::PrepareSdrTransportImage() {
 
 void Renderer::ExecutePresent(PresentSource source) {
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kPresent);
+  PresentPacingAttempt pacing_attempt(g_guest_presenting, source == PresentSource::kGuest);
   // Capture mode: a guest present tagged as a frame of the capture take must be read back (RecordPresentPass) or reported lost,
   // whichever way this function returns. An untagged present (every present, when no take runs) costs a flag test.
   capture_readback_.BeginPresent(source == PresentSource::kGuest ? present_tag_ : 0);
@@ -2324,6 +2335,7 @@ void Renderer::ExecutePresent(PresentSource source) {
   }
   if (xell_changed_chain && !device_.IsLost() && !swap_chain_.empty()) AdoptSwapChain();
   if (fg_.PresentationBlocked() || (swap_chain_.using_xess_proxy() && FrameGenerationWindowHidden())) {
+    if (FrameGenerationWindowHidden()) pacing_attempt.NoSurface();
     SubmitFrameWithoutPresent();
     ++skipped_;
     return;
@@ -2383,6 +2395,7 @@ void Renderer::ExecutePresent(PresentSource source) {
     // Minimised, or a rebuild the backend refused: nothing to present into.
     // The guest frame still runs (its targets and resolves feed later frames);
     // overlay uploads and deaths wait in the channel for the next frame.
+    pacing_attempt.NoSurface();
     SubmitFrameWithoutPresent();
     ++skipped_;
     return;
@@ -2418,6 +2431,7 @@ void Renderer::ExecutePresent(PresentSource source) {
     if (swap_chain_.sdr_transport()) {
       UpdateHdr();
     }
+    pacing_attempt.Done();
     ExecutePresentGenerated(source);
     return;
   }
@@ -2539,6 +2553,7 @@ void Renderer::ExecutePresent(PresentSource source) {
 #endif
                );
   }
+  pacing_attempt.Done();
 #if defined(LARECOMP_GPU_HAS_METAL)
   if (source != PresentSource::kGuest)
     metal_frame_log::FinishCpu(frames_.TakeMetalLog(slot), guest_frames_,
@@ -2892,6 +2907,7 @@ void Renderer::ExecutePresentGenerated(PresentSource source) {
   // ExecutePresent's second half with frame generation running: the swap chain is the pacer's, so
   // nothing is acquired or presented here; a slot of present images is taken (waiting for the pacer
   // when it is a frame behind), the frame is painted into it and the pair is handed over.
+  PresentPacingAttempt pacing_attempt(g_guest_presenting, source == PresentSource::kGuest);
   FrameGeneration::Pair pair;
   if (!fg_.AcquireSlot(swap_chain_.width(), swap_chain_.height(), swap_chain_.format(), &pair)) {
     // No free slot in time (the pacer is stalled), or no image: this frame is not shown.
@@ -2934,6 +2950,7 @@ void Renderer::ExecutePresentGenerated(PresentSource source) {
     ++skipped_;
     return;
   }
+  pacing_attempt.Done();
 #if defined(LARECOMP_GPU_HAS_METAL)
   if (source != PresentSource::kGuest)
     metal_frame_log::FinishCpu(frames_.TakeMetalLog(slot), guest_frames_,
@@ -3452,6 +3469,7 @@ bool Startup(rex::ui::IUISystem& ui, const rex::NativeWindow& window) {
             ". The reason is in the log. The API is chosen in the launcher (Graphics API) or with "
             "graphics_backend in larecomp.toml.");
   }
+  g_guest_presenting.Reset();
   g_active.store(g_renderer, std::memory_order_release);
 
   // The fence hand-over, in this order: (a) take the retired
@@ -3617,7 +3635,8 @@ bool SchedulesPresents() {
   // latency reducer paces: no frame is held to a target then.
   return CanSchedulePresents(g_capture_active.load(std::memory_order_acquire) != nullptr,
                              FrameGenerationRunning(), DlssFrameGenerationRunning(),
-                             latency::XellProxyInUse(), latency::XellBlocksSchedule());
+                             latency::XellProxyInUse(), latency::XellBlocksSchedule(),
+                             g_guest_presenting.Presenting());
 #endif
 }
 

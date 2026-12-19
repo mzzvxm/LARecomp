@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <deque>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -17,6 +18,150 @@ using namespace mcla::gpu;
 constexpr int64_t kTicksPerMs = 10'000;
 constexpr int64_t kFrequency = 1000 * kTicksPerMs;
 constexpr int64_t kSubmitTail = kTicksPerMs / 2;
+
+bool TestMissingPresents() {
+  for (bool vsync : {false, true}) {
+    for (bool generating : {false, true}) {
+      rules::Plan plan;
+      PresentPacingAvailability availability;
+      int64_t now = 100 * kTicksPerMs;
+      int player_cap = 60;
+      constexpr int generation_cap = 40;
+      for (int frame = 0; frame < 420; ++frame) {
+        const bool presenting = frame < 60 || frame >= 360;
+        const auto when = PresentPacingAvailability::Clock::time_point{} + std::chrono::milliseconds(frame);
+        availability.Record(true, presenting ? PresentPacingAvailability::Event::kPresented
+                                            : PresentPacingAvailability::Event::kNoSurface, when);
+        // An idle overlay present must not change ownership of guest pacing.
+        availability.Record(false, presenting ? PresentPacingAvailability::Event::kNoSurface
+                                             : PresentPacingAvailability::Event::kPresented, when);
+        if (availability.Presenting() != presenting) return false;
+        if (frame == 180) player_cap = 30;
+        const int cap = generating ? generation_cap : player_cap;
+        const int64_t period = kFrequency / cap;
+        const bool scheduled = rules::Wanted(true, true, false,
+            CanSchedulePresents(true, generating, false, false, false, availability.Presenting()), false);
+        if (scheduled) {
+          rules::Update(plan, now, kTicksPerMs, [] {}, [period] { return period; },
+                        vsync ? kFrequency / 120 : 0, vsync ? kTicksPerMs : 0, vsync ? 120 : 0);
+          if (!presenting) return false;
+          // A healthy renderer waits for each planned present.
+          if (plan.target - now > kFrequency / 10) return false;
+          now = std::max(now + kTicksPerMs, plan.target);
+        } else {
+          // The existing limiter owns these frames and reads the current cap.
+          plan = {};
+          now += period;
+        }
+        if (frame >= 60 && frame < 360 && scheduled) return false;
+        if (frame >= 360 && !generating && !scheduled) return false;
+      }
+      availability.Record(true, PresentPacingAvailability::Event::kNoSurface, {});
+      availability.Reset();
+      if (!availability.Presenting()) return false;
+    }
+  }
+  return true;
+}
+
+bool TestTransientPresentDrop() {
+  PresentPacingAvailability availability;
+  using Event = PresentPacingAvailability::Event;
+  const auto start = PresentPacingAvailability::Clock::time_point{};
+  const auto record = [&](bool guest, Event event, int ms) {
+    availability.Record(guest, event, start + std::chrono::milliseconds(ms));
+  };
+  record(true, Event::kPresented, 0);
+  record(true, Event::kSkipped, 10);
+  if (!availability.Presenting()) return false;
+  record(true, Event::kPresented, 20);
+  record(true, Event::kSkipped, 30);
+  record(false, Event::kPresented, 140);
+  record(true, Event::kSkipped, 129);
+  if (!availability.Presenting()) return false;
+  record(true, Event::kSkipped, 130);
+  if (availability.Presenting()) return false;
+  record(false, Event::kPresented, 131);
+  if (availability.Presenting()) return false;
+  record(true, Event::kPresented, 132);
+  if (!availability.Presenting()) return false;
+  record(true, Event::kNoSurface, 133);
+  return !availability.Presenting();
+}
+
+bool TestPresentAttemptScope() {
+  PresentPacingAvailability availability;
+  {
+    PresentPacingAttempt idle(availability, false);
+    idle.NoSurface();
+  }
+  if (!availability.Presenting()) return false;
+  {
+    PresentPacingAttempt guest(availability, true);
+    guest.Done();
+  }
+  if (!availability.Presenting()) return false;
+  {
+    PresentPacingAttempt guest(availability, true);
+    guest.NoSurface();
+  }
+  return !availability.Presenting();
+}
+
+bool TestPresentGuardDone() {
+  using Clock = PresentPacingAvailability::Clock;
+  PresentPacingAvailability availability;
+  { PresentPacingAttempt guest(availability, true); guest.Done(); }
+  std::this_thread::sleep_until(Clock::now() + std::chrono::milliseconds(125));
+  availability.Record(true, PresentPacingAvailability::Event::kSkipped, Clock::now());
+  return availability.Presenting();
+}
+
+bool TestPresentGuardDefault() {
+  using Clock = PresentPacingAvailability::Clock;
+  PresentPacingAvailability availability;
+  { PresentPacingAttempt guest(availability, true); }
+  std::this_thread::sleep_until(Clock::now() + std::chrono::milliseconds(125));
+  availability.Record(true, PresentPacingAvailability::Event::kSkipped, Clock::now());
+  return !availability.Presenting();
+}
+
+bool TestPresentGuardReset() {
+  using Clock = PresentPacingAvailability::Clock;
+  PresentPacingAvailability availability;
+  availability.Record(true, PresentPacingAvailability::Event::kSkipped, Clock::now());
+  std::this_thread::sleep_until(Clock::now() + std::chrono::milliseconds(60));
+  availability.Reset();
+  std::this_thread::sleep_until(Clock::now() + std::chrono::milliseconds(70));
+  availability.Record(true, PresentPacingAvailability::Event::kSkipped, Clock::now());
+  return availability.Presenting();
+}
+
+bool TestAheadPlanRecovers() {
+  for (bool vsync : {false, true}) {
+    rules::Plan plan;
+    plan.active = true;
+    plan.target = 5 * kFrequency;
+    plan.ideal_target = plan.target;
+    plan.latency = 10 * kTicksPerMs;
+    const int64_t now = kFrequency;
+    const int64_t period = kFrequency / 60;
+    plan.refresh_mode = vsync ? 120 : 0;
+    plan.refresh_phase_known = vsync;
+    rules::Update(plan, now, kTicksPerMs, [] {}, [period] { return period; },
+                  vsync ? kFrequency / 120 : 0, vsync ? kTicksPerMs : 0, vsync ? 120 : 0);
+    if (plan.target - now > kFrequency / 10) return false;
+  }
+  rules::Plan slow;
+  slow.active = true;
+  slow.latency = 10 * kTicksPerMs;
+  const int64_t now = kFrequency;
+  slow.target = now + 120 * kTicksPerMs;
+  const int64_t old_target = slow.target;
+  const int64_t period = 200 * kTicksPerMs;
+  rules::Update(slow, now, kTicksPerMs, [] {}, [period] { return period; });
+  return slow.target == old_target + period;
+}
 
 bool TestRefreshPollCache() {
   DisplayRefreshCache cache;
@@ -40,7 +185,7 @@ bool TestRefreshPollCache() {
 
 bool TestWanted() {
   using mcla::gpu::CanSchedulePresents;
-  const bool normal = CanSchedulePresents(true, false, false, false, false);
+  const bool normal = CanSchedulePresents(true, false, false, false, false, true);
   // The same eligibility applies to both backends, their present paths and
   // VSync modes. Standalone XeLL does not set xell_paced when the game owns it.
   for (bool d3d12 : {false, true}) {
@@ -62,12 +207,12 @@ bool TestWanted() {
          !rules::Wanted(true, true, false, normal, true) &&
          !rules::Wanted(false, true, false, normal, false) &&
          !rules::Wanted(true, false, false, normal, false) &&
-         !CanSchedulePresents(true, true, false, false, false) &&
-         !CanSchedulePresents(true, false, true, false, false) &&
-         !CanSchedulePresents(true, false, false, true, true) &&
-         !CanSchedulePresents(true, false, false, true, false) &&
-         !CanSchedulePresents(true, false, false, false, true) &&
-         !CanSchedulePresents(false, false, false, false, false);
+         !CanSchedulePresents(true, true, false, false, false, true) &&
+         !CanSchedulePresents(true, false, true, false, false, true) &&
+         !CanSchedulePresents(true, false, false, true, true, true) &&
+         !CanSchedulePresents(true, false, false, true, false, true) &&
+         !CanSchedulePresents(true, false, false, false, true, true) &&
+         !CanSchedulePresents(false, false, false, false, false, true);
 }
 
 bool TestRefreshPlanning() {
@@ -326,23 +471,29 @@ struct Startup {
   double final_latency = 0;
   double final_step = 0;
   int capped_tail = 0;
+  int reanchors = 0;
+  int unheld_tail = 0;
 };
 
 // The guest overlaps its next update with the renderer and cannot hand it
 // over until the previous swap returns. The render thread has one held image.
-Startup Simulate(int64_t guest_work, int64_t render_work, bool startup_pause, bool recover, double display_ms) {
+Startup Simulate(int64_t guest_work, int64_t render_work, bool startup_pause, bool recover, double display_ms,
+                 int cap_hz = 0, int refresh_hz = 0, int skip_from = 0, int skip_count = 0) {
   constexpr int kFrames = 2400;
   constexpr int kTailFrames = 400;
   rules::Plan plan;
   PresentSchedule schedule;
   std::deque<PresentReportAt> reports;
+  const int64_t period = cap_hz ? kFrequency / cap_hz : kTicksPerMs;
+  const int64_t refresh = refresh_hz ? kFrequency / refresh_hz : 0;
+  const int64_t phase = refresh_hz ? kTicksPerMs : 0;
   int64_t start = 100 * kTicksPerMs;
   int64_t previous_release = 0;
   int64_t previous_ready = 0;
   int64_t previous_due = 0;
   Startup result;
   for (int frame = 0; frame < kFrames; ++frame) {
-    rules::Update(plan, start, kTicksPerMs, [&] {
+    const int64_t step = rules::Update(plan, start, kTicksPerMs, [&] {
       while (!reports.empty() && reports.front().shown <= start) {
         const auto report = reports.front();
         reports.pop_front();
@@ -352,7 +503,8 @@ Startup Simulate(int64_t guest_work, int64_t render_work, bool startup_pause, bo
         }
         rules::NoteScreen(plan, display_ms);
       }
-    }, [] { return kTicksPerMs; });
+    }, [period] { return period; }, refresh, phase, refresh_hz);
+    if (frame > 0 && step == 0) ++result.reanchors;
 
     const int64_t pause = frame == 0 && startup_pause ? 116 * kTicksPerMs - guest_work - render_work : 0;
     const int64_t handover = std::max(start + guest_work + pause, previous_release);
@@ -360,8 +512,13 @@ Startup Simulate(int64_t guest_work, int64_t render_work, bool startup_pause, bo
     const int64_t wait_end = std::max(prepared, previous_due);
     const int64_t ready = wait_end + kSubmitTail;
     const int64_t wait = recover ? DeadlineWaitTicks(prepared, wait_end, previous_due) : 0;
-    const int64_t due = schedule.Due(plan.target, ready, kFrequency);
-    reports.push_back({std::max(ready, due), plan.target, ReadinessLateness(plan.target, ready, wait)});
+    const bool skipped = frame >= skip_from && frame < skip_from + skip_count;
+    int64_t due = 0;
+    if (!skipped) {
+      due = schedule.Due(plan.target, ready, kFrequency, refresh, refresh_hz);
+      if (due == 0 && frame >= kFrames - kTailFrames) ++result.unheld_tail;
+      reports.push_back({std::max(ready, due), plan.target, ReadinessLateness(plan.target, ready, wait)});
+    }
     previous_release = wait_end;
     previous_ready = ready;
     previous_due = due;
@@ -391,6 +548,55 @@ bool TestSlowWork(int stage_ms) {
   return result.final_latency >= 2 * stage_ms && result.final_latency < rules::kLatencyMaxMs &&
          result.final_step >= stage_ms - 0.05 && result.final_step <= stage_ms + 0.05;
 }
+
+Startup HorizonSim(int cap_hz, int refresh_hz, int skip_from, int skip_count) {
+  return Simulate(3 * kTicksPerMs, 4 * kTicksPerMs, false, true, 2.0,
+                  cap_hz, refresh_hz, skip_from, skip_count);
+}
+
+bool TestHorizonSteady() {
+  bool pass = true;
+  for (const int refresh : {0, 60, 120}) {
+    for (const int cap : {60, 30, 20, 15, 10}) {
+      const Startup run = HorizonSim(cap, refresh, 100000, 0);
+      if (run.reanchors != 0 || run.unheld_tail != 0) {
+        std::printf("steady cap %d at %d Hz: %d reanchors, %d unheld in tail\n",
+                    cap, refresh, run.reanchors, run.unheld_tail);
+        pass = false;
+      }
+    }
+  }
+  return pass;
+}
+
+bool TestHorizonSingleSkip() {
+  bool pass = true;
+  for (const int refresh : {0, 60, 120}) {
+    for (const int cap : {60, 30}) {
+      const Startup run = HorizonSim(cap, refresh, 1000, 1);
+      if (run.reanchors != 0) {
+        std::printf("single skip cap %d at %d Hz: %d reanchors\n", cap, refresh, run.reanchors);
+        pass = false;
+      }
+    }
+  }
+  return pass;
+}
+
+bool TestHorizonBurstRecovers() {
+  bool pass = true;
+  for (const int refresh : {0, 60, 120}) {
+    for (const int cap : {60, 30, 20, 15, 10}) {
+      const Startup run = HorizonSim(cap, refresh, 1000, 8);
+      if (run.reanchors == 0 || run.unheld_tail != 0) {
+        std::printf("burst cap %d at %d Hz: %d reanchors, %d unheld in tail\n",
+                    cap, refresh, run.reanchors, run.unheld_tail);
+        pass = false;
+      }
+    }
+  }
+  return pass;
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -401,6 +607,16 @@ int main(int argc, char** argv) {
   };
   // Exercise sustained display feedback in the range seen during holds, then at a higher load.
   bool pass = check("startup recovers with 8 ms display feedback", TestStartup(recover, 8.0));
+  pass &= check("cap ownership follows missing and restored presents", TestMissingPresents());
+  pass &= check("one dropped guest present keeps the plan", TestTransientPresentDrop());
+  pass &= check("present attempt records guest surface loss", TestPresentAttemptScope());
+  pass &= check("completed present attempt records nothing", TestPresentGuardDone());
+  pass &= check("present attempt default records a skipped frame", TestPresentGuardDefault());
+  pass &= check("reset clears the skipped-present streak", TestPresentGuardReset());
+  pass &= check("far-ahead targets reanchor", TestAheadPlanRecovers());
+  pass &= check("low caps hold without reanchoring", TestHorizonSteady());
+  pass &= check("one skipped hold keeps the plan", TestHorizonSingleSkip());
+  pass &= check("burst of skipped holds recovers", TestHorizonBurstRecovers());
   pass &= check("fractional refresh cadence preserves its mean", TestFractionalCadence());
   pass &= check("unmeasured phase uses the free plan without drift ticks", TestNoStatistics());
   pass &= check("refresh measurement rejects game-paced VRR", TestMeasuredPeriodBounds());
