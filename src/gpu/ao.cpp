@@ -2817,6 +2817,8 @@ ao_gbuffer::Why AmbientOcclusion::PlanNormals(const ResolveCache::Summary& summa
   out->plane_sample0 = frame->sample0;
   out->plane_size[0] = frame->width;
   out->plane_size[1] = frame->height;
+  // The agreement cosine: the rule's own value unless the diagnostic setting moves it (to see what the check costs at an edge; ao_gbuffer.h kAgreeCos).
+  out->agree_cos = float(std::clamp(larecomp::settings::mcla_gpu_ao_gbuffer_agree.Get(), -1.0, 1.0));
   return why;
 }
 
@@ -2869,6 +2871,7 @@ void AmbientOcclusion::RecordNormals(plume::RenderCommandList* list, const Plan&
   push.sizes[1] = float(plan.ao[1]);
   push.sizes[2] = float(normals.plane_size[0]);
   push.sizes[3] = float(normals.plane_size[1]);
+  push.lens[2] = normals.agree_cos;
   for (int k = 0; k < 4; ++k) {
     push.lin[k] = normals.rows.x[k];
     push.shape[k] = normals.rows.y[k];
@@ -5340,6 +5343,7 @@ screen::extract::NormalRecipe AmbientOcclusion::NormalRecipeFor(const NormalPlan
   recipe.plane_sample0 = normals.plane_sample0;
   recipe.plane_size[0] = normals.plane_size[0];
   recipe.plane_size[1] = normals.plane_size[1];
+  recipe.agree_cos = normals.agree_cos;
   for (int k = 0; k < 4; ++k) {
     recipe.rows_x[k] = normals.rows.x[k];
     recipe.rows_y[k] = normals.rows.y[k];

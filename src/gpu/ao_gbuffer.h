@@ -244,13 +244,23 @@ inline Pick PickViewNormal(gb::Vec2 rt1, gb::Vec3 pc, const Rows& rows) {
 }
 
 // Whether a pick is the surface the depth is of (the twin of AoGbAgrees): a NaN disagrees.
-inline bool NormalsAgree(gb::Vec3 gb_normal, gb::Vec3 depth_normal) { return gb::Dot(gb_normal, depth_normal) >= kAgreeCos; }
+inline bool NormalsAgree(gb::Vec3 gb_normal, gb::Vec3 depth_normal, float agree_cos = kAgreeCos) { return gb::Dot(gb_normal, depth_normal) >= agree_cos; }
 
-// The normal the normal pass (hlsl/ao_normal_ps.hlsl) gives a pixel: RT1's where the texel has a normal that faces the camera and agrees with `depth_normal`, else the depth's.
-// `from_plane` (optional) says which.
-inline gb::Vec3 ChooseViewNormal(gb::Vec2 rt1, gb::Vec3 pc, const Rows& rows, gb::Vec3 depth_normal, bool* from_plane = nullptr) {
+// Whether the pixel is on the edge of the normal image, where the depth's normal is the placeholder (the twin of AoGbOnBorder).
+inline bool OnBorder(int x, int y, int width, int height) { return x <= 0 || y <= 0 || x >= width - 1 || y >= height - 1; }
+
+// The normal the normal pass (hlsl/ao_normal_ps.hlsl) gives a pixel, the twin of AoGbChooseNormal: (0, 0, -1) for the sky; else RT1's where the texel has a normal that faces the camera
+// and agrees with `depth_normal` (not asked on the image's edge, `border`), else the depth's. `from_plane` (optional) says whether it is the plane's.
+inline gb::Vec3 ChooseViewNormal(gb::Vec2 rt1, gb::Vec3 pc, const Rows& rows, gb::Vec3 depth_normal, bool* from_plane = nullptr, bool sky = false, bool border = false,
+                                 float agree_cos = kAgreeCos) {
+  if (sky) {
+    if (from_plane) {
+      *from_plane = false;
+    }
+    return {0.0f, 0.0f, -1.0f};
+  }
   const Pick pick = PickViewNormal(rt1, pc, rows);
-  const bool take = pick.taken && NormalsAgree(pick.normal, depth_normal);
+  const bool take = pick.taken && (border || NormalsAgree(pick.normal, depth_normal, agree_cos));
   if (from_plane) {
     *from_plane = take;
   }
