@@ -84,6 +84,7 @@
 #include "../cinematic/capture_mode.h"
 #include "mc_engine/core/logging.h"
 #include "mc_engine/input/steering_trace.h"
+#include "mc_engine/input/keyboard_steering_policy.h"
 #include "gpu/performance_card.h"
 
 #if defined(LARECOMP_HAS_GPU)
@@ -291,11 +292,13 @@ extern "C" REX_FUNC(rex_sub_822C1FA8) {
         rex::ppc::ResolveFunction(0xCDCDCDCD)(ctx, base);
     }
     const bool trace = mc::steering_trace::gate.Enabled();
+    larecomp::keyboard_steering::frame_source.Begin();
     if (trace) mc::steering_trace::Begin();
     mc::guest_timing::EnterUpdate();
     __imp__rex_sub_822C1FA8(ctx, base);
     mc::guest_timing::EndUpdate();
     if (trace) mc::steering_trace::End(base);
+    larecomp::keyboard_steering::frame_source.End();
 }
 
 // The hand-over's frame-buffer swap: the render thread is idle and draws the

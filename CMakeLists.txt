@@ -1247,6 +1247,13 @@ target_include_directories(larecomp_mouse_look_test PRIVATE src src/mc_engine)
 if(Threads_FOUND)
     target_link_libraries(larecomp_mouse_look_test PRIVATE Threads::Threads)
 endif()
+# Keyboard steering's game-rate policy and source handoff, without the game.
+add_executable(larecomp_keyboard_steering_test EXCLUDE_FROM_ALL
+    src/mc_engine/input/keyboard_steering_test.cpp)
+target_include_directories(larecomp_keyboard_steering_test PRIVATE src src/mc_engine)
+if(Threads_FOUND)
+    target_link_libraries(larecomp_keyboard_steering_test PRIVATE Threads::Threads)
+endif()
 # The gameplay cameras' mouse look geometry (src/mc_engine/camera/camera_orbit_core.h, header only: the orbit about the car's middle, the mounted cameras turning
 # in place, the elevation limits) has a check that needs no game, and replays a recording made with cam_orbit_record:
 #   cmake --build <build dir> --target larecomp_camera_orbit_test, then run <build dir>/larecomp_camera_orbit_test [cam_orbit.csv] (exit 0 = passed).
