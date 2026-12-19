@@ -116,6 +116,9 @@ void FrameChecks(Checks& checks, const fs::path& gpu) {
                     compose.contains("in.screen_blend_flags | (history ? 2u : 0u) | (in.shared_history ? 8u : 0u)") &&
                     compose_shader.contains("RtAoBlendScreen(g_push.flags, vehicle)"),
                 "the live world blend mode reaches the compose shader without changing the history bit");
+  // The flags are composed once, in the helper that rtao_rules_test holds to the views and to the shader's bits; ao.cpp must hand it the history and the view's pause, and keep no copy of its terms.
+  checks.Expect(ao.contains("filter.slots2[2] = rtao::SharedFilterFlags(rt_history.on, trigger_pause_);") && !ao.contains("ao_rate::kTraceGuide"),
+                "the shared filter's flags come from the helper with the view's pause, not from a copy of its terms");
   checks.Expect(ao.contains("ScreenPassInPlay(rtao_->screen_, plan.rtao.on, rtao_->cabin_screen_)"),
                 "a frame losing GI still produces the requested world screen term");
   const auto consumer = Read(gpu / "hlsl/rt_denoise_ao_consumer.hlsli");
