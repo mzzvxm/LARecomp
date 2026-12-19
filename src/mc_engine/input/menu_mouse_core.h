@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 #include "mc_engine/display/frame_fit.h"
 
@@ -767,22 +768,24 @@ enum class Button : uint8_t { Left, Right, Back, Other };
 
 enum class GestureEnd : uint8_t { None, Click, Drag };
 
-// A counter carries only its most recent click's context. When the context
-// changed between ticks, earlier clicks may belong to the previous menu.
-inline int ContextClicks(int count, uint64_t event_context, uint64_t context, uint64_t previous_context) {
-    if (!context || event_context != context) return 0;
-    return context != previous_context ? std::min(count, 1) : count;
+struct MenuIdentity { uint32_t object; bool list; };
+inline MenuIdentity GestureMenu(bool pause, uint32_t top_list, uint32_t last_list, uint32_t last_ui,
+                                uint32_t list_seq, uint32_t ui_seq) {
+    if (pause) return {top_list ? top_list : last_list, true};
+    const bool list = list_seq >= ui_seq;
+    return {list ? last_list : last_ui, list};
 }
 
 // Four physical pixels distinguish a deliberate drag from small hand motion on a click.
 // This is one threshold for both buttons and both axes, measured from the press position.
 class ButtonGestures {
 public:
-    void Down(Button button, int32_t x, int32_t y, uint64_t context = 1) {
+    struct Clicks { int left = 0, right = 0; };
+    void Down(Button button, int32_t x, int32_t y, uint64_t context) {
         const int i = Index(button);
         if (i >= 0 && context && !state_[i].down) state_[i] = State{x, y, true, false, context};
     }
-    void Move(int32_t x, int32_t y, uint64_t context = 1) {
+    void Move(int32_t x, int32_t y, uint64_t context) {
         KeepContext(context);
         for (auto& s : state_) {
             if (!s.down || s.drag) continue;
@@ -790,24 +793,37 @@ public:
             if (dx <= -4 || dx >= 4 || dy <= -4 || dy >= 4 || dx * dx + dy * dy >= 16) s.drag = true;
         }
     }
-    GestureEnd Up(Button button, uint64_t context = 1) {
+    GestureEnd Up(Button button, uint64_t context) {
         const int i = Index(button);
         if (i < 0 || !state_[i].down) return GestureEnd::None;
         const GestureEnd result = state_[i].context != context ? GestureEnd::None : (state_[i].drag ? GestureEnd::Drag : GestureEnd::Click);
+        if (result == GestureEnd::Click) clicks_.push_back({context, button});
         state_[i] = State{};
+        return result;
+    }
+    Clicks Consume(uint64_t context) {
+        KeepContext(context);
+        Clicks result;
+        for (const auto& click : clicks_) {
+            if (context && click.context == context) {
+                if (click.button == Button::Left) ++result.left;
+                if (click.button == Button::Right) ++result.right;
+            }
+        }
+        clicks_.clear();
         return result;
     }
     bool Dragging() const { return state_[0].drag || state_[1].drag; }
     bool Holding() const { return state_[0].down || state_[1].down; }
-    void KeepContext(uint64_t context) {
-        for (auto& s : state_) if (s.down && s.context != context) s = State{};
-    }
-    void Cancel() { state_[0] = State{}; state_[1] = State{}; }
+    void Cancel() { state_[0] = State{}; state_[1] = State{}; clicks_.clear(); }
 
 private:
     struct State { int32_t x = 0, y = 0; bool down = false, drag = false; uint64_t context = 0; };
+    struct Click { uint64_t context; Button button; };
+    void KeepContext(uint64_t context) { for (auto& s : state_) if (s.down && s.context != context) s = State{}; }
     static int Index(Button b) { return b == Button::Left ? 0 : b == Button::Right ? 1 : -1; }
     State state_[2];
+    std::vector<Click> clicks_;
 };
 
 inline constexpr int kButtonCount = 4;

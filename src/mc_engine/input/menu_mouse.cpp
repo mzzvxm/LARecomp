@@ -157,9 +157,6 @@ std::atomic<uint64_t> g_click_pos{0};    // where the last left click was: its o
 std::atomic<uint64_t> g_click_event_pos{0};  // the place the window layer put on the same button-down event (SDL's last pointer position: not necessarily where the click was)
 std::atomic<bool> g_click_from_message{false};  // g_click_pos came from the click's own message
 std::atomic<uint64_t> g_motion_pos{0};   // the pointer at the last MOTION event
-std::atomic<uint32_t> g_left_downs{0};   // completed clicks
-std::atomic<uint32_t> g_right_downs{0};
-std::atomic<uint64_t> g_left_context{0}, g_right_context{0};
 std::atomic<uint32_t> g_back_downs{0};   // the back button (X1)
 std::atomic<int32_t> g_wheel_units{0};
 std::atomic<bool> g_listener_attached{false};
@@ -169,6 +166,7 @@ std::atomic<bool> g_holding{false};
 std::atomic<uint64_t> g_press_seq{0};
 std::mutex g_gesture_mutex;
 mm::ButtonGestures g_gestures;
+std::atomic<uint32_t> g_pause_top_list{0};  // game-thread form choice, published to the input thread
 
 uint64_t Pack(int32_t x, int32_t y) { return (uint64_t(uint32_t(x)) << 32) | uint32_t(y); }
 void Unpack(uint64_t v, int32_t* x, int32_t* y) {
@@ -190,10 +188,11 @@ uint64_t MenuGestureContext() {
     if (!movie[0]) return 0;
     uint64_t id = 14695981039346656037ull;
     for (const unsigned char* p = reinterpret_cast<const unsigned char*>(movie); *p; ++p) id = (id ^ *p) * 1099511628211ull;
-    const bool list = mm::ListIsLater(PauseMenuLastListSeq(), PauseMenuLastUiMenuSeq());
-    const uint32_t obj = list ? PauseMenuLastList() : PauseMenuLastUiMenu();
-    id = (id ^ obj) * 1099511628211ull;
-    id = (id ^ uint64_t(list)) * 1099511628211ull;
+    const auto menu = mm::GestureMenu(std::strcmp(movie, "PAUSEMOVIE") == 0,
+        g_pause_top_list.load(std::memory_order_acquire), PauseMenuLastList(), PauseMenuLastUiMenu(),
+        PauseMenuLastListSeq(), PauseMenuLastUiMenuSeq());
+    id = (id ^ menu.object) * 1099511628211ull;
+    id = (id ^ uint64_t(menu.list)) * 1099511628211ull;
     return id ? id : 1;
 }
 
@@ -354,22 +353,11 @@ void OnInput(rex::InputEvent& e) {
         case Type::kButtonUp: {
             const mm::Button button = ButtonOfEvent(e.button);
             const uint64_t context = MenuGestureContext();
-            mm::GestureEnd result;
             {
                 std::lock_guard<std::mutex> lock(g_gesture_mutex);
-                result = g_gestures.Up(button, context);
+                g_gestures.Up(button, context);
                 g_dragging.store(g_gestures.Dragging(), std::memory_order_relaxed);
                 g_holding.store(g_gestures.Holding(), std::memory_order_relaxed);
-            }
-            if (result == mm::GestureEnd::Click) {
-                if (button == mm::Button::Left) {
-                    g_left_context.store(context, std::memory_order_relaxed);
-                    g_left_downs.fetch_add(1, std::memory_order_release);
-                }
-                if (button == mm::Button::Right) {
-                    g_right_context.store(context, std::memory_order_relaxed);
-                    g_right_downs.fetch_add(1, std::memory_order_release);
-                }
             }
             break;
         }
@@ -455,8 +443,7 @@ struct State {
     uint64_t tick = 0;
     uint64_t last_move_seq = 0;
     uint64_t last_press_seq = 0;
-    uint64_t last_click_context = 0;
-    uint32_t last_left = 0, last_right = 0, last_back = 0;
+    uint32_t last_back = 0;
     mm::WheelAccum wheel{int(kScrollPerDetent), 6};
     mm::PressPacer pacer{2};
     mm::PendingClick pending;
@@ -1001,7 +988,7 @@ void ReadMenuRaw(const uint8_t* b, MenuView& view) {
     const bool pause_movie = std::strcmp(view.movie, "PAUSEMOVIE") == 0;
     uint32_t list = 0, ui = 0;
     if (pause_movie) {
-        list = PauseMenuTopOurList();
+        list = g_pause_top_list.load(std::memory_order_acquire);
         if (!list) list = PauseMenuLastList();
     } else {
         list = PauseMenuLastList();
@@ -1613,22 +1600,18 @@ void Tick(uint8_t* b) {
         s.walk_target = -1;
         s.walk.Reset();
     }
-    const uint32_t lefts = g_left_downs.load(std::memory_order_acquire);
-    const uint32_t rights = g_right_downs.load(std::memory_order_acquire);
     const uint32_t backs = g_back_downs.load(std::memory_order_relaxed);
+    g_pause_top_list.store(PauseMenuTopOurList(), std::memory_order_release);
     const uint64_t click_context = MenuGestureContext();
+    mm::ButtonGestures::Clicks clicks;
     {
         std::lock_guard<std::mutex> lock(g_gesture_mutex);
-        g_gestures.KeepContext(click_context);
+        clicks = g_gestures.Consume(click_context);
         g_dragging.store(g_gestures.Dragging(), std::memory_order_relaxed);
         g_holding.store(g_gestures.Holding(), std::memory_order_relaxed);
     }
-    const int left_clicks = mm::ContextClicks(int(lefts - s.last_left), g_left_context.load(std::memory_order_relaxed), click_context, s.last_click_context);
-    const int menu_right_clicks = mm::ContextClicks(int(rights - s.last_right), g_right_context.load(std::memory_order_relaxed), click_context, s.last_click_context);
-    s.last_click_context = click_context;
-    const int right_clicks = menu_right_clicks + int(backs - s.last_back);
-    s.last_left = lefts;
-    s.last_right = rights;
+    const int left_clicks = clicks.left;
+    const int right_clicks = clicks.right + int(backs - s.last_back);
     s.last_back = backs;
     const int wheel_units = g_wheel_units.exchange(0, std::memory_order_relaxed);
 
