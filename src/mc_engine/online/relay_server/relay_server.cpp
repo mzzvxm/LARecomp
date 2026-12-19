@@ -917,6 +917,7 @@ constexpr size_t kModFilesMax = 20000;
 constexpr uint64_t kModBytesMax = 4ull << 30;
 constexpr size_t kModHashChunk = 1 << 20;
 constexpr int kDownloadsMax = 16;  // concurrent /mods/file threads
+constexpr int kDownloadsPerIp = 3;
 constexpr size_t kDownloadChunk = 256 * 1024;
 
 struct ModFile {
@@ -937,6 +938,25 @@ std::mutex g_mods_mtx;  // guards the pointer; a published state never changes
 std::shared_ptr<const ModsState> g_mods = std::make_shared<const ModsState>();
 std::atomic<bool> g_http_bound{false};  // the HTTP service is listening
 std::atomic<int> g_downloads{0};        // /mods/file threads running
+std::mutex g_download_mtx;
+std::unordered_map<uint32_t, int> g_downloads_by_ip;
+
+bool StartDownload(uint32_t ip) {
+  std::lock_guard<std::mutex> lock(g_download_mtx);
+  const auto it = g_downloads_by_ip.find(ip);
+  if (g_downloads.load() >= kDownloadsMax ||
+      (it != g_downloads_by_ip.end() && it->second >= kDownloadsPerIp)) return false;
+  ++g_downloads_by_ip[ip];
+  ++g_downloads;
+  return true;
+}
+
+void FinishDownload(uint32_t ip) {
+  std::lock_guard<std::mutex> lock(g_download_mtx);
+  auto it = g_downloads_by_ip.find(ip);
+  if (--it->second == 0) g_downloads_by_ip.erase(it);
+  --g_downloads;
+}
 
 std::shared_ptr<const ModsState> ModsSnapshot() {
   std::lock_guard<std::mutex> lk(g_mods_mtx);
@@ -1448,7 +1468,7 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
   LogInfo("admin dashboard: http://127.0.0.1:%u/ (key file: %srelay_admin.key)\n", port, g_dir.c_str());
   LogInfo("mods (public): http://127.0.0.1:%u%s\n", port, larecomp::browser::kModManifestPath);
 
-  http::Connections connections([](socket_t c, uint32_t, http::Deadline read_deadline,
+  http::Connections connections([](socket_t c, uint32_t peer_ip, http::Deadline read_deadline,
                                    const http::Connections::Lease& lease) -> bool {
     std::string req;
     char b[2048];
@@ -1506,21 +1526,20 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
         reply("404 Not Found", "text/plain", "not found");
         return false;
       }
-      if (g_downloads.fetch_add(1) >= kDownloadsMax) {
-        --g_downloads;
+      if (!StartDownload(peer_ip)) {
         reply("503 Service Unavailable", "text/plain", "too many downloads; try again shortly");
         return false;
       }
       try {
         const ModFile file = it->second;
-        std::thread([c, file, lease] {
+        std::thread([c, file, lease, peer_ip] {
           try { ServeModFile(c, file, http::Clock::now() + std::chrono::hours(24)); } catch (...) {}
           http::ShutdownWrite(c);
           LARECOMP_CLOSESOCK(c);
-          --g_downloads;
+          FinishDownload(peer_ip);
         }).detach();
       } catch (...) {
-        --g_downloads;
+        FinishDownload(peer_ip);
         reply("503 Service Unavailable", "text/plain", "cannot start download");
         return false;
       }
