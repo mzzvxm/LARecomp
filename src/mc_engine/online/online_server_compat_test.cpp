@@ -31,15 +31,25 @@ static DWORD WINAPI TestModuleName(HMODULE, LPSTR buffer, DWORD size) {
 
 namespace fs = std::filesystem;
 
-static uint16_t FreePort() {
+static uint16_t FreePortForCandidate(uint16_t candidate) {
   socket_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (s == INVALID_SOCKET) return 0;
   sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(0x7f000001);
+  addr.sin_port = htons(candidate);
   socklen_t size = sizeof(addr);
-  const bool ok = bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0 &&
-                  getsockname(s, reinterpret_cast<sockaddr*>(&addr), &size) == 0;
+  bool ok = bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0 &&
+            getsockname(s, reinterpret_cast<sockaddr*>(&addr), &size) == 0;
+  socket_t udp = ok ? socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP) : INVALID_SOCKET;
+  ok = ok && udp != INVALID_SOCKET && bind(udp, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0;
+  if (udp != INVALID_SOCKET) MASTER_CLOSESOCK(udp);
   MASTER_CLOSESOCK(s);
   return ok ? ntohs(addr.sin_port) : 0;
+}
+
+static uint16_t FreePort() {
+  for (int i = 0; i < 64; ++i)
+    if (const uint16_t port = FreePortForCandidate(0)) return port;
+  return 0;
 }
 
 int main() {
@@ -75,6 +85,15 @@ int main() {
   auto check = [&](bool ok, const char* name) {
     if (!ok) { std::fprintf(stderr, "FAIL: %s\n", name); ++failures; }
   };
+  socket_t occupied_udp = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  sockaddr_in udp_addr{}; udp_addr.sin_family = AF_INET; udp_addr.sin_addr.s_addr = htonl(0x7f000001);
+  socklen_t udp_len = sizeof(udp_addr);
+  const bool udp_bound = occupied_udp != INVALID_SOCKET &&
+                         bind(occupied_udp, reinterpret_cast<sockaddr*>(&udp_addr), sizeof(udp_addr)) == 0 &&
+                         getsockname(occupied_udp, reinterpret_cast<sockaddr*>(&udp_addr), &udp_len) == 0;
+  check(udp_bound && FreePortForCandidate(ntohs(udp_addr.sin_port)) == 0,
+        "master test port is available for UDP as well as TCP");
+  if (occupied_udp != INVALID_SOCKET) MASTER_CLOSESOCK(occupied_udp);
   const fs::path dir = fs::temp_directory_path() /
       ("larecomp_server_compat_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
   fs::create_directories(dir);
