@@ -81,6 +81,16 @@ extern "C" REX_FUNC(rex_sub_823553F8) {
     if (!nl::ReadNeonCar(mem, self, ReadGuestU32(base, larecomp::gpu::light_points::kPlayerVehiclePtr), &car)) return;
     nl::Global().Note(car);
 
+    if (trace && car.player) {
+        nl::Tube tube;
+        const bool placed = nl::ResolveTube(car, &tube);
+        LARECOMP_APP_INFO("[neon-trace] rig={} hidden={} enabled={} colour=({:.5f},{:.5f},{:.5f}) pulse={:.5f} placed={} car=({:.3f},{:.3f},{:.3f}) tube=({:.3f},{:.3f},{:.3f})-({:.3f},{:.3f},{:.3f})",
+                          CurrentCameraRig(), mem.U8(self + nl::kThisHidden), car.on,
+                          car.colour[0], car.colour[1], car.colour[2], car.pulse, placed,
+                          car.car_matrix[12], car.car_matrix[13], car.car_matrix[14],
+                          tube.a[0], tube.a[1], tube.a[2], tube.b[0], tube.b[1], tube.b[2]);
+    }
+
     // The first car whose neon is lit, and the first whose tube the four points do not place: one line each (the log says N1 at once).
     if (car.on && nl::Brightest(car.colour) > 0.0f) {
         nl::Tube tube;
