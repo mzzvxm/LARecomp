@@ -154,6 +154,14 @@ nl::NeonCar CarAt(uint32_t object, const float origin[3], float intensity = 1.5f
 // ---------------------------------------------------------------------------
 
 void DecodeChecks() {
+  Check(nl::UpdateHiddenPlayerNeon(true, kSelf, kSelf, 1, true, 1.0f), "a hidden cockpit player's neon still updates");
+  Check(!nl::UpdateHiddenPlayerNeon(false, kSelf, kSelf, 1, true, 1.0f), "the lamp update stays skipped when neon is not wanted");
+  Check(!nl::UpdateHiddenPlayerNeon(true, kSelf, kRecord, 1, true, 1.0f), "another hidden car is not changed");
+  Check(!nl::UpdateHiddenPlayerNeon(true, 0, 0, 1, true, 1.0f), "a missing player is not changed");
+  Check(!nl::UpdateHiddenPlayerNeon(true, kSelf, kSelf, 2, true, 1.0f), "a hidden car outside cockpit is not changed");
+  Check(!nl::UpdateHiddenPlayerNeon(true, kSelf, kSelf, 1, false, 1.0f), "an already visible car is unchanged");
+  Check(!nl::UpdateHiddenPlayerNeon(true, kSelf, kSelf, 1, true, 0.0f), "a car without neon stays skipped");
+  Check(!nl::UpdateHiddenPlayerNeon(true, kSelf, kSelf, 1, true, std::nanf("")), "an invalid intensity stays skipped");
   FakeMem mem;
   Layout l;
   LayOut(mem, l);
