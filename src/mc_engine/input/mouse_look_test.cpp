@@ -461,8 +461,9 @@ void TestMenuDrag() {
 }
 
 void TestSteerRamp() {
-    SteerParams p;  // 0.40 s up, 0.25 s back
-    CHECK(Near(p.rise_s, 0.40, 1e-6) && Near(p.return_s, 0.25, 1e-6));
+    SteerParams p;
+    CHECK(Near(p.rise_s, 0.20, 1e-6) && Near(p.return_s, 0.25, 1e-6));
+    p.rise_s = 0.40f;  // Exercise a user-selected rise as well as the default.
 
     // The documented defaults, at the frame rates a PC runs: full lock in 0.4 s, half of it in 0.2 s, linear.
     for (float dt : {1.0f / 30.0f, 1.0f / 60.0f, 1.0f / 144.0f, 1.0f / 240.0f}) {
@@ -557,7 +558,12 @@ void TestSteerAxis() {
     CHECK(KeyboardSteerToAxis(0.0f) == 0);
     CHECK(KeyboardSteerToAxis(one_poll) > 6554);
     CHECK(KeyboardSteerToAxis(-one_poll) < -6554);
-    CHECK(std::abs(int(KeyboardSteerToAxis(0.5f)) - 19660) <= 1);
+    for (float ramp : {0.01f, 0.05f, 0.15f, 0.3f, 0.5f, 0.8f, 1.0f}) {
+        const float stick = KeyboardSteerToAxis(ramp) / 32767.0f;
+        const float predicted = std::pow(std::max((stick - 0.19f) / 0.81f, 0.0f), 3.0f);
+        CHECK(Near(predicted, ramp, 0.0002));
+        CHECK(KeyboardSteerToAxis(-ramp) == -KeyboardSteerToAxis(ramp));
+    }
     CHECK(KeyboardSteerToAxis(1.0f) == 32767);
     CHECK(KeyboardSteerToAxis(-1.0f) == -32767);
     CHECK(KeyboardSteerToAxis(5.0f) == 32767 && KeyboardSteerToAxis(-5.0f) == -32767);
