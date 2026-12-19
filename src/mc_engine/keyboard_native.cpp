@@ -2148,6 +2148,10 @@ void Hook_KeyboardFeed() {
     const uint64_t release_seq = g_steer_release_seq.load(std::memory_order_acquire);
     larecomp::kbm::KeySnapshot keys = g_keys.Poll();
     if (overlay) keys = {};
+    const bool camera_buttons = larecomp::settings::mouse_menu_drag.Get() &&
+        (g_menu_state.load(std::memory_order_relaxed) == mcla::gpu::gbuffer::MenuState::kPhoto ||
+         (g_screen_menu.load(std::memory_order_relaxed) && g_ui_movie_name == "GARAGEMOVIE"));
+    keys = larecomp::kbm::CameraDragKeys(keys, camera_buttons);
     lat::OnPoll(keys);
 
     const bool keyboard = larecomp::settings::keyboard_native.Get();

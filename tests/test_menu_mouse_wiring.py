@@ -30,6 +30,7 @@ def main(argv=None):
     keyboard = (args.source.parent.parent / 'keyboard_native.cpp').read_text(encoding='utf-8')
     feed = between(keyboard, 'void Hook_KeyboardFeed() {', '\n}\n')
     overlay = next(line for line in feed.splitlines() if line.strip().startswith('const bool overlay ='))
+    camera_feed = between(feed, '    const bool camera_buttons =', '    lat::OnPoll(keys);')
     context = between(source, 'uint64_t MenuGestureContext() {', '\n}\n') + '\n}\n'
     photo_wheel = between(source, 'void ProcessPhotoWheel(', '\n}\n') + '\n}\n'
     photo_gate = between(source, 'bool PhotoZoomEnabled(', '\n}\n') + '\n}\n'
@@ -69,6 +70,7 @@ def main(argv=None):
 #include <mutex>
 #include "mc_engine/input/menu_mouse_core.h"
 #include "mc_engine/input/mouse_look_core.h"
+#include "mc_engine/input/kbm_input.h"
 namespace mm = larecomp::menumouse;
 bool browser_open = false, overlay_open = false, window_focused = true;
 namespace larecomp { bool ServerBrowserCapturesInput() { return browser_open; } }
@@ -81,6 +83,10 @@ bool PointerHeldByPanel() { return false; }
 static const char* movie = "PAUSEMOVIE";
 namespace mcla::gpu::gbuffer { enum class MenuState { kNone, kPause, kPhoto, kMap }; }
 static mcla::gpu::gbuffer::MenuState screen = mcla::gpu::gbuffer::MenuState::kNone;
+std::atomic<mcla::gpu::gbuffer::MenuState> g_menu_state{mcla::gpu::gbuffer::MenuState::kNone};
+std::atomic<bool> g_screen_menu{false};
+std::string g_ui_movie_name;
+namespace larecomp::settings { struct BoolSetting { bool value = true; bool Get() { return value; } } mouse_menu_drag; }
 static bool menu_up = true;
 static bool phone_up = false, map_up = false, snapshot_up = true;
 static uint32_t top = 0, list = 300, ui_menu = 400, list_seq = 1, ui_seq = 2;
@@ -190,6 +196,7 @@ void TestPhotoTick(uint8_t* b, mm::ButtonGestures::Clicks& clicks, bool focused,
     struct UI { bool focused; bool IsFocused() const { return focused; } } value{focused};
     auto* ui = &value;
 ''' + photo_gate_line + '\n' + photo_process_line + '\n}\n'
+    camera_feed_test = '\nlarecomp::kbm::KeySnapshot TestCameraFeed(larecomp::kbm::KeySnapshot keys) {\n' + camera_feed + '    return keys;\n}\n'
     checks = r'''
 int main() {
     int failed = 0;
@@ -227,6 +234,16 @@ int main() {
     screen = mcla::gpu::gbuffer::MenuState::kNone;
     check(MenuGestureContext() == 0, "road does not retain photo gesture context");
     check(!PhotoZoomEnabled(&dummy, true, false, true), "road does not zoom the photo camera");
+    larecomp::kbm::KeyLatch buttons; buttons.Down(1, false); buttons.Down(2, false);
+    const auto physical = buttons.Poll();
+    check(TestCameraFeed(physical).Test(1) && TestCameraFeed(physical).Test(2), "road keeps mouse bindings");
+    g_menu_state = mcla::gpu::gbuffer::MenuState::kPhoto;
+    check(!TestCameraFeed(physical).Test(1) && !TestCameraFeed(physical).Test(2), "photo drag does not fire remapped buttons");
+    g_menu_state = mcla::gpu::gbuffer::MenuState::kNone; g_screen_menu = true; g_ui_movie_name = "GARAGEMOVIE";
+    check(!TestCameraFeed(physical).Test(1) && !TestCameraFeed(physical).Test(2), "garage drag does not fire remapped buttons");
+    larecomp::settings::mouse_menu_drag.value = false;
+    check(TestCameraFeed(physical).Test(1), "disabled camera drag keeps mouse bindings");
+    larecomp::settings::mouse_menu_drag.value = true; g_screen_menu = false; g_ui_movie_name.clear();
     movie = "PAUSEMOVIE"; menu_up = true;
     MenuView view;
     top = 101; view.kind = Kind::List; view.obj = 101; TestResolvedRead(view); Tick(nullptr);
@@ -371,7 +388,7 @@ int main() {
     args.out.mkdir(parents=True, exist_ok=True)
     test = args.out / 'menu_mouse_wiring.cpp'
     exe = args.out / 'menu_mouse_wiring.exe'
-    test.write_text(harness + photo_wheel + photo_gate + photo_output + context + hint + button_of + on_input + publish + publish_seam + reader + reset + guard_seam + add + take + tick + tick_seams + dispatch_seam + feed_test + photo_tick + checks, encoding='utf-8', newline='\n')
+    test.write_text(harness + photo_wheel + photo_gate + photo_output + context + hint + button_of + on_input + publish + publish_seam + reader + reset + guard_seam + add + take + tick + tick_seams + dispatch_seam + feed_test + photo_tick + camera_feed_test + checks, encoding='utf-8', newline='\n')
     if args.compiler.name.lower() in ('cl.exe', 'clang-cl.exe'):
         command = [str(args.compiler), '/nologo', '/std:c++20', '/EHsc', '/I' + str(args.include), str(test), '/Fe:' + str(exe)]
     else:
