@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <functional>
 #include <mutex>
@@ -56,6 +57,24 @@ constexpr bool Enabled(Route route, bool without_mods) {
     case Route::kBrowser: return !without_mods;
   }
   return false;
+}
+
+// Report the effective session policy, not whether each loader was reached.
+inline std::string RoutePolicy(bool without_mods) {
+  constexpr std::array routes{
+      std::pair{Route::kArchive, "archive"}, std::pair{Route::kTextures, "textures"},
+      std::pair{Route::kTextureDump, "texture-dump"}, std::pair{Route::kModData, "mod-data"},
+      std::pair{Route::kMusic, "music"}, std::pair{Route::kMaterials, "materials"},
+      std::pair{Route::kCityCache, "city-cache"}, std::pair{Route::kStrings, "strings"},
+      std::pair{Route::kFonts, "fonts"}, std::pair{Route::kKeycaps, "keycaps"},
+      std::pair{Route::kBrowser, "browser"}};
+  std::string result;
+  for (const auto& [route, name] : routes) {
+    if (!result.empty()) result += ' ';
+    result += name;
+    result += Enabled(route, without_mods) ? "=on" : "=off";
+  }
+  return result;
 }
 
 }  // namespace larecomp::mods
