@@ -34,6 +34,22 @@ constexpr int kW = 0x57;      // VK_W
 constexpr int kEnter = 0x0D;  // VK_RETURN
 constexpr int kShift = 0x10;
 
+void TestCameraDragKeys() {
+    KeyLatch latch;
+    latch.Down(0x01, false);
+    latch.Down(0x02, false);
+    latch.Down(kW, false);
+    latch.Pulse(MenuKeyId(MenuKey::Accept));
+    KeySnapshot poll = latch.Poll();
+    const KeySnapshot camera = CameraDragKeys(poll, true);
+    CHECK(!camera.Test(0x01) && !camera.Test(0x02));
+    CHECK(camera.Test(kW) && camera.Test(MenuKeyId(MenuKey::Accept)));
+    CHECK(latch.Held(0x01) && latch.Held(0x02));  // the orbit still sees the physical buttons
+    CHECK(CameraDragKeys(poll, false).Test(0x01) && CameraDragKeys(poll, false).Test(0x02));
+    latch.Up(0x01); latch.Up(0x02);
+    CHECK(!CameraDragKeys(latch.Poll(), true).Test(0x01));
+}
+
 void TestSteerPressOrder() {
     constexpr int a = 0x41, d = 0x44, left_arrow = 0x25;
     const std::vector<int> left{a, left_arrow}, right{d};
@@ -335,6 +351,7 @@ void TestMouseGoesToGame() {
 }  // namespace
 
 int main() {
+    TestCameraDragKeys();
     TestSteerPressOrder();
     TestHeldKeys();
     TestTapBetweenPolls();
