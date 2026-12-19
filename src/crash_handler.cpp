@@ -300,10 +300,15 @@ void LogOwnNamesState() {
 // returns to, so the function is the one that holds the byte before it (a call that ends a function, as one to abort() does,
 // returns to the next function). The offset printed is that of the address itself.
 // A name in larecomp.exe comes from larecomp.exe.sym (NameOwnAddress; "<no symbol>" without one on a MinGW build); other modules are named by dbghelp.
-// `names` false (dbghelp is not ours): the module and the offset only.
+// `names` false (dbghelp is not ours): the names file is asked all the same, as it needs no dbghelp; an address that needs dbghelp has the module and the
+// offset only (ChooseFrameName).
 void LogAddr(const char* label, DWORD64 a, bool names = true, bool is_return = false) {
     HANDLE proc = GetCurrentProcess();
     const DWORD64 at = larecomp::crash::names::LookupAddress(a, is_return);
+    char own[larecomp::crash::symtab::kMaxNameBytes + 1];
+    uint64_t own_disp = 0;
+    const auto answer = NameOwnAddress(a, is_return, own, sizeof(own), &own_disp);
+    const auto choice = larecomp::crash::names::ChooseFrameName(answer, names);
 
     char modname[64] = "?";
     DWORD64 modbase = 0;
@@ -323,7 +328,7 @@ void LogAddr(const char* label, DWORD64 a, bool names = true, bool is_return = f
     // std::format (the SDK's log macros) takes a C string by pointer; an array argument is the one spelling left to doubt.
     const char* const mod_name = modname;
 
-    if (!names) {
+    if (choice == larecomp::crash::names::FrameName::kBusy) {
         LARECOMP_CRASH_ERROR("  {} 0x{:016X}  {}+0x{:X}  <no names: dbghelp is busy>", label, a, mod_name, a - modbase);
         return;
     }
@@ -334,13 +339,10 @@ void LogAddr(const char* label, DWORD64 a, bool names = true, bool is_return = f
     si->MaxNameLen = 512;
     DWORD64 sdisp = 0;
     const char* sym = nullptr;
-    char own[larecomp::crash::symtab::kMaxNameBytes + 1];
-    uint64_t own_disp = 0;
-    const auto answer = NameOwnAddress(a, is_return, own, sizeof(own), &own_disp);
-    if (answer == larecomp::crash::names::Answer::kNamed) {
+    if (choice == larecomp::crash::names::FrameName::kOwnName) {
         sym = own;
         sdisp = own_disp;
-    } else if (answer == larecomp::crash::names::Answer::kNotMine && SymFromAddr(proc, at, &sdisp, si)) {
+    } else if (choice == larecomp::crash::names::FrameName::kFromDbghelp && SymFromAddr(proc, at, &sdisp, si)) {
         sym = si->Name;
         sdisp += a - at;
     }
@@ -348,7 +350,7 @@ void LogAddr(const char* label, DWORD64 a, bool names = true, bool is_return = f
     IMAGEHLP_LINE64 line{};
     line.SizeOfStruct = sizeof(line);
     DWORD ldisp = 0;
-    bool haveline = answer == larecomp::crash::names::Answer::kNotMine && SymGetLineFromAddr64(proc, at, &ldisp, &line) != FALSE;
+    bool haveline = choice == larecomp::crash::names::FrameName::kFromDbghelp && SymGetLineFromAddr64(proc, at, &ldisp, &line) != FALSE;
 
     if (sym && haveline) {
         LARECOMP_CRASH_ERROR("  {} 0x{:016X}  {}+0x{:X}  {}+0x{:X}  ({}:{})", label, a, mod_name,
@@ -373,7 +375,7 @@ static LONG WINAPI CrashHandler(EXCEPTION_POINTERS* ep) {
 
     const auto* er = ep->ExceptionRecord;
     LARECOMP_CRASH_ERROR("!!! CRASH DETECTED !!!");
-    if (!names) LARECOMP_CRASH_ERROR("dbghelp is held by a symbol lookup that has not returned: this report has addresses, not names");
+    if (!names) LARECOMP_CRASH_ERROR("dbghelp is held by a symbol lookup that has not returned: frames dbghelp would name have addresses only");
     LARECOMP_CRASH_ERROR("Build: {}", larecomp::kBuildId);
     LogOwnNamesState();
     LogTitleMemory();
@@ -462,7 +464,7 @@ void LogCurrentStack(const char* reason, const char* detail = nullptr) {
     std::unique_lock<larecomp::OwnedMutex> lock(g_sym_mtx, std::defer_lock);
     const bool names = larecomp::LockWithin(lock, larecomp::kCrashReportWait);
     LARECOMP_CRASH_ERROR("!!! ABORT DETECTED !!! ({})", reason);
-    if (!names) LARECOMP_CRASH_ERROR("dbghelp is held by a symbol lookup that has not returned: this report has addresses, not names");
+    if (!names) LARECOMP_CRASH_ERROR("dbghelp is held by a symbol lookup that has not returned: frames dbghelp would name have addresses only");
     LARECOMP_CRASH_ERROR("Build: {}", larecomp::kBuildId);
     LogOwnNamesState();
     LogTitleMemory();
