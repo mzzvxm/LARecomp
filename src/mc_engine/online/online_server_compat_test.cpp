@@ -4,6 +4,7 @@
 // tournament_schedule.cpp tournament_awards.cpp ../../../thirdparty/monocypher/monocypher.c
 // -o online_server_compat_test  (Windows: link ws2_32 instead of -pthread).
 #include <cstring>
+#include <memory>
 #include <string>
 #ifdef _WIN32
 #include <winsock2.h>
@@ -43,6 +44,29 @@ static uint16_t FreePort() {
 
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
+  struct WatchdogState {
+    std::atomic<const char*> stage{"starting"};
+    std::atomic<bool> finished{false};
+  };
+  auto watchdog_state = std::make_shared<WatchdogState>();
+  auto& stage = watchdog_state->stage;
+  auto& finished = watchdog_state->finished;
+  auto set_stage = [&](const char* next) {
+    stage = next;
+    std::printf("compatibility: %s\n", next);
+  };
+  set_stage("starting");
+  std::thread watchdog([watchdog_state] {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!watchdog_state->finished.load() && std::chrono::steady_clock::now() < end)
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    if (!watchdog_state->finished.load()) {
+      std::fprintf(stderr, "FAIL: compatibility test timed out during %s\n", watchdog_state->stage.load());
+      std::fflush(stderr);
+      std::_Exit(1);
+    }
+  });
+  watchdog.detach();
 #ifdef _WIN32
   WSADATA wsa;
   if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 1;
@@ -92,34 +116,45 @@ int main() {
   check(opened, "open synthetic stores");
   rides.AttachBoards(&boards);
   std::atomic<bool> ride_stop{false};
+  std::atomic<int> ride_result{-1};
   std::thread ride_server([&] {
-    rmr::net::Serve(ride_port, [&](const auto& req, auto& resp) {
+    const bool served = rmr::net::Serve(ride_port, [&](const auto& req, auto& resp) {
       if (req.path == rmr::kHttpPath) resp.body = rides.HandleWire(req.body);
       else if (req.path == lb::kHttpPath) resp.body = boards.HandleWire(req.body);
       else resp.status = 404;
     }, ride_stop, &error, 0x7f000001);
+    ride_result = served ? 0 : 1;
   });
   auto post = [](uint16_t port, const char* path, const std::vector<uint8_t>& bytes) {
     return rmr::net::Post("127.0.0.1", port, path, bytes, 500, 2000);
   };
+  set_stage("waiting for master listener");
   rmr::net::PostResult list;
-  for (int i = 0; i < 100; ++i) {
+  const auto master_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(9);
+  while (std::chrono::steady_clock::now() < master_deadline && master_result.load() == -1) {
     list = post(master_port, "/servers", {});
     if (list.transport_ok) break;
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
   }
   check(list.transport_ok && list.status == 200 && list.body.empty(), "game HTTP client reads master list");
-  rmr::Request upload;
-  upload.op = rmr::Op::kUpload; upload.gamertag = "Driver"; upload.files = {{1, 2, 3}};
-  rmr::net::PostResult uploaded;
-  for (int i = 0; i < 100; ++i) {
-    uploaded = post(ride_port, rmr::kHttpPath, rmr::EncodeRequest(upload));
-    if (uploaded.transport_ok) break;
+  set_stage("waiting for ride listener");
+  rmr::net::PostResult ready;
+  const auto ride_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(9);
+  while (std::chrono::steady_clock::now() < ride_deadline && ride_result.load() == -1) {
+    ready = post(ride_port, "/", {});
+    if (ready.transport_ok) break;
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
   }
+  check(ready.transport_ok && ready.status == 404 && ride_result.load() == -1,
+        "ride Serve starts successfully");
+  set_stage("uploading ride");
+  rmr::Request upload;
+  upload.op = rmr::Op::kUpload; upload.gamertag = "Driver"; upload.files = {{1, 2, 3}};
+  const auto uploaded = post(ride_port, rmr::kHttpPath, rmr::EncodeRequest(upload));
   rmr::Response ride;
   check(uploaded.status == 200 && rmr::DecodeResponse(uploaded.body, ride) &&
             ride.err == rmr::kOk && ride.records.size() == 1, "game codec uploads a ride");
+  set_stage("rating ride");
   rmr::Request rate;
   rate.op = rmr::Op::kRate; rate.token[0] = 1; rate.rating = 8;
   rate.record_id = ride.records.empty() ? 0 : ride.records[0].id;
@@ -127,6 +162,7 @@ int main() {
   rmr::Response rating;
   check(rated.status == 200 && rmr::DecodeResponse(rated.body, rating) && rating.err == rmr::kOk &&
             rating.num_ratings == 1, "game codec rates a ride");
+  set_stage("writing and reading leaderboard");
   lb::Request write;
   write.op = lb::Op::kWrite; write.view = 1; write.gamertag = "Driver";
   write.columns = {{lb::kAttrRating, lb::kTypeInt64, lb::kAggLast, 123}};
@@ -156,13 +192,24 @@ int main() {
   check(fetched.status == 200 && lb::DecodeResponse(fetched.body, board) &&
             board.rows.size() == 1 && board.rows[0].rating == 123,
         "refused write leaves the leaderboard row unchanged");
+  set_stage("stopping servers");
   ride_stop = true;
   g_stop = true;
   g_resolve_cv.notify_all();
+  const auto stop_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(9);
+  while ((ride_result.load() == -1 || master_result.load() == -1) &&
+         std::chrono::steady_clock::now() < stop_deadline)
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  if (ride_result.load() == -1 || master_result.load() == -1) {
+    std::fprintf(stderr, "FAIL: servers did not stop within 9 seconds\n");
+    std::fflush(stderr);
+    std::_Exit(1);
+  }
   ride_server.join();
   master.join();
   check(master_result == 0 && error.empty(), "servers shut down cleanly");
   fs::remove_all(dir);
   std::printf("online client compatibility: %d failure(s)\n", failures);
+  finished = true;
   return failures ? 1 : 0;
 }
