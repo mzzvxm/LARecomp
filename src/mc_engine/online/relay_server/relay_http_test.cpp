@@ -230,6 +230,32 @@ int main() {
   check(progress_ok && have_head && received == 16ull * block.size() &&
             http::Clock::now() - progress_start > std::chrono::milliseconds(500),
         "slow progressing download finishes past its idle interval");
+  {
+    socket_t ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(0x7f000001);
+    bool ok = ls != INVALID_SOCKET && bind(ls, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == 0 && listen(ls, 1) == 0;
+    socklen_t n = sizeof(a);
+    ok = ok && getsockname(ls, reinterpret_cast<sockaddr*>(&a), &n) == 0;
+    socket_t stalled = ok ? TestConnect(ntohs(a.sin_port)) : INVALID_SOCKET;
+    socket_t sender = stalled != INVALID_SOCKET ? accept(ls, nullptr, nullptr) : INVALID_SOCKET;
+    if (ls != INVALID_SOCKET) LARECOMP_CLOSESOCK(ls);
+    if (sender != INVALID_SOCKET) {
+      int size = 4096;
+      setsockopt(sender, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&size), sizeof(size));
+      ok = http::Nonblocking(sender) && ok;
+    }
+    const auto start = http::Clock::now();
+    if (sender != INVALID_SOCKET) {
+      ServeModFile(sender, {file, 256ull * block.size()}, start + std::chrono::seconds(5),
+                   std::chrono::milliseconds(350));
+      LARECOMP_CLOSESOCK(sender);
+    }
+    const auto elapsed = http::Clock::now() - start;
+    check(ok && stalled != INVALID_SOCKET && sender != INVALID_SOCKET &&
+              elapsed >= std::chrono::milliseconds(250) && elapsed < std::chrono::seconds(2),
+          "a stalled download ends after its idle interval");
+    if (stalled != INVALID_SOCKET) LARECOMP_CLOSESOCK(stalled);
+  }
   fs::remove_all(dir);
   std::printf("relay HTTP limits: %d failure(s)\n", failures);
   std::fflush(stdout);
