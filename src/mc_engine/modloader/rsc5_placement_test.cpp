@@ -848,7 +848,10 @@ void CheckPadAndGate() {
   origins.AddFromFile("a/three", "invented.bin", 1, 1, 0);
   origins.SetOrigin("amended");
   CHECK(origins.Replace("a/one", {4}, 1));
+  CHECK(origins.Origins() == (std::vector<std::string>{"first", "shadowed", "amended", "late", "late"}));
   origins.DropRepeats();
+  CHECK(origins.Origins() == (std::vector<std::string>{"first", "late", "late"}));
+  CHECK(origins.Replace("a/one", {5}, 1));
   CHECK(origins.Origins() == (std::vector<std::string>{"first", "amended", "late", "late"}));
 
   Rpf3Writer refused;
