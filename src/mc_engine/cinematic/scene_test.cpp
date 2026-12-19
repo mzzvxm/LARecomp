@@ -98,15 +98,15 @@ void TestDirectorHoldReaders() {
                           "SceneUpdateBlockedByGamePause("),
           "the cockpit mirror ignores the Director hold and yields to the game pause menu");
 
-    Check(HeldCameraRigOverride(true, false, 1, 4) == 1 && HeldCameraRigOverride(false, false, 1, 4) == 4 &&
+    Check(HeldCameraRigOverride(true, false, 1, 4) == 4 && HeldCameraRigOverride(false, false, 1, 4) == 4 &&
               HeldCameraRigOverride(true, true, 1, 4) == 4 && HeldCameraRigOverride(true, false, -1, 4) == 4,
-          "a requested game camera rig can render through the Director hold but not the game's pause menu");
+          "a held request does not report a native rig the camera has not reached");
     const std::string camera_runtime = ReadSceneSource("../camera/camera_look.cpp");
     const std::string keyboard = ReadSceneSource("../keyboard_native.cpp");
     Check(RuntimeBlockHas(camera_runtime, "void Hook_CameraSystem(", "int32_t CurrentCameraRig()",
                           "HeldCameraRigOverride(mc::cinematic::SceneWorldPauseOwned(), PauseMenuOpen(),") &&
               RuntimeBlockHas(keyboard, "void UpdateCameraJump(", "\n}\n\n//", "SceneWorldPauseOwned()"),
-          "camera.rig holds its requested render rig until the native game input can apply it after play resumes");
+          "camera.rig reports the native render rig while the request waits for play");
 }
 
 void TestPinnedPathPoseReader() {
