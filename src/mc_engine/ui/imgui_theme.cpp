@@ -2,6 +2,7 @@
 #include "settings/immortal.h"
 #include "settings/larecomp_settings.h"
 #include "mc_engine/modloader/mod_session_setting.h"
+#include "mc_engine/modloader/mod_session_active.h"
 #include "fonts/larecomp_embedded_fonts.h"
 
 #include <algorithm>
@@ -29,6 +30,12 @@ namespace mcla::ui {
 
 static MclaFonts g_fonts;
 
+static void NoteChangedFont(const std::vector<unsigned char>& bytes,
+                            const unsigned char* original, size_t size) {
+  if (bytes.size() != size || !std::equal(bytes.begin(), bytes.end(), original))
+    larecomp::mods::NoteActiveSource("fonts");
+}
+
 MclaFonts& GetFonts() {
   return g_fonts;
 }
@@ -41,6 +48,10 @@ static ImFont* LoadFace(ImFontAtlas* atlas, const fs::path& dir, const char* fil
   const fs::path path = dir / file;
   if (larecomp::mods::Enabled(larecomp::mods::Route::kFonts, larecomp::mods::WithoutMods()) && fs::exists(path)) {
     if (ImFont* font = atlas->AddFontFromFileTTF(path.string().c_str(), px, &cfg)) {
+      std::ifstream in(path, std::ios::binary);
+      std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(in)),
+                                       std::istreambuf_iterator<char>());
+      if (!bytes.empty()) NoteChangedFont(bytes, data, size);
       return font;
     }
   }
@@ -154,6 +165,7 @@ void LoadMclaFonts(ImFontAtlas* atlas) {
   title_cfg.RasterizerMultiply = kBodyWeight;
   g_fonts.title = atlas->AddFontFromMemoryTTF(title_ttf.data(), static_cast<int>(title_ttf.size()),
                                               kTitleSize, &title_cfg);
+  if (g_fonts.title) NoteChangedFont(title_ttf, fonts::kFontLarecomp, fonts::kFontLarecompSize);
   RegisterKerning(g_fonts.title, title_ttf, kBodyStretch);
 
   g_fonts.version = LoadFace(atlas, dir, "LARecomp Logo Font.ttf",
@@ -180,6 +192,7 @@ void LoadMclaFonts(ImFontAtlas* atlas) {
   banner_cfg.GlyphRanges = word_ranges.Data;
   g_fonts.banner = atlas->AddFontFromMemoryTTF(word_ttf.data(), static_cast<int>(word_ttf.size()),
                                                160.0f, &banner_cfg);
+  if (g_fonts.banner) NoteChangedFont(word_ttf, fonts::kFontLarecompLogoAlt, fonts::kFontLarecompLogoAltSize);
   RegisterKerning(g_fonts.banner, word_ttf);
 
   if (g_fonts.body) {

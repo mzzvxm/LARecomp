@@ -18,6 +18,7 @@
 #include <cstring>
 #include <filesystem>
 #include "mc_engine/modloader/mod_session_setting.h"
+#include "mc_engine/modloader/mod_session_active.h"
 #include <fstream>
 #include <iterator>
 #include <mutex>
@@ -1290,6 +1291,9 @@ larecomp::prompts::Bitmap LoadCapBitmap(const std::string& key, uint32_t width, 
     int w = 0, h = 0;
     std::vector<uint8_t> rgba = mc::modloader::DecodeImageRGBA(bytes.data(), bytes.size(), w, h);
     if (rgba.empty() || w <= 0 || h <= 0) return out;
+    if (!larecomp::settings::keycaps_dir.Get().empty() &&
+        larecomp::mods::Enabled(larecomp::mods::Route::kKeycaps, larecomp::mods::WithoutMods()))
+        larecomp::mods::NoteActiveSource("keycaps");
     out.width = static_cast<uint32_t>(w);
     out.height = static_cast<uint32_t>(h);
     out.rgba = std::move(rgba);

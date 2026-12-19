@@ -199,6 +199,20 @@ class Rpf3Writer {
     bool empty() const { return files_.empty(); }
     size_t size() const { return files_.size(); }
 
+    // Associates new and amended entries with the mod that supplied them.
+    // This metadata is not part of the archive.
+    void SetOrigin(std::string origin) {
+        origins_.clear();
+        if (!origin.empty()) origins_.push_back(std::move(origin));
+    }
+    void SetOrigins(std::vector<std::string> origins) { origins_ = std::move(origins); }
+    std::vector<std::string> Origins() const {
+        std::vector<std::string> result;
+        for (const auto& file : files_)
+            result.insert(result.end(), file.origins.begin(), file.origins.end());
+        return result;
+    }
+
     // While a journal is set, Add, AddHashed, Replace (when it replaces) and
     // Read are noted in it, in order. Null stops. AddFromFile is not noted.
     void SetJournal(std::vector<Rpf3Step>* journal) { journal_ = journal; }
@@ -234,6 +248,7 @@ class Rpf3Writer {
         // Set when the payload lives on disk instead of in `data`.
         std::filesystem::path source;
         uint64_t source_size = 0;
+        std::vector<std::string> origins;
 
         bool on_disk() const { return !source.empty(); }
         uint64_t payload_size() const { return on_disk() ? source_size : data.size(); }
@@ -247,6 +262,7 @@ class Rpf3Writer {
     }
 
     std::vector<PendingFile> files_;
+    std::vector<std::string> origins_;
     std::vector<Rpf3Step>* journal_ = nullptr;
     Rpf3ResourceGate gate_;
 };

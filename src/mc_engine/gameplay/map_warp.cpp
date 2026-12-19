@@ -61,6 +61,7 @@
 #include "map_warp.h"
 #include "profile/larecomp_profile_store.h"
 #include "mc_engine/modloader/features/mod_data.h"
+#include "mc_engine/modloader/mod_session_active.h"
 #include "larecomp_guest.h"
 
 namespace {
@@ -309,6 +310,7 @@ void LoadSpots() {
                 continue;
             }
             g_spots.push_back({name, file.mod_name, HeadingSpot(v[0], v[1], v[2], n > 3 ? v[3] : 0.0f)});
+            larecomp::mods::NoteActiveMod(file.mod_name);
         }
     }
     if (!g_spots.empty())

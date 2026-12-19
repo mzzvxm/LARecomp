@@ -1,5 +1,13 @@
 #pragma once
 
+#include <cstddef>
+#include <functional>
+#include <mutex>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+
 namespace larecomp::mods {
 
 // Each file-backed route makes its own decision using the same session switch.
@@ -7,6 +15,26 @@ enum class Route { kArchive, kTextures, kTextureDump, kModData, kMusic, kMateria
                    kStrings, kFonts, kKeycaps, kBrowser };
 
 constexpr bool IsOneShot(bool value, bool command_line) { return value && command_line; }
+
+// The set covers the whole process, including inputs accepted after startup.
+// The callback runs under the lock so the log cannot reorder two updates.
+class SessionCount {
+ public:
+  using Sink = std::function<void(size_t)>;
+  SessionCount(bool disabled, Sink sink) : disabled_(disabled), sink_(std::move(sink)) { sink_(0); }
+
+  void Accept(std::string_view source) {
+    if (disabled_ || source.empty()) return;
+    std::lock_guard lock(mutex_);
+    if (sources_.emplace(source).second) sink_(sources_.size());
+  }
+
+ private:
+  const bool disabled_;
+  Sink sink_;
+  std::mutex mutex_;
+  std::set<std::string, std::less<>> sources_;
+};
 
 constexpr bool Enabled(Route route, bool without_mods) {
   switch (route) {
