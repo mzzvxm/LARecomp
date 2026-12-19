@@ -14,7 +14,7 @@ inline SessionCount& ActiveSession() {
 }
 
 inline void NoteActiveMod(std::string_view mod) {
-  if (!mod.empty()) ActiveSession().Accept(std::string("mod:") + std::string(mod));
+  if (!mod.empty()) ActiveSession().Accept(ModFolderOrigin(mod));
 }
 
 inline void NoteActiveSource(std::string_view source) {

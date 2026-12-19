@@ -34,6 +34,12 @@ void Patch_ArchiveList(const PPCRegister& r1) {
                                       kListBufferSize);
 }
 
+// Count the archives that actually mounted, even if no downloadable content
+// is mounted later in this session.
+void Patch_ArchiveMounted(PPCRegister& r31) {
+    mc::modloader::PromoteModArchives(static_cast<uint32_t>(r31.u64));
+}
+
 // Mounts the downloadable content: from the end of sub_822C4630, after the list
 // above, and again from sub_822C4388 when content changes while the game runs.
 REX_EXTERN(__imp__rex_sub_822C3EF0);
