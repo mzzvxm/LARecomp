@@ -15,6 +15,9 @@ class ModsSettings final : public rex::SettingOwner {
  public:
   ModsSettings() : SettingOwner("larecomp") {}
 
+  REX_SETTING(bool, play_without_mods, false, "Do not load mods for this launch.",
+              rex::kInitOnly, rex::kDebugOnly, rex::kNoSave);
+
   REX_SETTING(bool, model_mods, true, "Load model replacements from <exe>/modloader/<mod>/<asset>.obj (or mods/, "
     "models/). Each .obj is "
     "baked into a native drawable and packed into xarchive_mods.rpf, which is "
@@ -527,5 +530,6 @@ constinit inline auto& model_mods_submeshes = g_mods.model_mods_submeshes;
 constinit inline auto& model_mods_textures = g_mods.model_mods_textures;
 constinit inline auto& model_mods_weight_smoothing = g_mods.model_mods_weight_smoothing;
 constinit inline auto& model_mods_yaw = g_mods.model_mods_yaw;
+constinit inline auto& play_without_mods = g_mods.play_without_mods;
 
 }  // namespace larecomp::settings

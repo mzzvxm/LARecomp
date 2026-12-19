@@ -14,6 +14,7 @@
 #include <rex/logging/log_category.h>
 
 #include "mc_engine/modloader/modloader.h"
+#include "mc_engine/modloader/mod_session_setting.h"
 
 
 namespace mcla::gpu {
@@ -114,7 +115,9 @@ bool TextureMods::HashFromFileName(const std::string& stem, uint64_t* hash) {
 
 void TextureMods::Initialize() {
   files_.clear();
-  if (!larecomp::settings::texture_mods.Get()) {
+  if (!larecomp::settings::texture_mods.Get() ||
+      !larecomp::mods::Enabled(larecomp::mods::Route::kTextures,
+                               larecomp::mods::WithoutMods())) {
     REXLOG_INFO("[gpu] texture mods: switched off; no replacements");
     return;
   }

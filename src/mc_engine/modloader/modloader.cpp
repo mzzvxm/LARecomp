@@ -1,4 +1,5 @@
 #include "modloader.h"
+#include "mod_session_setting.h"
 #include "../hooks/part_menu.h"
 #include "settings/immortal.h"
 
@@ -5921,6 +5922,9 @@ Rpf3ResourceGate PlacementGate() {
 void BuildModArchives() {
     g_mod_archive_ready = false;
     g_archives_to_mount.clear();
+
+    if (!larecomp::mods::Enabled(larecomp::mods::Route::kArchive,
+                                  larecomp::mods::WithoutMods())) return;
 
     const bool enable_models = larecomp::settings::model_mods.Get();
 

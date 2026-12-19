@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include "mc_engine/modloader/mod_session_setting.h"
 #include <fstream>
 #include <iterator>
 #include <mutex>
@@ -1244,7 +1245,8 @@ bool ReadCapBytes(const std::string& key, uint32_t width, uint32_t height,
                   std::vector<uint8_t>* bytes) {
     const std::string stem = CapStem(key, width, height);
     const std::string dir = larecomp::settings::keycaps_dir.Get();
-    if (!dir.empty()) {
+    if (!dir.empty() && larecomp::mods::Enabled(larecomp::mods::Route::kKeycaps,
+                                                larecomp::mods::WithoutMods())) {
         const std::filesystem::path path = std::filesystem::path(dir) / (stem + ".png");
         if (!bytes) return std::filesystem::exists(path);
         std::ifstream f(path, std::ios::binary);
