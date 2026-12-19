@@ -108,6 +108,24 @@ void CheckChoice() {
   CHECK(mcla::gpu::AvailableDriver("vulkan", false, false) == "vulkan");
 }
 
+// Whether a fallback after graphics_backend shows the warning box or only logs (gpu/renderer_choice.h).
+void CheckFallbackNotice() {
+  using mcla::gpu::FallbackNotice;
+  using mcla::gpu::FallbackNoticeFor;
+
+  // No fallback: nothing to show or log, whichever way the API was chosen.
+  CHECK(FallbackNoticeFor(true, false) == FallbackNotice::kNone);
+  CHECK(FallbackNoticeFor(false, false) == FallbackNotice::kNone);
+  // auto picked the API (not the player), and the other one runs instead: log only, no box.
+  CHECK(FallbackNoticeFor(true, true) == FallbackNotice::kLogOnly);
+  // The player chose d3d12 or vulkan, and the other one runs instead: the warning box stays.
+  CHECK(FallbackNoticeFor(false, true) == FallbackNotice::kBox);
+
+  static_assert(FallbackNoticeFor(false, true) == FallbackNotice::kBox);
+  static_assert(FallbackNoticeFor(true, false) == FallbackNotice::kNone);
+  static_assert(FallbackNoticeFor(false, false) == FallbackNotice::kNone);
+}
+
 // The row of the debug menu (RENDERING page): what it shows for a stored gpu.driver, and what stepping it writes.
 void CheckRowPicks() {
   using namespace mcla::gpu;
@@ -422,6 +440,7 @@ void CheckBoxLayout() {
 
 int main() {
   CheckChoice();
+  CheckFallbackNotice();
   CheckRowPicks();
   CheckRefusalBox();
   CheckConfigWrite();
