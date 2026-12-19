@@ -2173,10 +2173,8 @@ SteeringControlIdentity ReadSteeringControl(uint8_t* base, uint32_t control) {
 
 void ApplyKeyboardSteeringRate(PPCRegister& rate) {
     auto& source = larecomp::keyboard_steering::frame_source;
-    if (!g_keyboard_local_control || !source.MaybeKeyboard() ||
-        !g_steer_pressed.load(std::memory_order_acquire)) return;
-    if (!larecomp::keyboard_steering::IsPlayerControl(g_steering_control.index, g_steering_control.physics,
-                                                       g_steering_control.player_physics)) return;
+    // The press may clear after the wrapper starts; avoid guest reads in that case.
+    if (!g_keyboard_local_control || !g_steer_pressed.load(std::memory_order_acquire)) return;
     const auto snapshot = larecomp::keyboard::SteeringRateSnapshot(source.Poll(), g_keyboard_local_control,
         g_steering_control.index, g_steering_control.physics, g_steering_control.player_physics);
     rate.f64 = larecomp::keyboard_steering::ApplyRate(rate.f64, snapshot);
