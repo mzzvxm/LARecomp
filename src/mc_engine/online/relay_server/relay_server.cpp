@@ -289,6 +289,11 @@ void LogInfo(const char* fmt, ...) {
   va_end(args);
 }
 
+void LogAdminAction(bool ban, const std::string& ip) {
+  LogInfo("admin %s %s\n", ban ? "BAN" : "KICK",
+          larecomp::online::LogAddress(ip, g_log_full_addresses.load()).c_str());
+}
+
 uint64_t KeyOf(const sockaddr_in& a) {
   return (static_cast<uint64_t>(a.sin_addr.s_addr) << 16) | a.sin_port;
 }
@@ -819,8 +824,7 @@ void LoadIdentity(bool log) {
     const std::string listing =
         g_ident.master_host.empty()
             ? std::string("unlisted (no master in server.toml)")
-            : "listed on " + larecomp::online::LogAddress(
-                  g_ident.master_host + ":" + std::to_string(g_ident.master_port), g_log_full_addresses.load());
+            : "listed on " + g_ident.master_host + ":" + std::to_string(g_ident.master_port);
     LogInfo("server name: %s | icon: %s\n",
             g_server_name.empty() ? "(none; server.toml)" : g_server_name.c_str(), icon_text.c_str());
     LogInfo("server browser: region \"%s\" | tags \"%s\" | %zu-byte description | %s%s\n",
@@ -829,11 +833,11 @@ void LoadIdentity(bool log) {
     if (g_ident.id_enforce) {
       std::string names;
       for (const auto& n : g_ident.id_names)
-        names += (names.empty() ? "" : ", ") + larecomp::online::LogAddress(n, g_log_full_addresses.load());
+        names += (names.empty() ? "" : ", ") + n;
       LogInfo("nick check: ON (master key %s, proofs from %s) | names: %s + this machine's IPs\n",
               larecomp::identity::Fingerprint(g_ident.id_master_key).c_str(),
               g_ident.id_master_host.empty() ? "(none!)" :
-                  larecomp::online::LogAddress(g_ident.id_master_host + ":" + std::to_string(g_ident.id_master_port), g_log_full_addresses.load()).c_str(),
+                  (g_ident.id_master_host + ":" + std::to_string(g_ident.id_master_port)).c_str(),
               names.empty() ? "(none)" : names.c_str());
     } else {
       LogInfo("nick check: off (no identity_master_key in server.toml)\n");
@@ -1616,14 +1620,14 @@ void AnnounceLoop(uint16_t relay_port, uint32_t relay_bind_net) {
           error = "send failed (err " + std::to_string(LARECOMP_LASTERR) + ")";
         freeaddrinfo(res);
       } else {
-        error = "cannot resolve " + larecomp::online::LogAddress(id.master_host, g_log_full_addresses.load());
+        error = "cannot resolve " + id.master_host;
       }
       if (error != last_error) {
         if (error.empty())
           LogInfo("master announce: sending to %s as %s\n",
-                  larecomp::online::LogAddress(id.master_host + ":" + std::to_string(id.master_port), g_log_full_addresses.load()).c_str(),
+                  (id.master_host + ":" + std::to_string(id.master_port)).c_str(),
                   id.public_host.empty() ? "<this machine's IP>" :
-                      larecomp::online::LogAddress(id.public_host + ":" + std::to_string(id.public_port ? id.public_port : relay_port), g_log_full_addresses.load()).c_str());
+                      (id.public_host + ":" + std::to_string(id.public_port ? id.public_port : relay_port)).c_str());
         else
           LogInfo("master announce: %s\n", error.c_str());
         last_error = error;
@@ -1773,7 +1777,7 @@ int main(int argc, char** argv) {
       bind_net = parsed.s_addr;
     } else {
       LogInfo("invalid bind IP \"%s\" -- listening on all interfaces instead\n",
-              larecomp::online::LogAddress(bind_ip, g_log_full_addresses.load()).c_str());
+              bind_ip.c_str());
       bind_net = htonl(INADDR_ANY);
       bind_ip = "0.0.0.0";
     }
@@ -1810,7 +1814,7 @@ int main(int argc, char** argv) {
   bind_addr.sin_addr.s_addr = bind_net;
   if (bind(sock, reinterpret_cast<sockaddr*>(&bind_addr), sizeof(bind_addr)) == SOCKET_ERROR) {
     LogInfo("bind %s failed (err %d) -- port in use, or that IP is not a local adapter?\n",
-            larecomp::online::LogAddress(bind_ip + ":" + std::to_string(port), g_log_full_addresses.load()).c_str(), LARECOMP_LASTERR);
+            (bind_ip + ":" + std::to_string(port)).c_str(), LARECOMP_LASTERR);
     return 1;
   }
 #ifdef _WIN32
@@ -1821,8 +1825,8 @@ int main(int argc, char** argv) {
 #endif
   LogInfo("relay v6 (2026-11-16): identity by game session id, rooms by game traffic, server browser, "
           "nick check, address proof, traffic budgets, lobby chat\n");
-  LogInfo("matchmaker+relay listening on %s\n", larecomp::online::LogAddress(bind_ip + ":" + std::to_string(port), g_log_full_addresses.load()).c_str());
-  LogInfo("bind: %s%s, from %s\n", larecomp::online::LogAddress(bind_ip, g_log_full_addresses.load()).c_str(),
+  LogInfo("matchmaker+relay listening on %s\n", (bind_ip + ":" + std::to_string(port)).c_str());
+  LogInfo("bind: %s%s, from %s\n", bind_ip.c_str(),
           bind_net == htonl(INADDR_ANY) ? " (every interface)" : (ntohl(bind_net) >> 24) == 127 ? " (this machine only)" : "",
           bind_source.c_str());
   if (bind_net != htonl(INADDR_ANY) && (ntohl(bind_net) >> 24) != 127)
@@ -3190,7 +3194,7 @@ int main(int argc, char** argv) {
             if (kv.second.addr.sin_addr.s_addr == cm.ip_net) doomed.push_back(kv.first);
           for (uint64_t sid : doomed)
             remove_peer(sid, cm.type == 1 ? "banned by admin" : "kicked by admin");
-          if (!doomed.empty()) LogInfo("admin %s %s\n", cm.type == 1 ? "BAN" : "KICK", larecomp::online::LogAddress(ip, g_log_full_addresses.load()).c_str());
+          if (!doomed.empty()) LogAdminAction(cm.type == 1, ip);
         }
       }
     }
