@@ -776,6 +776,10 @@ add_executable(larecomp_gbuffer_texture_rows_test EXCLUDE_FROM_ALL gbuffer_textu
 # normals, the boxes) likewise:
 #   cmake --build <dir> --target larecomp_car_frame_rules_test, then run src/gpu/larecomp_car_frame_rules_test (exit 0 = passed).
 add_executable(larecomp_car_frame_rules_test EXCLUDE_FROM_ALL car_frame_rules_test.cpp)
+add_executable(larecomp_car_frame_identity_test EXCLUDE_FROM_ALL car_frame_identity_test.cpp)
+target_include_directories(larecomp_car_frame_identity_test PRIVATE "${CMAKE_SOURCE_DIR}/src")
+target_compile_definitions(larecomp_car_frame_identity_test PRIVATE NOMINMAX LARECOMP_GPU_HAS_VULKAN)
+target_link_libraries(larecomp_car_frame_identity_test PRIVATE plume rex::sdk)
 # The car-only sun shadow map's rules (car_shadow_map_rules.h: the setting, the car's frame, the fit and its held centre, the matrices, the pipeline
 # variants) likewise:
 #   cmake --build <dir> --target larecomp_car_shadow_map_rules_test, then run src/gpu/larecomp_car_shadow_map_rules_test (exit 0 = passed).

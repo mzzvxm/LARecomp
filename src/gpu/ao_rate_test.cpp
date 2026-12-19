@@ -32,20 +32,16 @@ int main() {
   check(rate::AoSamplePhase(0) == 0, "first sample after a cut is top left");
   // Toggling a half-size contact pass must not change the AO's grid: doing so
   // invalidates an unrelated AO history under the player's parked car.
-  const bool without_contact = rate::RotatingGrid(true, true, false, false, false, false);
-  const bool with_contact = rate::RotatingGrid(true, true, false, false, true, false);
-  check(without_contact == with_contact,
-        "starting a half-size contact pass preserves the AO sample grid");
-  check(with_contact && rate::RotatingGrid(true, true, false, false, true, true),
-        "the rotating AO grid survives either contact size");
-  check(rate::SeparateContactDepth(with_contact, true, false) &&
-        !rate::SeparateContactDepth(without_contact, false, false) &&
-        !rate::SeparateContactDepth(with_contact, true, true) &&
+  const bool rotating = rate::RotatingGrid(true, true, false, false);
+  check(rotating, "the cheap half-size AO uses its rotating grid independent of contact");
+  check(rate::SeparateContactDepth(rotating, true, false) &&
+        !rate::SeparateContactDepth(rotating, false, false) &&
+        !rate::SeparateContactDepth(rotating, true, true) &&
         !rate::SeparateContactDepth(false, true, false),
         "only half-size contact beside rotating AO needs its own centred depth");
-  check(!rate::RotatingGrid(false, true, false, false, false, false) &&
-        !rate::RotatingGrid(true, true, true, false, false, false) &&
-        !rate::RotatingGrid(true, true, false, true, false, false),
+  check(!rate::RotatingGrid(false, true, false, false) &&
+        !rate::RotatingGrid(true, true, true, false) &&
+        !rate::RotatingGrid(true, true, false, true),
         "original filter, ray-traced AO and external depth use the fixed grid");
   check(rate::AoGatherIndex(0, 0) == 3 && rate::AoGatherIndex(1, 0) == 2 &&
         rate::AoGatherIndex(0, 1) == 0 && rate::AoGatherIndex(1, 1) == 1, "gather taps follow API ordering");

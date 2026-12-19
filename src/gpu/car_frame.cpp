@@ -162,7 +162,6 @@ void CarFrame::StartFrame(bool player_drawn) {
   ReleaseDraws(frame_.draws);
   ReleaseDraws(pending_);
   frame_.valid = false;
-  frame_.player_id_valid = false;
   frame_.guest_frame = guest_frame_;
   frame_.player_id = 0;
   frame_.player_world = temporal::Mat4{};
@@ -714,7 +713,6 @@ void CarFrame::OnConfirmed(uint32_t id, bool switched) {
 void CarFrame::SyncPlayer() {
   const uint32_t id = tracker_.confirmed();
   frame_.player_id = id;
-  frame_.player_id_valid = id != 0;
   frame_.valid = id != 0 && !frame_.draws.empty();
   if (id != 0) {
     frame_.player_world = best_world_[id];

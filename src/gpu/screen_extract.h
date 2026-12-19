@@ -27,6 +27,7 @@
 
 #include "ao_gbuffer.h"
 #include "ao_push.h"
+#include "ao_rate_rules.h"
 #include "screen_frame.h"
 #include "screen_rules.h"
 #include "ssgi_lights.h"
@@ -70,7 +71,7 @@ inline AoPush DepthPush(const AoPush& base, const Frame& f, uint32_t stencil_slo
 // not the single rotating AO sample. Preserve the stencil and source markers.
 inline AoPush ContactDepthPush(const AoPush& base, const Frame& f, uint32_t stencil_slot, bool source_bits) {
   AoPush push = DepthPush(base, f, stencil_slot, source_bits);
-  push.slots2[2] &= ~(1u << 26);
+  push.slots2[2] &= ~ao_rate::kGrid;
   return push;
 }
 

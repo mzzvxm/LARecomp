@@ -75,6 +75,11 @@ struct Terms {
   bool contact = false;
   bool any() const { return occlusion || contact; }
 };
+
+// A forced unsupported tier must follow the same path as a device without ray tracing.
+inline Terms FrameInputs(bool trace_available, bool occlusion_on, bool contact_on) {
+  return {trace_available && occlusion_on, trace_available && contact_on};
+}
 // What the pass computes in a frame. `device_supports`: the device can trace the car (CarRtSupported) and the pass's layout and shader exist.
 // `occlusion_on`: the occlusion is on in this frame (a level other than off, and its own pipelines built). The bounce light's pass takes the traced
 // term too (hlsl/ao_main_ps.hlsl THE TRACED TERM: the same rule on its visibility channel), so the occlusion term does not depend on it.

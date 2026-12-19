@@ -31,6 +31,7 @@
 #include "ssgi_light.h"
 
 namespace ex = mcla::gpu::screen::extract;
+namespace ao_rate = mcla::gpu::ao_rate;
 using mcla::gpu::AoPush;
 namespace ssgi_light = mcla::gpu::ssgi_light;
 
@@ -629,10 +630,10 @@ void FieldChecks() {
   };
   const AoPush l0 = ex::DepthPush(e.base, f, 77, true);
   AoPush rotating = e.base;
-  rotating.slots2[2] |= 1u << 26;
+  rotating.slots2[2] |= ao_rate::kGrid;
   const AoPush centred = ex::ContactDepthPush(rotating, f, 77, true);
-  Check((centred.slots2[2] & (1u << 26)) == 0 &&
-        (centred.slots2[2] | (1u << 26)) == rotating.slots2[2] &&
+  Check((centred.slots2[2] & ao_rate::kGrid) == 0 &&
+        (centred.slots2[2] | ao_rate::kGrid) == rotating.slots2[2] &&
         centred.slots[2] == 77 && centred.slots2[3] == 1 &&
         centred.slots[3] == rotating.slots[3] &&
         centred.sizes[0] == float(f.traced[0]) && centred.sizes[2] == float(f.render[0]),
