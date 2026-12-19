@@ -19,9 +19,12 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include "settings/larecomp_settings.h"
 #include "larecomp_guest.h"
+#include "profile/larecomp_profile_store.h"
+#include <rex/platform/file.h>
 #include <rex/kernel/guest_memory.h>
 
 // Online session content (DLC) compatibility gate. sub_8238B7E0 runs a symmetric
@@ -630,6 +633,11 @@ void JudgeRelay() {
         was_online = g_relay_was_online;
     }
     if (OnlineLive()) {
+        std::vector<larecomp::profiles::ConfigEdit> edits;
+        edits.push_back({kServerCvar, larecomp::profiles::QuoteTomlString(next)});
+        edits.push_back({kOnlineCvar, "true"});
+        if (!larecomp::profiles::EditConfig(rex::platform::GetExecutableFolder() / "larecomp.toml", edits))
+            LARECOMP_APP_WARN("[online] could not write the new server to larecomp.toml");
         LARECOMP_APP_INFO("[online] now on {}", next);
         return;
     }
