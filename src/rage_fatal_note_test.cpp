@@ -246,6 +246,16 @@ int main() {
   Check(is(0x41424344u, kReadsAsText), "four printable bytes");
   Check(is(0x30005000u, kReadsAsNothing), "an address no reading says more about");
 
+#if defined(_WIN32)
+  // Windows: the routine ends on its own breakpoint, and the hook leaves it to it. The end the hook makes elsewhere is nothing
+  // here (the crash_report_trap_test, Linux only, shows what it does there).
+  {
+    larecomp::rage_fatal::EndHere();
+    { larecomp::rage_fatal::EndAtScopeExit end_here; }
+    Check(true, "ending the hook on Windows does not trap");
+  }
+#endif
+
   // The report reads the process-wide note: it starts empty and can be written once.
   {
     char buffer[64];

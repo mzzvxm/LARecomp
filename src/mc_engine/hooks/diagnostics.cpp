@@ -81,6 +81,10 @@ static void TraceOpen(const char* kind, uint32_t stack, uint32_t offset, bool fo
 // spin -- the callers are written assuming this never returns -- it only says
 // what happened before the game stops.
 void MCLA_RageFatal(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5, PPCRegister& r6) {
+    // Where the routine below would run on into whatever follows it, the thread ends here on a trap once this hook is done
+    // (rage_fatal_note.h). On Windows this does nothing and the routine ends as it always did.
+    larecomp::rage_fatal::EndAtScopeExit end_here;
+
     const auto* base = larecomp::guest::Membase();
     if (!base) return;
 

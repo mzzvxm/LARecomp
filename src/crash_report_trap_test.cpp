@@ -38,13 +38,14 @@ void Check(bool condition, const std::string& description) {
   }
 }
 
-enum class Death { kTrap, kAbort, kNullWrite };
+enum class Death { kTrap, kAbort, kNullWrite, kFatalEnd };
 
 const char* Name(Death how) {
   switch (how) {
     case Death::kTrap: return "a trap";
     case Death::kAbort: return "an abort";
     case Death::kNullWrite: return "a write to address 0x10";
+    case Death::kFatalEnd: return "the end the game's fatal-error hook makes";
   }
   return "";
 }
@@ -54,6 +55,7 @@ int ExpectedSignal(Death how) {
     case Death::kTrap: return SIGTRAP;
     case Death::kAbort: return SIGABRT;
     case Death::kNullWrite: return SIGSEGV;
+    case Death::kFatalEnd: return SIGTRAP;
   }
   return 0;
 }
@@ -90,6 +92,10 @@ inline void BreakpointInstruction() {
       *null_page = 1;
       break;
     }
+    case Death::kFatalEnd:
+      // What the hook does when it is done: leave its scope.
+      { rf::EndAtScopeExit end_here; }
+      break;
   }
   _exit(99);
 }
@@ -125,7 +131,7 @@ void Run(const char* log, bool fatal, Death how) {
         "the process ends with the signal it died of, for " + what);
   const std::string text = ReadAll(log);
   Check(Has(text, how == Death::kAbort ? "!!! ABORT DETECTED !!!" : "!!! CRASH DETECTED !!!"), "a report is written for " + what);
-  if (how == Death::kTrap) {
+  if (how == Death::kTrap || how == Death::kFatalEnd) {
     Check(Has(text, "Signal: SIGTRAP (5)"), "a trap is named as one");
     Check(Has(text, "Code: 0x00000005"), "a trap gets a code line");
   }
@@ -163,6 +169,8 @@ int main() {
   Run(path.c_str(), true, Death::kTrap);
   Run(path.c_str(), true, Death::kAbort);
   Run(path.c_str(), true, Death::kNullWrite);
+  // The end the fatal-error hook makes where the recompiled routine would run on: a trap, with the fatal's line in the report.
+  Run(path.c_str(), true, Death::kFatalEnd);
 
   unlink(path.c_str());
   if (!failures) std::puts("crash_report_trap_test: PASS");

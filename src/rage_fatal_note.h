@@ -177,4 +177,28 @@ class Note {
 // The one the hook writes and the crash reports read.
 inline constinit Note latest;
 
+// Ends the thread on a trap where the recompiled routine would otherwise run on.
+//
+// What follows the routine's last call is whatever the compiler leaves after code it takes for unreachable. On x86-64
+// Windows that is a breakpoint (int3), which the crash report names by address and code, so nothing is done there: the
+// routine ends as it always did. On x86-64 Linux the compiler leaves no instruction at all: once the handler has returned,
+// the thread runs on through the routine's alignment padding into the next function's prologue with whatever the registers
+// hold, and can do damage (a save written from garbage state) before anything crashes. The hook therefore ends the thread
+// itself, after it has logged and recorded the fatal, with a trap that the Linux and macOS reports handle (SIGTRAP) and that
+// every host ends in the same way.
+inline void EndHere() {
+#if !defined(_WIN32)
+  __builtin_debugtrap();
+#endif
+}
+
+// Calls EndHere when the hook returns, by whichever path.
+class EndAtScopeExit {
+ public:
+  EndAtScopeExit() = default;
+  EndAtScopeExit(const EndAtScopeExit&) = delete;
+  EndAtScopeExit& operator=(const EndAtScopeExit&) = delete;
+  ~EndAtScopeExit() { EndHere(); }
+};
+
 }  // namespace larecomp::rage_fatal
