@@ -52,8 +52,13 @@ static Socket Connect(uint16_t port, uint32_t source = 0) {
 
 static bool Send(Socket s, const std::string& bytes) {
   size_t sent = 0;
+#ifdef MSG_NOSIGNAL
+  constexpr int flags = MSG_NOSIGNAL;
+#else
+  constexpr int flags = 0;
+#endif
   while (sent < bytes.size()) {
-    int n = send(s, bytes.data() + sent, static_cast<int>(bytes.size() - sent), 0);
+    int n = send(s, bytes.data() + sent, static_cast<int>(bytes.size() - sent), flags);
     if (n <= 0) return false;
     sent += static_cast<size_t>(n);
   }
@@ -110,6 +115,33 @@ static bool PromptReject() {
   stop = true;
   server.join();
   return ok && error.empty();
+}
+
+static bool RefusalWithLateRequest() {
+  namespace http = larecomp::online::http;
+  Socket listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in local{}; local.sin_family = AF_INET; local.sin_addr.s_addr = htonl(0x7f000001);
+  if (listener == kInvalid || bind(listener, reinterpret_cast<sockaddr*>(&local), sizeof(local)) != 0 ||
+      listen(listener, 1) != 0) return false;
+  socklen_t len = sizeof(local);
+  if (getsockname(listener, reinterpret_cast<sockaddr*>(&local), &len) != 0) return false;
+  Socket client = Connect(ntohs(local.sin_port));
+  Socket accepted = client == kInvalid ? kInvalid : accept(listener, nullptr, nullptr);
+  bool ok = client != kInvalid && accepted != kInvalid;
+  {
+    http::Connections pool([](Socket, uint32_t, http::Deadline, const http::Connections::Lease&) {
+      return false;
+    });
+    if (ok) {
+      pool.Refuse(accepted);
+      std::this_thread::sleep_for(std::chrono::milliseconds(30));
+      ok = Send(client, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n") &&
+           Read(client, 2).find(" 503 ") != std::string::npos;
+    }
+    if (client != kInvalid) Close(client);
+  }
+  Close(listener);
+  return ok;
 }
 
 static bool QueueCheck(bool check_deadline) {
@@ -228,6 +260,7 @@ int main() {
   check(rmr::net::kServerReadTimeoutMs > rmr::net::kIoTimeoutMs,
         "server read deadline exceeds the game client timeout");
   check(PromptReject(), "silent rejected peers do not delay another address");
+  check(RefusalWithLateRequest(), "refused clients can send a request and read HTTP 503");
   check(FairWorkers(), "one address cannot occupy more than three workers");
   check(QueueCheck(true), "read deadline starts when a worker takes the connection");
   check(g_tcp_nodelay_seen, "accepted HTTP sockets use TCP_NODELAY");
