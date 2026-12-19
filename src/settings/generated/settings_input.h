@@ -44,6 +44,8 @@ class InputSettings final : public rex::SettingOwner {
     "same rule as a real removal (only while a pad is the active device and the game is driven; the pad "
     "need not be real). The next pad poll takes it; set it to false and true again for another.", rex::kDebugOnly);
 
+  REX_SETTING(bool, input_test_camera_focus, false, "Allow photo and garage camera capture tests to use game-window mouse input while the window is unfocused.", rex::kDebugOnly);
+
   REX_SETTING(bool, keyboard_native, true, "Native keyboard, always on. Feeds the keyboard and the mouse buttons straight into the game's own "
     "input layer (rage ioMapper) from the window's key events: menus and driving get separate key sets, "
     "so Enter can be 'accept' in a menu and Pause on the road without ever being both. A debug switch "
@@ -178,6 +180,7 @@ constinit inline auto& impulse_trigger_strength = g_input.impulse_trigger_streng
 constinit inline auto& impulse_triggers = g_input.impulse_triggers;
 constinit inline auto& input_log = g_input.input_log;
 constinit inline auto& input_test_pad_loss = g_input.input_test_pad_loss;
+constinit inline auto& input_test_camera_focus = g_input.input_test_camera_focus;
 constinit inline auto& keyboard_native = g_input.keyboard_native;
 constinit inline auto& keycaps_dir = g_input.keycaps_dir;
 constinit inline auto& left_stick_deadzone = g_input.left_stick_deadzone;
