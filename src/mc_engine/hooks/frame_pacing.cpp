@@ -73,6 +73,7 @@
 #include <Windows.h>
 #endif
 
+#include "crash_handler.h"
 #include "hooks.h"
 #include "frame_limit.h"
 #include "hooks_internal.h"
@@ -283,6 +284,11 @@ extern "C" REX_FUNC(rex_sub_821BDA90) {
 
 REX_EXTERN(__imp__rex_sub_822C1FA8);
 extern "C" REX_FUNC(rex_sub_822C1FA8) {
+    if (CrashTestGuestAbortDue()) {
+        // mcla_test_crash=abort-guest: the game's own bad indirect call, made on the main guest thread.
+        ctx.last_indirect_target = 0xCDCDCDCD;
+        rex::ppc::ResolveFunction(0xCDCDCDCD)(ctx, base);
+    }
     const bool trace = mc::steering_trace::gate.Enabled();
     if (trace) mc::steering_trace::Begin();
     mc::guest_timing::EnterUpdate();

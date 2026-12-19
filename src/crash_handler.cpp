@@ -4,6 +4,9 @@
 // This file is yours to edit. 'rexglue migrate' will NOT overwrite it.
 
 #include "crash_handler.h"
+#include "crash_abort_chain.h"
+#include "crash_bounded.h"
+#include "crash_guest_stack.h"
 #include "crash_module_ring.h"
 #include "crash_options.h"
 #include "crash_names.h"
@@ -49,6 +52,7 @@ bool CrashDialogSuppressed() {
 #include <string_view>
 #include <thread>
 
+#include <rex/ppc/context.h>  // the guest thread's registers (GetBoundThread), for the guest call chain in a report
 #include <rex/ppc/recompiled_code.h>  // kPPCFuncMappings, for the crash test that checks the names of the translated code
 
 #include "mc_engine/menus/debug_menu.h"
@@ -467,32 +471,153 @@ static LONG WINAPI CrashHandler(EXCEPTION_POINTERS* ep) {
 
 namespace {
 
-// Stack trace for deaths that carry no EXCEPTION_POINTERS: std::terminate,
-// abort(), a CRT invalid parameter, a pure virtual call. SetUnhandledException
-// Filter never sees these - the process is gone before any exception is raised,
-// which is what "it crashed and left no log" looks like.
-void LogCurrentStack(const char* reason, const char* detail = nullptr) {
+// The guest thread's own call chain (crash_guest_stack.h), for a report written on a guest thread: the host frames of such a report are
+// translated functions of no use by name until the names file matches, and the guest's own addresses say which game function was running.
+// The thread's last indirect call target is the bad pointer of "call to an invalid or unregistered function". Nothing is written on a thread
+// that is not a guest thread.
+bool ReadGuestWord(void* base, uint32_t address, uint32_t* value) {
+    uint32_t raw = 0;
+    SIZE_T got = 0;
+    if (!ReadProcessMemory(GetCurrentProcess(), static_cast<const uint8_t*>(base) + address, &raw, sizeof(raw), &got) || got != sizeof(raw)) return false;
+    *value = _byteswap_ulong(raw);
+    return true;
+}
+
+struct GuestFunctionName {
+    char text[larecomp::crash::kGuestNameBuffer];
+};
+
+GuestFunctionName NameGuestAddress(const PPCFuncMapping* first, const PPCFuncMapping* last, uint32_t address) {
+    GuestFunctionName name{};
+    const auto start_of = [](const PPCFuncMapping& m) { return static_cast<uint32_t>(m.address); };
+    larecomp::crash::FormatGuestName(name.text, sizeof(name.text), first, last, start_of, address);
+    return name;
+}
+
+void LogGuestChain(const rex::ppc::BoundThread& bound) {
+    if (!bound.ctx || !bound.base) return;
+    const PPCFuncMapping* const first = kPPCFuncMappings;
+    const PPCFuncMapping* last = first;
+    while (last->host) ++last;
+    if (first == last) return;
+    larecomp::crash::GuestCodeRange code{0xFFFFFFFFu, 0};
+    for (const PPCFuncMapping* m = first; m != last; ++m) {
+        const uint32_t a = static_cast<uint32_t>(m->address);
+        if (a < code.begin) code.begin = a;
+        if (a > code.end) code.end = a;
+    }
+    code.end += 0x40000;  // the last function's own length
+    const PPCContext& ctx = *bound.ctx;
+    const uint32_t lr = static_cast<uint32_t>(ctx.lr);
+    LARECOMP_CRASH_ERROR("Guest thread: lr 0x{:08X}, last indirect call target 0x{:08X}, r1 0x{:08X}, r3 0x{:08X}, r4 0x{:08X}, r5 0x{:08X}", lr,
+                         ctx.last_indirect_target, ctx.r1.u32, ctx.r3.u32, ctx.r4.u32, ctx.r5.u32);
+    LARECOMP_CRASH_ERROR("Guest link register: 0x{:08X}  {} (return address of the last bl or bctrl translated code made: the bad call's site, unless a host hook or "
+                         "a tail jump through ctr made the call)",
+                         lr, code.Holds(lr) ? NameGuestAddress(first, last, lr).text : "not an address in translated code");
+    uint32_t chain[32];
+    const size_t count = larecomp::crash::WalkGuestStack(&ReadGuestWord, bound.base, ctx.r1.u32, code, chain, 32);
+    LARECOMP_CRASH_ERROR("Guest return addresses read from the stack, innermost first ({} found; a function entered through the register-save helper "
+                         "writes none, so the list can stop early or hold an old one):", count);
+    for (size_t i = 0; i < count; ++i) {
+        const GuestFunctionName name = NameGuestAddress(first, last, chain[i]);
+        LARECOMP_CRASH_ERROR("  s{:02d} 0x{:08X}  {}", static_cast<int>(i + 1), chain[i], name.text);
+    }
+}
+
+// What a report reads from the thread that crashed: taken first, because the helper thread that writes the report (RunWithin below) has another
+// stack and no guest thread of its own. One report is written per process.
+struct ReportInput {
+    char reason[48] = {};
+    char detail[512] = {};
+    DWORD thread_id = 0;
+    void* frames[48] = {};
+    USHORT frame_count = 0;
+    rex::ppc::BoundThread bound{};
+};
+ReportInput g_report_input;
+
+// The longest the report may take, then it is left behind and the runtime's report goes on; and the time for symbol lookups, then the frames still
+// to come have an address and a module only (crash_bounded.h).
+constexpr std::chrono::milliseconds kReportBound{5000};
+constexpr std::chrono::milliseconds kSymbolBudget{2000};
+
+// A write straight to the process's standard error handle: no logger lock, no C library lock, no allocation.
+void WriteRaw(const char* text) {
+    const HANDLE out = GetStdHandle(STD_ERROR_HANDLE);
+    DWORD written = 0;
+    if (out && out != INVALID_HANDLE_VALUE) WriteFile(out, text, static_cast<DWORD>(std::strlen(text)), &written, nullptr);
+}
+
+// For a report that has no helper thread (an allocation or the thread failed): what can be written without a wait, the marker and the guest
+// thread's registers, and to standard error, because the log's lock may be held.
+void WriteReportInline(const ReportInput& in) {
+    char line[200];
+    std::snprintf(line, sizeof(line), "!!! ABORT DETECTED !!! (%s)\n", in.reason);
+    WriteRaw(line);
+    if (!in.bound.ctx) return;
+    const PPCContext& ctx = *in.bound.ctx;
+    std::snprintf(line, sizeof(line), "Guest thread: lr 0x%08X, last indirect call target 0x%08X, r1 0x%08X\n", static_cast<unsigned>(ctx.lr),
+                  static_cast<unsigned>(ctx.last_indirect_target), static_cast<unsigned>(ctx.r1.u32));
+    WriteRaw(line);
+}
+
+void WriteReport(const ReportInput& in) {
+    // The marker first: the crash screen and the tests look for it, and the dbghelp lock below can take its whole wait.
+    LARECOMP_CRASH_ERROR("!!! ABORT DETECTED !!! ({})", in.reason);
     std::unique_lock<larecomp::OwnedMutex> lock(g_sym_mtx, std::defer_lock);
     const bool names = larecomp::LockWithin(lock, larecomp::kCrashReportWait);
-    LARECOMP_CRASH_ERROR("!!! ABORT DETECTED !!! ({})", reason);
     if (!names) LARECOMP_CRASH_ERROR("dbghelp is held by a symbol lookup that has not returned: frames dbghelp would name have addresses only");
     LARECOMP_CRASH_ERROR("Build: {}", larecomp::kBuildId);
     LogOwnNamesState();
     LogTitleMemory();
     LogRageFatal();
-    if (detail && *detail) {
-        LARECOMP_CRASH_ERROR("Detail: {}", detail);
+    LARECOMP_CRASH_ERROR("Thread: {} (this report is written by a helper thread: the [t...] tag is the helper's)", static_cast<unsigned>(in.thread_id));
+    if (in.detail[0]) {
+        LARECOMP_CRASH_ERROR("Detail: {}", static_cast<const char*>(in.detail));
     }
+    // The guest lines need no symbol lookup: they come before the frames, which a lookup that never returns could hold back.
+    LogGuestChain(in.bound);
     LARECOMP_CRASH_ERROR("Stack trace:");
-    void* frames[48] = {};
-    const USHORT captured = RtlCaptureStackBackTrace(0, 48, frames, nullptr);
-    for (USHORT i = 0; i < captured; ++i) {
+    const larecomp::crash::TimeBudget symbols(kSymbolBudget);
+    larecomp::crash::ForEachFrame(in.frame_count, symbols, [&](size_t i, bool lookups_allowed) {
         char lbl[8];
         std::snprintf(lbl, sizeof(lbl), "#%02d", int(i));
-        LogAddr(lbl, reinterpret_cast<DWORD64>(frames[i]), names, true);
-    }
+        LogAddr(lbl, reinterpret_cast<DWORD64>(in.frames[i]), names && lookups_allowed, true);
+    });
     FlushLogs();
 }
+
+// Stack trace for deaths that carry no EXCEPTION_POINTERS: std::terminate,
+// abort(), a CRT invalid parameter, a pure virtual call. SetUnhandledException
+// Filter never sees these - the process is gone before any exception is raised,
+// which is what "it crashed and left no log" looks like.
+void LogCurrentStack(const char* reason, const char* detail = nullptr) {
+    // One named report per process: an uncaught exception ends in abort(), which comes here again.
+    static std::atomic<bool> written{false};
+    const bool first = !written.exchange(true);
+    if (first) {
+        std::snprintf(g_report_input.reason, sizeof(g_report_input.reason), "%s", reason);
+        std::snprintf(g_report_input.detail, sizeof(g_report_input.detail), "%s", detail ? detail : "");
+        g_report_input.thread_id = GetCurrentThreadId();
+        g_report_input.frame_count = RtlCaptureStackBackTrace(0, 48, g_report_input.frames, nullptr);
+        g_report_input.bound = rex::ppc::GetBoundThread();
+    }
+    // Whatever the report waits on (the log's lock, a symbol lookup), it is left behind after kReportBound: it may not hold back the runtime's.
+    // The notes go to standard error, because the log may be what is stuck.
+    const larecomp::crash::RunResult result = larecomp::crash::RunWithin(kReportBound, [first, reason] {
+        if (first) {
+            WriteReport(g_report_input);
+        } else {
+            LARECOMP_CRASH_ERROR("[crash] {} follows the report above; it is not written again", reason);
+            FlushLogs();
+        }
+    });
+    if (result == larecomp::crash::RunResult::kNotStarted && first) WriteReportInline(g_report_input);
+    if (result == larecomp::crash::RunResult::kTimedOut) WriteRaw("LARecomp: the crash report did not finish in time; going on without it\n");
+}
+
+// The runtime's SIGABRT and terminate handlers, which replace ours when it starts, are kept here and run after our report (crash_abort_chain.h).
+larecomp::crash::CrashChain g_crash_chain;
 
 void OnTerminate() {
     std::string detail;
@@ -507,17 +632,19 @@ void OnTerminate() {
             detail = "uncaught non-std exception";
         }
     }
-    LogCurrentStack("std::terminate", detail.c_str());
-    // Exit without running the default terminate handler, which would abort
-    // into Windows Error Reporting and can hang on a machine with no debugger.
+    // Our report first, then the runtime's handler (it ends in a message box when a window exists, then abort(), which reaches OnAbortSignal),
+    // then the end. Not the default terminate handler, which would abort into Windows Error Reporting and can hang with no debugger.
     // Not std::_Exit: that still ends in ExitProcess, whose DLL detach destroys a
     // live graphics driver (process_exit.h), a second failure behind this one.
-    larecomp::EndProcessNow(3);
+    g_crash_chain.RunTerminate(larecomp::crash::ReportStep{[&detail] { LogCurrentStack("std::terminate", detail.c_str()); }},
+                               larecomp::crash::EndStep{[] { larecomp::EndProcessNow(3); }});
 }
 
-void OnAbortSignal(int) {
-    LogCurrentStack("abort()");
-    larecomp::EndProcessNow(3);
+void OnAbortSignal(int signal) {
+    // Our report first, written and flushed: the runtime's handler ends in a message box when a window exists, and nothing after it runs until
+    // the box is closed. Then the runtime's report (the guest thread's registers), then the end.
+    g_crash_chain.RunAbort(signal, larecomp::crash::ReportStep{[] { LogCurrentStack("abort()"); }},
+                           larecomp::crash::EndStep{[] { larecomp::EndProcessNow(3); }});
 }
 
 void OnInvalidParameter(const wchar_t* expression, const wchar_t* function, const wchar_t* file,
@@ -661,6 +788,9 @@ void TestNames() {
     TestWriteNull();
 }
 
+// abort-guest: set by the worker thread, taken by the guest thread's hook (CrashTestGuestAbortDue).
+std::atomic<bool> g_guest_abort_wanted{false};
+
 void RunCrashTest(const std::string& mode) {
     if (mode == "segv") {
         TestWriteNull();
@@ -676,8 +806,17 @@ void RunCrashTest(const std::string& mode) {
         const auto handler = _get_invalid_parameter_handler();
         if (handler) handler(L"mcla_test_crash=invalid-held", L"RunCrashTest", L"crash_handler.cpp", 0, 0);
         LARECOMP_CRASH_ERROR("[crash-test] invalid-held: the invalid-parameter handler returned or is not set");
+    } else if (mode == "abort-guest") {
+        // The main guest thread makes the bad call at its next frame (CrashTestGuestAbortDue): the report is written on a guest thread, with
+        // the guest lines.
+        LARECOMP_CRASH_WARN("[crash-test] abort-guest: the main guest thread calls an address no function holds at its next frame");
+        g_guest_abort_wanted.store(true);
+    } else if (mode == "abort") {
+        // abort() on a worker thread, as the runtime's "call to an invalid or unregistered function" ends: the log must hold the runtime's
+        // report and then "ABORT DETECTED" with the frames named, and the process must end at once with status 3.
+        std::abort();
     } else {
-        LARECOMP_CRASH_ERROR("[crash-test] unknown mode '{}' (segv, names, unloaded, segv-held, invalid-held)", mode);
+        LARECOMP_CRASH_ERROR("[crash-test] unknown mode '{}' (segv, names, unloaded, segv-held, invalid-held, abort, abort-guest)", mode);
     }
 }
 
@@ -723,12 +862,10 @@ void InstallCrashLogger() {
     // The paths above kill the process without ever raising an exception, so
     // without these the log just stops mid-line with no reason recorded.
     std::set_terminate(&OnTerminate);
-    // CHECK (rexglue 0.11): rex::Init then calls std::signal(SIGABRT, AbortSignal) (src/base/crash_win.cpp,
-    // InstallPlatform), which replaces this handler and does not call it (it keeps ours only to put it back at
-    // uninstall). So an abort() writes the SDK's "SIGABRT (abort, ...)" report and the CRT ends the process
-    // (status 3), not LogCurrentStack's "ABORT DETECTED" block with symbols. The unhandled-exception filter
-    // is not affected: the SDK's filter calls ours (its g_previous_filter). If the symbols are missed, set
-    // OnAbortSignal again in OnInit; decide from a run with an abort() (no test mode on Windows).
+    // rex::Init then calls std::signal(SIGABRT, AbortSignal) (SDK src/base/crash_win.cpp, InstallPlatform), which replaces this
+    // handler and does not call it (it keeps ours only to put it back at uninstall). So TakeBackCrashHandlers (from GetCrashOptions) puts
+    // OnAbortSignal on the signal again, and OnAbortSignal runs the SDK's handler after our report (crash_abort_chain.h). The unhandled-exception
+    // filter is not affected: the SDK's filter calls ours (its g_previous_filter).
     std::signal(SIGABRT, &OnAbortSignal);
     // Keep abort() on the signal path instead of letting the CRT fast-fail
     // straight into Windows Error Reporting, and drop the modal abort message.
@@ -749,6 +886,16 @@ void NoteProcessExiting() {
     if (noted.exchange(true)) return;  // once, whichever of the two ways of ending the process gets here
     LARECOMP_CRASH_INFO("Process exiting normally (exit/return from main)");
     FlushLogs();
+}
+
+// The runtime puts its SIGABRT and terminate handlers over ours on the first line of rex::Init. Take them back, and run the runtime's after our
+// report. Called again it changes nothing.
+void TakeBackCrashHandlers() {
+    g_crash_chain.TakeBack(&OnAbortSignal, &OnTerminate);
+}
+
+bool CrashTestGuestAbortDue() {
+    return g_guest_abort_wanted.load(std::memory_order_relaxed) && g_guest_abort_wanted.exchange(false);
 }
 
 // Once the title's memory exists (OnTitleLaunch): the hidden crash test is armed here, so it runs with the game up.

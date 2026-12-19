@@ -1663,6 +1663,7 @@ int LarecompApp::FinishProcess(int code) {
 }
 
 rex::platform::CrashReporterOptions LarecompApp::GetCrashOptions() {
+  TakeBackCrashHandlers();  // Windows: our abort and terminate handlers over the runtime's (it has put its own in place by now): they name the frames and end the process
   // This is the first app callback after the SDK applies the file, environment and command line.
   // Earlier log lines use their startup level; the player's detail choice applies here and live.
   detailed_logging_ = BindDetailedLogging(ls::detailed_logs, rex::GetLogger().level);
