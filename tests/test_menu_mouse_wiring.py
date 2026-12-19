@@ -196,7 +196,7 @@ void TestPhotoTick(uint8_t* b, mm::ButtonGestures::Clicks& clicks, bool focused,
     struct UI { bool focused; bool IsFocused() const { return focused; } } value{focused};
     auto* ui = &value;
 ''' + photo_gate_line + '\n' + photo_process_line + '\n}\n'
-    camera_feed_test = '\nlarecomp::kbm::KeySnapshot TestCameraFeed(larecomp::kbm::KeySnapshot keys) {\n' + camera_feed + '    return keys;\n}\n'
+    camera_feed_test = '\nlarecomp::kbm::KeySnapshot TestCameraFeed(larecomp::kbm::KeySnapshot keys) {\n    uint8_t dummy = 0; uint8_t* b = &dummy;\n' + camera_feed + '    return keys;\n}\n'
     checks = r'''
 int main() {
     int failed = 0;
@@ -248,6 +248,10 @@ int main() {
     check(TestCameraFeed(physical).Test(1) && TestCameraFeed(physical).Test(2), "road keeps mouse bindings");
     g_menu_state = mcla::gpu::gbuffer::MenuState::kPhoto;
     check(!TestCameraFeed(physical).Test(1) && !TestCameraFeed(physical).Test(2), "photo drag does not fire remapped buttons");
+    snapshot_up = true; g_menu_state = mcla::gpu::gbuffer::MenuState::kPause;
+    g_screen_menu = true; g_ui_movie_name = "PHOTOALBUMMOVIE";
+    check(!TestCameraFeed(physical).Test(1) && !TestCameraFeed(physical).Test(2), "active snapshot reserves mouse buttons when the photo byte is zero");
+    snapshot_up = false;
     g_menu_state = mcla::gpu::gbuffer::MenuState::kNone; g_screen_menu = true; g_ui_movie_name = "GARAGEMOVIE";
     check(!TestCameraFeed(physical).Test(1) && !TestCameraFeed(physical).Test(2), "garage drag does not fire remapped buttons");
     larecomp::settings::mouse_menu_drag.value = false;
