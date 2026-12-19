@@ -28,6 +28,8 @@ constexpr Socket kInvalid = -1;
 static void Close(Socket s) { close(s); }
 #endif
 
+static std::atomic<bool> g_tcp_nodelay_seen{false};
+
 static Socket Connect(uint16_t port) {
   Socket s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   sockaddr_in a{};
@@ -92,6 +94,12 @@ static bool QueueCheck(bool check_deadline) {
       Socket client = Connect(ntohs(local.sin_port));
       Socket accepted = client != kInvalid ? accept(listener, nullptr, nullptr) : kInvalid;
       if (client == kInvalid || accepted == kInvalid || !pool.Add(accepted, 1)) { ok = false; break; }
+      if (i == 0) {
+        int enabled = 0;
+        socklen_t option_size = sizeof(enabled);
+        g_tcp_nodelay_seen = getsockopt(accepted, IPPROTO_TCP, TCP_NODELAY,
+                                        reinterpret_cast<char*>(&enabled), &option_size) == 0 && enabled == 1;
+      }
       clients.push_back(client);
       if (i == 7) {
         const auto end = http::Clock::now() + std::chrono::seconds(2);
@@ -132,6 +140,7 @@ int main() {
   check(rmr::net::kServerReadTimeoutMs > rmr::net::kIoTimeoutMs,
         "server read deadline exceeds the game client timeout");
   check(QueueCheck(true), "read deadline starts when a worker takes the connection");
+  check(g_tcp_nodelay_seen, "accepted HTTP sockets use TCP_NODELAY");
   check(QueueCheck(false), "a connection left in the queue receives HTTP 503");
   Socket probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(0x7f000001);

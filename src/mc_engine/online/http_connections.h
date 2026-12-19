@@ -17,8 +17,11 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <winsock2.h>
+#include <ws2tcpip.h>
 #else
 #include <fcntl.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -40,6 +43,11 @@ inline bool Nonblocking(Socket s) {
   return flags >= 0 && fcntl(s, F_SETFL, flags | O_NONBLOCK) == 0;
 }
 #endif
+
+inline bool NoDelay(Socket s) {
+  int enabled = 1;
+  return setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&enabled), sizeof(enabled)) == 0;
+}
 
 using Clock = std::chrono::steady_clock;
 using Deadline = Clock::time_point;
@@ -155,7 +163,7 @@ class Connections {
 
   bool Add(Socket socket, uint32_t ip) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (stopping_ || !Nonblocking(socket)) return false;
+    if (stopping_ || !Nonblocking(socket) || !NoDelay(socket)) return false;
     {
       std::lock_guard<std::mutex> counts_lock(counts_->mutex);
       const auto it = counts_->ips.find(ip);
@@ -208,7 +216,7 @@ class Connections {
       }
       bool transferred = false;
       try { transferred = handler_(item.socket, item.ip, Clock::now() + read_timeout_, item.lease); } catch (...) {}
-      if (!transferred) Close(item.socket);
+      if (!transferred) { ShutdownWrite(item.socket); Close(item.socket); }
     }
   }
   Handler handler_;
