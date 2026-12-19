@@ -351,6 +351,24 @@ void TestClickOrDrag() {
     g.Cancel();
     CHECK(g.Up(Button::Left) == GestureEnd::None);
     CHECK(!g.Dragging());
+
+    // A press cannot become a click in another screen or a different menu.
+    g.Down(Button::Left, 100, 100, 0);  // road: no menu context
+    CHECK(g.Up(Button::Left, 11) == GestureEnd::None);
+    g.Down(Button::Left, 100, 100, 11);
+    CHECK(g.Up(Button::Left, 12) == GestureEnd::None);
+    g.Down(Button::Right, 100, 100, 12);
+    CHECK(g.Up(Button::Right, 0) == GestureEnd::None);
+    g.Down(Button::Right, 100, 100, 12);
+    g.Move(110, 100, 13);
+    CHECK(!g.Holding() && !g.Dragging());
+    CHECK(g.Up(Button::Right, 13) == GestureEnd::None);
+    g.Down(Button::Left, 100, 100, 12);
+    CHECK(g.Up(Button::Left, 12) == GestureEnd::Click);
+    CHECK(ContextClicks(2, 12, 12, 12) == 2);
+    CHECK(ContextClicks(2, 12, 12, 11) == 1);
+    CHECK(ContextClicks(1, 11, 12, 11) == 0);
+    CHECK(ContextClicks(1, 0, 0, 0) == 0);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -509,7 +527,7 @@ void TestPending() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
-// Round 2: where a movie is drawn, the world matrix, the rows a list draws, the model of the pause pages
+// Where a movie is drawn, the world matrix, the rows a list draws, the model of the pause pages
 void TestFrameScale() {
     // The pause movie: a 1280 x 720 frame on the 1280 x 720 screen is drawn 1:1.
     StageScale s = FrameScale(1280, 1.0f, 720, 1.0f, 1280, 720);
@@ -667,7 +685,7 @@ Layout PageLayout(int n, float first_y, float prompt_y, bool wide) {
 }
 
 void TestCardFixtures() {
-    // The pause page: 3 rows, slot 0 at 78.9, prompt bar 344.7. Bar centres: row 0 (tour_02), row 1 (tour_07), row 2 (tour_06).
+    // The pause page: 3 rows, slot 0 at 78.9, prompt bar 344.7. Bar centres: row 0, row 1, row 2.
     const Layout p0 = PageLayout(3, 78.9f, 344.7f, false);
     CHECK(p0.card && p0.n == 3 && Plausible(p0) && Near(p0.v_pitch, 35.0, 1e-4));
     const Meas p0m[] = {{"p0 row 0", 0, 560, 765.5f}, {"p0 row 0", 0, 800, 769.0f}, {"p0 row 0", 0, 1000, 772.0f}, {"p0 row 1", 1, 560, 822.5f}, {"p0 row 1", 1, 800, 823.5f},
@@ -694,7 +712,7 @@ void TestCardFixtures() {
         CHECK(Near(CardY(p0.map, 444.0f, v1) - CardY(p0.map, 444.0f, v0), 22.8, 0.3));
         CHECK(CardY(p0.map, 500.0f, v0) > CardY(p0.map, 250.0f, v0));
     }
-    // The tour's pointer positions on the pause page (330, 341) (330, 365) (330, 391): rows 0, 1, 2; 420 is under the last row; right of the card and left of it: none.
+    // The measured pointer positions on the pause page (330, 341) (330, 365) (330, 391): rows 0, 1, 2; 420 is under the last row; right of the card and left of it: none.
     CHECK(HitRow(p0, 330, 341) == 0);
     CHECK(HitRow(p0, 330, 365) == 1);
     CHECK(HitRow(p0, 330, 391) == 2);
@@ -703,14 +721,14 @@ void TestCardFixtures() {
     CHECK(HitRow(p0, 150, 341) == -1);
     CHECK(HitRow(p0, 210, 341) == 0);  // the `>` marker's margin
 
-    // The GRAPHICS list (hub): title and description, so slot 0 at 106.9 and the prompt bar at 367.7; row 1 highlighted (tour_20).
+    // The GRAPHICS list (hub): title and description, so slot 0 at 106.9 and the prompt bar at 367.7; row 1 highlighted.
     const Layout hub = PageLayout(6, 106.9f, 367.7f, false);
     CHECK(Plausible(hub));
     for (float xp : {560.0f, 800.0f, 1000.0f}) {
         const float yp = xp == 560.0f ? 830.0f : (xp == 800.0f ? 831.5f : 830.5f);
         CHECK(HitRow(hub, xp / 2.25f, yp / 2.25f) == 1);
     }
-    // The SETTINGS tab: 11 rows, the first 6 shown (slot 0 at 78.9, prompt bar 344.7), row 5 highlighted (tour_21); the bar rises to the right: 1048.5, 1036.5, 1027 px at x 560, 800, 1000.
+    // The SETTINGS tab: 11 rows, the first 6 shown (slot 0 at 78.9, prompt bar 344.7), row 5 highlighted; the bar rises to the right: 1048.5, 1036.5, 1027 px at x 560, 800, 1000.
     const Layout settings = PageLayout(6, 78.9f, 344.7f, false);
     CHECK(HitRow(settings, 560.0f / 2.25f, 1048.5f / 2.25f) == 5);
     CHECK(HitRow(settings, 800.0f / 2.25f, 1036.5f / 2.25f) == 5);
@@ -718,7 +736,7 @@ void TestCardFixtures() {
     // At the left end the rows are 56 px apart (51 at the right): the row above is at about 992 px there.
     CHECK(HitRow(settings, 560.0f / 2.25f, 992.0f / 2.25f) == 4);
 
-    // The UPSCALING page (value rows, the wide card): slot 0 at 106.9, prompt bar 367.7. Bar centres at x 1000 px: row 0 779, row 4 983.5, row 5 1033.5 (tour_10, _12, _15); x 1200: 781.5, 976.5, 1025.
+    // The UPSCALING page (value rows, the wide card): slot 0 at 106.9, prompt bar 367.7. Bar centres at x 1000 px: row 0 779, row 4 983.5, row 5 1033.5; x 1200: 781.5, 976.5, 1025.
     const Layout ups = PageLayout(6, 106.9f, 367.7f, true);
     CHECK(ups.wide && Plausible(ups));
     CHECK(HitRow(ups, 1000.0f / 2.25f, 779.0f / 2.25f) == 0);
@@ -745,7 +763,7 @@ void TestCardClicksOfTheRun() {
     if (row1) {
         CHECK(ZoneOf(ups, *row1, 509.8f, true) == Zone::ValueRight);
         CHECK(ZoneOf(ups, *row1, 398.7f, true) == Zone::ValueLeft);
-        // The label side (the tour's 192, the row's label text begins at 162), the `<` at 391..404 (measured on the highlighted row), the value text at 412..438, the `>` at 447..460 and 464.
+        // The label side (the measured 192, the row's label text begins at 162), the `<` at 391..404 (measured on the highlighted row), the value text at 412..438, the `>` at 447..460 and 464.
         CHECK(ZoneOf(ups, *row1, 192.0f, true) == Zone::Label);
         CHECK(ZoneOf(ups, *row1, 385.0f, true) == Zone::Label);
         CHECK(ZoneOf(ups, *row1, 391.0f, true) == Zone::ValueLeft);
@@ -758,7 +776,7 @@ void TestCardClicksOfTheRun() {
     }
     // "(1832, 1126) = stage (814.2, 500.4)": far right of the card: none (the first runs read it as the row under 500 and still said -1).
     CHECK(HitRow(ups, 814.2f, 500.4f) == -1);
-    // The tour's hover over the page's rows (pointer x 200, row y 369 = row 1, 421 = row 3, 469 = row 5): "hover: row 4 (was 0)" and "row 5 (was 4)" in the log were rows 1 and 3.
+    // The measured hover over the page's rows (pointer x 200, row y 369 = row 1, 421 = row 3, 469 = row 5): "hover: row 4 (was 0)" and "row 5 (was 4)" in the log were rows 1 and 3.
     CHECK(HitRow(ups, 200, 369) == 1);
     CHECK(HitRow(ups, 200, 421) == 3);
     CHECK(HitRow(ups, 200, 469) == 5);
@@ -769,13 +787,13 @@ void TestCardClicksOfTheRun() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
-// Round 4: where a click was. Run 3's click on GO TO GARAGE came 2.2 s after the pointer's last move and was read at window (1832, 1126) (the desktop cursor's place), so it chose no row.
+// A click on GO TO GARAGE came 2.2 s after the pointer's last move and was read at window (1832, 1126) (the desktop cursor's place), so it chose no row.
 // The model below is the stack as the sources say it is: SDL's Windows backend keeps its own last pointer position, puts THAT on a button-down event and ignores the position in the
 // WM_LBUTTONDOWN message; the desktop cursor can replace SDL's position without any motion (a mouse leave, a focus change, a polled capture). The code under test is what the glue
 // calls: ClickPlaces (the hook notes the message's own place, the listener takes it at the event).
 
 struct FakeStack {
-    int os_x = 1832, os_y = 1126;      // the desktop cursor, in the window's client pixels: it never moves in a tour (nothing of the harness moves the real cursor)
+    int os_x = 1832, os_y = 1126;      // the desktop cursor, in the window's client pixels: the test does not move the real cursor
     int sdl_x = 1832, sdl_y = 1126;    // SDL's last pointer position
     bool shown = true;
     uint64_t t = 100000;               // ms
@@ -824,12 +842,21 @@ void TestLayoutTrust() {
 }
 
 void TestClickPlaces() {
+    {
+        ClickPlaces places;
+        places.NoteMessage(Button::Left, 100, 100, 1000);
+        const ClickPick pick = places.TakeEvent(Button::Left, 800, 600, 1001);
+        ButtonGestures gesture;
+        gesture.Down(Button::Left, pick.x, pick.y, 9);
+        gesture.Move(102, 101, 9);
+        CHECK(gesture.Up(Button::Left, 9) == GestureEnd::Click);
+    }
     const mc::frame::Layout l = mc::frame::LayoutOf(mc::frame::Choice::kAuto, 2880, 1620);
     const HudRect hud = HudOf(l.frame, l.ui_fraction, l.ui_height_fraction);
     const Layout pause = PageLayout(3, 78.9f, 344.7f, false);  // the pause menu's first page: CONTINUE, GO TO GARAGE, SAVE GAME
 
     // The run's sequence (log lines 2681-2692): the pad hid the pointer, the mouse moved to (742, 821) and (765, 821) = stage (330, 365) / (340, 365) with the pointer shown in between,
-    // 2.2 s went by (the tour's picture holds 1.5 s) and the left button went down at (765, 821). Something put the desktop cursor's place into SDL's position meanwhile.
+    // 2.2 s went by (the measured picture holds 1.5 s) and the left button went down at (765, 821). Something put the desktop cursor's place into SDL's position meanwhile.
     {
         FakeStack s;
         s.HidePointer();
@@ -1001,7 +1028,7 @@ void TestCardShape() {
 }
 
 void TestModelLayout() {
-    // The model of the card for a page whose clips cannot be read: the pause page's three rows (tour pointer (330, 341) (330, 365) (330, 391)).
+    // The model of the card for a page whose clips cannot be read: the pause page's three rows (measured pointer (330, 341) (330, 365) (330, 391)).
     const Layout hub = ModelLayout(0, 3, ModelPage::Hub);
     CHECK(hub.n == 3 && Plausible(hub) && hub.card);
     CHECK(HitRow(hub, 330, 341) == 0);
@@ -1029,9 +1056,8 @@ void TestModelLayout() {
     CHECK(!Plausible(ModelLayout(0, 0, ModelPage::Hub)));
 }
 
-// The garage card against the numbers measured in run 4's pictures (2880 x 1620, stage = pixels / 2.25): the centres of the separator pairs (picture y) at three columns of the card
-// (picture x 2000 / 2200 / 2400), separators 0..4, in the two places the card rests in: A = the first visit (pictures tour_25..29), B = after a return from a sub-menu and for the pop-up
-// (tour_33..40). Each is the mean of the pair's two lines, tracked along the line to 0.1 picture pixel.
+// The garage card against the numbers measured in captured pictures (2880 x 1620, stage = pixels / 2.25): the centres of the separator pairs (picture y) at three columns of the card
+// (picture x 2000 / 2200 / 2400), separators 0..4: A = first visit, B = after returning or in the pop-up. Each is the mean of the two lines, tracked to 0.1 pixel.
 struct SepRow {
     float x_px;
     float a[5];
@@ -1058,7 +1084,7 @@ void TestGarageCard() {
         }
     }
     CHECK(worst < 1.8);
-    // The pitch: 22.7 stage pixels at x 1000 (the log of round 1 had the picture's rows at 22.6..22.7), 21.7 at the card's left edge, 23.5 at its right.
+    // The pitch: 22.7 stage pixels at x 1000 (the measurements had the picture's rows at 22.6..22.7), 21.7 at the card's left edge, 23.5 at its right.
     CHECK(Near((kGarageCard.c + kGarageCard.d * 1000.0f) * kGarageRowUnit, 22.7, 0.1));
     CHECK(Near((kGarageCard.c + kGarageCard.d * 868.0f) * kGarageRowUnit, 21.7, 0.1));
     CHECK(Near((kGarageCard.c + kGarageCard.d * 1100.0f) * kGarageRowUnit, 23.5, 0.1));
@@ -1066,11 +1092,11 @@ void TestGarageCard() {
     for (float x : {870.0f, 950.0f, 1100.0f})
         for (float v : {0.0f, 35.0f, 105.0f, 140.0f}) CHECK(Near(CardV(kGarageCard, x, CardY(kGarageCard, x, v)), v, 1e-2));
 
-    // The first menu: four rows. Row bands at the tour's x (950) are about stage y 232..254 / 254..277 / 277..299 / 299..321: the pointer positions of the tour land in the right rows.
+    // The first menu: four rows. Row bands at the measured x (950) are about stage y 232..254 / 254..277 / 277..299 / 299..321: the measured pointer positions land in the right rows.
     const Layout menu = GarageCardLayout(4, 0.0f);
     CHECK(menu.n == 4 && menu.card && Plausible(menu) && Near(menu.pitch, 22.7, 0.1) && Near(menu.width, 232.5, 0.1));
     CHECK(HitRow(menu, 950, 241) == 0);   // MANAGE VEHICLES
-    CHECK(HitRow(menu, 950, 267) == 1);   // CUSTOMIZE VEHICLE (the tour's GARAGE_Y1)
+    CHECK(HitRow(menu, 950, 267) == 1);   // CUSTOMIZE VEHICLE (the measured GARAGE_Y1)
     CHECK(HitRow(menu, 960, 290) == 2);   // VEHICLE SHOWROOM (GARAGE_Y2)
     CHECK(HitRow(menu, 950, 310) == 3);   // EXIT GARAGE
     CHECK(HitRow(menu, 950, 224) == -1);  // the GARAGE title
@@ -1083,7 +1109,7 @@ void TestGarageCard() {
     // The card rises to the right: the top of the first row is at stage y 234.7 at x 880 and 226.3 at x 1090.
     CHECK(HitRow(menu, 1090, 228) == 0 && HitRow(menu, 880, 228) == -1);
     CHECK(HitRow(menu, 880, 235) == 0 && HitRow(menu, 1090, 235) == 0);
-    // The picture's row centres (tour_25, text at stage y 241 / 262 / 284 / 307 at x 1000..1050 for the text's own middle): each is inside its row.
+    // The picture's row centres (stage y 241 / 262 / 284 / 307 at x 1000..1050): each is inside its row.
     CHECK(HitRow(menu, 1040, 239) == 0 && HitRow(menu, 1000, 262) == 1 && HitRow(menu, 1000, 285) == 2 && HitRow(menu, 1000, 307) == 3);
     // A pop-up (EXIT: YES / NO) is the first two rows of the same card.
     const Layout popup = GarageCardLayout(2, 0.0f);
@@ -1140,7 +1166,7 @@ void TestHookMessage() {
     CHECK(!HookMessageUsable(-1, 1));  // a negative code: pass on, touch nothing
     CHECK(!HookMessageUsable(3, 1));
     CHECK(!HookMessageUsable(0, 2));
-    // The message ids and the place of a posted click, as the tour posts them (client (765, 821), left button, the high word of wParam 0).
+    // The message ids and the place of a posted click, as posted by the test (client (765, 821), left button, the high word of wParam 0).
     Button b;
     CHECK(ButtonOfMessage(0x0201, 0, &b) && b == Button::Left);
     int32_t x, y;
@@ -1194,6 +1220,22 @@ void TestNoImGuiOnTheGameThread() {
     text << in.rdbuf();
     CHECK(!text.str().empty());
     CHECK(CountImGuiUses(text.str()) == 0);
+    const std::string source = text.str();
+    const size_t down = source.find("case Type::kButtonDown:");
+    const size_t up = source.find("case Type::kButtonUp:", down);
+    const size_t focus = source.find("case Type::kFocusLost:", up);
+    CHECK(down != std::string::npos && up != std::string::npos && focus != std::string::npos);
+    if (down != std::string::npos && up != std::string::npos && focus != std::string::npos) {
+        const auto press = source.substr(down, up - down);
+        const auto release = source.substr(up, focus - up);
+        CHECK(press.find("g_gestures.Down(button, pick.x, pick.y, context)") != std::string::npos);
+        CHECK(press.find("g_left_downs.fetch_add") == std::string::npos);
+        CHECK(press.find("g_right_downs.fetch_add") == std::string::npos);
+        CHECK(release.find("result == mm::GestureEnd::Click") < release.find("g_left_downs.fetch_add"));
+        CHECK(release.find("result == mm::GestureEnd::Click") < release.find("g_right_downs.fetch_add"));
+    }
+    CHECK(source.find("const bool fallback_accept = std::strcmp(view.movie, \"GARAGEMOVIE\") != 0;") != std::string::npos);
+    CHECK(source.find("PlanLeftClick(rows_known, hit, zone, value_row, fallback_accept)") != std::string::npos);
 }
 
 }  // namespace

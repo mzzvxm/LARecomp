@@ -159,6 +159,7 @@ std::atomic<bool> g_click_from_message{false};  // g_click_pos came from the cli
 std::atomic<uint64_t> g_motion_pos{0};   // the pointer at the last MOTION event
 std::atomic<uint32_t> g_left_downs{0};   // completed clicks
 std::atomic<uint32_t> g_right_downs{0};
+std::atomic<uint64_t> g_left_context{0}, g_right_context{0};
 std::atomic<uint32_t> g_back_downs{0};   // the back button (X1)
 std::atomic<int32_t> g_wheel_units{0};
 std::atomic<bool> g_listener_attached{false};
@@ -177,6 +178,23 @@ void Unpack(uint64_t v, int32_t* x, int32_t* y) {
 
 uint64_t NowMs() {
     return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+// Identity of the menu that owns a gesture. The published movie and active
+// menu pointers can be read on either thread; no guest memory is touched here.
+uint64_t MenuGestureContext() {
+    if (!larecomp::keyboard::GameEntered() || !larecomp::keyboard::MenuScreenUp() ||
+        larecomp::keyboard::PhoneScreenUp() || MapMouseWantsPointer()) return 0;
+    char movie[48];
+    larecomp::keyboard::CurrentMovieName(movie, sizeof(movie));
+    if (!movie[0]) return 0;
+    uint64_t id = 14695981039346656037ull;
+    for (const unsigned char* p = reinterpret_cast<const unsigned char*>(movie); *p; ++p) id = (id ^ *p) * 1099511628211ull;
+    const bool list = mm::ListIsLater(PauseMenuLastListSeq(), PauseMenuLastUiMenuSeq());
+    const uint32_t obj = list ? PauseMenuLastList() : PauseMenuLastUiMenu();
+    id = (id ^ obj) * 1099511628211ull;
+    id = (id ^ uint64_t(list)) * 1099511628211ull;
+    return id ? id : 1;
 }
 
 // The click's own place (menu_mouse_core.h "Where a click was"). The window's message hook (Windows) notes where each button-down MESSAGE was; the button-down EVENT the listener gets
@@ -215,7 +233,7 @@ void HookLog(const char* what, const MSG* msg, bool has_place, int32_t mx, int32
 // What the hook does with a message the thread's queue gave up (the UI thread, inside GetMessage / PeekMessage, before the message is translated and dispatched). It only reads the message.
 void NoteQueuedMessage(const MSG* msg) {
     HWND game = static_cast<HWND>(g_game_hwnd.load(std::memory_order_relaxed));
-    // The proof that the hook runs at all: the first message it sees, once (run 4's SDL hook never logged anything: it was set on the exe's own copy of SDL).
+    // Log the first message once, to confirm that the hook is attached to the window's message loop.
     if (!g_hook_seen_any.load(std::memory_order_relaxed) && !g_hook_seen_any.exchange(true, std::memory_order_relaxed))
         MC_INFO("[menu-mouse] message hook: the first message it sees is 0x{:04X} for window 0x{:X}{}", uint32_t(msg->message), uint64_t(reinterpret_cast<uintptr_t>(msg->hwnd)),
             msg->hwnd == game ? " (the game's window)" : "");
@@ -235,7 +253,7 @@ void NoteQueuedMessage(const MSG* msg) {
         }
         return;
     }
-    // What may move SDL's pointer without a motion of the mouse (run 3's stale click): the messages around it, for the log.
+    // Log messages that may move SDL's pointer without a motion of the mouse.
     switch (msg->message) {
         case WM_MOUSELEAVE:
         case WM_CAPTURECHANGED:
@@ -249,7 +267,7 @@ void NoteQueuedMessage(const MSG* msg) {
             }
             break;
         case WM_MOUSEMOVE: {
-            // A motion message whose own place is the desktop cursor's place (posted by the system, not by a tour) and not where the last posted one was: the desktop cursor moved
+            // A motion message whose own place is the desktop cursor's place (posted by the system) and not where the last posted one was: the desktop cursor moved
             // or the system made a motion of its own. Logged only when it is not the place of the last motion message of the other kind.
             static int32_t last_posted_x = -1, last_posted_y = -1;
             if (game && msg->hwnd == game && larecomp::settings::menu_mouse_dump_new.Get()) {
@@ -273,13 +291,12 @@ void NoteQueuedMessage(const MSG* msg) {
     }
 }
 
-// WH_GETMESSAGE, a hook of the UI thread's own message queue: Windows calls it for every message GetMessage / PeekMessage hands to that thread, the posted ones (a tour's
-// PostMessageW) and the real mouse's alike, whoever calls them (SDL's pump inside rexruntime.dll, a dialog, a driver). A message that is only looked at (PM_NOREMOVE) is not noted: it
+// WH_GETMESSAGE, a hook of the UI thread's own message queue: Windows calls it for every message GetMessage / PeekMessage hands to that thread, including posted messages
+// and the real mouse's alike, whoever calls them (SDL's pump inside rexruntime.dll, a dialog, a driver). A message that is only looked at (PM_NOREMOVE) is not noted: it
 // comes again when it is removed. Never swallows a message; the hooks that were there before are called on (CallNextHookEx).
 //
 // Why not SDL_SetWindowsMessageHook, which the first version of this used: on the 0.10 SDK larecomp.exe and rexruntime.dll each carried their own copy of SDL3 (SDL3-static.lib was linked into
-// both; the DLL exported no C symbol of SDL). The window, its message loop and the hook variable that loop reads were the DLL's; the exe's call set the exe's copy, which nothing ever ran. Run 4's
-// log showed it: every click `[no click message was seen]`, and no line from the hook though menu_mouse_dump_new was on.
+// both; the DLL exported no C symbol of SDL). The window, its message loop and the hook variable that loop reads were the DLL's; the exe's call set the exe's copy, which nothing ever ran.
 // On the 0.11 SDK there is ONE shared SDL3.dll (the exe, the SDK's modules and the wheel all call the same copy), so SDL_SetWindowsMessageHook would reach the window's loop now. This hook stays all
 // the same: it is Win32's own, it does not care which copy of SDL pumps the thread or whether the SDK changes how it pumps, and the point of it is unchanged: the click's own place is in the
 // message, SDL's place on the event is the pointer's last place (menu_mouse_core.h "Where a click was").
@@ -301,13 +318,14 @@ void OnInput(rex::InputEvent& e) {
             g_motion_pos.store(Pack(ex, ey), std::memory_order_relaxed);
             {
                 std::lock_guard<std::mutex> lock(g_gesture_mutex);
-                g_gestures.Move(ex, ey);
+                g_gestures.Move(ex, ey, MenuGestureContext());
                 g_dragging.store(g_gestures.Dragging(), std::memory_order_relaxed);
                 if (!g_gestures.Holding()) g_move_seq.fetch_add(1, std::memory_order_relaxed);
             }
             break;
         case Type::kButtonDown: {
             const mm::Button button = ButtonOfEvent(e.button);
+            const uint64_t context = MenuGestureContext();
             mm::ClickPick pick;
             pick.x = ex;
             pick.y = ey;
@@ -318,8 +336,7 @@ void OnInput(rex::InputEvent& e) {
             g_pos.store(Pack(pick.x, pick.y), std::memory_order_relaxed);
             {
                 std::lock_guard<std::mutex> lock(g_gesture_mutex);
-                // Motion events use the event's coordinates, which may differ from the message's click position.
-                g_gestures.Down(button, ex, ey);
+                g_gestures.Down(button, pick.x, pick.y, context);
                 g_holding.store(g_gestures.Holding(), std::memory_order_relaxed);
                 if (button == mm::Button::Left || button == mm::Button::Right) g_press_seq.fetch_add(1, std::memory_order_relaxed);
             }
@@ -336,16 +353,23 @@ void OnInput(rex::InputEvent& e) {
         }
         case Type::kButtonUp: {
             const mm::Button button = ButtonOfEvent(e.button);
+            const uint64_t context = MenuGestureContext();
             mm::GestureEnd result;
             {
                 std::lock_guard<std::mutex> lock(g_gesture_mutex);
-                result = g_gestures.Up(button);
+                result = g_gestures.Up(button, context);
                 g_dragging.store(g_gestures.Dragging(), std::memory_order_relaxed);
                 g_holding.store(g_gestures.Holding(), std::memory_order_relaxed);
             }
             if (result == mm::GestureEnd::Click) {
-                if (button == mm::Button::Left) g_left_downs.fetch_add(1, std::memory_order_release);
-                if (button == mm::Button::Right) g_right_downs.fetch_add(1, std::memory_order_relaxed);
+                if (button == mm::Button::Left) {
+                    g_left_context.store(context, std::memory_order_relaxed);
+                    g_left_downs.fetch_add(1, std::memory_order_release);
+                }
+                if (button == mm::Button::Right) {
+                    g_right_context.store(context, std::memory_order_relaxed);
+                    g_right_downs.fetch_add(1, std::memory_order_release);
+                }
             }
             break;
         }
@@ -431,6 +455,7 @@ struct State {
     uint64_t tick = 0;
     uint64_t last_move_seq = 0;
     uint64_t last_press_seq = 0;
+    uint64_t last_click_context = 0;
     uint32_t last_left = 0, last_right = 0, last_back = 0;
     mm::WheelAccum wheel{int(kScrollPerDetent), 6};
     mm::PressPacer pacer{2};
@@ -453,9 +478,9 @@ struct State {
 };
 State g_state;
 
-constexpr int kMaxLogLines = 800;  // hover / click / wheel lines per run: enough to read a tour, not a flood
+constexpr int kMaxLogLines = 800;  // bound the hover / click / wheel log for a session
 
-// One decision, one line (an info line: the tour and the owner read them); a run stops logging after kMaxLogLines of them.
+// One decision per info line, up to kMaxLogLines per session.
 #define MM_LOG(...)                     \
     do {                                \
         if (g_state.logged < kMaxLogLines) { \
@@ -1145,7 +1170,7 @@ void ReadMenuRaw(const uint8_t* b, MenuView& view) {
         }
     }
 
-    // The garage's card: its first menu and its two-row pop-ups, placed by the card fitted to run 4's pictures (mm::GarageCardLayout). The garage movie's clips give no rows (no `slotN` child of its
+    // The garage's card: its first menu and its two-row pop-ups, placed by the card fitted to pictures (mm::GarageCardLayout). The garage movie's clips give no rows (no `slotN` child of its
     // menu clip shows), so only the UIMenu is needed: its row count and highlight.
     if (!pause_movie && ui && std::strcmp(view.movie, "GARAGEMOVIE") == 0) {
         int selected = -1, count = 0;
@@ -1203,9 +1228,8 @@ void ReadMenuRaw(const uint8_t* b, MenuView& view) {
 
 // What the mouse is allowed to believe of a reading. The pause movie's rows are placed by a projection fitted to its card (rms 0.22 stage pixels over four pages) and the garage's first menu
 // and pop-ups by the one fitted to theirs (mm::GarageCardLayout, rms 0.06). Every other movie is a
-// clip-tree layout through the display state's scale and nothing else, and the one picture there is of such a menu (round 1, the garage) says it is wrong: a plausible-looking list at
-// the wrong place makes hover walk to the wrong row and clicks land on no row at all. Until a run measures it (the tour turns menu_mouse_trust_layouts on and the log line has the numbers
-// to hold against the picture), those menus are fallback menus.
+// clip-tree layout through the display state's scale and nothing else; a garage capture showed that this can be wrong. A plausible-looking list at the wrong place makes hover walk to the
+// wrong row and clicks land on no row at all. Until the layout is measured, those menus are fallback menus.
 void ReadMenu(const uint8_t* b, MenuView& view) {
     ReadMenuRaw(b, view);
     if (!view.rows_known || mm::LayoutTrusted(std::strcmp(view.movie, "PAUSEMOVIE") == 0 || view.garage != mm::GaragePage::None, larecomp::settings::menu_mouse_trust_layouts.Get())) return;
@@ -1306,7 +1330,7 @@ bool ReportMenu(const MenuView& view, const mm::HudRect& hud) {
     mm::StageToWindow(hud, view.layout.rows[0].x1, view.layout.rows[0].y1, &px1, &py1);
     char source[320];
     if (view.garage != mm::GaragePage::None) {
-        std::snprintf(source, sizeof(source), "from the garage card fitted to run 4's pictures (%s: %d rows from the top of the card; rows at x 1000: stage y %.1f..%.1f; pitch there %.1f)",
+        std::snprintf(source, sizeof(source), "from the garage card fitted to pictures (%s: %d rows from the top of the card; rows at x 1000: stage y %.1f..%.1f; pitch there %.1f)",
             view.garage == mm::GaragePage::Main ? "the garage's first menu" : "a two-row pop-up", view.layout.n,
             mm::CardY(view.layout.map, 1000.0f, 0.5f * (view.layout.rows[0].v0 + view.layout.rows[0].v1)) + view.layout.shift,
             mm::CardY(view.layout.map, 1000.0f, 0.5f * (view.layout.rows[view.layout.n - 1].v0 + view.layout.rows[view.layout.n - 1].v1)) + view.layout.shift,
@@ -1433,8 +1457,7 @@ void DumpSlot(const uint8_t* b, uint32_t slot, int index, const mm::StageScale& 
         fold_ok ? "ok" : "broken", fold.tx, fold.ty, placed ? (from_world ? "by world" : "by fold") : "none", st.tx, st.ty, vis ? "" : " hidden", kids);
 }
 
-// A shown slot's own subtree (its children and theirs, with their places): where a value row keeps its `<`, its text and its `>`. Round 3 measured those on the screen at stage x 398 (`<`), 412..438
-// (the value) and 453..464 (`>`); this prints the movie's side of them so the next run can say which clip is which.
+// A shown slot's subtree: where a value row keeps its `<`, its text and its `>`. Their measured stage x positions are 398, 412..438 and 453..464; this prints the movie's clips for comparison.
 void DumpSlotTree(const uint8_t* b, uint32_t slot, int index) {
     int lines = 0;
     const auto walk = [&](auto&& self, uint32_t inst, int depth) -> void {
@@ -1591,10 +1614,19 @@ void Tick(uint8_t* b) {
         s.walk.Reset();
     }
     const uint32_t lefts = g_left_downs.load(std::memory_order_acquire);
-    const uint32_t rights = g_right_downs.load(std::memory_order_relaxed);
+    const uint32_t rights = g_right_downs.load(std::memory_order_acquire);
     const uint32_t backs = g_back_downs.load(std::memory_order_relaxed);
-    const int left_clicks = int(lefts - s.last_left);
-    const int right_clicks = int(rights - s.last_right) + int(backs - s.last_back);
+    const uint64_t click_context = MenuGestureContext();
+    {
+        std::lock_guard<std::mutex> lock(g_gesture_mutex);
+        g_gestures.KeepContext(click_context);
+        g_dragging.store(g_gestures.Dragging(), std::memory_order_relaxed);
+        g_holding.store(g_gestures.Holding(), std::memory_order_relaxed);
+    }
+    const int left_clicks = mm::ContextClicks(int(lefts - s.last_left), g_left_context.load(std::memory_order_relaxed), click_context, s.last_click_context);
+    const int menu_right_clicks = mm::ContextClicks(int(rights - s.last_right), g_right_context.load(std::memory_order_relaxed), click_context, s.last_click_context);
+    s.last_click_context = click_context;
+    const int right_clicks = menu_right_clicks + int(backs - s.last_back);
     s.last_left = lefts;
     s.last_right = rights;
     s.last_back = backs;
@@ -1677,8 +1709,7 @@ void Tick(uint8_t* b) {
         Unpack(g_click_pos.load(std::memory_order_relaxed), &cx, &cy);
         float csx = 0.0f, csy = 0.0f;
         mm::WindowToStage(hud, float(cx), float(cy), &csx, &csy);
-        // Where the click's place came from. A click takes its own message's place; when SDL's place on the same event is somewhere else (the case of run 3: the desktop cursor's place, the click
-        // 2.2 s after the pointer's last move) the line says both, so the next run shows how often it happens. The last motion event's place is named too when it is not the click's.
+        // A click takes its own message's place. Log SDL's place and the last motion event's place too when they differ from the click.
         char motion_note[240] = {};
         {
             size_t used = 0;

@@ -69,7 +69,6 @@ inline bool WindowToStage(const HudRect& hud, float px, float py, float* sx, flo
     return px >= hud.x && px < hud.x + hud.w && py >= hud.y && py < hud.y + hud.h;
 }
 
-// The other way (the log lines, the tour: where on the window a stage point is).
 inline void StageToWindow(const HudRect& hud, float sx, float sy, float* px, float* py) {
     *px = hud.x + sx / kStageW * hud.w;
     *py = hud.y + sy / kStageH * hud.h;
@@ -290,7 +289,7 @@ inline Zone ZoneOf(const Layout& l, const RowBox& box, float sx, bool value_row)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
-// Where a movie is drawn (round 2: the first run read the garage's rows 20 stage pixels from the top-left corner and 35 apart, where the picture has them at 870 / 244 and 22.6)
+// Where a movie is drawn
 // ---------------------------------------------------------------------------------------------------------------------------------
 //
 // Two things the first reading left out. (1) The player keeps every instance's WORLD matrix in the instance (+32: a b c d tx ty, written by the draw of the last frame, sub_825FB348:
@@ -504,7 +503,7 @@ inline Layout ModelLayout(int first_row, int shown, ModelPage page) {
 // with rms 0.06 stage pixels (the lines were tracked to 0.1 pixel of the 2880-wide picture), worst 0.17. It is written in the pause card's form (CardMap, v = 35 s) so the same inversion
 // serves both. The card rests in two places, 3.3 stage pixels apart (the first visit to the garage and every return from a sub-menu, 7.5 of the picture's pixels: the same picture
 // shifted by exactly (0, 7) pixels, nothing else changed, in 5 pictures each): the model sits in the middle, so it is 1.6 off either (a row is 22.7). The pop-up's YES / NO are the
-// first two rows' places in the second resting place (pictures 34..40: separators at 512.3 / 564.6 / 616.7, the same as the menu's after a return).
+// first two rows' places in the second resting place (separators at 512.3 / 564.6 / 616.7, the same as the menu's after a return).
 //
 // Left and right: the highlight bar spans picture x 1954..2477 at every row measured (rows 0 and 1, both resting places) = stage 868.4..1100.9.
 inline constexpr float kGarageRowUnit = 35.0f;  // v units per row: the pause card's units, so Plausible's v-pitch test (15..70) holds
@@ -610,8 +609,8 @@ inline int HoverTarget(bool enabled, bool pointer_moved, bool kbm_active, bool r
 
 // Whether a menu's rows, as read, may be believed for hover and for clicks on rows. The pause movie's are (a projection fitted to its card, four pages, rms 0.22 stage pixels), and so are
 // the garage card's (GarageCardLayout: the caller passes true for them). Another
-// movie's are a clip-tree layout through the display state's scale, which the one picture of such a menu (the garage, round 1) contradicts: they are believed only when the debug setting
-// menu_mouse_trust_layouts says so, until a run has measured them. A menu that is not believed is a fallback menu (hover off, a click is ACCEPT on the highlighted row).
+// movie's are a clip-tree layout through the display state's scale, which a garage picture contradicts: they are believed only when menu_mouse_trust_layouts says so, until measured.
+// A fallback disables hover; an unplaced garage row also ignores left clicks.
 inline bool LayoutTrusted(bool pause_movie, bool trust_setting) { return pause_movie || trust_setting; }
 
 // The pointer is wanted on screen: a menu is up, the keyboard and mouse are the device in use, the window has the focus, the setting is on.
@@ -759,45 +758,54 @@ inline Act StepPending(PendingClick& p, int selected, bool* done) {
 // The window layer reports a button going down with a place, and that place is NOT the click's own: SDL's Windows backend throws away the position of WM_LBUTTONDOWN (its lParam) and
 // puts the pointer position it last had, from the last motion it took, on the event. That position is replaced by the desktop cursor's own at several moments that have nothing to do
 // with the click (WM_MOUSELEAVE and a focus change read the message's cursor position; a captured mouse is polled with GetCursorPos on every pump while no leave is being tracked), so
-// a click that comes a while after the last motion can land where the desktop cursor is, not where the pointer was moved to. The tour of run 3 had exactly that: the click on GO TO
-// GARAGE came 2.2 s after the pointer's last move and was read at the same window point (1832, 1126) in three runs, the desktop cursor's resting place, while every click 0.25 s
-// after its move was right.
+// a click that comes a while after the last motion can land where the desktop cursor is, not where the pointer was moved to.
 //
-// A real mouse's WM_LBUTTONDOWN carries the click's own client position, and so does the message a tour posts. So the click takes its place from its own message: the window's message hook
+// WM_LBUTTONDOWN carries the click's own client position. The click takes its place from its own message: the window's message hook
 // (menu_mouse.cpp, a WH_GETMESSAGE hook on the UI thread: it sees the message before SDL does; SDL_SetWindowsMessageHook did not work, the exe has its own copy of SDL) notes the position of every button-down message, and the button-down event the listener gets
 // afterwards takes the oldest note of that button that is still fresh. No fresh note (a platform with no message hook, raw mouse input, a hook another part took over): the event's own place.
 enum class Button : uint8_t { Left, Right, Back, Other };
 
 enum class GestureEnd : uint8_t { None, Click, Drag };
 
+// A counter carries only its most recent click's context. When the context
+// changed between ticks, earlier clicks may belong to the previous menu.
+inline int ContextClicks(int count, uint64_t event_context, uint64_t context, uint64_t previous_context) {
+    if (!context || event_context != context) return 0;
+    return context != previous_context ? std::min(count, 1) : count;
+}
+
 // Four physical pixels distinguish a deliberate drag from small hand motion on a click.
 // This is one threshold for both buttons and both axes, measured from the press position.
 class ButtonGestures {
 public:
-    void Down(Button button, int32_t x, int32_t y) {
+    void Down(Button button, int32_t x, int32_t y, uint64_t context = 1) {
         const int i = Index(button);
-        if (i >= 0 && !state_[i].down) state_[i] = State{x, y, true, false};
+        if (i >= 0 && context && !state_[i].down) state_[i] = State{x, y, true, false, context};
     }
-    void Move(int32_t x, int32_t y) {
+    void Move(int32_t x, int32_t y, uint64_t context = 1) {
+        KeepContext(context);
         for (auto& s : state_) {
             if (!s.down || s.drag) continue;
             const int64_t dx = int64_t(x) - s.x, dy = int64_t(y) - s.y;
             if (dx <= -4 || dx >= 4 || dy <= -4 || dy >= 4 || dx * dx + dy * dy >= 16) s.drag = true;
         }
     }
-    GestureEnd Up(Button button) {
+    GestureEnd Up(Button button, uint64_t context = 1) {
         const int i = Index(button);
         if (i < 0 || !state_[i].down) return GestureEnd::None;
-        const GestureEnd result = state_[i].drag ? GestureEnd::Drag : GestureEnd::Click;
+        const GestureEnd result = state_[i].context != context ? GestureEnd::None : (state_[i].drag ? GestureEnd::Drag : GestureEnd::Click);
         state_[i] = State{};
         return result;
     }
     bool Dragging() const { return state_[0].drag || state_[1].drag; }
     bool Holding() const { return state_[0].down || state_[1].down; }
+    void KeepContext(uint64_t context) {
+        for (auto& s : state_) if (s.down && s.context != context) s = State{};
+    }
     void Cancel() { state_[0] = State{}; state_[1] = State{}; }
 
 private:
-    struct State { int32_t x = 0, y = 0; bool down = false, drag = false; };
+    struct State { int32_t x = 0, y = 0; bool down = false, drag = false; uint64_t context = 0; };
     static int Index(Button b) { return b == Button::Left ? 0 : b == Button::Right ? 1 : -1; }
     State state_[2];
 };
