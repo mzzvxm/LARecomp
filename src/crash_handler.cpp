@@ -14,6 +14,7 @@
 #include "larecomp_version.h"
 #include "hang_report_os.h"
 #include "process_exit.h"
+#include "rage_fatal_note.h"
 #include "title_memory.h"
 
 #include <atomic>
@@ -81,6 +82,15 @@ void LogTitleMemory() {
     char buffer[192];
     larecomp::crash::Text text(buffer, sizeof(buffer));
     larecomp::title_memory::AppendSample(text, larecomp::title_memory::latest.Load());
+    LARECOMP_CRASH_ERROR("{}", std::string_view(text.data(), text.size()));
+}
+
+// The game's own fatal-error routine ends its thread on a trap; the line it logged when it was called is far above the crash
+// block by now (the SDK's report comes between, and the box keeps other threads logging), so the block says it again.
+void LogRageFatal() {
+    char buffer[larecomp::rage_fatal::kLineBufferBytes];
+    larecomp::crash::Text text(buffer, sizeof(buffer));
+    if (!larecomp::rage_fatal::latest.Append(text)) return;
     LARECOMP_CRASH_ERROR("{}", std::string_view(text.data(), text.size()));
 }
 
@@ -379,6 +389,7 @@ static LONG WINAPI CrashHandler(EXCEPTION_POINTERS* ep) {
     LARECOMP_CRASH_ERROR("Build: {}", larecomp::kBuildId);
     LogOwnNamesState();
     LogTitleMemory();
+    LogRageFatal();
     LARECOMP_CRASH_ERROR("Code: 0x{:08X} at address 0x{:016X}",
                          static_cast<unsigned>(er->ExceptionCode),
                          reinterpret_cast<std::uintptr_t>(er->ExceptionAddress));
@@ -468,6 +479,7 @@ void LogCurrentStack(const char* reason, const char* detail = nullptr) {
     LARECOMP_CRASH_ERROR("Build: {}", larecomp::kBuildId);
     LogOwnNamesState();
     LogTitleMemory();
+    LogRageFatal();
     if (detail && *detail) {
         LARECOMP_CRASH_ERROR("Detail: {}", detail);
     }
