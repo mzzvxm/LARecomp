@@ -88,8 +88,8 @@ int main() {
     id::RegistryConfig symlink_config = config;
     symlink_config.dir = link_dir.string() + "/";
     id::Registry symlink_registry;
-    check(!symlink_registry.Open(symlink_config, &error),
-          "refuse a dangling symlink signing key");
+    check(!symlink_registry.Open(symlink_config, &error) && error.find("symbolic link") != std::string::npos,
+          "explain a dangling symlink signing key");
 #endif
     fs::remove_all(dir);
     std::printf("identity registry limits: %d failure(s)\n", failures);
