@@ -26907,6 +26907,12 @@ address = 0x822C4864
 name = "Patch_ArchiveList"
 registers = ["r1"]
 
+# The initial archive loop has registered its devices at this point.
+[[midasm_hook]]
+address = 0x822C4A8C
+name = "Patch_ArchiveMounted"
+registers = ["r31"]
+
 # Driver animations of a car the modloader builds from a donor. Each hook is
 # the instruction after the sprintf that formats a name out of the car's; the
 # buffer is renamed to the donor's pack so the driver sits in the donor's seat
