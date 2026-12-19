@@ -129,7 +129,6 @@ inline constexpr Row kRows[] = {
     {"disable_imposter_shadows", Page::kLighting, {"false", "true", "true"}},
     {"mcla_gpu_traffic_shadows", Page::kLighting, {"off", "near", "near"}},
     {"mcla_gpu_car_shadow_map", Page::kLighting, {"off", "ultra", "ultra"}},
-    {"mcla_gpu_contact_shadows", Page::kLighting, {"off", "high", "ultra"}},
     {"mcla_gpu_rt_shadows", Page::kLighting, {"off", "off", "high"}},
     {"mcla_gpu_ao", Page::kLighting, {"off", "on", "rt"}},
     {"mcla_gpu_ao_rt", Page::kLighting, {"off", "off", "both"}},
