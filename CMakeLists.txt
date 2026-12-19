@@ -880,6 +880,17 @@ add_executable(larecomp_title_memory_test EXCLUDE_FROM_ALL
     src/title_memory_test.cpp)
 target_include_directories(larecomp_title_memory_test PRIVATE src)
 
+# The line a crash report repeats from the game's own fatal-error routine (src/rage_fatal_note.h: what is kept, how it is written, how a pointer
+# the game's allocator does not own is described) has a check that needs no game:
+#   cmake --build <build dir> --target larecomp_rage_fatal_note_test, then run <build dir>/larecomp_rage_fatal_note_test (exit 0 = passed).
+add_executable(larecomp_rage_fatal_note_test EXCLUDE_FROM_ALL
+    src/rage_fatal_note_test.cpp)
+target_include_directories(larecomp_rage_fatal_note_test PRIVATE src)
+find_package(Threads)
+if(Threads_FOUND)
+    target_link_libraries(larecomp_rage_fatal_note_test PRIVATE Threads::Threads)
+endif()
+
 # Which driver helper DLLs the loader's notification keeps mapped (src/driver_module_pin.h) has a check that needs no game and no driver:
 #   cmake --build <build dir> --target larecomp_driver_module_pin_test, then run <build dir>/larecomp_driver_module_pin_test (exit 0 = passed).
 add_executable(larecomp_driver_module_pin_test EXCLUDE_FROM_ALL
