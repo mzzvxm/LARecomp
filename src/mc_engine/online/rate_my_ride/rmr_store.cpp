@@ -76,7 +76,7 @@ bool Store::Open(std::string* error) {
   }
   if (!Load(error) || !RemoveUnreferencedFiles(error)) return false;
   // Load tournament backups at startup without settling any ordinary week.
-  awards_.RewardsFor(0, std::numeric_limits<int64_t>::min(), nullptr);
+  awards_.RewardsFor(0, (std::numeric_limits<int64_t>::min)(), nullptr);
   return true;
 }
 
