@@ -176,11 +176,14 @@ uint64_t NowMs() {
 
 // The game thread publishes the form actually read, for the input thread.
 uint64_t MenuGestureContext() {
-    if (!larecomp::keyboard::GameEntered() || !larecomp::keyboard::MenuScreenUp() ||
-        larecomp::keyboard::PhoneScreenUp() || MapMouseWantsPointer()) return 0;
+    if (!larecomp::keyboard::GameEntered() || larecomp::keyboard::PhoneScreenUp() || MapMouseWantsPointer()) return 0;
     char movie[48];
     larecomp::keyboard::CurrentMovieName(movie, sizeof(movie));
-    if (!movie[0]) return 0;
+    if (!larecomp::keyboard::MenuScreenUp() || !movie[0]) {
+        // Photo mode can keep its camera active with no menu movie or open form.
+        return larecomp::keyboard::CurrentMenuState() == mcla::gpu::gbuffer::MenuState::kPhoto
+                   ? 0x50484f544f43414dull : 0;
+    }
     uint64_t id = 14695981039346656037ull;
     for (const unsigned char* p = reinterpret_cast<const unsigned char*>(movie); *p; ++p) id = (id ^ *p) * 1099511628211ull;
     id = (id ^ g_resolved_menu.load(std::memory_order_acquire)) * 1099511628211ull;
