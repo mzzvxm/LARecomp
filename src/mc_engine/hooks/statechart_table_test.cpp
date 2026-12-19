@@ -6,6 +6,7 @@
 #include "statechart_table.h"
 
 #include <cstdio>
+#include <initializer_list>
 #include <vector>
 
 namespace {
@@ -271,8 +272,10 @@ void HeapWithoutRoomChangesNothing() {
           "and the table is as it was");
 }
 
-// The pause menu makes states by hand. This is its store as it was: the same two lines the game's
-// loader runs, with no look at the table's size.
+// The pause menu made states by hand. This is its store as it was: the same two lines the game's
+// loader runs, with no look at the table's size. It is here to show the defect and to overrun a
+// table on purpose; the checks of the fix drive MakeMenuState and AppendState, which the pause menu
+// calls (through MakeMenuStateInEngine), not this copy.
 void UnguardedStore(FakeMemory& memory, uint32_t state) {
     const uint32_t count = memory.Read32(kEngine + kEngineCount);
     memory.Write32(memory.Read32(kEngine + kEngineTable) + count * 4, state);
@@ -436,6 +439,80 @@ void RefusedMenuStateGoesBackToTheHeap() {
     }
 }
 
+// The pause menu's call path: what CreateUIMenuState runs to make a state, driven end to end on the
+// made-up guest. Every check here fails when the table's store in that path goes back to the two
+// unguarded lines.
+bool Tail(const FakeGuest& guest, std::initializer_list<uint32_t> calls) {
+    const auto& log = guest.log();
+    if (log.size() < calls.size()) return false;
+    size_t at = log.size() - calls.size();
+    for (uint32_t call : calls)
+        if (log[at++] != call) return false;
+    return true;
+}
+
+void MenuCallPathAtAFullTable() {
+    Load load;
+    load.Run(5000, true);  // exactly full
+    uint32_t index = 0;
+    Room room = Room::kEnough;
+    uint32_t bytes = 0;
+    const uint32_t state = MakeMenuState(load.memory, kEngine, &index, &room, &bytes);
+    Check(state != 0 && index == 5000 && room == Room::kGrown && bytes == 2 * kGameTableBytes,
+          "the menu's state is the 5,001st and the table moves to twice the size");
+    Check(load.NeighborIntact() && load.memory.wild_writes() == 0, "nothing is written past the old block");
+    const uint32_t moved = load.memory.Read32(kEngine + kEngineTable);
+    bool kept = true;
+    for (uint32_t n = 0; n < 5000; ++n) kept = kept && load.memory.Read32(moved + n * 4) == 0x5A000000 + n;
+    Check(kept && load.memory.Read32(moved + 5000 * 4) == state && load.memory.Read32(kEngine + kEngineCount) == 5001,
+          "the 5,000 pointers are carried over and the menu's state is stored after them");
+    Check(load.memory.Read32(state) == FakeGuest::kMenuVtable && load.memory.constructed() == 1 &&
+              load.memory.LiveObjects() == 1 && load.memory.bad_frees() == 0,
+          "the object is the constructed UIMenu and stays in the heap");
+    Check(Tail(load.memory, {kMenuStateBytes, 0xC0DE0000u, 2 * kGameTableBytes}),
+          "the game is asked for the object, then its construction, then the larger table, and nothing is freed");
+}
+
+void MenuCallPathAtTheSecondLimit() {
+    Load load;
+    load.Run(10000, true);
+    uint32_t index = 0;
+    Room room = Room::kEnough;
+    uint32_t bytes = 0;
+    Check(MakeMenuState(load.memory, kEngine, &index, &room, &bytes) != 0 && index == 10000 && room == Room::kGrown &&
+              bytes == 4 * kGameTableBytes && load.NeighborIntact(),
+          "the 10,001st state moves the table to 80,000 bytes and the heap is untouched");
+}
+
+void MenuCallPathWithRoom() {
+    Load load;
+    load.Run(100, true);
+    const uint32_t table = load.memory.Read32(kEngine + kEngineTable);
+    uint32_t index = 0;
+    Room room = Room::kGrown;
+    const uint32_t state = MakeMenuState(load.memory, kEngine, &index, &room);
+    Check(state != 0 && index == 100 && room == Room::kEnough && load.memory.Read32(kEngine + kEngineTable) == table &&
+              load.memory.Read32(table + 100 * 4) == state && Tail(load.memory, {kMenuStateBytes, 0xC0DE0000u}),
+          "with room in the table the state is stored in place and no block is asked for");
+}
+
+void MenuStatesAcrossTheLimit() {
+    Load load;
+    load.Run(4990, true);  // the loader is 10 states short of the limit when the menu starts
+    const uint32_t first_table = load.memory.Read32(kEngine + kEngineTable);
+    bool in_place = true;
+    for (uint32_t n = 0; n < 30; ++n) {
+        uint32_t index = 0;
+        const uint32_t state = MakeMenuState(load.memory, kEngine, &index);
+        const uint32_t table = load.memory.Read32(kEngine + kEngineTable);
+        in_place = in_place && state != 0 && index == 4990 + n && load.memory.Read32(table + index * 4) == state;
+    }
+    Check(in_place, "thirty menu states over the limit each get the next place in the table");
+    Check(load.memory.Read32(kEngine + kEngineTable) != first_table && load.memory.Read32(kEngine + kEngineCount) == 5020 &&
+              load.NeighborIntact() && load.memory.LiveObjects() == 30 && load.memory.bad_frees() == 0,
+          "the table moved once, nothing was overrun, and no object was given back");
+}
+
 void Sizes() {
     Check(GrownBytes(20000, 20004) == 40000, "double");
     Check(GrownBytes(20000, 90000) == 160000, "doubled until it holds the pointers");
@@ -459,6 +536,10 @@ int main() {
     GameStoreMayGoOnWithRoom();
     GameStoreRefusedWhenTheTableCannotTakeIt();
     RefusedMenuStateGoesBackToTheHeap();
+    MenuCallPathAtAFullTable();
+    MenuCallPathAtTheSecondLimit();
+    MenuCallPathWithRoom();
+    MenuStatesAcrossTheLimit();
     Sizes();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
