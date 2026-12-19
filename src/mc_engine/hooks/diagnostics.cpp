@@ -41,6 +41,7 @@
 #include "../sdk_access.h"
 #include "../online/online_common.h"  // shared guest-memory helpers (GuestRead32, ...)
 #include "larecomp_guest.h"
+#include "rage_fatal_note.h"
 
 // Shared by the two open probes: read the path the call was handed off the
 // guest stack, hold it against the filter, and say whether it was found.
@@ -138,6 +139,9 @@ void MCLA_RageFatal(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5, PPCRegist
                        format.empty() ? "<unreadable>" : format, a1, a2, a3,
                        static_cast<uint32_t>(r4.u64), static_cast<uint32_t>(r5.u64),
                        static_cast<uint32_t>(r6.u64));
+    // The crash report repeats the first of these (rage_fatal_note.h): by the time it is written this line is far above it.
+    larecomp::rage_fatal::latest.Record(format, a1, a2, a3, static_cast<uint32_t>(r4.u64),
+                                        static_cast<uint32_t>(r5.u64), static_cast<uint32_t>(r6.u64));
 
     // "zlibInflater::InflateBegin - not in XCompress format" means the four
     // bytes at the inflater's input pointer are not 0x0FF512EF. Which four they

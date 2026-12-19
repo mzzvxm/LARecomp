@@ -60,6 +60,7 @@
 #include <unistd.h>
 
 #include "crash_report_util.h"
+#include "rage_fatal_note.h"
 #include "title_memory.h"
 
 namespace larecomp::crash::lx {
@@ -121,6 +122,8 @@ struct State {
   char body[1024];
   char line[1400];
 };
+
+static_assert(rage_fatal::kMaxLineBytes <= sizeof(State::body), "the game's fatal line must fit the report's body buffer");
 
 inline State g_state;  // constant-initialised: no constructor runs before main
 inline State& S() { return g_state; }
@@ -536,6 +539,8 @@ inline bool Report(const Fault& f) {
   b.Clear();
   title_memory::AppendSample(b, title_memory::latest.Load());
   EmitBody(fd_log, fd_err, b);
+  b.Clear();
+  if (rage_fatal::latest.Append(b)) EmitBody(fd_log, fd_err, b);
 
   if (f.is_abort) {
     if (f.detail && *f.detail) {
