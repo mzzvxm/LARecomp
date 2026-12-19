@@ -83,6 +83,7 @@ ConstantBuffer<CarRtAoPush> g_push : register(b0, space3);
 // car_rt_ao_rules.h: the numbers and the flags.
 static const uint kPushOcclusion = 1u << 0;
 static const uint kPushSun = 1u << 1;
+static const uint kPushExactSun = 1u << 3;
 static const uint kPushBoxesShift = 12;
 static const float kOtherBoxMargin = 0.15;    // what the other cars' boxes are grown by (the player's is grown on the host)
 static const float kSky = 60000.0;            // what the depth chain holds for the sky (ao_common.hlsli kAoSky)
@@ -208,6 +209,40 @@ bool Blocked(float3 origin, float3 direction, float t_max, uint mask, bool own, 
     return true;
 }
 
+// Apply the same self-hit rule as the production ray, but keep searching after a rejected candidate.
+bool DiagnosticBlocked(float3 origin, float3 direction, float t_max, uint mask, bool own, uint own_instance, uint own_primitive, float3 own_normal)
+{
+    RayDesc ray;
+    ray.Origin = origin;
+    ray.Direction = direction;
+    ray.TMin = 0.0001;
+    ray.TMax = t_max;
+    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
+    query.TraceRayInline(gCarRtTlas, RAY_FLAG_NONE, mask, ray);
+    while (query.Proceed())
+    {
+        if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
+        {
+            const uint instance = query.CandidateInstanceIndex();
+            const uint primitive = query.CandidatePrimitiveIndex();
+            if (own && instance == own_instance)
+            {
+                if (primitive == own_primitive)
+                {
+                    continue;
+                }
+                const float3 candidate_normal = CarRtHitNormal(instance, primitive, query.CandidateTriangleBarycentrics(), query.CandidateObjectToWorld3x4(), direction);
+                if (dot(candidate_normal, candidate_normal) > 0.25 && dot(candidate_normal, own_normal) > kSelfCos)
+                {
+                    continue;
+                }
+            }
+            query.CommitNonOpaqueTriangleHit();
+        }
+    }
+    return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+}
+
 // A vehicle's pixel snapped onto the car's triangles: a primary ray from the camera through the pixel in a window around the depth t. True: a car of
 // the top level (the player's or another's: the push's mask) is the surface here, `position` the exact point, `normal` the mesh's normal (facing
 // the camera).
@@ -306,6 +341,10 @@ float4 TracePixel(uint2 pixel, uint2 size)
     }
     if (!want_ao && !want_sun)
     {
+        if (vehicle && (flags & kPushExactSun) != 0u)
+        {
+            return float4(1.0, 0.25, 1.0, 1.0);  // no ray was requested here
+        }
         return open;
     }
 
@@ -335,6 +374,15 @@ float4 TracePixel(uint2 pixel, uint2 size)
             n = snapped_n;
             lift = 0.004 + 0.002 * snapped_p.z;
         }
+    }
+    // A lifted depth point is not a reliable origin for this diagnostic.
+    if (vehicle && !own && (flags & kPushExactSun) != 0u)
+    {
+        return float4(1.0, 0.5, 1.0, 1.0);  // unknown, distinct from lit and blocked
+    }
+    if (vehicle && (flags & kPushExactSun) != 0u && (!want_sun || dot(n, to_sun) <= kSunFacingLow))
+    {
+        return float4(1.0, 0.25, 1.0, 1.0);  // no ray was cast from this surface
     }
     const float3 origin = p + n * lift;
 
@@ -389,9 +437,13 @@ float4 TracePixel(uint2 pixel, uint2 size)
         Frame(to_sun, sx, sy);
         const float radius = sqrt(u1) * g_push.light.w;
         const float disc_angle = kTwoPi * u2;
-        const float3 direction = normalize(to_sun + sx * (radius * cos(disc_angle)) + sy * (radius * sin(disc_angle)));
+        const bool exact_sun = (flags & kPushExactSun) != 0u;
+        const float3 direction = exact_sun ? to_sun : normalize(to_sun + sx * (radius * cos(disc_angle)) + sy * (radius * sin(disc_angle)));
         const uint sun_mask = CabinSunMask(flags, asuint(raw), g_push.noise.y, CAR_RT_MASK_BODY | CAR_RT_MASK_TYRES);
-        if (Blocked(origin, direction, min(g_push.box_min.w, sun_exit + 0.05), sun_mask, own, own_instance, own_primitive, n))
+        const float sun_distance = min(g_push.box_min.w, sun_exit + 0.05);
+        const bool hit = exact_sun ? DiagnosticBlocked(own ? p : origin, direction, sun_distance, sun_mask, own, own_instance, own_primitive, n)
+                                   : Blocked(origin, direction, sun_distance, sun_mask, own, own_instance, own_primitive, n);
+        if (hit)
         {
             open_sun = 0.0;
         }

@@ -55,6 +55,10 @@ constexpr bool ContactPassWanted(bool map, bool city_sun, bool car_sun, bool und
 constexpr uint32_t BlockerSteps(Blockers blockers, uint32_t march_steps) {
   return blockers == Blockers::kOff ? 0u : march_steps;
 }
+// Views 8 through 15 put one raw map or ray value in the contact capture.
+constexpr uint32_t CarMapDiagnostic(int view) {
+  return view >= 8 && view <= 15 ? uint32_t(view - 7) : 0u;
+}
 
 // ---------------------------------------------------------------------------
 // the ray
