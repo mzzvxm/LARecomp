@@ -2135,8 +2135,8 @@ bool MergeStateAxis(uint8_t* p, int16_t value) {
 }  // namespace
 
 KeySteerScope::~KeySteerScope() {
-    const int32_t key = larecomp::keyboard_steering::AllowKeyboardAxis(ReplayPlayback(base_))
-        ? g_steer_gate.Axis(larecomp::mouselook::KeyboardOverlayCapturesInput(larecomp::ServerBrowserCapturesInput, mcla::ui::OverlayWantsKeyboard)) : 0;
+    int32_t key = g_steer_gate.Axis(larecomp::mouselook::KeyboardOverlayCapturesInput(larecomp::ServerBrowserCapturesInput, mcla::ui::OverlayWantsKeyboard));
+    if (key && !larecomp::keyboard_steering::AllowKeyboardAxis(ReplayPlayback(base_))) key = 0;
     int16_t rx = 0, ry = 0;
     const bool drag = larecomp::mouselook::MenuDragAxes(rx, ry);
     if ((key == 0 && !drag) || !base_ || state_ == 0) return;

@@ -40,7 +40,7 @@ def main():
 #include "mc_engine/input/keyboard_steering_policy.h"
 using Clock = std::chrono::steady_clock;
 using namespace larecomp::keyboard_steering;
-bool focused=true, browser=false, overlay=false, readable=true;
+bool focused=true, browser=false, overlay=false, readable=true, singleton_readable=true;
 uint32_t manager=1000; int warnings=0;
 uint32_t car_index=0, car_physics=42, player_physics=42;
 uint8_t memory[4096]{};
@@ -76,7 +76,10 @@ namespace larecomp { bool ServerBrowserCapturesInput() { return browser; }
 namespace settings { struct Setting { bool value=true; bool Get() { return value; } } keyboard_native, kb_steer_ramp; }
 }
 namespace mcla::ui { bool OverlayWantsKeyboard() { return overlay; } }
-namespace mcla::native_gfx { bool IsGuestRangeReadable(uint32_t address, int) { return address != 3620 || readable; } }
+namespace mcla::native_gfx { bool IsGuestRangeReadable(uint32_t address, int) {
+    if (address == 0x8286EC70) return singleton_readable;
+    return address != 3620 || readable;
+} }
 int guest_reads=0;
 uint32_t ReadGuestU32(uint8_t*, uint32_t address) {
     ++guest_reads;
@@ -172,12 +175,14 @@ int main() {
         memory[3620]=uint8_t(flags); const bool playing=(flags & 8)!=0;
         check(Axis()!=playing && (Run(0)==1.6)==playing,"replay flags gate both paths");
     }
-    manager=0; check(Axis() && Run(0)==4096,"missing replay manager permits keyboard"); manager=1000;
+    manager=0; check(Axis() && Run(0)==4096 && warnings==0,"missing replay manager permits keyboard without warning");
+    manager=0xfffffff0u; check(Axis() && Run(0)==4096 && warnings==1,"overflowing manager warns before any wrapped read"); manager=1000;
+    singleton_readable=false; check(Axis() && Run(0)==4096,"unreadable singleton permits keyboard"); singleton_readable=true;
     check(!ReplayPlayback(nullptr),"missing guest memory permits keyboard");
     readable=false; check(Axis() && Run(0)==4096 && warnings==1,"unreadable manager warns once and permits keyboard"); readable=true;
-    manager=0xfffffff0u; check(Axis() && Run(0)==4096 && warnings==1,"overflowing manager is unreadable"); manager=1000;
     overlay=true; check(!Axis(),"overlay gates axis"); overlay=false;
     browser=true; check(!Axis(),"browser gates axis"); browser=false;
+    focused=false; guest_reads=0; check(!Axis() && guest_reads==0,"idle steering avoids replay memory reads"); focused=true;
     g_keys.Up(65); check(Run(0)==1.6,"held key"); g_keys.Down(65,false);
     g_steer_pressed=false; guest_reads=0;
     check(Run(0)==1.6 && !local_seen && guest_reads==0,"released press exits before guest and replay reads"); g_steer_pressed=true;
