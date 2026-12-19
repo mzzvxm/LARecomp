@@ -111,14 +111,17 @@ inline bool SendProgress(Socket s, const char* data, size_t size, Deadline absol
 inline void Reject(Socket socket) {
   if (!Nonblocking(socket)) return;
   constexpr char reply[] = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-  const auto deadline = Clock::now() + std::chrono::milliseconds(200);
-  if (!Send(socket, reply, sizeof(reply) - 1, deadline)) return;
-  // Half-close first so clients can finish sending and read the short reply
-  // before the socket is closed. Bound the drain even if they keep sending.
-  ShutdownWrite(socket);
   char discard[4096];
-  while (Ready(socket, false, deadline))
+  // Consume only bytes already waiting; the accept loop must never wait for a peer.
+  for (int i = 0; i < 4; ++i)
     if (recv(socket, discard, sizeof(discard), 0) <= 0) break;
+#ifdef MSG_NOSIGNAL
+  constexpr int flags = MSG_NOSIGNAL;
+#else
+  constexpr int flags = 0;
+#endif
+  send(socket, reply, sizeof(reply) - 1, flags);
+  ShutdownWrite(socket);
 }
 
 struct ConnectionCounts {
