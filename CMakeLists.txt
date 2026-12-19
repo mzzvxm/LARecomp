@@ -2063,6 +2063,23 @@ else()
         target_compile_definitions(larecomp_durable_file_test PRIVATE _CRT_SECURE_NO_WARNINGS)
     endif()
 
+    add_executable(larecomp_rmr_log_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/rate_my_ride/rmr_log_test.cpp
+        src/mc_engine/online/rate_my_ride/rmr_net.cpp
+        src/mc_engine/online/rate_my_ride/rmr_protocol.cpp
+        src/mc_engine/online/rate_my_ride/rmr_store.cpp
+        src/mc_engine/online/leaderboards/lb_store.cpp
+        src/mc_engine/online/leaderboards/lb_protocol.cpp
+        src/mc_engine/online/tournament_schedule.cpp
+        src/mc_engine/online/tournament_awards.cpp
+    )
+    if(WIN32)
+        target_link_libraries(larecomp_rmr_log_test PRIVATE ws2_32)
+        target_compile_definitions(larecomp_rmr_log_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+    elseif(Threads_FOUND)
+        target_link_libraries(larecomp_rmr_log_test PRIVATE Threads::Threads)
+    endif()
+
     add_executable(larecomp_http_server_test EXCLUDE_FROM_ALL
         src/mc_engine/online/http_server_test.cpp
         src/mc_engine/online/rate_my_ride/rmr_net.cpp
