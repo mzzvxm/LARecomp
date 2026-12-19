@@ -1,0 +1,228 @@
+// Check of statechart_table.h, no game needed. A made-up guest memory holds the loader's
+// table the way the game makes it (20,000 bytes from a heap that keeps a 16-byte header
+// before every block and the next block right behind), and the loader's store of one
+// pointer per state is replayed with and without EnsureRoom. Nothing here is the game's or a
+// mod's content.
+#include "statechart_table.h"
+
+#include <cstdio>
+#include <vector>
+
+namespace {
+
+using namespace mc::statechart;
+
+int g_failures = 0;
+int g_checks = 0;
+
+void Check(bool ok, const char* what) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAILED: %s\n", what);
+    }
+}
+
+constexpr uint32_t kHeaderMagic = 0x48454144;  // "HEAD"
+
+// Big-endian words, a bump heap with the game's header layout, and a switch to make the
+// heap refuse.
+class FakeMemory {
+public:
+    explicit FakeMemory(uint32_t bytes = 8u << 20) : bytes_(bytes, 0) {}
+
+    uint32_t Read32(uint32_t at) const {
+        if (at + 4 > bytes_.size()) return 0;
+        return (uint32_t(bytes_[at]) << 24) | (uint32_t(bytes_[at + 1]) << 16) |
+               (uint32_t(bytes_[at + 2]) << 8) | bytes_[at + 3];
+    }
+    void Write32(uint32_t at, uint32_t value) {
+        if (at + 4 > bytes_.size()) {
+            ++wild_writes_;
+            return;
+        }
+        for (int i = 0; i < 4; ++i) bytes_[at + i] = uint8_t(value >> (24 - 8 * i));
+    }
+    uint32_t Allocate(uint32_t size) {
+        ++allocations_;
+        if (refuse_ || next_ + kHeapHeaderBytes + size + 64 > bytes_.size()) return 0;
+        const uint32_t header = next_;
+        Write32(header, kHeaderMagic);  // the word the heap keeps first in a header
+        Write32(header + kHeapHeaderSize, size);
+        Write32(header + kHeapHeaderFlags, kHeapInUse | 0x2);
+        next_ += kHeapHeaderBytes + size;
+        return header + kHeapHeaderBytes;
+    }
+    void Copy(uint32_t to, uint32_t from, uint32_t size) {
+        for (uint32_t i = 0; i < size; ++i) bytes_[to + i] = bytes_[from + i];
+    }
+
+    void Refuse(bool refuse) { refuse_ = refuse; }
+    uint32_t allocations() const { return allocations_; }
+    uint32_t wild_writes() const { return wild_writes_; }
+
+private:
+    std::vector<uint8_t> bytes_;
+    uint32_t next_ = 0x10000;  // the heap; the engine lives below it
+    bool refuse_ = false;
+    uint32_t allocations_ = 0;
+    uint32_t wild_writes_ = 0;
+};
+
+constexpr uint32_t kEngine = 0x1000;
+constexpr uint32_t kNeighborSize = 64;
+
+// One load of a statechart: the table the game makes, the block its heap hands out next,
+// and the loader's store of one pointer per state.
+struct Load {
+    FakeMemory memory;
+    uint32_t neighbor = 0;
+    uint32_t first_table = 0;
+    uint32_t grown = 0;  // moves of the table
+    uint32_t last_bytes = 0;
+    bool refused = false;
+
+    void Run(uint32_t states, bool guarded) {
+        first_table = memory.Allocate(kGameTableBytes);
+        neighbor = memory.Allocate(kNeighborSize);  // whatever the game allocates next
+        for (uint32_t i = 0; i < kNeighborSize; i += 4) memory.Write32(neighbor + i, 0x4E454947);  // "NEIG"
+        memory.Write32(kEngine + kEngineTable, first_table);
+        memory.Write32(kEngine + kEngineCount, 0);
+        for (uint32_t n = 0; n < states; ++n) {
+            if (guarded) {
+                uint32_t bytes = 0;
+                const Room room = EnsureRoom(memory, kEngine, &bytes);
+                if (room == Room::kGrown) {
+                    ++grown;
+                    last_bytes = bytes;
+                } else if (room == Room::kNoMemory) {
+                    refused = true;
+                    return;
+                }
+            }
+            // sub_8268D578: table[count] = the new state, count + 1.
+            const uint32_t count = memory.Read32(kEngine + kEngineCount);
+            memory.Write32(memory.Read32(kEngine + kEngineTable) + count * 4, 0x5A000000 + n);
+            memory.Write32(kEngine + kEngineCount, count + 1);
+        }
+    }
+    bool NeighborIntact() const {
+        const uint32_t header = neighbor - kHeapHeaderBytes;
+        if (memory.Read32(header) != kHeaderMagic) return false;
+        if (memory.Read32(header + kHeapHeaderSize) != kNeighborSize) return false;
+        if (!(memory.Read32(header + kHeapHeaderFlags) & kHeapInUse)) return false;
+        for (uint32_t i = 0; i < kNeighborSize; i += 4)
+            if (memory.Read32(neighbor + i) != 0x4E454947) return false;
+        return true;
+    }
+    bool AllStatesThere(uint32_t states) const {
+        const uint32_t table = memory.Read32(kEngine + kEngineTable);
+        for (uint32_t n = 0; n < states; ++n)
+            if (memory.Read32(table + n * 4) != 0x5A000000 + n) return false;
+        return memory.Read32(kEngine + kEngineCount) == states;
+    }
+};
+
+void TableGrowsOnlyWhenFull() {
+    for (uint32_t states : {1u, 4999u, 5000u}) {
+        Load load;
+        load.Run(states, true);
+        Check(load.grown == 0, "a statechart the game's table holds is left alone");
+        Check(load.memory.Read32(kEngine + kEngineTable) == load.first_table, "the table stays where the game put it");
+        Check(load.NeighborIntact() && load.AllStatesThere(states), "no state lost and no neighbor touched");
+    }
+}
+
+void TheGameAloneOverrunsItsTable() {
+    Load load;
+    load.Run(5001, false);  // what the game does itself, with the 5,001st state
+    Check(!load.NeighborIntact(), "the game's loader writes past a 20,000-byte table at its 5,001st state");
+}
+
+void TableGrowsPastTheGamesLimit() {
+    Load load;
+    load.Run(5001, true);
+    Check(load.grown == 1 && load.last_bytes == 2 * kGameTableBytes, "one more state moves the table to twice the size");
+    Check(load.memory.Read32(kEngine + kEngineTable) != load.first_table, "the engine points at the new block");
+    Check(load.NeighborIntact(), "the block behind the old table is untouched");
+    Check(load.AllStatesThere(5001), "the first 5,000 states were carried over and the new one stored");
+    Check(load.memory.wild_writes() == 0, "no write left the memory");
+}
+
+void ModSizedStatechart() {
+    // The game's own list rows (4,880 states) and a mod's 3 brands of 70 wheels (71 states each).
+    const uint32_t states = 4880 + 3 * 71;
+    Load unaided;
+    unaided.Run(states, false);
+    Check(!unaided.NeighborIntact(), "with the mod's states the game's table is overrun");
+    Load load;
+    load.Run(states, true);
+    Check(load.NeighborIntact() && load.AllStatesThere(states) && load.grown == 1, "with room made, all states are there and nothing is overrun");
+}
+
+void SeveralMoves() {
+    Load load;
+    load.Run(100000, true);
+    Check(load.grown == 5, "20,000 bytes grow 5 times to hold 100,000 pointers");  // 40k 80k 160k 320k 640k
+    Check(load.last_bytes == 20000u * 32 && load.NeighborIntact() && load.AllStatesThere(100000),
+          "the last block holds every state and the neighbor is intact");
+}
+
+void NotTheLoadersTableIsLeftAlone() {
+    {
+        FakeMemory memory;
+        memory.Write32(kEngine + kEngineTable, 0);
+        memory.Write32(kEngine + kEngineCount, 99999);
+        Check(EnsureRoom(memory, kEngine) == Room::kEnough && memory.allocations() == 0, "no table, nothing done");
+    }
+    {
+        FakeMemory memory;  // a block that is free in the heap's books
+        const uint32_t block = memory.Allocate(64);
+        memory.Write32(block - kHeapHeaderBytes + kHeapHeaderFlags, 0);
+        memory.Write32(kEngine + kEngineTable, block);
+        memory.Write32(kEngine + kEngineCount, 16);
+        Check(EnsureRoom(memory, kEngine) == Room::kEnough && memory.Read32(kEngine + kEngineTable) == block,
+              "a block the heap does not hold in use is not touched");
+    }
+    {
+        FakeMemory memory;  // a count the block cannot hold: not a table of this loader
+        const uint32_t block = memory.Allocate(64);
+        memory.Write32(kEngine + kEngineTable, block);
+        memory.Write32(kEngine + kEngineCount, 1000);
+        Check(EnsureRoom(memory, kEngine) == Room::kEnough && memory.Read32(kEngine + kEngineTable) == block,
+              "a count larger than the block is not acted on");
+    }
+}
+
+void HeapWithoutRoomChangesNothing() {
+    Load load;
+    load.Run(5000, true);
+    load.memory.Refuse(true);
+    uint32_t bytes = 0;
+    const uint32_t table = load.memory.Read32(kEngine + kEngineTable);
+    Check(EnsureRoom(load.memory, kEngine, &bytes) == Room::kNoMemory, "a refused allocation is reported");
+    Check(load.memory.Read32(kEngine + kEngineTable) == table && load.memory.Read32(kEngine + kEngineCount) == 5000 &&
+              load.AllStatesThere(5000),
+          "and the table is as it was");
+}
+
+void Sizes() {
+    Check(GrownBytes(20000, 20004) == 40000, "double");
+    Check(GrownBytes(20000, 90000) == 160000, "doubled until it holds the pointers");
+    Check(GrownBytes(0, 4) == 4, "from nothing");
+}
+
+}  // namespace
+
+int main() {
+    TableGrowsOnlyWhenFull();
+    TheGameAloneOverrunsItsTable();
+    TableGrowsPastTheGamesLimit();
+    ModSizedStatechart();
+    SeveralMoves();
+    NotTheLoadersTableIsLeftAlone();
+    HeapWithoutRoomChangesNothing();
+    Sizes();
+    std::printf("%d checks, %d failed\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}
