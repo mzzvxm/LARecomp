@@ -31,6 +31,7 @@
 #include "frame.h"
 #include "hitch.h"
 #include "mc_engine/core/texture_dump.h"
+#include "mc_engine/modloader/mod_session_setting.h"
 #include "puddle_mask_rules.h"
 #include "resolve.h"
 #include "resolve_memory.h"
@@ -1503,6 +1504,7 @@ void TextureCache::ReloadMods() {
 }
 
 void TextureCache::DumpEntry(const Entry& e, uint64_t hash) {
+  if (!larecomp::mods::Enabled(larecomp::mods::Route::kTextureDump, larecomp::mods::WithoutMods())) return;
   const TextureKey& key = e.key;
   if (!e.ranges[0][1] || !mcla::IsDumpableTextureFormat(xe::TextureFormat(key.format))) {
     return;

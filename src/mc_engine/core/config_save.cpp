@@ -292,6 +292,7 @@ bool SaveCvarsToConfig(const std::filesystem::path& path, const HeldCvars& held,
   gp::Parse(gp::MigrateId(from), &custom_base);
   for (const std::string& name : larecomp::cvar::ListFlags()) {
     if (exclude && exclude(name)) continue;
+    if (name == "play_without_mods") continue;
     // Detailed Logs temporarily overrides this SDK setting; keep the player's file value.
     if (name == "log_level" && larecomp::settings::detailed_logs.Get()) {
       continue;
