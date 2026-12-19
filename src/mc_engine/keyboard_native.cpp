@@ -123,6 +123,15 @@ uint8_t* GuestBase() {
 
 bool HeapPtr(uint32_t ea) { return ea >= 0x40000000u && ea < 0xE0000000u; }
 
+// ReplayMgr at 0x8286EC70 sets bit 3 at +2620 for playback (0x82261E10).
+// Fail closed until the manager pointer is initialized, so startup cannot alter a replay.
+bool ReplayPlayback(uint8_t* base) {
+    if (!base) return true;
+    const uint32_t manager = ReadGuestU32(base, 0x8286EC70);
+    if (!HeapPtr(manager) || !HeapPtr(manager + 2620)) return true;
+    return larecomp::keyboard_steering::ReplayPlaying(base[manager + 2620]);
+}
+
 // ── keys and the mouse: window events -> one latch ──────────────────────
 // Nothing here asks the OS what is pressed (no GetAsyncKeyState, no foreground-window call): the window's key and mouse events fill a
 // larecomp::kbm::KeyLatch on the UI thread, and the input poll reads it once per frame. That is the same on Windows, Linux and the
@@ -1924,9 +1933,6 @@ bool Hook_ControlLabel(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5) {
 
 namespace {
 bool g_overlay_had_keys = false;  // an overlay had the keyboard at the last poll
-bool KeyboardOverlayCapturesInput() {
-    return larecomp::ServerBrowserCapturesInput() || mcla::ui::OverlayWantsKeyboard();
-}
 
 // ── keyboard steering with a ramp (mouse_look_core.h StepSteer) ─────────────────────────────────────────────────────
 // The steering keys are the ones of kb_drive_steer_left / _right (any key of a list counts: A and the left arrow both steer left). Once per input poll the ramp takes a step
@@ -1993,7 +1999,7 @@ void Hook_KeyboardFeed() {
 
     // The keys of this poll, from the window's events (once a poll: the taps since the last one are used up here). While an overlay has the
     // keyboard the game gets none, and what the latch held is let go: the overlay may have swallowed the key-up.
-    const bool overlay = KeyboardOverlayCapturesInput();
+    const bool overlay = larecomp::mouselook::KeyboardFeedOverlay(larecomp::ServerBrowserCapturesInput, mcla::ui::OverlayWantsKeyboard);
     if (overlay && !g_overlay_had_keys) g_keys.ReleaseAll();
     g_overlay_had_keys = overlay;
     const uint64_t release_seq = g_steer_release_seq.load(std::memory_order_acquire);
@@ -2038,6 +2044,7 @@ bool MouseDragButtonHeld() { return g_keys.Held(0x01) || g_keys.Held(0x02); }  /
 static larecomp::keyboard_steering::RateInputs SteeringRateInputs(larecomp::keyboard_steering::RateInputs in) {
     in.pressed = g_steer_pressed.load(std::memory_order_acquire);
     if (!in.pressed) return in;
+    in.replay_playing = ReplayPlayback(GuestBase());
     bool held = false;
     for (size_t word = 0; word < g_steer_binding_bits.size(); ++word) {
         uint64_t bits = g_steer_binding_bits[word].load(std::memory_order_acquire);
@@ -2051,7 +2058,7 @@ static larecomp::keyboard_steering::RateInputs SteeringRateInputs(larecomp::keyb
     in.held = held;
     in.focused = g_steer_gate.Focused();
     in.release_current = g_steer_poll_seq.load(std::memory_order_acquire) == g_steer_release_seq.load(std::memory_order_acquire);
-    in.overlay = KeyboardOverlayCapturesInput();
+    in.overlay = larecomp::mouselook::KeyboardOverlayCapturesInput(larecomp::ServerBrowserCapturesInput, mcla::ui::OverlayWantsKeyboard);
     in.menu = g_screen_menu.load(std::memory_order_relaxed);
     in.keyboard_enabled = larecomp::settings::keyboard_native.Get();
     in.ramp_enabled = larecomp::settings::kb_steer_ramp.Get();
@@ -2121,7 +2128,8 @@ bool MergeStateAxis(uint8_t* p, int16_t value) {
 }  // namespace
 
 KeySteerScope::~KeySteerScope() {
-    const int32_t key = g_steer_gate.Axis(KeyboardOverlayCapturesInput());
+    const int32_t key = larecomp::keyboard_steering::AllowKeyboardAxis(ReplayPlayback(base_))
+        ? g_steer_gate.Axis(larecomp::mouselook::KeyboardOverlayCapturesInput(larecomp::ServerBrowserCapturesInput, mcla::ui::OverlayWantsKeyboard)) : 0;
     int16_t rx = 0, ry = 0;
     const bool drag = larecomp::mouselook::MenuDragAxes(rx, ry);
     if ((key == 0 && !drag) || !base_ || state_ == 0) return;
