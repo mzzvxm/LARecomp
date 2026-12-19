@@ -112,7 +112,7 @@
 //              view position to (u, v, depth) (car_shadow_map.h), texel 3 (texel_m, depth_m, size, the world's shadow filter: mode * 256 + the
 //              sun in sixteenths; mode 0 is the map's own ring, 1 the soft disk, 2 pcss; contact_trace.h "THE FILTER FOLLOWS THE WORLD'S")
 //   slots2.y   the frame number (the noise's shift); 0 while no temporal upscaler runs
-//   slots2.z   flags: bit 24 the skip under the game's own shadow (THE SKIP below); bit 27 a draw that is not the march: the skip's
+//   slots2.z   flags: bit 22 the depth image has this frame's player-car tag; bit 24 the skip under the game's own shadow (THE SKIP below); bit 27 a draw that is not the march: the skip's
 //              block pass, or with bit 26 the statistics picture (THE SKIP below); bits 28 to 30 the car's shadow map (above: a map is
 //              bound, the debug view of its term alone, the vehicle march kept on the pixels it covers); the other bits are not read here
 //   slots2.w   for the legacy skip: the block image's bindless slot (the block pass: the mask's); for Bend: the visibility mask's slot, or no slot while city RT is active
@@ -128,10 +128,9 @@
 //   lin.xyz    the world's up in view space (unit length; zero: no under-a-vehicle term), lin.w how
 //              strongly that term shadows (0 to 1; 0: off, the pass is as it was)
 //              (the contact pass does not read the depth rows lin otherwise holds)
-//   extra.w    the distance in metres from the camera within which the game draws cars into the sun shadow
-//              map (the player's car always, traffic with TRAFFIC SHADOWS: traffic_shadow.h, contact_trace.h UnderCastDistance, at
-//              least 12 m): the under-a-vehicle term leaves out a car whose shell is nearer than that, which has its own shadow,
-//              and keeps the farther ones
+//   extra.w    the stable stand-aside distance in metres: the traffic mode's configured radius, with a floor that
+//              puts the player's full shell inside the zero-weight side of the fade. It does not follow the selector's
+//              per-frame cutoff (contact_pass_rules.h), so the guest decal does not change on row activation.
 //   shape.w, extra.x, extra.z   for the skip only: the block pass's limit, and one over the block image's (the block pass: the
 //                               mask's) width and height
 //
@@ -305,7 +304,10 @@ float UnderProbe(uint depth_slot, float3 p, float2 size, int2 isize, float footp
     return 0.0f;
   }
   const float td = AoLoadLinear(depth_slot, min(int2(uv * size), isize - 1));
-  if (!AoIsVehicle(td)) {
+  // TRAFFIC SHADOWS owns this term. The depth pass marks the player's body
+  // separately so it cannot become a traffic caster when this row turns on.
+  const bool player_depth_tagged = (g_push.slots2.z & kPlayerDepthTaggedFlag) != 0u;
+  if (!CabinUnderVehicleCaster(asuint(td), player_depth_tagged)) {
     return 0.0f;
   }
   const float eps = kUnderEpsFloor + kUnderEpsPixels * footprint_unit * p.z;
@@ -320,6 +322,27 @@ float UnderProbe(uint depth_slot, float3 p, float2 size, int2 isize, float footp
   }
   return weight;
 }
+
+#if defined(AO_CONTACT_DIAGNOSTICS)
+float UnderProbeTags(uint depth_slot, float3 p, float2 size, int2 isize) {
+  if (p.z <= kNearZ) return 0.0f;
+  const float2 uv = float2(0.5f + 0.5f * p.x / (p.z * g_push.lens.x),
+                           0.5f - 0.5f * p.y / (p.z * g_push.lens.y));
+  if (any(uv < 0.0f) || any(uv >= 1.0f)) return 0.0f;
+  const float td = AoLoadLinear(depth_slot, min(int2(uv * size), isize - 1));
+  if (!AoIsVehicle(td)) return 0.0f;
+  const uint bits = asuint(td);
+  const bool player_mark = CabinMarkedDepth(bits);
+  const bool host_mark = (g_push.slots2.z & kPlayerDepthTaggedFlag) != 0u;
+  const float weight = UnderProbe(depth_slot, p, size, isize, 2.0f * g_push.lens.y / size.y,
+                                  g_push.extra.w);
+  // View 15 is single-channel: 0 means no vehicle probe, about 0.2 a marked
+  // player caster excluded by the host flag, about 0.4 a player mark without
+  // the host flag, and about 0.8 an ordinary vehicle caster. The small weight
+  // fraction shows whether this exact probe could contribute to the pass.
+  return (player_mark && host_mark ? 0.2f : player_mark ? 0.4f : 0.8f) + 0.1f * weight;
+}
+#endif
 
 // How much of the ground under a vehicle this pixel is, 0 to 1 (contact_trace.h UnderVehicle). `tc` is the
 // pixel's own level-0 depth (with the vehicle bit), `pc` its view position, `normal` its view-space normal
@@ -617,6 +640,18 @@ float4 main(float4 position : SV_Position) : SV_Target {
   // Raw values for comparing the car map with the car-only sun ray. The contact capture is R16_FLOAT;
   // each view carries one value, and -1 means that its source is unavailable.
   const uint diagnostic = (g_push.slots2.y >> 16) & 15u;
+  if (diagnostic == 8u) {
+    const float3 up = g_push.lin.xyz;
+    const float jitter = kUnderJitterLow + kUnderJitterSpan * 0.5f;
+    const float high = kUnderHeight * kUnderStepHigh * jitter;
+    const float low = kUnderHeight * kUnderStepLow * jitter;
+    const float along = 1.0f / max(dot(to_sun, up), kUnderSunSinMin);
+    const float tag = max(max(UnderProbeTags(depth_slot, pc + up * high, size, isize),
+                              UnderProbeTags(depth_slot, pc + up * low, size, isize)),
+                         max(UnderProbeTags(depth_slot, pc + to_sun * (high * along), size, isize),
+                             UnderProbeTags(depth_slot, pc + to_sun * (low * along), size, isize)));
+    return float4(tag, 0.0f, 0.0f, 0.0f);
+  }
   if (diagnostic != 0u) {
     if (diagnostic == 6u) return float4(facing, 0.0f, 0.0f, 0.0f);
     if (diagnostic == 7u) {
@@ -662,7 +697,8 @@ float4 main(float4 position : SV_Position) : SV_Target {
   // Interleaved gradient noise plus the frame's R2 shift (ao_main_ps): the start of the ray inside
   // its first step.
   const float frame = float(g_push.slots2.y & 1023u);
-  const float noise = frac(AoSpatialNoise1(pixel) + frame * 0.75487766624669f);
+  const float spatial_noise = AoSpatialNoise1(pixel);
+  const float noise = frac(spatial_noise + frame * 0.75487766624669f);
 
   // The ray traced term (THE RAY TRACED TERM above): 1 where the sun's ray from this pixel meets nothing of the car, 0 where it meets a part.
   const bool traced = (flags & kRtContactFlag) != 0u;
@@ -730,7 +766,11 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const bool marked = (g_push.slots.y & kBendFlag) == 0u && AoIsVehicle(tc) && steps > 0u && traced_shadow < kRtUnmarkedShadow;
   // The ground under a vehicle is in its shadow before the ray looks (0 for everything else).
   const bool skip_own_march = CabinCheckMarch(cabin_mode, asuint(tc));
-  float shadow = Under(depth_slot, tc, pc, normal, to_sun, size, isize, footprint_unit, noise);
+  // The under-car probes have no temporal resolve of their own when this pass first becomes active.
+  // Keep their two sample heights on a stable spatial pattern, even while the blocker and map terms
+  // advance their noise for the contact history. Otherwise enabling a vehicle row makes a held car's
+  // ground patch move while that newly created history warms up.
+  float shadow = Under(depth_slot, tc, pc, normal, to_sun, size, isize, footprint_unit, spatial_noise);
   if ((g_push.slots.y & kBendFlag) != 0u) {
     steps = 0u;
     if (!vehicle && g_push.slots2.w != 0xFFFFFFFFu) {

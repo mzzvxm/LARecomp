@@ -452,6 +452,17 @@ void CheckAmbient() {
   Check(contact_only.depth && contact_only.denoise && contact_only.apply && contact_only.contact &&
             !contact_only.occlusion && !contact_only.mip && !contact_only.bounce,
         "contact alone: depth, denoise, apply and the march; no visibility chain, no coarser levels");
+  for (const Level occlusion : {Level::kOff, Level::kHigh, Level::kUltra}) {
+    const AmbientNeeds contact_warmup = ContactWarmup(occlusion);
+    const AmbientNeeds expected = Ambient(occlusion, Level::kHigh, Level::kOff, false);
+    Check(contact_warmup.depth == expected.depth && contact_warmup.mip == expected.mip &&
+              contact_warmup.occlusion == expected.occlusion && contact_warmup.denoise == expected.denoise &&
+              contact_warmup.apply == expected.apply && contact_warmup.contact && !contact_warmup.bounce,
+          "live contact-row warmup prepares the full pipeline group beside the selected AO level");
+  }
+  Check(ContactWarmupWanted(Level::kOff, true) && !ContactWarmupWanted(Level::kHigh, true) &&
+            !ContactWarmupWanted(Level::kOff, false),
+        "only an off contact pass with a prepared shader needs startup warmup");
   Check(!Ambient(Level::kOff, Level::kOff, Level::kUltra, false).any(),
         "the bounce light without the occlusion needs nothing");
   const AmbientNeeds all = Ambient(Level::kUltra, Level::kUltra, Level::kUltra, false);

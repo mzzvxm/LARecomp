@@ -218,7 +218,7 @@ bool DecideAndPublish(State& s, ts::Mode mode, const ts::Limits& limits, uint32_
     const ts::FrameStats& f = s.selector.last();
     if (f.frame != s.published_frame) {
         s.published_frame = f.frame;
-        ts::Publish(f.cutoff, ts::NowNs());  // the contact pass's screen-space term stands aside within it
+        ts::Publish(f.cutoff, ts::NowNs());  // expose the selected cutoff for diagnostics; contact uses the configured radius
         MaybeLog(s, limits);
     }
     return cast;
