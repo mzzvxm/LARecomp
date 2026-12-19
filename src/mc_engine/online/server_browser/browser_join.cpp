@@ -104,6 +104,7 @@ PauseGate g_pause_gate;  // what the join does about an open pause menu (browser
 // pause menu the way the player does, so its BACK and ESC reach nothing and the game stays in the pause world for good. Once the
 // game's error box is gone (when it shows one) the join does what PM_Continue does (sub_8265F428: goto HudPlayerList), back to free roam.
 bool g_left_free_roam = false;     // the goto into the net menu was made from free roam for this join
+std::string g_relay_to;            // the relay still to move to, empty once asked for
 bool g_recover_pending = false;    // a failed join is waiting to put the game back in free roam
 bool g_recover_wait_box = false;   // the failure is the game's own error box (the room is gone): the player closes it first
 int g_recover_tries = 0;
@@ -526,14 +527,21 @@ void TickServerBrowserJoin() {
         }
         g_phase = JoinPhase::kGoingOnline;
         g_phase_deadline = now + kOnlineWait;
-        if (!SystemLinkOnlineConnected() && SystemLinkOnlinePending() <= 0) SystemLinkOnlineRequest(true);
+        g_relay_to = req.relay;
+        if (g_relay_to.empty() && !SystemLinkOnlineConnected() && SystemLinkOnlinePending() <= 0)
+            SystemLinkOnlineRequest(true);
     }
 
     if (g_recover_pending && !fresh) RecoverToFreeRoam();
 
     switch (g_phase) {
     case JoinPhase::kGoingOnline:
-        if (SystemLinkOnlinePending() == 0 && SystemLinkOnlineConnected()) {
+        if (!g_relay_to.empty()) {
+            if (SystemLinkRelayRequest(g_relay_to))
+                g_relay_to.clear();
+            else if (now > g_phase_deadline)
+                Finish(JoinPhase::kFailed, reason::kOnlineFailed, "Could not change servers");
+        } else if (SystemLinkOnlinePending() == 0 && SystemLinkOnlineConnected()) {
             g_phase = JoinPhase::kStarting;
             g_start_step = 0;
             g_phase_deadline = now + kWorldWait;
