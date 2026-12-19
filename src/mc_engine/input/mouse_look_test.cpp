@@ -468,7 +468,7 @@ void TestSteerRamp() {
     CHECK(Near(p.rise_s, 0.20, 1e-6) && Near(p.return_s, 0.25, 1e-6));
     p.rise_s = 0.40f;  // Exercise a user-selected rise as well as the default.
 
-    // The documented defaults, at the frame rates a PC runs: full lock in 0.4 s, half of it in 0.2 s, linear.
+    // A selected 0.4 s rise reaches half lock in 0.2 s at common frame rates.
     for (float dt : {1.0f / 30.0f, 1.0f / 60.0f, 1.0f / 144.0f, 1.0f / 240.0f}) {
         CHECK(Near(Run(0.0f, +1, 0.2f, dt, p), 0.5, 0.02));
         CHECK(Near(Run(0.0f, -1, 0.2f, dt, p), -0.5, 0.02));
@@ -625,6 +625,24 @@ void TestSteerGateBehavior() {
     CHECK(gate.Advance(1, .01f, p, true, false, false).value < .06f);
 }
 
+void TestSteerSettingDefault() {
+    std::string here = __FILE__;
+    const auto slash = here.find_last_of("/\\");
+    here = slash == std::string::npos ? "" : here.substr(0, slash + 1);
+    std::ifstream setting(here + "../../settings/generated/settings_input_keyboard_driving.h");
+    std::stringstream contents;
+    contents << setting.rdbuf();
+    const auto row = contents.str();
+    const std::string prefix = "REX_SETTING(f64, kb_steer_rise, ";
+    const auto pos = row.find(prefix);
+    CHECK(bool(setting) && pos != std::string::npos);
+    if (pos != std::string::npos) CHECK(Near(std::stod(row.substr(pos + prefix.size())), SteerParams{}.rise_s, 1e-6));
+    std::ifstream exposure(here + "../../../tools/settings_exposure.toml");
+    std::stringstream text;
+    text << exposure.rdbuf();
+    CHECK(bool(exposure) && text.str().find("0.20 s to full lock") != std::string::npos);
+}
+
 }  // namespace
 
 int main() {
@@ -639,6 +657,7 @@ int main() {
     TestSteerAxis();
     TestSteerFeedWiring();
     TestSteerGateBehavior();
+    TestSteerSettingDefault();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

@@ -648,7 +648,7 @@ void TestJudging() {
     CHECK(JudgeList(true, 3, -1, false, 0) == Verdict::Ok);
     CHECK(JudgeList(true, 11, 4, true, 5) == Verdict::Ok);
     CHECK(JudgeList(false, 3, 0, false, 0) == Verdict::NotActive);  // another tab's list: not drawn
-    CHECK(JudgeList(true, 0, 0, false, 0) == Verdict::BadCount);    // the half word of a pause page (the first run's reason)
+    CHECK(JudgeList(true, 0, 0, false, 0) == Verdict::BadCount);    // a pause page's half word is not its row count
     CHECK(JudgeList(true, -1, 0, false, 0) == Verdict::BadCount);   // no source to count
     CHECK(JudgeList(true, 65, 0, false, 0) == Verdict::BadCount);
     CHECK(JudgeList(true, 64, 63, false, 0) == Verdict::Ok);
@@ -658,7 +658,7 @@ void TestJudging() {
     CHECK(JudgeList(true, 3, 1, true, -1) == Verdict::BadScroll);
     CHECK(JudgeList(true, 3, 1, false, 99) == Verdict::Ok);  // a scroll that is not used is not looked at
 
-    // A UIMenu: the rows it counts, never the cap (it was still answering), never none (the garage's second menu in the first run).
+    // A UIMenu uses the rows it counts, not its capacity.
     CHECK(JudgeUiMenu(4, 0, 32) == Verdict::Ok);
     CHECK(JudgeUiMenu(4, -1, 32) == Verdict::Ok);
     CHECK(JudgeUiMenu(0, -1, 32) == Verdict::BadCount);
@@ -765,8 +765,8 @@ void TestCardFixtures() {
     CHECK(HitRow(hub, 170, 346) == -1);
 }
 
-void TestCardClicksOfTheRun() {
-    // The clicks and hovers of the run, at the stage points the log gave, on the UPSCALING page (value rows).
+void TestCardClicks() {
+    // Clicks and hovers at measured stage points on the UPSCALING page (value rows).
     const Layout ups = PageLayout(6, 106.9f, 367.7f, true);
     // "left click at window (922, 675) = stage (409.8, 300.0): row -1 -> none": the description line above row 0 still does nothing.
     CHECK(HitRow(ups, 409.8f, 300.0f) == -1);
@@ -789,7 +789,7 @@ void TestCardClicksOfTheRun() {
         // A row that is not a value row is all label, wherever it is clicked.
         CHECK(ZoneOf(ups, *row1, 398.7f, false) == Zone::Label);
     }
-    // "(1832, 1126) = stage (814.2, 500.4)": far right of the card: none (the first runs read it as the row under 500 and still said -1).
+    // "(1832, 1126) = stage (814.2, 500.4)": far right of the card: none.
     CHECK(HitRow(ups, 814.2f, 500.4f) == -1);
     // The measured hover over the page's rows (pointer x 200, row y 369 = row 1, 421 = row 3, 469 = row 5): "hover: row 4 (was 0)" and "row 5 (was 4)" in the log were rows 1 and 3.
     CHECK(HitRow(ups, 200, 369) == 1);
@@ -870,8 +870,7 @@ void TestClickPlaces() {
     const HudRect hud = HudOf(l.frame, l.ui_fraction, l.ui_height_fraction);
     const Layout pause = PageLayout(3, 78.9f, 344.7f, false);  // the pause menu's first page: CONTINUE, GO TO GARAGE, SAVE GAME
 
-    // The run's sequence (log lines 2681-2692): the pad hid the pointer, the mouse moved to (742, 821) and (765, 821) = stage (330, 365) / (340, 365) with the pointer shown in between,
-    // 2.2 s went by (the measured picture holds 1.5 s) and the left button went down at (765, 821). Something put the desktop cursor's place into SDL's position meanwhile.
+    // The pad hid the pointer, then the mouse moved to (742, 821) and (765, 821), with the pointer shown in between. A later click used that position even when SDL's position had changed.
     {
         FakeStack s;
         s.HidePointer();
@@ -890,7 +889,7 @@ void TestClickPlaces() {
         CHECK(HitRow(pause, sx, sy) == 1);
         const ClickPlan plan = PlanLeftClick(true, HitRow(pause, sx, sy), Zone::Label, false);
         CHECK(plan.act == Act::Accept && plan.row == 1);
-        // The stale place of the run: far right of the card, row -1, "none": what the click did before.
+        // The stale place is far right of the card, outside any row.
         float ox, oy;
         WindowToStage(hud, float(s.event_x), float(s.event_y), &ox, &oy);
         CHECK(Near(ox, 814.2, 0.1) && Near(oy, 500.4, 0.1));
@@ -1198,8 +1197,7 @@ void TestHookMessage() {
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // The game thread must not touch ImGui. menu_mouse.cpp's Tick runs on the game thread (the UI update hook), and ImGui belongs to the UI thread: the 0.11 UI system makes its context current only while it
-// builds a frame and sets it back to null after, so `ImGui::GetCurrentContext() && ImGui::GetIO().WantCaptureMouse` in Tick faulted at 0xd0 (GImGui went null between the two calls; v0.11 boot run
-// 2026-11-19). The flag for any thread is mcla::ui::OverlayWantsMouse() (imgui_theme.h). This scans a source text for ImGui calls outside comments.
+// builds a frame and sets it back to null after, so a context check followed by GetIO() can race. Use mcla::ui::OverlayWantsMouse() (imgui_theme.h) on any thread.
 int CountImGuiUses(const std::string& source) {
     int count = 0;
     std::istringstream lines(source);
@@ -1278,7 +1276,7 @@ int main() {
     TestJudging();
     TestModelLayout();
     TestCardFixtures();
-    TestCardClicksOfTheRun();
+    TestCardClicks();
     TestCardShape();
     TestClickPlaces();
     TestLayoutTrust();
