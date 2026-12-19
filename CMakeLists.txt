@@ -372,6 +372,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/modloader/placement_repair.cpp
     src/mc_engine/modloader/texture.cpp
     src/mc_engine/modloader/content_merge.cpp
+    src/mc_engine/modloader/gtr_lists.cpp
     src/mc_engine/modloader/gtr_restore.cpp
     src/mc_engine/modloader/dlc_content.cpp
     src/mc_engine/modloader/modloader.cpp
@@ -613,6 +614,13 @@ add_executable(larecomp_content_merge_test EXCLUDE_FROM_ALL
     src/mc_engine/modloader/content_merge.cpp)
 target_include_directories(larecomp_content_merge_test PRIVATE src/mc_engine/modloader)
 target_compile_features(larecomp_content_merge_test PRIVATE cxx_std_23)
+# The lists the restored GT-R is added to (src/mc_engine/modloader/gtr_lists.h: the roster and the numbered sample lists the game reads) have a check that needs no game:
+#   cmake --build <build dir> --target larecomp_gtr_lists_test, then run <build dir>/larecomp_gtr_lists_test (exit 0 = passed).
+add_executable(larecomp_gtr_lists_test EXCLUDE_FROM_ALL
+    src/mc_engine/modloader/gtr_lists_test.cpp
+    src/mc_engine/modloader/gtr_lists.cpp)
+target_include_directories(larecomp_gtr_lists_test PRIVATE src/mc_engine/modloader)
+target_compile_features(larecomp_gtr_lists_test PRIVATE cxx_std_23)
 # The guard of the game's bound-node test (src/mc_engine/hooks/bound_node_guard.h: which nodes it must not read) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_bound_node_guard_test, then run <build dir>/larecomp_bound_node_guard_test (exit 0 = passed).
 add_executable(larecomp_bound_node_guard_test EXCLUDE_FROM_ALL
