@@ -39,5 +39,7 @@ void MenuMouseTick(uint8_t* base);
 // The pointer belongs on screen: a menu is up, the mouse is the device in use, the window has the focus and the setting is on. cursor_hide.cpp keeps the pointer visible while it is
 // true. Any thread.
 bool MenuMouseWantsPointer();
+// True only after a held mouse button has crossed the menu drag threshold.
+bool MenuMouseDragging();
 
 }  // namespace larecomp

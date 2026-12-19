@@ -157,12 +157,17 @@ std::atomic<uint64_t> g_click_pos{0};    // where the last left click was: its o
 std::atomic<uint64_t> g_click_event_pos{0};  // the place the window layer put on the same button-down event (SDL's last pointer position: not necessarily where the click was)
 std::atomic<bool> g_click_from_message{false};  // g_click_pos came from the click's own message
 std::atomic<uint64_t> g_motion_pos{0};   // the pointer at the last MOTION event
-std::atomic<uint32_t> g_left_downs{0};   // button-down counts
+std::atomic<uint32_t> g_left_downs{0};   // completed clicks
 std::atomic<uint32_t> g_right_downs{0};
 std::atomic<uint32_t> g_back_downs{0};   // the back button (X1)
 std::atomic<int32_t> g_wheel_units{0};
 std::atomic<bool> g_listener_attached{false};
 std::atomic<bool> g_wants_pointer{false};
+std::atomic<bool> g_dragging{false};
+std::atomic<bool> g_holding{false};
+std::atomic<uint64_t> g_press_seq{0};
+std::mutex g_gesture_mutex;
+mm::ButtonGestures g_gestures;
 
 uint64_t Pack(int32_t x, int32_t y) { return (uint64_t(uint32_t(x)) << 32) | uint32_t(y); }
 void Unpack(uint64_t v, int32_t* x, int32_t* y) {
@@ -294,7 +299,12 @@ void OnInput(rex::InputEvent& e) {
         case Type::kMotion:
             g_pos.store(Pack(ex, ey), std::memory_order_relaxed);
             g_motion_pos.store(Pack(ex, ey), std::memory_order_relaxed);
-            g_move_seq.fetch_add(1, std::memory_order_relaxed);
+            {
+                std::lock_guard<std::mutex> lock(g_gesture_mutex);
+                g_gestures.Move(ex, ey);
+                g_dragging.store(g_gestures.Dragging(), std::memory_order_relaxed);
+                if (!g_gestures.Holding()) g_move_seq.fetch_add(1, std::memory_order_relaxed);
+            }
             break;
         case Type::kButtonDown: {
             const mm::Button button = ButtonOfEvent(e.button);
@@ -306,17 +316,44 @@ void OnInput(rex::InputEvent& e) {
                 pick = g_places.TakeEvent(button, ex, ey, NowMs());
             }
             g_pos.store(Pack(pick.x, pick.y), std::memory_order_relaxed);
+            {
+                std::lock_guard<std::mutex> lock(g_gesture_mutex);
+                // Motion events use the event's coordinates, which may differ from the message's click position.
+                g_gestures.Down(button, ex, ey);
+                g_holding.store(g_gestures.Holding(), std::memory_order_relaxed);
+                if (button == mm::Button::Left || button == mm::Button::Right) g_press_seq.fetch_add(1, std::memory_order_relaxed);
+            }
             switch (button) {
                 case mm::Button::Left:
                     g_click_pos.store(Pack(pick.x, pick.y), std::memory_order_relaxed);
                     g_click_event_pos.store(Pack(ex, ey), std::memory_order_relaxed);
                     g_click_from_message.store(pick.from_message, std::memory_order_relaxed);
-                    g_left_downs.fetch_add(1, std::memory_order_release);
                     break;
-                case mm::Button::Right: g_right_downs.fetch_add(1, std::memory_order_relaxed); break;
                 case mm::Button::Back: g_back_downs.fetch_add(1, std::memory_order_relaxed); break;
                 default: break;
             }
+            break;
+        }
+        case Type::kButtonUp: {
+            const mm::Button button = ButtonOfEvent(e.button);
+            mm::GestureEnd result;
+            {
+                std::lock_guard<std::mutex> lock(g_gesture_mutex);
+                result = g_gestures.Up(button);
+                g_dragging.store(g_gestures.Dragging(), std::memory_order_relaxed);
+                g_holding.store(g_gestures.Holding(), std::memory_order_relaxed);
+            }
+            if (result == mm::GestureEnd::Click) {
+                if (button == mm::Button::Left) g_left_downs.fetch_add(1, std::memory_order_release);
+                if (button == mm::Button::Right) g_right_downs.fetch_add(1, std::memory_order_relaxed);
+            }
+            break;
+        }
+        case Type::kFocusLost: {
+            std::lock_guard<std::mutex> lock(g_gesture_mutex);
+            g_gestures.Cancel();
+            g_dragging.store(false, std::memory_order_relaxed);
+            g_holding.store(false, std::memory_order_relaxed);
             break;
         }
         case Type::kWheel: {
@@ -393,6 +430,7 @@ struct MenuView {
 struct State {
     uint64_t tick = 0;
     uint64_t last_move_seq = 0;
+    uint64_t last_press_seq = 0;
     uint32_t last_left = 0, last_right = 0, last_back = 0;
     mm::WheelAccum wheel{int(kScrollPerDetent), 6};
     mm::PressPacer pacer{2};
@@ -1542,8 +1580,15 @@ void Tick(uint8_t* b) {
 
     // The events since the last tick.
     const uint64_t move_seq = g_move_seq.load(std::memory_order_relaxed);
-    const bool moved = move_seq != s.last_move_seq;
+    const uint64_t press_seq = g_press_seq.load(std::memory_order_relaxed);
+    const bool pressed = press_seq != s.last_press_seq;
+    const bool moved = move_seq != s.last_move_seq && !pressed && !g_holding.load(std::memory_order_relaxed);
     s.last_move_seq = move_seq;
+    s.last_press_seq = press_seq;
+    if (pressed && !s.pending.active) {
+        s.walk_target = -1;
+        s.walk.Reset();
+    }
     const uint32_t lefts = g_left_downs.load(std::memory_order_acquire);
     const uint32_t rights = g_right_downs.load(std::memory_order_relaxed);
     const uint32_t backs = g_back_downs.load(std::memory_order_relaxed);
@@ -1561,6 +1606,12 @@ void Tick(uint8_t* b) {
     // The theme keeper publishes the flag once a frame for any thread, the same one keyboard_native and cursor_hide read.
     // (The Director panel's pointer is the panel's everywhere in the picture while it shows: a click on the ground is not a click on a menu.)
     const bool over_overlay = mcla::ui::SettingsOpen() || mcla::ui::PointerHeldByPanel() || mcla::ui::OverlayWantsMouse();
+    if (over_overlay || !ui->IsFocused()) {
+        std::lock_guard<std::mutex> lock(g_gesture_mutex);
+        g_gestures.Cancel();
+        g_dragging.store(false, std::memory_order_relaxed);
+        g_holding.store(false, std::memory_order_relaxed);
+    }
     // A menu screen of the game's: the game is entered, a menu or a movie that is not the road's is up; not the phone, not the full map (it has its own mouse).
     const bool menu_up = larecomp::keyboard::GameEntered() && larecomp::keyboard::MenuScreenUp() && !larecomp::keyboard::PhoneScreenUp() && !MapMouseWantsPointer();
 
@@ -1727,6 +1778,7 @@ void Tick(uint8_t* b) {
 }  // namespace
 
 bool MenuMouseWantsPointer() { return g_wants_pointer.load(std::memory_order_relaxed); }
+bool MenuMouseDragging() { return g_dragging.load(std::memory_order_relaxed); }
 
 void MenuMouseTick(uint8_t* base) {
     if (!base) return;
@@ -1742,6 +1794,7 @@ void MenuMouseTick(uint8_t* base) {
 namespace larecomp {
 void MenuMouseTick(uint8_t*) {}
 bool MenuMouseWantsPointer() { return false; }
+bool MenuMouseDragging() { return false; }
 }  // namespace larecomp
 
 #endif  // REXGLUE_HAS_XEO3_TARGET

@@ -18,6 +18,7 @@
 #include "mc_engine/keyboard_native.h"
 #include "mc_engine/core/logging.h"
 #include "map_mouse.h"
+#include "menu_mouse.h"
 #include "mc_engine/sdk_access.h"
 #include "mc_engine/online/server_browser/browser_ui.h"
 #include "mc_engine/ui/imgui_theme.h"
@@ -97,7 +98,8 @@ void Tick() {
     f.menu = larecomp::keyboard::MenuScreenUp();
     f.phone = larecomp::keyboard::PhoneScreenUp();
     f.map = MapMouseWantsPointer();
-    f.drag = larecomp::settings::mouse_menu_drag.Get() && larecomp::keyboard::MouseDragButtonHeld() && (f.menu || !f.driving);
+    f.drag = larecomp::settings::mouse_menu_drag.Get() && larecomp::MenuMouseDragging() &&
+             larecomp::keyboard::MouseDragButtonHeld() && (f.menu || !f.driving);
   }
   const bool want = g_gate.Step(f, now);
   const bool drag = want && g_gate.why() == Why::Drag;

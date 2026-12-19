@@ -767,6 +767,41 @@ inline Act StepPending(PendingClick& p, int selected, bool* done) {
 // (menu_mouse.cpp, a WH_GETMESSAGE hook on the UI thread: it sees the message before SDL does; SDL_SetWindowsMessageHook did not work, the exe has its own copy of SDL) notes the position of every button-down message, and the button-down event the listener gets
 // afterwards takes the oldest note of that button that is still fresh. No fresh note (a platform with no message hook, raw mouse input, a hook another part took over): the event's own place.
 enum class Button : uint8_t { Left, Right, Back, Other };
+
+enum class GestureEnd : uint8_t { None, Click, Drag };
+
+// Four physical pixels distinguish a deliberate drag from small hand motion on a click.
+// This is one threshold for both buttons and both axes, measured from the press position.
+class ButtonGestures {
+public:
+    void Down(Button button, int32_t x, int32_t y) {
+        const int i = Index(button);
+        if (i >= 0 && !state_[i].down) state_[i] = State{x, y, true, false};
+    }
+    void Move(int32_t x, int32_t y) {
+        for (auto& s : state_) {
+            if (!s.down || s.drag) continue;
+            const int64_t dx = int64_t(x) - s.x, dy = int64_t(y) - s.y;
+            if (dx <= -4 || dx >= 4 || dy <= -4 || dy >= 4 || dx * dx + dy * dy >= 16) s.drag = true;
+        }
+    }
+    GestureEnd Up(Button button) {
+        const int i = Index(button);
+        if (i < 0 || !state_[i].down) return GestureEnd::None;
+        const GestureEnd result = state_[i].drag ? GestureEnd::Drag : GestureEnd::Click;
+        state_[i] = State{};
+        return result;
+    }
+    bool Dragging() const { return state_[0].drag || state_[1].drag; }
+    bool Holding() const { return state_[0].down || state_[1].down; }
+    void Cancel() { state_[0] = State{}; state_[1] = State{}; }
+
+private:
+    struct State { int32_t x = 0, y = 0; bool down = false, drag = false; };
+    static int Index(Button b) { return b == Button::Left ? 0 : b == Button::Right ? 1 : -1; }
+    State state_[2];
+};
+
 inline constexpr int kButtonCount = 4;
 inline constexpr int kClickNotes = 4;                   // button-down messages kept per button until their events arrive (a double click is two)
 inline constexpr uint64_t kClickNoteMaxAgeMs = 250;     // the message and its event are handled within one pump of the UI thread; a note older than this belongs to an event that never came
