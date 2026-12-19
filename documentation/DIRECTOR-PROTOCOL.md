@@ -131,7 +131,7 @@ The file is written atomically, the Director recognises its own write (no reload
 | Command | Args -> result |
 |---|---|
 | `camera.get` | `{}` -> `{mode, rig, pose:{pos, yaw, pitch, roll, fov}, rows:{right, up, back}, near, far, aspect, valid}`. `mode`: `scene` (the scene's camera is the picture's), `freecam`, `game`. |
-| `camera.rig` | `{rig}` -> `{rig}`. Selects a gameplay camera and replies after the camera system reports it. 0 is bumper, 1 is cockpit, and 2 to 4 are chase cameras. |
+| `camera.rig` | `{rig}` -> `{rig}`. Selects a gameplay camera and replies after the camera system reports it. 0 is bumper, 1 is cockpit, and 2 to 4 are chase cameras. A different rig is refused while the scene holds the world; play the scene to change rigs. |
 | `camera.set` | `{pos?, yaw?, pitch?, roll?, fov?}` (or the same inside `pose`) -> `{mode:"freecam", pose}`. The free camera is placed there (no key is written); fields left out stay. `no_world` when no city is loaded (the title screen, a menu, a loading screen): the pose would never be applied. |
 | `camera.look_at` | `{target, from?, fov?}` -> same. `target`: a target; `from`: where to stand (default: where the camera is). |
 | `camera.mode` | `{mode:"scene"\|"freecam"\|"game"}` -> `{mode}`. `game` leaves the picture to the game's own camera. |
@@ -168,7 +168,7 @@ Always `{ok, result|error}`; `query.ground` says `not streamed` where the world 
 | `shot.schedule` | `{times:[...], dir}` -> `{count, dir}`. Stills during one play-through at the fixed step. Times must round to distinct milliseconds for PNG names and select distinct updates. A collision returns `bad_args` before any still is queued. The schedule plays the scene if paused and emits `shot.done` for each still. Without a fixed step it returns `not_ready`. `{times:[]}` cancels. |
 | `take.render` | `{fps, sink?, name?, from?, to?, presets?, reuse_start?}` -> `{name, fps, sink, from, to, presets?}`. Starts a take from `from` to `to` (default the whole scene). Emits `take.progress` and `take.done`. See [graphics presets](#graphics-presets) for per-preset outputs. |
 | `take.status` | `{}` -> `{active, name, folder, fps, frames, state, error?, last}` |
-| `capture.rig_guard` | `{rig}` -> `{rig}`. Require the native camera rig on every captured frame; a mismatch fails the capture. Set it before capture starts; `-1` clears it, and unloading the scene clears it. |
+| `capture.rig_guard` | `{rig}` -> `{rig}`. Require the native camera rig on every captured frame; a mismatch fails the capture. Set it before the first capture in the scene; `-1` clears it, and unloading the scene clears it. |
 
 To reuse a staged scene's first play-through, send `scene.load` with `hold:true` and `wait:"settled"`, then send `take.render` with `reuse_start:true`. The take reuses a running scene held at zero with no freeze, seek or pending step. Other takes and preset passes restart the scene before the readiness checks.
 
