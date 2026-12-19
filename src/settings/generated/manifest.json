@@ -849,6 +849,18 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_ao_gbuffer_agree": {
+  "type": "f64",
+  "default": "0.7",
+  "category": "MCLA/GPU",
+  "help": "\"Diagnostic (G-buffer normals): how close the G-buffer's surface normal must be to the one the depth gives before the ambient occlusion, the contact shadows and the bounce light keep it, as the cosine of the angle between them: 0.7 is 45.6 degrees, 1 keeps only a normal that is the depth's, -1 keeps every normal the G-buffer has (the choice as it was before the check, which shows the glass of a shop front and of a car black in the pause menu and the photo mode). It applies where the frame takes the G-buffer's normal: always in the pause menu, the photo mode and the garage, and in the game view only while mcla_gpu_ao_gbuffer_normals is on. Live.\"",
+  "traits": [
+   "rex::kDebugOnly",
+   "rex::Range{-1.0, 1.0}"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_ao_gbuffer_normals": {
   "type": "bool",
   "default": "false",

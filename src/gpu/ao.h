@@ -1120,6 +1120,7 @@ class AmbientOcclusion {
     uint32_t ao_slot = 0;          // the image the occlusion's, the bounce light's passes read (traced size)
     uint32_t contact_slot = 0;     // the contact march's and its filter's
     uint32_t apply_slot = 0;       // the apply pass's (0 where no image has the picture's size)
+    float agree_cos = ao_gbuffer::kAgreeCos;  // the cosine a plane normal must have with the depth's to be kept (hlsl/ao_gbuffer_normal.hlsli AoGbAgrees)
   };
   // Decides the frame's use of the plane from the G-buffer's frame, the setting and the camera, and makes the shader and the pipeline's background build ready (a frame never waits for
   // a compile): the reason when not (ao_gbuffer.h Why; kUsed with `out->on` set otherwise). Logs a change of reason.
