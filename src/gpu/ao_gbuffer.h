@@ -42,6 +42,9 @@ namespace gb = mcla::gpu::gbuffer;
 // The least cosine between a G-buffer normal and the direction to the camera that is taken, and the cosine a normal below 0.05 is moved to.
 inline constexpr float kRejectFacing = -0.25f;
 inline constexpr float kMinFacing = 0.05f;
+// The least cosine between a G-buffer normal and the depth's own normal at a pixel for the G-buffer's to be taken (45.6 degrees): under it the plane's texel is the normal of another
+// surface (a blended pane that writes depth leaves the normal of what is behind it) and the pixel takes the depth's, as the game view always has.
+inline constexpr float kAgreeCos = 0.7f;
 
 // The camera's rotation of the frame, to be taken from the vertex constants (this frame's own view inverse) or from the last frame's camera; where the two are not the same and the
 // vertex constants are not known to hold the camera (ao.cpp vs_pose_trusted_), the frame cannot tell a turn from a constant that is not the camera, and the frame takes no G-buffer
@@ -238,6 +241,20 @@ inline Pick PickViewNormal(gb::Vec2 rt1, gb::Vec3 pc, const Rows& rows) {
   pick.taken = true;
   pick.normal = n;
   return pick;
+}
+
+// Whether a pick is the surface the depth is of (the twin of AoGbAgrees): a NaN disagrees.
+inline bool NormalsAgree(gb::Vec3 gb_normal, gb::Vec3 depth_normal) { return gb::Dot(gb_normal, depth_normal) >= kAgreeCos; }
+
+// The normal the normal pass (hlsl/ao_normal_ps.hlsl) gives a pixel: RT1's where the texel has a normal that faces the camera and agrees with `depth_normal`, else the depth's.
+// `from_plane` (optional) says which.
+inline gb::Vec3 ChooseViewNormal(gb::Vec2 rt1, gb::Vec3 pc, const Rows& rows, gb::Vec3 depth_normal, bool* from_plane = nullptr) {
+  const Pick pick = PickViewNormal(rt1, pc, rows);
+  const bool take = pick.taken && NormalsAgree(pick.normal, depth_normal);
+  if (from_plane) {
+    *from_plane = take;
+  }
+  return take ? pick.normal : depth_normal;
 }
 
 // ---------------------------------------------------------------------------
