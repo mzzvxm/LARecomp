@@ -45,6 +45,11 @@ inline float ClampSunScale(double scale) { return float(std::clamp(scale, double
 constexpr float SigmaSampleShift(float raster_shift, uint32_t render_size, uint32_t grid_size) {
   return render_size ? -raster_shift * float(grid_size) / float(render_size) : 0.0f;
 }
+// What the push block carries for it: the shift on x and on y, in the traced grid's pixels (the fourth words of the push's bounds), for every frame.
+inline void FillSampleShift(const float (&raster_shift)[2], const uint32_t (&render_size)[2], uint32_t width, uint32_t height, float& x, float& y) {
+  x = SigmaSampleShift(raster_shift[0], render_size[0], width);
+  y = SigmaSampleShift(raster_shift[1], render_size[1], height);
+}
 // A surface whose cosine to the sun is below this is left to the lit shader's own N.L (as the contact march's kSunFacingLow): the pass writes "open" there.
 inline constexpr float kSunFacingLow = 0.03f;
 
@@ -180,6 +185,7 @@ inline constexpr uint32_t kFlagSelective = 1u << 11;
 inline constexpr uint32_t kFlagBounds = 1u << 10;
 inline constexpr uint32_t kFlagCarImage = 1u << 8;   // the car ray traced image's slot is in noise.w: the result is the darker of the two
 inline constexpr uint32_t kFlagAlphaRefShift = 12;   // bits 12-19: the alpha reference of the exact mode, unorm8
+inline constexpr uint32_t kFlagPaneBox = 1u << 21;   // the camera is outside the player's car and its box is in the push (its own box: city_rt_pane_rules.h FillPush): its cabin behind a window is not traced
 inline constexpr uint32_t kFlagAlphaStats = 1u << 28;  // the exact alpha's statistics into the counters, and its picture as the g channel (mcla_gpu_city_rt_alpha_view)
 inline constexpr uint32_t kFlagCheck = 1u << 30;     // the check: primary rays against the depth image, statistics into the counters (mcla_gpu_city_rt_check)
 inline constexpr uint32_t kFlagView = 1u << 29;      // the traced value as the picture's g, b = the sector's colour code of the hit (debug)
@@ -215,7 +221,6 @@ inline constexpr uint32_t kStatWords = 40;
 inline constexpr uint32_t kHistogramBins = 16;
 inline constexpr float kHistogramStep = 0.005f;
 inline constexpr float kCheckTMin = 0.01f;
-
 
 // The exact alpha's picture (kFlagAlphaStats): the g channel says which way the pixel's rays went through the cut-outs, instead of the visibility.
 inline constexpr uint32_t kPathCandidate = 1;  // some ray of the pixel met a cut-out candidate

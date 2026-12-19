@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <regex>
 #include <sstream>
@@ -346,6 +347,13 @@ int main(int argc, char** argv) {
                 Near(HlslNumber(glass_hlsli, "kGlassDepthSlackRel"), double(cg::kDepthSlackRel), 1e-6) && Near(HlslNumber(glass_hlsli, "kGlassFarDepth"), double(cg::kFarDepth), 1e-6) &&
                 Near(HlslNumber(glass_hlsli, "kGlassCapUnits"), double(cg::kCapUnits), 1e-6),
             "hlsl/car_rt_refl_glass.hlsli: the numbers are the rules' (F0, power, cap, slack, far, 64)");
+      {
+        // the primary ray's start: the shader's literal is the header's kPrimaryTMin (hlsl/city_rt_pane.hlsli takes it too)
+        const std::string key = "primary.TMin = ";
+        const size_t at = glass_hlsli.find(key);
+        Check(at != std::string::npos && Near(std::strtod(glass_hlsli.c_str() + at + key.size(), nullptr), double(cg::kPrimaryTMin), 1e-9) && cg::kPrimaryTMin == 0.001f,
+              "hlsl/car_rt_refl_glass.hlsli: the primary ray starts at kPrimaryTMin");
+      }
       Check(Has(glass_hlsli, "return min(kGlassF0 + (1.0 - kGlassF0) * pow(saturate(1.0 - nv), kGlassPower), kGlassMaxFresnel);"), "hlsl/car_rt_refl_glass.hlsli: the Fresnel is Schlick's, capped");
       Check(Has(glass_hlsli, "primary.TMax = min(depth * (1.0 + kGlassDepthSlackRel) + kGlassDepthSlack, kGlassFarDepth);") && Has(glass_hlsli, "TraceRayInline(gCarRtTlas, RAY_FLAG_NONE, g_push.slots.z, primary)"),
             "hlsl/car_rt_refl_glass.hlsli: the primary ray is cast as far as PrimaryReach says, with the push's mask (the host gives it the glass bit)");

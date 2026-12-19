@@ -40,6 +40,7 @@
 #define CAR_RT_SPACE 2
 #include "car_rt_common.hlsli"
 #include "cabin_shadow_rules.hlsli"
+#include "city_rt_pane.hlsli"
 #include "rt_ray_bounds.hlsli"
 #if CITY_RT_SIGMA
 #include "nrd_sigma_limits.hlsli"
@@ -86,6 +87,10 @@ struct CityRtShadowPush
     float4 bounds_min;
     float4 bounds_max;
     float4 light;
+    // The player's car's own box in view space, used where kFlagPaneBox is set (the camera is outside the car and its box is known: city_rt_pane_rules.h FillPush): car_centre xyz the centre and w
+    // the half size along the box's first axis; car_frame x and y the bits of the half sizes along the other two, z and w the quaternion that turns the box's axes into view space, two signed 16 bit pairs
+    float4 car_centre;
+    uint4 car_frame;
 };
 
 #ifdef __spirv__
@@ -107,6 +112,7 @@ static const float kMinAbove = 0.08;          // a ray is kept at least this far
 static const float kCheckTMin = 0.01;
 static const uint kFlagCarImage = 1u << 8;
 static const uint kFlagVehicleReceivers = 1u << 9;
+static const uint kFlagPaneBox = 1u << 21;
 static const uint kFlagSelective = 1u << 11;
 static const uint kFlagBounds = 1u << 10;
 static const uint kFlagAlphaRefShift = 12;
@@ -412,6 +418,45 @@ CheckResult CheckPixel(uint2 pixel, uint2 size, float t)
     return r;
 }
 
+// The nearest part of the player's car (body, glass) on the ray from the camera along `direction` between tmin and tmax: the distance and the instance table's flags (city_rt_pane.hlsli PaneCast).
+PaneHit PaneCast(float3 direction, float tmin, float tmax)
+{
+    RayDesc primary;
+    primary.Origin = float3(0.0, 0.0, 0.0);
+    primary.Direction = direction;
+    primary.TMin = tmin;
+    primary.TMax = tmax;
+    RayQuery<RAY_FLAG_FORCE_OPAQUE> found;
+    found.TraceRayInline(gCarRtTlas, RAY_FLAG_NONE, CAR_RT_MASK_BODY | CAR_RT_MASK_GLASS, primary);
+    while (found.Proceed())
+    {
+    }
+    PaneHit result;
+    result.hit = found.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+    result.t = 0.0;
+    result.flags = 0u;
+    if (result.hit)
+    {
+        result.t = found.CommittedRayT();
+        result.flags = CarRtLoadInstance(found.CommittedInstanceIndex()).flags;
+    }
+    return result;
+}
+
+// A pixel of the player's cabin behind a window (city_rt_pane.hlsli): the pixel's surface lies in the player's own box, with the camera outside the car, and the nearest part of the player's car on
+// the primary ray through the pixel, no further than the pixel's own depth plus the slack, is a window (CAR_RT_FLAG_SEE_THROUGH, set from the draw's pixel shader). The glass is drawn blended
+// and writes no depth, so what the depth image and the G-buffer hold under a window is the cabin behind it, never a surface the sun lights, and the sun's ray from that pixel would put the
+// roof's, the pillars' and the buildings' edges on the window as straight bands the game does not draw there. Such a pixel keeps the result it starts with (the car image's value, as where
+// vehicles are not receivers) and is not traced. Another car seen through the windows, the car's own paint and everything else is.
+bool SeenThroughPane(uint2 pixel, uint2 size, float t)
+{
+    if ((g_push.slots.w & kFlagPaneBox) == 0u)
+    {
+        return false;
+    }
+    return PaneSeenThrough(true, PaneFrameFromWords(g_push.car_centre, g_push.car_frame), float2(pixel) + 0.5, float2(size), float2(g_push.bounds_min.w, g_push.bounds_max.w), g_push.lens.xy, t);
+}
+
 void AddWave(uint word, bool condition)
 {
     const uint count = WaveActiveCountBits(condition);
@@ -489,7 +534,7 @@ void main(uint3 id : SV_DispatchThreadID)
     }
 #endif
 
-    if (!sky && (!vehicle || (flags & kFlagVehicleReceivers) != 0u) && t < g_push.lens.w)
+    if (!sky && (!vehicle || (flags & kFlagVehicleReceivers) != 0u) && t < g_push.lens.w && !(vehicle && SeenThroughPane(id.xy, size, t)))
     {
         const float3 p = ViewPos(float2(id.xy) + 0.5, float2(size), t);
         const uint ray_mask = CabinCitySunMask(flags, asuint(raw), g_push.noise.y, CAR_RT_MASK_BODY | CAR_RT_MASK_TYRES);
