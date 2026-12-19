@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "../durable_file.h"
+
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -83,6 +85,7 @@ struct AdminSecurity {
 #endif
 
 inline bool LoadOrCreateAdminKey(const std::filesystem::path& path, std::string& key) {
+  key.clear();
 #ifdef _WIN32
   AdminSecurity api;
   if (!api.Ready()) return false;
@@ -112,30 +115,46 @@ inline bool LoadOrCreateAdminKey(const std::filesystem::path& path, std::string&
     file = CreateFileW(path.c_str(), GENERIC_READ | READ_CONTROL | WRITE_DAC, 0, nullptr, OPEN_EXISTING,
                        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
   if (file == INVALID_HANDLE_VALUE) return false;
-  FILE_ATTRIBUTE_TAG_INFO info{};
-  PSID owner = nullptr;
-  PSECURITY_DESCRIPTOR existing = nullptr;
-  bool ok = GetFileInformationByHandleEx(file, FileAttributeTagInfo, &info, sizeof(info)) &&
-            !(info.FileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) &&
-            api.get_security(file, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr,
-                             nullptr, &existing) == ERROR_SUCCESS && owner && api.equal_sid(owner, sid) &&
-            api.set_security(file, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-                             nullptr, nullptr, acl, nullptr) == ERROR_SUCCESS;
-  if (existing) LocalFree(existing);
-  if (ok && created) {
-    try { key = NewAdminKey(); } catch (...) { ok = false; }
-    const std::string text = key + "\n";
-    DWORD written = 0;
-    ok = ok && WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) &&
-         written == text.size() && FlushFileBuffers(file);
-  } else if (ok) {
+  auto protect = [&](HANDLE handle) {
+    FILE_ATTRIBUTE_TAG_INFO info{};
+    PSID owner = nullptr;
+    PSECURITY_DESCRIPTOR existing = nullptr;
+    const bool ok = GetFileInformationByHandleEx(handle, FileAttributeTagInfo, &info, sizeof(info)) &&
+              !(info.FileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) &&
+              api.get_security(handle, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr,
+                               nullptr, &existing) == ERROR_SUCCESS && owner && api.equal_sid(owner, sid) &&
+              api.set_security(handle, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                               nullptr, nullptr, acl, nullptr) == ERROR_SUCCESS;
+    if (existing) LocalFree(existing);
+    return ok;
+  };
+  bool ok = protect(file);
+  bool replace = created;
+  if (ok && !created) {
     char bytes[34]{};
     DWORD read = 0;
-    ok = ReadFile(file, bytes, sizeof(bytes), &read, nullptr) && read == 33 && bytes[32] == '\n';
-    if (ok) key.assign(bytes, 32);
+    const bool read_ok = ReadFile(file, bytes, sizeof(bytes), &read, nullptr) != 0;
+    if (!read_ok) ok = false;
+    else {
+      if (read == 33 && bytes[32] == '\n') key.assign(bytes, 32);
+      replace = !ValidAdminKey(key);
+    }
   }
   CloseHandle(file);
-  if (!ok && created) DeleteFileW(path.c_str());
+  if (ok && replace) {
+    try { key = NewAdminKey(); } catch (...) { return false; }
+    std::filesystem::path tmp = path; tmp += ".tmp";
+    HANDLE temporary = CreateFileW(tmp.c_str(), GENERIC_READ | GENERIC_WRITE | READ_CONTROL | WRITE_DAC,
+                                   0, &attrs, CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (temporary == INVALID_HANDLE_VALUE &&
+        (GetLastError() == ERROR_FILE_EXISTS || GetLastError() == ERROR_ALREADY_EXISTS))
+      temporary = CreateFileW(tmp.c_str(), GENERIC_READ | GENERIC_WRITE | READ_CONTROL | WRITE_DAC,
+                              0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (temporary == INVALID_HANDLE_VALUE) return false;
+    ok = protect(temporary);
+    CloseHandle(temporary);
+    if (ok) ok = DurableWrite(path, key + "\n", true, false);
+  }
 #else
   int file = open(path.c_str(), O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
   bool created = file >= 0;
@@ -143,24 +162,21 @@ inline bool LoadOrCreateAdminKey(const std::filesystem::path& path, std::string&
   if (file < 0) return false;
   struct stat st{};
   bool ok = fstat(file, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() && fchmod(file, 0600) == 0;
-  if (ok && created) {
-    try { key = NewAdminKey(); } catch (...) { ok = false; }
-    const std::string text = key + "\n";
-    size_t offset = 0;
-    while (ok && offset < text.size()) {
-      const ssize_t n = write(file, text.data() + offset, text.size() - offset);
-      if (n <= 0) { ok = false; break; }
-      offset += static_cast<size_t>(n);
-    }
-    ok = ok && fsync(file) == 0;
-  } else if (ok) {
+  bool replace = created;
+  if (ok && !created) {
     char bytes[34]{};
     const ssize_t n = read(file, bytes, sizeof(bytes));
-    ok = n == 33 && bytes[32] == '\n';
-    if (ok) key.assign(bytes, 32);
+    if (n < 0) ok = false;
+    else {
+      if (n == 33 && bytes[32] == '\n') key.assign(bytes, 32);
+      replace = !ValidAdminKey(key);
+    }
   }
   if (close(file) != 0) ok = false;
-  if (!ok && created) unlink(path.c_str());
+  if (ok && replace) {
+    try { key = NewAdminKey(); } catch (...) { return false; }
+    ok = DurableWrite(path, key + "\n", true, false);
+  }
 #endif
   return ok && ValidAdminKey(key);
 }

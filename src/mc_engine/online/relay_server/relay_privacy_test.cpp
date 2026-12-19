@@ -66,7 +66,21 @@ int main() {
     bad << "bad\n";
   }
   std::string invalid;
-  check(!on::LoadOrCreateAdminKey(path, invalid), "refuse a damaged key instead of replacing it");
+  fs::path temporary = path; temporary += ".tmp";
+  fs::create_directory(temporary);
+  check(!on::LoadOrCreateAdminKey(path, invalid), "report a failed temporary key write");
+  {
+    std::ifstream in(path, std::ios::binary);
+    std::string text;
+    std::getline(in, text);
+    check(text == "bad", "failed key write keeps the original file");
+  }
+  fs::remove(temporary);
+  check(on::LoadOrCreateAdminKey(path, invalid) && on::ValidAdminKey(invalid),
+        "replace an incomplete key from an interrupted creation");
+  std::string recovered;
+  check(on::LoadOrCreateAdminKey(path, recovered) && recovered == invalid,
+        "reuse the replaced key after restart");
   fs::remove_all(dir);
   std::printf("relay privacy: %d failure(s)\n", failures);
   return failures ? 1 : 0;
