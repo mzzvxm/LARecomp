@@ -7,6 +7,7 @@
 #undef main
 #include "../test_log_capture.h"
 
+#include <cerrno>
 #include <chrono>
 #include <thread>
 
@@ -72,9 +73,14 @@ int main() {
   std::string error;
   if (conflict) {
     const auto used_port = ntohs(local.sin_port);
+#ifdef _WIN32
+    const int address_in_use = WSAEADDRINUSE;
+#else
+    const int address_in_use = EADDRINUSE;
+#endif
     conflict = !rmr::net::Serve(used_port, [](const auto&, auto&) {}, stop, &error, 0x7f000001) &&
                error.find("127.0.0.1:" + std::to_string(used_port)) != std::string::npos &&
-               error.find("(") != std::string::npos;
+               error.find("(" + std::to_string(address_in_use) + ")") != std::string::npos;
   }
 #ifdef _WIN32
   if (occupied != INVALID_SOCKET) closesocket(occupied);
