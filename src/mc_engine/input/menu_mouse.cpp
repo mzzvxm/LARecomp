@@ -163,6 +163,7 @@ std::mutex g_gesture_mutex;
 mm::ButtonGestures g_gestures;
 mm::PhotoWheelZoom g_photo_wheel;
 std::atomic<int> g_photo_zoom{0};
+std::atomic<bool> g_photo_context{false};
 mm::MenuSelector g_menu_selector;
 std::atomic<uint64_t> g_resolved_menu{0};
 
@@ -193,8 +194,7 @@ uint64_t MenuGestureContext() {
     larecomp::keyboard::CurrentMovieName(movie, sizeof(movie));
     if (!larecomp::keyboard::MenuScreenUp() || !movie[0]) {
         // Photo mode can keep its camera active with no menu movie or open form.
-        return larecomp::keyboard::CurrentMenuState() == mcla::gpu::gbuffer::MenuState::kPhoto
-                   ? 0x50484f544f43414dull : 0;
+        return g_photo_context.load(std::memory_order_acquire) ? 0x50484f544f43414dull : 0;
     }
     uint64_t id = 14695981039346656037ull;
     for (const unsigned char* p = reinterpret_cast<const unsigned char*>(movie); *p; ++p) id = (id ^ *p) * 1099511628211ull;
@@ -1825,6 +1825,7 @@ int MenuMousePhotoZoom(const uint8_t* base) {
 }
 
 void MenuMouseTick(uint8_t* base) {
+    g_photo_context.store(base && PhotoSnapShotInFront(base), std::memory_order_release);
     if (!base) return;
     Tick(base);
 }
