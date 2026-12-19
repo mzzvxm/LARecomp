@@ -34,6 +34,7 @@ def main(argv=None):
     hint = between(source, 'uint64_t MenuSelectionHint() {', '\n}\n') + '\n}\n'
     button_of = between(source, 'mm::Button ButtonOfEvent(', '\n}\n') + '\n}\n'
     on_input = between(source, 'void OnInput(rex::InputEvent& e) {', '\n}\n') + '\n}\n'
+    on_input = on_input.replace('std::lock_guard<std::mutex>', 'std::lock_guard<TrackingMutex>')
     publish = between(source, 'void PublishResolvedMenu(', '\n}\n') + '\n}\n'
     read_menu = source[source.index('void ReadMenu(const uint8_t* b, MenuView& view) {'):]
     publish_line = between(read_menu, '    ReadMenuRaw(b, view);\n', '    if (!view.rows_known').split('\n', 1)[1]
@@ -88,7 +89,13 @@ std::atomic<uint64_t> g_resolved_menu{0};
 std::atomic<uint64_t> g_move_seq{0}, g_press_seq{0};
 std::atomic<uint64_t> g_pos{0}, g_motion_pos{0};
 std::atomic<bool> g_holding{false}, g_wants_pointer{false}, g_dragging{false};
-std::mutex g_places_mutex, g_gesture_mutex;
+struct TrackingMutex {
+    std::mutex mutex;
+    int acquisitions = 0;
+    void lock() { mutex.lock(); ++acquisitions; }
+    void unlock() { mutex.unlock(); }
+};
+TrackingMutex g_places_mutex, g_gesture_mutex;
 mm::ClickPlaces g_places;
 mm::ButtonGestures g_gestures;
 uint64_t Pack(int32_t x, int32_t y) { return (uint64_t(uint32_t(x)) << 32) | uint32_t(y); }
@@ -248,7 +255,9 @@ int main() {
     input.type = rex::InputEvent::Type::kButtonDown; input.button = rex::MouseButton::kX1; OnInput(input);
     input.button = rex::MouseButton::kRight; OnInput(input);
     input.type = rex::InputEvent::Type::kButtonUp; OnInput(input);
-    input.type = rex::InputEvent::Type::kWheel; input.scroll_y = 1; OnInput(input);
+    input.type = rex::InputEvent::Type::kWheel; input.scroll_y = 1;
+    const int locks_before_wheel = g_gesture_mutex.acquisitions; OnInput(input);
+    check(g_gesture_mutex.acquisitions == locks_before_wheel + 1, "wheel recorder holds gesture mutex");
     TestIngest(ctx, g_gestures.Consume(ctx));
     last_action = mm::Act::None; TestDispatch(ctx, &event);
     check(last_action == mm::Act::Back, "recorded back dispatches Back");
