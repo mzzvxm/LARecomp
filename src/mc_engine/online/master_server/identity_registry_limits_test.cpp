@@ -90,6 +90,16 @@ int main() {
     id::Registry symlink_registry;
     check(!symlink_registry.Open(symlink_config, &error) && error.find("symbolic link") != std::string::npos,
           "explain a dangling symlink signing key");
+    const fs::path backup_path = dir / "identity_master.key.bak";
+    const fs::path saved_backup = dir / "identity_master.key.saved";
+    fs::rename(backup_path, saved_backup);
+    fs::create_symlink("identity_master.key", backup_path);
+    id::Registry backup_link_registry;
+    check(!backup_link_registry.Open(config, &error) && error.find(backup_path.string()) != std::string::npos &&
+              error.find("symbolic link") != std::string::npos,
+          "explain a symlink signing-key backup");
+    fs::remove(backup_path);
+    fs::rename(saved_backup, backup_path);
 #endif
     fs::remove_all(dir);
     std::printf("identity registry limits: %d failure(s)\n", failures);
