@@ -8,6 +8,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "input/menu_mouse_core.h"
@@ -163,6 +164,35 @@ void Page(const std::string& dir) {
     return;
   }
   const std::string code = StripLineComments(source);
+  // These entry points do not share a callable host fixture with the guest
+  // menu. Check their actual routing here; the native form test exercises the
+  // guarded save with a refused keyboard retry.
+  const auto section = [](const std::string& text, const char* first, const char* last) {
+    const size_t begin = text.find(first);
+    if (begin == std::string::npos) return std::string();
+    const size_t end = text.find(last, begin + std::strlen(first));
+    return end == std::string::npos ? std::string() : text.substr(begin, end - begin);
+  };
+  const auto lan = section(code, "void LanOnlineTick() {", "\n}");
+  const auto save_path = section(code, "bool SaveSettingsAtPath(", "\n}");
+  const auto save_overlay = section(code, "bool SaveOverlaySettingsNow(", "\n}");
+  Check(Has(save_path, "KeyboardSettingExclusion(exclude_keyboard)") &&
+        Has(save_overlay, "KeyboardSettingExclusion(exclude_keyboard)"),
+        "both settings writers select the keyboard exclusion");
+  const auto quit = section(code, "case kActionQuitYes: {", "case kActionRestart:");
+  const auto leave = section(code, "void PauseMenuLeaveSubmenu() {", "\n}");
+  for (const auto& [body, name] : {std::pair{lan, "LAN tick"}, std::pair{quit, "QUIT"},
+                                   std::pair{leave, "menus closed without B"}}) {
+    Check(Has(body, "SaveMenuSettingsIfDirty();") && !Has(body, "SaveSettingsNow("),
+          std::string(name) + " uses the guarded settings save");
+  }
+  Check(Has(lan, "g_lan_save_asked.exchange(false)") && Has(lan, "g_settings_saved.store(false"),
+        "the LAN tick marks its deferred setting dirty before saving");
+  std::string overlay;
+  Check(ReadFile(dir + "../ui/settings.cpp", &overlay) &&
+        Has(StripLineComments(overlay), "PauseMenuSaveOverlay(g_config_path)") &&
+        !Has(StripLineComments(overlay), "SaveCvarsToConfig(g_config_path)"),
+        "the settings overlay uses the guarded save");
 
   const auto light = Rows(TableBody(code, "kLightItems"));
   const auto reflections = Rows(TableBody(code, "kReflectionItems"));

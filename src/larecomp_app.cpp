@@ -44,6 +44,7 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include "settings/mac_renderer.h"
 #endif
 #include "settings/runtime_defaults.h"
+#include "settings_ui/action.h"
 #include "gpu/mirror_setting.h"
 
 #include "achievement_metadata.h"
@@ -82,6 +83,7 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include "mc_engine/hooks/hooks.h"
 #include "mc_engine/input/impulse_triggers.h"
 #include "mc_engine/input/map_mouse.h"
+#include "mc_engine/keyboard_native.h"
 #include "mc_engine/gameplay/map_warp.h"
 #include "mc_engine/modloader/modsbrowser/mod_browser_ui.h"
 #include "mc_engine/sdk_access.h"
@@ -728,6 +730,8 @@ rex::Result<void> LarecompApp::OnInit() {
   // The window is open, the systems run, app.* is frozen. The order below is the order the 0.10 start-up had.
   settings_config_path_ = rex::GetPathSettings().config_file.Get();
   NoteCrashLogFile();  // Linux: the crash reports append to the SDK's log file by name (the second half of the logger is in OnTitleLaunch)
+  if (const auto error = larecomp::settings_ui::TakeSettingsUiRefreshError(); !error.empty())
+    LARECOMP_APP_WARN("[settings] Could not refresh the settings catalog: {}", error);
   // What the fast exit (exit_fast.h) runs before it ends the process: writers whose destructor used to finish their file. Everything else that
   // writes, including the settings file, career save and log, finish during orderly shutdown before this point.
   larecomp::exitfast::AddFlush("state log", &mc::cinematic::statelog::CloseForExit);
@@ -783,6 +787,8 @@ rex::Result<void> LarecompApp::OnInit() {
 
   InstallTerminationSignals();  // Linux: from here on, before the long steps (the boot build pumps the frame loop and ends on a quit)
   MoveUserDataIfNeeded();
+  // Complete the legacy camera conversion before any settings page can open.
+  larecomp::keyboard::PrepareCameraBindings();
 
   // Errors flush immediately; other lines are flushed by the one-second logger timer.
   larecomp::InitDebugMenu();  // the command line, the environment and larecomp.toml are all read by now

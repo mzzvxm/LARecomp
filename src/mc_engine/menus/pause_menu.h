@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <rex/ppc/context.h>
 
 void InitPauseMenuHooks();
@@ -53,12 +54,15 @@ bool PauseMenuClose();
 // and the flag stays 0 with the screen up; and the flag is also set by the full map or a toolkit pause with no pause screen at all.
 // Guest thread (it reads the form's open byte, which only the guest thread writes).
 bool PauseMenuOpen();
-// RESTART GAME (the QUIT form): save, start the game again, close this one.
+// RESTART GAME (the QUIT form): post the save and restart to the UI thread.
 void PauseMenuRestartGame();
-// The game is ending (the window's close, a signal, the game's own exit): a setting changed in a pause-menu page and not written yet is written to
-// larecomp.toml now. The menu writes when a page is left and when QUIT is pressed, so closing the window inside a page lost the change. Nothing is
-// written when nothing moved. UI thread (the same call the menu makes from there).
+// Window close and the restart task save pending settings here. A foreign caller
+// waits up to 500 ms for keyboard state; on timeout keyboard lines are left as
+// they were and unrelated settings are saved. The first timeout is logged.
 void PauseMenuSavePendingSettings();
+// Settings overlay save; false if the keyboard retry was refused, the lock
+// wait expired, or the write failed. On timeout unrelated settings are saved.
+bool PauseMenuSaveOverlay(const std::filesystem::path& path);
 
 // Once per UI update (swf_dom.cpp), guest thread: closes our menus if the
 // pause screen they were opened over goes away under them.

@@ -4,6 +4,14 @@
 #include "mc_engine/input/synthetic_start.h"
 
 #include <limits>
+#include <atomic>
+#include <memory>
+
+#ifdef LARECOMP_SHARED_SDL
+#include <SDL3/SDL.h>
+#include <rex/ui/ui_system.h>
+#include "mc_engine/sdk_access.h"
+#endif
 
 namespace mc::cinematic::director::internal {
 namespace {
@@ -43,6 +51,44 @@ void HoldPad(const Responder& r, int64_t hold_ms, const SyntheticPadState& pad) 
 }  // namespace
 
 void RegisterInputCommands() {
+#ifdef LARECOMP_SHARED_SDL
+    // Director input is enabled only by its debug setting. Queue an SDL key
+    // event for the game's window, through the same SDL driver as a real key.
+    static const bool key = RegisterCommand(
+        "input.key_event",
+        [](const Request& req, const Responder& r) {
+            const auto scancode = req.args.IntOr("scancode", 0);
+            auto* ui = larecomp::sdk::UI();
+            if (scancode <= 0 || scancode >= SDL_SCANCODE_COUNT || !ui || !ui->HasWindow())
+                return r.Fail(ErrorCode::kBadArgs, "input.key_event: invalid scancode or no window");
+            const bool down = req.args.BoolOr("down", false);
+            auto posted = std::make_shared<std::atomic<int>>(0);
+            r.Defer([posted](const Responder& reply) {
+                const int result = posted->load();
+                if (result > 0) reply.Done();
+                else if (result < 0) reply.Fail(ErrorCode::kFailed, "input.key_event: could not queue event for one game window");
+            });
+            ui->PostTask([scancode, down, posted] {
+                int count = 0;
+                SDL_Window** windows = SDL_GetWindows(&count);
+                bool ok = false;
+                if (count == 1 && windows && windows[0]) {
+                    SDL_Event event{};
+                    event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+                    event.key.windowID = SDL_GetWindowID(windows[0]);
+                    event.key.scancode = static_cast<SDL_Scancode>(scancode);
+                    event.key.down = down;
+                    ok = SDL_PushEvent(&event);
+                }
+                SDL_free(windows);
+                posted->store(ok ? 1 : -1);
+            });
+        },
+        MakeSchema("input", "Queue a keyboard event for the game window",
+                   {Arg("scancode", ArgType::kInt, true, "SDL scancode"),
+                    Arg("down", ArgType::kBool, true, "true for press, false for release")}, "{}"));
+    (void)key;
+#endif
     static const bool start = RegisterCommand(
         "input.press_start",
         [](const Request&, const Responder& r) {

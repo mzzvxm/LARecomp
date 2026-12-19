@@ -4,6 +4,7 @@
 #include "overlay_support.h"
 #include "mc_engine/core/config_save.h"
 #include "mc_engine/menus/debug_menu.h"
+#include "mc_engine/menus/pause_menu.h"
 
 #include <atomic>
 #include <chrono>
@@ -232,7 +233,7 @@ class SettingsDialog final : public PanelDialog {
     if (clicked == 0 ||
         (!capturing && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false))) {
       // Merged into the file, not rewritten from the registry: see config_save.h.
-      if (larecomp::SaveCvarsToConfig(g_config_path)) {
+      if (PauseMenuSaveOverlay(g_config_path)) {
         saved_flash_ = 2.0f;
         // The save skips the debug settings changed in this session (config_save.cpp), so say how
         // many were left out. This panel lists them for everyone, locked or not.
