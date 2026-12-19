@@ -1601,6 +1601,8 @@ else()
         src/gpu/texture_mods_entry_test.cpp src/gpu/texture_mods.cpp
         src/settings/larecomp_settings.cpp)
     target_include_directories(larecomp_texture_mods_entry_test PRIVATE src thirdparty/plume)
+    set_target_properties(larecomp_texture_mods_entry_test PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/test-texture-mods")
     target_link_libraries(larecomp_texture_mods_entry_test PRIVATE rex::base larecomp_tomlplusplus)
     rexglue_link_host_allocator(larecomp_texture_mods_entry_test)
 
@@ -1610,6 +1612,8 @@ else()
         src/mc_engine/modloader/features/mod_data.cpp
         src/settings/larecomp_settings.cpp)
     target_include_directories(larecomp_mod_data_entry_test PRIVATE src)
+    set_target_properties(larecomp_mod_data_entry_test PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/test-mod-data")
     target_link_libraries(larecomp_mod_data_entry_test PRIVATE rex::base larecomp_tomlplusplus)
     rexglue_link_host_allocator(larecomp_mod_data_entry_test)
 
