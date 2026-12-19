@@ -33,6 +33,15 @@ void Check(bool ok, const char* what, int line) {
 
 bool Near(double a, double b, double eps) { return std::fabs(a - b) <= eps; }
 
+void TestCaptureFocus() {
+    CHECK(!CaptureFocus(false, false, false));
+    CHECK(!CaptureFocus(false, false, true));
+    CHECK(!CaptureFocus(false, true, false));
+    CHECK(CaptureFocus(false, true, true));
+    CHECK(CaptureFocus(true, false, false));
+    CHECK(CaptureFocus(true, true, true));
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------------
 // The delta sum
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -651,6 +660,7 @@ void TestSteerSettingDefault() {
 }  // namespace
 
 int main() {
+    TestCaptureFocus();
     TestDeltaSum();
     TestSensitivityRule();
     TestLookAngles();

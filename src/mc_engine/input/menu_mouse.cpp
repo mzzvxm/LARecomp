@@ -32,6 +32,7 @@
 #include "mc_engine/input/input_state.h"
 #include "mc_engine/input/map_mouse.h"
 #include "mc_engine/input/menu_mouse_core.h"
+#include "mc_engine/input/mouse_look_core.h"
 #include "mc_engine/keyboard_native.h"
 #include "mc_engine/menus/pause_menu.h"
 #include "mc_engine/menus/swf_dom.h"
@@ -1653,9 +1654,10 @@ void Tick(uint8_t* b) {
     // The theme keeper publishes the flag once a frame for any thread, the same one keyboard_native and cursor_hide read.
     // (The Director panel's pointer is the panel's everywhere in the picture while it shows: a click on the ground is not a click on a menu.)
     const bool over_overlay = mcla::ui::SettingsOpen() || mcla::ui::PointerHeldByPanel() || mcla::ui::OverlayWantsMouse();
-    const bool photo_zoom = PhotoZoomEnabled(b, ui->IsFocused(), over_overlay, kbm_active);
+    const bool focused = MenuMouseCaptureFocus(ui->IsFocused());
+    const bool photo_zoom = PhotoZoomEnabled(b, focused, over_overlay, kbm_active);
     ProcessPhotoWheel(clicks, NowMs(), photo_zoom);
-    if (over_overlay || !ui->IsFocused()) {
+    if (over_overlay || !focused) {
         std::lock_guard<std::mutex> lock(g_gesture_mutex);
         g_gestures.Cancel();
         g_dragging.store(false, std::memory_order_relaxed);
@@ -1814,11 +1816,21 @@ void Tick(uint8_t* b) {
 
 bool MenuMouseWantsPointer() { return g_wants_pointer.load(std::memory_order_relaxed); }
 bool MenuMouseDragging() { return g_dragging.load(std::memory_order_relaxed); }
+bool MenuMouseCaptureFocus(bool focused) {
+    if (focused || !larecomp::settings::input_test_camera_focus.Get()) return focused;
+    char movie[32] = {};
+    larecomp::keyboard::CurrentMovieName(movie, sizeof(movie));
+    const bool camera_menu = (g_photo_context.load(std::memory_order_acquire) ||
+        (larecomp::keyboard::GameEntered() && larecomp::keyboard::MenuScreenUp() &&
+         std::strcmp(movie, "GARAGEMOVIE") == 0)) &&
+        !larecomp::keyboard::PhoneScreenUp() && !MapMouseWantsPointer();
+    return larecomp::mouselook::CaptureFocus(false, true, camera_menu);
+}
 int MenuMousePhotoZoom(const uint8_t* base) {
     const int zoom = g_photo_zoom.load(std::memory_order_relaxed);
     if (!zoom) return 0;
     rex::ui::IUISystem* ui = larecomp::sdk::UI();
-    if (!ui || !ui->IsFocused() || mcla::ui::SettingsOpen() || mcla::ui::PointerHeldByPanel() || mcla::ui::OverlayWantsMouse() ||
+    if (!ui || !MenuMouseCaptureFocus(ui->IsFocused()) || mcla::ui::SettingsOpen() || mcla::ui::PointerHeldByPanel() || mcla::ui::OverlayWantsMouse() ||
         !base || !PhotoSnapShotInFront(base) ||
         larecomp::keyboard::PhoneScreenUp() || MapMouseWantsPointer()) return 0;
     return zoom;
@@ -1840,6 +1852,7 @@ namespace larecomp {
 void MenuMouseTick(uint8_t*) {}
 bool MenuMouseWantsPointer() { return false; }
 bool MenuMouseDragging() { return false; }
+bool MenuMouseCaptureFocus(bool focused) { return focused; }
 int MenuMousePhotoZoom(const uint8_t*) { return 0; }
 }  // namespace larecomp
 

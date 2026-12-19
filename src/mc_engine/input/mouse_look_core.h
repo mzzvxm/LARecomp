@@ -38,6 +38,11 @@ constexpr double kLookRadiansPerCount = 0.0035;
 // Radians the view turns for `counts` raw counts at sensitivity `sens` (radians per count).
 inline double RadiansFor(double counts, double sens) { return counts * sens; }
 
+// Capture tests can feed a menu camera while its window is behind another window.
+inline bool CaptureFocus(bool focused, bool test_focus, bool menu_camera) {
+  return focused || (test_focus && menu_camera);
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------------------
 // The raw delta sum
 // ---------------------------------------------------------------------------------------------------------------------------------------

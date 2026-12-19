@@ -6298,6 +6298,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "input_test_camera_focus": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/Input",
+  "help": "\"Allow photo and garage camera capture tests to use game-window mouse input while the window is unfocused.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "input_test_pad_loss": {
   "type": "bool",
   "default": "false",
