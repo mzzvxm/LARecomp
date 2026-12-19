@@ -530,12 +530,14 @@ std::vector<std::string> CallArgs(const std::string& text, const std::string& he
   }
   return std::vector<std::string>();
 }
-// The text from the end of the previous statement or block (a ; { or }) up to `at`, with its white space removed: what the statement that begins at `at` is part of, if anything.
-std::string StatementPrefix(const std::string& text, size_t at) {
+// The text from the end of the previous statement or block (a ; { or }) up to `at`, comments blanked: what the statement that begins at `at` is part of, if anything.
+std::string RawStatementPrefix(const std::string& text, size_t at) {
   const std::string code = Blanked(text);
   const size_t from = code.find_last_of(";{}", at == 0 ? 0 : at - 1);
-  return Squash(code.substr(from == std::string::npos ? 0 : from + 1, at - (from == std::string::npos ? 0 : from + 1)));
+  const size_t start = from == std::string::npos ? 0 : from + 1;
+  return code.substr(start, at - start);
 }
+std::string StatementPrefix(const std::string& text, size_t at) { return Squash(RawStatementPrefix(text, at)); }
 bool EndsWith(const std::string& text, const std::string& tail) { return text.size() >= tail.size() && text.compare(text.size() - tail.size(), tail.size(), tail) == 0; }
 bool IsIdentifier(const std::string& text) {
   if (text.empty() || (text[0] >= '0' && text[0] <= '9')) return false;
@@ -581,11 +583,13 @@ void TestWiring(const std::filesystem::path& gpu) {
     if (fill_prefix == "push.slots[3]|=" || fill_prefix == "push.slots[3]=push.slots[3]|") {
       fill_result = true;
     } else if (EndsWith(fill_prefix, "=")) {
-      const std::string name = fill_prefix.substr(0, fill_prefix.size() - 1);
-      size_t start = name.size();
-      while (start > 0 && IsIdentifier(name.substr(start - 1, 1))) --start;
-      const std::string local = name.substr(start);
-      fill_result = !local.empty() && (HasSquashed(host, "push.slots[3]|=" + local + ";") || HasSquashed(host, "push.slots[3]=push.slots[3]|" + local + ";"));
+      // `<type> name = FillPush(...);` and the local goes into the flags later
+      const std::string raw = RawStatementPrefix(host, fill_at);
+      const size_t end = raw.find_last_not_of(" \t\r\n=");
+      size_t start = end == std::string::npos ? 0 : end + 1;
+      while (start > 0 && IsIdentifier(raw.substr(start - 1, 1))) --start;
+      const std::string local = end == std::string::npos ? std::string() : raw.substr(start, end + 1 - start);
+      fill_result = IsIdentifier(local) && (HasSquashed(host, "push.slots[3]|=" + local + ";") || HasSquashed(host, "push.slots[3]=push.slots[3]|" + local + ";"));
     }
   }
   Check(fill.size() == 5 && fill_setting && fill[1] == "view.player_frame" && fill[2] == "push.car_centre" && fill[3] == "push.car_frame" && fill[4] == "rules::kFlagPaneBox" && fill_result &&
@@ -597,6 +601,23 @@ void TestWiring(const std::filesystem::path& gpu) {
   const char* const shift_inputs[4] = {"in.raster_jitter", "in.render_size", "in.depth->width", "in.depth->height"};
   for (int k = 0; shift_args && k < 4; ++k) shift_args = shift[size_t(k)] == shift_inputs[k] || IsIdentifier(shift[size_t(k)]);
   Check(shift_args, "the host gives the depth image's sample shift to the push's two shift words from the frame's raster shift, the render size and the depth image's size");
+  // ... on every frame: the call is a statement of Record's own body, or of a plain block in it, not part of an if, an else, a loop or a lambda (which route the frame takes changes nothing about
+  // where its pixels sample).
+  const size_t shift_at = host.find("rules::FillSampleShift(");
+  const std::string host_code = Blanked(host);
+  const size_t record = host_code.find("CityRtShadow::Result CityRtShadow::Record(");
+  const size_t body = record == std::string::npos ? record : host_code.find('{', record);
+  bool every_frame = body != std::string::npos && shift_at != std::string::npos && body < shift_at && StatementPrefix(host, shift_at).empty();
+  std::vector<size_t> open_blocks;
+  for (size_t i = body; every_frame && i < shift_at; ++i) {
+    if (host_code[i] == '{') open_blocks.push_back(i);
+    if (host_code[i] == '}' && !open_blocks.empty()) open_blocks.pop_back();
+  }
+  for (size_t k = 1; every_frame && k < open_blocks.size(); ++k) {
+    const size_t before = host_code.find_last_not_of(" \t\r\n", open_blocks[k] - 1);
+    every_frame = before != std::string::npos && std::string(";{}").find(host_code[before]) != std::string::npos;
+  }
+  Check(every_frame && !open_blocks.empty(), "the host gives the sample shift on every frame: the call stands in Record's own body, with no if, else or loop around or before it");
   Check(HasSquashed(scene, "view_.player_frame = cars.player_frame;"), "the scene hands the pass the list's frame");
   // the hidden switch that turns the rule off to compare: on by default, debug only, in the three files a setting is listed in
   const std::string settings_h = ReadAll(gpu / "../settings/generated/settings_gpu.h");
