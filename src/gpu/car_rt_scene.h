@@ -114,6 +114,7 @@
 #include "car_rt_lights_rules.h"
 #include "car_rt_memory_rules.h"
 #include "car_rt_scene_rules.h"
+#include "city_rt_pane_rules.h"
 #include "city_hit_scene.h"
 #include "rt_world_frame.h"
 #include "frame.h"
@@ -167,6 +168,8 @@ struct CarRtView {
   std::vector<car_rt_instances::CarRecordLog> records;
   // The player's own car's box in the same space, from its listed instances' transformed mesh boxes (valid = false: none had a box). Used by the check.
   car_rt_instances::ViewBox player_box;
+  // ... and as the car's own oriented box (city_rt_pane_rules.h): what the sun trace's window rule tests a pixel against.
+  city_rt_pane::Frame player_frame;
   temporal::Mat4 camera_view{};
   temporal::Mat4 player_world{};
   std::span<const car_rt_instances::Item> denoise_instances;  // in TLAS order, borrowed like boxes

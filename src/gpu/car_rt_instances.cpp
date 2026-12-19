@@ -64,6 +64,7 @@ const ci::List& CarRtInstances::Build(const car_frame::Frame& frame, const ci::L
     list_.rows.reserve(rr::kMaxInstances + ci::kMaxCars);
   }
   // The player's car: the body draws whose mesh has a structure (the driver is not in the scene), in the draws' order.
+  frame_parts_.Begin();
   for (uint32_t i = 0; i < frame.draws.size() && list_.items.size() < rr::kMaxInstances; ++i) {
     const car_frame::Draw& draw = frame.draws[i];
     if (draw.part != car_frame::Part::kBody || draw.mesh_key == 0) {
@@ -84,9 +85,7 @@ const ci::List& CarRtInstances::Build(const car_frame::Frame& frame, const ci::L
     list_.items.push_back(item);
     list_.rows.push_back(rr::MakeRow(ref.first_index, ref.first_vertex, item.mask, draw.after_world, i));
     // A camera can look through the windows.
-    if (car_mirror::IsSeeThroughShader(draw.ps)) {
-      list_.rows.back().flags |= rr::kFlagSeeThrough;
-    }
+    ci::MarkPlayerRow(&list_.rows.back(), draw.ps);
     {
       car_rt_material::InstanceMaterial im;
       im.material = draw.material;
@@ -100,7 +99,9 @@ const ci::List& CarRtInstances::Build(const car_frame::Frame& frame, const ci::L
     } else {
       list_.player_box.complete = false;
     }
+    frame_parts_.Add(item.transform, ref, draw.vs == rr::kTyreVs);
   }
+  list_.player_frame = frame_parts_.Frame();
   // The other cars: the nearest whole cars that fit the instance budget and the class's count of cars. The cars the camera does not see this frame
   // (placed from memory) are ranked with the drawn ones by the distance to the player, not by the screen.
   const bool remembered = extra_cars && extra_draws && !extra_cars->empty();

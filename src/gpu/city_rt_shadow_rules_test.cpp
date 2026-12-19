@@ -185,7 +185,7 @@ void TestExactAlpha() {
   // the flag bits do not overlap each other
   const uint32_t fields[] = {0xFu << kFlagRaysShift, 3u << kFlagAlphaShift, kFlagCarImage, kFlagVehicleReceivers, kFlagSelective, kFlagBounds,
                              mcla::gpu::cabin_shadow::kCabinCityRtFlag, 0xFFu << kFlagAlphaRefShift, kFlagAlphaStats, kFlagView, kFlagCheck, kFlagDistanceView,
-                             kFlagSigmaClear, kFlagSigmaFallback};
+                             kFlagSigmaClear, kFlagSigmaFallback, kFlagPaneBox};
   for (size_t i = 0; i < std::size(fields); ++i)
     for (size_t j = i + 1; j < std::size(fields); ++j) CHECK((fields[i] & fields[j]) == 0);
   // the picture: which way a pixel's rays went
@@ -539,6 +539,7 @@ void TestShaderNumbers(const std::string& dir) {
   same("kHistogramStep", kHistogramStep);
   same("kFlagCarImage", kFlagCarImage);
   same("kFlagVehicleReceivers", kFlagVehicleReceivers);
+  same("kFlagPaneBox", kFlagPaneBox);
   same("kFlagSelective", kFlagSelective);
   same("kFlagDistanceView", kFlagDistanceView);
   same("kFlagBounds", kFlagBounds);
@@ -829,6 +830,20 @@ int main(int argc, char** argv) {
   CHECK(SigmaSampleShift(-0.5f, 1080, 1080) == 0.5f);
   CHECK(SigmaSampleShift(0.5f, 0, 960) == 0.0f);
   CHECK(SigmaSampleShift(0.0f, 1920, 960) == 0.0f);
+  {
+    // what the push carries on every frame: the shift on x and y, each from its own jitter, render size and grid size; 0 where the render size is not known
+    const float jitter[2] = {0.5f, -0.25f};
+    const uint32_t render[2] = {1920, 1080};
+    float x = 9.0f, y = 9.0f;
+    FillSampleShift(jitter, render, 960, 1080, x, y);
+    CHECK(x == -0.25f && y == 0.25f);
+    const uint32_t unknown[2] = {0, 0};
+    FillSampleShift(jitter, unknown, 960, 1080, x, y);
+    CHECK(x == 0.0f && y == 0.0f);
+    const float none[2] = {0.0f, 0.0f};
+    FillSampleShift(none, render, 960, 1080, x, y);
+    CHECK(x == 0.0f && y == 0.0f);
+  }
   TestNumbers();
   CHECK(CoverageFadeStart(200.0f) == 150.0f && CoverageFadeStart(170.0f) == 150.0f &&
         CoverageFadeStart(160.0f) == 140.0f && CoverageFadeStart(20.0f) == 10.0f);

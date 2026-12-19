@@ -21,6 +21,8 @@
 #include "car_rt_instances_rules.h"
 
 namespace ci = mcla::gpu::car_rt_instances;
+namespace car_mirror = mcla::gpu::car_mirror;
+namespace city_rt_pane = mcla::gpu::city_rt_pane;
 namespace rr = mcla::gpu::car_rt_rules;
 namespace tp = mcla::gpu::temporal;
 using mcla::gpu::gpu_class::GpuClass;
@@ -604,6 +606,88 @@ void TestPaintRows() {
   Check(list.records.empty() && list.car_row == 0, "Clear empties the log of the records");
 }
 
+// A window's draw carries the see-through flag in its row and nothing else does: the sun trace's window rule reads it (hlsl/city_rt_pane.hlsli).
+void TestSeeThroughRows() {
+  for (const uint64_t ps : car_mirror::kSeeThroughShaders) {
+    rr::InstanceRow row = rr::MakeRow(0, 0, rr::kMaskBody, true, 0);
+    const uint32_t before = row.flags;
+    ci::MarkPlayerRow(&row, ps);
+    Check((row.flags & rr::kFlagSeeThrough) != 0 && (row.flags & ~rr::kFlagSeeThrough) == (before & ~rr::kFlagSeeThrough), "a window's pixel shader sets the see-through flag and nothing else");
+  }
+  const uint64_t opaque[] = {0x67F040F3F685FD68ull, 0ull, 0x4594B239C3B63D43ull};  // xBlackOpaqueGlass, no shader, one off a window's
+  for (const uint64_t ps : opaque) {
+    rr::InstanceRow row = rr::MakeRow(0, 0, rr::kMaskBody, true, 0);
+    const uint32_t before = row.flags;
+    ci::MarkPlayerRow(&row, ps);
+    Check(row.flags == before && (row.flags & rr::kFlagSeeThrough) == 0, "an opaque shader leaves the row's flags as they were");
+  }
+  ci::MarkPlayerRow(nullptr, car_mirror::kSeeThroughShaders[0]);
+  Check(true, "no row, no write");
+}
+
+// The player's parts as the box's frame wants them: what Add copies from a listed draw, that Begin forgets the last frame's, and the frame that comes out.
+void TestFrameParts() {
+  const auto place = [](float yaw_degrees, float x, float y, float z, float (&m)[3][4]) {
+    const double a = yaw_degrees * 3.14159265358979323846 / 180.0;
+    const float c = float(std::cos(a)), s = float(std::sin(a));
+    const float r[3][4] = {{c, 0, s, x}, {0, 1, 0, y}, {-s, 0, c, z}};
+    std::memcpy(m, r, sizeof(r));
+  };
+  const auto mesh = [](float hx, float hy, float hz) {
+    ci::MeshRef ref;
+    ref.bounds_min[0] = -hx;
+    ref.bounds_min[1] = -hy;
+    ref.bounds_min[2] = -hz;
+    ref.bounds_max[0] = hx;
+    ref.bounds_max[1] = hy;
+    ref.bounds_max[2] = hz;
+    ref.has_bounds = true;
+    return ref;
+  };
+  float body[3][4], glass[3][4], tyre[3][4];
+  place(30.0f, 0.4f, 0.1f, 7.5f, body);
+  place(30.0f, 0.4f, 0.4f, 7.5f, glass);
+  place(-20.0f, 0.4f, 0.1f, 7.5f, tyre);
+  ci::FrameParts parts;
+  parts.Begin();
+  parts.Add(tyre, mesh(3.0f, 3.0f, 3.0f), true);  // a tyre larger than the body, turned the other way: marked as a tyre, it gives the box no axes
+  parts.Add(body, mesh(0.9f, 0.7f, 2.25f), false);
+  parts.Add(glass, mesh(0.8f, 0.3f, 1.0f), false);
+  const city_rt_pane::Frame frame = parts.Frame();
+  const double a = 30.0 * 3.14159265358979323846 / 180.0;
+  Check(parts.size() == 3 && frame.valid && frame.complete, "three listed draws make a frame");
+  Check(std::fabs(frame.axes[0][0] - std::cos(a)) < 1e-5 && std::fabs(frame.axes[0][2] + std::sin(a)) < 1e-5 && std::fabs(frame.axes[2][0] - std::sin(a)) < 1e-5,
+        "its axes are the body's transform's (the tyre's flag and the transform are copied)");
+  const double between = 50.0 * 3.14159265358979323846 / 180.0;  // the tyre's turn against the body's
+  Check(Near(frame.half[0], 3.0 * (std::fabs(std::cos(between)) + std::fabs(std::sin(between))), 1e-3), "the box holds every part: the large tyre's corners widen it");
+  // the mesh's box and the transform are copied as they are: the body alone gives its own half sizes and its place
+  ci::FrameParts alone;
+  alone.Begin();
+  alone.Add(body, mesh(0.9f, 0.7f, 2.25f), false);
+  const city_rt_pane::Frame own = alone.Frame();
+  Check(own.valid && Near(own.half[0], 0.9, 1e-4) && Near(own.half[1], 0.7, 1e-4) && Near(own.half[2], 2.25, 1e-4) && Near(own.centre[0], 0.4, 1e-4) && Near(own.centre[1], 0.1, 1e-4) && Near(own.centre[2], 7.5, 1e-4),
+        "a body's mesh box and place are copied to the box: its half sizes and its centre");
+  // a draw whose mesh has no box: the frame is not complete (the rule is off), and its origin is in the box
+  ci::MeshRef unknown;
+  unknown.has_bounds = false;
+  alone.Add(glass, unknown, false);
+  Check(alone.Frame().valid && !alone.Frame().complete, "a draw whose mesh has no box makes the frame incomplete");
+  // Begin forgets the last frame's draws
+  float other[3][4];
+  place(0.0f, -2.0f, 0.1f, 12.0f, other);
+  alone.Begin();
+  Check(alone.size() == 0 && !alone.Frame().valid, "Begin forgets the last frame's draws: no frame from none");
+  alone.Add(other, mesh(0.9f, 0.7f, 2.25f), false);
+  const city_rt_pane::Frame next = alone.Frame();
+  Check(alone.size() == 1 && next.valid && next.complete && Near(next.centre[0], -2.0, 1e-4) && Near(next.centre[2], 12.0, 1e-4) && Near(next.half[2], 2.25, 1e-4),
+        "the next frame's box is its own draws', not the last frame's added to them");
+  // the list takes the frame beside its box and clears it
+  ci::List list;
+  list.player_frame = frame;
+  list.Clear();
+  Check(!list.player_frame.valid, "Clear empties the frame");
+}
+
 int main() {
   TestLimits();
   TestSelector();
@@ -615,6 +699,8 @@ int main() {
   TestBounds();
   TestCarBoxes();
   TestPaintRows();
+  TestSeeThroughRows();
+  TestFrameParts();
   std::printf("car_rt_instances_rules_test: %d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;
 }

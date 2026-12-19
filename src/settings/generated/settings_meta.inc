@@ -320,6 +320,7 @@
 {"mcla_gpu_city_rt_distance_view", "MCLA/GPU"},
 {"mcla_gpu_city_rt_fixed_selection", "MCLA/GPU"},
 {"mcla_gpu_city_rt_car_coverage", "MCLA/GPU"},
+{"mcla_gpu_city_rt_window_rule", "MCLA/GPU"},
 {"mcla_gpu_city_rt_compaction", "MCLA/GPU"},
 {"mcla_gpu_rt_tlas_reuse", "MCLA/GPU"},
 {"mcla_gpu_rt_tlas_fast_build", "MCLA/GPU"},

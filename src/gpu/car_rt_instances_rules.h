@@ -37,6 +37,7 @@
 #include "car_rt_lights_rules.h"
 #include "car_rt_material_rules.h"
 #include "car_rt_scene_rules.h"
+#include "city_rt_pane_rules.h"
 #include "gpu_class.h"
 #include "temporal_math.h"
 #include "traffic_shadow.h"
@@ -514,6 +515,39 @@ inline void GrowBox(ViewBox* box, const float transform[3][4], const MeshRef& re
   }
 }
 
+// The player's parts as the box's frame wants them (city_rt_pane_rules.h): Begin clears the last frame's, Add copies one listed draw's instance transform (the 3x4 in view space), its mesh's box
+// in model space (or that it has none) and whether it is a tyre, Frame makes the box's frame from them. The list builds the player's instances through it.
+class FrameParts {
+ public:
+  void Begin() { parts_.clear(); }
+  void Add(const float transform[3][4], const MeshRef& ref, bool tyre) {
+    city_rt_pane::Part part;
+    for (int r = 0; r < 3; ++r) {
+      for (int c = 0; c < 4; ++c) part.transform[r][c] = transform[r][c];
+    }
+    for (int a = 0; a < 3; ++a) {
+      part.lo[a] = ref.bounds_min[a];
+      part.hi[a] = ref.bounds_max[a];
+    }
+    part.has_bounds = ref.has_bounds;
+    part.tyre = tyre;
+    parts_.push_back(part);
+  }
+  city_rt_pane::Frame Frame() const { return city_rt_pane::MakeFrame(parts_.data(), parts_.size()); }
+  size_t size() const { return parts_.size(); }
+
+ private:
+  std::vector<city_rt_pane::Part> parts_;
+};
+
+// Marks the row of one of the player's draws: a window (a pixel shader that blends what is behind it, car_mirror_patch_rules.h kSeeThroughShaders) carries the see-through flag, the
+// opaque glass, the lamps' lenses and every other draw do not. A camera can look through a window; the sun trace's window rule (hlsl/city_rt_pane.hlsli) reads the flag.
+inline void MarkPlayerRow(rr::InstanceRow* row, uint64_t pixel_shader) {
+  if (row && car_mirror::IsSeeThroughShader(pixel_shader)) {
+    row->flags |= rr::kFlagSeeThrough;
+  }
+}
+
 // One instance of the top level: the mesh to instance, its transform in the frame's view space and its mask (its row of the table is List::rows[i]).
 struct Item {
   uint64_t mesh_key = 0;
@@ -581,6 +615,8 @@ struct List {
   // The player's own car's box in the frame's view space: its listed instances' transformed mesh boxes (the same kind of box as `boxes`, tight to what
   // the scene holds of the car). Not valid when no listed instance has a mesh box. The check's scope (car_rt_scene_rules.h) places a pixel in it.
   ViewBox player_box;
+  // The player's own car's oriented box in the same space, from its parts' transforms and mesh boxes (city_rt_pane_rules.h MakeFrame): the box the sun trace's window rule tests a pixel against.
+  city_rt_pane::Frame player_frame;
   // The opponents' reflection pass (car_rt_opp_refl.h): how many instances of other cars carry kMaskOtherPaint (the pixels the paint variant reads), and the row of the
   // PLAYER's own car's record (a CarRow and a CarPaintRow, as another car's) in `rows`, after the boxes' rows: what a reflection from another car's paint that hits the
   // player's car shows where the history has no colour of it. 0: no such record this frame (CarRtOppRefl asks for it only with paint instances in the list).
@@ -597,6 +633,7 @@ struct List {
     car_row = 0;
     records.clear();
     player_box = ViewBox{};
+    player_frame = city_rt_pane::Frame{};
     other_paint_instances = 0;
     traffic_paint_instances = 0;
     player_row = 0;

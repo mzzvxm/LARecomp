@@ -1715,6 +1715,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_city_rt_window_rule": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/GPU",
+  "help": "\"Leave the player's cabin, seen through its windows, out of the city sun shadows' trace: the glass is drawn without depth, so tracing the cabin puts the roof's and the buildings' edges on the windows. Off traces it as before, to compare. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_city_rt_compaction": {
   "type": "bool",
   "default": "true",
