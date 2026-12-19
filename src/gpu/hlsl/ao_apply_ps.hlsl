@@ -168,14 +168,17 @@ bool ContactOn() { return (g_push.slots2.z & (1u << 23)) != 0u; }
 bool MaskOn() { return (g_push.slots2.z & (1u << 24)) != 0u; }
 // The occlusion's (and the bounce light's) images are half size (AoLow) while the contact shadows' image is at the picture's size (flags
 // bit 21, ao.cpp kApplyContactFullFlag; Plan::SplitContact): it is read as it is, no upsample, and its filter's depth is the full size
-// linear depth whose slot is in the high 16 bits of slots2.y (the low 16 are the bounce light's colour chain slot). Without the flag the
-// contact image is at the passes' size and its depth is slots.w, as before.
+// linear depth whose slot is in the high 16 bits of slots2.y (the low 16 are the bounce light's colour chain slot). A separate centred
+// half-size contact depth also uses those high bits; zero means contact uses the AO depth in slots.w.
 bool AoContactFull() { return (g_push.slots2.z & (1u << 21)) != 0u; }
 // The depth image's slot (the occlusion's linear depth, level 0) is the low 16 bits of slots.w; the high 16 are the normal image's slot, at the picture's size (0: none: the pass takes
 // the normal from the depth, below). ao.cpp RecordApply, ao_gbuffer.h: the apply reads the normal image only where one has the picture's size.
 uint ApplyDepthSlot() { return g_push.slots.w & 0xFFFFu; }
 uint ApplyNormalSlot() { return g_push.slots.w >> 16; }
-uint ContactDepthSlot() { return AoContactFull() ? (g_push.slots2.y >> 16) : ApplyDepthSlot(); }
+uint ContactDepthSlot() {
+  const uint separate = g_push.slots2.y >> 16;
+  return separate != 0u ? separate : ApplyDepthSlot();
+}
 int2 ContactImageSize() { return AoContactFull() ? int2(g_push.sizes.xy) : int2(g_push.sizes.zw); }
 uint ColourSlot() { return g_push.slots2.y & 0xFFFFu; }
 uint AoVisibilitySlot() { return g_push.slots.z & 0xFFFFu; }
@@ -231,9 +234,10 @@ float LinearAt(int2 p, int2 last) {
 // depth. `vehicle` is the share of the same neighbourhood that the depth pass marked as a vehicle (the
 // depth image's lowest bit, 0 to 1; the weights are the visibility's): the depth is read for the weights
 // anyway, so it costs next to nothing at half size and one load of the pixel's own depth at full size.
-float VisibilityAt(uint slot, int2 pixel, float tc, out float vehicle, bool thin = false, bool rotated = false) {
+float VisibilityAt(uint slot, int2 pixel, float tc, out float vehicle, bool thin = false, bool rotated = false, uint depth_slot = 0u) {
+  depth_slot = depth_slot != 0u ? depth_slot : ApplyDepthSlot();
   if (!AoLow()) {
-    vehicle = AoIsVehicle(AoLoadLinear(ApplyDepthSlot(), pixel)) ? 1.0f : 0.0f;
+    vehicle = AoIsVehicle(AoLoadLinear(depth_slot, pixel)) ? 1.0f : 0.0f;
     return g_textures[BindlessTexture2DIndex(slot)].Load(int3(pixel, 0)).x;
   }
   const int2 asize = int2(g_push.sizes.zw);
@@ -257,7 +261,7 @@ float VisibilityAt(uint slot, int2 pixel, float tc, out float vehicle, bool thin
     for (int i = 0; i < 2; ++i) {
       const int2 c = clamp(q0 + int2(i, j), int2(0, 0), asize - 1);
       const float bilinear = (i == 0 ? 1.0f - f.x : f.x) * (j == 0 ? 1.0f - f.y : f.y);
-      const float td = AoLoadLinear(ApplyDepthSlot(), c);
+      const float td = AoLoadLinear(depth_slot, c);
       const float dz = abs(td - tc) / max(0.02f * tc, 0.05f);
       const float w = bilinear * max(exp(-dz * dz), 1e-4f);
       const float v = thin ? taps[AoGatherIndex(i, j)] : g_textures[BindlessTexture2DIndex(slot)].Load(int3(c, 0)).x;
@@ -273,7 +277,7 @@ float VisibilityAt(uint slot, int2 pixel, float tc, out float vehicle, bool thin
 // The same without the vehicle share (the contact shadows' image).
 float VisibilityAt(uint slot, int2 pixel, float tc) {
   float unused_vehicle;
-  return VisibilityAt(slot, pixel, tc, unused_vehicle);
+  return VisibilityAt(slot, pixel, tc, unused_vehicle, false, false, ContactDepthSlot());
 }
 
 // The visibility a pixel takes into the factor (ao_paint.h PaintVisibility): `ao` on the world, and on a vehicle's pixel ao raised
@@ -295,7 +299,7 @@ bool PixelIsVehicle(int2 pixel) {
     return AoIsVehicle(AoLoadLinear(ContactDepthSlot(), pixel));
   }
   const int2 asize = int2(g_push.sizes.zw);
-  return AoIsVehicle(AoLoadLinear(ApplyDepthSlot(), clamp(AoLow() ? (pixel >> 1) : pixel, int2(0, 0), asize - 1)));
+  return AoIsVehicle(AoLoadLinear(ContactDepthSlot(), clamp(AoLow() ? (pixel >> 1) : pixel, int2(0, 0), asize - 1)));
 }
 
 // The game's car sun image is in this frame's push (slots.y bit 8; ao.cpp FindCarSunSlot, RecordCarSunLookup).

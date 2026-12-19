@@ -66,6 +66,14 @@ inline AoPush DepthPush(const AoPush& base, const Frame& f, uint32_t stencil_slo
   return push;
 }
 
+// The contact pass's half-size depth uses the same 2x2 mean/nearest recipe,
+// not the single rotating AO sample. Preserve the stencil and source markers.
+inline AoPush ContactDepthPush(const AoPush& base, const Frame& f, uint32_t stencil_slot, bool source_bits) {
+  AoPush push = DepthPush(base, f, stencil_slot, source_bits);
+  push.slots2[2] &= ~(1u << 26);
+  return push;
+}
+
 // The coarser levels (hlsl/ao_mip_ps.hlsl): level 1 from level 0 (`source_slot` its slot), level 2 from level 1. The block is level 0's with the fields the pass reads replaced: the old path
 // kept one block through the three passes, so the fields it does not read (slots2.w) are level 0's.
 inline AoPush DepthMipPush(const AoPush& level0_push, const Frame& f, uint32_t level, uint32_t source_slot) {

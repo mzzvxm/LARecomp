@@ -42,8 +42,8 @@ int main() {
   for (unsigned bits = 0; bits < 16u; ++bits) {
     check(cs::CabinMarkDepth(bits, 0u, 9u) == bits, "depth bits stay identical when off");
     check(cs::CabinMarkDepth(bits, 9u, 0u) == bits, "world depth bits stay identical");
-    check(cs::CabinMarkDepth(bits, 9u, 9u) == (bits | 8u), "the mark only sets bit 3 for a player pixel");
-    check(cs::CabinMarkDepth(bits, 9u, 5u) == (bits & ~8u), "another vehicle always clears its bit 3");
+    check(cs::CabinMarkDepth(bits, 1u << 9u, 9u) == (bits | 8u), "the mask sets bit 3 for a player body ID");
+    check(cs::CabinMarkDepth(bits, 1u << 9u, 5u) == (bits & ~8u), "another vehicle always clears its bit 3");
     const bool tagged = (bits & 9u) == 9u;
     check(cs::CabinMarkedDepth(bits) == tagged, "both the car and player bits must be set");
     check(cs::CabinSunMask(4u, bits, 0x15u, 0x5u) == (tagged ? 0x10u : 0x15u), "sun excludes player body and tyres, retains other cars");
@@ -56,6 +56,17 @@ int main() {
       check(!cs::CabinSkipMap(mode, bits, true), "map debug view shows the raw map term");
     }
   }
+  const unsigned player_depth_mask = (1u << 1u) | (1u << 4u) | (1u << 5u) | (1u << 6u) | (1u << 7u);
+  for (const unsigned player_id : {1u, 4u, 5u, 6u, 7u}) {
+    const unsigned marked = cs::CabinMarkDepth(1u, player_depth_mask, player_id);
+    check(cs::CabinMarkedDepth(marked), "player body and wheel-proxy IDs receive the player depth mark");
+    check(!cs::CabinUnderVehicleCaster(marked, true), "traffic under-car probes reject every player depth ID");
+    check(cs::CabinUnderVehicleCaster(marked, false), "the mark is ignored when the host says this frame did not tag it");
+  }
+  const unsigned traffic = cs::CabinMarkDepth(1u, player_depth_mask, 8u);
+  check(!cs::CabinMarkedDepth(traffic) && cs::CabinUnderVehicleCaster(traffic, true),
+        "an untagged traffic stencil ID remains an eligible under-car caster");
+  check(cs::CabinMarkDepth(1u, player_depth_mask, 24u) == 1u, "out-of-range stencil IDs do not shift into the player mark");
   for (unsigned id = 0; id < 24u; ++id) {
     check(cs::CabinApplyId(0xabcd0103u | (id << 9)) == id, "no collision with the sample or game's car sun lookup");
   }

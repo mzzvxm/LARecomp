@@ -59,10 +59,11 @@
 // host's draw capture. ExtraDraws() is the rule of thumb the log line prints.
 //
 // What the renderer does with it (ao.cpp, ao_contact_ps.hlsl): the contact shadows' ground-under-a-car term
-// (contact_trace.h UnderVehicle, the screen-space approximation made when only the player's car cast) stands
-// aside for a car that now casts: the hook publishes the cutoff and the term leaves out the car whose shell
-// is nearer than it (Publish / CastDistance, UnderCastWeight). Far cars, beyond the cutoff, keep it. The player's car casts whatever the
-// setting says, so the distance the renderer uses is never under contact_trace.h kPlayerCarCastDistance (UnderCastDistance).
+// (contact_trace.h UnderVehicle) stands aside inside the traffic mode's configured radius, with a small floor
+// covering the player's shell and the term's fade band. The selected cutoff is published after the contact pass
+// records and is not used to gate this term: following it made the first active frame use only the player's
+// minimum distance before jumping to the selector result. Beyond the configured radius, the screen-space term
+// can add to the guest decal. This protects the player's car whether or not its own map row is on.
 //
 // Everything that decides something is here, pure (no ReXGlue, no renderer): traffic_shadow_test.cpp checks it.
 // ===========================================================================
@@ -587,12 +588,11 @@ constexpr uint32_t ExtraDraws(uint32_t casting_cars, uint32_t cascades) {
   return casting_cars * cascades * kDrawsPerCarPerCascade;
 }
 
-// --- what the renderer is told ------------------------------------------------------------------------------
+// --- published selector result -----------------------------------------------------------------------------
 
-// The cutoff, published once a frame by the hook (render thread) and read when the contact pass is recorded.
-// 0 while nothing is published or the last publication is older than kStaleNs (the game's cascades stopped:
-// night, rain, a menu; the hook stopped: the setting is off): the screen-space term then treats every car as
-// one that does not cast.
+// The selected cutoff for diagnostics and any consumer that needs the actual current census. Contact's under-car
+// term deliberately uses LimitsFor(mode).radius instead: its command list is recorded before the hook publishes
+// the census result, and following that value caused a one-frame shadow change on row activation.
 inline constexpr int64_t kStaleNs = 300'000'000;
 
 struct Published {
@@ -621,7 +621,7 @@ constexpr float FreshCutoff(float cutoff_m, int64_t stamp_ns, int64_t now_ns) {
   return (stamp_ns != 0 && now_ns - stamp_ns <= kStaleNs && now_ns >= stamp_ns) ? cutoff_m : 0.0f;
 }
 
-// The distance (metres from the camera) within which cars cast into the sun shadow map this frame; 0 for none.
+// The selected distance (metres from the camera) within which cars cast into the sun shadow map this frame; 0 for none.
 inline float CastDistance() {
   const Published& s = State();
   const int64_t stamp = s.stamp_ns.load(std::memory_order_acquire);
