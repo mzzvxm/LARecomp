@@ -189,8 +189,9 @@ void NotTheLoadersTableIsLeftAlone() {
         const uint32_t block = memory.Allocate(64);
         memory.Write32(kEngine + kEngineTable, block);
         memory.Write32(kEngine + kEngineCount, 1000);
-        Check(EnsureRoom(memory, kEngine) == Room::kEnough && memory.Read32(kEngine + kEngineTable) == block,
-              "a count larger than the block is not acted on");
+        Check(EnsureRoom(memory, kEngine) == Room::kOverfull && memory.Read32(kEngine + kEngineTable) == block &&
+                  memory.allocations() == 1,
+              "a count larger than the block is reported and the block is left alone");
     }
 }
 
@@ -204,6 +205,90 @@ void HeapWithoutRoomChangesNothing() {
     Check(load.memory.Read32(kEngine + kEngineTable) == table && load.memory.Read32(kEngine + kEngineCount) == 5000 &&
               load.AllStatesThere(5000),
           "and the table is as it was");
+}
+
+// The pause menu makes states by hand. This is its store as it was: the same two lines the game's
+// loader runs, with no look at the table's size.
+void UnguardedStore(FakeMemory& memory, uint32_t state) {
+    const uint32_t count = memory.Read32(kEngine + kEngineCount);
+    memory.Write32(memory.Read32(kEngine + kEngineTable) + count * 4, state);
+    memory.Write32(kEngine + kEngineCount, count + 1);
+}
+
+void MenuStateAtAFullTable() {
+    // The table holds exactly 5,000 states, then a menu state is added by hand.
+    Load unaided;
+    unaided.Run(5000, false);
+    UnguardedStore(unaided.memory, 0x5B000000);
+    Check(!unaided.NeighborIntact(), "the menu's store as it was writes past a table that is exactly full");
+    Check(EnsureRoom(unaided.memory, kEngine) == Room::kOverfull,
+          "and it leaves a count of 5,001 in a table of 5,000 that no move can repair");
+
+    Load load;
+    load.Run(5000, true);
+    Room room = Room::kEnough;
+    uint32_t bytes = 0;
+    const uint32_t index = AppendState(load.memory, kEngine, 0x5B000000, &room, &bytes);
+    Check(index == 5000 && room == Room::kGrown && bytes == 2 * kGameTableBytes, "the menu's state is the 5,001st: the table moves to twice the size");
+    Check(load.NeighborIntact(), "nothing is written past the old block");
+    const uint32_t moved = load.memory.Read32(kEngine + kEngineTable);
+    bool kept = true;
+    for (uint32_t n = 0; n < 5000; ++n) kept = kept && load.memory.Read32(moved + n * 4) == 0x5A000000 + n;
+    Check(kept && load.memory.Read32(moved + 5000 * 4) == 0x5B000000 && load.memory.Read32(kEngine + kEngineCount) == 5001,
+          "the first 5,000 pointers are kept and the menu's state is stored after them");
+    Check(load.memory.wild_writes() == 0, "no write left the memory");
+}
+
+void MenuStateAtTheSecondLimit() {
+    Load load;
+    load.Run(10000, true);  // one move at the 5,001st state; the table now holds 10,000
+    const uint32_t before = load.memory.Read32(kEngine + kEngineTable);
+    Room room = Room::kEnough;
+    uint32_t bytes = 0;
+    Check(AppendState(load.memory, kEngine, 0x5B000000, &room, &bytes) == 10000 && room == Room::kGrown &&
+              bytes == 4 * kGameTableBytes,
+          "a menu state at the 10,001st moves the table again");
+    Check(load.memory.Read32(kEngine + kEngineTable) != before && load.NeighborIntact(), "to a new block, the heap untouched");
+    // The game's own store, after the menu's, goes on in the new table.
+    Check(EnsureRoom(load.memory, kEngine) == Room::kEnough, "and the game's own stores have room again");
+}
+
+void MenuStateWithRoomChangesNothingElse() {
+    Load load;
+    load.Run(100, true);
+    const uint32_t table = load.memory.Read32(kEngine + kEngineTable);
+    Room room = Room::kGrown;
+    Check(AppendState(load.memory, kEngine, 0x5B000000, &room) == 100 && room == Room::kEnough &&
+              load.memory.Read32(kEngine + kEngineTable) == table && load.memory.allocations() == 2,
+          "with room in the table the state is stored in place, no block is asked for");
+}
+
+void MenuStateNotStored() {
+    {
+        FakeMemory memory;  // no table: nothing to store in
+        memory.Write32(kEngine + kEngineTable, 0);
+        Check(AppendState(memory, kEngine, 0x5B000000) == kNoState && memory.Read32(kEngine + kEngineCount) == 0,
+              "no table: not stored, count unchanged");
+    }
+    {
+        Load load;
+        load.Run(5000, true);
+        load.memory.Refuse(true);
+        Room room = Room::kEnough;
+        Check(AppendState(load.memory, kEngine, 0x5B000000, &room) == kNoState && room == Room::kNoMemory &&
+                  load.memory.Read32(kEngine + kEngineCount) == 5000 && load.NeighborIntact(),
+              "the heap has no block: not stored, count unchanged, nothing overrun");
+    }
+    {
+        Load load;
+        load.Run(5000, false);
+        UnguardedStore(load.memory, 1);  // already written past the table
+        Room room = Room::kEnough;
+        const uint32_t count = load.memory.Read32(kEngine + kEngineCount);
+        Check(AppendState(load.memory, kEngine, 0x5B000000, &room) == kNoState && room == Room::kOverfull &&
+                  load.memory.Read32(kEngine + kEngineCount) == count,
+              "a table already overrun is reported and nothing more is written");
+    }
 }
 
 void Sizes() {
@@ -222,6 +307,10 @@ int main() {
     SeveralMoves();
     NotTheLoadersTableIsLeftAlone();
     HeapWithoutRoomChangesNothing();
+    MenuStateAtAFullTable();
+    MenuStateAtTheSecondLimit();
+    MenuStateWithRoomChangesNothingElse();
+    MenuStateNotStored();
     Sizes();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
