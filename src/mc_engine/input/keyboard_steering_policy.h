@@ -10,6 +10,19 @@ namespace larecomp::keyboard_steering {
 inline bool ReplayPlaying(uint8_t flags) { return (flags & 0x08) != 0; }
 inline bool AllowKeyboardAxis(bool replay_playing) { return !replay_playing; }
 
+template<class ReadPointer, class ReadByte, class Readable, class Warn>
+bool ReplayPlayback(bool have_base, ReadPointer pointer, ReadByte byte, Readable readable, Warn warn) {
+    constexpr uint32_t singleton = 0x8286EC70, flags_offset = 2620;
+    if (!have_base) return false;
+    if (!readable(singleton, 4)) { warn(singleton); return false; }
+    const uint32_t manager = pointer(singleton);
+    if (!manager) return false;
+    if (manager > UINT32_MAX - flags_offset || !readable(manager + flags_offset, 1)) {
+        warn(manager); return false;
+    }
+    return ReplayPlaying(byte(manager + flags_offset));
+}
+
 inline bool IsPlayerControl(uint32_t index, uint32_t physics, uint32_t player_physics) {
     return index == 0 && physics != 0 && physics == player_physics;
 }
