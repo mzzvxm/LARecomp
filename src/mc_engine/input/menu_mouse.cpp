@@ -1689,14 +1689,7 @@ void Tick(uint8_t* b) {
     // Preserve event order while a click waits for its row to be selected.
     mm::ButtonGestures::Event click_event{};
     for (int i = 0; i < 1 && TakeMenuInput(s, click_context, &click_event); ++i) {
-        if (click_event.button == mm::Button::Back || click_event.button == mm::Button::Right) {
-            Queue(mm::Act::Back);
-            continue;
-        }
-        if (click_event.button == mm::Button::Wheel) {
-            s.wheel.Add(click_event.units);
-            continue;
-        }
+        if (mm::DispatchMenuEvent(click_event, s.wheel, [](mm::Act act) { Queue(act); })) continue;
         const int32_t cx = click_event.x, cy = click_event.y;
         float csx = 0.0f, csy = 0.0f;
         mm::WindowToStage(hud, float(cx), float(cy), &csx, &csy);
@@ -1738,10 +1731,7 @@ void Tick(uint8_t* b) {
         }
     }
 
-    if (!s.pending.active && s.queued == 0) {
-        const int step = s.wheel.TakeOne();
-        if (step != 0) Queue(step > 0 ? mm::Act::Up : mm::Act::Down);
-    }
+    mm::DispatchWheelStep(s.pending.active, s.queued, s.wheel, [](mm::Act act) { Queue(act); });
 
     // Hover. A pointer that moved off every row lets go of a walk that was going to the row it had been over.
     if (moved && s.walk_target >= 0 && !s.pending.active && (!view.rows_known || mm::HitRow(view.layout, sx, sy) < 0)) {
