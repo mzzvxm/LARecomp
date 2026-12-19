@@ -15,6 +15,7 @@
 
 #include "mc_engine/modloader/modloader.h"
 #include "mc_engine/modloader/mod_session_setting.h"
+#include "mc_engine/modloader/mod_session_active.h"
 
 
 namespace mcla::gpu {
@@ -185,6 +186,12 @@ void TextureMods::Initialize() {
                     hash, it->path().string(), found->second.string());
         continue;
       }
+      const auto relative = root.lexically_relative(mod_root);
+      const auto first = relative.begin();
+      if (first != relative.end() && mc::modloader::EqualsNoCase(first->string(), kReplaceFolder))
+        larecomp::mods::NoteActiveSource("loose textures");
+      else if (first != relative.end())
+        larecomp::mods::NoteActiveMod(first->string());
       ++added;
     }
     REXLOG_INFO("[gpu] texture mods: {} replacement(s) from {}", added, root.string());
