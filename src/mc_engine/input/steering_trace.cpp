@@ -12,6 +12,9 @@
 #include "spdlog_console.h"
 #include "mc_engine/cinematic/state_log_core.h"
 #include "mc_engine/hooks/hooks_internal.h"
+#include "mc_engine/input/keyboard_steering_policy.h"
+#include "mc_engine/keyboard_native.h"
+#include "native_gfx/guest/guest_resources.h"
 
 namespace mc::steering_trace {
 Gate gate;
@@ -121,6 +124,26 @@ REX_EXTERN(__imp__rex_sub_822A2988);
 REX_EXTERN(__imp__rex_sub_822A1520);
 REX_EXTERN(__imp__rex_sub_822A1EA8);
 REX_EXTERN(__imp__mcVehicleControlTick);
+namespace {
+thread_local bool keyboard_local_control = false;
+
+bool IsPlayerControl(uint8_t* base, uint32_t control) {
+    if (!base || !control || !mcla::native_gfx::IsGuestRangeReadable(control, 100)) return false;
+    constexpr uint32_t kPlayerVehicle = 0x8288DCF8;
+    const uint32_t vehicle = ReadGuestU32(base, kPlayerVehicle);
+    if (!vehicle || !mcla::native_gfx::IsGuestRangeReadable(vehicle, 24)) return false;
+    const uint32_t entity = ReadGuestU32(base, vehicle + 20);
+    if (!entity || !mcla::native_gfx::IsGuestRangeReadable(entity, 12)) return false;
+    return larecomp::keyboard_steering::IsPlayerControl(
+        ReadGuestU32(base, control + 96), ReadGuestU32(base, control + 52), ReadGuestU32(base, entity + 8));
+}
+
+void ApplyKeyboardRate(PPCRegister& rate) {
+    const bool active = larecomp::keyboard_steering::frame_source.Allows(
+        keyboard_local_control, larecomp::keyboard::KeyboardSteeringEngaged(), true, false, false, true);
+    rate.f64 = larecomp::keyboard_steering::AdjustRate(rate.f64, active);
+}
+}
 extern "C" REX_FUNC(rex_sub_822A2988) {
     const bool on = mc::steering_trace::gate.Enabled(); const uint32_t control = on ? ctx.r3.u32 : 0;
     if (on) mc::steering_trace::ControlBegin(base, control);
@@ -129,9 +152,13 @@ extern "C" REX_FUNC(rex_sub_822A2988) {
 }
 extern "C" REX_FUNC(rex_sub_822A1520) {
     const bool on = mc::steering_trace::gate.Enabled();
+    const bool previous_local = keyboard_local_control;
+    keyboard_local_control = larecomp::keyboard_steering::frame_source.Allows(
+        true, larecomp::keyboard::KeyboardSteeringEngaged(), true, false, false, true) && IsPlayerControl(base, ctx.r3.u32);
     if (on) mc::steering_trace::RampBegin(base, ctx.r3.u32, ctx.f1.f64);
     __imp__rex_sub_822A1520(ctx, base);
     if (on) mc::steering_trace::RampEnd(ctx.f1.f64);
+    keyboard_local_control = previous_local;
 }
 extern "C" REX_FUNC(rex_sub_822A1EA8) {
     const bool on = mc::steering_trace::gate.Enabled(); const uint32_t control = on ? ctx.r3.u32 : 0;
@@ -144,9 +171,9 @@ extern "C" REX_FUNC(mcVehicleControlTick) {
     __imp__mcVehicleControlTick(ctx, base);
     if (on) mc::steering_trace::Vehicle(base, vehicle);
 }
-void SteeringTraceApproach(PPCRegister& f2) { if (mc::steering_trace::gate.Enabled()) mc::steering_trace::Branch(1, f2.f64); }
-void SteeringTraceRise(PPCRegister& f13) { if (mc::steering_trace::gate.Enabled()) mc::steering_trace::Branch(2, f13.f64); }
-void SteeringTraceFall(PPCRegister& f13) { if (mc::steering_trace::gate.Enabled()) mc::steering_trace::Branch(3, f13.f64); }
+void SteeringTraceApproach(PPCRegister& f2) { ApplyKeyboardRate(f2); if (mc::steering_trace::gate.Enabled()) mc::steering_trace::Branch(1, f2.f64); }
+void SteeringTraceRise(PPCRegister& f13) { ApplyKeyboardRate(f13); if (mc::steering_trace::gate.Enabled()) mc::steering_trace::Branch(2, f13.f64); }
+void SteeringTraceFall(PPCRegister& f13) { ApplyKeyboardRate(f13); if (mc::steering_trace::gate.Enabled()) mc::steering_trace::Branch(3, f13.f64); }
 #else
 #include <rex/ppc/context.h>
 void SteeringTraceApproach(PPCRegister&) {}

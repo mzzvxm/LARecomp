@@ -147,11 +147,12 @@ inline bool ApplySyntheticPad(SyntheticPad& press, int64_t now_ms, uint8_t* base
 // opposite order, so this one runs when the activity rules have already looked at the state the game is about to read.
 class SyntheticPadScope {
 public:
-    SyntheticPadScope(uint8_t* base, uint32_t user, uint32_t state, uint64_t& result)
-        : base_(base), user_(user), state_(state), result_(result) {}
+    SyntheticPadScope(uint8_t* base, uint32_t user, uint32_t state, uint64_t& result, bool* applied = nullptr)
+        : base_(base), user_(user), state_(state), result_(result), applied_(applied) {}
     ~SyntheticPadScope() {
         if (!Synthetic().Pending()) return;  // the common poll: nobody asked for a press, or the last one is over
-        ApplySyntheticPad(Synthetic(), SyntheticNowMs(), base_, user_, state_, result_);
+        const bool applied = ApplySyntheticPad(Synthetic(), SyntheticNowMs(), base_, user_, state_, result_);
+        if (applied_) *applied_ = applied;
     }
     SyntheticPadScope(const SyntheticPadScope&) = delete;
     SyntheticPadScope& operator=(const SyntheticPadScope&) = delete;
@@ -161,6 +162,7 @@ private:
     uint32_t user_;
     uint32_t state_;
     uint64_t& result_;
+    bool* applied_;
 };
 
 }  // namespace larecomp::input

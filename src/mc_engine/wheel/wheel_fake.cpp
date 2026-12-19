@@ -66,6 +66,7 @@
 #include "mc_engine/input/input_state.h"
 #include "mc_engine/input/pad_diagnostics.h"
 #include "mc_engine/input/steering_trace.h"
+#include "mc_engine/input/keyboard_steering_policy.h"
 #include "mc_engine/input/synthetic_start.h"
 #include "../keyboard_native.h"
 #include "../hooks/hooks_internal.h"
@@ -159,7 +160,16 @@ struct PadDiagnosticsScope {
     uint8_t* base;
     uint32_t user, state;
     uint64_t& result;
+    const larecomp::keyboard::KeySteerOutcome& key;
+    const bool& synthetic;
     ~PadDiagnosticsScope() {
+        const uint32_t local = user & 0xFF;
+        if (local == 0 || local == 0xFF) {
+            const bool valid = base && state && (result & 0xFFFFFFFFull) == 0;
+            const bool matches = valid && int16_t(RdU16(base, state + kStLx)) == key.axis;
+            larecomp::keyboard_steering::frame_source.FinalLocalPoll(
+                key.won && !WheelOn() && larecomp::keyboard::KeyboardSteeringEngaged(), synthetic, matches);
+        }
         auto& diag = larecomp::pad_diagnostics::counters;
         const bool pad_diag = diag.Enabled();
         const bool steer_diag = mc::steering_trace::gate.Enabled();
@@ -295,14 +305,16 @@ extern "C" REX_FUNC(rex_sub_8275CB70) {
 extern "C" REX_FUNC(rex_sub_8275CB78) {
     const uint32_t user = ctx.r3.u32;
     const uint32_t state = ctx.r4.u32;
-    PadDiagnosticsScope pad_diag{base, user, state, ctx.r3.u64};
+    larecomp::keyboard::KeySteerOutcome key_outcome;
+    bool synthetic_applied = false;
+    PadDiagnosticsScope pad_diag{base, user, state, ctx.r3.u64, key_outcome, synthetic_applied};
     // When this function ends (the SDK's state, the dead zones and any test pad done) a flying free camera takes the pad and clears the game's copy.
     mc::cinematic::FreecamPadScope freecam_pad(base, user, state, ctx.r3.u64);
     // Synthetic pad input goes in after the activity check and the keyboard steering ramp.
-    larecomp::input::SyntheticPadScope synthetic_pad(base, user, state, ctx.r3.u64);
+    larecomp::input::SyntheticPadScope synthetic_pad(base, user, state, ctx.r3.u64, &synthetic_applied);
     // The keyboard's steering ramp goes into the left stick when this function ends (keyboard_native.h). Constructed before the activity scope, so that it runs after it: the ramp is the
     // keyboard, and the device state machine must not count it as a controller's stick.
-    larecomp::keyboard::KeySteerScope key_steer(base, user, state, ctx.r3.u64);
+    larecomp::keyboard::KeySteerScope key_steer(base, user, state, ctx.r3.u64, &key_outcome);
     // Constructed after the free camera's scope, so it runs first when this function ends: it sees the state the game is about to read (the active-device rules, input_state.h).
     larecomp::input::InputActivityScope input_activity(base, user, state, ctx.r3.u64);
     __imp__rex_sub_8275CB78(ctx, base);
