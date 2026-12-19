@@ -26,7 +26,7 @@
 //   rng rng_* hour weather paused scene_pause_owned live traffic_count traffic_positions ped_count ped_positions
 //                             SIM low word and other generator words, then hour (-1: not up), weather index, paused and free roam
 //                             live; ambient and pedestrian positions are semicolon-separated guest object id and x:y:z records
-//   p_ok p_m0..p_m14 p_speed  the player's racer: the live world matrix, rows right, up, back, position (the fourth word of each
+//   p_ok p_m0..p_m14 p_speed p_steer  the player's racer: the live world matrix, rows right, up, back, position (the fourth word of each
 //                             row is padding, uninitialised memory in the game, and is not logged: p_m3, p_m7, p_m11, p_m15 do
 //                             not exist), and its speed in m/s
 //   cam_ok cam_m0..cam_m14    the camera block the game publishes after its camera tick, the same twelve words
@@ -143,6 +143,7 @@ struct Sample {
     bool p_ok = false;
     float p_m[kMatrixWords] = {};
     float p_speed = 0;
+    float p_steer = 0;
     WheelSample p_wheels;
     // the camera
     bool cam_ok = false;
