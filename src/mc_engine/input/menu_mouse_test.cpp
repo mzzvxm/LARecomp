@@ -426,6 +426,12 @@ void TestClickOrDrag() {
     CHECK(wheel_queue.TakeEvent(12, true, &event) && event.button == Button::Wheel && event.units == 120);
     CHECK(wheel_queue.TakeEvent(12, true, &event) && event.button == Button::Back);
     CHECK(wheel_queue.TakeEvent(12, true, &event) && event.button == Button::Wheel && event.units == -120);
+    const int high = std::numeric_limits<int>::max();
+    const int low = std::numeric_limits<int>::min();
+    wheel_queue.AddEvents(12, {{Button::Wheel, 0, 0, high}, {Button::Wheel, 0, 0, high}});
+    CHECK(wheel_queue.TakeEvent(12, true, &event) && event.units == high);
+    wheel_queue.AddEvents(12, {{Button::Wheel, 0, 0, low}, {Button::Wheel, 0, 0, low}});
+    CHECK(wheel_queue.TakeEvent(12, true, &event) && event.units == low);
     g.Down(Button::Left, 1, 1, 11);
     CHECK(g.Consume(12).left == 0 && !g.Holding());
     CHECK(g.Up(Button::Left, 11) == GestureEnd::None);  // tick cancels an old press
@@ -460,6 +466,14 @@ void TestClickOrDrag() {
 // ---------------------------------------------------------------------------------------------------------------------------------
 void TestWheel() {
     WheelAccum w(120, 6);
+    WheelAccum wide(1, std::numeric_limits<int>::max());
+    wide.Add(std::numeric_limits<int>::max());
+    wide.Add(std::numeric_limits<int>::max());
+    CHECK(wide.Pending() == std::numeric_limits<int>::max());
+    wide.Clear();
+    wide.Add(std::numeric_limits<int>::min());
+    wide.Add(std::numeric_limits<int>::min());
+    CHECK(wide.Pending() == -std::numeric_limits<int>::max());
     CHECK(w.TakeOne() == 0);
     w.Add(120);
     CHECK(w.TakeOne() == +1 && w.TakeOne() == 0);
