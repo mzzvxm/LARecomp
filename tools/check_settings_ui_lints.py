@@ -182,6 +182,15 @@ def wide_page(doc):
     first_row(doc, kind="bool")["label"] = "A LABEL THAT IS FAR TOO LONG FOR ANY PAGE OF THE MENU TO SHOW"
 
 
+def wide_dynamic_suffix(doc):
+    row(doc, "PM_RxResolution")["states"][0]["suffix"] = " (OUTPUT {live.render_output_size})"
+
+
+def wide_dynamic_value(doc):
+    entry = next(v for v in row(doc, "PM_RxGpuFrameGenFps")["values"] if v.get("label_rules") and v["id"] == "120")
+    entry["label_rules"][0]["label"] = "VERY LONG {value} ({value*d.shown_per_rendered} SHOWN)"
+
+
 def two_defaults_conflict(doc):
     # the row's default is not the setting's default and says nothing
     r = first_row(doc, kind="bool", setting=lambda s: s in doc["settings"])
@@ -219,6 +228,8 @@ BREAKS = [
     ("a schema_version that is not a number", schema_version_word),
     ("a file with no tabs", missing_tabs),
     ("a label wider than a page", wide_page),
+    ("a wide live size suffix", wide_dynamic_suffix),
+    ("a wide live value", wide_dynamic_value),
     ("a row default that is not a word of its bool", two_defaults_conflict),
     ("a template that reads a fact nobody has", template_with_unknown_fact),
 ]
@@ -239,6 +250,8 @@ def main():
             print(f"CAUGHT   {name}: the lints stop on it ({type(error).__name__}: {str(error)[:100]})")
             continue
         new = sorted(after - baseline)
+        if name in ("a wide live size suffix", "a wide live value"):
+            new = [message for message in new if message.startswith("WIDTH ")]
         if new:
             print(f"CAUGHT   {name}: {new[0][:170]}")
         else:
