@@ -14,8 +14,8 @@
 //             arrows. A click on a row therefore does exactly what A on it does (the sound, the transition, the form's own accept handler), and
 //             the wheel is UP / DOWN. Nothing here writes into a menu's state; the one direct call is the list's own "select row" slot, for the hover.
 //
-// Where the rows cannot be read (a movie with no `slotsA`, a layout that does not pass Plausible), the menu falls back to what needs no
-// geometry: hover does nothing, a left click is ACCEPT on whatever is highlighted, the wheel and the right button work as always.
+// Where the rows cannot be read (a movie with no `slotsA`, a layout that does not pass Plausible), hover does nothing. A left click accepts
+// the highlighted row except in the garage, where it does nothing; the wheel and the right button still work.
 //
 // No game, no SDK, no window in this file.
 
@@ -580,17 +580,17 @@ private:
 // A menu button the mouse presses (kbm_input.h MenuKey has the same set; this one is the pure side).
 enum class Act : uint8_t { None, Accept, Back, Up, Down, Left, Right };
 
-// A left click. `rows_known`: the layout of the menu passed Plausible and the list's highlight can be read and set. Not known: ACCEPT on whatever is highlighted (the fallback). Known: a click
+// A left click. `rows_known`: the layout of the menu passed Plausible and the list's highlight can be read and set. Not known: ACCEPT on whatever is highlighted if fallback_accept is true. Known: a click
 // on no row does nothing; a click on a row first moves the highlight there (`select_first`) and then presses ACCEPT, or, on a settings row's left or right part, the arrow.
 struct ClickPlan {
     Act act = Act::None;
     int row = -1;             // the row to highlight first, -1 = none (the highlight stays where it is)
 };
 
-inline ClickPlan PlanLeftClick(bool rows_known, int hit_row, Zone zone, bool value_row) {
+inline ClickPlan PlanLeftClick(bool rows_known, int hit_row, Zone zone, bool value_row, bool fallback_accept = true) {
     ClickPlan p;
     if (!rows_known) {
-        p.act = Act::Accept;
+        if (fallback_accept) p.act = Act::Accept;
         return p;
     }
     if (hit_row < 0) return p;
