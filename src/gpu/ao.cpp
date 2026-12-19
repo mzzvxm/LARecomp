@@ -391,9 +391,9 @@ std::string Lower(std::string value) {
   return value;
 }
 
-contact_pass::Decision ContactDecision() {
+contact_pass::Decision ContactDecision(const traffic_shadow::FrameSelection* frame = nullptr) {
   return contact_pass::DecideSettings(larecomp::settings::g_gpu, AoSetting().Get(), gpu_class::Current(),
-                                      gpu_class::CurrentRtTier());
+                                      gpu_class::CurrentRtTier(), frame);
 }
 
 // The pass size follows the highest quality row whose term uses it. Debug blockers
@@ -401,10 +401,6 @@ contact_pass::Decision ContactDecision() {
 host_plan::Choice ContactChoice() {
   const contact_pass::Decision decision = ContactDecision();
   return {.level = host_plan::Level(uint8_t(decision.level))};
-}
-
-AmbientOcclusion::Mode ReadContactMode() {
-  return ToMode(ContactChoice().level);
 }
 
 // mcla_gpu_ssgi with the auto value resolved for this GPU (gpu_class.h, host_plan.h): off, high or ultra. Its
@@ -942,8 +938,8 @@ void AmbientOcclusion::ListPrecache(const host_plan::Choice& occlusion,
   }
   precache.Note(host_plan::Describe(host_plan::Pass::kOcclusion, occlusion, cls), for_occlusion);
   precache.Note(host_plan::Describe(host_plan::Pass::kContact, contact, cls), for_contact);
-  if (contact.level == Level::kOff) {
-    precache.Note("contact pass ready for live row changes", for_contact_warmup);
+  if (contact.level == Level::kOff && shaders_[kPassContact]) {
+    precache.Note("contact pass queued for live row changes", for_contact_warmup);
   }
   precache.Note(host_plan::Describe(host_plan::Pass::kBounce, bounce, cls), for_bounce);
 }
@@ -1215,6 +1211,15 @@ plume::RenderPipeline* AmbientOcclusion::Pipeline(uint32_t variant) {
   return pipelines_[variant].get();
 }
 
+void AmbientOcclusion::SetTrafficFrame(const traffic_shadow::FrameSelection& selection) {
+  traffic_frame_ = selection;
+  const int every = larecomp::settings::mcla_gpu_traffic_shadows_log.Get();
+  if (every > 0 && selection.frame % uint64_t(every) == 0) {
+    REXLOG_INFO("[traffic-shadows] contact frame {} mode {} cutoff {:.2f} m", selection.frame,
+                traffic_shadow::ModeName(selection.mode), selection.cutoff);
+  }
+}
+
 void AmbientOcclusion::BeginFrame(gbuffer::PauseFxView pause_fx) {
   constexpr uint32_t terms = (vis::Bit(vis::kDepth) << 1) - vis::Bit(vis::kShadowMask);
   capture_copy_mask_ = vis::CurrentFrameStamp(terms).mask;
@@ -1272,7 +1277,11 @@ void AmbientOcclusion::BeginFrame(gbuffer::PauseFxView pause_fx) {
     REXLOG_INFO("[gpu] ao: ambient occlusion {}{} (mcla_gpu_ao {}, live)",
                 rt_gate && ao_decision.rt ? "ray traced" : ModeName(mode), suffix, setting);
   }
-  Mode contact = ReadContactMode();
+  const auto contact_terms = ContactDecision(&traffic_frame_);
+  if (contact_pass::ShouldLogRadiusFallback(contact_terms, &traffic_frame_, traffic_radius_fallback_logged_)) {
+    REXLOG_WARN("[gpu] contact shadows: traffic frame or cutoff unavailable; using the configured traffic radius");
+  }
+  Mode contact = Mode(uint8_t(contact_terms.level));
   if (!ready_ || !resolve_) {
     contact = Mode::kOff;  // the passes could not be made (Initialize said so)
   }
@@ -1340,14 +1349,11 @@ void AmbientOcclusion::BeginFrame(gbuffer::PauseFxView pause_fx) {
   mode_ = mode;
   contact_mode_ = contact;
   cabin_shadow_mode_ = cabin_shadow::CabinMode(larecomp::settings::mcla_gpu_cabin_sun_shadow.Get());
-  if (car_frame_) {
-    // Keep the last confirmed ID warm even while the pass is off. A live
-    // TRAFFIC SHADOWS change can reach the depth resolve before this frame's
-    // player draw, so that first depth image needs the previous ID.
-    car_frame_->RequestPlayerIdentity();
-  }
+  // CarFrame begins immediately after AO in this frame; only its confirmed
+  // player draws can mark the depth image for the traffic term.
+  contact_pass::RequestPlayerIdentityIfNeeded(car_frame_, ContactDecision(&traffic_frame_));
   if (car_frame_ && contact_mode_ != Mode::kOff && cabin_shadow_mode_ != 0u && ContactCabinView()) {
-    car_frame_->Request();  // CarFrame collects next frame, including on GPUs with both car shadow producers off.
+    car_frame_->Request();  // Collect this frame, including on GPUs with both car shadow producers off.
   }
   gi_mode_ = gi_mode;
   bool bounce_wanted = test || gi_mode_ != Mode::kOff;
@@ -1364,7 +1370,9 @@ void AmbientOcclusion::BeginFrame(gbuffer::PauseFxView pause_fx) {
     // The ray traced occlusion and sun term around the player's car (car_rt_ao.h): wanted where the occlusion or the contact shadows are on; the
     // frame's own gates (the sun, rain, the bounce light) come with the passes.
     // (The contact shadows' gate is the last frame's judgment: a night's frame with the occlusion off builds nothing for a term that cannot run.)
-    rt_ao_->BeginFrame(mode_ != Mode::kOff, contact_mode_ != Mode::kOff && contact_state_ != ContactState::kGated);
+    const auto inputs = car_rt_ao::FrameInputs(gpu_class::CurrentRtTier() != gpu_class::RtTier::kNone, mode_ != Mode::kOff,
+                                               contact_mode_ != Mode::kOff && contact_state_ != ContactState::kGated);
+    rt_ao_->BeginFrame(inputs.occlusion, inputs.contact);
   }
   if (rtao_) {
     const auto d = rtao_setting::DecideFor(AoSetting().Get());
@@ -3005,8 +3013,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     return false;  // the depth chain, the normals and the colour chain are the shared screen products' (no owner: no occlusion)
   }
   // Depth consumers outside the AO family use centred sample coordinates.
-  plan.rotating = ao_rate::RotatingGrid(plan.cheap, plan.low, plan.rtao.on, screen_->NeedsDepthChain(),
-                                       contact, plan.contact_full);
+  plan.rotating = ao_rate::RotatingGrid(plan.cheap, plan.low, plan.rtao.on, screen_->NeedsDepthChain());
   // The depth chain is recorded by the shared screen products (ScreenShared::RecordDepth, with their own pipelines) unless mcla_gpu_screen_extract is off: then by this class with its own.
   const bool extract = Extracting();
   plume::RenderPipeline* depth_pipeline = extract ? nullptr : Pipeline(ms ? kVDepthMs : kVDepth);
@@ -3115,8 +3122,8 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
   Push base;
   FillPush(&base, summary, plan, plan.contact.held_light ? &contact_map_light_ : (have_light ? &light : nullptr));
   const bool match_gi_samples = plan.gi.on && ssgi_cabin_samples_;
-  // Keep the depth chain's player marker warm even while the traffic row is off. The row can turn on
-  // during a live capture; its first under-car probe must already distinguish the player's body and wheel proxies from traffic.
+  // Tag the player's body and wheel proxies when this frame confirmed them,
+  // so the under-car probe can distinguish those pixels from traffic.
   const uint32_t player_depth_id = car_frame_ ? car_frame_->PlayerDepthId() : 0u;
   const uint32_t player_depth_stencil_mask =
       car_frame_ && summary.stencil_slot != kNoSlot ? car_frame_->PlayerDepthStencilMask() : 0u;
@@ -3218,7 +3225,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
   if (plan.SeparateContactDepth()) {
     const Push centred = screen::extract::ContactDepthPush(depth_base, chain, summary.stencil_slot, normals_.depth_source_bits);
     if (extract) {
-      screen_->RecordContactDepth(list, contact_depth_, centred, ms);
+      if (!screen_->RecordContactDepth(list, contact_depth_, centred, ms)) return false;
     } else {
       pass_timing_->Mark(list, "ao contact depth");
       DrawPass(list, contact_depth_, depth_pipeline, centred);
@@ -3241,7 +3248,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
       Push centred = screen::extract::NormalPush(depth_base, chain, NormalRecipeFor(normals_), contact_depth_.slot);
       centred.slots2[2] &= ~ao_rate::kGrid;
       if (extract) {
-        screen_->RecordContactNormal(list, contact_normal_, centred, normals_.plane_samples > 1);
+        if (!screen_->RecordContactNormal(list, contact_normal_, centred, normals_.plane_samples > 1)) return false;
       } else {
         pass_timing_->Mark(list, "ao contact normals");
         DrawPass(list, contact_normal_, pipelines_[normals_.plane_samples > 1 ? kVNormalMs : kVNormal].get(), centred);
@@ -4081,13 +4088,13 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
       const contact_trace::Vec3 up = contact_trace::UpInView(trigger_camera_.view.m);
       REXLOG_INFO("[gpu] contact shadows: the ground under a car {} (strength {:.2f}, "
                   "the world's up in view space {:+.2f} {:+.2f} {:+.2f}, "
-                  "the cars' pixels from the depth pass's vehicle bit; it stands aside for the player's car and "
-                  "for the cars inside TRAFFIC SHADOWS' radius and the player's safety margin, within {:.1f} m of the camera)",
+                  "the cars' pixels from the depth pass's vehicle bit; it excludes the tagged player and "
+                  "fades around the traffic cutoff {:.1f} m from the camera)",
                   plan.contact.under_vehicle > 0.0f && contact_trace::Dot(up, up) > 0.5f ? "is shadowed"
                                                                                            : "is as it was",
                   plan.contact.under_vehicle, up.x, up.y, up.z,
                   plan.contact.under_vehicle_stand_aside);
-      REXLOG_INFO("[gpu] contact shadows: player depth tag {} (body ID {}, stencil mask {:#010x}); traffic under-car needs the body's own bit",
+      REXLOG_INFO("[gpu] contact shadows: player depth tag {} (body ID {}, stencil mask {:#010x})",
                   player_depth_tagged ? "ready" : "not ready", player_depth_id, player_depth_stencil_mask);
     }
     const uint32_t cost_mode = (plan.contact.fast ? 1u : 0u) | (plan.ContactFilterInApply() ? 2u : 0u);
@@ -4317,7 +4324,7 @@ bool AmbientOcclusion::PickWet(float* value) const {
   return true;
 }
 
-void AmbientOcclusion::PlanContact(Plan* plan, bool can_tag_player_depth) {
+void AmbientOcclusion::PlanContact(Plan* plan, bool stencil_available) {
   plan->contact = ContactPlan{};
   ContactState state = ContactState::kOff;
   const bool garage = menu_world::GarageFxRuns(trigger_world_, pause_fx_);
@@ -4389,7 +4396,7 @@ void AmbientOcclusion::PlanContact(Plan* plan, bool can_tag_player_depth) {
     return;
   }
   ContactPlan& c = plan->contact;
-  const contact_pass::Decision terms = ContactDecision();
+  const contact_pass::Decision terms = ContactDecision(&traffic_frame_);
   if (terms.map) {
     contact_pass_level_ = host_plan::Level(uint8_t(terms.level));
   } else if (!map_owns) {
@@ -4426,10 +4433,9 @@ void AmbientOcclusion::PlanContact(Plan* plan, bool can_tag_player_depth) {
     c.fade_start = 0.5f * c.fade_end;
   }
   c.mask_gain = float(std::clamp(larecomp::settings::mcla_gpu_contact_shadows_mask_gain.Get(), 0.5, 4.0));
-  const uint32_t player_id = car_frame_ ? car_frame_->PlayerDepthId() : 0u;
-  const uint32_t player_mask = car_frame_ ? car_frame_->PlayerDepthStencilMask() : 0u;
-  const bool player_tag_ready = contact_pass::PlayerDepthTagReady(can_tag_player_depth, player_id, player_mask);
-  c.under_vehicle = contact_pass::UnderVehicleWeight(terms, active, player_tag_ready);
+  // Without a player draw there is no body ID to exclude. Traffic still needs
+  // its term; a missing stencil image, however, cannot identify any caster.
+  contact_pass::SetUnderVehicleWeight(c, terms, active, stencil_available);
   c.under_vehicle_stand_aside = terms.under_vehicle_stand_aside;
   c.light_chroma = contact_trace::PackChroma(ambient, sun);  // the shadow takes the sun's colour away, not a grey share of it (contact_trace.h)
   c.fast = larecomp::settings::mcla_gpu_contact_shadows_fast.Get();
@@ -4749,8 +4755,7 @@ vis::ContactSource<HostImage> AmbientOcclusion::RecordContact(
   push.lin[1] = under ? up.y : 0.0f;
   push.lin[2] = under ? up.z : 0.0f;
   push.lin[3] = under ? c.under_vehicle : 0.0f;
-  // Keep the under-car term outside the effective traffic radius and player safety margin (extra.w), rather than
-  // the selector's cutoff, which is published after this pass and would change the term on the first active frame.
+  // Hand the under-car term off at this frame's traffic cascade cutoff (extra.w).
   // Only the march reads extra.w; the filter below does not, and the value is put back for it all the same.
   const float base_extra_w = push.extra[3];
   push.extra[3] = under ? c.under_vehicle_stand_aside : 0.0f;
@@ -4844,9 +4849,9 @@ vis::ContactSource<HostImage> AmbientOcclusion::RecordContact(
       }
     }
   }
-  if (map_flags == 0u && plan.contact.car_map_view) {
-    push.extra[1] = 0.0f;  // the debug view of the map's term in a frame without a map: nothing is computed, every pixel is white
-  }
+  // View 5 is white without a map; the raw diagnostics must still reach the shader.
+  contact_trace::SetMissingMapView(push, map_flags != 0u, plan.contact.car_map_view,
+                                   larecomp::settings::mcla_gpu_contact_shadows_view.Get());
   // The ray traced sun term (car_rt_ao.h, hlsl/ao_contact_ps.hlsl THE RAY TRACED TERM): in a frame whose traced pass was recorded with its sun ray the march
   // takes the darker of its shadow and the ray's, read from the image in slots.x (the statistics picture above has its own copy of the push: its slots.x
   // is the mask's). Flag bit 25 is the debug view of this term alone, which this pass does not otherwise read (bit 25 is the contact filter's in the

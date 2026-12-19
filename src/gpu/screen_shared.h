@@ -203,8 +203,8 @@ class ScreenShared {
   // target's samples. The depth target is in the shader-read layout (the caller transitions it).
   void RecordDepth(plume::RenderCommandList* list, const screen::extract::Frame& frame, const AoPush& base, uint32_t stencil_slot, bool source_bits, bool multisampled);
   // Additional centred half-size guide for contact beside rotating AO.
-  void RecordContactDepth(plume::RenderCommandList* list, HostImage& image, const AoPush& push, bool multisampled);
-  void RecordContactNormal(plume::RenderCommandList* list, HostImage& image, const AoPush& push, bool multisampled);
+  bool RecordContactDepth(plume::RenderCommandList* list, HostImage& image, const AoPush& push, bool multisampled);
+  bool RecordContactNormal(plume::RenderCommandList* list, HostImage& image, const AoPush& push, bool multisampled);
   // The normal pass(es) recorded HERE: the traced image from level 0, and the picture's size one (while `frame.full` and its image exists) from the full size depth.
   void RecordNormals(plume::RenderCommandList* list, const screen::extract::Frame& frame, const AoPush& base, const screen::extract::NormalRecipe& recipe);
 

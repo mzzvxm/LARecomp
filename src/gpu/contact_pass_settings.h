@@ -28,8 +28,8 @@ Rows ReadRows(const Settings& settings, std::string_view ambient_occlusion, gpu_
 
 template <typename Settings>
 Decision DecideSettings(const Settings& settings, std::string_view ambient_occlusion, gpu_class::GpuClass cls,
-                        gpu_class::RtTier rt_tier) {
-  return Decide(ReadRows(settings, ambient_occlusion, cls, rt_tier));
+                        gpu_class::RtTier rt_tier, const traffic_shadow::FrameSelection* frame = nullptr) {
+  return Decide(WithTrafficFrame(ReadRows(settings, ambient_occlusion, cls, rt_tier), frame));
 }
 
 }  // namespace mcla::gpu::contact_pass
