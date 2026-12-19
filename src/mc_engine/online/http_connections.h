@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <algorithm>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -75,10 +76,32 @@ inline bool Send(Socket s, const char* data, size_t size, Deadline deadline) {
   return true;
 }
 
+// A transfer may run for a long time as long as it continues making progress.
+inline bool SendProgress(Socket s, const char* data, size_t size, Deadline absolute,
+                         std::chrono::milliseconds idle) {
+#ifdef MSG_NOSIGNAL
+  constexpr int flags = MSG_NOSIGNAL;
+#else
+  constexpr int flags = 0;
+#endif
+  auto idle_deadline = Clock::now() + idle;
+  while (size) {
+    if (!Ready(s, true, (std::min)(absolute, idle_deadline))) return false;
+    const int count = static_cast<int>(std::min<size_t>(size, 65536));
+    const int n = send(s, data, count, flags);
+    if (n <= 0) return false;
+    data += n;
+    size -= static_cast<size_t>(n);
+    idle_deadline = Clock::now() + idle;
+  }
+  return true;
+}
+
 // The limit counts queued and active sockets, including slow downloads.
 class Connections {
  public:
-  using Handler = std::function<void(Socket, uint32_t, Deadline)>;
+  // Returning true transfers ownership of the socket to the handler.
+  using Handler = std::function<bool(Socket, uint32_t, Deadline)>;
   explicit Connections(Handler handler) : handler_(std::move(handler)) {
     for (size_t i = 0; i < kWorkers; ++i) workers_.emplace_back([this] { Work(); });
   }
@@ -122,8 +145,9 @@ class Connections {
         item = queue_.front();
         queue_.pop_front();
       }
-      try { handler_(item.socket, item.ip, item.deadline); } catch (...) {}
-      Close(item.socket);
+      bool transferred = false;
+      try { transferred = handler_(item.socket, item.ip, item.deadline); } catch (...) {}
+      if (!transferred) Close(item.socket);
       {
         std::lock_guard<std::mutex> lock(mutex_);
         if (--counts_[item.ip] == 0) counts_.erase(item.ip);

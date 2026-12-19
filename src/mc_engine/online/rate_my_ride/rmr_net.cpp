@@ -307,7 +307,7 @@ bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
   http::Connections connections([&](socket_t cs, uint32_t, http::Deadline deadline) {
     sockaddr_in peer{};
     socklen_t plen = sizeof(peer);
-    if (getpeername(cs, reinterpret_cast<sockaddr*>(&peer), &plen) != 0) return;
+    if (getpeername(cs, reinterpret_cast<sockaddr*>(&peer), &plen) != 0) return false;
     HttpRequest req;
     char ip[64] = {};
     inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof(ip));
@@ -336,6 +336,7 @@ bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
                       "\r\nConnection: close\r\n\r\n";
     if (http::Send(cs, out.data(), out.size(), write_deadline))
       http::Send(cs, reinterpret_cast<const char*>(resp.body.data()), resp.body.size(), write_deadline);
+    return false;
   });
   while (!stop.load()) {
     fd_set rd;
