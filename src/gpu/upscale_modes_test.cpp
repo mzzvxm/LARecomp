@@ -270,6 +270,10 @@ void SavedSettingsAndStartup() {
       }
     }
   }
+  save(mcla_gpu_upscaler, "dlss");
+  const auto capped = ChooseStartRenderScale(5120, 2880, [](Scale) { return Scale{60}; });
+  Check(capped.scale == Scale{60} && capped.limited && GetRenderScaleStatus().running == Scale{60},
+        "startup publishes the admitted output scale");
 }
 
 void PublishedWordsAndKeys() {
@@ -655,7 +659,7 @@ void MetalFxChoice() {
         "Auto follows frame generation and lowers its cap to 60");
   const auto fg_58 = [](int32_t) { return 58; };
   Check(mc::pacing::ResolveFrameLimit(30, false, fg_58, dlss, automatic, composed) == 58,
-        "Auto leaves frame generation's 58 fps limit above the player's 30 fps setting");
+        "frame generation's 58 fps cap replaces the player's 30 fps limit, as on main");
   const auto identity = [](int32_t limit) { return limit; };
   Check(mc::pacing::ResolveFrameLimit(30, false, identity, dlss, automatic, composed) == 30,
         "without frame generation Auto keeps the player's 30 fps cap");

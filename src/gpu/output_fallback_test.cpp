@@ -67,11 +67,18 @@ int main(int argc, char** argv) {
   }
   {
     std::ofstream file(path, std::ios::binary | std::ios::app);
-    file << "incomplete record";
+    file << "\"GPU other\" \"build-b\" 5120 2880 0\n"
+            "\"GPU newer\" \"build-c\" 5120 2880 999\n"
+            "incomplete record";
   }
   const Key fresh{"GPU three", "build-a", 6016, 3384};
-  check(Read(path, fresh, error) == Match::kUnavailable && bool(error), "corrupt marker fails closed");
-  check(!Record(path, fresh, Kind::kTarget, error) && bool(error), "corrupt marker is not silently overwritten");
+  check(Read(path, fresh, error) == Match::kNo && !error, "bad lines do not affect another key");
+  check(Read(path, {"GPU other", "build-b", 5120, 2880}, error) == Match::kYes && !error,
+        "a valid line for another build remains available");
+  check(Record(path, fresh, Kind::kTarget, error) && !error, "a new failure survives a truncated line");
+  check(Read(path, fresh, error) == Match::kYes && !error, "new failure can be read on the next start");
+  check(Read(path, {"GPU \"one\"", "build-a", 5120, 2880}, error) == Match::kYes && !error,
+        "a valid key before damaged lines remains available");
   check(std::filesystem::remove(path, error) && !error, "test marker removed");
   {
     Session current(path, "GPU one", "build-a");

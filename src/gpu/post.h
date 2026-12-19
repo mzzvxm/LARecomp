@@ -59,6 +59,7 @@ class PassTiming;
 class UploadRing;
 
 class PostAa {
+  friend struct HostOutputImageFailureTest;
  public:
   enum class Mode : uint8_t { kOff, kFxaa, kSmaa };
 
@@ -141,6 +142,7 @@ class PostAa {
   // Render thread, from Apply: `mode`'s pipelines are all made. When some are missing, starts
   // (or waits for) the background build and says no.
   bool PipelinesReady(Mode mode);
+  bool EnsureAaImages(Mode mode, uint32_t width, uint32_t height);
 
   Device* device_ = nullptr;
   BindlessHeap* heap_ = nullptr;

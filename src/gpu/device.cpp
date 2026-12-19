@@ -955,11 +955,13 @@ Scale Device::AdmitLargeOutput(Scale requested, uint32_t present_width, uint32_t
                     width, height, decision.estimate.total(), memory.used, memory.budget);
       }
       if (decision.reason == output_guard::Reason::kPreviousFailure) {
-        REXLOG_WARN("[gpu] {}x{} output failed on an earlier start; using 3840x2160", width, height);
+        REXLOG_WARN("[gpu] {}x{} output failed on an earlier start; using 3840x2160 (state: {})",
+                    width, height, output_state_->path().string());
       } else if (decision.reason == output_guard::Reason::kBudget) {
         REXLOG_WARN("[gpu] {}x{} output does not fit the GPU memory budget with a 10% reserve; using 3840x2160", width, height);
       } else if (decision.reason == output_guard::Reason::kStateUnavailable) {
-        REXLOG_WARN("[gpu] cannot read the saved output failure state for {}x{}; using 3840x2160", width, height);
+        REXLOG_WARN("[gpu] cannot read the saved output failure state {} for {}x{}; using 3840x2160",
+                    output_state_->path().string(), width, height);
       }
     } else {
       REXLOG_WARN("[gpu] cannot identify the GPU or read output failure state for {}x{}; using 3840x2160", width, height);
