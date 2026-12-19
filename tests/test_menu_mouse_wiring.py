@@ -35,7 +35,7 @@ def main(argv=None):
     publish = between(source, 'void PublishResolvedMenu(', '\n}\n') + '\n}\n'
     read_menu = source[source.index('void ReadMenu(const uint8_t* b, MenuView& view) {'):]
     publish_line = between(read_menu, '    ReadMenuRaw(b, view);\n', '    if (!view.rows_known').split('\n', 1)[1]
-    reader = between(source, 'void ReadMenuRaw(const uint8_t* b, MenuView& view) {', '    struct Cand {')
+    reader = between(source, 'void ReadMenuRaw(const uint8_t* b, MenuView& view) {', '    larecomp::swf::Movie mv;')
     reader = reader.replace('void ReadMenuRaw(', 'mm::MenuCandidates TestReadMenuRaw(', 1).replace('return;', 'return {};')
     reader += '    return choices;\n}\n'
     tick = between(source, 'void Tick(uint8_t* b) {', '    mm::ButtonGestures::Clicks clicks;')
@@ -81,7 +81,7 @@ std::atomic<uint64_t> g_move_seq{0}, g_press_seq{0};
 std::atomic<bool> g_holding{false}, g_wants_pointer{false};
 std::atomic<uint32_t> g_back_downs{0};
 enum class Kind { None, List, UiMenu };
-struct MenuView { char movie[48]{}; Kind kind = Kind::None; uint32_t obj = 0; };
+struct MenuView { char movie[48]{}; Kind kind = Kind::None; uint32_t obj = 0; Kind candidate_kind = Kind::None; };
 struct Dummy { void Step() {} void Reset() {} void Leave() {} };
 struct State {
     int tick = 0, walk_target = -1;
@@ -156,6 +156,16 @@ int main() {
     check(MenuSelectionHint() != hint_before, "changed candidates wake reader");
     view.kind = Kind::List; view.obj = 301; TestResolvedRead(view);
     check(MenuGestureContext() != fallback_context, "resolved fallback form owns context");
+    view.kind = Kind::None; view.obj = 301; view.candidate_kind = Kind::List; TestResolvedRead(view);
+    const uint64_t unresolved_list = MenuGestureContext();
+    view.obj = 302; TestResolvedRead(view);
+    check(MenuGestureContext() != unresolved_list, "unresolved candidate object owns context");
+    view.obj = 301; view.candidate_kind = Kind::UiMenu; TestResolvedRead(view);
+    check(MenuGestureContext() != unresolved_list, "unresolved candidate kind owns context");
+    view.candidate_kind = Kind::List; view.kind = Kind::List; TestResolvedRead(view);
+    check(MenuGestureContext() != unresolved_list, "resolved and unresolved identities differ");
+    view = {}; TestReadMenuRaw(nullptr, view);
+    check(view.obj == 401 && view.candidate_kind == Kind::UiMenu, "reader preserves the first unresolved candidate");
     g_state.pending.active = true; g_state.pending.context = fallback_context;
     TestResolvedGuard(fallback_context);
     check(!guard_passed && !g_state.pending.active, "resolved change cancels stale work");
