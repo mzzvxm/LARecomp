@@ -398,6 +398,7 @@
 {"mcla_gpu_rt_tier", "MCLA/GPU"},
 {"mcla_gpu_rt_bench", "MCLA/GPU"},
 {"mcla_gpu_contact_shadows", "MCLA/GPU"},
+{"mcla_gpu_contact_blockers", "MCLA/GPU"},
 {"mcla_gpu_contact_bend_thickness", "MCLA/GPU"},
 {"mcla_gpu_contact_bend_threshold", "MCLA/GPU"},
 {"mcla_gpu_contact_bend_contrast", "MCLA/GPU"},

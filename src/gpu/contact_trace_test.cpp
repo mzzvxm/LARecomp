@@ -4467,6 +4467,46 @@ void ChromaShaderText(const std::string& dir) {
 }
 
 int main(int argc, char** argv) {
+  using mcla::gpu::contact_trace::Blockers;
+  Check(BlockersFor(0) == Blockers::kOff && BlockersFor(1) == Blockers::kBend &&
+        BlockersFor(2) == Blockers::kMarch && BlockersFor(99) == Blockers::kOff,
+        "the debug blocker choice defaults safely to off");
+  Check(!ContactPassWanted(false, false, false, false, Blockers::kOff), "no contact terms need no pass");
+  Check(ContactPassWanted(true, false, false, false, Blockers::kOff), "the map alone needs the pass");
+  Check(ContactPassWanted(false, true, false, false, Blockers::kOff), "the city sun alone needs the pass");
+  Check(ContactPassWanted(false, false, true, false, Blockers::kOff), "car RT alone needs the pass");
+  Check(ContactPassWanted(false, false, false, true, Blockers::kOff), "the under-car term alone needs the pass");
+  Check(ContactPassWanted(false, false, false, false, Blockers::kBend) &&
+        ContactPassWanted(false, false, false, false, Blockers::kMarch), "either debug blocker needs the pass");
+  Check(BlockerSteps(Blockers::kOff, 16) == 0 && BlockerSteps(Blockers::kBend, 16) == 16 &&
+        BlockerSteps(Blockers::kMarch, 16) == 16, "only the debug blockers allow march steps, including Bend fallback");
+  if (argc > 1) {
+    std::string host, shader, map, menu;
+    Check(ReadFile(std::string(argv[1]) + "/../ao.cpp", &host) &&
+          host.find("contact_trace::BlockerSteps(") != std::string::npos &&
+          host.find("c.steps != 0 && !plan.contact_bend") != std::string::npos &&
+          host.find("mcla_gpu_contact_shadows_view.Get() == 0 && plan.contact.steps != 0") != std::string::npos,
+          "the pass uses blocker steps and does not skip other terms when blockers are off");
+    Check(ReadFile(std::string(argv[1]) + "/ao_contact_ps.hlsl", &shader) &&
+          shader.find("uint(max(g_push.shape.y, 0.0f))") != std::string::npos,
+          "the shader accepts zero march steps");
+    Check(ReadFile(std::string(argv[1]) + "/../car_shadow_map.cpp", &map) &&
+          map.find("mcla_gpu_contact_shadows\"") == std::string::npos,
+          "the car map does not read the retired setting");
+    Check(host.find("\"mcla_gpu_contact_shadows\"") == std::string::npos,
+          "no saved contact word can control blockers or traced sun");
+    Check(host.find("mcla_gpu_contact_shadows_vehicles.Get()") == std::string::npos &&
+          host.find("c.under_vehicle = active ? 1.0f : 0.0f") != std::string::npos,
+          "the under-car term cannot be disabled by a hidden setting");
+    Check(ReadFile(std::string(argv[1]) + "/../../mc_engine/menus/pause_menu.cpp", &menu) &&
+          menu.find("contact->source == larecomp::cvar::Source::kConfig") != std::string::npos &&
+          menu.find("SetFlagByName(\"mcla_gpu_contact_shadows\", contact->default_value)") != std::string::npos,
+          "saved contact words are reset without changing command-line choices");
+  }
+  if (argc > 2 && std::string(argv[2]) == "gate") {
+    std::printf("%d checks, %d failed\n", g_checks, g_failed);
+    return g_failed == 0 ? 0 : 1;
+  }
   Check(mcla::gpu::contact_trace::LightStrength(0.8f, 0.0f, 0.0f, true) == 0.8f &&
         mcla::gpu::contact_trace::LightStrength(0.0f, 1.0f, 1.0f, true) == 0.0f, "garage contact uses the requested strength independently of outdoor gates");
   Check(mcla::gpu::contact_trace::LightStrength(0.5f, 0.5f, 0.25f, false) == 0.0625f &&

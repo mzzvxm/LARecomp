@@ -28,7 +28,6 @@ struct Saved {
   bool class_known = false;
   bool handheld = false;  // gpu_class::Handheld(): the Steam Deck's cells (a soft shadow filter for `auto`)
   std::string occlusion;  // mcla_gpu_ao
-  std::string contact;    // mcla_gpu_contact_shadows
   std::string shafts;     // mcla_gpu_sun_shafts
   std::string bounce;     // mcla_gpu_ssgi
   std::string filter;     // mcla_gpu_shadow_filter
@@ -57,16 +56,13 @@ inline Standing StandingOf(Effect effect, const Saved& saved) {
     return out;
   }
   const host_plan::Plan plan = host_plan::Decide(saved.cls, saved.class_known, saved.occlusion,
-                                                 saved.contact, saved.shafts, saved.bounce, saved.car_refl,
+                                                 "off", saved.shafts, saved.bounce, saved.car_refl,
                                                  saved.rt_tier, saved.rtao_built);
   Standing out;
   switch (effect) {
     case Effect::kBounceLight:
       out.on = plan.on(host_plan::Pass::kBounce);
       out.blocked = !plan.on(host_plan::Pass::kOcclusion);
-      break;
-    case Effect::kContactShadows:
-      out.on = plan.on(host_plan::Pass::kContact);
       break;
     case Effect::kSunShafts:
       out.on = plan.on(host_plan::Pass::kShafts);
@@ -122,10 +118,10 @@ inline Press PressOf(Effect effect, Force current, const Saved& saved) {
   return out;
 }
 
-// The effects the select key walks, in the order of the list: the first six (the bounce light, the contact shadows, the
+// The effects the select key walks, in the order of the list: the first five (the bounce light, the
 // sun shafts, the ambient occlusion, the shadow filter, the car self-reflections). The bloom size fix is a fix, not an effect
 // to look at: only F4 or the command line select it, and the select key goes on from it to the first.
-inline constexpr int kSelectableCount = 6;
+inline constexpr int kSelectableCount = 5;
 constexpr Effect NextEffect(Effect current) {
   const int index = static_cast<int>(current);
   return current != Effect::kNone && index + 1 < kSelectableCount ? static_cast<Effect>(index + 1) : Effect::kBounceLight;

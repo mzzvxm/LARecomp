@@ -64,15 +64,9 @@ constexpr uint32_t kReleaseAfterFrames = 240;
 constexpr uint64_t kCensusFrames = 1800;
 constexpr uint32_t kMaxWhyLines = 12;
 
-// mcla_gpu_car_shadow_map and mcla_gpu_contact_shadows through LiveText (the pause menu's thread writes the cvars' strings while this
-// one reads them; the compare key's flip of the contact shadows is in the second).
+// The pause menu's thread writes the setting while this one reads it.
 LiveText& Setting() {
   static LiveText text("mcla_gpu_car_shadow_map");
-  return text;
-}
-
-LiveText& ContactSetting() {
-  static LiveText text("mcla_gpu_contact_shadows");
   return text;
 }
 
@@ -121,18 +115,17 @@ void CarShadowMap::Initialize(Device& device, FrameRing& frames, BindlessHeap& h
   shaders_failed_ = false;
   const gpu_class::GpuClass cls = gpu_class::Current();
   const rules::Choice choice = rules::Resolve(cls, Setting().Get());
-  const bool contact = host_plan::Resolve(host_plan::Pass::kContact, cls, true, ContactSetting().Get()).level != host_plan::Level::kOff;
   const std::string note = rules::Describe(choice, cls);
   // The shaders are small blobs and made at once; what costs is the pipelines (a driver compile each), listed only where the setting
-  // and the contact shadows are on at the start.
+  // is on at the start.
   if (!MakeShaders()) {
     passes.precache().Note(note + ": the shaders or the layout could not be made, no map", 0);
     return;
   }
-  if (choice.level != rules::Level::kOff && contact) {
+  if (choice.level != rules::Level::kOff) {
     ListBase(true, note);
   } else {
-    passes.precache().Note(note + (contact ? "" : ", the contact shadows are off"), 0);
+    passes.precache().Note(note, 0);
   }
 }
 
@@ -459,11 +452,9 @@ void CarShadowMap::BeginFrame() {
   ++frame_;
   const gpu_class::GpuClass cls = gpu_class::Current();
   choice_ = rules::Resolve(cls, Setting().Get());
-  contact_on_ =
-      host_plan::Resolve(host_plan::Pass::kContact, cls, true, ContactSetting().Get()).level != host_plan::Level::kOff;
   // Only future submissions can change caster. The guest stamps its decision before emitting any player cascade draws.
   if (ready_) {
-    const bool allowed = choice_.level != rules::Level::kOff && contact_on_ && view_.size == choice_.size() &&
+    const bool allowed = choice_.level != rules::Level::kOff && view_.size == choice_.size() &&
                          larecomp::settings::mcla_gpu_car_shadow_map_owns.Get();
     const float strength = ao_ != nullptr ? ao_->ContactStrength() : 0.0f;
     const rules::Owner before = owner_;
@@ -487,12 +478,11 @@ void CarShadowMap::BeginFrame() {
     return;
   }
   view_mode_ = int(larecomp::settings::mcla_gpu_car_shadow_map_view.Get());
-  wanted_ = choice_.level != rules::Level::kOff && contact_on_ && car_frame_ != nullptr;
-  const uint32_t state = uint32_t(choice_.level) * 2u + (contact_on_ ? 1u : 0u);
+  wanted_ = choice_.level != rules::Level::kOff && car_frame_ != nullptr;
+  const uint32_t state = uint32_t(choice_.level);
   if (state != last_level_logged_) {
     last_level_logged_ = state;
-    REXLOG_INFO("{} {}; the contact shadows are {} (mcla_gpu_car_shadow_map = {}, live)", kPrefix, rules::Describe(choice_, cls),
-                contact_on_ ? "on" : "off", Setting().Get());
+    REXLOG_INFO("{} {} (mcla_gpu_car_shadow_map = {}, live)", kPrefix, rules::Describe(choice_, cls), Setting().Get());
   }
   if (wanted_ || (keep && car_frame_)) {
     if (!base_listed_) {
@@ -568,7 +558,7 @@ bool CarShadowMap::OnResolve(const ResolveRecord& record, const ResolveCache::Su
       to_sun[2] = world[2];
     }
   }
-  rules::Why why = rules::Decide(choice_.level, contact_on_, /*play_view=*/true, frame.valid && !frame.draws.empty(), to_sun);
+  rules::Why why = rules::Decide(choice_.level, /*contact_on=*/true, /*play_view=*/true, frame.valid && !frame.draws.empty(), to_sun);
   if (world_caster && map_.size != 0) {
     // Keep the prepared size and a usable direction while the guest drains its earlier decisions.
     if (rules::Decide(rules::Level::kHigh, true, true, true, to_sun) != rules::Why::kRun) {
