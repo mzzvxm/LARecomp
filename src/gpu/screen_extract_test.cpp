@@ -127,7 +127,7 @@ struct NormalPlan {
   uint32_t plane_samples = 1;
   uint32_t plane_sample0 = 0;
   uint32_t plane_size[2] = {};
-  float agree_cos = 0.7f;
+  float agree_cos = 0.85f;
   bool depth_source_bits = false;
   struct Rows {
     float x[4] = {}, y[4] = {}, z[4] = {};

@@ -5,11 +5,11 @@
 // The scene (96 x 64, a camera whose view space is the world's, plane texel = the surface's own normal, "pane" = a surface whose plane texel holds what is behind it):
 //   A (left third)         a wall turned 40 degrees, the plane's texel holds the floor's normal: the pane over a floor; the depth's normal is the answer,
 //                          except on the image's edge, where the depth's normal is the placeholder and the plane's is kept
-//   B (middle, top)        a wall facing the camera, the plane's texel its own normal turned 25 degrees (a mapped surface): the plane's answer at cosine 0.7, refused at 0.95
-//   B2 (middle, bottom)    the same wall, the texel turned 60 degrees: the depth's at 0.7 and at 0.95, the plane's at -1
+//   B (middle, top)        a wall facing the camera, the plane's texel its own normal turned 25 degrees (a mapped surface): the plane's answer at cosine 0.7 and 0.85, refused at 0.95
+//   B2 (middle, bottom)    the same wall, the texel turned 60 degrees: the depth's at 0.7, 0.85 and 0.95, the plane's at -1
 //   C (right, top)         the sky: (0, 0, -1)
 //   D (right, bottom)      a turned wall, the texel holds no data: the depth's
-// It runs at the agreement cosines 0.7, 0.95 and -1, and once with the agreement planted out of the shader, which the pane must show.
+// It runs at the agreement cosines 0.7, 0.85 (the default), 0.95 and -1, and once with the agreement planted out of the shader, which the pane must show.
 //
 //   cmake --build <build dir> --target larecomp_ao_normal_warp_test
 //   <build dir>/src/gpu/larecomp_ao_normal_warp_test [<src/gpu dir>]     (Windows; it needs WARP and the dxc of the build)
@@ -297,13 +297,13 @@ int main(int argc, char** argv) {
     };
     // The three cosines: 0.7 (the rule), 0.95 (the 25 degree texel is refused), -1 (every normal the plane has: as before the check). The scene means what its comment says only if the
     // rule takes the plane's or the depth's in the regions it is built for, which is checked beside the shader's answer.
-    for (const float cosine : {0.7f, 0.95f, -1.0f}) {
+    for (const float cosine : {0.7f, 0.85f, 0.95f, -1.0f}) {
       const auto got = RunPass(source, gpu, scene, cosine);
       const auto outcomes = CheckRegions(got, scene, cosine);
       char label[128];
       for (int region = 0; region < 5; ++region) {
         std::snprintf(label, sizeof(label), "cosine %.2f, region %s", cosine, names[region]);
-        const bool plane_only = region == 1 && cosine == 0.7f;
+        const bool plane_only = region == 1 && cosine < 0.9f;
         const bool depth_only = region == 0 ? cosine > 0.0f : region == 1 ? cosine > 0.95f - 0.001f : region == 2 ? cosine > 0.0f : region == 4;
         report(label, outcomes[size_t(region)], plane_only, depth_only || region == 3);
       }
@@ -314,7 +314,7 @@ int main(int argc, char** argv) {
         std::printf("%s cosine -1 keeps the plane's normals (the floor under the pane in %d pixels, the 60 degree texel in %d)\n", kept ? "PASS" : "FAIL", outcomes[0].from_plane,
                     outcomes[2].from_plane);
       }
-      if (cosine == 0.7f) {
+      if (cosine > 0.0f && cosine < 0.9f) {
         // the image's edge: a wall turned 40 degrees has the placeholder (0, 0, -1) for its depth's normal on the edge, so the plane's normal is kept there; one pixel in it is refused
         Outcome edge, inside;
         for (int y = 26; y <= 38; ++y) {

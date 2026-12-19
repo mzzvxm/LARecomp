@@ -909,8 +909,8 @@ void SourceChecks(const std::string& gpu) {
   Check(setting.found && !setting_source::DefaultIsTrue(setting), "the setting mcla_gpu_ao_gbuffer_normals exists and defaults to false (2026-11-20: the G-buffer stays off by default until a feature that needs it lands; its cost)");
   Check(setting.debug_only && setting.live, "... it is debug-only and live");
   const setting_source::Info agree = setting_source::Find(gpu, cpp, "mcla_gpu_ao_gbuffer_agree");
-  Check(agree.found && agree.default_text == "0.7" && agree.debug_only && agree.live && agree.has_range && agree.range_lo == -1.0 && agree.range_hi == 1.0,
-        "the setting mcla_gpu_ao_gbuffer_agree exists: debug-only, live, 0.7 by default (the rule's value, ao_gbuffer.h kAgreeCos), -1 to 1");
+  Check(agree.found && agree.default_text == "0.85" && agree.debug_only && agree.live && agree.has_range && agree.range_lo == -1.0 && agree.range_hi == 1.0,
+        "the setting mcla_gpu_ao_gbuffer_agree exists: debug-only, live, 0.85 by default (the rule's value, ao_gbuffer.h kAgreeCos), -1 to 1");
   Check(std::fabs(std::stod(agree.default_text) - double(ag::kAgreeCos)) < 1e-6, "... and its default is the header's cosine");
   Check(Has(cpp, "larecomp::settings::mcla_gpu_ao_gbuffer_normals.Get()"), "ao.cpp reads the setting");
   // the ask
