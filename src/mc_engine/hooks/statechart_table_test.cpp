@@ -25,6 +25,18 @@ void Check(bool ok, const char* what) {
 
 constexpr uint32_t kHeaderMagic = 0x48454144;  // "HEAD"
 
+// The game's heap, read from its free routine (sub_821C22D0, sysMemSimpleAllocator::Free): 16 bytes
+// before every block, the block's size at +4, its flags at +12, and 0x10 in the flags = in use. The
+// fake heap below writes its headers with these numbers, not with the constants under test, so a
+// wrong constant in statechart_table.h fails here instead of being mirrored.
+constexpr uint32_t kGameHeaderBytes = 16;
+constexpr uint32_t kGameHeaderSizeAt = 4;
+constexpr uint32_t kGameHeaderFlagsAt = 12;
+constexpr uint32_t kGameInUseFlag = 0x10;
+static_assert(kHeapHeaderBytes == kGameHeaderBytes && kHeapHeaderSize == kGameHeaderSizeAt &&
+                  kHeapHeaderFlags == kGameHeaderFlagsAt && kHeapInUse == kGameInUseFlag,
+              "the header layout in statechart_table.h is the game's heap layout");
+
 // Big-endian words, a bump heap with the game's header layout, and a switch to make the
 // heap refuse.
 class FakeMemory {
@@ -45,13 +57,13 @@ public:
     }
     uint32_t Allocate(uint32_t size) {
         ++allocations_;
-        if (refuse_ || next_ + kHeapHeaderBytes + size + 64 > bytes_.size()) return 0;
+        if (refuse_ || next_ + kGameHeaderBytes + size + 64 > bytes_.size()) return 0;
         const uint32_t header = next_;
         Write32(header, kHeaderMagic);  // the word the heap keeps first in a header
-        Write32(header + kHeapHeaderSize, size);
-        Write32(header + kHeapHeaderFlags, kHeapInUse | 0x2);
-        next_ += kHeapHeaderBytes + size;
-        return header + kHeapHeaderBytes;
+        Write32(header + kGameHeaderSizeAt, size);
+        Write32(header + kGameHeaderFlagsAt, kGameInUseFlag | 0x2);
+        next_ += kGameHeaderBytes + size;
+        return header + kGameHeaderBytes;
     }
     void Copy(uint32_t to, uint32_t from, uint32_t size) {
         for (uint32_t i = 0; i < size; ++i) bytes_[to + i] = bytes_[from + i];
@@ -107,10 +119,10 @@ struct Load {
         }
     }
     bool NeighborIntact() const {
-        const uint32_t header = neighbor - kHeapHeaderBytes;
+        const uint32_t header = neighbor - kGameHeaderBytes;
         if (memory.Read32(header) != kHeaderMagic) return false;
-        if (memory.Read32(header + kHeapHeaderSize) != kNeighborSize) return false;
-        if (!(memory.Read32(header + kHeapHeaderFlags) & kHeapInUse)) return false;
+        if (memory.Read32(header + kGameHeaderSizeAt) != kNeighborSize) return false;
+        if (!(memory.Read32(header + kGameHeaderFlagsAt) & kGameInUseFlag)) return false;
         for (uint32_t i = 0; i < kNeighborSize; i += 4)
             if (memory.Read32(neighbor + i) != 0x4E454947) return false;
         return true;
@@ -178,7 +190,7 @@ void NotTheLoadersTableIsLeftAlone() {
     {
         FakeMemory memory;  // a block that is free in the heap's books
         const uint32_t block = memory.Allocate(64);
-        memory.Write32(block - kHeapHeaderBytes + kHeapHeaderFlags, 0);
+        memory.Write32(block - kGameHeaderBytes + kGameHeaderFlagsAt, 0);
         memory.Write32(kEngine + kEngineTable, block);
         memory.Write32(kEngine + kEngineCount, 16);
         Check(EnsureRoom(memory, kEngine) == Room::kEnough && memory.Read32(kEngine + kEngineTable) == block,
