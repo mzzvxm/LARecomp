@@ -10,6 +10,7 @@
 
 #include <rex/setting.h>
 #include <rex/settings_registry.h>
+#include "settings/generated/settings_mods.h"
 
 namespace {
 namespace fs = std::filesystem;
@@ -123,6 +124,16 @@ int main() {
                     "Save preserves the legacy key and it still wins on reload");
   }
   registry.Unregister(paths);
+  larecomp::settings::ModsSettings mods;
+  passed &= Check(registry.Register(mods).has_value(), "register the game's mod settings");
+  passed &= Check(Write(config, "[app]\nuser_root = \"kept\"\n") &&
+                      registry.SetText(rex::SettingLayer::kCommandLine,
+                                       "larecomp.play_without_mods", "true").has_value() &&
+                      mods.play_without_mods.Get() && registry.Save(config).has_value(),
+                  "apply the one-session switch and save another setting");
+  passed &= Check(!Read(config).contains("play_without_mods") && Read(config).contains("kept"),
+                  "the one-session switch is not saved");
+  registry.Unregister(mods);
   passed &= Check(scratch.Clean(), "remove SDK config test directory");
   return passed ? 0 : 1;
 }

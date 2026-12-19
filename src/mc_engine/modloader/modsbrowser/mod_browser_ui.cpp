@@ -29,6 +29,8 @@
 #endif
 
 #include "larecomp_log.h"
+#include "settings/larecomp_settings.h"
+#include "mc_engine/modloader/mod_session_setting.h"
 #include "../../online/server_browser/browser_client.h"
 #include "local_mod_scan_rules.h"
 #include "local_mod_switch_rules.h"
@@ -723,6 +725,8 @@ private:
 }  // namespace
 
 void StartModBrowser(rex::ui::IUISystem& ui) {
+    if (!larecomp::mods::Enabled(larecomp::mods::Route::kBrowser,
+                                  larecomp::mods::WithoutMods())) return;
     if (g_mod_dialog) return;
     // The dialog is always in the UI system's list and draws nothing while closed (as it did on 0.10); the UI
     // system owns it, and its destructor clears g_mod_dialog.

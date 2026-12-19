@@ -41,6 +41,7 @@
 #include "citypack/hit_data.h"
 #include "gpu/gbuffer_materials.h"
 #include "mc_engine/modloader/modloader.h"
+#include "mc_engine/modloader/mod_session_setting.h"
 #include "mc_engine/modloader/xcompress.h"
 #include "os/environment.h"
 
@@ -70,7 +71,8 @@ std::string PathUtf8(const std::filesystem::path& path) {
 cp::BuildRequest MakeRequest(const std::filesystem::path& game_root, const std::filesystem::path& folder) {
   cp::BuildRequest request;
   request.source_rpf = game_root / kSourceName;
-  request.mods_rpf = game_root / kModsName;  // the mod loader's overlay: only its city files count (cp::CityOverlayHash)
+  if (larecomp::mods::Enabled(larecomp::mods::Route::kCityCache, larecomp::mods::WithoutMods()))
+    request.mods_rpf = game_root / kModsName;  // the mod loader's overlay: only its city files count (cp::CityOverlayHash)
   request.out_dir = folder;
   request.lzx = [](const uint8_t* src, size_t src_len, std::vector<uint8_t>& dst, size_t dst_len) { return mc::modloader::LzxDecompress(src, src_len, dst, dst_len); };
   request.app_version = larecomp::kBuildId;
@@ -98,7 +100,10 @@ cp::HitDataRequest MakeHitRequest(const cp::BuildRequest& base) {
   request.base = base;
   const auto environment = larecomp::os::ReadEnvironment(gb::kTextureTableEnvironment);
   const auto mods_folder = mc::modloader::ModRootDir(rex::platform::GetExecutableFolder());
-  request.texture_rows = gb::TextureTableSources(base.out_dir.parent_path(), mods_folder, environment.value_or(""));
+  const bool mods = larecomp::mods::Enabled(larecomp::mods::Route::kMaterials,
+                                             larecomp::mods::WithoutMods());
+  request.texture_rows = gb::TextureTableSources(base.out_dir.parent_path(), mods ? mods_folder : std::filesystem::path{},
+                                                mods ? environment.value_or("") : std::string{});
   return request;
 }
 

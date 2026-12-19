@@ -586,6 +586,11 @@ target_include_directories(larecomp_hud_track_test PRIVATE src src/mc_engine/cin
 add_executable(larecomp_friends_test EXCLUDE_FROM_ALL
     src/mc_engine/online/friends/friends_test.cpp thirdparty/monocypher/monocypher.c)
 target_compile_features(larecomp_friends_test PRIVATE cxx_std_20)
+# The one-session mod policy has a host test.
+add_executable(larecomp_mod_session_test EXCLUDE_FROM_ALL src/mc_engine/modloader/mod_session_test.cpp)
+target_compile_features(larecomp_mod_session_test PRIVATE cxx_std_20)
+target_include_directories(larecomp_mod_session_test PRIVATE src)
+
 # The rules for a mod name or file path a server sends (src/mc_engine/modloader/modsbrowser/mod_path_rules.h) have a check that needs no game:
 #   cmake --build <build dir> --target larecomp_mod_path_rules_test, then run <build dir>/larecomp_mod_path_rules_test (exit 0 = passed).
 add_executable(larecomp_mod_path_rules_test EXCLUDE_FROM_ALL

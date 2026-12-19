@@ -72,7 +72,7 @@ std::vector<DebugCvarChange> NonDefaultDebugCvars() {
   for (const std::string& name : larecomp::cvar::ListFlags()) {
     const larecomp::cvar::FlagEntry* info = larecomp::cvar::GetFlagInfo(name);
     if (!info || !info->is_debug_only || info->type == larecomp::cvar::FlagType::Command ||
-        name == "debug_menu") {
+        name == "debug_menu" || name == "play_without_mods") {
       continue;
     }
     // Source kDefault with another value means code wrote the storage directly: not a setting

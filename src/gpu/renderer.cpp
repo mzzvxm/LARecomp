@@ -26,6 +26,7 @@
 
 
 #include "settings/larecomp_settings.h"
+#include "mc_engine/modloader/mod_session_setting.h"
 #include "render_wait_rules.h"
 #include <rex/logging/log_category.h>
 #include <rex/kernel/title_runtime.h>
@@ -3833,7 +3834,9 @@ void SetCityPackHooks(CityPackHooks hooks) {
 }
 
 std::filesystem::path CityPackFolder() {
-  return ShaderPackFolder() / "city";
+  return ShaderPackFolder() /
+      (larecomp::mods::Enabled(larecomp::mods::Route::kCityCache, larecomp::mods::WithoutMods())
+           ? "city" : "city-unmodified");
 }
 
 bool ShaderPacksAttached() {
