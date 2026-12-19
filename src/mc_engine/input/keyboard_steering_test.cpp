@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 #include "keyboard_steering_policy.h"
 
 namespace {
@@ -114,9 +115,9 @@ void TestOwnershipAndLifetime() {
     f.FinalPoll(0, true, false, false, 10, 10);
     Check(!allowed(), "pad takeover in the same update clears ownership");
     f.FinalPoll(0, true, true, true, 10, 10);
-    Check(!allowed(), "synthetic pad input cannot claim keyboard correction");
+    Check(!allowed() && !f.MaybeKeyboard(), "synthetic pad input cannot claim keyboard correction");
     f.FinalPoll(0, true, true, false, 11, 10);
-    Check(!allowed(), "a later axis replacement clears ownership");
+    Check(!allowed() && !f.MaybeKeyboard(), "a later axis replacement clears ownership");
     f.FinalPoll(0, true, true, false, 10, 10);
     f.End();
     Check(!allowed(), "end of update clears ownership");
@@ -221,7 +222,8 @@ void TestRawSnapshot() {
 }
 
 // Independent model of the branch selection and bounded updates at 822A16A0,
-// 822A16C0 and 822A16E4, including the final output clamp.
+// 822A16C0 and 822A16E4, including the final output clamp. Both threshold
+// comparisons use the same threshold; mixed-sign inputs are not symmetric.
 float GuestStep(float value, float target, float threshold, float speed_factor,
                 float approach_rate, float direct_rate, float dt, int& branch) {
     const bool approach = (value <= threshold && target <= threshold && target <= value) ||
@@ -260,6 +262,22 @@ void TestGuestBranches() {
     }
     int branch = -1;
     Check(GuestStep(0.f,2.f,.3f,1.f,fast,fast,.01f,branch) == 1.f, "guest output clamps to full lock");
+    Check(GuestStep(0.f,-2.f,.3f,1.f,fast,fast,.01f,branch) == -1.f, "guest output clamps to negative full lock");
+    struct RateCase { float start, target, factor, fast_value, normal_value, mid_value; int branch; };
+    const RateCase rates[] = {
+        {.5f,.9f,.9f,.54096f,.500016f,.509f,0},
+        {-.5f,-.8f,.5f,-.45904f,-.499984f,-.491f,0},
+        {-.5f,.8f,.5f,-.45904f,-.499984f,-.491f,1},
+        {.5f,-.8f,.5f,.45904f,.499984f,.491f,2},
+        {.2f,-.8f,.5f,.15904f,.199984f,.191f,0},
+        {-.2f,.8f,.5f,-.15904f,-.199984f,-.191f,1},
+    };
+    for (const auto c : rates) {
+        for (const auto sample : {std::pair{fast,c.fast_value}, std::pair{normal,c.normal_value}, std::pair{900.f,c.mid_value}}) {
+            const float actual = GuestStep(c.start,c.target,.3f,c.factor,sample.first,sample.first,.00001f,branch);
+            Check(branch == c.branch && std::fabs(actual-sample.second) < .000001f, "guest branch and exact rate step");
+        }
+    }
 }
 
 int main() {
