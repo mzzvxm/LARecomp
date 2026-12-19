@@ -9,12 +9,13 @@
 // out), compiled and EXECUTED against a mock of what they touch (the frame's plan, the images' slots, DrawPass, the pass timing), and the same statements are required to stand in ao.cpp's text,
 // whitespace and comments aside (so the copy cannot drift from the code that the A/B runs); the pushes and the order of the draws they produce are compared byte for byte with what screen_extract.h's
 // functions make from the same frame, over a grid of frames: every size the renderer runs at (720p to 4K and odd ones), the half size rule's three answers, the contact shadows at full size beside a
-// half size trace, one sample or all of the colour target's samples, the normal plane on and off, a random frame block (every field of the 128 bytes random, so that a field the new code leaves
+// half size trace, one sample or all of the colour target's samples, the normal plane on and off, a random frame block (with finite light inputs, so that a field the new code leaves
 // alone and the old code changed, or the other way round, shows). Then the sources: screen_extract.cpp records the same passes in the same order with the same labels, the pass numbers are the
 // registration's, ao.cpp calls the owner at the places it recorded these passes from, and the owner's push block is the AO's layout. Last, the pass list and the bandwidth model, printed for
 // 1080p and 4K (--print): what a frame records with the products built once against each effect making its own.
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -66,14 +67,29 @@ struct Rng {
   }
 };
 
-// every byte random, so that no field of the block is accidentally equal
+// Randomize every field, but keep the two light values used in arithmetic finite,
+// as they are in the renderer. NaN payloads need not survive arithmetic identically.
 AoPush RandomBlock(Rng& rng) {
   AoPush push;
-  uint32_t* words = reinterpret_cast<uint32_t*>(&push);
-  for (size_t i = 0; i < sizeof(AoPush) / 4; ++i) {
+  std::array<uint32_t, sizeof(AoPush) / sizeof(uint32_t)> words;
+  for (size_t i = 0; i < words.size(); ++i) {
     words[i] = rng.Next() * 2654435761u;
   }
+  std::memcpy(&push, words.data(), sizeof(push));
+  push.light[3] = float(words[27] & 0xFFFFu) / 4096.0f;
+  push.extra[0] = float(words[28] & 0xFFFFu) / 4096.0f;
   return push;
+}
+
+void RandomBlockInputChecks() {
+  Rng rng;
+  int non_finite = 0;
+  for (int i = 0; i < 4096; ++i) {
+    const AoPush push = RandomBlock(rng);
+    if (!std::isfinite(push.light[3]) || !std::isfinite(push.extra[0])) ++non_finite;
+  }
+  Check(non_finite == 0, "random colour-chain light inputs are finite (bad blocks: " +
+                             std::to_string(non_finite) + ")");
 }
 
 bool SameBytes(const AoPush& a, const AoPush& b) { return std::memcmp(&a, &b, sizeof(AoPush)) == 0; }
@@ -963,6 +979,7 @@ int main(int argc, char** argv) {
       gpu = arg;
     }
   }
+  RandomBlockInputChecks();
   IdentityChecks();
   FieldChecks();
   StartKindsChecks();
