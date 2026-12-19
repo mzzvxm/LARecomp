@@ -44,7 +44,7 @@ class DebugSettings final : public rex::SettingOwner {
     "segv-held and invalid-held first keep dbghelp's lock on another thread for good, as a symbol "
     "lookup that never returns does, and then crash: segv-held as segv does, invalid-held by calling the "
     "C library's invalid-parameter handler, which writes the abort report. The report waits for the "
-    "lock for 3 seconds, says that it has no names, and lists the module and offset of each frame.", rex::kRequiresRestart, rex::kDebugOnly);  // was inside a #if in the .cpp: check
+    "lock for 3 seconds, says that dbghelp is busy, and lists the module and offset of each frame dbghelp would have named (a frame in larecomp.exe is named from larecomp.exe.sym when that is open).", rex::kRequiresRestart, rex::kDebugOnly);  // was inside a #if in the .cpp: check
 
   REX_SETTING(bool, mcla_pin_driver_helper, true, "Keep the graphics driver's helper DLL (the AMD driver's amdihk64.dll) loaded once the game has loaded it, so a thread it starts late cannot begin in code that has been unloaded. On by default; off lets the driver unload it as before, to compare or to rule the pin out. Read at start: put it on the command line (--mcla_pin_driver_helper=false) to cover the game's first graphics probes; a value that only larecomp.toml or the environment gives is read after them, and a helper they loaded stays loaded. The start-up log's [gpu] driver helper line says what happened.", rex::kDebugOnly, rex::kRequiresRestart);
 

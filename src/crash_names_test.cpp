@@ -103,6 +103,23 @@ void TestWhichSourceNamesAnAddress() {
 #endif
 }
 
+// A frame keeps the name the names file gives it while dbghelp is busy; only an address that needs dbghelp loses its name then.
+void TestAFrameWhileDbghelpIsBusy() {
+    for (const bool available : {true, false}) {
+        CHECK(ChooseFrameName(Answer::kNamed, available) == FrameName::kOwnName);
+        CHECK(ChooseFrameName(Answer::kNoName, available) == FrameName::kNoSymbol);
+    }
+    CHECK(ChooseFrameName(Answer::kNotMine, true) == FrameName::kFromDbghelp);
+    CHECK(ChooseFrameName(Answer::kNotMine, false) == FrameName::kBusy);
+    // with the names open the same frames give the same answers through the whole decision: an address in the image is named, another module's is not
+    MemoryFile file{MakeNames(ImageId{})};
+    Table table;
+    CHECK(table.Open(Io{&ReadMemory, &file}, file.bytes.size(), ImageId{}, static_cast<uint32_t>(kImageSize)) == Table::State::kOpen);
+    const Own own = OwnOf(&table, &file);
+    CHECK(ChooseFrameName(Ask(own, kBase + 0x1100, false).answer, false) == FrameName::kOwnName);
+    CHECK(ChooseFrameName(Ask(own, kBase + kImageSize + 0x100, false).answer, false) == FrameName::kBusy);
+}
+
 void TestAnAddressInTheImage() {
     MemoryFile file{MakeNames(ImageId{})};
     Table table;
@@ -303,6 +320,7 @@ void TestThePositionedRead() {
 
 int main() {
     TestWhichSourceNamesAnAddress();
+    TestAFrameWhileDbghelpIsBusy();
     TestAnAddressInTheImage();
     TestNoNamesOpen();
     TestTheStateLines();
