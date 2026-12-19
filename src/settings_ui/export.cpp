@@ -5,6 +5,8 @@
 #include "gpu/denoiser_setting.h"
 #include "gpu/gpu_class.h"
 #include "gpu/rt_tier.h"
+#include "mc_engine/input/key_bindings.h"
+#include "mc_engine/input/key_names.h"
 // CHECK: the contract parser's arity map has an exit-time destructor. GX calls it only at startup.
 #include "../../documentation/contract/cpp/ui_expr_ref.h"
 #include "sha256.h"
@@ -15,10 +17,19 @@
 #include <fstream>
 #include <locale>
 #include <map>
+#include <optional>
 #include <ranges>
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <system_error>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace larecomp::settings_ui {
 namespace {
@@ -27,6 +38,67 @@ using mcla_menu::ItemDef;
 using mcla_menu::ItemKind;
 using Table = toml::table;
 using Array = toml::array;
+
+// An optional extension: old catalogs and old launchers remain valid without it.
+std::optional<Table> KeyboardBindings(const Table& settings) {
+    namespace keys = larecomp::bindings;
+    for (const auto& action : keys::actions())
+        if (!settings.contains(action.setting)) return std::nullopt;
+    for (int i = 1; i <= 5; ++i)
+        if (!settings.contains("kb_drive_camera_" + std::to_string(i) + "_view")) return std::nullopt;
+    for (const auto* name : {"kb_drive_camera_keys", "kb_drive_camera_views", "kb_drive_camera_migrated"})
+        if (!settings.contains(name)) return std::nullopt;
+
+    Array actions;
+    int camera = 0;
+    for (const auto& action : keys::actions()) {
+        const auto group = action.group == keys::Group::Driving ? "driving" :
+                           action.group == keys::Group::Menus ? "menus" : "extra";
+        Array contexts;
+        if (action.contexts & keys::Road) contexts.push_back("road");
+        if (action.contexts & 2u) contexts.push_back("menu");
+        if (action.contexts & keys::Title) contexts.push_back("title");
+        std::string description = "Keys or mouse buttons for " + std::string(action.name) + ".";
+        if (action.id == "drive.pause")
+            description = "Pause is normally opened with Start / Pause.";
+        else if (action.group == keys::Group::Extra)
+            description = "Host keys sent by the controller's " + std::string(action.name) +
+                          " button. Assign that button in Customize.";
+        Table row{{"id", action.id}, {"name", action.name}, {"group", group},
+                  {"setting", action.setting}, {"default", action.defaults},
+                  {"description", description},
+                  {"contexts", std::move(contexts)}, {"required", action.required},
+                  {"intercepts", action.group == keys::Group::Extra}};
+        if (action.camera_view >= 0) {
+            row.insert("view_setting", "kb_drive_camera_" + std::to_string(++camera) + "_view");
+            row.insert("default_view", action.camera_view);
+        }
+        actions.push_back(std::move(row));
+    }
+    Array names;
+    for (const auto& name : keys::key_names())
+        names.push_back(Table{{"name", name.name}, {"identity", name.id}, {"canonical", name.canonical},
+                              {"case_insensitive", name.case_insensitive}});
+    Array menu_order;
+    for (const auto i : keys::kMenuMapperOrder) menu_order.push_back(keys::actions()[i].id);
+    // Until the title reads its scancode table, all three restriction fields
+    // are unknown. reserved_bindings records the effective ui.bind.* values
+    // used to derive reserved_keys, so a reader can reject a stale snapshot.
+    return Table{{"version", 1}, {"visible_slots", 2}, {"key_names", std::move(names)},
+                 {"unsupported_keys_known", false}, {"unsupported_keys", Array{}}, {"reserved_keys", Array{}},
+                 {"reserved_bindings", Array{}},
+                 {"menu_mapper", Table{{"capacity", static_cast<int>(keys::kMenuMapperKeyCapacity)},
+                                       {"order", std::move(menu_order)}}},
+                 {"inputs", Array{"keyboard", "mouse_buttons", "mouse_wheel"}},
+                 {"conflicts", Table{{"choices", Array{"replace", "keep_both", "cancel"}},
+                                     {"default", "cancel"}, {"intercept_choices", Array{"replace", "cancel"}},
+                                     {"share_disjoint_contexts", true}}},
+                 {"capture", Table{{"escape", "cancel"}, {"backspace", "clear"}, {"explicit_special_keys", true}}},
+                 {"actions", std::move(actions)},
+                 {"legacy_camera", Table{{"keys", "kb_drive_camera_keys"}, {"views", "kb_drive_camera_views"},
+                                         {"migrated", "kb_drive_camera_migrated"}, {"active_limit", 5},
+                                         {"pairing", "parsed_index"}, {"keep_original", true}}}};
+}
 
 std::string_view Text(const toml::node_view<const toml::node>& node) {
     return node.value_or(std::string_view{});
@@ -437,6 +509,7 @@ toml::table BuildDocument(Table settings, std::span<const Menu> menus, const Inp
         {"value_sets", sets}, {"defs", defs}
     };
     if (!inputs.commit.empty()) doc["generated"].as_table()->insert("commit", inputs.commit);
+    if (auto keyboard = KeyboardBindings(settings)) doc.insert("keyboard_bindings", std::move(*keyboard));
     // The oldest launcher program that can set up this game version (launcher-recipe.json); left out when the build has none.
     if (!inputs.min_launcher.empty()) doc.insert("min_launcher", inputs.min_launcher);
     // The presets come from the game's own table (gpu/gfx_preset.h) wherever the setting that holds the choice is a setting of this catalog.
@@ -524,7 +597,7 @@ toml::table BuildDocument(Table settings, std::span<const Menu> menus, const Inp
     return doc;
 }
 
-void WriteDocument(const std::filesystem::path& path, std::string_view json) {
+static void WriteDocumentImpl(const std::filesystem::path& path, std::string_view json, bool guarded) {
     const auto temp = os::TempPathFor(path);
     std::ofstream file(temp, std::ios::binary);
     file.write(json.data(), static_cast<std::streamsize>(json.size()));
@@ -534,10 +607,29 @@ void WriteDocument(const std::filesystem::path& path, std::string_view json) {
         std::filesystem::remove(temp, ignored);
         throw std::runtime_error("cannot write the temporary settings UI file");
     }
+#ifdef _WIN32
+    if (guarded) {
+        if (ReplaceFileW(path.c_str(), temp.c_str(), nullptr, 0, nullptr, nullptr)) return;
+        const auto error = GetLastError();
+        std::error_code ignored;
+        std::filesystem::remove(temp, ignored);
+        throw std::runtime_error("cannot replace the settings UI file: " + std::system_category().message(int(error)));
+    }
+#else
+    (void)guarded;
+#endif
     std::string reason;
     if (os::MoveIntoPlace(temp, path, &reason) == os::MoveResult::kFailed) {
         throw std::runtime_error("cannot replace the settings UI file: " + reason);
     }
+}
+
+void WriteDocument(const std::filesystem::path& path, std::string_view json) {
+    WriteDocumentImpl(path, json, false);
+}
+
+void WriteGuardedDocument(const std::filesystem::path& path, std::string_view json) {
+    WriteDocumentImpl(path, json, true);
 }
 
 }  // namespace larecomp::settings_ui

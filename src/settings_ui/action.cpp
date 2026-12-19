@@ -1,7 +1,10 @@
 ﻿#include "action.h"
 #include "catalog_identity.h"
+#include "catalog_file_lock.h"
+#include "catalog_publication.h"
 #include "catalog_app_info.h"
 #include "export.h"
+#include "keyboard_availability.h"
 #include "settings_ui_data.h"
 
 #include "larecomp_version.h"
@@ -17,12 +20,15 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <stdexcept>
 
 namespace larecomp::settings_ui {
 namespace {
 
 namespace fs = std::filesystem;
+std::string refresh_error;
 
 constexpr std::string_view kTypeNames[] = {"bool", "int", "int", "int", "int", "number", "string", "path"};
 constexpr std::string_view kLifeNames[] = {"live", "restart", "startup", "until_launch"};
@@ -192,8 +198,10 @@ int DumpSettingsUi(std::optional<std::string_view> output) {
         const auto exe = rex::platform::GetExecutablePath();
         const auto path = output ? fs::absolute(fs::path(std::u8string(output->begin(), output->end())))
                                  : exe.parent_path() / "settings-ui.json";
-        const auto id = ExecutableId(exe);
-        Export(path, {kBuildId, kBuildCommit, id});
+        WithCatalogDumpLock(path, [&] {
+            const auto id = ExecutableId(exe);
+            Export(path, {kBuildId, kBuildCommit, id});
+        });
         const auto utf8 = path.u8string();
         PrintResult("ok", std::string(utf8.begin(), utf8.end()));
         return 0;
@@ -204,19 +212,48 @@ int DumpSettingsUi(std::optional<std::string_view> output) {
 }
 
 void RefreshSettingsUi() {
+    refresh_error.clear();
     try {
         const auto exe = rex::platform::GetExecutablePath();
         const auto output = exe.parent_path() / "settings-ui.json";
-        const auto id = ExecutableId(exe);
-        const CatalogIdentity identity{kBuildId, kBuildCommit, id};
-        if (RefreshCatalogIfStale(output, identity, [&] { Export(output, identity); })) {
+        if (RefreshCatalogForGame(output, kBuildId, kBuildCommit, [&] { return ExecutableId(exe); },
+                                  [&](const CatalogIdentity& identity) { Export(output, identity); },
+                                  [&](const std::string& bytes) { WriteDocument(output, bytes); })) {
             // This runs before the game's log is open.
             std::printf("[settings] refreshed settings-ui.json for %s\n", kBuildId);
             std::fflush(stdout);
         }
     } catch (const std::exception& err) {
-        // A catalog failure is reported on stdout and normal game startup continues.
+        // The log is not open yet; the app reports this once it is ready.
+        refresh_error = err.what();
         PrintResult("fail", err.what());
+    }
+}
+
+std::string TakeSettingsUiRefreshError() { return std::exchange(refresh_error, {}); }
+
+bool PublishKeyboardAvailability(const std::vector<std::string>& unsupported,
+                                 const std::vector<std::string>& reserved,
+                                 const std::vector<ReservedBinding>& reserved_bindings,
+                                 CatalogStamp& published_stamp) {
+    try {
+        const auto exe = rex::platform::GetExecutablePath();
+        const auto path = exe.parent_path() / "settings-ui.json";
+        const auto id = ExecutableId(exe);
+        const KeyboardAvailability snapshot{unsupported, reserved, reserved_bindings};
+        const auto read = [&]() -> std::optional<std::string> {
+            std::ifstream file(path, std::ios::binary);
+            if (!file) return std::nullopt;
+            return std::string(std::istreambuf_iterator<char>(file), {});
+        };
+        const auto stamp = PublishCatalogLocked(path, {kBuildId, kBuildCommit, id}, snapshot, read,
+                                                [&](const std::string& bytes) { WriteGuardedDocument(path, bytes); }, [] {});
+        if (!stamp) return false;
+        published_stamp = *stamp;
+        return true;
+    } catch (const std::exception&) {
+        // Startup and the player can continue; a later input poll retries.
+        return false;
     }
 }
 
