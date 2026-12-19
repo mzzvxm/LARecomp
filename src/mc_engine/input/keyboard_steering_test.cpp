@@ -264,6 +264,8 @@ void TestGuestBranches() {
     int branch = -1;
     Check(GuestStep(0.f,2.f,.3f,1.f,fast,fast,.01f,branch) == 1.f, "guest output clamps to full lock");
     Check(GuestStep(0.f,-2.f,.3f,1.f,fast,fast,.01f,branch) == -1.f, "guest output clamps to negative full lock");
+    GuestStep(.3f,.8f,.3f,1.f,normal,normal,.01f,branch);
+    Check(branch == 0, "threshold equality selects approach");
     struct RateCase { float start, target, factor, fast_value, normal_value, mid_value; int branch; };
     const RateCase rates[] = {
         {.5f,.9f,.9f,.54096f,.500016f,.509f,0},
