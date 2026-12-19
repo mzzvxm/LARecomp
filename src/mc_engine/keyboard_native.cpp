@@ -1243,7 +1243,7 @@ bool ScanSidekick(uint8_t* b) {
         std::memcpy(t.original.data() + size_t(i) * 16, b + base + off, 16);
     });
     MeasureTexture(t, "Phone", larecomp::prompts::Info(larecomp::prompts::Slot::Phone).backdrop);
-    // The first P4 run could not say what this glyph looks like (it is not in the dictionary): the dump writes it with the others, for the glyph sheet.
+    // This glyph is not in the dictionary; include it in the glyph sheet.
     if (const std::string dump = larecomp::settings::prompts_glyph_dump.Get(); !dump.empty()) {
         const std::vector<uint8_t> rgba = larecomp::prompts::DecodeBc3GuestSurface(t.original, w, h);
         std::error_code ec;
@@ -1517,7 +1517,7 @@ larecomp::prompts::Family EffectiveFamily() {
 }
 
 // ── which screen the game is on: the menu's keys or the road's (prompt_glyphs.h, UiSignals) ──
-// The first P4 run: the pause menu is on mcMainForm's open-form stack (MenuOpen), the garage, its EXIT question and the full map are not, and the key caps there were the driving keys.
+// The pause menu is on mcMainForm's open-form stack (MenuOpen); the garage, its EXIT question and the full map are not.
 // Two more facts of FlashNavigator (mcUIManager +52) are read; each is one load.
 constexpr uint32_t kNavCurrentMovie = 263952;  // the movie entry the statechart's `movie` command selected (flash-cmd type 3, sub_8221EEC0); 0 after 'NULL'
 constexpr uint32_t kNavLayerCount = 263992;    // modal message boxes in its FIFO (hooks/photo_album.cpp kNavLayerCount: the three-entry layer queue, count 0..3)
@@ -1682,7 +1682,7 @@ void PollPrompts(uint8_t* b) {
             g_prompts_dirty.store(true, std::memory_order_relaxed);
         }
     }
-    // A change of the screen is one log line (the screens the first run did not know are found from it), and, while the keyboard is the family in use, a repaint when it turns the keys
+    // A change of screen is one log line and, while the keyboard is the family in use, a repaint when it turns the keys
     // from the road's into the menu's or back.
     if (!(ui == g_ui_signals) || (ui.movie && g_ui_movie_name != g_ui_prev_name)) {
         const std::string was = larecomp::prompts::DescribeUi(g_ui_signals, g_ui_prev_name);

@@ -220,7 +220,7 @@ std::atomic<bool> g_hook_seen_button{false};  // ... and has seen a button-down 
 HHOOK g_message_hook = nullptr;
 constexpr int kMaxHookLines = 60;
 
-// One diagnostic line of the hook, with the place of the message and the desktop cursor in the window's client pixels. Only with menu_mouse_dump_new; a run logs 60 of them at most.
+// One diagnostic line of the hook, with the message and desktop cursor positions in client pixels. menu_mouse_dump_new logs at most 60.
 void HookLog(const char* what, const MSG* msg, bool has_place, int32_t mx, int32_t my) {
     if (g_hook_lines.fetch_add(1, std::memory_order_relaxed) >= kMaxHookLines) return;
     POINT pt = msg->pt;
@@ -465,9 +465,9 @@ struct State {
 };
 State g_state;
 
-constexpr int kMaxLogLines = 800;  // bound the hover / click / wheel log for a session
+constexpr int kMaxLogLines = 800;  // bound the hover / click / wheel log
 
-// One decision per info line, up to kMaxLogLines per session.
+// One decision per info line, up to kMaxLogLines.
 #define MM_LOG(...)                     \
     do {                                \
         if (g_state.logged < kMaxLogLines) { \
@@ -660,7 +660,7 @@ int RankClips(const uint8_t* b, const ClipCand* c, int n, int* order) {
         char nm[40];
         NameOf(b, c[i].inst, nm, sizeof(nm));
         // slotsA with anything shown is the list (the pause movie's and the garage's): ahead of a clip with more shown slots that is no list (the pause movie's `iconlist_online` has 24 slots
-        // all shown, all at the origin: it was ranked first in the first runs, so its "shows rows 0..23" was the only reason the log gave; the unnamed clip with slot0, slot1 and slot23 at
+        // all shown, all at the origin; the unnamed clip with slot0, slot1 and slot23 at
         // stage x 1565, off the right of the screen, is some other widget and was never the list).
         const bool slots_a = std::strcmp(nm, "slotsA") == 0;
         score[i] = (slots_a && c[i].shown > 0 ? 100000 : 0) + c[i].shown * 100 + (slots_a ? 50 : 0) + c[i].slots - c[i].depth;
@@ -820,8 +820,7 @@ struct ListRead {
     char why[96] = {};
 };
 
-// The game's own row count of a list (sub_82631F88): the vhsm state's (+196: the pause screen's own pages), else the table's (+192), else the half word at +180 (our pages). The first
-// run read only the half word, which is not the count for the pause screen's pages (CHECK: that is why the pause menu fell back).
+// The game's own row count (sub_82631F88): the vhsm state's (+196), the table's (+192), or the half word at +180 for our pages.
 int RowCountOf(const uint8_t* b, uint32_t list) {
     const uint32_t adapter = R32(b, list + kListAdapter);
     const uint32_t table = R32(b, list + kListTable);
@@ -1049,7 +1048,7 @@ void ReadMenuRaw(const uint8_t* b, MenuView& view) {
     ListRead model_list;
     uint32_t model_obj = 0;
     // Two passes. The strict one reads every candidate against every slot clip. When nothing passed, the clip called slotsA is read again with the limits opened up (PlausibleRelaxed): shown
-    // slots in a sane order are enough to point at rows, and a menu that falls back is a menu that cannot be hovered (the first runs had seven of those with slotsA showing 3 to 6 slots).
+    // slots in a sane order are enough to point at rows; a fallback menu cannot be hovered.
     for (int pass = 0; pass < 2; ++pass) {
         const bool relaxed = pass == 1;
         for (int i = 0; i < nc; ++i) {
@@ -1618,7 +1617,7 @@ void Tick(uint8_t* b) {
     const bool setting = larecomp::settings::menu_mouse.Get();
     const bool kbm_active = larecomp::input::ActiveInput() == larecomp::input::InputDevice::KeyboardMouse;
     // Not ImGui::GetCurrentContext() / GetIO() here: ImGui belongs to the UI thread, and this is the game thread. The UI system makes its context current only while it builds a frame and puts it
-    // back to null after (0.11: ImGuiHost's ContextScope), so a check of the pointer followed by GetIO() could see it go null in between (access violation at 0xd0, v0.11 boot run, 2026-11-19).
+    // back to null after (ImGuiHost's ContextScope), so a check of the pointer followed by GetIO() could see it go null in between.
     // The theme keeper publishes the flag once a frame for any thread, the same one keyboard_native and cursor_hide read.
     // (The Director panel's pointer is the panel's everywhere in the picture while it shows: a click on the ground is not a click on a menu.)
     const bool over_overlay = mcla::ui::SettingsOpen() || mcla::ui::PointerHeldByPanel() || mcla::ui::OverlayWantsMouse();
@@ -1649,7 +1648,7 @@ void Tick(uint8_t* b) {
     const bool dump = larecomp::settings::menu_mouse_dump.Get();
     const bool dump_new = larecomp::settings::menu_mouse_dump_new.Get();
     if (!dump) s.dump_armed = true;
-    // With the new-menu dump on, every menu is read when it comes up, not only when the pointer does something (a debug run).
+    // With the new-menu dump on, every menu is read when it comes up, not only when the pointer does something.
     const bool work = moved || left_clicks || right_clicks || s.wheel.HasStep() || s.pending.active || s.walk_target >= 0 || s.queued || (dump && s.dump_armed) || dump_new;
     if (!work) return;
 
@@ -1658,7 +1657,7 @@ void Tick(uint8_t* b) {
     const mm::HudRect hud = HudNow(window_w, window_h);
     const bool reported = ReportMenu(view, hud);
 
-    // The dump: asked for (menu_mouse_dump), or a new menu was just reported (menu_mouse_dump_new, up to kMaxDumps a run). Only a movie name is needed: a menu that reads nothing is dumped too.
+    // The dump: asked for (menu_mouse_dump), or a new menu was just reported (menu_mouse_dump_new, up to kMaxDumps). A movie name is enough even when no rows were read.
     constexpr int kMaxDumps = 24;
     const bool want_dump = (dump && s.dump_armed) || (dump_new && reported);
     if (want_dump && (s.dumps < kMaxDumps || (dump && s.dump_armed))) {

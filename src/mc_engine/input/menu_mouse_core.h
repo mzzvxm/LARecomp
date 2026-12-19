@@ -367,8 +367,7 @@ inline bool SlotsMatchList(const Layout& l, int first, int end) {
     return true;
 }
 
-// Where a list's rows come from (sub_82631F88): a vhsm state (+196: the pause screen's own pages), a table (+192), else the row objects the half word at +180 counts (our pages). The first
-// run read only the half word.
+// A list's rows come from a vhsm state (+196), a table (+192), or the row objects counted by the half word at +180 (sub_82631F88).
 enum class RowSource : uint8_t { Adapter, Table, Packed };
 inline RowSource RowSourceOf(uint32_t adapter, uint32_t table) { return adapter ? RowSource::Adapter : (table ? RowSource::Table : RowSource::Packed); }
 
