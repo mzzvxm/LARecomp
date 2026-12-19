@@ -24,6 +24,7 @@ def main(argv=None):
     parser.add_argument('--include', type=Path, required=True)
     parser.add_argument('--compiler', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--msvc', action='store_true')
     args = parser.parse_args(argv)
     source = args.source.read_text(encoding='utf-8')
     keyboard = (args.source.parent.parent / 'keyboard_native.cpp').read_text(encoding='utf-8')
@@ -199,7 +200,11 @@ int main() {
     test = args.out / 'menu_mouse_wiring.cpp'
     exe = args.out / 'menu_mouse_wiring.exe'
     test.write_text(harness + context + hint + publish + publish_seam + reader + reset + guard_seam + add + take + tick + tick_seams + feed_test + checks, encoding='utf-8', newline='\n')
-    subprocess.run([str(args.compiler), '-std=c++20', '-O0', *(['-static'] if os.name == 'nt' else []), '-I', str(args.include), str(test), '-o', str(exe)], check=True)
+    if args.compiler.name.lower() in ('cl.exe', 'clang-cl.exe'):
+        command = [str(args.compiler), '/nologo', '/std:c++20', '/EHsc', '/I' + str(args.include), str(test), '/Fe:' + str(exe)]
+    else:
+        command = [str(args.compiler), '-std=c++20', '-O0', *(['-static'] if os.name == 'nt' and not args.msvc else []), '-I', str(args.include), str(test), '-o', str(exe)]
+    subprocess.run(command, check=True)
     return subprocess.run([str(exe)], check=False).returncode
 class CompiledWiringTest(unittest.TestCase):
     def test_production_wiring(self):
