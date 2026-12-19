@@ -373,6 +373,18 @@ void TestClickOrDrag() {
     const auto clicks = g.Consume(12);
     CHECK(clicks.left == 2 && clicks.right == 1);  // old-menu click is discarded, both new clicks survive
     CHECK(g.Consume(12).left == 0 && g.Consume(12).right == 0);
+    g.Down(Button::Left, 10, 20, 12); g.Up(Button::Left, 12);
+    g.Down(Button::Left, 70, 80, 12); g.Up(Button::Left, 12);
+    const auto positioned = g.Consume(12);
+    CHECK(positioned.left_positions.size() == 2);
+    ClickPositionQueue pending_positions;
+    pending_positions.Add(12, positioned.left_positions);
+    ButtonGestures::Position position{};
+    CHECK(pending_positions.Take(12, true, &position) && position.x == 10 && position.y == 20);
+    CHECK(!pending_positions.Take(12, false, &position));
+    CHECK(pending_positions.Take(12, true, &position) && position.x == 70 && position.y == 80);
+    pending_positions.Add(12, positioned.left_positions);
+    CHECK(!pending_positions.Take(13, true, &position));
     g.Down(Button::Left, 1, 1, 11);
     CHECK(g.Consume(12).left == 0 && !g.Holding());
     CHECK(g.Up(Button::Left, 11) == GestureEnd::None);  // tick cancels an old press

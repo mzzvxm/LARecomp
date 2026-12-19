@@ -153,9 +153,6 @@ constexpr int32_t kScrollPerDetent = 120;
 
 std::atomic<uint64_t> g_pos{0};          // the last pointer position, window pixels, x in the high half
 std::atomic<uint64_t> g_move_seq{0};     // bumped by every motion event
-std::atomic<uint64_t> g_click_pos{0};    // where the last left click was: its own message's place (mm::ClickPlaces), else the event's
-std::atomic<uint64_t> g_click_event_pos{0};  // the place the window layer put on the same button-down event (SDL's last pointer position: not necessarily where the click was)
-std::atomic<bool> g_click_from_message{false};  // g_click_pos came from the click's own message
 std::atomic<uint64_t> g_motion_pos{0};   // the pointer at the last MOTION event
 std::atomic<uint32_t> g_back_downs{0};   // the back button (X1)
 std::atomic<int32_t> g_wheel_units{0};
@@ -341,11 +338,6 @@ void OnInput(rex::InputEvent& e) {
                 if (button == mm::Button::Left || button == mm::Button::Right) g_press_seq.fetch_add(1, std::memory_order_relaxed);
             }
             switch (button) {
-                case mm::Button::Left:
-                    g_click_pos.store(Pack(pick.x, pick.y), std::memory_order_relaxed);
-                    g_click_event_pos.store(Pack(ex, ey), std::memory_order_relaxed);
-                    g_click_from_message.store(pick.from_message, std::memory_order_relaxed);
-                    break;
                 case mm::Button::Back: g_back_downs.fetch_add(1, std::memory_order_relaxed); break;
                 default: break;
             }
@@ -448,6 +440,7 @@ struct State {
     mm::WheelAccum wheel{int(kScrollPerDetent), 6};
     mm::PressPacer pacer{2};
     mm::PendingClick pending;
+    mm::ClickPositionQueue click_positions;
     mm::WalkWatch walk{8};
     mm::GarageTracker garage;          // which UIMenu is the garage's first menu (mm::GarageTracker)
     int walk_target = -1;
@@ -1266,6 +1259,7 @@ void DrainQueue() {
 void ResetWork() {
     g_state.queued = 0;
     g_state.pending = mm::PendingClick{};
+    g_state.click_positions.Clear();
     g_state.walk_target = -1;
     g_state.walk.Reset();
     g_state.wheel.Clear();
@@ -1621,7 +1615,7 @@ void Tick(uint8_t* b) {
 
     if (!setting || !menu_up || over_overlay) {
         // Nothing of this is the menu's: what the mouse did meanwhile is not saved up for the next menu.
-        if (s.queued || s.pending.active || s.walk_target >= 0 || s.wheel.Pending() != 0) ResetWork();
+        if (s.queued || s.pending.active || s.click_positions.Pending() || s.walk_target >= 0 || s.wheel.Pending() != 0) ResetWork();
         s.reported_obj = 0;
         s.reported_kind = -1;
         s.reported_state = -1;
@@ -1631,12 +1625,13 @@ void Tick(uint8_t* b) {
         return;
     }
 
+    s.click_positions.Add(click_context, clicks.left_positions);
     s.wheel.Add(wheel_units);
     const bool dump = larecomp::settings::menu_mouse_dump.Get();
     const bool dump_new = larecomp::settings::menu_mouse_dump_new.Get();
     if (!dump) s.dump_armed = true;
     // With the new-menu dump on, every menu is read when it comes up, not only when the pointer does something.
-    const bool work = moved || left_clicks || right_clicks || s.wheel.HasStep() || s.pending.active || s.walk_target >= 0 || s.queued || (dump && s.dump_armed) || dump_new;
+    const bool work = moved || left_clicks || right_clicks || s.click_positions.Pending() || s.wheel.HasStep() || s.pending.active || s.walk_target >= 0 || s.queued || (dump && s.dump_armed) || dump_new;
     if (!work) return;
 
     MenuView view;
@@ -1673,28 +1668,20 @@ void Tick(uint8_t* b) {
     }
 
     // A left click.
-    for (int i = 0; i < left_clicks; ++i) {
-        int32_t cx, cy;
-        Unpack(g_click_pos.load(std::memory_order_relaxed), &cx, &cy);
+    mm::ButtonGestures::Position click_position{};
+    for (int i = 0; i < 1 && s.click_positions.Take(click_context, !s.pending.active && s.queued == 0, &click_position); ++i) {
+        const int32_t cx = click_position.x, cy = click_position.y;
         float csx = 0.0f, csy = 0.0f;
         mm::WindowToStage(hud, float(cx), float(cy), &csx, &csy);
-        // A click takes its own message's place. Log SDL's place and the last motion event's place too when they differ from the click.
+        // A click takes its own message's place. Note a different last motion place.
         char motion_note[240] = {};
         {
             size_t used = 0;
             const auto add = [&](const char* fmt, int a, int b) {
                 if (used + 2 < sizeof(motion_note)) used += size_t(std::max(0, std::snprintf(motion_note + used, sizeof(motion_note) - used, fmt, a, b)));
             };
-            int32_t ex, ey, mox, moy;
-            Unpack(g_click_event_pos.load(std::memory_order_relaxed), &ex, &ey);
+            int32_t mox, moy;
             Unpack(g_motion_pos.load(std::memory_order_relaxed), &mox, &moy);
-            if (!g_click_from_message.load(std::memory_order_relaxed)) {
-                std::snprintf(motion_note, sizeof(motion_note), "%s",
-                    g_hook_buttons.load(std::memory_order_relaxed) == 0 ? " [no click message was seen: the event's place]" : " [the click's message was not fresh: the event's place]");
-                used = std::strlen(motion_note);
-            } else if (std::abs(ex - cx) > 3 || std::abs(ey - cy) > 3) {
-                add(" [SDL's event said window (%d, %d): not used]", ex, ey);
-            }
             if (std::abs(mox - cx) > 3 || std::abs(moy - cy) > 3) add(" [the last motion event was at window (%d, %d)]", mox, moy);
         }
         const bool rows_known = view.rows_known && view.selected >= -1;
