@@ -604,18 +604,20 @@ private:
             if (r.host_vip == action.vip) Join(s, r);
     }
 
+    // The server the join has to move to first, empty when the game is on it.
+    std::string RelayFor(const br::ServerView& s) {
+        if (s.address == CurrentRelay() && !larecomp::cvar::GetFlagByName("mcla_online_server").empty()) return {};
+        return s.address;
+    }
+
     void Join(const br::ServerView& s, const br::RoomView& r) {
         if (!larecomp::OnlineEnabled()) return;
         bool cruise = false, lan = true;
         br::ClassifyRoom(r.props, &cruise, &lan);
         const std::string label = (r.gamertag.empty() ? VipText(r.host_vip) : r.gamertag) + " @ " +
                                   (s.name.empty() ? s.address : s.name);
-        if (s.address != CurrentRelay() || larecomp::cvar::GetFlagByName("mcla_online_server").empty()) {
-            switch_ = {s.address, r.host_vip, label, kRoom};
-            open_switch_ = true;  // opened at window level, where the modal is drawn
-            return;
-        }
         br::JoinRequest req;
+        req.relay = RelayFor(s);
         req.host_vip = r.host_vip;
         req.cruise = cruise;
         req.lan = lan;
@@ -633,12 +635,8 @@ private:
 
     void PlayOnServer(const br::ServerView& s, bool cruise) {
         const std::string label = s.name.empty() ? s.address : s.name;
-        if (s.address != CurrentRelay() || larecomp::cvar::GetFlagByName("mcla_online_server").empty()) {
-            switch_ = {s.address, 0, label, cruise ? kCruise : kRace};
-            open_switch_ = true;
-            return;
-        }
         br::JoinRequest req;
+        req.relay = RelayFor(s);
         req.any_room = true;
         req.cruise = cruise;
         req.lan = true;  // System Link: the path the relay has carried longest
