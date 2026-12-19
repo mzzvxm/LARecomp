@@ -385,6 +385,27 @@ void TestClickOrDrag() {
     CHECK(pending_positions.Take(12, true, &position) && position.x == 70 && position.y == 80);
     pending_positions.Add(12, positioned.left_positions);
     CHECK(!pending_positions.Take(13, true, &position));
+    ButtonGestures ordered;
+    ordered.Down(Button::Left, 10, 20, 12); ordered.Up(Button::Left, 12);
+    ordered.Back(12);
+    ordered.Down(Button::Left, 70, 80, 12); ordered.Up(Button::Left, 12);
+    ordered.Scroll(12, 120);
+    const auto burst = ordered.Consume(12);
+    CHECK(burst.events.size() == 4);
+    CHECK(burst.events[0].button == Button::Left && burst.events[0].x == 10);
+    CHECK(burst.events[1].button == Button::Back);
+    CHECK(burst.events[2].button == Button::Left && burst.events[2].x == 70);
+    CHECK(burst.events[3].button == Button::Wheel && burst.events[3].units == 120);
+    ClickPositionQueue fifo;
+    fifo.AddEvents(12, burst.events);
+    ButtonGestures::Event event{};
+    CHECK(fifo.TakeEvent(12, true, &event) && event.x == 10);
+    CHECK(!fifo.TakeEvent(12, false, &event));
+    CHECK(fifo.TakeEvent(12, true, &event) && event.button == Button::Back);
+    CHECK(fifo.TakeEvent(12, true, &event) && event.x == 70);
+    CHECK(fifo.TakeEvent(12, true, &event) && event.button == Button::Wheel);
+    fifo.AddEvents(12, burst.events);
+    CHECK(!fifo.TakeEvent(13, true, &event) && !fifo.Pending());
     g.Down(Button::Left, 1, 1, 11);
     CHECK(g.Consume(12).left == 0 && !g.Holding());
     CHECK(g.Up(Button::Left, 11) == GestureEnd::None);  // tick cancels an old press
@@ -528,7 +549,7 @@ void TestPending() {
     ClickPlan plan;
     plan.row = 3;
     plan.act = Act::Accept;
-    PendingClick p = StartPending(plan);
+    PendingClick p = StartPending(plan, 1);
     bool done = true;
     // The highlight is not there yet: nothing is pressed, the click waits.
     CHECK(StepPending(p, 1, &done) == Act::None && !done && p.active);
@@ -537,11 +558,11 @@ void TestPending() {
     CHECK(StepPending(p, 3, &done) == Act::Accept && done && !p.active);
 
     // Already there: pressed at once.
-    p = StartPending(plan);
+    p = StartPending(plan, 1);
     CHECK(StepPending(p, 3, &done) == Act::Accept && done);
 
     // A highlight that never arrives drops the click and never presses ACCEPT on another row.
-    p = StartPending(plan);
+    p = StartPending(plan, 1);
     Act last = Act::None;
     int ticks = 0;
     do {
@@ -553,7 +574,7 @@ void TestPending() {
     // A click with no row to wait for (the fallback) presses at once.
     ClickPlan fallback;
     fallback.act = Act::Accept;
-    p = StartPending(fallback);
+    p = StartPending(fallback, 1);
     CHECK(StepPending(p, 5, &done) == Act::Accept && done);
 
     // An inactive click is over.
@@ -564,7 +585,7 @@ void TestPending() {
     ClickPlan arrow;
     arrow.row = 2;
     arrow.act = Act::Right;
-    p = StartPending(arrow);
+    p = StartPending(arrow, 1);
     CHECK(StepPending(p, 0, &done) == Act::None && !done);
     CHECK(StepPending(p, 2, &done) == Act::Right && done);
 }
@@ -1275,7 +1296,6 @@ void TestNoImGuiOnTheGameThread() {
         CHECK(release.find("g_gestures.Up(button, context)") != std::string::npos);
         CHECK(source.find("clicks = g_gestures.Consume(click_context)") != std::string::npos);
         CHECK(source.find("const int left_clicks = clicks.left;") != std::string::npos);
-        CHECK(source.find("const int right_clicks = clicks.right + int(backs - s.last_back);") != std::string::npos);
         CHECK(source.find("g_left_context") == std::string::npos);
     }
     CHECK(source.find("const bool fallback_accept = std::strcmp(view.movie, \"GARAGEMOVIE\") != 0;") != std::string::npos);
