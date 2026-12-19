@@ -1204,17 +1204,19 @@ void SendHttpReply(socket_t c, const char* status, const char* ctype, const std:
     http::Send(c, body.data(), body.size(), deadline);
 }
 
-void ServeModFile(socket_t c, ModFile f, http::Deadline deadline) {
+void ServeModFile(socket_t c, ModFile f, http::Deadline deadline,
+                  std::chrono::milliseconds idle = std::chrono::seconds(30)) {
+  const auto header_deadline = (std::min)(deadline, http::Clock::now() + idle);
   std::ifstream in(f.abs, std::ios::binary);
   std::error_code ec;
   const uint64_t size_now = in ? fs::file_size(f.abs, ec) : 0;
   if (!in || ec) {
-    SendHttpReply(c, "404 Not Found", "text/plain", "not found", deadline);
+    SendHttpReply(c, "404 Not Found", "text/plain", "not found", header_deadline);
   } else if (size_now != f.size) {
     // Changed since the manifest was built; the next pass lists it again.
-    SendHttpReply(c, "503 Service Unavailable", "text/plain", "file changed; fetch the manifest again", deadline);
+    SendHttpReply(c, "503 Service Unavailable", "text/plain", "file changed; fetch the manifest again", header_deadline);
   } else {
-    if (!SendHttpHead(c, "200 OK", "application/octet-stream", f.size, deadline)) return;
+    if (!SendHttpHead(c, "200 OK", "application/octet-stream", f.size, header_deadline)) return;
     std::vector<char> buf(kDownloadChunk);
     uint64_t left = f.size;
     while (left > 0) {
@@ -1223,7 +1225,7 @@ void ServeModFile(socket_t c, ModFile f, http::Deadline deadline) {
       const std::streamsize got = in.gcount();
       // A short file ends the body early; the client sees fewer bytes than
       // Content-Length and the hash check fails, so it retries.
-      if (got <= 0 || !http::Send(c, buf.data(), static_cast<size_t>(got), deadline)) break;
+      if (got <= 0 || !http::SendProgress(c, buf.data(), static_cast<size_t>(got), deadline, idle)) break;
       left -= static_cast<uint64_t>(got);
     }
   }
@@ -1380,7 +1382,7 @@ load();setInterval(load,1500);
 // Minimal HTTP/1.1 server for the dashboard. Bounded workers, one
 // request per connection (Connection: close). Everything is token-gated but
 // the mods (GET /mods/manifest, GET /mods/file/<mod>/<path>), which every
-// player may fetch; downloads also use the bounded connection pool.
+// player may fetch. File bodies use their own bounded set of threads.
 // Listens on all interfaces, unless the relay itself was bound to loopback
 // (a local-only relay keeps its dashboard local too).
 void HttpServer(uint16_t port, uint32_t relay_bind_net) {
@@ -1407,19 +1409,19 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net) {
   LogInfo("admin dashboard: http://127.0.0.1:%u/ (key file: %srelay_admin.key)\n", port, g_dir.c_str());
   LogInfo("mods (public): http://127.0.0.1:%u%s\n", port, larecomp::browser::kModManifestPath);
 
-  http::Connections connections([](socket_t c, uint32_t, http::Deadline read_deadline) {
+  http::Connections connections([](socket_t c, uint32_t, http::Deadline read_deadline) -> bool {
     std::string req;
     char b[2048];
     for (;;) {
       int r = http::Receive(c, b, sizeof(b), read_deadline);
-      if (r <= 0) return;
+      if (r <= 0) return false;
       req.append(b, r);
       const size_t end = req.find("\r\n\r\n");
       if (end != std::string::npos) {
-        if (end + 4 > 16 * 1024) return;
+        if (end + 4 > 16 * 1024) return false;
         break;
       }
-      if (req.size() > 16 * 1024) return;
+      if (req.size() > 16 * 1024) return false;
     }
     const auto write_deadline = http::Clock::now() + std::chrono::seconds(120);
     std::string method, target;
@@ -1445,7 +1447,7 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net) {
     const std::string file_prefix = br::kModFilePrefix;
     if (method == "GET" && path == br::kModManifestPath) {
       reply("200 OK", "text/plain; charset=utf-8", ModsSnapshot()->manifest);
-      return;
+      return false;
     }
     if (method == "GET" && path.compare(0, file_prefix.size(), file_prefix) == 0) {
       const std::string key = UrlDecode(path.substr(file_prefix.size()), false);
@@ -1455,23 +1457,33 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net) {
         if (static_cast<unsigned char>(ch) < 0x20) ok = false;
       if (!ok) {
         reply("400 Bad Request", "text/plain", "bad path");
-        return;
+        return false;
       }
       // Only what the manifest lists: the path is a key, never opened as is.
       const auto mods = ModsSnapshot();
       const auto it = mods->files.find(key);
       if (it == mods->files.end()) {
         reply("404 Not Found", "text/plain", "not found");
-        return;
+        return false;
       }
       if (g_downloads.fetch_add(1) >= kDownloadsMax) {
         --g_downloads;
         reply("503 Service Unavailable", "text/plain", "too many downloads; try again shortly");
-        return;
+        return false;
       }
-      try { ServeModFile(c, it->second, write_deadline); } catch (...) { --g_downloads; throw; }
-      --g_downloads;
-      return;
+      try {
+        const ModFile file = it->second;
+        std::thread([c, file] {
+          try { ServeModFile(c, file, http::Clock::now() + std::chrono::hours(24)); } catch (...) {}
+          LARECOMP_CLOSESOCK(c);
+          --g_downloads;
+        }).detach();
+      } catch (...) {
+        --g_downloads;
+        reply("503 Service Unavailable", "text/plain", "cannot start download");
+        return false;
+      }
+      return true;
     }
 
     if (path == "/" || path == "/index.html") {
@@ -1514,6 +1526,7 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net) {
     } else {
       reply("404 Not Found", "text/plain", "not found");
     }
+    return false;
   });
   for (;;) {
     sockaddr_in cli{};
