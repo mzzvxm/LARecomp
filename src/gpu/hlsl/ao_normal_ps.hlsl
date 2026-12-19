@@ -26,7 +26,7 @@
 //   slots.y    the host sample to read (GBufferFrame::sample0, the guest's sample 0)
 //   slots.z    the linear depth image the passes read (level 0, with the vehicle mark and the source bits), at this pass's size
 //   sizes.xy   this pass's target size; sizes.zw RT1's size
-//   lens.xy    tan of the half field of view (AoViewPos)
+//   lens.xy    tan of the half field of view (AoViewPos); lens.z the cosine of the largest angle between the plane's normal and the depth's that still takes the plane's (AoGbAgrees)
 //   lin.xyz    the camera's right axis in world space, shape.xyz its up, light.xyz its forward (ao_gbuffer.h RowsFromViewInverse: the world direction (dx, dy, dz) is the view
 //              direction (dot(d, right), dot(d, up), dot(d, forward)))
 //   flags      bit 16 AoLow (the image is half the plane's size and the depth's source bits say which texel)
@@ -56,27 +56,26 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const int2 isize = int2(size);
   const uint depth_slot = g_push.slots.z;
   const float tc = AoLoadLinear(depth_slot, pixel);
-  // The sky and what the linearisation could not place: nothing reads a normal there.
-  if (tc >= kAoSky * 0.5f) {
-    return float4(GbOctEncode(float3(0.0f, 0.0f, -1.0f)), 0.0f, 0.0f);
+  // The sky and what the linearisation could not place: nothing reads a normal there, so nothing else is loaded for it.
+  const bool sky = tc >= kAoSky * 0.5f;
+  float3 pc = float3(0.0f, 0.0f, 1.0f);
+  float2 rt1 = float2(0.0f, 0.0f);
+  float3 depth_normal = float3(0.0f, 0.0f, -1.0f);
+  if (!sky) {
+    pc = AoViewPos(float2(pixel) + 0.5f, size, tc);
+    // The texel of RT1 that belongs to this pixel: its own, or at half size the block's sample the depth is of.
+    int2 source = pixel;
+    if ((g_push.slots2.z & kSsgiQuarterFlag) != 0u) {
+      source = SsgiQuarterSource(pixel, AoGbSourceOf(tc), int2(g_push.extra.xy) - 1);
+    } else if (AoLow()) {
+      const uint index = AoGbSourceOf(tc);
+      source = pixel * 2 + int2(int(index & 1u), int(index >> 1u));
+    }
+    source = min(source, int2(g_push.sizes.zw) - 1);
+    rt1 = LoadRt1(source);
+    depth_normal = AoNormalFromImage(depth_slot, pixel, isize, tc, pc);
   }
-  const float3 pc = AoViewPos(float2(pixel) + 0.5f, size, tc);
-  // The texel of RT1 that belongs to this pixel: its own, or at half size the block's sample the depth is of.
-  int2 source = pixel;
-  if ((g_push.slots2.z & kSsgiQuarterFlag) != 0u) {
-    source = SsgiQuarterSource(pixel, AoGbSourceOf(tc), int2(g_push.extra.xy) - 1);
-  } else if (AoLow()) {
-    const uint index = AoGbSourceOf(tc);
-    source = pixel * 2 + int2(int(index & 1u), int(index >> 1u));
-  }
-  source = min(source, int2(g_push.sizes.zw) - 1);
-  const float4 picked = AoGbViewNormal(LoadRt1(source), pc, g_push.lin.xyz, g_push.shape.xyz, g_push.light.xyz);
-  const float3 depth_normal = AoNormalFromImage(depth_slot, pixel, isize, tc, pc);
-  float3 normal;
-  if (picked.w > 0.5f && AoGbAgrees(picked.xyz, depth_normal)) {
-    normal = picked.xyz;
-  } else {
-    normal = depth_normal;
-  }
+  // The choice itself is ao_gbuffer_normal.hlsli's (the host test runs the same text): lens.z is the agreement cosine.
+  const float3 normal = AoGbChooseNormal(sky, AoGbOnBorder(pixel.x, pixel.y, isize.x, isize.y), rt1, pc, g_push.lin.xyz, g_push.shape.xyz, g_push.light.xyz, depth_normal, g_push.lens.z);
   return float4(GbOctEncode(normal), 0.0f, 0.0f);
 }

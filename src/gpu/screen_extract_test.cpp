@@ -127,6 +127,7 @@ struct NormalPlan {
   uint32_t plane_samples = 1;
   uint32_t plane_sample0 = 0;
   uint32_t plane_size[2] = {};
+  float agree_cos = 0.7f;
   bool depth_source_bits = false;
   struct Rows {
     float x[4] = {}, y[4] = {}, z[4] = {};
@@ -228,6 +229,7 @@ struct Env {
   push.sizes[1] = float(plan.ao[1]);                                                         \
   push.sizes[2] = float(normals.plane_size[0]);                                              \
   push.sizes[3] = float(normals.plane_size[1]);                                              \
+  push.lens[2] = normals.agree_cos;                                                          \
   for (int k = 0; k < 4; ++k) {                                                              \
     push.lin[k] = normals.rows.x[k];                                                         \
     push.shape[k] = normals.rows.y[k];                                                       \
@@ -405,6 +407,7 @@ ex::NormalRecipe RecipeOf(const NormalPlan& n) {
   r.plane_sample0 = n.plane_sample0;
   r.plane_size[0] = n.plane_size[0];
   r.plane_size[1] = n.plane_size[1];
+  r.agree_cos = n.agree_cos;
   for (int k = 0; k < 4; ++k) {
     r.rows_x[k] = n.rows.x[k];
     r.rows_y[k] = n.rows.y[k];
@@ -532,6 +535,7 @@ void IdentityChecks() {
         e.normals.plane_sample0 = rng.Next() & 3;
         e.normals.plane_size[0] = render[0] + 16 * (rng.Next() & 1);
         e.normals.plane_size[1] = render[1] + 24 * (rng.Next() & 1);
+        e.normals.agree_cos = float(int(rng.Next() % 2001) - 1000) * 0.001f;
         for (int k = 0; k < 4; ++k) {
           e.normals.rows.x[k] = float(int(rng.Next() % 2001) - 1000) * 0.001f;
           e.normals.rows.y[k] = float(int(rng.Next() % 2001) - 1000) * 0.001f;

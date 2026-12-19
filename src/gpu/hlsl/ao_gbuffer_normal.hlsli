@@ -32,15 +32,16 @@ float3 AoGbToView(float3 world, float3 row_x, float3 row_y, float3 row_z) {
 // whole pane (the shop windows and the car's glass black in the pause menu and the photo mode, the only views that always take the plane). A normal that is more than this far from
 // the depth's own (the cosine of 45.6 degrees) is not that surface's: the pixel takes the depth's, which is what the game view has always done. The depth's normal is the nearer-
 // neighbour one (AoNormalFromImage), so a pixel beside the pane's frame still has the pane's. A surface's own smooth or mapped normal stays well inside that angle of its depth's,
-// so the plane keeps what it gave there (the edges of a surface, where the depth's normal bends, are the case it was taken for); a NaN disagrees.
+// so the plane keeps what it gave there (the edges of a surface, where the depth's normal bends, are the case it was taken for); a NaN disagrees. The cosine is a parameter of the
+// check (the normal pass passes its push block's, a diagnostic setting's); this is its value.
 static const float kAoGbAgreeCos = 0.7f;
-bool AoGbAgrees(float3 gb_normal, float3 depth_normal) {
-  return dot(gb_normal, depth_normal) >= kAoGbAgreeCos;
+bool AoGbAgrees(float3 gb_normal, float3 depth_normal, float agree_cos) {
+  return dot(gb_normal, depth_normal) >= agree_cos;
 }
 
 // The view-space normal a pixel takes from the G-buffer: xyz the unit normal facing the camera, w 1; w 0 (and xyz 0) where the pixel takes the depth's: the texel holds no data, or
-// holds a normal that faces away (kAoGbRejectFacing). `rt1` is what a load of RT1 returns, `pc` the pixel's view position (the camera is at the origin). The pass then keeps it only
-// where AoGbAgrees says it is the depth's surface.
+// holds a normal that faces away (kAoGbRejectFacing). `rt1` is what a load of RT1 returns, `pc` the pixel's view position (the camera is at the origin). AoGbChooseNormal then keeps it
+// only where AoGbAgrees says it is the depth's surface.
 float4 AoGbViewNormal(float2 rt1, float3 pc, float3 row_x, float3 row_y, float3 row_z) {
   if (!GbRt1Valid(rt1)) {
     return float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -56,6 +57,27 @@ float4 AoGbViewNormal(float2 rt1, float3 pc, float3 row_x, float3 row_y, float3 
     n = n * (1.0f / sqrt(dot(n, n)));
   }
   return float4(n.x, n.y, n.z, 1.0f);
+}
+
+// Whether the pixel is on the edge of the image the normal pass makes. The depth's normal (AoNormalFromImage) takes the nearer of the two neighbours on each axis, and on the image's
+// edge one of them is the pixel itself, so it is the placeholder (0, 0, -1) and not a surface's normal there: the check against it would throw away a good normal of the plane.
+bool AoGbOnBorder(int x, int y, int width, int height) {
+  return x <= 0 || y <= 0 || x >= width - 1 || y >= height - 1;
+}
+
+// THE NORMAL OF ONE PIXEL: the whole of the normal pass's choice (ao_normal_ps.hlsl calls this and nothing else; ao_gbuffer.h ChooseViewNormal is its twin). `sky`: the sky and what
+// the linearisation could not place, which nothing reads a normal of: (0, 0, -1). Else the plane's normal (AoGbViewNormal of `rt1`) where the texel holds one that faces the camera
+// and, except on the image's edge (`border`), is the depth's surface's (AoGbAgrees with `agree_cos`), and `depth_normal` everywhere else.
+float3 AoGbChooseNormal(bool sky, bool border, float2 rt1, float3 pc, float3 row_x, float3 row_y, float3 row_z, float3 depth_normal, float agree_cos) {
+  if (sky) {
+    return float3(0.0f, 0.0f, -1.0f);
+  }
+  const float4 picked = AoGbViewNormal(rt1, pc, row_x, row_y, row_z);
+  const float3 plane_normal = float3(picked.x, picked.y, picked.z);
+  if (picked.w > 0.5f && (border || AoGbAgrees(plane_normal, depth_normal, agree_cos))) {
+    return plane_normal;
+  }
+  return depth_normal;
 }
 
 // THE DEPTH'S LOW BITS. The depth pass (ao_depth_ps) keeps the vehicle mark in the lowest bit of each level 0 depth (ao_common.hlsli AoIsVehicle). At half size (AoLow) a pixel
