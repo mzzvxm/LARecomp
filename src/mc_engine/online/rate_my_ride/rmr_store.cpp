@@ -75,8 +75,17 @@ bool Store::Open(std::string* error) {
     return false;
   }
   if (!Load(error) || !RemoveUnreferencedFiles(error)) return false;
-  // Load tournament backups at startup without settling any ordinary week.
-  awards_.RewardsFor(0, (std::numeric_limits<int64_t>::min)(), nullptr);
+  // Recover existing tournament files at startup without settling any week.
+  // Keep a new store lazy so files supplied before its first tournament request
+  // are loaded in the usual way.
+  for (const char* name : {"tournament_weeks.txt", "tournament_weeks.txt.bak",
+                           "tournament_awards.txt", "tournament_awards.txt.bak"}) {
+    std::error_code exists_error;
+    if (fs::exists(dir_ / name, exists_error) || exists_error) {
+      awards_.RewardsFor(0, (std::numeric_limits<int64_t>::min)(), nullptr);
+      break;
+    }
+  }
   return true;
 }
 
