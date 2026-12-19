@@ -1603,6 +1603,15 @@ else()
     target_link_libraries(larecomp_texture_mods_entry_test PRIVATE rex::base larecomp_tomlplusplus)
     rexglue_link_host_allocator(larecomp_texture_mods_entry_test)
 
+    # Exercise the mod-data entry points with the one-session switch.
+    add_executable(larecomp_mod_data_entry_test EXCLUDE_FROM_ALL
+        src/mc_engine/modloader/features/mod_data_entry_test.cpp
+        src/mc_engine/modloader/features/mod_data.cpp
+        src/settings/larecomp_settings.cpp)
+    target_include_directories(larecomp_mod_data_entry_test PRIVATE src)
+    target_link_libraries(larecomp_mod_data_entry_test PRIVATE rex::base larecomp_tomlplusplus)
+    rexglue_link_host_allocator(larecomp_mod_data_entry_test)
+
     # Real registry and config I/O with no game or GPU. The test's save and read
     # phases run in separate processes, just like closing and reopening the game.
     add_executable(larecomp_preset_roundtrip_test EXCLUDE_FROM_ALL
