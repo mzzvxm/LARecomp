@@ -188,6 +188,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/player_limits.cpp
     src/mc_engine/hooks/owned_cars.cpp
     src/mc_engine/hooks/owned_cars_ui.cpp
+    src/mc_engine/hooks/statechart_table.cpp
     src/mc_engine/hooks/vehicle_rename_ui.cpp
     src/mc_engine/hooks/vehicle_sort.cpp
     src/mc_engine/hooks/rubberband.cpp
@@ -621,6 +622,12 @@ add_executable(larecomp_gtr_lists_test EXCLUDE_FROM_ALL
     src/mc_engine/modloader/gtr_lists.cpp)
 target_include_directories(larecomp_gtr_lists_test PRIVATE src/mc_engine/modloader)
 target_compile_features(larecomp_gtr_lists_test PRIVATE cxx_std_23)
+# The loader's table of states (src/mc_engine/hooks/statechart_table.h: moved to a larger block when the next state's pointer would not fit) has a check that needs no game:
+#   cmake --build <build dir> --target larecomp_statechart_table_test, then run <build dir>/larecomp_statechart_table_test (exit 0 = passed).
+add_executable(larecomp_statechart_table_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/statechart_table_test.cpp)
+target_include_directories(larecomp_statechart_table_test PRIVATE src/mc_engine/hooks)
+target_compile_features(larecomp_statechart_table_test PRIVATE cxx_std_23)
 # The guard of the game's bound-node test (src/mc_engine/hooks/bound_node_guard.h: which nodes it must not read) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_bound_node_guard_test, then run <build dir>/larecomp_bound_node_guard_test (exit 0 = passed).
 add_executable(larecomp_bound_node_guard_test EXCLUDE_FROM_ALL
