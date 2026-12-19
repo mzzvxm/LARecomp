@@ -100,7 +100,7 @@ mm::ClickPlaces g_places;
 mm::ButtonGestures g_gestures;
 uint64_t Pack(int32_t x, int32_t y) { return (uint64_t(uint32_t(x)) << 32) | uint32_t(y); }
 uint64_t NowMs() { return 1; }
-constexpr int kScrollPerDetent = 120;
+using mm::kScrollPerDetent;
 enum class Kind { None, List, UiMenu };
 struct MenuView { char movie[48]{}; Kind kind = Kind::None; uint32_t obj = 0; Kind candidate_kind = Kind::None; };
 struct Dummy { void Step() {} void Reset() {} void Leave() {} };
@@ -109,7 +109,7 @@ struct State {
     Dummy pacer, walk, garage;
     mm::PendingClick pending;
     mm::ClickPositionQueue click_positions;
-    mm::WheelAccum wheel{120, 6};
+    mm::WheelAccum wheel{kScrollPerDetent, mm::kMenuWheelCap};
     int queued = 0;
     uint64_t input_context = 0;
     uint64_t menu_hint = 0;
@@ -277,6 +277,10 @@ int main() {
     check(g_state.pending.active && g_state.pending.context == ctx, "new pending click survives same-context tick");
     g_state.wheel.Add(120); last_action = mm::Act::None; TestWheelStep();
     check(last_action == mm::Act::None && g_state.wheel.Pending() == 120, "pending click blocks wheel step");
+    g_state.pending.active = false; g_state.queued = 1;
+    TestWheelStep();
+    check(last_action == mm::Act::None && g_state.wheel.Pending() == 120, "queued action blocks wheel step");
+    g_state.pending.active = true;
     g_state.queued = 1; g_state.walk_target = 7;
     TestIngest(ctx, {});
     check(g_state.pending.active && g_state.queued == 1 && g_state.wheel.Pending() == 120 && g_state.walk_target == 7,
