@@ -30,6 +30,10 @@ bool Latest(Pose* pose, double* age_seconds);
 
 enum class PlayerCarView : uint8_t { kGame, kExterior, kCabin };
 
+inline constexpr bool IsPlayerCarCabin(PlayerCarView view, int rig) {
+  return view == PlayerCarView::kGame ? rig == 1 : view == PlayerCarView::kCabin;
+}
+
 // Publish the car view when the final camera is chosen. A null eye means the
 // game's own camera is final and the game chooses its own parts.
 void PublishPlayerCarView(const uint8_t* base, const float* eye);

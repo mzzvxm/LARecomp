@@ -159,7 +159,7 @@ PlayerCarView CurrentPlayerCarView() {
 
 bool PlayerCarCabin() {
   const PlayerCarView view = CurrentPlayerCarView();
-  return view == PlayerCarView::kGame ? CurrentCameraRig() == 1 : view == PlayerCarView::kCabin;
+  return IsPlayerCarCabin(view, view == PlayerCarView::kGame ? CurrentCameraRig() : -1);
 }
 
 }  // namespace mc::final_camera
