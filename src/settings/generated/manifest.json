@@ -5224,7 +5224,7 @@
   "type": "std::string",
   "default": "\"native_aa\"",
   "category": "MCLA/GPU",
-  "help": "\"MetalFX quality mode: native_aa, quality, balanced, performance or ultra_performance. Live.\"",
+  "help": "\"MetalFX quality mode: auto, native_aa, quality, balanced, performance or ultra_performance. auto, the Mac's default, picks the least aggressive mode that holds 60 fps on this Mac at this screen size, or else one that holds a steady 30, and caps the frame rate to match, never above your own cap. Live.\"",
   "traits": [],
   "comments": [],
   "pp_depth": 0

@@ -207,7 +207,19 @@ int64_t PlanFrame(int64_t now) {
         LogPlan(now);
         int32_t limit = mc::pacing::FpsLimit();
 #if defined(LARECOMP_HAS_GPU)
-        limit = mcla::gpu::LimitFrameRateForComposedPresents(limit);
+#if defined(__APPLE__)
+        auto generation = mcla::gpu::FrameGenerationFpsLimit;
+        auto dlss = mcla::gpu::DlssFrameGenerationFpsLimit;
+        auto automatic = [](int32_t player, int32_t other) {
+            return mcla::gpu::MetalFxAutoFpsLimit(player, other);
+        };
+#else
+        auto generation = [](int32_t value) { return value; };
+        auto dlss = generation;
+        auto automatic = [](int32_t, int32_t other) { return other; };
+#endif
+        limit = mc::pacing::PresentFrameLimit(limit, mc::pacing::FpsLimitOverride() >= 0,
+            generation, dlss, automatic, mcla::gpu::LimitFrameRateForComposedPresents);
 #endif
         // No limit: at least a millisecond apart.
         return static_cast<int64_t>(limit > 0 ? 1000.0 * ms / limit : ms);
