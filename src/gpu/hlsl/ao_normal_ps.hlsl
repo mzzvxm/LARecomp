@@ -6,7 +6,8 @@
 // the image the passes load from, per pixel:
 //
 //   a pixel whose RT1 texel holds a normal that faces the camera (ao_gbuffer_normal.hlsli AoGbViewNormal: turned into view space with the camera's rotation, a normal that faces away
-//   by more than a margin is stale or wrong) takes it: the surface's own normal, no reconstruction, no bending across a depth edge;
+//   by more than a margin is stale or wrong) and is the depth's surface's (AoGbAgrees: within 45.6 degrees of the depth's own normal; the texel under a blended pane that writes
+//   depth holds the normal of what is behind the pane) takes it: the surface's own normal, no reconstruction, no bending across a depth edge;
 //   every other pixel takes the depth's normal, AoNormalFromImage, exactly as the passes had it.
 //
 // R16G16_UNORM, the octahedral code of the unit normal (hlsl/gbuffer_common.hlsli GbOctEncode: 0.003 degrees); the passes decode it with GbOctDecode (ao_common.hlsli AoNormalAt). Every
@@ -70,11 +71,12 @@ float4 main(float4 position : SV_Position) : SV_Target {
   }
   source = min(source, int2(g_push.sizes.zw) - 1);
   const float4 picked = AoGbViewNormal(LoadRt1(source), pc, g_push.lin.xyz, g_push.shape.xyz, g_push.light.xyz);
+  const float3 depth_normal = AoNormalFromImage(depth_slot, pixel, isize, tc, pc);
   float3 normal;
-  if (picked.w > 0.5f) {
+  if (picked.w > 0.5f && AoGbAgrees(picked.xyz, depth_normal)) {
     normal = picked.xyz;
   } else {
-    normal = AoNormalFromImage(depth_slot, pixel, isize, tc, pc);
+    normal = depth_normal;
   }
   return float4(GbOctEncode(normal), 0.0f, 0.0f);
 }
