@@ -803,6 +803,37 @@ private:
     std::atomic<uint64_t> state_{0};
 };
 
+// Photo zoom uses the game's two trigger inputs. A wheel detent holds a trigger
+// briefly so its effect is independent of the frame rate; smooth turns keep
+// their fraction. Bound the backlog so a burst cannot zoom for a long time.
+class PhotoWheelZoom {
+public:
+    int Step(uint64_t now_ms, int units, bool enabled) {
+        if (!enabled) {
+            remaining_us_ = 0;
+            last_ms_ = now_ms;
+            started_ = true;
+            return 0;
+        }
+        if (started_ && now_ms >= last_ms_) {
+            const uint64_t elapsed_ms = now_ms - last_ms_;
+            const int64_t elapsed_us = int64_t(std::min<uint64_t>(elapsed_ms, 480)) * 1000;
+            if (remaining_us_ > 0) remaining_us_ = std::max<int64_t>(0, remaining_us_ - elapsed_us);
+            else remaining_us_ = std::min<int64_t>(0, remaining_us_ + elapsed_us);
+        }
+        started_ = true;
+        last_ms_ = now_ms;
+        const int64_t added = int64_t(units) * 80000 / kScrollPerDetent;
+        if ((added < 0 && remaining_us_ > 0) || (added > 0 && remaining_us_ < 0)) remaining_us_ = 0;
+        remaining_us_ = std::clamp<int64_t>(remaining_us_ + added, -480000, 480000);
+        return (remaining_us_ > 0) - (remaining_us_ < 0);
+    }
+private:
+    int64_t remaining_us_ = 0;
+    uint64_t last_ms_ = 0;
+    bool started_ = false;
+};
+
 // Four physical pixels distinguish a deliberate drag from small hand motion on a click.
 // This is one threshold for both buttons and both axes, measured from the press position.
 class ButtonGestures {
@@ -857,6 +888,18 @@ private:
     State state_[2];
     std::vector<Click> clicks_;
 };
+
+inline int RoutePhotoWheel(ButtonGestures::Clicks& clicks, bool photo) {
+    if (!photo) return 0;
+    int64_t units = 0;
+    auto& events = clicks.events;
+    events.erase(std::remove_if(events.begin(), events.end(), [&](const ButtonGestures::Event& e) {
+        if (e.button != Button::Wheel) return false;
+        units = std::clamp<int64_t>(units + e.units, std::numeric_limits<int>::min(), std::numeric_limits<int>::max());
+        return true;
+    }), events.end());
+    return static_cast<int>(units);
+}
 
 // A row may need several ticks to select before its action can be fired.
 // Preserve later click positions until that work finishes, but never carry

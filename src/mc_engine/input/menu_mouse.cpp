@@ -161,6 +161,8 @@ std::atomic<bool> g_holding{false};
 std::atomic<uint64_t> g_press_seq{0};
 std::mutex g_gesture_mutex;
 mm::ButtonGestures g_gestures;
+mm::PhotoWheelZoom g_photo_wheel;
+std::atomic<int> g_photo_zoom{0};
 mm::MenuSelector g_menu_selector;
 std::atomic<uint64_t> g_resolved_menu{0};
 
@@ -172,6 +174,16 @@ void Unpack(uint64_t v, int32_t* x, int32_t* y) {
 
 uint64_t NowMs() {
     return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+void ProcessPhotoWheel(mm::ButtonGestures::Clicks& clicks, uint64_t now, bool enabled) {
+    const int units = mm::RoutePhotoWheel(clicks, enabled);
+    g_photo_zoom.store(g_photo_wheel.Step(now, units, enabled), std::memory_order_relaxed);
+}
+
+bool PhotoZoomEnabled(const uint8_t* b, bool focused, bool overlay, bool kbm_active) {
+    return focused && !overlay && kbm_active && !larecomp::keyboard::PhoneScreenUp() && !MapMouseWantsPointer() &&
+           larecomp::keyboard::CurrentMenuState() == mcla::gpu::gbuffer::MenuState::kPhoto && PhotoSnapShotInFront(b);
 }
 
 // The game thread publishes the form actually read, for the input thread.
@@ -1592,7 +1604,11 @@ void Tick(uint8_t* b) {
 
     rex::ui::IUISystem* ui = larecomp::sdk::UI();
     rex::hid::IInputSystem* input = larecomp::sdk::Input();
-    if (!ui || !ui->HasWindow() || !input) return;
+    if (!ui || !ui->HasWindow() || !input) {
+        mm::ButtonGestures::Clicks none;
+        ProcessPhotoWheel(none, NowMs(), false);
+        return;
+    }
     EnsureListener(*ui);
     // The window's client size in physical pixels, from the last resize event the input system saw (0 before the first: map_mouse.cpp reads it the same way).
     const rex::PointerState pointer = input->GetPointer();
@@ -1600,6 +1616,8 @@ void Tick(uint8_t* b) {
     const uint32_t window_h = pointer.window_height;
     if (window_w == 0 || window_h == 0) {
         g_wants_pointer.store(false, std::memory_order_relaxed);
+        mm::ButtonGestures::Clicks none;
+        ProcessPhotoWheel(none, NowMs(), false);
         return;
     }
 
@@ -1635,6 +1653,8 @@ void Tick(uint8_t* b) {
     // The theme keeper publishes the flag once a frame for any thread, the same one keyboard_native and cursor_hide read.
     // (The Director panel's pointer is the panel's everywhere in the picture while it shows: a click on the ground is not a click on a menu.)
     const bool over_overlay = mcla::ui::SettingsOpen() || mcla::ui::PointerHeldByPanel() || mcla::ui::OverlayWantsMouse();
+    const bool photo_zoom = PhotoZoomEnabled(b, ui->IsFocused(), over_overlay, kbm_active);
+    ProcessPhotoWheel(clicks, NowMs(), photo_zoom);
     if (over_overlay || !ui->IsFocused()) {
         std::lock_guard<std::mutex> lock(g_gesture_mutex);
         g_gestures.Cancel();
@@ -1794,6 +1814,15 @@ void Tick(uint8_t* b) {
 
 bool MenuMouseWantsPointer() { return g_wants_pointer.load(std::memory_order_relaxed); }
 bool MenuMouseDragging() { return g_dragging.load(std::memory_order_relaxed); }
+int MenuMousePhotoZoom() {
+    const int zoom = g_photo_zoom.load(std::memory_order_relaxed);
+    if (!zoom) return 0;
+    rex::ui::IUISystem* ui = larecomp::sdk::UI();
+    if (!ui || !ui->IsFocused() || mcla::ui::SettingsOpen() || mcla::ui::PointerHeldByPanel() || mcla::ui::OverlayWantsMouse() ||
+        larecomp::keyboard::CurrentMenuState() != mcla::gpu::gbuffer::MenuState::kPhoto ||
+        larecomp::keyboard::PhoneScreenUp() || MapMouseWantsPointer()) return 0;
+    return zoom;
+}
 
 void MenuMouseTick(uint8_t* base) {
     if (!base) return;
@@ -1810,6 +1839,7 @@ namespace larecomp {
 void MenuMouseTick(uint8_t*) {}
 bool MenuMouseWantsPointer() { return false; }
 bool MenuMouseDragging() { return false; }
+int MenuMousePhotoZoom() { return 0; }
 }  // namespace larecomp
 
 #endif  // REXGLUE_HAS_XEO3_TARGET
