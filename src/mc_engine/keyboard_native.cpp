@@ -35,6 +35,7 @@
 #include <rex/kernel/function_dispatcher.h>
 #include <rex/kernel/guest_memory.h>
 #include <rex/input_keys.h>
+#include <rex/path_settings.h>
 #include <rex/ui/ui_system.h>
 #include <rex/ui/ui_event.h>
 
@@ -43,6 +44,14 @@
 #include "mc_engine/input/input_state.h"
 #include "mc_engine/input/input_state_core.h"
 #include "mc_engine/input/kbm_input.h"
+#include "mc_engine/input/key_bindings.h"
+#include "mc_engine/input/key_names.h"
+#include "settings_ui/action.h"
+#include "settings_ui/catalog_publication.h"
+#include "settings_ui/keyboard_availability.h"
+#include "mc_engine/input/camera_bindings.h"
+#include "mc_engine/input/camera_startup_migration.h"
+#include "mc_engine/core/config_save.h"
 #include "mc_engine/core/logging.h"
 #include "modloader/texture.h"
 #include "mc_engine/input/mouse_look.h"
@@ -55,6 +64,7 @@
 #include "ui_events.h"
 #include "ui/imgui_theme.h"
 #include "ui/overlay_support.h"
+#include "ui/shortcut_snapshot.h"
 #include "native_gfx/guest/texture_format.h"
 #include "native_gfx/guest/guest_resources.h"
 #include "online/server_browser/browser_ui.h"
@@ -256,6 +266,7 @@ void OnPoll(const larecomp::kbm::KeySnapshot& keys) {
 // holds (typing in one, the mouse over one) never reaches them. The UI system runs the binds AFTER its listeners
 // (0.10 ran them first and marked the press handled), so the F-key overlays' presses are skipped here by hand.
 void OnInput(rex::InputEvent& e) {
+    if (larecomp::uievents::IsCaptureDelivery()) return;
     using Type = rex::InputEvent::Type;
     switch (e.type) {
         case Type::kKeyDown: {
@@ -375,6 +386,66 @@ uint8_t ScancodeOf(const uint8_t* base, uint8_t vk) {
     return base[kVkToScancode + vk];
 }
 
+// The catalog is also exported before the guest exists. Publish its key
+// restrictions only after the game's table is ready, and refresh the shortcut
+// snapshot when settings change. File IO stays off the input polling thread.
+void PublishKeyAvailability(const uint8_t* base) {
+    using namespace larecomp::settings_ui;
+    struct State {
+        std::mutex mutex;
+        bool publishing = false;
+        PublicationSchedule schedule;
+        std::chrono::steady_clock::time_point next{};
+    };
+    static State& state = *new State;
+    const auto now = std::chrono::steady_clock::now();
+    {
+        std::lock_guard lock(state.mutex);
+        if (state.publishing || now < state.next) return;
+        state.next = now + std::chrono::seconds(2);
+    }
+    auto* ui = larecomp::sdk::UI();
+    if (!ScancodeOf(base, 'W') || !ScancodeOf(base, 'A') || !ui || !ui->HasWindow()) return;
+    std::array<bool, 256> supported{};
+    for (int key = 1; key < 256; ++key) supported[key] = ScancodeOf(base, static_cast<uint8_t>(key)) != 0;
+    {
+        std::lock_guard lock(state.mutex);
+        if (state.publishing) return;
+        state.publishing = true;
+    }
+    // IsBoundKey reads the UI registry and is only called on the UI thread.
+    ui->PostTask([supported] {
+        if (REX_SETTINGS().Enumerate("ui.bind").empty()) {
+            std::lock_guard lock(state.mutex);
+            state.publishing = false;
+            return;
+        }
+        const auto names = larecomp::bindings::key_names();
+        auto current = CollectKeyboardAvailability(names,
+            [&supported](int key) { return key > 0 && key < 256 && supported[key]; },
+            [](int key) { return key > 0 && key < 256 && !larecomp::kbm::FindMouseKeyById(key) &&
+                mcla::ui::IsBoundKey(static_cast<rex::VirtualKey>(key), rex::KeyModifiers::kNone); });
+        current.reserved_bindings = mcla::ui::ShortcutSnapshot();
+        const auto path = rex::platform::GetExecutablePath().parent_path() / "settings-ui.json";
+        const auto stamp = ReadCatalogStamp(path);
+        const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        {
+            std::lock_guard lock(state.mutex);
+            if (!state.schedule.should_publish(current, stamp, seconds)) { state.publishing = false; return; }
+        }
+        std::thread([current = std::move(current)] {
+            CatalogStamp stamp;
+            const bool success = PublishKeyboardAvailability(current.unsupported, current.reserved, current.reserved_bindings, stamp);
+            const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+            std::lock_guard lock(state.mutex);
+            state.schedule.finished(success, stamp, seconds);
+            state.publishing = false;
+        }).detach();
+    });
+}
+
 // ── mapper access ───────────────────────────────────────────────────────
 // {u32 count; u32 default pad; u32 type[64]; u32 value[64]; u32 output[64]}
 bool MapperAppend(uint8_t* b, uint32_t m, uint32_t type, uint32_t value, uint32_t out) {
@@ -415,6 +486,8 @@ void WatchBindings() {
         "kb_ui_down", "kb_ui_left", "kb_ui_right", "kb_ui_start", "kb_ui_select",
         "kb_drive_steer_left", "kb_drive_steer_right", "kb_drive_gas", "kb_drive_brake", "kb_drive_handbrake", "kb_drive_weight",
         "kb_drive_nitro", "kb_drive_headlights", "kb_drive_horn", "kb_drive_camera", "kb_drive_camera_keys", "kb_drive_camera_views",
+        "kb_drive_camera_1_keys", "kb_drive_camera_2_keys", "kb_drive_camera_3_keys", "kb_drive_camera_4_keys", "kb_drive_camera_5_keys",
+        "kb_drive_camera_1_view", "kb_drive_camera_2_view", "kb_drive_camera_3_view", "kb_drive_camera_4_view", "kb_drive_camera_5_view",
         "kb_drive_lookback", "kb_drive_map", "kb_drive_talk", "kb_drive_shift_up", "kb_drive_shift_down", "kb_drive_pause",
         "kb_drive_popup_select", "kb_drive_popup_back", "kb_steer_ramp",
         "extra_button_l4", "extra_button_l5", "extra_button_r4", "extra_button_r5",
@@ -621,17 +694,20 @@ namespace {
 struct UiBind {
     uint32_t button;
     std::string (*cvar)();
+    std::string_view setting;
 };
-const UiBind kUiBinds[] = {
-    {kBtnA, KB_SETTING(kb_ui_accept)},   {kBtnB, KB_SETTING(kb_ui_back)},
-    {kBtnX, KB_SETTING(kb_ui_x)},        {kBtnY, KB_SETTING(kb_ui_y)},
-    {kBtnLB, KB_SETTING(kb_ui_lb)},      {kBtnRB, KB_SETTING(kb_ui_rb)},
-    {kBtnLT, KB_SETTING(kb_ui_lt)},      {kBtnRT, KB_SETTING(kb_ui_rt)},
-    {kBtnUp, KB_SETTING(kb_ui_up)},      {kBtnDown, KB_SETTING(kb_ui_down)},
-    {kBtnLeft, KB_SETTING(kb_ui_left)},  {kBtnRight, KB_SETTING(kb_ui_right)},
-    {kBtnBack, KB_SETTING(kb_ui_select)},
-    {kBtnStart, KB_SETTING(kb_ui_start)},
+#define UI_BIND(button, setting) {button, KB_SETTING(setting), #setting}
+constexpr UiBind kUiBinds[] = {
+    UI_BIND(kBtnA, kb_ui_accept),   UI_BIND(kBtnB, kb_ui_back),
+    UI_BIND(kBtnX, kb_ui_x),        UI_BIND(kBtnY, kb_ui_y),
+    UI_BIND(kBtnLB, kb_ui_lb),      UI_BIND(kBtnRB, kb_ui_rb),
+    UI_BIND(kBtnLT, kb_ui_lt),      UI_BIND(kBtnRT, kb_ui_rt),
+    UI_BIND(kBtnUp, kb_ui_up),      UI_BIND(kBtnDown, kb_ui_down),
+    UI_BIND(kBtnLeft, kb_ui_left),  UI_BIND(kBtnRight, kb_ui_right),
+    UI_BIND(kBtnBack, kb_ui_select),
+    UI_BIND(kBtnStart, kb_ui_start),
 };
+#undef UI_BIND
 
 // The menu mouse's buttons (menu_mouse.cpp): one entry each, always live, to the same output as the pad's button. They go in before the player's keys so that a long kb_ui_* list cannot
 // leave them without a slot (the mapper holds 64 entries).
@@ -643,6 +719,13 @@ const VirtualUiBind kVirtualUiBinds[] = {
     {larecomp::kbm::MenuKey::Accept, kBtnA}, {larecomp::kbm::MenuKey::Back, kBtnB},      {larecomp::kbm::MenuKey::Up, kBtnUp},
     {larecomp::kbm::MenuKey::Down, kBtnDown}, {larecomp::kbm::MenuKey::Left, kBtnLeft}, {larecomp::kbm::MenuKey::Right, kBtnRight},
 };
+static_assert(kMapperCapacity - kNavOriginalCount - std::size(kVirtualUiBinds) == larecomp::bindings::kMenuMapperKeyCapacity);
+static_assert(std::size(kUiBinds) == larecomp::bindings::kMenuMapperOrder.size());
+static_assert([] {
+    std::array<std::string_view, std::size(kUiBinds)> settings{};
+    for (size_t i = 0; i < settings.size(); ++i) settings[i] = kUiBinds[i].setting;
+    return larecomp::bindings::menu_mapper_order_matches(settings);
+}(), "menu mapper settings must match the shared binding order");
 
 uint32_t g_nav_mapper = 0;
 uint32_t g_nav_count_after = 0;
@@ -958,7 +1041,7 @@ struct CameraJump {
     int target = -1;   // rig wanted, -1 = idle
     int phase = 0;     // frames into the current press/release
     int presses = 0;
-    bool was_down[5] = {};
+    bool was_down[256] = {};
 };
 CameraJump g_cam;
 constexpr int kCamPressFrames = 3, kCamSettleFrames = 8, kCamMaxPresses = 6;
@@ -976,26 +1059,75 @@ std::vector<int> ParseIntList(const std::string& s) {
     return out;
 }
 
+namespace camera = larecomp::camera_bindings;
+
+std::array<rex::Setting<std::string>*, 5> CameraKeys() {
+    using namespace larecomp::settings;
+    return {&kb_drive_camera_1_keys, &kb_drive_camera_2_keys, &kb_drive_camera_3_keys,
+            &kb_drive_camera_4_keys, &kb_drive_camera_5_keys};
+}
+std::array<rex::Setting<std::string>*, 5> CameraViews() {
+    using namespace larecomp::settings;
+    return {&kb_drive_camera_1_view, &kb_drive_camera_2_view, &kb_drive_camera_3_view,
+            &kb_drive_camera_4_view, &kb_drive_camera_5_view};
+}
+
+// Preserve the old settings as an archive. Only values absent from the new
+// settings are filled; explicit new values always win. A session-only legacy
+// override is applied for the session and never written to the player's file.
+void MigrateCameraSettingsOnce() {
+    static bool attempted = false;
+    if (attempted) return;
+    using namespace larecomp::settings;
+    const auto result = camera::migrate_startup(
+        attempted, kb_drive_camera_keys, kb_drive_camera_views, kb_drive_camera_migrated,
+        CameraKeys(), CameraViews(), rex::SettingLayer::kFile, rex::SettingLayer::kRuntime,
+        [](const std::string& keys, const std::string& views) {
+            std::vector<std::string> old_keys;
+            for (const auto& key : ParseKeyList(keys)) old_keys.push_back(key.name);
+            return camera::migrate(old_keys, ParseIntList(views));
+        },
+        [](const auto& keys, const auto& views) {
+            const auto held = camera::migration_values(keys, views,
+                [](const auto& setting) { return larecomp::settings::FlatName(setting); },
+                [](const auto& setting) { return setting.GetText(); });
+            return larecomp::SaveHeldCvarsToConfig(rex::GetPathSettings().config_file.Get(), held);
+        });
+    if (result == camera::MigrationResult::Saved) {
+        MC_INFO("[kbnative] migrated camera keys to separate settings");
+    } else if (result == camera::MigrationResult::SaveFailed) {
+        MC_ERROR("[kbnative] could not save migrated camera keys; the old settings remain intact");
+    }
+}
+
+camera::Positions ReadCameraPositions() {
+    const auto keys = CameraKeys();
+    const auto views = CameraViews();
+    camera::Positions result;
+    for (size_t i = 0; i < result.size(); ++i) {
+        const auto parsed = ParseIntList(views[i]->Get());
+        result[i] = {keys[i]->Get(), parsed.empty() ? std::optional<int>{} : std::optional<int>{parsed.front()}};
+    }
+    return result;
+}
+
 void UpdateCameraJump(uint8_t* b, const larecomp::kbm::KeySnapshot& snap) {
+    MigrateCameraSettingsOnce();
     uint8_t& virt = b[kKeysPending + kVirtualCamKey];
-    // The two lists are read again only when a binding changed.
-    static std::vector<KeyRef>& keys = larecomp::Leak<std::vector<KeyRef>>();
-    static std::vector<int>& views = larecomp::Leak<std::vector<int>>();
+    // The per-position lists are read again only when a binding changed.
+    static auto& entries = larecomp::Leak<std::vector<camera::Entry<KeyRef>>>();
     static uint32_t lists_gen = 0;
     if (const uint32_t gen = BindingsGen(); gen != lists_gen) {
         lists_gen = gen;
-        keys = ParseKeyList(larecomp::settings::kb_drive_camera_keys.Get());
-        views = ParseIntList(larecomp::settings::kb_drive_camera_views.Get());
+        entries = camera::flatten(ReadCameraPositions(), [](std::string_view list) { return ParseKeyList(std::string(list)); });
     }
     const uint32_t ctl = (g_game_entered && !MenuOpen(b)) ? CameraControl(b) : 0;
 
     // Key edges (host state: these keys have no mapper entry of their own).
     int wanted = -1;
-    for (size_t i = 0; i < keys.size() && i < 5; ++i) {
-        const bool down = snap.Test(keys[i].vk);
-        if (down && !g_cam.was_down[i] && i < views.size()) wanted = views[i];
-        g_cam.was_down[i] = down;
-    }
+    for (const auto& entry : entries)
+        if (entry.view && snap.Test(entry.key.vk) && !g_cam.was_down[entry.key.vk]) wanted = *entry.view;
+    for (int i = 0; i < 256; ++i) g_cam.was_down[i] = snap.Test(i);
     if (mc::cinematic::SceneWorldPauseOwned()) {
         // The camera hook renders a requested rig without advancing the game camera manager.
         // Leave the native input request pending until play resumes.
@@ -1994,6 +2126,8 @@ void Hook_KeyboardFeed() {
     uint8_t* b = GuestBase();
     if (!b) return;
 
+    PublishKeyAvailability(b);
+
     // The glyphs follow the device in use, whether or not the native keyboard is on: a few relaxed loads a poll, and a repaint only when something changed (PollPrompts).
     PollPrompts(b);
 
@@ -2078,6 +2212,12 @@ bool GameEntered() { return g_entered_flag.load(std::memory_order_relaxed); }
 mcla::gpu::gbuffer::MenuState CurrentMenuState() { return g_menu_state.load(std::memory_order_relaxed); }
 
 void PressMenuKey(larecomp::kbm::MenuKey key) { g_keys.Pulse(larecomp::kbm::MenuKeyId(key)); }
+void ReleaseKeysForCapture() { g_keys.ReleaseAll(); }
+bool KeyHasGameScancode(int key) {
+    const auto* base = GuestBase();
+    return base && key > 0 && key < 256 && ScancodeOf(base, static_cast<uint8_t>(key)) != 0;
+}
+void PrepareCameraBindings() { MigrateCameraSettingsOnce(); }
 
 void CurrentMovieName(char* out, size_t capacity) {
     if (!out || capacity == 0) return;
@@ -2093,14 +2233,15 @@ std::mutex g_roles_mutex;
 larecomp::input::KeyRoleTable g_roles;  // guarded by g_roles_mutex
 uint32_t g_roles_gen = 0;                // the BindingsGen() the table was built at (0 = not built yet; the generation starts at 1)
 
-// Every binding that names keys. kb_drive_camera_views holds camera numbers, not keys.
+// Every binding that names keys. Camera view settings hold numbers, not keys.
 void BuildRoles(larecomp::input::KeyRoleTable& table) {
     const std::string lists[] = {
         larecomp::settings::kb_ui_accept.Get(), larecomp::settings::kb_ui_back.Get(), larecomp::settings::kb_ui_x.Get(), larecomp::settings::kb_ui_y.Get(), larecomp::settings::kb_ui_lb.Get(), larecomp::settings::kb_ui_rb.Get(), larecomp::settings::kb_ui_lt.Get(),
         larecomp::settings::kb_ui_rt.Get(), larecomp::settings::kb_ui_up.Get(), larecomp::settings::kb_ui_down.Get(), larecomp::settings::kb_ui_left.Get(), larecomp::settings::kb_ui_right.Get(), larecomp::settings::kb_ui_start.Get(), larecomp::settings::kb_ui_select.Get(),
         larecomp::settings::kb_drive_steer_left.Get(), larecomp::settings::kb_drive_steer_right.Get(), larecomp::settings::kb_drive_gas.Get(), larecomp::settings::kb_drive_brake.Get(), larecomp::settings::kb_drive_handbrake.Get(),
         larecomp::settings::kb_drive_weight.Get(), larecomp::settings::kb_drive_nitro.Get(), larecomp::settings::kb_drive_headlights.Get(), larecomp::settings::kb_drive_horn.Get(), larecomp::settings::kb_drive_camera.Get(),
-        larecomp::settings::kb_drive_camera_keys.Get(), larecomp::settings::kb_drive_lookback.Get(), larecomp::settings::kb_drive_map.Get(), larecomp::settings::kb_drive_talk.Get(), larecomp::settings::kb_drive_shift_up.Get(),
+        larecomp::settings::kb_drive_camera_1_keys.Get(), larecomp::settings::kb_drive_camera_2_keys.Get(), larecomp::settings::kb_drive_camera_3_keys.Get(), larecomp::settings::kb_drive_camera_4_keys.Get(), larecomp::settings::kb_drive_camera_5_keys.Get(),
+        larecomp::settings::kb_drive_lookback.Get(), larecomp::settings::kb_drive_map.Get(), larecomp::settings::kb_drive_talk.Get(), larecomp::settings::kb_drive_shift_up.Get(),
         larecomp::settings::kb_drive_shift_down.Get(), larecomp::settings::kb_drive_pause.Get(), larecomp::settings::kb_drive_popup_select.Get(), larecomp::settings::kb_drive_popup_back.Get(),
     };
     for (const std::string& list : lists)
@@ -2240,6 +2381,9 @@ bool MouseDragButtonHeld() { return false; }
 bool GameEntered() { return false; }
 mcla::gpu::gbuffer::MenuState CurrentMenuState() { return mcla::gpu::gbuffer::MenuState::kNone; }
 void PressMenuKey(larecomp::kbm::MenuKey) {}
+void ReleaseKeysForCapture() {}
+bool KeyHasGameScancode(int) { return false; }
+void PrepareCameraBindings() {}
 void CurrentMovieName(char* out, size_t capacity) {
     if (out && capacity) out[0] = 0;
 }

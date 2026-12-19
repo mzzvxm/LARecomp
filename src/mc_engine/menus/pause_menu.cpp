@@ -16,6 +16,12 @@
 #include "mc_engine/display/display_mode.h"
 #include "frame_generation_menu.h"
 #include "menu_items.h"
+#include "keyboard_menu.h"
+#include "keyboard_capture.h"
+#include "keyboard_save_filter.h"
+#include "restart_watch.h"
+#include "mc_engine/input/key_names.h"
+#include "mc_engine/keyboard_native.h"
 #include "pause_parity_rows.h"
 #include "pause_tab_rows.h"
 #include "settings/ui_expr_auto.h"
@@ -93,6 +99,9 @@
 bool ButtonPromptsArePlayStation();
 
 namespace {
+
+void SaveMenuSettingsIfDirty();
+extern std::atomic<bool> g_settings_saved;
 
 std::atomic<uint32_t> g_pausetab_addr{0};
 std::atomic<uint32_t> g_settingsmenu_addr{0};
@@ -1066,7 +1075,7 @@ std::atomic<bool> g_hdr_pattern_by_menu{false};
 // (below, "Restart now?").
 void NoteMenuWrite(const char* name);
 
-void CvarSet(const char* name, const char* value) {
+bool CvarSet(const char* name, const char* value) {
 #if defined(LARECOMP_HAS_GPU)
     // A row of IMAGE QUALITY, LIGHTING AND SHADOWS, REFLECTIONS or WORLD DETAIL written for the player while a named graphics preset is held turns the preset into CUSTOM, with the rows as
     // they are (gpu/gfx_preset_apply.h). Before the write, so that the value the player picked is the player's own and not one the preset holds. Any other write is none of its business.
@@ -1078,19 +1087,21 @@ void CvarSet(const char* name, const char* value) {
     if (IsDeferredCvar(name)) {
         MC_INFO("[pause-menu] cvar '{}' -> '{}' held for the next launch", name, value);
         SetDeferred(name, value);
-        return;
+        return true;
     }
     // Logged before the write, not after: a cvar's change callbacks run
     // synchronously on this (guest) thread with the cvar registry mutex held,
     // so an apply that hangs used to leave no trace at all -- the last line in
     // the log was whatever came before the click.
     MC_INFO("[pause-menu] cvar '{}' -> '{}'", name, value);
-    larecomp::cvar::SetFlagByName(name, value);
+    const bool accepted = larecomp::cvar::SetFlagByName(name, value);
 #if defined(LARECOMP_HAS_GPU) && defined(__linux__)
     if (std::string_view(name) == "mcla_gpu_frame_generation" && std::string_view(value) == "off")
         mcla::gpu::ResetFrameGenerationRecovery();
 #endif
-    MC_INFO("[pause-menu] cvar '{}' applied", name);
+    if (accepted) MC_INFO("[pause-menu] cvar '{}' applied", name);
+    else MC_ERROR("[pause-menu] cvar '{}' rejected the requested value", name);
+    return accepted;
 }
 
 void CvarSetDouble(const char* name, double v) {
@@ -1241,8 +1252,7 @@ void KeepOnlineChoiceInConfig() {
 }
 
 // The same write as leaving a settings submenu (Hook_RexGlueCancel).
-void SaveSettingsNow() {
-    const auto path = ConfigPath();
+bool SaveSettingsAtPath(const std::filesystem::path& path, bool exclude_keyboard = false) {
     larecomp::HeldCvars held;
     {
         std::lock_guard<std::mutex> lock(g_deferred_mutex);
@@ -1251,10 +1261,22 @@ void SaveSettingsNow() {
     // What changed in this session and the held restart-only choices, merged
     // into the file: its other lines, including those of cvars this mode never
     // registers (the emulated GPU's, in the Plume mode), stay as they are.
-    if (larecomp::SaveCvarsToConfig(path, held))
+    const bool saved = larecomp::SaveCvarsToConfig(path, held,
+        larecomp::keyboard_menu::KeyboardSettingExclusion(exclude_keyboard));
+    if (saved)
         MC_INFO("[pause-menu] settings saved to {}", path.string());
     else
         MC_ERROR("[pause-menu] could not save the settings to {}", path.string());
+    return saved;
+}
+
+bool SaveSettingsNow(bool exclude_keyboard = false) {
+    return SaveSettingsAtPath(ConfigPath(), exclude_keyboard);
+}
+
+bool SaveOverlaySettingsNow(const std::filesystem::path& path, bool exclude_keyboard) {
+    return larecomp::SaveCvarsToConfig(path, {},
+        larecomp::keyboard_menu::KeyboardSettingExclusion(exclude_keyboard));
 }
 
 // ── SYSTEM LINK > ONLINE ─────────────────────────────────────────────────
@@ -1474,7 +1496,10 @@ void LanOnlineToggle() {
 // the SYSTEM LINK menu is up the pop-up is redrawn whenever its box is stale.
 // At most twice a second, in case a refill does not come back.
 void LanOnlineTick() {
-    if (g_lan_save_asked.exchange(false)) SaveSettingsNow();
+    if (g_lan_save_asked.exchange(false)) {
+        g_settings_saved.store(false, std::memory_order_relaxed);
+        SaveMenuSettingsIfDirty();
+    }
     if (!g_lan_active.load(std::memory_order_relaxed)) return;
     larecomp::OnlineToastPoke();
     const int checked = LanOnlineChecked() ? 1 : 0;
@@ -1723,6 +1748,7 @@ const ItemDef kRecompItems[] = {
 // here, and the page's rows write larecomp.toml as before), and with no pad connected the page lists
 // and steps as usual.
 const ItemDef kControllerItems[] = {
+    Action("PM_RxKeyboardPage", mcla_menu::kActionKeyboardPage),
     // Live: the game's rumble stops reaching the controller, and one that runs stops.
     Bool("PM_RxVibration",   "controller_vibration",     "VIBRATION: "),
     // Live. A DualSense only: a spring on R2 and a brake on L2 while a car is driven.
@@ -3218,6 +3244,7 @@ std::string ItemRowLabel(const ItemDef& it) {
         case kActionDebugOpenSettings:
         case kActionDebugTelemetry:
             return mcla_menu::DebugActionLabel(ActionId(it.nvals));
+        case mcla_menu::kActionKeyboardPage: return "KEYBOARD AND MOUSE";
         }
         return "";
     }
@@ -3291,7 +3318,7 @@ void ApplyItem(const ItemDef& it, int dir) {
             break;
         case kActionQuitYes: {
             // Same as leaving a menu: settings that moved are written first.
-            if (!g_settings_saved.exchange(true, std::memory_order_relaxed)) SaveSettingsNow();
+            SaveMenuSettingsIfDirty();
             // 0.10 closed the window on the UI thread (its close event ran the close work); 0.11 asks the app to shut down:
             // LarecompApp::OnStop does the close work (saves, devices, the renderer) before the title ends.
             if (auto* ui = larecomp::sdk::UI(); ui && ui->HasWindow()) {
@@ -3336,6 +3363,8 @@ void ApplyItem(const ItemDef& it, int dir) {
             // registry, so the page's rows follow once the menu syncs them (MenuFormAccept).
             mcla_menu::DebugActionRun(ActionId(it.nvals));
             break;
+        case mcla_menu::kActionKeyboardPage:
+            break; // Opened with the form in MenuFormAccept.
         }
         break;
     case ItemKind::kColor:
@@ -3803,6 +3832,8 @@ bool OpenMenu(int m, uint32_t from) {
     return true;
 }
 
+#include "keyboard_menu_native.inc"
+
 // ── "Restart now?" ─────────────────────────────────────────────────────
 //
 // A row whose label says "(RESTART)" (or "AFTER RESTART") writes its cvar at once, but the game
@@ -3817,21 +3848,14 @@ bool OpenMenu(int m, uint32_t from) {
 // read as drawn, so a row that is live in this state, like an upscaler mode row, does not
 // count), and that are not back at the value they had. One prompt per menu exit: what
 // was offered is remembered per setting (`asked`), so leaving the next menu does not ask again
-// until another setting changed. Guest thread only, like the menu.
-struct RestartWatch {
-    std::string cvar;
-    std::string orig;   // its value before the menu first changed it
-    std::string asked;  // its value when the player was last offered a restart
-};
-std::vector<RestartWatch>& g_restart_watch = larecomp::Leak<std::vector<RestartWatch>>();
+// until another setting changed. A close or overlay save may record a write
+// from another thread, so every access to this list uses its own mutex.
+larecomp::keyboard_menu::RestartWatches& g_restart_watch = larecomp::Leak<larecomp::keyboard_menu::RestartWatches>();
 // Set when one of our menus closes after B (MenuFormClosed); taken by RestartPromptTick.
 std::atomic<bool> g_restart_check{false};
 
 void NoteMenuWrite(const char* name) {
-    for (const RestartWatch& w : g_restart_watch)
-        if (w.cvar == name) return;
-    const std::string now = CvarGet(name);
-    g_restart_watch.push_back({name, now, now});
+    g_restart_watch.Note(name, CvarGet);
 }
 
 // "1" and "1.0" are the same value (a double row writes %g, the toml may say 1.0).
@@ -3874,20 +3898,24 @@ bool CvarNeedsRestart(const std::string& cvar) {
 
 // A setting that needs a restart has changed and the player has not been offered one for it.
 bool RestartDue() {
-    bool due = false;
-    for (RestartWatch& w : g_restart_watch) {
-        const std::string now = CvarGet(w.cvar.c_str());
-        if (SameCvarValue(now, w.orig)) {  // back where it started: nothing to apply
-            w.asked = now;
-            continue;
+    return g_restart_watch.With([](auto& watches) {
+        bool due = false;
+        for (auto& w : watches) {
+            const std::string now = CvarGet(w.cvar.c_str());
+            if (SameCvarValue(now, w.orig)) {  // back where it started: nothing to apply
+                w.asked = now;
+                continue;
+            }
+            if (!SameCvarValue(now, w.asked) && CvarNeedsRestart(w.cvar)) due = true;
         }
-        if (!SameCvarValue(now, w.asked) && CvarNeedsRestart(w.cvar)) due = true;
-    }
-    return due;
+        return due;
+    });
 }
 
 void MarkRestartOffered() {
-    for (RestartWatch& w : g_restart_watch) w.asked = CvarGet(w.cvar.c_str());
+    g_restart_watch.With([](auto& watches) {
+        for (auto& w : watches) w.asked = CvarGet(w.cvar.c_str());
+    });
 }
 
 // Once per UI update (PauseMenuFormsTick): after a menu of ours was left, opens the prompt over
@@ -3918,6 +3946,9 @@ bool MenuFormAccept(uint32_t form, int row) {
     // A greyed-out row takes no A, and no select sound, as the game's own
     // list does (sub_826334D0 asks the row's vfunc72 first).
     if (!ItemEnabled(it)) return false;
+
+    if (it.kind == ItemKind::kAction && it.nvals == mcla_menu::kActionKeyboardPage)
+        return KeyboardPageOpen(form);
 
     if (it.kind == ItemKind::kSubmenu) {
         const int child = MenuByKey(it.cvar);
@@ -3972,7 +4003,7 @@ void MenuFormClosed(uint32_t form) {
     if (g_color_form == form) ColorStripClose(false);
     const int m = MenuOfForm(form);
     MC_INFO("[pause-menu] left '{}'", m >= 0 ? kMenus[m].label : "?");
-    if (!g_settings_saved.exchange(true, std::memory_order_relaxed)) SaveSettingsNow();
+    SaveMenuSettingsIfDirty();
     // The prompt itself is not a menu a setting is changed in.
     if (m >= 0 && !kMenus[m].opened_by_code)
         g_restart_check.store(true, std::memory_order_relaxed);
@@ -4141,7 +4172,12 @@ std::vector<larecomp::settings_ui::Menu> larecomp::settings_ui::AllSettingsMenus
         auto& exported = menus.emplace_back(menu.btn_key, menu.menu_key, menu.label, menu.desc, menu.debug_only,
                                             std::vector<mcla_menu::ItemDef>{});
         if (menu.num_items) {
-            exported.rows.assign(menu.items, menu.items + menu.num_items);
+            for (int i = 0; i < menu.num_items; ++i) {
+                // Keyboard rows are exported by the versioned keyboard_bindings
+                // contract, not by the generic settings-row catalog.
+                if (std::string_view(menu.items[i].key) == "PM_RxKeyboardPage") continue;
+                exported.rows.push_back(menu.items[i]);
+            }
         }
         if (menu.extra == DisplayPageRows) {
             // DISPLAY lists the vendor's latency reducer, then the upscaling block: export every row either can have.
@@ -4180,10 +4216,9 @@ bool PauseRowListed(const ItemDef& item) {
 // ── Public API ──────────────────────────────────────────────────────────
 
 // The game is ending by a way that did not go through a menu (the window's close, Alt+F4, a signal): a change made in a page that was
-// still open has not been written (MenuFormClosed writes when a page is left, QUIT and RESTART write before they close).
-void PauseMenuSavePendingSettings() {
-    if (!g_settings_saved.exchange(true, std::memory_order_relaxed)) SaveSettingsNow();
-}
+// still open has not been written (MenuFormClosed and QUIT save from the guest;
+// RESTART saves from its posted UI task before relaunching).
+#include "keyboard_menu_exit.inc"
 
 void PauseMenuRestartGame() {
     auto* ui = larecomp::sdk::UI();
@@ -6101,7 +6136,7 @@ void PauseMenuLeaveSubmenu() {
     }
     if (!closed) return;
     MC_INFO("[pause-menu] {} menu(s) of ours closed without a B press", closed);
-    if (!g_settings_saved.exchange(true, std::memory_order_relaxed)) SaveSettingsNow();
+    SaveMenuSettingsIfDirty();
 }
 
 // PM_Continue's whole body (sub_82668660 calls it on accept for that row): form 71's close, goto the in-game state, menu flag
@@ -6183,6 +6218,7 @@ void HdrOutputWatchTick() {
 }
 
 void PauseMenuFormsTick() {
+    KeyboardPageTick();
     HdrTestPatternTick();
     HdrOutputWatchTick();
     RestartPromptTick();
@@ -6247,6 +6283,7 @@ bool PauseMenuColorButtons(PauseMenuColorRows* out) {
 // XEO3 stubs: empty implementations so the linker resolves codegen calls.
 
 #include <rex/ppc/context.h>
+#include "mc_engine/core/config_save.h"
 #include "pause_menu.h"
 
 bool PauseMenuPopStack() { return false; }
@@ -6261,6 +6298,7 @@ bool PauseMenuOpen() { return false; }
 bool PauseMenuClose() { return false; }
 void PauseMenuRestartGame() {}
 void PauseMenuSavePendingSettings() {}
+bool PauseMenuSaveOverlay(const std::filesystem::path& path) { return larecomp::SaveCvarsToConfig(path); }
 void PauseMenuFormsTick() {}
 void Hook_CapturePMContinue(PPCRegister& r3) {}
 bool Hook_EnablePMSave(PPCRegister& r3, PPCRegister& r4) { return false; }

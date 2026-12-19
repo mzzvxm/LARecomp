@@ -82,6 +82,8 @@ clock and the cars are kept, only a car whose statement changed is made again). 
 | Command | Args -> result |
 |---|---|
 | `input.press_start` | `{}` -> `{accepted:bool}`. Requests one press of Start on the title screen or opens the game's pause menu in free roam. Works without a physical controller. `accepted` confirms the request was queued for input polling. It is false if a press is still outstanding. |
+| `input.hold` | `{hold_ms, button?, lx?, ly?, rx?, ry?, lt?, rt?}` -> `{accepted:bool}`. Holds a synthetic controller input for 1–60000 ms and at least six successful polls. Supply a button or a nonzero axis. Stick axes range from -32768 to 32767; triggers from 0 to 255. Buttons are `a`, `b`, `x`, `y`, `dpad_up`, `dpad_down`, `dpad_left`, `dpad_right`, `start`, `back`, `left_thumb`, `right_thumb`, `left_shoulder`, `right_shoulder`, and `guide`. A busy synthetic controller returns `accepted:false`. |
+| `input.key_event` | `{scancode, down}` -> `{}`. Queues an SDL keyboard press (`down:true`) or release (`down:false`) for the game's sole window; `scancode` is an SDL scancode. Available in shared SDL builds. The reply confirms queuing, not that the game used the event. |
 
 ### transport (the scene's clock)
 | Command | Args -> result |
