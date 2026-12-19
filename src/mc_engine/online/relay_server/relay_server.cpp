@@ -1476,6 +1476,7 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
         const ModFile file = it->second;
         std::thread([c, file, lease] {
           try { ServeModFile(c, file, http::Clock::now() + std::chrono::hours(24)); } catch (...) {}
+          http::ShutdownWrite(c);
           LARECOMP_CLOSESOCK(c);
           --g_downloads;
         }).detach();
