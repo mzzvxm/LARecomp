@@ -21,13 +21,15 @@ static socket_t TestConnect(uint16_t port) {
 }
 
 static std::string TestRead(socket_t s, int seconds) {
-  fd_set fds;
-  FD_ZERO(&fds); FD_SET(s, &fds);
-  timeval tv{seconds, 0};
-  if (select(static_cast<int>(s + 1), &fds, nullptr, nullptr, &tv) <= 0) return {};
-  char buf[512];
-  const int n = recv(s, buf, sizeof(buf), 0);
-  return n > 0 ? std::string(buf, n) : std::string();
+  std::string result;
+  const auto deadline = http::Clock::now() + std::chrono::seconds(seconds);
+  while (result.find("\r\n\r\n") == std::string::npos && http::Ready(s, false, deadline)) {
+    char buf[512];
+    const int n = recv(s, buf, sizeof(buf), 0);
+    if (n <= 0) break;
+    result.append(buf, n);
+  }
+  return result;
 }
 
 int main() {
@@ -49,7 +51,7 @@ int main() {
   const uint16_t port = ntohs(addr.sin_port);
   LARECOMP_CLOSESOCK(probe);
   g_token = "local-test-token";
-  std::thread(HttpServer, port, htonl(0x7f000001)).detach();
+  std::thread(HttpServer, port, htonl(0x7f000001), 16).detach();
   for (int i = 0; i < 100 && !g_http_bound; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
   check(g_http_bound, "relay HTTP listener starts on loopback");
   socket_t slow = TestConnect(port);
@@ -62,22 +64,36 @@ int main() {
   if (other != INVALID_SOCKET) LARECOMP_CLOSESOCK(other);
   if (slow != INVALID_SOCKET) LARECOMP_CLOSESOCK(slow);
   std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  socket_t cap_probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in cap_addr{}; cap_addr.sin_family = AF_INET; cap_addr.sin_addr.s_addr = htonl(0x7f000001);
+  if (cap_probe == INVALID_SOCKET || bind(cap_probe, reinterpret_cast<sockaddr*>(&cap_addr), sizeof(cap_addr)) != 0)
+    std::_Exit(1);
+  socklen_t cap_len = sizeof(cap_addr);
+  if (getsockname(cap_probe, reinterpret_cast<sockaddr*>(&cap_addr), &cap_len) != 0) std::_Exit(1);
+  const uint16_t cap_port = ntohs(cap_addr.sin_port);
+  LARECOMP_CLOSESOCK(cap_probe);
+  std::thread(HttpServer, cap_port, htonl(0x7f000001), 4).detach();
   std::vector<socket_t> open;
   for (int i = 0; i < 4; ++i) {
-    socket_t s = TestConnect(port);
+    socket_t s = INVALID_SOCKET;
+    for (int attempt = 0; attempt < 100 && s == INVALID_SOCKET; ++attempt) {
+      s = TestConnect(cap_port);
+      if (s == INVALID_SOCKET) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
     if (s != INVALID_SOCKET) { send(s, "GET / HTTP/1.1\r\n", 16, 0); open.push_back(s); }
   }
   std::this_thread::sleep_for(std::chrono::milliseconds(200));
-  socket_t fifth = TestConnect(port);
+  socket_t fifth = TestConnect(cap_port);
   if (fifth != INVALID_SOCKET) send(fifth, request.data(), static_cast<int>(request.size()), 0);
-  check(open.size() == 4 && fifth != INVALID_SOCKET && TestRead(fifth, 2).empty(),
-        "relay per-IP cap rejects a fifth connection");
+  const std::string cap_reply = fifth != INVALID_SOCKET ? TestRead(fifth, 2) : std::string();
+  check(open.size() == 4 && fifth != INVALID_SOCKET && cap_reply.find(" 503 ") != std::string::npos,
+        "relay configured per-IP cap rejects a fifth connection with HTTP 503");
   if (fifth != INVALID_SOCKET) LARECOMP_CLOSESOCK(fifth);
   for (socket_t s : open) LARECOMP_CLOSESOCK(s);
 
   bool released = false;
   for (int i = 0; i < 100 && !released; ++i) {
-    socket_t s = TestConnect(port);
+    socket_t s = TestConnect(cap_port);
     if (s != INVALID_SOCKET) {
       send(s, request.data(), static_cast<int>(request.size()), 0);
       released = TestRead(s, 1).find(" 200 ") != std::string::npos;
@@ -122,6 +138,26 @@ int main() {
             TestRead(manifest, 3).find(" 200 ") != std::string::npos,
         "eight held downloads do not block the manifest");
   if (manifest != INVALID_SOCKET) LARECOMP_CLOSESOCK(manifest);
+  std::vector<socket_t> limited_downloads;
+  for (int i = 0; i < 4; ++i) {
+    socket_t s = TestConnect(cap_port);
+    int buffer_size = 4096;
+    if (s != INVALID_SOCKET) {
+      setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&buffer_size), sizeof(buffer_size));
+      send(s, get_file.data(), static_cast<int>(get_file.size()), 0);
+      limited_downloads.push_back(s);
+    }
+    for (int j = 0; j < 100 && g_downloads.load() < 9 + i; ++j)
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  socket_t capped_manifest = TestConnect(cap_port);
+  if (capped_manifest != INVALID_SOCKET)
+    send(capped_manifest, request.data(), static_cast<int>(request.size()), 0);
+  check(limited_downloads.size() == 4 && g_downloads.load() >= 12 && capped_manifest != INVALID_SOCKET &&
+            TestRead(capped_manifest, 3).find(" 503 ") != std::string::npos,
+        "active downloads continue to count against the configured per-IP cap");
+  if (capped_manifest != INVALID_SOCKET) LARECOMP_CLOSESOCK(capped_manifest);
+  for (socket_t s : limited_downloads) LARECOMP_CLOSESOCK(s);
   for (socket_t s : downloads) LARECOMP_CLOSESOCK(s);
   for (int i = 0; i < 200 && g_downloads.load(); ++i)
     std::this_thread::sleep_for(std::chrono::milliseconds(20));

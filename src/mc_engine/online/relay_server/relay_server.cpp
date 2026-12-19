@@ -1385,7 +1385,7 @@ load();setInterval(load,1500);
 // player may fetch. File bodies use their own bounded set of threads.
 // Listens on all interfaces, unless the relay itself was bound to loopback
 // (a local-only relay keeps its dashboard local too).
-void HttpServer(uint16_t port, uint32_t relay_bind_net) {
+void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
   socket_t ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (ls == INVALID_SOCKET) return;
   int yes = 1;
@@ -1409,7 +1409,8 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net) {
   LogInfo("admin dashboard: http://127.0.0.1:%u/ (key file: %srelay_admin.key)\n", port, g_dir.c_str());
   LogInfo("mods (public): http://127.0.0.1:%u%s\n", port, larecomp::browser::kModManifestPath);
 
-  http::Connections connections([](socket_t c, uint32_t, http::Deadline read_deadline) -> bool {
+  http::Connections connections([](socket_t c, uint32_t, http::Deadline read_deadline,
+                                   const http::Connections::Lease& lease) -> bool {
     std::string req;
     char b[2048];
     for (;;) {
@@ -1473,7 +1474,7 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net) {
       }
       try {
         const ModFile file = it->second;
-        std::thread([c, file] {
+        std::thread([c, file, lease] {
           try { ServeModFile(c, file, http::Clock::now() + std::chrono::hours(24)); } catch (...) {}
           LARECOMP_CLOSESOCK(c);
           --g_downloads;
@@ -1527,13 +1528,13 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net) {
       reply("404 Not Found", "text/plain", "not found");
     }
     return false;
-  });
+  }, per_ip);
   for (;;) {
     sockaddr_in cli{};
     socklen_t cl = sizeof(cli);
     socket_t c = accept(ls, reinterpret_cast<sockaddr*>(&cli), &cl);
     if (c == INVALID_SOCKET) continue;
-    if (!connections.Add(c, cli.sin_addr.s_addr)) LARECOMP_CLOSESOCK(c);
+    if (!connections.Add(c, cli.sin_addr.s_addr)) { http::Reject(c); LARECOMP_CLOSESOCK(c); }
   }
 }
 
@@ -1621,6 +1622,7 @@ void AnnounceLoop(uint16_t relay_port, uint32_t relay_bind_net) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  size_t http_per_ip = 16;
   std::setvbuf(stdout, nullptr, _IONBF, 0);
 
   // Host config -- set it in server.toml next to the exe (see server.toml.example)
@@ -1730,6 +1732,13 @@ int main(int argc, char** argv) {
     const auto config = ReadToml(g_dir + "server.toml", &found);
     const auto setting = config.find("log_full_addresses");
     g_log_full_addresses.store(setting != config.end() && setting->second == "true");
+    const auto cap = config.find("http_per_ip");
+    if (cap != config.end()) {
+      char* end = nullptr;
+      const long n = std::strtol(cap->second.c_str(), &end, 10);
+      if (!cap->second.empty() && !*end && n >= 1 && n <= 32) http_per_ip = static_cast<size_t>(n);
+      else LogInfo("invalid http_per_ip (use 1 to 32); using 16\n");
+    }
   }
   bool state_loaded = false;
   uint32_t next_vip = kVipFirst;
@@ -1951,7 +1960,7 @@ int main(int argc, char** argv) {
   std::unordered_map<uint64_t, int64_t> bcast_reach;
   int64_t last_pending_cap_log = 0, last_peer_cap_log = 0, last_incumbent_log = 0,
           last_move_refused_log = 0;
-  std::thread(HttpServer, static_cast<uint16_t>(port + 1), bind_net).detach();
+  std::thread(HttpServer, static_cast<uint16_t>(port + 1), bind_net, http_per_ip).detach();
   std::thread(AnnounceLoop, port, bind_net).detach();
 
   auto send_to = [&](const void* data, int len, const sockaddr_in& dst) {
