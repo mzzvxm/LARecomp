@@ -350,7 +350,7 @@ bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
     socklen_t plen = sizeof(peer);
     socket_t cs = accept(ls, reinterpret_cast<sockaddr*>(&peer), &plen);
     if (cs == kBadSocket) continue;
-    if (!connections.Add(cs, peer.sin_addr.s_addr)) { http::Reject(cs); CloseSocket(cs); }
+    if (!connections.Add(cs, peer.sin_addr.s_addr)) connections.Refuse(cs);
   }
   CloseSocket(ls);
   return true;
