@@ -277,8 +277,9 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     }
     // The picture's frame in the window (ASPECT RATIO): "the screen" the scale measures is its 16:9 area.
     const mc::frame::Rect frame = mc::ultrawide::FrameFor(width, height);
-    render_scale_ = ChooseStartRenderScale(frame.w, frame.h);
-    render_scale_.scale = device_.AdmitLargeOutput(render_scale_.scale, width, height);
+    render_scale_ = ChooseStartRenderScale(frame.w, frame.h, [&](Scale wanted) {
+      return device_.AdmitLargeOutput(wanted, width, height);
+    });
     PublishWindowSize(width, height);
     edram_.Initialize(device_, frames_, heap_, render_scale_);
     // mcla_gpu_edram_capture: the detector asks for a RenderDoc capture.
@@ -286,7 +287,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     // mcla_gpu_watch_base: the diagnostic watch, and its capture.
     watch::Configure();
     watch::SetCaptureRequest([this] { capture_.Request(); });
-    ok = passes_.Initialize(device_, frames_, heap_) &&
+    ok = passes_.Initialize(device_, frames_, heap_, edram_) &&
          resolve_memory_.Initialize(device_, frames_, heap_, upload_, guest_memory_, passes_,
                                     textures_, pass_timing_) &&
          resolve_.Initialize(device_, frames_, heap_, guest_memory_, textures_, edram_, passes_,
@@ -2892,15 +2893,13 @@ bool Renderer::RecordGeneratedPresent(plume::RenderCommandList* list, uint32_t s
     flicker_probe_.Record(list, present_, guest_presents_ + 1);
   }
   ReleaseGuest();
-  FrameGeneration::GenerateArgs args;
+  FrameGeneration::GenerateArgs args(edram_.resolution_scale());
   const bool have_front = present_.front_key(&args.front) && present_.source_ready();
   args.guest_frame = source == PresentSource::kGuest && have_front;
   args.front_width = present_.source_width();
   args.front_height = present_.source_height();
   args.window_width = width;
   args.window_height = height;
-  args.output_width = edram_.resolution_scale().Edge(kAssumedScreenWidth);
-  args.output_height = edram_.resolution_scale().Edge(kAssumedScreenHeight);
   timing_.Mark(list, slot, GpuTiming::kOverlayBegin);
   DrawPresentInto(list, slot, *pair.real, width, height);
   timing_.Mark(list, slot, GpuTiming::kOverlayEnd);

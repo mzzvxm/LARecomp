@@ -66,6 +66,7 @@ namespace mcla::gpu {
 class PassTiming;
 
 class HdrScene {
+  friend struct HostOutputImageFailureTest;
  public:
   HdrScene() = default;
   ~HdrScene();

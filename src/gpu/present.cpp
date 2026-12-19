@@ -496,7 +496,7 @@ void PresentPass::PrepareRamped(plume::RenderCommandList* list) {
       uint64_t(fit_.w) * fit_.h < 3ull * source_width_ * source_height_) {
     return;
   }
-  if (!passes_->EnsureImage(ramped_, source_width_, source_height_, kRampedFormat,
+  if (!passes_->EnsureOutputImage(output_fallback::Kind::kTarget, ramped_, source_width_, source_height_, kRampedFormat,
                             "present gamma table")) {
     ++stats_.ramped_failed;
     return;
@@ -877,7 +877,7 @@ void PresentPass::AdoptFsrPipelines() {
 }
 
 bool PresentPass::EnsureIntermediate(uint32_t index, uint32_t width, uint32_t height) {
-  return passes_->EnsureImage(chain_[index], width, height, kIntermediateFormat,
+  return passes_->EnsureOutputImage(output_fallback::Kind::kTarget, chain_[index], width, height, kIntermediateFormat,
                               "fsr1 intermediate");
 }
 

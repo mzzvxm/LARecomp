@@ -144,17 +144,23 @@ RenderScaleStatus GetRenderScaleStatus() {
   return out;
 }
 
-RenderScaleChoice ChooseStartRenderScale(uint32_t window_width, uint32_t window_height) {
+RenderScaleChoice ChooseStartRenderScale(uint32_t window_width, uint32_t window_height,
+                                         const std::function<Scale(Scale)>& admit) {
   const double asked = larecomp::settings::mcla_gpu_resolution_scale.Get();
   const bool fsr = larecomp::settings::mcla_gpu_fsr.Get();
   const FsrPreset preset = ReadPreset(/*once=*/false);
   // Providers with a startup path use the screen's scale while their runtime probe is pending.
   // The temporal system restores the player's render scale at a frame boundary if the probe fails.
   const Upscaler upscaler = ReadUpscalerSettings().upscaler;
-  const RenderScaleChoice c =
+  RenderScaleChoice c =
       upscale_modes::HasStartupPath(upscaler)
           ? ChooseUpscalerOutputScale(asked, fsr, preset, window_width, window_height)
           : ChooseRenderScale(asked, fsr, preset, window_width, window_height);
+  if (admit) {
+    const Scale admitted = admit(c.scale);
+    c.limited |= admitted != c.scale;
+    c.scale = admitted;
+  }
   PublishRenderScaleStatus(c.scale, Scale::None());
   switch (c.source) {
     case RenderScaleChoice::Source::kAsked:

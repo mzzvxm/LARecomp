@@ -74,6 +74,7 @@ class PassTiming;
 struct PipelineKey;
 
 class UpscalerMasks {
+  friend struct HostOutputImageFailureTest;
  public:
   // What a draw is, for the mask: the shadow decals of the cars and the particle families (reactive),
   // the light volumes (reactive) and the glass (transparency and composition).
@@ -212,6 +213,7 @@ class UpscalerMasks {
   // The mask pass's pipeline for a coverage image of one sample, or of several (the other shader).
   bool Prepare(bool multisampled);
   bool PreparePair();
+  bool EnsureResolvedMask(size_t layer, uint32_t width, uint32_t height);
   void DropFramebuffer(LayerState& layer);
 
   HostPasses* passes_ = nullptr;

@@ -141,7 +141,7 @@ bool HdrScene::Compose(plume::RenderCommandList* list, const Layers& layers, uin
   }
   if (!kept) {
     composed_generation_ = 0;
-    if (!passes_->EnsureImage(image_, width, height, kSourceFormat, "hdr source")) {
+    if (!passes_->EnsureOutputImage(output_fallback::Kind::kTarget, image_, width, height, kSourceFormat, "hdr source")) {
       ++stats_.failed;
       return false;
     }

@@ -101,6 +101,7 @@ class TextureCache;
 class UploadRing;
 
 class PresentPass {
+  friend struct HostOutputImageFailureTest;
  public:
   static constexpr uint32_t kMaxFsrPasses = 4;  // EASU passes, as the SDK's maximum
 

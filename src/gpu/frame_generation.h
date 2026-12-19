@@ -192,6 +192,7 @@
 #include "metal_frame_generation_history.h"
 #endif
 #include "host_passes.h"
+#include "render_scale.h"
 #include "textures.h"
 
 namespace mcla::gpu {
@@ -233,14 +234,18 @@ class FrameGeneration {
 
   // What Generate needs of the present about to be recorded.
   struct GenerateArgs {
+    // Allocation failures belong to the renderer output, not the generation image.
+    explicit GenerateArgs(Scale output)
+        : output_width(output.Edge(kAssumedScreenWidth)),
+          output_height(output.Edge(kAssumedScreenHeight)) {}
     bool guest_frame = false;          // a guest present (not an idle one)
     TextureKey front;                  // the front buffer's key (PresentPass::front_key)
     uint32_t front_width = 0;          // ... and the size the present reads of it, host pixels
     uint32_t front_height = 0;
     uint32_t window_width = 0;         // the swap chain's size
     uint32_t window_height = 0;
-    uint32_t output_width = 0;         // the renderer's output, for allocation-failure state
-    uint32_t output_height = 0;
+    uint32_t output_width;             // the renderer's output, for allocation-failure state
+    uint32_t output_height;
   };
   // What a generated frame is, for the present pass: the composed image (RGBA16F, the game's code
   // values, UI included) and whether the scene in it was HDR stage 3's float scene.

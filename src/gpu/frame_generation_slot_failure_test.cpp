@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -59,6 +60,7 @@ bool HostPasses::EnsureImage(HostImage& image, uint32_t width, uint32_t height, 
 }
 
 struct FrameGenerationSlotFailureTest {
+  static_assert(!std::is_default_constructible_v<FrameGeneration::GenerateArgs>);
   static bool Inventory(uint32_t width, uint32_t height, plume::RenderFormat present_format) {
     Device device;
     HostPasses passes;
@@ -111,8 +113,9 @@ struct FrameGenerationSlotFailureTest {
     auto guard = rex::GetLogger().AddSink(sink);
     const auto before = sink.GetLatestSequence();
     FrameGeneration::Pair pair;
+    const FrameGeneration::GenerateArgs args(Scale{80});
     const bool made = generation_images
-        ? generation.EnsureGenerationImages(5120, 2880, 5120, 2880,
+        ? generation.EnsureGenerationImages(2560, 1440, args.output_width, args.output_height,
               plume::RenderFormat::R16G16B16A16_FLOAT, plume::RenderTextureFlag::UNORDERED_ACCESS)
         : generation.AcquireSlot(5120, 2880, plume::RenderFormat::R8G8B8A8_UNORM,
                                  5120, 2880, &pair);
