@@ -27,20 +27,35 @@ inline std::string ModFolderOrigin(std::string_view folder) {
 class SessionCount {
  public:
   using Sink = std::function<void(size_t)>;
-  SessionCount(bool disabled, Sink sink) : disabled_(disabled), sink_(std::move(sink)) { sink_(0); }
+  SessionCount(bool disabled, Sink sink, bool defer_zero = false)
+      : disabled_(disabled), sink_(std::move(sink)) {
+    if (disabled_ || !defer_zero) { sink_(0); reported_ = true; }
+  }
+
+  void FinishScan() {
+    std::lock_guard lock(mutex_);
+    if (!reported_) { sink_(0); reported_ = true; }
+  }
 
   void Accept(std::string_view source) {
     if (disabled_ || source.empty()) return;
     std::lock_guard lock(mutex_);
-    if (sources_.emplace(source).second) sink_(sources_.size());
+    if (sources_.emplace(source).second) { sink_(sources_.size()); reported_ = true; }
   }
 
  private:
   const bool disabled_;
   Sink sink_;
+  bool reported_ = false;
   std::mutex mutex_;
   std::set<std::string, std::less<>> sources_;
 };
+
+// Publish the sources the scan accepted before building or mounting an archive.
+template <typename Entries, typename Accept>
+void AcceptScannedMods(const Entries& entries, Accept accept) {
+  for (const auto& entry : entries) accept(entry.mod_name);
+}
 
 constexpr bool Enabled(Route route, bool without_mods) {
   switch (route) {

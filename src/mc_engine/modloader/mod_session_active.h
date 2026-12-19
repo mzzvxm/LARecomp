@@ -10,7 +10,7 @@ inline SessionCount& ActiveSession() {
   static auto* count = [] {
     const bool without_mods = WithoutMods();
     if (without_mods) LARECOMP_APP_INFO("[mods] route policy: {}", RoutePolicy(without_mods));
-    return new SessionCount(without_mods, [](size_t n) { LARECOMP_APP_INFO("[mods] active: {}", n); });
+    return new SessionCount(without_mods, [](size_t n) { LARECOMP_APP_INFO("[mods] active: {}", n); }, true);
   }();
   return *count;
 }
