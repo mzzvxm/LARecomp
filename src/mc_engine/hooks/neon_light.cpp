@@ -25,6 +25,7 @@
 #include "gpu/light_points.h"
 #include "gpu/neon_light.h"
 #include "mc_engine/camera/camera_look.h"
+#include "mc_engine/camera/final_camera.h"
 #include "settings/larecomp_settings.h"
 #include "rear_view_shared.h"
 #include "hooks_internal.h"
@@ -59,7 +60,7 @@ void Patch_NeonCockpitLamp(PPCRegister& car, PPCRegister& hidden) {
     if (!base) return;
     const GuestMemory mem{base};
     hidden.u64 = nl::CockpitLampVisibility(mem, car.u32, larecomp::gpu::light_points::kPlayerVehiclePtr,
-                                          nl::Wanted(), hidden.u8, [] { return CurrentCameraRig(); });
+                                          nl::Wanted(), hidden.u8, [] { return mc::final_camera::PlayerCarCabin(); });
 }
 
 // Do not rerun the game's lamp and neon update for a car the main view already prepared.
