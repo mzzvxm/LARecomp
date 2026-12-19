@@ -160,6 +160,7 @@ class Connections {
     cv_.notify_all();
     for (auto& worker : workers_) worker.join();
     reaper_.join();
+    for (auto& item : queue_) Close(item.socket);
   }
   Connections(const Connections&) = delete;
   Connections& operator=(const Connections&) = delete;
@@ -184,6 +185,14 @@ class Connections {
   struct Item { Socket socket; uint32_t ip; Deadline queued; Lease lease; };
   static constexpr size_t kWorkers = 8;
   static constexpr size_t kMaxConnections = 32;
+  static constexpr size_t kActivePerIp = 3;
+
+  auto Runnable() {
+    return std::find_if(queue_.begin(), queue_.end(), [this](const Item& item) {
+      const auto it = active_ips_.find(item.ip);
+      return it == active_ips_.end() || it->second < kActivePerIp;
+    });
+  }
 
   void Reap() {
     std::unique_lock<std::mutex> lock(mutex_);
@@ -212,20 +221,28 @@ class Connections {
       Item item;
       {
         std::unique_lock<std::mutex> lock(mutex_);
-        cv_.wait(lock, [this] { return stopping_ || !queue_.empty(); });
-        if (queue_.empty()) return;
-        item = queue_.front();
-        queue_.pop_front();
+        cv_.wait(lock, [this] { return stopping_ || Runnable() != queue_.end(); });
+        if (stopping_) return;
+        const auto next = Runnable();
+        item = std::move(*next);
+        queue_.erase(next);
+        ++active_ips_[item.ip];
       }
       bool transferred = false;
       try { transferred = handler_(item.socket, item.ip, Clock::now() + read_timeout_, item.lease); } catch (...) {}
       if (!transferred) { ShutdownWrite(item.socket); Close(item.socket); }
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (--active_ips_[item.ip] == 0) active_ips_.erase(item.ip);
+      }
+      cv_.notify_all();
     }
   }
   Handler handler_;
   std::mutex mutex_;
   std::condition_variable cv_;
   std::deque<Item> queue_;
+  std::map<uint32_t, size_t> active_ips_;
   std::shared_ptr<ConnectionCounts> counts_ = std::make_shared<ConnectionCounts>();
   std::vector<std::thread> workers_;
   std::thread reaper_;
