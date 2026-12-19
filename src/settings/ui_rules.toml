@@ -596,7 +596,15 @@ fallback_values = [
 when = "d.shown_upscaler == 'metalfx'"
 label = "MetalFX MODE"
 setting = "mcla_gpu_metalfx_mode"
+states = [
+  { when = "s.mcla_gpu_metalfx_mode == 'auto' && (live.metalfx_auto_mode ?? '') == 'native_aa'", label = "AUTO USES NATIVE AA" },
+  { when = "s.mcla_gpu_metalfx_mode == 'auto' && (live.metalfx_auto_mode ?? '') == 'quality'", label = "AUTO USES QUALITY" },
+  { when = "s.mcla_gpu_metalfx_mode == 'auto' && (live.metalfx_auto_mode ?? '') == 'balanced'", label = "AUTO USES BALANCED" },
+  { when = "s.mcla_gpu_metalfx_mode == 'auto' && (live.metalfx_auto_mode ?? '') == 'performance'", label = "AUTO USES PERFORMANCE" },
+  { when = "s.mcla_gpu_metalfx_mode == 'auto' && (live.metalfx_auto_mode ?? '') == 'ultra_performance'", label = "AUTO USES ULTRA PERF." },
+]
 values = [
+  { id = "auto", label = "AUTO" },
   { id = "native_aa", label = "NATIVE AA (100%)", when = "contains(live.metalfx_modes ?? null, 'native_aa')" },
   { id = "quality", label = "QUALITY (67%)", when = "contains(live.metalfx_modes ?? null, 'quality')" },
   { id = "balanced", label = "BALANCED (59%)", when = "contains(live.metalfx_modes ?? null, 'balanced')" },

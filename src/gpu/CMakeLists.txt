@@ -157,6 +157,7 @@ add_library(larecomp_gpu OBJECT
     swap_chain.cpp
     sync_builds.cpp
     temporal.cpp
+    temporal_frame.cpp
     temporal_backend.cpp
     xess_sr.cpp
     temporal_camera.cpp
@@ -1038,6 +1039,13 @@ add_executable(larecomp_aniso_rules_test EXCLUDE_FROM_ALL aniso_rules_test.cpp)
 #   cmake --build <dir> --target larecomp_upscale_modes_test, then run src/gpu/larecomp_upscale_modes_test (exit 0 = passed).
 add_executable(larecomp_upscale_modes_test EXCLUDE_FROM_ALL
     upscale_modes_test.cpp temporal_backend.cpp render_scale.cpp)
+add_executable(larecomp_metal_auto_model_test EXCLUDE_FROM_ALL metal_auto_model_test.cpp)
+if(APPLE)
+    add_executable(larecomp_metal_auto_frame_test EXCLUDE_FROM_ALL metal_auto_frame_test.cpp temporal_frame.cpp)
+    target_include_directories(larecomp_metal_auto_frame_test PRIVATE ..)
+    target_link_libraries(larecomp_metal_auto_frame_test PRIVATE plume rex::sdk Threads::Threads)
+    rexglue_link_host_allocator(larecomp_metal_auto_frame_test)
+endif()
 target_include_directories(larecomp_upscale_modes_test PRIVATE ..)
 target_link_libraries(larecomp_upscale_modes_test PRIVATE plume rex::base Threads::Threads)
 rexglue_link_host_allocator(larecomp_upscale_modes_test)
@@ -1235,8 +1243,14 @@ if("VULKAN" IN_LIST LARECOMP_GPU_BACKENDS)
         "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/Vulkan-Headers/include")
 endif()
 if("METAL" IN_LIST LARECOMP_GPU_BACKENDS)
+    add_executable(larecomp_metal_auto_plan_test EXCLUDE_FROM_ALL metal_auto_plan_test.cpp)
+    add_executable(larecomp_metal_auto_hardware_test EXCLUDE_FROM_ALL metal_auto_hardware_test.cpp metal_auto_hardware.cpp)
+    target_include_directories(larecomp_metal_auto_hardware_test PRIVATE "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/metal-cpp"
+        "$<TARGET_PROPERTY:plume,INTERFACE_INCLUDE_DIRECTORIES>")
+    target_link_libraries(larecomp_metal_auto_hardware_test PRIVATE plume rex::sdk "-framework IOKit")
+    rexglue_link_host_allocator(larecomp_metal_auto_hardware_test)
     include("${CMAKE_SOURCE_DIR}/cmake/FetchSpirvCross.cmake")
-    target_sources(larecomp_gpu PRIVATE backend_metal.cpp metal_shader.cpp temporal_metal.mm frame_generation_metal.mm metal_frame_log.mm metal_hitch_sampler.cpp)
+    target_sources(larecomp_gpu PRIVATE backend_metal.cpp metal_shader.cpp temporal_metal.mm frame_generation_metal.mm metal_frame_log.mm metal_hitch_sampler.cpp metal_auto_hardware.cpp)
     add_executable(larecomp_metal_fg_fence_test EXCLUDE_FROM_ALL metal_frame_generation_fence_test.cpp)
     add_executable(larecomp_metal_frame_generation_test EXCLUDE_FROM_ALL frame_generation_metal_test.mm frame_generation_metal.mm)
     target_include_directories(larecomp_metal_frame_generation_test PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/metal-cpp")

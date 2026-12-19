@@ -11,6 +11,7 @@
 #include "thread_load.h"
 #if defined(LARECOMP_GPU_HAS_METAL)
 #include "settings/larecomp_settings.h"
+#include "gpu.h"
 #endif
 
 namespace mcla::gpu {
@@ -111,8 +112,9 @@ plume::RenderCommandList* FrameRing::Begin() {
   }
   slots_[slot_].next_list = 0;
 #if defined(LARECOMP_GPU_HAS_METAL)
-  slots_[slot_].metal_log = larecomp::settings::mcla_gpu_metal_frame_log.Get()
-      ? metal_frame_log::Begin() : nullptr;
+  const bool csv = larecomp::settings::mcla_gpu_metal_frame_log.Get();
+  const bool feedback = MetalFxAutoFpsLimit(0) > 0;
+  slots_[slot_].metal_log = csv || feedback ? metal_frame_log::Begin(csv, feedback) : nullptr;
 #endif
   return OpenNextList();
 }

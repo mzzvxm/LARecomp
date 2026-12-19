@@ -50,6 +50,8 @@ class MetalBackend final : public TemporalBackend {
     status_.state = BackendState::kAvailable;
     status_.provider = "MetalFX";
     status_.metalfx_modes = modes;
+    status_.metalfx_min_scale = minimum;
+    status_.metalfx_max_scale = maximum;
     REXLOG_INFO("[gpu] MetalFX supports input scale ratios {} to {}; available mode mask {}", minimum, maximum, modes);
     worker_ = std::thread([this] { Work(); });
   }

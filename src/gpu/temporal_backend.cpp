@@ -34,6 +34,8 @@ std::atomic<uint32_t> g_xess_probe{0};  // bit 0 enabled, bit 1 ended
 std::atomic<uint32_t> g_xess_modes{0};  // 7 refused bits, 7 pending bits, then known
 #if defined(__APPLE__)
 std::atomic<uint32_t> g_metalfx{0};
+std::atomic<UpscaleMode> g_metalfx_auto_mode{UpscaleMode::kNativeAa};
+std::atomic<int> g_metalfx_auto_fps{0};
 #endif
 // DLSS: the modes that cannot run at the output size (bit i = UpscaleMode i).
 std::atomic<uint32_t> g_dlss_refused{0};
@@ -82,6 +84,10 @@ UpscaleMode SavedUpscaleMode(Upscaler upscaler) {
 #endif
     default: return UpscaleMode::kNativeAa;
   }
+#if defined(__APPLE__)
+  if (upscaler == Upscaler::kMetalFx && upscale_modes::Lower(mode) == "auto")
+    return g_metalfx_auto_mode.load(std::memory_order_acquire);
+#endif
   UpscaleMode parsed = UpscaleMode::kNativeAa;
   ParseUpscaleMode(mode, &parsed);
   return ModeRuns(upscaler, parsed) ? parsed : UpscaleMode::kNativeAa;
@@ -137,6 +143,22 @@ void PublishUpscalerNoRoom(bool no_room) {
 }
 
 #if defined(__APPLE__)
+void PublishMetalFxAutoMode(UpscaleMode mode) {
+  g_metalfx_auto_mode.store(mode, std::memory_order_release);
+}
+void PublishMetalFxAutoFps(int fps) {
+  g_metalfx_auto_fps.store(fps, std::memory_order_release);
+}
+int32_t MetalFxAutoFpsLimit(int32_t player_limit) {
+  return MetalFxAutoFpsLimit(player_limit, player_limit);
+}
+int32_t MetalFxAutoFpsLimit(int32_t player_limit, int32_t other_limit) {
+  (void)player_limit;  // The existing frame-generation policy has already used it.
+  const int fps = g_metalfx_auto_fps.load(std::memory_order_acquire);
+  if (fps <= 0) return other_limit;
+  return other_limit > 0 ? std::min(other_limit, fps) : fps;
+}
+
 void PublishMetalFxAvailability(bool probed, bool available, uint32_t modes) {
   g_metalfx.store(uint32_t(probed) | (uint32_t(available) << 1) | ((modes & 31u) << 2), std::memory_order_release);
 }
@@ -150,6 +172,8 @@ UpscalerAvailability GetUpscalerAvailability() {
   a.metalfx_probed = (metal & 1u) != 0;
   a.metalfx = (metal & 2u) != 0;
   a.metalfx_modes = (metal >> 2) & 31u;
+  a.metalfx_auto_chosen = g_metalfx_auto_fps.load(std::memory_order_acquire) > 0;
+  a.metalfx_auto_mode = g_metalfx_auto_mode.load(std::memory_order_acquire);
 #endif
   a.probed = (v & 1u) != 0;
   a.fsr31 = (v & 2u) != 0;
