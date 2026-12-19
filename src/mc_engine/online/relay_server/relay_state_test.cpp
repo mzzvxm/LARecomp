@@ -17,6 +17,12 @@ int main() {
   bool loaded = false;
   uint32_t next = 0;
   check(LoadState(&loaded, &next) && !loaded && next == kVipFirst, "new relay starts at first address");
+  fs::create_directory(g_state_path + ".tmp");
+  check(!PrepareState(&loaded, &next), "relay refuses startup when state cannot be saved");
+  fs::remove(g_state_path + ".tmp");
+  check(PrepareState(&loaded, &next) && !loaded && next == kVipFirst,
+        "relay starts when its state can be saved");
+  fs::remove(g_state_path);
   std::ofstream(g_state_path, std::ios::binary) << "next_vip 167772163\n";
   check(LoadState(&loaded, &next) && loaded && next == kVipFirst + 1,
         "load relay state in the existing text format");
