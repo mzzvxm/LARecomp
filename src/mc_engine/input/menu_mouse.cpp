@@ -412,6 +412,7 @@ enum class Kind : uint8_t { None, List, UiMenu };
 struct MenuView {
     Kind kind = Kind::None;
     uint32_t obj = 0;        // the list or the UIMenu
+    Kind candidate_kind = Kind::None; // the first candidate, even when its rows cannot be read
     int selected = -1;       // the highlighted row, -1 for none / unknown
     int count = 0;           // rows in the list (UIMenu: the rows its vfunc names)
     mm::Layout layout;       // the rows on the stage
@@ -1002,6 +1003,7 @@ void ReadMenuRaw(const uint8_t* b, MenuView& view) {
         return;
     }
     view.obj = cands[0].obj;
+    view.candidate_kind = cands[0].kind;
 
     larecomp::swf::Movie mv;
     if (!larecomp::swf::FindMovie(b, view.movie, mv) || !mv.enabled) {
@@ -1201,7 +1203,9 @@ void ReadMenuRaw(const uint8_t* b, MenuView& view) {
 // clip-tree layout through the display state's scale and nothing else; a garage capture showed that this can be wrong. A plausible-looking list at the wrong place makes hover walk to the
 // wrong row and clicks land on no row at all. Until the layout is measured, those menus are fallback menus.
 void PublishResolvedMenu(const MenuView& view) {
-    const uint64_t id = view.kind == Kind::None ? 0 : (uint64_t(view.obj) << 1) | uint64_t(view.kind == Kind::List);
+    const uint64_t tag = view.kind == Kind::None ? uint64_t(view.candidate_kind == Kind::List)
+                                                  : 2u + uint64_t(view.kind == Kind::List);
+    const uint64_t id = view.obj ? (uint64_t(view.obj) << 2) | tag : 0;
     g_resolved_menu.store(id, std::memory_order_release);
 }
 
