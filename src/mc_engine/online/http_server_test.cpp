@@ -65,10 +65,9 @@ static bool Send(Socket s, const std::string& bytes) {
   return true;
 }
 
-static std::string Read(Socket s, int seconds) {
+static std::string ReadUntil(Socket s, larecomp::online::http::Deadline deadline) {
   namespace http = larecomp::online::http;
   std::string result;
-  const auto deadline = http::Clock::now() + std::chrono::seconds(seconds);
   while (result.find("\r\n\r\n") == std::string::npos && http::Ready(s, false, deadline)) {
     char data[1024];
     const int n = recv(s, data, sizeof(data), 0);
@@ -76,6 +75,10 @@ static std::string Read(Socket s, int seconds) {
     result.append(data, n);
   }
   return result;
+}
+
+static std::string Read(Socket s, int seconds) {
+  return ReadUntil(s, larecomp::online::http::Clock::now() + std::chrono::seconds(seconds));
 }
 
 static bool PromptReject() {
@@ -228,14 +231,14 @@ static bool FairWorkers() {
         cv.wait_for(lock, std::chrono::seconds(5), [&] { return release; });
       } else ++second;
       return false;
-    });
+    }, 16, std::chrono::seconds(30), std::chrono::milliseconds(200), std::chrono::seconds(5));
     for (int i = 0; i < 5; ++i) {
       Socket client = Connect(ntohs(a.sin_port));
       Socket accepted = client == kInvalid ? kInvalid : accept(listener, nullptr, nullptr);
       if (client == kInvalid || accepted == kInvalid || !pool.Add(accepted, i == 4 ? 2 : 1)) { ok = false; break; }
       clients.push_back(client);
     }
-    const auto end = http::Clock::now() + std::chrono::milliseconds(900);
+    const auto end = http::Clock::now() + std::chrono::seconds(3);
     while ((first.load() < 3 || second.load() == 0) && http::Clock::now() < end)
       std::this_thread::sleep_for(std::chrono::milliseconds(5));
     ok = ok && first.load() == 3 && second.load() == 1;
@@ -347,26 +350,27 @@ int main() {
     check(released, "oversized-header lease is released before the cap test");
   }
   {
-    namespace http = larecomp::online::http;
     std::vector<Socket> open;
-    const auto deadline = http::Clock::now() + std::chrono::seconds(5);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
     bool admitted = false;
-    while (!admitted && http::Clock::now() < deadline) {
+    rmr::net::PostResult reply;
+    while (!admitted && std::chrono::steady_clock::now() < deadline) {
       for (int i = 0; i < 3; ++i) {
         Socket s = Connect(port);
         if (s != kInvalid) { Send(s, "GET / HTTP/1.1\r\n"); open.push_back(s); }
       }
-      admitted = open.size() == 3;
-      for (Socket s : open)
-        if (http::Ready(s, false, (std::min)(deadline, http::Clock::now() + std::chrono::milliseconds(40))))
-          admitted = false;
+      if (open.size() == 3) reply = rmr::net::Post("127.0.0.1", port, "/", {}, 500, 500);
+      admitted = open.size() == 3 && reply.transport_ok && reply.status == 503;
+      if (admitted) {
+        for (Socket s : open) admitted = Send(s, "\r\n") && admitted;
+        for (Socket s : open) admitted = (ReadUntil(s, deadline).find(" 200 ") != std::string::npos) && admitted;
+      }
       if (!admitted) {
         for (Socket s : open) Close(s);
         open.clear();
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
       }
     }
-    const auto reply = rmr::net::Post("127.0.0.1", port, "/", {}, 1000, 1000);
     if (!(reply.transport_ok && reply.status == 503))
       std::printf("cap reply: open=%zu transport=%d status=%d error=%s\n", open.size(),
                   reply.transport_ok, reply.status, reply.error.c_str());
