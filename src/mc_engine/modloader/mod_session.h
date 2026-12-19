@@ -27,8 +27,9 @@ inline std::string ModFolderOrigin(std::string_view folder) {
 class SessionCount {
  public:
   using Sink = std::function<void(size_t)>;
-  SessionCount(bool disabled, Sink sink, bool defer_zero = false)
-      : disabled_(disabled), sink_(std::move(sink)) {
+  using WarningSink = std::function<void(std::string_view)>;
+  SessionCount(bool disabled, Sink sink, bool defer_zero = false, WarningSink warning = {})
+      : disabled_(disabled), sink_(std::move(sink)), warning_(std::move(warning)) {
     if (disabled_ || !defer_zero) { sink_(0); reported_ = true; }
   }
 
@@ -38,14 +39,21 @@ class SessionCount {
   }
 
   void Accept(std::string_view source) {
-    if (disabled_ || source.empty()) return;
+    if (source.empty()) return;
     std::lock_guard lock(mutex_);
-    if (sources_.emplace(source).second) { sink_(sources_.size()); reported_ = true; }
+    if (!sources_.emplace(source).second) return;
+    if (disabled_) {
+      if (warning_) warning_(source);
+    } else {
+      sink_(sources_.size());
+      reported_ = true;
+    }
   }
 
  private:
   const bool disabled_;
   Sink sink_;
+  WarningSink warning_;
   bool reported_ = false;
   std::mutex mutex_;
   std::set<std::string, std::less<>> sources_;

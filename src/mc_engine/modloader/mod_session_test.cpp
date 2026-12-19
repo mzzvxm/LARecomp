@@ -50,10 +50,14 @@ int main() {
     return EXIT_FAILURE;
   }
   std::vector<size_t> clean;
-  larecomp::mods::SessionCount disabled_count(true, [&](size_t n) { clean.push_back(n); });
+  std::vector<std::string> warnings;
+  larecomp::mods::SessionCount disabled_count(true, [&](size_t n) { clean.push_back(n); }, false,
+      [&](std::string_view source) { warnings.emplace_back(source); });
   disabled_count.Accept("one");
-  if (clean != std::vector<size_t>{0}) {
-    std::fprintf(stderr, "the no-mod session must stay at zero\n");
+  disabled_count.Accept("one");
+  disabled_count.Accept("two");
+  if (clean != std::vector<size_t>{0} || warnings != std::vector<std::string>{"one", "two"}) {
+    std::fprintf(stderr, "a clean session must warn once per loaded source and stay at zero\n");
     return EXIT_FAILURE;
   }
   if (!larecomp::mods::IsOneShot(true, true) || larecomp::mods::IsOneShot(true, false) ||
