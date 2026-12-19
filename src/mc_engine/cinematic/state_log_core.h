@@ -28,7 +28,8 @@
 //                             live; ambient and pedestrian positions are semicolon-separated guest object id and x:y:z records
 //   p_ok p_m0..p_m14 p_speed p_steer  the player's racer: the live world matrix, rows right, up, back, position (the fourth word of each
 //                             row is padding, uninitialised memory in the game, and is not logged: p_m3, p_m7, p_m11, p_m15 do
-//                             not exist), and its speed in m/s
+//                             not exist), its speed in m/s, and p_steer: the vehicle physics steering input at +132,
+//                             normally -1 to 1 (negative left, positive right). p_steer is outside the hashes and take_diff.
 //   cam_ok cam_m0..cam_m14    the camera block the game publishes after its camera tick, the same twelve words
 //   n_cars c0_id c0_ok c0_m0..c0_m14 ... c5_*
 //                             the scene's cars (not the player), in the order the car source lists them (the order the scene
