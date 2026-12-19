@@ -346,11 +346,6 @@ inline KeyboardSteerStep StepKeyboardSteer(float value, int dir, float dt, const
 template <typename Browser, typename Ui>
 inline bool KeyboardOverlayCapturesInput(Browser browser, Ui ui) { return browser() || ui(); }
 
-template <typename Browser, typename Ui>
-inline bool KeyboardFeedOverlay(Browser browser, Ui ui) {
-  return KeyboardOverlayCapturesInput(browser, ui);
-}
-
 // Focus events arrive on the window thread; ramp steps arrive on the game thread.
 // An epoch prevents an in-flight poll from restoring steering after focus loss.
 class SteerGate {

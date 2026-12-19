@@ -390,7 +390,6 @@ inline Verdict JudgeUiMenu(int rows, int highlight, int cap) {
 }
 
 // Which of the two kinds of menu the game rendered last: the list or the UIMenu (their counters; the larger is the later; 0 = never).
-inline bool ListIsLater(uint32_t list_seq, uint32_t ui_menu_seq) { return list_seq >= ui_menu_seq; }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // The pause card
@@ -896,7 +895,6 @@ inline constexpr uint64_t kClickNoteMaxAgeMs = 250;     // the message and its e
 
 struct ClickPick {
     int32_t x = 0, y = 0;     // the place the click takes
-    bool from_message = false;  // from the click's own message (false: the event's place, no fresh note)
 };
 
 class ClickPlaces {
@@ -916,6 +914,7 @@ public:
     // A button-down EVENT arrived (the window listener, UI thread) with the event's own place: the place the click takes.
     ClickPick TakeEvent(Button b, int32_t event_x, int32_t event_y, uint64_t now_ms) {
         ClickPick pick;
+        bool from_message = false;
         pick.x = event_x;
         pick.y = event_y;
         const int i = int(b);
@@ -931,12 +930,12 @@ public:
             if (q.n > 0) {
                 pick.x = q.e[0].x;
                 pick.y = q.e[0].y;
-                pick.from_message = true;
+                from_message = true;
                 for (int k = 1; k < q.n; ++k) q.e[k - 1] = q.e[k];
                 --q.n;
             }
         }
-        (pick.from_message ? from_message_ : from_event_) += 1;
+        (from_message ? from_message_ : from_event_) += 1;
         return pick;
     }
     uint32_t Noted() const { return noted_; }
