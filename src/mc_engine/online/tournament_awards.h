@@ -60,7 +60,7 @@ class Awards {
     bool settled = false;
   };
 
-  bool Load();
+  void Load();
   bool SaveWeeks() const;
   bool SaveAwards() const;
   void Settle(int64_t now, std::string* log);
@@ -68,7 +68,6 @@ class Awards {
   std::filesystem::path dir_;
   lb::Store* boards_ = nullptr;
   bool loaded_ = false;
-  bool load_ok_ = false;
   std::map<uint32_t, Week> weeks_;
   std::map<uint64_t, uint32_t> awards_;
 };
