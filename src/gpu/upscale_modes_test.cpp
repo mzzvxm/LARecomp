@@ -327,6 +327,10 @@ void TheSceneSizeOfEachMode() {
       {"1080p (1.5x)", 30, {30, 20, 18, 15, 10}, {30, 20, 17, 15, 10}},
       {"1440p (2x)", 40, {40, 27, 24, 20, 13}, {40, 27, 23, 20, 13}},
       {"4K (3x)", 60, {60, 40, 35, 30, 20}, {60, 40, 35, 30, 20}},
+      {"4608x2592", 72, {72, 48, 42, 36, 24}, {72, 48, 42, 36, 24}},
+      {"5120x2880", 80, {80, 53, 47, 40, 27}, {80, 53, 46, 40, 27}},
+      {"6016x3384", 94, {94, 63, 55, 47, 31}, {94, 63, 55, 47, 31}},
+      {"8K (6x)", 120, {120, 80, 71, 60, 40}, {120, 80, 70, 60, 40}},
       {"720p (1x)", 20, {20, 13, 12, 10, 10}, {20, 13, 12, 10, 10}},  // ultra performance 6.67 is below the floor: brought up to 10
   };
   for (const Output& o : outputs) {
@@ -436,6 +440,19 @@ void XeSSSceneSizes() {
     Check(solve(quality, XeSSInputLimits{size, size, size}).verdict == UpscaleSizeVerdict::kRefused,
           "refuse a pair below the floor, above the cap or with no extent");
   }
+  // The ordinary scene ceiling remains 3x even when the output ceiling grows.
+  // A genuinely larger output may still need a larger XeSS input.
+  const UpscaleExtent over_player_cap{3904, 2196};
+  const XeSSInputLimits over_limits{over_player_cap, over_player_cap, over_player_cap};
+  Check(SolveUpscaleSize(Scale{60}, guest, Upscaler::kXeSS, quality, over_limits).verdict ==
+            UpscaleSizeVerdict::kRefused,
+        "XeSS at 4K retains the player scene ceiling");
+  const UpscaleExtent eight_k{7680, 4320};
+  const XeSSInputLimits eight_k_limits{eight_k, eight_k, eight_k};
+  const auto large = SolveUpscaleSize(Scale{120}, guest, Upscaler::kXeSS,
+                                      UpscaleMode::kNativeAa, eight_k_limits);
+  Check(large.verdict == UpscaleSizeVerdict::kReady && large.render == eight_k,
+        "XeSS can select an 8K native-AA pair when the device accepts it");
   Check(solve(quality, XeSSInputLimits{{1280, 720}, {1344, 720}, {1280, 756}})
                 .verdict == UpscaleSizeVerdict::kRefused, "refuse reversed SDK bounds");
 }
@@ -623,12 +640,12 @@ void MetalFxChoice() {
   Check(MetalFxAutoFpsLimit(30) == 30, "automatic MetalFX keeps a lower player limit");
   Check(MetalFxAutoFpsLimit(0) == 60, "automatic MetalFX caps an uncapped player limit");
   Check(MetalFxAutoFpsLimit(90) == 60, "automatic MetalFX lowers a higher player limit");
-  Check(MetalFxAutoFpsLimit(30, 58) == 58, "Auto keeps frame generation's lower cap");
-  Check(MetalFxAutoFpsLimit(0, 45) == 45, "Auto keeps a lower frame generation limit");
-  Check(MetalFxAutoFpsLimit(0, 0) == 60, "Auto caps uncapped player and frame generation limits");
+  Check(MetalFxAutoFpsLimit(58) == 58, "Auto keeps frame generation's lower cap");
+  Check(MetalFxAutoFpsLimit(45) == 45, "Auto keeps a lower frame generation limit");
+  Check(MetalFxAutoFpsLimit(0) == 60, "Auto caps uncapped player and frame generation limits");
   const auto fg = [](int32_t) { return 120; };
   const auto dlss = [](int32_t limit) { return limit; };
-  const auto automatic = [](int32_t player, int32_t other) { return MetalFxAutoFpsLimit(player, other); };
+  const auto automatic = [](int32_t, int32_t other) { return MetalFxAutoFpsLimit(other); };
   const auto composed = [](int32_t limit) { return limit; };
   Check(mc::pacing::GuestFrameLimit(30, false, fg, dlss, automatic, composed) == 60,
         "guest hook applies the real Auto cap after frame generation");
@@ -650,7 +667,7 @@ void MetalFxChoice() {
         "the environment override bypasses Auto and frame generation");
   PublishMetalFxAutoFps(0);
   Check(MetalFxAutoFpsLimit(45) == 45, "manual MetalFX keeps the player's limit");
-  Check(MetalFxAutoFpsLimit(30, 120) == 120, "manual mode keeps the frame generation policy");
+  Check(MetalFxAutoFpsLimit(120) == 120, "manual mode keeps the frame generation policy");
 }
 #endif
 

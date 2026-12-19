@@ -77,6 +77,7 @@
 #include <plume_render_interface.h>
 
 #include "key_guard.h"
+#include "output_fallback.h"
 #include "scale.h"
 #include "side_views.h"
 #include "texture_bytes.h"
@@ -173,6 +174,10 @@ struct EdramTile {
 };
 
 class EdramTargets {
+  friend struct EdramFramebufferFailureTest;
+  friend struct FrameLayerFailureTest;
+  friend struct ResolveFramebufferFailureTest;
+  friend struct EdramTargetFailureTest;
  public:
   static constexpr uint32_t kHeightAlignment = 32;
   static constexpr uint32_t kMaxExtent = 8192;
@@ -285,6 +290,7 @@ class EdramTargets {
   // classifies otherwise is counted and reported once per identity (NoteDeclaredScale).
   static constexpr uint32_t kMaxScreenShift = 3;
   Scale resolution_scale() const { return resolution_scale_; }
+  void RecordOutputFailure(output_fallback::Kind kind) const;
   // The scale a target bound through a surface declared with `size_bits`
   // (D3DSurface+0x24: width - 1 in bits 31..18, height - 1 in bits 17..3)
   // gets; 0 = unknown (no surface, or its header unreadable), which is the

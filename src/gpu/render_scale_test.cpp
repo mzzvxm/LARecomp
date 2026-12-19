@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <initializer_list>
 #include <limits>
 #include <string>
 
@@ -88,7 +89,7 @@ void TheScreensScale() {
       {1280, 720, 20, false, 1280, 720},     // the game's own size: 1x
       {1920, 1080, 30, false, 1920, 1080},   // 1.5x
       {2560, 1440, 40, false, 2560, 1440},   // 2x
-      {3840, 2160, 60, false, 3840, 2160},   // 3x, the top of the grid, not limited
+      {3840, 2160, 60, false, 3840, 2160},   // 3x, the player's limit
       {5120, 2880, 60, true, 5120, 2880},    // 4x is brought down to 3x
       {128, 72, 2, false, 128, 72},          // 0.1x, the bottom, not limited
       {64, 36, 2, true, 64, 36},             // 0.05x is brought up to 0.1x
@@ -197,7 +198,34 @@ void TheUpscalersOutput() {
   const RenderScaleChoice b = ChooseUpscalerOutputScale(0.5, false, FsrPreset::kCustom, 3840, 2160);
   CheckN(b.scale.n, 60, "the output at 4K is 3x");
   const RenderScaleChoice c = ChooseUpscalerOutputScale(1.0, false, FsrPreset::kCustom, 7680, 4320);
-  CheckN(c.scale.n, 60, "above 4K the output stops at 3x (the present stretches it)");
+  CheckN(c.scale.n, 120, "the temporal output follows an 8K window");
+}
+
+void LargerOutputLimit() {
+  // The temporal output follows the 16:9 area up to 8K, including a resize
+  // back across 4K. Admission can still cap it after this sizing choice.
+  struct Case { uint32_t width, height, scale; };
+  constexpr Case cases[] = {{3840, 2160, 60}, {4608, 2592, 72},
+                            {5120, 2880, 80}, {6016, 3384, 94},
+                            {7680, 4320, 120}, {9000, 5000, 120},
+                            {6400, 2880, 80}, {3840, 2160, 60}};
+  for (const auto& c : cases) {
+    const auto choice = ChooseUpscalerOutputScale(3.0, false, FsrPreset::kCustom, c.width, c.height);
+    CheckN(choice.scale.n, c.scale, "output bound for " + std::to_string(c.width) + "x" +
+                                   std::to_string(c.height));
+    CheckN(choice.scale.Edge(1280), c.scale * 64, "output width on the scale grid");
+    CheckN(choice.scale.Edge(720), c.scale * 36, "output height on the scale grid");
+  }
+  CheckN(ChooseRenderScale(6.0, false, FsrPreset::kCustom, 7680, 4320).scale.n, 60,
+         "the output bound does not change the player's scale setting");
+  CheckN(ChooseRenderScale(0.0, false, FsrPreset::kCustom, 7680, 4320).scale.n, 60,
+         "the player's screen scale stays at most 3x at 8K");
+  for (FsrPreset preset : {FsrPreset::kUltraQuality, FsrPreset::kQuality,
+                           FsrPreset::kBalanced, FsrPreset::kPerformance,
+                           FsrPreset::kUltraPerformance}) {
+    Check(ChooseRenderScale(0.0, true, preset, 7680, 4320).scale.n <= 60,
+          std::string("FSR1 ") + FsrPresetName(preset) + " stays within the player limit at 8K");
+  }
 }
 
 void TheSceneScale() {
@@ -245,6 +273,32 @@ void TheSceneScale() {
   CheckN(kMinSceneScale.n, 10, "the scene's floor under an upscaler stays 0.5x");
 }
 
+void LegacyWindowsThrough4K() {
+  // The former output rule, independently expressed in window pixels. Check
+  // every integral window extent through 4K, including non-16:9 windows.
+  bool output_matches = true;
+  bool scene_matches = true;
+  for (uint32_t w = 1; w <= 3840; ++w) {
+    for (uint32_t h = 1; h <= 2160; ++h) {
+      const double screen = std::min(double(w) / 1280.0, double(h) / 720.0);
+      const uint32_t old_output = uint32_t(std::lround(std::clamp(screen, 0.1, 3.0) * 20));
+      const Scale output = ChooseUpscalerOutputScale(0, false, FsrPreset::kCustom, w, h).scale;
+      output_matches &= output.n == old_output && output.Edge(1280) == old_output * 64 &&
+                        output.Edge(720) == old_output * 36;
+      const uint32_t old_scene = uint32_t(std::clamp(std::round(old_output / 1.5),
+                                                      double(std::min(10u, old_output)),
+                                                      double(old_output)));
+      const Scale scene = RoundSceneRatio(output, 1.5).scale;
+      scene_matches &= scene.n == old_scene && scene.Edge(1280) == old_scene * 64 &&
+                       scene.Edge(720) == old_scene * 36;
+    }
+  }
+  Check(output_matches, "all window extents through 4K retain their previous output size");
+  Check(scene_matches, "all window extents through 4K retain their previous Quality scene size");
+  CheckN(ChooseRenderScale(6.0, false, FsrPreset::kCustom, 7680, 4320).scale.n, 60,
+         "the player render scale stays capped at 3x");
+}
+
 void ALiveChangeIsAnotherCall() {
   // The frame boundary asks again with the settings and the window as they are now. The window moves the sources that follow it;
   // a scale that was asked does not move; a change of the setting moves its own source at once.
@@ -273,7 +327,9 @@ int main() {
   TheAskedScale();
   ThePresets();
   TheUpscalersOutput();
+  LargerOutputLimit();
   TheSceneScale();
+  LegacyWindowsThrough4K();
   ALiveChangeIsAnotherCall();
   if (g_failed != 0) {
     std::printf("render_scale_test: %d of %d checks FAILED\n", g_failed, g_checks);

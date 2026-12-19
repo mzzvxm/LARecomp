@@ -114,6 +114,7 @@ fallback_values = [
   { id = "3840x2160", label = "3840X2160" },
 ]
 states = [
+  { when = "os.name == 'macos' && (d.display_mode == 'borderless' || (os.window_size_fixed && d.display_mode == 'windowed')) && known(live.render_output_size ?? null)", enabled = false, suffix = " (OUTPUT {live.render_output_size})" },
   { when = "d.display_mode == 'borderless' && known(display.primary.size)", enabled = false, suffix = " ({display.primary.size})" },
   { when = "d.display_mode == 'borderless'", enabled = false, suffix = " (DISPLAY)" },
   { when = "os.window_size_fixed && d.display_mode == 'windowed' && known(live.output_size ?? null)", enabled = false, suffix = " ({live.output_size})" },
@@ -128,7 +129,11 @@ setting = "fullscreen_resolution"
 
 [rows.PM_RxFpsCap]
 states = [
+  { when = "d.frame_gen_on && (live.metalfx_auto_fps ?? 0) == 30", enabled = false, suffix = " (FRAME GEN; AUTO 30)" },
+  { when = "d.frame_gen_on && (live.metalfx_auto_fps ?? 0) == 60", enabled = false, suffix = " (FRAME GEN; AUTO 60)" },
   { when = "d.frame_gen_on", enabled = false, suffix = " (FRAME GEN)" },
+  { when = "s.mcla_gpu_metalfx_mode == 'auto' && (live.metalfx_auto_fps ?? 0) == 30", suffix = " (AUTO MAX 30)" },
+  { when = "s.mcla_gpu_metalfx_mode == 'auto' && (live.metalfx_auto_fps ?? 0) == 60", suffix = " (AUTO MAX 60)" },
 ]
 
 # PRESET (gpu/gfx_preset.h). The RT preset is listed where the card traces rays, and for the one that is in force (a larecomp.toml carried to a PC without ray tracing keeps showing its

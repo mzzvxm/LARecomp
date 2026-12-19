@@ -55,7 +55,7 @@ inline UpscaleSizing SolveUpscaleSize(Scale output, UpscaleExtent guest, Upscale
   // A temporal output can be larger than the ordinary scene-scale cap. Keep
   // the old scene range for smaller outputs, but allow a larger output to
   // supply a correspondingly larger XeSS input.
-  const Scale scene_cap = std::max(kMaxRenderScale, output);
+  const Scale scene_cap = std::max(kMaxPlayerRenderScale, output);
   // The scene search is linear in twentieths. Bound it when a caller supplies
   // an invalid scale, so it cannot run for billions of iterations.
   if (output < kMinSceneScale || output.n > UINT16_MAX || !guest.width || !guest.height ||

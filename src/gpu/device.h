@@ -32,15 +32,20 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 
 #include <plume_render_interface.h>
 
 #include "backend.h"
+#include "output_fallback.h"
+#include "scale.h"
 #include "shutdown_rules.h"
 #include "texture_bytes.h"
 
@@ -52,6 +57,14 @@ enum class SaveResult : uint8_t;
 }
 
 class Device {
+  friend struct EdramFramebufferFailureTest;
+  friend struct FrameLayerFailureTest;
+  friend struct FrameGenerationSlotFailureTest;
+  friend struct ResolveFramebufferFailureTest;
+  friend struct TemporalOutputFailureTest;
+  friend struct MetalScalerFailureTest;
+  friend struct EdramTargetFailureTest;
+  friend struct MetalAutoFrameTest;
  public:
   struct Options {
     // Passed to RenderInterface::createDevice; empty picks Plume's default.
@@ -212,6 +225,14 @@ class Device {
 
   backend::VideoMemory QueryVideoMemory() const;
 
+  // Large-output state is independent of the player's settings. The next
+  // process observes a failed size; this process keeps its current decision.
+  void RecordLargeOutputFailure(uint32_t width, uint32_t height, output_fallback::Kind kind);
+  std::function<void(uint32_t, uint32_t)> MetalScalerFailureRecorder();
+
+  // Metal output admission is decided once per size and set of settings.
+  Scale AdmitLargeOutput(Scale requested, uint32_t present_width, uint32_t present_height);
+
   // Adds a line to refusals(): the active backend's plain name, then `what`. The device says it
   // while it opens; the swap chain says it when the window cannot be drawn on.
   void Refuse(const std::string& what);
@@ -279,6 +300,10 @@ class Device {
   std::optional<std::string> startup_loss_marker_;
   std::filesystem::path loss_report_path_;
   std::mutex loss_report_mutex_;
+  std::mutex output_state_mutex_;
+  std::unique_ptr<output_fallback::Session> output_state_;
+  std::set<std::pair<uint32_t, uint32_t>> output_failures_logged_;
+  std::map<std::tuple<uint32_t, uint32_t, uint32_t, uint32_t, bool, bool, bool>, Scale> output_admissions_;
   // Caller holds loss_report_mutex_.
   void WriteLossReport(std::span<const std::string> lines, bool append);
   std::atomic<bool> lost_{false};

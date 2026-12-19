@@ -210,8 +210,8 @@ int64_t PlanFrame(int64_t now) {
 #if defined(__APPLE__)
         auto generation = mcla::gpu::FrameGenerationFpsLimit;
         auto dlss = mcla::gpu::DlssFrameGenerationFpsLimit;
-        auto automatic = [](int32_t player, int32_t other) {
-            return mcla::gpu::MetalFxAutoFpsLimit(player, other);
+        auto automatic = [](int32_t, int32_t other) {
+            return mcla::gpu::MetalFxAutoFpsLimit(other);
         };
 #else
         auto generation = [](int32_t value) { return value; };

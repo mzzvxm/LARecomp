@@ -241,8 +241,8 @@ static void EnforceFrameLimit(bool xell_paced) {
     // With frame generation running the cap is its own, in rendered frames (the frames shown are twice
     // as many): HALF DISPLAY by default. MCLA_FPS_CAP overrides the chosen rendered-frame limit.
 #if defined(__APPLE__)
-    auto automatic = [](int32_t player, int32_t other) {
-        return mcla::gpu::MetalFxAutoFpsLimit(player, other);
+    auto automatic = [](int32_t, int32_t other) {
+        return mcla::gpu::MetalFxAutoFpsLimit(other);
     };
 #else
     auto automatic = [](int32_t, int32_t other) { return other; };
@@ -251,9 +251,8 @@ static void EnforceFrameLimit(bool xell_paced) {
         mcla::gpu::FrameGenerationFpsLimit, mcla::gpu::DlssFrameGenerationFpsLimit,
         automatic, mcla::gpu::LimitFrameRateForComposedPresents);
 #if defined(__APPLE__)
-    static int32_t reported_limit = -1;
-    if (reported_limit != limit) {
-        reported_limit = limit;
+    static std::atomic<int32_t> reported_limit{-1};
+    if (reported_limit.exchange(limit, std::memory_order_relaxed) != limit) {
         REXLOG_INFO("Rendered frame limit: {} fps (0 means uncapped)", limit);
     }
 #endif

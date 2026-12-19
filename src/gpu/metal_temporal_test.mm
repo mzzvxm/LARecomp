@@ -2,23 +2,39 @@
 #include "temporal_metal.h"
 #include "metal_temporal_plan.h"
 #include "metal_reactive_mask.h"
+#include "output_fallback.h"
+#include "output_guard.h"
+#include "device.h"
+#include "vulkan_pipeline_cache.h"
 #import <Metal/Metal.h>
 #import <MetalFX/MetalFX.h>
 #include <rex/logging/logger.h>
 #include <chrono>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <cstdio>
+#include <filesystem>
 #include <dlfcn.h>
 #include <memory>
 #include <new>
 #include <string>
 #include <thread>
 #include <vector>
+#include <unistd.h>
 
 namespace plume { std::unique_ptr<RenderInterface> CreateMetalInterface(); }
+namespace mcla::gpu {
+Device::Device() = default;
+Device::~Device() = default;
+struct MetalScalerFailureTest {
+  static void Configure(Device& device, const std::filesystem::path& path) {
+    device.output_state_ = std::make_unique<output_fallback::Session>(path, "test GPU", "test build");
+  }
+};
+}
 using namespace mcla::gpu;
 
 static bool Wait(TemporalBackend& backend, const BackendRequest& request, bool prepared) {
@@ -196,6 +212,52 @@ int main(int argc, char** argv) {
     auto* nativeDevice=dynamic_cast<plume::MetalDevice*>(device.get());
     if (!nativeDevice || !nativeDevice->mtl) return 2;
     id<MTLDevice> native=(__bridge id<MTLDevice>)(void*)nativeDevice->mtl;
+    {
+      const auto path = std::filesystem::temp_directory_path() /
+          ("larecomp-scaler-failure-" + std::to_string(getpid()));
+      if (std::filesystem::exists(path)) return 1;
+      Device gameDevice;
+      MetalScalerFailureTest::Configure(gameDevice, path);
+      rex::log::LogCaptureSink failureLog;
+      auto failureGuard = rex::GetLogger().AddSink(failureLog);
+      const auto before = failureLog.GetLatestSequence();
+      auto failScaler=MakeRecordedMetalBackendForTest(device.get(), gameDevice, true);
+      BackendRequest request;
+      request.render_size[0]=2560; request.render_size[1]=1440;
+      failScaler->Request(request);
+      for (int i=0; i<500 && failScaler->Status().reason.empty(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      if (failScaler->Status().reason.empty() || std::filesystem::exists(path)) {
+        std::puts("FAIL: an empty scaler request was recorded as an allocation failure");
+        return 1;
+      }
+      request.output_size[0]=5120; request.output_size[1]=2880;
+      failScaler->Request(request);
+      for (int i=0; i<500 && !std::filesystem::exists(path); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      failScaler->Shutdown();
+      if (!std::filesystem::exists(path)) {
+        std::puts("FAIL: refused MetalFX scaler did not report the requested output");
+        return 1;
+      }
+      std::error_code error;
+      output_fallback::Session next(path, "test GPU", "test build");
+      const bool saved = next.Previous(5120, 2880, error) == output_fallback::Match::kYes && !error;
+      const auto decision = output_guard::Choose(
+          output_guard::RequestFor(5120, 2880, 1, true, false, false), 0, 20ull << 30, next);
+      const bool capped = decision.reason == output_guard::Reason::kPreviousFailure &&
+                          decision.width == 3840 && decision.height == 2160;
+      std::vector<rex::log::CapturedMessage> messages;
+      failureLog.CopySince(before, messages);
+      bool logged = false;
+      for (const auto& message : messages)
+        if (message.text.find("upscaler allocation for 5120x2880 output failed; recorded for a 3840x2160 next-start fallback") != std::string::npos) logged = true;
+      std::filesystem::remove(path, error);
+      auto lock = path; lock += ".lock";
+      std::filesystem::remove(lock, error);
+      if (!saved || !logged || !capped) { std::puts("FAIL: scaler failure did not select 4K next launch"); return 1; }
+      std::puts("PASS: refused MetalFX scaler selects 4K next launch");
+    }
     if (maskResponse || argc == 1) {
       if (!ReactiveProducerWait(native)) return 1;
       const auto zero=ReactiveResult(device.get(),native,0,true);
@@ -293,6 +355,16 @@ int main(int argc, char** argv) {
     if (backend->Status().reason.empty() || backend->Status().failed || !backend->Ready(first)) return 1;
     backend->Prepare(next);
     if (!Wait(*backend, next, true) || !backend->Ready(first)) return 2;
+    bool targetsCalled = false;
+    if (backend->CommitWithTargets(next, [&] { targetsCalled = true; return false; }) ||
+        !targetsCalled || !backend->Ready(first) || !backend->PreparedReady(next)) {
+      std::puts("FAIL: failed target changed the active or prepared MetalFX scaler");
+      return 1;
+    }
+    targetsCalled = false;
+    if (backend->CommitWithTargets(invalid, [&] { targetsCalled = true; return true; }) ||
+        targetsCalled || !backend->Ready(first) || !backend->PreparedReady(next)) return 1;
+    std::puts("PASS: failed target or missing context keeps the active MetalFX scaler");
     auto queue=device->createCommandQueue(plume::RenderCommandListType::DIRECT);
     auto list=queue ? queue->createCommandList() : nullptr;
     auto* metalList=dynamic_cast<plume::MetalCommandList*>(list.get());

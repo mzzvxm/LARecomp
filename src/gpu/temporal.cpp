@@ -35,6 +35,7 @@
 #include "upscale_sizes.h"
 #include "upscaler_load_policy.h"
 #include "upscaler_math.h"
+#include "temporal_output.h"
 #include "vram_room.h"
 #include "xess_sr.h"
 #include "xess_sr_policy.h"
@@ -231,62 +232,6 @@ void TemporalSystem::SyncVectors() {
   }
 }
 
-void TemporalSystem::Initialize(Device& device, FrameRing& frames, HostPasses& passes,
-                                PassTiming& pass_timing,
-                                TextureCache& textures, ResolveCache& resolve,
-                                EdramTargets& edram) {
-  motion_.Initialize(passes, pass_timing);
-  edram_ = &edram;
-  device_ = &device;
-  frames_ = &frames;
-  passes_ = &passes;
-  pass_timing_ = &pass_timing;
-  textures_ = &textures;
-  resolve_ = &resolve;
-  // The upscaler runtimes, if this build has them: FidelityFX and DLSS (Streamline). A worker
-  // thread of each loads its runtime and asks it what this PC can do; the menu lists what they
-  // find. Nothing here waits for them. DLSS loads Streamline only when it is the saved choice (or
-  // when it is chosen later: temporal_dlss.h).
-  ffx_ = MakeFfxBackend();
-  if (ffx_) {
-    ffx_->Probe(device, frames);
-  }
-  dlss_ = MakeDlssBackend();
-  if (dlss_) {
-    dlss_->Probe(device, frames);
-  }
-#if defined(__APPLE__)
-  metalfx_ = MakeMetalBackend();
-  metalfx_->Probe(device, frames);
-  metal_auto_hardware_ = ReadMetalAutoHardware(device.device());
-  if (upscale_modes::Lower(larecomp::settings::mcla_gpu_upscaler.Get()) == "metalfx" &&
-      upscale_modes::Lower(larecomp::settings::mcla_gpu_metalfx_mode.Get()) == "auto") {
-    uint32_t guest[2] = {kAssumedScreenWidth, kAssumedScreenHeight};
-    if (!GuestFrameSize(guest, /*quiet=*/true)) {
-      guest[0] = kAssumedScreenWidth;
-      guest[1] = kAssumedScreenHeight;
-    }
-    UpscaleMode mode;
-    ChooseMetalAuto(UpscalerOutputScale(edram_->resolution_scale()), guest, &mode);
-  }
-  { const auto status = metalfx_->Status();
-    PublishMetalFxAvailability(true, status.state == BackendState::kAvailable, status.metalfx_modes); }
-#endif
-#if defined(_WIN32)
-  xess_probe_enabled_ = XeSSSrProbeEnabled(true);
-#else
-  xess_probe_enabled_ = XeSSSrProbeEnabled(false);
-#endif
-  if (ActiveBackend() == Backend::kD3D12 &&
-      SkipAutomaticXess(larecomp::settings::debug_menu.Get(), larecomp::settings::mcla_test_skip_xess_defaults.Get()))
-    xess_probe_enabled_ = false;
-  if (xess_probe_enabled_) UpdateXeSSProbe();
-  // AMD FSR Ray Regeneration: the card's vendor, name and the Windows build are noted first (the pause menu lists the AMD FSR RAY REGENERATION row only on a Radeon RX 9000 series card on Windows 11), and the runtime is opened here only where the debug cvar or the row asks for it and
-  // the device is a Radeon on Direct3D 12 (never on any other PC); a row that leaves OURS later opens it live (the plan: ray_regen_plan.h).
-  rayregen::NoteDevice(uint32_t(device.description().vendor), ActiveBackend() == Backend::kD3D12, device.description().name, WindowsBuildNumber());
-  rayregen::StartIfWanted(device, frames);
-}
-
 void TemporalSystem::ShutdownXeSSOnRenderThread() {
   xess_->Release();
   xess_.reset();
@@ -316,6 +261,7 @@ void TemporalSystem::Shutdown() {
   if (metalfx_) { metalfx_->Shutdown(); metalfx_.reset(); }
   PublishMetalFxAvailability(false, false);
   PublishMetalFxAutoFps(0);
+  PublishMetalFxStartupSizingMode(UpscaleMode::kNativeAa);
 #endif
   xess_probe_enabled_ = false;
   PublishXeSSProbe(false, false);
@@ -765,54 +711,6 @@ Scale TemporalSystem::UpscalerOutputScale(Scale fallback) const {
 }
 
 #if defined(__APPLE__)
-bool TemporalSystem::ChooseMetalAuto(Scale output, const uint32_t guest[2], UpscaleMode* mode) {
-  if (!metalfx_ || !guest[0] || !guest[1]) return false;
-  const auto status = metalfx_->Status();
-  if (status.state != BackendState::kAvailable || status.failed) return false;
-  const auto target = UpscaleSizeAt(output, {guest[0], guest[1]});
-  const uint32_t refresh = metal_auto_refresh_ ? metal_auto_refresh_ : 60;
-  const std::array<uint32_t, 6> key{target.width, target.height, guest[0], guest[1],
-                                     refresh, status.metalfx_modes};
-  if (!BeginMetalAutoChoice(key)) {
-    if (metal_auto_has_choice_) *mode = metal_auto_choice_;
-    return metal_auto_has_choice_;
-  }
-  const auto candidates = metal_auto::Candidates(output, {guest[0], guest[1]},
-      status.metalfx_min_scale, status.metalfx_max_scale, status.metalfx_modes);
-  auto decision = metal_auto::Choose(metal_auto::kM4Model, metal_auto_hardware_.cores,
-      metal_auto_hardware_.generation, target.width, target.height, refresh, candidates);
-  const metal_auto::CorrectionHistory::Key history_key{target.width, target.height, refresh,
-                                                       status.metalfx_modes};
-  decision = RestoreMetalAutoChoice(history_key, decision);
-  metal_auto_candidates_ = candidates;
-  metal_auto_decision_ = decision;
-  REXLOG_INFO("[gpu] MetalFX auto: {} (M{}{}, {} GPU cores{}), output {}x{}, refresh {} Hz{}",
-              metal_auto_hardware_.name, metal_auto_hardware_.generation,
-              MetalAutoGenerationSource(metal_auto_hardware_),
-              metal_auto_hardware_.cores, metal_auto_hardware_.assumed_cores ? " assumed" : "",
-              target.width, target.height, refresh, metal_auto_refresh_ ? "" : " assumed");
-  for (size_t i = 0; i < candidates.size(); ++i) {
-    const auto& p = decision.predictions[i];
-    REXLOG_INFO("[gpu] MetalFX auto: {} {}x{}: GPU {:.2f} ms, p99 {:.2f} ms, estimated worst {:.2f} ms{}",
-                ModeInfoOf(Upscaler::kMetalFx, UpscaleMode(i)).name, candidates[i].scene_width,
-                candidates[i].scene_height, p.gpu_ms, p.p99_gpu_ms, p.worst_gpu_ms,
-                candidates[i].supported ? "" : "; not supported at this size");
-  }
-  metal_auto_has_choice_ = decision.has_supported_mode;
-  if (!decision.has_supported_mode) {
-    PublishMetalFxAutoFps(0);
-    REXLOG_WARN("[gpu] MetalFX auto: no mode is supported at this output size");
-    return false;
-  }
-  metal_auto_choice_ = UpscaleMode(decision.mode);
-  PublishMetalFxAutoMode(metal_auto_choice_);
-  PublishMetalFxAutoFps(decision.fps);
-  *mode = metal_auto_choice_;
-  REXLOG_INFO("[gpu] MetalFX auto chose {} at {} fps{}", ModeInfoOf(Upscaler::kMetalFx, *mode).name,
-              decision.fps, decision.meets_target ? "" : "; no mode met the estimated budget");
-  return true;
-}
-
 void TemporalSystem::ProcessMetalAutoFeedback() {
   auto samples = metal_frame_log::TakeFeedback();
   std::sort(samples.begin(), samples.end(), [](const auto& a, const auto& b) {
@@ -843,12 +741,9 @@ void TemporalSystem::ProcessMetalAutoFeedback() {
       REXLOG_WARN("[gpu] MetalFX auto: measured target missed; no less demanding mode is supported");
       continue;
     }
-    metal_auto_decision_ = correction;
-    metal_auto_choice_ = UpscaleMode(correction.mode);
-    PublishMetalFxAutoMode(metal_auto_choice_);
-    PublishMetalFxAutoFps(correction.fps);
-    REXLOG_WARN("[gpu] MetalFX auto: measured target missed; changing to {} at {} fps",
-                ModeInfoOf(Upscaler::kMetalFx, metal_auto_choice_).name, correction.fps);
+    QueueMetalAutoCorrection(correction);
+    REXLOG_WARN("[gpu] MetalFX auto: measured target missed; preparing {} at {} fps",
+                ModeInfoOf(Upscaler::kMetalFx, UpscaleMode(correction.mode)).name, correction.fps);
   }
 }
 #endif
@@ -950,7 +845,8 @@ void TemporalSystem::UpdatePath(plume::RenderCommandList* list) {
   Scale to_output = output_now;
   if (!render_wanted_.none() && render_wanted_ != output_now &&
       (render_wanted_at_once_ || now - render_wanted_since_ >= kScaleSettle)) {
-    to_output = render_wanted_;
+    const auto window = GetPublishedWindowExtent();
+    to_output = device_->AdmitLargeOutput(render_wanted_, window.width, window.height);
   }
   if (to_output == output_now) {
     PublishRenderScaleStatus(output_now, Scale::None());  // nothing is asked that could not be made
@@ -960,19 +856,34 @@ void TemporalSystem::UpdatePath(plume::RenderCommandList* list) {
       upscale_modes::Lower(larecomp::settings::mcla_gpu_metalfx_mode.Get()) == "auto";
   if (metal_auto) {
     uint32_t guest[2] = {};
-    const bool waiting_for_resize = !render_wanted_.none() && render_wanted_ != output_now &&
+    const bool size_unsettled = !render_wanted_.none() && render_wanted_ != output_now &&
         !render_wanted_at_once_ && now - render_wanted_since_ < kScaleSettle;
-    const bool guest_ready = !waiting_for_resize && GuestFrameSize(guest, /*quiet=*/true);
+    const bool guest_ready = GuestFrameSize(guest, /*quiet=*/true);
+    // A correction belongs to the running output. Commit it there before a
+    // pending resize is allowed to replace that output's path.
+    const bool correcting = guest_ready && PrioritizeMetalAutoCorrection();
+    if (correcting) to_output = output_now;
+    const bool waiting_for_resize = size_unsettled && !correcting;
     const auto old_key = metal_auto_key_;
     to = metal_auto::UpdatePath(waiting_for_resize, guest_ready, to_mode, metal_auto_choice_,
         metal_auto_key_, metal_auto_has_choice_,
-        [&](UpscaleMode* mode) { return ChooseMetalAuto(to_output, guest, mode); },
+        [&](UpscaleMode* mode) {
+          if (ChooseMetalAuto(to_output, guest, mode)) return true;
+          if (metal_auto_has_choice_ && to_output != output_now) {
+            to_output = output_now;
+            *mode = metal_auto_choice_;
+            return true;
+          }
+          return false;
+        },
         PublishMetalFxAutoFps);
     if (old_key != metal_auto_key_ && !metal_auto_has_choice_) ++metal_auto_epoch_;
   } else {
     if (metal_auto_has_choice_ || metal_auto_key_ != std::array<uint32_t, 6>{}) ++metal_auto_epoch_;
     metal_auto_key_ = {};
     metal_auto_has_choice_ = false;
+    metal_auto_candidate_.reset();
+    metal_auto_correction_candidate_.reset();
     PublishMetalFxAutoFps(0);
   }
 #endif
@@ -1010,7 +921,13 @@ void TemporalSystem::UpdatePath(plume::RenderCommandList* list) {
     retry_delay_ = kSwitchRetry;
     switch_failure_logged_ = false;
   }
-  if (to == effective_ && to_mode == mode_in_use_ && to_output == output_now) {
+  bool automatic_change_pending = false;
+#if defined(__APPLE__)
+  automatic_change_pending = metal_auto_candidate_ &&
+      metal_auto_candidate_->decision.has_supported_mode;
+#endif
+  if (to == effective_ && to_mode == mode_in_use_ && to_output == output_now &&
+      !automatic_change_pending) {
     CancelStage(keep_running ? "DLSS is chosen and waits for the restart; the running path stays"
                 : dlss_refusal_key_ != 0 ? "DLSS does not take that mode at this output; the running path stays"
                                          : "the setting is back on the path that runs");
@@ -1153,7 +1070,38 @@ bool TemporalSystem::SwitchPath(plume::RenderCommandList* list, Upscaler to, Ups
   // CHECK: a render scale change with the upscaler running: the context was made for the new sizes
   // (the log line "live change ... making the new context (WxH to WxH)"), and the first frame after
   // the switch asks for the same ones (no "context is not ready" plain frames).
-  if (!edram_->SetScales(output, choice.scale, list)) {
+  TemporalBackend* backend = BackendFor(to);
+  bool targets_attempted = false;
+  bool targets_ready = false;
+  bool committed = true;
+#if defined(__APPLE__)
+  if (to == Upscaler::kMetalFx) {
+    committed = RetargetMetalAuto(
+        [&](const std::function<bool()>& targets) {
+          return backend && request && backend->CommitWithTargets(*request, targets);
+        }, [&] { return edram_->SetScales(output, choice.scale, list); },
+        targets_attempted, targets_ready);
+  } else
+#endif
+  {
+    targets_attempted = true;
+    targets_ready = edram_->SetScales(output, choice.scale, list);
+  }
+  if (!targets_ready) {
+#if defined(__APPLE__)
+    FinishMetalAutoChoice(false, false);
+#endif
+    if (!targets_attempted) {
+      retry_delay_ = switch_failure_logged_ ? std::min(retry_delay_ * 2, kSwitchRetryMax)
+                                            : kSwitchRetry;
+      retry_after_ = began + retry_delay_;
+      if (!switch_failure_logged_) {
+        switch_failure_logged_ = true;
+        REXLOG_WARN("{} the prepared MetalFX context disappeared before the targets moved; the running path stays",
+                    kPrefix);
+      }
+      return false;
+    }
     // Asked again after a while, less often each time: a size the card cannot hold keeps failing.
     retry_delay_ = switch_failure_logged_ ? std::min(retry_delay_ * 2, kSwitchRetryMax)
                                           : kSwitchRetry;
@@ -1181,9 +1129,11 @@ bool TemporalSystem::SwitchPath(plume::RenderCommandList* list, Upscaler to, Ups
   PublishRenderScaleStatus(output, Scale::None());
   const double targets_ms = MillisSince(began);
 
-  TemporalBackend* backend = BackendFor(to);
-  bool committed = true;
-  if (to != Upscaler::kOff) {
+  if (to != Upscaler::kOff
+#if defined(__APPLE__)
+      && to != Upscaler::kMetalFx
+#endif
+      ) {
     committed = backend && request && backend->Commit(*request);
     if (!committed) {
       // The prepared context went between the check and now (the backend failed meanwhile): the
@@ -1497,8 +1447,7 @@ bool TemporalSystem::RecordUpscale(plume::RenderCommandList* list) {
 #endif
     textures_->ReleaseOverrideViews();  // before the texture they name goes
   }
-  if (!passes_->EnsureImage(output_, out_width, out_height, kOutputFormat,
-                            "temporal upscaler output", kOutputFlags)) {
+  if (!EnsureTemporalOutput(*passes_, *device_, output_, out_width, out_height, kOutputFlags)) {
     FailUpscaler(std::format("its {}x{} output image could not be made", out_width, out_height));
     return false;
   }
