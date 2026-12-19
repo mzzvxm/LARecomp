@@ -881,6 +881,29 @@ add_executable(larecomp_crash_names_test EXCLUDE_FROM_ALL
     src/crash_names_test.cpp)
 target_include_directories(larecomp_crash_names_test PRIVATE src)
 
+# Who answers SIGABRT once the runtime has put its own handler over the crash logger's (src/crash_abort_chain.h) has a check that needs no game:
+#   cmake --build <build dir> --target larecomp_crash_abort_chain_test, then run <build dir>/larecomp_crash_abort_chain_test (exit 0 = passed).
+add_executable(larecomp_crash_abort_chain_test EXCLUDE_FROM_ALL
+    src/crash_abort_chain_test.cpp)
+target_include_directories(larecomp_crash_abort_chain_test PRIVATE src)
+
+# The guest's call chain a crash report writes on a guest thread (src/crash_guest_stack.h: the frames read from the stack pointer, the function
+# that holds an address) has a check that needs no game:
+#   cmake --build <build dir> --target larecomp_crash_guest_stack_test, then run <build dir>/larecomp_crash_guest_stack_test (exit 0 = passed).
+add_executable(larecomp_crash_guest_stack_test EXCLUDE_FROM_ALL
+    src/crash_guest_stack_test.cpp)
+target_include_directories(larecomp_crash_guest_stack_test PRIVATE src)
+
+# The limits on the time a crash report may take (src/crash_bounded.h) have a check that needs no game:
+#   cmake --build <build dir> --target larecomp_crash_bounded_test, then run <build dir>/larecomp_crash_bounded_test (exit 0 = passed).
+add_executable(larecomp_crash_bounded_test EXCLUDE_FROM_ALL
+    src/crash_bounded_test.cpp)
+target_include_directories(larecomp_crash_bounded_test PRIVATE src)
+find_package(Threads)
+if (Threads_FOUND)
+    target_link_libraries(larecomp_crash_bounded_test PRIVATE Threads::Threads)
+endif()
+
 # The log's "Title memory" line (src/title_memory.h: when a line is due, how the numbers are written, what a crash report reads before the
 # first sample) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_title_memory_test, then run <build dir>/larecomp_title_memory_test (exit 0 = passed).
