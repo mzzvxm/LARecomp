@@ -6667,13 +6667,13 @@
   "type": "f64",
   "default": "0.40",
   "category": "MCLA/Input/Keyboard - driving",
-  "help": "\"Keyboard steering: seconds from centre to full lock while a steering key is held (a tap is a small correction). Shorter = twitchier, 0.05 is nearly the old on / off steering.\"",
+  "help": "\"Keyboard steering: seconds from centre to full lock while a steering key is held (a tap is a small correction). Shorter = twitchier; 0 gives full lock immediately.\"",
   "traits": [
-   "rex::Range{0.05, 2.0}"
+   "rex::Range{0.0, 2.0}"
   ],
   "comments": [
    "// Keyboard steering is not a 0 / 100 % switch: full lock builds up while a key is held and returns to centre when it is let go (mouse_look_core.h StepSteer). The ramp",
-   "// rides the left stick's X axis of the state the game reads (KeySteerScope, XamInputGetState wrapper), so the game steers exactly as it does for a stick pushed that far."
+   "// maps onto the responsive range of the left stick's X axis (KeySteerScope, XamInputGetState wrapper)."
   ],
   "pp_depth": 0
  },
@@ -6681,7 +6681,7 @@
   "type": "f64",
   "default": "0.25",
   "category": "MCLA/Input/Keyboard - driving",
-  "help": "\"Keyboard steering: seconds from full lock back to centre when the steering key is let go, and the time the wheel takes to come through the centre when you steer the other \"\n    \"way. Shorter = the car straightens up quicker.\"",
+  "help": "\"Keyboard steering: seconds from full lock back to centre when the steering key is let go. Shorter = the car straightens up quicker.\"",
   "traits": [
    "rex::Range{0.05, 2.0}"
   ],
@@ -12568,7 +12568,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/Input",
-  "help": "\"Debug: use the rows read from the clip tree of a movie other than the pause menu (the garage's other pages, dialogs) for the hover and for clicks on rows. The garage's first menu and its two-row pop-ups do not need it \"\n    \"(their card is fitted to pictures). Off: those menus are read and \"\n    \"logged (`[menu-mouse] menu ...: FALLBACK (the layout ... is not checked against a picture yet ...)`) but treated as a fallback menu: no hover, a left click presses the highlighted row, \"\n    \"the wheel and the right button work. Every page of those movies is a quad in the game's 3D menu scene whose size follows its list, so a scale and offset read from the clip tree \"\n    \"cannot be assumed right (round 1: the garage's first row at stage (39.8, 75.3), in the picture at about (860, 233), rows 22.7 apart, not 35); a page gets a card of its own when its pictures are measured.\"",
+  "help": "\"Debug: use the rows read from the clip tree of a movie other than the pause menu (the garage's other pages, dialogs) for the hover and for clicks on rows. The garage's first menu and its two-row pop-ups do not need it \"\n    \"(their card is fitted to pictures). Off: those menus are read and \"\n    \"logged (`[menu-mouse] menu ...: FALLBACK (the layout ... is not checked against a picture yet ...)`) but treated as a fallback menu: no hover, a left click does nothing in the garage and presses the highlighted row elsewhere, \"\n    \"the wheel and the right button work. Every page of those movies is a quad in the game's 3D menu scene whose size follows its list, so a scale and offset read from the clip tree \"\n    \"cannot be assumed right (round 1: the garage's first row at stage (39.8, 75.3), in the picture at about (860, 233), rows 22.7 apart, not 35); a page gets a card of its own when its pictures are measured.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
