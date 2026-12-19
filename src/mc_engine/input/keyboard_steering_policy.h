@@ -5,6 +5,10 @@
 
 namespace larecomp::keyboard_steering {
 
+// ReplayMgr initialization marks playback with bit 3 and recording with bit 4.
+inline bool ReplayPlaying(uint8_t flags) { return (flags & 0x08) != 0; }
+inline bool AllowKeyboardAxis(bool replay_playing) { return !replay_playing; }
+
 inline bool IsPlayerControl(uint32_t index, uint32_t physics, uint32_t player_physics) {
     return index == 0 && physics != 0 && physics == player_physics;
 }
@@ -14,6 +18,7 @@ struct RateInputs {
     bool local_control = false, pressed = false, held = false;
     bool release_current = false, focused = false, overlay = false, menu = false;
     bool keyboard_enabled = false, ramp_enabled = false, wheel_present = false, wheel_on = false;
+    bool replay_playing = false;
     uint32_t index = 0, physics = 0, player_physics = 0;
 };
 
@@ -21,7 +26,7 @@ inline bool KeyboardOwnsRate(const RateInputs& i) {
     return i.in_update && i.key_won && !i.synthetic && i.final_axis_matches &&
            i.local_control && IsPlayerControl(i.index, i.physics, i.player_physics) && i.pressed && i.held && i.release_current &&
            i.focused && !i.overlay && !i.menu && i.keyboard_enabled && i.ramp_enabled &&
-           !i.wheel_present && !i.wheel_on;
+           !i.wheel_present && !i.wheel_on && !i.replay_playing;
 }
 
 inline bool FreshWheel(bool mode_allows, int64_t sample_ns, int64_t now_ns) {
