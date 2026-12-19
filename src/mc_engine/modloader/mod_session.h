@@ -16,6 +16,11 @@ enum class Route { kArchive, kTextures, kTextureDump, kModData, kMusic, kMateria
 
 constexpr bool IsOneShot(bool value, bool command_line) { return value && command_line; }
 
+// All files under a named mod folder belong to the same source.
+inline std::string ModFolderOrigin(std::string_view folder) {
+  return folder.empty() ? std::string{} : std::string("mod:") + std::string(folder);
+}
+
 // The set covers the whole process, including inputs accepted after startup.
 // The callback runs under the lock so the log cannot reorder two updates.
 class SessionCount {
