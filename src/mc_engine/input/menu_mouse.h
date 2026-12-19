@@ -18,7 +18,7 @@
 //   UIMenus  the garage's main menu, the pop-ups and dialogs FlashNavigator draws into a movie's `menu` object (the highlighted row is read from the UIMenu; the hover walks the
 //            highlight with UP / DOWN presses and gives the menu up when the presses do not move it).
 // Anything else (a movie with no slot clips, a layout that is not a list of text rows, an object that does not look like a live list) is a FALLBACK menu: hover does nothing, a left
-// click is ACCEPT on the highlighted row wherever the pointer is, the wheel and the right button work as always. The log says which menus were which and why (`[menu-mouse] menu ...`);
+// click is ACCEPT on the highlighted row wherever the pointer is, except in the garage where it does nothing; the wheel and the right button work as always. The log says which menus were which and why (`[menu-mouse] menu ...`);
 // the debug settings menu_mouse_dump / menu_mouse_dump_new log the candidates and the clip tree.
 //
 // A click takes the place of its own message (the window's message hook notes where each button-down message was; SDL's own place on the event can be the desktop cursor's: menu_mouse_core.h
