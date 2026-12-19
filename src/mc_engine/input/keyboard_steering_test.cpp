@@ -152,6 +152,10 @@ void TestRateOwnershipInputs() {
     i=good; i.ramp_enabled=false; bad(i, "ramp disabled");
     i=good; i.wheel_present=true; bad(i, "real wheel");
     i=good; i.wheel_on=true; bad(i, "wheel emulation");
+    i=good; i.replay_playing=true; bad(i, "replay playback retains the recorded steering rate");
+    Check(ReplayPlaying(0x09) && ReplayPlaying(0x0d), "playback, including paused playback, is protected");
+    Check(!ReplayPlaying(0x11) && !ReplayPlaying(0x01), "recording and idle are not playback");
+    Check(!AllowKeyboardAxis(true) && AllowKeyboardAxis(false), "keyboard axis is merged only outside replay");
     Check(FreshWheel(true, 1, 500000001), "fresh wheel at expiry boundary");
     Check(!FreshWheel(true, 1, 500000002), "stale wheel expires");
     Check(!FreshWheel(false, 1, 2), "gamepad mode disables wheel");
