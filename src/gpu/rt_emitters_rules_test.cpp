@@ -518,6 +518,32 @@ void BuildChecks() {
     re::Build(g, nullptr, &r);
     CHECK(CountGroup(r, re::kGroupNeon) == 0);
   }
+  // a neon whose stored colour is in the floor's ramp is emitted with its colour times the ramp's weight
+  {
+    nl::NeonCar ramp = NeonAt(22, 4.0f, 14.0f);
+    ramp.colour[0] = 0.01f;
+    ramp.colour[1] = 0.02f;
+    ramp.colour[2] = 0.09f;
+    const std::vector<nl::NeonCar> one = {ramp};
+    re::BuildInputs in = BaseInputs(nullptr, nullptr, &one);
+    re::BuildResult r;
+    re::Build(in, nullptr, &r);
+    const uint32_t points = CountGroup(r, re::kGroupNeon);
+    CHECK(points == 3);
+    const float t = (0.09f - 0.05f) / 0.05f;
+    const float weight = t * t * (3.0f - 2.0f * t);
+    float hue[3], strength = 0.0f;
+    ll::NeonHueStrength(ramp.colour, hue, &strength);
+    uint32_t checked = 0;
+    for (const re::Emitter& e : r.list) {
+      if (e.group != re::kGroupNeon) continue;
+      for (int k = 0; k < 3; ++k) {
+        CHECK(Near(e.light.color[k], double(hue[k]) * double(strength) * double(weight) * double(ll::kNeonIntensity) / double(points), 1e-5));
+      }
+      ++checked;
+    }
+    CHECK(checked == points);
+  }
   // too far: a rig light 150 m away is left out (counted), cars' lamps 150 m away are left out BEFORE the budgets take them (a car out of reach takes no slot)
   {
     const float far_pos[3] = {2.0f, 0.8f, 160.0f};
