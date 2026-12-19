@@ -6665,14 +6665,14 @@
  },
  "kb_steer_rise": {
   "type": "f64",
-  "default": "0.40",
+  "default": "0.20",
   "category": "MCLA/Input/Keyboard - driving",
   "help": "\"Keyboard steering: seconds from centre to full lock while a steering key is held (a tap is a small correction). Shorter = twitchier; 0 gives full lock immediately.\"",
   "traits": [
    "rex::Range{0.0, 2.0}"
   ],
   "comments": [
-   "// Keyboard steering is not a 0 / 100 % switch: full lock builds up while a key is held and returns to centre when it is let go (mouse_look_core.h StepSteer). The ramp",
+   "// Keyboard steering builds to full lock while a key is held and returns to centre when it is let go (mouse_look_core.h StepSteer). The ramp",
    "// maps onto the responsive range of the left stick's X axis (KeySteerScope, XamInputGetState wrapper)."
   ],
   "pp_depth": 0
