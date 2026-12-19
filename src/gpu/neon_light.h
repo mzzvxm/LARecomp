@@ -73,6 +73,12 @@ inline constexpr uint32_t kTubePoints = 4;
 
 inline constexpr bool PlausiblePtr(uint32_t p) { return p >= 0x10000u && p < 0xE0000000u; }
 
+// The guest skips all lamp updates for the locally hidden car. In cockpit the
+// renderer still needs its underglow to light nearby world surfaces.
+inline bool UpdateHiddenPlayerNeon(bool wanted, uint32_t car, uint32_t player, int rig, bool hidden, float intensity) {
+  return wanted && PlausiblePtr(car) && car == player && rig == 1 && hidden && std::isfinite(intensity) && intensity > 0.0f;
+}
+
 // ---------------------------------------------------------------------------
 // what the hook publishes
 // ---------------------------------------------------------------------------
