@@ -148,8 +148,10 @@ class Connections {
   using Handler = std::function<bool(Socket, uint32_t, Deadline, const Lease&)>;
   explicit Connections(Handler handler, size_t per_ip = 16,
                        std::chrono::milliseconds read_timeout = std::chrono::seconds(30),
-                       std::chrono::milliseconds reject_timeout = std::chrono::milliseconds(200))
-      : handler_(std::move(handler)), per_ip_(per_ip), read_timeout_(read_timeout), reject_timeout_(reject_timeout) {
+                       std::chrono::milliseconds reject_timeout = std::chrono::milliseconds(200),
+                       std::chrono::milliseconds queue_timeout = std::chrono::seconds(1))
+      : handler_(std::move(handler)), per_ip_(per_ip), read_timeout_(read_timeout),
+        reject_timeout_(reject_timeout), queue_timeout_(queue_timeout) {
     for (size_t i = 0; i < kWorkers; ++i) workers_.emplace_back([this] { Work(); });
     for (size_t i = 0; i < 4; ++i) reject_workers_.emplace_back([this] { DrainRejected(); });
     reaper_ = std::thread([this] { Reap(); });
@@ -224,7 +226,7 @@ class Connections {
         cv_.wait(lock, [this] { return stopping_ || !queue_.empty(); });
         continue;
       }
-      const auto expiry = queue_.front().queued + std::chrono::seconds(1);
+      const auto expiry = queue_.front().queued + queue_timeout_;
       if (Clock::now() < expiry) {
         cv_.wait_until(lock, expiry);
         continue;
@@ -298,6 +300,7 @@ class Connections {
   size_t per_ip_;
   std::chrono::milliseconds read_timeout_;
   std::chrono::milliseconds reject_timeout_;
+  std::chrono::milliseconds queue_timeout_;
   bool stopping_ = false;
 };
 
