@@ -147,6 +147,23 @@ inline bool ColourFollowsTwin(const float colour[3], const float cfg_rgb[3], flo
 
 inline float Brightest(const float colour[3]) { return std::max({colour[0], colour[1], colour[2], 0.0f}); }
 
+// The smooth weight of the neon floor over its stored brightest channel (`local_lights_sources.h` kNeonMinColour and
+// kNeonMinColourZero): 1 at and above `full`, 0 at and below `zero`, smoothstep between. The stored colour keeps the game's fade,
+// so the pool dims with the lift instead of snapping off at one stored value: the measured dim neon reads 6.45 codes of blue
+// excess at a stored 0.1164 and 4.05 at 0.0953, and extrapolates to nothing near 0.06. A light with weight 0 takes no budget and
+// no G-buffer; one above 0 is made with its colour times this weight.
+inline float NeonFloorWeight(const float colour[3], float full, float zero) {
+  const float brightest = Brightest(colour);
+  if (!(brightest > zero)) {
+    return 0.0f;
+  }
+  if (brightest >= full) {
+    return 1.0f;
+  }
+  const float t = std::clamp((brightest - zero) / (full - zero), 0.0f, 1.0f);
+  return t * t * (3.0f - 2.0f * t);
+}
+
 // Whether the neon has a reason to ask for the G-buffer's planes this frame: a car with its neon lit is in the table (`lit_car`) AND one of its lights can reach a pixel of the
 // picture (`light_seen`: local_lights_sources.h AnyNeonLightSeen, against the last frame's camera). Without that camera (`camera_known` false: the first frame, a pause or garage view, a cut) the
 // second condition cannot be tested and a lit car alone asks, as it always did. The planes are shared (every consumer has its own want: the reflections' and the others' stay whatever this says).
@@ -154,8 +171,8 @@ inline constexpr bool LitNow(bool lit_car, bool camera_known, bool light_seen) {
   return lit_car && (!camera_known || light_seen);
 }
 
-// The frames the pass keeps asking for the G-buffer's planes after the last frame with a lit neon car in reach (1 s at 60 FPS): the pulse's dark half (the colour passes under kMinColour twice a
-// cycle at a high flash rate) and a car passing in and out of view must not make and unmake the sidecar.
+// The frames the pass keeps asking for the G-buffer's planes after the last frame with a lit neon car in reach (1 s at 60 FPS): the pulse's dark part (the colour passes under the floor's zero end
+// twice a cycle at a high flash rate) and a car passing in and out of view must not make and unmake the sidecar.
 inline constexpr uint32_t kHoldFrames = 60;
 // The hold's next value: full while NEON LIGHT is on and a lit car is in the table, else counting down to 0 (0 at once when NEON LIGHT is off).
 inline constexpr uint32_t NextHold(bool neon_on, bool lit_now, uint32_t hold) {
@@ -364,7 +381,8 @@ class Table {
   bool AnyLit(float floor, std::chrono::milliseconds max_age = kMaxAge, Clock::time_point now = Clock::now()) const {
     std::lock_guard<std::mutex> guard(lock_);
     for (const Entry& e : entries_) {
-      if (e.used && now - e.at <= max_age && e.car.on && Brightest(e.car.colour) >= floor) {
+      // The floor's zero end is half its full end: `local_lights_sources.h` kNeonMinColourZero is 0.05 for kNeonMinColour 0.1.
+      if (e.used && now - e.at <= max_age && e.car.on && NeonFloorWeight(e.car.colour, floor, 0.5f * floor) > 0.0f) {
         return true;
       }
     }

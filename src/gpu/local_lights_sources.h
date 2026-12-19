@@ -178,9 +178,15 @@ inline constexpr float NeonReach(Tier t) { return t == Tier::kUltra ? 6.0f : (t 
 inline constexpr float kNeonFullColour = 32.0f;   // the game's colour magnitude that is a full strength neon (the console's colour target holds 31.875 a channel at most); the red neon passes it from a pulse of 0.85 at night (37.7 at the peak), so the top of its night pulse is flat at full strength: the approved look (VERIFY-1122 V22, neon_light_test RealColourChecks)
 inline constexpr float kNeonIntensity = 5.0f;     // the whole tube's radiant intensity at full strength and gain 1, in the street lamps' units (2.3 at 1 m, 0.4 at 3 m on a wall)
 inline constexpr float kNeonNearSq = 0.64f;       // the near radius squared (0.8 m: the volume's least lamp near radius): the pool is nearly flat inside it and the law has no spike under the tube
-// A neon whose game colour (its brightest channel) is below this adds nothing a picture could show (the dark half of a pulse at night: 0.1 / 32 x 5 = 0.016 of a street lamp's plateau at 1 m): it takes
-// no budget and no G-buffer. (The game's units: the brightest channel of the colour as read, before the hue and the strength.)
+// The neon floor is a smooth weight on the stored colour's brightest channel (`neon_light.h` NeonFloorWeight): 1 at and above
+// kNeonMinColour (today's floor), 0 at and below kNeonMinColourZero (0.05), smoothstep between. The measured dim neon's pool reads
+// 6.45 codes of blue excess at a stored 0.1164 and 4.05 at 0.0953, and extrapolates to nothing near 0.06; a cut at 0.1 made the
+// pool pop off as the body lifted or the pulse fell. A weight of 0 takes no budget and no G-buffer and counts as dim; a weight
+// above 0 is made with the stored colour times the weight, and at or above kNeonMinColour the light is made as before. The floor
+// reads the stored colour (the light's real strength), not the colour with the game's fade divided out. (The game's units: the
+// brightest channel of the colour as read, before the hue and the strength.)
 inline constexpr float kNeonMinColour = 0.1f;
+inline constexpr float kNeonMinColourZero = 0.05f;
 // The scale of the reach (mcla_gpu_neon_light_reach) is kept between these: the pictures' softer and stronger arms (0.8, 1.3) are inside.
 inline constexpr float kNeonReachScaleMin = 0.25f;
 inline constexpr float kNeonReachScaleMax = 2.0f;
@@ -599,6 +605,7 @@ inline void GatherNeonLights(const NeonSourceInputs& in, std::vector<Light>* out
     float distance;
     const nl::NeonCar* car;
     nl::Tube tube;
+    float weight;
   };
   std::vector<Placed> placed;
   for (const nl::NeonCar& car : *in.cars) {
@@ -607,7 +614,8 @@ inline void GatherNeonLights(const NeonSourceInputs& in, std::vector<Light>* out
       ++r.off;
       continue;
     }
-    if (!(nl::Brightest(car.colour) >= kNeonMinColour)) {
+    const float weight = nl::NeonFloorWeight(car.colour, kNeonMinColour, kNeonMinColourZero);
+    if (!(weight > 0.0f)) {
       ++r.dim;
       continue;
     }
@@ -622,7 +630,7 @@ inline void GatherNeonLights(const NeonSourceInputs& in, std::vector<Light>* out
       ++r.distant;
       continue;
     }
-    placed.push_back({distance, &car, tube});
+    placed.push_back({distance, &car, tube, weight});
   }
   std::sort(placed.begin(), placed.end(), [](const Placed& a, const Placed& b) {
     if (a.distance != b.distance) return a.distance < b.distance;
@@ -636,7 +644,16 @@ inline void GatherNeonLights(const NeonSourceInputs& in, std::vector<Light>* out
       continue;
     }
     tube_lights.clear();
-    MakeNeonTubeLights(*p.car, p.tube, budget.neon_points, in.tier, in.gain, &tube_lights, in.reach_scale, in.tuned);
+    nl::NeonCar weighted;
+    const nl::NeonCar* car = p.car;
+    if (p.weight != 1.0f) {
+      weighted = *p.car;
+      for (int k = 0; k < 3; ++k) {
+        weighted.colour[k] *= p.weight;
+      }
+      car = &weighted;
+    }
+    MakeNeonTubeLights(*car, p.tube, budget.neon_points, in.tier, in.gain, &tube_lights, in.reach_scale, in.tuned);
     if (in.can_be_seen && std::none_of(tube_lights.begin(), tube_lights.end(), [&](const Light& l) { return in.can_be_seen(l); })) {
       ++r.unseen;  // behind the camera or out of the picture: no budget for it, the next car may have it
       continue;
