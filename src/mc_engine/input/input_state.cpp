@@ -49,6 +49,7 @@
 
 #include "adaptive_triggers.h"
 #include "device_watch.h"
+#include "menu_mouse.h"
 #include "mc_engine/core/logging.h"
 #include "mc_engine/keyboard_native.h"
 #include "mc_engine/sdk_access.h"
@@ -390,8 +391,12 @@ void OnInput(rex::InputEvent& e) {
   }
 }
 
+std::atomic<int> g_capture_focus{-1};
+
 void OnFocus(bool gained) {
-  Core().OnFocus(gained, NowMs());
+  const bool effective = larecomp::MenuMouseCaptureFocus(gained);
+  if (larecomp::settings::input_test_camera_focus.Get()) g_capture_focus.store(effective ? 1 : 0);
+  Core().OnFocus(effective, NowMs());
   if (VerboseOpen()) MC_INFO("[input] ev focus {}", gained ? "got" : "lost");
 }
 
@@ -450,7 +455,16 @@ void NoteOverlayPad(bool connected, uint16_t buttons, float lx, float ly, float 
 
 void Tick() {
   Init();
-  if (g_attached.load(std::memory_order_relaxed)) return;
+  if (g_attached.load(std::memory_order_relaxed)) {
+    const bool test = larecomp::settings::input_test_camera_focus.Get();
+    if (!test && g_capture_focus.load(std::memory_order_relaxed) < 0) return;
+    auto* ui = larecomp::sdk::UI();
+    if (!ui) return;
+    const bool effective = larecomp::MenuMouseCaptureFocus(ui->IsFocused());
+    const int previous = g_capture_focus.exchange(test ? int(effective) : -1);
+    if (previous != int(effective)) Core().OnFocus(effective, NowMs(), /*initial=*/true);
+    return;
+  }
   rex::ui::IUISystem* ui = larecomp::sdk::UI();
   if (!ui || !ui->HasWindow()) return;
   // Layer 0 like the map's and the pointer's handlers: they never mark an event handled, and an overlay
@@ -458,7 +472,9 @@ void Tick() {
   if (g_attached.exchange(true)) return;
   larecomp::uievents::AddInputHandler(&OnInput);
   larecomp::uievents::AddFocusHandler(&OnFocus);
-  Core().OnFocus(ui->IsFocused(), NowMs(), /*initial=*/true);
+  const bool effective = larecomp::MenuMouseCaptureFocus(ui->IsFocused());
+  if (larecomp::settings::input_test_camera_focus.Get()) g_capture_focus.store(int(effective));
+  Core().OnFocus(effective, NowMs(), /*initial=*/true);
   const Snapshot s = Core().Get();
   MC_INFO("[input] state machine ready: window listener attached (focus {}); device {} glyphs {}; generation {}",
           ui->IsFocused() ? "yes" : "no", DeviceName(s.device), FamilyName(s.Family()), s.generation);
