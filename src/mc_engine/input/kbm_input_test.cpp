@@ -34,6 +34,39 @@ constexpr int kW = 0x57;      // VK_W
 constexpr int kEnter = 0x0D;  // VK_RETURN
 constexpr int kShift = 0x10;
 
+void TestSteerPressOrder() {
+    constexpr int a = 0x41, d = 0x44, left_arrow = 0x25;
+    const std::vector<int> left{a, left_arrow}, right{d};
+    KeyLatch k;
+    auto direction = [&] { return SteerDirection(k.Poll(), left, right); };
+    k.Down(a, false);
+    CHECK(direction() == -1);
+    k.Down(d, false);
+    CHECK(direction() == 1);
+    k.Down(a, true);  // auto-repeat is not a new press
+    CHECK(direction() == 1);
+    k.Up(d);
+    CHECK(direction() == -1);
+    k.Down(d, false);
+    k.Up(d);  // a new opposite tap between polls still wins for one poll
+    CHECK(direction() == 1);
+    CHECK(direction() == -1);
+    k.Down(left_arrow, false);
+    k.Down(d, false);
+    CHECK(direction() == 1);
+    k.Up(d);
+    CHECK(direction() == -1);
+    k.ReleaseAll();
+    k.Down(d, false); k.Up(d);
+    k.Down(a, false); k.Up(a);
+    CHECK(direction() == -1);  // last event wins when both arrive in one poll
+    CHECK(direction() == 0);
+    k.Down(a, false);
+    CHECK(SteerDirection(k.Poll(), left, left) == -1);  // same binding on both sides: left wins the tie
+    k.ReleaseAll();
+    CHECK(direction() == 0);
+}
+
 std::vector<int> Ids(const KeySnapshot& s) {
     std::vector<int> out;
     s.ForEach([&](int id) { out.push_back(id); });
@@ -302,6 +335,7 @@ void TestMouseGoesToGame() {
 }  // namespace
 
 int main() {
+    TestSteerPressOrder();
     TestHeldKeys();
     TestTapBetweenPolls();
     TestRepeatIsHeldButNotAPress();
