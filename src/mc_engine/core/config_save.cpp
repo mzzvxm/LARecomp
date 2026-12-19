@@ -268,7 +268,7 @@ bool RestoreCvarForPreset(std::string_view name, bool keep) {
   return RestoreHold(name, &SceneHold::preset, keep);
 }
 
-bool SaveCvarsToConfig(const std::filesystem::path& path, const HeldCvars& held) {
+bool SaveCvarsToConfig(const std::filesystem::path& path, const HeldCvars& held, CvarSaveExclusion exclude) {
   Edits edits;
   // Only cvars whose last writer was SetFlagByName: a menu, the settings panel,
   // the console. A value that came from the command line, the environment or the
@@ -291,6 +291,7 @@ bool SaveCvarsToConfig(const std::filesystem::path& path, const HeldCvars& held)
   gp::Preset custom_base = gp::Preset::kCustom;
   gp::Parse(gp::MigrateId(from), &custom_base);
   for (const std::string& name : larecomp::cvar::ListFlags()) {
+    if (exclude && exclude(name)) continue;
     // Detailed Logs temporarily overrides this SDK setting; keep the player's file value.
     if (name == "log_level" && larecomp::settings::detailed_logs.Get()) {
       continue;
@@ -331,6 +332,7 @@ bool SaveCvarsToConfig(const std::filesystem::path& path, const HeldCvars& held)
   }
   hold_lock.unlock();
   for (const auto& [name, value] : held) {
+    if (exclude && exclude(name)) continue;
     Put(edits, name, CvarTomlValue(name, value), false);
   }
   return Write(path, edits);
