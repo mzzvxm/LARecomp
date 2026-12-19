@@ -317,6 +317,37 @@ void TestPlans() {
     CHECK(!WantsPointer(true, true, true, false));
 }
 
+void TestClickOrDrag() {
+    ButtonGestures g;
+    g.Down(Button::Left, 100, 100);
+    CHECK(g.Holding());
+    CHECK(!g.Dragging());
+    g.Move(102, 101);
+    CHECK(!g.Dragging());
+    CHECK(g.Up(Button::Left) == GestureEnd::Click);
+    CHECK(!g.Holding());
+    CHECK(g.Up(Button::Left) == GestureEnd::None);
+
+    g.Down(Button::Right, 100, 100);
+    g.Move(104, 100);  // the threshold itself starts a drag
+    CHECK(g.Dragging());
+    g.Move(100, 100);  // returning to the press does not make it a click
+    CHECK(g.Up(Button::Right) == GestureEnd::Drag);
+    CHECK(!g.Dragging());
+
+    g.Down(Button::Left, 20, 30);
+    g.Down(Button::Right, 20, 30);
+    g.Move(23, 34);
+    CHECK(g.Dragging());
+    CHECK(g.Up(Button::Left) == GestureEnd::Drag);
+    CHECK(g.Dragging());
+    CHECK(g.Up(Button::Right) == GestureEnd::Drag);
+    g.Down(Button::Left, 0, 0);
+    g.Cancel();
+    CHECK(g.Up(Button::Left) == GestureEnd::None);
+    CHECK(!g.Dragging());
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------------
 void TestWheel() {
     WheelAccum w(120, 6);
@@ -1171,6 +1202,7 @@ int main() {
     TestLayout();
     TestZones();
     TestPlans();
+    TestClickOrDrag();
     TestWheel();
     TestPacer();
     TestWalk();
