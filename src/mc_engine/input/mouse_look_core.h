@@ -330,6 +330,15 @@ inline int16_t SteerToAxis(float v) {
   return static_cast<int16_t>(a);
 }
 
+// The game's steering response starts around 20% stick deflection. Map the
+// keyboard ramp onto the responsive range so short taps are not lost there.
+inline int16_t KeyboardSteerToAxis(float v) {
+  if (v == 0.0f) return 0;
+  constexpr float kSteeringDeadZone = 0.20f;
+  const float ramp = std::min(std::fabs(v), 1.0f);
+  return SteerToAxis(std::copysign(kSteeringDeadZone + (1.0f - kSteeringDeadZone) * ramp, v));
+}
+
 // The key steering and the pad's stick on the same axis: the larger magnitude wins (the game's own rule for two sources of one output).
 inline int16_t MergeAxis(int16_t stick, int16_t key) {
   const int s = stick < 0 ? -int(stick) : int(stick);

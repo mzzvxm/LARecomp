@@ -551,6 +551,18 @@ void TestSteerAxis() {
     CHECK(SteerToAxis(0.5f) == 16384 || SteerToAxis(0.5f) == 16383);
     CHECK(SteerToAxis(5.0f) == 32767 && SteerToAxis(-5.0f) == -32767);  // clamped
 
+    // A short keyboard correction must clear the game's steering dead zone;
+    // the normal stick converter stays linear for camera drag.
+    SteerParams params;
+    const float one_poll = StepSteer(0.0f, 1, 1.0f / 240.0f, params);
+    CHECK(KeyboardSteerToAxis(0.0f) == 0);
+    CHECK(KeyboardSteerToAxis(one_poll) > 6554);
+    CHECK(KeyboardSteerToAxis(-one_poll) < -6554);
+    CHECK(std::abs(int(KeyboardSteerToAxis(0.5f)) - 19660) <= 1);
+    CHECK(KeyboardSteerToAxis(1.0f) == 32767);
+    CHECK(KeyboardSteerToAxis(-1.0f) == -32767);
+    CHECK(KeyboardSteerToAxis(5.0f) == 32767 && KeyboardSteerToAxis(-5.0f) == -32767);
+
     // Key and stick on one axis: the larger magnitude wins, a tie is the stick's.
     CHECK(MergeAxis(0, 16000) == 16000);
     CHECK(MergeAxis(0, -16000) == -16000);
