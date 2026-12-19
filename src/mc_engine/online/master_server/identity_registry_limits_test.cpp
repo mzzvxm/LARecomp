@@ -1,6 +1,7 @@
 // Standalone, from this folder: clang++ -std=c++20 identity_registry_limits_test.cpp
 // identity_registry.cpp ../../../../thirdparty/monocypher/monocypher.c -o identity_registry_limits_test
 #include "identity_display.h"
+#include "identity_key_file.h"
 #include "identity_registry.h"
 
 #include <chrono>
@@ -77,6 +78,26 @@ int main() {
     fs::remove(dir / "identity_db.txt.tmp");
     check(fs::exists(dir / "identity_master.key.bak"), "signing key has a backup");
 #ifndef _WIN32
+    struct stat other_owner{};
+    other_owner.st_mode = S_IFREG | 0600;
+    other_owner.st_uid = geteuid() == 0 ? 1 : 0;
+    const char* owner_problem = id::KeyFileProblem(other_owner);
+    check(owner_problem && std::string(owner_problem) == "owned by another user",
+          "explain a key owned by another user");
+    if (geteuid() == 0) {
+        std::puts("checking signing key with another owner");
+        const fs::path owner_dir = dir / "other-owner";
+        fs::create_directories(owner_dir);
+        const fs::path other_key = owner_dir / "identity_master.key";
+        fs::copy_file(dir / "identity_master.key", other_key);
+        const bool changed_owner = chown(other_key.c_str(), 1, static_cast<gid_t>(-1)) == 0;
+        id::RegistryConfig owner_config = config;
+        owner_config.dir = owner_dir.string() + "/";
+        id::Registry owner_registry;
+        check(changed_owner && !owner_registry.Open(owner_config, &error) &&
+                  error.find("owned by another user") != std::string::npos,
+              "reject a signing key owned by another user");
+    }
     struct stat primary{}, backup{};
     check(stat((dir / "identity_master.key").c_str(), &primary) == 0 &&
               stat((dir / "identity_master.key.bak").c_str(), &backup) == 0 &&

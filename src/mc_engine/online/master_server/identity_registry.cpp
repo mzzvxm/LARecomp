@@ -1,5 +1,6 @@
 #include "identity_registry.h"
 #include "identity_display.h"
+#include "identity_key_file.h"
 #include "../log_address.h"
 #include "../durable_file.h"
 
@@ -24,15 +25,6 @@ constexpr int kRequestsPerIpPerMinute = 30;
 constexpr int kRecoverPerIpPerHour = 10;
 constexpr int kRecoverPerNickPerHour = 5;
 constexpr int kRegistrationsPerIpPerDay = 3;
-
-#ifndef _WIN32
-const char* KeyFileProblem(const struct stat& info) {
-    if (S_ISLNK(info.st_mode)) return "symbolic link";
-    if (!S_ISREG(info.st_mode)) return "not a regular file";
-    if (info.st_uid != geteuid()) return "owned by another user";
-    return nullptr;
-}
-#endif
 
 std::string Field(const std::map<std::string, std::string>& f, const char* k) {
     auto it = f.find(k);
