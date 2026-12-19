@@ -25,6 +25,10 @@ namespace {
 namespace pf = larecomp::profiles;
 namespace gp = mcla::gpu::gfx_preset;
 
+bool IsLaunchOnlyModSwitch(std::string_view name) {
+  return name == "play_without_mods" || name == "larecomp.play_without_mods";
+}
+
 bool IsDigits(std::string_view s) {
   return !s.empty() && std::all_of(s.begin(), s.end(),
                                    [](unsigned char c) { return std::isdigit(c) != 0; });
@@ -292,7 +296,7 @@ bool SaveCvarsToConfig(const std::filesystem::path& path, const HeldCvars& held,
   gp::Parse(gp::MigrateId(from), &custom_base);
   for (const std::string& name : larecomp::cvar::ListFlags()) {
     if (exclude && exclude(name)) continue;
-    if (name == "play_without_mods") continue;
+    if (IsLaunchOnlyModSwitch(name)) continue;
     // Detailed Logs temporarily overrides this SDK setting; keep the player's file value.
     if (name == "log_level" && larecomp::settings::detailed_logs.Get()) {
       continue;
@@ -334,6 +338,7 @@ bool SaveCvarsToConfig(const std::filesystem::path& path, const HeldCvars& held,
   hold_lock.unlock();
   for (const auto& [name, value] : held) {
     if (exclude && exclude(name)) continue;
+    if (IsLaunchOnlyModSwitch(name)) continue;
     Put(edits, name, CvarTomlValue(name, value), false);
   }
   return Write(path, edits);
@@ -342,6 +347,7 @@ bool SaveCvarsToConfig(const std::filesystem::path& path, const HeldCvars& held,
 bool SaveHeldCvarsToConfig(const std::filesystem::path& path, const HeldCvars& held) {
   Edits edits;
   for (const auto& [name, value] : held) {
+    if (IsLaunchOnlyModSwitch(name)) continue;
     Put(edits, name, CvarTomlValue(name, value), false);
   }
   return Write(path, edits);
