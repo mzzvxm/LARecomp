@@ -7,6 +7,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -28,10 +29,12 @@ namespace larecomp::online::http {
 #if defined(_WIN32)
 using Socket = SOCKET;
 inline void Close(Socket s) { closesocket(s); }
+inline void ShutdownWrite(Socket s) { shutdown(s, SD_SEND); }
 inline bool Nonblocking(Socket s) { u_long mode = 1; return ioctlsocket(s, FIONBIO, &mode) == 0; }
 #else
 using Socket = int;
 inline void Close(Socket s) { close(s); }
+inline void ShutdownWrite(Socket s) { shutdown(s, SHUT_WR); }
 inline bool Nonblocking(Socket s) {
   const int flags = fcntl(s, F_GETFL, 0);
   return flags >= 0 && fcntl(s, F_SETFL, flags | O_NONBLOCK) == 0;
@@ -97,13 +100,46 @@ inline bool SendProgress(Socket s, const char* data, size_t size, Deadline absol
   return true;
 }
 
-// The limit counts queued and active sockets, including slow downloads.
+inline void Reject(Socket socket) {
+  if (!Nonblocking(socket)) return;
+  constexpr char reply[] = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+  const auto deadline = Clock::now() + std::chrono::milliseconds(200);
+  if (!Send(socket, reply, sizeof(reply) - 1, deadline)) return;
+  // Half-close first so clients can finish sending and read the short reply
+  // before the socket is closed. Bound the drain even if they keep sending.
+  ShutdownWrite(socket);
+  char discard[4096];
+  while (Ready(socket, false, deadline))
+    if (recv(socket, discard, sizeof(discard), 0) <= 0) break;
+}
+
+struct ConnectionCounts {
+  std::mutex mutex;
+  std::map<uint32_t, size_t> ips;
+  size_t total = 0;
+};
+
+struct ConnectionLease {
+  std::shared_ptr<ConnectionCounts> counts;
+  uint32_t ip;
+  ~ConnectionLease() {
+    std::lock_guard<std::mutex> lock(counts->mutex);
+    if (--counts->ips[ip] == 0) counts->ips.erase(ip);
+    --counts->total;
+  }
+};
+
+// The limit counts queued and active sockets, including detached downloads.
 class Connections {
  public:
   // Returning true transfers ownership of the socket to the handler.
-  using Handler = std::function<bool(Socket, uint32_t, Deadline)>;
-  explicit Connections(Handler handler) : handler_(std::move(handler)) {
+  using Lease = std::shared_ptr<ConnectionLease>;
+  using Handler = std::function<bool(Socket, uint32_t, Deadline, const Lease&)>;
+  explicit Connections(Handler handler, size_t per_ip = 16,
+                       std::chrono::milliseconds read_timeout = std::chrono::seconds(30))
+      : handler_(std::move(handler)), per_ip_(per_ip), read_timeout_(read_timeout) {
     for (size_t i = 0; i < kWorkers; ++i) workers_.emplace_back([this] { Work(); });
+    reaper_ = std::thread([this] { Reap(); });
   }
   ~Connections() {
     {
@@ -112,28 +148,53 @@ class Connections {
     }
     cv_.notify_all();
     for (auto& worker : workers_) worker.join();
+    reaper_.join();
   }
   Connections(const Connections&) = delete;
   Connections& operator=(const Connections&) = delete;
 
   bool Add(Socket socket, uint32_t ip) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (stopping_ || total_ == kMaxConnections || counts_[ip] >= kPerIp || !Nonblocking(socket)) {
-      if (counts_[ip] == 0) counts_.erase(ip);
-      return false;
+    if (stopping_ || !Nonblocking(socket)) return false;
+    {
+      std::lock_guard<std::mutex> counts_lock(counts_->mutex);
+      const auto it = counts_->ips.find(ip);
+      if (counts_->total >= kMaxConnections || (it != counts_->ips.end() && it->second >= per_ip_)) return false;
+      ++counts_->ips[ip];
+      ++counts_->total;
     }
-    ++counts_[ip];
-    ++total_;
-    queue_.push_back({socket, ip, Clock::now() + std::chrono::seconds(10)});
-    cv_.notify_one();
+    Lease lease(new ConnectionLease{counts_, ip});
+    queue_.push_back({socket, ip, Clock::now(), std::move(lease)});
+    cv_.notify_all();
     return true;
   }
 
  private:
-  struct Item { Socket socket; uint32_t ip; Deadline deadline; };
+  struct Item { Socket socket; uint32_t ip; Deadline queued; Lease lease; };
   static constexpr size_t kWorkers = 8;
   static constexpr size_t kMaxConnections = 32;
-  static constexpr size_t kPerIp = 4;
+
+  void Reap() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    while (!stopping_) {
+      if (queue_.empty()) {
+        cv_.wait(lock, [this] { return stopping_ || !queue_.empty(); });
+        continue;
+      }
+      const auto expiry = queue_.front().queued + std::chrono::seconds(1);
+      if (Clock::now() < expiry) {
+        cv_.wait_until(lock, expiry);
+        continue;
+      }
+      Item expired = std::move(queue_.front());
+      queue_.pop_front();
+      lock.unlock();
+      Reject(expired.socket);
+      Close(expired.socket);
+      expired.lease.reset();
+      lock.lock();
+    }
+  }
 
   void Work() {
     for (;;) {
@@ -146,22 +207,19 @@ class Connections {
         queue_.pop_front();
       }
       bool transferred = false;
-      try { transferred = handler_(item.socket, item.ip, item.deadline); } catch (...) {}
+      try { transferred = handler_(item.socket, item.ip, Clock::now() + read_timeout_, item.lease); } catch (...) {}
       if (!transferred) Close(item.socket);
-      {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (--counts_[item.ip] == 0) counts_.erase(item.ip);
-        --total_;
-      }
     }
   }
   Handler handler_;
   std::mutex mutex_;
   std::condition_variable cv_;
   std::deque<Item> queue_;
-  std::map<uint32_t, size_t> counts_;
+  std::shared_ptr<ConnectionCounts> counts_ = std::make_shared<ConnectionCounts>();
   std::vector<std::thread> workers_;
-  size_t total_ = 0;
+  std::thread reaper_;
+  size_t per_ip_;
+  std::chrono::milliseconds read_timeout_;
   bool stopping_ = false;
 };
 

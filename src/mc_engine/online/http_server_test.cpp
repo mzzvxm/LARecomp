@@ -6,7 +6,9 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -48,13 +50,73 @@ static bool Send(Socket s, const std::string& bytes) {
 }
 
 static std::string Read(Socket s, int seconds) {
-  fd_set fds;
-  FD_ZERO(&fds); FD_SET(s, &fds);
-  timeval tv{seconds, 0};
-  if (select(static_cast<int>(s + 1), &fds, nullptr, nullptr, &tv) <= 0) return {};
-  char data[1024];
-  const int n = recv(s, data, sizeof(data), 0);
-  return n > 0 ? std::string(data, n) : std::string();
+  namespace http = larecomp::online::http;
+  std::string result;
+  const auto deadline = http::Clock::now() + std::chrono::seconds(seconds);
+  while (result.find("\r\n\r\n") == std::string::npos && http::Ready(s, false, deadline)) {
+    char data[1024];
+    const int n = recv(s, data, sizeof(data), 0);
+    if (n <= 0) break;
+    result.append(data, n);
+  }
+  return result;
+}
+
+static bool QueueCheck(bool check_deadline) {
+  namespace http = larecomp::online::http;
+  Socket listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in local{}; local.sin_family = AF_INET; local.sin_addr.s_addr = htonl(0x7f000001);
+  if (listener == kInvalid || bind(listener, reinterpret_cast<sockaddr*>(&local), sizeof(local)) != 0 ||
+      listen(listener, 16) != 0) return false;
+  socklen_t len = sizeof(local);
+  if (getsockname(listener, reinterpret_cast<sockaddr*>(&local), &len) != 0) return false;
+  std::atomic<int> entered{0};
+  std::atomic<int64_t> remaining_ms{0};
+  std::mutex gate_mutex;
+  std::condition_variable gate_cv;
+  bool release = false;
+  std::vector<Socket> clients;
+  bool ok = true;
+  {
+    http::Connections pool([&](Socket, uint32_t, http::Deadline deadline, const http::Connections::Lease&) {
+      const int index = entered.fetch_add(1);
+      if (index < 8) {
+        std::unique_lock<std::mutex> lock(gate_mutex);
+        gate_cv.wait_for(lock, std::chrono::seconds(5), [&] { return release; });
+      } else {
+        remaining_ms = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - http::Clock::now()).count();
+      }
+      return false;
+    }, 16, std::chrono::milliseconds(1000));
+    for (int i = 0; i < 9; ++i) {
+      Socket client = Connect(ntohs(local.sin_port));
+      Socket accepted = client != kInvalid ? accept(listener, nullptr, nullptr) : kInvalid;
+      if (client == kInvalid || accepted == kInvalid || !pool.Add(accepted, 1)) { ok = false; break; }
+      clients.push_back(client);
+      if (i == 7) {
+        const auto end = http::Clock::now() + std::chrono::seconds(2);
+        while (entered.load() < 8 && http::Clock::now() < end)
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        ok = ok && entered.load() == 8;
+      }
+    }
+    if (ok && check_deadline) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(500));
+      { std::lock_guard<std::mutex> lock(gate_mutex); release = true; }
+      gate_cv.notify_all();
+      const auto end = http::Clock::now() + std::chrono::seconds(2);
+      while (remaining_ms.load() == 0 && http::Clock::now() < end)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      ok = entered.load() == 9 && remaining_ms.load() >= 900;
+    } else if (ok) {
+      ok = Read(clients.back(), 3).find(" 503 ") != std::string::npos;
+    }
+    { std::lock_guard<std::mutex> lock(gate_mutex); release = true; }
+    gate_cv.notify_all();
+  }
+  for (Socket s : clients) Close(s);
+  Close(listener);
+  return ok;
 }
 
 int main() {
@@ -67,6 +129,10 @@ int main() {
   auto check = [&](bool ok, const char* name) {
     if (!ok) { std::printf("FAIL: %s\n", name); ++failures; }
   };
+  check(rmr::net::kServerReadTimeoutMs > rmr::net::kIoTimeoutMs,
+        "server read deadline exceeds the game client timeout");
+  check(QueueCheck(true), "read deadline starts when a worker takes the connection");
+  check(QueueCheck(false), "a connection left in the queue receives HTTP 503");
   Socket probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(0x7f000001);
   if (probe == kInvalid || bind(probe, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0) return 1;
@@ -81,7 +147,7 @@ int main() {
     rmr::net::Serve(port, [&](const auto& request, auto& response) {
       ++handled;
       response.body = request.body;
-    }, stop, &error, 0x7f000001);
+    }, stop, &error, 0x7f000001, 4, 3000);
   });
   Socket slow = kInvalid;
   for (int i = 0; i < 100 && slow == kInvalid; ++i) {
@@ -142,20 +208,34 @@ int main() {
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
     const auto reply = rmr::net::Post("127.0.0.1", port, "/", {}, 1000, 1000);
-    check(open.size() == 4 && !reply.transport_ok, "per-IP cap rejects a fifth open connection");
+    if (!(reply.transport_ok && reply.status == 503))
+      std::printf("cap reply: open=%zu transport=%d status=%d error=%s\n", open.size(),
+                  reply.transport_ok, reply.status, reply.error.c_str());
+    check(open.size() == 4 && reply.transport_ok && reply.status == 503,
+          "configured per-IP cap rejects a fifth open connection with HTTP 503");
     for (Socket s : open) Close(s);
+  }
+  {
+    bool released = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!released && std::chrono::steady_clock::now() < deadline) {
+      const auto reply = rmr::net::Post("127.0.0.1", port, "/", {}, 500, 500);
+      released = reply.transport_ok && reply.status == 200;
+      if (!released) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    check(released, "closed connections release their per-IP slots");
   }
   {
     Socket s = Connect(port);
     Send(s, "GET / HTTP/1.1\r\nX: ");
     const auto start = std::chrono::steady_clock::now();
     for (int i = 0; i < 4; ++i) {
-      std::this_thread::sleep_for(std::chrono::seconds(2));
+      std::this_thread::sleep_for(std::chrono::milliseconds(500));
       Send(s, "x");
     }
     const std::string reply = Read(s, 5);
     const auto elapsed = std::chrono::steady_clock::now() - start;
-    check(elapsed < std::chrono::seconds(13) && reply.find(" 400 ") != std::string::npos,
+    check(elapsed < std::chrono::seconds(5) && reply.find(" 400 ") != std::string::npos,
           "total read deadline expires despite trickle");
     Close(s);
   }
