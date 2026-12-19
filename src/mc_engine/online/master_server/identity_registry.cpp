@@ -42,14 +42,18 @@ bool Zero(const uint8_t (&k)[32]) {
 }
 
 std::vector<std::string> SplitTabs(const std::string& line) {
-    std::vector<std::string> out;
-    size_t pos = 0;
-    for (;;) {
-        const size_t t = line.find('\t', pos);
-        out.push_back(line.substr(pos, t == std::string::npos ? std::string::npos : t - pos));
-        if (t == std::string::npos) break;
-        pos = t + 1;
+    const size_t first = line.find('\t');
+    if (first == std::string::npos) return {};
+    std::vector<std::string> out(8);
+    out[0] = line.substr(0, first);
+    size_t end = line.size();
+    for (size_t i = 7; i >= 2; --i) {
+        const size_t t = line.rfind('\t', end == 0 ? 0 : end - 1);
+        if (t == std::string::npos || t <= first) return {};
+        out[i] = line.substr(t + 1, end - t - 1);
+        end = t;
     }
+    out[1] = line.substr(first + 1, end - first - 1);
     return out;
 }
 
