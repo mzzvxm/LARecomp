@@ -176,6 +176,10 @@ struct CaptureStatus {
 };
 CaptureStatus CaptureGetStatus();
 
+// Require a native camera rig on every captured frame; -1 clears the guard.
+// Arming while a take is already active is refused.
+bool CaptureRequireCameraRig(int rig);
+
 // ---------------------------------------------------------------------------------------------------------------- fixed step
 
 // The step the engine timer is to be given every update, in the game's own ticks (49.875 MHz), or 0 when none is set: the
