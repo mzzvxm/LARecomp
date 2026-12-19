@@ -35,6 +35,50 @@
 
 namespace mcla::gpu::car_frame_rules {
 
+// The contact under-car term needs the player's stencil ID but does not need
+// the car's meshes. Keep that request cheaper than a full CarFrame collection.
+enum class CollectionMode : uint8_t { kNone, kPlayerIdentity, kGeometry };
+
+constexpr CollectionMode MergeCollectionMode(CollectionMode current, CollectionMode requested) {
+  return static_cast<uint8_t>(current) >= static_cast<uint8_t>(requested) ? current : requested;
+}
+
+constexpr bool CollectGeometry(CollectionMode mode) { return mode == CollectionMode::kGeometry; }
+
+constexpr uint32_t PlayerDepthTag(bool identity_valid, uint32_t player_id) {
+  return identity_valid && player_id > 0u && player_id < car_dump::kIdSlots ? player_id : 0u;
+}
+
+// The depth resolve may run before this frame's player draw updates the tracker.
+// Until it does, the last confirmed stencil ID is still the best identity for
+// the player's car in this frame.
+constexpr uint32_t PlayerDepthId(uint32_t current_id, uint32_t previous_id) {
+  if (current_id > 0u && current_id < car_dump::kIdSlots) {
+    return current_id;
+  }
+  return previous_id > 0u && previous_id < car_dump::kIdSlots ? previous_id : 0u;
+}
+
+constexpr uint32_t StencilIdBit(uint32_t stencil_id) {
+  return stencil_id > 0u && stencil_id < car_dump::kIdSlots ? 1u << stencil_id : 0u;
+}
+
+// The xTestRimBlur shader pair draws the player's four wheel-blur proxies with
+// independent stencil IDs. They must be marked with the body so the traffic
+// under-car term does not mistake them for another car.
+constexpr uint32_t AddPlayerWheelProxyStencilId(uint32_t mask, uint32_t stencil_id, car_dump::ProxyWhy why) {
+  constexpr uint32_t kValidStencilMask = (1u << car_dump::kIdSlots) - 2u;
+  if (why == car_dump::ProxyWhy::kShader) {
+    mask |= StencilIdBit(stencil_id);
+  }
+  return mask & kValidStencilMask;
+}
+
+constexpr uint32_t PlayerDepthStencilMask(uint32_t player_id, uint32_t proxy_mask) {
+  constexpr uint32_t kValidStencilMask = (1u << car_dump::kIdSlots) - 2u;
+  return (StencilIdBit(player_id) | proxy_mask) & kValidStencilMask;
+}
+
 // ---------------------------------------------------------------------------
 // the mesh key
 // ---------------------------------------------------------------------------

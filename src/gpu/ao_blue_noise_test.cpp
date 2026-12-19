@@ -267,7 +267,10 @@ void CheckSources(const std::string& dir) {
   Check(has(common, "float AoSpatialNoise1(int2 pixel)") && has(common, "return BlueNoiseTileAt(pixel.x, pixel.y, 0u);"), "ao_common.hlsli: the contact march reads channel 0");
   Check(count(main_ps, "const float2 spatial = AoSpatialNoise(pixel);") == 2 && !has(main_ps, "AoNoise("),
         "ao_main_ps.hlsl: both variants (the plain pass and the bounce light's) take the pixel's noise from AoSpatialNoise");
-  Check(has(contact, "frac(AoSpatialNoise1(pixel) + frame * 0.75487766624669f)") && !has(contact, "AoNoise("), "ao_contact_ps.hlsl: the march's start offset takes the tile as well");
+  Check(has(contact, "const float spatial_noise = AoSpatialNoise1(pixel);") &&
+            has(contact, "const float noise = frac(spatial_noise + frame * 0.75487766624669f);") &&
+            has(contact, "footprint_unit, spatial_noise)") && !has(contact, "AoNoise("),
+        "ao_contact_ps.hlsl: under-car probes use stable tile noise while the march's start offset advances with the frame");
   Check(has(contact, "(g_push.slots2.y & ~kAoNoiseBlueFlag) != 0u"), "ao_contact_ps.hlsl: the flag in slots2.y does not count as 'a temporal upscaler runs'");
   Check(has(cpp, "larecomp::settings::mcla_gpu_ao_blue_noise.Get()"), "ao.cpp reads mcla_gpu_ao_blue_noise");
   Check(has(cpp, "ao_stable::NoiseCode(scene_noise::NoiseIndex(frame_), larecomp::settings::mcla_gpu_ao_stable.Get(), use_blue_noise)"), "ao.cpp: the main pass's noise code carries the flag");

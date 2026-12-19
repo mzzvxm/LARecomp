@@ -379,6 +379,7 @@
 
 #include "ao_gbuffer.h"
 #include "ao_push.h"
+#include "ao_rate_rules.h"
 #include "car_body_shadow.h"
 #include "contact_trace_bend.h"
 #include "ao_size.h"
@@ -842,10 +843,11 @@ class AmbientOcclusion {
     float fade_end = 80.0f;
     float mask_gain = 2.0f;        // the mask's stored value times this is the sun's visibility
     float under_vehicle = 0.0f;    // how strongly the ground under a car is shadowed (contact_trace.h), 0 = off
+    float under_vehicle_stand_aside = 0.0f;  // stable traffic radius plus the player's full zero-weight fade margin
     bool indoor = false;           // the garage key light has no outdoor mask
     bool fast = true;              // mcla_gpu_contact_shadows_fast: the adaptive step count and the filter in the apply pass
     bool car_map_view = false;     // mcla_gpu_contact_shadows_view 5: the contact image holds the car's shadow map's term alone (the apply shows it as view 9)
-    bool diagnostic_car_map = false;  // views 8 to 14 need the diagnostic shader variant
+    bool diagnostic_car_map = false;  // views 8 to 15 need the diagnostic shader variant
     bool rt_view = false;          // mcla_gpu_contact_shadows_view 7: ... the ray traced sun term alone (car_rt_ao.h)
     uint32_t light_chroma = 0;     // the ambient's and the sun's colours for the apply (contact_trace.h PackChroma; 0 = none planned: the apply takes grey)
   };
@@ -935,6 +937,9 @@ class AmbientOcclusion {
     bool ContactFilterInApply() const { return !contact_bend && !contact_history && ao_size::ContactFilterInApply(contact.fast, SizeChoice()); }
     // The contact shadows have images and a depth of their own (the full size ones) beside a half size trace.
     bool SplitContact() const { return contact.mode != Mode::kOff && contact_full; }
+    bool SeparateContactDepth() const {
+      return ao_rate::SeparateContactDepth(rotating, contact.mode != Mode::kOff, contact_full);
+    }
     // The bounce light's colour chain takes one sample of the colour target's MSAA samples (per pixel of a 2x2 block), not all.
     bool OneSampleColour() const { return gi.on && by_height && gi.half_above; }
     ao_size::Choice SizeChoice() const {
@@ -972,7 +977,7 @@ class AmbientOcclusion {
   // Decides what they do in this frame: the setting, the sun's elevation and the wetness gates from
   // the light constants and the wetness the frame's draws carried before the trigger (the same
   // light the occlusion uses), the ray's length, the steps, the fades. Logs a change of state once.
-  void PlanContact(Plan* plan);
+  void PlanContact(Plan* plan, bool can_tag_player_depth);
   // The ray march into raw_ and its filter (one pass of the denoise shader's contact mode) into
   // denoised_, after the occlusion's own passes have finished with both. Returns the result with its
   // stage and sampling. With mcla_gpu_contact_shadows_fast and the passes at the picture's
@@ -980,7 +985,8 @@ class AmbientOcclusion {
   // pass filters it (its flag bit 25). `mask_slot` is the game's sun shadow mask (FindMaskSlot, kNoSlot without it): the
   // march skips the pixels under it that the apply cannot use (the apply is given the same slot).
   mc::cinematic::capture::visual::ContactSource<HostImage> RecordContact(
-      plume::RenderCommandList* list, const Plan& plan, const Push& base, uint32_t mask_slot, uint32_t body_shadow_slot);
+      plume::RenderCommandList* list, const Plan& plan, const Push& base, uint32_t mask_slot, uint32_t body_shadow_slot,
+      bool player_depth_tagged);
   // per-frame noise filtering: the contact image's own history (Plan::contact_history): the occlusion's temporal pass (hlsl/ao_temporal_ps.hlsl, flag kContactHistoryFlag: no wide blur where the history does
   // not hold) over `filtered` (the contact filter's result, plain visibilities), reprojected by the depth and the camera's motion into the last frame's result. Returns the image,
   // which the apply reads in place of the filter's image. The decision, which images and why a frame has no history are ChooseContactHistory's.
@@ -1064,7 +1070,7 @@ class AmbientOcclusion {
   plume::RenderPipeline* MainPipeline(bool fewer);
   plume::RenderPipeline* MainGiPipeline(const GiPlan& gi);
   std::unique_ptr<plume::RenderPipeline> MakePipeline(uint32_t variant);
-  // The contact march's shader, made when it was not at the start (the contact shadows were off). Render thread.
+  // The contact march's shader, normally prepared at startup and retried here if that optional step failed.
   bool EnsureContactShader();
   bool EnsureContactDiagnosticShader();
   // The pipeline variants the groups of `needs` use, in the order they are made (the likeliest first).
@@ -1452,6 +1458,8 @@ class AmbientOcclusion {
   // the linear depth (R32_FLOAT, the vehicle bit too) that their march and filter read, the march's image and the filter pass's.
   HostImage contact_raw_;
   HostImage contact_dn_;
+  HostImage contact_depth_;
+  HostImage contact_normal_;
   // per-frame noise filtering: the contact image's history (visibility, linear depth; R16G16_FLOAT at the contact image's size), two images that take turns, and what the next frame needs to know of it.
   struct ContactHistory {
     uint32_t cabin_source_mode = 0;

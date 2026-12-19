@@ -4,10 +4,10 @@
 // ===========================================================================
 // The renderer's own screen passes that the graphics settings switch (ambient occlusion, sun shafts,
 // bounce light) make a dozen pipelines each, the contact composition and the car self-reflections' history pass two, and a pipeline
-// is a driver compile of 20 to 150 ms. They are made ahead of use (host_precache.h) -- but only the
-// ones the settings in force will use: a pass that is off at the start is not compiled for nothing on a
-// weak PC, and one that is switched on later is made in the background before its first frame
-// (HostPrecache::AddLive), so neither the first frame of play nor a switch of the setting waits for a
+// is a driver compile of 20 to 150 ms. They are made ahead of use (host_precache.h). The contact
+// pipeline group is prepared even while its terms are off, so a visible row change does not leave its
+// first frames without the effect. Other passes that are off at the start are made in the background
+// before their first frame (HostPrecache::AddLive), so neither first play nor a later switch waits for a
 // compile.
 //
 // This file is the rule that says what is on, as pure inline functions that include nothing of Plume or
@@ -262,6 +262,19 @@ inline AmbientNeeds Ambient(Level occlusion, Level contact, Level bounce, bool c
   needs.contact = cs;
   needs.bounce = ao && bounce != Level::kOff;  // it needs the occlusion's images
   return needs;
+}
+
+// The contact rows can turn the pass on live. Prepare its depth, denoise,
+// temporal, apply and contact pipelines during startup so that activation does
+// not leave several frames with the term silently absent.
+inline AmbientNeeds ContactWarmup(Level occlusion) {
+  // Match the AO level already selected at startup. Contact can be switched on
+  // live, and its depth, apply and denoise variants share choices with AO.
+  return Ambient(occlusion, Level::kHigh, Level::kOff, false);
+}
+
+inline bool ContactWarmupWanted(Level contact, bool shader_ready) {
+  return contact == Level::kOff && shader_ready;
 }
 
 }  // namespace mcla::gpu::host_plan

@@ -134,6 +134,7 @@ struct Draw {
 // The frame so far. Complete at the history trigger (every car draw of a frame comes before it); cleared at the guest present.
 struct Frame {
   bool valid = false;             // the player's car was found in this frame
+  bool player_id_valid = false;   // the player's stencil ID was confirmed, even if no mesh collection was requested
   uint64_t guest_frame = 0;
   uint32_t player_id = 0;         // its stencil ID
   temporal::Mat4 player_world;    // its body's gWorld (the vehicle's root; row 3 = its position in the world)
@@ -245,9 +246,16 @@ class CarFrame {
   void Initialize(GuestMemory& memory);
   void Shutdown();
 
-  // A user wants the frames: call it in every frame it needs one (any time in the frame); a request in frame N makes frame N+1
-  // collect. Nobody asks: the per-draw call is one flag read.
-  void Request() { requested_ = true; }
+  // A user wants the frames: call it in every frame it needs one. A request
+  // before BeginFrame collects that frame; one made later starts the next.
+  // Nobody asks: the per-draw call is one flag read.
+  void Request() {
+    requested_ = car_frame_rules::MergeCollectionMode(requested_, car_frame_rules::CollectionMode::kGeometry);
+  }
+  // Collect only the player's per-frame stencil ID, without mesh inspection or listeners.
+  void RequestPlayerIdentity() {
+    requested_ = car_frame_rules::MergeCollectionMode(requested_, car_frame_rules::CollectionMode::kPlayerIdentity);
+  }
   void RequestStencilCentres() { Request(); stencil_centres_requested_ = true; }
   // As Request, and the draws of the other cars too, within `limits` (Limits::On() false: no other cars). Call it in every frame it is wanted.
   // `model`: the cars the camera does not draw are also walked from their own model data (car_model_walk.h Production; Mode::kOff: not).
@@ -255,7 +263,7 @@ class CarFrame {
   // `independent`: allow main-camera preparation for the next frame if the current one ends without a player draw.
   void RequestOtherCars(const car_rt_instances::Limits& limits, car_model_rt::Mode model = car_model_rt::Mode::kOff,
                         uint32_t traffic = 0, bool wheels = true, bool independent = false) {
-    requested_ = true;
+    Request();
     others_requested_ = limits.On();
     other_limits_next_ = limits;
     model_mode_next_ = model;
@@ -269,6 +277,13 @@ class CarFrame {
   void AddListener(car_frame::Listener* listener);
 
   bool wants_draws() const { return collecting_; }
+  // Confirmed this frame, or carried from the last confirmed frame until this
+  // frame's player draw has updated the tracker.
+  uint32_t PlayerDepthId() const { return car_frame_rules::PlayerDepthId(tracker_.confirmed(), tracker_.previous()); }
+  // Body and wheel-blur-proxy stencil IDs collected for the depth image this frame.
+  uint32_t PlayerDepthStencilMask() const {
+    return car_frame_rules::PlayerDepthStencilMask(PlayerDepthId(), player_proxy_stencil_mask_);
+  }
   // The other cars are collected in this frame (and under which limits).
   bool others_on() const { return others_on_; }
   const car_rt_instances::Limits& other_limits() const { return other_limits_; }
@@ -424,8 +439,9 @@ class CarFrame {
   void ReleaseDraws(std::vector<car_frame::Draw>& draws);
   std::vector<float> TakePalette();
 
-  bool requested_ = false;
+  car_frame_rules::CollectionMode requested_ = car_frame_rules::CollectionMode::kNone;
   bool collecting_ = false;
+  bool identity_only_ = false;
   car_frame::Frame frame_;
   // The debug walk of the cars' own model data against this frame's draws (car_model_walk.h, mcla_gpu_car_model_walk): reads only, idle while the setting is 0.
   car_model_walk::Walker walk_;
@@ -443,6 +459,7 @@ class CarFrame {
   // The frame being collected.
   car_frame_rules::IdentityTracker tracker_;
   uint32_t previous_id_ = 0;           // the player's ID in the frame before (0: none)
+  uint32_t player_proxy_stencil_mask_ = 0;  // this frame's exact player wheel-blur proxy IDs
   bool stencil_centres_requested_ = false;
   bool stencil_centres_on_ = false;
   bool player_read_ = false;           // the player's vehicle was read in this frame

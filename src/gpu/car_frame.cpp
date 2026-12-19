@@ -66,8 +66,9 @@ CarFrame::~CarFrame() = default;
 void CarFrame::Initialize(GuestMemory& memory) {
   memory_ = &memory;
   reader_.owner = this;
-  requested_ = false;
+  requested_ = car_frame_rules::CollectionMode::kNone;
   collecting_ = false;
+  identity_only_ = false;
   guest_frame_ = 0;
   previous_id_ = 0;
   logged_any_ = false;
@@ -99,8 +100,9 @@ void CarFrame::Shutdown() {
   ctx_ = Context{};
   reader_.owner = nullptr;
   memory_ = nullptr;
-  requested_ = false;
+  requested_ = car_frame_rules::CollectionMode::kNone;
   collecting_ = false;
+  identity_only_ = false;
 }
 
 void CarFrame::AddListener(car_frame::Listener* listener) {
@@ -118,11 +120,12 @@ void CarFrame::BeginFrame() {
   // draw has not been issued yet.
   const bool walk = walk_.Wanted();  // also tells the guest-thread tap whether to note vehicles
   if (!collecting_ && (larecomp::settings::mcla_gpu_car_frame_log.Get() || walk)) {
-    requested_ = true;  // the debug line (and the model walk's comparison) ask for the list themselves
+    Request();  // the debug line (and the model walk's comparison) ask for the full list themselves
   }
-  if (requested_ && memory_ && !collecting_) {
+  if (requested_ != car_frame_rules::CollectionMode::kNone && memory_ && !collecting_) {
     collecting_ = true;
-    requested_ = false;
+    identity_only_ = !car_frame_rules::CollectGeometry(requested_);
+    requested_ = car_frame_rules::CollectionMode::kNone;
     StartFrame();
   }
 }
@@ -135,10 +138,11 @@ void CarFrame::OnPresent() {
   }
   ++guest_frame_;
   if (larecomp::settings::mcla_gpu_car_frame_log.Get() || walk_.Wanted()) {
-    requested_ = true;  // the debug line (and the model walk's comparison) ask for the list themselves
+    Request();  // the debug line (and the model walk's comparison) ask for the full list themselves
   }
-  collecting_ = requested_ && memory_ != nullptr;
-  requested_ = false;
+  collecting_ = requested_ != car_frame_rules::CollectionMode::kNone && memory_ != nullptr;
+  identity_only_ = collecting_ && !car_frame_rules::CollectGeometry(requested_);
+  requested_ = car_frame_rules::CollectionMode::kNone;
   if (collecting_ || was_collecting) {
     StartFrame(player_drawn);  // the Frame is cleared at the guest present, also when nothing asks for the next one
   }
@@ -158,6 +162,7 @@ void CarFrame::StartFrame(bool player_drawn) {
   ReleaseDraws(frame_.draws);
   ReleaseDraws(pending_);
   frame_.valid = false;
+  frame_.player_id_valid = false;
   frame_.guest_frame = guest_frame_;
   frame_.player_id = 0;
   frame_.player_world = temporal::Mat4{};
@@ -175,6 +180,7 @@ void CarFrame::StartFrame(bool player_drawn) {
   frame_.light = car_rt_material::FrameLight{};
   frame_.vehicles.clear();
   frame_.seen_cars.clear();
+  player_proxy_stencil_mask_ = 0u;
   frame_.vehicles_valid = false;
   frame_.player_vehicle_known = false;
   frame_.camera_prepared = false;
@@ -479,7 +485,9 @@ void CarFrame::HandleVehicleDraw(const MainDraw& d, uint32_t order, uint32_t id)
       colour_mask |= d.state->color[t].write_mask & 0xFu;
     }
   }
-  if (car_dump::WheelProxyOf(r.vs_identity, r.ps_identity, colour_mask) != car_dump::ProxyWhy::kNo) {
+  const car_dump::ProxyWhy proxy = car_dump::WheelProxyOf(r.vs_identity, r.ps_identity, colour_mask);
+  if (proxy != car_dump::ProxyWhy::kNo) {
+    player_proxy_stencil_mask_ = car_frame_rules::AddPlayerWheelProxyStencilId(player_proxy_stencil_mask_, id, proxy);
     if (player_.valid) ++counts_.proxies;
     return;
   }
@@ -505,6 +513,9 @@ void CarFrame::HandleVehicleDraw(const MainDraw& d, uint32_t order, uint32_t id)
   }
   const bool assumed = verdict.standing != car_frame_rules::IdentityTracker::Standing::kOther;
   const bool confirmed = tracker_.confirmed() != 0;
+  if (identity_only_) {
+    return;
+  }
   if (!assumed) {
     if ((others_on_ || stencil_centres_on_) && finite) {
       car_rt_memory::NoteSeen(&frame_.seen_cars, id, translation);
@@ -703,6 +714,7 @@ void CarFrame::OnConfirmed(uint32_t id, bool switched) {
 void CarFrame::SyncPlayer() {
   const uint32_t id = tracker_.confirmed();
   frame_.player_id = id;
+  frame_.player_id_valid = id != 0;
   frame_.valid = id != 0 && !frame_.draws.empty();
   if (id != 0) {
     frame_.player_world = best_world_[id];

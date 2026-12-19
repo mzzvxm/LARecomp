@@ -628,6 +628,15 @@ void FieldChecks() {
     return names;
   };
   const AoPush l0 = ex::DepthPush(e.base, f, 77, true);
+  AoPush rotating = e.base;
+  rotating.slots2[2] |= 1u << 26;
+  const AoPush centred = ex::ContactDepthPush(rotating, f, 77, true);
+  Check((centred.slots2[2] & (1u << 26)) == 0 &&
+        (centred.slots2[2] | (1u << 26)) == rotating.slots2[2] &&
+        centred.slots[2] == 77 && centred.slots2[3] == 1 &&
+        centred.slots[3] == rotating.slots[3] &&
+        centred.sizes[0] == float(f.traced[0]) && centred.sizes[2] == float(f.render[0]),
+        "contact depth keeps half-size coordinates and tags, but does not rotate");
   Check(changed(l0) == "slots slots2 sizes", "the level 0 depth pass changes only the slots, the flags and the sizes of the block: " + changed(l0));
   Check(changed(ex::DepthMipPush(l0, f, 1, 5)) == "slots slots2 sizes", "a coarser depth level keeps the block of level 0 apart from the slot and the sizes");
   const ex::NormalRecipe n = RecipeOf(e.normals);
