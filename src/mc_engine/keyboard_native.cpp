@@ -2136,7 +2136,10 @@ bool MergeStateAxis(uint8_t* p, int16_t value) {
 
 KeySteerScope::~KeySteerScope() {
     int32_t key = g_steer_gate.Axis(larecomp::mouselook::KeyboardOverlayCapturesInput(larecomp::ServerBrowserCapturesInput, mcla::ui::OverlayWantsKeyboard));
-    if (key && !larecomp::keyboard_steering::AllowKeyboardAxis(ReplayPlayback(base_))) key = 0;
+    if (key) {
+        if (!larecomp::keyboard_steering::AllowKeyboardAxis(ReplayPlayback(base_))) key = 0;
+        else key = g_steer_gate.Axis(larecomp::mouselook::KeyboardOverlayCapturesInput(larecomp::ServerBrowserCapturesInput, mcla::ui::OverlayWantsKeyboard));
+    }
     int16_t rx = 0, ry = 0;
     const bool drag = larecomp::mouselook::MenuDragAxes(rx, ry);
     if ((key == 0 && !drag) || !base_ || state_ == 0) return;
@@ -2174,7 +2177,9 @@ SteeringControlIdentity ReadSteeringControl(uint8_t* base, uint32_t control) {
 void ApplyKeyboardSteeringRate(PPCRegister& rate) {
     auto& source = larecomp::keyboard_steering::frame_source;
     // The press may clear after the wrapper starts; avoid guest reads in that case.
-    if (!g_keyboard_local_control || !g_steer_pressed.load(std::memory_order_acquire)) return;
+    if (!g_keyboard_local_control || !g_steer_pressed.load(std::memory_order_acquire) ||
+        !larecomp::keyboard_steering::IsPlayerControl(g_steering_control.index, g_steering_control.physics,
+                                                     g_steering_control.player_physics)) return;
     const auto snapshot = larecomp::keyboard::SteeringRateSnapshot(source.Poll(), g_keyboard_local_control,
         g_steering_control.index, g_steering_control.physics, g_steering_control.player_physics);
     rate.f64 = larecomp::keyboard_steering::ApplyRate(rate.f64, snapshot);

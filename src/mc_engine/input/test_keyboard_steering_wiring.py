@@ -81,13 +81,22 @@ namespace mcla::native_gfx { bool IsGuestRangeReadable(uint32_t address, int) {
     if (address == 2620) return false;
     return address != 3620 || readable;
 } }
-int guest_reads=0;
+int guest_reads=0, replay_reads=0;
+bool lose_focus_on_replay=false, capture_overlay_on_replay=false, release_during_control=false;
 uint32_t ReadGuestU32(uint8_t*, uint32_t address) {
     ++guest_reads;
-    if (address == 0x8286EC70) return manager;
+    if (address == 0x8286EC70) {
+        ++replay_reads;
+        if (lose_focus_on_replay) focused=false;
+        if (capture_overlay_on_replay) overlay=true;
+        return manager;
+    }
     if (address == 0x8288DCF8) return 200;
     if (address == 220) return 300;
-    if (address == 308) return player_physics;
+    if (address == 308) {
+        if (release_during_control) { g_steer_pressed=false; guest_reads=0; }
+        return player_physics;
+    }
     if (address == 196) return car_index;
     if (address == 152) return car_physics;
     return 0;
@@ -158,8 +167,8 @@ int main() {
     Poll(true,true); check(Run(0)==1.6,"synthetic poll");
     Poll(true,false,11999); check(Run(0)==1.6 && !local_seen,"final axis replaced");
     Poll(); Poll(false,false,0,1); check(Run(0)==4096 && local_seen,"remote poll preserves local ownership");
-    Poll(); car_index=1; check(Run(0)==1.6,"remote index"); car_index=0;
-    player_physics=43; check(Run(0)==1.6,"other vehicle"); player_physics=42;
+    Poll(); car_index=1; replay_reads=0; check(Run(0)==1.6 && replay_reads==0,"remote index skips replay lookup"); car_index=0;
+    player_physics=43; replay_reads=0; check(Run(0)==1.6 && replay_reads==0,"other vehicle skips replay lookup"); player_physics=42;
     focused=false; check(Run(0)==1.6,"focus"); focused=true;
     browser=true; check(Run(0)==1.6,"browser"); browser=false;
     overlay=true; check(Run(0)==1.6,"overlay"); overlay=false;
@@ -176,17 +185,22 @@ int main() {
         memory[3620]=uint8_t(flags); const bool playing=(flags & 8)!=0;
         check(Axis()!=playing && (Run(0)==1.6)==playing,"replay flags gate both paths");
     }
-    manager=0; check(Axis() && Run(0)==4096 && warnings==0,"missing replay manager permits keyboard without warning");
+    memory[3620]=0x08;
+    singleton_readable=false; check(Axis() && Run(0)==4096 && warnings==1,"unreadable singleton warns and permits keyboard"); singleton_readable=true;
+    manager=0; check(Axis() && Run(0)==4096 && warnings==1,"missing replay manager permits keyboard without warning");
     manager=0xfffffff0u; check(Axis() && Run(0)==4096 && warnings==1,"overflowing manager warns before any wrapped read"); manager=1000;
-    singleton_readable=false; check(Axis() && Run(0)==4096,"unreadable singleton permits keyboard"); singleton_readable=true;
     check(!ReplayPlayback(nullptr),"missing guest memory permits keyboard");
     readable=false; check(Axis() && Run(0)==4096 && warnings==1,"unreadable manager warns once and permits keyboard"); readable=true;
+    memory[3620]=0;
     overlay=true; check(!Axis(),"overlay gates axis"); overlay=false;
     browser=true; check(!Axis(),"browser gates axis"); browser=false;
     focused=false; guest_reads=0; check(!Axis() && guest_reads==0,"idle steering avoids replay memory reads"); focused=true;
+    lose_focus_on_replay=true; check(!Axis(),"focus loss during replay read suppresses stale axis"); lose_focus_on_replay=false; focused=true;
+    capture_overlay_on_replay=true; check(!Axis(),"overlay during replay read suppresses stale axis"); capture_overlay_on_replay=false; overlay=false;
     g_keys.Up(65); check(Run(0)==1.6,"held key"); g_keys.Down(65,false);
-    g_steer_pressed=false; guest_reads=0;
-    check(Run(0)==1.6 && !local_seen && guest_reads==0,"released press exits before guest and replay reads"); g_steer_pressed=true;
+    release_during_control=true; replay_reads=0;
+    check(Run(0)==1.6 && local_seen && guest_reads==0 && replay_reads==0,"release during control read exits before replay read");
+    release_during_control=false; g_steer_pressed=true;
     KeyUp(65); g_keys.Down(65,false); check(Run(0)==1.6,"release followed by repress before poll");
     g_steer_poll_seq=g_steer_release_seq.load(); check(Run(0)==4096,"fresh poll after release");
     frame_source.End(); check(Run(0)==1.6,"outside update");
