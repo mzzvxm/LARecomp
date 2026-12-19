@@ -150,6 +150,7 @@ class Connections {
                        std::chrono::milliseconds read_timeout = std::chrono::seconds(30))
       : handler_(std::move(handler)), per_ip_(per_ip), read_timeout_(read_timeout) {
     for (size_t i = 0; i < kWorkers; ++i) workers_.emplace_back([this] { Work(); });
+    for (size_t i = 0; i < 4; ++i) reject_workers_.emplace_back([this] { DrainRejected(); });
     reaper_ = std::thread([this] { Reap(); });
   }
   ~Connections() {
@@ -161,6 +162,14 @@ class Connections {
     for (auto& worker : workers_) worker.join();
     reaper_.join();
     for (auto& item : queue_) Close(item.socket);
+    {
+      std::lock_guard<std::mutex> lock(reject_mutex_);
+      reject_stopping_ = true;
+      for (auto& item : rejected_) Close(item.socket);
+      rejected_.clear();
+    }
+    reject_cv_.notify_all();
+    for (auto& worker : reject_workers_) worker.join();
   }
   Connections(const Connections&) = delete;
   Connections& operator=(const Connections&) = delete;
@@ -181,8 +190,21 @@ class Connections {
     return true;
   }
 
+  // Send immediately, then let a separate bounded pool drain the peer briefly.
+  void Refuse(Socket socket) {
+    Reject(socket);
+    {
+      std::lock_guard<std::mutex> lock(reject_mutex_);
+      if (reject_stopping_ || rejected_count_ >= 32) { Close(socket); return; }
+      ++rejected_count_;
+      rejected_.push_back({socket, Clock::now() + std::chrono::milliseconds(200)});
+    }
+    reject_cv_.notify_one();
+  }
+
  private:
   struct Item { Socket socket; uint32_t ip; Deadline queued; Lease lease; };
+  struct Rejected { Socket socket; Deadline deadline; };
   static constexpr size_t kWorkers = 8;
   static constexpr size_t kMaxConnections = 32;
   static constexpr size_t kActivePerIp = 3;
@@ -209,10 +231,30 @@ class Connections {
       Item expired = std::move(queue_.front());
       queue_.pop_front();
       lock.unlock();
-      Reject(expired.socket);
-      Close(expired.socket);
+      Refuse(expired.socket);
       expired.lease.reset();
       lock.lock();
+    }
+  }
+
+  void DrainRejected() {
+    for (;;) {
+      Rejected item;
+      {
+        std::unique_lock<std::mutex> lock(reject_mutex_);
+        reject_cv_.wait(lock, [this] { return reject_stopping_ || !rejected_.empty(); });
+        if (reject_stopping_) return;
+        item = rejected_.front();
+        rejected_.pop_front();
+      }
+      char discard[4096];
+      while (Ready(item.socket, false, item.deadline))
+        if (recv(item.socket, discard, sizeof(discard), 0) <= 0) break;
+      Close(item.socket);
+      {
+        std::lock_guard<std::mutex> lock(reject_mutex_);
+        --rejected_count_;
+      }
     }
   }
 
@@ -243,6 +285,12 @@ class Connections {
   std::condition_variable cv_;
   std::deque<Item> queue_;
   std::map<uint32_t, size_t> active_ips_;
+  std::mutex reject_mutex_;
+  std::condition_variable reject_cv_;
+  std::deque<Rejected> rejected_;
+  std::vector<std::thread> reject_workers_;
+  size_t rejected_count_ = 0;
+  bool reject_stopping_ = false;
   std::shared_ptr<ConnectionCounts> counts_ = std::make_shared<ConnectionCounts>();
   std::vector<std::thread> workers_;
   std::thread reaper_;

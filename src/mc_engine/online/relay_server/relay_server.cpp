@@ -1593,7 +1593,7 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
     socklen_t cl = sizeof(cli);
     socket_t c = accept(ls, reinterpret_cast<sockaddr*>(&cli), &cl);
     if (c == INVALID_SOCKET) continue;
-    if (!connections.Add(c, cli.sin_addr.s_addr)) { http::Reject(c); LARECOMP_CLOSESOCK(c); }
+    if (!connections.Add(c, cli.sin_addr.s_addr)) connections.Refuse(c);
   }
 }
 
