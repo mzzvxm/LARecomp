@@ -2,8 +2,10 @@
 //
 // Online play switched on and off in a running game (system_link.cpp). The
 // ONLINE checkbox in the SYSTEM LINK menu and the F4 overlay's row
-// (pause_menu.cpp) are the callers.
+// (pause_menu.cpp) are the callers. The server browser moves a running game to another relay here too.
 //
+
+#include <string>
 
 // Queues a switch; the game's next net update carries it out. Lock-free, so
 // it can be called from the cvar change callback, which runs with the cvar
@@ -11,7 +13,12 @@
 // server that does not answer (mcla_online_connect_timeout_ms).
 void SystemLinkOnlineRequest(bool on);
 
-// +1 while a switch on waits for the net update, -1 a switch off, 0 none.
+// Moves the game to the relay at "host:port" without a restart, switching
+// online on if it was off. False, with nothing changed, inside a session or
+// while another switch is under way.
+bool SystemLinkRelayRequest(const std::string& address);
+
+// +1 while a switch on or a change of relay is under way, -1 a switch off, 0 none.
 int SystemLinkOnlinePending();
 
 // Online is on and the game's sockets were opened with it on.

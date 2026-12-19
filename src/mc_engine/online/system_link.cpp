@@ -17,6 +17,8 @@
 
 #include <atomic>
 #include <cstring>
+#include <mutex>
+#include <string>
 
 #include "settings/larecomp_settings.h"
 #include "larecomp_guest.h"
@@ -525,10 +527,15 @@ void Hook_PromptDropped() {
 // relayed packet for one left there is written into a freed object. So off is
 // link down (closed, online on -- put back on if the F4 overlay already turned
 // it off), then the cvar, then link up.
+//
+// Another relay is the same cycle with online left on: the server setting
+// changes while every socket is closed, and the SDK connects its client again
+// at the next ask for the title's address.
 
 namespace {
 
 constexpr const char* kOnlineCvar = "mcla_online_enable";
+constexpr const char* kServerCvar = "mcla_online_server";
 
 constexpr uint32_t kNetMgrGlobal       = 0x8286D800;
 constexpr uint32_t kPresenceOffset     = 1184;  // presence manager in the net manager
@@ -543,6 +550,8 @@ enum LinkRequest : int {
     kLinkOnline,       // reset the network with online on
     kLinkOffline,      // close the sockets while still online
     kLinkOfflineFlip,  // sockets closed: switch the cvar off before they reopen
+    kLinkRelay,        // close the sockets to change the relay
+    kLinkRelayFlip,    // sockets closed: change the server before they reopen
 };
 
 std::atomic<int> g_link_request{kLinkNone};
@@ -558,6 +567,10 @@ std::atomic<int> g_link_applied{-1};
 // Set while this file writes the cvar itself, so the change callback in
 // pause_menu.cpp does not take that for the player's own switch.
 thread_local bool t_setting_cvar = false;
+// The relay a change moves to. Apart from g_link_request, which the SDK's own
+// switch-off overwrites.
+std::mutex g_relay_mutex;
+std::string g_relay_next;
 
 rex::kernel::GuestAddressSpace* Mem() {
     auto* rt = REX_RUNTIME();
@@ -601,6 +614,21 @@ void RefreshLocalPlayers(rex::kernel::GuestAddressSpace* mem) {
 
 }  // namespace
 
+bool SystemLinkRelayRequest(const std::string& address) {
+    if (address.empty() || SystemLinkSessionUp() || SystemLinkOnlinePending() != 0) return false;
+    const bool was_online = SystemLinkOnlineConnected();
+    {
+        std::lock_guard<std::mutex> lock(g_relay_mutex);
+        g_relay_next = address;
+    }
+    // Before the request is queued: the change callback queues a plain switch on.
+    if (!was_online) larecomp::cvar::SetFlagByName(kOnlineCvar, "true");
+    g_request_update.store(g_net_updates.load());
+    g_link_request.store(kLinkRelay);
+    LARECOMP_APP_INFO("[online] server {} requested: the network resets on the next update", address);
+    return true;
+}
+
 void SystemLinkOnlineRequest(bool on) {
     // A request is always a flip of what is set up now; the first one is
     // also how that becomes known if the overlay changed the cvar first.
@@ -614,6 +642,8 @@ void SystemLinkOnlineRequest(bool on) {
 
 int SystemLinkOnlinePending() {
     switch (g_link_request.load()) {
+    case kLinkRelay:
+    case kLinkRelayFlip:
     case kLinkOnline:      return 1;
     case kLinkOffline:
     case kLinkOfflineFlip: return -1;
@@ -634,6 +664,15 @@ bool SystemLinkSessionUp() { return g_session_up.load(std::memory_order_relaxed)
 void Hook_NetLinkWhileUp(PPCRegister& r3) {
     const uint32_t update = g_net_updates.fetch_add(1) + 1;
     int req = g_link_request.load();
+    if (req == kLinkRelay) {
+        // As for a switch on: the menu's frame first, the wait for the server after.
+        if (update - g_request_update.load() < 2) return;
+        if (!g_link_request.compare_exchange_strong(req, kLinkRelayFlip)) return;
+        if (!OnlineLive()) SetOnlineCvar(true);
+        r3.u64 = 0;
+        LARECOMP_APP_INFO("[online] network reset (server): sockets close now");
+        return;
+    }
     if (req != kLinkOnline && req != kLinkOffline) return;
     const bool on = req == kLinkOnline;
     if (on && update - g_request_update.load() < 2) return;
@@ -667,6 +706,20 @@ void Hook_NetLinkWhileUp(PPCRegister& r3) {
 // are rebuilt from the offline address.
 void Hook_NetLinkWhileDown(PPCRegister& r3) {
     (void)r3;
+    int relay = kLinkRelayFlip;
+    if (g_link_request.compare_exchange_strong(relay, kLinkNone)) {
+        auto* mem = Mem();
+        if (!mem) return;
+        std::string next;
+        {
+            std::lock_guard<std::mutex> lock(g_relay_mutex);
+            next = g_relay_next;
+        }
+        larecomp::cvar::SetFlagByName(kServerCvar, next);
+        g_link_applied.store(1);
+        RefreshLocalPlayers(mem);
+        return;
+    }
     int expected = kLinkOfflineFlip;
     if (!g_link_request.compare_exchange_strong(expected, kLinkNone)) return;
     auto* mem = Mem();
