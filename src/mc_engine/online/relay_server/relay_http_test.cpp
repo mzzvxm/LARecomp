@@ -74,6 +74,102 @@ int main() {
         "relay per-IP cap rejects a fifth connection");
   if (fifth != INVALID_SOCKET) LARECOMP_CLOSESOCK(fifth);
   for (socket_t s : open) LARECOMP_CLOSESOCK(s);
+
+  bool released = false;
+  for (int i = 0; i < 100 && !released; ++i) {
+    socket_t s = TestConnect(port);
+    if (s != INVALID_SOCKET) {
+      send(s, request.data(), static_cast<int>(request.size()), 0);
+      released = TestRead(s, 1).find(" 200 ") != std::string::npos;
+      LARECOMP_CLOSESOCK(s);
+    }
+    if (!released) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  check(released, "relay releases per-IP slots after close");
+
+  const fs::path dir = fs::temp_directory_path() /
+      ("larecomp_relay_download_" + std::to_string(http::Clock::now().time_since_epoch().count()));
+  fs::create_directories(dir);
+  const fs::path file = dir / "payload.bin";
+  const std::string block(65536, 'x');
+  {
+    std::ofstream out(file, std::ios::binary);
+    for (int i = 0; i < 256; ++i) out.write(block.data(), block.size());
+  }
+  {
+    auto state = std::make_shared<ModsState>();
+    state->manifest = "test manifest\n";
+    state->files["test/payload.bin"] = {file, 256ull * block.size()};
+    std::lock_guard<std::mutex> lock(g_mods_mtx);
+    g_mods = state;
+  }
+  std::vector<socket_t> downloads;
+  const std::string get_file = "GET /mods/file/test/payload.bin HTTP/1.1\r\nHost: localhost\r\n\r\n";
+  for (int i = 0; i < 8; ++i) {
+    socket_t s = TestConnect(port);
+    int buffer_size = 4096;
+    if (s != INVALID_SOCKET) {
+      setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&buffer_size), sizeof(buffer_size));
+      send(s, get_file.data(), static_cast<int>(get_file.size()), 0);
+      downloads.push_back(s);
+    }
+    for (int j = 0; j < 100 && g_downloads.load() < i + 1; ++j)
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  socket_t manifest = TestConnect(port);
+  if (manifest != INVALID_SOCKET) send(manifest, request.data(), static_cast<int>(request.size()), 0);
+  check(downloads.size() == 8 && g_downloads.load() >= 8 && manifest != INVALID_SOCKET &&
+            TestRead(manifest, 3).find(" 200 ") != std::string::npos,
+        "eight held downloads do not block the manifest");
+  if (manifest != INVALID_SOCKET) LARECOMP_CLOSESOCK(manifest);
+  for (socket_t s : downloads) LARECOMP_CLOSESOCK(s);
+  for (int i = 0; i < 200 && g_downloads.load(); ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  check(g_downloads.load() == 0, "closed downloads release their slots");
+
+  // A small send buffer and slow localhost reader make the transfer last
+  // longer than its idle interval while every individual pause remains short.
+  socket_t listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in local{}; local.sin_family = AF_INET; local.sin_addr.s_addr = htonl(0x7f000001);
+  bool progress_ok = listener != INVALID_SOCKET && bind(listener, reinterpret_cast<sockaddr*>(&local), sizeof(local)) == 0 &&
+                     listen(listener, 1) == 0;
+  socklen_t local_len = sizeof(local);
+  progress_ok = progress_ok && getsockname(listener, reinterpret_cast<sockaddr*>(&local), &local_len) == 0;
+  socket_t reader = progress_ok ? TestConnect(ntohs(local.sin_port)) : INVALID_SOCKET;
+  socket_t writer = reader != INVALID_SOCKET ? accept(listener, nullptr, nullptr) : INVALID_SOCKET;
+  if (listener != INVALID_SOCKET) LARECOMP_CLOSESOCK(listener);
+  const fs::path small_file = dir / "slow.bin";
+  {
+    std::ofstream out(small_file, std::ios::binary);
+    for (int i = 0; i < 16; ++i) out.write(block.data(), block.size());
+  }
+  if (writer != INVALID_SOCKET) {
+    int buffer_size = 4096;
+    setsockopt(writer, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&buffer_size), sizeof(buffer_size));
+    progress_ok = http::Nonblocking(writer) && progress_ok;
+  }
+  const auto progress_start = http::Clock::now();
+  std::thread transfer([&] {
+    if (writer != INVALID_SOCKET) {
+      ServeModFile(writer, {small_file, 16ull * block.size()},
+                   http::Clock::now() + std::chrono::seconds(15), std::chrono::milliseconds(500));
+      LARECOMP_CLOSESOCK(writer);
+    }
+  });
+  size_t received = 0;
+  char data[8192];
+  while (reader != INVALID_SOCKET) {
+    const int n = recv(reader, data, sizeof(data), 0);
+    if (n <= 0) break;
+    received += static_cast<size_t>(n);
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  if (reader != INVALID_SOCKET) LARECOMP_CLOSESOCK(reader);
+  transfer.join();
+  check(progress_ok && received >= 16ull * block.size() &&
+            http::Clock::now() - progress_start > std::chrono::milliseconds(500),
+        "slow progressing download finishes past its idle interval");
+  fs::remove_all(dir);
   std::printf("relay HTTP limits: %d failure(s)\n", failures);
   std::fflush(stdout);
   std::_Exit(failures ? 1 : 0);
