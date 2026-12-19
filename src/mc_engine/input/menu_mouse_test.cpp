@@ -406,6 +406,26 @@ void TestClickOrDrag() {
     CHECK(fifo.TakeEvent(12, true, &event) && event.button == Button::Wheel);
     fifo.AddEvents(12, burst.events);
     CHECK(!fifo.TakeEvent(13, true, &event) && !fifo.Pending());
+    // A wheel burst is one ordered event, including across producer batches.
+    ClickPositionQueue wheel_queue;
+    std::vector<ButtonGestures::Event> notches(30, {Button::Wheel, 0, 0, 120});
+    wheel_queue.AddEvents(12, notches);
+    CHECK(!wheel_queue.TakeEvent(12, false, &event));  // a pending click blocks it
+    CHECK(wheel_queue.TakeEvent(12, true, &event) && event.units == 3600);
+    CHECK(!wheel_queue.Pending());
+    WheelAccum capped;
+    capped.Add(event.units);
+    int steps = 0;
+    while (capped.TakeOne()) ++steps;
+    CHECK(steps == 6);
+    std::vector<ButtonGestures::Event> smooth(120, {Button::Wheel, 0, 0, 15});
+    wheel_queue.AddEvents(12, smooth);
+    wheel_queue.AddEvents(12, smooth);
+    CHECK(wheel_queue.TakeEvent(12, true, &event) && event.units == 3600 && !wheel_queue.Pending());
+    wheel_queue.AddEvents(12, {{Button::Wheel, 0, 0, 120}, {Button::Back, 0, 0, 0}, {Button::Wheel, 0, 0, -120}});
+    CHECK(wheel_queue.TakeEvent(12, true, &event) && event.button == Button::Wheel && event.units == 120);
+    CHECK(wheel_queue.TakeEvent(12, true, &event) && event.button == Button::Back);
+    CHECK(wheel_queue.TakeEvent(12, true, &event) && event.button == Button::Wheel && event.units == -120);
     g.Down(Button::Left, 1, 1, 11);
     CHECK(g.Consume(12).left == 0 && !g.Holding());
     CHECK(g.Up(Button::Left, 11) == GestureEnd::None);  // tick cancels an old press
