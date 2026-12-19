@@ -138,9 +138,16 @@ bool Registry::Open(const RegistryConfig& config, std::string* error) {
 #ifndef _WIN32
         const std::string backup = path.string() + ".bak";
         struct stat backup_info{};
-        if (lstat(backup.c_str(), &backup_info) != 0 || !S_ISREG(backup_info.st_mode) ||
-            backup_info.st_uid != geteuid() || chmod(backup.c_str(), 0600) != 0) {
-            if (error) *error = "cannot protect " + backup;
+        if (lstat(backup.c_str(), &backup_info) != 0) {
+            if (error) *error = "cannot inspect " + backup;
+            return false;
+        }
+        if (const char* problem = KeyFileProblem(backup_info)) {
+            if (error) *error = "cannot protect " + backup + ": " + problem;
+            return false;
+        }
+        if (chmod(backup.c_str(), 0600) != 0) {
+            if (error) *error = "cannot protect " + backup + ": cannot set owner-only permissions";
             return false;
         }
 #endif
