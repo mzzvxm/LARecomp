@@ -1612,6 +1612,8 @@ void EndStill(uint64_t u_end) {
         g_still_res.done = true;
         g_still_res.update = t.first_update;
         g_still_res.scene_t = t.scene_running ? t.scene_clock.t0 : -1.0;
+        // A completed readback cannot make a failed take valid: the failure
+        // may describe a wrong rig, an interrupted scene, or a sink error.
         if (!reason.empty()) {
             g_still_res.ok = false;
             g_still_res.error = reason;
