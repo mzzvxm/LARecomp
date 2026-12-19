@@ -528,7 +528,10 @@ void TickServerBrowserJoin() {
         g_phase = JoinPhase::kGoingOnline;
         g_phase_deadline = now + kOnlineWait;
         g_relay_to = req.relay;
-        if (g_relay_to.empty() && !SystemLinkOnlineConnected() && SystemLinkOnlinePending() <= 0)
+        // The relay cannot change under a session: refused here, not left to time out.
+        if (!g_relay_to.empty() && SystemLinkSessionUp())
+            Finish(JoinPhase::kFailed, reason::kInSession, "Leave the session before changing servers");
+        else if (g_relay_to.empty() && !SystemLinkOnlineConnected() && SystemLinkOnlinePending() <= 0)
             SystemLinkOnlineRequest(true);
     }
 
