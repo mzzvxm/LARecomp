@@ -31,6 +31,9 @@ def main(argv=None):
     feed = between(keyboard, 'void Hook_KeyboardFeed() {', '\n}\n')
     overlay = next(line for line in feed.splitlines() if line.strip().startswith('const bool overlay ='))
     context = between(source, 'uint64_t MenuGestureContext() {', '\n}\n') + '\n}\n'
+    photo_wheel = between(source, 'void ProcessPhotoWheel(', '\n}\n') + '\n}\n'
+    photo_gate = between(source, 'bool PhotoZoomEnabled(', '\n}\n') + '\n}\n'
+    photo_output = between(source, 'int MenuMousePhotoZoom() {', '\n}\n') + '\n}\n'
     hint = between(source, 'uint64_t MenuSelectionHint() {', '\n}\n') + '\n}\n'
     button_of = between(source, 'mm::Button ButtonOfEvent(', '\n}\n') + '\n}\n'
     on_input = between(source, 'void OnInput(rex::InputEvent& e) {', '\n}\n') + '\n}\n'
@@ -47,6 +50,8 @@ def main(argv=None):
     add = between(source, 'void AddMenuInput(', '\n}\n') + '\n}\n'
     take = between(source, 'bool TakeMenuInput(', '\n}\n') + '\n}\n'
     tick_body = source[source.index('void Tick(uint8_t* b) {'):]
+    photo_gate_line = next(line for line in tick_body.splitlines() if 'const bool photo_zoom = PhotoZoomEnabled(' in line)
+    photo_process_line = next(line for line in tick_body.splitlines() if 'ProcessPhotoWheel(clicks, NowMs(), photo_zoom)' in line)
     ingest_line = between(tick_body, '        s.menu_hint = 0;\n        return;\n    }\n', '    const bool dump =').split('\n', 3)[3]
     dequeue_line = next(line for line in tick_body.splitlines() if 'TakeMenuInput(s,' in line)
     dispatch_line = next(line for line in tick_body.splitlines() if 'mm::DispatchMenuEvent(' in line)
@@ -65,24 +70,31 @@ def main(argv=None):
 #include "mc_engine/input/menu_mouse_core.h"
 #include "mc_engine/input/mouse_look_core.h"
 namespace mm = larecomp::menumouse;
-bool browser_open = false, overlay_open = false;
+bool browser_open = false, overlay_open = false, window_focused = true;
 namespace larecomp { bool ServerBrowserCapturesInput() { return browser_open; } }
-namespace mcla::ui { bool OverlayWantsKeyboard() { return overlay_open; } }
+namespace mcla::ui {
+bool OverlayWantsKeyboard() { return overlay_open; }
+bool OverlayWantsMouse() { return overlay_open; }
+bool SettingsOpen() { return false; }
+bool PointerHeldByPanel() { return false; }
+}
 static const char* movie = "PAUSEMOVIE";
 namespace mcla::gpu::gbuffer { enum class MenuState { kNone, kPause, kPhoto, kMap }; }
 static mcla::gpu::gbuffer::MenuState screen = mcla::gpu::gbuffer::MenuState::kNone;
 static bool menu_up = true;
+static bool phone_up = false, map_up = false, snapshot_up = true;
 static uint32_t top = 0, list = 300, ui_menu = 400, list_seq = 1, ui_seq = 2;
 static uint64_t captured_context = 0;
 static bool captured_changed = false;
 namespace larecomp::keyboard {
 bool GameEntered() { return true; }
 bool MenuScreenUp() { return menu_up; }
-bool PhoneScreenUp() { return false; }
+bool PhoneScreenUp() { return phone_up; }
 mcla::gpu::gbuffer::MenuState CurrentMenuState() { return screen; }
 void CurrentMovieName(char* out, size_t n) { std::snprintf(out, n, "%s", movie); }
 }
-bool MapMouseWantsPointer() { return false; }
+bool MapMouseWantsPointer() { return map_up; }
+bool PhotoSnapShotInFront(const uint8_t*) { return snapshot_up; }
 uint32_t PauseMenuTopOurList() { return top; }
 uint32_t PauseMenuLastList() { return list; }
 uint32_t PauseMenuLastUiMenu() { return ui_menu; }
@@ -102,6 +114,8 @@ struct TrackingMutex {
 TrackingMutex g_places_mutex, g_gesture_mutex;
 mm::ClickPlaces g_places;
 mm::ButtonGestures g_gestures;
+mm::PhotoWheelZoom g_photo_wheel;
+std::atomic<int> g_photo_zoom{0};
 uint64_t Pack(int32_t x, int32_t y) { return (uint64_t(uint32_t(x)) << 32) | uint32_t(y); }
 uint64_t NowMs() { return 1; }
 using mm::kScrollPerDetent;
@@ -130,7 +144,7 @@ struct InputEvent {
     MouseButton button = MouseButton::kOther;
 };
 struct PointerState { uint32_t window_width = 1280, window_height = 720; };
-namespace ui { struct IUISystem { bool HasWindow() { return true; } }; }
+namespace ui { struct IUISystem { bool HasWindow() { return true; } bool IsFocused() { return window_focused; } }; }
 namespace hid { struct IInputSystem { PointerState GetPointer() { return {}; } }; }
 }
 namespace larecomp::sdk {
@@ -171,11 +185,38 @@ void TestWheelStep() { auto& s = g_state;
     return gate.Advance(1, .1f, {}, true, false, overlay).axis;
 }
 '''
+    photo_tick = '''
+void TestPhotoTick(uint8_t* b, mm::ButtonGestures::Clicks& clicks, bool focused, bool over_overlay, bool kbm_active) {
+    struct UI { bool focused; bool IsFocused() const { return focused; } } value{focused};
+    auto* ui = &value;
+''' + photo_gate_line + '\n' + photo_process_line + '\n}\n'
     checks = r'''
 int main() {
     int failed = 0;
     auto check = [&](bool ok, const char* name) { if (!ok) { std::printf("FAIL %s\n", name); ++failed; } };
     movie = ""; menu_up = false; screen = mcla::gpu::gbuffer::MenuState::kPhoto;
+    uint8_t dummy = 0;
+    check(PhotoZoomEnabled(&dummy, true, false, true), "photo wheel is enabled at the camera");
+    check(!PhotoZoomEnabled(&dummy, false, false, true), "photo wheel requires focus");
+    check(!PhotoZoomEnabled(&dummy, true, true, true), "photo wheel stops for an overlay");
+    check(!PhotoZoomEnabled(&dummy, true, false, false), "photo wheel stops when a pad owns input");
+    snapshot_up = false; check(!PhotoZoomEnabled(&dummy, true, false, true), "photo dialogs keep the wheel"); snapshot_up = true;
+    phone_up = true; check(!PhotoZoomEnabled(&dummy, true, false, true), "phone keeps the wheel"); phone_up = false;
+    map_up = true; check(!PhotoZoomEnabled(&dummy, true, false, true), "map keeps the wheel"); map_up = false;
+    mm::ButtonGestures::Clicks wheel_events;
+    wheel_events.events.push_back({mm::Button::Wheel, 0, 0, 120});
+    ProcessPhotoWheel(wheel_events, 1000, true);
+    check(g_photo_zoom == 1 && wheel_events.events.empty(), "photo wheel publishes zoom and does not scroll");
+    check(MenuMousePhotoZoom() == 1, "photo zoom reaches the pad path");
+    window_focused = false; check(MenuMousePhotoZoom() == 0, "focus loss cancels output immediately"); window_focused = true;
+    overlay_open = true; check(MenuMousePhotoZoom() == 0, "overlay cancels output immediately"); overlay_open = false;
+    ProcessPhotoWheel(wheel_events, 1001, false);
+    check(g_photo_zoom == 0, "photo zoom stops on focus or context loss");
+    wheel_events.events.push_back({mm::Button::Wheel, 0, 0, -120});
+    TestPhotoTick(&dummy, wheel_events, true, false, true);
+    check(g_photo_zoom == -1 && wheel_events.events.empty(), "tick routes photo wheel to zoom");
+    TestPhotoTick(&dummy, wheel_events, false, false, true);
+    check(g_photo_zoom == 0, "tick cancels photo zoom on focus loss");
     auto photo_context = MenuGestureContext();
     check(photo_context != 0, "photo camera accepts a drag without a menu movie");
     g_gestures.Down(mm::Button::Left, 100, 100, photo_context);
@@ -185,6 +226,7 @@ int main() {
           g_gestures.Consume(photo_context).events.empty(), "photo drag does not click");
     screen = mcla::gpu::gbuffer::MenuState::kNone;
     check(MenuGestureContext() == 0, "road does not retain photo gesture context");
+    check(!PhotoZoomEnabled(&dummy, true, false, true), "road does not zoom the photo camera");
     movie = "PAUSEMOVIE"; menu_up = true;
     MenuView view;
     top = 101; view.kind = Kind::List; view.obj = 101; TestResolvedRead(view); Tick(nullptr);
@@ -329,7 +371,7 @@ int main() {
     args.out.mkdir(parents=True, exist_ok=True)
     test = args.out / 'menu_mouse_wiring.cpp'
     exe = args.out / 'menu_mouse_wiring.exe'
-    test.write_text(harness + context + hint + button_of + on_input + publish + publish_seam + reader + reset + guard_seam + add + take + tick + tick_seams + dispatch_seam + feed_test + checks, encoding='utf-8', newline='\n')
+    test.write_text(harness + photo_wheel + photo_gate + photo_output + context + hint + button_of + on_input + publish + publish_seam + reader + reset + guard_seam + add + take + tick + tick_seams + dispatch_seam + feed_test + photo_tick + checks, encoding='utf-8', newline='\n')
     if args.compiler.name.lower() in ('cl.exe', 'clang-cl.exe'):
         command = [str(args.compiler), '/nologo', '/std:c++20', '/EHsc', '/I' + str(args.include), str(test), '/Fe:' + str(exe)]
     else:
