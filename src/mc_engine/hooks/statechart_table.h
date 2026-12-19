@@ -16,11 +16,22 @@
 // alone. It is written against a small memory interface so a test can run it on a
 // made-up memory (statechart_table_test.cpp); the game's side is statechart_table.cpp.
 //
-// Two places store into the table: the game's own sub_8268D578 (a hook calls EnsureRoom
-// before it) and the pause menu's states, which it makes by hand (AppendState, which
-// makes room and then stores like the game does). Nothing else writes the table or the
+// Two places store into the table: the game's own sub_8268D578 (a hook makes room before
+// it, RoomForGameStore) and the pause menu's states, which it makes by hand (MakeMenuState,
+// which makes room and then stores like the game does). Nothing else writes the table or the
 // count: the engine's constructor and destructor only reset the count, the loader only
-// makes the table.
+// makes the table. discord_hooks.cpp (FindUiElement) reads the table, one fresh load per
+// call; the block it was moved from is never freed, so a read during a move stays valid.
+//
+// When the table cannot take another pointer (no block from the game's heap, or it holds
+// fewer pointers than its count) no state is stored. The hook then ends sub_8268D578 with
+// a null state. Its one caller, sub_82691D00, tests for that: it frees the two name
+// strings it holds and returns null. That function has two callers. The loader itself
+// (sub_82693E10) tests the result, skips the state's elements and clears its own "all
+// went well" flag. The other (sub_82692378, a state looked up by name) reads the state's
+// +32 without a test, so a refused store there ends in a read of guest address 32, which
+// faults (the first 64 KiB are protected): a stop at once where the game's own store
+// would have written on past the table.
 //
 //   struct Memory {
 //       uint32_t Read32(uint32_t at);                // big-endian guest word
@@ -89,6 +100,19 @@ Room EnsureRoom(Memory& memory, uint32_t engine, uint32_t* grown_bytes = nullptr
     return Room::kGrown;
 }
 
+// True when no state can be stored in the table after EnsureRoom said `room`.
+constexpr bool Refuses(Room room) { return room == Room::kNoMemory || room == Room::kOverfull; }
+
+// What the hook on the game's sub_8268D578 does before the game's own store: make room.
+// Returns whether the game's store may go on; when it may not (Refuses) the hook makes no
+// state. `room` and `grown_bytes` report what EnsureRoom did.
+template <class Memory>
+bool RoomForGameStore(Memory& memory, uint32_t engine, Room* room = nullptr, uint32_t* grown_bytes = nullptr) {
+    const Room made = EnsureRoom(memory, engine, grown_bytes);
+    if (room) *room = made;
+    return !Refuses(made);
+}
+
 constexpr uint32_t kNoState = 0xFFFFFFFFu;
 
 // The store the game makes after it has made a state (table[count++] = state), with room
@@ -98,9 +122,7 @@ constexpr uint32_t kNoState = 0xFFFFFFFFu;
 template <class Memory>
 uint32_t AppendState(Memory& memory, uint32_t engine, uint32_t state, Room* room = nullptr,
                      uint32_t* grown_bytes = nullptr) {
-    const Room made = EnsureRoom(memory, engine, grown_bytes);
-    if (room) *room = made;
-    if (made == Room::kNoMemory || made == Room::kOverfull) return kNoState;
+    if (!RoomForGameStore(memory, engine, room, grown_bytes)) return kNoState;
     const uint32_t table = memory.Read32(engine + kEngineTable);
     if (!table) return kNoState;
     const uint32_t count = memory.Read32(engine + kEngineCount);
@@ -109,8 +131,33 @@ uint32_t AppendState(Memory& memory, uint32_t engine, uint32_t state, Room* room
     return count;
 }
 
-// The game's side (statechart_table.cpp): AppendState on the guest memory, with the log
-// lines. Returns kNoState when the state was not stored.
-uint32_t AppendStateToEngine(uint32_t engine, uint32_t state);
+// The size of the object the class factory makes for a "UIMenu" state (sub_82222080).
+constexpr uint32_t kMenuStateBytes = 56;
+
+// The pause menu's way to make a UIMenu state by hand: the object from the game's heap, its
+// constructor, and its place in the table (AppendState). When the table cannot take it the
+// object goes back to the heap and the result is 0, so a menu that is asked again does not
+// leave one object behind each time. `index` gets the state's place in the table. A Guest is
+// a Memory with two more calls:
+//   void Free(uint32_t block);                // to the game's heap
+//   void ConstructMenuState(uint32_t state);  // the UI object's constructor and the UIMenu vtable
+template <class Guest>
+uint32_t MakeMenuState(Guest& guest, uint32_t engine, uint32_t* index, Room* room = nullptr,
+                       uint32_t* grown_bytes = nullptr) {
+    const uint32_t state = guest.Allocate(kMenuStateBytes);
+    if (!state) return 0;
+    guest.ConstructMenuState(state);
+    const uint32_t at = AppendState(guest, engine, state, room, grown_bytes);
+    if (at == kNoState) {
+        guest.Free(state);
+        return 0;
+    }
+    if (index) *index = at;
+    return state;
+}
+
+// The game's side (statechart_table.cpp), on the guest memory and with the log lines.
+// `construct_fn` is the UI object's constructor and `vtable` the UIMenu class's.
+uint32_t MakeMenuStateInEngine(uint32_t engine, uint32_t construct_fn, uint32_t vtable, uint32_t* index);
 
 }  // namespace mc::statechart
