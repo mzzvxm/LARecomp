@@ -531,6 +531,9 @@ class Renderer final : public RenderThread::Executor {
   DeferredPresent deferred_;
   PresentSchedule schedule_;
   std::chrono::steady_clock::time_point pacing_refresh_poll_{};
+#if defined(__APPLE__)
+  std::chrono::steady_clock::time_point metal_auto_refresh_poll_{};
+#endif
   DisplayRefreshCache pacing_refresh_cache_;
   bool pacing_refresh_warning_ = false;
   uint8_t pacing_phase_mode_ = 0;

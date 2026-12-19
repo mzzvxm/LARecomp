@@ -73,6 +73,8 @@
 #include "metal_compile_counts.h"
 #include "metal_log_contract.h"
 #include "metal_hitch_sampler.h"
+#include "mc_engine/keyboard_native.h"
+#include "view_context.h"
 #endif
 
 #if defined(LARECOMP_GPU_HAS_VULKAN)
@@ -541,6 +543,9 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     capture_readback_.Initialize(device_, frames_, pass_timing_);  // capture mode: made on a take's first frame
     // The temporal groundwork's passes: made on first use, never fail the renderer.
     // The upscaler backend (FidelityFX, when the build has it) is probed on a worker thread.
+#if defined(__APPLE__)
+    temporal_.SetMetalAutoRefresh(swap_chain_.native() ? swap_chain_.native()->getRefreshRate() : 0);
+#endif
     temporal_.Initialize(device_, frames_, passes_, pass_timing_, textures_, resolve_,
                          edram_);
     temporal_.SetRrGuidePass(&rr_guides_);  // the upscale runs the guide pass where Ray Reconstruction (or a guide view) wants it
@@ -1541,12 +1546,16 @@ void Renderer::TraceHitch(const GuestHitchTiming& timing, uint32_t slot) {
   const bool guest_hitch = guest_cadence_.Observe(guest);
   const bool render_hitch = render_cadence_.Observe(wall);
 #if defined(LARECOMP_GPU_HAS_METAL)
+  const auto token = frames_.TakeMetalLog(slot);
+  const auto menu = view_context::UseStampedMenu() ? view_context::Current().menu
+                                                    : larecomp::keyboard::CurrentMenuState();
+  metal_frame_log::SetFeedback(token, temporal_.MetalAutoFeedback(
+      guest_frames_ - 1, scene_.last_frame_had_scene() && menu == gbuffer::MenuState::kNone));
   metal_log_contract::RecordFrame(
-      larecomp::settings::mcla_gpu_metal_frame_log.Get(),
+      bool(token),
       [&] {
         const auto total = metal_compile_counts::session.Read();
         const double pacing = events[size_t(hitch::Event::kPace)].ms;
-        const auto token = frames_.TakeMetalLog(slot);
         metal_frame_log::FinishCpu(token, guest_frames_ - 1, wall,
                                    std::max(0.0, wall - idle - wait - pacing), false, total[0],
                                    total[1], total[2]);
@@ -1556,6 +1565,7 @@ void Renderer::TraceHitch(const GuestHitchTiming& timing, uint32_t slot) {
         REXLOG_INFO("[gpu] Metal frame={} shaders={} graphics_pipeline={} compute_pipeline={}",
                     guest_frames_ - 1, total[0], total[1], total[2]);
       });
+  if (MetalFxAutoFpsLimit(0) > 0) temporal_.ProcessMetalAutoFeedback();
 #endif
   if (!guest_hitch && !render_hitch && timing.step_ms <= 50.0) return;
   const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -2348,6 +2358,12 @@ void Renderer::ExecutePresent(PresentSource source) {
   // Frame generation presents FIFO (or immediate by its own setting), whatever mcla_gpu_vsync says.
   const bool vsync = WantsSwapChainVsync();
   const auto refresh_now = std::chrono::steady_clock::now();
+#if defined(__APPLE__)
+  if (refresh_now >= metal_auto_refresh_poll_) {
+    temporal_.SetMetalAutoRefresh(swap_chain_.native() ? swap_chain_.native()->getRefreshRate() : 0);
+    metal_auto_refresh_poll_ = refresh_now + std::chrono::seconds(1);
+  }
+#endif
   if (!vsync) {
     SetPacingRefresh(0);
     pacing_refresh_poll_ = {};

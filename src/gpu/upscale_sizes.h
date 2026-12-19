@@ -52,13 +52,19 @@ inline UpscaleSizing SolveUpscaleSize(Scale output, UpscaleExtent guest, Upscale
     return sizing;
   }
   sizing.verdict = UpscaleSizeVerdict::kRefused;
-  if (output < kMinSceneScale || output > kMaxRenderScale || !guest.width || !guest.height ||
+  // A temporal output can be larger than the ordinary scene-scale cap. Keep
+  // the old scene range for smaller outputs, but allow a larger output to
+  // supply a correspondingly larger XeSS input.
+  const Scale scene_cap = std::max(kMaxRenderScale, output);
+  // The scene search is linear in twentieths. Bound it when a caller supplies
+  // an invalid scale, so it cannot run for billions of iterations.
+  if (output < kMinSceneScale || output.n > UINT16_MAX || !guest.width || !guest.height ||
       !limits->minimum.width || !limits->minimum.height || !limits->Contains(limits->optimal)) {
     return sizing;
   }
   // An optimum outside the scene grid makes the mode unavailable at this output.
   const auto floor = UpscaleSizeAt(kMinSceneScale, guest);
-  const auto cap = UpscaleSizeAt(kMaxRenderScale, guest);
+  const auto cap = UpscaleSizeAt(scene_cap, guest);
   const auto optimum = limits->optimal;
   if (optimum.width < floor.width || optimum.height < floor.height ||
       optimum.width > cap.width || optimum.height > cap.height) {
@@ -68,7 +74,7 @@ inline UpscaleSizing SolveUpscaleSize(Scale output, UpscaleExtent guest, Upscale
   // common scale grid in order so equal width distances select the larger scale.
   const bool native = mode == UpscaleMode::kNativeAa;
   const Scale first = native ? output : kMinSceneScale;
-  const Scale last = native ? output : kMaxRenderScale;
+  const Scale last = native ? output : scene_cap;
   uint32_t nearest = UINT32_MAX;
   for (uint32_t n = first.n; n <= last.n; ++n) {
     const UpscaleExtent candidate = UpscaleSizeAt(Scale{n}, guest);

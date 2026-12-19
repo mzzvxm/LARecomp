@@ -95,6 +95,8 @@ enum class BackendState : uint8_t {
 struct BackendStatus {
 #if defined(__APPLE__)
   uint32_t metalfx_modes = 0;
+  float metalfx_min_scale = 0;
+  float metalfx_max_scale = 0;
 #endif
   BackendState state = BackendState::kUnknown;
   bool fsr31 = false;     // the FSR 3.1 provider can run on this PC
@@ -400,6 +402,8 @@ void PublishUpscalerSwitching(bool switching);
 // UpscalerAvailability::no_room).
 void PublishUpscalerNoRoom(bool no_room);
 #if defined(__APPLE__)
+void PublishMetalFxAutoMode(UpscaleMode mode);
+void PublishMetalFxAutoFps(int fps);
 void PublishMetalFxAvailability(bool probed, bool available, uint32_t modes = 31);
 #endif
 
