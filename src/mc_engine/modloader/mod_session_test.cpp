@@ -49,6 +49,16 @@ int main() {
       return EXIT_FAILURE;
     }
   }
+  const std::string off = larecomp::mods::RoutePolicy(true);
+  const std::string on = larecomp::mods::RoutePolicy(false);
+  for (const char* route : {"archive", "textures", "texture-dump", "mod-data", "music", "materials",
+                            "city-cache", "strings", "fonts", "keycaps", "browser"}) {
+    if (off.find(std::string(route) + "=off") == std::string::npos ||
+        on.find(std::string(route) + "=on") == std::string::npos) {
+      std::fprintf(stderr, "route policy must report both values for %s\n", route);
+      return EXIT_FAILURE;
+    }
+  }
   namespace fs = std::filesystem;
   const auto root = fs::temp_directory_path() /
       ("larecomp-mod-session-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
