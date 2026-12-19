@@ -9,6 +9,7 @@
 
 #include "gbuffer_texture_rows.h"
 #include "mc_engine/modloader/modloader.h"
+#include "mc_engine/modloader/mod_session_setting.h"
 #include "os/environment.h"
 #include "settings/larecomp_settings.h"
 #include "texture_names.h"
@@ -47,7 +48,11 @@ void TextureMaterials::Prepare(const std::filesystem::path& pack_folder, uint64_
     const std::string table_environment = EnvText(kTextureTableEnvironment);
     // MCLA_GBUFFER_TEXTURE_MATERIALS=off is the census's clean run: no file and not the compiled-in table either, the draws carry the shader families' own words.
     env_off_ = EqualsNoCase(table_environment, "off");
-    std::vector<std::filesystem::path> sources = TextureTableSources(pack_folder, mc::modloader::ModRootDir(rex::platform::GetExecutableFolder()), table_environment);
+    const bool mods = larecomp::mods::Enabled(larecomp::mods::Route::kMaterials,
+                                               larecomp::mods::WithoutMods());
+    std::vector<std::filesystem::path> sources = TextureTableSources(
+        pack_folder, mods ? mc::modloader::ModRootDir(rex::platform::GetExecutableFolder()) : std::filesystem::path{},
+        mods ? table_environment : std::string{});
     const std::string census = EnvText(kCensusEnvironment);
     census_on_ = !census.empty() && census != "0";
     std::string listing;

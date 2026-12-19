@@ -37,6 +37,7 @@
 #include <rex/ppc/context.h>
 #include <rex/ppc/recompiled_code.h>
 #include "settings/larecomp_settings.h"
+#include "mc_engine/modloader/mod_session_setting.h"
 #include <rex/kernel/title_runtime.h>
 #include <rex/kernel/title_paths.h>
 
@@ -109,7 +110,8 @@ std::atomic<std::thread::id>& g_table_thread = larecomp::Leak<std::atomic<std::t
 thread_local int t_in_set_language = 0;
 
 bool DumpOn() { return larecomp::settings::string_dump_enabled.Get(); }
-bool ReplaceOn() { return larecomp::settings::string_replace_enabled.Get(); }
+bool ReplaceOn() { return larecomp::settings::string_replace_enabled.Get() &&
+    larecomp::mods::Enabled(larecomp::mods::Route::kStrings, larecomp::mods::WithoutMods()); }
 
 std::string Context(uint32_t hash) {
     char text[24];

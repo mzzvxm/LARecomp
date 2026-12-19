@@ -1,5 +1,7 @@
 #include "imgui_theme.h"
 #include "settings/immortal.h"
+#include "settings/larecomp_settings.h"
+#include "mc_engine/modloader/mod_session_setting.h"
 #include "fonts/larecomp_embedded_fonts.h"
 
 #include <algorithm>
@@ -37,7 +39,7 @@ static ImFont* LoadFace(ImFontAtlas* atlas, const fs::path& dir, const char* fil
                         const unsigned char* data, size_t size, float px,
                         const ImFontConfig& cfg) {
   const fs::path path = dir / file;
-  if (fs::exists(path)) {
+  if (larecomp::mods::Enabled(larecomp::mods::Route::kFonts, larecomp::mods::WithoutMods()) && fs::exists(path)) {
     if (ImFont* font = atlas->AddFontFromFileTTF(path.string().c_str(), px, &cfg)) {
       return font;
     }
@@ -54,7 +56,7 @@ static std::vector<unsigned char> FaceBytes(const fs::path& dir, const char* fil
                                             const unsigned char* data, size_t size) {
   const fs::path path = dir / file;
   std::error_code ec;
-  if (fs::exists(path, ec)) {
+  if (larecomp::mods::Enabled(larecomp::mods::Route::kFonts, larecomp::mods::WithoutMods()) && fs::exists(path, ec)) {
     std::ifstream in(path, std::ios::binary);
     std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(in)),
                                      std::istreambuf_iterator<char>());
