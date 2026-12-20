@@ -157,8 +157,8 @@ struct ReloadSignature {
 };
 ReloadSignature g_last_seen_sig;
 bool g_have_last_seen_sig = false;
-ReloadSignature g_last_applied_sig;
-bool g_have_applied_sig = false;
+ReloadSignature g_last_warned_sig;
+bool g_have_warned_sig = false;
 
 #ifdef LARECOMP_RELAY_TESTING
 void (*g_test_packet_hook)(uint8_t) = nullptr;
@@ -250,7 +250,10 @@ struct Bucket {
       return true;
     }
     if (tokens > limit) tokens = limit;
-    if (tokens < static_cast<double>(copies)) return false;
+    if (tokens < static_cast<double>(copies)) {
+      tokens -= static_cast<double>(copies);  // a dropped attempt pays as debt too
+      return false;
+    }
     tokens -= static_cast<double>(copies);
     return true;
   }
@@ -1115,7 +1118,6 @@ ConfigStatus LoadConfig(bool log) {
   auto same_sig = [](const ReloadSignature& a, const ReloadSignature& b) {
     return a.found == b.found && a.size == b.size && a.mtime == b.mtime && a.hash == b.hash;
   };
-  const bool config_changed = !g_have_applied_sig || !same_sig(sig, g_last_applied_sig);
   std::string error;
   if (!tf.ok) error = tf.error;
   if (!tf.found && g_toml_configured) error = "server.toml is missing";
@@ -1133,8 +1135,18 @@ ConfigStatus LoadConfig(bool log) {
     return it == toml.end() ? std::string() : it->second;
   };
   auto has = [&](const char* k) { return toml.find(k) != toml.end(); };
+  const bool warn_for_sig = log || !g_have_warned_sig || !same_sig(sig, g_last_warned_sig);
+  bool warned = false;
   auto warn = [&](const std::string& msg) {
-    if (log || config_changed) LogInfo("WARNING server.toml: %s\n", msg.c_str());
+    if (!warn_for_sig) return;
+    LogInfo("WARNING server.toml: %s\n", msg.c_str());
+    warned = true;
+  };
+  auto mark_warned = [&] {
+    if (warned && warn_for_sig) {
+      g_last_warned_sig = sig;
+      g_have_warned_sig = true;
+    }
   };
   auto atoi_clamp = [](const std::string& v, long lo, long hi) -> long {
     const long raw = std::strtol(v.c_str(), nullptr, 10);
@@ -1218,7 +1230,7 @@ ConfigStatus LoadConfig(bool log) {
       } else {
         id.id_enforce = true;
       }
-    } else if (!starting && id.id_enforce) {
+    } else if (error.empty() && !has("identity_master_key") && !starting && id.id_enforce) {
       warn("identity_master_key omitted; keeping the previous key");
     }
     if (error.empty() && has("identity_grace_sec")) {
@@ -1371,6 +1383,7 @@ ConfigStatus LoadConfig(bool log) {
   }
 
   if (!error.empty()) {
+    mark_warned();
     if (log || error != g_last_config_error) {
       if (log && !g_have_applied_config)
         LogInfo("ERROR server.toml: %s; refusing to start\n", error.c_str());
@@ -1423,8 +1436,7 @@ ConfigStatus LoadConfig(bool log) {
   g_have_applied_config = true;
   g_last_seen_sig = sig;
   g_have_last_seen_sig = true;
-  g_last_applied_sig = sig;
-  g_have_applied_sig = true;
+  mark_warned();
   if (tf.found && tf.ok) g_toml_configured = true;
   if (log || changed) {
     const std::string icon_text =
@@ -4502,8 +4514,8 @@ int main(int argc, char** argv) {
 #endif
     return 0;
   }
-#ifdef LARECOMP_RELAY_TESTING
   LogInfo("ERROR helpers did not stop within the shutdown deadline\n");
+#ifdef LARECOMP_RELAY_TESTING
   if (mods_thread.joinable()) mods_thread.detach();
   if (announce_thread.joinable()) announce_thread.detach();
   if (http_thread.joinable()) http_thread.detach();
