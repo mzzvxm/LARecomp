@@ -778,6 +778,12 @@ inline bool GarageCameraView(bool entered, bool spin, bool menu, bool photo, boo
     return entered && spin && !menu && !photo && !phone && !map;
 }
 
+// The movie can close a frame before the car-view state becomes active. Keep
+// only a drag already in progress, and expire the bridge if the view did not open.
+inline bool GarageDragTransition(bool entered, bool dragging, bool menu, bool phone, bool map, uint64_t seen, uint64_t now) {
+    return entered && dragging && !menu && !phone && !map && seen && now >= seen && now - seen <= 500;
+}
+
 struct MenuIdentity { uint32_t object; bool list; };
 struct MenuCandidates { MenuIdentity items[2]{}; int count = 0; bool excluded_ui = false; };
 

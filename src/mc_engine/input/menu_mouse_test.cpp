@@ -32,6 +32,15 @@ void Check(bool ok, const char* what, int line) {
 bool Near(double a, double b, double eps) { return std::fabs(a - b) <= eps; }
 
 void TestGarageCameraView() {
+    CHECK(GarageDragTransition(true, true, false, false, false, 1000, 1100));
+    CHECK(!GarageDragTransition(false, true, false, false, false, 1000, 1100));
+    CHECK(!GarageDragTransition(true, false, false, false, false, 1000, 1100));
+    CHECK(!GarageDragTransition(true, true, true, false, false, 1000, 1100));
+    CHECK(!GarageDragTransition(true, true, false, true, false, 1000, 1100));
+    CHECK(!GarageDragTransition(true, true, false, false, true, 1000, 1100));
+    CHECK(!GarageDragTransition(true, true, false, false, false, 1000, 1501));
+    CHECK(!GarageDragTransition(true, true, false, false, false, 0, 100));
+    CHECK(!GarageDragTransition(true, true, false, false, false, 1000, 999));
     CHECK(GarageCameraView(true, true, false, false, false, false));
     CHECK(!GarageCameraView(false, true, false, false, false, false));
     CHECK(!GarageCameraView(true, false, false, false, false, false));
