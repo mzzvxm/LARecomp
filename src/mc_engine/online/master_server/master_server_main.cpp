@@ -406,7 +406,7 @@ int main(int argc, char** argv) {
   std::setvbuf(stdout, nullptr, _IONBF, 0);  // registry lines show up as they happen
   uint16_t port = br::kMasterPort;
   const char* bind_option = nullptr;
-  size_t http_per_ip = 16;
+  size_t http_per_ip = 4;
   bool data_dir_given = false;
   larecomp::identity::RegistryConfig id_config;
   id_config.dir = ExeDir(argc > 0 ? argv[0] : nullptr);
@@ -446,7 +446,7 @@ int main(int argc, char** argv) {
       http_per_ip = static_cast<size_t>(n);
     } else {
       std::printf("usage: larecomp_master_server [--port %u] [--bind <ip>] [--data-dir <dir>] [--transfer-hold-hours 168] "
-                  "[--expire-days 90] [--http-per-ip 16] [--log-full-addresses]\n",
+                  "[--expire-days 90] [--http-per-ip 4] [--log-full-addresses]\n",
                   unsigned(br::kMasterPort));
       std::printf("Client addresses are masked by default; --log-full-addresses enables full logging.\n");
       return (arg == "--help" || arg == "-h") ? 0 : 2;

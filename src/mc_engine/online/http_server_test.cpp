@@ -305,6 +305,44 @@ static bool FairWorkers() {
   return ok;
 }
 
+static bool PoolTotalSockets() {
+  namespace http = larecomp::online::http;
+  Socket listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in local{}; local.sin_family = AF_INET; local.sin_addr.s_addr = htonl(0x7f000001);
+  if (listener == kInvalid || bind(listener, reinterpret_cast<sockaddr*>(&local), sizeof(local)) != 0 ||
+      listen(listener, 64) != 0) return false;
+  socklen_t len = sizeof(local);
+  if (getsockname(listener, reinterpret_cast<sockaddr*>(&local), &len) != 0) return false;
+  std::mutex gate_mutex;
+  std::condition_variable gate_cv;
+  bool release = false;
+  std::vector<Socket> clients;
+  bool ok = true;
+  {
+    http::Connections pool([&](Socket, uint32_t, http::Deadline, const http::Connections::Lease&) {
+      std::unique_lock<std::mutex> lock(gate_mutex);
+      gate_cv.wait_for(lock, std::chrono::seconds(5), [&] { return release; });
+      return false;
+    }, 64, std::chrono::seconds(5), std::chrono::milliseconds(200), std::chrono::seconds(5));
+    for (int i = 0; i < 40; ++i) {
+      Socket client = Connect(ntohs(local.sin_port));
+      Socket accepted = client != kInvalid ? accept(listener, nullptr, nullptr) : kInvalid;
+      if (client == kInvalid || accepted == kInvalid || !pool.Add(accepted, 1)) {
+        if (client != kInvalid) clients.push_back(client);
+        if (accepted != kInvalid) Close(accepted);
+        ok = false;
+        break;
+      }
+      clients.push_back(client);
+    }
+    { std::lock_guard<std::mutex> lock(gate_mutex); release = true; }
+    gate_cv.notify_all();
+  }
+  for (Socket s : clients) Close(s);
+  Close(listener);
+  return ok;
+}
+
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
 #ifdef _WIN32
@@ -315,8 +353,10 @@ int main() {
   auto check = [&](bool ok, const char* name) {
     if (!ok) { std::printf("FAIL: %s\n", name); ++failures; }
   };
-  check(rmr::net::kServerReadTimeoutMs > rmr::net::kIoTimeoutMs,
-        "server read deadline exceeds the game client timeout");
+  check(rmr::net::kServerReadTimeoutMs <= 10000 && rmr::net::kServerReadTimeoutMs >= 5000,
+        "server read deadline is lowered to 5-10 seconds");
+  check(rmr::net::kServerPerIp == 4, "default HTTP limit per address is four sockets");
+  check(PoolTotalSockets(), "connection pool accepts more than 32 sockets");
   check(PromptReject(), "silent rejected peers do not delay another address");
   check(RefusalWithLateRequest(), "refused clients can send a request and read HTTP 503");
   check(FairWorkers(), "one address cannot occupy more than three workers");
