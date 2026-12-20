@@ -269,6 +269,11 @@ size_t Store::DropWrittenBefore(uint32_t view, int64_t before) {
   return dropped;
 }
 
+bool Store::SaveNow() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return Save();
+}
+
 bool Store::Save() {
   rmr::Writer w;
   w.U32(kDbMagic);

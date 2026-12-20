@@ -373,6 +373,11 @@ bool Store::StoreFiles(const Request& req, Record& r, std::string* why) {
 
 // ------------------------------------------------------------ index -------
 
+bool Store::SaveNow() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return Save();
+}
+
 bool Store::Save() {
   Writer w;
   w.U32(kDbMagic);

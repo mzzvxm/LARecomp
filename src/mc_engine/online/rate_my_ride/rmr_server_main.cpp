@@ -247,11 +247,12 @@ int main(int argc, char** argv) {
       return 1;
     }
     for (const auto s : inherited.sockets) {
-      int type = 0;
-      socklen_t type_len = sizeof(type);
-      if (getsockopt(s, SOL_SOCKET, SO_TYPE, reinterpret_cast<char*>(&type), &type_len) != 0 ||
-          type != SOCK_STREAM) {
-        std::fprintf(stderr, "socket activation: expected a TCP stream socket\n");
+      if (!larecomp::online::ActivatedSocketIsIpv4(s)) {
+        std::fprintf(stderr, "socket activation: inherited socket is not IPv4\n");
+        return 1;
+      }
+      if (!larecomp::online::ActivatedSocketIsListeningTcp(s)) {
+        std::fprintf(stderr, "socket activation: expected a listening TCP socket\n");
         return 1;
       }
       if (activated != larecomp::online::kNoActivatedSocket) {
@@ -272,8 +273,11 @@ int main(int argc, char** argv) {
   }
   Log(std::string("Rate My Ride server ") + larecomp::online::kServerVersion +
       " on TCP " + std::to_string(bound_port) + ", data in " + data.string());
-  Log("bind: " + bind_to.text + (bind_to.any ? " (every interface)" : bind_to.loopback ? " (this machine only)" : "") +
-      ", from " + bind_to.source);
+  if (inherited.requested)
+    Log("bind: inherited TCP socket from socket activation");
+  else
+    Log("bind: " + bind_to.text + (bind_to.any ? " (every interface)" : bind_to.loopback ? " (this machine only)" : "") +
+        ", from " + bind_to.source);
   Log(store.Summary());
   Log(boards.Summary());
 
@@ -285,6 +289,8 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "%s\n", error.c_str());
     return 1;
   }
+  const bool saved = store.SaveNow() && boards.SaveNow();
+  if (!saved) std::fprintf(stderr, "cannot save on shutdown\n");
   Log("stopped (" + store.Summary() + "; " + boards.Summary() + ")");
-  return 0;
+  return saved ? 0 : 1;
 }

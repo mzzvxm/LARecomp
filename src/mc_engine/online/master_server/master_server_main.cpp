@@ -30,11 +30,11 @@
 //                            moves, while the owner can cancel (default 168)
 //   --expire-days N          a nick unused this long is free again (default 90)
 //   --registrations-per-ip-per-day N  new nicks per caller IP per day (default 10)
-//   --registrations-per-day N         global new-nick cap per day (default 1000)
+//   --registrations-per-day N         global new-nick cap per day (default 0 = off)
 //   --requests-per-ip-per-minute N    registry requests per caller IP (default 120)
 //   --recover-per-ip-per-hour N       recovery attempts per caller IP (default 20)
 //   --recover-per-nick-per-hour N     recovery attempts per nick (default 5)
-//   --accept-announce-from <ip>       only accept UDP announces from this relay IP
+//   --accept-announce-from <ip>       ignore UDP announces whose source IP is not this address
 //
 // Open UDP and TCP <port> inbound on the host's firewall.
 //
@@ -151,12 +151,13 @@ bool CleanHost(const char (&raw)[64], std::string& out) {
   return true;
 }
 
-bool ParseLimit(const char* text, int* out) {
+bool ParseLimit(const char* text, int* out, bool allow_zero = false) {
   if (!text || !*text) return false;
   char* end = nullptr;
   errno = 0;
   const long value = std::strtol(text, &end, 10);
-  if (errno != 0 || !end || *end != '\0' || value < 1 || value > 1000000) return false;
+  if (errno != 0 || !end || *end != '\0' || value < (allow_zero ? 0 : 1) || value > 1000000)
+    return false;
   *out = static_cast<int>(value);
   return true;
 }
@@ -483,7 +484,7 @@ int main(int argc, char** argv) {
     } else if (arg == "--registrations-per-day" || arg.rfind("--registrations-per-day=", 0) == 0) {
       const char* value = arg.find('=') != std::string::npos ? arg.c_str() + arg.find('=') + 1
                                                               : (i + 1 < argc ? argv[++i] : nullptr);
-      if (!ParseLimit(value, &id_config.registrations_per_day)) {
+      if (!ParseLimit(value, &id_config.registrations_per_day, true)) {
         Log("invalid --registrations-per-day");
         return 2;
       }
@@ -505,7 +506,7 @@ int main(int argc, char** argv) {
     } else {
       std::printf("usage: larecomp_master_server [--port %u] [--bind <ip>] [--data-dir <dir>] [--transfer-hold-hours 168] "
                   "[--expire-days 90] [--http-per-ip 4] [--registrations-per-ip-per-day 10] "
-                  "[--registrations-per-day 1000] [--requests-per-ip-per-minute 120] "
+                  "[--registrations-per-day 0] [--requests-per-ip-per-minute 120] "
                   "[--recover-per-ip-per-hour 20] [--recover-per-nick-per-hour 5] "
                   "[--accept-announce-from <ip>] [--log-full-addresses]\n",
                   unsigned(br::kMasterPort));
@@ -574,20 +575,18 @@ int main(int argc, char** argv) {
     bool have_udp = false;
     bool have_tcp = false;
     for (const auto s : inherited.sockets) {
-      int type = 0;
-      socklen_t type_len = sizeof(type);
-      if (getsockopt(s, SOL_SOCKET, SO_TYPE, reinterpret_cast<char*>(&type), &type_len) != 0) {
-        Log("socket activation: cannot inspect an inherited socket");
+      if (!larecomp::online::ActivatedSocketIsIpv4(s)) {
+        Log("socket activation: inherited socket is not IPv4");
         return 1;
       }
-      if (type == SOCK_DGRAM && !have_udp) {
+      if (larecomp::online::ActivatedSocketIsDatagram(s) && !have_udp) {
         g_sock = s;
         have_udp = true;
-      } else if (type == SOCK_STREAM && !have_tcp) {
+      } else if (larecomp::online::ActivatedSocketIsListeningTcp(s) && !have_tcp) {
         activated_tcp = s;
         have_tcp = true;
       } else {
-        Log("socket activation: unexpected inherited socket type");
+        Log("socket activation: unexpected or non-listening inherited socket");
         return 1;
       }
     }
@@ -632,8 +631,11 @@ int main(int argc, char** argv) {
   Log(std::string("master server ") + larecomp::online::kServerVersion +
       ": announces on UDP " + std::to_string(bound_port) + ", list on http://<this host>:" +
       std::to_string(bound_port) + "/servers");
-  Log("bind: " + bind_to.text + (bind_to.any ? " (every interface)" : bind_to.loopback ? " (this machine only)" : "") +
-      ", from " + bind_to.source);
+  if (inherited.requested)
+    Log("bind: inherited UDP and TCP sockets from socket activation");
+  else
+    Log("bind: " + bind_to.text + (bind_to.any ? " (every interface)" : bind_to.loopback ? " (this machine only)" : "") +
+        ", from " + bind_to.source);
   if (g_accept_announce_from) Log("announce allowlist: " + std::string(accept_announce_option));
   Log("nick registry: " + std::to_string(registry.size()) +
       " nick(s); relays that check nicks set identity_master_key = \"" + master_pub +
@@ -655,6 +657,8 @@ int main(int argc, char** argv) {
   g_resolve_cv.notify_all();
   udp.join();
   resolver.join();
+  const bool saved = registry.SaveNow();
+  if (!saved) Log("nick registry: cannot save on shutdown");
   MASTER_CLOSESOCK(g_sock);
-  return served ? 0 : 1;
+  return served && saved ? 0 : 1;
 }

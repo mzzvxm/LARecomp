@@ -46,6 +46,11 @@
 
 #include "../server_status.h"
 #include "../server_version.h"
+#include "../test_log_capture.h"
+
+#ifndef LARECOMP_TEST_SERVER_VERSION
+#define LARECOMP_TEST_SERVER_VERSION LARECOMP_SERVER_VERSION
+#endif
 
 namespace fs = std::filesystem;
 
@@ -102,10 +107,19 @@ struct Reply {
 };
 
 Reply HttpCall(uint16_t port, const std::string& method, const std::string& path,
-               const std::vector<uint8_t>& body = {}) {
+               const std::vector<uint8_t>& body = {}, uint32_t source_ipv4 = 0) {
   Reply reply;
   sock_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (s == kBad) return reply;
+  if (source_ipv4 != 0) {
+    sockaddr_in local{};
+    local.sin_family = AF_INET;
+    local.sin_addr.s_addr = htonl(source_ipv4);
+    if (bind(s, reinterpret_cast<sockaddr*>(&local), sizeof(local)) != 0) {
+      CloseSock(s);
+      return reply;
+    }
+  }
   sockaddr_in a{};
   a.sin_family = AF_INET;
   a.sin_port = htons(port);
@@ -213,6 +227,46 @@ bool InstallSocketAt(int fd_number, sock_t s) {
 #endif
 }
 
+void CloseInheritedFd(int fd_number) {
+#if defined(_WIN32)
+  _close(fd_number);
+#else
+  close(fd_number);
+#endif
+}
+
+sock_t MakeIpv6Listener() {
+  sock_t s = socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
+  if (s == kBad) return kBad;
+  sockaddr_in6 a6{};
+  a6.sin6_family = AF_INET6;
+  a6.sin6_addr.s6_addr[15] = 1;
+  if (bind(s, reinterpret_cast<sockaddr*>(&a6), sizeof(a6)) != 0 || listen(s, 16) != 0) {
+    CloseSock(s);
+    return kBad;
+  }
+  return s;
+}
+
+sock_t MakeIpv4Listener(uint16_t* port_out) {
+  sock_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (s == kBad) return kBad;
+  sockaddr_in a{};
+  a.sin_family = AF_INET;
+  a.sin_addr.s_addr = htonl(0x7f000001);
+  if (bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0 || listen(s, 16) != 0) {
+    CloseSock(s);
+    return kBad;
+  }
+  socklen_t len = sizeof(a);
+  if (getsockname(s, reinterpret_cast<sockaddr*>(&a), &len) != 0) {
+    CloseSock(s);
+    return kBad;
+  }
+  if (port_out) *port_out = ntohs(a.sin_port);
+  return s;
+}
+
 void SetEnv(const char* name, const std::string& value) {
 #if defined(_WIN32)
   _putenv_s(name, value.c_str());
@@ -268,6 +322,7 @@ int main() {
   std::string data_text = data_dir.string();
   char exe_name[] = "larecomp_rmr_server";
   char port_flag[] = "--port", bind_flag[] = "--bind", data_flag[] = "--data-dir";
+  char short_data_flag[] = "-d";
   char* args[] = {exe_name, port_flag, port_text.data(), bind_flag, bind_text.data(),
                   data_flag, data_text.data()};
   std::atomic<int> result{-1};
@@ -282,7 +337,7 @@ int main() {
   Check(status.body.find("\"service\":\"rmr\"") != std::string::npos,
         "Rate My Ride /status names its service");
   Check(status.body.find("\"version\":\"" +
-                         std::string(larecomp::online::kServerVersion) + "\"") != std::string::npos,
+                         std::string(LARECOMP_TEST_SERVER_VERSION) + "\"") != std::string::npos,
         "Rate My Ride /status reports the compiled-in version");
   Check(status.body.find("\"started\":") != std::string::npos &&
             status.body.find("\"pid\":" +
@@ -311,6 +366,10 @@ int main() {
   const Reply status_after_upload = HttpCall(port, "GET", "/status");
   Check(status_after_upload.body.find("\"rides\":1") != std::string::npos,
         "Rate My Ride /status reports the ride count");
+  const Reply status_second_loopback = HttpCall(port, "GET", "/status", {}, 0x7f000002);
+  Check(status_second_loopback.status == 200 &&
+            status_second_loopback.body.find("\"service\":\"rmr\"") != std::string::npos,
+        "Rate My Ride /status answers a real second loopback address");
 
   // /status refuses a non-loopback peer.
   const fs::path fake_data = root / "fake-rmr";
@@ -335,6 +394,8 @@ int main() {
   Check(fake_res.status == 200 && fake_body.find("\"started\":4321") != std::string::npos &&
             fake_body.find("\"rides\":0") != std::string::npos,
         "/status answers a loopback peer from the handler");
+  fs::remove(data_dir / "rmr.db");
+  fs::remove(data_dir / "rmr.db.bak");
 
   // SIGTERM stops the server, keeps the saved ride and exits 0.
   std::raise(SIGTERM);
@@ -342,6 +403,7 @@ int main() {
   server.join();
   Check(result.load() == 0, "Rate My Ride exits 0 on SIGTERM");
   Check(!HttpCall(port, "GET", "/status").ok, "Rate My Ride stops listening after SIGTERM");
+  Check(fs::exists(data_dir / "rmr.db"), "SIGTERM writes the ride database back to disk");
   {
     rmr::Store reopened(data_dir);
     Check(reopened.Open(&error) && reopened.record_count() == 1,
@@ -385,8 +447,9 @@ int main() {
   std::string occupied_text = std::to_string(occupied_port);
   std::string data_text2 = data_dir2.string();
   char* args2[] = {exe_name, port_flag, occupied_text.data(), bind_flag, bind_text.data(),
-                   data_flag, data_text2.data()};
+                   short_data_flag, data_text2.data()};
   std::atomic<int> result2{-1};
+  TestLogCapture activation_log(root / "rmr-activated.log");
   std::thread server2([&] { result2 = larecomp_rmr_program_main(7, args2); });
   Reply activated_status;
   const bool activated_ready = WaitFor(result2, activated_port, "/status", &activated_status);
@@ -398,10 +461,71 @@ int main() {
   Check(WaitExit(result2), "socket-activated Rate My Ride exits on SIGTERM");
   server2.join();
   Check(result2.load() == 0, "socket-activated Rate My Ride exits 0 on SIGTERM");
+  const std::string activated_log_text = activation_log.Finish();
+  Check(activated_log_text.find("bind: inherited") != std::string::npos,
+        "socket-activated Rate My Ride logs that its socket was inherited");
   ClearEnv("LISTEN_PID");
   ClearEnv("LISTEN_FDS");
+#if defined(_WIN32)
+  CloseInheritedFd(3);
+#endif
   if (occupied_ok) CloseSock(occupied);
   Check(fs::exists(data_dir2 / "files"), "socket-activated Rate My Ride uses --data-dir");
+
+  {
+    sock_t v6 = MakeIpv6Listener();
+    Check(v6 != kBad, "created an IPv6 listener for the activation check");
+    if (v6 != kBad) {
+      Check(InstallSocketAt(3, v6), "installed the IPv6 listener at descriptor 3");
+      SetEnv("LISTEN_PID", std::to_string(larecomp::online::CurrentProcessId()));
+      SetEnv("LISTEN_FDS", "1");
+      SetEnv("LISTEN_FDNAMES", "rmr");
+      std::vector<std::string> bad_args = {
+          "larecomp_rmr_server", "--port", std::to_string(FreePort()),
+          "--bind", "127.0.0.1", "--data-dir", (root / "rmr-v6").string()};
+      std::vector<char*> bad_argv;
+      for (auto& s : bad_args) bad_argv.push_back(s.data());
+      std::atomic<int> bad_result{-1};
+      std::thread bad_server([&] {
+        bad_result = larecomp_rmr_program_main(static_cast<int>(bad_argv.size()), bad_argv.data());
+      });
+      Check(WaitExit(bad_result, 5) && bad_result.load() == 1,
+            "Rate My Ride refuses an inherited IPv6 socket with exit 1");
+      bad_server.join();
+      Check(std::getenv("LISTEN_PID") == nullptr && std::getenv("LISTEN_FDS") == nullptr &&
+                std::getenv("LISTEN_FDNAMES") == nullptr,
+            "socket activation clears its environment variables");
+      CloseInheritedFd(3);
+    }
+  }
+  {
+    uint16_t p1 = 0, p2 = 0;
+    sock_t s1 = MakeIpv4Listener(&p1);
+    sock_t s2 = MakeIpv4Listener(&p2);
+    Check(s1 != kBad && s2 != kBad, "created two listeners for the extra-fd check");
+    if (s1 != kBad && s2 != kBad) {
+      Check(InstallSocketAt(3, s1) && InstallSocketAt(4, s2), "installed two inherited TCP sockets");
+      SetEnv("LISTEN_PID", std::to_string(larecomp::online::CurrentProcessId()));
+      SetEnv("LISTEN_FDS", "2");
+      std::vector<std::string> extra_args = {
+          "larecomp_rmr_server", "--port", std::to_string(FreePort()),
+          "--bind", "127.0.0.1", "--data-dir", (root / "rmr-extra").string()};
+      std::vector<char*> extra_argv;
+      for (auto& s : extra_args) extra_argv.push_back(s.data());
+      std::atomic<int> extra_result{-1};
+      std::thread extra_server([&] {
+        extra_result = larecomp_rmr_program_main(static_cast<int>(extra_argv.size()), extra_argv.data());
+      });
+      Check(WaitExit(extra_result, 5) && extra_result.load() == 1,
+            "Rate My Ride refuses an unexpected extra inherited socket with exit 1");
+      extra_server.join();
+      CloseInheritedFd(3);
+      CloseInheritedFd(4);
+    } else {
+      CloseSock(s1);
+      CloseSock(s2);
+    }
+  }
 
   fs::remove_all(root);
   state->finished = true;
