@@ -326,10 +326,12 @@ int main() {
     larecomp::settings::input_test_camera_focus.value = true;
     check(MenuGestureContext() != 0 && !MenuMouseCaptureFocus(false), "a waiting transition keeps the gesture without claiming capture focus");
     check(!larecomp::MenuMouseGarageCamera(), "a transition without a spin state does not claim the road camera");
-    check(!larecomp::MenuMouseDragging(), "a waiting transition does not drive the road stick");
+    check(larecomp::MenuMouseDragging(), "first transition update keeps the active drag");
     rex::InputEvent gap{rex::InputEvent::Type::kMotion}; gap.x = 25; gap.y = 10;
     OnInput(gap);
     check(g_gestures.Dragging(), "garage drag survives the frame between movie and spin state");
+    MenuMouseTick(&dummy);
+    check(MenuGestureContext() != 0 && larecomp::MenuMouseDragging(), "second transition update keeps the active drag");
     larecomp::settings::input_test_camera_focus.value = false;
     garage_spin = true;
     check(GarageSpinInFront(&dummy), "active spin state identifies the garage car view");
@@ -349,7 +351,9 @@ int main() {
     g_gestures.Down(mm::Button::Left, 10, 10, road_origin);
     g_gestures.Move(20, 10, road_origin); g_dragging = true;
     movie = ""; menu_up = false; MenuMouseTick(&dummy);
-    check(!larecomp::MenuMouseGarageCamera() && !larecomp::MenuMouseDragging(), "garage exit does not claim road input");
+    check(!larecomp::MenuMouseGarageCamera() && larecomp::MenuMouseDragging(), "garage exit parks the gesture without claiming the road camera");
+    MenuMouseTick(&dummy);
+    check(MenuGestureContext() != 0, "garage bridge allows a second gap update");
     MenuMouseTick(&dummy);
     check(MenuGestureContext() == 0, "garage bridge expires if spin does not follow");
     g_gestures.Cancel(); g_dragging = false;

@@ -44,7 +44,7 @@ namespace hid { struct IInputSystem { PointerDelta TakeMotion() { return {}; } }
 }
 rex::ui::IUISystem ui;
 rex::hid::IInputSystem input;
-bool menu = true, dragging = true, button_held = true;
+bool menu = true, dragging = true, button_held = true, driving = false;
 int wants = 0; rex::PointerMode mode = rex::PointerMode::kFree;
 void (*registered)(rex::InputEvent&) = nullptr;
 namespace larecomp {
@@ -52,7 +52,7 @@ namespace sdk { rex::ui::IUISystem* UI() { return &ui; } rex::hid::IInputSystem*
 namespace settings { struct Bool { bool value = true; bool Get() { return value; } } input_test_camera_focus, mouse_menu_drag; }
 namespace uievents { bool AddInputHandler(void (*fn)(rex::InputEvent&)) { registered = fn; return true; } }
 namespace input { enum class InputDevice { KeyboardMouse, Pad }; InputDevice ActiveInput() { return InputDevice::KeyboardMouse; } }
-namespace triggers { bool IsDriving() { return false; } }
+namespace triggers { bool IsDriving() { return driving; } }
 namespace keyboard { bool MenuScreenUp() { return menu; } bool PhoneScreenUp() { return false; } bool MouseDragButtonHeld() { return button_held; } }
 bool MenuMouseDragging() { return dragging; }
 bool MenuMouseGarageCamera() { return false; }
@@ -89,6 +89,9 @@ int main() {
     dragging = false;
     Tick();
     if (g_locked || mode != rex::PointerMode::kFree || wants != 2) return 4;
+    menu = false; dragging = true; driving = true;
+    Tick();
+    if (g_drag_on || g_locked) return 5;
     return 0;
 }
 '''
