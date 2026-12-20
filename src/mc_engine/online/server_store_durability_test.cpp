@@ -1,251 +1,393 @@
-// Standalone, from this folder: clang++ -std=c++20 server_store_durability_test.cpp
-// rate_my_ride/rmr_store.cpp rate_my_ride/rmr_protocol.cpp leaderboards/lb_store.cpp
-// leaderboards/lb_protocol.cpp tournament_schedule.cpp tournament_awards.cpp -o server_store_durability_test
+// Server storage check: SQLite rows, failed-write rollback, legacy import
+// fixtures (primary and .bak-only), failed imports, restart and file lifecycle.
+// The local game client path is covered by larecomp_rmr_store_local_test.
 #include "rate_my_ride/rmr_store.h"
-#include "leaderboards/lb_store.h"
+#include "sqlite_store.h"
 
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <limits>
+#include <map>
+#include <string>
+#include <vector>
 
 namespace fs = std::filesystem;
+using larecomp::online::SqliteDb;
+using larecomp::online::SqliteStatement;
+
+namespace {
+
+int g_failures = 0;
+void Check(bool ok, const char* what) {
+  if (!ok) {
+    std::printf("FAIL: %s\n", what);
+    ++g_failures;
+  }
+}
+
+fs::path FixtureDir() {
+  return fs::path(__FILE__).parent_path() / "rate_my_ride" / "fixtures" / "rmr_legacy";
+}
+
+std::map<std::string, std::string> SnapshotFiles(const fs::path& dir) {
+  std::map<std::string, std::string> out;
+  std::error_code ec;
+  if (!fs::is_directory(dir, ec)) return out;
+  for (const auto& entry : fs::recursive_directory_iterator(dir, ec)) {
+    if (ec) break;
+    if (!entry.is_regular_file()) continue;
+    std::ifstream in(entry.path(), std::ios::binary);
+    std::string bytes{std::istreambuf_iterator<char>(in), {}};
+    out[fs::relative(entry.path(), dir, ec).generic_string()] = bytes;
+  }
+  return out;
+}
+
+std::string FileBytes(const fs::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  return std::string{std::istreambuf_iterator<char>(in), {}};
+}
+
+int64_t Scalar(const fs::path& dir, const char* sql) {
+  SqliteDb db;
+  std::string error;
+  if (!db.Open(dir / "rmr.sqlite3", true, &error)) return -1;
+  SqliteStatement s;
+  bool ok = false;
+  if (!db.Prepare(s, sql, &error) || !s.Step(&ok, &error) || !ok) return -1;
+  return s.ColumnInt(0);
+}
+
+int64_t ScalarBind(const fs::path& dir, const char* sql, int64_t a) {
+  SqliteDb db;
+  std::string error;
+  if (!db.Open(dir / "rmr.sqlite3", true, &error)) return -1;
+  SqliteStatement s;
+  bool ok = false;
+  if (!db.Prepare(s, sql, &error) || !s.BindInt(1, a) || !s.Step(&ok, &error) || !ok) return -1;
+  return s.ColumnInt(0);
+}
+
+std::string TextInt(const fs::path& dir, const char* sql, int64_t a) {
+  SqliteDb db;
+  std::string error;
+  if (!db.Open(dir / "rmr.sqlite3", true, &error)) return {};
+  SqliteStatement s;
+  bool ok = false;
+  if (!db.Prepare(s, sql, &error) || !s.BindInt(1, a) || !s.Step(&ok, &error) || !ok) return {};
+  return s.ColumnText(0);
+}
+
+std::vector<uint8_t> BlobInt(const fs::path& dir, const char* sql, int64_t a) {
+  SqliteDb db;
+  std::string error;
+  if (!db.Open(dir / "rmr.sqlite3", true, &error)) return {};
+  SqliteStatement s;
+  bool ok = false;
+  if (!db.Prepare(s, sql, &error) || !s.BindInt(1, a) || !s.Step(&ok, &error) || !ok) return {};
+  return s.ColumnBlob(0);
+}
+
+rmr::Request UploadRequest(uint8_t token, const char* tag, std::vector<uint8_t> car,
+                           std::vector<uint8_t> userdata = {}) {
+  rmr::Request req;
+  req.op = rmr::Op::kUpload;
+  req.token[0] = token;
+  req.gamertag = tag;
+  req.files = {std::move(car)};
+  req.userdata = std::move(userdata);
+  return req;
+}
+
+uint64_t Owner(uint8_t token) {
+  rmr::Token t{};
+  t[0] = token;
+  return rmr::OwnerKeyFromToken(t);
+}
+
+}  // namespace
 
 int main() {
-  int failures = 0;
-  auto check = [&](bool ok, const char* name) {
-    if (!ok) { std::printf("FAIL: %s\n", name); ++failures; }
-  };
+  std::setvbuf(stdout, nullptr, _IONBF, 0);
   const fs::path root = fs::temp_directory_path() /
       ("larecomp_storage_test_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-  fs::create_directories(root / "rides");
-  fs::create_directories(root / "boards");
+  std::error_code ec;
+  fs::create_directories(root, ec);
   std::string error;
-  fs::path old_file;
-  const auto orphan_file = root / "rides" / "files" / "52ABCDEF.car";
+
+  // -- fresh SQLite server store: every write path leaves the right rows ----
+  const fs::path fresh = root / "fresh";
+  uint32_t ride_id = 0;
+  uint32_t first_file = 0;
   {
-    rmr::Store store(root / "rides");
-    check(store.Open(&error), "open ride store");
-    rmr::Request upload;
-    upload.op = rmr::Op::kUpload; upload.gamertag = "Driver";
-    upload.files = {{1, 2, 3}}; upload.userdata = {1};
-    const auto tmp = root / "rides" / "rmr.db.tmp";
-    fs::create_directory(tmp);
-    check(store.Handle(upload).err != rmr::kOk && store.record_count() == 0 &&
-              fs::is_empty(root / "rides" / "files"), "failed upload rolls back and removes new files");
-    fs::remove(tmp);
-    const auto first = store.Handle(upload);
-    check(first.err == rmr::kOk && first.records.size() == 1, "upload succeeds when storage works");
+    rmr::Store store(fresh);
+    Check(store.Open(&error), "open fresh server store");
+    Check(fs::exists(fresh / "rmr.sqlite3") && !fs::exists(fresh / "rmr.db"),
+          "fresh server store creates rmr.sqlite3, not rmr.db");
+    Check(Scalar(fresh, "SELECT COUNT(*) FROM records;") == 0 &&
+              Scalar(fresh, "SELECT COUNT(*) FROM ratings;") == 0 &&
+              Scalar(fresh, "SELECT value FROM meta WHERE key = 'next_record';") == 1 &&
+              Scalar(fresh, "SELECT value FROM meta WHERE key = 'next_file';") == 1,
+          "fresh schema has empty tables and counters at 1");
+
+    rmr::Request add_photo = UploadRequest(1, "Driver", {1, 2, 3}, {1, 2});
+    add_photo.files.push_back({0xFF, 0xD8, 4, 5});
+    const auto first = store.Handle(add_photo);
+    Check(first.err == rmr::kOk && first.records.size() == 1, "upload succeeds");
     if (first.records.empty()) return 1;
-    const auto old = first.records[0];
-    char name[32];
-    std::snprintf(name, sizeof(name), "%08X.car", old.file_ids[0]);
-    old_file = root / "rides" / "files" / name;
-    // Simulate a process ending after the new file was written but before
-    // its record was saved.
-    std::ofstream(orphan_file, std::ios::binary) << "orphan";
-    rmr::Request orphan_download;
-    orphan_download.op = rmr::Op::kDownload; orphan_download.file_id = 0x52ABCDEF;
-    check(store.Handle(orphan_download).err == rmr::kFileNotFound,
-          "a file without a record cannot be downloaded");
-    fs::create_directory(tmp);
-    upload.files = {{9, 8, 7}}; upload.userdata = {2};
-    check(store.Handle(upload).err != rmr::kOk, "failed overwrite reports failure");
-    rmr::Request download;
-    download.op = rmr::Op::kDownload; download.file_id = old.file_ids[0];
-    check(store.Handle(download).data == std::vector<uint8_t>({1, 2, 3}),
-          "failed overwrite keeps old files");
+    ride_id = first.records[0].id;
+    first_file = first.records[0].file_ids[0];
+    Check(Scalar(fresh, "SELECT COUNT(*) FROM records;") == 1 &&
+              Scalar(fresh, "SELECT COUNT(*) FROM ride_files;") == 2 &&
+              Scalar(fresh, "SELECT value FROM meta WHERE key = 'next_record';") == 2 &&
+              Scalar(fresh, "SELECT value FROM meta WHERE key = 'next_file';") == 3,
+          "upload writes one record, two file rows and both counters");
+    Check(TextInt(fresh, "SELECT gamertag FROM records WHERE id = ?;", ride_id) == "Driver" &&
+              BlobInt(fresh, "SELECT userdata FROM records WHERE id = ?;", ride_id) ==
+                  std::vector<uint8_t>({1, 2}),
+          "upload row holds the tag and userdata");
+    Check(ScalarBind(fresh, "SELECT COUNT(*) FROM ride_files WHERE record_id = ?;", ride_id) == 2,
+          "upload file rows belong to the record");
+
     rmr::Request rate;
-    rate.op = rmr::Op::kRate; rate.token[0] = 1; rate.record_id = old.id; rate.rating = 8;
-    check(store.Handle(rate).err != rmr::kOk, "failed rating reports failure");
-    rmr::Request update;
-    update.op = rmr::Op::kUserData; update.record_id = old.id; update.userdata = {5};
-    check(store.Handle(update).err != rmr::kOk, "failed user-data update reports failure");
-    rmr::Request read;
-    read.op = rmr::Op::kByOwner; read.owner = old.owner; read.count = 1;
-    auto state = store.Handle(read);
-    check(state.records.size() == 1 && state.records[0].num_ratings == 0 &&
-              state.records[0].userdata == std::vector<uint8_t>({1}),
-          "failed rating and user-data update leave memory unchanged");
-    fs::remove(tmp);
-    check(store.Handle(rate).err == rmr::kOk, "successful rating creates a backup");
-    check(store.Handle(upload).err == rmr::kOk, "overwrite succeeds when storage works");
-    // Put the previous file back where it would be if the process ended
-    // after saving the replacement record but before archiving the old file.
-    fs::path old_backup = old_file; old_backup += ".bak";
-    fs::rename(old_backup, old_file);
-    check(store.Handle(download).err == rmr::kFileNotFound,
-          "overwritten ride files are not available to new downloads");
-  }
-  {
-    rmr::Store reopened(root / "rides");
-    check(reopened.Open(&error), "reopen ride store after interrupted uploads");
-    fs::path old_backup = old_file; old_backup += ".bak";
-    check(!fs::exists(orphan_file) && !fs::exists(old_file) && fs::exists(old_backup),
-          "startup moves orphaned active files aside and preserves the previous backup's file");
-    const fs::path orphaned = root / "rides" / "files.orphan" / "52ABCDEF.car";
-    std::ifstream orphan_input(orphaned, std::ios::binary);
-    const std::string orphan_bytes{std::istreambuf_iterator<char>(orphan_input), {}};
-    check(fs::exists(orphaned) && orphan_bytes == "orphan",
-          "an orphaned ride file is preserved in files.orphan");
-  }
-  {
-    std::ofstream(root / "rides" / "rmr.db", std::ios::trunc) << "damaged";
-    rmr::Store recovered(root / "rides");
-    check(recovered.Open(&error) && recovered.record_count() == 1, "ride store restores its backup");
-    rmr::Request read;
-    read.op = rmr::Op::kByOwner; read.count = 1;
-    read.owner = rmr::OwnerKeyFromToken(rmr::Token{});
-    const auto old = recovered.Handle(read);
+    rate.op = rmr::Op::kRate;
+    rate.token[0] = 2;
+    rate.record_id = ride_id;
+    rate.rating = 8;
+    Check(store.Handle(rate).err == rmr::kOk, "rating succeeds");
+    Check(ScalarBind(fresh, "SELECT value FROM ratings WHERE record_id = ?;", ride_id) == 8 &&
+              ScalarBind(fresh, "SELECT num_ratings FROM records WHERE id = ?;", ride_id) == 1 &&
+              ScalarBind(fresh, "SELECT CAST(average AS INTEGER) FROM records WHERE id = ?;", ride_id) == 8,
+          "rating row and record summary are written");
+
+    std::vector<uint8_t> sale(rmr::kUdUsedBytes, 0);
+    sale[rmr::kUdForSale] = 1;
+    rmr::Request set_sale;
+    set_sale.op = rmr::Op::kUserData;
+    set_sale.token[0] = 1;
+    set_sale.record_id = ride_id;
+    set_sale.userdata = sale;
+    Check(store.Handle(set_sale).err == rmr::kOk, "owner userdata update succeeds");
+    rmr::Request buy;
+    buy.op = rmr::Op::kUserData;
+    buy.token[0] = 3;
+    buy.record_id = ride_id;
+    Check(store.Handle(buy).err == rmr::kOk, "purchase succeeds");
+    const auto bought = BlobInt(fresh, "SELECT userdata FROM records WHERE id = ?;", ride_id);
+    Check(bought.size() >= rmr::kUdUsedBytes && bought[rmr::kUdPurchases + 3] == 1 &&
+              bought[rmr::kUdPendingReward + 3] == 1,
+          "purchase updates the stored userdata counters");
+    const int64_t old_updated = ScalarBind(fresh, "SELECT updated FROM records WHERE id = ?;", ride_id);
+    Check(old_updated > 0, "purchase updates the record timestamp");
+
+    rmr::Request overwrite;
+    overwrite.op = rmr::Op::kOverwrite;
+    overwrite.token[0] = 1;
+    overwrite.record_id = ride_id;
+    overwrite.gamertag = "Driver2";
+    overwrite.files = {{9, 8, 7}};
+    overwrite.userdata = {5};
+    const auto replaced = store.Handle(overwrite);
+    Check(replaced.err == rmr::kOk && replaced.records.size() == 1 &&
+              replaced.records[0].gamertag == "Driver2",
+          "overwrite succeeds");
+    Check(Scalar(fresh, "SELECT COUNT(*) FROM records;") == 1 &&
+              Scalar(fresh, "SELECT COUNT(*) FROM ride_files;") == 1 &&
+              Scalar(fresh, "SELECT COUNT(*) FROM ratings;") == 0 &&
+              Scalar(fresh, "SELECT value FROM meta WHERE key = 'next_file';") == 4,
+          "overwrite replaces file rows, clears ratings and advances next_file");
+    Check(TextInt(fresh, "SELECT gamertag FROM records WHERE id = ?;", ride_id) == "Driver2" &&
+              ScalarBind(fresh, "SELECT num_ratings FROM records WHERE id = ?;", ride_id) == 0 &&
+              BlobInt(fresh, "SELECT userdata FROM records WHERE id = ?;", ride_id) ==
+                  std::vector<uint8_t>({5}),
+          "overwrite updates the record row");
+    const fs::path old_car = fresh / "files" / "52000001.car";
+    const fs::path old_car_bak = fresh / "files" / "52000001.car.bak";
+    Check(!fs::exists(old_car) && !fs::exists(old_car_bak),
+          "fresh server overwrite archives then prunes old files not in the legacy snapshot");
+
+    // Failed writes roll back memory and SQLite; a later write succeeds.
+    rmr::Request bad_upload = UploadRequest(4, "Rollback", {4, 4, 4});
+    larecomp::online::SqliteTestFailNextWrite();
+    Check(store.Handle(bad_upload).err == rmr::kUnknown && store.record_count() == 1 &&
+              Scalar(fresh, "SELECT COUNT(*) FROM records;") == 1 &&
+              Scalar(fresh, "SELECT COUNT(*) FROM ride_files;") == 1,
+          "failed upload transaction rolls back memory, rows and files");
+    Check(store.Handle(bad_upload).err == rmr::kOk && store.record_count() == 2 &&
+              Scalar(fresh, "SELECT COUNT(*) FROM records;") == 2,
+          "later upload succeeds after a failed transaction");
+
+    rmr::Request bad_overwrite = overwrite;
+    bad_overwrite.files = {{6, 6, 6}};
+    larecomp::online::SqliteTestFailNextWrite();
+    Check(store.Handle(bad_overwrite).err == rmr::kUnknown &&
+              ScalarBind(fresh, "SELECT num_ratings FROM records WHERE id = ?;", ride_id) == 0 &&
+              TextInt(fresh, "SELECT gamertag FROM records WHERE id = ?;", ride_id) == "Driver2",
+          "failed overwrite rolls back the row");
     rmr::Request download;
     download.op = rmr::Op::kDownload;
-    download.file_id = old.records.empty() ? 0 : old.records[0].file_ids[0];
-    check(!old.records.empty() && recovered.Handle(download).data == std::vector<uint8_t>({1, 2, 3}),
-          "recovered ride can download the previous file");
-    std::ofstream(root / "rides" / "rmr.db", std::ios::trunc) << "damaged";
-    std::ofstream(root / "rides" / "rmr.db.bak", std::ios::trunc) << "damaged";
-    rmr::Store damaged(root / "rides");
-    check(!damaged.Open(&error) && error.find("rmr.db.bak") != std::string::npos,
-          "ride store refuses two damaged copies and names the backup");
+    download.file_id = replaced.records[0].file_ids[0];
+    Check(store.Handle(download).data == std::vector<uint8_t>({9, 8, 7}),
+          "failed overwrite keeps the active files");
+
+    rmr::Request bad_rate = rate;
+    bad_rate.token[0] = 5;
+    larecomp::online::SqliteTestFailNextWrite();
+    Check(store.Handle(bad_rate).err == rmr::kUnknown &&
+              Scalar(fresh, "SELECT COUNT(*) FROM ratings;") == 0,
+          "failed rating rolls back its row");
+    rmr::Request bad_update = set_sale;
+    larecomp::online::SqliteTestFailNextWrite();
+    Check(store.Handle(bad_update).err == rmr::kUnknown &&
+              BlobInt(fresh, "SELECT userdata FROM records WHERE id = ?;", ride_id) ==
+                  std::vector<uint8_t>({5}),
+          "failed userdata update rolls back its row");
+    Check(store.Handle(bad_rate).err == rmr::kOk &&
+              Scalar(fresh, "SELECT COUNT(*) FROM ratings;") == 1,
+          "later rating succeeds after failed writes");
+    Check(store.SaveNow(), "shutdown SaveNow succeeds");
   }
   {
-    lb::Store store(root / "boards");
-    check(store.Open(&error), "open leaderboard store");
-    lb::Request write;
-    write.op = lb::Op::kWrite; write.view = 1;
-    write.columns = {{lb::kAttrRating, lb::kTypeInt64, lb::kAggLast, 5}};
-    check(store.Handle(write).err == lb::kOk, "write first leaderboard value");
-    write.columns[0].bits = 6;
-    check(store.Handle(write).err == lb::kOk, "write second leaderboard value");
-    const auto tmp = root / "boards" / "leaderboards.db.tmp";
-    fs::create_directory(tmp);
-    write.columns[0].bits = 7;
-    check(store.Handle(write).err != lb::kOk, "failed leaderboard write reports failure");
-    lb::Request read;
-    read.op = lb::Op::kByRank; read.view = 1; read.count = 1;
-    auto state = store.Handle(read);
-    check(state.rows.size() == 1 && state.rows[0].rating == 6, "failed leaderboard write rolls back");
-    check(store.DropWrittenBefore(1, std::numeric_limits<int64_t>::max()) == 0 &&
-              store.Handle(read).rows.size() == 1, "failed leaderboard cleanup rolls back");
-    fs::remove(tmp);
-  }
-  {
-    std::ofstream(root / "boards" / "leaderboards.db", std::ios::trunc) << "damaged";
-    lb::Store recovered(root / "boards");
-    lb::Request read;
-    read.op = lb::Op::kByRank; read.view = 1; read.count = 1;
-    const bool opened = recovered.Open(&error);
-    const auto state = recovered.Handle(read);
-    check(opened && state.rows.size() == 1 && state.rows[0].rating == 5,
-          "leaderboard restores its previous good backup");
-    std::ofstream(root / "boards" / "leaderboards.db", std::ios::trunc) << "damaged";
-    std::ofstream(root / "boards" / "leaderboards.db.bak", std::ios::trunc) << "damaged";
-    lb::Store damaged(root / "boards");
-    check(!damaged.Open(&error) && error.find("leaderboards.db.bak") != std::string::npos,
-          "leaderboard refuses two damaged copies and names the backup");
-  }
-  {
-    // Version 1 database bytes from the existing format, independent of the
-    // current store writer. The single record refers to a three-byte car.
-    static constexpr uint8_t original[] = {
-      0x52,0x4d,0x52,0x44,0x01,0,0,0,0x02,0,0,0,0x02,0,0,0,0x01,0,0,0,
-      0x01,0,0,0x52,0x7b,0,0,0,0,0,0,0,0x03,0,0,0,0x6f,0x6c,0x64,
-      0x01,0,0,0,0x01,0,0,0x52,0,0,0,0,0,0,0,0,0x03,0,0,0,
-      0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0x01,0,0,0,
-      0x58,0x01,0x64,0,0,0,0,0,0,0,0xc8,0,0,0,0,0,0,0,0,0,0,0
-    };
-    const fs::path legacy = root / "legacy";
-    fs::create_directories(legacy / "files");
-    {
-      std::ofstream db(legacy / "rmr.db", std::ios::binary);
-      db.write(reinterpret_cast<const char*>(original), sizeof(original));
-      std::ofstream(legacy / "files" / "52000001.car", std::ios::binary) << "car";
-    }
-    rmr::Store store(legacy);
+    rmr::Store reopened(fresh);
+    Check(reopened.Open(&error) && reopened.record_count() == 2, "restart reads the same SQLite state");
     rmr::Request read;
-    read.op = rmr::Op::kByOwner; read.owner = 123; read.count = 1;
-    const bool opened = store.Open(&error);
-    const auto state = store.Handle(read);
-    check(opened && state.records.size() == 1 && state.records[0].gamertag == "old" &&
-              state.records[0].userdata == std::vector<uint8_t>({'X'}),
-          "load a version 1 ride database written in the existing format");
+    read.op = rmr::Op::kByOwner;
+    read.owner = Owner(1);
+    read.count = 1;
+    const auto got = reopened.Handle(read);
+    Check(got.records.size() == 1 && got.records[0].gamertag == "Driver2" &&
+              got.records[0].num_ratings == 1 &&
+              got.records[0].userdata == std::vector<uint8_t>({5}),
+          "restart returns the record, its rating summary and userdata");
+    rmr::Request download;
+    download.op = rmr::Op::kDownload;
+    download.file_id = got.records.empty() ? 0 : got.records[0].file_ids[0];
+    Check(got.records.size() == 1 && got.records[0].file_ids[0] != first_file &&
+              reopened.Handle(download).data == std::vector<uint8_t>({9, 8, 7}),
+          "restart downloads the current car file");
+  }
+
+  // -- legacy import: primary fixture, files untouched ----------------------
+  const fs::path imported = root / "imported";
+  fs::copy(FixtureDir() / "primary", imported, fs::copy_options::recursive, ec);
+  const auto before_files = SnapshotFiles(imported / "files");
+  const auto before_db = SnapshotFiles(imported);
+  {
+    rmr::Store store(imported);
+    Check(store.Open(&error), "import primary legacy fixture");
+    Check(store.record_count() == 2, "primary import brings both rides");
+    Check(fs::exists(imported / "rmr.sqlite3") && !fs::exists(imported / "files.orphan"),
+          "primary import creates rmr.sqlite3 and leaves files untouched");
+    Check(SnapshotFiles(imported / "files") == before_files &&
+              FileBytes(imported / "rmr.db") == before_db.at("rmr.db"),
+          "primary import leaves the old database and files byte-identical");
+    Check(Scalar(imported, "SELECT COUNT(*) FROM records;") == 2 &&
+              Scalar(imported, "SELECT COUNT(*) FROM ratings;") == 2 &&
+              Scalar(imported, "SELECT COUNT(*) FROM ride_files;") == 3 &&
+              Scalar(imported, "SELECT value FROM meta WHERE key = 'next_record';") == 3 &&
+              Scalar(imported, "SELECT value FROM meta WHERE key = 'next_file';") == 4,
+          "primary import verifies and writes all counts, files and counters");
+    rmr::Request read;
+    read.op = rmr::Op::kByOwner;
+    read.owner = Owner(1);
+    read.count = 1;
+    const auto ride = store.Handle(read);
+    Check(ride.records.size() == 1 && ride.records[0].gamertag == "OldTimer" &&
+              ride.records[0].num_ratings == 1 && ride.records[0].average == 7.0f,
+          "primary import preserves rides and ratings");
+    rmr::Request download;
+    download.op = rmr::Op::kDownload;
+    download.file_id = ride.records.empty() ? 0 : ride.records[0].file_ids[0];
+    Check(!ride.records.empty() && store.Handle(download).data == std::vector<uint8_t>({1, 2, 3}),
+          "primary import downloads the old car file");
+
+    // Overwrite an imported ride: the old server's rmr.db still references
+    // those file ids, so the archived copy must not be pruned.
+    rmr::Request overwrite;
+    overwrite.op = rmr::Op::kOverwrite;
+    overwrite.token[0] = 1;
+    overwrite.record_id = ride.records[0].id;
+    overwrite.gamertag = "OldTimer2";
+    overwrite.files = {{7, 7, 7}};
+    overwrite.userdata = {9};
+    const uint32_t legacy_car = ride.records[0].file_ids[0];
+    Check(store.Handle(overwrite).err == rmr::kOk, "overwrite imported ride succeeds");
+    char legacy_name[32];
+    std::snprintf(legacy_name, sizeof(legacy_name), "%08X.car", legacy_car);
+    const fs::path archived = imported / "files" / (std::string(legacy_name) + ".bak");
+    Check(fs::exists(archived), "legacy-referenced old file is archived for rollback, not pruned");
+    Check(FileBytes(imported / "rmr.db") == before_db.at("rmr.db"),
+          "legacy rmr.db stays untouched after server writes");
   }
   {
-    const fs::path dir = root / "tournament_startup";
-    fs::create_directories(dir);
-    std::ofstream(dir / "tournament_weeks.txt") << "damaged\n";
-    std::ofstream(dir / "tournament_weeks.txt.bak") << "7 20 1 2 0 0 0 2\n";
-    rmr::Store store(dir);
-    check(store.Open(&error), "ride startup restores damaged tournament data");
-    std::ifstream restored(dir / "tournament_weeks.txt");
-    std::string line;
-    std::getline(restored, line);
-    restored.close();
-    check(line == "7 20 1 2 0 0 0 2", "ride startup restored the tournament backup");
-    std::ofstream(dir / "tournament_weeks.txt") << "damaged\n";
-    std::ofstream(dir / "tournament_weeks.txt.bak") << "damaged too\n";
-    rmr::Store damaged(dir);
-    check(damaged.Open(&error), "ride startup keeps an unreadable tournament file unchanged");
-    std::ifstream unreadable(dir / "tournament_weeks.txt");
-    std::getline(unreadable, line);
-    check(line == "damaged", "ride startup does not overwrite two damaged tournament copies");
+    std::ofstream(imported / "files" / "5200FFFF.car", std::ios::binary) << "orphan";
+    rmr::Store reopened(imported);
+    Check(reopened.Open(&error), "reopen imported server store");
+    Check(fs::exists(imported / "files.orphan" / "5200FFFF.car") &&
+              !fs::exists(imported / "files" / "5200FFFF.car"),
+          "server startup moves an unreferenced active file to files.orphan");
   }
+
+  // -- .bak-only fixture, and damaged primary falling back to the backup ----
+  const fs::path backup_only = root / "backup_only";
+  fs::copy(FixtureDir() / "backup_only", backup_only, fs::copy_options::recursive, ec);
+  const std::string backup_bytes = FileBytes(backup_only / "rmr.db.bak");
+  const auto backup_files = SnapshotFiles(backup_only / "files");
   {
-    const fs::path dir = root / "missing_db";
-    fs::create_directories(dir / "files");
-    std::ofstream(dir / "files" / "52000001.car", std::ios::binary) << "car bytes";
-    rmr::Store store(dir);
-    check(store.Open(&error) && store.record_count() == 0,
-          "ride store starts without a missing database");
-    std::ifstream in(dir / "files" / "52000001.car", std::ios::binary);
-    const std::string bytes{std::istreambuf_iterator<char>(in), {}};
-    check(bytes == "car bytes" && !fs::exists(dir / "files.orphan"),
-          "startup with a missing database keeps every ride file untouched");
+    rmr::Store store(backup_only);
+    Check(store.Open(&error) && store.record_count() == 2,
+          ".bak-only fixture imports when rmr.db is absent");
+    Check(fs::exists(backup_only / "rmr.sqlite3") && !fs::exists(backup_only / "rmr.db"),
+          ".bak-only import leaves no rmr.db behind");
+    Check(FileBytes(backup_only / "rmr.db.bak") == backup_bytes &&
+              SnapshotFiles(backup_only / "files") == backup_files,
+          ".bak-only import leaves the old backup and files untouched");
+    Check(Scalar(backup_only, "SELECT COUNT(*) FROM records;") == 2 &&
+              Scalar(backup_only, "SELECT COUNT(*) FROM ratings;") == 2 &&
+              Scalar(backup_only, "SELECT COUNT(*) FROM ride_files;") == 3,
+          ".bak-only import writes the same rows as the primary fixture");
   }
+  const fs::path damaged_primary = root / "damaged_primary";
+  fs::copy(FixtureDir() / "backup_only", damaged_primary, fs::copy_options::recursive, ec);
   {
-    const fs::path dir = root / "empty_db";
-    fs::create_directories(dir / "files");
-    static constexpr uint8_t empty_db[] = {
-      0x52,0x4D,0x52,0x44, 0x01,0,0,0, 0x01,0,0,0, 0x01,0,0,0,
-      0,0,0,0, 0,0,0,0
-    };
-    {
-      std::ofstream db(dir / "rmr.db", std::ios::binary);
-      db.write(reinterpret_cast<const char*>(empty_db), sizeof(empty_db));
-    }
-    std::ofstream(dir / "files" / "52000002.car", std::ios::binary) << "car two";
-    rmr::Store store(dir);
-    check(store.Open(&error) && store.record_count() == 0,
-          "ride store opens an empty database");
-    std::ifstream in(dir / "files" / "52000002.car", std::ios::binary);
-    const std::string bytes{std::istreambuf_iterator<char>(in), {}};
-    check(bytes == "car two" && !fs::exists(dir / "files.orphan"),
-          "startup with an empty database keeps every ride file untouched");
+    std::ofstream(damaged_primary / "rmr.db", std::ios::binary) << "damaged";
+    rmr::Store store(damaged_primary);
+    Check(store.Open(&error) && store.record_count() == 2,
+          "damaged rmr.db falls back to rmr.db.bak for import");
+    std::ifstream in(damaged_primary / "rmr.db", std::ios::binary);
+    const std::string left{std::istreambuf_iterator<char>(in), {}};
+    Check(left == "damaged", "fallback import leaves the damaged primary file untouched");
   }
+
+  // -- failed import leaves no SQLite file and refuses to open --------------
+  const fs::path failed = root / "failed_import";
+  fs::create_directories(failed / "files", ec);
   {
-    const fs::path dir = root / "orphan_archive";
-    fs::create_directories(dir / "files");
-    {
-      rmr::Store store(dir);
-      check(store.Open(&error), "open store for orphan archive check");
-      rmr::Request upload;
-      upload.op = rmr::Op::kUpload; upload.gamertag = "Driver";
-      upload.files = {{4, 5, 6}}; upload.userdata = {1};
-      check(store.Handle(upload).err == rmr::kOk, "upload a ride before orphan archive check");
-    }
-    std::ofstream(dir / "files" / "520000FF.car", std::ios::binary) << "orphan";
-    rmr::Store reopened(dir);
-    check(reopened.Open(&error) && reopened.record_count() == 1,
-          "reopen a store with an unreferenced active file");
-    const fs::path orphaned = dir / "files.orphan" / "520000FF.car";
-    std::ifstream in(orphaned, std::ios::binary);
-    const std::string bytes{std::istreambuf_iterator<char>(in), {}};
-    check(fs::exists(orphaned) && bytes == "orphan" && !fs::exists(dir / "files" / "520000FF.car"),
-          "an unreferenced file with a live database is moved to files.orphan");
+    std::ofstream(failed / "rmr.db", std::ios::binary) << "damaged";
+    std::ofstream(failed / "rmr.db.bak", std::ios::binary) << "damaged too";
+    rmr::Store store(failed);
+    Check(!store.Open(&error) && error.find("cannot import") != std::string::npos &&
+              error.find("rmr.db.bak") != std::string::npos,
+          "failed import refuses to open and names both old files");
+    Check(!fs::exists(failed / "rmr.sqlite3") &&
+              !fs::exists(failed / "rmr.sqlite3.tmp") &&
+              !fs::exists(failed / "rmr.sqlite3.tmp-wal") &&
+              !fs::exists(failed / "rmr.sqlite3.tmp-journal"),
+          "failed import leaves no SQLite file or temporary file");
   }
-  fs::remove_all(root);
-  std::printf("server store durability: %d failure(s)\n", failures);
-  return failures ? 1 : 0;
+  const fs::path failed_verify = root / "failed_import_verify";
+  fs::create_directories(failed_verify / "files", ec);
+  {
+    std::ofstream(failed_verify / "rmr.db", std::ios::binary) << "damaged";
+    rmr::Store store(failed_verify);
+    Check(!store.Open(&error), "unreadable sole primary refuses to open");
+    Check(!fs::exists(failed_verify / "rmr.sqlite3"),
+          "unreadable sole primary leaves no SQLite file");
+  }
+
+  fs::remove_all(root, ec);
+  std::printf("server store durability: %d failure(s)\n", g_failures);
+  return g_failures ? 1 : 0;
 }

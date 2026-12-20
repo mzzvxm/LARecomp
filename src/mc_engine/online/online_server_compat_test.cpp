@@ -117,6 +117,7 @@ int main() {
 #ifdef _WIN32
   g_test_module = module;
 #endif
+  {
   const uint16_t master_port = FreePort();
   uint16_t ride_port = FreePort();
   for (int i = 0; i < 10 && ride_port == master_port; ++i) ride_port = FreePort();
@@ -228,6 +229,7 @@ int main() {
   ride_server.join();
   master.join();
   check(master_result == 0 && error.empty(), "servers shut down cleanly");
+  }
   fs::remove_all(dir);
   std::printf("online client compatibility: %d failure(s)\n", failures);
   finished = true;
