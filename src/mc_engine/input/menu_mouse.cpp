@@ -1893,7 +1893,7 @@ bool MenuMouseWantsPointer() { return g_wants_pointer.load(std::memory_order_rel
 bool MenuMouseDragging() {
     return g_dragging.load(std::memory_order_relaxed) &&
         (larecomp::keyboard::MenuScreenUp() || g_photo_context.load(std::memory_order_acquire) ||
-         g_garage_camera.load(std::memory_order_acquire));
+         g_garage_camera.load(std::memory_order_acquire) || GarageTransitionActive());
 }
 bool MenuMouseGarageCamera() {
     return g_garage_camera.load(std::memory_order_acquire);
@@ -1933,13 +1933,13 @@ void MenuMouseTick(uint8_t* base) {
         larecomp::keyboard::MenuScreenUp() || movie[0], g_photo_context.load(std::memory_order_acquire),
         larecomp::keyboard::PhoneScreenUp(), MapMouseWantsPointer());
     g_garage_camera.store(garage_camera, std::memory_order_release);
-    // Park a gesture for one update while the car-view state appears, without
-    // claiming the road camera. If no spin state follows, cancel the bridge.
+    // Keep the gesture for two updates while the car-view state appears. The
+    // mouse-look gate still excludes the road; without a spin state, expire it.
     if (garage_camera || (larecomp::keyboard::MenuScreenUp() && std::strcmp(movie, "GARAGEMOVIE") == 0)) {
         g_garage_gap_ticks = 0;
-    } else if (++g_garage_gap_ticks >= 2) {
+    } else if (++g_garage_gap_ticks >= 3) {
         g_garage_seen_ms.store(0, std::memory_order_release);
-        g_garage_gap_ticks = 2;
+        g_garage_gap_ticks = 3;
     }
     if (!base) {
         g_photo_wheel_owned.store(false, std::memory_order_release);
