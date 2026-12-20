@@ -36,11 +36,16 @@ namespace lb {
 class Store;
 }
 
+namespace larecomp::online {
+class SqliteDb;
+}
+
 namespace rmr {
 
 class Store {
  public:
   explicit Store(std::filesystem::path dir);
+  ~Store();
 
   // The leaderboards that decide the Online Tournament prizes (kRewards).
   void AttachBoards(lb::Store* boards);
@@ -77,6 +82,16 @@ class Store {
   bool StoreFiles(const Request& req, Record& r, std::string* why);
   bool Save();
   bool Load(std::string* error);
+  bool SaveNew(const Record& r);
+  bool SaveOverwrite(const Record& r);
+  bool SaveRating(const Record& r, uint64_t rater, uint8_t value);
+  bool SaveUserData(const Record& r);
+  bool OpenSqlite(std::string* error, bool* imported);
+  bool ImportLegacy(const std::filesystem::path& source, std::string* error);
+  bool CreateSqliteFile(const std::filesystem::path& path, const std::vector<Record>& records,
+                        const std::map<uint32_t, Ratings>& ratings, uint32_t next_record,
+                        uint32_t next_file, std::string* error);
+  bool LoadSqlite(std::string* error);
 
   Response Upload(const Request& req, uint64_t requester, std::string& log);
   Response Overwrite(const Request& req, uint64_t requester, Record& r, std::string& log);
@@ -89,6 +104,7 @@ class Store {
   uint32_t next_file_ = 1;
   std::mt19937_64 rng_;
   tournament::Awards awards_;
+  larecomp::online::SqliteDb* db_ = nullptr;
 };
 
 }  // namespace rmr
