@@ -306,6 +306,14 @@ constexpr auto kResponseDeadline = std::chrono::milliseconds(10000);
 constexpr auto kResponseIdle = std::chrono::milliseconds(10000);
 constexpr int kServerSendBufferBytes = 16 * 1024;
 
+http::Deadline ResponseDeadline(http::Clock::time_point start, size_t bytes) {
+  const unsigned long long rate_ms =
+      (static_cast<unsigned long long>(bytes) * 1000ull + kMinResponseRate - 1) / kMinResponseRate;
+  const auto budget = (std::max)(kResponseDeadline,
+                                 std::chrono::milliseconds(rate_ms + kResponseRateGrace.count()));
+  return start + budget;
+}
+
 bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>& stop,
                    size_t per_ip, int read_timeout_ms, size_t max_body_bytes,
                    size_t body_budget_bytes) {
@@ -407,11 +415,11 @@ bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>&
         handler(req, resp);
       }
     }
-    const auto write_deadline = http::Clock::now() + kResponseDeadline;
     std::string out = "HTTP/1.1 " + std::to_string(resp.status) + " " + StatusText(resp.status) +
                       "\r\nContent-Type: " + resp.content_type +
                       "\r\nContent-Length: " + std::to_string(resp.body.size()) +
                       "\r\nConnection: close\r\n\r\n";
+    const auto write_deadline = ResponseDeadline(http::Clock::now(), out.size() + resp.body.size());
     if (out.size() + resp.body.size() > kLargeResponseBytes) {
       if (!large_sends.Submit(SendJob{cs, lease, std::move(out), std::move(resp.body), write_deadline}))
         CloseSocket(cs);
