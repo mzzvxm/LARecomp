@@ -48,6 +48,7 @@ class CameraMouseBindingsTest(unittest.TestCase):
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+#include "mc_engine/input/camera_prompt_core.h"
 #include "mc_engine/input/kbm_input.h"
 namespace rex {
 enum class VirtualKey { kNone = 0 };
@@ -56,13 +57,16 @@ VirtualKey ParseVirtualKey(const std::string&) { return VirtualKey::kNone; }
 std::unordered_map<std::string, std::string> values;
 #define KB_SETTING(name) []() -> std::string { return values[#name]; }
 ''' + enum + '\n' + function(source, 'std::string Trim(std::string s)') + '\n' + parse + '\n' + bindings + r'''
-struct NavKey { uint32_t idx; uint8_t sc; bool start; uint32_t value; };
+struct NavKey { uint32_t idx; uint8_t sc; bool start; uint32_t value; uint8_t photo_action; bool photo_latch; };
 std::vector<NavKey> g_nav_keys;
 std::vector<uint8_t> g_disarmed;
 uint32_t g_nav_mapper = 100;
 bool g_menu_was_open = true, g_game_entered = true, menu_open = true;
+bool photo_front = false, key_down = false;
+larecomp::prompts::PhotoKeyRouting g_photo_routing;
 bool MenuOpen(const uint8_t*) { return menu_open; }
-bool KeyDown(const uint8_t*, uint8_t) { return false; }
+bool KeyDown(const uint8_t*, uint8_t) { return key_down; }
+bool PhotoSnapShotInFront(const uint8_t*) { return photo_front; }
 uint32_t last_value = 0;
 void WriteGuestU32(uint8_t*, uint32_t, uint32_t value) { last_value = value; }
 #define MC_INFO(...) ((void)0)
@@ -86,12 +90,37 @@ int main() {
     if (larecomp::kbm::CameraClickKeys({}, clicks, false, false).Any() ||
         larecomp::kbm::CameraClickKeys({}, clicks, true, true).Any()) return 5;
     const uint8_t sc = larecomp::kbm::FindMouseKeyById(2)->scancode;
-    g_nav_keys.push_back({0, sc, true, 0});
+    g_nav_keys.push_back({0, sc, true, 0, 0, false});
     uint8_t dummy = 0;
     UpdateNavEntries(&dummy, uint64_t(1) << 2);
     if (last_value != (0xFF000000u | sc)) return 6;
     UpdateNavEntries(&dummy, 0);
     if (last_value != 0xFF000000u) return 7;
+    // Photo pan key: suppressed in photo, and still suppressed after leaving until released.
+    g_nav_keys.push_back({1, 0x12, false, 0x12, 1, false});
+    g_photo_routing = larecomp::prompts::PhotoKeyRoutingForLists("PageUp", "PageDown");
+    photo_front = true; key_down = true; last_value = 0;
+    UpdateNavEntries(&dummy, 0);
+    if (last_value != 0xFF000000u) return 8;
+    photo_front = false; last_value = 0;
+    UpdateNavEntries(&dummy, 0);
+    if (last_value == (0xFF000000u | 0x12)) return 9;
+    key_down = false; last_value = 0;
+    UpdateNavEntries(&dummy, 0);
+    if (last_value != (0xFF000000u | 0x12)) return 10;
+    // Trigger key: suppressed for old defaults, passed through for rebound keys.
+    g_nav_keys.push_back({2, 0x13, false, 0x13, 5, false});
+    photo_front = true; last_value = 0;
+    UpdateNavEntries(&dummy, 0);
+    if (last_value != 0xFF000000u) return 11;
+    photo_front = false; last_value = 0;
+    UpdateNavEntries(&dummy, 0);
+    if (last_value != (0xFF000000u | 0x13)) return 12;
+    g_photo_routing = larecomp::prompts::PhotoKeyRoutingForLists("Z", "X");
+    g_nav_keys.back().value = 0; g_nav_keys.back().photo_latch = false;
+    photo_front = true; last_value = 0;
+    UpdateNavEntries(&dummy, 0);
+    if (last_value != (0xFF000000u | 0x13)) return 13;
     return 0;
 }
 '''
