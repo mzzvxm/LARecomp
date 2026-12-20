@@ -5401,6 +5401,15 @@ std::string StockRimName(const std::string& car) {
     return "whl_stk_" + car.substr(std::min<size_t>(3, car.size()));
 }
 
+// Stores a catalog index under 0xFFFF in a config: one byte under 255, the
+// marked spare bytes past it (hooks/rim_index.cpp).
+void WriteConfigRim(std::vector<uint8_t>& config, size_t index) {
+    const bool extended = index >= 0xFF;
+    config[kCarConfigRimHigh] = extended ? static_cast<uint8_t>(index >> 8) : 0;
+    config[kCarConfigRimMark] = extended ? kCarConfigRimMarked : 0;
+    config[kCarConfigRim] = static_cast<uint8_t>(index);
+}
+
 }  // namespace
 
 // Writes the catalog index of the car's own rim into a config that asks for it
@@ -5419,16 +5428,106 @@ int ResolveConfigRim(std::vector<uint8_t>& config, const std::vector<std::string
     const auto it = std::find(catalog.begin(), catalog.end(), StockRimName(car));
     if (it == catalog.end()) return -1;
     const size_t index = static_cast<size_t>(it - catalog.begin());
-    if (index >= 0xFF) {
-        if (index >= 0xFFFF) return -1;
-        config[kCarConfigRimHigh] = static_cast<uint8_t>(index >> 8);
-        config[kCarConfigRimMark] = kCarConfigRimMarked;
-    }
-    config[kCarConfigRim] = static_cast<uint8_t>(index);
+    if (index >= 0xFFFF) return -1;
+    WriteConfigRim(config, index);
     return static_cast<int>(index);
 }
 
 namespace {
+
+// The catalog each mod was made against, for the car configs it ships: the
+// eight lists as the game reads them with that mod alone installed -- its own
+// copy of a list, else the content's, else the shipped one -- each name once,
+// as the game numbers them (sub_8239A128 skips a name it already has).
+class NativeRimCatalogs {
+ public:
+    // Before CombineWheelLists and PlanRimCatalog point the raw files at their
+    // rewritten lists: what is read here is what each mod itself shipped.
+    NativeRimCatalogs(const std::filesystem::path& source_archive,
+                      const std::vector<RawFile>& raw_files)
+        : source_archive_(source_archive) {
+        for (const RawFile& file : raw_files) {
+            for (size_t list = 0; list < kLists; ++list) {
+                if (!EqualsNoCase(file.archive_path, PathOf(list))) continue;
+                std::ifstream input(file.source, std::ios::binary);
+                own_[file.mod_name][list] = merge::Bytes(std::istreambuf_iterator<char>(input),
+                                                         std::istreambuf_iterator<char>());
+            }
+        }
+    }
+
+    const std::vector<std::string>& For(const std::string& mod_name) {
+        const auto cached = catalogs_.find(mod_name);
+        if (cached != catalogs_.end()) return cached->second;
+        if (!base_read_) ReadBase();
+        const auto own = own_.find(mod_name);
+        std::vector<std::string> catalog;
+        std::set<std::string> seen;
+        for (size_t list = 0; list < kLists; ++list) {
+            const merge::Bytes* text = &base_[list];
+            if (own != own_.end()) {
+                const auto mine = own->second.find(list);
+                if (mine != own->second.end()) text = &mine->second;
+            }
+            for (std::string& rim : merge::RimNames(*text))
+                if (seen.insert(rim).second) catalog.push_back(std::move(rim));
+        }
+        return catalogs_.emplace(mod_name, std::move(catalog)).first->second;
+    }
+
+ private:
+    static constexpr size_t kLists = 8;
+
+    static std::string PathOf(size_t list) {
+        return list == 0 ? std::string("tune/vehicle/wheel_models.list")
+                         : std::format("tune/vehicle/wheel_models{:04d}.list", list);
+    }
+
+    void ReadBase() {
+        base_read_ = true;
+        Rpf3Reader stock;
+        const bool stock_open = stock.Open(source_archive_);
+        for (size_t list = 0; list < kLists; ++list) {
+            std::vector<DlcContent::Version> content = InstalledDlc().Versions(PathOf(list));
+            std::string text;
+            if (!content.empty()) {
+                base_[list] = std::move(content.back().data);
+            } else if (stock_open && ReadArchiveText(stock, PathOf(list), text)) {
+                base_[list].assign(text.begin(), text.end());
+            }
+        }
+    }
+
+    std::filesystem::path source_archive_;
+    std::map<std::string, std::map<size_t, merge::Bytes>> own_;
+    std::array<merge::Bytes, kLists> base_;
+    bool base_read_ = false;
+    std::map<std::string, std::vector<std::string>> catalogs_;
+};
+
+// Follows the rim a mod's config names by position to where that rim is in
+// the catalog the game will build (merge::MoveRimIndex): a mod installed after
+// the rim order was kept, or sharing a list with another mod, has its rims
+// further down than its author had them, and the number in the config then
+// named another mod's wheel. A rim it cannot follow becomes the car's own, by
+// name, which ResolveConfigRim resolves next. Returns whether the config
+// changed; `from` and `to` are the index asked for and the one written.
+bool MoveConfigRim(std::vector<uint8_t>& config, const std::vector<std::string>& native,
+                   const std::vector<std::string>& catalog, uint32_t& from, uint32_t& to) {
+    if (config.size() != kCarConfigSize || native.empty() || catalog.empty()) return false;
+    if (config[kCarConfigRimMark] == kCarConfigRimMarked) return false;  // ours already
+    from = config[kCarConfigRim];
+    if (from == 0xFF) return false;  // by name already
+    to = merge::MoveRimIndex(native, catalog, from);
+    if (to == from) return false;
+    if (to == merge::kRimByName || to >= 0xFFFF) {
+        to = merge::kRimByName;
+        config[kCarConfigRim] = 0xFF;
+        return true;
+    }
+    WriteConfigRim(config, to);
+    return true;
+}
 
 // The game reads eight wheel lists, and two mods can pick the same file name.
 // Only one copy of a path can ship, so what the later ones add is moved to the
@@ -6059,6 +6158,8 @@ void BuildModArchivesEnabled() {
         return;
     }
 
+    // Read before the two passes below send the wheel lists elsewhere.
+    NativeRimCatalogs native_rims(source_archive, raw_files);
     CombineWheelLists(source_archive, models_dir / ".cache", raw_files);
     const RimPlan rim_plan = PlanRimCatalog(source_archive, models_dir, models_dir / ".cache",
                                             raw_files);
@@ -6190,10 +6291,12 @@ void BuildModArchivesEnabled() {
             size > kRsc5HeaderSize &&
             (LoadBE32(head) == kLarcMagic || LoadBE32(head) == kRsc5Magic);
 
-        // A car config that asks for its rim by name goes in with the index
-        // already resolved, or the garage shows the car without wheels until
-        // it has been driven once. See ResolveConfigRim.
-        if (!is_resource_file && size == kCarConfigSize && !rim_catalog.empty() &&
+        // A car config goes in with its rim index fitted to this catalog: one
+        // counted in the catalog the mod's author had is moved to where that
+        // rim is now (MoveConfigRim), and one that asks for the car's own rim
+        // by name is resolved, or the garage shows the car without wheels until
+        // it has been driven once (ResolveConfigRim).
+        if (!is_resource_file && size == kCarConfigSize && !rim_plan.catalog.empty() &&
             key.size() > 4 && key.compare(key.size() - 4, 4, ".xcc") == 0) {
             std::vector<uint8_t> config;
             {
@@ -6202,14 +6305,29 @@ void BuildModArchivesEnabled() {
                               std::istreambuf_iterator<char>());
             }
             const uint8_t asked = config.size() == kCarConfigSize ? config[kCarConfigRim] : 0;
-            const int rim = ResolveConfigRim(config, rim_catalog);
-            if (rim >= 0) {
+            uint32_t from = 0, to = 0;
+            const bool moved = MoveConfigRim(config, native_rims.For(file.mod_name),
+                                             rim_plan.catalog, from, to);
+            if (moved && to != merge::kRimByName) {
+                LARECOMP_APP_INFO("[mods] {}: {}: rim {} of the catalog the mod was made for "
+                                  "is {} here ({})",
+                                  file.mod_name, file.archive_path, from, to,
+                                  rim_plan.catalog[to]);
+            } else if (moved) {
+                LARECOMP_APP_WARN("[mods] {}: {}: rim {} of the catalog the mod was made for is "
+                                  "not installed; the car's own rim is used",
+                                  file.mod_name, file.archive_path, from);
+            }
+            const int rim = ResolveConfigRim(config, rim_plan.catalog);
+            if (moved || rim >= 0) {
                 writer.Add(file.archive_path, std::move(config), static_cast<uint32_t>(size), 0);
                 taken_paths.push_back(std::move(key));
                 taken_sources.push_back(file.source);
-                LARECOMP_APP_INFO("[mods] {}: {} ({} bytes, rim byte {:#04x} resolved to "
-                                  "catalog index {})",
-                                  file.mod_name, file.archive_path, size, asked, rim);
+                if (rim >= 0) {
+                    LARECOMP_APP_INFO("[mods] {}: {} ({} bytes, rim byte {:#04x} resolved to "
+                                      "catalog index {})",
+                                      file.mod_name, file.archive_path, size, asked, rim);
+                }
                 continue;
             }
         }
