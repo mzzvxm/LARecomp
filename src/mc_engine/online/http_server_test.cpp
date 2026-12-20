@@ -305,6 +305,314 @@ static bool FairWorkers() {
   return ok;
 }
 
+static bool PoolTotalSockets() {
+  namespace http = larecomp::online::http;
+  Socket listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in local{}; local.sin_family = AF_INET; local.sin_addr.s_addr = htonl(0x7f000001);
+  if (listener == kInvalid || bind(listener, reinterpret_cast<sockaddr*>(&local), sizeof(local)) != 0 ||
+      listen(listener, 64) != 0) return false;
+  socklen_t len = sizeof(local);
+  if (getsockname(listener, reinterpret_cast<sockaddr*>(&local), &len) != 0) return false;
+  std::mutex gate_mutex;
+  std::condition_variable gate_cv;
+  bool release = false;
+  std::vector<Socket> clients;
+  bool ok = true;
+  {
+    http::Connections pool([&](Socket, uint32_t, http::Deadline, const http::Connections::Lease&) {
+      std::unique_lock<std::mutex> lock(gate_mutex);
+      gate_cv.wait_for(lock, std::chrono::seconds(5), [&] { return release; });
+      return false;
+    }, 64, std::chrono::seconds(5), std::chrono::milliseconds(200), std::chrono::seconds(5));
+    for (int i = 0; i < 40; ++i) {
+      Socket client = Connect(ntohs(local.sin_port));
+      Socket accepted = client != kInvalid ? accept(listener, nullptr, nullptr) : kInvalid;
+      if (client == kInvalid || accepted == kInvalid || !pool.Add(accepted, 1)) {
+        if (client != kInvalid) clients.push_back(client);
+        if (accepted != kInvalid) Close(accepted);
+        ok = false;
+        break;
+      }
+      clients.push_back(client);
+    }
+    { std::lock_guard<std::mutex> lock(gate_mutex); release = true; }
+    gate_cv.notify_all();
+  }
+  for (Socket s : clients) Close(s);
+  Close(listener);
+  return ok;
+}
+
+static bool SlowUploadFits() {
+  Socket probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(0x7f000001);
+  if (probe == kInvalid || bind(probe, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) return false;
+  socklen_t len = sizeof(addr);
+  if (getsockname(probe, reinterpret_cast<sockaddr*>(&addr), &len) != 0) { Close(probe); return false; }
+  const uint16_t port = ntohs(addr.sin_port);
+  Close(probe);
+  std::atomic<bool> stop{false};
+  std::atomic<int> received{0};
+  std::string error;
+  std::thread server([&] {
+    rmr::net::Serve(port, [&](const auto& request, auto& response) {
+      received = static_cast<int>(request.body.size());
+      response.body = request.body;
+    }, stop, &error, 0x7f000001, rmr::net::kServerPerIp, rmr::net::kServerReadTimeoutMs);
+  });
+  Socket s = kInvalid;
+  for (int i = 0; i < 100 && s == kInvalid; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    s = Connect(port);
+  }
+  bool ok = false;
+  if (s != kInvalid) {
+    const std::string head =
+        "POST /upload HTTP/1.1\r\nHost: localhost\r\nContent-Length: 12\r\n\r\n";
+    const auto start = std::chrono::steady_clock::now();
+    ok = Send(s, head);
+    for (int i = 0; ok && i < 12; ++i) {
+      if (i > 0) std::this_thread::sleep_for(std::chrono::seconds(1));
+      ok = Send(s, std::string(1, 'a'));
+    }
+    const std::string reply = Read(s, 4);
+    ok = ok && reply.find(" 200 ") != std::string::npos && received.load() == 12 &&
+         std::chrono::steady_clock::now() - start >= std::chrono::seconds(10);
+    Close(s);
+  }
+  stop = true;
+  server.join();
+  return ok && error.empty();
+}
+
+static bool SlowHeadersDoNotOccupyWorkers() {
+  Socket probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(0x7f000001);
+  if (probe == kInvalid || bind(probe, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) return false;
+  socklen_t len = sizeof(addr);
+  if (getsockname(probe, reinterpret_cast<sockaddr*>(&addr), &len) != 0) { Close(probe); return false; }
+  const uint16_t port = ntohs(addr.sin_port);
+  Close(probe);
+  std::atomic<bool> stop{false};
+  std::atomic<int> handled{0};
+  std::string error;
+  std::thread server([&] {
+    rmr::net::Serve(port, [&](const auto& request, auto& response) {
+      ++handled;
+      response.body = {'o', 'k'};
+      response.content_type = "text/plain";
+      (void)request;
+    }, stop, &error, 0x7f000001, 6, 10000);
+  });
+  Socket probe_ready = kInvalid;
+  for (int i = 0; i < 100 && probe_ready == kInvalid; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    probe_ready = Connect(port);
+  }
+  if (probe_ready != kInvalid) Close(probe_ready);
+  std::vector<Socket> slow;
+  bool ok = true;
+  const uint32_t sources[] = {0x7f000002u, 0x7f000003u, 0x7f000004u};
+  for (uint32_t source : sources) {
+    for (int i = 0; i < 3; ++i) {
+      Socket s = Connect(port, source);
+      if (s == kInvalid || !Send(s, "GET /slow HTTP/1.1\r\nHost: localhost\r\nX: ")) {
+        if (s != kInvalid) Close(s);
+        ok = false;
+        break;
+      }
+      slow.push_back(s);
+    }
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(150));
+  const auto start = std::chrono::steady_clock::now();
+  std::string reply;
+  if (ok) {
+    Socket fast = Connect(port);
+    if (fast != kInvalid && Send(fast, "GET /fast HTTP/1.1\r\nHost: localhost\r\n\r\n")) {
+      reply = Read(fast, 3);
+    }
+    if (fast != kInvalid) Close(fast);
+  }
+  const auto elapsed = std::chrono::steady_clock::now() - start;
+  ok = ok && reply.find(" 200 ") != std::string::npos && handled.load() == 1 &&
+       elapsed < std::chrono::seconds(1);
+  for (Socket s : slow) Close(s);
+  stop = true;
+  server.join();
+  return ok && error.empty();
+}
+
+static bool SlowBodiesDoNotOccupyWorkers() {
+  Socket probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(0x7f000001);
+  if (probe == kInvalid || bind(probe, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) return false;
+  socklen_t len = sizeof(addr);
+  if (getsockname(probe, reinterpret_cast<sockaddr*>(&addr), &len) != 0) { Close(probe); return false; }
+  const uint16_t port = ntohs(addr.sin_port);
+  Close(probe);
+  std::atomic<bool> stop{false};
+  std::atomic<int> handled{0};
+  std::string error;
+  std::thread server([&] {
+    rmr::net::Serve(port, [&](const auto&, auto& response) {
+      ++handled;
+      response.body = {'o', 'k'};
+      response.content_type = "text/plain";
+    }, stop, &error, 0x7f000001, 6, 10000);
+  });
+  Socket ready = kInvalid;
+  for (int i = 0; i < 100 && ready == kInvalid; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    ready = Connect(port);
+  }
+  if (ready != kInvalid) Close(ready);
+  std::vector<Socket> slow;
+  bool ok = true;
+  const std::string headers =
+      "POST /slow HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1048576\r\n\r\nx";
+  const uint32_t sources[] = {0x7f000002u, 0x7f000003u, 0x7f000004u};
+  for (uint32_t source : sources) {
+    for (int i = 0; i < 3; ++i) {
+      Socket s = Connect(port, source);
+      if (s == kInvalid || !Send(s, headers)) {
+        if (s != kInvalid) Close(s);
+        ok = false;
+        break;
+      }
+      slow.push_back(s);
+    }
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(150));
+  const auto start = std::chrono::steady_clock::now();
+  std::string reply;
+  if (ok) {
+    Socket fast = Connect(port);
+    if (fast != kInvalid && Send(fast, "GET /fast HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+      reply = Read(fast, 3);
+    if (fast != kInvalid) Close(fast);
+  }
+  const auto elapsed = std::chrono::steady_clock::now() - start;
+  ok = ok && reply.find(" 200 ") != std::string::npos && handled.load() == 1 &&
+       elapsed < std::chrono::seconds(1);
+  for (Socket s : slow) Close(s);
+  stop = true;
+  server.join();
+  return ok && error.empty();
+}
+
+static bool OverCapBadRequestDoesNotStallHeaderLoop() {
+  namespace http = larecomp::online::http;
+  Socket probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(0x7f000001);
+  if (probe == kInvalid || bind(probe, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) return false;
+  socklen_t len = sizeof(addr);
+  if (getsockname(probe, reinterpret_cast<sockaddr*>(&addr), &len) != 0) { Close(probe); return false; }
+  const uint16_t port = ntohs(addr.sin_port);
+  Close(probe);
+  std::atomic<bool> stop{false};
+  std::atomic<int> handled{0};
+  std::string error;
+  std::thread server([&] {
+    rmr::net::Serve(port, [&](const auto&, auto& response) {
+      ++handled;
+      response.body = {'o', 'k'};
+      response.content_type = "text/plain";
+    }, stop, &error, 0x7f000001, 4, 10000);
+  });
+  Socket ready = kInvalid;
+  for (int i = 0; i < 100 && ready == kInvalid; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    ready = Connect(port);
+  }
+  if (ready != kInvalid) Close(ready);
+  std::atomic<bool> attack_stop{false};
+  std::atomic<int> attack_sent{0};
+  std::vector<std::thread> attackers;
+  for (int i = 0; i < 4; ++i) {
+    attackers.emplace_back([&] {
+      const std::string bad =
+          "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1048577\r\n\r\n";
+      while (!attack_stop.load()) {
+        Socket s = Connect(port, 0x7f000002);
+        if (s == kInvalid) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
+          continue;
+        }
+        if (!Send(s, bad)) {
+          Close(s);
+          continue;
+        }
+        ++attack_sent;
+        const auto hold_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+        while (!attack_stop.load() && std::chrono::steady_clock::now() < hold_until) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        Close(s);
+      }
+    });
+  }
+  const auto attack_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+  while (attack_sent.load() < 4 && std::chrono::steady_clock::now() < attack_deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  const auto start = std::chrono::steady_clock::now();
+  std::string reply;
+  Socket fast = Connect(port);
+  if (fast != kInvalid && Send(fast, "GET /status HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+    reply = Read(fast, 3);
+  if (fast != kInvalid) Close(fast);
+  const auto elapsed = std::chrono::steady_clock::now() - start;
+  attack_stop = true;
+  for (auto& attacker : attackers) attacker.join();
+  const bool ok = attack_sent.load() >= 4 && reply.find(" 200 ") != std::string::npos && handled.load() == 1 &&
+                  elapsed < std::chrono::milliseconds(500);
+  stop = true;
+  server.join();
+  return ok && error.empty();
+}
+
+static bool SilentSocketsCutAtTenSeconds() {
+  Socket probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(0x7f000001);
+  if (probe == kInvalid || bind(probe, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) return false;
+  socklen_t len = sizeof(addr);
+  if (getsockname(probe, reinterpret_cast<sockaddr*>(&addr), &len) != 0) { Close(probe); return false; }
+  const uint16_t port = ntohs(addr.sin_port);
+  Close(probe);
+  std::atomic<bool> stop{false};
+  std::atomic<int> handled{0};
+  std::string error;
+  std::thread server([&] {
+    rmr::net::Serve(port, [&](const auto&, auto&) { ++handled; }, stop, &error, 0x7f000001);
+  });
+  Socket silent_header = kInvalid;
+  for (int i = 0; i < 100 && silent_header == kInvalid; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    silent_header = Connect(port);
+  }
+  Socket silent_body = silent_header == kInvalid ? kInvalid : Connect(port);
+  bool ok = silent_header != kInvalid && silent_body != kInvalid;
+  if (ok) {
+    ok = Send(silent_body, "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\n\r\n");
+  }
+  const auto start = std::chrono::steady_clock::now();
+  std::string header_reply, body_reply;
+  if (ok) {
+    header_reply = Read(silent_header, 15);
+    body_reply = Read(silent_body, 15);
+  }
+  const auto elapsed = std::chrono::steady_clock::now() - start;
+  if (silent_header != kInvalid) Close(silent_header);
+  if (silent_body != kInvalid) Close(silent_body);
+  stop = true;
+  server.join();
+  return ok && header_reply.find(" 400 ") != std::string::npos &&
+         body_reply.find(" 400 ") != std::string::npos && handled.load() == 0 &&
+         elapsed >= std::chrono::seconds(9) && elapsed <= std::chrono::seconds(13) && error.empty();
+}
+
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
 #ifdef _WIN32
@@ -315,8 +623,14 @@ int main() {
   auto check = [&](bool ok, const char* name) {
     if (!ok) { std::printf("FAIL: %s\n", name); ++failures; }
   };
-  check(rmr::net::kServerReadTimeoutMs > rmr::net::kIoTimeoutMs,
-        "server read deadline exceeds the game client timeout");
+  check(rmr::net::kServerReadTimeoutMs <= 10000 && rmr::net::kServerReadTimeoutMs >= 5000,
+        "server header deadline is lowered to 5-10 seconds");
+  check(rmr::net::kServerBodyIdleTimeoutMs >= rmr::net::kServerReadTimeoutMs &&
+            rmr::net::kServerBodyTotalTimeoutMs > rmr::net::kIoTimeoutMs &&
+            uint64_t(rmr::net::kServerBodyTotalTimeoutMs) * 64000 / 8 / 1000 >= 410ull * 1024,
+        "server body limits cover a legal slow upload and stay above the client timeout");
+  check(rmr::net::kServerPerIp == 4, "default HTTP limit per address is four sockets");
+  check(PoolTotalSockets(), "connection pool accepts more than 32 sockets");
   check(PromptReject(), "silent rejected peers do not delay another address");
   check(RefusalWithLateRequest(), "refused clients can send a request and read HTTP 503");
   check(FairWorkers(), "one address cannot occupy more than three workers");
@@ -332,10 +646,12 @@ int main() {
   Close(probe);
   std::atomic<bool> stop{false};
   std::atomic<int> handled{0};
+  std::atomic<int> last_body{0};
   std::string error;
   std::thread server([&] {
     rmr::net::Serve(port, [&](const auto& request, auto& response) {
       ++handled;
+      last_body = static_cast<int>(request.body.size());
       response.body = request.body;
     }, stop, &error, 0x7f000001, 3, 3000);
   });
@@ -360,6 +676,41 @@ int main() {
     check(first && Send(s, "gth: 20000\r\n\r\n" + body), "send split header with body");
     check(Read(s, 3).find(" 200 ") != std::string::npos, "body bytes do not count against header limit");
     Close(s);
+  }
+  {
+    const int before = handled.load();
+    Socket s = Connect(port);
+    const bool sent = s != kInvalid &&
+                      Send(s, "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 3\r\n\r\n"
+                               "abcEXTRA-PIPELINED-BYTES");
+    const std::string reply = sent ? Read(s, 3) : std::string();
+    check(sent && reply.find(" 200 ") != std::string::npos && handled.load() == before + 1 &&
+              last_body.load() == 3,
+          "bytes after the declared body are ignored");
+    if (s != kInvalid) Close(s);
+  }
+  {
+    const int before = handled.load();
+    Socket s = Connect(port);
+    const bool sent = s != kInvalid &&
+                      Send(s, "GET /one HTTP/1.1\r\nHost: localhost\r\n\r\n"
+                               "GET /two HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    const std::string reply = sent ? Read(s, 3) : std::string();
+    check(sent && reply.find(" 400 ") != std::string::npos && handled.load() == before,
+          "pipelined bytes after a request without a body length are rejected");
+    if (s != kInvalid) Close(s);
+  }
+  {
+    const int before = handled.load();
+    Socket s = Connect(port);
+    std::string request =
+        "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1048577\r\n\r\n";
+    request.append(4096, 'x');
+    const bool sent = s != kInvalid && Send(s, request);
+    const std::string reply = sent ? Read(s, 3) : std::string();
+    check(sent && reply.find(" 400 ") != std::string::npos && handled.load() == before,
+          "an over-cap Content-Length gets HTTP 400 before its body with unread bytes queued");
+    if (s != kInvalid) Close(s);
   }
   {
     namespace http = larecomp::online::http;
@@ -460,6 +811,12 @@ int main() {
   stop = true;
   server.join();
   check(error.empty(), "server stopped normally");
+  check(SlowHeadersDoNotOccupyWorkers(), "slow headers on three addresses do not starve a fourth");
+  check(SlowBodiesDoNotOccupyWorkers(), "slow bodies on three addresses do not starve a fourth");
+  check(OverCapBadRequestDoesNotStallHeaderLoop(),
+        "repeated over-cap requests from one address do not stall other clients");
+  check(SlowUploadFits(), "a legal body trickled over 12 seconds succeeds");
+  check(SilentSocketsCutAtTenSeconds(), "silent header and body sockets are cut at 10 seconds");
   std::printf("HTTP server limits: %d failure(s)\n", failures);
   return failures ? 1 : 0;
 }

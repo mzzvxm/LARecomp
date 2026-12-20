@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <limits>
 
 namespace fs = std::filesystem;
@@ -83,7 +84,12 @@ int main() {
     check(reopened.Open(&error), "reopen ride store after interrupted uploads");
     fs::path old_backup = old_file; old_backup += ".bak";
     check(!fs::exists(orphan_file) && !fs::exists(old_file) && fs::exists(old_backup),
-          "startup removes orphaned active files and preserves the previous backup's file");
+          "startup moves orphaned active files aside and preserves the previous backup's file");
+    const fs::path orphaned = root / "rides" / "files.orphan" / "52ABCDEF.car";
+    std::ifstream orphan_input(orphaned, std::ios::binary);
+    const std::string orphan_bytes{std::istreambuf_iterator<char>(orphan_input), {}};
+    check(fs::exists(orphaned) && orphan_bytes == "orphan",
+          "an orphaned ride file is preserved in files.orphan");
   }
   {
     std::ofstream(root / "rides" / "rmr.db", std::ios::trunc) << "damaged";
@@ -185,6 +191,59 @@ int main() {
     std::ifstream unreadable(dir / "tournament_weeks.txt");
     std::getline(unreadable, line);
     check(line == "damaged", "ride startup does not overwrite two damaged tournament copies");
+  }
+  {
+    const fs::path dir = root / "missing_db";
+    fs::create_directories(dir / "files");
+    std::ofstream(dir / "files" / "52000001.car", std::ios::binary) << "car bytes";
+    rmr::Store store(dir);
+    check(store.Open(&error) && store.record_count() == 0,
+          "ride store starts without a missing database");
+    std::ifstream in(dir / "files" / "52000001.car", std::ios::binary);
+    const std::string bytes{std::istreambuf_iterator<char>(in), {}};
+    check(bytes == "car bytes" && !fs::exists(dir / "files.orphan"),
+          "startup with a missing database keeps every ride file untouched");
+  }
+  {
+    const fs::path dir = root / "empty_db";
+    fs::create_directories(dir / "files");
+    static constexpr uint8_t empty_db[] = {
+      0x52,0x4D,0x52,0x44, 0x01,0,0,0, 0x01,0,0,0, 0x01,0,0,0,
+      0,0,0,0, 0,0,0,0
+    };
+    {
+      std::ofstream db(dir / "rmr.db", std::ios::binary);
+      db.write(reinterpret_cast<const char*>(empty_db), sizeof(empty_db));
+    }
+    std::ofstream(dir / "files" / "52000002.car", std::ios::binary) << "car two";
+    rmr::Store store(dir);
+    check(store.Open(&error) && store.record_count() == 0,
+          "ride store opens an empty database");
+    std::ifstream in(dir / "files" / "52000002.car", std::ios::binary);
+    const std::string bytes{std::istreambuf_iterator<char>(in), {}};
+    check(bytes == "car two" && !fs::exists(dir / "files.orphan"),
+          "startup with an empty database keeps every ride file untouched");
+  }
+  {
+    const fs::path dir = root / "orphan_archive";
+    fs::create_directories(dir / "files");
+    {
+      rmr::Store store(dir);
+      check(store.Open(&error), "open store for orphan archive check");
+      rmr::Request upload;
+      upload.op = rmr::Op::kUpload; upload.gamertag = "Driver";
+      upload.files = {{4, 5, 6}}; upload.userdata = {1};
+      check(store.Handle(upload).err == rmr::kOk, "upload a ride before orphan archive check");
+    }
+    std::ofstream(dir / "files" / "520000FF.car", std::ios::binary) << "orphan";
+    rmr::Store reopened(dir);
+    check(reopened.Open(&error) && reopened.record_count() == 1,
+          "reopen a store with an unreferenced active file");
+    const fs::path orphaned = dir / "files.orphan" / "520000FF.car";
+    std::ifstream in(orphaned, std::ios::binary);
+    const std::string bytes{std::istreambuf_iterator<char>(in), {}};
+    check(fs::exists(orphaned) && bytes == "orphan" && !fs::exists(dir / "files" / "520000FF.car"),
+          "an unreferenced file with a live database is moved to files.orphan");
   }
   fs::remove_all(root);
   std::printf("server store durability: %d failure(s)\n", failures);
