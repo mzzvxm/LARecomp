@@ -2,6 +2,9 @@
 
 #include "../tournament_schedule.h"
 #include "../durable_file.h"
+#ifdef LARECOMP_RMR_SQLITE
+#include "../sqlite_store.h"
+#endif
 
 #include <algorithm>
 #include <cstdio>
@@ -11,6 +14,9 @@
 #include <limits>
 #include <set>
 #include <system_error>
+#ifdef LARECOMP_RMR_SQLITE
+#include <memory>
+#endif
 
 namespace rmr {
 
@@ -115,11 +121,135 @@ bool MoveOrphanAside(const fs::path& orphan_dir, const fs::path& path, std::stri
   return true;
 }
 
+#ifdef LARECOMP_RMR_SQLITE
+constexpr const char* kRideDbSchema =
+    "CREATE TABLE IF NOT EXISTS meta ("
+    "  key TEXT PRIMARY KEY, value INTEGER NOT NULL"
+    ");"
+    "CREATE TABLE IF NOT EXISTS records ("
+    "  id INTEGER PRIMARY KEY,"
+    "  owner BLOB NOT NULL,"
+    "  gamertag TEXT NOT NULL,"
+    "  content INTEGER NOT NULL,"
+    "  userdata BLOB NOT NULL,"
+    "  created INTEGER NOT NULL,"
+    "  updated INTEGER NOT NULL,"
+    "  num_ratings INTEGER NOT NULL,"
+    "  average REAL NOT NULL"
+    ");"
+    "CREATE TABLE IF NOT EXISTS ride_files ("
+    "  record_id INTEGER NOT NULL REFERENCES records(id) ON DELETE CASCADE,"
+    "  slot INTEGER NOT NULL,"
+    "  file_id INTEGER NOT NULL,"
+    "  file_size INTEGER NOT NULL,"
+    "  PRIMARY KEY(record_id, slot)"
+    ");"
+    "CREATE INDEX IF NOT EXISTS ride_files_file_id ON ride_files(file_id);"
+    "CREATE TABLE IF NOT EXISTS ratings ("
+    "  record_id INTEGER NOT NULL REFERENCES records(id) ON DELETE CASCADE,"
+    "  rater BLOB NOT NULL,"
+    "  value INTEGER NOT NULL,"
+    "  PRIMARY KEY(record_id, rater)"
+    ");"
+    "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', 1);";
+
+bool SetMeta(larecomp::online::SqliteDb& db, const char* key, int64_t value, std::string* error) {
+  larecomp::online::SqliteStatement s;
+  if (!db.Prepare(s, "INSERT INTO meta(key, value) VALUES (?, ?)"
+                     " ON CONFLICT(key) DO UPDATE SET value = excluded.value;", error))
+    return false;
+  if (!s.BindText(1, key) || !s.BindInt(2, value) || !s.StepDone(error)) {
+    if (error && error->empty()) *error = db.LastError();
+    return false;
+  }
+  return true;
+}
+
+bool InsertRide(larecomp::online::SqliteDb& db, const Record& r, std::string* error) {
+  larecomp::online::SqliteStatement s;
+  if (!db.Prepare(s,
+      "INSERT INTO records(id, owner, gamertag, content, userdata, created, updated,"
+      " num_ratings, average) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+      " ON CONFLICT(id) DO UPDATE SET owner=excluded.owner, gamertag=excluded.gamertag,"
+      " content=excluded.content, userdata=excluded.userdata, created=excluded.created,"
+      " updated=excluded.updated, num_ratings=excluded.num_ratings, average=excluded.average;",
+      error)) return false;
+  if (!s.BindInt(1, r.id) || !s.BindU64(2, r.owner) || !s.BindText(3, r.gamertag) ||
+      !s.BindInt(4, r.content) || !s.BindBlob(5, r.userdata.data(), r.userdata.size()) ||
+      !s.BindInt(6, r.created) || !s.BindInt(7, r.updated) ||
+      !s.BindInt(8, r.num_ratings) || !s.BindDouble(9, r.average) ||
+      !s.StepDone(error)) {
+    if (error && error->empty()) *error = db.LastError();
+    return false;
+  }
+  return true;
+}
+
+bool InsertRideFiles(larecomp::online::SqliteDb& db, const Record& r, std::string* error) {
+  larecomp::online::SqliteStatement del;
+  if (!db.Prepare(del, "DELETE FROM ride_files WHERE record_id = ?;", error) ||
+      !del.BindInt(1, r.id) || !del.StepDone(error)) {
+    if (error && error->empty()) *error = db.LastError();
+    return false;
+  }
+  larecomp::online::SqliteStatement s;
+  if (!db.Prepare(s,
+      "INSERT INTO ride_files(record_id, slot, file_id, file_size) VALUES (?, ?, ?, ?);",
+      error)) return false;
+  for (uint32_t i = 0; i < r.file_count && i < kMaxFiles; ++i) {
+    s.Reset();
+    if (!s.BindInt(1, r.id) || !s.BindInt(2, i) || !s.BindInt(3, r.file_ids[i]) ||
+        !s.BindInt(4, r.file_sizes[i]) || !s.StepDone(error)) {
+      if (error && error->empty()) *error = db.LastError();
+      return false;
+    }
+  }
+  return true;
+}
+
+bool InsertRatings(larecomp::online::SqliteDb& db,
+                   const std::map<uint32_t, std::map<uint64_t, uint8_t>>& ratings,
+                   std::string* error) {
+  larecomp::online::SqliteStatement s;
+  if (!db.Prepare(s,
+      "INSERT INTO ratings(record_id, rater, value) VALUES (?, ?, ?);", error)) return false;
+  for (const auto& [record_id, raters] : ratings) {
+    for (const auto& [rater, value] : raters) {
+      s.Reset();
+      if (!s.BindInt(1, record_id) || !s.BindU64(2, rater) || !s.BindInt(3, value) ||
+          !s.StepDone(error)) {
+        if (error && error->empty()) *error = db.LastError();
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+bool RemoveSqliteSidecars(const fs::path& base) {
+  std::error_code ec;
+  bool ok = true;
+  for (const char* suffix : {"-journal", "-wal", "-shm"}) {
+    fs::remove(fs::path(base.string() + suffix), ec);
+    if (ec) ok = false;
+    ec.clear();
+  }
+  return ok;
+}
+#endif
+
 }  // namespace
 
 Store::Store(fs::path dir) : dir_(std::move(dir)), awards_(dir_) {
   std::random_device rd;
   rng_.seed((static_cast<uint64_t>(rd()) << 32) ^ rd() ^ static_cast<uint64_t>(Now()));
+}
+
+Store::~Store() {
+#ifdef LARECOMP_RMR_SQLITE
+  delete db_;
+  db_ = nullptr;
+#endif
 }
 
 void Store::AttachBoards(lb::Store* boards) {
@@ -135,7 +265,13 @@ bool Store::Open(std::string* error) {
     if (error) *error = "cannot create " + (dir_ / "files").string() + ": " + ec.message();
     return false;
   }
+#ifdef LARECOMP_RMR_SQLITE
+  bool imported = false;
+  if (!OpenSqlite(error, &imported)) return false;
+  if (!imported && !RemoveUnreferencedFiles(error)) return false;
+#else
   if (!Load(error) || !RemoveUnreferencedFiles(error)) return false;
+#endif
   // Recover existing tournament files at startup without settling any week.
   // Keep a new store lazy so files supplied before its first tournament request
   // are loaded in the usual way.
@@ -252,6 +388,46 @@ bool Store::RemoveUnreferencedFiles(std::string* error) {
     for (uint32_t i = 0; i < r.file_count && i < kMaxFiles; ++i) active.insert(r.file_ids[i]);
 
   std::error_code ec;
+#ifdef LARECOMP_RMR_SQLITE
+  // On the server the SQLite database is authoritative. Files the old server
+  // (its untouched rmr.db/rmr.db.bak snapshot) still references are archived
+  // rather than orphaned, and never pruned, so a rollback can still read them.
+  std::set<uint32_t> legacy_ids;
+  std::set<uint32_t> legacy_part;
+  if (ReadDbReferencedFiles(dir_ / "rmr.db", &legacy_part))
+    legacy_ids.insert(legacy_part.begin(), legacy_part.end());
+  if (ReadDbReferencedFiles(dir_ / "rmr.db.bak", &legacy_part))
+    legacy_ids.insert(legacy_part.begin(), legacy_part.end());
+  fs::directory_iterator it(dir_ / "files", ec), end;
+  while (!ec && it != end) {
+    const fs::path path = it->path();
+    const std::string name = path.filename().string();
+    if (name.size() == 12 && (name.substr(8) == ".car" || name.substr(8) == ".jpg")) {
+      char* after = nullptr;
+      const auto number = std::strtoul(name.c_str(), &after, 16);
+      const uint32_t id = static_cast<uint32_t>(number);
+      if (after == name.c_str() + 8 && Hex32(id) == name.substr(0, 8) && !active.count(id)) {
+        fs::path backup = path; backup += ".bak";
+        const bool archived = fs::exists(backup, ec);
+        if (ec) break;
+        if (legacy_ids.count(id) && !archived) {
+          fs::rename(path, backup, ec);
+          if (!ec) larecomp::online::durable_detail::SyncDirectory(path);
+          if (ec) break;
+        } else if (!MoveOrphanAside(dir_ / "files.orphan", path, error)) {
+          return false;
+        }
+      }
+    }
+    it.increment(ec);
+  }
+  if (ec) {
+    if (error) *error = "cannot clean unreferenced ride files: " + ec.message();
+    return false;
+  }
+  PruneArchivedFiles();
+  return true;
+#else
   const fs::path backup_db = dir_ / "rmr.db.bak";
   const bool have_backup = fs::exists(backup_db, ec);
   if (ec) {
@@ -290,6 +466,7 @@ bool Store::RemoveUnreferencedFiles(std::string* error) {
   }
   if (backup_valid) PruneArchivedFiles();
   return true;
+#endif
 }
 
 void Store::ArchiveFiles(const Record& r) {
@@ -309,11 +486,25 @@ void Store::ArchiveFiles(const Record& r) {
 // files until a later database backup no longer references them.
 void Store::PruneArchivedFiles() {
   std::set<uint32_t> keep;
+#ifdef LARECOMP_RMR_SQLITE
+  // Keep the current records and anything the old server's rmr.db or backup
+  // still references (rollback safety); every other archived file is removed.
+  std::set<uint32_t> legacy_part;
+  if (ReadDbReferencedFiles(dir_ / "rmr.db", &legacy_part))
+    keep.insert(legacy_part.begin(), legacy_part.end());
+  if (ReadDbReferencedFiles(dir_ / "rmr.db.bak", &legacy_part))
+    keep.insert(legacy_part.begin(), legacy_part.end());
+  auto keep_files = [&](const Record& r) {
+    for (uint32_t i = 0; i < r.file_count && i < kMaxFiles; ++i) keep.insert(r.file_ids[i]);
+  };
+  for (const auto& r : records_) keep_files(r);
+#else
   if (!ReadDbReferencedFiles(dir_ / "rmr.db.bak", &keep)) return;
   auto keep_files = [&](const Record& r) {
     for (uint32_t i = 0; i < r.file_count && i < kMaxFiles; ++i) keep.insert(r.file_ids[i]);
   };
   for (const auto& r : records_) keep_files(r);
+#endif
   std::error_code ec;
   fs::directory_iterator it(dir_ / "files", ec), end;
   while (!ec && it != end) {
@@ -375,7 +566,17 @@ bool Store::StoreFiles(const Request& req, Record& r, std::string* why) {
 
 bool Store::SaveNow() {
   std::lock_guard<std::mutex> lock(mutex_);
+#ifdef LARECOMP_RMR_SQLITE
+  if (!db_) return false;
+  std::string error;
+  if (!db_->Flush(&error)) {
+    std::fprintf(stderr, "Rate My Ride: cannot save SQLite database: %s\n", error.c_str());
+    return false;
+  }
+  return true;
+#else
   return Save();
+#endif
 }
 
 bool Store::Save() {
@@ -458,6 +659,296 @@ bool Store::Load(std::string* error) {
   return true;
 }
 
+bool Store::SaveNew(const Record& r) {
+#ifdef LARECOMP_RMR_SQLITE
+  if (!db_) return false;
+  std::string error;
+  if (!db_->Begin(&error)) return false;
+  if (!SetMeta(*db_, "next_record", next_record_, &error) ||
+      !SetMeta(*db_, "next_file", next_file_, &error) ||
+      !InsertRide(*db_, r, &error) || !InsertRideFiles(*db_, r, &error)) {
+    db_->Rollback();
+    return false;
+  }
+  return db_->Commit(&error);
+#else
+  (void)r;
+  return Save();
+#endif
+}
+
+bool Store::SaveOverwrite(const Record& r) {
+#ifdef LARECOMP_RMR_SQLITE
+  if (!db_) return false;
+  std::string error;
+  if (!db_->Begin(&error)) return false;
+  larecomp::online::SqliteStatement clear_ratings;
+  if (!SetMeta(*db_, "next_file", next_file_, &error) ||
+      !InsertRide(*db_, r, &error) || !InsertRideFiles(*db_, r, &error) ||
+      !db_->Prepare(clear_ratings, "DELETE FROM ratings WHERE record_id = ?;", &error) ||
+      !clear_ratings.BindInt(1, r.id) || !clear_ratings.StepDone(&error)) {
+    db_->Rollback();
+    return false;
+  }
+  return db_->Commit(&error);
+#else
+  (void)r;
+  return Save();
+#endif
+}
+
+bool Store::SaveRating(const Record& r, uint64_t rater, uint8_t value) {
+#ifdef LARECOMP_RMR_SQLITE
+  if (!db_) return false;
+  std::string error;
+  if (!db_->Begin(&error)) return false;
+  larecomp::online::SqliteStatement upsert;
+  larecomp::online::SqliteStatement update;
+  if (!db_->Prepare(upsert,
+      "INSERT INTO ratings(record_id, rater, value) VALUES (?, ?, ?)"
+      " ON CONFLICT(record_id, rater) DO UPDATE SET value = excluded.value;", &error) ||
+      !upsert.BindInt(1, r.id) || !upsert.BindU64(2, rater) || !upsert.BindInt(3, value) ||
+      !upsert.StepDone(&error) ||
+      !db_->Prepare(update, "UPDATE records SET num_ratings = ?, average = ? WHERE id = ?;", &error) ||
+      !update.BindInt(1, r.num_ratings) || !update.BindDouble(2, r.average) ||
+      !update.BindInt(3, r.id) || !update.StepDone(&error)) {
+    db_->Rollback();
+    return false;
+  }
+  return db_->Commit(&error);
+#else
+  (void)r; (void)rater; (void)value;
+  return Save();
+#endif
+}
+
+bool Store::SaveUserData(const Record& r) {
+#ifdef LARECOMP_RMR_SQLITE
+  if (!db_) return false;
+  std::string error;
+  if (!db_->Begin(&error)) return false;
+  larecomp::online::SqliteStatement update;
+  if (!db_->Prepare(update, "UPDATE records SET userdata = ?, updated = ? WHERE id = ?;", &error) ||
+      !update.BindBlob(1, r.userdata.data(), r.userdata.size()) ||
+      !update.BindInt(2, r.updated) || !update.BindInt(3, r.id) ||
+      !update.StepDone(&error)) {
+    db_->Rollback();
+    return false;
+  }
+  return db_->Commit(&error);
+#else
+  (void)r;
+  return Save();
+#endif
+}
+
+#ifdef LARECOMP_RMR_SQLITE
+bool Store::CreateSqliteFile(const fs::path& path, const std::vector<Record>& records,
+                             const std::map<uint32_t, Ratings>& ratings, uint32_t next_record,
+                             uint32_t next_file, std::string* error) {
+  const fs::path temp = path.string() + ".tmp";
+  std::error_code ec;
+  fs::remove(temp, ec);
+  RemoveSqliteSidecars(temp);
+  larecomp::online::SqliteDb db;
+  auto fail = [&](const std::string& message) {
+    db.Close();
+    RemoveSqliteSidecars(temp);
+    fs::remove(temp, ec);
+    if (error) *error = message;
+    return false;
+  };
+  {
+    std::string detail;
+    if (!db.Open(temp, false, &detail)) return fail("cannot create " + temp.string() + ": " + detail);
+    if (!db.Exec(kRideDbSchema, &detail)) return fail("cannot create schema: " + detail);
+    if (!db.Begin(&detail)) return fail("cannot begin import: " + detail);
+    bool ok = SetMeta(db, "next_record", next_record, &detail) &&
+              SetMeta(db, "next_file", next_file, &detail);
+    for (size_t i = 0; ok && i < records.size(); ++i) ok = InsertRide(db, records[i], &detail);
+    for (size_t i = 0; ok && i < records.size(); ++i) ok = InsertRideFiles(db, records[i], &detail);
+    if (ok) ok = InsertRatings(db, ratings, &detail);
+    if (!ok) {
+      db.Rollback();
+      return fail("cannot write import: " + detail);
+    }
+    if (!db.Commit(&detail)) return fail("cannot commit import: " + detail);
+
+    auto count = [&](const char* sql, int64_t* out) {
+      larecomp::online::SqliteStatement s;
+      if (!db.Prepare(s, sql, &detail) || !s.Step(&ok, &detail) || !ok) return false;
+      *out = s.ColumnInt(0);
+      return true;
+    };
+    int64_t record_count = 0, rating_count = 0, file_count = 0;
+    size_t wanted_ratings = 0, wanted_files = 0;
+    for (const auto& [id, raters] : ratings) {
+      (void)id;
+      wanted_ratings += raters.size();
+    }
+    for (const auto& r : records) wanted_files += r.file_count;
+    if (!count("SELECT COUNT(*) FROM records;", &record_count) ||
+        !count("SELECT COUNT(*) FROM ratings;", &rating_count) ||
+        !count("SELECT COUNT(*) FROM ride_files;", &file_count)) {
+      return fail("import verification query failed: " + detail);
+    }
+    int64_t meta_next_record = 0, meta_next_file = 0;
+    {
+      larecomp::online::SqliteStatement s;
+      if (!db.Prepare(s, "SELECT value FROM meta WHERE key = 'next_record';", &detail) ||
+          !s.Step(&ok, &detail) || !ok) return fail("import verification missing next_record");
+      meta_next_record = s.ColumnInt(0);
+      s.Finalize();
+      if (!db.Prepare(s, "SELECT value FROM meta WHERE key = 'next_file';", &detail) ||
+          !s.Step(&ok, &detail) || !ok) return fail("import verification missing next_file");
+      meta_next_file = s.ColumnInt(0);
+    }
+    if (record_count != static_cast<int64_t>(records.size()) ||
+        rating_count != static_cast<int64_t>(wanted_ratings) ||
+        file_count != static_cast<int64_t>(wanted_files) ||
+        meta_next_record != next_record || meta_next_file != next_file) {
+      return fail("import verification count mismatch");
+    }
+    std::set<uint32_t> wanted_ids;
+    for (const auto& r : records) wanted_ids.insert(r.id);
+    std::set<uint32_t> got_ids;
+    {
+      larecomp::online::SqliteStatement s;
+      if (!db.Prepare(s, "SELECT id FROM records;", &detail)) return fail("import verification ids: " + detail);
+      for (;;) {
+        if (!s.Step(&ok, &detail)) return fail("import verification ids: " + detail);
+        if (!ok) break;
+        got_ids.insert(static_cast<uint32_t>(s.ColumnInt(0)));
+      }
+    }
+    if (got_ids != wanted_ids) return fail("import verification id set mismatch");
+    db.Close();
+  }
+  if (!larecomp::online::durable_detail::Replace(temp, path)) {
+    return fail("cannot move import into " + path.string());
+  }
+  if (!larecomp::online::durable_detail::SyncDirectory(path)) {
+    fs::remove(path, ec);
+    return fail("cannot sync import directory");
+  }
+  return true;
+}
+
+bool Store::OpenSqlite(std::string* error, bool* imported) {
+  if (imported) *imported = false;
+  const fs::path db_path = dir_ / "rmr.sqlite3";
+  std::error_code ec;
+  const bool db_exists = fs::exists(db_path, ec);
+  if (ec) {
+    if (error) *error = "cannot inspect " + db_path.string() + ": " + ec.message();
+    return false;
+  }
+  if (!db_exists && !CreateSqliteFile(db_path, {}, {}, 1, 1, error)) return false;
+  delete db_;
+  db_ = new larecomp::online::SqliteDb();
+  if (!db_->Open(db_path, true, error)) {
+    delete db_;
+    db_ = nullptr;
+    return false;
+  }
+  if (!LoadSqlite(error)) {
+    delete db_;
+    db_ = nullptr;
+    return false;
+  }
+  return true;
+}
+
+bool Store::LoadSqlite(std::string* error) {
+  records_.clear();
+  ratings_.clear();
+  next_record_ = next_file_ = 1;
+  std::string detail;
+  auto read_meta = [&](const char* key, uint32_t* out) -> bool {
+    larecomp::online::SqliteStatement s;
+    bool ok = false;
+    if (!db_->Prepare(s, "SELECT value FROM meta WHERE key = ?;", &detail) ||
+        !s.BindText(1, key) || !s.Step(&ok, &detail) || !ok) {
+      if (error) *error = "cannot read meta " + std::string(key) + ": " + detail;
+      return false;
+    }
+    *out = static_cast<uint32_t>(s.ColumnInt(0));
+    return true;
+  };
+  if (!read_meta("next_record", &next_record_) || !read_meta("next_file", &next_file_)) return false;
+  {
+    larecomp::online::SqliteStatement s;
+    bool ok = false;
+    if (!db_->Prepare(s,
+        "SELECT id, owner, gamertag, content, userdata, created, updated, num_ratings, average"
+        " FROM records ORDER BY id;", &detail)) {
+      if (error) *error = "cannot read rides: " + detail;
+      return false;
+    }
+    for (;;) {
+      if (!s.Step(&ok, &detail)) {
+        if (error) *error = "cannot read rides: " + detail;
+        return false;
+      }
+      if (!ok) break;
+      Record r;
+      r.id = static_cast<uint32_t>(s.ColumnInt(0));
+      r.owner = s.ColumnU64(1);
+      r.gamertag = s.ColumnText(2);
+      r.content = static_cast<uint8_t>(s.ColumnInt(3));
+      r.userdata = s.ColumnBlob(4);
+      r.created = s.ColumnInt(5);
+      r.updated = s.ColumnInt(6);
+      r.num_ratings = static_cast<uint32_t>(s.ColumnInt(7));
+      r.average = static_cast<float>(s.ColumnDouble(8));
+      larecomp::online::SqliteStatement files;
+      bool fok = false;
+      if (!db_->Prepare(files,
+          "SELECT slot, file_id, file_size FROM ride_files WHERE record_id = ? ORDER BY slot;",
+          &detail) || !files.BindInt(1, r.id)) {
+        if (error) *error = "cannot read ride files: " + detail;
+        return false;
+      }
+      for (;;) {
+        if (!files.Step(&fok, &detail)) {
+          if (error) *error = "cannot read ride files: " + detail;
+          return false;
+        }
+        if (!fok) break;
+        const int slot = static_cast<int>(files.ColumnInt(0));
+        if (slot < 0 || slot >= static_cast<int>(kMaxFiles)) {
+          if (error) *error = "invalid ride file slot";
+          return false;
+        }
+        r.file_ids[static_cast<size_t>(slot)] = static_cast<uint32_t>(files.ColumnInt(1));
+        r.file_sizes[static_cast<size_t>(slot)] = static_cast<uint32_t>(files.ColumnInt(2));
+        if (static_cast<uint32_t>(slot) + 1 > r.file_count) r.file_count = static_cast<uint32_t>(slot) + 1;
+      }
+      records_.push_back(std::move(r));
+    }
+  }
+  {
+    larecomp::online::SqliteStatement s;
+    bool ok = false;
+    if (!db_->Prepare(s, "SELECT record_id, rater, value FROM ratings;", &detail)) {
+      if (error) *error = "cannot read ratings: " + detail;
+      return false;
+    }
+    for (;;) {
+      if (!s.Step(&ok, &detail)) {
+        if (error) *error = "cannot read ratings: " + detail;
+        return false;
+      }
+      if (!ok) break;
+      const uint32_t id = static_cast<uint32_t>(s.ColumnInt(0));
+      ratings_[id][s.ColumnU64(1)] = static_cast<uint8_t>(s.ColumnInt(2));
+    }
+  }
+  for (auto& r : records_) Recount(r);
+  return true;
+}
+#endif
+
 // ------------------------------------------------------------ writes ------
 
 Response Store::Upload(const Request& req, uint64_t requester, std::string& log) {
@@ -484,7 +975,7 @@ Response Store::Upload(const Request& req, uint64_t requester, std::string& log)
   r.id = kIdTag | next_record_++;
   r.created = r.updated = Now();
   records_.push_back(r);
-  if (!Save()) {
+  if (!SaveNew(r)) {
     records_.pop_back();
     --next_record_;
     next_file_ = old_next_file;
@@ -533,7 +1024,7 @@ Response Store::Overwrite(const Request& req, uint64_t requester, Record& r, std
   nr.average = 0.0f;
   nr.updated = Now();
   r = nr;
-  if (!Save()) {
+  if (!SaveOverwrite(r)) {
     r = old;
     if (had_ratings) ratings_[old.id] = previous_ratings;
     next_file_ = old_next_file;
@@ -632,7 +1123,7 @@ Response Store::Handle(const Request& req, std::string* log_line) {
       const Ratings old_ratings = had_ratings ? previous->second : Ratings{};
       ratings_[r->id][me] = v;
       Recount(*r);
-      if (!Save()) {
+      if (!SaveRating(*r, me, v)) {
         *r = old;
         if (had_ratings) ratings_[r->id] = old_ratings;
         else ratings_.erase(r->id);
@@ -692,7 +1183,7 @@ Response Store::Handle(const Request& req, std::string* log_line) {
                std::to_string(LoadBe32(&r->userdata[kUdPurchases])) + "x)";
       }
       r->updated = Now();
-      if (!Save()) {
+      if (!SaveUserData(*r)) {
         *r = old;
         resp.err = kUnknown;
         log += " (SAVE FAILED)";

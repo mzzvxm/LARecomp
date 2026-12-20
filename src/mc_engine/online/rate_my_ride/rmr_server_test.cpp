@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <random>
 #include <string>
@@ -50,6 +51,7 @@
 #include "../server_version.h"
 #include "../test_log_capture.h"
 #include "../test_host_env.h"
+#include "../sqlite_store.h"
 
 #ifndef LARECOMP_TEST_SERVER_VERSION
 #error "server host tests need the expected version define from the build"
@@ -569,8 +571,8 @@ int main() {
                                 ride) &&
             ride.err == rmr::kOk && ride.records.size() == 1,
         "Rate My Ride stores a ride under --data-dir");
-  Check(fs::exists(data_dir / "rmr.db") && !fs::is_empty(data_dir / "files"),
-        "ride database and file are written under --data-dir");
+  Check(fs::exists(data_dir / "rmr.sqlite3") && !fs::is_empty(data_dir / "files"),
+        "ride SQLite database and file are written under --data-dir");
   const Reply status_after_upload = HttpCall(port, "GET", "/status");
   Check(status_after_upload.body.find("\"rides\":1") != std::string::npos,
         "Rate My Ride /status reports the ride count");
@@ -727,7 +729,7 @@ int main() {
   Check(stopped && stop_elapsed < std::chrono::seconds(5),
         "Rate My Ride stops and saves within 5 s while a large response is unread");
   Check(!HttpCall(port, "GET", "/status").ok, "Rate My Ride stops listening after SIGTERM");
-  Check(fs::exists(data_dir / "rmr.db"), "SIGTERM writes the ride database back to disk");
+  Check(fs::exists(data_dir / "rmr.sqlite3"), "SIGTERM keeps the SQLite ride database on disk");
   Check(fs::exists(data_dir / "leaderboards" / "leaderboards.db"),
         "SIGTERM writes the leaderboards database back to disk");
   {
@@ -1029,12 +1031,12 @@ int main() {
       Reply save_status;
       Check(WaitFor(save_result, save_port, "/status", &save_status) && save_status.status == 200,
             "Rate My Ride starts for the save-failure check");
-      Check(fs::create_directory(save_dir / "rmr.db.tmp"),
-            "made the ride database save fail");
+      larecomp::online::SqliteTestFailNextWrite();
       if (save_result.load() == -1) std::raise(SIGTERM);
       const bool save_stopped = WaitExit(save_result, 5);
       StopIfStillRunning(save_result);
       save_server.join();
+      larecomp::online::SqliteTestClearWriteFailure();
       Check(save_stopped && save_result.load() == 1,
             "Rate My Ride reports failure when the ride database cannot be saved");
       Check(fs::exists(save_dir / "leaderboards" / "leaderboards.db"),
