@@ -41,6 +41,7 @@ def main(argv=None):
     capture_focus = between(source, 'bool MenuMouseCaptureFocus(bool focused) {', '\n}\n') + '\n}\n'
     wheel_owns = 'namespace larecomp {\n' + between(source, 'bool MenuMousePhotoWheelOwns(const uint8_t* base) {', '\n}\n') + '\n}\n}\n'
     garage_camera = 'namespace larecomp {\n' + between(source, 'bool MenuMouseGarageCamera() {', '\n}\n') + '\n}\n}\n'
+    dragging = 'namespace larecomp {\n' + between(source, 'bool MenuMouseDragging() {', '\n}\n') + '\n}\n}\n'
     photo_output = between(source, 'int MenuMousePhotoZoom(const uint8_t* base) {', '\n}\n') + '\n}\n'
     hint = between(source, 'uint64_t MenuSelectionHint() {', '\n}\n') + '\n}\n'
     button_of = between(source, 'mm::Button ButtonOfEvent(', '\n}\n') + '\n}\n'
@@ -147,6 +148,7 @@ std::atomic<bool> g_photo_context{false};
 std::atomic<bool> g_garage_camera{false};
 std::atomic<uint64_t> g_garage_menu_context{0};
 std::atomic<uint64_t> g_garage_seen_ms{0};
+unsigned g_garage_gap_ticks = 0;
 uint64_t Pack(int32_t x, int32_t y) { return (uint64_t(uint32_t(x)) << 32) | uint32_t(y); }
 uint64_t NowMs() { return 1; }
 using mm::kScrollPerDetent;
@@ -303,7 +305,9 @@ int main() {
     movie = ""; menu_up = false;
     MenuMouseTick(&dummy);
     larecomp::settings::input_test_camera_focus.value = true;
-    check(MenuGestureContext() != 0 && MenuMouseCaptureFocus(false), "garage transition retains context and capture focus before the spin state");
+    check(MenuGestureContext() != 0 && !MenuMouseCaptureFocus(false), "a waiting transition keeps the gesture without claiming capture focus");
+    check(!larecomp::MenuMouseGarageCamera(), "a transition without a spin state does not claim the road camera");
+    check(!larecomp::MenuMouseDragging(), "a waiting transition does not drive the road stick");
     rex::InputEvent gap{rex::InputEvent::Type::kMotion}; gap.x = 25; gap.y = 10;
     OnInput(gap);
     check(g_gestures.Dragging(), "garage drag survives the frame between movie and spin state");
@@ -321,6 +325,16 @@ int main() {
     transition.type = rex::InputEvent::Type::kButtonUp; transition.button = rex::MouseButton::kLeft;
     OnInput(transition);
     check(g_gestures.Consume(MenuGestureContext()).events.empty(), "the carried drag does not click");
+    movie = "GARAGEMOVIE"; menu_up = true; garage_spin = false; MenuMouseTick(&dummy);
+    auto road_origin = MenuGestureContext();
+    g_gestures.Down(mm::Button::Left, 10, 10, road_origin);
+    g_gestures.Move(20, 10, road_origin); g_dragging = true;
+    movie = ""; menu_up = false; MenuMouseTick(&dummy);
+    check(!larecomp::MenuMouseGarageCamera() && !larecomp::MenuMouseDragging(), "garage exit does not claim road input");
+    MenuMouseTick(&dummy);
+    check(MenuGestureContext() == 0, "garage bridge expires if spin does not follow");
+    g_gestures.Cancel(); g_dragging = false;
+    garage_spin = true; MenuMouseTick(&dummy);
     check(MenuGestureContext() != 0, "garage car view retains a drag context without a movie");
     check(PhotoZoomEnabled(&dummy, true, false, true), "garage car view routes wheel to camera zoom");
     wheel_events.events.push_back({mm::Button::Wheel, 0, 0, 120});
@@ -500,7 +514,7 @@ int main() {
     args.out.mkdir(parents=True, exist_ok=True)
     test = args.out / 'menu_mouse_wiring.cpp'
     exe = args.out / 'menu_mouse_wiring.exe'
-    test.write_text(harness + spin_state + photo_wheel + photo_gate + transition_gate + garage_camera + capture_focus + wheel_owns + photo_output + context + continue_garage + hint + button_of + on_input + publish + publish_seam + reader + reset + guard_seam + add + take + tick + menu_tick + tick_seams + dispatch_seam + feed_test + photo_tick + camera_feed_test + checks, encoding='utf-8', newline='\n')
+    test.write_text(harness + spin_state + photo_wheel + photo_gate + transition_gate + garage_camera + dragging + capture_focus + wheel_owns + photo_output + context + continue_garage + hint + button_of + on_input + publish + publish_seam + reader + reset + guard_seam + add + take + tick + menu_tick + tick_seams + dispatch_seam + feed_test + photo_tick + camera_feed_test + checks, encoding='utf-8', newline='\n')
     if args.compiler.name.lower() in ('cl.exe', 'clang-cl.exe'):
         command = [str(args.compiler), '/nologo', '/std:c++20', '/EHsc', '/I' + str(args.include), str(test), '/Fe:' + str(exe)]
     else:
