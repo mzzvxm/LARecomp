@@ -30,7 +30,7 @@
 //                            moves, while the owner can cancel (default 168)
 //   --expire-days N          a nick unused this long is free again (default 90)
 //   --registrations-per-ip-per-day N  new nicks per caller IP per day (default 10)
-//   --registrations-per-day N         global new-nick cap per day (default 0 = off)
+//   --registrations-per-day N         global new-nick cap per day (default 1000; 0 = off)
 //   --requests-per-ip-per-minute N    registry requests per caller IP (default 120)
 //   --recover-per-ip-per-hour N       recovery attempts per caller IP (default 20)
 //   --recover-per-nick-per-hour N     recovery attempts per nick (default 5)
@@ -528,7 +528,7 @@ int main(int argc, char** argv) {
       std::printf("usage: larecomp_master_server [--port %u] [--bind <ip>] [--data-dir <dir>] [--transfer-hold-hours 168] "
                   "[--expire-days 90] [--http-per-ip 4] [--registrations-per-ip-per-day 10] "
                   "[--http-body-budget 67108864] "
-                  "[--registrations-per-day 0] [--requests-per-ip-per-minute 120] "
+                  "[--registrations-per-day 1000] [--requests-per-ip-per-minute 120] "
                   "[--recover-per-ip-per-hour 20] [--recover-per-nick-per-hour 5] "
                   "[--accept-announce-from <ip>] [--log-full-addresses]\n",
                   unsigned(br::kMasterPort));

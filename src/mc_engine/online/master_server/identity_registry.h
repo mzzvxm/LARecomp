@@ -32,7 +32,7 @@ struct RegistryConfig {
     int recover_per_ip_per_hour = 20;
     int recover_per_nick_per_hour = 5;
     int registrations_per_ip_per_day = 10;
-    int registrations_per_day = 0;                // global daily cap; 0 = no global cap
+    int registrations_per_day = 1000;             // global daily cap; 0 = no global cap
 };
 
 class Registry {
