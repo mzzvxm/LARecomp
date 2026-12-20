@@ -44,6 +44,7 @@
 #include "imgui.h"
 #include "hooks/hooks_internal.h"
 #include "mc_engine/input/input_state.h"
+#include "mc_engine/input/camera_prompt_core.h"
 #include "mc_engine/input/input_state_core.h"
 #include "mc_engine/input/kbm_input.h"
 #include "mc_engine/input/key_bindings.h"
@@ -1209,6 +1210,7 @@ const std::vector<GlyphTarget>& kGlyphs = *new const std::vector<GlyphTarget>{
 };
 constexpr int kNumSlots = 4;
 std::string (&g_slot_key)[kNumSlots] = *new std::string[1][kNumSlots]();  // key name painted on each spare glyph, "" = free
+larecomp::prompts::PhotoMouseSlot g_photo_mouse_slot;
 
 struct GlyphTexture {
     uint32_t base = 0;                 // guest address of the pixel data
@@ -2038,9 +2040,9 @@ bool Hook_ControlLabel(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5) {
         // 2. A spare glyph: the one this key already has, else the first free one.
         int slot = -1;
         for (int i = 0; i < kNumSlots && slot < 0; ++i)
-            if (!g_slot_key[i].empty() && ScancodeOfName(b, g_slot_key[i]) == key) slot = i;
+            if (!g_photo_mouse_slot.Reserved(i) && !g_slot_key[i].empty() && ScancodeOfName(b, g_slot_key[i]) == key) slot = i;
         for (int i = 0; i < kNumSlots && slot < 0; ++i) {
-            if (!g_slot_key[i].empty()) continue;
+            if (g_photo_mouse_slot.Reserved(i) || !g_slot_key[i].empty()) continue;
             const std::string name = KeyNameOfScancode(b, static_cast<uint8_t>(key));
             if (name.empty()) break;
             // A mouse button or the wheel has its own cap (src/keycaps/lmb.png ...; make_mouse_caps.py); a build without that file shows the name as text, which beats a blank cap.
@@ -2176,6 +2178,26 @@ void Hook_KeyboardFeed() {
 }
 
 namespace larecomp::keyboard {
+
+uint32_t PhotoCameraIcon(uint8_t* b, bool photo) {
+    constexpr const char* texture = "shared_36.dds";
+    auto it = g_glyph_tex.find(texture);
+    const bool keyboard = larecomp::input::ActiveInput() == larecomp::input::InputDevice::KeyboardMouse;
+    const bool enabled = larecomp::settings::mouse_menu_drag.Get();
+    const bool ready = photo && keyboard && enabled && it != g_glyph_tex.end() && CapExists("LMB", 32, 32);
+    auto paint = [&] {
+        PaintKey(b, texture, "LMB");
+        return it->second.art == larecomp::prompts::Art{larecomp::prompts::ArtKind::KeyCap, "LMB"};
+    };
+    auto restore = [&] {
+        if (it == g_glyph_tex.end()) return false;
+        PaintKey(b, texture, g_slot_key[3]);
+        const auto expected = g_slot_key[3].empty() ? larecomp::prompts::Art{} :
+            larecomp::prompts::Art{larecomp::prompts::ArtKind::KeyCap, g_slot_key[3]};
+        return it->second.art == expected;
+    };
+    return g_photo_mouse_slot.Select(photo, keyboard, enabled, ready, paint, restore);
+}
 
 void RequestCameraRig(int rig) {
     g_cam.target = rig;
@@ -2386,6 +2408,7 @@ extern "C" REX_FUNC(rex_sub_822A4B80) {
 
 namespace larecomp::keyboard {
 bool MenuScreenUp() { return true; }
+uint32_t PhotoCameraIcon(uint8_t*, bool) { return 15; }
 bool PhoneScreenUp() { return false; }
 bool MouseDragButtonHeld() { return false; }
 

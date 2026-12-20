@@ -1,0 +1,176 @@
+"""Exercise photo prompt selection and the real table update with fake textures."""
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+
+def function(source, marker):
+    start = source.index(marker)
+    opening = source.index('{', start)
+    depth = 0
+    for index in range(opening, len(source)):
+        if source[index] == '{':
+            depth += 1
+        elif source[index] == '}':
+            depth -= 1
+            if not depth:
+                return source[start:index + 1]
+    raise ValueError(marker)
+
+
+class PhotoPromptTest(unittest.TestCase):
+    def test_wiring(self):
+        root = Path(__file__).resolve().parents[1]
+        compiler = os.environ.get('CXX') or shutil.which('c++')
+        self.assertIsNotNone(compiler, 'set CXX to a C++20 compiler')
+        assert compiler is not None
+        keyboard_path = Path(os.environ.get('PHOTO_PROMPT_KEYBOARD', root / 'src/mc_engine/keyboard_native.cpp'))
+        photo_path = Path(os.environ.get('PHOTO_PROMPT_PHOTO', root / 'src/mc_engine/hooks/photo_still.cpp'))
+        keyboard = keyboard_path.read_text(encoding='utf-8')
+        photo = photo_path.read_text(encoding='utf-8')
+        icon = function(keyboard, 'uint32_t PhotoCameraIcon(uint8_t* b, bool photo)')
+        update = function(photo, 'void UpdateCameraPrompt(uint8_t* base, bool photo)')
+        prompts = function(photo, 'void PhotoStillPrompts(PPCContext& ctx, uint8_t* base)')
+        tick = function(photo, 'void PhotoStillTick(PPCContext& ctx, uint8_t* base)')
+        program = r'''
+#include <chrono>
+#include <cstring>
+#include <string>
+#include <unordered_map>
+#include "mc_engine/input/camera_prompt_core.h"
+#include "mc_engine/input/prompt_glyphs.h"
+using larecomp::prompts::Art;
+using larecomp::prompts::ArtKind;
+struct Texture { Art art; };
+std::unordered_map<std::string, Texture> g_glyph_tex;
+std::string g_slot_key[4];
+larecomp::prompts::PhotoMouseSlot g_photo_mouse_slot;
+bool cap = true, paint_ok = true;
+bool CapExists(const char*, int, int) { return cap; }
+void PaintKey(uint8_t*, const char* name, const std::string& key) {
+  if (paint_ok) g_glyph_tex[name].art = key.empty() ? Art{} : Art{ArtKind::KeyCap, key};
+}
+namespace larecomp::input {
+InputDevice device = InputDevice::Pad;
+InputDevice ActiveInput() { return device; }
+}
+namespace larecomp::settings {
+struct Setting { bool value = true; bool Get() const { return value; } } mouse_menu_drag;
+}
+namespace larecomp::keyboard {
+''' + icon + r'''
+}
+uint32_t g_guest = 100;
+bool g_has_export = false;
+uint32_t last_address = 0, last_icon = 0;
+void WriteGuestU32(uint8_t* b, uint32_t address, uint32_t value) {
+  last_address = address; last_icon = value;
+  b[address] = uint8_t(value >> 24); b[address + 1] = uint8_t(value >> 16);
+  b[address + 2] = uint8_t(value >> 8); b[address + 3] = uint8_t(value);
+}
+''' + update + r'''
+union Register { uint64_t u64 = 0; uint32_t u32; };
+struct PPCContext { Register r3, r4, r5; };
+constexpr uint32_t kPhotoPrompts = 32, kPhotoPromptCount = 6, kIconX = 3;
+bool available = true;
+bool Available() { return available; }
+namespace larecomp::guest {
+struct Memory { uint32_t SystemHeapAlloc(int, int) { return 100; } };
+Memory* AddressSpace() { static Memory memory; return &memory; }
+}
+namespace mcla_menu { void SetGameText(const char*, const char*) {} }
+struct Text { const char* button = "export"; };
+Text TextFor(uint8_t*) { return {}; }
+''' + prompts + r'''
+bool snapshot = true;
+bool PhotoSnapShotInFront(uint8_t*) { return snapshot; }
+enum class Phase { kIdle, kSettling, kCapturing };
+Phase g_phase = Phase::kIdle;
+std::string g_notice;
+int g_settle = 0;
+uint64_t g_still_id = 0;
+std::chrono::steady_clock::time_point g_since;
+constexpr auto kCaptureTimeout = std::chrono::seconds(10);
+void ShowNotice(uint8_t*, const std::string&) {}
+std::string NewPhotoPath() { return {}; }
+void Finish(uint8_t*, const std::string&) {}
+#define LARECOMP_APP_WARN(...) ((void)0)
+#define LARECOMP_APP_INFO(...) ((void)0)
+namespace mc::cinematic {
+struct StillRequest { uint64_t id; std::string path; };
+struct StillResult { bool ok; int width, height; std::string path, error; };
+bool CaptureStillRequest(const StillRequest&, std::string*) { return false; }
+bool CaptureStillPoll(uint64_t, StillResult*) { return false; }
+}
+''' + tick + r'''
+int main() {
+  using namespace larecomp::input;
+  uint8_t bytes[512] = {};
+  uint8_t* b = bytes;
+  g_slot_key[3] = "E";
+  g_glyph_tex["shared_36.dds"].art = {ArtKind::KeyCap, "E"};
+  UpdateCameraPrompt(b, true);
+  if (last_address != 140 || last_icon != 15 || g_photo_mouse_slot.Reserved(3)) return 1;
+  device = InputDevice::KeyboardMouse;
+  UpdateCameraPrompt(b, true);
+  if (last_icon != 53 || !g_photo_mouse_slot.Reserved(3) || g_glyph_tex["shared_36.dds"].art.id != "LMB") return 2;
+  g_has_export = true;
+  UpdateCameraPrompt(b, true);
+  if (last_address != 148 || last_icon != 53) return 3;
+  device = InputDevice::Pad;
+  UpdateCameraPrompt(b, true);
+  if (last_icon != 15 || g_photo_mouse_slot.Reserved(3) || g_glyph_tex["shared_36.dds"].art.id != "E") return 4;
+  device = InputDevice::KeyboardMouse;
+  cap = false; UpdateCameraPrompt(b, true);
+  if (last_icon != 15 || g_photo_mouse_slot.Reserved(3)) return 5;
+  cap = true; UpdateCameraPrompt(b, true);
+  larecomp::settings::mouse_menu_drag.value = false;
+  UpdateCameraPrompt(b, true);
+  if (last_icon != 15 || g_photo_mouse_slot.Reserved(3)) return 6;
+  larecomp::settings::mouse_menu_drag.value = true;
+  UpdateCameraPrompt(b, true);
+  last_address = 0; UpdateCameraPrompt(b, false);
+  if (last_address != 0 || g_photo_mouse_slot.Reserved(3) || g_glyph_tex["shared_36.dds"].art.id != "E") return 7;
+  for (uint32_t i = 0; i < 48; ++i) b[kPhotoPrompts + i] = uint8_t(i + 1);
+  PPCContext ctx;
+  ctx.r4.u64 = kPhotoPrompts; ctx.r5.u64 = kPhotoPromptCount;
+  PhotoStillPrompts(ctx, b);
+  if (ctx.r4.u32 != 116 || ctx.r5.u32 != 7 || last_address != 148 || last_icon != 53 ||
+      std::memcmp(b + 116, b + kPhotoPrompts, 8) ||
+      std::memcmp(b + 132, b + kPhotoPrompts + 8, 16)) return 8;
+  available = false;
+  ctx.r4.u64 = kPhotoPrompts; ctx.r5.u64 = kPhotoPromptCount;
+  PhotoStillPrompts(ctx, b);
+  if (ctx.r4.u32 != 116 || ctx.r5.u32 != 6 || last_address != 140 || last_icon != 53 ||
+      std::memcmp(b + 116, b + kPhotoPrompts, 24)) return 9;
+  last_address = 0; ctx.r4.u64 = 999; ctx.r5.u64 = 6;
+  PhotoStillPrompts(ctx, b);
+  if (last_address || ctx.r4.u32 != 999 || ctx.r5.u32 != 6) return 10;
+  device = InputDevice::Pad;
+  PhotoStillTick(ctx, b);
+  if (last_address != 140 || last_icon != 15 || g_photo_mouse_slot.Reserved(3)) return 11;
+  device = InputDevice::KeyboardMouse;
+  PhotoStillTick(ctx, b);
+  if (last_icon != 53 || !g_photo_mouse_slot.Reserved(3)) return 12;
+  snapshot = false; last_address = 0;
+  PhotoStillTick(ctx, b);
+  if (last_address || g_photo_mouse_slot.Reserved(3) || g_glyph_tex["shared_36.dds"].art.id != "E") return 13;
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            src = temp / 'photo_prompt.cpp'
+            src.write_text(program, encoding='utf-8', newline='\n')
+            exe = temp / ('photo_prompt.exe' if os.name == 'nt' else 'photo_prompt')
+            command = [compiler, '-std=c++20', *(['-static'] if os.name == 'nt' else []),
+                       '-I', str(root / 'src'), str(src), '-o', str(exe)]
+            subprocess.run(command, cwd=temp, check=True)
+            subprocess.run([str(exe)], check=True)
+
+
+if __name__ == '__main__':
+    unittest.main()

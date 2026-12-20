@@ -106,6 +106,8 @@ bool PhoneScreenUp();
 // The left or the right mouse button is held (the window's events; any thread): off the road that drag turns the mouse into the right stick
 // (mouse_look.h MenuDragAxes).
 bool MouseDragButtonHeld();
+// Photo mode's Rotate icon, with a spare glyph restored when it is no longer used.
+uint32_t PhotoCameraIcon(uint8_t* base, bool photo);
 
 // The game proper has started (the player's control map has been built: the title and the sign-in steps are behind). Any thread.
 bool GameEntered();
