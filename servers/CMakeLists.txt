@@ -23,7 +23,8 @@ set_source_files_properties("${LARECOMP_MONOCYPHER}" PROPERTIES LANGUAGE CXX)
 function(larecomp_servers_target name)
   add_executable(${name} ${ARGN})
   target_compile_definitions(${name} PRIVATE
-      LARECOMP_SERVER_VERSION="${LARECOMP_SERVER_VERSION}")
+      LARECOMP_SERVER_VERSION="${LARECOMP_SERVER_VERSION}"
+      LARECOMP_TEST_SERVER_VERSION="${LARECOMP_SERVER_VERSION}")
   if(Threads_FOUND)
     target_link_libraries(${name} PRIVATE Threads::Threads)
   endif()

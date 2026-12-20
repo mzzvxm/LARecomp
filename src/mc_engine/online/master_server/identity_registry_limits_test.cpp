@@ -3,6 +3,7 @@
 #include "identity_display.h"
 #include "identity_key_file.h"
 #include "identity_registry.h"
+#include "../test_log_capture.h"
 
 #include <chrono>
 #include <cstdio>
@@ -37,8 +38,8 @@ int main() {
         const id::RegistryConfig defaults;
         check(defaults.registrations_per_ip_per_day == 10 &&
                   defaults.requests_per_ip_per_minute > 30 &&
-                  defaults.registrations_per_day > 0,
-              "default registration limits allow a carrier address with a global cap");
+                  defaults.registrations_per_day == 0,
+              "default registration limits allow a carrier address with no global cap");
     }
     id::TicketBody body{};
     std::puts("checking ticket and display");
@@ -159,15 +160,27 @@ int main() {
         capped.requests_per_ip_per_minute = 100;
         id::Registry capped_registry;
         check(capped_registry.Open(capped, &error), "open registry with a global daily cap");
-        check(Claim(capped_registry, owner, "One", "0123456789ABCDE5", "10.0.0.1").find("status=ok\n") !=
-                  std::string::npos,
-              "first global registration succeeds");
-        check(Claim(capped_registry, visitor, "Two", "0123456789ABCDE6", "10.0.0.2").find("status=ok\n") !=
-                  std::string::npos,
-              "second global registration succeeds");
-        check(Claim(capped_registry, owner, "Three", "0123456789ABCDE7", "10.0.0.3").find("status=rate_limited\n") !=
-                  std::string::npos,
-              "third global registration is stopped by the daily cap");
+        std::string first, second, third, fourth;
+        {
+            TestLogCapture capture(dir / "global-cap.log");
+            check(capture.good(), "capture global cap log");
+            first = Claim(capped_registry, owner, "One", "0123456789ABCDE5", "10.0.0.1");
+            second = Claim(capped_registry, visitor, "Two", "0123456789ABCDE6", "10.0.0.2");
+            third = Claim(capped_registry, owner, "Three", "0123456789ABCDE7", "10.0.0.3");
+            fourth = Claim(capped_registry, visitor, "Four", "0123456789ABCDE8", "10.0.0.4");
+            const std::string log = capture.Finish();
+            size_t count = 0;
+            for (size_t at = log.find("global new-nick cap"); at != std::string::npos;
+                 at = log.find("global new-nick cap", at + 1))
+                ++count;
+            check(count == 1, "the global cap logs once per window when it trips");
+        }
+        check(first.find("status=ok\n") != std::string::npos &&
+                  second.find("status=ok\n") != std::string::npos,
+              "first two global registrations succeed");
+        check(third.find("status=rate_limited\n") != std::string::npos &&
+                  fourth.find("status=rate_limited\n") != std::string::npos,
+              "the daily cap stops further new nicks");
     }
     {
         const fs::path rate_dir = dir / "limit-requests";
