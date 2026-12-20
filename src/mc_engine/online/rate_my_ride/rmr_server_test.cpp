@@ -1,0 +1,410 @@
+// Host test of the Rate My Ride server's contract: --data-dir, version,
+// loopback /status, SIGTERM save and exit, and systemd socket activation.
+// No game, no SDK and no real server: all sockets are on loopback.
+//
+//   cmake --build <build dir> --target larecomp_rmr_server_test
+//   <build dir>/larecomp_rmr_server_test
+//
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
+#include <atomic>
+#include <chrono>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <fcntl.h>
+#include <io.h>
+#include <windows.h>
+#else
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
+#define main larecomp_rmr_program_main
+#include "rmr_server_main.cpp"
+#undef main
+
+#include "../server_status.h"
+#include "../server_version.h"
+
+namespace fs = std::filesystem;
+
+namespace {
+
+int g_checks = 0;
+int g_failures = 0;
+
+#if defined(_WIN32)
+using sock_t = SOCKET;
+constexpr sock_t kBad = INVALID_SOCKET;
+#else
+using sock_t = int;
+constexpr sock_t kBad = -1;
+#endif
+
+void Check(bool ok, const std::string& what) {
+  ++g_checks;
+  if (!ok) {
+    ++g_failures;
+    std::printf("FAIL: %s\n", what.c_str());
+  }
+}
+
+void CloseSock(sock_t s) {
+  if (s == kBad) return;
+#if defined(_WIN32)
+  closesocket(s);
+#else
+  close(s);
+#endif
+}
+
+bool SendAll(sock_t s, const std::string& data) {
+  size_t sent = 0;
+  while (sent < data.size()) {
+#if defined(MSG_NOSIGNAL)
+    const int flags = MSG_NOSIGNAL;
+#else
+    const int flags = 0;
+#endif
+    const int n = send(s, data.data() + sent, static_cast<int>(data.size() - sent), flags);
+    if (n <= 0) return false;
+    sent += static_cast<size_t>(n);
+  }
+  return true;
+}
+
+struct Reply {
+  bool ok = false;
+  int status = 0;
+  std::string content_type;
+  std::string body;
+};
+
+Reply HttpCall(uint16_t port, const std::string& method, const std::string& path,
+               const std::vector<uint8_t>& body = {}) {
+  Reply reply;
+  sock_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (s == kBad) return reply;
+  sockaddr_in a{};
+  a.sin_family = AF_INET;
+  a.sin_port = htons(port);
+  a.sin_addr.s_addr = htonl(0x7f000001);
+  if (connect(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0) {
+    CloseSock(s);
+    return reply;
+  }
+  std::string request = method + " " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n";
+  if (!body.empty() || method == "POST") {
+    request += "Content-Type: application/octet-stream\r\nContent-Length: " +
+               std::to_string(body.size()) + "\r\n";
+  }
+  request += "\r\n";
+  if (!body.empty()) request.append(reinterpret_cast<const char*>(body.data()), body.size());
+  if (!SendAll(s, request)) {
+    CloseSock(s);
+    return reply;
+  }
+  std::string raw;
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  for (;;) {
+    const auto remaining = std::chrono::duration_cast<std::chrono::microseconds>(
+        deadline - std::chrono::steady_clock::now());
+    if (remaining.count() <= 0) break;
+    fd_set rd;
+    FD_ZERO(&rd);
+    FD_SET(s, &rd);
+    timeval tv{};
+    tv.tv_sec = static_cast<decltype(tv.tv_sec)>(remaining.count() / 1000000);
+    tv.tv_usec = static_cast<decltype(tv.tv_usec)>(remaining.count() % 1000000);
+    if (select(static_cast<int>(s) + 1, &rd, nullptr, nullptr, &tv) <= 0) break;
+    char buf[4096];
+    const int n = recv(s, buf, sizeof(buf), 0);
+    if (n <= 0) break;
+    raw.append(buf, static_cast<size_t>(n));
+  }
+  CloseSock(s);
+  const size_t head_end = raw.find("\r\n\r\n");
+  if (head_end == std::string::npos) return reply;
+  const std::string head = raw.substr(0, head_end);
+  reply.body = raw.substr(head_end + 4);
+  const size_t sp = head.find(' ');
+  if (sp != std::string::npos) reply.status = std::atoi(head.c_str() + sp + 1);
+  reply.ok = reply.status > 0;
+  const size_t ct = head.find("Content-Type: ");
+  if (ct != std::string::npos) {
+    const size_t end = head.find("\r\n", ct);
+    reply.content_type = head.substr(ct + 14, end == std::string::npos ? end : end - ct - 14);
+  }
+  return reply;
+}
+
+bool WaitFor(const std::atomic<int>& result, uint16_t port, const std::string& path,
+             Reply* out = nullptr, int seconds = 8) {
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+  while (std::chrono::steady_clock::now() < deadline && result.load() == -1) {
+    Reply reply = HttpCall(port, "GET", path);
+    if (reply.ok) {
+      if (out) *out = reply;
+      return true;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  if (out && result.load() != -1) *out = HttpCall(port, "GET", path);
+  return false;
+}
+
+bool WaitExit(const std::atomic<int>& result, int seconds = 10) {
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+  while (std::chrono::steady_clock::now() < deadline && result.load() == -1)
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  return result.load() != -1;
+}
+
+uint16_t FreePort() {
+  sock_t probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (probe == kBad) return 0;
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(0x7f000001);
+  socklen_t len = sizeof(addr);
+  const bool ok = bind(probe, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0 &&
+                  getsockname(probe, reinterpret_cast<sockaddr*>(&addr), &len) == 0;
+  CloseSock(probe);
+  return ok ? ntohs(addr.sin_port) : 0;
+}
+
+bool InstallSocketAt(int fd_number, sock_t s) {
+  if (s == kBad) return false;
+#if defined(_WIN32)
+  const int crt = _open_osfhandle(static_cast<intptr_t>(s), _O_RDWR | _O_BINARY);
+  if (crt < 0) return false;
+  if (crt != fd_number) {
+    const bool ok = _dup2(crt, fd_number) == 0;
+    _close(crt);
+    return ok;
+  }
+  return true;
+#else
+  if (s == fd_number) return true;
+  if (dup2(s, fd_number) < 0) return false;
+  close(s);
+  return true;
+#endif
+}
+
+void SetEnv(const char* name, const std::string& value) {
+#if defined(_WIN32)
+  _putenv_s(name, value.c_str());
+#else
+  setenv(name, value.c_str(), 1);
+#endif
+}
+
+void ClearEnv(const char* name) {
+#if defined(_WIN32)
+  _putenv_s(name, "");
+#else
+  unsetenv(name);
+#endif
+}
+
+}  // namespace
+
+int main() {
+  std::setvbuf(stdout, nullptr, _IONBF, 0);
+#if defined(_WIN32)
+  WSADATA wsa;
+  if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 1;
+#endif
+  struct Watchdog {
+    std::atomic<bool> finished{false};
+  };
+  auto state = std::make_shared<Watchdog>();
+  std::thread watchdog([state] {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(40);
+    while (!state->finished.load() && std::chrono::steady_clock::now() < end)
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    if (!state->finished.load()) {
+      std::fprintf(stderr, "FAIL: Rate My Ride server test timed out\n");
+      std::fflush(stderr);
+      std::_Exit(1);
+    }
+  });
+  watchdog.detach();
+
+  const fs::path root = fs::temp_directory_path() /
+      ("larecomp_rmr_server_test_" +
+       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  fs::create_directories(root);
+
+  // --data-dir, version, /status, storage and SIGTERM.
+  const uint16_t port = FreePort();
+  Check(port != 0, "found a loopback port");
+  if (port == 0) return 1;
+  const fs::path data_dir = root / "rmr-data";
+  std::string port_text = std::to_string(port);
+  std::string bind_text = "127.0.0.1";
+  std::string data_text = data_dir.string();
+  char exe_name[] = "larecomp_rmr_server";
+  char port_flag[] = "--port", bind_flag[] = "--bind", data_flag[] = "--data-dir";
+  char* args[] = {exe_name, port_flag, port_text.data(), bind_flag, bind_text.data(),
+                  data_flag, data_text.data()};
+  std::atomic<int> result{-1};
+  g_stop = false;
+  std::thread server([&] { result = larecomp_rmr_program_main(7, args); });
+
+  Reply status;
+  const bool ready = WaitFor(result, port, "/status", &status);
+  Check(ready && status.status == 200, "Rate My Ride answers GET /status on loopback");
+  Check(status.content_type.find("application/json") != std::string::npos,
+        "Rate My Ride /status is JSON");
+  Check(status.body.find("\"service\":\"rmr\"") != std::string::npos,
+        "Rate My Ride /status names its service");
+  Check(status.body.find("\"version\":\"" +
+                         std::string(larecomp::online::kServerVersion) + "\"") != std::string::npos,
+        "Rate My Ride /status reports the compiled-in version");
+  Check(status.body.find("\"started\":") != std::string::npos &&
+            status.body.find("\"pid\":" +
+                             std::to_string(larecomp::online::CurrentProcessId())) != std::string::npos,
+        "Rate My Ride /status reports started and pid");
+  Check(status.body.find("\"rides\":0") != std::string::npos &&
+            status.body.find("\"leaderboards\":") != std::string::npos,
+        "Rate My Ride /status reports its service fields");
+  Check(fs::exists(data_dir / "files") && fs::exists(data_dir / "leaderboards"),
+        "Rate My Ride keeps its data under --data-dir");
+
+  rmr::Request upload;
+  upload.op = rmr::Op::kUpload;
+  upload.gamertag = "Driver";
+  upload.files = {{1, 2, 3}};
+  upload.userdata = {1};
+  const Reply uploaded = HttpCall(port, "POST", rmr::kHttpPath, rmr::EncodeRequest(upload));
+  rmr::Response ride;
+  Check(uploaded.status == 200 &&
+            rmr::DecodeResponse(std::vector<uint8_t>(uploaded.body.begin(), uploaded.body.end()),
+                                ride) &&
+            ride.err == rmr::kOk && ride.records.size() == 1,
+        "Rate My Ride stores a ride under --data-dir");
+  Check(fs::exists(data_dir / "rmr.db") && !fs::is_empty(data_dir / "files"),
+        "ride database and file are written under --data-dir");
+  const Reply status_after_upload = HttpCall(port, "GET", "/status");
+  Check(status_after_upload.body.find("\"rides\":1") != std::string::npos,
+        "Rate My Ride /status reports the ride count");
+
+  // /status refuses a non-loopback peer.
+  const fs::path fake_data = root / "fake-rmr";
+  const fs::path fake_boards_dir = root / "fake-lb";
+  rmr::Store fake_store(fake_data);
+  lb::Store fake_boards(fake_boards_dir);
+  std::string error;
+  Check(fake_store.Open(&error) && fake_boards.Open(&error),
+        "open separate stores for handler checks");
+  fake_store.AttachBoards(&fake_boards);
+  rmr::net::HttpRequest fake_req;
+  fake_req.method = "GET";
+  fake_req.path = "/status";
+  fake_req.peer = "203.0.113.5:5555";
+  rmr::net::HttpResponse fake_res;
+  HandleRmrHttp(fake_req, fake_res, fake_store, fake_boards, false, 4321);
+  Check(fake_res.status == 404, "/status refuses a non-loopback peer with 404");
+  fake_req.peer = "127.0.0.1:5555";
+  fake_res = rmr::net::HttpResponse{};
+  HandleRmrHttp(fake_req, fake_res, fake_store, fake_boards, false, 4321);
+  const std::string fake_body(fake_res.body.begin(), fake_res.body.end());
+  Check(fake_res.status == 200 && fake_body.find("\"started\":4321") != std::string::npos &&
+            fake_body.find("\"rides\":0") != std::string::npos,
+        "/status answers a loopback peer from the handler");
+
+  // SIGTERM stops the server, keeps the saved ride and exits 0.
+  std::raise(SIGTERM);
+  Check(WaitExit(result), "Rate My Ride exits on SIGTERM");
+  server.join();
+  Check(result.load() == 0, "Rate My Ride exits 0 on SIGTERM");
+  Check(!HttpCall(port, "GET", "/status").ok, "Rate My Ride stops listening after SIGTERM");
+  {
+    rmr::Store reopened(data_dir);
+    Check(reopened.Open(&error) && reopened.record_count() == 1,
+          "ride survives a Rate My Ride restart after SIGTERM");
+  }
+
+  // Systemd socket activation: use the passed listening socket instead of binding.
+  g_stop = false;
+  sock_t listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in activated_addr{};
+  activated_addr.sin_family = AF_INET;
+  activated_addr.sin_addr.s_addr = htonl(0x7f000001);
+  bool activated_ok = listener != kBad &&
+                      bind(listener, reinterpret_cast<sockaddr*>(&activated_addr), sizeof(activated_addr)) == 0 &&
+                      listen(listener, 16) == 0;
+  socklen_t activated_len = sizeof(activated_addr);
+  activated_ok = activated_ok &&
+                 getsockname(listener, reinterpret_cast<sockaddr*>(&activated_addr), &activated_len) == 0;
+  const uint16_t activated_port = activated_ok ? ntohs(activated_addr.sin_port) : 0;
+  Check(activated_port != 0, "bound the listening socket the server will inherit");
+  // Occupy another port: a server that tries to bind --port fails.
+  sock_t occupied = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in occupied_addr{};
+  occupied_addr.sin_family = AF_INET;
+  occupied_addr.sin_addr.s_addr = htonl(0x7f000001);
+  bool occupied_ok = occupied != kBad &&
+                     bind(occupied, reinterpret_cast<sockaddr*>(&occupied_addr), sizeof(occupied_addr)) == 0 &&
+                     listen(occupied, 1) == 0;
+  socklen_t occupied_len = sizeof(occupied_addr);
+  occupied_ok = occupied_ok &&
+                getsockname(occupied, reinterpret_cast<sockaddr*>(&occupied_addr), &occupied_len) == 0;
+  const uint16_t occupied_port = occupied_ok ? ntohs(occupied_addr.sin_port) : 0;
+  Check(occupied_ok && occupied_port != activated_port,
+        "occupied a different port for the bind-fallback check");
+  const bool installed = activated_ok && InstallSocketAt(3, listener);
+  Check(installed, "installed inherited socket at descriptor 3");
+  SetEnv("LISTEN_PID", std::to_string(larecomp::online::CurrentProcessId()));
+  SetEnv("LISTEN_FDS", "1");
+
+  const fs::path data_dir2 = root / "rmr-activated";
+  std::string occupied_text = std::to_string(occupied_port);
+  std::string data_text2 = data_dir2.string();
+  char* args2[] = {exe_name, port_flag, occupied_text.data(), bind_flag, bind_text.data(),
+                   data_flag, data_text2.data()};
+  std::atomic<int> result2{-1};
+  std::thread server2([&] { result2 = larecomp_rmr_program_main(7, args2); });
+  Reply activated_status;
+  const bool activated_ready = WaitFor(result2, activated_port, "/status", &activated_status);
+  Check(activated_ready && activated_status.status == 200 &&
+            activated_status.body.find("\"service\":\"rmr\"") != std::string::npos,
+        "Rate My Ride serves on the passed listening socket instead of binding --port");
+  Check(result2.load() == -1, "Rate My Ride is still running while serving the inherited socket");
+  std::raise(SIGTERM);
+  Check(WaitExit(result2), "socket-activated Rate My Ride exits on SIGTERM");
+  server2.join();
+  Check(result2.load() == 0, "socket-activated Rate My Ride exits 0 on SIGTERM");
+  ClearEnv("LISTEN_PID");
+  ClearEnv("LISTEN_FDS");
+  if (occupied_ok) CloseSock(occupied);
+  Check(fs::exists(data_dir2 / "files"), "socket-activated Rate My Ride uses --data-dir");
+
+  fs::remove_all(root);
+  state->finished = true;
+  std::printf("Rate My Ride server: %d check(s), %d failure(s)\n", g_checks, g_failures);
+  return g_failures ? 1 : 0;
+}
