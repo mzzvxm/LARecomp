@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <algorithm>
+#include <cerrno>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -9,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -22,6 +24,7 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -47,6 +50,43 @@ inline bool Nonblocking(Socket s) {
 inline bool NoDelay(Socket s) {
   int enabled = 1;
   return setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&enabled), sizeof(enabled)) == 0;
+}
+
+#if defined(_WIN32)
+using PollFd = WSAPOLLFD;
+inline int PollFds(PollFd* fds, size_t count, int timeout_ms) {
+  return WSAPoll(fds, static_cast<ULONG>(count), timeout_ms);
+}
+#else
+using PollFd = pollfd;
+inline int PollFds(PollFd* fds, size_t count, int timeout_ms) {
+  return ::poll(fds, static_cast<nfds_t>(count), timeout_ms);
+}
+#endif
+
+inline int LastSocketError() {
+#if defined(_WIN32)
+  return WSAGetLastError();
+#else
+  return errno;
+#endif
+}
+
+inline bool WouldBlockError(int error) {
+#if defined(_WIN32)
+  return error == WSAEWOULDBLOCK;
+#else
+  return error == EWOULDBLOCK || error == EAGAIN;
+#endif
+}
+
+inline bool InterruptedError(int error) {
+#if defined(_WIN32)
+  (void)error;
+  return false;
+#else
+  return error == EINTR;
+#endif
 }
 
 using Clock = std::chrono::steady_clock;
@@ -134,6 +174,7 @@ struct ConnectionCounts {
 struct ConnectionLease {
   std::shared_ptr<ConnectionCounts> counts;
   uint32_t ip;
+  std::string preread;  // request line, headers and any body bytes read ahead
   ~ConnectionLease() {
     std::lock_guard<std::mutex> lock(counts->mutex);
     if (--counts->ips[ip] == 0) counts->ips.erase(ip);
@@ -150,12 +191,15 @@ class Connections {
   explicit Connections(Handler handler, size_t per_ip = 4,
                        std::chrono::milliseconds read_timeout = std::chrono::seconds(10),
                        std::chrono::milliseconds reject_timeout = std::chrono::milliseconds(200),
-                       std::chrono::milliseconds queue_timeout = std::chrono::seconds(1))
+                       std::chrono::milliseconds queue_timeout = std::chrono::seconds(1),
+                       bool preread_headers = false)
       : handler_(std::move(handler)), per_ip_(per_ip), read_timeout_(read_timeout),
-        reject_timeout_(reject_timeout), queue_timeout_(queue_timeout) {
+        reject_timeout_(reject_timeout), queue_timeout_(queue_timeout),
+        preread_headers_(preread_headers) {
     for (size_t i = 0; i < kWorkers; ++i) workers_.emplace_back([this] { Work(); });
     for (size_t i = 0; i < 4; ++i) reject_workers_.emplace_back([this] { DrainRejected(); });
     reaper_ = std::thread([this] { Reap(); });
+    if (preread_headers_) header_thread_ = std::thread([this] { HeaderLoop(); });
   }
   ~Connections() {
     {
@@ -163,6 +207,12 @@ class Connections {
       stopping_ = true;
     }
     cv_.notify_all();
+    {
+      std::lock_guard<std::mutex> lock(header_mutex_);
+      header_stopping_ = true;
+    }
+    header_cv_.notify_all();
+    if (header_thread_.joinable()) header_thread_.join();
     for (auto& worker : workers_) worker.join();
     reaper_.join();
     for (auto& item : queue_) Close(item.socket);
@@ -189,7 +239,16 @@ class Connections {
       ++counts_->total;
     }
     Lease lease(new ConnectionLease{counts_, ip});
-    queue_.push_back({socket, ip, Clock::now(), std::move(lease)});
+    Item item{socket, ip, Clock::now(), std::move(lease)};
+    if (preread_headers_) {
+      {
+        std::lock_guard<std::mutex> header_lock(header_mutex_);
+        header_queue_.push_back(std::move(item));
+      }
+      header_cv_.notify_one();
+      return true;
+    }
+    queue_.push_back(std::move(item));
     cv_.notify_all();
     return true;
   }
@@ -284,6 +343,147 @@ class Connections {
       cv_.notify_all();
     }
   }
+
+  static constexpr size_t kMaxHeaderBytes = 16 * 1024;
+  struct PendingHeader {
+    Item item;
+    std::string buffer;
+    Deadline deadline;
+  };
+
+  static void SendBadRequest(Socket s) {
+    constexpr char reply[] =
+        "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    Send(s, reply, sizeof(reply) - 1, Clock::now() + std::chrono::milliseconds(500));
+    ShutdownWrite(s);
+    Close(s);
+  }
+
+  void FinishHeader(Item item) {
+    {
+      std::unique_lock<std::mutex> lock(mutex_);
+      if (!stopping_) {
+        queue_.push_back(std::move(item));
+        cv_.notify_all();
+        return;
+      }
+    }
+    Close(item.socket);
+  }
+
+  void HeaderLoop() {
+    std::vector<PendingHeader> active;
+    for (;;) {
+      {
+        std::unique_lock<std::mutex> lock(header_mutex_);
+        if (active.empty() && header_queue_.empty() && !header_stopping_)
+          header_cv_.wait(lock, [this] { return header_stopping_ || !header_queue_.empty(); });
+        if (header_stopping_) break;
+        while (!header_queue_.empty()) {
+          PendingHeader pending;
+          pending.deadline = Clock::now() + read_timeout_;
+          pending.item = std::move(header_queue_.front());
+          header_queue_.pop_front();
+          active.push_back(std::move(pending));
+        }
+      }
+      if (active.empty()) continue;
+      auto now = Clock::now();
+      for (size_t i = 0; i < active.size();) {
+        if (now >= active[i].deadline) {
+          const Item failed = std::move(active[i].item);
+          active.erase(active.begin() + static_cast<std::ptrdiff_t>(i));
+          SendBadRequest(failed.socket);
+          continue;
+        }
+        ++i;
+      }
+      if (active.empty()) continue;
+      Deadline next_deadline = active.front().deadline;
+      for (const auto& pending : active)
+        if (pending.deadline < next_deadline) next_deadline = pending.deadline;
+      now = Clock::now();
+      auto wait_ms = std::chrono::duration_cast<std::chrono::milliseconds>(next_deadline - now).count();
+      if (wait_ms > 50) wait_ms = 50;
+      if (wait_ms < 0) wait_ms = 0;
+      std::vector<PollFd> fds(active.size());
+      for (size_t i = 0; i < active.size(); ++i) {
+        fds[i].fd = active[i].item.socket;
+        fds[i].events = POLLIN;
+        fds[i].revents = 0;
+      }
+      const int ready = PollFds(fds.data(), fds.size(), static_cast<int>(wait_ms));
+      if (ready < 0) {
+        if (!InterruptedError(LastSocketError()))
+          std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        continue;
+      }
+      if (ready == 0) continue;
+      for (size_t i = 0; i < active.size();) {
+        if ((fds[i].revents & (POLLIN | POLLERR | POLLHUP)) == 0) {
+          ++i;
+          continue;
+        }
+        bool header_done = false;
+        bool failed = false;
+        char chunk[4096];
+        for (;;) {
+          const int n = recv(active[i].item.socket, chunk, sizeof(chunk), 0);
+          if (n > 0) {
+            active[i].buffer.append(chunk, static_cast<size_t>(n));
+            const size_t header_end = active[i].buffer.find("\r\n\r\n");
+            if (header_end != std::string::npos) {
+              if (header_end + 4 > kMaxHeaderBytes)
+                failed = true;
+              else
+                header_done = true;
+              break;
+            }
+            if (active[i].buffer.size() > kMaxHeaderBytes) {
+              failed = true;
+              break;
+            }
+          } else if (n == 0) {
+            failed = true;
+            break;
+          } else {
+            const int error = LastSocketError();
+            if (InterruptedError(error)) continue;
+            if (WouldBlockError(error)) break;
+            failed = true;
+            break;
+          }
+        }
+        if (failed) {
+          const Item item = std::move(active[i].item);
+          active.erase(active.begin() + static_cast<std::ptrdiff_t>(i));
+          fds.erase(fds.begin() + static_cast<std::ptrdiff_t>(i));
+          SendBadRequest(item.socket);
+          continue;
+        }
+        if (header_done) {
+          Item item = std::move(active[i].item);
+          item.lease->preread = std::move(active[i].buffer);
+          item.queued = Clock::now();
+          active.erase(active.begin() + static_cast<std::ptrdiff_t>(i));
+          fds.erase(fds.begin() + static_cast<std::ptrdiff_t>(i));
+          FinishHeader(std::move(item));
+          continue;
+        }
+        ++i;
+      }
+    }
+    for (auto& pending : active) {
+      Close(pending.item.socket);
+      pending.item.lease.reset();
+    }
+    {
+      std::lock_guard<std::mutex> lock(header_mutex_);
+      for (auto& item : header_queue_) Close(item.socket);
+      header_queue_.clear();
+    }
+  }
+
   Handler handler_;
   std::mutex mutex_;
   std::condition_variable cv_;
@@ -302,6 +502,12 @@ class Connections {
   std::chrono::milliseconds read_timeout_;
   std::chrono::milliseconds reject_timeout_;
   std::chrono::milliseconds queue_timeout_;
+  bool preread_headers_ = false;
+  std::mutex header_mutex_;
+  std::condition_variable header_cv_;
+  std::deque<Item> header_queue_;
+  std::thread header_thread_;
+  bool header_stopping_ = false;
   bool stopping_ = false;
 };
 

@@ -19,7 +19,11 @@ namespace rmr::net {
 // them; larecomp_online_tool asks with the same).
 inline constexpr int kConnectTimeoutMs = 3000;
 inline constexpr int kIoTimeoutMs = 15000;
+// Request line and headers share one deadline; the body gets a per-read idle
+// timeout and a total cap that fits a legal ride upload on a slow uplink.
 inline constexpr int kServerReadTimeoutMs = 10000;
+inline constexpr int kServerBodyIdleTimeoutMs = 10000;
+inline constexpr int kServerBodyTotalTimeoutMs = 120000;
 inline constexpr size_t kServerPerIp = 4;
 
 struct PostResult {
