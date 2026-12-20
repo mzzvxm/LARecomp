@@ -66,8 +66,26 @@ int main() {
     }
     check(LoadState(&loaded, &next) && loaded && next == 0x0A140506u,
           "state inside vip_range loads");
+    {
+      const VipBlock b1 = PlanVipBlock(0x0A140002u);
+      check(b1.start == 0x0A140002u && b1.end == 0x0A140101u && b1.after == 0x0A140102u,
+            "vip block reserves 256 addresses");
+      const VipBlock b2 = PlanVipBlock(b1.after);
+      check(b2.start == 0x0A140102u && b2.end == 0x0A140201u && b2.after == 0x0A140202u,
+            "vip blocks advance in order");
+      const VipBlock wrap = PlanVipBlock(0x0A14FF00u);
+      check(wrap.end == 0x0A14FFFEu && wrap.after == 0x0A140002u,
+            "vip block wraps at the end of the range");
+    }
     g_vip_first = kVipFirst;
     g_vip_last = kVipLast;
+  }
+  {
+    Bucket b;
+    check(b.TakeCopies(10, 1000, 4), "budget charges one token per copy");
+    check(!b.TakeCopies(10, 1000, 7), "budget refuses more copies than tokens left");
+    check(b.TakeCopies(10, 1000, 6), "budget charges exactly the remaining copies");
+    check(!b.TakeCopies(10, 1000, 1), "budget is empty after copies are charged");
   }
   fs::remove_all(dir);
   std::printf("relay state durability: %d failure(s)\n", failures);
