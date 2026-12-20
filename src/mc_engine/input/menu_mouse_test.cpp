@@ -31,6 +31,44 @@ void Check(bool ok, const char* what, int line) {
 
 bool Near(double a, double b, double eps) { return std::fabs(a - b) <= eps; }
 
+void TestGarageCameraView() {
+    CHECK(GarageCameraView(true, true, false, false, false, false));
+    CHECK(!GarageCameraView(false, true, false, false, false, false));
+    CHECK(!GarageCameraView(true, false, false, false, false, false));
+    CHECK(!GarageCameraView(true, true, true, false, false, false));
+    CHECK(!GarageCameraView(true, true, false, true, false, false));
+    CHECK(!GarageCameraView(true, true, false, false, true, false));
+    CHECK(!GarageCameraView(true, true, false, false, false, true));
+
+    ButtonGestures drag;
+    drag.Down(Button::Left, 100, 100, 1);
+    drag.Move(110, 100, 1);
+    CHECK(drag.Dragging());
+    drag.ContinueDrag(1, 2);
+    CHECK(drag.Dragging());
+    CHECK(drag.Up(Button::Left, 2) == GestureEnd::Drag);
+    CHECK(drag.Consume(2).events.empty());
+
+    ButtonGestures right_drag;
+    right_drag.Down(Button::Right, 100, 100, 1);
+    right_drag.Move(110, 100, 1);
+    right_drag.ContinueDrag(1, 2);
+    CHECK(right_drag.Up(Button::Right, 2) == GestureEnd::Drag);
+    CHECK(right_drag.Consume(2).events.empty());
+
+    ButtonGestures click;
+    click.Down(Button::Left, 100, 100, 1);
+    click.ContinueDrag(1, 2);
+    CHECK(click.Up(Button::Left, 2) == GestureEnd::None);
+    CHECK(click.Consume(2).events.empty());
+
+    ButtonGestures other;
+    other.Down(Button::Right, 0, 0, 7);
+    other.Move(8, 0, 7);
+    other.ContinueDrag(1, 2);
+    CHECK(other.Up(Button::Right, 2) == GestureEnd::None);
+}
+
 void TestPhotoWheelZoom() {
     PhotoWheelZoom zoom;
     CHECK(zoom.Step(1000, 120, true) == 1);
@@ -1357,6 +1395,7 @@ void TestNoImGuiOnTheGameThread() {
 }  // namespace
 
 int main() {
+    TestGarageCameraView();
     TestPhotoWheelZoom();
     TestGarageCard();
     TestGarageTracker();
