@@ -236,6 +236,11 @@ struct GarageOrbit {
   bool ready = false;
   V3 pivot;
   float floor_y = 0.0f, radius = 0.0f, base_angle = 0.0f, base_elevation = 0.0f, yaw = 0.0f, elevation = 0.0f;
+  // The game's own framing/presentation state: its last accepted raw camera angle/elevation at the car,
+  // and whether the radius tracker is locked by an orbit drag until the next zoom input or re-latch.
+  float game_angle = 0.0f, game_elevation = 0.0f;
+  bool game_valid = false;
+  bool drag_dirty = false;
 };
 inline float GarageAxis(uint8_t byte) {
   float v = (float(byte) - 127.5f) / 127.0f;
@@ -250,6 +255,7 @@ inline bool LatchGarageOrbit(GarageOrbit& g, const V3& pivot, float floor_y, con
   g = GarageOrbit{}; g.ready = true; g.pivot = pivot; g.floor_y = floor_y; g.radius = radius;
   g.base_angle = std::atan2(arm.x, arm.z); g.base_elevation = Elevation(arm);
   g.elevation = g.base_elevation;
+  g.game_angle = g.base_angle; g.game_elevation = g.base_elevation; g.game_valid = true;
   return true;
 }
 inline void StepGarageOrbit(GarageOrbit& g, uint8_t rx, uint8_t ry, float dt,
@@ -272,35 +278,53 @@ inline float WrapAngle(float a) {
 }
 
 // The game's own car-view framing changed (paint or part preview, another car) while the car anchor stayed the same.
-// raw_pos is the game's pose before our aim: at the base view it points along base_angle+base_elevation; after the
-// player's drag it should line up with the orbit's own yaw and elevation, so a mismatch means the game re-framed.
+// game_angle/game_elevation are the last raw game pose angles seen (synced while the stick moves, so our own drag is
+// not mistaken for a re-frame); an idle raw pose away from them means the game itself re-framed.
 inline bool GarageNeedsRelatch(const GarageOrbit& g, uint32_t old_entity, const V3& old_origin, const V3& old_up,
                                uint32_t entity, const V3& origin, const V3& up, const V3* raw_pos) {
   if (!g.ready) return true;
   if (entity != old_entity) return true;
   if (Len(Sub(origin, old_origin)) > 0.05f) return true;
   if (Dot(up, old_up) < 0.999f) return true;
-  if (raw_pos) {
+  if (raw_pos && g.game_valid) {
     const V3 arm = Sub(*raw_pos, g.pivot);
     if (Finite(arm) && Len(arm) > 0.5f) {
       const float angle = std::atan2(arm.x, arm.z);
       const float elev = Elevation(arm);
-      if (std::fabs(WrapAngle(angle - (g.base_angle + g.yaw))) > 0.08f ||
-          std::fabs(elev - g.elevation) > 0.05f)
+      if (std::fabs(WrapAngle(angle - g.game_angle)) > 0.08f ||
+          std::fabs(elev - g.game_elevation) > 0.05f)
         return true;
     }
   }
   return false;
 }
 
-// The orbit radius comes from the game's own orbit-distance state (the w lane of its pose row), not from the raw
-// position after a stick-driven orbit or collision. A missing or implausible value leaves the radius unchanged.
-inline bool GarageRadiusFromState(float raw_w, float raw_radius, float& radius) {
-  if (!std::isfinite(raw_w) || !std::isfinite(raw_radius)) return false;
-  const float w = std::fabs(raw_w);
-  if (!(w > 0.5f) || !(raw_radius > 0.5f)) return false;
-  if (w < 0.5f * raw_radius || w > 2.0f * raw_radius) return false;
-  radius = w;
+inline void GarageSyncRaw(GarageOrbit& g, const V3& raw) {
+  const V3 arm = Sub(raw, g.pivot);
+  if (!Finite(arm) || !(Len(arm) > 0.5f)) return;
+  g.game_angle = std::atan2(arm.x, arm.z);
+  g.game_elevation = Elevation(arm);
+  g.game_valid = true;
+}
+
+// Radius comes from the game's own zoom/framing state, never from the stick-driven raw pose:
+//  * a zoom input (wheel/trigger) adopts the game's current framing distance and unlocks the tracker;
+//  * while the orbit stick is active the radius is held and the tracker is locked;
+//  * with no drag since the last zoom/re-latch, idle raw framing changes are followed;
+//  * after a drag release the radius stays put until a zoom input or re-latch.
+inline bool GarageTrackRadius(float raw_radius, bool stick_active, bool zoom_input, float& radius, bool& drag_dirty) {
+  if (!std::isfinite(raw_radius) || !(raw_radius > 0.5f)) return false;
+  if (zoom_input) {
+    radius = raw_radius;
+    drag_dirty = false;
+    return true;
+  }
+  if (stick_active) {
+    drag_dirty = true;
+    return false;
+  }
+  if (drag_dirty) return false;
+  radius = raw_radius;
   return true;
 }
 
