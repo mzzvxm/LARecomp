@@ -39,6 +39,7 @@ class CameraMouseBindingsTest(unittest.TestCase):
         nav = function(source, 'void UpdateNavEntries(uint8_t* b, uint64_t camera_clicks)')
         bound = function(source, 'bool MouseMenuBound(int id)')
         press = function(source, 'void PressCameraMouseBinding(int id)')
+        publish = function(source, 'void PublishPhotoKeys(')
         program = r'''
 #include <algorithm>
 #include <atomic>
@@ -51,10 +52,25 @@ class CameraMouseBindingsTest(unittest.TestCase):
 #include "mc_engine/input/camera_prompt_core.h"
 #include "mc_engine/input/kbm_input.h"
 namespace rex {
-enum class VirtualKey { kNone = 0 };
-VirtualKey ParseVirtualKey(const std::string&) { return VirtualKey::kNone; }
+enum class VirtualKey : int { kNone = 0, PageUp = 0x21, PageDown = 0x22, Z = 0x5A, X = 0x58, Q = 0x51 };
+VirtualKey ParseVirtualKey(const std::string& name) {
+    if (name == "PageUp") return VirtualKey::PageUp;
+    if (name == "PageDown") return VirtualKey::PageDown;
+    if (name == "Z") return VirtualKey::Z;
+    if (name == "X") return VirtualKey::X;
+    if (name == "Q") return VirtualKey::Q;
+    return VirtualKey::kNone;
+}
 }
 std::unordered_map<std::string, std::string> values;
+namespace larecomp::settings {
+struct UiSetting {
+    const char* name;
+    std::string Get() const { return values[name]; }
+};
+UiSetting kb_ui_up{"kb_ui_up"}, kb_ui_down{"kb_ui_down"}, kb_ui_left{"kb_ui_left"},
+    kb_ui_right{"kb_ui_right"}, kb_ui_lt{"kb_ui_lt"}, kb_ui_rt{"kb_ui_rt"};
+}
 #define KB_SETTING(name) []() -> std::string { return values[#name]; }
 ''' + enum + '\n' + function(source, 'std::string Trim(std::string s)') + '\n' + parse + '\n' + bindings + r'''
 struct NavKey { uint32_t idx; uint8_t sc; bool start; uint32_t value; uint8_t photo_action; bool photo_latch; };
@@ -64,6 +80,10 @@ uint32_t g_nav_mapper = 100;
 bool g_menu_was_open = true, g_game_entered = true, menu_open = true;
 bool photo_front = false, key_down = false;
 larecomp::prompts::PhotoKeyRouting g_photo_routing;
+uint32_t bindings_gen = 0;
+uint32_t BindingsGen() { return bindings_gen; }
+std::atomic<int16_t> g_photo_pan_x{0}, g_photo_pan_y{0};
+std::atomic<int> g_photo_key_zoom{0};
 bool MenuOpen(const uint8_t*) { return menu_open; }
 bool KeyDown(const uint8_t*, uint8_t) { return key_down; }
 bool PhotoSnapShotInFront(const uint8_t*) { return photo_front; }
@@ -72,7 +92,7 @@ void WriteGuestU32(uint8_t*, uint32_t, uint32_t value) { last_value = value; }
 #define MC_INFO(...) ((void)0)
 ''' + nav + '\n' + bound + r'''
 std::atomic<uint64_t> g_camera_clicks{0};
-''' + press + r'''
+''' + press + '\n' + publish + r'''
 int main() {
     const char* names[] = {"kb_ui_accept", "kb_ui_back", "kb_ui_x", "kb_ui_y", "kb_ui_lb", "kb_ui_rb", "kb_ui_start"};
     for (const char* name : names) {
@@ -98,7 +118,7 @@ int main() {
     if (last_value != 0xFF000000u) return 7;
     // Photo pan key: suppressed in photo, and still suppressed after leaving until released.
     g_nav_keys.push_back({1, 0x12, false, 0x12, 1, false});
-    g_photo_routing = larecomp::prompts::PhotoKeyRoutingForLists("PageUp", "PageDown");
+    g_photo_routing = larecomp::prompts::PhotoKeyRoutingForLists({0x21}, {0x22});
     photo_front = true; key_down = true; last_value = 0;
     UpdateNavEntries(&dummy, 0);
     if (last_value != 0xFF000000u) return 8;
@@ -116,11 +136,34 @@ int main() {
     photo_front = false; last_value = 0;
     UpdateNavEntries(&dummy, 0);
     if (last_value != (0xFF000000u | 0x13)) return 12;
-    g_photo_routing = larecomp::prompts::PhotoKeyRoutingForLists("Z", "X");
+    g_photo_routing = larecomp::prompts::PhotoKeyRoutingForLists({0x5A}, {0x58});
     g_nav_keys.back().value = 0; g_nav_keys.back().photo_latch = false;
     photo_front = true; last_value = 0;
     UpdateNavEntries(&dummy, 0);
     if (last_value != (0xFF000000u | 0x13)) return 13;
+    // PublishPhotoKeys zoom gate: injected only for the parsed old-default pair.
+    larecomp::kbm::KeySnapshot photo_keys;
+    auto down = [&](int vk) { photo_keys.bits[size_t(vk) >> 6] |= uint64_t(1) << (vk & 63); };
+    auto up = [&] { photo_keys.bits.fill(0); };
+    values["kb_ui_lt"] = "PageUp"; values["kb_ui_rt"] = "PageDown";
+    bindings_gen = 1; down(0x21); PublishPhotoKeys(photo_keys, true);
+    if (g_photo_key_zoom.load() != 1 || !g_photo_routing.swap_default_zoom) return 14;
+    up(); down(0x22); PublishPhotoKeys(photo_keys, true);
+    if (g_photo_key_zoom.load() != -1) return 15;
+    up(); PublishPhotoKeys(photo_keys, true);
+    if (g_photo_key_zoom.load() != 0) return 16;
+    values["kb_ui_lt"] = "Control+ PageUp"; values["kb_ui_rt"] = "PageDown"; bindings_gen = 2;
+    up(); down(0x21); PublishPhotoKeys(photo_keys, true);
+    if (g_photo_key_zoom.load() != 1 || !g_photo_routing.swap_default_zoom) return 17;
+    values["kb_ui_lt"] = "PageUp"; values["kb_ui_rt"] = "pagedown,PageDown"; bindings_gen = 3;
+    up(); down(0x22); PublishPhotoKeys(photo_keys, true);
+    if (g_photo_key_zoom.load() != -1 || !g_photo_routing.swap_default_zoom) return 18;
+    values["kb_ui_lt"] = "Z"; values["kb_ui_rt"] = "X"; bindings_gen = 4;
+    up(); down(0x5A); PublishPhotoKeys(photo_keys, true);
+    if (g_photo_key_zoom.load() != 0 || g_photo_routing.swap_default_zoom || g_photo_routing.suppress_zoom_nav) return 19;
+    values["kb_ui_lt"] = "PageUp"; values["kb_ui_rt"] = "X"; bindings_gen = 5;
+    up(); down(0x5A); down(0x58); PublishPhotoKeys(photo_keys, true);
+    if (g_photo_key_zoom.load() != 0 || g_photo_routing.swap_default_zoom) return 20;
     return 0;
 }
 '''
