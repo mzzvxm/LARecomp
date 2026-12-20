@@ -33,11 +33,13 @@
 #include <plume_render_interface.h>
 
 #include "host_precache.h"
+#include "output_fallback.h"
 
 namespace mcla::gpu {
 
 class BindlessHeap;
 class Device;
+class EdramTargets;
 class FrameRing;
 
 // An image one host pass draws into and the next one samples: the texture, its view in a bindless slot, its framebuffer, and the
@@ -88,6 +90,7 @@ struct HostMrtPair {
 };
 
 class HostPasses {
+  friend struct HostOutputImageFailureTest;
  public:
   // 32 bytes held every pass's constants until the HDR10 output (hdr.h) added the four values
   // its last passes take (48), and the present's and the DLSS frame generation's UI pass then
@@ -104,7 +107,7 @@ class HostPasses {
   HostPasses(const HostPasses&) = delete;
   HostPasses& operator=(const HostPasses&) = delete;
 
-  bool Initialize(Device& device, FrameRing& frames, BindlessHeap& heap);
+  bool Initialize(Device& device, FrameRing& frames, BindlessHeap& heap, EdramTargets& edram);
   // No pipeline made by CreatePipeline may still exist (the host builder
   // thread is stopped first, and the pipelines it made that nobody took die).
   void Shutdown();
@@ -195,6 +198,13 @@ class HostPasses {
                    const char* name,
                    plume::RenderTextureFlags flags = plume::RenderTextureFlag::RENDER_TARGET,
                    uint32_t samples = 1);
+  // A scene or presentation image whose allocation failure must be remembered
+  // against the active output, even when its own extent is the render size.
+  bool EnsureOutputImage(output_fallback::Kind kind, HostImage& image, uint32_t width,
+                         uint32_t height, plume::RenderFormat format, const char* name,
+                         plume::RenderTextureFlags flags = plume::RenderTextureFlag::RENDER_TARGET,
+                         uint32_t samples = 1);
+  void RecordOutputFailure(output_fallback::Kind kind);
   // Its slot back to the heap and its objects to the FrameRing.
   void ReleaseImage(HostImage& image);
 
@@ -235,6 +245,7 @@ class HostPasses {
   bool FinishImage(HostImage& image, const plume::RenderTextureDesc& desc, const char* name);
   uint64_t next_alias_attempt_ = 0;
   Device* device_ = nullptr;
+  EdramTargets* output_targets_ = nullptr;
   FrameRing* frames_ = nullptr;
   BindlessHeap* heap_ = nullptr;
   std::unique_ptr<plume::RenderPipelineLayout> layout_;

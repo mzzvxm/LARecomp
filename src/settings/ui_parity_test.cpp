@@ -19,9 +19,11 @@
 #include "mc_engine/menus/metalfx_menu_facts.h"
 #include "os/platform_name.h"
 
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <utility>
 
 namespace {
 // The menu and machine facts publish the same platform to the rules.
@@ -271,6 +273,31 @@ void Lighting(Fixture& f) {
 }
 
 void Display(Fixture& f) {
+    {
+        Fixture mac(f.rules);
+        mac.F("os.name", "macos");
+        mac.settings["fullscreen"] = Value::Bool(true);
+        mac.settings["fullscreen_exclusive"] = Value::Bool(false);
+        mac.F("display.primary.size", "4608X2592");
+        mac.F("live.render_output_size", "3840X2160");
+        for (const auto* size : {"3840X2160", "4608X2592", "5120X2880", "6016X3384", "7680X4320"}) {
+            mac.F("live.render_output_size", size);
+            mac.State("PM_RxResolution", false, std::string(" (") + size + ")");
+        }
+        mac.S("mcla_gpu_metalfx_mode", "auto");
+        mac.B("live.frame_generation_running", false);
+        mac.N("live.metalfx_auto_fps", 30);
+        mac.State("PM_RxFpsCap", true, " (AUTO MAX 30)");
+        mac.N("live.metalfx_auto_fps", 60);
+        mac.State("PM_RxFpsCap", true, " (AUTO MAX 60)");
+        mac.B("live.frame_generation_running", true);
+        mac.State("PM_RxFpsCap", false, " (GEN; AUTO 60)");
+        mac.N("live.metalfx_auto_fps", 30);
+        mac.State("PM_RxFpsCap", false, " (GEN; AUTO 30)");
+        mac.S("mcla_gpu_metalfx_mode", "quality");
+        mac.B("live.frame_generation_running", false);
+        mac.State("PM_RxFpsCap", true);
+    }
     for (bool fullscreen : flags) for (bool exclusive : flags) for (bool supported : flags)
         for (bool fixed : flags) for (bool resize : flags) for (bool size : flags) {
             f.settings["fullscreen"] = Value::Bool(fullscreen);
@@ -482,7 +509,34 @@ void MetalFxRows(const RuleBook& rules) {
     Check(std::find(ids.begin(), ids.end(), "metalfx") != ids.end(), "METALFX", "available on macOS");
     Check(f.Row("PM_RxGpuUpscMode").Field("setting").value_or(std::string_view{}) == "mcla_gpu_metalfx_mode",
           "METALFX", "separate quality setting");
+    f.S("mcla_gpu_metalfx_mode", "auto");
+    f.Label("PM_RxGpuUpscMode", "auto", "", "AUTO");
+#if defined(__APPLE__)
+    f.State("PM_RxGpuUpscMode", true, "", "MetalFX MODE");
+    f.native_upscaler->metalfx_auto_chosen = true;
+    f.native_upscaler->metalfx_auto_mode = mcla::gpu::UpscaleMode::kPerformance;
+    f.native_upscaler->metalfx_auto_fps = 30;
+    Check(ValueText(f.Fact("live.metalfx_auto_mode")) == "performance", "METALFX", "auto mode live fact");
+    Check(ValueText(f.Fact("live.metalfx_auto_fps")) == "30", "METALFX", "auto fps live fact");
+#else
+    f.F("live.metalfx_auto_mode", "performance");
+#endif
+    f.State("PM_RxGpuUpscMode", true, "", "AUTO USES PERFORMANCE");
+    const std::array<std::pair<const char*, const char*>, 5> auto_labels{{
+        {"native_aa", "AUTO USES NATIVE AA"}, {"quality", "AUTO USES QUALITY"},
+        {"balanced", "AUTO USES BALANCED"}, {"performance", "AUTO USES PERFORMANCE"},
+        {"ultra_performance", "AUTO USES ULTRA PERF."},
+    }};
+    for (size_t i = 0; i < auto_labels.size(); ++i) {
+#if defined(__APPLE__)
+        f.native_upscaler->metalfx_auto_mode = mcla::gpu::UpscaleMode(i);
+#else
+        f.F("live.metalfx_auto_mode", auto_labels[i].first);
+#endif
+        f.State("PM_RxGpuUpscMode", true, "", auto_labels[i].second);
+    }
     f.S("mcla_gpu_metalfx_mode", "quality");
+    f.State("PM_RxGpuUpscMode", true, "", "MetalFX MODE");
     f.Label("PM_RxGpuUpscMode", "quality", "", "QUALITY (67%)");
     f.State("PM_RxGpuAa", false, " (MetalFX ON)");
     f.State("PM_RxMsaa", false, " (MetalFX ON)");
@@ -496,7 +550,7 @@ void MetalFxRows(const RuleBook& rules) {
     f.S("mcla_gpu_upscaler", "metalfx");
     f.native_upscaler->running = mcla::gpu::Upscaler::kMetalFx;
     f.native_upscaler->metalfx_modes = (1u << 0) | (1u << 1);
-    Check(Ids(f.Row("PM_RxGpuUpscMode")) == (std::vector<std::string>{"native_aa", "quality"}),
+    Check(Ids(f.Row("PM_RxGpuUpscMode")) == (std::vector<std::string>{"auto", "native_aa", "quality"}),
           "METALFX", "only supported modes offered");
 #endif
     f.F("os.name", "linux");

@@ -101,12 +101,6 @@ uint32_t HalfDisplayCap(uint32_t hz) {
   return hz >= 100 ? uint32_t(std::floor(0.97 * double(hz) / 2.0)) : 0u;
 }
 
-// The refresh rate of the display the window is on, from its current mode (a variable refresh
-// display reports its highest). 0 when it cannot be told.
-uint32_t ReadDisplayRefresh(plume::RenderWindow window) {
-  return ReadDisplayRefreshHz(window);  // display_refresh.h: Windows' monitor, or SDL's display
-}
-
 struct PreparePush {  // hlsl/fg_prepare_ps.hlsl
   uint32_t scene;
   uint32_t flags;
@@ -343,7 +337,14 @@ void FrameGeneration::UpdateDisplayRefresh() {
   if (!swap_chain_) {
     return;
   }
-  const uint32_t hz = ReadDisplayRefresh(swap_chain_->window());
+  const uint32_t hz = FrameGenerationRefresh(
+#if defined(LARECOMP_GPU_HAS_METAL)
+      ActiveBackend() == Backend::kMetal,
+#else
+      false,
+#endif
+      [&] { return ReadDisplayRefreshHz(swap_chain_->window()); },
+      [&] { return swap_chain_->native() ? swap_chain_->native()->getRefreshRate() : 0u; });
   if (hz != refresh_hz_) {
     refresh_hz_ = hz;
     g_refresh_hz.store(hz, std::memory_order_relaxed);
@@ -678,6 +679,9 @@ void FrameGeneration::CompleteSwitch(Change change, bool ok) {
       Publish(true);
       return;
     }
+    // The swap chain was just replaced; read the new chain before reporting its rate.
+    refresh_read_ = {};
+    UpdateDisplayRefresh();
     active_ = true;
     recovery_.retrying = false;
     {
@@ -703,11 +707,12 @@ void FrameGeneration::CompleteSwitch(Change change, bool ok) {
     thread_ = std::thread([this] { PacerMain(); });
     Publish(true);
     REXLOG_INFO("[gpu] frame generation: on ({}; the swap chain is on the present queue, {}, "
-                "the display runs at {} Hz, the frame limit counts rendered frames: {})",
+                "{}, the frame limit counts rendered frames: {})",
                 kFrameGenerationProvider,
                 larecomp::settings::mcla_gpu_frame_generation_tearing.Get() ? "presents are immediate (they may tear)"
                                                                 : "presents are FIFO",
-                refresh_hz_,
+                refresh_hz_ ? std::format("the display runs at {} Hz", refresh_hz_)
+                            : std::string("the display refresh is unknown"),
                 larecomp::settings::mcla_gpu_frame_generation_fps_limit.Get() < 0
                     ? std::format("HALF DISPLAY, {}", HalfDisplayCap(refresh_hz_) != 0
                                                           ? std::to_string(HalfDisplayCap(refresh_hz_))
@@ -764,65 +769,6 @@ void FrameGeneration::NoteNotGenerated() {
 // ---------------------------------------------------------------------------
 // the frame
 // ---------------------------------------------------------------------------
-
-bool FrameGeneration::AcquireSlot(uint32_t width, uint32_t height, plume::RenderFormat format,
-                                  Pair* out) {
-  const uint32_t index = slot_cursor_;
-  {
-    std::unique_lock lock(mu_);
-    if (!device_ || device_->IsLost() || PresentationBlocked()) return false;
-    if (!slot_free_[index]) {
-      if (stalled_) {
-        ++stats_.dropped;
-        return false;
-      }
-      const auto begin = Clock::now();
-      ++stats_.slot_waits;
-      const ScopedGpuWait gpu_wait;  // the render thread waits for the pacer, which waits for the GPU
-      cv_.wait_for(lock, kStallTimeout, [&] {
-        return slot_free_[index] || stop_ || device_->IsLost() || PresentationBlocked();
-      });
-      const auto waited = Clock::now() - begin;
-      stats_.slot_wait_ms += std::chrono::duration<double, std::milli>(waited).count();
-      // The pacer's own doing: left out of the rendered interval it paces from (Process).
-      pending_slot_wait_us_ +=
-          std::chrono::duration_cast<std::chrono::microseconds>(waited).count();
-      if (device_->IsLost()) return false;
-      if (!slot_free_[index] || PresentationBlocked()) {
-        stalled_ = true;
-        ++stats_.dropped;
-#ifdef _WIN32
-        REXLOG_WARN("[gpu] frame generation: the pacer took no pair for {} ms; it is called stalled "
-                    "and frames are dropped until it takes one (a present or an acquire is stuck "
-                    "in the driver, or the window is hidden)",
-                    kStallTimeout.count());
-#else
-        PacerTimedOut("free present slot");
-#endif
-        return false;
-      }
-    }
-    slot_free_[index] = false;
-  }
-  Slot& slot = slots_[index];
-  if (!passes_->EnsureImage(slot.generated, width, height, format, "frame generation present image") ||
-      !passes_->EnsureImage(slot.real, width, height, format, "frame generation present image")) {
-    {
-      std::lock_guard lock(mu_);
-      slot_free_[index] = true;
-    }
-    if (width != 0 && height != 0) {
-      // Most likely the card is full (Device::CreateTexture said so): off until there is room again,
-      // not frames dropped for as long as it lasts.
-      ImagesFailed("present", 2 * TextureBytes(width, height, 1, format));
-    }
-    return false;
-  }
-  out->index = index;
-  out->generated = &slot.generated;
-  out->real = &slot.real;
-  return true;
-}
 
 void FrameGeneration::ReturnSlot(const Pair& pair) {
   std::lock_guard lock(mu_);
@@ -946,10 +892,8 @@ FrameGeneration::Generated FrameGeneration::Generate(plume::RenderCommandList* l
     last_generated_frame_ = ~uint64_t(0);  // the first generation of a context starts afresh
     return skip(stats_.not_generated_context);
   }
-  if (!passes_->EnsureImage(color_, gen_w, gen_h, kGenerationFormat, "frame generation scene") ||
-      !passes_->EnsureImage(generated_, gen_w, gen_h, kGenerationFormat, "frame generation output",
-                            kOutputFlags) ||
-      !passes_->EnsureImage(composed_, gen_w, gen_h, kGenerationFormat, "frame generation composed")) {
+  if (!EnsureGenerationImages(gen_w, gen_h, args.output_width, args.output_height,
+                              kGenerationFormat, kOutputFlags)) {
     if (ImagesFailed("generation", 3 * TextureBytes(gen_w, gen_h, 1, kGenerationFormat))) {
       return skip(stats_.not_generated_memory);
     }

@@ -14,6 +14,13 @@ struct DisplayRefreshSnapshot {
   uint32_t hz = 0;
 };
 
+// Metal's window is Cocoa rather than SDL. Its swap chain exposes the
+// asynchronously cached display rate; the other backends query their window.
+template <typename ReadWindow, typename ReadSwapChain>
+uint32_t FrameGenerationRefresh(bool metal, ReadWindow read_window, ReadSwapChain read_swap_chain) {
+  return metal ? read_swap_chain() : read_window();
+}
+
 // Only re-read the rational rate when the inexpensive display snapshot changes.
 class DisplayRefreshCache {
  public:

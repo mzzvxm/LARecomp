@@ -391,6 +391,10 @@ enum class Upscaler : uint8_t { kOff, kFsr31, kFsr4, kDlss, kXeSS,
 #endif
   kCount };
 const char* UpscalerName(Upscaler upscaler);
+#if defined(__APPLE__)
+// Apply Auto after the existing player and frame-generation pacing policy.
+int32_t MetalFxAutoFpsLimit(int32_t other_limit);
+#endif
 
 enum class XeSSSrReason : uint8_t { kNone, kFiles, kDevice, kDriver, kMemory, kVulkan, kFailed };
 constexpr const char* XeSSSrReasonText(XeSSSrReason reason) {
@@ -429,6 +433,9 @@ struct UpscalerAvailability {
   bool metalfx_probed = false;
   bool metalfx = false;
   uint32_t metalfx_modes = 0;
+  UpscaleMode metalfx_auto_mode = UpscaleMode::kNativeAa;
+  bool metalfx_auto_chosen = false;
+  int32_t metalfx_auto_fps = 0;
 #endif
   bool probed = false;  // the FidelityFX answers (fsr31, fsr4) are final
   bool fsr31 = false;   // can run on this PC: listed under Upscaling

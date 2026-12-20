@@ -68,6 +68,7 @@ namespace mcla::gpu {
 class PassTiming;
 
 class GBuffer {
+  friend struct HostOutputImageFailureTest;
  public:
   // What a draw that carries the sidecar binds after its colour target: the planes' textures, in plane order from RT1.
   struct Sidecar {

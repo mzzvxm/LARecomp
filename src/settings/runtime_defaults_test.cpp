@@ -85,7 +85,7 @@ int main() {
                           !std::get<2>(game) && std::get<2>(batch) &&
                           std::get<1>(batch).at("gpu.driver") == "none" &&
                           !std::get<1>(batch).contains("runtime.title_memory_mb") &&
-                          (!apple || std::get<1>(game).at("mcla_gpu_metalfx_mode") == "quality"),
+                          (!apple || std::get<1>(game).at("mcla_gpu_metalfx_mode") == "auto"),
                       apple ? "Mac prebuild and game choose the same startup samples"
                             : "Windows prebuild and game choose the same startup samples");
     }
@@ -178,8 +178,8 @@ int main() {
       BatchMode::kNone, true);
   passed &= Check(!interactive_returns && defaults_applied &&
                       upscale.mcla_gpu_upscaler.Get() == "metalfx" &&
-                      upscale.mcla_gpu_metalfx_mode.Get() == "quality",
-                  "interactive Mac defaults read back as MetalFX Quality from the settings registry");
+                      upscale.mcla_gpu_metalfx_mode.Get() == "auto",
+                  "interactive Mac defaults read back as MetalFX Auto from the settings registry");
   const auto apple_config = std::filesystem::path(__FILE__).parent_path() / "testdata" / "runtime" / "apple.toml";
   passed &= Check(gpu_registered && registry.Load(apple_config, rex::SettingLayer::kFile).has_value() &&
                       upscale.mcla_gpu_upscaler.Get() == "off" && upscale.mcla_gpu_metalfx_mode.Get() == "native_aa",

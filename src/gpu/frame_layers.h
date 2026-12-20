@@ -157,6 +157,7 @@ class SceneImageSource {
 };
 
 class FrameLayers {
+  friend struct FrameLayerFailureTest;
  public:
   // Who needs the layers. They exist while any requester wants them.
   enum Requester : uint32_t {
