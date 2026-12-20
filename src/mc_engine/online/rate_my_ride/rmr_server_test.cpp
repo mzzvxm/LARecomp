@@ -274,6 +274,36 @@ Reply HttpCall(uint16_t port, const std::string& method, const std::string& path
   return reply;
 }
 
+int HeaderOnlyStatus(uint16_t port, const std::string& method, const std::string& path,
+                     size_t content_length) {
+  sock_t s = OpenTcp(port);
+  if (s == kBad) return 0;
+  const std::string head = method + " " + path +
+                           " HTTP/1.1\r\nHost: localhost\r\nContent-Length: " +
+                           std::to_string(content_length) + "\r\n\r\n";
+  if (!SendAll(s, head)) {
+    CloseSock(s);
+    return 0;
+  }
+  std::string raw;
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  while (raw.find("\r\n\r\n") == std::string::npos &&
+         std::chrono::steady_clock::now() < deadline) {
+    fd_set rd;
+    FD_ZERO(&rd);
+    FD_SET(s, &rd);
+    timeval tv{0, 100000};
+    if (select(static_cast<int>(s) + 1, &rd, nullptr, nullptr, &tv) <= 0) continue;
+    char buf[512];
+    const int n = recv(s, buf, sizeof(buf), 0);
+    if (n <= 0) break;
+    raw.append(buf, static_cast<size_t>(n));
+  }
+  CloseSock(s);
+  const size_t sp = raw.find(' ');
+  return sp == std::string::npos ? 0 : std::atoi(raw.c_str() + sp + 1);
+}
+
 bool WaitFor(const std::atomic<int>& result, uint16_t port, const std::string& path,
              Reply* out = nullptr, int seconds = 8) {
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
@@ -553,10 +583,13 @@ int main() {
                              " HTTP/1.1\r\nHost: localhost\r\nContent-Length: 500000\r\n\r\n";
     const bool sent = oversize != kBad && SendAll(oversize, head);
     const std::string reply = sent ? ReadTcp(oversize, 3) : std::string();
-    Check(sent && reply.find(" 400 ") != std::string::npos,
+    Check(sent && reply.find(" 413 ") != std::string::npos,
           "Rate My Ride rejects a body above its upload request cap");
     if (oversize != kBad) CloseSock(oversize);
   }
+  Check(HeaderOnlyStatus(port, "POST", rmr::kHttpPath, rmr::kMaxServerRequestBytes + 1) == 413 &&
+            HeaderOnlyStatus(port, "POST", lb::kHttpPath, rmr::net::kLeaderboardBodyBytes + 1) == 413,
+        "Rate My Ride rejects bodies above the upload and leaderboard route caps before reading them");
 
   // /status refuses a non-loopback peer.
   const fs::path fake_data = root / "fake-rmr";
