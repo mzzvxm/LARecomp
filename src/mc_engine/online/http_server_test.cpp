@@ -646,10 +646,12 @@ int main() {
   Close(probe);
   std::atomic<bool> stop{false};
   std::atomic<int> handled{0};
+  std::atomic<int> last_body{0};
   std::string error;
   std::thread server([&] {
     rmr::net::Serve(port, [&](const auto& request, auto& response) {
       ++handled;
+      last_body = static_cast<int>(request.body.size());
       response.body = request.body;
     }, stop, &error, 0x7f000001, 3, 3000);
   });
@@ -674,6 +676,41 @@ int main() {
     check(first && Send(s, "gth: 20000\r\n\r\n" + body), "send split header with body");
     check(Read(s, 3).find(" 200 ") != std::string::npos, "body bytes do not count against header limit");
     Close(s);
+  }
+  {
+    const int before = handled.load();
+    Socket s = Connect(port);
+    const bool sent = s != kInvalid &&
+                      Send(s, "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 3\r\n\r\n"
+                               "abcEXTRA-PIPELINED-BYTES");
+    const std::string reply = sent ? Read(s, 3) : std::string();
+    check(sent && reply.find(" 200 ") != std::string::npos && handled.load() == before + 1 &&
+              last_body.load() == 3,
+          "bytes after the declared body are ignored");
+    if (s != kInvalid) Close(s);
+  }
+  {
+    const int before = handled.load();
+    Socket s = Connect(port);
+    const bool sent = s != kInvalid &&
+                      Send(s, "GET /one HTTP/1.1\r\nHost: localhost\r\n\r\n"
+                               "GET /two HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    const std::string reply = sent ? Read(s, 3) : std::string();
+    check(sent && reply.find(" 400 ") != std::string::npos && handled.load() == before,
+          "pipelined bytes after a request without a body length are rejected");
+    if (s != kInvalid) Close(s);
+  }
+  {
+    const int before = handled.load();
+    Socket s = Connect(port);
+    std::string request =
+        "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1048577\r\n\r\n";
+    request.append(4096, 'x');
+    const bool sent = s != kInvalid && Send(s, request);
+    const std::string reply = sent ? Read(s, 3) : std::string();
+    check(sent && reply.find(" 400 ") != std::string::npos && handled.load() == before,
+          "an over-cap Content-Length gets HTTP 400 before its body with unread bytes queued");
+    if (s != kInvalid) Close(s);
   }
   {
     namespace http = larecomp::online::http;
