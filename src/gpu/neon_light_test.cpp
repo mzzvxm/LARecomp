@@ -26,6 +26,7 @@
 #include "gbuffer_rules.h"
 #include "headlight_pass_rules.h"
 #include "local_lights_sources.h"
+#include "mc_engine/camera/final_camera.h"
 #include "mc_engine/hooks/neon_pulse.h"
 
 namespace {
@@ -211,12 +212,43 @@ float GatheredWeight(const nl::NeonCar& car, const float camera[3]) {
 // ---------------------------------------------------------------------------
 
 void DecodeChecks() {
+  Check(nl::UpdateHiddenPlayerNeon(true, kSelf, kSelf, true, true, 1.0f), "a hidden cabin player's neon still updates");
+  Check(!nl::UpdateHiddenPlayerNeon(false, kSelf, kSelf, true, true, 1.0f), "the lamp update stays skipped when neon is not wanted");
+  Check(!nl::UpdateHiddenPlayerNeon(true, kSelf, kRecord, true, true, 1.0f), "another hidden car is not changed");
+  Check(!nl::UpdateHiddenPlayerNeon(true, 0, 0, true, true, 1.0f), "a missing player is not changed");
+  Check(!nl::UpdateHiddenPlayerNeon(true, kSelf, kSelf, false, true, 1.0f), "a hidden car outside the cabin is not changed");
+  Check(!nl::UpdateHiddenPlayerNeon(true, kSelf, kSelf, true, false, 1.0f), "an already visible car is unchanged");
+  Check(!nl::UpdateHiddenPlayerNeon(true, kSelf, kSelf, true, true, 0.0f), "a car without neon stays skipped");
+  Check(!nl::UpdateHiddenPlayerNeon(true, kSelf, kSelf, true, true, std::nanf("")), "an invalid intensity stays skipped");
   FakeMem mem;
   Layout l;
   LayOut(mem, l);
+  constexpr uint32_t player_ptr = 0x40004000u;
+  mem.u32[player_ptr] = kSelf;
+  mem.u8[kSelf + nl::kThisHidden] = 1;
+  using View = mc::final_camera::PlayerCarView;
+  const auto visibility = [&](bool wanted, View view, int rig, uint32_t object, uint8_t hidden) {
+    return nl::CockpitLampVisibility(mem, object, player_ptr, wanted, hidden,
+                                    [view, rig] { return mc::final_camera::IsPlayerCarCabin(view, rig); });
+  };
+  Check(visibility(true, View::kGame, 1, kSelf, 1) == 0, "the hook allows the player's cockpit lamp update");
+  Check(visibility(false, View::kGame, 1, kSelf, 1) == 1, "the hook respects disabled neon");
+  Check(visibility(true, View::kGame, 2, kSelf, 1) == 1, "a game's chase camera stays hidden");
+  Check(visibility(true, View::kExterior, 2, kSelf, 1) == 1, "a scene camera outside the cabin stays hidden");
+  Check(visibility(true, View::kExterior, 1, kSelf, 1) == 1, "an exterior scene camera overrides the cockpit rig");
+  Check(visibility(true, View::kCabin, 2, kSelf, 1) == 0, "a scene camera in the cabin updates with a chase rig");
+  Check(visibility(true, View::kCabin, 2, kRecord, 1) == 1, "the hook leaves another car hidden");
+  Check(visibility(true, View::kCabin, 2, kSelf, 0) == 0, "the hook leaves a visible car visible");
+  Check(mem.U8(kSelf + nl::kThisHidden) == 1, "the guest visibility byte stays hidden for its later native lamp submission check");
+  int camera_reads = 0;
+  nl::CockpitLampVisibility(mem, kSelf, player_ptr, false, 1, [&] { ++camera_reads; return true; });
+  Check(camera_reads == 0, "disabled neon does not read the camera rig");
+  mem.f32[kCfg + nl::kCfgIntensity] = 0.0f;
+  Check(visibility(true, View::kCabin, 2, kSelf, 1) == 1, "the hook skips an unconfigured neon");
+  mem.f32[kCfg + nl::kCfgIntensity] = l.intensity;
   nl::NeonCar car;
   Check(nl::ReadNeonCar(mem, kSelf, 0, &car), "the effect object decodes");
-  Check(car.object == kSelf && car.record == kRecord && car.on && !car.player, "the object, the record, the enable byte; no player without a player's record");
+  Check(car.object == kSelf && car.record == kRecord && car.on && !car.player, "the object, the record, the enable byte; no player without a player's vehicle");
   float want[3];
   nl::GameColour(l.cfg_rgb, l.intensity, l.pulse, l.fade, want);
   for (int i = 0; i < 3; ++i) {
@@ -227,7 +259,8 @@ void DecodeChecks() {
   Check(car.twin_ok, "the colour follows the game's arithmetic of the config and the pulse");
   CheckNear(car.car_matrix[12], l.origin[0], 1.0e-4, "the body matrix's position row");
   Check(car.point_w[0] == 2.5f && car.point_w[3] == 2.5f, "the points' w");
-  Check(nl::ReadNeonCar(mem, kSelf, kRecord, &car) && car.player, "the player's record marks the player's car");
+  Check(nl::ReadNeonCar(mem, kSelf, kSelf, &car) && car.player, "the player's vehicle marks the player's car");
+  Check(nl::ReadNeonCar(mem, kSelf, kRecord, &car) && !car.player, "a different vehicle does not mark the player's car");
   // off: the enable byte 0
   FakeMem off;
   l.on = false;

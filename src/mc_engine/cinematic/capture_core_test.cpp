@@ -89,6 +89,12 @@ void TestShotScheduleCollisions() {
 // ---------------------------------------------------------------------------------------------------------------- the step
 
 void TestStep() {
+    Check(CaptureRigMatches(-1, 4) && CaptureRigMatches(1, 1) && !CaptureRigMatches(1, 4) &&
+              !CaptureRigMatches(1, -1),
+          "capture rig guard accepts only the requested native rig");
+    Check(CanArmCaptureRig(false, 5, 5) && !CanArmCaptureRig(true, 5, 5) &&
+              !CanArmCaptureRig(false, 5, 6),
+          "capture rig guard cannot be armed after capture begins or ends");
     // The game's timebase is 49.875 MHz: a step of 1/n s is that many ticks, exactly for these rates.
     CheckU(StepTicksForFps(60.0), 831250, "60 fps is 831250 ticks");
     CheckU(StepTicksForFps(30.0), 1662500, "30 fps is 1662500 ticks");

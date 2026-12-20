@@ -11,10 +11,6 @@
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include "mc_engine/core/logging.h"
-#include "mc_engine/cinematic/scene_runtime.h"
-#include "mc_engine/cinematic/scene_time.h"
-#include "mc_engine/menus/pause_menu.h"
-#include "mc_engine/keyboard_native.h"
 
 #include <atomic>
 #include <chrono>
@@ -996,11 +992,6 @@ void Hook_CameraSystem(PPCRegister& r20, PPCRegister& r24) {
         MC_INFO("[cam-probe] camera system is 0x{:08X}", sys);
 
     UpdateLookAngles();
-
-    // A Director hold must keep the world stopped. Show a requested game-camera rig
-    // on the render path and let the native manager accept it after play resumes.
-    r24.s32 = mc::cinematic::HeldCameraRigOverride(mc::cinematic::SceneWorldPauseOwned(), PauseMenuOpen(),
-                                                   larecomp::keyboard::RequestedCameraRig(), r24.s32);
 
     // r24 is the camera rig the system settled on this frame -- 1 is the
     // cockpit view and 2 a static one, per the note on Patch_DebugCam. If this

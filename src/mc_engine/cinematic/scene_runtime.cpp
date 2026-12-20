@@ -927,6 +927,7 @@ void ReleaseAll(const char* why) {
     g.scene_pad.Cancel(larecomp::input::Synthetic());
     g_police_hold.Set(-1);
     CaptureSceneInterrupted();
+    CaptureRequireCameraRig(-1);
     EndCaptureWarmup();
 #if defined(LARECOMP_HAS_GPU)
     ReleasePresets();
