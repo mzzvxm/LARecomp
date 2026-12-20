@@ -1,0 +1,72 @@
+# LARecomp online servers
+
+The online relay, master server and Rate My Ride server are standalone
+programs. They do not need the game, the SDK, the GPU or the game data; only
+a C++23 compiler and CMake are needed.
+
+## Build
+
+From the repository root:
+
+```sh
+cmake -S servers -B out/servers -DLARECOMP_SERVER_VERSION=<git-commit>
+cmake --build out/servers
+```
+
+With Ninja (the repository's usual generator):
+
+```sh
+cmake -S servers -B out/servers -G Ninja -DLARECOMP_SERVER_VERSION=<git-commit>
+cmake --build out/servers
+```
+
+On Windows, use a Clang toolchain with the Visual Studio build tools in the
+environment (for example from a Developer PowerShell), the same compiler the
+game uses. A multi-config generator also works:
+
+```powershell
+cmake -S servers -B out\servers -DLARECOMP_SERVER_VERSION=<git-commit>
+cmake --build out\servers --config Release
+```
+
+`LARECOMP_SERVER_VERSION` is compiled into the servers and appears in their
+`/status` response and startup log. It defaults to `unknown` when the option is
+not given.
+
+On Linux, the build adds the hardening flags from the release build:
+`-D_FORTIFY_SOURCE=2 -fstack-protector-strong -fPIE` at compile time and
+`-pie -Wl,-z,relro,-z,now` at link time. The default build type is `Release`.
+
+The build produces:
+
+- `larecomp_relay_server`
+- `larecomp_master_server`
+- `larecomp_rmr_server`
+- their host test programs (see below)
+
+## Host tests
+
+The host tests need no game, SDK, network or real server. They run on loopback
+only and use scratch folders under the system temporary folder:
+
+```sh
+ctest --test-dir out/servers --output-on-failure
+```
+
+or run an individual program from `out/servers` (exit code 0 means passed):
+
+```sh
+out/servers/larecomp_server_store_durability_test
+out/servers/larecomp_identity_registry_limits_test
+out/servers/larecomp_http_server_test
+out/servers/larecomp_online_server_compat_test
+out/servers/larecomp_bind_address_test
+out/servers/larecomp_durable_file_test
+out/servers/larecomp_rmr_log_test
+out/servers/larecomp_tournament_awards_test
+out/servers/larecomp_lb_store_limits_test
+out/servers/larecomp_relay_http_test
+out/servers/larecomp_relay_privacy_test
+out/servers/larecomp_relay_state_test
+```
+
