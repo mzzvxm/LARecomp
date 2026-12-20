@@ -56,6 +56,7 @@ class Store {
 
   size_t record_count();
   std::string Summary();
+  bool SaveNow();
   const std::filesystem::path& dir() const { return dir_; }
 
  private:

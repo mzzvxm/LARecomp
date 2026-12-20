@@ -18,6 +18,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <thread>
@@ -48,7 +49,12 @@
 
 #include "../server_status.h"
 #include "../server_version.h"
+#include "../test_log_capture.h"
 #include "identity_registry.h"
+
+#ifndef LARECOMP_TEST_SERVER_VERSION
+#define LARECOMP_TEST_SERVER_VERSION LARECOMP_SERVER_VERSION
+#endif
 
 namespace fs = std::filesystem;
 namespace id = larecomp::identity;
@@ -289,6 +295,46 @@ bool InstallSocketAt(int fd_number, socket_t s) {
 #endif
 }
 
+void CloseInheritedFd(int fd_number) {
+#if defined(_WIN32)
+  _close(fd_number);
+#else
+  close(fd_number);
+#endif
+}
+
+socket_t MakeIpv6Listener() {
+  socket_t s = socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
+  if (s == kBad) return kBad;
+  sockaddr_in6 a6{};
+  a6.sin6_family = AF_INET6;
+  a6.sin6_addr.s6_addr[15] = 1;  // ::1
+  if (bind(s, reinterpret_cast<sockaddr*>(&a6), sizeof(a6)) != 0 || listen(s, 16) != 0) {
+    CloseSock(s);
+    return kBad;
+  }
+  return s;
+}
+
+socket_t MakeIpv4Listener(uint16_t* port_out) {
+  socket_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (s == kBad) return kBad;
+  sockaddr_in a{};
+  a.sin_family = AF_INET;
+  a.sin_addr.s_addr = htonl(0x7f000001);
+  if (bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0 || listen(s, 16) != 0) {
+    CloseSock(s);
+    return kBad;
+  }
+  socklen_t len = sizeof(a);
+  if (getsockname(s, reinterpret_cast<sockaddr*>(&a), &len) != 0) {
+    CloseSock(s);
+    return kBad;
+  }
+  if (port_out) *port_out = ntohs(a.sin_port);
+  return s;
+}
+
 void SetEnv(const char* name, const std::string& value) {
 #if defined(_WIN32)
   _putenv_s(name, value.c_str());
@@ -303,6 +349,11 @@ void ClearEnv(const char* name) {
 #else
   unsetenv(name);
 #endif
+}
+
+std::string ReadAll(const fs::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 
 std::string ClaimRequest(const id::KeyPair& key, const std::string& nick) {
@@ -356,11 +407,12 @@ int main() {
   char exe_name[] = "larecomp_master_server";
   char port_flag[] = "--port", bind_flag[] = "--bind", data_flag[] = "--data-dir";
   char limit_flag[] = "--registrations-per-ip-per-day";
+  char zero_flag[] = "--registrations-per-day=0";
   char* args[] = {exe_name, port_flag, port_text.data(), bind_flag, bind_text.data(),
-                  data_flag, data_text.data(), limit_flag, limit_text.data()};
+                  data_flag, data_text.data(), limit_flag, limit_text.data(), zero_flag};
   std::atomic<int> result{-1};
   g_stop = false;
-  std::thread server([&] { result = larecomp_master_program_main(9, args); });
+  std::thread server([&] { result = larecomp_master_program_main(10, args); });
 
   Reply status;
   const bool ready = WaitFor(result, port, "/status", &status);
@@ -370,7 +422,7 @@ int main() {
   Check(status.body.find("\"service\":\"master\"") != std::string::npos,
         "master /status names its service");
   Check(status.body.find("\"version\":\"" +
-                         std::string(larecomp::online::kServerVersion) + "\"") != std::string::npos,
+                         std::string(LARECOMP_TEST_SERVER_VERSION) + "\"") != std::string::npos,
         "master /status reports the compiled-in version");
   Check(status.body.find("\"started\":") != std::string::npos &&
             status.body.find("\"pid\":" +
@@ -400,11 +452,17 @@ int main() {
   const Reply status_after_claim = HttpCall(port, "GET", "/status");
   Check(status_after_claim.body.find("\"nicks\":1") != std::string::npos,
         "/status reports the registered nick count");
+  const Reply status_second_loopback = HttpCall(port, "GET", "/status", {}, 0x7f000002);
+  Check(status_second_loopback.status == 200 &&
+            status_second_loopback.body.find("\"service\":\"master\"") != std::string::npos,
+        "/status answers a real second loopback address");
   uint8_t seed2[32] = {8};
   const id::KeyPair second_player = id::KeyPairFromSeed(seed2);
   const Reply second_claim = HttpCall(port, "POST", id::kMasterPath, ClaimRequest(second_player, "Second"));
   Check(second_claim.status == 200 && second_claim.body.find("status=rate_limited\n") != std::string::npos,
         "--registrations-per-ip-per-day limits a second new nick from the same IP");
+  fs::remove(db_path);
+  fs::remove(db_path.string() + ".bak");
 
   // /status refuses a non-loopback peer.
   const fs::path fake_dir = root / "fake-registry";
@@ -439,6 +497,8 @@ int main() {
   server.join();
   Check(result.load() == 0, "master exits 0 on SIGTERM");
   Check(!HttpCall(port, "GET", "/status").ok, "master stops listening after SIGTERM");
+  Check(fs::exists(db_path) && ReadAll(db_path).find("Driver\t") != std::string::npos,
+        "SIGTERM writes the registry back to disk");
   {
     id::Registry reopened;
     id::RegistryConfig reopen_config;
@@ -545,6 +605,7 @@ int main() {
   char* args2[] = {exe_name, port_flag, occupied_text.data(), bind_flag, bind_text.data(),
                    data_flag, data_text2.data()};
   std::atomic<int> result2{-1};
+  TestLogCapture activation_log(root / "master-activated.log");
   std::thread server2([&] { result2 = larecomp_master_program_main(7, args2); });
   Reply activated_status;
   const bool activated_ready = WaitFor(result2, activated_port, "/status", &activated_status);
@@ -556,14 +617,143 @@ int main() {
   Check(WaitExit(result2), "socket-activated master exits on SIGTERM");
   server2.join();
   Check(result2.load() == 0, "socket-activated master exits 0 on SIGTERM");
+  const std::string activated_log_text = activation_log.Finish();
+  Check(activated_log_text.find("bind: inherited") != std::string::npos,
+        "socket-activated master logs that its sockets were inherited");
   ClearEnv("LISTEN_PID");
   ClearEnv("LISTEN_FDS");
+#if defined(_WIN32)
+  CloseInheritedFd(3);
+  CloseInheritedFd(4);
+#endif
   if (occupied_ok) {
     CloseSock(occupied_tcp);
     CloseSock(occupied_udp);
   }
   Check(fs::exists(data_dir2 / "identity_master.key"),
         "socket-activated master uses --data-dir");
+
+  // Socket activation refuses IPv6 and extra sockets, and ignores a LISTEN_PID mismatch.
+  {
+    ResetMaster();
+    socket_t v6 = MakeIpv6Listener();
+    uint16_t udp_port = 0;
+    socket_t udp_for_v6 = BindLoopbackUdp(&udp_port);
+    Check(v6 != kBad && udp_for_v6 != kBad, "created an IPv6 listener for the activation check");
+    if (v6 != kBad && udp_for_v6 != kBad) {
+      Check(InstallSocketAt(3, v6) && InstallSocketAt(4, udp_for_v6), "installed IPv6 and UDP fds");
+      SetEnv("LISTEN_PID", std::to_string(larecomp::online::CurrentProcessId()));
+      SetEnv("LISTEN_FDS", "2");
+      SetEnv("LISTEN_FDNAMES", "master-tcp:master-udp");
+      const fs::path bad_dir = root / "master-v6";
+      std::vector<std::string> bad_args = {
+          "larecomp_master_server", "--port", std::to_string(FreePortForBoth()),
+          "--bind", "127.0.0.1", "--data-dir", bad_dir.string()};
+      std::vector<char*> bad_argv;
+      for (auto& s : bad_args) bad_argv.push_back(s.data());
+      std::atomic<int> bad_result{-1};
+      std::thread bad_server([&] {
+        bad_result = larecomp_master_program_main(static_cast<int>(bad_argv.size()), bad_argv.data());
+      });
+      Check(WaitExit(bad_result, 5) && bad_result.load() == 1,
+            "master refuses an inherited IPv6 socket with exit 1");
+      bad_server.join();
+      Check(std::getenv("LISTEN_PID") == nullptr && std::getenv("LISTEN_FDS") == nullptr &&
+                std::getenv("LISTEN_FDNAMES") == nullptr,
+            "socket activation unsets LISTEN_PID, LISTEN_FDS and LISTEN_FDNAMES");
+      CloseInheritedFd(3);
+      CloseInheritedFd(4);
+    } else {
+      CloseSock(v6);
+      CloseSock(udp_for_v6);
+    }
+  }
+  {
+    ResetMaster();
+    uint16_t p1 = 0, p2 = 0, p3 = 0;
+    socket_t s1 = MakeIpv4Listener(&p1);
+    socket_t s2 = MakeIpv4Listener(&p2);
+    socket_t s3 = MakeIpv4Listener(&p3);
+    Check(s1 != kBad && s2 != kBad && s3 != kBad, "created extra listeners for the activation check");
+    if (s1 != kBad && s2 != kBad && s3 != kBad) {
+      Check(InstallSocketAt(3, s1) && InstallSocketAt(4, s2) && InstallSocketAt(5, s3),
+            "installed three inherited sockets");
+      SetEnv("LISTEN_PID", std::to_string(larecomp::online::CurrentProcessId()));
+      SetEnv("LISTEN_FDS", "3");
+      const fs::path extra_dir = root / "master-extra";
+      std::vector<std::string> extra_args = {
+          "larecomp_master_server", "--port", std::to_string(FreePortForBoth()),
+          "--bind", "127.0.0.1", "--data-dir", extra_dir.string()};
+      std::vector<char*> extra_argv;
+      for (auto& s : extra_args) extra_argv.push_back(s.data());
+      std::atomic<int> extra_result{-1};
+      std::thread extra_server([&] {
+        extra_result = larecomp_master_program_main(static_cast<int>(extra_argv.size()), extra_argv.data());
+      });
+      Check(WaitExit(extra_result, 5) && extra_result.load() == 1,
+            "master refuses an unexpected extra inherited socket with exit 1");
+      extra_server.join();
+      CloseInheritedFd(3);
+      CloseInheritedFd(4);
+      CloseInheritedFd(5);
+    } else {
+      CloseSock(s1);
+      CloseSock(s2);
+      CloseSock(s3);
+    }
+  }
+  {
+    ResetMaster();
+    uint16_t inherited_port = 0;
+    socket_t inherited_listener = MakeIpv4Listener(&inherited_port);
+    const uint16_t bind_port = FreePortForBoth();
+    Check(inherited_listener != kBad && bind_port != 0 && inherited_port != bind_port,
+          "created a listener for the LISTEN_PID mismatch check");
+    if (inherited_listener != kBad && bind_port != 0) {
+      Check(InstallSocketAt(3, inherited_listener), "installed the ignored inherited socket");
+      SetEnv("LISTEN_PID", std::to_string(larecomp::online::CurrentProcessId() + 1));
+      SetEnv("LISTEN_FDS", "1");
+      const fs::path bind_dir = root / "master-mismatch";
+      std::vector<std::string> bind_args = {
+          "larecomp_master_server", "--port", std::to_string(bind_port),
+          "--bind", "127.0.0.1", "--data-dir", bind_dir.string()};
+      std::vector<char*> bind_argv;
+      for (auto& s : bind_args) bind_argv.push_back(s.data());
+      std::atomic<int> bind_result{-1};
+      std::thread bind_server([&] {
+        bind_result = larecomp_master_program_main(static_cast<int>(bind_argv.size()), bind_argv.data());
+      });
+      Reply bind_status;
+      const bool bind_ready = WaitFor(bind_result, bind_port, "/status", &bind_status);
+      Check(bind_ready && bind_status.status == 200 &&
+                std::getenv("LISTEN_PID") == nullptr && std::getenv("LISTEN_FDS") == nullptr,
+            "a LISTEN_PID mismatch ignores inherited sockets, binds --port and clears the env");
+      std::raise(SIGTERM);
+      Check(WaitExit(bind_result), "bind-fallback master exits on SIGTERM");
+      bind_server.join();
+      Check(bind_result.load() == 0, "bind-fallback master exits 0 on SIGTERM");
+      CloseInheritedFd(3);
+    } else {
+      CloseSock(inherited_listener);
+    }
+  }
+
+  {
+    char bad_flag[] = "--registrations-per-day";
+    char bad_text[] = "text";
+    char* bad_args[] = {exe_name, bad_flag, bad_text};
+    Check(larecomp_master_program_main(3, bad_args) == 2,
+          "a text value for a limit flag exits 2");
+    char zero_flag[] = "--requests-per-ip-per-minute=0";
+    char* zero_args[] = {exe_name, zero_flag};
+    Check(larecomp_master_program_main(2, zero_args) == 2,
+          "zero for a non-zero limit flag exits 2");
+    char announce_flag[] = "--accept-announce-from";
+    char bad_ip[] = "not-an-ip";
+    char* ip_args[] = {exe_name, announce_flag, bad_ip};
+    Check(larecomp_master_program_main(3, ip_args) == 2,
+          "a bad announce allowlist address exits 2");
+  }
 
   fs::remove_all(root);
   state->finished = true;

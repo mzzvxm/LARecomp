@@ -56,14 +56,59 @@ inline bool ParseListenNumber(const char* text, long* value) {
   return true;
 }
 
+inline void ClearListenEnvironment() {
+#if defined(_WIN32)
+  _putenv_s("LISTEN_PID", "");
+  _putenv_s("LISTEN_FDS", "");
+  _putenv_s("LISTEN_FDNAMES", "");
+#else
+  unsetenv("LISTEN_PID");
+  unsetenv("LISTEN_FDS");
+  unsetenv("LISTEN_FDNAMES");
+#endif
+}
+
+inline bool ActivatedSocketIsIpv4(ActivatedSocket s) {
+  sockaddr_storage address{};
+  socklen_t length = sizeof(address);
+  if (getsockname(s, reinterpret_cast<sockaddr*>(&address), &length) != 0) return false;
+  return address.ss_family == AF_INET;
+}
+
+inline bool ActivatedSocketIsListeningTcp(ActivatedSocket s) {
+  int type = 0;
+  socklen_t type_len = sizeof(type);
+  if (getsockopt(s, SOL_SOCKET, SO_TYPE, reinterpret_cast<char*>(&type), &type_len) != 0 ||
+      type != SOCK_STREAM)
+    return false;
+  int accepting = 0;
+  socklen_t accepting_len = sizeof(accepting);
+  if (getsockopt(s, SOL_SOCKET, SO_ACCEPTCONN, reinterpret_cast<char*>(&accepting), &accepting_len) != 0 ||
+      accepting == 0)
+    return false;
+  return true;
+}
+
+inline bool ActivatedSocketIsDatagram(ActivatedSocket s) {
+  int type = 0;
+  socklen_t type_len = sizeof(type);
+  return getsockopt(s, SOL_SOCKET, SO_TYPE, reinterpret_cast<char*>(&type), &type_len) == 0 &&
+         type == SOCK_DGRAM;
+}
+
 inline ActivatedSockets InheritedListenSockets() {
   ActivatedSockets out;
-  const char* pid_text = std::getenv("LISTEN_PID");
-  const char* fds_text = std::getenv("LISTEN_FDS");
-  if (!pid_text || !*pid_text || !fds_text || !*fds_text) return out;
+  std::string pid_text;
+  std::string fds_text;
+  if (const char* value = std::getenv("LISTEN_PID")) pid_text = value;
+  if (const char* value = std::getenv("LISTEN_FDS")) fds_text = value;
+  ClearListenEnvironment();
+  if (pid_text.empty() || fds_text.empty()) return out;
   long listen_pid = 0;
   long count = 0;
-  if (!ParseListenNumber(pid_text, &listen_pid) || !ParseListenNumber(fds_text, &count)) return out;
+  if (!ParseListenNumber(pid_text.c_str(), &listen_pid) ||
+      !ParseListenNumber(fds_text.c_str(), &count))
+    return out;
   if (listen_pid != CurrentProcessId()) return out;
   if (count < 1) return out;
   out.requested = true;
