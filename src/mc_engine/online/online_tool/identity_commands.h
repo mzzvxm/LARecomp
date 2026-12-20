@@ -12,8 +12,7 @@
 //   - a command that changes a file of the identity (or larecomp.toml) refuses while the game runs, checked when it
 //     starts and again right before each write (the game rewrites the whole key file on its own changes);
 //   - the master is asked only for what the command was told to ask: nothing registers a nick unless --claim is given
-//     (or `rename` is told to claim), so the master's limits (30 requests a minute, 3 new nicks a day) are never used
-//     up by accident.
+//     (or `rename` is told to claim), so the master's limits are never used up by accident.
 //
 
 #include <functional>
