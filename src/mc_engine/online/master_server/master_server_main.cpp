@@ -43,6 +43,7 @@
 #include <cstring>
 #include <ctime>
 #include <deque>
+#include <filesystem>
 #include <map>
 #include <mutex>
 #include <random>
@@ -54,6 +55,8 @@
 #include "../log_address.h"
 #include "../rate_my_ride/rmr_net.h"
 #include "../protocol/browser_protocol.h"
+#include "../server_status.h"
+#include "../server_version.h"
 #include "identity_registry.h"
 
 #if defined(_WIN32)
@@ -75,6 +78,8 @@ using socket_t = int;
 #define INVALID_SOCKET (-1)
 #define MASTER_CLOSESOCK ::close
 #endif
+
+#include "../socket_activation.h"
 
 namespace br = larecomp::browser;
 
@@ -321,6 +326,66 @@ void UdpLoop() {
   }
 }
 
+void HandleMasterHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res,
+                      larecomp::identity::Registry& registry, const std::string& master_pub,
+                      int64_t started) {
+  std::string path = req.path;
+  if (const size_t q = path.find('?'); q != std::string::npos) path.resize(q);
+  std::string body;
+  res.content_type = "text/plain; charset=utf-8";
+  if (path == "/status") {
+    if (!larecomp::online::IsLoopbackPeer(req.peer)) {
+      res.status = 404;
+      body = "not found\n";
+    } else if (req.method != "GET") {
+      res.status = 405;
+      body = "method not allowed\n";
+    } else {
+      size_t listed = 0;
+      {
+        std::lock_guard<std::mutex> lk(g_mtx);
+        listed = g_listed.size();
+      }
+      const size_t nicks = registry.size();
+      res.content_type = "application/json";
+      body = "{\"service\":\"master\",\"version\":" +
+             larecomp::online::JsonString(larecomp::online::kServerVersion) +
+             ",\"started\":" + std::to_string(started) +
+             ",\"pid\":" + std::to_string(larecomp::online::CurrentProcessId()) +
+             ",\"servers\":" + std::to_string(listed) +
+             ",\"nicks\":" + std::to_string(nicks) + "}\n";
+    }
+    res.body.assign(body.begin(), body.end());
+    return;
+  }
+  if (path == larecomp::identity::kMasterPath && req.method == "POST") {
+    const std::string peer_ip = req.peer.substr(0, req.peer.rfind(':'));
+    body = registry.Handle(std::string(req.body.begin(), req.body.end()), peer_ip);
+    res.body.assign(body.begin(), body.end());
+    return;
+  }
+  if (path == larecomp::identity::kMasterKeyPath && req.method == "GET") {
+    body = master_pub + "\n";
+    res.body.assign(body.begin(), body.end());
+    return;
+  }
+  std::lock_guard<std::mutex> lk(g_mtx);
+  if (path == "/servers" && (req.method == "GET" || req.method == "POST")) {
+    for (const auto& kv : g_listed) body += kv.first + "\n";
+  } else if (path == "/" && req.method == "GET") {
+    body = "larecomp master server: " + std::to_string(g_listed.size()) + " relay(s) listed, " +
+           std::to_string(registry.size()) + " nick(s) registered\nidentity_master_key = " +
+           master_pub + "\n\n";
+    for (const auto& kv : g_listed)
+      body += kv.first + "  \"" + kv.second.name + "\"  players " +
+              std::to_string(kv.second.players) + "  rooms " + std::to_string(kv.second.rooms) + "\n";
+  } else {
+    res.status = 404;
+    body = "not found\n";
+  }
+  res.body.assign(body.begin(), body.end());
+}
+
 }  // namespace
 
 // The exe's folder, with a trailing slash: where the registry files live
@@ -342,6 +407,7 @@ int main(int argc, char** argv) {
   uint16_t port = br::kMasterPort;
   const char* bind_option = nullptr;
   size_t http_per_ip = 16;
+  bool data_dir_given = false;
   larecomp::identity::RegistryConfig id_config;
   id_config.dir = ExeDir(argc > 0 ? argv[0] : nullptr);
   for (int i = 1; i < argc; ++i) {
@@ -353,6 +419,12 @@ int main(int argc, char** argv) {
       bind_option = argv[++i];
     } else if (arg.rfind("--bind=", 0) == 0) {
       bind_option = argv[i] + 7;
+    } else if (arg == "--data-dir" && i + 1 < argc) {
+      id_config.dir = argv[++i];
+      data_dir_given = true;
+    } else if (arg.rfind("--data-dir=", 0) == 0) {
+      id_config.dir = arg.substr(11);
+      data_dir_given = true;
     } else if (arg == "--transfer-hold-hours" && i + 1 < argc) {
       id_config.transfer_hold_sec = int64_t(std::atof(argv[++i]) * 3600);
     } else if (arg == "--expire-days" && i + 1 < argc) {
@@ -373,11 +445,25 @@ int main(int argc, char** argv) {
       }
       http_per_ip = static_cast<size_t>(n);
     } else {
-      std::printf("usage: larecomp_master_server [--port %u] [--bind <ip>] [--transfer-hold-hours 168] "
+      std::printf("usage: larecomp_master_server [--port %u] [--bind <ip>] [--data-dir <dir>] [--transfer-hold-hours 168] "
                   "[--expire-days 90] [--http-per-ip 16] [--log-full-addresses]\n",
                   unsigned(br::kMasterPort));
       std::printf("Client addresses are masked by default; --log-full-addresses enables full logging.\n");
       return (arg == "--help" || arg == "-h") ? 0 : 2;
+    }
+  }
+  if (data_dir_given && id_config.dir.empty()) {
+    Log("--data-dir needs a directory");
+    return 2;
+  }
+  if (!id_config.dir.empty() && id_config.dir.back() != '/' && id_config.dir.back() != '\\')
+    id_config.dir += '/';
+  {
+    std::error_code ec;
+    if (!id_config.dir.empty()) std::filesystem::create_directories(id_config.dir, ec);
+    if (ec) {
+      Log("cannot create data directory " + id_config.dir + ": " + ec.message());
+      return 1;
     }
   }
   larecomp::online::BindAddress bind_to;
@@ -398,6 +484,7 @@ int main(int argc, char** argv) {
   }
   const std::string master_pub =
       larecomp::identity::ToHex(registry.public_key(), sizeof(registry.public_key()));
+  const int64_t started = static_cast<int64_t>(std::time(nullptr));
   std::signal(SIGINT, OnSignal);
   std::signal(SIGTERM, OnSignal);
 
@@ -408,20 +495,54 @@ int main(int argc, char** argv) {
     return 1;
   }
 #endif
-  g_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-  sockaddr_in a{};
-  a.sin_family = AF_INET;
-  a.sin_port = htons(port);
-  a.sin_addr.s_addr = htonl(bind_to.host_order);
-  if (g_sock == INVALID_SOCKET || bind(g_sock, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0) {
+  larecomp::online::ActivatedSocket activated_tcp = larecomp::online::kNoActivatedSocket;
+  const larecomp::online::ActivatedSockets inherited = larecomp::online::InheritedListenSockets();
+  if (inherited.requested) {
+    if (!inherited.error.empty()) {
+      Log("socket activation: " + inherited.error);
+      return 1;
+    }
+    bool have_udp = false;
+    bool have_tcp = false;
+    for (const auto s : inherited.sockets) {
+      int type = 0;
+      socklen_t type_len = sizeof(type);
+      if (getsockopt(s, SOL_SOCKET, SO_TYPE, reinterpret_cast<char*>(&type), &type_len) != 0) {
+        Log("socket activation: cannot inspect an inherited socket");
+        return 1;
+      }
+      if (type == SOCK_DGRAM && !have_udp) {
+        g_sock = s;
+        have_udp = true;
+      } else if (type == SOCK_STREAM && !have_tcp) {
+        activated_tcp = s;
+        have_tcp = true;
+      } else {
+        Log("socket activation: unexpected inherited socket type");
+        return 1;
+      }
+    }
+    if (!have_udp || !have_tcp) {
+      Log("socket activation: expected one UDP and one TCP socket");
+      return 1;
+    }
+    Log("socket activation: using inherited UDP and TCP sockets");
+  } else {
+    g_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    a.sin_addr.s_addr = htonl(bind_to.host_order);
+    if (g_sock == INVALID_SOCKET || bind(g_sock, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0) {
 #if defined(_WIN32)
-    const int socket_error = WSAGetLastError();
+      const int socket_error = WSAGetLastError();
 #else
-    const int socket_error = errno;
+      const int socket_error = errno;
 #endif
-    Log("cannot bind UDP " + bind_to.text + ":" + std::to_string(port) +
-        " (error " + std::to_string(socket_error) + ")");
-    return 1;
+      Log("cannot bind UDP " + bind_to.text + ":" + std::to_string(port) +
+          " (error " + std::to_string(socket_error) + ")");
+      return 1;
+    }
   }
 #if defined(_WIN32)
   {
@@ -432,8 +553,16 @@ int main(int argc, char** argv) {
     WSAIoctl(g_sock, SIO_UDP_CONNRESET, &off, sizeof(off), nullptr, 0, &ret, nullptr, nullptr);
   }
 #endif
-  Log("master server: announces on UDP " + std::to_string(port) + ", list on http://<this host>:" +
-      std::to_string(port) + "/servers");
+  uint16_t bound_port = port;
+  {
+    sockaddr_in bound{};
+    socklen_t bound_len = sizeof(bound);
+    if (getsockname(g_sock, reinterpret_cast<sockaddr*>(&bound), &bound_len) == 0)
+      bound_port = ntohs(bound.sin_port);
+  }
+  Log(std::string("master server ") + larecomp::online::kServerVersion +
+      ": announces on UDP " + std::to_string(bound_port) + ", list on http://<this host>:" +
+      std::to_string(bound_port) + "/servers");
   Log("bind: " + bind_to.text + (bind_to.any ? " (every interface)" : bind_to.loopback ? " (this machine only)" : "") +
       ", from " + bind_to.source);
   Log("nick registry: " + std::to_string(registry.size()) +
@@ -444,42 +573,14 @@ int main(int argc, char** argv) {
   std::thread resolver(ResolveLoop);
 
   std::string error;
-  const bool served = rmr::net::Serve(
-      port,
-      [&](const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res) {
-        std::string path = req.path;
-        if (const size_t q = path.find('?'); q != std::string::npos) path.resize(q);
-        std::string body;
-        res.content_type = "text/plain; charset=utf-8";
-        if (path == larecomp::identity::kMasterPath && req.method == "POST") {
-          const std::string peer_ip = req.peer.substr(0, req.peer.rfind(':'));
-          body = registry.Handle(std::string(req.body.begin(), req.body.end()), peer_ip);
-          res.body.assign(body.begin(), body.end());
-          return;
-        }
-        if (path == larecomp::identity::kMasterKeyPath && req.method == "GET") {
-          body = master_pub + "\n";
-          res.body.assign(body.begin(), body.end());
-          return;
-        }
-        std::lock_guard<std::mutex> lk(g_mtx);
-        if (path == "/servers" && (req.method == "GET" || req.method == "POST")) {
-          for (const auto& kv : g_listed) body += kv.first + "\n";
-        } else if (path == "/" && req.method == "GET") {
-          body = "larecomp master server: " + std::to_string(g_listed.size()) + " relay(s) listed, " +
-                 std::to_string(registry.size()) + " nick(s) registered\nidentity_master_key = " +
-                 master_pub + "\n\n";
-          for (const auto& kv : g_listed)
-            body += kv.first + "  \"" + kv.second.name + "\"  players " +
-                    std::to_string(kv.second.players) + "  rooms " + std::to_string(kv.second.rooms) + "\n";
-        } else {
-          res.status = 404;
-          body = "not found\n";
-        }
-        res.body.assign(body.begin(), body.end());
-      },
-      g_stop, &error, bind_to.host_order, http_per_ip);
-  if (!served) Log("cannot serve HTTP on TCP " + std::to_string(port) + ": " + error);
+  auto handler = [&](const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res) {
+    HandleMasterHttp(req, res, registry, master_pub, started);
+  };
+  const bool served = activated_tcp != larecomp::online::kNoActivatedSocket
+      ? rmr::net::ServeOnSocket(static_cast<std::intptr_t>(activated_tcp), handler, g_stop,
+                                &error, http_per_ip)
+      : rmr::net::Serve(port, handler, g_stop, &error, bind_to.host_order, http_per_ip);
+  if (!served) Log("cannot serve HTTP on TCP " + std::to_string(bound_port) + ": " + error);
   g_stop.store(true);
   g_resolve_cv.notify_all();
   udp.join();
