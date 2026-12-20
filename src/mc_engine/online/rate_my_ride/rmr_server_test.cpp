@@ -153,12 +153,11 @@ std::string ReadPaced(sock_t s, int chunk, int pause_ms, int seconds) {
                                  static_cast<unsigned long long>(raw.size()) * 1000000ull / rate);
     const auto now = std::chrono::steady_clock::now();
     if (now < due) {
-      auto wait = std::chrono::duration_cast<std::chrono::milliseconds>(due - now);
-      if (wait > std::chrono::milliseconds(10)) wait = std::chrono::milliseconds(10);
+      const auto wait = std::chrono::duration_cast<std::chrono::milliseconds>(due - now);
       if (wait.count() > 0) std::this_thread::sleep_for(wait);
       continue;
     }
-    if (!ReadableWithin(s, 10)) continue;
+    if (!ReadableWithin(s, 50)) continue;
     char buf[4096];
     const int n = recv(s, buf, sizeof(buf), 0);
     if (n <= 0) break;
@@ -778,6 +777,15 @@ int main() {
           Check(sent && CompletePhoto(raw, photo.size()),
                 "a stalled reader finishes a full photo after the rate grace");
           if (stalled != kBad) CloseSock(stalled);
+        }
+        {
+          sock_t patient = OpenTcp(response_port, 0x7f00000a, 4096);
+          const bool sent = patient != kBad && SendAll(patient, download_request());
+          if (sent) std::this_thread::sleep_for(std::chrono::milliseconds(2900));
+          const std::string raw = sent ? ReadPaced(patient, 512, 25, 15) : std::string();
+          Check(sent && CompletePhoto(raw, photo.size()),
+                "a reader at about 25 KB/s receives a full photo");
+          if (patient != kBad) CloseSock(patient);
         }
         {
           std::vector<sock_t> readers;
