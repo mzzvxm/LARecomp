@@ -445,6 +445,18 @@ int main(int argc, char** argv) {
               error.find("rmr.db (") == std::string::npos && error.find(") or ") == std::string::npos,
           "failed .bak-only import names only the existing backed-up file");
   }
+  {
+    const fs::path orphan_download = root / "orphan_download";
+    fs::create_directories(orphan_download / "files", ec);
+    std::ofstream(orphan_download / "files" / "52ABCDEF.car", std::ios::binary) << "orphan";
+    rmr::Store store(orphan_download);
+    Check(store.Open(&error), "open store for orphan file download check");
+    rmr::Request download;
+    download.op = rmr::Op::kDownload;
+    download.file_id = 0x52ABCDEF;
+    Check(store.Handle(download).err == rmr::kFileNotFound,
+          "a file without a record cannot be downloaded");
+  }
 
   // -- stale rmr.sqlite3 beside changed legacy data refuses to start --------
   const fs::path changed_legacy = root / "changed_legacy";
@@ -468,6 +480,95 @@ int main(int argc, char** argv) {
               error.find("import again") != std::string::npos &&
               error.find("keep the SQLite data") != std::string::npos,
           "changed rmr.db beside a stale rmr.sqlite3 refuses with both files and both ways out");
+  }
+  {
+    const fs::path same_size = root / "same_size_change";
+    fs::copy(FixtureDir() / "primary", same_size, fs::copy_options::recursive, ec);
+    {
+      rmr::Store first(same_size);
+      Check(first.Open(&error), "open primary fixture before same-size change");
+    }
+    const auto bytes = FileBytes(same_size / "rmr.db");
+    std::string changed = bytes;
+    changed[bytes.size() / 2] = static_cast<char>(changed[bytes.size() / 2] ^ 0x01);
+    std::ofstream(same_size / "rmr.db", std::ios::binary | std::ios::trunc) << changed;
+    rmr::Store stale(same_size);
+    Check(!stale.Open(&error) && error.find("move rmr.sqlite3 aside") != std::string::npos &&
+              error.find("move rmr.db aside") != std::string::npos,
+          "same-size content change in rmr.db refuses the stale SQLite database");
+  }
+  {
+    const fs::path backup_changed = root / "backup_changed";
+    fs::copy(FixtureDir() / "primary", backup_changed, fs::copy_options::recursive, ec);
+    fs::copy_file(backup_changed / "rmr.db", backup_changed / "rmr.db.bak", ec);
+    {
+      rmr::Store first(backup_changed);
+      Check(first.Open(&error), "open fixture with rmr.db and rmr.db.bak before backup change");
+    }
+    std::ofstream(backup_changed / "rmr.db.bak", std::ios::app) << "changed";
+    rmr::Store stale(backup_changed);
+    Check(!stale.Open(&error) && error.find("legacy rmr.db.bak") != std::string::npos &&
+              error.find("move rmr.db.bak aside") != std::string::npos &&
+              error.find("move rmr.db aside") == std::string::npos,
+          "changed rmr.db.bak with unchanged rmr.db refuses and names the backup in its exit");
+  }
+  {
+    const fs::path swept = root / "old_server_sweep";
+    fs::copy(FixtureDir() / "primary", swept, fs::copy_options::recursive, ec);
+    uint32_t new_file = 0;
+    {
+      rmr::Store store(swept);
+      Check(store.Open(&error), "open imported store before old-server sweep");
+      const auto reply = store.Handle(UploadRequest(77, "NewRider", {7, 7, 7}));
+      Check(reply.err == rmr::kOk && reply.records.size() == 1 &&
+                reply.records[0].file_count == 1,
+            "upload a new SQLite ride before the old-server sweep");
+      if (!reply.records.empty()) new_file = reply.records[0].file_ids[0];
+    }
+    char name[32];
+    std::snprintf(name, sizeof(name), "%08X.car", new_file);
+    fs::create_directories(swept / "files.orphan", ec);
+    fs::rename(swept / "files" / name, swept / "files.orphan" / name, ec);
+    Check(ec == std::error_code{} && fs::exists(swept / "files.orphan" / name) &&
+              !fs::exists(swept / "files" / name),
+          "simulate the old server startup sweep into files.orphan");
+    rmr::Store reopened(swept);
+    rmr::Request download;
+    download.op = rmr::Op::kDownload;
+    download.file_id = new_file;
+    Check(reopened.Open(&error) && reopened.record_count() == 3,
+          "SQLite open after old-server sweep passes the legacy guard");
+    Check(fs::exists(swept / "files" / name) && !fs::exists(swept / "files.orphan" / name),
+          "SQLite open restores a swept record file from files.orphan");
+    Check(reopened.Handle(download).data == std::vector<uint8_t>({7, 7, 7}),
+          "restored file after old-server sweep downloads again");
+  }
+  {
+    const fs::path unknown_rating = root / "unknown_rating";
+    fs::create_directories(unknown_rating / "files", ec);
+    {
+      rmr::Writer w;
+      w.U32(0x44524D52); w.U32(1); w.U32(2); w.U32(2); w.U32(1);
+      rmr::Record r;
+      r.id = rmr::kIdTag | 1; r.owner = 123; r.gamertag = "Valid";
+      r.num_ratings = 1; r.average = 8.0f; r.created = 1; r.updated = 2;
+      rmr::WriteRecord(w, r);
+      w.U32(2);
+      const uint32_t missing_id = rmr::kIdTag | 999;
+      w.U32(missing_id); w.U32(1); w.U64(55); w.U8(9);
+      w.U32(r.id); w.U32(1); w.U64(66); w.U8(8);
+      std::ofstream file(unknown_rating / "rmr.db", std::ios::binary);
+      file.write(reinterpret_cast<const char*>(w.buffer().data()),
+                 static_cast<std::streamsize>(w.buffer().size()));
+    }
+    rmr::Store store(unknown_rating);
+    Check(store.Open(&error) && store.record_count() == 1 &&
+              Scalar(unknown_rating, "SELECT COUNT(*) FROM ratings;") == 1,
+          "legacy rating for an unknown record id is skipped at import");
+    Check(ScalarBind(unknown_rating,
+                     "SELECT value FROM ratings WHERE record_id = ?;",
+                     rmr::kIdTag | 1) == 8,
+          "valid rating survives with the unknown-record rating skipped");
   }
   const fs::path backup_then_primary = root / "backup_then_primary";
   fs::copy(FixtureDir() / "backup_only", backup_then_primary, fs::copy_options::recursive, ec);

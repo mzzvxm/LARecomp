@@ -112,6 +112,7 @@ class Store {
                         std::string* error);
   bool LoadSqlite(std::string* error);
   bool CheckLegacyUnchanged(std::string* error);
+  bool RestoreOrphanedRecordFiles(std::string* error);
 
   Response Upload(const Request& req, uint64_t requester, std::string& log);
   Response Overwrite(const Request& req, uint64_t requester, Record& r, std::string& log);
