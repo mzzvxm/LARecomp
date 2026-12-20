@@ -58,11 +58,16 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <format>
 #include <mutex>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "hooks_internal.h"
 #include "settings/immortal.h"
+#include "larecomp_log.h"
+#include "vinyl_trace.h"
 
 REX_EXTERN(__imp__rex_sub_8236F910);  // the recompiled regen step
 REX_EXTERN(__imp__rex_sub_8236D0A0);  // shape library: zero every reference count
@@ -267,6 +272,27 @@ void SyncPrefetch(uint8_t* base, uint32_t wa) {
         WriteGuestU32(base, a, ReadGuestU32(base, a) + 1);
         g_pf.held.push_back(shape);
     }
+    if (larecomp::vinyl_trace::Enabled()) {
+        static std::vector<uint16_t> last_held, last_desired;
+        static int32_t last_want = -1;
+        static bool last_gave_up = false;
+        if (last_held != g_pf.held || last_desired != desired || last_want != want ||
+            last_gave_up != g_pf.given_up) {
+            last_held = g_pf.held;
+            last_desired = desired;
+            last_want = want;
+            last_gave_up = g_pf.given_up;
+            std::string h, d;
+            for (uint16_t s : g_pf.held) h += (h.empty() ? "" : ",") + std::to_string(s);
+            for (uint16_t s : desired) d += (d.empty() ? "" : ",") + std::to_string(s);
+            LARECOMP_APP_INFO(
+                "[vinyl] f={} t={} prefetch wa={:#010x} paint={:#010x} cur=({},{}) want={} "
+                "given_up={} held=[{}] desired=[{}]",
+                larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                larecomp::vinyl_trace::NowMs(), wa, paint, cur_s, cur_i, want, g_pf.given_up, h,
+                d);
+        }
+    }
 }
 
 }  // namespace
@@ -276,16 +302,47 @@ extern "C" REX_FUNC(rex_sub_8236F910) {
     const uint32_t wa = ctx.r3.u32;
     const auto lr = ctx.lr;
     const uint32_t sp = ctx.r1.u32;
+    const bool trace = larecomp::vinyl_trace::Enabled();
+    const bool running = trace && RegenRunning(base, wa);
+    auto cur_state = [&]() {
+        return std::pair<int32_t, int32_t>{int32_t(ReadGuestU32(base, wa + kWaSurface)),
+                                           int32_t(ReadGuestU32(base, wa + kWaLayer))};
+    };
+    const auto before0 = running ? cur_state() : std::pair<int32_t, int32_t>{-1, -1};
+    const uint32_t paint0 = running ? ReadGuestU32(base, wa + kWaPaint) : 0;
     __imp__rex_sub_8236F910(ctx, base);
     SyncPrefetch(base, wa);
+    int32_t steps = 1;
+    if (running) {
+        const auto after0 = cur_state();
+        LARECOMP_APP_INFO(
+            "[vinyl] f={} t={} f910 step={} wa={:#010x} paint={:#010x} pre=({},{}) post=({},{}) "
+            "busy={} comp={}",
+            larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+            larecomp::vinyl_trace::NowMs(), steps, wa, paint0, before0.first, before0.second,
+            after0.first, after0.second, ReadGuestU8(base, wa + kWaBusy),
+            ReadGuestU8(base, wa + 1696));
+    }
 
     const int32_t budget = larecomp::settings::vinyl_layers_per_frame.Get();
     for (int32_t n = 1; n < budget && NextLayerDrawable(base, wa); ++n) {
+        const auto pre = trace ? cur_state() : std::pair<int32_t, int32_t>{-1, -1};
         ctx.r1.u32 = sp;
         ctx.lr = lr;
         ctx.r3.u64 = wa;
         __imp__rex_sub_8236F910(ctx, base);
         SyncPrefetch(base, wa);
+        ++steps;
+        if (trace) {
+            const auto post = cur_state();
+            LARECOMP_APP_INFO(
+                "[vinyl] f={} t={} f910 step={} wa={:#010x} paint={:#010x} pre=({},{}) "
+                "post=({},{}) busy={} comp={}",
+                larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                larecomp::vinyl_trace::NowMs(), steps, wa, paint0, pre.first, pre.second,
+                post.first, post.second, ReadGuestU8(base, wa + kWaBusy),
+                ReadGuestU8(base, wa + 1696));
+        }
     }
 }
 
