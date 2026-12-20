@@ -38,10 +38,9 @@
 // also leave the game's own instructions in the order the compiler gave them: the compiled-code identity check keeps its in-order match.) They depend on the host filling
 // GBufferConstants::view_ray and camera_to_world. With zero inputs, GbRt1Encode writes "no data".
 //
-// WHAT IS LEFT OUT (kGBufferDayLeftOut, 27 shaders; the reasons are in the table): the nine `...Env` shaders (they draw the environment map's views, never the main view's colour),
-// water (4: blended, and no vertex normal), windows, glass and decals (13: blended draws are masked by the host, Why::kMaskedBlended, so a variant would never draw), and a test shader.
-// Move a blended family from the exclusion list to the table if it draws opaque in a supported pass.
-// Use the class debug view to check whether the family draws opaque.
+// WHAT IS LEFT OUT (kGBufferDayLeftOut, 17 shaders; the reasons are in the table): the nine `...Env` shaders (they draw the environment map's views, never the main view's colour),
+// the seven decal shaders (blended layers that leave the planes as they are) and a test shader. The blended water, window and glass panes are in the table as kMasked (their variants
+// write the "no data" code in every plane; the host selects them with the mode bits clear for a blended main-depth clear).
 //
 // THE VERTEX STAGE (feature 12, kFeatureGBufferVs): the three vertex shaders of the kVertexOrDerivative pixel shaders also write the normal to TEXCOORD15 (`tfetchR11G11B10(iNormal0)`
 // once more at the end, the props' rotated by gWorld like the game's own). It is a vertex-stage variant of the chain (variant_chain.h): its own pack entries (keys of vertex shaders) and
@@ -79,7 +78,8 @@ namespace larecomp::shaderpack {
 // Hand bumped: the edits, the table or the checks of the day pixel stage / of the vertex stage (a change to the first also bumps gbuffer.h's kGBufferVariantVersion, the second is its own stamp line).
 // 2: RT2 (the albedo and the lit weight: the third output, gbuffer_albedo.h); every pack stamped with 1 is built again.
 // 3: RT3 (the smoothness, the class and the flags: the fourth output, gbuffer_material_plane.h).
-inline constexpr uint32_t kGBufferDayVersion = 4;
+// 4: the blended water, window and glass rows (kMasked) for the host's blended main-depth clear.
+inline constexpr uint32_t kGBufferDayVersion = 5;
 inline constexpr uint32_t kGBufferVsVersion = 1;
 
 // The interpolant the vertex stage writes and the kVertexOrDerivative pixel shaders read: no pixel shader of the game reads TEXCOORD15 and no vertex shader of the families writes it.
@@ -104,7 +104,7 @@ struct GBufferDayLeftOut {
   std::string_view reason;
 };
 
-// ---- the table: 42 shaders edited -------------------------------------------------------------------------------------------------------------
+// ---- the table: 52 shaders edited (the blended water, window and glass panes are kMasked) --------------------------------------------------------
 inline constexpr GBufferDayShader kGBufferDayShaders[] = {
     // the city's lit shaders: the vertex normal is TEXCOORD0, 1 or 2
     {"xCityDefault__PSCityDefault", GBufferDaySource::kInterpolant, 0, "city default"},
@@ -153,15 +153,23 @@ inline constexpr GBufferDayShader kGBufferDayShaders[] = {
     // cards: no normal
     {"xCityBillboard__PSCityBillboard", GBufferDaySource::kMasked, 0, "impostors, billboards"},
     {"xPropFoliageImpostor__PSPropFoliage", GBufferDaySource::kMasked, 0, "impostors, billboards"},
+    // blended panes: their variants write "no data" in every plane (the host clears with them for blended main-depth draws)
+    {"xCityWindowDirt__PSCityWindowDirt", GBufferDaySource::kMasked, 0, "glass windows"},
+    {"xCityWindowLower__PSCityWindowLower", GBufferDaySource::kMasked, 0, "glass windows"},
+    {"xCityWindowUpper__PSCityWindowUpper", GBufferDaySource::kMasked, 0, "glass windows"},
+    {"xCityWindowLOD__PSCityWindowLOD", GBufferDaySource::kMasked, 0, "glass windows"},
+    {"xCityLampGlassTint__PSLowerWindow", GBufferDaySource::kMasked, 0, "glass windows"},
+    {"xPropGlass__PSPropGlass", GBufferDaySource::kMasked, 0, "glass"},
+    {"xCityOceanWater__PSCityOceanWater", GBufferDaySource::kMasked, 0, "water"},
+    {"xCityOceanWaterLOD__PSCityOceanWater", GBufferDaySource::kMasked, 0, "water"},
+    {"xCityOceanShore__PSCityOceanShore", GBufferDaySource::kMasked, 0, "water"},
+    {"xCityPondWater__PSCityPondWater", GBufferDaySource::kMasked, 0, "water"},
 };
 inline constexpr size_t kGBufferDayShaderCount = sizeof(kGBufferDayShaders) / sizeof(kGBufferDayShaders[0]);
 
 // ---- the day shaders that are left out, with the reason ---------------------------------------------------------------------------------------
 inline constexpr std::string_view kReasonEnv = "draws the environment map's views, never the main view's colour: the sidecar is not attached there";
-inline constexpr std::string_view kReasonWater = "water: blended, no vertex normal; the reflections' phase gives it its own treatment";
-inline constexpr std::string_view kReasonWindow = "glass window: a blended draw, never attached (Why::kMaskedBlended)";
-inline constexpr std::string_view kReasonDecal = "decal layer: a blended draw, never attached (Why::kMaskedBlended)";
-inline constexpr std::string_view kReasonGlass = "glass: a blended draw, never attached (Why::kMaskedBlended)";
+inline constexpr std::string_view kReasonDecal = "decal layer: a blended draw, carried only to clear or mask the planes (Why::kBlendedCleared / Why::kMaskedBlended), no variant";
 inline constexpr std::string_view kReasonTest = "a test shader of the game's tools, not in a retail frame";
 inline constexpr GBufferDayLeftOut kGBufferDayLeftOut[] = {
     {"xCityGrime__PSCityGrimeEnv", kReasonEnv},
@@ -173,15 +181,6 @@ inline constexpr GBufferDayLeftOut kGBufferDayLeftOut[] = {
     {"xCityLOD__PSCityLODEnv", kReasonEnv},
     {"xCityGrimeTint__PSCityGrimeTintEnv", kReasonEnv},
     {"xCityBumpSpec__PSCityBumpSpecEnv", kReasonEnv},
-    {"xCityOceanWater__PSCityOceanWater", kReasonWater},
-    {"xCityOceanWaterLOD__PSCityOceanWater", kReasonWater},
-    {"xCityOceanShore__PSCityOceanShore", kReasonWater},
-    {"xCityPondWater__PSCityPondWater", kReasonWater},
-    {"xCityWindowDirt__PSCityWindowDirt", kReasonWindow},
-    {"xCityWindowLower__PSCityWindowLower", kReasonWindow},
-    {"xCityWindowUpper__PSCityWindowUpper", kReasonWindow},
-    {"xCityWindowLOD__PSCityWindowLOD", kReasonWindow},
-    {"xCityLampGlassTint__PSLowerWindow", kReasonWindow},
     {"xCityDecal__PSCityDecal", kReasonDecal},
     {"xCityGrimeDecal__PSCityGrimeDecal", kReasonDecal},
     {"xCityGrimeTintDecal__PSCityGrimeTintDecal", kReasonDecal},
@@ -189,7 +188,6 @@ inline constexpr GBufferDayLeftOut kGBufferDayLeftOut[] = {
     {"xCityGroundGrimeDecal__PSCityGroundGrimeDecal", kReasonDecal},
     {"xCityTintBumpDecal__PSCityTintBumpDecal", kReasonDecal},
     {"xCityTintBumpDecal2__PSCityTintBumpDecal2", kReasonDecal},
-    {"xPropGlass__PSPropGlass", kReasonGlass},
     {"xTestFoliage__PS", kReasonTest},
 };
 inline constexpr size_t kGBufferDayLeftOutCount = sizeof(kGBufferDayLeftOut) / sizeof(kGBufferDayLeftOut[0]);
