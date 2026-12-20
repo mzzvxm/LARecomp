@@ -286,27 +286,51 @@ bool WaitDetailsQuery(socket_t target, int ms) {
 }
 
 uint16_t FreePortForBoth() {
+  int last_wsa = 0;
+  int last_errno = 0;
+  auto note_error = [&] {
+#if defined(_WIN32)
+    last_wsa = WSAGetLastError();
+#endif
+    last_errno = errno;
+  };
+  // Windows hands out ephemeral TCP ports sequentially and keeps separate
+  // exclusion ranges for TCP and UDP, so pick the UDP port first and check
+  // that TCP can bind the same port.
   for (int attempt = 0; attempt < 20; ++attempt) {
-    socket_t tcp = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (tcp == kBad) continue;
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(0x7f000001);
-    if (bind(tcp, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
-      CloseSock(tcp);
+    socket_t udp = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (udp == kBad) {
+      note_error();
+      continue;
+    }
+    if (bind(udp, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+      note_error();
+      CloseSock(udp);
       continue;
     }
     socklen_t len = sizeof(addr);
-    if (getsockname(tcp, reinterpret_cast<sockaddr*>(&addr), &len) != 0) {
-      CloseSock(tcp);
+    if (getsockname(udp, reinterpret_cast<sockaddr*>(&addr), &len) != 0) {
+      note_error();
+      CloseSock(udp);
       continue;
     }
-    socket_t udp = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    const bool ok = udp != kBad && bind(udp, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0;
-    CloseSock(udp);
+    socket_t tcp = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (tcp == kBad) {
+      note_error();
+      CloseSock(udp);
+      continue;
+    }
+    const bool ok = bind(tcp, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0;
+    if (!ok) note_error();
     CloseSock(tcp);
+    CloseSock(udp);
     if (ok) return ntohs(addr.sin_port);
   }
+  std::fprintf(stderr, "FreePortForBoth failed after 20 attempts (last WSA error %d, errno %d)\n",
+               last_wsa, last_errno);
   return 0;
 }
 
