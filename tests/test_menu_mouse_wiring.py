@@ -333,14 +333,14 @@ int main() {
     movie = ""; menu_up = false;
     MenuMouseTick(&dummy);
     larecomp::settings::input_test_camera_focus.value = true;
-    check(MenuGestureContext() != 0 && !MenuMouseCaptureFocus(false), "a waiting transition keeps the gesture without claiming capture focus");
+    check(MenuGestureContext() != 0 && MenuMouseCaptureFocus(false), "capture focus stays active across the first garage transition update");
     check(!larecomp::MenuMouseGarageCamera(), "a transition without a spin state does not claim the road camera");
     check(larecomp::MenuMouseDragging(), "first transition update keeps the active drag");
     rex::InputEvent gap{rex::InputEvent::Type::kMotion}; gap.x = 25; gap.y = 10;
     OnInput(gap);
     check(g_gestures.Dragging(), "garage drag survives the frame between movie and spin state");
     MenuMouseTick(&dummy);
-    check(MenuGestureContext() != 0 && larecomp::MenuMouseDragging(), "second transition update keeps the active drag");
+    check(MenuGestureContext() != 0 && larecomp::MenuMouseDragging() && MenuMouseCaptureFocus(false), "second transition update keeps drag and capture focus");
     larecomp::settings::input_test_camera_focus.value = false;
     garage_spin = true;
     check(GarageSpinInFront(&dummy), "active spin state identifies the garage car view");
