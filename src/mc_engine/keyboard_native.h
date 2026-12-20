@@ -103,6 +103,9 @@ namespace larecomp::keyboard {
 // PhoneScreenUp: the Sidekick phone is the current movie (it is the road's, not a menu: the driving keys work with it up).
 bool MenuScreenUp();
 bool PhoneScreenUp();
+// Any of kb_ui_up/down/left/right is held (the map's change-target keys): the map
+// mouse gives the selection back to the pad/keys while it is true. Any thread.
+bool MapNavigationKeyHeld();
 // The left or the right mouse button is held (the window's events; any thread): off the road that drag turns the mouse into the right stick
 // (mouse_look.h MenuDragAxes).
 bool MouseDragButtonHeld();
