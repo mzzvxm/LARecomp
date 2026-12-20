@@ -100,7 +100,7 @@ constexpr int kMaxListedPerSourceIp = 16;
 constexpr int kAnnouncesPerSourceIpPerMinute = 40;
 constexpr int64_t kProbeTimeoutMs = 3000;
 constexpr size_t kMaxPendingProbes = 4096;
-constexpr size_t kMaxIdentityRequestBytes = 4096;
+constexpr size_t kMaxIdentityRequestBytes = rmr::net::kMasterIdentityBodyBytes;
 
 std::atomic<bool> g_stop{false};
 bool g_log_full_addresses = false;

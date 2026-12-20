@@ -275,6 +275,36 @@ Reply HttpCall(uint16_t port, const std::string& method, const std::string& path
   return reply;
 }
 
+int HeaderOnlyStatus(uint16_t port, const std::string& method, const std::string& path,
+                     size_t content_length) {
+  sock_t s = OpenTcp(port);
+  if (s == kBad) return 0;
+  const std::string head = method + " " + path +
+                           " HTTP/1.1\r\nHost: localhost\r\nContent-Length: " +
+                           std::to_string(content_length) + "\r\n\r\n";
+  if (!SendAll(s, head)) {
+    CloseSock(s);
+    return 0;
+  }
+  std::string raw;
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  while (raw.find("\r\n\r\n") == std::string::npos &&
+         std::chrono::steady_clock::now() < deadline) {
+    fd_set rd;
+    FD_ZERO(&rd);
+    FD_SET(s, &rd);
+    timeval tv{0, 100000};
+    if (select(static_cast<int>(s) + 1, &rd, nullptr, nullptr, &tv) <= 0) continue;
+    char buf[512];
+    const int n = recv(s, buf, sizeof(buf), 0);
+    if (n <= 0) break;
+    raw.append(buf, static_cast<size_t>(n));
+  }
+  CloseSock(s);
+  const size_t sp = raw.find(' ');
+  return sp == std::string::npos ? 0 : std::atoi(raw.c_str() + sp + 1);
+}
+
 bool WaitFor(const std::atomic<int>& result, uint16_t port, const std::string& path,
              Reply* out = nullptr, int seconds = 8) {
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
@@ -559,9 +589,40 @@ int main() {
                              " HTTP/1.1\r\nHost: localhost\r\nContent-Length: 500000\r\n\r\n";
     const bool sent = oversize != kBad && SendAll(oversize, head);
     const std::string reply = sent ? ReadTcp(oversize, 3) : std::string();
-    Check(sent && reply.find(" 400 ") != std::string::npos,
+    Check(sent && reply.find(" 413 ") != std::string::npos,
           "Rate My Ride rejects a body above its upload request cap");
     if (oversize != kBad) CloseSock(oversize);
+  }
+  Check(HeaderOnlyStatus(port, "POST", rmr::kHttpPath, rmr::kMaxServerRequestBytes + 1) == 413 &&
+            HeaderOnlyStatus(port, "POST", lb::kHttpPath, rmr::net::kLeaderboardBodyBytes + 1) == 413,
+        "Rate My Ride rejects bodies above the upload and leaderboard route caps before reading them");
+  {
+    rmr::Request full;
+    full.op = rmr::Op::kUpload;
+    full.token.fill(0x5A);
+    full.gamertag = "FullSizeDriver1";
+    std::vector<uint8_t> car(rmr::kMaxCarBytes, 0x42);
+    std::vector<uint8_t> photo1(rmr::kMaxPhotoBytes, 0);
+    std::vector<uint8_t> photo2(rmr::kMaxPhotoBytes, 0);
+    photo1[0] = 0xFF;
+    photo1[1] = 0xD8;
+    photo2[0] = 0xFF;
+    photo2[1] = 0xD8;
+    full.files = {car, photo1, photo2};
+    full.userdata.assign(rmr::kUserDataMax, 1);
+    const std::vector<uint8_t> encoded = rmr::EncodeRequest(full);
+    const Reply full_reply = HttpCall(port, "POST", rmr::kHttpPath, encoded);
+    rmr::Response full_ride;
+    Check(encoded.size() <= rmr::kMaxServerRequestBytes && full_reply.status == 200 &&
+              rmr::DecodeResponse(std::vector<uint8_t>(full_reply.body.begin(),
+                                                       full_reply.body.end()),
+                                  full_ride) &&
+              full_ride.err == rmr::kOk && full_ride.records.size() == 1 &&
+              full_ride.records[0].file_count == 3 &&
+              full_ride.records[0].file_sizes[0] == rmr::kMaxCarBytes &&
+              full_ride.records[0].file_sizes[1] == rmr::kMaxPhotoBytes &&
+              full_ride.records[0].file_sizes[2] == rmr::kMaxPhotoBytes,
+          "Rate My Ride accepts a full upload of the largest car and two largest photos");
   }
 
   // /status refuses a non-loopback peer.
@@ -671,7 +732,7 @@ int main() {
         "SIGTERM writes the leaderboards database back to disk");
   {
     rmr::Store reopened(data_dir);
-    Check(reopened.Open(&error) && reopened.record_count() == 1,
+    Check(reopened.Open(&error) && reopened.record_count() == 2,
           "ride survives a Rate My Ride restart after SIGTERM");
   }
 
