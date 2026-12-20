@@ -37,7 +37,7 @@ struct Key {
 inline std::atomic<bool> g_enabled{false};
 inline std::atomic<uint32_t> g_guest_frame{0};
 inline std::mutex g_mu;
-inline std::array<Key, 64> g_keys{};
+inline std::array<Key, 128> g_keys{};
 inline size_t g_key_count = 0;
 
 inline uint64_t NowMs() {
@@ -85,5 +85,9 @@ inline bool Matches(uint32_t base_page, uint32_t mip_page, uint16_t width, uint1
     }
     return false;
 }
+
+// Decodes a D3DTexture resource or wrapper from guest memory into a key.
+// Defined in vinyl.cpp, where the guest memory helpers live.
+bool ParseResourceKey(uint32_t obj, Key& out);
 
 }  // namespace larecomp::vinyl_trace

@@ -69,7 +69,7 @@ bool TraceVinylBind(const TextureKey& key, uint32_t frame, uint32_t signature) {
     uint32_t frame = 0;
   };
   static std::mutex mu;
-  static std::array<Entry, 16> entries{};
+  static std::array<Entry, 64> entries{};
   static size_t count = 0;
   std::lock_guard lock(mu);
   for (size_t i = 0; i < count; ++i) {
@@ -220,7 +220,8 @@ void RangesOfLayout(const TextureKey& key, const xe::GuestTextureLayout& layout,
 //
 //
 //
-void ArmTextureRanges(GuestMemory& memory, const uint32_t ranges[2][2]) {
+bool ArmTextureRanges(GuestMemory& memory, const uint32_t ranges[2][2]) {
+  bool ok = true;
   if (ranges[0][1] && ranges[1][1]) {
     const uint64_t first0 = ranges[0][0] >> 12;
     const uint64_t last0 = (uint64_t(ranges[0][0]) + ranges[0][1] - 1) >> 12;
@@ -229,15 +230,15 @@ void ArmTextureRanges(GuestMemory& memory, const uint32_t ranges[2][2]) {
     if (first1 <= last0 + 1 && first0 <= last1 + 1) {
       const uint64_t first = std::min(first0, first1);
       const uint64_t last = std::max(last0, last1);
-      memory.Arm(uint32_t(first << 12), uint32_t((last - first + 1) << 12));
-      return;
+      return memory.Arm(uint32_t(first << 12), uint32_t((last - first + 1) << 12));
     }
   }
   for (int i = 0; i < 2; ++i) {
     if (ranges[i][1]) {
-      memory.Arm(ranges[i][0], ranges[i][1]);
+      ok &= memory.Arm(ranges[i][0], ranges[i][1]);
     }
   }
+  return ok;
 }
 
 }  // namespace
@@ -637,6 +638,13 @@ void TextureCache::DrainInvalidations() {
         e->armed = false;
         ++stats_.invalidations;
         hit = true;
+        if (TraceVinylKey(e->key)) {
+          REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} write-notify key={} range={:#010x}+{} version={}",
+                      frame_,
+                      larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                      larecomp::vinyl_trace::NowMs(), e->key.Describe(), range.start, range.length,
+                      e->version);
+        }
       }
     });
   }
@@ -887,8 +895,11 @@ TextureCache::Binding TextureCache::Bind2D(const TextureFetch& fetch, Scale read
     }
   }
   if (TraceVinylKey(key)) {
-    const uint32_t sig = 0x30000000u | uint32_t(e->mode) | (e->uploaded_version == e->version ? 0x100u : 0u) |
-                         (e->uploaded_version == 0 ? 0x200u : 0u) | (e->replacement ? 0x400u : 0u);
+    const uint32_t sig = 0x30000000u ^ uint32_t(e->mode) |
+                         (e->uploaded_version == e->version ? 0x100u : 0u) |
+                         (e->uploaded_version == 0 ? 0x200u : 0u) |
+                         (e->replacement ? 0x400u : 0u) ^ (uint32_t(e->version) * 0x9E3779B1u) ^
+                         (uint32_t(e->uploaded_version) * 0x85EBCA6Bu);
     if (TraceVinylBind(key, frame_, sig)) {
       REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} bind-guest key={} mode={} version={} uploaded={} replacement={}",
                   frame_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
@@ -920,14 +931,27 @@ TextureCache::Binding TextureCache::Bind2D(const TextureFetch& fetch, Scale read
       } else {
         // Arm BEFORE reading: a write after it is then always seen.
         if (e->watchable && !e->armed) {
-          ArmTextureRanges(*memory_, e->ranges);
+          const bool ok = ArmTextureRanges(*memory_, e->ranges);
           e->armed = true;
+          if (TraceVinylKey(key)) {
+            REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} arm key={} ok={} ranges=[{:#010x}+{}, {:#010x}+{}]",
+                        frame_,
+                        larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                        larecomp::vinyl_trace::NowMs(), key.Describe(), ok, e->ranges[0][0],
+                        e->ranges[0][1], e->ranges[1][0], e->ranges[1][1]);
+          }
         }
         const uint64_t version = e->version;
         if (!Upload(*e, list, &why)) {
           return Fail(key, "decode failed", why);
         }
         e->uploaded_version = version;
+        if (TraceVinylKey(key)) {
+          REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} upload key={} version={} mode={}",
+                      frame_,
+                      larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                      larecomp::vinyl_trace::NowMs(), key.Describe(), version, uint32_t(e->mode));
+        }
       }
     } else if (first_use_in_frame) {
       e->changed_streak = 0;
@@ -1693,6 +1717,12 @@ void TextureCache::EvictSome() {
       e.prefetch.reset();
     }
     if (e.last_frame + kEvictFrames < frame_) {
+      if (TraceVinylKey(e.key)) {
+        REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} evict-guest key={} last_frame={}",
+                    frame_,
+                    larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                    larecomp::vinyl_trace::NowMs(), e.key.Describe(), e.last_frame);
+      }
       Destroy(e, false);
       ++stats_.evicted;
       any = true;

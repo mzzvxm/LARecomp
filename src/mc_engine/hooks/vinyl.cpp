@@ -210,10 +210,12 @@ static uint32_t TraceToPhysical(uint32_t address) {
 // The fetch constant of a texture resource (or a wrapper whose +0x1C points at
 // one), decoded the same way the renderer's ReadTextureFetch does.
 static bool TraceTextureKey(uint32_t obj, larecomp::vinyl_trace::Key& out, std::string* raw) {
-    if (obj < 0x10000u || obj >= 0xFFFF0000u) return false;
+    auto in_guest = [](uint32_t at) { return at >= 0x80000000u && at <= 0xFFFFFFE0u; };
+    if (!in_guest(obj)) return false;
     auto* mem = larecomp::guest::AddressSpace();
     if (!mem) return false;
     auto parse = [&](uint32_t at) -> bool {
+        if (!in_guest(at)) return false;
         const uint8_t* h = mem->TranslateVirtual<const uint8_t*>(at + 28);
         if (!h) return false;
         uint32_t dw[6];
@@ -245,8 +247,16 @@ static bool TraceTextureKey(uint32_t obj, larecomp::vinyl_trace::Key& out, std::
         return out.valid();
     };
     if (parse(obj)) return true;
-    return parse(TraceU32(obj + 0x1C)) || parse(TraceU32(obj + 0x20));
+    const uint32_t a = TraceU32(obj + 0x1C);
+    const uint32_t b = TraceU32(obj + 0x20);
+    return (in_guest(a) && parse(a)) || (in_guest(b) && parse(b));
 }
+
+namespace larecomp::vinyl_trace {
+bool ParseResourceKey(uint32_t obj, Key& out) {
+    return TraceTextureKey(obj, out, nullptr);
+}
+}  // namespace larecomp::vinyl_trace
 
 static void TraceRegisterTexture(uint32_t obj) {
     if (!larecomp::vinyl_trace::Enabled()) return;
@@ -260,14 +270,16 @@ static void TraceWorkState(uint32_t wa, const char* why) {
     LARECOMP_APP_INFO(
         "[vinyl] f={} t={} state({}) wa={:#010x} wa.paint={:#010x} wa.tex={:#010x} busy={} "
         "comp={} tear={} partial={} p249={} surf={} idx={} slotTex={:#010x} slotFlag={} "
-        "rt=({:#010x},{:#010x},{:#010x}) car={:#010x} car.paint={:#010x} car.tex={:#010x} "
+        "rt=({:#010x},{:#010x},{:#010x}) pairs=({:#010x},{:#010x},{:#010x},{:#010x}) "
+        "car={:#010x} car.paint={:#010x} car.tex={:#010x} "
         "flags=({},{},{},{},{},{},{},{})",
         larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
         larecomp::vinyl_trace::NowMs(), why, wa, TraceU32(wa + 244), TraceU32(wa + 256),
         TraceU8(wa + 248), TraceU8(wa + 1696), TraceU8(wa + 252), TraceU8(wa + 254),
         TraceU8(wa + 249), int32_t(TraceU32(wa + 220)), int32_t(TraceU32(wa + 224)),
         TraceU32(wa + 8), TraceU8(wa + 12), TraceU32(wa + 340), TraceU32(wa + 344),
-        TraceU32(wa + 348), car, car ? TraceU32(car + 20) : 0, car ? TraceU32(car + 1016) : 0,
+        TraceU32(wa + 348), TraceU32(wa + 0), TraceU32(wa + 4), TraceU32(wa + 8),
+        TraceU32(wa + 16), car, car ? TraceU32(car + 20) : 0, car ? TraceU32(car + 1016) : 0,
         TraceU8(car + 604), TraceU8(car + 605), TraceU8(car + 606), TraceU8(car + 607),
         TraceU8(car + 608), TraceU8(car + 6486), TraceU8(car + 611), TraceU8(car + 612));
 }
@@ -275,14 +287,31 @@ static void TraceWorkState(uint32_t wa, const char* why) {
 static void TickVinylTrace(uint32_t wa) {
     larecomp::vinyl_trace::g_guest_frame.fetch_add(1, std::memory_order_relaxed);
     if (!larecomp::vinyl_trace::Enabled() || !wa) return;
-    for (uint32_t off : {256u, 340u, 344u, 348u, 352u}) TraceRegisterTexture(TraceU32(wa + off));
-    static uint32_t last[16] = {};
-    uint32_t now[16] = {TraceU32(wa + 244), TraceU32(wa + 256), TraceU8(wa + 248),
+    static uint32_t key_seen[6] = {};
+    const uint32_t key_fields[6] = {wa + 0, wa + 4, wa + 8, wa + 16, wa + 20, wa + 256};
+    for (int i = 0; i < 6; ++i) {
+        const uint32_t ptr = TraceU32(key_fields[i]);
+        if (!ptr || ptr == key_seen[i]) continue;
+        key_seen[i] = ptr;
+        larecomp::vinyl_trace::Key key;
+        if (TraceTextureKey(ptr, key, nullptr)) {
+            larecomp::vinyl_trace::Register(key);
+            LARECOMP_APP_INFO(
+                "[vinyl] f={} t={} field(wa+{})={:#010x} key={}x{} fmt{} base{:08x} mip{:08x} L0-{} tiled={} end={} pack={}",
+                larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                larecomp::vinyl_trace::NowMs(), key_fields[i] - wa, ptr, key.width,
+                key.height, key.format, key.base_page << 12, key.mip_page << 12,
+                key.mip_max_level, key.tiled, key.endian, key.packed_mips);
+        }
+    }
+    static uint32_t last[24] = {};
+    uint32_t now[24] = {TraceU32(wa + 244), TraceU32(wa + 256), TraceU8(wa + 248),
                         TraceU8(wa + 1696), TraceU8(wa + 252), TraceU8(wa + 254),
                         TraceU8(wa + 249), TraceU32(wa + 220), TraceU32(wa + 224),
                         TraceU32(0x8288DCF8u + 604), TraceU32(0x8288DCF8u + 1016),
                         TraceU32(wa + 12), TraceU32(wa + 340), TraceU32(wa + 344),
-                        TraceU32(wa + 348), TraceU32(wa + 352)};
+                        TraceU32(wa + 348), TraceU32(wa + 352), TraceU32(wa + 0),
+                        TraceU32(wa + 4), TraceU32(wa + 8), TraceU32(wa + 16)};
     if (std::memcmp(last, now, sizeof(now)) != 0) {
         std::memcpy(last, now, sizeof(now));
         TraceWorkState(wa, "tick");
