@@ -1,0 +1,884 @@
+// Service checks for the relay: --data-dir, version, /status, SIGTERM, mods_dir,
+// loopback-only admin routes, persisted bans, safe config reload and exception
+// guards. Runs the relay in a thread on loopback ports with a temporary data
+// directory. No real server or network is contacted.
+#define main larecomp_relay_program_main
+#include "relay_server.cpp"
+#undef main
+#include "../test_log_capture.h"
+
+#include <cstdlib>
+#include <stdexcept>
+
+namespace {
+
+bool PortPairFree(uint16_t port) {
+  if (port == 0 || port >= 65535) return false;
+  socket_t u = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (u == INVALID_SOCKET) return false;
+  sockaddr_in a{};
+  a.sin_family = AF_INET;
+  a.sin_addr.s_addr = htonl(0x7f000001);
+  a.sin_port = htons(port);
+  bool ok = bind(u, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == 0;
+  LARECOMP_CLOSESOCK(u);
+  if (!ok) return false;
+  socket_t t = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (t == INVALID_SOCKET) return false;
+  int yes = 1;
+  setsockopt(t, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&yes), sizeof(yes));
+  sockaddr_in b{};
+  b.sin_family = AF_INET;
+  b.sin_addr.s_addr = htonl(0x7f000001);
+  b.sin_port = htons(static_cast<uint16_t>(port + 1));
+  ok = bind(t, reinterpret_cast<sockaddr*>(&b), sizeof(b)) == 0;
+  LARECOMP_CLOSESOCK(t);
+  return ok;
+}
+
+uint16_t PickPortPair() {
+  const uint32_t seed = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+  for (int i = 0; i < 400; ++i) {
+    const uint16_t port = static_cast<uint16_t>(20000 + ((seed + static_cast<uint32_t>(i) * 97) % 40000));
+    if (PortPairFree(port)) return port;
+  }
+  return 0;
+}
+
+bool HttpRequest(uint16_t port, const std::string& request, std::string* response) {
+  socket_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (s == INVALID_SOCKET) return false;
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(port);
+  addr.sin_addr.s_addr = htonl(0x7f000001);
+  if (connect(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+    LARECOMP_CLOSESOCK(s);
+    return false;
+  }
+  if (!http::Send(s, request.data(), request.size(), http::Clock::now() + std::chrono::seconds(2))) {
+    LARECOMP_CLOSESOCK(s);
+    return false;
+  }
+  char buf[4096];
+  const auto deadline = http::Clock::now() + std::chrono::seconds(3);
+  while (http::Ready(s, false, deadline)) {
+    const int n = recv(s, buf, sizeof(buf), 0);
+    if (n <= 0) break;
+    response->append(buf, static_cast<size_t>(n));
+  }
+  LARECOMP_CLOSESOCK(s);
+  return true;
+}
+
+std::string GetHttp(uint16_t port, const std::string& path) {
+  std::string response;
+  if (!HttpRequest(port, "GET " + path + " HTTP/1.1\r\nHost: localhost\r\n\r\n", &response)) return "";
+  return response;
+}
+
+std::string HttpBody(const std::string& response) {
+  const size_t sep = response.find("\r\n\r\n");
+  return sep == std::string::npos ? std::string() : response.substr(sep + 4);
+}
+
+bool WaitForStatus(uint16_t port, std::string* body) {
+  for (int i = 0; i < 150; ++i) {
+    const std::string response = GetHttp(port, "/status");
+    if (response.find(" 200 ") != std::string::npos) {
+      *body = HttpBody(response);
+      return true;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  return false;
+}
+
+bool WaitForBody(uint16_t port, const std::string& path, const std::string& fragment, std::string* body,
+                 int tries = 120) {
+  for (int i = 0; i < tries; ++i) {
+    const std::string response = GetHttp(port, path);
+    if (response.find(" 200 ") != std::string::npos) {
+      const std::string b = HttpBody(response);
+      if (b.find(fragment) != std::string::npos) {
+        if (body) *body = b;
+        return true;
+      }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(25));
+  }
+  return false;
+}
+
+bool HasIntField(const std::string& json, const char* key, long long* out = nullptr) {
+  const std::string needle = std::string("\"") + key + "\":";
+  const size_t at = json.find(needle);
+  if (at == std::string::npos) return false;
+  size_t p = at + needle.size();
+  if (p >= json.size()) return false;
+  long long value = 0;
+  bool digits = false;
+  while (p < json.size() && json[p] >= '0' && json[p] <= '9') {
+    value = value * 10 + (json[p] - '0');
+    digits = true;
+    ++p;
+  }
+  if (!digits) return false;
+  if (out) *out = value;
+  return true;
+}
+
+socket_t ServiceUdpClient() {
+  socket_t s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (s == INVALID_SOCKET) return INVALID_SOCKET;
+  sockaddr_in local{};
+  local.sin_family = AF_INET;
+  local.sin_addr.s_addr = htonl(0x7f000001);
+  local.sin_port = 0;
+  if (bind(s, reinterpret_cast<sockaddr*>(&local), sizeof(local)) != 0) {
+    LARECOMP_CLOSESOCK(s);
+    return INVALID_SOCKET;
+  }
+  return s;
+}
+
+bool ServiceDetails(uint16_t port, uint32_t token, larecomp::browser::DetailsMsg* out) {
+  socket_t s = ServiceUdpClient();
+  if (s == INVALID_SOCKET) return false;
+  larecomp::browser::DetailsMsg q{};
+  q.hdr.magic = larecomp::browser::kMagic;
+  q.hdr.version = larecomp::browser::kVersion;
+  q.hdr.type = larecomp::browser::kDetailsQuery;
+  q.token = token;
+  sockaddr_in dst{};
+  dst.sin_family = AF_INET;
+  dst.sin_addr.s_addr = htonl(0x7f000001);
+  dst.sin_port = htons(port);
+  bool ok = false;
+  if (sendto(s, reinterpret_cast<const char*>(&q), sizeof(q), 0,
+             reinterpret_cast<sockaddr*>(&dst), sizeof(dst)) == static_cast<int>(sizeof(q))) {
+    const auto deadline = http::Clock::now() + std::chrono::milliseconds(400);
+    while (http::Ready(s, false, deadline)) {
+      uint8_t buf[2048];
+      sockaddr_in from{};
+      socklen_t fl = sizeof(from);
+      const int n = recvfrom(s, reinterpret_cast<char*>(buf), sizeof(buf), 0,
+                             reinterpret_cast<sockaddr*>(&from), &fl);
+      if (n < static_cast<int>(sizeof(larecomp::browser::DetailsMsg))) continue;
+      const auto* h = reinterpret_cast<const larecomp::browser::Header*>(buf);
+      if (h->magic == larecomp::browser::kMagic && h->version == larecomp::browser::kVersion &&
+          h->type == larecomp::browser::kDetails) {
+        std::memcpy(out, buf, sizeof(*out));
+        if (out->token == token) {
+          ok = true;
+          break;
+        }
+      }
+    }
+  }
+  LARECOMP_CLOSESOCK(s);
+  return ok;
+}
+
+bool ServiceRegisterPeer(uint16_t port, uint64_t sid, const char* tag, uint32_t* out_vip,
+                         int timeout_ms, bool unregister) {
+  socket_t s = ServiceUdpClient();
+  if (s == INVALID_SOCKET) return false;
+  sockaddr_in dst{};
+  dst.sin_family = AF_INET;
+  dst.sin_addr.s_addr = htonl(0x7f000001);
+  dst.sin_port = htons(port);
+  RegisterMsg m{};
+  m.hdr.magic = kMagic;
+  m.hdr.version = kProtocolVersion;
+  m.hdr.type = static_cast<uint8_t>(MsgType::kRegister);
+  m.session.session_id = sid;
+  std::snprintf(m.session.gamertag, sizeof(m.session.gamertag), "%s", tag);
+  std::snprintf(m.session.name, sizeof(m.session.name), "Session %s", tag);
+  m.session.max_players = 4;
+  m.session.cur_players = 1;
+  bool ok = false;
+  if (sendto(s, reinterpret_cast<const char*>(&m), sizeof(m), 0,
+             reinterpret_cast<const sockaddr*>(&dst), sizeof(dst)) == static_cast<int>(sizeof(m))) {
+    const auto deadline = http::Clock::now() + std::chrono::milliseconds(timeout_ms);
+    while (http::Clock::now() < deadline) {
+      if (!http::Ready(s, false, (std::min)(deadline, http::Clock::now() + std::chrono::milliseconds(50))))
+        continue;
+      uint8_t buf[2048];
+      sockaddr_in from{};
+      socklen_t fl = sizeof(from);
+      const int n = static_cast<int>(recvfrom(s, reinterpret_cast<char*>(buf), sizeof(buf), 0,
+                                              reinterpret_cast<sockaddr*>(&from), &fl));
+      if (n < static_cast<int>(sizeof(MsgHeader))) continue;
+      const auto* h = reinterpret_cast<const MsgHeader*>(buf);
+      if (h->magic != kMagic || h->version != kProtocolVersion) continue;
+      if (h->type == static_cast<uint8_t>(MsgType::kPing) && n >= static_cast<int>(sizeof(PingMsg))) {
+        const auto* pm = reinterpret_cast<const PingMsg*>(buf);
+        PingMsg pong{};
+        pong.hdr.magic = kMagic;
+        pong.hdr.version = kProtocolVersion;
+        pong.hdr.type = static_cast<uint8_t>(MsgType::kPong);
+        pong.token = pm->token;
+        sendto(s, reinterpret_cast<const char*>(&pong), sizeof(pong), 0,
+               reinterpret_cast<const sockaddr*>(&from), sizeof(from));
+      } else if (h->type == static_cast<uint8_t>(MsgType::kRegisterAck) &&
+                 n >= static_cast<int>(sizeof(RegisterMsg))) {
+        const auto* rm = reinterpret_cast<const RegisterMsg*>(buf);
+        if (out_vip) *out_vip = rm->session.virtual_ip;
+        ok = true;
+        break;
+      }
+    }
+  }
+  if (ok && unregister) {
+    m.hdr.type = static_cast<uint8_t>(MsgType::kUnregister);
+    sendto(s, reinterpret_cast<const char*>(&m), sizeof(m), 0,
+           reinterpret_cast<const sockaddr*>(&dst), sizeof(dst));
+  }
+  LARECOMP_CLOSESOCK(s);
+  return ok;
+}
+
+struct ServicePeer {
+  socket_t sock = INVALID_SOCKET;
+  uint64_t sid = 0;
+  uint32_t vip = 0;
+  sockaddr_in relay{};
+
+  ~ServicePeer() {
+    if (sock != INVALID_SOCKET) LARECOMP_CLOSESOCK(sock);
+  }
+
+  bool Register(uint64_t id, uint16_t port, const char* tag, int timeout_ms = 2000) {
+    sid = id;
+    sock = ServiceUdpClient();
+    if (sock == INVALID_SOCKET) return false;
+    relay = {};
+    relay.sin_family = AF_INET;
+    relay.sin_addr.s_addr = htonl(0x7f000001);
+    relay.sin_port = htons(port);
+    RegisterMsg m{};
+    m.hdr.magic = kMagic;
+    m.hdr.version = kProtocolVersion;
+    m.hdr.type = static_cast<uint8_t>(MsgType::kRegister);
+    m.session.session_id = sid;
+    std::snprintf(m.session.gamertag, sizeof(m.session.gamertag), "%s", tag);
+    std::snprintf(m.session.name, sizeof(m.session.name), "Session %s", tag);
+    m.session.max_players = 4;
+    m.session.cur_players = 1;
+    if (sendto(sock, reinterpret_cast<const char*>(&m), sizeof(m), 0,
+               reinterpret_cast<const sockaddr*>(&relay), sizeof(relay)) != static_cast<int>(sizeof(m)))
+      return false;
+    const auto deadline = http::Clock::now() + std::chrono::milliseconds(timeout_ms);
+    while (http::Clock::now() < deadline) {
+      if (!http::Ready(sock, false,
+                       (std::min)(deadline, http::Clock::now() + std::chrono::milliseconds(50))))
+        continue;
+      uint8_t buf[2048];
+      sockaddr_in from{};
+      socklen_t fl = sizeof(from);
+      const int n = static_cast<int>(recvfrom(sock, reinterpret_cast<char*>(buf), sizeof(buf), 0,
+                                              reinterpret_cast<sockaddr*>(&from), &fl));
+      if (n < static_cast<int>(sizeof(MsgHeader))) continue;
+      const auto* h = reinterpret_cast<const MsgHeader*>(buf);
+      if (h->magic != kMagic || h->version != kProtocolVersion) continue;
+      if (h->type == static_cast<uint8_t>(MsgType::kPing) && n >= static_cast<int>(sizeof(PingMsg))) {
+        const auto* pm = reinterpret_cast<const PingMsg*>(buf);
+        PingMsg pong{};
+        pong.hdr.magic = kMagic;
+        pong.hdr.version = kProtocolVersion;
+        pong.hdr.type = static_cast<uint8_t>(MsgType::kPong);
+        pong.token = pm->token;
+        sendto(sock, reinterpret_cast<const char*>(&pong), sizeof(pong), 0,
+               reinterpret_cast<const sockaddr*>(&from), sizeof(from));
+      } else if (h->type == static_cast<uint8_t>(MsgType::kRegisterAck) &&
+                 n >= static_cast<int>(sizeof(RegisterMsg))) {
+        vip = reinterpret_cast<const RegisterMsg*>(buf)->session.virtual_ip;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool SendBroadcast(uint16_t src_port, uint32_t token) {
+    uint8_t out[sizeof(RelayMsg) + 4];
+    auto* rm = reinterpret_cast<RelayMsg*>(out);
+    rm->hdr.magic = kMagic;
+    rm->hdr.version = kProtocolVersion;
+    rm->hdr.type = static_cast<uint8_t>(MsgType::kRelay);
+    rm->addr = 0;
+    rm->src_port = src_port;
+    rm->inner_len = 4;
+    std::memcpy(out + sizeof(RelayMsg), &token, sizeof(token));
+    return sendto(sock, reinterpret_cast<const char*>(out), static_cast<int>(sizeof(out)), 0,
+                  reinterpret_cast<const sockaddr*>(&relay), sizeof(relay)) ==
+           static_cast<int>(sizeof(out));
+  }
+
+  bool SendUnicast(uint32_t dest_vip, uint16_t src_port, uint32_t token) {
+    uint8_t out[sizeof(RelayMsg) + 4];
+    auto* rm = reinterpret_cast<RelayMsg*>(out);
+    rm->hdr.magic = kMagic;
+    rm->hdr.version = kProtocolVersion;
+    rm->hdr.type = static_cast<uint8_t>(MsgType::kRelay);
+    rm->addr = dest_vip;
+    rm->src_port = src_port;
+    rm->inner_len = 4;
+    std::memcpy(out + sizeof(RelayMsg), &token, sizeof(token));
+    return sendto(sock, reinterpret_cast<const char*>(out), static_cast<int>(sizeof(out)), 0,
+                  reinterpret_cast<const sockaddr*>(&relay), sizeof(relay)) ==
+           static_cast<int>(sizeof(out));
+  }
+
+  void SetNonblocking() { http::Nonblocking(sock); }
+
+  int DrainDeliveries(uint32_t from_vip, uint16_t src_port) {
+    int count = 0;
+    for (;;) {
+      uint8_t buf[2048];
+      sockaddr_in from{};
+      socklen_t fl = sizeof(from);
+      const int n = static_cast<int>(recvfrom(sock, reinterpret_cast<char*>(buf), sizeof(buf), 0,
+                                              reinterpret_cast<sockaddr*>(&from), &fl));
+      if (n < 0) break;
+      if (n < static_cast<int>(sizeof(MsgHeader))) continue;
+      const auto* h = reinterpret_cast<const MsgHeader*>(buf);
+      if (h->magic != kMagic || h->version != kProtocolVersion) continue;
+      if (h->type == static_cast<uint8_t>(MsgType::kRelayDeliver) &&
+          n >= static_cast<int>(sizeof(RelayMsg))) {
+        const auto* rm = reinterpret_cast<const RelayMsg*>(buf);
+        if (rm->addr == from_vip && rm->src_port == src_port) ++count;
+      }
+    }
+    return count;
+  }
+
+  void Unregister() {
+    RegisterMsg m{};
+    m.hdr.magic = kMagic;
+    m.hdr.version = kProtocolVersion;
+    m.hdr.type = static_cast<uint8_t>(MsgType::kUnregister);
+    m.session.session_id = sid;
+    sendto(sock, reinterpret_cast<const char*>(&m), sizeof(m), 0,
+           reinterpret_cast<const sockaddr*>(&relay), sizeof(relay));
+  }
+};
+
+std::atomic<bool> g_test_slow_mods_entered{false};
+std::atomic<bool> g_test_slow_mods_release{false};
+
+void WriteFile(const fs::path& path, const std::string& text) {
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  out << text;
+}
+
+std::string ReadFirstLine(const fs::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  std::string line;
+  std::getline(in, line);
+  while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+  return line;
+}
+
+}  // namespace
+
+int main() {
+  std::setvbuf(stdout, nullptr, _IONBF, 0);
+#ifdef _WIN32
+  WSADATA wsa;
+  if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 1;
+#endif
+  int failures = 0;
+  auto check = [&](bool ok, const char* name) {
+    if (!ok) {
+      std::fprintf(stderr, "FAIL: %s\n", name);
+      ++failures;
+    }
+  };
+
+#ifdef LARECOMP_SERVER_VERSION
+  check(std::string(kServerVersion) == LARECOMP_SERVER_VERSION, "version macro is compiled in");
+#else
+  check(std::string(kServerVersion) == "unknown", "version is unknown when not defined");
+#endif
+  check(GateHttpRequest("GET", "/status", htonl(0x7f000001)) == HttpGate::kLoopback,
+        "status is reachable from loopback");
+  check(GateHttpRequest("GET", "/status", htonl(0x0a000001)) == HttpGate::kNotFound &&
+            GateHttpRequest("GET", "/", htonl(0x0a000001)) == HttpGate::kNotFound &&
+            GateHttpRequest("GET", "/api/state", htonl(0x0a000001)) == HttpGate::kNotFound &&
+            GateHttpRequest("GET", "/api/ban", htonl(0x0a000001)) == HttpGate::kNotFound &&
+            GateHttpRequest("POST", "/drain", htonl(0x0a000001)) == HttpGate::kNotFound,
+        "dashboard, API, status and drain are loopback only");
+  check(GateHttpRequest("GET", "/mods/manifest", htonl(0x0a000001)) == HttpGate::kPublicMod &&
+            GateHttpRequest("GET", "/mods/file/mod/a.bin", htonl(0x0a000001)) == HttpGate::kPublicMod,
+        "mods stay public");
+
+  const auto unique = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+  const fs::path root = fs::temp_directory_path() / ("larecomp_relay_service_" + unique);
+  const fs::path data_dir = root / "data";
+  const fs::path mods_dir = root / "shared-mods";
+  fs::create_directories(data_dir / "mods" / "testmod");
+  fs::create_directories(mods_dir / "testmod");
+  fs::create_directories(mods_dir / "bigmod");
+  {
+    std::ofstream(mods_dir / "testmod" / "payload.bin", std::ios::binary) << "hello";
+    std::ofstream big(mods_dir / "bigmod" / "big.bin", std::ios::binary);
+    const std::string block(1 << 20, 'b');
+    for (int i = 0; i < 8; ++i) big.write(block.data(), static_cast<std::streamsize>(block.size()));
+    WriteFile(data_dir / "relay_bans.txt", "192.0.2.7\n# comment\nnot-an-ip\n");
+    WriteFile(data_dir / "server.toml",
+              "name = \"Lifecycle Test\"\n"
+              "mods_dir = \"" + mods_dir.generic_string() + "\"\n"
+              "public_http_port = 45678\n"
+              "max_peers_per_ip = 2\n"
+              "limit_peer_pps = 2\n"
+              "identity_master_key = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n");
+  }
+  {
+    std::unordered_set<uint32_t> bans;
+    check(LoadBansFile((data_dir / "relay_bans.txt").string(), bans) && bans.size() == 1 &&
+              bans.count(htonl(0xC0000207u)) == 1,
+          "ban file loader reads addresses and skips junk");
+    check(LoadBansFile((root / "missing-bans.txt").string(), bans) && bans.empty(),
+          "missing ban file loads as empty");
+  }
+  const uint16_t port = PickPortPair();
+  check(port != 0, "found a loopback port pair");
+  if (!port) return 1;
+  g_identity_reload_ms.store(120);
+
+  const fs::path log_path = root / "relay.log";
+  TestLogCapture capture(log_path);
+  check(capture.good(), "capture relay log");
+
+  std::vector<std::string> arg_text = {
+      "larecomp_relay_server", "--bind", "127.0.0.1", "--port", std::to_string(port),
+      "--data-dir", data_dir.string()};
+  std::vector<char*> args;
+  for (auto& s : arg_text) args.push_back(s.data());
+  int relay_rc = -1;
+  std::thread relay([&] { relay_rc = larecomp_relay_program_main(static_cast<int>(args.size()), args.data()); });
+  const uint16_t http_port = static_cast<uint16_t>(port + 1);
+
+  std::string status;
+  check(WaitForStatus(http_port, &status), "/status answers on loopback");
+  check(status.find("\"service\":\"relay\"") != std::string::npos, "/status names the relay service");
+  check(status.find(std::string("\"version\":\"") + kServerVersion + "\"") != std::string::npos,
+        "/status carries the compiled-in version");
+  check(status.find("\"started\":") != std::string::npos, "/status carries the start time");
+  long long pid = -1;
+  check(HasIntField(status, "pid", &pid) && pid == ProcessId(), "/status carries the process id");
+  long long value = -1;
+  check(HasIntField(status, "peers", &value) && value == 0, "/status reports zero peers");
+  check(HasIntField(status, "hosts", &value) && value == 0, "/status reports zero hosts");
+  check(HasIntField(status, "active_rooms", &value) && value == 0, "/status reports zero active rooms");
+  check(status.find("\"draining\":false") != std::string::npos, "/status reports draining false");
+  {
+    std::string denied;
+    check(HttpRequest(http_port,
+                      "POST /drain HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n",
+                      &denied) &&
+              denied.find(" 403 ") != std::string::npos,
+          "POST /drain without the admin key is refused");
+    std::string wrong;
+    check(HttpRequest(http_port,
+                      "POST /drain?key=wrong HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n",
+                      &wrong) &&
+              wrong.find(" 403 ") != std::string::npos,
+          "POST /drain with a wrong admin key is refused");
+  }
+
+  check(fs::exists(data_dir / "relay_state.txt"), "state file lives in the data directory");
+  const fs::path admin_key_path = data_dir / "relay_admin.key";
+  check(fs::exists(admin_key_path), "admin key lives in the data directory");
+  const std::string admin_key = ReadFirstLine(admin_key_path);
+  check(admin_key.size() == 32, "admin key is readable from the data directory");
+  const std::string manifest = GetHttp(http_port, "/mods/manifest");
+  check(manifest.find(" 200 ") != std::string::npos &&
+            manifest.find("mod\ttestmod\t0\t1\t5\n") != std::string::npos,
+        "mods_dir outside the data directory is served");
+
+  // public_http_port and the nick check flag are announced in details.
+  {
+    larecomp::browser::DetailsMsg details{};
+    check(ServiceDetails(port, 11, &details), "relay answers a details query");
+    check(details.token == 11 && details.http_port == 45678, "public_http_port is announced");
+    check((details.flags & larecomp::identity::kRelayVerifiedNicks) != 0,
+          "details advertise the nick check");
+    check(std::string(details.name) == "Lifecycle Test", "details carry the server name");
+  }
+
+  // Bans loaded from the data directory and saved on admin commands.
+  {
+    std::string state_http;
+    check(WaitForBody(http_port, "/api/state?key=" + admin_key, "\"banned\":[\"192.0.2.7\"]", &state_http),
+          "bans are loaded at start");
+    const std::string ban_reply = GetHttp(http_port, "/api/ban?key=" + admin_key + "&ip=192.0.2.8");
+    check(ban_reply.find(" 200 ") != std::string::npos, "ban API accepts a loopback command");
+    std::this_thread::sleep_for(std::chrono::milliseconds(350));
+    bool saved = false;
+    for (int i = 0; i < 80 && !saved; ++i) {
+      std::ifstream in(data_dir / "relay_bans.txt");
+      std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      saved = text.find("192.0.2.7\n") != std::string::npos && text.find("192.0.2.8\n") != std::string::npos;
+      if (!saved) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    check(saved, "new bans are saved in the data directory");
+    const std::string unban_reply = GetHttp(http_port, "/api/unban?key=" + admin_key + "&ip=192.0.2.7");
+    check(unban_reply.find(" 200 ") != std::string::npos, "unban API accepts");
+    std::this_thread::sleep_for(std::chrono::milliseconds(350));
+    saved = false;
+    for (int i = 0; i < 80 && !saved; ++i) {
+      std::ifstream in(data_dir / "relay_bans.txt");
+      std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      saved = text.find("192.0.2.7\n") == std::string::npos && text.find("192.0.2.8\n") != std::string::npos;
+      if (!saved) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    check(saved, "unbans are saved in the data directory");
+  }
+
+#ifdef LARECOMP_RELAY_TESTING
+  // An exception while handling one packet is logged and the relay keeps going.
+  {
+    g_test_packet_hook = [](uint8_t) {
+      g_test_packet_hook = nullptr;
+      throw std::runtime_error("packet boom");
+    };
+    larecomp::browser::DetailsMsg details{};
+    check(!ServiceDetails(port, 12, &details), "throwing packet is dropped");
+    check(ServiceDetails(port, 13, &details) && details.token == 13,
+          "relay keeps handling packets after a packet exception");
+  }
+  // An exception in a helper thread is logged and the relay keeps going.
+  {
+    g_test_mods_hook = [] {
+      g_test_mods_hook = nullptr;
+      throw std::runtime_error("mods boom");
+    };
+    {
+      std::lock_guard<std::mutex> lk(g_mods_wake_mtx);
+      g_mods_dirty = true;
+    }
+    g_mods_wake.notify_one();
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    std::string s;
+    check(WaitForStatus(http_port, &s), "relay stays up after a helper thread exception");
+  }
+  {
+    g_test_http_hook = [] {
+      g_test_http_hook = nullptr;
+      throw std::runtime_error("http boom");
+    };
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    std::string s;
+    check(WaitForStatus(http_port, &s), "relay still answers after an HTTP loop exception");
+  }
+  {
+    ServicePeer existing;
+    check(existing.Register(0x9100000000000000ull, port, "Existing"),
+          "existing peer registers before rollback");
+    g_test_peer_hook = [] {
+      g_test_peer_hook = nullptr;
+      throw std::runtime_error("peer boom");
+    };
+    uint32_t vip = 0;
+    check(!ServiceRegisterPeer(port, 0x9100000000000001ull, "Rollback", &vip, 800, false),
+          "peer creation exception stops the registration");
+    std::this_thread::sleep_for(std::chrono::milliseconds(700));
+    std::string s;
+    check(WaitForStatus(http_port, &s) && s.find("\"peers\":1") != std::string::npos,
+          "failed peer creation leaves only the existing peer");
+    ServicePeer second;
+    check(second.Register(0x9100000000000002ull, port, "Second"),
+          "second peer registers up to the address cap");
+    uint32_t vip3 = 0;
+    check(!ServiceRegisterPeer(port, 0x9100000000000003ull, "Third", &vip3, 900, false),
+          "address peer cap still counts the rolled-back peer");
+    existing.Unregister();
+    second.Unregister();
+    bool left = false;
+    for (int i = 0; i < 80 && !left; ++i) {
+      std::string st;
+      if (WaitForStatus(http_port, &st) && st.find("\"peers\":0") != std::string::npos)
+        left = true;
+      else
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    check(left, "peers leave after the rollback test");
+  }
+#endif
+
+  // A malformed or half-written server.toml on reload keeps the last good settings.
+  auto check_details = [&](const char* expected_name, bool verified, const char* what) {
+    larecomp::browser::DetailsMsg details{};
+    const bool ok = ServiceDetails(port, 21, &details);
+    check(ok && std::string(details.name) == expected_name && details.http_port == 45678 &&
+              ((details.flags & larecomp::identity::kRelayVerifiedNicks) != 0) == verified,
+          what);
+  };
+  WriteFile(data_dir / "server.toml", "name = \"Half");
+  std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+  check_details("Lifecycle Test", true, "malformed server.toml keeps the last good settings");
+  {
+    const std::string name_reply = GetHttp(http_port, "/api/name?key=" + admin_key + "&name=Bad");
+    check(name_reply.find(" 500 ") != std::string::npos,
+          "/api/name reports failure while server.toml is bad");
+  }
+  WriteFile(data_dir / "server.toml",
+            "name = \"Wrong Key\"\nidentity_master_key = \"zzzz\"\npublic_http_port = 1\n");
+  std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+  check_details("Lifecycle Test", true, "invalid identity_master_key keeps the last good settings");
+  WriteFile(data_dir / "server.toml", "name = \"No Key\"\n");
+  std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+  check_details("No Key", true, "missing identity_master_key keeps the nick check on and applies other fields");
+  WriteFile(data_dir / "server.toml", "");
+  std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+  check_details("No Key", true, "empty server.toml keeps the last good settings");
+
+  // Switching the check off needs an explicit empty key and is logged loudly.
+  WriteFile(data_dir / "server.toml", "name = \"Check Off\"\nidentity_master_key = \"\"\n");
+  bool check_off = false;
+  for (int i = 0; i < 80 && !check_off; ++i) {
+    larecomp::browser::DetailsMsg details{};
+    if (ServiceDetails(port, 22, &details) && std::string(details.name) == "Check Off" &&
+        (details.flags & larecomp::identity::kRelayVerifiedNicks) == 0)
+      check_off = true;
+    else
+      std::this_thread::sleep_for(std::chrono::milliseconds(25));
+  }
+  check(check_off, "explicit empty identity_master_key switches the nick check off");
+  // A half-written file after a valid reload still keeps the good settings.
+  WriteFile(data_dir / "server.toml", "name = \"Check Off\"\nidentity_master_key = \"");
+  std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+  {
+    larecomp::browser::DetailsMsg details{};
+    check(ServiceDetails(port, 23, &details) && std::string(details.name) == "Check Off" &&
+              (details.flags & larecomp::identity::kRelayVerifiedNicks) == 0,
+          "malformed reload after disabling keeps the last good settings");
+  }
+  // Final config: enough address cap for the peer-scan test and a copy budget
+  // low enough that two broadcasts exhaust it.
+  WriteFile(data_dir / "server.toml",
+            "name = \"Check Off\"\nidentity_master_key = \"\"\n"
+            "max_peers_per_ip = 600\nlimit_peer_pps = 2\n");
+  std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+  check_details("Check Off", false, "final test config settles");
+#ifdef LARECOMP_RELAY_TESTING
+  {
+    ServicePeer a, b, c;
+    check(a.Register(0x9300000000000001ull, port, "RoomA") &&
+              b.Register(0x9300000000000002ull, port, "RoomB") &&
+              c.Register(0x9300000000000003ull, port, "RoomC"),
+          "three peers register for the in-room broadcast test");
+    a.SetNonblocking();
+    b.SetNonblocking();
+    c.SetNonblocking();
+    auto wait_delivery = [&](ServicePeer& from, ServicePeer& to, uint32_t token) {
+      if (!from.SendUnicast(to.vip, 1002, token)) return false;
+      for (int i = 0; i < 200; ++i) {
+        if (to.DrainDeliveries(from.vip, 1002) >= 1) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
+      return false;
+    };
+    check(wait_delivery(a, b, 1) && wait_delivery(b, a, 2) && wait_delivery(b, c, 3) &&
+              wait_delivery(c, b, 4),
+          "two-way unicasts merge the three peers into one room");
+    g_test_bcast_scans.store(0);
+    check(a.SendBroadcast(1002, 99), "room sender broadcasts with one token left");
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    check(g_test_bcast_scans.load() >= 3, "failed remaining charge scanned the room");
+    check(b.DrainDeliveries(a.vip, 1002) == 0 && c.DrainDeliveries(a.vip, 1002) == 0,
+          "room broadcast whose remaining charge fails is not delivered");
+    const uint64_t scans_after_fail = g_test_bcast_scans.load();
+    check(a.SendBroadcast(1002, 100), "room sender broadcasts again with negative budget");
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    check(g_test_bcast_scans.load() == scans_after_fail,
+          "failed remaining charge debt blocks the next broadcast scan");
+    a.Unregister();
+    b.Unregister();
+    c.Unregister();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  {
+    constexpr int kSpectators = 500;
+    std::vector<std::unique_ptr<ServicePeer>> peers;
+    bool ok = true;
+    auto flooder = std::make_unique<ServicePeer>();
+    if (!flooder->Register(0x9200000000000000ull, port, "Flooder")) ok = false;
+    peers.push_back(std::move(flooder));
+    for (int i = 1; ok && i <= kSpectators; ++i) {
+      auto p = std::make_unique<ServicePeer>();
+      char tag[16];
+      std::snprintf(tag, sizeof(tag), "Watch%d", i);
+      if (!p->Register(0x9200000000000000ull + static_cast<uint64_t>(i), port, tag)) {
+        ok = false;
+        break;
+      }
+      peers.push_back(std::move(p));
+    }
+    check(ok && peers.size() == 1 + kSpectators,
+          "501 peers register for the broadcast scan test");
+    if (ok && peers.size() == 1 + kSpectators) {
+      g_test_bcast_scans.store(0);
+      ServicePeer& sender = *peers[0];
+      const uint64_t expected = static_cast<uint64_t>(peers.size()) * 2;
+      check(sender.SendBroadcast(1002, 1) && sender.SendBroadcast(1002, 2),
+            "flooder sends two allowed broadcasts");
+      bool scanned = false;
+      for (int i = 0; i < 200 && !scanned; ++i) {
+        if (g_test_bcast_scans.load() >= expected) {
+          scanned = true;
+          break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      }
+      check(scanned, "allowed broadcasts scan the peer list");
+      const uint64_t before_dropped = g_test_bcast_scans.load();
+      for (int i = 0; i < 10; ++i) sender.SendBroadcast(1002, static_cast<uint32_t>(3 + i));
+      std::this_thread::sleep_for(std::chrono::milliseconds(250));
+      check(g_test_bcast_scans.load() == before_dropped,
+            "over-budget broadcasts are dropped before scanning peers");
+    }
+    for (auto& p : peers) p->Unregister();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+#endif
+
+  // SaveName waits for a changed server.toml to settle before writing.
+  g_identity_reload_ms.store(100000000);
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  {
+    std::error_code ec;
+    fs::remove(data_dir / "relay_name.txt", ec);
+  }
+  WriteFile(data_dir / "server.toml", "identity_master_key = \"\"\ndescription = \"After name\"\n");
+  check(!SaveName("Renamed"), "SaveName refuses a changed config before it settles");
+  check(!fs::exists(data_dir / "relay_name.txt"),
+        "refused SaveName leaves relay_name.txt unwritten");
+  check(LoadIdentity(false), "changed config settles on the second poll");
+  check(SaveName("Renamed"), "SaveName accepts after the changed config settles");
+  {
+    std::ifstream in(data_dir / "relay_name.txt");
+    std::string line;
+    std::getline(in, line);
+    check(line == "Renamed" && g_server_name == "Renamed" && g_ident.description == "After name",
+          "SaveName writes the name after the config settles");
+  }
+
+  // SIGTERM with a slow HTTP client (connected, sends nothing) and a client
+  // that stops reading a mod download: state is saved first and stop is bounded.
+  socket_t idle_client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  {
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(0x7f000001);
+    a.sin_port = htons(http_port);
+    if (idle_client == INVALID_SOCKET || connect(idle_client, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0)
+      check(false, "idle HTTP client connects");
+  }
+  socket_t slow_client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  {
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(0x7f000001);
+    a.sin_port = htons(http_port);
+    int rcvbuf_size = 4096;
+    if (slow_client != INVALID_SOCKET) {
+      setsockopt(slow_client, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&rcvbuf_size),
+                 sizeof(rcvbuf_size));
+      if (connect(slow_client, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == 0) {
+        const std::string req =
+            "GET /mods/file/bigmod/big.bin HTTP/1.1\r\nHost: localhost\r\n\r\n";
+        send(slow_client, req.data(), static_cast<int>(req.size()), 0);
+      } else {
+        LARECOMP_CLOSESOCK(slow_client);
+        slow_client = INVALID_SOCKET;
+      }
+    }
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(150));
+  check(slow_client != INVALID_SOCKET && g_downloads.load() >= 1,
+        "slow mod download is in progress before stop");
+
+#ifdef LARECOMP_RELAY_TESTING
+  g_test_slow_mods_entered.store(false);
+  g_test_slow_mods_release.store(false);
+  g_test_mods_hook = [] {
+    g_test_slow_mods_entered.store(true);
+    while (!g_test_slow_mods_release.load()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  };
+  {
+    std::lock_guard<std::mutex> lk(g_mods_wake_mtx);
+    g_mods_dirty = true;
+  }
+  g_mods_wake.notify_one();
+  for (int i = 0; i < 100 && !g_test_slow_mods_entered.load(); ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  check(g_test_slow_mods_entered.load(), "mods helper blocks before stop");
+#endif
+
+  // Remove the state file first so the check sees the save made while stopping.
+  {
+    std::error_code ec;
+    fs::remove(data_dir / "relay_state.txt", ec);
+    fs::remove(data_dir / "relay_state.txt.bak", ec);
+  }
+  const auto stop_start = std::chrono::steady_clock::now();
+  std::raise(SIGTERM);
+  relay.join();
+#ifdef LARECOMP_RELAY_TESTING
+  g_test_slow_mods_release.store(true);
+#endif
+  const auto stop_elapsed = std::chrono::steady_clock::now() - stop_start;
+#ifdef LARECOMP_RELAY_TESTING
+  check(relay_rc == 3, "stuck helper reports a distinct failure code");
+#else
+  check(relay_rc == 0, "SIGTERM exits 0");
+#endif
+  check(stop_elapsed < std::chrono::seconds(5), "stop with slow HTTP clients is bounded");
+  check(g_downloads.load() == 0, "stuck mod download ends on stop");
+  check(g_http_stopped.load() && g_announce_stopped.load(),
+        "HTTP and announce helpers stop despite the slow clients");
+  if (idle_client != INVALID_SOCKET) LARECOMP_CLOSESOCK(idle_client);
+  if (slow_client != INVALID_SOCKET) LARECOMP_CLOSESOCK(slow_client);
+  bool state_saved = false;
+  {
+    std::ifstream in(data_dir / "relay_state.txt");
+    std::string line;
+    state_saved = static_cast<bool>(std::getline(in, line)) && line.rfind("next_vip ", 0) == 0;
+  }
+  check(state_saved, "SIGTERM saves relay_state.txt in the data directory");
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+  const std::string log = capture.Finish();
+  check(log.find("version " + std::string(kServerVersion)) != std::string::npos,
+        "startup log prints the version");
+  check(log.find("relay stopping (saving state)") != std::string::npos, "stop is logged");
+  check(log.find("ERROR server.toml: line 1: unterminated string") != std::string::npos,
+        "malformed server.toml reload is logged");
+  check(log.find("ERROR server.toml: identity_master_key must be 64 hex digits") != std::string::npos,
+        "invalid identity_master_key reload is logged");
+  check(log.find("WARNING nick check: OFF") != std::string::npos,
+        "switching the nick check off is logged as a warning");
+  check(log.find("relay bans file") != std::string::npos, "malformed ban lines are warned about");
+#ifdef LARECOMP_RELAY_TESTING
+  check(log.find("ERROR packet handling failed: packet boom") != std::string::npos,
+        "packet exception is logged");
+  check(log.find("ERROR mods thread: mods boom") != std::string::npos,
+        "helper thread exception is logged");
+  check(log.find("ERROR http loop: http boom") != std::string::npos,
+        "HTTP loop exception is logged");
+  check(log.find("ERROR packet handling failed: peer boom") != std::string::npos,
+        "peer creation exception is logged");
+  check(log.find("ERROR helpers did not stop within the shutdown deadline") != std::string::npos,
+        "stuck helper shutdown timeout is logged");
+#endif
+  check(!admin_key.empty() && log.find(admin_key) == std::string::npos, "admin key never appears in the log");
+  if (failures) std::fprintf(stderr, "relay log:\n%s\n", log.c_str());
+
+  std::error_code ec;
+  fs::remove_all(root, ec);
+  std::printf("relay service: %d failure(s)\n", failures);
+  std::_Exit(failures ? 1 : 0);
+}

@@ -60,6 +60,8 @@
 #include <atomic>
 #include <chrono>
 #include <cctype>
+#include <cerrno>
+#include <csignal>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -67,6 +69,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <string>
@@ -78,6 +81,10 @@
 #include <random>
 #include <thread>
 #include <vector>
+
+#ifndef LARECOMP_SERVER_VERSION
+#define LARECOMP_SERVER_VERSION "unknown"
+#endif
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -115,7 +122,51 @@ using namespace larecomp::net;
 
 namespace {
 
+constexpr const char* kServerVersion = LARECOMP_SERVER_VERSION;
+constexpr const char* kServiceName = "relay";
+
 std::atomic<bool> g_log_full_addresses{false};
+
+// Runtime state shared with the HTTP thread and the signal handler.
+std::atomic<bool> g_drain_active{false};
+std::atomic<bool> g_shutting_down{false};
+std::atomic<bool> g_mods_stopped{false};
+std::atomic<bool> g_http_stopped{false};
+std::atomic<bool> g_announce_stopped{false};
+volatile sig_atomic_t g_stop_requested = 0;
+volatile sig_atomic_t g_signal_drain = 0;
+std::atomic<int64_t> g_identity_reload_ms{5000};
+std::atomic<int> g_status_peers{0};
+std::atomic<int> g_status_hosts{0};
+std::atomic<int> g_status_active_rooms{0};
+int64_t g_started_unix = 0;
+size_t g_http_per_ip = 16;
+std::string g_dir;  // data directory, with a trailing slash
+std::mutex g_config_mtx;
+bool g_have_applied_config = false;
+bool g_toml_configured = false;
+std::string g_last_config_error;
+std::string g_icon_file = "relay_icon.png";
+std::string g_identity_names_raw;
+
+struct ReloadSignature {
+  bool found = false;
+  uint64_t size = 0;
+  int64_t mtime = 0;
+  uint64_t hash = 0;
+};
+ReloadSignature g_last_seen_sig;
+bool g_have_last_seen_sig = false;
+ReloadSignature g_last_warned_sig;
+bool g_have_warned_sig = false;
+
+#ifdef LARECOMP_RELAY_TESTING
+void (*g_test_packet_hook)(uint8_t) = nullptr;
+void (*g_test_mods_hook)() = nullptr;
+void (*g_test_http_hook)() = nullptr;
+void (*g_test_peer_hook)() = nullptr;
+std::atomic<uint64_t> g_test_bcast_scans{0};
+#endif
 
 // The LAN discovery port: broadcasts on it reach every peer, and a unicast to
 // it is a host answering a finder.
@@ -135,6 +186,7 @@ constexpr int64_t kLanReachMs = 30000;
 // Vip range. 10.0.0.1 is never handed out fresh (see VipAllocatable).
 constexpr uint32_t kVipFirst = 0x0A000002;
 constexpr uint32_t kVipLast = 0x0AFFFFFE;
+constexpr uint32_t kVipBlockSize = 256;
 // A register from an unknown address only becomes a peer once that address
 // echoes a ping: a forged source address never sees the ping, so it can
 // neither take a vip nor pose as someone else. Caps keep a flood of forged
@@ -165,20 +217,48 @@ constexpr int64_t kBudgetLogMs = 5000;
 // Relayed-traffic classes, each with its own budget and peak counter.
 enum TrafficClass { kClassAll = 0, kClassDiscovery = 1, kClassUnanswered = 2, kClassCount = 3 };
 
-// Token bucket holding at most one second of budget, refilled by elapsed time.
+// Token bucket refilled at `limit` tokens a second. It holds at least `limit`
+// tokens, and enough room for one packet's copy count so a single broadcast to
+// more recipients than the per-second limit still goes out once and is then
+// charged at the sustained copy rate.
 struct Bucket {
   double tokens = 1e18;  // clamped to the capacity on the first refill (starts full)
   int64_t last_ms = 0;
 
-  bool Take(int limit, int64_t now) {
+  bool TakeCopies(int limit, int64_t now, uint32_t copies) {
     if (limit <= 0) return true;  // 0 = no limit
+    if (copies == 0) copies = 1;
     if (last_ms != 0 && now > last_ms) tokens += static_cast<double>(now - last_ms) * limit / 1000.0;
     last_ms = now;
-    if (tokens > limit) tokens = limit;
-    if (tokens < 1.0) return false;
-    tokens -= 1.0;
+    const double capacity = (std::max)(static_cast<double>(limit), static_cast<double>(copies));
+    if (tokens > capacity) tokens = capacity;
+    if (tokens < static_cast<double>(copies)) return false;
+    tokens -= static_cast<double>(copies);
     return true;
   }
+
+  // Charge the copies left after a packet's single base token was taken
+  // before the recipient scan. A packet whose copy count is larger than the
+  // limit is allowed once and carries its excess as debt, so the sustained
+  // rate stays at `limit` copies a second.
+  bool TakeRemainingCopies(int limit, int64_t now, uint32_t copies) {
+    if (limit <= 0 || copies == 0) return true;
+    if (last_ms != 0 && now > last_ms) tokens += static_cast<double>(now - last_ms) * limit / 1000.0;
+    last_ms = now;
+    if (copies >= static_cast<uint32_t>(limit)) {
+      tokens -= static_cast<double>(copies);
+      return true;
+    }
+    if (tokens > limit) tokens = limit;
+    if (tokens < static_cast<double>(copies)) {
+      tokens -= static_cast<double>(copies);  // a dropped attempt pays as debt too
+      return false;
+    }
+    tokens -= static_cast<double>(copies);
+    return true;
+  }
+
+  bool Take(int limit, int64_t now) { return TakeCopies(limit, now, 1); }
 };
 
 struct ChatLine {
@@ -268,6 +348,32 @@ int64_t NowMs() {
   return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 }
 
+void OnStopSignal(int sig) {
+  if (sig == SIGTERM || sig == SIGINT) {
+    g_stop_requested = 1;
+#ifdef SIGUSR1
+  } else if (sig == SIGUSR1) {
+    g_signal_drain = 1;
+#endif
+  }
+}
+
+void InstallSignalHandlers() {
+  std::signal(SIGTERM, OnStopSignal);
+  std::signal(SIGINT, OnStopSignal);
+#ifdef SIGUSR1
+  std::signal(SIGUSR1, OnStopSignal);
+#endif
+}
+
+int64_t ProcessId() {
+#ifdef _WIN32
+  return static_cast<int64_t>(GetCurrentProcessId());
+#else
+  return static_cast<int64_t>(getpid());
+#endif
+}
+
 void LogInfo(const char* fmt, ...) {
   static std::mutex mutex;
   std::lock_guard<std::mutex> lock(mutex);
@@ -292,6 +398,16 @@ void LogInfo(const char* fmt, ...) {
 void LogAdminAction(bool ban, const std::string& ip) {
   LogInfo("admin %s %s\n", ban ? "BAN" : "KICK",
           larecomp::online::LogAddress(ip, g_log_full_addresses.load()).c_str());
+}
+
+std::mutex g_drain_wake_mtx;
+std::condition_variable g_drain_wake;
+
+void RequestDrain() {
+  if (!g_drain_active.exchange(true)) {
+    std::lock_guard<std::mutex> lock(g_drain_wake_mtx);
+    g_drain_wake.notify_all();
+  }
 }
 
 uint64_t KeyOf(const sockaddr_in& a) {
@@ -347,6 +463,12 @@ uint64_t LinkKey(uint32_t a, uint32_t b) {
 // Allocator state, persisted so a relay restart keeps counting from where it
 // stopped instead of handing out vips that running games still hold.
 std::string g_state_path;
+uint32_t g_vip_first = kVipFirst;
+uint32_t g_vip_last = kVipLast;
+
+bool VipInConfiguredRange(uint32_t v) {
+  return v >= g_vip_first && v <= g_vip_last;
+}
 
 bool SaveState(uint32_t next_vip) {
   if (!g_state_path.empty() && larecomp::online::DurableWrite(
@@ -358,7 +480,7 @@ bool SaveState(uint32_t next_vip) {
 bool LoadState(bool* loaded, uint32_t* next_vip) {
   namespace fs = std::filesystem;
   *loaded = false;
-  *next_vip = kVipFirst;
+  *next_vip = g_vip_first;
   const fs::path path = g_state_path, backup = g_state_path + ".bak";
   std::error_code ec;
   const bool primary_exists = fs::exists(path, ec);
@@ -366,18 +488,32 @@ bool LoadState(bool* loaded, uint32_t* next_vip) {
   const bool backup_exists = fs::exists(backup, ec);
   if (ec) return false;
   if (!primary_exists && !backup_exists) return true;
-  auto read = [&](const fs::path& file) {
+  auto read = [&](const fs::path& file, bool* range_error) {
+    *range_error = false;
     std::ifstream in(file);
     std::string name;
     unsigned value = 0;
     if (!(in >> name >> value) || name != "next_vip" || !InVipRange(value)) return false;
     in >> std::ws;
     if (!in.eof()) return false;
+    if (!VipInConfiguredRange(value)) {
+      *range_error = true;
+      return false;
+    }
     *next_vip = value;
     return true;
   };
-  if (!(primary_exists && read(path))) {
-    if (!backup_exists || !read(backup)) {
+  bool primary_range_error = false;
+  const bool primary_ok = primary_exists && read(path, &primary_range_error);
+  if (primary_range_error) {
+    LogInfo("relay state %s: next_vip is outside this relay's vip_range\n", path.string().c_str());
+    return false;
+  }
+  if (!primary_ok) {
+    bool backup_range_error = false;
+    if (!backup_exists || !read(backup, &backup_range_error)) {
+      if (backup_range_error)
+        LogInfo("relay state %s: next_vip is outside this relay's vip_range\n", backup.string().c_str());
       LogInfo("cannot load relay state %s or %s\n", path.string().c_str(), backup.string().c_str());
       return false;
     }
@@ -391,6 +527,134 @@ bool LoadState(bool* loaded, uint32_t* next_vip) {
   return true;
 }
 
+// "first last" / "first, last" / "first-last" / "first..last" (10.x.x.x).
+bool ParseVipRange(const std::string& text, uint32_t* first, uint32_t* last) {
+  namespace bd = larecomp::online::bind_detail;
+  const std::string s(bd::Trim(text));
+  if (s.empty()) return false;
+  size_t sep = std::string::npos;
+  for (size_t i = 0; i < s.size(); ++i) {
+    if (s[i] == ' ' || s[i] == '\t' || s[i] == ',' || s[i] == '-') {
+      sep = i;
+      break;
+    }
+  }
+  if (sep == std::string::npos) {
+    const size_t dots = s.find("..");
+    if (dots == std::string::npos) return false;
+    sep = dots;
+  }
+  const std::string a = s.substr(0, sep);
+  size_t start = sep;
+  if (start + 1 < s.size() && s[start] == '.' && s[start + 1] == '.')
+    start += 2;
+  else
+    ++start;
+  while (start < s.size() && (s[start] == ' ' || s[start] == '\t' || s[start] == ',' || s[start] == '-'))
+    ++start;
+  const std::string b = s.substr(start);
+  uint32_t av = 0, bv = 0;
+  if (!bd::ParseDottedQuad(a, &av) || !bd::ParseDottedQuad(b, &bv)) return false;
+  if (!InVipRange(av) || !InVipRange(bv) || av > bv) return false;
+  *first = av;
+  *last = bv;
+  return true;
+}
+
+struct VipBlock {
+  uint32_t start = 0;
+  uint32_t end = 0;
+  uint32_t after = 0;  // persisted next value once this block is reserved
+  uint32_t pos = 0;    // next address to look at inside the block
+};
+
+VipBlock PlanVipBlock(uint32_t start) {
+  if (start < g_vip_first || start > g_vip_last) start = g_vip_first;
+  VipBlock b;
+  b.start = start;
+  b.pos = start;
+  const uint32_t remaining = g_vip_last - start;
+  b.end = remaining < kVipBlockSize - 1 ? g_vip_last : start + kVipBlockSize - 1;
+  b.after = b.end >= g_vip_last ? g_vip_first : b.end + 1;
+  return b;
+}
+
+// Persists reserved vip ranges on its own thread, so handing out a new block
+// during packet handling never waits for a disk flush.
+class StateWriter {
+ public:
+  StateWriter() = default;
+  ~StateWriter() { Stop(); }
+  StateWriter(const StateWriter&) = delete;
+  StateWriter& operator=(const StateWriter&) = delete;
+
+  void Start() {
+    if (!thread_.joinable()) thread_ = std::thread([this] { Loop(); });
+  }
+
+  uint64_t Request(uint32_t value) {
+    std::lock_guard<std::mutex> lock(mtx_);
+    requested_ = value;
+    const uint64_t seq = ++seq_;
+    cv_.notify_all();
+    return seq;
+  }
+
+  bool Poll(uint64_t seq, uint32_t* value, bool* ok) {
+    std::lock_guard<std::mutex> lock(mtx_);
+    if (done_seq_ < seq) return false;
+    if (value) *value = done_value_;
+    if (ok) *ok = done_ok_;
+    return true;
+  }
+
+  void Stop() {
+    {
+      std::lock_guard<std::mutex> lock(mtx_);
+      stop_ = true;
+    }
+    cv_.notify_all();
+    if (thread_.joinable()) thread_.join();
+  }
+
+ private:
+  void Loop() {
+    std::unique_lock<std::mutex> lock(mtx_);
+    for (;;) {
+      cv_.wait(lock, [this] { return stop_ || seq_ > done_seq_; });
+      if (seq_ <= done_seq_) {
+        if (stop_) return;
+        continue;
+      }
+      const uint64_t seq = seq_;
+      const uint32_t value = requested_;
+      lock.unlock();
+      bool ok = false;
+      try {
+        ok = SaveState(value);
+      } catch (...) {
+        ok = false;
+      }
+      lock.lock();
+      done_seq_ = seq;
+      done_value_ = value;
+      done_ok_ = ok;
+      cv_.notify_all();
+      if (stop_ && seq_ <= done_seq_) return;
+    }
+  }
+
+  std::mutex mtx_;
+  std::condition_variable cv_;
+  std::thread thread_;
+  bool stop_ = false;
+  uint32_t requested_ = 0;
+  uint64_t seq_ = 0;
+  uint64_t done_seq_ = 0;
+  uint32_t done_value_ = 0;
+  bool done_ok_ = false;
+};
+
 bool PrepareState(bool* loaded, uint32_t* next_vip) {
   if (!LoadState(loaded, next_vip)) {
     LogInfo("cannot start without valid relay state (%s and %s.bak)\n",
@@ -402,6 +666,53 @@ bool PrepareState(bool* loaded, uint32_t* next_vip) {
     return false;
   }
   return true;
+}
+
+std::string BansPath() { return g_dir + "relay_bans.txt"; }
+
+std::string Ipv4NetToText(uint32_t net_ip) {
+  const uint32_t h = ntohl(net_ip);
+  char b[24];
+  std::snprintf(b, sizeof(b), "%u.%u.%u.%u", (h >> 24) & 0xFF, (h >> 16) & 0xFF, (h >> 8) & 0xFF, h & 0xFF);
+  return b;
+}
+
+// One IPv4 address per line; blank lines, # comments and unreadable lines are
+// ignored with a warning. Missing file = no bans yet.
+bool LoadBansFile(const std::string& path, std::unordered_set<uint32_t>& banned) {
+  namespace bd = larecomp::online::bind_detail;
+  banned.clear();
+  std::error_code ec;
+  const bool exists = std::filesystem::exists(path, ec);
+  if (ec) return false;
+  if (!exists) return true;
+  std::ifstream in(path);
+  if (!in) return false;
+  std::string line;
+  size_t bad = 0;
+  while (std::getline(in, line)) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    const std::string text(bd::Trim(line));
+    if (text.empty() || text[0] == '#') continue;
+    uint32_t host = 0;
+    if (bd::ParseDottedQuad(text, &host))
+      banned.insert(htonl(host));
+    else
+      ++bad;
+  }
+  if (in.bad()) return false;
+  if (bad) LogInfo("WARNING relay bans file %s: %zu line(s) ignored\n", path.c_str(), bad);
+  return true;
+}
+
+bool SaveBansFile(const std::string& path, const std::unordered_set<uint32_t>& banned) {
+  std::vector<std::string> ips;
+  ips.reserve(banned.size());
+  for (uint32_t ip : banned) ips.push_back(Ipv4NetToText(ip));
+  std::sort(ips.begin(), ips.end());
+  std::string text;
+  for (const auto& ip : ips) text += ip + "\n";
+  return larecomp::online::DurableWrite(path, text);
 }
 
 // Peer-supplied strings (gamertag, session name) arrive straight off the wire,
@@ -579,9 +890,10 @@ struct Identity {
   int limit_peer_pps = 5000;       // every relayed packet
   int limit_discovery_pps = 50;    // broadcasts on the discovery port (fan out to everyone)
   int limit_unanswered_pps = 200;  // unicasts to a peer that has not answered the sender
+  int max_peers_per_ip = 128;      // live peers one address may hold
+  int drain_max_sec = 4 * 3600;    // drain: exit after this long even with peers left
 };
 
-std::string g_dir;       // the exe's folder, with a trailing slash
 uint16_t g_relay_port = 0;  // the UDP port bound (set before the first LoadIdentity)
 std::mutex g_ident_mtx;  // guards the four below (HTTP thread writes the name)
 std::string g_server_name;
@@ -664,47 +976,122 @@ void SplitHostPort(const std::string& in, std::string& host, uint16_t& port) {
   if (p > 0 && p < 65536) port = static_cast<uint16_t>(p);
 }
 
-// The subset of TOML server.toml needs: one `key = value` per line, values in
-// double quotes (with \" \\ \n \t escapes) or bare, # comments.
-std::unordered_map<std::string, std::string> ReadToml(const std::string& path, bool* found) {
+struct TomlFile {
+  bool found = false;
+  bool ok = true;
+  bool clean = true;
+  std::string error;
+  uint64_t size = 0;
+  int64_t mtime = 0;
+  uint64_t hash = 0;
   std::unordered_map<std::string, std::string> kv;
-  *found = false;
-  FILE* f = std::fopen(path.c_str(), "rb");
-  if (!f) return kv;
-  *found = true;
-  char line[2048];
-  while (std::fgets(line, sizeof(line), f)) {
-    std::string s = line;
-    if (s.size() >= 3 && static_cast<unsigned char>(s[0]) == 0xEF &&
-        static_cast<unsigned char>(s[1]) == 0xBB && static_cast<unsigned char>(s[2]) == 0xBF)
-      s.erase(0, 3);  // BOM (Notepad)
-    const size_t eq = s.find('=');
-    const size_t start = s.find_first_not_of(" \t");
-    if (eq == std::string::npos || start == std::string::npos || s[start] == '#' || start >= eq)
-      continue;
-    std::string key = s.substr(start, eq - start);
-    while (!key.empty() && (key.back() == ' ' || key.back() == '\t')) key.pop_back();
-    const size_t v = s.find_first_not_of(" \t", eq + 1);
-    if (v == std::string::npos) continue;
+};
+
+std::string TrimAscii(const std::string& s) {
+  size_t b = 0, e = s.size();
+  while (b < e && (s[b] == ' ' || s[b] == '\t' || s[b] == '\r' || s[b] == '\n')) ++b;
+  while (e > b && (s[e - 1] == ' ' || s[e - 1] == '\t' || s[e - 1] == '\r' || s[e - 1] == '\n')) --e;
+  return s.substr(b, e - b);
+}
+
+// The subset of TOML server.toml needs, with the same tolerance the relay has
+// always had: one `key = value` per line, quoted (with \" \\ \n \t escapes) or
+// bare values, # comments, `[section]` and empty lines ignored, duplicate keys
+// last-one-wins. `clean` records a line cut inside a quoted value so a reload
+// can wait instead of applying a half-written string.
+TomlFile ReadTomlFile(const std::string& path) {
+  TomlFile out;
+  std::error_code ec;
+  const bool exists = std::filesystem::exists(path, ec);
+  if (ec) {
+    out.found = true;
+    out.ok = false;
+    out.error = "cannot check server.toml: " + ec.message();
+    return out;
+  }
+  if (!exists) {
+    out.found = false;
+    return out;
+  }
+  out.found = true;
+  std::ifstream in(path, std::ios::binary);
+  if (!in) {
+    out.ok = false;
+    out.error = "cannot read server.toml";
+    return out;
+  }
+  const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  if (in.bad()) {
+    out.ok = false;
+    out.error = "cannot read server.toml";
+    return out;
+  }
+  out.size = text.size();
+  {
+    larecomp::browser::Fnv1a64 h;
+    if (!text.empty()) h.Add(text.data(), text.size());
+    out.hash = h.h;
+    std::error_code tec;
+    const auto wt = std::filesystem::last_write_time(path, tec);
+    if (!tec) out.mtime = wt.time_since_epoch().count();
+  }
+  size_t pos = 0;
+  size_t line_no = 0;
+  bool first = true;
+  while (pos < text.size()) {
+    size_t nl = text.find('\n', pos);
+    std::string line = text.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
+    pos = nl == std::string::npos ? text.size() : nl + 1;
+    ++line_no;
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (first && line.size() >= 3 && static_cast<unsigned char>(line[0]) == 0xEF &&
+        static_cast<unsigned char>(line[1]) == 0xBB && static_cast<unsigned char>(line[2]) == 0xBF)
+      line.erase(0, 3);  // BOM (Notepad)
+    first = false;
+    const size_t start = line.find_first_not_of(" \t");
+    if (start == std::string::npos || line[start] == '#') continue;
+    if (line[start] == '[') continue;  // [section] line
+    const size_t eq = line.find('=');
+    if (eq == std::string::npos || start >= eq) continue;
+    const std::string key = TrimAscii(line.substr(start, eq - start));
+    if (key.empty()) continue;
+    const size_t v = line.find_first_not_of(" \t", eq + 1);
+    if (v == std::string::npos) continue;  // `key =` with no value: ignored, as before
     std::string value;
-    if (s[v] == '"') {
-      for (size_t i = v + 1; i < s.size() && s[i] != '"'; ++i) {
-        if (s[i] == '\\' && i + 1 < s.size()) {
-          const char e = s[++i];
-          value += e == 'n' ? '\n' : e == 't' ? '\t' : e;
+    if (line[v] == '"') {
+      bool closed = false;
+      size_t i = v + 1;
+      for (; i < line.size(); ++i) {
+        const char ch = line[i];
+        if (ch == '\\') {
+          if (i + 1 < line.size()) {
+            const char e = line[++i];
+            value += e == 'n' ? '\n' : e == 't' ? '\t' : e;
+          } else {
+            value += '\\';
+          }
+        } else if (ch == '"') {
+          closed = true;
+          ++i;
+          break;
         } else {
-          value += s[i];
+          value += ch;
         }
       }
+      if (!closed) {
+        out.clean = false;
+        if (out.error.empty())
+          out.error = "line " + std::to_string(line_no) + ": unterminated string for " + key;
+      }
+      // Text after a closing quote was ignored by the old reader too.
     } else {
-      const size_t end = s.find_first_of("#\r\n", v);
-      value = s.substr(v, end == std::string::npos ? std::string::npos : end - v);
+      const size_t end = line.find_first_of("#\r\n", v);
+      value = line.substr(v, end == std::string::npos ? std::string::npos : end - v);
       while (!value.empty() && (value.back() == ' ' || value.back() == '\t')) value.pop_back();
     }
-    kv[key] = value;
+    out.kv[key] = value;
   }
-  std::fclose(f);
-  return kv;
+  return out;
 }
 
 // A PNG with its IHDR inside the size limits, or nothing.
@@ -721,112 +1108,312 @@ bool IconLooksValid(const std::vector<uint8_t>& d) {
   return w > 0 && h > 0 && w <= 512 && h <= 512;
 }
 
-void LoadIdentity(bool log) {
-  bool toml_found = false;
-  const auto toml = ReadToml(g_dir + "server.toml", &toml_found);
+enum class ConfigStatus { kApplied, kDeferred, kError };
+
+ConfigStatus LoadConfig(bool log) {
+  std::lock_guard<std::mutex> cfg_lock(g_config_mtx);
+  const bool starting = !g_have_applied_config;
+  const TomlFile tf = ReadTomlFile(g_dir + "server.toml");
+  const ReloadSignature sig{tf.found, tf.size, tf.mtime, tf.hash};
+  auto same_sig = [](const ReloadSignature& a, const ReloadSignature& b) {
+    return a.found == b.found && a.size == b.size && a.mtime == b.mtime && a.hash == b.hash;
+  };
+  std::string error;
+  if (!tf.ok) error = tf.error;
+  if (!tf.found && g_toml_configured) error = "server.toml is missing";
+  if (error.empty() && tf.found && !starting) {
+    if (!g_have_last_seen_sig || !same_sig(sig, g_last_seen_sig)) {
+      g_last_seen_sig = sig;
+      g_have_last_seen_sig = true;
+      return ConfigStatus::kDeferred;  // wait for the file to stop changing before applying it
+    }
+    if (!tf.clean) error = tf.error.empty() ? "unterminated string" : tf.error;
+  }
+  const auto& toml = tf.kv;
   auto get = [&](const char* k) {
     auto it = toml.find(k);
     return it == toml.end() ? std::string() : it->second;
   };
-  g_log_full_addresses.store(get("log_full_addresses") == "true");
-
-  std::string name = CleanName(get("name"));
-  if (name.empty()) {
+  auto has = [&](const char* k) { return toml.find(k) != toml.end(); };
+  const bool warn_for_sig = log || !g_have_warned_sig || !same_sig(sig, g_last_warned_sig);
+  bool warned = false;
+  auto warn = [&](const std::string& msg) {
+    if (!warn_for_sig) return;
+    LogInfo("WARNING server.toml: %s\n", msg.c_str());
+    warned = true;
+  };
+  auto mark_warned = [&] {
+    if (warned && warn_for_sig) {
+      g_last_warned_sig = sig;
+      g_have_warned_sig = true;
+    }
+  };
+  auto atoi_clamp = [](const std::string& v, long lo, long hi) -> long {
+    const long raw = std::strtol(v.c_str(), nullptr, 10);
+    if (raw < lo) return lo;
+    if (raw > hi) return hi;
+    return raw;
+  };
+  auto read_name_file = [&]() {
+    std::string result;
     if (FILE* f = std::fopen((g_dir + "relay_name.txt").c_str(), "rb")) {
       char line[256] = {};
-      if (std::fgets(line, sizeof(line), f)) name = CleanName(line);
+      if (std::fgets(line, sizeof(line), f)) result = CleanName(line);
       std::fclose(f);
     }
-  }
+    return result;
+  };
 
   Identity id;
-  id.description = CleanText(get("description"), 255, true);
-  id.region = CleanText(get("region"), 23, false);
-  id.tags = CleanText(get("tags"), 95, false);
-  SplitHostPort(CleanText(get("public_address"), 127, false), id.public_host, id.public_port);
-  if (id.public_host.size() > 63) id.public_host.clear();  // does not fit the announce
-  SplitHostPort(CleanText(get("master"), 127, false), id.master_host, id.master_port);
-  // Same rule as the icon: a plain name inside the exe's folder, so the HTTP
-  // service never serves anything outside it.
-  id.mods_dir = CleanText(get("mods_dir"), 127, false);
-  if (id.mods_dir.empty() || id.mods_dir.find_first_of("/\\:") != std::string::npos ||
-      id.mods_dir.find("..") != std::string::npos)
-    id.mods_dir = "mods";
-  id.mods_required = CleanText(get("mods_required"), 1023, false);
-  const int http_port = std::atoi(get("public_http_port").c_str());
-  id.public_http_port = http_port > 0 && http_port < 65536 ? static_cast<uint16_t>(http_port) : 0;
-  {
-    namespace ident = larecomp::identity;
-    const std::string key = CleanText(get("identity_master_key"), 64, false);
-    id.id_enforce = !key.empty() && ident::FromHex(key, id.id_master_key, 32);
-    if (!key.empty() && !id.id_enforce && log)
-      LogInfo("WARNING identity_master_key is not 64 hex digits: nicks are NOT checked\n");
-    id.id_master_port = larecomp::browser::kMasterPort;
-    SplitHostPort(CleanText(get("identity_master"), 127, false), id.id_master_host, id.id_master_port);
-    if (id.id_master_host.empty()) {
+  std::string name;
+  bool log_full_addresses = false;
+  long http_per_ip = 16;
+  std::string icon_file = "relay_icon.png";
+  std::string identity_names_raw;
+  uint32_t parsed_vip_first = g_vip_first, parsed_vip_last = g_vip_last;
+  bool was_enforced = false;
+  if (!starting) {
+    {
+      std::lock_guard<std::mutex> lk(g_ident_mtx);
+      id = g_ident;
+      name = g_server_name;
+      was_enforced = g_ident.id_enforce;
+    }
+    log_full_addresses = g_log_full_addresses.load();
+    http_per_ip = static_cast<long>(g_http_per_ip);
+    icon_file = g_icon_file;
+    identity_names_raw = g_identity_names_raw;
+  }
+
+  if (error.empty() && tf.found) {
+    if (has("log_full_addresses")) log_full_addresses = get("log_full_addresses") == "true";
+    if (has("http_per_ip")) {
+      const std::string cap = get("http_per_ip");
+      char* end = nullptr;
+      const long n = std::strtol(cap.c_str(), &end, 10);
+      if (!cap.empty() && end && !*end && n >= 1 && n <= 32) {
+        http_per_ip = n;
+      } else {
+        http_per_ip = 16;
+        warn("invalid http_per_ip (use 1 to 32); using 16");
+      }
+    }
+    if (has("vip_range")) {
+      uint32_t first = 0, last = 0;
+      if (!ParseVipRange(get("vip_range"), &first, &last))
+        error = "vip_range must be two addresses in 10.0.0.0/8, first before last";
+      else if (!starting && (first != g_vip_first || last != g_vip_last))
+        error = "vip_range cannot change while running (restart to change it)";
+      else {
+        parsed_vip_first = first;
+        parsed_vip_last = last;
+      }
+    }
+    if (error.empty() && has("public_http_port")) {
+      const std::string v = get("public_http_port");
+      const long p = std::strtol(v.c_str(), nullptr, 10);
+      if (p > 0 && p < 65536) {
+        id.public_http_port = static_cast<uint16_t>(p);
+      } else {
+        id.public_http_port = 0;
+        if (!v.empty() && (p <= 0 || p >= 65536)) warn("public_http_port outside 0..65535; using 0");
+      }
+    }
+    if (error.empty() && has("identity_master_key")) {
+      namespace ident = larecomp::identity;
+      const std::string key_text = CleanText(get("identity_master_key"), 128, false);
+      if (key_text.empty()) {
+        id.id_enforce = false;
+        std::memset(id.id_master_key, 0, sizeof(id.id_master_key));
+      } else if (key_text.size() != 64 || !ident::FromHex(key_text, id.id_master_key, 32)) {
+        error = "identity_master_key must be 64 hex digits (or empty)";
+      } else {
+        id.id_enforce = true;
+      }
+    } else if (error.empty() && !has("identity_master_key") && !starting && id.id_enforce) {
+      warn("identity_master_key omitted; keeping the previous key");
+    }
+    if (error.empty() && has("identity_grace_sec")) {
+      const std::string v = get("identity_grace_sec");
+      if (!v.empty()) {
+        const long raw = std::strtol(v.c_str(), nullptr, 10);
+        const long clamped = atoi_clamp(v, 0, 120);
+        if (raw < 0 || raw > 120) warn("identity_grace_sec clamped to 0..120");
+        id.id_grace_sec = static_cast<int>(clamped);
+      }
+    }
+    auto limit_key = [&](const char* key, int& out) {
+      if (!has(key)) return;
+      const std::string v = get(key);
+      if (v.empty()) return;
+      const long raw = std::strtol(v.c_str(), nullptr, 10);
+      if (raw < 0 || raw > 10000000) warn(std::string(key) + " clamped to 0..10000000");
+      out = static_cast<int>(atoi_clamp(v, 0, 10000000));
+    };
+    limit_key("limit_peer_pps", id.limit_peer_pps);
+    limit_key("limit_discovery_pps", id.limit_discovery_pps);
+    limit_key("limit_unanswered_pps", id.limit_unanswered_pps);
+    if (has("max_peers_per_ip")) {
+      const std::string v = get("max_peers_per_ip");
+      const std::string text = TrimAscii(v);
+      char* end = nullptr;
+      const long raw = text.empty() ? 0 : std::strtol(text.c_str(), &end, 10);
+      const bool numeric = !text.empty() && end && end != text.c_str() && *end == '\0';
+      if (!numeric) {
+        warn("max_peers_per_ip is not a number; keeping the previous value");
+      } else {
+        if (raw < 1 || raw > 4096) warn("max_peers_per_ip clamped to 1..4096");
+        id.max_peers_per_ip = static_cast<int>((std::max)(1L, (std::min)(4096L, raw)));
+      }
+    }
+    if (has("drain_max_sec")) {
+      const std::string v = get("drain_max_sec");
+      const long raw = std::strtol(v.c_str(), nullptr, 10);
+      if (raw <= 0) {
+        id.drain_max_sec = 4 * 3600;
+        if (!v.empty()) warn("drain_max_sec must be positive; using 14400");
+      } else if (raw > 31536000) {
+        id.drain_max_sec = 31536000;
+        warn("drain_max_sec clamped to 31536000");
+      } else {
+        id.drain_max_sec = static_cast<int>(raw);
+      }
+    }
+    if (has("description")) id.description = CleanText(get("description"), 255, true);
+    if (has("region")) id.region = CleanText(get("region"), 23, false);
+    if (has("tags")) id.tags = CleanText(get("tags"), 95, false);
+    if (has("public_address")) {
+      std::string host;
+      uint16_t port = 0;
+      SplitHostPort(CleanText(get("public_address"), 127, false), host, port);
+      if (host.size() > 63) host.clear();  // does not fit the announce
+      id.public_host = host;
+      id.public_port = port;
+    }
+    if (has("master")) {
+      std::string host;
+      uint16_t port = larecomp::browser::kMasterPort;
+      SplitHostPort(CleanText(get("master"), 127, false), host, port);
+      id.master_host = host;
+      id.master_port = port;
+    }
+    // Relative to the data directory (next to the exe by default), or an
+    // absolute path to a shared mods folder. Only manifest-listed files are
+    // ever served, whatever the folder is.
+    if (has("mods_dir")) {
+      id.mods_dir = CleanText(get("mods_dir"), 1023, false);
+      if (id.mods_dir.empty()) id.mods_dir = "mods";
+    }
+    if (has("mods_required")) id.mods_required = CleanText(get("mods_required"), 1023, false);
+    if (has("identity_master")) {
+      std::string host;
+      uint16_t port = larecomp::browser::kMasterPort;
+      SplitHostPort(CleanText(get("identity_master"), 127, false), host, port);
+      if (host.empty()) {
+        host = id.master_host;
+        port = id.master_port;
+      }
+      if (host.size() > 63) host.clear();
+      id.id_master_host = host;
+      id.id_master_port = port;
+    } else if (starting || has("master")) {
       id.id_master_host = id.master_host;
       id.id_master_port = id.master_port;
+      if (id.id_master_host.size() > 63) id.id_master_host.clear();
     }
-    if (id.id_master_host.size() > 63) id.id_master_host.clear();
-    const std::string names = CleanText(get("identity_names"), 1023, false);
-    for (size_t pos = 0; pos <= names.size();) {
-      size_t comma = names.find(',', pos);
-      if (comma == std::string::npos) comma = names.size();
-      std::string one = names.substr(pos, comma - pos);
-      while (!one.empty() && one.front() == ' ') one.erase(one.begin());
-      if (!one.empty()) {
-        std::string host;
-        uint16_t p = g_relay_port;
-        SplitHostPort(one, host, p);
-        id.id_names.push_back(ident::CanonicalRelayName(host, p));
+    if (has("identity_names")) identity_names_raw = CleanText(get("identity_names"), 1023, false);
+    if (starting || has("identity_names") || has("public_address")) {
+      namespace ident = larecomp::identity;
+      id.id_names.clear();
+      for (size_t pos = 0; pos <= identity_names_raw.size();) {
+        size_t comma = identity_names_raw.find(',', pos);
+        if (comma == std::string::npos) comma = identity_names_raw.size();
+        std::string one = identity_names_raw.substr(pos, comma - pos);
+        while (!one.empty() && one.front() == ' ') one.erase(one.begin());
+        if (!one.empty()) {
+          std::string host;
+          uint16_t p = g_relay_port;
+          SplitHostPort(one, host, p);
+          id.id_names.push_back(ident::CanonicalRelayName(host, p));
+        }
+        pos = comma + 1;
       }
-      pos = comma + 1;
+      if (!id.public_host.empty())
+        id.id_names.push_back(ident::CanonicalRelayName(
+            id.public_host, id.public_port ? id.public_port : g_relay_port));
     }
-    if (!id.public_host.empty())
-      id.id_names.push_back(ident::CanonicalRelayName(
-          id.public_host, id.public_port ? id.public_port : g_relay_port));
-    const std::string grace = get("identity_grace_sec");
-    if (!grace.empty()) id.id_grace_sec = (std::max)(0, (std::min)(120, std::atoi(grace.c_str())));
+    if (has("icon")) {
+      const std::string configured = get("icon");
+      if (!configured.empty() && configured.find_first_of("/\\:") == std::string::npos &&
+          configured.find("..") == std::string::npos)
+        icon_file = configured;
+      else
+        icon_file = "relay_icon.png";
+    }
   }
-  auto limit = [&](const char* k, int& out) {
-    const std::string v = get(k);
-    if (!v.empty()) out = (std::max)(0, (std::min)(10000000, std::atoi(v.c_str())));
-  };
-  limit("limit_peer_pps", id.limit_peer_pps);
-  limit("limit_discovery_pps", id.limit_discovery_pps);
-  limit("limit_unanswered_pps", id.limit_unanswered_pps);
 
-  // The icon file name stays inside the exe's folder.
-  std::string icon_file = get("icon");
-  if (icon_file.empty() || icon_file.find_first_of("/\\:") != std::string::npos ||
-      icon_file.find("..") != std::string::npos)
-    icon_file = "relay_icon.png";
   std::vector<uint8_t> icon;
+  uint32_t crc = 0;
   bool icon_rejected = false;
-  if (FILE* f = std::fopen((g_dir + icon_file).c_str(), "rb")) {
-    uint8_t buf[4096];
-    size_t got;
-    do {
-      got = std::fread(buf, 1, sizeof(buf), f);
-      icon.insert(icon.end(), buf, buf + got);
-    } while (got == sizeof(buf) && icon.size() <= kIconMaxBytes);
-    const bool read_error = std::ferror(f) != 0;
-    std::fclose(f);
-    if (read_error || !IconLooksValid(icon)) {
-      icon_rejected = read_error || !icon.empty();
-      icon.clear();
+  if (error.empty()) {
+    if (has("name")) {
+      name = CleanName(get("name"));
+      if (name.empty()) name = read_name_file();
+    } else if (starting) {
+      name = read_name_file();
+    } else {
+      const std::string from_file = read_name_file();
+      if (!from_file.empty()) name = from_file;
     }
+    if (FILE* f = std::fopen((g_dir + icon_file).c_str(), "rb")) {
+      uint8_t buf[4096];
+      size_t got;
+      do {
+        got = std::fread(buf, 1, sizeof(buf), f);
+        icon.insert(icon.end(), buf, buf + got);
+      } while (got == sizeof(buf) && icon.size() <= kIconMaxBytes);
+      const bool read_error = std::ferror(f) != 0;
+      std::fclose(f);
+      if (read_error || !IconLooksValid(icon)) {
+        icon_rejected = read_error || !icon.empty();
+        icon.clear();
+      }
+    }
+    crc = icon.empty() ? 0 : Crc32(icon.data(), icon.size());
   }
-  const uint32_t crc = icon.empty() ? 0 : Crc32(icon.data(), icon.size());
+
+  if (!error.empty()) {
+    mark_warned();
+    if (log || error != g_last_config_error) {
+      if (log && !g_have_applied_config)
+        LogInfo("ERROR server.toml: %s; refusing to start\n", error.c_str());
+      else
+        LogInfo("ERROR server.toml: %s%s\n", error.c_str(),
+                g_have_applied_config ? " (keeping last good settings)" : "");
+      g_last_config_error = error;
+    }
+    return ConfigStatus::kError;
+  }
+  g_last_config_error.clear();
 
   std::lock_guard<std::mutex> lk(g_ident_mtx);
-  const bool changed = name != g_server_name || crc != g_icon_crc ||
-                       id.description != g_ident.description || id.region != g_ident.region ||
-                       id.tags != g_ident.tags || id.public_host != g_ident.public_host ||
-                       id.public_port != g_ident.public_port || id.master_host != g_ident.master_host ||
-                       id.master_port != g_ident.master_port || id.id_enforce != g_ident.id_enforce ||
-                       std::memcmp(id.id_master_key, g_ident.id_master_key, 32) != 0 ||
-                       id.id_master_host != g_ident.id_master_host || id.id_names != g_ident.id_names;
+  const bool changed =
+      name != g_server_name || crc != g_icon_crc || id.description != g_ident.description ||
+      id.region != g_ident.region || id.tags != g_ident.tags || id.public_host != g_ident.public_host ||
+      id.public_port != g_ident.public_port || id.master_host != g_ident.master_host ||
+      id.master_port != g_ident.master_port || id.mods_dir != g_ident.mods_dir ||
+      id.mods_required != g_ident.mods_required || id.public_http_port != g_ident.public_http_port ||
+      id.id_enforce != g_ident.id_enforce ||
+      std::memcmp(id.id_master_key, g_ident.id_master_key, 32) != 0 ||
+      id.id_master_host != g_ident.id_master_host || id.id_master_port != g_ident.id_master_port ||
+      id.id_names != g_ident.id_names || id.id_grace_sec != g_ident.id_grace_sec ||
+      id.limit_peer_pps != g_ident.limit_peer_pps ||
+      id.limit_discovery_pps != g_ident.limit_discovery_pps ||
+      id.limit_unanswered_pps != g_ident.limit_unanswered_pps ||
+      id.max_peers_per_ip != g_ident.max_peers_per_ip ||
+      id.drain_max_sec != g_ident.drain_max_sec || icon_file != g_icon_file ||
+      log_full_addresses != g_log_full_addresses.load() ||
+      static_cast<size_t>(http_per_ip) != g_http_per_ip;
   const bool mods_changed =
       id.mods_dir != g_ident.mods_dir || id.mods_required != g_ident.mods_required;
   if (mods_changed) {
@@ -834,10 +1421,23 @@ void LoadIdentity(bool log) {
     g_mods_dirty = true;
     g_mods_wake.notify_one();
   }
+  g_log_full_addresses.store(log_full_addresses);
+  g_http_per_ip = static_cast<size_t>(http_per_ip);
+  if (starting) {
+    g_vip_first = parsed_vip_first;
+    g_vip_last = parsed_vip_last;
+  }
   g_server_name = name;
   g_ident = id;
   g_icon = std::move(icon);
   g_icon_crc = crc;
+  g_icon_file = icon_file;
+  g_identity_names_raw = identity_names_raw;
+  g_have_applied_config = true;
+  g_last_seen_sig = sig;
+  g_have_last_seen_sig = true;
+  mark_warned();
+  if (tf.found && tf.ok) g_toml_configured = true;
   if (log || changed) {
     const std::string icon_text =
         g_icon.empty() ? (icon_rejected ? icon_file + " REJECTED (PNG, <=64 KB, <=512x512)"
@@ -851,7 +1451,7 @@ void LoadIdentity(bool log) {
             g_server_name.empty() ? "(none; server.toml)" : g_server_name.c_str(), icon_text.c_str());
     LogInfo("server browser: region \"%s\" | tags \"%s\" | %zu-byte description | %s%s\n",
             g_ident.region.c_str(), g_ident.tags.c_str(), g_ident.description.size(),
-            listing.c_str(), toml_found ? "" : " | server.toml not found");
+            listing.c_str(), tf.found ? "" : " | server.toml not found");
     if (g_ident.id_enforce) {
       std::string names;
       for (const auto& n : g_ident.id_names)
@@ -861,22 +1461,27 @@ void LoadIdentity(bool log) {
               g_ident.id_master_host.empty() ? "(none!)" :
                   (g_ident.id_master_host + ":" + std::to_string(g_ident.id_master_port)).c_str(),
               names.empty() ? "(none)" : names.c_str());
+    } else if (was_enforced && !log) {
+      LogInfo("WARNING nick check: OFF (identity_master_key is empty in server.toml)\n");
     } else {
       LogInfo("nick check: off (no identity_master_key in server.toml)\n");
     }
   }
+  return ConfigStatus::kApplied;
 }
+
+bool LoadIdentity(bool log) { return LoadConfig(log) != ConfigStatus::kError; }
 
 bool SaveName(const std::string& raw) {
   static std::mutex save_mutex;
   std::lock_guard<std::mutex> save_lock(save_mutex);
+  if (LoadConfig(false) != ConfigStatus::kApplied) return false;
   const std::string name = CleanName(raw);
   FILE* f = std::fopen((g_dir + "relay_name.txt").c_str(), "wb");
   if (!f) return false;
   std::fprintf(f, "%s\n", name.c_str());
   std::fclose(f);
-  LoadIdentity(false);
-  return true;
+  return LoadConfig(false) == ConfigStatus::kApplied;
 }
 
 // %XX and '+' decoding for the name parameter. In a URL path '+' is a plain
@@ -1005,6 +1610,7 @@ bool HashModFile(const fs::path& p, uint64_t* out) {
   std::vector<char> buf(kModHashChunk);
   larecomp::browser::Fnv1a64 h;
   while (f) {
+    if (g_shutting_down.load()) return false;
     f.read(buf.data(), static_cast<std::streamsize>(buf.size()));
     const std::streamsize got = f.gcount();
     if (got > 0) h.Add(buf.data(), static_cast<size_t>(got));
@@ -1193,12 +1799,19 @@ std::shared_ptr<ModsState> BuildMods(const fs::path& root, const std::string& re
   return st;
 }
 
+fs::path ModsRootPath(const std::string& dir) {
+  fs::path root = PathFromUtf8(dir);
+  if (root.is_relative()) root = fs::path(g_dir) / root;
+  return root;
+}
+
 // One rebuild pass; publishes the new state only when the manifest changed.
 // Called once at boot (before any thread serves it) and then only from
 // ModsLoop, which owns the hash cache.
 void RefreshMods(bool boot) {
   static ModHashCache cache;
   static std::vector<std::string> last_notes;
+  if (g_shutting_down.load()) return;
   std::string dir, required;
   {
     std::lock_guard<std::mutex> lk(g_ident_mtx);
@@ -1208,11 +1821,12 @@ void RefreshMods(bool boot) {
   std::vector<std::string> notes;
   std::shared_ptr<ModsState> st;
   try {
-    st = BuildMods(fs::path(g_dir) / PathFromUtf8(dir), required, cache, notes);
+    st = BuildMods(ModsRootPath(dir), required, cache, notes);
   } catch (const std::exception& e) {
     // Keep serving the last good manifest.
     notes.push_back(std::string("scan failed: ") + e.what());
   }
+  if (g_shutting_down.load()) return;
   if (notes != last_notes) {
     for (const auto& n : notes) LogInfo("mods: %s\n", n.c_str());
     last_notes = notes;
@@ -1234,17 +1848,70 @@ void RefreshMods(bool boot) {
 }
 
 void ModsLoop() {
-  for (;;) {
-    {
-      std::unique_lock<std::mutex> lk(g_mods_wake_mtx);
-      g_mods_wake.wait_for(lk, std::chrono::seconds(5), [] { return g_mods_dirty; });
-      g_mods_dirty = false;
+  while (!g_stop_requested && !g_shutting_down.load()) {
+    try {
+#ifdef LARECOMP_RELAY_TESTING
+      if (g_test_mods_hook) g_test_mods_hook();
+#endif
+      {
+        std::unique_lock<std::mutex> lk(g_mods_wake_mtx);
+        g_mods_wake.wait_for(lk, std::chrono::seconds(5), [] {
+          return g_mods_dirty || g_stop_requested || g_shutting_down.load();
+        });
+        g_mods_dirty = false;
+      }
+      if (g_stop_requested || g_shutting_down.load()) return;
+      RefreshMods(false);
+    } catch (const std::exception& e) {
+      LogInfo("ERROR mods thread: %s\n", e.what());
+    } catch (...) {
+      LogInfo("ERROR mods thread: unknown exception\n");
     }
-    RefreshMods(false);
   }
 }
 
 namespace http = larecomp::online::http;
+
+bool ShutdownRequested() { return g_shutting_down.load() || g_stop_requested; }
+
+// Wait for bytes to read in short slices so a connected client that sends
+// nothing cannot hold a worker past a shutdown request.
+int ReceiveWithShutdown(socket_t s, char* data, int size, http::Deadline deadline) {
+  for (;;) {
+    if (ShutdownRequested()) return -1;
+    const auto now = http::Clock::now();
+    if (now >= deadline) return -1;
+    const auto slice = (std::min)(deadline, now + std::chrono::milliseconds(100));
+    if (http::Ready(s, false, slice)) return recv(s, data, size, 0);
+  }
+}
+
+// Send with the same short slices; with a non-zero idle timeout the transfer
+// may take as long as it keeps progressing.
+bool SendWithShutdown(socket_t s, const char* data, size_t size, http::Deadline deadline,
+                      std::chrono::milliseconds idle = std::chrono::milliseconds(0)) {
+#ifdef MSG_NOSIGNAL
+  constexpr int flags = MSG_NOSIGNAL;
+#else
+  constexpr int flags = 0;
+#endif
+  auto idle_deadline = idle.count() > 0 ? http::Clock::now() + idle : deadline;
+  while (size) {
+    if (ShutdownRequested()) return false;
+    const auto now = http::Clock::now();
+    const auto limit = (std::min)(deadline, idle_deadline);
+    if (now >= limit) return false;
+    const auto slice = (std::min)(limit, now + std::chrono::milliseconds(100));
+    if (!http::Ready(s, true, slice)) continue;
+    const int count = static_cast<int>(size > 65536 ? 65536 : size);
+    const int n = send(s, data, count, flags);
+    if (n <= 0) return false;
+    data += n;
+    size -= static_cast<size_t>(n);
+    if (idle.count() > 0) idle_deadline = http::Clock::now() + idle;
+  }
+  return true;
+}
 
 bool SendHttpHead(socket_t c, const char* status, const char* ctype, uint64_t length,
                   http::Deadline deadline) {
@@ -1254,13 +1921,13 @@ bool SendHttpHead(socket_t c, const char* status, const char* ctype, uint64_t le
   h += ctype;
   h += "\r\nContent-Length: " + std::to_string(length);
   h += "\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n";
-  return http::Send(c, h.data(), h.size(), deadline);
+  return SendWithShutdown(c, h.data(), h.size(), deadline);
 }
 
 void SendHttpReply(socket_t c, const char* status, const char* ctype, const std::string& body,
                    http::Deadline deadline) {
   if (SendHttpHead(c, status, ctype, body.size(), deadline) && !body.empty())
-    http::Send(c, body.data(), body.size(), deadline);
+    SendWithShutdown(c, body.data(), body.size(), deadline);
 }
 
 void ServeModFile(socket_t c, ModFile f, http::Deadline deadline,
@@ -1284,7 +1951,7 @@ void ServeModFile(socket_t c, ModFile f, http::Deadline deadline,
       const std::streamsize got = in.gcount();
       // A short file ends the body early; the client sees fewer bytes than
       // Content-Length and the hash check fails, so it retries.
-      if (got <= 0 || !http::SendProgress(c, buf.data(), static_cast<size_t>(got), deadline, idle)) break;
+      if (got <= 0 || !SendWithShutdown(c, buf.data(), static_cast<size_t>(got), deadline, idle)) break;
       left -= static_cast<uint64_t>(got);
     }
   }
@@ -1311,6 +1978,38 @@ std::string JsonEscape(const char* s) {
     }
   }
   return o;
+}
+
+bool IsLoopbackIp(uint32_t net_ip) {
+  return (ntohl(net_ip) >> 24) == 127;
+}
+
+enum class HttpGate { kNotFound, kPublicMod, kLoopback };
+
+// Public routes are the mod manifest and files; everything else (dashboard,
+// API, status, drain) answers loopback clients only and looks absent otherwise.
+HttpGate GateHttpRequest(const std::string& method, const std::string& path, uint32_t peer_ip_net) {
+  namespace br = larecomp::browser;
+  const std::string file_prefix = br::kModFilePrefix;
+  if (method == "GET" && (path == br::kModManifestPath ||
+                          path.compare(0, file_prefix.size(), file_prefix) == 0))
+    return HttpGate::kPublicMod;
+  if (!IsLoopbackIp(peer_ip_net)) return HttpGate::kNotFound;
+  return HttpGate::kLoopback;
+}
+
+std::string BuildStatusJson() {
+  std::string j = "{\"service\":\"" + std::string(kServiceName) + "\",\"version\":\"" +
+                  JsonEscape(kServerVersion) + "\"";
+  j += ",\"started\":" + std::to_string(static_cast<long long>(g_started_unix));
+  j += ",\"pid\":" + std::to_string(static_cast<long long>(ProcessId()));
+  j += ",\"peers\":" + std::to_string(g_status_peers.load());
+  j += ",\"hosts\":" + std::to_string(g_status_hosts.load());
+  j += ",\"active_rooms\":" + std::to_string(g_status_active_rooms.load());
+  j += ",\"draining\":";
+  j += g_drain_active.load() ? "true" : "false";
+  j += "}";
+  return j;
 }
 
 std::string QueryParam(const std::string& q, const std::string& key) {
@@ -1441,10 +2140,13 @@ load();setInterval(load,1500);
 // Minimal HTTP/1.1 server for the dashboard. Bounded workers, one
 // request per connection (Connection: close). Everything is token-gated but
 // the mods (GET /mods/manifest, GET /mods/file/<mod>/<path>), which every
-// player may fetch. File bodies use their own bounded set of threads.
+// player may fetch. The dashboard, API, /status and /drain answer loopback
+// clients only; everyone else gets 404 for them. File bodies use their own
+// bounded set of threads.
 // Listens on all interfaces, unless the relay itself was bound to loopback
 // (a local-only relay keeps its dashboard local too).
 void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
+  try {
   socket_t ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (ls == INVALID_SOCKET) return;
   int yes = 1;
@@ -1473,7 +2175,7 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
     std::string req;
     char b[2048];
     for (;;) {
-      int r = http::Receive(c, b, sizeof(b), read_deadline);
+      int r = ReceiveWithShutdown(c, b, sizeof(b), read_deadline);
       if (r <= 0) return false;
       req.append(b, r);
       const size_t end = req.find("\r\n\r\n");
@@ -1502,14 +2204,19 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
       SendHttpReply(c, status, ctype, body, write_deadline);
     };
 
-    // Public: the mods. Checked before the token.
+    // Public: the mods. Everything else is loopback-only.
     namespace br = larecomp::browser;
     const std::string file_prefix = br::kModFilePrefix;
-    if (method == "GET" && path == br::kModManifestPath) {
+    const HttpGate gate = GateHttpRequest(method, path, peer_ip);
+    if (gate == HttpGate::kNotFound) {
+      reply("404 Not Found", "text/plain", "not found");
+      return false;
+    }
+    if (gate == HttpGate::kPublicMod && path == br::kModManifestPath) {
       reply("200 OK", "text/plain; charset=utf-8", ModsSnapshot()->manifest);
       return false;
     }
-    if (method == "GET" && path.compare(0, file_prefix.size(), file_prefix) == 0) {
+    if (gate == HttpGate::kPublicMod && path.compare(0, file_prefix.size(), file_prefix) == 0) {
       const std::string key = UrlDecode(path.substr(file_prefix.size()), false);
       bool ok = !key.empty() && key[0] != '/' && key.find("..") == std::string::npos &&
                 key.find_first_of("\\:") == std::string::npos;
@@ -1546,7 +2253,16 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
       return true;
     }
 
-    if (path == "/" || path == "/index.html") {
+    if (path == "/status" && method == "GET") {
+      reply("200 OK", "application/json", BuildStatusJson());
+    } else if (path == "/drain" && method == "POST") {
+      if (QueryParam(query, "key") != g_token) {
+        reply("403 Forbidden", "text/plain", "bad or missing ?key=");
+      } else {
+        RequestDrain();
+        reply("200 OK", "application/json", "{\"ok\":true,\"draining\":true}");
+      }
+    } else if (path == "/" || path == "/index.html") {
       reply("200 OK", "text/html; charset=utf-8", kDashboardHtml);
     } else if (QueryParam(query, "key") != g_token) {
       reply("403 Forbidden", "text/plain", "bad or missing ?key=");
@@ -1589,11 +2305,36 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
     return false;
   }, per_ip);
   for (;;) {
-    sockaddr_in cli{};
-    socklen_t cl = sizeof(cli);
-    socket_t c = accept(ls, reinterpret_cast<sockaddr*>(&cli), &cl);
-    if (c == INVALID_SOCKET) continue;
-    if (!connections.Add(c, cli.sin_addr.s_addr)) connections.Refuse(c);
+    try {
+      if (g_stop_requested || g_shutting_down.load()) break;
+#ifdef LARECOMP_RELAY_TESTING
+      if (g_test_http_hook) g_test_http_hook();
+#endif
+      if (!http::Ready(ls, false, http::Clock::now() + std::chrono::milliseconds(200))) continue;
+      sockaddr_in cli{};
+      socklen_t cl = sizeof(cli);
+      socket_t c = accept(ls, reinterpret_cast<sockaddr*>(&cli), &cl);
+      if (c == INVALID_SOCKET) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        continue;
+      }
+      if (!connections.Add(c, cli.sin_addr.s_addr)) connections.Refuse(c);
+    } catch (const std::exception& e) {
+      LogInfo("ERROR http loop: %s\n", e.what());
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    } catch (...) {
+      LogInfo("ERROR http loop: unknown exception\n");
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+  }
+  LARECOMP_CLOSESOCK(ls);
+  g_http_bound = false;
+  } catch (const std::exception& e) {
+    g_http_bound = false;
+    LogInfo("ERROR http thread: %s\n", e.what());
+  } catch (...) {
+    g_http_bound = false;
+    LogInfo("ERROR http thread: unknown exception\n");
   }
 }
 
@@ -1606,7 +2347,9 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
 // interface; a master anywhere else is announced to from the plain socket, as
 // before (a loopback relay behind a tunnel can still list itself on a public
 // master).
-void AnnounceLoop(uint16_t relay_port, uint32_t relay_bind_net) {
+void AnnounceLoop(uint16_t relay_port, uint32_t relay_bind_net,
+                  int every_sec = larecomp::browser::kAnnounceEverySec) {
+  try {
   namespace br = larecomp::browser;
   socket_t s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
   if (s == INVALID_SOCKET) {
@@ -1617,6 +2360,12 @@ void AnnounceLoop(uint16_t relay_port, uint32_t relay_bind_net) {
   const bool relay_loopback = (ntohl(relay_bind_net) >> 24) == 127;
   std::string last_error = "<nothing sent yet>";
   for (;;) {
+    if (g_drain_active.load() || g_shutting_down.load() || g_stop_requested) {
+      LogInfo("master announce: stopped (draining)\n");
+      LARECOMP_CLOSESOCK(s);
+      return;
+    }
+    try {
     Identity id;
     {
       std::lock_guard<std::mutex> lk(g_ident_mtx);
@@ -1674,18 +2423,38 @@ void AnnounceLoop(uint16_t relay_port, uint32_t relay_bind_net) {
         last_error = error;
       }
     }
-    std::this_thread::sleep_for(std::chrono::seconds(br::kAnnounceEverySec));
+    } catch (const std::exception& e) {
+      LogInfo("ERROR announce thread: %s\n", e.what());
+    } catch (...) {
+      LogInfo("ERROR announce thread: unknown exception\n");
+    }
+    {
+      std::unique_lock<std::mutex> lk(g_drain_wake_mtx);
+      if (g_drain_wake.wait_for(lk, std::chrono::seconds(every_sec),
+                                [] {
+                                  return g_drain_active.load() || g_shutting_down.load() ||
+                                         g_stop_requested;
+                                })) {
+        LogInfo("master announce: stopped (draining)\n");
+        LARECOMP_CLOSESOCK(s);
+        return;
+      }
+    }
+  }
+  } catch (const std::exception& e) {
+    LogInfo("ERROR announce thread: %s\n", e.what());
+  } catch (...) {
+    LogInfo("ERROR announce thread: unknown exception\n");
   }
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
-  size_t http_per_ip = 16;
   std::setvbuf(stdout, nullptr, _IONBF, 0);
 
-  // Host config -- set it in server.toml next to the exe (see server.toml.example)
-  // or as command-line args:  larecomp_relay_server [--bind <ip>] [--port <n>]
+  // Host config -- set it in server.toml in the data directory (see server.toml.example)
+  // or as command-line args:  larecomp_relay_server [--bind <ip>] [--port <n>] [--data-dir <dir>]
   //                       or: larecomp_relay_server [bind_ip] [port]      (the older form)
   //   bind_ip : which local network to listen on. "0.0.0.0" (default) = ALL
   //             interfaces -- normal, and what works for a public IP, playit.gg
@@ -1698,23 +2467,29 @@ int main(int argc, char** argv) {
   //             nothing to ask. LARECOMP_BIND in the environment does the same
   //             when no bind_ip is given.
   //   port    : UDP port (default 31000). Players / the tunnel must use this.
+  //   data_dir: directory holding server.toml, relay_state.txt, relay_admin.key,
+  //             relay_name.txt, relay_icon.png and the ban list (default: the
+  //             program's own folder).
   // The two forms are not mixed. With --bind or --port a wrong value stops the
   // relay with a message (a typo must not open the port wider than asked);
   // the positional form keeps its old leniency (a wrong bind_ip warns and
   // listens on every interface).
   if (argc == 2 && (!std::strcmp(argv[1], "--help") || !std::strcmp(argv[1], "-h"))) {
-    std::printf("usage: %s [--bind <ip>] [--port <n>]\n   or: %s [bind_ip] [port]\n"
+    std::printf("usage: %s [--bind <ip>] [--port <n>] [--data-dir <dir>]\n   or: %s [bind_ip] [port]\n"
                 "  --bind <ip>  listen on this local IPv4 address only (default: every interface; "
-                "LARECOMP_BIND sets it from the environment)\n  --port <n>   UDP port (default %u)\n",
+                "LARECOMP_BIND sets it from the environment)\n  --port <n>   UDP port (default %u)\n"
+                "  --data-dir <dir>  data folder (default: the program's folder)\n",
                 argv[0], argv[0], unsigned(kServerPort));
     return 0;
   }
   const char* bind_option = nullptr;
   const char* port_option = nullptr;
+  const char* data_dir_option = nullptr;
   std::vector<const char*> positional;
   for (int i = 1; i < argc; ++i) {
-    const bool is_bind = !std::strcmp(argv[i], "--bind"), is_port = !std::strcmp(argv[i], "--port");
-    if ((is_bind || is_port) && i + 1 >= argc) {
+    const bool is_bind = !std::strcmp(argv[i], "--bind"), is_port = !std::strcmp(argv[i], "--port"),
+               is_data = !std::strcmp(argv[i], "--data-dir");
+    if ((is_bind || is_port || is_data) && i + 1 >= argc) {
       LogInfo("%s needs a value (see --help)\n", argv[i]);
       return 2;
     }
@@ -1722,10 +2497,14 @@ int main(int argc, char** argv) {
       bind_option = argv[++i];
     } else if (is_port) {
       port_option = argv[++i];
+    } else if (is_data) {
+      data_dir_option = argv[++i];
     } else if (!std::strncmp(argv[i], "--bind=", 7)) {
       bind_option = argv[i] + 7;
     } else if (!std::strncmp(argv[i], "--port=", 7)) {
       port_option = argv[i] + 7;
+    } else if (!std::strncmp(argv[i], "--data-dir=", 11)) {
+      data_dir_option = argv[i] + 11;
     } else {
       positional.push_back(argv[i]);
     }
@@ -1775,7 +2554,8 @@ int main(int argc, char** argv) {
   }
 #endif
 
-  // State and configuration live beside the executable.
+  // State and configuration live in the data directory (beside the executable
+  // by default).
   {
     std::string exe;
 #ifdef _WIN32
@@ -1785,23 +2565,47 @@ int main(int argc, char** argv) {
 #endif
     if (exe.empty() && argc >= 1 && argv[0]) exe = argv[0];
     size_t slash = exe.find_last_of("\\/");
-    g_dir = slash == std::string::npos ? std::string() : exe.substr(0, slash + 1);
-    g_state_path = g_dir + "relay_state.txt";
-    bool found = false;
-    const auto config = ReadToml(g_dir + "server.toml", &found);
-    const auto setting = config.find("log_full_addresses");
-    g_log_full_addresses.store(setting != config.end() && setting->second == "true");
-    const auto cap = config.find("http_per_ip");
-    if (cap != config.end()) {
-      char* end = nullptr;
-      const long n = std::strtol(cap->second.c_str(), &end, 10);
-      if (!cap->second.empty() && !*end && n >= 1 && n <= 32) http_per_ip = static_cast<size_t>(n);
-      else LogInfo("invalid http_per_ip (use 1 to 32); using 16\n");
+    const std::string exe_dir = slash == std::string::npos ? std::string() : exe.substr(0, slash + 1);
+    if (data_dir_option) {
+      std::string dir = data_dir_option;
+      if (dir.empty()) {
+        LogInfo("--data-dir needs a directory (see --help)\n");
+        return 2;
+      }
+      if (dir.back() != '/' && dir.back() != '\\') dir += '/';
+      std::error_code ec;
+      fs::create_directories(fs::path(dir), ec);
+      if (ec || !fs::is_directory(fs::path(dir), ec)) {
+        LogInfo("--data-dir %s: cannot use directory (%s)\n", dir.c_str(),
+                ec ? ec.message().c_str() : "not a directory");
+        return 1;
+      }
+      g_dir = dir;
+    } else {
+      g_dir = exe_dir;
     }
+    g_state_path = g_dir + "relay_state.txt";
   }
+  g_started_unix = static_cast<int64_t>(std::time(nullptr));
+  InstallSignalHandlers();
+  g_relay_port = port;
+  if (!LoadIdentity(true)) return 1;
   bool state_loaded = false;
-  uint32_t next_vip = kVipFirst;
+  uint32_t next_vip = g_vip_first;
   if (!PrepareState(&state_loaded, &next_vip)) return 1;
+  VipBlock current_block = PlanVipBlock(next_vip);
+  if (!SaveState(current_block.after)) {
+    LogInfo("cannot reserve a virtual address block in %s\n", g_state_path.c_str());
+    return 1;
+  }
+  next_vip = current_block.after;
+  StateWriter state_writer;
+  state_writer.Start();
+  VipBlock pending_block, ahead_block;
+  bool pending_valid = false, ahead_valid = false;
+  uint64_t vip_pending_seq = 0;
+  uint32_t pending_value = 0;
+  int64_t vip_retry_after = 0;
 
   // Resolve the bind address. Aliases for "all interfaces" map to INADDR_ANY;
   // anything else must be a valid local IPv4. Bad input -> warn + fall back to
@@ -1829,8 +2633,6 @@ int main(int argc, char** argv) {
     LogInfo("socket failed\n");
     return 1;
   }
-  int yes = 1;
-  setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&yes), sizeof(yes));
 
   // Big socket buffers: a burst of game packets must not overflow the kernel
   // queue (overflow = silently dropped datagrams = desync). 4 MB each way.
@@ -1865,7 +2667,7 @@ int main(int argc, char** argv) {
   fcntl(sock, F_SETFL, fcntl(sock, F_GETFL, 0) | O_NONBLOCK);
 #endif
   LogInfo("relay v6 (2026-11-16): identity by game session id, rooms by game traffic, server browser, "
-          "nick check, address proof, traffic budgets, lobby chat\n");
+          "nick check, address proof, traffic budgets, lobby chat | version %s\n", kServerVersion);
   LogInfo("matchmaker+relay listening on %s\n", (bind_ip + ":" + std::to_string(port)).c_str());
   LogInfo("bind: %s%s, from %s\n", bind_ip.c_str(),
           bind_net == htonl(INADDR_ANY) ? " (every interface)" : (ntohl(bind_net) >> 24) == 127 ? " (this machine only)" : "",
@@ -1879,17 +2681,18 @@ int main(int argc, char** argv) {
     LARECOMP_CLOSESOCK(sock);
     return 1;
   }
-  g_relay_port = port;
   {
     std::random_device rd;
     for (uint8_t& b : g_secret) b = static_cast<uint8_t>(rd());
   }
-  LoadIdentity(true);
   // The first manifest is built here, so the first details answer already
   // counts the mods (hashing ~300 MB takes a second or two, once); later
   // rebuilds run on their own thread.
   RefreshMods(true);
-  std::thread(ModsLoop).detach();
+  std::thread mods_thread([] {
+    ModsLoop();
+    g_mods_stopped.store(true);
+  });
   // Names a player may address this relay by in a nick proof, besides the
   // operator's (Identity::id_names): this machine's own IPs on the relay port.
   std::vector<std::string> local_names;
@@ -1941,12 +2744,14 @@ int main(int argc, char** argv) {
   // Browser target hints: source ip (network order) -> {host vip, expiry ms}.
   // The next host list sent to that ip starts with that host.
   std::unordered_map<uint32_t, std::pair<uint32_t, int64_t>> target_hints;
-  LogInfo("vip allocator: next %s (%s %s)\n", VipStr(next_vip).c_str(),
+  LogInfo("vip allocator: next %s (range %s - %s, %s %s)\n", VipStr(next_vip).c_str(),
+          VipStr(g_vip_first).c_str(), VipStr(g_vip_last).c_str(),
           state_loaded ? "resumed from" : "new state file", g_state_path.c_str());
 
   std::unordered_map<uint64_t, Peer> peers;            // key = client session id
   std::unordered_map<uint64_t, uint64_t> addr_to_sid;  // control addr key -> session id
   std::unordered_map<uint32_t, uint64_t> vip_to_sid;   // virtual ip -> session id
+  std::unordered_map<uint32_t, int> peers_by_ip;       // network-order ip -> live peers
   // Game-data links (unicast off the discovery port), undirected:
   // key = LinkKey(vip a, vip b), value = last packet (ms). Rooms are built from these.
   std::unordered_map<uint64_t, int64_t> links;
@@ -1967,6 +2772,9 @@ int main(int argc, char** argv) {
   // pushes commands into g_cmds; we drain them here.
   std::unordered_set<uint32_t> banned_ips;           // network-order IPs, blocked
   std::unordered_map<uint32_t, int64_t> kick_until;  // ip -> cooldown end (ms)
+  if (!LoadBansFile(BansPath(), banned_ips))
+    LogInfo("WARNING cannot read relay bans file %s\n", BansPath().c_str());
+  if (!banned_ips.empty()) LogInfo("bans: %zu loaded from %s\n", banned_ips.size(), BansPath().c_str());
   // Observed game-traffic edges for the topology graph: key=(src_vip<<32|dst_vip),
   // value=last_seen_ms. Discovery (port 1001) is excluded -- only real per-peer
   // game data, so the graph shows star (bug) vs full mesh (ok).
@@ -2014,9 +2822,16 @@ int main(int argc, char** argv) {
   // expiry (ms). Given to a peer toward someone who unicasts it unanswered.
   std::unordered_map<uint64_t, int64_t> bcast_reach;
   int64_t last_pending_cap_log = 0, last_peer_cap_log = 0, last_incumbent_log = 0,
-          last_move_refused_log = 0;
-  std::thread(HttpServer, static_cast<uint16_t>(port + 1), bind_net, http_per_ip).detach();
-  std::thread(AnnounceLoop, port, bind_net).detach();
+          last_move_refused_log = 0, last_ip_cap_log = 0;
+  const size_t http_per_ip = g_http_per_ip;
+  std::thread http_thread([port, bind_net, http_per_ip] {
+    HttpServer(static_cast<uint16_t>(port + 1), bind_net, http_per_ip);
+    g_http_stopped.store(true);
+  });
+  std::thread announce_thread([port, bind_net] {
+    AnnounceLoop(port, bind_net);
+    g_announce_stopped.store(true);
+  });
 
   auto send_to = [&](const void* data, int len, const sockaddr_in& dst) {
     int s = sendto(sock, reinterpret_cast<const char*>(data), len, 0,
@@ -2027,17 +2842,63 @@ int main(int argc, char** argv) {
       ++relayed;
   };
 
-  // Next fresh vip. Never reuses one: the counter only moves forward and is
-  // persisted, and anything a live peer holds is skipped.
+  // Reserve the next block of vips in the state file on the writer thread.
+  auto queue_ahead_vip_block = [&]() {
+    if (pending_valid || ahead_valid) return;
+    VipBlock nb = PlanVipBlock(current_block.after);
+    if (nb.start == current_block.start && nb.after == current_block.start) return;  // one block spans the range
+    pending_block = nb;
+    pending_value = nb.after;
+    pending_valid = true;
+    vip_pending_seq = state_writer.Request(pending_value);
+  };
+  auto poll_vip_blocks = [&](int64_t now) {
+    if (pending_valid) {
+      uint32_t value = 0;
+      bool ok = false;
+      if (state_writer.Poll(vip_pending_seq, &value, &ok)) {
+        pending_valid = false;
+        if (ok) {
+          ahead_block = pending_block;
+          ahead_block.pos = ahead_block.start;
+          ahead_valid = true;
+          next_vip = value;
+          vip_retry_after = 0;
+        } else {
+          LogInfo("ERROR cannot reserve relay virtual address block in %s\n", g_state_path.c_str());
+          vip_retry_after = now + 5000;
+        }
+      }
+    }
+    if (current_block.pos > current_block.end && ahead_valid) {
+      current_block = ahead_block;
+      ahead_valid = false;
+    }
+    const bool whole = current_block.start == current_block.after;
+    if (!pending_valid && !ahead_valid && !whole && now >= vip_retry_after) queue_ahead_vip_block();
+  };
+
+  // Next fresh vip. Addresses come from the block already reserved in the
+  // state file, so handing one out never waits on a disk flush; anything a
+  // live peer holds is skipped.
   auto alloc_vip = [&]() -> uint32_t {
-    for (uint32_t tries = 0; tries < 0x01000000u; ++tries) {
-      uint32_t v = next_vip;
-      next_vip = (next_vip >= kVipLast) ? kVipFirst : next_vip + 1;
-      if (!VipAllocatable(v) || vip_to_sid.count(v)) continue;
-      if (!SaveState(next_vip)) return 0;
+    poll_vip_blocks(NowMs());
+    const uint32_t span = g_vip_last - g_vip_first + 1;
+    for (uint32_t tries = 0; tries < span; ++tries) {
+      if (current_block.pos > current_block.end) {
+        poll_vip_blocks(NowMs());
+        if (current_block.pos > current_block.end) {
+          if (current_block.start == current_block.after)
+            current_block.pos = current_block.start;  // single block wraps over the range
+          else
+            return 0;
+        }
+      }
+      uint32_t v = current_block.pos++;
+      if (!VipAllocatable(v) || !VipInConfiguredRange(v) || vip_to_sid.count(v)) continue;
       return v;
     }
-    return 0;  // 16M live peers: cannot happen
+    return 0;
   };
 
   auto remove_peer = [&](uint64_t sid, const char* why) {
@@ -2050,6 +2911,8 @@ int main(int argc, char** argv) {
     if (a != addr_to_sid.end() && a->second == sid) addr_to_sid.erase(a);
     auto v = vip_to_sid.find(p.virtual_ip);
     if (v != vip_to_sid.end() && v->second == sid) vip_to_sid.erase(v);
+    auto ipc = peers_by_ip.find(p.addr.sin_addr.s_addr);
+    if (ipc != peers_by_ip.end() && --ipc->second <= 0) peers_by_ip.erase(ipc);
     moves.erase(sid);  // a move claim for a peer that is gone starts over as a new peer
     peers.erase(it);
   };
@@ -2150,6 +3013,22 @@ int main(int argc, char** argv) {
       }
       return nullptr;
     }
+    {
+      int max_per_ip = 128;
+      {
+        std::lock_guard<std::mutex> lk(g_ident_mtx);
+        max_per_ip = g_ident.max_peers_per_ip;
+      }
+      auto ipc = peers_by_ip.find(src.sin_addr.s_addr);
+      if (ipc != peers_by_ip.end() && ipc->second >= max_per_ip) {
+        if (now - last_ip_cap_log >= 2000) {
+          last_ip_cap_log = now;
+          LogInfo("REFUSED gt=\"%s\" from %s: address peer cap reached (%d)\n",
+                  Safe(s.gamertag).c_str(), AddrStr(src).c_str(), max_per_ip);
+        }
+        return nullptr;
+      }
+    }
 
     Peer p;
     p.addr = src;
@@ -2157,33 +3036,57 @@ int main(int argc, char** argv) {
     p.connect_ms = now;
     p.last_seen_ms = now;
     const uint32_t claimed = s.virtual_ip;
-    if (claimed != 0 && InVipRange(claimed) && !vip_to_sid.count(claimed)) {
+    if (claimed != 0 && VipInConfiguredRange(claimed) && claimed < next_vip &&
+        !vip_to_sid.count(claimed)) {
       // The game has this vip cached in its own address since it booted; any
       // other one would strand it. Seen after a relay restart or an outage
       // longer than the peer timeout.
       p.virtual_ip = claimed;
-      if (claimed >= next_vip && claimed < kVipLast) {
-        const uint32_t previous_next = next_vip;
-        next_vip = claimed + 1;
-        if (!SaveState(next_vip)) { next_vip = previous_next; return nullptr; }
-      }
       LogInfo("peer %s gt=\"%s\" from %s: re-adopted its vip\n", VipStr(claimed).c_str(),
               Safe(s.gamertag).c_str(), AddrStr(src).c_str());
     } else {
       if (claimed != 0) {
+        const char* why = vip_to_sid.count(claimed) ? "held by another game" : "not reserved by this relay";
         LogInfo("WARNING peer gt=\"%s\" from %s claims vip %s, which is %s; giving it a new one "
                 "(that game must be restarted to play)\n",
                 Safe(s.gamertag).c_str(), AddrStr(src).c_str(), VipStr(claimed).c_str(),
-                vip_to_sid.count(claimed) ? "held by another game" : "outside 10.0.0.0/8");
+                why);
       }
       p.virtual_ip = alloc_vip();
       if (!p.virtual_ip) return nullptr;
       LogInfo("new peer %s  vip=%s\n", AddrStr(src).c_str(), VipStr(p.virtual_ip).c_str());
     }
     p.room = p.virtual_ip;
-    vip_to_sid[p.virtual_ip] = sid;
-    addr_to_sid[akey] = sid;
-    return &peers.emplace(sid, p).first->second;
+    auto inserted = peers.emplace(sid, p);
+    if (!inserted.second) return &inserted.first->second;
+    bool vip_added = false, addr_added = false, ip_added = false;
+    try {
+#ifdef LARECOMP_RELAY_TESTING
+      if (g_test_peer_hook) g_test_peer_hook();
+#endif
+      vip_to_sid[p.virtual_ip] = sid;
+      vip_added = true;
+      addr_to_sid[akey] = sid;
+      addr_added = true;
+      ++peers_by_ip[src.sin_addr.s_addr];
+      ip_added = true;
+    } catch (...) {
+      if (ip_added) {
+        auto ipc = peers_by_ip.find(src.sin_addr.s_addr);
+        if (ipc != peers_by_ip.end() && --ipc->second <= 0) peers_by_ip.erase(ipc);
+      }
+      if (addr_added) {
+        auto a = addr_to_sid.find(akey);
+        if (a != addr_to_sid.end() && a->second == sid) addr_to_sid.erase(a);
+      }
+      if (vip_added) {
+        auto v = vip_to_sid.find(p.virtual_ip);
+        if (v != vip_to_sid.end() && v->second == sid) vip_to_sid.erase(v);
+      }
+      peers.erase(inserted.first);
+      throw;
+    }
+    return &inserted.first->second;
   };
 
   // The accepted register / heartbeat: nick check, then identify(), store the
@@ -2549,7 +3452,26 @@ int main(int argc, char** argv) {
     return "idle";
   };
 
+  bool drain_started = false;
+  int64_t drain_deadline = 0;
+  std::vector<Peer*> broadcast_targets;
   for (;;) {
+    if (g_stop_requested) break;
+    if (g_signal_drain) {
+      g_signal_drain = 0;
+      RequestDrain();
+    }
+    if (g_drain_active.load() && !drain_started) {
+      drain_started = true;
+      int max_sec = 4 * 3600;
+      {
+        std::lock_guard<std::mutex> lk(g_ident_mtx);
+        max_sec = g_ident.drain_max_sec;
+      }
+      drain_deadline = NowMs() + static_cast<int64_t>(max_sec) * 1000;
+      LogInfo("drain: no longer announcing; serving %zu peer(s), max %d s\n", peers.size(), max_sec);
+    }
+    poll_vip_blocks(NowMs());
     // Block until a packet arrives (instant wake -> no fixed poll latency) or a
     // short timeout fires so the sweep/stats still run when idle.
     fd_set rfds;
@@ -2571,6 +3493,11 @@ int main(int argc, char** argv) {
         if (n < 0)
           break;  // EWOULDBLOCK / WSAEWOULDBLOCK -> queue empty
         ++rx_packets;
+        try {
+#ifdef LARECOMP_RELAY_TESTING
+          if (g_test_packet_hook && n >= static_cast<int>(sizeof(MsgHeader)))
+            g_test_packet_hook(reinterpret_cast<const MsgHeader*>(rbuf)->type);
+#endif
         // Admin enforcement: drop anything from a banned or freshly-kicked IP.
         {
           uint32_t sip = src.sin_addr.s_addr;
@@ -3087,9 +4014,10 @@ int main(int argc, char** argv) {
             // out to everyone; unicasts to a peer that never answered the
             // sender are what a flood of one player looks like.
             const bool discovery = rm->src_port == kDiscoveryPort;
+            const bool broadcast = rm->addr == 0;
             Peer* dstp = nullptr;
             bool answered = false;
-            if (rm->addr != 0) {
+            if (!broadcast) {
               auto vit = vip_to_sid.find(rm->addr);
               auto pit = vit == vip_to_sid.end() ? peers.end() : peers.find(vit->second);
               if (pit != peers.end()) {
@@ -3099,36 +4027,72 @@ int main(int argc, char** argv) {
                 answered = ds != dir_seen.end() && now - ds->second <= kLinkTtlMs;
               }
             }
-            {
-              bool cls[kClassCount] = {true, rm->addr == 0 && discovery,
-                                       dstp && !discovery && !answered};
-              const int64_t sec = now / 1000;
-              if (sender.win_sec != sec) {
-                sender.win_sec = sec;
-                for (auto& w : sender.win_pkts) w = 0;
-              }
-              int over = -1;
+            bool cls[kClassCount] = {true, broadcast && discovery,
+                                     dstp && !discovery && !answered};
+            const int64_t sec = now / 1000;
+            if (sender.win_sec != sec) {
+              sender.win_sec = sec;
+              for (auto& w : sender.win_pkts) w = 0;
+            }
+            for (int c = 0; c < kClassCount; ++c) {
+              if (!cls[c]) continue;
+              if (++sender.win_pkts[c] > sender.peak_pkts[c]) sender.peak_pkts[c] = sender.win_pkts[c];
+            }
+            int over = -1;
+            if (!broadcast) {
               for (int c = 0; c < kClassCount; ++c) {
                 if (!cls[c]) continue;
-                if (++sender.win_pkts[c] > sender.peak_pkts[c]) sender.peak_pkts[c] = sender.win_pkts[c];
-                if (over < 0 && !sender.budget[c].Take(lim_class[c], now)) over = c;
+                if (over < 0 && !sender.budget[c].TakeCopies(lim_class[c], now, 1)) over = c;
               }
-              if (over >= 0) {
-                ++drops_rate;
-                ++sender.over_budget[over];
-                if (now - sender.last_budget_log_ms >= kBudgetLogMs) {
-                  sender.last_budget_log_ms = now;
-                  static const char* const kWhich[kClassCount] = {"peer", "discovery", "unanswered"};
-                  for (int c = 0; c < kClassCount; ++c) {
-                    if (!sender.over_budget[c]) continue;
-                    LogInfo("peer %s gt=\"%s\" over its %s budget: %llu packets dropped\n",
-                            VipStr(sender.virtual_ip).c_str(), Safe(sender.info.gamertag).c_str(),
-                            kWhich[c], static_cast<unsigned long long>(sender.over_budget[c]));
-                    sender.over_budget[c] = 0;
+            } else {
+              // Charge the packet before scanning peers: a flooder over budget
+              // costs one bucket check, not a full peer-list walk. Discovery
+              // is limited per packet; the rest is charged per delivered copy.
+              if (!sender.budget[kClassAll].TakeCopies(lim_class[kClassAll], now, 1)) over = kClassAll;
+              if (over < 0 && cls[kClassDiscovery] &&
+                  !sender.budget[kClassDiscovery].TakeCopies(lim_class[kClassDiscovery], now, 1))
+                over = kClassDiscovery;
+              if (over < 0) {
+                broadcast_targets.clear();
+                const bool global = discovery;
+                const uint32_t room = sender.room;
+                for (auto& [sid, pr] : peers) {
+#ifdef LARECOMP_RELAY_TESTING
+                  g_test_bcast_scans.fetch_add(1, std::memory_order_relaxed);
+#endif
+                  if (sid == sender.sid) continue;
+                  if (!global && pr.room != room) {
+                    auto r = lan_reach.find(LinkKey(sender.virtual_ip, pr.virtual_ip));
+                    if (r == lan_reach.end() || now >= r->second) {
+                      auto b = bcast_reach.find((static_cast<uint64_t>(sender.virtual_ip) << 32) |
+                                                pr.virtual_ip);
+                      if (b == bcast_reach.end() || now >= b->second) continue;
+                    }
                   }
+                  broadcast_targets.push_back(&pr);
                 }
-                break;
+                const uint32_t copies =
+                    static_cast<uint32_t>(broadcast_targets.empty() ? 1 : broadcast_targets.size());
+                if (copies > 1 &&
+                    !sender.budget[kClassAll].TakeRemainingCopies(lim_class[kClassAll], now, copies - 1))
+                  over = kClassAll;
               }
+            }
+            if (over >= 0) {
+              ++drops_rate;
+              ++sender.over_budget[over];
+              if (now - sender.last_budget_log_ms >= kBudgetLogMs) {
+                sender.last_budget_log_ms = now;
+                static const char* const kWhich[kClassCount] = {"peer", "discovery", "unanswered"};
+                for (int c = 0; c < kClassCount; ++c) {
+                  if (!sender.over_budget[c]) continue;
+                  LogInfo("peer %s gt=\"%s\" over its %s budget: %llu packets dropped\n",
+                          VipStr(sender.virtual_ip).c_str(), Safe(sender.info.gamertag).c_str(),
+                          kWhich[c], static_cast<unsigned long long>(sender.over_budget[c]));
+                  sender.over_budget[c] = 0;
+                }
+              }
+              break;
             }
             // Build the deliver packet on the stack (no per-packet heap alloc),
             // tagged with the SENDER's virtual ip.
@@ -3148,21 +4112,9 @@ int main(int argc, char** argv) {
               // Broadcast. Discovery (port 1001) is GLOBAL so finders see every
               // hosted game; other ports (in-game data) are scoped to the
               // sender's room so simultaneous games don't leak into each other.
-              const bool global = (rm->src_port == kDiscoveryPort);
-              const uint32_t room = sender.room;
-              for (auto& [sid, pr] : peers) {
-                if (sid == sender.sid)
-                  continue;
-                if (!global && pr.room != room) {
-                  auto r = lan_reach.find(LinkKey(sender.virtual_ip, pr.virtual_ip));
-                  if (r == lan_reach.end() || now >= r->second) {
-                    // Or one-way: pr unicast the sender without an answer yet.
-                    auto b = bcast_reach.find((static_cast<uint64_t>(sender.virtual_ip) << 32) |
-                                              pr.virtual_ip);
-                    if (b == bcast_reach.end() || now >= b->second)
-                      continue;
-                  }
-                }
+              const bool global = discovery;
+              for (Peer* target : broadcast_targets) {
+                Peer& pr = *target;
                 send_to(out, out_len, pr.addr);
                 ++pr.tx_pkts;
                 pr.tx_bytes += inner_len;
@@ -3205,6 +4157,11 @@ int main(int argc, char** argv) {
           default:
             break;
         }
+        } catch (const std::exception& e) {
+          LogInfo("ERROR packet handling failed: %s\n", e.what());
+        } catch (...) {
+          LogInfo("ERROR packet handling failed: unknown exception\n");
+        }
       }
     }
 
@@ -3220,7 +4177,13 @@ int main(int argc, char** argv) {
         std::lock_guard<std::mutex> lk(g_mtx);
         cmds.swap(g_cmds);
       }
-      for (const auto& cm : cmds) ApplyAdminCommand(cm, now, peers, banned_ips, kick_until, remove_peer);
+      bool bans_changed = false;
+      for (const auto& cm : cmds) {
+        ApplyAdminCommand(cm, now, peers, banned_ips, kick_until, remove_peer);
+        if (cm.type == 1 || cm.type == 2) bans_changed = true;
+      }
+      if (bans_changed && !SaveBansFile(BansPath(), banned_ips))
+        LogInfo("ERROR cannot save relay bans file %s\n", BansPath().c_str());
     }
 
     // Rooms follow the game traffic; refresh a few times a second.
@@ -3266,6 +4229,15 @@ int main(int argc, char** argv) {
                   AddrStr(p.addr).c_str(), AddrStr(mp.new_addr).c_str());
           auto old = addr_to_sid.find(KeyOf(p.addr));
           if (old != addr_to_sid.end() && old->second == it->first) addr_to_sid.erase(old);
+          {
+            const uint32_t old_ip = p.addr.sin_addr.s_addr;
+            const uint32_t new_ip = mp.new_addr.sin_addr.s_addr;
+            if (old_ip != new_ip) {
+              auto oc = peers_by_ip.find(old_ip);
+              if (oc != peers_by_ip.end() && --oc->second <= 0) peers_by_ip.erase(oc);
+              ++peers_by_ip[new_ip];
+            }
+          }
           p.addr = mp.new_addr;
           addr_to_sid[nkey] = it->first;
           p.last_seen_ms = now;
@@ -3303,7 +4275,7 @@ int main(int argc, char** argv) {
     }
 
     // relay_name.txt / relay_icon.png are picked up while running.
-    if (now - last_identity_load >= 5000) {
+    if (now - last_identity_load >= g_identity_reload_ms.load()) {
       last_identity_load = now;
       LoadIdentity(false);
       read_limits();
@@ -3400,6 +4372,9 @@ int main(int argc, char** argv) {
         }
       }
       j += "]}";
+      g_status_peers.store(static_cast<int>(peers.size()));
+      g_status_hosts.store(hosts_n);
+      g_status_active_rooms.store(hosts_active);
       {
         std::lock_guard<std::mutex> lk(g_mtx);
         g_json.swap(j);
@@ -3495,11 +4470,59 @@ int main(int argc, char** argv) {
         for (uint64_t sid : unproved) remove_peer(sid, "nick not proved in time");
       }
     }
+    if (g_stop_requested) break;
+    if (drain_started) {
+      if (peers.empty()) {
+        LogInfo("drain: no peers left, stopping\n");
+        break;
+      }
+      if (NowMs() >= drain_deadline) {
+        LogInfo("drain: time limit reached with %zu peer(s), stopping\n", peers.size());
+        break;
+      }
+    }
   }
 
-  LARECOMP_CLOSESOCK(sock);
+  LogInfo("relay stopping (saving state)\n");
+  state_writer.Stop();
+  if (!SaveState(next_vip)) LogInfo("cannot save relay state on exit %s\n", g_state_path.c_str());
+  g_shutting_down.store(true);
+  {
+    std::lock_guard<std::mutex> lk(g_mods_wake_mtx);
+    g_mods_dirty = true;
+  }
+  g_mods_wake.notify_all();
+  {
+    std::lock_guard<std::mutex> lk(g_drain_wake_mtx);
+  }
+  g_drain_wake.notify_all();
+  const auto shutdown_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  auto helpers_done = [&] {
+    return (!mods_thread.joinable() || g_mods_stopped.load()) &&
+           (!announce_thread.joinable() || g_announce_stopped.load()) &&
+           (!http_thread.joinable() || g_http_stopped.load()) && g_downloads.load() == 0;
+  };
+  while (!helpers_done() && std::chrono::steady_clock::now() < shutdown_deadline)
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  if (helpers_done()) {
+    if (mods_thread.joinable()) mods_thread.join();
+    if (announce_thread.joinable()) announce_thread.join();
+    if (http_thread.joinable()) http_thread.join();
+    LARECOMP_CLOSESOCK(sock);
 #ifdef _WIN32
-  WSACleanup();
+    WSACleanup();
 #endif
-  return 0;
+    return 0;
+  }
+  LogInfo("ERROR helpers did not stop within the shutdown deadline\n");
+#ifdef LARECOMP_RELAY_TESTING
+  if (mods_thread.joinable()) mods_thread.detach();
+  if (announce_thread.joinable()) announce_thread.detach();
+  if (http_thread.joinable()) http_thread.detach();
+  LARECOMP_CLOSESOCK(sock);
+  return 3;
+#else
+  std::fflush(nullptr);
+  std::_Exit(0);
+#endif
 }
