@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "prompt_glyphs.h"
+#include "camera_prompt_core.h"
 
 namespace {
 
@@ -777,6 +778,34 @@ void TestSlotBackdrops() {
     CHECK(ShapeOf(ArtKind::KeyCap) == Shape::Cap && ShapeOf(ArtKind::File) == Shape::Pictogram && ShapeOf(ArtKind::GameBitmap) == Shape::Pictogram);
 }
 
+void TestPhotoMousePrompt() {
+    PhotoMouseSlot slot;
+    int paints = 0, restores = 0;
+    bool paint_ok = true, restore_ok = true;
+    auto paint = [&] { ++paints; return paint_ok; };
+    auto restore = [&] { ++restores; return restore_ok; };
+    auto choose = [&](bool photo, bool keyboard, bool enabled, bool ready) {
+        return slot.Select(photo, keyboard, enabled, ready, paint, restore);
+    };
+    CHECK(PhotoRotatePairIndex(false) == 3 && PhotoRotatePairIndex(true) == 4);
+    CHECK(choose(false, true, true, true) == 15 && paints == 0);
+    CHECK(choose(true, false, true, true) == 15 && paints == 0);
+    CHECK(choose(true, true, false, true) == 15 && paints == 0);
+    CHECK(choose(true, true, true, false) == 15 && paints == 0);
+    paint_ok = false;
+    CHECK(choose(true, true, true, true) == 15 && !slot.Reserved(3));
+    paint_ok = true;
+    CHECK(choose(true, true, true, true) == 53 && slot.Reserved(3));
+    CHECK(!slot.Reserved(2));
+    restore_ok = false;
+    CHECK(choose(true, false, true, true) == 15 && slot.Reserved(3));
+    restore_ok = true;
+    CHECK(choose(true, false, true, true) == 15 && !slot.Reserved(3));
+    CHECK(choose(true, true, true, true) == 53 && slot.Reserved(3));
+    CHECK(choose(false, true, true, true) == 15 && !slot.Reserved(3));
+    CHECK(restores == 3);
+}
+
 int main() {
     TestSlotTables();
     TestContext();
@@ -804,6 +833,7 @@ int main() {
     TestLineArtKeepsTheOriginalsEncoding();
     TestCheckFitCatchesTheFirstRun();
     TestSlotBackdrops();
+    TestPhotoMousePrompt();
     std::printf("prompt_glyphs_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }
