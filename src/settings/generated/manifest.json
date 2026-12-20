@@ -966,10 +966,20 @@
   "type": "std::string",
   "default": "\"auto\"",
   "category": "MCLA/GPU",
-  "help": "\"Contact shadows: the short sun shadows the game does not draw (under a car's sills, at the foot \"\n    \"of a kerb or a wall, under props on the pavement), found from the picture's depth and put only \"\n    \"on the sun's light, so they never darken what the game's own shadows already cover. Early in the \"\n    \"morning and in the evening, when the game draws no sun shadows at all, they are the only ones. \"\n    \"They are left out at night, in rain and when ray-traced sun shadows are on. Choose off, high, \"\n    \"ultra or auto. Ultra reaches farther but costs more graphics time. Auto chooses a level from your GPU and graphics memory; \"\n    \"it is usually off on integrated graphics. The shadows follow the render size. Live.\"",
+  "help": "\"Retired setting: saved values have no effect. Live.\"",
   "traits": [
-   "rex::Allowed(\"auto\", \"off\", \"high\", \"ultra\")"
+   "rex::Allowed(\"auto\", \"off\", \"high\", \"ultra\")",
+   "rex::kDebugOnly"
   ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_contact_blockers": {
+  "type": "i32",
+  "default": "0",
+  "category": "MCLA/GPU",
+  "help": "\"Diagnostic: screen-space blockers: 0 off, 1 Bend, 2 previous march. Live.\"",
+  "traits": ["rex::kDebugOnly", "rex::Range{0, 2}"],
   "comments": [],
   "pp_depth": 0
  },
@@ -1054,15 +1064,6 @@
   "comments": [],
   "pp_depth": 0
  },
- "mcla_gpu_contact_shadows_legacy": {
-  "type": "bool",
-  "default": "false",
-  "category": "MCLA/GPU",
-  "help": "\"Diagnostic: compare the previous contact shadow march with Bend's screen-space shadows. Live.\"",
-  "traits": ["rex::kDebugOnly"],
-  "comments": [],
-  "pp_depth": 0
- },
  "mcla_gpu_contact_shadows_length": {
   "type": "f64",
   "default": "0.6",
@@ -1075,18 +1076,6 @@
   "comments": [],
   "pp_depth": 0
  },
- "mcla_gpu_contact_shadows_strength": {
-  "type": "f64",
-  "default": "1.0",
-  "category": "MCLA/GPU",
-  "help": "\"Diagnostic: how strongly contact shadows darken the sun's light where they apply, 0 to 2 \"\n    \"(the sun's elevation and the wetness scale it further). Live.\"",
-  "traits": [
-   "rex::kDebugOnly",
-   "rex::Range{0.0, 2.0}"
-  ],
-  "comments": [],
-  "pp_depth": 0
- },
  "mcla_gpu_contact_shadows_thickness": {
   "type": "f64",
   "default": "0.3",
@@ -1095,18 +1084,6 @@
   "traits": [
    "rex::kDebugOnly",
    "rex::Range{0.05, 3.0}"
-  ],
-  "comments": [],
-  "pp_depth": 0
- },
- "mcla_gpu_contact_shadows_vehicles": {
-  "type": "f64",
-  "default": "1.0",
-  "category": "MCLA/GPU",
-  "help": "\"Diagnostic: how strongly contact shadows darken the ground under a car, 0 to 1. The game's sun \"\n    \"shadow map holds only the player's car, so the ground under a traffic car is as lit as an open \"\n    \"road; a ground pixel with a car's body above it and in the way of the sun (found from the \"\n    \"picture's depth and the cars' pixels, seen through the gap under the car) gets the full contact \"\n    \"shadow, as the player's car gets its sun shadow from the game. Cars the game's sun shadow map \"\n    \"holds (the player's, and traffic with TRAFFIC SHADOWS) are left out. 0 is the contact shadows as \"\n    \"they were (only a strip along the car's edges and its wheels). Live.\"",
-  "traits": [
-   "rex::kDebugOnly",
-   "rex::Range{0.0, 1.0}"
   ],
   "comments": [],
   "pp_depth": 0
@@ -1162,10 +1139,10 @@
   "type": "i32",
   "default": "0",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic: shows a stage of the contact shadows as a grey picture instead of applying them \"\n    \"(only while they are on, and instead of mcla_gpu_ao_view): 1 the factor the picture is \"\n    \"multiplied by (white: none), 2 the contact visibility (black where the ray is hidden), 3 the \"\n    \"sun's visibility (the game's shadow mask: white lit; white everywhere where the frame has none), \"\n    \"4 the sun's share of the light, 5 the player's car's own sun shadow map's term alone (white; black where \"\n    \"the map shadows the pixel: the wing, the mirrors, the sills and the wheels on the car and on the road \"\n    \"near it; white everywhere in a frame without the map: car_shadow_map.h), 6 the sun's visibility the share \"\n    \"of the light took (the game's mask on the world, the game's car sun image on a car, 1 on a car in a frame \"\n    \"without that image), 7 the ray traced sun ray's term alone (white; black where the ray from the pixel toward the sun \"\n    \"meets the player's car: its own parts on it, and its shadow on the road; white everywhere in a frame without it: \"\n    \"car_rt_ao.h). 0: off. Live.\"",
+  "help": "\"Diagnostic: shows a stage of the contact shadows as a grey picture instead of applying them \"\n    \"(only while they are on, and instead of mcla_gpu_ao_view): 1 the factor the picture is \"\n    \"multiplied by (white: none), 2 the contact visibility (black where the ray is hidden), 3 the \"\n    \"sun's visibility (the game's shadow mask: white lit; white everywhere where the frame has none), \"\n    \"4 the sun's share of the light, 5 the player's car's own sun shadow map's term alone (white; black where \"\n    \"the map shadows the pixel: the wing, the mirrors, the sills and the wheels on the car and on the road \"\n    \"near it; white everywhere in a frame without the map: car_shadow_map.h), 6 the sun's visibility the share \"\n    \"of the light took (the game's mask on the world, the game's car sun image on a car, 1 on a car in a frame \"\n    \"without that image), 7 the ray traced sun ray's term alone (white; black where the ray from the pixel toward the sun \"\n    \"meets the player's car: its own parts on it, and its shadow on the road; white everywhere in a frame without it: \"\n    \"car_rt_ao.h). Raw contact captures: 8 map u, 9 v, 10 receiver depth, 11 stored depth, 12 bias in metres, 13 sun facing, \"\n    \"14 car ray visibility (set mcla_gpu_rt_denoise_v2=false for raw rays); 15 under-car probe tags (no vehicle: black; marked player caster excluded: dark; missing player mark or untagged vehicle caster: bright, with a small added value for probes that contribute). \"\n    \"-1 means unavailable. 0: off. Live.\"",
   "traits": [
    "rex::kDebugOnly",
-   "rex::Range{0, 7}"
+   "rex::Range{0, 15}"
   ],
   "comments": [],
   "pp_depth": 0
@@ -1605,7 +1582,7 @@
   "type": "std::string",
   "default": "\"off\"",
   "category": "MCLA/GPU",
-  "help": "\"Traces sun shadows from city geometry. Needs contact shadows and ray queries. Live.\"",
+  "help": "\"Traces sun shadows from city geometry. Needs ray queries. Live.\"",
   "traits": [
    "rex::Allowed(\"auto\", \"off\", \"high\", \"ultra\")"
   ],
@@ -2088,7 +2065,7 @@
   "type": "std::string",
   "default": "\"auto\"",
   "category": "MCLA/GPU",
-  "help": "\"Player car shadows: with SUN SHADOWS RT in use the body blocks sky and sunlight on the road (without it the original shadow under the car is kept), with a detailed sun shadow on the car and beside it when contact shadows are on. \"\n    \"High draws the detailed shadow into a 1024-square map and Ultra into a 2048-square map. Off restores the original body shadow. Live.\"",
+  "help": "\"Player car shadows: with SUN SHADOWS RT in use the body blocks sky and sunlight on the road (without it the original shadow under the car is kept), with a detailed sun shadow on the car and beside it. \"\n    \"High draws the detailed shadow into a 1024-square map and Ultra into a 2048-square map. Off restores the original body shadow. Live.\"",
   "traits": [
    "rex::Allowed(\"auto\", \"off\", \"high\", \"ultra\")"
   ],
@@ -6246,10 +6223,10 @@
   "type": "std::string",
   "default": "\"bounce\"",
   "category": "MCLA/GPU",
-  "help": "\"Developer tool (builds with LARECOMP_DEV_TOOLS only): which graphics effect the compare key flips off and on, to see \"\n    \"what it does: bounce (the bounce light, the default), contact (contact shadows), shafts (sun shafts), occlusion \"\n    \"(ambient occlusion), filter (the sun shadow filter), selfrefl (the car's reflection of its own body) or bloom (the glow \"\n    \"size fix: the select key does not walk to it, set it here or on the command line). The select key is F12 and the \"\n    \"compare key F1 until they are rebound in the key bindings of F4 (bind_mcla_compare_next, bind_mcla_compare). F12 \"\n    \"selects the next effect and shows which one in a label at the top of the screen; F1 shows the selected effect the other \"\n    \"way than your setting has it, the label says how, and the next press puts your setting back. The flip is never \"\n    \"saved, and it is dropped when the setting it flips is changed or this one is. Live.\"",
+  "help": "\"Developer tool (builds with LARECOMP_DEV_TOOLS only): which graphics effect the compare key flips off and on, to see \"\n    \"what it does: bounce (the bounce light, the default), shafts (sun shafts), occlusion \"\n    \"(ambient occlusion), filter (the sun shadow filter), selfrefl (the car's reflection of its own body) or bloom (the glow \"\n    \"size fix: the select key does not walk to it, set it here or on the command line). The select key is F12 and the \"\n    \"compare key F1 until they are rebound in the key bindings of F4 (bind_mcla_compare_next, bind_mcla_compare). F12 \"\n    \"selects the next effect and shows which one in a label at the top of the screen; F1 shows the selected effect the other \"\n    \"way than your setting has it, the label says how, and the next press puts your setting back. The flip is never \"\n    \"saved, and it is dropped when the setting it flips is changed or this one is. Live.\"",
   "traits": [
    "rex::kDebugOnly",
-   "rex::Allowed(\"bounce\", \"contact\", \"shafts\", \"occlusion\", \"filter\", \"selfrefl\", \"bloom\")"
+   "rex::Allowed(\"bounce\", \"shafts\", \"occlusion\", \"filter\", \"selfrefl\", \"bloom\")"
   ],
   "comments": [],
   "pp_depth": 1
@@ -12305,7 +12282,7 @@
   "type": "i32",
   "default": "0",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic: every this many frames print, for each traffic car drawn into the sun shadow map, a \"\n    \"`[traffic-shadows] yaw:` line (the body's heading, the heading of the transform the shadow draw used, their \"\n    \"difference and the car's turn rate) and, for each soft decal made, a `[traffic-shadows] decal:` line. \"\n    \"0 is off. Live.\"",
+  "help": "\"Diagnostic: every this many frames print, for each traffic car drawn into the sun shadow map, a \"\n    \"`[traffic-shadows] yaw:` line (the body's heading, the heading of the transform the shadow draw used, their \"\n    \"difference and the car's turn rate), a `[traffic-shadows] decal:` line for each soft decal, and \"\n    \"`[traffic-shadows] cascade frame` and `contact frame` lines for the cutoff handoff. \"\n    \"0 is off. Live.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::Range{0, 3600}"
@@ -12603,7 +12580,7 @@
   "type": "std::string",
   "default": "\"off\"",
   "category": "MCLA/GPU",
-  "help": "\"Ray traces short occlusion and sun shadows around cars. Off, ao, contact or both. Needs ambient occlusion or contact shadows and ray queries. Live.\"",
+  "help": "\"Ray traces short occlusion and sun shadows around cars. Off, ao, contact or both. Needs ray queries; occlusion also needs ambient occlusion. Live.\"",
   "traits": [
    "rex::Allowed(\"auto\", \"off\", \"ao\", \"contact\", \"both\")"
   ],

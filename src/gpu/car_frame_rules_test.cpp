@@ -39,6 +39,28 @@ bool Near(double a, double b, double tolerance = 1e-9) { return std::fabs(a - b)
 
 double car_dump_match_metres() { return cd::kPlayerMatchMetres; }
 
+void TestPlayerDepthStencilMask() {
+  uint32_t proxies = 0u;
+  const auto wheel_proxy = cd::WheelProxyOf(cd::kWheelProxyVs, cd::kWheelProxyPs, 0u);
+  Check(wheel_proxy == cd::ProxyWhy::kShader, "the wheel-blur shader pair is a player wheel proxy");
+  for (uint32_t id : {4u, 5u, 6u, 7u}) {
+    proxies = fr::AddPlayerWheelProxyStencilId(proxies, id, wheel_proxy);
+  }
+  Check(proxies == ((1u << 4) | (1u << 5) | (1u << 6) | (1u << 7)),
+        "all four independent wheel-proxy IDs are retained");
+  const uint32_t body_and_proxies = fr::PlayerDepthStencilMask(1u, proxies);
+  Check(body_and_proxies == (proxies | (1u << 1)), "the depth mask includes the tracked body and same-frame wheel proxies");
+  Check(fr::PlayerDepthStencilMask(0u, proxies) == 0u,
+        "without a current body ID, proxy IDs cannot exclude an unrelated vehicle");
+  const auto generic_no_colour = cd::WheelProxyOf(0u, 0u, 0u);
+  Check(generic_no_colour == cd::ProxyWhy::kNoColour &&
+            fr::AddPlayerWheelProxyStencilId(proxies, 8u, generic_no_colour) == proxies,
+        "unrelated no-colour vehicle draws are not tagged as player proxies");
+  Check(fr::StencilIdBit(0u) == 0u && fr::StencilIdBit(cd::kIdSlots) == 0u &&
+            fr::PlayerDepthStencilMask(24u, 1u << 24u) == 0u,
+        "invalid stencil IDs cannot enter the depth mask");
+}
+
 // ---------------------------------------------------------------------------
 // a hand-made vertex shader bank
 // ---------------------------------------------------------------------------
@@ -196,6 +218,19 @@ void TestIdentity() {
   const double player[3] = {100.0, 0.0, 0.0};
   const auto at = [](double x, double y, double z) { return std::vector<double>{x, y, z}; };
 
+  Check(fr::MergeCollectionMode(fr::CollectionMode::kNone, fr::CollectionMode::kPlayerIdentity) == fr::CollectionMode::kPlayerIdentity &&
+            fr::MergeCollectionMode(fr::CollectionMode::kPlayerIdentity, fr::CollectionMode::kGeometry) == fr::CollectionMode::kGeometry &&
+            fr::MergeCollectionMode(fr::CollectionMode::kGeometry, fr::CollectionMode::kPlayerIdentity) == fr::CollectionMode::kGeometry,
+        "player identity requests merge with full geometry collection without being downgraded");
+  Check(!fr::CollectGeometry(fr::CollectionMode::kNone) && !fr::CollectGeometry(fr::CollectionMode::kPlayerIdentity) &&
+            fr::CollectGeometry(fr::CollectionMode::kGeometry),
+        "only a full request collects car meshes");
+  fr::IdentityTracker empty_frame;
+  empty_frame.BeginFrame(3u);
+  Check(fr::PlayerDepthId(3u) == 3u && fr::PlayerDepthId(empty_frame.confirmed()) == 0u &&
+            fr::PlayerDepthId(cd::kIdSlots) == 0u,
+        "the depth uses only a player ID confirmed by this frame's draws, never the previous ID");
+
   // The player's car drawn first: its root draw (0.5 m from the vehicle) confirms the ID; a tyre whose gWorld is far is told by the ID.
   {
     fr::IdentityTracker t;
@@ -259,6 +294,17 @@ void TestIdentity() {
     p = at(105.0, 0, 0);
     v = t.OnDraw(1, p.data(), player);
     Check(v.confirmed_now && t.confirmed() == 1, "a draw 5 m from the vehicle is");
+  }
+
+  // A nearby traffic car reusing the previous player ID is indistinguishable
+  // from the player's draw. This is an accepted limit of the distance match.
+  {
+    fr::IdentityTracker t;
+    t.BeginFrame(3);
+    auto traffic = at(104, 0, 0);
+    const auto v = t.OnDraw(3, traffic.data(), player);
+    Check(v.standing == Standing::kConfirmed && fr::PlayerDepthId(t.confirmed()) == 3,
+          "a reused player ID on a traffic car within 5 m is treated as the player");
   }
 
   // A car alongside (another car's ID within 5 m of the vehicle, drawn before the player's): with a previous ID it takes no match beyond 1.5 m.
@@ -923,6 +969,7 @@ void TestKeyIsStableForUnchangedTriangles() {
 }  // namespace
 
 int main() {
+  TestPlayerDepthStencilMask();
   TestMeshKey();
   TestIdentity();
   TestDecodeModel();

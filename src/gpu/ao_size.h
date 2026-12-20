@@ -18,10 +18,9 @@
 // occlusion's and the bounce light's images (the trace) can be half size while the contact shadows keep exactly the size they had: the
 // depth pass then also writes a full size linear depth for the contact march and the apply's contact filter (the `contact_full` choice).
 //
-// THE OLD RULE (legacy_low) is kept: the passes are at half size when nothing that is on asks for the whole of it (the occlusion on ultra,
-// the contact shadows on ultra, the bounce light on ultra), and always at half size for the bounce light's high with mcla_gpu_ssgi_low 1 or 2
-// (unless the contact shadows are on ultra). The new rule only adds to it, above 1080 lines. (`low` in this file's names is the images being
-// at low resolution, half size: a size, not a quality level; the quality levels are high and ultra.)
+// THE OLD RULE (legacy_low) is retained for the before/after cost model. AO and bounce now choose their size independently of contact,
+// so switching a contact term cannot invalidate their images or history. Contact keeps the size the old rule gave it, with a separate full
+// depth where needed. `low` means half resolution, not a quality level.
 // ===========================================================================
 
 #include <algorithm>
@@ -69,9 +68,14 @@ constexpr Choice Decide(const Inputs& in) {
   }
   // With the bounce light on its images give the occlusion's visibility too, so its setting decides.
   const bool enabled = in.occlusion && (shared_bounce ? in.half_above_bounce : in.half_above_ao);
-  c.by_height = !c.legacy_low && enabled && in.render_height > kHalfAboveLines;
-  c.low = c.legacy_low || c.by_height;
-  c.contact_full = c.low && in.contact && (in.contact_bend || c.by_height);
+  // Contact can start and stop live; it must not resize the AO or bounce grid.
+  bool ao_low = !(in.occlusion && in.occlusion_ultra) && !(shared_bounce && in.bounce_ultra);
+  if (shared_bounce && in.bounce_half) ao_low = true;
+  if (!in.occlusion && !shared_bounce) ao_low = c.legacy_low;
+  c.by_height = !ao_low && enabled && in.render_height > kHalfAboveLines;
+  c.low = ao_low || c.by_height;
+  // Retain the contact pass's previous full size where it forced the old grid full.
+  c.contact_full = c.low && in.contact && (in.contact_bend || c.by_height || !c.legacy_low);
   return c;
 }
 

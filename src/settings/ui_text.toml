@@ -182,10 +182,6 @@ help = "Increases the resolution of the sun's shadow maps."
 native = "kShadowFilterDynamics"
 help = "Softens shadow edges. Ultra varies the softness with distance."
 
-[rows.PM_RxGpuContact]
-native = "kContactDynamics"
-help = "Adds short shadows under cars, curbs and props."
-
 [rows.PM_RxGpuRtShadows]
 native = "kRtShadowsDynamics"
 help = "Traces sun shadows from the city's geometry."
