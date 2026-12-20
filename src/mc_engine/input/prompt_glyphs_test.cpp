@@ -818,15 +818,15 @@ void TestPhotoMousePrompt() {
 }
 
 void TestPhotoKeyRouting() {
-    const PhotoKeyRouting v = PhotoKeyRoutingForLists("PageUp", "PageDown");  // default, unsaved
-    const PhotoKeyRouting s = PhotoKeyRoutingForLists("PageUp", "PageDown");  // default, saved as written
+    const std::vector<uint8_t> up{0x21}, down{0x22}, z{0x5A}, x{0x58};
+    const PhotoKeyRouting v = PhotoKeyRoutingForLists(up, down);
     CHECK(v.swap_default_zoom && v.suppress_pan_nav && v.suppress_zoom_nav);
-    CHECK(s.swap_default_zoom == v.swap_default_zoom && s.suppress_zoom_nav == v.suppress_zoom_nav);
-    const PhotoKeyRouting both = PhotoKeyRoutingForLists("Z", "X");
+    const PhotoKeyRouting both = PhotoKeyRoutingForLists(z, x);
     CHECK(!both.swap_default_zoom && both.suppress_pan_nav && !both.suppress_zoom_nav);
-    CHECK(!PhotoKeyRoutingForLists("Z", "PageDown").swap_default_zoom);
-    CHECK(!PhotoKeyRoutingForLists("PageUp", "X").swap_default_zoom);
-    CHECK(PhotoKeyRoutingForLists(" Control+PageUp ", "pagedown").swap_default_zoom);
+    CHECK(!PhotoKeyRoutingForLists(z, down).swap_default_zoom);
+    CHECK(!PhotoKeyRoutingForLists(up, x).swap_default_zoom);
+    CHECK(!PhotoKeyRoutingForLists({0x21, 0x51}, down).swap_default_zoom);
+    CHECK(!PhotoKeyRoutingForLists({}, down).swap_default_zoom);
     CHECK(PhotoSuppressesNav(true, PhotoNavKey::Pan, both) &&
           !PhotoSuppressesNav(true, PhotoNavKey::ZoomTrigger, both));
     CHECK(PhotoSuppressesNav(true, PhotoNavKey::ZoomTrigger, v) &&
@@ -852,6 +852,7 @@ void TestCameraMouseArt() {
           AlphaAt(keys, 2, 34) == 255 && AlphaAt(keys, 34, 34) == 255);  // four filled caps
     CHECK(AlphaAt(keys, 30, 2) == 0 && AlphaAt(keys, 0, 0) == 0 && AlphaAt(keys, 63, 63) == 0);
     CHECK(AlphaAt(keys, 10, 7) == 0 && AlphaAt(keys, 13, 39) == 0 && AlphaAt(keys, 42, 39) == 0);  // knocked-out letters
+    CHECK(AlphaAt(keys, 17, 8) == 255 && AlphaAt(keys, 17, 26) == 0);  // W has a V bottom, not a top notch
 }
 
 int main() {
