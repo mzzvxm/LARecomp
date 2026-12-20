@@ -57,6 +57,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 
 #include "settings/larecomp_settings.h"
 #include <rex/ppc/hook.h>
@@ -71,6 +72,7 @@
 #include "guest/render_state.h"
 #include "guest/texture_ownership.h"
 #include "guest/vblank_probe.h"
+#include "guest/d3d_structs.h"
 #include "nocp/nocp_app.h"
 #include "guest/texture_registry.h"
 #include "native_gfx.h"
@@ -82,6 +84,8 @@
 #include "mc_engine/core/draw_stats.h"
 #include "mc_engine/hooks/guest_timing.h"
 #include "../mc_engine/hooks/display_gamma.h"
+#include "mc_engine/hooks/vinyl_trace.h"
+#include "guest/resource_lock.h"
 
 // Defined in native_gfx.cpp at global scope, so the declaration goes here at
 // global scope too. Read directly rather than through Active(), which latches
@@ -456,6 +460,16 @@ extern "C" REX_FUNC(D3DDevice_CreateTexture) {
   }
 }
 
+static bool TraceIsTextureResource(const uint8_t* base, uint32_t resource) {
+  if (resource < 0x1000u) return false;
+  const uint8_t* header =
+      rex::memory::GuestPtr(const_cast<uint8_t*>(base), resource);
+  if (!header) return false;
+  uint32_t raw = 0;
+  std::memcpy(&raw, header, sizeof(raw));
+  return (__builtin_bswap32(raw) & 0xFu) == mcla::native_gfx::kBaseTypeTexture;
+}
+
 // D3DResource_Lock -- sub_82421CA0, the funnel on the way in. Same three entry
 // points as the unlock side and nothing else: D3DTexture_LockRectBody
 // (sub_82410440), D3DVertexBuffer_Lock (sub_82422320) and D3DIndexBuffer_Lock
@@ -509,6 +523,19 @@ extern "C" REX_FUNC(D3DResource_Lock) {
   if (mcla::gpu::Enabled()) {
     mcla::gpu::OnGuestLock(ctx.r3.u32, ctx.r6.u32, ctx.r9.u32, ctx.r10.u32);
   }
+  if (larecomp::vinyl_trace::Enabled() && TraceIsTextureResource(base, ctx.r3.u32)) {
+    larecomp::vinyl_trace::Key key;
+    if (larecomp::vinyl_trace::ParseResourceKey(ctx.r3.u32, key) &&
+        larecomp::vinyl_trace::Matches(key.base_page, key.mip_page, key.width, key.height,
+                                       key.format, key.mip_max_level)) {
+      REXLOG_INFO(
+          "[vinyl-gpu] t={} tex-lock res={:#010x} key={}x{} fmt{} base{:08x} mip{:08x} "
+          "L0-{} r6={:#010x} r9={:#010x} r10={:#010x}",
+          larecomp::vinyl_trace::NowMs(), ctx.r3.u32, key.width, key.height, key.format,
+          key.base_page << 12, key.mip_page << 12, key.mip_max_level, ctx.r6.u32, ctx.r9.u32,
+          ctx.r10.u32);
+    }
+  }
   // TEMP DIAG: level 0 of a locked mipped k_8_8_8_8 texture, in either renderer.
   mcla::native_gfx::DumpLockedMippedTextureForDiag(base, ctx.r3.u32, ctx.r6.u32);
   __imp__D3DResource_Lock(ctx, base);
@@ -535,6 +562,21 @@ extern "C" REX_FUNC(rex_sub_82421F38) {
   mcla::native_gfx::nocp::NoteHook("rex_sub_82421F38");
   if (larecomp::settings::mcla_native_gfx.Get()) {
     mcla::native_gfx::NoteResourceUnlocked(base, ctx.r3.u32, ctx.r4.u32, ctx.r5.u32);
+  }
+  if (larecomp::vinyl_trace::Enabled() && TraceIsTextureResource(base, ctx.r3.u32)) {
+    larecomp::vinyl_trace::Key key;
+    if (larecomp::vinyl_trace::ParseResourceKey(ctx.r3.u32, key) &&
+        larecomp::vinyl_trace::Matches(key.base_page, key.mip_page, key.width, key.height,
+                                       key.format, key.mip_max_level)) {
+      const mcla::native_gfx::ResourceUnlock unlock =
+          mcla::native_gfx::ReadResourceUnlock(base, ctx.r3.u32, ctx.r4.u32, ctx.r5.u32);
+      REXLOG_INFO(
+          "[vinyl-gpu] t={} tex-unlock key={}x{} fmt{} type={} last={} base={:#010x}+{} "
+          "mip={:#010x}+{}",
+          larecomp::vinyl_trace::NowMs(), key.width, key.height, key.format, unlock.type,
+          unlock.last, unlock.base_range.address, unlock.base_range.size,
+          unlock.mip_range.address, unlock.mip_range.size);
+    }
   }
   __imp__rex_sub_82421F38(ctx, base);
 }
