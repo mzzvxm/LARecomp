@@ -371,7 +371,8 @@ struct HandoverPeer {
                   reinterpret_cast<const sockaddr*>(&relay), sizeof(relay)) == len;
   }
 
-  bool Register(uint64_t id, uint16_t relay_port, const char* tag, bool host) {
+  bool Register(uint64_t id, uint16_t relay_port, const char* tag, bool host,
+                int timeout_ms = 4000) {
     sock = HandoverUdpClient();
     if (sock == INVALID_SOCKET) return false;
     relay = {};
@@ -384,7 +385,7 @@ struct HandoverPeer {
     is_host = host;
     const RegisterMsg m = MakeRegister(static_cast<uint8_t>(MsgType::kRegister));
     if (!Send(&m, static_cast<int>(sizeof(m)))) return false;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
     while (std::chrono::steady_clock::now() < deadline) {
       uint8_t buf[2048];
       sockaddr_in from{};
@@ -621,6 +622,7 @@ int main(int argc, char** argv) {
     check(HandoverReadStateNext(dir_a, &next_a) && next_a >= HandoverVip("10.20.0.2") &&
               next_a <= HandoverVip("10.20.255.254"),
           "relay a state stays inside its range");
+    check(next_a >= HandoverVip("10.20.0.2") + 256, "relay a reserves virtual addresses in blocks");
     check(HandoverReadStateNext(dir_b, &next_b) && next_b >= HandoverVip("10.21.0.2") &&
               next_b <= HandoverVip("10.21.255.254"),
           "relay b state stays inside its range");
@@ -718,6 +720,57 @@ int main(int argc, char** argv) {
         "drain_max_sec relay still serves its peer while draining");
   const int c_code = child_c.WaitExit(5000);
   check(c_code == 0, "drain exits 0 after drain_max_sec with a peer still connected");
+
+  // Per-address cap on live peers.
+  {
+    const uint16_t port_f = HandoverPickPair(used_ports);
+    used_ports.push_back(port_f);
+    const fs::path dir_f = root / "relay-f";
+    HandoverWriteToml(dir_f,
+                      "name = \"Colour F\"\n"
+                      "vip_range = \"10.23.0.2 10.23.255.254\"\n"
+                      "max_peers_per_ip = 1\n"
+                      "drain_max_sec = 30\n");
+    HandoverChild child_f;
+    check(port_f && child_f.Start(exe, port_f, dir_f, "f"), "start relay f");
+    std::string status_f;
+    check(HandoverWaitStatus(static_cast<uint16_t>(port_f + 1), &status_f), "relay f /status answers");
+    HandoverPeer p1, p2;
+    check(p1.Register(0x4444444444444441ull, port_f, "First", false), "first peer registers on relay f");
+    check(!p2.Register(0x4444444444444442ull, port_f, "Second", false, 900),
+          "second peer from the same address is refused");
+    std::string status_f2;
+    check(HandoverWaitStatus(static_cast<uint16_t>(port_f + 1), &status_f2) &&
+              status_f2.find("\"peers\":1") != std::string::npos,
+          "relay f holds only one peer from the address");
+    check(p1.RegisterAgain(nullptr), "the first peer stays served");
+    child_f.Kill();
+  }
+
+  // The UDP socket does not share a port with an existing bound socket.
+  {
+    const uint16_t port_occ = HandoverPickPair(used_ports);
+    used_ports.push_back(port_occ);
+    socket_t blocker = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    sockaddr_in ba{};
+    ba.sin_family = AF_INET;
+    ba.sin_addr.s_addr = htonl(0x7f000001);
+    ba.sin_port = htons(port_occ);
+    int yes = 1;
+    bool ok = blocker != INVALID_SOCKET && port_occ != 0 &&
+              setsockopt(blocker, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&yes),
+                         sizeof(yes)) == 0 &&
+              bind(blocker, reinterpret_cast<sockaddr*>(&ba), sizeof(ba)) == 0;
+    check(ok, "bind a blocking UDP socket");
+    HandoverChild child_occ;
+    const fs::path dir_occ = root / "relay-occ";
+    HandoverWriteToml(dir_occ, "name = \"Occupied\"\nvip_range = \"10.24.0.2 10.24.255.254\"\n");
+    check(ok && child_occ.Start(exe, port_occ, dir_occ, "occ"), "start relay on an occupied UDP port");
+    const int occ_code = ok ? child_occ.WaitExit(2500) : -999;
+    check(ok && occ_code != -999 && occ_code != 0, "relay refuses to bind an occupied UDP port");
+    child_occ.Kill();
+    if (blocker != INVALID_SOCKET) LARECOMP_CLOSESOCK(blocker);
+  }
 
 #ifndef _WIN32
   // SIGTERM on a real process: save state and exit 0.

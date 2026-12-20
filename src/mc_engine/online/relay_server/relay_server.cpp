@@ -165,6 +165,7 @@ constexpr int64_t kLanReachMs = 30000;
 // Vip range. 10.0.0.1 is never handed out fresh (see VipAllocatable).
 constexpr uint32_t kVipFirst = 0x0A000002;
 constexpr uint32_t kVipLast = 0x0AFFFFFE;
+constexpr uint32_t kVipBlockSize = 256;
 // A register from an unknown address only becomes a peer once that address
 // echoes a ping: a forged source address never sees the ping, so it can
 // neither take a vip nor pose as someone else. Caps keep a flood of forged
@@ -200,15 +201,18 @@ struct Bucket {
   double tokens = 1e18;  // clamped to the capacity on the first refill (starts full)
   int64_t last_ms = 0;
 
-  bool Take(int limit, int64_t now) {
+  bool TakeCopies(int limit, int64_t now, uint32_t copies) {
     if (limit <= 0) return true;  // 0 = no limit
+    if (copies == 0) copies = 1;
     if (last_ms != 0 && now > last_ms) tokens += static_cast<double>(now - last_ms) * limit / 1000.0;
     last_ms = now;
     if (tokens > limit) tokens = limit;
-    if (tokens < 1.0) return false;
-    tokens -= 1.0;
+    if (tokens < static_cast<double>(copies)) return false;
+    tokens -= static_cast<double>(copies);
     return true;
   }
+
+  bool Take(int limit, int64_t now) { return TakeCopies(limit, now, 1); }
 };
 
 struct ChatLine {
@@ -511,6 +515,100 @@ bool ParseVipRange(const std::string& text, uint32_t* first, uint32_t* last) {
   return true;
 }
 
+struct VipBlock {
+  uint32_t start = 0;
+  uint32_t end = 0;
+  uint32_t after = 0;  // persisted next value once this block is reserved
+  uint32_t pos = 0;    // next address to look at inside the block
+};
+
+VipBlock PlanVipBlock(uint32_t start) {
+  if (start < g_vip_first || start > g_vip_last) start = g_vip_first;
+  VipBlock b;
+  b.start = start;
+  b.pos = start;
+  const uint32_t remaining = g_vip_last - start;
+  b.end = remaining < kVipBlockSize - 1 ? g_vip_last : start + kVipBlockSize - 1;
+  b.after = b.end >= g_vip_last ? g_vip_first : b.end + 1;
+  return b;
+}
+
+// Persists reserved vip ranges on its own thread, so handing out a new block
+// during packet handling never waits for a disk flush.
+class StateWriter {
+ public:
+  StateWriter() = default;
+  ~StateWriter() { Stop(); }
+  StateWriter(const StateWriter&) = delete;
+  StateWriter& operator=(const StateWriter&) = delete;
+
+  void Start() {
+    if (!thread_.joinable()) thread_ = std::thread([this] { Loop(); });
+  }
+
+  uint64_t Request(uint32_t value) {
+    std::lock_guard<std::mutex> lock(mtx_);
+    requested_ = value;
+    const uint64_t seq = ++seq_;
+    cv_.notify_all();
+    return seq;
+  }
+
+  bool Poll(uint64_t seq, uint32_t* value, bool* ok) {
+    std::lock_guard<std::mutex> lock(mtx_);
+    if (done_seq_ < seq) return false;
+    if (value) *value = done_value_;
+    if (ok) *ok = done_ok_;
+    return true;
+  }
+
+  void Stop() {
+    {
+      std::lock_guard<std::mutex> lock(mtx_);
+      stop_ = true;
+    }
+    cv_.notify_all();
+    if (thread_.joinable()) thread_.join();
+  }
+
+ private:
+  void Loop() {
+    std::unique_lock<std::mutex> lock(mtx_);
+    for (;;) {
+      cv_.wait(lock, [this] { return stop_ || seq_ > done_seq_; });
+      if (seq_ <= done_seq_) {
+        if (stop_) return;
+        continue;
+      }
+      const uint64_t seq = seq_;
+      const uint32_t value = requested_;
+      lock.unlock();
+      bool ok = false;
+      try {
+        ok = SaveState(value);
+      } catch (...) {
+        ok = false;
+      }
+      lock.lock();
+      done_seq_ = seq;
+      done_value_ = value;
+      done_ok_ = ok;
+      cv_.notify_all();
+      if (stop_ && seq_ <= done_seq_) return;
+    }
+  }
+
+  std::mutex mtx_;
+  std::condition_variable cv_;
+  std::thread thread_;
+  bool stop_ = false;
+  uint32_t requested_ = 0;
+  uint64_t seq_ = 0;
+  uint64_t done_seq_ = 0;
+  uint32_t done_value_ = 0;
+  bool done_ok_ = false;
+};
+
 bool PrepareState(bool* loaded, uint32_t* next_vip) {
   if (!LoadState(loaded, next_vip)) {
     LogInfo("cannot start without valid relay state (%s and %s.bak)\n",
@@ -746,6 +844,7 @@ struct Identity {
   int limit_peer_pps = 5000;       // every relayed packet
   int limit_discovery_pps = 50;    // broadcasts on the discovery port (fan out to everyone)
   int limit_unanswered_pps = 200;  // unicasts to a peer that has not answered the sender
+  int max_peers_per_ip = 128;      // live peers one address may hold
   int drain_max_sec = 4 * 3600;    // drain: exit after this long even with peers left
 };
 
@@ -992,7 +1091,7 @@ bool LoadIdentity(bool log) {
   bool id_enforce = false;
   uint8_t id_key[32] = {};
   long id_grace = 20;
-  long limit_peer = 5000, limit_discovery = 50, limit_unanswered = 200;
+  long limit_peer = 5000, limit_discovery = 50, limit_unanswered = 200, max_peers_per_ip = 128;
   long drain_max = 4 * 3600;
 
   if (error.empty() && tf.found) {
@@ -1036,6 +1135,9 @@ bool LoadIdentity(bool log) {
     if (error.empty() && has("limit_unanswered_pps") &&
         !ParseLongStrict(get("limit_unanswered_pps"), 0, 10000000, &limit_unanswered))
       error = "limit_unanswered_pps must be 0 to 10000000";
+    if (error.empty() && has("max_peers_per_ip") &&
+        !ParseLongStrict(get("max_peers_per_ip"), 1, 4096, &max_peers_per_ip))
+      error = "max_peers_per_ip must be 1 to 4096";
     if (error.empty() && has("drain_max_sec") &&
         !ParseLongStrict(get("drain_max_sec"), 0, 31536000, &drain_max))
       error = "drain_max_sec must be 0 to 31536000";
@@ -1104,6 +1206,7 @@ bool LoadIdentity(bool log) {
     id.limit_peer_pps = static_cast<int>(limit_peer);
     id.limit_discovery_pps = static_cast<int>(limit_discovery);
     id.limit_unanswered_pps = static_cast<int>(limit_unanswered);
+    id.max_peers_per_ip = static_cast<int>(max_peers_per_ip);
     id.drain_max_sec = static_cast<int>(drain_max);
 
     // The icon file name stays inside the data directory.
@@ -1152,6 +1255,7 @@ bool LoadIdentity(bool log) {
       id.id_grace_sec != g_ident.id_grace_sec || id.limit_peer_pps != g_ident.limit_peer_pps ||
       id.limit_discovery_pps != g_ident.limit_discovery_pps ||
       id.limit_unanswered_pps != g_ident.limit_unanswered_pps ||
+      id.max_peers_per_ip != g_ident.max_peers_per_ip ||
       id.drain_max_sec != g_ident.drain_max_sec;
   const bool mods_changed =
       id.mods_dir != g_ident.mods_dir || id.mods_required != g_ident.mods_required;
@@ -2253,6 +2357,19 @@ int main(int argc, char** argv) {
   bool state_loaded = false;
   uint32_t next_vip = g_vip_first;
   if (!PrepareState(&state_loaded, &next_vip)) return 1;
+  VipBlock current_block = PlanVipBlock(next_vip);
+  if (!SaveState(current_block.after)) {
+    LogInfo("cannot reserve a virtual address block in %s\n", g_state_path.c_str());
+    return 1;
+  }
+  next_vip = current_block.after;
+  StateWriter state_writer;
+  state_writer.Start();
+  VipBlock pending_block, ahead_block;
+  bool pending_valid = false, ahead_valid = false;
+  uint64_t vip_pending_seq = 0;
+  uint32_t pending_value = 0;
+  int64_t vip_retry_after = 0;
 
   // Resolve the bind address. Aliases for "all interfaces" map to INADDR_ANY;
   // anything else must be a valid local IPv4. Bad input -> warn + fall back to
@@ -2280,8 +2397,6 @@ int main(int argc, char** argv) {
     LogInfo("socket failed\n");
     return 1;
   }
-  int yes = 1;
-  setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&yes), sizeof(yes));
 
   // Big socket buffers: a burst of game packets must not overflow the kernel
   // queue (overflow = silently dropped datagrams = desync). 4 MB each way.
@@ -2397,6 +2512,7 @@ int main(int argc, char** argv) {
   std::unordered_map<uint64_t, Peer> peers;            // key = client session id
   std::unordered_map<uint64_t, uint64_t> addr_to_sid;  // control addr key -> session id
   std::unordered_map<uint32_t, uint64_t> vip_to_sid;   // virtual ip -> session id
+  std::unordered_map<uint32_t, int> peers_by_ip;       // network-order ip -> live peers
   // Game-data links (unicast off the discovery port), undirected:
   // key = LinkKey(vip a, vip b), value = last packet (ms). Rooms are built from these.
   std::unordered_map<uint64_t, int64_t> links;
@@ -2467,7 +2583,7 @@ int main(int argc, char** argv) {
   // expiry (ms). Given to a peer toward someone who unicasts it unanswered.
   std::unordered_map<uint64_t, int64_t> bcast_reach;
   int64_t last_pending_cap_log = 0, last_peer_cap_log = 0, last_incumbent_log = 0,
-          last_move_refused_log = 0;
+          last_move_refused_log = 0, last_ip_cap_log = 0;
   std::thread(HttpServer, static_cast<uint16_t>(port + 1), bind_net, g_http_per_ip).detach();
   std::thread(AnnounceLoop, port, bind_net).detach();
 
@@ -2480,19 +2596,63 @@ int main(int argc, char** argv) {
       ++relayed;
   };
 
-  // Next fresh vip. Never reuses one: the counter only moves forward and is
-  // persisted, and anything a live peer holds is skipped.
+  // Reserve the next block of vips in the state file on the writer thread.
+  auto queue_ahead_vip_block = [&]() {
+    if (pending_valid || ahead_valid) return;
+    VipBlock nb = PlanVipBlock(current_block.after);
+    if (nb.start == current_block.start && nb.after == current_block.start) return;  // one block spans the range
+    pending_block = nb;
+    pending_value = nb.after;
+    pending_valid = true;
+    vip_pending_seq = state_writer.Request(pending_value);
+  };
+  auto poll_vip_blocks = [&](int64_t now) {
+    if (pending_valid) {
+      uint32_t value = 0;
+      bool ok = false;
+      if (state_writer.Poll(vip_pending_seq, &value, &ok)) {
+        pending_valid = false;
+        if (ok) {
+          ahead_block = pending_block;
+          ahead_block.pos = ahead_block.start;
+          ahead_valid = true;
+          next_vip = value;
+          vip_retry_after = 0;
+        } else {
+          LogInfo("ERROR cannot reserve relay virtual address block in %s\n", g_state_path.c_str());
+          vip_retry_after = now + 5000;
+        }
+      }
+    }
+    if (current_block.pos > current_block.end && ahead_valid) {
+      current_block = ahead_block;
+      ahead_valid = false;
+    }
+    const bool whole = current_block.start == current_block.after;
+    if (!pending_valid && !ahead_valid && !whole && now >= vip_retry_after) queue_ahead_vip_block();
+  };
+
+  // Next fresh vip. Addresses come from the block already reserved in the
+  // state file, so handing one out never waits on a disk flush; anything a
+  // live peer holds is skipped.
   auto alloc_vip = [&]() -> uint32_t {
+    poll_vip_blocks(NowMs());
     const uint32_t span = g_vip_last - g_vip_first + 1;
     for (uint32_t tries = 0; tries < span; ++tries) {
-      uint32_t v = next_vip;
-      if (!VipInConfiguredRange(v)) v = g_vip_first;
-      next_vip = (v >= g_vip_last) ? g_vip_first : v + 1;
+      if (current_block.pos > current_block.end) {
+        poll_vip_blocks(NowMs());
+        if (current_block.pos > current_block.end) {
+          if (current_block.start == current_block.after)
+            current_block.pos = current_block.start;  // single block wraps over the range
+          else
+            return 0;
+        }
+      }
+      uint32_t v = current_block.pos++;
       if (!VipAllocatable(v) || !VipInConfiguredRange(v) || vip_to_sid.count(v)) continue;
-      if (!SaveState(next_vip)) return 0;
       return v;
     }
-    return 0;  // 16M live peers: cannot happen
+    return 0;
   };
 
   auto remove_peer = [&](uint64_t sid, const char* why) {
@@ -2505,6 +2665,8 @@ int main(int argc, char** argv) {
     if (a != addr_to_sid.end() && a->second == sid) addr_to_sid.erase(a);
     auto v = vip_to_sid.find(p.virtual_ip);
     if (v != vip_to_sid.end() && v->second == sid) vip_to_sid.erase(v);
+    auto ipc = peers_by_ip.find(p.addr.sin_addr.s_addr);
+    if (ipc != peers_by_ip.end() && --ipc->second <= 0) peers_by_ip.erase(ipc);
     moves.erase(sid);  // a move claim for a peer that is gone starts over as a new peer
     peers.erase(it);
   };
@@ -2605,6 +2767,22 @@ int main(int argc, char** argv) {
       }
       return nullptr;
     }
+    {
+      int max_per_ip = 128;
+      {
+        std::lock_guard<std::mutex> lk(g_ident_mtx);
+        max_per_ip = g_ident.max_peers_per_ip;
+      }
+      auto ipc = peers_by_ip.find(src.sin_addr.s_addr);
+      if (ipc != peers_by_ip.end() && ipc->second >= max_per_ip) {
+        if (now - last_ip_cap_log >= 2000) {
+          last_ip_cap_log = now;
+          LogInfo("REFUSED gt=\"%s\" from %s: address peer cap reached (%d)\n",
+                  Safe(s.gamertag).c_str(), AddrStr(src).c_str(), max_per_ip);
+        }
+        return nullptr;
+      }
+    }
 
     Peer p;
     p.addr = src;
@@ -2612,24 +2790,21 @@ int main(int argc, char** argv) {
     p.connect_ms = now;
     p.last_seen_ms = now;
     const uint32_t claimed = s.virtual_ip;
-    if (claimed != 0 && VipInConfiguredRange(claimed) && !vip_to_sid.count(claimed)) {
+    if (claimed != 0 && VipInConfiguredRange(claimed) && claimed < next_vip &&
+        !vip_to_sid.count(claimed)) {
       // The game has this vip cached in its own address since it booted; any
       // other one would strand it. Seen after a relay restart or an outage
       // longer than the peer timeout.
       p.virtual_ip = claimed;
-      if (claimed >= next_vip) {
-        const uint32_t previous_next = next_vip;
-        next_vip = (claimed >= g_vip_last) ? g_vip_first : claimed + 1;
-        if (!SaveState(next_vip)) { next_vip = previous_next; return nullptr; }
-      }
       LogInfo("peer %s gt=\"%s\" from %s: re-adopted its vip\n", VipStr(claimed).c_str(),
               Safe(s.gamertag).c_str(), AddrStr(src).c_str());
     } else {
       if (claimed != 0) {
+        const char* why = vip_to_sid.count(claimed) ? "held by another game" : "not reserved by this relay";
         LogInfo("WARNING peer gt=\"%s\" from %s claims vip %s, which is %s; giving it a new one "
                 "(that game must be restarted to play)\n",
                 Safe(s.gamertag).c_str(), AddrStr(src).c_str(), VipStr(claimed).c_str(),
-                vip_to_sid.count(claimed) ? "held by another game" : "outside this relay's vip_range");
+                why);
       }
       p.virtual_ip = alloc_vip();
       if (!p.virtual_ip) return nullptr;
@@ -2638,6 +2813,7 @@ int main(int argc, char** argv) {
     p.room = p.virtual_ip;
     vip_to_sid[p.virtual_ip] = sid;
     addr_to_sid[akey] = sid;
+    ++peers_by_ip[src.sin_addr.s_addr];
     return &peers.emplace(sid, p).first->second;
   };
 
@@ -3022,6 +3198,7 @@ int main(int argc, char** argv) {
       drain_deadline = NowMs() + static_cast<int64_t>(max_sec) * 1000;
       LogInfo("drain: no longer announcing; serving %zu peer(s), max %d s\n", peers.size(), max_sec);
     }
+    poll_vip_blocks(NowMs());
     // Block until a packet arrives (instant wake -> no fixed poll latency) or a
     // short timeout fires so the sweep/stats still run when idle.
     fd_set rfds;
@@ -3576,6 +3753,25 @@ int main(int argc, char** argv) {
                 answered = ds != dir_seen.end() && now - ds->second <= kLinkTtlMs;
               }
             }
+            // Broadcast recipients are gathered once: they set the copy count
+            // charged to the sender's budget and are used to deliver below.
+            std::vector<Peer*> broadcast_targets;
+            if (rm->addr == 0) {
+              const bool global = discovery;
+              const uint32_t room = sender.room;
+              for (auto& [sid, pr] : peers) {
+                if (sid == sender.sid) continue;
+                if (!global && pr.room != room) {
+                  auto r = lan_reach.find(LinkKey(sender.virtual_ip, pr.virtual_ip));
+                  if (r == lan_reach.end() || now >= r->second) {
+                    auto b = bcast_reach.find((static_cast<uint64_t>(sender.virtual_ip) << 32) |
+                                              pr.virtual_ip);
+                    if (b == bcast_reach.end() || now >= b->second) continue;
+                  }
+                }
+                broadcast_targets.push_back(&pr);
+              }
+            }
             {
               bool cls[kClassCount] = {true, rm->addr == 0 && discovery,
                                        dstp && !discovery && !answered};
@@ -3585,10 +3781,14 @@ int main(int argc, char** argv) {
                 for (auto& w : sender.win_pkts) w = 0;
               }
               int over = -1;
+              const uint32_t copies = rm->addr == 0
+                                          ? static_cast<uint32_t>(
+                                                broadcast_targets.empty() ? 1 : broadcast_targets.size())
+                                          : 1u;
               for (int c = 0; c < kClassCount; ++c) {
                 if (!cls[c]) continue;
                 if (++sender.win_pkts[c] > sender.peak_pkts[c]) sender.peak_pkts[c] = sender.win_pkts[c];
-                if (over < 0 && !sender.budget[c].Take(lim_class[c], now)) over = c;
+                if (over < 0 && !sender.budget[c].TakeCopies(lim_class[c], now, copies)) over = c;
               }
               if (over >= 0) {
                 ++drops_rate;
@@ -3625,21 +3825,9 @@ int main(int argc, char** argv) {
               // Broadcast. Discovery (port 1001) is GLOBAL so finders see every
               // hosted game; other ports (in-game data) are scoped to the
               // sender's room so simultaneous games don't leak into each other.
-              const bool global = (rm->src_port == kDiscoveryPort);
-              const uint32_t room = sender.room;
-              for (auto& [sid, pr] : peers) {
-                if (sid == sender.sid)
-                  continue;
-                if (!global && pr.room != room) {
-                  auto r = lan_reach.find(LinkKey(sender.virtual_ip, pr.virtual_ip));
-                  if (r == lan_reach.end() || now >= r->second) {
-                    // Or one-way: pr unicast the sender without an answer yet.
-                    auto b = bcast_reach.find((static_cast<uint64_t>(sender.virtual_ip) << 32) |
-                                              pr.virtual_ip);
-                    if (b == bcast_reach.end() || now >= b->second)
-                      continue;
-                  }
-                }
+              const bool global = discovery;
+              for (Peer* target : broadcast_targets) {
+                Peer& pr = *target;
                 send_to(out, out_len, pr.addr);
                 ++pr.tx_pkts;
                 pr.tx_bytes += inner_len;
@@ -3754,6 +3942,15 @@ int main(int argc, char** argv) {
                   AddrStr(p.addr).c_str(), AddrStr(mp.new_addr).c_str());
           auto old = addr_to_sid.find(KeyOf(p.addr));
           if (old != addr_to_sid.end() && old->second == it->first) addr_to_sid.erase(old);
+          {
+            const uint32_t old_ip = p.addr.sin_addr.s_addr;
+            const uint32_t new_ip = mp.new_addr.sin_addr.s_addr;
+            if (old_ip != new_ip) {
+              auto oc = peers_by_ip.find(old_ip);
+              if (oc != peers_by_ip.end() && --oc->second <= 0) peers_by_ip.erase(oc);
+              ++peers_by_ip[new_ip];
+            }
+          }
           p.addr = mp.new_addr;
           addr_to_sid[nkey] = it->first;
           p.last_seen_ms = now;
@@ -4000,6 +4197,7 @@ int main(int argc, char** argv) {
   }
 
   LogInfo("relay stopping (saving state)\n");
+  state_writer.Stop();
   if (!SaveState(next_vip)) LogInfo("cannot save relay state on exit %s\n", g_state_path.c_str());
   LARECOMP_CLOSESOCK(sock);
 #ifdef _WIN32
