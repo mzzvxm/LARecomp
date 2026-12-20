@@ -806,7 +806,7 @@ int main() {
     Socket s = Connect(port);
     std::string request =
         "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1048577\r\n\r\n";
-    request.append(4096, 'x');
+    request.append(65536, 'x');
     const bool sent = s != kInvalid && Send(s, request);
     const std::string reply = sent ? Read(s, 3) : std::string();
     check(sent && reply.find(" 400 ") != std::string::npos && handled.load() == before,
