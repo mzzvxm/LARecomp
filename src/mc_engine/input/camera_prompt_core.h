@@ -8,15 +8,15 @@ namespace larecomp::prompts {
 // The export entry, when available, is inserted before Rotate.
 inline constexpr std::size_t PhotoRotatePairIndex(bool with_export) { return with_export ? 4 : 3; }
 
-// Borrow a spare glyph only while it actually contains the mouse art. Restore its
-// former key cap before making the slot available to the binding screen again.
+// Use a prompt-bar shoulder frame while it contains mouse art. Restore it when
+// the input device or screen changes.
 class PhotoMouseSlot {
  public:
   template <typename Paint, typename Restore>
   uint32_t Select(bool photo, bool keyboard, bool enabled, bool ready, Paint paint, Restore restore) {
     if (photo && keyboard && enabled && ready && paint()) {
       borrowed_ = true;
-      return 53;
+      return 5;
     }
     if (borrowed_ && restore()) borrowed_ = false;
     return 15;

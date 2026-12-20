@@ -39,6 +39,8 @@
 #include "mc_engine/input/camera_prompt_core.h"
 #include "mc_engine/keyboard_native.h"
 
+REX_EXTERN(__imp__rex_sub_8262FFE0);  // prompt widget: (this, entries, count)
+
 #if defined(LARECOMP_HAS_GPU)
 #include "gpu/gpu.h"
 #endif
@@ -94,6 +96,7 @@ int g_settle = 0;
 uint64_t g_still_id = kStillIdBase;
 std::chrono::steady_clock::time_point g_since;
 uint32_t g_guest = 0;         // the label key (16 bytes), then seven pairs
+uint32_t g_photo_widget = 0;  // the prompt widget last given the photo pairs
 bool g_has_export = false;
 
 bool Available() {
@@ -198,16 +201,20 @@ void Finish(const uint8_t* base, const std::string& saved_path) {
     g_phase = Phase::kIdle;
 }
 
-void UpdateCameraPrompt(uint8_t* base, bool photo) {
+bool UpdateCameraPrompt(uint8_t* base, bool photo) {
     const uint32_t icon = larecomp::keyboard::PhotoCameraIcon(base, photo);
-    if (photo && g_guest)
-        WriteGuestU32(base, g_guest + 16 + 8 * larecomp::prompts::PhotoRotatePairIndex(g_has_export), icon);
+    if (!photo || !g_guest) return false;
+    const uint32_t address = g_guest + 16 + 8 * larecomp::prompts::PhotoRotatePairIndex(g_has_export);
+    if (ReadGuestU32(base, address) == icon) return false;
+    WriteGuestU32(base, address, icon);
+    return true;
 }
 
 }  // namespace
 
 void PhotoStillPrompts(PPCContext& ctx, uint8_t* base) {
     if (ctx.r4.u32 != kPhotoPrompts || ctx.r5.u32 != kPhotoPromptCount) return;
+    g_photo_widget = ctx.r3.u32;
     if (!g_guest) {
         auto* memory = larecomp::guest::AddressSpace();
         g_guest = memory ? memory->SystemHeapAlloc(16 + 8 * (kPhotoPromptCount + 1), 16) : 0;
@@ -257,7 +264,15 @@ void PhotoStillOnEvent(PPCContext& ctx, uint8_t* base) {
 }
 
 void PhotoStillTick(PPCContext& ctx, uint8_t* base) {
-    UpdateCameraPrompt(base, PhotoSnapShotInFront(base));
+    const bool photo = PhotoSnapShotInFront(base);
+    if (UpdateCameraPrompt(base, photo) && photo && g_photo_widget) {
+        const PPCContext saved = ctx;
+        ctx.r3.u64 = g_photo_widget;
+        ctx.r4.u64 = g_guest + 16;
+        ctx.r5.u64 = kPhotoPromptCount + (g_has_export ? 1 : 0);
+        __imp__rex_sub_8262FFE0(ctx, base);
+        ctx = saved;
+    }
     if (!g_notice.empty()) {
         const std::string text = std::move(g_notice);
         g_notice.clear();
