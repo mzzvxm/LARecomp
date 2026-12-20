@@ -200,6 +200,34 @@ void TestPadLimitResolution() {
     CHECK(Near(d.pitch_limit_up, 0.10, 1e-6) && Near(d.pitch_limit_down, 0.10, 1e-6));
 }
 
+void TestPadTuneAndLift() {
+    PadTuneFields tunes[3] = {};
+    tunes[0].complete = true;
+    tunes[0].pan_left = 1.10f; tunes[0].pan_right = 0.95f;
+    tunes[0].limit_up = 0.12f; tunes[0].limit_down = 0.09f; tunes[0].lerp = 0.10f;
+    tunes[1].complete = true;
+    tunes[1].pan_left = 1.30f; tunes[1].pan_right = 1.05f;
+    tunes[1].limit_up = 0.20f; tunes[1].limit_down = 0.16f; tunes[1].lerp = 0.35f;
+    tunes[2].complete = false;
+    tunes[2].pan_left = 0.7f; tunes[2].pan_right = 0.8f; tunes[2].limit_up = 0.5f; tunes[2].limit_down = 0.5f;
+    const PadLookTune t = ResolveNewestPadTune(tunes, 3);
+    CHECK(Near(t.limits.yaw_limit_left, 1.30, 1e-6) && Near(t.limits.yaw_limit_right, 1.05, 1e-6));
+    CHECK(Near(t.limits.pitch_limit_up, 0.20, 1e-6) && Near(t.limits.pitch_limit_down, 0.16, 1e-6));
+    CHECK(Near(t.lerp, 0.35, 1e-6));
+    CHECK(Near(PadLookYaw(9.0f, t.limits), 1.30, 1e-6) && Near(PadLookYaw(-9.0f, t.limits), -1.05, 1e-6));
+    // 0.75 m is the measured pad ry-up lift; pitch maps through the active tune's own limit.
+    CHECK(Near(PadLookLift(-0.20f, t.limits), 0.75, 1e-6));
+    CHECK(Near(PadLookLift(0.16f, t.limits), -0.75, 1e-6));
+    CHECK(Near(PadLookLift(-0.10f, t.limits), 0.375, 1e-6));
+    CHECK(Near(PadLookLift(-0.50f, t.limits), 0.75, 1e-6));
+    // A newer tune with a corrupt lerp still supplies its limits, with the default lerp.
+    tunes[1].lerp = 1.5f;
+    const PadLookTune fallback = ResolveNewestPadTune(tunes, 2);
+    CHECK(Near(fallback.limits.pitch_limit_up, 0.20, 1e-6) && Near(fallback.lerp, 0.2, 1e-6));
+    const PadLookTune empty = ResolveNewestPadTune(tunes + 2, 1);
+    CHECK(Near(empty.limits.pitch_limit_up, 0.10, 1e-6) && Near(empty.lerp, 0.2, 1e-6));
+}
+
 // The view comes back behind the car after a short idle, as the game's own lookaround does (LookaroundDelayTime, then LookaroundDecayRate).
 void TestRecentre() {
     LookParams p;  // 0.35 s, rate 4 per second
@@ -682,6 +710,7 @@ int main() {
     TestSensitivityRule();
     TestLookAngles();
     TestPadLimitResolution();
+    TestPadTuneAndLift();
     TestRecentre();
     TestDecide();
     TestMenuDrag();
