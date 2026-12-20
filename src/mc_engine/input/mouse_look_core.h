@@ -38,6 +38,11 @@ constexpr double kLookRadiansPerCount = 0.0035;
 // Radians the view turns for `counts` raw counts at sensitivity `sens` (radians per count).
 inline double RadiansFor(double counts, double sens) { return counts * sens; }
 
+// Capture tests can feed a menu camera while its window is behind another window.
+inline bool CaptureFocus(bool focused, bool test_focus, bool menu_camera) {
+  return focused || (test_focus && menu_camera);
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------------------
 // The raw delta sum
 // ---------------------------------------------------------------------------------------------------------------------------------------
@@ -121,6 +126,7 @@ class Gate {
 
   // Once per frame with the facts and a monotonic clock in milliseconds. Returns whether relative mode should be on.
   bool Step(const Facts& f, int64_t now_ms) {
+    const bool was_drag = why_ == Why::Drag;
     why_ = Decide(f);
     if (why_ == Why::Drag) {
       // A drag starts with the button: no delay, or the first stretch of it would be lost.
@@ -138,7 +144,9 @@ class Gate {
       return on_;
     }
     want_since_ = -1;
-    if (why_ == Why::NotDriving && on_) {
+    // A released menu drag gives the pointer back immediately, even when the
+    // car view has no menu movie. The road's soft-release grace is unchanged.
+    if (why_ == Why::NotDriving && on_ && !was_drag) {
       if (soft_since_ < 0) soft_since_ = now_ms;
       if (now_ms - soft_since_ < kSoftReleaseMs) return true;
     }

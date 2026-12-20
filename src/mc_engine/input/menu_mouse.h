@@ -41,5 +41,15 @@ void MenuMouseTick(uint8_t* base);
 bool MenuMouseWantsPointer();
 // True only after a held mouse button has crossed the menu drag threshold.
 bool MenuMouseDragging();
+// True in the garage's car view, which has no menu movie.
+bool MenuMouseGarageCamera();
+// Focus used by menu camera captures; the test override is off by default.
+bool MenuMouseCaptureFocus(bool focused);
+// The same focus, device and screen gate used by the camera wheel handler.
+bool MenuMousePhotoWheelOwns(const uint8_t* base);
+// Published by the menu tick for the window-input thread.
+bool MenuMousePhotoWheelOwned();
+// Camera wheel zoom: +1 is zoom in, -1 is zoom out, 0 is idle.
+int MenuMousePhotoZoom(const uint8_t* base);
 
 }  // namespace larecomp

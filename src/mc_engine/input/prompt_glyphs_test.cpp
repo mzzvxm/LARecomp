@@ -13,6 +13,8 @@
 #include <vector>
 
 #include "prompt_glyphs.h"
+#include "camera_prompt_core.h"
+#include "camera_prompt_art.h"
 
 namespace {
 
@@ -777,8 +779,48 @@ void TestSlotBackdrops() {
     CHECK(ShapeOf(ArtKind::KeyCap) == Shape::Cap && ShapeOf(ArtKind::File) == Shape::Pictogram && ShapeOf(ArtKind::GameBitmap) == Shape::Pictogram);
 }
 
+void TestPhotoMousePrompt() {
+    PhotoMouseSlot slot;
+    int paints = 0, restores = 0;
+    bool paint_ok = true, restore_ok = true;
+    auto paint = [&](bool) { ++paints; return paint_ok; };
+    auto restore = [&] { ++restores; return restore_ok; };
+    auto choose = [&](bool photo, bool keyboard, bool enabled, bool ready) {
+        return slot.Select(photo, keyboard, enabled, ready, paint, restore);
+    };
+    CHECK(PhotoRotatePairIndex(false) == 3 && PhotoRotatePairIndex(true) == 4);
+    CHECK(PhotoZoomPairIndex(false) == 4 && PhotoZoomPairIndex(true) == 5);
+    CHECK(choose(false, true, true, true).rotate == 15 && paints == 0);
+    CHECK(choose(true, false, true, true).zoom == 0 && paints == 0);
+    CHECK(choose(true, true, true, false).rotate == 15 && paints == 0);
+    paint_ok = false;
+    CHECK(choose(true, true, true, true).zoom == 0);
+    paint_ok = true;
+    CHECK(choose(true, true, true, true).rotate == 5);
+    CHECK(choose(true, true, true, true).zoom == 6);
+    CHECK(choose(true, true, false, true).rotate == 15);
+    CHECK(choose(true, true, false, true).zoom == 6);
+    restore_ok = false;
+    CHECK(choose(true, false, true, true).zoom == 0);
+    restore_ok = true;
+    CHECK(choose(true, false, true, true).rotate == 15);
+    CHECK(choose(true, true, true, true).rotate == 5);
+    CHECK(choose(false, true, true, true).zoom == 0);
+}
+
+void TestCameraMouseArt() {
+    const Bitmap drag = CameraMouseArt(false), wheel = CameraMouseArt(true);
+    CHECK(drag.width == 64 && drag.height == 64 && wheel.width == 64 && wheel.height == 64);
+    CHECK(AlphaAt(drag, 25, 10) == 255 && AlphaAt(drag, 37, 10) == 0);  // left button filled, right open
+    CHECK(AlphaAt(drag, 2, 26) == 255 && AlphaAt(drag, 61, 26) == 255);  // both arrows
+    CHECK(AlphaAt(wheel, 30, 14) == 255 && AlphaAt(wheel, 18, 14) == 0);  // wheel, not a button
+    CHECK(MeasureInk(Resample(drag, 12, 14)).valid());
+    CHECK(MeasureInk(Resample(wheel, 12, 14)).valid());
+}
+
 int main() {
     TestSlotTables();
+    TestCameraMouseArt();
     TestContext();
     TestUiSignals();
     TestKeyCvars();
@@ -804,6 +846,7 @@ int main() {
     TestLineArtKeepsTheOriginalsEncoding();
     TestCheckFitCatchesTheFirstRun();
     TestSlotBackdrops();
+    TestPhotoMousePrompt();
     std::printf("prompt_glyphs_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

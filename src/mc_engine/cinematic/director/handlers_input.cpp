@@ -11,6 +11,7 @@
 #include <SDL3/SDL.h>
 #include <rex/ui/ui_system.h>
 #include "mc_engine/sdk_access.h"
+#include "mouse_event.h"
 #endif
 
 namespace mc::cinematic::director::internal {
@@ -88,6 +89,42 @@ void RegisterInputCommands() {
                    {Arg("scancode", ArgType::kInt, true, "SDL scancode"),
                     Arg("down", ArgType::kBool, true, "true for press, false for release")}, "{}"));
     (void)key;
+
+    static const bool mouse = RegisterCommand(
+        "input.mouse_event",
+        [](const Request& req, const Responder& r) {
+            const std::string action = req.args.StringOr("action", "");
+            const int64_t button = req.args.IntOr("button", 0);
+            const int64_t x = req.args.IntOr("x", 0), y = req.args.IntOr("y", 0);
+            const int64_t dx = req.args.IntOr("dx", 0), dy = req.args.IntOr("dy", 0);
+            const int64_t buttons = req.args.IntOr("buttons", 0);
+            auto* ui = larecomp::sdk::UI();
+            SDL_Event checked{};
+            if (!ui || !ui->HasWindow() || !MakeMouseEvent(checked, 1, action, button, x, y, dx, dy, buttons))
+                return r.Fail(ErrorCode::kBadArgs, "input.mouse_event: invalid event or no window");
+            auto posted = std::make_shared<std::atomic<int>>(0);
+            r.Defer([posted](const Responder& reply) {
+                const int result = posted->load();
+                if (result > 0) reply.Done();
+                else if (result < 0) reply.Fail(ErrorCode::kFailed, "input.mouse_event: could not queue event for one game window");
+            });
+            ui->PostTask([action, button, x, y, dx, dy, buttons, posted] {
+                int count = 0;
+                SDL_Window** windows = SDL_GetWindows(&count);
+                SDL_Event event{};
+                const bool ok = count == 1 && windows && windows[0] &&
+                    MakeMouseEvent(event, SDL_GetWindowID(windows[0]), action, button, x, y, dx, dy, buttons) && SDL_PushEvent(&event);
+                SDL_free(windows);
+                posted->store(ok ? 1 : -1);
+            });
+        },
+        MakeSchema("input", "Queue a mouse event for the game window",
+                   {Arg("action", ArgType::kString, true, "down, up, move or wheel"),
+                    Arg("button", ArgType::kInt, false, "1 left, 3 right, 0 for motion"),
+                    Arg("x", ArgType::kInt, false, "window X"), Arg("y", ArgType::kInt, false, "window Y"),
+                    Arg("dx", ArgType::kInt, false, "relative X"), Arg("dy", ArgType::kInt, false, "relative Y"),
+                    Arg("buttons", ArgType::kInt, false, "SDL button mask for motion")}, "{}"));
+    (void)mouse;
 #endif
     static const bool start = RegisterCommand(
         "input.press_start",
