@@ -2,6 +2,7 @@
 // edram.h.
 
 #include "edram.h"
+#include "../mc_engine/hooks/vinyl_trace.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1067,6 +1068,14 @@ EdramTargets::Target* EdramTargets::Get(const EdramKey& key, uint32_t height, Sc
     }
     AssignOwner(*target);
     it = targets_.emplace(key, std::move(target)).first;
+    if (larecomp::vinyl_trace::Enabled() && (key.pitch == 1040 || key.pitch == 1024)) {
+      const Target& made = *it->second;
+      REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} edram-create {} pitch={} fmt={} wanted={} "
+                  "guest_wh={}x{} scale={} samples={} size_bits={:#x}",
+                  frame_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                  larecomp::vinyl_trace::NowMs(), DescribeEdramKey(key), key.pitch, key.format,
+                  wanted, made.width, made.height, made.scale, made.host_samples, size_bits);
+    }
     if (larecomp::settings::mcla_gpu_ghost_log_interval.Get() != 0) {
       const Target& made = *it->second;
       REXLOG_INFO("[gpu] ghost target create frame {} {} target {} texture {} height {} gen {}",
@@ -1142,6 +1151,13 @@ EdramTargets::Target* EdramTargets::Get(const EdramKey& key, uint32_t height, Sc
     stats_.barriers += 2;
   }
   ++stats_.grown;
+  if (larecomp::vinyl_trace::Enabled() && (key.pitch == 1040 || key.pitch == 1024)) {
+    REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} edram-grow {} pitch={} fmt={} old_height={} "
+                "new_height={} requested={} host_scale={}",
+                frame_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                larecomp::vinyl_trace::NowMs(), DescribeEdramKey(key), key.pitch, key.format,
+                old_height, t.height, wanted, t.scale);
+  }
   if (larecomp::settings::mcla_gpu_ghost_log_interval.Get() != 0) {
     REXLOG_INFO("[gpu] ghost target grow frame {} {} target {} texture {} -> {} height {} -> {} "
                 "gen {}",
