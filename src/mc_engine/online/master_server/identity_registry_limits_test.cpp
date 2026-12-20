@@ -17,6 +17,17 @@
 namespace id = larecomp::identity;
 namespace fs = std::filesystem;
 
+namespace larecomp::identity {
+struct RegistryLimitsProbe {
+    static int AddressCount(Registry& registry, const std::string& ip, int64_t now) {
+        const auto it = registry.register_ip_rate_.find(ip);
+        if (it == registry.register_ip_rate_.end()) return 0;
+        if (now < it->second.first || now - it->second.first >= 86400) return 0;
+        return it->second.second;
+    }
+};
+}  // namespace larecomp::identity
+
 static std::string Claim(id::Registry& registry, const id::KeyPair& key, const std::string& nick,
                          const std::string& salt, const std::string& peer = "127.0.0.1") {
     const int64_t now = id::NowUnix();
@@ -238,6 +249,39 @@ int main() {
         check(Claim(retry_registry, owner, "RetryTwo", "0123456789ABCDE0", "10.1.0.1")
                       .find("status=ok\n") != std::string::npos,
               "a rejected claim does not spend the address daily allowance");
+    }
+    {
+        const fs::path open_dir = dir / "limit-open";
+        fs::create_directories(open_dir);
+        id::RegistryConfig limited = config;
+        limited.dir = open_dir.string() + "/";
+        limited.registrations_per_ip_per_day = 10;
+        limited.registrations_per_day = 0;
+        limited.requests_per_ip_per_minute = 100;
+        id::Registry open_registry;
+        check(open_registry.Open(limited, &error), "open registry with the global new-nick cap off");
+        const std::string first = Claim(open_registry, owner, "OpenOne", "0123456789ABCDEP", "10.1.1.1");
+        const std::string second = Claim(open_registry, owner, "OpenTwo", "0123456789ABCDEQ", "10.1.1.1");
+        check(first.find("status=ok\n") != std::string::npos &&
+                  second.find("status=ok\n") != std::string::npos,
+              "a zero daily cap allows more than one new nick");
+    }
+    {
+        const fs::path global_dir = dir / "limit-global";
+        fs::create_directories(global_dir);
+        id::RegistryConfig limited = config;
+        limited.dir = global_dir.string() + "/";
+        limited.registrations_per_ip_per_day = 2;
+        limited.registrations_per_day = 1;
+        limited.requests_per_ip_per_minute = 100;
+        id::Registry global_registry;
+        check(global_registry.Open(limited, &error), "open registry for the global-refusal allowance check");
+        const std::string first = Claim(global_registry, owner, "GlobOne", "0123456789ABCDER", "10.2.0.1");
+        const std::string second = Claim(global_registry, owner, "GlobTwo", "0123456789ABCDES", "10.2.0.1");
+        check(first.find("status=ok\n") != std::string::npos &&
+                  second.find("status=rate_limited\n") != std::string::npos &&
+                  id::RegistryLimitsProbe::AddressCount(global_registry, "10.2.0.1", id::NowUnix()) == 1,
+              "a global-cap refusal does not spend the address daily allowance");
     }
     fs::remove_all(dir);
     std::printf("identity registry limits: %d failure(s)\n", failures);

@@ -542,6 +542,12 @@ int main() {
   const Reply second_claim = HttpCall(port, "POST", id::kMasterPath, ClaimRequest(second_player, "Second"));
   Check(second_claim.status == 200 && second_claim.body.find("status=rate_limited\n") != std::string::npos,
         "--registrations-per-ip-per-day limits a second new nick from the same IP");
+  uint8_t seed3[32] = {9};
+  const id::KeyPair third_player = id::KeyPairFromSeed(seed3);
+  const Reply third_claim =
+      HttpCall(port, "POST", id::kMasterPath, ClaimRequest(third_player, "Third"), 0x7f000002);
+  Check(third_claim.status == 200 && third_claim.body.find("status=ok\n") != std::string::npos,
+        "--registrations-per-day=0 allows more than one new nick across addresses");
   fs::remove(db_path);
   fs::remove(db_path.string() + ".bak");
 
@@ -635,7 +641,8 @@ int main() {
     id::Registry reopened;
     id::RegistryConfig reopen_config;
     reopen_config.dir = data_dir.string() + "/";
-    Check(reopened.Open(reopen_config, &error) && reopened.size() == 1,
+    Check(reopened.Open(reopen_config, &error) && reopened.size() == 2 &&
+              ReadAll(db_path).find("Third\t") != std::string::npos,
           "claim survives a master restart");
   }
 
