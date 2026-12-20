@@ -7,33 +7,31 @@
 
 #include <cstdio>
 
-#if defined(_WIN32)
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#else
-#include <arpa/inet.h>
+#if !defined(_WIN32)
+#include <limits.h>
 #include <sys/resource.h>
-#include <sys/socket.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <arpa/inet.h>
+#include <sys/socket.h>
+#endif
 #endif
 
 inline bool SecondLoopbackAvailable() {
+#if defined(__APPLE__)
   static const bool available = [] {
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(0x7f000002);
-#if defined(_WIN32)
-    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    const bool ok = s != INVALID_SOCKET && bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0;
-    if (s != INVALID_SOCKET) closesocket(s);
-#else
     const int s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     const bool ok = s >= 0 && bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0;
     if (s >= 0) close(s);
-#endif
     return ok;
   }();
   return available;
+#else
+  return true;
+#endif
 }
 
 inline void SkipSecondLoopback(const char* name) {
@@ -43,9 +41,25 @@ inline void SkipSecondLoopback(const char* name) {
 inline void RaiseOpenFileLimit() {
 #if !defined(_WIN32)
   rlimit limit{};
-  if (getrlimit(RLIMIT_NOFILE, &limit) == 0 && limit.rlim_cur < limit.rlim_max) {
-    limit.rlim_cur = limit.rlim_max;
-    setrlimit(RLIMIT_NOFILE, &limit);
+  if (getrlimit(RLIMIT_NOFILE, &limit) != 0) {
+    std::printf("open-file limit unchanged: getrlimit failed\n");
+    return;
   }
+  rlim_t want = limit.rlim_max;
+#if defined(__APPLE__)
+  if (want == RLIM_INFINITY) want = static_cast<rlim_t>(OPEN_MAX);
+#endif
+  if (limit.rlim_cur >= want) {
+    std::printf("open-file soft limit stays %llu\n", static_cast<unsigned long long>(limit.rlim_cur));
+    return;
+  }
+  rlimit updated = limit;
+  updated.rlim_cur = want;
+  if (setrlimit(RLIMIT_NOFILE, &updated) != 0) {
+    std::printf("open-file soft limit stays %llu: setrlimit to %llu failed\n",
+                static_cast<unsigned long long>(limit.rlim_cur), static_cast<unsigned long long>(want));
+    return;
+  }
+  std::printf("open-file soft limit set to %llu\n", static_cast<unsigned long long>(want));
 #endif
 }
