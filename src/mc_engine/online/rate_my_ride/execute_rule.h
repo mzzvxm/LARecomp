@@ -26,4 +26,15 @@ Response ExecuteLeaderboard(bool remote, bool no_service, int attempts, Online o
   }
   return response;
 }
+
+// Whether a ride request that failed may go out again. The server never ran it when nothing
+// connected or the request did not all go out, when its connection pool refused the connection
+// with a 503 before reading it (http_connections.h, Reject), or when it answered 400, which is
+// only for a request it could not read: those go again whatever they do. Any other answer is
+// the server's word. A request that went out with no answer back may have run, so only one
+// that changes nothing goes again.
+inline bool RideRetrySafe(bool sent, bool transport_ok, int status, bool read_only) {
+  if (transport_ok) return status == 400 || status == 503;
+  return !sent || read_only;
+}
 }  // namespace rmr::client
