@@ -2244,7 +2244,9 @@ else()
         src/mc_engine/online/relay_server/relay_service_test.cpp
         thirdparty/monocypher/monocypher.c
     )
-    target_compile_definitions(larecomp_relay_service_test PRIVATE LARECOMP_SERVER_VERSION="relay-test")
+    target_compile_definitions(larecomp_relay_service_test PRIVATE
+        LARECOMP_SERVER_VERSION="relay-test"
+        LARECOMP_RELAY_TESTING)
     if(WIN32)
         target_link_libraries(larecomp_relay_service_test PRIVATE ws2_32)
     elseif(Threads_FOUND)
