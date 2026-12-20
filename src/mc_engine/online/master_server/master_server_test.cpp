@@ -199,6 +199,36 @@ Reply HttpCall(uint16_t port, const std::string& method, const std::string& path
   return reply;
 }
 
+int HeaderOnlyStatus(uint16_t port, const std::string& method, const std::string& path,
+                     size_t content_length) {
+  socket_t s = OpenTcp(port);
+  if (s == kBad) return 0;
+  const std::string head = method + " " + path +
+                           " HTTP/1.1\r\nHost: localhost\r\nContent-Length: " +
+                           std::to_string(content_length) + "\r\n\r\n";
+  if (!SendAll(s, head)) {
+    CloseSock(s);
+    return 0;
+  }
+  std::string raw;
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  while (raw.find("\r\n\r\n") == std::string::npos &&
+         std::chrono::steady_clock::now() < deadline) {
+    fd_set rd;
+    FD_ZERO(&rd);
+    FD_SET(s, &rd);
+    timeval tv{0, 100000};
+    if (select(static_cast<int>(s) + 1, &rd, nullptr, nullptr, &tv) <= 0) continue;
+    char buf[512];
+    const int n = recv(s, buf, sizeof(buf), 0);
+    if (n <= 0) break;
+    raw.append(buf, static_cast<size_t>(n));
+  }
+  CloseSock(s);
+  const size_t sp = raw.find(' ');
+  return sp == std::string::npos ? 0 : std::atoi(raw.c_str() + sp + 1);
+}
+
 bool WaitFor(const std::atomic<int>& result, uint16_t port, const std::string& path,
              Reply* out = nullptr, int seconds = 8) {
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
@@ -610,9 +640,14 @@ int main() {
       if (sp != std::string::npos) { r.status = std::atoi(raw.c_str() + sp + 1); r.ok = r.status > 0; }
       return r;
     }() : Reply{};
-    Check(sent && reply.status == 400, "master rejects a body above its identity request cap");
+    Check(sent && reply.status == 413, "master rejects a body above its identity request cap");
     if (oversize != kBad) CloseSock(oversize);
   }
+  Check(HeaderOnlyStatus(port, "POST", "/servers", 257) == 413 &&
+            HeaderOnlyStatus(port, "GET", "/servers", 257) == 413,
+        "master rejects a /servers body above its route cap with 413 before reading it");
+  Check(HttpCall(port, "POST", "/servers", "x").status == 200,
+        "master still answers a small /servers body");
   const bool loopback2 = SecondLoopbackAvailable();
   if (loopback2) {
     const Reply status_second_loopback = HttpCall(port, "GET", "/status", {}, 0x7f000002);
