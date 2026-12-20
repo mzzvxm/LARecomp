@@ -191,10 +191,61 @@ bool WaitExit(const std::atomic<int>& result, int seconds = 10) {
 
 void ResetMaster() {
   g_stop = false;
+  g_accept_announce_from = 0;
   std::lock_guard<std::mutex> lk(g_mtx);
   g_listed.clear();
   g_pending.clear();
   g_to_resolve.clear();
+}
+
+socket_t BindLoopbackUdp(uint16_t* port_out) {
+  socket_t s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (s == kBad) return kBad;
+  sockaddr_in a{};
+  a.sin_family = AF_INET;
+  a.sin_addr.s_addr = htonl(0x7f000001);
+  if (bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0) {
+    CloseSock(s);
+    return kBad;
+  }
+  socklen_t len = sizeof(a);
+  if (getsockname(s, reinterpret_cast<sockaddr*>(&a), &len) != 0) {
+    CloseSock(s);
+    return kBad;
+  }
+  if (port_out) *port_out = ntohs(a.sin_port);
+  return s;
+}
+
+bool SendAnnounce(socket_t sender, uint16_t master_port, uint16_t public_port) {
+  br::AnnounceMsg msg{};
+  msg.hdr.magic = br::kMagic;
+  msg.hdr.version = br::kVersion;
+  msg.hdr.type = br::kAnnounce;
+  msg.public_port = public_port;
+  const char* host = "127.0.0.1";
+  std::strncpy(msg.public_host, host, sizeof(msg.public_host) - 1);
+  sockaddr_in a{};
+  a.sin_family = AF_INET;
+  a.sin_port = htons(master_port);
+  a.sin_addr.s_addr = htonl(0x7f000001);
+  return sendto(sender, reinterpret_cast<const char*>(&msg), static_cast<int>(sizeof(msg)), 0,
+                reinterpret_cast<sockaddr*>(&a), sizeof(a)) == static_cast<int>(sizeof(msg));
+}
+
+bool WaitDetailsQuery(socket_t target, int ms) {
+  fd_set rd;
+  FD_ZERO(&rd);
+  FD_SET(target, &rd);
+  timeval tv{ms / 1000, (ms % 1000) * 1000};
+  if (select(static_cast<int>(target) + 1, &rd, nullptr, nullptr, &tv) <= 0) return false;
+  char buf[2048];
+  sockaddr_in from{};
+  socklen_t from_len = sizeof(from);
+  const int n = recvfrom(target, buf, sizeof(buf), 0, reinterpret_cast<sockaddr*>(&from), &from_len);
+  if (n < static_cast<int>(sizeof(br::Header))) return false;
+  const auto* hdr = reinterpret_cast<const br::Header*>(buf);
+  return hdr->magic == br::kMagic && hdr->version == br::kVersion && hdr->type == br::kDetailsQuery;
 }
 
 uint16_t FreePortForBoth() {
@@ -394,6 +445,60 @@ int main() {
     reopen_config.dir = data_dir.string() + "/";
     Check(reopened.Open(reopen_config, &error) && reopened.size() == 1,
           "claim survives a master restart");
+  }
+
+  // --accept-announce-from ignores other sources and accepts the named relay IP.
+  struct AllowCase {
+    const char* allowed;
+    bool expect_probe;
+    const char* label;
+  };
+  const AllowCase allow_cases[] = {
+      {nullptr, true, "master accepts an announce without an allowlist"},
+      {"127.0.0.2", false, "--accept-announce-from rejects an announce from another IP"},
+      {"127.0.0.1", true, "--accept-announce-from accepts the named relay IP"},
+  };
+  for (const AllowCase& allow : allow_cases) {
+    ResetMaster();
+    const uint16_t allow_port = FreePortForBoth();
+    Check(allow_port != 0, "found a loopback port for the announce allowlist check");
+    if (allow_port == 0) continue;
+    const std::string case_name = allow.allowed ? allow.allowed : "default";
+    const fs::path allow_dir = root / ("master-allow-" + case_name);
+    std::vector<std::string> allow_args = {
+        "larecomp_master_server", "--port", std::to_string(allow_port),
+        "--bind", "127.0.0.1", "--data-dir", allow_dir.string()};
+    if (allow.allowed) {
+      allow_args.push_back("--accept-announce-from");
+      allow_args.push_back(allow.allowed);
+    }
+    std::vector<char*> allow_argv;
+    for (auto& s : allow_args) allow_argv.push_back(s.data());
+    std::atomic<int> allow_result{-1};
+    std::thread allow_server([&] {
+      allow_result = larecomp_master_program_main(static_cast<int>(allow_argv.size()), allow_argv.data());
+    });
+    Reply allow_status;
+    const bool allow_ready = WaitFor(allow_result, allow_port, "/status", &allow_status);
+    Check(allow_ready && allow_status.status == 200, "master with announce allowlist starts");
+    uint16_t target_port = 0;
+    socket_t target = BindLoopbackUdp(&target_port);
+    socket_t sender = BindLoopbackUdp(nullptr);
+    Check(target != kBad && sender != kBad && target_port != 0, "bound UDP endpoints for announce check");
+    bool got_probe = false;
+    if (target != kBad && sender != kBad) {
+      const bool sent = SendAnnounce(sender, allow_port, target_port);
+      Check(sent, "sent an announce from 127.0.0.1");
+      got_probe = WaitDetailsQuery(target, allow.expect_probe ? 1500 : 700);
+    }
+    Check(got_probe == allow.expect_probe, allow.label);
+    std::raise(SIGTERM);
+    Check(WaitExit(allow_result), "master with announce allowlist exits on SIGTERM");
+    allow_server.join();
+    Check(allow_result.load() == 0, "master with announce allowlist exits 0");
+    CloseSock(target);
+    CloseSock(sender);
+    fs::remove_all(allow_dir);
   }
 
   // Systemd socket activation: use the passed TCP and UDP sockets instead of binding.
