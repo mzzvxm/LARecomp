@@ -9,7 +9,7 @@
 //   F1   (ui.bind.mcla_compare)       flips the SELECTED effect: off if your setting has it on, on if it has it off. The next press puts your
 //                                    setting back. A small label at the top of the screen says what the picture shows now ("BOUNCE LIGHT:
 //                                    OFF") and fades out after about a second and a half.
-//   F12  (ui.bind.mcla_compare_next)  selects the next effect: the bounce light, the contact shadows, the sun shafts, the ambient
+//   F12  (ui.bind.mcla_compare_next)  selects the next effect: the bounce light, the sun shafts, the ambient
 //                                    occlusion, the shadow filter, the car self-reflections, and round to the bounce light again. The label says
 //                                    which one is selected and whether your setting has it on ("COMPARE: SUN SHAFTS", "ON"). A flip that was on is
 //                                    dropped by it. The selection is the setting `mcla_compare_effect` (F4 and the command line see it too; they

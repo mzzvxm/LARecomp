@@ -391,7 +391,9 @@ float4 TracePixel(uint2 pixel, uint2 size)
         const float disc_angle = kTwoPi * u2;
         const float3 direction = normalize(to_sun + sx * (radius * cos(disc_angle)) + sy * (radius * sin(disc_angle)));
         const uint sun_mask = CabinSunMask(flags, asuint(raw), g_push.noise.y, CAR_RT_MASK_BODY | CAR_RT_MASK_TYRES);
-        if (Blocked(origin, direction, min(g_push.box_min.w, sun_exit + 0.05), sun_mask, own, own_instance, own_primitive, n))
+        const float sun_distance = min(g_push.box_min.w, sun_exit + 0.05);
+        const bool hit = Blocked(origin, direction, sun_distance, sun_mask, own, own_instance, own_primitive, n);
+        if (hit)
         {
             open_sun = 0.0;
         }

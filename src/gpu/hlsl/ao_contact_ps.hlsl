@@ -112,7 +112,7 @@
 //              view position to (u, v, depth) (car_shadow_map.h), texel 3 (texel_m, depth_m, size, the world's shadow filter: mode * 256 + the
 //              sun in sixteenths; mode 0 is the map's own ring, 1 the soft disk, 2 pcss; contact_trace.h "THE FILTER FOLLOWS THE WORLD'S")
 //   slots2.y   the frame number (the noise's shift); 0 while no temporal upscaler runs
-//   slots2.z   flags: bit 24 the skip under the game's own shadow (THE SKIP below); bit 27 a draw that is not the march: the skip's
+//   slots2.z   flags: bit 22 the depth image has this frame's player-car tag; bit 24 the skip under the game's own shadow (THE SKIP below); bit 27 a draw that is not the march: the skip's
 //              block pass, or with bit 26 the statistics picture (THE SKIP below); bits 28 to 30 the car's shadow map (above: a map is
 //              bound, the debug view of its term alone, the vehicle march kept on the pixels it covers); the other bits are not read here
 //   slots2.w   for the legacy skip: the block image's bindless slot (the block pass: the mask's); for Bend: the visibility mask's slot, or no slot while city RT is active
@@ -128,10 +128,8 @@
 //   lin.xyz    the world's up in view space (unit length; zero: no under-a-vehicle term), lin.w how
 //              strongly that term shadows (0 to 1; 0: off, the pass is as it was)
 //              (the contact pass does not read the depth rows lin otherwise holds)
-//   extra.w    the distance in metres from the camera within which the game draws cars into the sun shadow
-//              map (the player's car always, traffic with TRAFFIC SHADOWS: traffic_shadow.h, contact_trace.h UnderCastDistance, at
-//              least 12 m): the under-a-vehicle term leaves out a car whose shell is nearer than that, which has its own shadow,
-//              and keeps the farther ones
+//   extra.w    this frame's traffic cascade cutoff in metres, or the configured-radius fallback if no frame arrived.
+//              The shell-distance fade straddles the cutoff (contact_pass_rules.h); the player is excluded by its tag.
 //   shape.w, extra.x, extra.z   for the skip only: the block pass's limit, and one over the block image's (the block pass: the
 //                               mask's) width and height
 //
@@ -305,7 +303,10 @@ float UnderProbe(uint depth_slot, float3 p, float2 size, int2 isize, float footp
     return 0.0f;
   }
   const float td = AoLoadLinear(depth_slot, min(int2(uv * size), isize - 1));
-  if (!AoIsVehicle(td)) {
+  // TRAFFIC SHADOWS owns this term. The depth pass marks the player's body
+  // separately so it cannot become a traffic caster when this row turns on.
+  const bool player_depth_tagged = (g_push.slots2.z & kPlayerDepthTaggedFlag) != 0u;
+  if (!CabinUnderVehicleCaster(asuint(td), player_depth_tagged)) {
     return 0.0f;
   }
   const float eps = kUnderEpsFloor + kUnderEpsPixels * footprint_unit * p.z;
@@ -320,6 +321,27 @@ float UnderProbe(uint depth_slot, float3 p, float2 size, int2 isize, float footp
   }
   return weight;
 }
+
+#if defined(AO_CONTACT_DIAGNOSTICS)
+float UnderProbeTags(uint depth_slot, float3 p, float2 size, int2 isize) {
+  if (p.z <= kNearZ) return 0.0f;
+  const float2 uv = float2(0.5f + 0.5f * p.x / (p.z * g_push.lens.x),
+                           0.5f - 0.5f * p.y / (p.z * g_push.lens.y));
+  if (any(uv < 0.0f) || any(uv >= 1.0f)) return 0.0f;
+  const float td = AoLoadLinear(depth_slot, min(int2(uv * size), isize - 1));
+  if (!AoIsVehicle(td)) return 0.0f;
+  const uint bits = asuint(td);
+  const bool player_mark = CabinMarkedDepth(bits);
+  const bool host_mark = (g_push.slots2.z & kPlayerDepthTaggedFlag) != 0u;
+  const float weight = UnderProbe(depth_slot, p, size, isize, 2.0f * g_push.lens.y / size.y,
+                                  g_push.extra.w);
+  // View 15 is single-channel: 0 means no vehicle probe, about 0.2 a marked
+  // player caster excluded by the host flag, about 0.4 a player mark without
+  // the host flag, and about 0.8 an ordinary vehicle caster. The small weight
+  // fraction shows whether this exact probe could contribute to the pass.
+  return (player_mark && host_mark ? 0.2f : player_mark ? 0.4f : 0.8f) + 0.1f * weight;
+}
+#endif
 
 // How much of the ground under a vehicle this pixel is, 0 to 1 (contact_trace.h UnderVehicle). `tc` is the
 // pixel's own level-0 depth (with the vehicle bit), `pc` its view position, `normal` its view-space normal
@@ -613,6 +635,46 @@ float4 main(float4 position : SV_Position) : SV_Target {
   // A surface that faces away from the sun gets none of its light: there is nothing to shadow, and
   // the apply pass's sun share is 0 there as well.
   const float facing = dot(normal, to_sun);
+#if defined(AO_CONTACT_DIAGNOSTICS)
+  // Raw values for comparing the car map with the car-only sun ray. The contact capture is R16_FLOAT;
+  // each view carries one value, and -1 means that its source is unavailable.
+  const uint diagnostic = (g_push.slots2.y >> 16) & 15u;
+  if (diagnostic == 8u) {
+    const float3 up = g_push.lin.xyz;
+    const float jitter = kUnderJitterLow + kUnderJitterSpan * 0.5f;
+    const float high = kUnderHeight * kUnderStepHigh * jitter;
+    const float low = kUnderHeight * kUnderStepLow * jitter;
+    const float along = 1.0f / max(dot(to_sun, up), kUnderSunSinMin);
+    const float tag = max(max(UnderProbeTags(depth_slot, pc + up * high, size, isize),
+                              UnderProbeTags(depth_slot, pc + up * low, size, isize)),
+                         max(UnderProbeTags(depth_slot, pc + to_sun * (high * along), size, isize),
+                             UnderProbeTags(depth_slot, pc + to_sun * (low * along), size, isize)));
+    return float4(tag, 0.0f, 0.0f, 0.0f);
+  }
+  if (diagnostic != 0u) {
+    if (diagnostic == 6u) return float4(facing, 0.0f, 0.0f, 0.0f);
+    if (diagnostic == 7u) {
+      const float ray = (flags & kRtContactFlag) != 0u
+          ? g_textures[BindlessTexture2DIndex(g_push.slots.x)].SampleLevel(g_samplers[kSamplerPointClamp], (float2(pixel) + 0.5f) / size, 0).y : -1.0f;
+      return float4(ray, 0.0f, 0.0f, 0.0f);
+    }
+    if ((flags & kCarMapFlag) == 0u) return float4(-1.0f, 0.0f, 0.0f, 0.0f);
+    const uint matrix = g_push.slots2.x;
+    const float4 ru = g_textures[BindlessTexture2DIndex(matrix)].Load(int3(0, 0, 0));
+    const float4 rv = g_textures[BindlessTexture2DIndex(matrix)].Load(int3(1, 0, 0));
+    const float4 rd = g_textures[BindlessTexture2DIndex(matrix)].Load(int3(2, 0, 0));
+    const float4 info = g_textures[BindlessTexture2DIndex(matrix)].Load(int3(3, 0, 0));
+    const float facing_map = max(-dot(normal, rd.xyz * info.y), 1.0f / kCarMapMaxTan);
+    const float3 p = pc + normal * (kCarMapNormalOffsetTexels * info.x * sqrt(saturate(1.0f - facing_map * facing_map)));
+    const float2 uv = float2(dot(p, ru.xyz) + ru.w, dot(p, rv.xyz) + rv.w);
+    const float depth = dot(p, rd.xyz) + rd.w;
+    const bool in_map = all(uv >= 0.0f) && all(uv < 1.0f);
+    const float stored = in_map ? g_textures[BindlessTexture2DIndex(g_push.slots.w)].Load(int3(int2(uv * info.z), 0)).x : -1.0f;
+    const float bias = kCarMapBiasFloor + kCarMapBiasTexels * info.x + kCarMapFootprintBias * (2.0f * g_push.lens.y / size.y) * tc;
+    const float result = diagnostic == 1u ? uv.x : diagnostic == 2u ? uv.y : diagnostic == 3u ? depth : diagnostic == 4u ? stored : bias;
+    return float4(result, 0.0f, 0.0f, 0.0f);
+  }
+#endif
   if (facing <= 0.0f || dot(to_sun, to_sun) < 0.5f) {
     return float4(1.0f, 0.0f, 0.0f, 0.0f);
   }
@@ -620,7 +682,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   float length_units = g_push.lens.z;
   float thickness = max(g_push.lens.w, 1e-3f);
   const float fade_start = min(saturate(g_push.shape.x), kFadeStartMax);
-  uint steps = uint(max(g_push.shape.y, 1.0f));
+  uint steps = uint(max(g_push.shape.y, 0.0f));
   if (AoIsVehicle(tc)) {
     // A car's own pixel (a trunk lid under a wing, a door, a roof): a short, thin ray, so that a wing's plate and its posts, which
     // are thinner than the thickness, do not hide the ray from the camera by overlapping it on the screen (THE CAR'S OWN PIXELS above).
@@ -634,7 +696,8 @@ float4 main(float4 position : SV_Position) : SV_Target {
   // Interleaved gradient noise plus the frame's R2 shift (ao_main_ps): the start of the ray inside
   // its first step.
   const float frame = float(g_push.slots2.y & 1023u);
-  const float noise = frac(AoSpatialNoise1(pixel) + frame * 0.75487766624669f);
+  const float spatial_noise = AoSpatialNoise1(pixel);
+  const float noise = frac(spatial_noise + frame * 0.75487766624669f);
 
   // The ray traced term (THE RAY TRACED TERM above): 1 where the sun's ray from this pixel meets nothing of the car, 0 where it meets a part.
   const bool traced = (flags & kRtContactFlag) != 0u;
@@ -696,13 +759,17 @@ float4 main(float4 position : SV_Position) : SV_Target {
       }
     }
   }
-  const float inv_steps = 1.0f / float(steps);
+  const float inv_steps = 1.0f / float(max(steps, 1u));
   // A vehicle pixel that marches (the map did not take its steps) stores the marked value: THE VEHICLE MARCH'S STIPPLE above. Not one the traced sun ray holds in a
   // shadow: that term is exact and its edge stays crisp (THE MARK AND THE RAY TRACED TERM above). traced_shadow is 0 without the term, so the test is false then.
   const bool marked = (g_push.slots.y & kBendFlag) == 0u && AoIsVehicle(tc) && steps > 0u && traced_shadow < kRtUnmarkedShadow;
   // The ground under a vehicle is in its shadow before the ray looks (0 for everything else).
   const bool skip_own_march = CabinCheckMarch(cabin_mode, asuint(tc));
-  float shadow = Under(depth_slot, tc, pc, normal, to_sun, size, isize, footprint_unit, noise);
+  // The under-car probes have no temporal resolve of their own when this pass first becomes active.
+  // Keep their two sample heights on a stable spatial pattern, even while the blocker and map terms
+  // advance their noise for the contact history. Otherwise enabling a vehicle row makes a held car's
+  // ground patch move while that newly created history warms up.
+  float shadow = Under(depth_slot, tc, pc, normal, to_sun, size, isize, footprint_unit, spatial_noise);
   if ((g_push.slots.y & kBendFlag) != 0u) {
     steps = 0u;
     if (!vehicle && g_push.slots2.w != 0xFFFFFFFFu) {

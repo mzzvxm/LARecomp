@@ -640,6 +640,78 @@ int CastingCars(const FrameResult& r) {
 }
 const std::vector<uint32_t> kAllPhases = {0x20, 0x40, 0x80, 0x100};
 
+void CutoffFrameOrder() {
+  const Limits limits = LimitsFor(Mode::kNear, 0, 0, 0);
+  const std::vector<Car> crowded = {{1, 8.0f}, {2, 11.0f}, {3, 14.0f}, {4, 19.0f}, {5, 20.0f}};
+  const std::vector<Car> spaced = {{1, 8.0f}, {2, 11.0f}, {3, 14.0f}, {4, 17.0f}, {5, 25.0f}};
+  Selector selector;
+  const auto first = RunFrame(selector, crowded, limits, kAllPhases);
+  Check(CastingCars(first) == 5 && selector.cutoff() < 0.0f,
+        "before its first completed census the selector uses the configured radius");
+  const auto second = RunFrame(selector, spaced, limits, kAllPhases);
+  Check(selector.last().frame == 1 && selector.cutoff() == 19.5f && CastingCars(second) == 4 &&
+            !second.cast[4][0],
+        "frame 2's cascade uses frame 1's crowded 19.5 m census");
+  const auto third = RunFrame(selector, crowded, limits, kAllPhases);
+  Check(selector.last().frame == 2 && selector.cutoff() == 21.0f && CastingCars(third) == 5,
+        "frame 3's cascade uses frame 2's spaced 21 m census");
+}
+
+void FrameMatchedSelection() {
+  const Limits near = LimitsFor(Mode::kNear, 0, 0, 0);
+  FrameSelector startup;
+  const auto start_mode = CaptureMode(Mode::kNear, true);
+  const auto partial = startup.BeginFrame(start_mode, LimitsFor(start_mode, 0, 0, 0));
+  Check(partial.frame == 1 && partial.mode == Mode::kOff &&
+            !startup.Decide(1, 0x20, 8.0f),
+        "a partially captured startup frame cannot start a traffic caster");
+  const auto first_complete = startup.BeginFrame(CaptureMode(Mode::kNear, false), near);
+  Check(first_complete.frame == 2 && first_complete.cutoff == near.radius &&
+            startup.Decide(1, 0x20, 8.0f),
+        "the first complete frame uses the selector's no-census radius");
+  FrameSelector selector;
+  const auto first = selector.BeginFrame(Mode::kNear, near);
+  Check(first.mode == Mode::kNear && first.cutoff == 40.0f,
+        "before the first census the contact cutoff matches the selector's radius");
+  const float crowded[] = {8.0f, 11.0f, 14.0f, 19.0f, 20.0f};
+  FrameSelector coverage;
+  coverage.BeginFrame(Mode::kNear, near);
+  for (uint32_t i = 0; i < 5; ++i) coverage.Decide(i + 100, 0x20, crowded[i]);
+  const auto coverage_frame = coverage.BeginFrame(Mode::kNear, near);
+  bool selected_cars_cast = coverage_frame.cutoff == 19.5f;
+  for (uint32_t i = 0; i < 4; ++i) selected_cars_cast &= coverage.Decide(i + 100, 0x20, crowded[i]);
+  Check(selected_cars_cast && !coverage.Decide(104, 0x20, crowded[4]),
+        "the frame's selector admits every car inside 19.5 m and excludes the one outside it");
+  for (uint32_t i = 0; i < 5; ++i) selector.Decide(i + 1, 0x20, crowded[i]);
+  // A phase replay within a frame must not turn a partial census into a new cutoff.
+  selector.Decide(1, 0x40, crowded[0]);
+  selector.Decide(1, 0x20, crowded[0]);
+  Check(selector.current().cutoff == 40.0f, "phase rollover cannot change this frame's cutoff");
+  const auto second = selector.BeginFrame(Mode::kNear, near);
+  Check(second.cutoff == 19.5f && second.frame == first.frame + 1,
+        "the next frame gets the completed crowded census");
+  const float spaced[] = {8.0f, 11.0f, 14.0f, 17.0f, 25.0f};
+  for (uint32_t i = 0; i < 5; ++i) selector.Decide(i + 11, 0x20, spaced[i]);
+  const auto third = selector.BeginFrame(Mode::kNear, near);
+  Check(third.cutoff == 21.0f, "changing crowds change the following frame, not an earlier one");
+  const auto off = selector.BeginFrame(Mode::kOff, LimitsFor(Mode::kOff, 0, 0, 0));
+  const auto again = selector.BeginFrame(Mode::kNear, near);
+  Check(off.mode == Mode::kOff && off.cutoff == 0.0f && again.cutoff == 40.0f,
+        "turning the row off and on clears the old census and restarts at the radius");
+  for (uint32_t i = 0; i < 5; ++i) selector.Decide(i + 21, 0x20, crowded[i]);
+  Limits two = near;
+  two.cars = 2;
+  const auto changed = selector.BeginFrame(Mode::kNear, two);
+  Check(changed.limits.cars == 2 && changed.cutoff == 12.5f,
+        "a changed count is frozen with the cutoff computed using that count");
+  const auto empty = selector.BeginFrame(Mode::kNear, two);
+  Check(empty.cutoff == 40.0f, "an empty census does not carry forward an old cutoff");
+  const std::vector<FrameSelection> ordered = {first, second, third, off, again, changed, empty};
+  Check(ordered[1].cutoff == 19.5f && ordered[2].cutoff == 21.0f && ordered[3].mode == Mode::kOff &&
+            ordered[5].limits.cars == 2,
+        "queued frame values stay paired with their own mode and limits when the producer runs ahead");
+}
+
 void CensusOverFrames() {
   const Limits limits = LimitsFor(Mode::kNear, 0, 0, 0);  // 40 m, 4 cars
   const std::vector<Car> cars = {{0xA1, 8.0f}, {0xA2, 15.0f}, {0xA3, 22.0f}, {0xA4, 30.0f}, {0xA5, 35.0f}, {0xA6, 38.0f}, {0xA7, 90.0f}};
@@ -914,6 +986,8 @@ int main() {
   WindowAndCensusLines();
   LogScheduleRules();
   Cutoff();
+  CutoffFrameOrder();
+  FrameMatchedSelection();
   CensusOverFrames();
   CascadeLimit();
   SinglePhaseFrames();

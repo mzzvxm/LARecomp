@@ -25,7 +25,7 @@ int main() {
   }
 
   for (unsigned id = 0; id <= 23; ++id) {
-    const unsigned depth = cs::CabinMarkDepth(id != 0 ? 1u : 0u, 9u, id);
+    const unsigned depth = cs::CabinMarkDepth(id != 0 ? 1u : 0u, 1u << 9u, id);
     for (unsigned level = 0; level < 3; ++level) {
       check(ic::SsgiSampleLevel(cs::CabinMarkedDepth(depth), level) == (id == 9 ? 0u : level),
             "the player's receiver uses level zero; world and traffic use the requested level");

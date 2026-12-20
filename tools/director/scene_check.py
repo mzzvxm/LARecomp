@@ -1361,10 +1361,10 @@ class Parser:
         if verb == "mark":
             return self.mark(n, t, a)
         if verb == "input":
-            if (t <= 0 or len(a) != 2 or a[0].lower() != "pause"
+            if (t <= 0 or len(a) != 2 or a[0].lower() not in ("pause", "throttle")
                     or not re.fullmatch(r"[0-9]{1,3}", a[1]) or not 1 <= int(a[1]) <= 600):
-                return self.err(n, "input pause <updates> needs a time after zero and 1 to 600 whole updates")
-            return self.add(Ev(t, n, verb, state=int(a[1])))
+                return self.err(n, "input pause <updates> or input throttle <updates> needs a time after zero and 1 to 600 whole updates")
+            return self.add(Ev(t, n, verb, name=a[0].lower(), state=int(a[1])))
         if verb == "preset":
             if len(a) != 1 or a[0] not in ("vanilla", "enhanced", "enhanced_rt", "custom"):
                 return self.err(n, "preset needs vanilla, enhanced, enhanced_rt or custom")
@@ -2107,7 +2107,7 @@ def describe(e):
     if e.track == "mark":
         return f"mark {e.name}"
     if e.track == "input":
-        return f"input pause {e.state}"
+        return f"input {e.name or 'pause'} {e.state}"
     if e.track in ("preset", "preset_label"):
         return f"{e.track} {e.text}"
     if e.track == "split":
@@ -2123,7 +2123,7 @@ def describe(e):
 
 
 def pinned_pause_note(scene):
-    if any(event.track == "input" for event in scene.events):
+    if any(event.track == "input" and event.name != "throttle" for event in scene.events):
         return "input pause acts only during a pinned take"
     return ""
 
@@ -2367,6 +2367,9 @@ def selftest():
     pause = lint("at 2 input pause 36\nend 5\n", FAKE_SRC)
     check_(not pause.diags and [(e.track, e.t, e.state) for e in pause.events] == [("input", 2, 36)],
            "a timed pause keeps its scene time and update count")
+    throttle = lint("at 2 input throttle 120\nend 5\n", FAKE_SRC)
+    check_(not throttle.diags and [(e.name, e.state) for e in throttle.events] == [("throttle", 120)]
+           and not pinned_pause_note(throttle), "throttle is accepted without marking the take as paused")
     for key in ("input pause 36", "at 2 input pause 12.5", "at 2 input pause 601", "at 2 input start 36"):
         check_(has(lint(key + "\n", FAKE_SRC), "error", 1, "input pause <updates>"), f"reject {key}")
 

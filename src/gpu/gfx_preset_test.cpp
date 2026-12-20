@@ -81,7 +81,6 @@ const Allowed kAllowed[] = {
     {"disable_imposter_shadows", "true|false"},
     {"mcla_gpu_shadow_resolution", "game|high|ultra"},
     {"mcla_gpu_shadow_filter", "game|soft|pcss"},
-    {"mcla_gpu_contact_shadows", "off|high|ultra"},
     {"mcla_gpu_rt_shadows", "off|high|ultra"},
     {"mcla_gpu_traffic_shadows", "off|near|all"},
     {"mcla_gpu_car_shadow_map", "off|high|ultra"},
@@ -163,7 +162,7 @@ void CheckTable() {
     Check(gp::FindRow(name) < 0, std::string(name) + ": a DISPLAY or UPSCALING setting has no row");
   }
 
-  Check(gp::kRowCount == 40, "all 40 native rows have preset cells");
+  Check(gp::kRowCount == 39, "all 39 native rows have preset cells");
   Check(gp::kExemptCount == 1, "the Xenia anisotropy row is outside native preset coverage");
   for (const gp::Note& e : gp::kExempt) {
     Check(gp::FindRow(e.cvar) < 0, std::string(e.cvar) + ": an exempt row is not in the table");
@@ -186,7 +185,6 @@ const Want kVanilla[] = {
     {"disable_imposter_shadows", "false"},      // the far trees' shadows are the game's own (and the fork's)
     {"mcla_gpu_shadow_resolution", "game"},
     {"mcla_gpu_shadow_filter", "game"},
-    {"mcla_gpu_contact_shadows", "off"},
     {"mcla_gpu_rt_shadows", "off"},
     {"mcla_gpu_traffic_shadows", "off"},
     {"mcla_gpu_car_shadow_map", "off"},
@@ -253,7 +251,6 @@ constexpr EnhancedValues kEnhanced[] = {
     {"disable_imposter_shadows", "true", "true"},
     {"mcla_gpu_traffic_shadows", "near", "near"},
     {"mcla_gpu_car_shadow_map", "ultra", "ultra"},
-    {"mcla_gpu_contact_shadows", "high", "ultra"},
     {"mcla_gpu_rt_shadows", "off", "high"},
     {"mcla_gpu_ao", "on", "rt"},
     {"mcla_gpu_ao_rt", "off", "both"},
@@ -530,7 +527,7 @@ void CheckScope() {
   int per_page[4] = {};
   for (const gp::Row& row : gp::kRows) ++per_page[static_cast<int>(row.page)];
   Check(per_page[0] == 3, "Image Quality has three preset rows");
-  Check(per_page[1] == 23, "Lighting and Shadows has twenty-three preset rows");
+  Check(per_page[1] == 22, "Lighting and Shadows has twenty-two preset rows");
   Check(per_page[2] == 8, "Reflections has eight preset rows");
   Check(per_page[3] == 6, "World Detail has six preset rows");
 }

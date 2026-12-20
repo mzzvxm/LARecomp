@@ -100,7 +100,7 @@
 // The rest of the SDK 0.10 flat cvar names (from the REXCVAR_DEFINE_* declarations), by the same rule, for
 // the larecomp.toml of a player who set one (the launcher's Troubleshooting does) and for --d3d12_x= on the command line.
 // Written by a script from the 0.10 definitions and the merge tree's settings; a name with no target is not listed (it was
-// removed upstream: the aliases of the SDK and kRemovedNames in larecomp_settings.cpp cover those).
+// removed upstream: the aliases of the SDK and kRemovedNames in removed_setting_names.h cover those).
 {"d3d12_break_on_error", "gpu.d3d12.break_on_error"},
 {"d3d12_break_on_warning", "gpu.d3d12.break_on_warning"},
 {"d3d12_dxbc_disasm", "gpu.d3d12.dxbc_disasm"},

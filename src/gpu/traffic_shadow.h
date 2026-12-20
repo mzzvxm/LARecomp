@@ -59,10 +59,10 @@
 // host's draw capture. ExtraDraws() is the rule of thumb the log line prints.
 //
 // What the renderer does with it (ao.cpp, ao_contact_ps.hlsl): the contact shadows' ground-under-a-car term
-// (contact_trace.h UnderVehicle, the screen-space approximation made when only the player's car cast) stands
-// aside for a car that now casts: the hook publishes the cutoff and the term leaves out the car whose shell
-// is nearer than it (Publish / CastDistance, UnderCastWeight). Far cars, beyond the cutoff, keep it. The player's car casts whatever the
-// setting says, so the distance the renderer uses is never under contact_trace.h kPlayerCarCastDistance (UnderCastDistance).
+// (contact_trace.h UnderVehicle) uses the selector cutoff carried with the frame's commands. It fades around that
+// distance, and excludes a player shell confirmed by this frame's depth tag. Without a frame snapshot it falls back
+// to the configured radius and a player-distance floor. Selection is by centre and later cascade culling can reject
+// a selected car, so a distance cutoff is an approximation to actual per-car coverage.
 //
 // Everything that decides something is here, pure (no ReXGlue, no renderer): traffic_shadow_test.cpp checks it.
 // ===========================================================================
@@ -77,14 +77,9 @@
 #include <type_traits>
 
 #include "gfx_preset.h"
+#include "traffic_shadow_frame.h"
 
 namespace mcla::gpu::traffic_shadow {
-
-enum class Mode : uint8_t {
-  kOff,   // the game's own picture: only the player's car casts into the sun shadow map
-  kNear,  // the nearest few cars within a short radius
-  kAll,   // every car within a long radius, up to a larger count
-};
 
 constexpr std::string_view ModeName(Mode mode) {
   switch (mode) {
@@ -204,12 +199,6 @@ inline constexpr uint32_t kNearCars = 4;     // ... and takes at most this many 
 inline constexpr float kAllRadius = 150.0f;  // m: `all`
 inline constexpr uint32_t kAllCars = 16;
 inline constexpr uint32_t kMaxCars = 24;     // the most any setting may take (the census table is bigger: 32)
-
-struct Limits {
-  float radius = 0.0f;     // m from the camera; 0 or less: no car casts
-  uint32_t cars = 0;       // the most cars that cast at once
-  uint32_t cascades = 4;   // the cars are drawn into the first this many cascades (4: all)
-};
 
 // The limits of a mode with the debug overrides applied (0 or less keeps the mode's own value).
 inline Limits LimitsFor(Mode mode, double radius_override, int cars_override, int cascades_override) {
@@ -495,12 +484,13 @@ class Selector {
   // Whether the car (any id that is stable and different per car: its guest address) casts in `phase` now.
   // `distance` is its distance from the camera in metres. A phase that is not a cascade does not cast.
   template <typename UseSelection = std::false_type>
-  bool Decide(uint32_t id, uint32_t phase, float distance, const Limits& limits, UseSelection use_selection = {}) {
+  bool Decide(uint32_t id, uint32_t phase, float distance, const Limits& limits, UseSelection use_selection = {},
+              bool explicit_frame = false) {
     const int cascade = CascadeIndex(phase);
     if (cascade == 0) {
       return false;
     }
-    if (phase < last_phase_ || (phase == census_phase_ && Seen(id))) {
+    if (!explicit_frame && (phase < last_phase_ || (phase == census_phase_ && Seen(id)))) {
       EndFrame(limits, use_selection());
     }
     last_phase_ = phase;
@@ -510,7 +500,7 @@ class Selector {
     const float reach = cutoff_ < 0.0f ? limits.radius : std::min(cutoff_, limits.radius);
     const bool cast = limits.radius > 0.0f && limits.cars > 0 && cascade <= int(limits.cascades) &&
                       std::isfinite(distance) && distance <= reach;
-    if (phase == census_phase_) {
+    if (phase == census_phase_ && (!explicit_frame || !Seen(id))) {
       if (count_ < kCapacity) {
         ids_[count_] = id;
         distances_[count_] = distance;
@@ -575,6 +565,35 @@ class Selector {
   FrameStats stats_;
 };
 
+class FrameSelector {
+ public:
+  FrameSelection BeginFrame(Mode mode, const Limits& limits, bool use_selection = false) {
+    if (current_.frame != 0 && current_.mode == mode && mode != Mode::kOff) {
+      selector_.EndFrame(limits, use_selection);
+    } else {
+      selector_.Reset();
+    }
+    const float selected = selector_.cutoff();
+    current_ = {current_.frame + 1, mode, limits,
+                mode != Mode::kOff && limits.radius > 0.0f && limits.cars > 0
+                    ? (selected < 0.0f ? limits.radius : std::min(selected, limits.radius))
+                    : 0.0f};
+    return current_;
+  }
+
+  bool Decide(uint32_t id, uint32_t phase, float distance) {
+    return current_.mode != Mode::kOff &&
+           selector_.Decide(id, phase, distance, current_.limits, std::false_type{}, true);
+  }
+
+  const FrameSelection& current() const { return current_; }
+  const FrameStats& last() const { return selector_.last(); }
+
+ private:
+  Selector selector_;
+  FrameSelection current_;
+};
+
 // --- the cost rule of thumb ---------------------------------------------------------------------------------
 
 // Cascade draws a casting car adds a frame: every cascade it is drawn into times the draws of the car at the
@@ -587,12 +606,10 @@ constexpr uint32_t ExtraDraws(uint32_t casting_cars, uint32_t cascades) {
   return casting_cars * cascades * kDrawsPerCarPerCascade;
 }
 
-// --- what the renderer is told ------------------------------------------------------------------------------
+// --- published selector result -----------------------------------------------------------------------------
 
-// The cutoff, published once a frame by the hook (render thread) and read when the contact pass is recorded.
-// 0 while nothing is published or the last publication is older than kStaleNs (the game's cascades stopped:
-// night, rain, a menu; the hook stopped: the setting is off): the screen-space term then treats every car as
-// one that does not cast.
+// A freshness-limited cutoff for diagnostics. The contact pass instead receives its frame's selection through the
+// command stream, so a later census cannot replace the one used for that frame's cascade draws.
 inline constexpr int64_t kStaleNs = 300'000'000;
 
 struct Published {
@@ -621,7 +638,7 @@ constexpr float FreshCutoff(float cutoff_m, int64_t stamp_ns, int64_t now_ns) {
   return (stamp_ns != 0 && now_ns - stamp_ns <= kStaleNs && now_ns >= stamp_ns) ? cutoff_m : 0.0f;
 }
 
-// The distance (metres from the camera) within which cars cast into the sun shadow map this frame; 0 for none.
+// The selected distance (metres from the camera) within which cars cast into the sun shadow map this frame; 0 for none.
 inline float CastDistance() {
   const Published& s = State();
   const int64_t stamp = s.stamp_ns.load(std::memory_order_acquire);

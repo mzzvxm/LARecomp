@@ -14,6 +14,16 @@ constexpr uint32_t kPhaseShift = 27;
 constexpr uint32_t kPreviousPhaseShift = 29;
 constexpr uint32_t kMaxAge = kAoAgeRadix - 1;
 
+// Decide which depth sample grid the screen-space AO uses this frame.
+constexpr bool RotatingGrid(bool cheap, bool low, bool ray_traced, bool external_depth) {
+  return cheap && low && !ray_traced && !external_depth;
+}
+
+// A half-size contact pass needs centred depth even while AO rotates its samples.
+constexpr bool SeparateContactDepth(bool rotating, bool contact, bool contact_full) {
+  return rotating && contact && !contact_full;
+}
+
 constexpr uint32_t GridFlags(uint32_t phase) {
   return kGrid | (phase << kPhaseShift);
 }

@@ -140,7 +140,7 @@ std::vector<std::string> Ids(const RuleView& row) {
 void Lighting(Fixture& f) {
     constexpr const char* class_rows[] = {
         "PM_RxGpuShadowFilter", "PM_RxGpuShadowDetail", "PM_RxGpuRoadRefl",
-        "PM_RxGpuContact", "PM_RxGpuSunShafts", "PM_RxGpuSsgi", "PM_RxGpuTrafficShadows", nullptr,
+        nullptr, "PM_RxGpuSunShafts", "PM_RxGpuSsgi", "PM_RxGpuTrafficShadows", nullptr,
         nullptr /* the occlusion: its AUTO is the class cell or `rt` (rtao_setting.h), held below with the other labels */,
         "PM_RxGpuHeadlights", "PM_RxGpuLightShadows", "PM_RxGpuVolumetrics", nullptr,
         "PM_RxGpuSsr", "PM_RxGpuNeonLight", "PM_RxGpuCarShadowMap",
@@ -189,10 +189,24 @@ void Lighting(Fixture& f) {
         for (bool api : flags) for (const auto contact : levels) {
             f.B("api.city_rt_shadows", api);
             f.S("mcla_gpu_contact_shadows", contact);
-            const auto resolved = gc::ResolveFor(cls, handheld, gc::Effect::kContactShadows, contact);
             const bool available = api && tier != gc::RtTier::kNone;
             const auto suffix = available ? "" : " (NO RT GPU)";
-            f.State("PM_RxGpuRtShadows", available && (resolved == "high" || resolved == "ultra"), suffix);
+            f.State("PM_RxGpuRtShadows", available, suffix);
+            for (const auto ao : {"off", "on", "rt"}) for (const auto car_rt : {"off", "ao", "contact", "both"}) {
+                f.S("mcla_gpu_ao", ao);
+                f.S("mcla_gpu_ao_rt", car_rt);
+                const bool disabled_for_ao = car_rt == std::string_view("ao") && ao == std::string_view("off");
+                const bool car_rt_available = tier != gc::RtTier::kNone && !disabled_for_ao;
+                f.State("PM_RxGpuCarAoRt", car_rt_available,
+                        tier == gc::RtTier::kNone ? " (NO RT GPU)" : "",
+                        tier == gc::RtTier::kNone ? "CAR AO RT" : "");
+                const auto state = f.Row("PM_RxGpuCarAoRt").State();
+                const std::string_view reason = state ? (*state)["reason"].value_or(std::string_view{}) : std::string_view{};
+                Check(reason == (disabled_for_ao && tier != gc::RtTier::kNone
+                                     ? std::string_view("Ambient occlusion is off.")
+                                     : std::string_view{}),
+                      "PM_RxGpuCarAoRt", "disable reason");
+            }
             f.S("mcla_gpu_rt_shadows", "auto");
             f.Decodes("PM_RxGpuRtShadows", "off");
         }
@@ -659,6 +673,13 @@ void XessDisplay(const RuleBook& rules) {
     f.B("live.frame_generation_choice_available", true);
     f.State("PM_RxGpuFrameGenMult", false);
     {
+        const auto row = f.Row("PM_RxGpuFrameGenFps");
+        const auto* state = row.State();
+        Check(state && (*state)["reason"].value_or(std::string_view{}) ==
+                  "XeSS frame generation requires windowed or borderless display.",
+              "XeSS FG FPS limit", "exclusive reason");
+    }
+    {
         const auto row = f.Row("PM_RxGpuFrameGenMult");
         const auto* state = row.State();
         Check(state && (*state)["reason"].value_or(std::string_view{}) ==
@@ -678,6 +699,10 @@ void XessDisplay(const RuleBook& rules) {
     f.S("mcla_gpu_frame_generation", "xess");
     f.State("PM_RxGpuFrameGenMult", true);
     f.State("PM_RxGpuFrameGenFps", true);
+    f.settings["fullscreen"] = Value::Bool(false);
+    f.State("PM_RxGpuFrameGenMult", true);
+    f.State("PM_RxGpuFrameGenFps", true);
+    f.settings["fullscreen"] = Value::Bool(true);
     f.B("live.frame_generation_applying", false);
     f.B("live.frame_generation_running", true);
     f.N("features.frame_generation.xess_multiplier_max", 4);
