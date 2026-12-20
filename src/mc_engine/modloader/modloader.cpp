@@ -5981,6 +5981,7 @@ void BuildModArchivesEnabled() {
         mc::modloader::AcceptPresentModData(models_dir, larecomp::mods::WithoutMods(),
             [](const auto& name) { larecomp::mods::NoteActiveMod(name); });
     }
+    if (music::HasSources(exe_dir)) larecomp::mods::NoteActiveSource("custom music");
     larecomp::mods::ActiveSession().FinishScan();
 
     // <tire>.name beside a tire mod: what the garage calls it.

@@ -53,6 +53,9 @@ struct ModFile {
     std::string mod_name;
 };
 
+// Whether an input is present in the same folders used by Build.
+bool HasSources(const std::filesystem::path& exe_dir);
+
 // Scans the music folders and rebuilds whatever changed. Returns the files the
 // mod archive should carry; empty when there is no music or nothing worked.
 // A mod's copy of game.dat, sounds.dat or waveslots.xml is what the tracks are
