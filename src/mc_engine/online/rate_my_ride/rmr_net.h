@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+#include "rmr_protocol.h"
+
 namespace rmr::net {
 
 // The game's own timeouts for one request to the Rate My Ride / leaderboards server (rmr_client.cpp and lb_client.cpp use
@@ -25,6 +27,7 @@ inline constexpr int kServerReadTimeoutMs = 10000;
 inline constexpr int kServerBodyIdleTimeoutMs = 10000;
 inline constexpr int kServerBodyTotalTimeoutMs = 120000;
 inline constexpr size_t kServerPerIp = 4;
+inline constexpr size_t kServerBodyBudgetBytes = 64 * 1024 * 1024;
 
 struct PostResult {
   bool transport_ok = false;  // connected, sent, and got a complete response
@@ -64,13 +67,17 @@ using Handler = std::function<void(const HttpRequest&, HttpResponse&)>;
 // servers, ../bind_address.h).
 bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
            std::string* error, uint32_t bind_ipv4 = 0, size_t per_ip = kServerPerIp,
-           int read_timeout_ms = kServerReadTimeoutMs);
+           int read_timeout_ms = kServerReadTimeoutMs,
+           size_t max_body_bytes = rmr::kMaxRequestBytes,
+           size_t body_budget_bytes = kServerBodyBudgetBytes);
 
 // Serves on an already-bound, listening TCP socket (a native socket handle
 // passed as intptr_t) instead of creating and binding one. Takes ownership
 // and closes it. Used for systemd socket activation (../socket_activation.h).
 bool ServeOnSocket(std::intptr_t listener, const Handler& handler,
                    const std::atomic<bool>& stop, std::string* error,
-                   size_t per_ip = kServerPerIp, int read_timeout_ms = kServerReadTimeoutMs);
+                   size_t per_ip = kServerPerIp, int read_timeout_ms = kServerReadTimeoutMs,
+                   size_t max_body_bytes = rmr::kMaxRequestBytes,
+                   size_t body_budget_bytes = kServerBodyBudgetBytes);
 
 }  // namespace rmr::net

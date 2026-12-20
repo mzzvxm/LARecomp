@@ -35,6 +35,7 @@
 //   --recover-per-ip-per-hour N       recovery attempts per caller IP (default 20)
 //   --recover-per-nick-per-hour N     recovery attempts per nick (default 5)
 //   --accept-announce-from <ip>       ignore UDP announces whose source IP is not this address
+//   --http-body-budget N              global buffered request-body budget (default 67108864)
 //
 // Open UDP and TCP <port> inbound on the host's firewall.
 //
@@ -98,6 +99,7 @@ constexpr int kMaxListedPerSourceIp = 16;
 constexpr int kAnnouncesPerSourceIpPerMinute = 40;
 constexpr int64_t kProbeTimeoutMs = 3000;
 constexpr size_t kMaxPendingProbes = 4096;
+constexpr size_t kMaxIdentityRequestBytes = 4096;
 
 std::atomic<bool> g_stop{false};
 bool g_log_full_addresses = false;
@@ -159,6 +161,17 @@ bool ParseLimit(const char* text, int* out, bool allow_zero = false) {
   if (errno != 0 || !end || *end != '\0' || value < (allow_zero ? 0 : 1) || value > 1000000)
     return false;
   *out = static_cast<int>(value);
+  return true;
+}
+
+bool ParseByteBudget(const char* text, size_t* out) {
+  if (!text || !*text) return false;
+  char* end = nullptr;
+  errno = 0;
+  const unsigned long long value = std::strtoull(text, &end, 10);
+  if (errno != 0 || !end || *end != '\0' || value < 1 || value > 1024ull * 1024 * 1024)
+    return false;
+  *out = static_cast<size_t>(value);
   return true;
 }
 
@@ -427,6 +440,7 @@ int main(int argc, char** argv) {
   const char* bind_option = nullptr;
   const char* accept_announce_option = nullptr;
   size_t http_per_ip = 4;
+  size_t http_body_budget = rmr::net::kServerBodyBudgetBytes;
   bool data_dir_given = false;
   larecomp::identity::RegistryConfig id_config;
   id_config.dir = ExeDir(argc > 0 ? argv[0] : nullptr);
@@ -503,9 +517,17 @@ int main(int argc, char** argv) {
         return 2;
       }
       http_per_ip = static_cast<size_t>(n);
+    } else if (arg == "--http-body-budget" || arg.rfind("--http-body-budget=", 0) == 0) {
+      const char* value = arg.find('=') != std::string::npos ? arg.c_str() + arg.find('=') + 1
+                                                              : (i + 1 < argc ? argv[++i] : nullptr);
+      if (!ParseByteBudget(value, &http_body_budget)) {
+        Log("invalid --http-body-budget");
+        return 2;
+      }
     } else {
       std::printf("usage: larecomp_master_server [--port %u] [--bind <ip>] [--data-dir <dir>] [--transfer-hold-hours 168] "
                   "[--expire-days 90] [--http-per-ip 4] [--registrations-per-ip-per-day 10] "
+                  "[--http-body-budget 67108864] "
                   "[--registrations-per-day 0] [--requests-per-ip-per-minute 120] "
                   "[--recover-per-ip-per-hour 20] [--recover-per-nick-per-hour 5] "
                   "[--accept-announce-from <ip>] [--log-full-addresses]\n",
@@ -650,8 +672,10 @@ int main(int argc, char** argv) {
   };
   const bool served = activated_tcp != larecomp::online::kNoActivatedSocket
       ? rmr::net::ServeOnSocket(static_cast<std::intptr_t>(activated_tcp), handler, g_stop,
-                                &error, http_per_ip)
-      : rmr::net::Serve(port, handler, g_stop, &error, bind_to.host_order, http_per_ip);
+                                &error, http_per_ip, rmr::net::kServerReadTimeoutMs,
+                                kMaxIdentityRequestBytes, http_body_budget)
+      : rmr::net::Serve(port, handler, g_stop, &error, bind_to.host_order, http_per_ip,
+                        rmr::net::kServerReadTimeoutMs, kMaxIdentityRequestBytes, http_body_budget);
   if (!served) Log("cannot serve HTTP on TCP " + std::to_string(bound_port) + ": " + error);
   g_stop.store(true);
   g_resolve_cv.notify_all();
