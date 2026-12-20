@@ -73,6 +73,24 @@ bool IsHexOfSize(const std::string& text, size_t bytes) {
     return FromHex(text, scratch, bytes);
 }
 
+using RateTable = std::unordered_map<std::string, std::pair<int64_t, int>>;
+
+bool RateLimitReached(RateTable& table, const std::string& key, int64_t window_sec, int max,
+                      int64_t now) {
+    if (table.size() > 65536) table.clear();
+    const auto it = table.find(key);
+    if (it == table.end() || it->second.second == 0 || now < it->second.first ||
+        now - it->second.first >= window_sec)
+        return false;
+    return it->second.second >= max;
+}
+
+void CountRate(RateTable& table, const std::string& key, int64_t window_sec, int64_t now) {
+    auto& slot = table[key];
+    if (slot.second == 0 || now < slot.first || now - slot.first >= window_sec) slot = {now, 0};
+    ++slot.second;
+}
+
 }  // namespace
 
 bool Registry::ParseDbText(const std::string& text, std::map<std::string, Record>* records,
@@ -470,11 +488,12 @@ std::string Registry::Claim(const std::map<std::string, std::string>& f, int64_t
 
     if (it == db_.end() || (Expired(it->second, now) && std::memcmp(it->second.pub, pub, 32) != 0)) {
         // Squatting guard: few new nicks per caller IP per day.
-        if (RateLimited(register_ip_rate_, peer_ip, 86400, config_.registrations_per_ip_per_day, now))
+        if (RateLimitReached(register_ip_rate_, peer_ip, 86400, config_.registrations_per_ip_per_day, now))
             return Reply({{"status", "rate_limited"}});
         if (config_.registrations_per_day > 0 &&
-            RateLimited(register_day_rate_, "all", 86400, config_.registrations_per_day, now)) {
-            const int64_t window = register_day_rate_["all"].first;
+            RateLimitReached(register_day_rate_, "all", 86400, config_.registrations_per_day, now)) {
+            const auto day = register_day_rate_.find("all");
+            const int64_t window = day == register_day_rate_.end() ? now : day->second.first;
             if (global_cap_logged_window_ != window) {
                 global_cap_logged_window_ = window;
                 std::printf("identity: global new-nick cap (%d per day) reached; refusing new nicks until the window resets\n",
@@ -501,6 +520,8 @@ std::string Registry::Claim(const std::map<std::string, std::string>& f, int64_t
             else db_.erase(norm);
             return Reply({{"status", "storage_error"}});
         }
+        CountRate(register_ip_rate_, peer_ip, 86400, now);
+        CountRate(register_day_rate_, "all", 86400, now);
         std::printf("identity: registered \"%s\" key %s\n", nick.c_str(), Fingerprint(pub).c_str());
         return Reply({{"status", "ok"}, {"ticket", IssueTicket(r, now)}, {"recovery", code}});
     }
