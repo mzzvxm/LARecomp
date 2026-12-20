@@ -276,35 +276,10 @@ PostResult Post(const std::string& host, uint16_t port, const std::string& path,
   return res;
 }
 
-bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
-           std::string* error, uint32_t bind_ipv4, size_t per_ip, int read_timeout_ms) {
-  if (!EnsureStartup()) {
-    if (error) *error = "socket startup failed";
-    return false;
-  }
-  socket_t ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-  if (ls == kBadSocket) {
-    if (error) *error = "socket() failed";
-    return false;
-  }
-#if !defined(_WIN32)
-  int one = 1;
-  setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-#endif
-  sockaddr_in addr{};
-  addr.sin_family = AF_INET;
-  addr.sin_port = htons(port);
-  addr.sin_addr.s_addr = htonl(bind_ipv4);
-  if (bind(ls, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 || listen(ls, 16) != 0) {
-    const int socket_error = LastError();
-    char ip[64] = {};
-    inet_ntop(AF_INET, &addr.sin_addr, ip, sizeof(ip));
-    if (error) *error = "cannot listen on TCP " + std::string(ip) + ":" + std::to_string(port) + " (" +
-                        std::to_string(socket_error) + ")";
-    CloseSocket(ls);
-    return false;
-  }
+namespace {
 
+bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>& stop,
+                   size_t per_ip, int read_timeout_ms) {
   namespace http = larecomp::online::http;
   http::Connections connections([&](socket_t cs, uint32_t, http::Deadline deadline, const http::Connections::Lease&) {
     sockaddr_in peer{};
@@ -355,6 +330,63 @@ bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
   }
   CloseSocket(ls);
   return true;
+}
+
+}  // namespace
+
+bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
+           std::string* error, uint32_t bind_ipv4, size_t per_ip, int read_timeout_ms) {
+  if (!EnsureStartup()) {
+    if (error) *error = "socket startup failed";
+    return false;
+  }
+  socket_t ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (ls == kBadSocket) {
+    if (error) *error = "socket() failed";
+    return false;
+  }
+#if !defined(_WIN32)
+  int one = 1;
+  setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+#endif
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(port);
+  addr.sin_addr.s_addr = htonl(bind_ipv4);
+  if (bind(ls, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 || listen(ls, 16) != 0) {
+    const int socket_error = LastError();
+    char ip[64] = {};
+    inet_ntop(AF_INET, &addr.sin_addr, ip, sizeof(ip));
+    if (error) *error = "cannot listen on TCP " + std::string(ip) + ":" + std::to_string(port) + " (" +
+                        std::to_string(socket_error) + ")";
+    CloseSocket(ls);
+    return false;
+  }
+  return ServeListener(ls, handler, stop, per_ip, read_timeout_ms);
+}
+
+bool ServeOnSocket(std::intptr_t listener, const Handler& handler,
+                   const std::atomic<bool>& stop, std::string* error,
+                   size_t per_ip, int read_timeout_ms) {
+  if (!EnsureStartup()) {
+    if (error) *error = "socket startup failed";
+    return false;
+  }
+  const socket_t ls = static_cast<socket_t>(listener);
+  int type = 0;
+  socklen_t type_len = sizeof(type);
+  if (getsockopt(ls, SOL_SOCKET, SO_TYPE, reinterpret_cast<char*>(&type), &type_len) != 0 ||
+      type != SOCK_STREAM) {
+    if (error) *error = "passed listener is not a TCP stream socket";
+    CloseSocket(ls);
+    return false;
+  }
+  if (listen(ls, 16) != 0) {
+    if (error) *error = "cannot listen on the passed socket (" + std::to_string(LastError()) + ")";
+    CloseSocket(ls);
+    return false;
+  }
+  return ServeListener(ls, handler, stop, per_ip, read_timeout_ms);
 }
 
 }  // namespace rmr::net

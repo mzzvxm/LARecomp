@@ -49,8 +49,25 @@ larecomp_servers_target(larecomp_master_server
     "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_protocol.cpp"
     "${LARECOMP_MONOCYPHER}"
 )
+larecomp_servers_target(larecomp_master_server_test
+    "${LARECOMP_ONLINE_DIR}/master_server/master_server_test.cpp"
+    "${LARECOMP_ONLINE_DIR}/master_server/identity_registry.cpp"
+    "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_net.cpp"
+    "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_protocol.cpp"
+    "${LARECOMP_MONOCYPHER}"
+)
 larecomp_servers_target(larecomp_rmr_server
     "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_server_main.cpp"
+    "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_protocol.cpp"
+    "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_store.cpp"
+    "${LARECOMP_ONLINE_DIR}/tournament_schedule.cpp"
+    "${LARECOMP_ONLINE_DIR}/tournament_awards.cpp"
+    "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_net.cpp"
+    "${LARECOMP_ONLINE_DIR}/leaderboards/lb_protocol.cpp"
+    "${LARECOMP_ONLINE_DIR}/leaderboards/lb_store.cpp"
+)
+larecomp_servers_target(larecomp_rmr_server_test
+    "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_server_test.cpp"
     "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_protocol.cpp"
     "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_store.cpp"
     "${LARECOMP_ONLINE_DIR}/tournament_schedule.cpp"
@@ -143,11 +160,13 @@ foreach(test_target
     larecomp_http_server_test
     larecomp_identity_registry_limits_test
     larecomp_lb_store_limits_test
+    larecomp_master_server_test
     larecomp_online_server_compat_test
     larecomp_relay_http_test
     larecomp_relay_privacy_test
     larecomp_relay_state_test
     larecomp_rmr_log_test
+    larecomp_rmr_server_test
     larecomp_server_store_durability_test
     larecomp_tournament_awards_test)
   add_test(NAME ${test_target} COMMAND ${test_target})
