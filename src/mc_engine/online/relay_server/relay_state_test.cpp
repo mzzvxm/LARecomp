@@ -97,6 +97,13 @@ int main() {
     check(staged.TakeCopies(10, 1000, 1), "precharge takes the base token");
     check(staged.TakeRemainingCopies(10, 1000, 30), "oversized remaining copies carry debt once");
     check(!staged.TakeCopies(10, 1000, 1), "debt blocks the next packet");
+    Bucket rem_ok;
+    check(rem_ok.TakeCopies(10, 1000, 1) && rem_ok.TakeRemainingCopies(10, 1000, 5),
+          "remaining copies succeed with enough tokens");
+    Bucket rem_fail;
+    check(rem_fail.TakeCopies(10, 1000, 6) && !rem_fail.TakeRemainingCopies(10, 1000, 5),
+          "remaining copies fail with too few tokens");
+    check(!rem_fail.TakeCopies(10, 1000, 1), "failed remaining copies carry debt");
   }
   {
     auto write_text = [](const fs::path& p, const std::string& text) {
@@ -110,8 +117,8 @@ int main() {
       g_last_config_error.clear();
       g_last_seen_sig = ReloadSignature{};
       g_have_last_seen_sig = false;
-      g_last_applied_sig = ReloadSignature{};
-      g_have_applied_sig = false;
+      g_last_warned_sig = ReloadSignature{};
+      g_have_warned_sig = false;
       g_icon_file = "relay_icon.png";
       g_identity_names_raw.clear();
       g_server_name.clear();
@@ -217,9 +224,32 @@ int main() {
             "malformed identity_master_key refusal names the reason");
     }
 
+    const std::string key64(64, 'a');
+    const fs::path wr = dir / "warn";
+    write_text(wr / "server.toml", "name = \"W\"\nidentity_master_key = \"" + key64 + "\"\n");
+    reset_config();
+    g_dir = wr.string() + "/";
+    check(LoadIdentity(true), "warning fixture starts");
+    write_text(wr / "server.toml", "http_per_ip = 99\nvip_range = \"bad\"\n");
+    check(LoadIdentity(false), "changed invalid config polls");
+    const fs::path warn_log = dir / "warn-reload.log";
+    {
+      TestLogCapture capture(warn_log);
+      for (int i = 0; i < 5; ++i) check(!LoadIdentity(false), "changed invalid config stays error");
+      const std::string log = capture.Finish();
+      size_t count = 0, pos = 0;
+      const std::string needle = "WARNING server.toml: invalid http_per_ip";
+      while ((pos = log.find(needle, pos)) != std::string::npos) {
+        ++count;
+        ++pos;
+      }
+      check(count == 1, "changed config warning is logged once per file signature");
+      check(log.find("identity_master_key omitted") == std::string::npos,
+            "no false omitted-key warning while another field is invalid");
+    }
+
     // Reload: wait for a settled file, keep omitted fields, reject broken ones.
     const fs::path rel = dir / "reload";
-    const std::string key64(64, 'a');
     write_text(rel / "server.toml",
                "name = \"A\"\n"
                "description = \"D\"\n"
