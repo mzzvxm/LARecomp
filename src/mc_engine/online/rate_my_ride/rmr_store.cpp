@@ -834,16 +834,79 @@ bool Store::CreateSqliteFile(const fs::path& path, const std::vector<Record>& re
   return true;
 }
 
+bool Store::ImportLegacy(const fs::path& source, std::string* error) {
+  std::vector<uint8_t> bytes;
+  if (!ReadAll(source, bytes)) {
+    if (error) *error = "cannot read " + source.string();
+    return false;
+  }
+  std::vector<Record> records;
+  std::map<uint32_t, Ratings> ratings;
+  uint32_t next_record = 1, next_file = 1;
+  Reader rd(bytes.data(), bytes.size());
+  uint32_t magic = 0, version = 0, nrec = 0, nrated = 0;
+  bool ok = rd.U32(magic) && magic == kDbMagic && rd.U32(version) && version == kDbVersion &&
+            rd.U32(next_record) && rd.U32(next_file) && rd.U32(nrec);
+  for (uint32_t i = 0; ok && i < nrec; ++i) {
+    Record r;
+    ok = ReadRecord(rd, r);
+    if (ok) records.push_back(std::move(r));
+  }
+  ok = ok && rd.U32(nrated);
+  for (uint32_t i = 0; ok && i < nrated; ++i) {
+    uint32_t id = 0, n = 0;
+    ok = rd.U32(id) && rd.U32(n);
+    Ratings& raters = ratings[id];
+    for (uint32_t j = 0; ok && j < n; ++j) {
+      uint64_t rater = 0;
+      uint8_t value = 0;
+      ok = rd.U64(rater) && rd.U8(value);
+      if (ok) raters[rater] = value;
+    }
+  }
+  if (!ok || !rd.AtEnd()) {
+    if (error) *error = "invalid legacy ride database";
+    return false;
+  }
+  return CreateSqliteFile(dir_ / "rmr.sqlite3", records, ratings, next_record, next_file, error);
+}
+
 bool Store::OpenSqlite(std::string* error, bool* imported) {
   if (imported) *imported = false;
   const fs::path db_path = dir_ / "rmr.sqlite3";
+  const fs::path legacy = dir_ / "rmr.db";
+  const fs::path backup = dir_ / "rmr.db.bak";
   std::error_code ec;
   const bool db_exists = fs::exists(db_path, ec);
   if (ec) {
     if (error) *error = "cannot inspect " + db_path.string() + ": " + ec.message();
     return false;
   }
-  if (!db_exists && !CreateSqliteFile(db_path, {}, {}, 1, 1, error)) return false;
+  if (!db_exists) {
+    const bool legacy_exists = fs::exists(legacy, ec);
+    if (ec) { if (error) *error = "cannot inspect " + legacy.string(); return false; }
+    const bool backup_exists = fs::exists(backup, ec);
+    if (ec) { if (error) *error = "cannot inspect " + backup.string(); return false; }
+    if (legacy_exists || backup_exists) {
+      std::string first_error;
+      bool ok = legacy_exists && ImportLegacy(legacy, &first_error);
+      if (!ok && backup_exists) {
+        std::string second_error;
+        ok = ImportLegacy(backup, &second_error);
+        if (!ok) {
+          if (error) *error = "cannot import " + legacy.string() + " (" + first_error +
+                              ") or " + backup.string() + " (" + second_error + ")";
+          return false;
+        }
+      } else if (!ok) {
+        if (error) *error = "cannot import " + legacy.string() + ": " + first_error;
+        return false;
+      }
+      if (imported) *imported = true;
+    } else {
+      if (!CreateSqliteFile(db_path, {}, {}, 1, 1, error)) return false;
+    }
+  }
   delete db_;
   db_ = new larecomp::online::SqliteDb();
   if (!db_->Open(db_path, true, error)) {
