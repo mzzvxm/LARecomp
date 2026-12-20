@@ -53,6 +53,10 @@ class GarageSettings final : public rex::SettingOwner {
     "instead of every time the layers come back to it. Each shape is ~0.4 MB of "
     "streaming memory. 0 = the game's own loading (one shape at a time).", rex::Range{0, 64});
 
+  REX_SETTING(bool, vinyl_trace, false, "Diagnostic: log car vinyl composites with '[vinyl]' and '[vinyl-gpu]' lines: each "
+    "regen start and layer step, the work-area state, and each resolve, encode, lock and bind of a vinyl texture. Off: "
+    "nothing is done. Live.", rex::kDebugOnly);
+
 };
 
 inline larecomp::StaticImmortal<GarageSettings> g_garage_storage;
@@ -65,5 +69,6 @@ constinit inline auto& mod_bodykits = g_garage.mod_bodykits;
 constinit inline auto& vinyl_auto_readback = g_garage.vinyl_auto_readback;
 constinit inline auto& vinyl_layers_per_frame = g_garage.vinyl_layers_per_frame;
 constinit inline auto& vinyl_shape_prefetch = g_garage.vinyl_shape_prefetch;
+constinit inline auto& vinyl_trace = g_garage.vinyl_trace;
 
 }  // namespace larecomp::settings
