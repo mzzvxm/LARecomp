@@ -266,24 +266,29 @@ void TestGarageRelatch() {
   const V3 raised = AimedOrbit(pivot, 6.4f, 0.40f, 0.35f).pos;
   CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &yawed));
   CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &raised));
-  // After our own drag the raw pose follows the orbit, so it is not a re-frame (and wrap across pi works).
+  // Our own drag moves the game's raw pose too; syncing it is not a re-frame (and wrap across pi works).
   g.yaw = 0.25f; g.elevation = 0.30f;
   const V3 dragged = AimedOrbit(pivot, 6.4f, g.base_angle + g.yaw, g.elevation).pos;
+  GarageSyncRaw(g, dragged);
   CHECK(!GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &dragged));
-  g.base_angle = kPi - 0.02f; g.yaw = 0.08f;
+  g.game_angle = kPi - 0.02f; g.game_elevation = 0.30f;
   const V3 wrapped = AimedOrbit(pivot, 6.4f, -kPi + 0.04f, g.elevation).pos;
   CHECK(!GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &wrapped));
+  const V3 framed = AimedOrbit(pivot, 6.4f, -kPi + 0.20f, 0.10f).pos;
+  CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &framed));
   CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, nullptr) == false);
 }
 
 void TestGarageRadiusState() {
-  float r = 3.01f;
-  CHECK(GarageRadiusFromState(3.01f, 2.64f, r) && Near(r, 3.01f, 1e-6f));
-  CHECK(GarageRadiusFromState(-3.01f, 2.64f, r) && Near(r, 3.01f, 1e-6f));
-  r = 3.01f;
-  CHECK(!GarageRadiusFromState(1.0f, 5.59f, r) && Near(r, 3.01f, 1e-6f));
-  CHECK(!GarageRadiusFromState(NAN, 5.59f, r) && Near(r, 3.01f, 1e-6f));
-  CHECK(!GarageRadiusFromState(3.0f, 0.0f, r) && Near(r, 3.01f, 1e-6f));
+  float r = 6.45f;
+  bool dirty = false;
+  CHECK(GarageTrackRadius(5.60f, false, false, r, dirty) && Near(r, 5.60f, 1e-6f) && !dirty);
+  CHECK(!GarageTrackRadius(2.64f, true, false, r, dirty) && Near(r, 5.60f, 1e-6f) && dirty);
+  CHECK(!GarageTrackRadius(2.64f, false, false, r, dirty) && Near(r, 5.60f, 1e-6f) && dirty);
+  CHECK(GarageTrackRadius(3.01f, false, true, r, dirty) && Near(r, 3.01f, 1e-6f) && !dirty);
+  CHECK(GarageTrackRadius(3.02f, false, false, r, dirty) && Near(r, 3.02f, 1e-6f) && !dirty);
+  CHECK(!GarageTrackRadius(NAN, false, true, r, dirty) && Near(r, 3.02f, 1e-6f));
+  CHECK(!GarageTrackRadius(0.0f, false, false, r, dirty) && Near(r, 3.02f, 1e-6f));
 }
 
 void TestGarageFloorClamp() {

@@ -1218,6 +1218,7 @@ constexpr int kNumSlots = 4;
 std::string (&g_slot_key)[kNumSlots] = *new std::string[1][kNumSlots]();  // key name painted on each spare glyph, "" = free
 larecomp::prompts::PhotoMouseSlot g_photo_mouse_slot;
 uint32_t g_photo_zoom_icon = 0;
+std::atomic<uint8_t> g_pad_lt{0}, g_pad_rt{0};
 
 struct GlyphTexture {
     uint32_t base = 0;                 // guest address of the pixel data
@@ -2217,6 +2218,9 @@ uint32_t PhotoCameraIcon(uint8_t* b, bool photo) {
 }
 
 uint32_t PhotoZoomIcon() { return g_photo_zoom_icon; }
+bool PhotoPadZoomActive() {
+    return g_pad_lt.load(std::memory_order_relaxed) > 8 || g_pad_rt.load(std::memory_order_relaxed) > 8;
+}
 
 void RequestCameraRig(int rig) {
     g_cam.target = rig;
@@ -2343,11 +2347,14 @@ KeySteerScope::~KeySteerScope() {
     int16_t rx = 0, ry = 0;
     const bool drag = larecomp::mouselook::MenuDragAxes(rx, ry);
     const int zoom = larecomp::MenuMousePhotoZoom(base_);
-    if ((key == 0 && !drag && !zoom) || !base_ || state_ == 0) return;
+    if (!base_ || state_ == 0) return;
     const uint32_t u = user_ & 0xFF;
     if (u != 0 && u != 0xFF) return;
     if ((result_ & 0xFFFFFFFFull) != 0) return;  // no pad answered (a lost controller's "not connected", a failed call)
     uint8_t* p = base_ + state_ + 8;              // X_INPUT_STATE: be32 packet, be16 buttons, u8 LT, u8 RT, then be16 LX, LY, RX, RY
+    g_pad_lt.store(p[-2], std::memory_order_relaxed);
+    g_pad_rt.store(p[-1], std::memory_order_relaxed);
+    if (key == 0 && !drag && !zoom) return;
     if (zoom > 0) p[-1] = 255;  // RT: zoom in
     else if (zoom < 0) p[-2] = 255;  // LT: zoom out
     if (drag) {
@@ -2438,6 +2445,7 @@ namespace larecomp::keyboard {
 bool MenuScreenUp() { return true; }
 uint32_t PhotoCameraIcon(uint8_t*, bool) { return 15; }
 uint32_t PhotoZoomIcon() { return 0; }
+bool PhotoPadZoomActive() { return false; }
 bool PhoneScreenUp() { return false; }
 bool MouseDragButtonHeld() { return false; }
 

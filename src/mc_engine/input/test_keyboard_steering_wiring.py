@@ -122,6 +122,7 @@ void Begin() {} void End(uint8_t*) {}
 namespace mc::guest_timing { void EnterUpdate() {} void EndUpdate() {} }
 namespace larecomp::mouselook { bool MenuDragAxes(int16_t&, int16_t&) { return false; } }
 namespace larecomp { int photo_zoom = 0; int MenuMousePhotoZoom(const uint8_t*) { return photo_zoom; } }
+std::atomic<uint8_t> g_pad_lt{0}, g_pad_rt{0};
 namespace larecomp::wheel { bool SteeringWheelPresent(); }
 namespace larecomp::keyboard {
 struct KeySteerOutcome { bool won=false; int16_t axis=0; };
