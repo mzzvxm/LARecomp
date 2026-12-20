@@ -421,7 +421,7 @@ int main() {
   };
   auto state = std::make_shared<Watchdog>();
   std::thread watchdog([state] {
-    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(40);
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(120);
     while (!state->finished.load() && std::chrono::steady_clock::now() < end)
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
     if (!state->finished.load()) {
@@ -717,14 +717,17 @@ int main() {
           WaitFor(response_result, response_port, "/status", &response_status) &&
           response_status.status == 200;
       Check(response_ready, "Rate My Ride starts for the response checks");
-      auto download_request = [&] {
+      auto download_body = [&] {
         rmr::Request download;
         download.op = rmr::Op::kDownload;
         download.token = upload.token;
         download.record_id = ride.records[0].id;
         download.file_id = ride.records[0].file_ids[1];
         download.max_bytes = rmr::kMaxPhotoBytes;
-        const std::vector<uint8_t> body = rmr::EncodeRequest(download);
+        return rmr::EncodeRequest(download);
+      };
+      auto download_request = [&] {
+        const std::vector<uint8_t> body = download_body();
         std::string request = "POST " + std::string(rmr::kHttpPath) +
                               " HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/octet-stream"
                               "\r\nContent-Length: " + std::to_string(body.size()) +
@@ -786,6 +789,46 @@ int main() {
           Check(sent && CompletePhoto(raw, photo.size()),
                 "a reader at about 25 KB/s receives a full photo");
           if (patient != kBad) CloseSock(patient);
+        }
+        {
+          std::vector<sock_t> hold;
+          for (uint32_t i = 0; i < 2; ++i) {
+            sock_t s = OpenTcp(response_port, 0x7f000040, 4096);
+            if (s != kBad && SendAll(s, download_request())) hold.push_back(s);
+            else if (s != kBad) CloseSock(s);
+          }
+          std::this_thread::sleep_for(std::chrono::milliseconds(300));
+          const auto start = std::chrono::steady_clock::now();
+          const Reply other = HttpCall(response_port, "POST", rmr::kHttpPath, download_body(),
+                                       0x7f000041);
+          const auto elapsed = std::chrono::steady_clock::now() - start;
+          rmr::Response fetched;
+          const bool decoded = other.status == 200 &&
+              rmr::DecodeResponse(std::vector<uint8_t>(other.body.begin(), other.body.end()), fetched) &&
+              fetched.err == rmr::kOk && fetched.data.size() == photo.size();
+          Check(hold.size() == 2 && decoded &&
+                    elapsed < std::chrono::seconds(2),
+                "one address cannot hold both large sends");
+          for (sock_t s : hold) CloseSock(s);
+          std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        }
+        {
+          std::vector<sock_t> hold;
+          for (uint32_t i = 0; i < 2; ++i) {
+            sock_t s = OpenTcp(response_port, 0x7f000050 + i, 4096);
+            if (s != kBad && SendAll(s, download_request())) hold.push_back(s);
+            else if (s != kBad) CloseSock(s);
+          }
+          std::this_thread::sleep_for(std::chrono::milliseconds(300));
+          sock_t queued = OpenTcp(response_port, 0x7f000052, 4096);
+          const bool sent = queued != kBad && SendAll(queued, download_request());
+          const std::string raw = sent ? ReadTcp(queued, 4) : std::string();
+          Check(hold.size() == 2 && sent && raw.find(" 503 ") != std::string::npos &&
+                    raw.find("Content-Length: 0") != std::string::npos,
+                "a large response queued too long gets HTTP 503 with no body");
+          if (queued != kBad) CloseSock(queued);
+          for (sock_t s : hold) CloseSock(s);
+          std::this_thread::sleep_for(std::chrono::milliseconds(300));
         }
         {
           std::vector<sock_t> readers;
