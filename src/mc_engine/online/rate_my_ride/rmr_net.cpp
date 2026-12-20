@@ -305,13 +305,25 @@ constexpr auto kResponseRateGrace = std::chrono::milliseconds(3000);
 constexpr auto kResponseDeadline = std::chrono::milliseconds(10000);
 constexpr auto kResponseIdle = std::chrono::milliseconds(10000);
 constexpr int kServerSendBufferBytes = 16 * 1024;
+constexpr auto kLargeSendQueueWait = std::chrono::milliseconds(2000);
 
-http::Deadline ResponseDeadline(http::Clock::time_point start, size_t bytes) {
+larecomp::online::http::Deadline ResponseDeadline(
+    larecomp::online::http::Clock::time_point start, size_t bytes) {
   const unsigned long long rate_ms =
       (static_cast<unsigned long long>(bytes) * 1000ull + kMinResponseRate - 1) / kMinResponseRate;
   const auto budget = (std::max)(kResponseDeadline,
                                  std::chrono::milliseconds(rate_ms + kResponseRateGrace.count()));
   return start + budget;
+}
+
+void SendBusyResponse(socket_t socket) {
+  constexpr char reply[] =
+      "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+  larecomp::online::http::Send(socket, reply, sizeof(reply) - 1,
+                               larecomp::online::http::Clock::now() +
+                                   std::chrono::milliseconds(500));
+  larecomp::online::http::ShutdownWrite(socket);
+  CloseSocket(socket);
 }
 
 bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>& stop,
@@ -320,15 +332,18 @@ bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>&
   namespace http = larecomp::online::http;
   struct SendJob {
     socket_t socket = kBadSocket;
+    uint32_t ip = 0;
     http::Connections::Lease lease;
     std::string head;
     std::vector<uint8_t> body;
+    http::Deadline enqueued;
     http::Deadline deadline;
   };
   class LargeSendPool {
    public:
     explicit LargeSendPool(const std::atomic<bool>& stop) : stop_(stop) {
       for (size_t i = 0; i < kLargeSendWorkers; ++i) workers_.emplace_back([this] { Work(); });
+      expiry_ = std::thread([this] { Expire(); });
     }
     ~LargeSendPool() {
       {
@@ -336,6 +351,7 @@ bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>&
         stopping_ = true;
       }
       cv_.notify_all();
+      if (expiry_.joinable()) expiry_.join();
       for (auto& worker : workers_) worker.join();
     }
     LargeSendPool(const LargeSendPool&) = delete;
@@ -344,38 +360,90 @@ bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>&
       {
         std::lock_guard<std::mutex> lock(mutex_);
         if (stopping_) return false;
+        job.enqueued = http::Clock::now();
         queue_.push_back(std::move(job));
       }
-      cv_.notify_one();
+      cv_.notify_all();
       return true;
     }
 
    private:
+    void Expire() {
+      for (;;) {
+        SendJob job;
+        {
+          std::unique_lock<std::mutex> lock(mutex_);
+          for (;;) {
+            if (stopping_) return;
+            const auto now = http::Clock::now();
+            auto expired = std::find_if(queue_.begin(), queue_.end(), [&](const SendJob& queued) {
+              return now - queued.enqueued >= kLargeSendQueueWait;
+            });
+            if (expired != queue_.end()) {
+              job = std::move(*expired);
+              queue_.erase(expired);
+              break;
+            }
+            auto next = now + std::chrono::milliseconds(100);
+            for (const auto& queued : queue_) {
+              const auto due = queued.enqueued + kLargeSendQueueWait;
+              if (due < next) next = due;
+            }
+            cv_.wait_until(lock, next);
+          }
+        }
+        SendBusyResponse(job.socket);
+        cv_.notify_all();
+      }
+    }
+
     void Work() {
       for (;;) {
         SendJob job;
         bool stopping = false;
         {
           std::unique_lock<std::mutex> lock(mutex_);
-          cv_.wait(lock, [this] { return stopping_ || !queue_.empty(); });
-          if (queue_.empty()) {
-            if (stopping_) return;
-            continue;
+          for (;;) {
+            if (stopping_) {
+              if (queue_.empty()) return;
+              job = std::move(queue_.front());
+              queue_.pop_front();
+              stopping = true;
+              break;
+            }
+            const auto now = http::Clock::now();
+            auto eligible = std::find_if(queue_.begin(), queue_.end(), [&](const SendJob& queued) {
+              return now - queued.enqueued < kLargeSendQueueWait && active_ips_[queued.ip] == 0;
+            });
+            if (eligible != queue_.end()) {
+              job = std::move(*eligible);
+              queue_.erase(eligible);
+              ++active_ips_[job.ip];
+              break;
+            }
+            cv_.wait(lock);
           }
-          stopping = stopping_;
-          job = std::move(queue_.front());
-          queue_.pop_front();
         }
-        if (!stopping && http::Clock::now() < job.deadline) {
-          bool ok = http::SendProgress(job.socket, job.head.data(), job.head.size(), job.deadline,
-                                       kResponseIdle, &stop_, kMinResponseRate,
-                                       kResponseRateGrace, http::kStopGrace);
-          if (ok && !job.body.empty())
-            ok = http::SendProgress(job.socket, reinterpret_cast<const char*>(job.body.data()),
-                                    job.body.size(), job.deadline, kResponseIdle, &stop_,
-                                    kMinResponseRate, kResponseRateGrace, http::kStopGrace);
-          (void)ok;
+        if (stopping) {
+          CloseSocket(job.socket);
+          continue;
         }
+        const auto send_start = http::Clock::now();
+        job.deadline = ResponseDeadline(send_start, job.head.size() + job.body.size());
+        bool ok = http::SendProgress(job.socket, job.head.data(), job.head.size(), job.deadline,
+                                     kResponseIdle, &stop_, kMinResponseRate,
+                                     kResponseRateGrace, http::kStopGrace);
+        if (ok && !job.body.empty())
+          ok = http::SendProgress(job.socket, reinterpret_cast<const char*>(job.body.data()),
+                                  job.body.size(), job.deadline, kResponseIdle, &stop_,
+                                  kMinResponseRate, kResponseRateGrace, http::kStopGrace);
+        (void)ok;
+        {
+          std::lock_guard<std::mutex> lock(mutex_);
+          const auto it = active_ips_.find(job.ip);
+          if (it != active_ips_.end() && --it->second == 0) active_ips_.erase(it);
+        }
+        cv_.notify_all();
         CloseSocket(job.socket);
       }
     }
@@ -383,19 +451,21 @@ bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>&
     std::mutex mutex_;
     std::condition_variable cv_;
     std::deque<SendJob> queue_;
+    std::map<uint32_t, size_t> active_ips_;
     std::vector<std::thread> workers_;
+    std::thread expiry_;
     bool stopping_ = false;
   };
   LargeSendPool large_sends(stop);
-  http::Connections connections([&](socket_t cs, uint32_t, http::Deadline deadline,
+  http::Connections connections([&](socket_t cs, uint32_t ip, http::Deadline deadline,
                                     const http::Connections::Lease& lease) {
     sockaddr_in peer{};
     socklen_t plen = sizeof(peer);
     if (getpeername(cs, reinterpret_cast<sockaddr*>(&peer), &plen) != 0) return false;
     HttpRequest req;
-    char ip[64] = {};
-    inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof(ip));
-    req.peer = std::string(ip) + ":" + std::to_string(ntohs(peer.sin_port));
+    char ip_text[64] = {};
+    inet_ntop(AF_INET, &peer.sin_addr, ip_text, sizeof(ip_text));
+    req.peer = std::string(ip_text) + ":" + std::to_string(ntohs(peer.sin_port));
 
     HttpResponse resp;
     std::string head;
@@ -419,12 +489,12 @@ bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>&
                       "\r\nContent-Type: " + resp.content_type +
                       "\r\nContent-Length: " + std::to_string(resp.body.size()) +
                       "\r\nConnection: close\r\n\r\n";
-    const auto write_deadline = ResponseDeadline(http::Clock::now(), out.size() + resp.body.size());
     if (out.size() + resp.body.size() > kLargeResponseBytes) {
-      if (!large_sends.Submit(SendJob{cs, lease, std::move(out), std::move(resp.body), write_deadline}))
+      if (!large_sends.Submit(SendJob{cs, ip, lease, std::move(out), std::move(resp.body), {}, {}}))
         CloseSocket(cs);
       return true;
     }
+    const auto write_deadline = ResponseDeadline(http::Clock::now(), out.size() + resp.body.size());
     if (http::SendProgress(cs, out.data(), out.size(), write_deadline, kResponseIdle, &stop,
                            kMinResponseRate, kResponseRateGrace, http::kStopGrace))
       http::SendProgress(cs, reinterpret_cast<const char*>(resp.body.data()), resp.body.size(),
