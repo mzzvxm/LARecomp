@@ -379,6 +379,7 @@ gb::DrawFacts GoodDraw() {
   f.guest_color_count = 1;
   f.has_depth = true;
   f.rt0_blended = false;
+  f.depth_writes = true;
   f.rt0_writes = true;
   f.ps_variant_before = 0;
   f.variant_word = kGBufferWord;
@@ -401,7 +402,6 @@ void VariantLookupChecks() {
       {[](auto& f) { f.guest_color_count = 2; }, Why::kNotOneColor, PlaneMode::kNone},
       {[](auto& f) { f.window_open = false; }, Why::kWindowClosed, PlaneMode::kNone},
       {[](auto& f) { f.rt0_writes = false; }, Why::kMaskedNoColor, PlaneMode::kMask},
-      {[](auto& f) { f.rt0_blended = true; }, Why::kMaskedBlended, PlaneMode::kMask},
       {[](auto& f) { f.has_depth = false; }, Why::kMaskedNoDepth, PlaneMode::kClear},
       {[](auto& f) { f.depth_is_main = false; }, Why::kMaskedOtherDepth, PlaneMode::kClear},
       {[](auto& f) { f.sub_view = true; }, Why::kMaskedSubView, PlaneMode::kClear},
@@ -421,6 +421,59 @@ void VariantLookupChecks() {
                 result.mode == (masked_attach ? test.mode : PlaneMode::kNone),
             Num("rejected draw %.0f keeps its attachment and census", double(test.why)));
     }
+  }
+  {
+    // A blended draw that writes the main depth needs its G-buffer variant to write the "no data" planes (the host blend cannot write targets the
+    // game's pixel shader does not output). With the non writers not carried it stays inert.
+    gb::DrawFacts f = GoodDraw();
+    f.rt0_blended = true;
+    f.depth_writes = true;
+    f.blended_pane = true;
+    f.masked_attach = true;
+    int lookups = 0;
+    gb::DrawDecision r = gb::Decide(f, [&] {
+      ++lookups;
+      return kGBufferWord;
+    });
+    Check(lookups == 1 && r.why == Why::kBlendedCleared && r.variant == kGBufferWord && r.mode == PlaneMode::kClear && r.zero_planes && r.attach(),
+          "a blended main-depth pane clears through its G-buffer variant (zero planes, plane mode bits clear)");
+    lookups = 0;
+    r = gb::Decide(f, [&] {
+      ++lookups;
+      return 0u;
+    });
+    Check(lookups == 1 && r.why == Why::kBlendedNoVariant && r.variant == 0 && r.mode == PlaneMode::kClear && !r.zero_planes,
+          "a blended main-depth draw without a variant is logged under its own reason and falls back to the clear blend");
+    f.masked_attach = false;
+    lookups = 0;
+    r = gb::Decide(f, [&] {
+      ++lookups;
+      return kGBufferWord;
+    });
+    Check(lookups == 0 && r.why == Why::kBlendedNoVariant && !r.attach() && !r.zero_planes, "writers-only attachment keeps the blended fallback inert");
+    f = GoodDraw();
+    f.rt0_blended = true;
+    f.depth_writes = true;
+    f.blended_pane = false;
+    f.masked_attach = true;
+    lookups = 0;
+    r = gb::Decide(f, [&] {
+      ++lookups;
+      return kGBufferWord;
+    });
+    Check(lookups == 1 && r.why == Why::kWrites && r.variant == kGBufferWord && r.mode == PlaneMode::kWrite && !r.zero_planes && r.writes(),
+          "a blended main-depth surface (not a pane) writes its own G-buffer variant planes");
+    f = GoodDraw();
+    f.rt0_blended = true;
+    f.depth_writes = false;
+    f.masked_attach = true;
+    lookups = 0;
+    r = gb::Decide(f, [&] {
+      ++lookups;
+      return kGBufferWord;
+    });
+    Check(lookups == 0 && r.why == Why::kMaskedBlended && r.mode == PlaneMode::kMask && !r.zero_planes,
+          "blended without a depth write masks and bypasses the variant lookup");
   }
 
   gb::DrawFacts facts = GoodDraw();
@@ -487,12 +540,43 @@ void RuleChecks() {
   }
   {
     gb::DrawFacts f = GoodDraw();
+    f.depth_writes = false;
     f.rt0_blended = true;
-    Check(gb::Decide(f).why == Why::kMaskedBlended && !gb::Decide(f).attach(), "a blended draw writes nothing");
+    Check(gb::Decide(f).why == Why::kMaskedBlended && !gb::Decide(f).attach(), "a blended draw that writes no depth writes nothing");
     f.masked_attach = true;
-    Check(gb::Decide(f).why == Why::kMaskedBlended && gb::Decide(f).mode == PlaneMode::kMask, "a blended draw leaves the planes as they are (write mask 0) when the non writers carry the sidecar");
+    Check(gb::Decide(f).why == Why::kMaskedBlended && gb::Decide(f).mode == PlaneMode::kMask,
+          "a blended draw that writes no depth leaves the planes as they are (write mask 0) when the non writers carry the sidecar");
     f.variant_word = 0;
     Check(gb::Decide(f).mode == PlaneMode::kMask, "blended wins over no variant: it does not define the surface");
+    // Glass and a shop window: a blended pane that writes the main depth. Its pixels' depth is the pane's, and the plane's texel is the opaque surface behind it (the cabin's
+    // seat, the room's floor); left there, the occlusion pairs that normal with the pane's depth. The pane clears the planes it covers so the pixel takes the pane's own depth normal.
+    f = GoodDraw();
+    f.rt0_blended = true;
+    f.depth_writes = true;
+    f.blended_pane = true;
+    f.masked_attach = true;
+    Check(gb::Decide(f).why == Why::kBlendedCleared && gb::Decide(f).mode == PlaneMode::kClear, "a blended draw that writes the main depth clears the planes its pixels cover");
+    gb::DrawFacts variant_facts = f;
+    int lookups = 0;
+    const gb::DrawDecision variant_decision = gb::Decide(variant_facts, [&] {
+      ++lookups;
+      return kGBufferWord;
+    });
+    Check(lookups == 1 && variant_decision.variant == kGBufferWord && variant_decision.zero_planes && variant_decision.mode == PlaneMode::kClear,
+          "the blended clear selects the shader's G-buffer variant with the plane mode bits clear");
+    gb::DrawFacts surface_facts = f;
+    surface_facts.blended_pane = false;
+    const gb::DrawDecision surface_decision = gb::Decide(surface_facts, [&] { return kGBufferWord; });
+    Check(surface_decision.why == Why::kWrites && surface_decision.mode == PlaneMode::kWrite && surface_decision.variant == kGBufferWord && !surface_decision.zero_planes,
+          "a blended main-depth surface that is not a pane writes its own G-buffer planes");
+    f.depth_is_main = false;
+    Check(gb::Decide(f).why == Why::kMaskedBlended && gb::Decide(f).mode == PlaneMode::kMask, "... but not when it writes another depth target");
+    f = GoodDraw();
+    f.rt0_blended = true;
+    f.depth_writes = true;
+    f.has_depth = false;
+    f.masked_attach = true;
+    Check(gb::Decide(f).why == Why::kMaskedBlended && gb::Decide(f).mode == PlaneMode::kMask, "... and not when there is no depth to write");
   }
   {
     gb::DrawFacts f = GoodDraw();
@@ -500,6 +584,33 @@ void RuleChecks() {
     Check(gb::Decide(f).why == Why::kMaskedNoColor && !gb::Decide(f).attach(), "a draw that writes no colour writes nothing");
     f.masked_attach = true;
     Check(gb::Decide(f).mode == PlaneMode::kMask, "a draw that writes no colour leaves the planes as they are");
+    // A blended depth-only draw (colour writes masked out, main depth written) still leaves the opaque plane behind its depth: it clears like a blended colour draw.
+    f = GoodDraw();
+    f.rt0_writes = false;
+    f.rt0_blended = true;
+    f.depth_writes = true;
+    f.masked_attach = true;
+    Check(gb::Decide(f).why == Why::kMaskedNoColor && gb::Decide(f).mode == PlaneMode::kClear,
+          "a blended depth-only draw that writes the main depth clears the planes its pixels cover");
+    f.depth_writes = false;
+    Check(gb::Decide(f).mode == PlaneMode::kMask, "... and leaves them when it writes no depth");
+    // A blended depth-only pane clears through its no-data variant; without a variant the fallback is its own reason.
+    f = GoodDraw();
+    f.rt0_writes = false;
+    f.rt0_blended = true;
+    f.depth_writes = true;
+    f.blended_pane = true;
+    f.masked_attach = true;
+    int lookups = 0;
+    gb::DrawDecision depth_pane = gb::Decide(f, [&] {
+      ++lookups;
+      return kGBufferWord;
+    });
+    Check(lookups == 1 && depth_pane.why == Why::kBlendedCleared && depth_pane.variant == kGBufferWord && depth_pane.mode == PlaneMode::kClear && depth_pane.zero_planes,
+          "a blended depth-only pane clears through its G-buffer variant");
+    depth_pane = gb::Decide(f, [] { return 0u; });
+    Check(depth_pane.why == Why::kBlendedNoVariant && depth_pane.mode == PlaneMode::kClear && depth_pane.variant == 0,
+          "a blended depth-only pane without a variant is logged under its own reason");
   }
   {
     gb::DrawFacts f = GoodDraw();
@@ -791,6 +902,19 @@ void AttachChecks() {
     f.masked_attach = false;
     Check(gb::Decide(f).why == Why::kMaskedSubView && !gb::Decide(f).attach(), "(writers only: not carried: the one inexactness, a window of 229 x 44 pixels keeps the main view's data)");
     f = GoodDraw();
+    f.rt0_blended = true;
+    f.depth_writes = true;
+    f.blended_pane = false;
+    f.masked_attach = true;
+    f.sub_view = true;
+    int lookups = 0;
+    const gb::DrawDecision blended_sub = gb::Decide(f, [&] {
+      ++lookups;
+      return kGBufferWord;
+    });
+    Check(lookups == 0 && blended_sub.why == Why::kMaskedSubView && blended_sub.mode == PlaneMode::kClear && blended_sub.variant == 0,
+          "a blended chrome or underbody draw inside the rear-view mirror window clears the planes and never writes, like every opaque draw there");
+    f = GoodDraw();
     f.masked_attach = true;
     f.depth_is_main = false;
     Check(gb::Decide(f).why == Why::kMaskedOtherDepth && gb::Decide(f).mode == PlaneMode::kClear, "the main colour with another depth is not the view: never writes, clears");
@@ -828,7 +952,8 @@ void AttachChecks() {
     f.variant_word = 0;
     Check(gb::Decide(f).why == Why::kMaskedSubView, "the mirror is told before a missing variant");
   }
-  Check(gb::IsMasked(Why::kMaskedBlended) && gb::IsMasked(Why::kMaskedNarrowMask) && gb::IsMasked(Why::kMaskedSubView) && !gb::IsMasked(Why::kWrites) && !gb::IsMasked(Why::kOff) &&
+  Check(gb::IsMasked(Why::kBlendedCleared) && gb::IsMasked(Why::kMaskedBlended) && gb::IsMasked(Why::kMaskedNarrowMask) && gb::IsMasked(Why::kMaskedSubView) &&
+            !gb::IsMasked(Why::kWrites) && !gb::IsMasked(Why::kOff) &&
             !gb::IsMasked(Why::kPauseView) && !gb::IsMasked(Why::kWindowClosed),
         "the log's masked counts are the draws in the window that did not write");
 }
@@ -932,7 +1057,7 @@ void PauseAndCameraChecks() {
     f.window_open = false;
     Check(!gb::Decide(f).attach(), "an admitted pause world cannot write after its window closes");
   }
-  for (Why why : {Why::kWrites, Why::kMaskedBlended, Why::kMaskedNoVariant, Why::kMaskedOtherVariant, Why::kMaskedNoColor, Why::kMaskedNoDepth, Why::kMaskedOtherDepth,
+  for (Why why : {Why::kWrites, Why::kBlendedCleared, Why::kBlendedNoVariant, Why::kMaskedBlended, Why::kMaskedNoVariant, Why::kMaskedOtherVariant, Why::kMaskedNoColor, Why::kMaskedNoDepth, Why::kMaskedOtherDepth,
                   Why::kMaskedSubView, Why::kMaskedNarrowMask, Why::kNotOneColor, Why::kWindowClosed, Why::kPauseView}) {
     Check(gb::IsMainViewOutcome(why), "the outcome identifies a main view draw");
   }
@@ -1186,6 +1311,21 @@ std::string ReadFile(const std::string& path) {
   return ss.str();
 }
 
+void WiringChecks() {
+  using gb::WritesDepth;
+  Check(!WritesDepth(0) && !WritesDepth(1) && WritesDepth(2) && WritesDepth(3),
+        "WritesDepth reads the key's write bit: test off or write off alone is no write, write on is a write");
+  std::string here = __FILE__;
+  const size_t slash = here.find_last_of("/\\");
+  const std::string scene_path = (slash == std::string::npos ? std::string() : here.substr(0, slash + 1)) + "scene.cpp";
+  const std::string scene = ReadFile(scene_path);
+  Check(!scene.empty(), "scene.cpp is readable next to the test: " + scene_path);
+  Check(scene.find("facts.depth_writes = gbuffer::WritesDepth(d.key.depth);") != std::string::npos,
+        "the G-buffer draw facts take the depth write from the pipeline key's depth bits through the tested WritesDepth");
+  Check(scene.find("facts.blended_pane = material && material->pane;") != std::string::npos,
+        "the G-buffer draw facts read the pane flag from the material record built from the variant tables' pane rows");
+}
+
 void HlslDefinesChecks(const std::string& text) {
   std::map<std::string, long> defines;
   std::istringstream lines(text);
@@ -1385,6 +1525,7 @@ int main(int argc, char** argv) {
   LightSetChecks();
   RuleChecks();
   VariantLookupChecks();
+  WiringChecks();
   PlaneChecks();
   MsaaChecks();
   AttachChecks();

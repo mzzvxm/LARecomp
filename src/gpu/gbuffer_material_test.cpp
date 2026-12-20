@@ -407,6 +407,17 @@ void BuilderChecks() {
     const std::vector<gb::MaterialRecord> r = gb::BuildMaterialRecords(reflective);
     Check(r.size() == 4 && r[0].diffuse_slot == 1 && r[1].diffuse_slot == gb::kNoDiffuseSlot && r[2].diffuse_slot == 0 && r[3].diffuse_slot == FindRow("xAmbientVehicle__PS_AmbientVehicle"),
           "the window shader reads its diffuse at slot 1 (slot 0 is its reflection map), the prop glass has none, an ordinary shader slot 0");
+    Check(r[0].pane && r[1].pane && !r[2].pane && !r[3].pane, "the material records mark the pane rows: the night lower window and day prop glass are panes; an ordinary night shader is not");
+  }
+  {
+    const std::vector<gb::NamedShader> panes = {
+        {0x11, true, "xCityWindowLOD__PSMultiLight"}, {0x12, true, "xCityLampGlassTint__PSMultiLight"}, {0x13, true, "xCarGlass__PS_GlassFront"},
+        {0x14, true, "xPropBrokenGlass__PSPropGlassBroken"}, {0x15, true, "xglass_break__PSMultiLight"}, {0x16, true, "xCityWindowLOD__PSCityWindowLOD"},
+        {0x17, true, "xCityLampGlassTint__PSLowerWindow"}};
+    const std::vector<gb::MaterialRecord> r = gb::BuildMaterialRecords(panes);
+    bool all_pane = r.size() == panes.size();
+    for (const gb::MaterialRecord& record : r) all_pane = all_pane && record.pane;
+    Check(all_pane, "every pane row name (day, night, car, broken glass, xCityWindowLOD, xCityLampGlassTint) is marked pane in the material record");
   }
   // The order of the input does not matter.
   std::vector<gb::NamedShader> reversed(shaders.rbegin(), shaders.rend());
@@ -433,7 +444,7 @@ void FileChecks() {
     const gb::MaterialRecord& a = records[i];
     const gb::MaterialRecord& b = parsed[i];
     equal = a.key == b.key && a.pixel == b.pixel && a.cls == b.cls && a.flags == b.flags && a.smoothness == b.smoothness && a.lit == b.lit && a.gloss_bank == b.gloss_bank &&
-            a.gloss_reg == b.gloss_reg && a.diffuse_slot == b.diffuse_slot && a.metal == b.metal;
+            a.gloss_reg == b.gloss_reg && a.diffuse_slot == b.diffuse_slot && a.metal == b.metal && a.pane == b.pane;
   }
   Check(equal, "every record survives the file");
   // an empty table is a file too
@@ -490,7 +501,10 @@ void FileChecks() {
   broken[gb::kMaterialTableHeaderBytes + 15] = 32;
   refuses(broken, "a diffuse slot above 31 that is not 'none'");
   broken = bytes;
-  broken[gb::kMaterialTableHeaderBytes + 17] = 1;
+  broken[gb::kMaterialTableHeaderBytes + 17] = 2;
+  refuses(broken, "a pane flag that is not 0 or 1");
+  broken = bytes;
+  broken[gb::kMaterialTableHeaderBytes + 18] = 1;
   refuses(broken, "a reserved byte that is set");
   broken = bytes;
   broken[gb::kMaterialTableHeaderBytes + 23] = 0x80;

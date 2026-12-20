@@ -87,7 +87,11 @@ namespace larecomp::shaderpack {
 //    A pack of 9 is stale.
 // 11: Road and tunnel-road lit weights keep 1 - w of the planar reflection mix (kGBufferNightMixRows, kGBufferNightAlbedoVersion 3).
 // A pack of version 10 is stale.
-inline constexpr uint32_t kGBufferVariantVersion = 12;  // RT3 adds metalness.
+// 12: RT3 adds metalness.
+// 13: the blended water/window/glass and car-glass kMasked rows clear planes through the shader.
+// 14: the broken glass day/night pane rows and the night pane rows (xCityWindowLOD, xCityLampGlassTint and the other night city panes) write no data;
+//     the material table v4 marks every pane shader row with the pane flag.
+inline constexpr uint32_t kGBufferVariantVersion = 14;
 
 // The pixel shaders, by name (the group and the entry point, as the translator names its HLSL files). Found by name alone: the identities are whatever
 // the game's containers hold.

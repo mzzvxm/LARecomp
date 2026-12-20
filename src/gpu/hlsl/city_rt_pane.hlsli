@@ -1,6 +1,6 @@
 // MCLA GPU renderer -- the player's windows and the city's sun trace: the decision (city_rt_shadow_cs.hlsl, city_rt_pane_rules.h).
 //
-// The player's glass is drawn blended after the world and writes no depth, so the depth image under a window holds what is behind it: the cabin, and the driver. The sun's ray from such a
+// The player's glass is drawn blended after the world and writes the main depth (its G-buffer planes are cleared to no data): at a window pixel the depth image holds the pane itself, with the cabin and the driver behind it. The sun's ray from such a
 // point meets the car's own roof and pillars and the buildings beside it, and the traced term is then multiplied onto the window, where the picture shows a flat tint over an interior it
 // hides (straight bands on the glass, in the pause menu and the photo mode). A vehicle pixel is the cabin's behind a window when
 //   - the camera is outside the player's car (the host tells: city_rt_pane_rules.h CabinFrameUsable): from the cockpit the windows are in front of the road, and what is seen through them is outside,

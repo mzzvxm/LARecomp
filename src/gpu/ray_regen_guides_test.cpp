@@ -661,6 +661,8 @@ void CheckBounce(const std::string& dir) {
   Check(Has(shader, "Load(tap).xyz, hit.x, true") && Has(shader, "cls == GB_CLASS_METAL ? float3(0.0f, 0.0f, 0.0f) : albedo") &&
             Has(shader, "1.0f - PbrMetalOfScreen(cls, GbRt3MetalFlag(material))") && Has(Read(dir, "gi_pixel.cpp"), "push.pbr = pbr_screen::Enabled();"),
         "irradiance carries hit distance in alpha, with diffuse albedo zero on metal");
+  Check(Has(shader, "GbRt1Valid(normal) ? GbRt1Decode(normal) : float3(0.0f, 1.0f, 0.0f)"),
+        "a texel whose plane holds no valid normal takes the guide fallback normal, not a decode of the empty texel");
   Check(Has(shader, "min(id.xy * g_push.render_step.z, render - 1u)") && Has(shader, "float2(pixel) + 0.5f - g_push.jitter") &&
             Has(shader, "RgMotionTexel(uv, prev_uv.x, prev_uv.y, prev.z, t, true, g_push.depth_sign)"),
         "the guide uses the trace footprint and unjittered UV/depth motion");
