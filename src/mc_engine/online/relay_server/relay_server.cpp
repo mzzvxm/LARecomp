@@ -137,6 +137,7 @@ std::atomic<int> g_status_hosts{0};
 std::atomic<int> g_status_active_rooms{0};
 int64_t g_started_unix = 0;
 size_t g_http_per_ip = 16;
+std::string g_dir;  // data directory, with a trailing slash
 std::mutex g_config_mtx;
 bool g_have_applied_config = false;
 bool g_toml_configured = false;
@@ -848,7 +849,6 @@ struct Identity {
   int drain_max_sec = 4 * 3600;    // drain: exit after this long even with peers left
 };
 
-std::string g_dir;       // the exe's folder, with a trailing slash
 uint16_t g_relay_port = 0;  // the UDP port bound (set before the first LoadIdentity)
 std::mutex g_ident_mtx;  // guards the four below (HTTP thread writes the name)
 std::string g_server_name;
@@ -2585,7 +2585,7 @@ int main(int argc, char** argv) {
   int64_t last_pending_cap_log = 0, last_peer_cap_log = 0, last_incumbent_log = 0,
           last_move_refused_log = 0, last_ip_cap_log = 0;
   std::thread(HttpServer, static_cast<uint16_t>(port + 1), bind_net, g_http_per_ip).detach();
-  std::thread(AnnounceLoop, port, bind_net).detach();
+  std::thread([port, bind_net] { AnnounceLoop(port, bind_net); }).detach();
 
   auto send_to = [&](const void* data, int len, const sockaddr_in& dst) {
     int s = sendto(sock, reinterpret_cast<const char*>(data), len, 0,
