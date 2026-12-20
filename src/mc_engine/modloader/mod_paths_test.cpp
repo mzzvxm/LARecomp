@@ -551,7 +551,7 @@ void TestModDirectoryMoveFallback(const fs::path& root) {
   const auto to = root / "to";
   const ModFiles original{{"data.bin", "source bytes"}};
   for (const auto lack : {std::errc::function_not_supported, std::errc::invalid_argument,
-                          std::errc::operation_not_supported}) {
+                          std::errc::operation_not_supported, std::errc::not_supported}) {
     CHECK(ClassifyLocalModMove(std::make_error_code(lack)) == LocalModMoveState::kUnsupported);
     WriteModFiles(from, original);
     const auto unsupported = [&](const auto&, const auto&) { return std::make_error_code(lack); };

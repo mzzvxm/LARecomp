@@ -19,6 +19,7 @@
 #elif defined(__APPLE__)
 #include <cerrno>
 #include <stdio.h>
+#include <unistd.h>
 #endif
 
 namespace mc::modloader {
@@ -42,7 +43,7 @@ std::error_code MoveModDirectoryWithFallback(const std::filesystem::path& from, 
     namespace fs = std::filesystem;
     const auto native_error = native(from, to);
     if (native_error != std::errc::function_not_supported && native_error != std::errc::operation_not_supported &&
-        native_error != std::errc::invalid_argument) return native_error;
+        native_error != std::errc::not_supported && native_error != std::errc::invalid_argument) return native_error;
 
 #if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
     std::error_code error;
@@ -123,7 +124,8 @@ inline LocalModMoveState ClassifyLocalModMove(const std::error_code& error) {
     if (error == std::errc::permission_denied || error == std::errc::operation_not_permitted ||
         error == std::errc::read_only_file_system) return kInaccessible;
     if (error == std::errc::function_not_supported || error == std::errc::operation_not_supported ||
-        error == std::errc::cross_device_link || error == std::errc::invalid_argument) return kUnsupported;
+        error == std::errc::not_supported || error == std::errc::cross_device_link ||
+        error == std::errc::invalid_argument) return kUnsupported;
     return kFailed;
 }
 
