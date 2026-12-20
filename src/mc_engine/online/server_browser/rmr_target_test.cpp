@@ -36,6 +36,13 @@ int main() {
           "leaderboard stops before retry when offline");
     posts = 0;
     auto not_found = [&](int, int&) { ++posts; return PostAction::kNotFound; };
+    // A ride request goes again only when the server cannot have run it, or it changes nothing.
+    Check(RideRetrySafe(false, false, 0, false), "nothing went out: a write goes again");
+    Check(RideRetrySafe(true, true, 400, false), "400 is a request the server could not read");
+    Check(RideRetrySafe(true, true, 503, false), "503 is a connection the server refused unread");
+    Check(!RideRetrySafe(true, true, 404, true), "any other answer is final");
+    Check(!RideRetrySafe(true, false, 0, false), "a write with no answer may have run");
+    Check(RideRetrySafe(true, false, 0, true), "a read with no answer goes again");
     Check(ExecuteLeaderboard(true, false, 3, [] { return true; }, not_found, local, mark, wait, -1) == 7 &&
           posts == 1 && missing == 1 && locals == 3, "404 falls back to local");
     int queries = 0;
