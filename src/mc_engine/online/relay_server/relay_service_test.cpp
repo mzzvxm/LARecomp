@@ -12,6 +12,16 @@
 
 namespace {
 
+// Bound the relay startup and status waits of the whole test: a relay whose
+// HTTP thread never answers must fail the checks in under a minute instead of
+// multiplying each request's deadline by the retry count.
+http::Deadline g_service_wait_budget = http::Clock::now() + std::chrono::seconds(60);
+
+http::Deadline ServiceWaitDeadline(int timeout_ms) {
+  const http::Deadline want = http::Clock::now() + std::chrono::milliseconds(timeout_ms);
+  return want < g_service_wait_budget ? want : g_service_wait_budget;
+}
+
 bool PortPairFree(uint16_t port) {
   if (port == 0 || port >= 65535) return false;
   socket_t u = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
@@ -45,7 +55,9 @@ uint16_t PickPortPair() {
   return 0;
 }
 
-bool HttpRequest(uint16_t port, const std::string& request, std::string* response) {
+bool HttpRequestUntil(uint16_t port, const std::string& request, std::string* response,
+                      http::Deadline deadline) {
+  if (http::Clock::now() >= deadline) return false;
   socket_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (s == INVALID_SOCKET) return false;
   sockaddr_in addr{};
@@ -56,12 +68,11 @@ bool HttpRequest(uint16_t port, const std::string& request, std::string* respons
     LARECOMP_CLOSESOCK(s);
     return false;
   }
-  if (!http::Send(s, request.data(), request.size(), http::Clock::now() + std::chrono::seconds(2))) {
+  if (!http::Send(s, request.data(), request.size(), deadline)) {
     LARECOMP_CLOSESOCK(s);
     return false;
   }
   char buf[4096];
-  const auto deadline = http::Clock::now() + std::chrono::seconds(3);
   while (http::Ready(s, false, deadline)) {
     const int n = recv(s, buf, sizeof(buf), 0);
     if (n <= 0) break;
@@ -71,10 +82,19 @@ bool HttpRequest(uint16_t port, const std::string& request, std::string* respons
   return true;
 }
 
-std::string GetHttp(uint16_t port, const std::string& path) {
+bool HttpRequest(uint16_t port, const std::string& request, std::string* response) {
+  return HttpRequestUntil(port, request, response, ServiceWaitDeadline(3000));
+}
+
+std::string GetHttpUntil(uint16_t port, const std::string& path, http::Deadline deadline) {
   std::string response;
-  if (!HttpRequest(port, "GET " + path + " HTTP/1.1\r\nHost: localhost\r\n\r\n", &response)) return "";
+  if (!HttpRequestUntil(port, "GET " + path + " HTTP/1.1\r\nHost: localhost\r\n\r\n", &response, deadline))
+    return "";
   return response;
+}
+
+std::string GetHttp(uint16_t port, const std::string& path) {
+  return GetHttpUntil(port, path, ServiceWaitDeadline(3000));
 }
 
 std::string HttpBody(const std::string& response) {
@@ -82,22 +102,28 @@ std::string HttpBody(const std::string& response) {
   return sep == std::string::npos ? std::string() : response.substr(sep + 4);
 }
 
-bool WaitForStatus(uint16_t port, std::string* body) {
-  for (int i = 0; i < 150; ++i) {
-    const std::string response = GetHttp(port, "/status");
+bool WaitForStatusUntil(uint16_t port, std::string* body, http::Deadline deadline) {
+  for (;;) {
+    if (http::Clock::now() >= deadline) return false;
+    const std::string response = GetHttpUntil(port, "/status", deadline);
     if (response.find(" 200 ") != std::string::npos) {
       *body = HttpBody(response);
       return true;
     }
+    if (http::Clock::now() >= deadline) return false;
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
   }
-  return false;
 }
 
-bool WaitForBody(uint16_t port, const std::string& path, const std::string& fragment, std::string* body,
-                 int tries = 120) {
-  for (int i = 0; i < tries; ++i) {
-    const std::string response = GetHttp(port, path);
+bool WaitForStatus(uint16_t port, std::string* body) {
+  return WaitForStatusUntil(port, body, ServiceWaitDeadline(4000));
+}
+
+bool WaitForBodyUntil(uint16_t port, const std::string& path, const std::string& fragment,
+                      std::string* body, http::Deadline deadline) {
+  for (;;) {
+    if (http::Clock::now() >= deadline) return false;
+    const std::string response = GetHttpUntil(port, path, deadline);
     if (response.find(" 200 ") != std::string::npos) {
       const std::string b = HttpBody(response);
       if (b.find(fragment) != std::string::npos) {
@@ -105,9 +131,15 @@ bool WaitForBody(uint16_t port, const std::string& path, const std::string& frag
         return true;
       }
     }
+    if (http::Clock::now() >= deadline) return false;
     std::this_thread::sleep_for(std::chrono::milliseconds(25));
   }
-  return false;
+}
+
+bool WaitForBody(uint16_t port, const std::string& path, const std::string& fragment, std::string* body,
+                 int tries = 120) {
+  (void)tries;
+  return WaitForBodyUntil(port, path, fragment, body, ServiceWaitDeadline(5000));
 }
 
 bool HasIntField(const std::string& json, const char* key, long long* out = nullptr) {
@@ -384,6 +416,7 @@ std::string ReadFirstLine(const fs::path& path) {
 
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
+  g_service_wait_budget = http::Clock::now() + std::chrono::seconds(60);
 #ifdef _WIN32
   WSADATA wsa;
   if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 1;
@@ -456,7 +489,7 @@ int main() {
       "--data-dir", data_dir.string()};
   std::vector<char*> args;
   for (auto& s : arg_text) args.push_back(s.data());
-  int relay_rc = -1;
+  std::atomic<int> relay_rc{-1};
   std::thread relay([&] { relay_rc = larecomp_relay_program_main(static_cast<int>(args.size()), args.data()); });
   const uint16_t http_port = static_cast<uint16_t>(port + 1);
 
@@ -597,9 +630,10 @@ int main() {
     existing.Unregister();
     second.Unregister();
     bool left = false;
-    for (int i = 0; i < 80 && !left; ++i) {
+    const http::Deadline left_deadline = ServiceWaitDeadline(5000);
+    while (!left && http::Clock::now() < left_deadline) {
       std::string st;
-      if (WaitForStatus(http_port, &st) && st.find("\"peers\":0") != std::string::npos)
+      if (WaitForStatusUntil(http_port, &st, left_deadline) && st.find("\"peers\":0") != std::string::npos)
         left = true;
       else
         std::this_thread::sleep_for(std::chrono::milliseconds(25));
@@ -826,15 +860,23 @@ int main() {
   }
   const auto stop_start = std::chrono::steady_clock::now();
   std::raise(SIGTERM);
+  const auto join_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (relay_rc.load() == -1 && std::chrono::steady_clock::now() < join_deadline)
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  if (relay_rc.load() == -1) {
+    g_test_slow_mods_release.store(true);
+    std::fprintf(stderr, "FAIL: relay did not stop within 10 s after SIGTERM\n");
+    std::_Exit(1);
+  }
   relay.join();
 #ifdef LARECOMP_RELAY_TESTING
   g_test_slow_mods_release.store(true);
 #endif
   const auto stop_elapsed = std::chrono::steady_clock::now() - stop_start;
 #ifdef LARECOMP_RELAY_TESTING
-  check(relay_rc == 3, "stuck helper reports a distinct failure code");
+  check(relay_rc.load() == 3, "stuck helper reports a distinct failure code");
 #else
-  check(relay_rc == 0, "SIGTERM exits 0");
+  check(relay_rc.load() == 0, "SIGTERM exits 0");
 #endif
   check(stop_elapsed < std::chrono::seconds(5), "stop with slow HTTP clients is bounded");
   check(g_downloads.load() == 0, "stuck mod download ends on stop");
