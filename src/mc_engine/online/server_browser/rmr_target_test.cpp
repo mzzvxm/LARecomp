@@ -43,6 +43,17 @@ int main() {
     Check(!RideRetrySafe(true, true, 404, true), "any other answer is final");
     Check(!RideRetrySafe(true, false, 0, false), "a write with no answer may have run");
     Check(RideRetrySafe(true, false, 0, true), "a read with no answer goes again");
+    int tries = 0, waits = 0;
+    auto count_wait = [&](int) { ++waits; };
+    RetryRide(3, [] { return true; }, [&](int) { return ++tries < 2 ? RideAttempt::kRetry : RideAttempt::kDone; },
+              count_wait);
+    Check(tries == 2 && waits == 1, "a ride request stops once done");
+    tries = waits = 0;
+    RetryRide(3, [] { return true; }, [&](int) { ++tries; return RideAttempt::kRetry; }, count_wait);
+    Check(tries == 3 && waits == 2, "a ride request stops after the last attempt, with no wait after it");
+    tries = waits = 0;
+    RetryRide(3, offline, [&](int) { ++tries; return RideAttempt::kRetry; }, count_wait);
+    Check(tries == 1 && waits == 1, "a ride request is not sent again once offline");
     Check(ExecuteLeaderboard(true, false, 3, [] { return true; }, not_found, local, mark, wait, -1) == 7 &&
           posts == 1 && missing == 1 && locals == 3, "404 falls back to local");
     int queries = 0;
