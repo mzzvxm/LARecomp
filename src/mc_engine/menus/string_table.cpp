@@ -37,6 +37,8 @@
 #include <rex/ppc/context.h>
 #include <rex/ppc/recompiled_code.h>
 #include "settings/larecomp_settings.h"
+#include "mc_engine/modloader/mod_session_setting.h"
+#include "mc_engine/modloader/mod_session_active.h"
 #include <rex/kernel/title_runtime.h>
 #include <rex/kernel/title_paths.h>
 
@@ -109,7 +111,8 @@ std::atomic<std::thread::id>& g_table_thread = larecomp::Leak<std::atomic<std::t
 thread_local int t_in_set_language = 0;
 
 bool DumpOn() { return larecomp::settings::string_dump_enabled.Get(); }
-bool ReplaceOn() { return larecomp::settings::string_replace_enabled.Get(); }
+bool ReplaceOn() { return larecomp::settings::string_replace_enabled.Get() &&
+    larecomp::mods::Enabled(larecomp::mods::Route::kStrings, larecomp::mods::WithoutMods()); }
 
 std::string Context(uint32_t hash) {
     char text[24];
@@ -219,6 +222,7 @@ void WalkTable(PPCContext& ctx, uint8_t* base, uint32_t mgr, Dumper& dumper, Sta
         std::memcpy(base + mine, replacement.c_str(), replacement.size() + 1);
         rules::WriteBE32(base, entry + 8, mine);
         state.swaps[hash] = Swap{map, entry, pointer, mine, text.size(), replacement.size()};
+        larecomp::mods::NoteActiveSource("strings");
         ++applied;
     }
     if (applied + waiting) {
@@ -251,6 +255,7 @@ void ReplaceMissing(uint8_t* base, uint32_t buffer, Missing& missing, Dumper& du
     }
     std::memcpy(base + buffer, replacement.c_str(), len + 1);
     missing.mine = replacement;
+    larecomp::mods::NoteActiveSource("strings");
 }
 
 void Restore(uint8_t* base, uint32_t mgr, State& state) {

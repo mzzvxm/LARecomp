@@ -16,6 +16,7 @@
 #include "mc_engine/online/chat/chat.h"
 
 #include "settings/larecomp_settings.h"
+#include "mc_engine/modloader/mod_session_setting.h"
 #include <rex/platform/file.h>
 #include <rex/ui/ui_system.h>
 #define LARECOMP_BROWSER_HAS_ICON 1
@@ -780,7 +781,8 @@ private:
         ImGui::Spacing();
 
         const bool required_ok = mods_check_.RequiredReady();
-        if (to_get > 0) {
+        if (to_get > 0 && larecomp::mods::Enabled(larecomp::mods::Route::kBrowser,
+                                                  larecomp::mods::WithoutMods())) {
             const std::string label = "Download " + br::FormatBytes(to_get) + " and restart";
             if (ImGui::Button(label.c_str())) {
                 std::vector<br::ServerMod> want;

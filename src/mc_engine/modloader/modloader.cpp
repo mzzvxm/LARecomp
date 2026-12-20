@@ -1,4 +1,9 @@
 #include "modloader.h"
+#include "mod_session_setting.h"
+#include "mod_session_active.h"
+#include "archive_build.h"
+#include "features/mod_data_scan.h"
+#include "archive_mount_internal.h"
 #include "../hooks/part_menu.h"
 #include "settings/immortal.h"
 
@@ -69,6 +74,13 @@ namespace mc::modloader {
 
 namespace {
 
+struct ModOrigin {
+    Rpf3Writer& writer;
+    ModOrigin(Rpf3Writer& w, const std::string& name) : writer(w) { writer.SetOrigin(larecomp::mods::ModFolderOrigin(name)); }
+    ModOrigin(Rpf3Writer& w, std::vector<std::string> names) : writer(w) { writer.SetOrigins(std::move(names)); }
+    ~ModOrigin() { writer.SetOrigin({}); }
+};
+
 constexpr const char* kModArchiveName = "xarchive_mods.rpf";
 constexpr const char* kSourceArchiveName = "xarchive_cache.rpf";
 // An RPF3 file offset has only 21 sector bits. Keep each music archive well
@@ -123,6 +135,9 @@ bool g_mod_archive_ready = false;
 // the last devices of the list, which PromoteModArchives looks for.
 std::atomic<uint32_t> g_appended_archives{0};
 std::vector<std::string>& g_archives_to_mount = larecomp::Leak<std::vector<std::string>>();
+std::vector<std::vector<std::string>>& g_archive_origins = larecomp::Leak<std::vector<std::vector<std::string>>>();
+std::vector<std::vector<std::string>>& g_appended_origins = larecomp::Leak<std::vector<std::vector<std::string>>>();
+std::mutex g_appended_origins_mutex;
 
 // The raw files that went into the mod archive: lowercased archive path -> the file on disk.
 // Filled once at the end of Init, read through ModRawFile.
@@ -303,7 +318,15 @@ struct RawFile {
     std::string archive_path;       // e.g. tune/vehicle/vehicle0003.lst
     std::filesystem::path source;
     std::string mod_name;
+    std::vector<std::string> origins;
+    bool synthetic = false;
 };
+
+std::vector<std::string> RawOrigins(const RawFile& file) {
+    if (!file.origins.empty()) return file.origins;
+    if (file.synthetic) return {};
+    return {larecomp::mods::ModFolderOrigin(file.mod_name)};
+}
 
 // Name a mesh this and it stands in for every character -- or, in the rims
 // folder, for every wheel -- in the game.
@@ -4290,6 +4313,7 @@ size_t BuildVehicleMods(const std::vector<VehicleMod>& vehicles, const Rpf3Reade
 
     boot::BeginPhase("Cars", static_cast<int>(vehicles.size()));
     for (const VehicleMod& vehicle : vehicles) {
+        const ModOrigin origin(writer, vehicle.mod_name);
         boot::Step(vehicle.car);
         std::error_code ec;
 
@@ -4697,6 +4721,7 @@ size_t BuildRimMods(const std::vector<ModEntry>& mods, const Rpf3Reader& archive
     // their own the popup stands still on the last file and looks hung.
     boot::BeginPhase("Wheels", static_cast<int>(build_list.size()));
     for (const ModEntry& mod : build_list) {
+        const ModOrigin origin(writer, mod.mod_name);
         boot::Step(mod.asset);
         BuildCacheKey key = build_key;
         bool cacheable = use_cache;
@@ -5131,6 +5156,7 @@ void AddRimShopLogos(const Rpf3Reader& archive, const std::vector<RawFile>& raw_
     bool loaded = false;
     size_t written = 0;
     std::filesystem::path source;
+    std::vector<std::string> origins;
     for (const larecomp::rim_shop::Brand& brand : brands) {
         if (brand.logo_texture.empty()) continue;
         if (!loaded) {
@@ -5167,6 +5193,7 @@ void AddRimShopLogos(const Rpf3Reader& archive, const std::vector<RawFile>& raw_
                           brand.mod_name, brand.id, brand.logo_texture, stats.width,
                           stats.height);
         source = brand.logo;
+        origins.push_back("mod:" + brand.mod_name);
         ++written;
     }
     if (written == 0) return;
@@ -5178,6 +5205,7 @@ void AddRimShopLogos(const Rpf3Reader& archive, const std::vector<RawFile>& raw_
         LARECOMP_APP_ERROR("[mods] rim shop: {}: {}", path, error);
         return;
     }
+    const ModOrigin origin(writer, std::move(origins));
     writer.Add(path, std::move(file), flag, movie.type);
     taken_paths.emplace_back(path);
     taken_sources.push_back(source);
@@ -5277,12 +5305,27 @@ void AddRimShop(const std::filesystem::path& models_dir, const Rpf3Reader& archi
     for (const std::string& error : errors) LARECOMP_APP_ERROR("[mods] rim shop: {}", error);
     if (listed == 0) return;
 
+    std::vector<std::string> origins;
+    for (const auto& brand : brands) {
+        if (std::any_of(brand.wheels.begin(), brand.wheels.end(), [&](const auto& wheel) {
+                return std::find(catalog.begin(), catalog.end(), wheel.name) != catalog.end();
+            })) origins.push_back("mod:" + brand.mod_name);
+    }
     for (int i = 0; i < 2; ++i) {
         std::string key = paths[i];
         std::transform(key.begin(), key.end(), key.begin(),
                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         std::vector<uint8_t> data(texts[i].begin(), texts[i].end());
         const uint32_t size = static_cast<uint32_t>(data.size());
+        auto file_origins = origins;
+        for (const RawFile& raw : raw_files) {
+            if (EqualsNoCase(raw.archive_path, paths[i])) {
+                auto source_origins = RawOrigins(raw);
+                file_origins.insert(file_origins.end(), source_origins.begin(), source_origins.end());
+                break;
+            }
+        }
+        const ModOrigin origin(writer, std::move(file_origins));
         writer.Add(paths[i], std::move(data), size, 0);
         taken_paths.push_back(std::move(key));
         taken_sources.push_back(sources[i]);
@@ -5440,6 +5483,7 @@ void CombineWheelLists(const std::filesystem::path& source_archive,
     merge::Bytes tail = catalog.back();
     size_t total = 0;
     std::vector<size_t> dropped;
+    std::vector<std::string> merged_origins;
     for (size_t list = 0; list < kLists; ++list) {
         for (size_t n = 1; n < shipped[list].size(); ++n) {
             const RawFile& file = raw_files[shipped[list][n]];
@@ -5454,6 +5498,10 @@ void CombineWheelLists(const std::filesystem::path& source_archive,
                                   file.mod_name, file.archive_path,
                                   raw_files[shipped[list].front()].mod_name, added);
                 total += added;
+                if (added) {
+                    auto origins = RawOrigins(file);
+                    merged_origins.insert(merged_origins.end(), origins.begin(), origins.end());
+                }
             }
             dropped.push_back(shipped[list][n]);
         }
@@ -5476,7 +5524,11 @@ void CombineWheelLists(const std::filesystem::path& source_archive,
     }
     if (!combined.empty()) {
         if (!shipped.back().empty()) {
-            raw_files[shipped.back().front()].source = combined;
+            RawFile& file = raw_files[shipped.back().front()];
+            auto origins = RawOrigins(file);
+            origins.insert(origins.end(), merged_origins.begin(), merged_origins.end());
+            file.origins = std::move(origins);
+            file.source = combined;
         }
     }
     std::sort(dropped.rbegin(), dropped.rend());
@@ -5484,7 +5536,7 @@ void CombineWheelLists(const std::filesystem::path& source_archive,
     for (const size_t index : dropped)
         raw_files.erase(raw_files.begin() + static_cast<std::ptrdiff_t>(index));
     if (append)
-        raw_files.push_back(RawFile{path_of(kLists - 1), combined, "wheel lists"});
+        raw_files.push_back(RawFile{path_of(kLists - 1), combined, "wheel lists", std::move(merged_origins), true});
 }
 
 // ---------------------------------------------------------------------------
@@ -5653,7 +5705,7 @@ RimPlan PlanRimCatalog(const std::filesystem::path& source_archive,
         if (from_mod[list] >= 0) {
             raw_files[static_cast<size_t>(from_mod[list])].source = file;
         } else {
-            raw_files.push_back(RawFile{path_of(list), file, "rim order"});
+            raw_files.push_back(RawFile{path_of(list), file, "rim order", {}, true});
         }
     }
 
@@ -5727,8 +5779,13 @@ void AppendModArchiveTo(uint32_t buffer, size_t capacity) {
 
     const std::string current(reinterpret_cast<const char*>(list), length);
     std::string suffix;
-    for (const std::string& name : g_archives_to_mount) {
-        if (current.find(name) == std::string::npos) suffix += ";game:/" + name;
+    std::vector<std::vector<std::string>> appended_origins;
+    for (size_t i = 0; i < g_archives_to_mount.size(); ++i) {
+        const std::string& name = g_archives_to_mount[i];
+        if (current.find(name) == std::string::npos) {
+            suffix += ";game:/" + name;
+            appended_origins.push_back(g_archive_origins[i]);
+        }
     }
     if (length + suffix.size() + 1 > capacity) {
         LARECOMP_APP_ERROR("[mods] archive list is full, {} custom archive(s) will not be mounted",
@@ -5738,68 +5795,29 @@ void AppendModArchiveTo(uint32_t buffer, size_t capacity) {
 
     std::memcpy(list + length, suffix.data(), suffix.size());
     list[length + suffix.size()] = 0;
-    g_appended_archives.store(
-        static_cast<uint32_t>(std::count(suffix.begin(), suffix.end(), ';')));
+    {
+        const std::lock_guard lock(g_appended_origins_mutex);
+        g_appended_origins = std::move(appended_origins);
+        g_appended_archives.store(static_cast<uint32_t>(g_appended_origins.size()));
+    }
 
     LARECOMP_APP_INFO("[mods] archive list: {}",
                       reinterpret_cast<const char*>(list));
 }
 
-void PromoteModArchives(uint32_t manager) {
-    // sub_822C4630 keeps the list it mounted as `count` fiPackfile objects in a
-    // row, and fiDevice::GetDevice (sub_821CB488) keeps one table of mount
-    // points, each with its devices in the order they were mounted, searched
-    // from the last one back (sub_821CB9D8 builds it).
-    constexpr uint32_t kPackfileSize = 1144;
-    constexpr uint32_t kMountTable = 0x82860844;
-    constexpr uint32_t kMountCount = 0x82860848;
-    constexpr uint32_t kMountSize = 276;
-    constexpr uint32_t kMountNameRoom = 260;
-    constexpr uint32_t kMountDevices = 268;
-    constexpr uint32_t kMountDeviceCount = 272;
-    constexpr std::string_view kArchiveMount = "a:/archive/";
-
-    const uint32_t appended = g_appended_archives.load();
-    const uint8_t* object = GuestPointer(manager);
-    if (!appended || !object) return;
-    const uint32_t count = LoadBE32(object + 4);
-    const uint32_t packfiles = LoadBE32(object + 8);
-    if (!packfiles || appended > count || count > 64) return;
-    const uint32_t first = packfiles + (count - appended) * kPackfileSize;
-
-    const uint8_t* count_bytes = GuestPointer(kMountCount);
-    const uint8_t* table_bytes = GuestPointer(kMountTable);
-    if (!count_bytes || !table_bytes) return;
-    const uint32_t mounts = (static_cast<uint32_t>(count_bytes[0]) << 8) | count_bytes[1];
-    const uint32_t table = LoadBE32(table_bytes);
-    for (uint32_t i = 0; table && i < mounts && i < 256; ++i) {
-        const uint8_t* mount = GuestPointer(table + i * kMountSize);
-        if (!mount) return;
-        const char* name = reinterpret_cast<const char*>(mount);
-        if (!EqualsNoCase(std::string_view(name, strnlen(name, kMountNameRoom)), kArchiveMount))
-            continue;
-        const uint32_t devices = (static_cast<uint32_t>(mount[kMountDeviceCount]) << 8) |
-                                 mount[kMountDeviceCount + 1];
-        uint8_t* array = GuestPointer(LoadBE32(mount + kMountDevices));
-        if (!array || devices > 64) return;
-        // Ours go last, both groups keeping their own order.
-        std::vector<uint8_t> others, ours;
-        for (uint32_t n = 0; n < devices; ++n) {
-            const uint32_t device = LoadBE32(array + n * 4);
-            const bool is_ours = device >= first && device < first + appended * kPackfileSize &&
-                                 (device - first) % kPackfileSize == 0;
-            std::vector<uint8_t>& group = is_ours ? ours : others;
-            group.insert(group.end(), array + n * 4, array + n * 4 + 4);
-        }
-        const size_t moved = ours.size() / 4;
-        others.insert(others.end(), ours.begin(), ours.end());
-        if (std::equal(others.begin(), others.end(), array)) return;
-        std::memcpy(array, others.data(), others.size());
-        LARECOMP_APP_INFO("[mods] downloadable content was mounted after the mod archives; moved "
-                          "{} of {} archive(s) back to the end", moved, devices);
-        return;
-    }
+namespace mount {
+uint8_t* GuestPointer(uint32_t address) { return mc::modloader::GuestPointer(address); }
+uint32_t AppendedOrigins(std::vector<std::vector<std::string>>& origins) {
+    const std::lock_guard lock(g_appended_origins_mutex);
+    origins = g_appended_origins;
+    return g_appended_archives.load();
 }
+void AcceptOrigin(std::string_view origin) { larecomp::mods::ActiveSession().Accept(origin); }
+void ReportMoved(size_t moved, size_t total) {
+    LARECOMP_APP_INFO("[mods] downloadable content was mounted after the mod archives; moved "
+                      "{} of {} archive(s) back to the end", moved, total);
+}
+}  // namespace mount
 
 void AliasDriverAnimName(uint32_t buffer, size_t capacity) {
     if (capacity == 0) return;
@@ -5918,10 +5936,7 @@ Rpf3ResourceGate PlacementGate() {
         });
 }
 
-void BuildModArchives() {
-    g_mod_archive_ready = false;
-    g_archives_to_mount.clear();
-
+void BuildModArchivesEnabled() {
     const bool enable_models = larecomp::settings::model_mods.Get();
 
     const std::filesystem::path exe_dir = ExeDir();
@@ -5953,8 +5968,21 @@ void BuildModArchives() {
     std::vector<ModEntry> mods, rim_mods, tire_mods;
     std::vector<VehicleMod> car_mods;
     std::vector<RawFile> raw_files;
-    if (enable_models && have_models)
+    if (enable_models && have_models) {
         ScanMods(models_dir, mods, rim_mods, tire_mods, car_mods, raw_files);
+        const auto accept = [](const auto& name) { larecomp::mods::NoteActiveMod(name); };
+        larecomp::mods::AcceptScannedMods(mods, accept);
+        larecomp::mods::AcceptScannedMods(rim_mods, accept);
+        larecomp::mods::AcceptScannedMods(tire_mods, accept);
+        larecomp::mods::AcceptScannedMods(car_mods, accept);
+        larecomp::mods::AcceptScannedMods(raw_files, accept);
+    }
+    if (have_models) {
+        mc::modloader::AcceptPresentModData(models_dir, larecomp::mods::WithoutMods(),
+            [](const auto& name) { larecomp::mods::NoteActiveMod(name); });
+    }
+    if (music::HasSources(exe_dir)) larecomp::mods::NoteActiveSource("custom music");
+    larecomp::mods::ActiveSession().FinishScan();
 
     // <tire>.name beside a tire mod: what the garage calls it.
     for (const ModEntry& tire : tire_mods) {
@@ -5984,9 +6012,14 @@ void BuildModArchives() {
     for (music::GeneratedFile& generated : music::Build(exe_dir, game_root, mod_files)) {
         const std::string key = lower(generated.archive_path);
         size_t copies = 0;
+        std::vector<std::string> origins{"source:custom music"};
         std::erase_if(raw_files, [&](const RawFile& file) {
             if (lower(file.archive_path) != key) return false;
             // Only the first copy went into the rebuilt file.
+            if (copies == 0) {
+                auto source_origins = RawOrigins(file);
+                origins.insert(origins.end(), source_origins.begin(), source_origins.end());
+            }
             if (copies++ > 0) {
                 LARECOMP_APP_ERROR("[mods] {}/files/{}: already shipped by another mod, skipped",
                                    file.mod_name, file.archive_path);
@@ -5994,7 +6027,7 @@ void BuildModArchives() {
             return true;
         });
         raw_files.push_back(RawFile{std::move(generated.archive_path),
-                                    std::move(generated.source), "music"});
+                                    std::move(generated.source), "music", std::move(origins)});
     }
 
     if (mods.empty() && rim_mods.empty() && tire_mods.empty() && car_mods.empty() &&
@@ -6111,6 +6144,7 @@ void BuildModArchives() {
     };
     for (const RawFile& raw_file : raw_files) {
         RawFile file = raw_file;
+        const ModOrigin origin(writer, RawOrigins(file));
         const GateMod gate_mod(file.mod_name);
         boot::Step(file.archive_path);
         std::string key = file.archive_path;
@@ -6215,10 +6249,12 @@ void BuildModArchives() {
                     ++music_current;
                 }
                 destination = &music_writers[music_current];
+                destination->SetOrigins(RawOrigins(file));
                 music_shard_bytes[music_current] += accounted;
             }
             destination->AddFromFile(file.archive_path, file.source, size,
                                      static_cast<uint32_t>(size), 0);
+            if (destination != &writer) destination->SetOrigin({});
             taken_paths.push_back(std::move(key));
             taken_sources.push_back(file.source);
             LARECOMP_APP_INFO("[mods] {}: {} ({} bytes, verbatim)", file.mod_name,
@@ -6509,6 +6545,7 @@ void BuildModArchives() {
     size_t from_cache = 0;
     const auto characters_started = std::chrono::steady_clock::now();
     for (const auto& mod : build_list) {
+        const ModOrigin origin(writer, mod.mod_name);
         boot::Step(mod.asset);
         BuildCacheKey key = build_key;
         bool cacheable = use_cache;
@@ -6736,6 +6773,7 @@ void BuildModArchives() {
                 return;
             }
             g_archives_to_mount.push_back(MusicArchiveName(i));
+            g_archive_origins.push_back(music_writers[i].Origins());
         }
     }
     if (!writer.WriteIfChanged(mod_archive)) {
@@ -6755,6 +6793,7 @@ void BuildModArchives() {
     }
 
     g_archives_to_mount.push_back(kModArchiveName);
+    g_archive_origins.push_back(writer.Origins());
     g_mod_archive_ready = true;
     LARECOMP_APP_INFO("[mods] {} with {} replacement(s) and {} music archive(s), mounted last",
                        kModArchiveName, writer.size(), music_archives);
@@ -6765,6 +6804,15 @@ void BuildModArchives() {
 }
 
 }  // namespace
+
+namespace archive_build {
+void Reset() {
+    g_mod_archive_ready = false;
+    g_archives_to_mount.clear();
+    g_archive_origins.clear();
+}
+void BuildEnabled() { BuildModArchivesEnabled(); }
+}  // namespace archive_build
 
 void Init() {
     // Called from OnPostSetup (through the boot progress overlay) and again
