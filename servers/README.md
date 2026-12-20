@@ -82,4 +82,6 @@ state file is resolved there; the default is the program's own folder, or
 The master and Rate My Ride answer `GET /status` only to loopback clients, handle `SIGTERM` by
 finishing in-flight work, saving and exiting 0, and use systemd socket
 activation when `LISTEN_PID` names the process and `LISTEN_FDS` is at least 1.
+On a clean stop they rewrite their data files from memory and rotate the
+`.bak` copy, so stop the server before editing its files by hand.
 See each program's header comment for its full option list.
