@@ -739,11 +739,11 @@ int main() {
     const bool opened = fresh.Open(data_dir / "rmr.sqlite3", true, &error);
     const bool counted = fresh.Prepare(count, "SELECT COUNT(*) FROM records;", &error) &&
                          count.Step(&rows, &error) && rows;
-    Check(opened && counted && count.ColumnInt(0) == 1,
-          "a fresh connection reads the ride back after the SIGTERM shutdown flush");
+    Check(opened && counted && count.ColumnInt(0) == 2,
+          "a fresh connection reads the rides back after the SIGTERM shutdown flush");
     larecomp::online::SqliteStatement tag;
     bool tag_row = false;
-    Check(fresh.Prepare(tag, "SELECT gamertag FROM records LIMIT 1;", &error) &&
+    Check(fresh.Prepare(tag, "SELECT gamertag FROM records ORDER BY id LIMIT 1;", &error) &&
               tag.Step(&tag_row, &error) && tag_row && tag.ColumnText(0) == "Driver",
           "the shutdown-flushed record keeps its fields");
   }

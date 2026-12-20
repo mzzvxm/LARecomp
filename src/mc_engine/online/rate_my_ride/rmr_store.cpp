@@ -295,6 +295,7 @@ bool Store::Open(std::string* error) {
 #ifdef LARECOMP_RMR_SQLITE
   bool imported = false;
   if (!OpenSqlite(error, &imported)) return false;
+  if (!RestoreOrphanedRecordFiles(error)) return false;
   if (!imported && !RemoveUnreferencedFiles(error)) return false;
 #else
   if (!Load(error) || !RemoveUnreferencedFiles(error)) return false;
@@ -1039,20 +1040,37 @@ bool Store::ImportLegacy(const fs::path& source,
     ok = ReadRecord(rd, r);
     if (ok) records.push_back(std::move(r));
   }
+  std::set<uint32_t> record_ids;
+  for (const auto& record : records) record_ids.insert(record.id);
+  uint32_t skipped_ratings = 0, skipped_ids = 0;
   ok = ok && rd.U32(nrated);
   for (uint32_t i = 0; ok && i < nrated; ++i) {
     uint32_t id = 0, n = 0;
     ok = rd.U32(id) && rd.U32(n);
+    std::vector<std::pair<uint64_t, uint8_t>> parsed;
+    parsed.reserve(n);
     for (uint32_t j = 0; ok && j < n; ++j) {
       uint64_t rater = 0;
       uint8_t value = 0;
       ok = rd.U64(rater) && rd.U8(value);
-      if (ok) ratings[id][rater] = value;
+      if (ok) parsed.emplace_back(rater, value);
     }
+    if (!ok) break;
+    if (!record_ids.count(id)) {
+      skipped_ratings += n;
+      if (n) ++skipped_ids;
+      continue;
+    }
+    for (const auto& [rater, value] : parsed) ratings[id][rater] = value;
   }
   if (!ok || !rd.AtEnd()) {
     if (error) *error = "invalid legacy ride database";
     return false;
+  }
+  if (skipped_ratings || skipped_ids) {
+    std::fprintf(stderr,
+                 "Rate My Ride: skipped %u legacy rating(s) for %u record id(s) with no record during import\n",
+                 skipped_ratings, skipped_ids);
   }
   return CreateSqliteFile(dir_ / "rmr.sqlite3", records, ratings, next_record, next_file,
                           legacy_meta, error);
@@ -1085,9 +1103,41 @@ bool Store::CheckLegacyUnchanged(std::string* error) {
       if (error) {
         *error = std::string("legacy ") + check.name +
                  " differs from what rmr.sqlite3 was imported from; move rmr.sqlite3 aside to "
-                 "import again, or move rmr.db aside to keep the SQLite data";
+                 "import again, or move " + check.name + " aside to keep the SQLite data";
       }
       return false;
+    }
+  }
+  return true;
+}
+
+bool Store::RestoreOrphanedRecordFiles(std::string* error) {
+  if (records_.empty()) return true;
+  std::error_code ec;
+  for (const auto& record : records_) {
+    for (uint32_t i = 0; i < record.file_count && i < kMaxFiles; ++i) {
+      const std::string base = Hex32(record.file_ids[i]);
+      for (const char* ext : {".car", ".jpg"}) {
+        const fs::path active = dir_ / "files" / (base + ext);
+        std::error_code exists_ec;
+        if (fs::exists(active, exists_ec)) continue;
+        const fs::path orphan = dir_ / "files.orphan" / (base + ext);
+        exists_ec.clear();
+        if (!fs::exists(orphan, exists_ec)) continue;
+        fs::create_directories(dir_ / "files", ec);
+        if (ec) {
+          if (error) *error = "cannot create " + (dir_ / "files").string() + ": " + ec.message();
+          return false;
+        }
+        fs::rename(orphan, active, ec);
+        if (ec) {
+          if (error) *error = "cannot restore " + active.string() + " from files.orphan: " + ec.message();
+          return false;
+        }
+        larecomp::online::durable_detail::SyncDirectory(active);
+        std::fprintf(stderr, "Rate My Ride: restored %s from files.orphan for record %s\n",
+                     active.filename().string().c_str(), Hex32(record.id).c_str());
+      }
     }
   }
   return true;
