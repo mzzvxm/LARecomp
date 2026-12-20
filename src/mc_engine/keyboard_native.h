@@ -108,6 +108,7 @@ bool PhoneScreenUp();
 bool MouseDragButtonHeld();
 // Photo mode's Rotate icon, with a spare glyph restored when it is no longer used.
 uint32_t PhotoCameraIcon(uint8_t* base, bool photo);
+uint32_t PhotoZoomIcon();
 
 // The game proper has started (the player's control map has been built: the title and the sign-in steps are behind). Any thread.
 bool GameEntered();
