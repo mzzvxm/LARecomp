@@ -1,7 +1,9 @@
-# Copy next to the relay exe as server.toml. Re-read every few seconds:
-# edits show up in the server browser without restarting the relay.
-# The dashboard key is stored in relay_admin.key beside the executable. Open
-# http://<relay>:<relay port + 1>/?key=<contents of relay_admin.key> to use it.
+# Copy into the relay's data directory (next to the exe, or the --data-dir
+# folder) as server.toml. Re-read every few seconds: edits show up in the
+# server browser without restarting the relay.
+# The dashboard key is stored in relay_admin.key in the data directory. The
+# dashboard and /api/* answer loopback clients only; reach them through an SSH
+# tunnel: http://127.0.0.1:<relay port + 1>/?key=<contents of relay_admin.key>.
 
 # Shown in the server browser (UTF-8).
 name = "Meu Servidor"
@@ -22,9 +24,10 @@ master = ""
 
 # Mods this server plays with, offered to players for download. One
 # sub-folder per mod inside mods_dir (mods/<mod>/..., the same layout as the
-# game's models/<mod>/). The folder sits next to the exe. Folders and files
-# whose names start with '.' are ignored, and programs/scripts (.exe, .dll,
-# .bat, ...) are never served.
+# game's models/<mod>/). A relative path is inside the data directory; an
+# absolute path points at a shared mods folder. Folders and files whose names
+# start with '.' are ignored, and programs/scripts (.exe, .dll, .bat, ...) are
+# never served.
 mods_dir = "mods"
 
 # Mods a player must have, comma-separated, or "*" = every mod in mods_dir.
@@ -34,6 +37,16 @@ mods_required = ""
 # The TCP port players reach the mod downloads on (HTTP), when a tunnel maps
 # it elsewhere. 0 = the relay port + 1.
 public_http_port = 0
+
+# Virtual addresses this relay hands out, as first and last address. Default:
+# 10.0.0.2 to 10.255.255.254. Relays sharing an environment use disjoint
+# ranges; a state file whose next address lies outside the range is refused.
+# vip_range = "10.0.0.2 10.255.255.254"
+
+# On SIGUSR1 or a loopback POST /drain?key=<admin key> the relay stops
+# announcing, keeps serving its peers, and exits 0 once none are left or after
+# this many seconds.
+drain_max_sec = 14400
 
 # Maximum simultaneous HTTP connections from one IP, including downloads.
 # Use 1 to 32. Changes take effect when the relay restarts.
@@ -70,3 +83,7 @@ limit_peer_pps = 5000
 limit_discovery_pps = 50
 # Packets to a player who has not answered the sender.
 limit_unanswered_pps = 200
+
+# Live peers one IP address may hold at once (players behind one NAT or
+# tunnel share an address). 1 to 4096.
+max_peers_per_ip = 128
