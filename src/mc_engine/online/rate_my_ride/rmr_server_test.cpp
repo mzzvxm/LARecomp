@@ -11,6 +11,7 @@
 #endif
 
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
@@ -294,14 +295,28 @@ void CloseInheritedFd(int fd_number) {
 sock_t MakeIpv6Listener(bool* unavailable = nullptr) {
   sock_t s = socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
   if (s == kBad) {
-    if (unavailable) *unavailable = true;
+#if defined(_WIN32)
+    const int error = WSAGetLastError();
+    if (unavailable && (error == WSAEAFNOSUPPORT || error == WSAEADDRNOTAVAIL)) *unavailable = true;
+#else
+    if (unavailable && (errno == EAFNOSUPPORT || errno == EADDRNOTAVAIL)) *unavailable = true;
+#endif
     return kBad;
   }
   sockaddr_in6 a6{};
   a6.sin6_family = AF_INET6;
   a6.sin6_addr.s6_addr[15] = 1;
-  if (bind(s, reinterpret_cast<sockaddr*>(&a6), sizeof(a6)) != 0 || listen(s, 16) != 0) {
-    if (unavailable) *unavailable = true;
+  if (bind(s, reinterpret_cast<sockaddr*>(&a6), sizeof(a6)) != 0) {
+#if defined(_WIN32)
+    const int error = WSAGetLastError();
+    if (unavailable && (error == WSAEAFNOSUPPORT || error == WSAEADDRNOTAVAIL)) *unavailable = true;
+#else
+    if (unavailable && (errno == EAFNOSUPPORT || errno == EADDRNOTAVAIL)) *unavailable = true;
+#endif
+    CloseSock(s);
+    return kBad;
+  }
+  if (listen(s, 16) != 0) {
     CloseSock(s);
     return kBad;
   }
