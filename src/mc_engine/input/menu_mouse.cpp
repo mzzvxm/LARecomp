@@ -29,6 +29,7 @@
 #include "mc_engine/core/logging.h"
 #include "mc_engine/display/ultrawide.h"
 #include "mc_engine/hooks/hooks_internal.h"
+#include "mc_engine/input/adaptive_triggers.h"
 #include "mc_engine/input/input_state.h"
 #include "mc_engine/input/map_mouse.h"
 #include "mc_engine/input/menu_mouse_core.h"
@@ -1906,7 +1907,9 @@ bool MenuMouseCaptureFocus(bool focused) {
         (larecomp::keyboard::GameEntered() && larecomp::keyboard::MenuScreenUp() &&
          std::strcmp(movie, "GARAGEMOVIE") == 0)) &&
         !larecomp::keyboard::PhoneScreenUp() && !MapMouseWantsPointer();
-    return larecomp::mouselook::CaptureFocus(false, true, camera_menu);
+    const bool road = larecomp::keyboard::GameEntered() && larecomp::triggers::IsDriving() &&
+                      !larecomp::keyboard::PhoneScreenUp() && !MapMouseWantsPointer();
+    return larecomp::mouselook::CaptureFocus(false, true, camera_menu || road);
 }
 bool MenuMousePhotoWheelOwns(const uint8_t* base) {
     rex::ui::IUISystem* ui = larecomp::sdk::UI();

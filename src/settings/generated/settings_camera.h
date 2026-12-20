@@ -232,7 +232,7 @@ class CameraSettings final : public rex::SettingOwner {
   // BadassBaboon's Recomp Adjustments: Continuous exponential camera boom smoothing at 60 FPS
   REX_SETTING(bool, smooth_chase_cam, true, "Fix: Smooth chase camera boom interpolation at 60 FPS using continuous-time exponential decay.", rex::kDebugOnly);
 
-  REX_SETTING(bool, cam_freelook_boom, false, "Turn the mouse look inside the gameplay cameras' own update (camBoomCS, 0x82320EA0) instead of "
+  REX_SETTING(bool, cam_freelook_boom, true, "Turn the mouse look inside the gameplay cameras' own update (camBoomCS, 0x82320EA0) instead of "
     "on the finished view matrix: the chase cameras orbit the car's middle at their own distance, "
     "the bumper and cockpit turn in place, and the game's camera collision then keeps the view "
     "out of walls. Off: the old look, which orbits a point guessed 7.5 units along the view line. "
