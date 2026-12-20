@@ -17,7 +17,7 @@ template <typename SetDefault>
 bool ApplyStartupDefaults(SetDefault set_default, BatchMode mode, bool apple = kStartupDefaultsAppleBuild) {
   if (apple && (mode == BatchMode::kNone || mode == BatchMode::kPrecachePipelines)) {
     set_default("mcla_gpu_upscaler", "metalfx");
-    if (mode == BatchMode::kNone) set_default("mcla_gpu_metalfx_mode", "quality");
+    if (mode == BatchMode::kNone) set_default("mcla_gpu_metalfx_mode", "auto");
   }
   if (mode != BatchMode::kNone) {
     // No batch action opens a window, sound device, pad or graphics driver.

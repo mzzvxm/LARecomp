@@ -83,6 +83,7 @@ class PassTiming;
 class ResolveMemory;
 
 class ResolveCache {
+  friend struct ResolveFramebufferFailureTest;
  public:
   static constexpr uint64_t kEvictFrames = 600;
 
@@ -332,6 +333,8 @@ class ResolveCache {
   // scale is made again.
   Product* Activate(const TextureKey& key, plume::RenderFormat format, Scale scale,
                     plume::RenderCommandList* list, std::string* why);
+  bool AllocateProductImages(Product& product, const plume::RenderTextureDesc& desc,
+                             std::string* why);
   plume::RenderFramebuffer* LevelFramebuffer(Product& product, uint32_t level);
   // The copy pass's pipeline for a source and a destination format: the first
   // use takes it from the host precache (host_precache.h), where Initialize

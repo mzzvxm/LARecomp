@@ -53,6 +53,7 @@
 #include "native_gfx/nocp/guest_gpu.h"
 #include "native_gfx/nocp/nocp_driver.h"
 #include "renderer_choice.h"
+#include "renderer_generated_args.h"
 #include "choice_box.h"
 #include "renderer_fallback.h"
 #include "rt_bench.h"
@@ -73,6 +74,8 @@
 #include "metal_compile_counts.h"
 #include "metal_log_contract.h"
 #include "metal_hitch_sampler.h"
+#include "mc_engine/keyboard_native.h"
+#include "view_context.h"
 #endif
 
 #if defined(LARECOMP_GPU_HAS_VULKAN)
@@ -275,7 +278,9 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     }
     // The picture's frame in the window (ASPECT RATIO): "the screen" the scale measures is its 16:9 area.
     const mc::frame::Rect frame = mc::ultrawide::FrameFor(width, height);
-    render_scale_ = ChooseStartRenderScale(frame.w, frame.h);
+    render_scale_ = ChooseStartRenderScale(frame.w, frame.h, [&](Scale wanted) {
+      return device_.AdmitLargeOutput(wanted, width, height);
+    });
     PublishWindowSize(width, height);
     edram_.Initialize(device_, frames_, heap_, render_scale_);
     // mcla_gpu_edram_capture: the detector asks for a RenderDoc capture.
@@ -283,7 +288,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     // mcla_gpu_watch_base: the diagnostic watch, and its capture.
     watch::Configure();
     watch::SetCaptureRequest([this] { capture_.Request(); });
-    ok = passes_.Initialize(device_, frames_, heap_) &&
+    ok = passes_.Initialize(device_, frames_, heap_, edram_) &&
          resolve_memory_.Initialize(device_, frames_, heap_, upload_, guest_memory_, passes_,
                                     textures_, pass_timing_) &&
          resolve_.Initialize(device_, frames_, heap_, guest_memory_, textures_, edram_, passes_,
@@ -541,6 +546,9 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     capture_readback_.Initialize(device_, frames_, pass_timing_);  // capture mode: made on a take's first frame
     // The temporal groundwork's passes: made on first use, never fail the renderer.
     // The upscaler backend (FidelityFX, when the build has it) is probed on a worker thread.
+#if defined(__APPLE__)
+    temporal_.SetMetalAutoRefresh(swap_chain_.native() ? swap_chain_.native()->getRefreshRate() : 0);
+#endif
     temporal_.Initialize(device_, frames_, passes_, pass_timing_, textures_, resolve_,
                          edram_);
     temporal_.SetRrGuidePass(&rr_guides_);  // the upscale runs the guide pass where Ray Reconstruction (or a guide view) wants it
@@ -1545,12 +1553,16 @@ void Renderer::TraceHitch(const GuestHitchTiming& timing, uint32_t slot) {
   const bool guest_hitch = guest_cadence_.Observe(guest);
   const bool render_hitch = render_cadence_.Observe(wall);
 #if defined(LARECOMP_GPU_HAS_METAL)
+  const auto token = frames_.TakeMetalLog(slot);
+  const auto menu = view_context::UseStampedMenu() ? view_context::Current().menu
+                                                    : larecomp::keyboard::CurrentMenuState();
+  metal_frame_log::SetFeedback(token, temporal_.MetalAutoFeedback(
+      guest_frames_ - 1, scene_.last_frame_had_scene() && menu == gbuffer::MenuState::kNone));
   metal_log_contract::RecordFrame(
-      larecomp::settings::mcla_gpu_metal_frame_log.Get(),
+      bool(token),
       [&] {
         const auto total = metal_compile_counts::session.Read();
         const double pacing = events[size_t(hitch::Event::kPace)].ms;
-        const auto token = frames_.TakeMetalLog(slot);
         metal_frame_log::FinishCpu(token, guest_frames_ - 1, wall,
                                    std::max(0.0, wall - idle - wait - pacing), false, total[0],
                                    total[1], total[2]);
@@ -1560,6 +1572,7 @@ void Renderer::TraceHitch(const GuestHitchTiming& timing, uint32_t slot) {
         REXLOG_INFO("[gpu] Metal frame={} shaders={} graphics_pipeline={} compute_pipeline={}",
                     guest_frames_ - 1, total[0], total[1], total[2]);
       });
+  if (MetalFxAutoFpsLimit(0) > 0) temporal_.ProcessMetalAutoFeedback();
 #endif
   if (!guest_hitch && !render_hitch && timing.step_ms <= 50.0) return;
   const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -2352,6 +2365,12 @@ void Renderer::ExecutePresent(PresentSource source) {
   // Frame generation presents FIFO (or immediate by its own setting), whatever mcla_gpu_vsync says.
   const bool vsync = WantsSwapChainVsync();
   const auto refresh_now = std::chrono::steady_clock::now();
+#if defined(__APPLE__)
+  if (refresh_now >= metal_auto_refresh_poll_) {
+    temporal_.SetMetalAutoRefresh(swap_chain_.native() ? swap_chain_.native()->getRefreshRate() : 0);
+    metal_auto_refresh_poll_ = refresh_now + std::chrono::seconds(1);
+  }
+#endif
   if (!vsync) {
     SetPacingRefresh(0);
     pacing_refresh_poll_ = {};
@@ -2879,7 +2898,7 @@ bool Renderer::RecordGeneratedPresent(plume::RenderCommandList* list, uint32_t s
     flicker_probe_.Record(list, present_, guest_presents_ + 1);
   }
   ReleaseGuest();
-  FrameGeneration::GenerateArgs args;
+  FrameGeneration::GenerateArgs args = GeneratedPresentArgs(edram_);
   const bool have_front = present_.front_key(&args.front) && present_.source_ready();
   args.guest_frame = source == PresentSource::kGuest && have_front;
   args.front_width = present_.source_width();
@@ -2913,7 +2932,9 @@ void Renderer::ExecutePresentGenerated(PresentSource source) {
   // when it is a frame behind), the frame is painted into it and the pair is handed over.
   PresentPacingAttempt pacing_attempt(g_guest_presenting, source == PresentSource::kGuest);
   FrameGeneration::Pair pair;
-  if (!fg_.AcquireSlot(swap_chain_.width(), swap_chain_.height(), swap_chain_.format(), &pair)) {
+  if (!fg_.AcquireSlot(swap_chain_.width(), swap_chain_.height(), swap_chain_.format(),
+                       edram_.resolution_scale().Edge(kAssumedScreenWidth),
+                       edram_.resolution_scale().Edge(kAssumedScreenHeight), &pair)) {
     // No free slot in time (the pacer is stalled), or no image: this frame is not shown.
     SubmitFrameWithoutPresent();
     ++skipped_;
@@ -3818,6 +3839,11 @@ void RequestTextureReload() {
 static mc::frame::Rect FrameOfPublishedWindow() {
   const uint64_t size = g_window_size.load(std::memory_order_relaxed);
   return mc::ultrawide::FrameFor(uint32_t(size >> 32), uint32_t(size));
+}
+
+PublishedWindowExtent GetPublishedWindowExtent() {
+  const uint64_t size = g_window_size.load(std::memory_order_relaxed);
+  return {uint32_t(size >> 32), uint32_t(size)};
 }
 
 RenderScaleChoice PreviewRenderScale(double asked, bool fsr, FsrPreset preset) {

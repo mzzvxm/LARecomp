@@ -1,7 +1,9 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace plume {
 struct RenderCommandList;
@@ -19,7 +21,23 @@ using CopyToken = std::shared_ptr<CopyState>;
 
 // The token accompanies the work across the render and present threads. Its
 // callbacks own it until Metal has finished using it.
-Token Begin();
+struct FeedbackInfo {
+  uint64_t frame = 0;
+  uint64_t epoch = 0;
+  std::array<uint32_t, 6> key{};
+  uint32_t mode = 0;
+  bool gameplay = false;
+  double submitted_seconds = 0;
+};
+struct FeedbackSample {
+  FeedbackInfo info;
+  double gpu_ms;
+};
+
+// Feedback is separate from the optional CSV and does not need a presented callback.
+Token Begin(bool csv = true, bool feedback = false);
+void SetFeedback(const Token& frame, const FeedbackInfo& info);
+std::vector<FeedbackSample> TakeFeedback();
 void Command(const Token& frame, plume::RenderCommandList* list);
 void Close(const Token& frame);
 // Creation counts are cumulative session snapshots; the CSV sink turns them

@@ -318,7 +318,7 @@ HostImage* UpscalerMasks::Target(Layer layer, uint32_t width, uint32_t height, u
   LayerState& l = layers_[size_t(layer)];
   const char* name =
       layer == Layer::kReactive ? "reactive mask coverage" : "transparency mask coverage";
-  if (!passes_->EnsureImage(l.coverage, width, height, kCoverageFormat, name,
+  if (!passes_->EnsureOutputImage(output_fallback::Kind::kUpscaler, l.coverage, width, height, kCoverageFormat, name,
                             plume::RenderTextureFlag::RENDER_TARGET, samples)) {
     ++stats_.image_failures;
     DropFramebuffer(l);
@@ -366,6 +366,7 @@ plume::RenderFramebuffer* UpscalerMasks::DepthFramebuffer(Layer layer,
   DropFramebuffer(l);
   l.depth_framebuffer = passes_->CreateFramebuffer(color, depth, "upscaler mask framebuffer");
   if (!l.depth_framebuffer) {
+    passes_->RecordOutputFailure(output_fallback::Kind::kFramebuffer);
     ++stats_.image_failures;
     return nullptr;
   }
@@ -419,6 +420,12 @@ bool UpscalerMasks::PreparePair() {
   return bool(pipeline_pair_);
 }
 
+bool UpscalerMasks::EnsureResolvedMask(size_t layer, uint32_t width, uint32_t height) {
+  constexpr const char* names[] = {"reactive mask", "transparency mask"};
+  return passes_->EnsureOutputImage(output_fallback::Kind::kUpscaler, layers_[layer].mask,
+                                    width, height, MaskFormat(), names[layer]);
+}
+
 bool UpscalerMasks::Resolve(plume::RenderCommandList* list, uint32_t render_width,
                             uint32_t render_height, bool lean, bool verify) {
   using upscaler_mask_plan::ResolveSource;
@@ -459,7 +466,7 @@ bool UpscalerMasks::Resolve(plume::RenderCommandList* list, uint32_t render_widt
     if (l.mask.width != render_width || l.mask.height != render_height) {
       pair_targets_.Release(*passes_);
     }
-    if (!passes_->EnsureImage(l.mask, render_width, render_height, MaskFormat(), names[i])) {
+    if (!EnsureResolvedMask(i, render_width, render_height)) {
       ++stats_.image_failures;
       continue;
     }

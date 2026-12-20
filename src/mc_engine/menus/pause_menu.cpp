@@ -2435,6 +2435,14 @@ class PauseRuleEnv final : public expr::Env {
             const auto size = path == "display.primary.size" ? mcla::display::DesktopSize() : mcla::display::OutputSize();
             return size.empty() ? Value{} : Value::String(mcla::display::SizeLabel(size));
         }
+#if defined(LARECOMP_HAS_GPU) && defined(__APPLE__)
+        if (path == "live.render_output_size") {
+            const auto scale = mcla::gpu::GetRenderScaleStatus().running;
+            if (scale.none()) return Value{};
+            return Value::String(std::to_string(scale.Edge(mcla::gpu::kAssumedScreenWidth)) + "X" +
+                                 std::to_string(scale.Edge(mcla::gpu::kAssumedScreenHeight)));
+        }
+#endif
         if (path == "install.portuguese_text") return Value::Bool(PortugueseAvailable());
 #if defined(LARECOMP_HAS_GPU)
         namespace gpu = mcla::gpu;

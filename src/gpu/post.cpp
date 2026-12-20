@@ -295,6 +295,13 @@ bool PostAa::PipelinesReady(Mode mode) {
   return false;
 }
 
+bool PostAa::EnsureAaImages(Mode mode, uint32_t width, uint32_t height) {
+  return passes_->EnsureOutputImage(output_fallback::Kind::kTarget, copy_, width, height, kColorFormat, "aa copy") &&
+         (mode != Mode::kSmaa ||
+          (passes_->EnsureOutputImage(output_fallback::Kind::kTarget, edges_, width, height, kEdgesFormat, "aa smaa edges") &&
+           passes_->EnsureOutputImage(output_fallback::Kind::kTarget, weights_, width, height, kColorFormat, "aa smaa weights")));
+}
+
 bool PostAa::Apply(plume::RenderCommandList* list, uint32_t slot, Mode mode,
                    EdramTargets::Target& target, uint32_t width, uint32_t height) {
   if (mode == Mode::kOff || !list) {
@@ -330,15 +337,11 @@ bool PostAa::Apply(plume::RenderCommandList* list, uint32_t slot, Mode mode,
   }
   uint32_t sample_slot = kInvalidBindlessSlot;
   uint32_t stencil_slot = kInvalidBindlessSlot;
-  if (!edram_->SampleSlots(target, &sample_slot, &stencil_slot) ||
-      !passes_->EnsureImage(copy_, w, h, kColorFormat, "aa copy")) {
+  if (!edram_->SampleSlots(target, &sample_slot, &stencil_slot) || !EnsureAaImages(mode, w, h)) {
     ++stats_.failed;
     return false;
   }
-  if (mode == Mode::kSmaa &&
-      (!passes_->EnsureImage(edges_, w, h, kEdgesFormat, "aa smaa edges") ||
-       !passes_->EnsureImage(weights_, w, h, kColorFormat, "aa smaa weights") ||
-       (!lookups_ready_ && !UploadLookups(list, slot)))) {
+  if (mode == Mode::kSmaa && !lookups_ready_ && !UploadLookups(list, slot)) {
     ++stats_.failed;
     return false;
   }
