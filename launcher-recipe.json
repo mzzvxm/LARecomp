@@ -4,7 +4,7 @@
   "min_reader": 1,
   "min_launcher": "1.345.900",
   "sdk": {
-    "commit": "de5ca969f57d321a11420fc9faa22637e19bafdd",
+    "commit": "c2cbcf64f31a21aee0131b23225c3d9ef8f3aeb8",
     "prebuilt": { "options": ["REXGLUE_ENABLE_TRACY=OFF"] }
   },
   "toolchain": { "cmake": ">=3.25", "clang": ">=23.1.7", "ninja": ">=1.11", "cxx": 23, "sdk": "0.15" },
