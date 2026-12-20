@@ -157,6 +157,29 @@ larecomp_servers_target(larecomp_tournament_awards_test
     "${LARECOMP_ONLINE_DIR}/leaderboards/lb_protocol.cpp"
     "${LARECOMP_ONLINE_DIR}/leaderboards/lb_store.cpp"
 )
+larecomp_servers_target(larecomp_online_tool_identity_test
+    "${LARECOMP_ONLINE_DIR}/online_tool/identity_commands_test.cpp"
+    "${LARECOMP_ONLINE_DIR}/online_tool/identity_commands.cpp"
+    "${LARECOMP_ONLINE_DIR}/online_tool/game_guard.cpp"
+    "${LARECOMP_ONLINE_DIR}/online_tool/profile_ref.cpp"
+    "${LARECOMP_ONLINE_DIR}/online_tool/online_tool.cpp"
+    "${LARECOMP_ONLINE_DIR}/online_tool/online_tool_remote.cpp"
+    "${LARECOMP_ONLINE_DIR}/server_browser/browser_query.cpp"
+    "${LARECOMP_ONLINE_DIR}/relay_info.cpp"
+    "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_net.cpp"
+    "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_protocol.cpp"
+    "${LARECOMP_ONLINE_DIR}/leaderboards/lb_protocol.cpp"
+    "${LARECOMP_ONLINE_DIR}/tournament_schedule.cpp"
+    "${LARECOMP_ONLINE_DIR}/identity/identity_core.cpp"
+    "${LARECOMP_ONLINE_DIR}/identity/identity_net.cpp"
+    "${LARECOMP_ONLINE_DIR}/identity/identity_rename.cpp"
+    "${LARECOMP_ONLINE_DIR}/master_server/identity_registry.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../src/profile/larecomp_profile_store.cpp"
+    "${LARECOMP_MONOCYPHER}"
+)
+if(WIN32)
+  target_link_libraries(larecomp_online_tool_identity_test PRIVATE shell32 crypt32)
+endif()
 
 enable_testing()
 foreach(test_target
@@ -168,6 +191,7 @@ foreach(test_target
     larecomp_lb_store_limits_test
     larecomp_master_server_test
     larecomp_online_server_compat_test
+    larecomp_online_tool_identity_test
     larecomp_relay_http_test
     larecomp_relay_privacy_test
     larecomp_relay_state_test

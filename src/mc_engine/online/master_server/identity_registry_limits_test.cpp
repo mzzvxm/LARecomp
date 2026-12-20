@@ -17,14 +17,14 @@ namespace id = larecomp::identity;
 namespace fs = std::filesystem;
 
 static std::string Claim(id::Registry& registry, const id::KeyPair& key, const std::string& nick,
-                         const std::string& salt) {
+                         const std::string& salt, const std::string& peer = "127.0.0.1") {
     const int64_t now = id::NowUnix();
     const std::string pub = id::ToHex(key.pub, 32);
     uint8_t sig[64];
     id::Sign(sig, key, id::RequestMessage("claim", nick, pub, now, salt, ""));
     return registry.Handle("op=claim\nnick=" + nick + "\npubkey=" + pub + "\ntime=" +
                                std::to_string(now) + "\nsalt=" + salt + "\nsig=" +
-                               id::ToHex(sig, sizeof(sig)) + "\n", "127.0.0.1");
+                               id::ToHex(sig, sizeof(sig)) + "\n", peer);
 }
 
 int main() {
@@ -33,6 +33,13 @@ int main() {
     auto check = [&](bool ok, const char* name) {
         if (!ok) { std::printf("FAIL: %s\n", name); ++failures; }
     };
+    {
+        const id::RegistryConfig defaults;
+        check(defaults.registrations_per_ip_per_day == 10 &&
+                  defaults.requests_per_ip_per_minute > 30 &&
+                  defaults.registrations_per_day > 0,
+              "default registration limits allow a carrier address with a global cap");
+    }
     id::TicketBody body{};
     std::puts("checking ticket and display");
     std::memset(body.pubkey, 0xa5, sizeof(body.pubkey));
@@ -124,6 +131,60 @@ int main() {
     fs::remove(backup_path);
     fs::rename(saved_backup, backup_path);
 #endif
+    {
+        const fs::path limited_dir = dir / "limit-ip";
+        fs::create_directories(limited_dir);
+        id::RegistryConfig limited = config;
+        limited.dir = limited_dir.string() + "/";
+        limited.registrations_per_ip_per_day = 2;
+        limited.registrations_per_day = 100;
+        limited.requests_per_ip_per_minute = 100;
+        id::Registry limited_registry;
+        check(limited_registry.Open(limited, &error), "open registry with a per-IP registration flag");
+        check(Claim(limited_registry, visitor, "Alpha", "0123456789ABCDE2").find("status=ok\n") != std::string::npos,
+              "first new nick registers under the per-IP limit");
+        check(Claim(limited_registry, owner, "Beta", "0123456789ABCDE3").find("status=ok\n") != std::string::npos,
+              "second new nick registers under the per-IP limit");
+        check(Claim(limited_registry, owner, "Gamma", "0123456789ABCDE4").find("status=rate_limited\n") !=
+                  std::string::npos,
+              "third new nick from one IP is rate limited by the flag");
+    }
+    {
+        const fs::path cap_dir = dir / "limit-global";
+        fs::create_directories(cap_dir);
+        id::RegistryConfig capped = config;
+        capped.dir = cap_dir.string() + "/";
+        capped.registrations_per_ip_per_day = 10;
+        capped.registrations_per_day = 2;
+        capped.requests_per_ip_per_minute = 100;
+        id::Registry capped_registry;
+        check(capped_registry.Open(capped, &error), "open registry with a global daily cap");
+        check(Claim(capped_registry, owner, "One", "0123456789ABCDE5", "10.0.0.1").find("status=ok\n") !=
+                  std::string::npos,
+              "first global registration succeeds");
+        check(Claim(capped_registry, visitor, "Two", "0123456789ABCDE6", "10.0.0.2").find("status=ok\n") !=
+                  std::string::npos,
+              "second global registration succeeds");
+        check(Claim(capped_registry, owner, "Three", "0123456789ABCDE7", "10.0.0.3").find("status=rate_limited\n") !=
+                  std::string::npos,
+              "third global registration is stopped by the daily cap");
+    }
+    {
+        const fs::path rate_dir = dir / "limit-requests";
+        fs::create_directories(rate_dir);
+        id::RegistryConfig limited = config;
+        limited.dir = rate_dir.string() + "/";
+        limited.registrations_per_ip_per_day = 10;
+        limited.registrations_per_day = 100;
+        limited.requests_per_ip_per_minute = 2;
+        id::Registry rate_registry;
+        check(rate_registry.Open(limited, &error), "open registry with a request rate flag");
+        check(Claim(rate_registry, owner, "ReqOne", "0123456789ABCDE8").find("status=ok\n") != std::string::npos &&
+                  Claim(rate_registry, owner, "ReqTwo", "0123456789ABCDE9").find("status=ok\n") != std::string::npos &&
+                  Claim(rate_registry, owner, "ReqThree", "0123456789ABCDEA").find("status=rate_limited\n") !=
+                      std::string::npos,
+              "the per-minute request flag limits after its count");
+    }
     fs::remove_all(dir);
     std::printf("identity registry limits: %d failure(s)\n", failures);
     return failures ? 1 : 0;

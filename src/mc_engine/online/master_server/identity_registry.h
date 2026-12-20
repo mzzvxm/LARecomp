@@ -27,6 +27,12 @@ struct RegistryConfig {
     int64_t transfer_hold_sec = 7 * 24 * 3600;    // recovery code -> new key, cancelable
     int64_t expire_sec = 90 * 24 * 3600;          // unused this long = free again
     bool log_full_addresses = false;
+    // Abuse limits; larger defaults for players behind one carrier address.
+    int requests_per_ip_per_minute = 120;
+    int recover_per_ip_per_hour = 20;
+    int recover_per_nick_per_hour = 5;
+    int registrations_per_ip_per_day = 10;
+    int registrations_per_day = 1000;             // global daily cap; <= 0 disables
 };
 
 class Registry {
@@ -90,6 +96,7 @@ public:
     std::unordered_map<std::string, std::pair<int64_t, int>> recover_ip_rate_;
     std::unordered_map<std::string, std::pair<int64_t, int>> recover_nick_rate_;
     std::unordered_map<std::string, std::pair<int64_t, int>> register_ip_rate_;
+    std::unordered_map<std::string, std::pair<int64_t, int>> register_day_rate_;
 };
 
 }  // namespace larecomp::identity

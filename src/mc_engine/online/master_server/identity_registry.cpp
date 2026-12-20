@@ -21,12 +21,6 @@ constexpr const char* kKeyFile = "identity_master.key";
 constexpr const char* kDbFile = "identity_db.txt";
 constexpr const char* kDbHeader = "# larecomp nick registry v1";
 
-// Per caller IP: requests per minute of any kind, then recovery attempts.
-constexpr int kRequestsPerIpPerMinute = 30;
-constexpr int kRecoverPerIpPerHour = 10;
-constexpr int kRecoverPerNickPerHour = 5;
-constexpr int kRegistrationsPerIpPerDay = 3;
-
 std::string Field(const std::map<std::string, std::string>& f, const char* k) {
     auto it = f.find(k);
     return it == f.end() ? std::string() : it->second;
@@ -401,7 +395,7 @@ std::string Registry::Handle(const std::string& body, const std::string& peer_ip
     ParseFields(body, f);
     const int64_t now = NowUnix();
     std::lock_guard<std::mutex> lk(mtx_);
-    if (RateLimited(ip_rate_, peer_ip, 60, kRequestsPerIpPerMinute, now))
+    if (RateLimited(ip_rate_, peer_ip, 60, config_.requests_per_ip_per_minute, now))
         return Reply({{"status", "rate_limited"}});
     const std::string op = Field(f, "op");
     if (op == "claim") return Claim(f, now, peer_ip);
@@ -420,7 +414,10 @@ std::string Registry::Claim(const std::map<std::string, std::string>& f, int64_t
 
     if (it == db_.end() || (Expired(it->second, now) && std::memcmp(it->second.pub, pub, 32) != 0)) {
         // Squatting guard: few new nicks per caller IP per day.
-        if (RateLimited(register_ip_rate_, peer_ip, 86400, kRegistrationsPerIpPerDay, now))
+        if (RateLimited(register_ip_rate_, peer_ip, 86400, config_.registrations_per_ip_per_day, now))
+            return Reply({{"status", "rate_limited"}});
+        if (config_.registrations_per_day > 0 &&
+            RateLimited(register_day_rate_, "all", 86400, config_.registrations_per_day, now))
             return Reply({{"status", "rate_limited"}});
         if (it != db_.end())
             std::printf("identity: \"%s\" expired (unused %lld days), now \"%s\"\n",
@@ -486,8 +483,8 @@ std::string Registry::Recover(const std::map<std::string, std::string>& f, int64
     if (std::string err = Authenticate(f, "recover", CanonicalCode(code), now, nick, pub); !err.empty())
         return err;
     const std::string norm = NormalizeNick(nick);
-    if (RateLimited(recover_ip_rate_, peer_ip, 3600, kRecoverPerIpPerHour, now) ||
-        RateLimited(recover_nick_rate_, norm, 3600, kRecoverPerNickPerHour, now))
+    if (RateLimited(recover_ip_rate_, peer_ip, 3600, config_.recover_per_ip_per_hour, now) ||
+        RateLimited(recover_nick_rate_, norm, 3600, config_.recover_per_nick_per_hour, now))
         return Reply({{"status", "rate_limited"}});
     auto it = db_.find(norm);
     if (it == db_.end()) return Reply({{"status", "unknown_nick"}});
