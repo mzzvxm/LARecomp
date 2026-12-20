@@ -145,7 +145,8 @@ bool ReadMessage(socket_t s, std::string& head, std::vector<uint8_t>& body, size
       deadline && body_total_ms > 0 ? http::Clock::now() + std::chrono::milliseconds(body_total_ms)
                                     : http::Clock::time_point::max();
   auto body_receive = [&](char* out, int size) -> int {
-    if (!deadline || body_idle_ms <= 0) return recv(s, out, size, 0);
+    if (!deadline) return recv(s, out, size, 0);
+    if (body_idle_ms <= 0) return http::Receive(s, out, size, *deadline);
     const auto idle_deadline = http::Clock::now() + std::chrono::milliseconds(body_idle_ms);
     return http::Receive(s, out, size, std::min(idle_deadline, body_total_deadline));
   };
@@ -333,7 +334,9 @@ bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>&
       http::Send(cs, reinterpret_cast<const char*>(resp.body.data()), resp.body.size(), write_deadline);
     return false;
   }, per_ip, std::chrono::milliseconds(read_timeout_ms), std::chrono::milliseconds(200),
-     std::chrono::seconds(1), true);
+     std::chrono::seconds(1), true,
+     std::chrono::milliseconds(kServerBodyIdleTimeoutMs),
+     std::chrono::milliseconds(kServerBodyTotalTimeoutMs), kMaxRequestBytes);
   while (!stop.load()) {
     fd_set rd;
     FD_ZERO(&rd);

@@ -3,8 +3,10 @@
 #include <chrono>
 #include <algorithm>
 #include <cerrno>
+#include <cctype>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdlib>
 #include <deque>
 #include <functional>
 #include <map>
@@ -192,10 +194,16 @@ class Connections {
                        std::chrono::milliseconds read_timeout = std::chrono::seconds(10),
                        std::chrono::milliseconds reject_timeout = std::chrono::milliseconds(200),
                        std::chrono::milliseconds queue_timeout = std::chrono::seconds(1),
-                       bool preread_headers = false)
+                       bool preread_headers = false,
+                       std::chrono::milliseconds body_idle_timeout = std::chrono::milliseconds(0),
+                       std::chrono::milliseconds body_total_timeout = std::chrono::milliseconds(0),
+                       size_t max_body_bytes = 1024 * 1024)
       : handler_(std::move(handler)), per_ip_(per_ip), read_timeout_(read_timeout),
         reject_timeout_(reject_timeout), queue_timeout_(queue_timeout),
-        preread_headers_(preread_headers) {
+        preread_headers_(preread_headers),
+        body_idle_timeout_(body_idle_timeout.count() > 0 ? body_idle_timeout : read_timeout),
+        body_total_timeout_(body_total_timeout.count() > 0 ? body_total_timeout : read_timeout),
+        max_body_bytes_(max_body_bytes) {
     for (size_t i = 0; i < kWorkers; ++i) workers_.emplace_back([this] { Work(); });
     for (size_t i = 0; i < 4; ++i) reject_workers_.emplace_back([this] { DrainRejected(); });
     reaper_ = std::thread([this] { Reap(); });
@@ -349,6 +357,10 @@ class Connections {
     Item item;
     std::string buffer;
     Deadline deadline;
+    Deadline total_deadline = (Clock::time_point::max)();
+    size_t body_start = 0;
+    size_t body_want = 0;
+    bool reading_body = false;
   };
 
   static void SendBadRequest(Socket s) {
@@ -356,7 +368,29 @@ class Connections {
         "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     Send(s, reply, sizeof(reply) - 1, Clock::now() + std::chrono::milliseconds(500));
     ShutdownWrite(s);
+    char discard[4096];
+    const Deadline until = Clock::now() + std::chrono::milliseconds(200);
+    while (Ready(s, false, until)) {
+      const int n = recv(s, discard, sizeof(discard), 0);
+      if (n <= 0) break;
+    }
     Close(s);
+  }
+
+  static bool ParseContentLength(const std::string& head, size_t max_body, size_t* want,
+                                 bool* has_length) {
+    std::string lower;
+    lower.reserve(head.size());
+    for (const char c : head)
+      lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    const size_t at = lower.find("\r\ncontent-length:");
+    *has_length = at != std::string::npos;
+    *want = 0;
+    if (!*has_length) return true;
+    const unsigned long long parsed = std::strtoull(lower.c_str() + at + 17, nullptr, 10);
+    if (parsed > max_body) return false;
+    *want = static_cast<size_t>(parsed);
+    return true;
   }
 
   void FinishHeader(Item item) {
@@ -424,34 +458,82 @@ class Connections {
           ++i;
           continue;
         }
-        bool header_done = false;
         bool failed = false;
-        char chunk[4096];
-        for (;;) {
-          const int n = recv(active[i].item.socket, chunk, sizeof(chunk), 0);
-          if (n > 0) {
-            active[i].buffer.append(chunk, static_cast<size_t>(n));
-            const size_t header_end = active[i].buffer.find("\r\n\r\n");
-            if (header_end != std::string::npos) {
-              if (header_end + 4 > kMaxHeaderBytes)
-                failed = true;
-              else
-                header_done = true;
+        bool complete = false;
+        char chunk[8192];
+        if (active[i].reading_body) {
+          for (;;) {
+            const int n = recv(active[i].item.socket, chunk, sizeof(chunk), 0);
+            if (n > 0) {
+              active[i].buffer.append(chunk, static_cast<size_t>(n));
+              if (active[i].buffer.size() - active[i].body_start >= active[i].body_want) {
+                complete = true;
+                break;
+              }
+              const auto now = Clock::now();
+              const Deadline idle = now + body_idle_timeout_;
+              active[i].deadline = (std::min)(idle, active[i].total_deadline);
+            } else if (n == 0) {
+              failed = true;
               break;
-            }
-            if (active[i].buffer.size() > kMaxHeaderBytes) {
+            } else {
+              const int error = LastSocketError();
+              if (InterruptedError(error)) continue;
+              if (WouldBlockError(error)) break;
               failed = true;
               break;
             }
-          } else if (n == 0) {
-            failed = true;
-            break;
-          } else {
-            const int error = LastSocketError();
-            if (InterruptedError(error)) continue;
-            if (WouldBlockError(error)) break;
-            failed = true;
-            break;
+          }
+        } else {
+          for (;;) {
+            const int n = recv(active[i].item.socket, chunk, sizeof(chunk), 0);
+            if (n > 0) {
+              active[i].buffer.append(chunk, static_cast<size_t>(n));
+              const size_t header_end = active[i].buffer.find("\r\n\r\n");
+              if (header_end != std::string::npos) {
+                if (header_end + 4 > kMaxHeaderBytes) {
+                  failed = true;
+                  break;
+                }
+                size_t want = 0;
+                bool has_length = false;
+                if (!ParseContentLength(active[i].buffer.substr(0, header_end), max_body_bytes_, &want,
+                                        &has_length)) {
+                  failed = true;
+                  break;
+                }
+                const size_t body_start = header_end + 4;
+                if (!has_length) {
+                  if (active[i].buffer.size() != body_start) failed = true;
+                  else complete = true;
+                  break;
+                }
+                if (active[i].buffer.size() - body_start >= want) {
+                  complete = true;
+                  break;
+                }
+                active[i].reading_body = true;
+                active[i].body_start = body_start;
+                active[i].body_want = want;
+                const auto now = Clock::now();
+                active[i].total_deadline = now + body_total_timeout_;
+                active[i].deadline = (std::min)(now + body_idle_timeout_, active[i].total_deadline);
+                break;
+              }
+              if (active[i].buffer.size() > kMaxHeaderBytes) {
+                failed = true;
+                break;
+              }
+            } else if (n == 0) {
+              failed = true;
+              break;
+            } else {
+              const int error = LastSocketError();
+              if (InterruptedError(error)) continue;
+              if (WouldBlockError(error)) break;
+              failed = true;
+              break;
+            }
           }
         }
         if (failed) {
@@ -461,7 +543,7 @@ class Connections {
           SendBadRequest(item.socket);
           continue;
         }
-        if (header_done) {
+        if (complete) {
           Item item = std::move(active[i].item);
           item.lease->preread = std::move(active[i].buffer);
           item.queued = Clock::now();
@@ -503,6 +585,9 @@ class Connections {
   std::chrono::milliseconds reject_timeout_;
   std::chrono::milliseconds queue_timeout_;
   bool preread_headers_ = false;
+  std::chrono::milliseconds body_idle_timeout_;
+  std::chrono::milliseconds body_total_timeout_;
+  size_t max_body_bytes_ = 1024 * 1024;
   std::mutex header_mutex_;
   std::condition_variable header_cv_;
   std::deque<Item> header_queue_;

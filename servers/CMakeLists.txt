@@ -11,6 +11,8 @@ endif()
 
 set(LARECOMP_SERVER_VERSION "unknown" CACHE STRING
     "Version string compiled into the servers (for example the git commit)")
+set(LARECOMP_TEST_SERVER_VERSION "${LARECOMP_SERVER_VERSION}" CACHE STRING
+    "Version string the server host tests expect in /status")
 
 find_package(Threads QUIET)
 
@@ -23,8 +25,11 @@ set_source_files_properties("${LARECOMP_MONOCYPHER}" PROPERTIES LANGUAGE CXX)
 function(larecomp_servers_target name)
   add_executable(${name} ${ARGN})
   target_compile_definitions(${name} PRIVATE
-      LARECOMP_SERVER_VERSION="${LARECOMP_SERVER_VERSION}"
-      LARECOMP_TEST_SERVER_VERSION="${LARECOMP_SERVER_VERSION}")
+      LARECOMP_SERVER_VERSION="${LARECOMP_SERVER_VERSION}")
+  if(name MATCHES "_test$")
+    target_compile_definitions(${name} PRIVATE
+        LARECOMP_TEST_SERVER_VERSION="${LARECOMP_TEST_SERVER_VERSION}")
+  endif()
   if(Threads_FOUND)
     target_link_libraries(${name} PRIVATE Threads::Threads)
   endif()
