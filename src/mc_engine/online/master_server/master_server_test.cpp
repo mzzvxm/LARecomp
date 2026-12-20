@@ -487,6 +487,34 @@ int main() {
   const Reply status_after_claim = HttpCall(port, "GET", "/status");
   Check(status_after_claim.body.find("\"nicks\":1") != std::string::npos,
         "/status reports the registered nick count");
+  {
+    socket_t oversize = OpenTcp(port);
+    const std::string head = "POST " + std::string(id::kMasterPath) +
+                             " HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4097\r\n\r\n";
+    const bool sent = oversize != kBad && SendAll(oversize, head);
+    const Reply reply = sent ? [&] {
+      Reply r;
+      std::string raw;
+      const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+      while (std::chrono::steady_clock::now() < deadline) {
+        fd_set rd;
+        FD_ZERO(&rd);
+        FD_SET(oversize, &rd);
+        timeval tv{0, 100000};
+        if (select(static_cast<int>(oversize) + 1, &rd, nullptr, nullptr, &tv) <= 0) continue;
+        char buf[512];
+        const int n = recv(oversize, buf, sizeof(buf), 0);
+        if (n <= 0) break;
+        raw.append(buf, static_cast<size_t>(n));
+        if (raw.find("\r\n\r\n") != std::string::npos) break;
+      }
+      const size_t sp = raw.find(' ');
+      if (sp != std::string::npos) { r.status = std::atoi(raw.c_str() + sp + 1); r.ok = r.status > 0; }
+      return r;
+    }() : Reply{};
+    Check(sent && reply.status == 400, "master rejects a body above its identity request cap");
+    if (oversize != kBad) CloseSock(oversize);
+  }
   const Reply status_second_loopback = HttpCall(port, "GET", "/status", {}, 0x7f000002);
   Check(status_second_loopback.status == 200 &&
             status_second_loopback.body.find("\"service\":\"master\"") != std::string::npos,

@@ -79,6 +79,8 @@ out/servers/larecomp_relay_state_test
 The master server and Rate My Ride accept `--data-dir DIR` (every data, key and
 state file is resolved there; the default is the program's own folder, or
 `rmr_data` next to it for Rate My Ride) and `--bind <ip>` (or `LARECOMP_BIND`).
+Request bodies are bounded per protocol, with a shared 64 MiB buffered-body
+budget by default (`--http-body-budget <bytes>`).
 The master and Rate My Ride answer `GET /status` only to loopback clients, handle `SIGTERM` by
 finishing in-flight work, saving and exiting 0, and use systemd socket
 activation when `LISTEN_PID` names the process and `LISTEN_FDS` is at least 1.

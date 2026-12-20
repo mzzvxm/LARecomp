@@ -37,6 +37,8 @@ inline constexpr uint32_t kGamertagMax = 15;
 inline constexpr uint32_t kMaxCarBytes = 0x2000;
 inline constexpr uint32_t kMaxPhotoBytes = 204799;
 inline constexpr uint32_t kMaxRequestBytes = 1024 * 1024;
+// Largest legitimate server request body: vehicle config, two photos and codec framing.
+inline constexpr uint32_t kMaxServerRequestBytes = kMaxCarBytes + 2 * kMaxPhotoBytes + 1024;
 
 // Record and file ids handed to the game carry 'R' in the top byte, so the
 // DownloadFile hook can tell our ids from the other rlUpload tables' ids.

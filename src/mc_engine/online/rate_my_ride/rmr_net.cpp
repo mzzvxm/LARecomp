@@ -295,7 +295,8 @@ PostResult Post(const std::string& host, uint16_t port, const std::string& path,
 namespace {
 
 bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>& stop,
-                   size_t per_ip, int read_timeout_ms) {
+                   size_t per_ip, int read_timeout_ms, size_t max_body_bytes,
+                   size_t body_budget_bytes) {
   namespace http = larecomp::online::http;
   http::Connections connections([&](socket_t cs, uint32_t, http::Deadline deadline,
                                     const http::Connections::Lease& lease) {
@@ -338,7 +339,7 @@ bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>&
   }, per_ip, std::chrono::milliseconds(read_timeout_ms), std::chrono::milliseconds(200),
      std::chrono::seconds(1), true,
      std::chrono::milliseconds(kServerBodyIdleTimeoutMs),
-     std::chrono::milliseconds(kServerBodyTotalTimeoutMs), kMaxRequestBytes);
+     std::chrono::milliseconds(kServerBodyTotalTimeoutMs), max_body_bytes, body_budget_bytes);
   while (!stop.load()) {
     fd_set rd;
     FD_ZERO(&rd);
@@ -359,7 +360,8 @@ bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>&
 }  // namespace
 
 bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
-           std::string* error, uint32_t bind_ipv4, size_t per_ip, int read_timeout_ms) {
+           std::string* error, uint32_t bind_ipv4, size_t per_ip, int read_timeout_ms,
+           size_t max_body_bytes, size_t body_budget_bytes) {
   if (!EnsureStartup()) {
     if (error) *error = "socket startup failed";
     return false;
@@ -386,12 +388,14 @@ bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
     CloseSocket(ls);
     return false;
   }
-  return ServeListener(ls, handler, stop, per_ip, read_timeout_ms);
+  return ServeListener(ls, handler, stop, per_ip, read_timeout_ms, max_body_bytes,
+                       body_budget_bytes);
 }
 
 bool ServeOnSocket(std::intptr_t listener, const Handler& handler,
                    const std::atomic<bool>& stop, std::string* error,
-                   size_t per_ip, int read_timeout_ms) {
+                   size_t per_ip, int read_timeout_ms, size_t max_body_bytes,
+                   size_t body_budget_bytes) {
   if (!EnsureStartup()) {
     if (error) *error = "socket startup failed";
     return false;
@@ -407,7 +411,8 @@ bool ServeOnSocket(std::intptr_t listener, const Handler& handler,
     CloseSocket(ls);
     return false;
   }
-  return ServeListener(ls, handler, stop, per_ip, read_timeout_ms);
+  return ServeListener(ls, handler, stop, per_ip, read_timeout_ms, max_body_bytes,
+                       body_budget_bytes);
 }
 
 }  // namespace rmr::net

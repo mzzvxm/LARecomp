@@ -99,6 +99,28 @@ bool SendAll(sock_t s, const std::string& data) {
   return true;
 }
 
+std::string ReadTcp(sock_t s, int seconds) {
+  std::string raw;
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+  while (raw.find("\r\n\r\n") == std::string::npos) {
+    const auto remaining = std::chrono::duration_cast<std::chrono::microseconds>(
+        deadline - std::chrono::steady_clock::now());
+    if (remaining.count() <= 0) break;
+    fd_set rd;
+    FD_ZERO(&rd);
+    FD_SET(s, &rd);
+    timeval tv{};
+    tv.tv_sec = static_cast<decltype(tv.tv_sec)>(remaining.count() / 1000000);
+    tv.tv_usec = static_cast<decltype(tv.tv_usec)>(remaining.count() % 1000000);
+    if (select(static_cast<int>(s) + 1, &rd, nullptr, nullptr, &tv) <= 0) break;
+    char buf[1024];
+    const int n = recv(s, buf, sizeof(buf), 0);
+    if (n <= 0) break;
+    raw.append(buf, static_cast<size_t>(n));
+  }
+  return raw;
+}
+
 sock_t OpenTcp(uint16_t port, uint32_t source = 0, int receive_buffer = 0) {
   sock_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (s == kBad) return kBad;
@@ -412,6 +434,16 @@ int main() {
   Check(status_second_loopback.status == 200 &&
             status_second_loopback.body.find("\"service\":\"rmr\"") != std::string::npos,
         "Rate My Ride /status answers a real second loopback address");
+  {
+    sock_t oversize = OpenTcp(port);
+    const std::string head = "POST " + std::string(rmr::kHttpPath) +
+                             " HTTP/1.1\r\nHost: localhost\r\nContent-Length: 500000\r\n\r\n";
+    const bool sent = oversize != kBad && SendAll(oversize, head);
+    const std::string reply = sent ? ReadTcp(oversize, 3) : std::string();
+    Check(sent && reply.find(" 400 ") != std::string::npos,
+          "Rate My Ride rejects a body above its upload request cap");
+    if (oversize != kBad) CloseSock(oversize);
+  }
 
   // /status refuses a non-loopback peer.
   const fs::path fake_data = root / "fake-rmr";
@@ -489,6 +521,82 @@ int main() {
     rmr::Store reopened(data_dir);
     Check(reopened.Open(&error) && reopened.record_count() == 1,
           "ride survives a Rate My Ride restart after SIGTERM");
+  }
+
+  // The global body budget refuses a request before reading its body and frees when a request finishes.
+  {
+    const uint16_t budget_port = FreePort();
+    const fs::path budget_dir = root / "rmr-budget";
+    Check(budget_port != 0, "found a loopback port for the body budget check");
+    if (budget_port != 0) {
+      g_stop = false;
+      rmr::Request table;
+      table.op = rmr::Op::kTableSize;
+      const std::vector<uint8_t> body = rmr::EncodeRequest(table);
+      const std::string budget_text = std::to_string(body.size() + 5);
+      std::string budget_port_text = std::to_string(budget_port);
+      std::string budget_dir_text = budget_dir.string();
+      std::vector<std::string> budget_args = {
+          exe_name, "--port", budget_port_text, "--bind", "127.0.0.1",
+          "--data-dir", budget_dir_text, "--http-body-budget", budget_text};
+      std::vector<char*> budget_argv;
+      for (auto& s : budget_args) budget_argv.push_back(s.data());
+      std::atomic<int> budget_result{-1};
+      std::thread budget_server([&] {
+        budget_result = larecomp_rmr_program_main(static_cast<int>(budget_argv.size()), budget_argv.data());
+      });
+      Reply budget_status;
+      const bool budget_ready =
+          WaitFor(budget_result, budget_port, "/status", &budget_status) && budget_status.status == 200;
+      Check(budget_ready, "Rate My Ride starts with a custom body budget");
+      sock_t held = kBad, rejected = kBad;
+      bool held_body_sent = false, rejected_sent = false, first_done = false, later_ok = false;
+      if (budget_ready) {
+        const std::string head = "POST " + std::string(rmr::kHttpPath) +
+                                 " HTTP/1.1\r\nHost: localhost\r\nContent-Length: " +
+                                 std::to_string(body.size()) + "\r\n\r\n";
+        held = OpenTcp(budget_port);
+        held_body_sent = held != kBad && SendAll(held, head + std::string(1, static_cast<char>(body[0])));
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        rejected = OpenTcp(budget_port);
+        rejected_sent = rejected != kBad && SendAll(rejected, head);
+        const std::string refused = rejected_sent ? ReadTcp(rejected, 2) : std::string();
+        Check(rejected_sent && refused.find(" 503 ") != std::string::npos,
+              "the body budget refuses a request past its limit with 503 before its body");
+        if (held_body_sent) {
+          held_body_sent = SendAll(held, std::string(reinterpret_cast<const char*>(body.data() + 1),
+                                                     body.size() - 1));
+          const std::string first_reply = held_body_sent ? ReadTcp(held, 3) : std::string();
+          first_done = first_reply.find(" 200 ") != std::string::npos;
+        }
+        Check(first_done, "a body that fits the budget completes normally");
+        const auto retry_end = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!later_ok && std::chrono::steady_clock::now() < retry_end) {
+          sock_t later = OpenTcp(budget_port);
+          if (later == kBad) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            continue;
+          }
+          std::string request = head;
+          request.append(reinterpret_cast<const char*>(body.data()), body.size());
+          if (SendAll(later, request)) {
+            const std::string reply = ReadTcp(later, 2);
+            later_ok = reply.find(" 200 ") != std::string::npos;
+          }
+          CloseSock(later);
+          if (!later_ok) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        Check(later_ok, "the body budget is freed when a request finishes");
+      }
+      if (held != kBad) CloseSock(held);
+      if (rejected != kBad) CloseSock(rejected);
+      if (budget_result.load() == -1) std::raise(SIGTERM);
+      const bool budget_exited = WaitExit(budget_result, 5);
+      StopIfStillRunning(budget_result);
+      budget_server.join();
+      Check(budget_exited && budget_result.load() == 0,
+            "the body-budget server exits 0 on SIGTERM");
+    }
   }
 
   // A failed ride save must not skip saving the leaderboards.
