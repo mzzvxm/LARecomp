@@ -4,9 +4,8 @@
 // the game with SIGPIPE. Linux uses the send flag and macOS sets the socket
 // option; see online/socket_safety.h.
 
-#include "../mc_engine/online/socket_safety.h"
-
 #if !defined(_WIN32)
+#include "../mc_engine/online/socket_safety.h"
 #include <cerrno>
 #include <cstddef>
 #include <sys/socket.h>
