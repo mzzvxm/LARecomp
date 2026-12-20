@@ -924,6 +924,7 @@ void CheckVersionAndProtocol() {
     Check(ParseJson(ot::RenderProtocol(false), v, err), "protocol: valid JSON " + err);
     CheckEq(Path(v, "command").s, "protocol", "protocol: command");
     CheckInt(Path(v, "schema").n, ot::kSchema, "protocol: schema");
+    CheckEq(Path(v, "features.0").s, "join_server", "protocol: the features the game has");
     CheckEq(Path(v, "commands.0").s, "servers", "protocol: the commands it has");
     CheckEq(Path(v, "relay.magic").s, "MC02", "protocol: magic");
     CheckInt(Path(v, "relay.version").n, 5, "protocol: relay version");
