@@ -2160,8 +2160,7 @@ void Hook_KeyboardFeed() {
     const uint64_t camera_clicks = g_camera_clicks.exchange(0, std::memory_order_acq_rel);
     if (overlay) keys = {};
     const bool camera_buttons = larecomp::settings::mouse_menu_drag.Get() &&
-        (g_menu_state.load(std::memory_order_relaxed) == mcla::gpu::gbuffer::MenuState::kPhoto ||
-         ((keys.Test(1) || keys.Test(2) || camera_clicks) && PhotoSnapShotInFront(b)) ||
+        (((keys.Test(1) || keys.Test(2) || camera_clicks) && PhotoSnapShotInFront(b)) ||
          (g_screen_menu.load(std::memory_order_relaxed) && g_ui_movie_name == "GARAGEMOVIE") ||
          larecomp::MenuMouseGarageCamera());
     static larecomp::kbm::CameraKeyFilter camera_keys;

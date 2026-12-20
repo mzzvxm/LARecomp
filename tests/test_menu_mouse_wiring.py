@@ -376,6 +376,9 @@ int main() {
     buttons.Down(1, false); buttons.Down(2, false); physical = buttons.Poll();
     check(TestCameraFeed(physical).Test(1) && TestCameraFeed(physical).Test(2), "new road presses keep mouse bindings");
     g_menu_state = mcla::gpu::gbuffer::MenuState::kPhoto;
+    snapshot_up = false;
+    check(TestCameraFeed(physical).Test(1) && TestCameraFeed(physical).Test(2), "photo modal keeps remapped buttons when clicks are not delivered by the camera");
+    snapshot_up = true;
     check(!TestCameraFeed(physical).Test(1) && !TestCameraFeed(physical).Test(2), "photo drag does not fire remapped buttons");
     g_photo_context = true; movie = ""; menu_up = false;
     const auto photo_click_context = MenuGestureContext();
