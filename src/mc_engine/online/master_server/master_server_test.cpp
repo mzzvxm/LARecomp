@@ -189,6 +189,14 @@ bool WaitExit(const std::atomic<int>& result, int seconds = 10) {
   return result.load() != -1;
 }
 
+void ResetMaster() {
+  g_stop = false;
+  std::lock_guard<std::mutex> lk(g_mtx);
+  g_listed.clear();
+  g_pending.clear();
+  g_to_resolve.clear();
+}
+
 uint16_t FreePortForBoth() {
   socket_t tcp = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (tcp == kBad) return 0;
@@ -293,13 +301,15 @@ int main() {
   std::string port_text = std::to_string(port);
   std::string bind_text = "127.0.0.1";
   std::string data_text = data_dir.string();
+  std::string limit_text = "1";
   char exe_name[] = "larecomp_master_server";
   char port_flag[] = "--port", bind_flag[] = "--bind", data_flag[] = "--data-dir";
+  char limit_flag[] = "--registrations-per-ip-per-day";
   char* args[] = {exe_name, port_flag, port_text.data(), bind_flag, bind_text.data(),
-                  data_flag, data_text.data()};
+                  data_flag, data_text.data(), limit_flag, limit_text.data()};
   std::atomic<int> result{-1};
   g_stop = false;
-  std::thread server([&] { result = larecomp_master_program_main(7, args); });
+  std::thread server([&] { result = larecomp_master_program_main(9, args); });
 
   Reply status;
   const bool ready = WaitFor(result, port, "/status", &status);
@@ -339,6 +349,11 @@ int main() {
   const Reply status_after_claim = HttpCall(port, "GET", "/status");
   Check(status_after_claim.body.find("\"nicks\":1") != std::string::npos,
         "/status reports the registered nick count");
+  uint8_t seed2[32] = {8};
+  const id::KeyPair second_player = id::KeyPairFromSeed(seed2);
+  const Reply second_claim = HttpCall(port, "POST", id::kMasterPath, ClaimRequest(second_player, "Second"));
+  Check(second_claim.status == 200 && second_claim.body.find("status=rate_limited\n") != std::string::npos,
+        "--registrations-per-ip-per-day limits a second new nick from the same IP");
 
   // /status refuses a non-loopback peer.
   const fs::path fake_dir = root / "fake-registry";
@@ -382,7 +397,7 @@ int main() {
   }
 
   // Systemd socket activation: use the passed TCP and UDP sockets instead of binding.
-  g_stop = false;
+  ResetMaster();
   socket_t tcp = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   socket_t udp = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
   sockaddr_in activated_addr{};
