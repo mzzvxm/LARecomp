@@ -39,7 +39,7 @@ inline Bitmap CameraKeyClusterArt() {
       result.rgba[i] = r; result.rgba[i + 1] = g; result.rgba[i + 2] = b; result.rgba[i + 3] = a;
     }
   };
-  constexpr std::string_view w[] = {"#...#", "#...#", "#...#", "#.#.#", "#.#.#", "#.#.#", ".#.#."};
+  constexpr std::string_view w[] = {"#...#", "#...#", "#...#", "#.#.#", "#.#.#", ".#.#.", "..#.."};
   constexpr std::string_view a[] = {".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"};
   constexpr std::string_view s[] = {".####", "#....", "#....", ".###.", "....#", "....#", "####."};
   constexpr std::string_view d[] = {"####.", "#...#", "#...#", "#...#", "#...#", "#...#", "####."};

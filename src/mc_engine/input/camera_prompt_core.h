@@ -1,9 +1,8 @@
 #pragma once
 
-#include <cctype>
 #include <cstddef>
 #include <cstdint>
-#include <string_view>
+#include <vector>
 
 namespace larecomp::prompts {
 
@@ -37,30 +36,10 @@ struct PhotoKeyRouting {
 };
 enum class PhotoNavKey { None, Pan, ZoomTrigger };
 
-inline bool PhotoKeyListIs(std::string_view list, std::string_view key) {
-  size_t start = 0;
-  int count = 0;
-  while (start <= list.size()) {
-    size_t comma = list.find(',', start);
-    if (comma == std::string_view::npos) comma = list.size();
-    size_t a = start, b = comma;
-    while (a < b && std::isspace(static_cast<unsigned char>(list[a]))) ++a;
-    while (b > a && std::isspace(static_cast<unsigned char>(list[b - 1]))) --b;
-    start = comma + 1;
-    if (a == b) continue;
-    ++count;
-    std::string_view token = list.substr(a, b - a);
-    const size_t plus = token.rfind('+');
-    if (plus != std::string_view::npos && plus + 1 < token.size()) token = token.substr(plus + 1);
-    if (token.size() != key.size()) return false;
-    for (size_t i = 0; i < token.size(); ++i)
-      if (std::tolower(static_cast<unsigned char>(token[i])) != std::tolower(static_cast<unsigned char>(key[i])))
-        return false;
-  }
-  return count == 1;
-}
-inline PhotoKeyRouting PhotoKeyRoutingForLists(std::string_view lt, std::string_view rt) {
-  const bool old_defaults = PhotoKeyListIs(lt, "PageUp") && PhotoKeyListIs(rt, "PageDown");
+// Uses the parsed key lists the game itself binds (VK codes; PageUp 0x21, PageDown 0x22): exactly one key
+// each, both old defaults. Any other parsed list is a player's rebound choice and stays untouched.
+inline PhotoKeyRouting PhotoKeyRoutingForLists(const std::vector<uint8_t>& lt, const std::vector<uint8_t>& rt) {
+  const bool old_defaults = lt.size() == 1 && lt[0] == 0x21u && rt.size() == 1 && rt[0] == 0x22u;
   return {old_defaults, true, old_defaults};
 }
 inline bool PhotoSuppressesNav(bool photo_front, PhotoNavKey key, const PhotoKeyRouting& routing) {

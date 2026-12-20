@@ -286,31 +286,68 @@ void TestGarageRelatch() {
     const V3 raw = AimedOrbit(pivot, 6.4f, 0.40f, 0.10f + 0.25f * float(i) / 30.0f).pos;
     relatched = GarageNeedsRelatch(h, 7, origin, up, 7, origin, up, &raw);
     if (relatched) CHECK(LatchGarageOrbit(h, pivot, 0.0f, raw));
-    else GarageObserveRaw(h, raw, false);
+    else GarageObserveRaw(h, raw, false, 1.0f / 60.0f);
   }
   CHECK(relatched);
-  // Active drag and the 10 idle frames after it sync the reference; then it holds.
+  // The settle window is time based (~0.15 s of clamped dt), not a frame count.
   GarageOrbit w;
   CHECK(LatchGarageOrbit(w, pivot, 0.0f, base));
-  GarageObserveRaw(w, base, true);
-  for (int i = 1; i <= 10; ++i) {
-    const V3 raw = AimedOrbit(pivot, 6.4f, 0.40f, 0.10f + 0.02f * float(i)).pos;
-    CHECK(!GarageNeedsRelatch(w, 7, origin, up, 7, origin, up, w.idle_sync_frames >= 10 ? &raw : nullptr));
-    GarageObserveRaw(w, raw, false);
+  GarageObserveRaw(w, base, true, 1.0f / 60.0f);
+  const V3 jumped = AimedOrbit(pivot, 6.4f, 0.40f, 0.45f).pos;
+  CHECK(GarageNeedsRelatch(w, 7, origin, up, 7, origin, up, &jumped));  // big enough without the window
+  int frames = 0;
+  for (const float fps : {30.0f, 144.0f}) {
+    GarageOrbit g;
+    CHECK(LatchGarageOrbit(g, pivot, 0.0f, base));
+    GarageObserveRaw(g, base, true, 1.0f / fps);
+    int step = 0;
+    while (g.idle_sync_time < kGarageSettleSeconds && step < 1000) {
+      GarageObserveRaw(g, jumped, false, 1.0f / fps);
+      ++step;
+      if (g.idle_sync_time < kGarageSettleSeconds)
+        CHECK(!GarageNeedsRelatch(g, 7, origin, up, 7, origin, up,
+                                  g.idle_sync_time >= kGarageSettleSeconds ? &jumped : nullptr));
+    }
+    CHECK(!GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &jumped));  // absorbed, reference synced
+    const V3 later = AimedOrbit(pivot, 6.4f, 0.40f, 0.70f).pos;
+    CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &later));  // after the window it holds
+    frames = frames * 1000 + step;
   }
-  const V3 eased = AimedOrbit(pivot, 6.4f, 0.40f, 0.38f).pos;
-  CHECK(GarageNeedsRelatch(w, 7, origin, up, 7, origin, up, &eased));
+  CHECK(frames == 5022);  // 5 frames at 30 fps, 22 at 144 fps
 }
 
 void TestGarageRadiusState() {
   float r = 4.298f, prev = 4.3f;
-  CHECK(GarageTrackRadius(4.3f, true, r, prev) && Near(r, 4.298f, 1e-6f));
-  CHECK(GarageTrackRadius(2.637f, true, r, prev) && Near(r, 4.298f, 1e-6f));
-  CHECK(GarageTrackRadius(2.637f, false, r, prev) && Near(r, 4.298f, 1e-6f));  // release: no pollute
-  CHECK(GarageTrackRadius(2.237f, false, r, prev) && Near(r, 3.898f, 1e-5f));  // zoom delta only
-  CHECK(!GarageTrackRadius(NAN, false, r, prev) && Near(r, 3.898f, 1e-5f));
-  CHECK(GarageTrackRadius(1.8f, true, r, prev) && Near(r, 3.898f, 1e-5f));
-  CHECK(GarageTrackRadius(1.8f, false, r, prev) && Near(r, 3.898f, 1e-5f));
+  CHECK(GarageTrackRadius(4.3f, true, false, r, prev) && Near(r, 4.298f, 1e-6f));
+  CHECK(GarageTrackRadius(2.637f, true, false, r, prev) && Near(r, 4.298f, 1e-6f));
+  CHECK(GarageTrackRadius(2.637f, false, false, r, prev) && Near(r, 4.298f, 1e-6f));
+  CHECK(GarageTrackRadius(2.237f, false, false, r, prev) && Near(r, 3.898f, 1e-5f));  // zoom delta only
+  CHECK(!GarageTrackRadius(NAN, false, false, r, prev) && Near(r, 3.898f, 1e-5f));
+  CHECK(GarageTrackRadius(1.8f, true, false, r, prev) && Near(r, 3.898f, 1e-5f));
+  CHECK(GarageTrackRadius(1.8f, false, false, r, prev) && Near(r, 3.898f, 1e-5f));
+  // One active frame, then one idle frame with a raw step: the radius stays put, prev updates.
+  GarageOrbit o;
+  const V3 pivot{0.0f, 0.8f, 0.0f};
+  const V3 rest = AimedOrbit(pivot, 6.4f, 0.40f, 0.10f).pos;
+  CHECK(LatchGarageOrbit(o, pivot, 0.0f, rest));
+  GarageObserveRaw(o, rest, true, 1.0f / 60.0f);
+  const V3 step = AimedOrbit(pivot, 6.6f, 0.40f, 0.10f).pos;
+  GarageObserveRaw(o, step, false, 1.0f / 60.0f);
+  CHECK(o.skip_idle_delta);
+  CHECK(GarageTrackRadius(Len(Sub(step, o.pivot)), false, o.skip_idle_delta, o.radius, o.prev_raw_radius) &&
+        Near(o.radius, 6.4f, 1e-5f) && Near(o.prev_raw_radius, 6.6f, 1e-5f));
+}
+
+void TestGaragePivotBounds() {
+  CHECK(GaragePivotLocalValid({0.0f, 0.808f, 0.0f}));
+  CHECK(GaragePivotLocalValid({1.49f, 0.21f, -1.49f}));
+  CHECK(GaragePivotLocalValid({-1.49f, 1.99f, 1.49f}));
+  CHECK(!GaragePivotLocalValid({0.0f, 0.2f, 0.0f}));
+  CHECK(!GaragePivotLocalValid({0.0f, 2.0f, 0.0f}));
+  CHECK(!GaragePivotLocalValid({0.0f, 0.0f, 0.0f}));
+  CHECK(!GaragePivotLocalValid({1.5f, 0.8f, 0.0f}));
+  CHECK(!GaragePivotLocalValid({0.0f, 0.8f, -1.5f}));
+  CHECK(!GaragePivotLocalValid({NAN, 0.8f, 0.0f}));
 }
 
 void TestGarageFloorClamp() {
@@ -428,6 +465,7 @@ int main(int argc, char** argv) {
   TestGarageStep();
   TestGarageRelatch();
   TestGarageRadiusState();
+  TestGaragePivotBounds();
   TestGarageFloorClamp();
   TestLegacyGate();
   for (int i = 1; i < argc; ++i) {
