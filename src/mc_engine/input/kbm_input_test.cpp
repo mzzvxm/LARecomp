@@ -36,18 +36,38 @@ constexpr int kShift = 0x10;
 
 void TestCameraDragKeys() {
     KeyLatch latch;
+    CameraKeyFilter filter;
     latch.Down(0x01, false);
     latch.Down(0x02, false);
     latch.Down(kW, false);
+    latch.Pulse(kKeyWheelUp);
+    latch.Pulse(kKeyWheelDown);
     latch.Pulse(MenuKeyId(MenuKey::Accept));
     KeySnapshot poll = latch.Poll();
-    const KeySnapshot camera = CameraDragKeys(poll, true);
+    const KeySnapshot camera = filter.Filter(poll, true, true);
     CHECK(!camera.Test(0x01) && !camera.Test(0x02));
+    CHECK(!camera.Test(kKeyWheelUp) && !camera.Test(kKeyWheelDown));
     CHECK(camera.Test(kW) && camera.Test(MenuKeyId(MenuKey::Accept)));
     CHECK(latch.Held(0x01) && latch.Held(0x02));  // the orbit still sees the physical buttons
-    CHECK(CameraDragKeys(poll, false).Test(0x01) && CameraDragKeys(poll, false).Test(0x02));
+    // Leaving the camera while the same physical presses are held must not
+    // turn them into new game presses.
+    CHECK(!filter.Filter(poll, false, false).Test(0x01));
+    CHECK(!filter.Filter(poll, false, false).Test(0x02));
+    latch.Up(0x01);
+    latch.Down(0x01, false);  // release and repress between polls
+    const KeySnapshot again = filter.Filter(latch.Poll(), false, false);
+    CHECK(again.Test(0x01) && !again.Test(0x02));
     latch.Up(0x01); latch.Up(0x02);
-    CHECK(!CameraDragKeys(latch.Poll(), true).Test(0x01));
+    CHECK(!filter.Filter(latch.Poll(), true, false).Test(0x01));
+    latch.Pulse(kKeyWheelUp);
+    CHECK(filter.Filter(latch.Poll(), true, false).Test(kKeyWheelUp));
+    latch.Down(0x02, false);
+    CHECK(filter.Filter(latch.Poll(), false, false).Test(0x02));
+    CHECK(!filter.Filter(latch.Poll(), true, false).Test(0x02));
+    latch.ReleaseAll();  // focus loss
+    CHECK(!filter.Filter(latch.Poll(), false, false).Test(0x02));
+    latch.Down(0x02, false);
+    CHECK(filter.Filter(latch.Poll(), false, false).Test(0x02));
 }
 
 void TestSteerPressOrder() {
