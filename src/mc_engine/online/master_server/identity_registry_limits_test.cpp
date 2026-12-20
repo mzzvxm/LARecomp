@@ -51,8 +51,10 @@ int main() {
     const auto visitor = id::KeyPairFromSeed(b);
     {
         std::ofstream db(dir / "identity_db.txt", std::ios::binary);
-        db << "player\tABC\t\x01" "DEFGHIJKLMNOPQRSTUVWXYZ\t" << id::ToHex(owner.pub, 32)
-           << "\t1\t" << id::NowUnix() << "\thash\t\t0\n";
+        db << "# larecomp nick registry v1\n"
+           << "player\tABC\t\x01" "DEFGHIJKLMNOPQRSTUVWXYZ\t" << id::ToHex(owner.pub, 32)
+           << "\t1\t" << id::NowUnix() << "\t" << id::RecoveryHash("player", "CODE")
+           << "\t\t0\n";
     }
     id::Registry registry;
     std::puts("opening registry");

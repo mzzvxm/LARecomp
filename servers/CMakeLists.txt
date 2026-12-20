@@ -91,6 +91,11 @@ larecomp_servers_target(larecomp_identity_registry_limits_test
     "${LARECOMP_ONLINE_DIR}/master_server/identity_registry.cpp"
     "${LARECOMP_MONOCYPHER}"
 )
+larecomp_servers_target(larecomp_identity_registry_startup_test
+    "${LARECOMP_ONLINE_DIR}/master_server/identity_registry_startup_test.cpp"
+    "${LARECOMP_ONLINE_DIR}/master_server/identity_registry.cpp"
+    "${LARECOMP_MONOCYPHER}"
+)
 larecomp_servers_target(larecomp_http_server_test
     "${LARECOMP_ONLINE_DIR}/http_server_test.cpp"
     "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_net.cpp"
@@ -159,6 +164,7 @@ foreach(test_target
     larecomp_durable_file_test
     larecomp_http_server_test
     larecomp_identity_registry_limits_test
+    larecomp_identity_registry_startup_test
     larecomp_lb_store_limits_test
     larecomp_master_server_test
     larecomp_online_server_compat_test

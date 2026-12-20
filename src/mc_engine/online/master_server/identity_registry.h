@@ -12,6 +12,7 @@
 //
 
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <mutex>
 #include <string>
@@ -64,6 +65,11 @@ public:
     std::string Recover(const std::map<std::string, std::string>& f, int64_t now,
                         const std::string& peer_ip);
     std::string Cancel(const std::map<std::string, std::string>& f, int64_t now);
+
+    static bool ParseDbText(const std::string& text, std::map<std::string, Record>* records,
+                            std::string* why);
+    static bool ReadDbFile(const std::filesystem::path& path, std::string* bytes,
+                           std::map<std::string, Record>* records, std::string* why);
 
     // Signature, clock and replay checks shared by every op. On failure
     // returns the response to send; empty = the request is genuine.
