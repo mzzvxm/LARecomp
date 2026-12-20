@@ -857,7 +857,7 @@ public:
     void Scroll(uint64_t context, int units) { if (context && units) clicks_.push_back({context, Button::Wheel, 0, 0, units}); }
     void Down(Button button, int32_t x, int32_t y, uint64_t context) {
         const int i = Index(button);
-        if (i >= 0 && context && !state_[i].down) state_[i] = State{x, y, true, false, context};
+        if (i >= 0 && context && !state_[i].down) state_[i] = State{x, y, true, Dragging(), context};
     }
     void Move(int32_t x, int32_t y, uint64_t context) {
         KeepContext(context);
