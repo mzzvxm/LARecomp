@@ -2263,6 +2263,7 @@ else()
         target_link_libraries(larecomp_relay_handover_test PRIVATE Threads::Threads)
     endif()
 
+    add_dependencies(larecomp_relay_handover_test larecomp_relay_server)
     add_executable(larecomp_online_server_compat_test EXCLUDE_FROM_ALL
         src/mc_engine/online/online_server_compat_test.cpp
         src/mc_engine/online/master_server/identity_registry.cpp
