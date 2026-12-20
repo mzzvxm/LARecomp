@@ -743,6 +743,7 @@ struct NavKey {
     uint8_t sc;        // its scancode
     bool start;        // a Start key (title screen only)
     uint32_t value;    // what the entry currently holds: sc, or 0 = off
+    uint8_t photo_action;  // 0 none, 1..4 pan up/down/left/right, 5 zoom-in key, 6 zoom-out key
 };
 std::vector<NavKey>& g_nav_keys = larecomp::Leak<std::vector<NavKey>>();
 bool g_menu_was_open = false;
@@ -791,6 +792,7 @@ bool KeyDown(const uint8_t* b, uint8_t sc) { return b[kKeysPending + sc] != 0; }
 void UpdateNavEntries(uint8_t* b, uint64_t camera_clicks) {
     if (g_nav_mapper == 0 || g_nav_keys.empty()) return;
     const bool open = MenuOpen(b);
+    const bool photo_front = PhotoSnapShotInFront(b);
     if (open != g_menu_was_open) {
         MC_INFO("[kbnative] menu {}", open ? "opened" : "closed");  // an edge, a few a minute at most: the tests read it (a pause the game opened by itself shows here)
         // A menu opened or closed: keys held right now (the Esc/Enter that did it) must go
@@ -811,6 +813,7 @@ void UpdateNavEntries(uint8_t* b, uint64_t camera_clicks) {
             const bool camera_start = mouse && (camera_clicks & (uint64_t(1) << mouse->id));
             live = camera_start || (!open && std::find(g_disarmed.begin(), g_disarmed.end(), k.sc) == g_disarmed.end());
         }
+        if (photo_front && k.photo_action != 0) live = false;
         const uint32_t want = live ? k.sc : 0u;
         if (want == k.value) continue;
         WriteGuestU32(b, g_nav_mapper + 4 * (66 + k.idx), 0xFF000000u | want);
@@ -856,7 +859,7 @@ void EnsureNavKeys(uint8_t* b) {
         const uint32_t idx = ReadGuestU32(b, mapper);
         if (out && MapperAppend(b, mapper, kTypeKey, def.scancode, out)) {
             ++added;
-            g_nav_keys.push_back({idx, def.scancode, false, def.scancode});
+        g_nav_keys.push_back({idx, def.scancode, false, def.scancode, 0});
         }
     }
     for (const UiBind& bind : kUiBinds) {
@@ -868,7 +871,14 @@ void EnsureNavKeys(uint8_t* b) {
             if (!sc) continue;
             if (MapperAppend(b, mapper, kTypeKey, sc, out)) {
                 ++added;
-                g_nav_keys.push_back({idx, sc, bind.button == kBtnStart, sc});
+                uint8_t photo = 0;
+                if (bind.button == kBtnUp) photo = 1;
+                else if (bind.button == kBtnDown) photo = 2;
+                else if (bind.button == kBtnLeft) photo = 3;
+                else if (bind.button == kBtnRight) photo = 4;
+                else if (bind.button == kBtnLT) photo = 5;
+                else if (bind.button == kBtnRT) photo = 6;
+                g_nav_keys.push_back({idx, sc, bind.button == kBtnStart, sc, photo});
                 if (larecomp::kbm::FindMouseKeyByScancode(sc))
                     MC_INFO("[kbnative] menu button 0x{:X} <- {} (scancode 0x{:02X})", bind.button, k.name, sc);
             }
@@ -1218,6 +1228,9 @@ constexpr int kNumSlots = 4;
 std::string (&g_slot_key)[kNumSlots] = *new std::string[1][kNumSlots]();  // key name painted on each spare glyph, "" = free
 larecomp::prompts::PhotoMouseSlot g_photo_mouse_slot;
 uint32_t g_photo_zoom_icon = 0;
+uint32_t g_photo_pan_icon = 0;
+std::atomic<int16_t> g_photo_pan_x{0}, g_photo_pan_y{0};
+std::atomic<int> g_photo_key_zoom{0};
 std::atomic<uint8_t> g_pad_lt{0}, g_pad_rt{0};
 
 struct GlyphTexture {
@@ -1560,6 +1573,7 @@ larecomp::prompts::Bitmap SourceBitmap(const larecomp::prompts::Art& art, uint32
     using larecomp::prompts::ArtKind;
     if (art.kind == ArtKind::File && art.id == "mouse_drag") return larecomp::prompts::CameraMouseArt(false);
     if (art.kind == ArtKind::File && art.id == "mouse_wheel") return larecomp::prompts::CameraMouseArt(true);
+    if (art.kind == ArtKind::File && art.id == "camera_keys") return larecomp::prompts::CameraKeyClusterArt();
     if (art.kind == ArtKind::GameBitmap) {
         larecomp::prompts::Bitmap out;
         const auto it = g_glyph_tex.find(art.id);
@@ -2141,6 +2155,48 @@ void UpdateSteerRamp(const larecomp::kbm::KeySnapshot& keys, bool overlay, uint6
 }
 }  // namespace
 
+namespace {
+
+void PublishPhotoKeys(const larecomp::kbm::KeySnapshot& keys, bool photo_front) {
+    struct Lists {
+        uint32_t gen = 0;
+        std::vector<uint8_t> pan[4];
+        std::vector<uint8_t> zoom[2];
+    };
+    static Lists lists;
+    const uint32_t gen = BindingsGen();
+    if (lists.gen != gen) {
+        lists.gen = gen;
+        const std::string names[6] = {
+            larecomp::settings::kb_ui_up.Get(), larecomp::settings::kb_ui_down.Get(),
+            larecomp::settings::kb_ui_left.Get(), larecomp::settings::kb_ui_right.Get(),
+            larecomp::settings::kb_ui_lt.Get(), larecomp::settings::kb_ui_rt.Get()};
+        for (int i = 0; i < 4; ++i) {
+            lists.pan[i].clear();
+            for (const KeyRef& k : ParseKeyList(names[i])) lists.pan[i].push_back(k.vk);
+        }
+        for (int i = 0; i < 2; ++i) {
+            lists.zoom[i].clear();
+            for (const KeyRef& k : ParseKeyList(names[4 + i])) lists.zoom[i].push_back(k.vk);
+        }
+    }
+    auto held = [&](const std::vector<uint8_t>& vks) {
+        for (uint8_t vk : vks) if (keys.Test(vk)) return true;
+        return false;
+    };
+    int16_t x = 0, y = 0;
+    int zoom = 0;
+    if (photo_front) {
+        larecomp::prompts::PhotoPanAxes(held(lists.pan[2]), held(lists.pan[3]), held(lists.pan[0]), held(lists.pan[1]), x, y);
+        zoom = larecomp::prompts::PhotoKeyZoom(held(lists.zoom[0]), held(lists.zoom[1]));
+    }
+    g_photo_pan_x.store(x, std::memory_order_relaxed);
+    g_photo_pan_y.store(y, std::memory_order_relaxed);
+    g_photo_key_zoom.store(zoom, std::memory_order_relaxed);
+}
+
+}  // namespace
+
 void Hook_KeyboardFeed() {
     uint8_t* b = GuestBase();
     if (!b) return;
@@ -2173,6 +2229,7 @@ void Hook_KeyboardFeed() {
 
     const bool keyboard = larecomp::settings::keyboard_native.Get();
     if (keyboard) FeedKeys(b, keys);
+    PublishPhotoKeys(keys, keyboard && !overlay && PhotoSnapShotInFront(b));
     // The pad's extra buttons work with or without the native keyboard.
     FeedExtras(b, keys);
     if (!keyboard) {
@@ -2196,16 +2253,21 @@ namespace larecomp::keyboard {
 uint32_t PhotoCameraIcon(uint8_t* b, bool photo) {
     constexpr const char* drag[] = {"shared_10.dds", "shared_41.dds"};
     constexpr const char* wheel[] = {"shared_1.dds", "shared_12.dds"};
+    constexpr const char* pan[] = {"shared_43.dds", "shared_48.dds"};
     const bool keyboard = larecomp::input::ActiveInput() == larecomp::input::InputDevice::KeyboardMouse;
     const bool enabled = larecomp::settings::mouse_menu_drag.Get();
     const bool ready = g_glyph_tex.count(drag[0]) && g_glyph_tex.count(drag[1]) &&
-                       g_glyph_tex.count(wheel[0]) && g_glyph_tex.count(wheel[1]);
+                       g_glyph_tex.count(wheel[0]) && g_glyph_tex.count(wheel[1]) &&
+                       g_glyph_tex.count(pan[0]) && g_glyph_tex.count(pan[1]);
     auto paint = [&](bool orbit) {
         const larecomp::prompts::Art drag_art{larecomp::prompts::ArtKind::File, "mouse_drag"};
         const larecomp::prompts::Art wheel_art{larecomp::prompts::ArtKind::File, "mouse_wheel"};
+        const larecomp::prompts::Art pan_art{larecomp::prompts::ArtKind::File, "camera_keys"};
         for (const char* texture : wheel) PaintGlyph(b, texture, wheel_art);
+        for (const char* texture : pan) PaintGlyph(b, texture, pan_art);
         if (orbit) for (const char* texture : drag) PaintGlyph(b, texture, drag_art);
         return g_glyph_tex.at(wheel[0]).art == wheel_art && g_glyph_tex.at(wheel[1]).art == wheel_art &&
+               g_glyph_tex.at(pan[0]).art == pan_art && g_glyph_tex.at(pan[1]).art == pan_art &&
                (!orbit || (g_glyph_tex.at(drag[0]).art == drag_art && g_glyph_tex.at(drag[1]).art == drag_art));
     };
     auto restore = [&] {
@@ -2214,6 +2276,7 @@ uint32_t PhotoCameraIcon(uint8_t* b, bool photo) {
     };
     const auto icons = g_photo_mouse_slot.Select(photo, keyboard, enabled, ready, paint, restore);
     g_photo_zoom_icon = icons.zoom;
+    g_photo_pan_icon = icons.pan;
     return icons.rotate;
 }
 
@@ -2221,6 +2284,7 @@ uint32_t PhotoZoomIcon() { return g_photo_zoom_icon; }
 bool PhotoPadZoomActive() {
     return g_pad_lt.load(std::memory_order_relaxed) > 8 || g_pad_rt.load(std::memory_order_relaxed) > 8;
 }
+uint32_t PhotoPanIcon() { return g_photo_pan_icon; }
 
 void RequestCameraRig(int rig) {
     g_cam.target = rig;
@@ -2347,6 +2411,13 @@ KeySteerScope::~KeySteerScope() {
     int16_t rx = 0, ry = 0;
     const bool drag = larecomp::mouselook::MenuDragAxes(rx, ry);
     const int zoom = larecomp::MenuMousePhotoZoom(base_);
+    int16_t px = 0, py = 0;
+    int key_zoom = 0;
+    if (base_ && PhotoSnapShotInFront(base_)) {
+        px = g_photo_pan_x.load(std::memory_order_relaxed);
+        py = g_photo_pan_y.load(std::memory_order_relaxed);
+        key_zoom = g_photo_key_zoom.load(std::memory_order_relaxed);
+    }
     if (!base_ || state_ == 0) return;
     const uint32_t u = user_ & 0xFF;
     if (u != 0 && u != 0xFF) return;
@@ -2354,9 +2425,13 @@ KeySteerScope::~KeySteerScope() {
     uint8_t* p = base_ + state_ + 8;              // X_INPUT_STATE: be32 packet, be16 buttons, u8 LT, u8 RT, then be16 LX, LY, RX, RY
     g_pad_lt.store(p[-2], std::memory_order_relaxed);
     g_pad_rt.store(p[-1], std::memory_order_relaxed);
-    if (key == 0 && !drag && !zoom) return;
-    if (zoom > 0) p[-1] = 255;  // RT: zoom in
-    else if (zoom < 0) p[-2] = 255;  // LT: zoom out
+    if (key == 0 && !drag && !zoom && !px && !py && key_zoom == 0) return;
+    if (zoom > 0 || key_zoom > 0) p[-1] = 255;  // RT: zoom in
+    if (zoom < 0 || key_zoom < 0) p[-2] = 255;  // LT: zoom out
+    if (px || py) {
+        MergeStateAxis(p, px);
+        MergeStateAxis(p + 2, py);
+    }
     if (drag) {
         MergeStateAxis(p + 4, rx);
         MergeStateAxis(p + 6, ry);
@@ -2446,6 +2521,7 @@ bool MenuScreenUp() { return true; }
 uint32_t PhotoCameraIcon(uint8_t*, bool) { return 15; }
 uint32_t PhotoZoomIcon() { return 0; }
 bool PhotoPadZoomActive() { return false; }
+uint32_t PhotoPanIcon() { return 0; }
 bool PhoneScreenUp() { return false; }
 bool MouseDragButtonHeld() { return false; }
 
