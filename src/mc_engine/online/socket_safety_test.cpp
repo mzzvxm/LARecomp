@@ -185,8 +185,8 @@ void TestServerSendAfterClose() {
     send(client, request, static_cast<int>(sizeof(request) - 1), larecomp::online::SendFlags());
     for (int i = 0; i < 2000 && !in_handler.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     Check(in_handler.load(), "the server reads the request");
-    struct linger reset{1, 0};
-    setsockopt(client, SOL_SOCKET, SO_LINGER, reinterpret_cast<const char*>(&reset), sizeof(reset));
+    // A plain close sends FIN: the first reply send succeeds, a later send gets
+    // EPIPE, which raises SIGPIPE unless the server socket protects it.
     client_closed.store(true);
     CloseSocket(client);
   }
