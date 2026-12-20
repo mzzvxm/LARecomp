@@ -548,9 +548,19 @@ int main() {
   socket_t trickle = OpenTcp(port);
   Check(trickle != kBad &&
             SendAll(trickle, "POST " + std::string(id::kMasterPath) +
-                                 " HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1048576\r\n\r\nx"),
+                                 " HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1024\r\n\r\nx"),
         "opened a trickling upload before SIGTERM");
   std::this_thread::sleep_for(std::chrono::milliseconds(150));
+  bool trickle_answered = false;
+  if (trickle != kBad) {
+    fd_set rd;
+    FD_ZERO(&rd);
+    FD_SET(trickle, &rd);
+    timeval tv{0, 50000};
+    trickle_answered = select(static_cast<int>(trickle) + 1, &rd, nullptr, nullptr, &tv) > 0;
+  }
+  Check(trickle != kBad && !trickle_answered,
+        "the partial upload is still in flight when SIGTERM arrives");
 
   // /status refuses a non-loopback peer.
   const fs::path fake_dir = root / "fake-registry";
@@ -584,12 +594,40 @@ int main() {
   std::raise(SIGTERM);
   const bool stopped = WaitExit(result, 5);
   const auto stop_elapsed = std::chrono::steady_clock::now() - stop_started;
+  bool trickle_closed = false;
+  if (trickle != kBad) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    for (;;) {
+      const auto remaining = std::chrono::duration_cast<std::chrono::microseconds>(
+          deadline - std::chrono::steady_clock::now());
+      if (remaining.count() <= 0) break;
+      fd_set rd;
+      FD_ZERO(&rd);
+      FD_SET(trickle, &rd);
+      timeval tv{};
+      tv.tv_sec = static_cast<decltype(tv.tv_sec)>(remaining.count() / 1000000);
+      tv.tv_usec = static_cast<decltype(tv.tv_usec)>(remaining.count() % 1000000);
+      if (select(static_cast<int>(trickle) + 1, &rd, nullptr, nullptr, &tv) <= 0) break;
+      char byte = 0;
+      const int n = recv(trickle, &byte, 1, 0);
+      if (n <= 0) {
+        trickle_closed = n == 0 ||
+#if defined(_WIN32)
+                         WSAGetLastError() != 0;
+#else
+                         errno != 0;
+#endif
+        break;
+      }
+    }
+  }
   if (trickle != kBad) CloseSock(trickle);
   server.join();
   Check(stopped, "master exits on SIGTERM");
   Check(result.load() == 0, "master exits 0 on SIGTERM");
   Check(stopped && stop_elapsed < std::chrono::seconds(5),
         "master stops and saves within 5 s while an upload trickles");
+  Check(trickle_closed, "the stop closes the partial upload socket");
   Check(!HttpCall(port, "GET", "/status").ok, "master stops listening after SIGTERM");
   Check(fs::exists(db_path) && ReadAll(db_path).find("Driver\t") != std::string::npos,
         "SIGTERM writes the registry back to disk");
