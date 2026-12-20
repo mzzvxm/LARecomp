@@ -80,7 +80,9 @@ class SqliteDb {
   bool IntegrityCheck(std::string* error = nullptr);
   // Folds the WAL into the main file and forces a write transaction; used at
   // SaveNow/shutdown so a read-only or locked store is reported like before.
-  bool Flush(std::string* error = nullptr);
+  // A checkpoint refused by a reader is reported in *warning (or stderr) but
+  // does not fail the flush: every earlier commit is already durable.
+  bool Flush(std::string* error = nullptr, std::string* warning = nullptr);
 
   sqlite3* handle() const { return db_; }
   std::string LastError() const;
@@ -90,5 +92,6 @@ class SqliteDb {
 };
 
 std::string SqlitePathUtf8(const std::filesystem::path& path);
+std::string Sha256Hex(const void* data, size_t size);
 
 }  // namespace larecomp::online

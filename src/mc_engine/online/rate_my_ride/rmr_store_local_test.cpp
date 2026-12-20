@@ -1,12 +1,14 @@
 // Local-mode store check: the game client keeps the DurableWrite rmr.db format
 // and never creates SQLite files. No SDK, no server.
 #include "rmr_store.h"
+#include "../leaderboards/lb_store.h"
 
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -170,6 +172,146 @@ int main(int argc, char** argv) {
     rmr::Store damaged(dir);
     check(!damaged.Open(&error) && error.find("rmr.db.bak") != std::string::npos,
           "local store refuses two damaged copies and names the backup");
+  }
+  {
+    fs::create_directories(root / "boards", ec);
+    lb::Store store(root / "boards");
+    check(store.Open(&error), "open local-mode leaderboard store");
+    lb::Request write;
+    write.op = lb::Op::kWrite;
+    write.view = 1;
+    write.columns = {{lb::kAttrRating, lb::kTypeInt64, lb::kAggLast, 5}};
+    check(store.Handle(write).err == lb::kOk, "write first local leaderboard value");
+    write.columns[0].bits = 6;
+    check(store.Handle(write).err == lb::kOk, "write second local leaderboard value");
+    const auto tmp = root / "boards" / "leaderboards.db.tmp";
+    fs::create_directory(tmp, ec);
+    write.columns[0].bits = 7;
+    check(store.Handle(write).err != lb::kOk, "failed local leaderboard write reports failure");
+    lb::Request read;
+    read.op = lb::Op::kByRank;
+    read.view = 1;
+    read.count = 1;
+    auto state = store.Handle(read);
+    check(state.rows.size() == 1 && state.rows[0].rating == 6,
+          "failed local leaderboard write rolls back");
+    check(store.DropWrittenBefore(1, (std::numeric_limits<int64_t>::max)()) == 0 &&
+              store.Handle(read).rows.size() == 1,
+          "failed local leaderboard cleanup rolls back");
+    fs::remove(tmp, ec);
+  }
+  {
+    std::ofstream(root / "boards" / "leaderboards.db", std::ios::trunc) << "damaged";
+    lb::Store recovered(root / "boards");
+    lb::Request read;
+    read.op = lb::Op::kByRank;
+    read.view = 1;
+    read.count = 1;
+    const bool opened = recovered.Open(&error);
+    const auto state = recovered.Handle(read);
+    check(opened && state.rows.size() == 1 && state.rows[0].rating == 5,
+          "local leaderboard restores its previous good backup");
+    std::ofstream(root / "boards" / "leaderboards.db", std::ios::trunc) << "damaged";
+    std::ofstream(root / "boards" / "leaderboards.db.bak", std::ios::trunc) << "damaged";
+    lb::Store damaged(root / "boards");
+    check(!damaged.Open(&error) && error.find("leaderboards.db.bak") != std::string::npos,
+          "local leaderboard refuses two damaged copies and names the backup");
+  }
+  {
+    static constexpr uint8_t original[] = {
+      0x52,0x4d,0x52,0x44,0x01,0,0,0,0x02,0,0,0,0x02,0,0,0,0x01,0,0,0,
+      0x01,0,0,0x52,0x7b,0,0,0,0,0,0,0,0x03,0,0,0,0x6f,0x6c,0x64,
+      0x01,0,0,0,0x01,0,0,0x52,0,0,0,0,0,0,0,0,0x03,0,0,0,
+      0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0x01,0,0,0,
+      0x58,0x01,0x64,0,0,0,0,0,0,0,0xc8,0,0,0,0,0,0,0,0,0,0,0
+    };
+    const fs::path legacy = root / "legacy";
+    fs::create_directories(legacy / "files", ec);
+    {
+      std::ofstream db(legacy / "rmr.db", std::ios::binary);
+      db.write(reinterpret_cast<const char*>(original), sizeof(original));
+      std::ofstream(legacy / "files" / "52000001.car", std::ios::binary) << "car";
+    }
+    rmr::Store store(legacy);
+    rmr::Request read;
+    read.op = rmr::Op::kByOwner;
+    read.owner = 123;
+    read.count = 1;
+    const bool opened = store.Open(&error);
+    const auto state = store.Handle(read);
+    check(opened && state.records.size() == 1 && state.records[0].gamertag == "old" &&
+              state.records[0].userdata == std::vector<uint8_t>({'X'}),
+          "local mode loads a hand-written version 1 ride database");
+  }
+  {
+    const fs::path tournament = root / "tournament_startup";
+    fs::create_directories(tournament, ec);
+    std::ofstream(tournament / "tournament_weeks.txt") << "damaged\n";
+    std::ofstream(tournament / "tournament_weeks.txt.bak") << "7 20 1 2 0 0 0 2\n";
+    rmr::Store store(tournament);
+    check(store.Open(&error), "local ride startup restores damaged tournament data");
+    std::ifstream restored(tournament / "tournament_weeks.txt");
+    std::string line;
+    std::getline(restored, line);
+    check(line == "7 20 1 2 0 0 0 2", "local ride startup restored the tournament backup");
+    std::ofstream(tournament / "tournament_weeks.txt") << "damaged\n";
+    std::ofstream(tournament / "tournament_weeks.txt.bak") << "damaged too\n";
+    rmr::Store damaged(tournament);
+    check(damaged.Open(&error), "local ride startup keeps an unreadable tournament file unchanged");
+    std::ifstream unreadable(tournament / "tournament_weeks.txt");
+    std::getline(unreadable, line);
+    check(line == "damaged", "local ride startup does not overwrite two damaged tournament copies");
+  }
+  {
+    const fs::path missing = root / "missing_db";
+    fs::create_directories(missing / "files", ec);
+    std::ofstream(missing / "files" / "52000001.car", std::ios::binary) << "car bytes";
+    rmr::Store store(missing);
+    check(store.Open(&error) && store.record_count() == 0,
+          "local ride store starts without a missing database");
+    std::ifstream in(missing / "files" / "52000001.car", std::ios::binary);
+    const std::string bytes{std::istreambuf_iterator<char>(in), {}};
+    check(bytes == "car bytes" && !fs::exists(missing / "files.orphan"),
+          "local startup with a missing database keeps every ride file untouched");
+  }
+  {
+    const fs::path empty = root / "empty_db";
+    fs::create_directories(empty / "files", ec);
+    static constexpr uint8_t empty_db[] = {
+        0x52, 0x4D, 0x52, 0x44, 0x01, 0, 0, 0, 0x01, 0, 0, 0, 0x01, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0};
+    {
+      std::ofstream db(empty / "rmr.db", std::ios::binary);
+      db.write(reinterpret_cast<const char*>(empty_db), sizeof(empty_db));
+    }
+    std::ofstream(empty / "files" / "52000002.car", std::ios::binary) << "car two";
+    rmr::Store store(empty);
+    check(store.Open(&error) && store.record_count() == 0 &&
+              !fs::exists(empty / "files.orphan"),
+          "local startup with an empty database keeps every ride file untouched");
+  }
+  {
+    const fs::path orphan = root / "orphan_archive";
+    fs::create_directories(orphan / "files", ec);
+    {
+      rmr::Store store(orphan);
+      check(store.Open(&error), "open local store for orphan archive check");
+      rmr::Request upload;
+      upload.op = rmr::Op::kUpload;
+      upload.gamertag = "Driver";
+      upload.files = {{4, 5, 6}};
+      upload.userdata = {1};
+      check(store.Handle(upload).err == rmr::kOk, "local upload before orphan archive check");
+    }
+    std::ofstream(orphan / "files" / "520000FF.car", std::ios::binary) << "orphan";
+    rmr::Store reopened(orphan);
+    check(reopened.Open(&error) && reopened.record_count() == 1,
+          "local reopen a store with an unreferenced active file");
+    std::ifstream in(orphan / "files.orphan" / "520000FF.car", std::ios::binary);
+    const std::string bytes{std::istreambuf_iterator<char>(in), {}};
+    check(fs::exists(orphan / "files.orphan" / "520000FF.car") &&
+              bytes == "orphan" && !fs::exists(orphan / "files" / "520000FF.car"),
+          "a local unreferenced file with a live database is moved to files.orphan with its bytes");
   }
   fs::remove_all(root, ec);
   std::printf("local ride store: %d failure(s)\n", failures);
