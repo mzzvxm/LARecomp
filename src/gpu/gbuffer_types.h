@@ -93,7 +93,7 @@ enum class SurfaceClass : uint8_t {
   kPaint = 8,      // a car's clear-coated paint
   kChrome = 9,     // chrome, rims, bright trim: F0 = albedo
   kMetal = 10,     // brushed metal, rotors, props of metal
-  kGlass = 11,     // opaque lenses and the dark glass that is drawn opaque (blended glass is never written)
+  kGlass = 11,     // opaque lenses and dark glass drawn opaque; a blended glass pane's variant clears the planes to no data
   kSkin = 12,      // pedestrians and characters
   kEmissive = 13,  // neon, signs, lamp glass, traffic signals: the lit weight is 0
   kInterior = 14,  // the store interiors' light model

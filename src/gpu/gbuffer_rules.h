@@ -574,12 +574,15 @@ inline bool IsTrigger(const TriggerFacts& f) {
 // ---------------------------------------------------------------------------
 
 // What a draw of the main view's window does to the planes. The sidecar says "this pixel is this surface"; a draw that covers a pixel with another surface, and does
-// not write the planes there, would leave the earlier surface's values under it, so the draws that define a surface without writing the planes CLEAR what they cover
-// (a blend state of ZERO and ZERO writes 0 whatever the pixel shader outputs) and the draws that do not define one (blended, no colour) leave it:
+// not write the planes there, would leave the earlier surface's values under it. A draw that defines a surface and has a G-buffer variant writes its own planes; a
+// blended glass or water pane clears them through its variant's no-data output (the kMasked pattern: the plane blend ZERO/ZERO alone does nothing when the shader
+// does not output the plane targets), and the draws that do not define a surface (blended draws without a main depth write, decals, particles; draws that write no
+// colour) leave them. A blended draw that writes the main depth and is a chrome, underbody, alpha body part or lamp glass surface writes its own planes too:
 //   kNone    the draw does not carry the sidecar (it binds the guest's own framebuffer)
 //   kWrite   the pixel shader is a G-buffer word and writes the planes: no blend, write mask 0xF
-//   kClear   an opaque draw whose shader writes no planes: blend src ZERO, dst ZERO (add), write mask 0xF: the pixels it draws become "no data"
-//   kMask    a draw that leaves the planes as they are: write mask 0 (blended glass, decals, particles; draws that write no colour)
+//   kClear   a draw whose shader writes no planes and that defines the depth there (opaque, or a blended pane that writes the main depth), or an opaque
+//            draw with no depth in the window: blend src ZERO, dst ZERO (add), write mask 0xF; a pane's variant writes the no-data codes itself
+//   kMask    a draw that leaves the planes as they are: write mask 0 (blended draws without a depth write, decals, particles; draws that write no colour)
 enum class PlaneMode : uint8_t { kNone, kWrite, kClear, kMask };
 
 // The blend a plane's colour slot gets for a mode.
@@ -609,7 +612,9 @@ constexpr PlaneBlend BlendFor(PlaneMode mode, Plane plane) {
 // Why a main view draw did what it did (the counts of the log).
 enum class Why : uint8_t {
   kWrites,              // carried, and the pixel shader's variant writes the planes
-  kMaskedBlended,       // the draw blends (glass, decals, particles) and does not define the surface: kMask
+  kBlendedCleared,      // a blended pane that writes the main depth: its no-data variant clears with the no-data codes (kClear)
+  kBlendedNoVariant,    // a blended main-depth pane whose shader has no G-buffer variant: carried to the fallback clear (which cannot write a shader's missing outputs)
+  kMaskedBlended,       // the draw blends and does not write the main depth (glass that writes no depth, decals, particles): kMask
   kMaskedNoVariant,     // the pixel shader has no G-buffer variant (yet): kClear
   kMaskedOtherVariant,  // the draw took another variant and the pack has no composed word with the G-buffer's: kClear
   kMaskedNoColor,       // the draw writes no colour (RT0's write mask is 0): kMask
@@ -626,7 +631,11 @@ enum class Why : uint8_t {
   kCount,
 };
 // The rows of the log's family picture: the draws that were in the window and did not write.
-constexpr bool IsMasked(Why why) { return why >= Why::kMaskedBlended && why <= Why::kMaskedNarrowMask; }
+constexpr bool IsMasked(Why why) { return why >= Why::kBlendedCleared && why <= Why::kMaskedNarrowMask; }
+
+// The pipeline key's depth bits (pipelines.cpp): bit 0 is the depth test (Z_ENABLE), bit 1 the depth write. Z_ENABLE off clears the write bit too (D3D9 semantics), so
+// bit 1 alone says the draw writes depth. Whether that depth is the main view's is decided in Decide (DrawFacts::has_depth, depth_is_main).
+inline constexpr bool WritesDepth(uint32_t depth_bits) { return (depth_bits & 2u) != 0; }
 
 struct DrawFacts {
   view_context::Context context{};
@@ -640,6 +649,8 @@ struct DrawFacts {
   bool depth_is_main = true;         // the depth target is the main view's depth identity at the colour's samples (a main colour with another depth is not the view)
   bool sub_view = false;             // IsSubViewport: the draw's viewport is a window of the target (the mirror)
   bool rt0_blended = false;          // RT0's blend is enabled
+  bool depth_writes = false;         // the draw writes depth (WritesDepth(key.depth)); Decide checks whether it is the main depth
+  bool blended_pane = false;         // a blended glass/window/water pane row of the variant tables: its variant clears to no-data planes; other blended surfaces write their own
   bool rt0_writes = true;            // RT0's write mask is not 0
   uint32_t rt0_write_mask = 0xF;     // RT0's write mask (for the backends with one blend state: the sidecar's channels have to be in it)
   uint32_t planes = kStagePlanes;    // the planes the frame attaches (FramePlan::attached)
@@ -656,6 +667,7 @@ struct DrawDecision {
   Why why = Why::kOff;
   uint32_t variant = 0;  // the key's ps_variant when kWrites
   PlaneMode mode = PlaneMode::kNone;
+  bool zero_planes = false;  // a blended clear through a G-buffer variant that writes no data to every plane (mode bits clear)
   bool attach() const { return mode != PlaneMode::kNone; }
   bool writes() const { return mode == PlaneMode::kWrite; }
 };
@@ -679,11 +691,53 @@ inline DrawDecision Decide(const DrawFacts& f, SelectVariant select_variant) {
   if (IsPauseWorld(f.main_samples, f.context) && !f.pause_fx) return not_carried(Why::kPauseView);
   if (f.guest_color_count != 1) return not_carried(Why::kNotOneColor);
   if (!f.window_open) return not_carried(Why::kWindowClosed);
-  if (!f.rt0_writes) return masked(Why::kMaskedNoColor, PlaneMode::kMask);
-  if (f.rt0_blended) return masked(Why::kMaskedBlended, PlaneMode::kMask);
+  // A draw whose viewport is a window of the target (the rear-view mirror) never writes the planes, whatever its blend state: every opaque draw clears there.
+  if (f.sub_view) return masked(Why::kMaskedSubView, PlaneMode::kClear);
+  if (!f.rt0_writes) {
+    // A blended depth-only draw (no colour, main depth written) still leaves the opaque plane behind its depth: a pane clears it through its no-data variant,
+    // as a blended colour draw does; a draw with no variant takes the fallback clear and is logged as such.
+    if (f.rt0_blended && f.depth_writes && f.has_depth && f.depth_is_main && f.blended_pane) {
+      if (f.masked_attach) {
+        const uint32_t variant = select_variant();
+        if (variant != 0) {
+          d.variant = variant;
+          d.why = Why::kBlendedCleared;
+          d.mode = PlaneMode::kClear;
+          d.zero_planes = true;
+          return d;
+        }
+      }
+      return masked(Why::kBlendedNoVariant, PlaneMode::kClear);
+    }
+    return masked(Why::kMaskedNoColor, (f.rt0_blended && f.depth_writes && f.has_depth && f.depth_is_main) ? PlaneMode::kClear : PlaneMode::kMask);
+  }
+  // A blended draw that writes the main depth leaves the plane's texel as the opaque surface behind it written earlier, while the depth at those pixels is the
+  // blended draw's own. A pane (glass or water) would pair the behind surface's normal with the pane's depth: it clears the planes with its variant's no-data output.
+  // Other blended surfaces (chrome, underbody, alpha body parts, lamp glass: shaders with a surface G-buffer variant) write their own planes so the live consumers
+  // keep the surface that is really there.
+  if (f.rt0_blended) {
+    if (!(f.depth_writes && f.has_depth && f.depth_is_main)) return masked(Why::kMaskedBlended, PlaneMode::kMask);
+    // Host extra-target blends only write when the pixel shader outputs those targets. Select the shader's G-buffer variant: a pane clears through its no-data
+    // output (its mode bits are cleared), another blended surface writes its own normal, albedo and material. Without a variant, the old clear blend stays as fallback.
+    if (f.masked_attach) {
+      const uint32_t variant = select_variant();
+      if (variant != 0) {
+        d.variant = variant;
+        if (f.blended_pane) {
+          d.why = Why::kBlendedCleared;
+          d.mode = PlaneMode::kClear;
+          d.zero_planes = true;
+        } else {
+          d.why = Why::kWrites;
+          d.mode = PlaneMode::kWrite;
+        }
+        return d;
+      }
+    }
+    return masked(Why::kBlendedNoVariant, PlaneMode::kClear);
+  }
   if (!f.has_depth) return masked(Why::kMaskedNoDepth, PlaneMode::kClear);
   if (!f.depth_is_main) return masked(Why::kMaskedOtherDepth, PlaneMode::kClear);
-  if (f.sub_view) return masked(Why::kMaskedSubView, PlaneMode::kClear);
   const uint32_t variant = select_variant();
   if (variant == 0) {
     // No word: either the draw already has a feature the G-buffer's stage does not compose with on this shader, or the shader has no stage.

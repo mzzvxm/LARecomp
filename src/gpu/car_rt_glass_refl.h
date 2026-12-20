@@ -3,7 +3,7 @@
 // MCLA GPU renderer -- the player's car windows reflecting the city, ray traced: the host side
 // ===========================================================================
 // car_glass_rules.h has the design, the numbers and the arithmetic of the apply pass (and its tests); hlsl/car_rt_refl_glass.hlsli and hlsl/car_glass_apply_ps.hlsl the shaders. In one picture: the car's windows
-// are drawn after the world and write no depth, so the picture under them is the interior; at the history trigger, after the screen-space reflections, this pass finds each pane with a primary ray against the
+// are drawn after the world and write the main depth (their G-buffer planes are cleared to no data), so the picture at them shows the interior through the glass; at the history trigger, after the screen-space reflections, this pass finds each pane with a primary ray against the
 // player's glass instances alone (nearer than the picture's depth), casts one mirror ray through the cars' structures and the city's, and ADDS the colour it finds, by the glass's Fresnel, to the main colour.
 //
 //   TRACE  (this class, called by CarRtRefl::OnHistory right after the opponents' dispatch, into the same stats frame, before the denoise): the glass variant of car_rt_refl_cs.hlsl

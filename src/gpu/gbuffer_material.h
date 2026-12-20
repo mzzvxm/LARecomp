@@ -48,6 +48,9 @@
 #include <vector>
 
 #include "gbuffer_rules.h"
+#include "shaderpack/variants/gbuffer_cars.h"
+#include "shaderpack/variants/gbuffer_day.h"
+#include "shaderpack/variants/gbuffer_night.h"
 
 namespace mcla::gpu::gbuffer {
 
@@ -714,8 +717,8 @@ inline uint8_t FindDiffuseSlot(std::string_view name) {
 // ---------------------------------------------------------------------------
 
 inline constexpr char kMaterialTableMagic[4] = {'M', 'S', 'G', 'M'};
-inline constexpr uint32_t kMaterialTableVersion = 3;  // the file's layout (2: byte 15 of a record is the diffuse slot, the gloss register is one byte; 3: 24 byte records with the metalness byte)
-inline constexpr const char* kMaterialTableFileName = "mcla_gbuffer_materials.v3.bin";
+inline constexpr uint32_t kMaterialTableVersion = 4;  // the file's layout (2: byte 15 of a record is the diffuse slot, the gloss register is one byte; 3: 24 byte records with the metalness byte; 4: byte 17 is the pane flag)
+inline constexpr const char* kMaterialTableFileName = "mcla_gbuffer_materials.v4.bin";
 inline constexpr uint32_t kMaterialTableHeaderBytes = 32;
 inline constexpr uint32_t kMaterialTableEntryBytes = 24;
 inline constexpr uint32_t kMaterialBankRegisters = 256;  // a constant bank is 256 registers (guest::kConstantBankBytes / 16)
@@ -724,7 +727,8 @@ inline constexpr uint32_t kMaterialBankRegisters = 256;  // a constant bank is 2
 //   entries (24 bytes, sorted by key, strictly increasing, little endian):
 //     key u64 | stage u8 ('p' or 'v') | class u8 | flags u8 (kMaterialFlag*, 3 bits) | smoothness u8 (the family's or the class default, unorm8) | lit u8 (unorm8) |
 //     gloss bank u8 (GlossBank) | gloss register u8 (0 with no bank) | diffuse slot u8 (0..31, kNoDiffuseSlot; 255 in a vertex shader's) | metalness u8 (unorm8; 0 in a vertex
-//     shader's) | 7 reserved bytes (0: a reader refuses a record that has any set, so a later layout cannot be misread as this one)
+//     shader's) | pane u8 (0 or 1: the shader is a blended pane row in a variant table; its blended main-depth draw clears the planes) | 6 reserved bytes (0: a reader refuses
+//     a record that has any set, so a later layout cannot be misread as this one)
 //   A pixel shader's record is its class and defaults and, when it reads SpecularExponent, the bank and register, and the fetch slot of its primary texture; a vertex shader's has a bank and
 //   register only (class 0).
 struct MaterialRecord {
@@ -738,6 +742,7 @@ struct MaterialRecord {
   uint16_t gloss_reg = 0;
   uint8_t diffuse_slot = kNoDiffuseSlot;  // pixel shaders: the fetch slot of the texture a per-texture row is keyed by (FindDiffuseSlot)
   uint8_t metal = 0;                      // pixel shaders: the metalness of the family (ShaderMaterial::metal), unorm8
+  bool pane = false;                      // a blended glass/window/water pane row in the variant tables: the G-buffer rules clear the planes for its blended depth-writing draws
 };
 
 // A shader of the game as the builder sees it.
@@ -769,6 +774,8 @@ inline std::vector<MaterialRecord> BuildMaterialRecords(std::span<const NamedSha
       record.lit = ToByte(m.lit);
       record.diffuse_slot = FindDiffuseSlot(shader.name);
       record.metal = ToByte(m.metal);
+      record.pane = larecomp::shaderpack::IsGBufferDayPane(shader.name) || larecomp::shaderpack::IsGBufferNightPane(shader.name) ||
+                    larecomp::shaderpack::IsGBufferCarPane(shader.name);
     } else if (gloss == nullptr) {
       continue;
     }
@@ -829,7 +836,8 @@ inline bool LayOutMaterialTable(std::span<const MaterialRecord> records, std::ve
     out->push_back(uint8_t(r.gloss_reg));
     out->push_back(r.diffuse_slot);
     out->push_back(r.metal);
-    for (int i = 0; i < 7; ++i) out->push_back(0);
+    out->push_back(r.pane ? 1 : 0);
+    for (int i = 0; i < 6; ++i) out->push_back(0);
   }
   return true;
 }
@@ -876,8 +884,14 @@ inline bool ParseMaterialTable(std::span<const uint8_t> bytes, std::vector<Mater
     r.gloss_reg = p[14];
     r.diffuse_slot = p[15];
     r.metal = p[16];
+    if (p[17] > 1) {
+      *why = "an entry has a pane flag that is not 0 or 1";
+      out->clear();
+      return false;
+    }
+    r.pane = p[17] != 0;
     bool reserved_clear = true;
-    for (int reserved = 17; reserved < int(kMaterialTableEntryBytes); ++reserved) reserved_clear = reserved_clear && p[reserved] == 0;
+    for (int reserved = 18; reserved < int(kMaterialTableEntryBytes); ++reserved) reserved_clear = reserved_clear && p[reserved] == 0;
     if (uint32_t(r.cls) > kClassMask || r.flags > 7 || p[13] > uint8_t(GlossBank::kPixel) || r.gloss_reg >= kMaterialBankRegisters ||
         (r.gloss_bank == GlossBank::kNone && r.gloss_reg != 0) || (r.diffuse_slot >= 32 && r.diffuse_slot != kNoDiffuseSlot) || (!r.pixel && r.metal != 0) || !reserved_clear ||
         (i > 0 && !(out->back().key < r.key))) {
