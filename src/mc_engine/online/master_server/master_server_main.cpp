@@ -61,6 +61,7 @@
 #include "../bind_address.h"
 #include "../log_address.h"
 #include "../rate_my_ride/rmr_net.h"
+#include "../socket_safety.h"
 #include "../protocol/browser_protocol.h"
 #include "../server_status.h"
 #include "../server_version.h"
@@ -266,7 +267,7 @@ void ResolveLoop() {
       if (g_pending.size() >= kMaxPendingProbes) continue;
       g_pending[q.token] = p;
     }
-    sendto(g_sock, reinterpret_cast<const char*>(&q), sizeof(q), 0,
+    sendto(g_sock, reinterpret_cast<const char*>(&q), sizeof(q), larecomp::online::SendFlags(),
            reinterpret_cast<const sockaddr*>(&p.resolved), sizeof(p.resolved));
   }
 }

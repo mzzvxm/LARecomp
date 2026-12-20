@@ -6,6 +6,7 @@
 #include "relay_server.cpp"
 #undef main
 #include "../test_log_capture.h"
+#include "../test_host_env.h"
 
 #include <cstdlib>
 #include <stdexcept>
@@ -417,6 +418,7 @@ std::string ReadFirstLine(const fs::path& path) {
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   g_service_wait_budget = http::Clock::now() + std::chrono::seconds(60);
+  RaiseOpenFileLimit();
 #ifdef _WIN32
   WSADATA wsa;
   if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 1;
