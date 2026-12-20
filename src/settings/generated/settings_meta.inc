@@ -150,6 +150,7 @@
 {"kb_drive_popup_select", "MCLA/Input/Keyboard - driving"},
 {"kb_drive_shift_down", "MCLA/Input/Keyboard - driving"},
 {"kb_drive_shift_up", "MCLA/Input/Keyboard - driving"},
+{"kb_drive_special", "MCLA/Input/Keyboard - driving"},
 {"kb_drive_steer_left", "MCLA/Input/Keyboard - driving"},
 {"kb_drive_steer_right", "MCLA/Input/Keyboard - driving"},
 {"kb_drive_talk", "MCLA/Input/Keyboard - driving"},

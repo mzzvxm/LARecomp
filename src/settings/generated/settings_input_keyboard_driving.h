@@ -66,6 +66,8 @@ class InputKeyboardDrivingSettings final : public rex::SettingOwner {
 
   REX_SETTING(std::string, kb_drive_shift_up, "E", "Driving: gear up (manual transmission)");
 
+  REX_SETTING(std::string, kb_drive_special, "F", "Driving: special ability (the pad's LB).");
+
   // ── Driving (the player's control-map mapper).
   REX_SETTING(std::string, kb_drive_steer_left, "A,Left", "Driving: steer left (pairs with the right key at the same position)");
 
@@ -121,6 +123,7 @@ constinit inline auto& kb_drive_popup_back = g_input_keyboard_driving.kb_drive_p
 constinit inline auto& kb_drive_popup_select = g_input_keyboard_driving.kb_drive_popup_select;
 constinit inline auto& kb_drive_shift_down = g_input_keyboard_driving.kb_drive_shift_down;
 constinit inline auto& kb_drive_shift_up = g_input_keyboard_driving.kb_drive_shift_up;
+constinit inline auto& kb_drive_special = g_input_keyboard_driving.kb_drive_special;
 constinit inline auto& kb_drive_steer_left = g_input_keyboard_driving.kb_drive_steer_left;
 constinit inline auto& kb_drive_steer_right = g_input_keyboard_driving.kb_drive_steer_right;
 constinit inline auto& kb_drive_talk = g_input_keyboard_driving.kb_drive_talk;
