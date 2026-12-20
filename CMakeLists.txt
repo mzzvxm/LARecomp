@@ -1005,6 +1005,19 @@ if(WIN32)
     target_link_libraries(larecomp_rmr_target_test PRIVATE ws2_32)
 endif()
 
+# A socket write whose peer has closed reports failure instead of raising SIGPIPE (online/socket_safety.h):
+# a fake listener accepts and closes while the client keeps sending.
+# cmake --build <build dir> --target larecomp_socket_safety_test, then run it (exit 0 = passed).
+add_executable(larecomp_socket_safety_test EXCLUDE_FROM_ALL
+    src/mc_engine/online/socket_safety_test.cpp
+    src/mc_engine/online/rate_my_ride/rmr_net.cpp)
+if(WIN32)
+    target_link_libraries(larecomp_socket_safety_test PRIVATE ws2_32)
+endif()
+if(Threads_FOUND)
+    target_link_libraries(larecomp_socket_safety_test PRIVATE Threads::Threads)
+endif()
+
 add_executable(larecomp_run_ready_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/run_ready_test.cpp)
 add_executable(larecomp_title_puddle_probe_test EXCLUDE_FROM_ALL

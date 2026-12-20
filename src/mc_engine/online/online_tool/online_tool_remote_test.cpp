@@ -66,6 +66,7 @@
 #include "../online_tables_core.h"
 #include "../rate_my_ride/rmr_protocol.h"
 #include "../rate_my_ride/rmr_store.h"
+#include "../socket_safety.h"
 #include "../tournament_schedule.h"
 
 #ifdef _WIN32
@@ -74,7 +75,7 @@
 using Sock = SOCKET;
 constexpr Sock kBadSock = INVALID_SOCKET;
 static void CloseSock(Sock s) { closesocket(s); }
-constexpr int kSendFlags = 0;
+const int kSendFlags = larecomp::online::SendFlags();
 #else
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -84,7 +85,7 @@ constexpr int kSendFlags = 0;
 using Sock = int;
 constexpr Sock kBadSock = -1;
 static void CloseSock(Sock s) { close(s); }
-constexpr int kSendFlags = MSG_NOSIGNAL;  // a client that gave up must not kill the check
+const int kSendFlags = larecomp::online::SendFlags();  // a client that gave up must not kill the check
 #endif
 
 namespace ot = larecomp::online_tool;
@@ -306,6 +307,7 @@ struct HttpServer {
             if (!Readable(sock, 20)) continue;
             Sock c = accept(sock, nullptr, nullptr);
             if (c == kBadSock) continue;
+            larecomp::online::NoSigpipe(c);
             ++hits;
             std::string head;
             char tmp[4096];
