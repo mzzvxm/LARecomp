@@ -60,6 +60,8 @@
 #include <atomic>
 #include <chrono>
 #include <cctype>
+#include <cerrno>
+#include <csignal>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -78,6 +80,10 @@
 #include <random>
 #include <thread>
 #include <vector>
+
+#ifndef LARECOMP_SERVER_VERSION
+#define LARECOMP_SERVER_VERSION "unknown"
+#endif
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -115,7 +121,26 @@ using namespace larecomp::net;
 
 namespace {
 
+constexpr const char* kServerVersion = LARECOMP_SERVER_VERSION;
+constexpr const char* kServiceName = "relay";
+
 std::atomic<bool> g_log_full_addresses{false};
+
+// Runtime state shared with the HTTP thread and the signal handler.
+std::atomic<bool> g_drain_active{false};
+volatile sig_atomic_t g_stop_requested = 0;
+volatile sig_atomic_t g_signal_drain = 0;
+std::atomic<int64_t> g_identity_reload_ms{5000};
+std::atomic<int> g_status_peers{0};
+std::atomic<int> g_status_hosts{0};
+std::atomic<int> g_status_active_rooms{0};
+int64_t g_started_unix = 0;
+size_t g_http_per_ip = 16;
+
+#ifdef LARECOMP_RELAY_TESTING
+void (*g_test_packet_hook)(uint8_t) = nullptr;
+void (*g_test_mods_hook)() = nullptr;
+#endif
 
 // The LAN discovery port: broadcasts on it reach every peer, and a unicast to
 // it is a host answering a finder.
@@ -268,6 +293,32 @@ int64_t NowMs() {
   return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 }
 
+void OnStopSignal(int sig) {
+  if (sig == SIGTERM || sig == SIGINT) {
+    g_stop_requested = 1;
+#ifdef SIGUSR1
+  } else if (sig == SIGUSR1) {
+    g_signal_drain = 1;
+#endif
+  }
+}
+
+void InstallSignalHandlers() {
+  std::signal(SIGTERM, OnStopSignal);
+  std::signal(SIGINT, OnStopSignal);
+#ifdef SIGUSR1
+  std::signal(SIGUSR1, OnStopSignal);
+#endif
+}
+
+int64_t ProcessId() {
+#ifdef _WIN32
+  return static_cast<int64_t>(GetCurrentProcessId());
+#else
+  return static_cast<int64_t>(getpid());
+#endif
+}
+
 void LogInfo(const char* fmt, ...) {
   static std::mutex mutex;
   std::lock_guard<std::mutex> lock(mutex);
@@ -292,6 +343,16 @@ void LogInfo(const char* fmt, ...) {
 void LogAdminAction(bool ban, const std::string& ip) {
   LogInfo("admin %s %s\n", ban ? "BAN" : "KICK",
           larecomp::online::LogAddress(ip, g_log_full_addresses.load()).c_str());
+}
+
+std::mutex g_drain_wake_mtx;
+std::condition_variable g_drain_wake;
+
+void RequestDrain() {
+  if (!g_drain_active.exchange(true)) {
+    std::lock_guard<std::mutex> lock(g_drain_wake_mtx);
+    g_drain_wake.notify_all();
+  }
 }
 
 uint64_t KeyOf(const sockaddr_in& a) {
@@ -579,6 +640,7 @@ struct Identity {
   int limit_peer_pps = 5000;       // every relayed packet
   int limit_discovery_pps = 50;    // broadcasts on the discovery port (fan out to everyone)
   int limit_unanswered_pps = 200;  // unicasts to a peer that has not answered the sender
+  int drain_max_sec = 4 * 3600;    // drain: exit after this long even with peers left
 };
 
 std::string g_dir;       // the exe's folder, with a trailing slash
@@ -746,12 +808,11 @@ void LoadIdentity(bool log) {
   SplitHostPort(CleanText(get("public_address"), 127, false), id.public_host, id.public_port);
   if (id.public_host.size() > 63) id.public_host.clear();  // does not fit the announce
   SplitHostPort(CleanText(get("master"), 127, false), id.master_host, id.master_port);
-  // Same rule as the icon: a plain name inside the exe's folder, so the HTTP
-  // service never serves anything outside it.
-  id.mods_dir = CleanText(get("mods_dir"), 127, false);
-  if (id.mods_dir.empty() || id.mods_dir.find_first_of("/\\:") != std::string::npos ||
-      id.mods_dir.find("..") != std::string::npos)
-    id.mods_dir = "mods";
+  // Relative to the data directory (next to the exe by default), or an
+  // absolute path to a shared mods folder. Only manifest-listed files are
+  // ever served, whatever the folder is.
+  id.mods_dir = CleanText(get("mods_dir"), 1023, false);
+  if (id.mods_dir.empty()) id.mods_dir = "mods";
   id.mods_required = CleanText(get("mods_required"), 1023, false);
   const int http_port = std::atoi(get("public_http_port").c_str());
   id.public_http_port = http_port > 0 && http_port < 65536 ? static_cast<uint16_t>(http_port) : 0;
@@ -1193,6 +1254,12 @@ std::shared_ptr<ModsState> BuildMods(const fs::path& root, const std::string& re
   return st;
 }
 
+fs::path ModsRootPath(const std::string& dir) {
+  fs::path root = PathFromUtf8(dir);
+  if (root.is_relative()) root = fs::path(g_dir) / root;
+  return root;
+}
+
 // One rebuild pass; publishes the new state only when the manifest changed.
 // Called once at boot (before any thread serves it) and then only from
 // ModsLoop, which owns the hash cache.
@@ -1208,7 +1275,7 @@ void RefreshMods(bool boot) {
   std::vector<std::string> notes;
   std::shared_ptr<ModsState> st;
   try {
-    st = BuildMods(fs::path(g_dir) / PathFromUtf8(dir), required, cache, notes);
+    st = BuildMods(ModsRootPath(dir), required, cache, notes);
   } catch (const std::exception& e) {
     // Keep serving the last good manifest.
     notes.push_back(std::string("scan failed: ") + e.what());
@@ -1311,6 +1378,38 @@ std::string JsonEscape(const char* s) {
     }
   }
   return o;
+}
+
+bool IsLoopbackIp(uint32_t net_ip) {
+  return (ntohl(net_ip) >> 24) == 127;
+}
+
+enum class HttpGate { kNotFound, kPublicMod, kLoopback };
+
+// Public routes are the mod manifest and files; everything else (dashboard,
+// API, status, drain) answers loopback clients only and looks absent otherwise.
+HttpGate GateHttpRequest(const std::string& method, const std::string& path, uint32_t peer_ip_net) {
+  namespace br = larecomp::browser;
+  const std::string file_prefix = br::kModFilePrefix;
+  if (method == "GET" && (path == br::kModManifestPath ||
+                          path.compare(0, file_prefix.size(), file_prefix) == 0))
+    return HttpGate::kPublicMod;
+  if (!IsLoopbackIp(peer_ip_net)) return HttpGate::kNotFound;
+  return HttpGate::kLoopback;
+}
+
+std::string BuildStatusJson() {
+  std::string j = "{\"service\":\"" + std::string(kServiceName) + "\",\"version\":\"" +
+                  JsonEscape(kServerVersion) + "\"";
+  j += ",\"started\":" + std::to_string(static_cast<long long>(g_started_unix));
+  j += ",\"pid\":" + std::to_string(static_cast<long long>(ProcessId()));
+  j += ",\"peers\":" + std::to_string(g_status_peers.load());
+  j += ",\"hosts\":" + std::to_string(g_status_hosts.load());
+  j += ",\"active_rooms\":" + std::to_string(g_status_active_rooms.load());
+  j += ",\"draining\":";
+  j += g_drain_active.load() ? "true" : "false";
+  j += "}";
+  return j;
 }
 
 std::string QueryParam(const std::string& q, const std::string& key) {
@@ -1441,10 +1540,13 @@ load();setInterval(load,1500);
 // Minimal HTTP/1.1 server for the dashboard. Bounded workers, one
 // request per connection (Connection: close). Everything is token-gated but
 // the mods (GET /mods/manifest, GET /mods/file/<mod>/<path>), which every
-// player may fetch. File bodies use their own bounded set of threads.
+// player may fetch. The dashboard, API, /status and /drain answer loopback
+// clients only; everyone else gets 404 for them. File bodies use their own
+// bounded set of threads.
 // Listens on all interfaces, unless the relay itself was bound to loopback
 // (a local-only relay keeps its dashboard local too).
 void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
+  try {
   socket_t ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (ls == INVALID_SOCKET) return;
   int yes = 1;
@@ -1502,14 +1604,19 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
       SendHttpReply(c, status, ctype, body, write_deadline);
     };
 
-    // Public: the mods. Checked before the token.
+    // Public: the mods. Everything else is loopback-only.
     namespace br = larecomp::browser;
     const std::string file_prefix = br::kModFilePrefix;
-    if (method == "GET" && path == br::kModManifestPath) {
+    const HttpGate gate = GateHttpRequest(method, path, peer_ip);
+    if (gate == HttpGate::kNotFound) {
+      reply("404 Not Found", "text/plain", "not found");
+      return false;
+    }
+    if (gate == HttpGate::kPublicMod && path == br::kModManifestPath) {
       reply("200 OK", "text/plain; charset=utf-8", ModsSnapshot()->manifest);
       return false;
     }
-    if (method == "GET" && path.compare(0, file_prefix.size(), file_prefix) == 0) {
+    if (gate == HttpGate::kPublicMod && path.compare(0, file_prefix.size(), file_prefix) == 0) {
       const std::string key = UrlDecode(path.substr(file_prefix.size()), false);
       bool ok = !key.empty() && key[0] != '/' && key.find("..") == std::string::npos &&
                 key.find_first_of("\\:") == std::string::npos;
@@ -1546,7 +1653,12 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
       return true;
     }
 
-    if (path == "/" || path == "/index.html") {
+    if (path == "/status" && method == "GET") {
+      reply("200 OK", "application/json", BuildStatusJson());
+    } else if (path == "/drain" && method == "POST") {
+      RequestDrain();
+      reply("200 OK", "application/json", "{\"ok\":true,\"draining\":true}");
+    } else if (path == "/" || path == "/index.html") {
       reply("200 OK", "text/html; charset=utf-8", kDashboardHtml);
     } else if (QueryParam(query, "key") != g_token) {
       reply("403 Forbidden", "text/plain", "bad or missing ?key=");
@@ -1592,8 +1704,16 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
     sockaddr_in cli{};
     socklen_t cl = sizeof(cli);
     socket_t c = accept(ls, reinterpret_cast<sockaddr*>(&cli), &cl);
-    if (c == INVALID_SOCKET) continue;
+    if (c == INVALID_SOCKET) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      continue;
+    }
     if (!connections.Add(c, cli.sin_addr.s_addr)) connections.Refuse(c);
+  }
+  } catch (const std::exception& e) {
+    LogInfo("ERROR http thread: %s\n", e.what());
+  } catch (...) {
+    LogInfo("ERROR http thread: unknown exception\n");
   }
 }
 
@@ -1681,11 +1801,10 @@ void AnnounceLoop(uint16_t relay_port, uint32_t relay_bind_net) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  size_t http_per_ip = 16;
   std::setvbuf(stdout, nullptr, _IONBF, 0);
 
-  // Host config -- set it in server.toml next to the exe (see server.toml.example)
-  // or as command-line args:  larecomp_relay_server [--bind <ip>] [--port <n>]
+  // Host config -- set it in server.toml in the data directory (see server.toml.example)
+  // or as command-line args:  larecomp_relay_server [--bind <ip>] [--port <n>] [--data-dir <dir>]
   //                       or: larecomp_relay_server [bind_ip] [port]      (the older form)
   //   bind_ip : which local network to listen on. "0.0.0.0" (default) = ALL
   //             interfaces -- normal, and what works for a public IP, playit.gg
@@ -1698,23 +1817,29 @@ int main(int argc, char** argv) {
   //             nothing to ask. LARECOMP_BIND in the environment does the same
   //             when no bind_ip is given.
   //   port    : UDP port (default 31000). Players / the tunnel must use this.
+  //   data_dir: directory holding server.toml, relay_state.txt, relay_admin.key,
+  //             relay_name.txt, relay_icon.png and the ban list (default: the
+  //             program's own folder).
   // The two forms are not mixed. With --bind or --port a wrong value stops the
   // relay with a message (a typo must not open the port wider than asked);
   // the positional form keeps its old leniency (a wrong bind_ip warns and
   // listens on every interface).
   if (argc == 2 && (!std::strcmp(argv[1], "--help") || !std::strcmp(argv[1], "-h"))) {
-    std::printf("usage: %s [--bind <ip>] [--port <n>]\n   or: %s [bind_ip] [port]\n"
+    std::printf("usage: %s [--bind <ip>] [--port <n>] [--data-dir <dir>]\n   or: %s [bind_ip] [port]\n"
                 "  --bind <ip>  listen on this local IPv4 address only (default: every interface; "
-                "LARECOMP_BIND sets it from the environment)\n  --port <n>   UDP port (default %u)\n",
+                "LARECOMP_BIND sets it from the environment)\n  --port <n>   UDP port (default %u)\n"
+                "  --data-dir <dir>  data folder (default: the program's folder)\n",
                 argv[0], argv[0], unsigned(kServerPort));
     return 0;
   }
   const char* bind_option = nullptr;
   const char* port_option = nullptr;
+  const char* data_dir_option = nullptr;
   std::vector<const char*> positional;
   for (int i = 1; i < argc; ++i) {
-    const bool is_bind = !std::strcmp(argv[i], "--bind"), is_port = !std::strcmp(argv[i], "--port");
-    if ((is_bind || is_port) && i + 1 >= argc) {
+    const bool is_bind = !std::strcmp(argv[i], "--bind"), is_port = !std::strcmp(argv[i], "--port"),
+               is_data = !std::strcmp(argv[i], "--data-dir");
+    if ((is_bind || is_port || is_data) && i + 1 >= argc) {
       LogInfo("%s needs a value (see --help)\n", argv[i]);
       return 2;
     }
@@ -1722,10 +1847,14 @@ int main(int argc, char** argv) {
       bind_option = argv[++i];
     } else if (is_port) {
       port_option = argv[++i];
+    } else if (is_data) {
+      data_dir_option = argv[++i];
     } else if (!std::strncmp(argv[i], "--bind=", 7)) {
       bind_option = argv[i] + 7;
     } else if (!std::strncmp(argv[i], "--port=", 7)) {
       port_option = argv[i] + 7;
+    } else if (!std::strncmp(argv[i], "--data-dir=", 11)) {
+      data_dir_option = argv[i] + 11;
     } else {
       positional.push_back(argv[i]);
     }
@@ -1775,7 +1904,8 @@ int main(int argc, char** argv) {
   }
 #endif
 
-  // State and configuration live beside the executable.
+  // State and configuration live in the data directory (beside the executable
+  // by default).
   {
     std::string exe;
 #ifdef _WIN32
@@ -1785,7 +1915,25 @@ int main(int argc, char** argv) {
 #endif
     if (exe.empty() && argc >= 1 && argv[0]) exe = argv[0];
     size_t slash = exe.find_last_of("\\/");
-    g_dir = slash == std::string::npos ? std::string() : exe.substr(0, slash + 1);
+    const std::string exe_dir = slash == std::string::npos ? std::string() : exe.substr(0, slash + 1);
+    if (data_dir_option) {
+      std::string dir = data_dir_option;
+      if (dir.empty()) {
+        LogInfo("--data-dir needs a directory (see --help)\n");
+        return 2;
+      }
+      if (dir.back() != '/' && dir.back() != '\\') dir += '/';
+      std::error_code ec;
+      fs::create_directories(fs::path(dir), ec);
+      if (ec || !fs::is_directory(fs::path(dir), ec)) {
+        LogInfo("--data-dir %s: cannot use directory (%s)\n", dir.c_str(),
+                ec ? ec.message().c_str() : "not a directory");
+        return 1;
+      }
+      g_dir = dir;
+    } else {
+      g_dir = exe_dir;
+    }
     g_state_path = g_dir + "relay_state.txt";
     bool found = false;
     const auto config = ReadToml(g_dir + "server.toml", &found);
@@ -1795,10 +1943,12 @@ int main(int argc, char** argv) {
     if (cap != config.end()) {
       char* end = nullptr;
       const long n = std::strtol(cap->second.c_str(), &end, 10);
-      if (!cap->second.empty() && !*end && n >= 1 && n <= 32) http_per_ip = static_cast<size_t>(n);
+      if (!cap->second.empty() && !*end && n >= 1 && n <= 32) g_http_per_ip = static_cast<size_t>(n);
       else LogInfo("invalid http_per_ip (use 1 to 32); using 16\n");
     }
   }
+  g_started_unix = static_cast<int64_t>(std::time(nullptr));
+  InstallSignalHandlers();
   bool state_loaded = false;
   uint32_t next_vip = kVipFirst;
   if (!PrepareState(&state_loaded, &next_vip)) return 1;
@@ -1865,7 +2015,7 @@ int main(int argc, char** argv) {
   fcntl(sock, F_SETFL, fcntl(sock, F_GETFL, 0) | O_NONBLOCK);
 #endif
   LogInfo("relay v6 (2026-11-16): identity by game session id, rooms by game traffic, server browser, "
-          "nick check, address proof, traffic budgets, lobby chat\n");
+          "nick check, address proof, traffic budgets, lobby chat | version %s\n", kServerVersion);
   LogInfo("matchmaker+relay listening on %s\n", (bind_ip + ":" + std::to_string(port)).c_str());
   LogInfo("bind: %s%s, from %s\n", bind_ip.c_str(),
           bind_net == htonl(INADDR_ANY) ? " (every interface)" : (ntohl(bind_net) >> 24) == 127 ? " (this machine only)" : "",
@@ -2015,7 +2165,7 @@ int main(int argc, char** argv) {
   std::unordered_map<uint64_t, int64_t> bcast_reach;
   int64_t last_pending_cap_log = 0, last_peer_cap_log = 0, last_incumbent_log = 0,
           last_move_refused_log = 0;
-  std::thread(HttpServer, static_cast<uint16_t>(port + 1), bind_net, http_per_ip).detach();
+  std::thread(HttpServer, static_cast<uint16_t>(port + 1), bind_net, g_http_per_ip).detach();
   std::thread(AnnounceLoop, port, bind_net).detach();
 
   auto send_to = [&](const void* data, int len, const sockaddr_in& dst) {
@@ -2549,7 +2699,24 @@ int main(int argc, char** argv) {
     return "idle";
   };
 
+  bool drain_started = false;
+  int64_t drain_deadline = 0;
   for (;;) {
+    if (g_stop_requested) break;
+    if (g_signal_drain) {
+      g_signal_drain = 0;
+      RequestDrain();
+    }
+    if (g_drain_active.load() && !drain_started) {
+      drain_started = true;
+      int max_sec = 4 * 3600;
+      {
+        std::lock_guard<std::mutex> lk(g_ident_mtx);
+        max_sec = g_ident.drain_max_sec;
+      }
+      drain_deadline = NowMs() + static_cast<int64_t>(max_sec) * 1000;
+      LogInfo("drain: no longer announcing; serving %zu peer(s), max %d s\n", peers.size(), max_sec);
+    }
     // Block until a packet arrives (instant wake -> no fixed poll latency) or a
     // short timeout fires so the sweep/stats still run when idle.
     fd_set rfds;
@@ -3303,7 +3470,7 @@ int main(int argc, char** argv) {
     }
 
     // relay_name.txt / relay_icon.png are picked up while running.
-    if (now - last_identity_load >= 5000) {
+    if (now - last_identity_load >= g_identity_reload_ms.load()) {
       last_identity_load = now;
       LoadIdentity(false);
       read_limits();
@@ -3400,6 +3567,9 @@ int main(int argc, char** argv) {
         }
       }
       j += "]}";
+      g_status_peers.store(static_cast<int>(peers.size()));
+      g_status_hosts.store(hosts_n);
+      g_status_active_rooms.store(hosts_active);
       {
         std::lock_guard<std::mutex> lk(g_mtx);
         g_json.swap(j);
@@ -3495,8 +3665,21 @@ int main(int argc, char** argv) {
         for (uint64_t sid : unproved) remove_peer(sid, "nick not proved in time");
       }
     }
+    if (g_stop_requested) break;
+    if (drain_started) {
+      if (peers.empty()) {
+        LogInfo("drain: no peers left, stopping\n");
+        break;
+      }
+      if (NowMs() >= drain_deadline) {
+        LogInfo("drain: time limit reached with %zu peer(s), stopping\n", peers.size());
+        break;
+      }
+    }
   }
 
+  LogInfo("relay stopping (saving state)\n");
+  if (!SaveState(next_vip)) LogInfo("cannot save relay state on exit %s\n", g_state_path.c_str());
   LARECOMP_CLOSESOCK(sock);
 #ifdef _WIN32
   WSACleanup();
