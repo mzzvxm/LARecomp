@@ -795,13 +795,13 @@ void TestPhotoMousePrompt() {
     paint_ok = false;
     CHECK(choose(true, true, true, true) == 15 && !slot.Reserved(3));
     paint_ok = true;
-    CHECK(choose(true, true, true, true) == 53 && slot.Reserved(3));
+    CHECK(choose(true, true, true, true) == 5 && slot.Reserved(3));
     CHECK(!slot.Reserved(2));
     restore_ok = false;
     CHECK(choose(true, false, true, true) == 15 && slot.Reserved(3));
     restore_ok = true;
     CHECK(choose(true, false, true, true) == 15 && !slot.Reserved(3));
-    CHECK(choose(true, true, true, true) == 53 && slot.Reserved(3));
+    CHECK(choose(true, true, true, true) == 5 && slot.Reserved(3));
     CHECK(choose(false, true, true, true) == 15 && !slot.Reserved(3));
     CHECK(restores == 3);
 }

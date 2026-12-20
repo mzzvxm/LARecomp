@@ -2181,21 +2181,21 @@ void Hook_KeyboardFeed() {
 namespace larecomp::keyboard {
 
 uint32_t PhotoCameraIcon(uint8_t* b, bool photo) {
-    constexpr const char* texture = "shared_36.dds";
-    auto it = g_glyph_tex.find(texture);
+    constexpr const char* textures[] = {"shared_10.dds", "shared_41.dds"};
     const bool keyboard = larecomp::input::ActiveInput() == larecomp::input::InputDevice::KeyboardMouse;
     const bool enabled = larecomp::settings::mouse_menu_drag.Get();
-    const bool ready = photo && keyboard && enabled && it != g_glyph_tex.end() && CapExists("LMB", 32, 32);
+    const bool ready = photo && keyboard && enabled && g_glyph_tex.count(textures[0]) &&
+                       g_glyph_tex.count(textures[1]) && CapExists("LMB", 64, 64);
     auto paint = [&] {
-        PaintKey(b, texture, "LMB");
-        return it->second.art == larecomp::prompts::Art{larecomp::prompts::ArtKind::KeyCap, "LMB"};
+        for (const char* texture : textures) PaintKey(b, texture, "LMB");
+        const larecomp::prompts::Art mouse{larecomp::prompts::ArtKind::KeyCap, "LMB"};
+        if (g_glyph_tex.at(textures[0]).art == mouse && g_glyph_tex.at(textures[1]).art == mouse) return true;
+        RepaintPrompts(b);
+        return false;
     };
     auto restore = [&] {
-        if (it == g_glyph_tex.end()) return false;
-        PaintKey(b, texture, g_slot_key[3]);
-        const auto expected = g_slot_key[3].empty() ? larecomp::prompts::Art{} :
-            larecomp::prompts::Art{larecomp::prompts::ArtKind::KeyCap, g_slot_key[3]};
-        return it->second.art == expected;
+        RepaintPrompts(b);
+        return true;
     };
     return g_photo_mouse_slot.Select(photo, keyboard, enabled, ready, paint, restore);
 }
