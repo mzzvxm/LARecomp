@@ -202,6 +202,105 @@ static bool RefusalWithLateRequest() {
   return ok;
 }
 
+static bool DrainingLeaseCountsTowardPerIp() {
+  namespace http = larecomp::online::http;
+  Socket listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in local{};
+  local.sin_family = AF_INET;
+  local.sin_addr.s_addr = htonl(0x7f000001);
+  if (listener == kInvalid || bind(listener, reinterpret_cast<sockaddr*>(&local), sizeof(local)) != 0 ||
+      listen(listener, 8) != 0) {
+    if (listener != kInvalid) Close(listener);
+    return false;
+  }
+  socklen_t len = sizeof(local);
+  if (getsockname(listener, reinterpret_cast<sockaddr*>(&local), &len) != 0) {
+    Close(listener);
+    return false;
+  }
+  const uint16_t port = ntohs(local.sin_port);
+  bool ok = true;
+  Socket client_a = kInvalid, client_b = kInvalid;
+  {
+    http::Connections pool([](Socket, uint32_t, http::Deadline, const http::Connections::Lease&) {
+      return false;
+    }, 1, std::chrono::seconds(5), std::chrono::milliseconds(500), std::chrono::seconds(1), true);
+    client_a = Connect(port);
+    Socket accepted_a = client_a == kInvalid ? kInvalid : accept(listener, nullptr, nullptr);
+    ok = client_a != kInvalid && accepted_a != kInvalid && pool.Add(accepted_a, 0x7f000002);
+    if (ok) {
+      Send(client_a, "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1048577\r\n\r\nx");
+      ok = Read(client_a, 2).find(" 400 ") != std::string::npos;
+    }
+    bool admitted_b = true;
+    if (ok) {
+      client_b = Connect(port);
+      Socket accepted_b = client_b == kInvalid ? kInvalid : accept(listener, nullptr, nullptr);
+      if (accepted_b == kInvalid) {
+        ok = false;
+      } else {
+        admitted_b = pool.Add(accepted_b, 0x7f000002);
+        if (!admitted_b) pool.Refuse(accepted_b);
+      }
+    }
+    ok = ok && !admitted_b;
+  }
+  if (client_a != kInvalid) Close(client_a);
+  if (client_b != kInvalid) Close(client_b);
+  Close(listener);
+  return ok;
+}
+
+static bool ExcessRejectDrainsQueuedBytes() {
+  namespace http = larecomp::online::http;
+  Socket listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in local{};
+  local.sin_family = AF_INET;
+  local.sin_addr.s_addr = htonl(0x7f000001);
+  if (listener == kInvalid || bind(listener, reinterpret_cast<sockaddr*>(&local), sizeof(local)) != 0 ||
+      listen(listener, 64) != 0) {
+    if (listener != kInvalid) Close(listener);
+    return false;
+  }
+  socklen_t len = sizeof(local);
+  if (getsockname(listener, reinterpret_cast<sockaddr*>(&local), &len) != 0) {
+    Close(listener);
+    return false;
+  }
+  const uint16_t port = ntohs(local.sin_port);
+  std::vector<Socket> clients;
+  bool ok = true;
+  {
+    http::Connections pool([](Socket, uint32_t, http::Deadline, const http::Connections::Lease&) {
+      return false;
+    }, 64, std::chrono::seconds(5), std::chrono::milliseconds(500), std::chrono::seconds(1), true);
+    for (int i = 0; i < 33 && ok; ++i) {
+      Socket client = Connect(port);
+      Socket accepted = client == kInvalid ? kInvalid : accept(listener, nullptr, nullptr);
+      if (client == kInvalid || accepted == kInvalid || !pool.Add(accepted, 0x7f000002)) {
+        if (client != kInvalid) Close(client);
+        ok = false;
+        break;
+      }
+      clients.push_back(client);
+    }
+    if (ok) {
+      const std::string head =
+          "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1048577\r\n\r\n";
+      for (size_t i = 0; i + 1 < clients.size(); ++i) Send(clients[i], head);
+      std::this_thread::sleep_for(std::chrono::milliseconds(250));
+      std::string request = head;
+      request.append(32768, 'x');
+      const bool sent = Send(clients.back(), request);
+      const std::string reply = sent ? Read(clients.back(), 3) : std::string();
+      ok = sent && reply.find(" 400 ") != std::string::npos;
+    }
+  }
+  for (Socket client : clients) Close(client);
+  Close(listener);
+  return ok;
+}
+
 static bool QueueCheck(bool check_deadline) {
   namespace http = larecomp::online::http;
   Socket listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -633,6 +732,8 @@ int main() {
   check(PoolTotalSockets(), "connection pool accepts more than 32 sockets");
   check(PromptReject(), "silent rejected peers do not delay another address");
   check(RefusalWithLateRequest(), "refused clients can send a request and read HTTP 503");
+  check(DrainingLeaseCountsTowardPerIp(), "draining sockets keep their per-IP slot until the drain ends");
+  check(ExcessRejectDrainsQueuedBytes(), "an excess reject socket drains queued bytes before closing");
   check(FairWorkers(), "one address cannot occupy more than three workers");
   check(QueueCheck(true), "read deadline starts when a worker takes the connection");
   check(g_tcp_nodelay_seen, "accepted HTTP sockets use TCP_NODELAY");
