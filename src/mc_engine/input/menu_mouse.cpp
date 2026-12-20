@@ -168,6 +168,7 @@ std::atomic<bool> g_photo_context{false};
 std::atomic<bool> g_garage_camera{false};
 std::atomic<uint64_t> g_garage_menu_context{0};
 std::atomic<uint64_t> g_garage_seen_ms{0};
+unsigned g_garage_gap_ticks = 0;  // game thread
 mm::MenuSelector g_menu_selector;
 std::atomic<uint64_t> g_resolved_menu{0};
 
@@ -1685,7 +1686,8 @@ void Tick(uint8_t* b) {
     const bool focused = MenuMouseCaptureFocus(ui->IsFocused());
     const bool photo_zoom = PhotoZoomEnabled(b, focused, over_overlay, kbm_active);
     ProcessPhotoWheel(clicks, NowMs(), photo_zoom);
-    if (over_overlay || !focused) {
+    const bool capture_gap = !focused && larecomp::settings::input_test_camera_focus.Get() && GarageTransitionActive();
+    if (over_overlay || (!focused && !capture_gap)) {
         std::lock_guard<std::mutex> lock(g_gesture_mutex);
         g_gestures.Cancel();
         g_dragging.store(false, std::memory_order_relaxed);
@@ -1843,9 +1845,13 @@ void Tick(uint8_t* b) {
 }  // namespace
 
 bool MenuMouseWantsPointer() { return g_wants_pointer.load(std::memory_order_relaxed); }
-bool MenuMouseDragging() { return g_dragging.load(std::memory_order_relaxed); }
+bool MenuMouseDragging() {
+    return g_dragging.load(std::memory_order_relaxed) &&
+        (larecomp::keyboard::MenuScreenUp() || g_photo_context.load(std::memory_order_acquire) ||
+         g_garage_camera.load(std::memory_order_acquire));
+}
 bool MenuMouseGarageCamera() {
-    return g_garage_camera.load(std::memory_order_acquire) || GarageTransitionActive();
+    return g_garage_camera.load(std::memory_order_acquire);
 }
 bool MenuMouseCaptureFocus(bool focused) {
     if (focused || !larecomp::settings::input_test_camera_focus.Get()) return focused;
@@ -1877,9 +1883,18 @@ void MenuMouseTick(uint8_t* base) {
     g_photo_context.store(base && PhotoSnapShotInFront(base), std::memory_order_release);
     char movie[32] = {};
     larecomp::keyboard::CurrentMovieName(movie, sizeof(movie));
-    g_garage_camera.store(base && mm::GarageCameraView(larecomp::keyboard::GameEntered(), GarageSpinInFront(base),
+    const bool garage_camera = base && mm::GarageCameraView(larecomp::keyboard::GameEntered(), GarageSpinInFront(base),
         larecomp::keyboard::MenuScreenUp() || movie[0], g_photo_context.load(std::memory_order_acquire),
-        larecomp::keyboard::PhoneScreenUp(), MapMouseWantsPointer()), std::memory_order_release);
+        larecomp::keyboard::PhoneScreenUp(), MapMouseWantsPointer());
+    g_garage_camera.store(garage_camera, std::memory_order_release);
+    // Park a gesture for one update while the car-view state appears, without
+    // claiming the road camera. If no spin state follows, cancel the bridge.
+    if (garage_camera || (larecomp::keyboard::MenuScreenUp() && std::strcmp(movie, "GARAGEMOVIE") == 0)) {
+        g_garage_gap_ticks = 0;
+    } else if (++g_garage_gap_ticks >= 2) {
+        g_garage_seen_ms.store(0, std::memory_order_release);
+        g_garage_gap_ticks = 2;
+    }
     if (!base) return;
     Tick(base);
 }
