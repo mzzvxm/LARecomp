@@ -135,7 +135,10 @@ class List {
     void Load(const std::filesystem::path& file) {
         std::ifstream in(file);
         std::string line;
-        if (!in || !std::getline(in, line) || line != "friends 1") return;
+        if (!in || !std::getline(in, line)) return;
+        std::istringstream header(line);
+        std::string tag, version;
+        if (!(header >> tag >> version) || tag != "friends" || version != "1") return;
         for (int n = 0; n < 2000 && std::getline(in, line); ++n) {
             std::istringstream s(line);
             std::string tag, hex, nick;
