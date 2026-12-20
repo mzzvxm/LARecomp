@@ -1394,6 +1394,14 @@ ResolveCache::Summary ResolveCache::Execute(const ResolveRecord& r,
       int32_t src_bias = 0;
       uint32_t src_header_samples = 1;
       key_of(source, &src_key, &src_format, &src_bias, &src_header_samples);
+      if (vinyl_dest) {
+        REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} resolve-src key={} level={} src={} "
+                    "src_format={} flags={:#x} src_window=({},{})-({},{}) level_wh={}x{}",
+                    frame_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                    larecomp::vinyl_trace::NowMs(), key.Describe(), level,
+                    DescribeEdramKey(src_key), src_format, flags, x0, y0, x1, y1, level_width,
+                    level_height);
+      }
       // The conversion: what the destination's fetch reads.
       // (resolve_variants.h: the same table lists the pipelines at the start.)
       const resolve_variants::Conversion conversion =
@@ -1937,11 +1945,13 @@ ResolveCache::Summary ResolveCache::Execute(const ResolveRecord& r,
           cov = p->coverage[level].covered;
           cells = p->coverage[level].cells_x * p->coverage[level].cells_y;
         }
-        REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} resolve-done key={} level={} active={} writes={} cov={}/{} layout={} host_tex={}",
+        REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} resolve-done key={} level={} active={} writes={} cov={}/{} layout={} host_tex={} src={} src_wh={}x{} src_rect=({},{})-({},{}) dst_rect=({},{})-({},{}) flags={:#x} clear={:#x}",
                     frame_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
                     larecomp::vinyl_trace::NowMs(), key.Describe(), level, p->active,
                     p->writes, cov, cells, uint32_t(p->layout),
-                    static_cast<const void*>(p->texture.get()));
+                    static_cast<const void*>(p->texture.get()), DescribeEdramKey(src_key),
+                    src->width, src->height, x0, y0, x1, y1, tx0, ty0, tx1, ty1, flags,
+                    flags & 0x300u);
       }
       ++stats_.copies;
       ++stats_.modes[mode & 0xFF];
