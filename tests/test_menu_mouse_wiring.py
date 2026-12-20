@@ -19,12 +19,6 @@ class ExtractTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             between('a{first}', 'missing', '}')
 
-    def test_photo_wheel_precedes_menu_input(self):
-        root = Path(__file__).resolve().parents[1]
-        path = Path(os.environ.get('MOUSE_MENU_SOURCE', root / 'src/mc_engine/input/menu_mouse.cpp'))
-        tick = path.read_text(encoding='utf-8').split('void Tick(uint8_t* b) {', 1)[1]
-        self.assertLess(tick.index('ProcessPhotoWheel(clicks, NowMs(), photo_zoom)'),
-                        tick.index('AddMenuInput(s, click_context, clicks)'))
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument('--source', type=Path, required=True)
@@ -67,11 +61,13 @@ def main(argv=None):
     add = between(source, 'void AddMenuInput(', '\n}\n') + '\n}\n'
     take = between(source, 'bool TakeMenuInput(', '\n}\n') + '\n}\n'
     tick_body = source[source.index('void Tick(uint8_t* b) {'):]
+    tick_full = between(source, 'void Tick(uint8_t* b) {', '\n}\n') + '\n}\n'
+    tick_full = tick_full.replace('void Tick(', 'void RealTick(', 1).replace('std::lock_guard<std::mutex>', 'std::lock_guard<TrackingMutex>')
     direct_clicks = between(tick_body, '    if ((camera_view || !setting)', '    g_wants_pointer.store')
     photo_gate_line = next(line for line in tick_body.splitlines() if 'const bool photo_zoom = PhotoZoomEnabled(' in line)
     photo_owned_line = next(line for line in tick_body.splitlines() if 'g_photo_wheel_owned.store(PhotoZoomEnabled(' in line)
     photo_process_line = next(line for line in tick_body.splitlines() if 'ProcessPhotoWheel(clicks, NowMs(), photo_zoom)' in line)
-    ingest_line = between(tick_body, '        s.menu_hint = 0;\n        return;\n    }\n', '    const bool dump =').split('\n', 3)[3]
+    ingest_line = next(line for line in tick_body.splitlines() if 'AddMenuInput(s, click_context, clicks);' in line)
     dequeue_line = next(line for line in tick_body.splitlines() if 'TakeMenuInput(s,' in line)
     dispatch_line = next(line for line in tick_body.splitlines() if 'mm::DispatchMenuEvent(' in line)
     wheel_step_line = next(line for line in tick_body.splitlines() if 'mm::DispatchWheelStep(' in line)
@@ -105,7 +101,7 @@ static mcla::gpu::gbuffer::MenuState screen = mcla::gpu::gbuffer::MenuState::kNo
 std::atomic<mcla::gpu::gbuffer::MenuState> g_menu_state{mcla::gpu::gbuffer::MenuState::kNone};
 std::atomic<bool> g_screen_menu{false};
 std::string g_ui_movie_name;
-namespace larecomp::settings { struct BoolSetting { bool value = true; bool Get() { return value; } } mouse_menu_drag, input_test_camera_focus{false}; }
+namespace larecomp::settings { struct BoolSetting { bool value = true; bool Get() { return value; } } mouse_menu_drag, input_test_camera_focus{false}, menu_mouse, menu_mouse_dump{false}, menu_mouse_dump_new{false}; }
 static bool menu_up = true;
 static bool phone_up = false, map_up = false, snapshot_up = true;
 static bool garage_spin = false;
@@ -167,8 +163,8 @@ uint64_t Pack(int32_t x, int32_t y) { return (uint64_t(uint32_t(x)) << 32) | uin
 uint64_t NowMs() { return 1; }
 using mm::kScrollPerDetent;
 enum class Kind { None, List, UiMenu };
-struct MenuView { char movie[48]{}; Kind kind = Kind::None; uint32_t obj = 0; Kind candidate_kind = Kind::None; };
-struct Dummy { void Step() {} void Reset() {} void Leave() {} };
+struct MenuView { char movie[48]{}; Kind kind = Kind::None; uint32_t obj = 0; Kind candidate_kind = Kind::None; bool rows_known = false; int selected = -1, count = 0; mm::Layout layout; };
+struct Dummy { void Step() {} void Reset() {} void Leave() {} bool Ready() { return false; } void Pressed(int) {} bool Stalled() { return false; } };
 struct State {
     int tick = 0, walk_target = -1;
     Dummy pacer, walk, garage;
@@ -181,6 +177,7 @@ struct State {
     bool dump_armed = true;
     uint64_t last_press_seq = 0, last_move_seq = 0;
     uint32_t gave_up_obj = 0;
+    uint32_t reported_obj = 0, walk_obj = 0; int reported_kind = -1, reported_state = -1, reports_of_obj = 0, dumps = 0; char reported_movie[48]{};
 } g_state;
 void Note(MenuView&, const char*, ...) {}
 namespace rex {
@@ -244,6 +241,18 @@ void TestPhotoTick(uint8_t* b, mm::ButtonGestures::Clicks& clicks, bool focused,
 ''' + photo_gate_line + '\n' + photo_owned_line + '\n' + photo_process_line + '\n}\n'
     camera_feed_test = '\nlarecomp::kbm::KeySnapshot TestCameraFeed(larecomp::kbm::KeySnapshot keys, uint64_t camera_clicks = 0) {\n    uint8_t dummy = 0; uint8_t* b = &dummy; bool overlay = false;\n' + camera_feed + '    return keys;\n}\n'
     direct_test = '\nvoid TestDirectClicks(mm::ButtonGestures::Clicks& clicks, bool camera_view, bool setting, bool menu_up) {\n    bool focused = true, over_overlay = false;\n' + direct_clicks + '\n}\n'
+    full_tick_stubs = r'''
+void Unpack(uint64_t p, int32_t* x, int32_t* y) { *x = int32_t(p >> 32); *y = int32_t(p); }
+void ReadMenu(const uint8_t*, MenuView& view) { std::snprintf(view.movie, sizeof(view.movie), "%s", movie); }
+mm::HudRect HudNow(uint32_t, uint32_t) { return {}; }
+bool ReportMenu(const MenuView&, const mm::HudRect&) { return false; }
+void DumpMenu(const uint8_t*, const MenuView&) {}
+bool IsValueRow(const uint8_t*, uint32_t, int, int) { return false; }
+bool SelectListRow(const uint8_t*, uint32_t, int) { return false; }
+void PlayScrollSound(const uint8_t*, bool) {}
+void DrainQueue() {}
+#define MM_LOG(...) ((void)0)
+'''
     checks = r'''
 int main() {
     int failed = 0;
@@ -563,6 +572,27 @@ int main() {
     for (int i = 0; i < 240; ++i) OnInput(input);
     TestIngest(ctx, g_gestures.Consume(ctx)); TestDispatch(ctx, &event);
     check(g_state.wheel.Pending() == 720 && !g_state.click_positions.Pending(), "smooth burst reaches cap in one dispatch");
+
+    ResetWork(); g_gestures.Cancel(); movie = "PAUSEMOVIE"; menu_up = true;
+    snapshot_up = true; g_photo_context = true; g_garage_camera = false; window_focused = true; overlay_open = false;
+    const auto photo_tick_context = MenuGestureContext();
+    g_gestures.Scroll(photo_tick_context, 120);
+    last_action = mm::Act::None; RealTick(&dummy);
+    check(g_photo_zoom == 1 && g_state.wheel.Pending() == 0 && last_action == mm::Act::None,
+          "real tick consumes photo wheel before menu input");
+
+    ResetWork(); g_gestures.Cancel(); snapshot_up = false; g_photo_context = false;
+    movie = "GARAGEMOVIE"; menu_up = true; bound_mouse[1] = true; bound_mouse[2] = true;
+    auto garage_tick_context = MenuGestureContext();
+    g_gestures.Down(mm::Button::Right, 4, 5, garage_tick_context);
+    g_gestures.Up(mm::Button::Right, garage_tick_context);
+    last_action = mm::Act::None; RealTick(&dummy);
+    check(last_action == mm::Act::BoundRight, "real garage tick dispatches bound right click");
+    ResetWork(); g_gestures.Cancel(); garage_tick_context = MenuGestureContext();
+    g_gestures.Down(mm::Button::Left, 4, 5, garage_tick_context);
+    g_gestures.Up(mm::Button::Left, garage_tick_context);
+    last_action = mm::Act::None; RealTick(&dummy);
+    check(last_action == mm::Act::BoundLeft, "real garage tick plans bound left click");
     std::printf("menu_mouse_wiring_test: %d failed\n", failed);
     return failed ? 1 : 0;
 }
@@ -570,7 +600,7 @@ int main() {
     args.out.mkdir(parents=True, exist_ok=True)
     test = args.out / 'menu_mouse_wiring.cpp'
     exe = args.out / 'menu_mouse_wiring.exe'
-    test.write_text(harness + spin_state + photo_wheel + photo_gate + transition_gate + garage_camera + dragging + capture_focus + wheel_owns + photo_output + context + continue_garage + hint + button_of + on_input + publish + publish_seam + reader + reset + guard_seam + add + take + tick + menu_tick + tick_seams + dispatch_seam + feed_test + photo_tick + camera_feed_test + direct_test + checks, encoding='utf-8', newline='\n')
+    test.write_text(harness + spin_state + photo_wheel + photo_gate + transition_gate + garage_camera + dragging + capture_focus + wheel_owns + photo_output + context + continue_garage + hint + button_of + on_input + publish + publish_seam + reader + reset + guard_seam + add + take + tick + menu_tick + tick_seams + dispatch_seam + feed_test + photo_tick + camera_feed_test + direct_test + full_tick_stubs + tick_full + checks, encoding='utf-8', newline='\n')
     if args.compiler.name.lower() in ('cl.exe', 'clang-cl.exe'):
         command = [str(args.compiler), '/nologo', '/std:c++20', '/EHsc', '/I' + str(args.include), str(test), '/Fe:' + str(exe)]
     else:
