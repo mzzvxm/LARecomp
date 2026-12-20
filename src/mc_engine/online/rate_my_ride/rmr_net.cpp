@@ -304,7 +304,7 @@ constexpr size_t kMinResponseRate = 16 * 1024;
 constexpr auto kResponseRateGrace = std::chrono::milliseconds(3000);
 constexpr auto kResponseDeadline = std::chrono::milliseconds(10000);
 constexpr auto kResponseIdle = std::chrono::milliseconds(10000);
-constexpr int kServerSendBufferBytes = 32 * 1024;
+constexpr int kServerSendBufferBytes = 16 * 1024;
 
 bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>& stop,
                    size_t per_ip, int read_timeout_ms, size_t max_body_bytes,
