@@ -120,6 +120,7 @@
 {"input_log", "MCLA/Input"},
 {"input_probe", "MCLA/Diag"},
 {"input_test_pad_loss", "MCLA/Input"},
+{"input_test_camera_focus", "MCLA/Input"},
 {"intro_original_speed", "MCLA/Patches"},
 {"join_server", "MCLA/Multiplayer"},
 {"kb_drive_brake", "MCLA/Input/Keyboard - driving"},

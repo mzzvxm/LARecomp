@@ -20,6 +20,7 @@
 #include "map_mouse.h"
 #include "menu_mouse.h"
 #include "mc_engine/sdk_access.h"
+#include "mc_engine/ui_events.h"
 #include "mc_engine/online/server_browser/browser_ui.h"
 #include "mc_engine/ui/imgui_theme.h"
 #include "mc_engine/ui/settings.h"
@@ -43,6 +44,14 @@ std::atomic<bool> g_drag_on{false};   // the gate is on because of a menu drag: 
 std::atomic<int32_t> g_drag_axes{0};  // rx in the low 16 bits, ry in the high ones
 DragStick g_drag_stick;               // game thread
 int64_t g_drag_last_ms = 0;
+DeltaSum g_capture_motion;
+bool g_capture_listening = false;     // game thread
+
+void OnCaptureMotion(rex::InputEvent& event) {
+  auto* ui = larecomp::sdk::UI();
+  if (event.type == rex::InputEvent::Type::kMotion && ui && !ui->IsFocused() &&
+      larecomp::MenuMouseCaptureFocus(false)) g_capture_motion.Add(event.dx, event.dy);
+}
 
 Gate g_gate;  // game thread only
 bool g_logged_want = false;
@@ -80,13 +89,18 @@ void Tick() {
   rex::ui::IUISystem* ui = larecomp::sdk::UI();
   rex::hid::IInputSystem* input = larecomp::sdk::Input();
   if (!ui || !input || !ui->HasWindow()) return;
+  if (larecomp::settings::input_test_camera_focus.Get() && !g_capture_listening)
+    g_capture_listening = larecomp::uievents::AddInputHandler(&OnCaptureMotion);
+  const bool virtual_focus = !ui->IsFocused() && larecomp::MenuMouseCaptureFocus(false);
+  float capture_dx = 0.0f, capture_dy = 0.0f;
+  g_capture_motion.Take(capture_dx, capture_dy);
   const int64_t now = NowMs();
   const bool look = Fresh(Client::Look, now);
   const bool debug_cam = Fresh(Client::DebugCam, now);
 
   Facts f;
   f.wanted = look || debug_cam;
-  f.focused = ui->IsFocused();
+  f.focused = ui->IsFocused() || virtual_focus;
   f.overlay = OverlayWantsMouse();
   if (debug_cam) {
     // The debug free-fly camera is a tool: the device, the road and the screens are not its business.
@@ -95,7 +109,7 @@ void Tick() {
   } else {
     f.keyboard_mouse = larecomp::input::ActiveInput() == larecomp::input::InputDevice::KeyboardMouse;
     f.driving = larecomp::triggers::IsDriving();
-    f.menu = larecomp::keyboard::MenuScreenUp();
+    f.menu = larecomp::keyboard::MenuScreenUp() || larecomp::MenuMouseGarageCamera();
     f.phone = larecomp::keyboard::PhoneScreenUp();
     f.map = MapMouseWantsPointer();
     f.drag = larecomp::settings::mouse_menu_drag.Get() && larecomp::MenuMouseDragging() &&
@@ -108,11 +122,16 @@ void Tick() {
     const float dt = g_drag_last_ms ? float(now - g_drag_last_ms) / 1000.0f : 0.0f;
     g_drag_last_ms = now;
     float dx = 0.0f, dy = 0.0f;
-    const bool live = drag && Engaged();
+    const bool live = drag && (virtual_focus || Engaged());
     if (live) {
-      const rex::PointerDelta motion = input->TakeMotion();
-      dx = motion.dx;
-      dy = motion.dy;
+      if (virtual_focus) {
+        dx = capture_dx;
+        dy = capture_dy;
+      } else {
+        const rex::PointerDelta motion = input->TakeMotion();
+        dx = motion.dx;
+        dy = motion.dy;
+      }
     }
     StepDrag(g_drag_stick, live, dx, dy, dt, DragParams{});
     const int16_t rx = SteerToAxis(g_drag_stick.x), ry = SteerToAxis(g_drag_stick.y);
@@ -129,10 +148,11 @@ void Tick() {
 
   // Ask for what differs from what was asked: the pointer arbiter (sdk_access.h) gives the input system the strongest
   // wish of the features, which applies it on the UI thread.
-  if (want != g_locked.load(std::memory_order_relaxed)) {
-    g_locked.store(want, std::memory_order_relaxed);
+  const bool lock_pointer = want && !virtual_focus;
+  if (lock_pointer != g_locked.load(std::memory_order_relaxed)) {
+    g_locked.store(lock_pointer, std::memory_order_relaxed);
     (void)input->TakeMotion();  // nothing from before counts: the first events of a new grab are not the player's motion
-    larecomp::pointer::Want(larecomp::pointer::Owner::kMouseLook, want ? rex::PointerMode::kLocked : rex::PointerMode::kFree);
+    larecomp::pointer::Want(larecomp::pointer::Owner::kMouseLook, lock_pointer ? rex::PointerMode::kLocked : rex::PointerMode::kFree);
   }
 }
 

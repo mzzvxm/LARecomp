@@ -31,6 +31,111 @@ void Check(bool ok, const char* what, int line) {
 
 bool Near(double a, double b, double eps) { return std::fabs(a - b) <= eps; }
 
+void TestGarageCameraView() {
+    CHECK(GarageDragTransition(true, true, false, false, false, 1000, 1100));
+    CHECK(!GarageDragTransition(false, true, false, false, false, 1000, 1100));
+    CHECK(!GarageDragTransition(true, false, false, false, false, 1000, 1100));
+    CHECK(!GarageDragTransition(true, true, true, false, false, 1000, 1100));
+    CHECK(!GarageDragTransition(true, true, false, true, false, 1000, 1100));
+    CHECK(!GarageDragTransition(true, true, false, false, true, 1000, 1100));
+    CHECK(!GarageDragTransition(true, true, false, false, false, 1000, 1501));
+    CHECK(!GarageDragTransition(true, true, false, false, false, 0, 100));
+    CHECK(!GarageDragTransition(true, true, false, false, false, 1000, 999));
+    CHECK(GarageCameraView(true, true, false, false, false, false));
+    CHECK(!GarageCameraView(false, true, false, false, false, false));
+    CHECK(!GarageCameraView(true, false, false, false, false, false));
+    CHECK(!GarageCameraView(true, true, true, false, false, false));
+    CHECK(!GarageCameraView(true, true, false, true, false, false));
+    CHECK(!GarageCameraView(true, true, false, false, true, false));
+    CHECK(!GarageCameraView(true, true, false, false, false, true));
+
+    ButtonGestures drag;
+    drag.Down(Button::Left, 100, 100, 1);
+    drag.Move(110, 100, 1);
+    CHECK(drag.Dragging());
+    drag.ContinueDrag(1, 2);
+    CHECK(drag.Dragging());
+    CHECK(drag.Up(Button::Left, 2) == GestureEnd::Drag);
+    CHECK(drag.Consume(2).events.empty());
+
+    ButtonGestures right_drag;
+    right_drag.Down(Button::Right, 100, 100, 1);
+    right_drag.Move(110, 100, 1);
+    right_drag.ContinueDrag(1, 2);
+    CHECK(right_drag.Up(Button::Right, 2) == GestureEnd::Drag);
+    CHECK(right_drag.Consume(2).events.empty());
+
+    ButtonGestures chord;
+    chord.Down(Button::Left, 100, 100, 1);
+    chord.Move(110, 100, 1);
+    chord.Down(Button::Right, 110, 100, 1);
+    CHECK(chord.Up(Button::Right, 1) == GestureEnd::Drag);
+    CHECK(chord.Up(Button::Left, 1) == GestureEnd::Drag);
+    CHECK(chord.Consume(1).events.empty());
+
+    ButtonGestures reverse_chord;
+    reverse_chord.Down(Button::Right, 100, 100, 1);
+    reverse_chord.Move(110, 100, 1);
+    reverse_chord.Down(Button::Left, 110, 100, 1);
+    CHECK(reverse_chord.Up(Button::Left, 1) == GestureEnd::Drag);
+    CHECK(reverse_chord.Up(Button::Right, 1) == GestureEnd::Drag);
+    CHECK(reverse_chord.Consume(1).events.empty());
+
+    ButtonGestures click;
+    click.Down(Button::Left, 100, 100, 1);
+    click.ContinueDrag(1, 2);
+    CHECK(click.Up(Button::Left, 2) == GestureEnd::None);
+    CHECK(click.Consume(2).events.empty());
+
+    ButtonGestures other;
+    other.Down(Button::Right, 0, 0, 7);
+    other.Move(8, 0, 7);
+    other.ContinueDrag(1, 2);
+    CHECK(other.Up(Button::Right, 2) == GestureEnd::None);
+}
+
+void TestBoundCameraClick() {
+    ButtonGestures g;
+    g.Down(Button::Right, 10, 10, 1);
+    g.Up(Button::Right, 1);
+    const auto events = g.Consume(1);
+    WheelAccum wheel{kScrollPerDetent, kMenuWheelCap};
+    Act sent = Act::None;
+    DispatchMenuEvent(events.events[0], wheel, [&](Act a) { sent = a; }, true);
+    // RMB bound to another action must not issue the default Back.
+    CHECK(sent == Act::BoundRight);
+    auto selected = PlanCameraLeftClick(true, true, 3, Zone::Label, false, false);
+    CHECK(selected.act == Act::BoundLeft && selected.row == 3);
+    auto unplaced = PlanCameraLeftClick(true, false, -1, Zone::Label, false, false);
+    CHECK(unplaced.act == Act::BoundLeft && unplaced.row == -1);
+    auto normal = PlanCameraLeftClick(false, false, -1, Zone::Label, false, false);
+    CHECK(normal.act == Act::None);
+    auto left = PlanCameraLeftClick(true, true, 3, Zone::ValueLeft, true, false);
+    auto right = PlanCameraLeftClick(true, true, 3, Zone::ValueRight, true, false);
+    CHECK(left.act == Act::Left && left.row == 3);
+    CHECK(right.act == Act::Right && right.row == 3);
+}
+
+void TestPhotoWheelZoom() {
+    PhotoWheelZoom zoom;
+    CHECK(zoom.Step(1000, 120, true) == 1);
+    CHECK(zoom.Step(1050, 0, true) == 1);
+    CHECK(zoom.Step(1081, 0, true) == 0);
+    CHECK(zoom.Step(1100, -120, true) == -1);
+    CHECK(zoom.Step(1110, 120, true) == 1);  // reversing the wheel responds at once
+    CHECK(zoom.Step(1111, 0, false) == 0);   // leaving photo or losing focus cancels
+    CHECK(zoom.Step(1112, 0, true) == 0);    // no delayed zoom when returning
+    CHECK(zoom.Step(1200, 30, true) == 1);   // smooth wheels also zoom
+    CHECK(zoom.Step(1221, 0, true) == 0);
+
+    ButtonGestures::Clicks events;
+    events.events = {{Button::Left, 1, 2, 0}, {Button::Wheel, 0, 0, 120}, {Button::Wheel, 0, 0, -30}};
+    CHECK(RoutePhotoWheel(events, false) == 0);
+    CHECK(events.events.size() == 3);  // other screens still scroll their menus
+    CHECK(RoutePhotoWheel(events, true) == 90);
+    CHECK(events.events.size() == 1 && events.events[0].button == Button::Left);
+}
+
 // A pause-style slot: `slot<i>` at (x, y0 + i * pitch) under a `menu` clip at (mx, my) under a root at the origin.
 Affine Slot(float mx, float my, float x, float y) {
     Affine slot;
@@ -1331,12 +1436,14 @@ void TestNoImGuiOnTheGameThread() {
         CHECK(source.find("g_left_context") == std::string::npos);
     }
     CHECK(source.find("const bool fallback_accept = std::strcmp(view.movie, \"GARAGEMOVIE\") != 0;") != std::string::npos);
-    CHECK(source.find("PlanLeftClick(rows_known, hit, zone, value_row, fallback_accept)") != std::string::npos);
 }
 
 }  // namespace
 
 int main() {
+    TestGarageCameraView();
+    TestBoundCameraClick();
+    TestPhotoWheelZoom();
     TestGarageCard();
     TestGarageTracker();
     TestHookMessage();

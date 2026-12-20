@@ -44,6 +44,8 @@
 #include "imgui.h"
 #include "hooks/hooks_internal.h"
 #include "mc_engine/input/input_state.h"
+#include "mc_engine/input/camera_prompt_core.h"
+#include "mc_engine/input/camera_prompt_art.h"
 #include "mc_engine/input/input_state_core.h"
 #include "mc_engine/input/kbm_input.h"
 #include "mc_engine/input/key_bindings.h"
@@ -57,6 +59,7 @@
 #include "mc_engine/core/logging.h"
 #include "modloader/texture.h"
 #include "mc_engine/input/mouse_look.h"
+#include "mc_engine/input/menu_mouse.h"
 #include "mc_engine/input/mouse_look_core.h"
 #include "mc_engine/input/keyboard_steering_policy.h"
 #include "mc_engine/input/steering_trace.h"
@@ -152,6 +155,7 @@ bool ReplayPlayback(uint8_t* base) {
 // larecomp::kbm::KeyLatch on the UI thread, and the input poll reads it once per frame. That is the same on Windows, Linux and the
 // Steam Deck, and a key tapped between two polls still reaches the game (kbm_input.h).
 larecomp::kbm::KeyLatch g_keys;
+std::atomic<uint64_t> g_camera_clicks{0};
 larecomp::mouselook::SteerGate g_steer_gate;
 std::atomic<bool> g_steer_pressed{false};
 std::atomic<uint64_t> g_steer_release_seq{0}, g_steer_poll_seq{0};
@@ -308,7 +312,7 @@ void OnInput(rex::InputEvent& e) {
             break;
         }
         case Type::kWheel: {
-            if (e.scroll_y == 0.0f || MouseOverOverlay()) return;
+            if (e.scroll_y == 0.0f || MouseOverOverlay() || larecomp::MenuMousePhotoWheelOwned()) return;
             g_keys.Pulse(e.scroll_y > 0.0f ? larecomp::kbm::kKeyWheelUp : larecomp::kbm::kKeyWheelDown);
             break;
         }
@@ -324,6 +328,7 @@ void OnFocus(bool focused) {
     if (!focused) {
         g_steer_pressed.store(false, std::memory_order_release);
         g_keys.ReleaseAll();
+        g_camera_clicks.store(0, std::memory_order_release);
     }
 }
 
@@ -782,7 +787,7 @@ bool KeyDown(const uint8_t* b, uint8_t sc) { return b[kKeysPending + sc] != 0; }
 //  * A key held when a menu opens or closes stays off for Start until it is released:
 //    the Esc that opened the pause menu must not also be "back", and the Enter that picked
 //    CONTINUE must not reopen it.
-void UpdateNavEntries(uint8_t* b) {
+void UpdateNavEntries(uint8_t* b, uint64_t camera_clicks) {
     if (g_nav_mapper == 0 || g_nav_keys.empty()) return;
     const bool open = MenuOpen(b);
     if (open != g_menu_was_open) {
@@ -801,7 +806,9 @@ void UpdateNavEntries(uint8_t* b) {
     for (NavKey& k : g_nav_keys) {
         bool live = true;
         if (k.start && g_game_entered) {
-            live = !open && std::find(g_disarmed.begin(), g_disarmed.end(), k.sc) == g_disarmed.end();
+            const auto* mouse = larecomp::kbm::FindMouseKeyByScancode(k.sc);
+            const bool camera_start = mouse && (camera_clicks & (uint64_t(1) << mouse->id));
+            live = camera_start || (!open && std::find(g_disarmed.begin(), g_disarmed.end(), k.sc) == g_disarmed.end());
         }
         const uint32_t want = live ? k.sc : 0u;
         if (want == k.value) continue;
@@ -1208,6 +1215,8 @@ const std::vector<GlyphTarget>& kGlyphs = *new const std::vector<GlyphTarget>{
 };
 constexpr int kNumSlots = 4;
 std::string (&g_slot_key)[kNumSlots] = *new std::string[1][kNumSlots]();  // key name painted on each spare glyph, "" = free
+larecomp::prompts::PhotoMouseSlot g_photo_mouse_slot;
+uint32_t g_photo_zoom_icon = 0;
 
 struct GlyphTexture {
     uint32_t base = 0;                 // guest address of the pixel data
@@ -1547,6 +1556,8 @@ bool HaveBitmap(const uint8_t* b, const std::string& name) {
 // originals kept at the scan (never the live pixels). Empty when it cannot be made.
 larecomp::prompts::Bitmap SourceBitmap(const larecomp::prompts::Art& art, uint32_t width, uint32_t height) {
     using larecomp::prompts::ArtKind;
+    if (art.kind == ArtKind::File && art.id == "mouse_drag") return larecomp::prompts::CameraMouseArt(false);
+    if (art.kind == ArtKind::File && art.id == "mouse_wheel") return larecomp::prompts::CameraMouseArt(true);
     if (art.kind == ArtKind::GameBitmap) {
         larecomp::prompts::Bitmap out;
         const auto it = g_glyph_tex.find(art.id);
@@ -2146,7 +2157,15 @@ void Hook_KeyboardFeed() {
     g_overlay_had_keys = overlay;
     const uint64_t release_seq = g_steer_release_seq.load(std::memory_order_acquire);
     larecomp::kbm::KeySnapshot keys = g_keys.Poll();
+    const uint64_t camera_clicks = g_camera_clicks.exchange(0, std::memory_order_acq_rel);
     if (overlay) keys = {};
+    const bool camera_buttons = larecomp::settings::mouse_menu_drag.Get() &&
+        (((keys.Test(1) || keys.Test(2) || camera_clicks) && PhotoSnapShotInFront(b)) ||
+         (g_screen_menu.load(std::memory_order_relaxed) && g_ui_movie_name == "GARAGEMOVIE") ||
+         larecomp::MenuMouseGarageCamera());
+    static larecomp::kbm::CameraKeyFilter camera_keys;
+    keys = camera_keys.Filter(keys, camera_buttons, larecomp::MenuMousePhotoWheelOwns(b));
+    keys = larecomp::kbm::CameraClickKeys(keys, camera_clicks, camera_buttons, overlay);
     lat::OnPoll(keys);
 
     const bool keyboard = larecomp::settings::keyboard_native.Get();
@@ -2159,7 +2178,7 @@ void Hook_KeyboardFeed() {
         return;
     }
     EnsureNavKeys(b);
-    UpdateNavEntries(b);
+    UpdateNavEntries(b, camera_buttons && !overlay ? camera_clicks : 0);
     UpdateSteering(b);
     UpdateSteerRamp(keys, overlay, release_seq);
     UpdateCameraJump(b, keys);
@@ -2170,6 +2189,32 @@ void Hook_KeyboardFeed() {
 }
 
 namespace larecomp::keyboard {
+
+uint32_t PhotoCameraIcon(uint8_t* b, bool photo) {
+    constexpr const char* drag[] = {"shared_10.dds", "shared_41.dds"};
+    constexpr const char* wheel[] = {"shared_1.dds", "shared_12.dds"};
+    const bool keyboard = larecomp::input::ActiveInput() == larecomp::input::InputDevice::KeyboardMouse;
+    const bool enabled = larecomp::settings::mouse_menu_drag.Get();
+    const bool ready = g_glyph_tex.count(drag[0]) && g_glyph_tex.count(drag[1]) &&
+                       g_glyph_tex.count(wheel[0]) && g_glyph_tex.count(wheel[1]);
+    auto paint = [&](bool orbit) {
+        const larecomp::prompts::Art drag_art{larecomp::prompts::ArtKind::File, "mouse_drag"};
+        const larecomp::prompts::Art wheel_art{larecomp::prompts::ArtKind::File, "mouse_wheel"};
+        for (const char* texture : wheel) PaintGlyph(b, texture, wheel_art);
+        if (orbit) for (const char* texture : drag) PaintGlyph(b, texture, drag_art);
+        return g_glyph_tex.at(wheel[0]).art == wheel_art && g_glyph_tex.at(wheel[1]).art == wheel_art &&
+               (!orbit || (g_glyph_tex.at(drag[0]).art == drag_art && g_glyph_tex.at(drag[1]).art == drag_art));
+    };
+    auto restore = [&] {
+        RepaintPrompts(b);
+        return true;
+    };
+    const auto icons = g_photo_mouse_slot.Select(photo, keyboard, enabled, ready, paint, restore);
+    g_photo_zoom_icon = icons.zoom;
+    return icons.rotate;
+}
+
+uint32_t PhotoZoomIcon() { return g_photo_zoom_icon; }
 
 void RequestCameraRig(int rig) {
     g_cam.target = rig;
@@ -2215,7 +2260,15 @@ bool GameEntered() { return g_entered_flag.load(std::memory_order_relaxed); }
 mcla::gpu::gbuffer::MenuState CurrentMenuState() { return g_menu_state.load(std::memory_order_relaxed); }
 
 void PressMenuKey(larecomp::kbm::MenuKey key) { g_keys.Pulse(larecomp::kbm::MenuKeyId(key)); }
-void ReleaseKeysForCapture() { g_keys.ReleaseAll(); }
+bool MouseMenuBound(int id) {
+    for (const UiBind& bind : kUiBinds)
+        for (const KeyRef& key : ParseKeyList(bind.cvar())) if (key.vk == id) return true;
+    return false;
+}
+void PressCameraMouseBinding(int id) {
+    if (id == 1 || id == 2) g_camera_clicks.fetch_or(uint64_t(1) << id, std::memory_order_release);
+}
+void ReleaseKeysForCapture() { g_keys.ReleaseAll(); g_camera_clicks.store(0, std::memory_order_release); }
 bool KeyHasGameScancode(int key) {
     const auto* base = GuestBase();
     return base && key > 0 && key < 256 && ScancodeOf(base, static_cast<uint8_t>(key)) != 0;
@@ -2286,11 +2339,14 @@ KeySteerScope::~KeySteerScope() {
     }
     int16_t rx = 0, ry = 0;
     const bool drag = larecomp::mouselook::MenuDragAxes(rx, ry);
-    if ((key == 0 && !drag) || !base_ || state_ == 0) return;
+    const int zoom = larecomp::MenuMousePhotoZoom(base_);
+    if ((key == 0 && !drag && !zoom) || !base_ || state_ == 0) return;
     const uint32_t u = user_ & 0xFF;
     if (u != 0 && u != 0xFF) return;
     if ((result_ & 0xFFFFFFFFull) != 0) return;  // no pad answered (a lost controller's "not connected", a failed call)
     uint8_t* p = base_ + state_ + 8;              // X_INPUT_STATE: be32 packet, be16 buttons, u8 LT, u8 RT, then be16 LX, LY, RX, RY
+    if (zoom > 0) p[-1] = 255;  // RT: zoom in
+    else if (zoom < 0) p[-2] = 255;  // LT: zoom out
     if (drag) {
         MergeStateAxis(p + 4, rx);
         MergeStateAxis(p + 6, ry);
@@ -2377,12 +2433,16 @@ extern "C" REX_FUNC(rex_sub_822A4B80) {
 
 namespace larecomp::keyboard {
 bool MenuScreenUp() { return true; }
+uint32_t PhotoCameraIcon(uint8_t*, bool) { return 15; }
+uint32_t PhotoZoomIcon() { return 0; }
 bool PhoneScreenUp() { return false; }
 bool MouseDragButtonHeld() { return false; }
 
 bool GameEntered() { return false; }
 mcla::gpu::gbuffer::MenuState CurrentMenuState() { return mcla::gpu::gbuffer::MenuState::kNone; }
 void PressMenuKey(larecomp::kbm::MenuKey) {}
+bool MouseMenuBound(int) { return false; }
+void PressCameraMouseBinding(int) {}
 void ReleaseKeysForCapture() {}
 bool KeyHasGameScancode(int) { return false; }
 void PrepareCameraBindings() {}
