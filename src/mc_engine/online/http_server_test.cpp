@@ -234,7 +234,7 @@ static bool DrainingLeaseCountsTowardPerIp() {
     }
     bool admitted_b = true;
     if (ok) {
-      client_b = Connect(port);
+      client_b = Connect(port, 0x7f000002);
       Socket accepted_b = client_b == kInvalid ? kInvalid : accept(listener, nullptr, nullptr);
       if (accepted_b == kInvalid) {
         ok = false;
@@ -247,6 +247,78 @@ static bool DrainingLeaseCountsTowardPerIp() {
   }
   if (client_a != kInvalid) Close(client_a);
   if (client_b != kInvalid) Close(client_b);
+  Close(listener);
+  return ok;
+}
+
+static bool AcceptRefusedDrainsCountTowardPerIp() {
+  namespace http = larecomp::online::http;
+  Socket listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in local{};
+  local.sin_family = AF_INET;
+  local.sin_addr.s_addr = htonl(0x7f000001);
+  if (listener == kInvalid || bind(listener, reinterpret_cast<sockaddr*>(&local), sizeof(local)) != 0 ||
+      listen(listener, 8) != 0) {
+    if (listener != kInvalid) Close(listener);
+    return false;
+  }
+  socklen_t len = sizeof(local);
+  if (getsockname(listener, reinterpret_cast<sockaddr*>(&local), &len) != 0) {
+    Close(listener);
+    return false;
+  }
+  const uint16_t port = ntohs(local.sin_port);
+  bool ok = true;
+  Socket client_a = kInvalid, client_b = kInvalid, client_c = kInvalid;
+  {
+    http::Connections pool([](Socket, uint32_t, http::Deadline, const http::Connections::Lease&) {
+      return false;
+    }, 1, std::chrono::seconds(5), std::chrono::milliseconds(10000), std::chrono::seconds(1), true);
+    client_a = Connect(port, 0x7f000002);
+    Socket accepted_a = client_a == kInvalid ? kInvalid : accept(listener, nullptr, nullptr);
+    ok = client_a != kInvalid && accepted_a != kInvalid && pool.Add(accepted_a, htonl(0x7f000002));
+    if (ok) {
+      Send(client_a, "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1048577\r\n\r\nx");
+      ok = Read(client_a, 2).find(" 400 ") != std::string::npos;
+    }
+    if (ok) {
+      client_b = Connect(port, 0x7f000002);
+      Socket accepted_b = client_b == kInvalid ? kInvalid : accept(listener, nullptr, nullptr);
+      if (accepted_b == kInvalid) {
+        ok = false;
+      } else {
+        pool.Refuse(accepted_b);
+      }
+    }
+    if (client_a != kInvalid) {
+      Close(client_a);
+      client_a = kInvalid;
+    }
+    bool admitted_c = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (ok && !admitted_c && std::chrono::steady_clock::now() < deadline) {
+      client_c = Connect(port, 0x7f000002);
+      Socket accepted_c = client_c == kInvalid ? kInvalid : accept(listener, nullptr, nullptr);
+      if (client_c == kInvalid || accepted_c == kInvalid) {
+        ok = false;
+        break;
+      }
+      admitted_c = pool.Add(accepted_c, htonl(0x7f000002));
+      if (admitted_c) break;
+      Close(accepted_c);
+      Close(client_c);
+      client_c = kInvalid;
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    ok = ok && !admitted_c;
+    if (client_b != kInvalid) {
+      Close(client_b);
+      client_b = kInvalid;
+    }
+  }
+  if (client_a != kInvalid) Close(client_a);
+  if (client_b != kInvalid) Close(client_b);
+  if (client_c != kInvalid) Close(client_c);
   Close(listener);
   return ok;
 }
@@ -785,6 +857,8 @@ int main() {
   check(PromptReject(), "silent rejected peers do not delay another address");
   check(RefusalWithLateRequest(), "refused clients can send a request and read HTTP 503");
   check(DrainingLeaseCountsTowardPerIp(), "draining sockets keep their per-IP slot until the drain ends");
+  check(AcceptRefusedDrainsCountTowardPerIp(),
+        "accept-refused drains are charged to their address until they end");
   check(ExcessRejectDrainsQueuedBytes(), "an excess reject socket drains queued bytes before closing");
   check(ResponseDuringStopGetsGrace(), "a response already being handled gets a short stop grace");
   check(FairWorkers(), "one address cannot occupy more than three workers");
