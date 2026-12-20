@@ -21,6 +21,7 @@
 
 #include "larecomp_log.h"
 #include "../../online/protocol/browser_protocol.h"
+#include "../../online/socket_safety.h"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -145,6 +146,7 @@ bool HttpGet(const std::string& host, uint16_t port, const std::string& path,
         return false;
     }
     SocketHandle s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    larecomp::online::NoSigpipe(s);
 #ifdef _WIN32
     DWORD tv = kTimeoutMs;
 #else
@@ -160,7 +162,7 @@ bool HttpGet(const std::string& host, uint16_t port, const std::string& path,
         return false;
     }
     const std::string req = "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n";
-    if (send(s, req.data(), int(req.size()), 0) != int(req.size())) {
+    if (send(s, req.data(), int(req.size()), larecomp::online::SendFlags()) != int(req.size())) {
         CloseSocket(s);
         *error = "send failed";
         return false;

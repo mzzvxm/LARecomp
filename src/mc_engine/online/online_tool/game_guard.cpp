@@ -4,8 +4,12 @@
 #include <cctype>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "../../../game_marker_core.h"
+#if defined(__APPLE__)
+#include "../../../game_marker_macos.h"
+#endif
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -17,7 +21,11 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #else
+#if defined(__APPLE__)
+#include <libproc.h>
+#else
 #include <dirent.h>
+#endif
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
@@ -40,6 +48,15 @@ std::string AbsoluteUtf8(const std::string& exe) {
     std::error_code ec;
     fs::path abs = fs::absolute(p, ec);
     if (ec) abs = p;
+#if defined(__APPLE__)
+    // The game names its marker by the resolved program path (game_marker_macos.h).
+    const std::string resolved = marker::ResolveProgramPath(exe.c_str());
+    if (!resolved.empty()) return resolved;
+    if (errno == ENOENT) {
+        const std::string removed = marker::ResolveRemovedProgramPath(abs);
+        if (!removed.empty()) return removed;
+    }
+#endif
     abs = abs.lexically_normal();  // no "." or ".." left, as the OS names a running program's path
     abs.make_preferred();
     const std::u8string u = abs.u8string();
@@ -116,6 +133,26 @@ bool MarkerHeld(const std::string& path) {
     return held;
 }
 
+#if defined(__APPLE__)
+void ScanProcesses(const std::string& path, GameLook& look) {
+    const int bytes = proc_listpids(PROC_ALL_PIDS, 0, nullptr, 0);
+    if (bytes <= 0) return;
+    std::vector<pid_t> pids(size_t(bytes) + 16, 0);
+    if (proc_listpids(PROC_ALL_PIDS, 0, pids.data(), int(pids.size() * sizeof(pid_t))) <= 0) return;
+    for (const pid_t pid : pids) {
+        if (pid <= 0) continue;
+        char buffer[PROC_PIDPATHINFO_MAXSIZE];
+        if (proc_pidpath(pid, buffer, sizeof(buffer)) <= 0) continue;
+        std::string target(buffer);
+        const std::string resolved = marker::ResolveProgramPath(target.c_str());
+        if (!resolved.empty()) target = resolved;
+        if (target == path) {
+            look.running = true;
+            if (look.how.empty()) look.how = "process";
+        }
+    }
+}
+#else
 void ScanProcesses(const std::string& path, GameLook& look) {
     DIR* proc = opendir("/proc");
     if (!proc) return;
@@ -136,6 +173,7 @@ void ScanProcesses(const std::string& path, GameLook& look) {
     }
     closedir(proc);
 }
+#endif
 
 #endif
 

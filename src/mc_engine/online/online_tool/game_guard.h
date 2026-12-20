@@ -5,7 +5,7 @@
 // writer while it runs can lose a change. The tool therefore refuses to write unless it knows the game is closed.
 //
 // It asks the way the launcher does (game_marker.h): the marker a running game holds (a named mutex on Windows, a
-// lock file on Linux), and, for a game old enough to have no marker, a look at the process list for a process of the
+// lock file on Linux and macOS), and, for a game old enough to have no marker, a look at the process list for a process of the
 // same program file. Both look at ONE install's program file (--game-exe), named by its path.
 //
 

@@ -6,6 +6,7 @@
 #define main larecomp_relay_program_main
 #include "relay_server.cpp"
 #undef main
+#include "../test_host_env.h"
 
 #include <cstdlib>
 #ifndef _WIN32
@@ -612,6 +613,7 @@ fs::path HandoverFindRelayExe(int argc, char** argv) {
 int main(int argc, char** argv) {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   g_handover_wait_budget = http::Clock::now() + std::chrono::seconds(40);
+  RaiseOpenFileLimit();
 #ifdef _WIN32
   WSADATA wsa;
   if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 1;

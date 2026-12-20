@@ -52,6 +52,7 @@
 #include "../server_status.h"
 #include "../server_version.h"
 #include "../test_log_capture.h"
+#include "../test_host_env.h"
 #include "identity_registry.h"
 
 #ifndef LARECOMP_TEST_SERVER_VERSION
@@ -612,21 +613,30 @@ int main() {
     Check(sent && reply.status == 400, "master rejects a body above its identity request cap");
     if (oversize != kBad) CloseSock(oversize);
   }
-  const Reply status_second_loopback = HttpCall(port, "GET", "/status", {}, 0x7f000002);
-  Check(status_second_loopback.status == 200 &&
-            status_second_loopback.body.find("\"service\":\"master\"") != std::string::npos,
-        "/status answers a real second loopback address");
+  const bool loopback2 = SecondLoopbackAvailable();
+  if (loopback2) {
+    const Reply status_second_loopback = HttpCall(port, "GET", "/status", {}, 0x7f000002);
+    Check(status_second_loopback.status == 200 &&
+              status_second_loopback.body.find("\"service\":\"master\"") != std::string::npos,
+          "/status answers a real second loopback address");
+  } else {
+    SkipSecondLoopback("/status answers a real second loopback address");
+  }
   uint8_t seed2[32] = {8};
   const id::KeyPair second_player = id::KeyPairFromSeed(seed2);
   const Reply second_claim = HttpCall(port, "POST", id::kMasterPath, ClaimRequest(second_player, "Second"));
   Check(second_claim.status == 200 && second_claim.body.find("status=rate_limited\n") != std::string::npos,
         "--registrations-per-ip-per-day limits a second new nick from the same IP");
-  uint8_t seed3[32] = {9};
-  const id::KeyPair third_player = id::KeyPairFromSeed(seed3);
-  const Reply third_claim =
-      HttpCall(port, "POST", id::kMasterPath, ClaimRequest(third_player, "Third"), 0x7f000002);
-  Check(third_claim.status == 200 && third_claim.body.find("status=ok\n") != std::string::npos,
-        "--registrations-per-day=0 allows more than one new nick across addresses");
+  if (loopback2) {
+    uint8_t seed3[32] = {9};
+    const id::KeyPair third_player = id::KeyPairFromSeed(seed3);
+    const Reply third_claim =
+        HttpCall(port, "POST", id::kMasterPath, ClaimRequest(third_player, "Third"), 0x7f000002);
+    Check(third_claim.status == 200 && third_claim.body.find("status=ok\n") != std::string::npos,
+          "--registrations-per-day=0 allows more than one new nick across addresses");
+  } else {
+    SkipSecondLoopback("--registrations-per-day=0 allows more than one new nick across addresses");
+  }
   fs::remove(db_path);
   fs::remove(db_path.string() + ".bak");
 
@@ -720,8 +730,9 @@ int main() {
     id::Registry reopened;
     id::RegistryConfig reopen_config;
     reopen_config.dir = data_dir.string() + "/";
-    Check(reopened.Open(reopen_config, &error) && reopened.size() == 2 &&
-              ReadAll(db_path).find("Third\t") != std::string::npos,
+    const size_t expected_nicks = loopback2 ? 2 : 1;
+    Check(reopened.Open(reopen_config, &error) && reopened.size() == expected_nicks &&
+              (!loopback2 || ReadAll(db_path).find("Third\t") != std::string::npos),
           "claim survives a master restart");
   }
 
@@ -779,6 +790,36 @@ int main() {
     fs::remove_all(allow_dir);
   }
 
+#if defined(__APPLE__)
+  for (const char* name : {
+           "bound the sockets the server will inherit",
+           "occupied a different port for the bind-fallback check",
+           "installed inherited sockets at descriptors 3 and 4",
+           "master serves on the passed listening socket instead of binding --port",
+           "master is still running while serving the inherited socket",
+           "socket-activated master exits on SIGTERM",
+           "socket-activated master exits 0 on SIGTERM",
+           "socket-activated master logs that its sockets were inherited",
+           "socket-activated master uses --data-dir",
+           "created a UDP socket for the activation check",
+           "installed IPv6 and UDP fds",
+           "master refuses an inherited IPv6 socket with exit 1",
+           "socket activation unsets LISTEN_PID, LISTEN_FDS and LISTEN_FDNAMES",
+           "bound a non-listening TCP socket and a UDP socket",
+           "installed the non-listening and UDP sockets",
+           "master refuses a non-listening inherited TCP socket with exit 1",
+           "socket activation clears the environment after a non-listening refusal",
+           "created extra listeners for the activation check",
+           "installed three inherited sockets",
+           "master refuses an unexpected extra inherited socket with exit 1",
+           "socket activation clears the environment after an extra-socket refusal",
+           "created a listener for the LISTEN_PID mismatch check",
+           "installed the ignored inherited socket",
+           "a LISTEN_PID mismatch ignores inherited sockets, binds --port and clears the env",
+           "bind-fallback master exits on SIGTERM",
+           "bind-fallback master exits 0 on SIGTERM"})
+    std::printf("SKIP: %s: systemd socket activation exists only on Linux where the servers run\n", name);
+#else
   // Systemd socket activation: use the passed TCP and UDP sockets instead of binding.
   ResetMaster();
   const BoundPair activated = BindLoopbackTcpUdpPair(16);
@@ -996,6 +1037,7 @@ int main() {
       CloseSock(inherited_listener);
     }
   }
+#endif
 
   {
     char bad_flag[] = "--registrations-per-day";
