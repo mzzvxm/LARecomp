@@ -488,6 +488,57 @@ VariantTransformResult TransformGBufferNightHlsl(const VariantShader& shader, st
   while (!helper.empty() && IsSpace(helper.back())) helper.pop_back();
   if (helper.empty()) return fail("the helper text (gbuffer_common.hlsli) is empty");
 
+  if (IsGBufferNightPane(shader.name)) {
+    // A blended glass, window or water pane: the variant writes no data in every plane (the mode bits are clear), as the day and car pane rows do.
+    std::string error;
+    static constexpr Piece kOutput[] = {Lit("\tout float4 oC0 : SV_Target0")};
+    if (!ReplaceOnce(text, kOutput, 0, 0, "oC0 : SV_Target0 output",
+                     [](std::string_view group) {
+                       return std::string(group) + "\n\t, out float2 oC1 : SV_Target1" + std::string(kGBufferAlbedoOutput) + std::string(kGBufferMaterialOutput);
+                     }, &error)) {
+      return fail(std::move(error));
+    }
+    static constexpr ConstantMember kMembers[] = {{"uint4", "g_GBufferMode"}, {"float4", "g_GBufferRay"}, {"float4", "g_GBufferCam"}};
+    if (!DeclareConstants(text, ctx, "G-buffer variant (src/gpu/gbuffer_types.h GBufferConstants): 48 bytes after the 608.", kMembers, &error)) {
+      return fail(std::move(error));
+    }
+    static constexpr Piece kMain[] = {Lit("#ifndef __spirv__"), Ws(0), Lit("[shader(\"pixel\")]"), Ws(0), Lit("#endif"), Ws(0), Lit("void main(")};
+    if (!ReplaceOnce(text, kMain, 0, 6, "pixel shader main", [&](std::string_view group) { return helper + "\n\n" + std::string(group); }, &error)) {
+      return fail(std::move(error));
+    }
+    static constexpr Piece kWrite[] = {Lit("oC0 = applyBlendPremult(oC0);")};
+    const std::string write = "\n\toC1 = float2(0.0f, 0.0f);" + GBufferAlbedoWriteText(GBufferAlbedo{}) + GBufferMaterialWriteText(true);
+    if (!ReplaceOnce(text, kWrite, 0, 0, "the game's colour write", [&](std::string_view group) { return std::string(group) + write; }, &error)) {
+      return fail(std::move(error));
+    }
+    const struct {
+      std::string_view needle;
+      size_t want;
+    } kChecks[] = {
+        {"oC1 : SV_Target1", 1},
+        {"oC2 : SV_Target2", 1},
+        {"oC3 : SV_Target3", 1},
+        {"oC1 = float2(0.0f, 0.0f);", 1},
+        {"oC2 = float4(0.0f, 0.0f, 0.0f, 0.0f);", 1},
+        {"oC3 = float4(0.0f, 0.0f, 0.0f, 0.0f);", 1},
+        {kGBufferMaterialWriteLine, 0},
+        {"float2 GbRt1Encode(float3 n)", 1},
+        {"float2 GbOctEncode(float3 n)", 1},
+        {"float3 GbAlbedoEncode(float3 albedo)", 1},
+        {"float GbMaterialLit(uint word)", 1},
+        {"float4 GbMaterialRt3(uint word, uint mode)", 1},
+        {"oC0 = applyBlendPremult(oC0);", 1},
+        {"\x01", 0},
+    };
+    for (const auto& check : kChecks) {
+      const size_t count = CountOccurrences(text, check.needle);
+      if (count != check.want) return fail(std::format("the transformed HLSL has '{}' {} times (need {})", check.needle, count, check.want));
+    }
+    result.ok = true;
+    result.hlsl = std::move(text);
+    return result;
+  }
+
   const NightAnalysis found = AnalyseGBufferNight(text, shader.name);
   if (!found.found) {
     result.skip = true;

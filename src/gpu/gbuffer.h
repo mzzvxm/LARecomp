@@ -247,6 +247,7 @@ class GBuffer {
   std::unordered_map<uint64_t, uint32_t> written_by_;  // pixel shader identity -> draws that wrote the sidecar (this interval)
   std::unordered_map<uint64_t, uint32_t> masked_by_;   // ... draws of the main view's window whose shader has no variant (yet): the next families
   std::unordered_map<uint64_t, uint32_t> blended_cleared_by_;  // ... blended draws that wrote the main depth and cleared the planes
+  std::unordered_map<uint64_t, uint32_t> blended_no_variant_by_;  // ... blended main-depth draws with no G-buffer variant (fallback clear)
   std::unordered_map<uint64_t, uint32_t> blended_masked_by_;   // ... blended draws that wrote no main depth and left the planes
   uint32_t window_logs_ = 0;                           // the first frames' window lines logged
   uint64_t held_bytes_ = 0;

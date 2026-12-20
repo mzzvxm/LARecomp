@@ -275,8 +275,8 @@ void CheckVariantDef() {
     Check(std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end(), "no name is in the definition twice");
   }
   // The version is the pixel stage's stamp line: 10 = RT3, the car family, the traffic and the pedestrians, the night stage's albedo recipes and its baked occlusion (a pack stamped with 1 to 9 is built again); the day stage's own number is 3, the car stage's 3.
-  Check(sp::kGBufferVariantVersion == 13, "the variant's version is 13 (the blended pane kMasked rows): the night family (2), the day families (3), RT2, the albedo and the lit weight (4), the car family (5), RT3 (6), both (7), the traffic and the pedestrians on top (8), the night albedo recipes (9), the night baked occlusion (10), the road's reflection mix (11), RT3 metalness (12), the blended pane masked rows (13)");
-  Check(sp::kGBufferDayVersion == 5 && sp::kGBufferVsVersion == 1 && sp::kGBufferCarsVersion == 5, "the day and car stages carry the blended pane kMasked rows, and the vertex version is still 1");
+  Check(sp::kGBufferVariantVersion == 14, "the variant's version is 14 (the broken glass and night pane rows): the night family (2), the day families (3), RT2, the albedo and the lit weight (4), the car family (5), RT3 (6), both (7), the traffic and the pedestrians on top (8), the night albedo recipes (9), the night baked occlusion (10), the road's reflection mix (11), RT3 metalness (12), the blended pane masked rows (13), the broken glass and night pane rows (14)");
+  Check(sp::kGBufferDayVersion == 6 && sp::kGBufferVsVersion == 1 && sp::kGBufferCarsVersion == 5, "the day stage carries the broken glass pane rows, the car stage the car pane rows, and the vertex version is still 1");
   Check(def.input_xxh3 != 0, "the helper is in the fingerprint");
   {
     // the night stage's tables are in it too: the fingerprint is not the helper's alone, and the text it adds names every table's rows (an edit of a row changes it)
