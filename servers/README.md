@@ -80,7 +80,10 @@ The master server and Rate My Ride accept `--data-dir DIR` (every data, key and
 state file is resolved there; the default is the program's own folder, or
 `rmr_data` next to it for Rate My Ride) and `--bind <ip>` (or `LARECOMP_BIND`).
 Request bodies are bounded per protocol, with a shared 64 MiB buffered-body
-budget by default (`--http-body-budget <bytes>`).
+budget by default (`--http-body-budget <bytes>`). Route body limits are applied
+before a body is read: 4 KiB for the master's identity requests, 256 bytes for
+`/servers`, 4 KiB for leaderboard requests, and 418,814 bytes for Rate My Ride
+requests; a larger request is refused with HTTP 413.
 The master allows up to 1,000 new nicks per day globally by default
 (`--registrations-per-day <n>`, 0 disables the cap).
 The master and Rate My Ride answer `GET /status` only to loopback clients, handle `SIGTERM` by
