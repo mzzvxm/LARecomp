@@ -2,6 +2,7 @@
 // rate_my_ride/rmr_net.cpp rate_my_ride/rmr_protocol.cpp -o http_server_test
 // On Windows link ws2_32 instead of -pthread.
 #include "rate_my_ride/rmr_net.h"
+#include "rate_my_ride/execute_rule.h"
 #include "http_connections.h"
 
 #include <atomic>
@@ -230,7 +231,7 @@ static bool DrainingLeaseCountsTowardPerIp() {
     ok = client_a != kInvalid && accepted_a != kInvalid && pool.Add(accepted_a, 0x7f000002);
     if (ok) {
       Send(client_a, "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1048577\r\n\r\nx");
-      ok = Read(client_a, 2).find(" 400 ") != std::string::npos;
+      ok = Read(client_a, 2).find(" 413 ") != std::string::npos;
     }
     bool admitted_b = true;
     if (ok) {
@@ -287,7 +288,7 @@ static bool AcceptRefusedDrainsCountTowardPerIp() {
     ok = client_a != kInvalid && accepted_a != kInvalid && pool.Add(accepted_a, htonl(0x7f000002));
     if (ok) {
       Send(client_a, "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1048577\r\n\r\nx");
-      ok = Read(client_a, 2).find(" 400 ") != std::string::npos;
+      ok = Read(client_a, 2).find(" 413 ") != std::string::npos;
     }
     if (ok) {
       client_b = Connect(port, 0x7f000002);
@@ -374,7 +375,7 @@ static bool ExcessRejectDrainsQueuedBytes() {
       const bool sent = Send(clients.back(), request);
       const std::string reply = sent ? Read(clients.back(), 3) : std::string();
       bool clean_end = false;
-      if (sent && reply.find(" 400 ") != std::string::npos) {
+      if (sent && reply.find(" 413 ") != std::string::npos) {
         const auto deadline = http::Clock::now() + std::chrono::seconds(1);
         while (http::Ready(clients.back(), false, deadline)) {
           char byte = 0;
@@ -386,7 +387,7 @@ static bool ExcessRejectDrainsQueuedBytes() {
           if (n < 0) break;
         }
       }
-      ok = sent && reply.find(" 400 ") != std::string::npos && clean_end;
+      ok = sent && reply.find(" 413 ") != std::string::npos && clean_end;
     }
   }
   for (Socket client : clients) Close(client);
@@ -857,6 +858,93 @@ static bool SilentSocketsCutAtTenSeconds() {
          elapsed >= std::chrono::seconds(9) && elapsed <= std::chrono::seconds(13) && error.empty();
 }
 
+static bool PerRouteBodyCaps() {
+  Socket probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(0x7f000001);
+  if (probe == kInvalid || bind(probe, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+    if (probe != kInvalid) Close(probe);
+    return false;
+  }
+  socklen_t len = sizeof(addr);
+  if (getsockname(probe, reinterpret_cast<sockaddr*>(&addr), &len) != 0) {
+    Close(probe);
+    return false;
+  }
+  const uint16_t port = ntohs(addr.sin_port);
+  Close(probe);
+  std::atomic<bool> stop{false};
+  std::atomic<int> handled{0};
+  std::atomic<int> last_body{0};
+  std::string error;
+  std::thread server([&] {
+    rmr::net::Serve(port, [&](const auto& request, auto& response) {
+      ++handled;
+      last_body = static_cast<int>(request.body.size());
+      response.body = {'o', 'k'};
+    }, stop, &error, 0x7f000001, 64, rmr::net::kServerReadTimeoutMs);
+  });
+  Socket ready = kInvalid;
+  for (int i = 0; i < 100 && ready == kInvalid; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    ready = Connect(port);
+  }
+  if (ready != kInvalid) Close(ready);
+  bool ok = ready != kInvalid;
+  auto refused_with_413 = [&](const std::string& head) {
+    if (!ok) return;
+    Socket s = Connect(port);
+    const bool sent = s != kInvalid && Send(s, head);
+    const std::string reply = sent ? Read(s, 3) : std::string();
+    ok = sent && reply.find(" 413 ") != std::string::npos &&
+         reply.find("Content-Length: 0") != std::string::npos;
+    if (s != kInvalid) Close(s);
+  };
+  auto accepted_with_body = [&](const std::string& path, size_t size) {
+    if (!ok) return;
+    const int before = handled.load();
+    Socket s = Connect(port);
+    std::string request = "POST " + path + " HTTP/1.1\r\nHost: localhost\r\nContent-Length: " +
+                          std::to_string(size) + "\r\n\r\n" + std::string(size, 'a');
+    const bool sent = s != kInvalid && Send(s, request);
+    const std::string reply = sent ? Read(s, 3) : std::string();
+    ok = sent && reply.find(" 200 ") != std::string::npos && handled.load() == before + 1 &&
+         last_body.load() == static_cast<int>(size);
+    if (s != kInvalid) Close(s);
+  };
+  ok = ok && !rmr::client::RideRetrySafe(true, true, 413, false) &&
+       rmr::client::RideRetrySafe(true, true, 400, false);
+  if (!ok || rmr::net::DefaultRouteBodyLimit("POST", "/identity/v1") !=
+                 rmr::net::kMasterIdentityBodyBytes) ok = false;
+  if (!ok || rmr::net::DefaultRouteBodyLimit("POST", "/servers") !=
+                 rmr::net::kSmallRouteBodyBytes) ok = false;
+  if (!ok || rmr::net::DefaultRouteBodyLimit("POST", "/lb/v1") !=
+                 rmr::net::kLeaderboardBodyBytes) ok = false;
+  if (!ok || rmr::net::DefaultRouteBodyLimit("POST", "/rmr/v1") !=
+                 rmr::kMaxServerRequestBytes) ok = false;
+  if (!ok) {
+    stop = true;
+    server.join();
+    return false;
+  }
+  accepted_with_body("/servers", rmr::net::kSmallRouteBodyBytes);
+  accepted_with_body("/identity/v1", rmr::net::kMasterIdentityBodyBytes);
+  accepted_with_body("/lb/v1", rmr::net::kLeaderboardBodyBytes);
+  const int before_refusals = handled.load();
+  refused_with_413("POST /identity/v1 HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4097\r\n\r\n");
+  refused_with_413("POST /identity/v1?x=1 HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4097\r\n\r\n");
+  refused_with_413("POST /servers HTTP/1.1\r\nHost: localhost\r\nContent-Length: 257\r\n\r\n");
+  refused_with_413("GET /servers?x=1 HTTP/1.1\r\nHost: localhost\r\nContent-Length: 257\r\n\r\n");
+  refused_with_413("POST /lb/v1 HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4097\r\n\r\n");
+  refused_with_413("POST /lb/v1?x=1 HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4097\r\n\r\n");
+  refused_with_413("POST /rmr/v1 HTTP/1.1\r\nHost: localhost\r\nContent-Length: 418815\r\n\r\n");
+  refused_with_413("POST /rmr/v1?x=1 HTTP/1.1\r\nHost: localhost\r\nContent-Length: 418815\r\n\r\n");
+  refused_with_413("GET /rmr/v1 HTTP/1.1\r\nHost: localhost\r\nContent-Length: 257\r\n\r\n");
+  ok = ok && handled.load() == before_refusals;
+  stop = true;
+  server.join();
+  return ok && error.empty();
+}
+
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
 #ifdef _WIN32
@@ -957,8 +1045,8 @@ int main() {
     request.append(65536, 'x');
     const bool sent = s != kInvalid && Send(s, request);
     const std::string reply = sent ? Read(s, 3) : std::string();
-    check(sent && reply.find(" 400 ") != std::string::npos && handled.load() == before,
-          "an over-cap Content-Length gets HTTP 400 before its body with unread bytes queued");
+    check(sent && reply.find(" 413 ") != std::string::npos && handled.load() == before,
+          "an over-cap Content-Length gets HTTP 413 before its body with unread bytes queued");
     if (s != kInvalid) Close(s);
   }
   {
@@ -1066,6 +1154,7 @@ int main() {
         "repeated over-cap requests from one address do not stall other clients");
   check(SlowUploadFits(), "a legal body trickled over 12 seconds succeeds");
   check(SilentSocketsCutAtTenSeconds(), "silent header and body sockets are cut at 10 seconds");
+  check(PerRouteBodyCaps(), "per-route body caps refuse oversized bodies with 413 before reading them");
   std::printf("HTTP server limits: %d failure(s)\n", failures);
   return failures ? 1 : 0;
 }

@@ -256,6 +256,7 @@ class Connections {
   // Returning true transfers ownership of the socket to the handler.
   using Lease = std::shared_ptr<ConnectionLease>;
   using Handler = std::function<bool(Socket, uint32_t, Deadline, const Lease&)>;
+  using RequestBodyLimit = std::function<size_t(const std::string& method, const std::string& path)>;
   explicit Connections(Handler handler, size_t per_ip = 4,
                        std::chrono::milliseconds read_timeout = std::chrono::seconds(10),
                        std::chrono::milliseconds reject_timeout = std::chrono::milliseconds(200),
@@ -264,14 +265,16 @@ class Connections {
                        std::chrono::milliseconds body_idle_timeout = std::chrono::milliseconds(0),
                        std::chrono::milliseconds body_total_timeout = std::chrono::milliseconds(0),
                        size_t max_body_bytes = 1024 * 1024,
-                       size_t max_buffered_body_bytes = 64 * 1024 * 1024)
+                       size_t max_buffered_body_bytes = 64 * 1024 * 1024,
+                       RequestBodyLimit request_body_limit = {})
       : handler_(std::move(handler)), per_ip_(per_ip), read_timeout_(read_timeout),
         reject_timeout_(reject_timeout), queue_timeout_(queue_timeout),
         preread_headers_(preread_headers),
         body_idle_timeout_(body_idle_timeout.count() > 0 ? body_idle_timeout : read_timeout),
         body_total_timeout_(body_total_timeout.count() > 0 ? body_total_timeout : read_timeout),
         max_body_bytes_(max_body_bytes),
-        max_buffered_body_bytes_(max_buffered_body_bytes) {
+        max_buffered_body_bytes_(max_buffered_body_bytes),
+        request_body_limit_(std::move(request_body_limit)) {
     budget_->limit = max_buffered_body_bytes_;
     for (size_t i = 0; i < kWorkers; ++i) workers_.emplace_back([this] { Work(); });
     for (size_t i = 0; i < 4; ++i) reject_workers_.emplace_back([this] { DrainRejected(); });
@@ -478,6 +481,14 @@ class Connections {
     HandToDrain(s, std::move(lease));
   }
 
+  void SendPayloadTooLarge(Socket s, Lease lease = nullptr) {
+    constexpr char reply[] =
+        "HTTP/1.1 413 Payload Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    Send(s, reply, sizeof(reply) - 1, Clock::now() + std::chrono::milliseconds(500));
+    ShutdownWrite(s);
+    HandToDrain(s, std::move(lease));
+  }
+
   void SendServiceUnavailable(Socket s, Lease lease = nullptr) {
     constexpr char reply[] =
         "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
@@ -510,6 +521,30 @@ class Connections {
     if (parsed > max_body) return false;
     *want = static_cast<size_t>(parsed);
     return true;
+  }
+
+  static void ParseRequestLine(const std::string& head, std::string* method, std::string* path) {
+    const size_t line_end = head.find("\r\n");
+    const size_t first = head.find(' ');
+    if (first == std::string::npos || (line_end != std::string::npos && first > line_end)) return;
+    const size_t second = head.find(' ', first + 1);
+    if (second == std::string::npos || second <= first + 1 ||
+        (line_end != std::string::npos && second > line_end)) {
+      return;
+    }
+    *method = head.substr(0, first);
+    *path = head.substr(first + 1, second - first - 1);
+    const size_t query = path->find('?');
+    if (query != std::string::npos) path->resize(query);
+  }
+
+  size_t BodyLimitFor(const std::string& head) const {
+    if (!request_body_limit_) return max_body_bytes_;
+    std::string method, path;
+    ParseRequestLine(head, &method, &path);
+    if (method.empty() || path.empty()) return max_body_bytes_;
+    const size_t route_limit = request_body_limit_(method, path);
+    return route_limit < max_body_bytes_ ? route_limit : max_body_bytes_;
   }
 
   void FinishHeader(Item item) {
@@ -578,6 +613,7 @@ class Connections {
           continue;
         }
         bool failed = false;
+        bool too_large = false;
         bool budget_refused = false;
         bool complete = false;
         char chunk[8192];
@@ -617,9 +653,10 @@ class Connections {
                 }
                 size_t want = 0;
                 bool has_length = false;
-                if (!ParseContentLength(active[i].buffer.substr(0, header_end), max_body_bytes_, &want,
+                const std::string head = active[i].buffer.substr(0, header_end);
+                if (!ParseContentLength(head, BodyLimitFor(head), &want,
                                         &has_length)) {
-                  failed = true;
+                  too_large = true;
                   break;
                 }
                 if (has_length && want > 0 && !ReserveBody(active[i].item.lease, want)) {
@@ -665,6 +702,13 @@ class Connections {
           active.erase(active.begin() + static_cast<std::ptrdiff_t>(i));
           fds.erase(fds.begin() + static_cast<std::ptrdiff_t>(i));
           SendServiceUnavailable(item.socket, std::move(item.lease));
+          continue;
+        }
+        if (too_large) {
+          Item item = std::move(active[i].item);
+          active.erase(active.begin() + static_cast<std::ptrdiff_t>(i));
+          fds.erase(fds.begin() + static_cast<std::ptrdiff_t>(i));
+          SendPayloadTooLarge(item.socket, std::move(item.lease));
           continue;
         }
         if (failed) {
@@ -721,6 +765,7 @@ class Connections {
   std::chrono::milliseconds body_total_timeout_;
   size_t max_body_bytes_ = 1024 * 1024;
   size_t max_buffered_body_bytes_ = 64 * 1024 * 1024;
+  RequestBodyLimit request_body_limit_;
   std::shared_ptr<BodyBudget> budget_ = std::make_shared<BodyBudget>();
   std::mutex header_mutex_;
   std::condition_variable header_cv_;
