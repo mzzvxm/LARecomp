@@ -408,7 +408,13 @@ bool Registry::Save() const {
             << (Zero(r.pending_pub) ? std::string() : ToHex(r.pending_pub, 32)) << '\t'
             << r.pending_until << "\n";
     }
-    if (larecomp::online::DurableWrite(path, out.str())) return true;
+    const std::string text = out.str();
+    if (static_cast<uint64_t>(text.size()) > kMaxDbFileBytes) {
+        std::printf("identity: cannot save %s (database would exceed %llu bytes)\n", path.c_str(),
+                    static_cast<unsigned long long>(kMaxDbFileBytes));
+        return false;
+    }
+    if (larecomp::online::DurableWrite(path, text)) return true;
     std::printf("identity: cannot save %s\n", path.c_str());
     return false;
 }

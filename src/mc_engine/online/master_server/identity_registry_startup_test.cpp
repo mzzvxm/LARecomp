@@ -8,6 +8,7 @@
 //
 
 #include "identity_registry.h"
+#include "../test_log_capture.h"
 
 #include <chrono>
 #include <cstdio>
@@ -414,6 +415,62 @@ int main() {
               "the backup restores the # nick record after a damaged record");
         Check(Claim(registry, owner, "#racer"),
               "the restored # nick remains owned after the damaged-file fallback");
+    }
+
+    {
+        const fs::path dir = make_case("save-size-limit");
+        const uint64_t limit = 64ull * 1024 * 1024;
+        const std::string max_time = "9223372036854775807";
+        auto make_nick = [](uint64_t value) {
+            static const char kDigits[] = "2689";
+            char nick[16];
+            nick[0] = 'n';
+            for (int pos = 14; pos >= 1; --pos) {
+                nick[pos] = kDigits[value & 3];
+                value >>= 2;
+            }
+            nick[15] = '\0';
+            return std::string(nick);
+        };
+        auto line_for = [&](uint64_t index, const std::string& created, const std::string& seen,
+                            bool pending, const std::string& until) {
+            const std::string nick = make_nick(index);
+            const std::string pub(64, 'a');
+            const std::string recovery(64, 'b');
+            const std::string pending_pub = pending ? std::string(64, 'c') : std::string();
+            return nick + "\t" + nick + "\t" + pub + "\t" + created + "\t" + seen +
+                   "\t" + recovery + "\t" + pending_pub + "\t" + until + "\n";
+        };
+        const std::string full_line = line_for(0, max_time, max_time, true, max_time);
+        const std::string small_line = line_for(0, "1000000000", "1000000000", false, "0");
+        std::string text = header;
+        text.reserve(limit);
+        uint64_t index = 0;
+        while (text.size() + full_line.size() <= limit) {
+            text += line_for(index++, max_time, max_time, true, max_time);
+        }
+        while (text.size() + small_line.size() <= limit) {
+            text += line_for(index++, "1000000000", "1000000000", false, "0");
+        }
+        WriteAll(dir / "identity_db.txt", text);
+        id::Registry registry;
+        std::string error;
+        Check(registry.Open(ConfigFor(dir), &error) && registry.size() == index,
+              "a registry just under the file limit opens");
+        std::string claimed;
+        {
+            TestLogCapture capture(root / "save-size-limit.log");
+            Check(capture.good(), "capture the save size limit log");
+            claimed = registry.Handle(ClaimRequest(owner, "zzzzzzzzzzzzzzz"), "127.0.0.1");
+            const std::string log = capture.Finish();
+            Check(log.find("database would exceed") != std::string::npos,
+                  "Save refuses an oversized database with a log line");
+        }
+        Check(claimed.find("status=storage_error\n") != std::string::npos,
+              "a claim that would push the database over the limit is refused");
+        Check(fs::file_size(dir / "identity_db.txt") == text.size() &&
+                  ReadAll(dir / "identity_db.txt") == text,
+              "a refused oversized save leaves the database untouched");
     }
 
     fs::remove_all(root);
