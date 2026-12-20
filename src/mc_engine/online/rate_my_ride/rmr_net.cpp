@@ -326,12 +326,14 @@ bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>&
       }
     }
     const auto write_deadline = http::Clock::now() + std::chrono::seconds(30);
+    const auto write_idle = std::chrono::seconds(10);
     std::string out = "HTTP/1.1 " + std::to_string(resp.status) + " " + StatusText(resp.status) +
                       "\r\nContent-Type: " + resp.content_type +
                       "\r\nContent-Length: " + std::to_string(resp.body.size()) +
                       "\r\nConnection: close\r\n\r\n";
-    if (http::Send(cs, out.data(), out.size(), write_deadline))
-      http::Send(cs, reinterpret_cast<const char*>(resp.body.data()), resp.body.size(), write_deadline);
+    if (http::SendProgress(cs, out.data(), out.size(), write_deadline, write_idle, &stop))
+      http::SendProgress(cs, reinterpret_cast<const char*>(resp.body.data()), resp.body.size(),
+                         write_deadline, write_idle, &stop);
     return false;
   }, per_ip, std::chrono::milliseconds(read_timeout_ms), std::chrono::milliseconds(200),
      std::chrono::seconds(1), true,
