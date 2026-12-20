@@ -173,6 +173,17 @@ private:
     uint64_t suppressed_[2]{};
 };
 
+// Gesture clicks are separate from the physical latch: they are admitted only
+// while the originating camera is still active and no overlay owns input.
+inline KeySnapshot CameraClickKeys(KeySnapshot keys, uint64_t clicks, bool camera, bool overlay) {
+    if (camera && !overlay) {
+        clicks &= (uint64_t(1) << 1) | (uint64_t(1) << 2);
+        keys.bits[0] |= clicks;
+        for (int id = 1; id <= 2; ++id) if (clicks & (uint64_t(1) << id)) keys.press_order[id] = 1;
+    }
+    return keys;
+}
+
 template <typename Left, typename Right>
 inline int SteerDirection(const KeySnapshot& keys, const Left& left, const Right& right) {
     uint64_t l = 0, r = 0;
