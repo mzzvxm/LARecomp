@@ -188,11 +188,23 @@ struct ConnectionCounts {
   size_t total = 0;
 };
 
+struct BodyBudget {
+  std::mutex mutex;
+  size_t used = 0;
+  size_t limit = 0;
+};
+
 struct ConnectionLease {
   std::shared_ptr<ConnectionCounts> counts;
   uint32_t ip;
   std::string preread;  // request line, headers and any body bytes read ahead
+  std::shared_ptr<BodyBudget> budget;
+  size_t body_reserved = 0;
   ~ConnectionLease() {
+    if (budget && body_reserved) {
+      std::lock_guard<std::mutex> budget_lock(budget->mutex);
+      budget->used -= body_reserved;
+    }
     std::lock_guard<std::mutex> lock(counts->mutex);
     if (--counts->ips[ip] == 0) counts->ips.erase(ip);
     --counts->total;
@@ -212,13 +224,16 @@ class Connections {
                        bool preread_headers = false,
                        std::chrono::milliseconds body_idle_timeout = std::chrono::milliseconds(0),
                        std::chrono::milliseconds body_total_timeout = std::chrono::milliseconds(0),
-                       size_t max_body_bytes = 1024 * 1024)
+                       size_t max_body_bytes = 1024 * 1024,
+                       size_t max_buffered_body_bytes = 64 * 1024 * 1024)
       : handler_(std::move(handler)), per_ip_(per_ip), read_timeout_(read_timeout),
         reject_timeout_(reject_timeout), queue_timeout_(queue_timeout),
         preread_headers_(preread_headers),
         body_idle_timeout_(body_idle_timeout.count() > 0 ? body_idle_timeout : read_timeout),
         body_total_timeout_(body_total_timeout.count() > 0 ? body_total_timeout : read_timeout),
-        max_body_bytes_(max_body_bytes) {
+        max_body_bytes_(max_body_bytes),
+        max_buffered_body_bytes_(max_buffered_body_bytes) {
+    budget_->limit = max_buffered_body_bytes_;
     for (size_t i = 0; i < kWorkers; ++i) workers_.emplace_back([this] { Work(); });
     for (size_t i = 0; i < 4; ++i) reject_workers_.emplace_back([this] { DrainRejected(); });
     reaper_ = std::thread([this] { Reap(); });
@@ -262,7 +277,7 @@ class Connections {
       ++counts_->ips[ip];
       ++counts_->total;
     }
-    Lease lease(new ConnectionLease{counts_, ip});
+    Lease lease(new ConnectionLease{counts_, ip, {}, budget_, 0});
     Item item{socket, ip, Clock::now(), std::move(lease)};
     if (preread_headers_) {
       {
@@ -397,6 +412,24 @@ class Connections {
     HandToDrain(s);
   }
 
+  void SendServiceUnavailable(Socket s) {
+    constexpr char reply[] =
+        "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    Send(s, reply, sizeof(reply) - 1, Clock::now() + std::chrono::milliseconds(500));
+    ShutdownWrite(s);
+    HandToDrain(s);
+  }
+
+  bool ReserveBody(const Lease& lease, size_t bytes) {
+    if (!lease || !lease->budget || bytes == 0) return true;
+    std::lock_guard<std::mutex> lock(lease->budget->mutex);
+    if (bytes > lease->budget->limit || lease->budget->used > lease->budget->limit - bytes)
+      return false;
+    lease->budget->used += bytes;
+    lease->body_reserved += bytes;
+    return true;
+  }
+
   static bool ParseContentLength(const std::string& head, size_t max_body, size_t* want,
                                  bool* has_length) {
     std::string lower;
@@ -479,6 +512,7 @@ class Connections {
           continue;
         }
         bool failed = false;
+        bool budget_refused = false;
         bool complete = false;
         char chunk[8192];
         if (active[i].reading_body) {
@@ -522,6 +556,10 @@ class Connections {
                   failed = true;
                   break;
                 }
+                if (has_length && want > 0 && !ReserveBody(active[i].item.lease, want)) {
+                  budget_refused = true;
+                  break;
+                }
                 const size_t body_start = header_end + 4;
                 if (!has_length) {
                   if (active[i].buffer.size() != body_start) failed = true;
@@ -555,6 +593,13 @@ class Connections {
               break;
             }
           }
+        }
+        if (budget_refused) {
+          const Item item = std::move(active[i].item);
+          active.erase(active.begin() + static_cast<std::ptrdiff_t>(i));
+          fds.erase(fds.begin() + static_cast<std::ptrdiff_t>(i));
+          SendServiceUnavailable(item.socket);
+          continue;
         }
         if (failed) {
           const Item item = std::move(active[i].item);
@@ -609,6 +654,8 @@ class Connections {
   std::chrono::milliseconds body_idle_timeout_;
   std::chrono::milliseconds body_total_timeout_;
   size_t max_body_bytes_ = 1024 * 1024;
+  size_t max_buffered_body_bytes_ = 64 * 1024 * 1024;
+  std::shared_ptr<BodyBudget> budget_ = std::make_shared<BodyBudget>();
   std::mutex header_mutex_;
   std::condition_variable header_cv_;
   std::deque<Item> header_queue_;
