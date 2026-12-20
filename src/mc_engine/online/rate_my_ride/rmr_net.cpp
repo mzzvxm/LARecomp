@@ -30,6 +30,7 @@
 #endif
 
 #include "../http_connections.h"
+#include "../socket_activation.h"
 
 namespace rmr::net {
 
@@ -111,13 +112,21 @@ std::string Lower(std::string s) {
 // only), reads until the peer closes.
 bool ReadMessage(socket_t s, std::string& head, std::vector<uint8_t>& body, size_t max_body,
                  bool allow_until_close, bool& timed_out,
-                 const larecomp::online::http::Deadline* deadline = nullptr) {
+                 const larecomp::online::http::Deadline* deadline = nullptr,
+                 int body_idle_ms = 0, int body_total_ms = 0,
+                 const std::string* preread = nullptr) {
+  namespace http = larecomp::online::http;
   std::string buf;
   size_t header_end = std::string::npos;
   char chunk[8192];
   timed_out = false;
+  if (preread) {
+    buf = *preread;
+    header_end = buf.find("\r\n\r\n");
+    if (header_end == std::string::npos || header_end + 4 > kMaxHeaderBytes) return false;
+  }
   while (header_end == std::string::npos) {
-    const int n = deadline ? larecomp::online::http::Receive(s, chunk, sizeof(chunk), *deadline)
+    const int n = deadline ? http::Receive(s, chunk, sizeof(chunk), *deadline)
                            : recv(s, chunk, sizeof(chunk), 0);
     if (n <= 0) {
       timed_out = n < 0;
@@ -132,12 +141,20 @@ bool ReadMessage(socket_t s, std::string& head, std::vector<uint8_t>& body, size
   body.assign(buf.begin() + static_cast<std::ptrdiff_t>(header_end + 4), buf.end());
 
   const std::string lower = Lower(head);
+  const http::Deadline body_total_deadline =
+      deadline && body_total_ms > 0 ? http::Clock::now() + std::chrono::milliseconds(body_total_ms)
+                                    : http::Clock::time_point::max();
+  auto body_receive = [&](char* out, int size) -> int {
+    if (!deadline) return recv(s, out, size, 0);
+    if (body_idle_ms <= 0) return http::Receive(s, out, size, *deadline);
+    const auto idle_deadline = http::Clock::now() + std::chrono::milliseconds(body_idle_ms);
+    return http::Receive(s, out, size, std::min(idle_deadline, body_total_deadline));
+  };
   const size_t cl = lower.find("\r\ncontent-length:");
   if (cl == std::string::npos) {
     if (!allow_until_close) return body.empty();
     for (;;) {
-      const int n = deadline ? larecomp::online::http::Receive(s, chunk, sizeof(chunk), *deadline)
-                             : recv(s, chunk, sizeof(chunk), 0);
+      const int n = body_receive(chunk, sizeof(chunk));
       if (n == 0) return true;
       if (n < 0) {
         timed_out = true;
@@ -150,8 +167,7 @@ bool ReadMessage(socket_t s, std::string& head, std::vector<uint8_t>& body, size
   const unsigned long long want = std::strtoull(lower.c_str() + cl + 17, nullptr, 10);
   if (want > max_body) return false;
   while (body.size() < want) {
-    const int n = deadline ? larecomp::online::http::Receive(s, chunk, sizeof(chunk), *deadline)
-                           : recv(s, chunk, sizeof(chunk), 0);
+    const int n = body_receive(chunk, sizeof(chunk));
     if (n <= 0) {
       timed_out = n < 0;
       return false;
@@ -276,8 +292,76 @@ PostResult Post(const std::string& host, uint16_t port, const std::string& path,
   return res;
 }
 
+namespace {
+
+bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>& stop,
+                   size_t per_ip, int read_timeout_ms, size_t max_body_bytes,
+                   size_t body_budget_bytes) {
+  namespace http = larecomp::online::http;
+  http::Connections connections([&](socket_t cs, uint32_t, http::Deadline deadline,
+                                    const http::Connections::Lease& lease) {
+    sockaddr_in peer{};
+    socklen_t plen = sizeof(peer);
+    if (getpeername(cs, reinterpret_cast<sockaddr*>(&peer), &plen) != 0) return false;
+    HttpRequest req;
+    char ip[64] = {};
+    inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof(ip));
+    req.peer = std::string(ip) + ":" + std::to_string(ntohs(peer.sin_port));
+
+    HttpResponse resp;
+    std::string head;
+    bool timed_out = false;
+    const std::string* preread = lease ? &lease->preread : nullptr;
+    if (!ReadMessage(cs, head, req.body, kMaxRequestBytes, false, timed_out, &deadline,
+                     kServerBodyIdleTimeoutMs, kServerBodyTotalTimeoutMs, preread)) {
+      resp.status = 400;
+    } else {
+      const size_t a = head.find(' ');
+      const size_t b = a == std::string::npos ? a : head.find(' ', a + 1);
+      if (a == std::string::npos || b == std::string::npos) {
+        resp.status = 400;
+      } else {
+        req.method = head.substr(0, a);
+        req.path = head.substr(a + 1, b - a - 1);
+        handler(req, resp);
+      }
+    }
+    const auto write_deadline = http::Clock::now() + std::chrono::seconds(30);
+    const auto write_idle = std::chrono::seconds(10);
+    std::string out = "HTTP/1.1 " + std::to_string(resp.status) + " " + StatusText(resp.status) +
+                      "\r\nContent-Type: " + resp.content_type +
+                      "\r\nContent-Length: " + std::to_string(resp.body.size()) +
+                      "\r\nConnection: close\r\n\r\n";
+    if (http::SendProgress(cs, out.data(), out.size(), write_deadline, write_idle, &stop))
+      http::SendProgress(cs, reinterpret_cast<const char*>(resp.body.data()), resp.body.size(),
+                         write_deadline, write_idle, &stop);
+    return false;
+  }, per_ip, std::chrono::milliseconds(read_timeout_ms), std::chrono::milliseconds(200),
+     std::chrono::seconds(1), true,
+     std::chrono::milliseconds(kServerBodyIdleTimeoutMs),
+     std::chrono::milliseconds(kServerBodyTotalTimeoutMs), max_body_bytes, body_budget_bytes);
+  while (!stop.load()) {
+    fd_set rd;
+    FD_ZERO(&rd);
+    FD_SET(ls, &rd);
+    timeval tv{1, 0};
+    if (select(static_cast<int>(ls + 1), &rd, nullptr, nullptr, &tv) <= 0) continue;
+
+    sockaddr_in peer{};
+    socklen_t plen = sizeof(peer);
+    socket_t cs = accept(ls, reinterpret_cast<sockaddr*>(&peer), &plen);
+    if (cs == kBadSocket) continue;
+    if (!connections.Add(cs, peer.sin_addr.s_addr)) connections.Refuse(cs);
+  }
+  CloseSocket(ls);
+  return true;
+}
+
+}  // namespace
+
 bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
-           std::string* error, uint32_t bind_ipv4, size_t per_ip, int read_timeout_ms) {
+           std::string* error, uint32_t bind_ipv4, size_t per_ip, int read_timeout_ms,
+           size_t max_body_bytes, size_t body_budget_bytes) {
   if (!EnsureStartup()) {
     if (error) *error = "socket startup failed";
     return false;
@@ -304,57 +388,31 @@ bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
     CloseSocket(ls);
     return false;
   }
+  return ServeListener(ls, handler, stop, per_ip, read_timeout_ms, max_body_bytes,
+                       body_budget_bytes);
+}
 
-  namespace http = larecomp::online::http;
-  http::Connections connections([&](socket_t cs, uint32_t, http::Deadline deadline, const http::Connections::Lease&) {
-    sockaddr_in peer{};
-    socklen_t plen = sizeof(peer);
-    if (getpeername(cs, reinterpret_cast<sockaddr*>(&peer), &plen) != 0) return false;
-    HttpRequest req;
-    char ip[64] = {};
-    inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof(ip));
-    req.peer = std::string(ip) + ":" + std::to_string(ntohs(peer.sin_port));
-
-    HttpResponse resp;
-    std::string head;
-    bool timed_out = false;
-    if (!ReadMessage(cs, head, req.body, kMaxRequestBytes, false, timed_out, &deadline)) {
-      resp.status = 400;
-    } else {
-      const size_t a = head.find(' ');
-      const size_t b = a == std::string::npos ? a : head.find(' ', a + 1);
-      if (a == std::string::npos || b == std::string::npos) {
-        resp.status = 400;
-      } else {
-        req.method = head.substr(0, a);
-        req.path = head.substr(a + 1, b - a - 1);
-        handler(req, resp);
-      }
-    }
-    const auto write_deadline = http::Clock::now() + std::chrono::seconds(30);
-    std::string out = "HTTP/1.1 " + std::to_string(resp.status) + " " + StatusText(resp.status) +
-                      "\r\nContent-Type: " + resp.content_type +
-                      "\r\nContent-Length: " + std::to_string(resp.body.size()) +
-                      "\r\nConnection: close\r\n\r\n";
-    if (http::Send(cs, out.data(), out.size(), write_deadline))
-      http::Send(cs, reinterpret_cast<const char*>(resp.body.data()), resp.body.size(), write_deadline);
+bool ServeOnSocket(std::intptr_t listener, const Handler& handler,
+                   const std::atomic<bool>& stop, std::string* error,
+                   size_t per_ip, int read_timeout_ms, size_t max_body_bytes,
+                   size_t body_budget_bytes) {
+  if (!EnsureStartup()) {
+    if (error) *error = "socket startup failed";
     return false;
-  }, per_ip, std::chrono::milliseconds(read_timeout_ms));
-  while (!stop.load()) {
-    fd_set rd;
-    FD_ZERO(&rd);
-    FD_SET(ls, &rd);
-    timeval tv{1, 0};
-    if (select(static_cast<int>(ls + 1), &rd, nullptr, nullptr, &tv) <= 0) continue;
-
-    sockaddr_in peer{};
-    socklen_t plen = sizeof(peer);
-    socket_t cs = accept(ls, reinterpret_cast<sockaddr*>(&peer), &plen);
-    if (cs == kBadSocket) continue;
-    if (!connections.Add(cs, peer.sin_addr.s_addr)) connections.Refuse(cs);
   }
-  CloseSocket(ls);
-  return true;
+  const socket_t ls = static_cast<socket_t>(listener);
+  if (!larecomp::online::ActivatedSocketIsIpv4(ls)) {
+    if (error) *error = "passed listener is not an IPv4 socket";
+    CloseSocket(ls);
+    return false;
+  }
+  if (!larecomp::online::ActivatedSocketIsListeningTcp(ls)) {
+    if (error) *error = "passed listener is not a listening TCP stream socket";
+    CloseSocket(ls);
+    return false;
+  }
+  return ServeListener(ls, handler, stop, per_ip, read_timeout_ms, max_body_bytes,
+                       body_budget_bytes);
 }
 
 }  // namespace rmr::net

@@ -26,6 +26,8 @@
 //
 
 #include <atomic>
+#include <cerrno>
+#include <cstdint>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -39,6 +41,8 @@
 #include "../leaderboards/lb_protocol.h"
 #include "../leaderboards/lb_store.h"
 #include "../log_address.h"
+#include "../server_status.h"
+#include "../server_version.h"
 #include "rmr_net.h"
 #include "rmr_protocol.h"
 #include "rmr_store.h"
@@ -50,14 +54,33 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #endif
+
+#include "../socket_activation.h"
 
 namespace {
 
 std::atomic<bool> g_stop{false};
 
 void OnSignal(int) { g_stop.store(true); }
+
+bool ParseByteBudget(const char* text, size_t* out) {
+  if (!text || !*text) return false;
+  char* end = nullptr;
+  errno = 0;
+  const unsigned long long value = std::strtoull(text, &end, 10);
+  if (errno != 0 || !end || *end != '\0' || value < 1 || value > 1024ull * 1024 * 1024)
+    return false;
+  *out = static_cast<size_t>(value);
+  return true;
+}
 
 void Log(const std::string& msg) {
   static std::mutex mutex;
@@ -86,13 +109,80 @@ std::filesystem::path ExeDir(const char* argv0) {
   return ec ? std::filesystem::current_path() : p.parent_path();
 }
 
+void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& resp,
+                   rmr::Store& store, lb::Store& boards, bool log_full_addresses,
+                   int64_t started) {
+  std::string path = req.path;
+  if (const size_t q = path.find('?'); q != std::string::npos) path.resize(q);
+  if (path == "/status") {
+    if (!larecomp::online::IsLoopbackPeer(req.peer)) {
+      resp.status = 404;
+      resp.content_type = "text/plain; charset=utf-8";
+      const std::string text = "not found\n";
+      resp.body.assign(text.begin(), text.end());
+      return;
+    }
+    if (req.method != "GET") {
+      resp.status = 405;
+      resp.content_type = "text/plain; charset=utf-8";
+      const std::string text = "method not allowed\n";
+      resp.body.assign(text.begin(), text.end());
+      return;
+    }
+    resp.content_type = "application/json";
+    const std::string json =
+        "{\"service\":\"rmr\",\"version\":" +
+        larecomp::online::JsonString(larecomp::online::kServerVersion) +
+        ",\"started\":" + std::to_string(started) +
+        ",\"pid\":" + std::to_string(larecomp::online::CurrentProcessId()) +
+        ",\"rides\":" + std::to_string(store.record_count()) +
+        ",\"leaderboards\":" + larecomp::online::JsonString(boards.Summary()) + "}\n";
+    resp.body.assign(json.begin(), json.end());
+    return;
+  }
+  if (path == lb::kHttpPath) {
+    if (req.method == "GET") {
+      const std::string text = "Leaderboards: " + boards.Summary() + "\n";
+      resp.content_type = "text/plain; charset=utf-8";
+      resp.body.assign(text.begin(), text.end());
+      return;
+    }
+    if (req.method != "POST") {
+      resp.status = 405;
+      return;
+    }
+    std::string line;
+    resp.body = boards.HandleWire(req.body, &line);
+    Log(larecomp::online::LogAddress(req.peer, log_full_addresses) + "  lb " + line);
+    return;
+  }
+  if (path != rmr::kHttpPath) {
+    resp.status = 404;
+    return;
+  }
+  if (req.method == "GET") {
+    const std::string text = "Rate My Ride server: " + store.Summary() + "\n";
+    resp.content_type = "text/plain; charset=utf-8";
+    resp.body.assign(text.begin(), text.end());
+    return;
+  }
+  if (req.method != "POST") {
+    resp.status = 405;
+    return;
+  }
+  std::string line;
+  resp.body = store.HandleWire(req.body, &line);
+  Log(larecomp::online::LogAddress(req.peer, log_full_addresses) + "  " + line);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   uint16_t port = rmr::kDefaultPort;
   const char* bind_option = nullptr;
   bool log_full_addresses = false;
-  size_t http_per_ip = 16;
+  size_t http_per_ip = 4;
+  size_t http_body_budget = rmr::net::kServerBodyBudgetBytes;
   std::filesystem::path data = ExeDir(argv[0]) / "rmr_data";
 
   for (int i = 1; i < argc; ++i) {
@@ -110,6 +200,10 @@ int main(int argc, char** argv) {
       bind_option = argv[i] + 7;
     } else if ((arg == "--data" || arg == "-d") && i + 1 < argc) {
       data = argv[++i];
+    } else if (arg == "--data-dir" && i + 1 < argc) {
+      data = argv[++i];
+    } else if (arg.rfind("--data-dir=", 0) == 0) {
+      data = arg.substr(11);
     } else if (arg == "--log-full-addresses") {
       log_full_addresses = true;
     } else if (arg == "--http-per-ip" && i + 1 < argc) {
@@ -120,8 +214,16 @@ int main(int argc, char** argv) {
         return 2;
       }
       http_per_ip = static_cast<size_t>(n);
+    } else if (arg == "--http-body-budget" || arg.rfind("--http-body-budget=", 0) == 0) {
+      const char* value = arg.find('=') != std::string::npos ? arg.c_str() + arg.find('=') + 1
+                                                              : (i + 1 < argc ? argv[++i] : nullptr);
+      if (!ParseByteBudget(value, &http_body_budget)) {
+        std::fprintf(stderr, "invalid --http-body-budget\n");
+        return 2;
+      }
     } else if (arg == "--help" || arg == "-h") {
-      std::printf("usage: %s [--port %u] [--bind <ip>] [--data <dir>] [--http-per-ip 16] [--log-full-addresses]\n", argv[0], rmr::kDefaultPort);
+      std::printf("usage: %s [--port %u] [--bind <ip>] [--data-dir <dir>] [--http-per-ip 4] [--http-body-budget 67108864] [--log-full-addresses]\n", argv[0], rmr::kDefaultPort);
+      std::printf("--data <dir> is accepted as an alias of --data-dir.\n");
       std::printf("Client addresses are masked by default; --log-full-addresses enables full logging.\n");
       return 0;
     } else {
@@ -151,52 +253,70 @@ int main(int argc, char** argv) {
     return 1;
   }
   store.AttachBoards(&boards);
-  Log("Rate My Ride server on TCP " + std::to_string(port) + ", data in " + data.string());
-  Log("bind: " + bind_to.text + (bind_to.any ? " (every interface)" : bind_to.loopback ? " (this machine only)" : "") +
-      ", from " + bind_to.source);
+  const int64_t started = static_cast<int64_t>(std::time(nullptr));
+  auto handler = [&](const rmr::net::HttpRequest& req, rmr::net::HttpResponse& resp) {
+    HandleRmrHttp(req, resp, store, boards, log_full_addresses, started);
+  };
+
+  larecomp::online::ActivatedSocket activated = larecomp::online::kNoActivatedSocket;
+  const larecomp::online::ActivatedSockets inherited = larecomp::online::InheritedListenSockets();
+  uint16_t bound_port = port;
+  if (inherited.requested) {
+    if (!inherited.error.empty()) {
+      std::fprintf(stderr, "socket activation: %s\n", inherited.error.c_str());
+      return 1;
+    }
+    for (const auto s : inherited.sockets) {
+      if (!larecomp::online::ActivatedSocketIsIpv4(s)) {
+        std::fprintf(stderr, "socket activation: inherited socket is not IPv4\n");
+        return 1;
+      }
+      if (!larecomp::online::ActivatedSocketIsListeningTcp(s)) {
+        std::fprintf(stderr, "socket activation: expected a listening TCP socket\n");
+        return 1;
+      }
+      if (activated != larecomp::online::kNoActivatedSocket) {
+        std::fprintf(stderr, "socket activation: expected one TCP socket\n");
+        return 1;
+      }
+      activated = s;
+      sockaddr_in bound{};
+      socklen_t bound_len = sizeof(bound);
+      if (getsockname(activated, reinterpret_cast<sockaddr*>(&bound), &bound_len) == 0)
+        bound_port = ntohs(bound.sin_port);
+    }
+    if (activated == larecomp::online::kNoActivatedSocket) {
+      std::fprintf(stderr, "socket activation: no TCP socket passed\n");
+      return 1;
+    }
+    Log("socket activation: using inherited TCP socket");
+  }
+  Log(std::string("Rate My Ride server ") + larecomp::online::kServerVersion +
+      " on TCP " + std::to_string(bound_port) + ", data in " + data.string());
+  if (inherited.requested)
+    Log("bind: inherited TCP socket from socket activation");
+  else
+    Log("bind: " + bind_to.text + (bind_to.any ? " (every interface)" : bind_to.loopback ? " (this machine only)" : "") +
+        ", from " + bind_to.source);
   Log(store.Summary());
   Log(boards.Summary());
 
-  auto handler = [&store, &boards, log_full_addresses](const rmr::net::HttpRequest& req, rmr::net::HttpResponse& resp) {
-    if (req.path == lb::kHttpPath) {
-      if (req.method == "GET") {
-        const std::string text = "Leaderboards: " + boards.Summary() + "\n";
-        resp.content_type = "text/plain; charset=utf-8";
-        resp.body.assign(text.begin(), text.end());
-        return;
-      }
-      if (req.method != "POST") {
-        resp.status = 405;
-        return;
-      }
-      std::string line;
-      resp.body = boards.HandleWire(req.body, &line);
-      Log(larecomp::online::LogAddress(req.peer, log_full_addresses) + "  lb " + line);
-      return;
-    }
-    if (req.path != rmr::kHttpPath) {
-      resp.status = 404;
-      return;
-    }
-    if (req.method == "GET") {
-      const std::string text = "Rate My Ride server: " + store.Summary() + "\n";
-      resp.content_type = "text/plain; charset=utf-8";
-      resp.body.assign(text.begin(), text.end());
-      return;
-    }
-    if (req.method != "POST") {
-      resp.status = 405;
-      return;
-    }
-    std::string line;
-    resp.body = store.HandleWire(req.body, &line);
-    Log(larecomp::online::LogAddress(req.peer, log_full_addresses) + "  " + line);
-  };
-
-  if (!rmr::net::Serve(port, handler, g_stop, &error, bind_to.host_order, http_per_ip)) {
+  const bool served = activated != larecomp::online::kNoActivatedSocket
+      ? rmr::net::ServeOnSocket(static_cast<std::intptr_t>(activated), handler, g_stop,
+                                &error, http_per_ip, rmr::net::kServerReadTimeoutMs,
+                                rmr::kMaxServerRequestBytes, http_body_budget)
+      : rmr::net::Serve(port, handler, g_stop, &error, bind_to.host_order, http_per_ip,
+                        rmr::net::kServerReadTimeoutMs, rmr::kMaxServerRequestBytes,
+                        http_body_budget);
+  if (!served) {
     std::fprintf(stderr, "%s\n", error.c_str());
     return 1;
   }
+  const bool store_saved = store.SaveNow();
+  const bool boards_saved = boards.SaveNow();
+  if (!store_saved) std::fprintf(stderr, "cannot save the ride database on shutdown\n");
+  if (!boards_saved) std::fprintf(stderr, "cannot save the leaderboards on shutdown\n");
+  const bool saved = store_saved && boards_saved;
   Log("stopped (" + store.Summary() + "; " + boards.Summary() + ")");
-  return 0;
+  return saved ? 0 : 1;
 }

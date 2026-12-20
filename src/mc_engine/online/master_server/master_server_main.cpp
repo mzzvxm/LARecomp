@@ -29,6 +29,13 @@
 //   --transfer-hold-hours N  how long a recovery code waits before the nick
 //                            moves, while the owner can cancel (default 168)
 //   --expire-days N          a nick unused this long is free again (default 90)
+//   --registrations-per-ip-per-day N  new nicks per caller IP per day (default 10)
+//   --registrations-per-day N         global new-nick cap per day (default 1000; 0 = off)
+//   --requests-per-ip-per-minute N    registry requests per caller IP (default 120)
+//   --recover-per-ip-per-hour N       recovery attempts per caller IP (default 20)
+//   --recover-per-nick-per-hour N     recovery attempts per nick (default 5)
+//   --accept-announce-from <ip>       ignore UDP announces whose source IP is not this address
+//   --http-body-budget N              global buffered request-body budget (default 67108864)
 //
 // Open UDP and TCP <port> inbound on the host's firewall.
 //
@@ -43,6 +50,7 @@
 #include <cstring>
 #include <ctime>
 #include <deque>
+#include <filesystem>
 #include <map>
 #include <mutex>
 #include <random>
@@ -54,6 +62,8 @@
 #include "../log_address.h"
 #include "../rate_my_ride/rmr_net.h"
 #include "../protocol/browser_protocol.h"
+#include "../server_status.h"
+#include "../server_version.h"
 #include "identity_registry.h"
 
 #if defined(_WIN32)
@@ -76,6 +86,8 @@ using socket_t = int;
 #define MASTER_CLOSESOCK ::close
 #endif
 
+#include "../socket_activation.h"
+
 namespace br = larecomp::browser;
 
 namespace {
@@ -87,9 +99,11 @@ constexpr int kMaxListedPerSourceIp = 16;
 constexpr int kAnnouncesPerSourceIpPerMinute = 40;
 constexpr int64_t kProbeTimeoutMs = 3000;
 constexpr size_t kMaxPendingProbes = 4096;
+constexpr size_t kMaxIdentityRequestBytes = 4096;
 
 std::atomic<bool> g_stop{false};
 bool g_log_full_addresses = false;
+uint32_t g_accept_announce_from = 0;  // host order; 0 = accept from any address
 
 void OnSignal(int) { g_stop.store(true); }
 
@@ -136,6 +150,28 @@ bool CleanHost(const char (&raw)[64], std::string& out) {
     if (!ok) return false;
     out += c;
   }
+  return true;
+}
+
+bool ParseLimit(const char* text, int* out, bool allow_zero = false) {
+  if (!text || !*text) return false;
+  char* end = nullptr;
+  errno = 0;
+  const long value = std::strtol(text, &end, 10);
+  if (errno != 0 || !end || *end != '\0' || value < (allow_zero ? 0 : 1) || value > 1000000)
+    return false;
+  *out = static_cast<int>(value);
+  return true;
+}
+
+bool ParseByteBudget(const char* text, size_t* out) {
+  if (!text || !*text) return false;
+  char* end = nullptr;
+  errno = 0;
+  const unsigned long long value = std::strtoull(text, &end, 10);
+  if (errno != 0 || !end || *end != '\0' || value < 1 || value > 1024ull * 1024 * 1024)
+    return false;
+  *out = static_cast<size_t>(value);
   return true;
 }
 
@@ -264,6 +300,7 @@ void UdpLoop() {
     if (hdr->type == br::kAnnounce && n == int(sizeof(br::AnnounceMsg))) {
       const auto* m = reinterpret_cast<const br::AnnounceMsg*>(buf);
       const uint32_t ip = src.sin_addr.s_addr;
+      if (g_accept_announce_from != 0 && ip != htonl(g_accept_announce_from)) continue;
       auto& r = rate[ip];
       if (r.first != now / 60000) r = {now / 60000, 0};
       if (++r.second > kAnnouncesPerSourceIpPerMinute) continue;
@@ -321,6 +358,66 @@ void UdpLoop() {
   }
 }
 
+void HandleMasterHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res,
+                      larecomp::identity::Registry& registry, const std::string& master_pub,
+                      int64_t started) {
+  std::string path = req.path;
+  if (const size_t q = path.find('?'); q != std::string::npos) path.resize(q);
+  std::string body;
+  res.content_type = "text/plain; charset=utf-8";
+  if (path == "/status") {
+    if (!larecomp::online::IsLoopbackPeer(req.peer)) {
+      res.status = 404;
+      body = "not found\n";
+    } else if (req.method != "GET") {
+      res.status = 405;
+      body = "method not allowed\n";
+    } else {
+      size_t listed = 0;
+      {
+        std::lock_guard<std::mutex> lk(g_mtx);
+        listed = g_listed.size();
+      }
+      const size_t nicks = registry.size();
+      res.content_type = "application/json";
+      body = "{\"service\":\"master\",\"version\":" +
+             larecomp::online::JsonString(larecomp::online::kServerVersion) +
+             ",\"started\":" + std::to_string(started) +
+             ",\"pid\":" + std::to_string(larecomp::online::CurrentProcessId()) +
+             ",\"servers\":" + std::to_string(listed) +
+             ",\"nicks\":" + std::to_string(nicks) + "}\n";
+    }
+    res.body.assign(body.begin(), body.end());
+    return;
+  }
+  if (path == larecomp::identity::kMasterPath && req.method == "POST") {
+    const std::string peer_ip = req.peer.substr(0, req.peer.rfind(':'));
+    body = registry.Handle(std::string(req.body.begin(), req.body.end()), peer_ip);
+    res.body.assign(body.begin(), body.end());
+    return;
+  }
+  if (path == larecomp::identity::kMasterKeyPath && req.method == "GET") {
+    body = master_pub + "\n";
+    res.body.assign(body.begin(), body.end());
+    return;
+  }
+  std::lock_guard<std::mutex> lk(g_mtx);
+  if (path == "/servers" && (req.method == "GET" || req.method == "POST")) {
+    for (const auto& kv : g_listed) body += kv.first + "\n";
+  } else if (path == "/" && req.method == "GET") {
+    body = "larecomp master server: " + std::to_string(g_listed.size()) + " relay(s) listed, " +
+           std::to_string(registry.size()) + " nick(s) registered\nidentity_master_key = " +
+           master_pub + "\n\n";
+    for (const auto& kv : g_listed)
+      body += kv.first + "  \"" + kv.second.name + "\"  players " +
+              std::to_string(kv.second.players) + "  rooms " + std::to_string(kv.second.rooms) + "\n";
+  } else {
+    res.status = 404;
+    body = "not found\n";
+  }
+  res.body.assign(body.begin(), body.end());
+}
+
 }  // namespace
 
 // The exe's folder, with a trailing slash: where the registry files live
@@ -341,7 +438,10 @@ int main(int argc, char** argv) {
   std::setvbuf(stdout, nullptr, _IONBF, 0);  // registry lines show up as they happen
   uint16_t port = br::kMasterPort;
   const char* bind_option = nullptr;
-  size_t http_per_ip = 16;
+  const char* accept_announce_option = nullptr;
+  size_t http_per_ip = 4;
+  size_t http_body_budget = rmr::net::kServerBodyBudgetBytes;
+  bool data_dir_given = false;
   larecomp::identity::RegistryConfig id_config;
   id_config.dir = ExeDir(argc > 0 ? argv[0] : nullptr);
   for (int i = 1; i < argc; ++i) {
@@ -353,10 +453,55 @@ int main(int argc, char** argv) {
       bind_option = argv[++i];
     } else if (arg.rfind("--bind=", 0) == 0) {
       bind_option = argv[i] + 7;
+    } else if (arg == "--accept-announce-from" && i + 1 < argc) {
+      accept_announce_option = argv[++i];
+    } else if (arg.rfind("--accept-announce-from=", 0) == 0) {
+      accept_announce_option = argv[i] + 23;
+    } else if (arg == "--data-dir" && i + 1 < argc) {
+      id_config.dir = argv[++i];
+      data_dir_given = true;
+    } else if (arg.rfind("--data-dir=", 0) == 0) {
+      id_config.dir = arg.substr(11);
+      data_dir_given = true;
     } else if (arg == "--transfer-hold-hours" && i + 1 < argc) {
       id_config.transfer_hold_sec = int64_t(std::atof(argv[++i]) * 3600);
     } else if (arg == "--expire-days" && i + 1 < argc) {
       id_config.expire_sec = int64_t(std::atof(argv[++i]) * 86400);
+    } else if (arg == "--requests-per-ip-per-minute" || arg.rfind("--requests-per-ip-per-minute=", 0) == 0) {
+      const char* value = arg.find('=') != std::string::npos ? arg.c_str() + arg.find('=') + 1
+                                                              : (i + 1 < argc ? argv[++i] : nullptr);
+      if (!ParseLimit(value, &id_config.requests_per_ip_per_minute)) {
+        Log("invalid --requests-per-ip-per-minute");
+        return 2;
+      }
+    } else if (arg == "--recover-per-ip-per-hour" || arg.rfind("--recover-per-ip-per-hour=", 0) == 0) {
+      const char* value = arg.find('=') != std::string::npos ? arg.c_str() + arg.find('=') + 1
+                                                              : (i + 1 < argc ? argv[++i] : nullptr);
+      if (!ParseLimit(value, &id_config.recover_per_ip_per_hour)) {
+        Log("invalid --recover-per-ip-per-hour");
+        return 2;
+      }
+    } else if (arg == "--recover-per-nick-per-hour" || arg.rfind("--recover-per-nick-per-hour=", 0) == 0) {
+      const char* value = arg.find('=') != std::string::npos ? arg.c_str() + arg.find('=') + 1
+                                                              : (i + 1 < argc ? argv[++i] : nullptr);
+      if (!ParseLimit(value, &id_config.recover_per_nick_per_hour)) {
+        Log("invalid --recover-per-nick-per-hour");
+        return 2;
+      }
+    } else if (arg == "--registrations-per-ip-per-day" || arg.rfind("--registrations-per-ip-per-day=", 0) == 0) {
+      const char* value = arg.find('=') != std::string::npos ? arg.c_str() + arg.find('=') + 1
+                                                              : (i + 1 < argc ? argv[++i] : nullptr);
+      if (!ParseLimit(value, &id_config.registrations_per_ip_per_day)) {
+        Log("invalid --registrations-per-ip-per-day");
+        return 2;
+      }
+    } else if (arg == "--registrations-per-day" || arg.rfind("--registrations-per-day=", 0) == 0) {
+      const char* value = arg.find('=') != std::string::npos ? arg.c_str() + arg.find('=') + 1
+                                                              : (i + 1 < argc ? argv[++i] : nullptr);
+      if (!ParseLimit(value, &id_config.registrations_per_day, true)) {
+        Log("invalid --registrations-per-day");
+        return 2;
+      }
     } else if (arg == "--transfer-hold-sec" && i + 1 < argc) {  // tests
       id_config.transfer_hold_sec = std::atoll(argv[++i]);
     } else if (arg == "--expire-sec" && i + 1 < argc) {  // tests
@@ -372,12 +517,37 @@ int main(int argc, char** argv) {
         return 2;
       }
       http_per_ip = static_cast<size_t>(n);
+    } else if (arg == "--http-body-budget" || arg.rfind("--http-body-budget=", 0) == 0) {
+      const char* value = arg.find('=') != std::string::npos ? arg.c_str() + arg.find('=') + 1
+                                                              : (i + 1 < argc ? argv[++i] : nullptr);
+      if (!ParseByteBudget(value, &http_body_budget)) {
+        Log("invalid --http-body-budget");
+        return 2;
+      }
     } else {
-      std::printf("usage: larecomp_master_server [--port %u] [--bind <ip>] [--transfer-hold-hours 168] "
-                  "[--expire-days 90] [--http-per-ip 16] [--log-full-addresses]\n",
+      std::printf("usage: larecomp_master_server [--port %u] [--bind <ip>] [--data-dir <dir>] [--transfer-hold-hours 168] "
+                  "[--expire-days 90] [--http-per-ip 4] [--registrations-per-ip-per-day 10] "
+                  "[--http-body-budget 67108864] "
+                  "[--registrations-per-day 1000] [--requests-per-ip-per-minute 120] "
+                  "[--recover-per-ip-per-hour 20] [--recover-per-nick-per-hour 5] "
+                  "[--accept-announce-from <ip>] [--log-full-addresses]\n",
                   unsigned(br::kMasterPort));
       std::printf("Client addresses are masked by default; --log-full-addresses enables full logging.\n");
       return (arg == "--help" || arg == "-h") ? 0 : 2;
+    }
+  }
+  if (data_dir_given && id_config.dir.empty()) {
+    Log("--data-dir needs a directory");
+    return 2;
+  }
+  if (!id_config.dir.empty() && id_config.dir.back() != '/' && id_config.dir.back() != '\\')
+    id_config.dir += '/';
+  {
+    std::error_code ec;
+    if (!id_config.dir.empty()) std::filesystem::create_directories(id_config.dir, ec);
+    if (ec) {
+      Log("cannot create data directory " + id_config.dir + ": " + ec.message());
+      return 1;
     }
   }
   larecomp::online::BindAddress bind_to;
@@ -387,6 +557,14 @@ int main(int argc, char** argv) {
       Log(error);
       return 2;
     }
+  }
+  if (accept_announce_option) {
+    uint32_t allowed = 0;
+    if (!larecomp::online::ParseIpv4(accept_announce_option, &allowed) || allowed == 0) {
+      Log("--accept-announce-from needs an IPv4 address");
+      return 2;
+    }
+    g_accept_announce_from = allowed;
   }
   larecomp::identity::Registry registry;
   {
@@ -398,6 +576,7 @@ int main(int argc, char** argv) {
   }
   const std::string master_pub =
       larecomp::identity::ToHex(registry.public_key(), sizeof(registry.public_key()));
+  const int64_t started = static_cast<int64_t>(std::time(nullptr));
   std::signal(SIGINT, OnSignal);
   std::signal(SIGTERM, OnSignal);
 
@@ -408,20 +587,52 @@ int main(int argc, char** argv) {
     return 1;
   }
 #endif
-  g_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-  sockaddr_in a{};
-  a.sin_family = AF_INET;
-  a.sin_port = htons(port);
-  a.sin_addr.s_addr = htonl(bind_to.host_order);
-  if (g_sock == INVALID_SOCKET || bind(g_sock, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0) {
+  larecomp::online::ActivatedSocket activated_tcp = larecomp::online::kNoActivatedSocket;
+  const larecomp::online::ActivatedSockets inherited = larecomp::online::InheritedListenSockets();
+  if (inherited.requested) {
+    if (!inherited.error.empty()) {
+      Log("socket activation: " + inherited.error);
+      return 1;
+    }
+    bool have_udp = false;
+    bool have_tcp = false;
+    for (const auto s : inherited.sockets) {
+      if (!larecomp::online::ActivatedSocketIsIpv4(s)) {
+        Log("socket activation: inherited socket is not IPv4");
+        return 1;
+      }
+      if (larecomp::online::ActivatedSocketIsDatagram(s) && !have_udp) {
+        g_sock = s;
+        have_udp = true;
+      } else if (larecomp::online::ActivatedSocketIsListeningTcp(s) && !have_tcp) {
+        activated_tcp = s;
+        have_tcp = true;
+      } else {
+        Log("socket activation: unexpected or non-listening inherited socket");
+        return 1;
+      }
+    }
+    if (!have_udp || !have_tcp) {
+      Log("socket activation: expected one UDP and one TCP socket");
+      return 1;
+    }
+    Log("socket activation: using inherited UDP and TCP sockets");
+  } else {
+    g_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    a.sin_addr.s_addr = htonl(bind_to.host_order);
+    if (g_sock == INVALID_SOCKET || bind(g_sock, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0) {
 #if defined(_WIN32)
-    const int socket_error = WSAGetLastError();
+      const int socket_error = WSAGetLastError();
 #else
-    const int socket_error = errno;
+      const int socket_error = errno;
 #endif
-    Log("cannot bind UDP " + bind_to.text + ":" + std::to_string(port) +
-        " (error " + std::to_string(socket_error) + ")");
-    return 1;
+      Log("cannot bind UDP " + bind_to.text + ":" + std::to_string(port) +
+          " (error " + std::to_string(socket_error) + ")");
+      return 1;
+    }
   }
 #if defined(_WIN32)
   {
@@ -432,10 +643,22 @@ int main(int argc, char** argv) {
     WSAIoctl(g_sock, SIO_UDP_CONNRESET, &off, sizeof(off), nullptr, 0, &ret, nullptr, nullptr);
   }
 #endif
-  Log("master server: announces on UDP " + std::to_string(port) + ", list on http://<this host>:" +
-      std::to_string(port) + "/servers");
-  Log("bind: " + bind_to.text + (bind_to.any ? " (every interface)" : bind_to.loopback ? " (this machine only)" : "") +
-      ", from " + bind_to.source);
+  uint16_t bound_port = port;
+  {
+    sockaddr_in bound{};
+    socklen_t bound_len = sizeof(bound);
+    if (getsockname(g_sock, reinterpret_cast<sockaddr*>(&bound), &bound_len) == 0)
+      bound_port = ntohs(bound.sin_port);
+  }
+  Log(std::string("master server ") + larecomp::online::kServerVersion +
+      ": announces on UDP " + std::to_string(bound_port) + ", list on http://<this host>:" +
+      std::to_string(bound_port) + "/servers");
+  if (inherited.requested)
+    Log("bind: inherited UDP and TCP sockets from socket activation");
+  else
+    Log("bind: " + bind_to.text + (bind_to.any ? " (every interface)" : bind_to.loopback ? " (this machine only)" : "") +
+        ", from " + bind_to.source);
+  if (g_accept_announce_from) Log("announce allowlist: " + std::string(accept_announce_option));
   Log("nick registry: " + std::to_string(registry.size()) +
       " nick(s); relays that check nicks set identity_master_key = \"" + master_pub +
       "\" in server.toml");
@@ -444,46 +667,22 @@ int main(int argc, char** argv) {
   std::thread resolver(ResolveLoop);
 
   std::string error;
-  const bool served = rmr::net::Serve(
-      port,
-      [&](const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res) {
-        std::string path = req.path;
-        if (const size_t q = path.find('?'); q != std::string::npos) path.resize(q);
-        std::string body;
-        res.content_type = "text/plain; charset=utf-8";
-        if (path == larecomp::identity::kMasterPath && req.method == "POST") {
-          const std::string peer_ip = req.peer.substr(0, req.peer.rfind(':'));
-          body = registry.Handle(std::string(req.body.begin(), req.body.end()), peer_ip);
-          res.body.assign(body.begin(), body.end());
-          return;
-        }
-        if (path == larecomp::identity::kMasterKeyPath && req.method == "GET") {
-          body = master_pub + "\n";
-          res.body.assign(body.begin(), body.end());
-          return;
-        }
-        std::lock_guard<std::mutex> lk(g_mtx);
-        if (path == "/servers" && (req.method == "GET" || req.method == "POST")) {
-          for (const auto& kv : g_listed) body += kv.first + "\n";
-        } else if (path == "/" && req.method == "GET") {
-          body = "larecomp master server: " + std::to_string(g_listed.size()) + " relay(s) listed, " +
-                 std::to_string(registry.size()) + " nick(s) registered\nidentity_master_key = " +
-                 master_pub + "\n\n";
-          for (const auto& kv : g_listed)
-            body += kv.first + "  \"" + kv.second.name + "\"  players " +
-                    std::to_string(kv.second.players) + "  rooms " + std::to_string(kv.second.rooms) + "\n";
-        } else {
-          res.status = 404;
-          body = "not found\n";
-        }
-        res.body.assign(body.begin(), body.end());
-      },
-      g_stop, &error, bind_to.host_order, http_per_ip);
-  if (!served) Log("cannot serve HTTP on TCP " + std::to_string(port) + ": " + error);
+  auto handler = [&](const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res) {
+    HandleMasterHttp(req, res, registry, master_pub, started);
+  };
+  const bool served = activated_tcp != larecomp::online::kNoActivatedSocket
+      ? rmr::net::ServeOnSocket(static_cast<std::intptr_t>(activated_tcp), handler, g_stop,
+                                &error, http_per_ip, rmr::net::kServerReadTimeoutMs,
+                                kMaxIdentityRequestBytes, http_body_budget)
+      : rmr::net::Serve(port, handler, g_stop, &error, bind_to.host_order, http_per_ip,
+                        rmr::net::kServerReadTimeoutMs, kMaxIdentityRequestBytes, http_body_budget);
+  if (!served) Log("cannot serve HTTP on TCP " + std::to_string(bound_port) + ": " + error);
   g_stop.store(true);
   g_resolve_cv.notify_all();
   udp.join();
   resolver.join();
+  const bool saved = registry.SaveNow();
+  if (!saved) Log("nick registry: cannot save on shutdown");
   MASTER_CLOSESOCK(g_sock);
-  return served ? 0 : 1;
+  return served && saved ? 0 : 1;
 }

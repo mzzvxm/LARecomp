@@ -1,0 +1,91 @@
+# LARecomp online servers
+
+The online relay, master server and Rate My Ride server are standalone
+programs. They do not need the game, the SDK, the GPU or the game data; only
+a C++23 compiler and CMake are needed.
+
+## Build
+
+From the repository root:
+
+```sh
+cmake -S servers -B out/servers -DLARECOMP_SERVER_VERSION=<git-commit>
+cmake --build out/servers
+```
+
+With Ninja (the repository's usual generator):
+
+```sh
+cmake -S servers -B out/servers -G Ninja -DLARECOMP_SERVER_VERSION=<git-commit>
+cmake --build out/servers
+```
+
+On Windows, use a Clang toolchain with the Visual Studio build tools in the
+environment (for example from a Developer PowerShell), the same compiler the
+game uses. A multi-config generator also works:
+
+```powershell
+cmake -S servers -B out\servers -DLARECOMP_SERVER_VERSION=<git-commit>
+cmake --build out\servers --config Release
+```
+
+`LARECOMP_SERVER_VERSION` is compiled into the servers and appears in their
+`/status` response and startup log. It defaults to `unknown` when the option is
+not given.
+
+On Linux, the build adds the hardening flags from the release build:
+`-D_FORTIFY_SOURCE=2 -fstack-protector-strong -fPIE` at compile time and
+`-pie -Wl,-z,relro,-z,now` at link time. The default build type is `Release`.
+
+The build produces:
+
+- `larecomp_relay_server`
+- `larecomp_master_server`
+- `larecomp_rmr_server`
+- their host test programs (see below)
+
+## Host tests
+
+The host tests need no game, SDK, network or real server. They run on loopback
+only and use scratch folders under the system temporary folder:
+
+```sh
+ctest --test-dir out/servers --output-on-failure
+```
+
+or run an individual program from `out/servers` (exit code 0 means passed):
+
+```sh
+out/servers/larecomp_server_store_durability_test
+out/servers/larecomp_identity_registry_limits_test
+out/servers/larecomp_identity_registry_startup_test
+out/servers/larecomp_master_server_test
+out/servers/larecomp_rmr_server_test
+out/servers/larecomp_http_server_test
+out/servers/larecomp_online_server_compat_test
+out/servers/larecomp_online_tool_identity_test
+out/servers/larecomp_bind_address_test
+out/servers/larecomp_durable_file_test
+out/servers/larecomp_rmr_log_test
+out/servers/larecomp_tournament_awards_test
+out/servers/larecomp_lb_store_limits_test
+out/servers/larecomp_relay_http_test
+out/servers/larecomp_relay_privacy_test
+out/servers/larecomp_relay_state_test
+```
+
+## Server options
+
+The master server and Rate My Ride accept `--data-dir DIR` (every data, key and
+state file is resolved there; the default is the program's own folder, or
+`rmr_data` next to it for Rate My Ride) and `--bind <ip>` (or `LARECOMP_BIND`).
+Request bodies are bounded per protocol, with a shared 64 MiB buffered-body
+budget by default (`--http-body-budget <bytes>`).
+The master allows up to 1,000 new nicks per day globally by default
+(`--registrations-per-day <n>`, 0 disables the cap).
+The master and Rate My Ride answer `GET /status` only to loopback clients, handle `SIGTERM` by
+finishing in-flight work, saving and exiting 0, and use systemd socket
+activation when `LISTEN_PID` names the process and `LISTEN_FDS` is at least 1.
+On a clean stop they rewrite their data files from memory and rotate the
+`.bak` copy, so stop the server before editing its files by hand.
+See each program's header comment for its full option list.
