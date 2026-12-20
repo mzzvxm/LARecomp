@@ -34,6 +34,8 @@
 #include <unistd.h>
 #endif
 
+#include "socket_safety.h"
+
 namespace larecomp::online::http {
 
 #if defined(_WIN32)
@@ -119,11 +121,7 @@ inline int Receive(Socket s, char* data, int size, Deadline deadline) {
 }
 
 inline bool Send(Socket s, const char* data, size_t size, Deadline deadline) {
-#ifdef MSG_NOSIGNAL
-  constexpr int flags = MSG_NOSIGNAL;
-#else
-  constexpr int flags = 0;
-#endif
+  const int flags = SendFlags();
   while (size) {
     if (!Ready(s, true, deadline)) return false;
     const int count = static_cast<int>(size > 65536 ? 65536 : size);
@@ -142,11 +140,7 @@ inline bool SendProgress(Socket s, const char* data, size_t size, Deadline absol
                          size_t min_bytes_per_second = 0,
                          std::chrono::milliseconds rate_grace = std::chrono::milliseconds(0),
                          std::chrono::milliseconds stop_grace = std::chrono::milliseconds(0)) {
-#ifdef MSG_NOSIGNAL
-  constexpr int flags = MSG_NOSIGNAL;
-#else
-  constexpr int flags = 0;
-#endif
+  const int flags = SendFlags();
   const auto started = Clock::now();
   const bool floor_active = min_bytes_per_second != 0;
   bool rate_window_started = !floor_active || rate_grace.count() <= 0;
@@ -206,17 +200,14 @@ inline bool SendProgress(Socket s, const char* data, size_t size, Deadline absol
 }
 
 inline void Reject(Socket socket) {
+  NoSigpipe(socket);
   if (!Nonblocking(socket)) return;
   constexpr char reply[] = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
   char discard[4096];
   // Consume only bytes already waiting; the accept loop must never wait for a peer.
   for (int i = 0; i < 4; ++i)
     if (recv(socket, discard, sizeof(discard), 0) <= 0) break;
-#ifdef MSG_NOSIGNAL
-  constexpr int flags = MSG_NOSIGNAL;
-#else
-  constexpr int flags = 0;
-#endif
+  const int flags = SendFlags();
   send(socket, reply, sizeof(reply) - 1, flags);
   ShutdownWrite(socket);
 }
@@ -314,6 +305,7 @@ class Connections {
 
   bool Add(Socket socket, uint32_t ip) {
     std::lock_guard<std::mutex> lock(mutex_);
+    NoSigpipe(socket);
     if (stopping_ || !Nonblocking(socket) || !NoDelay(socket)) return false;
     {
       std::lock_guard<std::mutex> counts_lock(counts_->mutex);
