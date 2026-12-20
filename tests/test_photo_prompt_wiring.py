@@ -32,6 +32,7 @@ class PhotoPromptTest(unittest.TestCase):
         keyboard = keyboard_path.read_text(encoding='utf-8')
         photo = photo_path.read_text(encoding='utf-8')
         icon = function(keyboard, 'uint32_t PhotoCameraIcon(uint8_t* b, bool photo)')
+        zoom = function(keyboard, 'uint32_t PhotoZoomIcon()')
         update = function(photo, 'bool UpdateCameraPrompt(uint8_t* base, bool photo)')
         prompts = function(photo, 'void PhotoStillPrompts(PPCContext& ctx, uint8_t* base)')
         tick = function(photo, 'void PhotoStillTick(PPCContext& ctx, uint8_t* base)')
@@ -48,10 +49,10 @@ struct Texture { Art art; };
 std::unordered_map<std::string, Texture> g_glyph_tex;
 std::string g_slot_key[4];
 larecomp::prompts::PhotoMouseSlot g_photo_mouse_slot;
-bool cap = true, paint_ok = true;
-bool CapExists(const char*, int, int) { return cap; }
-void PaintKey(uint8_t*, const char* name, const std::string& key) {
-  if (paint_ok) g_glyph_tex[name].art = key.empty() ? Art{} : Art{ArtKind::KeyCap, key};
+uint32_t g_photo_zoom_icon = 0;
+bool paint_ok = true;
+void PaintGlyph(uint8_t*, const char* name, const Art& art) {
+  if (paint_ok) g_glyph_tex[name].art = art;
 }
 namespace larecomp::input {
 InputDevice device = InputDevice::Pad;
@@ -63,13 +64,16 @@ struct Setting { bool value = true; bool Get() const { return value; } } mouse_m
 void RepaintPrompts(uint8_t*) {
   g_glyph_tex["shared_10.dds"].art = {ArtKind::KeyCap, "E"};
   g_glyph_tex["shared_41.dds"].art = {ArtKind::KeyCap, "E"};
+  g_glyph_tex["shared_1.dds"].art = {ArtKind::KeyCap, "Q"};
+  g_glyph_tex["shared_12.dds"].art = {ArtKind::KeyCap, "Q"};
 }
 namespace larecomp::keyboard {
-''' + icon + r'''
+''' + icon + '\n' + zoom + r'''
 }
 uint32_t g_guest = 100;
 uint32_t g_photo_widget = 0;
 bool g_has_export = false;
+constexpr uint32_t kPhotoPrompts = 32, kPhotoPromptCount = 6, kIconX = 3;
 uint32_t last_address = 0, last_icon = 0;
 void WriteGuestU32(uint8_t* b, uint32_t address, uint32_t value) {
   last_address = address; last_icon = value;
@@ -88,7 +92,6 @@ uint32_t refresh_widget = 0, refresh_pairs = 0, refresh_entries = 0;
 void __imp__rex_sub_8262FFE0(PPCContext& ctx, uint8_t*) {
   ++refresh_count; refresh_widget = ctx.r3.u32; refresh_pairs = ctx.r4.u32; refresh_entries = ctx.r5.u32;
 }
-constexpr uint32_t kPhotoPrompts = 32, kPhotoPromptCount = 6, kIconX = 3;
 bool available = true;
 bool Available() { return available; }
 namespace larecomp::guest {
@@ -124,59 +127,63 @@ int main() {
   using namespace larecomp::input;
   uint8_t bytes[512] = {};
   uint8_t* b = bytes;
-  g_slot_key[3] = "E";
-  g_glyph_tex["shared_10.dds"].art = {ArtKind::KeyCap, "E"};
-  g_glyph_tex["shared_41.dds"].art = {ArtKind::KeyCap, "E"};
+  g_slot_key[3] = "E"; RepaintPrompts(b);
+  WriteGuestU32(b, kPhotoPrompts + 32, 27);
   UpdateCameraPrompt(b, true);
-  if (last_address != 140 || last_icon != 15 || g_photo_mouse_slot.Reserved(3)) return 1;
+  if (ReadGuestU32(b, 140) != 15 || ReadGuestU32(b, 148) != 27 || g_photo_mouse_slot.Reserved(3)) return 1;
   device = InputDevice::KeyboardMouse;
   UpdateCameraPrompt(b, true);
-  if (last_icon != 5 || !g_photo_mouse_slot.Reserved(3) || g_glyph_tex["shared_10.dds"].art.id != "LMB" ||
-      g_glyph_tex["shared_41.dds"].art.id != "LMB") return 2;
+  if (ReadGuestU32(b, 148) != 6 || g_glyph_tex["shared_1.dds"].art.id != "mouse_wheel") return 20;
+  if (ReadGuestU32(b, 140) != 5 || !g_photo_mouse_slot.Reserved(3) || g_glyph_tex["shared_10.dds"].art.id != "mouse_drag" ||
+      g_glyph_tex["shared_41.dds"].art.id != "mouse_drag" || g_glyph_tex["shared_12.dds"].art.id != "mouse_wheel") return 2;
   g_has_export = true;
   UpdateCameraPrompt(b, true);
-  if (last_address != 148 || last_icon != 5) return 3;
+  if (ReadGuestU32(b, 148) != 5 || ReadGuestU32(b, 156) != 6) return 3;
   device = InputDevice::Pad;
   UpdateCameraPrompt(b, true);
-  if (last_icon != 15 || g_photo_mouse_slot.Reserved(3) || g_glyph_tex["shared_10.dds"].art.id != "E" ||
-      g_glyph_tex["shared_41.dds"].art.id != "E") return 4;
+  if (ReadGuestU32(b, 148) != 15 || ReadGuestU32(b, 156) != 27 || g_photo_mouse_slot.Reserved(3) ||
+      g_glyph_tex["shared_10.dds"].art.id != "E" || g_glyph_tex["shared_1.dds"].art.id != "Q") return 4;
   device = InputDevice::KeyboardMouse;
-  cap = false; UpdateCameraPrompt(b, true);
-  if (last_icon != 15 || g_photo_mouse_slot.Reserved(3)) return 5;
-  cap = true; UpdateCameraPrompt(b, true);
+  g_glyph_tex.erase("shared_12.dds"); UpdateCameraPrompt(b, true);
+  if (ReadGuestU32(b, 148) != 15 || ReadGuestU32(b, 156) != 27 || g_photo_mouse_slot.Reserved(3)) return 5;
+  RepaintPrompts(b); UpdateCameraPrompt(b, true);
   larecomp::settings::mouse_menu_drag.value = false;
   UpdateCameraPrompt(b, true);
-  if (last_icon != 15 || g_photo_mouse_slot.Reserved(3)) return 6;
+  if (ReadGuestU32(b, 148) != 15 || ReadGuestU32(b, 156) != 6 || g_glyph_tex["shared_10.dds"].art.id != "E") return 6;
   larecomp::settings::mouse_menu_drag.value = true;
   UpdateCameraPrompt(b, true);
   last_address = 0; UpdateCameraPrompt(b, false);
-  if (last_address != 0 || g_photo_mouse_slot.Reserved(3) || g_glyph_tex["shared_10.dds"].art.id != "E") return 7;
+  if (last_address != 0 || g_photo_mouse_slot.Reserved(3) || g_glyph_tex["shared_10.dds"].art.id != "E" ||
+      g_glyph_tex["shared_1.dds"].art.id != "Q") return 7;
+  paint_ok = false; UpdateCameraPrompt(b, true);
+  if (ReadGuestU32(b, 148) != 15 || ReadGuestU32(b, 156) != 27 || g_photo_mouse_slot.Reserved(3)) return 21;
+  paint_ok = true;
   for (uint32_t i = 0; i < 48; ++i) b[kPhotoPrompts + i] = uint8_t(i + 1);
   PPCContext ctx;
   ctx.r3.u64 = 200;
   ctx.r4.u64 = kPhotoPrompts; ctx.r5.u64 = kPhotoPromptCount;
   PhotoStillPrompts(ctx, b);
-  if (ctx.r4.u32 != 116 || ctx.r5.u32 != 7 || last_address != 148 || last_icon != 5 ||
+  if (ctx.r4.u32 != 116 || ctx.r5.u32 != 7 || ReadGuestU32(b, 148) != 5 || ReadGuestU32(b, 156) != 6 ||
       std::memcmp(b + 116, b + kPhotoPrompts, 8) ||
       std::memcmp(b + 132, b + kPhotoPrompts + 8, 16)) return 8;
   available = false;
   ctx.r4.u64 = kPhotoPrompts; ctx.r5.u64 = kPhotoPromptCount;
   PhotoStillPrompts(ctx, b);
-  if (ctx.r4.u32 != 116 || ctx.r5.u32 != 6 || last_address != 140 || last_icon != 5 ||
+  if (ctx.r4.u32 != 116 || ctx.r5.u32 != 6 || ReadGuestU32(b, 140) != 5 || ReadGuestU32(b, 148) != 6 ||
       std::memcmp(b + 116, b + kPhotoPrompts, 24)) return 9;
   last_address = 0; ctx.r4.u64 = 999; ctx.r5.u64 = 6;
   PhotoStillPrompts(ctx, b);
   if (last_address || ctx.r4.u32 != 999 || ctx.r5.u32 != 6) return 10;
   device = InputDevice::Pad;
   PhotoStillTick(ctx, b);
-  if (last_address != 140 || last_icon != 15 || g_photo_mouse_slot.Reserved(3) || refresh_count != 1 ||
+  if (ReadGuestU32(b, 140) != 15 || ReadGuestU32(b, 148) != ReadGuestU32(b, kPhotoPrompts + 32) || g_photo_mouse_slot.Reserved(3) || refresh_count != 1 ||
       refresh_widget != 200 || refresh_pairs != 116 || refresh_entries != 6 ||
       ctx.r3.u32 != 200 || ctx.r4.u32 != 999 || ctx.r5.u32 != 6) return 11;
   PhotoStillTick(ctx, b);
   if (refresh_count != 1) return 14;
   device = InputDevice::KeyboardMouse;
   PhotoStillTick(ctx, b);
-  if (last_icon != 5 || !g_photo_mouse_slot.Reserved(3) || refresh_count != 2) return 12;
+  if (ReadGuestU32(b, 140) != 5 || ReadGuestU32(b, 148) != 6 || !g_photo_mouse_slot.Reserved(3) || refresh_count != 2) return 12;
   snapshot = false; last_address = 0;
   PhotoStillTick(ctx, b);
   if (last_address || g_photo_mouse_slot.Reserved(3) || g_glyph_tex["shared_10.dds"].art.id != "E") return 13;
