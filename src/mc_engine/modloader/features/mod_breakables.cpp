@@ -84,6 +84,7 @@
 #include "mc_engine/core/logging.h"
 #include "mod_breakables.h"
 #include "mod_data.h"
+#include "mc_engine/modloader/mod_session_active.h"
 #include "larecomp_guest.h"
 
 
@@ -226,6 +227,7 @@ void LoadFile(const ModDataFile& file) {
         g_props.push_back(std::move(p));
         ++loaded;
     }
+    if (loaded) larecomp::mods::NoteActiveMod(file.mod_name);
     MC_INFO("[breakables] {}: {} breakable props (headroom {:.0f} m)", file.mod_name, loaded, headroom);
 }
 

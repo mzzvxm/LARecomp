@@ -156,6 +156,7 @@ bool RelaunchGame() {
     return spawn_failed(GetLastError());
   }
   std::wstring command;
+  // An in-game restart continues the same session, including a one-session mod choice.
   for (int i = 0; i < argc; ++i) {
     const std::wstring_view argument(argv.get()[i]);
     if (i > 0 && argument.starts_with(kRestartFlag)) {

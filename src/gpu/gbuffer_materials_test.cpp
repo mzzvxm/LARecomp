@@ -346,6 +346,7 @@ void FilesChecks() {
   WriteFile(over, "shared/a class=chrome\nshared/c metal=1\nbroken line\n", 101);
   files.Poll(120, &report);
   Check(files.Poll(150, &report) && files.table().size() == 3 && report.files == 2 && report.errors == 1 && !report.lines.empty(), "a second file is layered on the first, its bad row reported");
+  Check(report.contributors == std::vector<fs::path>{base, over}, "only files with accepted rows contribute");
   Check(report.lines[0].find("over.txt:3:") != std::string::npos, "the report names the file and the line of a bad row");
   const gb::TextureRow* a = files.table().Find("shared", "a", 0);
   Check(a != nullptr && a->cls == uint8_t(gb::SurfaceClass::kChrome), "the later file's row wins");
@@ -371,6 +372,7 @@ void FilesChecks() {
   WriteFile(base, "@version 9\nshared/a class=glass\n", 104);
   files.Poll(390, &report);
   Check(files.Poll(420, &report) && files.table().empty() && report.errors == 1, "a file of another version gives no row and one error");
+  Check(report.contributors.empty(), "a refused file contributes nothing");
 
   // SetSources starts again
   files.SetSources({base});

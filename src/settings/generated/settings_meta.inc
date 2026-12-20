@@ -920,6 +920,7 @@
 {"mod_glows_max", "MCLA/World"},
 {"mod_light_intensity", "MCLA/World"},
 {"mod_lights", "MCLA/World"},
+{"play_without_mods", "MCLA/Mods"},
 {"model_mods", "MCLA/Mods"},
 {"model_mods_anchor_bones", "MCLA/Mods"},
 {"model_mods_bone", "MCLA/Mods"},

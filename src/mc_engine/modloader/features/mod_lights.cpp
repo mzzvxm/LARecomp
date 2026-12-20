@@ -78,6 +78,7 @@
 #include "mc_engine/core/logging.h"
 #include "larecomp_guest.h"
 #include "mod_data.h"
+#include "mc_engine/modloader/mod_session_active.h"
 
 
 REX_EXTERN(__imp__rex_sub_822F87E8);
@@ -259,6 +260,7 @@ void Load() {
             }
         }
         g_grids.push_back(std::move(grid));
+        larecomp::mods::NoteActiveMod(file.mod_name);
     }
 }
 
