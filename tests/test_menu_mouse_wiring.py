@@ -581,6 +581,15 @@ int main() {
     check(g_photo_zoom == 1 && g_state.wheel.Pending() == 0 && last_action == mm::Act::None,
           "real tick consumes photo wheel before menu input");
 
+    for (const auto button : {mm::Button::Left, mm::Button::Right}) {
+        ResetWork(); g_gestures.Cancel(); bound_mouse[1] = bound_mouse[2] = false;
+        const auto context = MenuGestureContext();
+        g_gestures.Down(button, 4, 5, context); g_gestures.Up(button, context);
+        last_action = mm::Act::None; RealTick(&dummy);
+        check(last_action == (button == mm::Button::Left ? mm::Act::Accept : mm::Act::Back),
+              "real photo tick dispatches an unbound click");
+    }
+
     ResetWork(); g_gestures.Cancel(); snapshot_up = false; g_photo_context = false;
     movie = "GARAGEMOVIE"; menu_up = true; bound_mouse[1] = true; bound_mouse[2] = true;
     auto garage_tick_context = MenuGestureContext();
