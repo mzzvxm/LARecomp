@@ -92,25 +92,51 @@ Store* LocalStore() {
   return g_local.get();
 }
 
+// Requests that change nothing on the server: asking twice is the same as asking once.
+bool ReadOnly(Op op) {
+  switch (op) {
+    case Op::kTableSize:
+    case Op::kByOwner:
+    case Op::kRandom:
+    case Op::kByRank:
+    case Op::kDownload:
+    case Op::kTournament:
+    case Op::kRewards:
+      return true;
+    default:
+      return false;
+  }
+}
+
+// A long way to the server can drop a connect or a whole request now and then; a request the
+// server cannot have run, or one that changes nothing, goes again before the game is told.
+constexpr int kRideAttempts = 3;
+
 Response Execute(const Target& target, const Request& req) {
   Response resp;
   const std::vector<uint8_t> body = EncodeRequest(req);
   std::vector<uint8_t> reply;
   const bool ok = ExecuteRide(target.remote, larecomp::OnlineEnabled, [&] {
-    net::PostResult r = net::Post(target.host, target.port, kHttpPath, body, net::kConnectTimeoutMs,
-                                  net::kIoTimeoutMs);
-    if (!r.transport_ok) {
-      LARECOMP_APP_WARN("[rmr] {} {}:{}: {}", OpName(req.op), target.host, target.port, r.error);
-      resp.err = r.timed_out ? kTimedOut : kConnection;
-      return false;
-    }
-    if (r.status != 200) {
-      LARECOMP_APP_WARN("[rmr] {} {}:{}: HTTP {}", OpName(req.op), target.host, target.port, r.status);
-      resp.err = kUnknown;
-      return false;
-    }
-    reply = std::move(r.body);
-    return true;
+    bool done = false;
+    RetryRide(kRideAttempts, larecomp::OnlineEnabled, [&](int attempt) {
+      net::PostResult r = net::Post(target.host, target.port, kHttpPath, body,
+                                    net::kConnectTimeoutMs, net::kIoTimeoutMs);
+      if (r.transport_ok && r.status == 200) {
+        reply = std::move(r.body);
+        resp = Response{};  // no error left over from an attempt before
+        done = true;
+        return RideAttempt::kDone;
+      }
+      const bool again = attempt < kRideAttempts &&
+                         RideRetrySafe(r.sent, r.transport_ok, r.status, ReadOnly(req.op));
+      LARECOMP_APP_WARN("[rmr] {} {}:{} (attempt {}/{}): {}{}", OpName(req.op), target.host,
+                        target.port, attempt, kRideAttempts,
+                        r.transport_ok ? "HTTP " + std::to_string(r.status) : r.error,
+                        again ? "; trying again" : "");
+      resp.err = !r.transport_ok ? (r.timed_out ? kTimedOut : kConnection) : kUnknown;
+      return again ? RideAttempt::kRetry : RideAttempt::kDone;
+    }, [](int attempt) { std::this_thread::sleep_for(std::chrono::seconds(attempt)); });
+    return done;
   }, [&] {
     Store* store = LocalStore();
     if (!store) {
