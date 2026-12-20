@@ -501,6 +501,78 @@ static bool SlowBodiesDoNotOccupyWorkers() {
   return ok && error.empty();
 }
 
+static bool OverCapBadRequestDoesNotStallHeaderLoop() {
+  namespace http = larecomp::online::http;
+  Socket probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(0x7f000001);
+  if (probe == kInvalid || bind(probe, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) return false;
+  socklen_t len = sizeof(addr);
+  if (getsockname(probe, reinterpret_cast<sockaddr*>(&addr), &len) != 0) { Close(probe); return false; }
+  const uint16_t port = ntohs(addr.sin_port);
+  Close(probe);
+  std::atomic<bool> stop{false};
+  std::atomic<int> handled{0};
+  std::string error;
+  std::thread server([&] {
+    rmr::net::Serve(port, [&](const auto&, auto& response) {
+      ++handled;
+      response.body = {'o', 'k'};
+      response.content_type = "text/plain";
+    }, stop, &error, 0x7f000001, 4, 10000);
+  });
+  Socket ready = kInvalid;
+  for (int i = 0; i < 100 && ready == kInvalid; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    ready = Connect(port);
+  }
+  if (ready != kInvalid) Close(ready);
+  std::atomic<bool> attack_stop{false};
+  std::atomic<int> attack_sent{0};
+  std::vector<std::thread> attackers;
+  for (int i = 0; i < 4; ++i) {
+    attackers.emplace_back([&] {
+      const std::string bad =
+          "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1048577\r\n\r\n";
+      while (!attack_stop.load()) {
+        Socket s = Connect(port, 0x7f000002);
+        if (s == kInvalid) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
+          continue;
+        }
+        if (!Send(s, bad)) {
+          Close(s);
+          continue;
+        }
+        ++attack_sent;
+        const auto hold_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+        while (!attack_stop.load() && std::chrono::steady_clock::now() < hold_until) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        Close(s);
+      }
+    });
+  }
+  const auto attack_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+  while (attack_sent.load() < 4 && std::chrono::steady_clock::now() < attack_deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  const auto start = std::chrono::steady_clock::now();
+  std::string reply;
+  Socket fast = Connect(port);
+  if (fast != kInvalid && Send(fast, "GET /status HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+    reply = Read(fast, 3);
+  if (fast != kInvalid) Close(fast);
+  const auto elapsed = std::chrono::steady_clock::now() - start;
+  attack_stop = true;
+  for (auto& attacker : attackers) attacker.join();
+  const bool ok = attack_sent.load() >= 4 && reply.find(" 200 ") != std::string::npos && handled.load() == 1 &&
+                  elapsed < std::chrono::milliseconds(500);
+  stop = true;
+  server.join();
+  return ok && error.empty();
+}
+
 static bool SilentSocketsCutAtTenSeconds() {
   Socket probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(0x7f000001);
@@ -704,6 +776,8 @@ int main() {
   check(error.empty(), "server stopped normally");
   check(SlowHeadersDoNotOccupyWorkers(), "slow headers on three addresses do not starve a fourth");
   check(SlowBodiesDoNotOccupyWorkers(), "slow bodies on three addresses do not starve a fourth");
+  check(OverCapBadRequestDoesNotStallHeaderLoop(),
+        "repeated over-cap requests from one address do not stall other clients");
   check(SlowUploadFits(), "a legal body trickled over 12 seconds succeeds");
   check(SilentSocketsCutAtTenSeconds(), "silent header and body sockets are cut at 10 seconds");
   std::printf("HTTP server limits: %d failure(s)\n", failures);

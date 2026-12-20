@@ -264,13 +264,21 @@ class Connections {
   // Send immediately, then let a separate bounded pool drain the peer briefly.
   void Refuse(Socket socket) {
     Reject(socket);
+    HandToDrain(socket);
+  }
+
+  void HandToDrain(Socket socket) {
+    bool queued = false;
     {
       std::lock_guard<std::mutex> lock(reject_mutex_);
-      if (reject_stopping_ || rejected_count_ >= 32) { Close(socket); return; }
-      ++rejected_count_;
-      rejected_.push_back({socket, Clock::now() + reject_timeout_});
+      if (!reject_stopping_ && rejected_count_ < 32) {
+        ++rejected_count_;
+        rejected_.push_back({socket, Clock::now() + reject_timeout_});
+        queued = true;
+      }
     }
-    reject_cv_.notify_one();
+    if (queued) reject_cv_.notify_one();
+    else Close(socket);
   }
 
  private:
@@ -363,18 +371,12 @@ class Connections {
     bool reading_body = false;
   };
 
-  static void SendBadRequest(Socket s) {
+  void SendBadRequest(Socket s) {
     constexpr char reply[] =
         "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     Send(s, reply, sizeof(reply) - 1, Clock::now() + std::chrono::milliseconds(500));
     ShutdownWrite(s);
-    char discard[4096];
-    const Deadline until = Clock::now() + std::chrono::milliseconds(200);
-    while (Ready(s, false, until)) {
-      const int n = recv(s, discard, sizeof(discard), 0);
-      if (n <= 0) break;
-    }
-    Close(s);
+    HandToDrain(s);
   }
 
   static bool ParseContentLength(const std::string& head, size_t max_body, size_t* want,
