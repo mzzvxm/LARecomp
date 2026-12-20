@@ -12,6 +12,7 @@ class CaptureMouseTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         compiler = os.environ.get('CXX') or shutil.which('c++')
         self.assertIsNotNone(compiler, 'set CXX to a C++20 compiler')
+        assert compiler is not None
         source = Path(os.environ.get('MOUSE_LOOK_SOURCE', root / 'src/mc_engine/input/mouse_look.cpp')).read_text(encoding='utf-8')
 
         def function(marker):
