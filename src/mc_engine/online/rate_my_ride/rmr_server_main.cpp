@@ -26,6 +26,7 @@
 //
 
 #include <atomic>
+#include <cerrno>
 #include <cstdint>
 #include <csignal>
 #include <cstdio>
@@ -69,6 +70,17 @@ namespace {
 std::atomic<bool> g_stop{false};
 
 void OnSignal(int) { g_stop.store(true); }
+
+bool ParseByteBudget(const char* text, size_t* out) {
+  if (!text || !*text) return false;
+  char* end = nullptr;
+  errno = 0;
+  const unsigned long long value = std::strtoull(text, &end, 10);
+  if (errno != 0 || !end || *end != '\0' || value < 1 || value > 1024ull * 1024 * 1024)
+    return false;
+  *out = static_cast<size_t>(value);
+  return true;
+}
 
 void Log(const std::string& msg) {
   static std::mutex mutex;
@@ -170,6 +182,7 @@ int main(int argc, char** argv) {
   const char* bind_option = nullptr;
   bool log_full_addresses = false;
   size_t http_per_ip = 4;
+  size_t http_body_budget = rmr::net::kServerBodyBudgetBytes;
   std::filesystem::path data = ExeDir(argv[0]) / "rmr_data";
 
   for (int i = 1; i < argc; ++i) {
@@ -201,8 +214,15 @@ int main(int argc, char** argv) {
         return 2;
       }
       http_per_ip = static_cast<size_t>(n);
+    } else if (arg == "--http-body-budget" || arg.rfind("--http-body-budget=", 0) == 0) {
+      const char* value = arg.find('=') != std::string::npos ? arg.c_str() + arg.find('=') + 1
+                                                              : (i + 1 < argc ? argv[++i] : nullptr);
+      if (!ParseByteBudget(value, &http_body_budget)) {
+        std::fprintf(stderr, "invalid --http-body-budget\n");
+        return 2;
+      }
     } else if (arg == "--help" || arg == "-h") {
-      std::printf("usage: %s [--port %u] [--bind <ip>] [--data-dir <dir>] [--http-per-ip 4] [--log-full-addresses]\n", argv[0], rmr::kDefaultPort);
+      std::printf("usage: %s [--port %u] [--bind <ip>] [--data-dir <dir>] [--http-per-ip 4] [--http-body-budget 67108864] [--log-full-addresses]\n", argv[0], rmr::kDefaultPort);
       std::printf("--data <dir> is accepted as an alias of --data-dir.\n");
       std::printf("Client addresses are masked by default; --log-full-addresses enables full logging.\n");
       return 0;
@@ -283,8 +303,11 @@ int main(int argc, char** argv) {
 
   const bool served = activated != larecomp::online::kNoActivatedSocket
       ? rmr::net::ServeOnSocket(static_cast<std::intptr_t>(activated), handler, g_stop,
-                                &error, http_per_ip)
-      : rmr::net::Serve(port, handler, g_stop, &error, bind_to.host_order, http_per_ip);
+                                &error, http_per_ip, rmr::net::kServerReadTimeoutMs,
+                                rmr::kMaxServerRequestBytes, http_body_budget)
+      : rmr::net::Serve(port, handler, g_stop, &error, bind_to.host_order, http_per_ip,
+                        rmr::net::kServerReadTimeoutMs, rmr::kMaxServerRequestBytes,
+                        http_body_budget);
   if (!served) {
     std::fprintf(stderr, "%s\n", error.c_str());
     return 1;
