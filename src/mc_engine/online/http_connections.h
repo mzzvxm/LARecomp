@@ -97,6 +97,7 @@ inline bool InterruptedError(int error) {
 
 using Clock = std::chrono::steady_clock;
 using Deadline = Clock::time_point;
+inline constexpr std::chrono::milliseconds kStopGrace{2000};
 
 inline bool Ready(Socket s, bool write, Deadline deadline) {
 #if !defined(_WIN32)
@@ -139,7 +140,8 @@ inline bool SendProgress(Socket s, const char* data, size_t size, Deadline absol
                          std::chrono::milliseconds idle,
                          const std::atomic<bool>* stop = nullptr,
                          size_t min_bytes_per_second = 0,
-                         std::chrono::milliseconds rate_grace = std::chrono::milliseconds(0)) {
+                         std::chrono::milliseconds rate_grace = std::chrono::milliseconds(0),
+                         std::chrono::milliseconds stop_grace = std::chrono::milliseconds(0)) {
 #ifdef MSG_NOSIGNAL
   constexpr int flags = MSG_NOSIGNAL;
 #else
@@ -149,10 +151,20 @@ inline bool SendProgress(Socket s, const char* data, size_t size, Deadline absol
   auto window_start = started;
   size_t window_sent = 0;
   auto idle_deadline = started + idle;
+  bool stop_timing = false;
+  Deadline stop_deadline = (Clock::time_point::max)();
   while (size) {
-    if (stop && stop->load()) return false;
-    const Deadline limit = (std::min)(absolute, idle_deadline);
     const auto now = Clock::now();
+    if (stop && stop->load()) {
+      if (stop_grace.count() <= 0) return false;
+      if (!stop_timing) {
+        stop_timing = true;
+        stop_deadline = now + stop_grace;
+      }
+      if (now >= stop_deadline) return false;
+    }
+    const Deadline limit = (std::min)((std::min)(absolute, idle_deadline),
+                                      stop_timing ? stop_deadline : (Clock::time_point::max)());
     if (now >= limit) return false;
     if (min_bytes_per_second && now - window_start >= rate_grace) {
       const auto elapsed_ms =
@@ -168,7 +180,6 @@ inline bool SendProgress(Socket s, const char* data, size_t size, Deadline absol
     const Deadline slice =
         watch ? (std::min)(limit, now + std::chrono::milliseconds(100)) : limit;
     if (!Ready(s, true, slice)) {
-      if (stop && stop->load()) return false;
       if (!watch) return false;
       if (Clock::now() + std::chrono::milliseconds(1) < slice) return false;
       continue;
@@ -261,7 +272,6 @@ class Connections {
     {
       std::lock_guard<std::mutex> lock(mutex_);
       stopping_ = true;
-      for (const Socket socket : worker_sockets_) ShutdownBoth(socket);
     }
     cv_.notify_all();
     {
@@ -270,6 +280,13 @@ class Connections {
     }
     header_cv_.notify_all();
     if (header_thread_.joinable()) header_thread_.join();
+    {
+      std::unique_lock<std::mutex> lock(mutex_);
+      if (!worker_sockets_.empty())
+        cv_.wait_until(lock, Clock::now() + kStopGrace,
+                       [this] { return worker_sockets_.empty(); });
+      for (const Socket socket : worker_sockets_) ShutdownBoth(socket);
+    }
     for (auto& worker : workers_) worker.join();
     reaper_.join();
     for (auto& item : queue_) Close(item.socket);
