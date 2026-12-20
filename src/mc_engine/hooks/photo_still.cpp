@@ -205,9 +205,12 @@ bool UpdateCameraPrompt(uint8_t* base, bool photo) {
     const uint32_t icon = larecomp::keyboard::PhotoCameraIcon(base, photo);
     if (!photo || !g_guest) return false;
     const uint32_t address = g_guest + 16 + 8 * larecomp::prompts::PhotoRotatePairIndex(g_has_export);
-    if (ReadGuestU32(base, address) == icon) return false;
-    WriteGuestU32(base, address, icon);
-    return true;
+    const uint32_t wheel = larecomp::keyboard::PhotoZoomIcon();
+    const uint32_t zoom = wheel ? wheel : ReadGuestU32(base, kPhotoPrompts + 8 * 4);
+    bool changed = false;
+    if (ReadGuestU32(base, address) != icon) { WriteGuestU32(base, address, icon); changed = true; }
+    if (ReadGuestU32(base, address + 8) != zoom) { WriteGuestU32(base, address + 8, zoom); changed = true; }
+    return changed;
 }
 
 }  // namespace
