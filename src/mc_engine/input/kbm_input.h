@@ -148,6 +148,42 @@ struct KeySnapshot {
     }
 };
 
+// A physical press consumed by a camera stays consumed when the screen closes.
+// The order identifies the press, so a release and new press between polls is
+// still a new input even if the intervening released state was not polled.
+class CameraKeyFilter {
+public:
+    KeySnapshot Filter(KeySnapshot keys, bool camera_buttons, bool camera_wheel) {
+        for (int i = 0; i < 2; ++i) {
+            const int id = i + 1;
+            if (!keys.Test(id)) { suppressed_[i] = 0; continue; }
+            const uint64_t order = keys.press_order[id];
+            if (camera_buttons) suppressed_[i] = order;
+            if (suppressed_[i] && suppressed_[i] == order) Clear(keys, id);
+            else suppressed_[i] = 0;
+        }
+        if (camera_wheel) { Clear(keys, kKeyWheelUp); Clear(keys, kKeyWheelDown); }
+        return keys;
+    }
+private:
+    static void Clear(KeySnapshot& keys, int id) {
+        keys.bits[size_t(id) >> 6] &= ~(uint64_t(1) << (id & 63));
+        keys.press_order[size_t(id)] = 0;
+    }
+    uint64_t suppressed_[2]{};
+};
+
+// Gesture clicks are separate from the physical latch: they are admitted only
+// while the originating camera is still active and no overlay owns input.
+inline KeySnapshot CameraClickKeys(KeySnapshot keys, uint64_t clicks, bool camera, bool overlay) {
+    if (camera && !overlay) {
+        clicks &= (uint64_t(1) << 1) | (uint64_t(1) << 2);
+        keys.bits[0] |= clicks;
+        for (int id = 1; id <= 2; ++id) if (clicks & (uint64_t(1) << id)) keys.press_order[id] = 1;
+    }
+    return keys;
+}
+
 template <typename Left, typename Right>
 inline int SteerDirection(const KeySnapshot& keys, const Left& left, const Right& right) {
     uint64_t l = 0, r = 0;

@@ -121,6 +121,7 @@ void Begin() {} void End(uint8_t*) {}
 }
 namespace mc::guest_timing { void EnterUpdate() {} void EndUpdate() {} }
 namespace larecomp::mouselook { bool MenuDragAxes(int16_t&, int16_t&) { return false; } }
+namespace larecomp { int photo_zoom = 0; int MenuMousePhotoZoom(const uint8_t*) { return photo_zoom; } }
 namespace larecomp::wheel { bool SteeringWheelPresent(); }
 namespace larecomp::keyboard {
 struct KeySteerOutcome { bool won=false; int16_t axis=0; };
@@ -163,6 +164,17 @@ bool Axis() {
 int main() {
     int fails=0;
     auto check=[&](bool ok,const char* name) { if (!ok) { std::printf("FAIL %s\n",name); ++fails; } };
+    uint64_t status=0; larecomp::keyboard::KeySteerOutcome outcome{};
+    larecomp::photo_zoom=1; memory[7]=11; memory[8]=22;
+    { larecomp::keyboard::KeySteerScope scope{memory,0,1,status,&outcome}; }
+    check(memory[7]==11 && memory[8]==255,"photo wheel up supplies only right trigger");
+    larecomp::photo_zoom=-1; memory[7]=11; memory[8]=22;
+    { larecomp::keyboard::KeySteerScope scope{memory,0,1,status,&outcome}; }
+    check(memory[7]==255 && memory[8]==22,"photo wheel down supplies only left trigger");
+    memory[7]=11; memory[8]=22;
+    { larecomp::keyboard::KeySteerScope scope{memory,1,1,status,&outcome}; }
+    check(memory[7]==11 && memory[8]==22,"photo wheel leaves remote player alone");
+    larecomp::photo_zoom=0;
     g_steer_binding_bits[1]=2; g_keys.Down(65,false); frame_source.Begin(); Poll();
     for (int i=0;i<3;++i) check(Run(i)==4096,"each hook applies keyboard rate");
     g_keys.release_after_held=true;

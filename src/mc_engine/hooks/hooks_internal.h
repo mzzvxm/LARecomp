@@ -115,6 +115,8 @@ void TaillightPrompts(PPCContext& ctx, uint8_t* base);
 void PhotoStillOnEvent(PPCContext& ctx, uint8_t* base);  // statechart dispatch, channel 0
 void PhotoStillTick(PPCContext& ctx, uint8_t* base);     // once a frame
 bool PhotoSnapShotInFront(const uint8_t* base);          // photo_album.cpp
+bool PhotoSnapShotActive(const uint8_t* base);           // photo_album.cpp
+bool GarageSpinInFront(const uint8_t* base);             // photo_album.cpp
 std::string PhotoExportDirUtf8();                        // photo_export.cpp
 // vinyl.cpp: the export's name window and message box.
 void VinylExportTick(uint8_t* base);
