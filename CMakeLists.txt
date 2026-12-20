@@ -2240,6 +2240,17 @@ else()
         target_link_libraries(larecomp_relay_state_test PRIVATE Threads::Threads)
     endif()
 
+    add_executable(larecomp_relay_service_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/relay_server/relay_service_test.cpp
+        thirdparty/monocypher/monocypher.c
+    )
+    target_compile_definitions(larecomp_relay_service_test PRIVATE LARECOMP_SERVER_VERSION="relay-test")
+    if(WIN32)
+        target_link_libraries(larecomp_relay_service_test PRIVATE ws2_32)
+    elseif(Threads_FOUND)
+        target_link_libraries(larecomp_relay_service_test PRIVATE Threads::Threads)
+    endif()
+
     add_executable(larecomp_online_server_compat_test EXCLUDE_FROM_ALL
         src/mc_engine/online/online_server_compat_test.cpp
         src/mc_engine/online/master_server/identity_registry.cpp
