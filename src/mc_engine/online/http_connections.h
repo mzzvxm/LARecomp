@@ -147,8 +147,8 @@ class Connections {
   // Returning true transfers ownership of the socket to the handler.
   using Lease = std::shared_ptr<ConnectionLease>;
   using Handler = std::function<bool(Socket, uint32_t, Deadline, const Lease&)>;
-  explicit Connections(Handler handler, size_t per_ip = 16,
-                       std::chrono::milliseconds read_timeout = std::chrono::seconds(30),
+  explicit Connections(Handler handler, size_t per_ip = 4,
+                       std::chrono::milliseconds read_timeout = std::chrono::seconds(10),
                        std::chrono::milliseconds reject_timeout = std::chrono::milliseconds(200),
                        std::chrono::milliseconds queue_timeout = std::chrono::seconds(1))
       : handler_(std::move(handler)), per_ip_(per_ip), read_timeout_(read_timeout),
@@ -210,7 +210,7 @@ class Connections {
   struct Item { Socket socket; uint32_t ip; Deadline queued; Lease lease; };
   struct Rejected { Socket socket; Deadline deadline; };
   static constexpr size_t kWorkers = 8;
-  static constexpr size_t kMaxConnections = 32;
+  static constexpr size_t kMaxConnections = 256;
   static constexpr size_t kActivePerIp = 3;
 
   auto Runnable() {
