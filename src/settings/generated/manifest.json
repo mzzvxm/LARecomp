@@ -6302,7 +6302,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/Input",
-  "help": "\"Allow photo and garage camera capture tests to use game-window mouse input while the window is unfocused.\"",
+  "help": "\"Allow photo, garage and road camera capture tests to use game-window mouse input while the window is unfocused.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -13135,7 +13135,7 @@
  },
  "cam_freelook_boom": {
   "type": "bool",
-  "default": "false",
+  "default": "true",
   "category": "MCLA/Camera",
   "help": "\"Turn the mouse look inside the gameplay cameras' own update (camBoomCS, 0x82320EA0) instead of \"\n    \"on the finished view matrix: the chase cameras orbit the car's middle at their own distance, \"\n    \"the bumper and cockpit turn in place, and the game's camera collision then keeps the view \"\n    \"out of walls. Off: the old look, which orbits a point guessed 7.5 units along the view line. \"\n    \"Cameras that are not camBoomCS (cinematics, replays) keep the old look either way.\"",
   "traits": [],

@@ -38,7 +38,7 @@ constexpr double kLookRadiansPerCount = 0.0035;
 // Radians the view turns for `counts` raw counts at sensitivity `sens` (radians per count).
 inline double RadiansFor(double counts, double sens) { return counts * sens; }
 
-// Capture tests can feed a menu camera while its window is behind another window.
+// Capture tests can feed a menu camera or the road look while its window is behind another window.
 inline bool CaptureFocus(bool focused, bool test_focus, bool menu_camera) {
   return focused || (test_focus && menu_camera);
 }
@@ -173,8 +173,13 @@ struct LookParams {
   bool invert_y = false;
   float return_delay = 0.35f;  // seconds without motion before the view starts easing back (the game's LookaroundDelayTime)
   float return_rate = 4.0f;    // 1 / seconds: the fraction of the remaining angle that comes back per second (LookaroundDecayRate)
-  float yaw_limit = 3.14159f;
-  float pitch_limit = 0.7f;
+  // The driving camera's own lookaround limits (the game's LookaroundLimitLeft/Right/Up/Down):
+  // positive yaw turns the view left, positive pitch tips it down. The left and right sides are not
+  // symmetric in the shipped tune, so each side has its own limit.
+  float yaw_limit_left = 1.25f;   // LookaroundPanLeft
+  float yaw_limit_right = 1.25f;  // LookaroundPanRight
+  float pitch_limit_up = 0.10f;
+  float pitch_limit_down = 0.10f;
 };
 
 struct LookState {
@@ -225,13 +230,13 @@ inline void StepLook(LookState& s, bool engaged, float dx, float dy, float dt, c
       if (std::fabs(s.pitch) < 0.001f) s.pitch = 0.0f;
     }
   }
-  if (p.yaw_limit >= kYawAllRound) {
+  if (p.yaw_limit_left >= kYawAllRound && p.yaw_limit_right >= kYawAllRound) {
     // All the way round: keep turning, past the back and on; the angle stays in [-pi, pi] so the return eases back the short way.
     s.yaw = float(std::remainder(double(s.yaw), 2.0 * kPiD));
   } else {
-    s.yaw = std::clamp(s.yaw, -p.yaw_limit, p.yaw_limit);
+    s.yaw = std::clamp(s.yaw, -p.yaw_limit_right, p.yaw_limit_left);
   }
-  s.pitch = std::clamp(s.pitch, -p.pitch_limit, p.pitch_limit);
+  s.pitch = std::clamp(s.pitch, -p.pitch_limit_up, p.pitch_limit_down);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------

@@ -202,6 +202,53 @@ void TestOldCentreMissed() {
   CHECK(miss_far > 1.0f);   // behind it: the boot
 }
 
+// The garage car view: the camera orbits the car's middle and always aims at it, so the middle projects on the optical axis at every yaw
+// and elevation, and the arm keeps its length.
+void TestGarageOrbitAimsAtTheMiddle() {
+  const V3 pivot{861.7735f, 16.9904f + 0.645f, -809.7142f};
+  const float radius = 6.394f;
+  const float floor = 16.9904f;
+  const float min_elev = FloorElevation(pivot, radius, floor, 0.15f);
+  CHECK(min_elev < 0.0f && min_elev > -0.2f);
+  for (float yaw = -6.0f; yaw <= 6.0f; yaw += 0.37f) {
+    for (float elev = min_elev; elev <= 1.25f; elev += 0.13f) {
+      const AimedPose pose = AimedOrbit(pivot, radius, yaw, elev);
+      const V3 delta = Sub(pivot, pose.pos);
+      const V3 forward = Scale(pose.back, -1.0f);
+      CHECK(Near(Len(delta), radius, 1.0e-3f));
+      CHECK(std::fabs(Dot(delta, pose.right)) < 1.0e-3f);
+      CHECK(std::fabs(Dot(delta, pose.up)) < 1.0e-3f);
+      CHECK(Dot(delta, forward) > radius - 1.0e-3f);
+      CHECK(pose.pos.y >= floor + 0.15f - 1.0e-4f);
+    }
+  }
+}
+
+// Dragging down lowers the camera to the floor margin and stops there; it never goes below the floor, and the middle stays on the axis.
+void TestGarageFloorClamp() {
+  const V3 pivot{0.0f, 0.645f, 0.0f};
+  const float floor = 0.0f;
+  const float radius = 6.4f;
+  const float min_elev = FloorElevation(pivot, radius, floor, 0.15f);
+  float elevation = 0.004f;
+  for (int i = 0; i < 400; ++i) {
+    elevation = std::clamp(elevation - 1.0f * 3.66f * (1.0f / 60.0f), min_elev, 1.25f);
+    const AimedPose pose = AimedOrbit(pivot, radius, 0.0f, elevation);
+    CHECK(pose.pos.y >= floor + 0.15f - 1.0e-4f);
+    CHECK(Near(Len(Sub(pivot, pose.pos)), radius, 1.0e-3f));
+    const V3 delta = Sub(pivot, pose.pos);
+    CHECK(std::fabs(Dot(delta, pose.right)) < 1.0e-3f && std::fabs(Dot(delta, pose.up)) < 1.0e-3f);
+  }
+  CHECK(Near(elevation, min_elev, 1.0e-5f));
+  const AimedPose bottom = AimedOrbit(pivot, radius, 0.0f, elevation);
+  CHECK(Near(bottom.pos.y, floor + 0.15f, 1.0e-3f));
+  // a half turn at the bottom stays centred and above the floor
+  const AimedPose half = AimedOrbit(pivot, radius, kPi, elevation);
+  CHECK(Near(half.pos.y, floor + 0.15f, 1.0e-3f));
+  CHECK(std::fabs(Dot(Sub(pivot, half.pos), half.right)) < 1.0e-3f);
+  CHECK(std::fabs(Dot(Sub(pivot, half.pos), half.up)) < 1.0e-3f);
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------------------
 // Replay of a recording (cam_orbit_record): one row per camBoomCS update with the look engaged.
 //   t,yaw,pitch,flag668,px,py,pz,lx,ly,lz,cx,cy,cz
@@ -283,6 +330,8 @@ int main(int argc, char** argv) {
   TestPivotFallback();
   TestDrivingSteadyLook();
   TestOldCentreMissed();
+  TestGarageOrbitAimsAtTheMiddle();
+  TestGarageFloorClamp();
   for (int i = 1; i < argc; ++i) {
     const int r = Replay(argv[i]);
     if (r != 0) return r;

@@ -12,6 +12,7 @@
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include "mc_engine/core/logging.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -44,6 +45,8 @@ struct LookTune {
     uint32_t lerp_factor = 0;     // LookaroundLerpFactor
     uint32_t approach_rate = 0;   // LookaroundApproachRate
     uint32_t decay_rate = 0;      // LookaroundDecayRate
+    uint32_t pan_left = 0;        // LookaroundPanLeft
+    uint32_t pan_right = 0;       // LookaroundPanRight
     uint32_t limit_left = 0;
     uint32_t limit_right = 0;
     uint32_t limit_up = 0;
@@ -200,6 +203,8 @@ void CameraLookOnTuneField(const char* name, uint32_t owner, uint32_t field_addr
     else if (n == "LookaroundLerpFactor") t.lerp_factor = field_addr;
     else if (n == "LookaroundApproachRate") t.approach_rate = field_addr;
     else if (n == "LookaroundDecayRate") t.decay_rate = field_addr;
+    else if (n == "LookaroundPanLeft") t.pan_left = field_addr;
+    else if (n == "LookaroundPanRight") t.pan_right = field_addr;
     else if (n == "LookaroundLimitLeft") t.limit_left = field_addr;
     else if (n == "LookaroundLimitRight") t.limit_right = field_addr;
     else if (n == "LookaroundLimitUp") t.limit_up = field_addr;
@@ -530,15 +535,46 @@ void LogShippedLookaround() {
     int n = 0;
     for (const auto& t : g_tunes) {
         if (!t.complete()) continue;
-        MC_INFO("[cam-look] the game's own lookaround (tune 0x{:08X}): delay {:.3f} s, decay rate {:.3f}, approach rate {:.3f}, lerp {:.3f}, limits L {:.3f} R {:.3f} U {:.3f} D {:.3f}; "
+        MC_INFO("[cam-look] the game's own lookaround (tune 0x{:08X}): delay {:.3f} s, decay rate {:.3f}, approach rate {:.3f}, lerp {:.3f}, limits L {:.3f} R {:.3f} U {:.3f} D {:.3f}, pans L {:.3f} R {:.3f}; "
                 "the mouse look returns after {:.2f} s at rate {:.2f}",
                 t.owner, ReadGuestFloat(t.delay_time), ReadGuestFloat(t.decay_rate), ReadGuestFloat(t.approach_rate), ReadGuestFloat(t.lerp_factor),
                 ReadGuestFloat(t.limit_left), ReadGuestFloat(t.limit_right), ReadGuestFloat(t.limit_up), ReadGuestFloat(t.limit_down),
+                t.pan_left ? ReadGuestFloat(t.pan_left) : 0.0f, t.pan_right ? ReadGuestFloat(t.pan_right) : 0.0f,
                 larecomp::settings::cam_freelook_return_delay.Get(), larecomp::settings::cam_freelook_return_rate.Get());
         ++n;
     }
     if (n == 0) MC_INFO("[cam-look] the game's own lookaround tune has not registered yet; the mouse look returns after {:.2f} s at rate {:.2f}",
                         larecomp::settings::cam_freelook_return_delay.Get(), larecomp::settings::cam_freelook_return_rate.Get());
+}
+
+// The game's own lookaround limits, from the loaded camera tune. Falls back to the defaults
+// (and the hidden debug caps, which only ever tighten them) when the tune has not registered.
+void ReadMouseLookLimits(larecomp::mouselook::LookParams& params) {
+    std::lock_guard<std::mutex> lock(g_tunes_mutex);
+    for (const auto& t : g_tunes) {
+        if (!t.complete()) continue;
+        // The driving camera's own paths clamp yaw with LookaroundPanLeft/Right
+        // (the LimitLeft/Right pair is for the other camera-state branch).
+        const float left = ReadGuestFloat(t.pan_left ? t.pan_left : t.limit_left);
+        const float right = ReadGuestFloat(t.pan_right ? t.pan_right : t.limit_right);
+        const float up = ReadGuestFloat(t.limit_up);
+        const float down = ReadGuestFloat(t.limit_down);
+        if (std::isfinite(left) && left > 0.0f) params.yaw_limit_left = left;
+        if (std::isfinite(right) && right > 0.0f) params.yaw_limit_right = right;
+        if (std::isfinite(up) && up > 0.0f) params.pitch_limit_up = up;
+        if (std::isfinite(down) && down > 0.0f) params.pitch_limit_down = down;
+        break;
+    }
+    const float yaw_cap = float(larecomp::settings::cam_freelook_yaw_limit.Get());
+    if (yaw_cap > 0.0f) {
+        params.yaw_limit_left = std::min(params.yaw_limit_left, yaw_cap);
+        params.yaw_limit_right = std::min(params.yaw_limit_right, yaw_cap);
+    }
+    const float pitch_cap = float(larecomp::settings::cam_freelook_pitch_limit.Get());
+    if (pitch_cap > 0.0f) {
+        params.pitch_limit_up = std::min(params.pitch_limit_up, pitch_cap);
+        params.pitch_limit_down = std::min(params.pitch_limit_down, pitch_cap);
+    }
 }
 
 // Takes the mouse's raw counts and integrates them into the shared angles (mouse_look_core.h StepLook). Called from exactly one place, once per camera tick.
@@ -567,8 +603,7 @@ void UpdateLookAngles() {
     params.invert_y = larecomp::settings::cam_freelook_invert_y.Get();
     params.return_delay = float(larecomp::settings::cam_freelook_return_delay.Get());
     params.return_rate = float(larecomp::settings::cam_freelook_return_rate.Get());
-    params.yaw_limit = float(larecomp::settings::cam_freelook_yaw_limit.Get());
-    params.pitch_limit = float(larecomp::settings::cam_freelook_pitch_limit.Get());
+    ReadMouseLookLimits(params);
     state.yaw = g_yaw;
     state.pitch = g_pitch;
     larecomp::mouselook::StepLook(state, active, larecomp::mouselook::LookCountsX(dx), larecomp::mouselook::LookCountsY(dy), dt, params);
@@ -1343,7 +1378,11 @@ void Hook_CameraBoomLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister& 
     if (pobj && PlausibleGuestPtr(pobj, 0)) in.pivot = ToOrbit(ReadVec3(pobj + kCarPivotVec));
 
     if (record) RecordOrbitFrame(yaw, pitch, in);
-    if (!use || (yaw == 0.0f && pitch == 0.0f)) return;
+    if (!use) return;
+    // The finished-matrix site can run before this hook in a frame; mark every active boom frame
+    // (the zero-angle ones too) so the first frame of motion is not turned twice.
+    g_cs_applied.store(1, std::memory_order_relaxed);
+    if (yaw == 0.0f && pitch == 0.0f) return;
 
     larecomp::camorbit::Params params;
     params.min_elev = float(larecomp::settings::cam_freelook_min_elev.Get());
@@ -1354,11 +1393,6 @@ void Hook_CameraBoomLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister& 
 
     ToLanes(v127, FromOrbit(out.pos));
     ToLanes(v62, FromOrbit(out.look));
-    WriteVec3(sp + kBoomStackPos, FromOrbit(out.pos));
-    WriteVec3(sp + kBoomStackLook, FromOrbit(out.look));
-    // The publish site turns the finished matrix for every other camera; this frame's view is already turned.
-    g_cs_applied.store(1, std::memory_order_relaxed);
-
     if (larecomp::settings::cam_freelook_diag.Get()) {
         static int throttle = 0;
         if (--throttle <= 0) {

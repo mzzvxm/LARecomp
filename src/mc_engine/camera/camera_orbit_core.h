@@ -47,6 +47,13 @@ inline float Dot(const V3& a, const V3& b) { return a.x * b.x + a.y * b.y + a.z 
 inline float Len(const V3& a) { return std::sqrt(Dot(a, a)); }
 inline float HorizLen(const V3& a) { return std::sqrt(a.x * a.x + a.z * a.z); }
 inline bool Finite(const V3& a) { return std::isfinite(a.x) && std::isfinite(a.y) && std::isfinite(a.z); }
+inline V3 Cross(const V3& a, const V3& b) {
+  return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+inline V3 Normalize(const V3& a, const V3& fallback = {0.0f, 1.0f, 0.0f}) {
+  const float len = Len(a);
+  return len > 1.0e-5f ? Scale(a, 1.0f / len) : fallback;
+}
 
 // About world Y. The old look's convention (camera_look.cpp RotateY), so the mouse turns the view the same way it always did.
 inline V3 RotY(const V3& v, float a) {
@@ -170,6 +177,39 @@ inline Out Apply(const In& in, float yaw, float pitch, const Params& p) {
       break;
   }
   return o;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// The garage car-view orbit: a camera at `radius` from the car's middle `pivot`, aimed straight at it.
+// Yaw is the angle of the arm about world Y (atan2(x, z), so positive turns the same way as RotY);
+// elevation is above the horizontal (positive raises the camera). The camera rows are the game's
+// right / up / back (forward = -back): right = normalize(forward x worldUp), up = right x forward.
+// ---------------------------------------------------------------------------------------------------------------------------------------
+struct AimedPose {
+  V3 pos;
+  V3 right;
+  V3 up;
+  V3 back;
+};
+
+// Elevation at which an arm of `radius` around `pivot` leaves the camera exactly `margin` above `floor_y`.
+// Below this elevation the camera would enter the floor.
+inline float FloorElevation(const V3& pivot, float radius, float floor_y, float margin) {
+  if (!(radius > 1.0e-4f)) return 0.0f;
+  const float s = (floor_y + margin - pivot.y) / radius;
+  return std::asin(std::clamp(s, -1.0f, 1.0f));
+}
+
+inline AimedPose AimedOrbit(const V3& pivot, float radius, float yaw, float elevation) {
+  const float ce = std::cos(elevation), se = std::sin(elevation);
+  const float cy = std::cos(yaw), sy = std::sin(yaw);
+  AimedPose out;
+  out.pos = {pivot.x + radius * ce * sy, pivot.y + radius * se, pivot.z + radius * ce * cy};
+  const V3 forward = Normalize(Sub(pivot, out.pos), {0.0f, 0.0f, 1.0f});
+  out.right = Normalize(Cross(forward, {0.0f, 1.0f, 0.0f}), {1.0f, 0.0f, 0.0f});
+  out.up = Cross(out.right, forward);
+  out.back = Scale(forward, -1.0f);
+  return out;
 }
 
 // The point the OLD look orbited, rebuilt from the same frame: `orbit` units from the camera along its view line (cam_freelook_orbit, 7.5).
