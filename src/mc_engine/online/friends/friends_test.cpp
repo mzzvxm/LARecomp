@@ -291,11 +291,30 @@ int main() {
         CHECK(from_crlf.contacts.size() == bob.list.contacts.size());
         CHECK(from_crlf.contacts[eve.id].nick == "Name With Space" && from_crlf.contacts[eve.id].favorite);
         CHECK(from_crlf.code_epoch == bob.list.code_epoch);
-        // Another list version is still refused.
-        { std::ofstream out(file, std::ios::binary | std::ios::trunc); out << "friends 2\r\n"; }
+        const auto write_header = [&](const std::string& header) {
+            std::string text = crlf;
+            const std::string first = "friends 1\r\n";
+            CHECK(text.rfind(first, 0) == 0);
+            text.replace(0, first.size(), header);
+            std::ofstream out(file, std::ios::binary | std::ios::trunc);
+            out << text;
+        };
+        // Another list version is refused even with a full list behind it.
+        write_header("friends 2\r\n");
         List wrong_version;
         wrong_version.Load(file);
         CHECK(wrong_version.contacts.empty());
+        // Only one trailing carriage return is allowed; extra text is refused.
+        for (const char* bad : {"friends 1 junk\r\n", "friends\r\n", "friends 1x\r\n", " friends 1\r\n"}) {
+            write_header(bad);
+            List refused;
+            refused.Load(file);
+            CHECK(refused.contacts.empty());
+        }
+        { std::ofstream out(file, std::ios::binary | std::ios::trunc); }
+        List empty_file;
+        empty_file.Load(file);
+        CHECK(empty_file.contacts.empty());
         std::filesystem::remove(file);
     }
 
