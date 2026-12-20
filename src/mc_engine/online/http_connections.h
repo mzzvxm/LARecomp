@@ -137,22 +137,39 @@ inline bool Send(Socket s, const char* data, size_t size, Deadline deadline) {
 // A transfer may run for a long time as long as it continues making progress.
 inline bool SendProgress(Socket s, const char* data, size_t size, Deadline absolute,
                          std::chrono::milliseconds idle,
-                         const std::atomic<bool>* stop = nullptr) {
+                         const std::atomic<bool>* stop = nullptr,
+                         size_t min_bytes_per_second = 0,
+                         std::chrono::milliseconds rate_grace = std::chrono::milliseconds(0)) {
 #ifdef MSG_NOSIGNAL
   constexpr int flags = MSG_NOSIGNAL;
 #else
   constexpr int flags = 0;
 #endif
-  auto idle_deadline = Clock::now() + idle;
+  const auto started = Clock::now();
+  auto window_start = started;
+  size_t window_sent = 0;
+  auto idle_deadline = started + idle;
   while (size) {
     if (stop && stop->load()) return false;
     const Deadline limit = (std::min)(absolute, idle_deadline);
     const auto now = Clock::now();
     if (now >= limit) return false;
-    const Deadline slice = stop ? (std::min)(limit, now + std::chrono::milliseconds(100)) : limit;
+    if (min_bytes_per_second && now - window_start >= rate_grace) {
+      const auto elapsed_ms =
+          std::chrono::duration_cast<std::chrono::milliseconds>(now - window_start).count();
+      if (static_cast<unsigned long long>(window_sent) * 1000ull <
+          static_cast<unsigned long long>(min_bytes_per_second) *
+              static_cast<unsigned long long>(elapsed_ms))
+        return false;
+      window_start = now;
+      window_sent = 0;
+    }
+    const bool watch = stop != nullptr || min_bytes_per_second != 0;
+    const Deadline slice =
+        watch ? (std::min)(limit, now + std::chrono::milliseconds(100)) : limit;
     if (!Ready(s, true, slice)) {
       if (stop && stop->load()) return false;
-      if (!stop) return false;
+      if (!watch) return false;
       if (Clock::now() + std::chrono::milliseconds(1) < slice) return false;
       continue;
     }
@@ -161,6 +178,7 @@ inline bool SendProgress(Socket s, const char* data, size_t size, Deadline absol
     if (n <= 0) return false;
     data += n;
     size -= static_cast<size_t>(n);
+    window_sent += static_cast<size_t>(n);
     idle_deadline = Clock::now() + idle;
   }
   return true;
