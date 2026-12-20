@@ -840,9 +840,13 @@ void ApplyGarageOrbit(uint8_t* base, uint32_t sp) {
         }
     }
 
+    // The raw framing pose is synced after the re-frame check so our own drag is not taken for a game re-frame.
+    if (g.ready) larecomp::camorbit::GarageSyncRaw(g.orbit, raw);
     const float raw_r = larecomp::camorbit::Len(larecomp::camorbit::Sub(raw, g.orbit.pivot));
-    const bool tracked = larecomp::camorbit::GarageRadiusFromState(raw_w, raw_r, g.orbit.radius);
-    if (!tracked && idle && std::isfinite(raw_r) && raw_r > 0.5f) g.orbit.radius = raw_r;
+    const bool zoom_input = larecomp::MenuMousePhotoZoom(base) != 0 ||
+                            larecomp::keyboard::PhotoPadZoomActive();
+    const bool tracked = larecomp::camorbit::GarageTrackRadius(raw_r, !idle, zoom_input, g.orbit.radius,
+                                                               g.orbit.drag_dirty);
     float dt = std::chrono::duration<float>(now - g.last_tick).count();
     g.last_tick = now;
     larecomp::camorbit::StepGarageOrbit(g.orbit, rx_byte, ry_byte, dt);
