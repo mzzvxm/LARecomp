@@ -90,6 +90,164 @@ int main() {
     check(b.TakeCopies(10, 1000, 6), "budget charges exactly the remaining copies");
     check(!b.TakeCopies(10, 1000, 1), "budget is empty after copies are charged");
   }
+  {
+    auto write_text = [](const fs::path& p, const std::string& text) {
+      fs::create_directories(p.parent_path());
+      std::ofstream out(p, std::ios::binary | std::ios::trunc);
+      out << text;
+    };
+    auto reset_config = [&] {
+      g_have_applied_config = false;
+      g_toml_configured = false;
+      g_last_config_error.clear();
+      g_last_seen_sig = ReloadSignature{};
+      g_have_last_seen_sig = false;
+      g_icon_file = "relay_icon.png";
+      g_identity_names_raw.clear();
+      g_server_name.clear();
+      g_ident = Identity{};
+      g_icon.clear();
+      g_icon_crc = 0;
+      g_log_full_addresses.store(false);
+      g_http_per_ip = 16;
+      g_vip_first = kVipFirst;
+      g_vip_last = kVipLast;
+    };
+    // The production relay's server.toml and state file shapes.
+    const fs::path prod = dir / "prod";
+    write_text(prod / "server.toml",
+               "name = \"Example Relay\"\n"
+               "description = \"Example description\"\n"
+               "region = \"EU\"\n"
+               "tags = \"Example, Tags\"\n"
+               "icon = \"relay-icon.png\"\n"
+               "\n"
+               "# Public address: players reach this relay here.\n"
+               "public_address = \"203.0.113.10:443\"\n"
+               "\n"
+               "# Master server for the server list (port 31003).\n"
+               "master = \"198.51.100.20:31003\"\n"
+               "\n"
+               "# Nick check: gamertags must be proved on the master above\n"
+               "# (key from http://198.51.100.20:31003/identity/v1/pubkey).\n"
+               "identity_master_key = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
+               "identity_grace_sec = 20\n");
+    write_text(prod / "relay_state.txt", "next_vip 167773000\n");
+    reset_config();
+    g_dir = prod.string() + "/";
+    check(LoadIdentity(true), "production server.toml shape loads");
+    check(g_server_name == "Example Relay" && g_ident.description == "Example description" &&
+              g_ident.region == "EU" && g_ident.tags == "Example, Tags",
+          "production server.toml fields load");
+    check(g_ident.public_host == "203.0.113.10" && g_ident.public_port == 443 &&
+              g_ident.master_host == "198.51.100.20" && g_ident.master_port == 31003,
+          "production addresses load");
+    check(g_ident.id_enforce && g_ident.id_grace_sec == 20 && g_icon_file == "relay-icon.png",
+          "production nick check and icon name load");
+    check(g_ident.id_master_host == "198.51.100.20" && g_ident.id_master_port == 31003,
+          "production identity master falls back to master");
+    g_state_path = (prod / "relay_state.txt").string();
+    loaded = false;
+    next = 0;
+    check(PrepareState(&loaded, &next) && loaded && next == 167773000u,
+          "production state file loads unchanged");
+
+    // Old reader's lenient lines and clamped numbers are accepted at start.
+    const fs::path lenient = dir / "lenient";
+    write_text(lenient / "server.toml",
+               "[section]\n"
+               "empty_key =\n"
+               "name = \"first\"\n"
+               "name = \"second\" trailing text\n"
+               "http_per_ip = 99\n"
+               "identity_grace_sec = 999\n"
+               "limit_peer_pps = -5\n"
+               "limit_discovery_pps = 99999999\n"
+               "public_http_port = 99999\n"
+               "drain_max_sec = 0\n"
+               "max_peers_per_ip = 0\n"
+               "description = \"kept\"\n");
+    reset_config();
+    g_dir = lenient.string() + "/";
+    check(LoadIdentity(true), "lenient old server.toml loads at start");
+    check(g_server_name == "second", "duplicate keys last wins and trailing text is ignored");
+    check(g_http_per_ip == 16, "invalid http_per_ip falls back to 16");
+    check(g_ident.id_grace_sec == 120 && g_ident.limit_peer_pps == 0 &&
+              g_ident.limit_discovery_pps == 10000000 && g_ident.public_http_port == 0,
+          "out-of-range numbers are clamped");
+    check(g_ident.description == "kept" && g_ident.drain_max_sec == 4 * 3600 &&
+              g_ident.max_peers_per_ip == 1,
+          "empty key lines, sections and zero drain deadline are accepted");
+
+    const fs::path empty = dir / "empty";
+    write_text(empty / "server.toml", "");
+    reset_config();
+    g_dir = empty.string() + "/";
+    check(LoadIdentity(true) && g_server_name.empty() && g_ident.id_grace_sec == 20,
+          "empty server.toml is accepted at start");
+
+    // Reload: wait for a settled file, keep omitted fields, reject broken ones.
+    const fs::path rel = dir / "reload";
+    const std::string key64(64, 'a');
+    write_text(rel / "server.toml",
+               "name = \"A\"\n"
+               "description = \"D\"\n"
+               "region = \"R\"\n"
+               "tags = \"T\"\n"
+               "master = \"master.example:31003\"\n"
+               "public_address = \"relay.example:443\"\n"
+               "public_http_port = 444\n"
+               "mods_dir = \"modsA\"\n"
+               "limit_peer_pps = 123\n"
+               "identity_master_key = \"" + key64 + "\"\n"
+               "identity_grace_sec = 7\n"
+               "drain_max_sec = 30\n");
+    reset_config();
+    g_dir = rel.string() + "/";
+    check(LoadIdentity(true) && g_server_name == "A" && g_ident.id_enforce, "reload fixture starts");
+    write_text(rel / "server.toml", "name = \"B\"\n");
+    check(LoadIdentity(false), "changed server.toml is accepted for polling");
+    check(g_server_name == "A", "reload waits for the file to settle");
+    check(LoadIdentity(false) && g_server_name == "B", "settled reload applies the new name");
+    check(g_ident.description == "D" && g_ident.region == "R" && g_ident.tags == "T" &&
+              g_ident.master_host == "master.example" && g_ident.master_port == 31003 &&
+              g_ident.public_http_port == 444 && g_ident.mods_dir == "modsA" &&
+              g_ident.limit_peer_pps == 123 && g_ident.id_grace_sec == 7 &&
+              g_ident.drain_max_sec == 30 && g_ident.id_enforce,
+          "omitted fields keep their values on reload");
+    write_text(rel / "server.toml", "name = \"Cut\"\ndescription = \"Partial\"\n");
+    check(LoadIdentity(false) && LoadIdentity(false), "truncated line-boundary reload settles");
+    check(g_server_name == "Cut" && g_ident.description == "Partial" &&
+              g_ident.region == "R" && g_ident.tags == "T" &&
+              g_ident.master_host == "master.example" && g_ident.public_http_port == 444 &&
+              g_ident.mods_dir == "modsA" && g_ident.id_enforce,
+          "half-written line-boundary reload does not reset omitted fields");
+    write_text(rel / "server.toml", "name = \"Bad");
+    check(LoadIdentity(false) && !LoadIdentity(false), "unterminated reload is refused");
+    check(g_server_name == "Cut" && g_ident.description == "Partial" && g_ident.region == "R" &&
+              g_ident.id_enforce,
+          "malformed reload keeps the last good settings");
+    fs::remove(rel / "server.toml");
+    check(!LoadIdentity(false) && g_server_name == "Cut" && g_ident.id_enforce,
+          "missing server.toml keeps the last good settings");
+
+    const fs::path nk = dir / "nick";
+    write_text(nk / "server.toml",
+               "name = \"On\"\ndescription = \"Keep\"\nidentity_master_key = \"" + key64 + "\"\n");
+    reset_config();
+    g_dir = nk.string() + "/";
+    check(LoadIdentity(true) && g_ident.id_enforce, "nick fixture starts");
+    write_text(nk / "server.toml", "name = \"Missing\"\ndescription = \"Keep\"\n");
+    check(LoadIdentity(false) && LoadIdentity(false), "missing key on reload settles");
+    check(g_server_name == "Missing" && g_ident.id_enforce && g_ident.description == "Keep",
+          "missing key on reload keeps the previous key and other fields");
+    write_text(nk / "server.toml", "name = \"Off\"\nidentity_master_key = \"\"\n");
+    check(LoadIdentity(false) && LoadIdentity(false), "explicit empty key settles");
+    check(g_server_name == "Off" && !g_ident.id_enforce && g_ident.description == "Keep",
+          "explicit empty key turns the check off and keeps omitted fields");
+    g_state_path.clear();
+    reset_config();
+  }
   fs::remove_all(dir);
   std::printf("relay state durability: %d failure(s)\n", failures);
   return failures ? 1 : 0;

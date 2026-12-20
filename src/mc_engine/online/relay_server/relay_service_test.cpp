@@ -180,6 +180,65 @@ bool ServiceDetails(uint16_t port, uint32_t token, larecomp::browser::DetailsMsg
   return ok;
 }
 
+bool ServiceRegisterPeer(uint16_t port, uint64_t sid, const char* tag, uint32_t* out_vip,
+                         int timeout_ms, bool unregister) {
+  socket_t s = ServiceUdpClient();
+  if (s == INVALID_SOCKET) return false;
+  sockaddr_in dst{};
+  dst.sin_family = AF_INET;
+  dst.sin_addr.s_addr = htonl(0x7f000001);
+  dst.sin_port = htons(port);
+  RegisterMsg m{};
+  m.hdr.magic = kMagic;
+  m.hdr.version = kProtocolVersion;
+  m.hdr.type = static_cast<uint8_t>(MsgType::kRegister);
+  m.session.session_id = sid;
+  std::snprintf(m.session.gamertag, sizeof(m.session.gamertag), "%s", tag);
+  std::snprintf(m.session.name, sizeof(m.session.name), "Session %s", tag);
+  m.session.max_players = 4;
+  m.session.cur_players = 1;
+  bool ok = false;
+  if (sendto(s, reinterpret_cast<const char*>(&m), sizeof(m), 0,
+             reinterpret_cast<const sockaddr*>(&dst), sizeof(dst)) == static_cast<int>(sizeof(m))) {
+    const auto deadline = http::Clock::now() + std::chrono::milliseconds(timeout_ms);
+    while (http::Clock::now() < deadline) {
+      if (!http::Ready(s, false, (std::min)(deadline, http::Clock::now() + std::chrono::milliseconds(50))))
+        continue;
+      uint8_t buf[2048];
+      sockaddr_in from{};
+      socklen_t fl = sizeof(from);
+      const int n = static_cast<int>(recvfrom(s, reinterpret_cast<char*>(buf), sizeof(buf), 0,
+                                              reinterpret_cast<sockaddr*>(&from), &fl));
+      if (n < static_cast<int>(sizeof(MsgHeader))) continue;
+      const auto* h = reinterpret_cast<const MsgHeader*>(buf);
+      if (h->magic != kMagic || h->version != kProtocolVersion) continue;
+      if (h->type == static_cast<uint8_t>(MsgType::kPing) && n >= static_cast<int>(sizeof(PingMsg))) {
+        const auto* pm = reinterpret_cast<const PingMsg*>(buf);
+        PingMsg pong{};
+        pong.hdr.magic = kMagic;
+        pong.hdr.version = kProtocolVersion;
+        pong.hdr.type = static_cast<uint8_t>(MsgType::kPong);
+        pong.token = pm->token;
+        sendto(s, reinterpret_cast<const char*>(&pong), sizeof(pong), 0,
+               reinterpret_cast<const sockaddr*>(&from), sizeof(from));
+      } else if (h->type == static_cast<uint8_t>(MsgType::kRegisterAck) &&
+                 n >= static_cast<int>(sizeof(RegisterMsg))) {
+        const auto* rm = reinterpret_cast<const RegisterMsg*>(buf);
+        if (out_vip) *out_vip = rm->session.virtual_ip;
+        ok = true;
+        break;
+      }
+    }
+  }
+  if (ok && unregister) {
+    m.hdr.type = static_cast<uint8_t>(MsgType::kUnregister);
+    sendto(s, reinterpret_cast<const char*>(&m), sizeof(m), 0,
+           reinterpret_cast<const sockaddr*>(&dst), sizeof(dst));
+  }
+  LARECOMP_CLOSESOCK(s);
+  return ok;
+}
+
 void WriteFile(const fs::path& path, const std::string& text) {
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   out << text;
@@ -232,8 +291,12 @@ int main() {
   const fs::path mods_dir = root / "shared-mods";
   fs::create_directories(data_dir / "mods" / "testmod");
   fs::create_directories(mods_dir / "testmod");
+  fs::create_directories(mods_dir / "bigmod");
   {
     std::ofstream(mods_dir / "testmod" / "payload.bin", std::ios::binary) << "hello";
+    std::ofstream big(mods_dir / "bigmod" / "big.bin", std::ios::binary);
+    const std::string block(1 << 20, 'b');
+    for (int i = 0; i < 8; ++i) big.write(block.data(), static_cast<std::streamsize>(block.size()));
     WriteFile(data_dir / "relay_bans.txt", "192.0.2.7\n# comment\nnot-an-ip\n");
     WriteFile(data_dir / "server.toml",
               "name = \"Lifecycle Test\"\n"
@@ -280,6 +343,20 @@ int main() {
   check(HasIntField(status, "hosts", &value) && value == 0, "/status reports zero hosts");
   check(HasIntField(status, "active_rooms", &value) && value == 0, "/status reports zero active rooms");
   check(status.find("\"draining\":false") != std::string::npos, "/status reports draining false");
+  {
+    std::string denied;
+    check(HttpRequest(http_port,
+                      "POST /drain HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n",
+                      &denied) &&
+              denied.find(" 403 ") != std::string::npos,
+          "POST /drain without the admin key is refused");
+    std::string wrong;
+    check(HttpRequest(http_port,
+                      "POST /drain?key=wrong HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n",
+                      &wrong) &&
+              wrong.find(" 403 ") != std::string::npos,
+          "POST /drain with a wrong admin key is refused");
+  }
 
   check(fs::exists(data_dir / "relay_state.txt"), "state file lives in the data directory");
   const fs::path admin_key_path = data_dir / "relay_admin.key";
@@ -357,29 +434,59 @@ int main() {
     std::string s;
     check(WaitForStatus(http_port, &s), "relay stays up after a helper thread exception");
   }
+  {
+    g_test_http_hook = [] {
+      g_test_http_hook = nullptr;
+      throw std::runtime_error("http boom");
+    };
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    std::string s;
+    check(WaitForStatus(http_port, &s), "relay still answers after an HTTP loop exception");
+  }
+  {
+    g_test_peer_hook = [] {
+      g_test_peer_hook = nullptr;
+      throw std::runtime_error("peer boom");
+    };
+    uint32_t vip = 0;
+    check(!ServiceRegisterPeer(port, 0x9100000000000001ull, "Rollback", &vip, 800, false),
+          "peer creation exception stops the registration");
+    std::this_thread::sleep_for(std::chrono::milliseconds(700));
+    std::string s;
+    check(WaitForStatus(http_port, &s) && s.find("\"peers\":0") != std::string::npos,
+          "failed peer creation leaves no half-built peer");
+    uint32_t vip_ok = 0;
+    check(ServiceRegisterPeer(port, 0x9100000000000002ull, "AfterRollback", &vip_ok, 1500, true),
+          "a peer registers after a peer creation exception");
+  }
 #endif
 
   // A malformed or half-written server.toml on reload keeps the last good settings.
-  auto check_details_kept = [&](const char* what) {
+  auto check_details = [&](const char* expected_name, bool verified, const char* what) {
     larecomp::browser::DetailsMsg details{};
     const bool ok = ServiceDetails(port, 21, &details);
-    check(ok && std::string(details.name) == "Lifecycle Test" && details.http_port == 45678 &&
-              (details.flags & larecomp::identity::kRelayVerifiedNicks) != 0,
+    check(ok && std::string(details.name) == expected_name && details.http_port == 45678 &&
+              ((details.flags & larecomp::identity::kRelayVerifiedNicks) != 0) == verified,
           what);
   };
   WriteFile(data_dir / "server.toml", "name = \"Half");
-  std::this_thread::sleep_for(std::chrono::milliseconds(900));
-  check_details_kept("malformed server.toml keeps the last good settings");
+  std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+  check_details("Lifecycle Test", true, "malformed server.toml keeps the last good settings");
+  {
+    const std::string name_reply = GetHttp(http_port, "/api/name?key=" + admin_key + "&name=Bad");
+    check(name_reply.find(" 500 ") != std::string::npos,
+          "/api/name reports failure while server.toml is bad");
+  }
   WriteFile(data_dir / "server.toml",
             "name = \"Wrong Key\"\nidentity_master_key = \"zzzz\"\npublic_http_port = 1\n");
-  std::this_thread::sleep_for(std::chrono::milliseconds(900));
-  check_details_kept("invalid identity_master_key keeps the last good settings");
-  WriteFile(data_dir / "server.toml", "name = \"No Key\"\npublic_http_port = 1\n");
-  std::this_thread::sleep_for(std::chrono::milliseconds(900));
-  check_details_kept("missing identity_master_key keeps the nick check on");
+  std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+  check_details("Lifecycle Test", true, "invalid identity_master_key keeps the last good settings");
+  WriteFile(data_dir / "server.toml", "name = \"No Key\"\n");
+  std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+  check_details("No Key", true, "missing identity_master_key keeps the nick check on and applies other fields");
   WriteFile(data_dir / "server.toml", "");
-  std::this_thread::sleep_for(std::chrono::milliseconds(900));
-  check_details_kept("empty server.toml keeps the last good settings");
+  std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+  check_details("No Key", true, "empty server.toml keeps the last good settings");
 
   // Switching the check off needs an explicit empty key and is logged loudly.
   WriteFile(data_dir / "server.toml", "name = \"Check Off\"\nidentity_master_key = \"\"\n");
@@ -395,7 +502,7 @@ int main() {
   check(check_off, "explicit empty identity_master_key switches the nick check off");
   // A half-written file after a valid reload still keeps the good settings.
   WriteFile(data_dir / "server.toml", "name = \"Check Off\"\nidentity_master_key = \"");
-  std::this_thread::sleep_for(std::chrono::milliseconds(900));
+  std::this_thread::sleep_for(std::chrono::milliseconds(1200));
   {
     larecomp::browser::DetailsMsg details{};
     check(ServiceDetails(port, 23, &details) && std::string(details.name) == "Check Off" &&
@@ -403,16 +510,56 @@ int main() {
           "malformed reload after disabling keeps the last good settings");
   }
 
-  // SIGTERM: save state and exit 0. Remove the state file first so the check
-  // sees the save made while stopping, not the one made at startup.
+  // SIGTERM with a slow HTTP client (connected, sends nothing) and a client
+  // that stops reading a mod download: state is saved first and stop is bounded.
+  socket_t idle_client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  {
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(0x7f000001);
+    a.sin_port = htons(http_port);
+    if (idle_client == INVALID_SOCKET || connect(idle_client, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0)
+      check(false, "idle HTTP client connects");
+  }
+  socket_t slow_client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  {
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(0x7f000001);
+    a.sin_port = htons(http_port);
+    int rcvbuf_size = 4096;
+    if (slow_client != INVALID_SOCKET) {
+      setsockopt(slow_client, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&rcvbuf_size),
+                 sizeof(rcvbuf_size));
+      if (connect(slow_client, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == 0) {
+        const std::string req =
+            "GET /mods/file/bigmod/big.bin HTTP/1.1\r\nHost: localhost\r\n\r\n";
+        send(slow_client, req.data(), static_cast<int>(req.size()), 0);
+      } else {
+        LARECOMP_CLOSESOCK(slow_client);
+        slow_client = INVALID_SOCKET;
+      }
+    }
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(150));
+  check(slow_client != INVALID_SOCKET && g_downloads.load() >= 1,
+        "slow mod download is in progress before stop");
+
+  // Remove the state file first so the check sees the save made while stopping.
   {
     std::error_code ec;
     fs::remove(data_dir / "relay_state.txt", ec);
     fs::remove(data_dir / "relay_state.txt.bak", ec);
   }
+  const auto stop_start = std::chrono::steady_clock::now();
   std::raise(SIGTERM);
   relay.join();
+  const auto stop_elapsed = std::chrono::steady_clock::now() - stop_start;
   check(relay_rc == 0, "SIGTERM exits 0");
+  check(stop_elapsed < std::chrono::seconds(5), "stop with slow HTTP clients is bounded");
+  check(g_downloads.load() == 0, "stuck mod download ends on stop");
+  if (idle_client != INVALID_SOCKET) LARECOMP_CLOSESOCK(idle_client);
+  if (slow_client != INVALID_SOCKET) LARECOMP_CLOSESOCK(slow_client);
   bool state_saved = false;
   {
     std::ifstream in(data_dir / "relay_state.txt");
@@ -429,11 +576,6 @@ int main() {
         "malformed server.toml reload is logged");
   check(log.find("ERROR server.toml: identity_master_key must be 64 hex digits") != std::string::npos,
         "invalid identity_master_key reload is logged");
-  check(log.find("ERROR server.toml: identity_master_key is missing while the nick check was on") !=
-            std::string::npos,
-        "missing identity_master_key while enforced is logged");
-  check(log.find("ERROR server.toml: server.toml is empty") != std::string::npos,
-        "empty server.toml reload is logged");
   check(log.find("WARNING nick check: OFF") != std::string::npos,
         "switching the nick check off is logged as a warning");
   check(log.find("relay bans file") != std::string::npos, "malformed ban lines are warned about");
@@ -442,6 +584,10 @@ int main() {
         "packet exception is logged");
   check(log.find("ERROR mods thread: mods boom") != std::string::npos,
         "helper thread exception is logged");
+  check(log.find("ERROR http loop: http boom") != std::string::npos,
+        "HTTP loop exception is logged");
+  check(log.find("ERROR packet handling failed: peer boom") != std::string::npos,
+        "peer creation exception is logged");
 #endif
   check(!admin_key.empty() && log.find(admin_key) == std::string::npos, "admin key never appears in the log");
   if (failures) std::fprintf(stderr, "relay log:\n%s\n", log.c_str());
