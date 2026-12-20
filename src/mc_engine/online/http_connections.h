@@ -148,6 +148,8 @@ inline bool SendProgress(Socket s, const char* data, size_t size, Deadline absol
   constexpr int flags = 0;
 #endif
   const auto started = Clock::now();
+  const bool floor_active = min_bytes_per_second != 0;
+  bool rate_window_started = !floor_active || rate_grace.count() <= 0;
   auto window_start = started;
   size_t window_sent = 0;
   auto idle_deadline = started + idle;
@@ -166,15 +168,23 @@ inline bool SendProgress(Socket s, const char* data, size_t size, Deadline absol
     const Deadline limit = (std::min)((std::min)(absolute, idle_deadline),
                                       stop_timing ? stop_deadline : (Clock::time_point::max)());
     if (now >= limit) return false;
-    if (min_bytes_per_second && now - window_start >= rate_grace) {
-      const auto elapsed_ms =
-          std::chrono::duration_cast<std::chrono::milliseconds>(now - window_start).count();
-      if (static_cast<unsigned long long>(window_sent) * 1000ull <
-          static_cast<unsigned long long>(min_bytes_per_second) *
-              static_cast<unsigned long long>(elapsed_ms))
-        return false;
-      window_start = now;
-      window_sent = 0;
+    if (floor_active) {
+      if (!rate_window_started) {
+        if (now - started >= rate_grace) {
+          rate_window_started = true;
+          window_start = now;
+          window_sent = 0;
+        }
+      } else if (now - window_start >= rate_grace) {
+        const unsigned long long need =
+            (static_cast<unsigned long long>(min_bytes_per_second) *
+                 static_cast<unsigned long long>(rate_grace.count()) +
+             999ull) /
+            1000ull;
+        if (window_sent < need) return false;
+        window_start = now;
+        window_sent = 0;
+      }
     }
     const bool watch = stop != nullptr || min_bytes_per_second != 0;
     const Deadline slice =
@@ -189,7 +199,7 @@ inline bool SendProgress(Socket s, const char* data, size_t size, Deadline absol
     if (n <= 0) return false;
     data += n;
     size -= static_cast<size_t>(n);
-    window_sent += static_cast<size_t>(n);
+    if (rate_window_started) window_sent += static_cast<size_t>(n);
     idle_deadline = Clock::now() + idle;
   }
   return true;
