@@ -40,6 +40,8 @@ class CameraMouseBindingsTest(unittest.TestCase):
         bound = function(source, 'bool MouseMenuBound(int id)')
         press = function(source, 'void PressCameraMouseBinding(int id)')
         publish = function(source, 'void PublishPhotoKeys(')
+        map_nav = function(source, 'void PublishMapNavKeys(')
+        map_nav_held = function(source, 'bool MapNavigationKeyHeld()')
         program = r'''
 #include <algorithm>
 #include <atomic>
@@ -52,13 +54,25 @@ class CameraMouseBindingsTest(unittest.TestCase):
 #include "mc_engine/input/camera_prompt_core.h"
 #include "mc_engine/input/kbm_input.h"
 namespace rex {
-enum class VirtualKey : int { kNone = 0, PageUp = 0x21, PageDown = 0x22, Z = 0x5A, X = 0x58, Q = 0x51 };
+enum class VirtualKey : int { kNone = 0, PageUp = 0x21, PageDown = 0x22, Z = 0x5A, X = 0x58, Q = 0x51,
+    W = 0x57, S = 0x53, A = 0x41, D = 0x44, Up = 0x26, Down = 0x28, Left = 0x25, Right = 0x27,
+    Return = 0x0D, Escape = 0x1B };
 VirtualKey ParseVirtualKey(const std::string& name) {
     if (name == "PageUp") return VirtualKey::PageUp;
     if (name == "PageDown") return VirtualKey::PageDown;
     if (name == "Z") return VirtualKey::Z;
     if (name == "X") return VirtualKey::X;
     if (name == "Q") return VirtualKey::Q;
+    if (name == "W") return VirtualKey::W;
+    if (name == "S") return VirtualKey::S;
+    if (name == "A") return VirtualKey::A;
+    if (name == "D") return VirtualKey::D;
+    if (name == "Up") return VirtualKey::Up;
+    if (name == "Down") return VirtualKey::Down;
+    if (name == "Left") return VirtualKey::Left;
+    if (name == "Right") return VirtualKey::Right;
+    if (name == "Return") return VirtualKey::Return;
+    if (name == "Escape") return VirtualKey::Escape;
     return VirtualKey::kNone;
 }
 }
@@ -69,7 +83,8 @@ struct UiSetting {
     std::string Get() const { return values[name]; }
 };
 UiSetting kb_ui_up{"kb_ui_up"}, kb_ui_down{"kb_ui_down"}, kb_ui_left{"kb_ui_left"},
-    kb_ui_right{"kb_ui_right"}, kb_ui_lt{"kb_ui_lt"}, kb_ui_rt{"kb_ui_rt"};
+    kb_ui_right{"kb_ui_right"}, kb_ui_lt{"kb_ui_lt"}, kb_ui_rt{"kb_ui_rt"},
+    kb_ui_accept{"kb_ui_accept"}, kb_ui_back{"kb_ui_back"};
 }
 #define KB_SETTING(name) []() -> std::string { return values[#name]; }
 ''' + enum + '\n' + function(source, 'std::string Trim(std::string s)') + '\n' + parse + '\n' + bindings + r'''
@@ -84,6 +99,7 @@ uint32_t bindings_gen = 0;
 uint32_t BindingsGen() { return bindings_gen; }
 std::atomic<int16_t> g_photo_pan_x{0}, g_photo_pan_y{0};
 std::atomic<int> g_photo_key_zoom{0};
+std::atomic<bool> g_map_nav_held{false};
 bool MenuOpen(const uint8_t*) { return menu_open; }
 bool KeyDown(const uint8_t*, uint8_t) { return key_down; }
 bool PhotoSnapShotInFront(const uint8_t*) { return photo_front; }
@@ -92,7 +108,7 @@ void WriteGuestU32(uint8_t*, uint32_t, uint32_t value) { last_value = value; }
 #define MC_INFO(...) ((void)0)
 ''' + nav + '\n' + bound + r'''
 std::atomic<uint64_t> g_camera_clicks{0};
-''' + press + '\n' + publish + r'''
+''' + press + '\n' + publish + '\n' + map_nav + '\n' + map_nav_held + r'''
 int main() {
     const char* names[] = {"kb_ui_accept", "kb_ui_back", "kb_ui_x", "kb_ui_y", "kb_ui_lb", "kb_ui_rb", "kb_ui_start"};
     for (const char* name : names) {
@@ -164,6 +180,19 @@ int main() {
     values["kb_ui_lt"] = "PageUp"; values["kb_ui_rt"] = "X"; bindings_gen = 5;
     up(); down(0x5A); down(0x58); PublishPhotoKeys(photo_keys, true);
     if (g_photo_key_zoom.load() != 0 || g_photo_routing.swap_default_zoom) return 20;
+    // Map navigation keys only: the four directions; Accept, Back and the triggers do not count.
+    values["kb_ui_up"] = "W,Up"; values["kb_ui_down"] = "S,Down";
+    values["kb_ui_left"] = "A,Left"; values["kb_ui_right"] = "D,Right";
+    values["kb_ui_accept"] = "Return"; values["kb_ui_back"] = "Escape";
+    bindings_gen = 6;
+    up(); down(0x57); PublishMapNavKeys(photo_keys, true);
+    if (!MapNavigationKeyHeld()) return 21;
+    up(); down(0x0D); down(0x1B); down(0x21); down(0x22); down(0x58); PublishMapNavKeys(photo_keys, true);
+    if (MapNavigationKeyHeld()) return 22;
+    up(); down(0x57); PublishMapNavKeys(photo_keys, false);
+    if (MapNavigationKeyHeld()) return 23;
+    up(); down(0x27); PublishMapNavKeys(photo_keys, true);
+    if (!MapNavigationKeyHeld()) return 24;
     return 0;
 }
 '''

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "prompt_glyphs.h"
+#include "map_mouse_core.h"
 #include "camera_prompt_core.h"
 #include "camera_prompt_art.h"
 
@@ -833,6 +834,21 @@ void TestPhotoKeyRouting() {
           !PhotoSuppressesNav(false, PhotoNavKey::Pan, v));
 }
 
+void TestMapMouseOwnership() {
+    using namespace larecomp::mapmouse;
+    CHECK(!MapNavTakesSelection(false, 0, 0, 0));
+    CHECK(MapNavTakesSelection(true, 0, 0, 0));
+    for (const uint32_t bit : {0x1000u, 0x4000u, 0x8000u, 0x2000u})
+        CHECK(MapNavTakesSelection(false, bit, 0, 0));
+    const uint32_t other = 0x40u | 0x20u | 0x80u | 0x10u | 0x04u | 0x08u | 0x01u | 0x02u | 0x800u | 0x100u;
+    CHECK(!MapNavTakesSelection(false, other, 0, 0));  // Accept, Back and zoom keys do not take it back
+    CHECK(MapNavTakesSelection(false, 0, 0.3f, 0) && !MapNavTakesSelection(false, 0, 0.1f, 0.1f));
+    CHECK(MapNavTakesSelection(false, 0, 0, 0, 0, 0.3f) && !MapNavTakesSelection(false, 0, 0, 0, 0.1f, 0.1f));
+    CHECK(!MapOwnershipAfter(true, false, true) && !MapOwnershipAfter(false, false, true));
+    CHECK(MapOwnershipAfter(false, true, false) && MapOwnershipAfter(true, true, false));
+    CHECK(MapOwnershipAfter(true, false, false) && !MapOwnershipAfter(true, true, true));
+}
+
 void TestCameraMouseArt() {
     const Bitmap drag = CameraMouseArt(false), wheel = CameraMouseArt(true);
     CHECK(drag.width == 64 && drag.height == 64 && wheel.width == 64 && wheel.height == 64);
@@ -884,6 +900,7 @@ int main() {
     TestCheckFitCatchesTheFirstRun();
     TestSlotBackdrops();
     TestPhotoKeyRouting();
+    TestMapMouseOwnership();
     TestPhotoMousePrompt();
     std::printf("prompt_glyphs_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
