@@ -6651,6 +6651,15 @@
   "comments": [],
   "pp_depth": 0
  },
+ "kb_drive_special": {
+  "type": "std::string",
+  "default": "\"F\"",
+  "category": "MCLA/Input/Keyboard - driving",
+  "help": "\"Driving: special ability (the pad's LB).\"",
+  "traits": [],
+  "comments": [],
+  "pp_depth": 0
+ },
  "kb_steer_rise": {
   "type": "f64",
   "default": "0.20",
