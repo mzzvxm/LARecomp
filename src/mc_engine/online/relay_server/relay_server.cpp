@@ -198,7 +198,10 @@ constexpr int64_t kBudgetLogMs = 5000;
 // Relayed-traffic classes, each with its own budget and peak counter.
 enum TrafficClass { kClassAll = 0, kClassDiscovery = 1, kClassUnanswered = 2, kClassCount = 3 };
 
-// Token bucket holding at most one second of budget, refilled by elapsed time.
+// Token bucket refilled at `limit` tokens a second. It holds at least `limit`
+// tokens, and enough room for one packet's copy count so a single broadcast to
+// more recipients than the per-second limit still goes out once and is then
+// charged at the sustained copy rate.
 struct Bucket {
   double tokens = 1e18;  // clamped to the capacity on the first refill (starts full)
   int64_t last_ms = 0;
@@ -208,7 +211,8 @@ struct Bucket {
     if (copies == 0) copies = 1;
     if (last_ms != 0 && now > last_ms) tokens += static_cast<double>(now - last_ms) * limit / 1000.0;
     last_ms = now;
-    if (tokens > limit) tokens = limit;
+    const double capacity = (std::max)(static_cast<double>(limit), static_cast<double>(copies));
+    if (tokens > capacity) tokens = capacity;
     if (tokens < static_cast<double>(copies)) return false;
     tokens -= static_cast<double>(copies);
     return true;
@@ -3798,7 +3802,10 @@ int main(int argc, char** argv) {
               for (int c = 0; c < kClassCount; ++c) {
                 if (!cls[c]) continue;
                 if (++sender.win_pkts[c] > sender.peak_pkts[c]) sender.peak_pkts[c] = sender.win_pkts[c];
-                if (over < 0 && !sender.budget[c].TakeCopies(lim_class[c], now, copies)) over = c;
+                // Discovery is limited per search packet; the other classes are
+                // limited per delivered copy.
+                const uint32_t charge = c == kClassDiscovery ? 1u : copies;
+                if (over < 0 && !sender.budget[c].TakeCopies(lim_class[c], now, charge)) over = c;
               }
               if (over >= 0) {
                 ++drops_rate;
