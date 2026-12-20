@@ -35,6 +35,43 @@
 
 namespace mcla::gpu::car_frame_rules {
 
+// The contact under-car term needs the player's stencil ID but does not need
+// the car's meshes. Keep that request cheaper than a full CarFrame collection.
+enum class CollectionMode : uint8_t { kNone, kPlayerIdentity, kGeometry };
+
+constexpr CollectionMode MergeCollectionMode(CollectionMode current, CollectionMode requested) {
+  return static_cast<uint8_t>(current) >= static_cast<uint8_t>(requested) ? current : requested;
+}
+
+constexpr bool CollectGeometry(CollectionMode mode) { return mode == CollectionMode::kGeometry; }
+
+// Stencil IDs can be reused each frame, so only a draw confirmed in this
+// frame may identify the player in its depth image.
+constexpr uint32_t PlayerDepthId(uint32_t current_id) {
+  return current_id > 0u && current_id < car_dump::kIdSlots ? current_id : 0u;
+}
+
+constexpr uint32_t StencilIdBit(uint32_t stencil_id) {
+  return stencil_id > 0u && stencil_id < car_dump::kIdSlots ? 1u << stencil_id : 0u;
+}
+
+// The xTestRimBlur shader pair draws the player's four wheel-blur proxies with
+// independent stencil IDs. They must be marked with the body so the traffic
+// under-car term does not mistake them for another car.
+constexpr uint32_t AddPlayerWheelProxyStencilId(uint32_t mask, uint32_t stencil_id, car_dump::ProxyWhy why) {
+  constexpr uint32_t kValidStencilMask = (1u << car_dump::kIdSlots) - 2u;
+  if (why == car_dump::ProxyWhy::kShader) {
+    mask |= StencilIdBit(stencil_id);
+  }
+  return mask & kValidStencilMask;
+}
+
+constexpr uint32_t PlayerDepthStencilMask(uint32_t player_id, uint32_t proxy_mask) {
+  constexpr uint32_t kValidStencilMask = (1u << car_dump::kIdSlots) - 2u;
+  const uint32_t body = StencilIdBit(player_id);
+  return body ? (body | proxy_mask) & kValidStencilMask : 0u;
+}
+
 // ---------------------------------------------------------------------------
 // the mesh key
 // ---------------------------------------------------------------------------

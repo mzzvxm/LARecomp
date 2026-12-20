@@ -997,8 +997,6 @@ int main(int argc, char** argv) {
   frame.slot[gb::kPlaneMaterial] = 3;
   frame.width = 1920;
   frame.height = 1104;
-  Check(frame.Has(gb::kPlaneMaterial) && !(frame.width == 1920 && frame.height == 1080),
-        "the old exact-size gate rejects the padded 1920x1104 material plane");
   Check(frame.CoversPicture(1920, 1080), "padded height covers the picture");
   frame.height = 1088;
   Check(frame.CoversPicture(1920, 1080), "1088-line target covers 1080 lines");

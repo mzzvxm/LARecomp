@@ -12,10 +12,9 @@
 // (ao.cpp, hlsl/ao_contact_ps.hlsl).
 //
 // WHAT IT DOES, and when (the details are in car_shadow_map.cpp and car_shadow_map_rules.h):
-//   mcla_gpu_car_shadow_map        auto | off | high | ultra: the map's size, 2048 (ultra) or 1024 (high); `auto` is ultra on a
-//                                  discrete graphics card and high on an integrated one (the Low class). Live: a change applies
-//                                  at the next frame. It only runs while the contact shadows do (mcla_gpu_contact_shadows is not
-//                                  off), in the game view, with the player's car found (CarFrame) and the sun at least 3 degrees up.
+//   mcla_gpu_car_shadow_map        auto | off | high | ultra: the map's size, 2048 (ultra or auto) or 1024 (high). Live: a change
+//                                  applies at the next frame. It runs in the game view, with the player's car found (CarFrame)
+//                                  and the sun at least 3 degrees up.
 //   mcla_gpu_car_shadow_map_view   debug only: 1 draws the map in a square in the lower left corner of the picture.
 // AT THE HISTORY TRIGGER (the game's mid-scene depth copy into 078B0000, which is also the ambient occlusion's trigger and
 // comes BEFORE its passes: Scene::OnResolve calls OnResolve here first), with the frame's CarFrame in hand, one depth-only
@@ -187,7 +186,6 @@ class CarShadowMap {
 
   // The frame's decisions (BeginFrame).
   car_shadow_map::Choice choice_;
-  bool contact_on_ = false;
   bool wanted_ = false;  // the setting and the contact shadows are on: the CarFrame is asked for draws
   int view_mode_ = 0;
   uint32_t idle_frames_ = 0;

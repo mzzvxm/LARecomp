@@ -2,12 +2,12 @@
 // ===========================================================================
 // MCLA GPU renderer -- which host passes a start needs pipelines for
 // ===========================================================================
-// The renderer's own screen passes that the graphics settings switch (ambient occlusion, contact
-// shadows, sun shafts, bounce light) make a dozen pipelines each, the car self-reflections' history pass two, and a pipeline
-// is a driver compile of 20 to 150 ms. They are made ahead of use (host_precache.h) -- but only the
-// ones the settings in force will use: a pass that is off at the start is not compiled for nothing on a
-// weak PC, and one that is switched on later is made in the background before its first frame
-// (HostPrecache::AddLive), so neither the first frame of play nor a switch of the setting waits for a
+// The renderer's own screen passes that the graphics settings switch (ambient occlusion, sun shafts,
+// bounce light) make a dozen pipelines each, the contact composition and the car self-reflections' history pass two, and a pipeline
+// is a driver compile of 20 to 150 ms. They are made ahead of use (host_precache.h). The contact
+// pipeline group is prepared even while its terms are off, so a visible row change does not leave its
+// first frames without the effect. Other passes that are off at the start are made in the background
+// before their first frame (HostPrecache::AddLive), so neither first play nor a later switch waits for a
 // compile.
 //
 // This file is the rule that says what is on, as pure inline functions that include nothing of Plume or
@@ -25,7 +25,7 @@
 // graphics setting has a level called low; a word that is no value, such as the low of an older larecomp.toml,
 // counts as `auto`: the SDK already refuses it in a larecomp.toml, and a command line or an environment variable is not checked there):
 //   occlusion  mcla_gpu_ao            auto, off, high, ultra, rt; anything else counts as `auto`
-//   contact    mcla_gpu_contact_shadows   auto, off, high, ultra; anything else counts as `auto`
+//   contact    a derived pass level, selected from the visible shadow and car-RT rows in ao.cpp; it has no player-facing setting
 //   shafts     mcla_gpu_sun_shafts    auto, off, light, default, strong, stronger, strongest (a strength, shafts_level.h);
 //                                     the old low and high are read as default; anything else counts as `auto`.
 //                                     The plan's level is off, or high (32 ray steps) / ultra (64) by the class
@@ -199,7 +199,7 @@ inline Plan Decide(gpu_class::GpuClass cls, bool class_known, std::string_view o
   return plan;
 }
 
-// "contact shadows high (auto on the mid class)", "ambient occlusion ultra (set)", "sun shafts off (auto
+// "contact shadows high (the active terms' level)", "ambient occlusion ultra (set)", "sun shafts off (auto
 // on the low class)", "sun shafts default ('hgih' is no value: taken as auto on the high class)", "sun shafts
 // strong (set)" (the shafts name their strength, the others their level; the car self-reflections say "on" for their one).
 inline std::string Describe(Pass pass, const Choice& choice, gpu_class::GpuClass) {
@@ -215,7 +215,9 @@ inline std::string Describe(Pass pass, const Choice& choice, gpu_class::GpuClass
     text += LevelName(choice.level);
   }
   text += " (";
-  if (choice.held) {
+  if (pass == Pass::kContact) {
+    text += "the active terms' level";
+  } else if (choice.held) {
     text += "needs the ambient occlusion, which is off";
   } else if (choice.legacy) {
     text += "an old value of the setting (low or high): read as default";
@@ -260,6 +262,19 @@ inline AmbientNeeds Ambient(Level occlusion, Level contact, Level bounce, bool c
   needs.contact = cs;
   needs.bounce = ao && bounce != Level::kOff;  // it needs the occlusion's images
   return needs;
+}
+
+// The contact rows can turn the pass on live. Prepare its depth, denoise,
+// temporal, apply and contact pipelines during startup so that activation does
+// not leave several frames with the term silently absent.
+inline AmbientNeeds ContactWarmup(Level occlusion) {
+  // Match the AO level already selected at startup. Contact can be switched on
+  // live, and its depth, apply and denoise variants share choices with AO.
+  return Ambient(occlusion, Level::kHigh, Level::kOff, false);
+}
+
+inline bool ContactWarmupWanted(Level contact, bool shader_ready) {
+  return contact == Level::kOff && shader_ready;
 }
 
 }  // namespace mcla::gpu::host_plan

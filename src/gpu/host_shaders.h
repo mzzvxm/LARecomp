@@ -481,6 +481,7 @@ inline HostShaderBlob AmbientOcclusionPixelShader(uint32_t pass) {
     case 32: return MCLA_GPU_HOST_SHADER_BLOB(ao_mask_2x2_ps);
     case 33: return MCLA_GPU_HOST_SHADER_BLOB(ao_mask_3x3_exact_ps);
     case 34: return MCLA_GPU_HOST_SHADER_BLOB(ao_mask_2x2_exact_ps);
+    case 35: return MCLA_GPU_HOST_SHADER_BLOB(ao_contact_diag_ps);
     default: return MCLA_GPU_HOST_SHADER_BLOB(ao_contact_ps);
   }
 }

@@ -14,6 +14,8 @@
 #include <cstdlib>
 #include <fstream>
 #include <functional>
+#include <initializer_list>
+#include <limits>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -21,8 +23,13 @@
 #include <vector>
 
 #include "contact_trace.h"
+#include "contact_pass_rules.h"
+#include "contact_pass_settings.h"
+#include "settings/generated/settings_gpu.h"
+#include "settings/retired_setting_rules.h"
 
 using namespace mcla::gpu::contact_trace;
+using namespace mcla::gpu;
 
 namespace {
 
@@ -36,6 +43,415 @@ void Check(bool ok, const std::string& what) {
     std::printf("FAILED: %s\n", what.c_str());
   }
 }
+
+void ContactRowGateChecks() {
+  using contact_pass::Level;
+  using contact_pass::Rows;
+  using gpu_class::GpuClass;
+  using gpu_class::RtTier;
+  using contact_trace::Blockers;
+
+  Rows rows;
+  rows.cls = GpuClass::kLow;
+  rows.rt_tier = RtTier::kNone;
+  auto decision = contact_pass::Decide(rows);
+  Check(!decision.wanted && decision.level == Level::kOff && !decision.under_vehicle &&
+            decision.under_vehicle_stand_aside == 0.0f,
+        "all visible terms off leaves the pass and under-car weight off");
+  Check(contact_pass::UnderVehicleWeight(decision, true, true) == 0.0f,
+        "all visible terms off produces zero under-car weight on a lit frame");
+
+  rows.player_shadows = "high";
+  decision = contact_pass::Decide(rows);
+  Check(decision.wanted && decision.map && !decision.under_vehicle && decision.level == Level::kHigh,
+        "PLAYER CAR SHADOWS alone wants the map term without darkening ground under traffic cars");
+  Check(contact_pass::UnderVehicleWeight(decision, true, true) == 0.0f,
+        "PLAYER CAR SHADOWS does not enable the traffic under-car term");
+  rows.player_shadows = "ultra";
+  decision = contact_pass::Decide(rows);
+  Check(decision.wanted && decision.level == Level::kHigh,
+        "PLAYER CAR SHADOWS ultra keeps the raster contact images at high quality");
+
+  rows = Rows{};
+  rows.cls = GpuClass::kHigh;
+  rows.rt_tier = RtTier::kWeak;
+  rows.city_sun = "high";
+  decision = contact_pass::Decide(rows);
+  Check(decision.wanted && decision.city_sun && !decision.under_vehicle && decision.level == Level::kUltra,
+        "SUN SHADOWS RT alone wants the traced term at ultra without under-car shading");
+  rows.city_sun = "ultra";
+  decision = contact_pass::Decide(rows);
+  Check(decision.wanted && decision.level == Level::kUltra,
+        "SUN SHADOWS RT ultra selects the pass's ultra quality");
+
+  rows = Rows{};
+  rows.cls = GpuClass::kHigh;
+  rows.rt_tier = RtTier::kStrong;
+  rows.car_rt = "contact";
+  decision = contact_pass::Decide(rows);
+  Check(decision.wanted && decision.car_sun && !decision.under_vehicle && decision.level == Level::kUltra,
+        "CAR OCCLUSION RT contact alone wants the traced term at ultra without under-car shading");
+  rows.car_rt = "ao";
+  decision = contact_pass::Decide(rows);
+  Check(!decision.wanted && !decision.car_sun,
+        "CAR OCCLUSION RT ao does not enable the contact pass");
+  rows.car_rt = "both";
+  decision = contact_pass::Decide(rows);
+  Check(decision.wanted && decision.car_sun,
+        "CAR OCCLUSION RT both enables its contact term");
+
+  rows = Rows{};
+  rows.traffic_shadows = "near";
+  decision = contact_pass::Decide(rows);
+  Check(decision.wanted && !decision.map && decision.under_vehicle && decision.level == Level::kHigh &&
+            decision.under_vehicle_stand_aside == traffic_shadow::kNearRadius,
+        "TRAFFIC SHADOWS alone enables the under-car term at high quality and holds its full configured radius from the first frame");
+  rows.traffic_shadows = "all";
+  decision = contact_pass::Decide(rows);
+  Check(decision.under_vehicle && decision.under_vehicle_stand_aside == traffic_shadow::kAllRadius,
+        "TRAFFIC SHADOWS all uses its full configured radius instead of the selector's changing cutoff");
+  rows.traffic_radius = 10.0;
+  decision = contact_pass::Decide(rows);
+  Check(decision.under_vehicle_stand_aside == contact_trace::kPlayerCarStandAsideDistance,
+        "a short debug radius retains the whole player shell plus the fade margin");
+  rows.traffic_radius = 22.0;
+  decision = contact_pass::Decide(rows);
+  Check(decision.under_vehicle_stand_aside == 22.0f,
+        "the live traffic-radius override is the contact term's stable stand-aside distance");
+  rows.traffic_shadows = "near";
+  rows.traffic_radius = 0.0;
+  const auto limits = traffic_shadow::LimitsFor(traffic_shadow::Mode::kNear, 0.0, 0, 0);
+  const float crowded[] = {8.0f, 11.0f, 14.0f, 19.0f, 20.0f};
+  rows.traffic_cutoff = traffic_shadow::CutoffFor(crowded, 5, limits);
+  decision = contact_pass::Decide(rows);
+  const float selected_edge = UnderCastWeight(19.0f, decision.under_vehicle_stand_aside);
+  const float rejected_edge = UnderCastWeight(20.0f, decision.under_vehicle_stand_aside);
+  std::printf("crowded cutoff %.2f m: selected contact %.6f, rejected contact %.6f\n",
+              decision.under_vehicle_stand_aside, selected_edge, rejected_edge);
+  Check(rows.traffic_cutoff == 19.5f && decision.under_vehicle_stand_aside == 19.5f,
+        "the contact pass uses the selector's 19.5 m cutoff, not the configured radius");
+  Check(UnderCastWeight(8.0f, decision.under_vehicle_stand_aside) == 0.0f &&
+            UnderCastWeight(11.0f, decision.under_vehicle_stand_aside) == 0.0f &&
+            UnderCastWeight(14.0f, decision.under_vehicle_stand_aside) == 0.0f,
+        "selected cars outside the transition keep the full cascade and no contact term");
+  Check(std::fabs(selected_edge - 0.376157f) < 0.00001f &&
+            std::fabs(rejected_edge - 0.623843f) < 0.00001f &&
+            std::fabs(selected_edge + rejected_edge - 1.0f) < 0.00001f,
+        "the symmetric fade gives complementary contact weights around the cutoff");
+  Check(UnderCastWeight(23.0f, decision.under_vehicle_stand_aside) == 1.0f,
+        "outside the transition the unselected car keeps the full contact term");
+  const float spaced[] = {8.0f, 11.0f, 14.0f, 17.0f, 25.0f};
+  rows.traffic_cutoff = traffic_shadow::CutoffFor(spaced, 5, limits);
+  decision = contact_pass::Decide(rows);
+  Check(rows.traffic_cutoff == 21.0f && decision.under_vehicle_stand_aside == 21.0f &&
+            UnderCastWeight(25.0f, decision.under_vehicle_stand_aside) == 1.0f,
+        "the fifth car at 25 m retains full contact with near traffic shadows");
+  rows.traffic_cutoff = 5.0f;
+  Check(contact_pass::Decide(rows).under_vehicle_stand_aside == 5.0f,
+        "a frame-matched cutoff has no unrelated player-distance floor");
+  const traffic_shadow::FrameSelection queued_near{3u, traffic_shadow::Mode::kNear, limits, 19.5f};
+  const traffic_shadow::FrameSelection queued_off{4u, traffic_shadow::Mode::kOff, {}, 0.0f};
+  rows.traffic_shadows = "off";  // The live row has moved ahead of the queued frame.
+  const auto on_frame = contact_pass::Decide(contact_pass::WithTrafficFrame(rows, &queued_near));
+  const auto off_frame = contact_pass::Decide(contact_pass::WithTrafficFrame(rows, &queued_off));
+  Check(on_frame.under_vehicle && on_frame.under_vehicle_stand_aside == 19.5f && !off_frame.under_vehicle,
+        "each queued contact decision reads its frame's traffic row and cutoff, not the newer setting");
+  bool fallback_logged = false;
+  const traffic_shadow::FrameSelection no_frame{};
+  Check(!contact_pass::ShouldLogRadiusFallback(off_frame, &no_frame, true, fallback_logged) && !fallback_logged,
+        "no warning when the traffic term is off");
+  Check(!contact_pass::ShouldLogRadiusFallback(on_frame, &queued_near, true, fallback_logged) && !fallback_logged,
+        "no warning when the frame-matched cutoff arrived");
+  Check(!contact_pass::ShouldLogRadiusFallback(on_frame, &no_frame, false, fallback_logged) && !fallback_logged,
+        "an inactive contact term cannot consume the fallback warning");
+  Check(contact_pass::ShouldLogRadiusFallback(on_frame, &no_frame, true, fallback_logged) && fallback_logged &&
+            !contact_pass::ShouldLogRadiusFallback(on_frame, nullptr, true, fallback_logged),
+        "the configured-radius fallback is reported exactly once when a traffic frame is missing");
+  Check(!contact_pass::ShouldLogRadiusFallback(on_frame, &queued_near, false, fallback_logged) && !fallback_logged &&
+            contact_pass::ShouldLogRadiusFallback(on_frame, &no_frame, true, fallback_logged),
+        "a recovered frame rearms the warning for a later fallback");
+  auto bad_cutoff = queued_near;
+  bad_cutoff.cutoff = -1.0f;
+  bool invalid_logged = false;
+  Check(contact_pass::ShouldLogRadiusFallback(on_frame, &bad_cutoff, true, invalid_logged),
+        "an invalid frame cutoff reports the radius fallback");
+  for (const float cutoff : {std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+    bad_cutoff.cutoff = cutoff;
+    invalid_logged = false;
+    Check(contact_pass::ShouldLogRadiusFallback(on_frame, &bad_cutoff, true, invalid_logged),
+          "a non-finite frame cutoff reports the radius fallback");
+  }
+  rows.traffic_shadows = "near";
+  rows.traffic_cutoff = 0.0f;
+  decision = contact_pass::Decide(rows);
+  Check(decision.wanted && contact_pass::UnderVehicleWeight(decision, true, true) == 1.0f &&
+        contact_pass::UnderVehicleWeight(decision, false, true) == 0.0f &&
+        contact_pass::UnderVehicleWeight(decision, true, false) == 0.0f,
+        "TRAFFIC SHADOWS keeps the pass wanted, while under-car needs its row, sun, wetness and stencil");
+  const uint32_t proxy_ids = (1u << 4u) | (1u << 5u) | (1u << 6u) | (1u << 7u);
+  Check(!contact_pass::PlayerDepthTagReady(true, 0u, proxy_ids) &&
+            !contact_pass::PlayerDepthTagReady(true, 1u, proxy_ids) &&
+            !contact_pass::PlayerDepthTagReady(false, 1u, proxy_ids | (1u << 1u)) &&
+            contact_pass::PlayerDepthTagReady(true, 1u, proxy_ids | (1u << 1u)),
+        "proxy-only, missing-stencil and invalid player tags are not a confirmed body tag");
+  Check(decision.wanted &&
+            contact_pass::UnderVehicleWeight(decision, true, true) == 1.0f &&
+            contact_pass::UnderVehicleWeight(decision, true, false) == 0.0f,
+        "traffic under-car remains available without a player ID, but requires the stencil image");
+  rows.traffic_shadows = "off";
+  rows.blockers = Blockers::kBend;
+  decision = contact_pass::Decide(rows);
+  Check(decision.wanted && decision.level == Level::kHigh && !decision.under_vehicle,
+        "the debug blocker can request a comparison pass without enabling a shadow term");
+
+  const auto cell = [](std::string_view name, gfx_preset::Preset preset) -> std::string {
+    const std::string_view value = gfx_preset::CellAt(gfx_preset::MustFindRow(name), preset);
+    return std::string(value.data(), value.size());
+  };
+  const Rows vanilla{
+      .player_shadows = cell("mcla_gpu_car_shadow_map", gfx_preset::Preset::kVanilla),
+      .traffic_shadows = cell("mcla_gpu_traffic_shadows", gfx_preset::Preset::kVanilla),
+      .city_sun = cell("mcla_gpu_rt_shadows", gfx_preset::Preset::kVanilla),
+      .car_rt = cell("mcla_gpu_ao_rt", gfx_preset::Preset::kVanilla),
+      .ambient_occlusion = cell("mcla_gpu_ao", gfx_preset::Preset::kVanilla),
+      .preset = "vanilla",
+      .cls = GpuClass::kLow,
+      .rt_tier = RtTier::kNone,
+  };
+  decision = contact_pass::Decide(vanilla);
+  Check(!decision.wanted && decision.level == Level::kOff &&
+        contact_pass::UnderVehicleWeight(decision, true, true) == 0.0f,
+        "VANILLA's row values leave the pass and under-car term off");
+  Rows enhanced = vanilla;
+  enhanced.player_shadows = cell("mcla_gpu_car_shadow_map", gfx_preset::Preset::kEnhanced);
+  enhanced.traffic_shadows = cell("mcla_gpu_traffic_shadows", gfx_preset::Preset::kEnhanced);
+  enhanced.city_sun = cell("mcla_gpu_rt_shadows", gfx_preset::Preset::kEnhanced);
+  enhanced.car_rt = cell("mcla_gpu_ao_rt", gfx_preset::Preset::kEnhanced);
+  enhanced.ambient_occlusion = cell("mcla_gpu_ao", gfx_preset::Preset::kEnhanced);
+  enhanced.preset = "enhanced";
+  enhanced.cls = GpuClass::kHigh;
+  enhanced.rt_tier = RtTier::kStrong;
+  decision = contact_pass::Decide(enhanced);
+  Check(decision.wanted && decision.map && decision.under_vehicle &&
+        decision.level == Level::kHigh,
+        "ENHANCED keeps the public-main raster contact level and traffic under-car term");
+  enhanced.player_shadows = "ultra";
+  enhanced.traffic_shadows = "off";
+  decision = contact_pass::Decide(enhanced);
+  Check(decision.wanted && decision.map && !decision.under_vehicle &&
+        contact_pass::UnderVehicleWeight(decision, true, true) == 0.0f,
+        "PLAYER CAR SHADOWS with TRAFFIC SHADOWS off leaves other cars' ground lit");
+  Rows enhanced_rt = vanilla;
+  enhanced_rt.player_shadows = cell("mcla_gpu_car_shadow_map", gfx_preset::Preset::kEnhancedRt);
+  enhanced_rt.traffic_shadows = cell("mcla_gpu_traffic_shadows", gfx_preset::Preset::kEnhancedRt);
+  enhanced_rt.city_sun = cell("mcla_gpu_rt_shadows", gfx_preset::Preset::kEnhancedRt);
+  enhanced_rt.car_rt = cell("mcla_gpu_ao_rt", gfx_preset::Preset::kEnhancedRt);
+  enhanced_rt.ambient_occlusion = cell("mcla_gpu_ao", gfx_preset::Preset::kEnhancedRt);
+  enhanced_rt.preset = "enhanced_rt";
+  enhanced_rt.cls = GpuClass::kHigh;
+  enhanced_rt.rt_tier = RtTier::kStrong;
+  decision = contact_pass::Decide(enhanced_rt);
+  Check(decision.wanted && decision.city_sun && decision.car_sun && decision.level == Level::kUltra,
+        "ENHANCED RT's traced terms select ultra while ENHANCED's raster terms stay high");
+
+  const Level map_level = contact_pass::Decide(Rows{.player_shadows = "high"}).level;
+  Check(contact_pass::KeepMapLevelDuringDrain(map_level, map_level, true) == Level::kHigh,
+        "the player map's contact level stays high while its guest caster drains");
+  Check(contact_pass::KeepMapLevelDuringDrain(Level::kOff, map_level, true) == Level::kHigh,
+        "turning PLAYER CAR SHADOWS off does not drop the pass during caster drain");
+  Check(contact_pass::KeepMapLevelDuringDrain(Level::kOff, Level::kUltra, true) == Level::kUltra,
+        "a draining map holds ultra when a traced term selected ultra before its row turned off");
+  Check(contact_pass::KeepMapLevelDuringDrain(Level::kOff, map_level, false) == Level::kOff,
+        "the contact pass returns to off once the guest caster has drained");
+  enhanced.player_shadows = "off";
+  enhanced.traffic_shadows = "off";
+  enhanced.city_sun = "off";
+  enhanced.car_rt = "contact";
+  enhanced.rt_tier = RtTier::kNone;
+  decision = contact_pass::Decide(enhanced);
+  Check(!decision.wanted && !decision.car_sun,
+        "ray-traced terms do not keep the pass on without an RT tier");
+}
+
+void RetiredContactValueResetChecks() {
+  enum class Source { kDefault, kConfig, kCommandLine, kEnvironment };
+  const auto reset = [](Source source, std::string* value, std::string* name, bool set_ok = true) {
+    return larecomp::settings::retired::ResetContactChoice(
+        source, Source::kConfig, std::string("auto"), [value, name, set_ok](std::string_view setting, const std::string& fallback) {
+          *name = setting;
+          if (!set_ok) return false;
+          *value = fallback;
+          return true;
+        });
+  };
+  std::string saved_config = "ultra";
+  std::string reset_name;
+  Check(reset(Source::kConfig, &saved_config, &reset_name) && saved_config == "auto" &&
+        reset_name == larecomp::settings::retired::kRetiredContactSetting,
+        "a saved retired contact value is reset to its default");
+  for (const Source source : {Source::kDefault, Source::kCommandLine, Source::kEnvironment}) {
+    std::string override_value = "high";
+    reset_name.clear();
+    Check(!reset(source, &override_value, &reset_name) && override_value == "high" && reset_name.empty(),
+          "a retired contact reset leaves non-config values alone");
+  }
+  std::string failed_value = "ultra";
+  Check(!reset(Source::kConfig, &failed_value, &reset_name, false) && failed_value == "ultra",
+        "a failed save reset is reported to its caller");
+}
+
+template <typename Setting, typename Value>
+bool SetRuntime(Setting& setting, Value value) {
+  return static_cast<bool>(setting.Set(rex::SettingLayer::kRuntime, value));
+}
+
+template <typename Value>
+struct ContactSettingReader {
+  std::function<Value()> read;
+  Value Get() const { return read(); }
+};
+
+struct ContactSettingsReader {
+  ContactSettingReader<std::string> mcla_gpu_car_shadow_map;
+  ContactSettingReader<std::string> mcla_gpu_traffic_shadows;
+  ContactSettingReader<std::string> mcla_gpu_rt_shadows;
+  ContactSettingReader<std::string> mcla_gpu_ao_rt;
+  ContactSettingReader<std::string> mcla_gpu_preset;
+  ContactSettingReader<int> mcla_gpu_contact_blockers;
+  ContactSettingReader<double> mcla_gpu_traffic_shadows_radius;
+  ContactSettingReader<int> mcla_gpu_traffic_shadows_cars;
+  ContactSettingReader<int> mcla_gpu_traffic_shadows_cascades;
+};
+
+ContactSettingsReader ContactSettingsSource(larecomp::settings::GPUSettings& settings, bool wrong_traffic_binding) {
+  ContactSettingReader<std::string> player{[&settings] { return settings.mcla_gpu_car_shadow_map.Get(); }};
+  ContactSettingReader<std::string> traffic{[&settings] { return settings.mcla_gpu_traffic_shadows.Get(); }};
+  if (wrong_traffic_binding) traffic = player;
+  return {
+      .mcla_gpu_car_shadow_map = std::move(player),
+      .mcla_gpu_traffic_shadows = std::move(traffic),
+      .mcla_gpu_rt_shadows = {[&settings] { return settings.mcla_gpu_rt_shadows.Get(); }},
+      .mcla_gpu_ao_rt = {[&settings] { return settings.mcla_gpu_ao_rt.Get(); }},
+      .mcla_gpu_preset = {[&settings] { return settings.mcla_gpu_preset.Get(); }},
+      .mcla_gpu_contact_blockers = {[&settings] { return settings.mcla_gpu_contact_blockers.Get(); }},
+      .mcla_gpu_traffic_shadows_radius = {[&settings] { return settings.mcla_gpu_traffic_shadows_radius.Get(); }},
+      .mcla_gpu_traffic_shadows_cars = {[&settings] { return settings.mcla_gpu_traffic_shadows_cars.Get(); }},
+      .mcla_gpu_traffic_shadows_cascades = {[&settings] { return settings.mcla_gpu_traffic_shadows_cascades.Get(); }},
+  };
+}
+
+void ContactSettingsBindingChecks() {
+  using larecomp::settings::GPUSettings;
+  using gpu_class::GpuClass;
+  using gpu_class::RtTier;
+  GPUSettings settings;
+  const auto off = [&] {
+    return SetRuntime(settings.mcla_gpu_car_shadow_map, "off") &&
+           SetRuntime(settings.mcla_gpu_traffic_shadows, "off") &&
+           SetRuntime(settings.mcla_gpu_traffic_shadows_radius, 0.0) &&
+           SetRuntime(settings.mcla_gpu_traffic_shadows_cars, 0) &&
+           SetRuntime(settings.mcla_gpu_traffic_shadows_cascades, 0) &&
+           SetRuntime(settings.mcla_gpu_rt_shadows, "off") &&
+           SetRuntime(settings.mcla_gpu_ao_rt, "off") &&
+           SetRuntime(settings.mcla_gpu_ao, "off") &&
+           SetRuntime(settings.mcla_gpu_preset, "custom") &&
+           SetRuntime(settings.mcla_gpu_contact_blockers, 0);
+  };
+  Check(off(), "real settings accept the isolated contact-row test values");
+  const auto decision = [&] {
+    return contact_pass::DecideSettings(settings, settings.mcla_gpu_ao.Get(), GpuClass::kHigh, RtTier::kStrong);
+  };
+  const auto matches = [](const contact_pass::Decision& d, bool wanted, bool under) {
+    return d.wanted == wanted && d.wanted == (d.level != contact_pass::Level::kOff) && d.under_vehicle == under;
+  };
+  Check(matches(decision(), false, false), "real settings: all visible terms off disables the pass");
+  Check(!contact_pass::NeedsPlayerIdentity(decision()), "all rows off does not request player identity");
+  struct IdentityReceiver {
+    int requests = 0;
+    void RequestPlayerIdentity() { ++requests; }
+  } receiver;
+  Check(!contact_pass::RequestPlayerIdentityIfNeeded(&receiver, decision()) && receiver.requests == 0,
+        "the contact caller does not request player identity when traffic is off");
+  SetRuntime(settings.mcla_gpu_car_shadow_map, "high");
+  Check(matches(decision(), true, false), "real PLAYER CAR SHADOWS row alone enables only the map term");
+  Check(!contact_pass::NeedsPlayerIdentity(decision()), "player map alone does not request traffic identity");
+  off();
+  SetRuntime(settings.mcla_gpu_traffic_shadows, "near");
+  const auto near_traffic = decision();
+  Check(contact_pass::NeedsPlayerIdentity(near_traffic), "traffic near requests the player's identity");
+  Check(contact_pass::RequestPlayerIdentityIfNeeded(&receiver, near_traffic) && receiver.requests == 1 &&
+            !contact_pass::RequestPlayerIdentityIfNeeded(static_cast<IdentityReceiver*>(nullptr), near_traffic),
+        "the contact caller requests identity once for active traffic and tolerates a missing receiver");
+  struct ContactPlanReceiver { float under_vehicle = -1.0f; } plan;
+  contact_pass::SetUnderVehicleWeight(plan, near_traffic, true, true);
+  Check(plan.under_vehicle == 1.0f, "a contact plan enables the traffic term with a stencil even without a player ID");
+  contact_pass::SetUnderVehicleWeight(plan, near_traffic, true, false);
+  Check(plan.under_vehicle == 0.0f, "a contact plan disables the traffic term without a stencil image");
+  Check(matches(near_traffic, true, true) && near_traffic.under_vehicle_stand_aside == traffic_shadow::kNearRadius,
+        "real TRAFFIC SHADOWS row alone enables the under-vehicle term with the immediate near-mode stand-aside distance");
+  SetRuntime(settings.mcla_gpu_traffic_shadows, "all");
+  Check(contact_pass::NeedsPlayerIdentity(decision()), "traffic all requests the player's identity");
+  Check(decision().under_vehicle_stand_aside == traffic_shadow::kAllRadius,
+        "the real all-cars traffic row uses its full configured radius before any selector census");
+  SetRuntime(settings.mcla_gpu_traffic_shadows, "near");
+  SetRuntime(settings.mcla_gpu_traffic_shadows_radius, 22.0);
+  Check(decision().under_vehicle_stand_aside == 22.0f,
+        "the production reader passes the live traffic radius override into the pass decision");
+  off();
+  SetRuntime(settings.mcla_gpu_rt_shadows, "high");
+  Check(matches(decision(), true, false), "real SUN SHADOWS RT row alone enables the city term");
+  off();
+  SetRuntime(settings.mcla_gpu_ao_rt, "contact");
+  Check(matches(decision(), true, false), "real CAR OCCLUSION RT contact row alone enables the car-sun term");
+  off();
+  SetRuntime(settings.mcla_gpu_ao_rt, "auto");
+  SetRuntime(settings.mcla_gpu_preset, "enhanced_rt");
+  Check(matches(decision(), true, false), "real preset row resolves CAR OCCLUSION RT auto to its traced term");
+  off();
+  SetRuntime(settings.mcla_gpu_ao_rt, "auto");
+  SetRuntime(settings.mcla_gpu_ao, "rt");
+  Check(matches(decision(), true, false), "real ambient-occlusion row resolves custom CAR OCCLUSION RT auto");
+  SetRuntime(settings.mcla_gpu_ao, "off");
+  Check(matches(decision(), false, false), "turning the real ambient-occlusion row off removes custom RT auto");
+  off();
+  SetRuntime(settings.mcla_gpu_contact_blockers, 1);
+  Check(matches(decision(), true, false), "real diagnostic blocker setting alone requests a comparison pass");
+
+  off();
+  SetRuntime(settings.mcla_gpu_car_shadow_map, "auto");  // Auto is active for both the map and traffic rows.
+  const auto map_without_traffic = contact_pass::DecideSettings(
+      settings, settings.mcla_gpu_ao.Get(), GpuClass::kHigh, RtTier::kStrong);
+  Check(map_without_traffic.wanted && !map_without_traffic.under_vehicle,
+        "production reader keeps the under-car term off with only the player map enabled");
+  const traffic_shadow::FrameSelection queued_on{21, traffic_shadow::Mode::kNear, {40.0f, 4, 4}, 19.5f};
+  const auto from_on = contact_pass::DecideSettings(settings, settings.mcla_gpu_ao.Get(), GpuClass::kHigh,
+                                                     RtTier::kStrong, &queued_on);
+  Check(from_on.under_vehicle && from_on.under_vehicle_stand_aside == 19.5f,
+        "the production settings reader uses the queued traffic frame instead of the newer off row");
+  SetRuntime(settings.mcla_gpu_traffic_shadows, "near");
+  const traffic_shadow::FrameSelection queued_off{22, traffic_shadow::Mode::kOff, {0.0f, 0, 4}, 0.0f};
+  const auto from_off = contact_pass::DecideSettings(settings, settings.mcla_gpu_ao.Get(), GpuClass::kHigh,
+                                                      RtTier::kStrong, &queued_off);
+  Check(!from_off.under_vehicle && from_off.under_vehicle_stand_aside == 0.0f,
+        "the production settings reader keeps a queued off frame off after the live row changes");
+}
+
+void ContactSettingsWrongTrafficPlant() {
+  using gpu_class::GpuClass;
+  using gpu_class::RtTier;
+  larecomp::settings::GPUSettings settings;
+  SetRuntime(settings.mcla_gpu_car_shadow_map, "auto");
+  SetRuntime(settings.mcla_gpu_traffic_shadows, "off");
+  const auto source = ContactSettingsSource(settings, true);
+  const auto decision = contact_pass::DecideSettings(source, settings.mcla_gpu_ao.Get(), GpuClass::kHigh, RtTier::kStrong);
+  const bool correct_row_assertion_passes = !decision.under_vehicle;
+  std::printf("planted traffic-row binding: under_vehicle=%s, expected=false, correct-row assertion=%s\n",
+              decision.under_vehicle ? "true" : "false",
+              correct_row_assertion_passes ? "PASS" : "FAIL (expected)");
+  Check(!correct_row_assertion_passes,
+        "the production decision makes the correct under-car assertion fail under the planted wrong-row binding");
+}
+
 std::string Num(const char* fmt, double a, double b = 0.0, double c = 0.0) {
   char buf[200];
   std::snprintf(buf, sizeof(buf), fmt, a, b, c);
@@ -621,6 +1037,49 @@ void UnderAVehicle() {
     Check(loads <= 4 * pixels, "the term reads at most four pixels a pixel");
     Check(double(loads) < 2.0 * double(pixels), Num("... fewer than two on average (%.2f reads a pixel)", double(loads) / double(pixels)));
   }
+}
+
+void UnderVehicleIgnoresPlayerCaster() {
+  Trace trace;
+  trace.camera = Camera{};
+  trace.cast_distance = 0.0f;
+  const Vec3 probe{0.0f, 0.0f, 10.0f};
+  const float traffic_depth = DepthWithVehicleBit(8.0f, true);
+  const uint32_t player_bits = cabin_shadow::CabinMarkDepth(std::bit_cast<uint32_t>(traffic_depth), 1u << 1u, 1u);
+  const float player_depth = std::bit_cast<float>(player_bits);
+  const auto traffic_at = [traffic_depth](int, int) { return traffic_depth; };
+  const auto player_at = [player_depth](int, int) { return player_depth; };
+  const float traffic = UnderProbe(trace, traffic_at, probe);
+  const float unmarked_player = UnderProbe(trace, player_at, probe);
+  Trace tagged = trace;
+  tagged.player_depth_tagged = true;
+  const float player = UnderProbe(tagged, player_at, probe);
+  Trace stand_aside = trace;
+  stand_aside.cast_distance = 15.0f;
+  const float near_player = UnderProbe(stand_aside, player_at, probe);
+  const float far_traffic_depth = DepthWithVehicleBit(20.0f, true);
+  const auto far_traffic_at = [far_traffic_depth](int, int) { return far_traffic_depth; };
+  const float far_traffic = UnderProbe(stand_aside, far_traffic_at, Vec3{0.0f, 0.0f, 21.0f});
+  Check(DepthIsVehicle(player_depth) && cabin_shadow::CabinMarkedDepth(player_bits),
+        "the depth carries both the vehicle mark and the separate player-car mark");
+  Check(kPlayerDepthTaggedFlag == (1u << 22), "the player-depth tag uses contact flag bit 22");
+  Check(PlayerDepthPushFlag(true, true) == kPlayerDepthTaggedFlag &&
+            PlayerDepthPushFlag(true, false) == 0u && PlayerDepthPushFlag(false, true) == 0u,
+        "the contact pass trusts the player marker only when this frame's depth wrote it");
+  Check((kPlayerDepthTaggedFlag & (kSkipFlag | kStatFlag | kSideFlag | kCarMapWorldFlag | kCarMapFlag | kCarMapViewFlag | kCarMapKeepMarchFlag)) == 0u,
+        "the player-depth tag does not overlap the contact skip, statistics, block or car-map flags");
+  Check(cabin_shadow::CabinUnderVehicleCaster(std::bit_cast<uint32_t>(traffic_depth), true) &&
+            cabin_shadow::CabinUnderVehicleCaster(player_bits, false) &&
+            !cabin_shadow::CabinUnderVehicleCaster(player_bits, true) &&
+            !cabin_shadow::CabinUnderVehicleCaster(0u, true),
+        "a player-looking depth is filtered only after the depth pass tags the player");
+  Check(traffic > 0.99f, Num("the traffic vehicle remains eligible as an under-car caster (%.3f)", traffic));
+  Check(unmarked_player > 0.99f,
+        Num("marker-shaped depth bits remain an ordinary caster without this frame's marker (%.3f)", unmarked_player));
+  Check(player == 0.0f, Num("the player's car is excluded from the traffic under-car term (%.3f)", player));
+  Check(near_player == 0.0f && far_traffic > 0.99f,
+        Num("the 15 m stand-aside excludes a nearby player shell but keeps a distant traffic caster (%.3f, %.3f)",
+            near_player, far_traffic));
 }
 
 void NoShadowWhereThereIsNoCar() {
@@ -4277,8 +4736,9 @@ void ShaderConstantsMatch(const std::string& dir) {
   // The vehicle rule and the under term's two columns are written as the twin's (UnderVehicle, UnderProbe, March).
   Check(contact.find("length_units = min(length_units, kVehicleLength);") != std::string::npos &&
             contact.find("thickness = min(thickness, kVehicleThickness);") != std::string::npos &&
-            contact.find("steps = min(steps, uint(kVehicleSteps));") != std::string::npos && contact.find("if (AoIsVehicle(tc)) {") != std::string::npos,
-        "the shader's vehicle rule is the twin's (a car's pixel: the length, the thickness and the steps clamped)");
+            contact.find("steps = min(steps, uint(kVehicleSteps));") != std::string::npos &&
+            contact.find("if (AoIsVehicle(tc)) {") != std::string::npos,
+        "the shader's vehicle march uses the twin's bounds and receiver branch");
   // The mark (contact_trace.h "the vehicle march's stipple"): the march marks a vehicle pixel that took steps and stores nothing marked otherwise; both filters
   // read it the same way (decode, and no visibility weight between two marked pixels).
   {
@@ -4467,6 +4927,34 @@ void ChromaShaderText(const std::string& dir) {
 }
 
 int main(int argc, char** argv) {
+  using mcla::gpu::contact_trace::Blockers;
+  Check(BlockersFor(0) == Blockers::kOff && BlockersFor(1) == Blockers::kBend &&
+        BlockersFor(2) == Blockers::kMarch && BlockersFor(99) == Blockers::kOff,
+        "the debug blocker choice defaults safely to off");
+  ContactRowGateChecks();
+  RetiredContactValueResetChecks();
+  ContactSettingsBindingChecks();
+  // Exercise the production decision with a deliberately misbound settings source
+  // on every invocation. The plant must fail its under-car assertion.
+  ContactSettingsWrongTrafficPlant();
+  Check(BlockerSteps(Blockers::kOff, 16) == 0 && BlockerSteps(Blockers::kBend, 16) == 16 &&
+        BlockerSteps(Blockers::kMarch, 16) == 16, "only the debug blockers allow march steps, including Bend fallback");
+  Check(CarMapDiagnostic(0) == 0 && CarMapDiagnostic(7) == 0 && CarMapDiagnostic(8) == 1 &&
+        CarMapDiagnostic(14) == 7 && CarMapDiagnostic(15) == 8 && CarMapDiagnostic(16) == 0, "car map and under-probe diagnostics have a distinct bounded selector");
+  Check(BlankMissingMapView(false, true, 5) && !BlankMissingMapView(true, true, 5) &&
+        !BlankMissingMapView(false, false, 5) && !BlankMissingMapView(false, true, 8) &&
+        !BlankMissingMapView(false, true, 12) && !BlankMissingMapView(false, true, 13) &&
+        !BlankMissingMapView(false, true, 14) && !BlankMissingMapView(false, true, 15),
+        "only the map visibility view blanks without a map; raw diagnostics reach the shader");
+  struct DebugPush { float extra[4] = {0.0f, 80.0f, 0.0f, 0.0f}; } debug_push;
+  SetMissingMapView(debug_push, false, true, 9);
+  Check(debug_push.extra[1] == 80.0f, "the actual push keeps the range for a missing-map raw diagnostic");
+  SetMissingMapView(debug_push, false, true, 5);
+  Check(debug_push.extra[1] == 0.0f, "the actual push blanks the missing map visibility view");
+  if (argc > 2 && std::string(argv[2]) == "gate") {
+    std::printf("%d checks, %d failed\n", g_checks, g_failed);
+    return g_failed == 0 ? 0 : 1;
+  }
   Check(mcla::gpu::contact_trace::LightStrength(0.8f, 0.0f, 0.0f, true) == 0.8f &&
         mcla::gpu::contact_trace::LightStrength(0.0f, 1.0f, 1.0f, true) == 0.0f, "garage contact uses the requested strength independently of outdoor gates");
   Check(mcla::gpu::contact_trace::LightStrength(0.5f, 0.5f, 0.25f, false) == 0.0625f &&
@@ -4520,6 +5008,7 @@ int main(int argc, char** argv) {
   NoGradientInsideAShadow();
   EdgeIsNarrowAtEveryScale();
   UnderAVehicle();
+  UnderVehicleIgnoresPlayerCaster();
   CastDistanceRule();
   NoShadowWhereThereIsNoCar();
   VehicleBitAndSwitches();

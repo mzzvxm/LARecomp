@@ -143,19 +143,18 @@ void TestDecide() {
   Sun(-10, 0, below);
   using W = cs::Why;
   const cs::Level on = cs::Level::kUltra;
-  Check(cs::Decide(on, true, true, true, noon) == W::kRun, "everything on, a car, noon: drawn");
-  Check(cs::Decide(cs::Level::kOff, true, true, true, noon) == W::kSettingOff, "the setting off");
-  Check(cs::Decide(on, false, true, true, noon) == W::kContactOff, "the contact shadows off: nobody reads the map");
-  Check(cs::Decide(on, true, false, true, noon) == W::kNotPlayView, "the pause menu's world: no map");
-  Check(cs::Decide(on, true, true, false, noon) == W::kNoCar, "no car");
-  Check(cs::Decide(on, true, true, true, empty) == W::kNoSun, "no direction to the sun");
-  Check(cs::Decide(on, true, true, true, low_sun) == W::kSunLow, "the sun at 2 degrees: the contact shadows are gated");
-  Check(cs::Decide(on, true, true, true, below) == W::kSunLow, "the sun below the horizon");
+  Check(cs::Decide(on, true, true, noon) == W::kRun, "a map, a car, noon: drawn");
+  Check(cs::Decide(cs::Level::kOff, true, true, noon) == W::kSettingOff, "the setting off");
+  Check(cs::Decide(on, false, true, noon) == W::kNotPlayView, "the pause menu's world: no map");
+  Check(cs::Decide(on, true, false, noon) == W::kNoCar, "no car");
+  Check(cs::Decide(on, true, true, empty) == W::kNoSun, "no direction to the sun");
+  Check(cs::Decide(on, true, true, low_sun) == W::kSunLow, "the sun at 2 degrees: the map is gated");
+  Check(cs::Decide(on, true, true, below) == W::kSunLow, "the sun below the horizon");
   double edge[3];
   Sun(3.5, 40, edge);
-  Check(cs::Decide(on, true, true, true, edge) == W::kRun, "the sun at 3.5 degrees: drawn");
+  Check(cs::Decide(on, true, true, edge) == W::kRun, "the sun at 3.5 degrees: drawn");
   double scaled[3] = {noon[0] * 5, noon[1] * 5, noon[2] * 5};
-  Check(cs::Decide(on, true, true, true, scaled) == W::kRun, "a direction of any length over 0.5 is taken as a direction");
+  Check(cs::Decide(on, true, true, scaled) == W::kRun, "a direction of any length over 0.5 is taken as a direction");
 }
 
 void TestPose() {
