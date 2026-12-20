@@ -11,6 +11,7 @@
 #include "textures.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -43,6 +44,8 @@
 #include "texture_upload_stages.h"
 #include "upload.h"
 #include "watch.h"
+#include "../mc_engine/hooks/vinyl_trace.h"
+#include <mutex>
 
 namespace mcla::gpu {
 
@@ -50,6 +53,42 @@ namespace xe = rex::xenos;
 using rex::xenos::FormatInfo;
 
 namespace {
+
+bool TraceVinylKey(const TextureKey& key) {
+  return larecomp::vinyl_trace::Enabled() &&
+         larecomp::vinyl_trace::Matches(key.base_page, key.mip_page, key.width, key.height,
+                                        key.format, key.mip_max_level);
+}
+
+// One line per vinyl key when its bind source changes or every 30 frames.
+bool TraceVinylBind(const TextureKey& key, uint32_t frame, uint32_t signature) {
+  struct Entry {
+    uint32_t base_page = 0;
+    uint16_t width = 0, height = 0;
+    uint32_t signature = 0;
+    uint32_t frame = 0;
+  };
+  static std::mutex mu;
+  static std::array<Entry, 16> entries{};
+  static size_t count = 0;
+  std::lock_guard lock(mu);
+  for (size_t i = 0; i < count; ++i) {
+    Entry& e = entries[i];
+    if (e.base_page == key.base_page && e.width == key.width && e.height == key.height) {
+      if (e.signature != signature || frame >= e.frame + 30) {
+        e.signature = signature;
+        e.frame = frame;
+        return true;
+      }
+      return false;
+    }
+  }
+  if (count < entries.size()) {
+    entries[count++] = Entry{key.base_page, key.width, key.height, signature, frame};
+    return true;
+  }
+  return false;
+}
 
 using Clock = std::chrono::steady_clock;
 
@@ -692,6 +731,23 @@ TextureCache::Binding TextureCache::Bind2D(const TextureFetch& fetch, Scale read
   }
   if (product) {
     ++stats_.product_hits;
+    if (TraceVinylKey(key)) {
+      uint32_t sig = 1u | (product->active ? 2u : 0u) | (product->depth_source ? 4u : 0u) |
+                     (product->layout == plume::RenderTextureLayout::SHADER_READ ? 8u : 0u) |
+                     (product->key.base_page << 16) | (product->key.mip_page << 8);
+      uint32_t cov = 0, cells = 0;
+      if (!product->coverage.empty()) {
+        cov = product->coverage[0].covered;
+        cells = product->coverage[0].cells_x * product->coverage[0].cells_y;
+      }
+      if (TraceVinylBind(key, frame_, sig)) {
+        REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} bind-product key={} product={} active={} depth_src={} layout={} writes={} cov={}/{} last_f={}",
+                    frame_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                    larecomp::vinyl_trace::NowMs(), key.Describe(), product->key.Describe(),
+                    product->active, product->depth_source, uint32_t(product->layout),
+                    product->writes, cov, cells, product->last_frame);
+      }
+    }
     if (watched) {
       watch::Log(std::format("  bind {}: product {} at {}x, read at {}x", key.Describe(),
                              product->key.Describe(), product->scale, reader_scale));
@@ -760,6 +816,13 @@ TextureCache::Binding TextureCache::Bind2D(const TextureFetch& fetch, Scale read
     switch (resolve_memory_->Bind(key, host_swizzle, list, &slot, &state_changed, &why)) {
       case ResolveMemory::BindResult::kOk: {
         ++stats_.from_resolve_memory;
+        if (TraceVinylKey(key) &&
+            TraceVinylBind(key, frame_, 0x40000000u | (state_changed ? 1u : 0u))) {
+          REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} bind-resolve-memory key={} decoded_now={}",
+                      frame_,
+                      larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                      larecomp::vinyl_trace::NowMs(), key.Describe(), state_changed);
+        }
         if (watched) {
           watch::Log(std::format("  bind {}: no active product, from the resolve memory{}",
                                  key.Describe(), state_changed ? " (decoded now)" : ""));
@@ -821,6 +884,16 @@ TextureCache::Binding TextureCache::Bind2D(const TextureFetch& fetch, Scale read
     e = Create(key, fetch, &why);
     if (!e) {
       return Fail(key, "host texture not made", why);
+    }
+  }
+  if (TraceVinylKey(key)) {
+    const uint32_t sig = 0x30000000u | uint32_t(e->mode) | (e->uploaded_version == e->version ? 0x100u : 0u) |
+                         (e->uploaded_version == 0 ? 0x200u : 0u) | (e->replacement ? 0x400u : 0u);
+    if (TraceVinylBind(key, frame_, sig)) {
+      REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} bind-guest key={} mode={} version={} uploaded={} replacement={}",
+                  frame_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                  larecomp::vinyl_trace::NowMs(), key.Describe(), uint32_t(e->mode), e->version,
+                  e->uploaded_version, e->replacement != nullptr);
     }
   }
   if (!list) {
@@ -932,6 +1005,15 @@ uint32_t TextureCache::Peek2D(const TextureFetch& fetch) {
   const uint16_t host_swizzle = GuestToHostSwizzle(fetch.swizzle, host.host_swizzle);
   // A resolve product of this image (the vinyl's render target, a car's livery): read as it is. A product made by a depth source is no colour to shade with.
   if (ResolveCache::Product* product = resolve_->Find(key, fetch.image_base_page)) {
+    if (TraceVinylKey(key) &&
+        TraceVinylBind(key, frame_, 0x10000000u | (product->active ? 1u : 0u) |
+                                       (product->depth_source ? 2u : 0u) |
+                                       (product->key.base_page << 16) | (product->key.mip_page << 8))) {
+      REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} peek-product key={} product={} active={} depth_src={}",
+                  frame_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                  larecomp::vinyl_trace::NowMs(), key.Describe(), product->key.Describe(),
+                  product->active, product->depth_source);
+    }
     if (product->depth_source || !product->texture) {
       return kNullTexture2DSlot;
     }
@@ -943,6 +1025,14 @@ uint32_t TextureCache::Peek2D(const TextureFetch& fetch) {
     return kNullTexture2DSlot;
   }
   Entry& e = *it->second;
+  if (TraceVinylKey(key) &&
+      TraceVinylBind(key, frame_, 0x20000000u | (e.uploaded_version == e.version ? 1u : 0u) |
+                                     (e.uploaded_version == 0 ? 2u : 0u) |
+                                     (e.replacement ? 4u : 0u))) {
+    REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} peek-guest key={} version={} uploaded={}",
+                frame_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                larecomp::vinyl_trace::NowMs(), key.Describe(), e.version, e.uploaded_version);
+  }
   // Uploaded, and no write since: what the guest's draws would read too. A replacement (a texture mod) is bound by its own path only.
   if (!e.texture || e.uploaded_version == 0 || e.replacement != nullptr || (e.mode == Mode::kWatched && e.uploaded_version != e.version)) {
     return kNullTexture2DSlot;
