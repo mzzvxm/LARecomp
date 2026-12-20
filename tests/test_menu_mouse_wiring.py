@@ -387,6 +387,19 @@ int main() {
     TestDirectClicks(photo_click, true, true, false);
     check(injected_mouse == (uint64_t(1) << 2) && photo_click.events.empty(), "photo click delivers its binding instead of Back");
     check(TestCameraFeed({}, injected_mouse).Test(2), "released photo click reaches the game key table");
+    bound_mouse[2] = false;
+    for (const char* camera : {"photo", "garage"}) {
+        (void)camera;
+        mm::ButtonGestures::Clicks plain;
+        plain.left = 1; plain.right = 1;
+        plain.left_positions.push_back({12, 13});
+        plain.events.push_back({mm::Button::Left, 12, 13, 0});
+        plain.events.push_back({mm::Button::Right, 14, 15, 0});
+        injected_mouse = 0;
+        TestDirectClicks(plain, true, true, true);
+        check(!injected_mouse && plain.events.size() == 2 && plain.left == 1 && plain.right == 1 &&
+              plain.left_positions.size() == 1, "unbound camera clicks reach normal menu dispatch");
+    }
     photo_button.type = rex::InputEvent::Type::kButtonDown; OnInput(photo_button);
     rex::InputEvent photo_motion{rex::InputEvent::Type::kMotion}; photo_motion.x = 20; photo_motion.y = 10;
     OnInput(photo_motion); photo_button.type = rex::InputEvent::Type::kButtonUp; OnInput(photo_button);
