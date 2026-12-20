@@ -220,6 +220,25 @@ int main() {
         check(fourth.find("status=rate_limited\n") != std::string::npos,
               "the global cap still stops the third address after two new nicks");
     }
+    {
+        const fs::path retry_dir = dir / "limit-retry";
+        fs::create_directories(retry_dir);
+        id::RegistryConfig limited = config;
+        limited.dir = retry_dir.string() + "/";
+        limited.registrations_per_ip_per_day = 1;
+        limited.registrations_per_day = 100;
+        limited.requests_per_ip_per_minute = 100;
+        id::Registry retry_registry;
+        check(retry_registry.Open(limited, &error), "open registry for the rejected-claim allowance check");
+        fs::create_directory(retry_dir / "identity_db.txt.tmp");
+        check(Claim(retry_registry, owner, "RetryOne", "0123456789ABCDEF", "10.1.0.1")
+                      .find("status=storage_error\n") != std::string::npos,
+              "a claim whose save fails is rejected");
+        fs::remove(retry_dir / "identity_db.txt.tmp");
+        check(Claim(retry_registry, owner, "RetryTwo", "0123456789ABCDE0", "10.1.0.1")
+                      .find("status=ok\n") != std::string::npos,
+              "a rejected claim does not spend the address daily allowance");
+    }
     fs::remove_all(dir);
     std::printf("identity registry limits: %d failure(s)\n", failures);
     return failures ? 1 : 0;
