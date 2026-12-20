@@ -14,6 +14,16 @@
 
 namespace {
 
+// A bounded budget for the relay startup and status waits of the whole test:
+// a child relay that never answers must fail the checks in seconds, not hold
+// the run for the nested retry counts.
+http::Deadline g_handover_wait_budget = http::Clock::now() + std::chrono::seconds(40);
+
+http::Deadline HandoverWaitDeadline(int timeout_ms) {
+  const http::Deadline want = http::Clock::now() + std::chrono::milliseconds(timeout_ms);
+  return want < g_handover_wait_budget ? want : g_handover_wait_budget;
+}
+
 bool HandoverPortFree(uint16_t port) {
   if (port == 0 || port >= 65535) return false;
   socket_t u = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
@@ -63,7 +73,9 @@ uint16_t HandoverPickPair(const std::vector<uint16_t>& used, bool udp_only = fal
   return 0;
 }
 
-bool HandoverHttp(uint16_t port, const std::string& request, std::string* response) {
+bool HandoverHttp(uint16_t port, const std::string& request, std::string* response,
+                  http::Deadline deadline) {
+  if (http::Clock::now() >= deadline) return false;
   socket_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (s == INVALID_SOCKET) return false;
   sockaddr_in addr{};
@@ -74,12 +86,11 @@ bool HandoverHttp(uint16_t port, const std::string& request, std::string* respon
     LARECOMP_CLOSESOCK(s);
     return false;
   }
-  if (!http::Send(s, request.data(), request.size(), http::Clock::now() + std::chrono::seconds(2))) {
+  if (!http::Send(s, request.data(), request.size(), deadline)) {
     LARECOMP_CLOSESOCK(s);
     return false;
   }
   char buf[4096];
-  const auto deadline = http::Clock::now() + std::chrono::seconds(3);
   while (http::Ready(s, false, deadline)) {
     const int n = recv(s, buf, sizeof(buf), 0);
     if (n <= 0) break;
@@ -89,17 +100,20 @@ bool HandoverHttp(uint16_t port, const std::string& request, std::string* respon
   return true;
 }
 
-std::string HandoverGet(uint16_t port, const std::string& path) {
+std::string HandoverGet(uint16_t port, const std::string& path,
+                        http::Deadline deadline = http::Clock::now() + std::chrono::seconds(5)) {
   std::string response;
-  if (!HandoverHttp(port, "GET " + path + " HTTP/1.1\r\nHost: localhost\r\n\r\n", &response)) return "";
+  if (!HandoverHttp(port, "GET " + path + " HTTP/1.1\r\nHost: localhost\r\n\r\n", &response, deadline))
+    return "";
   return response;
 }
 
-std::string HandoverPost(uint16_t port, const std::string& path) {
+std::string HandoverPost(uint16_t port, const std::string& path,
+                         http::Deadline deadline = http::Clock::now() + std::chrono::seconds(5)) {
   std::string response;
   if (!HandoverHttp(port,
                     "POST " + path + " HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n",
-                    &response))
+                    &response, deadline))
     return "";
   return response;
 }
@@ -117,28 +131,34 @@ std::string HandoverAdminKey(const fs::path& dir) {
   return line;
 }
 
-bool HandoverWaitStatus(uint16_t http_port, std::string* status) {
-  for (int i = 0; i < 200; ++i) {
-    const std::string response = HandoverGet(http_port, "/status");
+bool HandoverWaitStatusUntil(uint16_t http_port, std::string* status, http::Deadline deadline) {
+  for (;;) {
+    if (http::Clock::now() >= deadline) return false;
+    const std::string response = HandoverGet(http_port, "/status", deadline);
     if (response.find(" 200 ") != std::string::npos) {
       *status = HandoverBody(response);
       return true;
     }
+    if (http::Clock::now() >= deadline) return false;
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
   }
-  return false;
+}
+
+bool HandoverWaitStatus(uint16_t http_port, std::string* status) {
+  return HandoverWaitStatusUntil(http_port, status, HandoverWaitDeadline(4000));
 }
 
 bool HandoverWaitStatusField(uint16_t http_port, const std::string& fragment, std::string* status) {
-  for (int i = 0; i < 150; ++i) {
+  const http::Deadline deadline = HandoverWaitDeadline(4000);
+  for (;;) {
     std::string s;
-    if (HandoverWaitStatus(http_port, &s) && s.find(fragment) != std::string::npos) {
+    if (HandoverWaitStatusUntil(http_port, &s, deadline) && s.find(fragment) != std::string::npos) {
       if (status) *status = s;
       return true;
     }
+    if (http::Clock::now() >= deadline) return false;
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
   }
-  return false;
 }
 
 bool HandoverIntField(const std::string& json, const char* key, long long* out) {
@@ -238,12 +258,17 @@ struct HandoverChild {
     const pid_t child = fork();
     if (child < 0) return false;
     if (child == 0) {
-      const int fd = open(log_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+      int fd = open(log_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+      if (fd < 0) fd = open("/dev/null", O_WRONLY);
       if (fd >= 0) {
         dup2(fd, STDOUT_FILENO);
         dup2(fd, STDERR_FILENO);
-        if (fd > STDERR_FILENO) close(fd);
       }
+      // Do not pass the test's sockets (peers and listeners) on to the relay:
+      // they would keep ports and descriptors alive in the child.
+      long max_fd = sysconf(_SC_OPEN_MAX);
+      if (max_fd < 0 || max_fd > 4096) max_fd = 4096;
+      for (int other = STDERR_FILENO + 1; other < max_fd; ++other) close(other);
       std::vector<std::string> args = {exe.string(), "--bind", "127.0.0.1", "--port",
                                        std::to_string(port), "--data-dir", data_dir.string()};
       std::vector<char*> av;
@@ -586,6 +611,7 @@ fs::path HandoverFindRelayExe(int argc, char** argv) {
 
 int main(int argc, char** argv) {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
+  g_handover_wait_budget = http::Clock::now() + std::chrono::seconds(40);
 #ifdef _WIN32
   WSADATA wsa;
   if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 1;
@@ -1089,6 +1115,7 @@ int main(int argc, char** argv) {
   const int e_code = child_e.WaitExit(5000);
   if (e_code != 0) HandoverDumpLog(child_e);
   check(e_code == 0, "SIGTERM exits 0");
+  if (e_code != 0) child_e.Kill();
   check(fs::exists(dir_e / "relay_state.txt"), "SIGTERM keeps the state file");
 #endif
 
