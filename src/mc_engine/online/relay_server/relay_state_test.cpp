@@ -110,6 +110,8 @@ int main() {
       g_last_config_error.clear();
       g_last_seen_sig = ReloadSignature{};
       g_have_last_seen_sig = false;
+      g_last_applied_sig = ReloadSignature{};
+      g_have_applied_sig = false;
       g_icon_file = "relay_icon.png";
       g_identity_names_raw.clear();
       g_server_name.clear();
@@ -249,6 +251,17 @@ int main() {
     check(g_ident.master_host == "newmaster.example" && g_ident.master_port == 31004 &&
               g_ident.id_master_host == "newmaster.example" && g_ident.id_master_port == 31004,
           "identity master follows master when identity_master is absent");
+    write_text(rel / "server.toml", "http_per_ip = 99\n");
+    check(LoadIdentity(false), "clamped reload change polls");
+    const fs::path reload_log = dir / "reload-warn.log";
+    {
+      TestLogCapture capture(reload_log);
+      check(LoadIdentity(false), "clamped reload change settles");
+      const std::string log = capture.Finish();
+      check(log.find("WARNING server.toml: invalid http_per_ip") != std::string::npos,
+            "reload warnings are logged when a changed config applies");
+    }
+    check(g_http_per_ip == 16, "clamped reload value is applied");
     write_text(rel / "server.toml", "name = \"Cut\"\ndescription = \"Partial\"\n");
     check(LoadIdentity(false) && LoadIdentity(false), "truncated line-boundary reload settles");
     check(g_server_name == "Cut" && g_ident.description == "Partial" &&
