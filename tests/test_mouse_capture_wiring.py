@@ -8,6 +8,102 @@ from pathlib import Path
 
 
 class CaptureMouseTest(unittest.TestCase):
+    def test_real_tick_registration_and_delivery(self):
+        root = Path(__file__).resolve().parents[1]
+        compiler = os.environ.get('CXX') or shutil.which('c++')
+        self.assertIsNotNone(compiler, 'set CXX to a C++20 compiler')
+        source = Path(os.environ.get('MOUSE_LOOK_SOURCE', root / 'src/mc_engine/input/mouse_look.cpp')).read_text(encoding='utf-8')
+
+        def function(marker):
+            start = source.index(marker)
+            opening = source.index('{', start)
+            depth = 0
+            for index in range(opening, len(source)):
+                if source[index] == '{':
+                    depth += 1
+                elif source[index] == '}':
+                    depth -= 1
+                    if not depth:
+                        return source[start:index + 1]
+            raise ValueError(marker)
+
+        handler = function('void OnCaptureMotion(rex::InputEvent& event)')
+        tick = function('void Tick()')
+        program = r'''
+#include <atomic>
+#include <cstdint>
+#include "mc_engine/input/mouse_look_core.h"
+using namespace larecomp::mouselook;
+namespace rex {
+enum class PointerMode { kFree, kLocked };
+struct PointerDelta { float dx = 0, dy = 0; };
+struct InputEvent { enum class Type { kMotion, kWheel } type; float dx, dy; };
+namespace ui { struct IUISystem { bool focused = false; bool HasWindow() { return true; } bool IsFocused() { return focused; } }; }
+namespace hid { struct IInputSystem { PointerDelta TakeMotion() { return {}; } }; }
+}
+rex::ui::IUISystem ui;
+rex::hid::IInputSystem input;
+bool menu = true, dragging = true, button_held = true;
+int wants = 0; rex::PointerMode mode = rex::PointerMode::kFree;
+void (*registered)(rex::InputEvent&) = nullptr;
+namespace larecomp {
+namespace sdk { rex::ui::IUISystem* UI() { return &ui; } rex::hid::IInputSystem* Input() { return &input; } }
+namespace settings { struct Bool { bool value = true; bool Get() { return value; } } input_test_camera_focus, mouse_menu_drag; }
+namespace uievents { bool AddInputHandler(void (*fn)(rex::InputEvent&)) { registered = fn; return true; } }
+namespace input { enum class InputDevice { KeyboardMouse, Pad }; InputDevice ActiveInput() { return InputDevice::KeyboardMouse; } }
+namespace triggers { bool IsDriving() { return false; } }
+namespace keyboard { bool MenuScreenUp() { return menu; } bool PhoneScreenUp() { return false; } bool MouseDragButtonHeld() { return button_held; } }
+bool MenuMouseDragging() { return dragging; }
+bool MenuMouseGarageCamera() { return false; }
+bool MenuMouseCaptureFocus(bool focused) { return focused || (settings::input_test_camera_focus.value && menu); }
+namespace pointer { enum class Owner { kMouseLook }; void Want(Owner, rex::PointerMode value) { ++wants; mode = value; } }
+}
+bool MapMouseWantsPointer() { return false; }
+bool OverlayWantsMouse() { return false; }
+bool Engaged() { return true; }
+void MenuDragDiagTick() {}
+enum class Client { Look, DebugCam };
+bool Fresh(Client, int64_t) { return false; }
+int64_t NowMs() { static int64_t now = 1000; return now += 16; }
+DeltaSum g_capture_motion;
+bool g_capture_listening = false, g_logged_want = false;
+int g_mode_lines = 0; constexpr int kMaxModeLines = 400;
+std::atomic<bool> g_drag_on{false}, g_locked{false};
+std::atomic<int32_t> g_drag_axes{0};
+DragStick g_drag_stick;
+int64_t g_drag_last_ms = 0;
+Gate g_gate;
+#define MC_INFO(...) ((void)0)
+''' + handler + '\n' + tick + r'''
+int main() {
+    Tick();
+    if (!registered || !g_capture_listening) return 1;
+    rex::InputEvent move{rex::InputEvent::Type::kMotion, 30, 0};
+    registered(move);
+    Tick();
+    if (!g_drag_on || !g_drag_axes || g_locked || wants) return 2;
+    ui.focused = true;
+    Tick();
+    if (!g_locked || mode != rex::PointerMode::kLocked || wants != 1) return 3;
+    dragging = false;
+    Tick();
+    if (g_locked || mode != rex::PointerMode::kFree || wants != 2) return 4;
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            src = temp / 'capture_tick.cpp'
+            src.write_text(program, encoding='utf-8', newline='\n')
+            exe = temp / ('capture_tick.exe' if os.name == 'nt' else 'capture_tick')
+            if Path(compiler).name.lower() in ('cl.exe', 'clang-cl.exe'):
+                command = [compiler, '/nologo', '/std:c++20', '/EHsc', '/I' + str(root / 'src'), str(src), '/Fe:' + str(exe)]
+            else:
+                command = [compiler, '-std=c++20', *(['-static'] if os.name == 'nt' else []),
+                           '-I', str(root / 'src'), str(src), '-o', str(exe)]
+            subprocess.run(command, cwd=temp, check=True)
+            subprocess.run([str(exe)], check=True)
+
     def test_capture_mouse(self):
         root = Path(__file__).resolve().parents[1]
         compiler = os.environ.get('CXX') or shutil.which('c++')

@@ -26,13 +26,15 @@ struct Wheel { int type; uint32_t windowID; float x, y, mouse_x, mouse_y; };
 union SDL_Event { int type; Motion motion; Button button; Wheel wheel; };
 ''', encoding='utf-8', newline='\n')
             source = temp / 'mouse_test.cpp'
-            production = (root / 'src/mc_engine/cinematic/director/handlers_input.cpp').read_text(encoding='utf-8')
-            start = production.index('            ui->PostTask([action, button, x, y, dx, dy, buttons, posted] {')
-            end = production.index('\n            });', start) + len('\n            });')
-            dispatch = production[start:end]
+            production = Path(os.environ.get('DIRECTOR_INPUT_SOURCE', root / 'src/mc_engine/cinematic/director/handlers_input.cpp')).read_text(encoding='utf-8')
+            start = production.index('    static const bool mouse = RegisterCommand(')
+            end = production.index('    (void)mouse;', start)
+            registration = production[start:end]
             source.write_text(r'''
 #include "mc_engine/cinematic/director/mouse_event.h"
 #include <atomic>
+#include <functional>
+#include <initializer_list>
 #include <memory>
 #include <string>
 using mc::cinematic::director::internal::MakeMouseEvent;
@@ -45,14 +47,53 @@ SDL_Window** SDL_GetWindows(int* count) { static SDL_Window* one[] = {&window}; 
 uint32_t SDL_GetWindowID(SDL_Window*) { return 42; }
 void SDL_free(SDL_Window**) {}
 bool SDL_PushEvent(SDL_Event* event) { if (!accepts_event) return false; last = *event; ++pushed; return true; }
-struct UI { template<class F> void PostTask(F task) { task(); } } value;
+struct UI { bool HasWindow() { return true; } template<class F> void PostTask(F task) { task(); } } value;
+namespace larecomp::sdk { ::UI* UI() { return &value; } }
+enum class ErrorCode { kBadArgs, kFailed };
+enum class ArgType { kString, kInt };
+struct SchemaArg {};
+SchemaArg Arg(const char*, ArgType, bool, const char*) { return {}; }
+int MakeSchema(const char*, const char*, std::initializer_list<SchemaArg>, const char*) { return 0; }
+struct Args {
+    std::string action; int64_t button, x, y, dx, dy, buttons;
+    std::string StringOr(const char*, const char*) const { return action; }
+    int64_t IntOr(const char* name, int64_t) const {
+        if (std::string(name) == "button") return button;
+        if (std::string(name) == "x") return x;
+        if (std::string(name) == "y") return y;
+        if (std::string(name) == "dx") return dx;
+        if (std::string(name) == "dy") return dy;
+        return buttons;
+    }
+};
+struct Request { Args args; };
+struct ReplyState { int result = 0; std::function<void(const struct Responder&)> deferred; };
+struct Responder {
+    std::shared_ptr<ReplyState> state;
+    void Fail(ErrorCode, const char*) const { state->result = -1; }
+    void Done() const { state->result = 1; }
+    template<class F> void Defer(F fn) const { state->deferred = fn; }
+};
+std::function<void(const Request&, const Responder&)> command;
+template<class F> bool RegisterCommand(const char* name, F fn, int) {
+    if (std::string(name) != "input.mouse_event") return false;
+    command = fn; return true;
+}
+void RegisterMouse() {
+''' + registration + r'''
+}
 int Dispatch(std::string action, int64_t button, int64_t x, int64_t y, int64_t dx, int64_t dy, int64_t buttons) {
-    auto posted = std::make_shared<std::atomic<int>>(0);
-    UI* ui = &value;
-''' + dispatch + r'''
-    return posted->load();
+    auto state = std::make_shared<ReplyState>();
+    if (!command) return 0;
+    Request req{{action, button, x, y, dx, dy, buttons}};
+    Responder reply{state};
+    command(req, reply);
+    if (state->deferred) state->deferred(reply);
+    return state->result;
 }
 int main() {
+    RegisterMouse();
+    if (!command) return 12;
     SDL_Event e{};
     if (!MakeMouseEvent(e, 42, "down", 1, 100, 200, 0, 0, 0)) return 1;
     if (e.type != SDL_EVENT_MOUSE_BUTTON_DOWN || e.button.windowID != 42 || e.button.button != 1 ||
