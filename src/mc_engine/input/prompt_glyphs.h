@@ -148,7 +148,7 @@ inline constexpr std::string_view kRoadCvar[kSlotCount] = {
     "kb_drive_weight",     // B: weight transfer
     "kb_drive_nitro",      // X: nitro
     "kb_drive_headlights", // Y: headlights
-    "",                    // LB: nothing of its own on the road
+    "kb_drive_special",    // LB: the special ability
     "kb_drive_camera",     // RB: the camera
     "kb_drive_brake",      // LT: the brake
     "kb_drive_gas",        // RT: the gas
