@@ -54,6 +54,67 @@ bool ReadAll(const fs::path& path, std::vector<uint8_t>& out) {
   return static_cast<bool>(f);
 }
 
+bool ReadDbReferencedFiles(const fs::path& path, std::set<uint32_t>* ids) {
+  ids->clear();
+  std::vector<uint8_t> bytes;
+  if (!ReadAll(path, bytes)) return false;
+  Reader rd(bytes.data(), bytes.size());
+  uint32_t magic, version, next_record, next_file, count;
+  if (!rd.U32(magic) || magic != kDbMagic || !rd.U32(version) || version != kDbVersion ||
+      !rd.U32(next_record) || !rd.U32(next_file) || !rd.U32(count)) return false;
+  auto add_files = [&](const Record& r) {
+    for (uint32_t i = 0; i < r.file_count && i < kMaxFiles; ++i) ids->insert(r.file_ids[i]);
+  };
+  for (uint32_t i = 0; i < count; ++i) {
+    Record r;
+    if (!ReadRecord(rd, r)) return false;
+    add_files(r);
+  }
+  uint32_t rated = 0;
+  if (!rd.U32(rated)) return false;
+  for (uint32_t i = 0; i < rated; ++i) {
+    uint32_t id, count_raters;
+    if (!rd.U32(id) || !rd.U32(count_raters)) return false;
+    for (uint32_t j = 0; j < count_raters; ++j) {
+      uint64_t owner;
+      uint8_t rating;
+      if (!rd.U64(owner) || !rd.U8(rating)) return false;
+    }
+  }
+  return rd.AtEnd();
+}
+
+bool MoveOrphanAside(const fs::path& orphan_dir, const fs::path& path, std::string* error) {
+  std::error_code ec;
+  fs::create_directories(orphan_dir, ec);
+  if (ec) {
+    if (error) *error = "cannot create " + orphan_dir.string() + ": " + ec.message();
+    return false;
+  }
+  const std::string name = path.filename().string();
+  fs::path target = orphan_dir / name;
+  if (fs::exists(target, ec)) {
+    for (int i = 1; i < 10000; ++i) {
+      fs::path candidate = orphan_dir / (name + "." + std::to_string(i));
+      std::error_code exists_ec;
+      if (!fs::exists(candidate, exists_ec) && !exists_ec) {
+        target = candidate;
+        break;
+      }
+    }
+  } else if (ec) {
+    if (error) *error = "cannot inspect " + target.string() + ": " + ec.message();
+    return false;
+  }
+  fs::rename(path, target, ec);
+  if (ec) {
+    if (error) *error = "cannot move " + path.string() + " to " + target.string() + ": " + ec.message();
+    return false;
+  }
+  larecomp::online::durable_detail::SyncDirectory(path);
+  return true;
+}
+
 }  // namespace
 
 Store::Store(fs::path dir) : dir_(std::move(dir)), awards_(dir_) {
@@ -183,16 +244,22 @@ bool Store::ReadFile(uint32_t id, std::vector<uint8_t>& data) {
 }
 
 bool Store::RemoveUnreferencedFiles(std::string* error) {
+  // With no records loaded (a missing or empty database), keep every ride file
+  // where it is: a restore can bring the index back without matching files lost.
+  if (records_.empty()) return true;
   std::set<uint32_t> active;
   for (const auto& r : records_)
     for (uint32_t i = 0; i < r.file_count && i < kMaxFiles; ++i) active.insert(r.file_ids[i]);
 
   std::error_code ec;
-  const bool have_backup = fs::exists(dir_ / "rmr.db.bak", ec);
+  const fs::path backup_db = dir_ / "rmr.db.bak";
+  const bool have_backup = fs::exists(backup_db, ec);
   if (ec) {
     if (error) *error = "cannot inspect ride backup: " + ec.message();
     return false;
   }
+  std::set<uint32_t> backup_ids;
+  const bool backup_valid = have_backup && ReadDbReferencedFiles(backup_db, &backup_ids);
   fs::directory_iterator it(dir_ / "files", ec), end;
   while (!ec && it != end) {
     const fs::path path = it->path();
@@ -205,9 +272,14 @@ bool Store::RemoveUnreferencedFiles(std::string* error) {
         fs::path backup = path; backup += ".bak";
         const bool archived = have_backup && fs::exists(backup, ec);
         if (ec) break;
-        if (!have_backup || archived) fs::remove(path, ec);
-        else fs::rename(path, backup, ec);
-        if (ec) break;
+        if (backup_valid && backup_ids.count(id) && !archived) {
+          // Keep the file the database backup still references for a restore.
+          fs::rename(path, backup, ec);
+          if (!ec) larecomp::online::durable_detail::SyncDirectory(path);
+          if (ec) break;
+        } else if (!MoveOrphanAside(dir_ / "files.orphan", path, error)) {
+          return false;
+        }
       }
     }
     it.increment(ec);
@@ -216,7 +288,7 @@ bool Store::RemoveUnreferencedFiles(std::string* error) {
     if (error) *error = "cannot clean unreferenced ride files: " + ec.message();
     return false;
   }
-  if (have_backup) PruneArchivedFiles();
+  if (backup_valid) PruneArchivedFiles();
   return true;
 }
 
@@ -236,34 +308,12 @@ void Store::ArchiveFiles(const Record& r) {
 // A database backup can reference the files of the previous ride. Keep those
 // files until a later database backup no longer references them.
 void Store::PruneArchivedFiles() {
-  std::vector<uint8_t> bytes;
-  if (!ReadAll(dir_ / "rmr.db.bak", bytes)) return;
-  Reader rd(bytes.data(), bytes.size());
-  uint32_t magic, version, next_record, next_file, count;
-  if (!rd.U32(magic) || magic != kDbMagic || !rd.U32(version) || version != kDbVersion ||
-      !rd.U32(next_record) || !rd.U32(next_file) || !rd.U32(count)) return;
   std::set<uint32_t> keep;
+  if (!ReadDbReferencedFiles(dir_ / "rmr.db.bak", &keep)) return;
   auto keep_files = [&](const Record& r) {
     for (uint32_t i = 0; i < r.file_count && i < kMaxFiles; ++i) keep.insert(r.file_ids[i]);
   };
   for (const auto& r : records_) keep_files(r);
-  for (uint32_t i = 0; i < count; ++i) {
-    Record r;
-    if (!ReadRecord(rd, r)) return;
-    keep_files(r);
-  }
-  uint32_t rated = 0;
-  if (!rd.U32(rated)) return;
-  for (uint32_t i = 0; i < rated; ++i) {
-    uint32_t id, count_raters;
-    if (!rd.U32(id) || !rd.U32(count_raters)) return;
-    for (uint32_t j = 0; j < count_raters; ++j) {
-      uint64_t owner;
-      uint8_t rating;
-      if (!rd.U64(owner) || !rd.U8(rating)) return;
-    }
-  }
-  if (!rd.AtEnd()) return;
   std::error_code ec;
   fs::directory_iterator it(dir_ / "files", ec), end;
   while (!ec && it != end) {

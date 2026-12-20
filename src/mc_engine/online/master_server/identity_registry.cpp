@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cerrno>
+#include <charconv>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -59,7 +60,121 @@ std::vector<std::string> SplitTabs(const std::string& line) {
     return out;
 }
 
+bool ParseInt64(const std::string& text, int64_t* out) {
+    if (text.empty()) return false;
+    int64_t value = 0;
+    const char* first = text.data();
+    const char* last = first + text.size();
+    const auto result = std::from_chars(first, last, value);
+    if (result.ec != std::errc{} || result.ptr != last) return false;
+    *out = value;
+    return true;
+}
+
+bool IsHexOfSize(const std::string& text, size_t bytes) {
+    if (text.size() != bytes * 2) return false;
+    uint8_t scratch[32];
+    if (bytes > sizeof(scratch)) return false;
+    return FromHex(text, scratch, bytes);
+}
+
 }  // namespace
+
+bool Registry::ParseDbText(const std::string& text, std::map<std::string, Record>* records,
+                           std::string* why) {
+    records->clear();
+    size_t pos = 0;
+    int line_number = 0;
+    bool header_seen = false;
+    while (pos < text.size()) {
+        const size_t newline = text.find('\n', pos);
+        const size_t end = newline == std::string::npos ? text.size() : newline;
+        std::string line = text.substr(pos, end - pos);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        ++line_number;
+        if (!header_seen) {
+            if (line != kDbHeader) {
+                if (why) *why = "line " + std::to_string(line_number) + ": missing or unknown registry header";
+                return false;
+            }
+            header_seen = true;
+        } else {
+            // norm, display, pub, created, last_seen, recovery_hash, pending_pub, pending_until
+            const auto c = SplitTabs(line);
+            if (c.size() != 8) {
+                if (why) *why = "line " + std::to_string(line_number) + ": expected 8 tab-separated fields";
+                return false;
+            }
+            Record r;
+            if (c[0].empty() || !ValidNick(c[0]) || NormalizeNick(c[0]) != c[0]) {
+                if (why) *why = "line " + std::to_string(line_number) + ": invalid normalized nick";
+                return false;
+            }
+            r.display = CleanStoredDisplay(c[1]);
+            if (!ValidNick(r.display)) {
+                if (why) *why = "line " + std::to_string(line_number) + ": invalid display nick";
+                return false;
+            }
+            if (!FromHex(c[2], r.pub, 32)) {
+                if (why) *why = "line " + std::to_string(line_number) + ": invalid public key";
+                return false;
+            }
+            if (!ParseInt64(c[3], &r.created) || !ParseInt64(c[4], &r.last_seen)) {
+                if (why) *why = "line " + std::to_string(line_number) + ": invalid timestamp";
+                return false;
+            }
+            if (!IsHexOfSize(c[5], 32)) {
+                if (why) *why = "line " + std::to_string(line_number) + ": invalid recovery hash";
+                return false;
+            }
+            r.recovery_hash = c[5];
+            if (!c[6].empty() && !FromHex(c[6], r.pending_pub, 32)) {
+                if (why) *why = "line " + std::to_string(line_number) + ": invalid pending public key";
+                return false;
+            }
+            if (!ParseInt64(c[7], &r.pending_until)) {
+                if (why) *why = "line " + std::to_string(line_number) + ": invalid pending time";
+                return false;
+            }
+            if (!records->emplace(c[0], std::move(r)).second) {
+                if (why) *why = "line " + std::to_string(line_number) + ": duplicate nick";
+                return false;
+            }
+        }
+        if (newline == std::string::npos) break;
+        pos = newline + 1;
+    }
+    if (!header_seen) {
+        if (why) *why = "empty file (missing registry header)";
+        return false;
+    }
+    return true;
+}
+
+bool Registry::ReadDbFile(const std::filesystem::path& path, std::string* bytes,
+                          std::map<std::string, Record>* records, std::string* why) {
+    bytes->clear();
+    records->clear();
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        if (why) *why = "cannot open " + path.string();
+        return false;
+    }
+    in.seekg(0, std::ios::end);
+    const std::streamoff size = in.tellg();
+    if (size < 0) {
+        if (why) *why = "cannot read " + path.string();
+        return false;
+    }
+    in.seekg(0, std::ios::beg);
+    bytes->resize(static_cast<size_t>(size));
+    if (size > 0) in.read(bytes->data(), size);
+    if (!in) {
+        if (why) *why = "cannot read " + path.string();
+        return false;
+    }
+    return ParseDbText(*bytes, records, why);
+}
 
 bool Registry::Open(const RegistryConfig& config, std::string* error) {
     std::lock_guard<std::mutex> lk(mtx_);
@@ -148,25 +263,66 @@ bool Registry::Open(const RegistryConfig& config, std::string* error) {
     crypto_wipe(seed, sizeof(seed));
 
     db_.clear();
-    std::ifstream in(config_.dir + kDbFile);
-    std::string line;
-    while (in && std::getline(in, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line.empty() || line[0] == '#') continue;
-        // norm, display, pub, created, last_seen, recovery_hash, pending_pub, pending_until
-        const auto c = SplitTabs(line);
-        if (c.size() != 8) continue;
-        Record r;
-        r.display = CleanStoredDisplay(c[1]);
-        if (!FromHex(c[2], r.pub, 32)) continue;
-        r.created = std::atoll(c[3].c_str());
-        r.last_seen = std::atoll(c[4].c_str());
-        r.recovery_hash = c[5];
-        if (!c[6].empty() && !FromHex(c[6], r.pending_pub, 32)) continue;
-        r.pending_until = std::atoll(c[7].c_str());
-        db_[c[0]] = r;
+    const std::filesystem::path path = config_.dir + kDbFile;
+    const std::filesystem::path backup = path.string() + ".bak";
+    std::error_code ec;
+    const bool primary_exists = std::filesystem::exists(path, ec);
+    if (ec) {
+        if (error) *error = "cannot inspect " + path.string();
+        return false;
     }
-    return true;
+    const bool backup_exists = std::filesystem::exists(backup, ec);
+    if (ec) {
+        if (error) *error = "cannot inspect " + backup.string();
+        return false;
+    }
+    // A fresh installation has neither file; it starts with an empty registry.
+    if (!primary_exists && !backup_exists) return true;
+
+    auto refuse = [&](const std::string& why) {
+        db_.clear();
+        if (error) *error = why;
+        return false;
+    };
+    auto restore = [&](const std::string& bytes, const std::string& why,
+                       std::map<std::string, Record>&& records) {
+        // Restore the good copy without rotating the damaged primary over the backup.
+        if (!larecomp::online::DurableWrite(path, bytes, false, false)) {
+            return refuse("cannot restore " + path.string() + " from " + backup.string() + " (" + why + ")");
+        }
+        std::printf("identity: restored %s from %s\n", path.string().c_str(), backup.string().c_str());
+        db_ = std::move(records);
+        return true;
+    };
+
+    if (primary_exists) {
+        std::string primary_bytes, primary_why;
+        std::map<std::string, Record> records;
+        if (ReadDbFile(path, &primary_bytes, &records, &primary_why)) {
+            db_ = std::move(records);
+            return true;
+        }
+        if (!backup_exists) {
+            return refuse(path.string() + " is damaged (" + primary_why + ") and " + backup.string() +
+                          " does not exist; refusing to start");
+        }
+        std::string backup_bytes, backup_why;
+        std::map<std::string, Record> backup_records;
+        if (!ReadDbFile(backup, &backup_bytes, &backup_records, &backup_why)) {
+            return refuse(path.string() + " is damaged (" + primary_why + ") and " + backup.string() +
+                          " cannot be used (" + backup_why + "); refusing to start");
+        }
+        return restore(backup_bytes, primary_why, std::move(backup_records));
+    }
+
+    // Primary is missing but a backup exists: restore from it rather than start empty.
+    std::string backup_bytes, backup_why;
+    std::map<std::string, Record> backup_records;
+    if (!ReadDbFile(backup, &backup_bytes, &backup_records, &backup_why)) {
+        return refuse(path.string() + " is missing and " + backup.string() + " cannot be used (" +
+                      backup_why + "); refusing to start");
+    }
+    return restore(backup_bytes, "primary missing", std::move(backup_records));
 }
 
 size_t Registry::size() const {
