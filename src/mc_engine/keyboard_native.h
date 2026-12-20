@@ -122,6 +122,9 @@ mcla::gpu::gbuffer::MenuState CurrentMenuState();
 // The button goes in through the game's own menu mapper (EnsureNavKeys binds an always-live entry per button), so it is exactly the pad button's press. Two calls before the same
 // poll are one press, and presses in consecutive polls merge into one held press: leave a poll between them (menu_mouse_core.h PressPacer). Any thread.
 void PressMenuKey(larecomp::kbm::MenuKey key);
+// A camera gesture's released click, routed through the player's mouse bindings.
+bool MouseMenuBound(int id);
+void PressCameraMouseBinding(int id);
 // Release the input that opened a key-capture prompt before it takes events.
 void ReleaseKeysForCapture();
 // A recognized host key is usable only if the game has a scancode for it.

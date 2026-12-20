@@ -18,6 +18,13 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual(between('a{first}b{second}', 'a{', '}'), 'a{first')
         with self.assertRaises(ValueError):
             between('a{first}', 'missing', '}')
+
+    def test_photo_wheel_precedes_menu_input(self):
+        root = Path(__file__).resolve().parents[1]
+        path = Path(os.environ.get('MOUSE_MENU_SOURCE', root / 'src/mc_engine/input/menu_mouse.cpp'))
+        tick = path.read_text(encoding='utf-8').split('void Tick(uint8_t* b) {', 1)[1]
+        self.assertLess(tick.index('ProcessPhotoWheel(clicks, NowMs(), photo_zoom)'),
+                        tick.index('AddMenuInput(s, click_context, clicks)'))
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument('--source', type=Path, required=True)
@@ -60,7 +67,9 @@ def main(argv=None):
     add = between(source, 'void AddMenuInput(', '\n}\n') + '\n}\n'
     take = between(source, 'bool TakeMenuInput(', '\n}\n') + '\n}\n'
     tick_body = source[source.index('void Tick(uint8_t* b) {'):]
+    direct_clicks = between(tick_body, '    if ((camera_view || !setting)', '    g_wants_pointer.store')
     photo_gate_line = next(line for line in tick_body.splitlines() if 'const bool photo_zoom = PhotoZoomEnabled(' in line)
+    photo_owned_line = next(line for line in tick_body.splitlines() if 'g_photo_wheel_owned.store(PhotoZoomEnabled(' in line)
     photo_process_line = next(line for line in tick_body.splitlines() if 'ProcessPhotoWheel(clicks, NowMs(), photo_zoom)' in line)
     ingest_line = between(tick_body, '        s.menu_hint = 0;\n        return;\n    }\n', '    const bool dump =').split('\n', 3)[3]
     dequeue_line = next(line for line in tick_body.splitlines() if 'TakeMenuInput(s,' in line)
@@ -68,7 +77,7 @@ def main(argv=None):
     wheel_step_line = next(line for line in tick_body.splitlines() if 'mm::DispatchWheelStep(' in line)
     pending_line = next(line for line in tick_body.splitlines() if 's.pending = mm::StartPending(' in line)
     work_line = next(line for line in tick_body.splitlines() if 'const bool work =' in line)
-    clear_line = between(tick_body, '    if (!setting || !menu_up || over_overlay) {\n', '        s.reported_obj = 0;').split('\n', 1)[1]
+    clear_line = between(tick_body, '    if (!setting || !menu_up || over_overlay || !focused) {\n', '        s.reported_obj = 0;').split('\n', 1)[1]
     resolved_guard = between(tick_body, '    ReadMenu(b, view);\n', '    const mm::HudRect hud =').split('\n', 1)[1]
     harness = r'''
 #include <atomic>
@@ -114,12 +123,16 @@ uint32_t FindState(const uint8_t*, uint32_t machine, std::string_view name) {
 static uint32_t top = 0, list = 300, ui_menu = 400, list_seq = 1, ui_seq = 2;
 static uint64_t captured_context = 0;
 static bool captured_changed = false;
+static bool bound_mouse[3] = {};
+static uint64_t injected_mouse = 0;
 namespace larecomp::keyboard {
 bool GameEntered() { return true; }
 bool MenuScreenUp() { return menu_up; }
 bool PhoneScreenUp() { return phone_up; }
 mcla::gpu::gbuffer::MenuState CurrentMenuState() { return screen; }
 void CurrentMovieName(char* out, size_t n) { std::snprintf(out, n, "%s", movie); }
+bool MouseMenuBound(int id) { return bound_mouse[id]; }
+void PressCameraMouseBinding(int id) { injected_mouse |= uint64_t(1) << id; }
 }
 bool MapMouseWantsPointer() { return map_up; }
 bool PhotoSnapShotInFront(const uint8_t*) { return snapshot_up; }
@@ -144,6 +157,7 @@ mm::ClickPlaces g_places;
 mm::ButtonGestures g_gestures;
 mm::PhotoWheelZoom g_photo_wheel;
 std::atomic<int> g_photo_zoom{0};
+std::atomic<bool> g_photo_wheel_owned{false};
 std::atomic<bool> g_photo_context{false};
 std::atomic<bool> g_garage_camera{false};
 std::atomic<uint64_t> g_garage_menu_context{0};
@@ -209,7 +223,7 @@ bool TestWork(bool menu_changed = false) {
 }
 void TestMenuGone() { auto& s = g_state;
 ''' + clear_line + '\n}\n'
-    dispatch_seam = '\nbool TestDispatch(uint64_t click_context, mm::ButtonGestures::Event* output) {\n    auto& s = g_state; mm::ButtonGestures::Event click_event{};\n' + dequeue_line + '\n' + dispatch_line + '''
+    dispatch_seam = '\nbool TestDispatch(uint64_t click_context, mm::ButtonGestures::Event* output, bool right_bound = false) {\n    auto& s = g_state; mm::ButtonGestures::Event click_event{};\n' + dequeue_line + '\n' + dispatch_line + '''
         *output = click_event; return true;
     }
     return false;
@@ -227,8 +241,9 @@ void TestWheelStep() { auto& s = g_state;
 void TestPhotoTick(uint8_t* b, mm::ButtonGestures::Clicks& clicks, bool focused, bool over_overlay, bool kbm_active) {
     struct UI { bool focused; bool IsFocused() const { return focused; } } value{focused};
     auto* ui = &value;
-''' + photo_gate_line + '\n' + photo_process_line + '\n}\n'
-    camera_feed_test = '\nlarecomp::kbm::KeySnapshot TestCameraFeed(larecomp::kbm::KeySnapshot keys) {\n    uint8_t dummy = 0; uint8_t* b = &dummy;\n' + camera_feed + '    return keys;\n}\n'
+''' + photo_gate_line + '\n' + photo_owned_line + '\n' + photo_process_line + '\n}\n'
+    camera_feed_test = '\nlarecomp::kbm::KeySnapshot TestCameraFeed(larecomp::kbm::KeySnapshot keys, uint64_t camera_clicks = 0) {\n    uint8_t dummy = 0; uint8_t* b = &dummy; bool overlay = false;\n' + camera_feed + '    return keys;\n}\n'
+    direct_test = '\nvoid TestDirectClicks(mm::ButtonGestures::Clicks& clicks, bool camera_view, bool setting, bool menu_up) {\n    bool focused = true, over_overlay = false;\n' + direct_clicks + '\n}\n'
     checks = r'''
 int main() {
     int failed = 0;
@@ -279,6 +294,10 @@ int main() {
     check(g_photo_zoom == -1 && wheel_events.events.empty(), "tick routes photo wheel to zoom");
     TestPhotoTick(&dummy, wheel_events, false, false, true);
     check(g_photo_zoom == 0, "tick cancels photo zoom on focus loss");
+    TestPhotoTick(&dummy, wheel_events, true, false, false);
+    check(g_photo_wheel_owned && g_photo_zoom == 0, "first wheel after pad ownership is reserved for the camera");
+    TestPhotoTick(&dummy, wheel_events, false, false, false);
+    check(!g_photo_wheel_owned, "wheel binding is released on focus loss");
     MenuMouseTick(&dummy);
     auto photo_context = MenuGestureContext();
     check(photo_context != 0, "photo camera accepts a drag without a menu movie");
@@ -358,6 +377,23 @@ int main() {
     check(TestCameraFeed(physical).Test(1) && TestCameraFeed(physical).Test(2), "new road presses keep mouse bindings");
     g_menu_state = mcla::gpu::gbuffer::MenuState::kPhoto;
     check(!TestCameraFeed(physical).Test(1) && !TestCameraFeed(physical).Test(2), "photo drag does not fire remapped buttons");
+    g_photo_context = true; movie = ""; menu_up = false;
+    const auto photo_click_context = MenuGestureContext();
+    rex::InputEvent photo_button{rex::InputEvent::Type::kButtonDown};
+    photo_button.button = rex::MouseButton::kRight; photo_button.x = 10; photo_button.y = 10;
+    OnInput(photo_button); photo_button.type = rex::InputEvent::Type::kButtonUp; OnInput(photo_button);
+    auto photo_click = g_gestures.Consume(photo_click_context);
+    bound_mouse[2] = true; injected_mouse = 0;
+    TestDirectClicks(photo_click, true, true, false);
+    check(injected_mouse == (uint64_t(1) << 2) && photo_click.events.empty(), "photo click delivers its binding instead of Back");
+    check(TestCameraFeed({}, injected_mouse).Test(2), "released photo click reaches the game key table");
+    photo_button.type = rex::InputEvent::Type::kButtonDown; OnInput(photo_button);
+    rex::InputEvent photo_motion{rex::InputEvent::Type::kMotion}; photo_motion.x = 20; photo_motion.y = 10;
+    OnInput(photo_motion); photo_button.type = rex::InputEvent::Type::kButtonUp; OnInput(photo_button);
+    auto photo_drag = g_gestures.Consume(photo_click_context); injected_mouse = 0;
+    TestDirectClicks(photo_drag, true, true, false);
+    check(injected_mouse == 0, "a photo drag never sends the bound click");
+    bound_mouse[2] = false;
     snapshot_up = true; g_menu_state = mcla::gpu::gbuffer::MenuState::kPause;
     g_screen_menu = true; g_ui_movie_name = "PHOTOALBUMMOVIE";
     check(!TestCameraFeed(physical).Test(1) && !TestCameraFeed(physical).Test(2), "active snapshot reserves mouse buttons when the photo byte is zero");
@@ -514,7 +550,7 @@ int main() {
     args.out.mkdir(parents=True, exist_ok=True)
     test = args.out / 'menu_mouse_wiring.cpp'
     exe = args.out / 'menu_mouse_wiring.exe'
-    test.write_text(harness + spin_state + photo_wheel + photo_gate + transition_gate + garage_camera + dragging + capture_focus + wheel_owns + photo_output + context + continue_garage + hint + button_of + on_input + publish + publish_seam + reader + reset + guard_seam + add + take + tick + menu_tick + tick_seams + dispatch_seam + feed_test + photo_tick + camera_feed_test + checks, encoding='utf-8', newline='\n')
+    test.write_text(harness + spin_state + photo_wheel + photo_gate + transition_gate + garage_camera + dragging + capture_focus + wheel_owns + photo_output + context + continue_garage + hint + button_of + on_input + publish + publish_seam + reader + reset + guard_seam + add + take + tick + menu_tick + tick_seams + dispatch_seam + feed_test + photo_tick + camera_feed_test + direct_test + checks, encoding='utf-8', newline='\n')
     if args.compiler.name.lower() in ('cl.exe', 'clang-cl.exe'):
         command = [str(args.compiler), '/nologo', '/std:c++20', '/EHsc', '/I' + str(args.include), str(test), '/Fe:' + str(exe)]
     else:
