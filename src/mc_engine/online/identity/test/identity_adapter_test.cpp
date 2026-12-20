@@ -478,6 +478,7 @@ std::string RivalCall(uint16_t port, const std::string& op, const std::string& n
     uint8_t sig[64];
     idn::Sign(sig, kp, idn::RequestMessage(op, nick, pub, now, salt, op == "recover" ? idn::CanonicalCode(code) : ""));
     std::string body = "op=" + op + "\nnick=" + nick + "\npubkey=" + pub + "\ntime=" + std::to_string(now) + "\nsalt=" + salt + "\nsig=" + idn::ToHex(sig, 64) + "\n";
+    if (op == "recover") body += "code=" + code + "\n";
     const auto r = rmr::net::Post("127.0.0.1", port, idn::kMasterPath, std::vector<uint8_t>(body.begin(), body.end()), 2000, 4000);
     return std::string(r.body.begin(), r.body.end());
 }
@@ -524,6 +525,17 @@ void Client(const fs::path& tmp) {
     }
 
     // Recover with a wrong code, then the right one.
+    {
+        const fs::path blocked = tmp / "master" / "identity_db.txt.tmp";
+        Check(fs::create_directory(blocked), "block the master save for the recover check");
+        idn::RequestRecover(rival_code);
+        Check(WaitFor([] { return LogHas("recover \"Tester\": storage_error"); }, 15000),
+              "the failed recover save is answered storage_error");
+        CheckEq(idn::TransferFailureDetail("recovery", "storage_error"),
+                "The nick server could not save right now. Try again later.",
+                "a failed recover save shows the plain sentence");
+        fs::remove(blocked);
+    }
     idn::RequestRecover("ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ");
     Check(WaitFor([] { return LogHas("recover \"Tester\": bad_code"); }, 15000), "a wrong recovery code is answered bad_code");
     idn::RequestRecover(rival_code);
@@ -552,6 +564,22 @@ void Client(const fs::path& tmp) {
     // Cancel with nothing to cancel.
     idn::RequestCancelTransfer();
     Check(WaitFor([] { return LogHas("cancel transfer of \"Tester\": nothing_pending"); }, 15000), "cancel with nothing pending is answered nothing_pending");
+    {
+        const std::string code = idn::PendingRecoveryCode();
+        Check(CodeShape(code), "the current recovery code is known for the cancel failure check");
+        std::map<std::string, std::string> pending;
+        idn::ParseFields(RivalCall(master.port(), "recover", "Tester", rival, code), pending);
+        CheckEq(pending["status"], "pending", "the rival starts a transfer to be cancelled");
+        const fs::path blocked = tmp / "master" / "identity_db.txt.tmp";
+        Check(fs::create_directory(blocked), "block the master save for the cancel check");
+        idn::RequestCancelTransfer();
+        Check(WaitFor([] { return LogHas("cancel transfer of \"Tester\": storage_error"); }, 15000),
+              "the cancel failure logs the raw storage_error");
+        CheckEq(idn::TransferFailureDetail("cancel", "storage_error"),
+                "The nick server could not save right now. Try again later.",
+                "a failed cancel save shows the plain sentence");
+        fs::remove(blocked);
+    }
 
     // A relay that does not answer; then online off.
     larecomp::cvar::SetFlagByName("mcla_online_server", mute.Address());

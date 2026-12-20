@@ -25,6 +25,11 @@
 
 namespace larecomp::identity {
 
+std::string TransferFailureDetail(const std::string& action, const std::string& status) {
+  if (status == "storage_error") return "The nick server could not save right now. Try again later.";
+  return action + " failed: " + (status.empty() ? std::string("no answer") : status);
+}
+
 namespace {
 
 using Clock = std::chrono::steady_clock;
@@ -115,7 +120,7 @@ void HandleRequests(Status& s) {
         } else if (st == "already_yours") {
             s.detail = "this nick is already yours";
         } else {
-            s.detail = "recovery failed: " + (st.empty() ? std::string("no answer") : st);
+            s.detail = TransferFailureDetail("recovery", st);
         }
         LARECOMP_APP_INFO("[identity] recover \"{}\": {}", Nick(), st);
     }
@@ -127,7 +132,7 @@ void HandleRequests(Status& s) {
             if (f.count("recovery") && PlausibleRecoveryCode(f.at("recovery"))) SetPendingRecoveryCode(f.at("recovery"));
             s.detail = "transfer cancelled; you have a new recovery code";
         } else {
-            s.detail = "cancel failed: " + (st.empty() ? std::string("no answer") : st);
+            s.detail = TransferFailureDetail("cancel", st);
         }
         LARECOMP_APP_INFO("[identity] cancel transfer of \"{}\": {}", Nick(), st);
     }
@@ -198,8 +203,13 @@ void Worker() {
         const bool changed = fresh.check != s.check || fresh.detail != s.detail;
         s = fresh;
         Publish(s);
-        if (changed)
-            LARECOMP_APP_INFO("[identity] {} ({})", s.detail, s.relay);
+        if (changed) {
+            if (s.master_status.empty() || s.master_status == "ok")
+                LARECOMP_APP_INFO("[identity] {} ({})", s.detail, s.relay);
+            else
+                LARECOMP_APP_INFO("[identity] {} ({}, master status {})", s.detail, s.relay,
+                                  s.master_status);
+        }
     }
 }
 

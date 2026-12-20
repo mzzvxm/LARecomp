@@ -101,6 +101,7 @@ public:
     std::unordered_map<std::string, std::pair<int64_t, int>> register_ip_rate_;
     std::unordered_map<std::string, std::pair<int64_t, int>> register_day_rate_;
     int64_t global_cap_logged_window_ = 0;
+    friend struct RegistryLimitsProbe;
 };
 
 }  // namespace larecomp::identity
