@@ -224,29 +224,61 @@ void TestGarageOrbitAimsAtTheMiddle() {
   }
 }
 
-// Dragging down lowers the camera to the floor margin and stops there; it never goes below the floor, and the middle stays on the axis.
+void TestGarageStep() {
+  GarageOrbit g; const V3 pivot{0.0f, 0.645f, 0.0f}, cam{0.0f, 1.7f, -9.8f};
+  CHECK(LatchGarageOrbit(g, pivot, 0.0f, cam));
+  const V3 arm = Sub(cam, pivot);
+  CHECK(Near(g.radius, Len(arm), 1e-5f) && Near(g.base_elevation, Elevation(arm), 1e-6f));
+  CHECK(Near(GaragePose(g).pos.z, cam.z, 1e-4f) && Near(GaragePose(g).pos.y, cam.y, 1e-4f));
+  const float yaw0 = g.yaw, elev0 = g.elevation;
+  for (uint8_t b : {uint8_t(123), uint8_t(127), uint8_t(128), uint8_t(132)}) {
+    StepGarageOrbit(g, b, b, 1.0f / 60.0f); CHECK(g.yaw == yaw0 && g.elevation == elev0);
+  }
+  StepGarageOrbit(g, 255, 127, 1.0f / 60.0f); CHECK(g.yaw > yaw0);
+  g.yaw = 0.0f; StepGarageOrbit(g, 0, 127, 1.0f / 60.0f); CHECK(g.yaw < 0.0f);
+  CHECK(LatchGarageOrbit(g, pivot, 0.0f, cam));
+  for (int i = 0; i < 240; ++i) StepGarageOrbit(g, 127, 255, 1.0f / 60.0f);
+  CHECK(Near(g.elevation, g.base_elevation, 1e-5f));
+  for (int i = 0; i < 240; ++i) StepGarageOrbit(g, 127, 0, 1.0f / 60.0f);
+  CHECK(Near(g.elevation, 0.773f, 1e-5f));
+  GarageOrbit h;
+  CHECK(LatchGarageOrbit(h, {5.0f, 1.2f, -3.0f}, -1.0f, {9.0f, 2.5f, 1.0f}));
+  CHECK(h.yaw == 0.0f && Near(h.elevation, h.base_elevation, 1e-6f) &&
+        Near(h.radius, Len(Sub({9.0f, 2.5f, 1.0f}, {5.0f, 1.2f, -3.0f})), 1e-5f));
+  GarageOrbit low;
+  CHECK(LatchGarageOrbit(low, pivot, 0.0f, {0.0f, 0.05f, -6.4f}));
+  for (int i = 0; i < 240; ++i) StepGarageOrbit(low, 127, 255, 1.0f / 60.0f);
+  CHECK(Near(GaragePose(low).pos.y, 0.15f, 1e-3f));
+}
+
 void TestGarageFloorClamp() {
+  GarageOrbit g;
   const V3 pivot{0.0f, 0.645f, 0.0f};
   const float floor = 0.0f;
-  const float radius = 6.4f;
-  const float min_elev = FloorElevation(pivot, radius, floor, 0.15f);
-  float elevation = 0.004f;
+  CHECK(LatchGarageOrbit(g, pivot, floor, {0.0f, 0.645f + 6.4f * std::sin(0.004f), -6.4f * std::cos(0.004f)}));
   for (int i = 0; i < 400; ++i) {
-    elevation = std::clamp(elevation - 1.0f * 3.66f * (1.0f / 60.0f), min_elev, 1.25f);
-    const AimedPose pose = AimedOrbit(pivot, radius, 0.0f, elevation);
+    StepGarageOrbit(g, 127, 255, 1.0f / 60.0f);
+    const AimedPose pose = GaragePose(g);
     CHECK(pose.pos.y >= floor + 0.15f - 1.0e-4f);
-    CHECK(Near(Len(Sub(pivot, pose.pos)), radius, 1.0e-3f));
+    CHECK(Near(Len(Sub(pivot, pose.pos)), g.radius, 1.0e-3f));
     const V3 delta = Sub(pivot, pose.pos);
     CHECK(std::fabs(Dot(delta, pose.right)) < 1.0e-3f && std::fabs(Dot(delta, pose.up)) < 1.0e-3f);
   }
-  CHECK(Near(elevation, min_elev, 1.0e-5f));
-  const AimedPose bottom = AimedOrbit(pivot, radius, 0.0f, elevation);
-  CHECK(Near(bottom.pos.y, floor + 0.15f, 1.0e-3f));
-  // a half turn at the bottom stays centred and above the floor
-  const AimedPose half = AimedOrbit(pivot, radius, kPi, elevation);
-  CHECK(Near(half.pos.y, floor + 0.15f, 1.0e-3f));
+  CHECK(Near(g.elevation, g.base_elevation, 1.0e-5f));
+  const AimedPose bottom = GaragePose(g);
+  const AimedPose half = AimedOrbit(pivot, g.radius, g.base_angle + kPi, g.elevation);
+  CHECK(half.pos.y >= floor + 0.15f - 1.0e-4f);
   CHECK(std::fabs(Dot(Sub(pivot, half.pos), half.right)) < 1.0e-3f);
   CHECK(std::fabs(Dot(Sub(pivot, half.pos), half.up)) < 1.0e-3f);
+}
+
+void TestLegacyGate() {
+  BoomLegacyGate gate;
+  gate.BoomFrame(); CHECK(!gate.MatrixMayApply());  // active boom frame, zero mouse angle too
+  CHECK(gate.MatrixMayApply());
+  gate.BoomFrame(); gate.BoomFrame();
+  CHECK(!gate.MatrixMayApply());
+  CHECK(gate.MatrixMayApply());
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------
@@ -331,7 +363,9 @@ int main(int argc, char** argv) {
   TestDrivingSteadyLook();
   TestOldCentreMissed();
   TestGarageOrbitAimsAtTheMiddle();
+  TestGarageStep();
   TestGarageFloorClamp();
+  TestLegacyGate();
   for (int i = 1; i < argc; ++i) {
     const int r = Replay(argv[i]);
     if (r != 0) return r;

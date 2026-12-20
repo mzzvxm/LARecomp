@@ -113,9 +113,8 @@ class CameraSettings final : public rex::SettingOwner {
     "it holds something sane, so a camera that keeps a real distance there is "
     "followed rather than overridden.", rex::Range{1.0, 200.0}, rex::kDebugOnly);
 
-  REX_SETTING(f64, cam_freelook_pitch_limit, 0.7, "How much tilt the mouse may accumulate, in radians. This caps the input, "
-    "not the result -- where the camera ends up is decided by the two "
-    "elevation limits below, which are what keep it out of the ground.", rex::Range{0.05, 1.5}, rex::kDebugOnly);
+  REX_SETTING(f64, cam_freelook_pitch_limit, 0.7, "How much tilt the mouse may accumulate, in radians. This caps our own "
+    "angle; the boom path uses the pad's lift and its own lookaround limits.", rex::Range{0.05, 1.5}, rex::kDebugOnly);
 
   // The shipped camera recentres itself: LookaroundDelayTime then
   // LookaroundDecayRate. Not reproducing that was the difference between a free
@@ -140,8 +139,7 @@ class CameraSettings final : public rex::SettingOwner {
     "hold on its own and is kept only so the two can be tried together.", rex::kDebugOnly);
 
   REX_SETTING(f64, cam_freelook_yaw_limit, 3.14159, "How far the view may turn left or right, in radians. Pi is all the way "
-    "round. This is the cap on our own angle, not the game's -- the game's own "
-    "limits are what this feature overwrites.", rex::Range{0.1, 3.15}, rex::kDebugOnly);
+    "round. This caps our own angle; the boom path also uses the game's own lookaround limits.", rex::Range{0.1, 3.15}, rex::kDebugOnly);
 
   // ── Driving the camera object the probe found ──────────────────────────
   //
