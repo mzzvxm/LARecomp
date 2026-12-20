@@ -1130,6 +1130,7 @@
 {"vinyl_auto_readback", "MCLA/Garage"},
 {"vinyl_layers_per_frame", "MCLA/Garage"},
 {"vinyl_shape_prefetch", "MCLA/Garage"},
+{"vinyl_trace", "MCLA/Garage"},
 {"vsync_fast_poll", "MCLA/Performance"},
 {"warp_spot", "MCLA/World"},
 {"warp_transition_fix", "MCLA/Patches"},
