@@ -29,6 +29,11 @@
 //   --transfer-hold-hours N  how long a recovery code waits before the nick
 //                            moves, while the owner can cancel (default 168)
 //   --expire-days N          a nick unused this long is free again (default 90)
+//   --registrations-per-ip-per-day N  new nicks per caller IP per day (default 10)
+//   --registrations-per-day N         global new-nick cap per day (default 1000)
+//   --requests-per-ip-per-minute N    registry requests per caller IP (default 120)
+//   --recover-per-ip-per-hour N       recovery attempts per caller IP (default 20)
+//   --recover-per-nick-per-hour N     recovery attempts per nick (default 5)
 //
 // Open UDP and TCP <port> inbound on the host's firewall.
 //
@@ -141,6 +146,16 @@ bool CleanHost(const char (&raw)[64], std::string& out) {
     if (!ok) return false;
     out += c;
   }
+  return true;
+}
+
+bool ParseLimit(const char* text, int* out) {
+  if (!text || !*text) return false;
+  char* end = nullptr;
+  errno = 0;
+  const long value = std::strtol(text, &end, 10);
+  if (errno != 0 || !end || *end != '\0' || value < 1 || value > 1000000) return false;
+  *out = static_cast<int>(value);
   return true;
 }
 
@@ -429,6 +444,41 @@ int main(int argc, char** argv) {
       id_config.transfer_hold_sec = int64_t(std::atof(argv[++i]) * 3600);
     } else if (arg == "--expire-days" && i + 1 < argc) {
       id_config.expire_sec = int64_t(std::atof(argv[++i]) * 86400);
+    } else if (arg == "--requests-per-ip-per-minute" || arg.rfind("--requests-per-ip-per-minute=", 0) == 0) {
+      const char* value = arg.find('=') != std::string::npos ? arg.c_str() + arg.find('=') + 1
+                                                              : (i + 1 < argc ? argv[++i] : nullptr);
+      if (!ParseLimit(value, &id_config.requests_per_ip_per_minute)) {
+        Log("invalid --requests-per-ip-per-minute");
+        return 2;
+      }
+    } else if (arg == "--recover-per-ip-per-hour" || arg.rfind("--recover-per-ip-per-hour=", 0) == 0) {
+      const char* value = arg.find('=') != std::string::npos ? arg.c_str() + arg.find('=') + 1
+                                                              : (i + 1 < argc ? argv[++i] : nullptr);
+      if (!ParseLimit(value, &id_config.recover_per_ip_per_hour)) {
+        Log("invalid --recover-per-ip-per-hour");
+        return 2;
+      }
+    } else if (arg == "--recover-per-nick-per-hour" || arg.rfind("--recover-per-nick-per-hour=", 0) == 0) {
+      const char* value = arg.find('=') != std::string::npos ? arg.c_str() + arg.find('=') + 1
+                                                              : (i + 1 < argc ? argv[++i] : nullptr);
+      if (!ParseLimit(value, &id_config.recover_per_nick_per_hour)) {
+        Log("invalid --recover-per-nick-per-hour");
+        return 2;
+      }
+    } else if (arg == "--registrations-per-ip-per-day" || arg.rfind("--registrations-per-ip-per-day=", 0) == 0) {
+      const char* value = arg.find('=') != std::string::npos ? arg.c_str() + arg.find('=') + 1
+                                                              : (i + 1 < argc ? argv[++i] : nullptr);
+      if (!ParseLimit(value, &id_config.registrations_per_ip_per_day)) {
+        Log("invalid --registrations-per-ip-per-day");
+        return 2;
+      }
+    } else if (arg == "--registrations-per-day" || arg.rfind("--registrations-per-day=", 0) == 0) {
+      const char* value = arg.find('=') != std::string::npos ? arg.c_str() + arg.find('=') + 1
+                                                              : (i + 1 < argc ? argv[++i] : nullptr);
+      if (!ParseLimit(value, &id_config.registrations_per_day)) {
+        Log("invalid --registrations-per-day");
+        return 2;
+      }
     } else if (arg == "--transfer-hold-sec" && i + 1 < argc) {  // tests
       id_config.transfer_hold_sec = std::atoll(argv[++i]);
     } else if (arg == "--expire-sec" && i + 1 < argc) {  // tests
@@ -446,7 +496,10 @@ int main(int argc, char** argv) {
       http_per_ip = static_cast<size_t>(n);
     } else {
       std::printf("usage: larecomp_master_server [--port %u] [--bind <ip>] [--data-dir <dir>] [--transfer-hold-hours 168] "
-                  "[--expire-days 90] [--http-per-ip 4] [--log-full-addresses]\n",
+                  "[--expire-days 90] [--http-per-ip 4] [--registrations-per-ip-per-day 10] "
+                  "[--registrations-per-day 1000] [--requests-per-ip-per-minute 120] "
+                  "[--recover-per-ip-per-hour 20] [--recover-per-nick-per-hour 5] "
+                  "[--log-full-addresses]\n",
                   unsigned(br::kMasterPort));
       std::printf("Client addresses are masked by default; --log-full-addresses enables full logging.\n");
       return (arg == "--help" || arg == "-h") ? 0 : 2;

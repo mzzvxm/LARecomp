@@ -22,7 +22,7 @@
 //   - that no document ever holds the key, the Rate My Ride token, a password or a recovery code (except the one
 //     `recovery show` was asked for);
 //   - every command against the real registry: claim, taken, recover, cancel, the hold and the move, rename, the limits
-//     (3 new nicks a day, recovery tries), a wrong clock, a master that is down, a relay that does not check nicks.
+//     (10 new nicks a day, recovery tries), a wrong clock, a master that is down, a relay that does not check nicks.
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -1376,23 +1376,23 @@ void TestNetwork(const fs::path& tmp) {
     // ---- the master's limit of new nicks, and a wrong clock ----
     {
         master.SetPeer("203.0.113.7");
-        std::vector<TestProfile> r5;
-        for (int i = 0; i < 5; ++i) r5.push_back(MakeProfile(root / ("pcR" + std::to_string(i)), "Rate" + std::to_string(i), uint8_t(100 + i), true));
-        for (int i = 0; i < 3; ++i) {
-            Run c = Id(check_args(r5[size_t(i)], {"--claim"}));
+        std::vector<TestProfile> rate_profiles;
+        for (int i = 0; i < 11; ++i) rate_profiles.push_back(MakeProfile(root / ("pcR" + std::to_string(i)), "Rate" + std::to_string(i), uint8_t(200 + i), true));
+        for (int i = 0; i < 10; ++i) {
+            Run c = Id(check_args(rate_profiles[size_t(i)], {"--claim"}));
             CheckEq(c.doc.Str("status.state"), "verified", "new nick " + std::to_string(i + 1) + " of the day registers");
-            show_code(r5[size_t(i)]);
-            Id(With({"recovery", "confirm"}, r5[size_t(i)].Closed()));
+            show_code(rate_profiles[size_t(i)]);
+            Id(With({"recovery", "confirm"}, rate_profiles[size_t(i)].Closed()));
         }
-        Run fourth = Id(check_args(r5[3], {"--claim"}));
-        Check(fourth.ok(), "the fourth new nick of the day is an answer");
-        CheckEq(fourth.doc.Str("status.state"), "failed", "...it fails");
-        CheckEq(fourth.doc.Str("status.master_status"), "rate_limited", "...with the master's rate_limited");
-        Check(fourth.doc.IsTrue("claim.asked_master") && fourth.doc.IsFalse("claim.ticket_stored"), "...nothing stored");
+        Run eleventh = Id(check_args(rate_profiles[10], {"--claim"}));
+        Check(eleventh.ok(), "the eleventh new nick of the day is an answer");
+        CheckEq(eleventh.doc.Str("status.state"), "failed", "...it fails");
+        CheckEq(eleventh.doc.Str("status.master_status"), "rate_limited", "...with the master's rate_limited");
+        Check(eleventh.doc.IsTrue("claim.asked_master") && eleventh.doc.IsFalse("claim.ticket_stored"), "...nothing stored");
         // A rename that would claim is stopped the same way, and leaves the game's files alone.
-        Run rr = Id(rename_args(r5[4], "Rate Five"));
+        Run rr = Id(rename_args(rate_profiles[10], "Rate Eleven"));
         CheckEq(rr.code(), "rate_limited", "a rename that claims is stopped by the master's limit");
-        Check(!fs::exists(r5[4].config) && !fs::exists(r5[4].saves / ".profile"), "...and writes neither the marker nor larecomp.toml");
+        Check(!fs::exists(rate_profiles[10].config) && !fs::exists(rate_profiles[10].saves / ".profile"), "...and writes neither the marker nor larecomp.toml");
         master.SetPeer("10.0.1.2");
 
         TestProfile k = MakeProfile(root / "pcK", "Clock1", 110);

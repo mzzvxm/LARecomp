@@ -63,6 +63,7 @@ out/servers/larecomp_master_server_test
 out/servers/larecomp_rmr_server_test
 out/servers/larecomp_http_server_test
 out/servers/larecomp_online_server_compat_test
+out/servers/larecomp_online_tool_identity_test
 out/servers/larecomp_bind_address_test
 out/servers/larecomp_durable_file_test
 out/servers/larecomp_rmr_log_test
