@@ -490,7 +490,7 @@ int main() {
 
   sock_t trickle = OpenTcp(port);
   Check(trickle != kBad && SendAll(trickle, "POST / HTTP/1.1\r\nHost: localhost\r\n"
-                                            "Content-Length: 1048576\r\n\r\nx"),
+                                            "Content-Length: 400000\r\n\r\nx"),
         "opened a trickling upload before SIGTERM");
   sock_t slow_reader = kBad;
   if (ride.records.size() == 1 && ride.records[0].file_count >= 2) {
@@ -513,12 +513,44 @@ int main() {
     Check(false, "upload stored a ride with a photo for the slow-reader check");
   }
   std::this_thread::sleep_for(std::chrono::milliseconds(250));
+  bool trickle_answered = false;
+  if (trickle != kBad) {
+    fd_set rd;
+    FD_ZERO(&rd);
+    FD_SET(trickle, &rd);
+    timeval tv{0, 50000};
+    trickle_answered = select(static_cast<int>(trickle) + 1, &rd, nullptr, nullptr, &tv) > 0;
+  }
+  Check(trickle != kBad && !trickle_answered,
+        "the partial upload is still in flight when SIGTERM arrives");
 
   // SIGTERM stops the server, keeps the saved ride and exits 0.
   const auto stop_started = std::chrono::steady_clock::now();
   std::raise(SIGTERM);
   const bool stopped = WaitExit(result, 5);
   const auto stop_elapsed = std::chrono::steady_clock::now() - stop_started;
+  bool trickle_closed = false;
+  if (trickle != kBad) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    for (;;) {
+      const auto remaining = std::chrono::duration_cast<std::chrono::microseconds>(
+          deadline - std::chrono::steady_clock::now());
+      if (remaining.count() <= 0) break;
+      fd_set rd;
+      FD_ZERO(&rd);
+      FD_SET(trickle, &rd);
+      timeval tv{};
+      tv.tv_sec = static_cast<decltype(tv.tv_sec)>(remaining.count() / 1000000);
+      tv.tv_usec = static_cast<decltype(tv.tv_usec)>(remaining.count() % 1000000);
+      if (select(static_cast<int>(trickle) + 1, &rd, nullptr, nullptr, &tv) <= 0) break;
+      char byte = 0;
+      const int n = recv(trickle, &byte, 1, 0);
+      if (n <= 0) {
+        trickle_closed = n == 0 || errno != 0;
+        break;
+      }
+    }
+  }
   if (trickle != kBad) CloseSock(trickle);
   if (slow_reader != kBad) CloseSock(slow_reader);
   server.join();
@@ -526,6 +558,7 @@ int main() {
   Check(result.load() == 0, "Rate My Ride exits 0 on SIGTERM");
   Check(stopped && stop_elapsed < std::chrono::seconds(5),
         "Rate My Ride stops and saves within 5 s while an upload trickles");
+  Check(trickle_closed, "the stop closes the partial upload socket");
   Check(stopped && stop_elapsed < std::chrono::seconds(5),
         "Rate My Ride stops and saves within 5 s while a large response is unread");
   Check(!HttpCall(port, "GET", "/status").ok, "Rate My Ride stops listening after SIGTERM");
