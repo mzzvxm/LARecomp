@@ -58,6 +58,7 @@ or run an individual program from `out/servers` (exit code 0 means passed):
 ```sh
 out/servers/larecomp_server_store_durability_test
 out/servers/larecomp_identity_registry_limits_test
+out/servers/larecomp_identity_registry_startup_test
 out/servers/larecomp_master_server_test
 out/servers/larecomp_rmr_server_test
 out/servers/larecomp_http_server_test
