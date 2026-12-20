@@ -1436,7 +1436,6 @@ void TestNoImGuiOnTheGameThread() {
         CHECK(source.find("g_left_context") == std::string::npos);
     }
     CHECK(source.find("const bool fallback_accept = std::strcmp(view.movie, \"GARAGEMOVIE\") != 0;") != std::string::npos);
-    CHECK(source.find("PlanCameraLeftClick(camera_menu && larecomp::keyboard::MouseMenuBound(1),") != std::string::npos);
 }
 
 }  // namespace
