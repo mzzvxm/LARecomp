@@ -311,31 +311,41 @@ class Connections {
   }
 
   // Send immediately, then let a separate bounded pool drain the peer briefly.
-  void Refuse(Socket socket) {
+  void Refuse(Socket socket, Lease lease = nullptr) {
     Reject(socket);
-    HandToDrain(socket);
+    HandToDrain(socket, std::move(lease));
   }
 
-  void HandToDrain(Socket socket) {
+  void HandToDrain(Socket socket, Lease lease = nullptr) {
     bool queued = false;
     {
       std::lock_guard<std::mutex> lock(reject_mutex_);
       if (!reject_stopping_ && rejected_count_ < 32) {
         ++rejected_count_;
-        rejected_.push_back({socket, Clock::now() + reject_timeout_});
+        rejected_.push_back({socket, Clock::now() + reject_timeout_, std::move(lease)});
         queued = true;
       }
     }
     if (queued) reject_cv_.notify_one();
-    else Close(socket);
+    else {
+      DrainQueued(socket);
+      Close(socket);
+    }
   }
 
  private:
   struct Item { Socket socket; uint32_t ip; Deadline queued; Lease lease; };
-  struct Rejected { Socket socket; Deadline deadline; };
+  struct Rejected { Socket socket; Deadline deadline; Lease lease; };
   static constexpr size_t kWorkers = 8;
   static constexpr size_t kMaxConnections = 256;
   static constexpr size_t kActivePerIp = 3;
+
+  static void DrainQueued(Socket socket) {
+    if (!Nonblocking(socket)) return;
+    char discard[4096];
+    for (int i = 0; i < 32; ++i)
+      if (recv(socket, discard, sizeof(discard), 0) <= 0) break;
+  }
 
   auto Runnable() {
     return std::find_if(queue_.begin(), queue_.end(), [this](const Item& item) {
@@ -359,8 +369,7 @@ class Connections {
       Item expired = std::move(queue_.front());
       queue_.pop_front();
       lock.unlock();
-      Refuse(expired.socket);
-      expired.lease.reset();
+      Refuse(expired.socket, std::move(expired.lease));
       lock.lock();
     }
   }
@@ -379,6 +388,7 @@ class Connections {
       while (Ready(item.socket, false, item.deadline))
         if (recv(item.socket, discard, sizeof(discard), 0) <= 0) break;
       Close(item.socket);
+      item.lease.reset();
       {
         std::lock_guard<std::mutex> lock(reject_mutex_);
         --rejected_count_;
@@ -422,20 +432,20 @@ class Connections {
     bool reading_body = false;
   };
 
-  void SendBadRequest(Socket s) {
+  void SendBadRequest(Socket s, Lease lease = nullptr) {
     constexpr char reply[] =
         "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     Send(s, reply, sizeof(reply) - 1, Clock::now() + std::chrono::milliseconds(500));
     ShutdownWrite(s);
-    HandToDrain(s);
+    HandToDrain(s, std::move(lease));
   }
 
-  void SendServiceUnavailable(Socket s) {
+  void SendServiceUnavailable(Socket s, Lease lease = nullptr) {
     constexpr char reply[] =
         "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     Send(s, reply, sizeof(reply) - 1, Clock::now() + std::chrono::milliseconds(500));
     ShutdownWrite(s);
-    HandToDrain(s);
+    HandToDrain(s, std::move(lease));
   }
 
   bool ReserveBody(const Lease& lease, size_t bytes) {
@@ -496,9 +506,9 @@ class Connections {
       auto now = Clock::now();
       for (size_t i = 0; i < active.size();) {
         if (now >= active[i].deadline) {
-          const Item failed = std::move(active[i].item);
+          Item failed = std::move(active[i].item);
           active.erase(active.begin() + static_cast<std::ptrdiff_t>(i));
-          SendBadRequest(failed.socket);
+          SendBadRequest(failed.socket, std::move(failed.lease));
           continue;
         }
         ++i;
@@ -613,17 +623,17 @@ class Connections {
           }
         }
         if (budget_refused) {
-          const Item item = std::move(active[i].item);
+          Item item = std::move(active[i].item);
           active.erase(active.begin() + static_cast<std::ptrdiff_t>(i));
           fds.erase(fds.begin() + static_cast<std::ptrdiff_t>(i));
-          SendServiceUnavailable(item.socket);
+          SendServiceUnavailable(item.socket, std::move(item.lease));
           continue;
         }
         if (failed) {
-          const Item item = std::move(active[i].item);
+          Item item = std::move(active[i].item);
           active.erase(active.begin() + static_cast<std::ptrdiff_t>(i));
           fds.erase(fds.begin() + static_cast<std::ptrdiff_t>(i));
-          SendBadRequest(item.socket);
+          SendBadRequest(item.socket, std::move(item.lease));
           continue;
         }
         if (complete) {
