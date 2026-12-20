@@ -1,4 +1,5 @@
 #include "mc_engine/music/custom_music.h"
+#include "mc_engine/music/music_sources.h"
 #include "settings/immortal.h"
 
 #include <algorithm>
@@ -771,6 +772,8 @@ std::string SourceStamp(const fs::path& path) {
 }
 
 }  // namespace
+
+bool HasSources(const fs::path& exe_dir) { return HasMusicFiles(MusicFolders(exe_dir)); }
 
 const std::vector<std::pair<std::string, std::string>>& Titles() { return g_titles; }
 
