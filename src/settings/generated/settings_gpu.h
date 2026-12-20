@@ -1979,7 +1979,7 @@ class GPUSettings final : public rex::SettingOwner {
     "shader draws a car without its bone matrices, so the shadow of a car it was never meant to draw kept the "
     "model's own heading and only followed the car's position. off: the game's transform, as before the fix. Live.", rex::kDebugOnly);
 
-  REX_SETTING(std::string, mcla_gpu_metalfx_mode, "native_aa", "MetalFX quality mode: native_aa, quality, balanced, performance or ultra_performance. Live.");
+  REX_SETTING(std::string, mcla_gpu_metalfx_mode, "native_aa", "MetalFX quality mode: auto, native_aa, quality, balanced, performance or ultra_performance. auto, the Mac's default, picks the least aggressive mode that holds 60 fps on this Mac at this screen size, or else one that holds a steady 30, and caps the frame rate to match, never above your own cap. Live.");
 
   REX_SETTING(std::string, mcla_gpu_upscaler, "off", "Upscaling of the 3D scene: off, fsr31 (AMD FSR 3.1), fsr4 (AMD FSR 4, only where the "
     "graphics card and driver run it) or dlss (NVIDIA DLSS, only on an NVIDIA RTX card, with "

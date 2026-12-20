@@ -89,20 +89,7 @@ ByteAddressBuffer g_memory_table : register(t1, space4);
 #endif
 
 #if RESOLVE_FUSED == 2
-// The guest texels of one axis, the range [x, y] (empty when x > y), whose encode sample is
-// `raw` (the pixel plus the pass's offset): those with u = g + offset and
-// max(floor((2 u + 1) n / 40), fill) = max(raw, fill), inside the rectangle [rect0, rect1).
-int2 OwnedTexels(int raw, int fill, int n, int offset, int rect0, int rect1) {
-  if (raw < fill) {
-    return int2(1, 0);
-  }
-  // The smallest u with (2 u + 1) n >= 40 raw, and the largest with (2 u + 1) n <= 40 raw + 39.
-  // The sample `fill` is also that of every texel below it, so it starts at the first texel.
-  const int first = raw == fill ? 0 : (40 * raw + n - 1) / (2 * n);
-  const int last_numerator = 40 * raw + 39 - n;
-  const int last = last_numerator < 0 ? -1 : last_numerator / (2 * n);
-  return int2(max(first - offset, rect0), min(last - offset, rect1 - 1));
-}
+#include "resolve_scale.hlsli"
 #endif
 
 float4 main(float4 position : SV_Position) : SV_Target {

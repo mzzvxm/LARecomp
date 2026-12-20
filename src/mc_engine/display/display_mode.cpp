@@ -1027,7 +1027,7 @@ bool ResizeWindow(SDL_Window* sdl, Size want, bool last_look) {
   if (!(g_asked == want)) {
     g_asked = want;
     const char* driver = SDL_GetCurrentVideoDriver();
-    MC_INFO("[display] WINDOWED: the window's client area is now {}x{} physical pixels (was {}x{}; "
+    MC_INFO("[display] WINDOWED: requesting a client area of {}x{} physical pixels (currently {}x{}; "
             "pixel density {:.2f}, SDL video driver {})",
             want.width, want.height, have.width, have.height, density, driver ? driver : "none");
   }
@@ -1157,9 +1157,8 @@ void Initialize(rex::ui::IUISystem& ui) {
   // times as many physical ones as the RESOLUTION row says. One look now makes the window the physical
   // size the setting means, and does nothing where it already is (100% scaling, or no `resolution`).
   // CHECK: at a scaling other than 100% with a `resolution` saved (1600x900 at 150%), the window opens
-  // at 2400x1350 and settles at 1600x900 in the first moments: the log has one "[display] WINDOWED: the
-  // window's client area is now 1600x900 physical pixels (was 2400x1350; 150% scaling, ...)" and the
-  // renderers one swap chain rebuild, before the game's first picture or just after it.
+  // at 2400x1350 and settles at 1600x900 in the first moments: the log records the request and the
+  // renderer rebuilds the swap chain before the game's first picture or just after it.
   ScheduleApply(0);
 }
 

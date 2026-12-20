@@ -202,6 +202,11 @@
 #include "upscale_modes.h"
 #include "upscaler_math.h"
 #include "viewport.h"
+#if defined(__APPLE__)
+#include "metal_auto_hardware.h"
+#include "metal_auto_feedback.h"
+#include "metal_frame_log.h"
+#endif
 
 namespace mcla::gpu {
 
@@ -401,6 +406,9 @@ class TemporalSystem {
   void Initialize(Device& device, FrameRing& frames, HostPasses& passes,
                   PassTiming& pass_timing, TextureCache& textures, ResolveCache& resolve,
                   EdramTargets& edram);
+#if defined(__APPLE__)
+  void SetMetalAutoRefresh(uint32_t hz) { metal_auto_refresh_ = hz; }
+#endif
   // GPU idle, before HostPasses and the BindlessHeap shut down.
   void Shutdown();
 
@@ -502,6 +510,10 @@ class TemporalSystem {
 
   // The frame being recorded (valid fields as documented above), or the last one.
   const FrameState& frame() const { return frame_; }
+#if defined(__APPLE__)
+  metal_frame_log::FeedbackInfo MetalAutoFeedback(uint64_t frame, bool gameplay) const;
+  void ProcessMetalAutoFeedback();
+#endif
   // The camera of the frame before when its anchor was accepted and this frame follows it
   // directly (null: the history starts again).
   const temporal::Camera* previous_camera() const { return ran_last_ ? &last_camera_ : nullptr; }
@@ -517,7 +529,9 @@ class TemporalSystem {
   uint64_t HeldBytes() const;
 
  private:
+  friend struct MetalAutoFrameTest;
   using Clock = std::chrono::steady_clock;
+  void EndActiveFrame(bool upscaled);
 
   // What the frames are, for the log.
   // The pause/map view's modes are its own, so a change between the two views is a change of mode.
@@ -751,6 +765,39 @@ class TemporalSystem {
   std::unique_ptr<TemporalBackend> xess_;
 #if defined(__APPLE__)
   std::unique_ptr<TemporalBackend> metalfx_;
+  MetalAutoHardware metal_auto_hardware_;
+  std::array<uint32_t, 6> metal_auto_key_{};
+  uint32_t metal_auto_refresh_ = 0;
+  UpscaleMode metal_auto_choice_ = UpscaleMode::kNativeAa;
+  bool metal_auto_has_choice_ = false;
+  metal_auto::Decision metal_auto_decision_;
+  std::array<metal_auto::Candidate, 5> metal_auto_candidates_{};
+  metal_auto::CorrectionHistory metal_auto_corrections_;
+  metal_auto::FeedbackWindow metal_auto_window_;
+  metal_frame_log::FeedbackInfo metal_auto_finished_frame_;
+  uint64_t metal_auto_epoch_ = 0;
+  uint64_t metal_auto_last_feedback_ = 0;
+  struct MetalAutoCandidate {
+    std::array<uint32_t, 6> key;
+    metal_auto::Decision decision;
+    std::array<metal_auto::Candidate, 5> candidates;
+  };
+  std::optional<MetalAutoCandidate> metal_auto_candidate_;
+  std::optional<MetalAutoCandidate> metal_auto_correction_candidate_;
+  void StageMetalAutoChoice(const MetalAutoCandidate& candidate);
+  void QueueMetalAutoCorrection(const metal_auto::Decision& correction);
+  bool PrioritizeMetalAutoCorrection();
+  std::optional<bool> ExistingMetalAutoChoice(const std::array<uint32_t, 6>& key,
+                                               UpscaleMode* mode);
+  bool FinishMetalAutoChoice(bool targets_ready, bool backend_ready);
+  bool RetargetMetalAuto(const std::function<bool(const std::function<bool()>&)>& commit,
+                         const std::function<bool()>& targets, bool& attempted, bool& ready);
+  bool BeginMetalAutoChoice(const std::array<uint32_t, 6>& key);
+  metal_auto::Decision RestoreMetalAutoChoice(const metal_auto::CorrectionHistory::Key& key,
+                                              metal_auto::Decision decision) const;
+  std::optional<metal_auto::MeasuredGpu> ObserveMetalAutoSample(const metal_frame_log::FeedbackSample& sample);
+  void InitializeMetalAutoChoice(Scale output, const uint32_t guest[2]);
+  bool ChooseMetalAuto(Scale output, const uint32_t guest[2], UpscaleMode* mode);
 #endif
   bool xess_probe_enabled_ = false;
   TemporalBackend* BackendFor(Upscaler upscaler) const {

@@ -106,8 +106,31 @@ def has_game_surface(row):
     return "game" in row.get("surfaces", ["game", "launcher"])
 
 
-def literal_width(label):
-    return len(re.sub(r"\{[^{}]+\}", "", label))
+# Longest supported examples for live text in the pause menu. Size strings
+# include five-digit dimensions; the upscaler output itself is capped at 8K.
+# Keep these in step with the producers of the facts. Unknown templates must
+# be given a bound rather than silently counted as empty text.
+WIDTH_EXAMPLES = {
+    "display.primary.size": "10240X10000",
+    "live.output_size": "10240X10000",
+    "live.render_output_size": "7680X4320",
+    "gpu.vram_warning": "SCL/MSAA",
+    "d.shown_per_rendered": "4",
+    "live.frame_generation_half_display": "999",
+}
+
+
+def expand_width(label, value=None):
+    def replacement(match):
+        key = match[1]
+        if key == "value":
+            return str(value if value is not None else 120)
+        if key == "value*d.shown_per_rendered":
+            return str(int(value if value is not None else 120) * 4)
+        if key not in WIDTH_EXAMPLES:
+            raise ValueError(f"no menu width bound for template {{{key}}}")
+        return WIDTH_EXAMPLES[key]
+    return re.sub(r"\{([^{}]+)\}", replacement, label)
 
 
 def width_errors(doc):
@@ -126,7 +149,9 @@ def width_errors(doc):
         for entry in entries:
             yield entry["label"]
             for rule in entry.get("label_rules", []):
-                yield rule["label"]
+                yield expand_width(rule["label"], entry.get("id"))
+        if form.get("values_from", {}).get("generator") == "display.sizes":
+            yield WIDTH_EXAMPLES["display.primary.size"]
 
     for tab in doc["tabs"]:
         for section in tab["sections"]:
@@ -137,17 +162,16 @@ def width_errors(doc):
                 for row in section["rows"]:
                     if not has_game_surface(row) or renderer not in row.get("renderers", ["native", "xenia"]):
                         continue
-                    # Check the static page without guessing the expansion of a live template.
                     for form in forms(row):
-                        labels.append(form["label"])
-                        labels.extend(state.get("label", form["label"]) + state.get("suffix", "")
+                        labels.append(expand_width(form["label"]))
+                        labels.extend(expand_width(state.get("label", form["label"]) + state.get("suffix", ""))
                                       for state in form.get("states", []))
-                        choices.extend(values(form))
-                label = max(labels, key=literal_width, default="")
-                choice = max(choices, key=literal_width, default="")
-                width = literal_width(label) + literal_width(choice)
-                if width > 41:
-                    yield f'{section["id"]} ({renderer}): {label!r} + {choice!r} is {width} columns (limit 41)'
+                        choices.extend(expand_width(value) for value in values(form))
+                choice = max(choices, key=len, default="")
+                for label in sorted(set(labels)):
+                    width = len(label) + len(choice)
+                    if width > 41:
+                        yield f'{section["id"]} ({renderer}): {label!r} + {choice!r} is {width} columns (limit 41)'
 
 
 def main():
