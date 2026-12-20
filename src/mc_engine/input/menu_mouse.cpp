@@ -167,6 +167,7 @@ std::atomic<int> g_photo_zoom{0};
 std::atomic<bool> g_photo_context{false};
 std::atomic<bool> g_garage_camera{false};
 std::atomic<uint64_t> g_garage_menu_context{0};
+std::atomic<uint64_t> g_garage_seen_ms{0};
 mm::MenuSelector g_menu_selector;
 std::atomic<uint64_t> g_resolved_menu{0};
 
@@ -190,6 +191,14 @@ bool PhotoZoomEnabled(const uint8_t* b, bool focused, bool overlay, bool kbm_act
            (PhotoSnapShotInFront(b) || g_garage_camera.load(std::memory_order_acquire));
 }
 
+bool GarageTransitionActive() {
+    char movie[32] = {};
+    larecomp::keyboard::CurrentMovieName(movie, sizeof(movie));
+    return mm::GarageDragTransition(larecomp::keyboard::GameEntered(), g_dragging.load(std::memory_order_relaxed),
+        larecomp::keyboard::MenuScreenUp() || movie[0], larecomp::keyboard::PhoneScreenUp(), MapMouseWantsPointer(),
+        g_garage_seen_ms.load(std::memory_order_acquire), NowMs());
+}
+
 // The game thread publishes the form actually read, for the input thread.
 uint64_t MenuGestureContext() {
     if (!larecomp::keyboard::GameEntered() || larecomp::keyboard::PhoneScreenUp() || MapMouseWantsPointer()) return 0;
@@ -198,20 +207,23 @@ uint64_t MenuGestureContext() {
     if (!larecomp::keyboard::MenuScreenUp() || !movie[0]) {
         // Photo mode can keep its camera active with no menu movie or open form.
         if (g_photo_context.load(std::memory_order_acquire)) return 0x50484f544f43414dull;
-        return g_garage_camera.load(std::memory_order_acquire) ? 0x4741524147454341ull : 0;
+        return (g_garage_camera.load(std::memory_order_acquire) || GarageTransitionActive()) ? 0x4741524147454341ull : 0;
     }
     uint64_t id = 14695981039346656037ull;
     for (const unsigned char* p = reinterpret_cast<const unsigned char*>(movie); *p; ++p) id = (id ^ *p) * 1099511628211ull;
     id = (id ^ g_resolved_menu.load(std::memory_order_acquire)) * 1099511628211ull;
     if (!id) id = 1;
-    if (std::strcmp(movie, "GARAGEMOVIE") == 0) g_garage_menu_context.store(id, std::memory_order_release);
+    if (std::strcmp(movie, "GARAGEMOVIE") == 0) {
+        g_garage_menu_context.store(id, std::memory_order_release);
+        g_garage_seen_ms.store(NowMs(), std::memory_order_release);
+    }
     return id;
 }
 
 // Called with the gesture mutex held: preserve a drag when the game opens its
 // car view, but never transfer a click to that different screen.
 void ContinueGarageDrag(uint64_t context) {
-    if (g_garage_camera.load(std::memory_order_acquire) && context == 0x4741524147454341ull)
+    if (context == 0x4741524147454341ull)
         g_gestures.ContinueDrag(g_garage_menu_context.load(std::memory_order_acquire), context);
 }
 
@@ -1833,13 +1845,13 @@ void Tick(uint8_t* b) {
 bool MenuMouseWantsPointer() { return g_wants_pointer.load(std::memory_order_relaxed); }
 bool MenuMouseDragging() { return g_dragging.load(std::memory_order_relaxed); }
 bool MenuMouseGarageCamera() {
-    return g_garage_camera.load(std::memory_order_acquire);
+    return g_garage_camera.load(std::memory_order_acquire) || GarageTransitionActive();
 }
 bool MenuMouseCaptureFocus(bool focused) {
     if (focused || !larecomp::settings::input_test_camera_focus.Get()) return focused;
     char movie[32] = {};
     larecomp::keyboard::CurrentMovieName(movie, sizeof(movie));
-    const bool camera_menu = (g_photo_context.load(std::memory_order_acquire) || g_garage_camera.load(std::memory_order_acquire) ||
+    const bool camera_menu = (g_photo_context.load(std::memory_order_acquire) || larecomp::MenuMouseGarageCamera() ||
         (larecomp::keyboard::GameEntered() && larecomp::keyboard::MenuScreenUp() &&
          std::strcmp(movie, "GARAGEMOVIE") == 0)) &&
         !larecomp::keyboard::PhoneScreenUp() && !MapMouseWantsPointer();
