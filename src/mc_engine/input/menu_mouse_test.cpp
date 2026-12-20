@@ -65,6 +65,22 @@ void TestGarageCameraView() {
     CHECK(right_drag.Up(Button::Right, 2) == GestureEnd::Drag);
     CHECK(right_drag.Consume(2).events.empty());
 
+    ButtonGestures chord;
+    chord.Down(Button::Left, 100, 100, 1);
+    chord.Move(110, 100, 1);
+    chord.Down(Button::Right, 110, 100, 1);
+    CHECK(chord.Up(Button::Right, 1) == GestureEnd::Drag);
+    CHECK(chord.Up(Button::Left, 1) == GestureEnd::Drag);
+    CHECK(chord.Consume(1).events.empty());
+
+    ButtonGestures reverse_chord;
+    reverse_chord.Down(Button::Right, 100, 100, 1);
+    reverse_chord.Move(110, 100, 1);
+    reverse_chord.Down(Button::Left, 110, 100, 1);
+    CHECK(reverse_chord.Up(Button::Left, 1) == GestureEnd::Drag);
+    CHECK(reverse_chord.Up(Button::Right, 1) == GestureEnd::Drag);
+    CHECK(reverse_chord.Consume(1).events.empty());
+
     ButtonGestures click;
     click.Down(Button::Left, 100, 100, 1);
     click.ContinueDrag(1, 2);
