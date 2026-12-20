@@ -137,6 +137,63 @@ void TestRateMyRidePostAfterClose() {
   Check(!result.sent && result.error == "send failed",
         "Rate My Ride Post reports a send failure after the peer closed");
 }
+void TestServerSendAfterClose() {
+  socket_t probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  Check(probe != kBadSocket, "a probe socket opens");
+  if (probe == kBadSocket) return;
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(0x7f000001);
+  socklen_t len = sizeof(addr);
+  const bool got_port = bind(probe, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0 &&
+                        getsockname(probe, reinterpret_cast<sockaddr*>(&addr), &len) == 0;
+  CloseSocket(probe);
+  Check(got_port, "a loopback port is chosen");
+  if (!got_port) return;
+  const uint16_t port = ntohs(addr.sin_port);
+  std::atomic<bool> stop{false};
+  std::atomic<bool> in_handler{false};
+  std::atomic<bool> client_closed{false};
+  std::atomic<bool> serve_returned{false};
+  std::string error;
+  std::thread server([&] {
+    rmr::net::Serve(
+        port,
+        [&](const rmr::net::HttpRequest&, rmr::net::HttpResponse& reply) {
+          in_handler.store(true);
+          while (!client_closed.load()) std::this_thread::yield();
+          reply.body.assign(256 * 1024, 'x');
+        },
+        stop, &error, 0x7f000001u);
+    serve_returned.store(true);
+  });
+  socket_t client = kBadSocket;
+  for (int i = 0; i < 2000 && client == kBadSocket; ++i) {
+    client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (client == kBadSocket) break;
+    larecomp::online::NoSigpipe(client);
+    addr.sin_port = htons(port);
+    if (connect(client, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+      CloseSocket(client);
+      client = kBadSocket;
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  }
+  Check(client != kBadSocket, "the server accepts a loopback client");
+  if (client != kBadSocket) {
+    const char request[] = "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n";
+    send(client, request, static_cast<int>(sizeof(request) - 1), larecomp::online::SendFlags());
+    for (int i = 0; i < 2000 && !in_handler.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    Check(in_handler.load(), "the server reads the request");
+    struct linger reset{1, 0};
+    setsockopt(client, SOL_SOCKET, SO_LINGER, reinterpret_cast<const char*>(&reset), sizeof(reset));
+    client_closed.store(true);
+    CloseSocket(client);
+  }
+  stop.store(true);
+  server.join();
+  Check(serve_returned.load() && in_handler.load(), "the server survives sending a large reply to a closed client");
+}
 }  // namespace
 int main() {
 #ifndef _WIN32
@@ -148,6 +205,7 @@ int main() {
   TestRawSendAfterClose();
   TestHttpSendAfterClose();
   TestRateMyRidePostAfterClose();
+  TestServerSendAfterClose();
 #ifdef _WIN32
   WSACleanup();
 #endif
