@@ -148,16 +148,30 @@ struct KeySnapshot {
     }
 };
 
-// While the camera owns these buttons, the menu gesture handler decides on
-// release whether the press was a click. Keep the physical latch intact for
-// orbiting, but do not also send a remapped action on the initial press.
-inline KeySnapshot CameraDragKeys(KeySnapshot keys, bool camera_owns_buttons) {
-    if (camera_owns_buttons) {
-        keys.bits[0] &= ~((uint64_t(1) << 0x01) | (uint64_t(1) << 0x02));
-        keys.press_order[0x01] = keys.press_order[0x02] = 0;
+// A physical press consumed by a camera stays consumed when the screen closes.
+// The order identifies the press, so a release and new press between polls is
+// still a new input even if the intervening released state was not polled.
+class CameraKeyFilter {
+public:
+    KeySnapshot Filter(KeySnapshot keys, bool camera_buttons, bool camera_wheel) {
+        for (int i = 0; i < 2; ++i) {
+            const int id = i + 1;
+            if (!keys.Test(id)) { suppressed_[i] = 0; continue; }
+            const uint64_t order = keys.press_order[id];
+            if (camera_buttons) suppressed_[i] = order;
+            if (suppressed_[i] && suppressed_[i] == order) Clear(keys, id);
+            else suppressed_[i] = 0;
+        }
+        if (camera_wheel) { Clear(keys, kKeyWheelUp); Clear(keys, kKeyWheelDown); }
+        return keys;
     }
-    return keys;
-}
+private:
+    static void Clear(KeySnapshot& keys, int id) {
+        keys.bits[size_t(id) >> 6] &= ~(uint64_t(1) << (id & 63));
+        keys.press_order[size_t(id)] = 0;
+    }
+    uint64_t suppressed_[2]{};
+};
 
 template <typename Left, typename Right>
 inline int SteerDirection(const KeySnapshot& keys, const Left& left, const Right& right) {

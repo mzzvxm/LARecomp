@@ -45,6 +45,8 @@ bool MenuMouseDragging();
 bool MenuMouseGarageCamera();
 // Focus used by menu camera captures; the test override is off by default.
 bool MenuMouseCaptureFocus(bool focused);
+// The same focus, device and screen gate used by the camera wheel handler.
+bool MenuMousePhotoWheelOwns(const uint8_t* base);
 // Camera wheel zoom: +1 is zoom in, -1 is zoom out, 0 is idle.
 int MenuMousePhotoZoom(const uint8_t* base);
 

@@ -1857,6 +1857,12 @@ bool MenuMouseCaptureFocus(bool focused) {
         !larecomp::keyboard::PhoneScreenUp() && !MapMouseWantsPointer();
     return larecomp::mouselook::CaptureFocus(false, true, camera_menu);
 }
+bool MenuMousePhotoWheelOwns(const uint8_t* base) {
+    rex::ui::IUISystem* ui = larecomp::sdk::UI();
+    return base && ui && PhotoZoomEnabled(base, MenuMouseCaptureFocus(ui->IsFocused()),
+        mcla::ui::SettingsOpen() || mcla::ui::PointerHeldByPanel() || mcla::ui::OverlayWantsMouse(),
+        larecomp::input::ActiveInput() == larecomp::input::InputDevice::KeyboardMouse);
+}
 int MenuMousePhotoZoom(const uint8_t* base) {
     const int zoom = g_photo_zoom.load(std::memory_order_relaxed);
     if (!zoom) return 0;
@@ -1889,6 +1895,7 @@ void MenuMouseTick(uint8_t*) {}
 bool MenuMouseWantsPointer() { return false; }
 bool MenuMouseDragging() { return false; }
 bool MenuMouseGarageCamera() { return false; }
+bool MenuMousePhotoWheelOwns(const uint8_t*) { return false; }
 bool MenuMouseCaptureFocus(bool focused) { return focused; }
 int MenuMousePhotoZoom(const uint8_t*) { return 0; }
 }  // namespace larecomp
