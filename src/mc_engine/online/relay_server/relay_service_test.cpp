@@ -1,15 +1,14 @@
-// Service lifecycle checks for the relay: --data-dir, /status, version and
-// graceful stop. Runs the relay in a thread on loopback ports with a temporary
-// data directory. No real server or network is contacted.
-//
-// Build standalone with the relay source included below (see the project's
-// server test targets / build scripts).
+// Service checks for the relay: --data-dir, version, /status, SIGTERM, mods_dir,
+// loopback-only admin routes, persisted bans, safe config reload and exception
+// guards. Runs the relay in a thread on loopback ports with a temporary data
+// directory. No real server or network is contacted.
 #define main larecomp_relay_program_main
 #include "relay_server.cpp"
 #undef main
 #include "../test_log_capture.h"
 
 #include <cstdlib>
+#include <stdexcept>
 
 namespace {
 
@@ -38,8 +37,8 @@ bool PortPairFree(uint16_t port) {
 }
 
 uint16_t PickPortPair() {
-  uint32_t seed = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
-  for (int i = 0; i < 200; ++i) {
+  const uint32_t seed = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+  for (int i = 0; i < 400; ++i) {
     const uint16_t port = static_cast<uint16_t>(20000 + ((seed + static_cast<uint32_t>(i) * 97) % 40000));
     if (PortPairFree(port)) return port;
   }
@@ -78,15 +77,35 @@ std::string GetHttp(uint16_t port, const std::string& path) {
   return response;
 }
 
+std::string HttpBody(const std::string& response) {
+  const size_t sep = response.find("\r\n\r\n");
+  return sep == std::string::npos ? std::string() : response.substr(sep + 4);
+}
+
 bool WaitForStatus(uint16_t port, std::string* body) {
   for (int i = 0; i < 150; ++i) {
     const std::string response = GetHttp(port, "/status");
     if (response.find(" 200 ") != std::string::npos) {
-      const size_t sep = response.find("\r\n\r\n");
-      *body = sep == std::string::npos ? std::string() : response.substr(sep + 4);
+      *body = HttpBody(response);
       return true;
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  return false;
+}
+
+bool WaitForBody(uint16_t port, const std::string& path, const std::string& fragment, std::string* body,
+                 int tries = 120) {
+  for (int i = 0; i < tries; ++i) {
+    const std::string response = GetHttp(port, path);
+    if (response.find(" 200 ") != std::string::npos) {
+      const std::string b = HttpBody(response);
+      if (b.find(fragment) != std::string::npos) {
+        if (body) *body = b;
+        return true;
+      }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(25));
   }
   return false;
 }
@@ -107,6 +126,71 @@ bool HasIntField(const std::string& json, const char* key, long long* out = null
   if (!digits) return false;
   if (out) *out = value;
   return true;
+}
+
+socket_t ServiceUdpClient() {
+  socket_t s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (s == INVALID_SOCKET) return INVALID_SOCKET;
+  sockaddr_in local{};
+  local.sin_family = AF_INET;
+  local.sin_addr.s_addr = htonl(0x7f000001);
+  local.sin_port = 0;
+  if (bind(s, reinterpret_cast<sockaddr*>(&local), sizeof(local)) != 0) {
+    LARECOMP_CLOSESOCK(s);
+    return INVALID_SOCKET;
+  }
+  return s;
+}
+
+bool ServiceDetails(uint16_t port, uint32_t token, larecomp::browser::DetailsMsg* out) {
+  socket_t s = ServiceUdpClient();
+  if (s == INVALID_SOCKET) return false;
+  larecomp::browser::DetailsMsg q{};
+  q.hdr.magic = larecomp::browser::kMagic;
+  q.hdr.version = larecomp::browser::kVersion;
+  q.hdr.type = larecomp::browser::kDetailsQuery;
+  q.token = token;
+  sockaddr_in dst{};
+  dst.sin_family = AF_INET;
+  dst.sin_addr.s_addr = htonl(0x7f000001);
+  dst.sin_port = htons(port);
+  bool ok = false;
+  if (sendto(s, reinterpret_cast<const char*>(&q), sizeof(q), 0,
+             reinterpret_cast<sockaddr*>(&dst), sizeof(dst)) == static_cast<int>(sizeof(q))) {
+    const auto deadline = http::Clock::now() + std::chrono::milliseconds(400);
+    while (http::Ready(s, false, deadline)) {
+      uint8_t buf[2048];
+      sockaddr_in from{};
+      socklen_t fl = sizeof(from);
+      const int n = recvfrom(s, reinterpret_cast<char*>(buf), sizeof(buf), 0,
+                             reinterpret_cast<sockaddr*>(&from), &fl);
+      if (n < static_cast<int>(sizeof(larecomp::browser::DetailsMsg))) continue;
+      const auto* h = reinterpret_cast<const larecomp::browser::Header*>(buf);
+      if (h->magic == larecomp::browser::kMagic && h->version == larecomp::browser::kVersion &&
+          h->type == larecomp::browser::kDetails) {
+        std::memcpy(out, buf, sizeof(*out));
+        if (out->token == token) {
+          ok = true;
+          break;
+        }
+      }
+    }
+  }
+  LARECOMP_CLOSESOCK(s);
+  return ok;
+}
+
+void WriteFile(const fs::path& path, const std::string& text) {
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  out << text;
+}
+
+std::string ReadFirstLine(const fs::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  std::string line;
+  std::getline(in, line);
+  while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+  return line;
 }
 
 }  // namespace
@@ -130,6 +214,17 @@ int main() {
 #else
   check(std::string(kServerVersion) == "unknown", "version is unknown when not defined");
 #endif
+  check(GateHttpRequest("GET", "/status", htonl(0x7f000001)) == HttpGate::kLoopback,
+        "status is reachable from loopback");
+  check(GateHttpRequest("GET", "/status", htonl(0x0a000001)) == HttpGate::kNotFound &&
+            GateHttpRequest("GET", "/", htonl(0x0a000001)) == HttpGate::kNotFound &&
+            GateHttpRequest("GET", "/api/state", htonl(0x0a000001)) == HttpGate::kNotFound &&
+            GateHttpRequest("GET", "/api/ban", htonl(0x0a000001)) == HttpGate::kNotFound &&
+            GateHttpRequest("POST", "/drain", htonl(0x0a000001)) == HttpGate::kNotFound,
+        "dashboard, API, status and drain are loopback only");
+  check(GateHttpRequest("GET", "/mods/manifest", htonl(0x0a000001)) == HttpGate::kPublicMod &&
+            GateHttpRequest("GET", "/mods/file/mod/a.bin", htonl(0x0a000001)) == HttpGate::kPublicMod,
+        "mods stay public");
 
   const auto unique = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
   const fs::path root = fs::temp_directory_path() / ("larecomp_relay_service_" + unique);
@@ -139,13 +234,25 @@ int main() {
   fs::create_directories(mods_dir / "testmod");
   {
     std::ofstream(mods_dir / "testmod" / "payload.bin", std::ios::binary) << "hello";
-    std::ofstream(data_dir / "server.toml", std::ios::binary)
-        << "name = \"Lifecycle Test\"\n"
-        << "mods_dir = \"" << mods_dir.generic_string() << "\"\n";
+    WriteFile(data_dir / "relay_bans.txt", "192.0.2.7\n# comment\nnot-an-ip\n");
+    WriteFile(data_dir / "server.toml",
+              "name = \"Lifecycle Test\"\n"
+              "mods_dir = \"" + mods_dir.generic_string() + "\"\n"
+              "public_http_port = 45678\n"
+              "identity_master_key = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n");
+  }
+  {
+    std::unordered_set<uint32_t> bans;
+    check(LoadBansFile((data_dir / "relay_bans.txt").string(), bans) && bans.size() == 1 &&
+              bans.count(htonl(0xC0000207u)) == 1,
+          "ban file loader reads addresses and skips junk");
+    check(!LoadBansFile((root / "missing-bans.txt").string(), bans) && bans.empty(),
+          "missing ban file loads as empty");
   }
   const uint16_t port = PickPortPair();
   check(port != 0, "found a loopback port pair");
   if (!port) return 1;
+  g_identity_reload_ms.store(120);
 
   const fs::path log_path = root / "relay.log";
   TestLogCapture capture(log_path);
@@ -158,9 +265,10 @@ int main() {
   for (auto& s : arg_text) args.push_back(s.data());
   int relay_rc = -1;
   std::thread relay([&] { relay_rc = larecomp_relay_program_main(static_cast<int>(args.size()), args.data()); });
+  const uint16_t http_port = static_cast<uint16_t>(port + 1);
 
   std::string status;
-  check(WaitForStatus(static_cast<uint16_t>(port + 1), &status), "/status answers on loopback");
+  check(WaitForStatus(http_port, &status), "/status answers on loopback");
   check(status.find("\"service\":\"relay\"") != std::string::npos, "/status names the relay service");
   check(status.find(std::string("\"version\":\"") + kServerVersion + "\"") != std::string::npos,
         "/status carries the compiled-in version");
@@ -174,11 +282,124 @@ int main() {
   check(status.find("\"draining\":false") != std::string::npos, "/status reports draining false");
 
   check(fs::exists(data_dir / "relay_state.txt"), "state file lives in the data directory");
-  check(fs::exists(data_dir / "relay_admin.key"), "admin key lives in the data directory");
-  const std::string manifest = GetHttp(static_cast<uint16_t>(port + 1), "/mods/manifest");
+  const fs::path admin_key_path = data_dir / "relay_admin.key";
+  check(fs::exists(admin_key_path), "admin key lives in the data directory");
+  const std::string admin_key = ReadFirstLine(admin_key_path);
+  check(admin_key.size() == 32, "admin key is readable from the data directory");
+  const std::string manifest = GetHttp(http_port, "/mods/manifest");
   check(manifest.find(" 200 ") != std::string::npos &&
             manifest.find("mod\ttestmod\t0\t1\t5\n") != std::string::npos,
         "mods_dir outside the data directory is served");
+
+  // public_http_port and the nick check flag are announced in details.
+  {
+    larecomp::browser::DetailsMsg details{};
+    check(ServiceDetails(port, 11, &details), "relay answers a details query");
+    check(details.token == 11 && details.http_port == 45678, "public_http_port is announced");
+    check((details.flags & larecomp::identity::kRelayVerifiedNicks) != 0,
+          "details advertise the nick check");
+    check(std::string(details.name) == "Lifecycle Test", "details carry the server name");
+  }
+
+  // Bans loaded from the data directory and saved on admin commands.
+  {
+    std::string state_http;
+    check(WaitForBody(http_port, "/api/state?key=" + admin_key, "\"banned\":[\"192.0.2.7\"]", &state_http),
+          "bans are loaded at start");
+    const std::string ban_reply = GetHttp(http_port, "/api/ban?key=" + admin_key + "&ip=192.0.2.8");
+    check(ban_reply.find(" 200 ") != std::string::npos, "ban API accepts a loopback command");
+    bool saved = false;
+    for (int i = 0; i < 80 && !saved; ++i) {
+      std::ifstream in(data_dir / "relay_bans.txt");
+      std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      saved = text.find("192.0.2.7\n") != std::string::npos && text.find("192.0.2.8\n") != std::string::npos;
+      if (!saved) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    check(saved, "new bans are saved in the data directory");
+    const std::string unban_reply = GetHttp(http_port, "/api/unban?key=" + admin_key + "&ip=192.0.2.7");
+    check(unban_reply.find(" 200 ") != std::string::npos, "unban API accepts");
+    saved = false;
+    for (int i = 0; i < 80 && !saved; ++i) {
+      std::ifstream in(data_dir / "relay_bans.txt");
+      std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      saved = text.find("192.0.2.7\n") == std::string::npos && text.find("192.0.2.8\n") != std::string::npos;
+      if (!saved) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    check(saved, "unbans are saved in the data directory");
+  }
+
+#ifdef LARECOMP_RELAY_TESTING
+  // An exception while handling one packet is logged and the relay keeps going.
+  {
+    g_test_packet_hook = [](uint8_t) {
+      g_test_packet_hook = nullptr;
+      throw std::runtime_error("packet boom");
+    };
+    larecomp::browser::DetailsMsg details{};
+    check(!ServiceDetails(port, 12, &details), "throwing packet is dropped");
+    check(ServiceDetails(port, 13, &details) && details.token == 13,
+          "relay keeps handling packets after a packet exception");
+  }
+  // An exception in a helper thread is logged and the relay keeps going.
+  {
+    g_test_mods_hook = [] {
+      g_test_mods_hook = nullptr;
+      throw std::runtime_error("mods boom");
+    };
+    {
+      std::lock_guard<std::mutex> lk(g_mods_wake_mtx);
+      g_mods_dirty = true;
+    }
+    g_mods_wake.notify_one();
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    std::string s;
+    check(WaitForStatus(http_port, &s), "relay stays up after a helper thread exception");
+  }
+#endif
+
+  // A malformed or half-written server.toml on reload keeps the last good settings.
+  auto check_details_kept = [&](const char* what) {
+    larecomp::browser::DetailsMsg details{};
+    const bool ok = ServiceDetails(port, 21, &details);
+    check(ok && std::string(details.name) == "Lifecycle Test" && details.http_port == 45678 &&
+              (details.flags & larecomp::identity::kRelayVerifiedNicks) != 0,
+          what);
+  };
+  WriteFile(data_dir / "server.toml", "name = \"Half");
+  std::this_thread::sleep_for(std::chrono::milliseconds(900));
+  check_details_kept("malformed server.toml keeps the last good settings");
+  WriteFile(data_dir / "server.toml",
+            "name = \"Wrong Key\"\nidentity_master_key = \"zzzz\"\npublic_http_port = 1\n");
+  std::this_thread::sleep_for(std::chrono::milliseconds(900));
+  check_details_kept("invalid identity_master_key keeps the last good settings");
+  WriteFile(data_dir / "server.toml", "name = \"No Key\"\npublic_http_port = 1\n");
+  std::this_thread::sleep_for(std::chrono::milliseconds(900));
+  check_details_kept("missing identity_master_key keeps the nick check on");
+  WriteFile(data_dir / "server.toml", "");
+  std::this_thread::sleep_for(std::chrono::milliseconds(900));
+  check_details_kept("empty server.toml keeps the last good settings");
+
+  // Switching the check off needs an explicit empty key and is logged loudly.
+  WriteFile(data_dir / "server.toml", "name = \"Check Off\"\nidentity_master_key = \"\"\n");
+  bool check_off = false;
+  for (int i = 0; i < 80 && !check_off; ++i) {
+    larecomp::browser::DetailsMsg details{};
+    if (ServiceDetails(port, 22, &details) && std::string(details.name) == "Check Off" &&
+        (details.flags & larecomp::identity::kRelayVerifiedNicks) == 0)
+      check_off = true;
+    else
+      std::this_thread::sleep_for(std::chrono::milliseconds(25));
+  }
+  check(check_off, "explicit empty identity_master_key switches the nick check off");
+  // A half-written file after a valid reload still keeps the good settings.
+  WriteFile(data_dir / "server.toml", "name = \"Check Off\"\nidentity_master_key = \"");
+  std::this_thread::sleep_for(std::chrono::milliseconds(900));
+  {
+    larecomp::browser::DetailsMsg details{};
+    check(ServiceDetails(port, 23, &details) && std::string(details.name) == "Check Off" &&
+              (details.flags & larecomp::identity::kRelayVerifiedNicks) == 0,
+          "malformed reload after disabling keeps the last good settings");
+  }
 
   // SIGTERM: save state and exit 0. Remove the state file first so the check
   // sees the save made while stopping, not the one made at startup.
@@ -202,12 +423,25 @@ int main() {
   check(log.find("version " + std::string(kServerVersion)) != std::string::npos,
         "startup log prints the version");
   check(log.find("relay stopping (saving state)") != std::string::npos, "stop is logged");
-  {
-    std::ifstream key_in(data_dir / "relay_admin.key");
-    std::string key;
-    std::getline(key_in, key);
-    check(!key.empty() && log.find(key) == std::string::npos, "admin key never appears in the log");
-  }
+  check(log.find("ERROR server.toml: line 1: unterminated string") != std::string::npos,
+        "malformed server.toml reload is logged");
+  check(log.find("ERROR server.toml: identity_master_key must be 64 hex digits") != std::string::npos,
+        "invalid identity_master_key reload is logged");
+  check(log.find("ERROR server.toml: identity_master_key is missing while the nick check was on") !=
+            std::string::npos,
+        "missing identity_master_key while enforced is logged");
+  check(log.find("ERROR server.toml: server.toml is empty") != std::string::npos,
+        "empty server.toml reload is logged");
+  check(log.find("WARNING nick check: OFF") != std::string::npos,
+        "switching the nick check off is logged as a warning");
+  check(log.find("relay bans file") != std::string::npos, "malformed ban lines are warned about");
+#ifdef LARECOMP_RELAY_TESTING
+  check(log.find("ERROR packet handling failed: packet boom") != std::string::npos,
+        "packet exception is logged");
+  check(log.find("ERROR mods thread: mods boom") != std::string::npos,
+        "helper thread exception is logged");
+#endif
+  check(!admin_key.empty() && log.find(admin_key) == std::string::npos, "admin key never appears in the log");
 
   std::error_code ec;
   fs::remove_all(root, ec);
