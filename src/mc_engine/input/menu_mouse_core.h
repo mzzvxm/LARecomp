@@ -603,7 +603,7 @@ inline ClickPlan PlanLeftClick(bool rows_known, int hit_row, Zone zone, bool val
 // selected. For unplaced rows it still sends the player's binding.
 inline ClickPlan PlanCameraLeftClick(bool bound, bool rows_known, int hit_row, Zone zone, bool value_row, bool fallback_accept) {
     ClickPlan p = PlanLeftClick(rows_known, hit_row, zone, value_row, fallback_accept);
-    if (bound) p.act = Act::BoundLeft;
+    if (bound && p.act != Act::Left && p.act != Act::Right) p.act = Act::BoundLeft;
     return p;
 }
 
