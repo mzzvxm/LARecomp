@@ -97,6 +97,11 @@ const GBufferCarShader kGBufferCarShaders[] = {
     {"xInteriorTexturedEmissiveAlpha__PS_EmissiveAlpha", GBufferCarNormal::kDerivative, 0, GBufferCarAlbedo::kDiffuse, "DiffuseSampler", false, "baseColor.xyz", "", "", GBufferCarMaterial::kHost, "player/racer"},
     {"xInteriorTexturedEmissive__PS_Emissive", GBufferCarNormal::kDerivative, 0, GBufferCarAlbedo::kDiffuse, "DiffuseSampler", false, "baseColor.xyz", "", "", GBufferCarMaterial::kHost, "player/racer"},
     {"xPed__PS", GBufferCarNormal::kVertexOrDerivative, 15, GBufferCarAlbedo::kDiffuse, "DiffuseSampler", false, "", "", "", GBufferCarMaterial::kHost, "ped/character"},
+    // blended glass: the G-buffer variant writes the "no data" code in every plane (the host clears with it for a blended main-depth draw)
+    {"xCarGlass__PS_GlassFront", GBufferCarNormal::kMasked, 0, GBufferCarAlbedo::kNone, "", false, "", "", "", GBufferCarMaterial::kHost, "player/racer"},
+    {"xCarGlass__PS_InteriorGlass", GBufferCarNormal::kMasked, 0, GBufferCarAlbedo::kNone, "", false, "", "", "", GBufferCarMaterial::kHost, "player/racer"},
+    {"xCarGlass__PS_InteriorGrime", GBufferCarNormal::kMasked, 0, GBufferCarAlbedo::kNone, "", false, "", "", "", GBufferCarMaterial::kHost, "player/racer"},
+    {"xAmbientCarGlass__PSAmbientGlassFront", GBufferCarNormal::kMasked, 0, GBufferCarAlbedo::kNone, "", false, "", "", "", GBufferCarMaterial::kHost, "traffic"},
 };
 const size_t kGBufferCarShaderCount = sizeof(kGBufferCarShaders) / sizeof(kGBufferCarShaders[0]);
 
@@ -114,10 +119,6 @@ const GBufferCarLeftOut kGBufferCarLeftOut[] = {
     {"xrage_spec_reflect__PS_TexturedUnlit", "unlit variant of the rage shaders (no lighting: class unlit)"},
     {"xCarPaint__PS_NormalMap", "normal-map bake pass of the paint (not the main view)"},
     {"xrage_emissive__PS_TexturedUnlit", "unlit variant of the rage shaders (no lighting: class unlit)"},
-    {"xCarGlass__PS_GlassFront", "blended glass"},
-    {"xCarGlass__PS_InteriorGlass", "blended glass"},
-    {"xCarGlass__PS_InteriorGrime", "blended glass"},
-    {"xAmbientCarGlass__PSAmbientGlassFront", "blended glass"},
     {"xPowerupStealthSkinned__PS_Stealth", "power-up effect"},
     {"xTestRimBlur__PS_fixupAlpha", "test shader (alpha fix-up)"},
     {"xPed__PSMultiLight", "the night stage owns it (every __PSMultiLight pixel shader, which finds its own normal)"},
@@ -153,9 +154,9 @@ std::string_view GBufferCarAlbedoSource(const GBufferCarShader& row) {
 namespace {
 
 // The kinds that compute the face's normal from the derivatives of the fragment's world point: the one that has no other normal, and the one that has the vertex stage's where it is paired.
-bool UsesDerivative(const GBufferCarShader& row) { return row.normal != GBufferCarNormal::kInterpolant; }
+bool UsesDerivative(const GBufferCarShader& row) { return row.normal == GBufferCarNormal::kDerivative || row.normal == GBufferCarNormal::kVertexOrDerivative; }
 // The kinds that read an interpolant for the normal (slot): the game's own export, or the vertex stage's.
-bool ReadsSlot(const GBufferCarShader& row) { return row.normal != GBufferCarNormal::kDerivative; }
+bool ReadsSlot(const GBufferCarShader& row) { return row.normal == GBufferCarNormal::kInterpolant || row.normal == GBufferCarNormal::kVertexOrDerivative; }
 
 // Whether the text declares a constant of the game's by this name: the SPIR-V text has a `#define name vk::RawBufferLoad<...>`, the DXIL one a member `float4 name : packoffset(cN);` of the pixel
 // shader's constants; the stage's expressions use the name as it is in both.
@@ -276,6 +277,7 @@ std::string GBufferCarsWriteText(const GBufferCarShader& row, const GBufferCarEd
   std::string text = "\n\toC1 = float2(0.0f, 0.0f);";
   if (planes >= 2) text += std::string(kGBufferAlbedoNoData);
   if (planes >= 3) text += "\n\toC3 = float4(0.0f, 0.0f, 0.0f, 0.0f);";
+  if (row.normal == GBufferCarNormal::kMasked) return text;  // a pane: no surface of its own, every plane is "no data"
   // The draw's material word (the host's per draw word: row 0 of the block, `y`); the xBumpSpec family's own smoothness replaces its smoothness byte.
   const bool albedo = planes >= 2 && edits.found;
   if (albedo || planes >= 3) {
@@ -415,10 +417,10 @@ VariantTransformResult TransformGBufferCarsHlsl(const VariantShader& shader, std
       {"oC1 : SV_Target1", 1},
       {"oC2 : SV_Target2", planes >= 2 ? 1u : 0u},
       {"oC3 : SV_Target3", planes >= 3 ? 1u : 0u},
-      {"oC1 = GbRt1Encode(", 1},
+      {"oC1 = GbRt1Encode(", row->normal == GBufferCarNormal::kMasked ? 0u : 1u},
       {albedo_call, planes >= 2 && edits.found ? 1u : 0u},
       {"float3 gbAlbedo = ", edits.found && edits.insert_at != std::string::npos ? 1u : 0u},
-      {"oC3 = GbMaterialRt3(gbMat, g_GBufferMode.x);", planes >= 3 ? 1u : 0u},
+      {"oC3 = GbMaterialRt3(gbMat, g_GBufferMode.x);", planes >= 3 && row->normal != GBufferCarNormal::kMasked ? 1u : 0u},
       {"float2 GbRt1Encode(float3 n)", 1},
       {"float3 gbP = GbWorldPoint(", UsesDerivative(*row) ? 1u : 0u},
       {"oC0 = applyBlendPremult(oC0);", 1},

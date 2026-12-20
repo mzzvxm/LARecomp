@@ -419,7 +419,7 @@ add_executable(larecomp_gbuffer_day_test EXCLUDE_FROM_ALL
     hash.cpp)
 target_compile_features(larecomp_gbuffer_day_test PRIVATE cxx_std_23)
 target_include_directories(larecomp_gbuffer_day_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/.." "${_larecomp_xxhash_include}")
-# The G-buffer's car, traffic and character families (variants/gbuffer_cars.h, 73 shaders, the table, the transform at 1 to 3 planes, the colour identity, the composition with the car
+# The G-buffer's car, traffic and character families (variants/gbuffer_cars.h, 77 shaders, the table, the transform at 1 to 3 planes, the colour identity, the composition with the car
 # variants, the host's word for each class): cmake --build <dir> --target
 # larecomp_gbuffer_cars_test, then run it [<src/gpu/hlsl/gbuffer_common.hlsli> [<folder of translated HLSL> [<folder for the transformed texts>]]] (exit 0 = passed).
 add_executable(larecomp_gbuffer_cars_test EXCLUDE_FROM_ALL

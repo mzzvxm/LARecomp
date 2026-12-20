@@ -68,7 +68,7 @@ void main(uint3 id : SV_DispatchThreadID) {
   const bool pbr = g_push.pbr != 0u && cls != GB_CLASS_NONE;
   const float roughness = cls == GB_CLASS_NONE ? 1.0f : (pbr ? PbrRoughnessFromSmoothness(smoothness) : 1.0f - smoothness);
   const float3 albedo = GbAlbedoDecode(g_textures[BindlessTexture2DIndex(g_push.planes_size.x)].Load(gb).xyz);
-  g_normals[id.xy] = RgNormalsTexel(GbRt1Decode(normal), roughness, 0u);
+  g_normals[id.xy] = RgNormalsTexel(GbRt1Valid(normal) ? GbRt1Decode(normal) : float3(0.0f, 1.0f, 0.0f), roughness, 0u);
   const float3 diffuse = pbr ? albedo * (1.0f - PbrMetalOfScreen(cls, GbRt3MetalFlag(material))) :
                               (cls == GB_CLASS_METAL ? float3(0.0f, 0.0f, 0.0f) : albedo);
   g_diffuse[id.xy] = float4(diffuse, 1.0f);
