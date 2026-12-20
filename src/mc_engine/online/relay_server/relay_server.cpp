@@ -157,6 +157,8 @@ struct ReloadSignature {
 };
 ReloadSignature g_last_seen_sig;
 bool g_have_last_seen_sig = false;
+ReloadSignature g_last_applied_sig;
+bool g_have_applied_sig = false;
 
 #ifdef LARECOMP_RELAY_TESTING
 void (*g_test_packet_hook)(uint8_t) = nullptr;
@@ -1113,6 +1115,7 @@ ConfigStatus LoadConfig(bool log) {
   auto same_sig = [](const ReloadSignature& a, const ReloadSignature& b) {
     return a.found == b.found && a.size == b.size && a.mtime == b.mtime && a.hash == b.hash;
   };
+  const bool config_changed = !g_have_applied_sig || !same_sig(sig, g_last_applied_sig);
   std::string error;
   if (!tf.ok) error = tf.error;
   if (!tf.found && g_toml_configured) error = "server.toml is missing";
@@ -1131,7 +1134,7 @@ ConfigStatus LoadConfig(bool log) {
   };
   auto has = [&](const char* k) { return toml.find(k) != toml.end(); };
   auto warn = [&](const std::string& msg) {
-    if (log) LogInfo("WARNING server.toml: %s\n", msg.c_str());
+    if (log || config_changed) LogInfo("WARNING server.toml: %s\n", msg.c_str());
   };
   auto atoi_clamp = [](const std::string& v, long lo, long hi) -> long {
     const long raw = std::strtol(v.c_str(), nullptr, 10);
@@ -1420,6 +1423,8 @@ ConfigStatus LoadConfig(bool log) {
   g_have_applied_config = true;
   g_last_seen_sig = sig;
   g_have_last_seen_sig = true;
+  g_last_applied_sig = sig;
+  g_have_applied_sig = true;
   if (tf.found && tf.ok) g_toml_configured = true;
   if (log || changed) {
     const std::string icon_text =
