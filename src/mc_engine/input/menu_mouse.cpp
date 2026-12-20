@@ -1902,7 +1902,7 @@ bool MenuMouseCaptureFocus(bool focused) {
     if (focused || !larecomp::settings::input_test_camera_focus.Get()) return focused;
     char movie[32] = {};
     larecomp::keyboard::CurrentMovieName(movie, sizeof(movie));
-    const bool camera_menu = (g_photo_context.load(std::memory_order_acquire) || larecomp::MenuMouseGarageCamera() ||
+    const bool camera_menu = (g_photo_context.load(std::memory_order_acquire) || larecomp::MenuMouseGarageCamera() || GarageTransitionActive() ||
         (larecomp::keyboard::GameEntered() && larecomp::keyboard::MenuScreenUp() &&
          std::strcmp(movie, "GARAGEMOVIE") == 0)) &&
         !larecomp::keyboard::PhoneScreenUp() && !MapMouseWantsPointer();
