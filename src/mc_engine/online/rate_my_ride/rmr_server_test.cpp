@@ -99,9 +99,13 @@ bool SendAll(sock_t s, const std::string& data) {
   return true;
 }
 
-sock_t OpenTcp(uint16_t port, uint32_t source = 0) {
+sock_t OpenTcp(uint16_t port, uint32_t source = 0, int receive_buffer = 0) {
   sock_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (s == kBad) return kBad;
+  if (receive_buffer > 0) {
+    setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&receive_buffer),
+               sizeof(receive_buffer));
+  }
   if (source) {
     sockaddr_in local{};
     local.sin_family = AF_INET;
@@ -387,7 +391,10 @@ int main() {
   rmr::Request upload;
   upload.op = rmr::Op::kUpload;
   upload.gamertag = "Driver";
-  upload.files = {{1, 2, 3}};
+  std::vector<uint8_t> photo(rmr::kMaxPhotoBytes, 0);
+  photo[0] = 0xFF;
+  photo[1] = 0xD8;
+  upload.files = {{1, 2, 3}, photo};
   upload.userdata = {1};
   const Reply uploaded = HttpCall(port, "POST", rmr::kHttpPath, rmr::EncodeRequest(upload));
   rmr::Response ride;
@@ -438,7 +445,27 @@ int main() {
   Check(trickle != kBad && SendAll(trickle, "POST / HTTP/1.1\r\nHost: localhost\r\n"
                                             "Content-Length: 1048576\r\n\r\nx"),
         "opened a trickling upload before SIGTERM");
-  std::this_thread::sleep_for(std::chrono::milliseconds(150));
+  sock_t slow_reader = kBad;
+  if (ride.records.size() == 1 && ride.records[0].file_count >= 2) {
+    rmr::Request download;
+    download.op = rmr::Op::kDownload;
+    download.token = upload.token;
+    download.record_id = ride.records[0].id;
+    download.file_id = ride.records[0].file_ids[1];
+    download.max_bytes = rmr::kMaxPhotoBytes;
+    const std::vector<uint8_t> body = rmr::EncodeRequest(download);
+    std::string request = "POST " + std::string(rmr::kHttpPath) +
+                          " HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/octet-stream"
+                          "\r\nContent-Length: " + std::to_string(body.size()) +
+                          "\r\nConnection: close\r\n\r\n";
+    request.append(reinterpret_cast<const char*>(body.data()), body.size());
+    slow_reader = OpenTcp(port, 0, 4096);
+    Check(slow_reader != kBad && SendAll(slow_reader, request),
+          "opened a slow reader for the large ride photo before SIGTERM");
+  } else {
+    Check(false, "upload stored a ride with a photo for the slow-reader check");
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(250));
 
   // SIGTERM stops the server, keeps the saved ride and exits 0.
   const auto stop_started = std::chrono::steady_clock::now();
@@ -446,11 +473,14 @@ int main() {
   const bool stopped = WaitExit(result, 5);
   const auto stop_elapsed = std::chrono::steady_clock::now() - stop_started;
   if (trickle != kBad) CloseSock(trickle);
+  if (slow_reader != kBad) CloseSock(slow_reader);
   server.join();
   Check(stopped, "Rate My Ride exits on SIGTERM");
   Check(result.load() == 0, "Rate My Ride exits 0 on SIGTERM");
   Check(stopped && stop_elapsed < std::chrono::seconds(5),
         "Rate My Ride stops and saves within 5 s while an upload trickles");
+  Check(stopped && stop_elapsed < std::chrono::seconds(5),
+        "Rate My Ride stops and saves within 5 s while a large response is unread");
   Check(!HttpCall(port, "GET", "/status").ok, "Rate My Ride stops listening after SIGTERM");
   Check(fs::exists(data_dir / "rmr.db"), "SIGTERM writes the ride database back to disk");
   Check(fs::exists(data_dir / "leaderboards" / "leaderboards.db"),
