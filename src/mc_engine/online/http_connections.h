@@ -339,6 +339,17 @@ class Connections {
 
   // Send immediately, then let a separate bounded pool drain the peer briefly.
   void Refuse(Socket socket, Lease lease = nullptr) {
+    if (!lease) {
+      sockaddr_in peer{};
+      socklen_t len = sizeof(peer);
+      if (getpeername(socket, reinterpret_cast<sockaddr*>(&peer), &len) == 0 &&
+          peer.sin_family == AF_INET) {
+        std::lock_guard<std::mutex> counts_lock(counts_->mutex);
+        ++counts_->ips[peer.sin_addr.s_addr];
+        ++counts_->total;
+        lease = Lease(new ConnectionLease{counts_, peer.sin_addr.s_addr, {}, nullptr, 0});
+      }
+    }
     Reject(socket);
     HandToDrain(socket, std::move(lease));
   }
