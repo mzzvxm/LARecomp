@@ -32,6 +32,7 @@
 // ---------------------------------------------------------------------------------------------------------------------------------------
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 
 namespace larecomp::camorbit {
@@ -230,5 +231,44 @@ inline const char* ModeName(Mode m) {
   }
   return "?";
 }
+
+struct GarageOrbit {
+  bool ready = false;
+  V3 pivot;
+  float floor_y = 0.0f, radius = 0.0f, base_angle = 0.0f, base_elevation = 0.0f, yaw = 0.0f, elevation = 0.0f;
+};
+inline float GarageAxis(uint8_t byte) {
+  float v = (float(byte) - 127.5f) / 127.0f;
+  v = std::clamp(v, -1.0f, 1.0f);
+  return std::fabs(v) < 0.04f ? 0.0f : v;
+}
+inline bool LatchGarageOrbit(GarageOrbit& g, const V3& pivot, float floor_y, const V3& cam_pos) {
+  if (!Finite(pivot) || !Finite(cam_pos)) return false;
+  const V3 arm = Sub(cam_pos, pivot);
+  const float radius = Len(arm);  // full 3D arm; AimedOrbit takes a 3D radius
+  if (!(radius > 0.5f) || !std::isfinite(radius)) return false;
+  g = GarageOrbit{}; g.ready = true; g.pivot = pivot; g.floor_y = floor_y; g.radius = radius;
+  g.base_angle = std::atan2(arm.x, arm.z); g.base_elevation = Elevation(arm);
+  g.elevation = g.base_elevation;
+  return true;
+}
+inline void StepGarageOrbit(GarageOrbit& g, uint8_t rx, uint8_t ry, float dt,
+                            float max_elevation = 0.773f, float floor_margin = 0.15f) {
+  if (!g.ready) return;
+  dt = std::clamp(dt, 0.0f, 0.1f);
+  g.yaw += GarageAxis(rx) * 3.66f * dt; g.elevation -= GarageAxis(ry) * 3.66f * dt;
+  const float floor_elev = FloorElevation(g.pivot, g.radius, g.floor_y, floor_margin);
+  const float min_elev = std::max(g.base_elevation, floor_elev);
+  g.elevation = std::clamp(g.elevation, min_elev, std::max(max_elevation, min_elev));
+}
+inline AimedPose GaragePose(const GarageOrbit& g) {
+  return AimedOrbit(g.pivot, g.radius, g.base_angle + g.yaw, g.elevation);
+}
+
+struct BoomLegacyGate {
+  std::atomic<bool> applied{false};
+  void BoomFrame() { applied.store(true, std::memory_order_relaxed); }
+  bool MatrixMayApply() { return !applied.exchange(false, std::memory_order_relaxed); }
+};
 
 }  // namespace larecomp::camorbit
