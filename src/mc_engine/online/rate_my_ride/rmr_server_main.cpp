@@ -169,7 +169,7 @@ int main(int argc, char** argv) {
   uint16_t port = rmr::kDefaultPort;
   const char* bind_option = nullptr;
   bool log_full_addresses = false;
-  size_t http_per_ip = 16;
+  size_t http_per_ip = 4;
   std::filesystem::path data = ExeDir(argv[0]) / "rmr_data";
 
   for (int i = 1; i < argc; ++i) {
@@ -202,7 +202,7 @@ int main(int argc, char** argv) {
       }
       http_per_ip = static_cast<size_t>(n);
     } else if (arg == "--help" || arg == "-h") {
-      std::printf("usage: %s [--port %u] [--bind <ip>] [--data-dir <dir>] [--http-per-ip 16] [--log-full-addresses]\n", argv[0], rmr::kDefaultPort);
+      std::printf("usage: %s [--port %u] [--bind <ip>] [--data-dir <dir>] [--http-per-ip 4] [--log-full-addresses]\n", argv[0], rmr::kDefaultPort);
       std::printf("--data <dir> is accepted as an alias of --data-dir.\n");
       std::printf("Client addresses are masked by default; --log-full-addresses enables full logging.\n");
       return 0;
