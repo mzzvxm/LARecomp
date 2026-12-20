@@ -3235,10 +3235,11 @@ PipelineKey Scene::GBufferKey(const XenosState& state, const DrawRecord& r, Prep
   facts.rt0_blended = (d.key.blend[0] & 0xFu) != 0;
   facts.depth_writes = gbuffer::WritesDepth(d.key.depth);
   if (facts.rt0_blended && d.ps) {
-    // A glass or water shader is a pane: its variant clears the planes to no data. Other blended draws (chrome, underbody, alpha body parts, lamp glass) write their own surface.
+    // A pane row in the variant tables (day, night or car glass, window and water including xCityWindowLOD and xCityLampGlassTint) clears the planes to no data.
+    // Other blended draws (chrome, underbody, alpha body parts, lamp glass) write their own surface.
     gbuffer_materials_.EnsureLoaded(shaders_.folder());
     const gbuffer::MaterialRecord* material = gbuffer_materials_.Find(d.ps->key);
-    facts.blended_pane = material && (material->cls == gbuffer::SurfaceClass::kGlass || material->cls == gbuffer::SurfaceClass::kWater);
+    facts.blended_pane = material && material->pane;
   }
   facts.rt0_write_mask = (d.key.blend[0] >> 28) & 0xFu;
   facts.rt0_writes = facts.rt0_write_mask != 0;
