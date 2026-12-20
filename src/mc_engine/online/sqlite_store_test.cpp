@@ -2,6 +2,7 @@
 // transactions, rollback and crash recovery. No game, no SDK.
 #include "sqlite_store.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -64,6 +65,14 @@ int CrashChild(const fs::path& db_path, const fs::path& marker) {
         !insert.StepDone(&error)) return 6;
   }
   if (!db.Commit(&error)) return 7;
+  {
+    std::error_code wal_ec;
+    const fs::path wal_path = db_path.string() + "-wal";
+    const uintmax_t baseline_size =
+        fs::exists(wal_path, wal_ec) ? fs::file_size(wal_path, wal_ec) : 0;
+    std::ofstream baseline(marker.string() + ".base", std::ios::binary);
+    baseline << baseline_size << "\n";
+  }
   if (!db.Begin(&error)) return 8;
   SqliteStatement spill;
   if (!db.Prepare(spill, "INSERT INTO churn(key, value, payload) VALUES (?, ?, ?);", &error))
@@ -166,13 +175,25 @@ int main(int argc, char** argv) {
   // A child dies in the middle of a transaction. Reopen the same folder with
   // no cleanup: the uncommitted row is gone and the database is usable.
   const fs::path marker = root / "child.marker";
+  const fs::path base_marker = marker.string() + ".base";
   const fs::path wal_path = db_path.string() + "-wal";
-  bool wal_past_header = false;
+  uintmax_t baseline_wal = 0;
+  bool wal_grew = false;
   auto check_wal = [&] {
     std::error_code wal_ec;
-    if (fs::exists(wal_path, wal_ec) && fs::file_size(wal_path, wal_ec) > 32) {
-      wal_past_header = true;
-      return true;
+    if (!fs::exists(base_marker, wal_ec)) return false;
+    if (!baseline_wal) {
+      std::ifstream in(base_marker);
+      in >> baseline_wal;
+      if (!in || baseline_wal <= 32) return false;
+    }
+    wal_ec.clear();
+    if (fs::exists(wal_path, wal_ec)) {
+      const uintmax_t size = fs::file_size(wal_path, wal_ec);
+      if (!wal_ec && size > baseline_wal + 65536) {
+        wal_grew = true;
+        return true;
+      }
     }
     return false;
   };
@@ -217,8 +238,10 @@ int main(int argc, char** argv) {
     waitpid(child, &status, 0);
   }
 #endif
-  Check(started && fs::exists(marker), "child committed its baseline and started the spilled transaction");
-  Check(wal_past_header, "child transaction wrote WAL frames past the 32-byte header");
+  Check(started && fs::exists(marker) && fs::exists(base_marker),
+        "child committed its baseline and started the spilled transaction");
+  Check(baseline_wal > 32 && wal_grew,
+        "child transaction grew the WAL by more than 64 KiB past the baseline");
   {
     SqliteDb db;
     Check(db.Open(db_path, true, &error), "reopen after child was killed without cleanup");
@@ -245,6 +268,58 @@ int main(int argc, char** argv) {
     Check(!db.Open(corrupt, true, &corrupt_error) &&
               corrupt_error.find("integrity check") != std::string::npos,
           "corrupt database is refused by the start integrity check");
+  }
+  const fs::path corrupt_pages = root / "corrupt_pages.sqlite3";
+  {
+    SqliteDb db;
+    Check(db.Open(corrupt_pages, true, &error), "create database for corrupt-page test");
+    Check(db.Exec("CREATE TABLE pages(id INTEGER PRIMARY KEY, body TEXT);", &error),
+          "create pages table");
+    Check(db.Exec("CREATE INDEX pages_body ON pages(body);", &error), "create pages index");
+    Check(db.Begin(&error), "begin pages insert");
+    SqliteStatement insert;
+    Check(db.Prepare(insert, "INSERT INTO pages(id, body) VALUES (?, ?);", &error),
+          "prepare pages insert");
+    bool inserted = true;
+    for (int i = 0; i < 10 && inserted; ++i) {
+      insert.Reset();
+      const std::string body = "indexed-body-" + std::to_string(i) + "-" + std::string(100, 'z');
+      inserted = insert.BindInt(1, i) && insert.BindText(2, body) && insert.StepDone(&error);
+    }
+    Check(inserted && db.Commit(&error), "commit pages");
+    Check(db.Flush(&error), "flush pages");
+  }
+  {
+    std::vector<uint8_t> bytes;
+    {
+      std::ifstream in(corrupt_pages, std::ios::binary);
+      bytes.assign(std::istreambuf_iterator<char>(in), {});
+    }
+    const std::string needle = "indexed-body-9-";
+    size_t last = std::string::npos;
+    for (size_t pos = 0;
+         (pos = std::search(bytes.begin() + pos, bytes.end(), needle.begin(), needle.end()) -
+                bytes.begin()) < bytes.size();) {
+      last = pos;
+      pos += needle.size();
+    }
+    Check(last != std::string::npos && last > 4096, "find index copy of a body string");
+    if (last != std::string::npos) {
+      bytes[last + needle.size() - 2] = '8';  // keep lengths valid, change one index key byte
+      std::ofstream out(corrupt_pages, std::ios::binary | std::ios::trunc);
+      out.write(reinterpret_cast<const char*>(bytes.data()),
+                static_cast<std::streamsize>(bytes.size()));
+    }
+  }
+  {
+    SqliteDb db;
+    std::string page_error;
+    const bool opened = db.Open(corrupt_pages, true, &page_error);
+    Check(!opened && page_error.find("integrity check:") != std::string::npos &&
+              page_error.find("not a database") == std::string::npos &&
+              page_error.find("integrity check: ok") == std::string::npos &&
+              page_error.find("missing from index") != std::string::npos,
+          "damaged database page is refused by the integrity check result branch");
   }
 
   Check(larecomp::online::Sha256Hex("abc", 3) ==
