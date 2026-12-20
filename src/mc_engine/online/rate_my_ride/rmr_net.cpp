@@ -34,6 +34,7 @@
 #endif
 
 #include "../http_connections.h"
+#include "../socket_safety.h"
 #include "../socket_activation.h"
 
 namespace rmr::net {
@@ -97,7 +98,7 @@ void SetIoTimeouts(socket_t s, int ms) {
 bool SendAll(socket_t s, const uint8_t* data, size_t size) {
   while (size > 0) {
     const int chunk = static_cast<int>(std::min<size_t>(size, 64 * 1024));
-    const int n = send(s, reinterpret_cast<const char*>(data), chunk, 0);
+    const int n = send(s, reinterpret_cast<const char*>(data), chunk, larecomp::online::SendFlags());
     if (n <= 0) return false;
     data += n;
     size -= static_cast<size_t>(n);
@@ -235,6 +236,7 @@ PostResult Post(const std::string& host, uint16_t port, const std::string& path,
     res.error = "socket() failed";
     return res;
   }
+  larecomp::online::NoSigpipe(s);
 
   // Non-blocking connect so an unreachable server costs connect_timeout_ms,
   // not the OS default of ~20 s.
@@ -516,6 +518,7 @@ bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>&
     socklen_t plen = sizeof(peer);
     socket_t cs = accept(ls, reinterpret_cast<sockaddr*>(&peer), &plen);
     if (cs == kBadSocket) continue;
+    larecomp::online::NoSigpipe(cs);
     int send_buffer = kServerSendBufferBytes;
     setsockopt(cs, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&send_buffer),
                sizeof(send_buffer));
@@ -539,6 +542,7 @@ bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
     if (error) *error = "socket() failed";
     return false;
   }
+  larecomp::online::NoSigpipe(ls);
 #if !defined(_WIN32)
   int one = 1;
   setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
@@ -569,6 +573,7 @@ bool ServeOnSocket(std::intptr_t listener, const Handler& handler,
     return false;
   }
   const socket_t ls = static_cast<socket_t>(listener);
+  larecomp::online::NoSigpipe(ls);
   if (!larecomp::online::ActivatedSocketIsIpv4(ls)) {
     if (error) *error = "passed listener is not an IPv4 socket";
     CloseSocket(ls);

@@ -3,6 +3,8 @@
 // Build and run: cmake --build <dir> --target larecomp_friends_test
 
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 
 #include "../relay_server/friends_service.h"
 #include "friends_list.h"
@@ -269,6 +271,52 @@ int main() {
     CHECK(loaded.contacts[eve.id].nick == "Name With Space" && loaded.contacts[eve.id].favorite);
     CHECK(loaded.code_epoch == bob.list.code_epoch);
     std::filesystem::remove(file);
+
+    // A list made on Windows (CRLF line ends) loads on a system that stores them as LF.
+    {
+        CHECK(bob.list.Save(file));
+        std::ifstream raw(file, std::ios::binary);
+        std::string text((std::istreambuf_iterator<char>(raw)), std::istreambuf_iterator<char>());
+        raw.close();
+        CHECK(text.find('\n') != std::string::npos);
+        std::string crlf;
+        for (const char c : text) {
+            if (c == '\r') continue;
+            if (c == '\n') crlf += '\r';
+            crlf += c;
+        }
+        { std::ofstream out(file, std::ios::binary | std::ios::trunc); out << crlf; }
+        List from_crlf;
+        from_crlf.Load(file);
+        CHECK(from_crlf.contacts.size() == bob.list.contacts.size());
+        CHECK(from_crlf.contacts[eve.id].nick == "Name With Space" && from_crlf.contacts[eve.id].favorite);
+        CHECK(from_crlf.code_epoch == bob.list.code_epoch);
+        const auto write_header = [&](const std::string& header) {
+            std::string text = crlf;
+            const std::string first = "friends 1\r\n";
+            CHECK(text.rfind(first, 0) == 0);
+            text.replace(0, first.size(), header);
+            std::ofstream out(file, std::ios::binary | std::ios::trunc);
+            out << text;
+        };
+        // Another list version is refused even with a full list behind it.
+        write_header("friends 2\r\n");
+        List wrong_version;
+        wrong_version.Load(file);
+        CHECK(wrong_version.contacts.empty());
+        // Only one trailing carriage return is allowed; extra text is refused.
+        for (const char* bad : {"friends 1 junk\r\n", "friends\r\n", "friends 1x\r\n", " friends 1\r\n"}) {
+            write_header(bad);
+            List refused;
+            refused.Load(file);
+            CHECK(refused.contacts.empty());
+        }
+        { std::ofstream out(file, std::ios::binary | std::ios::trunc); }
+        List empty_file;
+        empty_file.Load(file);
+        CHECK(empty_file.contacts.empty());
+        std::filesystem::remove(file);
+    }
 
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

@@ -15,6 +15,7 @@
 #define LARECOMP_BUILD_ID "unknown build"
 #endif
 #include "../leaderboards/lb_protocol.h"
+#include "../online_platform.h"
 #include "../protocol/identity_protocol.h"
 #include "../rate_my_ride/rmr_net.h"
 #include "../rate_my_ride/rmr_protocol.h"
@@ -269,6 +270,10 @@ std::string RenderProtocol(bool pretty) {
     BeginDocument(j, "protocol", true);
     j.Field("tool", kToolName);
     j.Field("version", kToolVersion);
+    // What the game built with this tool supports, for features that do not have a command of their own.
+    j.Key("features").BeginArray();
+    if (larecomp::kOnlineAvailable) j.String("join_server");
+    j.EndArray();
     j.Key("commands").BeginArray().String("servers").String("rmr").String("lb").String("tournament").String("identity").EndArray();
     // The words after a command, and which of them change the player's data on a server (they need --confirm).
     j.Key("subcommands").BeginObject();

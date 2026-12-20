@@ -1,4 +1,5 @@
 #include "relay_info.h"
+#include "socket_safety.h"
 
 #include <chrono>
 #include <cstdlib>
@@ -90,6 +91,7 @@ SocketHandle Open(const std::string& host, uint16_t port) {
     const std::string service = std::to_string(port);
     if (getaddrinfo(host.c_str(), service.c_str(), &hints, &res) != 0 || !res) return kNoSocket;
     SocketHandle s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s != kNoSocket) larecomp::online::NoSigpipe(s);
     if (s != kNoSocket && connect(s, res->ai_addr, int(res->ai_addrlen)) != 0) {
         CloseSocket(s);
         s = kNoSocket;
@@ -131,7 +133,8 @@ Info Query(const std::string& host, uint16_t port, int timeout_ms) {
     q.token = rng();
 
     const auto sent = std::chrono::steady_clock::now();
-    if (send(s, reinterpret_cast<const char*>(&q), int(sizeof(q)), 0) == int(sizeof(q))) {
+    if (send(s, reinterpret_cast<const char*>(&q), int(sizeof(q)), larecomp::online::SendFlags()) ==
+        int(sizeof(q))) {
         InfoMsg a{};
         int left = timeout_ms;
         while (left > 0) {
@@ -172,7 +175,9 @@ std::vector<uint8_t> FetchIcon(const std::string& host, uint16_t port, uint32_t 
         FillHeader(q.hdr, kIconQuery);
         q.crc = crc;
         q.offset = offset;
-        if (send(s, reinterpret_cast<const char*>(&q), int(sizeof(q)), 0) != int(sizeof(q))) break;
+        if (send(s, reinterpret_cast<const char*>(&q), int(sizeof(q)), larecomp::online::SendFlags()) !=
+            int(sizeof(q)))
+            break;
         IconChunkMsg a{};
         const int n = Receive(s, &a, int(sizeof(a)), timeout_ms);
         if (n < int(sizeof(a) - kIconChunkBytes) || !HeaderIs(a.hdr, kIconChunk) ||

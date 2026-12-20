@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "../rate_my_ride/rmr_net.h"
+#include "../socket_safety.h"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -59,7 +60,7 @@ bool Resolve(const std::string& host, uint16_t port, sockaddr_in& out) {
 int Exchange(socket_t s, const Options& opt, const void* q, int qlen, void* a, int alen, uint8_t type,
              uint32_t token) {
     for (int attempt = 0; attempt < opt.udp_tries; ++attempt) {
-        send(s, static_cast<const char*>(q), qlen, 0);
+        send(s, static_cast<const char*>(q), qlen, larecomp::online::SendFlags());
         const auto deadline = Clock::now() + std::chrono::milliseconds(opt.udp_timeout_ms);
         while (Clock::now() < deadline) {
             fd_set set;
@@ -98,6 +99,7 @@ struct Relay {
             return;
         }
         sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        if (sock != INVALID_SOCKET) larecomp::online::NoSigpipe(sock);
         if (sock == INVALID_SOCKET || connect(sock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
             if (sock != INVALID_SOCKET) ID_CLOSESOCK(sock);
             sock = INVALID_SOCKET;
