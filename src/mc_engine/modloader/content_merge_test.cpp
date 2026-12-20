@@ -260,6 +260,19 @@ int main(int argc, char** argv) {
               "rim order: a place is never handed to another rim");
         Check(merge::KeepRimOrder({"a", "a", ""}, {"A", "a"}).catalog == Names{"a", "A"},
               "rim order: names compare exactly and once");
+
+        // A config written against the game's lists plus its mod's own, after
+        // another mod's rims were kept ahead of the mod's.
+        const Names native{"s1", "s2", "va1", "va2"};
+        const Names catalog{"s1", "s2", "j1", "j2", "j3", "va1", "va2"};
+        Check(merge::MoveRimIndex(native, catalog, 1) == 1, "rim index: a rim in place stays");
+        Check(merge::MoveRimIndex(native, catalog, 3) == 6, "rim index: the last rim too");
+        Check(merge::MoveRimIndex(native, catalog, 2) == 5,
+              "rim index: a moved rim is followed by name");
+        Check(merge::MoveRimIndex(native, catalog, 4) == merge::kRimByName,
+              "rim index: past the author's catalog is the car's own, not another wheel");
+        Check(merge::MoveRimIndex(native, {"s1", "s2", "va1"}, 3) == merge::kRimByName,
+              "rim index: a rim no longer installed falls back to the car's own");
     }
 
     {
