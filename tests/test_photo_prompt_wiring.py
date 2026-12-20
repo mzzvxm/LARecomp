@@ -21,7 +21,20 @@ def function(source, marker):
     raise ValueError(marker)
 
 
+def compiler_command(compiler, include, source, executable):
+    if Path(compiler).name.lower() in ('cl.exe', 'clang-cl.exe'):
+        return [compiler, '/nologo', '/std:c++20', '/EHsc', '/I' + str(include), str(source), '/Fe:' + str(executable)]
+    return [compiler, '-std=c++20', *(['-static'] if os.name == 'nt' else []),
+            '-I', str(include), str(source), '-o', str(executable)]
+
+
 class PhotoPromptTest(unittest.TestCase):
+    def test_msvc_command(self):
+        command = compiler_command('cl.exe', Path('include'), Path('source.cpp'), Path('test.exe'))
+        self.assertIn('/std:c++20', command)
+        self.assertIn('/Fe:test.exe', command)
+        self.assertNotIn('-static', command)
+
     def test_wiring(self):
         root = Path(__file__).resolve().parents[1]
         compiler = os.environ.get('CXX') or shutil.which('c++')
@@ -130,22 +143,22 @@ int main() {
   g_slot_key[3] = "E"; RepaintPrompts(b);
   WriteGuestU32(b, kPhotoPrompts + 32, 27);
   UpdateCameraPrompt(b, true);
-  if (ReadGuestU32(b, 140) != 15 || ReadGuestU32(b, 148) != 27 || g_photo_mouse_slot.Reserved(3)) return 1;
+  if (ReadGuestU32(b, 140) != 15 || ReadGuestU32(b, 148) != 27) return 1;
   device = InputDevice::KeyboardMouse;
   UpdateCameraPrompt(b, true);
   if (ReadGuestU32(b, 148) != 6 || g_glyph_tex["shared_1.dds"].art.id != "mouse_wheel") return 20;
-  if (ReadGuestU32(b, 140) != 5 || !g_photo_mouse_slot.Reserved(3) || g_glyph_tex["shared_10.dds"].art.id != "mouse_drag" ||
+  if (ReadGuestU32(b, 140) != 5 || g_glyph_tex["shared_10.dds"].art.id != "mouse_drag" ||
       g_glyph_tex["shared_41.dds"].art.id != "mouse_drag" || g_glyph_tex["shared_12.dds"].art.id != "mouse_wheel") return 2;
   g_has_export = true;
   UpdateCameraPrompt(b, true);
   if (ReadGuestU32(b, 148) != 5 || ReadGuestU32(b, 156) != 6) return 3;
   device = InputDevice::Pad;
   UpdateCameraPrompt(b, true);
-  if (ReadGuestU32(b, 148) != 15 || ReadGuestU32(b, 156) != 27 || g_photo_mouse_slot.Reserved(3) ||
+  if (ReadGuestU32(b, 148) != 15 || ReadGuestU32(b, 156) != 27 ||
       g_glyph_tex["shared_10.dds"].art.id != "E" || g_glyph_tex["shared_1.dds"].art.id != "Q") return 4;
   device = InputDevice::KeyboardMouse;
   g_glyph_tex.erase("shared_12.dds"); UpdateCameraPrompt(b, true);
-  if (ReadGuestU32(b, 148) != 15 || ReadGuestU32(b, 156) != 27 || g_photo_mouse_slot.Reserved(3)) return 5;
+  if (ReadGuestU32(b, 148) != 15 || ReadGuestU32(b, 156) != 27) return 5;
   RepaintPrompts(b); UpdateCameraPrompt(b, true);
   larecomp::settings::mouse_menu_drag.value = false;
   UpdateCameraPrompt(b, true);
@@ -153,10 +166,10 @@ int main() {
   larecomp::settings::mouse_menu_drag.value = true;
   UpdateCameraPrompt(b, true);
   last_address = 0; UpdateCameraPrompt(b, false);
-  if (last_address != 0 || g_photo_mouse_slot.Reserved(3) || g_glyph_tex["shared_10.dds"].art.id != "E" ||
+  if (last_address != 0 || g_glyph_tex["shared_10.dds"].art.id != "E" ||
       g_glyph_tex["shared_1.dds"].art.id != "Q") return 7;
   paint_ok = false; UpdateCameraPrompt(b, true);
-  if (ReadGuestU32(b, 148) != 15 || ReadGuestU32(b, 156) != 27 || g_photo_mouse_slot.Reserved(3)) return 21;
+  if (ReadGuestU32(b, 148) != 15 || ReadGuestU32(b, 156) != 27) return 21;
   paint_ok = true;
   for (uint32_t i = 0; i < 48; ++i) b[kPhotoPrompts + i] = uint8_t(i + 1);
   PPCContext ctx;
@@ -176,17 +189,17 @@ int main() {
   if (last_address || ctx.r4.u32 != 999 || ctx.r5.u32 != 6) return 10;
   device = InputDevice::Pad;
   PhotoStillTick(ctx, b);
-  if (ReadGuestU32(b, 140) != 15 || ReadGuestU32(b, 148) != ReadGuestU32(b, kPhotoPrompts + 32) || g_photo_mouse_slot.Reserved(3) || refresh_count != 1 ||
+  if (ReadGuestU32(b, 140) != 15 || ReadGuestU32(b, 148) != ReadGuestU32(b, kPhotoPrompts + 32) || refresh_count != 1 ||
       refresh_widget != 200 || refresh_pairs != 116 || refresh_entries != 6 ||
       ctx.r3.u32 != 200 || ctx.r4.u32 != 999 || ctx.r5.u32 != 6) return 11;
   PhotoStillTick(ctx, b);
   if (refresh_count != 1) return 14;
   device = InputDevice::KeyboardMouse;
   PhotoStillTick(ctx, b);
-  if (ReadGuestU32(b, 140) != 5 || ReadGuestU32(b, 148) != 6 || !g_photo_mouse_slot.Reserved(3) || refresh_count != 2) return 12;
+  if (ReadGuestU32(b, 140) != 5 || ReadGuestU32(b, 148) != 6 || refresh_count != 2) return 12;
   snapshot = false; last_address = 0;
   PhotoStillTick(ctx, b);
-  if (last_address || g_photo_mouse_slot.Reserved(3) || g_glyph_tex["shared_10.dds"].art.id != "E") return 13;
+  if (last_address || g_glyph_tex["shared_10.dds"].art.id != "E") return 13;
   if (g_photo_widget != 0) return 22;
   snapshot = true; device = InputDevice::Pad;
   PhotoStillTick(ctx, b);
@@ -204,8 +217,7 @@ int main() {
             src = temp / 'photo_prompt.cpp'
             src.write_text(program, encoding='utf-8', newline='\n')
             exe = temp / ('photo_prompt.exe' if os.name == 'nt' else 'photo_prompt')
-            command = [compiler, '-std=c++20', *(['-static'] if os.name == 'nt' else []),
-                       '-I', str(root / 'src'), str(src), '-o', str(exe)]
+            command = compiler_command(compiler, root / 'src', src, exe)
             subprocess.run(command, cwd=temp, check=True)
             subprocess.run([str(exe)], check=True)
 

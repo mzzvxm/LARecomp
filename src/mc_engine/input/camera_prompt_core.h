@@ -38,8 +38,6 @@ class PhotoMouseSlot {
     return {};
   }
 
-  bool Reserved(int slot) const { return borrowed_ && slot == 3; }
-
  private:
   bool borrowed_ = false;
   bool drag_ = false;
