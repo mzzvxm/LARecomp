@@ -237,10 +237,11 @@ struct GarageOrbit {
   V3 pivot;
   float floor_y = 0.0f, radius = 0.0f, base_angle = 0.0f, base_elevation = 0.0f, yaw = 0.0f, elevation = 0.0f;
   // The game's own framing/presentation state: its last accepted raw camera angle/elevation at the car,
-  // and whether the radius tracker is locked by an orbit drag until the next zoom input or re-latch.
+  // and the previous raw framing radius / idle sync window used by the radius tracker and re-latch.
   float game_angle = 0.0f, game_elevation = 0.0f;
+  float prev_raw_radius = 0.0f;
+  uint8_t idle_sync_frames = 10;
   bool game_valid = false;
-  bool drag_dirty = false;
 };
 inline float GarageAxis(uint8_t byte) {
   float v = (float(byte) - 127.5f) / 127.0f;
@@ -256,6 +257,7 @@ inline bool LatchGarageOrbit(GarageOrbit& g, const V3& pivot, float floor_y, con
   g.base_angle = std::atan2(arm.x, arm.z); g.base_elevation = Elevation(arm);
   g.elevation = g.base_elevation;
   g.game_angle = g.base_angle; g.game_elevation = g.base_elevation; g.game_valid = true;
+  g.prev_raw_radius = radius; g.idle_sync_frames = 10;
   return true;
 }
 inline void StepGarageOrbit(GarageOrbit& g, uint8_t rx, uint8_t ry, float dt,
@@ -278,8 +280,8 @@ inline float WrapAngle(float a) {
 }
 
 // The game's own car-view framing changed (paint or part preview, another car) while the car anchor stayed the same.
-// game_angle/game_elevation are the last raw game pose angles seen (synced while the stick moves, so our own drag is
-// not mistaken for a re-frame); an idle raw pose away from them means the game itself re-framed.
+// game_angle/game_elevation are the anchored reference: synced while the stick moves and for 10 idle frames after,
+// then held, so a slow game re-frame accumulates past the thresholds instead of being followed every frame.
 inline bool GarageNeedsRelatch(const GarageOrbit& g, uint32_t old_entity, const V3& old_origin, const V3& old_up,
                                uint32_t entity, const V3& origin, const V3& up, const V3* raw_pos) {
   if (!g.ready) return true;
@@ -307,24 +309,24 @@ inline void GarageSyncRaw(GarageOrbit& g, const V3& raw) {
   g.game_valid = true;
 }
 
-// Radius comes from the game's own zoom/framing state, never from the stick-driven raw pose:
-//  * a zoom input (wheel/trigger) adopts the game's current framing distance and unlocks the tracker;
-//  * while the orbit stick is active the radius is held and the tracker is locked;
-//  * with no drag since the last zoom/re-latch, idle raw framing changes are followed;
-//  * after a drag release the radius stays put until a zoom input or re-latch.
-inline bool GarageTrackRadius(float raw_radius, bool stick_active, bool zoom_input, float& radius, bool& drag_dirty) {
-  if (!std::isfinite(raw_radius) || !(raw_radius > 0.5f)) return false;
-  if (zoom_input) {
-    radius = raw_radius;
-    drag_dirty = false;
-    return true;
-  }
+inline void GarageObserveRaw(GarageOrbit& g, const V3& raw, bool stick_active) {
   if (stick_active) {
-    drag_dirty = true;
-    return false;
+    g.idle_sync_frames = 0;
+    GarageSyncRaw(g, raw);
+  } else if (g.idle_sync_frames < 10) {
+    GarageSyncRaw(g, raw);
+    ++g.idle_sync_frames;
   }
-  if (drag_dirty) return false;
-  radius = raw_radius;
+}
+
+// No zoom flag: keep the previous raw radius, add its idle-frame change to our radius, and always update it.
+// A drag changes the raw pose but not our radius, and every zoom route (wheel, triggers, keyboard) is covered
+// because it only appears as a change in the game's framing distance on idle frames.
+inline bool GarageTrackRadius(float raw_radius, bool stick_active, float& radius, float& prev_raw_radius) {
+  if (!std::isfinite(raw_radius) || !(raw_radius > 0.5f)) return false;
+  if (!std::isfinite(prev_raw_radius) || !(prev_raw_radius > 0.5f)) prev_raw_radius = raw_radius;
+  else if (!stick_active) radius = std::max(0.5f, radius + (raw_radius - prev_raw_radius));
+  prev_raw_radius = raw_radius;
   return true;
 }
 
