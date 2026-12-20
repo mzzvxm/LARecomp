@@ -371,15 +371,15 @@ void CheckVertexFixture() {
 
 void CheckTable() {
   const auto shaders = std::span<const sp::GBufferDayShader>(sp::kGBufferDayShaders);
-  Check(sp::kGBufferDayShaderCount == 52 && sp::kGBufferDayLeftOutCount == 17 && sp::kGBufferDayShaderCount + sp::kGBufferDayLeftOutCount == 69,
-        "52 shaders are edited and 17 are left out: the 69 day shaders of the survey");
+  Check(sp::kGBufferDayShaderCount == 54 && sp::kGBufferDayLeftOutCount == 17 && sp::kGBufferDayShaderCount + sp::kGBufferDayLeftOutCount == 71,
+        "54 shaders are edited and 17 are left out: the 71 day shaders of the survey");
   std::set<std::string_view> names;
   for (const sp::GBufferDayShader& row : shaders) names.insert(row.name);
   for (const sp::GBufferDayLeftOut& row : sp::kGBufferDayLeftOut) {
     Check(names.insert(row.name).second, std::string(row.name) + ": in the table or the left-out list, not both, once");
     Check(!row.reason.empty(), std::string(row.name) + ": has a reason");
   }
-  Check(names.size() == 69, "69 different names");
+  Check(names.size() == 71, "71 different names");
   size_t by_source[4] = {};
   for (const sp::GBufferDayShader& row : shaders) {
     ++by_source[size_t(row.source)];
@@ -389,8 +389,12 @@ void CheckTable() {
     Check(!row.family.empty(), std::string(row.name) + ": has a family");
   }
   Check(by_source[size_t(sp::GBufferDaySource::kInterpolant)] == 35 && by_source[size_t(sp::GBufferDaySource::kVertexOrDerivative)] == 3 &&
-            by_source[size_t(sp::GBufferDaySource::kDerivative)] == 2 && by_source[size_t(sp::GBufferDaySource::kMasked)] == 12,
-        "35 interpolant, 3 vertex-or-derivative, 2 derivative, 12 masked");
+            by_source[size_t(sp::GBufferDaySource::kDerivative)] == 2 && by_source[size_t(sp::GBufferDaySource::kMasked)] == 14,
+        "35 interpolant, 3 vertex-or-derivative, 2 derivative, 14 masked");
+  Check(sp::IsGBufferDayPane("xCityWindowLOD__PSCityWindowLOD") && sp::IsGBufferDayPane("xCityLampGlassTint__PSLowerWindow") &&
+            sp::IsGBufferDayPane("xPropBrokenGlass__PSPropGlassBroken") && sp::IsGBufferDayPane("xglass_break__PSCityWindowLower") &&
+            !sp::IsGBufferDayPane("xCityBillboard__PSCityBillboard") && !sp::IsGBufferDayPane("xCityDefault__PSCityDefault"),
+        "the day pane rows are the window, lamp-glass, prop-glass, broken-glass and water rows; the cards are masked but not panes");
   // every vertex-or-derivative pixel shader has its vertex shader in the vertex stage (the road, the tunnel road, the foliage props), and the interpolant it reads is 15
   Check(sp::kGBufferVsInterpolant == 15 && sp::kGBufferVsShaderCount == 3, "the vertex stage has three shaders and writes TEXCOORD15");
   Check(sp::FindGBufferDayShader("xCityDefault__PSMultiLight") == nullptr && sp::FindGBufferDayShader("xCityRoad__PSCityRoadEnv") == nullptr && sp::IsGBufferDayShader("xCityRoad__PSCityRoad"),
@@ -400,10 +404,10 @@ void CheckTable() {
 }
 
 void CheckDefinitions() {
-  Check(sp::kGBufferDayVersion == 5, "the day stage writes the blended pane kMasked rows");
+  Check(sp::kGBufferDayVersion == 6, "the day stage writes the blended pane kMasked rows");
   const sp::VariantDef day = sp::MakeGBufferDayStageFromText(kHelper);
-  Check(day.feature == sp::kFeatureGBuffer && day.name == "gbuffer" && !day.vertex && day.needs_rpf && day.pixel_name_suffixes.size() == 52 && day.input_xxh3 != 0,
-        "the day stage is the G-buffer's feature 10, 52 shaders by name, a pixel stage, with the helper in its fingerprint");
+  Check(day.feature == sp::kFeatureGBuffer && day.name == "gbuffer" && !day.vertex && day.needs_rpf && day.pixel_name_suffixes.size() == 54 && day.input_xxh3 != 0,
+        "the day stage is the G-buffer's feature 10, 54 shaders by name, a pixel stage, with the helper in its fingerprint");
   const chain::FeatureInfo* row = chain::Find(sp::kFeatureGBuffer);
   Check(row && row->name == day.name && row->spec_twin && row->constants_bytes == 48, "the G-buffer's row: 48 bytes, the alpha test twin");
   // the chain's driver gives the same text as the function
@@ -670,7 +674,7 @@ void CheckRetail(const std::filesystem::path& folder, const std::string& helper,
     Check(listed, stem + ": a day pixel shader of the folder is in the table or the left-out list");
   }
   std::printf("%zu day pixel shaders in the folder by the survey's rule\n", day_found);
-  Check(day_found == 69, "the folder has the survey's 69 day pixel shaders");
+  Check(day_found == 71, "the folder has the survey's 71 day pixel shaders");
 
   // The vertex stage on the three vertex shaders.
   for (const sp::GBufferVsShader& row : sp::kGBufferVsShaders) {

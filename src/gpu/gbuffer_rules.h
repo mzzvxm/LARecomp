@@ -612,7 +612,8 @@ constexpr PlaneBlend BlendFor(PlaneMode mode, Plane plane) {
 // Why a main view draw did what it did (the counts of the log).
 enum class Why : uint8_t {
   kWrites,              // carried, and the pixel shader's variant writes the planes
-  kBlendedCleared,      // a blended glass/water pane that writes the main depth: its variant clears with the no-data codes (kClear; the host blend is the fallback)
+  kBlendedCleared,      // a blended pane that writes the main depth: its no-data variant clears with the no-data codes (kClear)
+  kBlendedNoVariant,    // a blended main-depth pane whose shader has no G-buffer variant: carried to the fallback clear (which cannot write a shader's missing outputs)
   kMaskedBlended,       // the draw blends and does not write the main depth (glass that writes no depth, decals, particles): kMask
   kMaskedNoVariant,     // the pixel shader has no G-buffer variant (yet): kClear
   kMaskedOtherVariant,  // the draw took another variant and the pack has no composed word with the G-buffer's: kClear
@@ -649,7 +650,7 @@ struct DrawFacts {
   bool sub_view = false;             // IsSubViewport: the draw's viewport is a window of the target (the mirror)
   bool rt0_blended = false;          // RT0's blend is enabled
   bool depth_writes = false;         // the draw writes depth (WritesDepth(key.depth)); Decide checks whether it is the main depth
-  bool blended_pane = false;         // a blended glass/water pane: its variant clears to no-data planes; other blended surfaces write their own
+  bool blended_pane = false;         // a blended glass/window/water pane row of the variant tables: its variant clears to no-data planes; other blended surfaces write their own
   bool rt0_writes = true;            // RT0's write mask is not 0
   uint32_t rt0_write_mask = 0xF;     // RT0's write mask (for the backends with one blend state: the sidecar's channels have to be in it)
   uint32_t planes = kStagePlanes;    // the planes the frame attaches (FramePlan::attached)
@@ -690,8 +691,24 @@ inline DrawDecision Decide(const DrawFacts& f, SelectVariant select_variant) {
   if (IsPauseWorld(f.main_samples, f.context) && !f.pause_fx) return not_carried(Why::kPauseView);
   if (f.guest_color_count != 1) return not_carried(Why::kNotOneColor);
   if (!f.window_open) return not_carried(Why::kWindowClosed);
+  // A draw whose viewport is a window of the target (the rear-view mirror) never writes the planes, whatever its blend state: every opaque draw clears there.
+  if (f.sub_view) return masked(Why::kMaskedSubView, PlaneMode::kClear);
   if (!f.rt0_writes) {
-    // A blended depth-only draw (no colour, main depth written) still leaves the opaque plane behind its depth: clear it as a blended colour draw does.
+    // A blended depth-only draw (no colour, main depth written) still leaves the opaque plane behind its depth: a pane clears it through its no-data variant,
+    // as a blended colour draw does; a draw with no variant takes the fallback clear and is logged as such.
+    if (f.rt0_blended && f.depth_writes && f.has_depth && f.depth_is_main && f.blended_pane) {
+      if (f.masked_attach) {
+        const uint32_t variant = select_variant();
+        if (variant != 0) {
+          d.variant = variant;
+          d.why = Why::kBlendedCleared;
+          d.mode = PlaneMode::kClear;
+          d.zero_planes = true;
+          return d;
+        }
+      }
+      return masked(Why::kBlendedNoVariant, PlaneMode::kClear);
+    }
     return masked(Why::kMaskedNoColor, (f.rt0_blended && f.depth_writes && f.has_depth && f.depth_is_main) ? PlaneMode::kClear : PlaneMode::kMask);
   }
   // A blended draw that writes the main depth leaves the plane's texel as the opaque surface behind it written earlier, while the depth at those pixels is the
@@ -717,11 +734,10 @@ inline DrawDecision Decide(const DrawFacts& f, SelectVariant select_variant) {
         return d;
       }
     }
-    return masked(Why::kBlendedCleared, PlaneMode::kClear);
+    return masked(Why::kBlendedNoVariant, PlaneMode::kClear);
   }
   if (!f.has_depth) return masked(Why::kMaskedNoDepth, PlaneMode::kClear);
   if (!f.depth_is_main) return masked(Why::kMaskedOtherDepth, PlaneMode::kClear);
-  if (f.sub_view) return masked(Why::kMaskedSubView, PlaneMode::kClear);
   const uint32_t variant = select_variant();
   if (variant == 0) {
     // No word: either the draw already has a feature the G-buffer's stage does not compose with on this shader, or the shader has no stage.

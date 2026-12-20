@@ -659,6 +659,9 @@ void CheckTable() {
   }
   Check(interpolants == 65 && vertex_stage_normals == 1 && derivatives == 7 && masked == 4 && sp::kGBufferCarShaderCount == 77,
         "the table has 65 exported normals, 1 from the vertex stage (the day pedestrian), 7 derivative rows and 4 masked glass rows (77)");
+  Check(sp::kGBufferCarPaneCount == 4 && sp::IsGBufferCarPane("xCarGlass__PS_GlassFront") && sp::IsGBufferCarPane("xAmbientCarGlass__PSAmbientGlassFront") &&
+            !sp::IsGBufferCarPane("xCarPaintCustomizable__PS_CarPaint"),
+        "the car pane names are the four masked glass rows");
   Check(sp::kGBufferCarLeftOutCount == 15, "15 shaders are left out");
   Check(sp::kGBufferCarShaderCount + sp::kGBufferCarLeftOutCount == 92, "92 lit pixel shaders in all: 64 of the cars, 8 of the traffic, 20 of the characters");
   Check(by_family["player/racer"] == 51 && by_family["traffic"] == 7 && by_family["ped/character"] == 19, "census by family: 51 cars, 7 traffic, 19 characters edited");
