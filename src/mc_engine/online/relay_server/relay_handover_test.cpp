@@ -959,17 +959,81 @@ int main(int argc, char** argv) {
     HandoverChild child_r2;
     check(child_r2.Start(exe, port_r, dir_r, "r2"), "restart relay r on the same data directory");
     check(HandoverWaitStatus(static_cast<uint16_t>(port_r + 1), &status_r), "restarted relay r answers");
-    uint32_t readopted = 0;
-    check(old_peer.RegisterAgain(&readopted) && readopted == served_vip,
-          "restarted relay re-adopts the served vip after a kill");
     HandoverPeer new_peer;
     check(new_peer.Register(0x8888888888888882ull, port_r, "New", false),
-          "new peer registers after the restart");
+          "new peer registers first after the restart");
     check(new_peer.vip >= HandoverVip("10.27.0.2") && new_peer.vip <= HandoverVip("10.27.255.254") &&
               new_peer.vip != served_vip,
           "new peer does not reuse the served vip after restart");
+    uint32_t readopted = 0;
+    check(old_peer.RegisterAgain(&readopted) && readopted == served_vip,
+          "restarted relay re-adopts the served vip after a kill");
     check(old_peer.Query(), "re-adopted peer stays served after restart");
     child_r2.Kill();
+  }
+
+  // Slow HTTP clients do not hold up a normal graceful stop.
+  {
+    const uint16_t port_s = HandoverPickPair(used_ports);
+    used_ports.push_back(port_s);
+    const fs::path dir_s = root / "relay-slow";
+    const fs::path mods_s = dir_s / "mods";
+    fs::create_directories(mods_s / "bigmod");
+    {
+      std::ofstream big(mods_s / "bigmod" / "big.bin", std::ios::binary);
+      const std::string block(1 << 20, 'b');
+      for (int i = 0; i < 8; ++i) big.write(block.data(), static_cast<std::streamsize>(block.size()));
+    }
+    HandoverWriteToml(dir_s,
+                      "name = \"Slow\"\n"
+                      "vip_range = \"10.28.0.2 10.28.255.254\"\n"
+                      "mods_dir = \"" + mods_s.generic_string() + "\"\n"
+                      "drain_max_sec = 30\n");
+    HandoverChild child_s;
+    check(port_s && child_s.Start(exe, port_s, dir_s, "slow"), "start slow-client relay");
+    std::string status_s;
+    check(HandoverWaitStatus(static_cast<uint16_t>(port_s + 1), &status_s),
+          "slow-client relay /status answers");
+    socket_t idle = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    sockaddr_in sa{};
+    sa.sin_family = AF_INET;
+    sa.sin_addr.s_addr = htonl(0x7f000001);
+    sa.sin_port = htons(static_cast<uint16_t>(port_s + 1));
+    check(idle != INVALID_SOCKET && connect(idle, reinterpret_cast<sockaddr*>(&sa), sizeof(sa)) == 0,
+          "idle HTTP client connects to slow-client relay");
+    socket_t slow = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    int rcvbuf_size = 4096;
+    if (slow != INVALID_SOCKET) {
+      setsockopt(slow, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&rcvbuf_size),
+                 sizeof(rcvbuf_size));
+      if (connect(slow, reinterpret_cast<sockaddr*>(&sa), sizeof(sa)) == 0) {
+        const std::string req =
+            "GET /mods/file/bigmod/big.bin HTTP/1.1\r\nHost: localhost\r\n\r\n";
+        send(slow, req.data(), static_cast<int>(req.size()), 0);
+      } else {
+        LARECOMP_CLOSESOCK(slow);
+        slow = INVALID_SOCKET;
+      }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    std::error_code ec;
+    fs::remove(dir_s / "relay_state.txt", ec);
+    fs::remove(dir_s / "relay_state.txt.bak", ec);
+    const auto stop_start = std::chrono::steady_clock::now();
+    const std::string drain =
+        HandoverPost(static_cast<uint16_t>(port_s + 1), "/drain?key=" + HandoverAdminKey(dir_s));
+    const int s_code = child_s.WaitExit(6000);
+    const auto stop_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now() - stop_start)
+                             .count();
+    if (s_code != 0) HandoverDumpLog(child_s);
+    check(drain.find(" 200 ") != std::string::npos && s_code == 0,
+          "normal stop with slow HTTP clients exits 0");
+    check(stop_ms < 5000, "normal stop with slow HTTP clients is bounded");
+    check(fs::exists(dir_s / "relay_state.txt"), "slow-client stop saves relay_state.txt");
+    if (idle != INVALID_SOCKET) LARECOMP_CLOSESOCK(idle);
+    if (slow != INVALID_SOCKET) LARECOMP_CLOSESOCK(slow);
+    child_s.Kill();
   }
 
   // The UDP socket does not share a port with an existing bound socket.
