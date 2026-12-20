@@ -115,8 +115,9 @@ namespace mcla_menu { void SetGameText(const char*, const char*) {} }
 struct Text { const char* button = "export"; };
 Text TextFor(uint8_t*) { return {}; }
 ''' + prompts + r'''
-bool snapshot = true;
+bool snapshot = true, snapshot_exists = true;
 bool PhotoSnapShotInFront(uint8_t*) { return snapshot; }
+bool PhotoSnapShotActive(uint8_t*) { return snapshot_exists; }
 enum class Phase { kIdle, kSettling, kCapturing };
 Phase g_phase = Phase::kIdle;
 std::string g_notice;
@@ -199,16 +200,22 @@ int main() {
   if (ReadGuestU32(b, 140) != 5 || ReadGuestU32(b, 148) != 6 || refresh_count != 2) return 12;
   snapshot = false; last_address = 0;
   PhotoStillTick(ctx, b);
-  if (last_address || g_glyph_tex["shared_10.dds"].art.id != "E") return 13;
-  if (g_photo_widget != 0) return 22;
+  if (g_photo_widget != 200) return 25;
   snapshot = true; device = InputDevice::Pad;
   PhotoStillTick(ctx, b);
-  if (refresh_count != 2) return 23;
+  if (refresh_count != 3 || refresh_widget != 200) return 26;
+  snapshot = false; snapshot_exists = false; last_address = 0;
+  PhotoStillTick(ctx, b);
+  if (last_address || g_glyph_tex["shared_10.dds"].art.id != "E") return 13;
+  if (g_photo_widget != 0) return 22;
+  snapshot = true; snapshot_exists = true; device = InputDevice::Pad;
+  PhotoStillTick(ctx, b);
+  if (refresh_count != 3) return 23;
   ctx.r3.u64 = 300; ctx.r4.u64 = kPhotoPrompts; ctx.r5.u64 = kPhotoPromptCount;
   PhotoStillPrompts(ctx, b);
   device = InputDevice::KeyboardMouse;
   PhotoStillTick(ctx, b);
-  if (refresh_count != 3 || refresh_widget != 300) return 24;
+  if (refresh_count != 4 || refresh_widget != 300) return 24;
   return 0;
 }
 '''
