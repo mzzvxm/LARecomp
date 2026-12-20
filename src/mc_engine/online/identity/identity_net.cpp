@@ -270,6 +270,11 @@ std::chrono::seconds Cycle(Status& s, const CycleInput& in, TicketHooks& hooks, 
             s.detail = ClockText(f) + "; fix it in Windows and press Check again";
             return std::chrono::seconds(600);
         }
+        if (status == "storage_error") {
+            s.check = Check::kFailed;
+            s.detail = "The nick server could not save right now. Try again later.";
+            return std::chrono::seconds(120);
+        }
         if (status != "ok" || !f.count("ticket") ||
             !FromHex(f.at("ticket"), reinterpret_cast<uint8_t*>(&ticket), sizeof(ticket)) ||
             !CheckTicket(ch.master_pubkey, ticket, NowUnix())) {
