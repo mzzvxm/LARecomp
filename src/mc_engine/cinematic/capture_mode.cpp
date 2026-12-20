@@ -132,6 +132,7 @@ extern char** environ;
 #include "larecomp_log.h"
 #include "larecomp_version.h"
 #include "scene_runtime.h"
+#include "mc_engine/camera/camera_look.h"
 #include "scenery_phase.h"
 #include "spots.h"
 #include "take_file.h"
@@ -181,6 +182,7 @@ std::atomic<uint64_t> g_take_first{0};      // the take's first update
 std::atomic<uint64_t> g_take_ticks{0};      // the take's step in the game's ticks
 std::atomic<double> g_scene_preview_step{0.0};
 std::atomic<double> g_scene_fps{0.0};       // the scene's request (the capture applier)
+std::atomic<int> g_required_camera_rig{-1};
 std::atomic<uint64_t> g_stamp{0};           // the hand-over's stamp for the swap that follows (0: none)
 core::HandOverBook g_handover;              // game thread only
 std::atomic<uint64_t> g_anchors{0}, g_anchor_restarts{0}, g_anchor_gap_restarts{0};  // the upscaler's (SceneClockNoteAnchor)
@@ -279,6 +281,7 @@ struct LastTake {
 };
 LastTake& g_last_status = larecomp::Leak<LastTake>();  // g_last_mutex: the take that ended last
 std::atomic<uint64_t> g_takes_finished{0};
+std::atomic<uint64_t> g_scene_capture_baseline{0};
 
 // A take that cannot go on (the memory plan does not fit, the writer is stuck, the free memory is gone): the first reason is kept, the game
 // thread ends the take at its next gate, and the scene's request is not taken up again until it has gone to 0 (g_refused).
@@ -1609,6 +1612,12 @@ void EndStill(uint64_t u_end) {
         g_still_res.done = true;
         g_still_res.update = t.first_update;
         g_still_res.scene_t = t.scene_running ? t.scene_clock.t0 : -1.0;
+        // A completed readback cannot make a failed take valid: the failure
+        // may describe a wrong rig, an interrupted scene, or a sink error.
+        if (!reason.empty()) {
+            g_still_res.ok = false;
+            g_still_res.error = reason;
+        }
         if (!g_still_res.ok && g_still_res.error.empty()) {
             g_still_res.error = !reason.empty() ? reason : std::string("the frame was not read back");
         }
@@ -1775,6 +1784,14 @@ void CaptureOnHandOver() {
         {mask, g_take.visual.first, h.tag & core::kTagUpdateMask, h.take_frame});
 #endif
     if (h.take_frame) {
+        const int expected = g_required_camera_rig.load(std::memory_order_relaxed);
+        if (expected >= 0) {
+            const int actual = CurrentCameraRig();
+            if (!core::CaptureRigMatches(expected, actual)) {
+                TakeFail("camera rig changed during capture: expected " + std::to_string(expected) +
+                         ", got " + std::to_string(actual));
+            }
+        }
         const double pinned = CapturePinnedSceneTime();
         if (pinned >= 0.0 && SceneTime() != pinned) CaptureSceneInterrupted();
     }
@@ -1799,6 +1816,14 @@ void CaptureOnSwap() {
 
 bool CaptureTakeActive() {
     return g_take_active.load(std::memory_order_acquire);
+}
+
+bool CaptureRequireCameraRig(int rig) {
+    if (rig >= 0 && !core::CanArmCaptureRig(g_take_active.load(std::memory_order_acquire),
+                                            g_scene_capture_baseline.load(std::memory_order_acquire),
+                                            g_takes_finished.load(std::memory_order_acquire))) return false;
+    g_required_camera_rig.store(rig, std::memory_order_release);
+    return true;
 }
 
 double CapturePinnedSceneTime(uint64_t* frame) {
@@ -2246,6 +2271,7 @@ void CaptureFrameLost(uint64_t update, const char* why) {
 namespace {
 
 void ApplierBegin(const Scene& scene) {
+    g_scene_capture_baseline.store(g_takes_finished.load(std::memory_order_acquire), std::memory_order_release);
     CaptureSceneRequest(0.0);
     // what the `capture fps` key asked for besides the rate: read when the take starts
     CaptureSpec spec;
@@ -2299,6 +2325,7 @@ struct Registrar {
 namespace mc::cinematic {
 void CaptureGate() {}
 void CaptureCloseNow() {}
+bool CaptureRequireCameraRig(int) { return false; }
 void CaptureOnHandOver() {}
 void CaptureOnSwap() {}
 bool CaptureTakeActive() { return false; }

@@ -56,6 +56,7 @@ namespace larecomp::gpu::neon_light {
 // ---------------------------------------------------------------------------
 
 inline constexpr uint32_t kThisRecord = 20;        // this + 20: the vehicle record (hooks/neon_pulse.cpp)
+inline constexpr uint32_t kThisHidden = 123;        // local camera visibility byte
 inline constexpr uint32_t kRecordConfig = 132;     // record + 132: the car's config (mcCarConfig)
 inline constexpr uint32_t kThisExtPulse = 404;     // this + 404: the exterior pulse (sub_82353E38)
 inline constexpr uint32_t kThisExtLight = 560;     // this + 560: the exterior neon's light object (a pointer)
@@ -73,6 +74,30 @@ inline constexpr uint32_t kTubePoints = 4;
 
 inline constexpr bool PlausiblePtr(uint32_t p) { return p >= 0x10000u && p < 0xE0000000u; }
 
+// The guest skips all lamp updates for the locally hidden car. In cockpit the
+// renderer still needs its underglow to light nearby world surfaces.
+inline bool UpdateHiddenPlayerNeon(bool wanted, uint32_t car, uint32_t player, bool cabin, bool hidden, float intensity) {
+  return wanted && PlausiblePtr(car) && car == player && cabin && hidden && std::isfinite(intensity) && intensity > 0.0f;
+}
+
+// The register is a copy of the guest byte. Leave guest memory untouched: the
+// game's later visibility check still decides whether to submit native lamps.
+template <class Mem, class CameraCabin>
+inline uint8_t CockpitLampVisibility(const Mem& mem, uint32_t car, uint32_t player_ptr,
+                                     bool wanted, uint8_t hidden, CameraCabin camera_cabin) {
+  if (!wanted || !hidden || !PlausiblePtr(car)) return hidden;
+  const bool cabin = camera_cabin();
+  if (!cabin) return hidden;
+  const uint32_t player = mem.U32(player_ptr);
+  if (car != player) return hidden;
+  const uint32_t record = mem.U32(car + kThisRecord);
+  if (!PlausiblePtr(record)) return hidden;
+  const uint32_t config = mem.U32(record + kRecordConfig);
+  if (!PlausiblePtr(config)) return hidden;
+  const float intensity = mem.F32(config + kCfgIntensity);
+  return UpdateHiddenPlayerNeon(wanted, car, player, cabin, hidden != 0, intensity) ? 0 : hidden;
+}
+
 // ---------------------------------------------------------------------------
 // what the hook publishes
 // ---------------------------------------------------------------------------
@@ -81,7 +106,7 @@ struct NeonCar {
   uint32_t object = 0;      // the car effect object (the key: it stays with the car)
   uint32_t record = 0;      // this[20]
   bool on = false;          // the light object's enable byte
-  bool player = false;      // the record is the player's vehicle record  // CHECK N4: that the record is the vehicle (the light points' `vehicle` is [[object] + 12] - 16)
+  bool player = false;      // the effect object is the player's vehicle
   float colour[3] = {};     // the light object's colour: ExtNeonColor x intensity x pulse x fade, as the game stored it (finite, 0 or more)
   float pulse = 0.0f;       // this[404], what the colour was made with (with the 30 Hz hold on, the held one)
   float fade = -1.0f;       // the fade the stored colour implies (ImpliedFade); < 0 when it cannot be told
@@ -258,9 +283,9 @@ inline bool ResolveTube(const NeonCar& car, Tube* out) {
 // ---------------------------------------------------------------------------
 
 // Reads the car effect object after the game's update (sub_823553F8). The memory reader provides U8, U32 and F32 in guest byte order. Returns false when a pointer
-// is not plausible (nothing is noted). `player_record` is the player's vehicle record (0: none known).
+// is not plausible (nothing is noted). `player_vehicle` is the player's vehicle object (0: none known).
 template <class Mem>
-inline bool ReadNeonCar(const Mem& mem, uint32_t self, uint32_t player_record, NeonCar* out) {
+inline bool ReadNeonCar(const Mem& mem, uint32_t self, uint32_t player_vehicle, NeonCar* out) {
   if (!PlausiblePtr(self)) {
     return false;
   }
@@ -276,7 +301,7 @@ inline bool ReadNeonCar(const Mem& mem, uint32_t self, uint32_t player_record, N
   NeonCar c;
   c.object = self;
   c.record = record;
-  c.player = player_record != 0 && record == player_record;
+  c.player = player_vehicle != 0 && self == player_vehicle;
   c.on = mem.U8(light + kLightEnable) != 0;
   float cfg_rgb[3];
   for (uint32_t i = 0; i < 3; ++i) {

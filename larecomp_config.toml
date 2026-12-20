@@ -25702,6 +25702,14 @@ name = "Patch_RearViewCullBits"
 registers = ["r3"]
 after_instruction = false
 
+# The lamp update skips a car hidden by the cockpit camera. Its player neon is
+# still needed by the deferred light pass for nearby world surfaces.
+[[midasm_hook]]
+address = 0x8235541C
+name = "Patch_NeonCockpitLamp"
+registers = ["r31", "r11"]
+after_instruction = false
+
 # Ambient LOD consults forward culling after testing the rear frustum. Keep that frustum and use the main LOD cutoffs.
 [[midasm_hook]]
 address = 0x827903A4
