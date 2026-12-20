@@ -301,6 +301,58 @@ static bool ExcessRejectDrainsQueuedBytes() {
   return ok;
 }
 
+static bool ResponseDuringStopGetsGrace() {
+  Socket probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in local{};
+  local.sin_family = AF_INET;
+  local.sin_addr.s_addr = htonl(0x7f000001);
+  if (probe == kInvalid || bind(probe, reinterpret_cast<sockaddr*>(&local), sizeof(local)) != 0) {
+    if (probe != kInvalid) Close(probe);
+    return false;
+  }
+  socklen_t len = sizeof(local);
+  if (getsockname(probe, reinterpret_cast<sockaddr*>(&local), &len) != 0) {
+    Close(probe);
+    return false;
+  }
+  const uint16_t port = ntohs(local.sin_port);
+  Close(probe);
+  std::atomic<bool> stop{false};
+  std::atomic<bool> entered{false};
+  std::atomic<bool> release{false};
+  std::string error;
+  std::thread server([&] {
+    rmr::net::Serve(port, [&](const auto&, auto& response) {
+      entered = true;
+      while (!release.load()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      response.status = 200;
+      response.body = {'o', 'k'};
+      response.content_type = "text/plain";
+    }, stop, &error, 0x7f000001, 4, 5000);
+  });
+  Socket client = kInvalid;
+  for (int i = 0; i < 100 && client == kInvalid; ++i) {
+    client = Connect(port);
+    if (client == kInvalid) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  bool ok = client != kInvalid && Send(client, "GET /slow HTTP/1.1\r\nHost: localhost\r\n\r\n");
+  const auto entered_by = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (ok && !entered.load() && std::chrono::steady_clock::now() < entered_by)
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  ok = ok && entered.load();
+  stop = true;
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  release = true;
+  const std::string reply = ok ? Read(client, 3) : std::string();
+  ok = ok && reply.find(" 200 ") != std::string::npos &&
+       reply.find("Content-Type: text/plain") != std::string::npos;
+  if (client != kInvalid) Close(client);
+  release = true;
+  stop = true;
+  server.join();
+  return ok && error.empty();
+}
+
 static bool QueueCheck(bool check_deadline) {
   namespace http = larecomp::online::http;
   Socket listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -734,6 +786,7 @@ int main() {
   check(RefusalWithLateRequest(), "refused clients can send a request and read HTTP 503");
   check(DrainingLeaseCountsTowardPerIp(), "draining sockets keep their per-IP slot until the drain ends");
   check(ExcessRejectDrainsQueuedBytes(), "an excess reject socket drains queued bytes before closing");
+  check(ResponseDuringStopGetsGrace(), "a response already being handled gets a short stop grace");
   check(FairWorkers(), "one address cannot occupy more than three workers");
   check(QueueCheck(true), "read deadline starts when a worker takes the connection");
   check(g_tcp_nodelay_seen, "accepted HTTP sockets use TCP_NODELAY");
