@@ -277,18 +277,40 @@ void TestGarageRelatch() {
   const V3 framed = AimedOrbit(pivot, 6.4f, -kPi + 0.20f, 0.10f).pos;
   CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &framed));
   CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, nullptr) == false);
+  // A slow game re-frame (30 eased steps) through the real call order crosses the held reference.
+  GarageOrbit h;
+  const V3 base = AimedOrbit(pivot, 6.4f, 0.40f, 0.10f).pos;
+  CHECK(LatchGarageOrbit(h, pivot, 0.0f, base));
+  bool relatched = false;
+  for (int i = 1; i <= 30 && !relatched; ++i) {
+    const V3 raw = AimedOrbit(pivot, 6.4f, 0.40f, 0.10f + 0.25f * float(i) / 30.0f).pos;
+    relatched = GarageNeedsRelatch(h, 7, origin, up, 7, origin, up, &raw);
+    if (relatched) CHECK(LatchGarageOrbit(h, pivot, 0.0f, raw));
+    else GarageObserveRaw(h, raw, false);
+  }
+  CHECK(relatched);
+  // Active drag and the 10 idle frames after it sync the reference; then it holds.
+  GarageOrbit w;
+  CHECK(LatchGarageOrbit(w, pivot, 0.0f, base));
+  GarageObserveRaw(w, base, true);
+  for (int i = 1; i <= 10; ++i) {
+    const V3 raw = AimedOrbit(pivot, 6.4f, 0.40f, 0.10f + 0.02f * float(i)).pos;
+    CHECK(!GarageNeedsRelatch(w, 7, origin, up, 7, origin, up, w.idle_sync_frames >= 10 ? &raw : nullptr));
+    GarageObserveRaw(w, raw, false);
+  }
+  const V3 eased = AimedOrbit(pivot, 6.4f, 0.40f, 0.38f).pos;
+  CHECK(GarageNeedsRelatch(w, 7, origin, up, 7, origin, up, &eased));
 }
 
 void TestGarageRadiusState() {
-  float r = 6.45f;
-  bool dirty = false;
-  CHECK(GarageTrackRadius(5.60f, false, false, r, dirty) && Near(r, 5.60f, 1e-6f) && !dirty);
-  CHECK(!GarageTrackRadius(2.64f, true, false, r, dirty) && Near(r, 5.60f, 1e-6f) && dirty);
-  CHECK(!GarageTrackRadius(2.64f, false, false, r, dirty) && Near(r, 5.60f, 1e-6f) && dirty);
-  CHECK(GarageTrackRadius(3.01f, false, true, r, dirty) && Near(r, 3.01f, 1e-6f) && !dirty);
-  CHECK(GarageTrackRadius(3.02f, false, false, r, dirty) && Near(r, 3.02f, 1e-6f) && !dirty);
-  CHECK(!GarageTrackRadius(NAN, false, true, r, dirty) && Near(r, 3.02f, 1e-6f));
-  CHECK(!GarageTrackRadius(0.0f, false, false, r, dirty) && Near(r, 3.02f, 1e-6f));
+  float r = 4.298f, prev = 4.3f;
+  CHECK(GarageTrackRadius(4.3f, true, r, prev) && Near(r, 4.298f, 1e-6f));
+  CHECK(GarageTrackRadius(2.637f, true, r, prev) && Near(r, 4.298f, 1e-6f));
+  CHECK(GarageTrackRadius(2.637f, false, r, prev) && Near(r, 4.298f, 1e-6f));  // release: no pollute
+  CHECK(GarageTrackRadius(2.237f, false, r, prev) && Near(r, 3.898f, 1e-5f));  // zoom delta only
+  CHECK(!GarageTrackRadius(NAN, false, r, prev) && Near(r, 3.898f, 1e-5f));
+  CHECK(GarageTrackRadius(1.8f, true, r, prev) && Near(r, 3.898f, 1e-5f));
+  CHECK(GarageTrackRadius(1.8f, false, r, prev) && Near(r, 3.898f, 1e-5f));
 }
 
 void TestGarageFloorClamp() {
