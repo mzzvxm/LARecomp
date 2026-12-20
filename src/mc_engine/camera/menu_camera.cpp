@@ -64,6 +64,7 @@
 #include <windows.h>
 #endif
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -82,9 +83,12 @@
 #include "mc_engine/cinematic/freecam_runtime.h"
 #include "mc_engine/cinematic/scene_runtime.h"
 #include "larecomp_log.h"
+#include "camera_orbit_core.h"
 #include "final_camera.h"
 #include "menu_camera.h"
 #include "mc_engine/gameplay/time_of_day.h"
+#include "mc_engine/hooks/hooks_internal.h"
+#include "mc_engine/input/menu_mouse.h"
 #include "larecomp_guest.h"
 
 // ---------------------------------------------------------------- cvars
@@ -690,6 +694,147 @@ static void LogExposureSample() {
     }
 }
 
+// Garage car view: keep the game's seated pose as the base, then orbit the car's
+// middle (aimed at the middle, with a floor limit) from the right stick the
+// keyboard_native drag merge feeds. Menus, photo mode and the map do not enter.
+namespace {
+
+constexpr uint32_t kPadRecord0 = 0x82905388u;
+constexpr uint32_t kPadRightX = 18;
+constexpr uint32_t kPadRightY = 19;
+constexpr float kGarageYawRate = 3.66f;    // rad/s at full stick (measured from the game's own car-view spin)
+constexpr float kGaragePitchRate = 3.66f;  // rad/s at full stick
+constexpr float kGarageFloorMargin = 0.15f;  // metres the camera keeps above the floor
+constexpr float kGarageMaxElevation = 1.25f;
+constexpr float kCarMiddleHeight = 0.645f;
+
+struct GarageOrbitState {
+    bool active = false;
+    bool ready = false;
+    bool fallback_car = false;
+    float last_fov = 0.0f;
+    int stable_fov = 0;
+    std::chrono::steady_clock::time_point active_since{};
+    std::chrono::steady_clock::time_point last_tick{};
+    larecomp::camorbit::V3 pivot;
+    float floor_y = 0.0f;
+    float radius = 0.0f;
+    float base_angle = 0.0f;
+    float elevation = 0.0f;
+    float yaw = 0.0f;
+};
+
+GarageOrbitState& GarageState() {
+    static GarageOrbitState state;
+    return state;
+}
+
+bool GarageCarPose(const uint8_t* base, larecomp::camorbit::V3& origin, larecomp::camorbit::V3& up,
+                   bool& fallback) {
+    fallback = false;
+    float right[3], car_up[3], back[3], pos[3];
+    if (mc::final_camera::PlayerCarWorld(base, right, car_up, back, pos)) {
+        origin = {pos[0], pos[1], pos[2]};
+        up = {car_up[0], car_up[1], car_up[2]};
+        return true;
+    }
+    const uint32_t game = ReadU32(base, kGameObjPtr);
+    if (!IsGuestAddr(game)) return false;
+    const float px = ReadF32(base, game + 0x10A0), py = ReadF32(base, game + 0x10A4),
+                pz = ReadF32(base, game + 0x10A8);
+    if (!std::isfinite(px) || !std::isfinite(py) || !std::isfinite(pz)) return false;
+    origin = {px, py, pz};
+    up = {0.0f, 1.0f, 0.0f};
+    fallback = true;
+    return true;
+}
+
+void ApplyGarageOrbit(uint8_t* base, uint32_t sp) {
+    GarageOrbitState& g = GarageState();
+    const auto now = std::chrono::steady_clock::now();
+    const bool in_view = larecomp::MenuMouseGarageCamera() || GarageSpinInFront(base);
+    if (!in_view) {
+        if (g.active && larecomp::settings::cam_freelook_diag.Get()) {
+            LARECOMP_APP_INFO("[cam-garage] reset ready={} menu_mouse={} spin={}", int(g.ready),
+                              int(larecomp::MenuMouseGarageCamera()), int(GarageSpinInFront(base)));
+        }
+        g = GarageOrbitState{};
+        return;
+    }
+    const float fov = ReadF32(base, sp + kSlotFov);
+    if (!g.active) {
+        g = GarageOrbitState{};
+        g.active = true;
+        g.last_fov = fov;
+        g.active_since = now;
+    }
+    if (!std::isfinite(fov)) return;
+    if (std::fabs(fov - g.last_fov) < 0.01f) ++g.stable_fov;
+    else g.stable_fov = 0;
+    g.last_fov = fov;
+
+    if (!g.ready) {
+        const bool fov_settled = fov <= 36.5f && g.stable_fov >= 2;
+        const bool timed_out = std::chrono::duration<float>(now - g.active_since).count() > 1.5f;
+        if (!fov_settled && !timed_out) return;
+        larecomp::camorbit::V3 origin, up;
+        bool fallback = false;
+        if (!GarageCarPose(base, origin, up, fallback)) return;
+        const float ox = ReadF32(base, sp + kSlotPos + 0), oy = ReadF32(base, sp + kSlotPos + 4),
+                    oz = ReadF32(base, sp + kSlotPos + 8);
+        if (!std::isfinite(ox) || !std::isfinite(oy) || !std::isfinite(oz)) return;
+        g.pivot = {origin.x + up.x * kCarMiddleHeight, origin.y + up.y * kCarMiddleHeight,
+                   origin.z + up.z * kCarMiddleHeight};
+        g.floor_y = origin.y;
+        const larecomp::camorbit::V3 arm = larecomp::camorbit::Sub({ox, oy, oz}, g.pivot);
+        g.radius = larecomp::camorbit::HorizLen(arm);
+        if (!(g.radius > 0.5f) || !std::isfinite(g.radius)) return;
+        g.base_angle = std::atan2(arm.x, arm.z);
+        g.elevation = std::atan2(arm.y, g.radius);
+        g.yaw = 0.0f;
+        g.fallback_car = fallback;
+        g.ready = true;
+        g.last_tick = now;
+        if (larecomp::settings::cam_freelook_diag.Get()) {
+            LARECOMP_APP_INFO("[cam-garage] captured car={} pivot=({:.2f}, {:.2f}, {:.2f}) floor={:.2f} "
+                              "radius={:.2f} elev={:.3f} fov={:.2f}",
+                              fallback ? "fallback" : "world", g.pivot.x, g.pivot.y, g.pivot.z, g.floor_y,
+                              g.radius, g.elevation, fov);
+        }
+    }
+
+    float dt = std::chrono::duration<float>(now - g.last_tick).count();
+    g.last_tick = now;
+    dt = std::clamp(dt, 0.0f, 0.1f);
+    float rx = (float(base[kPadRecord0 + kPadRightX]) - 127.5f) / 127.0f;
+    float ry = (float(base[kPadRecord0 + kPadRightY]) - 127.5f) / 127.0f;
+    rx = std::clamp(rx, -1.0f, 1.0f);
+    ry = std::clamp(ry, -1.0f, 1.0f);
+    if (std::fabs(rx) < 0.04f) rx = 0.0f;
+    if (std::fabs(ry) < 0.04f) ry = 0.0f;
+    g.yaw += rx * kGarageYawRate * dt;
+    g.elevation -= ry * kGaragePitchRate * dt;
+    const float min_elev = larecomp::camorbit::FloorElevation(g.pivot, g.radius, g.floor_y, kGarageFloorMargin);
+    g.elevation = std::clamp(g.elevation, min_elev, kGarageMaxElevation);
+
+    const larecomp::camorbit::AimedPose pose =
+        larecomp::camorbit::AimedOrbit(g.pivot, g.radius, g.base_angle + g.yaw, g.elevation);
+    WriteF32(base, sp + kSlotRow0 + 0, pose.right.x);
+    WriteF32(base, sp + kSlotRow0 + 4, pose.right.y);
+    WriteF32(base, sp + kSlotRow0 + 8, pose.right.z);
+    WriteF32(base, sp + kSlotRow1 + 0, pose.up.x);
+    WriteF32(base, sp + kSlotRow1 + 4, pose.up.y);
+    WriteF32(base, sp + kSlotRow1 + 8, pose.up.z);
+    WriteF32(base, sp + kSlotRow2 + 0, pose.back.x);
+    WriteF32(base, sp + kSlotRow2 + 4, pose.back.y);
+    WriteF32(base, sp + kSlotRow2 + 8, pose.back.z);
+    WriteF32(base, sp + kSlotPos + 0, pose.pos.x);
+    WriteF32(base, sp + kSlotPos + 4, pose.pos.y);
+    WriteF32(base, sp + kSlotPos + 8, pose.pos.z);
+}
+
+}  // namespace
+
 void Hook_MenuCameraFinal(const PPCRegister& r1, PPCRegister& r24) {
     // The manager and final hooks run in the same camera tick on the same guest thread.
     const bool manager_view = std::exchange(g_camera_manager_view, false);
@@ -778,6 +923,7 @@ void Hook_MenuCameraFinal(const PPCRegister& r1, PPCRegister& r24) {
         }
     }
 
+    if (mode != kModeMenu) ApplyGarageOrbit(base, sp);
     // The trailer toolkit's free camera takes precedence over the scene camera. Either can replace the game's final view.
     const auto freecam = mc::cinematic::FreecamApply(base, sp, mode);
     const bool scene_camera = freecam == mc::cinematic::FreecamResult::kSkipped &&

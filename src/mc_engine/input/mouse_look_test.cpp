@@ -141,40 +141,33 @@ void TestLookAngles() {
     LookParams p;
     LookState s;
     // Motion turns the view; pitch follows dy; the signs are plain.
-    StepLook(s, true, 100.0f, -50.0f, 1.0f / 60.0f, p);
+    StepLook(s, true, 100.0f, -20.0f, 1.0f / 60.0f, p);
     CHECK(s.yaw > 0.0f && s.pitch < 0.0f);
-    CHECK(Near(s.yaw, 0.35, 1e-5) && Near(s.pitch, -0.175, 1e-5));
+    CHECK(Near(s.yaw, 0.35, 1e-5) && Near(s.pitch, -0.07, 1e-5));
     CHECK(s.idle == 0.0f);
 
     // Inversion flips the axis, not the other.
     LookParams inv = p;
     inv.invert_y = true;
     LookState t;
-    StepLook(t, true, 100.0f, -50.0f, 1.0f / 60.0f, inv);
-    CHECK(Near(t.yaw, 0.35, 1e-5) && Near(t.pitch, 0.175, 1e-5));
+    StepLook(t, true, 100.0f, -20.0f, 1.0f / 60.0f, inv);
+    CHECK(Near(t.yaw, 0.35, 1e-5) && Near(t.pitch, 0.07, 1e-5));
     inv.invert_x = true;
     LookState u;
-    StepLook(u, true, 100.0f, -50.0f, 1.0f / 60.0f, inv);
-    CHECK(Near(u.yaw, -0.35, 1e-5) && Near(u.pitch, 0.175, 1e-5));
+    StepLook(u, true, 100.0f, -20.0f, 1.0f / 60.0f, inv);
+    CHECK(Near(u.yaw, -0.35, 1e-5) && Near(u.pitch, 0.07, 1e-5));
 
-    // The limits: pitch at 0.7 either way; a yaw limit under pi clamps, at pi the view keeps turning and wraps into [-pi, pi].
+    // The driving camera's limits: yaw 1.25 either way and pitch 0.10 up / 0.10 down, each side clamped.
     LookState big;
     StepLook(big, true, 100000.0f, 100000.0f, 1.0f / 60.0f, p);
-    CHECK(big.pitch == p.pitch_limit && std::fabs(big.yaw) <= 3.1416f);
+    CHECK(Near(big.yaw, 1.25, 1e-6) && Near(big.pitch, 0.10, 1e-6));
     StepLook(big, true, -1000000.0f, -1000000.0f, 1.0f / 60.0f, p);
-    CHECK(big.pitch == -p.pitch_limit && std::fabs(big.yaw) <= 3.1416f);
-    LookParams capped = p;
-    capped.yaw_limit = 1.5f;
-    LookState c;
-    StepLook(c, true, 100000.0f, 0.0f, 1.0f / 60.0f, capped);
-    CHECK(c.yaw == capped.yaw_limit);
-    StepLook(c, true, -1000000.0f, 0.0f, 1.0f / 60.0f, capped);
-    CHECK(c.yaw == -capped.yaw_limit);
-    // Turning on past the back: 3.0 rad plus 0.35 lands on the other side at 3.35 - 2 pi, no stop at pi.
+    CHECK(Near(big.yaw, -1.25, 1e-6) && Near(big.pitch, -0.10, 1e-6));
+    // A yaw already outside the limit is brought back to it on the next move.
     LookState spin;
     spin.yaw = 3.0f;
     StepLook(spin, true, 100.0f, 0.0f, 1.0f / 60.0f, p);
-    CHECK(Near(spin.yaw, 3.35 - 2.0 * 3.14159265358979, 1e-4));
+    CHECK(Near(spin.yaw, 1.25, 1e-6));
 
     // A single count is real motion (a raw sensor does not jitter): it resets the idle clock. Under half a count (a fractional leftover) is not.
     LookState idle;
@@ -191,9 +184,9 @@ void TestRecentre() {
     LookParams p;  // 0.35 s, rate 4 per second
     for (float dt : {1.0f / 30.0f, 1.0f / 60.0f, 1.0f / 144.0f, 1.0f / 240.0f}) {
         LookState s;
-        StepLook(s, true, 200.0f, 80.0f, dt, p);  // look: yaw 0.7, pitch 0.28
+        StepLook(s, true, 200.0f, 20.0f, dt, p);  // look: yaw 0.7, pitch 0.07
         const float yaw0 = s.yaw, pitch0 = s.pitch;
-        CHECK(Near(yaw0, 0.7, 1e-5) && Near(pitch0, 0.28, 1e-5));
+        CHECK(Near(yaw0, 0.7, 1e-5) && Near(pitch0, 0.07, 1e-5));
         // Still for under the delay: the view stays.
         float t = 0.0f;
         while (t < 0.30f) {

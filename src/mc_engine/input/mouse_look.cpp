@@ -45,6 +45,8 @@ std::atomic<int32_t> g_drag_axes{0};  // rx in the low 16 bits, ry in the high o
 DragStick g_drag_stick;               // game thread
 int64_t g_drag_last_ms = 0;
 DeltaSum g_capture_motion;
+DeltaSum g_virtual_look_motion;
+std::atomic<bool> g_virtual_look{false};  // road look driven by the unfocused-window capture (a test)
 bool g_capture_listening = false;     // game thread
 
 void OnCaptureMotion(rex::InputEvent& event) {
@@ -118,6 +120,10 @@ void Tick() {
   const bool want = g_gate.Step(f, now);
   const bool drag = want && g_gate.why() == Why::Drag;
   g_drag_on.store(drag, std::memory_order_relaxed);
+  const bool virtual_look = virtual_focus && want && g_gate.why() == Why::On && !debug_cam;
+  g_virtual_look.store(virtual_look, std::memory_order_relaxed);
+  if (virtual_look && (capture_dx != 0.0f || capture_dy != 0.0f)) g_virtual_look_motion.Add(capture_dx, capture_dy);
+  else if (!virtual_look) g_virtual_look_motion.Clear();
   {
     const float dt = g_drag_last_ms ? float(now - g_drag_last_ms) / 1000.0f : 0.0f;
     g_drag_last_ms = now;
@@ -159,6 +165,10 @@ void Tick() {
 bool Take(Client client, float& dx, float& dy) {
   dx = 0.0f;
   dy = 0.0f;
+  if (g_virtual_look.load(std::memory_order_relaxed) && Owner(NowMs()) == client) {
+    g_virtual_look_motion.Take(dx, dy);
+    return true;
+  }
   rex::hid::IInputSystem* input = larecomp::sdk::Input();
   if (!input || !Engaged()) return false;
   if (g_drag_on.load(std::memory_order_relaxed)) return false;  // a menu drag owns the motion
