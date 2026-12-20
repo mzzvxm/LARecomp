@@ -3,6 +3,7 @@
 // On Windows link ws2_32 instead of -pthread.
 #include "rate_my_ride/rmr_net.h"
 #include "http_connections.h"
+#include "test_host_env.h"
 
 #include <atomic>
 #include <chrono>
@@ -234,7 +235,7 @@ static bool DrainingLeaseCountsTowardPerIp() {
     }
     bool admitted_b = true;
     if (ok) {
-      client_b = Connect(port, 0x7f000002);
+      client_b = Connect(port);
       Socket accepted_b = client_b == kInvalid ? kInvalid : accept(listener, nullptr, nullptr);
       if (accepted_b == kInvalid) {
         ok = false;
@@ -878,8 +879,16 @@ int main() {
   check(PromptReject(), "silent rejected peers do not delay another address");
   check(RefusalWithLateRequest(), "refused clients can send a request and read HTTP 503");
   check(DrainingLeaseCountsTowardPerIp(), "draining sockets keep their per-IP slot until the drain ends");
-  check(AcceptRefusedDrainsCountTowardPerIp(),
-        "accept-refused drains are charged to their address until they end");
+  const bool loopback2 = SecondLoopbackAvailable();
+  auto check_second = [&](bool ok, const char* name) {
+    if (!loopback2) {
+      SkipSecondLoopback(name);
+      return;
+    }
+    check(ok, name);
+  };
+  check_second(loopback2 && AcceptRefusedDrainsCountTowardPerIp(),
+               "accept-refused drains are charged to their address until they end");
   check(ExcessRejectDrainsQueuedBytes(), "an excess reject socket drains queued bytes before closing");
   check(ResponseDuringStopGetsGrace(), "a response already being handled gets a short stop grace");
   check(FairWorkers(), "one address cannot occupy more than three workers");
@@ -1060,10 +1069,10 @@ int main() {
   stop = true;
   server.join();
   check(error.empty(), "server stopped normally");
-  check(SlowHeadersDoNotOccupyWorkers(), "slow headers on three addresses do not starve a fourth");
-  check(SlowBodiesDoNotOccupyWorkers(), "slow bodies on three addresses do not starve a fourth");
-  check(OverCapBadRequestDoesNotStallHeaderLoop(),
-        "repeated over-cap requests from one address do not stall other clients");
+  check_second(loopback2 && SlowHeadersDoNotOccupyWorkers(), "slow headers on three addresses do not starve a fourth");
+  check_second(loopback2 && SlowBodiesDoNotOccupyWorkers(), "slow bodies on three addresses do not starve a fourth");
+  check_second(loopback2 && OverCapBadRequestDoesNotStallHeaderLoop(),
+               "repeated over-cap requests from one address do not stall other clients");
   check(SlowUploadFits(), "a legal body trickled over 12 seconds succeeds");
   check(SilentSocketsCutAtTenSeconds(), "silent header and body sockets are cut at 10 seconds");
   std::printf("HTTP server limits: %d failure(s)\n", failures);
