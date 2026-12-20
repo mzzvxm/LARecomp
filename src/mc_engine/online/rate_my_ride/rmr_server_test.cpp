@@ -142,6 +142,37 @@ bool ReadableWithin(sock_t s, int milliseconds) {
   return select(static_cast<int>(s) + 1, &rd, nullptr, nullptr, &tv) > 0;
 }
 
+std::string ReadPaced(sock_t s, int chunk, int pause_ms, int seconds) {
+  const size_t rate = static_cast<size_t>((std::max)(chunk, 1)) * 1000 /
+                      static_cast<size_t>((std::max)(pause_ms, 1));
+  std::string raw;
+  const auto start = std::chrono::steady_clock::now();
+  const auto deadline = start + std::chrono::seconds(seconds);
+  while (std::chrono::steady_clock::now() < deadline) {
+    const auto due = start + std::chrono::microseconds(
+                                 static_cast<unsigned long long>(raw.size()) * 1000000ull / rate);
+    const auto now = std::chrono::steady_clock::now();
+    if (now < due) {
+      auto wait = std::chrono::duration_cast<std::chrono::milliseconds>(due - now);
+      if (wait > std::chrono::milliseconds(10)) wait = std::chrono::milliseconds(10);
+      if (wait.count() > 0) std::this_thread::sleep_for(wait);
+      continue;
+    }
+    if (!ReadableWithin(s, 10)) continue;
+    char buf[4096];
+    const int n = recv(s, buf, sizeof(buf), 0);
+    if (n <= 0) break;
+    raw.append(buf, static_cast<size_t>(n));
+  }
+  return raw;
+}
+
+bool CompletePhoto(const std::string& raw, size_t bytes) {
+  if (raw.find(" 200 ") == std::string::npos) return false;
+  const size_t head_end = raw.find("\r\n\r\n");
+  return head_end != std::string::npos && raw.size() - (head_end + 4) >= bytes;
+}
+
 sock_t OpenTcp(uint16_t port, uint32_t source = 0, int receive_buffer = 0) {
   sock_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (s == kBad) return kBad;
@@ -738,6 +769,15 @@ int main() {
           Check(sent && closed && received < photo.size() && elapsed < std::chrono::seconds(10),
                 "a slow-reading photo response is cut short by the send rate floor");
           if (slow != kBad) CloseSock(slow);
+        }
+        {
+          sock_t stalled = OpenTcp(response_port, 0x7f000009, 4096);
+          const bool sent = stalled != kBad && SendAll(stalled, download_request());
+          if (sent) std::this_thread::sleep_for(std::chrono::milliseconds(2950));
+          const std::string raw = sent ? ReadPaced(stalled, 1024, 16, 8) : std::string();
+          Check(sent && CompletePhoto(raw, photo.size()),
+                "a stalled reader finishes a full photo after the rate grace");
+          if (stalled != kBad) CloseSock(stalled);
         }
         {
           std::vector<sock_t> readers;
