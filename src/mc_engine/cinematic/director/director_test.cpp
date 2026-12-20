@@ -38,6 +38,7 @@
 #endif
 
 #include "command.h"
+#include "camera_rig_command.h"
 #include "director.h"
 #include "director_internal.h"
 #include "director_math.h"
@@ -175,6 +176,43 @@ Posted Cmd(const std::string& cmd, const std::string& args = "{}", std::vector<R
     }
     if (sink) p.on_reply = [sink](const Reply& r) { sink->push_back(r); };
     return p;
+}
+
+void TestNativeCameraRigCommand() {
+    Engine engine;
+    engine.SetEnabled(true);
+    int native_rig = 4;
+    int requested_rig = -1;
+    bool held = true;
+    engine.Register("test.camera_rig", [&](const Request&, const Responder& responder) {
+        RequestNativeCameraRig(responder, 1, held, [&] { return native_rig; },
+                               [&](int rig) { requested_rig = rig; });
+    }, Schema{});
+    std::vector<Reply> replies;
+    engine.Post(Cmd("test.camera_rig", "{}", &replies));
+    engine.RunQueued();
+    Check(replies.size() == 1 && !replies[0].ok && replies[0].code == ErrorCode::kNotReady &&
+              replies[0].message == "camera.rig changes only while the scene plays" && requested_rig == -1,
+          "a held world refuses a different native camera rig immediately");
+
+    replies.clear();
+    held = false;
+    engine.Post(Cmd("test.camera_rig", "{}", &replies));
+    engine.RunQueued();
+    held = true;
+    engine.PollDeferred();
+    Check(requested_rig == 1 && replies.empty() && engine.deferred() == 1,
+          "a request already pending at hold does not report an unchanged native rig");
+    native_rig = 1;
+    engine.PollDeferred();
+    Check(replies.size() == 1 && replies[0].ok && replies[0].result.IntOr("rig", -1) == 1,
+          "a pending camera reply completes when the native rig matches");
+
+    replies.clear();
+    engine.Post(Cmd("test.camera_rig", "{}", &replies));
+    engine.RunQueued();
+    engine.PollDeferred();
+    Check(replies.size() == 1 && replies[0].ok, "a held request for the current rig succeeds");
 }
 
 void TestEngine() {
@@ -1560,6 +1598,7 @@ int main() {
     WSAStartup(MAKEWORD(2, 2), &data);
 #endif
     TestJson();
+    TestNativeCameraRigCommand();
     TestEngine();
     TestPressStart();
     TestHoldPad();
