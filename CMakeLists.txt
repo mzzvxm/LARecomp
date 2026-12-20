@@ -2620,6 +2620,14 @@ else()
     # <dir>/larecomp_rpc_toggle_test <src folder> (exit 0 = passed).
     add_executable(larecomp_rpc_toggle_test EXCLUDE_FROM_ALL src/discord_rpc/rpc_toggle_rules_test.cpp)
     target_include_directories(larecomp_rpc_toggle_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    # The Discord IPC socket writer (src/discord_rpc/rpc_write.h) reports failure instead of raising SIGPIPE
+    # when Discord has closed the socket:
+    #   cmake --build <dir> --target larecomp_rpc_client_test, then run <dir>/larecomp_rpc_client_test (exit 0 = passed).
+    add_executable(larecomp_rpc_client_test EXCLUDE_FROM_ALL src/discord_rpc/rpc_client_test.cpp)
+    target_include_directories(larecomp_rpc_client_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    if(WIN32)
+        target_link_libraries(larecomp_rpc_client_test PRIVATE ws2_32)
+    endif()
     # The thread priority intents (src/os/thread_priority.h) have a check that needs no game:
     #   cmake --build <dir> --target larecomp_thread_priority_test, then run it (exit 0 = passed).
     add_executable(larecomp_thread_priority_test EXCLUDE_FROM_ALL

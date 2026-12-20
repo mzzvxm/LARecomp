@@ -4,6 +4,7 @@
 // coexists with a fork SDK that still exports its own copy.
 
 #include "rpc_client.h"
+#include "rpc_write.h"
 #include "settings/immortal.h"
 #include "rpc_toggle_rules.h"
 #include "settings/larecomp_settings.h"
@@ -18,13 +19,12 @@
 #include <mutex>
 #include <string>
 #include <thread>
-#if REX_PLATFORM_LINUX
+#if REX_PLATFORM_LINUX || REX_PLATFORM_MAC
 #include <vector>
 #endif
 
-// The SDK compiled this only on Windows and Linux (its CMakeLists bailed out
-// elsewhere); larecomp adds the file unconditionally, so the guard lives here.
-#if REX_PLATFORM_WIN32 || REX_PLATFORM_LINUX
+// The Unix socket path is shared by Linux and macOS; Windows uses named pipes.
+#if REX_PLATFORM_WIN32 || REX_PLATFORM_LINUX || REX_PLATFORM_MAC
 
 #if REX_PLATFORM_WIN32
 #ifndef NOMINMAX
@@ -34,7 +34,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <Windows.h>
-#elif REX_PLATFORM_LINUX
+#elif REX_PLATFORM_LINUX || REX_PLATFORM_MAC
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -66,7 +66,7 @@ HANDLE g_pipe = INVALID_HANDLE_VALUE;
 bool IsConnected() {
   return g_pipe != INVALID_HANDLE_VALUE;
 }
-#elif REX_PLATFORM_LINUX
+#elif REX_PLATFORM_LINUX || REX_PLATFORM_MAC
 int g_sock = -1;
 bool IsConnected() {
   return g_sock != -1;
@@ -102,7 +102,7 @@ void CloseConnection() {
   }
 }
 
-#elif REX_PLATFORM_LINUX
+#elif REX_PLATFORM_LINUX || REX_PLATFORM_MAC
 
 std::vector<std::string> GetSocketDirs() {
   std::vector<std::string> dirs;
@@ -124,6 +124,7 @@ bool ConnectToDiscord() {
       int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
       if (fd == -1)
         continue;
+      larecomp::online::NoSigpipe(fd);
       sockaddr_un addr{};
       addr.sun_family = AF_UNIX;
       std::strncpy(addr.sun_path, path.c_str(), sizeof(addr.sun_path) - 1);
@@ -170,18 +171,10 @@ bool WriteFrame(uint32_t op, const std::string& payload) {
   return true;
 }
 
-#elif REX_PLATFORM_LINUX
+#elif REX_PLATFORM_LINUX || REX_PLATFORM_MAC
 
 bool WriteAll(const void* buf, size_t len) {
-  const char* ptr = static_cast<const char*>(buf);
-  while (len > 0) {
-    ssize_t n = ::write(g_sock, ptr, len);
-    if (n <= 0)
-      return false;
-    ptr += n;
-    len -= static_cast<size_t>(n);
-  }
-  return true;
+  return WriteAllToSocket(g_sock, buf, len);
 }
 
 bool WriteFrame(uint32_t op, const std::string& payload) {
@@ -237,7 +230,7 @@ void DrainMessages(bool* out_ready = nullptr) {
   }
 }
 
-#elif REX_PLATFORM_LINUX
+#elif REX_PLATFORM_LINUX || REX_PLATFORM_MAC
 
 bool ReadAll(void* buf, size_t len) {
   char* ptr = static_cast<char*>(buf);
@@ -300,7 +293,7 @@ uint32_t GetPid() {
 std::string GetNonce() {
   return std::to_string(::GetTickCount());
 }
-#elif REX_PLATFORM_LINUX
+#elif REX_PLATFORM_LINUX || REX_PLATFORM_MAC
 uint32_t GetPid() {
   return static_cast<uint32_t>(::getpid());
 }
@@ -590,4 +583,4 @@ void Stop() {
 
 }  // namespace larecomp::discord_rpc
 
-#endif  // REX_PLATFORM_WIN32 || REX_PLATFORM_LINUX
+#endif  // REX_PLATFORM_WIN32 || REX_PLATFORM_LINUX || REX_PLATFORM_MAC
