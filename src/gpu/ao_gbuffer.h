@@ -43,7 +43,8 @@ namespace gb = mcla::gpu::gbuffer;
 inline constexpr float kRejectFacing = -0.25f;
 inline constexpr float kMinFacing = 0.05f;
 // The least cosine between a G-buffer normal and the depth's own normal at a pixel for the G-buffer's to be taken (31.8 degrees): under it the plane's texel is the normal of another
-// surface (a blended pane that writes depth leaves the normal of what is behind it) and the pixel takes the depth's, as the game view always has.
+// surface (a blended pane that writes depth clears the plane where it writes; a frame that did not carry its clear, or a depth written by a draw whose surface is another's, keeps
+// the normal of what is behind it) and the pixel takes the depth's, as the game view always has.
 inline constexpr float kAgreeCos = 0.85f;
 
 // The camera's rotation of the frame, to be taken from the vertex constants (this frame's own view inverse) or from the last frame's camera; where the two are not the same and the

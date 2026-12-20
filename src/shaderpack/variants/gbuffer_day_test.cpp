@@ -371,8 +371,8 @@ void CheckVertexFixture() {
 
 void CheckTable() {
   const auto shaders = std::span<const sp::GBufferDayShader>(sp::kGBufferDayShaders);
-  Check(sp::kGBufferDayShaderCount == 42 && sp::kGBufferDayLeftOutCount == 27 && sp::kGBufferDayShaderCount + sp::kGBufferDayLeftOutCount == 69,
-        "42 shaders are edited and 27 are left out: the 69 day shaders of the survey");
+  Check(sp::kGBufferDayShaderCount == 52 && sp::kGBufferDayLeftOutCount == 17 && sp::kGBufferDayShaderCount + sp::kGBufferDayLeftOutCount == 69,
+        "52 shaders are edited and 17 are left out: the 69 day shaders of the survey");
   std::set<std::string_view> names;
   for (const sp::GBufferDayShader& row : shaders) names.insert(row.name);
   for (const sp::GBufferDayLeftOut& row : sp::kGBufferDayLeftOut) {
@@ -389,8 +389,8 @@ void CheckTable() {
     Check(!row.family.empty(), std::string(row.name) + ": has a family");
   }
   Check(by_source[size_t(sp::GBufferDaySource::kInterpolant)] == 35 && by_source[size_t(sp::GBufferDaySource::kVertexOrDerivative)] == 3 &&
-            by_source[size_t(sp::GBufferDaySource::kDerivative)] == 2 && by_source[size_t(sp::GBufferDaySource::kMasked)] == 2,
-        "35 interpolant, 3 vertex-or-derivative, 2 derivative, 2 masked");
+            by_source[size_t(sp::GBufferDaySource::kDerivative)] == 2 && by_source[size_t(sp::GBufferDaySource::kMasked)] == 12,
+        "35 interpolant, 3 vertex-or-derivative, 2 derivative, 12 masked");
   // every vertex-or-derivative pixel shader has its vertex shader in the vertex stage (the road, the tunnel road, the foliage props), and the interpolant it reads is 15
   Check(sp::kGBufferVsInterpolant == 15 && sp::kGBufferVsShaderCount == 3, "the vertex stage has three shaders and writes TEXCOORD15");
   Check(sp::FindGBufferDayShader("xCityDefault__PSMultiLight") == nullptr && sp::FindGBufferDayShader("xCityRoad__PSCityRoadEnv") == nullptr && sp::IsGBufferDayShader("xCityRoad__PSCityRoad"),
@@ -400,10 +400,10 @@ void CheckTable() {
 }
 
 void CheckDefinitions() {
-  Check(sp::kGBufferDayVersion == 4, "the day stage writes RT3 metalness");
+  Check(sp::kGBufferDayVersion == 5, "the day stage writes the blended pane kMasked rows");
   const sp::VariantDef day = sp::MakeGBufferDayStageFromText(kHelper);
-  Check(day.feature == sp::kFeatureGBuffer && day.name == "gbuffer" && !day.vertex && day.needs_rpf && day.pixel_name_suffixes.size() == 42 && day.input_xxh3 != 0,
-        "the day stage is the G-buffer's feature 10, 42 shaders by name, a pixel stage, with the helper in its fingerprint");
+  Check(day.feature == sp::kFeatureGBuffer && day.name == "gbuffer" && !day.vertex && day.needs_rpf && day.pixel_name_suffixes.size() == 52 && day.input_xxh3 != 0,
+        "the day stage is the G-buffer's feature 10, 52 shaders by name, a pixel stage, with the helper in its fingerprint");
   const chain::FeatureInfo* row = chain::Find(sp::kFeatureGBuffer);
   Check(row && row->name == day.name && row->spec_twin && row->constants_bytes == 48, "the G-buffer's row: 48 bytes, the alpha test twin");
   // the chain's driver gives the same text as the function
@@ -565,7 +565,7 @@ void CheckRetail(const std::filesystem::path& folder, const std::string& helper,
       const mcla::gpu::gbuffer::ShaderMaterial material = mcla::gpu::gbuffer::MaterialOfShaderName(row.name);
       ++day_by_class[int(material.cls)];
       // xPhysics__PSPhysics is the one exception. The day table includes it for physics props with normals in TEXCOORD1, while the material table classifies it with blended effects (class none, so it never
-      // written"). A draw of it is blended, which the host masks (Why::kMaskedBlended), so it never writes; if one ever draws opaque it writes class 0 over a normal, which a consumer reads as "no material".
+      // written"). A draw of it is blended, so the host clears or masks it (Why::kBlendedCleared / Why::kMaskedBlended) and it never writes; if one ever draws opaque it writes class 0 over a normal, which a consumer reads as "no material".
       const bool exception = row.name == "xPhysics__PSPhysics";
       Check(exception ? material.cls == mcla::gpu::gbuffer::SurfaceClass::kNone : (material.known && material.cls != mcla::gpu::gbuffer::SurfaceClass::kNone),
             std::string(row.name) + ": the material table gives it a class (so RT3 never says 'no data' where the stage wrote the normal; xPhysics is the one listed exception)");

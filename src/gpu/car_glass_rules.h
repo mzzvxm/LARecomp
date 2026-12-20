@@ -2,7 +2,7 @@
 // ===========================================================================
 // MCLA GPU renderer -- the player's car windows reflecting the city: the rules
 // ===========================================================================
-// WHAT WAS THERE. The glass of the player's car is drawn after the world, blended, and writes no depth: the picture under a window is the interior, and the only reflection on it is the game's own
+// WHAT WAS THERE. The glass of the player's car is drawn after the world, blended, and writes the main depth (the G-buffer rule clears the sidecar's planes under a pane through the pane's no-data variant): the picture at a window shows the interior through the glass, and the only reflection on it is the game's own
 // environment map read in the glass's pixel shader (every lamp a blob, and the street never in it). The ray traced reflections of the paint (city_refl.h, R1) cannot help: the paint's pass finds
 // the car's pixel with a primary ray in a window around the HISTORY's depth, and the history is made of vehicle pixels the paint's shader drew; a window is no such pixel.
 //

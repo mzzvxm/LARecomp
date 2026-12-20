@@ -121,8 +121,8 @@ inline constexpr uint32_t kPrimaryParts = kPartBody;
 // (car_chrome_rt_rules.h). The mask is outside kPartAll: it is not a part a reflection ray can be asked for, and no other car's paint has it.
 inline constexpr uint32_t kPartOtherChrome = 0x20;
 inline constexpr uint32_t kPrimaryTraceParts = kPrimaryParts | kPartOtherChrome;
-// The reflection ray: the body, the glass (a window reflects as dark as the history shows it, or by the fallback colour where the
-// glass writes no depth), the tyres, and the other cars. Not the driver (skinned, seen through the glass only). The debug cvar
+// The reflection ray: the body, the glass (a window reflects as dark as the history shows it, or by the fallback colour where the history shows none),
+// the tyres, and the other cars. Not the driver (skinned, seen through the glass only). The debug cvar
 // mcla_gpu_car_selfrefl_rt_parts replaces it.
 inline constexpr uint32_t kDefaultReflectionParts = kPartBody | kPartGlass | kPartTyres | kPartOthers;
 static_assert((kPrimaryParts & kPartOthers) == 0, "the primary ray never finds another car");

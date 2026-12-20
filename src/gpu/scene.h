@@ -394,6 +394,7 @@ class Scene {
     uint32_t gbuffer_variant = 0;
     uint32_t gbuffer_planes = 0;  // the planes the key carries (PlaneCount: the colour slots after the guest's)
     gbuffer::PlaneMode gbuffer_mode = gbuffer::PlaneMode::kNone;
+    bool gbuffer_zero_planes = false;  // the variant writes no-data planes (a blended main-depth clear): mode bits cleared
     // The per-texture material row of the texture the draw reads in its pixel shader's diffuse slot (gbuffer_materials.h): found in Prepare for a draw that writes the planes, applied to the
     // draw's material word in FillVariantBlock. Empty when there is no table, no census, or no such texture.
     gbuffer::TextureMaterials::Hit gbuffer_texture;

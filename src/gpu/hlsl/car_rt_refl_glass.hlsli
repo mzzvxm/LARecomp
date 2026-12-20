@@ -3,7 +3,7 @@
 // CarRtReflPlayerMain there and not emitted. Everything above it in that file is used as it is: the push block (with the one extra member `glass`, below), the bindings, TraceRay (the ray, the
 // self-hit rule, the cars' parts, the city: ResolveHit through CityReflHit), VisibleAt.
 //
-// WHAT IT DOES. The car's windows are drawn after the world and write no depth, so the picture holds the interior under them and only a ray knows where the pane is. One thread is one texel of the
+// WHAT IT DOES. The car's windows are drawn after the world and write the main depth (the G-buffer rule clears their planes to no data), so the picture at them shows the interior through the glass and only a ray knows where the pane is. One thread is one texel of the
 // history grid (the history's size, the divisor of the push's lens.z: the same texel->pixel mapping as the paint's pass), inside the rectangle of the car's box (the push's glass.xy is its first texel):
 //   1. a primary ray from the camera through the texel's pixel against the player's GLASS instances alone (the push's slots.z, CAR_RT_MASK_GLASS), cast as far as the picture's own depth there (lin_depth, the
 //      screen shortcut's image: the city's rows say whether the frame has it) plus a slack. A hit nearer than the picture's depth is a window pixel with nothing in front of it: the pane's exact point and

@@ -110,7 +110,7 @@ std::string WithoutCarStage(std::string text, std::string helper, const sp::GBuf
   }
   cut("the DXIL rows", " \\\n    uint4 g_GBufferMode : packoffset(c38); \\\n    float4 g_GBufferRay : packoffset(c39); \\\n    float4 g_GBufferCam : packoffset(c40);");
   cut("the helper", no_cr + "\n\n");
-  if (row.normal != sp::GBufferCarNormal::kInterpolant) cut("the derivative block", sp::GBufferDayDerivativeText());
+  if (row.normal == sp::GBufferCarNormal::kDerivative || row.normal == sp::GBufferCarNormal::kVertexOrDerivative) cut("the derivative block", sp::GBufferDayDerivativeText());
   if (planes >= 2 && edits.found && edits.insert_at != std::string::npos) cut("the capture", edits.insert_text);
   cut("the sidecar write", sp::GBufferCarsWriteText(row, planes >= 2 ? edits : sp::GBufferCarEdits(), planes));
   return missing.empty() ? text : "<missing or twice there:" + missing + ">";
@@ -600,7 +600,7 @@ bool AssignsGameRegister(std::string_view text) {
 
 void CheckTable() {
   std::set<std::string_view> names;
-  size_t interpolants = 0, derivatives = 0, vertex_stage_normals = 0, tinted = 0, own_smoothness = 0;
+  size_t interpolants = 0, derivatives = 0, vertex_stage_normals = 0, masked = 0, tinted = 0, own_smoothness = 0;
   std::map<std::string_view, size_t> by_family;
   std::map<std::string_view, size_t> by_plan;
   std::map<uint32_t, size_t> by_slot;
@@ -644,7 +644,10 @@ void CheckTable() {
       Check(row.albedo == sp::GBufferCarAlbedo::kDiffuse && row.tint.find("baseColor.xyz") != std::string_view::npos, who + ": the xBumpSpec family's smoothness goes with its baseColor");
     }
     Check(!AssignsGameRegister(sp::GBufferCarsWriteText(row, sp::GBufferCarEdits(), 3)) && !AssignsGameRegister(sp::GBufferCarsOutputText(3)), who + ": no inserted statement assigns a register of the game's");
-    (row.normal == sp::GBufferCarNormal::kInterpolant ? interpolants : row.normal == sp::GBufferCarNormal::kVertexOrDerivative ? vertex_stage_normals : derivatives)++;
+    if (row.normal == sp::GBufferCarNormal::kInterpolant) ++interpolants;
+    else if (row.normal == sp::GBufferCarNormal::kVertexOrDerivative) ++vertex_stage_normals;
+    else if (row.normal == sp::GBufferCarNormal::kDerivative) ++derivatives;
+    else ++masked;
     if (row.normal == sp::GBufferCarNormal::kInterpolant) ++by_slot[row.slot];
     ++by_family[row.family];
     ++by_plan[sp::GBufferCarAlbedoSource(row)];
@@ -654,16 +657,16 @@ void CheckTable() {
     Check(!row.reason.empty(), std::string(row.name) + " is left out with a reason");
     Check(!names.contains(row.name), std::string(row.name) + " is not in both lists");
   }
-  Check(interpolants == 65 && vertex_stage_normals == 1 && derivatives == 7 && sp::kGBufferCarShaderCount == 73,
-        "the table has 65 exported normals, 1 from the vertex stage (the day pedestrian) and 7 derivative rows (73)");
-  Check(sp::kGBufferCarLeftOutCount == 19, "19 shaders are left out");
+  Check(interpolants == 65 && vertex_stage_normals == 1 && derivatives == 7 && masked == 4 && sp::kGBufferCarShaderCount == 77,
+        "the table has 65 exported normals, 1 from the vertex stage (the day pedestrian), 7 derivative rows and 4 masked glass rows (77)");
+  Check(sp::kGBufferCarLeftOutCount == 15, "15 shaders are left out");
   Check(sp::kGBufferCarShaderCount + sp::kGBufferCarLeftOutCount == 92, "92 lit pixel shaders in all: 64 of the cars, 8 of the traffic, 20 of the characters");
-  Check(by_family["player/racer"] == 48 && by_family["traffic"] == 6 && by_family["ped/character"] == 19, "census by family: 48 cars, 6 traffic, 19 characters edited");
+  Check(by_family["player/racer"] == 51 && by_family["traffic"] == 7 && by_family["ped/character"] == 19, "census by family: 51 cars, 7 traffic, 19 characters edited");
   Check(by_plan[sp::kPlanDiffuse] + by_plan[sp::kPlanDiffuseTint] == 51 && by_plan[sp::kPlanDiffuseTint] == 22 && by_plan[sp::kPlanPaint] == 4 && by_plan[sp::kPlanConstant] == 2 &&
-            by_plan[sp::kPlanVertex] == 1 && by_plan[sp::kPlanBlack] == 1 && by_plan[sp::kPlanNone] == 14,
-        "census by albedo: 51 diffuse texels (22 times colour constants), 4 paint registers, 2 colour constants, 1 vertex stage colour, 1 black, 14 none");
+            by_plan[sp::kPlanVertex] == 1 && by_plan[sp::kPlanBlack] == 1 && by_plan[sp::kPlanNone] == 18,
+        "census by albedo: 51 diffuse texels (22 times colour constants), 4 paint registers, 2 colour constants, 1 vertex stage colour, 1 black, 18 none");
   Check(tinted == 22 && own_smoothness == 11, "22 tinted texels and 11 shaders with a smoothness of their own");
-  std::printf("census: %zu edited (%zu interpolant, %zu vertex stage or derivative, %zu derivative), %zu left out; by slot:", sp::kGBufferCarShaderCount, interpolants, vertex_stage_normals, derivatives,
+  std::printf("census: %zu edited (%zu interpolant, %zu vertex stage or derivative, %zu derivative, %zu masked), %zu left out; by slot:", sp::kGBufferCarShaderCount, interpolants, vertex_stage_normals, derivatives, masked,
               sp::kGBufferCarLeftOutCount);
   for (const auto& [slot, n] : by_slot) std::printf(" T%u=%zu", slot, n);
   std::printf("; by albedo source:");
@@ -708,9 +711,11 @@ constexpr ClassPin kPins[] = {
     {"xBrushedMetal", gb::SurfaceClass::kMetal, true},
     {"xBumpedBrushedMetal", gb::SurfaceClass::kMetal, true},
     {"xWheelBrakeRotor", gb::SurfaceClass::kMetal, true},
-    // glass drawn opaque (the blended glass is left out)
+    // glass (the blended glass rows are kMasked: their variants write no data)
     {"xBlackOpaqueGlass", gb::SurfaceClass::kGlass, true},
     {"xbumpedglass", gb::SurfaceClass::kGlass, true},
+    {"xCarGlass", gb::SurfaceClass::kGlass, true},
+    {"xAmbientCarGlass", gb::SurfaceClass::kGlass, true},
     // lights: emissive, lit weight 0
     {"xCarLight", gb::SurfaceClass::kEmissive, true},
     {"xAmbientCarLight", gb::SurfaceClass::kEmissive, true},
@@ -794,7 +799,7 @@ void CheckHostWord() {
     Check((replaced >> 8) == (word >> 8) && (replaced & 255u) == 94u, who + ": replacing the smoothness byte keeps the class, the flags and the lit weight");
   }
   for (const ClassPin& pin : kPins) Check(groups_used.contains(pin.group), std::string(pin.group) + " is a group of the table (a pin for nothing)");
-  std::printf("host word classes of the 73 rows:");
+  std::printf("host word classes of the 77 rows:");
   for (const auto& [cls, n] : by_class) std::printf(" %d=%zu", cls, n);
   std::printf("\n");
 }

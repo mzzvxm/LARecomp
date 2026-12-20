@@ -2244,6 +2244,7 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
       d.gbuffer_variant = 0;
       d.gbuffer_planes = 0;
       d.gbuffer_mode = gbuffer::PlaneMode::kNone;
+      d.gbuffer_zero_planes = false;
       pending = false;
       gbuffer_->NoteFallbackDraw();
       d.pipeline = pipelines_->Get(pipeline_key, inputs, ask_for(pipeline_key), &pending);
@@ -3164,7 +3165,8 @@ void Scene::FillVariantBlock(uint32_t feature, const ConstantBanks::Banks& banks
         gbuffer_->NoteCameraRows(camera);
       }
       const bool two_sided = (d.key.raster & 0xFu) == uint32_t(plume::RenderCullMode::NONE);
-      block.mode = gbuffer::ModeBits(gbuffer_ ? gbuffer_->plan().written : gbuffer::PlaneBit(gbuffer::kPlaneNormal), camera, two_sided);
+      block.mode = gbuffer::ModeBits(d.gbuffer_zero_planes ? 0u : (gbuffer_ ? gbuffer_->plan().written : gbuffer::PlaneBit(gbuffer::kPlaneNormal)),
+                                     camera && !d.gbuffer_zero_planes, two_sided && !d.gbuffer_zero_planes);
       // The draw's material word (gbuffer_material.h): its pixel shader's class and flags, the smoothness from the SpecularExponent in the pixel or the vertex shader's own
       // constants, the alpha test twin's flag. A shader the table does not have (or no table: the pack was built before it existed) gets the default word.
       // CHECK: this hunk was not compiled with the rest of Scene (no build in this package); the table's own code, the builder's file and the tests were.
@@ -3172,7 +3174,7 @@ void Scene::FillVariantBlock(uint32_t feature, const ConstantBanks::Banks& banks
       block.material = gbuffer_materials_.WordFor(d.ps ? d.ps->key : 0, d.vs ? d.vs->key : 0, banks.ps, banks.vs, sp::chain::SpecOf(d.key.ps_variant) != 0);
       // The texture's row on top of it (gbuffer_materials.h): a texture that says it is glass, chrome or wet asphalt, or how rough it is; the census counts the draw.
       block.material = gbuffer_texmat_.Finish(block.material, d.gbuffer_texture, d.ps ? d.ps->key : 0, d.geometry.count);
-      block.mode |= gbuffer::VehicleLampGridMode(d.ps ? d.ps->key : 0);
+      if (!d.gbuffer_zero_planes) block.mode |= gbuffer::VehicleLampGridMode(d.ps ? d.ps->key : 0);
       block.frame = uint32_t(frame_serial_);
       std::memcpy(out, &block, sizeof(block));
       return;
@@ -3219,6 +3221,7 @@ PipelineKey Scene::GBufferKey(const XenosState& state, const DrawRecord& r, Prep
   d.gbuffer_variant = 0;
   d.gbuffer_planes = 0;
   d.gbuffer_mode = gbuffer::PlaneMode::kNone;
+  d.gbuffer_zero_planes = false;
   const gbuffer::FramePlan& plan = gbuffer_->plan();
   gbuffer::DrawFacts facts;
   facts.context = view_context::Current();
@@ -3230,6 +3233,13 @@ PipelineKey Scene::GBufferKey(const XenosState& state, const DrawRecord& r, Prep
   facts.guest_color_count = d.key.color_count;
   facts.has_depth = d.key.depth_format != 0;
   facts.rt0_blended = (d.key.blend[0] & 0xFu) != 0;
+  facts.depth_writes = gbuffer::WritesDepth(d.key.depth);
+  if (facts.rt0_blended && d.ps) {
+    // A glass or water shader is a pane: its variant clears the planes to no data. Other blended draws (chrome, underbody, alpha body parts, lamp glass) write their own surface.
+    gbuffer_materials_.EnsureLoaded(shaders_.folder());
+    const gbuffer::MaterialRecord* material = gbuffer_materials_.Find(d.ps->key);
+    facts.blended_pane = material && (material->cls == gbuffer::SurfaceClass::kGlass || material->cls == gbuffer::SurfaceClass::kWater);
+  }
   facts.rt0_write_mask = (d.key.blend[0] >> 28) & 0xFu;
   facts.rt0_writes = facts.rt0_write_mask != 0;
   facts.ps_variant_before = d.key.ps_variant;
@@ -3379,6 +3389,7 @@ PipelineKey Scene::GBufferKey(const XenosState& state, const DrawRecord& r, Prep
   d.gbuffer_variant = decision.variant;
   d.gbuffer_planes = gbuffer::PlaneCount(plan.attached);
   d.gbuffer_mode = decision.mode;
+  d.gbuffer_zero_planes = decision.zero_planes;
   return key;
 }
 

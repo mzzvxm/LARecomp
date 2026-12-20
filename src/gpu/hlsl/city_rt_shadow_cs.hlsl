@@ -445,7 +445,7 @@ PaneHit PaneCast(float3 direction, float tmin, float tmax)
 
 // A pixel of the player's cabin behind a window (city_rt_pane.hlsli): the pixel's surface lies in the player's own box, with the camera outside the car, and the nearest part of the player's car on
 // the primary ray through the pixel, no further than the pixel's own depth plus the slack, is a window (CAR_RT_FLAG_SEE_THROUGH, set from the draw's pixel shader). The glass is drawn blended
-// and writes no depth, so what the depth image and the G-buffer hold under a window is the cabin behind it, never a surface the sun lights, and the sun's ray from that pixel would put the
+// and writes the main depth (its G-buffer planes are cleared to no data), so a window pixel would trace the sun from the pane and put the
 // roof's, the pillars' and the buildings' edges on the window as straight bands the game does not draw there. Such a pixel keeps the result it starts with (the car image's value, as where
 // vehicles are not receivers) and is not traced. Another car seen through the windows, the car's own paint and everything else is.
 bool SeenThroughPane(uint2 pixel, uint2 size, float t)
