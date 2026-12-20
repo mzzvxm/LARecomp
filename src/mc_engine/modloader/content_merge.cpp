@@ -511,6 +511,13 @@ RimOrder KeepRimOrder(const std::vector<std::string>& remembered,
     return order;
 }
 
+uint32_t MoveRimIndex(const std::vector<std::string>& native,
+                      const std::vector<std::string>& catalog, uint32_t index) {
+    if (index >= native.size()) return kRimByName;
+    const auto found = std::find(catalog.begin(), catalog.end(), native[index]);
+    return found == catalog.end() ? kRimByName : static_cast<uint32_t>(found - catalog.begin());
+}
+
 bool AddStreamableNames(const Bytes& base, const std::vector<std::string>& names, Bytes& out,
                         size_t& added, std::string& error) {
     added = 0;
