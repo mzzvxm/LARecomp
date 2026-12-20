@@ -88,8 +88,11 @@
 #include "menu_camera.h"
 #include "mc_engine/gameplay/time_of_day.h"
 #include "mc_engine/hooks/hooks_internal.h"
+#include "mc_engine/input/map_mouse.h"
 #include "mc_engine/input/menu_mouse.h"
+#include "mc_engine/keyboard_native.h"
 #include "larecomp_guest.h"
+#include "native_gfx/guest/guest_resources.h"
 
 // ---------------------------------------------------------------- cvars
 
@@ -138,7 +141,7 @@ constexpr uint32_t kModeMenu = 6;
 static bool IsGuestAddr(uint32_t ea) {
     return ea >= 0x10000u;
 }
-
+static bool Readable(uint32_t ea, uint32_t size) { return ea && mcla::native_gfx::IsGuestRangeReadable(ea, size); }
 static uint32_t ReadU32(const uint8_t* base, uint32_t addr) {
     uint32_t v;
     std::memcpy(&v, base + addr, sizeof(v));
@@ -702,11 +705,10 @@ namespace {
 constexpr uint32_t kPadRecord0 = 0x82905388u;
 constexpr uint32_t kPadRightX = 18;
 constexpr uint32_t kPadRightY = 19;
-constexpr float kGarageYawRate = 3.66f;    // rad/s at full stick (measured from the game's own car-view spin)
-constexpr float kGaragePitchRate = 3.66f;  // rad/s at full stick
-constexpr float kGarageFloorMargin = 0.15f;  // metres the camera keeps above the floor
-constexpr float kGarageMaxElevation = 1.25f;
-constexpr float kCarMiddleHeight = 0.645f;
+constexpr uint32_t kPlayerVehicle = 0x8288DCF8u;
+constexpr uint32_t kVehicleEntity = 20;
+constexpr uint32_t kCarPivotObj = 368;
+constexpr uint32_t kCarPivotVec = 32;
 
 struct GarageOrbitState {
     bool active = false;
@@ -716,12 +718,10 @@ struct GarageOrbitState {
     int stable_fov = 0;
     std::chrono::steady_clock::time_point active_since{};
     std::chrono::steady_clock::time_point last_tick{};
-    larecomp::camorbit::V3 pivot;
-    float floor_y = 0.0f;
-    float radius = 0.0f;
-    float base_angle = 0.0f;
-    float elevation = 0.0f;
-    float yaw = 0.0f;
+    uint32_t entity = 0;
+    larecomp::camorbit::V3 origin;
+    larecomp::camorbit::V3 up;
+    larecomp::camorbit::GarageOrbit orbit;
 };
 
 GarageOrbitState& GarageState() {
@@ -730,21 +730,42 @@ GarageOrbitState& GarageState() {
 }
 
 bool GarageCarPose(const uint8_t* base, larecomp::camorbit::V3& origin, larecomp::camorbit::V3& up,
-                   bool& fallback) {
+                   larecomp::camorbit::V3& right, larecomp::camorbit::V3& back, uint32_t& entity,
+                   larecomp::camorbit::V3& middle, bool& fallback) {
     fallback = false;
-    float right[3], car_up[3], back[3], pos[3];
-    if (mc::final_camera::PlayerCarWorld(base, right, car_up, back, pos)) {
+    entity = 0;
+    float r[3], car_up[3], bk[3], pos[3];
+    if (mc::final_camera::PlayerCarWorld(base, r, car_up, bk, pos)) {
         origin = {pos[0], pos[1], pos[2]};
         up = {car_up[0], car_up[1], car_up[2]};
+        right = {r[0], r[1], r[2]};
+        back = {bk[0], bk[1], bk[2]};
+        larecomp::camorbit::V3 local{0.0f, 0.8f, 0.0f};
+        const uint32_t vehicle = Readable(kPlayerVehicle, 4) ? ReadU32(base, kPlayerVehicle) : 0;
+        entity = vehicle && Readable(vehicle + kVehicleEntity, 4) ? ReadU32(base, vehicle + kVehicleEntity) : 0;
+        const uint32_t pobj = entity && Readable(entity + kCarPivotObj, 4) ? ReadU32(base, entity + kCarPivotObj) : 0;
+        if (pobj && Readable(pobj + kCarPivotVec, 12)) {
+            const float x = ReadF32(base, pobj + kCarPivotVec), y = ReadF32(base, pobj + kCarPivotVec + 4),
+                        z = ReadF32(base, pobj + kCarPivotVec + 8);
+            if (std::isfinite(x) && std::isfinite(y) && std::isfinite(z) && std::fabs(x) < 5.0f &&
+                std::fabs(y) < 5.0f && std::fabs(z) < 5.0f)
+                local = {x, y, z};
+        }
+        middle = {origin.x + right.x * local.x + up.x * local.y + back.x * local.z,
+                  origin.y + right.y * local.x + up.y * local.y + back.y * local.z,
+                  origin.z + right.z * local.x + up.z * local.y + back.z * local.z};
         return true;
     }
-    const uint32_t game = ReadU32(base, kGameObjPtr);
-    if (!IsGuestAddr(game)) return false;
+    const uint32_t game = Readable(kGameObjPtr, 4) ? ReadU32(base, kGameObjPtr) : 0;
+    if (!game || !Readable(game + 0x10A0, 12)) return false;
     const float px = ReadF32(base, game + 0x10A0), py = ReadF32(base, game + 0x10A4),
                 pz = ReadF32(base, game + 0x10A8);
     if (!std::isfinite(px) || !std::isfinite(py) || !std::isfinite(pz)) return false;
     origin = {px, py, pz};
     up = {0.0f, 1.0f, 0.0f};
+    right = {1.0f, 0.0f, 0.0f};
+    back = {0.0f, 0.0f, 1.0f};
+    middle = {px, py + 0.8f, pz};
     fallback = true;
     return true;
 }
@@ -752,7 +773,9 @@ bool GarageCarPose(const uint8_t* base, larecomp::camorbit::V3& origin, larecomp
 void ApplyGarageOrbit(uint8_t* base, uint32_t sp) {
     GarageOrbitState& g = GarageState();
     const auto now = std::chrono::steady_clock::now();
-    const bool in_view = larecomp::MenuMouseGarageCamera() || GarageSpinInFront(base);
+    const bool in_view = larecomp::MenuMouseGarageCamera() ||
+        (GarageSpinInFront(base) && !larecomp::keyboard::MenuScreenUp() && !larecomp::keyboard::PhoneScreenUp() &&
+         !PhotoSnapShotInFront(base) && !MapMouseWantsPointer());
     if (!in_view) {
         if (g.active && larecomp::settings::cam_freelook_diag.Get()) {
             LARECOMP_APP_INFO("[cam-garage] reset ready={} menu_mouse={} spin={}", int(g.ready),
@@ -773,52 +796,55 @@ void ApplyGarageOrbit(uint8_t* base, uint32_t sp) {
     else g.stable_fov = 0;
     g.last_fov = fov;
 
+    larecomp::camorbit::V3 origin, up, right, back, middle;
+    uint32_t entity = 0;
+    bool fallback = false;
+    if (!GarageCarPose(base, origin, up, right, back, entity, middle, fallback)) return;
+    if (g.ready && (entity != g.entity ||
+                    larecomp::camorbit::Len(larecomp::camorbit::Sub(origin, g.origin)) > 0.05f ||
+                    larecomp::camorbit::Dot(up, g.up) < 0.999f)) {
+        g.ready = false;
+        g.active = true;
+        g.active_since = now;
+        g.last_fov = fov;
+        g.stable_fov = 0;
+        if (larecomp::settings::cam_freelook_diag.Get())
+            LARECOMP_APP_INFO("[cam-garage] car or framing changed; re-latching");
+    }
+
     if (!g.ready) {
         const bool fov_settled = fov <= 36.5f && g.stable_fov >= 2;
         const bool timed_out = std::chrono::duration<float>(now - g.active_since).count() > 1.5f;
         if (!fov_settled && !timed_out) return;
-        larecomp::camorbit::V3 origin, up;
-        bool fallback = false;
-        if (!GarageCarPose(base, origin, up, fallback)) return;
         const float ox = ReadF32(base, sp + kSlotPos + 0), oy = ReadF32(base, sp + kSlotPos + 4),
                     oz = ReadF32(base, sp + kSlotPos + 8);
         if (!std::isfinite(ox) || !std::isfinite(oy) || !std::isfinite(oz)) return;
-        g.pivot = {origin.x + up.x * kCarMiddleHeight, origin.y + up.y * kCarMiddleHeight,
-                   origin.z + up.z * kCarMiddleHeight};
-        g.floor_y = origin.y;
-        const larecomp::camorbit::V3 arm = larecomp::camorbit::Sub({ox, oy, oz}, g.pivot);
-        g.radius = larecomp::camorbit::HorizLen(arm);
-        if (!(g.radius > 0.5f) || !std::isfinite(g.radius)) return;
-        g.base_angle = std::atan2(arm.x, arm.z);
-        g.elevation = std::atan2(arm.y, g.radius);
-        g.yaw = 0.0f;
+        if (!larecomp::camorbit::LatchGarageOrbit(g.orbit, middle, origin.y, {ox, oy, oz})) return;
+        g.entity = entity;
+        g.origin = origin;
+        g.up = up;
         g.fallback_car = fallback;
         g.ready = true;
         g.last_tick = now;
         if (larecomp::settings::cam_freelook_diag.Get()) {
             LARECOMP_APP_INFO("[cam-garage] captured car={} pivot=({:.2f}, {:.2f}, {:.2f}) floor={:.2f} "
                               "radius={:.2f} elev={:.3f} fov={:.2f}",
-                              fallback ? "fallback" : "world", g.pivot.x, g.pivot.y, g.pivot.z, g.floor_y,
-                              g.radius, g.elevation, fov);
+                              fallback ? "fallback" : "world", g.orbit.pivot.x, g.orbit.pivot.y, g.orbit.pivot.z,
+                              g.orbit.floor_y, g.orbit.radius, g.orbit.base_elevation, fov);
         }
     }
 
+    const uint8_t rx_byte = base[kPadRecord0 + kPadRightX], ry_byte = base[kPadRecord0 + kPadRightY];
+    if (!larecomp::camorbit::GarageAxis(rx_byte) && !larecomp::camorbit::GarageAxis(ry_byte)) {
+        const larecomp::camorbit::V3 raw{ReadF32(base, sp + kSlotPos + 0), ReadF32(base, sp + kSlotPos + 4),
+                                         ReadF32(base, sp + kSlotPos + 8)};
+        const float r = larecomp::camorbit::Len(larecomp::camorbit::Sub(raw, g.orbit.pivot));
+        if (std::isfinite(r) && r > 0.5f) g.orbit.radius = r;
+    }
     float dt = std::chrono::duration<float>(now - g.last_tick).count();
     g.last_tick = now;
-    dt = std::clamp(dt, 0.0f, 0.1f);
-    float rx = (float(base[kPadRecord0 + kPadRightX]) - 127.5f) / 127.0f;
-    float ry = (float(base[kPadRecord0 + kPadRightY]) - 127.5f) / 127.0f;
-    rx = std::clamp(rx, -1.0f, 1.0f);
-    ry = std::clamp(ry, -1.0f, 1.0f);
-    if (std::fabs(rx) < 0.04f) rx = 0.0f;
-    if (std::fabs(ry) < 0.04f) ry = 0.0f;
-    g.yaw += rx * kGarageYawRate * dt;
-    g.elevation -= ry * kGaragePitchRate * dt;
-    const float min_elev = larecomp::camorbit::FloorElevation(g.pivot, g.radius, g.floor_y, kGarageFloorMargin);
-    g.elevation = std::clamp(g.elevation, min_elev, kGarageMaxElevation);
-
-    const larecomp::camorbit::AimedPose pose =
-        larecomp::camorbit::AimedOrbit(g.pivot, g.radius, g.base_angle + g.yaw, g.elevation);
+    larecomp::camorbit::StepGarageOrbit(g.orbit, rx_byte, ry_byte, dt);
+    const larecomp::camorbit::AimedPose pose = larecomp::camorbit::GaragePose(g.orbit);
     WriteF32(base, sp + kSlotRow0 + 0, pose.right.x);
     WriteF32(base, sp + kSlotRow0 + 4, pose.right.y);
     WriteF32(base, sp + kSlotRow0 + 8, pose.right.z);
