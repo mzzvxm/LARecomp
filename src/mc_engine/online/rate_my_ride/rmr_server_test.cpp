@@ -49,6 +49,7 @@
 #include "../server_status.h"
 #include "../server_version.h"
 #include "../test_log_capture.h"
+#include "../test_host_env.h"
 
 #ifndef LARECOMP_TEST_SERVER_VERSION
 #error "server host tests need the expected version define from the build"
@@ -543,10 +544,15 @@ int main() {
   const Reply status_after_upload = HttpCall(port, "GET", "/status");
   Check(status_after_upload.body.find("\"rides\":1") != std::string::npos,
         "Rate My Ride /status reports the ride count");
-  const Reply status_second_loopback = HttpCall(port, "GET", "/status", {}, 0x7f000002);
-  Check(status_second_loopback.status == 200 &&
-            status_second_loopback.body.find("\"service\":\"rmr\"") != std::string::npos,
-        "Rate My Ride /status answers a real second loopback address");
+  const bool loopback2 = SecondLoopbackAvailable();
+  if (loopback2) {
+    const Reply status_second_loopback = HttpCall(port, "GET", "/status", {}, 0x7f000002);
+    Check(status_second_loopback.status == 200 &&
+              status_second_loopback.body.find("\"service\":\"rmr\"") != std::string::npos,
+          "Rate My Ride /status answers a real second loopback address");
+  } else {
+    SkipSecondLoopback("Rate My Ride /status answers a real second loopback address");
+  }
   {
     sock_t oversize = OpenTcp(port);
     const std::string head = "POST " + std::string(rmr::kHttpPath) +
@@ -784,6 +790,7 @@ int main() {
         return request;
       };
       if (response_ready) {
+        if (loopback2) {
         {
           sock_t slow = OpenTcp(response_port, 0x7f000008, 4096);
           const bool sent = slow != kBad && SendAll(slow, download_request());
@@ -921,6 +928,18 @@ int main() {
                 "small requests are answered while three addresses hold slow photo downloads");
           for (sock_t s : slow_downloads) CloseSock(s);
         }
+        } else {
+          for (const char* name : {
+                   "a slow-reading photo response is cut short by the send rate floor",
+                   "a stalled reader finishes a full photo after the rate grace",
+                   "a reader at about 25 KB/s receives a full photo",
+                   "one address cannot hold both large sends",
+                   "a large response queued too long gets HTTP 503 with no body",
+                   "at most two large photo responses are in flight at once",
+                   "large responses waiting for a send worker are served next",
+                   "small requests are answered while three addresses hold slow photo downloads"})
+            SkipSecondLoopback(name);
+        }
       }
       if (response_result.load() == -1) std::raise(SIGTERM);
       const bool response_exited = WaitExit(response_result, 5);
@@ -962,6 +981,34 @@ int main() {
     }
   }
 
+#if defined(__APPLE__)
+  for (const char* name : {
+           "bound the listening socket the server will inherit",
+           "occupied a different port for the bind-fallback check",
+           "installed inherited socket at descriptor 3",
+           "Rate My Ride serves on the passed listening socket instead of binding --port",
+           "Rate My Ride is still running while serving the inherited socket",
+           "socket-activated Rate My Ride exits on SIGTERM",
+           "socket-activated Rate My Ride exits 0 on SIGTERM",
+           "socket-activated Rate My Ride logs that its socket was inherited",
+           "socket-activated Rate My Ride uses --data-dir",
+           "installed the IPv6 listener at descriptor 3",
+           "Rate My Ride refuses an inherited IPv6 socket with exit 1",
+           "socket activation clears its environment variables",
+           "bound a TCP socket without listening",
+           "installed the non-listening socket",
+           "Rate My Ride refuses a non-listening inherited TCP socket with exit 1",
+           "socket activation clears the environment after a non-listening refusal",
+           "created two listeners for the extra-fd check",
+           "installed two inherited TCP sockets",
+           "Rate My Ride refuses an unexpected extra inherited socket with exit 1",
+           "socket activation clears the environment after an extra-socket refusal",
+           "created a listener for the Rate My Ride LISTEN_PID mismatch check",
+           "installed the ignored Rate My Ride listener",
+           "a LISTEN_PID mismatch ignores the inherited socket, binds --port and clears the env",
+           "the LISTEN_PID mismatch server exits 0 on SIGTERM"})
+    std::printf("SKIP: %s: systemd socket activation exists only on Linux where the servers run\n", name);
+#else
   // Systemd socket activation: use the passed listening socket instead of binding.
   g_stop = false;
   const BoundListener activated = BindLoopbackTcpListener(16);
@@ -1149,6 +1196,7 @@ int main() {
       CloseSock(inherited_listener);
     }
   }
+#endif
 
   fs::remove_all(root);
   state->finished = true;

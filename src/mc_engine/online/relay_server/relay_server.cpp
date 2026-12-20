@@ -52,6 +52,7 @@
 #include "../protocol/browser_protocol.h"
 #include "../bind_address.h"
 #include "../http_connections.h"
+#include "../socket_safety.h"
 #include "../durable_file.h"
 #include "../log_address.h"
 #include "relay_admin_key.h"
@@ -1890,11 +1891,7 @@ int ReceiveWithShutdown(socket_t s, char* data, int size, http::Deadline deadlin
 // may take as long as it keeps progressing.
 bool SendWithShutdown(socket_t s, const char* data, size_t size, http::Deadline deadline,
                       std::chrono::milliseconds idle = std::chrono::milliseconds(0)) {
-#ifdef MSG_NOSIGNAL
-  constexpr int flags = MSG_NOSIGNAL;
-#else
-  constexpr int flags = 0;
-#endif
+  const int flags = larecomp::online::SendFlags();
   auto idle_deadline = idle.count() > 0 ? http::Clock::now() + idle : deadline;
   while (size) {
     if (ShutdownRequested()) return false;
@@ -2149,6 +2146,7 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
   try {
   socket_t ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (ls == INVALID_SOCKET) return;
+  larecomp::online::NoSigpipe(ls);
   int yes = 1;
   setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&yes), sizeof(yes));
   sockaddr_in a{};
@@ -2318,6 +2316,7 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
         continue;
       }
+      larecomp::online::NoSigpipe(c);
       if (!connections.Add(c, cli.sin_addr.s_addr)) connections.Refuse(c);
     } catch (const std::exception& e) {
       LogInfo("ERROR http loop: %s\n", e.what());
@@ -2405,7 +2404,7 @@ void AnnounceLoop(uint16_t relay_port, uint32_t relay_bind_net,
         std::memcpy(m.secret, g_secret, sizeof(m.secret));
         m.public_port = id.public_port ? id.public_port : relay_port;
         std::snprintf(m.public_host, sizeof(m.public_host), "%s", id.public_host.c_str());
-        if (sendto(s, reinterpret_cast<const char*>(&m), sizeof(m), 0, res->ai_addr,
+        if (sendto(s, reinterpret_cast<const char*>(&m), sizeof(m), larecomp::online::SendFlags(), res->ai_addr,
                    static_cast<int>(res->ai_addrlen)) == SOCKET_ERROR)
           error = "send failed (err " + std::to_string(LARECOMP_LASTERR) + ")";
         freeaddrinfo(res);
@@ -2834,7 +2833,7 @@ int main(int argc, char** argv) {
   });
 
   auto send_to = [&](const void* data, int len, const sockaddr_in& dst) {
-    int s = sendto(sock, reinterpret_cast<const char*>(data), len, 0,
+    int s = sendto(sock, reinterpret_cast<const char*>(data), len, larecomp::online::SendFlags(),
                    reinterpret_cast<const sockaddr*>(&dst), sizeof(dst));
     if (s == SOCKET_ERROR)
       ++send_fails;
@@ -2923,7 +2922,7 @@ int main(int argc, char** argv) {
     pm.hdr.version = kProtocolVersion;
     pm.hdr.type = static_cast<uint8_t>(MsgType::kPing);
     pm.token = token;
-    sendto(sock, reinterpret_cast<const char*>(&pm), sizeof(pm), 0,
+    sendto(sock, reinterpret_cast<const char*>(&pm), sizeof(pm), larecomp::online::SendFlags(),
            reinterpret_cast<const sockaddr*>(&dst), sizeof(dst));
   };
 
@@ -4269,7 +4268,7 @@ int main(int argc, char** argv) {
         pr.ping_token = fresh_token();
         pr.ping_sent_ms = now;
         pm.token = pr.ping_token;
-        sendto(sock, reinterpret_cast<const char*>(&pm), sizeof(pm), 0,
+        sendto(sock, reinterpret_cast<const char*>(&pm), sizeof(pm), larecomp::online::SendFlags(),
                reinterpret_cast<const sockaddr*>(&pr.addr), sizeof(pr.addr));
       }
     }
