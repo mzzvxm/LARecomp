@@ -265,12 +265,18 @@ bool NoisyEvent(const std::string& ev) {
 }  // namespace
 
 // TakePicture (phase 6) until the grab is done (phase 3).
+// The Snapshot state remains active while a message box covers it.
+bool PhotoSnapShotActive(const uint8_t* base) {
+    const uint32_t nav = Navigator(base);
+    if (!nav) return false;
+    const uint32_t state = FindState(base, nav + 4, "SnapShot");
+    return state && (R32(base, state + kStateFlags) & kStateActive);
+}
+
 // Photo mode itself (the "SnapShot" state) with no message box over it.
 bool PhotoSnapShotInFront(const uint8_t* base) {
     const uint32_t nav = Navigator(base);
-    if (!nav || R32(base, nav + kNavLayerCount)) return false;
-    const uint32_t state = FindState(base, nav + 4, "SnapShot");
-    return state && (R32(base, state + kStateFlags) & kStateActive);
+    return nav && !R32(base, nav + kNavLayerCount) && PhotoSnapShotActive(base);
 }
 
 // The garage's free car view uses its own UI state and no menu movie.
