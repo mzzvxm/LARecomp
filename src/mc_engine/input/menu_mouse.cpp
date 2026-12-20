@@ -1715,17 +1715,24 @@ void Tick(uint8_t* b) {
         char movie[32] = {};
         larecomp::keyboard::CurrentMovieName(movie, sizeof(movie));
         const bool camera_clicks = camera_view || (menu_up && std::strcmp(movie, "GARAGEMOVIE") == 0);
-        if (camera_clicks) for (const auto& event : clicks.events) {
-            const int id = event.button == mm::Button::Left ? 1 : event.button == mm::Button::Right ? 2 : 0;
-            if (id && larecomp::keyboard::MouseMenuBound(id)) larecomp::keyboard::PressCameraMouseBinding(id);
-        }
-        if (camera_view) {
+        if (camera_clicks) {
             auto& events = clicks.events;
-            events.erase(std::remove_if(events.begin(), events.end(), [](const auto& event) {
-                return event.button == mm::Button::Left || event.button == mm::Button::Right;
+            events.erase(std::remove_if(events.begin(), events.end(), [camera_view](const auto& event) {
+                const int id = event.button == mm::Button::Left ? 1 : event.button == mm::Button::Right ? 2 : 0;
+                if (!id || !larecomp::keyboard::MouseMenuBound(id)) return false;
+                larecomp::keyboard::PressCameraMouseBinding(id);
+                return camera_view;
             }), events.end());
-            clicks.left = clicks.right = 0;
-            clicks.left_positions.clear();
+            if (camera_view) {
+                clicks.left = clicks.right = 0;
+                clicks.left_positions.clear();
+                for (const auto& event : events) {
+                    if (event.button == mm::Button::Left) {
+                        ++clicks.left;
+                        clicks.left_positions.push_back({event.x, event.y});
+                    } else if (event.button == mm::Button::Right) ++clicks.right;
+                }
+            }
         }
     }
 
