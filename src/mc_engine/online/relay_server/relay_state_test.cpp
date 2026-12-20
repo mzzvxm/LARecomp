@@ -39,6 +39,36 @@ int main() {
   std::ofstream(g_state_path, std::ios::trunc) << "damaged";
   std::ofstream(g_state_path + ".bak", std::ios::trunc) << "damaged";
   check(!LoadState(&loaded, &next), "two damaged relay state files prevent startup");
+  {
+    uint32_t first = 0, last = 0;
+    check(ParseVipRange("10.20.0.2 10.20.255.254", &first, &last) && first == 0x0A140002u &&
+              last == 0x0A14FFFEu,
+          "parse vip_range with a space");
+    check(ParseVipRange("10.20.0.2, 10.20.255.254", &first, &last) &&
+              ParseVipRange("10.20.0.2-10.20.255.254", &first, &last) &&
+              ParseVipRange("10.20.0.2..10.20.255.254", &first, &last),
+          "parse vip_range separators");
+    check(!ParseVipRange("10.20.10.2 10.20.0.2", &first, &last) &&
+              !ParseVipRange("192.168.0.2 192.168.0.9", &first, &last) &&
+              !ParseVipRange("10.20.0.2", &first, &last),
+          "reject invalid vip_range");
+    fs::remove(g_state_path);
+    fs::remove(g_state_path + ".bak");
+    {
+      std::ofstream out(g_state_path, std::ios::binary);
+      out << "next_vip " << 0x0A150002u << "\n";  // 10.21.0.2, inside 10/8 but outside the range
+    }
+    check(!LoadState(&loaded, &next) && !PrepareState(&loaded, &next),
+          "state outside vip_range is refused");
+    {
+      std::ofstream out(g_state_path, std::ios::binary | std::ios::trunc);
+      out << "next_vip " << 0x0A140506u << "\n";  // 10.20.5.6
+    }
+    check(LoadState(&loaded, &next) && loaded && next == 0x0A140506u,
+          "state inside vip_range loads");
+    g_vip_first = kVipFirst;
+    g_vip_last = kVipLast;
+  }
   fs::remove_all(dir);
   std::printf("relay state durability: %d failure(s)\n", failures);
   return failures ? 1 : 0;
