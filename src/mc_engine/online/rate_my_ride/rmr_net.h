@@ -61,4 +61,11 @@ bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
            std::string* error, uint32_t bind_ipv4 = 0, size_t per_ip = 16,
            int read_timeout_ms = kServerReadTimeoutMs);
 
+// Serves on an already-bound, listening TCP socket (a native socket handle
+// passed as intptr_t) instead of creating and binding one. Takes ownership
+// and closes it. Used for systemd socket activation (../socket_activation.h).
+bool ServeOnSocket(std::intptr_t listener, const Handler& handler,
+                   const std::atomic<bool>& stop, std::string* error,
+                   size_t per_ip = 16, int read_timeout_ms = kServerReadTimeoutMs);
+
 }  // namespace rmr::net
