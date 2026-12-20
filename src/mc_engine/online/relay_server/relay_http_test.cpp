@@ -7,6 +7,7 @@
 #include "relay_server.cpp"
 #undef main
 #include "../test_log_capture.h"
+#include "../test_host_env.h"
 
 static socket_t TestConnect(uint16_t port, uint32_t source = 0) {
   socket_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -179,67 +180,77 @@ int main() {
     std::lock_guard<std::mutex> lock(g_mods_mtx);
     g_mods = state;
   }
-  std::vector<socket_t> downloads;
-  const std::string get_file = "GET /mods/file/test/payload.bin HTTP/1.1\r\nHost: localhost\r\n\r\n";
-  for (int i = 0; i < 8; ++i) {
-    socket_t s = TestConnect(port, 0x7f000002 + static_cast<uint32_t>(i / 3));
-    int buffer_size = 4096;
-    if (s != INVALID_SOCKET) {
-      setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&buffer_size), sizeof(buffer_size));
-      send(s, get_file.data(), static_cast<int>(get_file.size()), 0);
-      downloads.push_back(s);
+  const bool loopback2 = SecondLoopbackAvailable();
+  if (loopback2) {
+    std::vector<socket_t> downloads;
+    const std::string get_file = "GET /mods/file/test/payload.bin HTTP/1.1\r\nHost: localhost\r\n\r\n";
+    for (int i = 0; i < 8; ++i) {
+      socket_t s = TestConnect(port, 0x7f000002 + static_cast<uint32_t>(i / 3));
+      int buffer_size = 4096;
+      if (s != INVALID_SOCKET) {
+        setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&buffer_size), sizeof(buffer_size));
+        send(s, get_file.data(), static_cast<int>(get_file.size()), 0);
+        downloads.push_back(s);
+      }
+      for (int j = 0; j < 100 && g_downloads.load() < i + 1; ++j)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
-    for (int j = 0; j < 100 && g_downloads.load() < i + 1; ++j)
+    socket_t manifest = TestConnect(port);
+    if (manifest != INVALID_SOCKET) send(manifest, request.data(), static_cast<int>(request.size()), 0);
+    check(downloads.size() == 8 && g_downloads.load() >= 8 && manifest != INVALID_SOCKET &&
+              TestRead(manifest, 3).find(" 200 ") != std::string::npos,
+          "eight held downloads do not block the manifest");
+    if (manifest != INVALID_SOCKET) LARECOMP_CLOSESOCK(manifest);
+    socket_t excess_download = TestConnect(port, 0x7f000002);
+    if (excess_download != INVALID_SOCKET)
+      send(excess_download, get_file.data(), static_cast<int>(get_file.size()), 0);
+    check(excess_download != INVALID_SOCKET && TestRead(excess_download, 3).find(" 503 ") != std::string::npos,
+          "one address cannot hold more than three downloads");
+    if (excess_download != INVALID_SOCKET) LARECOMP_CLOSESOCK(excess_download);
+    socket_t another_download = TestConnect(port, 0x7f000005);
+    if (another_download != INVALID_SOCKET)
+      send(another_download, get_file.data(), static_cast<int>(get_file.size()), 0);
+    check(another_download != INVALID_SOCKET && TestRead(another_download, 3).find(" 200 ") != std::string::npos,
+          "another address can start a download");
+    if (another_download != INVALID_SOCKET) LARECOMP_CLOSESOCK(another_download);
+    for (int i = 0; i < 200 && g_downloads.load() > 8; ++i)
       std::this_thread::sleep_for(std::chrono::milliseconds(20));
-  }
-  socket_t manifest = TestConnect(port);
-  if (manifest != INVALID_SOCKET) send(manifest, request.data(), static_cast<int>(request.size()), 0);
-  check(downloads.size() == 8 && g_downloads.load() >= 8 && manifest != INVALID_SOCKET &&
-            TestRead(manifest, 3).find(" 200 ") != std::string::npos,
-        "eight held downloads do not block the manifest");
-  if (manifest != INVALID_SOCKET) LARECOMP_CLOSESOCK(manifest);
-  socket_t excess_download = TestConnect(port, 0x7f000002);
-  if (excess_download != INVALID_SOCKET)
-    send(excess_download, get_file.data(), static_cast<int>(get_file.size()), 0);
-  check(excess_download != INVALID_SOCKET && TestRead(excess_download, 3).find(" 503 ") != std::string::npos,
-        "one address cannot hold more than three downloads");
-  if (excess_download != INVALID_SOCKET) LARECOMP_CLOSESOCK(excess_download);
-  socket_t another_download = TestConnect(port, 0x7f000005);
-  if (another_download != INVALID_SOCKET)
-    send(another_download, get_file.data(), static_cast<int>(get_file.size()), 0);
-  check(another_download != INVALID_SOCKET && TestRead(another_download, 3).find(" 200 ") != std::string::npos,
-        "another address can start a download");
-  if (another_download != INVALID_SOCKET) LARECOMP_CLOSESOCK(another_download);
-  for (int i = 0; i < 200 && g_downloads.load() > 8; ++i)
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
-  std::vector<socket_t> limited_downloads;
-  for (int i = 0; i < 3; ++i) {
-    socket_t s = TestConnect(cap_port, 0x7f000006);
-    int buffer_size = 4096;
-    if (s != INVALID_SOCKET) {
-      setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&buffer_size), sizeof(buffer_size));
-      send(s, get_file.data(), static_cast<int>(get_file.size()), 0);
-      limited_downloads.push_back(s);
+    std::vector<socket_t> limited_downloads;
+    for (int i = 0; i < 3; ++i) {
+      socket_t s = TestConnect(cap_port, 0x7f000006);
+      int buffer_size = 4096;
+      if (s != INVALID_SOCKET) {
+        setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&buffer_size), sizeof(buffer_size));
+        send(s, get_file.data(), static_cast<int>(get_file.size()), 0);
+        limited_downloads.push_back(s);
+      }
+      for (int j = 0; j < 100 && g_downloads.load() < 9 + i; ++j)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
-    for (int j = 0; j < 100 && g_downloads.load() < 9 + i; ++j)
+    socket_t held_cap = TestConnect(cap_port, 0x7f000006);
+    if (held_cap != INVALID_SOCKET) send(held_cap, "GET / HTTP/1.1\r\n", 16, 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    socket_t capped_manifest = TestConnect(cap_port, 0x7f000006);
+    if (capped_manifest != INVALID_SOCKET)
+      send(capped_manifest, request.data(), static_cast<int>(request.size()), 0);
+    check(limited_downloads.size() == 3 && held_cap != INVALID_SOCKET && g_downloads.load() >= 11 && capped_manifest != INVALID_SOCKET &&
+              TestRead(capped_manifest, 3).find(" 503 ") != std::string::npos,
+          "active downloads continue to count against the configured per-IP cap");
+    if (capped_manifest != INVALID_SOCKET) LARECOMP_CLOSESOCK(capped_manifest);
+    if (held_cap != INVALID_SOCKET) LARECOMP_CLOSESOCK(held_cap);
+    for (socket_t s : limited_downloads) LARECOMP_CLOSESOCK(s);
+    for (socket_t s : downloads) LARECOMP_CLOSESOCK(s);
+    for (int i = 0; i < 200 && g_downloads.load(); ++i)
       std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    check(g_downloads.load() == 0, "closed downloads release their slots");
+  } else {
+    for (const char* name : {
+             "eight held downloads do not block the manifest",
+             "one address cannot hold more than three downloads",
+             "another address can start a download",
+             "active downloads continue to count against the configured per-IP cap"})
+      SkipSecondLoopback(name);
   }
-  socket_t held_cap = TestConnect(cap_port, 0x7f000006);
-  if (held_cap != INVALID_SOCKET) send(held_cap, "GET / HTTP/1.1\r\n", 16, 0);
-  std::this_thread::sleep_for(std::chrono::milliseconds(200));
-  socket_t capped_manifest = TestConnect(cap_port, 0x7f000006);
-  if (capped_manifest != INVALID_SOCKET)
-    send(capped_manifest, request.data(), static_cast<int>(request.size()), 0);
-  check(limited_downloads.size() == 3 && held_cap != INVALID_SOCKET && g_downloads.load() >= 11 && capped_manifest != INVALID_SOCKET &&
-            TestRead(capped_manifest, 3).find(" 503 ") != std::string::npos,
-        "active downloads continue to count against the configured per-IP cap");
-  if (capped_manifest != INVALID_SOCKET) LARECOMP_CLOSESOCK(capped_manifest);
-  if (held_cap != INVALID_SOCKET) LARECOMP_CLOSESOCK(held_cap);
-  for (socket_t s : limited_downloads) LARECOMP_CLOSESOCK(s);
-  for (socket_t s : downloads) LARECOMP_CLOSESOCK(s);
-  for (int i = 0; i < 200 && g_downloads.load(); ++i)
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
-  check(g_downloads.load() == 0, "closed downloads release their slots");
 
   // A small send buffer and slow localhost reader make the transfer last
   // longer than its idle interval while every individual pause remains short.
