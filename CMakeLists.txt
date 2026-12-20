@@ -2311,6 +2311,15 @@ else()
         src/mc_engine/online/master_server/identity_registry.cpp
         thirdparty/monocypher/monocypher.c
     )
+    add_executable(larecomp_identity_registry_startup_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/master_server/identity_registry_startup_test.cpp
+        src/mc_engine/online/master_server/identity_registry.cpp
+        thirdparty/monocypher/monocypher.c
+    )
+    if(WIN32)
+        target_compile_definitions(larecomp_identity_registry_startup_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+        target_link_libraries(larecomp_identity_registry_startup_test PRIVATE ws2_32)
+    endif()
     if(WIN32)
         target_compile_definitions(larecomp_identity_registry_limits_test PRIVATE _CRT_SECURE_NO_WARNINGS)
         target_link_libraries(larecomp_identity_registry_limits_test PRIVATE ws2_32)
