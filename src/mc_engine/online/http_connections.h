@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cctype>
 #include <condition_variable>
@@ -12,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -38,11 +40,13 @@ namespace larecomp::online::http {
 using Socket = SOCKET;
 inline void Close(Socket s) { closesocket(s); }
 inline void ShutdownWrite(Socket s) { shutdown(s, SD_SEND); }
+inline void ShutdownBoth(Socket s) { shutdown(s, SD_BOTH); }
 inline bool Nonblocking(Socket s) { u_long mode = 1; return ioctlsocket(s, FIONBIO, &mode) == 0; }
 #else
 using Socket = int;
 inline void Close(Socket s) { close(s); }
 inline void ShutdownWrite(Socket s) { shutdown(s, SHUT_WR); }
+inline void ShutdownBoth(Socket s) { shutdown(s, SHUT_RDWR); }
 inline bool Nonblocking(Socket s) {
   const int flags = fcntl(s, F_GETFL, 0);
   return flags >= 0 && fcntl(s, F_SETFL, flags | O_NONBLOCK) == 0;
@@ -132,7 +136,8 @@ inline bool Send(Socket s, const char* data, size_t size, Deadline deadline) {
 
 // A transfer may run for a long time as long as it continues making progress.
 inline bool SendProgress(Socket s, const char* data, size_t size, Deadline absolute,
-                         std::chrono::milliseconds idle) {
+                         std::chrono::milliseconds idle,
+                         const std::atomic<bool>* stop = nullptr) {
 #ifdef MSG_NOSIGNAL
   constexpr int flags = MSG_NOSIGNAL;
 #else
@@ -140,7 +145,17 @@ inline bool SendProgress(Socket s, const char* data, size_t size, Deadline absol
 #endif
   auto idle_deadline = Clock::now() + idle;
   while (size) {
-    if (!Ready(s, true, (std::min)(absolute, idle_deadline))) return false;
+    if (stop && stop->load()) return false;
+    const Deadline limit = (std::min)(absolute, idle_deadline);
+    const auto now = Clock::now();
+    if (now >= limit) return false;
+    const Deadline slice = stop ? (std::min)(limit, now + std::chrono::milliseconds(100)) : limit;
+    if (!Ready(s, true, slice)) {
+      if (stop && stop->load()) return false;
+      if (!stop) return false;
+      if (Clock::now() + std::chrono::milliseconds(1) < slice) return false;
+      continue;
+    }
     const int count = static_cast<int>(std::min<size_t>(size, 65536));
     const int n = send(s, data, count, flags);
     if (n <= 0) return false;
@@ -213,6 +228,7 @@ class Connections {
     {
       std::lock_guard<std::mutex> lock(mutex_);
       stopping_ = true;
+      for (const Socket socket : worker_sockets_) ShutdownBoth(socket);
     }
     cv_.notify_all();
     {
@@ -348,14 +364,16 @@ class Connections {
         item = std::move(*next);
         queue_.erase(next);
         ++active_ips_[item.ip];
+        worker_sockets_.insert(item.socket);
       }
       bool transferred = false;
       try { transferred = handler_(item.socket, item.ip, Clock::now() + read_timeout_, item.lease); } catch (...) {}
-      if (!transferred) { ShutdownWrite(item.socket); Close(item.socket); }
       {
         std::lock_guard<std::mutex> lock(mutex_);
+        worker_sockets_.erase(item.socket);
         if (--active_ips_[item.ip] == 0) active_ips_.erase(item.ip);
       }
+      if (!transferred) { ShutdownWrite(item.socket); Close(item.socket); }
       cv_.notify_all();
     }
   }
@@ -573,6 +591,7 @@ class Connections {
   std::condition_variable cv_;
   std::deque<Item> queue_;
   std::map<uint32_t, size_t> active_ips_;
+  std::set<Socket> worker_sockets_;
   std::mutex reject_mutex_;
   std::condition_variable reject_cv_;
   std::deque<Rejected> rejected_;
