@@ -596,7 +596,7 @@ int main() {
       char byte = 0;
       const int n = recv(trickle, &byte, 1, 0);
       if (n <= 0) {
-        trickle_closed = n == 0 || errno != 0;
+        trickle_closed = true;
         break;
       }
     }
