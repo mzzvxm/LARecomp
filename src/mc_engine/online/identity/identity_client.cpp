@@ -198,8 +198,13 @@ void Worker() {
         const bool changed = fresh.check != s.check || fresh.detail != s.detail;
         s = fresh;
         Publish(s);
-        if (changed)
-            LARECOMP_APP_INFO("[identity] {} ({})", s.detail, s.relay);
+        if (changed) {
+            if (s.master_status.empty() || s.master_status == "ok")
+                LARECOMP_APP_INFO("[identity] {} ({})", s.detail, s.relay);
+            else
+                LARECOMP_APP_INFO("[identity] {} ({}, master status {})", s.detail, s.relay,
+                                  s.master_status);
+        }
     }
 }
 
