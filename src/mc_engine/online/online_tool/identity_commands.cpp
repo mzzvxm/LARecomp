@@ -373,6 +373,8 @@ MasterWord MasterError(const std::string& status, const net::Fields& reply, cons
     if (status == "nothing_pending") return {"nothing_pending", "nobody is moving this nick"};
     if (status == "taken") return {"nick_taken", "the nick belongs to someone else on this server"};
     if (status == "bad_nick") return {"bad_nick", "the nick server does not accept that nick"};
+    if (status == "storage_error")
+        return {"master_refused", "The nick server could not save right now. Try again later."};
     return {"master_refused", "the nick server answered \"" + (status.empty() ? std::string("nothing") : status) + "\""};
 }
 
@@ -1021,7 +1023,10 @@ IdentityResult DoRename(const IdArgs& a, const Profile& p) {
                                             : MasterError(s.check == identity::Check::kMasterDown ? "down" : s.master_status,
                                                           {{"error", s.detail}}, s.master));
             const std::string master_status = s.master_status;
-            return Fail(a, w.code, w.message + ": the gamertag was not changed",
+            const std::string message = s.master_status == "storage_error"
+                                            ? w.message
+                                            : w.message + ": the gamertag was not changed";
+            return Fail(a, w.code, message,
                         [master_status](JsonWriter& j) { j.Field("master_status", master_status); });
         }
     }

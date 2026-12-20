@@ -122,6 +122,56 @@ std::string ReadTcp(sock_t s, int seconds) {
   return raw;
 }
 
+bool HasReadableData(sock_t s, int milliseconds) {
+  if (s == kBad) return false;
+  fd_set rd;
+  FD_ZERO(&rd);
+  FD_SET(s, &rd);
+  timeval tv{0, milliseconds * 1000};
+  if (select(static_cast<int>(s) + 1, &rd, nullptr, nullptr, &tv) <= 0) return false;
+  char byte = 0;
+  return recv(s, &byte, 1, MSG_PEEK) > 0;
+}
+
+bool ReadableWithin(sock_t s, int milliseconds) {
+  if (s == kBad) return false;
+  fd_set rd;
+  FD_ZERO(&rd);
+  FD_SET(s, &rd);
+  timeval tv{0, milliseconds * 1000};
+  return select(static_cast<int>(s) + 1, &rd, nullptr, nullptr, &tv) > 0;
+}
+
+std::string ReadPaced(sock_t s, int chunk, int pause_ms, int seconds) {
+  const size_t rate = static_cast<size_t>((std::max)(chunk, 1)) * 1000 /
+                      static_cast<size_t>((std::max)(pause_ms, 1));
+  std::string raw;
+  const auto start = std::chrono::steady_clock::now();
+  const auto deadline = start + std::chrono::seconds(seconds);
+  while (std::chrono::steady_clock::now() < deadline) {
+    const auto due = start + std::chrono::microseconds(
+                                 static_cast<unsigned long long>(raw.size()) * 1000000ull / rate);
+    const auto now = std::chrono::steady_clock::now();
+    if (now < due) {
+      const auto wait = std::chrono::duration_cast<std::chrono::milliseconds>(due - now);
+      if (wait.count() > 0) std::this_thread::sleep_for(wait);
+      continue;
+    }
+    if (!ReadableWithin(s, 50)) continue;
+    char buf[4096];
+    const int n = recv(s, buf, sizeof(buf), 0);
+    if (n <= 0) break;
+    raw.append(buf, static_cast<size_t>(n));
+  }
+  return raw;
+}
+
+bool CompletePhoto(const std::string& raw, size_t bytes) {
+  if (raw.find(" 200 ") == std::string::npos) return false;
+  const size_t head_end = raw.find("\r\n\r\n");
+  return head_end != std::string::npos && raw.size() - (head_end + 4) >= bytes;
+}
+
 sock_t OpenTcp(uint16_t port, uint32_t source = 0, int receive_buffer = 0) {
   sock_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (s == kBad) return kBad;
@@ -371,7 +421,7 @@ int main() {
   };
   auto state = std::make_shared<Watchdog>();
   std::thread watchdog([state] {
-    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(40);
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(120);
     while (!state->finished.load() && std::chrono::steady_clock::now() < end)
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
     if (!state->finished.load()) {
@@ -490,7 +540,7 @@ int main() {
 
   sock_t trickle = OpenTcp(port);
   Check(trickle != kBad && SendAll(trickle, "POST / HTTP/1.1\r\nHost: localhost\r\n"
-                                            "Content-Length: 1048576\r\n\r\nx"),
+                                            "Content-Length: 400000\r\n\r\nx"),
         "opened a trickling upload before SIGTERM");
   sock_t slow_reader = kBad;
   if (ride.records.size() == 1 && ride.records[0].file_count >= 2) {
@@ -513,12 +563,44 @@ int main() {
     Check(false, "upload stored a ride with a photo for the slow-reader check");
   }
   std::this_thread::sleep_for(std::chrono::milliseconds(250));
+  bool trickle_answered = false;
+  if (trickle != kBad) {
+    fd_set rd;
+    FD_ZERO(&rd);
+    FD_SET(trickle, &rd);
+    timeval tv{0, 50000};
+    trickle_answered = select(static_cast<int>(trickle) + 1, &rd, nullptr, nullptr, &tv) > 0;
+  }
+  Check(trickle != kBad && !trickle_answered,
+        "the partial upload is still in flight when SIGTERM arrives");
 
   // SIGTERM stops the server, keeps the saved ride and exits 0.
   const auto stop_started = std::chrono::steady_clock::now();
   std::raise(SIGTERM);
   const bool stopped = WaitExit(result, 5);
   const auto stop_elapsed = std::chrono::steady_clock::now() - stop_started;
+  bool trickle_closed = false;
+  if (trickle != kBad) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    for (;;) {
+      const auto remaining = std::chrono::duration_cast<std::chrono::microseconds>(
+          deadline - std::chrono::steady_clock::now());
+      if (remaining.count() <= 0) break;
+      fd_set rd;
+      FD_ZERO(&rd);
+      FD_SET(trickle, &rd);
+      timeval tv{};
+      tv.tv_sec = static_cast<decltype(tv.tv_sec)>(remaining.count() / 1000000);
+      tv.tv_usec = static_cast<decltype(tv.tv_usec)>(remaining.count() % 1000000);
+      if (select(static_cast<int>(trickle) + 1, &rd, nullptr, nullptr, &tv) <= 0) break;
+      char byte = 0;
+      const int n = recv(trickle, &byte, 1, 0);
+      if (n <= 0) {
+        trickle_closed = true;
+        break;
+      }
+    }
+  }
   if (trickle != kBad) CloseSock(trickle);
   if (slow_reader != kBad) CloseSock(slow_reader);
   server.join();
@@ -526,6 +608,7 @@ int main() {
   Check(result.load() == 0, "Rate My Ride exits 0 on SIGTERM");
   Check(stopped && stop_elapsed < std::chrono::seconds(5),
         "Rate My Ride stops and saves within 5 s while an upload trickles");
+  Check(trickle_closed, "the stop closes the partial upload socket");
   Check(stopped && stop_elapsed < std::chrono::seconds(5),
         "Rate My Ride stops and saves within 5 s while a large response is unread");
   Check(!HttpCall(port, "GET", "/status").ok, "Rate My Ride stops listening after SIGTERM");
@@ -611,6 +694,194 @@ int main() {
       budget_server.join();
       Check(budget_exited && budget_result.load() == 0,
             "the body-budget server exits 0 on SIGTERM");
+    }
+  }
+
+  // Response sends have a rate floor and run on at most two large-send workers;
+  // request workers stay free for small requests.
+  {
+    const uint16_t response_port = FreePort();
+    Check(response_port != 0, "found a loopback port for the response checks");
+    if (response_port != 0 && ride.records.size() == 1 && ride.records[0].file_count >= 2) {
+      std::string response_port_text = std::to_string(response_port);
+      std::string response_dir_text = data_dir.string();
+      char* response_args[] = {exe_name, port_flag, response_port_text.data(), bind_flag,
+                               bind_text.data(), data_flag, response_dir_text.data()};
+      g_stop = false;
+      std::atomic<int> response_result{-1};
+      std::thread response_server([&] {
+        response_result = larecomp_rmr_program_main(7, response_args);
+      });
+      Reply response_status;
+      const bool response_ready =
+          WaitFor(response_result, response_port, "/status", &response_status) &&
+          response_status.status == 200;
+      Check(response_ready, "Rate My Ride starts for the response checks");
+      auto download_body = [&] {
+        rmr::Request download;
+        download.op = rmr::Op::kDownload;
+        download.token = upload.token;
+        download.record_id = ride.records[0].id;
+        download.file_id = ride.records[0].file_ids[1];
+        download.max_bytes = rmr::kMaxPhotoBytes;
+        return rmr::EncodeRequest(download);
+      };
+      auto download_request = [&] {
+        const std::vector<uint8_t> body = download_body();
+        std::string request = "POST " + std::string(rmr::kHttpPath) +
+                              " HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/octet-stream"
+                              "\r\nContent-Length: " + std::to_string(body.size()) +
+                              "\r\nConnection: close\r\n\r\n";
+        request.append(reinterpret_cast<const char*>(body.data()), body.size());
+        return request;
+      };
+      if (response_ready) {
+        {
+          sock_t slow = OpenTcp(response_port, 0x7f000008, 4096);
+          const bool sent = slow != kBad && SendAll(slow, download_request());
+          const auto started = std::chrono::steady_clock::now();
+          bool closed = false;
+          size_t received = 0;
+          if (sent) {
+            const auto slow_until = started + std::chrono::milliseconds(7000);
+            while (std::chrono::steady_clock::now() < slow_until) {
+              if (!ReadableWithin(slow, 60)) continue;
+              char chunk[512];
+              const int n = recv(slow, chunk, sizeof(chunk), 0);
+              if (n <= 0) {
+                closed = true;
+                break;
+              }
+              received += static_cast<size_t>(n);
+              std::this_thread::sleep_for(std::chrono::milliseconds(60));
+            }
+            const auto deadline = started + std::chrono::seconds(10);
+            while (!closed && std::chrono::steady_clock::now() < deadline) {
+              if (!ReadableWithin(slow, 100)) continue;
+              char chunk[4096];
+              const int n = recv(slow, chunk, sizeof(chunk), 0);
+              if (n <= 0) {
+                closed = true;
+                break;
+              }
+              received += static_cast<size_t>(n);
+            }
+          }
+          const auto elapsed = std::chrono::steady_clock::now() - started;
+          Check(sent && closed && received < photo.size() && elapsed < std::chrono::seconds(10),
+                "a slow-reading photo response is cut short by the send rate floor");
+          if (slow != kBad) CloseSock(slow);
+        }
+        {
+          sock_t stalled = OpenTcp(response_port, 0x7f000009, 4096);
+          const bool sent = stalled != kBad && SendAll(stalled, download_request());
+          if (sent) std::this_thread::sleep_for(std::chrono::milliseconds(2950));
+          const std::string raw = sent ? ReadPaced(stalled, 1024, 16, 8) : std::string();
+          Check(sent && CompletePhoto(raw, photo.size()),
+                "a stalled reader finishes a full photo after the rate grace");
+          if (stalled != kBad) CloseSock(stalled);
+        }
+        {
+          sock_t patient = OpenTcp(response_port, 0x7f00000a, 4096);
+          const bool sent = patient != kBad && SendAll(patient, download_request());
+          if (sent) std::this_thread::sleep_for(std::chrono::milliseconds(2900));
+          const std::string raw = sent ? ReadPaced(patient, 512, 25, 15) : std::string();
+          Check(sent && CompletePhoto(raw, photo.size()),
+                "a reader at about 25 KB/s receives a full photo");
+          if (patient != kBad) CloseSock(patient);
+        }
+        {
+          std::vector<sock_t> hold;
+          for (uint32_t i = 0; i < 2; ++i) {
+            sock_t s = OpenTcp(response_port, 0x7f000040, 4096);
+            if (s != kBad && SendAll(s, download_request())) hold.push_back(s);
+            else if (s != kBad) CloseSock(s);
+          }
+          std::this_thread::sleep_for(std::chrono::milliseconds(300));
+          const auto start = std::chrono::steady_clock::now();
+          const Reply other = HttpCall(response_port, "POST", rmr::kHttpPath, download_body(),
+                                       0x7f000041);
+          const auto elapsed = std::chrono::steady_clock::now() - start;
+          rmr::Response fetched;
+          const bool decoded = other.status == 200 &&
+              rmr::DecodeResponse(std::vector<uint8_t>(other.body.begin(), other.body.end()), fetched) &&
+              fetched.err == rmr::kOk && fetched.data.size() == photo.size();
+          Check(hold.size() == 2 && decoded &&
+                    elapsed < std::chrono::seconds(2),
+                "one address cannot hold both large sends");
+          for (sock_t s : hold) CloseSock(s);
+          std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        }
+        {
+          std::vector<sock_t> hold;
+          for (uint32_t i = 0; i < 2; ++i) {
+            sock_t s = OpenTcp(response_port, 0x7f000050 + i, 4096);
+            if (s != kBad && SendAll(s, download_request())) hold.push_back(s);
+            else if (s != kBad) CloseSock(s);
+          }
+          std::this_thread::sleep_for(std::chrono::milliseconds(300));
+          sock_t queued = OpenTcp(response_port, 0x7f000052, 4096);
+          const bool sent = queued != kBad && SendAll(queued, download_request());
+          const std::string raw = sent ? ReadTcp(queued, 4) : std::string();
+          Check(hold.size() == 2 && sent && raw.find(" 503 ") != std::string::npos &&
+                    raw.find("Content-Length: 0") != std::string::npos,
+                "a large response queued too long gets HTTP 503 with no body");
+          if (queued != kBad) CloseSock(queued);
+          for (sock_t s : hold) CloseSock(s);
+          std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        }
+        {
+          std::vector<sock_t> readers;
+          for (uint32_t i = 0; i < 4; ++i) {
+            sock_t s = OpenTcp(response_port, 0x7f000010 + i, 4096);
+            if (s != kBad && SendAll(s, download_request())) readers.push_back(s);
+            else if (s != kBad) CloseSock(s);
+          }
+          std::this_thread::sleep_for(std::chrono::milliseconds(400));
+          std::vector<size_t> reading;
+          std::vector<size_t> waiting;
+          for (size_t i = 0; i < readers.size(); ++i) {
+            if (HasReadableData(readers[i], 50)) reading.push_back(i);
+            else waiting.push_back(i);
+          }
+          Check(readers.size() == 4 && reading.size() == 2,
+                "at most two large photo responses are in flight at once");
+          for (size_t i : reading) CloseSock(readers[i]);
+          bool queued_served = waiting.size() == 2;
+          const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+          while (queued_served && std::chrono::steady_clock::now() < deadline) {
+            queued_served = HasReadableData(readers[waiting[0]], 50) &&
+                            HasReadableData(readers[waiting[1]], 50);
+          }
+          Check(queued_served, "large responses waiting for a send worker are served next");
+          for (size_t i : waiting) CloseSock(readers[i]);
+          for (size_t i : reading) readers[i] = kBad;
+        }
+        {
+          std::vector<sock_t> slow_downloads;
+          for (uint32_t address = 0; address < 3; ++address) {
+            for (int i = 0; i < 3; ++i) {
+              sock_t s = OpenTcp(response_port, 0x7f000020 + address, 4096);
+              if (s != kBad && SendAll(s, download_request())) slow_downloads.push_back(s);
+              else if (s != kBad) CloseSock(s);
+            }
+          }
+          std::this_thread::sleep_for(std::chrono::milliseconds(300));
+          const Reply fast = HttpCall(response_port, "GET", "/status", {}, 0x7f000030);
+          Check(slow_downloads.size() == 9 && fast.status == 200 &&
+                    fast.body.find("\"service\":\"rmr\"") != std::string::npos,
+                "small requests are answered while three addresses hold slow photo downloads");
+          for (sock_t s : slow_downloads) CloseSock(s);
+        }
+      }
+      if (response_result.load() == -1) std::raise(SIGTERM);
+      const bool response_exited = WaitExit(response_result, 5);
+      StopIfStillRunning(response_result);
+      response_server.join();
+      Check(response_exited && response_result.load() == 0,
+            "the response-check server exits 0 on SIGTERM");
+    } else if (response_port != 0) {
+      Check(false, "the stored ride has a photo for the response checks");
     }
   }
 
