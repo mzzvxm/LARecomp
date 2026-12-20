@@ -16,6 +16,9 @@
 #include <fcntl.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#elif defined(__APPLE__)
+#include <cerrno>
+#include <stdio.h>
 #endif
 
 namespace mc::modloader {
@@ -41,7 +44,7 @@ std::error_code MoveModDirectoryWithFallback(const std::filesystem::path& from, 
     if (native_error != std::errc::function_not_supported && native_error != std::errc::operation_not_supported &&
         native_error != std::errc::invalid_argument) return native_error;
 
-#if defined(_WIN32) || defined(__linux__)
+#if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
     std::error_code error;
     if (!fs::is_directory(fs::symlink_status(from, error))) return error ? error : native_error;
     // Claim a free name exclusively. POSIX rename can replace this empty reservation
@@ -75,6 +78,17 @@ inline std::error_code RenameLocalModNoReplace(const std::filesystem::path& from
         if (syscall(SYS_renameat2, AT_FDCWD, source.c_str(), AT_FDCWD, target.c_str(), kRenameNoReplace) == 0) return {};
         return {errno, std::generic_category()};
 #else
+        return std::make_error_code(std::errc::function_not_supported);
+#endif
+    });
+#elif defined(__APPLE__)
+    return MoveModDirectoryWithFallback(from, to, [](const auto& source, const auto& target) -> std::error_code {
+#if defined(RENAME_EXCL)
+        if (renamex_np(source.c_str(), target.c_str(), RENAME_EXCL) == 0) return {};
+        return {errno, std::generic_category()};
+#else
+        (void)source;
+        (void)target;
         return std::make_error_code(std::errc::function_not_supported);
 #endif
     });
