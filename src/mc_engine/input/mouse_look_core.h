@@ -167,21 +167,46 @@ class Gate {
 // ---------------------------------------------------------------------------------------------------------------------------------------
 // The look angles
 // ---------------------------------------------------------------------------------------------------------------------------------------
+constexpr double kPiD = 3.14159265358979323846;
+constexpr float kYawAllRound = 3.14f;
+
 struct LookParams {
   float sens = float(kLookRadiansPerCount);  // radians per raw count
   bool invert_x = false;
   bool invert_y = false;
   float return_delay = 0.35f;  // seconds without motion before the view starts easing back (the game's LookaroundDelayTime)
   float return_rate = 4.0f;    // 1 / seconds: the fraction of the remaining angle that comes back per second (LookaroundDecayRate)
-  // The driving camera's own lookaround limits (the game's LookaroundLimitLeft/Right/Up/Down):
-  // positive yaw turns the view left, positive pitch tips it down. The left and right sides are not
-  // symmetric in the shipped tune, so each side has its own limit.
-  float yaw_limit_left = 1.25f;   // LookaroundPanLeft
-  float yaw_limit_right = 1.25f;  // LookaroundPanRight
-  float pitch_limit_up = 0.10f;
-  float pitch_limit_down = 0.10f;
+  // The old finished-matrix look's limits. The driving boom path replaces these with the pad's
+  // pan limits only while that path is active; cinematics, replays and the boom-off fallback keep
+  // these defaults and the cam_freelook_yaw_limit / cam_freelook_pitch_limit cvars.
+  float yaw_limit_left = float(kPiD);
+  float yaw_limit_right = float(kPiD);
+  float pitch_limit_up = 0.70f;
+  float pitch_limit_down = 0.70f;
 };
 
+struct PadLookLimits {
+  float yaw_limit_left = 1.25f;   // LookaroundPanLeft
+  float yaw_limit_right = 1.25f;  // LookaroundPanRight
+  float pitch_limit_up = 0.10f;   // LookaroundLimitUp
+  float pitch_limit_down = 0.10f; // LookaroundLimitDown
+};
+
+inline bool ValidLookLimit(float v) { return std::isfinite(v) && v >= 0.05f && v <= float(kPiD); }
+inline PadLookLimits ResolvePadLookLimits(bool has_pans, float pan_left, float pan_right, float limit_up, float limit_down) {
+  PadLookLimits out;
+  if (has_pans) {
+    if (ValidLookLimit(pan_left)) out.yaw_limit_left = pan_left;
+    if (ValidLookLimit(pan_right)) out.yaw_limit_right = pan_right;
+  }
+  if (ValidLookLimit(limit_up)) out.pitch_limit_up = limit_up; if (ValidLookLimit(limit_down)) out.pitch_limit_down = limit_down;
+  return out;
+}
+
+inline void ApplyPadLookLimits(LookParams& p, const PadLookLimits& l) {
+  p.yaw_limit_left = l.yaw_limit_left; p.yaw_limit_right = l.yaw_limit_right;
+  p.pitch_limit_up = l.pitch_limit_up; p.pitch_limit_down = l.pitch_limit_down;
+}
 struct LookState {
   float yaw = 0.0f;
   float pitch = 0.0f;
@@ -189,8 +214,6 @@ struct LookState {
 };
 
 // A yaw limit this close to pi means no limit at all: the view spins freely instead of stopping behind the car.
-constexpr double kPiD = 3.14159265358979323846;
-constexpr float kYawAllRound = 3.14f;
 
 // Motion under this many counts in a frame is not "the player is looking around": a raw sensor does not jitter, so one count is real motion.
 constexpr float kMoveCounts = 0.5f;
