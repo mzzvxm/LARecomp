@@ -549,24 +549,21 @@ void LogShippedLookaround() {
                         larecomp::settings::cam_freelook_return_delay.Get(), larecomp::settings::cam_freelook_return_rate.Get());
 }
 
-larecomp::mouselook::PadLookLimits ReadPadLookLimits() {
+larecomp::mouselook::PadLookTune ReadPadLookTune() {
     std::lock_guard<std::mutex> lock(g_tunes_mutex);
-    for (auto it = g_tunes.rbegin(); it != g_tunes.rend(); ++it) {
-        const auto& t = *it;
-        if (!t.complete()) continue;
-        return larecomp::mouselook::ResolvePadLookLimits(
-            true, ReadGuestFloat(t.pan_left), ReadGuestFloat(t.pan_right),
-            ReadGuestFloat(t.limit_up), ReadGuestFloat(t.limit_down));
+    std::vector<larecomp::mouselook::PadTuneFields> fields;
+    fields.reserve(g_tunes.size());
+    for (const auto& t : g_tunes) {
+        larecomp::mouselook::PadTuneFields f;
+        f.complete = t.complete();
+        f.pan_left = t.pan_left ? ReadGuestFloat(t.pan_left) : 0.0f;
+        f.pan_right = t.pan_right ? ReadGuestFloat(t.pan_right) : 0.0f;
+        f.limit_up = t.limit_up ? ReadGuestFloat(t.limit_up) : 0.0f;
+        f.limit_down = t.limit_down ? ReadGuestFloat(t.limit_down) : 0.0f;
+        f.lerp = t.lerp_factor ? ReadGuestFloat(t.lerp_factor) : 0.2f;
+        fields.push_back(f);
     }
-    return {};
-}
-float ReadPadLookLerp() {
-    std::lock_guard<std::mutex> lock(g_tunes_mutex);
-    for (auto it = g_tunes.rbegin(); it != g_tunes.rend(); ++it) if (it->complete()) {
-        const float v = ReadGuestFloat(it->lerp_factor);
-        if (std::isfinite(v) && v >= 0.0f && v < 0.95f) return v;
-    }
-    return 0.2f;
+    return larecomp::mouselook::ResolveNewestPadTune(fields.data(), int(fields.size()));
 }
 void TightenMouseLookCaps(larecomp::mouselook::LookParams& params) {
     const float yaw_cap = float(larecomp::settings::cam_freelook_yaw_limit.Get());
@@ -610,7 +607,7 @@ void UpdateLookAngles() {
     const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
     const int64_t seen_ns = g_boom_seen_ns.load(std::memory_order_relaxed);
     if (larecomp::settings::cam_freelook_boom.Get() && seen_ns > 0 && now_ns - seen_ns < 50'000'000) {
-        ApplyPadLookLimits(params, ReadPadLookLimits());
+        ApplyPadLookLimits(params, ReadPadLookTune().limits);
     } else {
         const float yaw_limit = float(larecomp::settings::cam_freelook_yaw_limit.Get());
         const float pitch_limit = float(larecomp::settings::cam_freelook_pitch_limit.Get());
@@ -1409,10 +1406,10 @@ void Hook_CameraBoomLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister& 
                     in.pos.x, in.pos.y, in.pos.z, in.pivot.x, in.pivot.y, in.pivot.z);
         }
     }
-    const auto lim = ReadPadLookLimits();
-    const float want_yaw = std::clamp(yaw, -lim.yaw_limit_right, lim.yaw_limit_left);
-    const float want_lift = std::clamp(pitch < 0.0f ? -pitch / lim.pitch_limit_up * 0.75f : -pitch / lim.pitch_limit_down * 0.75f, -0.75f, 0.75f);
-    const float inv = std::max(0.05f, 1.0f - ReadPadLookLerp());
+    const auto tune = ReadPadLookTune();
+    const float want_yaw = larecomp::mouselook::PadLookYaw(yaw, tune.limits);
+    const float want_lift = larecomp::mouselook::PadLookLift(pitch, tune.limits);
+    const float inv = std::max(0.05f, 1.0f - tune.lerp);
     struct Written { uint32_t cs = 0; float yaw = 0.0f, lift = 0.0f; };
     static Written written[8] = {};
     Written* slot = nullptr;
