@@ -109,7 +109,7 @@ void Tick() {
   } else {
     f.keyboard_mouse = larecomp::input::ActiveInput() == larecomp::input::InputDevice::KeyboardMouse;
     f.driving = larecomp::triggers::IsDriving();
-    f.menu = larecomp::keyboard::MenuScreenUp();
+    f.menu = larecomp::keyboard::MenuScreenUp() || larecomp::MenuMouseGarageCamera();
     f.phone = larecomp::keyboard::PhoneScreenUp();
     f.map = MapMouseWantsPointer();
     f.drag = larecomp::settings::mouse_menu_drag.Get() && larecomp::MenuMouseDragging() &&

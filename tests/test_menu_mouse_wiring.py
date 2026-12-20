@@ -34,6 +34,7 @@ def main(argv=None):
     overlay = next(line for line in feed.splitlines() if line.strip().startswith('const bool overlay ='))
     camera_feed = between(feed, '    const bool camera_buttons =', '    lat::OnPoll(keys);')
     context = between(source, 'uint64_t MenuGestureContext() {', '\n}\n') + '\n}\n'
+    transition_gate = between(source, 'bool GarageTransitionActive() {', '\n}\n') + '\n}\n'
     continue_garage = between(source, 'void ContinueGarageDrag(', '\n}\n') + '\n}\n'
     photo_wheel = between(source, 'void ProcessPhotoWheel(', '\n}\n') + '\n}\n'
     photo_gate = between(source, 'bool PhotoZoomEnabled(', '\n}\n') + '\n}\n'
@@ -144,6 +145,7 @@ std::atomic<int> g_photo_zoom{0};
 std::atomic<bool> g_photo_context{false};
 std::atomic<bool> g_garage_camera{false};
 std::atomic<uint64_t> g_garage_menu_context{0};
+std::atomic<uint64_t> g_garage_seen_ms{0};
 uint64_t Pack(int32_t x, int32_t y) { return (uint64_t(uint32_t(x)) << 32) | uint32_t(y); }
 uint64_t NowMs() { return 1; }
 using mm::kScrollPerDetent;
@@ -291,7 +293,15 @@ int main() {
     auto menu_context = MenuGestureContext();
     g_gestures.Down(mm::Button::Left, 10, 10, menu_context);
     g_gestures.Move(20, 10, menu_context);
+    g_dragging.store(true);
     movie = ""; menu_up = false;
+    MenuMouseTick(&dummy);
+    larecomp::settings::input_test_camera_focus.value = true;
+    check(MenuGestureContext() != 0 && MenuMouseCaptureFocus(false), "garage transition retains context and capture focus before the spin state");
+    rex::InputEvent gap{rex::InputEvent::Type::kMotion}; gap.x = 25; gap.y = 10;
+    OnInput(gap);
+    check(g_gestures.Dragging(), "garage drag survives the frame between movie and spin state");
+    larecomp::settings::input_test_camera_focus.value = false;
     garage_spin = true;
     check(GarageSpinInFront(&dummy), "active spin state identifies the garage car view");
     spin_modal = true; check(!GarageSpinInFront(&dummy), "a modal covers the garage camera"); spin_modal = false;
@@ -475,7 +485,7 @@ int main() {
     args.out.mkdir(parents=True, exist_ok=True)
     test = args.out / 'menu_mouse_wiring.cpp'
     exe = args.out / 'menu_mouse_wiring.exe'
-    test.write_text(harness + spin_state + photo_wheel + photo_gate + garage_camera + capture_focus + photo_output + context + continue_garage + hint + button_of + on_input + publish + publish_seam + reader + reset + guard_seam + add + take + tick + menu_tick + tick_seams + dispatch_seam + feed_test + photo_tick + camera_feed_test + checks, encoding='utf-8', newline='\n')
+    test.write_text(harness + spin_state + photo_wheel + photo_gate + transition_gate + garage_camera + capture_focus + photo_output + context + continue_garage + hint + button_of + on_input + publish + publish_seam + reader + reset + guard_seam + add + take + tick + menu_tick + tick_seams + dispatch_seam + feed_test + photo_tick + camera_feed_test + checks, encoding='utf-8', newline='\n')
     if args.compiler.name.lower() in ('cl.exe', 'clang-cl.exe'):
         command = [str(args.compiler), '/nologo', '/std:c++20', '/EHsc', '/I' + str(args.include), str(test), '/Fe:' + str(exe)]
     else:
