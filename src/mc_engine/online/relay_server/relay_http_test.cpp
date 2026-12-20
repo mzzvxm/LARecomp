@@ -248,7 +248,8 @@ int main() {
              "eight held downloads do not block the manifest",
              "one address cannot hold more than three downloads",
              "another address can start a download",
-             "active downloads continue to count against the configured per-IP cap"})
+             "active downloads continue to count against the configured per-IP cap",
+             "closed downloads release their slots"})
       SkipSecondLoopback(name);
   }
 
