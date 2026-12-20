@@ -130,6 +130,9 @@ std::atomic<bool> g_log_full_addresses{false};
 // Runtime state shared with the HTTP thread and the signal handler.
 std::atomic<bool> g_drain_active{false};
 std::atomic<bool> g_shutting_down{false};
+std::atomic<bool> g_mods_stopped{false};
+std::atomic<bool> g_http_stopped{false};
+std::atomic<bool> g_announce_stopped{false};
 volatile sig_atomic_t g_stop_requested = 0;
 volatile sig_atomic_t g_signal_drain = 0;
 std::atomic<int64_t> g_identity_reload_ms{5000};
@@ -143,10 +146,23 @@ std::mutex g_config_mtx;
 bool g_have_applied_config = false;
 bool g_toml_configured = false;
 std::string g_last_config_error;
+std::string g_icon_file = "relay_icon.png";
+std::string g_identity_names_raw;
+
+struct ReloadSignature {
+  bool found = false;
+  uint64_t size = 0;
+  int64_t mtime = 0;
+  uint64_t hash = 0;
+};
+ReloadSignature g_last_seen_sig;
+bool g_have_last_seen_sig = false;
 
 #ifdef LARECOMP_RELAY_TESTING
 void (*g_test_packet_hook)(uint8_t) = nullptr;
 void (*g_test_mods_hook)() = nullptr;
+void (*g_test_http_hook)() = nullptr;
+void (*g_test_peer_hook)() = nullptr;
 #endif
 
 // The LAN discovery port: broadcasts on it reach every peer, and a unicast to
@@ -939,7 +955,11 @@ void SplitHostPort(const std::string& in, std::string& host, uint16_t& port) {
 struct TomlFile {
   bool found = false;
   bool ok = true;
+  bool clean = true;
   std::string error;
+  uint64_t size = 0;
+  int64_t mtime = 0;
+  uint64_t hash = 0;
   std::unordered_map<std::string, std::string> kv;
 };
 
@@ -950,20 +970,11 @@ std::string TrimAscii(const std::string& s) {
   return s.substr(b, e - b);
 }
 
-bool ParseLongStrict(const std::string& s, long lo, long hi, long* out) {
-  if (s.empty()) return false;
-  errno = 0;
-  char* end = nullptr;
-  const long v = std::strtol(s.c_str(), &end, 10);
-  if (errno || !end || *end != '\0' || v < lo || v > hi) return false;
-  *out = v;
-  return true;
-}
-
-// The subset of TOML server.toml needs: one `key = value` per line, values in
-// double quotes (with \" \\ \n \t \r escapes) or bare, # comments. A syntax
-// error or an empty file is reported instead of silently reading partial
-// settings, so a half-written file never replaces the last good settings.
+// The subset of TOML server.toml needs, with the same tolerance the relay has
+// always had: one `key = value` per line, quoted (with \" \\ \n \t escapes) or
+// bare values, # comments, `[section]` and empty lines ignored, duplicate keys
+// last-one-wins. `clean` records a line cut inside a quoted value so a reload
+// can wait instead of applying a half-written string.
 TomlFile ReadTomlFile(const std::string& path) {
   TomlFile out;
   std::error_code ec;
@@ -991,16 +1002,15 @@ TomlFile ReadTomlFile(const std::string& path) {
     out.error = "cannot read server.toml";
     return out;
   }
-  if (text.empty()) {
-    out.ok = false;
-    out.error = "server.toml is empty (incomplete write?)";
-    return out;
+  out.size = text.size();
+  {
+    larecomp::browser::Fnv1a64 h;
+    if (!text.empty()) h.Add(text.data(), text.size());
+    out.hash = h.h;
+    std::error_code tec;
+    const auto wt = std::filesystem::last_write_time(path, tec);
+    if (!tec) out.mtime = wt.time_since_epoch().count();
   }
-  auto fail = [&](size_t line, const std::string& why) {
-    out.ok = false;
-    out.error = "line " + std::to_string(line) + ": " + why;
-    return out;
-  };
   size_t pos = 0;
   size_t line_no = 0;
   bool first = true;
@@ -1016,18 +1026,13 @@ TomlFile ReadTomlFile(const std::string& path) {
     first = false;
     const size_t start = line.find_first_not_of(" \t");
     if (start == std::string::npos || line[start] == '#') continue;
+    if (line[start] == '[') continue;  // [section] line
     const size_t eq = line.find('=');
-    if (eq == std::string::npos) return fail(line_no, "expected key = value");
-    if (eq < start) return fail(line_no, "expected key = value");
+    if (eq == std::string::npos || start >= eq) continue;
     const std::string key = TrimAscii(line.substr(start, eq - start));
-    if (key.empty()) return fail(line_no, "missing key");
-    for (char c : key) {
-      if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' ||
-            c == '.' || c == '-'))
-        return fail(line_no, "bad key \"" + key + "\"");
-    }
+    if (key.empty()) continue;
     const size_t v = line.find_first_not_of(" \t", eq + 1);
-    if (v == std::string::npos) return fail(line_no, "missing value for " + key);
+    if (v == std::string::npos) continue;  // `key =` with no value: ignored, as before
     std::string value;
     if (line[v] == '"') {
       bool closed = false;
@@ -1035,9 +1040,12 @@ TomlFile ReadTomlFile(const std::string& path) {
       for (; i < line.size(); ++i) {
         const char ch = line[i];
         if (ch == '\\') {
-          if (i + 1 >= line.size()) return fail(line_no, "unterminated escape in " + key);
-          const char e = line[++i];
-          value += e == 'n' ? '\n' : e == 't' ? '\t' : e == 'r' ? '\r' : e;
+          if (i + 1 < line.size()) {
+            const char e = line[++i];
+            value += e == 'n' ? '\n' : e == 't' ? '\t' : e;
+          } else {
+            value += '\\';
+          }
         } else if (ch == '"') {
           closed = true;
           ++i;
@@ -1046,17 +1054,17 @@ TomlFile ReadTomlFile(const std::string& path) {
           value += ch;
         }
       }
-      if (!closed) return fail(line_no, "unterminated string for " + key);
-      const size_t tail = line.find_first_not_of(" \t", i);
-      if (tail != std::string::npos && line[tail] != '#')
-        return fail(line_no, "unexpected text after value for " + key);
+      if (!closed) {
+        out.clean = false;
+        if (out.error.empty())
+          out.error = "line " + std::to_string(line_no) + ": unterminated string for " + key;
+      }
+      // Text after a closing quote was ignored by the old reader too.
     } else {
-      size_t end = line.find('#', v);
-      if (end == std::string::npos) end = line.size();
-      value = TrimAscii(line.substr(v, end - v));
-      if (value.empty()) return fail(line_no, "missing value for " + key);
+      const size_t end = line.find_first_of("#\r\n", v);
+      value = line.substr(v, end == std::string::npos ? std::string::npos : end - v);
+      while (!value.empty() && (value.back() == ' ' || value.back() == '\t')) value.pop_back();
     }
-    if (out.kv.count(key)) return fail(line_no, "duplicate key " + key);
     out.kv[key] = value;
   }
   return out;
@@ -1078,122 +1086,206 @@ bool IconLooksValid(const std::vector<uint8_t>& d) {
 
 bool LoadIdentity(bool log) {
   std::lock_guard<std::mutex> cfg_lock(g_config_mtx);
+  const bool starting = !g_have_applied_config;
   const TomlFile tf = ReadTomlFile(g_dir + "server.toml");
+  const ReloadSignature sig{tf.found, tf.size, tf.mtime, tf.hash};
+  auto same_sig = [](const ReloadSignature& a, const ReloadSignature& b) {
+    return a.found == b.found && a.size == b.size && a.mtime == b.mtime && a.hash == b.hash;
+  };
   std::string error;
   if (!tf.ok) error = tf.error;
   if (!tf.found && g_toml_configured) error = "server.toml is missing";
+  if (error.empty() && tf.found && !starting) {
+    if (!g_have_last_seen_sig || !same_sig(sig, g_last_seen_sig)) {
+      g_last_seen_sig = sig;
+      g_have_last_seen_sig = true;
+      return true;  // wait for the file to stop changing before applying it
+    }
+    if (!tf.clean) error = tf.error.empty() ? "unterminated string" : tf.error;
+  }
   const auto& toml = tf.kv;
   auto get = [&](const char* k) {
     auto it = toml.find(k);
     return it == toml.end() ? std::string() : it->second;
   };
   auto has = [&](const char* k) { return toml.find(k) != toml.end(); };
+  auto warn = [&](const std::string& msg) {
+    if (log) LogInfo("WARNING server.toml: %s\n", msg.c_str());
+  };
+  auto atoi_clamp = [](const std::string& v, long lo, long hi) -> long {
+    const long raw = std::strtol(v.c_str(), nullptr, 10);
+    if (raw < lo) return lo;
+    if (raw > hi) return hi;
+    return raw;
+  };
+  auto read_name_file = [&]() {
+    std::string result;
+    if (FILE* f = std::fopen((g_dir + "relay_name.txt").c_str(), "rb")) {
+      char line[256] = {};
+      if (std::fgets(line, sizeof(line), f)) result = CleanName(line);
+      std::fclose(f);
+    }
+    return result;
+  };
 
+  Identity id;
+  std::string name;
   bool log_full_addresses = false;
   long http_per_ip = 16;
+  std::string icon_file = "relay_icon.png";
+  std::string identity_names_raw;
   uint32_t parsed_vip_first = g_vip_first, parsed_vip_last = g_vip_last;
-  long public_http_port = 0;
-  bool id_enforce = false;
-  uint8_t id_key[32] = {};
-  long id_grace = 20;
-  long limit_peer = 5000, limit_discovery = 50, limit_unanswered = 200, max_peers_per_ip = 128;
-  long drain_max = 4 * 3600;
+  bool was_enforced = false;
+  if (!starting) {
+    {
+      std::lock_guard<std::mutex> lk(g_ident_mtx);
+      id = g_ident;
+      name = g_server_name;
+      was_enforced = g_ident.id_enforce;
+    }
+    log_full_addresses = g_log_full_addresses.load();
+    http_per_ip = static_cast<long>(g_http_per_ip);
+    icon_file = g_icon_file;
+    identity_names_raw = g_identity_names_raw;
+  }
 
   if (error.empty() && tf.found) {
-    if (has("log_full_addresses")) {
-      const std::string v = get("log_full_addresses");
-      if (v != "true" && v != "false") error = "log_full_addresses must be true or false";
-      else log_full_addresses = v == "true";
+    if (has("log_full_addresses")) log_full_addresses = get("log_full_addresses") == "true";
+    if (has("http_per_ip")) {
+      const std::string cap = get("http_per_ip");
+      char* end = nullptr;
+      const long n = std::strtol(cap.c_str(), &end, 10);
+      if (!cap.empty() && end && !*end && n >= 1 && n <= 32) {
+        http_per_ip = n;
+      } else {
+        http_per_ip = 16;
+        warn("invalid http_per_ip (use 1 to 32); using 16");
+      }
     }
-    if (error.empty() && has("http_per_ip") &&
-        !ParseLongStrict(get("http_per_ip"), 1, 32, &http_per_ip))
-      error = "http_per_ip must be 1 to 32";
-    if (error.empty() && has("vip_range")) {
-      if (!ParseVipRange(get("vip_range"), &parsed_vip_first, &parsed_vip_last))
+    if (has("vip_range")) {
+      uint32_t first = 0, last = 0;
+      if (!ParseVipRange(get("vip_range"), &first, &last))
         error = "vip_range must be two addresses in 10.0.0.0/8, first before last";
-      else if (g_have_applied_config &&
-               (parsed_vip_first != g_vip_first || parsed_vip_last != g_vip_last))
+      else if (!starting && (first != g_vip_first || last != g_vip_last))
         error = "vip_range cannot change while running (restart to change it)";
+      else {
+        parsed_vip_first = first;
+        parsed_vip_last = last;
+      }
     }
-    if (error.empty() && has("public_http_port") &&
-        !ParseLongStrict(get("public_http_port"), 0, 65535, &public_http_port))
-      error = "public_http_port must be 0 to 65535";
+    if (error.empty() && has("public_http_port")) {
+      const std::string v = get("public_http_port");
+      const long p = std::strtol(v.c_str(), nullptr, 10);
+      if (p > 0 && p < 65536) {
+        id.public_http_port = static_cast<uint16_t>(p);
+      } else {
+        id.public_http_port = 0;
+        if (!v.empty() && (p <= 0 || p >= 65536)) warn("public_http_port outside 0..65535; using 0");
+      }
+    }
     if (error.empty() && has("identity_master_key")) {
       namespace ident = larecomp::identity;
       const std::string key_text = CleanText(get("identity_master_key"), 128, false);
-      if (!key_text.empty()) {
-        if (key_text.size() != 64 || !ident::FromHex(key_text, id_key, 32))
-          error = "identity_master_key must be 64 hex digits (or empty)";
-        else
-          id_enforce = true;
+      if (key_text.empty()) {
+        id.id_enforce = false;
+        std::memset(id.id_master_key, 0, sizeof(id.id_master_key));
+      } else if (key_text.size() != 64 || !ident::FromHex(key_text, id.id_master_key, 32)) {
+        error = "identity_master_key must be 64 hex digits (or empty)";
+      } else {
+        id.id_enforce = true;
+      }
+    } else if (!starting && id.id_enforce) {
+      warn("identity_master_key omitted; keeping the previous key");
+    }
+    if (error.empty() && has("identity_grace_sec")) {
+      const std::string v = get("identity_grace_sec");
+      if (!v.empty()) {
+        const long raw = std::strtol(v.c_str(), nullptr, 10);
+        const long clamped = atoi_clamp(v, 0, 120);
+        if (raw < 0 || raw > 120) warn("identity_grace_sec clamped to 0..120");
+        id.id_grace_sec = static_cast<int>(clamped);
       }
     }
-    if (error.empty() && has("identity_grace_sec") &&
-        !ParseLongStrict(get("identity_grace_sec"), 0, 120, &id_grace))
-      error = "identity_grace_sec must be 0 to 120";
-    if (error.empty() && has("limit_peer_pps") &&
-        !ParseLongStrict(get("limit_peer_pps"), 0, 10000000, &limit_peer))
-      error = "limit_peer_pps must be 0 to 10000000";
-    if (error.empty() && has("limit_discovery_pps") &&
-        !ParseLongStrict(get("limit_discovery_pps"), 0, 10000000, &limit_discovery))
-      error = "limit_discovery_pps must be 0 to 10000000";
-    if (error.empty() && has("limit_unanswered_pps") &&
-        !ParseLongStrict(get("limit_unanswered_pps"), 0, 10000000, &limit_unanswered))
-      error = "limit_unanswered_pps must be 0 to 10000000";
-    if (error.empty() && has("max_peers_per_ip") &&
-        !ParseLongStrict(get("max_peers_per_ip"), 1, 4096, &max_peers_per_ip))
-      error = "max_peers_per_ip must be 1 to 4096";
-    if (error.empty() && has("drain_max_sec") &&
-        !ParseLongStrict(get("drain_max_sec"), 0, 31536000, &drain_max))
-      error = "drain_max_sec must be 0 to 31536000";
-    if (error.empty() && g_have_applied_config && g_ident.id_enforce && !has("identity_master_key"))
-      error = "identity_master_key is missing while the nick check was on";
-  }
-
-  std::string name;
-  Identity id;
-  std::vector<uint8_t> icon;
-  uint32_t crc = 0;
-  bool icon_rejected = false;
-  std::string icon_file = "relay_icon.png";
-  if (error.empty()) {
-    name = CleanName(get("name"));
-    if (name.empty()) {
-      if (FILE* f = std::fopen((g_dir + "relay_name.txt").c_str(), "rb")) {
-        char line[256] = {};
-        if (std::fgets(line, sizeof(line), f)) name = CleanName(line);
-        std::fclose(f);
+    auto limit_key = [&](const char* key, int& out) {
+      if (!has(key)) return;
+      const std::string v = get(key);
+      if (v.empty()) return;
+      const long raw = std::strtol(v.c_str(), nullptr, 10);
+      if (raw < 0 || raw > 10000000) warn(std::string(key) + " clamped to 0..10000000");
+      out = static_cast<int>(atoi_clamp(v, 0, 10000000));
+    };
+    limit_key("limit_peer_pps", id.limit_peer_pps);
+    limit_key("limit_discovery_pps", id.limit_discovery_pps);
+    limit_key("limit_unanswered_pps", id.limit_unanswered_pps);
+    if (has("max_peers_per_ip")) {
+      const std::string v = get("max_peers_per_ip");
+      const long raw = std::strtol(v.c_str(), nullptr, 10);
+      if (raw < 1 || raw > 4096) warn("max_peers_per_ip clamped to 1..4096");
+      id.max_peers_per_ip = static_cast<int>(atoi_clamp(v, 1, 4096));
+    }
+    if (has("drain_max_sec")) {
+      const std::string v = get("drain_max_sec");
+      const long raw = std::strtol(v.c_str(), nullptr, 10);
+      if (raw <= 0) {
+        id.drain_max_sec = 4 * 3600;
+        if (!v.empty()) warn("drain_max_sec must be positive; using 14400");
+      } else if (raw > 31536000) {
+        id.drain_max_sec = 31536000;
+        warn("drain_max_sec clamped to 31536000");
+      } else {
+        id.drain_max_sec = static_cast<int>(raw);
       }
     }
-    id.description = CleanText(get("description"), 255, true);
-    id.region = CleanText(get("region"), 23, false);
-    id.tags = CleanText(get("tags"), 95, false);
-    SplitHostPort(CleanText(get("public_address"), 127, false), id.public_host, id.public_port);
-    if (id.public_host.size() > 63) id.public_host.clear();  // does not fit the announce
-    SplitHostPort(CleanText(get("master"), 127, false), id.master_host, id.master_port);
+    if (has("description")) id.description = CleanText(get("description"), 255, true);
+    if (has("region")) id.region = CleanText(get("region"), 23, false);
+    if (has("tags")) id.tags = CleanText(get("tags"), 95, false);
+    if (has("public_address")) {
+      std::string host;
+      uint16_t port = 0;
+      SplitHostPort(CleanText(get("public_address"), 127, false), host, port);
+      if (host.size() > 63) host.clear();  // does not fit the announce
+      id.public_host = host;
+      id.public_port = port;
+    }
+    if (has("master")) {
+      std::string host;
+      uint16_t port = larecomp::browser::kMasterPort;
+      SplitHostPort(CleanText(get("master"), 127, false), host, port);
+      id.master_host = host;
+      id.master_port = port;
+    }
     // Relative to the data directory (next to the exe by default), or an
     // absolute path to a shared mods folder. Only manifest-listed files are
     // ever served, whatever the folder is.
-    id.mods_dir = CleanText(get("mods_dir"), 1023, false);
-    if (id.mods_dir.empty()) id.mods_dir = "mods";
-    id.mods_required = CleanText(get("mods_required"), 1023, false);
-    id.public_http_port = static_cast<uint16_t>(public_http_port);
-    {
-      namespace ident = larecomp::identity;
-      id.id_enforce = id_enforce;
-      std::memcpy(id.id_master_key, id_key, sizeof(id_key));
-      id.id_master_port = larecomp::browser::kMasterPort;
-      SplitHostPort(CleanText(get("identity_master"), 127, false), id.id_master_host, id.id_master_port);
-      if (id.id_master_host.empty()) {
-        id.id_master_host = id.master_host;
-        id.id_master_port = id.master_port;
+    if (has("mods_dir")) {
+      id.mods_dir = CleanText(get("mods_dir"), 1023, false);
+      if (id.mods_dir.empty()) id.mods_dir = "mods";
+    }
+    if (has("mods_required")) id.mods_required = CleanText(get("mods_required"), 1023, false);
+    if (has("identity_master")) {
+      std::string host;
+      uint16_t port = larecomp::browser::kMasterPort;
+      SplitHostPort(CleanText(get("identity_master"), 127, false), host, port);
+      if (host.empty()) {
+        host = id.master_host;
+        port = id.master_port;
       }
+      if (host.size() > 63) host.clear();
+      id.id_master_host = host;
+      id.id_master_port = port;
+    } else if (starting) {
+      id.id_master_host = id.master_host;
+      id.id_master_port = id.master_port;
       if (id.id_master_host.size() > 63) id.id_master_host.clear();
-      const std::string names = CleanText(get("identity_names"), 1023, false);
-      for (size_t pos = 0; pos <= names.size();) {
-        size_t comma = names.find(',', pos);
-        if (comma == std::string::npos) comma = names.size();
-        std::string one = names.substr(pos, comma - pos);
+    }
+    if (has("identity_names")) identity_names_raw = CleanText(get("identity_names"), 1023, false);
+    if (starting || has("identity_names") || has("public_address")) {
+      namespace ident = larecomp::identity;
+      id.id_names.clear();
+      for (size_t pos = 0; pos <= identity_names_raw.size();) {
+        size_t comma = identity_names_raw.find(',', pos);
+        if (comma == std::string::npos) comma = identity_names_raw.size();
+        std::string one = identity_names_raw.substr(pos, comma - pos);
         while (!one.empty() && one.front() == ' ') one.erase(one.begin());
         if (!one.empty()) {
           std::string host;
@@ -1206,19 +1298,30 @@ bool LoadIdentity(bool log) {
       if (!id.public_host.empty())
         id.id_names.push_back(ident::CanonicalRelayName(
             id.public_host, id.public_port ? id.public_port : g_relay_port));
-      id.id_grace_sec = static_cast<int>(id_grace);
     }
-    id.limit_peer_pps = static_cast<int>(limit_peer);
-    id.limit_discovery_pps = static_cast<int>(limit_discovery);
-    id.limit_unanswered_pps = static_cast<int>(limit_unanswered);
-    id.max_peers_per_ip = static_cast<int>(max_peers_per_ip);
-    id.drain_max_sec = static_cast<int>(drain_max);
+    if (has("icon")) {
+      const std::string configured = get("icon");
+      if (!configured.empty() && configured.find_first_of("/\\:") == std::string::npos &&
+          configured.find("..") == std::string::npos)
+        icon_file = configured;
+      else
+        icon_file = "relay_icon.png";
+    }
+  }
 
-    // The icon file name stays inside the data directory.
-    const std::string configured_icon = get("icon");
-    if (!configured_icon.empty() && configured_icon.find_first_of("/\\:") == std::string::npos &&
-        configured_icon.find("..") == std::string::npos)
-      icon_file = configured_icon;
+  std::vector<uint8_t> icon;
+  uint32_t crc = 0;
+  bool icon_rejected = false;
+  if (error.empty()) {
+    if (has("name")) {
+      name = CleanName(get("name"));
+      if (name.empty()) name = read_name_file();
+    } else if (starting) {
+      name = read_name_file();
+    } else {
+      const std::string from_file = read_name_file();
+      if (!from_file.empty()) name = from_file;
+    }
     if (FILE* f = std::fopen((g_dir + icon_file).c_str(), "rb")) {
       uint8_t buf[4096];
       size_t got;
@@ -1246,7 +1349,6 @@ bool LoadIdentity(bool log) {
   }
   g_last_config_error.clear();
 
-  const bool was_enforced = g_ident.id_enforce;
   std::lock_guard<std::mutex> lk(g_ident_mtx);
   const bool changed =
       name != g_server_name || crc != g_icon_crc || id.description != g_ident.description ||
@@ -1256,12 +1358,15 @@ bool LoadIdentity(bool log) {
       id.mods_required != g_ident.mods_required || id.public_http_port != g_ident.public_http_port ||
       id.id_enforce != g_ident.id_enforce ||
       std::memcmp(id.id_master_key, g_ident.id_master_key, 32) != 0 ||
-      id.id_master_host != g_ident.id_master_host || id.id_names != g_ident.id_names ||
-      id.id_grace_sec != g_ident.id_grace_sec || id.limit_peer_pps != g_ident.limit_peer_pps ||
+      id.id_master_host != g_ident.id_master_host || id.id_master_port != g_ident.id_master_port ||
+      id.id_names != g_ident.id_names || id.id_grace_sec != g_ident.id_grace_sec ||
+      id.limit_peer_pps != g_ident.limit_peer_pps ||
       id.limit_discovery_pps != g_ident.limit_discovery_pps ||
       id.limit_unanswered_pps != g_ident.limit_unanswered_pps ||
       id.max_peers_per_ip != g_ident.max_peers_per_ip ||
-      id.drain_max_sec != g_ident.drain_max_sec;
+      id.drain_max_sec != g_ident.drain_max_sec || icon_file != g_icon_file ||
+      log_full_addresses != g_log_full_addresses.load() ||
+      static_cast<size_t>(http_per_ip) != g_http_per_ip;
   const bool mods_changed =
       id.mods_dir != g_ident.mods_dir || id.mods_required != g_ident.mods_required;
   if (mods_changed) {
@@ -1271,13 +1376,19 @@ bool LoadIdentity(bool log) {
   }
   g_log_full_addresses.store(log_full_addresses);
   g_http_per_ip = static_cast<size_t>(http_per_ip);
-  g_vip_first = parsed_vip_first;
-  g_vip_last = parsed_vip_last;
+  if (starting) {
+    g_vip_first = parsed_vip_first;
+    g_vip_last = parsed_vip_last;
+  }
   g_server_name = name;
   g_ident = id;
   g_icon = std::move(icon);
   g_icon_crc = crc;
+  g_icon_file = icon_file;
+  g_identity_names_raw = identity_names_raw;
   g_have_applied_config = true;
+  g_last_seen_sig = sig;
+  g_have_last_seen_sig = true;
   if (tf.found && tf.ok) g_toml_configured = true;
   if (log || changed) {
     const std::string icon_text =
@@ -1314,13 +1425,13 @@ bool LoadIdentity(bool log) {
 bool SaveName(const std::string& raw) {
   static std::mutex save_mutex;
   std::lock_guard<std::mutex> save_lock(save_mutex);
+  if (!LoadIdentity(false)) return false;
   const std::string name = CleanName(raw);
   FILE* f = std::fopen((g_dir + "relay_name.txt").c_str(), "wb");
   if (!f) return false;
   std::fprintf(f, "%s\n", name.c_str());
   std::fclose(f);
-  LoadIdentity(false);
-  return true;
+  return LoadIdentity(false);
 }
 
 // %XX and '+' decoding for the name parameter. In a URL path '+' is a plain
@@ -1449,6 +1560,7 @@ bool HashModFile(const fs::path& p, uint64_t* out) {
   std::vector<char> buf(kModHashChunk);
   larecomp::browser::Fnv1a64 h;
   while (f) {
+    if (g_shutting_down.load()) return false;
     f.read(buf.data(), static_cast<std::streamsize>(buf.size()));
     const std::streamsize got = f.gcount();
     if (got > 0) h.Add(buf.data(), static_cast<size_t>(got));
@@ -1649,6 +1761,7 @@ fs::path ModsRootPath(const std::string& dir) {
 void RefreshMods(bool boot) {
   static ModHashCache cache;
   static std::vector<std::string> last_notes;
+  if (g_shutting_down.load()) return;
   std::string dir, required;
   {
     std::lock_guard<std::mutex> lk(g_ident_mtx);
@@ -1663,6 +1776,7 @@ void RefreshMods(bool boot) {
     // Keep serving the last good manifest.
     notes.push_back(std::string("scan failed: ") + e.what());
   }
+  if (g_shutting_down.load()) return;
   if (notes != last_notes) {
     for (const auto& n : notes) LogInfo("mods: %s\n", n.c_str());
     last_notes = notes;
@@ -1708,6 +1822,47 @@ void ModsLoop() {
 
 namespace http = larecomp::online::http;
 
+bool ShutdownRequested() { return g_shutting_down.load() || g_stop_requested; }
+
+// Wait for bytes to read in short slices so a connected client that sends
+// nothing cannot hold a worker past a shutdown request.
+int ReceiveWithShutdown(socket_t s, char* data, int size, http::Deadline deadline) {
+  for (;;) {
+    if (ShutdownRequested()) return -1;
+    const auto now = http::Clock::now();
+    if (now >= deadline) return -1;
+    const auto slice = (std::min)(deadline, now + std::chrono::milliseconds(100));
+    if (http::Ready(s, false, slice)) return recv(s, data, size, 0);
+  }
+}
+
+// Send with the same short slices; with a non-zero idle timeout the transfer
+// may take as long as it keeps progressing.
+bool SendWithShutdown(socket_t s, const char* data, size_t size, http::Deadline deadline,
+                      std::chrono::milliseconds idle = std::chrono::milliseconds(0)) {
+#ifdef MSG_NOSIGNAL
+  constexpr int flags = MSG_NOSIGNAL;
+#else
+  constexpr int flags = 0;
+#endif
+  auto idle_deadline = idle.count() > 0 ? http::Clock::now() + idle : deadline;
+  while (size) {
+    if (ShutdownRequested()) return false;
+    const auto now = http::Clock::now();
+    const auto limit = (std::min)(deadline, idle_deadline);
+    if (now >= limit) return false;
+    const auto slice = (std::min)(limit, now + std::chrono::milliseconds(100));
+    if (!http::Ready(s, true, slice)) continue;
+    const int count = static_cast<int>(size > 65536 ? 65536 : size);
+    const int n = send(s, data, count, flags);
+    if (n <= 0) return false;
+    data += n;
+    size -= static_cast<size_t>(n);
+    if (idle.count() > 0) idle_deadline = http::Clock::now() + idle;
+  }
+  return true;
+}
+
 bool SendHttpHead(socket_t c, const char* status, const char* ctype, uint64_t length,
                   http::Deadline deadline) {
   std::string h = "HTTP/1.1 ";
@@ -1716,13 +1871,13 @@ bool SendHttpHead(socket_t c, const char* status, const char* ctype, uint64_t le
   h += ctype;
   h += "\r\nContent-Length: " + std::to_string(length);
   h += "\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n";
-  return http::Send(c, h.data(), h.size(), deadline);
+  return SendWithShutdown(c, h.data(), h.size(), deadline);
 }
 
 void SendHttpReply(socket_t c, const char* status, const char* ctype, const std::string& body,
                    http::Deadline deadline) {
   if (SendHttpHead(c, status, ctype, body.size(), deadline) && !body.empty())
-    http::Send(c, body.data(), body.size(), deadline);
+    SendWithShutdown(c, body.data(), body.size(), deadline);
 }
 
 void ServeModFile(socket_t c, ModFile f, http::Deadline deadline,
@@ -1746,7 +1901,7 @@ void ServeModFile(socket_t c, ModFile f, http::Deadline deadline,
       const std::streamsize got = in.gcount();
       // A short file ends the body early; the client sees fewer bytes than
       // Content-Length and the hash check fails, so it retries.
-      if (got <= 0 || !http::SendProgress(c, buf.data(), static_cast<size_t>(got), deadline, idle)) break;
+      if (got <= 0 || !SendWithShutdown(c, buf.data(), static_cast<size_t>(got), deadline, idle)) break;
       left -= static_cast<uint64_t>(got);
     }
   }
@@ -1970,7 +2125,7 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
     std::string req;
     char b[2048];
     for (;;) {
-      int r = http::Receive(c, b, sizeof(b), read_deadline);
+      int r = ReceiveWithShutdown(c, b, sizeof(b), read_deadline);
       if (r <= 0) return false;
       req.append(b, r);
       const size_t end = req.find("\r\n\r\n");
@@ -2051,8 +2206,12 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
     if (path == "/status" && method == "GET") {
       reply("200 OK", "application/json", BuildStatusJson());
     } else if (path == "/drain" && method == "POST") {
-      RequestDrain();
-      reply("200 OK", "application/json", "{\"ok\":true,\"draining\":true}");
+      if (QueryParam(query, "key") != g_token) {
+        reply("403 Forbidden", "text/plain", "bad or missing ?key=");
+      } else {
+        RequestDrain();
+        reply("200 OK", "application/json", "{\"ok\":true,\"draining\":true}");
+      }
     } else if (path == "/" || path == "/index.html") {
       reply("200 OK", "text/html; charset=utf-8", kDashboardHtml);
     } else if (QueryParam(query, "key") != g_token) {
@@ -2096,22 +2255,35 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
     return false;
   }, per_ip);
   for (;;) {
-    if (g_stop_requested || g_shutting_down.load()) break;
-    if (!http::Ready(ls, false, http::Clock::now() + std::chrono::milliseconds(200))) continue;
-    sockaddr_in cli{};
-    socklen_t cl = sizeof(cli);
-    socket_t c = accept(ls, reinterpret_cast<sockaddr*>(&cli), &cl);
-    if (c == INVALID_SOCKET) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(10));
-      continue;
+    try {
+      if (g_stop_requested || g_shutting_down.load()) break;
+#ifdef LARECOMP_RELAY_TESTING
+      if (g_test_http_hook) g_test_http_hook();
+#endif
+      if (!http::Ready(ls, false, http::Clock::now() + std::chrono::milliseconds(200))) continue;
+      sockaddr_in cli{};
+      socklen_t cl = sizeof(cli);
+      socket_t c = accept(ls, reinterpret_cast<sockaddr*>(&cli), &cl);
+      if (c == INVALID_SOCKET) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        continue;
+      }
+      if (!connections.Add(c, cli.sin_addr.s_addr)) connections.Refuse(c);
+    } catch (const std::exception& e) {
+      LogInfo("ERROR http loop: %s\n", e.what());
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    } catch (...) {
+      LogInfo("ERROR http loop: unknown exception\n");
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
-    if (!connections.Add(c, cli.sin_addr.s_addr)) connections.Refuse(c);
   }
   LARECOMP_CLOSESOCK(ls);
   g_http_bound = false;
   } catch (const std::exception& e) {
+    g_http_bound = false;
     LogInfo("ERROR http thread: %s\n", e.what());
   } catch (...) {
+    g_http_bound = false;
     LogInfo("ERROR http thread: unknown exception\n");
   }
 }
@@ -2467,7 +2639,10 @@ int main(int argc, char** argv) {
   // counts the mods (hashing ~300 MB takes a second or two, once); later
   // rebuilds run on their own thread.
   RefreshMods(true);
-  std::thread mods_thread(ModsLoop);
+  std::thread mods_thread([] {
+    ModsLoop();
+    g_mods_stopped.store(true);
+  });
   // Names a player may address this relay by in a nick proof, besides the
   // operator's (Identity::id_names): this machine's own IPs on the relay port.
   std::vector<std::string> local_names;
@@ -2598,8 +2773,15 @@ int main(int argc, char** argv) {
   std::unordered_map<uint64_t, int64_t> bcast_reach;
   int64_t last_pending_cap_log = 0, last_peer_cap_log = 0, last_incumbent_log = 0,
           last_move_refused_log = 0, last_ip_cap_log = 0;
-  std::thread http_thread(HttpServer, static_cast<uint16_t>(port + 1), bind_net, g_http_per_ip);
-  std::thread announce_thread([port, bind_net] { AnnounceLoop(port, bind_net); });
+  const size_t http_per_ip = g_http_per_ip;
+  std::thread http_thread([port, bind_net, http_per_ip] {
+    HttpServer(static_cast<uint16_t>(port + 1), bind_net, http_per_ip);
+    g_http_stopped.store(true);
+  });
+  std::thread announce_thread([port, bind_net] {
+    AnnounceLoop(port, bind_net);
+    g_announce_stopped.store(true);
+  });
 
   auto send_to = [&](const void* data, int len, const sockaddr_in& dst) {
     int s = sendto(sock, reinterpret_cast<const char*>(data), len, 0,
@@ -2825,10 +3007,26 @@ int main(int argc, char** argv) {
       LogInfo("new peer %s  vip=%s\n", AddrStr(src).c_str(), VipStr(p.virtual_ip).c_str());
     }
     p.room = p.virtual_ip;
-    vip_to_sid[p.virtual_ip] = sid;
-    addr_to_sid[akey] = sid;
-    ++peers_by_ip[src.sin_addr.s_addr];
-    return &peers.emplace(sid, p).first->second;
+    auto inserted = peers.emplace(sid, p);
+    if (!inserted.second) return &inserted.first->second;
+    try {
+#ifdef LARECOMP_RELAY_TESTING
+      if (g_test_peer_hook) g_test_peer_hook();
+#endif
+      vip_to_sid[p.virtual_ip] = sid;
+      addr_to_sid[akey] = sid;
+      ++peers_by_ip[src.sin_addr.s_addr];
+    } catch (...) {
+      auto v = vip_to_sid.find(p.virtual_ip);
+      if (v != vip_to_sid.end() && v->second == sid) vip_to_sid.erase(v);
+      auto a = addr_to_sid.find(akey);
+      if (a != addr_to_sid.end() && a->second == sid) addr_to_sid.erase(a);
+      auto ipc = peers_by_ip.find(src.sin_addr.s_addr);
+      if (ipc != peers_by_ip.end() && --ipc->second <= 0) peers_by_ip.erase(ipc);
+      peers.erase(inserted.first);
+      throw;
+    }
+    return &inserted.first->second;
   };
 
   // The accepted register / heartbeat: nick check, then identify(), store the
@@ -3196,6 +3394,7 @@ int main(int argc, char** argv) {
 
   bool drain_started = false;
   int64_t drain_deadline = 0;
+  std::vector<Peer*> broadcast_targets;
   for (;;) {
     if (g_stop_requested) break;
     if (g_signal_drain) {
@@ -3769,7 +3968,7 @@ int main(int argc, char** argv) {
             }
             // Broadcast recipients are gathered once: they set the copy count
             // charged to the sender's budget and are used to deliver below.
-            std::vector<Peer*> broadcast_targets;
+            broadcast_targets.clear();
             if (rm->addr == 0) {
               const bool global = discovery;
               const uint32_t room = sender.room;
@@ -4214,6 +4413,8 @@ int main(int argc, char** argv) {
   }
 
   LogInfo("relay stopping (saving state)\n");
+  state_writer.Stop();
+  if (!SaveState(next_vip)) LogInfo("cannot save relay state on exit %s\n", g_state_path.c_str());
   g_shutting_down.store(true);
   {
     std::lock_guard<std::mutex> lk(g_mods_wake_mtx);
@@ -4224,14 +4425,24 @@ int main(int argc, char** argv) {
     std::lock_guard<std::mutex> lk(g_drain_wake_mtx);
   }
   g_drain_wake.notify_all();
-  if (mods_thread.joinable()) mods_thread.join();
-  if (announce_thread.joinable()) announce_thread.join();
-  if (http_thread.joinable()) http_thread.join();
-  state_writer.Stop();
-  if (!SaveState(next_vip)) LogInfo("cannot save relay state on exit %s\n", g_state_path.c_str());
-  LARECOMP_CLOSESOCK(sock);
+  const auto shutdown_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  auto helpers_done = [&] {
+    return (!mods_thread.joinable() || g_mods_stopped.load()) &&
+           (!announce_thread.joinable() || g_announce_stopped.load()) &&
+           (!http_thread.joinable() || g_http_stopped.load()) && g_downloads.load() == 0;
+  };
+  while (!helpers_done() && std::chrono::steady_clock::now() < shutdown_deadline)
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  if (helpers_done()) {
+    if (mods_thread.joinable()) mods_thread.join();
+    if (announce_thread.joinable()) announce_thread.join();
+    if (http_thread.joinable()) http_thread.join();
+    LARECOMP_CLOSESOCK(sock);
 #ifdef _WIN32
-  WSACleanup();
+    WSACleanup();
 #endif
-  return 0;
+    return 0;
+  }
+  std::fflush(nullptr);
+  std::_Exit(0);
 }

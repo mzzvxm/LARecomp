@@ -109,6 +109,14 @@ std::string HandoverBody(const std::string& response) {
   return sep == std::string::npos ? std::string() : response.substr(sep + 4);
 }
 
+std::string HandoverAdminKey(const fs::path& dir) {
+  std::ifstream in(dir / "relay_admin.key", std::ios::binary);
+  std::string line;
+  std::getline(in, line);
+  while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+  return line;
+}
+
 bool HandoverWaitStatus(uint16_t http_port, std::string* status) {
   for (int i = 0; i < 200; ++i) {
     const std::string response = HandoverGet(http_port, "/status");
@@ -621,7 +629,7 @@ int main(int argc, char** argv) {
                     "name = \"Colour C\"\n"
                     "vip_range = \"10.22.0.2 10.22.255.254\"\n"
                     "public_http_port = 444\n"
-                    "drain_max_sec = 1\n");
+                    "drain_max_sec = 3\n");
 
   HandoverChild child_a, child_b, child_c;
   check(child_a.Start(exe, port_a, dir_a, "a"), "start relay a");
@@ -680,7 +688,14 @@ int main(int argc, char** argv) {
   }
 
   // Drain relay a over loopback HTTP.
-  const std::string drain_reply = HandoverPost(static_cast<uint16_t>(port_a + 1), "/drain");
+  const std::string key_a = HandoverAdminKey(dir_a);
+  const std::string denied = HandoverPost(static_cast<uint16_t>(port_a + 1), "/drain");
+  check(denied.find(" 403 ") != std::string::npos, "POST /drain without the admin key is refused");
+  check(HandoverWaitStatus(static_cast<uint16_t>(port_a + 1), &status_a) &&
+            status_a.find("\"draining\":false") != std::string::npos,
+        "drain stays off without the admin key");
+  const std::string drain_reply =
+      HandoverPost(static_cast<uint16_t>(port_a + 1), "/drain?key=" + key_a);
   check(drain_reply.find(" 200 ") != std::string::npos &&
             HandoverBody(drain_reply).find("\"draining\":true") != std::string::npos,
         "POST /drain accepts");
@@ -690,6 +705,15 @@ int main(int argc, char** argv) {
   uint32_t again_a = 0;
   check(peer_a.RegisterAgain(&again_a) && again_a == vip_a, "relay a still serves its peer while draining");
   check(peer_a.Query(), "relay a still answers its peer while draining");
+  HandoverPeer peer_b2;
+  check(peer_b2.Register(0x2222222222222223ull, port_b, "Bravo2", false),
+        "fresh peer registers on relay b after relay a drained");
+  check(peer_b2.vip >= HandoverVip("10.21.0.2") && peer_b2.vip <= HandoverVip("10.21.255.254") &&
+            peer_b2.vip != vip_a && peer_b2.vip != vip_b,
+        "fresh peer on relay b gets its own range and not relay a's served vip");
+  uint32_t again_a2 = 0;
+  check(peer_a.RegisterAgain(&again_a2) && again_a2 == vip_a,
+        "relay a still acknowledges its peer while relay b takes the new peer");
 
   // Relay b keeps working.
   check(HandoverWaitStatus(static_cast<uint16_t>(port_b + 1), &status_b) &&
@@ -746,7 +770,7 @@ int main(int argc, char** argv) {
   check(child_a.WaitExit(5000) == 0, "drained relay exits 0 when its peers leave");
   check(child_b.WaitExit(50) == -999, "the other relay keeps running");
   check(HandoverWaitStatus(static_cast<uint16_t>(port_b + 1), &status_b) &&
-            status_b.find("\"peers\":1") != std::string::npos,
+            status_b.find("\"peers\":2") != std::string::npos,
         "relay b still reports its peer after relay a exited");
   check(peer_b.Query(), "relay b still serves after relay a exited");
 
@@ -760,7 +784,8 @@ int main(int argc, char** argv) {
   drain_started = child_c.SendSignal(SIGUSR1);
   check(drain_started, "SIGUSR1 reaches relay c");
 #else
-  const std::string c_drain = HandoverPost(static_cast<uint16_t>(port_c + 1), "/drain");
+  const std::string c_drain =
+      HandoverPost(static_cast<uint16_t>(port_c + 1), "/drain?key=" + HandoverAdminKey(dir_c));
   drain_started = c_drain.find(" 200 ") != std::string::npos;
 #endif
   check(drain_started, "relay c receives a drain request");
@@ -769,7 +794,7 @@ int main(int argc, char** argv) {
   check(HandoverWaitStatus(static_cast<uint16_t>(port_c + 1), &status_c) &&
             status_c.find("\"peers\":1") != std::string::npos,
         "drain_max_sec relay still serves its peer while draining");
-  const int c_code = child_c.WaitExit(5000);
+  const int c_code = child_c.WaitExit(8000);
   if (c_code != 0) HandoverDumpLog(child_c);
   check(c_code == 0, "drain exits 0 after drain_max_sec with a peer still connected");
 
@@ -861,6 +886,90 @@ int main(int argc, char** argv) {
       check(total == 60 && max_per_peer <= 1, "a second broadcast is charged per copy and dropped");
     }
     child_g.Kill();
+  }
+
+  // More than one vip block: the allocator switches to the ahead block.
+  {
+    const uint16_t port_h = HandoverPickPair(used_ports);
+    used_ports.push_back(port_h);
+    const fs::path dir_h = root / "relay-h";
+    HandoverWriteToml(dir_h,
+                      "name = \"Colour H\"\n"
+                      "vip_range = \"10.26.0.2 10.26.255.254\"\n"
+                      "max_peers_per_ip = 700\n"
+                      "drain_max_sec = 30\n");
+    HandoverChild child_h;
+    check(port_h && child_h.Start(exe, port_h, dir_h, "h"), "start relay h");
+    std::string status_h;
+    check(HandoverWaitStatus(static_cast<uint16_t>(port_h + 1), &status_h), "relay h /status answers");
+    std::vector<std::unique_ptr<HandoverPeer>> peers;
+    std::unordered_set<uint32_t> vips;
+    bool ok = true;
+    for (int i = 0; i < 600; ++i) {
+      auto peer = std::make_unique<HandoverPeer>();
+      char tag[16];
+      std::snprintf(tag, sizeof(tag), "Many%d", i);
+      if (!peer->Register(0x7000000000000000ull + static_cast<uint64_t>(i), port_h, tag, false)) {
+        ok = false;
+        break;
+      }
+      if (peer->vip < HandoverVip("10.26.0.2") || peer->vip > HandoverVip("10.26.255.254") ||
+          !vips.insert(peer->vip).second) {
+        ok = false;
+        break;
+      }
+      peers.push_back(std::move(peer));
+    }
+    check(ok && peers.size() == 600 && vips.size() == 600,
+          "600 peers get distinct addresses across vip blocks");
+    uint32_t max_vip = 0;
+    for (uint32_t v : vips) if (v > max_vip) max_vip = v;
+    check(max_vip > HandoverVip("10.26.0.2") + 255, "a peer is placed in a later vip block");
+    uint32_t next_h = 0;
+    check(HandoverReadStateNext(dir_h, &next_h) &&
+              next_h >= HandoverVip("10.26.0.2") + 512 &&
+              next_h <= HandoverVip("10.26.255.254"),
+          "state reserves ahead blocks after more than 256 peers");
+    child_h.Kill();
+  }
+
+  // Kill and restart: a served vip is re-adopted and not handed to a new peer.
+  {
+    const uint16_t port_r = HandoverPickPair(used_ports);
+    used_ports.push_back(port_r);
+    const fs::path dir_r = root / "relay-r";
+    HandoverWriteToml(dir_r,
+                      "name = \"Colour R\"\n"
+                      "vip_range = \"10.27.0.2 10.27.255.254\"\n"
+                      "max_peers_per_ip = 200\n"
+                      "drain_max_sec = 30\n");
+    HandoverChild child_r;
+    check(port_r && child_r.Start(exe, port_r, dir_r, "r"), "start relay r");
+    std::string status_r;
+    check(HandoverWaitStatus(static_cast<uint16_t>(port_r + 1), &status_r), "relay r /status answers");
+    HandoverPeer old_peer;
+    check(old_peer.Register(0x8888888888888881ull, port_r, "Old", false),
+          "peer registers before the kill");
+    const uint32_t served_vip = old_peer.vip;
+    uint32_t persisted = 0;
+    check(HandoverReadStateNext(dir_r, &persisted) && persisted > served_vip &&
+              persisted <= HandoverVip("10.27.255.254"),
+          "the reserved block is persisted ahead of the served vip");
+    child_r.Kill();
+    HandoverChild child_r2;
+    check(child_r2.Start(exe, port_r, dir_r, "r2"), "restart relay r on the same data directory");
+    check(HandoverWaitStatus(static_cast<uint16_t>(port_r + 1), &status_r), "restarted relay r answers");
+    uint32_t readopted = 0;
+    check(old_peer.RegisterAgain(&readopted) && readopted == served_vip,
+          "restarted relay re-adopts the served vip after a kill");
+    HandoverPeer new_peer;
+    check(new_peer.Register(0x8888888888888882ull, port_r, "New", false),
+          "new peer registers after the restart");
+    check(new_peer.vip >= HandoverVip("10.27.0.2") && new_peer.vip <= HandoverVip("10.27.255.254") &&
+              new_peer.vip != served_vip,
+          "new peer does not reuse the served vip after restart");
+    check(old_peer.Query(), "re-adopted peer stays served after restart");
+    child_r2.Kill();
   }
 
   // The UDP socket does not share a port with an existing bound socket.

@@ -43,8 +43,9 @@ public_http_port = 0
 # ranges; a state file whose next address lies outside the range is refused.
 # vip_range = "10.0.0.2 10.255.255.254"
 
-# On SIGUSR1 or a loopback POST /drain the relay stops announcing, keeps
-# serving its peers, and exits 0 once none are left or after this many seconds.
+# On SIGUSR1 or a loopback POST /drain?key=<admin key> the relay stops
+# announcing, keeps serving its peers, and exits 0 once none are left or after
+# this many seconds.
 drain_max_sec = 14400
 
 # Maximum simultaneous HTTP connections from one IP, including downloads.
