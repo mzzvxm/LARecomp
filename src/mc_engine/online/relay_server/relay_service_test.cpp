@@ -239,6 +239,96 @@ bool ServiceRegisterPeer(uint16_t port, uint64_t sid, const char* tag, uint32_t*
   return ok;
 }
 
+struct ServicePeer {
+  socket_t sock = INVALID_SOCKET;
+  uint64_t sid = 0;
+  uint32_t vip = 0;
+  sockaddr_in relay{};
+
+  ~ServicePeer() {
+    if (sock != INVALID_SOCKET) LARECOMP_CLOSESOCK(sock);
+  }
+
+  bool Register(uint64_t id, uint16_t port, const char* tag, int timeout_ms = 2000) {
+    sid = id;
+    sock = ServiceUdpClient();
+    if (sock == INVALID_SOCKET) return false;
+    relay = {};
+    relay.sin_family = AF_INET;
+    relay.sin_addr.s_addr = htonl(0x7f000001);
+    relay.sin_port = htons(port);
+    RegisterMsg m{};
+    m.hdr.magic = kMagic;
+    m.hdr.version = kProtocolVersion;
+    m.hdr.type = static_cast<uint8_t>(MsgType::kRegister);
+    m.session.session_id = sid;
+    std::snprintf(m.session.gamertag, sizeof(m.session.gamertag), "%s", tag);
+    std::snprintf(m.session.name, sizeof(m.session.name), "Session %s", tag);
+    m.session.max_players = 4;
+    m.session.cur_players = 1;
+    if (sendto(sock, reinterpret_cast<const char*>(&m), sizeof(m), 0,
+               reinterpret_cast<const sockaddr*>(&relay), sizeof(relay)) != static_cast<int>(sizeof(m)))
+      return false;
+    const auto deadline = http::Clock::now() + std::chrono::milliseconds(timeout_ms);
+    while (http::Clock::now() < deadline) {
+      if (!http::Ready(sock, false,
+                       (std::min)(deadline, http::Clock::now() + std::chrono::milliseconds(50))))
+        continue;
+      uint8_t buf[2048];
+      sockaddr_in from{};
+      socklen_t fl = sizeof(from);
+      const int n = static_cast<int>(recvfrom(sock, reinterpret_cast<char*>(buf), sizeof(buf), 0,
+                                              reinterpret_cast<sockaddr*>(&from), &fl));
+      if (n < static_cast<int>(sizeof(MsgHeader))) continue;
+      const auto* h = reinterpret_cast<const MsgHeader*>(buf);
+      if (h->magic != kMagic || h->version != kProtocolVersion) continue;
+      if (h->type == static_cast<uint8_t>(MsgType::kPing) && n >= static_cast<int>(sizeof(PingMsg))) {
+        const auto* pm = reinterpret_cast<const PingMsg*>(buf);
+        PingMsg pong{};
+        pong.hdr.magic = kMagic;
+        pong.hdr.version = kProtocolVersion;
+        pong.hdr.type = static_cast<uint8_t>(MsgType::kPong);
+        pong.token = pm->token;
+        sendto(sock, reinterpret_cast<const char*>(&pong), sizeof(pong), 0,
+               reinterpret_cast<const sockaddr*>(&from), sizeof(from));
+      } else if (h->type == static_cast<uint8_t>(MsgType::kRegisterAck) &&
+                 n >= static_cast<int>(sizeof(RegisterMsg))) {
+        vip = reinterpret_cast<const RegisterMsg*>(buf)->session.virtual_ip;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool SendBroadcast(uint16_t src_port, uint32_t token) {
+    uint8_t out[sizeof(RelayMsg) + 4];
+    auto* rm = reinterpret_cast<RelayMsg*>(out);
+    rm->hdr.magic = kMagic;
+    rm->hdr.version = kProtocolVersion;
+    rm->hdr.type = static_cast<uint8_t>(MsgType::kRelay);
+    rm->addr = 0;
+    rm->src_port = src_port;
+    rm->inner_len = 4;
+    std::memcpy(out + sizeof(RelayMsg), &token, sizeof(token));
+    return sendto(sock, reinterpret_cast<const char*>(out), static_cast<int>(sizeof(out)), 0,
+                  reinterpret_cast<const sockaddr*>(&relay), sizeof(relay)) ==
+           static_cast<int>(sizeof(out));
+  }
+
+  void Unregister() {
+    RegisterMsg m{};
+    m.hdr.magic = kMagic;
+    m.hdr.version = kProtocolVersion;
+    m.hdr.type = static_cast<uint8_t>(MsgType::kUnregister);
+    m.session.session_id = sid;
+    sendto(sock, reinterpret_cast<const char*>(&m), sizeof(m), 0,
+           reinterpret_cast<const sockaddr*>(&relay), sizeof(relay));
+  }
+};
+
+std::atomic<bool> g_test_slow_mods_entered{false};
+std::atomic<bool> g_test_slow_mods_release{false};
+
 void WriteFile(const fs::path& path, const std::string& text) {
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   out << text;
@@ -302,6 +392,8 @@ int main() {
               "name = \"Lifecycle Test\"\n"
               "mods_dir = \"" + mods_dir.generic_string() + "\"\n"
               "public_http_port = 45678\n"
+              "max_peers_per_ip = 2\n"
+              "limit_peer_pps = 2\n"
               "identity_master_key = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n");
   }
   {
@@ -444,6 +536,9 @@ int main() {
     check(WaitForStatus(http_port, &s), "relay still answers after an HTTP loop exception");
   }
   {
+    ServicePeer existing;
+    check(existing.Register(0x9100000000000000ull, port, "Existing"),
+          "existing peer registers before rollback");
     g_test_peer_hook = [] {
       g_test_peer_hook = nullptr;
       throw std::runtime_error("peer boom");
@@ -453,11 +548,25 @@ int main() {
           "peer creation exception stops the registration");
     std::this_thread::sleep_for(std::chrono::milliseconds(700));
     std::string s;
-    check(WaitForStatus(http_port, &s) && s.find("\"peers\":0") != std::string::npos,
-          "failed peer creation leaves no half-built peer");
-    uint32_t vip_ok = 0;
-    check(ServiceRegisterPeer(port, 0x9100000000000002ull, "AfterRollback", &vip_ok, 1500, true),
-          "a peer registers after a peer creation exception");
+    check(WaitForStatus(http_port, &s) && s.find("\"peers\":1") != std::string::npos,
+          "failed peer creation leaves only the existing peer");
+    ServicePeer second;
+    check(second.Register(0x9100000000000002ull, port, "Second"),
+          "second peer registers up to the address cap");
+    uint32_t vip3 = 0;
+    check(!ServiceRegisterPeer(port, 0x9100000000000003ull, "Third", &vip3, 900, false),
+          "address peer cap still counts the rolled-back peer");
+    existing.Unregister();
+    second.Unregister();
+    bool left = false;
+    for (int i = 0; i < 80 && !left; ++i) {
+      std::string st;
+      if (WaitForStatus(http_port, &st) && st.find("\"peers\":0") != std::string::npos)
+        left = true;
+      else
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    check(left, "peers leave after the rollback test");
   }
 #endif
 
@@ -509,6 +618,58 @@ int main() {
               (details.flags & larecomp::identity::kRelayVerifiedNicks) == 0,
           "malformed reload after disabling keeps the last good settings");
   }
+  // Final config: enough address cap for the peer-scan test and a copy budget
+  // low enough that two broadcasts exhaust it.
+  WriteFile(data_dir / "server.toml",
+            "name = \"Check Off\"\nidentity_master_key = \"\"\n"
+            "max_peers_per_ip = 600\nlimit_peer_pps = 2\n");
+  std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+  check_details("Check Off", false, "final test config settles");
+#ifdef LARECOMP_RELAY_TESTING
+  {
+    constexpr int kSpectators = 500;
+    std::vector<std::unique_ptr<ServicePeer>> peers;
+    bool ok = true;
+    auto flooder = std::make_unique<ServicePeer>();
+    if (!flooder->Register(0x9200000000000000ull, port, "Flooder")) ok = false;
+    peers.push_back(std::move(flooder));
+    for (int i = 1; ok && i <= kSpectators; ++i) {
+      auto p = std::make_unique<ServicePeer>();
+      char tag[16];
+      std::snprintf(tag, sizeof(tag), "Watch%d", i);
+      if (!p->Register(0x9200000000000000ull + static_cast<uint64_t>(i), port, tag)) {
+        ok = false;
+        break;
+      }
+      peers.push_back(std::move(p));
+    }
+    check(ok && peers.size() == 1 + kSpectators,
+          "501 peers register for the broadcast scan test");
+    if (ok && peers.size() == 1 + kSpectators) {
+      g_test_bcast_scans.store(0);
+      ServicePeer& sender = *peers[0];
+      const uint64_t expected = static_cast<uint64_t>(peers.size()) * 2;
+      check(sender.SendBroadcast(1002, 1) && sender.SendBroadcast(1002, 2),
+            "flooder sends two allowed broadcasts");
+      bool scanned = false;
+      for (int i = 0; i < 200 && !scanned; ++i) {
+        if (g_test_bcast_scans.load() >= expected) {
+          scanned = true;
+          break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      }
+      check(scanned, "allowed broadcasts scan the peer list");
+      const uint64_t before_dropped = g_test_bcast_scans.load();
+      for (int i = 0; i < 10; ++i) sender.SendBroadcast(1002, static_cast<uint32_t>(3 + i));
+      std::this_thread::sleep_for(std::chrono::milliseconds(250));
+      check(g_test_bcast_scans.load() == before_dropped,
+            "over-budget broadcasts are dropped before scanning peers");
+    }
+    for (auto& p : peers) p->Unregister();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+#endif
 
   // SIGTERM with a slow HTTP client (connected, sends nothing) and a client
   // that stops reading a mod download: state is saved first and stop is bounded.
@@ -545,6 +706,23 @@ int main() {
   check(slow_client != INVALID_SOCKET && g_downloads.load() >= 1,
         "slow mod download is in progress before stop");
 
+#ifdef LARECOMP_RELAY_TESTING
+  g_test_slow_mods_entered.store(false);
+  g_test_slow_mods_release.store(false);
+  g_test_mods_hook = [] {
+    g_test_slow_mods_entered.store(true);
+    while (!g_test_slow_mods_release.load()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  };
+  {
+    std::lock_guard<std::mutex> lk(g_mods_wake_mtx);
+    g_mods_dirty = true;
+  }
+  g_mods_wake.notify_one();
+  for (int i = 0; i < 100 && !g_test_slow_mods_entered.load(); ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  check(g_test_slow_mods_entered.load(), "mods helper blocks before stop");
+#endif
+
   // Remove the state file first so the check sees the save made while stopping.
   {
     std::error_code ec;
@@ -554,8 +732,15 @@ int main() {
   const auto stop_start = std::chrono::steady_clock::now();
   std::raise(SIGTERM);
   relay.join();
+#ifdef LARECOMP_RELAY_TESTING
+  g_test_slow_mods_release.store(true);
+#endif
   const auto stop_elapsed = std::chrono::steady_clock::now() - stop_start;
+#ifdef LARECOMP_RELAY_TESTING
+  check(relay_rc == 3, "stuck helper reports a distinct failure code");
+#else
   check(relay_rc == 0, "SIGTERM exits 0");
+#endif
   check(stop_elapsed < std::chrono::seconds(5), "stop with slow HTTP clients is bounded");
   check(g_downloads.load() == 0, "stuck mod download ends on stop");
   if (idle_client != INVALID_SOCKET) LARECOMP_CLOSESOCK(idle_client);
@@ -567,6 +752,7 @@ int main() {
     state_saved = static_cast<bool>(std::getline(in, line)) && line.rfind("next_vip ", 0) == 0;
   }
   check(state_saved, "SIGTERM saves relay_state.txt in the data directory");
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
 
   const std::string log = capture.Finish();
   check(log.find("version " + std::string(kServerVersion)) != std::string::npos,
@@ -588,6 +774,8 @@ int main() {
         "HTTP loop exception is logged");
   check(log.find("ERROR packet handling failed: peer boom") != std::string::npos,
         "peer creation exception is logged");
+  check(log.find("ERROR helpers did not stop within the shutdown deadline") != std::string::npos,
+        "stuck helper shutdown timeout is logged");
 #endif
   check(!admin_key.empty() && log.find(admin_key) == std::string::npos, "admin key never appears in the log");
   if (failures) std::fprintf(stderr, "relay log:\n%s\n", log.c_str());

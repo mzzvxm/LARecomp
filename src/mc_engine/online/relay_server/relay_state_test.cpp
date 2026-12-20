@@ -4,6 +4,7 @@
 #define main larecomp_relay_program_main
 #include "relay_server.cpp"
 #undef main
+#include "../test_log_capture.h"
 
 int main() {
   int failures = 0;
@@ -89,6 +90,13 @@ int main() {
     check(!b.TakeCopies(10, 1000, 7), "budget refuses more copies than tokens left");
     check(b.TakeCopies(10, 1000, 6), "budget charges exactly the remaining copies");
     check(!b.TakeCopies(10, 1000, 1), "budget is empty after copies are charged");
+    Bucket cap;
+    check(cap.TakeCopies(10, 1000, 25), "bucket holds one packet larger than its limit");
+    check(!cap.TakeCopies(10, 1000, 25), "bucket refuses a second oversized packet");
+    Bucket staged;
+    check(staged.TakeCopies(10, 1000, 1), "precharge takes the base token");
+    check(staged.TakeRemainingCopies(10, 1000, 30), "oversized remaining copies carry debt once");
+    check(!staged.TakeCopies(10, 1000, 1), "debt blocks the next packet");
   }
   {
     auto write_text = [](const fs::path& p, const std::string& text) {
@@ -186,6 +194,27 @@ int main() {
     check(LoadIdentity(true) && g_server_name.empty() && g_ident.id_grace_sec == 20,
           "empty server.toml is accepted at start");
 
+    const fs::path badcap = dir / "badcap";
+    write_text(badcap / "server.toml", "max_peers_per_ip = \"abc\"\n");
+    reset_config();
+    g_dir = badcap.string() + "/";
+    check(LoadIdentity(true) && g_ident.max_peers_per_ip == 128,
+          "non-numeric max_peers_per_ip keeps the default");
+
+    const fs::path badkey = dir / "badkey";
+    write_text(badkey / "server.toml", "identity_master_key = \"zzzz\"\n");
+    reset_config();
+    g_dir = badkey.string() + "/";
+    const fs::path badkey_log = dir / "badkey.log";
+    {
+      TestLogCapture capture(badkey_log);
+      check(!LoadIdentity(true), "malformed identity_master_key refuses start");
+      const std::string log = capture.Finish();
+      check(log.find("ERROR server.toml: identity_master_key must be 64 hex digits") != std::string::npos &&
+                log.find("refusing to start") != std::string::npos,
+            "malformed identity_master_key refusal names the reason");
+    }
+
     // Reload: wait for a settled file, keep omitted fields, reject broken ones.
     const fs::path rel = dir / "reload";
     const std::string key64(64, 'a');
@@ -215,11 +244,18 @@ int main() {
               g_ident.limit_peer_pps == 123 && g_ident.id_grace_sec == 7 &&
               g_ident.drain_max_sec == 30 && g_ident.id_enforce,
           "omitted fields keep their values on reload");
+    write_text(rel / "server.toml", "master = \"newmaster.example:31004\"\n");
+    check(LoadIdentity(false) && LoadIdentity(false), "master reload settles");
+    check(g_ident.master_host == "newmaster.example" && g_ident.master_port == 31004 &&
+              g_ident.id_master_host == "newmaster.example" && g_ident.id_master_port == 31004,
+          "identity master follows master when identity_master is absent");
     write_text(rel / "server.toml", "name = \"Cut\"\ndescription = \"Partial\"\n");
     check(LoadIdentity(false) && LoadIdentity(false), "truncated line-boundary reload settles");
     check(g_server_name == "Cut" && g_ident.description == "Partial" &&
               g_ident.region == "R" && g_ident.tags == "T" &&
-              g_ident.master_host == "master.example" && g_ident.public_http_port == 444 &&
+              g_ident.master_host == "newmaster.example" && g_ident.master_port == 31004 &&
+              g_ident.id_master_host == "newmaster.example" && g_ident.id_master_port == 31004 &&
+              g_ident.public_http_port == 444 &&
               g_ident.mods_dir == "modsA" && g_ident.id_enforce,
           "half-written line-boundary reload does not reset omitted fields");
     write_text(rel / "server.toml", "name = \"Bad");

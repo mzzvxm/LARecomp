@@ -163,6 +163,7 @@ void (*g_test_packet_hook)(uint8_t) = nullptr;
 void (*g_test_mods_hook)() = nullptr;
 void (*g_test_http_hook)() = nullptr;
 void (*g_test_peer_hook)() = nullptr;
+std::atomic<uint64_t> g_test_bcast_scans{0};
 #endif
 
 // The LAN discovery port: broadcasts on it reach every peer, and a unicast to
@@ -229,6 +230,24 @@ struct Bucket {
     last_ms = now;
     const double capacity = (std::max)(static_cast<double>(limit), static_cast<double>(copies));
     if (tokens > capacity) tokens = capacity;
+    if (tokens < static_cast<double>(copies)) return false;
+    tokens -= static_cast<double>(copies);
+    return true;
+  }
+
+  // Charge the copies left after a packet's single base token was taken
+  // before the recipient scan. A packet whose copy count is larger than the
+  // limit is allowed once and carries its excess as debt, so the sustained
+  // rate stays at `limit` copies a second.
+  bool TakeRemainingCopies(int limit, int64_t now, uint32_t copies) {
+    if (limit <= 0 || copies == 0) return true;
+    if (last_ms != 0 && now > last_ms) tokens += static_cast<double>(now - last_ms) * limit / 1000.0;
+    last_ms = now;
+    if (copies >= static_cast<uint32_t>(limit)) {
+      tokens -= static_cast<double>(copies);
+      return true;
+    }
+    if (tokens > limit) tokens = limit;
     if (tokens < static_cast<double>(copies)) return false;
     tokens -= static_cast<double>(copies);
     return true;
@@ -1084,7 +1103,9 @@ bool IconLooksValid(const std::vector<uint8_t>& d) {
   return w > 0 && h > 0 && w <= 512 && h <= 512;
 }
 
-bool LoadIdentity(bool log) {
+enum class ConfigStatus { kApplied, kDeferred, kError };
+
+ConfigStatus LoadConfig(bool log) {
   std::lock_guard<std::mutex> cfg_lock(g_config_mtx);
   const bool starting = !g_have_applied_config;
   const TomlFile tf = ReadTomlFile(g_dir + "server.toml");
@@ -1099,7 +1120,7 @@ bool LoadIdentity(bool log) {
     if (!g_have_last_seen_sig || !same_sig(sig, g_last_seen_sig)) {
       g_last_seen_sig = sig;
       g_have_last_seen_sig = true;
-      return true;  // wait for the file to stop changing before applying it
+      return ConfigStatus::kDeferred;  // wait for the file to stop changing before applying it
     }
     if (!tf.clean) error = tf.error.empty() ? "unterminated string" : tf.error;
   }
@@ -1219,9 +1240,16 @@ bool LoadIdentity(bool log) {
     limit_key("limit_unanswered_pps", id.limit_unanswered_pps);
     if (has("max_peers_per_ip")) {
       const std::string v = get("max_peers_per_ip");
-      const long raw = std::strtol(v.c_str(), nullptr, 10);
-      if (raw < 1 || raw > 4096) warn("max_peers_per_ip clamped to 1..4096");
-      id.max_peers_per_ip = static_cast<int>(atoi_clamp(v, 1, 4096));
+      const std::string text = TrimAscii(v);
+      char* end = nullptr;
+      const long raw = text.empty() ? 0 : std::strtol(text.c_str(), &end, 10);
+      const bool numeric = !text.empty() && end && end != text.c_str() && *end == '\0';
+      if (!numeric) {
+        warn("max_peers_per_ip is not a number; keeping the previous value");
+      } else {
+        if (raw < 1 || raw > 4096) warn("max_peers_per_ip clamped to 1..4096");
+        id.max_peers_per_ip = static_cast<int>((std::max)(1L, (std::min)(4096L, raw)));
+      }
     }
     if (has("drain_max_sec")) {
       const std::string v = get("drain_max_sec");
@@ -1273,7 +1301,7 @@ bool LoadIdentity(bool log) {
       if (host.size() > 63) host.clear();
       id.id_master_host = host;
       id.id_master_port = port;
-    } else if (starting) {
+    } else if (starting || has("master")) {
       id.id_master_host = id.master_host;
       id.id_master_port = id.master_port;
       if (id.id_master_host.size() > 63) id.id_master_host.clear();
@@ -1341,11 +1369,14 @@ bool LoadIdentity(bool log) {
 
   if (!error.empty()) {
     if (log || error != g_last_config_error) {
-      LogInfo("ERROR server.toml: %s%s\n", error.c_str(),
-              g_have_applied_config ? " (keeping last good settings)" : "");
+      if (log && !g_have_applied_config)
+        LogInfo("ERROR server.toml: %s; refusing to start\n", error.c_str());
+      else
+        LogInfo("ERROR server.toml: %s%s\n", error.c_str(),
+                g_have_applied_config ? " (keeping last good settings)" : "");
       g_last_config_error = error;
     }
-    return false;
+    return ConfigStatus::kError;
   }
   g_last_config_error.clear();
 
@@ -1419,19 +1450,21 @@ bool LoadIdentity(bool log) {
       LogInfo("nick check: off (no identity_master_key in server.toml)\n");
     }
   }
-  return true;
+  return ConfigStatus::kApplied;
 }
+
+bool LoadIdentity(bool log) { return LoadConfig(log) != ConfigStatus::kError; }
 
 bool SaveName(const std::string& raw) {
   static std::mutex save_mutex;
   std::lock_guard<std::mutex> save_lock(save_mutex);
-  if (!LoadIdentity(false)) return false;
+  if (LoadConfig(false) != ConfigStatus::kApplied) return false;
   const std::string name = CleanName(raw);
   FILE* f = std::fopen((g_dir + "relay_name.txt").c_str(), "wb");
   if (!f) return false;
   std::fprintf(f, "%s\n", name.c_str());
   std::fclose(f);
-  return LoadIdentity(false);
+  return LoadConfig(false) == ConfigStatus::kApplied;
 }
 
 // %XX and '+' decoding for the name parameter. In a URL path '+' is a plain
@@ -3009,20 +3042,30 @@ int main(int argc, char** argv) {
     p.room = p.virtual_ip;
     auto inserted = peers.emplace(sid, p);
     if (!inserted.second) return &inserted.first->second;
+    bool vip_added = false, addr_added = false, ip_added = false;
     try {
 #ifdef LARECOMP_RELAY_TESTING
       if (g_test_peer_hook) g_test_peer_hook();
 #endif
       vip_to_sid[p.virtual_ip] = sid;
+      vip_added = true;
       addr_to_sid[akey] = sid;
+      addr_added = true;
       ++peers_by_ip[src.sin_addr.s_addr];
+      ip_added = true;
     } catch (...) {
-      auto v = vip_to_sid.find(p.virtual_ip);
-      if (v != vip_to_sid.end() && v->second == sid) vip_to_sid.erase(v);
-      auto a = addr_to_sid.find(akey);
-      if (a != addr_to_sid.end() && a->second == sid) addr_to_sid.erase(a);
-      auto ipc = peers_by_ip.find(src.sin_addr.s_addr);
-      if (ipc != peers_by_ip.end() && --ipc->second <= 0) peers_by_ip.erase(ipc);
+      if (ip_added) {
+        auto ipc = peers_by_ip.find(src.sin_addr.s_addr);
+        if (ipc != peers_by_ip.end() && --ipc->second <= 0) peers_by_ip.erase(ipc);
+      }
+      if (addr_added) {
+        auto a = addr_to_sid.find(akey);
+        if (a != addr_to_sid.end() && a->second == sid) addr_to_sid.erase(a);
+      }
+      if (vip_added) {
+        auto v = vip_to_sid.find(p.virtual_ip);
+        if (v != vip_to_sid.end() && v->second == sid) vip_to_sid.erase(v);
+      }
       peers.erase(inserted.first);
       throw;
     }
@@ -3954,9 +3997,10 @@ int main(int argc, char** argv) {
             // out to everyone; unicasts to a peer that never answered the
             // sender are what a flood of one player looks like.
             const bool discovery = rm->src_port == kDiscoveryPort;
+            const bool broadcast = rm->addr == 0;
             Peer* dstp = nullptr;
             bool answered = false;
-            if (rm->addr != 0) {
+            if (!broadcast) {
               auto vit = vip_to_sid.find(rm->addr);
               auto pit = vit == vip_to_sid.end() ? peers.end() : peers.find(vit->second);
               if (pit != peers.end()) {
@@ -3966,62 +4010,72 @@ int main(int argc, char** argv) {
                 answered = ds != dir_seen.end() && now - ds->second <= kLinkTtlMs;
               }
             }
-            // Broadcast recipients are gathered once: they set the copy count
-            // charged to the sender's budget and are used to deliver below.
-            broadcast_targets.clear();
-            if (rm->addr == 0) {
-              const bool global = discovery;
-              const uint32_t room = sender.room;
-              for (auto& [sid, pr] : peers) {
-                if (sid == sender.sid) continue;
-                if (!global && pr.room != room) {
-                  auto r = lan_reach.find(LinkKey(sender.virtual_ip, pr.virtual_ip));
-                  if (r == lan_reach.end() || now >= r->second) {
-                    auto b = bcast_reach.find((static_cast<uint64_t>(sender.virtual_ip) << 32) |
-                                              pr.virtual_ip);
-                    if (b == bcast_reach.end() || now >= b->second) continue;
-                  }
-                }
-                broadcast_targets.push_back(&pr);
-              }
+            bool cls[kClassCount] = {true, broadcast && discovery,
+                                     dstp && !discovery && !answered};
+            const int64_t sec = now / 1000;
+            if (sender.win_sec != sec) {
+              sender.win_sec = sec;
+              for (auto& w : sender.win_pkts) w = 0;
             }
-            {
-              bool cls[kClassCount] = {true, rm->addr == 0 && discovery,
-                                       dstp && !discovery && !answered};
-              const int64_t sec = now / 1000;
-              if (sender.win_sec != sec) {
-                sender.win_sec = sec;
-                for (auto& w : sender.win_pkts) w = 0;
-              }
-              int over = -1;
-              const uint32_t copies = rm->addr == 0
-                                          ? static_cast<uint32_t>(
-                                                broadcast_targets.empty() ? 1 : broadcast_targets.size())
-                                          : 1u;
+            for (int c = 0; c < kClassCount; ++c) {
+              if (!cls[c]) continue;
+              if (++sender.win_pkts[c] > sender.peak_pkts[c]) sender.peak_pkts[c] = sender.win_pkts[c];
+            }
+            int over = -1;
+            if (!broadcast) {
               for (int c = 0; c < kClassCount; ++c) {
                 if (!cls[c]) continue;
-                if (++sender.win_pkts[c] > sender.peak_pkts[c]) sender.peak_pkts[c] = sender.win_pkts[c];
-                // Discovery is limited per search packet; the other classes are
-                // limited per delivered copy.
-                const uint32_t charge = c == kClassDiscovery ? 1u : copies;
-                if (over < 0 && !sender.budget[c].TakeCopies(lim_class[c], now, charge)) over = c;
+                if (over < 0 && !sender.budget[c].TakeCopies(lim_class[c], now, 1)) over = c;
               }
-              if (over >= 0) {
-                ++drops_rate;
-                ++sender.over_budget[over];
-                if (now - sender.last_budget_log_ms >= kBudgetLogMs) {
-                  sender.last_budget_log_ms = now;
-                  static const char* const kWhich[kClassCount] = {"peer", "discovery", "unanswered"};
-                  for (int c = 0; c < kClassCount; ++c) {
-                    if (!sender.over_budget[c]) continue;
-                    LogInfo("peer %s gt=\"%s\" over its %s budget: %llu packets dropped\n",
-                            VipStr(sender.virtual_ip).c_str(), Safe(sender.info.gamertag).c_str(),
-                            kWhich[c], static_cast<unsigned long long>(sender.over_budget[c]));
-                    sender.over_budget[c] = 0;
+            } else {
+              // Charge the packet before scanning peers: a flooder over budget
+              // costs one bucket check, not a full peer-list walk. Discovery
+              // is limited per packet; the rest is charged per delivered copy.
+              if (!sender.budget[kClassAll].TakeCopies(lim_class[kClassAll], now, 1)) over = kClassAll;
+              if (over < 0 && cls[kClassDiscovery] &&
+                  !sender.budget[kClassDiscovery].TakeCopies(lim_class[kClassDiscovery], now, 1))
+                over = kClassDiscovery;
+              if (over < 0) {
+                broadcast_targets.clear();
+                const bool global = discovery;
+                const uint32_t room = sender.room;
+                for (auto& [sid, pr] : peers) {
+#ifdef LARECOMP_RELAY_TESTING
+                  g_test_bcast_scans.fetch_add(1, std::memory_order_relaxed);
+#endif
+                  if (sid == sender.sid) continue;
+                  if (!global && pr.room != room) {
+                    auto r = lan_reach.find(LinkKey(sender.virtual_ip, pr.virtual_ip));
+                    if (r == lan_reach.end() || now >= r->second) {
+                      auto b = bcast_reach.find((static_cast<uint64_t>(sender.virtual_ip) << 32) |
+                                                pr.virtual_ip);
+                      if (b == bcast_reach.end() || now >= b->second) continue;
+                    }
                   }
+                  broadcast_targets.push_back(&pr);
                 }
-                break;
+                const uint32_t copies =
+                    static_cast<uint32_t>(broadcast_targets.empty() ? 1 : broadcast_targets.size());
+                if (copies > 1 &&
+                    !sender.budget[kClassAll].TakeRemainingCopies(lim_class[kClassAll], now, copies - 1))
+                  over = kClassAll;
               }
+            }
+            if (over >= 0) {
+              ++drops_rate;
+              ++sender.over_budget[over];
+              if (now - sender.last_budget_log_ms >= kBudgetLogMs) {
+                sender.last_budget_log_ms = now;
+                static const char* const kWhich[kClassCount] = {"peer", "discovery", "unanswered"};
+                for (int c = 0; c < kClassCount; ++c) {
+                  if (!sender.over_budget[c]) continue;
+                  LogInfo("peer %s gt=\"%s\" over its %s budget: %llu packets dropped\n",
+                          VipStr(sender.virtual_ip).c_str(), Safe(sender.info.gamertag).c_str(),
+                          kWhich[c], static_cast<unsigned long long>(sender.over_budget[c]));
+                  sender.over_budget[c] = 0;
+                }
+              }
+              break;
             }
             // Build the deliver packet on the stack (no per-packet heap alloc),
             // tagged with the SENDER's virtual ip.
@@ -4443,6 +4497,15 @@ int main(int argc, char** argv) {
 #endif
     return 0;
   }
+#ifdef LARECOMP_RELAY_TESTING
+  LogInfo("ERROR helpers did not stop within the shutdown deadline\n");
+  if (mods_thread.joinable()) mods_thread.detach();
+  if (announce_thread.joinable()) announce_thread.detach();
+  if (http_thread.joinable()) http_thread.detach();
+  LARECOMP_CLOSESOCK(sock);
+  return 3;
+#else
   std::fflush(nullptr);
   std::_Exit(0);
+#endif
 }
