@@ -790,6 +790,36 @@ int main() {
     fs::remove_all(allow_dir);
   }
 
+#if defined(__APPLE__)
+  for (const char* name : {
+           "bound the sockets the server will inherit",
+           "occupied a different port for the bind-fallback check",
+           "installed inherited sockets at descriptors 3 and 4",
+           "master serves on the passed listening socket instead of binding --port",
+           "master is still running while serving the inherited socket",
+           "socket-activated master exits on SIGTERM",
+           "socket-activated master exits 0 on SIGTERM",
+           "socket-activated master logs that its sockets were inherited",
+           "socket-activated master uses --data-dir",
+           "created a UDP socket for the activation check",
+           "installed IPv6 and UDP fds",
+           "master refuses an inherited IPv6 socket with exit 1",
+           "socket activation unsets LISTEN_PID, LISTEN_FDS and LISTEN_FDNAMES",
+           "bound a non-listening TCP socket and a UDP socket",
+           "installed the non-listening and UDP sockets",
+           "master refuses a non-listening inherited TCP socket with exit 1",
+           "socket activation clears the environment after a non-listening refusal",
+           "created extra listeners for the activation check",
+           "installed three inherited sockets",
+           "master refuses an unexpected extra inherited socket with exit 1",
+           "socket activation clears the environment after an extra-socket refusal",
+           "created a listener for the LISTEN_PID mismatch check",
+           "installed the ignored inherited socket",
+           "a LISTEN_PID mismatch ignores inherited sockets, binds --port and clears the env",
+           "bind-fallback master exits on SIGTERM",
+           "bind-fallback master exits 0 on SIGTERM"})
+    std::printf("SKIP: %s: systemd socket activation exists only on Linux where the servers run\n", name);
+#else
   // Systemd socket activation: use the passed TCP and UDP sockets instead of binding.
   ResetMaster();
   const BoundPair activated = BindLoopbackTcpUdpPair(16);
@@ -1007,6 +1037,7 @@ int main() {
       CloseSock(inherited_listener);
     }
   }
+#endif
 
   {
     char bad_flag[] = "--registrations-per-day";

@@ -981,6 +981,34 @@ int main() {
     }
   }
 
+#if defined(__APPLE__)
+  for (const char* name : {
+           "bound the listening socket the server will inherit",
+           "occupied a different port for the bind-fallback check",
+           "installed inherited socket at descriptor 3",
+           "Rate My Ride serves on the passed listening socket instead of binding --port",
+           "Rate My Ride is still running while serving the inherited socket",
+           "socket-activated Rate My Ride exits on SIGTERM",
+           "socket-activated Rate My Ride exits 0 on SIGTERM",
+           "socket-activated Rate My Ride logs that its socket was inherited",
+           "socket-activated Rate My Ride uses --data-dir",
+           "installed the IPv6 listener at descriptor 3",
+           "Rate My Ride refuses an inherited IPv6 socket with exit 1",
+           "socket activation clears its environment variables",
+           "bound a TCP socket without listening",
+           "installed the non-listening socket",
+           "Rate My Ride refuses a non-listening inherited TCP socket with exit 1",
+           "socket activation clears the environment after a non-listening refusal",
+           "created two listeners for the extra-fd check",
+           "installed two inherited TCP sockets",
+           "Rate My Ride refuses an unexpected extra inherited socket with exit 1",
+           "socket activation clears the environment after an extra-socket refusal",
+           "created a listener for the Rate My Ride LISTEN_PID mismatch check",
+           "installed the ignored Rate My Ride listener",
+           "a LISTEN_PID mismatch ignores the inherited socket, binds --port and clears the env",
+           "the LISTEN_PID mismatch server exits 0 on SIGTERM"})
+    std::printf("SKIP: %s: systemd socket activation exists only on Linux where the servers run\n", name);
+#else
   // Systemd socket activation: use the passed listening socket instead of binding.
   g_stop = false;
   const BoundListener activated = BindLoopbackTcpListener(16);
@@ -1168,6 +1196,7 @@ int main() {
       CloseSock(inherited_listener);
     }
   }
+#endif
 
   fs::remove_all(root);
   state->finished = true;

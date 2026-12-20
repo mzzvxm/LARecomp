@@ -328,9 +328,13 @@ int main() {
       LARECOMP_CLOSESOCK(sender);
     }
     const auto elapsed = http::Clock::now() - start;
-    check(ok && stalled != INVALID_SOCKET && sender != INVALID_SOCKET &&
-              elapsed >= std::chrono::milliseconds(250) && elapsed < std::chrono::seconds(2),
-          "a stalled download ends after its idle interval");
+    const bool stalled_ok = ok && stalled != INVALID_SOCKET && sender != INVALID_SOCKET &&
+                            elapsed >= std::chrono::milliseconds(250) && elapsed < std::chrono::seconds(2);
+    if (!stalled_ok) {
+      std::fprintf(stderr, "FAIL: a stalled download ends after its idle interval (elapsed %lld ms)\n",
+                   static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count()));
+      ++failures;
+    }
     if (stalled != INVALID_SOCKET) LARECOMP_CLOSESOCK(stalled);
   }
   fs::remove_all(dir);
