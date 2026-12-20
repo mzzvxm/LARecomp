@@ -16,6 +16,9 @@
 #include <system_error>
 #ifdef LARECOMP_RMR_SQLITE
 #include <memory>
+#ifdef LARECOMP_SQLITE_TEST
+#include <thread>
+#endif
 #endif
 
 namespace rmr {
@@ -162,6 +165,30 @@ bool SetMeta(larecomp::online::SqliteDb& db, const char* key, int64_t value, std
     if (error && error->empty()) *error = db.LastError();
     return false;
   }
+  return true;
+}
+
+bool SetMetaText(larecomp::online::SqliteDb& db, const std::string& key, const std::string& value,
+                 std::string* error) {
+  larecomp::online::SqliteStatement s;
+  if (!db.Prepare(s, "INSERT INTO meta(key, value) VALUES (?, ?);", error) ||
+      !s.BindText(1, key) || !s.BindText(2, value) || !s.StepDone(error)) {
+    if (error && error->empty()) *error = db.LastError();
+    return false;
+  }
+  return true;
+}
+
+// Reads a legacy metadata value; returns false when absent or on query error.
+bool GetMetaText(larecomp::online::SqliteDb& db, const std::string& key, std::string* out) {
+  larecomp::online::SqliteStatement s;
+  bool ok = false;
+  std::string detail;
+  if (!db.Prepare(s, "SELECT value FROM meta WHERE key = ?;", &detail) ||
+      !s.BindText(1, key) || !s.Step(&ok, &detail) || !ok) return false;
+  const auto type = s.IsNull(0);
+  if (type) return false;
+  *out = s.ColumnText(0);
   return true;
 }
 
@@ -569,10 +596,13 @@ bool Store::SaveNow() {
 #ifdef LARECOMP_RMR_SQLITE
   if (!db_) return false;
   std::string error;
-  if (!db_->Flush(&error)) {
+  std::string warning;
+  if (!db_->Flush(&error, &warning)) {
     std::fprintf(stderr, "Rate My Ride: cannot save SQLite database: %s\n", error.c_str());
     return false;
   }
+  if (!warning.empty())
+    std::fprintf(stderr, "Rate My Ride: SQLite checkpoint skipped at shutdown: %s\n", warning.c_str());
   return true;
 #else
   return Save();
@@ -661,47 +691,58 @@ bool Store::Load(std::string* error) {
 
 bool Store::SaveNew(const Record& r) {
 #ifdef LARECOMP_RMR_SQLITE
-  if (!db_) return false;
+  save_error_.clear();
+  if (!db_) { save_error_ = "database is not open"; return false; }
   std::string error;
-  if (!db_->Begin(&error)) return false;
+  if (!db_->Begin(&error)) { save_error_ = error; return false; }
   if (!SetMeta(*db_, "next_record", next_record_, &error) ||
       !SetMeta(*db_, "next_file", next_file_, &error) ||
       !InsertRide(*db_, r, &error) || !InsertRideFiles(*db_, r, &error)) {
     db_->Rollback();
+    save_error_ = error.empty() ? "SQLite write failed" : error;
     return false;
   }
-  return db_->Commit(&error);
+  if (!db_->Commit(&error)) { save_error_ = error.empty() ? "SQLite commit failed" : error; return false; }
+  return true;
 #else
   (void)r;
-  return Save();
+  if (!Save()) { save_error_ = "cannot write rmr.db"; return false; }
+  save_error_.clear();
+  return true;
 #endif
 }
 
 bool Store::SaveOverwrite(const Record& r) {
 #ifdef LARECOMP_RMR_SQLITE
-  if (!db_) return false;
+  save_error_.clear();
+  if (!db_) { save_error_ = "database is not open"; return false; }
   std::string error;
-  if (!db_->Begin(&error)) return false;
+  if (!db_->Begin(&error)) { save_error_ = error; return false; }
   larecomp::online::SqliteStatement clear_ratings;
   if (!SetMeta(*db_, "next_file", next_file_, &error) ||
       !InsertRide(*db_, r, &error) || !InsertRideFiles(*db_, r, &error) ||
       !db_->Prepare(clear_ratings, "DELETE FROM ratings WHERE record_id = ?;", &error) ||
       !clear_ratings.BindInt(1, r.id) || !clear_ratings.StepDone(&error)) {
     db_->Rollback();
+    save_error_ = error.empty() ? "SQLite write failed" : error;
     return false;
   }
-  return db_->Commit(&error);
+  if (!db_->Commit(&error)) { save_error_ = error.empty() ? "SQLite commit failed" : error; return false; }
+  return true;
 #else
   (void)r;
-  return Save();
+  if (!Save()) { save_error_ = "cannot write rmr.db"; return false; }
+  save_error_.clear();
+  return true;
 #endif
 }
 
 bool Store::SaveRating(const Record& r, uint64_t rater, uint8_t value) {
 #ifdef LARECOMP_RMR_SQLITE
-  if (!db_) return false;
+  save_error_.clear();
+  if (!db_) { save_error_ = "database is not open"; return false; }
   std::string error;
-  if (!db_->Begin(&error)) return false;
+  if (!db_->Begin(&error)) { save_error_ = error; return false; }
   larecomp::online::SqliteStatement upsert;
   larecomp::online::SqliteStatement update;
   if (!db_->Prepare(upsert,
@@ -713,39 +754,150 @@ bool Store::SaveRating(const Record& r, uint64_t rater, uint8_t value) {
       !update.BindInt(1, r.num_ratings) || !update.BindDouble(2, r.average) ||
       !update.BindInt(3, r.id) || !update.StepDone(&error)) {
     db_->Rollback();
+    save_error_ = error.empty() ? "SQLite write failed" : error;
     return false;
   }
-  return db_->Commit(&error);
+  if (!db_->Commit(&error)) { save_error_ = error.empty() ? "SQLite commit failed" : error; return false; }
+  return true;
 #else
   (void)r; (void)rater; (void)value;
-  return Save();
+  if (!Save()) { save_error_ = "cannot write rmr.db"; return false; }
+  save_error_.clear();
+  return true;
 #endif
 }
 
 bool Store::SaveUserData(const Record& r) {
 #ifdef LARECOMP_RMR_SQLITE
-  if (!db_) return false;
+  save_error_.clear();
+  if (!db_) { save_error_ = "database is not open"; return false; }
   std::string error;
-  if (!db_->Begin(&error)) return false;
+  if (!db_->Begin(&error)) { save_error_ = error; return false; }
   larecomp::online::SqliteStatement update;
   if (!db_->Prepare(update, "UPDATE records SET userdata = ?, updated = ? WHERE id = ?;", &error) ||
       !update.BindBlob(1, r.userdata.data(), r.userdata.size()) ||
       !update.BindInt(2, r.updated) || !update.BindInt(3, r.id) ||
       !update.StepDone(&error)) {
     db_->Rollback();
+    save_error_ = error.empty() ? "SQLite write failed" : error;
     return false;
   }
-  return db_->Commit(&error);
+  if (!db_->Commit(&error)) { save_error_ = error.empty() ? "SQLite commit failed" : error; return false; }
+  return true;
 #else
   (void)r;
-  return Save();
+  if (!Save()) { save_error_ = "cannot write rmr.db"; return false; }
+  save_error_.clear();
+  return true;
 #endif
 }
 
 #ifdef LARECOMP_RMR_SQLITE
+bool LoadState(larecomp::online::SqliteDb& db, std::vector<Record>& records,
+               std::map<uint32_t, std::map<uint64_t, uint8_t>>& ratings,
+               uint32_t* next_record, uint32_t* next_file, std::string* error) {
+  records.clear();
+  ratings.clear();
+  *next_record = *next_file = 1;
+  std::string detail;
+  auto read_meta = [&](const char* key, uint32_t* out) -> bool {
+    larecomp::online::SqliteStatement s;
+    bool ok = false;
+    if (!db.Prepare(s, "SELECT value FROM meta WHERE key = ?;", &detail) ||
+        !s.BindText(1, key) || !s.Step(&ok, &detail) || !ok) {
+      if (error) *error = "cannot read meta " + std::string(key) + ": " + detail;
+      return false;
+    }
+    *out = static_cast<uint32_t>(s.ColumnInt(0));
+    return true;
+  };
+  if (!read_meta("next_record", next_record) || !read_meta("next_file", next_file)) return false;
+  {
+    larecomp::online::SqliteStatement s;
+    bool ok = false;
+    if (!db.Prepare(s,
+        "SELECT id, owner, gamertag, content, userdata, created, updated, num_ratings, average"
+        " FROM records ORDER BY id;", &detail)) {
+      if (error) *error = "cannot read rides: " + detail;
+      return false;
+    }
+    for (;;) {
+      if (!s.Step(&ok, &detail)) {
+        if (error) *error = "cannot read rides: " + detail;
+        return false;
+      }
+      if (!ok) break;
+      Record r;
+      r.id = static_cast<uint32_t>(s.ColumnInt(0));
+      r.owner = s.ColumnU64(1);
+      r.gamertag = s.ColumnText(2);
+      r.content = static_cast<uint8_t>(s.ColumnInt(3));
+      r.userdata = s.ColumnBlob(4);
+      r.created = s.ColumnInt(5);
+      r.updated = s.ColumnInt(6);
+      r.num_ratings = static_cast<uint32_t>(s.ColumnInt(7));
+      r.average = static_cast<float>(s.ColumnDouble(8));
+      larecomp::online::SqliteStatement files;
+      bool fok = false;
+      if (!db.Prepare(files,
+          "SELECT slot, file_id, file_size FROM ride_files WHERE record_id = ? ORDER BY slot;",
+          &detail) || !files.BindInt(1, r.id)) {
+        if (error) *error = "cannot read ride files: " + detail;
+        return false;
+      }
+      for (;;) {
+        if (!files.Step(&fok, &detail)) {
+          if (error) *error = "cannot read ride files: " + detail;
+          return false;
+        }
+        if (!fok) break;
+        const int slot = static_cast<int>(files.ColumnInt(0));
+        if (slot < 0 || slot >= static_cast<int>(kMaxFiles)) {
+          if (error) *error = "invalid ride file slot";
+          return false;
+        }
+        r.file_ids[static_cast<size_t>(slot)] = static_cast<uint32_t>(files.ColumnInt(1));
+        r.file_sizes[static_cast<size_t>(slot)] = static_cast<uint32_t>(files.ColumnInt(2));
+        if (static_cast<uint32_t>(slot) + 1 > r.file_count) r.file_count = static_cast<uint32_t>(slot) + 1;
+      }
+      records.push_back(std::move(r));
+    }
+  }
+  {
+    larecomp::online::SqliteStatement s;
+    bool ok = false;
+    if (!db.Prepare(s, "SELECT record_id, rater, value FROM ratings;", &detail)) {
+      if (error) *error = "cannot read ratings: " + detail;
+      return false;
+    }
+    for (;;) {
+      if (!s.Step(&ok, &detail)) {
+        if (error) *error = "cannot read ratings: " + detail;
+        return false;
+      }
+      if (!ok) break;
+      const uint32_t id = static_cast<uint32_t>(s.ColumnInt(0));
+      ratings[id][s.ColumnU64(1)] = static_cast<uint8_t>(s.ColumnInt(2));
+    }
+  }
+  return true;
+}
+
+bool SameRide(const Record& a, const Record& b) {
+  if (a.id != b.id || a.owner != b.owner || a.gamertag != b.gamertag ||
+      a.content != b.content || a.userdata != b.userdata || a.created != b.created ||
+      a.updated != b.updated || a.num_ratings != b.num_ratings || a.average != b.average ||
+      a.file_count != b.file_count) return false;
+  for (uint32_t i = 0; i < a.file_count && i < kMaxFiles; ++i)
+    if (a.file_ids[i] != b.file_ids[i] || a.file_sizes[i] != b.file_sizes[i]) return false;
+  return true;
+}
+
 bool Store::CreateSqliteFile(const fs::path& path, const std::vector<Record>& records,
                              const std::map<uint32_t, Ratings>& ratings, uint32_t next_record,
-                             uint32_t next_file, std::string* error) {
+                             uint32_t next_file,
+                             const std::map<std::string, std::string>& legacy_meta,
+                             std::string* error) {
   const fs::path temp = path.string() + ".tmp";
   std::error_code ec;
   fs::remove(temp, ec);
@@ -765,6 +917,8 @@ bool Store::CreateSqliteFile(const fs::path& path, const std::vector<Record>& re
     if (!db.Begin(&detail)) return fail("cannot begin import: " + detail);
     bool ok = SetMeta(db, "next_record", next_record, &detail) &&
               SetMeta(db, "next_file", next_file, &detail);
+    for (const auto& [key, value] : legacy_meta)
+      if (ok) ok = SetMetaText(db, key, value, &detail);
     for (size_t i = 0; ok && i < records.size(); ++i) ok = InsertRide(db, records[i], &detail);
     for (size_t i = 0; ok && i < records.size(); ++i) ok = InsertRideFiles(db, records[i], &detail);
     if (ok) ok = InsertRatings(db, ratings, &detail);
@@ -774,6 +928,12 @@ bool Store::CreateSqliteFile(const fs::path& path, const std::vector<Record>& re
     }
     if (!db.Commit(&detail)) return fail("cannot commit import: " + detail);
 
+#ifdef LARECOMP_SQLITE_TEST
+    if (TestCorruptImportVerify()) {
+      std::string ignored;
+      db.Exec("UPDATE records SET gamertag = gamertag || '-corrupt';", &ignored);
+    }
+#endif
     auto count = [&](const char* sql, int64_t* out) {
       larecomp::online::SqliteStatement s;
       if (!db.Prepare(s, sql, &detail) || !s.Step(&ok, &detail) || !ok) return false;
@@ -822,8 +982,33 @@ bool Store::CreateSqliteFile(const fs::path& path, const std::vector<Record>& re
       }
     }
     if (got_ids != wanted_ids) return fail("import verification id set mismatch");
+
+    // Field-by-field reload verification before the temporary file is renamed.
+    std::vector<Record> loaded;
+    std::map<uint32_t, Ratings> loaded_ratings;
+    uint32_t loaded_next_record = 0, loaded_next_file = 0;
+    if (!LoadState(db, loaded, loaded_ratings, &loaded_next_record, &loaded_next_file, &detail))
+      return fail("import verification reload failed: " + detail);
+    auto without_empty = [](const std::map<uint32_t, Ratings>& source) {
+      std::map<uint32_t, Ratings> out;
+      for (const auto& [id, raters] : source)
+        if (!raters.empty()) out[id] = raters;
+      return out;
+    };
+    if (loaded_next_record != next_record || loaded_next_file != next_file ||
+        loaded.size() != records.size() || without_empty(loaded_ratings) != without_empty(ratings))
+      return fail("import verification reload count mismatch");
+    std::map<uint32_t, const Record*> wanted_records;
+    for (const auto& r : records) wanted_records[r.id] = &r;
+    for (const auto& loaded_record : loaded) {
+      const auto it = wanted_records.find(loaded_record.id);
+      if (it == wanted_records.end() || !SameRide(*it->second, loaded_record))
+        return fail("import verification record fields mismatch");
+    }
     db.Close();
   }
+  RemoveSqliteSidecars(path);
+  RemoveSqliteSidecars(temp);
   if (!larecomp::online::durable_detail::Replace(temp, path)) {
     return fail("cannot move import into " + path.string());
   }
@@ -834,7 +1019,9 @@ bool Store::CreateSqliteFile(const fs::path& path, const std::vector<Record>& re
   return true;
 }
 
-bool Store::ImportLegacy(const fs::path& source, std::string* error) {
+bool Store::ImportLegacy(const fs::path& source,
+                         const std::map<std::string, std::string>& legacy_meta,
+                         std::string* error) {
   std::vector<uint8_t> bytes;
   if (!ReadAll(source, bytes)) {
     if (error) *error = "cannot read " + source.string();
@@ -856,19 +1043,54 @@ bool Store::ImportLegacy(const fs::path& source, std::string* error) {
   for (uint32_t i = 0; ok && i < nrated; ++i) {
     uint32_t id = 0, n = 0;
     ok = rd.U32(id) && rd.U32(n);
-    Ratings& raters = ratings[id];
     for (uint32_t j = 0; ok && j < n; ++j) {
       uint64_t rater = 0;
       uint8_t value = 0;
       ok = rd.U64(rater) && rd.U8(value);
-      if (ok) raters[rater] = value;
+      if (ok) ratings[id][rater] = value;
     }
   }
   if (!ok || !rd.AtEnd()) {
     if (error) *error = "invalid legacy ride database";
     return false;
   }
-  return CreateSqliteFile(dir_ / "rmr.sqlite3", records, ratings, next_record, next_file, error);
+  return CreateSqliteFile(dir_ / "rmr.sqlite3", records, ratings, next_record, next_file,
+                          legacy_meta, error);
+}
+
+bool Store::CheckLegacyUnchanged(std::string* error) {
+  struct LegacyCheck {
+    const char* name;
+    const char* key;
+  };
+  static constexpr LegacyCheck kFiles[] = {
+      {"rmr.db", "rmr_db"},
+      {"rmr.db.bak", "rmr_db_bak"},
+  };
+  for (const auto& check : kFiles) {
+    const fs::path path = dir_ / check.name;
+    std::error_code ec;
+    const bool exists = fs::exists(path, ec);
+    if (ec) { if (error) *error = "cannot inspect " + path.string() + ": " + ec.message(); return false; }
+    if (!exists) continue;
+    std::vector<uint8_t> bytes;
+    std::string expected_size, expected_hash;
+    const std::string prefix = std::string("legacy_") + check.key;
+    const bool have_meta = ReadAll(path, bytes) &&
+        GetMetaText(*db_, prefix + "_size", &expected_size) &&
+        GetMetaText(*db_, prefix + "_sha256", &expected_hash);
+    const bool same = have_meta && expected_size == std::to_string(bytes.size()) &&
+        expected_hash == larecomp::online::Sha256Hex(bytes.data(), bytes.size());
+    if (!same) {
+      if (error) {
+        *error = std::string("legacy ") + check.name +
+                 " differs from what rmr.sqlite3 was imported from; move rmr.sqlite3 aside to "
+                 "import again, or move rmr.db aside to keep the SQLite data";
+      }
+      return false;
+    }
+  }
+  return true;
 }
 
 bool Store::OpenSqlite(std::string* error, bool* imported) {
@@ -888,23 +1110,43 @@ bool Store::OpenSqlite(std::string* error, bool* imported) {
     const bool backup_exists = fs::exists(backup, ec);
     if (ec) { if (error) *error = "cannot inspect " + backup.string(); return false; }
     if (legacy_exists || backup_exists) {
-      std::string first_error;
-      bool ok = legacy_exists && ImportLegacy(legacy, &first_error);
+      std::map<std::string, std::string> legacy_meta;
+      auto add_meta = [&](const char* key, const fs::path& file) -> bool {
+        std::vector<uint8_t> bytes;
+        if (!ReadAll(file, bytes)) return false;
+        legacy_meta[std::string("legacy_") + key + "_size"] = std::to_string(bytes.size());
+        legacy_meta[std::string("legacy_") + key + "_sha256"] =
+            larecomp::online::Sha256Hex(bytes.data(), bytes.size());
+        return true;
+      };
+      if ((legacy_exists && !add_meta("rmr_db", legacy)) ||
+          (backup_exists && !add_meta("rmr_db_bak", backup))) {
+        if (error) *error = "cannot read legacy rmr.db files for import hashing";
+        return false;
+      }
+      std::string first_error, second_error;
+      bool ok = false;
+      if (legacy_exists) ok = ImportLegacy(legacy, legacy_meta, &first_error);
       if (!ok && backup_exists) {
-        std::string second_error;
-        ok = ImportLegacy(backup, &second_error);
-        if (!ok) {
-          if (error) *error = "cannot import " + legacy.string() + " (" + first_error +
-                              ") or " + backup.string() + " (" + second_error + ")";
-          return false;
+        ok = ImportLegacy(backup, legacy_meta, &second_error);
+        if (ok) first_error.clear();
+      }
+      if (!ok) {
+        std::string message = "cannot import ";
+        if (legacy_exists && backup_exists) {
+          message += legacy.string() + " (" + first_error + ") or " + backup.string() +
+                     " (" + second_error + ")";
+        } else if (backup_exists) {
+          message += backup.string() + ": " + (second_error.empty() ? first_error : second_error);
+        } else {
+          message += legacy.string() + ": " + first_error;
         }
-      } else if (!ok) {
-        if (error) *error = "cannot import " + legacy.string() + ": " + first_error;
+        if (error) *error = message;
         return false;
       }
       if (imported) *imported = true;
     } else {
-      if (!CreateSqliteFile(db_path, {}, {}, 1, 1, error)) return false;
+      if (!CreateSqliteFile(db_path, {}, {}, 1, 1, {}, error)) return false;
     }
   }
   delete db_;
@@ -919,94 +1161,23 @@ bool Store::OpenSqlite(std::string* error, bool* imported) {
     db_ = nullptr;
     return false;
   }
+  if (!CheckLegacyUnchanged(error)) {
+    delete db_;
+    db_ = nullptr;
+    return false;
+  }
   return true;
 }
 
 bool Store::LoadSqlite(std::string* error) {
-  records_.clear();
-  ratings_.clear();
-  next_record_ = next_file_ = 1;
-  std::string detail;
-  auto read_meta = [&](const char* key, uint32_t* out) -> bool {
-    larecomp::online::SqliteStatement s;
-    bool ok = false;
-    if (!db_->Prepare(s, "SELECT value FROM meta WHERE key = ?;", &detail) ||
-        !s.BindText(1, key) || !s.Step(&ok, &detail) || !ok) {
-      if (error) *error = "cannot read meta " + std::string(key) + ": " + detail;
-      return false;
-    }
-    *out = static_cast<uint32_t>(s.ColumnInt(0));
-    return true;
-  };
-  if (!read_meta("next_record", &next_record_) || !read_meta("next_file", &next_file_)) return false;
-  {
-    larecomp::online::SqliteStatement s;
-    bool ok = false;
-    if (!db_->Prepare(s,
-        "SELECT id, owner, gamertag, content, userdata, created, updated, num_ratings, average"
-        " FROM records ORDER BY id;", &detail)) {
-      if (error) *error = "cannot read rides: " + detail;
-      return false;
-    }
-    for (;;) {
-      if (!s.Step(&ok, &detail)) {
-        if (error) *error = "cannot read rides: " + detail;
-        return false;
-      }
-      if (!ok) break;
-      Record r;
-      r.id = static_cast<uint32_t>(s.ColumnInt(0));
-      r.owner = s.ColumnU64(1);
-      r.gamertag = s.ColumnText(2);
-      r.content = static_cast<uint8_t>(s.ColumnInt(3));
-      r.userdata = s.ColumnBlob(4);
-      r.created = s.ColumnInt(5);
-      r.updated = s.ColumnInt(6);
-      r.num_ratings = static_cast<uint32_t>(s.ColumnInt(7));
-      r.average = static_cast<float>(s.ColumnDouble(8));
-      larecomp::online::SqliteStatement files;
-      bool fok = false;
-      if (!db_->Prepare(files,
-          "SELECT slot, file_id, file_size FROM ride_files WHERE record_id = ? ORDER BY slot;",
-          &detail) || !files.BindInt(1, r.id)) {
-        if (error) *error = "cannot read ride files: " + detail;
-        return false;
-      }
-      for (;;) {
-        if (!files.Step(&fok, &detail)) {
-          if (error) *error = "cannot read ride files: " + detail;
-          return false;
-        }
-        if (!fok) break;
-        const int slot = static_cast<int>(files.ColumnInt(0));
-        if (slot < 0 || slot >= static_cast<int>(kMaxFiles)) {
-          if (error) *error = "invalid ride file slot";
-          return false;
-        }
-        r.file_ids[static_cast<size_t>(slot)] = static_cast<uint32_t>(files.ColumnInt(1));
-        r.file_sizes[static_cast<size_t>(slot)] = static_cast<uint32_t>(files.ColumnInt(2));
-        if (static_cast<uint32_t>(slot) + 1 > r.file_count) r.file_count = static_cast<uint32_t>(slot) + 1;
-      }
-      records_.push_back(std::move(r));
-    }
-  }
-  {
-    larecomp::online::SqliteStatement s;
-    bool ok = false;
-    if (!db_->Prepare(s, "SELECT record_id, rater, value FROM ratings;", &detail)) {
-      if (error) *error = "cannot read ratings: " + detail;
-      return false;
-    }
-    for (;;) {
-      if (!s.Step(&ok, &detail)) {
-        if (error) *error = "cannot read ratings: " + detail;
-        return false;
-      }
-      if (!ok) break;
-      const uint32_t id = static_cast<uint32_t>(s.ColumnInt(0));
-      ratings_[id][s.ColumnU64(1)] = static_cast<uint8_t>(s.ColumnInt(2));
-    }
-  }
+  std::vector<Record> records;
+  std::map<uint32_t, Ratings> ratings;
+  uint32_t next_record = 1, next_file = 1;
+  if (!LoadState(*db_, records, ratings, &next_record, &next_file, error)) return false;
+  records_ = std::move(records);
+  ratings_ = std::move(ratings);
+  next_record_ = next_record;
+  next_file_ = next_file;
   for (auto& r : records_) Recount(r);
   return true;
 }
@@ -1035,6 +1206,15 @@ Response Store::Upload(const Request& req, uint64_t requester, std::string& log)
     resp.err = kInvalidArgs;
     return resp;
   }
+#ifdef LARECOMP_SQLITE_TEST
+  if (!TestPauseAfterStoreFiles().empty()) {
+    std::ofstream marker(TestPauseAfterStoreFiles(), std::ios::binary);
+    marker << "files written\n";
+    marker.flush();
+    marker.close();
+    std::this_thread::sleep_for(std::chrono::seconds(30));
+  }
+#endif
   r.id = kIdTag | next_record_++;
   r.created = r.updated = Now();
   records_.push_back(r);
@@ -1044,7 +1224,9 @@ Response Store::Upload(const Request& req, uint64_t requester, std::string& log)
     next_file_ = old_next_file;
     DeleteFiles(r);
     resp.err = kUnknown;
-    log += " (SAVE FAILED)";
+    log += " (SAVE FAILED";
+    if (!save_error_.empty()) log += ": " + save_error_;
+    log += ")";
     return resp;
   }
   log += " -> new ride " + Hex32(r.id) + " '" + r.gamertag + "' files=" + std::to_string(r.file_count);
@@ -1093,7 +1275,9 @@ Response Store::Overwrite(const Request& req, uint64_t requester, Record& r, std
     next_file_ = old_next_file;
     DeleteFiles(nr);
     resp.err = kUnknown;
-    log += " (SAVE FAILED)";
+    log += " (SAVE FAILED";
+    if (!save_error_.empty()) log += ": " + save_error_;
+    log += ")";
     return resp;
   }
   ArchiveFiles(old);
@@ -1191,7 +1375,9 @@ Response Store::Handle(const Request& req, std::string* log_line) {
         if (had_ratings) ratings_[r->id] = old_ratings;
         else ratings_.erase(r->id);
         resp.err = kUnknown;
-        log += " (SAVE FAILED)";
+        log += " (SAVE FAILED";
+        if (!save_error_.empty()) log += ": " + save_error_;
+        log += ")";
         break;
       }
       resp.num_ratings = r->num_ratings;
@@ -1249,7 +1435,9 @@ Response Store::Handle(const Request& req, std::string* log_line) {
       if (!SaveUserData(*r)) {
         *r = old;
         resp.err = kUnknown;
-        log += " (SAVE FAILED)";
+        log += " (SAVE FAILED";
+        if (!save_error_.empty()) log += ": " + save_error_;
+        log += ")";
         break;
       }
       resp.records.push_back(*r);

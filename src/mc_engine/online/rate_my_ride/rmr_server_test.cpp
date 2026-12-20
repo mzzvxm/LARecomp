@@ -652,8 +652,6 @@ int main() {
               fake_body.find("\"rides\":0") != std::string::npos,
           "/status answers a loopback peer from the handler");
   }
-  fs::remove(data_dir / "rmr.db");
-  fs::remove(data_dir / "rmr.db.bak");
   fs::remove(data_dir / "leaderboards" / "leaderboards.db");
   fs::remove(data_dir / "leaderboards" / "leaderboards.db.bak");
 
@@ -734,6 +732,21 @@ int main() {
   Check(fs::exists(data_dir / "rmr.sqlite3"), "SIGTERM keeps the SQLite ride database on disk");
   Check(fs::exists(data_dir / "leaderboards" / "leaderboards.db"),
         "SIGTERM writes the leaderboards database back to disk");
+  {
+    larecomp::online::SqliteDb fresh;
+    bool rows = false;
+    larecomp::online::SqliteStatement count;
+    const bool opened = fresh.Open(data_dir / "rmr.sqlite3", true, &error);
+    const bool counted = fresh.Prepare(count, "SELECT COUNT(*) FROM records;", &error) &&
+                         count.Step(&rows, &error) && rows;
+    Check(opened && counted && count.ColumnInt(0) == 1,
+          "a fresh connection reads the ride back after the SIGTERM shutdown flush");
+    larecomp::online::SqliteStatement tag;
+    bool tag_row = false;
+    Check(fresh.Prepare(tag, "SELECT gamertag FROM records LIMIT 1;", &error) &&
+              tag.Step(&tag_row, &error) && tag_row && tag.ColumnText(0) == "Driver",
+          "the shutdown-flushed record keeps its fields");
+  }
   {
     rmr::Store reopened(data_dir);
     Check(reopened.Open(&error) && reopened.record_count() == 2,
