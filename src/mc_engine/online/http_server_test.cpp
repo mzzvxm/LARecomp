@@ -224,7 +224,7 @@ static bool DrainingLeaseCountsTowardPerIp() {
   {
     http::Connections pool([](Socket, uint32_t, http::Deadline, const http::Connections::Lease&) {
       return false;
-    }, 1, std::chrono::seconds(5), std::chrono::milliseconds(500), std::chrono::seconds(1), true);
+    }, 1, std::chrono::seconds(5), std::chrono::milliseconds(10000), std::chrono::seconds(1), true);
     client_a = Connect(port);
     Socket accepted_a = client_a == kInvalid ? kInvalid : accept(listener, nullptr, nullptr);
     ok = client_a != kInvalid && accepted_a != kInvalid && pool.Add(accepted_a, 0x7f000002);
@@ -244,6 +244,14 @@ static bool DrainingLeaseCountsTowardPerIp() {
       }
     }
     ok = ok && !admitted_b;
+    if (client_a != kInvalid) {
+      Close(client_a);
+      client_a = kInvalid;
+    }
+    if (client_b != kInvalid) {
+      Close(client_b);
+      client_b = kInvalid;
+    }
   }
   if (client_a != kInvalid) Close(client_a);
   if (client_b != kInvalid) Close(client_b);
@@ -365,7 +373,20 @@ static bool ExcessRejectDrainsQueuedBytes() {
       request.append(32768, 'x');
       const bool sent = Send(clients.back(), request);
       const std::string reply = sent ? Read(clients.back(), 3) : std::string();
-      ok = sent && reply.find(" 400 ") != std::string::npos;
+      bool clean_end = false;
+      if (sent && reply.find(" 400 ") != std::string::npos) {
+        const auto deadline = http::Clock::now() + std::chrono::seconds(1);
+        while (http::Ready(clients.back(), false, deadline)) {
+          char byte = 0;
+          const int n = recv(clients.back(), &byte, 1, 0);
+          if (n == 0) {
+            clean_end = true;
+            break;
+          }
+          if (n < 0) break;
+        }
+      }
+      ok = sent && reply.find(" 400 ") != std::string::npos && clean_end;
     }
   }
   for (Socket client : clients) Close(client);
