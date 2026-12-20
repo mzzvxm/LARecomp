@@ -110,6 +110,10 @@ void TestBoundCameraClick() {
     CHECK(unplaced.act == Act::BoundLeft && unplaced.row == -1);
     auto normal = PlanCameraLeftClick(false, false, -1, Zone::Label, false, false);
     CHECK(normal.act == Act::None);
+    auto left = PlanCameraLeftClick(true, true, 3, Zone::ValueLeft, true, false);
+    auto right = PlanCameraLeftClick(true, true, 3, Zone::ValueRight, true, false);
+    CHECK(left.act == Act::Left && left.row == 3);
+    CHECK(right.act == Act::Right && right.row == 3);
 }
 
 void TestPhotoWheelZoom() {
