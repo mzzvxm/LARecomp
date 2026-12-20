@@ -15,7 +15,7 @@
 // one lone patch is never taken (a door handle, a badge or a vent is not a pair).
 //
 // SEE-THROUGH GLASS (kSeeThroughShaders): the windows of a car are glass a camera looks through (a cockpit camera sees the mirror through the side window: the window's draws come
-// after the world and write no depth). The table's row says so (CAR_RT_FLAG_SEE_THROUGH), and the mirror's primary ray goes on through it.
+// after the world and write the main depth; their G-buffer variant clears the planes to no data there). The table's row says so (CAR_RT_FLAG_SEE_THROUGH), and the mirror's primary ray goes on through it.
 //
 // Two-sided triangles can cancel the resultant normal and prevent the glass from matching.
 // Glass that is part of a larger mesh also fails the patch test. The "[car mirror]" pair log reports area, normals,

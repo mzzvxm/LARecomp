@@ -505,16 +505,16 @@ void CheckAlbedoRecipes() {
           "the albedo write with no occlusion is the old text, byte for byte");
     Check(sp::GBufferAlbedoWriteText(albedo, "iColor1.w").find("oC2 = float4(GbAlbedoEncode(r6.xzw), GbMaterialLit(g_GBufferMode.y) * saturate(iColor1.w));") != std::string::npos,
           "the albedo write with an occlusion multiplies the lit weight by its saturate");
-    // the transform: a window (the square), a shader with a row and no iColor1 declaration (the variant is not built), and a shader with no row (the old text)
+    // the transform: a wall row (the vertex alpha), a shader with a row and no iColor1 declaration (the variant is not built), and a shader with no row (the old text)
     const std::string fetch = "\tr6.xyzw = tfetch2D(DiffuseSampler_Texture2DDescriptorIndex, DiffuseSampler_SamplerDescriptorIndex, r2.xy, float2(0, 0)).xwyz;\n";
     const std::string window_text = Shader(std::string(kSunDot) + fetch);
-    const sp::VariantTransformResult w = sp::TransformGBufferNightHlsl({"xCityWindowLower__PSMultiLight", 0}, window_text, kHelper, sp::SoloContext(sp::kFeatureGBuffer));
-    Check(w.ok && Count(w.hlsl, "oC2 = float4(GbAlbedoEncode(r6.xzw), GbMaterialLit(g_GBufferMode.y) * saturate(iColor1.w * iColor1.w));") == 1 && AdditiveError(window_text, w.hlsl).empty(),
-          "a window's lit weight carries the square of the vertex alpha: " + w.error);
+    const sp::VariantTransformResult w = sp::TransformGBufferNightHlsl({"xCityDefault__PSMultiLight", 0}, window_text, kHelper, sp::SoloContext(sp::kFeatureGBuffer));
+    Check(w.ok && Count(w.hlsl, "oC2 = float4(GbAlbedoEncode(r6.xzw), GbMaterialLit(g_GBufferMode.y) * saturate(iColor1.w));") == 1 && AdditiveError(window_text, w.hlsl).empty(),
+          "a wall's lit weight carries the vertex alpha: " + w.error);
     std::string no_decl = window_text;
     const size_t decl = no_decl.find("\tin centroid float4 iColor1 : COLOR1,\n");
     if (decl != std::string::npos) no_decl.erase(decl, std::string("\tin centroid float4 iColor1 : COLOR1,\n").size());
-    const sp::VariantTransformResult nd = sp::TransformGBufferNightHlsl({"xCityWindowLower__PSMultiLight", 0}, no_decl, kHelper, sp::SoloContext(sp::kFeatureGBuffer));
+    const sp::VariantTransformResult nd = sp::TransformGBufferNightHlsl({"xCityDefault__PSMultiLight", 0}, no_decl, kHelper, sp::SoloContext(sp::kFeatureGBuffer));
     Check(decl != std::string::npos && !nd.ok && !nd.skip && nd.error.find("iColor1") != std::string::npos, "a row whose input the text does not declare makes the transform fail: " + nd.error);
     const sp::VariantTransformResult none = sp::TransformGBufferNightHlsl({"xCityLOD__PSMultiLight", 0}, window_text, kHelper, sp::SoloContext(sp::kFeatureGBuffer));
     Check(none.ok && Count(none.hlsl, "oC2 = float4(GbAlbedoEncode(r6.xzw), GbMaterialLit(g_GBufferMode.y));") == 1 && Count(none.hlsl, "saturate(iColor1") == 0, "a shader with no row keeps the draw's lit weight alone");
@@ -872,6 +872,17 @@ void CheckVariantDef() {
   Check(sp::IsGBufferNightShader("xCityRoad__PSMultiLight") && sp::IsGBufferNightShader("xCityRoad__PSMultiLightEnv") && sp::IsGBufferNightShader("xCityRoad__PSMultiLightInterior") &&
             !sp::IsGBufferNightShader("xCityRoad__PSMultiLightDebug") && !sp::IsGBufferNightShader("xPropFoliageImpostor__PSMultiLightNFLDebug") && !sp::IsGBufferNightShader("xCityRoad__PSCityRoad"),
         "the family's names: the debug shaders are not in it");
+  Check(sp::kGBufferNightPaneCount == 22 && sp::IsGBufferNightPane("xCityWindowLOD__PSMultiLight") && sp::IsGBufferNightPane("xCityWindowLOD__PSMultiLightEnv") &&
+            sp::IsGBufferNightPane("xCityWindowLOD__PSMultiLightInterior") && sp::IsGBufferNightPane("xCityLampGlassTint__PSMultiLight") &&
+            sp::IsGBufferNightPane("xCityLampGlassTint__PSMultiLightInterior") && sp::IsGBufferNightPane("xglass_break__PSMultiLight") &&
+            sp::IsGBufferNightPane("xPropGlass__PSMultiLight") && !sp::IsGBufferNightPane("xCityDefault__PSMultiLight"),
+        "the night pane rows include xCityWindowLOD, xCityLampGlassTint, xPropGlass and xglass_break; an ordinary night shader is not a pane");
+  {
+    const sp::VariantTransformResult r = sp::TransformGBufferNightHlsl({"xCityWindowLOD__PSMultiLight", 0}, Shader(std::string(kSunDot)), kHelper, sp::SoloContext(sp::kFeatureGBuffer));
+    Check(r.ok && Count(r.hlsl, "oC1 = float2(0.0f, 0.0f);") == 1 && Count(r.hlsl, "oC2 = float4(0.0f, 0.0f, 0.0f, 0.0f);") == 1 &&
+              Count(r.hlsl, "oC3 = float4(0.0f, 0.0f, 0.0f, 0.0f);") == 1 && Count(r.hlsl, "float3 gbNormal = ") == 0,
+          "a night pane row's variant writes no data in every plane and captures no normal: " + r.error);
+  }
   // the family is in no other variant: not under the suffixes of the shadow filter's or the UI sharpening's variant
   bool suffixed = false;
   for (const std::string_view mine : sp::kGBufferNightSuffixes) {
@@ -1113,12 +1124,12 @@ void CheckRetail(const fs::path& folder, const std::string& helper, const fs::pa
   Check(identical == edited, "every edited shader's colour is the game's");
   // The census pinned: the retail game's numbers (shaderpack/baseline/hlsl-rpf of 2026-11-20). A game or translator that is not the retail one says so here.
   if (family.size() == 115) {
-    Check(edited == 100 && left_out == 15, "the retail census: 100 edited, 15 left out (got " + std::to_string(edited) + " and " + std::to_string(left_out) + ")");
+    Check(edited == 101 && left_out == 14, "the retail census: 101 edited, 14 left out (got " + std::to_string(edited) + " and " + std::to_string(left_out) + ")");
     const std::set<std::string> want_left = {
         "xCityGrimeMetal__PSMultiLight", "xCityGrimeMetal__PSMultiLightInterior", "xCityRoadStud__PSMultiLight", "xCityRoadStud__PSMultiLightInterior",
         "xCityStoreInterior__PSMultiLight", "xCityStoreInterior__PSMultiLightInterior", "xCityTintBumpDecal__PSMultiLight", "xCityTintBumpDecal__PSMultiLightInterior",
         "xCityTunnelTile__PSMultiLight", "xCityTunnelTile__PSMultiLightInterior", "xPropFoliage__PSMultiLight", "xPropFoliageTrunk__PSMultiLight",
-        "xPropFoliageTrunk__PSMultiLightInterior", "xglass_break__PSMultiLight", "xmc4_rmptfx_model__PSMultiLight"};
+        "xPropFoliageTrunk__PSMultiLightInterior", "xmc4_rmptfx_model__PSMultiLight"};
     Check(std::set<std::string>(left_names.begin(), left_names.end()) == want_left, "the shaders left out are the ones the census names");
     // RT2: 71 of the 100 edited shaders have a DiffuseSampler texel at its centre that yields x, y and z at the top level of main (51 of them capture it, the shader writes the register again);
     // the 29 that have none are the ones with no diffuse (the traffic car body, the glass, the neon and lamp lens tints), another diffuse (the road and the tunnel road fetch it as two lanes: a

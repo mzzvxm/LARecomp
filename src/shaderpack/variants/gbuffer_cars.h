@@ -65,7 +65,22 @@ namespace larecomp::shaderpack {
 // Hand bumped: the table, the edits or the checks of the car stage (a change also bumps gbuffer.h's kGBufferVariantVersion, the pixel stage's stamp line).
 // 2 is the first pack version: albedo from 51 + 4 + 2 shaders, back-face flip, draw material word and xBumpSpec smoothness.
 // 3: the traffic paint's albedo from the vertex stage (kVertex), the traffic black matte's black albedo (kBlack), the pedestrian's normal from the vertex stage (kVertexOrDerivative).
-inline constexpr uint32_t kGBufferCarsVersion = 4;
+// 4: the blended-glass rows (kMasked): the glass writes no-data planes for blended main-depth clears.
+inline constexpr uint32_t kGBufferCarsVersion = 5;
+// The car rows whose normal is kMasked: the blended car windows, panes that clear the planes to no data. The material table marks these shaders with the pane flag.
+inline constexpr std::string_view kGBufferCarPaneNames[] = {
+    "xCarGlass__PS_GlassFront",
+    "xCarGlass__PS_InteriorGlass",
+    "xCarGlass__PS_InteriorGrime",
+    "xAmbientCarGlass__PSAmbientGlassFront",
+};
+inline constexpr size_t kGBufferCarPaneCount = sizeof(kGBufferCarPaneNames) / sizeof(kGBufferCarPaneNames[0]);
+inline bool IsGBufferCarPane(std::string_view name) {
+  for (const std::string_view pane : kGBufferCarPaneNames) {
+    if (pane == name) return true;
+  }
+  return false;
+}
 // The car stage's rows of the G-buffer's vertex stage (GBufferCarVsShaders). The vertex stage's definition (MakeGBufferVsVariantAll) has the version kGBufferVsVersion + this, so a bump of either rebuilds its
 // pack entries.
 inline constexpr uint32_t kGBufferCarsVsVersion = 1;
@@ -78,6 +93,7 @@ enum class GBufferCarNormal : uint8_t {
   kInterpolant,  // iTexCoord<slot>.xyz is the world normal, unit length: the game's vertex shader exports it (found by running the paired vertex shaders: vsnorm_cars.py)
   kDerivative,   // no vertex shader of the family exports a normal: the face's, from the derivatives of the fragment's world point (GbFaceNormal)
   kVertexOrDerivative,  // the G-buffer's vertex stage writes it to TEXCOORD15 (row `slot`; GBufferCarVsShaders): the derivative normal where the interpolant is zero (the vertex shader was not paired)
+  kMasked,       // a blended pane: no surface normal or material of its own; every plane gets the "no data" code (0)
 };
 
 enum class GBufferCarAlbedo : uint8_t {
@@ -113,7 +129,7 @@ struct GBufferCarLeftOut {
   std::string_view reason;
 };
 
-// ---- The table covers 73 shaders: 65 export a normal, 7 use derivatives and 1 takes the normal from the vertex variant ----
+// ---- The table covers 77 shaders: 65 export a normal, 7 use derivatives, 1 takes the normal from the vertex variant and 4 blended glass panes write no data ----
 extern const GBufferCarShader kGBufferCarShaders[];
 extern const size_t kGBufferCarShaderCount;
 // ---- the shaders that are left out, with the reason --------------------------------------------------------------------------------------------------------------------
