@@ -68,6 +68,14 @@ void TestCameraDragKeys() {
     CHECK(!filter.Filter(latch.Poll(), false, false).Test(0x02));
     latch.Down(0x02, false);
     CHECK(filter.Filter(latch.Poll(), false, false).Test(0x02));
+    // A camera press classified as a click is delivered after release.
+    CHECK(!filter.Filter(latch.Poll(), true, false).Test(0x02));
+    latch.Up(0x02);
+    const auto released_click = CameraClickKeys(filter.Filter(latch.Poll(), true, false), uint64_t(1) << 2, true, false);
+    CHECK(released_click.Test(0x02));
+    CHECK(!CameraClickKeys({}, uint64_t(1) << 2, false, false).Test(0x02));
+    CHECK(!CameraClickKeys({}, uint64_t(1) << 2, true, true).Test(0x02));
+    CHECK(!CameraClickKeys({}, uint64_t(1) << 4, true, false).Any());
 }
 
 void TestSteerPressOrder() {

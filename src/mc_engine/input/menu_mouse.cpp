@@ -164,6 +164,7 @@ std::mutex g_gesture_mutex;
 mm::ButtonGestures g_gestures;
 mm::PhotoWheelZoom g_photo_wheel;
 std::atomic<int> g_photo_zoom{0};
+std::atomic<bool> g_photo_wheel_owned{false};
 std::atomic<bool> g_photo_context{false};
 std::atomic<bool> g_garage_camera{false};
 std::atomic<uint64_t> g_garage_menu_context{0};
@@ -1295,6 +1296,8 @@ const char* ActName(mm::Act act) {
         case mm::Act::Down: return "DOWN";
         case mm::Act::Left: return "LEFT";
         case mm::Act::Right: return "RIGHT";
+        case mm::Act::BoundLeft: return "left mouse binding";
+        case mm::Act::BoundRight: return "right mouse binding";
         default: return "none";
     }
 }
@@ -1310,7 +1313,10 @@ void DrainQueue() {
     const mm::Act act = g_state.queue[0];
     for (int i = 1; i < g_state.queued; ++i) g_state.queue[i - 1] = g_state.queue[i];
     --g_state.queued;
-    larecomp::keyboard::PressMenuKey(KeyOf(act));
+    if (act == mm::Act::BoundLeft || act == mm::Act::BoundRight)
+        larecomp::keyboard::PressCameraMouseBinding(act == mm::Act::BoundLeft ? 1 : 2);
+    else
+        larecomp::keyboard::PressMenuKey(KeyOf(act));
     g_state.pacer.Fired();
 }
 
@@ -1634,6 +1640,7 @@ void Tick(uint8_t* b) {
     rex::ui::IUISystem* ui = larecomp::sdk::UI();
     rex::hid::IInputSystem* input = larecomp::sdk::Input();
     if (!ui || !ui->HasWindow() || !input) {
+        g_photo_wheel_owned.store(false, std::memory_order_release);
         mm::ButtonGestures::Clicks none;
         ProcessPhotoWheel(none, NowMs(), false);
         return;
@@ -1644,6 +1651,7 @@ void Tick(uint8_t* b) {
     const uint32_t window_w = pointer.window_width;
     const uint32_t window_h = pointer.window_height;
     if (window_w == 0 || window_h == 0) {
+        g_photo_wheel_owned.store(false, std::memory_order_release);
         g_wants_pointer.store(false, std::memory_order_relaxed);
         mm::ButtonGestures::Clicks none;
         ProcessPhotoWheel(none, NowMs(), false);
@@ -1685,6 +1693,9 @@ void Tick(uint8_t* b) {
     const bool over_overlay = mcla::ui::SettingsOpen() || mcla::ui::PointerHeldByPanel() || mcla::ui::OverlayWantsMouse();
     const bool focused = MenuMouseCaptureFocus(ui->IsFocused());
     const bool photo_zoom = PhotoZoomEnabled(b, focused, over_overlay, kbm_active);
+    // The wheel itself can switch from pad to mouse; reserve that first event
+    // as well as subsequent events while the camera is eligible for zoom.
+    g_photo_wheel_owned.store(PhotoZoomEnabled(b, focused, over_overlay, true), std::memory_order_release);
     ProcessPhotoWheel(clicks, NowMs(), photo_zoom);
     const bool capture_gap = !focused && larecomp::settings::input_test_camera_focus.Get() && GarageTransitionActive();
     if (over_overlay || (!focused && !capture_gap)) {
@@ -1696,9 +1707,31 @@ void Tick(uint8_t* b) {
     // A menu screen of the game's: the game is entered, a menu or a movie that is not the road's is up; not the phone, not the full map (it has its own mouse).
     const bool menu_up = larecomp::keyboard::GameEntered() && larecomp::keyboard::MenuScreenUp() && !larecomp::keyboard::PhoneScreenUp() && !MapMouseWantsPointer();
 
+    // Camera views have no menu loop to dispatch clicks. Likewise, if menu
+    // mouse is off, a camera gesture still delivers its explicit binding.
+    const bool camera_view = !larecomp::keyboard::PhoneScreenUp() && !MapMouseWantsPointer() &&
+        (PhotoSnapShotInFront(b) || g_garage_camera.load(std::memory_order_acquire));
+    if ((camera_view || !setting) && focused && !over_overlay && larecomp::settings::mouse_menu_drag.Get()) {
+        char movie[32] = {};
+        larecomp::keyboard::CurrentMovieName(movie, sizeof(movie));
+        const bool camera_clicks = camera_view || (menu_up && std::strcmp(movie, "GARAGEMOVIE") == 0);
+        if (camera_clicks) for (const auto& event : clicks.events) {
+            const int id = event.button == mm::Button::Left ? 1 : event.button == mm::Button::Right ? 2 : 0;
+            if (id && larecomp::keyboard::MouseMenuBound(id)) larecomp::keyboard::PressCameraMouseBinding(id);
+        }
+        if (camera_view) {
+            auto& events = clicks.events;
+            events.erase(std::remove_if(events.begin(), events.end(), [](const auto& event) {
+                return event.button == mm::Button::Left || event.button == mm::Button::Right;
+            }), events.end());
+            clicks.left = clicks.right = 0;
+            clicks.left_positions.clear();
+        }
+    }
+
     g_wants_pointer.store(mm::WantsPointer(setting, menu_up || g_garage_camera.load(std::memory_order_acquire), kbm_active, ui->IsFocused()), std::memory_order_relaxed);
 
-    if (!setting || !menu_up || over_overlay) {
+    if (!setting || !menu_up || over_overlay || !focused) {
         // Nothing of this is the menu's: what the mouse did meanwhile is not saved up for the next menu.
         if (s.queued || s.pending.active || s.click_positions.Pending() || s.walk_target >= 0 || s.wheel.Pending() != 0) ResetWork();
         s.reported_obj = 0;
@@ -1744,7 +1777,9 @@ void Tick(uint8_t* b) {
     // Preserve event order while a click waits for its row to be selected.
     mm::ButtonGestures::Event click_event{};
     for (int i = 0; i < 1 && TakeMenuInput(s, click_context, &click_event); ++i) {
-        if (mm::DispatchMenuEvent(click_event, s.wheel, [](mm::Act act) { Queue(act); })) continue;
+        const bool camera_menu = larecomp::settings::mouse_menu_drag.Get() && std::strcmp(view.movie, "GARAGEMOVIE") == 0;
+        const bool right_bound = camera_menu && click_event.button == mm::Button::Right && larecomp::keyboard::MouseMenuBound(2);
+        if (mm::DispatchMenuEvent(click_event, s.wheel, [](mm::Act act) { Queue(act); }, right_bound)) continue;
         const int32_t cx = click_event.x, cy = click_event.y;
         float csx = 0.0f, csy = 0.0f;
         mm::WindowToStage(hud, float(cx), float(cy), &csx, &csy);
@@ -1769,9 +1804,12 @@ void Tick(uint8_t* b) {
         }
         // A garage page whose rows cannot be placed must not accept a different, highlighted row.
         const bool fallback_accept = std::strcmp(view.movie, "GARAGEMOVIE") != 0;
-        const mm::ClickPlan plan = mm::PlanLeftClick(rows_known, hit, zone, value_row, fallback_accept);
+        const mm::ClickPlan plan = mm::PlanCameraLeftClick(camera_menu && larecomp::keyboard::MouseMenuBound(1),
+                                                           rows_known, hit, zone, value_row, fallback_accept);
         MM_LOG("[menu-mouse] {} left click at window ({}, {}) = stage ({:.1f}, {:.1f}): row {}{} -> {}{}{}", view.movie, cx, cy, csx, csy, hit, value_row ? " (a value row)" : "", ActName(plan.act),
-            plan.row >= 0 && plan.row != view.selected ? " after moving the highlight there" : (rows_known ? "" : (fallback_accept ? " (fallback: on the highlighted row)" : " (garage rows not placed)")), motion_note);
+            plan.row >= 0 && plan.row != view.selected ? " after moving the highlight there" :
+            (rows_known ? "" : (plan.act == mm::Act::BoundLeft ? " (bound action)" :
+            (fallback_accept ? " (fallback: on the highlighted row)" : " (garage rows not placed)"))), motion_note);
         if (plan.act == mm::Act::None) continue;
         if (plan.row < 0 || plan.row == view.selected) {
             Queue(plan.act);
@@ -1869,6 +1907,7 @@ bool MenuMousePhotoWheelOwns(const uint8_t* base) {
         mcla::ui::SettingsOpen() || mcla::ui::PointerHeldByPanel() || mcla::ui::OverlayWantsMouse(),
         larecomp::input::ActiveInput() == larecomp::input::InputDevice::KeyboardMouse);
 }
+bool MenuMousePhotoWheelOwned() { return g_photo_wheel_owned.load(std::memory_order_acquire); }
 int MenuMousePhotoZoom(const uint8_t* base) {
     const int zoom = g_photo_zoom.load(std::memory_order_relaxed);
     if (!zoom) return 0;
@@ -1895,7 +1934,10 @@ void MenuMouseTick(uint8_t* base) {
         g_garage_seen_ms.store(0, std::memory_order_release);
         g_garage_gap_ticks = 2;
     }
-    if (!base) return;
+    if (!base) {
+        g_photo_wheel_owned.store(false, std::memory_order_release);
+        return;
+    }
     Tick(base);
 }
 
@@ -1911,6 +1953,7 @@ bool MenuMouseWantsPointer() { return false; }
 bool MenuMouseDragging() { return false; }
 bool MenuMouseGarageCamera() { return false; }
 bool MenuMousePhotoWheelOwns(const uint8_t*) { return false; }
+bool MenuMousePhotoWheelOwned() { return false; }
 bool MenuMouseCaptureFocus(bool focused) { return focused; }
 int MenuMousePhotoZoom(const uint8_t*) { return 0; }
 }  // namespace larecomp

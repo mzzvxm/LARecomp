@@ -155,6 +155,7 @@ bool ReplayPlayback(uint8_t* base) {
 // larecomp::kbm::KeyLatch on the UI thread, and the input poll reads it once per frame. That is the same on Windows, Linux and the
 // Steam Deck, and a key tapped between two polls still reaches the game (kbm_input.h).
 larecomp::kbm::KeyLatch g_keys;
+std::atomic<uint64_t> g_camera_clicks{0};
 larecomp::mouselook::SteerGate g_steer_gate;
 std::atomic<bool> g_steer_pressed{false};
 std::atomic<uint64_t> g_steer_release_seq{0}, g_steer_poll_seq{0};
@@ -311,7 +312,7 @@ void OnInput(rex::InputEvent& e) {
             break;
         }
         case Type::kWheel: {
-            if (e.scroll_y == 0.0f || MouseOverOverlay()) return;
+            if (e.scroll_y == 0.0f || MouseOverOverlay() || larecomp::MenuMousePhotoWheelOwned()) return;
             g_keys.Pulse(e.scroll_y > 0.0f ? larecomp::kbm::kKeyWheelUp : larecomp::kbm::kKeyWheelDown);
             break;
         }
@@ -327,6 +328,7 @@ void OnFocus(bool focused) {
     if (!focused) {
         g_steer_pressed.store(false, std::memory_order_release);
         g_keys.ReleaseAll();
+        g_camera_clicks.store(0, std::memory_order_release);
     }
 }
 
@@ -785,7 +787,7 @@ bool KeyDown(const uint8_t* b, uint8_t sc) { return b[kKeysPending + sc] != 0; }
 //  * A key held when a menu opens or closes stays off for Start until it is released:
 //    the Esc that opened the pause menu must not also be "back", and the Enter that picked
 //    CONTINUE must not reopen it.
-void UpdateNavEntries(uint8_t* b) {
+void UpdateNavEntries(uint8_t* b, uint64_t camera_clicks) {
     if (g_nav_mapper == 0 || g_nav_keys.empty()) return;
     const bool open = MenuOpen(b);
     if (open != g_menu_was_open) {
@@ -804,7 +806,9 @@ void UpdateNavEntries(uint8_t* b) {
     for (NavKey& k : g_nav_keys) {
         bool live = true;
         if (k.start && g_game_entered) {
-            live = !open && std::find(g_disarmed.begin(), g_disarmed.end(), k.sc) == g_disarmed.end();
+            const auto* mouse = larecomp::kbm::FindMouseKeyByScancode(k.sc);
+            const bool camera_start = mouse && (camera_clicks & (uint64_t(1) << mouse->id));
+            live = camera_start || (!open && std::find(g_disarmed.begin(), g_disarmed.end(), k.sc) == g_disarmed.end());
         }
         const uint32_t want = live ? k.sc : 0u;
         if (want == k.value) continue;
@@ -2153,14 +2157,16 @@ void Hook_KeyboardFeed() {
     g_overlay_had_keys = overlay;
     const uint64_t release_seq = g_steer_release_seq.load(std::memory_order_acquire);
     larecomp::kbm::KeySnapshot keys = g_keys.Poll();
+    const uint64_t camera_clicks = g_camera_clicks.exchange(0, std::memory_order_acq_rel);
     if (overlay) keys = {};
     const bool camera_buttons = larecomp::settings::mouse_menu_drag.Get() &&
         (g_menu_state.load(std::memory_order_relaxed) == mcla::gpu::gbuffer::MenuState::kPhoto ||
-         ((keys.Test(1) || keys.Test(2)) && PhotoSnapShotInFront(b)) ||
+         ((keys.Test(1) || keys.Test(2) || camera_clicks) && PhotoSnapShotInFront(b)) ||
          (g_screen_menu.load(std::memory_order_relaxed) && g_ui_movie_name == "GARAGEMOVIE") ||
          larecomp::MenuMouseGarageCamera());
     static larecomp::kbm::CameraKeyFilter camera_keys;
     keys = camera_keys.Filter(keys, camera_buttons, larecomp::MenuMousePhotoWheelOwns(b));
+    keys = larecomp::kbm::CameraClickKeys(keys, camera_clicks, camera_buttons, overlay);
     lat::OnPoll(keys);
 
     const bool keyboard = larecomp::settings::keyboard_native.Get();
@@ -2173,7 +2179,7 @@ void Hook_KeyboardFeed() {
         return;
     }
     EnsureNavKeys(b);
-    UpdateNavEntries(b);
+    UpdateNavEntries(b, camera_buttons && !overlay ? camera_clicks : 0);
     UpdateSteering(b);
     UpdateSteerRamp(keys, overlay, release_seq);
     UpdateCameraJump(b, keys);
@@ -2255,7 +2261,15 @@ bool GameEntered() { return g_entered_flag.load(std::memory_order_relaxed); }
 mcla::gpu::gbuffer::MenuState CurrentMenuState() { return g_menu_state.load(std::memory_order_relaxed); }
 
 void PressMenuKey(larecomp::kbm::MenuKey key) { g_keys.Pulse(larecomp::kbm::MenuKeyId(key)); }
-void ReleaseKeysForCapture() { g_keys.ReleaseAll(); }
+bool MouseMenuBound(int id) {
+    for (const UiBind& bind : kUiBinds)
+        for (const KeyRef& key : ParseKeyList(bind.cvar())) if (key.vk == id) return true;
+    return false;
+}
+void PressCameraMouseBinding(int id) {
+    if (id == 1 || id == 2) g_camera_clicks.fetch_or(uint64_t(1) << id, std::memory_order_release);
+}
+void ReleaseKeysForCapture() { g_keys.ReleaseAll(); g_camera_clicks.store(0, std::memory_order_release); }
 bool KeyHasGameScancode(int key) {
     const auto* base = GuestBase();
     return base && key > 0 && key < 256 && ScancodeOf(base, static_cast<uint8_t>(key)) != 0;
@@ -2428,6 +2442,8 @@ bool MouseDragButtonHeld() { return false; }
 bool GameEntered() { return false; }
 mcla::gpu::gbuffer::MenuState CurrentMenuState() { return mcla::gpu::gbuffer::MenuState::kNone; }
 void PressMenuKey(larecomp::kbm::MenuKey) {}
+bool MouseMenuBound(int) { return false; }
+void PressCameraMouseBinding(int) {}
 void ReleaseKeysForCapture() {}
 bool KeyHasGameScancode(int) { return false; }
 void PrepareCameraBindings() {}

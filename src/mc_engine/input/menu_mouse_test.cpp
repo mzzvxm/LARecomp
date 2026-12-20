@@ -94,6 +94,24 @@ void TestGarageCameraView() {
     CHECK(other.Up(Button::Right, 2) == GestureEnd::None);
 }
 
+void TestBoundCameraClick() {
+    ButtonGestures g;
+    g.Down(Button::Right, 10, 10, 1);
+    g.Up(Button::Right, 1);
+    const auto events = g.Consume(1);
+    WheelAccum wheel{kScrollPerDetent, kMenuWheelCap};
+    Act sent = Act::None;
+    DispatchMenuEvent(events.events[0], wheel, [&](Act a) { sent = a; }, true);
+    // RMB bound to another action must not issue the default Back.
+    CHECK(sent == Act::BoundRight);
+    auto selected = PlanCameraLeftClick(true, true, 3, Zone::Label, false, false);
+    CHECK(selected.act == Act::BoundLeft && selected.row == 3);
+    auto unplaced = PlanCameraLeftClick(true, false, -1, Zone::Label, false, false);
+    CHECK(unplaced.act == Act::BoundLeft && unplaced.row == -1);
+    auto normal = PlanCameraLeftClick(false, false, -1, Zone::Label, false, false);
+    CHECK(normal.act == Act::None);
+}
+
 void TestPhotoWheelZoom() {
     PhotoWheelZoom zoom;
     CHECK(zoom.Step(1000, 120, true) == 1);
@@ -1414,13 +1432,14 @@ void TestNoImGuiOnTheGameThread() {
         CHECK(source.find("g_left_context") == std::string::npos);
     }
     CHECK(source.find("const bool fallback_accept = std::strcmp(view.movie, \"GARAGEMOVIE\") != 0;") != std::string::npos);
-    CHECK(source.find("PlanLeftClick(rows_known, hit, zone, value_row, fallback_accept)") != std::string::npos);
+    CHECK(source.find("PlanCameraLeftClick(camera_menu && larecomp::keyboard::MouseMenuBound(1),") != std::string::npos);
 }
 
 }  // namespace
 
 int main() {
     TestGarageCameraView();
+    TestBoundCameraClick();
     TestPhotoWheelZoom();
     TestGarageCard();
     TestGarageTracker();
