@@ -48,16 +48,22 @@ constexpr bool CabinTraceCarSun(uint mode) {
 }
 #endif
 
-CABIN_RULE uint CabinMarkDepth(uint depth, uint player_id, uint stencil_id) {
-  if (player_id == 0u || stencil_id == 0u) {
+CABIN_RULE uint CabinMarkDepth(uint depth, uint player_id_mask, uint stencil_id) {
+  if (player_id_mask == 0u || stencil_id == 0u || stencil_id >= 24u) {
     return depth;
   }
-  return (depth & ~kCabinDepthBit) | (stencil_id == player_id ? kCabinDepthBit : 0u);
+  return (depth & ~kCabinDepthBit) | ((player_id_mask & (1u << stencil_id)) != 0u ? kCabinDepthBit : 0u);
 }
 
 CABIN_RULE bool CabinMarkedDepth(uint depth) {
   const uint mask = kCabinDepthBit | 1u;
   return (depth & mask) == mask;
+}
+
+// Traffic under-car probes use vehicle depth but must leave the player's car
+// to PLAYER CAR SHADOWS. The mark is meaningful only when the host says it wrote it.
+CABIN_RULE bool CabinUnderVehicleCaster(uint depth, bool player_depth_tagged) {
+  return (depth & 1u) != 0u && !(player_depth_tagged && CabinMarkedDepth(depth));
 }
 
 CABIN_RULE bool CabinCheckMarch(uint mode, uint depth) {

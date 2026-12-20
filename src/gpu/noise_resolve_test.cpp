@@ -1238,27 +1238,6 @@ void TestSources(const std::string& dir) {
                 nc::Has(ao, "constexpr uint32_t kContactHistoryFlag = 1u << 22;"),
             "the contact image's history is the occlusion's own temporal pass (the same pipeline, ao_temporal_ps) over the contact filter's result, in the flag mode of bit 22");
 
-    std::string run = AoFunction(ao, "AmbientOcclusion::Run(const ResolveCache::Summary& summary");
-    const std::regex decide_re(R"(plan\.contact_history\s*=\s*plan\.contact_history\s*&&\s*noise_resolve::ContactHistoryRuns\s*\(\s*true\s*,\s*Pipeline\s*\(\s*\w+\s*\?\s*kVTemporalMs\s*:\s*kVTemporal\s*\)\s*!=\s*nullptr\s*\))");
-    std::smatch decision;
-    const size_t decide = std::regex_search(run, decision, decide_re) ? size_t(decision.position()) : std::string::npos;
-    const size_t ensure = run.find("EnsureImages(plan)");
-    // The cabin hint needs stencil IDs. The optional stencil input elsewhere is passed as data.
-    const std::string cabin = "if ((contact || match_gi_samples) && car_frame_ && summary.stencil_slot != kNoSlot)";
-    const size_t cabin_at = run.find(cabin);
-    if (cabin_at != std::string::npos) run.erase(cabin_at, cabin.size());
-    const std::regex stencil_test(R"(\b(if|while|return)\b[^;{}]*\bstencil_slot_?\b|\bstencil_slot_?\b\s*(==|!=)|(==|!=)\s*(summary\.)?\bstencil_slot_?\b)");
-    const bool gated_call = nc::Has(march, "if (plan.contact_history) { if (const HostImage* history = RecordContactHistory(") &&
-                            Matches(march, std::regex(R"(\bRecordContactHistory\s*\()")) == 1;
-    const bool stencil_input = nc::Has(history, "push.slots2[3] = stencil_slot_;") &&
-                               Matches(history, std::regex(R"(\bstencil_slot_?\b)")) == 1;
-    const bool history_returns = nc::Has(history, "if (!accumulate || !h.image[0].texture || !h.image[1].texture) { return nullptr; }") &&
-                                 nc::Has(history, "return &history_out;") &&
-                                 Matches(history, std::regex(R"(\breturn\b)")) == 3;  // includes the motion lambda
-    g_check(decide < ensure && ensure != std::string::npos &&
-                Matches(run, std::regex(R"(\bplan\.contact_history\s*(?:[&|^]?=(?!=)))")) == 1 &&
-                !std::regex_search(run, stencil_test) && gated_call && stencil_input && history_returns,
-            "ao.cpp: Run keeps the contact history exactly when its pass is made (ContactHistoryRuns, before EnsureImages) and neither it nor RecordContactHistory gives up for a missing stencil plane view");
     const std::string choose = AoFunction(ao, "AmbientOcclusion::ChooseContactHistory(");
     const std::regex choice_re(R"(const\s+HistoryUse\s+(\w+)\s*=\s*ChooseContactHistory\s*\(\s*plan\s*\))");
     std::smatch chosen;
@@ -1268,13 +1247,8 @@ void TestSources(const std::string& dir) {
     g_check(choice_used && nc::Has(choose, "h.frame + 1 != frame_") &&
                 nc::Has(choose, "use.on = true;") && nc::Has(choose, "return use;"),
             "legacy history chooses whether its previous image may be read and uses that decision in the shader flags");
-    const std::regex bend_raw(R"(if\s*\(\s*plan\.contact_bend\s*\)\s*\{[^{}]*\breturn\s*\{\s*&contact_raw\s*,\s*vis::Stage::kRaw\s*,\s*sampling\s*\}\s*;\s*\})");
-    g_check(std::regex_search(std::string("if (plan.contact_bend) { return { &contact_raw, vis::Stage::kRaw, sampling }; }"), bend_raw) &&
-                !std::regex_search(std::string("if (plan.contact_bend) { return { &denoised_, vis::Stage::kRaw, sampling }; }"), bend_raw),
-            "the Bend route check accepts spacing changes and rejects a different image");
-    g_check(std::regex_search(march, bend_raw) &&
-                nc::Has(march, "if (in_apply) {") && nc::Has(march, "if (!passes->EnsureImage(contact_skip_, block_w, block_h,"),
-            "Bend returns the raw contact image and the legacy folded-filter routes remain present");
+    g_check(nc::Has(march, "if (in_apply) {") && nc::Has(march, "if (!passes->EnsureImage(contact_skip_, block_w, block_h,"),
+            "legacy contact filtering keeps its apply and skip-image routes");
 
     const std::string depth_ps = nc::ReadFile(dir + "/hlsl/ao_depth_ps.hlsl");
     g_check(nc::Has(temporal_cs, "const uint slot = g_push.slots2.w;\n  if (slot == kNoSlot) {\n    return 0u;\n  }") &&

@@ -9,9 +9,11 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "settings/cli_rules.h"
+#include "settings/removed_setting_names.h"
 
 using namespace larecomp::cli;
 
@@ -34,9 +36,10 @@ int g_failed = 0;
 struct FakeLookup {
   std::set<std::string> aliases = {"d3d12_adapter",  "vulkan_device",  "texture_cache_memory_limit_soft", "vsync",
                                    "fullscreen",     "log_file",       "mcla_gpu_ao",                     "debug_menu",
-                                   "build_shader_packs_force", "build_city_pack_force", "build_city_hit_force", "check_city_hit_deep", "keybind_a", "user_name", "mcla_gpu_vsync", "fps_limit",
-                                   // the removed names (kRemovedNames in settings/larecomp_settings.cpp): an alias to "", no setting
-                                   "mcla_gpu", "mcla_native_gfx_nocp"};
+                                   "build_shader_packs_force", "build_city_pack_force", "build_city_hit_force", "check_city_hit_deep", "keybind_a", "user_name", "mcla_gpu_vsync", "fps_limit"};
+  FakeLookup() {
+    for (const std::string_view name : larecomp::settings::kRemovedNames) aliases.emplace(name);
+  }
   std::map<std::string, std::string> full = {
       {"d3d12_adapter", "gpu.d3d12.adapter"},
       {"vulkan_device", "gpu.vulkan.device"},
@@ -249,6 +252,12 @@ void TestRemovedRendererSwitches() {
     CHECK(Run("no-mcla_gpu", std::nullopt, *selection).verdict == Verdict::kApply);
     CHECK(Run("mcla_native_gfx_nocp", "false", *selection).verdict == Verdict::kApply);
     CHECK(Run("no-mcla_native_gfx_nocp", std::nullopt, *selection).verdict == Verdict::kApply);
+  }
+  for (const std::string_view removed : larecomp::settings::kRemovedNames) {
+    const std::string name(removed);
+    const Decision saved = Run(name.c_str(), "true", kPlume);
+    CHECK(saved.verdict == Verdict::kApply && saved.set.size() == 1 && saved.set[0].name == name);
+    CHECK(Run(name.c_str(), std::nullopt, kPlume).verdict == Verdict::kApply);
   }
   // Only the exact names: the settings that start the same way are still judged by their own rules.
   CHECK(Run("mcla_gpu_ao", "high", kPlume).verdict == Verdict::kApply);

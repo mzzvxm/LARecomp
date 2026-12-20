@@ -121,6 +121,7 @@ ts::Mode CurrentMode() {
 struct State {
     std::mutex lock;          // one render thread draws the phases; the lock only makes a second one harmless
     ts::Selector selector;
+    ts::FrameSelector frame_selector;
     ts::Mode mode = ts::Mode::kOff;
     uint64_t published_frame = 0;
     uint64_t logged_at = 0;
@@ -170,7 +171,7 @@ void ResetState(State& s, ts::Mode mode) {
 // One line a few seconds apart and at the first frame that has a car cast: the cars the first cascade saw,
 // how many qualify to cast, how far, and the pre-cull estimate of the extra draw count.
 void MaybeLog(State& s, const ts::Limits& limits) {
-    const ts::FrameStats& f = s.selector.last();
+    const ts::FrameStats& f = s.frame_selector.current().frame ? s.frame_selector.last() : s.selector.last();
     ++s.window_frames;
     s.window_candidates += f.candidates;
     s.window_casting += f.casting;
@@ -207,10 +208,49 @@ ts::Limits CurrentLimits(ts::Mode mode) {
                          larecomp::settings::mcla_gpu_traffic_shadows_cascades.Get());
 }
 
+ts::FrameSelection ActiveSelection() {
+    State& s = S();
+    {
+        std::lock_guard<std::mutex> guard(s.lock);
+        if (s.frame_selector.current().frame) return s.frame_selector.current();
+    }
+    const ts::Mode mode = CurrentMode();
+    return {0, mode, CurrentLimits(mode), 0.0f};
+}
+
+ts::FrameSelection NextTrafficFrame(bool initializing) {
+    // Startup can occur in the middle of a guest frame. Keep that partial
+    // frame off on both sides; the first complete frame starts at the swap.
+    const ts::Mode mode = ts::CaptureMode(CurrentMode(), initializing);
+    const ts::Limits limits = CurrentLimits(mode);
+    State& s = S();
+    std::lock_guard<std::mutex> guard(s.lock);
+    if (s.mode != mode) ResetState(s, mode);
+    const auto next = s.frame_selector.BeginFrame(mode, limits, larecomp::settings::mcla_fix_guest_shadow_work.Get());
+    const int every = larecomp::settings::mcla_gpu_traffic_shadows_log.Get();
+    if (every > 0 && next.frame % uint64_t(every) == 0) {
+        LARECOMP_APP_INFO("[traffic-shadows] cascade frame {} mode {} cutoff {:.2f} m", next.frame,
+                          ts::ModeName(next.mode), next.cutoff);
+    }
+    const ts::FrameStats& f = s.frame_selector.last();
+    if (f.frame != 0 && f.frame != s.published_frame) {
+        s.published_frame = f.frame;
+        ts::Publish(next.cutoff, ts::NowNs());
+        MaybeLog(s, limits);
+    }
+    return next;
+}
+
+const bool kFrameBoundaryRegistered = [] {
+    ts::guest_boundary.store(&NextTrafficFrame, std::memory_order_release);
+    return true;
+}();
+
 // The census and the decision, for either route: whether the car (any stable id: its guest address) casts in
-// `phase` now. At a frame's end the cutoff is published for the contact pass and the frame's line is logged.
+// `phase` now. The frame boundary sends the next selection through the command stream; the published cutoff is for diagnostics.
 bool DecideAndPublish(State& s, ts::Mode mode, const ts::Limits& limits, uint32_t id, uint32_t phase, float distance) {
     std::lock_guard<std::mutex> guard(s.lock);
+    if (s.frame_selector.current().frame) return s.frame_selector.Decide(id, phase, distance);
     if (s.mode != mode) ResetState(s, mode);  // a new setting starts from a clean census
     //
     const bool cast = s.selector.Decide(id, phase, distance, limits,
@@ -218,7 +258,7 @@ bool DecideAndPublish(State& s, ts::Mode mode, const ts::Limits& limits, uint32_
     const ts::FrameStats& f = s.selector.last();
     if (f.frame != s.published_frame) {
         s.published_frame = f.frame;
-        ts::Publish(f.cutoff, ts::NowNs());  // the contact pass's screen-space term stands aside within it
+        ts::Publish(f.cutoff, ts::NowNs());  // expose the selected cutoff for diagnostics
         MaybeLog(s, limits);
     }
     return cast;
@@ -369,7 +409,7 @@ bool LogThisFrame(uint64_t frame) {
 uint64_t CurrentFrame() {
     State& s = S();
     std::lock_guard<std::mutex> guard(s.lock);
-    return s.selector.last().frame;
+    return s.frame_selector.current().frame ? s.frame_selector.current().frame : s.selector.last().frame;
 }
 
 // The item's block, [[item+24] + (buffer + 2) * 4], as sub_82793360 finds it for the render thread; 0 if a link is not plausible.
@@ -437,7 +477,8 @@ void Patch_TrafficCascadeGate(PPCRegister& r11, PPCRegister& r13, PPCRegister& r
     }
 
     State& s = S();
-    const ts::Mode mode = CurrentMode();
+    const ts::FrameSelection selection = ActiveSelection();
+    const ts::Mode mode = selection.mode;
     if (mode == ts::Mode::kOff) {
         gates.Add(Gate::kModeOff);
         NoteOff(s);
@@ -498,7 +539,7 @@ void Patch_TrafficCascadeGate(PPCRegister& r11, PPCRegister& r13, PPCRegister& r
     }
 
     gates.Add(Gate::kDecided);
-    const ts::Limits limits = CurrentLimits(mode);
+    const ts::Limits limits = selection.limits;
     if (DecideAndPublish(s, mode, limits, vehicle, phase, distance)) {
         // Retain the far-cascade refresh input even if this particular tile misses.
         if (phase == ts::kCascadePhases[0]) {
@@ -532,7 +573,7 @@ void Patch_AmbientCascadeClient(PPCRegister& r11, PPCRegister& r30, PPCRegister&
     ts::Gates& gates = G();
     gates.Add(Gate::kLoopCalls);
     NoteCall();
-    if (CurrentMode() == ts::Mode::kOff) {
+    if (ActiveSelection().mode == ts::Mode::kOff) {
         gates.Add(Gate::kLoopOff);
         return;
     }
@@ -763,7 +804,8 @@ void Patch_AmbientCascadeDraw(PPCRegister& r3, PPCRegister& r4, PPCRegister& r13
     NoteCall();
 
     State& s = S();
-    const ts::Mode mode = CurrentMode();
+    const ts::FrameSelection selection = ActiveSelection();
+    const ts::Mode mode = selection.mode;
     if (mode == ts::Mode::kOff) {
         gates.Add(Gate::kModeOff);
         NoteOff(s);
@@ -868,7 +910,7 @@ void Patch_AmbientCascadeDraw(PPCRegister& r3, PPCRegister& r4, PPCRegister& r13
     }
 
     gates.Add(Gate::kDecided);
-    const ts::Limits limits = CurrentLimits(mode);
+    const ts::Limits limits = selection.limits;
     if (DecideAndPublish(s, mode, limits, item, phase, distance)) {
         if (census_phase) mcla::gpu::cascade_schedule::NoteCaster(item, at, uint8_t(limits.cascades));
         if (std::isfinite(radius) && radius > 0.0f &&

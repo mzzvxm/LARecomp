@@ -9,10 +9,10 @@
 // darker of its own visibility and this one's), the contact march the sun term (the darker of its shadow, the car's shadow map's and this one's).
 // car_rt_ao_rules.h has the design, the numbers and the maths that need no device; hlsl/car_rt_ao_cs.hlsl the pass.
 //
-// There is no setting of its own for a player: it belongs to the occlusion (mcla_gpu_ao) and the contact shadows (mcla_gpu_contact_shadows), runs
-// where the device can trace the car (the same decision the ray traced car self-reflection makes: CarRtSupported; D3D12 with DXR 1.1, or Vulkan with
-// ray queries) and where one of the two is on, and
-// follows their levels (the occlusion's high traces 2 rays a pixel, ultra 4) and their class defaults (an integrated GPU has neither on). The debug
+// The player selects its terms with mcla_gpu_ao_rt: ao adds car occlusion to ambient occlusion, contact adds car sun visibility to the contact
+// composition, and both adds both. It runs where the device can trace the car (the same decision the ray traced car self-reflection makes:
+// CarRtSupported; D3D12 with DXR 1.1, or Vulkan with ray queries) and where either selected term is wanted. The occlusion term follows the AO
+// level (high traces 2 rays a pixel, ultra 4); the sun term follows the contact composition. The debug
 // cvars (ao.h's list):
 //
 //   mcla_gpu_ao_rt           auto | off | ao | contact. auto (the default) both terms; off none (the screen-space passes alone: the A/B);

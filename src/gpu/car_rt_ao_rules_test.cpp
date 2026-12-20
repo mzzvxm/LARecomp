@@ -73,6 +73,14 @@ tp::Mat4 RotationY(double angle) {
 // the setting
 // ---------------------------------------------------------------------------------------------------------------------
 void TestSetting() {
+  for (bool occlusion : {false, true}) {
+    for (bool contact : {false, true}) {
+      const ra::Terms unavailable = ra::FrameInputs(false, occlusion, contact);
+      Check(!unavailable.any(), "an unsupported tracing tier cannot start either car ray term");
+      const ra::Terms available = ra::FrameInputs(true, occlusion, contact);
+      Check(available.occlusion == occlusion && available.contact == contact, "a supported tracing tier preserves the requested terms");
+    }
+  }
   Check(ra::SettingOf("auto") == ra::Setting::kOff, "legacy Auto is off");
   Check(ra::SettingOf("off") == ra::Setting::kOff, "off is off");
   Check(ra::SettingOf("ao") == ra::Setting::kOcclusion, "ao is the occlusion only");

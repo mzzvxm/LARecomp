@@ -1324,8 +1324,20 @@ void GuestCapture::AfterEndTiling(const GuestCallToken& token, const uint8_t* ba
 // present
 // ---------------------------------------------------------------------------
 
+bool GuestCapture::InitialTrafficFrame(const traffic_shadow::FrameSelection& selection) {
+  if (!enabled()) return false;
+  CommandStream::Writer writer(stream_);
+  uint8_t* payload = writer.Begin(RecordType::kComposite, sizeof(TrafficMarkerRecord));
+  if (!payload) return false;
+  new (payload) TrafficMarkerRecord{{traffic_shadow::kInitialMarker, 0}, selection};
+  CountRecord(sizeof(TrafficMarkerRecord));
+  writer.Commit(Publication::kBatched);
+  return true;
+}
+
 void GuestCapture::Present(const uint8_t* base, uint32_t device, uint32_t front_buffer,
-                           int64_t target_qpc, uint64_t tag, uint64_t update_seq) {
+                           int64_t target_qpc, uint64_t tag, uint64_t update_seq,
+                           const traffic_shadow::FrameSelection& next_traffic) {
   bool xell_paced;
   const auto xell_frame = latency::TakeXellHandOver(xell_paced);
   if (!enabled()) {
@@ -1351,6 +1363,7 @@ void GuestCapture::Present(const uint8_t* base, uint32_t device, uint32_t front_
       r->target_qpc = xell_paced ? 0 : target_qpc;
       r->update_seq = update_seq;
       r->tag = tag;
+      StoreNextTrafficFrame(*r, next_traffic);
       r->xell_frame = xell_frame;
       if (xell_paced) r->flags |= kPresentXeLLPaced;
       r->hitch = {last_swap && swap >= last_swap ? swap - last_swap : 0, previous_present_wait,

@@ -96,6 +96,7 @@
 #include <vector>
 
 #include "mc_engine/core/config_save.h"
+#include "mc_engine/input/synthetic_start.h"
 #include "mc_engine/gameplay/time_of_day.h"
 #include "discord_rpc/discord_rpc.h"
 #include "larecomp_log.h"
@@ -322,7 +323,7 @@ std::string Describe(const Event& e) {
         case Track::kMark:
             return out + e.name;
         case Track::kInput:
-            return out + "pause " + std::to_string(e.state) + " updates";
+            return out + (e.name == "throttle" ? "throttle " : "pause ") + std::to_string(e.state) + " updates";
         case Track::kPreset:
         case Track::kPresetLabel:
             return out + e.text;
@@ -429,6 +430,7 @@ struct Runner {
     WorldState state_w;
     int calls_this_tick = 0;
     int waiting_ticks = 0;
+    larecomp::input::ScenePadHold scene_pad;
 
     // The Director's handles (SceneHold, SceneSeekTo, ... in scene_runtime.h). Reset with the rest when a scene is armed.
     SceneHoldState transport_hold;
@@ -922,6 +924,7 @@ void EndCaptureWarmup() {
 // Everything the scene changed goes back: the world, the settings, the other packages' tracks.
 void ReleaseAll(const char* why) {
     TransitionSceneHold(g.transport_hold, SceneHoldTransition::kClear, false, false, 0, [] { StandDownTimeScale(false); });
+    g.scene_pad.Cancel(larecomp::input::Synthetic());
     g_police_hold.Set(-1);
     CaptureSceneInterrupted();
     EndCaptureWarmup();
@@ -946,6 +949,7 @@ void ReleaseAll(const char* why) {
 // The cvars and the other packages' tracks of the scene that is going; the world stays as it is until the next one says.
 void ReleaseEvents(bool keep_world_pause) {
     StandDownTimeScale(keep_world_pause);
+    g.scene_pad.Cancel(larecomp::input::Synthetic());
     g_police_hold.Set(-1);
     CaptureSceneInterrupted();
     EndCaptureWarmup();
@@ -1017,6 +1021,7 @@ void FlushState(const uint8_t* base) {
 // One update of a running scene (the world is there): the keys that came due, the world tracks, the other packages' tracks.
 void RunAt(double t, uint8_t* base) {
     ++g.world_tick;
+    g.scene_pad.Tick(larecomp::input::Synthetic());
 #if defined(LARECOMP_HAS_GPU)
     RunPresetTrack(t);
 #endif
@@ -1046,7 +1051,12 @@ void RunAt(double t, uint8_t* base) {
                 statelog::NoteMark(e->name);  // the state log's next row carries it (a no-op when no log is open)
                 break;
             case Track::kInput:
-                CaptureStartScenePause(static_cast<unsigned>(e->state));
+                if (e->name == "throttle") {
+                    if (!g.scene_pad.Begin(larecomp::input::Synthetic(), static_cast<unsigned>(e->state), {.rt = 255}))
+                        LARECOMP_APP_WARN("[scene] throttle input was not accepted");
+                } else {
+                    CaptureStartScenePause(static_cast<unsigned>(e->state));
+                }
                 break;
             default:
                 if (!HandledByApplier(e->track)) ++g.unapplied[static_cast<int>(e->track)];

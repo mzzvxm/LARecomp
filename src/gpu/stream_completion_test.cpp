@@ -1,11 +1,13 @@
 // Run with stream_completion_test.py. The probe observes the actual stream CV.
 
 #include "stream.h"
+#include "contact_pass_rules.h"
 
 #include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <new>
 #include <string_view>
 #include <thread>
 
@@ -128,6 +130,89 @@ void CheckAwaiting(WaitState& waiter) {
            waiter.returned.load(std::memory_order_acquire);
   }, "waiter rechecks its predicate");
   Require(!waiter.ready.load(std::memory_order_relaxed), "spurious wake stays below the marker");
+}
+
+traffic_shadow::FrameSelection next_traffic_for_test;
+traffic_shadow::FrameSelection CaptureTrafficForTest(bool initializing) {
+  Require(!initializing, "ordinary present requests a complete traffic frame");
+  return next_traffic_for_test;
+}
+
+struct TrafficReceiver {
+  traffic_shadow::FrameSelection active{};
+  void SetTrafficFrame(const traffic_shadow::FrameSelection& selection) { active = selection; }
+};
+
+void CheckTrafficFrameOrder() {
+  CommandStream stream;
+  Require(stream.Initialize(16384), "initialize traffic snapshot stream");
+  using namespace traffic_shadow;
+  const FrameSelection initial{1, Mode::kOff, {0.0f, 0, 4}, 0.0f};
+  const std::array next{
+      FrameSelection{2, Mode::kNear, {40.0f, 4, 4}, 40.0f},
+      FrameSelection{3, Mode::kNear, {40.0f, 4, 4}, 19.5f},
+      FrameSelection{4, Mode::kOff, {0.0f, 0, 4}, 0.0f},
+      FrameSelection{5, Mode::kNear, {40.0f, 2, 4}, 12.5f}};
+  const CompositeRecord short_traffic{kInitialMarker, 0};
+  const RecordHeader short_marker{AlignRecord(sizeof(RecordHeader) + sizeof(CompositeRecord)),
+                                  RecordType::kComposite};
+  Require(TrafficFrameFromRecord(short_marker, reinterpret_cast<const uint8_t*>(&short_traffic)) == nullptr,
+          "a short traffic marker cannot become a traffic snapshot");
+  const PresentRecord short_present{};
+  const RecordHeader short_present_header{sizeof(RecordHeader), RecordType::kPresent};
+  Require(TrafficFrameFromRecord(short_present_header, reinterpret_cast<const uint8_t*>(&short_present)) == nullptr,
+          "a short present cannot become a traffic snapshot");
+  const auto previous_callback = guest_boundary.exchange(nullptr);
+  PresentNextFrame([](const FrameSelection& selection) {
+    Require(selection.frame == 0, "a missing boundary callback delivers an unavailable selection");
+  });
+  guest_boundary.store(&CaptureTrafficForTest);
+  {
+    CommandStream::Writer writer(stream);
+    auto* marker = writer.Begin(RecordType::kComposite, sizeof(TrafficMarkerRecord));
+    Require(marker != nullptr, "reserve initial traffic snapshot");
+    new (marker) TrafficMarkerRecord{{kInitialMarker, 0}, initial};
+    writer.Commit(Publication::kNow);
+  }
+  for (const auto& frame : next) {
+    CommandStream::Writer writer(stream);
+    auto* draw = writer.Begin(RecordType::kDraw, 0);
+    Require(draw != nullptr, "reserve frame draw");
+    writer.Commit(Publication::kNow);
+    auto* present = writer.Begin(RecordType::kPresent, sizeof(PresentRecord));
+    Require(present != nullptr, "reserve present snapshot");
+    auto* record = new (present) PresentRecord();
+    next_traffic_for_test = frame;
+    PresentNextFrame([&](const FrameSelection& selection) { StoreNextTrafficFrame(*record, selection); });
+    writer.Commit(Publication::kNow);
+  }
+  guest_boundary.store(previous_callback);
+  TrafficReceiver receiver;
+  const std::array expected{initial, next[0], next[1], next[2]};
+  for (unsigned i = 0; i < 9; ++i) {
+    const RecordHeader* record = stream.Next();
+    Require(record != nullptr, "read queued traffic snapshot or frame draw");
+    const auto* payload = reinterpret_cast<const uint8_t*>(record + 1);
+    if (record->type == RecordType::kDraw) {
+      const auto& want = expected[(i - 1) / 2];
+      const auto& active = receiver.active;
+      Require(active.frame == want.frame && active.mode == want.mode && active.cutoff == want.cutoff &&
+                  active.limits.cars == want.limits.cars,
+              "each frame draws with its own queued traffic selection");
+      contact_pass::Rows rows;
+      rows.traffic_shadows = "all";  // A newer live setting must not replace the queued frame.
+      const auto decision = contact_pass::Decide(contact_pass::WithTrafficFrame(rows, &active));
+      Require(decision.under_vehicle == (want.mode != Mode::kOff) &&
+                  decision.under_vehicle_stand_aside == want.cutoff,
+              "the real contact decision consumes the draw's queued row and cutoff");
+    }
+    const bool applied = ApplyTrafficFrame(*record, payload, receiver);
+    Require(applied == (record->type == RecordType::kComposite || record->type == RecordType::kPresent),
+            "only a traffic marker or present applies a selection");
+    stream.Release(record);
+  }
+  Require(receiver.active.frame == 5 && receiver.active.cutoff == 12.5f && receiver.active.limits.cars == 2,
+          "the final present installs the next frame's changed limit");
 }
 
 void CheckPresentRoutes() {
@@ -302,6 +387,7 @@ void Benchmark(unsigned expected) {
 int main(int argc, char** argv) {
   const std::string_view mode = argc == 2 ? argv[1] : "";
   if (mode == "check-cv") {
+    CheckTrafficFrameOrder();
     CheckPresentRoutes();
   } else if (mode == "check-order") {
     CheckOrderAndStop();

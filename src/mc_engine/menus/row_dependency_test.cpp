@@ -36,7 +36,7 @@ constexpr ItemDef kPage[] = {
     mcla_menu::Bool("PM_RxNoShadows", "perf_no_shadows", "SHADOWS: ", true),
     mcla_menu::Bool("PM_RxFoliage", "disable_imposter_shadows", "FOLIAGE SHADOWS: ", true),
     mcla_menu::Str("PM_RxGpuShadowDetail", "mcla_gpu_shadow_resolution", "SHADOW DETAIL: ", nullptr, nullptr, 0),
-    mcla_menu::Str("PM_RxGpuContact", "mcla_gpu_contact_shadows", "CONTACT SHADOWS: ", nullptr, nullptr, 0),
+    mcla_menu::Str("PM_RxGpuCarShadowMap", "mcla_gpu_car_shadow_map", "PLAYER CAR SHADOWS: ", nullptr, nullptr, 0),
 };
 constexpr int kPageRows = int(std::size(kPage));
 
@@ -198,7 +198,7 @@ void Page(const std::string& dir) {
   const auto reflections = Rows(TableBody(code, "kReflectionItems"));
   const std::vector<std::string> light_expected = {
       "PM_RxGpuPbr", "PM_RxNoShadows", "PM_RxGpuShadowDetail", "PM_RxGpuShadowFilter", "PM_RxFoliage",
-      "PM_RxGpuTrafficShadows", "PM_RxGpuCarShadowMap", "PM_RxGpuContact", "PM_RxGpuRtShadows",
+      "PM_RxGpuTrafficShadows", "PM_RxGpuCarShadowMap", "PM_RxGpuRtShadows",
       "PM_RxGpuAo", "PM_RxGpuCarAoRt", "PM_RxGpuAoLevel", "PM_RxGpuSsgi", "PM_RxGpuRtGi",
       "PM_RxGpuSsgiLevel", "PM_RxGpuHeadlights", "PM_RxGpuLightShadows", "PM_RxGpuRtLights",
       "PM_RxGpuNeonLight", "PM_RxGpuLightBounce", "PM_RxGpuSunShafts", "PM_RxGpuVolumetrics", "PM_RxGpuVolStrength"};
@@ -301,14 +301,14 @@ void Navigation() {
   g_perf_no_shadows = true;  // SHADOWS: OFF: rows 1 and 2 are grey
 
   // Keyboard and pad (the same list keys): from SHADOWS, Down lands on the grey FOLIAGE SHADOWS, Down again on the grey SHADOW DETAIL, then on
-  // CONTACT SHADOWS, which is not grey. Up walks back through them.
+  // PLAYER CAR SHADOWS, which is not grey. Up walks back through them.
   int at = 0;
   at = Move(at, Act::Down);
   Check(at == 1 && !RowEnabled(kPage[at]), "Down from SHADOWS lands on the grey FOLIAGE SHADOWS");
   at = Move(at, Act::Down);
   Check(at == 2 && !RowEnabled(kPage[at]), "Down again lands on the grey SHADOW DETAIL (no skipping)");
   at = Move(at, Act::Down);
-  Check(at == 3 && RowEnabled(kPage[at]), "and on CONTACT SHADOWS, which is not grey");
+  Check(at == 3 && RowEnabled(kPage[at]), "and on PLAYER CAR SHADOWS, which is not grey");
   at = Move(at, Act::Up);
   at = Move(at, Act::Up);
   Check(at == 1, "Up walks back onto the grey rows");
@@ -318,7 +318,7 @@ void Navigation() {
     Check(!WouldWrite(kPage[1], press), "a press on the grey FOLIAGE SHADOWS writes nothing");
     Check(!WouldWrite(kPage[2], press), "a press on the grey SHADOW DETAIL writes nothing");
     Check(WouldWrite(kPage[0], press), "a press on SHADOWS itself still writes");
-    Check(WouldWrite(kPage[3], press), "a press on CONTACT SHADOWS still writes");
+    Check(WouldWrite(kPage[3], press), "a press on PLAYER CAR SHADOWS still writes");
   }
   Check(!WouldWrite(kPage[1], Act::Up) && !WouldWrite(kPage[1], Act::Down), "moving the cursor never writes a setting");
 

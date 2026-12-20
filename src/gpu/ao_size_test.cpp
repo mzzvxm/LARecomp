@@ -110,6 +110,22 @@ as::Frame FrameOf(const Config& c, uint32_t width, uint32_t height, bool contact
 
 void CheckRule() {
   for (uint32_t height : {720u, 1080u, 2160u}) {
+    as::Inputs in = InputsOf(kConfigs[3], height);
+    const auto without = as::Decide(in);
+    in.contact = true;
+    in.contact_ultra = true;
+    const auto with = as::Decide(in);
+    Check(with.low == without.low, "ultra contact must not resize the AO grid");
+    Check(!with.low || with.contact_full, "ultra contact retains full-size depth beside half-size AO");
+    in.bounce = true;
+    in.bounce_half = true;
+    const auto with_bounce = as::Decide(in);
+    in.contact = false;
+    const auto bounce_without = as::Decide(in);
+    Check(with_bounce.low == bounce_without.low && with_bounce.by_height == bounce_without.by_height,
+          "ultra contact does not resize a shared half-size bounce grid");
+  }
+  for (uint32_t height : {720u, 1080u, 2160u}) {
     as::Inputs bend = InputsOf(kConfigs[11], height);
     bend.contact_bend = true;
     const auto choice = as::Decide(bend);
@@ -130,15 +146,23 @@ void CheckRule() {
     for (const uint32_t height : {360u, 540u, 720u, 900u, 1024u, 1079u, 1080u}) {
       const as::Choice choice = as::Decide(InputsOf(c, height));
       const std::string what = std::string(c.name) + " at " + std::to_string(height) + " lines";
-      Check(choice.low == legacy(c), what + ": 1080 lines and below the size is the old rule's");
+      Config no_contact = c;
+      no_contact.contact = false;
+      const bool base_low = (c.occlusion || c.bounce) ? legacy(no_contact) : legacy(c);
+      Check(choice.low == base_low, what + ": contact does not resize AO");
       Check(choice.legacy_low == legacy(c), what + ": the old rule is reported");
-      Check(!choice.by_height && !choice.contact_full, what + ": the height rule does nothing");
+      Check(!choice.by_height && choice.contact_full == (choice.low && c.contact && !legacy(c)),
+            what + ": full-size contact stays separate when needed");
     }
     // With both cvars off every size is the old rule's, at any height.
     for (const uint32_t height : {1081u, 1440u, 2160u, 4320u}) {
       const as::Choice choice = as::Decide(InputsOf(c, height, false, false));
-      Check(choice.low == legacy(c) && !choice.by_height && !choice.contact_full,
-            std::string(c.name) + " at " + std::to_string(height) + " lines with both cvars false: today");
+      Config no_contact = c;
+      no_contact.contact = false;
+      const bool base_low = (c.occlusion || c.bounce) ? legacy(no_contact) : legacy(c);
+      Check(choice.low == base_low && !choice.by_height &&
+                choice.contact_full == (choice.low && c.contact && !legacy(c)),
+            std::string(c.name) + " at " + std::to_string(height) + " lines with both cvars false: stable AO size");
     }
   }
   // The threshold: 1080 is not above, 1081 is (the render height: an upscaler's render size, a window with a render scale).
@@ -169,7 +193,7 @@ void CheckRule() {
     Check(both_high.low && both_high.legacy_low && !both_high.by_height && !both_high.contact_full,
           "AO high + contact high at 4K: everything half already, nothing changes");
     const as::Choice high_ultra = as::Decide(InputsOf(kConfigs[5], 2160));
-    Check(high_ultra.low && high_ultra.by_height && high_ultra.contact_full, "AO high + contact ultra at 4K: the contact pinned it full, now only the contact is");
+    Check(high_ultra.low && !high_ultra.by_height && high_ultra.contact_full, "AO high + contact ultra at 4K: only contact is full");
     const as::Choice no_contact = as::Decide(InputsOf(kConfigs[0], 2160));
     Check(no_contact.low && !no_contact.contact_full, "no contact shadows: nothing to keep at full size");
   }
@@ -339,13 +363,18 @@ void CheckMemory() {
     const as::Frame f = FrameOf(c, 1920, 1080);
     const as::Held before = as::BytesBefore(f);
     const as::Held after = as::Bytes(f);
-    if (c.occlusion && !c.bounce) {
+    if (c.occlusion && !c.bounce && !f.choice.contact_full) {
       Check(before.Total() == after.Total(), std::string(c.name) + " at 1080p: exactly the same images");
     }
     Check(after.Total() <= before.Total(), std::string(c.name) + " at 1080p: never more than before");
-    Check(after.depth == before.depth && after.levels == before.levels && after.history == before.history && after.bounce == before.bounce &&
-              after.contact == 0,
-          std::string(c.name) + " at 1080p: the traced images are the same sizes (only the unused scratch images may go)");
+    if (f.choice.contact_full) {
+      Check(after.depth * 4 == before.depth && after.contact > 0,
+            std::string(c.name) + " at 1080p: AO stays half size with its own full contact images");
+    } else {
+      Check(after.depth == before.depth && after.levels == before.levels && after.history == before.history && after.bounce == before.bounce &&
+                after.contact == 0,
+            std::string(c.name) + " at 1080p: the traced images are the same sizes (only the unused scratch images may go)");
+    }
   }
   // The split's own images: 4K, AO ultra + contact ultra with the filter in the apply: depth R32 + visibility R16 at the picture's size.
   {
