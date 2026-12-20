@@ -268,6 +268,7 @@ void PhotoStillOnEvent(PPCContext& ctx, uint8_t* base) {
 
 void PhotoStillTick(PPCContext& ctx, uint8_t* base) {
     const bool photo = PhotoSnapShotInFront(base);
+    if (!photo) g_photo_widget = 0;
     if (UpdateCameraPrompt(base, photo) && photo && g_photo_widget) {
         const PPCContext saved = ctx;
         ctx.r3.u64 = g_photo_widget;
