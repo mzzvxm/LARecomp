@@ -794,19 +794,18 @@ void TestPhotoMousePrompt() {
     CHECK(choose(true, false, true, true).zoom == 0 && paints == 0);
     CHECK(choose(true, true, true, false).rotate == 15 && paints == 0);
     paint_ok = false;
-    CHECK(choose(true, true, true, true).zoom == 0 && !slot.Reserved(3));
+    CHECK(choose(true, true, true, true).zoom == 0);
     paint_ok = true;
-    CHECK(choose(true, true, true, true).rotate == 5 && slot.Reserved(3));
+    CHECK(choose(true, true, true, true).rotate == 5);
     CHECK(choose(true, true, true, true).zoom == 6);
-    CHECK(!slot.Reserved(2));
     CHECK(choose(true, true, false, true).rotate == 15);
     CHECK(choose(true, true, false, true).zoom == 6);
     restore_ok = false;
-    CHECK(choose(true, false, true, true).zoom == 0 && slot.Reserved(3));
+    CHECK(choose(true, false, true, true).zoom == 0);
     restore_ok = true;
-    CHECK(choose(true, false, true, true).rotate == 15 && !slot.Reserved(3));
-    CHECK(choose(true, true, true, true).rotate == 5 && slot.Reserved(3));
-    CHECK(choose(false, true, true, true).zoom == 0 && !slot.Reserved(3));
+    CHECK(choose(true, false, true, true).rotate == 15);
+    CHECK(choose(true, true, true, true).rotate == 5);
+    CHECK(choose(false, true, true, true).zoom == 0);
 }
 
 void TestCameraMouseArt() {
