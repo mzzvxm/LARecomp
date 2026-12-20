@@ -2159,7 +2159,8 @@ void Hook_KeyboardFeed() {
          ((keys.Test(1) || keys.Test(2)) && PhotoSnapShotInFront(b)) ||
          (g_screen_menu.load(std::memory_order_relaxed) && g_ui_movie_name == "GARAGEMOVIE") ||
          larecomp::MenuMouseGarageCamera());
-    keys = larecomp::kbm::CameraDragKeys(keys, camera_buttons);
+    static larecomp::kbm::CameraKeyFilter camera_keys;
+    keys = camera_keys.Filter(keys, camera_buttons, larecomp::MenuMousePhotoWheelOwns(b));
     lat::OnPoll(keys);
 
     const bool keyboard = larecomp::settings::keyboard_native.Get();

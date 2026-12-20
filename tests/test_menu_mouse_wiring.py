@@ -39,6 +39,7 @@ def main(argv=None):
     photo_wheel = between(source, 'void ProcessPhotoWheel(', '\n}\n') + '\n}\n'
     photo_gate = between(source, 'bool PhotoZoomEnabled(', '\n}\n') + '\n}\n'
     capture_focus = between(source, 'bool MenuMouseCaptureFocus(bool focused) {', '\n}\n') + '\n}\n'
+    wheel_owns = 'namespace larecomp {\n' + between(source, 'bool MenuMousePhotoWheelOwns(const uint8_t* base) {', '\n}\n') + '\n}\n}\n'
     garage_camera = 'namespace larecomp {\n' + between(source, 'bool MenuMouseGarageCamera() {', '\n}\n') + '\n}\n}\n'
     photo_output = between(source, 'int MenuMousePhotoZoom(const uint8_t* base) {', '\n}\n') + '\n}\n'
     hint = between(source, 'uint64_t MenuSelectionHint() {', '\n}\n') + '\n}\n'
@@ -180,6 +181,11 @@ namespace hid { struct IInputSystem { PointerState GetPointer() { return {}; } }
 namespace larecomp::sdk {
 rex::ui::IUISystem* UI() { static rex::ui::IUISystem s; return &s; }
 rex::hid::IInputSystem* Input() { static rex::hid::IInputSystem s; return &s; }
+}
+namespace larecomp::input {
+enum class InputDevice { KeyboardMouse, Pad };
+InputDevice device = InputDevice::KeyboardMouse;
+InputDevice ActiveInput() { return device; }
 }
 void EnsureListener(rex::ui::IUISystem&) {}
 mm::Act last_action = mm::Act::None;
@@ -324,12 +330,18 @@ int main() {
     check(MenuMouseCaptureFocus(false), "garage car view is available to an unfocused capture");
     larecomp::settings::input_test_camera_focus.value = false;
     larecomp::kbm::KeyLatch buttons; buttons.Down(1, false); buttons.Down(2, false);
-    const auto physical = buttons.Poll();
+    buttons.Pulse(larecomp::kbm::kKeyWheelUp);
+    auto physical = buttons.Poll();
     check(!TestCameraFeed(physical).Test(1) && !TestCameraFeed(physical).Test(2), "garage car view reserves camera buttons");
+    check(!TestCameraFeed(physical).Test(larecomp::kbm::kKeyWheelUp), "camera zoom consumes wheel bindings");
     garage_spin = false;
     MenuMouseTick(&dummy);
     check(!g_garage_camera, "leaving the garage clears the car view");
-    check(TestCameraFeed(physical).Test(1) && TestCameraFeed(physical).Test(2), "road keeps mouse bindings");
+    snapshot_up = false;
+    check(!TestCameraFeed(physical).Test(1) && !TestCameraFeed(physical).Test(2), "held camera buttons remain suppressed on the road");
+    buttons.Up(1); buttons.Up(2); TestCameraFeed(buttons.Poll());
+    buttons.Down(1, false); buttons.Down(2, false); physical = buttons.Poll();
+    check(TestCameraFeed(physical).Test(1) && TestCameraFeed(physical).Test(2), "new road presses keep mouse bindings");
     g_menu_state = mcla::gpu::gbuffer::MenuState::kPhoto;
     check(!TestCameraFeed(physical).Test(1) && !TestCameraFeed(physical).Test(2), "photo drag does not fire remapped buttons");
     snapshot_up = true; g_menu_state = mcla::gpu::gbuffer::MenuState::kPause;
@@ -339,7 +351,10 @@ int main() {
     g_menu_state = mcla::gpu::gbuffer::MenuState::kNone; g_screen_menu = true; g_ui_movie_name = "GARAGEMOVIE";
     check(!TestCameraFeed(physical).Test(1) && !TestCameraFeed(physical).Test(2), "garage drag does not fire remapped buttons");
     larecomp::settings::mouse_menu_drag.value = false;
-    check(TestCameraFeed(physical).Test(1), "disabled camera drag keeps mouse bindings");
+    check(!TestCameraFeed(physical).Test(1), "turning off drag does not resurrect a held camera press");
+    buttons.Up(1); buttons.Up(2); TestCameraFeed(buttons.Poll());
+    buttons.Down(1, false); physical = buttons.Poll();
+    check(TestCameraFeed(physical).Test(1), "a new press with drag disabled keeps its binding");
     larecomp::settings::mouse_menu_drag.value = true; g_screen_menu = false; g_ui_movie_name.clear();
     movie = "PAUSEMOVIE"; menu_up = true;
     MenuView view;
@@ -485,7 +500,7 @@ int main() {
     args.out.mkdir(parents=True, exist_ok=True)
     test = args.out / 'menu_mouse_wiring.cpp'
     exe = args.out / 'menu_mouse_wiring.exe'
-    test.write_text(harness + spin_state + photo_wheel + photo_gate + transition_gate + garage_camera + capture_focus + photo_output + context + continue_garage + hint + button_of + on_input + publish + publish_seam + reader + reset + guard_seam + add + take + tick + menu_tick + tick_seams + dispatch_seam + feed_test + photo_tick + camera_feed_test + checks, encoding='utf-8', newline='\n')
+    test.write_text(harness + spin_state + photo_wheel + photo_gate + transition_gate + garage_camera + capture_focus + wheel_owns + photo_output + context + continue_garage + hint + button_of + on_input + publish + publish_seam + reader + reset + guard_seam + add + take + tick + menu_tick + tick_seams + dispatch_seam + feed_test + photo_tick + camera_feed_test + checks, encoding='utf-8', newline='\n')
     if args.compiler.name.lower() in ('cl.exe', 'clang-cl.exe'):
         command = [str(args.compiler), '/nologo', '/std:c++20', '/EHsc', '/I' + str(args.include), str(test), '/Fe:' + str(exe)]
     else:
