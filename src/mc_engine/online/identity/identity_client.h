@@ -34,4 +34,8 @@ void RequestRecover(const std::string& code);
 // master answers with a new code (PendingRecoveryCode).
 void RequestCancelTransfer();
 
+// The plain sentence shown for a recover or cancel reply that failed; the raw
+// master status stays in the game log.
+std::string TransferFailureDetail(const std::string& action, const std::string& status);
+
 }  // namespace larecomp::identity

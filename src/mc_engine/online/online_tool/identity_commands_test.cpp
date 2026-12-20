@@ -1506,6 +1506,26 @@ void TestNetwork(const fs::path& tmp) {
                      "--saves", q.saves.string(), "--gamertag", "Dead"});
         CheckEq(cn.code(), "master_unreachable", "cancel reports an unreachable master");
     }
+    // A nick server that cannot save reports a plain sentence and keeps the raw status.
+    {
+        TestProfile fail_check = MakeProfile(root / "pcSaveCheck", "SaveCheck", 170);
+        TestProfile fail_rename = MakeProfile(root / "pcSaveRename", "SaveOld", 171);
+        master.SetPeer("10.0.9.9");
+        const fs::path blocked = root / "master" / "identity_db.txt.tmp";
+        Check(fs::create_directory(blocked), "block the nick registry save for the storage_error checks");
+        Run check_fail = Id(check_args(fail_check, {"--claim"}));
+        Run rename_fail = Id(rename_args(fail_rename, "SaveNew"));
+        fs::remove(blocked);
+        CheckEq(check_fail.doc.Str("status.state"), "failed", "a failed save fails the nick check");
+        CheckEq(check_fail.doc.Str("status.detail"), "The nick server could not save right now. Try again later.",
+                "...with the plain sentence for the game");
+        CheckEq(check_fail.doc.Str("status.master_status"), "storage_error", "...and the raw status is kept");
+        CheckEq(rename_fail.code(), "master_refused", "a failed save refuses the rename claim");
+        CheckEq(rename_fail.doc.Str("error.message"), "The nick server could not save right now. Try again later.",
+                "...with the same plain sentence");
+        CheckEq(rename_fail.doc.Str("error.master_status"), "storage_error", "...and the raw status in the reply");
+        Check(!fs::exists(fail_check.config) && !fs::exists(fail_rename.config), "...and changes no game files");
+    }
 }
 
 }  // namespace

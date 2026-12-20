@@ -97,6 +97,7 @@ inline bool InterruptedError(int error) {
 
 using Clock = std::chrono::steady_clock;
 using Deadline = Clock::time_point;
+inline constexpr std::chrono::milliseconds kStopGrace{2000};
 
 inline bool Ready(Socket s, bool write, Deadline deadline) {
 #if !defined(_WIN32)
@@ -137,22 +138,59 @@ inline bool Send(Socket s, const char* data, size_t size, Deadline deadline) {
 // A transfer may run for a long time as long as it continues making progress.
 inline bool SendProgress(Socket s, const char* data, size_t size, Deadline absolute,
                          std::chrono::milliseconds idle,
-                         const std::atomic<bool>* stop = nullptr) {
+                         const std::atomic<bool>* stop = nullptr,
+                         size_t min_bytes_per_second = 0,
+                         std::chrono::milliseconds rate_grace = std::chrono::milliseconds(0),
+                         std::chrono::milliseconds stop_grace = std::chrono::milliseconds(0)) {
 #ifdef MSG_NOSIGNAL
   constexpr int flags = MSG_NOSIGNAL;
 #else
   constexpr int flags = 0;
 #endif
-  auto idle_deadline = Clock::now() + idle;
+  const auto started = Clock::now();
+  const bool floor_active = min_bytes_per_second != 0;
+  bool rate_window_started = !floor_active || rate_grace.count() <= 0;
+  auto window_start = started;
+  size_t window_sent = 0;
+  auto idle_deadline = started + idle;
+  bool stop_timing = false;
+  Deadline stop_deadline = (Clock::time_point::max)();
   while (size) {
-    if (stop && stop->load()) return false;
-    const Deadline limit = (std::min)(absolute, idle_deadline);
     const auto now = Clock::now();
+    if (stop && stop->load()) {
+      if (stop_grace.count() <= 0) return false;
+      if (!stop_timing) {
+        stop_timing = true;
+        stop_deadline = now + stop_grace;
+      }
+      if (now >= stop_deadline) return false;
+    }
+    const Deadline limit = (std::min)((std::min)(absolute, idle_deadline),
+                                      stop_timing ? stop_deadline : (Clock::time_point::max)());
     if (now >= limit) return false;
-    const Deadline slice = stop ? (std::min)(limit, now + std::chrono::milliseconds(100)) : limit;
+    if (floor_active) {
+      if (!rate_window_started) {
+        if (now - started >= rate_grace) {
+          rate_window_started = true;
+          window_start = now;
+          window_sent = 0;
+        }
+      } else if (now - window_start >= rate_grace) {
+        const unsigned long long need =
+            (static_cast<unsigned long long>(min_bytes_per_second) *
+                 static_cast<unsigned long long>(rate_grace.count()) +
+             999ull) /
+            1000ull;
+        if (window_sent < need) return false;
+        window_start = now;
+        window_sent = 0;
+      }
+    }
+    const bool watch = stop != nullptr || min_bytes_per_second != 0;
+    const Deadline slice =
+        watch ? (std::min)(limit, now + std::chrono::milliseconds(100)) : limit;
     if (!Ready(s, true, slice)) {
-      if (stop && stop->load()) return false;
-      if (!stop) return false;
+      if (!watch) return false;
       if (Clock::now() + std::chrono::milliseconds(1) < slice) return false;
       continue;
     }
@@ -161,6 +199,7 @@ inline bool SendProgress(Socket s, const char* data, size_t size, Deadline absol
     if (n <= 0) return false;
     data += n;
     size -= static_cast<size_t>(n);
+    if (rate_window_started) window_sent += static_cast<size_t>(n);
     idle_deadline = Clock::now() + idle;
   }
   return true;
@@ -243,7 +282,6 @@ class Connections {
     {
       std::lock_guard<std::mutex> lock(mutex_);
       stopping_ = true;
-      for (const Socket socket : worker_sockets_) ShutdownBoth(socket);
     }
     cv_.notify_all();
     {
@@ -252,6 +290,13 @@ class Connections {
     }
     header_cv_.notify_all();
     if (header_thread_.joinable()) header_thread_.join();
+    {
+      std::unique_lock<std::mutex> lock(mutex_);
+      if (!worker_sockets_.empty())
+        cv_.wait_until(lock, Clock::now() + kStopGrace,
+                       [this] { return worker_sockets_.empty(); });
+      for (const Socket socket : worker_sockets_) ShutdownBoth(socket);
+    }
     for (auto& worker : workers_) worker.join();
     reaper_.join();
     for (auto& item : queue_) Close(item.socket);
@@ -293,31 +338,52 @@ class Connections {
   }
 
   // Send immediately, then let a separate bounded pool drain the peer briefly.
-  void Refuse(Socket socket) {
+  void Refuse(Socket socket, Lease lease = nullptr) {
+    if (!lease) {
+      sockaddr_in peer{};
+      socklen_t len = sizeof(peer);
+      if (getpeername(socket, reinterpret_cast<sockaddr*>(&peer), &len) == 0 &&
+          peer.sin_family == AF_INET) {
+        std::lock_guard<std::mutex> counts_lock(counts_->mutex);
+        ++counts_->ips[peer.sin_addr.s_addr];
+        ++counts_->total;
+        lease = Lease(new ConnectionLease{counts_, peer.sin_addr.s_addr, {}, nullptr, 0});
+      }
+    }
     Reject(socket);
-    HandToDrain(socket);
+    HandToDrain(socket, std::move(lease));
   }
 
-  void HandToDrain(Socket socket) {
+  void HandToDrain(Socket socket, Lease lease = nullptr) {
     bool queued = false;
     {
       std::lock_guard<std::mutex> lock(reject_mutex_);
       if (!reject_stopping_ && rejected_count_ < 32) {
         ++rejected_count_;
-        rejected_.push_back({socket, Clock::now() + reject_timeout_});
+        rejected_.push_back({socket, Clock::now() + reject_timeout_, std::move(lease)});
         queued = true;
       }
     }
     if (queued) reject_cv_.notify_one();
-    else Close(socket);
+    else {
+      DrainQueued(socket);
+      Close(socket);
+    }
   }
 
  private:
   struct Item { Socket socket; uint32_t ip; Deadline queued; Lease lease; };
-  struct Rejected { Socket socket; Deadline deadline; };
+  struct Rejected { Socket socket; Deadline deadline; Lease lease; };
   static constexpr size_t kWorkers = 8;
   static constexpr size_t kMaxConnections = 256;
   static constexpr size_t kActivePerIp = 3;
+
+  static void DrainQueued(Socket socket) {
+    if (!Nonblocking(socket)) return;
+    char discard[4096];
+    for (int i = 0; i < 32; ++i)
+      if (recv(socket, discard, sizeof(discard), 0) <= 0) break;
+  }
 
   auto Runnable() {
     return std::find_if(queue_.begin(), queue_.end(), [this](const Item& item) {
@@ -341,8 +407,7 @@ class Connections {
       Item expired = std::move(queue_.front());
       queue_.pop_front();
       lock.unlock();
-      Refuse(expired.socket);
-      expired.lease.reset();
+      Refuse(expired.socket, std::move(expired.lease));
       lock.lock();
     }
   }
@@ -361,6 +426,7 @@ class Connections {
       while (Ready(item.socket, false, item.deadline))
         if (recv(item.socket, discard, sizeof(discard), 0) <= 0) break;
       Close(item.socket);
+      item.lease.reset();
       {
         std::lock_guard<std::mutex> lock(reject_mutex_);
         --rejected_count_;
@@ -404,20 +470,20 @@ class Connections {
     bool reading_body = false;
   };
 
-  void SendBadRequest(Socket s) {
+  void SendBadRequest(Socket s, Lease lease = nullptr) {
     constexpr char reply[] =
         "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     Send(s, reply, sizeof(reply) - 1, Clock::now() + std::chrono::milliseconds(500));
     ShutdownWrite(s);
-    HandToDrain(s);
+    HandToDrain(s, std::move(lease));
   }
 
-  void SendServiceUnavailable(Socket s) {
+  void SendServiceUnavailable(Socket s, Lease lease = nullptr) {
     constexpr char reply[] =
         "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     Send(s, reply, sizeof(reply) - 1, Clock::now() + std::chrono::milliseconds(500));
     ShutdownWrite(s);
-    HandToDrain(s);
+    HandToDrain(s, std::move(lease));
   }
 
   bool ReserveBody(const Lease& lease, size_t bytes) {
@@ -478,9 +544,9 @@ class Connections {
       auto now = Clock::now();
       for (size_t i = 0; i < active.size();) {
         if (now >= active[i].deadline) {
-          const Item failed = std::move(active[i].item);
+          Item failed = std::move(active[i].item);
           active.erase(active.begin() + static_cast<std::ptrdiff_t>(i));
-          SendBadRequest(failed.socket);
+          SendBadRequest(failed.socket, std::move(failed.lease));
           continue;
         }
         ++i;
@@ -595,17 +661,17 @@ class Connections {
           }
         }
         if (budget_refused) {
-          const Item item = std::move(active[i].item);
+          Item item = std::move(active[i].item);
           active.erase(active.begin() + static_cast<std::ptrdiff_t>(i));
           fds.erase(fds.begin() + static_cast<std::ptrdiff_t>(i));
-          SendServiceUnavailable(item.socket);
+          SendServiceUnavailable(item.socket, std::move(item.lease));
           continue;
         }
         if (failed) {
-          const Item item = std::move(active[i].item);
+          Item item = std::move(active[i].item);
           active.erase(active.begin() + static_cast<std::ptrdiff_t>(i));
           fds.erase(fds.begin() + static_cast<std::ptrdiff_t>(i));
-          SendBadRequest(item.socket);
+          SendBadRequest(item.socket, std::move(item.lease));
           continue;
         }
         if (complete) {

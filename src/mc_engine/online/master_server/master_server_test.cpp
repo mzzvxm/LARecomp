@@ -21,6 +21,7 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
@@ -286,27 +287,49 @@ bool WaitDetailsQuery(socket_t target, int ms) {
 }
 
 uint16_t FreePortForBoth() {
-  for (int attempt = 0; attempt < 20; ++attempt) {
-    socket_t tcp = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (tcp == kBad) continue;
+  int last_wsa = 0;
+  int last_errno = 0;
+  auto note_error = [&] {
+#if defined(_WIN32)
+    last_wsa = WSAGetLastError();
+#endif
+    last_errno = errno;
+  };
+  // Pick random ports in the dynamic range so a sequential ephemeral port
+  // cursor cannot sit inside a TCP- or UDP-only exclusion block, and hold
+  // the UDP bind while TCP is tried on the same port.
+  std::mt19937 rng(static_cast<uint32_t>(
+      std::chrono::steady_clock::now().time_since_epoch().count()));
+  std::uniform_int_distribution<int> pick(20000, 45000);
+  for (int attempt = 0; attempt < 50; ++attempt) {
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(0x7f000001);
-    if (bind(tcp, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
-      CloseSock(tcp);
-      continue;
-    }
-    socklen_t len = sizeof(addr);
-    if (getsockname(tcp, reinterpret_cast<sockaddr*>(&addr), &len) != 0) {
-      CloseSock(tcp);
-      continue;
-    }
+    addr.sin_port = htons(static_cast<uint16_t>(pick(rng)));
     socket_t udp = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    const bool ok = udp != kBad && bind(udp, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0;
-    CloseSock(udp);
+    if (udp == kBad) {
+      note_error();
+      continue;
+    }
+    if (bind(udp, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+      note_error();
+      CloseSock(udp);
+      continue;
+    }
+    socket_t tcp = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (tcp == kBad) {
+      note_error();
+      CloseSock(udp);
+      continue;
+    }
+    const bool ok = bind(tcp, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0;
+    if (!ok) note_error();
     CloseSock(tcp);
+    CloseSock(udp);
     if (ok) return ntohs(addr.sin_port);
   }
+  std::fprintf(stderr, "FreePortForBoth failed after 50 attempts (last WSA error %d, errno %d)\n",
+               last_wsa, last_errno);
   return 0;
 }
 
@@ -542,15 +565,31 @@ int main() {
   const Reply second_claim = HttpCall(port, "POST", id::kMasterPath, ClaimRequest(second_player, "Second"));
   Check(second_claim.status == 200 && second_claim.body.find("status=rate_limited\n") != std::string::npos,
         "--registrations-per-ip-per-day limits a second new nick from the same IP");
+  uint8_t seed3[32] = {9};
+  const id::KeyPair third_player = id::KeyPairFromSeed(seed3);
+  const Reply third_claim =
+      HttpCall(port, "POST", id::kMasterPath, ClaimRequest(third_player, "Third"), 0x7f000002);
+  Check(third_claim.status == 200 && third_claim.body.find("status=ok\n") != std::string::npos,
+        "--registrations-per-day=0 allows more than one new nick across addresses");
   fs::remove(db_path);
   fs::remove(db_path.string() + ".bak");
 
   socket_t trickle = OpenTcp(port);
   Check(trickle != kBad &&
             SendAll(trickle, "POST " + std::string(id::kMasterPath) +
-                                 " HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1048576\r\n\r\nx"),
+                                 " HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1024\r\n\r\nx"),
         "opened a trickling upload before SIGTERM");
   std::this_thread::sleep_for(std::chrono::milliseconds(150));
+  bool trickle_answered = false;
+  if (trickle != kBad) {
+    fd_set rd;
+    FD_ZERO(&rd);
+    FD_SET(trickle, &rd);
+    timeval tv{0, 50000};
+    trickle_answered = select(static_cast<int>(trickle) + 1, &rd, nullptr, nullptr, &tv) > 0;
+  }
+  Check(trickle != kBad && !trickle_answered,
+        "the partial upload is still in flight when SIGTERM arrives");
 
   // /status refuses a non-loopback peer.
   const fs::path fake_dir = root / "fake-registry";
@@ -584,12 +623,40 @@ int main() {
   std::raise(SIGTERM);
   const bool stopped = WaitExit(result, 5);
   const auto stop_elapsed = std::chrono::steady_clock::now() - stop_started;
+  bool trickle_closed = false;
+  if (trickle != kBad) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    for (;;) {
+      const auto remaining = std::chrono::duration_cast<std::chrono::microseconds>(
+          deadline - std::chrono::steady_clock::now());
+      if (remaining.count() <= 0) break;
+      fd_set rd;
+      FD_ZERO(&rd);
+      FD_SET(trickle, &rd);
+      timeval tv{};
+      tv.tv_sec = static_cast<decltype(tv.tv_sec)>(remaining.count() / 1000000);
+      tv.tv_usec = static_cast<decltype(tv.tv_usec)>(remaining.count() % 1000000);
+      if (select(static_cast<int>(trickle) + 1, &rd, nullptr, nullptr, &tv) <= 0) break;
+      char byte = 0;
+      const int n = recv(trickle, &byte, 1, 0);
+      if (n <= 0) {
+        trickle_closed = n == 0 ||
+#if defined(_WIN32)
+                         WSAGetLastError() != 0;
+#else
+                         errno != 0;
+#endif
+        break;
+      }
+    }
+  }
   if (trickle != kBad) CloseSock(trickle);
   server.join();
   Check(stopped, "master exits on SIGTERM");
   Check(result.load() == 0, "master exits 0 on SIGTERM");
   Check(stopped && stop_elapsed < std::chrono::seconds(5),
         "master stops and saves within 5 s while an upload trickles");
+  Check(trickle_closed, "the stop closes the partial upload socket");
   Check(!HttpCall(port, "GET", "/status").ok, "master stops listening after SIGTERM");
   Check(fs::exists(db_path) && ReadAll(db_path).find("Driver\t") != std::string::npos,
         "SIGTERM writes the registry back to disk");
@@ -597,7 +664,8 @@ int main() {
     id::Registry reopened;
     id::RegistryConfig reopen_config;
     reopen_config.dir = data_dir.string() + "/";
-    Check(reopened.Open(reopen_config, &error) && reopened.size() == 1,
+    Check(reopened.Open(reopen_config, &error) && reopened.size() == 2 &&
+              ReadAll(db_path).find("Third\t") != std::string::npos,
           "claim survives a master restart");
   }
 
