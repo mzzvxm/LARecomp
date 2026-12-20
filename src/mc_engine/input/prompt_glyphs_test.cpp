@@ -790,6 +790,12 @@ void TestPhotoMousePrompt() {
     };
     CHECK(PhotoRotatePairIndex(false) == 3 && PhotoRotatePairIndex(true) == 4);
     CHECK(PhotoZoomPairIndex(false) == 4 && PhotoZoomPairIndex(true) == 5);
+    CHECK(PhotoPanPairIndex(false) == 5 && PhotoPanPairIndex(true) == 6);
+    int16_t px = 0, py = 0;
+    PhotoPanAxes(false, true, false, false, px, py); CHECK(px == 32767 && py == 0);
+    PhotoPanAxes(true, false, true, false, px, py); CHECK(px == -32767 && py == 32767);
+    PhotoPanAxes(true, true, false, true, px, py); CHECK(px == 0 && py == -32767);
+    CHECK(PhotoKeyZoom(true, false) == 1 && PhotoKeyZoom(false, true) == -1 && PhotoKeyZoom(false, false) == 0);
     CHECK(choose(false, true, true, true).rotate == 15 && paints == 0);
     CHECK(choose(true, false, true, true).zoom == 0 && paints == 0);
     CHECK(choose(true, true, true, false).rotate == 15 && paints == 0);
@@ -798,10 +804,13 @@ void TestPhotoMousePrompt() {
     paint_ok = true;
     CHECK(choose(true, true, true, true).rotate == 5);
     CHECK(choose(true, true, true, true).zoom == 6);
+    CHECK(choose(true, true, true, true).pan == 7);
     CHECK(choose(true, true, false, true).rotate == 15);
     CHECK(choose(true, true, false, true).zoom == 6);
+    CHECK(choose(true, true, false, true).pan == 7);
     restore_ok = false;
     CHECK(choose(true, false, true, true).zoom == 0);
+    CHECK(choose(true, false, true, true).pan == 0);
     restore_ok = true;
     CHECK(choose(true, false, true, true).rotate == 15);
     CHECK(choose(true, true, true, true).rotate == 5);
@@ -811,11 +820,17 @@ void TestPhotoMousePrompt() {
 void TestCameraMouseArt() {
     const Bitmap drag = CameraMouseArt(false), wheel = CameraMouseArt(true);
     CHECK(drag.width == 64 && drag.height == 64 && wheel.width == 64 && wheel.height == 64);
-    CHECK(AlphaAt(drag, 25, 10) == 255 && AlphaAt(drag, 37, 10) == 0);  // left button filled, right open
-    CHECK(AlphaAt(drag, 2, 26) == 255 && AlphaAt(drag, 61, 26) == 255);  // both arrows
-    CHECK(AlphaAt(wheel, 30, 14) == 255 && AlphaAt(wheel, 18, 14) == 0);  // wheel, not a button
+    CHECK(AlphaAt(drag, 20, 12) == 255 && AlphaAt(drag, 36, 12) == 0);  // left button filled, right open
+    CHECK(AlphaAt(wheel, 20, 12) == 0 && AlphaAt(wheel, 30, 12) == 255);  // wheel, not a button
+    CHECK(AlphaAt(drag, 14, 13) == 255 && AlphaAt(drag, 61, 37) == 255);  // both curved arrows
+    CHECK(AlphaAt(drag, 14, 13) == AlphaAt(wheel, 14, 13) && AlphaAt(drag, 61, 37) == AlphaAt(wheel, 61, 37));
     CHECK(MeasureInk(Resample(drag, 12, 14)).valid());
     CHECK(MeasureInk(Resample(wheel, 12, 14)).valid());
+    const Bitmap keys = CameraKeyClusterArt();
+    CHECK(keys.width == 64 && keys.height == 64);
+    CHECK(AlphaAt(keys, 22, 2) == 255 && AlphaAt(keys, 27, 5) == 255 && AlphaAt(keys, 24, 8) == 0);
+    CHECK(AlphaAt(keys, 1, 37) == 255 && AlphaAt(keys, 22, 37) == 255 && AlphaAt(keys, 43, 37) == 255);
+    CHECK(AlphaAt(keys, 0, 0) == 0 && AlphaAt(keys, 63, 63) == 0);
 }
 
 int main() {
