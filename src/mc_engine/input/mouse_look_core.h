@@ -207,6 +207,35 @@ inline void ApplyPadLookLimits(LookParams& p, const PadLookLimits& l) {
   p.yaw_limit_left = l.yaw_limit_left; p.yaw_limit_right = l.yaw_limit_right;
   p.pitch_limit_up = l.pitch_limit_up; p.pitch_limit_down = l.pitch_limit_down;
 }
+
+// A snapshot of one registered lookaround tune, for the newest-complete selection. The tune has no height field:
+// the 0.75 m pad lift below was measured on the driving boom with ry held at rest.
+struct PadTuneFields {
+  bool complete = false;
+  float pan_left = 0.0f, pan_right = 0.0f, limit_up = 0.0f, limit_down = 0.0f, lerp = 0.2f;
+};
+struct PadLookTune {
+  PadLookLimits limits;
+  float lerp = 0.2f;
+};
+inline PadLookTune ResolveNewestPadTune(const PadTuneFields* tunes, int count) {
+  for (int i = count - 1; i >= 0; --i) {
+    if (!tunes[i].complete) continue;
+    PadLookTune out;
+    out.limits = ResolvePadLookLimits(true, tunes[i].pan_left, tunes[i].pan_right, tunes[i].limit_up,
+                                      tunes[i].limit_down);
+    if (std::isfinite(tunes[i].lerp) && tunes[i].lerp >= 0.0f && tunes[i].lerp < 0.95f) out.lerp = tunes[i].lerp;
+    return out;
+  }
+  return {};
+}
+inline float PadLookYaw(float yaw, const PadLookLimits& l) {
+  return std::clamp(yaw, -l.yaw_limit_right, l.yaw_limit_left);
+}
+inline float PadLookLift(float pitch, const PadLookLimits& l, float lift = 0.75f) {
+  const float want = pitch < 0.0f ? -pitch / l.pitch_limit_up * lift : -pitch / l.pitch_limit_down * lift;
+  return std::clamp(want, -lift, lift);
+}
 struct LookState {
   float yaw = 0.0f;
   float pitch = 0.0f;
