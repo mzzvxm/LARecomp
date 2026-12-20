@@ -20,6 +20,7 @@ namespace {
 constexpr const char* kKeyFile = "identity_master.key";
 constexpr const char* kDbFile = "identity_db.txt";
 constexpr const char* kDbHeader = "# larecomp nick registry v1";
+constexpr uint64_t kMaxDbFileBytes = 64ull * 1024 * 1024;
 
 std::string Field(const std::map<std::string, std::string>& f, const char* k) {
     auto it = f.find(k);
@@ -97,13 +98,19 @@ bool Registry::ParseDbText(const std::string& text, std::map<std::string, Record
             header_seen = true;
         } else {
             // norm, display, pub, created, last_seen, recovery_hash, pending_pub, pending_until
-            if (line.empty() || line[0] == '#') {
+            if (line.empty()) {
                 if (newline == std::string::npos) break;
                 pos = newline + 1;
                 continue;
             }
             const auto c = SplitTabs(line);
             if (c.size() != 8) {
+                // A comment has no record fields; a nick may start with '#'.
+                if (line[0] == '#') {
+                    if (newline == std::string::npos) break;
+                    pos = newline + 1;
+                    continue;
+                }
                 if (why) *why = "line " + std::to_string(line_number) + ": expected 8 tab-separated fields";
                 return false;
             }
@@ -157,6 +164,11 @@ Registry::DbRead Registry::ReadDbFile(const std::filesystem::path& path, std::st
                                       std::map<std::string, Record>* records, std::string* why) {
     bytes->clear();
     records->clear();
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(path, ec) || ec) {
+        if (why) *why = "cannot read " + path.string() + " (not a regular file)";
+        return DbRead::kReadError;
+    }
     std::ifstream in(path, std::ios::binary);
     if (!in) {
         if (why) *why = "cannot open " + path.string();
@@ -164,8 +176,8 @@ Registry::DbRead Registry::ReadDbFile(const std::filesystem::path& path, std::st
     }
     in.seekg(0, std::ios::end);
     const std::streamoff size = in.tellg();
-    if (size < 0) {
-        if (why) *why = "cannot read " + path.string();
+    if (size < 0 || static_cast<uint64_t>(size) > kMaxDbFileBytes) {
+        if (why) *why = "cannot read " + path.string() + " (file size out of range)";
         return DbRead::kReadError;
     }
     in.seekg(0, std::ios::beg);
@@ -459,6 +471,8 @@ std::string Registry::Claim(const std::map<std::string, std::string>& f, int64_t
 
     if (it == db_.end() || (Expired(it->second, now) && std::memcmp(it->second.pub, pub, 32) != 0)) {
         // Squatting guard: few new nicks per caller IP per day.
+        if (RateLimited(register_ip_rate_, peer_ip, 86400, config_.registrations_per_ip_per_day, now))
+            return Reply({{"status", "rate_limited"}});
         if (config_.registrations_per_day > 0 &&
             RateLimited(register_day_rate_, "all", 86400, config_.registrations_per_day, now)) {
             const int64_t window = register_day_rate_["all"].first;
@@ -469,8 +483,6 @@ std::string Registry::Claim(const std::map<std::string, std::string>& f, int64_t
             }
             return Reply({{"status", "rate_limited"}});
         }
-        if (RateLimited(register_ip_rate_, peer_ip, 86400, config_.registrations_per_ip_per_day, now))
-            return Reply({{"status", "rate_limited"}});
         if (it != db_.end())
             std::printf("identity: \"%s\" expired (unused %lld days), now \"%s\"\n",
                         it->second.display.c_str(),
