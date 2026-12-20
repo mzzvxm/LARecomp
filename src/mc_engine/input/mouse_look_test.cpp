@@ -157,17 +157,26 @@ void TestLookAngles() {
     StepLook(u, true, 100.0f, -20.0f, 1.0f / 60.0f, inv);
     CHECK(Near(u.yaw, -0.35, 1e-5) && Near(u.pitch, 0.07, 1e-5));
 
-    // The driving camera's limits: yaw 1.25 either way and pitch 0.10 up / 0.10 down, each side clamped.
+    // The old path keeps the old limits (pi yaw, 0.70 pitch); the boom path applies the pad's pair.
+    LookState old;
+    StepLook(old, true, 500.0f, 1000000.0f, 1.0f / 60.0f, p);
+    CHECK(Near(old.yaw, 1.75, 1e-5) && Near(old.pitch, 0.70, 1e-6));
+    StepLook(old, true, -1000.0f, -2000000.0f, 1.0f / 60.0f, p);
+    CHECK(Near(old.yaw, -1.75, 1e-5) && Near(old.pitch, -0.70, 1e-6));
+
+    // An asymmetric pad pair catches a swapped clamp: positive yaw stops at the left limit, negative at the right.
+    LookParams pad = p;
+    ApplyPadLookLimits(pad, ResolvePadLookLimits(true, 1.30f, 0.90f, 0.15f, 0.08f));
     LookState big;
-    StepLook(big, true, 100000.0f, 100000.0f, 1.0f / 60.0f, p);
-    CHECK(Near(big.yaw, 1.25, 1e-6) && Near(big.pitch, 0.10, 1e-6));
-    StepLook(big, true, -1000000.0f, -1000000.0f, 1.0f / 60.0f, p);
-    CHECK(Near(big.yaw, -1.25, 1e-6) && Near(big.pitch, -0.10, 1e-6));
+    StepLook(big, true, 1000000.0f, 1000000.0f, 1.0f / 60.0f, pad);
+    CHECK(Near(big.yaw, 1.30, 1e-6) && Near(big.pitch, 0.08, 1e-6));
+    StepLook(big, true, -2000000.0f, -2000000.0f, 1.0f / 60.0f, pad);
+    CHECK(Near(big.yaw, -0.90, 1e-6) && Near(big.pitch, -0.15, 1e-6));
     // A yaw already outside the limit is brought back to it on the next move.
     LookState spin;
     spin.yaw = 3.0f;
-    StepLook(spin, true, 100.0f, 0.0f, 1.0f / 60.0f, p);
-    CHECK(Near(spin.yaw, 1.25, 1e-6));
+    StepLook(spin, true, 100.0f, 0.0f, 1.0f / 60.0f, pad);
+    CHECK(Near(spin.yaw, 1.30, 1e-6));
 
     // A single count is real motion (a raw sensor does not jitter): it resets the idle clock. Under half a count (a fractional leftover) is not.
     LookState idle;
@@ -177,6 +186,18 @@ void TestLookAngles() {
     idle.idle = 0.2f;
     StepLook(idle, true, 0.2f, 0.1f, 1.0f / 60.0f, p);
     CHECK(idle.idle > 0.2f);
+}
+
+void TestPadLimitResolution() {
+    PadLookLimits d = ResolvePadLookLimits(false, 1.0f, 1.0f, 0.20f, 0.12f);
+    CHECK(Near(d.yaw_limit_left, 1.25, 1e-6) && Near(d.yaw_limit_right, 1.25, 1e-6));
+    CHECK(Near(d.pitch_limit_up, 0.20, 1e-6) && Near(d.pitch_limit_down, 0.12, 1e-6));
+    d = ResolvePadLookLimits(true, 0.0f, NAN, 1e-30f, 50.0f);
+    CHECK(Near(d.yaw_limit_left, 1.25, 1e-6) && Near(d.yaw_limit_right, 1.25, 1e-6));
+    CHECK(Near(d.pitch_limit_up, 0.10, 1e-6) && Near(d.pitch_limit_down, 0.10, 1e-6));
+    d = ResolvePadLookLimits(true, 0.05f, 3.14159265f, 0.04f, 3.2f);
+    CHECK(Near(d.yaw_limit_left, 0.05, 1e-6) && Near(d.yaw_limit_right, 3.14159265, 1e-5));
+    CHECK(Near(d.pitch_limit_up, 0.10, 1e-6) && Near(d.pitch_limit_down, 0.10, 1e-6));
 }
 
 // The view comes back behind the car after a short idle, as the game's own lookaround does (LookaroundDelayTime, then LookaroundDecayRate).
@@ -660,6 +681,7 @@ int main() {
     TestDeltaSum();
     TestSensitivityRule();
     TestLookAngles();
+    TestPadLimitResolution();
     TestRecentre();
     TestDecide();
     TestMenuDrag();

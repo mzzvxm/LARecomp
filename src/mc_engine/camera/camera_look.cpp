@@ -59,6 +59,7 @@ struct LookTune {
 
     bool complete() const {
         return delay_time && lerp_factor && approach_rate && decay_rate &&
+               pan_left && pan_right &&
                limit_left && limit_right && limit_up && limit_down;
     }
 };
@@ -84,12 +85,13 @@ bool g_applied = false;
 // so the decision is taken in one place and both the camera tick and the frame
 // tick honour it.
 std::atomic<bool> g_yield_pointer{false};
+std::atomic<int64_t> g_boom_seen_ns{0};
 
 // Set by Hook_CameraStateUpdate on the frames it turned a camera state, and
 // consumed by Hook_CameraMatrixPublish so the same rotation is never applied
 // twice. A rig whose camera state is of another class never reaches the first
 // hook, and the publish site still covers it.
-std::atomic<uint32_t> g_cs_applied{0};
+larecomp::camorbit::BoomLegacyGate g_legacy_gate;
 
 // Defined with the probe further down; the tick has to call it before any of
 // its own early-outs.
@@ -547,24 +549,26 @@ void LogShippedLookaround() {
                         larecomp::settings::cam_freelook_return_delay.Get(), larecomp::settings::cam_freelook_return_rate.Get());
 }
 
-// The game's own lookaround limits, from the loaded camera tune. Falls back to the defaults
-// (and the hidden debug caps, which only ever tighten them) when the tune has not registered.
-void ReadMouseLookLimits(larecomp::mouselook::LookParams& params) {
+larecomp::mouselook::PadLookLimits ReadPadLookLimits() {
     std::lock_guard<std::mutex> lock(g_tunes_mutex);
-    for (const auto& t : g_tunes) {
+    for (auto it = g_tunes.rbegin(); it != g_tunes.rend(); ++it) {
+        const auto& t = *it;
         if (!t.complete()) continue;
-        // The driving camera's own paths clamp yaw with LookaroundPanLeft/Right
-        // (the LimitLeft/Right pair is for the other camera-state branch).
-        const float left = ReadGuestFloat(t.pan_left ? t.pan_left : t.limit_left);
-        const float right = ReadGuestFloat(t.pan_right ? t.pan_right : t.limit_right);
-        const float up = ReadGuestFloat(t.limit_up);
-        const float down = ReadGuestFloat(t.limit_down);
-        if (std::isfinite(left) && left > 0.0f) params.yaw_limit_left = left;
-        if (std::isfinite(right) && right > 0.0f) params.yaw_limit_right = right;
-        if (std::isfinite(up) && up > 0.0f) params.pitch_limit_up = up;
-        if (std::isfinite(down) && down > 0.0f) params.pitch_limit_down = down;
-        break;
+        return larecomp::mouselook::ResolvePadLookLimits(
+            true, ReadGuestFloat(t.pan_left), ReadGuestFloat(t.pan_right),
+            ReadGuestFloat(t.limit_up), ReadGuestFloat(t.limit_down));
     }
+    return {};
+}
+float ReadPadLookLerp() {
+    std::lock_guard<std::mutex> lock(g_tunes_mutex);
+    for (auto it = g_tunes.rbegin(); it != g_tunes.rend(); ++it) if (it->complete()) {
+        const float v = ReadGuestFloat(it->lerp_factor);
+        if (std::isfinite(v) && v >= 0.0f && v < 0.95f) return v;
+    }
+    return 0.2f;
+}
+void TightenMouseLookCaps(larecomp::mouselook::LookParams& params) {
     const float yaw_cap = float(larecomp::settings::cam_freelook_yaw_limit.Get());
     if (yaw_cap > 0.0f) {
         params.yaw_limit_left = std::min(params.yaw_limit_left, yaw_cap);
@@ -603,7 +607,17 @@ void UpdateLookAngles() {
     params.invert_y = larecomp::settings::cam_freelook_invert_y.Get();
     params.return_delay = float(larecomp::settings::cam_freelook_return_delay.Get());
     params.return_rate = float(larecomp::settings::cam_freelook_return_rate.Get());
-    ReadMouseLookLimits(params);
+    const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
+    const int64_t seen_ns = g_boom_seen_ns.load(std::memory_order_relaxed);
+    if (larecomp::settings::cam_freelook_boom.Get() && seen_ns > 0 && now_ns - seen_ns < 50'000'000) {
+        ApplyPadLookLimits(params, ReadPadLookLimits());
+    } else {
+        const float yaw_limit = float(larecomp::settings::cam_freelook_yaw_limit.Get());
+        const float pitch_limit = float(larecomp::settings::cam_freelook_pitch_limit.Get());
+        params.yaw_limit_left = params.yaw_limit_right = yaw_limit;
+        params.pitch_limit_up = params.pitch_limit_down = pitch_limit;
+    }
+    TightenMouseLookCaps(params);
     state.yaw = g_yaw;
     state.pitch = g_pitch;
     larecomp::mouselook::StepLook(state, active, larecomp::mouselook::LookCountsX(dx), larecomp::mouselook::LookCountsY(dy), dt, params);
@@ -1150,7 +1164,7 @@ void Hook_CameraMatrixPublish(PPCRegister& r30) {
     // camera state of a class that does not route through sub_8231CE30 never
     // reaches it -- and on those frames this site still covers the view, as
     // collision-free as it always was.
-    if (g_cs_applied.exchange(0, std::memory_order_relaxed) != 0) return;
+    if (!g_legacy_gate.MatrixMayApply()) return;
 
     if (phase != 2) {
         static std::atomic<bool> told{false};
@@ -1254,7 +1268,7 @@ void Hook_CameraStateUpdate(PPCRegister& r31) {
     if (!ApplyLookToCameraState(cs, g_yaw, g_pitch, &d)) return;
 
     // Tells the publish site to keep its hands off this frame.
-    g_cs_applied.store(1, std::memory_order_relaxed);
+    g_legacy_gate.BoomFrame();
 
     if (diag) {
         static int throttle = 0;
@@ -1353,6 +1367,10 @@ void Hook_CameraBoomLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister& 
 
     const bool use = larecomp::settings::cam_freelook_boom.Get();
     const bool record = larecomp::settings::cam_orbit_record.Get();
+    if (use) {
+        g_boom_seen_ns.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                 std::chrono::steady_clock::now().time_since_epoch()).count(), std::memory_order_relaxed);
+    }
     if (!use && !record) return;
     if (!g_look_active.load(std::memory_order_relaxed)) return;
     const float yaw = g_yaw, pitch = g_pitch;
@@ -1381,28 +1399,31 @@ void Hook_CameraBoomLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister& 
     if (!use) return;
     // The finished-matrix site can run before this hook in a frame; mark every active boom frame
     // (the zero-angle ones too) so the first frame of motion is not turned twice.
-    g_cs_applied.store(1, std::memory_order_relaxed);
-    if (yaw == 0.0f && pitch == 0.0f) return;
-
-    larecomp::camorbit::Params params;
-    params.min_elev = float(larecomp::settings::cam_freelook_min_elev.Get());
-    params.max_elev = float(larecomp::settings::cam_freelook_max_elev.Get());
-    params.inplace_dist = float(larecomp::settings::cam_freelook_inplace_dist.Get());
-    const larecomp::camorbit::Out out = larecomp::camorbit::Apply(in, yaw, pitch, params);
-    if (out.mode == larecomp::camorbit::Mode::Skipped) return;
-
-    ToLanes(v127, FromOrbit(out.pos));
-    ToLanes(v62, FromOrbit(out.look));
+    g_legacy_gate.BoomFrame();
     if (larecomp::settings::cam_freelook_diag.Get()) {
         static int throttle = 0;
         if (--throttle <= 0) {
             throttle = 60;
-            const larecomp::camorbit::V3 arm = larecomp::camorbit::Sub(in.pos, in.pivot);
-            MC_INFO("[cam-look] boom 0x{:08X} {} mounted={} yaw={:.3f} pitch={:.3f} (used {:.3f}) pos=({:.1f}, {:.1f}, {:.1f}) "
-                    "pivot=({:.1f}, {:.1f}, {:.1f}) flat={:.2f} up={:.2f} look=({:.1f}, {:.1f}, {:.1f})",
-                    cs, larecomp::camorbit::ModeName(out.mode), int(mounted), yaw, pitch, out.pitch_used, in.pos.x, in.pos.y, in.pos.z,
-                    in.pivot.x, in.pivot.y, in.pivot.z, larecomp::camorbit::HorizLen(arm), arm.y, in.look.x, in.look.y, in.look.z);
+            MC_INFO("[cam-look] boom 0x{:08X} yaw={:.3f} pitch={:.3f} cs452={:.3f} cs460={:.3f} mounted={} pos=({:.1f}, {:.1f}, {:.1f}) pivot=({:.1f}, {:.1f}, {:.1f})",
+                    cs, yaw, pitch, ReadGuestFloat(cs + 452), ReadGuestFloat(cs + 460), int(mounted),
+                    in.pos.x, in.pos.y, in.pos.z, in.pivot.x, in.pivot.y, in.pivot.z);
         }
+    }
+    const auto lim = ReadPadLookLimits();
+    const float want_yaw = std::clamp(yaw, -lim.yaw_limit_right, lim.yaw_limit_left);
+    const float want_lift = std::clamp(pitch < 0.0f ? -pitch / lim.pitch_limit_up * 0.75f : -pitch / lim.pitch_limit_down * 0.75f, -0.75f, 0.75f);
+    const float inv = std::max(0.05f, 1.0f - ReadPadLookLerp());
+    struct Written { uint32_t cs = 0; float yaw = 0.0f, lift = 0.0f; };
+    static Written written[8] = {};
+    Written* slot = nullptr;
+    for (auto& w : written) if (w.cs == cs || !w.cs) { slot = &w; break; }
+    if (!slot) return;
+    if (want_yaw != 0.0f || want_lift != 0.0f) {
+        WriteGuestFloat(cs + 452, want_yaw / inv); WriteGuestFloat(cs + 460, want_lift / inv);
+        *slot = {cs, want_yaw, want_lift};
+    } else if (slot->yaw != 0.0f || slot->lift != 0.0f) {
+        WriteGuestFloat(cs + 452, 0.0f); WriteGuestFloat(cs + 460, 0.0f);
+        slot->yaw = 0.0f; slot->lift = 0.0f;
     }
 }
 
