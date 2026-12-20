@@ -187,6 +187,15 @@ int main() {
   snapshot = false; last_address = 0;
   PhotoStillTick(ctx, b);
   if (last_address || g_photo_mouse_slot.Reserved(3) || g_glyph_tex["shared_10.dds"].art.id != "E") return 13;
+  if (g_photo_widget != 0) return 22;
+  snapshot = true; device = InputDevice::Pad;
+  PhotoStillTick(ctx, b);
+  if (refresh_count != 2) return 23;
+  ctx.r3.u64 = 300; ctx.r4.u64 = kPhotoPrompts; ctx.r5.u64 = kPhotoPromptCount;
+  PhotoStillPrompts(ctx, b);
+  device = InputDevice::KeyboardMouse;
+  PhotoStillTick(ctx, b);
+  if (refresh_count != 3 || refresh_widget != 300) return 24;
   return 0;
 }
 '''
