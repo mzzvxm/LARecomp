@@ -1771,6 +1771,68 @@ Mesh ExtractShader(const Mesh& mesh, const std::map<std::string, uint32_t>& shad
     return out;
 }
 
+// The most triangles one submesh is asked to hold.
+//
+// A submesh is drawn by one PM4 draw whose index count is sixteen bits, so 65535
+// indices -- 21,845 triangles -- is all one can state, and a drawable carries
+// as many submeshes of a shader as its donor happened to. A hi-detail shell is
+// 24,000 triangles of paint and the wide-body slot has ONE paint submesh: the
+// rewrite welded it down by a fifth, over and over, until it fitted, and a
+// 33,000-triangle shell came back at 16,891. Everything above this limit is
+// written into the drawable's spare submeshes instead (SpillIntoSpares).
+constexpr size_t kSubmeshTriangles = 20000;
+
+// A pass's mesh cut into pieces of at most `limit` triangles, in order along the
+// car's length so each piece is one compact stretch of it. Vertices are copied
+// per piece, grouped under the primitive they came from, so images and
+// materials follow their triangles.
+std::vector<Mesh> SplitByTriangles(const Mesh& mesh, size_t limit) {
+    const size_t count = mesh.indices.size() / 3;
+    std::vector<uint32_t> order(count);
+    for (size_t i = 0; i < count; ++i) order[i] = static_cast<uint32_t>(i);
+    auto depth = [&](uint32_t t) {
+        float z = 0.0f;
+        for (int c = 0; c < 3; ++c) z += mesh.vertices[mesh.indices[t * 3 + c]].pz;
+        return z;
+    };
+    std::stable_sort(order.begin(), order.end(),
+                     [&](uint32_t a, uint32_t b) { return depth(a) < depth(b); });
+
+    const size_t pieces = (count + limit - 1) / limit;
+    const size_t per = (count + pieces - 1) / pieces;
+    std::vector<Mesh> out;
+    for (size_t first = 0; first < count; first += per) {
+        const size_t last = std::min(count, first + per);
+        std::vector<char> used(mesh.vertices.size(), 0);
+        for (size_t k = first; k < last; ++k) {
+            for (int c = 0; c < 3; ++c) used[mesh.indices[order[k] * 3 + c]] = 1;
+        }
+        std::vector<uint32_t> remap(mesh.vertices.size(), 0xFFFFFFFFu);
+        Mesh piece;
+        piece.images = mesh.images;
+        for (const MeshPart& part : mesh.parts) {
+            MeshPart copy = part;
+            copy.first_vertex = static_cast<uint32_t>(piece.vertices.size());
+            uint32_t taken = 0;
+            for (uint32_t i = 0; i < part.vertex_count; ++i) {
+                const uint32_t source = part.first_vertex + i;
+                if (!used[source]) continue;
+                remap[source] = static_cast<uint32_t>(piece.vertices.size());
+                piece.vertices.push_back(mesh.vertices[source]);
+                ++taken;
+            }
+            if (taken == 0) continue;
+            copy.vertex_count = taken;
+            piece.parts.push_back(std::move(copy));
+        }
+        for (size_t k = first; k < last; ++k) {
+            for (int c = 0; c < 3; ++c) piece.indices.push_back(remap[mesh.indices[order[k] * 3 + c]]);
+        }
+        out.push_back(std::move(piece));
+    }
+    return out;
+}
+
 // Moves the whole mesh into the game's space, once, before any slot sees it.
 //
 // The per-slot placement above centres a part on the box of the part it
@@ -2682,7 +2744,7 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
     {
         std::vector<std::string> claimed;
         for (const PartMapping& mapping : plan.slots) {
-            if (mapping.slot == "body" || mapping.slot == kVehicleBodySlot) continue;
+            if (mapping.slot == "body") continue;   // widebody0 is an ordinary slot of a donor car
             claimed.insert(claimed.end(), mapping.groups.begin(), mapping.groups.end());
         }
         if (!claimed.empty()) {
@@ -3197,7 +3259,7 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
         } else {
             for (const PartMapping& mapping : plan.slots) {
                 if (mapping.groups.empty() || frames.count(mapping.slot) ||
-                    mapping.slot == "body" || mapping.slot == kVehicleBodySlot) {
+                    mapping.slot == "body") {
                     continue;
                 }
                 Rsc5Resource first;
@@ -3224,7 +3286,6 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
 
     for (const PartMapping& mapping : plan.slots) {
         if (plan.verbatim || mapping.slot == "body" || mapping.groups.empty()) continue;
-        if (mapping.slot == kVehicleBodySlot) continue;
         // Written into the body above, not a file of the donor's.
         if (BodyModelSlot(mapping.slot) >= 0) {
             if (plan.extend) {
@@ -3247,7 +3308,7 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
             // The body line names the node everything else is cut FROM. Counted
             // here it took the whole model away from interior0 (run 157: "slot
             // interior0 names no geometry").
-            if (other.slot == "body" || other.slot == kVehicleBodySlot) continue;
+            if (other.slot == "body") continue;
             for (const std::string& name : other.groups) {
                 const bool is_node =
                     std::any_of(mesh.parts.begin(), mesh.parts.end(),
@@ -3432,10 +3493,25 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
             // on the megabyte page (8 x a 128 KB template): the finer page only
             // stops the part being rounded up to that, it must not cut into
             // what the mesh may take.
+            // The multiple of the shipped size is only a floor on how much a part
+            // may bring: the donor's own hood is 48 KB, and a hood modelled at
+            // 11,000 triangles is 300 KB -- six times that, and the shell of a
+            // car modelled finely enough to want 3 MB is sixty. The ceiling used
+            // to be that product alone (1 MB at the very least), the passes of a
+            // part were handed what was left of it one after another, and the
+            // last of them -- the paint -- came back decimated by half with room
+            // on every other count. A part may now always grow to kPartRoom;
+            // what stays out of reach is only the cost of a block that cannot be
+            // placed, which is the page size's business and not this number's.
+            constexpr uint32_t kPartRoom = 8u << 20;
             const uint32_t ceiling = std::max<uint32_t>(
-                shipped_size * larecomp::settings::model_mods_part_growth.Get(), 1u << 20);
+                shipped_size * larecomp::settings::model_mods_part_growth.Get(), kPartRoom);
             size_t filled = 0;
             std::vector<bool> claimed(effects.size(), false);
+            // What a pass had more of than one submesh holds, with the shader it is for.
+            std::vector<std::pair<uint32_t, Mesh>> spill;
+            std::vector<uint32_t> spill_semantics;
+            ShaderVertexSemantics(resource, spill_semantics);
 
             for (uint32_t shader = 0; shader < effects.size(); ++shader) {
                 Mesh part = ExtractShader(placed, part_shader_of, part_fallback, shader);
@@ -3517,6 +3593,16 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
                 offset.grow_ceiling = ceiling;
                 offset.grow_slack = 4096;
 
+                // More than one submesh can hold goes to the spare ones.
+                const size_t whole_triangles = part.indices.size() / 3;
+                if (lod <= 1 && whole_triangles > kSubmeshTriangles) {
+                    std::vector<Mesh> pieces = SplitByTriangles(part, kSubmeshTriangles);
+                    part = std::move(pieces.front());
+                    for (size_t i = 1; i < pieces.size(); ++i) {
+                        spill.emplace_back(shader, std::move(pieces[i]));
+                    }
+                }
+
                 RewriteStats stats;
                 std::string shader_error;
                 if (!RewriteDrawableGeometry(resource, part, 0, offset, shader_error, &stats)) {
@@ -3535,6 +3621,37 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
                                           ? std::format(", {} bone-local submesh(es) silenced",
                                                         stats.local_silenced)
                                           : std::string());
+                }
+            }
+
+            // The overflow of the passes above, each piece into a spare submesh of
+            // this drawable repointed at the shader it is for (the same borrowing
+            // the plate and a slot's foreign shaders use). Hosts are picked by
+            // vertex layout, so a paint piece lands in a submesh that can carry
+            // its normals and UVs. Run before the silencing below, which is what
+            // would otherwise empty every host.
+            for (auto& [wanted, piece] : spill) {
+                const uint32_t wanted_semantics =
+                    wanted < spill_semantics.size() && spill_semantics[wanted]
+                        ? spill_semantics[wanted]
+                        : CarVertexSemantics();
+                std::string spill_error;
+                const int32_t host = WriteIntoHost(
+                    resource, piece, wanted, "", effects, part_drawn, claimed, spill_error,
+                    PaintShade(plan, effects[wanted]), -1, nullptr, &spill_semantics,
+                    wanted_semantics);
+                if (host < 0) {
+                    LARECOMP_APP_ERROR("[mods] {}/vehicles/{}: {} {}: {} triangles had no spare "
+                                       "submesh: {}", vehicle.mod_name, car, name,
+                                       CarEffectName(effects[wanted]), piece.indices.size() / 3,
+                                       spill_error);
+                    continue;
+                }
+                if (lod == 0) {
+                    LARECOMP_APP_INFO("[mods]   {} {} <- {} more tris, in the spare {} submesh",
+                                      name, CarEffectName(effects[wanted]),
+                                      piece.indices.size() / 3,
+                                      CarEffectName(effects[static_cast<size_t>(host)]));
                 }
             }
 
