@@ -110,6 +110,7 @@ bool MouseDragButtonHeld();
 uint32_t PhotoCameraIcon(uint8_t* base, bool photo);
 uint32_t PhotoZoomIcon();
 bool PhotoPadZoomActive();
+uint32_t PhotoPanIcon();
 
 // The game proper has started (the player's control map has been built: the title and the sign-in steps are behind). Any thread.
 bool GameEntered();
