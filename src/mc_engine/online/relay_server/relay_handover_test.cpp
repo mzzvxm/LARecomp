@@ -510,6 +510,12 @@ void HandoverWriteToml(const fs::path& dir, const std::string& text) {
   out << text;
 }
 
+void HandoverDumpLog(const HandoverChild& child) {
+  std::ifstream in(child.log_path, std::ios::binary);
+  std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  std::fprintf(stderr, "--- %s log ---\n%s\n", child.name.c_str(), text.c_str());
+}
+
 fs::path HandoverFindRelayExe(int argc, char** argv) {
   if (argc >= 2 && argv[1] && argv[1][0]) return fs::path(argv[1]);
   if (const char* env = std::getenv("LARECOMP_RELAY_SERVER"); env && *env) return fs::path(env);
@@ -719,6 +725,7 @@ int main(int argc, char** argv) {
             status_c.find("\"peers\":1") != std::string::npos,
         "drain_max_sec relay still serves its peer while draining");
   const int c_code = child_c.WaitExit(5000);
+  if (c_code != 0) HandoverDumpLog(child_c);
   check(c_code == 0, "drain exits 0 after drain_max_sec with a peer still connected");
 
   // Per-address cap on live peers.
@@ -783,13 +790,19 @@ int main(int argc, char** argv) {
   std::string status_e;
   check(HandoverWaitStatus(static_cast<uint16_t>(port_e + 1), &status_e), "relay e /status answers");
   check(child_e.SendSignal(SIGTERM), "SIGTERM reaches relay e");
-  check(child_e.WaitExit(5000) == 0, "SIGTERM exits 0");
+  const int e_code = child_e.WaitExit(5000);
+  if (e_code != 0) HandoverDumpLog(child_e);
+  check(e_code == 0, "SIGTERM exits 0");
   check(fs::exists(dir_e / "relay_state.txt"), "SIGTERM keeps the state file");
 #endif
 
   child_a.Kill();
   child_b.Kill();
   child_c.Kill();
+  if (failures) {
+    HandoverDumpLog(child_a);
+    HandoverDumpLog(child_b);
+  }
   std::error_code ec;
   fs::remove_all(root, ec);
   std::printf("relay handover: %d failure(s)\n", failures);

@@ -129,6 +129,7 @@ std::atomic<bool> g_log_full_addresses{false};
 
 // Runtime state shared with the HTTP thread and the signal handler.
 std::atomic<bool> g_drain_active{false};
+std::atomic<bool> g_shutting_down{false};
 volatile sig_atomic_t g_stop_requested = 0;
 volatile sig_atomic_t g_signal_drain = 0;
 std::atomic<int64_t> g_identity_reload_ms{5000};
@@ -1679,17 +1680,19 @@ void RefreshMods(bool boot) {
 }
 
 void ModsLoop() {
-  while (!g_stop_requested) {
+  while (!g_stop_requested && !g_shutting_down.load()) {
     try {
 #ifdef LARECOMP_RELAY_TESTING
       if (g_test_mods_hook) g_test_mods_hook();
 #endif
       {
         std::unique_lock<std::mutex> lk(g_mods_wake_mtx);
-        g_mods_wake.wait_for(lk, std::chrono::seconds(5), [] { return g_mods_dirty || g_stop_requested; });
+        g_mods_wake.wait_for(lk, std::chrono::seconds(5), [] {
+          return g_mods_dirty || g_stop_requested || g_shutting_down.load();
+        });
         g_mods_dirty = false;
       }
-      if (g_stop_requested) return;
+      if (g_stop_requested || g_shutting_down.load()) return;
       RefreshMods(false);
     } catch (const std::exception& e) {
       LogInfo("ERROR mods thread: %s\n", e.what());
@@ -2089,6 +2092,8 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
     return false;
   }, per_ip);
   for (;;) {
+    if (g_stop_requested || g_shutting_down.load()) break;
+    if (!http::Ready(ls, false, http::Clock::now() + std::chrono::milliseconds(200))) continue;
     sockaddr_in cli{};
     socklen_t cl = sizeof(cli);
     socket_t c = accept(ls, reinterpret_cast<sockaddr*>(&cli), &cl);
@@ -2098,6 +2103,8 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
     }
     if (!connections.Add(c, cli.sin_addr.s_addr)) connections.Refuse(c);
   }
+  LARECOMP_CLOSESOCK(ls);
+  g_http_bound = false;
   } catch (const std::exception& e) {
     LogInfo("ERROR http thread: %s\n", e.what());
   } catch (...) {
@@ -2127,7 +2134,7 @@ void AnnounceLoop(uint16_t relay_port, uint32_t relay_bind_net,
   const bool relay_loopback = (ntohl(relay_bind_net) >> 24) == 127;
   std::string last_error = "<nothing sent yet>";
   for (;;) {
-    if (g_drain_active.load()) {
+    if (g_drain_active.load() || g_shutting_down.load() || g_stop_requested) {
       LogInfo("master announce: stopped (draining)\n");
       LARECOMP_CLOSESOCK(s);
       return;
@@ -2198,7 +2205,10 @@ void AnnounceLoop(uint16_t relay_port, uint32_t relay_bind_net,
     {
       std::unique_lock<std::mutex> lk(g_drain_wake_mtx);
       if (g_drain_wake.wait_for(lk, std::chrono::seconds(every_sec),
-                                [] { return g_drain_active.load(); })) {
+                                [] {
+                                  return g_drain_active.load() || g_shutting_down.load() ||
+                                         g_stop_requested;
+                                })) {
         LogInfo("master announce: stopped (draining)\n");
         LARECOMP_CLOSESOCK(s);
         return;
@@ -2453,7 +2463,7 @@ int main(int argc, char** argv) {
   // counts the mods (hashing ~300 MB takes a second or two, once); later
   // rebuilds run on their own thread.
   RefreshMods(true);
-  std::thread(ModsLoop).detach();
+  std::thread mods_thread(ModsLoop);
   // Names a player may address this relay by in a nick proof, besides the
   // operator's (Identity::id_names): this machine's own IPs on the relay port.
   std::vector<std::string> local_names;
@@ -2584,8 +2594,8 @@ int main(int argc, char** argv) {
   std::unordered_map<uint64_t, int64_t> bcast_reach;
   int64_t last_pending_cap_log = 0, last_peer_cap_log = 0, last_incumbent_log = 0,
           last_move_refused_log = 0, last_ip_cap_log = 0;
-  std::thread(HttpServer, static_cast<uint16_t>(port + 1), bind_net, g_http_per_ip).detach();
-  std::thread([port, bind_net] { AnnounceLoop(port, bind_net); }).detach();
+  std::thread http_thread(HttpServer, static_cast<uint16_t>(port + 1), bind_net, g_http_per_ip);
+  std::thread announce_thread([port, bind_net] { AnnounceLoop(port, bind_net); });
 
   auto send_to = [&](const void* data, int len, const sockaddr_in& dst) {
     int s = sendto(sock, reinterpret_cast<const char*>(data), len, 0,
@@ -4197,6 +4207,19 @@ int main(int argc, char** argv) {
   }
 
   LogInfo("relay stopping (saving state)\n");
+  g_shutting_down.store(true);
+  {
+    std::lock_guard<std::mutex> lk(g_mods_wake_mtx);
+    g_mods_dirty = true;
+  }
+  g_mods_wake.notify_all();
+  {
+    std::lock_guard<std::mutex> lk(g_drain_wake_mtx);
+  }
+  g_drain_wake.notify_all();
+  if (mods_thread.joinable()) mods_thread.join();
+  if (announce_thread.joinable()) announce_thread.join();
+  if (http_thread.joinable()) http_thread.join();
   state_writer.Stop();
   if (!SaveState(next_vip)) LogInfo("cannot save relay state on exit %s\n", g_state_path.c_str());
   LARECOMP_CLOSESOCK(sock);
