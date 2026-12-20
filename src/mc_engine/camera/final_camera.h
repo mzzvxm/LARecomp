@@ -40,4 +40,8 @@ void PublishPlayerCarView(const uint8_t* base, const float* eye);
 PlayerCarView CurrentPlayerCarView();
 bool PlayerCarCabin();
 
+// The player's car in the world: rows right / up / back and origin, read the same way the
+// gameplay views find it. False while there is no player car or its pose is unreadable.
+bool PlayerCarWorld(const uint8_t* base, float right[3], float up[3], float back[3], float pos[3]);
+
 }  // namespace mc::final_camera
