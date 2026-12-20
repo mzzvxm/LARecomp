@@ -2,8 +2,8 @@
 // ===========================================================================
 // MCLA GPU renderer -- the player's windows and the city's sun trace: the rules the host and the test share
 // ===========================================================================
-// The player's glass is drawn blended after the world and writes no depth: under a window the depth image holds the cabin behind it, the driver included. The city's sun trace
-// (hlsl/city_rt_shadow_cs.hlsl) takes every vehicle pixel for a receiver, and its rays from the cabin meet the car's own roof and pillars and the buildings beside it; the result is
+// The player's glass is drawn blended after the world and writes the main depth, so the depth at a window pixel is the pane itself; the G-buffer rule clears its planes there (the pane's variant writes no data). The city's sun trace
+// (hlsl/city_rt_shadow_cs.hlsl) takes every vehicle pixel for a receiver, and its rays from a window pixel meet the car's own roof and pillars and the buildings beside it; the result is
 // multiplied onto the window, which the picture shows as a flat tint, so the pause menu and the photo mode showed straight bands on the glass. A vehicle pixel behind a window is therefore
 // left out of the trace (it keeps the car image's value, as where vehicles are not receivers) when it is the player's cabin: hlsl/city_rt_pane.hlsli is the decision, in HLSL that C++ reads too.
 //

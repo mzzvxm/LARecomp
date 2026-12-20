@@ -18,6 +18,7 @@
 #include <rex/logging/log_category.h>
 
 #include "backend.h"
+#include "car_mirror_patch_rules.h"
 #include "host_shaders.h"
 #include "menu_world.h"
 #include "pass_timing.h"
@@ -79,14 +80,28 @@ std::string PlaneNames(uint32_t planes) {
   return text.empty() ? std::string("none") : text;
 }
 
-// "ABCD...=n, ..." of the most used identities of a map, most first.
+// A name for a pixel shader identity the renderer knows by a game shader, when it has one.
+const char* KnownShaderName(uint64_t id) {
+  using car_mirror::kSeeThroughShaders;
+  static constexpr const char* kNames[kSeeThroughShaders.size()] = {"xCarGlass::PS_GlassFront", "xCarGlass::PS_InteriorGlass", "xCarGlass::PS_InteriorGrime"};
+  for (size_t i = 0; i < kSeeThroughShaders.size(); ++i) {
+    if (kSeeThroughShaders[i] == id) return kNames[i];
+  }
+  // The other pane shaders most often seen in the garage census: the day window and ambient traffic car glass.
+  if (id == 0x16BF6FF30B0EE0D0ull) return "xCityWindowLower::PSCityWindowLower";
+  if (id == 0x6C1A3BE6B0509155ull) return "xAmbientCarGlass::PSAmbientGlassFront";
+  return nullptr;
+}
+
+// "ABCD...(name)=n, ..." of the most used identities of a map, most first.
 std::string TopOf(const std::unordered_map<uint64_t, uint32_t>& counts) {
   std::vector<std::pair<uint64_t, uint32_t>> items(counts.begin(), counts.end());
   std::sort(items.begin(), items.end(), [](const auto& a, const auto& b) { return a.second != b.second ? a.second > b.second : a.first < b.first; });
   std::string text;
   for (size_t i = 0; i < items.size() && i < kTopShaders; ++i) {
     if (!text.empty()) text += ", ";
-    text += std::format("{:016X} x{}", items[i].first, items[i].second);
+    const char* name = KnownShaderName(items[i].first);
+    text += name ? std::format("{:016X}({}) x{}", items[i].first, name, items[i].second) : std::format("{:016X} x{}", items[i].first, items[i].second);
   }
   return text.empty() ? std::string("none") : text;
 }
@@ -228,7 +243,8 @@ void GBuffer::BeginFrame(uint64_t frame_serial, gbuffer::PauseFxView pause_fx) {
   if (!masked_attach_logged_) {
     masked_attach_logged_ = true;
     REXLOG_INFO("{} the draws that do not write the planes {} (mcla_gpu_gbuffer_attach {}; this back end has a blend state per colour target: {})", kPrefix,
-                masked_attach_ ? "bind them too: the opaque ones clear what they cover, the blended ones leave it" : "do not bind them: the planes keep what an earlier draw wrote there",
+                masked_attach_ ? "bind them too: the opaque ones and blended depth writers clear what they cover, the blended draws that write no depth leave it"
+                               : "do not bind them: the planes keep what an earlier draw wrote there",
                 larecomp::settings::mcla_gpu_gbuffer_attach.Get(), caps_.per_target_blend ? "yes" : "no");
   }
   if (suppressed_) {
@@ -291,6 +307,12 @@ void GBuffer::NoteDraw(gbuffer::Why why, uint64_t ps_identity, uint32_t main_sam
   tally_.Note(why, main_samples, view_context::Current());
   if (why == gbuffer::Why::kWrites) {
     ++written_by_[ps_identity];
+  } else if (why == gbuffer::Why::kBlendedCleared) {
+    ++blended_cleared_by_[ps_identity];
+  } else if (why == gbuffer::Why::kBlendedNoVariant) {
+    ++blended_no_variant_by_[ps_identity];
+  } else if (why == gbuffer::Why::kMaskedBlended) {
+    ++blended_masked_by_[ps_identity];
   } else if (why == gbuffer::Why::kMaskedNoVariant || why == gbuffer::Why::kMaskedOtherVariant) {
     ++masked_by_[ps_identity];
   }
@@ -695,14 +717,21 @@ void GBuffer::LogInterval() {
   const auto n = [&](gbuffer::Why why) { return double(counts_[size_t(why)]) / frames; };
   using gbuffer::Why;
   // The first two lines retain the existing log format. The third line reports the shared G-buffer state.
-  REXLOG_INFO("{} {} frames with the G-buffer on, {} published: draws a frame: writes {:.1f}, masked {:.1f} (blended {:.1f}, no variant {:.1f}, other variant {:.1f}, no colour {:.1f}), "
+  REXLOG_INFO("{} {} frames with the G-buffer on, {} published: draws a frame: writes {:.1f}, masked {:.1f} (blended clear {:.1f}, blended no variant {:.1f}, blended mask {:.1f}, no variant {:.1f}, "
+              "other variant {:.1f}, "
+              "no colour {:.1f}), "
               "not carried: not the main view {:.1f}, pause view {:.1f}, window closed {:.1f}; clears {} ({} partial, {} before any clear, {} after the trigger); "
               "sidecar {:.1f} MiB",
               kPrefix, active_frames_, published_frames_, n(Why::kWrites),
-              n(Why::kMaskedBlended) + n(Why::kMaskedNoVariant) + n(Why::kMaskedOtherVariant) + n(Why::kMaskedNoColor), n(Why::kMaskedBlended), n(Why::kMaskedNoVariant),
-              n(Why::kMaskedOtherVariant), n(Why::kMaskedNoColor), n(Why::kNotMainView), n(Why::kPauseView), n(Why::kWindowClosed), clears_, partial_clears_, initial_clears_, late_clears_,
-              Mib(HeldBytes()));
-  REXLOG_INFO("{} pixel shaders that wrote it: {}; carried it with no variant (the next families): {}", kPrefix, TopOf(written_by_), TopOf(masked_by_));
+              n(Why::kBlendedCleared) + n(Why::kBlendedNoVariant) + n(Why::kMaskedBlended) + n(Why::kMaskedNoVariant) + n(Why::kMaskedOtherVariant) + n(Why::kMaskedNoColor),
+              n(Why::kBlendedCleared), n(Why::kBlendedNoVariant), n(Why::kMaskedBlended), n(Why::kMaskedNoVariant), n(Why::kMaskedOtherVariant), n(Why::kMaskedNoColor),
+              n(Why::kNotMainView), n(Why::kPauseView), n(Why::kWindowClosed),
+              clears_, partial_clears_, initial_clears_, late_clears_, Mib(HeldBytes()));
+  REXLOG_INFO("{} pixel shaders that cleared the planes (blended, main depth): {}; that left them (blended, no main depth): {}; that wrote it: {}; carried it with no variant (the next "
+              "families): {}",
+              kPrefix, TopOf(blended_cleared_by_), TopOf(blended_masked_by_), TopOf(written_by_), TopOf(masked_by_));
+  REXLOG_INFO("{} pixel shaders with a blended main-depth draw that had no G-buffer variant (fallback clear; the host ZERO/ZERO blend cannot write a shader's missing plane outputs): {}",
+              kPrefix, TopOf(blended_no_variant_by_));
   REXLOG_INFO("{} also a frame: draws in the window that cover the main colour and write no plane: no depth target {:.1f}, another depth {:.1f}, a window of the target (the mirror) {:.1f}; "
               "writers cut by RT0's write mask {:.1f}; without the sidecar for want of its pipeline {:.1f}; frames without it: cutscenes {}; attach: {}",
               kPrefix, n(Why::kMaskedNoDepth), n(Why::kMaskedOtherDepth), n(Why::kMaskedSubView), n(Why::kMaskedNarrowMask), double(fallback_draws_) / frames, suppressed_frames_,
@@ -731,6 +760,9 @@ void GBuffer::LogInterval() {
   late_clears_ = 0;
   written_by_.clear();
   masked_by_.clear();
+  blended_cleared_by_.clear();
+  blended_no_variant_by_.clear();
+  blended_masked_by_.clear();
 }
 
 }  // namespace mcla::gpu
