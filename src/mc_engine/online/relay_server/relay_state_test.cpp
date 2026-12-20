@@ -52,6 +52,9 @@ int main() {
               !ParseVipRange("192.168.0.2 192.168.0.9", &first, &last) &&
               !ParseVipRange("10.20.0.2", &first, &last),
           "reject invalid vip_range");
+    check(ParseVipRange("10.20.0.2 10.20.255.254", &first, &last), "set test vip_range");
+    g_vip_first = first;
+    g_vip_last = last;
     fs::remove(g_state_path);
     fs::remove(g_state_path + ".bak");
     {

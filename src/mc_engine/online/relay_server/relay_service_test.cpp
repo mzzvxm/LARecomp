@@ -246,7 +246,7 @@ int main() {
     check(LoadBansFile((data_dir / "relay_bans.txt").string(), bans) && bans.size() == 1 &&
               bans.count(htonl(0xC0000207u)) == 1,
           "ban file loader reads addresses and skips junk");
-    check(!LoadBansFile((root / "missing-bans.txt").string(), bans) && bans.empty(),
+    check(LoadBansFile((root / "missing-bans.txt").string(), bans) && bans.empty(),
           "missing ban file loads as empty");
   }
   const uint16_t port = PickPortPair();
@@ -308,6 +308,7 @@ int main() {
           "bans are loaded at start");
     const std::string ban_reply = GetHttp(http_port, "/api/ban?key=" + admin_key + "&ip=192.0.2.8");
     check(ban_reply.find(" 200 ") != std::string::npos, "ban API accepts a loopback command");
+    std::this_thread::sleep_for(std::chrono::milliseconds(350));
     bool saved = false;
     for (int i = 0; i < 80 && !saved; ++i) {
       std::ifstream in(data_dir / "relay_bans.txt");
@@ -318,6 +319,7 @@ int main() {
     check(saved, "new bans are saved in the data directory");
     const std::string unban_reply = GetHttp(http_port, "/api/unban?key=" + admin_key + "&ip=192.0.2.7");
     check(unban_reply.find(" 200 ") != std::string::npos, "unban API accepts");
+    std::this_thread::sleep_for(std::chrono::milliseconds(350));
     saved = false;
     for (int i = 0; i < 80 && !saved; ++i) {
       std::ifstream in(data_dir / "relay_bans.txt");
@@ -442,6 +444,7 @@ int main() {
         "helper thread exception is logged");
 #endif
   check(!admin_key.empty() && log.find(admin_key) == std::string::npos, "admin key never appears in the log");
+  if (failures) std::fprintf(stderr, "relay log:\n%s\n", log.c_str());
 
   std::error_code ec;
   fs::remove_all(root, ec);
