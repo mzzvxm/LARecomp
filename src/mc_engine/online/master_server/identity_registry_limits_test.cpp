@@ -198,6 +198,28 @@ int main() {
                       std::string::npos,
               "the per-minute request flag limits after its count");
     }
+    {
+        const fs::path order_dir = dir / "limit-order";
+        fs::create_directories(order_dir);
+        id::RegistryConfig limited = config;
+        limited.dir = order_dir.string() + "/";
+        limited.registrations_per_ip_per_day = 1;
+        limited.registrations_per_day = 2;
+        limited.requests_per_ip_per_minute = 100;
+        id::Registry order_registry;
+        check(order_registry.Open(limited, &error), "open registry for the per-address order check");
+        const std::string first = Claim(order_registry, owner, "AddrOne", "0123456789ABCDEB", "10.0.0.1");
+        const std::string second = Claim(order_registry, owner, "AddrTwo", "0123456789ABCDEC", "10.0.0.1");
+        const std::string third = Claim(order_registry, visitor, "AddrThree", "0123456789ABCDED", "10.0.0.2");
+        const std::string fourth = Claim(order_registry, owner, "AddrFour", "0123456789ABCDEE", "10.0.0.3");
+        check(first.find("status=ok\n") != std::string::npos &&
+                  second.find("status=rate_limited\n") != std::string::npos,
+              "the per-address daily limit rejects a second new nick");
+        check(third.find("status=ok\n") != std::string::npos,
+              "a rejected per-address attempt does not spend the global cap");
+        check(fourth.find("status=rate_limited\n") != std::string::npos,
+              "the global cap still stops the third address after two new nicks");
+    }
     fs::remove_all(dir);
     std::printf("identity registry limits: %d failure(s)\n", failures);
     return failures ? 1 : 0;

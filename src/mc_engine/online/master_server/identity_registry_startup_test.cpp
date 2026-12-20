@@ -368,6 +368,37 @@ int main() {
               "the pending transfer key and multi-byte nick survived the reload");
     }
 
+    {
+        const fs::path dir = make_case("hash-nick-roundtrip");
+        id::Registry registry;
+        std::string error;
+        Check(registry.Open(ConfigFor(dir), &error), "a fresh registry opens for the # nick check");
+        Check(Claim(registry, owner, "#racer"), "a nick starting with # can be claimed");
+        Check(ReadAll(dir / "identity_db.txt").find("#racer\t") != std::string::npos,
+              "a nick starting with # is saved as a record line");
+        id::Registry reopened;
+        Check(reopened.Open(ConfigFor(dir), &error) && reopened.size() == 1,
+              "a saved nick starting with # reloads instead of being dropped as a comment");
+        Check(Claim(reopened, owner, "#racer") && Claim(reopened, newer, "Another"),
+              "the # nick can claim and save again after reload");
+        Check(ReadAll(dir / "identity_db.txt").find("#racer\t") != std::string::npos,
+              "a later save keeps the nick starting with #");
+    }
+
+    {
+        const fs::path dir = make_case("oversized-primary");
+        WriteAll(dir / "identity_db.txt", header + player_line);
+        fs::resize_file(dir / "identity_db.txt", 64ull * 1024 * 1024 + 1);
+        id::Registry registry;
+        std::string error;
+        Check(!registry.Open(ConfigFor(dir), &error) &&
+                  error.find("cannot read") != std::string::npos,
+              "an oversized primary refuses to start as a read error");
+        Check(fs::file_size(dir / "identity_db.txt") == 64ull * 1024 * 1024 + 1 &&
+                  CountDamaged(dir) == 0,
+              "an oversized primary is left untouched");
+    }
+
     fs::remove_all(root);
     std::printf("identity registry startup: %d check(s), %d failure(s)\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
