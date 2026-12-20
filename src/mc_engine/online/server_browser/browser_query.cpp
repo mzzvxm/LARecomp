@@ -12,6 +12,7 @@
 
 #include "../rate_my_ride/rmr_net.h"
 #include "../relay_info.h"
+#include "../socket_safety.h"
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -55,6 +56,7 @@ SocketHandle Open(const std::string& host, uint16_t port) {
     const std::string service = std::to_string(port);
     if (getaddrinfo(host.c_str(), service.c_str(), &hints, &res) != 0 || !res) return kNoSocket;
     SocketHandle s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s != kNoSocket) larecomp::online::NoSigpipe(s);
     if (s != kNoSocket && connect(s, res->ai_addr, int(res->ai_addrlen)) != 0) {
         CloseSocket(s);
         s = kNoSocket;
@@ -85,7 +87,8 @@ uint32_t NewToken() {
 template <typename Msg>
 int Exchange(SocketHandle s, Msg& query, Msg& answer, uint8_t answer_type, int timeout_ms) {
     const auto sent = Clock::now();
-    if (send(s, reinterpret_cast<const char*>(&query), int(sizeof(query)), 0) != int(sizeof(query)))
+    if (send(s, reinterpret_cast<const char*>(&query), int(sizeof(query)), larecomp::online::SendFlags()) !=
+        int(sizeof(query)))
         return -1;
     int left = timeout_ms;
     while (left > 0) {
