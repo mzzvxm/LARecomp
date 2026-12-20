@@ -17,6 +17,11 @@
 #include <iterator>
 #include <string>
 
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 namespace id = larecomp::identity;
 namespace fs = std::filesystem;
 
@@ -74,6 +79,24 @@ std::string ClaimRequest(const id::KeyPair& key, const std::string& nick) {
 bool Claim(id::Registry& registry, const id::KeyPair& key, const std::string& nick) {
     return registry.Handle(ClaimRequest(key, nick), "127.0.0.1").find("status=ok\n") !=
            std::string::npos;
+}
+
+int CountDamaged(const fs::path& dir) {
+    int count = 0;
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        if (it->path().filename().string().rfind("identity_db.txt.damaged-", 0) == 0) ++count;
+    }
+    return count;
+}
+
+std::string DamagedContents(const fs::path& dir) {
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        if (it->path().filename().string().rfind("identity_db.txt.damaged-", 0) == 0)
+            return ReadAll(it->path());
+    }
+    return {};
 }
 
 }  // namespace
@@ -199,6 +222,9 @@ int main() {
               "a damaged primary falls back to the backup");
         Check(ReadAll(dir / "identity_db.txt") == backup_text,
               "fallback restores the primary from the backup without rotating the damage");
+        Check(CountDamaged(dir) == 1 &&
+                  DamagedContents(dir) == header + other_line + "broken line\n",
+              "a damaged primary is moved aside as a damaged-<time> copy before restoring");
         Check(Claim(registry, newer, "newer"), "a claim after restoring the backup succeeds");
         const std::string saved = ReadAll(dir / "identity_db.txt");
         Check(saved.find("player\tPlayer\t") != std::string::npos &&
@@ -218,6 +244,9 @@ int main() {
               "a partial primary falls back to the complete backup");
         Check(ReadAll(dir / "identity_db.txt") == backup_text,
               "fallback from a partial primary restores the complete backup");
+        Check(CountDamaged(dir) == 1 &&
+                  DamagedContents(dir) == header + other_line + "bad\tline\n",
+              "a partial primary is kept aside before restoring the backup");
         Check(Claim(registry, newer, "newer"), "saving after partial-primary fallback succeeds");
         const std::string saved = ReadAll(dir / "identity_db.txt");
         Check(saved.find("player\tPlayer\t") != std::string::npos &&
@@ -263,6 +292,80 @@ int main() {
         std::string error;
         Check(registry.Open(ConfigFor(dir), &error) && registry.size() == 1,
               "a good primary opens even when its backup is damaged");
+    }
+
+    {
+        const fs::path dir = make_case("blank-and-comment-lines");
+        WriteAll(dir / "identity_db.txt",
+                 header + "\n# a manual note\n" + player_line + "\n# another\n\n");
+        id::Registry registry;
+        std::string error;
+        Check(registry.Open(ConfigFor(dir), &error) && registry.size() == 1 &&
+                  CountDamaged(dir) == 0,
+              "blank lines and comment lines after the header are tolerated");
+    }
+
+    {
+        const fs::path dir = make_case("bom-and-header-spaces");
+        WriteAll(dir / "identity_db.txt",
+                 "\xEF\xBB\xBF# larecomp nick registry v1   \n" + player_line + "# comment\n");
+        id::Registry registry;
+        std::string error;
+        Check(registry.Open(ConfigFor(dir), &error) && registry.size() == 1,
+              "a UTF-8 BOM and trailing header spaces are tolerated");
+    }
+
+    {
+        const fs::path dir = make_case("unreadable-primary-valid-backup");
+        fs::create_directories(dir / "identity_db.txt");
+        const std::string backup_text = header + player_line;
+        WriteAll(dir / "identity_db.txt.bak", backup_text);
+        id::Registry registry;
+        std::string error;
+        Check(!registry.Open(ConfigFor(dir), &error) &&
+                  error.find("cannot read") != std::string::npos,
+              "an unreadable primary refuses to start instead of using the older backup");
+        Check(fs::is_directory(dir / "identity_db.txt") && CountDamaged(dir) == 0 &&
+                  ReadAll(dir / "identity_db.txt.bak") == backup_text,
+              "an unreadable primary and the backup are left untouched");
+    }
+#ifndef _WIN32
+    if (geteuid() != 0) {
+        const fs::path dir = make_case("permission-denied-primary");
+        const std::string primary_text = header + player_line;
+        const std::string backup_text = header + other_line;
+        WriteAll(dir / "identity_db.txt", primary_text);
+        WriteAll(dir / "identity_db.txt.bak", backup_text);
+        Check(chmod((dir / "identity_db.txt").c_str(), 0000) == 0, "made the primary unreadable");
+        id::Registry registry;
+        std::string error;
+        Check(!registry.Open(ConfigFor(dir), &error) &&
+                  error.find("cannot read") != std::string::npos,
+              "a permission-denied primary refuses to start");
+        Check(chmod((dir / "identity_db.txt").c_str(), 0600) == 0 &&
+                  ReadAll(dir / "identity_db.txt") == primary_text && CountDamaged(dir) == 0,
+              "a permission-denied primary is not overwritten or moved");
+    }
+#endif
+
+    {
+        const fs::path dir = make_case("pending-multibyte");
+        const std::string norm = "jogador\xC3\xA9";
+        const std::string display = "Jogador\xC3\xA9";
+        const int64_t pending_until = now + 3600;
+        const std::string line = norm + "\t" + display + "\t" + id::ToHex(owner.pub, 32) + "\t" +
+                                 std::to_string(now) + "\t" + std::to_string(now) + "\t" +
+                                 id::RecoveryHash(norm, "CODE") + "\t" +
+                                 id::ToHex(newer.pub, 32) + "\t" +
+                                 std::to_string(pending_until) + "\n";
+        WriteAll(dir / "identity_db.txt", header + line);
+        id::Registry registry;
+        std::string error;
+        Check(registry.Open(ConfigFor(dir), &error) && registry.size() == 1,
+              "a saved record with a pending transfer and a multi-byte nick loads");
+        Check(registry.Handle(ClaimRequest(newer, display), "127.0.0.1").find("status=pending\n") !=
+                  std::string::npos,
+              "the pending transfer key and multi-byte nick survived the reload");
     }
 
     fs::remove_all(root);
