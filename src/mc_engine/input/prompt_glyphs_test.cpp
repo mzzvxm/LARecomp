@@ -817,20 +817,41 @@ void TestPhotoMousePrompt() {
     CHECK(choose(false, true, true, true).zoom == 0);
 }
 
+void TestPhotoKeyRouting() {
+    const PhotoKeyRouting v = PhotoKeyRoutingForLists("PageUp", "PageDown");  // default, unsaved
+    const PhotoKeyRouting s = PhotoKeyRoutingForLists("PageUp", "PageDown");  // default, saved as written
+    CHECK(v.swap_default_zoom && v.suppress_pan_nav && v.suppress_zoom_nav);
+    CHECK(s.swap_default_zoom == v.swap_default_zoom && s.suppress_zoom_nav == v.suppress_zoom_nav);
+    const PhotoKeyRouting both = PhotoKeyRoutingForLists("Z", "X");
+    CHECK(!both.swap_default_zoom && both.suppress_pan_nav && !both.suppress_zoom_nav);
+    CHECK(!PhotoKeyRoutingForLists("Z", "PageDown").swap_default_zoom);
+    CHECK(!PhotoKeyRoutingForLists("PageUp", "X").swap_default_zoom);
+    CHECK(PhotoKeyRoutingForLists(" Control+PageUp ", "pagedown").swap_default_zoom);
+    CHECK(PhotoSuppressesNav(true, PhotoNavKey::Pan, both) &&
+          !PhotoSuppressesNav(true, PhotoNavKey::ZoomTrigger, both));
+    CHECK(PhotoSuppressesNav(true, PhotoNavKey::ZoomTrigger, v) &&
+          !PhotoSuppressesNav(false, PhotoNavKey::Pan, v));
+}
+
 void TestCameraMouseArt() {
     const Bitmap drag = CameraMouseArt(false), wheel = CameraMouseArt(true);
     CHECK(drag.width == 64 && drag.height == 64 && wheel.width == 64 && wheel.height == 64);
     CHECK(AlphaAt(drag, 20, 12) == 255 && AlphaAt(drag, 36, 12) == 0);  // left button filled, right open
-    CHECK(AlphaAt(wheel, 20, 12) == 0 && AlphaAt(wheel, 30, 12) == 255);  // wheel, not a button
+    CHECK(AlphaAt(wheel, 20, 12) == 0 && AlphaAt(wheel, 28, 12) == 255 &&
+          AlphaAt(wheel, 32, 12) == 255 && AlphaAt(wheel, 36, 12) == 255 && AlphaAt(wheel, 40, 12) == 0);  // solid 3 px wheel
     CHECK(AlphaAt(drag, 14, 13) == 255 && AlphaAt(drag, 61, 37) == 255);  // both curved arrows
-    CHECK(AlphaAt(drag, 14, 13) == AlphaAt(wheel, 14, 13) && AlphaAt(drag, 61, 37) == AlphaAt(wheel, 61, 37));
+    bool outside = false;
+    for (int y = 0; y < 64; ++y) for (int x = 0; x < 64; ++x)
+      if ((x < 16 || x >= 48) && AlphaAt(wheel, x, y) != 0) outside = true;
+    CHECK(!outside);  // Zoom has no side marks
     CHECK(MeasureInk(Resample(drag, 12, 14)).valid());
     CHECK(MeasureInk(Resample(wheel, 12, 14)).valid());
     const Bitmap keys = CameraKeyClusterArt();
     CHECK(keys.width == 64 && keys.height == 64);
-    CHECK(AlphaAt(keys, 22, 2) == 255 && AlphaAt(keys, 27, 5) == 255 && AlphaAt(keys, 24, 8) == 0);
-    CHECK(AlphaAt(keys, 1, 37) == 255 && AlphaAt(keys, 22, 37) == 255 && AlphaAt(keys, 43, 37) == 255);
-    CHECK(AlphaAt(keys, 0, 0) == 0 && AlphaAt(keys, 63, 63) == 0);
+    CHECK(AlphaAt(keys, 2, 2) == 255 && AlphaAt(keys, 34, 2) == 255 &&
+          AlphaAt(keys, 2, 34) == 255 && AlphaAt(keys, 34, 34) == 255);  // four filled caps
+    CHECK(AlphaAt(keys, 30, 2) == 0 && AlphaAt(keys, 0, 0) == 0 && AlphaAt(keys, 63, 63) == 0);
+    CHECK(AlphaAt(keys, 10, 7) == 0 && AlphaAt(keys, 13, 39) == 0 && AlphaAt(keys, 42, 39) == 0);  // knocked-out letters
 }
 
 int main() {
@@ -861,6 +882,7 @@ int main() {
     TestLineArtKeepsTheOriginalsEncoding();
     TestCheckFitCatchesTheFirstRun();
     TestSlotBackdrops();
+    TestPhotoKeyRouting();
     TestPhotoMousePrompt();
     std::printf("prompt_glyphs_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;

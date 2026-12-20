@@ -122,10 +122,10 @@ void Begin() {} void End(uint8_t*) {}
 namespace mc::guest_timing { void EnterUpdate() {} void EndUpdate() {} }
 namespace larecomp::mouselook { bool MenuDragAxes(int16_t&, int16_t&) { return false; } }
 namespace larecomp { int photo_zoom = 0; int MenuMousePhotoZoom(const uint8_t*) { return photo_zoom; } }
-std::atomic<uint8_t> g_pad_lt{0}, g_pad_rt{0};
 std::atomic<int16_t> g_photo_pan_x{0}, g_photo_pan_y{0};
 std::atomic<int> g_photo_key_zoom{0};
-bool PhotoSnapShotInFront(const uint8_t*) { return false; }
+bool photo_front = false;
+bool PhotoSnapShotInFront(const uint8_t*) { return photo_front; }
 namespace larecomp::wheel { bool SteeringWheelPresent(); }
 namespace larecomp::keyboard {
 struct KeySteerOutcome { bool won=false; int16_t axis=0; };
@@ -179,6 +179,24 @@ int main() {
     { larecomp::keyboard::KeySteerScope scope{memory,1,1,status,&outcome}; }
     check(memory[7]==11 && memory[8]==22,"photo wheel leaves remote player alone");
     larecomp::photo_zoom=0;
+    focused=false;
+    photo_front=true; g_photo_pan_x=20000; g_photo_pan_y=-20000; g_photo_key_zoom=1;
+    memory[7]=11; memory[8]=22; memory[9]=memory[10]=memory[11]=memory[12]=0;
+    { larecomp::keyboard::KeySteerScope scope{memory,0,1,status,&outcome}; }
+    check(memory[8]==255 && memory[7]==11 && RdU16(memory,9)==uint16_t(int16_t(20000)) &&
+          RdU16(memory,11)==uint16_t(int16_t(-20000)),"photo pan and key zoom inject axes and right trigger");
+    g_photo_key_zoom=-1; memory[7]=11; memory[8]=22;
+    { larecomp::keyboard::KeySteerScope scope{memory,0,1,status,&outcome}; }
+    check(memory[7]==255 && memory[8]==22,"photo key zoom out injects left trigger only");
+    memory[9]=0x75; memory[10]=0x30; g_photo_pan_x=-20000; g_photo_pan_y=32767; g_photo_key_zoom=0;
+    memory[11]=0x27; memory[12]=0x10;
+    { larecomp::keyboard::KeySteerScope scope{memory,0,1,status,&outcome}; }
+    check(RdU16(memory,9)==30000 && RdU16(memory,11)==32767,"larger pad stick value wins over photo pan");
+    photo_front=false; memory[9]=memory[10]=memory[11]=memory[12]=0; memory[7]=11; memory[8]=22;
+    { larecomp::keyboard::KeySteerScope scope{memory,0,1,status,&outcome}; }
+    check(RdU16(memory,9)==0 && RdU16(memory,11)==0 && memory[7]==11 && memory[8]==22,"photo pan is gated by photo mode");
+    g_photo_pan_x=g_photo_pan_y=0;
+    focused=true;
     g_steer_binding_bits[1]=2; g_keys.Down(65,false); frame_source.Begin(); Poll();
     for (int i=0;i<3;++i) check(Run(i)==4096,"each hook applies keyboard rate");
     g_keys.release_after_held=true;

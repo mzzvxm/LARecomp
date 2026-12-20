@@ -1,7 +1,9 @@
 #pragma once
 
+#include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 
 namespace larecomp::prompts {
 
@@ -23,6 +25,49 @@ inline void PhotoPanAxes(bool left, bool right, bool up, bool down, int16_t& x, 
 // in front; other screens keep the left/right trigger meanings unchanged.
 inline int PhotoKeyZoom(bool left_trigger_key, bool right_trigger_key) {
   return (left_trigger_key ? 1 : 0) - (right_trigger_key ? 1 : 0);
+}
+
+// Only the old default pair (Page Up / Page Down) is swapped in photo mode; a
+// player's rebound trigger keys keep their original trigger meanings and are
+// left to the menu mapper. Pan keys are always suppressed while photo is up.
+struct PhotoKeyRouting {
+  bool swap_default_zoom = false;
+  bool suppress_pan_nav = true;
+  bool suppress_zoom_nav = false;
+};
+enum class PhotoNavKey { None, Pan, ZoomTrigger };
+
+inline bool PhotoKeyListIs(std::string_view list, std::string_view key) {
+  size_t start = 0;
+  int count = 0;
+  while (start <= list.size()) {
+    size_t comma = list.find(',', start);
+    if (comma == std::string_view::npos) comma = list.size();
+    size_t a = start, b = comma;
+    while (a < b && std::isspace(static_cast<unsigned char>(list[a]))) ++a;
+    while (b > a && std::isspace(static_cast<unsigned char>(list[b - 1]))) --b;
+    start = comma + 1;
+    if (a == b) continue;
+    ++count;
+    std::string_view token = list.substr(a, b - a);
+    const size_t plus = token.rfind('+');
+    if (plus != std::string_view::npos && plus + 1 < token.size()) token = token.substr(plus + 1);
+    if (token.size() != key.size()) return false;
+    for (size_t i = 0; i < token.size(); ++i)
+      if (std::tolower(static_cast<unsigned char>(token[i])) != std::tolower(static_cast<unsigned char>(key[i])))
+        return false;
+  }
+  return count == 1;
+}
+inline PhotoKeyRouting PhotoKeyRoutingForLists(std::string_view lt, std::string_view rt) {
+  const bool old_defaults = PhotoKeyListIs(lt, "PageUp") && PhotoKeyListIs(rt, "PageDown");
+  return {old_defaults, true, old_defaults};
+}
+inline bool PhotoSuppressesNav(bool photo_front, PhotoNavKey key, const PhotoKeyRouting& routing) {
+  if (!photo_front) return false;
+  if (key == PhotoNavKey::Pan) return routing.suppress_pan_nav;
+  if (key == PhotoNavKey::ZoomTrigger) return routing.suppress_zoom_nav;
+  return false;
 }
 
 struct PhotoMouseIcons {
