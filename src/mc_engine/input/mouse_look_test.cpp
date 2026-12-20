@@ -416,6 +416,9 @@ void TestMenuDrag() {
     let_go.drag = false;
     let_go.wanted = true;
     CHECK(!g.Step(let_go, 1016));                 // released: back to "a menu is up", off at once
+    CHECK(g.Step(menu, 1032));
+    let_go.menu = false;                          // the garage car view has no menu movie
+    CHECK(!g.Step(let_go, 1048));                 // release the pointer without the road's grace period
     // The hard reasons still win.
     for (int i = 0; i < 5; ++i) {
         Facts f = menu;
