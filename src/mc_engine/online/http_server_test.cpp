@@ -929,6 +929,7 @@ static bool PerRouteBodyCaps() {
   accepted_with_body("/servers", rmr::net::kSmallRouteBodyBytes);
   accepted_with_body("/identity/v1", rmr::net::kMasterIdentityBodyBytes);
   accepted_with_body("/lb/v1", rmr::net::kLeaderboardBodyBytes);
+  accepted_with_body("/rmr/v1", rmr::kMaxServerRequestBytes);
   const int before_refusals = handled.load();
   refused_with_413("POST /identity/v1 HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4097\r\n\r\n");
   refused_with_413("POST /identity/v1?x=1 HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4097\r\n\r\n");
