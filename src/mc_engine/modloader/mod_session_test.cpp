@@ -1,5 +1,6 @@
 #include "mod_session.h"
 #include "mc_engine/modloader/features/mod_data_scan.h"
+#include "mc_engine/music/music_sources.h"
 
 #include <chrono>
 #include <cstdio>
@@ -83,6 +84,17 @@ int main() {
       ("larecomp-mod-session-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
   if (!fs::create_directory(root)) return EXIT_FAILURE;
   fs::create_directories(root / "one" / "rigs");
+  fs::create_directory(root / "music");
+  const std::vector<fs::path> music_folders{root / "missing", root / "music"};
+  if (mc::music::HasMusicFiles(music_folders)) return EXIT_FAILURE;
+  std::ofstream(root / "music" / "original.MP3") << "fixture\n";
+  std::vector<size_t> music_startup;
+  larecomp::mods::SessionCount music_count(false, [&](size_t n) { music_startup.push_back(n); }, true);
+  if (mc::music::HasMusicFiles(music_folders)) music_count.Accept("source:custom music");
+  if (music_startup != std::vector<size_t>{1}) {
+    std::fprintf(stderr, "music input must be found before music construction\n");
+    return EXIT_FAILURE;
+  }
   for (const char* file : {"warps.txt", "glows.bin", "lights.bin", "breakables.bin"})
     std::ofstream(root / "one" / file) << "fixture\n";
   std::ofstream(root / "one" / "rigs" / "car.toml") << "# test\n";
@@ -114,6 +126,8 @@ int main() {
     fs::remove(root / "one" / file);
   fs::remove(root / "one" / "rigs");
   fs::remove(root / "one");
+  fs::remove(root / "music" / "original.MP3");
+  fs::remove(root / "music");
   fs::remove(root);
   if (!scans_ok) return EXIT_FAILURE;
   return EXIT_SUCCESS;

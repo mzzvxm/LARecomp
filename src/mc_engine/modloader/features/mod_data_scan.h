@@ -58,7 +58,7 @@ inline std::vector<ModDataFile> ScanModDataFolderFiles(const std::filesystem::pa
 // identify the installed mod. The normal readers validate the contents later.
 template <typename Accept>
 void AcceptPresentModData(const std::filesystem::path& root, bool without_mods, Accept accept) {
-    for (const char* name : {"warps.txt", "glows.bin", "lights.bin", "breakables.bin"})
+    for (const char* name : {"warps.txt", "glows.bin", "lights.bin", "breakables.bin", "music_titles.txt"})
         for (const auto& file : ScanModDataFiles(root, name, without_mods)) accept(file.mod_name);
     for (const auto& file : ScanModDataFolderFiles(root, "rigs", ".toml", without_mods)) accept(file.mod_name);
 }
