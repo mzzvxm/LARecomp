@@ -38,8 +38,8 @@ int main() {
         const id::RegistryConfig defaults;
         check(defaults.registrations_per_ip_per_day == 10 &&
                   defaults.requests_per_ip_per_minute > 30 &&
-                  defaults.registrations_per_day == 0,
-              "default registration limits allow a carrier address with no global cap");
+                  defaults.registrations_per_day == 1000,
+              "default registration limits allow a carrier address and cap new nicks at 1000/day");
     }
     id::TicketBody body{};
     std::puts("checking ticket and display");
