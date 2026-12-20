@@ -714,6 +714,7 @@ struct GarageOrbitState {
     bool active = false;
     bool ready = false;
     bool fallback_car = false;
+    bool pivot_read = false;
     float last_fov = 0.0f;
     int stable_fov = 0;
     std::chrono::steady_clock::time_point active_since{};
@@ -731,8 +732,9 @@ GarageOrbitState& GarageState() {
 
 bool GarageCarPose(const uint8_t* base, larecomp::camorbit::V3& origin, larecomp::camorbit::V3& up,
                    larecomp::camorbit::V3& right, larecomp::camorbit::V3& back, uint32_t& entity,
-                   larecomp::camorbit::V3& middle, bool& fallback) {
+                   larecomp::camorbit::V3& middle, bool& fallback, bool& pivot_read) {
     fallback = false;
+    pivot_read = false;
     entity = 0;
     float r[3], car_up[3], bk[3], pos[3];
     if (mc::final_camera::PlayerCarWorld(base, r, car_up, bk, pos)) {
@@ -748,8 +750,10 @@ bool GarageCarPose(const uint8_t* base, larecomp::camorbit::V3& origin, larecomp
             const float x = ReadF32(base, pobj + kCarPivotVec), y = ReadF32(base, pobj + kCarPivotVec + 4),
                         z = ReadF32(base, pobj + kCarPivotVec + 8);
             if (std::isfinite(x) && std::isfinite(y) && std::isfinite(z) && std::fabs(x) < 5.0f &&
-                std::fabs(y) < 5.0f && std::fabs(z) < 5.0f)
+                std::fabs(y) < 5.0f && std::fabs(z) < 5.0f) {
                 local = {x, y, z};
+                pivot_read = true;
+            }
         }
         middle = {origin.x + right.x * local.x + up.x * local.y + back.x * local.z,
                   origin.y + right.y * local.x + up.y * local.y + back.y * local.z,
@@ -773,9 +777,7 @@ bool GarageCarPose(const uint8_t* base, larecomp::camorbit::V3& origin, larecomp
 void ApplyGarageOrbit(uint8_t* base, uint32_t sp) {
     GarageOrbitState& g = GarageState();
     const auto now = std::chrono::steady_clock::now();
-    const bool in_view = larecomp::MenuMouseGarageCamera() ||
-        (GarageSpinInFront(base) && !larecomp::keyboard::MenuScreenUp() && !larecomp::keyboard::PhoneScreenUp() &&
-         !PhotoSnapShotInFront(base) && !MapMouseWantsPointer());
+    const bool in_view = larecomp::MenuMouseGarageCamera();
     if (!in_view) {
         if (g.active && larecomp::settings::cam_freelook_diag.Get()) {
             LARECOMP_APP_INFO("[cam-garage] reset ready={} menu_mouse={} spin={}", int(g.ready),
@@ -798,11 +800,14 @@ void ApplyGarageOrbit(uint8_t* base, uint32_t sp) {
 
     larecomp::camorbit::V3 origin, up, right, back, middle;
     uint32_t entity = 0;
-    bool fallback = false;
-    if (!GarageCarPose(base, origin, up, right, back, entity, middle, fallback)) return;
-    if (g.ready && (entity != g.entity ||
-                    larecomp::camorbit::Len(larecomp::camorbit::Sub(origin, g.origin)) > 0.05f ||
-                    larecomp::camorbit::Dot(up, g.up) < 0.999f)) {
+    bool fallback = false, pivot_read = false;
+    if (!GarageCarPose(base, origin, up, right, back, entity, middle, fallback, pivot_read)) return;
+    const uint8_t rx_byte = base[kPadRecord0 + kPadRightX], ry_byte = base[kPadRecord0 + kPadRightY];
+    const bool idle = !larecomp::camorbit::GarageAxis(rx_byte) && !larecomp::camorbit::GarageAxis(ry_byte);
+    const larecomp::camorbit::V3 raw{ReadF32(base, sp + kSlotPos + 0), ReadF32(base, sp + kSlotPos + 4),
+                                     ReadF32(base, sp + kSlotPos + 8)};
+    const float raw_w = ReadF32(base, sp + kSlotPos + 12);
+    if (g.ready && GarageNeedsRelatch(g.orbit, g.entity, g.origin, g.up, entity, origin, up, idle ? &raw : nullptr)) {
         g.ready = false;
         g.active = true;
         g.active_since = now;
@@ -824,23 +829,20 @@ void ApplyGarageOrbit(uint8_t* base, uint32_t sp) {
         g.origin = origin;
         g.up = up;
         g.fallback_car = fallback;
+        g.pivot_read = pivot_read;
         g.ready = true;
         g.last_tick = now;
         if (larecomp::settings::cam_freelook_diag.Get()) {
-            LARECOMP_APP_INFO("[cam-garage] captured car={} pivot=({:.2f}, {:.2f}, {:.2f}) floor={:.2f} "
+            LARECOMP_APP_INFO("[cam-garage] captured car={} pivot_read={} pivot=({:.2f}, {:.2f}, {:.2f}) floor={:.2f} "
                               "radius={:.2f} elev={:.3f} fov={:.2f}",
-                              fallback ? "fallback" : "world", g.orbit.pivot.x, g.orbit.pivot.y, g.orbit.pivot.z,
-                              g.orbit.floor_y, g.orbit.radius, g.orbit.base_elevation, fov);
+                              fallback ? "fallback" : "world", int(pivot_read), g.orbit.pivot.x, g.orbit.pivot.y,
+                              g.orbit.pivot.z, g.orbit.floor_y, g.orbit.radius, g.orbit.base_elevation, fov);
         }
     }
 
-    const uint8_t rx_byte = base[kPadRecord0 + kPadRightX], ry_byte = base[kPadRecord0 + kPadRightY];
-    if (!larecomp::camorbit::GarageAxis(rx_byte) && !larecomp::camorbit::GarageAxis(ry_byte)) {
-        const larecomp::camorbit::V3 raw{ReadF32(base, sp + kSlotPos + 0), ReadF32(base, sp + kSlotPos + 4),
-                                         ReadF32(base, sp + kSlotPos + 8)};
-        const float r = larecomp::camorbit::Len(larecomp::camorbit::Sub(raw, g.orbit.pivot));
-        if (std::isfinite(r) && r > 0.5f) g.orbit.radius = r;
-    }
+    const float raw_r = larecomp::camorbit::Len(larecomp::camorbit::Sub(raw, g.orbit.pivot));
+    const bool tracked = larecomp::camorbit::GarageRadiusFromState(raw_w, raw_r, g.orbit.radius);
+    if (!tracked && idle && std::isfinite(raw_r) && raw_r > 0.5f) g.orbit.radius = raw_r;
     float dt = std::chrono::duration<float>(now - g.last_tick).count();
     g.last_tick = now;
     larecomp::camorbit::StepGarageOrbit(g.orbit, rx_byte, ry_byte, dt);
@@ -857,6 +859,12 @@ void ApplyGarageOrbit(uint8_t* base, uint32_t sp) {
     WriteF32(base, sp + kSlotPos + 0, pose.pos.x);
     WriteF32(base, sp + kSlotPos + 4, pose.pos.y);
     WriteF32(base, sp + kSlotPos + 8, pose.pos.z);
+    if (larecomp::settings::cam_freelook_diag.Get()) {
+        LARECOMP_APP_INFO("[cam-garage] track radius={:.3f} yaw={:.3f} elev={:.3f} pos=({:.2f}, {:.2f}, {:.2f}) "
+                          "raw_w={:.3f} raw_r={:.3f} rx={} ry={} tracked={}",
+                          g.orbit.radius, g.orbit.base_angle + g.orbit.yaw, g.orbit.elevation, pose.pos.x, pose.pos.y,
+                          pose.pos.z, raw_w, raw_r, int(rx_byte), int(ry_byte), int(tracked));
+    }
 }
 
 }  // namespace
