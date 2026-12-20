@@ -20,6 +20,7 @@ class CaptureMouseTest(unittest.TestCase):
         virtual = next(line for line in source.splitlines() if 'const bool virtual_focus =' in line)
         live = next(line for line in source.splitlines() if 'const bool live = drag &&' in line)
         lock = next(line for line in source.splitlines() if 'const bool lock_pointer =' in line)
+        menu = next(line for line in source.splitlines() if 'f.menu = larecomp::keyboard::MenuScreenUp()' in line)
         program = r'''
 #include "mc_engine/input/mouse_look_core.h"
 using larecomp::mouselook::DeltaSum;
@@ -29,11 +30,19 @@ namespace rex { struct InputEvent { enum class Type { kMotion, kWheel } type; fl
 namespace larecomp {
 namespace sdk { ::UI* UI() { return has_window ? &window : nullptr; } }
 bool MenuMouseCaptureFocus(bool focus) { return focus || (test_focus && camera_menu); }
+bool garage_view = false;
+bool MenuMouseGarageCamera() { return garage_view; }
+namespace keyboard { bool MenuScreenUp() { return false; } }
 }
 bool Engaged() { return engaged; }
 DeltaSum g_capture_motion;
 ''' + handler + r'''
 struct Result { bool capture, live, lock; };
+bool GarageCountsAsMenu() {
+    larecomp::mouselook::Facts f;
+''' + menu + r'''
+    return f.menu;
+}
 Result Frame(bool drag, bool want) {
     auto* ui = &window;
 ''' + virtual + '\n' + live + '\n' + lock + r'''
@@ -56,6 +65,9 @@ int main() {
     test_focus = false; auto c = Frame(true, true); if (c.capture || c.live || !c.lock) return 9;
     window.focused = true; engaged = true; auto d = Frame(true, true);
     if (d.capture || !d.live || !d.lock) return 10;
+    if (GarageCountsAsMenu()) return 11;
+    larecomp::garage_view = true;
+    if (!GarageCountsAsMenu()) return 12;
     return 0;
 }
 '''
