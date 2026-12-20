@@ -269,6 +269,8 @@ std::string RenderProtocol(bool pretty) {
     BeginDocument(j, "protocol", true);
     j.Field("tool", kToolName);
     j.Field("version", kToolVersion);
+    // What the game built with this tool supports, for features that do not have a command of their own.
+    j.Key("features").BeginArray().String("join_server").EndArray();
     j.Key("commands").BeginArray().String("servers").String("rmr").String("lb").String("tournament").String("identity").EndArray();
     // The words after a command, and which of them change the player's data on a server (they need --confirm).
     j.Key("subcommands").BeginObject();

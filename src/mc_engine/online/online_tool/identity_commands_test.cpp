@@ -54,6 +54,9 @@
 #include "../identity/identity_rename.h"
 #include "../identity/test/identity_test_support.h"
 #include "../../../game_marker_core.h"
+#if defined(__APPLE__)
+#include "../../../game_marker_macos.h"
+#endif
 
 #ifdef _WIN32
 #include <windows.h>
@@ -385,6 +388,15 @@ public:
     explicit FakeGame(const fs::path& exe, const fs::path& runtime_dir) {
         fs::path abs = fs::absolute(exe);
         abs.make_preferred();
+#if defined(__APPLE__)
+        // The game names its marker by the resolved program path (game_marker_macos.h).
+        const std::string resolved = larecomp::marker::ResolveProgramPath(abs.c_str());
+        if (!resolved.empty()) abs = resolved;
+        else if (errno == ENOENT) {
+            const std::string removed = larecomp::marker::ResolveRemovedProgramPath(abs);
+            if (!removed.empty()) abs = removed;
+        }
+#endif
         const std::u8string u = abs.u8string();
         const std::string path(reinterpret_cast<const char*>(u.data()), u.size());
 #ifdef _WIN32
@@ -713,6 +725,16 @@ void TestGuard(const fs::path& tmp, const std::string& self_exe) {
     // A game with no marker is found in the process list: this very program is a process of its own file.
     look = ot::LookForGame(self_exe);
     Check(look.running && look.how == "process", "a process of the program file is found without a marker");
+#if defined(__APPLE__)
+    // A path through a link names the same file: the tool resolves the program path as the game does.
+    std::error_code ec;
+    fs::create_directories(tmp / "guard");
+    const fs::path link = tmp / "guard" / "self-link";
+    fs::remove(link, ec);
+    fs::create_symlink(fs::absolute(self_exe), link, ec);
+    look = ec ? ot::GameLook{} : ot::LookForGame(link.string());
+    Check(!ec && look.running && look.how == "process", "a path through a link finds the same process");
+#endif
 }
 
 // ---- the commands on files ----------------------------------------------------------------------------------------
