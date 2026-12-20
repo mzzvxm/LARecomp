@@ -2,9 +2,13 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <mutex>
+#include <thread>
 
 #include "rmr_protocol.h"
 
@@ -294,10 +298,87 @@ PostResult Post(const std::string& host, uint16_t port, const std::string& path,
 
 namespace {
 
+constexpr size_t kLargeSendWorkers = 2;
+constexpr size_t kLargeResponseBytes = 64 * 1024;
+constexpr size_t kMinResponseRate = 16 * 1024;
+constexpr auto kResponseRateGrace = std::chrono::milliseconds(3000);
+constexpr auto kResponseDeadline = std::chrono::milliseconds(10000);
+constexpr auto kResponseIdle = std::chrono::milliseconds(10000);
+constexpr int kServerSendBufferBytes = 32 * 1024;
+
 bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>& stop,
                    size_t per_ip, int read_timeout_ms, size_t max_body_bytes,
                    size_t body_budget_bytes) {
   namespace http = larecomp::online::http;
+  struct SendJob {
+    socket_t socket = kBadSocket;
+    http::Connections::Lease lease;
+    std::string head;
+    std::vector<uint8_t> body;
+    http::Deadline deadline;
+  };
+  class LargeSendPool {
+   public:
+    explicit LargeSendPool(const std::atomic<bool>& stop) : stop_(stop) {
+      for (size_t i = 0; i < kLargeSendWorkers; ++i) workers_.emplace_back([this] { Work(); });
+    }
+    ~LargeSendPool() {
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        stopping_ = true;
+      }
+      cv_.notify_all();
+      for (auto& worker : workers_) worker.join();
+    }
+    LargeSendPool(const LargeSendPool&) = delete;
+    LargeSendPool& operator=(const LargeSendPool&) = delete;
+    bool Submit(SendJob job) {
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (stopping_) return false;
+        queue_.push_back(std::move(job));
+      }
+      cv_.notify_one();
+      return true;
+    }
+
+   private:
+    void Work() {
+      for (;;) {
+        SendJob job;
+        bool stopping = false;
+        {
+          std::unique_lock<std::mutex> lock(mutex_);
+          cv_.wait(lock, [this] { return stopping_ || !queue_.empty(); });
+          if (queue_.empty()) {
+            if (stopping_) return;
+            continue;
+          }
+          stopping = stopping_;
+          job = std::move(queue_.front());
+          queue_.pop_front();
+        }
+        if (!stopping && http::Clock::now() < job.deadline) {
+          bool ok = http::SendProgress(job.socket, job.head.data(), job.head.size(), job.deadline,
+                                       kResponseIdle, &stop_, kMinResponseRate,
+                                       kResponseRateGrace);
+          if (ok && !job.body.empty())
+            ok = http::SendProgress(job.socket, reinterpret_cast<const char*>(job.body.data()),
+                                    job.body.size(), job.deadline, kResponseIdle, &stop_,
+                                    kMinResponseRate, kResponseRateGrace);
+          (void)ok;
+        }
+        CloseSocket(job.socket);
+      }
+    }
+    const std::atomic<bool>& stop_;
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    std::deque<SendJob> queue_;
+    std::vector<std::thread> workers_;
+    bool stopping_ = false;
+  };
+  LargeSendPool large_sends(stop);
   http::Connections connections([&](socket_t cs, uint32_t, http::Deadline deadline,
                                     const http::Connections::Lease& lease) {
     sockaddr_in peer{};
@@ -326,15 +407,20 @@ bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>&
         handler(req, resp);
       }
     }
-    const auto write_deadline = http::Clock::now() + std::chrono::seconds(30);
-    const auto write_idle = std::chrono::seconds(10);
+    const auto write_deadline = http::Clock::now() + kResponseDeadline;
     std::string out = "HTTP/1.1 " + std::to_string(resp.status) + " " + StatusText(resp.status) +
                       "\r\nContent-Type: " + resp.content_type +
                       "\r\nContent-Length: " + std::to_string(resp.body.size()) +
                       "\r\nConnection: close\r\n\r\n";
-    if (http::SendProgress(cs, out.data(), out.size(), write_deadline, write_idle, &stop))
+    if (out.size() + resp.body.size() > kLargeResponseBytes) {
+      if (!large_sends.Submit(SendJob{cs, lease, std::move(out), std::move(resp.body), write_deadline}))
+        CloseSocket(cs);
+      return true;
+    }
+    if (http::SendProgress(cs, out.data(), out.size(), write_deadline, kResponseIdle, &stop,
+                           kMinResponseRate, kResponseRateGrace))
       http::SendProgress(cs, reinterpret_cast<const char*>(resp.body.data()), resp.body.size(),
-                         write_deadline, write_idle, &stop);
+                         write_deadline, kResponseIdle, &stop, kMinResponseRate, kResponseRateGrace);
     return false;
   }, per_ip, std::chrono::milliseconds(read_timeout_ms), std::chrono::milliseconds(200),
      std::chrono::seconds(1), true,
@@ -351,6 +437,9 @@ bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>&
     socklen_t plen = sizeof(peer);
     socket_t cs = accept(ls, reinterpret_cast<sockaddr*>(&peer), &plen);
     if (cs == kBadSocket) continue;
+    int send_buffer = kServerSendBufferBytes;
+    setsockopt(cs, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&send_buffer),
+               sizeof(send_buffer));
     if (!connections.Add(cs, peer.sin_addr.s_addr)) connections.Refuse(cs);
   }
   CloseSocket(ls);
