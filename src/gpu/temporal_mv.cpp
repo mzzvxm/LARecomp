@@ -220,6 +220,17 @@ bool TemporalMotion::PrepareFused() {
 // the frame
 // ---------------------------------------------------------------------------
 
+bool TemporalMotion::EnsureFrameImages(uint32_t next, uint32_t width, uint32_t height) {
+  HostImage& depth = depth_[next];
+  if (motion_.width != width || motion_.height != height) {
+    for (HostMrtPair& targets : fused_targets_) targets.Release(*passes_);
+  } else if (depth.width != width || depth.height != height) {
+    fused_targets_[next].Release(*passes_);
+  }
+  return passes_->EnsureOutputImage(output_fallback::Kind::kUpscaler, depth, width, height, kDepthFormat, "temporal depth") &&
+         passes_->EnsureOutputImage(output_fallback::Kind::kUpscaler, motion_, width, height, kMotionFormat, "temporal motion vectors");
+}
+
 bool TemporalMotion::Record(plume::RenderCommandList* list, const Frame& f, bool upscaling, bool lean,
                             bool verify) {
   if (!list || !f.camera || !pass_timing_ || !available() || !Prepare()) {
@@ -235,15 +246,7 @@ bool TemporalMotion::Record(plume::RenderCommandList* list, const Frame& f, bool
   HostImage& depth = depth_[next];
   const bool has_previous = f.previous != nullptr;
   recorded_ = false;
-  if (motion_.width != rw || motion_.height != rh) {
-    for (HostMrtPair& targets : fused_targets_) {
-      targets.Release(*passes_);
-    }
-  } else if (depth.width != rw || depth.height != rh) {
-    fused_targets_[next].Release(*passes_);
-  }
-  if (!passes_->EnsureImage(depth, rw, rh, kDepthFormat, "temporal depth") ||
-      !passes_->EnsureImage(motion_, rw, rh, kMotionFormat, "temporal motion vectors")) {
+  if (!EnsureFrameImages(next, rw, rh)) {
     return false;
   }
   const bool fused = lean && PrepareFused() &&

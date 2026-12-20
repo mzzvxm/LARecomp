@@ -49,6 +49,7 @@ namespace mcla::gpu {
 class PassTiming;
 
 class TemporalMotion {
+  friend struct HostOutputImageFailureTest;
  public:
   // What TemporalSystem tells of an accepted anchor.
   struct Frame {
@@ -131,6 +132,7 @@ class TemporalMotion {
   std::string Summary() const;
 
  private:
+  bool EnsureFrameImages(uint32_t next, uint32_t width, uint32_t height);
   // hlsl/temporal_mv_ps.hlsl MotionPush. CHECK: the same offsets there (depth 0, stencil 4, mode 8,
   // table 12, jitter 16, size 24, to_render 32, guard 40, columns 48, 64 and 80) under both the D3D
   // and the Vulkan packing.

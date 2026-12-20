@@ -192,6 +192,7 @@
 #include "metal_frame_generation_history.h"
 #endif
 #include "host_passes.h"
+#include "render_scale.h"
 #include "textures.h"
 
 namespace mcla::gpu {
@@ -206,6 +207,7 @@ class SwapChain;
 class TemporalSystem;
 
 class FrameGeneration {
+  friend struct FrameGenerationSlotFailureTest;
  public:
   // Pairs of present images in flight: one being shown by the pacer, one being painted.
 #if defined(__APPLE__)
@@ -232,12 +234,18 @@ class FrameGeneration {
 
   // What Generate needs of the present about to be recorded.
   struct GenerateArgs {
+    // Allocation failures belong to the renderer output, not the generation image.
+    explicit GenerateArgs(Scale output)
+        : output_width(output.Edge(kAssumedScreenWidth)),
+          output_height(output.Edge(kAssumedScreenHeight)) {}
     bool guest_frame = false;          // a guest present (not an idle one)
     TextureKey front;                  // the front buffer's key (PresentPass::front_key)
     uint32_t front_width = 0;          // ... and the size the present reads of it, host pixels
     uint32_t front_height = 0;
     uint32_t window_width = 0;         // the swap chain's size
     uint32_t window_height = 0;
+    uint32_t output_width;             // the renderer's output, for allocation-failure state
+    uint32_t output_height;
   };
   // What a generated frame is, for the present pass: the composed image (RGBA16F, the game's code
   // values, UI included) and whether the scene in it was HDR stage 3's float scene.
@@ -325,7 +333,8 @@ class FrameGeneration {
   // The pair a present is painted into, after the swap chain has width x height of `format`. False
   // when no slot is free (the pacer is stalled, the frame is dropped) or the images could not be
   // made.
-  bool AcquireSlot(uint32_t width, uint32_t height, plume::RenderFormat format, Pair* out);
+  bool AcquireSlot(uint32_t width, uint32_t height, plume::RenderFormat format,
+                   uint32_t output_width, uint32_t output_height, Pair* out);
   // The slot goes back unused (the frame was dropped before its submission).
   void ReturnSlot(const Pair& pair);
   // Outside a render pass, after the real frame's present pass was recorded and before the
@@ -344,6 +353,9 @@ class FrameGeneration {
   std::string TakeSummary();
 
  private:
+  bool EnsureGenerationImages(uint32_t width, uint32_t height, uint32_t output_width,
+                              uint32_t output_height, plume::RenderFormat format,
+                              plume::RenderTextureFlags output_flags);
   struct Slot {
     HostImage generated;
     HostImage real;

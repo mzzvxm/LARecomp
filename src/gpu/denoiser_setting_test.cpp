@@ -536,13 +536,15 @@ void PageWidthChecks(const std::string& dir) {
   // every label the page can show (NATIVE renderer)
   std::vector<W> labels = {
       {"DISPLAY MODE", "pause_menu.cpp", "\"DISPLAY MODE: \""},
-      {"RESOLUTION (7680X4320)", "display_menu.h", "RESOLUTION 10, 22 with its"},
-      {"RESOLUTION (10240X4320)", "display_menu.h", "a display of 10240 pixels across: 23"},
+      {"RESOLUTION (7680X4320)", "ui_rules.toml", " ({live.render_output_size})"},
+      {"RESOLUTION (10240X4320)", "ui_rules.toml", " ({display.primary.size})"},
       {"ASPECT RATIO", "pause_menu.cpp", "\"ASPECT RATIO: \""},
       {"HDR", "pause_menu.cpp", "\"HDR\", \"RxGpuHdrMenu\""},
       {"DISPLAY GAMMA", "pause_menu.cpp", "\"DISPLAY GAMMA: \""},
       {"VSYNC", "pause_menu.cpp", "\"VSYNC: \""},
       {"FPS LIMIT (FRAME GEN)", "ui_rules.toml", " (FRAME GEN)"},
+      {"FPS LIMIT (GEN; AUTO 30)", "ui_rules.toml", " (GEN; AUTO 30)"},
+      {"FPS LIMIT (GEN; AUTO 60)", "ui_rules.toml", " (GEN; AUTO 60)"},
       {"NVIDIA REFLEX", "pause_menu.cpp", "NVIDIA REFLEX: "},
       {"REFLEX (NOT WORKING)", "ui_rules.toml", " (NOT WORKING)"},
       {"REFLEX (FRAME GEN)", "ui_rules.toml", " (FRAME GEN)"},
@@ -573,7 +575,7 @@ void PageWidthChecks(const std::string& dir) {
   std::vector<W> values = {
       {"BORDERLESS", "ui_rules.toml", "BORDERLESS"},
       {"FULLSCREEN", "ui_rules.toml", "FULLSCREEN"},
-      {"10240X4320", "display_menu.h", "10 at five digits across"},
+      {"10240X4320", "ui_rules.toml", "display.sizes"},
       {"CONSOLE", "pause_menu.cpp", "kDisplayGammaVals"},
       {"UNCAPPED", "pause_menu.cpp", "\"UNCAPPED\""},
       {"ON + BOOST", "pause_menu.cpp", "\"ON + BOOST\""},
@@ -968,7 +970,7 @@ void BuildChecks(const std::string& dir) {
   // the device the AMD row is listed by: the name and the Windows build are noted at the start
   const std::string plan = ReadFile(dir + "/ray_regen_plan.cpp");
   const std::string plan_h = ReadFile(dir + "/ray_regen_plan.h");
-  const std::string temporal = ReadFile(dir + "/temporal.cpp");
+  const std::string temporal = ReadFile(dir + "/temporal_init.cpp");
   Check(Has(plan_h, "void NoteDevice(uint32_t vendor_id, bool d3d12, std::string_view adapter_name, uint32_t windows_build);") && Has(plan_h, "bool RowListed();") && Has(plan, "g_row_listed.store(mcla::gpu::rayregen::RowListed(list), std::memory_order_relaxed);") &&
             Has(plan, "list.vendor_id = vendor_id;") && Has(plan, "list.adapter_name = adapter_name;") && Has(plan, "list.windows_build = windows_build;") &&
             Has(plan, "bool RowListed() { return g_row_listed.load(std::memory_order_relaxed); }"),

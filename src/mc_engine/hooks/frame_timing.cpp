@@ -240,13 +240,22 @@ static void EnforceFrameLimit(bool xell_paced) {
 #if defined(LARECOMP_HAS_GPU)
     // With frame generation running the cap is its own, in rendered frames (the frames shown are twice
     // as many): HALF DISPLAY by default. MCLA_FPS_CAP overrides the chosen rendered-frame limit.
-    if (mc::pacing::FpsLimitOverride() < 0) {
-        limit = mcla::gpu::FrameGenerationFpsLimit(limit);
-        // DLSS frame generation's cap (the same setting; HALF DISPLAY is the display's rate over its
-        // multiplier). Only one of the two runs.
-        limit = mcla::gpu::DlssFrameGenerationFpsLimit(limit);
+#if defined(__APPLE__)
+    auto automatic = [](int32_t, int32_t other) {
+        return mcla::gpu::MetalFxAutoFpsLimit(other);
+    };
+#else
+    auto automatic = [](int32_t, int32_t other) { return other; };
+#endif
+    limit = mc::pacing::GuestFrameLimit(limit, mc::pacing::FpsLimitOverride() >= 0,
+        mcla::gpu::FrameGenerationFpsLimit, mcla::gpu::DlssFrameGenerationFpsLimit,
+        automatic, mcla::gpu::LimitFrameRateForComposedPresents);
+#if defined(__APPLE__)
+    static std::atomic<int32_t> reported_limit{-1};
+    if (reported_limit.exchange(limit, std::memory_order_relaxed) != limit) {
+        REXLOG_INFO("Rendered frame limit: {} fps (0 means uncapped)", limit);
     }
-    limit = mcla::gpu::LimitFrameRateForComposedPresents(limit);
+#endif
 #endif
     if (limit <= 0) {
         next_us = 0;

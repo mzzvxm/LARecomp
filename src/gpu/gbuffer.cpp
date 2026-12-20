@@ -355,7 +355,7 @@ bool GBuffer::EnsureImages(uint32_t width, uint32_t height, uint32_t samples) {
     if ((want & (1u << p)) == 0) {
       continue;
     }
-    if (!passes_->EnsureImage(images_[p], width, height, FormatOf(gbuffer::Plane(p)), NameOfPlane(gbuffer::Plane(p)), plume::RenderTextureFlag::RENDER_TARGET, samples)) {
+    if (!passes_->EnsureOutputImage(output_fallback::Kind::kTarget, images_[p], width, height, FormatOf(gbuffer::Plane(p)), NameOfPlane(gbuffer::Plane(p)), plume::RenderTextureFlag::RENDER_TARGET, samples)) {
       ReleaseImages();
       return false;
     }

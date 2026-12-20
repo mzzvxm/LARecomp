@@ -28,6 +28,7 @@
 
 #include "host_pass_common.hlsli"
 #include "xenos_formats.hlsli"
+#include "resolve_scale.hlsli"
 
 struct EncodePush {
   uint source;    // depth: the EDRAM depth plane's slot; colour: the product's (every level, RGBA)
@@ -81,7 +82,7 @@ uint2 TexelBits(int2 texel) {
   // the first centre lands in the half-pixel gap, read from the next pixel as
   // resolve_ps.hlsl does.
   const uint2 t = uint2(texel + int2(g_push.offset_x, g_push.offset_y));
-  const int2 source = max(int2((t * 2u + 1u) * g_push.resolution_scale / 40u),
+  const int2 source = max(int2(ResolveEncodeSample(t, g_push.resolution_scale)),
                           int2(int(g_push.fill), int(g_push.fill)));
   const uint d24 = ResolveDepth24(source, stencil);
   return uint2((d24 << 8u) | stencil, 0u);
@@ -99,7 +100,7 @@ uint2 TexelBits(int2 texel) {
     // block would average depths.
     int2 centre;
     if (n % 20u == 0u) {
-      centre = int2((uint2(texel) * 2u + 1u) * n / 40u);
+      centre = int2(ResolveEncodeSample(uint2(texel), n));
     } else {
       // A fractional scale. The pass copied the EDRAM pixel max(p + shift, fill) into the
       // product pixel p, with shift = Edge(x0 + offset) - Edge(x0) (the pass's offset in host
@@ -109,10 +110,10 @@ uint2 TexelBits(int2 texel) {
       const int2 offset = int2(g_push.offset_x, g_push.offset_y);
       const int2 rect0 = int2(int(g_push.rect0 & 0xFFFFu), int(g_push.rect0 >> 16u));
       const uint2 u = uint2(texel + offset);
-      const int2 sample_pixel = max(int2((u * 2u + 1u) * n / 40u),
+      const int2 sample_pixel = max(int2(ResolveEncodeSample(u, n)),
                                     int2(int(g_push.fill), int(g_push.fill)));
-      const int2 shift = int2((uint2(rect0 + offset) * n + 10u) / 20u) -
-                         int2((uint2(rect0) * n + 10u) / 20u);
+      const int2 shift = int2(ResolveEncodeEdge(uint2(rect0 + offset), n)) -
+                         int2(ResolveEncodeEdge(uint2(rect0), n));
       centre = sample_pixel - shift;
     }
     const uint4 q = QuantizeUNorm(g_textures[BindlessTexture2DIndex(g_push.source)].Load(int3(centre, level)),

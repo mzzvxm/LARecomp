@@ -252,23 +252,6 @@ void FrameLayers::BeginFrame() {
 // the images
 // ---------------------------------------------------------------------------
 
-bool FrameLayers::EnsureImages() {
-  if (underlay_.texture && (underlay_.width != host_width_ || underlay_.height != host_height_)) {
-    // The images are made again: the layers that named them go.
-    presented_ = Frame{};
-    captured_ = Frame{};
-  }
-  if (!passes_->EnsureImage(underlay_, host_width_, host_height_, kLayerFormat,
-                            "frame layers underlay") ||
-      !passes_->EnsureImage(ui_, host_width_, host_height_, kLayerFormat, "frame layers ui")) {
-    // Both or neither: a frame needs the two.
-    passes_->ReleaseImage(underlay_);
-    passes_->ReleaseImage(ui_);
-    return false;
-  }
-  return true;
-}
-
 void FrameLayers::ReleaseImages() {
   if (!passes_) {
     return;
