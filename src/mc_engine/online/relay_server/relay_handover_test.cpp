@@ -462,6 +462,51 @@ struct HandoverPeer {
     return false;
   }
 
+  bool Broadcast(uint16_t src_port, uint32_t token) {
+    uint8_t out[sizeof(RelayMsg) + 16];
+    auto* rm = reinterpret_cast<RelayMsg*>(out);
+    rm->hdr.magic = kMagic;
+    rm->hdr.version = kProtocolVersion;
+    rm->hdr.type = static_cast<uint8_t>(MsgType::kRelay);
+    rm->addr = 0;
+    rm->src_port = src_port;
+    rm->inner_len = 16;
+    std::memcpy(out + sizeof(RelayMsg), &token, sizeof(token));
+    return Send(out, static_cast<int>(sizeof(out)));
+  }
+
+  int DrainDeliveries(uint32_t from_vip, uint16_t src_port) {
+    int count = 0;
+    for (;;) {
+      uint8_t buf[2048];
+      sockaddr_in from{};
+      socklen_t fl = sizeof(from);
+      const int n = static_cast<int>(recvfrom(sock, reinterpret_cast<char*>(buf), sizeof(buf), 0,
+                                              reinterpret_cast<sockaddr*>(&from), &fl));
+      if (n < 0) break;
+      if (n < static_cast<int>(sizeof(MsgHeader))) continue;
+      const auto* h = reinterpret_cast<const MsgHeader*>(buf);
+      if (h->magic != kMagic || h->version != kProtocolVersion) continue;
+      if (h->type == static_cast<uint8_t>(MsgType::kPing) && n >= static_cast<int>(sizeof(PingMsg))) {
+        const auto* pm = reinterpret_cast<const PingMsg*>(buf);
+        PingMsg pong{};
+        pong.hdr.magic = kMagic;
+        pong.hdr.version = kProtocolVersion;
+        pong.hdr.type = static_cast<uint8_t>(MsgType::kPong);
+        pong.token = pm->token;
+        sendto(sock, reinterpret_cast<const char*>(&pong), sizeof(pong), 0,
+               reinterpret_cast<const sockaddr*>(&from), sizeof(from));
+        continue;
+      }
+      if (h->type == static_cast<uint8_t>(MsgType::kRelayDeliver) &&
+          n >= static_cast<int>(sizeof(RelayMsg))) {
+        const auto* rm = reinterpret_cast<const RelayMsg*>(buf);
+        if (rm->addr == from_vip && rm->src_port == src_port) ++count;
+      }
+    }
+    return count;
+  }
+
   void Unregister() {
     const RegisterMsg m = MakeRegister(static_cast<uint8_t>(MsgType::kUnregister));
     Send(&m, static_cast<int>(sizeof(m)));
@@ -752,6 +797,70 @@ int main(int argc, char** argv) {
           "relay f holds only one peer from the address");
     check(p1.RegisterAgain(nullptr), "the first peer stays served");
     child_f.Kill();
+  }
+
+  // Discovery broadcast to 60 peers is delivered once and charged per copy.
+  {
+    const uint16_t port_g = HandoverPickPair(used_ports);
+    used_ports.push_back(port_g);
+    const fs::path dir_g = root / "relay-g";
+    HandoverWriteToml(dir_g,
+                      "name = \"Colour G\"\n"
+                      "vip_range = \"10.25.0.2 10.25.255.254\"\n"
+                      "max_peers_per_ip = 200\n"
+                      "limit_discovery_pps = 50\n"
+                      "limit_peer_pps = 60\n"
+                      "drain_max_sec = 30\n");
+    HandoverChild child_g;
+    check(port_g && child_g.Start(exe, port_g, dir_g, "g"), "start relay g");
+    std::string status_g;
+    check(HandoverWaitStatus(static_cast<uint16_t>(port_g + 1), &status_g), "relay g /status answers");
+    std::vector<std::unique_ptr<HandoverPeer>> peers;
+    bool all_registered = true;
+    for (int i = 0; i < 61; ++i) {
+      auto peer = std::make_unique<HandoverPeer>();
+      char tag[16];
+      std::snprintf(tag, sizeof(tag), "Big%d", i);
+      if (!peer->Register(0x6000000000000000ull + static_cast<uint64_t>(i), port_g, tag, false)) {
+        all_registered = false;
+        break;
+      }
+      http::Nonblocking(peer->sock);
+      peers.push_back(std::move(peer));
+    }
+    check(all_registered && peers.size() == 61, "61 peers register on relay g");
+    check(HandoverWaitStatusField(static_cast<uint16_t>(port_g + 1), "\"peers\":61", &status_g),
+          "relay g reports 61 peers");
+    if (all_registered && peers.size() == 61) {
+      HandoverPeer& sender = *peers[0];
+      const uint32_t sender_vip = sender.vip;
+      check(sender.Broadcast(kDiscoveryPort, 0x12345678u), "sender sends discovery broadcast one");
+      check(sender.Broadcast(kDiscoveryPort, 0x12345679u), "sender sends discovery broadcast two");
+      const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+      std::vector<int> got(peers.size(), 0);
+      bool all_got = false;
+      while (std::chrono::steady_clock::now() < deadline) {
+        all_got = true;
+        for (size_t i = 1; i < peers.size(); ++i) {
+          got[i] += peers[i]->DrainDeliveries(sender_vip, kDiscoveryPort);
+          if (got[i] < 1) all_got = false;
+        }
+        if (all_got) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      }
+      check(all_got, "discovery broadcast reaches all 60 peers");
+      std::this_thread::sleep_for(std::chrono::milliseconds(150));
+      for (size_t i = 1; i < peers.size(); ++i) {
+        got[i] += peers[i]->DrainDeliveries(sender_vip, kDiscoveryPort);
+      }
+      int total = 0, max_per_peer = 0;
+      for (size_t i = 1; i < peers.size(); ++i) {
+        total += got[i];
+        if (got[i] > max_per_peer) max_per_peer = got[i];
+      }
+      check(total == 60 && max_per_peer <= 1, "a second broadcast is charged per copy and dropped");
+    }
+    child_g.Kill();
   }
 
   // The UDP socket does not share a port with an existing bound socket.
