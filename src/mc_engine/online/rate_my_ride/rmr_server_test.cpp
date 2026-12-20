@@ -19,6 +19,7 @@
 #include <cstring>
 #include <filesystem>
 #include <memory>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
@@ -315,6 +316,53 @@ uint16_t FreePort() {
   return ok ? ntohs(addr.sin_port) : 0;
 }
 
+struct BoundListener {
+  sock_t s = kBad;
+  uint16_t port = 0;
+};
+
+BoundListener BindLoopbackTcpListener(int backlog, uint16_t avoid = 0) {
+  int last_wsa = 0;
+  int last_errno = 0;
+  auto note_error = [&] {
+#if defined(_WIN32)
+    last_wsa = WSAGetLastError();
+#endif
+    last_errno = errno;
+  };
+  std::mt19937 rng(static_cast<uint32_t>(
+      std::chrono::steady_clock::now().time_since_epoch().count()));
+  std::uniform_int_distribution<int> pick(20000, 45000);
+  for (int attempt = 0; attempt < 50; ++attempt) {
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(0x7f000001);
+    addr.sin_port = htons(static_cast<uint16_t>(pick(rng)));
+    if (avoid != 0 && ntohs(addr.sin_port) == avoid) continue;
+    sock_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == kBad) {
+      note_error();
+      continue;
+    }
+    if (bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 ||
+        listen(s, backlog) != 0) {
+      note_error();
+      CloseSock(s);
+      continue;
+    }
+    socklen_t len = sizeof(addr);
+    if (getsockname(s, reinterpret_cast<sockaddr*>(&addr), &len) == 0) {
+      const uint16_t port = ntohs(addr.sin_port);
+      if (port != 0 && port != avoid) return BoundListener{s, port};
+    }
+    note_error();
+    CloseSock(s);
+  }
+  std::fprintf(stderr, "BindLoopbackTcpListener failed after 50 attempts (last WSA error %d, errno %d)\n",
+               last_wsa, last_errno);
+  return {};
+}
+
 bool InstallSocketAt(int fd_number, sock_t s) {
   if (s == kBad) return false;
 #if defined(_WIN32)
@@ -576,7 +624,7 @@ int main() {
 
   // SIGTERM stops the server, keeps the saved ride and exits 0.
   const auto stop_started = std::chrono::steady_clock::now();
-  std::raise(SIGTERM);
+  if (result.load() == -1) std::raise(SIGTERM);
   const bool stopped = WaitExit(result, 5);
   const auto stop_elapsed = std::chrono::steady_clock::now() - stop_started;
   bool trickle_closed = false;
@@ -903,7 +951,7 @@ int main() {
             "Rate My Ride starts for the save-failure check");
       Check(fs::create_directory(save_dir / "rmr.db.tmp"),
             "made the ride database save fail");
-      std::raise(SIGTERM);
+      if (save_result.load() == -1) std::raise(SIGTERM);
       const bool save_stopped = WaitExit(save_result, 5);
       StopIfStillRunning(save_result);
       save_server.join();
@@ -916,65 +964,53 @@ int main() {
 
   // Systemd socket activation: use the passed listening socket instead of binding.
   g_stop = false;
-  sock_t listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-  sockaddr_in activated_addr{};
-  activated_addr.sin_family = AF_INET;
-  activated_addr.sin_addr.s_addr = htonl(0x7f000001);
-  bool activated_ok = listener != kBad &&
-                      bind(listener, reinterpret_cast<sockaddr*>(&activated_addr), sizeof(activated_addr)) == 0 &&
-                      listen(listener, 16) == 0;
-  socklen_t activated_len = sizeof(activated_addr);
-  activated_ok = activated_ok &&
-                 getsockname(listener, reinterpret_cast<sockaddr*>(&activated_addr), &activated_len) == 0;
-  const uint16_t activated_port = activated_ok ? ntohs(activated_addr.sin_port) : 0;
+  const BoundListener activated = BindLoopbackTcpListener(16);
+  const bool activated_ok = activated.s != kBad && activated.port != 0;
+  const uint16_t activated_port = activated_ok ? activated.port : 0;
   Check(activated_port != 0, "bound the listening socket the server will inherit");
   // Occupy another port: a server that tries to bind --port fails.
-  sock_t occupied = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-  sockaddr_in occupied_addr{};
-  occupied_addr.sin_family = AF_INET;
-  occupied_addr.sin_addr.s_addr = htonl(0x7f000001);
-  bool occupied_ok = occupied != kBad &&
-                     bind(occupied, reinterpret_cast<sockaddr*>(&occupied_addr), sizeof(occupied_addr)) == 0 &&
-                     listen(occupied, 1) == 0;
-  socklen_t occupied_len = sizeof(occupied_addr);
-  occupied_ok = occupied_ok &&
-                getsockname(occupied, reinterpret_cast<sockaddr*>(&occupied_addr), &occupied_len) == 0;
-  const uint16_t occupied_port = occupied_ok ? ntohs(occupied_addr.sin_port) : 0;
+  const BoundListener occupied =
+      activated_ok ? BindLoopbackTcpListener(1, activated_port) : BoundListener{};
+  const bool occupied_ok = occupied.s != kBad && occupied.port != 0;
+  const uint16_t occupied_port = occupied_ok ? occupied.port : 0;
   Check(occupied_ok && occupied_port != activated_port,
         "occupied a different port for the bind-fallback check");
-  const bool installed = activated_ok && InstallSocketAt(3, listener);
+  const bool pairs_ok = activated_ok && occupied_ok && occupied_port != activated_port;
+  const bool installed = pairs_ok && InstallSocketAt(3, activated.s);
   Check(installed, "installed inherited socket at descriptor 3");
-  SetEnv("LISTEN_PID", std::to_string(larecomp::online::CurrentProcessId()));
-  SetEnv("LISTEN_FDS", "1");
+  const bool activation_setup_ok = pairs_ok && installed;
+  if (activation_setup_ok) {
+    SetEnv("LISTEN_PID", std::to_string(larecomp::online::CurrentProcessId()));
+    SetEnv("LISTEN_FDS", "1");
 
-  const fs::path data_dir2 = root / "rmr-activated";
-  std::string occupied_text = std::to_string(occupied_port);
-  std::string data_text2 = data_dir2.string();
-  char* args2[] = {exe_name, port_flag, occupied_text.data(), bind_flag, bind_text.data(),
-                   short_data_flag, data_text2.data()};
-  std::atomic<int> result2{-1};
-  TestLogCapture activation_log(root / "rmr-activated.log");
-  std::thread server2([&] { result2 = larecomp_rmr_program_main(7, args2); });
-  Reply activated_status;
-  const bool activated_ready = WaitFor(result2, activated_port, "/status", &activated_status);
-  Check(activated_ready && activated_status.status == 200 &&
-            activated_status.body.find("\"service\":\"rmr\"") != std::string::npos,
-        "Rate My Ride serves on the passed listening socket instead of binding --port");
-  Check(result2.load() == -1, "Rate My Ride is still running while serving the inherited socket");
-  std::raise(SIGTERM);
-  Check(WaitExit(result2), "socket-activated Rate My Ride exits on SIGTERM");
-  server2.join();
-  Check(result2.load() == 0, "socket-activated Rate My Ride exits 0 on SIGTERM");
-  const std::string activated_log_text = activation_log.Finish();
-  Check(activated_log_text.find("bind: inherited") != std::string::npos,
-        "socket-activated Rate My Ride logs that its socket was inherited");
+    const fs::path data_dir2 = root / "rmr-activated";
+    std::string occupied_text = std::to_string(occupied_port);
+    std::string data_text2 = data_dir2.string();
+    char* args2[] = {exe_name, port_flag, occupied_text.data(), bind_flag, bind_text.data(),
+                     short_data_flag, data_text2.data()};
+    std::atomic<int> result2{-1};
+    TestLogCapture activation_log(root / "rmr-activated.log");
+    std::thread server2([&] { result2 = larecomp_rmr_program_main(7, args2); });
+    Reply activated_status;
+    const bool activated_ready = WaitFor(result2, activated_port, "/status", &activated_status);
+    Check(activated_ready && activated_status.status == 200 &&
+              activated_status.body.find("\"service\":\"rmr\"") != std::string::npos,
+          "Rate My Ride serves on the passed listening socket instead of binding --port");
+    Check(result2.load() == -1, "Rate My Ride is still running while serving the inherited socket");
+    if (result2.load() == -1) std::raise(SIGTERM);
+    Check(WaitExit(result2), "socket-activated Rate My Ride exits on SIGTERM");
+    StopIfStillRunning(result2);
+    server2.join();
+    Check(result2.load() == 0, "socket-activated Rate My Ride exits 0 on SIGTERM");
+    const std::string activated_log_text = activation_log.Finish();
+    Check(activated_log_text.find("bind: inherited") != std::string::npos,
+          "socket-activated Rate My Ride logs that its socket was inherited");
+    Check(fs::exists(data_dir2 / "files"), "socket-activated Rate My Ride uses --data-dir");
+  }
   ClearEnv("LISTEN_PID");
   ClearEnv("LISTEN_FDS");
-#if defined(_WIN32)
-  CloseInheritedFd(3);
-#endif
-  if (occupied_ok) CloseSock(occupied);
-  Check(fs::exists(data_dir2 / "files"), "socket-activated Rate My Ride uses --data-dir");
+  if (installed) CloseInheritedFd(3); else CloseSock(activated.s);
+  CloseSock(occupied.s);
 
   {
     bool ipv6_unavailable = false;
@@ -1100,7 +1136,7 @@ int main() {
       Check(bind_ready && bind_status.status == 200 &&
                 std::getenv("LISTEN_PID") == nullptr && std::getenv("LISTEN_FDS") == nullptr,
             "a LISTEN_PID mismatch ignores the inherited socket, binds --port and clears the env");
-      std::raise(SIGTERM);
+      if (bind_result.load() == -1) std::raise(SIGTERM);
       const bool bind_exited = WaitExit(bind_result, 5);
       StopIfStillRunning(bind_result);
       bind_server.join();
