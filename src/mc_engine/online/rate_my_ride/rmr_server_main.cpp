@@ -8,9 +8,10 @@
 //
 //   larecomp_rmr_server [--port 31002] [--bind <ip>] [--data <dir>]
 //
-// <dir> (default: rmr_data next to the executable) holds rmr.db plus the
-// uploaded files, and survives restarts. Open TCP 31002 inbound on the host's
-// firewall, exactly like UDP 31000 for the relay.
+// <dir> (default: rmr_data next to the executable) holds rmr.sqlite3 plus the
+// uploaded files, and survives restarts. (A legacy rmr.db is imported on the
+// first start.) Open TCP 31002 inbound on the host's firewall, exactly like
+// UDP 31000 for the relay.
 //
 // It listens on every interface unless --bind <ip> (or LARECOMP_BIND in the
 // environment) names one local IPv4 address: --bind 127.0.0.1 keeps it on this

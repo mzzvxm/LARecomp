@@ -54,12 +54,28 @@ int CrashChild(const fs::path& db_path, const fs::path& marker) {
   SqliteDb db;
   std::string error;
   if (!db.Open(db_path, true, &error)) return 2;
-  if (!db.Begin(&error)) return 3;
+  if (!db.Exec("PRAGMA cache_size=2;", &error)) return 3;
+  if (!db.Begin(&error)) return 4;
   SqliteStatement insert;
-  if (!db.Prepare(insert, "INSERT INTO churn(key) VALUES (?);", &error) ||
-      !insert.BindText(1, "killed") || !insert.StepDone(&error)) return 4;
+  if (!db.Prepare(insert, "INSERT INTO churn(key, value) VALUES (?, ?);", &error)) return 5;
+  for (int i = 0; i < 5; ++i) {
+    insert.Reset();
+    if (!insert.BindText(1, "base" + std::to_string(i)) || !insert.BindInt(2, i) ||
+        !insert.StepDone(&error)) return 6;
+  }
+  if (!db.Commit(&error)) return 7;
+  if (!db.Begin(&error)) return 8;
+  SqliteStatement spill;
+  if (!db.Prepare(spill, "INSERT INTO churn(key, value, payload) VALUES (?, ?, ?);", &error))
+    return 9;
+  const std::string payload(8192, 'x');
+  for (int i = 0; i < 150; ++i) {
+    spill.Reset();
+    if (!spill.BindText(1, "killed" + std::to_string(i)) || !spill.BindInt(2, i) ||
+        !spill.BindText(3, payload) || !spill.StepDone(&error)) return 10;
+  }
   std::ofstream out(marker, std::ios::binary);
-  out << "in transaction\n";
+  out << "files written\n";
   out.flush();
   out.close();
   std::this_thread::sleep_for(std::chrono::seconds(30));
@@ -86,7 +102,7 @@ int main(int argc, char** argv) {
     Check(ScalarInt(db, "PRAGMA synchronous;") == 2, "synchronous is FULL");
     Check(ScalarInt(db, "PRAGMA busy_timeout;") == 2000, "busy timeout is 2000 ms");
     Check(ScalarInt(db, "PRAGMA foreign_keys;") == 1, "foreign keys are on");
-    Check(db.Exec("CREATE TABLE churn(key TEXT PRIMARY KEY, value INTEGER);", &error),
+    Check(db.Exec("CREATE TABLE churn(key TEXT PRIMARY KEY, value INTEGER, payload TEXT);", &error),
           "create test table");
     Check(db.Begin(&error), "begin transaction");
     SqliteStatement insert;
@@ -121,11 +137,45 @@ int main(int argc, char** argv) {
           "later row is present");
     Check(db.Flush(&error), "flush succeeds");
     Check(db.IntegrityCheck(&error), "integrity check passes");
+    {
+      SqliteDb reader;
+      Check(reader.Open(db_path, true, &error), "open a second reader connection");
+      Check(reader.Exec("BEGIN;", &error), "reader begins a snapshot");
+      SqliteStatement held;
+      bool row = false;
+      Check(reader.Prepare(held, "SELECT COUNT(*) FROM churn;", &error) &&
+                held.Step(&row, &error) && row,
+            "reader holds a snapshot while a write commits");
+      Check(db.Begin(&error), "writer begins with the reader held");
+      SqliteStatement insert;
+      Check(db.Prepare(insert, "INSERT INTO churn(key, value) VALUES ('held', 6);", &error) &&
+                insert.StepDone(&error) && db.Commit(&error),
+            "writer commits while the reader holds its snapshot");
+      std::string warning, flush_error;
+      Check(db.Flush(&flush_error, &warning), "flush succeeds when checkpoint is refused by a reader");
+      Check(warning.find("checkpoint") != std::string::npos,
+            "a refused shutdown checkpoint is reported as a warning");
+      held.Finalize();
+      reader.Rollback();
+      std::string second_warning;
+      Check(db.Flush(&flush_error, &second_warning) && second_warning.empty(),
+            "checkpoint succeeds after the reader leaves");
+    }
   }
 
   // A child dies in the middle of a transaction. Reopen the same folder with
   // no cleanup: the uncommitted row is gone and the database is usable.
   const fs::path marker = root / "child.marker";
+  const fs::path wal_path = db_path.string() + "-wal";
+  bool wal_past_header = false;
+  auto check_wal = [&] {
+    std::error_code wal_ec;
+    if (fs::exists(wal_path, wal_ec) && fs::file_size(wal_path, wal_ec) > 32) {
+      wal_past_header = true;
+      return true;
+    }
+    return false;
+  };
   const char* exe = argv[0];
 #ifdef _WIN32
   char module[MAX_PATH];
@@ -143,6 +193,8 @@ int main(int argc, char** argv) {
   if (started) {
     for (int i = 0; i < 200 && !fs::exists(marker); ++i)
       std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    for (int i = 0; i < 100 && !check_wal(); ++i)
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
     TerminateProcess(process.hProcess, 1);
     WaitForSingleObject(process.hProcess, 5000);
     CloseHandle(process.hThread);
@@ -158,17 +210,22 @@ int main(int argc, char** argv) {
   if (started) {
     for (int i = 0; i < 200 && !fs::exists(marker); ++i)
       std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    for (int i = 0; i < 100 && !check_wal(); ++i)
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
     kill(child, SIGKILL);
     int status = 0;
     waitpid(child, &status, 0);
   }
 #endif
-  Check(started && fs::exists(marker), "child started its uncommitted transaction");
+  Check(started && fs::exists(marker), "child committed its baseline and started the spilled transaction");
+  Check(wal_past_header, "child transaction wrote WAL frames past the 32-byte header");
   {
     SqliteDb db;
     Check(db.Open(db_path, true, &error), "reopen after child was killed without cleanup");
     Check(db.IntegrityCheck(&error), "integrity check passes after child kill");
-    Check(ScalarInt(db, "SELECT COUNT(*) FROM churn WHERE key = 'killed';") == 0,
+    Check(ScalarInt(db, "SELECT COUNT(*) FROM churn WHERE key LIKE 'base%';") == 5,
+          "all five committed baseline rows survive the killed child");
+    Check(ScalarInt(db, "SELECT COUNT(*) FROM churn WHERE key LIKE 'killed%';") == 0,
           "uncommitted child row is not present");
     Check(db.Begin(&error), "begin transaction after recovery");
     SqliteStatement insert;
@@ -185,9 +242,14 @@ int main(int argc, char** argv) {
   {
     SqliteDb db;
     std::string corrupt_error;
-    Check(!db.Open(corrupt, true, &corrupt_error) && !corrupt_error.empty(),
+    Check(!db.Open(corrupt, true, &corrupt_error) &&
+              corrupt_error.find("integrity check") != std::string::npos,
           "corrupt database is refused by the start integrity check");
   }
+
+  Check(larecomp::online::Sha256Hex("abc", 3) ==
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "SHA-256 helper matches the known vector");
 
   fs::remove_all(root, ec);
   std::printf("sqlite store: %d failure(s)\n", g_failures);

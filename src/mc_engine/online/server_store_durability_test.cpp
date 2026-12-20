@@ -2,6 +2,8 @@
 // fixtures (primary and .bak-only), failed imports, restart and file lifecycle.
 // The local game client path is covered by larecomp_rmr_store_local_test.
 #include "rate_my_ride/rmr_store.h"
+#include "rate_my_ride/rmr_protocol.h"
+#include "leaderboards/lb_store.h"
 #include "sqlite_store.h"
 
 #include <chrono>
@@ -9,9 +11,22 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <csignal>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 using larecomp::online::SqliteDb;
@@ -109,8 +124,21 @@ uint64_t Owner(uint8_t token) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
+  if (argc == 4 && std::string(argv[1]) == "--rmr-child") {
+    rmr::Store store(argv[2]);
+    std::string error;
+    if (!store.Open(&error)) return 2;
+    rmr::TestPauseAfterStoreFiles() = argv[3];
+    rmr::Request upload;
+    upload.op = rmr::Op::kUpload;
+    upload.token[0] = 2;
+    upload.gamertag = "Child";
+    upload.files = {{9, 9, 9}};
+    upload.userdata = {1};
+    return store.Handle(upload).err == rmr::kOk ? 0 : 3;
+  }
   const fs::path root = fs::temp_directory_path() /
       ("larecomp_storage_test_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
   std::error_code ec;
@@ -210,21 +238,29 @@ int main() {
 
     // Failed writes roll back memory and SQLite; a later write succeeds.
     rmr::Request bad_upload = UploadRequest(4, "Rollback", {4, 4, 4});
+    const auto files_before_bad_upload = SnapshotFiles(fresh / "files");
+    std::string bad_log;
     larecomp::online::SqliteTestFailNextWrite();
-    Check(store.Handle(bad_upload).err == rmr::kUnknown && store.record_count() == 1 &&
+    const auto bad_upload_reply = store.Handle(bad_upload, &bad_log);
+    Check(bad_upload_reply.err == rmr::kUnknown && store.record_count() == 1 &&
               Scalar(fresh, "SELECT COUNT(*) FROM records;") == 1 &&
-              Scalar(fresh, "SELECT COUNT(*) FROM ride_files;") == 1,
+              Scalar(fresh, "SELECT COUNT(*) FROM ride_files;") == 1 &&
+              SnapshotFiles(fresh / "files") == files_before_bad_upload,
           "failed upload transaction rolls back memory, rows and files");
+    Check(bad_log.find("injected write failure") != std::string::npos,
+          "failed upload logs the storage error text");
     Check(store.Handle(bad_upload).err == rmr::kOk && store.record_count() == 2 &&
               Scalar(fresh, "SELECT COUNT(*) FROM records;") == 2,
           "later upload succeeds after a failed transaction");
 
     rmr::Request bad_overwrite = overwrite;
     bad_overwrite.files = {{6, 6, 6}};
+    const auto files_before_bad_overwrite = SnapshotFiles(fresh / "files");
     larecomp::online::SqliteTestFailNextWrite();
     Check(store.Handle(bad_overwrite).err == rmr::kUnknown &&
               ScalarBind(fresh, "SELECT num_ratings FROM records WHERE id = ?;", ride_id) == 0 &&
-              TextInt(fresh, "SELECT gamertag FROM records WHERE id = ?;", ride_id) == "Driver2",
+              TextInt(fresh, "SELECT gamertag FROM records WHERE id = ?;", ride_id) == "Driver2" &&
+              SnapshotFiles(fresh / "files") == files_before_bad_overwrite,
           "failed overwrite rolls back the row");
     rmr::Request download;
     download.op = rmr::Op::kDownload;
@@ -247,6 +283,19 @@ int main() {
     Check(store.Handle(bad_rate).err == rmr::kOk &&
               Scalar(fresh, "SELECT COUNT(*) FROM ratings;") == 1,
           "later rating succeeds after failed writes");
+    {
+      SqliteDb reader;
+      Check(reader.Open(fresh / "rmr.sqlite3", true, &error) && reader.Exec("BEGIN;", &error),
+            "reader holds a snapshot before shutdown flush");
+      SqliteStatement held;
+      bool row = false;
+      Check(reader.Prepare(held, "SELECT COUNT(*) FROM records;", &error) &&
+                held.Step(&row, &error) && row,
+            "reader snapshot query returns a row");
+      Check(store.SaveNow(), "SaveNow succeeds while a reader blocks the checkpoint");
+      held.Finalize();
+      reader.Rollback();
+    }
     Check(store.SaveNow(), "shutdown SaveNow succeeds");
   }
   {
@@ -326,7 +375,8 @@ int main() {
     rmr::Store reopened(imported);
     Check(reopened.Open(&error), "reopen imported server store");
     Check(fs::exists(imported / "files.orphan" / "5200FFFF.car") &&
-              !fs::exists(imported / "files" / "5200FFFF.car"),
+              !fs::exists(imported / "files" / "5200FFFF.car") &&
+              FileBytes(imported / "files.orphan" / "5200FFFF.car") == "orphan",
           "server startup moves an unreferenced active file to files.orphan");
   }
 
@@ -385,6 +435,312 @@ int main() {
     Check(!store.Open(&error), "unreadable sole primary refuses to open");
     Check(!fs::exists(failed_verify / "rmr.sqlite3"),
           "unreadable sole primary leaves no SQLite file");
+  }
+  {
+    const fs::path only_backup = root / "failed_backup_only";
+    fs::create_directories(only_backup / "files", ec);
+    std::ofstream(only_backup / "rmr.db.bak", std::ios::binary) << "damaged";
+    rmr::Store store(only_backup);
+    Check(!store.Open(&error) && error.find("rmr.db.bak") != std::string::npos &&
+              error.find("rmr.db (") == std::string::npos && error.find(") or ") == std::string::npos,
+          "failed .bak-only import names only the existing backed-up file");
+  }
+
+  // -- stale rmr.sqlite3 beside changed legacy data refuses to start --------
+  const fs::path changed_legacy = root / "changed_legacy";
+  fs::copy(FixtureDir() / "primary", changed_legacy, fs::copy_options::recursive, ec);
+  {
+    rmr::Store first(changed_legacy);
+    Check(first.Open(&error), "open unchanged legacy import before the stale check");
+  }
+  {
+    rmr::Store reopened(changed_legacy);
+    Check(reopened.Open(&error) && reopened.record_count() == 2,
+          "unchanged rmr.db beside rmr.sqlite3 opens");
+  }
+  {
+    std::ofstream(changed_legacy / "rmr.db", std::ios::app) << "changed";
+    rmr::Store stale(changed_legacy);
+    Check(!stale.Open(&error) && error.find("rmr.sqlite3") != std::string::npos &&
+              error.find("rmr.db") != std::string::npos &&
+              error.find("move rmr.sqlite3 aside") != std::string::npos &&
+              error.find("move rmr.db aside") != std::string::npos &&
+              error.find("import again") != std::string::npos &&
+              error.find("keep the SQLite data") != std::string::npos,
+          "changed rmr.db beside a stale rmr.sqlite3 refuses with both files and both ways out");
+  }
+  const fs::path backup_then_primary = root / "backup_then_primary";
+  fs::copy(FixtureDir() / "backup_only", backup_then_primary, fs::copy_options::recursive, ec);
+  {
+    rmr::Store first(backup_then_primary);
+    Check(first.Open(&error) && first.record_count() == 2, "import .bak-only before new primary appears");
+  }
+  {
+    std::ofstream(backup_then_primary / "rmr.db", std::ios::binary) << "new primary";
+    rmr::Store stale(backup_then_primary);
+    Check(!stale.Open(&error) && error.find("rmr.sqlite3") != std::string::npos &&
+              error.find("rmr.db") != std::string::npos,
+          "new rmr.db appearing after a .bak-only import refuses the stale database");
+  }
+
+  // -- creation failure, stale sidecars and a corrupted existing database ---
+  {
+    const fs::path create_fail = root / "create_fail";
+    fs::create_directories(create_fail, ec);
+    larecomp::online::SqliteTestFailNextWrite();
+    rmr::Store store(create_fail);
+    Check(!store.Open(&error) && error.find("injected write failure") != std::string::npos,
+          "fresh SQLite creation failure returns the write error");
+    bool residue = false;
+    for (const auto& entry : fs::directory_iterator(create_fail, ec))
+      if (entry.path().filename().string().rfind("rmr.sqlite3", 0) == 0) residue = true;
+    Check(!residue, "failed CreateSqliteFile leaves no rmr.sqlite3* file");
+  }
+  {
+    const fs::path sidecars = root / "stale_sidecars";
+    fs::copy(FixtureDir() / "primary", sidecars, fs::copy_options::recursive, ec);
+    fs::create_directory(sidecars / "rmr.sqlite3-wal", ec);
+    fs::create_directory(sidecars / "rmr.sqlite3-shm", ec);
+    rmr::Store store(sidecars);
+    Check(store.Open(&error) && store.record_count() == 2,
+          "import removes stale rmr.sqlite3-wal/-shm before the rename");
+    Check(!fs::is_directory(sidecars / "rmr.sqlite3-wal") &&
+              !fs::is_directory(sidecars / "rmr.sqlite3-shm"),
+          "stale sidecar directories are gone after the import rename");
+  }
+  {
+    const fs::path corrupt = root / "corrupt_sqlite";
+    fs::create_directories(corrupt / "files", ec);
+    std::ofstream(corrupt / "rmr.sqlite3", std::ios::binary) << "not a database";
+    rmr::Store store(corrupt);
+    Check(!store.Open(&error) && error.find("integrity check") != std::string::npos,
+          "corrupt existing rmr.sqlite3 refuses to start at the integrity check");
+  }
+  {
+    const fs::path verify_fail = root / "import_verify_fail";
+    fs::copy(FixtureDir() / "primary", verify_fail, fs::copy_options::recursive, ec);
+    rmr::TestCorruptImportVerify() = true;
+    rmr::Store store(verify_fail);
+    Check(!store.Open(&error) && error.find("import verification") != std::string::npos,
+          "field-by-field import verification rejects a changed record");
+    rmr::TestCorruptImportVerify() = false;
+    Check(!fs::exists(verify_fail / "rmr.sqlite3") &&
+              !fs::exists(verify_fail / "rmr.sqlite3.tmp") &&
+              !fs::exists(verify_fail / "rmr.sqlite3.tmp-wal"),
+          "failed field verification leaves no SQLite file");
+    rmr::Store retry(verify_fail);
+    Check(retry.Open(&error) && retry.record_count() == 2,
+          "a later import succeeds after field verification failed");
+  }
+
+  // -- a child dies after writing ride files and before the SQLite commit ---
+  {
+    const fs::path child_dir = root / "rmr_child";
+    fs::create_directories(child_dir, ec);
+    {
+      rmr::Store seed(child_dir);
+      Check(seed.Open(&error), "open store for the RMR child check");
+      const auto baseline = seed.Handle(UploadRequest(1, "Seed", {1, 2, 3}));
+      Check(baseline.err == rmr::kOk && baseline.records.size() == 1,
+            "seed a baseline ride before the RMR child");
+    }
+    const fs::path marker = root / "rmr_child.marker";
+    const char* exe = argv[0];
+#ifdef _WIN32
+    char module[MAX_PATH];
+    const DWORD got = GetModuleFileNameA(nullptr, module, MAX_PATH);
+    if (got > 0 && got < MAX_PATH) exe = module;
+    std::string command = "\"" + std::string(exe) + "\" --rmr-child \"" +
+                          child_dir.string() + "\" \"" + marker.string() + "\"";
+    std::vector<char> command_line(command.begin(), command.end());
+    command_line.push_back('\0');
+    STARTUPINFOA startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    const bool started = CreateProcessA(nullptr, command_line.data(), nullptr, nullptr, FALSE,
+                                        CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process) != 0;
+    if (started) {
+      for (int i = 0; i < 200 && !fs::exists(marker); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+      TerminateProcess(process.hProcess, 1);
+      WaitForSingleObject(process.hProcess, 5000);
+      CloseHandle(process.hThread);
+      CloseHandle(process.hProcess);
+    }
+#else
+    const pid_t child = fork();
+    const bool started = child >= 0;
+    if (child == 0) {
+      execl(exe, exe, "--rmr-child", child_dir.c_str(), marker.c_str(), static_cast<char*>(nullptr));
+      _exit(127);
+    }
+    if (started) {
+      for (int i = 0; i < 200 && !fs::exists(marker); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+      kill(child, SIGKILL);
+      int status = 0;
+      waitpid(child, &status, 0);
+    }
+#endif
+    Check(started && fs::exists(marker) && fs::exists(child_dir / "files" / "52000002.car"),
+          "RMR child wrote the ride file and stopped before the commit");
+    {
+      rmr::Store reopened(child_dir);
+      Check(reopened.Open(&error) && reopened.record_count() == 1,
+            "reopen after the RMR child keeps only the committed baseline ride");
+      Check(fs::exists(child_dir / "files.orphan" / "52000002.car") &&
+                !fs::exists(child_dir / "files" / "52000002.car") &&
+                FileBytes(child_dir / "files.orphan" / "52000002.car") ==
+                    std::string("\t\t\t"),
+            "the RMR child ride file is kept as an orphan with its bytes");
+      const auto later = reopened.Handle(UploadRequest(3, "Later", {4, 5, 6}));
+      Check(later.err == rmr::kOk && reopened.record_count() == 2,
+            "a later upload works after the killed RMR child");
+    }
+  }
+
+  // -- missing/empty legacy files keep every ride file; v1 bytes; tournament --
+  {
+    const fs::path dir = root / "missing_db";
+    fs::create_directories(dir / "files", ec);
+    std::ofstream(dir / "files" / "52000001.car", std::ios::binary) << "car bytes";
+    rmr::Store store(dir);
+    Check(store.Open(&error) && store.record_count() == 0,
+          "server starts without a missing legacy database");
+    Check(FileBytes(dir / "files" / "52000001.car") == "car bytes" &&
+              !fs::exists(dir / "files.orphan"),
+          "startup with a missing legacy database keeps every ride file untouched");
+  }
+  {
+    const fs::path dir = root / "empty_db";
+    fs::create_directories(dir / "files", ec);
+    static constexpr uint8_t empty_db[] = {
+        0x52, 0x4D, 0x52, 0x44, 0x01, 0, 0, 0, 0x01, 0, 0, 0, 0x01, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0};
+    {
+      std::ofstream db(dir / "rmr.db", std::ios::binary);
+      db.write(reinterpret_cast<const char*>(empty_db), sizeof(empty_db));
+    }
+    std::ofstream(dir / "files" / "52000002.car", std::ios::binary) << "car two";
+    rmr::Store store(dir);
+    Check(store.Open(&error) && store.record_count() == 0 &&
+              FileBytes(dir / "files" / "52000002.car") == "car two" &&
+              !fs::exists(dir / "files.orphan"),
+          "startup with an empty legacy database keeps every ride file untouched");
+  }
+  {
+    static constexpr uint8_t original[] = {
+      0x52,0x4d,0x52,0x44,0x01,0,0,0,0x02,0,0,0,0x02,0,0,0,0x01,0,0,0,
+      0x01,0,0,0x52,0x7b,0,0,0,0,0,0,0,0x03,0,0,0,0x6f,0x6c,0x64,
+      0x01,0,0,0,0x01,0,0,0x52,0,0,0,0,0,0,0,0,0x03,0,0,0,
+      0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0x01,0,0,0,
+      0x58,0x01,0x64,0,0,0,0,0,0,0,0xc8,0,0,0,0,0,0,0,0,0,0,0
+    };
+    const fs::path legacy = root / "legacy_v1";
+    fs::create_directories(legacy / "files", ec);
+    {
+      std::ofstream db(legacy / "rmr.db", std::ios::binary);
+      db.write(reinterpret_cast<const char*>(original), sizeof(original));
+      std::ofstream(legacy / "files" / "52000001.car", std::ios::binary) << "car";
+    }
+    rmr::Store store(legacy);
+    rmr::Request read;
+    read.op = rmr::Op::kByOwner;
+    read.owner = 123;
+    read.count = 1;
+    const bool opened = store.Open(&error);
+    const auto state = store.Handle(read);
+    Check(opened && state.records.size() == 1 && state.records[0].gamertag == "old" &&
+              state.records[0].userdata == std::vector<uint8_t>({'X'}) &&
+              FileBytes(legacy / "files" / "52000001.car") == "car",
+          "server imports a hand-written version 1 ride database");
+  }
+  {
+    const fs::path zero = root / "zero_rater_entry";
+    fs::create_directories(zero / "files", ec);
+    {
+      rmr::Writer w;
+      w.U32(0x44524D52); w.U32(1); w.U32(3); w.U32(3); w.U32(2);
+      rmr::Record r1;
+      r1.id = rmr::kIdTag | 1; r1.owner = 1; r1.gamertag = "Zero"; r1.created = 1; r1.updated = 1;
+      rmr::WriteRecord(w, r1);
+      rmr::Record r2;
+      r2.id = rmr::kIdTag | 2; r2.owner = 2; r2.gamertag = "One";
+      r2.num_ratings = 1; r2.average = 8.0f; r2.created = 1; r2.updated = 1;
+      rmr::WriteRecord(w, r2);
+      w.U32(2);
+      w.U32(r1.id); w.U32(0);
+      w.U32(r2.id); w.U32(1); w.U64(99); w.U8(8);
+      std::ofstream db(zero / "rmr.db", std::ios::binary);
+      db.write(reinterpret_cast<const char*>(w.buffer().data()),
+               static_cast<std::streamsize>(w.buffer().size()));
+    }
+    rmr::Store store(zero);
+    Check(store.Open(&error) && store.record_count() == 2,
+          "import accepts a zero-rater entry and reloads every rating");
+  }
+  {
+    const fs::path dir = root / "tournament_startup";
+    fs::create_directories(dir, ec);
+    std::ofstream(dir / "tournament_weeks.txt") << "damaged\n";
+    std::ofstream(dir / "tournament_weeks.txt.bak") << "7 20 1 2 0 0 0 2\n";
+    rmr::Store store(dir);
+    Check(store.Open(&error), "server ride startup restores damaged tournament data");
+    std::ifstream restored(dir / "tournament_weeks.txt");
+    std::string line;
+    std::getline(restored, line);
+    Check(line == "7 20 1 2 0 0 0 2", "server ride startup restored the tournament backup");
+    std::ofstream(dir / "tournament_weeks.txt") << "damaged\n";
+    std::ofstream(dir / "tournament_weeks.txt.bak") << "damaged too\n";
+    rmr::Store damaged(dir);
+    Check(damaged.Open(&error), "server ride startup keeps an unreadable tournament file unchanged");
+    std::ifstream unreadable(dir / "tournament_weeks.txt");
+    std::getline(unreadable, line);
+    Check(line == "damaged", "server ride startup does not overwrite two damaged tournament copies");
+  }
+  {
+    const fs::path boards_dir = root / "boards";
+    lb::Store store(boards_dir);
+    Check(store.Open(&error), "open leaderboard store");
+    lb::Request write;
+    write.op = lb::Op::kWrite;
+    write.view = 1;
+    write.columns = {{lb::kAttrRating, lb::kTypeInt64, lb::kAggLast, 5}};
+    Check(store.Handle(write).err == lb::kOk, "write first leaderboard value");
+    write.columns[0].bits = 6;
+    Check(store.Handle(write).err == lb::kOk, "write second leaderboard value");
+    const auto tmp = boards_dir / "leaderboards.db.tmp";
+    fs::create_directory(tmp, ec);
+    write.columns[0].bits = 7;
+    Check(store.Handle(write).err != lb::kOk, "failed leaderboard write reports failure");
+    lb::Request read;
+    read.op = lb::Op::kByRank;
+    read.view = 1;
+    read.count = 1;
+    auto state = store.Handle(read);
+    Check(state.rows.size() == 1 && state.rows[0].rating == 6, "failed leaderboard write rolls back");
+    Check(store.DropWrittenBefore(1, (std::numeric_limits<int64_t>::max)()) == 0 &&
+              store.Handle(read).rows.size() == 1,
+          "failed leaderboard cleanup rolls back");
+    fs::remove(tmp, ec);
+  }
+  {
+    const fs::path boards_dir = root / "boards";
+    std::ofstream(boards_dir / "leaderboards.db", std::ios::trunc) << "damaged";
+    lb::Store recovered(boards_dir);
+    lb::Request read;
+    read.op = lb::Op::kByRank;
+    read.view = 1;
+    read.count = 1;
+    const bool opened = recovered.Open(&error);
+    const auto state = recovered.Handle(read);
+    Check(opened && state.rows.size() == 1 && state.rows[0].rating == 5,
+          "leaderboard restores its previous good backup");
+    std::ofstream(boards_dir / "leaderboards.db", std::ios::trunc) << "damaged";
+    std::ofstream(boards_dir / "leaderboards.db.bak", std::ios::trunc) << "damaged";
+    lb::Store damaged(boards_dir);
+    Check(!damaged.Open(&error) && error.find("leaderboards.db.bak") != std::string::npos,
+          "leaderboard refuses two damaged copies and names the backup");
   }
 
   fs::remove_all(root, ec);

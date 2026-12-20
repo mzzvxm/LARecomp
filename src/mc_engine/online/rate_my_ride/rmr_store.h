@@ -3,7 +3,9 @@
 // Rate My Ride database: the records, who rated what, and the uploaded files.
 //
 // One directory holds everything:
-//   rmr.db           records + ratings, rewritten atomically on every change
+//   rmr.sqlite3      server records, ratings and counters (SQLite, WAL)
+//   rmr.db           local-mode records + ratings, rewritten atomically (and
+//                    the legacy file imported on a server's first start)
 //   files/<id>.car   serialized CarConfig the game downloads to show a ride
 //   files/<id>.jpg   the two snapshots taken at upload (kept for a future site)
 //
@@ -41,6 +43,19 @@ class SqliteDb;
 }
 
 namespace rmr {
+
+#ifdef LARECOMP_SQLITE_TEST
+// Test-only: when non-empty, Upload writes this marker after the ride files
+// are on disk and pauses before the database commit.
+inline std::string& TestPauseAfterStoreFiles() {
+  static std::string marker;
+  return marker;
+}
+inline bool& TestCorruptImportVerify() {
+  static bool enabled = false;
+  return enabled;
+}
+#endif
 
 class Store {
  public:
@@ -87,11 +102,16 @@ class Store {
   bool SaveRating(const Record& r, uint64_t rater, uint8_t value);
   bool SaveUserData(const Record& r);
   bool OpenSqlite(std::string* error, bool* imported);
-  bool ImportLegacy(const std::filesystem::path& source, std::string* error);
+  bool ImportLegacy(const std::filesystem::path& source,
+                    const std::map<std::string, std::string>& legacy_meta,
+                    std::string* error);
   bool CreateSqliteFile(const std::filesystem::path& path, const std::vector<Record>& records,
                         const std::map<uint32_t, Ratings>& ratings, uint32_t next_record,
-                        uint32_t next_file, std::string* error);
+                        uint32_t next_file,
+                        const std::map<std::string, std::string>& legacy_meta,
+                        std::string* error);
   bool LoadSqlite(std::string* error);
+  bool CheckLegacyUnchanged(std::string* error);
 
   Response Upload(const Request& req, uint64_t requester, std::string& log);
   Response Overwrite(const Request& req, uint64_t requester, Record& r, std::string& log);
@@ -105,6 +125,7 @@ class Store {
   std::mt19937_64 rng_;
   tournament::Awards awards_;
   larecomp::online::SqliteDb* db_ = nullptr;
+  std::string save_error_;
 };
 
 }  // namespace rmr
