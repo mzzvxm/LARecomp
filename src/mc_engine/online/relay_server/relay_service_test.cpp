@@ -315,6 +315,44 @@ struct ServicePeer {
            static_cast<int>(sizeof(out));
   }
 
+  bool SendUnicast(uint32_t dest_vip, uint16_t src_port, uint32_t token) {
+    uint8_t out[sizeof(RelayMsg) + 4];
+    auto* rm = reinterpret_cast<RelayMsg*>(out);
+    rm->hdr.magic = kMagic;
+    rm->hdr.version = kProtocolVersion;
+    rm->hdr.type = static_cast<uint8_t>(MsgType::kRelay);
+    rm->addr = dest_vip;
+    rm->src_port = src_port;
+    rm->inner_len = 4;
+    std::memcpy(out + sizeof(RelayMsg), &token, sizeof(token));
+    return sendto(sock, reinterpret_cast<const char*>(out), static_cast<int>(sizeof(out)), 0,
+                  reinterpret_cast<const sockaddr*>(&relay), sizeof(relay)) ==
+           static_cast<int>(sizeof(out));
+  }
+
+  void SetNonblocking() { http::Nonblocking(sock); }
+
+  int DrainDeliveries(uint32_t from_vip, uint16_t src_port) {
+    int count = 0;
+    for (;;) {
+      uint8_t buf[2048];
+      sockaddr_in from{};
+      socklen_t fl = sizeof(from);
+      const int n = static_cast<int>(recvfrom(sock, reinterpret_cast<char*>(buf), sizeof(buf), 0,
+                                              reinterpret_cast<sockaddr*>(&from), &fl));
+      if (n < 0) break;
+      if (n < static_cast<int>(sizeof(MsgHeader))) continue;
+      const auto* h = reinterpret_cast<const MsgHeader*>(buf);
+      if (h->magic != kMagic || h->version != kProtocolVersion) continue;
+      if (h->type == static_cast<uint8_t>(MsgType::kRelayDeliver) &&
+          n >= static_cast<int>(sizeof(RelayMsg))) {
+        const auto* rm = reinterpret_cast<const RelayMsg*>(buf);
+        if (rm->addr == from_vip && rm->src_port == src_port) ++count;
+      }
+    }
+    return count;
+  }
+
   void Unregister() {
     RegisterMsg m{};
     m.hdr.magic = kMagic;
@@ -627,6 +665,42 @@ int main() {
   check_details("Check Off", false, "final test config settles");
 #ifdef LARECOMP_RELAY_TESTING
   {
+    ServicePeer a, b, c;
+    check(a.Register(0x9300000000000001ull, port, "RoomA") &&
+              b.Register(0x9300000000000002ull, port, "RoomB") &&
+              c.Register(0x9300000000000003ull, port, "RoomC"),
+          "three peers register for the in-room broadcast test");
+    a.SetNonblocking();
+    b.SetNonblocking();
+    c.SetNonblocking();
+    auto wait_delivery = [&](ServicePeer& from, ServicePeer& to, uint32_t token) {
+      if (!from.SendUnicast(to.vip, 1002, token)) return false;
+      for (int i = 0; i < 200; ++i) {
+        if (to.DrainDeliveries(from.vip, 1002) >= 1) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
+      return false;
+    };
+    check(wait_delivery(a, b, 1) && wait_delivery(b, a, 2) && wait_delivery(b, c, 3) &&
+              wait_delivery(c, b, 4),
+          "two-way unicasts merge the three peers into one room");
+    g_test_bcast_scans.store(0);
+    check(a.SendBroadcast(1002, 99), "room sender broadcasts with one token left");
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    check(g_test_bcast_scans.load() >= 3, "failed remaining charge scanned the room");
+    check(b.DrainDeliveries(a.vip, 1002) == 0 && c.DrainDeliveries(a.vip, 1002) == 0,
+          "room broadcast whose remaining charge fails is not delivered");
+    const uint64_t scans_after_fail = g_test_bcast_scans.load();
+    check(a.SendBroadcast(1002, 100), "room sender broadcasts again with negative budget");
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    check(g_test_bcast_scans.load() == scans_after_fail,
+          "failed remaining charge debt blocks the next broadcast scan");
+    a.Unregister();
+    b.Unregister();
+    c.Unregister();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  {
     constexpr int kSpectators = 500;
     std::vector<std::unique_ptr<ServicePeer>> peers;
     bool ok = true;
@@ -670,6 +744,27 @@ int main() {
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
   }
 #endif
+
+  // SaveName waits for a changed server.toml to settle before writing.
+  g_identity_reload_ms.store(100000000);
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  {
+    std::error_code ec;
+    fs::remove(data_dir / "relay_name.txt", ec);
+  }
+  WriteFile(data_dir / "server.toml", "identity_master_key = \"\"\ndescription = \"After name\"\n");
+  check(!SaveName("Renamed"), "SaveName refuses a changed config before it settles");
+  check(!fs::exists(data_dir / "relay_name.txt"),
+        "refused SaveName leaves relay_name.txt unwritten");
+  check(LoadIdentity(false), "changed config settles on the second poll");
+  check(SaveName("Renamed"), "SaveName accepts after the changed config settles");
+  {
+    std::ifstream in(data_dir / "relay_name.txt");
+    std::string line;
+    std::getline(in, line);
+    check(line == "Renamed" && g_server_name == "Renamed" && g_ident.description == "After name",
+          "SaveName writes the name after the config settles");
+  }
 
   // SIGTERM with a slow HTTP client (connected, sends nothing) and a client
   // that stops reading a mod download: state is saved first and stop is bounded.
@@ -743,6 +838,8 @@ int main() {
 #endif
   check(stop_elapsed < std::chrono::seconds(5), "stop with slow HTTP clients is bounded");
   check(g_downloads.load() == 0, "stuck mod download ends on stop");
+  check(g_http_stopped.load() && g_announce_stopped.load(),
+        "HTTP and announce helpers stop despite the slow clients");
   if (idle_client != INVALID_SOCKET) LARECOMP_CLOSESOCK(idle_client);
   if (slow_client != INVALID_SOCKET) LARECOMP_CLOSESOCK(slow_client);
   bool state_saved = false;

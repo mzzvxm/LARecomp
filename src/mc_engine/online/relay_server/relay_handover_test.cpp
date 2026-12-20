@@ -834,7 +834,7 @@ int main(int argc, char** argv) {
                       "vip_range = \"10.25.0.2 10.25.255.254\"\n"
                       "max_peers_per_ip = 200\n"
                       "limit_discovery_pps = 50\n"
-                      "limit_peer_pps = 60\n"
+                      "limit_peer_pps = 30\n"
                       "drain_max_sec = 30\n");
     HandoverChild child_g;
     check(port_g && child_g.Start(exe, port_g, dir_g, "g"), "start relay g");
@@ -1003,6 +1003,7 @@ int main(int argc, char** argv) {
           "idle HTTP client connects to slow-client relay");
     socket_t slow = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     int rcvbuf_size = 4096;
+    bool download_started = false;
     if (slow != INVALID_SOCKET) {
       setsockopt(slow, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&rcvbuf_size),
                  sizeof(rcvbuf_size));
@@ -1010,11 +1011,17 @@ int main(int argc, char** argv) {
         const std::string req =
             "GET /mods/file/bigmod/big.bin HTTP/1.1\r\nHost: localhost\r\n\r\n";
         send(slow, req.data(), static_cast<int>(req.size()), 0);
+        if (http::Ready(slow, false, http::Clock::now() + std::chrono::seconds(2))) {
+          char head[128];
+          const int n = recv(slow, head, sizeof(head), 0);
+          download_started = n > 0 && std::string(head, static_cast<size_t>(n)).rfind("HTTP/1.1 200", 0) == 0;
+        }
       } else {
         LARECOMP_CLOSESOCK(slow);
         slow = INVALID_SOCKET;
       }
     }
+    check(download_started, "slow mod download has started and the client stops reading");
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
     std::error_code ec;
     fs::remove(dir_s / "relay_state.txt", ec);
@@ -1029,8 +1036,15 @@ int main(int argc, char** argv) {
     if (s_code != 0) HandoverDumpLog(child_s);
     check(drain.find(" 200 ") != std::string::npos && s_code == 0,
           "normal stop with slow HTTP clients exits 0");
-    check(stop_ms < 5000, "normal stop with slow HTTP clients is bounded");
+    check(stop_ms < 2000, "normal stop with slow HTTP clients is bounded");
     check(fs::exists(dir_s / "relay_state.txt"), "slow-client stop saves relay_state.txt");
+    {
+      std::ifstream log_in(child_s.log_path, std::ios::binary);
+      const std::string child_log((std::istreambuf_iterator<char>(log_in)),
+                                  std::istreambuf_iterator<char>());
+      check(child_log.find("shutdown deadline") == std::string::npos,
+            "slow-client stop does not hit the shutdown deadline");
+    }
     if (idle != INVALID_SOCKET) LARECOMP_CLOSESOCK(idle);
     if (slow != INVALID_SOCKET) LARECOMP_CLOSESOCK(slow);
     child_s.Kill();
