@@ -12,6 +12,7 @@
 //
 
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <mutex>
 #include <string>
@@ -26,6 +27,12 @@ struct RegistryConfig {
     int64_t transfer_hold_sec = 7 * 24 * 3600;    // recovery code -> new key, cancelable
     int64_t expire_sec = 90 * 24 * 3600;          // unused this long = free again
     bool log_full_addresses = false;
+    // Abuse limits; larger defaults for players behind one carrier address.
+    int requests_per_ip_per_minute = 120;
+    int recover_per_ip_per_hour = 20;
+    int recover_per_nick_per_hour = 5;
+    int registrations_per_ip_per_day = 10;
+    int registrations_per_day = 1000;             // global daily cap; 0 = no global cap
 };
 
 class Registry {
@@ -35,6 +42,7 @@ public:
 
     const uint8_t (&public_key() const)[32] { return keys_.pub; }
     size_t size() const;
+    bool SaveNow() const;
 
     // One POST to kMasterPath: `body` is the request text, `peer_ip` the
     // caller's address (rate limits). Returns the response text.
@@ -49,6 +57,8 @@ public:
                             const std::string& key, int64_t window_sec, int max, int64_t now);
 
  private:
+    enum class DbRead { kOk, kInvalid, kReadError };
+
     struct Record {
         std::string display;  // as last claimed
         uint8_t pub[32] = {};
@@ -64,6 +74,11 @@ public:
     std::string Recover(const std::map<std::string, std::string>& f, int64_t now,
                         const std::string& peer_ip);
     std::string Cancel(const std::map<std::string, std::string>& f, int64_t now);
+
+    static bool ParseDbText(const std::string& text, std::map<std::string, Record>* records,
+                            std::string* why);
+    static DbRead ReadDbFile(const std::filesystem::path& path, std::string* bytes,
+                             std::map<std::string, Record>* records, std::string* why);
 
     // Signature, clock and replay checks shared by every op. On failure
     // returns the response to send; empty = the request is genuine.
@@ -84,6 +99,8 @@ public:
     std::unordered_map<std::string, std::pair<int64_t, int>> recover_ip_rate_;
     std::unordered_map<std::string, std::pair<int64_t, int>> recover_nick_rate_;
     std::unordered_map<std::string, std::pair<int64_t, int>> register_ip_rate_;
+    std::unordered_map<std::string, std::pair<int64_t, int>> register_day_rate_;
+    int64_t global_cap_logged_window_ = 0;
 };
 
 }  // namespace larecomp::identity

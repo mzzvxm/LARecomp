@@ -2354,11 +2354,53 @@ else()
         src/mc_engine/online/rate_my_ride/rmr_protocol.cpp
         thirdparty/monocypher/monocypher.c
     )
+    # Host test of the master server contract: --data-dir, /status, SIGTERM
+    # and systemd socket activation on loopback only.
+    add_executable(larecomp_master_server_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/master_server/master_server_test.cpp
+        src/mc_engine/online/master_server/identity_registry.cpp
+        src/mc_engine/online/rate_my_ride/rmr_net.cpp
+        src/mc_engine/online/rate_my_ride/rmr_protocol.cpp
+        thirdparty/monocypher/monocypher.c
+    )
+    if(WIN32)
+        target_compile_definitions(larecomp_master_server_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+        target_link_libraries(larecomp_master_server_test PRIVATE ws2_32)
+    elseif(Threads_FOUND)
+        target_link_libraries(larecomp_master_server_test PRIVATE Threads::Threads)
+    endif()
+    # Host test of the Rate My Ride server contract: --data-dir, /status,
+    # SIGTERM and systemd socket activation on loopback only.
+    add_executable(larecomp_rmr_server_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/rate_my_ride/rmr_server_test.cpp
+        src/mc_engine/online/rate_my_ride/rmr_protocol.cpp
+        src/mc_engine/online/rate_my_ride/rmr_store.cpp
+        src/mc_engine/online/tournament_schedule.cpp
+        src/mc_engine/online/tournament_awards.cpp
+        src/mc_engine/online/rate_my_ride/rmr_net.cpp
+        src/mc_engine/online/leaderboards/lb_protocol.cpp
+        src/mc_engine/online/leaderboards/lb_store.cpp
+    )
+    if(WIN32)
+        target_compile_definitions(larecomp_rmr_server_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+        target_link_libraries(larecomp_rmr_server_test PRIVATE ws2_32)
+    elseif(Threads_FOUND)
+        target_link_libraries(larecomp_rmr_server_test PRIVATE Threads::Threads)
+    endif()
     add_executable(larecomp_identity_registry_limits_test EXCLUDE_FROM_ALL
         src/mc_engine/online/master_server/identity_registry_limits_test.cpp
         src/mc_engine/online/master_server/identity_registry.cpp
         thirdparty/monocypher/monocypher.c
     )
+    add_executable(larecomp_identity_registry_startup_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/master_server/identity_registry_startup_test.cpp
+        src/mc_engine/online/master_server/identity_registry.cpp
+        thirdparty/monocypher/monocypher.c
+    )
+    if(WIN32)
+        target_compile_definitions(larecomp_identity_registry_startup_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+        target_link_libraries(larecomp_identity_registry_startup_test PRIVATE ws2_32)
+    endif()
     if(WIN32)
         target_compile_definitions(larecomp_identity_registry_limits_test PRIVATE _CRT_SECURE_NO_WARNINGS)
         target_link_libraries(larecomp_identity_registry_limits_test PRIVATE ws2_32)
@@ -2368,6 +2410,19 @@ else()
         target_compile_definitions(larecomp_master_server PRIVATE _CRT_SECURE_NO_WARNINGS)
         target_link_libraries(larecomp_master_server PRIVATE ws2_32)
     endif()
+    set(LARECOMP_SERVER_VERSION "unknown" CACHE STRING
+        "Version string compiled into the standalone servers (for example the git commit)")
+    set(LARECOMP_TEST_SERVER_VERSION "${LARECOMP_SERVER_VERSION}" CACHE STRING
+        "Version string the server host tests expect in /status")
+    foreach(_larecomp_server larecomp_relay_server larecomp_master_server larecomp_rmr_server)
+        target_compile_definitions(${_larecomp_server} PRIVATE
+            LARECOMP_SERVER_VERSION="${LARECOMP_SERVER_VERSION}")
+    endforeach()
+    foreach(_larecomp_server_test larecomp_master_server_test larecomp_rmr_server_test)
+        target_compile_definitions(${_larecomp_server_test} PRIVATE
+            LARECOMP_SERVER_VERSION="${LARECOMP_SERVER_VERSION}"
+            LARECOMP_TEST_SERVER_VERSION="${LARECOMP_TEST_SERVER_VERSION}")
+    endforeach()
     # The --bind <ip> option of the three servers above (src/mc_engine/online/bind_address.h; also LARECOMP_BIND) has a check
     # that needs no game, no SDK and no real server, on loopback only (127.0.0.1 and 127.0.0.2; it never opens a socket on
     # every interface): cmake --build <dir> --target larecomp_bind_address_test, then run it (exit 0 = passed).
