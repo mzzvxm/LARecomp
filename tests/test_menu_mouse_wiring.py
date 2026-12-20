@@ -27,14 +27,18 @@ def main(argv=None):
     parser.add_argument('--msvc', action='store_true')
     args = parser.parse_args(argv)
     source = args.source.read_text(encoding='utf-8')
+    photo_source = (args.source.parent.parent / 'hooks' / 'photo_album.cpp').read_text(encoding='utf-8')
+    spin_state = between(photo_source, 'bool GarageSpinInFront(', '\n}\n') + '\n}\n'
     keyboard = (args.source.parent.parent / 'keyboard_native.cpp').read_text(encoding='utf-8')
     feed = between(keyboard, 'void Hook_KeyboardFeed() {', '\n}\n')
     overlay = next(line for line in feed.splitlines() if line.strip().startswith('const bool overlay ='))
     camera_feed = between(feed, '    const bool camera_buttons =', '    lat::OnPoll(keys);')
     context = between(source, 'uint64_t MenuGestureContext() {', '\n}\n') + '\n}\n'
+    continue_garage = between(source, 'void ContinueGarageDrag(', '\n}\n') + '\n}\n'
     photo_wheel = between(source, 'void ProcessPhotoWheel(', '\n}\n') + '\n}\n'
     photo_gate = between(source, 'bool PhotoZoomEnabled(', '\n}\n') + '\n}\n'
     capture_focus = between(source, 'bool MenuMouseCaptureFocus(bool focused) {', '\n}\n') + '\n}\n'
+    garage_camera = 'namespace larecomp {\n' + between(source, 'bool MenuMouseGarageCamera() {', '\n}\n') + '\n}\n}\n'
     photo_output = between(source, 'int MenuMousePhotoZoom(const uint8_t* base) {', '\n}\n') + '\n}\n'
     hint = between(source, 'uint64_t MenuSelectionHint() {', '\n}\n') + '\n}\n'
     button_of = between(source, 'mm::Button ButtonOfEvent(', '\n}\n') + '\n}\n'
@@ -70,6 +74,7 @@ def main(argv=None):
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <string_view>
 #include "mc_engine/input/menu_mouse_core.h"
 #include "mc_engine/input/mouse_look_core.h"
 #include "mc_engine/input/kbm_input.h"
@@ -91,6 +96,18 @@ std::string g_ui_movie_name;
 namespace larecomp::settings { struct BoolSetting { bool value = true; bool Get() { return value; } } mouse_menu_drag, input_test_camera_focus{false}; }
 static bool menu_up = true;
 static bool phone_up = false, map_up = false, snapshot_up = true;
+static bool garage_spin = false;
+static bool spin_nav = true, spin_modal = false, spin_found = true;
+constexpr uint32_t kNavLayerCount = 8, kStateFlags = 16, kStateActive = 0x80;
+uint32_t Navigator(const uint8_t*) { return spin_nav ? 100 : 0; }
+uint32_t R32(const uint8_t*, uint32_t addr) {
+    if (addr == 100 + kNavLayerCount) return spin_modal ? 1 : 0;
+    if (addr == 200 + kStateFlags) return garage_spin ? kStateActive : 0;
+    return 0;
+}
+uint32_t FindState(const uint8_t*, uint32_t machine, std::string_view name) {
+    return spin_found && machine == 104 && name == "GarageSpinMode" ? 200 : 0;
+}
 static uint32_t top = 0, list = 300, ui_menu = 400, list_seq = 1, ui_seq = 2;
 static uint64_t captured_context = 0;
 static bool captured_changed = false;
@@ -125,6 +142,8 @@ mm::ButtonGestures g_gestures;
 mm::PhotoWheelZoom g_photo_wheel;
 std::atomic<int> g_photo_zoom{0};
 std::atomic<bool> g_photo_context{false};
+std::atomic<bool> g_garage_camera{false};
+std::atomic<uint64_t> g_garage_menu_context{0};
 uint64_t Pack(int32_t x, int32_t y) { return (uint64_t(uint32_t(x)) << 32) | uint32_t(y); }
 uint64_t NowMs() { return 1; }
 using mm::kScrollPerDetent;
@@ -265,8 +284,41 @@ int main() {
     check(MenuGestureContext() == 0, "road does not retain photo gesture context");
     snapshot_up = false;
     check(!PhotoZoomEnabled(&dummy, true, false, true), "road does not zoom the photo camera");
+    garage_spin = false;
+    movie = "GARAGEMOVIE"; menu_up = true;
+    MenuMouseTick(&dummy);
+    check(!g_garage_camera, "garage menus retain the menu wheel");
+    auto menu_context = MenuGestureContext();
+    g_gestures.Down(mm::Button::Left, 10, 10, menu_context);
+    g_gestures.Move(20, 10, menu_context);
+    movie = ""; menu_up = false;
+    garage_spin = true;
+    check(GarageSpinInFront(&dummy), "active spin state identifies the garage car view");
+    spin_modal = true; check(!GarageSpinInFront(&dummy), "a modal covers the garage camera"); spin_modal = false;
+    spin_nav = false; check(!GarageSpinInFront(&dummy), "missing navigator has no garage camera"); spin_nav = true;
+    spin_found = false; check(!GarageSpinInFront(&dummy), "missing spin state has no garage camera"); spin_found = true;
+    MenuMouseTick(&dummy);
+    check(g_garage_camera, "garage car view is published from the game state");
+    rex::InputEvent transition{rex::InputEvent::Type::kMotion}; transition.x = 30; transition.y = 10;
+    OnInput(transition);
+    check(g_gestures.Dragging(), "the garage drag survives the car view transition");
+    transition.type = rex::InputEvent::Type::kButtonUp; transition.button = rex::MouseButton::kLeft;
+    OnInput(transition);
+    check(g_gestures.Consume(MenuGestureContext()).events.empty(), "the carried drag does not click");
+    check(MenuGestureContext() != 0, "garage car view retains a drag context without a movie");
+    check(PhotoZoomEnabled(&dummy, true, false, true), "garage car view routes wheel to camera zoom");
+    wheel_events.events.push_back({mm::Button::Wheel, 0, 0, 120});
+    ProcessPhotoWheel(wheel_events, 1100, true);
+    check(MenuMousePhotoZoom(&dummy) != 0, "garage car view sends trigger zoom to the pad");
+    larecomp::settings::input_test_camera_focus.value = true;
+    check(MenuMouseCaptureFocus(false), "garage car view is available to an unfocused capture");
+    larecomp::settings::input_test_camera_focus.value = false;
     larecomp::kbm::KeyLatch buttons; buttons.Down(1, false); buttons.Down(2, false);
     const auto physical = buttons.Poll();
+    check(!TestCameraFeed(physical).Test(1) && !TestCameraFeed(physical).Test(2), "garage car view reserves camera buttons");
+    garage_spin = false;
+    MenuMouseTick(&dummy);
+    check(!g_garage_camera, "leaving the garage clears the car view");
     check(TestCameraFeed(physical).Test(1) && TestCameraFeed(physical).Test(2), "road keeps mouse bindings");
     g_menu_state = mcla::gpu::gbuffer::MenuState::kPhoto;
     check(!TestCameraFeed(physical).Test(1) && !TestCameraFeed(physical).Test(2), "photo drag does not fire remapped buttons");
@@ -423,7 +475,7 @@ int main() {
     args.out.mkdir(parents=True, exist_ok=True)
     test = args.out / 'menu_mouse_wiring.cpp'
     exe = args.out / 'menu_mouse_wiring.exe'
-    test.write_text(harness + photo_wheel + photo_gate + capture_focus + photo_output + context + hint + button_of + on_input + publish + publish_seam + reader + reset + guard_seam + add + take + tick + menu_tick + tick_seams + dispatch_seam + feed_test + photo_tick + camera_feed_test + checks, encoding='utf-8', newline='\n')
+    test.write_text(harness + spin_state + photo_wheel + photo_gate + garage_camera + capture_focus + photo_output + context + continue_garage + hint + button_of + on_input + publish + publish_seam + reader + reset + guard_seam + add + take + tick + menu_tick + tick_seams + dispatch_seam + feed_test + photo_tick + camera_feed_test + checks, encoding='utf-8', newline='\n')
     if args.compiler.name.lower() in ('cl.exe', 'clang-cl.exe'):
         command = [str(args.compiler), '/nologo', '/std:c++20', '/EHsc', '/I' + str(args.include), str(test), '/Fe:' + str(exe)]
     else:

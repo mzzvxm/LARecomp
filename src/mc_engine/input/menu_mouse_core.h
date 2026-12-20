@@ -772,6 +772,12 @@ enum class Button : uint8_t { Left, Right, Back, Wheel, Other };
 
 enum class GestureEnd : uint8_t { None, Click, Drag };
 
+// The garage car view has no movie; keep ordinary garage menus, dialogs,
+// photo mode and the road on their own input paths.
+inline bool GarageCameraView(bool entered, bool spin, bool menu, bool photo, bool phone, bool map) {
+    return entered && spin && !menu && !photo && !phone && !map;
+}
+
 struct MenuIdentity { uint32_t object; bool list; };
 struct MenuCandidates { MenuIdentity items[2]{}; int count = 0; bool excluded_ui = false; };
 
@@ -878,6 +884,12 @@ public:
     }
     bool Dragging() const { return state_[0].drag || state_[1].drag; }
     bool Holding() const { return state_[0].down || state_[1].down; }
+    // A garage drag can open the game's car view mid-gesture. Only a drag
+    // may cross that transition: an ordinary click stays with its menu.
+    void ContinueDrag(uint64_t from, uint64_t to) {
+        if (!from || !to) return;
+        for (auto& s : state_) if (s.down && s.drag && s.context == from) s.context = to;
+    }
     void Cancel() { state_[0] = State{}; state_[1] = State{}; clicks_.clear(); }
 
 private:

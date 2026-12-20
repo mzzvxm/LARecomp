@@ -273,6 +273,14 @@ bool PhotoSnapShotInFront(const uint8_t* base) {
     return state && (R32(base, state + kStateFlags) & kStateActive);
 }
 
+// The garage's free car view uses its own UI state and no menu movie.
+bool GarageSpinInFront(const uint8_t* base) {
+    const uint32_t nav = Navigator(base);
+    if (!nav || R32(base, nav + kNavLayerCount)) return false;
+    const uint32_t state = FindState(base, nav + 4, "GarageSpinMode");
+    return state && (R32(base, state + kStateFlags) & kStateActive);
+}
+
 bool PhotoCaptureInProgress(const uint8_t* base) {
     const uint32_t state = g_album_ui_state.load(std::memory_order_relaxed);
     if (!state) return false;
