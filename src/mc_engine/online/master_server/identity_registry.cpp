@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cerrno>
+#include <charconv>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -19,12 +20,7 @@ namespace {
 constexpr const char* kKeyFile = "identity_master.key";
 constexpr const char* kDbFile = "identity_db.txt";
 constexpr const char* kDbHeader = "# larecomp nick registry v1";
-
-// Per caller IP: requests per minute of any kind, then recovery attempts.
-constexpr int kRequestsPerIpPerMinute = 30;
-constexpr int kRecoverPerIpPerHour = 10;
-constexpr int kRecoverPerNickPerHour = 5;
-constexpr int kRegistrationsPerIpPerDay = 3;
+constexpr uint64_t kMaxDbFileBytes = 64ull * 1024 * 1024;
 
 std::string Field(const std::map<std::string, std::string>& f, const char* k) {
     auto it = f.find(k);
@@ -59,7 +55,157 @@ std::vector<std::string> SplitTabs(const std::string& line) {
     return out;
 }
 
+bool ParseInt64(const std::string& text, int64_t* out) {
+    if (text.empty()) return false;
+    int64_t value = 0;
+    const char* first = text.data();
+    const char* last = first + text.size();
+    const auto result = std::from_chars(first, last, value);
+    if (result.ec != std::errc{} || result.ptr != last) return false;
+    *out = value;
+    return true;
+}
+
+bool IsHexOfSize(const std::string& text, size_t bytes) {
+    if (text.size() != bytes * 2) return false;
+    uint8_t scratch[32];
+    if (bytes > sizeof(scratch)) return false;
+    return FromHex(text, scratch, bytes);
+}
+
+using RateTable = std::unordered_map<std::string, std::pair<int64_t, int>>;
+
+bool RateLimitReached(RateTable& table, const std::string& key, int64_t window_sec, int max,
+                      int64_t now) {
+    if (table.size() > 65536) table.clear();
+    const auto it = table.find(key);
+    if (it == table.end() || it->second.second == 0 || now < it->second.first ||
+        now - it->second.first >= window_sec)
+        return false;
+    return it->second.second >= max;
+}
+
+void CountRate(RateTable& table, const std::string& key, int64_t window_sec, int64_t now) {
+    auto& slot = table[key];
+    if (slot.second == 0 || now < slot.first || now - slot.first >= window_sec) slot = {now, 0};
+    ++slot.second;
+}
+
 }  // namespace
+
+bool Registry::ParseDbText(const std::string& text, std::map<std::string, Record>* records,
+                           std::string* why) {
+    records->clear();
+    size_t pos = 0;
+    if (text.rfind("\xEF\xBB\xBF", 0) == 0) pos = 3;
+    int line_number = 0;
+    bool header_seen = false;
+    while (pos < text.size()) {
+        const size_t newline = text.find('\n', pos);
+        const size_t end = newline == std::string::npos ? text.size() : newline;
+        std::string line = text.substr(pos, end - pos);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        ++line_number;
+        if (!header_seen) {
+            std::string header = line;
+            while (!header.empty() && (header.back() == ' ' || header.back() == '\t')) header.pop_back();
+            if (header != kDbHeader) {
+                if (why) *why = "line " + std::to_string(line_number) + ": missing or unknown registry header";
+                return false;
+            }
+            header_seen = true;
+        } else {
+            // norm, display, pub, created, last_seen, recovery_hash, pending_pub, pending_until
+            if (line.empty()) {
+                if (newline == std::string::npos) break;
+                pos = newline + 1;
+                continue;
+            }
+            if (line[0] == '#' && line.find('\t') == std::string::npos) {
+                if (newline == std::string::npos) break;
+                pos = newline + 1;
+                continue;
+            }
+            const auto c = SplitTabs(line);
+            if (c.size() != 8) {
+                if (why) *why = "line " + std::to_string(line_number) + ": expected 8 tab-separated fields";
+                return false;
+            }
+            Record r;
+            if (c[0].empty() || !ValidNick(c[0]) || NormalizeNick(c[0]) != c[0]) {
+                if (why) *why = "line " + std::to_string(line_number) + ": invalid normalized nick";
+                return false;
+            }
+            r.display = CleanStoredDisplay(c[1]);
+            if (!ValidNick(r.display)) {
+                if (why) *why = "line " + std::to_string(line_number) + ": invalid display nick";
+                return false;
+            }
+            if (!FromHex(c[2], r.pub, 32)) {
+                if (why) *why = "line " + std::to_string(line_number) + ": invalid public key";
+                return false;
+            }
+            if (!ParseInt64(c[3], &r.created) || !ParseInt64(c[4], &r.last_seen)) {
+                if (why) *why = "line " + std::to_string(line_number) + ": invalid timestamp";
+                return false;
+            }
+            if (!IsHexOfSize(c[5], 32)) {
+                if (why) *why = "line " + std::to_string(line_number) + ": invalid recovery hash";
+                return false;
+            }
+            r.recovery_hash = c[5];
+            if (!c[6].empty() && !FromHex(c[6], r.pending_pub, 32)) {
+                if (why) *why = "line " + std::to_string(line_number) + ": invalid pending public key";
+                return false;
+            }
+            if (!ParseInt64(c[7], &r.pending_until)) {
+                if (why) *why = "line " + std::to_string(line_number) + ": invalid pending time";
+                return false;
+            }
+            if (!records->emplace(c[0], std::move(r)).second) {
+                if (why) *why = "line " + std::to_string(line_number) + ": duplicate nick";
+                return false;
+            }
+        }
+        if (newline == std::string::npos) break;
+        pos = newline + 1;
+    }
+    if (!header_seen) {
+        if (why) *why = "empty file (missing registry header)";
+        return false;
+    }
+    return true;
+}
+
+Registry::DbRead Registry::ReadDbFile(const std::filesystem::path& path, std::string* bytes,
+                                      std::map<std::string, Record>* records, std::string* why) {
+    bytes->clear();
+    records->clear();
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(path, ec) || ec) {
+        if (why) *why = "cannot read " + path.string() + " (not a regular file)";
+        return DbRead::kReadError;
+    }
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        if (why) *why = "cannot open " + path.string();
+        return DbRead::kReadError;
+    }
+    in.seekg(0, std::ios::end);
+    const std::streamoff size = in.tellg();
+    if (size < 0 || static_cast<uint64_t>(size) > kMaxDbFileBytes) {
+        if (why) *why = "cannot read " + path.string() + " (file size out of range)";
+        return DbRead::kReadError;
+    }
+    in.seekg(0, std::ios::beg);
+    bytes->resize(static_cast<size_t>(size));
+    if (size > 0) in.read(bytes->data(), size);
+    if (!in) {
+        if (why) *why = "cannot read " + path.string();
+        return DbRead::kReadError;
+    }
+    return ParseDbText(*bytes, records, why) ? DbRead::kOk : DbRead::kInvalid;
+}
 
 bool Registry::Open(const RegistryConfig& config, std::string* error) {
     std::lock_guard<std::mutex> lk(mtx_);
@@ -148,30 +294,108 @@ bool Registry::Open(const RegistryConfig& config, std::string* error) {
     crypto_wipe(seed, sizeof(seed));
 
     db_.clear();
-    std::ifstream in(config_.dir + kDbFile);
-    std::string line;
-    while (in && std::getline(in, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line.empty() || line[0] == '#') continue;
-        // norm, display, pub, created, last_seen, recovery_hash, pending_pub, pending_until
-        const auto c = SplitTabs(line);
-        if (c.size() != 8) continue;
-        Record r;
-        r.display = CleanStoredDisplay(c[1]);
-        if (!FromHex(c[2], r.pub, 32)) continue;
-        r.created = std::atoll(c[3].c_str());
-        r.last_seen = std::atoll(c[4].c_str());
-        r.recovery_hash = c[5];
-        if (!c[6].empty() && !FromHex(c[6], r.pending_pub, 32)) continue;
-        r.pending_until = std::atoll(c[7].c_str());
-        db_[c[0]] = r;
+    global_cap_logged_window_ = 0;
+    const std::filesystem::path path = config_.dir + kDbFile;
+    const std::filesystem::path backup = path.string() + ".bak";
+    std::error_code ec;
+    const bool primary_exists = std::filesystem::exists(path, ec);
+    if (ec) {
+        if (error) *error = "cannot inspect " + path.string();
+        return false;
     }
-    return true;
+    const bool backup_exists = std::filesystem::exists(backup, ec);
+    if (ec) {
+        if (error) *error = "cannot inspect " + backup.string();
+        return false;
+    }
+    // A fresh installation has neither file; it starts with an empty registry.
+    if (!primary_exists && !backup_exists) return true;
+
+    auto refuse = [&](const std::string& why) {
+        db_.clear();
+        if (error) *error = why;
+        return false;
+    };
+    auto restore = [&](const std::string& bytes, std::map<std::string, Record>&& records) {
+        // Restore the good copy without rotating the damaged primary over the backup.
+        if (!larecomp::online::DurableWrite(path, bytes, false, false)) {
+            return refuse("cannot restore " + path.string() + " from " + backup.string());
+        }
+        std::printf("identity: restored %s from %s\n", path.string().c_str(), backup.string().c_str());
+        db_ = std::move(records);
+        return true;
+    };
+    auto move_damaged_aside = [&]() {
+        std::filesystem::path damaged = path;
+        damaged += ".damaged-" + std::to_string(NowUnix());
+        std::error_code exists_ec;
+        if (std::filesystem::exists(damaged, exists_ec)) {
+            for (int i = 1; i < 1000; ++i) {
+                std::filesystem::path candidate = damaged;
+                candidate += "-" + std::to_string(i);
+                std::error_code candidate_ec;
+                if (!std::filesystem::exists(candidate, candidate_ec) && !candidate_ec) {
+                    damaged = candidate;
+                    break;
+                }
+            }
+        }
+        std::error_code rename_ec;
+        std::filesystem::rename(path, damaged, rename_ec);
+        if (rename_ec) {
+            if (error) {
+                *error = "cannot move damaged " + path.string() + " to " + damaged.string() + ": " +
+                         rename_ec.message();
+            }
+            return false;
+        }
+        std::printf("identity: moved damaged %s to %s\n", path.string().c_str(), damaged.string().c_str());
+        return true;
+    };
+
+    if (primary_exists) {
+        std::string primary_bytes, primary_why;
+        std::map<std::string, Record> records;
+        const DbRead primary_state = ReadDbFile(path, &primary_bytes, &records, &primary_why);
+        if (primary_state == DbRead::kOk) {
+            db_ = std::move(records);
+            return true;
+        }
+        if (primary_state == DbRead::kReadError) {
+            return refuse("cannot read " + path.string() + " (" + primary_why + "); refusing to start");
+        }
+        if (!backup_exists) {
+            return refuse(path.string() + " is damaged (" + primary_why + ") and " + backup.string() +
+                          " does not exist; refusing to start");
+        }
+        std::string backup_bytes, backup_why;
+        std::map<std::string, Record> backup_records;
+        if (ReadDbFile(backup, &backup_bytes, &backup_records, &backup_why) != DbRead::kOk) {
+            return refuse(path.string() + " is damaged (" + primary_why + ") and " + backup.string() +
+                          " cannot be used (" + backup_why + "); refusing to start");
+        }
+        if (!move_damaged_aside()) return false;
+        return restore(backup_bytes, std::move(backup_records));
+    }
+
+    // Primary is missing but a backup exists: restore from it rather than start empty.
+    std::string backup_bytes, backup_why;
+    std::map<std::string, Record> backup_records;
+    if (ReadDbFile(backup, &backup_bytes, &backup_records, &backup_why) != DbRead::kOk) {
+        return refuse(path.string() + " is missing and " + backup.string() + " cannot be used (" +
+                      backup_why + "); refusing to start");
+    }
+    return restore(backup_bytes, std::move(backup_records));
 }
 
 size_t Registry::size() const {
     std::lock_guard<std::mutex> lk(mtx_);
     return db_.size();
+}
+
+bool Registry::SaveNow() const {
+    std::lock_guard<std::mutex> lk(mtx_);
+    return Save();
 }
 
 bool Registry::Save() const {
@@ -184,7 +408,13 @@ bool Registry::Save() const {
             << (Zero(r.pending_pub) ? std::string() : ToHex(r.pending_pub, 32)) << '\t'
             << r.pending_until << "\n";
     }
-    if (larecomp::online::DurableWrite(path, out.str())) return true;
+    const std::string text = out.str();
+    if (static_cast<uint64_t>(text.size()) > kMaxDbFileBytes) {
+        std::printf("identity: cannot save %s (database would exceed %llu bytes)\n", path.c_str(),
+                    static_cast<unsigned long long>(kMaxDbFileBytes));
+        return false;
+    }
+    if (larecomp::online::DurableWrite(path, text)) return true;
     std::printf("identity: cannot save %s\n", path.c_str());
     return false;
 }
@@ -245,7 +475,7 @@ std::string Registry::Handle(const std::string& body, const std::string& peer_ip
     ParseFields(body, f);
     const int64_t now = NowUnix();
     std::lock_guard<std::mutex> lk(mtx_);
-    if (RateLimited(ip_rate_, peer_ip, 60, kRequestsPerIpPerMinute, now))
+    if (RateLimited(ip_rate_, peer_ip, 60, config_.requests_per_ip_per_minute, now))
         return Reply({{"status", "rate_limited"}});
     const std::string op = Field(f, "op");
     if (op == "claim") return Claim(f, now, peer_ip);
@@ -264,8 +494,19 @@ std::string Registry::Claim(const std::map<std::string, std::string>& f, int64_t
 
     if (it == db_.end() || (Expired(it->second, now) && std::memcmp(it->second.pub, pub, 32) != 0)) {
         // Squatting guard: few new nicks per caller IP per day.
-        if (RateLimited(register_ip_rate_, peer_ip, 86400, kRegistrationsPerIpPerDay, now))
+        if (RateLimitReached(register_ip_rate_, peer_ip, 86400, config_.registrations_per_ip_per_day, now))
             return Reply({{"status", "rate_limited"}});
+        if (config_.registrations_per_day > 0 &&
+            RateLimitReached(register_day_rate_, "all", 86400, config_.registrations_per_day, now)) {
+            const auto day = register_day_rate_.find("all");
+            const int64_t window = day == register_day_rate_.end() ? now : day->second.first;
+            if (global_cap_logged_window_ != window) {
+                global_cap_logged_window_ = window;
+                std::printf("identity: global new-nick cap (%d per day) reached; refusing new nicks until the window resets\n",
+                            config_.registrations_per_day);
+            }
+            return Reply({{"status", "rate_limited"}});
+        }
         if (it != db_.end())
             std::printf("identity: \"%s\" expired (unused %lld days), now \"%s\"\n",
                         it->second.display.c_str(),
@@ -285,6 +526,8 @@ std::string Registry::Claim(const std::map<std::string, std::string>& f, int64_t
             else db_.erase(norm);
             return Reply({{"status", "storage_error"}});
         }
+        CountRate(register_ip_rate_, peer_ip, 86400, now);
+        CountRate(register_day_rate_, "all", 86400, now);
         std::printf("identity: registered \"%s\" key %s\n", nick.c_str(), Fingerprint(pub).c_str());
         return Reply({{"status", "ok"}, {"ticket", IssueTicket(r, now)}, {"recovery", code}});
     }
@@ -330,8 +573,8 @@ std::string Registry::Recover(const std::map<std::string, std::string>& f, int64
     if (std::string err = Authenticate(f, "recover", CanonicalCode(code), now, nick, pub); !err.empty())
         return err;
     const std::string norm = NormalizeNick(nick);
-    if (RateLimited(recover_ip_rate_, peer_ip, 3600, kRecoverPerIpPerHour, now) ||
-        RateLimited(recover_nick_rate_, norm, 3600, kRecoverPerNickPerHour, now))
+    if (RateLimited(recover_ip_rate_, peer_ip, 3600, config_.recover_per_ip_per_hour, now) ||
+        RateLimited(recover_nick_rate_, norm, 3600, config_.recover_per_nick_per_hour, now))
         return Reply({{"status", "rate_limited"}});
     auto it = db_.find(norm);
     if (it == db_.end()) return Reply({{"status", "unknown_nick"}});

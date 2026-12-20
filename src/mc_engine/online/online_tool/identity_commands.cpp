@@ -365,8 +365,7 @@ MasterWord MasterError(const std::string& status, const net::Fields& reply, cons
                                           (reply.count("error") && !reply.at("error").empty() ? " (" + reply.at("error") + ")" : "")};
     if (status == "bad_clock") return {"bad_clock", net::ClockText(reply) + "; fix it in Windows and try again"};
     if (status == "rate_limited")
-        return {"rate_limited",
-                "the nick server is limiting this PC for now (30 requests a minute, 3 new nicks a day, 10 recoveries an hour): try again later"};
+        return {"rate_limited", "the nick server is limiting this PC for now: try again later"};
     if (status == "bad_code") return {"bad_code", "that recovery code is wrong"};
     if (status == "unknown_nick") return {"unknown_nick", "the nick server has no such nick registered"};
     if (status == "already_yours") return {"already_yours", "this nick is already yours"};

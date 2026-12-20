@@ -41,6 +41,7 @@ class Store {
   std::vector<uint8_t> HandleWire(const std::vector<uint8_t>& body, std::string* log_line = nullptr);
 
   std::string Summary();
+  bool SaveNow();
   const std::filesystem::path& dir() const { return dir_; }
 
   // Online Tournament support (tournament_awards.cpp). The best `n` owners of

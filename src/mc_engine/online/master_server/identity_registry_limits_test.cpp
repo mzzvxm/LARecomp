@@ -3,6 +3,7 @@
 #include "identity_display.h"
 #include "identity_key_file.h"
 #include "identity_registry.h"
+#include "../test_log_capture.h"
 
 #include <chrono>
 #include <cstdio>
@@ -17,14 +18,14 @@ namespace id = larecomp::identity;
 namespace fs = std::filesystem;
 
 static std::string Claim(id::Registry& registry, const id::KeyPair& key, const std::string& nick,
-                         const std::string& salt) {
+                         const std::string& salt, const std::string& peer = "127.0.0.1") {
     const int64_t now = id::NowUnix();
     const std::string pub = id::ToHex(key.pub, 32);
     uint8_t sig[64];
     id::Sign(sig, key, id::RequestMessage("claim", nick, pub, now, salt, ""));
     return registry.Handle("op=claim\nnick=" + nick + "\npubkey=" + pub + "\ntime=" +
                                std::to_string(now) + "\nsalt=" + salt + "\nsig=" +
-                               id::ToHex(sig, sizeof(sig)) + "\n", "127.0.0.1");
+                               id::ToHex(sig, sizeof(sig)) + "\n", peer);
 }
 
 int main() {
@@ -33,6 +34,13 @@ int main() {
     auto check = [&](bool ok, const char* name) {
         if (!ok) { std::printf("FAIL: %s\n", name); ++failures; }
     };
+    {
+        const id::RegistryConfig defaults;
+        check(defaults.registrations_per_ip_per_day == 10 &&
+                  defaults.requests_per_ip_per_minute > 30 &&
+                  defaults.registrations_per_day == 1000,
+              "default registration limits allow a carrier address and cap new nicks at 1000/day");
+    }
     id::TicketBody body{};
     std::puts("checking ticket and display");
     std::memset(body.pubkey, 0xa5, sizeof(body.pubkey));
@@ -51,8 +59,10 @@ int main() {
     const auto visitor = id::KeyPairFromSeed(b);
     {
         std::ofstream db(dir / "identity_db.txt", std::ios::binary);
-        db << "player\tABC\t\x01" "DEFGHIJKLMNOPQRSTUVWXYZ\t" << id::ToHex(owner.pub, 32)
-           << "\t1\t" << id::NowUnix() << "\thash\t\t0\n";
+        db << "# larecomp nick registry v1\n"
+           << "player\tABC\t\x01" "DEFGHIJKLMNOPQRSTUVWXYZ\t" << id::ToHex(owner.pub, 32)
+           << "\t1\t" << id::NowUnix() << "\t" << id::RecoveryHash("player", "CODE")
+           << "\t\t0\n";
     }
     id::Registry registry;
     std::puts("opening registry");
@@ -122,6 +132,113 @@ int main() {
     fs::remove(backup_path);
     fs::rename(saved_backup, backup_path);
 #endif
+    {
+        const fs::path limited_dir = dir / "limit-ip";
+        fs::create_directories(limited_dir);
+        id::RegistryConfig limited = config;
+        limited.dir = limited_dir.string() + "/";
+        limited.registrations_per_ip_per_day = 2;
+        limited.registrations_per_day = 100;
+        limited.requests_per_ip_per_minute = 100;
+        id::Registry limited_registry;
+        check(limited_registry.Open(limited, &error), "open registry with a per-IP registration flag");
+        check(Claim(limited_registry, visitor, "Alpha", "0123456789ABCDE2").find("status=ok\n") != std::string::npos,
+              "first new nick registers under the per-IP limit");
+        check(Claim(limited_registry, owner, "Beta", "0123456789ABCDE3").find("status=ok\n") != std::string::npos,
+              "second new nick registers under the per-IP limit");
+        check(Claim(limited_registry, owner, "Gamma", "0123456789ABCDE4").find("status=rate_limited\n") !=
+                  std::string::npos,
+              "third new nick from one IP is rate limited by the flag");
+    }
+    {
+        const fs::path cap_dir = dir / "limit-global";
+        fs::create_directories(cap_dir);
+        id::RegistryConfig capped = config;
+        capped.dir = cap_dir.string() + "/";
+        capped.registrations_per_ip_per_day = 10;
+        capped.registrations_per_day = 2;
+        capped.requests_per_ip_per_minute = 100;
+        id::Registry capped_registry;
+        check(capped_registry.Open(capped, &error), "open registry with a global daily cap");
+        std::string first, second, third, fourth;
+        {
+            TestLogCapture capture(dir / "global-cap.log");
+            check(capture.good(), "capture global cap log");
+            first = Claim(capped_registry, owner, "One", "0123456789ABCDE5", "10.0.0.1");
+            second = Claim(capped_registry, visitor, "Two", "0123456789ABCDE6", "10.0.0.2");
+            third = Claim(capped_registry, owner, "Three", "0123456789ABCDE7", "10.0.0.3");
+            fourth = Claim(capped_registry, visitor, "Four", "0123456789ABCDE8", "10.0.0.4");
+            const std::string log = capture.Finish();
+            size_t count = 0;
+            for (size_t at = log.find("global new-nick cap"); at != std::string::npos;
+                 at = log.find("global new-nick cap", at + 1))
+                ++count;
+            check(count == 1, "the global cap logs once per window when it trips");
+        }
+        check(first.find("status=ok\n") != std::string::npos &&
+                  second.find("status=ok\n") != std::string::npos,
+              "first two global registrations succeed");
+        check(third.find("status=rate_limited\n") != std::string::npos &&
+                  fourth.find("status=rate_limited\n") != std::string::npos,
+              "the daily cap stops further new nicks");
+    }
+    {
+        const fs::path rate_dir = dir / "limit-requests";
+        fs::create_directories(rate_dir);
+        id::RegistryConfig limited = config;
+        limited.dir = rate_dir.string() + "/";
+        limited.registrations_per_ip_per_day = 10;
+        limited.registrations_per_day = 100;
+        limited.requests_per_ip_per_minute = 2;
+        id::Registry rate_registry;
+        check(rate_registry.Open(limited, &error), "open registry with a request rate flag");
+        check(Claim(rate_registry, owner, "ReqOne", "0123456789ABCDE8").find("status=ok\n") != std::string::npos &&
+                  Claim(rate_registry, owner, "ReqTwo", "0123456789ABCDE9").find("status=ok\n") != std::string::npos &&
+                  Claim(rate_registry, owner, "ReqThree", "0123456789ABCDEA").find("status=rate_limited\n") !=
+                      std::string::npos,
+              "the per-minute request flag limits after its count");
+    }
+    {
+        const fs::path order_dir = dir / "limit-order";
+        fs::create_directories(order_dir);
+        id::RegistryConfig limited = config;
+        limited.dir = order_dir.string() + "/";
+        limited.registrations_per_ip_per_day = 1;
+        limited.registrations_per_day = 2;
+        limited.requests_per_ip_per_minute = 100;
+        id::Registry order_registry;
+        check(order_registry.Open(limited, &error), "open registry for the per-address order check");
+        const std::string first = Claim(order_registry, owner, "AddrOne", "0123456789ABCDEB", "10.0.0.1");
+        const std::string second = Claim(order_registry, owner, "AddrTwo", "0123456789ABCDEC", "10.0.0.1");
+        const std::string third = Claim(order_registry, visitor, "AddrThree", "0123456789ABCDED", "10.0.0.2");
+        const std::string fourth = Claim(order_registry, owner, "AddrFour", "0123456789ABCDEE", "10.0.0.3");
+        check(first.find("status=ok\n") != std::string::npos &&
+                  second.find("status=rate_limited\n") != std::string::npos,
+              "the per-address daily limit rejects a second new nick");
+        check(third.find("status=ok\n") != std::string::npos,
+              "a rejected per-address attempt does not spend the global cap");
+        check(fourth.find("status=rate_limited\n") != std::string::npos,
+              "the global cap still stops the third address after two new nicks");
+    }
+    {
+        const fs::path retry_dir = dir / "limit-retry";
+        fs::create_directories(retry_dir);
+        id::RegistryConfig limited = config;
+        limited.dir = retry_dir.string() + "/";
+        limited.registrations_per_ip_per_day = 1;
+        limited.registrations_per_day = 100;
+        limited.requests_per_ip_per_minute = 100;
+        id::Registry retry_registry;
+        check(retry_registry.Open(limited, &error), "open registry for the rejected-claim allowance check");
+        fs::create_directory(retry_dir / "identity_db.txt.tmp");
+        check(Claim(retry_registry, owner, "RetryOne", "0123456789ABCDEF", "10.1.0.1")
+                      .find("status=storage_error\n") != std::string::npos,
+              "a claim whose save fails is rejected");
+        fs::remove(retry_dir / "identity_db.txt.tmp");
+        check(Claim(retry_registry, owner, "RetryTwo", "0123456789ABCDE0", "10.1.0.1")
+                      .find("status=ok\n") != std::string::npos,
+              "a rejected claim does not spend the address daily allowance");
+    }
     fs::remove_all(dir);
     std::printf("identity registry limits: %d failure(s)\n", failures);
     return failures ? 1 : 0;
