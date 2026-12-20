@@ -87,6 +87,9 @@ const char* KnownShaderName(uint64_t id) {
   for (size_t i = 0; i < kSeeThroughShaders.size(); ++i) {
     if (kSeeThroughShaders[i] == id) return kNames[i];
   }
+  // The other pane shaders most often seen in the garage census: the day window and ambient traffic car glass.
+  if (id == 0x16BF6FF30B0EE0D0ull) return "xCityWindowLower::PSCityWindowLower";
+  if (id == 0x6C1A3BE6B0509155ull) return "xAmbientCarGlass::PSAmbientGlassFront";
   return nullptr;
 }
 
@@ -306,6 +309,8 @@ void GBuffer::NoteDraw(gbuffer::Why why, uint64_t ps_identity, uint32_t main_sam
     ++written_by_[ps_identity];
   } else if (why == gbuffer::Why::kBlendedCleared) {
     ++blended_cleared_by_[ps_identity];
+  } else if (why == gbuffer::Why::kBlendedNoVariant) {
+    ++blended_no_variant_by_[ps_identity];
   } else if (why == gbuffer::Why::kMaskedBlended) {
     ++blended_masked_by_[ps_identity];
   } else if (why == gbuffer::Why::kMaskedNoVariant || why == gbuffer::Why::kMaskedOtherVariant) {
@@ -712,17 +717,21 @@ void GBuffer::LogInterval() {
   const auto n = [&](gbuffer::Why why) { return double(counts_[size_t(why)]) / frames; };
   using gbuffer::Why;
   // The first two lines retain the existing log format. The third line reports the shared G-buffer state.
-  REXLOG_INFO("{} {} frames with the G-buffer on, {} published: draws a frame: writes {:.1f}, masked {:.1f} (blended clear {:.1f}, blended mask {:.1f}, no variant {:.1f}, other variant {:.1f}, "
+  REXLOG_INFO("{} {} frames with the G-buffer on, {} published: draws a frame: writes {:.1f}, masked {:.1f} (blended clear {:.1f}, blended no variant {:.1f}, blended mask {:.1f}, no variant {:.1f}, "
+              "other variant {:.1f}, "
               "no colour {:.1f}), "
               "not carried: not the main view {:.1f}, pause view {:.1f}, window closed {:.1f}; clears {} ({} partial, {} before any clear, {} after the trigger); "
               "sidecar {:.1f} MiB",
               kPrefix, active_frames_, published_frames_, n(Why::kWrites),
-              n(Why::kBlendedCleared) + n(Why::kMaskedBlended) + n(Why::kMaskedNoVariant) + n(Why::kMaskedOtherVariant) + n(Why::kMaskedNoColor), n(Why::kBlendedCleared),
-              n(Why::kMaskedBlended), n(Why::kMaskedNoVariant), n(Why::kMaskedOtherVariant), n(Why::kMaskedNoColor), n(Why::kNotMainView), n(Why::kPauseView), n(Why::kWindowClosed),
+              n(Why::kBlendedCleared) + n(Why::kBlendedNoVariant) + n(Why::kMaskedBlended) + n(Why::kMaskedNoVariant) + n(Why::kMaskedOtherVariant) + n(Why::kMaskedNoColor),
+              n(Why::kBlendedCleared), n(Why::kBlendedNoVariant), n(Why::kMaskedBlended), n(Why::kMaskedNoVariant), n(Why::kMaskedOtherVariant), n(Why::kMaskedNoColor),
+              n(Why::kNotMainView), n(Why::kPauseView), n(Why::kWindowClosed),
               clears_, partial_clears_, initial_clears_, late_clears_, Mib(HeldBytes()));
   REXLOG_INFO("{} pixel shaders that cleared the planes (blended, main depth): {}; that left them (blended, no main depth): {}; that wrote it: {}; carried it with no variant (the next "
               "families): {}",
               kPrefix, TopOf(blended_cleared_by_), TopOf(blended_masked_by_), TopOf(written_by_), TopOf(masked_by_));
+  REXLOG_INFO("{} pixel shaders with a blended main-depth draw that had no G-buffer variant (fallback clear; the host ZERO/ZERO blend cannot write a shader's missing plane outputs): {}",
+              kPrefix, TopOf(blended_no_variant_by_));
   REXLOG_INFO("{} also a frame: draws in the window that cover the main colour and write no plane: no depth target {:.1f}, another depth {:.1f}, a window of the target (the mirror) {:.1f}; "
               "writers cut by RT0's write mask {:.1f}; without the sidecar for want of its pipeline {:.1f}; frames without it: cutscenes {}; attach: {}",
               kPrefix, n(Why::kMaskedNoDepth), n(Why::kMaskedOtherDepth), n(Why::kMaskedSubView), n(Why::kMaskedNarrowMask), double(fallback_draws_) / frames, suppressed_frames_,
@@ -752,6 +761,7 @@ void GBuffer::LogInterval() {
   written_by_.clear();
   masked_by_.clear();
   blended_cleared_by_.clear();
+  blended_no_variant_by_.clear();
   blended_masked_by_.clear();
 }
 

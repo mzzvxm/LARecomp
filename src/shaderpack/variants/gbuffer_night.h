@@ -63,6 +63,39 @@ namespace larecomp::shaderpack {
 // The family, by name (the group and the entry point, as the translator names its HLSL files).
 inline constexpr std::string_view kGBufferNightSuffixes[] = {"__PSMultiLight", "__PSMultiLightEnv", "__PSMultiLightInterior"};
 bool IsGBufferNightShader(std::string_view name);
+// The night pixel shaders that draw a blended glass, window or water pane: their G-buffer variant writes no data in every plane (like the day and car pane rows),
+// so a pane clears the planes through it instead of writing a surface under the glass. The material table marks these shaders with the pane flag.
+inline constexpr std::string_view kGBufferNightPaneNames[] = {
+    "xCityWindowDirt__PSMultiLight",
+    "xCityWindowDirt__PSMultiLightInterior",
+    "xCityWindowLower__PSMultiLight",
+    "xCityWindowLower__PSMultiLightInterior",
+    "xCityWindowUpper__PSMultiLight",
+    "xCityWindowUpper__PSMultiLightInterior",
+    "xCityWindowLOD__PSMultiLight",
+    "xCityWindowLOD__PSMultiLightEnv",
+    "xCityWindowLOD__PSMultiLightInterior",
+    "xCityLampGlassTint__PSMultiLight",
+    "xCityLampGlassTint__PSMultiLightInterior",
+    "xPropGlass__PSMultiLight",
+    "xPropGlass__PSMultiLightInterior",
+    "xCityOceanWater__PSMultiLight",
+    "xCityOceanWater__PSMultiLightInterior",
+    "xCityOceanWaterLOD__PSMultiLight",
+    "xCityOceanWaterLOD__PSMultiLightInterior",
+    "xCityOceanShore__PSMultiLight",
+    "xCityOceanShore__PSMultiLightInterior",
+    "xCityPondWater__PSMultiLight",
+    "xCityPondWater__PSMultiLightInterior",
+    "xglass_break__PSMultiLight",
+};
+inline constexpr size_t kGBufferNightPaneCount = sizeof(kGBufferNightPaneNames) / sizeof(kGBufferNightPaneNames[0]);
+inline bool IsGBufferNightPane(std::string_view name) {
+  for (const std::string_view pane : kGBufferNightPaneNames) {
+    if (pane == name) return true;
+  }
+  return false;
+}
 
 // The reasons a shader is left out (also what the tests look for): the variant step counts the shaders left out for the same reason together.
 inline constexpr std::string_view kGBufferNightSkipLampsOnly = "its light has no normal (the lamps by distance only)";

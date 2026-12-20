@@ -79,7 +79,7 @@ namespace larecomp::shaderpack {
 // 2: RT2 (the albedo and the lit weight: the third output, gbuffer_albedo.h); every pack stamped with 1 is built again.
 // 3: RT3 (the smoothness, the class and the flags: the fourth output, gbuffer_material_plane.h).
 // 4: the blended water, window and glass rows (kMasked) for the host's blended main-depth clear.
-inline constexpr uint32_t kGBufferDayVersion = 5;
+inline constexpr uint32_t kGBufferDayVersion = 6;
 inline constexpr uint32_t kGBufferVsVersion = 1;
 
 // The interpolant the vertex stage writes and the kVertexOrDerivative pixel shaders read: no pixel shader of the game reads TEXCOORD15 and no vertex shader of the families writes it.
@@ -97,6 +97,7 @@ struct GBufferDayShader {
   GBufferDaySource source;
   uint32_t interpolant;       // kInterpolant: k of iTexCoord<k>; else 0
   std::string_view family;    // for the coverage list
+  bool pane = false;          // a blended depth-writing glass or water pane: clears the planes to no data
 };
 
 struct GBufferDayLeftOut {
@@ -104,7 +105,7 @@ struct GBufferDayLeftOut {
   std::string_view reason;
 };
 
-// ---- the table: 52 shaders edited (the blended water, window and glass panes are kMasked) --------------------------------------------------------
+// ---- the table: 54 shaders edited (the blended water, window and glass panes are kMasked, pane true) --------------------------------------------------------
 inline constexpr GBufferDayShader kGBufferDayShaders[] = {
     // the city's lit shaders: the vertex normal is TEXCOORD0, 1 or 2
     {"xCityDefault__PSCityDefault", GBufferDaySource::kInterpolant, 0, "city default"},
@@ -154,18 +155,28 @@ inline constexpr GBufferDayShader kGBufferDayShaders[] = {
     {"xCityBillboard__PSCityBillboard", GBufferDaySource::kMasked, 0, "impostors, billboards"},
     {"xPropFoliageImpostor__PSPropFoliage", GBufferDaySource::kMasked, 0, "impostors, billboards"},
     // blended panes: their variants write "no data" in every plane (the host clears with them for blended main-depth draws)
-    {"xCityWindowDirt__PSCityWindowDirt", GBufferDaySource::kMasked, 0, "glass windows"},
-    {"xCityWindowLower__PSCityWindowLower", GBufferDaySource::kMasked, 0, "glass windows"},
-    {"xCityWindowUpper__PSCityWindowUpper", GBufferDaySource::kMasked, 0, "glass windows"},
-    {"xCityWindowLOD__PSCityWindowLOD", GBufferDaySource::kMasked, 0, "glass windows"},
-    {"xCityLampGlassTint__PSLowerWindow", GBufferDaySource::kMasked, 0, "glass windows"},
-    {"xPropGlass__PSPropGlass", GBufferDaySource::kMasked, 0, "glass"},
-    {"xCityOceanWater__PSCityOceanWater", GBufferDaySource::kMasked, 0, "water"},
-    {"xCityOceanWaterLOD__PSCityOceanWater", GBufferDaySource::kMasked, 0, "water"},
-    {"xCityOceanShore__PSCityOceanShore", GBufferDaySource::kMasked, 0, "water"},
-    {"xCityPondWater__PSCityPondWater", GBufferDaySource::kMasked, 0, "water"},
+    {"xCityWindowDirt__PSCityWindowDirt", GBufferDaySource::kMasked, 0, "glass windows", true},
+    {"xCityWindowLower__PSCityWindowLower", GBufferDaySource::kMasked, 0, "glass windows", true},
+    {"xCityWindowUpper__PSCityWindowUpper", GBufferDaySource::kMasked, 0, "glass windows", true},
+    {"xCityWindowLOD__PSCityWindowLOD", GBufferDaySource::kMasked, 0, "glass windows", true},
+    {"xCityLampGlassTint__PSLowerWindow", GBufferDaySource::kMasked, 0, "glass windows", true},
+    {"xPropGlass__PSPropGlass", GBufferDaySource::kMasked, 0, "glass", true},
+    {"xPropBrokenGlass__PSPropGlassBroken", GBufferDaySource::kMasked, 0, "glass", true},
+    {"xglass_break__PSCityWindowLower", GBufferDaySource::kMasked, 0, "glass windows", true},
+    {"xCityOceanWater__PSCityOceanWater", GBufferDaySource::kMasked, 0, "water", true},
+    {"xCityOceanWaterLOD__PSCityOceanWater", GBufferDaySource::kMasked, 0, "water", true},
+    {"xCityOceanShore__PSCityOceanShore", GBufferDaySource::kMasked, 0, "water", true},
+    {"xCityPondWater__PSCityPondWater", GBufferDaySource::kMasked, 0, "water", true},
 };
 inline constexpr size_t kGBufferDayShaderCount = sizeof(kGBufferDayShaders) / sizeof(kGBufferDayShaders[0]);
+
+// Whether a day shader's row is a blended pane row: the material table marks its pixel shaders with the pane flag the G-buffer rules read.
+inline bool IsGBufferDayPane(std::string_view name) {
+  for (const GBufferDayShader& row : kGBufferDayShaders) {
+    if (row.name == name) return row.pane;
+  }
+  return false;
+}
 
 // ---- the day shaders that are left out, with the reason ---------------------------------------------------------------------------------------
 inline constexpr std::string_view kReasonEnv = "draws the environment map's views, never the main view's colour: the sidecar is not attached there";

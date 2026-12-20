@@ -67,6 +67,20 @@ namespace larecomp::shaderpack {
 // 3: the traffic paint's albedo from the vertex stage (kVertex), the traffic black matte's black albedo (kBlack), the pedestrian's normal from the vertex stage (kVertexOrDerivative).
 // 4: the blended-glass rows (kMasked): the glass writes no-data planes for blended main-depth clears.
 inline constexpr uint32_t kGBufferCarsVersion = 5;
+// The car rows whose normal is kMasked: the blended car windows, panes that clear the planes to no data. The material table marks these shaders with the pane flag.
+inline constexpr std::string_view kGBufferCarPaneNames[] = {
+    "xCarGlass__PS_GlassFront",
+    "xCarGlass__PS_InteriorGlass",
+    "xCarGlass__PS_InteriorGrime",
+    "xAmbientCarGlass__PSAmbientGlassFront",
+};
+inline constexpr size_t kGBufferCarPaneCount = sizeof(kGBufferCarPaneNames) / sizeof(kGBufferCarPaneNames[0]);
+inline bool IsGBufferCarPane(std::string_view name) {
+  for (const std::string_view pane : kGBufferCarPaneNames) {
+    if (pane == name) return true;
+  }
+  return false;
+}
 // The car stage's rows of the G-buffer's vertex stage (GBufferCarVsShaders). The vertex stage's definition (MakeGBufferVsVariantAll) has the version kGBufferVsVersion + this, so a bump of either rebuilds its
 // pack entries.
 inline constexpr uint32_t kGBufferCarsVsVersion = 1;
