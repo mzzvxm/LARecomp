@@ -45,6 +45,7 @@
 #include "hooks/hooks_internal.h"
 #include "mc_engine/input/input_state.h"
 #include "mc_engine/input/camera_prompt_core.h"
+#include "mc_engine/input/camera_prompt_art.h"
 #include "mc_engine/input/input_state_core.h"
 #include "mc_engine/input/kbm_input.h"
 #include "mc_engine/input/key_bindings.h"
@@ -1211,6 +1212,7 @@ const std::vector<GlyphTarget>& kGlyphs = *new const std::vector<GlyphTarget>{
 constexpr int kNumSlots = 4;
 std::string (&g_slot_key)[kNumSlots] = *new std::string[1][kNumSlots]();  // key name painted on each spare glyph, "" = free
 larecomp::prompts::PhotoMouseSlot g_photo_mouse_slot;
+uint32_t g_photo_zoom_icon = 0;
 
 struct GlyphTexture {
     uint32_t base = 0;                 // guest address of the pixel data
@@ -1550,6 +1552,8 @@ bool HaveBitmap(const uint8_t* b, const std::string& name) {
 // originals kept at the scan (never the live pixels). Empty when it cannot be made.
 larecomp::prompts::Bitmap SourceBitmap(const larecomp::prompts::Art& art, uint32_t width, uint32_t height) {
     using larecomp::prompts::ArtKind;
+    if (art.kind == ArtKind::File && art.id == "mouse_drag") return larecomp::prompts::CameraMouseArt(false);
+    if (art.kind == ArtKind::File && art.id == "mouse_wheel") return larecomp::prompts::CameraMouseArt(true);
     if (art.kind == ArtKind::GameBitmap) {
         larecomp::prompts::Bitmap out;
         const auto it = g_glyph_tex.find(art.id);
@@ -2181,24 +2185,30 @@ void Hook_KeyboardFeed() {
 namespace larecomp::keyboard {
 
 uint32_t PhotoCameraIcon(uint8_t* b, bool photo) {
-    constexpr const char* textures[] = {"shared_10.dds", "shared_41.dds"};
+    constexpr const char* drag[] = {"shared_10.dds", "shared_41.dds"};
+    constexpr const char* wheel[] = {"shared_1.dds", "shared_12.dds"};
     const bool keyboard = larecomp::input::ActiveInput() == larecomp::input::InputDevice::KeyboardMouse;
     const bool enabled = larecomp::settings::mouse_menu_drag.Get();
-    const bool ready = photo && keyboard && enabled && g_glyph_tex.count(textures[0]) &&
-                       g_glyph_tex.count(textures[1]) && CapExists("LMB", 64, 64);
-    auto paint = [&] {
-        for (const char* texture : textures) PaintKey(b, texture, "LMB");
-        const larecomp::prompts::Art mouse{larecomp::prompts::ArtKind::KeyCap, "LMB"};
-        if (g_glyph_tex.at(textures[0]).art == mouse && g_glyph_tex.at(textures[1]).art == mouse) return true;
-        RepaintPrompts(b);
-        return false;
+    const bool ready = g_glyph_tex.count(drag[0]) && g_glyph_tex.count(drag[1]) &&
+                       g_glyph_tex.count(wheel[0]) && g_glyph_tex.count(wheel[1]);
+    auto paint = [&](bool orbit) {
+        const larecomp::prompts::Art drag_art{larecomp::prompts::ArtKind::File, "mouse_drag"};
+        const larecomp::prompts::Art wheel_art{larecomp::prompts::ArtKind::File, "mouse_wheel"};
+        for (const char* texture : wheel) PaintGlyph(b, texture, wheel_art);
+        if (orbit) for (const char* texture : drag) PaintGlyph(b, texture, drag_art);
+        return g_glyph_tex.at(wheel[0]).art == wheel_art && g_glyph_tex.at(wheel[1]).art == wheel_art &&
+               (!orbit || (g_glyph_tex.at(drag[0]).art == drag_art && g_glyph_tex.at(drag[1]).art == drag_art));
     };
     auto restore = [&] {
         RepaintPrompts(b);
         return true;
     };
-    return g_photo_mouse_slot.Select(photo, keyboard, enabled, ready, paint, restore);
+    const auto icons = g_photo_mouse_slot.Select(photo, keyboard, enabled, ready, paint, restore);
+    g_photo_zoom_icon = icons.zoom;
+    return icons.rotate;
 }
+
+uint32_t PhotoZoomIcon() { return g_photo_zoom_icon; }
 
 void RequestCameraRig(int rig) {
     g_cam.target = rig;
@@ -2410,6 +2420,7 @@ extern "C" REX_FUNC(rex_sub_822A4B80) {
 namespace larecomp::keyboard {
 bool MenuScreenUp() { return true; }
 uint32_t PhotoCameraIcon(uint8_t*, bool) { return 15; }
+uint32_t PhotoZoomIcon() { return 0; }
 bool PhoneScreenUp() { return false; }
 bool MouseDragButtonHeld() { return false; }
 
