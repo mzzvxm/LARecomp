@@ -286,25 +286,28 @@ bool WaitDetailsQuery(socket_t target, int ms) {
 }
 
 uint16_t FreePortForBoth() {
-  socket_t tcp = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-  if (tcp == kBad) return 0;
-  sockaddr_in addr{};
-  addr.sin_family = AF_INET;
-  addr.sin_addr.s_addr = htonl(0x7f000001);
-  if (bind(tcp, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+  for (int attempt = 0; attempt < 20; ++attempt) {
+    socket_t tcp = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (tcp == kBad) continue;
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(0x7f000001);
+    if (bind(tcp, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+      CloseSock(tcp);
+      continue;
+    }
+    socklen_t len = sizeof(addr);
+    if (getsockname(tcp, reinterpret_cast<sockaddr*>(&addr), &len) != 0) {
+      CloseSock(tcp);
+      continue;
+    }
+    socket_t udp = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    const bool ok = udp != kBad && bind(udp, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0;
+    CloseSock(udp);
     CloseSock(tcp);
-    return 0;
+    if (ok) return ntohs(addr.sin_port);
   }
-  socklen_t len = sizeof(addr);
-  if (getsockname(tcp, reinterpret_cast<sockaddr*>(&addr), &len) != 0) {
-    CloseSock(tcp);
-    return 0;
-  }
-  socket_t udp = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-  const bool ok = udp != kBad && bind(udp, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0;
-  CloseSock(udp);
-  CloseSock(tcp);
-  return ok ? ntohs(addr.sin_port) : 0;
+  return 0;
 }
 
 bool InstallSocketAt(int fd_number, socket_t s) {
