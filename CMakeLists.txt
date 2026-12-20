@@ -376,6 +376,8 @@ set(LARECOMP_SOURCES
     src/mc_engine/modloader/gtr_lists.cpp
     src/mc_engine/modloader/gtr_restore.cpp
     src/mc_engine/modloader/dlc_content.cpp
+    src/mc_engine/modloader/archive_mount.cpp
+    src/mc_engine/modloader/archive_build.cpp
     src/mc_engine/modloader/modloader.cpp
     src/mc_engine/modloader/rim_shop.cpp
     src/mc_engine/modloader/build_cache.cpp
@@ -586,6 +588,11 @@ target_include_directories(larecomp_hud_track_test PRIVATE src src/mc_engine/cin
 add_executable(larecomp_friends_test EXCLUDE_FROM_ALL
     src/mc_engine/online/friends/friends_test.cpp thirdparty/monocypher/monocypher.c)
 target_compile_features(larecomp_friends_test PRIVATE cxx_std_20)
+# The one-session mod policy has a host test.
+add_executable(larecomp_mod_session_test EXCLUDE_FROM_ALL src/mc_engine/modloader/mod_session_test.cpp)
+target_compile_features(larecomp_mod_session_test PRIVATE cxx_std_20)
+target_include_directories(larecomp_mod_session_test PRIVATE src)
+
 # The rules for a mod name or file path a server sends (src/mc_engine/modloader/modsbrowser/mod_path_rules.h) have a check that needs no game:
 #   cmake --build <build dir> --target larecomp_mod_path_rules_test, then run <build dir>/larecomp_mod_path_rules_test (exit 0 = passed).
 add_executable(larecomp_mod_path_rules_test EXCLUDE_FROM_ALL
@@ -1590,6 +1597,54 @@ else()
         "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/tomlplusplus/include")
     target_link_libraries(larecomp PRIVATE larecomp_tomlplusplus)
 
+    # Exercise the texture replacement index with the one-session switch.
+    add_executable(larecomp_texture_mods_entry_test EXCLUDE_FROM_ALL
+        src/gpu/texture_mods_entry_test.cpp src/gpu/texture_mods.cpp
+        src/settings/larecomp_settings.cpp)
+    target_include_directories(larecomp_texture_mods_entry_test PRIVATE src thirdparty/plume)
+    set_target_properties(larecomp_texture_mods_entry_test PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/test-texture-mods")
+    target_link_libraries(larecomp_texture_mods_entry_test PRIVATE rex::base larecomp_tomlplusplus)
+    rexglue_link_host_allocator(larecomp_texture_mods_entry_test)
+
+    # Exercise the mod-data entry points with the one-session switch.
+    add_executable(larecomp_mod_data_entry_test EXCLUDE_FROM_ALL
+        src/mc_engine/modloader/features/mod_data_entry_test.cpp
+        src/mc_engine/modloader/features/mod_data.cpp
+        src/settings/larecomp_settings.cpp)
+    target_include_directories(larecomp_mod_data_entry_test PRIVATE src)
+    set_target_properties(larecomp_mod_data_entry_test PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/test-mod-data")
+    target_link_libraries(larecomp_mod_data_entry_test PRIVATE rex::base larecomp_tomlplusplus)
+    rexglue_link_host_allocator(larecomp_mod_data_entry_test)
+
+    # Exercise texture dumping with the one-session switch.
+    add_executable(larecomp_texture_dump_entry_test EXCLUDE_FROM_ALL
+        src/mc_engine/core/texture_dump_entry_test.cpp
+        src/mc_engine/core/texture_dump.cpp
+        src/settings/larecomp_settings.cpp)
+    target_include_directories(larecomp_texture_dump_entry_test PRIVATE src)
+    target_link_libraries(larecomp_texture_dump_entry_test PRIVATE rex::xenos rex::base larecomp_tomlplusplus)
+    rexglue_link_host_allocator(larecomp_texture_dump_entry_test)
+
+    # Exercise city-pack requests with and without mod sources.
+    add_executable(larecomp_city_pack_mods_entry_test EXCLUDE_FROM_ALL
+        src/bootprogress/city_pack_mods_entry_test.cpp
+        src/settings/larecomp_settings.cpp)
+    target_include_directories(larecomp_city_pack_mods_entry_test PRIVATE src)
+    target_link_libraries(larecomp_city_pack_mods_entry_test PRIVATE rex::base larecomp_tomlplusplus)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(larecomp_city_pack_mods_entry_test PRIVATE -ffunction-sections -fdata-sections)
+    elseif(MSVC)
+        target_compile_options(larecomp_city_pack_mods_entry_test PRIVATE /Gy)
+    endif()
+    if(WIN32)
+        target_link_options(larecomp_city_pack_mods_entry_test PRIVATE "LINKER:/OPT:REF")
+    else()
+        target_link_options(larecomp_city_pack_mods_entry_test PRIVATE "LINKER:--gc-sections")
+    endif()
+    rexglue_link_host_allocator(larecomp_city_pack_mods_entry_test)
+
     # Real registry and config I/O with no game or GPU. The test's save and read
     # phases run in separate processes, just like closing and reopening the game.
     add_executable(larecomp_preset_roundtrip_test EXCLUDE_FROM_ALL
@@ -1755,6 +1810,32 @@ else()
         src/mc_engine/modloader/xcompress.cpp
         "${LARECOMP_MSPACK_DIR}/lzxd.c")
     target_include_directories(larecomp_rsc5_placement_test PRIVATE src/mc_engine/modloader)
+    # The initial guest mount hook and the archive-origin count, with guest memory simulated.
+    add_executable(larecomp_archive_mount_entry_test EXCLUDE_FROM_ALL
+        src/mc_engine/modloader/archive_mount_entry_test.cpp
+        src/mc_engine/modloader/archive_mount.cpp
+        src/mc_engine/hooks/mods.cpp
+        src/mc_engine/modloader/rpf3.cpp
+        src/mc_engine/modloader/placement_repair.cpp
+        src/mc_engine/modloader/rsc5.cpp
+        src/mc_engine/modloader/aes256.cpp
+        src/mc_engine/modloader/lzx_encode.cpp
+        src/mc_engine/modloader/objmesh.cpp
+        src/mc_engine/modloader/texture.cpp
+        src/mc_engine/modloader/xcompress.cpp
+        "${LARECOMP_MSPACK_DIR}/lzxd.c")
+    target_include_directories(larecomp_archive_mount_entry_test PRIVATE src src/mc_engine/modloader)
+    target_link_libraries(larecomp_archive_mount_entry_test PRIVATE rex::base)
+    rexglue_link_host_allocator(larecomp_archive_mount_entry_test)
+
+    # Exercise the archive build entry point with both session choices.
+    add_executable(larecomp_archive_build_entry_test EXCLUDE_FROM_ALL
+        src/mc_engine/modloader/archive_build_entry_test.cpp
+        src/mc_engine/modloader/archive_build.cpp
+        src/settings/larecomp_settings.cpp)
+    target_include_directories(larecomp_archive_build_entry_test PRIVATE src)
+    target_link_libraries(larecomp_archive_build_entry_test PRIVATE rex::base larecomp_tomlplusplus)
+    rexglue_link_host_allocator(larecomp_archive_build_entry_test)
     set_source_files_properties("${LARECOMP_MSPACK_DIR}/lzxd.c" PROPERTIES
         INCLUDE_DIRECTORIES "${LARECOMP_MSPACK_DIR}" COMPILE_OPTIONS "-w")
     endif()
