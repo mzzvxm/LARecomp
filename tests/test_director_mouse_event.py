@@ -12,6 +12,7 @@ class MouseEventTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         compiler = os.environ.get('CXX') or shutil.which('c++')
         self.assertIsNotNone(compiler, 'set CXX to a C++20 compiler')
+        assert compiler is not None
         with tempfile.TemporaryDirectory() as temp:
             temp = Path(temp)
             (temp / 'SDL3').mkdir()
