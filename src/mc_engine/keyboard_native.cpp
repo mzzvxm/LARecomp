@@ -1243,6 +1243,7 @@ uint32_t g_photo_zoom_icon = 0;
 uint32_t g_photo_pan_icon = 0;
 std::atomic<int16_t> g_photo_pan_x{0}, g_photo_pan_y{0};
 std::atomic<int> g_photo_key_zoom{0};
+std::atomic<bool> g_map_nav_held{false};
 
 struct GlyphTexture {
     uint32_t base = 0;                 // guest address of the pixel data
@@ -2210,6 +2211,29 @@ void PublishPhotoKeys(const larecomp::kbm::KeySnapshot& keys, bool photo_front) 
     g_photo_key_zoom.store(zoom, std::memory_order_relaxed);
 }
 
+void PublishMapNavKeys(const larecomp::kbm::KeySnapshot& keys, bool enabled) {
+    struct Lists {
+        uint32_t gen = 0;
+        std::vector<uint8_t> dir[4];
+    };
+    static Lists lists;
+    const uint32_t gen = BindingsGen();
+    if (lists.gen != gen) {
+        lists.gen = gen;
+        const std::string names[4] = {larecomp::settings::kb_ui_up.Get(), larecomp::settings::kb_ui_down.Get(),
+                                      larecomp::settings::kb_ui_left.Get(), larecomp::settings::kb_ui_right.Get()};
+        for (int i = 0; i < 4; ++i) {
+            lists.dir[i].clear();
+            for (const KeyRef& k : ParseKeyList(names[i])) lists.dir[i].push_back(k.vk);
+        }
+    }
+    bool held = false;
+    if (enabled)
+        for (const auto& list : lists.dir)
+            for (uint8_t vk : list) held = held || keys.Test(vk);
+    g_map_nav_held.store(held, std::memory_order_relaxed);
+}
+
 }  // namespace
 
 void Hook_KeyboardFeed() {
@@ -2245,6 +2269,7 @@ void Hook_KeyboardFeed() {
     const bool keyboard = larecomp::settings::keyboard_native.Get();
     if (keyboard) FeedKeys(b, keys);
     PublishPhotoKeys(keys, keyboard && !overlay && PhotoSnapShotInFront(b));
+    PublishMapNavKeys(keys, keyboard && !overlay);
     // The pad's extra buttons work with or without the native keyboard.
     FeedExtras(b, keys);
     if (!keyboard) {
@@ -2306,6 +2331,7 @@ void RequestCameraRig(int rig) {
 
 bool MenuScreenUp() { return g_screen_menu.load(std::memory_order_relaxed); }
 bool PhoneScreenUp() { return g_screen_phone.load(std::memory_order_relaxed); }
+bool MapNavigationKeyHeld() { return g_map_nav_held.load(std::memory_order_relaxed); }
 bool MouseDragButtonHeld() { return g_keys.Held(0x01) || g_keys.Held(0x02); }  // LMB, RMB (kbm_input.h kMouseKeys)
 
 static larecomp::keyboard_steering::SteeringSnapshot SteeringRateSnapshot(
@@ -2532,6 +2558,7 @@ uint32_t PhotoCameraIcon(uint8_t*, bool) { return 15; }
 uint32_t PhotoZoomIcon() { return 0; }
 uint32_t PhotoPanIcon() { return 0; }
 bool PhoneScreenUp() { return false; }
+bool MapNavigationKeyHeld() { return false; }
 bool MouseDragButtonHeld() { return false; }
 
 bool GameEntered() { return false; }
