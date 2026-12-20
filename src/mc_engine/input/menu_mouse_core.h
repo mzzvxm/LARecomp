@@ -576,7 +576,7 @@ private:
 // ---------------------------------------------------------------------------------------------------------------------------------
 
 // A menu button the mouse presses (kbm_input.h MenuKey has the same set; this one is the pure side).
-enum class Act : uint8_t { None, Accept, Back, Up, Down, Left, Right };
+enum class Act : uint8_t { None, Accept, Back, Up, Down, Left, Right, BoundLeft, BoundRight };
 
 // A left click. `rows_known`: the layout of the menu passed Plausible and the list's highlight can be read and set. Not known: ACCEPT on whatever is highlighted if fallback_accept is true. Known: a click
 // on no row does nothing; a click on a row first moves the highlight there (`select_first`) and then presses ACCEPT, or, on a settings row's left or right part, the arrow.
@@ -596,6 +596,14 @@ inline ClickPlan PlanLeftClick(bool rows_known, int hit_row, Zone zone, bool val
     p.act = Act::Accept;
     if (value_row && zone == Zone::ValueLeft) p.act = Act::Left;
     if (value_row && zone == Zone::ValueRight) p.act = Act::Right;
+    return p;
+}
+
+// An explicitly bound mouse button sends that binding after the clicked row is
+// selected. For unplaced rows it still sends the player's binding.
+inline ClickPlan PlanCameraLeftClick(bool bound, bool rows_known, int hit_row, Zone zone, bool value_row, bool fallback_accept) {
+    ClickPlan p = PlanLeftClick(rows_known, hit_row, zone, value_row, fallback_accept);
+    if (bound) p.act = Act::BoundLeft;
     return p;
 }
 
@@ -963,9 +971,9 @@ private:
 
 // Dispatch non-left events in their queued order; left clicks need menu geometry.
 template <typename Queue>
-inline bool DispatchMenuEvent(const ButtonGestures::Event& event, WheelAccum& wheel, Queue queue) {
+inline bool DispatchMenuEvent(const ButtonGestures::Event& event, WheelAccum& wheel, Queue queue, bool right_bound = false) {
     if (event.button == Button::Back || event.button == Button::Right) {
-        queue(Act::Back);
+        queue(event.button == Button::Right && right_bound ? Act::BoundRight : Act::Back);
         return true;
     }
     if (event.button == Button::Wheel) {
