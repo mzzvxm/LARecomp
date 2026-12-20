@@ -237,12 +237,15 @@ struct GarageOrbit {
   V3 pivot;
   float floor_y = 0.0f, radius = 0.0f, base_angle = 0.0f, base_elevation = 0.0f, yaw = 0.0f, elevation = 0.0f;
   // The game's own framing/presentation state: its last accepted raw camera angle/elevation at the car,
-  // and the previous raw framing radius / idle sync window used by the radius tracker and re-latch.
+  // and the previous raw framing radius / idle settle time used by the radius tracker and re-latch.
   float game_angle = 0.0f, game_elevation = 0.0f;
   float prev_raw_radius = 0.0f;
-  uint8_t idle_sync_frames = 10;
+  float idle_sync_time = 0.0f;
+  bool raw_active = false;
+  bool skip_idle_delta = false;
   bool game_valid = false;
 };
+inline constexpr float kGarageSettleSeconds = 0.15f;
 inline float GarageAxis(uint8_t byte) {
   float v = (float(byte) - 127.5f) / 127.0f;
   v = std::clamp(v, -1.0f, 1.0f);
@@ -257,7 +260,7 @@ inline bool LatchGarageOrbit(GarageOrbit& g, const V3& pivot, float floor_y, con
   g.base_angle = std::atan2(arm.x, arm.z); g.base_elevation = Elevation(arm);
   g.elevation = g.base_elevation;
   g.game_angle = g.base_angle; g.game_elevation = g.base_elevation; g.game_valid = true;
-  g.prev_raw_radius = radius; g.idle_sync_frames = 10;
+  g.prev_raw_radius = radius; g.idle_sync_time = kGarageSettleSeconds;
   return true;
 }
 inline void StepGarageOrbit(GarageOrbit& g, uint8_t rx, uint8_t ry, float dt,
@@ -280,8 +283,8 @@ inline float WrapAngle(float a) {
 }
 
 // The game's own car-view framing changed (paint or part preview, another car) while the car anchor stayed the same.
-// game_angle/game_elevation are the anchored reference: synced while the stick moves and for 10 idle frames after,
-// then held, so a slow game re-frame accumulates past the thresholds instead of being followed every frame.
+// game_angle/game_elevation are the anchored reference: synced while the stick moves and for kGarageSettleSeconds
+// (about 0.15 s of clamped frame time) after, then held, so a slow game re-frame accumulates past the thresholds.
 inline bool GarageNeedsRelatch(const GarageOrbit& g, uint32_t old_entity, const V3& old_origin, const V3& old_up,
                                uint32_t entity, const V3& origin, const V3& up, const V3* raw_pos) {
   if (!g.ready) return true;
@@ -309,25 +312,39 @@ inline void GarageSyncRaw(GarageOrbit& g, const V3& raw) {
   g.game_valid = true;
 }
 
-inline void GarageObserveRaw(GarageOrbit& g, const V3& raw, bool stick_active) {
+inline void GarageObserveRaw(GarageOrbit& g, const V3& raw, bool stick_active, float dt) {
+  const float step = std::clamp(dt, 0.0f, 0.1f);
   if (stick_active) {
-    g.idle_sync_frames = 0;
+    g.idle_sync_time = 0.0f;
+    g.raw_active = true;
+    g.skip_idle_delta = false;
     GarageSyncRaw(g, raw);
-  } else if (g.idle_sync_frames < 10) {
+    return;
+  }
+  g.skip_idle_delta = g.raw_active;
+  g.raw_active = false;
+  if (g.idle_sync_time < kGarageSettleSeconds) {
     GarageSyncRaw(g, raw);
-    ++g.idle_sync_frames;
+    g.idle_sync_time += step;
   }
 }
 
 // No zoom flag: keep the previous raw radius, add its idle-frame change to our radius, and always update it.
-// A drag changes the raw pose but not our radius, and every zoom route (wheel, triggers, keyboard) is covered
-// because it only appears as a change in the game's framing distance on idle frames.
-inline bool GarageTrackRadius(float raw_radius, bool stick_active, float& radius, float& prev_raw_radius) {
+// A drag changes the raw pose but not our radius (a wheel tick during a held drag is not followed); the first
+// idle frame is skipped because the game's pose lags the stick by one frame, but prev is still updated.
+// Every zoom route (wheel, triggers, keyboard) is covered because it changes the framing distance on idle frames.
+inline bool GarageTrackRadius(float raw_radius, bool stick_active, bool first_idle, float& radius, float& prev_raw_radius) {
   if (!std::isfinite(raw_radius) || !(raw_radius > 0.5f)) return false;
   if (!std::isfinite(prev_raw_radius) || !(prev_raw_radius > 0.5f)) prev_raw_radius = raw_radius;
-  else if (!stick_active) radius = std::max(0.5f, radius + (raw_radius - prev_raw_radius));
+  else if (!stick_active && !first_idle) radius = std::max(0.5f, radius + (raw_radius - prev_raw_radius));
   prev_raw_radius = raw_radius;
   return true;
+}
+
+// A car-local middle must sit inside the body: above the floor and within the car's footprint.
+inline bool GaragePivotLocalValid(const V3& local) {
+  return std::isfinite(local.x) && std::isfinite(local.y) && std::isfinite(local.z) &&
+         local.y > 0.2f && local.y < 2.0f && std::fabs(local.x) < 1.5f && std::fabs(local.z) < 1.5f;
 }
 
 struct BoomLegacyGate {

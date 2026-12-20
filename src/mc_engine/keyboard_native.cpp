@@ -2191,7 +2191,7 @@ void PublishPhotoKeys(const larecomp::kbm::KeySnapshot& keys, bool photo_front) 
             lists.zoom[i].clear();
             for (const KeyRef& k : ParseKeyList(names[4 + i])) lists.zoom[i].push_back(k.vk);
         }
-        lists.routing = larecomp::prompts::PhotoKeyRoutingForLists(names[4], names[5]);
+        lists.routing = larecomp::prompts::PhotoKeyRoutingForLists(lists.zoom[0], lists.zoom[1]);
     }
     auto held = [&](const std::vector<uint8_t>& vks) {
         for (uint8_t vk : vks) if (keys.Test(vk)) return true;
