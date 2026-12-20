@@ -225,7 +225,7 @@ void TestGarageOrbitAimsAtTheMiddle() {
 }
 
 void TestGarageStep() {
-  GarageOrbit g; const V3 pivot{0.0f, 0.645f, 0.0f}, cam{0.0f, 1.7f, -9.8f};
+  GarageOrbit g; const V3 pivot{0.0f, 0.8f, 0.0f}, cam{0.0f, 1.7f, -9.8f};
   CHECK(LatchGarageOrbit(g, pivot, 0.0f, cam));
   const V3 arm = Sub(cam, pivot);
   CHECK(Near(g.radius, Len(arm), 1e-5f) && Near(g.base_elevation, Elevation(arm), 1e-6f));
@@ -251,9 +251,44 @@ void TestGarageStep() {
   CHECK(Near(GaragePose(low).pos.y, 0.15f, 1e-3f));
 }
 
+void TestGarageRelatch() {
+  GarageOrbit g;
+  const V3 pivot{0.0f, 0.8f, 0.0f}, origin{0.0f, 0.0f, 0.0f}, up{0.0f, 1.0f, 0.0f};
+  const V3 cam = AimedOrbit(pivot, 6.4f, 0.40f, 0.10f).pos;
+  CHECK(LatchGarageOrbit(g, pivot, 0.0f, cam));
+  const V3 raw = cam;
+  CHECK(!GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &raw));
+  CHECK(GarageNeedsRelatch(g, 7, origin, up, 8, origin, up, &raw));  // another car
+  CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, {0.06f, 0.0f, 0.0f}, up, &raw));  // car moved
+  CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, origin, {0.2f, 0.9f, 0.0f}, &raw));  // car tilted
+  // The game changes its own framing (base angle or elevation) while the car stays put.
+  const V3 yawed = AimedOrbit(pivot, 6.4f, 0.65f, 0.10f).pos;
+  const V3 raised = AimedOrbit(pivot, 6.4f, 0.40f, 0.35f).pos;
+  CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &yawed));
+  CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &raised));
+  // After our own drag the raw pose follows the orbit, so it is not a re-frame (and wrap across pi works).
+  g.yaw = 0.25f; g.elevation = 0.30f;
+  const V3 dragged = AimedOrbit(pivot, 6.4f, g.base_angle + g.yaw, g.elevation).pos;
+  CHECK(!GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &dragged));
+  g.base_angle = kPi - 0.02f; g.yaw = 0.08f;
+  const V3 wrapped = AimedOrbit(pivot, 6.4f, -kPi + 0.04f, g.elevation).pos;
+  CHECK(!GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &wrapped));
+  CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, nullptr) == false);
+}
+
+void TestGarageRadiusState() {
+  float r = 3.01f;
+  CHECK(GarageRadiusFromState(3.01f, 2.64f, r) && Near(r, 3.01f, 1e-6f));
+  CHECK(GarageRadiusFromState(-3.01f, 2.64f, r) && Near(r, 3.01f, 1e-6f));
+  r = 3.01f;
+  CHECK(!GarageRadiusFromState(1.0f, 5.59f, r) && Near(r, 3.01f, 1e-6f));
+  CHECK(!GarageRadiusFromState(NAN, 5.59f, r) && Near(r, 3.01f, 1e-6f));
+  CHECK(!GarageRadiusFromState(3.0f, 0.0f, r) && Near(r, 3.01f, 1e-6f));
+}
+
 void TestGarageFloorClamp() {
   GarageOrbit g;
-  const V3 pivot{0.0f, 0.645f, 0.0f};
+  const V3 pivot{0.0f, 0.8f, 0.0f};
   const float floor = 0.0f;
   CHECK(LatchGarageOrbit(g, pivot, floor, {0.0f, 0.645f + 6.4f * std::sin(0.004f), -6.4f * std::cos(0.004f)}));
   for (int i = 0; i < 400; ++i) {
@@ -364,6 +399,8 @@ int main(int argc, char** argv) {
   TestOldCentreMissed();
   TestGarageOrbitAimsAtTheMiddle();
   TestGarageStep();
+  TestGarageRelatch();
+  TestGarageRadiusState();
   TestGarageFloorClamp();
   TestLegacyGate();
   for (int i = 1; i < argc; ++i) {
