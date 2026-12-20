@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <limits>
 #include <mutex>
 #include <thread>
 
@@ -196,6 +197,16 @@ const char* StatusText(int status) {
 
 }  // namespace
 
+size_t DefaultRouteBodyLimit(const std::string& method, const std::string& path) {
+  if (path == "/identity/v1" && method == "POST") return kMasterIdentityBodyBytes;
+  if (path == "/servers") return kSmallRouteBodyBytes;
+  if (path == "/rmr/v1" && method == "POST") return kMaxServerRequestBytes;
+  if (path == "/lb/v1" && method == "POST") return kLeaderboardBodyBytes;
+  if (path == "/identity/v1" || path == "/rmr/v1" || path == "/lb/v1")
+    return kSmallRouteBodyBytes;
+  return std::numeric_limits<size_t>::max();
+}
+
 void SplitHostPort(const std::string& in, std::string& host, uint16_t& port) {
   host = in;
   while (!host.empty() && std::isspace(static_cast<unsigned char>(host.back()))) host.pop_back();
@@ -330,7 +341,7 @@ void SendBusyResponse(socket_t socket) {
 
 bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>& stop,
                    size_t per_ip, int read_timeout_ms, size_t max_body_bytes,
-                   size_t body_budget_bytes) {
+                   size_t body_budget_bytes, const RouteBodyLimit& route_body_limit) {
   namespace http = larecomp::online::http;
   struct SendJob {
     socket_t socket = kBadSocket;
@@ -506,7 +517,8 @@ bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>&
   }, per_ip, std::chrono::milliseconds(read_timeout_ms), std::chrono::milliseconds(200),
      std::chrono::seconds(1), true,
      std::chrono::milliseconds(kServerBodyIdleTimeoutMs),
-     std::chrono::milliseconds(kServerBodyTotalTimeoutMs), max_body_bytes, body_budget_bytes);
+     std::chrono::milliseconds(kServerBodyTotalTimeoutMs), max_body_bytes, body_budget_bytes,
+     route_body_limit);
   while (!stop.load()) {
     fd_set rd;
     FD_ZERO(&rd);
@@ -532,7 +544,7 @@ bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>&
 
 bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
            std::string* error, uint32_t bind_ipv4, size_t per_ip, int read_timeout_ms,
-           size_t max_body_bytes, size_t body_budget_bytes) {
+           size_t max_body_bytes, size_t body_budget_bytes, RouteBodyLimit route_body_limit) {
   if (!EnsureStartup()) {
     if (error) *error = "socket startup failed";
     return false;
@@ -561,13 +573,13 @@ bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
     return false;
   }
   return ServeListener(ls, handler, stop, per_ip, read_timeout_ms, max_body_bytes,
-                       body_budget_bytes);
+                       body_budget_bytes, route_body_limit);
 }
 
 bool ServeOnSocket(std::intptr_t listener, const Handler& handler,
                    const std::atomic<bool>& stop, std::string* error,
                    size_t per_ip, int read_timeout_ms, size_t max_body_bytes,
-                   size_t body_budget_bytes) {
+                   size_t body_budget_bytes, RouteBodyLimit route_body_limit) {
   if (!EnsureStartup()) {
     if (error) *error = "socket startup failed";
     return false;
@@ -585,7 +597,7 @@ bool ServeOnSocket(std::intptr_t listener, const Handler& handler,
     return false;
   }
   return ServeListener(ls, handler, stop, per_ip, read_timeout_ms, max_body_bytes,
-                       body_budget_bytes);
+                       body_budget_bytes, route_body_limit);
 }
 
 }  // namespace rmr::net

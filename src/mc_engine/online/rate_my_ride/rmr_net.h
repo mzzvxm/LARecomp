@@ -28,6 +28,17 @@ inline constexpr int kServerBodyIdleTimeoutMs = 10000;
 inline constexpr int kServerBodyTotalTimeoutMs = 120000;
 inline constexpr size_t kServerPerIp = 4;
 inline constexpr size_t kServerBodyBudgetBytes = 64 * 1024 * 1024;
+// Request body limits for the server routes, checked from headers before the
+// body is read. Other routes fall back to the server's overall cap.
+inline constexpr size_t kSmallRouteBodyBytes = 256;
+inline constexpr size_t kMasterIdentityBodyBytes = 4096;
+inline constexpr size_t kLeaderboardBodyBytes = 4096;
+
+using RouteBodyLimit = std::function<size_t(const std::string& method, const std::string& path)>;
+
+// Body limit for one request, chosen from its method and path (without query).
+// Returns the largest size_t when the route has no smaller limit.
+size_t DefaultRouteBodyLimit(const std::string& method, const std::string& path);
 
 struct PostResult {
   bool transport_ok = false;  // connected, sent, and got a complete response
@@ -69,7 +80,8 @@ bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
            std::string* error, uint32_t bind_ipv4 = 0, size_t per_ip = kServerPerIp,
            int read_timeout_ms = kServerReadTimeoutMs,
            size_t max_body_bytes = rmr::kMaxRequestBytes,
-           size_t body_budget_bytes = kServerBodyBudgetBytes);
+           size_t body_budget_bytes = kServerBodyBudgetBytes,
+           RouteBodyLimit route_body_limit = DefaultRouteBodyLimit);
 
 // Serves on an already-bound, listening TCP socket (a native socket handle
 // passed as intptr_t) instead of creating and binding one. Takes ownership
@@ -78,6 +90,7 @@ bool ServeOnSocket(std::intptr_t listener, const Handler& handler,
                    const std::atomic<bool>& stop, std::string* error,
                    size_t per_ip = kServerPerIp, int read_timeout_ms = kServerReadTimeoutMs,
                    size_t max_body_bytes = rmr::kMaxRequestBytes,
-                   size_t body_budget_bytes = kServerBodyBudgetBytes);
+                   size_t body_budget_bytes = kServerBodyBudgetBytes,
+                   RouteBodyLimit route_body_limit = DefaultRouteBodyLimit);
 
 }  // namespace rmr::net
