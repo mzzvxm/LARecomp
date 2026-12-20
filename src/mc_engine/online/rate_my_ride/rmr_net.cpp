@@ -361,11 +361,11 @@ bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>&
         if (!stopping && http::Clock::now() < job.deadline) {
           bool ok = http::SendProgress(job.socket, job.head.data(), job.head.size(), job.deadline,
                                        kResponseIdle, &stop_, kMinResponseRate,
-                                       kResponseRateGrace);
+                                       kResponseRateGrace, http::kStopGrace);
           if (ok && !job.body.empty())
             ok = http::SendProgress(job.socket, reinterpret_cast<const char*>(job.body.data()),
                                     job.body.size(), job.deadline, kResponseIdle, &stop_,
-                                    kMinResponseRate, kResponseRateGrace);
+                                    kMinResponseRate, kResponseRateGrace, http::kStopGrace);
           (void)ok;
         }
         CloseSocket(job.socket);
@@ -418,9 +418,10 @@ bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>&
       return true;
     }
     if (http::SendProgress(cs, out.data(), out.size(), write_deadline, kResponseIdle, &stop,
-                           kMinResponseRate, kResponseRateGrace))
+                           kMinResponseRate, kResponseRateGrace, http::kStopGrace))
       http::SendProgress(cs, reinterpret_cast<const char*>(resp.body.data()), resp.body.size(),
-                         write_deadline, kResponseIdle, &stop, kMinResponseRate, kResponseRateGrace);
+                         write_deadline, kResponseIdle, &stop, kMinResponseRate, kResponseRateGrace,
+                         http::kStopGrace);
     return false;
   }, per_ip, std::chrono::milliseconds(read_timeout_ms), std::chrono::milliseconds(200),
      std::chrono::seconds(1), true,
