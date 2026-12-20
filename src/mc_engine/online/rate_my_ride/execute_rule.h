@@ -37,4 +37,17 @@ inline bool RideRetrySafe(bool sent, bool transport_ok, int status, bool read_on
   if (transport_ok) return status == 400 || status == 503;
   return !sent || read_only;
 }
+
+enum class RideAttempt { kDone, kRetry };
+
+// Sends a ride request up to `attempts` times, waiting between them, until one is done or the
+// player went offline.
+template <typename Online, typename Try, typename Wait>
+void RetryRide(int attempts, Online online, Try try_once, Wait wait) {
+  for (int attempt = 1; attempt <= attempts; ++attempt) {
+    if (try_once(attempt) == RideAttempt::kDone || attempt == attempts) return;
+    wait(attempt);
+    if (!online()) return;
+  }
+}
 }  // namespace rmr::client
