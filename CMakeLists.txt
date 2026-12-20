@@ -2331,9 +2331,16 @@ else()
     endif()
     set(LARECOMP_SERVER_VERSION "unknown" CACHE STRING
         "Version string compiled into the standalone servers (for example the git commit)")
+    set(LARECOMP_TEST_SERVER_VERSION "${LARECOMP_SERVER_VERSION}" CACHE STRING
+        "Version string the server host tests expect in /status")
     foreach(_larecomp_server larecomp_relay_server larecomp_master_server larecomp_rmr_server)
         target_compile_definitions(${_larecomp_server} PRIVATE
             LARECOMP_SERVER_VERSION="${LARECOMP_SERVER_VERSION}")
+    endforeach()
+    foreach(_larecomp_server_test larecomp_master_server_test larecomp_rmr_server_test)
+        target_compile_definitions(${_larecomp_server_test} PRIVATE
+            LARECOMP_SERVER_VERSION="${LARECOMP_SERVER_VERSION}"
+            LARECOMP_TEST_SERVER_VERSION="${LARECOMP_TEST_SERVER_VERSION}")
     endforeach()
     # The --bind <ip> option of the three servers above (src/mc_engine/online/bind_address.h; also LARECOMP_BIND) has a check
     # that needs no game, no SDK and no real server, on loopback only (127.0.0.1 and 127.0.0.2; it never opens a socket on

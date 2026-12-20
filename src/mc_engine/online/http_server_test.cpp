@@ -443,6 +443,64 @@ static bool SlowHeadersDoNotOccupyWorkers() {
   return ok && error.empty();
 }
 
+static bool SlowBodiesDoNotOccupyWorkers() {
+  Socket probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(0x7f000001);
+  if (probe == kInvalid || bind(probe, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) return false;
+  socklen_t len = sizeof(addr);
+  if (getsockname(probe, reinterpret_cast<sockaddr*>(&addr), &len) != 0) { Close(probe); return false; }
+  const uint16_t port = ntohs(addr.sin_port);
+  Close(probe);
+  std::atomic<bool> stop{false};
+  std::atomic<int> handled{0};
+  std::string error;
+  std::thread server([&] {
+    rmr::net::Serve(port, [&](const auto&, auto& response) {
+      ++handled;
+      response.body = {'o', 'k'};
+      response.content_type = "text/plain";
+    }, stop, &error, 0x7f000001, 6, 10000);
+  });
+  Socket ready = kInvalid;
+  for (int i = 0; i < 100 && ready == kInvalid; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    ready = Connect(port);
+  }
+  if (ready != kInvalid) Close(ready);
+  std::vector<Socket> slow;
+  bool ok = true;
+  const std::string headers =
+      "POST /slow HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1048576\r\n\r\nx";
+  const uint32_t sources[] = {0x7f000002u, 0x7f000003u, 0x7f000004u};
+  for (uint32_t source : sources) {
+    for (int i = 0; i < 3; ++i) {
+      Socket s = Connect(port, source);
+      if (s == kInvalid || !Send(s, headers)) {
+        if (s != kInvalid) Close(s);
+        ok = false;
+        break;
+      }
+      slow.push_back(s);
+    }
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(150));
+  const auto start = std::chrono::steady_clock::now();
+  std::string reply;
+  if (ok) {
+    Socket fast = Connect(port);
+    if (fast != kInvalid && Send(fast, "GET /fast HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+      reply = Read(fast, 3);
+    if (fast != kInvalid) Close(fast);
+  }
+  const auto elapsed = std::chrono::steady_clock::now() - start;
+  ok = ok && reply.find(" 200 ") != std::string::npos && handled.load() == 1 &&
+       elapsed < std::chrono::seconds(1);
+  for (Socket s : slow) Close(s);
+  stop = true;
+  server.join();
+  return ok && error.empty();
+}
+
 static bool SilentSocketsCutAtTenSeconds() {
   Socket probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(0x7f000001);
@@ -645,6 +703,7 @@ int main() {
   server.join();
   check(error.empty(), "server stopped normally");
   check(SlowHeadersDoNotOccupyWorkers(), "slow headers on three addresses do not starve a fourth");
+  check(SlowBodiesDoNotOccupyWorkers(), "slow bodies on three addresses do not starve a fourth");
   check(SlowUploadFits(), "a legal body trickled over 12 seconds succeeds");
   check(SilentSocketsCutAtTenSeconds(), "silent header and body sockets are cut at 10 seconds");
   std::printf("HTTP server limits: %d failure(s)\n", failures);
