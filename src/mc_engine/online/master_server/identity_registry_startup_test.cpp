@@ -399,6 +399,23 @@ int main() {
               "an oversized primary is left untouched");
     }
 
+    {
+        const fs::path dir = make_case("damaged-hash-record-valid-backup");
+        const std::string backup_text = header + RecordLine("#racer", "#racer", owner, now);
+        WriteAll(dir / "identity_db.txt.bak", backup_text);
+        const std::string damaged = header + "#racer\tRacer\t" + std::string(64, 'a') + "\n";
+        WriteAll(dir / "identity_db.txt", damaged);
+        id::Registry registry;
+        std::string error;
+        Check(registry.Open(ConfigFor(dir), &error) && registry.size() == 1 && CountDamaged(dir) == 1 &&
+                  DamagedContents(dir) == damaged,
+              "a damaged # record falls back to the backup and keeps the nick");
+        Check(ReadAll(dir / "identity_db.txt") == backup_text,
+              "the backup restores the # nick record after a damaged record");
+        Check(Claim(registry, owner, "#racer"),
+              "the restored # nick remains owned after the damaged-file fallback");
+    }
+
     fs::remove_all(root);
     std::printf("identity registry startup: %d check(s), %d failure(s)\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

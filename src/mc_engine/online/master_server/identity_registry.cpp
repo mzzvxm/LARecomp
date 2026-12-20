@@ -103,14 +103,13 @@ bool Registry::ParseDbText(const std::string& text, std::map<std::string, Record
                 pos = newline + 1;
                 continue;
             }
+            if (line[0] == '#' && line.find('\t') == std::string::npos) {
+                if (newline == std::string::npos) break;
+                pos = newline + 1;
+                continue;
+            }
             const auto c = SplitTabs(line);
             if (c.size() != 8) {
-                // A comment has no record fields; a nick may start with '#'.
-                if (line[0] == '#') {
-                    if (newline == std::string::npos) break;
-                    pos = newline + 1;
-                    continue;
-                }
                 if (why) *why = "line " + std::to_string(line_number) + ": expected 8 tab-separated fields";
                 return false;
             }
