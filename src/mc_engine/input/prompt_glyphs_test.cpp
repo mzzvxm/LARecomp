@@ -39,7 +39,7 @@ const std::map<std::string, std::string> kDefaults = {
     {"kb_ui_start", "Return,Escape"}, {"kb_ui_select", "Tab"},            {"kb_drive_handbrake", "Space"},
     {"kb_drive_weight", "Control"},   {"kb_drive_nitro", "Shift,X,LMB"},  {"kb_drive_headlights", "H"},
     {"kb_drive_camera", "V"},         {"kb_drive_brake", "S,Down"},       {"kb_drive_gas", "W,Up"},
-    {"kb_drive_pause", ""},           {"kb_drive_map", "M"},
+    {"kb_drive_pause", ""},           {"kb_drive_map", "M"},              {"kb_drive_special", "F"},
 };
 
 std::vector<std::string> Split(const std::string& list) {
@@ -113,7 +113,7 @@ void TestKeyCvars() {
     auto x = KeyCvars(Slot::X, Context::Drive);
     CHECK(x[0] == "kb_drive_nitro" && x[1] == "kb_ui_x");
     auto lb = KeyCvars(Slot::LB, Context::Drive);
-    CHECK(lb[0] == "kb_ui_lb" && lb[1].empty());
+    CHECK(lb[0] == "kb_drive_special" && lb[1] == "kb_ui_lb");
     auto phone = KeyCvars(Slot::Phone, Context::Drive);
     CHECK(phone[0] == "kb_ui_select" && phone[1].empty());
     auto start = KeyCvars(Slot::Start, Context::Drive);
@@ -152,14 +152,14 @@ void TestKeyboardContexts() {
     CHECK((For(Family::Keyboard, Context::Drive, Slot::LT) == Art{ArtKind::KeyCap, "S"}));
     CHECK((For(Family::Keyboard, Context::Drive, Slot::RT) == Art{ArtKind::KeyCap, "W"}));
     CHECK((For(Family::Keyboard, Context::Drive, Slot::Back) == Art{ArtKind::KeyCap, "M"}));
-    CHECK((For(Family::Keyboard, Context::Drive, Slot::LB) == Art{ArtKind::KeyCap, "Q"}));
+    CHECK((For(Family::Keyboard, Context::Drive, Slot::LB) == Art{ArtKind::KeyCap, "F"}));
     CHECK((For(Family::Keyboard, Context::Drive, Slot::Start) == Art{ArtKind::KeyCap, "Return"}));  // kb_drive_pause is empty: the menu's Start key
     CHECK((For(Family::Keyboard, Context::Drive, Slot::Phone) == Art{ArtKind::KeyCap, "Tab"}));      // the phone answers through the menu's Back key on the road too
     // the same slot differs between the contexts exactly where the road has its own key
     int differ = 0;
     for (int i = 0; i < kSlotCount; ++i)
         if (For(Family::Keyboard, Context::Menu, Slot(i)) != For(Family::Keyboard, Context::Drive, Slot(i))) ++differ;
-    CHECK(differ == 8);  // A B X Y RB LT RT Back; LB, Start and the phone do not
+    CHECK(differ == 9);  // A B X Y LB RB LT RT Back; Start and the phone do not
     // a key with no cap in the folder is still drawn (the blank cap); an empty binding leaves the original art
     const std::set<std::string> none;
     CHECK((For(Family::Keyboard, Context::Menu, Slot::X, true, true, none) == Art{ArtKind::KeyCap, "X"}));
