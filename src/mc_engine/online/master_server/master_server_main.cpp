@@ -34,6 +34,7 @@
 //   --requests-per-ip-per-minute N    registry requests per caller IP (default 120)
 //   --recover-per-ip-per-hour N       recovery attempts per caller IP (default 20)
 //   --recover-per-nick-per-hour N     recovery attempts per nick (default 5)
+//   --accept-announce-from <ip>       only accept UDP announces from this relay IP
 //
 // Open UDP and TCP <port> inbound on the host's firewall.
 //
@@ -100,6 +101,7 @@ constexpr size_t kMaxPendingProbes = 4096;
 
 std::atomic<bool> g_stop{false};
 bool g_log_full_addresses = false;
+uint32_t g_accept_announce_from = 0;  // host order; 0 = accept from any address
 
 void OnSignal(int) { g_stop.store(true); }
 
@@ -284,6 +286,7 @@ void UdpLoop() {
     if (hdr->type == br::kAnnounce && n == int(sizeof(br::AnnounceMsg))) {
       const auto* m = reinterpret_cast<const br::AnnounceMsg*>(buf);
       const uint32_t ip = src.sin_addr.s_addr;
+      if (g_accept_announce_from != 0 && ip != htonl(g_accept_announce_from)) continue;
       auto& r = rate[ip];
       if (r.first != now / 60000) r = {now / 60000, 0};
       if (++r.second > kAnnouncesPerSourceIpPerMinute) continue;
@@ -421,6 +424,7 @@ int main(int argc, char** argv) {
   std::setvbuf(stdout, nullptr, _IONBF, 0);  // registry lines show up as they happen
   uint16_t port = br::kMasterPort;
   const char* bind_option = nullptr;
+  const char* accept_announce_option = nullptr;
   size_t http_per_ip = 4;
   bool data_dir_given = false;
   larecomp::identity::RegistryConfig id_config;
@@ -434,6 +438,10 @@ int main(int argc, char** argv) {
       bind_option = argv[++i];
     } else if (arg.rfind("--bind=", 0) == 0) {
       bind_option = argv[i] + 7;
+    } else if (arg == "--accept-announce-from" && i + 1 < argc) {
+      accept_announce_option = argv[++i];
+    } else if (arg.rfind("--accept-announce-from=", 0) == 0) {
+      accept_announce_option = argv[i] + 23;
     } else if (arg == "--data-dir" && i + 1 < argc) {
       id_config.dir = argv[++i];
       data_dir_given = true;
@@ -499,7 +507,7 @@ int main(int argc, char** argv) {
                   "[--expire-days 90] [--http-per-ip 4] [--registrations-per-ip-per-day 10] "
                   "[--registrations-per-day 1000] [--requests-per-ip-per-minute 120] "
                   "[--recover-per-ip-per-hour 20] [--recover-per-nick-per-hour 5] "
-                  "[--log-full-addresses]\n",
+                  "[--accept-announce-from <ip>] [--log-full-addresses]\n",
                   unsigned(br::kMasterPort));
       std::printf("Client addresses are masked by default; --log-full-addresses enables full logging.\n");
       return (arg == "--help" || arg == "-h") ? 0 : 2;
@@ -526,6 +534,14 @@ int main(int argc, char** argv) {
       Log(error);
       return 2;
     }
+  }
+  if (accept_announce_option) {
+    uint32_t allowed = 0;
+    if (!larecomp::online::ParseIpv4(accept_announce_option, &allowed) || allowed == 0) {
+      Log("--accept-announce-from needs an IPv4 address");
+      return 2;
+    }
+    g_accept_announce_from = allowed;
   }
   larecomp::identity::Registry registry;
   {
@@ -618,6 +634,7 @@ int main(int argc, char** argv) {
       std::to_string(bound_port) + "/servers");
   Log("bind: " + bind_to.text + (bind_to.any ? " (every interface)" : bind_to.loopback ? " (this machine only)" : "") +
       ", from " + bind_to.source);
+  if (g_accept_announce_from) Log("announce allowlist: " + std::string(accept_announce_option));
   Log("nick registry: " + std::to_string(registry.size()) +
       " nick(s); relays that check nicks set identity_master_key = \"" + master_pub +
       "\" in server.toml");
