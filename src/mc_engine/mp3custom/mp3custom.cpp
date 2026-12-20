@@ -3,6 +3,8 @@
 #include "settings/immortal.h"
 #include "mc_engine/modloader/modloader.h"
 #include "mc_engine/music/custom_music.h"
+#include "mc_engine/modloader/mod_session_setting.h"
+#include "mc_engine/modloader/mod_session_active.h"
 #include "mc_engine/music/id3_tags.h"
 #include "mp3_player.h"
 
@@ -434,7 +436,10 @@ void CollectNativeTitles() {
 
     for (const auto& mod : std::filesystem::directory_iterator(models, ec)) {
         if (!mod.is_directory()) continue;
+        const size_t before = g_native_titles.size();
         ScanTitlesFile(mod.path() / "music_titles.txt");
+        if (g_native_titles.size() > before)
+            larecomp::mods::NoteActiveMod(mod.path().filename().string());
     }
 
     // Tracks the native pipeline built this boot hand their titles over
@@ -723,6 +728,8 @@ void AnnounceSongByKey(uint32_t key_ea) {
 // ── Public entry points ───────────────────────────────────────────────
 
 void InitCustomMusic() {
+    if (!larecomp::mods::Enabled(larecomp::mods::Route::kMusic,
+                                  larecomp::mods::WithoutMods())) return;
     // Independent of the MP3 feature: a mod can add songs through the audio
     // metadata and ship no .mp3 at all.
     CollectNativeTitles();
@@ -741,6 +748,7 @@ void InitCustomMusic() {
         return;
     }
 
+    larecomp::mods::NoteActiveSource("custom music");
     MC_INFO("[mp3custom] {} track(s) queued for install", g_tracks.size());
 }
 

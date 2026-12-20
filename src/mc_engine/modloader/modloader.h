@@ -62,9 +62,8 @@ inline bool IsReservedModFolder(std::string_view name) {
            EqualsNoCase(name, "textures_replace") || EqualsNoCase(name, "music");
 }
 
-// The game mounts downloadable content after the list the mod archives are in,
-// which would let it win over them. Call after sub_822C3EF0, which mounts it,
-// with the archive manager it was called on: the mod archives go back behind.
+// Record mounted mod sources and keep their archives after downloaded content.
+// Call after the initial mount and after sub_822C3EF0 mounts later content.
 void PromoteModArchives(uint32_t manager);
 
 // Scans the mod folder, builds xarchive_mods.rpf and prepares the archive list the

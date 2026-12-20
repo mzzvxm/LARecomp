@@ -24,6 +24,7 @@
 
 #include "mc_engine/core/logging.h"
 #include "mc_engine/modloader/modloader.h"
+#include "mc_engine/modloader/mod_session_setting.h"
 
 namespace mcla {
 
@@ -334,6 +335,7 @@ void DumpGuestTexture(const std::filesystem::path& dump_dir, uint64_t content_ha
                       uint32_t width, uint32_t height, uint32_t pitch_blocks, bool tiled,
                       xenos::TextureFormat format, xenos::Endian endianness,
                       const uint8_t* guest_bytes, uint32_t guest_size) {
+  if (!larecomp::mods::Enabled(larecomp::mods::Route::kTextureDump, larecomp::mods::WithoutMods())) return;
   const FormatInfo* fi = FormatInfo::Get(format);
   if (!fi || !IsDumpableFormat(format))
     return;
