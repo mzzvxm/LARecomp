@@ -25,6 +25,7 @@ target_compile_definitions(larecomp_sqlite3 PRIVATE
 set_target_properties(larecomp_sqlite3 PROPERTIES POSITION_INDEPENDENT_CODE ON)
 function(larecomp_enable_sqlite_store target)
     target_sources(${target} PRIVATE
+        src/mc_engine/online/sqlite_store.cpp
         $<TARGET_OBJECTS:larecomp_sqlite3>)
     target_compile_definitions(${target} PRIVATE LARECOMP_RMR_SQLITE=1)
 endfunction()
@@ -2292,6 +2293,31 @@ else()
     target_compile_definitions(larecomp_server_store_durability_test PRIVATE LARECOMP_SQLITE_TEST=1)
     if(WIN32)
         target_compile_definitions(larecomp_server_store_durability_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
+
+    add_executable(larecomp_sqlite_store_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/sqlite_store_test.cpp
+    )
+    larecomp_enable_sqlite_store(larecomp_sqlite_store_test)
+    target_compile_definitions(larecomp_sqlite_store_test PRIVATE LARECOMP_SQLITE_TEST=1)
+    if(WIN32)
+        target_compile_definitions(larecomp_sqlite_store_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+        target_link_libraries(larecomp_sqlite_store_test PRIVATE ws2_32)
+    elseif(Threads_FOUND)
+        target_link_libraries(larecomp_sqlite_store_test PRIVATE Threads::Threads)
+    endif()
+
+    add_executable(larecomp_rmr_store_local_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/rate_my_ride/rmr_store_local_test.cpp
+        src/mc_engine/online/rate_my_ride/rmr_store.cpp
+        src/mc_engine/online/rate_my_ride/rmr_protocol.cpp
+        src/mc_engine/online/leaderboards/lb_store.cpp
+        src/mc_engine/online/leaderboards/lb_protocol.cpp
+        src/mc_engine/online/tournament_schedule.cpp
+        src/mc_engine/online/tournament_awards.cpp
+    )
+    if(WIN32)
+        target_compile_definitions(larecomp_rmr_store_local_test PRIVATE _CRT_SECURE_NO_WARNINGS)
     endif()
 
     add_executable(larecomp_durable_file_test EXCLUDE_FROM_ALL

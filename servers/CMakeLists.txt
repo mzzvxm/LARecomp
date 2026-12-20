@@ -53,6 +53,7 @@ endfunction()
 
 function(larecomp_enable_sqlite_store name)
   target_sources(${name} PRIVATE
+      "${LARECOMP_ONLINE_DIR}/sqlite_store.cpp"
       $<TARGET_OBJECTS:larecomp_sqlite3>)
   target_compile_definitions(${name} PRIVATE LARECOMP_RMR_SQLITE=1)
 endfunction()
@@ -201,6 +202,22 @@ if(WIN32)
   target_link_libraries(larecomp_online_tool_identity_test PRIVATE shell32 crypt32)
 endif()
 
+larecomp_servers_target(larecomp_sqlite_store_test
+    "${LARECOMP_ONLINE_DIR}/sqlite_store_test.cpp"
+)
+larecomp_enable_sqlite_store(larecomp_sqlite_store_test)
+target_compile_definitions(larecomp_sqlite_store_test PRIVATE LARECOMP_SQLITE_TEST=1)
+
+larecomp_servers_target(larecomp_rmr_store_local_test
+    "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_store_local_test.cpp"
+    "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_store.cpp"
+    "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_protocol.cpp"
+    "${LARECOMP_ONLINE_DIR}/leaderboards/lb_store.cpp"
+    "${LARECOMP_ONLINE_DIR}/leaderboards/lb_protocol.cpp"
+    "${LARECOMP_ONLINE_DIR}/tournament_schedule.cpp"
+    "${LARECOMP_ONLINE_DIR}/tournament_awards.cpp"
+)
+
 foreach(sqlite_target
     larecomp_rmr_server
     larecomp_rmr_server_test
@@ -228,7 +245,9 @@ foreach(test_target
     larecomp_relay_state_test
     larecomp_rmr_log_test
     larecomp_rmr_server_test
+    larecomp_rmr_store_local_test
     larecomp_server_store_durability_test
+    larecomp_sqlite_store_test
     larecomp_tournament_awards_test)
   add_test(NAME ${test_target} COMMAND ${test_target})
 endforeach()
