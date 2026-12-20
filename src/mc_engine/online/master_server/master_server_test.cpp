@@ -53,7 +53,7 @@
 #include "identity_registry.h"
 
 #ifndef LARECOMP_TEST_SERVER_VERSION
-#define LARECOMP_TEST_SERVER_VERSION LARECOMP_SERVER_VERSION
+#error "server host tests need the expected version define from the build"
 #endif
 
 namespace fs = std::filesystem;
@@ -96,6 +96,29 @@ bool SendAll(socket_t s, const std::string& data) {
     sent += static_cast<size_t>(n);
   }
   return true;
+}
+
+socket_t OpenTcp(uint16_t port, uint32_t source = 0) {
+  socket_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (s == kBad) return kBad;
+  if (source) {
+    sockaddr_in local{};
+    local.sin_family = AF_INET;
+    local.sin_addr.s_addr = htonl(source);
+    if (bind(s, reinterpret_cast<sockaddr*>(&local), sizeof(local)) != 0) {
+      CloseSock(s);
+      return kBad;
+    }
+  }
+  sockaddr_in a{};
+  a.sin_family = AF_INET;
+  a.sin_port = htons(port);
+  a.sin_addr.s_addr = htonl(0x7f000001);
+  if (connect(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0) {
+    CloseSock(s);
+    return kBad;
+  }
+  return s;
 }
 
 struct Reply {
@@ -193,6 +216,13 @@ bool WaitExit(const std::atomic<int>& result, int seconds = 10) {
   while (std::chrono::steady_clock::now() < deadline && result.load() == -1)
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
   return result.load() != -1;
+}
+
+void StopIfStillRunning(const std::atomic<int>& result) {
+  if (result.load() == -1) {
+    std::raise(SIGTERM);
+    WaitExit(result, 5);
+  }
 }
 
 void ResetMaster() {
@@ -303,13 +333,17 @@ void CloseInheritedFd(int fd_number) {
 #endif
 }
 
-socket_t MakeIpv6Listener() {
+socket_t MakeIpv6Listener(bool* unavailable = nullptr) {
   socket_t s = socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
-  if (s == kBad) return kBad;
+  if (s == kBad) {
+    if (unavailable) *unavailable = true;
+    return kBad;
+  }
   sockaddr_in6 a6{};
   a6.sin6_family = AF_INET6;
   a6.sin6_addr.s6_addr[15] = 1;  // ::1
   if (bind(s, reinterpret_cast<sockaddr*>(&a6), sizeof(a6)) != 0 || listen(s, 16) != 0) {
+    if (unavailable) *unavailable = true;
     CloseSock(s);
     return kBad;
   }
@@ -421,8 +455,9 @@ int main() {
         "master /status is JSON");
   Check(status.body.find("\"service\":\"master\"") != std::string::npos,
         "master /status names its service");
-  Check(status.body.find("\"version\":\"" +
-                         std::string(LARECOMP_TEST_SERVER_VERSION) + "\"") != std::string::npos,
+  Check(std::string(LARECOMP_TEST_SERVER_VERSION).size() > 0 &&
+            status.body.find("\"version\":\"" +
+                             std::string(LARECOMP_TEST_SERVER_VERSION) + "\"") != std::string::npos,
         "master /status reports the compiled-in version");
   Check(status.body.find("\"started\":") != std::string::npos &&
             status.body.find("\"pid\":" +
@@ -464,6 +499,13 @@ int main() {
   fs::remove(db_path);
   fs::remove(db_path.string() + ".bak");
 
+  socket_t trickle = OpenTcp(port);
+  Check(trickle != kBad &&
+            SendAll(trickle, "POST " + std::string(id::kMasterPath) +
+                                 " HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1048576\r\n\r\nx"),
+        "opened a trickling upload before SIGTERM");
+  std::this_thread::sleep_for(std::chrono::milliseconds(150));
+
   // /status refuses a non-loopback peer.
   const fs::path fake_dir = root / "fake-registry";
   fs::create_directories(fake_dir);
@@ -492,10 +534,16 @@ int main() {
         "loopback detection covers 127.0.0.0/8 and rejects other addresses");
 
   // SIGTERM stops the server, saves (already durable) and exits 0.
+  const auto stop_started = std::chrono::steady_clock::now();
   std::raise(SIGTERM);
-  Check(WaitExit(result), "master exits on SIGTERM");
+  const bool stopped = WaitExit(result, 5);
+  const auto stop_elapsed = std::chrono::steady_clock::now() - stop_started;
+  if (trickle != kBad) CloseSock(trickle);
   server.join();
+  Check(stopped, "master exits on SIGTERM");
   Check(result.load() == 0, "master exits 0 on SIGTERM");
+  Check(stopped && stop_elapsed < std::chrono::seconds(5),
+        "master stops and saves within 5 s while an upload trickles");
   Check(!HttpCall(port, "GET", "/status").ok, "master stops listening after SIGTERM");
   Check(fs::exists(db_path) && ReadAll(db_path).find("Driver\t") != std::string::npos,
         "SIGTERM writes the registry back to disk");
@@ -636,11 +684,15 @@ int main() {
   // Socket activation refuses IPv6 and extra sockets, and ignores a LISTEN_PID mismatch.
   {
     ResetMaster();
-    socket_t v6 = MakeIpv6Listener();
-    uint16_t udp_port = 0;
-    socket_t udp_for_v6 = BindLoopbackUdp(&udp_port);
-    Check(v6 != kBad && udp_for_v6 != kBad, "created an IPv6 listener for the activation check");
-    if (v6 != kBad && udp_for_v6 != kBad) {
+    bool ipv6_unavailable = false;
+    socket_t v6 = MakeIpv6Listener(&ipv6_unavailable);
+    if (v6 == kBad && ipv6_unavailable) {
+      std::printf("SKIP: IPv6 loopback (::1) is unavailable; skipping the inherited IPv6 check\n");
+    } else if (v6 != kBad) {
+      uint16_t udp_port = 0;
+      socket_t udp_for_v6 = BindLoopbackUdp(&udp_port);
+      Check(udp_for_v6 != kBad, "created a UDP socket for the activation check");
+      if (udp_for_v6 != kBad) {
       Check(InstallSocketAt(3, v6) && InstallSocketAt(4, udp_for_v6), "installed IPv6 and UDP fds");
       SetEnv("LISTEN_PID", std::to_string(larecomp::online::CurrentProcessId()));
       SetEnv("LISTEN_FDS", "2");
@@ -657,15 +709,59 @@ int main() {
       });
       Check(WaitExit(bad_result, 5) && bad_result.load() == 1,
             "master refuses an inherited IPv6 socket with exit 1");
+      StopIfStillRunning(bad_result);
       bad_server.join();
       Check(std::getenv("LISTEN_PID") == nullptr && std::getenv("LISTEN_FDS") == nullptr &&
                 std::getenv("LISTEN_FDNAMES") == nullptr,
             "socket activation unsets LISTEN_PID, LISTEN_FDS and LISTEN_FDNAMES");
       CloseInheritedFd(3);
       CloseInheritedFd(4);
+      } else {
+        CloseSock(v6);
+      }
     } else {
       CloseSock(v6);
-      CloseSock(udp_for_v6);
+      Check(false, "created an IPv6 listener for the activation check");
+    }
+  }
+  {
+    ResetMaster();
+    g_stop = false;
+    socket_t nonlisten = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    sockaddr_in nl_addr{};
+    nl_addr.sin_family = AF_INET;
+    nl_addr.sin_addr.s_addr = htonl(0x7f000001);
+    const bool nl_ok = nonlisten != kBad &&
+                       bind(nonlisten, reinterpret_cast<sockaddr*>(&nl_addr), sizeof(nl_addr)) == 0;
+    uint16_t udp_port = 0;
+    socket_t udp_for_nl = BindLoopbackUdp(&udp_port);
+    Check(nl_ok && udp_for_nl != kBad, "bound a non-listening TCP socket and a UDP socket");
+    if (nl_ok && udp_for_nl != kBad) {
+      Check(InstallSocketAt(3, nonlisten) && InstallSocketAt(4, udp_for_nl),
+            "installed the non-listening and UDP sockets");
+      SetEnv("LISTEN_PID", std::to_string(larecomp::online::CurrentProcessId()));
+      SetEnv("LISTEN_FDS", "2");
+      std::vector<std::string> nonlisten_args = {
+          "larecomp_master_server", "--port", std::to_string(FreePortForBoth()),
+          "--bind", "127.0.0.1", "--data-dir", (root / "master-nonlisten").string()};
+      std::vector<char*> nonlisten_argv;
+      for (auto& s : nonlisten_args) nonlisten_argv.push_back(s.data());
+      std::atomic<int> nonlisten_result{-1};
+      std::thread nonlisten_server([&] {
+        nonlisten_result = larecomp_master_program_main(static_cast<int>(nonlisten_argv.size()),
+                                                        nonlisten_argv.data());
+      });
+      Check(WaitExit(nonlisten_result, 5) && nonlisten_result.load() == 1,
+            "master refuses a non-listening inherited TCP socket with exit 1");
+      StopIfStillRunning(nonlisten_result);
+      nonlisten_server.join();
+      Check(std::getenv("LISTEN_PID") == nullptr && std::getenv("LISTEN_FDS") == nullptr,
+            "socket activation clears the environment after a non-listening refusal");
+      CloseInheritedFd(3);
+      CloseInheritedFd(4);
+    } else {
+      CloseSock(nonlisten);
+      CloseSock(udp_for_nl);
     }
   }
   {
@@ -692,7 +788,10 @@ int main() {
       });
       Check(WaitExit(extra_result, 5) && extra_result.load() == 1,
             "master refuses an unexpected extra inherited socket with exit 1");
+      StopIfStillRunning(extra_result);
       extra_server.join();
+      Check(std::getenv("LISTEN_PID") == nullptr && std::getenv("LISTEN_FDS") == nullptr,
+            "socket activation clears the environment after an extra-socket refusal");
       CloseInheritedFd(3);
       CloseInheritedFd(4);
       CloseInheritedFd(5);
@@ -730,6 +829,7 @@ int main() {
             "a LISTEN_PID mismatch ignores inherited sockets, binds --port and clears the env");
       std::raise(SIGTERM);
       Check(WaitExit(bind_result), "bind-fallback master exits on SIGTERM");
+      StopIfStillRunning(bind_result);
       bind_server.join();
       Check(bind_result.load() == 0, "bind-fallback master exits 0 on SIGTERM");
       CloseInheritedFd(3);

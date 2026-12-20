@@ -289,8 +289,11 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "%s\n", error.c_str());
     return 1;
   }
-  const bool saved = store.SaveNow() && boards.SaveNow();
-  if (!saved) std::fprintf(stderr, "cannot save on shutdown\n");
+  const bool store_saved = store.SaveNow();
+  const bool boards_saved = boards.SaveNow();
+  if (!store_saved) std::fprintf(stderr, "cannot save the ride database on shutdown\n");
+  if (!boards_saved) std::fprintf(stderr, "cannot save the leaderboards on shutdown\n");
+  const bool saved = store_saved && boards_saved;
   Log("stopped (" + store.Summary() + "; " + boards.Summary() + ")");
   return saved ? 0 : 1;
 }
