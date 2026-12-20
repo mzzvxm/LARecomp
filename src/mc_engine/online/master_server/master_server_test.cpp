@@ -21,6 +21,7 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
@@ -294,25 +295,23 @@ uint16_t FreePortForBoth() {
 #endif
     last_errno = errno;
   };
-  // Windows hands out ephemeral TCP ports sequentially and keeps separate
-  // exclusion ranges for TCP and UDP, so pick the UDP port first and check
-  // that TCP can bind the same port.
-  for (int attempt = 0; attempt < 20; ++attempt) {
+  // Pick random ports in the dynamic range so a sequential ephemeral port
+  // cursor cannot sit inside a TCP- or UDP-only exclusion block, and hold
+  // the UDP bind while TCP is tried on the same port.
+  std::mt19937 rng(static_cast<uint32_t>(
+      std::chrono::steady_clock::now().time_since_epoch().count()));
+  std::uniform_int_distribution<int> pick(20000, 45000);
+  for (int attempt = 0; attempt < 50; ++attempt) {
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(0x7f000001);
+    addr.sin_port = htons(static_cast<uint16_t>(pick(rng)));
     socket_t udp = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (udp == kBad) {
       note_error();
       continue;
     }
     if (bind(udp, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
-      note_error();
-      CloseSock(udp);
-      continue;
-    }
-    socklen_t len = sizeof(addr);
-    if (getsockname(udp, reinterpret_cast<sockaddr*>(&addr), &len) != 0) {
       note_error();
       CloseSock(udp);
       continue;
@@ -329,7 +328,7 @@ uint16_t FreePortForBoth() {
     CloseSock(udp);
     if (ok) return ntohs(addr.sin_port);
   }
-  std::fprintf(stderr, "FreePortForBoth failed after 20 attempts (last WSA error %d, errno %d)\n",
+  std::fprintf(stderr, "FreePortForBoth failed after 50 attempts (last WSA error %d, errno %d)\n",
                last_wsa, last_errno);
   return 0;
 }
