@@ -138,6 +138,12 @@ target_link_libraries(larecomp_shaderpack PUBLIC larecomp_file_replace)
 add_executable(larecomp_rpf_shaders_export_test EXCLUDE_FROM_ALL rpf_shaders_export_test.cpp)
 target_link_libraries(larecomp_rpf_shaders_export_test PRIVATE larecomp_shaderpack)
 
+# A vector kill compares every source lane; the relative swizzle may carry the
+# tested component anywhere. No game data: the container is made in memory.
+add_executable(larecomp_kill_swizzle_test EXCLUDE_FROM_ALL kill_swizzle_test.cpp)
+target_include_directories(larecomp_kill_swizzle_test PRIVATE "${LARECOMP_XENOSRECOMP_DIR}")
+target_link_libraries(larecomp_kill_swizzle_test PRIVATE larecomp_shaderpack)
+
 # ---- the HDR scene variant's curve -------------------------------------------------------------
 # variants/hdr_scene.cpp pastes the HDR scene's curve into the game's tone map shader. The curve is a file of
 # the HDR feature (src/gpu/hlsl/hdr_tonemap_shoulder.hlsli), not of this code: when it exists in the
