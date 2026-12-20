@@ -34,6 +34,50 @@ constexpr int kW = 0x57;      // VK_W
 constexpr int kEnter = 0x0D;  // VK_RETURN
 constexpr int kShift = 0x10;
 
+void TestCameraDragKeys() {
+    KeyLatch latch;
+    CameraKeyFilter filter;
+    latch.Down(0x01, false);
+    latch.Down(0x02, false);
+    latch.Down(kW, false);
+    latch.Pulse(kKeyWheelUp);
+    latch.Pulse(kKeyWheelDown);
+    latch.Pulse(MenuKeyId(MenuKey::Accept));
+    KeySnapshot poll = latch.Poll();
+    const KeySnapshot camera = filter.Filter(poll, true, true);
+    CHECK(!camera.Test(0x01) && !camera.Test(0x02));
+    CHECK(!camera.Test(kKeyWheelUp) && !camera.Test(kKeyWheelDown));
+    CHECK(camera.Test(kW) && camera.Test(MenuKeyId(MenuKey::Accept)));
+    CHECK(latch.Held(0x01) && latch.Held(0x02));  // the orbit still sees the physical buttons
+    // Leaving the camera while the same physical presses are held must not
+    // turn them into new game presses.
+    CHECK(!filter.Filter(poll, false, false).Test(0x01));
+    CHECK(!filter.Filter(poll, false, false).Test(0x02));
+    latch.Up(0x01);
+    latch.Down(0x01, false);  // release and repress between polls
+    const KeySnapshot again = filter.Filter(latch.Poll(), false, false);
+    CHECK(again.Test(0x01) && !again.Test(0x02));
+    latch.Up(0x01); latch.Up(0x02);
+    CHECK(!filter.Filter(latch.Poll(), true, false).Test(0x01));
+    latch.Pulse(kKeyWheelUp);
+    CHECK(filter.Filter(latch.Poll(), true, false).Test(kKeyWheelUp));
+    latch.Down(0x02, false);
+    CHECK(filter.Filter(latch.Poll(), false, false).Test(0x02));
+    CHECK(!filter.Filter(latch.Poll(), true, false).Test(0x02));
+    latch.ReleaseAll();  // focus loss
+    CHECK(!filter.Filter(latch.Poll(), false, false).Test(0x02));
+    latch.Down(0x02, false);
+    CHECK(filter.Filter(latch.Poll(), false, false).Test(0x02));
+    // A camera press classified as a click is delivered after release.
+    CHECK(!filter.Filter(latch.Poll(), true, false).Test(0x02));
+    latch.Up(0x02);
+    const auto released_click = CameraClickKeys(filter.Filter(latch.Poll(), true, false), uint64_t(1) << 2, true, false);
+    CHECK(released_click.Test(0x02));
+    CHECK(!CameraClickKeys({}, uint64_t(1) << 2, false, false).Test(0x02));
+    CHECK(!CameraClickKeys({}, uint64_t(1) << 2, true, true).Test(0x02));
+    CHECK(!CameraClickKeys({}, uint64_t(1) << 4, true, false).Any());
+}
+
 void TestSteerPressOrder() {
     constexpr int a = 0x41, d = 0x44, left_arrow = 0x25;
     const std::vector<int> left{a, left_arrow}, right{d};
@@ -335,6 +379,7 @@ void TestMouseGoesToGame() {
 }  // namespace
 
 int main() {
+    TestCameraDragKeys();
     TestSteerPressOrder();
     TestHeldKeys();
     TestTapBetweenPolls();

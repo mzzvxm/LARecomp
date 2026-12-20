@@ -36,6 +36,10 @@
 #include "larecomp_log.h"
 #include "mc_engine/cinematic/capture_mode.h"
 #include "mc_engine/menus/menu_items.h"
+#include "mc_engine/input/camera_prompt_core.h"
+#include "mc_engine/keyboard_native.h"
+
+REX_EXTERN(__imp__rex_sub_8262FFE0);  // prompt widget: (this, entries, count)
 
 #if defined(LARECOMP_HAS_GPU)
 #include "gpu/gpu.h"
@@ -92,6 +96,8 @@ int g_settle = 0;
 uint64_t g_still_id = kStillIdBase;
 std::chrono::steady_clock::time_point g_since;
 uint32_t g_guest = 0;         // the label key (16 bytes), then seven pairs
+uint32_t g_photo_widget = 0;  // the prompt widget last given the photo pairs
+bool g_has_export = false;
 
 bool Available() {
 #if defined(LARECOMP_HAS_GPU)
@@ -195,10 +201,23 @@ void Finish(const uint8_t* base, const std::string& saved_path) {
     g_phase = Phase::kIdle;
 }
 
+bool UpdateCameraPrompt(uint8_t* base, bool photo) {
+    const uint32_t icon = larecomp::keyboard::PhotoCameraIcon(base, photo);
+    if (!photo || !g_guest) return false;
+    const uint32_t address = g_guest + 16 + 8 * larecomp::prompts::PhotoRotatePairIndex(g_has_export);
+    const uint32_t wheel = larecomp::keyboard::PhotoZoomIcon();
+    const uint32_t zoom = wheel ? wheel : ReadGuestU32(base, kPhotoPrompts + 8 * 4);
+    bool changed = false;
+    if (ReadGuestU32(base, address) != icon) { WriteGuestU32(base, address, icon); changed = true; }
+    if (ReadGuestU32(base, address + 8) != zoom) { WriteGuestU32(base, address + 8, zoom); changed = true; }
+    return changed;
+}
+
 }  // namespace
 
 void PhotoStillPrompts(PPCContext& ctx, uint8_t* base) {
-    if (ctx.r4.u32 != kPhotoPrompts || ctx.r5.u32 != kPhotoPromptCount || !Available()) return;
+    if (ctx.r4.u32 != kPhotoPrompts || ctx.r5.u32 != kPhotoPromptCount) return;
+    g_photo_widget = ctx.r3.u32;
     if (!g_guest) {
         auto* memory = larecomp::guest::AddressSpace();
         g_guest = memory ? memory->SystemHeapAlloc(16 + 8 * (kPhotoPromptCount + 1), 16) : 0;
@@ -209,18 +228,24 @@ void PhotoStillPrompts(PPCContext& ctx, uint8_t* base) {
     constexpr char kKey[16] = "LAR_PHOTO_EXP";
     std::memcpy(base + key, kKey, sizeof(kKey));
 
+    g_has_export = Available();
     // Every time: a language switch rebuilds the table.
     const PPCContext saved = ctx;
-    mcla_menu::SetGameText(kKey, TextFor(base).button);
+    if (g_has_export) mcla_menu::SetGameText(kKey, TextFor(base).button);
     ctx = saved;
 
-    // Ours goes second: left of SNAP PHOTO.
-    std::memcpy(base + pairs, base + kPhotoPrompts, 8);
-    WriteGuestU32(base, pairs + 8, kIconX);
-    WriteGuestU32(base, pairs + 12, key);
-    std::memcpy(base + pairs + 16, base + kPhotoPrompts + 8, 8 * (kPhotoPromptCount - 1));
+    // The export entry goes second: left of SNAP PHOTO.
+    if (g_has_export) {
+        std::memcpy(base + pairs, base + kPhotoPrompts, 8);
+        WriteGuestU32(base, pairs + 8, kIconX);
+        WriteGuestU32(base, pairs + 12, key);
+        std::memcpy(base + pairs + 16, base + kPhotoPrompts + 8, 8 * (kPhotoPromptCount - 1));
+    } else {
+        std::memcpy(base + pairs, base + kPhotoPrompts, 8 * kPhotoPromptCount);
+    }
+    UpdateCameraPrompt(base, true);
     ctx.r4.u64 = pairs;
-    ctx.r5.u64 = kPhotoPromptCount + 1;
+    ctx.r5.u64 = kPhotoPromptCount + (g_has_export ? 1 : 0);
 }
 
 void PhotoStillOnEvent(PPCContext& ctx, uint8_t* base) {
@@ -242,6 +267,16 @@ void PhotoStillOnEvent(PPCContext& ctx, uint8_t* base) {
 }
 
 void PhotoStillTick(PPCContext& ctx, uint8_t* base) {
+    const bool photo = PhotoSnapShotInFront(base);
+    if (!PhotoSnapShotActive(base)) g_photo_widget = 0;
+    if (UpdateCameraPrompt(base, photo) && photo && g_photo_widget) {
+        const PPCContext saved = ctx;
+        ctx.r3.u64 = g_photo_widget;
+        ctx.r4.u64 = g_guest + 16;
+        ctx.r5.u64 = kPhotoPromptCount + (g_has_export ? 1 : 0);
+        __imp__rex_sub_8262FFE0(ctx, base);
+        ctx = saved;
+    }
     if (!g_notice.empty()) {
         const std::string text = std::move(g_notice);
         g_notice.clear();
