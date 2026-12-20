@@ -343,6 +343,146 @@ static bool PoolTotalSockets() {
   return ok;
 }
 
+static bool SlowUploadFits() {
+  Socket probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(0x7f000001);
+  if (probe == kInvalid || bind(probe, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) return false;
+  socklen_t len = sizeof(addr);
+  if (getsockname(probe, reinterpret_cast<sockaddr*>(&addr), &len) != 0) { Close(probe); return false; }
+  const uint16_t port = ntohs(addr.sin_port);
+  Close(probe);
+  std::atomic<bool> stop{false};
+  std::atomic<int> received{0};
+  std::string error;
+  std::thread server([&] {
+    rmr::net::Serve(port, [&](const auto& request, auto& response) {
+      received = static_cast<int>(request.body.size());
+      response.body = request.body;
+    }, stop, &error, 0x7f000001, rmr::net::kServerPerIp, rmr::net::kServerReadTimeoutMs);
+  });
+  Socket s = kInvalid;
+  for (int i = 0; i < 100 && s == kInvalid; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    s = Connect(port);
+  }
+  bool ok = false;
+  if (s != kInvalid) {
+    const std::string head =
+        "POST /upload HTTP/1.1\r\nHost: localhost\r\nContent-Length: 12\r\n\r\n";
+    const auto start = std::chrono::steady_clock::now();
+    ok = Send(s, head);
+    for (int i = 0; ok && i < 12; ++i) {
+      if (i > 0) std::this_thread::sleep_for(std::chrono::seconds(1));
+      ok = Send(s, std::string(1, 'a'));
+    }
+    const std::string reply = Read(s, 4);
+    ok = ok && reply.find(" 200 ") != std::string::npos && received.load() == 12 &&
+         std::chrono::steady_clock::now() - start >= std::chrono::seconds(10);
+    Close(s);
+  }
+  stop = true;
+  server.join();
+  return ok && error.empty();
+}
+
+static bool SlowHeadersDoNotOccupyWorkers() {
+  Socket probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(0x7f000001);
+  if (probe == kInvalid || bind(probe, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) return false;
+  socklen_t len = sizeof(addr);
+  if (getsockname(probe, reinterpret_cast<sockaddr*>(&addr), &len) != 0) { Close(probe); return false; }
+  const uint16_t port = ntohs(addr.sin_port);
+  Close(probe);
+  std::atomic<bool> stop{false};
+  std::atomic<int> handled{0};
+  std::string error;
+  std::thread server([&] {
+    rmr::net::Serve(port, [&](const auto& request, auto& response) {
+      ++handled;
+      response.body = {'o', 'k'};
+      response.content_type = "text/plain";
+      (void)request;
+    }, stop, &error, 0x7f000001, 6, 10000);
+  });
+  Socket probe_ready = kInvalid;
+  for (int i = 0; i < 100 && probe_ready == kInvalid; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    probe_ready = Connect(port);
+  }
+  if (probe_ready != kInvalid) Close(probe_ready);
+  std::vector<Socket> slow;
+  bool ok = true;
+  const uint32_t sources[] = {0x7f000002u, 0x7f000003u, 0x7f000004u};
+  for (uint32_t source : sources) {
+    for (int i = 0; i < 3; ++i) {
+      Socket s = Connect(port, source);
+      if (s == kInvalid || !Send(s, "GET /slow HTTP/1.1\r\nHost: localhost\r\nX: ")) {
+        if (s != kInvalid) Close(s);
+        ok = false;
+        break;
+      }
+      slow.push_back(s);
+    }
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(150));
+  const auto start = std::chrono::steady_clock::now();
+  std::string reply;
+  if (ok) {
+    Socket fast = Connect(port);
+    if (fast != kInvalid && Send(fast, "GET /fast HTTP/1.1\r\nHost: localhost\r\n\r\n")) {
+      reply = Read(fast, 3);
+    }
+    if (fast != kInvalid) Close(fast);
+  }
+  const auto elapsed = std::chrono::steady_clock::now() - start;
+  ok = ok && reply.find(" 200 ") != std::string::npos && handled.load() == 1 &&
+       elapsed < std::chrono::seconds(1);
+  for (Socket s : slow) Close(s);
+  stop = true;
+  server.join();
+  return ok && error.empty();
+}
+
+static bool SilentSocketsCutAtTenSeconds() {
+  Socket probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(0x7f000001);
+  if (probe == kInvalid || bind(probe, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) return false;
+  socklen_t len = sizeof(addr);
+  if (getsockname(probe, reinterpret_cast<sockaddr*>(&addr), &len) != 0) { Close(probe); return false; }
+  const uint16_t port = ntohs(addr.sin_port);
+  Close(probe);
+  std::atomic<bool> stop{false};
+  std::atomic<int> handled{0};
+  std::string error;
+  std::thread server([&] {
+    rmr::net::Serve(port, [&](const auto&, auto&) { ++handled; }, stop, &error, 0x7f000001);
+  });
+  Socket silent_header = kInvalid;
+  for (int i = 0; i < 100 && silent_header == kInvalid; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    silent_header = Connect(port);
+  }
+  Socket silent_body = silent_header == kInvalid ? kInvalid : Connect(port);
+  bool ok = silent_header != kInvalid && silent_body != kInvalid;
+  if (ok) {
+    ok = Send(silent_body, "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\n\r\n");
+  }
+  const auto start = std::chrono::steady_clock::now();
+  std::string header_reply, body_reply;
+  if (ok) {
+    header_reply = Read(silent_header, 15);
+    body_reply = Read(silent_body, 15);
+  }
+  const auto elapsed = std::chrono::steady_clock::now() - start;
+  if (silent_header != kInvalid) Close(silent_header);
+  if (silent_body != kInvalid) Close(silent_body);
+  stop = true;
+  server.join();
+  return ok && header_reply.find(" 400 ") != std::string::npos &&
+         body_reply.find(" 400 ") != std::string::npos && handled.load() == 0 &&
+         elapsed >= std::chrono::seconds(9) && elapsed <= std::chrono::seconds(13) && error.empty();
+}
+
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
 #ifdef _WIN32
@@ -354,7 +494,11 @@ int main() {
     if (!ok) { std::printf("FAIL: %s\n", name); ++failures; }
   };
   check(rmr::net::kServerReadTimeoutMs <= 10000 && rmr::net::kServerReadTimeoutMs >= 5000,
-        "server read deadline is lowered to 5-10 seconds");
+        "server header deadline is lowered to 5-10 seconds");
+  check(rmr::net::kServerBodyIdleTimeoutMs >= rmr::net::kServerReadTimeoutMs &&
+            rmr::net::kServerBodyTotalTimeoutMs > rmr::net::kIoTimeoutMs &&
+            uint64_t(rmr::net::kServerBodyTotalTimeoutMs) * 64000 / 8 / 1000 >= 410ull * 1024,
+        "server body limits cover a legal slow upload and stay above the client timeout");
   check(rmr::net::kServerPerIp == 4, "default HTTP limit per address is four sockets");
   check(PoolTotalSockets(), "connection pool accepts more than 32 sockets");
   check(PromptReject(), "silent rejected peers do not delay another address");
@@ -500,6 +644,9 @@ int main() {
   stop = true;
   server.join();
   check(error.empty(), "server stopped normally");
+  check(SlowHeadersDoNotOccupyWorkers(), "slow headers on three addresses do not starve a fourth");
+  check(SlowUploadFits(), "a legal body trickled over 12 seconds succeeds");
+  check(SilentSocketsCutAtTenSeconds(), "silent header and body sockets are cut at 10 seconds");
   std::printf("HTTP server limits: %d failure(s)\n", failures);
   return failures ? 1 : 0;
 }
