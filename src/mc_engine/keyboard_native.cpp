@@ -2044,9 +2044,9 @@ bool Hook_ControlLabel(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5) {
         // 2. A spare glyph: the one this key already has, else the first free one.
         int slot = -1;
         for (int i = 0; i < kNumSlots && slot < 0; ++i)
-            if (!g_photo_mouse_slot.Reserved(i) && !g_slot_key[i].empty() && ScancodeOfName(b, g_slot_key[i]) == key) slot = i;
+            if (!g_slot_key[i].empty() && ScancodeOfName(b, g_slot_key[i]) == key) slot = i;
         for (int i = 0; i < kNumSlots && slot < 0; ++i) {
-            if (g_photo_mouse_slot.Reserved(i) || !g_slot_key[i].empty()) continue;
+            if (!g_slot_key[i].empty()) continue;
             const std::string name = KeyNameOfScancode(b, static_cast<uint8_t>(key));
             if (name.empty()) break;
             // A mouse button or the wheel has its own cap (src/keycaps/lmb.png ...; make_mouse_caps.py); a build without that file shows the name as text, which beats a blank cap.
