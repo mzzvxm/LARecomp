@@ -265,6 +265,45 @@ inline AimedPose GaragePose(const GarageOrbit& g) {
   return AimedOrbit(g.pivot, g.radius, g.base_angle + g.yaw, g.elevation);
 }
 
+inline float WrapAngle(float a) {
+  while (a > 3.14159265f) a -= 2.0f * 3.14159265f;
+  while (a < -3.14159265f) a += 2.0f * 3.14159265f;
+  return a;
+}
+
+// The game's own car-view framing changed (paint or part preview, another car) while the car anchor stayed the same.
+// raw_pos is the game's pose before our aim: at the base view it points along base_angle+base_elevation; after the
+// player's drag it should line up with the orbit's own yaw and elevation, so a mismatch means the game re-framed.
+inline bool GarageNeedsRelatch(const GarageOrbit& g, uint32_t old_entity, const V3& old_origin, const V3& old_up,
+                               uint32_t entity, const V3& origin, const V3& up, const V3* raw_pos) {
+  if (!g.ready) return true;
+  if (entity != old_entity) return true;
+  if (Len(Sub(origin, old_origin)) > 0.05f) return true;
+  if (Dot(up, old_up) < 0.999f) return true;
+  if (raw_pos) {
+    const V3 arm = Sub(*raw_pos, g.pivot);
+    if (Finite(arm) && Len(arm) > 0.5f) {
+      const float angle = std::atan2(arm.x, arm.z);
+      const float elev = Elevation(arm);
+      if (std::fabs(WrapAngle(angle - (g.base_angle + g.yaw))) > 0.08f ||
+          std::fabs(elev - g.elevation) > 0.05f)
+        return true;
+    }
+  }
+  return false;
+}
+
+// The orbit radius comes from the game's own orbit-distance state (the w lane of its pose row), not from the raw
+// position after a stick-driven orbit or collision. A missing or implausible value leaves the radius unchanged.
+inline bool GarageRadiusFromState(float raw_w, float raw_radius, float& radius) {
+  if (!std::isfinite(raw_w) || !std::isfinite(raw_radius)) return false;
+  const float w = std::fabs(raw_w);
+  if (!(w > 0.5f) || !(raw_radius > 0.5f)) return false;
+  if (w < 0.5f * raw_radius || w > 2.0f * raw_radius) return false;
+  radius = w;
+  return true;
+}
+
 struct BoomLegacyGate {
   std::atomic<bool> applied{false};
   void BoomFrame() { applied.store(true, std::memory_order_relaxed); }
