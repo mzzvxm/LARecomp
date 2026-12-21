@@ -47,7 +47,6 @@
 #include "json_writer.h"
 #include "online_tool.h"
 #include "online_tool_recorded.h"
-#include "../online_platform.h"
 #include "../protocol/identity_protocol.h"
 #include "../relay_info.h"
 
@@ -926,10 +925,8 @@ void CheckVersionAndProtocol() {
     CheckEq(Path(v, "command").s, "protocol", "protocol: command");
     CheckInt(Path(v, "schema").n, ot::kSchema, "protocol: schema");
     Check(Path(v, "features").t == JV::kArr, "protocol: the features array");
-    if (larecomp::kOnlineAvailable)
-        CheckEq(Path(v, "features.0").s, "join_server", "protocol: join_server where online play is available");
-    else
-        CheckInt(static_cast<long long>(Path(v, "features").a.size()), 0, "protocol: no join_server before online play exists here");
+    CheckInt(static_cast<long long>(Path(v, "features").a.size()), 1, "protocol: one feature");
+    CheckEq(Path(v, "features.0").s, "join_server", "protocol: join_server");
     CheckEq(Path(v, "commands.0").s, "servers", "protocol: the commands it has");
     CheckEq(Path(v, "relay.magic").s, "MC02", "protocol: magic");
     CheckInt(Path(v, "relay.version").n, 5, "protocol: relay version");
