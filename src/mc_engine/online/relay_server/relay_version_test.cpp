@@ -155,6 +155,17 @@ static long long StatusInt(const char* field) {
   return std::strtoll(j.c_str() + at + key.size(), nullptr, 10);
 }
 
+static bool WaitLogContains(const fs::path& path, const char* needle, int timeout_ms) {
+  const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+  while (std::chrono::steady_clock::now() < end) {
+    std::ifstream in(path, std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (text.find(needle) != std::string::npos) return true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  return false;
+}
+
 static SessionInfo BaseSession(uint64_t sid, bool host) {
   SessionInfo s{};
   s.session_id = sid;
@@ -425,7 +436,8 @@ int main() {
 
   // Invalid range reload keeps last good (2..3).
   WriteFile(data_dir / "server.toml", base_cfg + "online_version_min = 9\nonline_version_max = 2\n");
-  std::this_thread::sleep_for(std::chrono::milliseconds(900));
+  Check(WaitLogContains(log_path, "keeping last good settings", 3000),
+        "invalid reload is logged before the range check: red");
   {
     const RangeAnswer a = AskRange(port, 0x5555u);
     Check(a.answered && a.min == 2 && a.max == 3, "invalid range keeps last good range: red");
