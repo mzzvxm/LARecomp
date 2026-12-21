@@ -8,6 +8,7 @@
 namespace mc::cinematic::capture::overlay {
 
 inline constexpr const char* kSettingName = "mcla_capture_overlay";
+inline constexpr bool kDefaultEnabled = false;
 
 enum class Point : uint8_t { kGuest, kFinalOverlay };
 
@@ -19,6 +20,14 @@ inline constexpr bool IncludesOverlay(Point point) { return point == Point::kFin
 
 inline constexpr const char* PointName(Point point) {
     return IncludesOverlay(point) ? "final-overlay" : "guest";
+}
+
+// The complete eligibility decision for the final overlay readback: the
+// setting selects that point, a legacy SDR frame is present, an overlay source
+// exists, and the source has a size.
+inline constexpr bool Eligible(bool overlay_enabled, bool legacy, bool source, uint32_t width,
+                               uint32_t height) {
+    return IncludesOverlay(SelectPoint(overlay_enabled)) && legacy && source && width != 0 && height != 0;
 }
 
 }  // namespace mc::cinematic::capture::overlay
