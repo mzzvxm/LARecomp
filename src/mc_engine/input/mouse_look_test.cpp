@@ -370,6 +370,44 @@ void TestPadStickAndGameReturn() {
     CHECK(evicted == 0x101 && full.Size() == kBoomLookSlots);
     CHECK(full.Find(0x101) == nullptr && full.Find(0x200) != nullptr);
     CHECK(full.Find(0x100) != nullptr && full.Find(0x200)->last_seen == 110);
+    // The yaw clamp follows the active rig: orbiting rigs use the pan limits, mounted rigs the lookaround limits.
+    PadTuneFields rig_tune_fields[1] = {};
+    rig_tune_fields[0].complete = true;
+    rig_tune_fields[0].pan_left = rig_tune_fields[0].pan_right = 1.25f;
+    rig_tune_fields[0].limit_left = 0.75f;
+    rig_tune_fields[0].limit_right = 0.90f;
+    rig_tune_fields[0].limit_up = rig_tune_fields[0].limit_down = 0.10f;
+    rig_tune_fields[0].lerp = 0.2f;
+    const PadLookTune rt = ResolveNewestPadTune(rig_tune_fields, 1);
+    const PadLookLimits orbit = PadLookLimitsForRig(rt, 4);
+    const PadLookLimits in_place = PadLookLimitsForRig(rt, 1);
+    const PadLookLimits bumper = PadLookLimitsForRig(rt, 0);
+    CHECK(Near(orbit.yaw_limit_left, 1.25f, 1e-6f) && Near(orbit.yaw_limit_right, 1.25f, 1e-6f));
+    CHECK(Near(in_place.yaw_limit_left, 0.75f, 1e-6f) && Near(in_place.yaw_limit_right, 0.90f, 1e-6f));
+    CHECK(Near(bumper.yaw_limit_left, 0.785398163f, 1e-6f) && Near(bumper.yaw_limit_right, 0.785398163f, 1e-6f));
+    CHECK(Near(PadLookYaw(-2.0f, orbit), -1.25f, 1e-6f) && Near(PadLookYaw(-2.0f, in_place), -0.90f, 1e-6f));
+    CHECK(Near(PadLookYaw(2.0f, orbit), 1.25f, 1e-6f) && Near(PadLookYaw(2.0f, in_place), 0.75f, 1e-6f));
+    CHECK(Near(PadLookYaw(-2.0f, bumper), -0.785398163f, 1e-6f) && Near(PadLookYaw(2.0f, bumper), 0.785398163f, 1e-6f));
+    CHECK(Near(PadLookLimitsForRig(rt, 1).pitch_limit_up, 0.10f, 1e-6f));
+    // A live boom that stops being seen expires after 250 ms and the next boom is driven again.
+    BoomLookTable expiring;
+    CHECK(!expiring.Observe(0xA, 0.0f, 0.0f, 1000));
+    CHECK(expiring.Observe(0xA, 0.5f, 0.0f, 2000) && expiring.IsLive(0xA));
+    CHECK(!expiring.ExpireLive(2000 + 249'000'000));
+    CHECK(expiring.IsLive(0xA));
+    CHECK(expiring.ExpireLive(2000 + 251'000'000));
+    CHECK(!expiring.IsLive(0xA) && expiring.ShouldDrive(0xB));
+    CHECK(!expiring.Observe(0xB, 0.0f, 0.0f, 252'000'000));
+    CHECK(expiring.ShouldDrive(0xB));
+    CHECK(expiring.Observe(0xB, 0.5f, 0.0f, 253'000'000) && expiring.IsLive(0xB));
+    // Two booms that both change every tick: each drives itself and the last mover is the single live one.
+    BoomLookTable both;
+    both.Observe(0xA, 0.0f, 0.0f, 1);
+    both.Observe(0xB, 0.0f, 0.0f, 1);
+    CHECK(both.Observe(0xA, 0.5f, 0.0f, 2) && both.IsLive(0xA) && both.ShouldDrive(0xA));
+    CHECK(both.Observe(0xB, 0.5f, 0.0f, 3) && both.IsLive(0xB) && both.ShouldDrive(0xB) && !both.ShouldDrive(0xA));
+    CHECK(both.Observe(0xA, 1.0f, 0.0f, 4) && both.IsLive(0xA) && both.ShouldDrive(0xA) && !both.ShouldDrive(0xB));
+    CHECK(both.Observe(0xB, 1.0f, 0.0f, 5) && both.IsLive(0xB) && !both.IsLive(0xA) && both.ShouldDrive(0xB));
     // The boom's own return: after the delay StepLook holds the target and the game's producer swings cs452/456 back.
     LookParams p;
     p.game_returns = true;
