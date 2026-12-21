@@ -1555,8 +1555,9 @@ bool RequestFileWriter::ClearConsumed(uint64_t consumed_bytes) {
         LARGE_INTEGER zero{};
         ok = SetFilePointerEx(h, zero, nullptr, FILE_BEGIN) && SetEndOfFile(h);
       } else if (ok) {
-        std::string rest(static_cast<size_t>(size.QuadPart) -
-                         static_cast<size_t>(consumed_bytes));
+        const size_t rest_size = static_cast<size_t>(size.QuadPart) -
+                                 static_cast<size_t>(consumed_bytes);
+        std::string rest(rest_size, '\0');
         LARGE_INTEGER offset{};
         offset.QuadPart = static_cast<LONGLONG>(consumed_bytes);
         DWORD got = 0;
