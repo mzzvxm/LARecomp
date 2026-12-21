@@ -167,6 +167,7 @@ void (*g_test_mods_hook)() = nullptr;
 void (*g_test_http_hook)() = nullptr;
 void (*g_test_peer_hook)() = nullptr;
 std::atomic<uint64_t> g_test_bcast_scans{0};
+std::atomic<uint64_t> g_test_budget_drops[3] = {};
 #endif
 
 // The LAN discovery port: broadcasts on it reach every peer, and a unicast to
@@ -2005,6 +2006,15 @@ std::string BuildStatusJson() {
   j += ",\"active_rooms\":" + std::to_string(g_status_active_rooms.load());
   j += ",\"draining\":";
   j += g_drain_active.load() ? "true" : "false";
+#ifdef LARECOMP_RELAY_TESTING
+  j += ",\"bcast_scans\":" + std::to_string(g_test_bcast_scans.load(std::memory_order_relaxed));
+  j += ",\"budget_drop_peer\":" +
+       std::to_string(g_test_budget_drops[kClassAll].load(std::memory_order_relaxed));
+  j += ",\"budget_drop_discovery\":" +
+       std::to_string(g_test_budget_drops[kClassDiscovery].load(std::memory_order_relaxed));
+  j += ",\"budget_drop_unanswered\":" +
+       std::to_string(g_test_budget_drops[kClassUnanswered].load(std::memory_order_relaxed));
+#endif
   j += "}";
   return j;
 }
@@ -4080,6 +4090,9 @@ int main(int argc, char** argv) {
             if (over >= 0) {
               ++drops_rate;
               ++sender.over_budget[over];
+#ifdef LARECOMP_RELAY_TESTING
+              g_test_budget_drops[over].fetch_add(1, std::memory_order_relaxed);
+#endif
               if (now - sender.last_budget_log_ms >= kBudgetLogMs) {
                 sender.last_budget_log_ms = now;
                 static const char* const kWhich[kClassCount] = {"peer", "discovery", "unanswered"};
