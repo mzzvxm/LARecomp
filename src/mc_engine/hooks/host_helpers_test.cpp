@@ -40,6 +40,7 @@
 #include <windows.h>
 #else
 #include <sys/mman.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -111,7 +112,17 @@ struct Arena {
 #ifdef _WIN32
         VirtualAlloc(base + at, len, MEM_COMMIT, PAGE_READWRITE);
 #else
-        mprotect(base + at, len, PROT_READ | PROT_WRITE);
+        // Guest pages may start inside a larger host page.
+        const long page = sysconf(_SC_PAGESIZE);
+        if (page <= 0) {
+            std::perror("host page size");
+            std::exit(2);
+        }
+        const size_t offset = at % static_cast<size_t>(page);
+        if (mprotect(base + (at - offset), len + offset, PROT_READ | PROT_WRITE) != 0) {
+            std::perror("commit guest arena");
+            std::exit(2);
+        }
 #endif
     }
     void CopyFrom(const Arena& o) {
