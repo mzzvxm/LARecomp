@@ -652,6 +652,15 @@ int main(int argc, char** argv) {
     }
     const std::string primary_before = FileBytes(dir / "rmr.db");
     const std::string backup_before = FileBytes(dir / "rmr.db.bak");
+    {
+      const fs::path old_only = root / "rmr_old_bak_only";
+      fs::create_directories(old_only / "files", ec);
+      fs::copy_file(dir / "rmr.db.bak", old_only / "rmr.db.bak", ec);
+      rmr::Store old_store(old_only);
+      Check(old_store.Open(&error) && old_store.record_count() == 1 &&
+                Scalar(old_only, "SELECT COUNT(*) FROM records;") == 1,
+            "hand-built RMR older .bak imports on its own");
+    }
     larecomp::online::SqliteTestFailNextWrite();
     rmr::Store store(dir);
     Check(!store.Open(&error) && error.find("injected write failure") != std::string::npos,
@@ -1302,6 +1311,18 @@ int main(int argc, char** argv) {
     }
     const std::string primary_before = FileBytes(dir / "leaderboards.db");
     const std::string backup_before = FileBytes(dir / "leaderboards.db.bak");
+    {
+      const fs::path old_only = root / "lb_old_bak_only";
+      fs::create_directories(old_only, ec);
+      fs::copy_file(dir / "leaderboards.db.bak", old_only / "leaderboards.db.bak", ec);
+      lb::Store old_store(old_only);
+      lb::Request old_read;
+      old_read.op = lb::Op::kByRank; old_read.view = 5; old_read.count = 10;
+      const auto old_rows = old_store.Open(&error) ? old_store.Handle(old_read)
+                                                   : lb::Response{};
+      Check(old_rows.rows.size() == 1 && old_rows.rows[0].rating == 1,
+            "hand-built leaderboard older .bak imports on its own");
+    }
     larecomp::online::SqliteTestFailNextWrite();
     lb::Store store(dir);
     Check(!store.Open(&error) && error.find("injected write failure") != std::string::npos,
@@ -1699,6 +1720,21 @@ int main(int argc, char** argv) {
     const std::string awards_before = FileBytes(dir / "tournament_awards.txt");
     const std::string weeks_backup_before = FileBytes(dir / "tournament_weeks.txt.bak");
     const std::string awards_backup_before = FileBytes(dir / "tournament_awards.txt.bak");
+    {
+      const fs::path old_only = root / "tour_old_bak_only";
+      fs::create_directories(old_only, ec);
+      fs::copy_file(dir / "tournament_weeks.txt.bak",
+                    old_only / "tournament_weeks.txt.bak", ec);
+      fs::copy_file(dir / "tournament_awards.txt.bak",
+                    old_only / "tournament_awards.txt.bak", ec);
+      tournament::Awards old_awards(old_only);
+      Check(old_awards.Open(&error) &&
+                SqlPathScalar(old_only / "tournament.sqlite3",
+                              "SELECT COUNT(*) FROM weeks WHERE week = 690;") == 1 &&
+                SqlPathScalar(old_only / "tournament.sqlite3",
+                              "SELECT COUNT(*) FROM awards;") == 1,
+            "hand-built tournament older .bak imports on its own");
+    }
     larecomp::online::SqliteTestFailNextWrite();
     tournament::Awards awards(dir);
     Check(!awards.Open(&error) && error.find("injected write failure") != std::string::npos,
@@ -1809,6 +1845,8 @@ int main(int argc, char** argv) {
   }
   {
     const fs::path dir = root / "settlement_child";
+    // This exercises the pause hook and WAL spill on a killed settlement; the
+    // single-transaction proof itself is the second-commit check above.
     fs::create_directories(dir, ec);
     const fs::path marker = root / "settlement_child.marker";
     Check(SpawnKillAfterMarker(
