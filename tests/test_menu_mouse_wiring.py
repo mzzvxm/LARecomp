@@ -130,6 +130,7 @@ void CurrentMovieName(char* out, size_t n) { std::snprintf(out, n, "%s", movie);
 bool MouseMenuBound(int id) { return bound_mouse[id]; }
 void PressCameraMouseBinding(int id) { injected_mouse |= uint64_t(1) << id; }
 }
+namespace larecomp::triggers { bool IsDriving() { return false; } }
 bool MapMouseWantsPointer() { return map_up; }
 bool PhotoSnapShotInFront(const uint8_t*) { return snapshot_up; }
 uint32_t PauseMenuTopOurList() { return top; }

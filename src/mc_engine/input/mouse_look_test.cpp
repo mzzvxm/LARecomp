@@ -141,40 +141,42 @@ void TestLookAngles() {
     LookParams p;
     LookState s;
     // Motion turns the view; pitch follows dy; the signs are plain.
-    StepLook(s, true, 100.0f, -50.0f, 1.0f / 60.0f, p);
+    StepLook(s, true, 100.0f, -20.0f, 1.0f / 60.0f, p);
     CHECK(s.yaw > 0.0f && s.pitch < 0.0f);
-    CHECK(Near(s.yaw, 0.35, 1e-5) && Near(s.pitch, -0.175, 1e-5));
+    CHECK(Near(s.yaw, 0.35, 1e-5) && Near(s.pitch, -0.07, 1e-5));
     CHECK(s.idle == 0.0f);
 
     // Inversion flips the axis, not the other.
     LookParams inv = p;
     inv.invert_y = true;
     LookState t;
-    StepLook(t, true, 100.0f, -50.0f, 1.0f / 60.0f, inv);
-    CHECK(Near(t.yaw, 0.35, 1e-5) && Near(t.pitch, 0.175, 1e-5));
+    StepLook(t, true, 100.0f, -20.0f, 1.0f / 60.0f, inv);
+    CHECK(Near(t.yaw, 0.35, 1e-5) && Near(t.pitch, 0.07, 1e-5));
     inv.invert_x = true;
     LookState u;
-    StepLook(u, true, 100.0f, -50.0f, 1.0f / 60.0f, inv);
-    CHECK(Near(u.yaw, -0.35, 1e-5) && Near(u.pitch, 0.175, 1e-5));
+    StepLook(u, true, 100.0f, -20.0f, 1.0f / 60.0f, inv);
+    CHECK(Near(u.yaw, -0.35, 1e-5) && Near(u.pitch, 0.07, 1e-5));
 
-    // The limits: pitch at 0.7 either way; a yaw limit under pi clamps, at pi the view keeps turning and wraps into [-pi, pi].
+    // The old path keeps the old limits (pi yaw, 0.70 pitch); the boom path applies the pad's pair.
+    LookState old;
+    StepLook(old, true, 500.0f, 1000000.0f, 1.0f / 60.0f, p);
+    CHECK(Near(old.yaw, 1.75, 1e-5) && Near(old.pitch, 0.70, 1e-6));
+    StepLook(old, true, -1000.0f, -2000000.0f, 1.0f / 60.0f, p);
+    CHECK(Near(old.yaw, -1.75, 1e-5) && Near(old.pitch, -0.70, 1e-6));
+
+    // An asymmetric pad pair catches a swapped clamp: positive yaw stops at the left limit, negative at the right.
+    LookParams pad = p;
+    ApplyPadLookLimits(pad, ResolvePadLookLimits(true, 1.30f, 0.90f, 0.15f, 0.08f));
     LookState big;
-    StepLook(big, true, 100000.0f, 100000.0f, 1.0f / 60.0f, p);
-    CHECK(big.pitch == p.pitch_limit && std::fabs(big.yaw) <= 3.1416f);
-    StepLook(big, true, -1000000.0f, -1000000.0f, 1.0f / 60.0f, p);
-    CHECK(big.pitch == -p.pitch_limit && std::fabs(big.yaw) <= 3.1416f);
-    LookParams capped = p;
-    capped.yaw_limit = 1.5f;
-    LookState c;
-    StepLook(c, true, 100000.0f, 0.0f, 1.0f / 60.0f, capped);
-    CHECK(c.yaw == capped.yaw_limit);
-    StepLook(c, true, -1000000.0f, 0.0f, 1.0f / 60.0f, capped);
-    CHECK(c.yaw == -capped.yaw_limit);
-    // Turning on past the back: 3.0 rad plus 0.35 lands on the other side at 3.35 - 2 pi, no stop at pi.
+    StepLook(big, true, 1000000.0f, 1000000.0f, 1.0f / 60.0f, pad);
+    CHECK(Near(big.yaw, 1.30, 1e-6) && Near(big.pitch, 0.08, 1e-6));
+    StepLook(big, true, -2000000.0f, -2000000.0f, 1.0f / 60.0f, pad);
+    CHECK(Near(big.yaw, -0.90, 1e-6) && Near(big.pitch, -0.15, 1e-6));
+    // A yaw already outside the limit is brought back to it on the next move.
     LookState spin;
     spin.yaw = 3.0f;
-    StepLook(spin, true, 100.0f, 0.0f, 1.0f / 60.0f, p);
-    CHECK(Near(spin.yaw, 3.35 - 2.0 * 3.14159265358979, 1e-4));
+    StepLook(spin, true, 100.0f, 0.0f, 1.0f / 60.0f, pad);
+    CHECK(Near(spin.yaw, 1.30, 1e-6));
 
     // A single count is real motion (a raw sensor does not jitter): it resets the idle clock. Under half a count (a fractional leftover) is not.
     LookState idle;
@@ -186,14 +188,49 @@ void TestLookAngles() {
     CHECK(idle.idle > 0.2f);
 }
 
+void TestPadLimitResolution() {
+    PadLookLimits d = ResolvePadLookLimits(false, 1.0f, 1.0f, 0.20f, 0.12f);
+    CHECK(Near(d.yaw_limit_left, 1.25, 1e-6) && Near(d.yaw_limit_right, 1.25, 1e-6));
+    CHECK(Near(d.pitch_limit_up, 0.20, 1e-6) && Near(d.pitch_limit_down, 0.12, 1e-6));
+    d = ResolvePadLookLimits(true, 0.0f, NAN, 1e-30f, 50.0f);
+    CHECK(Near(d.yaw_limit_left, 1.25, 1e-6) && Near(d.yaw_limit_right, 1.25, 1e-6));
+    CHECK(Near(d.pitch_limit_up, 0.10, 1e-6) && Near(d.pitch_limit_down, 0.10, 1e-6));
+    d = ResolvePadLookLimits(true, 0.05f, 3.14159265f, 0.04f, 3.2f);
+    CHECK(Near(d.yaw_limit_left, 0.05, 1e-6) && Near(d.yaw_limit_right, 3.14159265, 1e-5));
+    CHECK(Near(d.pitch_limit_up, 0.10, 1e-6) && Near(d.pitch_limit_down, 0.10, 1e-6));
+}
+
+void TestPadTuneAndLift() {
+    PadTuneFields tunes[3] = {};
+    tunes[0].complete = true;
+    tunes[0].pan_left = 1.10f; tunes[0].pan_right = 0.95f;
+    tunes[0].limit_up = 0.12f; tunes[0].limit_down = 0.09f; tunes[0].lerp = 0.10f;
+    tunes[1].complete = true;
+    tunes[1].pan_left = 1.30f; tunes[1].pan_right = 1.05f;
+    tunes[1].limit_up = 0.20f; tunes[1].limit_down = 0.16f; tunes[1].lerp = 0.35f;
+    tunes[2].complete = false;
+    tunes[2].pan_left = 0.7f; tunes[2].pan_right = 0.8f; tunes[2].limit_up = 0.5f; tunes[2].limit_down = 0.5f;
+    const PadLookTune t = ResolveNewestPadTune(tunes, 3);
+    CHECK(Near(t.limits.yaw_limit_left, 1.30, 1e-6) && Near(t.limits.yaw_limit_right, 1.05, 1e-6));
+    CHECK(Near(t.limits.pitch_limit_up, 0.20, 1e-6) && Near(t.limits.pitch_limit_down, 0.16, 1e-6));
+    CHECK(Near(t.lerp, 0.35, 1e-6));
+    CHECK(Near(PadLookYaw(9.0f, t.limits), 1.30, 1e-6) && Near(PadLookYaw(-9.0f, t.limits), -1.05, 1e-6));
+    // A newer tune with a corrupt lerp still supplies its limits, with the default lerp.
+    tunes[1].lerp = 1.5f;
+    const PadLookTune fallback = ResolveNewestPadTune(tunes, 2);
+    CHECK(Near(fallback.limits.pitch_limit_up, 0.20, 1e-6) && Near(fallback.lerp, 0.2, 1e-6));
+    const PadLookTune empty = ResolveNewestPadTune(tunes + 2, 1);
+    CHECK(Near(empty.limits.pitch_limit_up, 0.10, 1e-6) && Near(empty.lerp, 0.2, 1e-6));
+}
+
 // The view comes back behind the car after a short idle, as the game's own lookaround does (LookaroundDelayTime, then LookaroundDecayRate).
 void TestRecentre() {
     LookParams p;  // 0.35 s, rate 4 per second
     for (float dt : {1.0f / 30.0f, 1.0f / 60.0f, 1.0f / 144.0f, 1.0f / 240.0f}) {
         LookState s;
-        StepLook(s, true, 200.0f, 80.0f, dt, p);  // look: yaw 0.7, pitch 0.28
+        StepLook(s, true, 200.0f, 20.0f, dt, p);  // look: yaw 0.7, pitch 0.07
         const float yaw0 = s.yaw, pitch0 = s.pitch;
-        CHECK(Near(yaw0, 0.7, 1e-5) && Near(pitch0, 0.28, 1e-5));
+        CHECK(Near(yaw0, 0.7, 1e-5) && Near(pitch0, 0.07, 1e-5));
         // Still for under the delay: the view stays.
         float t = 0.0f;
         while (t < 0.30f) {
@@ -243,6 +280,151 @@ void TestRecentre() {
     LookState ignored;
     StepLook(ignored, false, 500.0f, 500.0f, 1.0f / 60.0f, p);
     CHECK(ignored.yaw == 0.0f && ignored.pitch == 0.0f);
+}
+
+void TestPadStickAndGameReturn() {
+    PadLookLimits l;
+    l.pitch_limit_up = 0.12f;
+    l.pitch_limit_down = 0.08f;
+    CHECK(PadLookStickY(0.0f, l) == 0);
+    CHECK(PadLookStickY(-0.12f, l) == 32767);
+    CHECK(PadLookStickY(0.08f, l) == -32767);
+    CHECK(PadLookStickY(-1.0f, l) == 32767 && PadLookStickY(1.0f, l) == -32767);
+    CHECK(PadLookStickY(-0.06f, l) == 16384);  // half of the upward limit
+    CHECK(Near(PadLookPitchFromLift(0.75f, l), -0.12f, 1e-6f));
+    CHECK(Near(PadLookPitchFromLift(-0.75f, l), 0.08f, 1e-6f));
+    CHECK(Near(PadLookPitchFromLift(0.0f, l), 0.0f, 1e-6f));
+    // A tighter pitch cap scales the injected stick against the game's full lift, not the capped angle.
+    PadLookLimits game_limits;  // 0.10 each
+    CHECK(PadLookStickY(-0.05f, game_limits) == 16384);
+    LookParams capped;
+    capped.game_returns = true;
+    capped.pitch_limit_up = capped.pitch_limit_down = 0.05f;
+    LookState capped_state;
+    capped_state.pitch = -0.05f;
+    const BoomLookWrite held = DecideBoomLookWrite(true, true, capped_state, capped, capped_state.pitch, game_limits);
+    CHECK(!held.released && held.stick_y == 16384);
+    capped_state.idle = 1.0f;
+    const BoomLookWrite released = DecideBoomLookWrite(true, true, capped_state, capped, capped_state.pitch, game_limits);
+    CHECK(released.released && released.stick_y == 0);
+    CHECK(!DecideBoomLookWrite(false, true, capped_state, capped, -0.05f, game_limits).released);
+    CHECK(DecideBoomLookWrite(false, true, capped_state, capped, -0.05f, game_limits).stick_y == 0);
+    const BoomLookWrite no_boom = DecideBoomLookWrite(true, false, capped_state, capped, -0.05f, game_limits);
+    CHECK(!no_boom.released && no_boom.stick_y == 0);
+    // Stale stick Y and context gate.
+    CHECK(RoadLookStickAllowed(true, false, true, true));
+    CHECK(!RoadLookStickAllowed(false, false, true, true));
+    CHECK(!RoadLookStickAllowed(true, true, true, true));
+    CHECK(!RoadLookStickAllowed(true, false, false, true));
+    CHECK(!RoadLookStickAllowed(true, false, true, false));
+    CHECK(LiveRoadLookStickY(32767, 1000, 1000) == 32767);
+    CHECK(LiveRoadLookStickY(32767, 1000, 1100) == 32767);
+    CHECK(LiveRoadLookStickY(32767, 1000, 1101) == 0);
+    CHECK(LiveRoadLookStickY(0, 1000, 1000) == 0);
+    CHECK(LiveRoadLookStickY(32767, 0, 1000) == 0);
+    CHECK(LiveRoadLookStickY(32767, 1100, 1000) == 0);
+    // Boom tracking: only the boom whose fields move is live; a dead boom holding our raw write is identifiable and clearable.
+    BoomLookTrack tr;
+    CHECK(!BoomLookObserve(tr, 0.0f, 0.0f));  // first look never counts as movement
+    CHECK(BoomLookObserve(tr, 0.5f, 0.0f));
+    CHECK(!BoomLookObserve(tr, 0.5f, 0.0f));
+    CHECK(BoomLookObserve(tr, 0.5f, 0.75f));
+    BoomLookNoteWrite(tr, 1.25f);
+    CHECK(BoomLookHoldsWrite(tr, 1.25f));
+    CHECK(!BoomLookHoldsWrite(tr, 1.0f));  // producer's 0.8 lerp means the live boom moved
+    BoomLookNoteCleared(tr);
+    CHECK(!BoomLookHoldsWrite(tr, 0.0f));
+    CHECK(!BoomLookObserve(tr, NAN, 0.0f));
+    CHECK(!BoomLookHoldsWrite(tr, NAN));
+    // The live boom hands over when another boom starts moving and the old one stops; the old boom is the one that is
+    // cleared (release action), and the live boom is left alone.
+    BoomLookTable table;
+    CHECK(!table.Observe(0xA, 0.0f, 0.0f, 10));
+    CHECK(table.Observe(0xA, 0.5f, 0.0f, 20));
+    CHECK(table.IsLive(0xA) && table.ShouldDrive(0xA) && !table.ShouldDrive(0xB));
+    CHECK(!table.Observe(0xB, 0.0f, 0.0f, 30));
+    CHECK(table.IsLive(0xA));
+    CHECK(table.Observe(0xB, 0.5f, 0.0f, 40));
+    CHECK(table.IsLive(0xB) && table.ShouldDrive(0xB) && !table.ShouldDrive(0xA));
+    CHECK(DecideBoomLookRelease(table.IsLive(0xA), true) == BoomLookReleaseAction::Zero);
+    CHECK(DecideBoomLookRelease(table.IsLive(0xB), true) == BoomLookReleaseAction::Leave);
+    CHECK(DecideBoomLookRelease(false, false) == BoomLookReleaseAction::Leave);
+    CHECK(DecideBoomLookRelease(true, false) == BoomLookReleaseAction::Leave);
+    // A rig change forgets the live choice: an unknown/new boom can be driven before it has moved.
+    table.ResetLive();
+    CHECK(!table.IsLive(0xB) && table.ShouldDrive(0xB) && table.ShouldDrive(0xC));
+    CHECK(!table.Observe(0xC, 0.0f, 0.0f, 50));
+    CHECK(table.ShouldDrive(0xC));
+    CHECK(table.Observe(0xC, 0.5f, 0.0f, 60));
+    CHECK(table.IsLive(0xC) && !table.ShouldDrive(0xB) && !table.ShouldDrive(0xA));
+    // The table keeps eight booms and evicts the one not seen for longest when a ninth arrives.
+    BoomLookTable full;
+    for (uint32_t i = 0; i < uint32_t(kBoomLookSlots); ++i) {
+        full.Observe(0x100 + i, 0.0f, 0.0f, int64_t(i + 1));
+    }
+    CHECK(full.Size() == kBoomLookSlots);
+    full.Observe(0x100, 0.0f, 0.0f, 100);  // keeps slot 0 newest before the eviction below
+    uint32_t evicted = 0;
+    BoomLookTrack evicted_track;
+    full.Observe(0x200, 0.0f, 0.0f, 110, &evicted, &evicted_track);
+    CHECK(evicted == 0x101 && full.Size() == kBoomLookSlots);
+    CHECK(full.Find(0x101) == nullptr && full.Find(0x200) != nullptr);
+    CHECK(full.Find(0x100) != nullptr && full.Find(0x200)->last_seen == 110);
+    // The yaw clamp follows the active rig: orbiting rigs use the pan limits, mounted rigs the lookaround limits.
+    PadTuneFields rig_tune_fields[1] = {};
+    rig_tune_fields[0].complete = true;
+    rig_tune_fields[0].pan_left = rig_tune_fields[0].pan_right = 1.25f;
+    rig_tune_fields[0].limit_left = 0.75f;
+    rig_tune_fields[0].limit_right = 0.90f;
+    rig_tune_fields[0].limit_up = rig_tune_fields[0].limit_down = 0.10f;
+    rig_tune_fields[0].lerp = 0.2f;
+    const PadLookTune rt = ResolveNewestPadTune(rig_tune_fields, 1);
+    const PadLookLimits orbit = PadLookLimitsForRig(rt, 4);
+    const PadLookLimits in_place = PadLookLimitsForRig(rt, 1);
+    const PadLookLimits bumper = PadLookLimitsForRig(rt, 0);
+    CHECK(Near(orbit.yaw_limit_left, 1.25f, 1e-6f) && Near(orbit.yaw_limit_right, 1.25f, 1e-6f));
+    CHECK(Near(in_place.yaw_limit_left, 0.75f, 1e-6f) && Near(in_place.yaw_limit_right, 0.90f, 1e-6f));
+    CHECK(Near(bumper.yaw_limit_left, 0.785398163f, 1e-6f) && Near(bumper.yaw_limit_right, 0.785398163f, 1e-6f));
+    CHECK(Near(PadLookYaw(-2.0f, orbit), -1.25f, 1e-6f) && Near(PadLookYaw(-2.0f, in_place), -0.90f, 1e-6f));
+    CHECK(Near(PadLookYaw(2.0f, orbit), 1.25f, 1e-6f) && Near(PadLookYaw(2.0f, in_place), 0.75f, 1e-6f));
+    CHECK(Near(PadLookYaw(-2.0f, bumper), -0.785398163f, 1e-6f) && Near(PadLookYaw(2.0f, bumper), 0.785398163f, 1e-6f));
+    CHECK(Near(PadLookLimitsForRig(rt, 1).pitch_limit_up, 0.10f, 1e-6f));
+    // A live boom that stops being seen expires after 250 ms and the next boom is driven again.
+    BoomLookTable expiring;
+    CHECK(!expiring.Observe(0xA, 0.0f, 0.0f, 1000));
+    CHECK(expiring.Observe(0xA, 0.5f, 0.0f, 2000) && expiring.IsLive(0xA));
+    CHECK(!expiring.ExpireLive(2000 + 249'000'000));
+    CHECK(expiring.IsLive(0xA));
+    CHECK(expiring.ExpireLive(2000 + 251'000'000));
+    CHECK(!expiring.IsLive(0xA) && expiring.ShouldDrive(0xB));
+    CHECK(!expiring.Observe(0xB, 0.0f, 0.0f, 252'000'000));
+    CHECK(expiring.ShouldDrive(0xB));
+    CHECK(expiring.Observe(0xB, 0.5f, 0.0f, 253'000'000) && expiring.IsLive(0xB));
+    // Two booms that both change every tick: each drives itself and the last mover is the single live one.
+    BoomLookTable both;
+    both.Observe(0xA, 0.0f, 0.0f, 1);
+    both.Observe(0xB, 0.0f, 0.0f, 1);
+    CHECK(both.Observe(0xA, 0.5f, 0.0f, 2) && both.IsLive(0xA) && both.ShouldDrive(0xA));
+    CHECK(both.Observe(0xB, 0.5f, 0.0f, 3) && both.IsLive(0xB) && both.ShouldDrive(0xB) && !both.ShouldDrive(0xA));
+    CHECK(both.Observe(0xA, 1.0f, 0.0f, 4) && both.IsLive(0xA) && both.ShouldDrive(0xA) && !both.ShouldDrive(0xB));
+    CHECK(both.Observe(0xB, 1.0f, 0.0f, 5) && both.IsLive(0xB) && !both.IsLive(0xA) && both.ShouldDrive(0xB));
+    // The boom's own return: after the delay StepLook holds the target and the game's producer swings cs452/456 back.
+    LookParams p;
+    p.game_returns = true;
+    ApplyPadLookLimits(p, l);
+    LookState s;
+    StepLook(s, true, LookCountsX(-1000.0f), LookCountsY(-1000.0f), 1.0f / 60.0f, p);
+    const float yaw = s.yaw, pitch = s.pitch;
+    CHECK(yaw > 1.0f && pitch < -0.08f && !LookReturnsThroughGame(s, p));
+    for (int i = 0; i < 30; ++i) StepLook(s, true, 0.0f, 0.0f, 1.0f / 60.0f, p);
+    CHECK(LookReturnsThroughGame(s, p) && s.yaw == yaw && s.pitch == pitch);  // held for the game to return, not eased here
+    StepLook(s, true, LookCountsX(10.0f), 0.0f, 1.0f / 60.0f, p);
+    CHECK(!LookReturnsThroughGame(s, p) && s.yaw != yaw);  // a new move takes it back at the current angle
+    LookParams old;
+    LookState t;
+    StepLook(t, true, 100.0f, 0.0f, 1.0f / 60.0f, old);
+    for (int i = 0; i < 60; ++i) StepLook(t, true, 0.0f, 0.0f, 1.0f / 60.0f, old);
+    CHECK(t.yaw < 0.35f && t.yaw > 0.0f);  // the matrix fallback still eases itself
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -667,7 +849,10 @@ int main() {
     TestDeltaSum();
     TestSensitivityRule();
     TestLookAngles();
+    TestPadLimitResolution();
+    TestPadTuneAndLift();
     TestRecentre();
+    TestPadStickAndGameReturn();
     TestDecide();
     TestMenuDrag();
     TestGate();

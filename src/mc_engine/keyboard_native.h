@@ -103,12 +103,19 @@ namespace larecomp::keyboard {
 // PhoneScreenUp: the Sidekick phone is the current movie (it is the road's, not a menu: the driving keys work with it up).
 bool MenuScreenUp();
 bool PhoneScreenUp();
+// Any of kb_ui_up/down/left/right is held (the map's change-target keys): the map
+// mouse gives the selection back to the pad/keys while it is true. Any thread.
+bool MapNavigationKeyHeld();
+// The road mouse pitch as the right stick's Y (-32768..32767), merged into the pad state; 0 while inactive or returning.
+void SetRoadMouseLookStickY(int16_t y);
+void ApplyRoadMouseLookStick(uint8_t* base, uint32_t user, uint32_t state, uint64_t& result);
 // The left or the right mouse button is held (the window's events; any thread): off the road that drag turns the mouse into the right stick
 // (mouse_look.h MenuDragAxes).
 bool MouseDragButtonHeld();
 // Photo mode's Rotate icon, with a spare glyph restored when it is no longer used.
 uint32_t PhotoCameraIcon(uint8_t* base, bool photo);
 uint32_t PhotoZoomIcon();
+uint32_t PhotoPanIcon();
 
 // The game proper has started (the player's control map has been built: the title and the sign-in steps are behind). Any thread.
 bool GameEntered();

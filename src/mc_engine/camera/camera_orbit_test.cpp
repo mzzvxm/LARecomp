@@ -202,6 +202,186 @@ void TestOldCentreMissed() {
   CHECK(miss_far > 1.0f);   // behind it: the boot
 }
 
+// The garage car view: the camera orbits the car's middle and always aims at it, so the middle projects on the optical axis at every yaw
+// and elevation, and the arm keeps its length.
+void TestGarageOrbitAimsAtTheMiddle() {
+  const V3 pivot{861.7735f, 16.9904f + 0.645f, -809.7142f};
+  const float radius = 6.394f;
+  const float floor = 16.9904f;
+  const float min_elev = FloorElevation(pivot, radius, floor, 0.15f);
+  CHECK(min_elev < 0.0f && min_elev > -0.2f);
+  for (float yaw = -6.0f; yaw <= 6.0f; yaw += 0.37f) {
+    for (float elev = min_elev; elev <= 1.25f; elev += 0.13f) {
+      const AimedPose pose = AimedOrbit(pivot, radius, yaw, elev);
+      const V3 delta = Sub(pivot, pose.pos);
+      const V3 forward = Scale(pose.back, -1.0f);
+      CHECK(Near(Len(delta), radius, 1.0e-3f));
+      CHECK(std::fabs(Dot(delta, pose.right)) < 1.0e-3f);
+      CHECK(std::fabs(Dot(delta, pose.up)) < 1.0e-3f);
+      CHECK(Dot(delta, forward) > radius - 1.0e-3f);
+      CHECK(pose.pos.y >= floor + 0.15f - 1.0e-4f);
+    }
+  }
+}
+
+void TestGarageStep() {
+  GarageOrbit g; const V3 pivot{0.0f, 0.8f, 0.0f}, cam{0.0f, 1.7f, -9.8f};
+  CHECK(LatchGarageOrbit(g, pivot, 0.0f, cam));
+  const V3 arm = Sub(cam, pivot);
+  CHECK(Near(g.radius, Len(arm), 1e-5f) && Near(g.base_elevation, Elevation(arm), 1e-6f));
+  CHECK(Near(GaragePose(g).pos.z, cam.z, 1e-4f) && Near(GaragePose(g).pos.y, cam.y, 1e-4f));
+  const float yaw0 = g.yaw, elev0 = g.elevation;
+  for (uint8_t b : {uint8_t(123), uint8_t(127), uint8_t(128), uint8_t(132)}) {
+    StepGarageOrbit(g, b, b, 1.0f / 60.0f); CHECK(g.yaw == yaw0 && g.elevation == elev0);
+  }
+  StepGarageOrbit(g, 255, 127, 1.0f / 60.0f); CHECK(g.yaw > yaw0);
+  g.yaw = 0.0f; StepGarageOrbit(g, 0, 127, 1.0f / 60.0f); CHECK(g.yaw < 0.0f);
+  CHECK(LatchGarageOrbit(g, pivot, 0.0f, cam));
+  for (int i = 0; i < 240; ++i) StepGarageOrbit(g, 127, 255, 1.0f / 60.0f);
+  CHECK(Near(g.elevation, g.base_elevation, 1e-5f));
+  for (int i = 0; i < 240; ++i) StepGarageOrbit(g, 127, 0, 1.0f / 60.0f);
+  CHECK(Near(g.elevation, 0.773f, 1e-5f));
+  GarageOrbit h;
+  CHECK(LatchGarageOrbit(h, {5.0f, 1.2f, -3.0f}, -1.0f, {9.0f, 2.5f, 1.0f}));
+  CHECK(h.yaw == 0.0f && Near(h.elevation, h.base_elevation, 1e-6f) &&
+        Near(h.radius, Len(Sub({9.0f, 2.5f, 1.0f}, {5.0f, 1.2f, -3.0f})), 1e-5f));
+  GarageOrbit low;
+  CHECK(LatchGarageOrbit(low, pivot, 0.0f, {0.0f, 0.05f, -6.4f}));
+  for (int i = 0; i < 240; ++i) StepGarageOrbit(low, 127, 255, 1.0f / 60.0f);
+  CHECK(Near(GaragePose(low).pos.y, 0.15f, 1e-3f));
+}
+
+void TestGarageRelatch() {
+  GarageOrbit g;
+  const V3 pivot{0.0f, 0.8f, 0.0f}, origin{0.0f, 0.0f, 0.0f}, up{0.0f, 1.0f, 0.0f};
+  const V3 cam = AimedOrbit(pivot, 6.4f, 0.40f, 0.10f).pos;
+  CHECK(LatchGarageOrbit(g, pivot, 0.0f, cam));
+  const V3 raw = cam;
+  CHECK(!GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &raw));
+  CHECK(GarageNeedsRelatch(g, 7, origin, up, 8, origin, up, &raw));  // another car
+  CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, {0.06f, 0.0f, 0.0f}, up, &raw));  // car moved
+  CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, origin, {0.2f, 0.9f, 0.0f}, &raw));  // car tilted
+  // The game changes its own framing (base angle or elevation) while the car stays put.
+  const V3 yawed = AimedOrbit(pivot, 6.4f, 0.65f, 0.10f).pos;
+  const V3 raised = AimedOrbit(pivot, 6.4f, 0.40f, 0.35f).pos;
+  CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &yawed));
+  CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &raised));
+  // Our own drag moves the game's raw pose too; syncing it is not a re-frame (and wrap across pi works).
+  g.yaw = 0.25f; g.elevation = 0.30f;
+  const V3 dragged = AimedOrbit(pivot, 6.4f, g.base_angle + g.yaw, g.elevation).pos;
+  GarageSyncRaw(g, dragged);
+  CHECK(!GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &dragged));
+  g.game_angle = kPi - 0.02f; g.game_elevation = 0.30f;
+  const V3 wrapped = AimedOrbit(pivot, 6.4f, -kPi + 0.04f, g.elevation).pos;
+  CHECK(!GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &wrapped));
+  const V3 framed = AimedOrbit(pivot, 6.4f, -kPi + 0.20f, 0.10f).pos;
+  CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &framed));
+  CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, nullptr) == false);
+  // A slow game re-frame (30 eased steps) through the real call order crosses the held reference.
+  GarageOrbit h;
+  const V3 base = AimedOrbit(pivot, 6.4f, 0.40f, 0.10f).pos;
+  CHECK(LatchGarageOrbit(h, pivot, 0.0f, base));
+  bool relatched = false;
+  for (int i = 1; i <= 30 && !relatched; ++i) {
+    const V3 raw = AimedOrbit(pivot, 6.4f, 0.40f, 0.10f + 0.25f * float(i) / 30.0f).pos;
+    relatched = GarageNeedsRelatch(h, 7, origin, up, 7, origin, up, &raw);
+    if (relatched) CHECK(LatchGarageOrbit(h, pivot, 0.0f, raw));
+    else GarageObserveRaw(h, raw, false, 1.0f / 60.0f);
+  }
+  CHECK(relatched);
+  // The settle window is time based (~0.15 s of clamped dt), not a frame count.
+  GarageOrbit w;
+  CHECK(LatchGarageOrbit(w, pivot, 0.0f, base));
+  GarageObserveRaw(w, base, true, 1.0f / 60.0f);
+  const V3 jumped = AimedOrbit(pivot, 6.4f, 0.40f, 0.45f).pos;
+  CHECK(GarageNeedsRelatch(w, 7, origin, up, 7, origin, up, &jumped));  // big enough without the window
+  int frames = 0;
+  for (const float fps : {30.0f, 144.0f}) {
+    GarageOrbit g;
+    CHECK(LatchGarageOrbit(g, pivot, 0.0f, base));
+    GarageObserveRaw(g, base, true, 1.0f / fps);
+    int step = 0;
+    while (g.idle_sync_time < kGarageSettleSeconds && step < 1000) {
+      CHECK(GarageRawForRelatch(g, true, jumped) == nullptr);  // deleting the window offers raw here
+      GarageObserveRaw(g, jumped, false, 1.0f / fps);
+      ++step;
+      if (g.idle_sync_time < kGarageSettleSeconds)
+        CHECK(!GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, GarageRawForRelatch(g, true, jumped)));
+    }
+    CHECK(GarageRawForRelatch(g, true, jumped) == &jumped);
+    CHECK(GarageRawForRelatch(g, false, jumped) == nullptr);
+    CHECK(!GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &jumped));  // absorbed, reference synced
+    const V3 later = AimedOrbit(pivot, 6.4f, 0.40f, 0.70f).pos;
+    CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &later));  // after the window it holds
+    frames = frames * 1000 + step;
+  }
+  CHECK(frames == 5022);  // 5 frames at 30 fps, 22 at 144 fps
+}
+
+void TestGarageRadiusState() {
+  float r = 4.298f, prev = 4.3f;
+  CHECK(GarageTrackRadius(4.3f, true, false, r, prev) && Near(r, 4.298f, 1e-6f));
+  CHECK(GarageTrackRadius(2.637f, true, false, r, prev) && Near(r, 4.298f, 1e-6f));
+  CHECK(GarageTrackRadius(2.637f, false, false, r, prev) && Near(r, 4.298f, 1e-6f));
+  CHECK(GarageTrackRadius(2.237f, false, false, r, prev) && Near(r, 3.898f, 1e-5f));  // zoom delta only
+  CHECK(!GarageTrackRadius(NAN, false, false, r, prev) && Near(r, 3.898f, 1e-5f));
+  CHECK(GarageTrackRadius(1.8f, true, false, r, prev) && Near(r, 3.898f, 1e-5f));
+  CHECK(GarageTrackRadius(1.8f, false, false, r, prev) && Near(r, 3.898f, 1e-5f));
+  // One active frame, then one idle frame with a raw step: the radius stays put, prev updates.
+  GarageOrbit o;
+  const V3 pivot{0.0f, 0.8f, 0.0f};
+  const V3 rest = AimedOrbit(pivot, 6.4f, 0.40f, 0.10f).pos;
+  CHECK(LatchGarageOrbit(o, pivot, 0.0f, rest));
+  GarageObserveRaw(o, rest, true, 1.0f / 60.0f);
+  const V3 step = AimedOrbit(pivot, 6.6f, 0.40f, 0.10f).pos;
+  GarageObserveRaw(o, step, false, 1.0f / 60.0f);
+  CHECK(o.skip_idle_delta);
+  CHECK(GarageTrackRadius(Len(Sub(step, o.pivot)), false, o.skip_idle_delta, o.radius, o.prev_raw_radius) &&
+        Near(o.radius, 6.4f, 1e-5f) && Near(o.prev_raw_radius, 6.6f, 1e-5f));
+}
+
+void TestGaragePivotBounds() {
+  CHECK(GaragePivotLocalValid({0.0f, 0.808f, 0.0f}));
+  CHECK(GaragePivotLocalValid({1.49f, 0.21f, -1.49f}));
+  CHECK(GaragePivotLocalValid({-1.49f, 1.99f, 1.49f}));
+  CHECK(!GaragePivotLocalValid({0.0f, 0.2f, 0.0f}));
+  CHECK(!GaragePivotLocalValid({0.0f, 2.0f, 0.0f}));
+  CHECK(!GaragePivotLocalValid({0.0f, 0.0f, 0.0f}));
+  CHECK(!GaragePivotLocalValid({1.5f, 0.8f, 0.0f}));
+  CHECK(!GaragePivotLocalValid({0.0f, 0.8f, -1.5f}));
+  CHECK(!GaragePivotLocalValid({NAN, 0.8f, 0.0f}));
+}
+
+void TestGarageFloorClamp() {
+  GarageOrbit g;
+  const V3 pivot{0.0f, 0.8f, 0.0f};
+  const float floor = 0.0f;
+  CHECK(LatchGarageOrbit(g, pivot, floor, {0.0f, 0.645f + 6.4f * std::sin(0.004f), -6.4f * std::cos(0.004f)}));
+  for (int i = 0; i < 400; ++i) {
+    StepGarageOrbit(g, 127, 255, 1.0f / 60.0f);
+    const AimedPose pose = GaragePose(g);
+    CHECK(pose.pos.y >= floor + 0.15f - 1.0e-4f);
+    CHECK(Near(Len(Sub(pivot, pose.pos)), g.radius, 1.0e-3f));
+    const V3 delta = Sub(pivot, pose.pos);
+    CHECK(std::fabs(Dot(delta, pose.right)) < 1.0e-3f && std::fabs(Dot(delta, pose.up)) < 1.0e-3f);
+  }
+  CHECK(Near(g.elevation, g.base_elevation, 1.0e-5f));
+  const AimedPose bottom = GaragePose(g);
+  const AimedPose half = AimedOrbit(pivot, g.radius, g.base_angle + kPi, g.elevation);
+  CHECK(half.pos.y >= floor + 0.15f - 1.0e-4f);
+  CHECK(std::fabs(Dot(Sub(pivot, half.pos), half.right)) < 1.0e-3f);
+  CHECK(std::fabs(Dot(Sub(pivot, half.pos), half.up)) < 1.0e-3f);
+}
+
+void TestLegacyGate() {
+  BoomLegacyGate gate;
+  gate.BoomFrame(); CHECK(!gate.MatrixMayApply());  // active boom frame, zero mouse angle too
+  CHECK(gate.MatrixMayApply());
+  gate.BoomFrame(); gate.BoomFrame();
+  CHECK(!gate.MatrixMayApply());
+  CHECK(gate.MatrixMayApply());
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------------------
 // Replay of a recording (cam_orbit_record): one row per camBoomCS update with the look engaged.
 //   t,yaw,pitch,flag668,px,py,pz,lx,ly,lz,cx,cy,cz
@@ -283,6 +463,13 @@ int main(int argc, char** argv) {
   TestPivotFallback();
   TestDrivingSteadyLook();
   TestOldCentreMissed();
+  TestGarageOrbitAimsAtTheMiddle();
+  TestGarageStep();
+  TestGarageRelatch();
+  TestGarageRadiusState();
+  TestGaragePivotBounds();
+  TestGarageFloorClamp();
+  TestLegacyGate();
   for (int i = 1; i < argc; ++i) {
     const int r = Replay(argv[i]);
     if (r != 0) return r;

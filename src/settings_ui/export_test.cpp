@@ -1,4 +1,4 @@
-﻿#include "export.h"
+#include "export.h"
 #include "catalog_identity.h"
 #include "catalog_publication.h"
 #include "keyboard_availability.h"
@@ -858,18 +858,26 @@ fallback_values = [{id = "1", label = "100%"}]
     }
     check(mouse_alias, "key identities and case-insensitive mouse aliases exported");
     const auto* keyboard_actions = keyboard["actions"].as_array();
-    check(keyboard_actions && keyboard_actions->size() == 41, "complete ordered keyboard action list");
-    if (keyboard_actions && keyboard_actions->size() == 41) {
+    check(keyboard_actions && keyboard_actions->size() == 42, "complete ordered keyboard action list");
+    if (keyboard_actions && keyboard_actions->size() == 42) {
         const auto& first = *(*keyboard_actions)[0].as_table();
         const auto& camera = *(*keyboard_actions)[10].as_table();
-        const auto& accept = *(*keyboard_actions)[27].as_table();
-        const auto& last = *(*keyboard_actions)[40].as_table();
+        const auto& special = *(*keyboard_actions)[23].as_table();
+        const auto& accept = *(*keyboard_actions)[28].as_table();
+        const auto& last = *(*keyboard_actions)[41].as_table();
         check(first["id"].value_or("") == std::string_view("drive.accelerate") &&
               first["name"].value_or("") == std::string_view("Accelerate") &&
               first["setting"].value_or("") == std::string_view("kb_drive_gas") &&
               first["default"].value_or("") == std::string_view("W,Up"), "first action identity and full default");
         check(camera["view_setting"].value_or("") == std::string_view("kb_drive_camera_1_view") &&
               camera["default_view"].value_or(-1) == 4, "camera action includes its target view");
+        check(special["id"].value_or("") == std::string_view("drive.special") &&
+              special["name"].value_or("") == std::string_view("Special Ability") &&
+              special["setting"].value_or("") == std::string_view("kb_drive_special") &&
+              special["default"].value_or("") == std::string_view("F") &&
+              special["group"].value_or("") == std::string_view("driving") &&
+              special["description"].value_or("") == std::string_view("Keys or mouse buttons for Special Ability."),
+              "special ability row exported");
         check(accept["id"].value_or("") == std::string_view("menu.accept") &&
               accept["required"].value_or(false), "required menu action exported");
         const auto* contexts = accept["contexts"].as_array();

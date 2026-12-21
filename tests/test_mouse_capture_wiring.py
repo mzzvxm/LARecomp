@@ -67,6 +67,8 @@ enum class Client { Look, DebugCam };
 bool Fresh(Client, int64_t) { return false; }
 int64_t NowMs() { static int64_t now = 1000; return now += 16; }
 DeltaSum g_capture_motion;
+DeltaSum g_virtual_look_motion;
+std::atomic<bool> g_virtual_look{false};
 bool g_capture_listening = false, g_logged_want = false;
 int g_mode_lines = 0; constexpr int kMaxModeLines = 400;
 std::atomic<bool> g_drag_on{false}, g_locked{false};
