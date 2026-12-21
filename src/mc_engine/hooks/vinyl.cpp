@@ -290,6 +290,26 @@ static void TraceWorkState(uint32_t wa, const char* why) {
 static void TickVinylTrace(uint32_t wa) {
     larecomp::vinyl_trace::g_guest_frame.fetch_add(1, std::memory_order_relaxed);
     if (!larecomp::vinyl_trace::Enabled() || !wa) return;
+    static uint32_t slot_seen = 0;
+    const uint32_t slot = TraceU32(wa + 8);
+    if (slot && slot != slot_seen) {
+        slot_seen = slot;
+        for (uint32_t off = 0; off < 64; off += 4) {
+            const uint32_t p = TraceU32(slot + off);
+            if (p < 0x10000u || p >= 0xFFFF0000u) continue;
+            larecomp::vinyl_trace::Key key;
+            if (TraceTextureKey(p, key, nullptr)) {
+                larecomp::vinyl_trace::Register(key);
+                LARECOMP_APP_INFO(
+                    "[vinyl] f={} t={} slot(wa+8)={:#010x} +{:#x} -> {:#010x} key={}x{} fmt{} "
+                    "base{:08x} mip{:08x} L0-{} tiled={} end={} pack={}",
+                    larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                    larecomp::vinyl_trace::NowMs(), slot, off, p, key.width, key.height,
+                    key.format, key.base_page << 12, key.mip_page << 12, key.mip_max_level,
+                    key.tiled, key.endian, key.packed_mips);
+            }
+        }
+    }
     static uint32_t ptr_seen[6] = {};
     static larecomp::vinyl_trace::Key key_seen[6] = {};
     static bool key_valid_seen[6] = {};
@@ -448,6 +468,20 @@ extern "C" REX_FUNC(rex_sub_8236EF30) {
                           larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
                           larecomp::vinyl_trace::NowMs(), ctx.r3.u32, wa, TraceU8(wa + 1696),
                           int32_t(TraceU32(wa + 1700)));
+        static int timer_logs = 0;
+        const uint32_t now_tick = TraceU32(0x827D752Cu);
+        const uint32_t last_tick = TraceU32(wa + 1712);
+        const bool report = ctx.r3.u32 != 0 || timer_logs < 3 || (timer_logs % 150) == 0;
+        if (report) {
+            ++timer_logs;
+            LARECOMP_APP_INFO(
+                "[vinyl] f={} t={} regen-timer wa={:#010x} tick={} target={} diff={} ret={}",
+                larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                larecomp::vinyl_trace::NowMs(), wa, now_tick, last_tick,
+                int32_t(now_tick) - int32_t(last_tick), ctx.r3.u32);
+        } else {
+            ++timer_logs;
+        }
     }
 }
 
