@@ -240,8 +240,8 @@ void SyncPrefetch(uint8_t* base, uint32_t wa) {
 
     // The next `want` distinct bitmap shapes, in the game's layer order
     // (sub_8236D200: surface by surface, index by index), from the current one.
-    // keep_held skips both loops below so held shapes survive an allocation
-    // pause; the delivery takes cover that path against guest shapes.
+    // keep_held leaves held shapes alone and skips the desired scan; PlanReach
+    // is covered by the host gate test.
     std::vector<uint16_t> desired;
     if (!decision.keep_held) {
         desired.reserve(size_t(std::max(want, 0)));
@@ -259,22 +259,14 @@ void SyncPrefetch(uint8_t* base, uint32_t wa) {
     }
 
     // Drop what is out of reach, then take what came into it.
-    if (!decision.keep_held) {
-        for (auto it = g_pf.held.begin(); it != g_pf.held.end();) {
-            if (std::find(desired.begin(), desired.end(), *it) == desired.end()) {
-                DropOne(base, lib, *it);
-                it = g_pf.held.erase(it);
-            } else {
-                ++it;
-            }
-        }
-        for (uint16_t shape : desired) {
-            if (std::find(g_pf.held.begin(), g_pf.held.end(), shape) != g_pf.held.end()) continue;
-            const uint32_t a = RefCountAddr(base, lib, shape);
-            WriteGuestU32(base, a, ReadGuestU32(base, a) + 1);
-            g_pf.held.push_back(shape);
-        }
+    const mc::vinyl_prefetch::ReachPlan plan =
+        mc::vinyl_prefetch::PlanReach(g_pf.held, desired, decision.keep_held);
+    for (uint16_t shape : plan.dropped) DropOne(base, lib, shape);
+    for (uint16_t shape : plan.taken) {
+        const uint32_t a = RefCountAddr(base, lib, shape);
+        WriteGuestU32(base, a, ReadGuestU32(base, a) + 1);
     }
+    g_pf.held = plan.held;
     if (larecomp::vinyl_trace::Enabled()) {
         static std::vector<uint16_t> last_held, last_desired;
         static int32_t last_want = -1;

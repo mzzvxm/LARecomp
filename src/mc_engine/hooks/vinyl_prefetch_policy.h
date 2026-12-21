@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <vector>
 
 namespace mc::vinyl_prefetch {
 
@@ -18,6 +19,17 @@ struct Decision {
     bool paused = false;
     bool gave_up = false;
 };
+
+struct ReachPlan {
+    std::vector<uint16_t> held;
+    std::vector<uint16_t> dropped;
+    std::vector<uint16_t> taken;
+};
+
+// Decides which held shapes to drop and which desired shapes to take, without
+// touching guest memory. keep_held leaves held alone and drops/takes nothing.
+ReachPlan PlanReach(const std::vector<uint16_t>& held, const std::vector<uint16_t>& desired,
+                    bool keep_held);
 
 class Gate {
   public:

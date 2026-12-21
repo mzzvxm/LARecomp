@@ -2,6 +2,8 @@
 #include <chrono>
 #include <cstdio>
 using mc::vinyl_prefetch::Decision;
+using mc::vinyl_prefetch::PlanReach;
+using mc::vinyl_prefetch::ReachPlan;
 using mc::vinyl_prefetch::Run;
 using Clock = std::chrono::steady_clock;
 static int checks = 0;
@@ -67,6 +69,26 @@ int main() {
     Check(d.want == 16 && !d.gave_up, "a layer advance restarts the stall timer");
     d = moving.Step(301, t0 + std::chrono::milliseconds(5100), true, false, 16);
     Check(d.want == 0 && d.gave_up, "the stall timer counts from the last advance");
+    const std::vector<uint16_t> held = {100, 200};
+    const std::vector<uint16_t> desired = {200, 300, 300};
+    ReachPlan plan = PlanReach(held, desired, false);
+    Check(plan.held == std::vector<uint16_t>({200, 300}) &&
+              plan.dropped == std::vector<uint16_t>({100}) &&
+              plan.taken == std::vector<uint16_t>({300}),
+          "normal path drops unreachable shapes and takes missing desired shapes once");
+    plan = PlanReach(held, desired, true);
+    Check(plan.held == held && plan.dropped.empty() && plan.taken.empty(),
+          "keep_held leaves held shapes alone and drops/takes nothing");
+    plan = PlanReach(held, {}, true);
+    Check(plan.held == held && plan.dropped.empty() && plan.taken.empty(),
+          "keep_held keeps held shapes even with no desired shapes");
+    plan = PlanReach(held, {}, false);
+    Check(plan.held.empty() && plan.dropped == held && plan.taken.empty(),
+          "normal path drops every held shape when none are desired");
+    plan = PlanReach({}, desired, false);
+    Check(plan.held == std::vector<uint16_t>({200, 300}) &&
+              plan.dropped.empty() && plan.taken == std::vector<uint16_t>({200, 300}),
+          "normal path takes desired shapes when nothing is held");
     if (failures == 0) {
         std::printf("vinyl_prefetch_gate_test: %d checks, 0 failed\n", checks);
     } else {
