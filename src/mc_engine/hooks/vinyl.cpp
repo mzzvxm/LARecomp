@@ -267,6 +267,7 @@ static void TraceRegisterTexture(uint32_t obj) {
 static void TraceWorkState(uint32_t wa, const char* why) {
     if (!larecomp::vinyl_trace::Enabled() || wa < 0x10000u) return;
     const uint32_t car = TraceU32(0x8288DCF8u);
+    const bool car_ok = car >= 0x10000u && car < 0xFFFF0000u;
     LARECOMP_APP_INFO(
         "[vinyl] f={} t={} state({}) wa={:#010x} wa.paint={:#010x} wa.tex={:#010x} busy={} "
         "comp={} tear={} partial={} p249={} surf={} idx={} slotTex={:#010x} slotFlag={} "
@@ -279,9 +280,11 @@ static void TraceWorkState(uint32_t wa, const char* why) {
         TraceU8(wa + 249), int32_t(TraceU32(wa + 220)), int32_t(TraceU32(wa + 224)),
         TraceU32(wa + 8), TraceU8(wa + 12), TraceU32(wa + 340), TraceU32(wa + 344),
         TraceU32(wa + 348), TraceU32(wa + 0), TraceU32(wa + 4), TraceU32(wa + 8),
-        TraceU32(wa + 16), car, car ? TraceU32(car + 20) : 0, car ? TraceU32(car + 1016) : 0,
-        TraceU8(car + 604), TraceU8(car + 605), TraceU8(car + 606), TraceU8(car + 607),
-        TraceU8(car + 608), TraceU8(car + 6486), TraceU8(car + 611), TraceU8(car + 612));
+        TraceU32(wa + 16), car, car_ok ? TraceU32(car + 20) : 0, car_ok ? TraceU32(car + 1016) : 0,
+        car_ok ? TraceU8(car + 604) : 0, car_ok ? TraceU8(car + 605) : 0,
+        car_ok ? TraceU8(car + 606) : 0, car_ok ? TraceU8(car + 607) : 0,
+        car_ok ? TraceU8(car + 608) : 0, car_ok ? TraceU8(car + 6486) : 0,
+        car_ok ? TraceU8(car + 611) : 0, car_ok ? TraceU8(car + 612) : 0);
 }
 
 static void TickVinylTrace(uint32_t wa) {
@@ -319,6 +322,35 @@ static void TickVinylTrace(uint32_t wa) {
 }
 
 void TickVinylReadbackWindow() {
+    if (larecomp::vinyl_trace::Enabled()) {
+        static int probe_ticks = 0;
+        static bool probe_done = false;
+        if (!probe_done && ++probe_ticks > 300 && (probe_ticks % 30) == 0) {
+            auto* rt = REX_RUNTIME();
+            PPCFunc* get_mission = rt ? rt->FindFunction(0x826C5850).value_or(nullptr) : nullptr;
+            if (get_mission) {
+                const uint32_t delivery = larecomp::guest::Call<uint32_t>(get_mission, 0x820BC628u);
+                const uint32_t delivery_sc = larecomp::guest::Call<uint32_t>(get_mission, 0x820BC5DCu);
+                auto state_of = [](uint32_t obj) {
+                    const uint32_t st = TraceU32(obj + 656);
+                    return st ? int32_t(TraceU32(st + 4)) : -1;
+                };
+                if (probe_ticks == 300) {
+                    LARECOMP_APP_INFO("[vinyl] mission-probe t={} DELIVERY={:#010x} state={} DELIVERY_SC={:#010x} state={}",
+                                      probe_ticks, delivery, state_of(delivery), delivery_sc, state_of(delivery_sc));
+                }
+                if (delivery && probe_ticks >= 300 && state_of(delivery) != 5) {
+                    PPCFunc* set_state = rt->FindFunction(0x826C6FC0).value_or(nullptr);
+                    if (set_state) {
+                        const uint32_t rc = larecomp::guest::Call<uint32_t>(set_state, delivery, 5u, 0u);
+                        LARECOMP_APP_INFO("[vinyl] mission-probe t={} started DELIVERY -> {:#010x}, state now {}",
+                                          probe_ticks, rc, state_of(delivery));
+                    }
+                }
+                if (delivery || delivery_sc) probe_done = true;
+            }
+        }
+    }
     static uint32_t last_wa = 0;
     TraceOn();
     uint32_t wa = g_vinyl_wa.load(std::memory_order_relaxed);
