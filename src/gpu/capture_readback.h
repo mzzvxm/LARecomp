@@ -5,11 +5,14 @@
 // A take (mc_engine/cinematic/capture_mode.cpp) reads every guest frame back, as the present pass writes it: the
 // front buffer (or the frame layers' composition) through the display's gamma table, 1:1 at the
 // guest picture's size (1280x720 times the render scale), before the SDK's overlay pass, so no
-// ImGui and no F4 menu is in the picture. It is the probe of FlickerProbe (flicker_probe.h) with
+// ImGui and no F4 menu is in the picture by default. With mcla_capture_overlay on it reads the
+// final composed back buffer after the overlay pass instead (the same readback buffers, sink and
+// gate). It is the probe of FlickerProbe (flicker_probe.h) with
 // the output kept: PresentPass::DrawUnscaled into a target of its own, a copy into a GPU readback
 // buffer, and, once the GPU has run the copy, a copy of the rows into a buffer of the take's host
-// ring (mc::cinematic::CaptureAcquire) from which the writer thread takes them. No change to Plume or to
-// the present pass was needed.
+// ring (mc::cinematic::CaptureAcquire) from which the writer thread takes them. Plain SDR copies the
+// swap chain image (Plume adds its transfer-source usage when the Vulkan surface supports it); an SDR
+// output carried through an RGB10A2/PQ back buffer copies the 8-bit composed transport image.
 //
 // Which frames: those whose present record carries mc::cinematic::capture::kTagCapture (the hand-over of the frame stamps it, the
 // swap hands the stamp on: CaptureOnHandOver, CaptureOnSwap). A tagged frame that cannot be read back (the sink is not open, the output is HDR10,
@@ -106,8 +109,19 @@ class CaptureReadback {
   void EndPresent();
 
   // Outside any render pass, after PresentPass::Prepare of the guest present BeginPresent named.
+  // `swapchain_image` receives the present and overlay; with mcla_capture_overlay on the legacy
+  // frame is copied from it, or from `sdr_transport_image` when the output transports SDR through
+  // an RGB10A2/PQ back buffer, after RecordFinalOverlay. The visual streams stay at the guest
+  // source size even when the overlay sink is display-sized. A plain SDR swap chain without
+  // transfer-source support refuses the overlay capture with a lost-frame reason.
   void Record(plume::RenderCommandList* list, PresentPass& present, GBuffer& gbuffer,
-              const FrameLayers& layers);
+              const FrameLayers& layers, plume::RenderTexture* swapchain_image,
+              plume::RenderTexture* sdr_transport_image, plume::RenderFormat swapchain_format,
+              uint32_t overlay_width, uint32_t overlay_height, bool swapchain_transfer);
+  // Outside any render pass, after the present and overlay are drawn into the back buffer and
+  // after EndPresentTarget, before the back buffer's PRESENT barrier. No-op unless the take
+  // selected the final overlay capture point.
+  void RecordFinalOverlay(plume::RenderCommandList* list);
   VisualSources& visual_sources() { return visual_sources_; }
 
   // Right after FrameRing::Advance: in lock-step, waits for the frame just submitted so that its readback is done.
@@ -121,8 +135,9 @@ class CaptureReadback {
   };
 
   // `buffers`: the readback buffers to have (2 to kReadbacks), the take's plan.
-  bool EnsureTarget(uint32_t width, uint32_t height, uint32_t buffers, bool legacy,
-                    uint64_t visual_capacity, bool final, plume::RenderFormat final_format);
+  bool EnsureTarget(uint32_t width, uint32_t height, uint32_t visual_width, uint32_t visual_height,
+                    uint32_t buffers, bool legacy, uint64_t visual_capacity, bool final,
+                    plume::RenderFormat final_format);
   // Everything made goes after the frames that use it; a copy still in flight is dropped when it lands.
   void ReleaseTarget();
   void Lost(const char* why);
@@ -140,6 +155,9 @@ class CaptureReadback {
   // action of the old ones to drop its copy.
   uint32_t width_ = 0;
   uint32_t height_ = 0;
+  // The guest visual frame's size, for Target and the visual streams, independent of an overlay sink.
+  uint32_t visual_width_ = 0;
+  uint32_t visual_height_ = 0;
   uint32_t row_pitch_ = 0;  // bytes; a multiple of 256 (D3D12 placed footprints)
   bool legacy_ = true;
   uint64_t visual_base_ = 0, visual_capacity_ = 0;
@@ -163,6 +181,22 @@ class CaptureReadback {
   Clock::time_point wait_start_;
   double last_vram_mb_ = 0.0;
   uint64_t processed_ = 0;
+
+  // The final frame after the overlay pass: Record set the readback up, and
+  // RecordFinalOverlay copies the chosen SDR source and schedules its completion.
+  bool overlay_pending_ = false;
+  int overlay_logged_source_ = -1;
+  plume::RenderTexture* overlay_source_ = nullptr;
+  plume::RenderFormat overlay_format_ = plume::RenderFormat::UNKNOWN;
+  uint32_t overlay_readback_ = 0;
+  uint64_t overlay_update_ = 0;
+  uint64_t overlay_generation_ = 0;
+  double overlay_record_ms_ = 0.0;
+  vis::Frame overlay_visual_frame_{};
+  uint64_t overlay_visual_used_ = 0;
+  bool overlay_mirror_needs_coverage_ = false;
+  plume::RenderQueryPool* overlay_mirror_coverage_ = nullptr;
+  FrameWork overlay_coverage_work_{};
 };
 
 }  // namespace mcla::gpu

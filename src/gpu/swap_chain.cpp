@@ -791,9 +791,11 @@ bool SwapChain::InitializeBackBuffers(uint32_t latency) {
     return false;
   }
   if (using_xess_proxy()) REXLOG_INFO("[gpu] XeSS FG: pass-through proxy installed");
-  REXLOG_INFO("[gpu] swap chain {}x{}, {} buffers, latency {}, vsync {}, present wait {}, {}",
+  REXLOG_INFO("[gpu] swap chain {}x{}, {} buffers, latency {}, vsync {}, present wait {}, {}, "
+              "copy source {}",
               width(), height(), image_count(), latency, vsync_ ? "on" : "off",
-              present_wait_ ? "on" : "off", PresentOutputName(output_));
+              present_wait_ ? "on" : "off", PresentOutputName(output_),
+              transfer_source() ? "yes" : "no");
   return true;
 }
 
@@ -1049,6 +1051,17 @@ uint32_t SwapChain::width() const {
 
 uint32_t SwapChain::height() const {
   return swap_chain_ ? swap_chain_->getHeight() : 0;
+}
+
+bool SwapChain::transfer_source() const {
+  if (!swap_chain_) return false;
+#if defined(LARECOMP_GPU_HAS_VULKAN)
+  if (ActiveBackend() == Backend::kVulkan) {
+    const auto& vk = static_cast<const plume::VulkanSwapChain&>(*swap_chain_);
+    return (vk.createInfo.imageUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
+  }
+#endif
+  return true;
 }
 
 bool SwapChain::BuildPerImageObjects() {
