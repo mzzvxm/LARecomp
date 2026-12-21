@@ -1,4 +1,7 @@
 #include "vinyl_prefetch_policy.h"
+
+// Gate and progress watchdog, kept free of guest memory so the host test can
+// drive every transition.
 namespace mc::vinyl_prefetch {
 namespace {
 constexpr auto kStallLimit = std::chrono::seconds(3);
