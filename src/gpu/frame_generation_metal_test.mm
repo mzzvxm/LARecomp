@@ -9,6 +9,7 @@
 #include <plume_metal.h>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#import <MetalFX/MetalFX.h>
 
 namespace plume { std::unique_ptr<RenderInterface> CreateMetalInterface(); }
 
@@ -36,6 +37,10 @@ int main(int argc, char** argv) {
     auto* metal=device ? dynamic_cast<plume::MetalDevice*>(device.get()) : nullptr;
     if (!metal || !metal->mtl) { std::puts("no Metal device"); return 2; }
     id<MTLDevice> native=(__bridge id<MTLDevice>)(void*)metal->mtl;
+    if (![MTLFXFrameInterpolatorDescriptor supportsDevice:native]) {
+      std::puts("SKIPPED: the device does not support MetalFX frame interpolation");
+      return 0;
+    }
     auto backend=mcla::gpu::MakeMetalFrameGenerationForTest(device.get());
     if (backend->Status().state!=mcla::gpu::FgBackendState::kAvailable) { std::puts("interpolation unavailable"); return 2; }
     mcla::gpu::FgContextRequest request;

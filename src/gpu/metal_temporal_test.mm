@@ -212,6 +212,10 @@ int main(int argc, char** argv) {
     auto* nativeDevice=dynamic_cast<plume::MetalDevice*>(device.get());
     if (!nativeDevice || !nativeDevice->mtl) return 2;
     id<MTLDevice> native=(__bridge id<MTLDevice>)(void*)nativeDevice->mtl;
+    if (![MTLFXTemporalScalerDescriptor supportsDevice:native]) {
+      std::puts("SKIPPED: the device does not support MetalFX temporal scaling");
+      return 0;
+    }
     {
       const auto path = std::filesystem::temp_directory_path() /
           ("larecomp-scaler-failure-" + std::to_string(getpid()));
