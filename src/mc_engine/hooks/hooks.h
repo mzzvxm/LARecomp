@@ -128,7 +128,8 @@ void MCLACameraTransitionComplete(PPCRegister& r3);
 // Vinyl Editor layer movement (sub_8269D198) and paint colour picker steps scaled to real frame time:
 // see livery_input.h / livery_input.cpp.
 void MCLALiveryLayerStep(PPCRegister& f13, PPCRegister& r31, PPCRegister& r30,
-                         PPCRegister& r26, PPCRegister& r28);
+                         PPCRegister& r26, PPCRegister& r28, PPCRegister& r27,
+                         PPCRegister& r9);
 void MCLALiveryLayerRotate(PPCRegister& f31, PPCRegister& r31);
 void MCLAChassisDepthSmoothing(PPCRegister& f0);
 void MCLAChassisGroundPushbackDamper(PPCRegister& f0, PPCRegister& f3);
