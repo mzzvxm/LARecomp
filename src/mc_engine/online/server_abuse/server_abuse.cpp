@@ -92,6 +92,18 @@ std::string LowerAscii(std::string s) {
   return s;
 }
 
+template <typename Map, typename K>
+void MergeBanUntil(Map& map, const K& key, int64_t until) {
+  const auto it = map.find(key);
+  if (it == map.end()) {
+    map.emplace(key, until);
+  } else if (it->second == 0 || until == 0) {
+    it->second = 0;
+  } else if (until > it->second) {
+    it->second = until;
+  }
+}
+
 bool NormalizeNick(const std::string& in, std::string* out) {
   std::string s = Trim(in);
   if (s.empty() || s.size() > 64) return false;
@@ -394,6 +406,7 @@ const char* BucketClassName(BucketClass cls) {
     case BucketClass::kUpload: return "upload";
     case BucketClass::kDownload: return "download";
     case BucketClass::kRate: return "rate";
+    case BucketClass::kLeaderboardWrite: return "leaderboard_write";
     case BucketClass::kCount: break;
   }
   return "?";
@@ -503,11 +516,8 @@ void Limiter::Configure(const LimiterOptions& options) {
   if (options_.max_buckets == 0) options_.max_buckets = 1;
   pressure_.Configure(options_.pressure);
   while (buckets_.size() > options_.max_buckets) {
-    auto oldest = buckets_.begin();
-    for (auto it = buckets_.begin(); it != buckets_.end(); ++it) {
-      if (it->second.last_used_ms < oldest->second.last_used_ms) oldest = it;
-    }
-    buckets_.erase(oldest);
+    buckets_.erase(lru_.front().key);
+    lru_.pop_front();
     ++stats_.evictions;
   }
 }
@@ -543,49 +553,62 @@ double Limiter::ScopeFactorLocked(BucketScope scope) const {
   return std::max(0.0, options_.scope_scale[index]);
 }
 
-void Limiter::SweepExpiredLocked(int64_t now_ms) {
-  if (buckets_.empty()) {
+void Limiter::MaybeSweepLocked(int64_t now_ms) {
+  if (!has_swept_) {
+    has_swept_ = true;
     last_sweep_ms_ = now_ms;
     return;
   }
-  if (last_sweep_ms_ != 0 && now_ms >= last_sweep_ms_ &&
-      now_ms - last_sweep_ms_ < options_.bucket_idle_ms &&
-      buckets_.size() < options_.max_buckets)
-    return;
-  for (auto it = buckets_.begin(); it != buckets_.end();) {
-    const int64_t idle = now_ms - it->second.last_used_ms;
-    if (idle >= options_.bucket_idle_ms) {
-      it = buckets_.erase(it);
-      ++stats_.expired;
-    } else {
-      ++it;
-    }
+  const int64_t interval = std::max<int64_t>(0, options_.sweep_interval_ms);
+  if (now_ms >= last_sweep_ms_ && now_ms - last_sweep_ms_ < interval) return;
+  // The LRU list is ordered by last use, so expired buckets are at the front.
+  while (!lru_.empty() && now_ms >= lru_.front().last_used_ms &&
+         now_ms - lru_.front().last_used_ms >= options_.bucket_idle_ms) {
+    buckets_.erase(lru_.front().key);
+    lru_.pop_front();
+    ++stats_.expired;
   }
+  ++sweeps_;
   last_sweep_ms_ = now_ms;
 }
 
-Limiter::Bucket& Limiter::GetBucketLocked(const Key& key, const BucketPolicy& policy,
-                                          int64_t now_ms) {
-  auto it = buckets_.find(key);
-  if (it != buckets_.end()) return it->second;
-  SweepExpiredLocked(now_ms);
+Limiter::BucketList::iterator Limiter::FindBucketLocked(const Key& key) {
+  const auto it = buckets_.find(key);
+  return it == buckets_.end() ? lru_.end() : it->second;
+}
+
+void Limiter::TouchLocked(BucketList::iterator it) {
+  if (it != lru_.end()) lru_.splice(lru_.end(), lru_, it);
+}
+
+Limiter::BucketList::iterator Limiter::CreateBucketLocked(
+    const Key& key, const BucketPolicy& policy, int64_t now_ms,
+    const std::vector<Key>& protected_keys) {
   if (buckets_.size() >= options_.max_buckets) {
-    auto oldest = buckets_.begin();
-    for (auto scan = buckets_.begin(); scan != buckets_.end(); ++scan) {
-      if (scan->second.last_used_ms < oldest->second.last_used_ms) oldest = scan;
+    auto victim = lru_.end();
+    for (auto it = lru_.begin(); it != lru_.end(); ++it) {
+      if (std::find(protected_keys.begin(), protected_keys.end(), it->key) ==
+          protected_keys.end()) {
+        victim = it;
+        break;
+      }
     }
-    buckets_.erase(oldest);
+    if (victim == lru_.end()) return lru_.end();
+    buckets_.erase(victim->key);
+    lru_.erase(victim);
     ++stats_.evictions;
   }
   const double scale = ScaleLocked(policy) * ScopeFactorLocked(key.scope);
   Bucket bucket;
+  bucket.key = key;
   bucket.tokens = std::max(0.0, policy.burst * scale);
   bucket.last_ms = now_ms;
   bucket.last_used_ms = now_ms;
-  auto inserted = buckets_.emplace(key, bucket);
-  stats_.buckets = buckets_.size();
+  lru_.push_back(bucket);
+  auto it = std::prev(lru_.end());
+  buckets_.emplace(key, it);
   stats_.peak_buckets = std::max(stats_.peak_buckets, buckets_.size());
-  return inserted.first->second;
+  return it;
 }
 
 void Limiter::RefillLocked(Bucket& bucket, const BucketPolicy& policy, int64_t now_ms,
@@ -615,22 +638,22 @@ ConsumeResult Limiter::Consume(std::initializer_list<BucketTarget> targets, Buck
     return result;
   }
   const BucketPolicy& policy = options_.policies[ci];
-  if (policy.rate_per_sec <= 0.0 || policy.burst <= 0.0) {
-    ++stats_.allowed;
-    return result;
-  }
   if (cost <= 0.0) cost = 1.0;
   const int64_t now_ms = NowMs();
-  SweepExpiredLocked(now_ms);
-  std::vector<Key> keys;
+  MaybeSweepLocked(now_ms);
+  std::vector<Key> keys, address_keys, other_keys;
   keys.reserve(targets.size());
   for (const auto& target : targets) {
     if (static_cast<size_t>(target.scope) >= static_cast<size_t>(BucketScope::kCount)) continue;
     const Key key{target.scope, cls, target.id};
-    if (std::find(keys.begin(), keys.end(), key) == keys.end()) keys.push_back(key);
+    if (std::find(keys.begin(), keys.end(), key) != keys.end()) continue;
+    keys.push_back(key);
+    if (target.scope == BucketScope::kAddress) address_keys.push_back(key);
+    else other_keys.push_back(key);
   }
   if (keys.empty()) {
     ++stats_.allowed;
+    ++allowed_by_class_[ci];
     return result;
   }
   if (keys.size() > options_.max_buckets) {
@@ -640,41 +663,112 @@ ConsumeResult Limiter::Consume(std::initializer_list<BucketTarget> targets, Buck
     result.retry_after_ms = 1;
     return result;
   }
-  for (const Key& key : keys) GetBucketLocked(key, policy, now_ms);
-  bool denied = false;
-  int64_t retry_ms = 0;
-  for (const Key& key : keys) {
-    auto found = buckets_.find(key);
-    if (found == buckets_.end()) {
-      denied = true;
-      retry_ms = std::max<int64_t>(retry_ms, 1);
-      continue;
+  auto record_address = [&](const Bucket& bucket) {
+    if (bucket.key.scope != BucketScope::kAddress) return;
+    if (bucket.allowed_address <= busiest_count_[ci]) return;
+    busiest_count_[ci] = bucket.allowed_address;
+    busiest_address_[ci] = static_cast<uint32_t>(bucket.key.id);
+  };
+  if (policy.rate_per_sec <= 0.0 || policy.burst <= 0.0) {
+    // Class disabled/unlimited: still count traffic for the status report,
+    // but only address buckets are created for the busiest-address view.
+    for (const Key& key : address_keys) {
+      auto it = FindBucketLocked(key);
+      if (it == lru_.end())
+        it = CreateBucketLocked(key, policy, now_ms, keys);
+      if (it == lru_.end()) continue;
+      it->last_used_ms = now_ms;
+      ++it->allowed_address;
+      TouchLocked(it);
+      record_address(*it);
     }
-    Bucket& bucket = found->second;
-    const double scale = ScaleLocked(policy) * ScopeFactorLocked(key.scope);
-    RefillLocked(bucket, policy, now_ms, scale);
-    bucket.last_used_ms = now_ms;
-    if (bucket.tokens + 1e-9 < cost) {
-      denied = true;
-      const double deficit = std::max(0.0, cost - bucket.tokens);
-      const double rate = std::max(0.0, policy.rate_per_sec * scale);
-      int64_t wait = rate > 0.0 ? static_cast<int64_t>(std::ceil(deficit * 1000.0 / rate)) : 0;
-      if (wait < 1 && rate > 0.0) wait = 1;
-      retry_ms = std::max(retry_ms, wait);
-    }
+    ++stats_.allowed;
+    ++allowed_by_class_[ci];
+    return result;
   }
-  if (denied) {
+  auto deny_result = [&](int64_t retry_ms) {
     ++stats_.denied;
     ++stats_.drops_by_class[ci];
     result.allowed = false;
     result.retry_after_ms = retry_ms;
     return result;
+  };
+  auto retry_for = [&](const Bucket& bucket, double scale) {
+    const double deficit = std::max(0.0, cost - bucket.tokens);
+    const double rate = std::max(0.0, policy.rate_per_sec * scale);
+    int64_t wait = rate > 0.0 ? static_cast<int64_t>(std::ceil(deficit * 1000.0 / rate)) : 0;
+    if (wait < 1 && rate > 0.0) wait = 1;
+    return wait;
+  };
+  std::vector<BucketList::iterator> checked;
+  checked.reserve(keys.size());
+  bool denied = false;
+  int64_t retry_ms = 0;
+  // Check existing address buckets (creating the address bucket if needed)
+  // before any /24 or owner/key/global bucket is created.
+  for (const Key& key : address_keys) {
+    auto it = FindBucketLocked(key);
+    if (it == lru_.end()) it = CreateBucketLocked(key, policy, now_ms, keys);
+    if (it == lru_.end()) {
+      denied = true;
+      retry_ms = std::max<int64_t>(retry_ms, 1);
+      continue;
+    }
+    const double scale = ScaleLocked(policy) * ScopeFactorLocked(key.scope);
+    RefillLocked(*it, policy, now_ms, scale);
+    it->last_used_ms = now_ms;
+    TouchLocked(it);
+    checked.push_back(it);
+    if (it->tokens + 1e-9 < cost) {
+      denied = true;
+      retry_ms = std::max(retry_ms, retry_for(*it, scale));
+    }
   }
-  for (const Key& key : keys) {
-    auto found = buckets_.find(key);
-    if (found != buckets_.end()) found->second.tokens -= cost;
+  if (denied) return deny_result(retry_ms);
+  // Existing non-address buckets: check before creating any missing ones.
+  std::vector<Key> missing;
+  for (const Key& key : other_keys) {
+    auto it = FindBucketLocked(key);
+    if (it == lru_.end()) {
+      missing.push_back(key);
+      continue;
+    }
+    const double scale = ScaleLocked(policy) * ScopeFactorLocked(key.scope);
+    RefillLocked(*it, policy, now_ms, scale);
+    it->last_used_ms = now_ms;
+    TouchLocked(it);
+    checked.push_back(it);
+    if (it->tokens + 1e-9 < cost) {
+      denied = true;
+      retry_ms = std::max(retry_ms, retry_for(*it, scale));
+    }
+  }
+  if (denied) return deny_result(retry_ms);
+  for (const Key& key : missing) {
+    auto it = CreateBucketLocked(key, policy, now_ms, keys);
+    if (it == lru_.end()) {
+      denied = true;
+      retry_ms = std::max<int64_t>(retry_ms, 1);
+      continue;
+    }
+    const double scale = ScaleLocked(policy) * ScopeFactorLocked(key.scope);
+    it->last_used_ms = now_ms;
+    checked.push_back(it);
+    if (it->tokens + 1e-9 < cost) {
+      denied = true;
+      retry_ms = std::max(retry_ms, retry_for(*it, scale));
+    }
+  }
+  if (denied) return deny_result(retry_ms);
+  for (auto it : checked) {
+    it->tokens -= cost;
+    if (it->key.scope == BucketScope::kAddress) {
+      ++it->allowed_address;
+      record_address(*it);
+    }
   }
   ++stats_.allowed;
+  ++allowed_by_class_[ci];
   return result;
 }
 
@@ -702,6 +796,8 @@ LimiterStats Limiter::stats() const {
   std::lock_guard<std::mutex> lock(mutex_);
   LimiterStats out = stats_;
   out.buckets = buckets_.size();
+  out.allowed_by_class = allowed_by_class_;
+  out.sweeps = sweeps_;
   return out;
 }
 
@@ -716,6 +812,12 @@ uint64_t Limiter::DropCount(BucketClass cls) const {
   return ci < stats_.drops_by_class.size() ? stats_.drops_by_class[ci] : 0;
 }
 
+uint64_t Limiter::AllowedCount(BucketClass cls) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  const size_t ci = static_cast<size_t>(cls);
+  return ci < allowed_by_class_.size() ? allowed_by_class_[ci] : 0;
+}
+
 std::string Limiter::StatusJson() const {
   std::lock_guard<std::mutex> lock(mutex_);
   std::string json = "{\"rate_drops\":{";
@@ -723,6 +825,21 @@ std::string Limiter::StatusJson() const {
     if (i) json += ",";
     json += JsonString(BucketClassName(static_cast<BucketClass>(i))) + ":" +
             std::to_string(stats_.drops_by_class[i]);
+  }
+  json += "},\"allowed\":{";
+  for (size_t i = 0; i < allowed_by_class_.size(); ++i) {
+    if (i) json += ",";
+    json += JsonString(BucketClassName(static_cast<BucketClass>(i))) + ":" +
+            std::to_string(allowed_by_class_[i]);
+  }
+  json += "},\"busiest_addresses\":{";
+  for (size_t i = 0; i < busiest_count_.size(); ++i) {
+    if (i) json += ",";
+    const std::string address = busiest_count_[i] == 0
+        ? std::string()
+        : MaskAddress(FormatIpv4Host(busiest_address_[i]));
+    json += JsonString(BucketClassName(static_cast<BucketClass>(i))) + ":{\"address\":" +
+            JsonString(address) + ",\"count\":" + std::to_string(busiest_count_[i]) + "}";
   }
   json += "},\"pressure\":{\"level\":" +
           JsonString(PressureLevelName(pressure_.level())) +
@@ -733,6 +850,7 @@ std::string Limiter::StatusJson() const {
           ",\"peak\":" + std::to_string(stats_.peak_buckets) +
           ",\"evictions\":" + std::to_string(stats_.evictions) +
           ",\"expired\":" + std::to_string(stats_.expired) +
+          ",\"sweeps\":" + std::to_string(sweeps_) +
           ",\"allowed\":" + std::to_string(stats_.allowed) +
           ",\"denied\":" + std::to_string(stats_.denied) + "}}";
   return json;
@@ -836,7 +954,35 @@ std::string FormatBanEntry(const BanEntry& entry) {
   return out;
 }
 
-BanSnapshot::BanSnapshot(std::vector<BanEntry> entries) : entries_(std::move(entries)) {}
+BanSnapshot::BanSnapshot(std::vector<BanEntry> entries) : entries_(std::move(entries)) {
+  for (const BanEntry& e : entries_) {
+    switch (e.kind) {
+      case BanKind::kIp:
+        MergeBanUntil(ip_bans_, e.ip, e.until);
+        break;
+      case BanKind::kNet: {
+        const uint32_t mask =
+            e.prefix == 0 ? 0u : (e.prefix == 32 ? 0xFFFFFFFFu : ~0u << (32 - e.prefix));
+        MergeBanUntil(net_bans_[e.prefix], e.network & mask, e.until);
+        break;
+      }
+      case BanKind::kNic:
+        MergeBanUntil(nick_bans_, e.nick, e.until);
+        break;
+      case BanKind::kKey:
+        MergeBanUntil(key_bans_, e.key, e.until);
+        break;
+      case BanKind::kRide:
+        MergeBanUntil(ride_bans_, e.ride, e.until);
+        break;
+      case BanKind::kOwner:
+        MergeBanUntil(owner_bans_, e.owner, e.until);
+        break;
+      case BanKind::kMute:
+        break;
+    }
+  }
+}
 
 std::shared_ptr<const BanSnapshot> BanSnapshot::Empty() {
   static const auto empty = std::make_shared<const BanSnapshot>();
@@ -848,43 +994,64 @@ bool BanSnapshot::Active(const BanEntry& entry, int64_t now_unix) const {
 }
 
 bool BanSnapshot::IsBannedAddress(uint32_t ip_host, int64_t now_unix) const {
-  for (const BanEntry& e : entries_) {
-    if (!Active(e, now_unix)) continue;
-    if (e.kind == BanKind::kIp && e.ip == ip_host) return true;
-    if (e.kind == BanKind::kNet) {
-      const uint32_t mask = e.prefix == 0 ? 0u : (e.prefix == 32 ? 0xFFFFFFFFu : ~0u << (32 - e.prefix));
-      if ((ip_host & mask) == (e.network & mask)) return true;
-    }
+#ifdef LARECOMP_SQLITE_TEST
+  lookup_probe_.fetch_add(1, std::memory_order_relaxed);
+#endif
+  const auto ip = ip_bans_.find(ip_host);
+  if (ip != ip_bans_.end() && (ip->second == 0 || ip->second > now_unix)) return true;
+  for (size_t prefix = 0; prefix <= 32; ++prefix) {
+    const uint32_t mask =
+        prefix == 0 ? 0u : (prefix == 32 ? 0xFFFFFFFFu : ~0u << (32 - prefix));
+    const auto it = net_bans_[prefix].find(ip_host & mask);
+    if (it != net_bans_[prefix].end() && (it->second == 0 || it->second > now_unix)) return true;
   }
   return false;
 }
 
 bool BanSnapshot::IsBannedRide(uint32_t ride_id, int64_t now_unix) const {
-  for (const BanEntry& e : entries_)
-    if (e.kind == BanKind::kRide && Active(e, now_unix) && e.ride == ride_id) return true;
-  return false;
+#ifdef LARECOMP_SQLITE_TEST
+  lookup_probe_.fetch_add(1, std::memory_order_relaxed);
+#endif
+  const auto it = ride_bans_.find(ride_id);
+  return it != ride_bans_.end() && (it->second == 0 || it->second > now_unix);
 }
 
 bool BanSnapshot::IsBannedOwner(uint64_t owner, int64_t now_unix) const {
-  for (const BanEntry& e : entries_)
-    if (e.kind == BanKind::kOwner && Active(e, now_unix) && e.owner == owner) return true;
-  return false;
+#ifdef LARECOMP_SQLITE_TEST
+  lookup_probe_.fetch_add(1, std::memory_order_relaxed);
+#endif
+  const auto it = owner_bans_.find(owner);
+  return it != owner_bans_.end() && (it->second == 0 || it->second > now_unix);
 }
 
 bool BanSnapshot::IsBannedKey(const std::string& key, int64_t now_unix) const {
+#ifdef LARECOMP_SQLITE_TEST
+  lookup_probe_.fetch_add(1, std::memory_order_relaxed);
+#endif
   const std::string wanted = LowerAscii(key);
-  for (const BanEntry& e : entries_)
-    if (e.kind == BanKind::kKey && Active(e, now_unix) && e.key == wanted) return true;
-  return false;
+  const auto it = key_bans_.find(wanted);
+  return it != key_bans_.end() && (it->second == 0 || it->second > now_unix);
 }
 
 bool BanSnapshot::IsBannedNick(const std::string& nick, int64_t now_unix) const {
+#ifdef LARECOMP_SQLITE_TEST
+  lookup_probe_.fetch_add(1, std::memory_order_relaxed);
+#endif
   std::string wanted;
   if (!NormalizeNick(nick, &wanted)) return false;
-  for (const BanEntry& e : entries_)
-    if (e.kind == BanKind::kNic && Active(e, now_unix) && e.nick == wanted) return true;
-  return false;
+  const auto it = nick_bans_.find(wanted);
+  return it != nick_bans_.end() && (it->second == 0 || it->second > now_unix);
 }
+
+#ifdef LARECOMP_SQLITE_TEST
+void BanSnapshot::ResetLookupProbeForTest() const {
+  lookup_probe_.store(0, std::memory_order_relaxed);
+}
+
+uint64_t BanSnapshot::LookupProbeForTest() const {
+  return lookup_probe_.load(std::memory_order_relaxed);
+}
+#endif
 
 bool BanSnapshot::IsMutedAddress(uint32_t ip_host, int64_t now_unix) const {
   for (const BanEntry& e : entries_) {
@@ -970,13 +1137,27 @@ BanReadResult ReadBanFileDefault(const std::filesystem::path& path, size_t max_b
     out.error = "cannot open file";
     return out;
   }
-  std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  if (in.bad()) {
-    out.error = "cannot read file";
+  std::error_code size_ec;
+  const auto size = std::filesystem::file_size(path, size_ec);
+  if (!size_ec && size > max_bytes) {
+    out.error = "file too large";
     return out;
   }
-  if (content.size() > max_bytes) {
-    out.error = "file too large";
+  std::string content;
+  if (!size_ec) content.reserve(static_cast<size_t>(size));
+  char chunk[8192];
+  while (in) {
+    in.read(chunk, sizeof(chunk));
+    const auto got = in.gcount();
+    if (got <= 0) break;
+    if (content.size() + static_cast<size_t>(got) > max_bytes) {
+      out.error = "file too large";
+      return out;
+    }
+    content.append(chunk, static_cast<size_t>(got));
+  }
+  if (in.bad()) {
+    out.error = "cannot read file";
     return out;
   }
   out.ok = true;
@@ -990,7 +1171,7 @@ BanListReloader::BanListReloader(std::filesystem::path path, Clock clock,
                                  BanReloaderOptions options, BanFileReader reader,
                                  std::function<void(const std::string&)> logger)
     : path_(std::move(path)),
-      clock_(clock ? std::move(clock) : DefaultClock()),
+      clock_(clock ? std::move(clock) : UnixClock()),
       options_(options),
       reader_(std::move(reader)),
       logger_(std::move(logger)),
@@ -999,71 +1180,106 @@ BanListReloader::BanListReloader(std::filesystem::path path, Clock clock,
   if (options_.max_file_bytes == 0) options_.max_file_bytes = 1;
 }
 
-void BanListReloader::LogLocked(const std::string& line) {
-  if (logger_) logger_(line);
-}
-
-BanReloadResult BanListReloader::ReloadLocked(int64_t now_ms) {
-  last_attempt_ms_ = now_ms;
-  attempted_ = true;
-  const BanReadResult read = reader_
-      ? reader_(path_)
-      : ReadBanFileDefault(path_, options_.max_file_bytes);
-  auto fail = [&](const std::string& why) {
-    ++status_.reload_errors;
-    status_.last_error = why.empty() ? "cannot load ban file" : why;
-    if (last_error_logged_ != status_.last_error) {
-      LogLocked("bans: cannot load " + path_.string() + ": " + status_.last_error +
-                " (keeping last good)");
-      last_error_logged_ = status_.last_error;
-    }
-    return BanReloadResult::kError;
-  };
-  if (!read.ok) return fail(read.error);
-  const std::string content = read.missing ? std::string() : read.content;
-  if (content.size() > options_.max_file_bytes) return fail("file too large");
-  ParsedBanList parsed = ParseBanList(content);
-  if (!parsed.ok) return fail(parsed.error);
-  status_.last_error.clear();
-  last_error_logged_.clear();
-  status_.ignored_lines = parsed.ignored_lines;
-  status_.loaded = true;
-  status_.loaded_at_unix = now_ms / 1000;
-  ++status_.reloads;
-  const bool changed = last_content_ != content || status_.reloads == 1;
-  if (changed) {
-    last_content_ = content;
-    snapshot_ = std::make_shared<const BanSnapshot>(std::move(parsed.entries));
-    if (!path_.empty()) {
-      LogLocked("bans: loaded " + std::to_string(snapshot_->size()) + " active or expired " +
-                "entr" + (snapshot_->size() == 1 ? "y" : "ies") + " from " + path_.string());
+BanReloadResult BanListReloader::ReloadImpl(bool only_if_due) {
+  int64_t now_ms = 0;
+  std::filesystem::path path;
+  BanReloaderOptions options;
+  BanFileReader reader;
+  std::function<void(const std::string&)> logger;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    now_ms = clock_ ? clock_() : UnixNowMs();
+    if (only_if_due && attempted_ && now_ms >= last_attempt_ms_ &&
+        now_ms - last_attempt_ms_ < options_.interval_ms)
+      return BanReloadResult::kNotDue;
+    last_attempt_ms_ = now_ms;
+    attempted_ = true;
+    path = path_;
+    options = options_;
+    reader = reader_;
+    logger = logger_;
+  }
+  BanReadResult read = reader ? reader(path) : ReadBanFileDefault(path, options.max_file_bytes);
+  std::string content;
+  ParsedBanList parsed;
+  if (read.ok) {
+    content = read.missing ? std::string() : read.content;
+    if (content.size() > options.max_file_bytes) {
+      read.ok = false;
+      read.error = "file too large";
+    } else {
+      parsed = ParseBanList(content);
+      if (!parsed.ok) {
+        read.ok = false;
+        read.error = parsed.error;
+      }
     }
   }
-  if (parsed.ignored_lines > 0 && !path_.empty()) {
-    const std::string warning = "bans: " + std::to_string(parsed.ignored_lines) +
-                                " malformed line(s) ignored in " + path_.string();
-    if (last_warning_logged_ != warning) {
-      LogLocked(warning);
-      last_warning_logged_ = warning;
+  std::vector<std::string> logs;
+  BanReloadResult result = BanReloadResult::kError;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto fail = [&](const std::string& why) {
+      ++status_.reload_errors;
+      status_.last_error = why.empty() ? "cannot load ban file" : why;
+      if (last_error_logged_ != status_.last_error) {
+        logs.push_back("bans: cannot load " + path_.string() + ": " + status_.last_error +
+                       " (keeping last good)");
+        last_error_logged_ = status_.last_error;
+      }
+      return BanReloadResult::kError;
+    };
+    if (!read.ok) {
+      result = fail(read.error);
+    } else {
+      const bool last_good_nonempty = snapshot_ && !snapshot_->entries().empty();
+      if (read.missing && last_good_nonempty) {
+        result = fail("ban file missing");
+      } else if (parsed.entries.empty() && parsed.ignored_lines > 0 && last_good_nonempty) {
+        result = fail("ban file has no valid entries");
+      } else {
+        status_.last_error.clear();
+        last_error_logged_.clear();
+        status_.ignored_lines = parsed.ignored_lines;
+        status_.loaded = true;
+        status_.loaded_at_unix = now_ms / 1000;
+        ++status_.reloads;
+        const bool changed = last_content_ != content || status_.reloads == 1;
+        if (changed) {
+          last_content_ = content;
+          snapshot_ = std::make_shared<const BanSnapshot>(std::move(parsed.entries));
+          if (!path_.empty()) {
+            logs.push_back("bans: loaded " + std::to_string(snapshot_->size()) +
+                           " active or expired " +
+                           (snapshot_->size() == 1 ? "entry" : "entries") + " from " +
+                           path_.string());
+          }
+        }
+        if (parsed.ignored_lines > 0 && !path_.empty()) {
+          const std::string warning = "bans: " + std::to_string(parsed.ignored_lines) +
+                                      " malformed line(s) ignored in " + path_.string();
+          if (last_warning_logged_ != warning) {
+            logs.push_back(warning);
+            last_warning_logged_ = warning;
+          }
+        } else if (!path_.empty()) {
+          last_warning_logged_.clear();
+        }
+        result = changed ? BanReloadResult::kLoaded : BanReloadResult::kUnchanged;
+      }
     }
-  } else if (!path_.empty()) {
-    last_warning_logged_.clear();
   }
-  return changed ? BanReloadResult::kLoaded : BanReloadResult::kUnchanged;
+  for (const auto& line : logs)
+    if (logger) logger(line);
+  return result;
 }
 
 BanReloadResult BanListReloader::ReloadNow() {
-  std::lock_guard<std::mutex> lock(mutex_);
-  return ReloadLocked(clock_ ? clock_() : SteadyNowMs());
+  return ReloadImpl(false);
 }
 
 BanReloadResult BanListReloader::MaybeReload() {
-  std::lock_guard<std::mutex> lock(mutex_);
-  const int64_t now_ms = clock_ ? clock_() : SteadyNowMs();
-  if (attempted_ && now_ms >= last_attempt_ms_ &&
-      now_ms - last_attempt_ms_ < options_.interval_ms)
-    return BanReloadResult::kNotDue;
-  return ReloadLocked(now_ms);
+  return ReloadImpl(true);
 }
 
 std::shared_ptr<const BanSnapshot> BanListReloader::snapshot() const {
@@ -1074,7 +1290,7 @@ std::shared_ptr<const BanSnapshot> BanListReloader::snapshot() const {
 BanReloaderStatus BanListReloader::status() const {
   std::lock_guard<std::mutex> lock(mutex_);
   BanReloaderStatus out = status_;
-  const int64_t now_ms = clock_ ? clock_() : SteadyNowMs();
+  const int64_t now_ms = clock_ ? clock_() : UnixNowMs();
   out.active = snapshot_ ? snapshot_->ActiveCount(now_ms / 1000) : 0;
   return out;
 }
@@ -1092,7 +1308,7 @@ std::string BanListReloader::StatusJson() const {
 
 int64_t BanListReloader::NowUnixSeconds() const {
   std::lock_guard<std::mutex> lock(mutex_);
-  return (clock_ ? clock_() : SteadyNowMs()) / 1000;
+  return (clock_ ? clock_() : UnixNowMs()) / 1000;
 }
 
 bool BanListReloader::SetPath(std::filesystem::path path) {
@@ -1109,119 +1325,289 @@ bool BanListReloader::SetPath(std::filesystem::path path) {
 
 // ------------------------------------------------------ request spool -----
 
+namespace {
+
+#ifdef _WIN32
+bool SpoolHandleAllowed(HANDLE h) {
+  FILE_ATTRIBUTE_TAG_INFO tag{};
+  if (!GetFileInformationByHandleEx(h, FileAttributeTagInfo, &tag, sizeof(tag)) ||
+      (tag.FileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)))
+    return false;
+  BY_HANDLE_FILE_INFORMATION info{};
+  return GetFileInformationByHandle(h, &info) && info.nNumberOfLinks == 1;
+}
+#else
+bool SpoolStatAllowed(const struct stat& st, int64_t expected_uid) {
+  const uid_t wanted =
+      expected_uid >= 0 ? static_cast<uid_t>(expected_uid) : static_cast<uid_t>(geteuid());
+  return S_ISREG(st.st_mode) && st.st_uid == wanted && st.st_nlink == 1;
+}
+#endif
+
+void SyncSpoolFile(const std::filesystem::path& path, int64_t expected_uid) {
+  (void)expected_uid;
+#ifdef LARECOMP_SQLITE_TEST
+  if (auto& hook = RequestFileWriterTestFsyncHook()) {
+    const std::function<void()> copy = hook;
+    if (copy) copy();
+  }
+#endif
+#ifdef _WIN32
+  HANDLE h = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
+                         nullptr, OPEN_EXISTING,
+                         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return;
+  if (SpoolHandleAllowed(h)) FlushFileBuffers(h);
+  CloseHandle(h);
+#else
+  const int fd = open(path.c_str(), O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  if (fd < 0) return;
+  struct stat st{};
+  if (fstat(fd, &st) == 0 && SpoolStatAllowed(st, expected_uid)) fsync(fd);
+  close(fd);
+#endif
+}
+
+}  // namespace
+
+#ifdef LARECOMP_SQLITE_TEST
+std::function<void()>& RequestFileWriterTestFsyncHook() {
+  static std::function<void()> hook;
+  return hook;
+}
+#endif
+
 RequestFileWriter::RequestFileWriter(std::filesystem::path path, size_t max_bytes,
-                                     size_t max_lines)
-    : path_(std::move(path)), max_bytes_(max_bytes), max_lines_(max_lines) {}
+                                     size_t max_lines, int64_t expected_uid)
+    : path_(std::move(path)),
+      max_bytes_(max_bytes),
+      max_lines_(max_lines),
+      expected_uid_(expected_uid) {
+  sync_thread_ = std::thread([this] { SyncLoop(); });
+}
+
+RequestFileWriter::~RequestFileWriter() {
+  {
+    std::lock_guard<std::mutex> lock(sync_mutex_);
+    sync_stop_ = true;
+  }
+  sync_cv_.notify_all();
+  if (sync_thread_.joinable()) sync_thread_.join();
+}
+
+void RequestFileWriter::QueueSync() {
+  {
+    std::lock_guard<std::mutex> lock(sync_mutex_);
+    sync_pending_ = true;
+  }
+  sync_cv_.notify_one();
+}
+
+void RequestFileWriter::SyncLoop() {
+  for (;;) {
+    std::unique_lock<std::mutex> lock(sync_mutex_);
+    sync_cv_.wait(lock, [&] { return sync_stop_ || sync_pending_; });
+    if (sync_pending_) {
+      sync_pending_ = false;
+      lock.unlock();
+      SyncSpoolFile(path_, expected_uid_);
+      continue;
+    }
+    if (sync_stop_) break;
+  }
+}
 
 bool RequestFileWriter::Append(const std::string& line) {
   if (line.empty() || line.find_first_of(std::string("\r\n\0", 3)) != std::string::npos)
     return false;
   if (line.size() + 1 > max_bytes_ || max_lines_ == 0) return false;
   const std::string text = line + "\n";
-  std::lock_guard<std::mutex> lock(mutex_);
+  bool ok = false;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
 #ifdef _WIN32
-  HANDLE h = CreateFileW(path_.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
-                         nullptr, OPEN_EXISTING,
-                         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-  if (h == INVALID_HANDLE_VALUE) return false;
-  FILE_ATTRIBUTE_TAG_INFO tag{};
-  bool ok = GetFileInformationByHandleEx(h, FileAttributeTagInfo, &tag, sizeof(tag)) &&
-            !(tag.FileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY));
-  LARGE_INTEGER size{};
-  if (ok) ok = GetFileSizeEx(h, &size) && size.QuadPart >= 0;
-  if (ok && static_cast<uint64_t>(size.QuadPart) + text.size() > max_bytes_) ok = false;
-  std::string existing;
-  if (ok && size.QuadPart > 0) {
-    existing.resize(static_cast<size_t>(size.QuadPart));
-    LARGE_INTEGER zero{};
-    DWORD read = 0;
-    ok = SetFilePointerEx(h, zero, nullptr, FILE_BEGIN) &&
-         ReadFile(h, existing.data(), static_cast<DWORD>(existing.size()), &read, nullptr) &&
-         read == existing.size();
-  }
-  if (ok) {
-    size_t lines = 0;
-    for (char c : existing) if (c == '\n') ++lines;
-    if (lines + 1 > max_lines_) ok = false;
-  }
-  if (ok) {
-    LARGE_INTEGER zero{};
-    DWORD written = 0;
-    ok = SetFilePointerEx(h, zero, nullptr, FILE_END) &&
-         WriteFile(h, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) &&
-         written == text.size() && FlushFileBuffers(h) != 0;
-  }
-  CloseHandle(h);
-  return ok;
+    HANDLE h = CreateFileW(path_.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
+                           nullptr, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h != INVALID_HANDLE_VALUE) {
+      ok = SpoolHandleAllowed(h);
+      LARGE_INTEGER size{};
+      if (ok) ok = GetFileSizeEx(h, &size) && size.QuadPart >= 0;
+      std::string existing;
+      if (ok && size.QuadPart > 0) {
+        existing.resize(static_cast<size_t>(size.QuadPart));
+        LARGE_INTEGER zero{};
+        DWORD read = 0;
+        ok = SetFilePointerEx(h, zero, nullptr, FILE_BEGIN) &&
+             ReadFile(h, existing.data(), static_cast<DWORD>(existing.size()), &read, nullptr) &&
+             read == existing.size();
+      }
+      std::string combined;
+      if (ok) {
+        if (!existing.empty() && existing.back() != '\n') combined += "\n";
+        combined += text;
+        size_t lines = 0;
+        for (char c : existing) if (c == '\n') ++lines;
+        if (!existing.empty() && existing.back() != '\n') ++lines;
+        if (lines + 1 > max_lines_ ||
+            static_cast<uint64_t>(size.QuadPart) + combined.size() > max_bytes_)
+          ok = false;
+      }
+      if (ok) {
+        LARGE_INTEGER zero{};
+        DWORD written = 0;
+        ok = SetFilePointerEx(h, zero, nullptr, FILE_END) &&
+             WriteFile(h, combined.data(), static_cast<DWORD>(combined.size()), &written,
+                       nullptr) &&
+             written == combined.size();
+      }
+      CloseHandle(h);
+    }
 #else
-  const int fd = open(path_.c_str(), O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-  if (fd < 0) return false;
-  struct stat st{};
-  bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() &&
-            st.st_size >= 0;
-  if (ok && static_cast<uint64_t>(st.st_size) + text.size() > max_bytes_) ok = false;
-  std::string existing;
-  if (ok && st.st_size > 0) {
-    existing.resize(static_cast<size_t>(st.st_size));
-    ssize_t got = 0;
-    while (ok && got < st.st_size) {
-      const ssize_t n = pread(fd, existing.data() + got, static_cast<size_t>(st.st_size - got),
-                              got);
-      if (n < 0 && errno == EINTR) continue;
-      if (n <= 0) ok = false;
-      else got += n;
+    const int fd = open(path_.c_str(), O_RDWR | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd >= 0) {
+      struct stat st{};
+      ok = fstat(fd, &st) == 0 && SpoolStatAllowed(st, expected_uid_) && st.st_size >= 0;
+      std::string existing;
+      if (ok && st.st_size > 0) {
+        existing.resize(static_cast<size_t>(st.st_size));
+        ssize_t got = 0;
+        while (ok && got < st.st_size) {
+          const ssize_t n = pread(fd, existing.data() + got,
+                                  static_cast<size_t>(st.st_size - got), got);
+          if (n < 0 && errno == EINTR) continue;
+          if (n <= 0) ok = false;
+          else got += n;
+        }
+      }
+      std::string combined;
+      if (ok) {
+        if (!existing.empty() && existing.back() != '\n') combined += "\n";
+        combined += text;
+        size_t lines = 0;
+        for (char c : existing) if (c == '\n') ++lines;
+        if (!existing.empty() && existing.back() != '\n') ++lines;
+        if (lines + 1 > max_lines_ ||
+            static_cast<uint64_t>(st.st_size) + combined.size() > max_bytes_)
+          ok = false;
+      }
+      if (ok) {
+        size_t offset = 0;
+        while (ok && offset < combined.size()) {
+          const ssize_t n = write(fd, combined.data() + offset, combined.size() - offset);
+          if (n < 0 && errno == EINTR) continue;
+          if (n <= 0) ok = false;
+          else offset += static_cast<size_t>(n);
+        }
+      }
+      if (close(fd) != 0) ok = false;
     }
-  }
-  if (ok) {
-    size_t lines = 0;
-    for (char c : existing) if (c == '\n') ++lines;
-    if (lines + 1 > max_lines_) ok = false;
-  }
-  if (ok) {
-    if (lseek(fd, 0, SEEK_END) < 0) ok = false;
-  }
-  if (ok) {
-    size_t offset = 0;
-    while (ok && offset < text.size()) {
-      const ssize_t n = write(fd, text.data() + offset, text.size() - offset);
-      if (n < 0 && errno == EINTR) continue;
-      if (n <= 0) ok = false;
-      else offset += static_cast<size_t>(n);
-    }
-    if (ok) ok = fsync(fd) == 0;
-  }
-  if (close(fd) != 0) ok = false;
-  return ok;
 #endif
+  }
+  if (ok) QueueSync();
+  return ok;
 }
 
 bool RequestFileWriter::Clear() {
-  std::lock_guard<std::mutex> lock(mutex_);
+  bool ok = false;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
 #ifdef _WIN32
-  HANDLE h = CreateFileW(path_.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
-                         nullptr, OPEN_EXISTING,
-                         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-  if (h == INVALID_HANDLE_VALUE) return false;
-  FILE_ATTRIBUTE_TAG_INFO tag{};
-  bool ok = GetFileInformationByHandleEx(h, FileAttributeTagInfo, &tag, sizeof(tag)) &&
-            !(tag.FileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY));
-  if (ok) {
-    LARGE_INTEGER zero{};
-    ok = SetFilePointerEx(h, zero, nullptr, FILE_BEGIN) && SetEndOfFile(h) &&
-         FlushFileBuffers(h) != 0;
-  }
-  CloseHandle(h);
-  return ok;
+    HANDLE h = CreateFileW(path_.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
+                           nullptr, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h != INVALID_HANDLE_VALUE) {
+      ok = SpoolHandleAllowed(h);
+      if (ok) {
+        LARGE_INTEGER zero{};
+        ok = SetFilePointerEx(h, zero, nullptr, FILE_BEGIN) && SetEndOfFile(h);
+      }
+      CloseHandle(h);
+    }
 #else
-  const int fd = open(path_.c_str(), O_WRONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-  if (fd < 0) return false;
-  struct stat st{};
-  bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid();
-  if (ok) ok = ftruncate(fd, 0) == 0;
-  if (ok) ok = fsync(fd) == 0;
-  if (close(fd) != 0) ok = false;
-  return ok;
+    const int fd = open(path_.c_str(), O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd >= 0) {
+      struct stat st{};
+      ok = fstat(fd, &st) == 0 && SpoolStatAllowed(st, expected_uid_);
+      if (ok) ok = ftruncate(fd, 0) == 0;
+      if (close(fd) != 0) ok = false;
+    }
 #endif
+  }
+  if (ok) QueueSync();
+  return ok;
+}
+
+bool RequestFileWriter::ClearConsumed(uint64_t consumed_bytes) {
+  if (consumed_bytes == 0) return true;
+  bool ok = false;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+#ifdef _WIN32
+    HANDLE h = CreateFileW(path_.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
+                           nullptr, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h != INVALID_HANDLE_VALUE) {
+      ok = SpoolHandleAllowed(h);
+      LARGE_INTEGER size{};
+      if (ok) ok = GetFileSizeEx(h, &size) && size.QuadPart >= 0;
+      if (ok && static_cast<uint64_t>(size.QuadPart) <= consumed_bytes) {
+        LARGE_INTEGER zero{};
+        ok = SetFilePointerEx(h, zero, nullptr, FILE_BEGIN) && SetEndOfFile(h);
+      } else if (ok) {
+        std::string rest(static_cast<size_t>(size.QuadPart) -
+                         static_cast<size_t>(consumed_bytes));
+        LARGE_INTEGER offset{};
+        offset.QuadPart = static_cast<LONGLONG>(consumed_bytes);
+        DWORD got = 0;
+        ok = SetFilePointerEx(h, offset, nullptr, FILE_BEGIN) &&
+             ReadFile(h, rest.data(), static_cast<DWORD>(rest.size()), &got, nullptr) &&
+             got == rest.size();
+        if (ok) {
+          LARGE_INTEGER zero{};
+          DWORD written = 0;
+          ok = SetFilePointerEx(h, zero, nullptr, FILE_BEGIN) &&
+               WriteFile(h, rest.data(), static_cast<DWORD>(rest.size()), &written, nullptr) &&
+               written == rest.size() && SetEndOfFile(h);
+        }
+      }
+      CloseHandle(h);
+    }
+#else
+    const int fd = open(path_.c_str(), O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd >= 0) {
+      struct stat st{};
+      ok = fstat(fd, &st) == 0 && SpoolStatAllowed(st, expected_uid_) && st.st_size >= 0;
+      if (ok && static_cast<uint64_t>(st.st_size) <= consumed_bytes) {
+        ok = ftruncate(fd, 0) == 0;
+      } else if (ok) {
+        const size_t remaining = static_cast<size_t>(st.st_size) -
+                                 static_cast<size_t>(consumed_bytes);
+        std::string rest(remaining, '\0');
+        ssize_t got = 0;
+        while (ok && got < static_cast<ssize_t>(remaining)) {
+          const ssize_t n = pread(fd, rest.data() + got, remaining - static_cast<size_t>(got),
+                                  static_cast<off_t>(consumed_bytes) + got);
+          if (n < 0 && errno == EINTR) continue;
+          if (n <= 0) ok = false;
+          else got += n;
+        }
+        size_t offset = 0;
+        while (ok && offset < rest.size()) {
+          const ssize_t n = pwrite(fd, rest.data() + offset, rest.size() - offset,
+                                   static_cast<off_t>(offset));
+          if (n < 0 && errno == EINTR) continue;
+          if (n <= 0) ok = false;
+          else offset += static_cast<size_t>(n);
+        }
+        if (ok) ok = ftruncate(fd, static_cast<off_t>(rest.size())) == 0;
+      }
+      if (close(fd) != 0) ok = false;
+    }
+#endif
+  }
+  if (ok) QueueSync();
+  return ok;
 }
 
 // ------------------------------------------------------ log and status ----
@@ -1276,16 +1662,19 @@ RateLimitedLog::RateLimitedLog(size_t max_keys, int64_t interval_ms, Clock clock
       interval_ms_(interval_ms < 0 ? 0 : interval_ms),
       clock_(clock ? std::move(clock) : DefaultClock()) {}
 
-bool RateLimitedLog::Allow(const std::string& key) {
+bool RateLimitedLog::Allow(const std::string& key, uint64_t* suppressed_count) {
   std::lock_guard<std::mutex> lock(mutex_);
   const int64_t now_ms = clock_ ? clock_() : SteadyNowMs();
   auto it = entries_.find(key);
   if (it != entries_.end()) {
     if (now_ms >= it->second.last_ms &&
         now_ms - it->second.last_ms < interval_ms_) {
+      ++it->second.suppressed;
       ++stats_.suppressed;
       return false;
     }
+    if (suppressed_count) *suppressed_count = it->second.suppressed + 1;
+    it->second.suppressed = 0;
     it->second.last_ms = now_ms;
     ++stats_.emitted;
     return true;
@@ -1298,7 +1687,8 @@ bool RateLimitedLog::Allow(const std::string& key) {
     entries_.erase(oldest);
     ++stats_.evicted;
   }
-  entries_.emplace(key, Entry{now_ms});
+  entries_.emplace(key, Entry{now_ms, 0});
+  if (suppressed_count) *suppressed_count = 1;
   ++stats_.emitted;
   return true;
 }

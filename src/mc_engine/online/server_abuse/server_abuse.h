@@ -15,14 +15,17 @@
 
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <initializer_list>
+#include <list>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -56,6 +59,7 @@ enum class BucketClass : uint8_t {
   kUpload,
   kDownload,
   kRate,
+  kLeaderboardWrite,
   kCount
 };
 
@@ -85,6 +89,7 @@ const char* PressureLevelName(PressureLevel level);
 struct LimiterOptions {
   size_t max_buckets = 4096;
   int64_t bucket_idle_ms = 300'000;
+  int64_t sweep_interval_ms = 1000;
   PressureThresholds pressure{};
   std::array<BucketPolicy, static_cast<size_t>(BucketClass::kCount)> policies{};
   // Multiplies a class policy's rate and burst per scope (for example a /24
@@ -100,7 +105,9 @@ struct LimiterStats {
   uint64_t expired = 0;
   size_t buckets = 0;
   size_t peak_buckets = 0;
+  uint64_t sweeps = 0;
   std::array<uint64_t, static_cast<size_t>(BucketClass::kCount)> drops_by_class{};
+  std::array<uint64_t, static_cast<size_t>(BucketClass::kCount)> allowed_by_class{};
 };
 
 struct BucketTarget {
@@ -153,6 +160,7 @@ class Limiter {
   size_t bucket_count() const;
   std::string StatusJson() const;
   uint64_t DropCount(BucketClass cls) const;
+  uint64_t AllowedCount(BucketClass cls) const;
 
  private:
   struct Key {
@@ -165,16 +173,23 @@ class Limiter {
     size_t operator()(const Key& k) const;
   };
   struct Bucket {
+    Key key{};
     double tokens = 0.0;
     int64_t last_ms = 0;
     int64_t last_used_ms = 0;
+    uint64_t allowed_address = 0;
   };
+  using BucketList = std::list<Bucket>;
 
   int64_t NowMs() const;
   double ScaleLocked(const BucketPolicy& policy) const;
   double ScopeFactorLocked(BucketScope scope) const;
-  void SweepExpiredLocked(int64_t now_ms);
-  Bucket& GetBucketLocked(const Key& key, const BucketPolicy& policy, int64_t now_ms);
+  void MaybeSweepLocked(int64_t now_ms);
+  BucketList::iterator FindBucketLocked(const Key& key);
+  BucketList::iterator CreateBucketLocked(const Key& key, const BucketPolicy& policy,
+                                          int64_t now_ms,
+                                          const std::vector<Key>& protected_keys);
+  void TouchLocked(BucketList::iterator it);
   void RefillLocked(Bucket& bucket, const BucketPolicy& policy, int64_t now_ms,
                     double scale) const;
 
@@ -182,9 +197,15 @@ class Limiter {
   LimiterOptions options_;
   Clock clock_;
   PressureState pressure_;
-  std::unordered_map<Key, Bucket, KeyHash> buckets_;
+  BucketList lru_;  // least recently used at the front
+  std::unordered_map<Key, BucketList::iterator, KeyHash> buckets_;
   LimiterStats stats_;
+  std::array<uint64_t, static_cast<size_t>(BucketClass::kCount)> allowed_by_class_{};
+  std::array<uint64_t, static_cast<size_t>(BucketClass::kCount)> busiest_count_{};
+  std::array<uint32_t, static_cast<size_t>(BucketClass::kCount)> busiest_address_{};
+  uint64_t sweeps_ = 0;
   int64_t last_sweep_ms_ = 0;
+  bool has_swept_ = false;
 };
 
 // ------------------------------------------------------------ bans --------
@@ -251,10 +272,25 @@ class BanSnapshot {
   size_t ActiveCount(int64_t now_unix) const;
   size_t size() const { return entries_.size(); }
   const std::vector<BanEntry>& entries() const { return entries_; }
+  const std::unordered_map<uint32_t, int64_t>& ride_bans() const { return ride_bans_; }
+  const std::unordered_map<uint64_t, int64_t>& owner_bans() const { return owner_bans_; }
+#ifdef LARECOMP_SQLITE_TEST
+  void ResetLookupProbeForTest() const;
+  uint64_t LookupProbeForTest() const;
+#endif
 
  private:
   bool Active(const BanEntry& entry, int64_t now_unix) const;
   std::vector<BanEntry> entries_;
+  std::unordered_map<uint32_t, int64_t> ride_bans_;
+  std::unordered_map<uint64_t, int64_t> owner_bans_;
+  std::unordered_map<std::string, int64_t> key_bans_;
+  std::unordered_map<std::string, int64_t> nick_bans_;
+  std::unordered_map<uint32_t, int64_t> ip_bans_;
+  std::array<std::unordered_map<uint32_t, int64_t>, 33> net_bans_;
+#ifdef LARECOMP_SQLITE_TEST
+  mutable std::atomic<uint64_t> lookup_probe_{0};
+#endif
 };
 
 struct BanReadResult {
@@ -308,8 +344,7 @@ class BanListReloader {
   bool SetPath(std::filesystem::path path);
 
  private:
-  BanReloadResult ReloadLocked(int64_t now_ms);
-  void LogLocked(const std::string& line);
+  BanReloadResult ReloadImpl(bool only_if_due);
 
   std::filesystem::path path_;
   Clock clock_;
@@ -334,17 +369,36 @@ class BanListReloader {
 class RequestFileWriter {
  public:
   RequestFileWriter(std::filesystem::path path, size_t max_bytes = 64 * 1024,
-                    size_t max_lines = 64);
+                    size_t max_lines = 64, int64_t expected_uid = -1);
+  ~RequestFileWriter();
+  RequestFileWriter(const RequestFileWriter&) = delete;
+  RequestFileWriter& operator=(const RequestFileWriter&) = delete;
   bool Append(const std::string& line);
   bool Clear();
+  // Drop only `consumed_bytes` from the front, preserving lines appended
+  // after the collector read them.
+  bool ClearConsumed(uint64_t consumed_bytes);
   const std::filesystem::path& path() const { return path_; }
 
  private:
+  void QueueSync();
+  void SyncLoop();
   std::filesystem::path path_;
   size_t max_bytes_;
   size_t max_lines_;
+  int64_t expected_uid_;
   std::mutex mutex_;
+  std::mutex sync_mutex_;
+  std::condition_variable sync_cv_;
+  std::thread sync_thread_;
+  bool sync_stop_ = false;
+  bool sync_pending_ = false;
 };
+
+#ifdef LARECOMP_SQLITE_TEST
+// Test seam: called by the background sync worker before it flushes the file.
+std::function<void()>& RequestFileWriterTestFsyncHook();
+#endif
 
 // ------------------------------------------------------ log and status ----
 
@@ -377,13 +431,16 @@ class RateLimitedLog {
  public:
   RateLimitedLog(size_t max_keys = 1024, int64_t interval_ms = 5000,
                  Clock clock = {});
-  bool Allow(const std::string& key);
+  // When emitted, *suppressed_count is the number of log calls folded into
+  // this line (including this one).
+  bool Allow(const std::string& key, uint64_t* suppressed_count = nullptr);
   RateLimitedLogStats stats() const;
   size_t size() const;
 
  private:
   struct Entry {
     int64_t last_ms = 0;
+    uint64_t suppressed = 0;
   };
   size_t max_keys_;
   int64_t interval_ms_;

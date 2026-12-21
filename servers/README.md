@@ -119,7 +119,17 @@ header and compared in constant time) accepts
 record (with its ratings) and files into the deleted archive for restore;
 leaderboard rows are archived in SQLite (deleting a row again replaces its
 archive entry, so restore brings back the newest deleted row). Requests from
-non-loopback peers get 404, a bad or missing key 403.
+non-loopback peers get 404, a bad or missing key 403. `action=key-hex&owner=<hex>`
+returns the 64-hex token key of a pinned owner in the reply's `key` field and
+records it in the admin audit log (`--admin-audit-log`, default
+`<data-dir>/rmr_admin_audit.log`), never in the normal service log; use that
+hex in a canonical `key <hex> until=...` ban line. An `owner <16-hex>` ban
+hides that owner's rides everywhere a ride ban does. Pins created before the
+key-hex column existed have no stored key hex until `clear-pin` and a new
+owner write.
+Leaderboard writes are rate-limited in their own `leaderboard_write` class
+(default 5/s with a burst of 256 per address, separate from Rate My Ride's
+write class); `--rate-<class>-per-sec 0` disables that class's limiter.
 The master and Rate My Ride answer `GET /status` only to loopback clients, handle `SIGTERM` by
 finishing in-flight work, saving and exiting 0, and use systemd socket
 activation when `LISTEN_PID` names the process and `LISTEN_FDS` is at least 1.

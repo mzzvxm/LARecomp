@@ -31,6 +31,7 @@
 #include <mutex>
 #include <random>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "rmr_protocol.h"
@@ -104,13 +105,23 @@ class Store {
   Usage usage();
   void SetClock(std::function<int64_t()> clock);
 
+  // Immutable ban sets taken once from a BanSnapshot; values are unix
+  // seconds until (0 = permanent). The store never takes a reloader lock.
+  struct BanSets {
+    const std::unordered_map<uint32_t, int64_t>* ride_bans = nullptr;
+    const std::unordered_map<uint64_t, int64_t>* owner_bans = nullptr;
+    uint64_t* lookup_probe = nullptr;  // optional test seam
+  };
+
   Response Handle(const Request& req, std::string* log_line = nullptr,
-                  const std::string& address = "");
+                  const std::string& address = "",
+                  BanSets bans = {nullptr, nullptr, nullptr}, int64_t now_unix = 0);
 
   // Decode, handle, encode: what both the server and the local client run.
   std::vector<uint8_t> HandleWire(const std::vector<uint8_t>& body,
                                   std::string* log_line = nullptr,
-                                  const std::string& address = "");
+                                  const std::string& address = "",
+                                  BanSets bans = {nullptr, nullptr, nullptr}, int64_t now_unix = 0);
 
   // Server-side owner token pin: check a leaderboard/library write token
   // against the owner's pin, creating a legacy trust-on-first-use pin when
@@ -122,10 +133,8 @@ class Store {
   bool AdminDeleteRide(uint32_t id, std::string* log = nullptr);
   bool AdminRestoreRide(uint32_t id, std::string* log = nullptr);
   bool AdminClearPin(uint64_t owner, std::string* log = nullptr);
-
-  // Server abuse hook: a banned ride is hidden from reads/downloads and
-  // refuses rating, user-data and overwrite writes; admin delete still works.
-  void AttachRideBanCheck(std::function<bool(uint32_t)> check);
+  // Return the unkeyed token-key hex stored with a pin (for a key ban line).
+  bool AdminPinKeyHex(uint64_t owner, std::string* key_hex, std::string* log = nullptr);
 
   size_t record_count();
   std::string Summary();
@@ -137,7 +146,7 @@ class Store {
 
   Record* FindById(uint32_t id);
   Record* FindByOwner(uint64_t owner);
-  bool RideBannedLocked(uint32_t id) const;
+  bool RideBannedLocked(const Record& r) const;
   std::vector<const Record*> Ranked(uint32_t min_ratings) const;
   void FillRanks(std::vector<Record>& out, uint32_t min_ratings) const;
   void Recount(Record& r);
@@ -156,6 +165,7 @@ class Store {
     bool legacy = false;
     int64_t pinned_at = 0;
     std::array<uint8_t, 32> hash{};
+    std::string key_hex;
   };
   struct WriteAccounting {
     std::string address;
@@ -180,6 +190,7 @@ class Store {
   enum class PinCheck { kMatch, kMissing, kMismatch, kCorrupt };
   struct PinEntry {
     std::array<uint8_t, 32> hash{};
+    std::string key_hex;
     bool legacy = false;
     bool corrupt = false;
   };
@@ -188,9 +199,10 @@ class Store {
   PinCheck CheckOwnerPin(uint64_t owner, const std::array<uint8_t, 32>& hash) const;
   bool InsertOwnerPin(larecomp::online::SqliteDb& db, uint64_t owner,
                       const std::array<uint8_t, 32>& hash, int64_t pinned_at,
-                      bool legacy, std::string* error);
+                      bool legacy, const std::string& key_hex, std::string* error);
   bool SaveOwnerPin(uint64_t owner, const std::array<uint8_t, 32>& hash,
-                    bool legacy, int64_t pinned_at, std::string* error);
+                    bool legacy, int64_t pinned_at, const std::string& key_hex,
+                    std::string* error);
   bool BumpAddressCounters(larecomp::online::SqliteDb& db, const std::string& address,
                            int64_t day, bool new_ride, bool count_write, bool count_rating,
                            std::string* error);
@@ -231,7 +243,8 @@ class Store {
   std::function<int64_t()> clock_;
   bool quota_alert_latched_ = false;
   int64_t last_prune_day_ = -1;
-  std::function<bool(uint32_t)> ride_banned_;
+  BanSets ban_sets_;
+  int64_t ban_now_unix_ = 0;
   std::mt19937_64 rng_;
   tournament::Awards awards_;
   larecomp::online::SqliteDb* db_ = nullptr;
