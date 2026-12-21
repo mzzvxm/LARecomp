@@ -24,11 +24,14 @@
 //
 
 #include <cstdint>
+#include <array>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <random>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "rmr_protocol.h"
@@ -43,6 +46,12 @@ class SqliteDb;
 }
 
 namespace rmr {
+
+#ifdef LARECOMP_RMR_SQLITE
+// Lowercase hex BLAKE2b-256 of the 16-byte player token: the stable
+// opaque key used by canonical "key" bans without storing the token.
+std::string TokenKeyHex(const Token& token);
+#endif
 
 #ifdef LARECOMP_SQLITE_TEST
 // Test-only: when non-empty, Upload writes this marker after the ride files
@@ -60,10 +69,33 @@ inline std::string& TestUnreadableLegacyFile() {
   static std::string path;
   return path;
 }
+// Test-only: called just before the SQLite commit after admin delete/restore
+// moved the ride files. A thrown exception models a crash at that point.
+inline std::function<void()>& TestRmrAdminCommitHook() {
+  static std::function<void()> hook;
+  return hook;
+}
 #endif
 
 class Store {
  public:
+  struct Limits {
+    uint64_t max_rides = 10000;
+    uint64_t max_ride_bytes = 2ull * 1024 * 1024 * 1024;
+    uint32_t new_rides_per_address_day = 20;
+    uint32_t writes_per_address_day = 50;
+    uint32_t ratings_per_address_day = 500;  // ratings and purchases
+    uint32_t quota_alert_percent = 85;
+  };
+  struct Usage {
+    uint64_t rides = 0;
+    uint64_t ride_bytes = 0;
+    uint64_t max_rides = 10000;
+    uint64_t max_ride_bytes = 2ull * 1024 * 1024 * 1024;
+    uint32_t quota_alert_percent = 85;
+    bool quota_alert = false;
+  };
+
   explicit Store(std::filesystem::path dir);
   ~Store();
 
@@ -74,10 +106,47 @@ class Store {
   // created or an existing index is unreadable.
   bool Open(std::string* error);
 
-  Response Handle(const Request& req, std::string* log_line = nullptr);
+  void SetLimits(const Limits& limits);
+  Limits limits() const;
+  Usage usage();
+  void SetClock(std::function<int64_t()> clock);
+
+  // Immutable ban sets taken once from a BanSnapshot; values are unix
+  // seconds until (0 = permanent). The store never takes a reloader lock.
+  struct BanSets {
+    const std::unordered_map<uint32_t, int64_t>* ride_bans = nullptr;
+    const std::unordered_map<uint64_t, int64_t>* owner_bans = nullptr;
+    uint64_t* lookup_probe = nullptr;  // optional test seam
+  };
+
+  Response Handle(const Request& req, std::string* log_line = nullptr,
+                  const std::string& address = "",
+                  BanSets bans = {nullptr, nullptr, nullptr}, int64_t now_unix = 0);
 
   // Decode, handle, encode: what both the server and the local client run.
-  std::vector<uint8_t> HandleWire(const std::vector<uint8_t>& body, std::string* log_line = nullptr);
+  std::vector<uint8_t> HandleWire(const std::vector<uint8_t>& body,
+                                  std::string* log_line = nullptr,
+                                  const std::string& address = "",
+                                  BanSets bans = {nullptr, nullptr, nullptr}, int64_t now_unix = 0);
+
+  // Server-side owner token pin: check a leaderboard/library write token
+  // against the owner's pin, creating a legacy trust-on-first-use pin when
+  // the owner has no pin yet. Logs the outcome without the token.
+  bool VerifyOwnerToken(uint64_t owner, const Token& token, bool legacy_row, std::string* log_line);
+  // Read-only pin check for a write that has already passed validation and
+  // caps: refuses a mismatch or corrupt pin, never writes a pin.
+  bool CheckOwnerToken(uint64_t owner, const Token& token, bool legacy_row, std::string* log_line);
+  // Commits a first-use pin after the protected write succeeded, outside the
+  // leaderboard mutex; does not replace an existing pin.
+  bool PinOwnerToken(uint64_t owner, const Token& token, bool legacy_row, std::string* log_line);
+
+  // Loopback admin actions: archive/restore a ride record (ratings included)
+  // and its files. False with a reason when the target is absent or refuses.
+  bool AdminDeleteRide(uint32_t id, std::string* log = nullptr);
+  bool AdminRestoreRide(uint32_t id, std::string* log = nullptr);
+  bool AdminClearPin(uint64_t owner, std::string* log = nullptr);
+  // Return the unkeyed token-key hex stored with a pin (for a key ban line).
+  bool AdminPinKeyHex(uint64_t owner, std::string* key_hex, std::string* log = nullptr);
 
   size_t record_count();
   std::string Summary();
@@ -89,6 +158,7 @@ class Store {
 
   Record* FindById(uint32_t id);
   Record* FindByOwner(uint64_t owner);
+  bool RideBannedLocked(const Record& r) const;
   std::vector<const Record*> Ranked(uint32_t min_ratings) const;
   void FillRanks(std::vector<Record>& out, uint32_t min_ratings) const;
   void Recount(Record& r);
@@ -102,10 +172,55 @@ class Store {
   bool StoreFiles(const Request& req, Record& r, std::string* why);
   bool Save();
   bool Load(std::string* error);
-  bool SaveNew(const Record& r);
-  bool SaveOverwrite(const Record& r);
-  bool SaveRating(const Record& r, uint64_t rater, uint8_t value);
-  bool SaveUserData(const Record& r);
+  struct PinUpdate {
+    bool needed = false;
+    bool legacy = false;
+    int64_t pinned_at = 0;
+    std::array<uint8_t, 32> hash{};
+    std::string key_hex;
+  };
+  struct WriteAccounting {
+    std::string address;
+    int64_t day = 0;
+    bool new_ride = false;
+    bool count_write = false;
+    bool count_rating = false;
+  };
+  int64_t NowSec() const;
+  Response AddressLimitRefusal(const std::string& address, bool new_ride,
+                               bool count_write, bool count_rating, int64_t day,
+                               std::string& log);
+  void PruneAddressDailyLocked(int64_t day);
+  void CheckQuotaAlertLocked(std::string* log);
+  uint64_t UsageBytesLocked() const;
+  bool SaveNew(const Record& r, const PinUpdate& pin, const WriteAccounting& acct);
+  bool SaveOverwrite(const Record& r, const PinUpdate& pin, const WriteAccounting& acct);
+  bool SaveRating(const Record& r, uint64_t rater, uint8_t value, const PinUpdate& pin,
+                  const WriteAccounting& acct);
+  bool SaveUserData(const Record& r, const PinUpdate& pin, const WriteAccounting& acct);
+#ifdef LARECOMP_RMR_SQLITE
+  enum class PinCheck { kMatch, kMissing, kMismatch, kCorrupt };
+  struct PinEntry {
+    std::array<uint8_t, 32> hash{};
+    std::string key_hex;
+    bool legacy = false;
+    bool corrupt = false;
+  };
+  static std::array<uint8_t, 32> TokenDigest(const Token& token);
+  bool LoadPins(std::string* error);
+  PinCheck CheckOwnerPin(uint64_t owner, const std::array<uint8_t, 32>& hash) const;
+  bool InsertOwnerPin(larecomp::online::SqliteDb& db, uint64_t owner,
+                      const std::array<uint8_t, 32>& hash, int64_t pinned_at,
+                      bool legacy, const std::string& key_hex, std::string* error);
+  bool SaveOwnerPin(uint64_t owner, const std::array<uint8_t, 32>& hash,
+                    bool legacy, int64_t pinned_at, const std::string& key_hex,
+                    std::string* error);
+  bool BumpAddressCounters(larecomp::online::SqliteDb& db, const std::string& address,
+                           int64_t day, bool new_ride, bool count_write, bool count_rating,
+                           std::string* error);
+  std::map<uint64_t, PinEntry> pins_;
+  bool pin_table_corrupt_ = false;
+#endif
   bool OpenSqlite(std::string* error, bool* imported);
   bool ParseLegacy(const std::filesystem::path& source,
                    std::vector<Record>& records,
@@ -121,15 +236,30 @@ class Store {
   bool CheckLegacyUnchanged(std::string* error);
   bool RestoreOrphanedRecordFiles(std::string* error);
 
-  Response Upload(const Request& req, uint64_t requester, std::string& log);
-  Response Overwrite(const Request& req, uint64_t requester, Record& r, std::string& log);
+  Response Upload(const Request& req, uint64_t requester, std::string& log,
+                  const std::string& address);
+  Response Overwrite(const Request& req, uint64_t requester, Record& r, std::string& log,
+                     const std::string& address);
 
   std::filesystem::path dir_;
+  // Lock order: under rmr::Store::mutex_ the only other store lock taken is
+  // lb::Store::mutex_ (tournament notes/rewards). The ban reloader mutex is
+  // not taken under it: callers take a BanSnapshot before Handle and pass its
+  // maps in. lb::Store::mutex_ must never call into rmr::Store while held; its
+  // owner-token check runs read-only before it takes that lock, and its pin
+  // write runs after the lock is released.
   std::mutex mutex_;
   std::vector<Record> records_;
   std::map<uint32_t, Ratings> ratings_;
   uint32_t next_record_ = 1;
   uint32_t next_file_ = 1;
+  uint64_t ride_bytes_ = 0;
+  Limits limits_;
+  std::function<int64_t()> clock_;
+  bool quota_alert_latched_ = false;
+  int64_t last_prune_day_ = -1;
+  BanSets ban_sets_;
+  int64_t ban_now_unix_ = 0;
   std::mt19937_64 rng_;
   tournament::Awards awards_;
   larecomp::online::SqliteDb* db_ = nullptr;

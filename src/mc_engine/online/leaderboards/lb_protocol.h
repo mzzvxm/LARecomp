@@ -54,6 +54,7 @@ enum Err : uint32_t {
   kInvalidArgs = 1,
   kConnection = 3,
   kNoService = 4,  // the server answered, but has no leaderboards (older build)
+  kNotAllowed = 7,
   kUnknown = 12,
   kTimedOut = 13,
 };
