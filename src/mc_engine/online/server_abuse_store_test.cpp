@@ -150,8 +150,6 @@ void LbSqlExec(const fs::path& dir, const std::string& sql) {
   db.Exec(sql.c_str(), &error);
 }
 
-// ------------------------------------------------------------ round 1 ----
-
 void TestPinning() {
   const fs::path root = fs::temp_directory_path() /
       ("larecomp_abuse_test_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -357,8 +355,6 @@ void TestPinning() {
   }
   fs::remove_all(root, ec);
 }
-
-// ------------------------------------------------------------ round 2 ----
 
 void TestLeaderboardRefusedWritesLeaveNoPin() {
   const fs::path root = fs::temp_directory_path() /
