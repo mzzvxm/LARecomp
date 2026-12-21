@@ -2373,6 +2373,15 @@ else()
         src/mc_engine/online/relay_server/relay_http_test.cpp
         thirdparty/monocypher/monocypher.c
     )
+    add_executable(larecomp_relay_version_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/relay_server/relay_version_test.cpp
+        thirdparty/monocypher/monocypher.c
+    )
+    if(WIN32)
+        target_link_libraries(larecomp_relay_version_test PRIVATE ws2_32)
+    elseif(Threads_FOUND)
+        target_link_libraries(larecomp_relay_version_test PRIVATE Threads::Threads)
+    endif()
     if(WIN32)
         target_link_libraries(larecomp_relay_http_test PRIVATE ws2_32)
     elseif(Threads_FOUND)
