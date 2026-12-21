@@ -188,16 +188,26 @@ inline bool SendProgress(Socket s, const char* data, size_t size, Deadline absol
       }
     }
     const bool watch = stop != nullptr || min_bytes_per_second != 0;
-    const Deadline slice =
-        watch ? (std::min)(limit, now + std::chrono::milliseconds(100)) : limit;
+    Deadline slice = watch ? (std::min)(limit, now + std::chrono::milliseconds(100)) : limit;
+    if (floor_active && rate_grace.count() > 0)
+      slice = (std::min)(slice, window_start + rate_grace);
+    // Allow at most one fruitless poll per 5 ms. Count time already spent
+    // waiting, and wake sooner for the next deadline or rate check.
+    const auto retry_at = (std::min)(slice, now + std::chrono::milliseconds(5));
     const int ready = wait(s, true, slice);
     if (ready < 0) return false;
-    if (!ready) continue;
+    if (!ready) {
+      std::this_thread::sleep_until(retry_at);
+      continue;
+    }
     const int count = static_cast<int>(std::min<size_t>(size, 65536));
     const int n = write(s, data, count, flags);
     // Readiness can change before a nonblocking send. Recheck the same
     // deadlines and rate window without crediting any progress.
-    if (n < 0 && WouldBlockError(LastSocketError())) continue;
+    if (n < 0 && WouldBlockError(LastSocketError())) {
+      std::this_thread::sleep_until(retry_at);
+      continue;
+    }
     if (n <= 0) return false;
     data += n;
     size -= static_cast<size_t>(n);
