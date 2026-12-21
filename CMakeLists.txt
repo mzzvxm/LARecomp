@@ -10,6 +10,26 @@ project(larecomp LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# SQLite is server storage only: server programs and their tests compile the
+# amalgamation as C; the game client (and local-mode stores) never link it.
+#   SQLITE_THREADSAFE=1: serialized connections (Store also holds a mutex)
+#   SQLITE_DQS=0: double-quoted string literals are identifiers, not strings
+#   SQLITE_OMIT_LOAD_EXTENSION: no runtime extension loading in production
+#   SQLITE_OMIT_DEPRECATED: no obsolete APIs needed by the wrapper
+#   SQLITE_DEFAULT_FOREIGN_KEYS=1: foreign keys enforced by default
+set(LARECOMP_SQLITE_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/sqlite/sqlite3.c")
+add_library(larecomp_sqlite3 OBJECT "${LARECOMP_SQLITE_SOURCE}")
+target_compile_definitions(larecomp_sqlite3 PRIVATE
+    SQLITE_THREADSAFE=1 SQLITE_DQS=0 SQLITE_OMIT_LOAD_EXTENSION
+    SQLITE_OMIT_DEPRECATED SQLITE_DEFAULT_FOREIGN_KEYS=1)
+set_target_properties(larecomp_sqlite3 PROPERTIES POSITION_INDEPENDENT_CODE ON)
+function(larecomp_enable_sqlite_store target)
+    target_sources(${target} PRIVATE
+        src/mc_engine/online/sqlite_store.cpp
+        $<TARGET_OBJECTS:larecomp_sqlite3>)
+    target_compile_definitions(${target} PRIVATE LARECOMP_RMR_SQLITE=1)
+endfunction()
+
 include(cmake/FetchNrd.cmake)
 option(LARECOMP_PUBLIC_ARCHIVE_ONLY "Build the public archive without a game" OFF)
 set(LARECOMP_PUBLIC_ARCHIVE "" CACHE FILEPATH "Link a public archive from a package into larecomp")
@@ -2230,6 +2250,7 @@ else()
         src/mc_engine/online/leaderboards/lb_protocol.cpp
         src/mc_engine/online/leaderboards/lb_store.cpp
     )
+    larecomp_enable_sqlite_store(larecomp_rmr_server)
     if(WIN32)
         target_compile_definitions(larecomp_rmr_server PRIVATE _CRT_SECURE_NO_WARNINGS)
         target_link_libraries(larecomp_rmr_server PRIVATE ws2_32)
@@ -2268,8 +2289,35 @@ else()
         src/mc_engine/online/tournament_schedule.cpp
         src/mc_engine/online/tournament_awards.cpp
     )
+    larecomp_enable_sqlite_store(larecomp_server_store_durability_test)
+    target_compile_definitions(larecomp_server_store_durability_test PRIVATE LARECOMP_SQLITE_TEST=1)
     if(WIN32)
         target_compile_definitions(larecomp_server_store_durability_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
+
+    add_executable(larecomp_sqlite_store_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/sqlite_store_test.cpp
+    )
+    larecomp_enable_sqlite_store(larecomp_sqlite_store_test)
+    target_compile_definitions(larecomp_sqlite_store_test PRIVATE LARECOMP_SQLITE_TEST=1)
+    if(WIN32)
+        target_compile_definitions(larecomp_sqlite_store_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+        target_link_libraries(larecomp_sqlite_store_test PRIVATE ws2_32)
+    elseif(Threads_FOUND)
+        target_link_libraries(larecomp_sqlite_store_test PRIVATE Threads::Threads)
+    endif()
+
+    add_executable(larecomp_rmr_store_local_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/rate_my_ride/rmr_store_local_test.cpp
+        src/mc_engine/online/rate_my_ride/rmr_store.cpp
+        src/mc_engine/online/rate_my_ride/rmr_protocol.cpp
+        src/mc_engine/online/leaderboards/lb_store.cpp
+        src/mc_engine/online/leaderboards/lb_protocol.cpp
+        src/mc_engine/online/tournament_schedule.cpp
+        src/mc_engine/online/tournament_awards.cpp
+    )
+    if(WIN32)
+        target_compile_definitions(larecomp_rmr_store_local_test PRIVATE _CRT_SECURE_NO_WARNINGS)
     endif()
 
     add_executable(larecomp_durable_file_test EXCLUDE_FROM_ALL
@@ -2289,6 +2337,7 @@ else()
         src/mc_engine/online/tournament_schedule.cpp
         src/mc_engine/online/tournament_awards.cpp
     )
+    larecomp_enable_sqlite_store(larecomp_rmr_log_test)
     if(WIN32)
         target_link_libraries(larecomp_rmr_log_test PRIVATE ws2_32)
         target_compile_definitions(larecomp_rmr_log_test PRIVATE _CRT_SECURE_NO_WARNINGS)
@@ -2370,6 +2419,7 @@ else()
         src/mc_engine/online/tournament_awards.cpp
         thirdparty/monocypher/monocypher.c
     )
+    larecomp_enable_sqlite_store(larecomp_online_server_compat_test)
     if(WIN32)
         target_link_libraries(larecomp_online_server_compat_test PRIVATE ws2_32)
         target_compile_definitions(larecomp_online_server_compat_test PRIVATE _CRT_SECURE_NO_WARNINGS)
@@ -2418,6 +2468,8 @@ else()
         src/mc_engine/online/leaderboards/lb_protocol.cpp
         src/mc_engine/online/leaderboards/lb_store.cpp
     )
+    larecomp_enable_sqlite_store(larecomp_rmr_server_test)
+    target_compile_definitions(larecomp_rmr_server_test PRIVATE LARECOMP_SQLITE_TEST=1)
     if(WIN32)
         target_compile_definitions(larecomp_rmr_server_test PRIVATE _CRT_SECURE_NO_WARNINGS)
         target_link_libraries(larecomp_rmr_server_test PRIVATE ws2_32)
@@ -2592,6 +2644,7 @@ else()
         src/mc_engine/online/tournament_awards.cpp
         src/mc_engine/online/online_tables_core.cpp
     )
+    larecomp_enable_sqlite_store(larecomp_online_tool_remote_test)
     target_include_directories(larecomp_online_tool_remote_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     if(WIN32)
         target_link_libraries(larecomp_online_tool_remote_test PRIVATE ws2_32 crypt32)

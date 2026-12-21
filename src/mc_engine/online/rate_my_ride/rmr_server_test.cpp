@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <random>
 #include <string>
@@ -50,6 +51,7 @@
 #include "../server_version.h"
 #include "../test_log_capture.h"
 #include "../test_host_env.h"
+#include "../sqlite_store.h"
 
 #ifndef LARECOMP_TEST_SERVER_VERSION
 #error "server host tests need the expected version define from the build"
@@ -569,8 +571,8 @@ int main() {
                                 ride) &&
             ride.err == rmr::kOk && ride.records.size() == 1,
         "Rate My Ride stores a ride under --data-dir");
-  Check(fs::exists(data_dir / "rmr.db") && !fs::is_empty(data_dir / "files"),
-        "ride database and file are written under --data-dir");
+  Check(fs::exists(data_dir / "rmr.sqlite3") && !fs::is_empty(data_dir / "files"),
+        "ride SQLite database and file are written under --data-dir");
   const Reply status_after_upload = HttpCall(port, "GET", "/status");
   Check(status_after_upload.body.find("\"rides\":1") != std::string::npos,
         "Rate My Ride /status reports the ride count");
@@ -626,33 +628,30 @@ int main() {
   }
 
   // /status refuses a non-loopback peer.
-  const fs::path fake_data = root / "fake-rmr";
-  const fs::path fake_boards_dir = root / "fake-lb";
-  rmr::Store fake_store(fake_data);
-  lb::Store fake_boards(fake_boards_dir);
   std::string error;
-  Check(fake_store.Open(&error) && fake_boards.Open(&error),
-        "open separate stores for handler checks");
-  fake_store.AttachBoards(&fake_boards);
-  rmr::net::HttpRequest fake_req;
-  fake_req.method = "GET";
-  fake_req.path = "/status";
-  fake_req.peer = "203.0.113.5:5555";
-  rmr::net::HttpResponse fake_res;
-  HandleRmrHttp(fake_req, fake_res, fake_store, fake_boards, false, 4321);
-  Check(fake_res.status == 404, "/status refuses a non-loopback peer with 404");
-  fake_req.peer = "127.0.0.1:5555";
-  fake_res = rmr::net::HttpResponse{};
-  HandleRmrHttp(fake_req, fake_res, fake_store, fake_boards, false, 4321);
-  const std::string fake_body(fake_res.body.begin(), fake_res.body.end());
-  Check(fake_res.status == 200 && fake_body.find("\"started\":4321") != std::string::npos &&
-            fake_body.find("\"rides\":0") != std::string::npos,
-        "/status answers a loopback peer from the handler");
-  fs::remove(data_dir / "rmr.db");
-  fs::remove(data_dir / "rmr.db.bak");
-  fs::remove(data_dir / "leaderboards" / "leaderboards.db");
-  fs::remove(data_dir / "leaderboards" / "leaderboards.db.bak");
-
+  {
+    const fs::path fake_data = root / "fake-rmr";
+    const fs::path fake_boards_dir = root / "fake-lb";
+    rmr::Store fake_store(fake_data);
+    lb::Store fake_boards(fake_boards_dir);
+    Check(fake_store.Open(&error) && fake_boards.Open(&error),
+          "open separate stores for handler checks");
+    fake_store.AttachBoards(&fake_boards);
+    rmr::net::HttpRequest fake_req;
+    fake_req.method = "GET";
+    fake_req.path = "/status";
+    fake_req.peer = "203.0.113.5:5555";
+    rmr::net::HttpResponse fake_res;
+    HandleRmrHttp(fake_req, fake_res, fake_store, fake_boards, false, 4321);
+    Check(fake_res.status == 404, "/status refuses a non-loopback peer with 404");
+    fake_req.peer = "127.0.0.1:5555";
+    fake_res = rmr::net::HttpResponse{};
+    HandleRmrHttp(fake_req, fake_res, fake_store, fake_boards, false, 4321);
+    const std::string fake_body(fake_res.body.begin(), fake_res.body.end());
+    Check(fake_res.status == 200 && fake_body.find("\"started\":4321") != std::string::npos &&
+              fake_body.find("\"rides\":0") != std::string::npos,
+          "/status answers a loopback peer from the handler");
+  }
   sock_t trickle = OpenTcp(port);
   Check(trickle != kBad && SendAll(trickle, "POST / HTTP/1.1\r\nHost: localhost\r\n"
                                             "Content-Length: 400000\r\n\r\nx"),
@@ -727,9 +726,24 @@ int main() {
   Check(stopped && stop_elapsed < std::chrono::seconds(5),
         "Rate My Ride stops and saves within 5 s while a large response is unread");
   Check(!HttpCall(port, "GET", "/status").ok, "Rate My Ride stops listening after SIGTERM");
-  Check(fs::exists(data_dir / "rmr.db"), "SIGTERM writes the ride database back to disk");
-  Check(fs::exists(data_dir / "leaderboards" / "leaderboards.db"),
+  Check(fs::exists(data_dir / "rmr.sqlite3"), "SIGTERM keeps the SQLite ride database on disk");
+  Check(fs::exists(data_dir / "leaderboards" / "leaderboards.sqlite3"),
         "SIGTERM writes the leaderboards database back to disk");
+  {
+    larecomp::online::SqliteDb fresh;
+    bool rows = false;
+    larecomp::online::SqliteStatement count;
+    const bool opened = fresh.Open(data_dir / "rmr.sqlite3", true, &error);
+    const bool counted = fresh.Prepare(count, "SELECT COUNT(*) FROM records;", &error) &&
+                         count.Step(&rows, &error) && rows;
+    Check(opened && counted && count.ColumnInt(0) == 2,
+          "a fresh connection reads the rides back after the SIGTERM shutdown flush");
+    larecomp::online::SqliteStatement tag;
+    bool tag_row = false;
+    Check(fresh.Prepare(tag, "SELECT gamertag FROM records ORDER BY id LIMIT 1;", &error) &&
+              tag.Step(&tag_row, &error) && tag_row && tag.ColumnText(0) == "Driver",
+          "the shutdown-flushed record keeps its fields");
+  }
   {
     rmr::Store reopened(data_dir);
     Check(reopened.Open(&error) && reopened.record_count() == 2,
@@ -1029,16 +1043,43 @@ int main() {
       Reply save_status;
       Check(WaitFor(save_result, save_port, "/status", &save_status) && save_status.status == 200,
             "Rate My Ride starts for the save-failure check");
-      Check(fs::create_directory(save_dir / "rmr.db.tmp"),
-            "made the ride database save fail");
+      larecomp::online::SqliteTestFailNextWrite();
       if (save_result.load() == -1) std::raise(SIGTERM);
       const bool save_stopped = WaitExit(save_result, 5);
       StopIfStillRunning(save_result);
       save_server.join();
+      larecomp::online::SqliteTestClearWriteFailure();
       Check(save_stopped && save_result.load() == 1,
             "Rate My Ride reports failure when the ride database cannot be saved");
-      Check(fs::exists(save_dir / "leaderboards" / "leaderboards.db"),
-            "leaderboards.db is saved after SIGTERM even when the ride save fails");
+      Check(fs::exists(save_dir / "leaderboards" / "leaderboards.sqlite3"),
+            "leaderboards.sqlite3 is saved after SIGTERM even when the ride save fails");
+    }
+  }
+
+  // A failed legacy import refuses to start and leaves no SQLite database.
+  {
+    const uint16_t bad_port = FreePort();
+    const fs::path bad_dir = root / "rmr-bad-import";
+    fs::create_directories(bad_dir / "files");
+    std::ofstream(bad_dir / "rmr.db", std::ios::binary) << "damaged";
+    std::ofstream(bad_dir / "rmr.db.bak", std::ios::binary) << "damaged too";
+    Check(bad_port != 0, "found a loopback port for the failed-import check");
+    if (bad_port != 0) {
+      g_stop = false;
+      std::string bad_port_text = std::to_string(bad_port);
+      std::string bad_dir_text = bad_dir.string();
+      char* bad_args[] = {exe_name, port_flag, bad_port_text.data(), bind_flag, bind_text.data(),
+                          data_flag, bad_dir_text.data()};
+      std::atomic<int> bad_result{-1};
+      std::thread bad_server([&] {
+        bad_result = larecomp_rmr_program_main(7, bad_args);
+      });
+      Check(WaitExit(bad_result, 5) && bad_result.load() == 1,
+            "Rate My Ride refuses to start after a failed legacy import");
+      StopIfStillRunning(bad_result);
+      bad_server.join();
+      Check(!fs::exists(bad_dir / "rmr.sqlite3"),
+            "failed server import leaves no SQLite file");
     }
   }
 

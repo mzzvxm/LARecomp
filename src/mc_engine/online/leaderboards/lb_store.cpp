@@ -1,5 +1,11 @@
 #include "lb_store.h"
 #include "../durable_file.h"
+#ifdef LARECOMP_RMR_SQLITE
+#include "../sqlite_store.h"
+#ifdef LARECOMP_SQLITE_TEST
+#include <thread>
+#endif
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -48,9 +54,72 @@ bool KnownAgg(uint8_t agg) {
   return agg == kAggLast || agg == kAggSum || agg == kAggMin || agg == kAggMax;
 }
 
+#ifdef LARECOMP_RMR_SQLITE
+bool SetMetaInt(larecomp::online::SqliteDb& db, const char* key, int64_t value, std::string* error) {
+  larecomp::online::SqliteStatement s;
+  if (!db.Prepare(s, "INSERT INTO meta(key, value) VALUES (?, ?)"
+                     " ON CONFLICT(key) DO UPDATE SET value = excluded.value;", error) ||
+      !s.BindText(1, key) || !s.BindInt(2, value) || !s.StepDone(error)) {
+    if (error && error->empty()) *error = db.LastError();
+    return false;
+  }
+  return true;
+}
+
+bool SetMetaText(larecomp::online::SqliteDb& db, const std::string& key,
+                 const std::string& value, std::string* error) {
+  larecomp::online::SqliteStatement s;
+  if (!db.Prepare(s, "INSERT INTO meta(key, value) VALUES (?, ?)"
+                     " ON CONFLICT(key) DO UPDATE SET value = excluded.value;", error) ||
+      !s.BindText(1, key) || !s.BindText(2, value) || !s.StepDone(error)) {
+    if (error && error->empty()) *error = db.LastError();
+    return false;
+  }
+  return true;
+}
+
+bool GetMetaText(larecomp::online::SqliteDb& db, const std::string& key, std::string* out) {
+  larecomp::online::SqliteStatement s;
+  bool ok = false;
+  std::string detail;
+  if (!db.Prepare(s, "SELECT value FROM meta WHERE key = ?;", &detail) ||
+      !s.BindText(1, key) || !s.Step(&ok, &detail) || !ok || s.IsNull(0)) return false;
+  *out = s.ColumnText(0);
+  return true;
+}
+
+bool RemoveSqliteSidecars(const fs::path& base) {
+  std::error_code ec;
+  bool ok = true;
+  for (const char* suffix : {"-journal", "-wal", "-shm"}) {
+    fs::remove(fs::path(base.string() + suffix), ec);
+    if (ec) ok = false;
+    ec.clear();
+  }
+  return ok;
+}
+
+constexpr const char* kLbSqliteSchema =
+    "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);"
+    "CREATE TABLE IF NOT EXISTS view_rows ("
+    " view_id INTEGER NOT NULL, owner BLOB NOT NULL, gamertag TEXT NOT NULL,"
+    " updated INTEGER NOT NULL, reached INTEGER NOT NULL, PRIMARY KEY(view_id, owner));"
+    "CREATE TABLE IF NOT EXISTS view_cells ("
+    " view_id INTEGER NOT NULL, owner BLOB NOT NULL, attr INTEGER NOT NULL,"
+    " type INTEGER NOT NULL, bits INTEGER NOT NULL, PRIMARY KEY(view_id, owner, attr));"
+    "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', 1);";
+#endif
+
 }  // namespace
 
 Store::Store(fs::path dir) : dir_(std::move(dir)) {}
+
+Store::~Store() {
+#ifdef LARECOMP_RMR_SQLITE
+  delete db_;
+  db_ = nullptr;
+#endif
+}
 
 bool Store::Open(std::string* error) {
   std::lock_guard<std::mutex> lock(mutex_);
@@ -60,7 +129,11 @@ bool Store::Open(std::string* error) {
     if (error) *error = "cannot create " + dir_.string() + ": " + ec.message();
     return false;
   }
+#ifdef LARECOMP_RMR_SQLITE
+  return OpenSqlite(error);
+#else
   return Load(error);
+#endif
 }
 
 std::vector<uint64_t> Store::Ranked(const View& view) const {
@@ -145,14 +218,24 @@ Response Store::Write(const Request& req, uint64_t owner, std::string& log) {
   }
   e.updated = now;
   if (rating_moved || e.reached == 0) e.reached = now;
-  if (!Save()) {
+  bool saved = false;
+  save_error_.clear();
+#ifdef LARECOMP_RMR_SQLITE
+  saved = SaveWriteSqlite(req.view, owner, e, &save_error_);
+#else
+  saved = Save();
+  if (!saved) save_error_ = "cannot write leaderboards.db";
+#endif
+  if (!saved) {
     if (had_entry) e = std::move(old);
     else {
       views_[req.view].erase(owner);
       if (!had_view) views_.erase(req.view);
     }
     resp.err = kUnknown;
-    log += " (SAVE FAILED)";
+    log += " (SAVE FAILED";
+    if (!save_error_.empty()) log += ": " + save_error_;
+    log += ")";
   }
   return resp;
 }
@@ -261,9 +344,19 @@ size_t Store::DropWrittenBefore(uint32_t view, int64_t before) {
     }
   }
   if (vit->second.empty()) views_.erase(vit);
-  if (dropped && !Save()) {
+  bool saved = true;
+  std::string sqlite_error;
+  if (dropped) {
+#ifdef LARECOMP_RMR_SQLITE
+    saved = DropSqliteBefore(view, before, &dropped, &sqlite_error);
+#else
+    saved = Save();
+#endif
+  }
+  if (!saved) {
     views_[view] = std::move(old);
-    std::fprintf(stderr, "leaderboards: cannot save dropped rows\n");
+    std::fprintf(stderr, "leaderboards: cannot save dropped rows%s\n",
+                 sqlite_error.empty() ? "" : (": " + sqlite_error).c_str());
     return 0;
   }
   return dropped;
@@ -271,7 +364,19 @@ size_t Store::DropWrittenBefore(uint32_t view, int64_t before) {
 
 bool Store::SaveNow() {
   std::lock_guard<std::mutex> lock(mutex_);
+#ifdef LARECOMP_RMR_SQLITE
+  if (!db_) return false;
+  std::string error, warning;
+  if (!db_->Flush(&error, &warning)) {
+    std::fprintf(stderr, "leaderboards: cannot flush SQLite database: %s\n", error.c_str());
+    return false;
+  }
+  if (!warning.empty())
+    std::fprintf(stderr, "leaderboards: SQLite checkpoint skipped at shutdown: %s\n", warning.c_str());
+  return true;
+#else
   return Save();
+#endif
 }
 
 bool Store::Save() {
@@ -298,6 +403,57 @@ bool Store::Save() {
   return larecomp::online::DurableWrite(dir_ / "leaderboards.db", w.buffer());
 }
 
+bool Store::ParseLegacyBytes(const std::vector<uint8_t>& bytes,
+                             std::map<uint32_t, View>& out, bool* trimmed_out) const {
+  out.clear();
+  bool trimmed = false;
+  rmr::Reader rd(bytes.data(), bytes.size());
+  uint32_t magic, version, nviews;
+  bool ok = rd.U32(magic) && magic == kDbMagic && rd.U32(version) && version == kDbVersion &&
+            rd.U32(nviews);
+  for (uint32_t v = 0; ok && v < nviews; ++v) {
+    uint32_t id = 0, nrows = 0;
+    ok = rd.U32(id) && rd.U32(nrows);
+    View& view = out[id];
+    for (uint32_t r = 0; ok && r < nrows; ++r) {
+      uint64_t owner;
+      Entry e;
+      uint32_t ncells;
+      ok = rd.U64(owner) && rd.Str(e.gamertag, rmr::kGamertagMax) && rd.I64(e.updated) &&
+           rd.I64(e.reached) && rd.U32(ncells);
+      if (ok && ncells > kMaxColumns) trimmed = true;
+      std::vector<uint16_t> kept;
+      for (uint32_t c = 0; ok && c < ncells; ++c) {
+        uint32_t attr;
+        Cell cell;
+        ok = rd.U32(attr) && attr <= 0xFFFF && rd.U8(cell.type) && rd.I64(cell.bits);
+        if (!ok) break;
+        const auto key = static_cast<uint16_t>(attr);
+        if (e.cells.count(key)) {
+          e.cells[key] = cell;
+        } else if (e.cells.size() < kMaxColumns) {
+          e.cells[key] = cell;
+          kept.push_back(key);
+        } else if (key == kAttrRating) {
+          e.cells.erase(kept.back());
+          kept.pop_back();
+          e.cells[key] = cell;
+          trimmed = true;
+        } else {
+          trimmed = true;
+        }
+      }
+      if (ok) view[owner] = std::move(e);
+    }
+  }
+  if (!ok || !rd.AtEnd()) {
+    out.clear();
+    return false;
+  }
+  if (trimmed_out) *trimmed_out = trimmed;
+  return true;
+}
+
 bool Store::Load(std::string* error) {
   views_.clear();
   const fs::path path = dir_ / "leaderboards.db";
@@ -313,50 +469,7 @@ bool Store::Load(std::string* error) {
   auto parse = [&](const fs::path& file) {
     views_.clear(); bytes.clear(); trimmed = false;
     if (!ReadAll(file, bytes)) return false;
-    rmr::Reader rd(bytes.data(), bytes.size());
-    uint32_t magic, version, nviews;
-    bool ok = rd.U32(magic) && magic == kDbMagic && rd.U32(version) && version == kDbVersion &&
-              rd.U32(nviews);
-    for (uint32_t v = 0; ok && v < nviews; ++v) {
-      uint32_t id = 0, nrows = 0;
-      ok = rd.U32(id) && rd.U32(nrows);
-      View& view = views_[id];
-      for (uint32_t r = 0; ok && r < nrows; ++r) {
-        uint64_t owner;
-        Entry e;
-        uint32_t ncells;
-        ok = rd.U64(owner) && rd.Str(e.gamertag, rmr::kGamertagMax) && rd.I64(e.updated) &&
-             rd.I64(e.reached) && rd.U32(ncells);
-        if (ok && ncells > kMaxColumns) trimmed = true;
-        std::vector<uint16_t> kept;
-        for (uint32_t c = 0; ok && c < ncells; ++c) {
-          uint32_t attr;
-          Cell cell;
-          ok = rd.U32(attr) && attr <= 0xFFFF && rd.U8(cell.type) && rd.I64(cell.bits);
-          if (!ok) break;
-          const auto key = static_cast<uint16_t>(attr);
-          if (e.cells.count(key)) {
-            e.cells[key] = cell;
-          } else if (e.cells.size() < kMaxColumns) {
-            e.cells[key] = cell;
-            kept.push_back(key);
-          } else if (key == kAttrRating) {
-            e.cells.erase(kept.back());
-            kept.pop_back();
-            e.cells[key] = cell;
-            trimmed = true;
-          } else {
-            trimmed = true;
-          }
-        }
-        if (ok) view[owner] = std::move(e);
-      }
-    }
-    if (!ok || !rd.AtEnd()) {
-      views_.clear();
-      return false;
-    }
-    return true;
+    return ParseLegacyBytes(bytes, views_, &trimmed);
   };
   if (!(exists && parse(path))) {
     if (!backup_exists || !parse(backup)) {
@@ -384,5 +497,414 @@ bool Store::Load(std::string* error) {
   }
   return true;
 }
+
+#ifdef LARECOMP_RMR_SQLITE
+bool Store::LoadSqliteViews(larecomp::online::SqliteDb& db,
+                            std::map<uint32_t, View>& out, std::string* error) const {
+  out.clear();
+  std::string detail;
+  larecomp::online::SqliteStatement rows;
+  bool ok = false;
+  if (!db.Prepare(rows,
+      "SELECT view_id, owner, gamertag, updated, reached FROM view_rows;", &detail)) {
+    if (error) *error = "cannot read leaderboard rows: " + detail;
+    return false;
+  }
+  for (;;) {
+    if (!rows.Step(&ok, &detail)) {
+      if (error) *error = "cannot read leaderboard rows: " + detail;
+      return false;
+    }
+    if (!ok) break;
+    const uint32_t view_id = static_cast<uint32_t>(rows.ColumnInt(0));
+    const uint64_t owner = rows.ColumnU64(1);
+    Entry e;
+    e.gamertag = rows.ColumnText(2);
+    e.updated = rows.ColumnInt(3);
+    e.reached = rows.ColumnInt(4);
+    larecomp::online::SqliteStatement cells;
+    bool cell_ok = false;
+    if (!db.Prepare(cells,
+        "SELECT attr, type, bits FROM view_cells WHERE view_id = ? AND owner = ?;", &detail) ||
+        !cells.BindInt(1, view_id) || !cells.BindU64(2, owner)) {
+      if (error) *error = "cannot read leaderboard cells: " + detail;
+      return false;
+    }
+    for (;;) {
+      if (!cells.Step(&cell_ok, &detail)) {
+        if (error) *error = "cannot read leaderboard cells: " + detail;
+        return false;
+      }
+      if (!cell_ok) break;
+      const int64_t attr = cells.ColumnInt(0);
+      if (attr < 0 || attr > 0xFFFF) {
+        if (error) *error = "invalid leaderboard cell attribute";
+        return false;
+      }
+      e.cells[static_cast<uint16_t>(attr)] = Cell{
+          static_cast<uint8_t>(cells.ColumnInt(1)), cells.ColumnInt(2)};
+    }
+    out[view_id][owner] = std::move(e);
+  }
+  return true;
+}
+
+bool Store::CreateSqliteFile(const fs::path& path, const std::map<uint32_t, View>& views,
+                             const std::map<std::string, std::string>& legacy_meta,
+                             std::string* error) {
+  const fs::path temp = path.string() + ".tmp";
+  std::error_code ec;
+  fs::remove(temp, ec);
+  RemoveSqliteSidecars(temp);
+  larecomp::online::SqliteDb db;
+  std::string failure;
+  auto fail = [&](const std::string& message) {
+    failure = message;
+    return false;
+  };
+  size_t wanted_rows = 0, wanted_cells = 0;
+  for (const auto& [id, view] : views) {
+    (void)id;
+    wanted_rows += view.size();
+    for (const auto& [owner, e] : view) {
+      (void)owner;
+      wanted_cells += e.cells.size();
+    }
+  }
+  const bool imported_ok = [&]() -> bool {
+    std::string detail;
+    if (!db.Open(temp, false, &detail)) return fail("cannot create " + temp.string() + ": " + detail);
+    if (!db.Exec(kLbSqliteSchema, &detail)) return fail("cannot create leaderboard schema: " + detail);
+    if (!db.Begin(&detail)) return fail("cannot begin leaderboard import: " + detail);
+    bool ok = SetMetaInt(db, "schema_version", 1, &detail);
+    for (const auto& [key, value] : legacy_meta)
+      if (ok) ok = SetMetaText(db, key, value, &detail);
+    larecomp::online::SqliteStatement row_insert, cell_delete, cell_insert;
+    if (ok) ok = db.Prepare(row_insert,
+        "INSERT INTO view_rows(view_id, owner, gamertag, updated, reached)"
+        " VALUES (?, ?, ?, ?, ?);", &detail);
+    if (ok) ok = db.Prepare(cell_delete,
+        "DELETE FROM view_cells WHERE view_id = ? AND owner = ?;", &detail);
+    if (ok) ok = db.Prepare(cell_insert,
+        "INSERT INTO view_cells(view_id, owner, attr, type, bits) VALUES (?, ?, ?, ?, ?);", &detail);
+    for (const auto& [view_id, view] : views) {
+      for (const auto& [owner, e] : view) {
+        if (ok) {
+          row_insert.Reset();
+          ok = row_insert.BindInt(1, view_id) && row_insert.BindU64(2, owner) &&
+               row_insert.BindText(3, e.gamertag) && row_insert.BindInt(4, e.updated) &&
+               row_insert.BindInt(5, e.reached) && row_insert.StepDone(&detail);
+        }
+        for (const auto& [attr, cell] : e.cells) {
+          if (!ok) break;
+          cell_insert.Reset();
+          ok = cell_insert.BindInt(1, view_id) && cell_insert.BindU64(2, owner) &&
+               cell_insert.BindInt(3, attr) && cell_insert.BindInt(4, cell.type) &&
+               cell_insert.BindInt(5, cell.bits) && cell_insert.StepDone(&detail);
+        }
+      }
+    }
+    if (!ok) {
+      db.Rollback();
+      return fail("cannot write leaderboard import: " + detail);
+    }
+    if (!db.Commit(&detail)) return fail("cannot commit leaderboard import: " + detail);
+
+#ifdef LARECOMP_SQLITE_TEST
+    if (TestCorruptLbImportVerify() && !views.empty()) {
+      std::string ignored;
+      db.Exec("UPDATE view_rows SET gamertag = gamertag || '-corrupt';", &ignored);
+    }
+#endif
+    auto scalar = [&](const char* sql, int64_t* out) {
+      larecomp::online::SqliteStatement s;
+      bool step_ok = false;
+      if (!db.Prepare(s, sql, &detail) || !s.Step(&step_ok, &detail) || !step_ok) return false;
+      *out = s.ColumnInt(0);
+      return true;
+    };
+    int64_t got_rows = 0, got_cells = 0;
+    if (!scalar("SELECT COUNT(*) FROM view_rows;", &got_rows) ||
+        !scalar("SELECT COUNT(*) FROM view_cells;", &got_cells)) {
+      return fail("leaderboard verification query failed: " + detail);
+    }
+    if (got_rows != static_cast<int64_t>(wanted_rows) ||
+        got_cells != static_cast<int64_t>(wanted_cells)) {
+      return fail("leaderboard import verification count mismatch");
+    }
+    std::map<uint32_t, View> loaded;
+    if (!LoadSqliteViews(db, loaded, &detail))
+      return fail("leaderboard verification reload failed: " + detail);
+    if (loaded != views) return fail("leaderboard import verification field mismatch");
+    return true;
+  }();
+  (void)imported_ok;
+  db.Close();
+  if (!failure.empty()) {
+    RemoveSqliteSidecars(temp);
+    fs::remove(temp, ec);
+    if (error) *error = failure;
+    return false;
+  }
+  RemoveSqliteSidecars(path);
+  RemoveSqliteSidecars(temp);
+  if (!larecomp::online::durable_detail::Replace(temp, path)) {
+    RemoveSqliteSidecars(temp);
+    fs::remove(temp, ec);
+    if (error) *error = "cannot move leaderboard import into " + path.string();
+    return false;
+  }
+  if (!larecomp::online::durable_detail::SyncDirectory(path)) {
+    fs::remove(path, ec);
+    RemoveSqliteSidecars(temp);
+    fs::remove(temp, ec);
+    if (error) *error = "cannot sync leaderboard import directory";
+    return false;
+  }
+  return true;
+}
+
+bool Store::ImportLegacy(const fs::path& source,
+                         const std::map<std::string, std::string>& legacy_meta,
+                         std::string* error) {
+  std::vector<uint8_t> bytes;
+  if (!ReadAll(source, bytes)) {
+    if (error) *error = "cannot read " + source.string();
+    return false;
+  }
+  std::map<uint32_t, View> views;
+  bool trimmed = false;
+  if (!ParseLegacyBytes(bytes, views, &trimmed)) {
+    if (error) *error = "invalid legacy leaderboard database";
+    return false;
+  }
+  if (trimmed) {
+    const fs::path primary = dir_ / "leaderboards.db";
+    fs::path backup = primary;
+    backup += ".oversized.bak";
+    std::error_code ec;
+    for (unsigned i = 1; fs::exists(backup, ec) && !ec; ++i)
+      backup = primary.string() + ".oversized.bak." + std::to_string(i);
+    if (ec || !larecomp::online::DurableWrite(backup, bytes, false, false)) {
+      if (error) *error = "cannot back up " + primary.string() + ": " + ec.message();
+      return false;
+    }
+    std::fprintf(stderr, "leaderboards: trimmed oversized rows; original saved to %s\n",
+                 backup.string().c_str());
+  }
+  return CreateSqliteFile(dir_ / "leaderboards.sqlite3", views, legacy_meta, error);
+}
+
+bool Store::CheckLegacyUnchanged(std::string* error) {
+  struct LegacyCheck {
+    const char* name;
+    const char* key;
+  };
+  static constexpr LegacyCheck kFiles[] = {
+      {"leaderboards.db", "leaderboards_db"},
+      {"leaderboards.db.bak", "leaderboards_db_bak"},
+  };
+  for (const auto& check : kFiles) {
+    const fs::path path = dir_ / check.name;
+    std::error_code ec;
+    const bool exists = fs::exists(path, ec);
+    if (ec) { if (error) *error = "cannot inspect " + path.string() + ": " + ec.message(); return false; }
+    if (!exists) continue;
+    std::vector<uint8_t> bytes;
+    std::string expected_size, expected_hash;
+    const std::string prefix = std::string("legacy_") + check.key;
+    const bool have_meta = ReadAll(path, bytes) &&
+        GetMetaText(*db_, prefix + "_size", &expected_size) &&
+        GetMetaText(*db_, prefix + "_sha256", &expected_hash);
+    const bool same = have_meta && expected_size == std::to_string(bytes.size()) &&
+        expected_hash == larecomp::online::Sha256Hex(bytes.data(), bytes.size());
+    if (!same) {
+      if (error) {
+        *error = std::string("legacy ") + check.name +
+                 " differs from what leaderboards.sqlite3 was imported from; move leaderboards.sqlite3 aside to import again, or move " +
+                 check.name + " aside to keep the SQLite data";
+      }
+      return false;
+    }
+  }
+  return true;
+}
+
+bool Store::OpenSqlite(std::string* error) {
+  const fs::path db_path = dir_ / "leaderboards.sqlite3";
+  const fs::path legacy = dir_ / "leaderboards.db";
+  const fs::path backup = dir_ / "leaderboards.db.bak";
+  std::error_code ec;
+  const bool db_exists = fs::exists(db_path, ec);
+  if (ec) { if (error) *error = "cannot inspect " + db_path.string() + ": " + ec.message(); return false; }
+  if (!db_exists) {
+    const bool legacy_exists = fs::exists(legacy, ec);
+    if (ec) { if (error) *error = "cannot inspect " + legacy.string(); return false; }
+    const bool backup_exists = fs::exists(backup, ec);
+    if (ec) { if (error) *error = "cannot inspect " + backup.string(); return false; }
+    if (legacy_exists || backup_exists) {
+      std::map<std::string, std::string> legacy_meta;
+      auto add_meta = [&](const char* key, const fs::path& file) -> bool {
+        std::vector<uint8_t> bytes;
+        if (!ReadAll(file, bytes)) return false;
+        legacy_meta[std::string("legacy_") + key + "_size"] = std::to_string(bytes.size());
+        legacy_meta[std::string("legacy_") + key + "_sha256"] =
+            larecomp::online::Sha256Hex(bytes.data(), bytes.size());
+        return true;
+      };
+      if ((legacy_exists && !add_meta("leaderboards_db", legacy)) ||
+          (backup_exists && !add_meta("leaderboards_db_bak", backup))) {
+        if (error) *error = "cannot read legacy leaderboard files for import hashing";
+        return false;
+      }
+      std::string first_error, second_error;
+      bool ok = false;
+      if (legacy_exists) ok = ImportLegacy(legacy, legacy_meta, &first_error);
+      if (!ok && backup_exists) {
+        ok = ImportLegacy(backup, legacy_meta, &second_error);
+        if (ok) first_error.clear();
+      }
+      if (!ok) {
+        std::string message = "cannot import ";
+        if (legacy_exists && backup_exists) {
+          message += legacy.string() + " (" + first_error + ") or " + backup.string() +
+                     " (" + second_error + ")";
+        } else if (backup_exists) {
+          message += backup.string() + ": " + (second_error.empty() ? first_error : second_error);
+        } else {
+          message += legacy.string() + ": " + first_error;
+        }
+        if (error) *error = message;
+        return false;
+      }
+    } else {
+      if (!CreateSqliteFile(db_path, {}, {}, error)) return false;
+    }
+  }
+  delete db_;
+  db_ = new larecomp::online::SqliteDb();
+  if (!db_->Open(db_path, true, error)) {
+    delete db_;
+    db_ = nullptr;
+    return false;
+  }
+  if (!LoadSqlite(error)) {
+    delete db_;
+    db_ = nullptr;
+    return false;
+  }
+  if (!CheckLegacyUnchanged(error)) {
+    delete db_;
+    db_ = nullptr;
+    return false;
+  }
+  return true;
+}
+
+bool Store::LoadSqlite(std::string* error) {
+  std::map<uint32_t, View> views;
+  if (!LoadSqliteViews(*db_, views, error)) return false;
+  views_ = std::move(views);
+  return true;
+}
+
+bool Store::SaveWriteSqlite(uint32_t view, uint64_t owner, const Entry& e, std::string* error) {
+  if (!db_) {
+    if (error) *error = "database is not open";
+    return false;
+  }
+  std::string detail;
+  if (!db_->Begin(&detail)) {
+    if (error) *error = detail;
+    return false;
+  }
+  bool ok = true;
+  larecomp::online::SqliteStatement row;
+  if (!db_->Prepare(row,
+      "INSERT INTO view_rows(view_id, owner, gamertag, updated, reached) VALUES (?, ?, ?, ?, ?)"
+      " ON CONFLICT(view_id, owner) DO UPDATE SET gamertag=excluded.gamertag,"
+      " updated=excluded.updated, reached=excluded.reached;", &detail)) {
+    ok = false;
+  } else if (!row.BindInt(1, view) || !row.BindU64(2, owner) || !row.BindText(3, e.gamertag) ||
+             !row.BindInt(4, e.updated) || !row.BindInt(5, e.reached) || !row.StepDone(&detail)) {
+    ok = false;
+  }
+  larecomp::online::SqliteStatement del;
+  if (ok && (!db_->Prepare(del, "DELETE FROM view_cells WHERE view_id = ? AND owner = ?;", &detail) ||
+             !del.BindInt(1, view) || !del.BindU64(2, owner) || !del.StepDone(&detail))) {
+    ok = false;
+  }
+  larecomp::online::SqliteStatement cell;
+  if (ok && !db_->Prepare(cell,
+      "INSERT INTO view_cells(view_id, owner, attr, type, bits) VALUES (?, ?, ?, ?, ?);", &detail)) {
+    ok = false;
+  }
+  for (const auto& [attr, c] : e.cells) {
+    if (!ok) break;
+    cell.Reset();
+    if (!cell.BindInt(1, view) || !cell.BindU64(2, owner) || !cell.BindInt(3, attr) ||
+        !cell.BindInt(4, c.type) || !cell.BindInt(5, c.bits) || !cell.StepDone(&detail)) {
+      ok = false;
+    }
+  }
+  if (!ok) {
+    db_->Rollback();
+    if (error) *error = detail.empty() ? "SQLite write failed" : detail;
+    return false;
+  }
+#ifdef LARECOMP_SQLITE_TEST
+  if (!TestPauseLbWrite().empty()) {
+    std::ofstream marker(TestPauseLbWrite(), std::ios::binary);
+    marker << "leaderboard write ready\n";
+    marker.flush();
+    marker.close();
+    std::this_thread::sleep_for(std::chrono::seconds(30));
+  }
+#endif
+  if (!db_->Commit(&detail)) {
+    if (error) *error = detail.empty() ? "SQLite commit failed" : detail;
+    return false;
+  }
+  return true;
+}
+
+bool Store::DropSqliteBefore(uint32_t view, int64_t before, size_t* dropped, std::string* error) {
+  (void)dropped;
+  if (!db_) {
+    if (error) *error = "database is not open";
+    return false;
+  }
+  std::string detail;
+  if (!db_->Begin(&detail)) {
+    if (error) *error = detail;
+    return false;
+  }
+  bool ok = true;
+  larecomp::online::SqliteStatement cells;
+  if (!db_->Prepare(cells,
+      "DELETE FROM view_cells WHERE view_id = ? AND owner IN"
+      " (SELECT owner FROM view_rows WHERE view_id = ? AND updated < ?);", &detail) ||
+      !cells.BindInt(1, view) || !cells.BindInt(2, view) || !cells.BindInt(3, before) ||
+      !cells.StepDone(&detail)) {
+    ok = false;
+  }
+  larecomp::online::SqliteStatement rows;
+  if (ok && (!db_->Prepare(rows,
+      "DELETE FROM view_rows WHERE view_id = ? AND updated < ?;", &detail) ||
+      !rows.BindInt(1, view) || !rows.BindInt(2, before) || !rows.StepDone(&detail))) {
+    ok = false;
+  }
+  if (!ok) {
+    db_->Rollback();
+    if (error) *error = detail.empty() ? "SQLite delete failed" : detail;
+    return false;
+  }
+  if (!db_->Commit(&detail)) {
+    if (error) *error = detail.empty() ? "SQLite commit failed" : detail;
+    return false;
+  }
+  return true;
+}
+#endif
 
 }  // namespace lb
