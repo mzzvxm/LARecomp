@@ -1157,7 +1157,8 @@ bool RequestFileWriter::Append(const std::string& line) {
   const int fd = open(path_.c_str(), O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
   if (fd < 0) return false;
   struct stat st{};
-  bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size >= 0;
+  bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() &&
+            st.st_size >= 0;
   if (ok && static_cast<uint64_t>(st.st_size) + text.size() > max_bytes_) ok = false;
   std::string existing;
   if (ok && st.st_size > 0) {
@@ -1215,7 +1216,7 @@ bool RequestFileWriter::Clear() {
   const int fd = open(path_.c_str(), O_WRONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
   if (fd < 0) return false;
   struct stat st{};
-  bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
+  bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid();
   if (ok) ok = ftruncate(fd, 0) == 0;
   if (ok) ok = fsync(fd) == 0;
   if (close(fd) != 0) ok = false;
