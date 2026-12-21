@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "../protocol/browser_protocol.h"
+#include "../online_version.h"
 #include "../relay_info.h"
 
 namespace larecomp::browser {
@@ -66,6 +67,8 @@ struct ServerView {
     int mods_required = 0;
     int mods_optional = 0;
     uint32_t mods_crc = 0;
+    online_version::Range online_range;  // accepted online version range; known=false for an old relay
+    online_version::Fit online_fit = online_version::Fit::kUnknown;
     std::vector<RoomView> room_list;
 };
 

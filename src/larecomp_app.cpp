@@ -96,8 +96,8 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include "mc_engine/hooks/vehicle_rename_ui.h"
 #include "mc_engine/online/identity/identity_ui.h"
 #include "mc_engine/online/friends/friends_ui.h"
-#include "mc_engine/online/online_platform.h"
 #include "mc_engine/online/online_toast.h"
+#include "mc_engine/online/relay_info.h"
 #include "mc_engine/online/chat/chat.h"
 #include "mc_engine/online/friends/friends.h"
 #include "mc_engine/online/server_browser/browser_ui.h"
@@ -462,15 +462,22 @@ rex::Result<void> LarecompApp::OnConfigure(rex::SettingsRegistry& settings) {
 // --mcla_online_enable=true --mcla_online_server=host:port would, at the command line layer (never written to larecomp.toml, and a
 // larecomp.toml line cannot undo it). What the game does about the join once it runs is mc_engine/online/server_browser/join_server.cpp;
 // an argument that does not parse changes nothing here (it is reported there, in the log and in logs/join_server.txt).
-// Off Windows there is no online client: the game stays offline and says so there too.
 void LarecompApp::ApplyJoinServerLaunch(rex::SettingsRegistry& settings) {
   namespace cli = larecomp::cli;
   namespace js = larecomp::browser::joinserver;
   const std::optional<std::string> value = cli::LastValueOf(cli_options_, "join_server");
-  if (!value || !larecomp::kOnlineAvailable) return;
+  if (!value) return;
+  const js::LaunchSettings plan = js::LaunchSettingsFor(*value);
+  if (!plan.accepted) return;
   const js::ParseResult parsed = js::Parse(*value);
   if (!parsed.ok) return;
-  const std::string address = parsed.target.Address();
+  const larecomp::online_version::PreflightResult refusal = larecomp::online_version::Preflight(
+      [&] { return larecomp::relay_info::CachedQueryRange(parsed.target.host, parsed.target.port, 400); });
+  if (refusal) {
+    cli_notes_.push_back(refusal.message);
+    return;
+  }
+  const std::string address = plan.server;
   // The same two settings typed on the command line lose to it: the join has to go where the argument says.
   if (const auto typed = cli::LastValueOf(cli_options_, "mcla_online_server"); typed && *typed != address) {
     cli_notes_.push_back("--mcla_online_server=" + *typed + " is overridden by --join_server (" + address + ")");
@@ -484,7 +491,7 @@ void LarecompApp::ApplyJoinServerLaunch(rex::SettingsRegistry& settings) {
     }
   };
   apply("mcla_online_server", address);
-  apply("mcla_online_enable", "true");
+  apply("mcla_online_enable", plan.enable);
 }
 
 // What the SDK does with a command line, minus its habit of stopping the start: each setting option goes to the registry at the
