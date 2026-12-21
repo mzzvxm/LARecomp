@@ -1892,7 +1892,8 @@ void TestBanLookupCostAndOwnerBan() {
   random.min_ratings = 0;
   store.Handle(random, nullptr, "", sets, ban_now);
   store.Handle(rank, nullptr, "", sets, ban_now);
-  Check(lookup_probe > 0 && lookup_probe < 20000,
+  const uint64_t rides = store.record_count();
+  Check(lookup_probe >= 2 * rides && lookup_probe <= 2 * rides + 64,
         "ban lookup work scales with rides, not rides times ban entries");
   fs::remove_all(root, ec);
 }
