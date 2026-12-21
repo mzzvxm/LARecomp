@@ -20,10 +20,40 @@ bool PlainName(const std::string& text) {
            });
 }
 
-// The shop's first fifteen tab slots are its brands; the sixteenth repeats the
-// fifteenth and belongs to no state, so the first added brand takes it.
-constexpr uint32_t kFirstFreeTab = 15;
+// The garage shows brand N of Rim.sc.xml (its Nth top-level state, whose
+// `cur_tab` is N + 1) under tab N of Wheels.sc.xml. Added brands follow the
+// states the menu has, which a mod's copy can add to. The shipped tabs end in a
+// sixteenth that belongs to no state; the added tabs take its place.
 constexpr const char* kSpareTab = "<onenter expr=\"nav.setFlashArray('tabs',15,78)\"></onenter>";
+
+struct Span {
+    size_t begin = 0, end = 0;
+};
+
+// The top-level states of `text`, comments skipped.
+std::vector<Span> TopStates(const std::string& text) {
+    std::vector<Span> states;
+    int depth = 0;
+    for (size_t at = 0; at < text.size();) {
+        if (text.compare(at, 4, "<!--") == 0) {
+            const size_t close = text.find("-->", at + 4);
+            if (close == std::string::npos) break;
+            at = close + 3;
+        } else if (text.compare(at, 7, "</state") == 0) {
+            if (--depth == 0 && !states.empty()) states.back().end = text.find('>', at) + 1;
+            at += 7;
+        } else if (text.compare(at, 6, "<state") == 0 &&
+                   (text[at + 6] == '>' || std::isspace(static_cast<unsigned char>(text[at + 6])))) {
+            // The root is <scxml>, so a brand is a state with no state around it.
+            if (depth++ == 0) states.push_back(Span{at, std::string::npos});
+            at += 6;
+        } else {
+            ++at;
+        }
+    }
+    if (!states.empty() && states.back().end == std::string::npos) states.pop_back();
+    return states;
+}
 
 }  // namespace
 
@@ -67,14 +97,15 @@ size_t Merge(const std::vector<Brand>& brands, const std::vector<std::string>& c
              std::string& menu, std::string& tabs, std::vector<std::string>& errors) {
     const size_t menu_end = menu.rfind("</scxml>");
     const size_t spare = tabs.find(kSpareTab);
-    if (menu_end == std::string::npos || spare == std::string::npos) {
+    const std::vector<Span> existing = TopStates(menu);
+    if (menu_end == std::string::npos || spare == std::string::npos || existing.empty()) {
         errors.push_back("the shop files are not the ones this build knows, no brand added");
         return 0;
     }
 
     std::string states, tab_lines;
     size_t listed = 0;
-    uint32_t tab = kFirstFreeTab;
+    uint32_t tab = static_cast<uint32_t>(existing.size());
     uint32_t longest = 0;
     for (const Brand& brand : brands) {
         std::string wheels;
