@@ -60,6 +60,7 @@ int main() {
   server.join();
   std::string key_for_log_check;
   bool admin_ok = false;
+  bool folded_calls_ok = false;
   {
     rmr::Store admin_store(dir / "admin-rmr");
     lb::Store admin_boards(dir / "admin-lb");
@@ -97,13 +98,54 @@ int main() {
       }
     }
   }
+  {
+    namespace ab = larecomp::online::abuse;
+    int64_t fake_ms = 1'700'000'000'000;
+    auto fclock = [&] { return fake_ms; };
+    ab::LimiterOptions folded_options = DefaultRmrAbuseOptions();
+    folded_options.policies[static_cast<size_t>(ab::BucketClass::kRead)] = {0.1, 1.0, false};
+    AbuseRuntime folded_abuse(folded_options, {}, fclock, fclock);
+    rmr::Store folded_store(dir / "folded-rmr");
+    lb::Store folded_boards(dir / "folded-lb");
+    std::string error;
+    if (folded_store.Open(&error) && folded_boards.Open(&error)) {
+      auto call = [&] {
+        rmr::Request request;
+        request.op = rmr::Op::kTableSize;
+        request.token[0] = 0x75;
+        rmr::net::HttpRequest q;
+        q.method = "POST";
+        q.path = rmr::kHttpPath;
+        q.peer = "198.51.100.77:5555";
+        q.body = rmr::EncodeRequest(request);
+        rmr::net::HttpResponse res;
+        HandleRmrHttp(q, res, folded_store, folded_boards, false, 4321, "", folded_abuse);
+      };
+      call();
+      call();
+      call();
+      fake_ms += 6000;
+      call();
+      folded_calls_ok = folded_abuse.limiter.AllowedCount(ab::BucketClass::kRead) == 1 &&
+                        folded_abuse.limiter.DropCount(ab::BucketClass::kRead) == 3;
+    }
+  }
   const std::string log = capture.Finish();
+  if (!admin_ok)
+    std::printf("FAIL: admin key-hex reply and audit log carry the pinned key\n");
+  if (!key_for_log_check.empty() && log.find(key_for_log_check) != std::string::npos)
+    std::printf("FAIL: service log omits the admin key hex\n");
+  if (!folded_calls_ok ||
+      log.find("rate service=rmr class=read addr=198.51.100.x count=2") == std::string::npos)
+    std::printf("FAIL: refusal log line carries the folded suppressed count\n");
   bool ok = reply.transport_ok && reply.status == 200 && result.load() == 0 &&
       log.find("127.0.0.x  table_size") != std::string::npos &&
       log.find("127.0.0.1:") == std::string::npos &&
       log.find("bind: 127.0.0.1") != std::string::npos &&
       admin_ok && log.find("admin key-hex ok: owner pin") != std::string::npos &&
-      (key_for_log_check.empty() || log.find(key_for_log_check) == std::string::npos);
+      (key_for_log_check.empty() || log.find(key_for_log_check) == std::string::npos) &&
+      folded_calls_ok &&
+      log.find("rate service=rmr class=read addr=198.51.100.x count=2") != std::string::npos;
   auto occupied = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   sockaddr_in local{}; local.sin_family = AF_INET; local.sin_addr.s_addr = htonl(0x7f000001);
   socklen_t local_len = sizeof(local);
