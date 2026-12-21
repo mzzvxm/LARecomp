@@ -1,10 +1,37 @@
 #include "vinyl_prefetch_policy.h"
 
+#include <algorithm>
+
 // Gate and progress watchdog, kept free of guest memory so the host test can
 // drive every transition.
 namespace mc::vinyl_prefetch {
 namespace {
 constexpr auto kStallLimit = std::chrono::seconds(3);
+bool Contains(const std::vector<uint16_t>& list, uint16_t shape) {
+    return std::find(list.begin(), list.end(), shape) != list.end();
+}
+}
+
+ReachPlan PlanReach(const std::vector<uint16_t>& held, const std::vector<uint16_t>& desired,
+                    bool keep_held) {
+    ReachPlan plan;
+    if (keep_held) {
+        plan.held = held;
+        return plan;
+    }
+    for (uint16_t shape : held) {
+        if (Contains(desired, shape)) {
+            plan.held.push_back(shape);
+        } else {
+            plan.dropped.push_back(shape);
+        }
+    }
+    for (uint16_t shape : desired) {
+        if (Contains(plan.held, shape)) continue;
+        plan.held.push_back(shape);
+        plan.taken.push_back(shape);
+    }
+    return plan;
 }
 
 void Gate::Reset() {
