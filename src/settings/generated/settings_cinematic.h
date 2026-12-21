@@ -64,6 +64,7 @@ class CinematicSettings final : public rex::SettingOwner {
   REX_SETTING(std::string, mcla_capture_luma, "", "RT noise capture: replace the PNG sequence with lossless luma for full or x,y,width,height and three color previews. Empty keeps the PNG sink.", rex::kDebugOnly);
 
   REX_SETTING(std::string, mcla_capture_buffers, "", "Visual comparison buffers to write during a take: all or comma-separated final,hdr,ao,refl,gi,class,motion,reflhit,roadrefl,vol,shafts,shadow_mask,shadow_car,shadow_rt_sun,shadow_contact,depth,mirror,local_shadow_hit,tone_curve. Empty or off disables buffer capture.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_capture_overlay, false, "TRAILER TOOLKIT capture mode: read back the final frame after the SDK overlay pass (the F4 overlay, the online pop-up and notices) instead of the guest picture before it. Off keeps the existing capture. Read when a take starts.", rex::kDebugOnly);
   REX_SETTING(bool, mcla_capture_tone_curve, false, "Capture the tone curve's linear input and output during visual takes that request tone_curve.", rex::kDebugOnly);
   REX_SETTING(i32, mcla_capture_buffer_every, 1, "Visual comparison buffers: record the first take frame and every Nth frame after it.", rex::Range{1, 10000}, rex::kDebugOnly);
   REX_SETTING(std::string, mcla_capture_buffer_region, "full", "Visual comparison buffers: full or rects (the bounding rectangle of the scene capture key's rects option).", rex::kDebugOnly);
@@ -186,6 +187,7 @@ constinit inline auto& mcla_capture_lag = g_cinematic.mcla_capture_lag;
 constinit inline auto& mcla_capture_log_every = g_cinematic.mcla_capture_log_every;
 constinit inline auto& mcla_capture_luma = g_cinematic.mcla_capture_luma;
 constinit inline auto& mcla_capture_buffers = g_cinematic.mcla_capture_buffers;
+constinit inline auto& mcla_capture_overlay = g_cinematic.mcla_capture_overlay;
 constinit inline auto& mcla_capture_tone_curve = g_cinematic.mcla_capture_tone_curve;
 constinit inline auto& mcla_capture_buffer_every = g_cinematic.mcla_capture_buffer_every;
 constinit inline auto& mcla_capture_buffer_region = g_cinematic.mcla_capture_buffer_region;
