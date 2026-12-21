@@ -79,7 +79,7 @@ identity_grace_sec = 20
 # tune these from.
 # Every relayed packet, to anyone.
 limit_peer_pps = 5000
-# LAN searches (broadcasts on port 1001), which reach every player.
+# LAN searches (broadcasts on port 1001); search_routing chooses recipients.
 limit_discovery_pps = 50
 # Packets to a player who has not answered the sender.
 limit_unanswered_pps = 200
@@ -87,6 +87,14 @@ limit_unanswered_pps = 200
 # Live peers one IP address may hold at once (players behind one NAT or
 # tunnel share an address). 1 to 4096.
 max_peers_per_ip = 128
+
+# Who receives LAN searches on port 1001: "all" sends to every player
+# (default), "shadow" routes as all and records in /status and the log how many
+# replies came from peers that are not advertised hosts, and "hosts" sends only
+# to advertised hosts. A deleted or unreadable file keeps the last good
+# settings; only a valid file without this line returns to "all". Re-read with
+# the rest of this file.
+search_routing = "all"
 
 # Online version range accepted for new registers, inclusive. Both keys absent
 # accepts every number. min must be at most max; a bad value keeps the last good
