@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Short relay capacity run on throwaway loopback relays.
 # Usage: relay_load_vps.sh <relay-capacity-src.tar.gz> [result.jsonl]
+# SEARCH_ROUTING=all|shadow|hosts (default all) is written to server.toml and
+# recorded as configured_search_routing in every result line.
 # The source archive holds src/mc_engine/online/... and thirdparty/monocypher/...
 # For each room size (8, 16) and payload size (200, 600) this starts a fresh
 # relay on a fresh data directory, runs the short sweep under nice, writes the
@@ -11,6 +13,11 @@ SRC_TAR=${1:-relay-capacity-src.tar.gz}
 OUT=${2:-"$PWD/relay-capacity-vps.jsonl"}
 TOTAL_CAP_SEC=${RELAY_LOAD_CAP_SEC:-720}
 TOOL_TIMEOUT_SEC=${RELAY_LOAD_TOOL_TIMEOUT_SEC:-180}
+SEARCH_ROUTING=${SEARCH_ROUTING:-all}
+case "$SEARCH_ROUTING" in
+  all|shadow|hosts) ;;
+  *) echo "SEARCH_ROUTING must be all, shadow or hosts" >&2; exit 2 ;;
+esac
 if [ ! -f "$SRC_TAR" ]; then
   echo "usage: $0 <relay-capacity-src.tar.gz> [result.jsonl]" >&2
   exit 2
@@ -141,6 +148,7 @@ if ! run_limited 0 gcc -O2 -DNDEBUG -c "$TMP/src/thirdparty/monocypher/monocyphe
   exit 1
 fi
 if ! run_limited 0 g++ -std=c++23 -O2 -DNDEBUG -DLARECOMP_RELAY_TESTING \
+    -ULARECOMP_RELAY_INDEX_CHECKS \
     -DLARECOMP_SERVER_VERSION='"relay-load"' -pthread -I "$O" \
     "$O/relay_server/relay_server.cpp" "$TMP/build/monocypher.o" \
     -o "$TMP/build/relay_server"; then
@@ -160,7 +168,7 @@ run_one() {
   local relay_log="$TMP/relay_${room_size}_${payload}.log"
   local tool_log="$TMP/tool_${room_size}_${payload}.log"
   mkdir -p "$data"
-  cat > "$data/server.toml" <<'EOF'
+  cat > "$data/server.toml" <<EOF
 name = "Relay Capacity Test"
 identity_master_key = ""
 master = ""
@@ -168,6 +176,7 @@ max_peers_per_ip = 4096
 limit_peer_pps = 5000
 limit_discovery_pps = 50
 limit_unanswered_pps = 200
+search_routing = "$SEARCH_ROUTING"
 EOF
   local left
   left=$(remaining)
@@ -215,6 +224,7 @@ EOF
     --search-share 0.05 --search-rate 0.2 --rooms-schedule "1,2,4,8,16,32" \
     --warmup-sec 0.5 --measure-sec 2 --drain-ms 250 \
     --send-threads 2 --recv-threads 2 \
+    --routing-label "$SEARCH_ROUTING" \
     --stop-relay-cpu 0.95 --stop-loss 0.01 --stop-p99-ms 50 --ready-timeout 15 \
     >> "$TMP/results.jsonl" 2> "$tool_log" &
   TOOL_PID=$!

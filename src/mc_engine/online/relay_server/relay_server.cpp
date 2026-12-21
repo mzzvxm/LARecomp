@@ -2964,14 +2964,14 @@ int main(int argc, char** argv) {
   auto remove_room_member = [&](Peer* p) {
     auto it = room_members.find(p->room);
     if (it == room_members.end()) {
-#ifdef LARECOMP_RELAY_TESTING
+#ifdef LARECOMP_RELAY_INDEX_CHECKS
       g_test_index_errors.fetch_add(1, std::memory_order_relaxed);
 #endif
       return;
     }
     auto& members = it->second;
     if (std::find(members.begin(), members.end(), p) == members.end()) {
-#ifdef LARECOMP_RELAY_TESTING
+#ifdef LARECOMP_RELAY_INDEX_CHECKS
       g_test_index_errors.fetch_add(1, std::memory_order_relaxed);
 #endif
       return;
@@ -2979,7 +2979,7 @@ int main(int argc, char** argv) {
     members.erase(std::remove(members.begin(), members.end(), p), members.end());
     if (members.empty()) room_members.erase(it);
   };
-#ifdef LARECOMP_RELAY_TESTING
+#ifdef LARECOMP_RELAY_INDEX_CHECKS
   auto check_indices = [&]() {
     std::unordered_map<const Peer*, uint32_t> live;
     for (const auto& kv : peers) live.emplace(&kv.second, kv.second.room);
@@ -3168,7 +3168,7 @@ int main(int argc, char** argv) {
     if (ipc != peers_by_ip.end() && --ipc->second <= 0) peers_by_ip.erase(ipc);
     moves.erase(sid);  // a move claim for a peer that is gone starts over as a new peer
     peers.erase(it);
-#ifdef LARECOMP_RELAY_TESTING
+#ifdef LARECOMP_RELAY_INDEX_CHECKS
     check_indices();
     g_test_last_removed_sid.store(sid, std::memory_order_relaxed);
     g_test_removed_count.fetch_add(1, std::memory_order_relaxed);
@@ -3212,7 +3212,7 @@ int main(int argc, char** argv) {
       if (p.host_grace_until_ms == 0 && host_peers.count(p.virtual_ip))
         p.host_grace_until_ms = now + HostGraceMs();
     }
-#ifdef LARECOMP_RELAY_TESTING
+#ifdef LARECOMP_RELAY_INDEX_CHECKS
     check_indices();
 #endif
   };
@@ -3575,7 +3575,7 @@ int main(int argc, char** argv) {
     g_test_recompute_count.fetch_add(1, std::memory_order_relaxed);
     g_test_last_recompute_ms.store(now, std::memory_order_relaxed);
 #endif
-#ifdef LARECOMP_RELAY_TESTING
+#ifdef LARECOMP_RELAY_INDEX_CHECKS
     check_indices();
 #endif
   };
@@ -3595,7 +3595,7 @@ int main(int argc, char** argv) {
     }
     for (auto& kv : peers)
       if (kv.second.room == gone) kv.second.room = keep;
-#ifdef LARECOMP_RELAY_TESTING
+#ifdef LARECOMP_RELAY_INDEX_CHECKS
     check_indices();
 #endif
   };
