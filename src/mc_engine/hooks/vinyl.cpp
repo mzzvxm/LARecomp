@@ -104,6 +104,30 @@ void ApplyVinylLayerCaps() {
         "[Vinyl] Raised bumper layer caps to 64/64/64/31/31 (composite-safe, save-compatible).");
 }
 
+REX_EXTERN(__imp__rex_sub_82390940);  // car config import
+REX_EXTERN(__imp__rex_sub_82393FE0);  // decode one layer
+
+static bool ReadExtraLayer(uint32_t block, uint32_t input, uint32_t scratch) {
+    return larecomp::guest::Call<uint32_t>(__imp__rex_sub_82393FE0, block, input, scratch, 0u) != 0;
+}
+
+#include "vinyl_import.inc"
+
+// The car name follows the vinyls in the stream. Report losses once the
+// enclosing import has read it, keeping concurrent imports independent.
+extern "C" REX_FUNC(rex_sub_82390940) {
+    const uint32_t car = ctx.r3.u32;
+    const uint32_t previous = g_droppedBumperLayers;
+    g_droppedBumperLayers = 0;
+    __imp__rex_sub_82390940(ctx, base);
+    if (ctx.r3.u8 && g_droppedBumperLayers) {
+        const auto* name = reinterpret_cast<const char*>(base + car + 8109);
+        LARECOMP_APP_WARN("[Vinyl] {}: dropped {} bumper layers above the 16 per bumper limit.",
+                          std::string(name, std::find(name, name + 32, '\0')), g_droppedBumperLayers);
+    }
+    g_droppedBumperLayers = previous;
+}
+
 // ===========================================================================
 // Vinyl layers: layout and GPU readback
 // ===========================================================================
