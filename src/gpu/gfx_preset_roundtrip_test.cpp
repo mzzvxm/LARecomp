@@ -222,6 +222,8 @@ int RunFixtures(const char* self) {
   }
   if (WriteFixture(path, "extra_vinyl_layers = true\n")) {
     Check(RunPhase(self, "vinyl", "keep", path) == 0, "save other settings with extended bumpers");
+    Check(RunPhase(self, "vinyl", "restore", path) == 0, "save off, then save on before closing Extras");
+    Check(RunPhase(self, "vinyl", "keep", path) == 0, "restart after restoring extended bumpers");
     Check(RunPhase(self, "vinyl", "disable", path) == 0, "reload and disable extended bumpers");
     Check(RunPhase(self, "vinyl", "off", path) == 0, "restart after opting out");
   }
@@ -251,12 +253,17 @@ int main(int argc, char** argv) {
     const auto* info = cv::GetFlagInfo("extra_vinyl_layers");
     Check(info && info->is_debug_only, "extended bumpers hidden from the SDK overlay");
     Check(ls::extra_vinyl_layers.Get() == (action != "off"), "startup bumper layout");
-    if (action == "disable")
+    if (action == "disable" || action == "restore")
       Check(cv::SetFlagByName("extra_vinyl_layers", "false"), "turn off extended bumpers");
     Check(cv::SetFlagByName(kFiltering, "4"), "edit an unrelated setting");
     Check(larecomp::SaveCvarsToConfig(path), "save bumper fixture");
     const auto saved = toml::parse_file(path.string());
     Check(saved["extra_vinyl_layers"].value_or(false) == (action == "keep"), "saved bumper layout");
+    if (action == "restore") {
+      Check(cv::SetFlagByName("extra_vinyl_layers", "true"), "restore extended bumpers in the open form");
+      Check(larecomp::SaveCvarsToConfig(path), "save the restored bumper layout");
+      Check(toml::parse_file(path.string())["extra_vinyl_layers"].value_or(false), "restored layout saved");
+    }
     ls::UnregisterAll();
     return g_failed == 0 ? 0 : 1;
   }
