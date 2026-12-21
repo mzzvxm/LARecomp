@@ -169,6 +169,11 @@ void TestKeyboardContexts() {
     CHECK((For(Family::Xbox, Context::Map, Slot::Stick) == Art{}));
     CHECK((For(Family::PlayStation, Context::Map, Slot::Dpad) == Art{}));
     CHECK((For(Family::PlayStation, Context::Map, Slot::Stick) == Art{}));
+    auto yes_bitmap = [](const std::string&) { return true; };
+    auto yes_file = [](const std::string&) { return true; };
+    CHECK((PlayStationArt(Slot::Dpad, {}, yes_bitmap, yes_file) == Art{}));  // production guard: no file, even if has_file says yes
+    CHECK((PlayStationArt(Slot::Stick, {}, yes_bitmap, yes_file) == Art{}));
+    CHECK((PlayStationArt(Slot::LB, {}, [](const std::string&) { return false; }, yes_file) == Art{ArtKind::File, "ps_l1"}));
     CHECK((Decide(Family::Keyboard, Context::Map, Slot::Dpad, {}, [](const std::string&) { return true; },
                   [](const std::string&) { return true; }, [](std::string_view) { return std::string(); }) == Art{}));
     // the same slot differs between the contexts exactly where the road has its own key
@@ -343,10 +348,11 @@ void TestUiSignals() {
     // the old two-argument form is the same rule
     CHECK(ContextFor(true, false) == ContextFor(true, Ui(false, false, false)));
     CHECK(ContextFor(true, true) == ContextFor(true, Ui(true, false, false)));
-    // the map is its own context only while NAVSYSMOVIE is the current movie and no form/layer is over it
+    // the map is its own context while NAVSYSMOVIE is the current movie, even when the pause form is underneath it
     CHECK(ContextForScreen(true, Ui(false, true, false), "NAVSYSMOVIE") == Context::Map);
     CHECK(ContextForScreen(true, Ui(false, true, false), "GARAGEMOVIE") == Context::Menu);
-    CHECK(ContextForScreen(true, Ui(true, true, false), "NAVSYSMOVIE") == Context::Menu);
+    CHECK(ContextForScreen(true, Ui(true, true, false), "NAVSYSMOVIE") == Context::Map);
+    CHECK(ContextForScreen(true, Ui(true, true, true), "NAVSYSMOVIE") == Context::Menu);
     CHECK(ContextForScreen(true, Ui(false, true, true), "NAVSYSMOVIE") == Context::Menu);
     CHECK(ContextForScreen(true, Ui(false, false, false), "NAVSYSMOVIE") == Context::Drive);
     CHECK(ContextForScreen(false, Ui(false, true, false), "NAVSYSMOVIE") == Context::Menu);
@@ -389,37 +395,39 @@ void TestContextFollowsLive() {
         Family family;
         bool entered;
         UiSignals ui;
+        const char* movie;
         bool repaint;  // the poll that sees this repaints
     };
-    bool painted_menu = true;  // the first repaint of a run (the title: the menu's)
+    Context painted = Context::Menu;  // the first repaint of a run (the title: the menu's)
     const Step steps[] = {
-        {"the title, keyboard", Family::Keyboard, false, Ui(false, false, false), false},   // menu context painted already
-        {"in free roam", Family::Keyboard, true, Ui(false, false, false), true},            // the road's keys
-        {"the same poll again", Family::Keyboard, true, Ui(false, false, false), false},
-        {"the pause menu opens", Family::Keyboard, true, Ui(true, false, false), true},
-        {"...a movie too", Family::Keyboard, true, Ui(true, true, false), false},           // still the menu's: nothing to paint
-        {"the pause menu closes", Family::Keyboard, true, Ui(false, false, false), true},
-        {"the map opens", Family::Keyboard, true, Ui(false, true, false), true},
-        {"the map closes", Family::Keyboard, true, Ui(false, false, false), true},
-        {"the garage menu", Family::Keyboard, true, Ui(false, true, false), true},
-        {"the EXIT question over it", Family::Keyboard, true, Ui(false, true, true), false},
-        {"a pad is used: Xbox art", Family::Xbox, true, Ui(false, true, true), false},       // no context for the pad's art
-        {"back on the road with the pad", Family::Xbox, true, Ui(false, false, false), false},
+        {"the title, keyboard", Family::Keyboard, false, Ui(false, false, false), "", false},
+        {"in free roam", Family::Keyboard, true, Ui(false, false, false), "", true},
+        {"the same poll again", Family::Keyboard, true, Ui(false, false, false), "", false},
+        {"the pause menu opens", Family::Keyboard, true, Ui(true, false, false), "PAUSEMOVIE", true},
+        {"...a movie too", Family::Keyboard, true, Ui(true, true, false), "PAUSEMOVIE", false},
+        {"the map opens from the pause menu", Family::Keyboard, true, Ui(true, true, false), "NAVSYSMOVIE", true},
+        {"the pause menu closes", Family::Keyboard, true, Ui(false, false, false), "", true},
+        {"the map opens", Family::Keyboard, true, Ui(false, true, false), "NAVSYSMOVIE", true},
+        {"the map closes", Family::Keyboard, true, Ui(false, false, false), "", true},
+        {"the garage menu", Family::Keyboard, true, Ui(false, true, false), "GARAGEMOVIE", true},
+        {"the EXIT question over it", Family::Keyboard, true, Ui(false, true, true), "GARAGEMOVIE", false},
+        {"a pad is used: Xbox art", Family::Xbox, true, Ui(false, true, true), "GARAGEMOVIE", false},
+        {"back on the road with the pad", Family::Xbox, true, Ui(false, false, false), "", false},
     };
     for (const Step& st : steps) {
-        const bool need = ContextNeedsRepaint(st.family, st.entered, st.ui, painted_menu);
+        const Context now = ContextForScreen(st.entered, st.ui, st.movie);
+        const bool need = ContextNeedsRepaint(st.family, now, painted);
         if (need != st.repaint) std::printf("  context step '%s': repaint %d, wanted %d\n", st.what, need ? 1 : 0, st.repaint ? 1 : 0);
         CHECK(need == st.repaint);
-        // the real code repaints (and records the context) whenever the family or the context needs it; here only a context repaint is modelled
-        if (need) painted_menu = (ContextFor(st.entered, st.ui) == Context::Menu);
+        if (need) painted = now;
     }
     // the repaint that a change of family makes records the context too (RepaintPrompts): so a key after the pad's stretch does not need a second one
-    painted_menu = (ContextFor(true, Ui(false, false, false)) == Context::Menu);  // the repaint for the family change, on the road
-    CHECK(!ContextNeedsRepaint(Family::Keyboard, true, Ui(false, false, false), painted_menu));
+    painted = ContextForScreen(true, Ui(false, false, false), "");  // the repaint for the family change, on the road
+    CHECK(!ContextNeedsRepaint(Family::Keyboard, Context::Drive, painted));
     // the pad's families never repaint for a context
-    CHECK(!ContextNeedsRepaint(Family::Xbox, true, Ui(true, true, true), false));
-    CHECK(!ContextNeedsRepaint(Family::PlayStation, true, Ui(false, false, false), true));
-    CHECK(!ContextNeedsRepaint(Family::PlayStation, true, Ui(true, false, false), false));
+    CHECK(!ContextNeedsRepaint(Family::Xbox, Context::Menu, Context::Drive));
+    CHECK(!ContextNeedsRepaint(Family::PlayStation, Context::Drive, Context::Menu));
+    CHECK(!ContextNeedsRepaint(Family::PlayStation, Context::Menu, Context::Drive));
     // the keys each screen gets: the map's zoom is PageUp / PageDown and its exit Escape, not S / W / CAPS (what the run painted); the garage's back is Escape
     const Art map_lt = For(Family::Keyboard, ContextFor(true, Ui(false, true, false)), Slot::LT);
     CHECK((map_lt == Art{ArtKind::KeyCap, "PageUp"}));

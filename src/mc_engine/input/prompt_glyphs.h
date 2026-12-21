@@ -112,18 +112,16 @@ struct UiSignals {
 inline Context ContextFor(bool game_entered, const UiSignals& ui) { return ContextFor(game_entered, ui.any()); }
 
 // The full map is its own prompt context: its d-pad/stick CHANGE TARGET glyph is the only place the arrow-key cap art belongs.
-// A pop-up over the map stays the menu's, and before the game is entered the menu's mapper answers.
+// The pause form can remain underneath the map movie, so the map wins over form; a modal layer over it stays the menu's, and
+// before the game is entered the menu's mapper answers.
 inline Context ContextForScreen(bool game_entered, const UiSignals& ui, std::string_view movie_name) {
   if (!game_entered) return Context::Menu;
-  if (ui.form || ui.layer) return Context::Menu;
+  if (ui.layer) return Context::Menu;
   if (ui.movie && movie_name == "NAVSYSMOVIE") return Context::Map;
-  return ui.any() ? Context::Menu : Context::Drive;
+  return (ui.form || ui.movie) ? Context::Menu : Context::Drive;
 }
 
-// Does the key caps' context have to be painted again? Only the keyboard family has two sets (the menu's and the road's); `painted_menu` = the context they were last painted for.
-inline bool ContextNeedsRepaint(Family family, bool game_entered, const UiSignals& ui, bool painted_menu) {
-  return family == Family::Keyboard && (ContextFor(game_entered, ui) == Context::Menu) != painted_menu;
-}
+// Does the key caps' context have to be painted again? Only the keyboard family has context-dependent art.
 inline bool ContextNeedsRepaint(Family family, Context now, Context painted) {
   return family == Family::Keyboard && now != painted;
 }
@@ -270,8 +268,11 @@ Art PlayStationArt(Slot slot, const std::vector<std::pair<Slot, std::string>>& o
   for (const auto& o : overrides)
     if (o.first == slot && has_bitmap(o.second)) return {ArtKind::GameBitmap, o.second};
   const PsSource& src = kPsSources[size_t(slot)];
-  if (src.bitmap && has_bitmap(std::string(src.bitmap))) return {ArtKind::GameBitmap, src.bitmap};
-  if (has_file(std::string(src.file))) return {ArtKind::File, src.file};
+  if (src.bitmap && *src.bitmap && has_bitmap(std::string(src.bitmap))) return {ArtKind::GameBitmap, src.bitmap};
+  if (src.file && *src.file) {
+    const std::string file(src.file);
+    if (has_file(file)) return {ArtKind::File, file};
+  }
   return {};
 }
 
