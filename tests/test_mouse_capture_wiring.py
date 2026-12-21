@@ -59,6 +59,7 @@ bool MenuMouseGarageCamera() { return false; }
 bool MenuMouseCaptureFocus(bool focused) { return focused || (settings::input_test_camera_focus.value && menu); }
 namespace pointer { enum class Owner { kMouseLook }; void Want(Owner, rex::PointerMode value) { ++wants; mode = value; } }
 }
+bool CutscenePlaying() { return false; }
 bool MapMouseWantsPointer() { return false; }
 bool OverlayWantsMouse() { return false; }
 bool Engaged() { return true; }
@@ -69,7 +70,8 @@ int64_t NowMs() { static int64_t now = 1000; return now += 16; }
 DeltaSum g_capture_motion;
 DeltaSum g_virtual_look_motion;
 std::atomic<bool> g_virtual_look{false};
-bool g_capture_listening = false, g_logged_want = false;
+bool g_capture_listening = false, g_logged_want = false, g_logged_cutscene = false;
+Why g_logged_why = Why::Off;
 int g_mode_lines = 0; constexpr int kMaxModeLines = 400;
 std::atomic<bool> g_drag_on{false}, g_locked{false};
 std::atomic<int32_t> g_drag_axes{0};

@@ -17,6 +17,7 @@
 #include "input_state.h"
 #include "mc_engine/keyboard_native.h"
 #include "mc_engine/core/logging.h"
+#include "mc_engine/gameplay/cutscene_gallery.h"
 #include "map_mouse.h"
 #include "menu_mouse.h"
 #include "mc_engine/sdk_access.h"
@@ -57,6 +58,8 @@ void OnCaptureMotion(rex::InputEvent& event) {
 
 Gate g_gate;  // game thread only
 bool g_logged_want = false;
+bool g_logged_cutscene = false;
+Why g_logged_why = Why::Off;
 int g_mode_lines = 0;
 // The pointer mode this file asked for (game thread). The input system keeps the raw counts of a locked pointer
 // (IInputSystem::TakeMotion: it sums them only while it considers the pointer locked: asked for, window in front and
@@ -111,13 +114,26 @@ void Tick() {
   } else {
     f.keyboard_mouse = larecomp::input::ActiveInput() == larecomp::input::InputDevice::KeyboardMouse;
     f.driving = larecomp::triggers::IsDriving();
+    f.cutscene = CutscenePlaying();
     f.menu = larecomp::keyboard::MenuScreenUp() || larecomp::MenuMouseGarageCamera();
     f.phone = larecomp::keyboard::PhoneScreenUp();
     f.map = MapMouseWantsPointer();
     f.drag = larecomp::settings::mouse_menu_drag.Get() && larecomp::MenuMouseDragging() &&
              larecomp::keyboard::MouseDragButtonHeld() && (f.menu || !f.driving);
   }
+  if (f.cutscene != g_logged_cutscene) {
+    g_logged_cutscene = f.cutscene;
+    MC_INFO("[mouselook] cutscene signal {} (driving={}, menu={}, map={}, phone={})",
+            f.cutscene ? "ON" : "OFF", int(f.driving), int(f.menu), int(f.map), int(f.phone));
+  }
   const bool want = g_gate.Step(f, now);
+  if (g_gate.why() != g_logged_why) {
+    g_logged_why = g_gate.why();
+    if (g_mode_lines < kMaxModeLines) {
+      ++g_mode_lines;
+      MC_INFO("[mouselook] gate reason: {} (mode {})", WhyText(g_logged_why), want ? "ON" : "OFF");
+    }
+  }
   const bool drag = want && g_gate.why() == Why::Drag;
   g_drag_on.store(drag, std::memory_order_relaxed);
   const bool virtual_look = virtual_focus && want && g_gate.why() == Why::On && !debug_cam;
