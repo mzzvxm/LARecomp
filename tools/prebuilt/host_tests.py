@@ -179,12 +179,11 @@ def test_environment(env, scratch):
     return isolated
 
 
-def reports_skip(output):
-    return re.search(
-        rb"(?im)^[ \t]*(?:skip(?:ped)?(?:\s*:|$)|skipped\s+|not run\b|"
-        rb"\(no [^\r\n]*(?:given|were not compared)|(?:[^:\r\n]+:\s*)?0 checks\b|"
-        rb"[\w.-]+:\s*skipped:|[\w.-]+_test:[^\r\n]*\bskipped\b|"
-        rb"[^\r\n]*\bchecks? (?:is|are|were) skipped\b)", output)
+def reports_skip(line):
+    # Ignore zero skip counts without discarding other notices on that line.
+    line = re.sub(rb"\b(?:0 (?:\w+ )?skipped|skipped:\s*0\b)", b"", line, flags=re.I)
+    return re.search(rb"\b(?:skip:|skipped\b|left out\b|not run\b|not compared\b|"
+                     rb"0 checks\b|only the reference checks ran\b)", line, re.I)
 
 
 def ray_arguments(exe, work, env):
@@ -246,14 +245,15 @@ def run_tests(tests, work, env):
                 result = subprocess.run([exe, *args], cwd=ROOT, env=isolated, check=False, timeout=900,
                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
                 sys.stdout.buffer.write(result.stdout)
-                if reports_skip(result.stdout) and name not in skipped:
-                    skipped.append(name)
                 result.check_returncode()
+                for line in result.stdout.splitlines():
+                    if reports_skip(line):
+                        skipped.append(f"    {name}: {line.decode('utf-8', 'replace')}")
             except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
                 print(f"::error::{error}")
                 failures.append(f"{name} ({index + 1})")
     if skipped:
-        summary("Programs reporting skips — " + ", ".join(skipped))
+        summary("Programs reporting skips\n\n" + "\n".join(skipped))
     summary(f"Started {count} host programs. Failed scenarios — {', '.join(failures) or 'none'}")
     if failures:
         raise SystemExit(1)

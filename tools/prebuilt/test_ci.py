@@ -21,9 +21,18 @@ class HostTests(unittest.TestCase):
                      b"choice box: 0 checks, 0 failed", b"note: the wiring checks were skipped",
                      b"(no src/gpu folder given: the source checks were left out)",
                      b"(no HH_WITH_ORIGINALS: the recompiled functions were not compared)",
-                     b"scene_want_test: source check skipped (missing folder)"):
+                     b"scene_want_test: source check skipped (missing folder)",
+                     b"note: built without -DRL_WITH_ORIGINALS: only the reference checks ran",
+                     b"info: this Windows decided against the process call: live checks skipped",
+                     b"NOTE: the source files were not found under src: the file checks are left out",
+                     b"note: src not found; the wave operation scan is skipped",
+                     b"(the shader x is not there: the numbers of the shader are not compared)",
+                     b"path twins: no image (--image <image.bin>): not run",
+                     b"path twins: skipped (twin unavailable in this build)",
+                     b"0 skipped, 0 checks", b"SKIP: no adapter"):
             self.assertTrue(host_tests.reports_skip(line), line)
-        for line in (b"10 checks, 0 failed", b"info: frames repeated or skipped: 0"):
+        for line in (b"10 checks, 0 failed", b"0 were skipped", b"0 skipped",
+                     b"info: frames repeated or skipped: 0"):
             self.assertFalse(host_tests.reports_skip(line), line)
 
     @patch("host_tests.subprocess.run")
