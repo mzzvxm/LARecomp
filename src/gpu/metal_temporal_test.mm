@@ -207,6 +207,19 @@ int main(int argc, char** argv) {
       if (!warning || !status.failed || status.reason.empty() || MetalFxUnavailableReason(status) != status.reason ||
           MetalFxUnavailableReason(BackendStatus{}) != "reason unavailable") return 1;
     }
+    if (MetalFxModeMask(1.0f, 2.0f) != 15 || MetalFxModeMask(1.0f, 1.4f) != 1 ||
+        MetalFxModeMask(1.00001f, 1.49999f) != 0 ||
+        MetalFxModeMask(2.5f, 3.0f) != 16) return 1;
+    if (!MetalFxProbeRefusal(false, false, 0, 0) || !MetalFxProbeRefusal(true, false, 1.0f, 3.0f) ||
+        !MetalFxProbeRefusal(true, true, 1.00001f, 1.49999f) ||
+        MetalFxProbeRefusal(true, true, 1.0f, 3.0f)) return 1;
+    const auto plainFlags = plume::RenderTextureFlag::STORAGE | plume::RenderTextureFlag::UNORDERED_ACCESS;
+    const auto metalFlags = OutputFlagsFor(Upscaler::kMetalFx);
+    if (OutputFlagsFor(Upscaler::kOff) != plainFlags || OutputFlagsFor(Upscaler::kFsr31) != plainFlags ||
+        !MetalFxOutputChanges(64, 64, plainFlags, 64, 64, metalFlags) ||
+        !MetalFxOutputChanges(64, 64, metalFlags, 128, 64, metalFlags) ||
+        MetalFxOutputChanges(64, 64, metalFlags, 64, 64, metalFlags)) return 1;
+    std::puts("PASS: MetalFX mode mask, probe refusal and output flags");
     auto api=plume::CreateMetalInterface();
     auto device=api ? api->createDevice("") : nullptr;
     auto* nativeDevice=dynamic_cast<plume::MetalDevice*>(device.get());
@@ -328,18 +341,6 @@ int main(int argc, char** argv) {
                 [MTLFXTemporalScalerDescriptor supportedInputContentMinScaleForDevice:native],
                 [MTLFXTemporalScalerDescriptor supportedInputContentMaxScaleForDevice:native],
                 backend->Status().metalfx_modes);
-    if (MetalFxModeMask(1.0f, 2.0f) != 15 || MetalFxModeMask(1.0f, 1.4f) != 1 ||
-        MetalFxModeMask(1.00001f, 1.49999f) != 0 ||
-        MetalFxModeMask(2.5f, 3.0f) != 16) return 1;
-    if (!MetalFxProbeRefusal(false, false, 0, 0) || !MetalFxProbeRefusal(true, false, 0, 0) ||
-        !MetalFxProbeRefusal(true, true, 1.00001f, 1.49999f) ||
-        MetalFxProbeRefusal(true, true, 1.0f, 3.0f)) return 1;
-    const auto plainFlags = plume::RenderTextureFlag::STORAGE | plume::RenderTextureFlag::UNORDERED_ACCESS;
-    const auto metalFlags = OutputFlagsFor(Upscaler::kMetalFx);
-    if (OutputFlagsFor(Upscaler::kOff) != plainFlags || OutputFlagsFor(Upscaler::kFsr31) != plainFlags ||
-        !MetalFxOutputChanges(64, 64, plainFlags, 64, 64, metalFlags) ||
-        !MetalFxOutputChanges(64, 64, metalFlags, 128, 64, metalFlags) ||
-        MetalFxOutputChanges(64, 64, metalFlags, 64, 64, metalFlags)) return 1;
     BackendRequest first, next;
     first.render_size[0]=first.render_size[1]=64; first.output_size[0]=first.output_size[1]=128;
     next=first; next.render_size[0]=next.render_size[1]=48; next.output_size[0]=next.output_size[1]=96;
