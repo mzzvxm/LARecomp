@@ -12,6 +12,9 @@
 #include "livery_input.h"
 
 using mcla::livery::AnalogFrameScale;
+using mcla::livery::HalfFloatTruncate;
+using mcla::livery::HalfFloatValue;
+using mcla::livery::LayerResidual;
 using mcla::livery::StepAccumulator;
 
 namespace {
@@ -39,6 +42,26 @@ std::vector<float> Steady(double fps, double seconds) {
     const int n = static_cast<int>(std::floor(fps * seconds + 1e-9));
     for (int i = 0; i < n; ++i) steps.push_back(static_cast<float>(1.0 / fps));
     return steps;
+}
+
+uint16_t RunLayer(double fps, float field, float step, double seconds, bool residual) {
+    uint16_t bits = HalfFloatTruncate(field);
+    LayerResidual state;
+    const int frames = static_cast<int>(std::lround(fps * seconds));
+    const float scale = AnalogFrameScale(static_cast<float>(1.0 / fps));
+    for (int i = 0; i < frames; ++i) {
+        const float current = HalfFloatValue(bits);
+        const float scaled = step * scale;
+        if (!residual) {
+            bits = HalfFloatTruncate(current + scaled);
+            continue;
+        }
+        const float requested = current + scaled;
+        const float value = state.Accumulate(bits, requested, scaled);
+        bits = HalfFloatTruncate(value);
+        state.Observe(bits);
+    }
+    return bits;
 }
 
 }  // namespace
@@ -140,6 +163,47 @@ int main() {
     acc.Reset();
     Check(acc.Steps(1.0f / 120.0f, +1) == 0 && acc.Steps(1.0f / 120.0f, -1) == 0,
           "tiny opposite steps do not cancel into a movement");
+
+    // Layer attributes are stored as truncated half-floats. The residual before that store must
+    // give the same movement per second at every rate, at half and quarter stick deflection,
+    // at fields near 0, 0.25, 1 and large values, in both directions, for position, scale, skew
+    // and rotation. Scaling the step before the store without the residual stalls in one
+    // direction and runs fast toward zero in the other.
+    {
+        const float half_f13 = 0.5f / 600.0f;
+        const float quarter_f13 = 0.25f / 600.0f;
+        const float fields[] = {0.0f, 0.001f, 0.25f, 1.0f, 256.0f};
+        const float rates[] = {30.0f, 60.0f, 120.0f, 240.0f};
+        int fixed_mismatches = 0;
+        int old_mismatches = 0;
+        int cases = 0;
+        for (int attribute = 0; attribute < 4; ++attribute) {
+            for (int kind = 0; kind < 2; ++kind) {
+                const float delta = attribute == 3
+                                        ? (kind == 0 ? 0.5f : 0.25f)
+                                        : (kind == 0 ? half_f13 : quarter_f13);
+                for (float field : fields) {
+                    for (float field_sign : {1.0f, -1.0f}) {
+                        for (float dir : {1.0f, -1.0f}) {
+                            const float start = field * field_sign;
+                            const float step = delta * dir;
+                            const uint16_t base = RunLayer(30.0, start, step, 2.0, true);
+                            for (float fps : rates) {
+                                ++cases;
+                                if (RunLayer(fps, start, step, 2.0, true) != base) ++fixed_mismatches;
+                                if (RunLayer(fps, start, step, 2.0, false) != base) ++old_mismatches;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Check(fixed_mismatches == 0, "every rate and field gives the same stored half value",
+              fixed_mismatches, 0.0);
+        Check(old_mismatches > 20, "scaling before the half store stalls or runs fast at high rates",
+              old_mismatches, 0.0);
+        Check(cases >= 640, "storage matrix covers all attributes, fields and rates", cases, 0.0);
+    }
 
     if (g_failed == 0) {
         std::printf("PASS: %d checks\n", g_checks);
