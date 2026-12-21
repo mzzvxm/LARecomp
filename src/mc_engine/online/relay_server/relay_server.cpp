@@ -201,6 +201,7 @@ std::atomic<uint64_t> g_test_last_removed_sid{0};
 std::atomic<uint64_t> g_test_removed_count{0};
 std::atomic<int64_t> g_test_reach_entries{0};
 std::atomic<uint64_t> g_test_recompute_count{0};
+std::atomic<int64_t> g_test_last_recompute_ms{0};
 std::atomic<int64_t> g_test_recompute_ms{kRoomRecomputeMs};
 std::atomic<int64_t> g_test_host_grace_ms{kHostGraceMs};
 std::atomic<int64_t> g_test_link_ttl_ms{kLinkTtlMs};
@@ -224,18 +225,30 @@ const char* SearchRoutingName(SearchRouting r) {
   }
 }
 
-// From the SDK, a LAN search is a title UDP datagram carried unchanged in a
-// kRelay broadcast to port 1001 (mcla_online.h/SendRelay). A zero or under
-// 4-byte datagram cannot be a title search query and counts separately.
-constexpr uint16_t kMinSearchInnerLen = 4;
-
 // Shadow search-routing counters, always published in /status. They only move
-// while search_routing = "shadow".
+// while search_routing = "shadow". All are aggregate counts; no addresses or
+// payload contents are kept.
+constexpr uint8_t kPort1001LenBuckets = 5;
+constexpr int kShadowSearchSlots = 8;
 std::atomic<uint64_t> g_search_broadcasts{0};
-std::atomic<uint64_t> g_port1001_non_search_broadcasts{0};
+std::atomic<uint64_t> g_search_broadcasts_with_host{0};
+std::atomic<uint64_t> g_port1001_broadcasts_by_hosts{0};
+std::atomic<uint64_t> g_port1001_len_buckets[kPort1001LenBuckets] = {};
+std::atomic<uint64_t> g_search_answered_by_host{0};
+std::atomic<uint64_t> g_search_answered_by_non_host{0};
 std::atomic<uint64_t> g_search_replies_from_hosts{0};
 std::atomic<uint64_t> g_search_replies_from_non_hosts{0};
+std::atomic<uint64_t> g_non_host_unicasts_to_searcher{0};
+std::atomic<uint64_t> g_search_reply_delay[3] = {};  // <500 ms, <2 s, <=10 s
 std::atomic<int> g_search_routing_mode{0};
+
+uint8_t Port1001LenBucket(uint16_t len) {
+  if (len == 0) return 0;
+  if (len <= 15) return 1;
+  if (len <= 63) return 2;
+  if (len <= 255) return 3;
+  return 4;
+}
 // Vip range. 10.0.0.1 is never handed out fresh (see VipAllocatable).
 constexpr uint32_t kVipFirst = 0x0A000002;
 constexpr uint32_t kVipLast = 0x0AFFFFFE;
@@ -379,8 +392,16 @@ struct Peer {
   int64_t connect_ms = 0;   // first seen (for the "connected for" column)
   int64_t lan_reply_ms = 0; // last time it answered a LAN search (0 = never)
   int64_t host_grace_until_ms = 0;  // keep advertising host through a stray is_host=0
-  int64_t last_search_ms = 0;       // last search-like port-1001 broadcast (shadow)
+  int64_t last_search_ms = 0;       // last port-1001 broadcast (shadow)
   uint32_t bcast_mark = 0;          // per-broadcast duplicate-target mark
+  struct ShadowSearchSlot {
+    int64_t sent_ms = 0;
+    bool eligible = false;
+    bool host_replied = false;
+    bool non_host_replied = false;
+  };
+  ShadowSearchSlot shadow_search[kShadowSearchSlots];
+  uint8_t shadow_search_next = 0;
   uint64_t rx_pkts = 0, tx_pkts = 0, rx_bytes = 0, tx_bytes = 0;  // relay counters
   int rtt_ms = -1;          // last measured round trip (ms); -1 = unknown
   uint64_t ping_token = 0;  // token of the outstanding RTT probe
@@ -2140,12 +2161,36 @@ std::string BuildStatusJson() {
   j += SearchRoutingName(static_cast<SearchRouting>(g_search_routing_mode.load()));
   j += "\"";
   j += ",\"search_broadcasts\":" + std::to_string(g_search_broadcasts.load(std::memory_order_relaxed));
-  j += ",\"port1001_non_search_broadcasts\":" +
-       std::to_string(g_port1001_non_search_broadcasts.load(std::memory_order_relaxed));
+  j += ",\"search_broadcasts_with_host\":" +
+       std::to_string(g_search_broadcasts_with_host.load(std::memory_order_relaxed));
+  j += ",\"port1001_broadcasts_by_hosts\":" +
+       std::to_string(g_port1001_broadcasts_by_hosts.load(std::memory_order_relaxed));
+  j += ",\"port1001_len_0\":" +
+       std::to_string(g_port1001_len_buckets[0].load(std::memory_order_relaxed));
+  j += ",\"port1001_len_1_15\":" +
+       std::to_string(g_port1001_len_buckets[1].load(std::memory_order_relaxed));
+  j += ",\"port1001_len_16_63\":" +
+       std::to_string(g_port1001_len_buckets[2].load(std::memory_order_relaxed));
+  j += ",\"port1001_len_64_255\":" +
+       std::to_string(g_port1001_len_buckets[3].load(std::memory_order_relaxed));
+  j += ",\"port1001_len_256_plus\":" +
+       std::to_string(g_port1001_len_buckets[4].load(std::memory_order_relaxed));
+  j += ",\"search_answered_by_host\":" +
+       std::to_string(g_search_answered_by_host.load(std::memory_order_relaxed));
+  j += ",\"search_answered_by_non_host\":" +
+       std::to_string(g_search_answered_by_non_host.load(std::memory_order_relaxed));
   j += ",\"search_replies_from_hosts\":" +
        std::to_string(g_search_replies_from_hosts.load(std::memory_order_relaxed));
   j += ",\"search_replies_from_non_hosts\":" +
        std::to_string(g_search_replies_from_non_hosts.load(std::memory_order_relaxed));
+  j += ",\"non_host_unicasts_to_searcher\":" +
+       std::to_string(g_non_host_unicasts_to_searcher.load(std::memory_order_relaxed));
+  j += ",\"search_reply_delay_lt_500\":" +
+       std::to_string(g_search_reply_delay[0].load(std::memory_order_relaxed));
+  j += ",\"search_reply_delay_lt_2s\":" +
+       std::to_string(g_search_reply_delay[1].load(std::memory_order_relaxed));
+  j += ",\"search_reply_delay_le_10s\":" +
+       std::to_string(g_search_reply_delay[2].load(std::memory_order_relaxed));
 #ifdef LARECOMP_RELAY_TESTING
   j += ",\"bcast_peer_visits\":" + std::to_string(g_test_bcast_peer_visits.load(std::memory_order_relaxed));
   j += ",\"budget_drop_peer\":" +
@@ -3528,6 +3573,7 @@ int main(int argc, char** argv) {
     g_test_reach_entries.store(static_cast<int64_t>(lan_reach.size() + bcast_reach.size()),
                                std::memory_order_relaxed);
     g_test_recompute_count.fetch_add(1, std::memory_order_relaxed);
+    g_test_last_recompute_ms.store(now, std::memory_order_relaxed);
 #endif
 #ifdef LARECOMP_RELAY_TESTING
     check_indices();
@@ -3730,8 +3776,18 @@ int main(int argc, char** argv) {
   std::vector<Peer*> broadcast_targets;
   uint32_t broadcast_mark = 0;
   int64_t last_shadow_log = NowMs();
-  uint64_t logged_searches = 0, logged_non_search = 0, logged_host_replies = 0,
-           logged_non_host_replies = 0;
+  auto find_recent_search = [&](Peer& searcher, int64_t now,
+                                int64_t* sent_ms) -> Peer::ShadowSearchSlot* {
+    Peer::ShadowSearchSlot* best = nullptr;
+    for (auto& slot : searcher.shadow_search) {
+      if (slot.sent_ms == 0) continue;
+      const int64_t age = now - slot.sent_ms;
+      if (age < 0 || age > kSearchReplyDelayMaxMs) continue;
+      if (!best || slot.sent_ms > best->sent_ms) best = &slot;
+    }
+    if (best && sent_ms) *sent_ms = best->sent_ms;
+    return best;
+  };
   for (;;) {
     if (g_stop_requested) break;
     if (g_signal_drain) {
@@ -4305,12 +4361,23 @@ int main(int argc, char** argv) {
               }
             }
             if (broadcast && discovery && search_routing == SearchRouting::kShadow) {
-              if (inner_len >= kMinSearchInnerLen) {
-                g_search_broadcasts.fetch_add(1, std::memory_order_relaxed);
-                sender.last_search_ms = now;
-              } else {
-                g_port1001_non_search_broadcasts.fetch_add(1, std::memory_order_relaxed);
-              }
+              g_search_broadcasts.fetch_add(1, std::memory_order_relaxed);
+              g_port1001_len_buckets[Port1001LenBucket(inner_len)].fetch_add(
+                  1, std::memory_order_relaxed);
+              const bool sender_host = host_peers.count(sender.virtual_ip) != 0;
+              const size_t hosts = host_peers.size();
+              if (sender_host)
+                g_port1001_broadcasts_by_hosts.fetch_add(1, std::memory_order_relaxed);
+              const bool other_hosts = hosts > (sender_host ? 1u : 0u);
+              if (other_hosts)
+                g_search_broadcasts_with_host.fetch_add(1, std::memory_order_relaxed);
+              sender.last_search_ms = now;
+              auto& slot = sender.shadow_search[sender.shadow_search_next];
+              sender.shadow_search_next =
+                  static_cast<uint8_t>((sender.shadow_search_next + 1) % kShadowSearchSlots);
+              slot = Peer::ShadowSearchSlot{};
+              slot.sent_ms = now;
+              slot.eligible = other_hosts;
             }
             bool cls[kClassCount] = {true, broadcast && discovery,
                                      dstp && !discovery && !answered};
@@ -4471,18 +4538,44 @@ int main(int argc, char** argv) {
               send_to(out, out_len, dst.addr);
               ++dst.tx_pkts;
               dst.tx_bytes += inner_len;
+              if (search_routing == SearchRouting::kShadow) {
+                const bool sender_host = host_peers.count(sender.virtual_ip) != 0;
+                if (!sender_host && dst.last_search_ms > 0 &&
+                    now - dst.last_search_ms <= kSearchReplyWindowMs)
+                  g_non_host_unicasts_to_searcher.fetch_add(1, std::memory_order_relaxed);
+                if (rm->src_port == kDiscoveryPort) {
+                  Peer::ShadowSearchSlot* slot = find_recent_search(dst, now, nullptr);
+                  if (slot) {
+                    const int64_t delay = now - slot->sent_ms;
+                    if (delay < 500)
+                      g_search_reply_delay[0].fetch_add(1, std::memory_order_relaxed);
+                    else if (delay < kSearchReplyWindowMs)
+                      g_search_reply_delay[1].fetch_add(1, std::memory_order_relaxed);
+                    else
+                      g_search_reply_delay[2].fetch_add(1, std::memory_order_relaxed);
+                    if (delay <= kSearchReplyWindowMs) {
+                      if (sender_host) {
+                        g_search_replies_from_hosts.fetch_add(1, std::memory_order_relaxed);
+                        if (!slot->host_replied) {
+                          slot->host_replied = true;
+                          g_search_answered_by_host.fetch_add(1, std::memory_order_relaxed);
+                        }
+                      } else {
+                        g_search_replies_from_non_hosts.fetch_add(1, std::memory_order_relaxed);
+                        if (!slot->non_host_replied) {
+                          slot->non_host_replied = true;
+                          g_search_answered_by_non_host.fetch_add(1, std::memory_order_relaxed);
+                        }
+                      }
+                    }
+                  }
+                }
+              }
               if (rm->src_port == kDiscoveryPort) {
                 // A unicast to the discovery port is a host answering a LAN
                 // search: proof its session is live. It groups no one, but
                 // lets the pair reach each other's broadcasts for a while.
                 sender.lan_reply_ms = now;
-                if (search_routing == SearchRouting::kShadow && dst.last_search_ms > 0 &&
-                    now - dst.last_search_ms <= kSearchReplyWindowMs) {
-                  if (host_peers.count(sender.virtual_ip))
-                    g_search_replies_from_hosts.fetch_add(1, std::memory_order_relaxed);
-                  else
-                    g_search_replies_from_non_hosts.fetch_add(1, std::memory_order_relaxed);
-                }
                 const int64_t until = now + LanReachMs();
                 lan_reach[sender.virtual_ip][dst.virtual_ip] = until;
                 lan_reach[dst.virtual_ip][sender.virtual_ip] = until;
@@ -4541,25 +4634,26 @@ int main(int argc, char** argv) {
       recompute_rooms(now);
     }
 
-    // Shadow search-routing summary at a bounded rate, without addresses or
-    // gamertags (aggregate counts only).
-    if (now - last_shadow_log >= ShadowLogMs()) {
-      const uint64_t s = g_search_broadcasts.load(std::memory_order_relaxed);
-      const uint64_t ns = g_port1001_non_search_broadcasts.load(std::memory_order_relaxed);
-      const uint64_t hr = g_search_replies_from_hosts.load(std::memory_order_relaxed);
-      const uint64_t nr = g_search_replies_from_non_hosts.load(std::memory_order_relaxed);
-      if (s != logged_searches || ns != logged_non_search || hr != logged_host_replies ||
-          nr != logged_non_host_replies) {
-        last_shadow_log = now;
-        logged_searches = s;
-        logged_non_search = ns;
-        logged_host_replies = hr;
-        logged_non_host_replies = nr;
-        LogInfo("search routing shadow: searches=%llu non_search=%llu host_replies=%llu "
-                "non_host_replies=%llu\n",
-                static_cast<unsigned long long>(s), static_cast<unsigned long long>(ns),
-                static_cast<unsigned long long>(hr), static_cast<unsigned long long>(nr));
-      }
+    // Periodic cumulative shadow summary at a bounded rate (aggregate counts
+    // only, no addresses or gamertags), so a restart loses at most one period.
+    if (search_routing == SearchRouting::kShadow && now - last_shadow_log >= ShadowLogMs()) {
+      last_shadow_log = now;
+      const auto L = [](const std::atomic<uint64_t>& v) {
+        return static_cast<unsigned long long>(v.load(std::memory_order_relaxed));
+      };
+      LogInfo("search routing shadow: hosts=%zu searches=%llu with_host=%llu host_bcasts=%llu "
+              "len0=%llu len1_15=%llu len16_63=%llu len64_255=%llu len256_plus=%llu "
+              "answered_host=%llu answered_non_host=%llu host_replies=%llu "
+              "non_host_replies=%llu non_host_unicasts=%llu delay_lt500=%llu delay_lt2s=%llu "
+              "delay_le10s=%llu\n",
+              host_peers.size(), L(g_search_broadcasts), L(g_search_broadcasts_with_host),
+              L(g_port1001_broadcasts_by_hosts), L(g_port1001_len_buckets[0]),
+              L(g_port1001_len_buckets[1]), L(g_port1001_len_buckets[2]),
+              L(g_port1001_len_buckets[3]), L(g_port1001_len_buckets[4]),
+              L(g_search_answered_by_host), L(g_search_answered_by_non_host),
+              L(g_search_replies_from_hosts), L(g_search_replies_from_non_hosts),
+              L(g_non_host_unicasts_to_searcher), L(g_search_reply_delay[0]),
+              L(g_search_reply_delay[1]), L(g_search_reply_delay[2]));
     }
 
     // Move claims: ping the old address a few times, then decide. Any packet
