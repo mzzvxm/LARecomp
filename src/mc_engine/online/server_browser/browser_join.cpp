@@ -6,6 +6,7 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <thread>
 
 #include <rex/ppc/call.h>
 #include <rex/kernel/title_runtime.h>
@@ -19,6 +20,8 @@
 #include "join_server.h"
 #include "join_server_core.h"
 #include "larecomp_guest.h"
+#include "../online_preflight.h"
+#include "../relay_info.h"
 #include "mc_engine/input/synthetic_start.h"  // PressPadStart: the pause menu is opened the way a player does
 #include "mc_engine/keyboard_native.h"  // CurrentMovieName, MenuScreenUp: the UI's current movie and menu
 #include "mc_engine/menus/pause_menu.h"
@@ -332,6 +335,72 @@ void Finish(JoinPhase phase, const char* why, std::string text) {
     JoinServerNoteFinish(phase == JoinPhase::kFailed, why, text);
 }
 
+// A failed online switch re-queries the relay range off the guest thread; if
+// the relay now refuses this version, the failure becomes the version words.
+struct VersionRecheck {
+    std::mutex mutex;
+    bool active = false;
+    bool done = false;
+    uint64_t generation = 0;
+    int64_t deadline_ms = 0;
+    std::string original_reason;
+    std::string original_text;
+    std::string reason;
+    std::string text;
+};
+VersionRecheck& g_version_recheck = larecomp::Leak<VersionRecheck>();
+
+void BeginVersionRecheck(const std::string& host, uint16_t port, const char* why, const std::string& text) {
+    uint64_t gen = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_version_recheck.mutex);
+        g_version_recheck.active = true;
+        g_version_recheck.done = false;
+        gen = ++g_version_recheck.generation;
+        g_version_recheck.deadline_ms = NowMs() + 1500;
+        g_version_recheck.original_reason = why ? why : "";
+        g_version_recheck.original_text = text;
+        g_version_recheck.reason.clear();
+        g_version_recheck.text.clear();
+    }
+    std::thread([host, port, gen, why = std::string(why ? why : ""), text] {
+        std::string reason = why;
+        std::string message = text;
+        online_version::VersionFailureAfterJoin(
+            [&] { return relay_info::QueryRange(host, port, 400); }, &reason, &message);
+        std::lock_guard<std::mutex> lk(g_version_recheck.mutex);
+        if (!g_version_recheck.active || g_version_recheck.generation != gen) return;
+        g_version_recheck.done = true;
+        g_version_recheck.reason = reason;
+        g_version_recheck.text = message;
+    }).detach();
+}
+
+// Returns true while the recheck is pending or just finished with Finish().
+bool VersionRecheckTick() {
+    std::string reason, text;
+    bool finish = false;
+    {
+        std::lock_guard<std::mutex> lk(g_version_recheck.mutex);
+        if (!g_version_recheck.active) return false;
+        if (g_version_recheck.done) {
+            reason = g_version_recheck.reason;
+            text = g_version_recheck.text;
+            g_version_recheck.active = false;
+            finish = true;
+        } else if (NowMs() > g_version_recheck.deadline_ms) {
+            reason = g_version_recheck.original_reason;
+            text = g_version_recheck.original_text;
+            g_version_recheck.active = false;
+            finish = true;
+        } else {
+            return true;
+        }
+    }
+    if (finish) Finish(JoinPhase::kFailed, reason.c_str(), text);
+    return true;
+}
+
 std::string VipText(uint32_t vip) {
     return std::to_string(vip >> 24) + "." + std::to_string((vip >> 16) & 0xFF) + "." +
            std::to_string((vip >> 8) & 0xFF) + "." + std::to_string(vip & 0xFF);
@@ -502,6 +571,11 @@ void TickServerBrowserJoin() {
     const auto now = Clock::now();
 
     if (fresh) {
+        {
+            std::lock_guard<std::mutex> lk(g_version_recheck.mutex);
+            g_version_recheck.active = false;
+            ++g_version_recheck.generation;
+        }
         g_target_vip.store(0);
         g_start_step = 0;
         g_recover_pending = false;
@@ -546,18 +620,33 @@ void TickServerBrowserJoin() {
 
     switch (g_phase) {
     case JoinPhase::kGoingOnline:
+        if (VersionRecheckTick()) break;
         if (!g_relay_to.empty()) {
             if (SystemLinkRelayRequest(g_relay_to))
                 g_relay_to.clear();
-            else if (now > g_phase_deadline)
-                Finish(JoinPhase::kFailed, reason::kOnlineFailed, "Could not change servers");
+            else if (now > g_phase_deadline) {
+                std::string host;
+                uint16_t port = 0;
+                const joinserver::ParseResult parsed = joinserver::Parse(g_relay_to);
+                if (parsed.ok) {
+                    host = parsed.target.host;
+                    port = parsed.target.port;
+                } else {
+                    relay_info::ConfiguredServer(host, port);
+                }
+                BeginVersionRecheck(host, port, reason::kOnlineFailed, "Could not change servers");
+            }
         } else if (SystemLinkOnlinePending() == 0 && SystemLinkOnlineConnected()) {
             g_phase = JoinPhase::kStarting;
             g_start_step = 0;
             g_phase_deadline = now + kWorldWait;
             SetStatus(JoinPhase::kStarting, "Opening " + std::string(req.lan ? "SYSTEM LINK" : "XBOX LIVE") + "...");
         } else if (now > g_phase_deadline) {
-            Finish(JoinPhase::kFailed, reason::kOnlineFailed, "The server did not answer: online could not be switched on");
+            std::string host;
+            uint16_t port = 0;
+            relay_info::ConfiguredServer(host, port);
+            BeginVersionRecheck(host, port, reason::kOnlineFailed,
+                                "The server did not answer: online could not be switched on");
         }
         break;
 

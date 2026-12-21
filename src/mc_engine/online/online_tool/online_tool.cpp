@@ -15,7 +15,6 @@
 #define LARECOMP_BUILD_ID "unknown build"
 #endif
 #include "../leaderboards/lb_protocol.h"
-#include "../online_platform.h"
 #include "../protocol/identity_protocol.h"
 #include "../rate_my_ride/rmr_net.h"
 #include "../rate_my_ride/rmr_protocol.h"
@@ -271,9 +270,7 @@ std::string RenderProtocol(bool pretty) {
     j.Field("tool", kToolName);
     j.Field("version", kToolVersion);
     // What the game built with this tool supports, for features that do not have a command of their own.
-    j.Key("features").BeginArray();
-    if (larecomp::kOnlineAvailable) j.String("join_server");
-    j.EndArray();
+    j.Key("features").BeginArray().String("join_server").EndArray();
     j.Key("commands").BeginArray().String("servers").String("rmr").String("lb").String("tournament").String("identity").EndArray();
     // The words after a command, and which of them change the player's data on a server (they need --confirm).
     j.Key("subcommands").BeginObject();
@@ -296,11 +293,14 @@ std::string RenderProtocol(bool pretty) {
         j.Field("info_query", 20).Field("info", 21).Field("icon_query", 22).Field("icon_chunk", 23);
         j.Field("details_query", int(br::kDetailsQuery)).Field("details", int(br::kDetails));
         j.Field("rooms_query", int(br::kRoomsQuery)).Field("rooms", int(br::kRooms));
+        j.Field("online_version_query", int(br::kOnlineVersionQuery))
+            .Field("online_version", int(br::kOnlineVersion));
         j.Field("target_hint", int(br::kTargetHint)).Field("announce", int(br::kAnnounce));
         j.EndObject();
         j.Key("bytes").BeginObject();
         j.Field("header", int(sizeof(br::Header))).Field("details", int(sizeof(br::DetailsMsg)));
         j.Field("rooms", int(sizeof(br::RoomsMsg))).Field("room", int(sizeof(br::Room)));
+        j.Field("online_version", int(sizeof(br::OnlineVersionMsg)));
         j.Field("target_hint", int(sizeof(br::TargetHintMsg))).Field("announce", int(sizeof(br::AnnounceMsg)));
         j.Field("info", int(relay_info::kInfoMsgBytes)).Field("icon_chunk", int(relay_info::kIconChunkMsgBytes));
         j.EndObject();
@@ -444,6 +444,27 @@ std::string RenderServers(const ServersReport& r, bool pretty) {
         j.Field("current", s.current);
         j.Field("answered", s.answered);
         j.Field("legacy", s.legacy);
+        auto fit_name = [](online_version::Fit f) {
+            switch (f) {
+                case online_version::Fit::kTooOld: return "too_old";
+                case online_version::Fit::kFits: return "fits";
+                case online_version::Fit::kTooNew: return "too_new";
+                case online_version::Fit::kUnknown: break;
+            }
+            return "unknown";
+        };
+        j.Key("online_version").BeginObject();
+        j.Field("game", online_version::kGame);
+        j.Key("min");
+        if (s.online_range.known) j.Uint(s.online_range.min); else j.Null();
+        j.Key("max");
+        if (s.online_range.known) j.Uint(s.online_range.max); else j.Null();
+        j.Field("fit", fit_name(s.online_fit));
+        j.Field("compatible", online_version::IsCompatible(s.online_fit));
+        j.Field("label", online_version::Label(s.online_fit));
+        j.Field("too_old_message", online_version::kTooOldText);
+        j.Field("too_new_message", online_version::kTooNewText);
+        j.EndObject();
         j.Key("ping_ms");
         if (s.answered && s.ping_ms >= 0) j.Int(s.ping_ms); else j.Null();
         j.Field("name", s.name);

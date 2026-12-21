@@ -18,7 +18,6 @@
 #include "../rate_my_ride/rmr_net.h"
 #include "../rate_my_ride/execute_rule.h"
 #include "../online_enabled.h"
-#include "../online_platform.h"
 
 namespace lb::client {
 
