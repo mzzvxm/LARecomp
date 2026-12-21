@@ -101,9 +101,12 @@ class Store {
                         const std::map<uint32_t, View>& views,
                         const std::map<std::string, std::string>& legacy_meta,
                         std::string* error);
-  bool ImportLegacy(const std::filesystem::path& source,
-                    const std::map<std::string, std::string>& legacy_meta,
-                    std::string* error);
+  bool ParseLegacyFile(const std::filesystem::path& source,
+                       std::map<uint32_t, View>& out,
+                       std::vector<uint8_t>& bytes,
+                       bool* trimmed,
+                       std::string* error) const;
+  bool BackupOversizedLegacy(const std::vector<uint8_t>& bytes, std::string* error) const;
   bool CheckLegacyUnchanged(std::string* error);
   bool SaveWriteSqlite(uint32_t view, uint64_t owner, const Entry& e, std::string* error);
   bool DropSqliteBefore(uint32_t view, int64_t before, size_t* dropped, std::string* error);
