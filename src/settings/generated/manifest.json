@@ -9640,6 +9640,7 @@
   "category": "MCLA/Garage",
   "help": "\"Raise the front/rear BUMPER vinyl caps from 16 to 31 layers each \"\n    \"(64/64/64/31/31). Top and side caps stay at 64 because MCLA's vinyl \"\n    \"composite pipeline hard-caps a single surface at 64 layers (fixed-64 \"\n    \"work-area buffers; >64 overflows and crashes). Bumpers stay <=64 and keep \"\n    \"their 5-bit save field, so existing garage/online cars are 100% compatible.\"",
   "traits": [
+   "rex::kDebugOnly",
    "rex::kRequiresRestart"
   ],
   "comments": [],

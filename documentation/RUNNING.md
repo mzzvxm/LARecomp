@@ -59,7 +59,7 @@ Press Start or Escape and open the **SETTINGS** tab. Buttons, and what each hold
 | GAMEPLAY | **CAMERA**: CHASE CAMERA (smoothing factor, camera shake), FOV, REAR VIEW (mirror, position, frame, cars in the mirror), LOOK AROUND (free look). **TIME OF DAY**: real clock, hold time, time, day speed, weather. **CARBON FIBER**: per-car carbon part toggles. **DIFFICULTY**: AI difficulty and the rubberband scales. **MAP MOUSE**: mouse on the full map, scroll-wheel zoom, hide the pointer, cursor magnet |
 | CONTROLLER | Vibration, DualSense and Xbox trigger effects (DualSense throttle and brake strength included), stick dead zones, button layout |
 | INTERFACE | **UI**: menu colors, speed units, HUD width. **LANGUAGES** |
-| EXTRAS | Cutscenes, texture mods (NATIVE only), extra vinyl layers, no 8 player limits, start garage |
+| EXTRAS | Cutscenes, texture mods (NATIVE only), extra vinyl layers (only when already enabled), no 8 player limits, start garage |
 | QUIT | Quit or restart |
 
 Not in these menus: GRAPHICS API (the launcher's Graphics API row sets it; `--graphics_backend=auto|d3d12|vulkan` works on the command line), the renderer, and the developer switches (below).

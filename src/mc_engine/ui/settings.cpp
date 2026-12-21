@@ -98,7 +98,7 @@ bool IsRetiredMnk(const larecomp::cvar::FlagEntry& entry) {
 // (F4) is a function-key menu, not the pause menu, and only the pause menu is cleaned up. The
 // SDK's settings_hide_inactive_backend_cvars decides the backend part of this.
 bool ShouldShow(const larecomp::cvar::FlagEntry& entry) {
-  if (entry.name == "play_without_mods") return false;
+  if (entry.name == "play_without_mods" || entry.name == "extra_vinyl_layers") return false;
   if (IsRetiredMnk(entry)) return false;
   if (larecomp::cvar::GetFlagByName("settings_hide_inactive_backend_cvars") == "false") {
     return true;
