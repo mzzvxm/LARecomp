@@ -56,6 +56,8 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 
@@ -64,6 +66,7 @@
 #include "../leaderboards/lb_store.h"
 #include "../log_address.h"
 #include "../relay_server/relay_admin_key.h"
+#include "../server_abuse/server_abuse.h"
 #include "../server_status.h"
 #include "../server_version.h"
 #include "rmr_net.h"
@@ -114,6 +117,30 @@ bool ParseU64(const char* text, uint64_t* out) {
   if (errno != 0 || !end || *end != '\0' || end == text) return false;
   if (out) *out = static_cast<uint64_t>(value);
   return true;
+}
+
+bool ParseNonNegDouble(const char* text, double* out) {
+  if (!text || !*text || text[0] == '-' || text[0] == '+') return false;
+  char* end = nullptr;
+  errno = 0;
+  const double value = std::strtod(text, &end);
+  if (errno != 0 || !end || *end != '\0' || end == text || !(value >= 0.0) ||
+      value > 1.0e9)
+    return false;
+  if (out) *out = value;
+  return true;
+}
+
+bool BucketClassByName(const std::string& name, larecomp::online::abuse::BucketClass* out) {
+  namespace ab = larecomp::online::abuse;
+  for (size_t i = 0; i < static_cast<size_t>(ab::BucketClass::kCount); ++i) {
+    const auto cls = static_cast<ab::BucketClass>(i);
+    if (name == ab::BucketClassName(cls)) {
+      if (out) *out = cls;
+      return true;
+    }
+  }
+  return false;
 }
 
 std::string QueryParam(const std::string& query, const std::string& name) {
@@ -177,6 +204,68 @@ std::string PercentText(uint64_t value, uint64_t cap) {
   return std::to_string((value * 100 + cap / 2) / cap);
 }
 
+larecomp::online::abuse::LimiterOptions DefaultRmrAbuseOptions() {
+  namespace ab = larecomp::online::abuse;
+  ab::LimiterOptions options;
+  options.max_buckets = 8192;
+  options.bucket_idle_ms = 600'000;
+  options.scope_scale[static_cast<size_t>(ab::BucketScope::kAddress)] = 1.0;
+  options.scope_scale[static_cast<size_t>(ab::BucketScope::kNetwork)] = 8.0;
+  options.scope_scale[static_cast<size_t>(ab::BucketScope::kOwner)] = 1.0;
+  options.scope_scale[static_cast<size_t>(ab::BucketScope::kKey)] = 1.0;
+  options.scope_scale[static_cast<size_t>(ab::BucketScope::kGlobal)] = 1.0;
+  options.policies[static_cast<size_t>(ab::BucketClass::kRead)] = {20.0, 40.0, true, 0.5, 0.25};
+  options.policies[static_cast<size_t>(ab::BucketClass::kWrite)] = {5.0, 10.0, true, 0.5, 0.25};
+  options.policies[static_cast<size_t>(ab::BucketClass::kUpload)] = {2.0, 4.0, true, 0.5, 0.25};
+  options.policies[static_cast<size_t>(ab::BucketClass::kDownload)] = {10.0, 20.0, true, 0.5, 0.25};
+  options.policies[static_cast<size_t>(ab::BucketClass::kRate)] = {10.0, 20.0, true, 0.5, 0.25};
+  options.policies[static_cast<size_t>(ab::BucketClass::kControl)] = {5.0, 10.0, true, 0.5, 0.25};
+  return options;
+}
+
+struct AbuseRuntime {
+  larecomp::online::abuse::Limiter limiter;
+  larecomp::online::abuse::BanListReloader bans;
+  larecomp::online::abuse::RateLimitedLog log;
+  larecomp::online::abuse::Counters counters;
+
+  AbuseRuntime(larecomp::online::abuse::LimiterOptions options = DefaultRmrAbuseOptions(),
+               std::filesystem::path bans_path = {},
+               larecomp::online::abuse::Clock limiter_clock = {},
+               larecomp::online::abuse::Clock bans_clock = {},
+               larecomp::online::abuse::BanFileReader ban_reader = {},
+               std::function<void(const std::string&)> ban_logger = {})
+      : limiter(std::move(options), limiter_clock),
+        bans(std::move(bans_path),
+             bans_clock ? std::move(bans_clock) : larecomp::online::abuse::UnixClock(), {},
+             std::move(ban_reader), std::move(ban_logger)),
+        log(1024, 5000, limiter_clock) {}
+};
+
+larecomp::online::abuse::BucketClass RmrClassForOp(rmr::Op op) {
+  namespace ab = larecomp::online::abuse;
+  ab::BucketClass cls = ab::BucketClass::kRead;
+  switch (op) {
+    case rmr::Op::kUpload:
+    case rmr::Op::kOverwrite:
+      cls = ab::BucketClass::kUpload;
+      break;
+    case rmr::Op::kUserData:
+      cls = ab::BucketClass::kWrite;
+      break;
+    case rmr::Op::kRate:
+      cls = ab::BucketClass::kRate;
+      break;
+    case rmr::Op::kDownload:
+      cls = ab::BucketClass::kDownload;
+      break;
+    default:
+      cls = ab::BucketClass::kRead;
+      break;
+  }
+  return cls;
+}
+
 void Log(const std::string& msg) {
   static std::mutex mutex;
   std::lock_guard<std::mutex> lock(mutex);
@@ -206,13 +295,14 @@ std::filesystem::path ExeDir(const char* argv0) {
 
 void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& resp,
                    rmr::Store& store, lb::Store& boards, bool log_full_addresses,
-                   int64_t started, const std::string& admin_key) {
+                   int64_t started, const std::string& admin_key, AbuseRuntime& abuse) {
   std::string path = req.path;
   std::string query;
   if (const size_t q = path.find('?'); q != std::string::npos) {
     query = path.substr(q + 1);
     path.resize(q);
   }
+  abuse.bans.MaybeReload();
   if (path == "/admin/v1") {
     auto plain = [&](int status, const std::string& text) {
       resp.status = status;
@@ -323,13 +413,53 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
         ",\"lb_views_percent\":" + PercentText(lusage.views, lusage.max_views) +
         ",\"lb_rows_percent\":" + PercentText(lusage.rows, lusage.max_rows) +
         ",\"lb_bytes_percent\":" + PercentText(lusage.bytes, lusage.max_bytes) +
-        ",\"lb_quota_alert\":" + (lusage.quota_alert ? "true" : "false") + "}\n";
+        ",\"lb_quota_alert\":" + (lusage.quota_alert ? "true" : "false") +
+        ",\"abuse\":{\"limiter\":" + abuse.limiter.StatusJson() +
+        ",\"bans\":" + abuse.bans.StatusJson() +
+        ",\"counters\":" + abuse.counters.Json() + "}}\n";
     resp.body.assign(json.begin(), json.end());
     return;
   }
   const std::string peer = larecomp::online::PeerAddressKey(req.peer);
+  namespace ab = larecomp::online::abuse;
+  const std::shared_ptr<const ab::BanSnapshot> snapshot = abuse.bans.snapshot();
+  const int64_t now_unix = abuse.bans.NowUnixSeconds();
+  uint32_t peer_ip = 0;
+  const bool has_ip = ab::ParseIpv4Host(peer, &peer_ip);
+  auto banned_address = [&] { return has_ip && snapshot->IsBannedAddress(peer_ip, now_unix); };
+  auto refusal_log = [&](const std::string& action, const ab::BucketClass cls) {
+    const std::string cls_name = ab::BucketClassName(cls);
+    if (abuse.log.Allow(action + ":" + cls_name)) {
+      Log(ab::SummaryLine(action, "rmr", cls_name, req.peer, 1));
+    }
+  };
+  auto send_lb_error = [&](uint32_t err) {
+    lb::Response out;
+    out.err = err;
+    resp.status = 200;
+    resp.content_type = "application/octet-stream";
+    resp.body = lb::EncodeResponse(out);
+  };
+  auto send_rmr_error = [&](uint32_t err) {
+    rmr::Response out;
+    out.err = err;
+    resp.status = 200;
+    resp.content_type = "application/octet-stream";
+    resp.body = rmr::EncodeResponse(out);
+  };
+  auto plain_forbidden = [&] {
+    resp.status = 403;
+    resp.content_type = "text/plain; charset=utf-8";
+    const std::string text = "forbidden\n";
+    resp.body.assign(text.begin(), text.end());
+  };
   if (path == lb::kHttpPath) {
     if (req.method == "GET") {
+      if (banned_address()) {
+        abuse.counters.Add("banned_address");
+        plain_forbidden();
+        return;
+      }
       const std::string text = "Leaderboards: " + boards.Summary() + "\n";
       resp.content_type = "text/plain; charset=utf-8";
       resp.body.assign(text.begin(), text.end());
@@ -337,6 +467,54 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
     }
     if (req.method != "POST") {
       resp.status = 405;
+      return;
+    }
+    if (banned_address()) {
+      abuse.counters.Add("banned_address");
+      refusal_log("ban", ab::BucketClass::kControl);
+      send_lb_error(lb::kNotAllowed);
+      return;
+    }
+    lb::Request lreq;
+    const bool decoded = lb::DecodeRequest(req.body, lreq);
+    uint64_t owner = 0;
+    std::string key;
+    if (decoded) {
+      owner = rmr::OwnerKeyFromToken(lreq.token);
+      key = rmr::TokenKeyHex(lreq.token);
+      if (snapshot->IsBannedOwner(owner, now_unix)) {
+        abuse.counters.Add("banned_owner");
+        refusal_log("ban", ab::BucketClass::kControl);
+        send_lb_error(lb::kNotAllowed);
+        return;
+      }
+      if (snapshot->IsBannedKey(key, now_unix)) {
+        abuse.counters.Add("banned_key");
+        refusal_log("ban", ab::BucketClass::kControl);
+        send_lb_error(lb::kNotAllowed);
+        return;
+      }
+    }
+    const ab::BucketClass cls = decoded
+        ? (lreq.op == lb::Op::kWrite ? ab::BucketClass::kWrite : ab::BucketClass::kRead)
+        : ab::BucketClass::kControl;
+    ab::ConsumeResult rate;
+    if (decoded) {
+      rate = has_ip
+          ? abuse.limiter.Consume({{ab::BucketScope::kAddress, ab::Ipv4AddressKey(peer_ip)},
+                                   {ab::BucketScope::kNetwork, ab::Ipv4Net24Key(peer_ip)},
+                                   {ab::BucketScope::kOwner, owner}}, cls)
+          : abuse.limiter.Consume({{ab::BucketScope::kOwner, owner}}, cls);
+    } else if (has_ip) {
+      rate = abuse.limiter.Consume({{ab::BucketScope::kAddress, ab::Ipv4AddressKey(peer_ip)},
+                                    {ab::BucketScope::kNetwork, ab::Ipv4Net24Key(peer_ip)}},
+                                   ab::BucketClass::kControl);
+    }
+    if (!rate.allowed) {
+      abuse.counters.Add("rate_refused");
+      abuse.counters.Add(std::string("rate_refused_") + ab::BucketClassName(cls));
+      refusal_log("rate", cls);
+      send_lb_error(lb::kNotAllowed);
       return;
     }
     std::string line;
@@ -349,6 +527,11 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
     return;
   }
   if (req.method == "GET") {
+    if (banned_address()) {
+      abuse.counters.Add("banned_address");
+      plain_forbidden();
+      return;
+    }
     const std::string text = "Rate My Ride server: " + store.Summary() + "\n";
     resp.content_type = "text/plain; charset=utf-8";
     resp.body.assign(text.begin(), text.end());
@@ -356,6 +539,52 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
   }
   if (req.method != "POST") {
     resp.status = 405;
+    return;
+  }
+  if (banned_address()) {
+    abuse.counters.Add("banned_address");
+    refusal_log("ban", ab::BucketClass::kControl);
+    send_rmr_error(rmr::kNotAllowed);
+    return;
+  }
+  rmr::Request rreq;
+  const bool decoded = rmr::DecodeRequest(req.body, rreq);
+  uint64_t owner = 0;
+  std::string key;
+  if (decoded) {
+    owner = rmr::OwnerKeyFromToken(rreq.token);
+    key = rmr::TokenKeyHex(rreq.token);
+    if (snapshot->IsBannedOwner(owner, now_unix)) {
+      abuse.counters.Add("banned_owner");
+      refusal_log("ban", ab::BucketClass::kControl);
+      send_rmr_error(rmr::kNotAllowed);
+      return;
+    }
+    if (snapshot->IsBannedKey(key, now_unix)) {
+      abuse.counters.Add("banned_key");
+      refusal_log("ban", ab::BucketClass::kControl);
+      send_rmr_error(rmr::kNotAllowed);
+      return;
+    }
+  }
+  const ab::BucketClass cls = decoded ? RmrClassForOp(rreq.op) : ab::BucketClass::kControl;
+  ab::ConsumeResult rate;
+  if (decoded) {
+    rate = has_ip
+        ? abuse.limiter.Consume({{ab::BucketScope::kAddress, ab::Ipv4AddressKey(peer_ip)},
+                                 {ab::BucketScope::kNetwork, ab::Ipv4Net24Key(peer_ip)},
+                                 {ab::BucketScope::kOwner, owner}}, cls)
+        : abuse.limiter.Consume({{ab::BucketScope::kOwner, owner}}, cls);
+  } else if (has_ip) {
+    rate = abuse.limiter.Consume({{ab::BucketScope::kAddress, ab::Ipv4AddressKey(peer_ip)},
+                                  {ab::BucketScope::kNetwork, ab::Ipv4Net24Key(peer_ip)}},
+                                 ab::BucketClass::kControl);
+  }
+  if (!rate.allowed) {
+    abuse.counters.Add("rate_refused");
+    abuse.counters.Add(std::string("rate_refused_") + ab::BucketClassName(cls));
+    refusal_log("rate", cls);
+    send_rmr_error(rmr::kNotAllowed);
     return;
   }
   std::string line;
@@ -373,6 +602,8 @@ int main(int argc, char** argv) {
   size_t http_body_budget = rmr::net::kServerBodyBudgetBytes;
   rmr::Store::Limits rmr_limits;
   lb::Store::Limits lb_limits;
+  larecomp::online::abuse::LimiterOptions limiter_options = DefaultRmrAbuseOptions();
+  std::string bans_file;
   std::filesystem::path data = ExeDir(argv[0]) / "rmr_data";
   std::filesystem::path admin_key_path;
 
@@ -485,6 +716,40 @@ int main(int argc, char** argv) {
         return 2;
       }
       admin_key_path = v;
+    } else if (const char* v = flag_value("--bans-file")) {
+      if (!v || !*v) {
+        std::fprintf(stderr, "invalid --bans-file\n");
+        return 2;
+      }
+      bans_file = v;
+    } else if (arg.rfind("--rate-", 0) == 0) {
+      std::string spec = arg.substr(7);
+      std::string value;
+      const size_t eq = spec.find('=');
+      if (eq != std::string::npos) {
+        value = spec.substr(eq + 1);
+        spec.resize(eq);
+      } else if (i + 1 < argc) {
+        value = argv[++i];
+      }
+      bool per_sec = false, burst = false;
+      if (spec.size() > 8 && spec.compare(spec.size() - 8, 8, "-per-sec") == 0) {
+        spec.resize(spec.size() - 8);
+        per_sec = true;
+      } else if (spec.size() > 6 && spec.compare(spec.size() - 6, 6, "-burst") == 0) {
+        spec.resize(spec.size() - 6);
+        burst = true;
+      }
+      larecomp::online::abuse::BucketClass cls = larecomp::online::abuse::BucketClass::kRead;
+      double number = 0.0;
+      if ((!per_sec && !burst) || !BucketClassByName(spec, &cls) ||
+          !ParseNonNegDouble(value.c_str(), &number)) {
+        std::fprintf(stderr, "invalid %s\n", arg.c_str());
+        return 2;
+      }
+      auto& policy = limiter_options.policies[static_cast<size_t>(cls)];
+      if (per_sec) policy.rate_per_sec = number;
+      else policy.burst = number;
     } else if (arg == "--help" || arg == "-h") {
       std::printf("usage: %s [--port %u] [--bind <ip>] [--data-dir <dir>] [--http-per-ip 4] [--http-body-budget 67108864]\n"
                   "  [--max-rides 10000] [--max-ride-bytes 2147483648]\n"
@@ -492,6 +757,8 @@ int main(int argc, char** argv) {
                   "  [--ratings-per-address-per-day 500]\n"
                   "  [--quota-alert-percent 85] [--max-lb-views 1024] [--max-lb-rows 200000] [--max-lb-bytes 67108864]\n"
                   "  [--new-lb-rows-per-address-per-day 500] [--admin-key-file <path>]\n"
+                  "  [--bans-file <path>] [--rate-<read|write|upload|download|rate|control>-per-sec <n>]\n"
+                  "  [--rate-<class>-burst <n>]\n"
                   "  [--log-full-addresses]\n", argv[0], rmr::kDefaultPort);
       std::printf("--data <dir> is accepted as an alias of --data-dir.\n");
       std::printf("Client addresses are masked by default; --log-full-addresses enables full logging.\n");
@@ -537,9 +804,15 @@ int main(int argc, char** argv) {
                  admin_key_path.string().c_str());
     return 1;
   }
+  AbuseRuntime abuse(limiter_options, bans_file, {}, {}, {},
+                     [](const std::string& line) { Log(line); });
+  abuse.bans.ReloadNow();
+  store.AttachRideBanCheck([&abuse](uint32_t id) {
+    return abuse.bans.snapshot()->IsBannedRide(id, abuse.bans.NowUnixSeconds());
+  });
   const int64_t started = static_cast<int64_t>(std::time(nullptr));
   auto handler = [&](const rmr::net::HttpRequest& req, rmr::net::HttpResponse& resp) {
-    HandleRmrHttp(req, resp, store, boards, log_full_addresses, started, admin_key);
+    HandleRmrHttp(req, resp, store, boards, log_full_addresses, started, admin_key, abuse);
   };
 
   larecomp::online::ActivatedSocket activated = larecomp::online::kNoActivatedSocket;

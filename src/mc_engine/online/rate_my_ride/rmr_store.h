@@ -46,6 +46,12 @@ class SqliteDb;
 
 namespace rmr {
 
+#ifdef LARECOMP_RMR_SQLITE
+// Lowercase hex BLAKE2b-256 of the 16-byte player token: the stable
+// opaque key used by canonical "key" bans without storing the token.
+std::string TokenKeyHex(const Token& token);
+#endif
+
 #ifdef LARECOMP_SQLITE_TEST
 // Test-only: when non-empty, Upload writes this marker after the ride files
 // are on disk and pauses before the database commit.
@@ -117,6 +123,10 @@ class Store {
   bool AdminRestoreRide(uint32_t id, std::string* log = nullptr);
   bool AdminClearPin(uint64_t owner, std::string* log = nullptr);
 
+  // Server abuse hook: a banned ride is hidden from reads/downloads and
+  // refuses rating, user-data and overwrite writes; admin delete still works.
+  void AttachRideBanCheck(std::function<bool(uint32_t)> check);
+
   size_t record_count();
   std::string Summary();
   bool SaveNow();
@@ -127,6 +137,7 @@ class Store {
 
   Record* FindById(uint32_t id);
   Record* FindByOwner(uint64_t owner);
+  bool RideBannedLocked(uint32_t id) const;
   std::vector<const Record*> Ranked(uint32_t min_ratings) const;
   void FillRanks(std::vector<Record>& out, uint32_t min_ratings) const;
   void Recount(Record& r);
@@ -220,6 +231,7 @@ class Store {
   std::function<int64_t()> clock_;
   bool quota_alert_latched_ = false;
   int64_t last_prune_day_ = -1;
+  std::function<bool(uint32_t)> ride_banned_;
   std::mt19937_64 rng_;
   tournament::Awards awards_;
   larecomp::online::SqliteDb* db_ = nullptr;

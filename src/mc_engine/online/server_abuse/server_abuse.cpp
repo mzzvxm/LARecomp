@@ -940,6 +940,11 @@ namespace {
 
 BanReadResult ReadBanFileDefault(const std::filesystem::path& path, size_t max_bytes) {
   BanReadResult out;
+  if (path.empty()) {
+    out.ok = true;
+    out.missing = true;
+    return out;
+  }
   std::error_code ec;
   const auto status = std::filesystem::symlink_status(path, ec);
   if (ec) {
@@ -1029,17 +1034,19 @@ BanReloadResult BanListReloader::ReloadLocked(int64_t now_ms) {
   if (changed) {
     last_content_ = content;
     snapshot_ = std::make_shared<const BanSnapshot>(std::move(parsed.entries));
-    LogLocked("bans: loaded " + std::to_string(snapshot_->size()) + " active or expired " +
-              "entr" + (snapshot_->size() == 1 ? "y" : "ies") + " from " + path_.string());
+    if (!path_.empty()) {
+      LogLocked("bans: loaded " + std::to_string(snapshot_->size()) + " active or expired " +
+                "entr" + (snapshot_->size() == 1 ? "y" : "ies") + " from " + path_.string());
+    }
   }
-  if (parsed.ignored_lines > 0) {
+  if (parsed.ignored_lines > 0 && !path_.empty()) {
     const std::string warning = "bans: " + std::to_string(parsed.ignored_lines) +
                                 " malformed line(s) ignored in " + path_.string();
     if (last_warning_logged_ != warning) {
       LogLocked(warning);
       last_warning_logged_ = warning;
     }
-  } else {
+  } else if (!path_.empty()) {
     last_warning_logged_.clear();
   }
   return changed ? BanReloadResult::kLoaded : BanReloadResult::kUnchanged;
