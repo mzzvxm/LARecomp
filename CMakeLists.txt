@@ -2420,6 +2420,29 @@ else()
     endif()
 
     add_dependencies(larecomp_relay_handover_test larecomp_relay_server)
+    # Load tool for the relay capacity runs: never shipped, and built with
+    # only the wire protocol header and system sockets so it also builds
+    # without the game tree. The unit checks need no relay.
+    add_executable(larecomp_relay_load_tool EXCLUDE_FROM_ALL
+        src/mc_engine/online/relay_server/relay_load_tool.cpp
+        src/mc_engine/online/relay_server/relay_load_core.h
+    )
+    add_executable(larecomp_relay_load_core_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/relay_server/relay_load_core_test.cpp
+        src/mc_engine/online/relay_server/relay_load_core.h
+    )
+    add_executable(larecomp_relay_load_relay_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/relay_server/relay_load_relay_test.cpp
+    )
+    if(WIN32)
+        target_link_libraries(larecomp_relay_load_tool PRIVATE ws2_32)
+        target_link_libraries(larecomp_relay_load_relay_test PRIVATE ws2_32)
+    elseif(Threads_FOUND)
+        target_link_libraries(larecomp_relay_load_tool PRIVATE Threads::Threads)
+        target_link_libraries(larecomp_relay_load_core_test PRIVATE Threads::Threads)
+        target_link_libraries(larecomp_relay_load_relay_test PRIVATE Threads::Threads)
+    endif()
+    add_dependencies(larecomp_relay_load_relay_test larecomp_relay_server larecomp_relay_load_tool)
     add_executable(larecomp_online_server_compat_test EXCLUDE_FROM_ALL
         src/mc_engine/online/online_server_compat_test.cpp
         src/mc_engine/online/master_server/identity_registry.cpp
@@ -2443,10 +2466,15 @@ else()
     # The online relay (UDP 31000) anyone can host, and the master server
     # (UDP+TCP 31003) that lists those relays in the in-game server browser.
     # Standalone, no SDK.
+    option(LARECOMP_RELAY_LOAD_BUILD
+        "Build larecomp_relay_server with the test-only /status counters used by the relay load tool" OFF)
     add_executable(larecomp_relay_server
         src/mc_engine/online/relay_server/relay_server.cpp
         thirdparty/monocypher/monocypher.c
     )
+    if(LARECOMP_RELAY_LOAD_BUILD)
+        target_compile_definitions(larecomp_relay_server PRIVATE LARECOMP_RELAY_TESTING)
+    endif()
     add_executable(larecomp_master_server
         src/mc_engine/online/master_server/master_server_main.cpp
         src/mc_engine/online/master_server/identity_registry.cpp
