@@ -136,7 +136,7 @@ void TestGuardOutlivesTheSetting() {
 }
 
 // A write made inside a change function stores at once and its call comes after the function returns (the SDK's rule), here for the
-// button pattern LARecomp uses ("export_vinyl" flips itself back).
+// button pattern LARecomp uses ("dump_vinyl_shapes" flips itself back).
 void TestWriteInsideTheFunction() {
   Owner owner;
   rex::SettingBase& base = owner.cap;
