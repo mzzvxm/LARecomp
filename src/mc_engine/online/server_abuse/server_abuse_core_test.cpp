@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <future>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -576,10 +577,21 @@ void TestBanListAndReloader() {
   BanListReloader* reloader_ptr = nullptr;
   std::atomic<bool> reader_called_snapshot{false};
   std::atomic<int> logger_snapshot_size{0};
+  bool reader_nonblocking = false;
+  bool logger_nonblocking = false;
+  std::vector<std::future<void>> pending_snapshots;
   BanFileReader open_reader = [&](const fs::path& path) {
     if (reloader_ptr) {
-      reloader_ptr->snapshot();
-      reader_called_snapshot.store(true);
+      auto probe = std::async(std::launch::async,
+                              [&] { reloader_ptr->snapshot(); });
+      if (probe.wait_for(std::chrono::milliseconds(1000)) ==
+          std::future_status::ready) {
+        probe.get();
+        reader_called_snapshot.store(true);
+        reader_nonblocking = true;
+      } else {
+        pending_snapshots.push_back(std::move(probe));
+      }
     }
     BanReadResult r;
     std::ifstream in(path, std::ios::binary);
@@ -591,12 +603,25 @@ void TestBanListAndReloader() {
   BanListReloader unlocked(
       open_bans, [&] { return file_now; }, ropts, open_reader,
       [&](const std::string&) {
-        if (reloader_ptr)
-          logger_snapshot_size.store(static_cast<int>(reloader_ptr->snapshot()->size()));
+        if (reloader_ptr) {
+          auto probe = std::async(std::launch::async, [&] {
+            logger_snapshot_size.store(
+                static_cast<int>(reloader_ptr->snapshot()->size()));
+          });
+          if (probe.wait_for(std::chrono::milliseconds(1000)) ==
+              std::future_status::ready) {
+            probe.get();
+            logger_nonblocking = true;
+          } else {
+            pending_snapshots.push_back(std::move(probe));
+          }
+        }
       });
   reloader_ptr = &unlocked;
-  Check(unlocked.ReloadNow() == BanReloadResult::kLoaded && reader_called_snapshot.load() &&
-            logger_snapshot_size.load() == 1,
+  const bool unlocked_loaded = unlocked.ReloadNow() == BanReloadResult::kLoaded;
+  for (auto& pending : pending_snapshots) pending.wait();
+  Check(unlocked_loaded && reader_called_snapshot.load() && reader_nonblocking &&
+            logger_nonblocking && logger_snapshot_size.load() == 1,
         "ban reload reads and logs outside the reloader mutex");
   fs::remove_all(open_dir, ec);
   fs::remove_all(dir, ec);
