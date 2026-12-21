@@ -226,13 +226,15 @@ def main():
         *server_compilers)
     run(cmake, "--build", servers, "--parallel", jobs)
     report = work / "servers.xml"
-    try:
-        run(cmake.with_name("ctest"), "--test-dir", servers, "--no-tests=error",
-            "--output-on-failure", "--output-junit", report)
-    finally:
-        if report.exists():
-            suite = ET.parse(report).getroot()
-            summary(f"Server tests — {suite.get('tests')} total, {suite.get('failures')} failed")
+    # A server failure still leaves the independent host tests useful.
+    server_result = subprocess.run(
+        [cmake.with_name("ctest"), "--test-dir", servers, "--no-tests=error",
+         "--output-on-failure", "--output-junit", report], cwd=ROOT, env=env, check=False)
+    if report.exists():
+        suite = ET.parse(report).getroot()
+        summary(f"Server tests — {suite.get('tests')} total, {suite.get('failures')} failed")
+    if server_result.returncode:
+        print(f"::error::Server tests failed (CTest exit {server_result.returncode})")
 
     build = work / "host"
     query = build / ".cmake/api/v1/query/codemodel-v2"
@@ -251,6 +253,7 @@ def main():
         # Tests in subdirectories also load DLLs built in the top-level folder.
         env["PATH"] = str(build) + os.pathsep + env["PATH"]
     run_tests(tests, work, env)
+    server_result.check_returncode()
 
 
 if __name__ == "__main__":
