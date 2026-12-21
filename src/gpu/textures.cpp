@@ -717,7 +717,8 @@ TextureCache::Binding TextureCache::Bind2D(const TextureFetch& fetch, Scale read
   // range starts above level 0 by the base the SDK dropped, resolve.h).
   ResolveCache::Product* product = resolve_->Find(key, fetch.image_base_page);
   if (larecomp::vinyl_trace::Enabled()) {
-    if (key.width == 512 && key.height == 512 && key.format == 20 && !key.stacked) {
+    if ((key.width == 512 || key.width == 1024) && key.height == key.width &&
+        key.format == 20 && !key.stacked) {
       larecomp::vinyl_trace::Key k{};
       k.base_page = key.base_page;
       k.mip_page = key.mip_page;
