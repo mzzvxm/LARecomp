@@ -282,7 +282,7 @@ struct ServicePeer {
     if (sock != INVALID_SOCKET) LARECOMP_CLOSESOCK(sock);
   }
 
-  bool Register(uint64_t id, uint16_t port, const char* tag, int timeout_ms = 2000) {
+  bool Register(uint64_t id, uint16_t port, const char* tag, int timeout_ms = 2000, bool host = false) {
     sid = id;
     sock = ServiceUdpClient();
     if (sock == INVALID_SOCKET) return false;
@@ -299,6 +299,7 @@ struct ServicePeer {
     std::snprintf(m.session.name, sizeof(m.session.name), "Session %s", tag);
     m.session.max_players = 4;
     m.session.cur_players = 1;
+    m.session.is_host = host ? 1 : 0;
     if (sendto(sock, reinterpret_cast<const char*>(&m), sizeof(m), 0,
                reinterpret_cast<const sockaddr*>(&relay), sizeof(relay)) != static_cast<int>(sizeof(m)))
       return false;
@@ -329,6 +330,38 @@ struct ServicePeer {
         vip = reinterpret_cast<const RegisterMsg*>(buf)->session.virtual_ip;
         return true;
       }
+    }
+    return false;
+  }
+
+  bool SetHost(bool host, int timeout_ms = 2000) {
+    RegisterMsg m{};
+    m.hdr.magic = kMagic;
+    m.hdr.version = kProtocolVersion;
+    m.hdr.type = static_cast<uint8_t>(MsgType::kRegister);
+    m.session.session_id = sid;
+    m.session.virtual_ip = vip;
+    m.session.is_host = host ? 1 : 0;
+    std::snprintf(m.session.name, sizeof(m.session.name), "Session Updated");
+    std::snprintf(m.session.gamertag, sizeof(m.session.gamertag), "Updated");
+    if (sendto(sock, reinterpret_cast<const char*>(&m), sizeof(m), 0,
+               reinterpret_cast<const sockaddr*>(&relay), sizeof(relay)) != static_cast<int>(sizeof(m)))
+      return false;
+    const auto deadline = http::Clock::now() + std::chrono::milliseconds(timeout_ms);
+    while (http::Clock::now() < deadline) {
+      if (!http::Ready(sock, false,
+                       (std::min)(deadline, http::Clock::now() + std::chrono::milliseconds(50))))
+        continue;
+      uint8_t buf[2048];
+      sockaddr_in from{};
+      socklen_t fl = sizeof(from);
+      const int n = static_cast<int>(recvfrom(sock, reinterpret_cast<char*>(buf), sizeof(buf), 0,
+                                              reinterpret_cast<sockaddr*>(&from), &fl));
+      if (n < static_cast<int>(sizeof(MsgHeader))) continue;
+      const auto* h = reinterpret_cast<const MsgHeader*>(buf);
+      if (h->magic == kMagic && h->version == kProtocolVersion &&
+          h->type == static_cast<uint8_t>(MsgType::kRegisterAck))
+        return true;
     }
     return false;
   }
@@ -854,9 +887,12 @@ int main() {
     host.SetNonblocking();
     finder.SetNonblocking();
     check(finder.SendUnicast(host.vip, 1001, 5), "finder sends a discovery-port answer");
-    for (int i = 0; i < 200 && host.DrainDeliveries(finder.vip, 1001) == 0; ++i)
-      std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    check(host.DrainDeliveries(finder.vip, 1001) >= 0, "drained the discovery-port unicast");
+    int got_reply = 0;
+    for (int i = 0; i < 200 && got_reply == 0; ++i) {
+      got_reply += host.DrainDeliveries(finder.vip, 1001);
+      if (got_reply == 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    check(got_reply == 1, "host received the discovery-port unicast");
     check(host.SendBroadcast(1003, 6), "host broadcasts after the discovery-port answer");
     int got_finder = 0;
     for (int i = 0; i < 200 && got_finder == 0; ++i) {
@@ -885,9 +921,12 @@ int main() {
     sender.SetNonblocking();
     receiver.SetNonblocking();
     check(sender.SendUnicast(receiver.vip, 1002, 8), "one-way game unicast to the receiver");
-    for (int i = 0; i < 200 && receiver.DrainDeliveries(sender.vip, 1002) == 0; ++i)
-      std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    check(receiver.DrainDeliveries(sender.vip, 1002) >= 0, "drained the one-way unicast");
+    int got_one_way = 0;
+    for (int i = 0; i < 200 && got_one_way == 0; ++i) {
+      got_one_way += receiver.DrainDeliveries(sender.vip, 1002);
+      if (got_one_way == 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    check(got_one_way == 1, "receiver got the one-way unicast");
     check(receiver.SendBroadcast(1003, 9), "receiver broadcasts after the one-way unicast");
     int got_sender = 0;
     for (int i = 0; i < 200 && got_sender == 0; ++i) {
@@ -901,6 +940,48 @@ int main() {
           "bcast_reach is one-way: the sender's broadcast does not reach the receiver");
     sender.Unregister();
     receiver.Unregister();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  {
+    // LAN searches reach hosts that answer them, never plain peers.
+    ServicePeer host1, host2, plain1, plain2, sender, sender2;
+    check(host1.Register(0x8e00000000000001ull, port, "HostOne", 2000, true) &&
+              host2.Register(0x8e00000000000002ull, port, "HostTwo", 2000, true) &&
+              plain1.Register(0x8e00000000000003ull, port, "PlainOne") &&
+              plain2.Register(0x8e00000000000004ull, port, "PlainTwo") &&
+              sender.Register(0x8e00000000000005ull, port, "Searcher"),
+          "registered two hosts and three plain peers for the search test");
+    for (ServicePeer* p : {&host1, &host2, &plain1, &plain2, &sender}) p->SetNonblocking();
+    check(sender.SendBroadcast(1001, 51), "plain peer sends a LAN search");
+    int host1_got = 0, host2_got = 0;
+    for (int i = 0; i < 200 && (host1_got == 0 || host2_got == 0); ++i) {
+      host1_got += host1.DrainDeliveries(sender.vip, 1001);
+      host2_got += host2.DrainDeliveries(sender.vip, 1001);
+      if (host1_got == 0 || host2_got == 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    host1_got += host1.DrainDeliveries(sender.vip, 1001);
+    host2_got += host2.DrainDeliveries(sender.vip, 1001);
+    const int plain1_got = plain1.DrainDeliveries(sender.vip, 1001);
+    const int plain2_got = plain2.DrainDeliveries(sender.vip, 1001);
+    check(host1_got == 1 && host2_got == 1, "a LAN search reaches every host once");
+    check(plain1_got == 0 && plain2_got == 0, "a LAN search reaches no plain peer");
+
+    check(host1.SetHost(false), "host can re-register as a guest");
+    check(sender2.Register(0x8e00000000000006ull, port, "Searcher2"),
+          "second searcher registers");
+    sender2.SetNonblocking();
+    check(sender2.SendBroadcast(1001, 52), "second searcher sends a LAN search");
+    int host2_got2 = 0;
+    for (int i = 0; i < 200 && host2_got2 == 0; ++i) {
+      host2_got2 += host2.DrainDeliveries(sender2.vip, 1001);
+      if (host2_got2 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    check(host2_got2 == 1, "the remaining host receives the search");
+    check(host1.DrainDeliveries(sender2.vip, 1001) == 0,
+          "a peer that became a guest no longer receives LAN searches");
+    for (ServicePeer* p : {&host1, &host2, &plain1, &plain2, &sender, &sender2}) p->Unregister();
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
   }
 #endif

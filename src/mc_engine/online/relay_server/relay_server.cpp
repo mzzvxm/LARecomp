@@ -170,8 +170,8 @@ std::atomic<uint64_t> g_test_bcast_scans{0};
 std::atomic<uint64_t> g_test_budget_drops[3] = {};
 #endif
 
-// The LAN discovery port: broadcasts on it reach every peer, and a unicast to
-// it is a host answering a finder.
+// The LAN discovery port: broadcasts on it go to every host (the peers that
+// answer LAN searches), and a unicast to it is a host answering a finder.
 constexpr uint16_t kDiscoveryPort = 1001;
 // How long a game-data link keeps two peers in the same room after its last
 // packet. Players in one session trade keepalives far more often than this.
@@ -822,7 +822,7 @@ std::string g_token;                   // admin token; every request must carry 
 //   limit_peer_pps = 5000              relayed packets one player may send a
 //                                      second, to anyone; 0 = no limit
 //   limit_discovery_pps = 50           of those, LAN searches (broadcasts on port
-//                                      1001, which reach every player)
+//                                      1001, which go to every host)
 //   limit_unanswered_pps = 200         of those, packets to a player who has not
 //                                      answered the sender
 //
@@ -890,7 +890,7 @@ struct Identity {
   int id_grace_sec = 20;
   // Relayed-packet budgets per sending peer, in packets per second; 0 = no limit.
   int limit_peer_pps = 5000;       // every relayed packet
-  int limit_discovery_pps = 50;    // broadcasts on the discovery port (fan out to everyone)
+  int limit_discovery_pps = 50;    // broadcasts on the discovery port (fan out to hosts)
   int limit_unanswered_pps = 200;  // unicasts to a peer that has not answered the sender
   int max_peers_per_ip = 128;      // live peers one address may hold
   int drain_max_sec = 4 * 3600;    // drain: exit after this long even with peers left
@@ -2771,6 +2771,10 @@ int main(int argc, char** argv) {
   // sender's room. recompute_rooms() rebuilds it (the source of truth for a
   // split); insert/remove/merge keep it current between recomputes.
   std::unordered_map<uint32_t, std::vector<Peer*>> room_members;
+  // Advertised hosts (SessionInfo::is_host), the only peers that answer LAN
+  // searches. Updated by store_session() when a register/heartbeat changes
+  // the flag and erased in remove_peer().
+  std::unordered_set<Peer*> host_peers;
   auto add_room_member = [&](Peer* p) { room_members[p->room].push_back(p); };
   auto remove_room_member = [&](Peer* p) {
     auto it = room_members.find(p->room);
@@ -2929,6 +2933,7 @@ int main(int argc, char** argv) {
     LogInfo("peer %s gt=\"%s\" %s\n", VipStr(p.virtual_ip).c_str(),
             Safe(p.info.gamertag).c_str(), why);
     remove_room_member(&p);
+    host_peers.erase(&p);
     auto a = addr_to_sid.find(KeyOf(p.addr));
     if (a != addr_to_sid.end() && a->second == sid) addr_to_sid.erase(a);
     auto v = vip_to_sid.find(p.virtual_ip);
@@ -2960,10 +2965,18 @@ int main(int argc, char** argv) {
 
   // Stores a register's session in its peer, as every accepted register does.
   auto store_session = [&](Peer& p, const SessionInfo& s, const sockaddr_in& src, int64_t now) {
+    const bool was_host = p.info.is_host != 0;
     p.info = s;
     p.info.host_ip = src.sin_addr.s_addr;
     p.info.virtual_ip = p.virtual_ip;
     p.last_hb_ms = now;
+    const bool is_host = p.info.is_host != 0;
+    if (was_host != is_host) {
+      if (is_host)
+        host_peers.insert(&p);
+      else
+        host_peers.erase(&p);
+    }
   };
 
   auto erase_pending = [&](std::unordered_map<uint64_t, Pending>::iterator it) {
@@ -4058,7 +4071,8 @@ int main(int argc, char** argv) {
             }
             // Classify, count (before any drop, so the peaks show what peers
             // really send) and charge the budgets. Discovery broadcasts fan
-            // out to everyone; unicasts to a peer that never answered the
+            // out to every advertised host; unicasts to a peer that never
+            // answered the
             // sender are what a flood of one player looks like.
             const bool discovery = rm->src_port == kDiscoveryPort;
             const bool broadcast = rm->addr == 0;
@@ -4093,8 +4107,9 @@ int main(int argc, char** argv) {
               }
             } else {
               // Charge the packet before scanning peers: a flooder over budget
-              // costs one bucket check, not a full peer-list walk. Discovery
-              // is limited per packet; the rest is charged per delivered copy.
+              // costs one bucket check, not a walk of the sender's room or the
+              // host list. Discovery is limited per packet; the rest is charged
+              // per delivered copy.
               if (!sender.budget[kClassAll].TakeCopies(lim_class[kClassAll], now, 1)) over = kClassAll;
               if (over < 0 && cls[kClassDiscovery] &&
                   !sender.budget[kClassDiscovery].TakeCopies(lim_class[kClassDiscovery], now, 1))
@@ -4103,13 +4118,13 @@ int main(int argc, char** argv) {
                 broadcast_targets.clear();
                 const uint32_t room = sender.room;
                 if (discovery) {
-                  // LAN searches still go to every other peer for now.
-                  for (auto& [sid, pr] : peers) {
+                  // LAN searches go only to advertised hosts, which answer them.
+                  for (Peer* pr : host_peers) {
 #ifdef LARECOMP_RELAY_TESTING
                     g_test_bcast_scans.fetch_add(1, std::memory_order_relaxed);
 #endif
-                    if (sid == sender.sid) continue;
-                    broadcast_targets.push_back(&pr);
+                    if (pr == &sender) continue;
+                    broadcast_targets.push_back(pr);
                   }
                 } else {
                   // In-game broadcasts walk the sender's room only, plus any
@@ -4191,9 +4206,9 @@ int main(int argc, char** argv) {
             const int out_len = static_cast<int>(sizeof(RelayMsg) + inner_len);
 
             if (rm->addr == 0) {
-              // Broadcast. Discovery (port 1001) is GLOBAL so finders see every
-              // hosted game; other ports (in-game data) walk the sender's room
-              // plus explicit join-handshake reach pairs.
+              // Broadcast. Discovery (port 1001) goes to every advertised host
+              // so finders see every hosted game; other ports (in-game data)
+              // walk the sender's room plus explicit join-handshake reach pairs.
               const bool global = discovery;
               for (Peer* target : broadcast_targets) {
                 Peer& pr = *target;
