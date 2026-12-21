@@ -37,6 +37,7 @@
 #include "mc_engine/modloader/modloader.h"
 #include "mc_engine/online/online_toast.h"
 #include "mc_engine/online/online_preflight.h"
+#include "mc_engine/online/online_switch_check.h"
 #include "mc_engine/online/relay_info.h"
 #include "mc_engine/online/server_browser/browser_ui.h"
 #include "mc_engine/online/friends/friends_ui.h"
@@ -60,6 +61,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <thread>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -1143,6 +1145,32 @@ void CvarSetDouble(const char* name, double v) {
 constexpr const char* kOnlineEnableCvar = "mcla_online_enable";
 constexpr const char* kOnlineServerCvar = "mcla_online_server";
 
+// F4 and the SYSTEM LINK ONLINE row share this switch check: on a cold range
+// cache one query runs off the guest/overlay thread and the front-end tick
+// finishes the switch (or shows the refusal). Leaked so a query thread that
+// outlives the caller never touches freed state.
+struct OnlineSwitchUiState {
+    std::mutex mutex;
+    larecomp::online_version::OnlineSwitchCheck check;
+    bool from_f4 = false;
+};
+OnlineSwitchUiState& g_online_switch = larecomp::Leak<OnlineSwitchUiState>();
+std::atomic<bool> g_setting_online_cvar{false};
+std::atomic<bool> g_online_cvar_reset{false};
+
+bool SetOnlineEnableCvar(const char* value) {
+    const bool reset = value && std::string_view(value) == "false";
+    if (reset) g_online_cvar_reset.store(true, std::memory_order_release);
+    g_setting_online_cvar.store(true, std::memory_order_release);
+    const bool ok = larecomp::cvar::SetFlagByName(kOnlineEnableCvar, value);
+    g_setting_online_cvar.store(false, std::memory_order_release);
+    if (!ok && reset) g_online_cvar_reset.store(false, std::memory_order_release);
+    return ok;
+}
+void StartOnlineSwitchCheck(const std::string& host, uint16_t port, bool from_f4);
+void OnlineSwitchRefused(const char* message, bool from_f4);
+void CompleteOnlineSwitchCheck();
+
 // -1 until InitOnlineSettings reads the setting, else whether it booted online.
 std::atomic<int> g_online_boot{-1};
 
@@ -1202,28 +1230,59 @@ void InitOnlineSettings() {
 
     // The F4 overlay's row stays Live: a change there is held for
     // larecomp.toml and handed to system_link.cpp, exactly like the checkbox,
-    // instead of being the bare flip that left the game half online. This
-    // runs on the overlay's thread with the cvar registry locked, so it only
-    // stores -- the net update does the rest.
+    // instead of being the bare flip that left the game half online. Reading
+    // settings and holding the deferred value are allowed in a change
+    // function; on a cold range cache the version query runs on a background
+    // thread and the tick switches on only when it answers.
     larecomp::cvar::RegisterChangeCallback(
         kOnlineEnableCvar, [](std::string_view, std::string_view value) {
             if (SystemLinkOnlineSettingCvar()) return;
             const bool on = value == "true";
-            if (on) {
+            const larecomp::online_version::OnlineCvarDecision decision =
+                larecomp::online_version::DecideOnlineCvarChange(
+                    g_setting_online_cvar.load(std::memory_order_acquire),
+                    g_online_cvar_reset.load(std::memory_order_acquire), on,
+                    g_online_switch.check.checking());
+            if (decision.clear_reset) g_online_cvar_reset.store(false, std::memory_order_release);
+            switch (decision.action) {
+            case larecomp::online_version::OnlineCvarAction::kIgnore:
+                return;
+            case larecomp::online_version::OnlineCvarAction::kCancelPendingOff: {
+                {
+                    std::lock_guard<std::mutex> lk(g_online_switch.mutex);
+                    g_online_switch.check.Cancel();
+                }
+                SetDeferred(kOnlineEnableCvar, "false");
+                MC_INFO("[online] F4 ONLINE off while checking: version check cancelled");
+                return;
+            }
+            case larecomp::online_version::OnlineCvarAction::kOff:
+                SetDeferred(kOnlineEnableCvar, "false");
+                SystemLinkOnlineRequest(false);
+                return;
+            case larecomp::online_version::OnlineCvarAction::kOn:
+                break;
+            }
+            {
+                if (g_online_switch.check.checking()) return;
                 std::string host;
                 uint16_t port = 0;
                 larecomp::relay_info::ConfiguredServer(host, port);
-                const larecomp::online_version::PreflightResult refusal = larecomp::online_version::Preflight(
-                    [&] { return larecomp::relay_info::CachedRange(host, port); });
-                if (refusal) {
-                    MC_WARN("[online] overlay ONLINE refused: {}", refusal.message);
-                    larecomp::OnlineToastNotice(refusal.message);
-                    SetDeferred(kOnlineEnableCvar, "false");
+                larecomp::online_version::Range cached;
+                if (larecomp::relay_info::LookupCachedRange(host, port, &cached)) {
+                    const larecomp::online_version::PreflightResult refusal =
+                        larecomp::online_version::PreflightForRange(cached);
+                    if (refusal) {
+                        OnlineSwitchRefused(refusal.message, true);
+                        return;
+                    }
+                } else {
+                    StartOnlineSwitchCheck(host, port, true);
                     return;
                 }
             }
-            SetDeferred(kOnlineEnableCvar, on ? "true" : "false");
-            SystemLinkOnlineRequest(on);
+            SetDeferred(kOnlineEnableCvar, "true");
+            SystemLinkOnlineRequest(true);
         });
 
     MC_INFO("[online] booted {}; switched from SYSTEM LINK > ONLINE in the pause menu "
@@ -1341,6 +1400,7 @@ int64_t SteadyMs() {
 // Checked while a switch on is under way, unchecked while a switch off is,
 // otherwise whether online is really up.
 bool LanOnlineChecked() {
+    if (g_online_switch.check.checking()) return true;
     const int pending = SystemLinkOnlinePending();
     if (pending) return pending > 0;
     return SystemLinkOnlineConnected();
@@ -1460,20 +1520,78 @@ void RefreshLanPopup() {
                 MovieName(movie));
 }
 
+void StartOnlineSwitchCheck(const std::string& host, uint16_t port, bool from_f4) {
+    if (from_f4) SystemLinkOnlineLatchOffline();
+    uint64_t generation = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_online_switch.mutex);
+        g_online_switch.from_f4 = from_f4;
+        generation = g_online_switch.check.Begin(SteadyMs(), 1500);
+    }
+    MC_INFO("[online] checking the relay version for {}:{} before switching on", host, port);
+    std::thread([host, port, generation] {
+        const larecomp::online_version::Range range =
+            larecomp::relay_info::CachedQueryRange(host, port, 400);
+        if (g_online_switch.check.Finish(generation, range)) CompleteOnlineSwitchCheck();
+    }).detach();
+    std::thread([] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1505));
+        CompleteOnlineSwitchCheck();
+    }).detach();
+}
+
+void OnlineSwitchRefused(const char* message, bool from_f4) {
+    MC_WARN("[online] {} refused: {}", from_f4 ? "F4 ONLINE" : "ONLINE", message ? message : "");
+    if (message) larecomp::OnlineToastNotice(message);
+    if (from_f4) {
+        SetDeferred(kOnlineEnableCvar, "false");
+        SetOnlineEnableCvar("false");
+    }
+}
+
+void CompleteOnlineSwitchCheck() {
+    larecomp::online_version::SwitchPoll poll;
+    bool from_f4 = false;
+    {
+        std::lock_guard<std::mutex> lk(g_online_switch.mutex);
+        poll = g_online_switch.check.Poll(SteadyMs());
+        from_f4 = g_online_switch.from_f4;
+    }
+    const larecomp::online_version::SwitchAction action =
+        larecomp::online_version::ActionForOutcome(poll.outcome);
+    if (action.show_words) {
+        OnlineSwitchRefused(poll.message, from_f4);
+        return;
+    }
+    if (!action.switch_on) return;
+    if (poll.outcome == larecomp::online_version::SwitchOutcome::kTimeout)
+        MC_WARN("[online] version check timed out; treating the relay as compatible");
+    SetDeferred(kOnlineEnableCvar, "true");
+    SystemLinkOnlineRequest(true);
+    if (!from_f4) g_lan_save_asked.store(true, std::memory_order_relaxed);
+    MC_INFO("[online] ONLINE on from {}", from_f4 ? "F4" : "the SYSTEM LINK menu");
+}
+
 // A on ONLINE: the switch itself is a request the next net update carries
 // out (online/system_link.cpp), so it is made right here; writing the config
 // waits for the front-end tick.
 void LanOnlineToggle() {
+    if (g_online_switch.check.checking()) return;
     const bool on = !LanOnlineChecked();
     if (on) {
         std::string host;
         uint16_t port = 0;
         larecomp::relay_info::ConfiguredServer(host, port);
-        const larecomp::online_version::PreflightResult refusal = larecomp::online_version::Preflight(
-            [&] { return larecomp::relay_info::CachedRange(host, port); });
-        if (refusal) {
-            MC_WARN("[online] ONLINE refused: {}", refusal.message);
-            larecomp::OnlineToastNotice(refusal.message);
+        larecomp::online_version::Range cached;
+        if (larecomp::relay_info::LookupCachedRange(host, port, &cached)) {
+            const larecomp::online_version::PreflightResult refusal =
+                larecomp::online_version::PreflightForRange(cached);
+            if (refusal) {
+                OnlineSwitchRefused(refusal.message, false);
+                return;
+            }
+        } else {
+            StartOnlineSwitchCheck(host, port, false);
             return;
         }
     }
@@ -1488,6 +1606,7 @@ void LanOnlineToggle() {
 // the SYSTEM LINK menu is up the pop-up is redrawn whenever its box is stale.
 // At most twice a second, in case a refill does not come back.
 void LanOnlineTick() {
+    CompleteOnlineSwitchCheck();
     if (g_lan_save_asked.exchange(false)) {
         g_settings_saved.store(false, std::memory_order_relaxed);
         SaveMenuSettingsIfDirty();

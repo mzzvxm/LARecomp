@@ -22,6 +22,12 @@ bool SystemLinkRelayRequest(const std::string& address);
 // +1 while a switch on or a change of relay is under way, -1 a switch off, 0 none.
 int SystemLinkOnlinePending();
 
+// While a version check holds an F4 switch on before the first online request,
+// keep Applied() from latching the setting's "true" as sockets opened online:
+// an unknown applied state becomes offline, so the later request still resets
+// the network. Does nothing once the applied state is known.
+void SystemLinkOnlineLatchOffline();
+
 // Online is on and the game's sockets were opened with it on.
 bool SystemLinkOnlineConnected();
 
