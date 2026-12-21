@@ -149,6 +149,14 @@ struct LayerResidual {
     void Reset() { valid = false; }
 };
 
+// Frame-scaled layer step before the game adds it and stores the half: zero on an invalid frame
+// time (zero, negative or NaN), unchanged at the console's 1/30 s, multiplied otherwise.
+inline float LayerScaledStep(float delta, float dt_s) {
+    const float scale = AnalogFrameScale(dt_s);
+    if (!(scale > 0.0f)) return 0.0f;
+    return scale == 1.0f ? delta : static_cast<float>(delta * scale);
+}
+
 // Saturation and brightness accumulators share a picker session. ResetAll clears both on picker
 // entry, a button/control change or a key change. A channel that misses a UI update starts fresh
 // at the next one; a diagonal hold (both channels in the same update) keeps both fractions.

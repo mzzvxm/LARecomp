@@ -93,15 +93,14 @@ void ResetPickerAll() {
     g_picker_slot = 0;
 }
 
-float GuestFrameScale() {
+float GuestFrameDt() {
     auto* base = larecomp::guest::Membase();
-    if (!base) return 1.0f;
-    return mcla::livery::AnalogFrameScale(ReadGuestF32(base, kGuestFrameDelta));
+    if (!base) return mcla::livery::kConsoleStepS;
+    return ReadGuestF32(base, kGuestFrameDelta);
 }
 
 void ScaleLayerDelta(PPCRegister& delta) {
-    const float scale = GuestFrameScale();
-    if (scale > 0.0f && scale != 1.0f) delta.f64 = static_cast<float>(delta.f64 * scale);
+    delta.f64 = mcla::livery::LayerScaledStep(static_cast<float>(delta.f64), GuestFrameDt());
     g_layer_scaled_delta = static_cast<float>(delta.f64);
     g_layer_delta_ready = true;
 }
@@ -110,7 +109,6 @@ void ScaleLayerDelta(PPCRegister& delta) {
 
 REX_EXTERN(__imp__rex_sub_8213E850);
 extern "C" REX_FUNC(rex_sub_8213E850) {
-    auto* base = larecomp::guest::Membase();
     if (!base || !IsLayerStoreCaller(static_cast<uint32_t>(ctx.lr))) {
         __imp__rex_sub_8213E850(ctx, base);
         return;
