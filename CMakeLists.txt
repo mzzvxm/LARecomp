@@ -257,6 +257,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/script_input.cpp
     src/mc_engine/hooks/checkpoint_sweep.cpp
     src/mc_engine/hooks/checkpoint_effect_fade.cpp
+    src/mc_engine/hooks/livery_input.cpp
     src/mc_engine/hooks/neon_pulse.cpp
     src/mc_engine/hooks/neon_light.cpp
     src/mc_engine/hooks/taillight_color.cpp
@@ -724,6 +725,13 @@ target_include_directories(larecomp_thread_name_test PRIVATE src)
 add_executable(larecomp_effect_fade_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/effect_fade_test.cpp)
 target_include_directories(larecomp_effect_fade_test PRIVATE src/mc_engine/hooks)
+# The Vinyl Editor and colour-picker analog input held to the console's 30 Hz rate
+# (src/mc_engine/hooks/livery_input.h: the frame-time scale, its long-frame clamp and the integer colour step
+# accumulator) has a check that needs no game:
+#   cmake --build <build dir> --target larecomp_livery_input_test, then run <build dir>/larecomp_livery_input_test (exit 0 = passed).
+add_executable(larecomp_livery_input_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/livery_input_test.cpp)
+target_include_directories(larecomp_livery_input_test PRIVATE src/mc_engine/hooks)
 # The neon underglow's pulse held on the console's 30 Hz clock (src/mc_engine/hooks/neon_pulse.h: the formula of the game's sub_82353E38, the held clock, the same wave at every frame rate) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_neon_pulse_test, then run <build dir>/larecomp_neon_pulse_test (exit 0 = passed).
 add_executable(larecomp_neon_pulse_test EXCLUDE_FROM_ALL
