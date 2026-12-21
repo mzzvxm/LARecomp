@@ -45,6 +45,11 @@ inline bool& TestCorruptLbImportVerify() {
   static bool enabled = false;
   return enabled;
 }
+// Test-only: ParseLegacyFile reports a read failure for this exact path.
+inline std::string& TestUnreadableLegacyFile() {
+  static std::string path;
+  return path;
+}
 #endif
 
 class Store {
@@ -105,7 +110,8 @@ class Store {
                        std::map<uint32_t, View>& out,
                        std::vector<uint8_t>& bytes,
                        bool* trimmed,
-                       std::string* error) const;
+                       std::string* error,
+                       bool* read_failed = nullptr) const;
   bool BackupOversizedLegacy(const std::vector<uint8_t>& bytes, std::string* error) const;
   bool CheckLegacyUnchanged(std::string* error);
   bool SaveWriteSqlite(uint32_t view, uint64_t owner, const Entry& e, std::string* error);

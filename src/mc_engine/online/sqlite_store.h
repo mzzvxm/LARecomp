@@ -22,6 +22,9 @@ inline std::atomic<int>& SqliteTestFailWriteCount() {
   return count;
 }
 inline void SqliteTestFailNextWrite() { SqliteTestFailWriteCount().store(1); }
+inline void SqliteTestFailAfterWrites(int writes) {
+  SqliteTestFailWriteCount().store(writes);
+}
 inline void SqliteTestClearWriteFailure() { SqliteTestFailWriteCount().store(0); }
 // Forces a tiny page cache so a child transaction spills uncommitted frames to
 // the WAL before its pause marker; used only by the killed-child tests.
