@@ -1,9 +1,12 @@
 #include "relay_info.h"
 #include "socket_safety.h"
+#include "online_range_cache.h"
 
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <map>
+#include <mutex>
 #include <random>
 
 #ifdef _WIN32
@@ -36,6 +39,8 @@ constexpr uint8_t kInfoQuery = 20;
 constexpr uint8_t kInfo = 21;
 constexpr uint8_t kIconQuery = 22;
 constexpr uint8_t kIconChunk = 23;
+constexpr uint8_t kRangeQuery = 33;
+constexpr uint8_t kRangeAnswer = 34;
 constexpr uint32_t kIconChunkBytes = 1024;
 constexpr uint32_t kIconMaxBytes = 64 * 1024;
 
@@ -62,10 +67,17 @@ struct IconChunkMsg {
     uint16_t len;
     uint8_t data[kIconChunkBytes];
 };
+struct RangeMsg {
+    Header hdr;
+    uint32_t token;
+    uint32_t min_version;
+    uint32_t max_version;
+};
 #pragma pack(pop)
 // What the relay sends, byte for byte (the tool's --protocol reports them, its check pins them).
 static_assert(sizeof(InfoMsg) == kInfoMsgBytes, "relay_info.h's size of the info answer is wrong");
 static_assert(sizeof(IconChunkMsg) == kIconChunkMsgBytes, "relay_info.h's size of the icon chunk is wrong");
+static_assert(sizeof(RangeMsg) == sizeof(Header) + 12, "range query and answer have one size");
 // A query is padded to the size of its answer, so the relay never sends back
 // more than it was sent.
 using InfoQueryMsg = InfoMsg;
@@ -118,6 +130,13 @@ void FillHeader(Header& h, uint8_t type) {
 
 bool HeaderIs(const Header& h, uint8_t type) {
     return h.magic == kMagic && h.version == kVersion && h.type == type;
+}
+
+std::mutex g_range_cache_mutex;
+online_version::RangeCache g_range_cache;
+
+std::string RangeKey(const std::string& host, uint16_t port) {
+    return host + ":" + std::to_string(port);
 }
 
 }  // namespace
@@ -190,6 +209,55 @@ std::vector<uint8_t> FetchIcon(const std::string& host, uint16_t port, uint32_t 
     CloseSocket(s);
     if (offset != size) icon.clear();
     return icon;
+}
+
+online_version::Range QueryRange(const std::string& host, uint16_t port, int timeout_ms) {
+    online_version::Range out;
+    SocketHandle s = Open(host, port);
+    if (s == kNoSocket) return out;
+    RangeMsg q{};
+    FillHeader(q.hdr, kRangeQuery);
+    q.token = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+    if (send(s, reinterpret_cast<const char*>(&q), int(sizeof(q)), larecomp::online::SendFlags()) ==
+        int(sizeof(q))) {
+        uint8_t buf[sizeof(RangeMsg)] = {};
+        const int n = Receive(s, buf, int(sizeof(buf)), timeout_ms);
+        if (n == int(sizeof(RangeMsg))) {
+            RangeMsg a{};
+            std::memcpy(&a, buf, sizeof(a));
+            if (a.hdr.magic == kMagic && a.hdr.version == kVersion && a.hdr.type == kRangeAnswer &&
+                a.token == q.token) {
+                out.known = true;
+                out.min = a.min_version;
+                out.max = a.max_version;
+            }
+        }
+    }
+    CloseSocket(s);
+    return out;
+}
+
+online_version::Range CachedQueryRange(const std::string& host, uint16_t port, int timeout_ms) {
+    const std::string key = RangeKey(host, port);
+    const auto now = std::chrono::steady_clock::now();
+    {
+        std::lock_guard<std::mutex> lk(g_range_cache_mutex);
+        if (const auto hit = g_range_cache.Lookup(key, now)) return *hit;
+    }
+    const online_version::Range range = QueryRange(host, port, timeout_ms);
+    {
+        std::lock_guard<std::mutex> lk(g_range_cache_mutex);
+        g_range_cache.Store(key, range, now);
+    }
+    return range;
+}
+
+online_version::Range CachedRange(const std::string& host, uint16_t port) {
+    const std::string key = RangeKey(host, port);
+    const auto now = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lk(g_range_cache_mutex);
+    if (const auto hit = g_range_cache.Lookup(key, now)) return *hit;
+    return online_version::Range{};
 }
 
 }  // namespace larecomp::relay_info
