@@ -753,16 +753,16 @@ int main() {
     check(wait_delivery(a, b, 1) && wait_delivery(b, a, 2) && wait_delivery(b, c, 3) &&
               wait_delivery(c, b, 4),
           "two-way unicasts merge the three peers into one room");
-    g_test_bcast_scans.store(0);
+    g_test_bcast_peer_visits.store(0);
     check(a.SendBroadcast(1002, 99), "room sender broadcasts with one token left");
     std::this_thread::sleep_for(std::chrono::milliseconds(150));
-    check(g_test_bcast_scans.load() >= 3, "failed remaining charge scanned the room");
+    check(g_test_bcast_peer_visits.load() >= 3, "failed remaining charge scanned the room");
     check(b.DrainDeliveries(a.vip, 1002) == 0 && c.DrainDeliveries(a.vip, 1002) == 0,
           "room broadcast whose remaining charge fails is not delivered");
-    const uint64_t scans_after_fail = g_test_bcast_scans.load();
+    const uint64_t scans_after_fail = g_test_bcast_peer_visits.load();
     check(a.SendBroadcast(1002, 100), "room sender broadcasts again with negative budget");
     std::this_thread::sleep_for(std::chrono::milliseconds(150));
-    check(g_test_bcast_scans.load() == scans_after_fail,
+    check(g_test_bcast_peer_visits.load() == scans_after_fail,
           "failed remaining charge debt blocks the next broadcast scan");
     a.Unregister();
     b.Unregister();
@@ -789,7 +789,7 @@ int main() {
     check(ok && peers.size() == 1 + kSpectators,
           "501 peers register for the broadcast scan test");
     if (ok && peers.size() == 1 + kSpectators) {
-      g_test_bcast_scans.store(0);
+      g_test_bcast_peer_visits.store(0);
       ServicePeer& sender = *peers[0];
       // An isolated peer's room is only itself: each broadcast walks one peer,
       // not the whole relay's peer list.
@@ -798,18 +798,18 @@ int main() {
             "flooder sends two allowed broadcasts");
       bool scanned = false;
       for (int i = 0; i < 200 && !scanned; ++i) {
-        if (g_test_bcast_scans.load() >= expected) {
+        if (g_test_bcast_peer_visits.load() >= expected) {
           scanned = true;
           break;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
       }
-      check(scanned && g_test_bcast_scans.load() <= expected,
+      check(scanned && g_test_bcast_peer_visits.load() <= expected,
             "allowed broadcasts scan only the sender's room");
-      const uint64_t before_dropped = g_test_bcast_scans.load();
+      const uint64_t before_dropped = g_test_bcast_peer_visits.load();
       for (int i = 0; i < 10; ++i) sender.SendBroadcast(1002, static_cast<uint32_t>(3 + i));
       std::this_thread::sleep_for(std::chrono::milliseconds(250));
-      check(g_test_bcast_scans.load() == before_dropped,
+      check(g_test_bcast_peer_visits.load() == before_dropped,
             "over-budget broadcasts are dropped before scanning peers");
     }
     for (auto& p : peers) p->Unregister();
@@ -852,7 +852,7 @@ int main() {
                 wait_delivery(c, b, 4),
             "two-way unicasts merge the three peers into their room");
       std::this_thread::sleep_for(std::chrono::milliseconds(700));  // refill the sender budget
-      g_test_bcast_scans.store(0);
+      g_test_bcast_peer_visits.store(0);
       check(a.SendBroadcast(1003, 21), "room peer broadcasts with outsiders present");
       int got_b = 0, got_c = 0;
       for (int i = 0; i < 200 && (got_b == 0 || got_c == 0); ++i) {
@@ -865,7 +865,7 @@ int main() {
       got_c += c.DrainDeliveries(a.vip, 1003);
       int outsider_got = 0;
       for (auto& p : outsiders) outsider_got += p->DrainDeliveries(a.vip, 1003);
-      const uint64_t scans = g_test_bcast_scans.load();
+      const uint64_t scans = g_test_bcast_peer_visits.load();
       check(scans > 0 && scans <= 3,
             "one in-room broadcast scans at most its room size (3), not all peers");
       check(got_b == 1 && got_c == 1, "in-room broadcast reaches both room members once");
@@ -982,6 +982,57 @@ int main() {
     check(host1.DrainDeliveries(sender2.vip, 1001) == 0,
           "a peer that became a guest no longer receives LAN searches");
     for (ServicePeer* p : {&host1, &host2, &plain1, &plain2, &sender, &sender2}) p->Unregister();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  {
+    auto StatusField = [&](const char* key) -> long long {
+      const std::string body = HttpBody(GetHttp(http_port, "/status"));
+      long long value = -1;
+      return HasIntField(body, key, &value) ? value : -1;
+    };
+    const long long visits0 = StatusField("bcast_peer_visits");
+    const long long peer0 = StatusField("budget_drop_peer");
+    const long long disc0 = StatusField("budget_drop_discovery");
+    const long long unans0 = StatusField("budget_drop_unanswered");
+    check(visits0 > 0, "/status exposes broadcast peer visits");
+    check(peer0 > 0, "/status counts peer budget drops");
+    check(disc0 == 0 && unans0 == 0, "/status shows zero discovery and unanswered drops before testing them");
+
+    WriteFile(data_dir / "server.toml",
+              "name = \"Check Off\"\nidentity_master_key = \"\"\n"
+              "max_peers_per_ip = 600\nlimit_peer_pps = 5000\n"
+              "limit_discovery_pps = 2\nlimit_unanswered_pps = 1\n");
+    bool limits_applied = false;
+    for (int i = 0; i < 100 && !limits_applied; ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      std::lock_guard<std::mutex> lk(g_ident_mtx);
+      limits_applied = g_ident.limit_discovery_pps == 2 && g_ident.limit_unanswered_pps == 1;
+    }
+    check(limits_applied, "counter test config reloads");
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+    ServicePeer searcher, unicast_sender, unicast_target;
+    check(searcher.Register(0x8d00000000000001ull, port, "CounterSearch") &&
+              unicast_sender.Register(0x8d00000000000002ull, port, "CounterOneWay") &&
+              unicast_target.Register(0x8d00000000000003ull, port, "CounterTarget"),
+          "counter test peers register");
+    check(searcher.SendBroadcast(1001, 61) && searcher.SendBroadcast(1001, 62) &&
+              searcher.SendBroadcast(1001, 63),
+          "three discovery broadcasts over the discovery limit");
+    check(unicast_sender.SendUnicast(unicast_target.vip, 1002, 64) &&
+              unicast_sender.SendUnicast(unicast_target.vip, 1002, 65),
+          "two one-way unicasts over the unanswered limit");
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    const long long peer1 = StatusField("budget_drop_peer");
+    const long long disc1 = StatusField("budget_drop_discovery");
+    const long long unans1 = StatusField("budget_drop_unanswered");
+    check(disc1 > disc0, "/status counts discovery budget drops");
+    check(unans1 > unans0, "/status counts unanswered budget drops");
+    check(peer1 == peer0, "discovery and unanswered drops do not charge the peer class");
+    check(StatusField("bcast_peer_visits") >= visits0, "/status keeps broadcast peer visits monotonic");
+    searcher.Unregister();
+    unicast_sender.Unregister();
+    unicast_target.Unregister();
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
   }
 #endif
