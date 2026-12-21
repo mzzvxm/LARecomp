@@ -46,6 +46,7 @@
 #include <string>
 
 #include "hooks_internal.h"
+#include "livery_input.h"
 #include "larecomp_guest.h"
 #include "mc_engine/menus/pause_menu.h"
 
@@ -491,18 +492,31 @@ extern "C" REX_FUNC(rex_sub_826A0DA8) {
 
 extern "C" REX_FUNC(rex_sub_826A3BE8) {
     const uint32_t garage = ctx.r3.u32;
+    mcla::livery::ResetPickerSteps();
     __imp__rex_sub_826A3BE8(ctx, base);
     FollowPicker(base, garage);
 }
 
 extern "C" REX_FUNC(rex_sub_826A4088) {
     const uint32_t garage = ctx.r3.u32;
+    bool continuous = false;
+    const int delta = mcla::livery::ScalePickerStep(
+        true, static_cast<uint32_t>(ctx.lr), garage, ctx.r4.u32, static_cast<int>(ctx.r5.s32),
+        &continuous);
+    if (continuous && delta == 0) return;
+    if (continuous) ctx.r5.s64 = delta;
     __imp__rex_sub_826A4088(ctx, base);
     FollowPicker(base, garage);
 }
 
 extern "C" REX_FUNC(rex_sub_826A43D0) {
     const uint32_t garage = ctx.r3.u32;
+    bool continuous = false;
+    const int delta = mcla::livery::ScalePickerStep(
+        false, static_cast<uint32_t>(ctx.lr), garage, ctx.r4.u32, static_cast<int>(ctx.r5.s32),
+        &continuous);
+    if (continuous && delta == 0) return;
+    if (continuous) ctx.r5.s64 = delta;
     __imp__rex_sub_826A43D0(ctx, base);
     FollowPicker(base, garage);
 }
