@@ -121,6 +121,11 @@ Store::~Store() {
 #endif
 }
 
+void Store::AttachOwnerTokenCheck(OwnerTokenCheck check) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  owner_token_check_ = std::move(check);
+}
+
 bool Store::Open(std::string* error) {
   std::lock_guard<std::mutex> lock(mutex_);
   std::error_code ec;
@@ -196,6 +201,10 @@ Response Store::Write(const Request& req, uint64_t owner, std::string& log) {
   }
   const bool had_view = view != views_.end();
   const bool had_entry = had_view && view->second.count(owner);
+  if (owner_token_check_ && !owner_token_check_(owner, req.token, had_entry, &log)) {
+    resp.err = kNotAllowed;
+    return resp;
+  }
   Entry old;
   if (had_entry) old = view->second.at(owner);
   Entry& e = views_[req.view][owner];

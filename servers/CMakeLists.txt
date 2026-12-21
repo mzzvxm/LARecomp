@@ -86,6 +86,7 @@ larecomp_servers_target(larecomp_rmr_server
     "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_net.cpp"
     "${LARECOMP_ONLINE_DIR}/leaderboards/lb_protocol.cpp"
     "${LARECOMP_ONLINE_DIR}/leaderboards/lb_store.cpp"
+    "${LARECOMP_MONOCYPHER}"
 )
 larecomp_servers_target(larecomp_rmr_server_test
     "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_server_test.cpp"
@@ -96,6 +97,7 @@ larecomp_servers_target(larecomp_rmr_server_test
     "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_net.cpp"
     "${LARECOMP_ONLINE_DIR}/leaderboards/lb_protocol.cpp"
     "${LARECOMP_ONLINE_DIR}/leaderboards/lb_store.cpp"
+    "${LARECOMP_MONOCYPHER}"
 )
 
 # Their host tests (no game, no SDK, no GPU).
@@ -160,6 +162,7 @@ larecomp_servers_target(larecomp_rmr_log_test
     "${LARECOMP_ONLINE_DIR}/leaderboards/lb_protocol.cpp"
     "${LARECOMP_ONLINE_DIR}/tournament_schedule.cpp"
     "${LARECOMP_ONLINE_DIR}/tournament_awards.cpp"
+    "${LARECOMP_MONOCYPHER}"
 )
 larecomp_servers_target(larecomp_server_store_durability_test
     "${LARECOMP_ONLINE_DIR}/server_store_durability_test.cpp"
@@ -169,6 +172,17 @@ larecomp_servers_target(larecomp_server_store_durability_test
     "${LARECOMP_ONLINE_DIR}/leaderboards/lb_protocol.cpp"
     "${LARECOMP_ONLINE_DIR}/tournament_schedule.cpp"
     "${LARECOMP_ONLINE_DIR}/tournament_awards.cpp"
+    "${LARECOMP_MONOCYPHER}"
+)
+larecomp_servers_target(larecomp_server_abuse_store_test
+    "${LARECOMP_ONLINE_DIR}/server_abuse_store_test.cpp"
+    "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_store.cpp"
+    "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_protocol.cpp"
+    "${LARECOMP_ONLINE_DIR}/leaderboards/lb_store.cpp"
+    "${LARECOMP_ONLINE_DIR}/leaderboards/lb_protocol.cpp"
+    "${LARECOMP_ONLINE_DIR}/tournament_schedule.cpp"
+    "${LARECOMP_ONLINE_DIR}/tournament_awards.cpp"
+    "${LARECOMP_MONOCYPHER}"
 )
 larecomp_servers_target(larecomp_tournament_awards_test
     "${LARECOMP_ONLINE_DIR}/tournament_awards_test.cpp"
@@ -223,11 +237,13 @@ foreach(sqlite_target
     larecomp_rmr_server_test
     larecomp_online_server_compat_test
     larecomp_rmr_log_test
-    larecomp_server_store_durability_test)
+    larecomp_server_store_durability_test
+    larecomp_server_abuse_store_test)
   larecomp_enable_sqlite_store(${sqlite_target})
 endforeach()
 target_compile_definitions(larecomp_rmr_server_test PRIVATE LARECOMP_SQLITE_TEST=1)
 target_compile_definitions(larecomp_server_store_durability_test PRIVATE LARECOMP_SQLITE_TEST=1)
+target_compile_definitions(larecomp_server_abuse_store_test PRIVATE LARECOMP_SQLITE_TEST=1)
 
 enable_testing()
 foreach(test_target
@@ -247,6 +263,7 @@ foreach(test_target
     larecomp_rmr_server_test
     larecomp_rmr_store_local_test
     larecomp_server_store_durability_test
+    larecomp_server_abuse_store_test
     larecomp_sqlite_store_test
     larecomp_tournament_awards_test)
   add_test(NAME ${test_target} COMMAND ${test_target})
