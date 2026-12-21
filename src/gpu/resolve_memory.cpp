@@ -31,11 +31,22 @@
 #include "thread_load.h"
 #include "upload.h"
 #include "watch.h"
+#include "../mc_engine/hooks/vinyl_trace.h"
 
 
 namespace mcla::gpu {
 
 namespace xe = rex::xenos;
+
+namespace {
+
+bool TraceVinylKey(const TextureKey& key) {
+  return larecomp::vinyl_trace::Enabled() &&
+         larecomp::vinyl_trace::Matches(key.base_page, key.mip_page, key.width, key.height,
+                                        key.format, key.mip_max_level);
+}
+
+}  // namespace
 
 namespace {
 
@@ -1181,6 +1192,12 @@ bool ResolveMemory::Encode(plume::RenderCommandList* list, const Copy& copy, Fus
   stats_.depth_product_encodes += copy.from_product;
   stats_.fused_encodes += in_pass;
   stats_.encoded_bytes += (uint64_t(copy.x1 - copy.x0) * uint64_t(copy.y1 - copy.y0)) << bpb_log2;
+  if (TraceVinylKey(key)) {
+    REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} encode-rec key={} level={} rect=({},{})-({},{}) pending={} delay={} pages={}-{}",
+                frame_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                larecomp::vinyl_trace::NowMs(), key.Describe(), copy.level, copy.x0, copy.y0,
+                copy.x1, copy.y1, pending_.size(), delay_, low_page, high_page);
+  }
   return true;
 }
 
@@ -1209,6 +1226,12 @@ void ResolveMemory::BeforeResolve(plume::RenderCommandList* list, const TextureK
     if (p.level == level && p.key == key && x0 < p.x1 && p.x0 < x1 && y0 < p.y1 && p.y0 < y1) {
       if (x0 <= p.x0 && y0 <= p.y0 && x1 >= p.x1 && y1 >= p.y1) {
         // Every byte it would write, the new resolve writes again, later.
+        if (TraceVinylKey(p.key)) {
+          REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} encode-drop key={} level={} rect=({},{})-({},{}) replaced_by=({},{})-({},{})",
+                      frame_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                      larecomp::vinyl_trace::NowMs(), p.key.Describe(), p.level, p.x0, p.y0, p.x1,
+                      p.y1, x0, y0, x1, y1);
+        }
         ++stats_.encodes_dropped;
         stats_.depth_product_dropped += p.from_product;
         if (check_) {
@@ -1223,9 +1246,19 @@ void ResolveMemory::BeforeResolve(plume::RenderCommandList* list, const TextureK
   pending_.resize(kept);
   if (overlap && !counters_) {
     // The product is about to lose texels a waiting encode still has to read.
+    if (TraceVinylKey(key)) {
+      REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} resolve-overlap key={} level={} rect=({},{})-({},{})",
+                  frame_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                  larecomp::vinyl_trace::NowMs(), key.Describe(), level, x0, y0, x1, y1);
+    }
     Record(list, FlushReason::kResolveOverlap, SIZE_MAX, true);
   } else if (overlap) {
     // The product is about to lose texels a waiting encode still has to read.
+    if (TraceVinylKey(key)) {
+      REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} resolve-overlap key={} level={} rect=({},{})-({},{})",
+                  frame_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                  larecomp::vinyl_trace::NowMs(), key.Describe(), level, x0, y0, x1, y1);
+    }
     const size_t needed = Choose([&](const Pending& p) {
       return p.level == level && p.key == key && x0 < p.x1 && p.x0 < x1 && y0 < p.y1 && p.y0 < y1;
     });
@@ -1384,6 +1417,12 @@ void ResolveMemory::Record(plume::RenderCommandList* list, FlushReason reason, s
       continue;
     }
     const Pending& p = pending_[i];
+    if (TraceVinylKey(p.key)) {
+      REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} encode-run key={} level={} rect=({},{})-({},{}) reason={} made_f={} gate={}/{}",
+                  frame_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                  larecomp::vinyl_trace::NowMs(), p.key.Describe(), p.level, p.x0, p.y0, p.x1,
+                  p.y1, kReasonNames[r], p.frame, p.groups_x, p.groups_y);
+    }
     if (check_) {
       CheckNoteRecorded(p, reason);
     }
@@ -2155,6 +2194,13 @@ int64_t ResolveMemory::WriteBack(uint32_t address, uint32_t size,
                          inherited_pages);
     });
   }
+  const bool vinyl_lock = larecomp::vinyl_trace::Enabled();
+  if (vinyl_lock) {
+    REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} wb-begin addr={:#010x}+{} pages={} first={} last={} read_ahead_ranges={}",
+                frame_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                larecomp::vinyl_trace::NowMs(), address, size, pages_.size(), first, last,
+                read_ahead ? read_ahead->size() : 0);
+  }
   if (pages_.empty()) {
     return 0;
   }
@@ -2165,6 +2211,11 @@ int64_t ResolveMemory::WriteBack(uint32_t address, uint32_t size,
   // nothing is sent to the queue and nothing waited for.
   const bool verify = larecomp::settings::mcla_gpu_lock_ahead_verify.Get();
   const int64_t taken = verify ? 0 : TakeAhead();
+  if (vinyl_lock) {
+    REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} wb-after-ahead addr={:#010x}+{} taken={} remaining={} verify={}",
+                frame_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                larecomp::vinyl_trace::NowMs(), address, size, taken, pages_.size(), verify);
+  }
   if (pages_.empty()) {
     ++stats_.lock_write_backs;
     stats_.locks_without_wait += taken > 0;
@@ -2339,6 +2390,12 @@ int64_t ResolveMemory::WriteBack(uint32_t address, uint32_t size,
   readback_buffer_->unmap();
   ++stats_.lock_write_backs;
   stats_.lock_pages += uint64_t(written + taken);
+  if (vinyl_lock) {
+    REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} wb-end addr={:#010x}+{} locked={} written={} taken={} total={}",
+                frame_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                larecomp::vinyl_trace::NowMs(), address, size, locked, written, taken,
+                written + taken);
+  }
   return written + taken;
 }
 
