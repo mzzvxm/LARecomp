@@ -3034,8 +3034,10 @@ void Renderer::RecordPresentPass(plume::RenderCommandList* list, uint32_t slot, 
     flicker_probe_.Record(list, present_, guest_presents_ + 1);
   }
   plume::RenderTexture* back = swap_chain_.texture(image);
-  capture_readback_.Record(list, present_, gbuffer_, layers_, back, swap_chain_.width(),
-                           swap_chain_.height());  // a no-op unless tagged
+  plume::RenderTexture* sdr_transport =
+      swap_chain_.sdr_transport() ? sdr_transport_image_.texture.get() : nullptr;
+  capture_readback_.Record(list, present_, gbuffer_, layers_, back, sdr_transport,
+                           swap_chain_.format(), swap_chain_.width(), swap_chain_.height());  // a no-op unless tagged
   ReleaseGuest();
   auto* framebuffer = swap_chain_.framebuffer(image);
   BeginPresentTarget(*list, back, framebuffer);
