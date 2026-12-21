@@ -540,6 +540,15 @@ int main() {
   check(HasIntField(status, "peers", &value) && value == 0, "/status reports zero peers");
   check(HasIntField(status, "hosts", &value) && value == 0, "/status reports zero hosts");
   check(HasIntField(status, "active_rooms", &value) && value == 0, "/status reports zero active rooms");
+  {
+    long long visits = -1, bpeer = -1, bdisc = -1, bunans = -1;
+    check(HasIntField(status, "bcast_peer_visits", &visits) && visits == 0,
+          "/status reports zero broadcast peer visits on a plain start");
+    check(HasIntField(status, "budget_drop_peer", &bpeer) && bpeer == 0 &&
+              HasIntField(status, "budget_drop_discovery", &bdisc) && bdisc == 0 &&
+              HasIntField(status, "budget_drop_unanswered", &bunans) && bunans == 0,
+          "/status reports zero budget drops on a plain start");
+  }
   check(status.find("\"draining\":false") != std::string::npos, "/status reports draining false");
   {
     std::string denied;
