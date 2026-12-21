@@ -179,6 +179,13 @@ def test_environment(env, scratch):
     return isolated
 
 
+def reports_skip(output):
+    return re.search(
+        rb"(?im)^[ \t]*(?:skip(?:ped)?(?:\s*:|$)|skipped\s+|not run\b|"
+        rb"(?:[^:\r\n]+:\s*)?0 checks\b|[\w.-]+:\s*skipped:|[\w.-]+_test:[^\r\n]*\bskipped\b|"
+        rb"[^\r\n]*\bchecks? (?:is|are|were) skipped\b)", output)
+
+
 def run_tests(tests, work, env):
     unavailable = RAY_QUERY.copy()
     if METAL.intersection(tests):
@@ -204,9 +211,9 @@ def run_tests(tests, work, env):
                 result = subprocess.run([exe, *args], cwd=ROOT, env=isolated, check=False, timeout=900,
                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
                 sys.stdout.buffer.write(result.stdout)
-                result.check_returncode()
-                if re.search(rb"(?im)^\s*(?:skip(?:ped)?|not run)\s*(?::|$)", result.stdout):
+                if reports_skip(result.stdout) and name not in skipped:
                     skipped.append(name)
+                result.check_returncode()
             except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
                 print(f"::error::{error}")
                 failures.append(f"{name} ({index + 1})")
