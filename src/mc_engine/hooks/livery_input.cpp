@@ -6,6 +6,12 @@
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 
+#include <rex/ppc/context.h>
+#include <rex/ppc/hook.h>
+#include <rex/ppc/recompiled_code.h>
+
+#include <array>
+
 #include "hooks_internal.h"
 #include "larecomp_guest.h"
 
@@ -18,6 +24,58 @@ namespace {
 constexpr uint32_t kPickerSaturationCaller = 0x826AC08C;
 constexpr uint32_t kPickerBrightnessCallerA = 0x826AC0B4;
 constexpr uint32_t kPickerBrightnessCallerB = 0x826AC0F0;
+
+// The six half-float stores in sub_8269D198 (position X/Y, scale X/Y, rotation, skew).
+bool IsLayerStoreCaller(uint32_t caller) {
+    switch (caller) {
+        case 0x8269D3DC:
+        case 0x8269D448:
+        case 0x8269D4C4:
+        case 0x8269D530:
+        case 0x8269D5B8:
+        case 0x8269D624:
+            return true;
+        default:
+            return false;
+    }
+}
+
+uint16_t ReadGuestU16(const uint8_t* base, uint32_t address) {
+    return static_cast<uint16_t>((uint16_t(base[address]) << 8) | base[address + 1]);
+}
+
+struct LayerStoreState {
+    uint32_t address = 0;
+    uint32_t stamp = 0;
+    mcla::livery::LayerResidual residual;
+};
+
+std::array<LayerStoreState, 32> g_layer_stores;
+uint32_t g_layer_store_stamp = 0;
+float g_layer_scaled_delta = 0.0f;
+bool g_layer_delta_ready = false;
+
+LayerStoreState& LayerStore(uint32_t address) {
+    if (++g_layer_store_stamp == 0) ++g_layer_store_stamp;
+    LayerStoreState* free_slot = nullptr;
+    LayerStoreState* oldest = &g_layer_stores[0];
+    for (LayerStoreState& state : g_layer_stores) {
+        if (state.address == 0) {
+            if (!free_slot) free_slot = &state;
+            continue;
+        }
+        if (state.address == address) {
+            state.stamp = g_layer_store_stamp;
+            return state;
+        }
+        if (state.stamp < oldest->stamp) oldest = &state;
+    }
+    LayerStoreState& state = free_slot ? *free_slot : *oldest;
+    state = LayerStoreState{};
+    state.address = address;
+    state.stamp = g_layer_store_stamp;
+    return state;
+}
 
 struct PickerState {
     mcla::livery::StepAccumulator accumulator;
@@ -49,11 +107,32 @@ float GuestFrameScale() {
 
 void ScaleLayerDelta(PPCRegister& delta) {
     const float scale = GuestFrameScale();
-    if (!(scale > 0.0f) || scale == 1.0f) return;
-    delta.f64 = static_cast<float>(delta.f64 * scale);
+    if (scale > 0.0f && scale != 1.0f) delta.f64 = static_cast<float>(delta.f64 * scale);
+    g_layer_scaled_delta = static_cast<float>(delta.f64);
+    g_layer_delta_ready = true;
 }
 
 }  // namespace
+
+REX_EXTERN(__imp__rex_sub_8213E850);
+extern "C" REX_FUNC(rex_sub_8213E850) {
+    auto* base = larecomp::guest::Membase();
+    if (!base || !IsLayerStoreCaller(static_cast<uint32_t>(ctx.lr))) {
+        __imp__rex_sub_8213E850(ctx, base);
+        return;
+    }
+    const uint32_t address = ctx.r3.u32;
+    const uint16_t actual = ReadGuestU16(base, address);
+    const float requested = static_cast<float>(ctx.f1.f64);
+    const float delta = g_layer_delta_ready
+                            ? g_layer_scaled_delta
+                            : requested - mcla::livery::HalfFloatValue(actual);
+    g_layer_delta_ready = false;
+    LayerStoreState& state = LayerStore(address);
+    ctx.f1.f64 = state.residual.Accumulate(actual, requested, delta);
+    __imp__rex_sub_8213E850(ctx, base);
+    state.residual.Observe(ReadGuestU16(base, address));
+}
 
 void MCLALiveryLayerStep(PPCRegister& f13) { ScaleLayerDelta(f13); }
 
