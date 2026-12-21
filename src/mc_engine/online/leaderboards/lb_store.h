@@ -2,7 +2,10 @@
 //
 // Leaderboard database: one row per player per stats view.
 //
-//   leaderboards.db   every view, rewritten atomically after each write
+//   leaderboards.sqlite3  server storage: views, rows and cells in SQLite
+//   leaderboards.db       local-mode database, rewritten atomically after each
+//                         write (and the legacy file imported by a server's
+//                         first start)
 //
 // The same class backs the standalone server and the in-process local mode, so
 // both behave the same:
@@ -25,11 +28,29 @@
 
 #include "lb_protocol.h"
 
+namespace larecomp::online {
+class SqliteDb;
+}
+
 namespace lb {
+
+#ifdef LARECOMP_SQLITE_TEST
+// Test-only: when non-empty, a leaderboard write commits only after writing
+// this marker, so a child can be killed before the SQLite commit.
+inline std::string& TestPauseLbWrite() {
+  static std::string marker;
+  return marker;
+}
+inline bool& TestCorruptLbImportVerify() {
+  static bool enabled = false;
+  return enabled;
+}
+#endif
 
 class Store {
  public:
   explicit Store(std::filesystem::path dir);
+  ~Store();
 
   // Loads the database (or starts empty). False when the directory cannot be
   // created or an existing database is unreadable.
@@ -55,12 +76,14 @@ class Store {
   struct Cell {
     uint8_t type = 0;
     int64_t bits = 0;
+    bool operator==(const Cell&) const = default;
   };
   struct Entry {
     std::string gamertag;
     int64_t updated = 0;
     int64_t reached = 0;  // when the current rating was first reached (tie break)
     std::map<uint16_t, Cell> cells;
+    bool operator==(const Entry&) const = default;
   };
   using View = std::map<uint64_t, Entry>;  // owner key -> row
 
@@ -71,10 +94,33 @@ class Store {
   Response Write(const Request& req, uint64_t owner, std::string& log);
   bool Save();
   bool Load(std::string* error);
+#ifdef LARECOMP_RMR_SQLITE
+  bool OpenSqlite(std::string* error);
+  bool LoadSqlite(std::string* error);
+  bool CreateSqliteFile(const std::filesystem::path& path,
+                        const std::map<uint32_t, View>& views,
+                        const std::map<std::string, std::string>& legacy_meta,
+                        std::string* error);
+  bool ImportLegacy(const std::filesystem::path& source,
+                    const std::map<std::string, std::string>& legacy_meta,
+                    std::string* error);
+  bool CheckLegacyUnchanged(std::string* error);
+  bool SaveWriteSqlite(uint32_t view, uint64_t owner, const Entry& e, std::string* error);
+  bool DropSqliteBefore(uint32_t view, int64_t before, size_t* dropped, std::string* error);
+  bool LoadSqliteViews(larecomp::online::SqliteDb& db,
+                       std::map<uint32_t, View>& out, std::string* error) const;
+  bool ParseLegacyBytes(const std::vector<uint8_t>& bytes,
+                        std::map<uint32_t, View>& out, bool* trimmed) const;
+  larecomp::online::SqliteDb* db_ = nullptr;
+#else
+  bool ParseLegacyBytes(const std::vector<uint8_t>& bytes,
+                        std::map<uint32_t, View>& out, bool* trimmed) const;
+#endif
 
   std::filesystem::path dir_;
   std::mutex mutex_;
   std::map<uint32_t, View> views_;
+  std::string save_error_;
 };
 
 }  // namespace lb
