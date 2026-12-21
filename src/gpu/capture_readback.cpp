@@ -121,6 +121,7 @@ void CaptureReadback::ReleaseTarget() {
   height_ = 0;
   visual_width_ = 0;
   visual_height_ = 0;
+  overlay_logged_source_ = -1;
 }
 
 bool CaptureReadback::EnsureTarget(uint32_t width, uint32_t height, uint32_t visual_width,
@@ -212,7 +213,7 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
                              const FrameLayers& layers, plume::RenderTexture* swapchain_image,
                              plume::RenderTexture* sdr_transport_image,
                              plume::RenderFormat swapchain_format, uint32_t overlay_width,
-                             uint32_t overlay_height) {
+                             uint32_t overlay_height, bool swapchain_transfer) {
   if (tag_ == 0 || handled_ || !list || !device_ || !frames_ || !pass_timing_ || shut_down_) {
     return;
   }
@@ -222,10 +223,19 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
       present.hdr_output(), config.legacy, bool(config.mask & vis::Bit(vis::kFinal)),
       SwapChain::FormatFor(false), plume::RenderFormat::B8G8R8A8_UNORM);
   const auto overlay_plan = capture_final::MakeOverlaySourcePlan(
-      present.hdr_output(), sdr_transport_image != nullptr, config.legacy,
+      present.hdr_output(), sdr_transport_image != nullptr, config.legacy, swapchain_transfer,
       SwapChain::FormatFor(false), swapchain_format, plume::RenderFormat::B8G8R8A8_UNORM);
   if (final_plan.reject_legacy || overlay_plan.reject_legacy) {
     Lost("the output is HDR10; the readback is of the 8-bit SDR picture (turn mcla_gpu_hdr off)");
+    return;
+  }
+  const bool overlay_requested =
+      mc::cinematic::capture::overlay::IncludesOverlay(
+          mc::cinematic::capture::overlay::SelectPoint(
+              larecomp::settings::mcla_capture_overlay.Get()));
+  if (overlay_requested && overlay_plan.reject_no_transfer_source) {
+    Lost("the swap chain surface does not support copy-source images; the overlay capture is refused "
+         "(turn mcla_capture_overlay off or use an SDR transport output)");
     return;
   }
   if (!present.source_ready()) {
@@ -456,6 +466,14 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
   auto* mirror_coverage = mirror_needs_coverage ? visual_sources_.mirror_coverage : nullptr;
   const FrameWork coverage_work = mirror_coverage ? frames_->TrackWork() : FrameWork{};
   if (overlay_capture) {
+    if (overlay_logged_source_ != static_cast<int>(overlay_plan.source)) {
+      overlay_logged_source_ = static_cast<int>(overlay_plan.source);
+      REXLOG_INFO("[cap] final overlay source: {} {}x{}, format {}",
+                  overlay_plan.source == capture_final::OverlaySourceKind::kSwapChain
+                      ? "swap chain image"
+                      : "SDR transport image",
+                  overlay_width, overlay_height, static_cast<int>(overlay_plan.format));
+    }
     overlay_pending_ = true;
     overlay_source_ = overlay_source;
     overlay_format_ = overlay_plan.format;

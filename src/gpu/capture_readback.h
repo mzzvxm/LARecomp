@@ -112,11 +112,12 @@ class CaptureReadback {
   // `swapchain_image` receives the present and overlay; with mcla_capture_overlay on the legacy
   // frame is copied from it, or from `sdr_transport_image` when the output transports SDR through
   // an RGB10A2/PQ back buffer, after RecordFinalOverlay. The visual streams stay at the guest
-  // source size even when the overlay sink is display-sized.
+  // source size even when the overlay sink is display-sized. A plain SDR swap chain without
+  // transfer-source support refuses the overlay capture with a lost-frame reason.
   void Record(plume::RenderCommandList* list, PresentPass& present, GBuffer& gbuffer,
               const FrameLayers& layers, plume::RenderTexture* swapchain_image,
               plume::RenderTexture* sdr_transport_image, plume::RenderFormat swapchain_format,
-              uint32_t overlay_width, uint32_t overlay_height);
+              uint32_t overlay_width, uint32_t overlay_height, bool swapchain_transfer);
   // Outside any render pass, after the present and overlay are drawn into the back buffer and
   // after EndPresentTarget, before the back buffer's PRESENT barrier. No-op unless the take
   // selected the final overlay capture point.
@@ -184,6 +185,7 @@ class CaptureReadback {
   // The final frame after the overlay pass: Record set the readback up, and
   // RecordFinalOverlay copies the chosen SDR source and schedules its completion.
   bool overlay_pending_ = false;
+  int overlay_logged_source_ = -1;
   plume::RenderTexture* overlay_source_ = nullptr;
   plume::RenderFormat overlay_format_ = plume::RenderFormat::UNKNOWN;
   uint32_t overlay_readback_ = 0;
