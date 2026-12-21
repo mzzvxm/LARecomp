@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "prompt_glyphs.h"
+#include "map_mouse_core.h"
 #include "camera_prompt_core.h"
 #include "camera_prompt_art.h"
 
@@ -36,10 +37,12 @@ void Check(bool ok, const char* what, int line) {
 const std::map<std::string, std::string> kDefaults = {
     {"kb_ui_accept", "Return,Space"}, {"kb_ui_back", "Escape,Backspace"}, {"kb_ui_x", "X"},       {"kb_ui_y", "Y"},
     {"kb_ui_lb", "Q"},                {"kb_ui_rb", "E"},                  {"kb_ui_lt", "PageUp"}, {"kb_ui_rt", "PageDown"},
+    {"kb_ui_up", "Up,W"},             {"kb_ui_down", "Down,S"},           {"kb_ui_left", "Left,A"},
+    {"kb_ui_right", "Right,D"},
     {"kb_ui_start", "Return,Escape"}, {"kb_ui_select", "Tab"},            {"kb_drive_handbrake", "Space"},
     {"kb_drive_weight", "Control"},   {"kb_drive_nitro", "Shift,X,LMB"},  {"kb_drive_headlights", "H"},
     {"kb_drive_camera", "V"},         {"kb_drive_brake", "S,Down"},       {"kb_drive_gas", "W,Up"},
-    {"kb_drive_pause", ""},           {"kb_drive_map", "M"},
+    {"kb_drive_pause", ""},           {"kb_drive_map", "M"},              {"kb_drive_special", "F"},
 };
 
 std::vector<std::string> Split(const std::string& list) {
@@ -61,21 +64,21 @@ std::string KeyOfDefaults(std::string_view cvar, const std::set<std::string>& ca
     return PickKey(Split(it->second), [&](const std::string& k) { return caps.count(k) != 0; });
 }
 
-const std::set<std::string> kAllCaps = {"Return", "Space", "Escape", "Backspace", "X", "Y", "Q", "E", "PageUp", "PageDown", "Tab", "CapsLock", "Control", "Shift", "H", "V", "S", "Down", "W", "Up", "M"};
+const std::set<std::string> kAllCaps = {"Return", "Space", "Escape", "Backspace", "X", "Y", "Q", "E", "PageUp", "PageDown", "Tab", "CapsLock", "Control", "Shift", "H", "V", "S", "Down", "W", "Up", "M", "Left", "Right", "A", "D"};
 
 Art For(Family f, Context c, Slot s, bool bitmaps = true, bool files = true, const std::set<std::string>& caps = kAllCaps,
         const std::vector<std::pair<Slot, std::string>>& ov = {}) {
     return Decide(
-        f, c, s, ov, [&](const std::string&) { return bitmaps; }, [&](const std::string&) { return files; },
+        f, c, s, ov, [&](const std::string&) { return bitmaps; }, [&](const std::string& stem) { return files && !stem.empty(); },
         [&](std::string_view cvar) { return KeyOfDefaults(cvar, caps); });
 }
 
 void TestSlotTables() {
-    CHECK(kSlotCount == 11);
+    CHECK(kSlotCount == 13);
     for (int i = 0; i < kSlotCount; ++i) {
         CHECK(int(kSlots[i].slot) == i);
-        CHECK(kSlots[i].width == 64);
-        CHECK(kSlots[i].height == 64 || kSlots[i].height == 32);
+        CHECK(kSlots[i].width == (i >= 11 ? 128 : 64));
+        CHECK(kSlots[i].height == (i >= 11 ? 128 : (kSlots[i].height == 32 ? 32 : 64)));
         CHECK(!kMenuCvar[i].empty());
         CHECK(kMenuCvar[i].substr(0, 6) == "kb_ui_");
         CHECK(kRoadCvar[i].empty() || kRoadCvar[i].substr(0, 9) == "kb_drive_");
@@ -85,10 +88,12 @@ void TestSlotTables() {
     // the round Start and Back glyphs are the 64x32 bitmaps, everything else 64x64
     CHECK(Info(Slot::Start).height == 32 && Info(Slot::Back).height == 32);
     CHECK(Info(Slot::Phone).height == 64);
+    CHECK(Info(Slot::Dpad).width == 128 && Info(Slot::Stick).height == 128);
     Slot s = Slot::A;
     CHECK(SlotFromName("LB", &s) && s == Slot::LB);
     CHECK(SlotFromName("rt", &s) && s == Slot::RT);
     CHECK(SlotFromName("Phone", &s) && s == Slot::Phone);
+    CHECK(SlotFromName("Dpad", &s) && s == Slot::Dpad && SlotFromName("Stick", &s) && s == Slot::Stick);
     CHECK(!SlotFromName("L1", &s));
     CHECK(!SlotFromName("", &s));
 }
@@ -113,7 +118,7 @@ void TestKeyCvars() {
     auto x = KeyCvars(Slot::X, Context::Drive);
     CHECK(x[0] == "kb_drive_nitro" && x[1] == "kb_ui_x");
     auto lb = KeyCvars(Slot::LB, Context::Drive);
-    CHECK(lb[0] == "kb_ui_lb" && lb[1].empty());
+    CHECK(lb[0] == "kb_drive_special" && lb[1] == "kb_ui_lb");
     auto phone = KeyCvars(Slot::Phone, Context::Drive);
     CHECK(phone[0] == "kb_ui_select" && phone[1].empty());
     auto start = KeyCvars(Slot::Start, Context::Drive);
@@ -152,14 +157,30 @@ void TestKeyboardContexts() {
     CHECK((For(Family::Keyboard, Context::Drive, Slot::LT) == Art{ArtKind::KeyCap, "S"}));
     CHECK((For(Family::Keyboard, Context::Drive, Slot::RT) == Art{ArtKind::KeyCap, "W"}));
     CHECK((For(Family::Keyboard, Context::Drive, Slot::Back) == Art{ArtKind::KeyCap, "M"}));
-    CHECK((For(Family::Keyboard, Context::Drive, Slot::LB) == Art{ArtKind::KeyCap, "Q"}));
+    CHECK((For(Family::Keyboard, Context::Drive, Slot::LB) == Art{ArtKind::KeyCap, "F"}));
     CHECK((For(Family::Keyboard, Context::Drive, Slot::Start) == Art{ArtKind::KeyCap, "Return"}));  // kb_drive_pause is empty: the menu's Start key
     CHECK((For(Family::Keyboard, Context::Drive, Slot::Phone) == Art{ArtKind::KeyCap, "Tab"}));      // the phone answers through the menu's Back key on the road too
+    CHECK((For(Family::Keyboard, Context::Map, Slot::Dpad) == Art{ArtKind::File, "arrow_keys:Up,Down,Left,Right"}));
+    CHECK((For(Family::Keyboard, Context::Map, Slot::Stick) == Art{ArtKind::File, "arrow_keys:Up,Down,Left,Right"}));
+    CHECK((For(Family::Keyboard, Context::Menu, Slot::Dpad) == Art{}));   // only the map's CHANGE TARGET gets arrow caps
+    CHECK((For(Family::Keyboard, Context::Menu, Slot::Stick) == Art{}));
+    CHECK((For(Family::Keyboard, Context::Drive, Slot::Dpad) == Art{}));
+    CHECK((For(Family::Keyboard, Context::Drive, Slot::Stick) == Art{}));
+    CHECK((For(Family::Xbox, Context::Map, Slot::Stick) == Art{}));
+    CHECK((For(Family::PlayStation, Context::Map, Slot::Dpad) == Art{}));
+    CHECK((For(Family::PlayStation, Context::Map, Slot::Stick) == Art{}));
+    auto yes_bitmap = [](const std::string&) { return true; };
+    auto yes_file = [](const std::string&) { return true; };
+    CHECK((PlayStationArt(Slot::Dpad, {}, yes_bitmap, yes_file) == Art{}));  // production guard: no file, even if has_file says yes
+    CHECK((PlayStationArt(Slot::Stick, {}, yes_bitmap, yes_file) == Art{}));
+    CHECK((PlayStationArt(Slot::LB, {}, [](const std::string&) { return false; }, yes_file) == Art{ArtKind::File, "ps_l1"}));
+    CHECK((Decide(Family::Keyboard, Context::Map, Slot::Dpad, {}, [](const std::string&) { return true; },
+                  [](const std::string&) { return true; }, [](std::string_view) { return std::string(); }) == Art{}));
     // the same slot differs between the contexts exactly where the road has its own key
     int differ = 0;
     for (int i = 0; i < kSlotCount; ++i)
         if (For(Family::Keyboard, Context::Menu, Slot(i)) != For(Family::Keyboard, Context::Drive, Slot(i))) ++differ;
-    CHECK(differ == 8);  // A B X Y RB LT RT Back; LB, Start and the phone do not
+    CHECK(differ == 9);  // A B X Y LB RB LT RT Back; Start and the phone do not
     // a key with no cap in the folder is still drawn (the blank cap); an empty binding leaves the original art
     const std::set<std::string> none;
     CHECK((For(Family::Keyboard, Context::Menu, Slot::X, true, true, none) == Art{ArtKind::KeyCap, "X"}));
@@ -327,6 +348,20 @@ void TestUiSignals() {
     // the old two-argument form is the same rule
     CHECK(ContextFor(true, false) == ContextFor(true, Ui(false, false, false)));
     CHECK(ContextFor(true, true) == ContextFor(true, Ui(true, false, false)));
+    // the map is its own context while NAVSYSMOVIE is the current movie, even when the pause form is underneath it
+    CHECK(ContextForScreen(true, Ui(false, true, false), "NAVSYSMOVIE") == Context::Map);
+    CHECK(ContextForScreen(true, Ui(false, true, false), "GARAGEMOVIE") == Context::Menu);
+    CHECK(ContextForScreen(true, Ui(true, true, false), "NAVSYSMOVIE") == Context::Map);
+    CHECK(ContextForScreen(true, Ui(true, true, true), "NAVSYSMOVIE") == Context::Menu);
+    CHECK(ContextForScreen(true, Ui(false, true, true), "NAVSYSMOVIE") == Context::Menu);
+    CHECK(ContextForScreen(true, Ui(false, false, false), "NAVSYSMOVIE") == Context::Drive);
+    CHECK(ContextForScreen(false, Ui(false, true, false), "NAVSYSMOVIE") == Context::Menu);
+    CHECK(ContextForScreen(true, Ui(false, false, false), "HUDMOVIE") == Context::Drive);
+    CHECK(ContextNeedsRepaint(Family::Keyboard, Context::Map, Context::Menu));
+    CHECK(ContextNeedsRepaint(Family::Keyboard, Context::Menu, Context::Map));
+    CHECK(ContextNeedsRepaint(Family::Keyboard, Context::Menu, Context::Drive));
+    CHECK(!ContextNeedsRepaint(Family::Keyboard, Context::Map, Context::Map));
+    CHECK(!ContextNeedsRepaint(Family::Xbox, Context::Map, Context::Menu));
     // any() and equality
     CHECK(!Ui(false, false, false).any());
     CHECK(Ui(false, false, true).any() && Ui(false, true, false).any() && Ui(true, false, false).any());
@@ -360,37 +395,39 @@ void TestContextFollowsLive() {
         Family family;
         bool entered;
         UiSignals ui;
+        const char* movie;
         bool repaint;  // the poll that sees this repaints
     };
-    bool painted_menu = true;  // the first repaint of a run (the title: the menu's)
+    Context painted = Context::Menu;  // the first repaint of a run (the title: the menu's)
     const Step steps[] = {
-        {"the title, keyboard", Family::Keyboard, false, Ui(false, false, false), false},   // menu context painted already
-        {"in free roam", Family::Keyboard, true, Ui(false, false, false), true},            // the road's keys
-        {"the same poll again", Family::Keyboard, true, Ui(false, false, false), false},
-        {"the pause menu opens", Family::Keyboard, true, Ui(true, false, false), true},
-        {"...a movie too", Family::Keyboard, true, Ui(true, true, false), false},           // still the menu's: nothing to paint
-        {"the pause menu closes", Family::Keyboard, true, Ui(false, false, false), true},
-        {"the map opens", Family::Keyboard, true, Ui(false, true, false), true},
-        {"the map closes", Family::Keyboard, true, Ui(false, false, false), true},
-        {"the garage menu", Family::Keyboard, true, Ui(false, true, false), true},
-        {"the EXIT question over it", Family::Keyboard, true, Ui(false, true, true), false},
-        {"a pad is used: Xbox art", Family::Xbox, true, Ui(false, true, true), false},       // no context for the pad's art
-        {"back on the road with the pad", Family::Xbox, true, Ui(false, false, false), false},
+        {"the title, keyboard", Family::Keyboard, false, Ui(false, false, false), "", false},
+        {"in free roam", Family::Keyboard, true, Ui(false, false, false), "", true},
+        {"the same poll again", Family::Keyboard, true, Ui(false, false, false), "", false},
+        {"the pause menu opens", Family::Keyboard, true, Ui(true, false, false), "PAUSEMOVIE", true},
+        {"...a movie too", Family::Keyboard, true, Ui(true, true, false), "PAUSEMOVIE", false},
+        {"the map opens from the pause menu", Family::Keyboard, true, Ui(true, true, false), "NAVSYSMOVIE", true},
+        {"the pause menu closes", Family::Keyboard, true, Ui(false, false, false), "", true},
+        {"the map opens", Family::Keyboard, true, Ui(false, true, false), "NAVSYSMOVIE", true},
+        {"the map closes", Family::Keyboard, true, Ui(false, false, false), "", true},
+        {"the garage menu", Family::Keyboard, true, Ui(false, true, false), "GARAGEMOVIE", true},
+        {"the EXIT question over it", Family::Keyboard, true, Ui(false, true, true), "GARAGEMOVIE", false},
+        {"a pad is used: Xbox art", Family::Xbox, true, Ui(false, true, true), "GARAGEMOVIE", false},
+        {"back on the road with the pad", Family::Xbox, true, Ui(false, false, false), "", false},
     };
     for (const Step& st : steps) {
-        const bool need = ContextNeedsRepaint(st.family, st.entered, st.ui, painted_menu);
+        const Context now = ContextForScreen(st.entered, st.ui, st.movie);
+        const bool need = ContextNeedsRepaint(st.family, now, painted);
         if (need != st.repaint) std::printf("  context step '%s': repaint %d, wanted %d\n", st.what, need ? 1 : 0, st.repaint ? 1 : 0);
         CHECK(need == st.repaint);
-        // the real code repaints (and records the context) whenever the family or the context needs it; here only a context repaint is modelled
-        if (need) painted_menu = (ContextFor(st.entered, st.ui) == Context::Menu);
+        if (need) painted = now;
     }
     // the repaint that a change of family makes records the context too (RepaintPrompts): so a key after the pad's stretch does not need a second one
-    painted_menu = (ContextFor(true, Ui(false, false, false)) == Context::Menu);  // the repaint for the family change, on the road
-    CHECK(!ContextNeedsRepaint(Family::Keyboard, true, Ui(false, false, false), painted_menu));
+    painted = ContextForScreen(true, Ui(false, false, false), "");  // the repaint for the family change, on the road
+    CHECK(!ContextNeedsRepaint(Family::Keyboard, Context::Drive, painted));
     // the pad's families never repaint for a context
-    CHECK(!ContextNeedsRepaint(Family::Xbox, true, Ui(true, true, true), false));
-    CHECK(!ContextNeedsRepaint(Family::PlayStation, true, Ui(false, false, false), true));
-    CHECK(!ContextNeedsRepaint(Family::PlayStation, true, Ui(true, false, false), false));
+    CHECK(!ContextNeedsRepaint(Family::Xbox, Context::Menu, Context::Drive));
+    CHECK(!ContextNeedsRepaint(Family::PlayStation, Context::Drive, Context::Menu));
+    CHECK(!ContextNeedsRepaint(Family::PlayStation, Context::Menu, Context::Drive));
     // the keys each screen gets: the map's zoom is PageUp / PageDown and its exit Escape, not S / W / CAPS (what the run painted); the garage's back is Escape
     const Art map_lt = For(Family::Keyboard, ContextFor(true, Ui(false, true, false)), Slot::LT);
     CHECK((map_lt == Art{ArtKind::KeyCap, "PageUp"}));
@@ -790,6 +827,12 @@ void TestPhotoMousePrompt() {
     };
     CHECK(PhotoRotatePairIndex(false) == 3 && PhotoRotatePairIndex(true) == 4);
     CHECK(PhotoZoomPairIndex(false) == 4 && PhotoZoomPairIndex(true) == 5);
+    CHECK(PhotoPanPairIndex(false) == 5 && PhotoPanPairIndex(true) == 6);
+    int16_t px = 0, py = 0;
+    PhotoPanAxes(false, true, false, false, px, py); CHECK(px == 32767 && py == 0);
+    PhotoPanAxes(true, false, true, false, px, py); CHECK(px == -32767 && py == 32767);
+    PhotoPanAxes(true, true, false, true, px, py); CHECK(px == 0 && py == -32767);
+    CHECK(PhotoKeyZoom(true, false) == 1 && PhotoKeyZoom(false, true) == -1 && PhotoKeyZoom(false, false) == 0);
     CHECK(choose(false, true, true, true).rotate == 15 && paints == 0);
     CHECK(choose(true, false, true, true).zoom == 0 && paints == 0);
     CHECK(choose(true, true, true, false).rotate == 15 && paints == 0);
@@ -798,24 +841,70 @@ void TestPhotoMousePrompt() {
     paint_ok = true;
     CHECK(choose(true, true, true, true).rotate == 5);
     CHECK(choose(true, true, true, true).zoom == 6);
+    CHECK(choose(true, true, true, true).pan == 7);
     CHECK(choose(true, true, false, true).rotate == 15);
     CHECK(choose(true, true, false, true).zoom == 6);
+    CHECK(choose(true, true, false, true).pan == 7);
     restore_ok = false;
     CHECK(choose(true, false, true, true).zoom == 0);
+    CHECK(choose(true, false, true, true).pan == 0);
     restore_ok = true;
     CHECK(choose(true, false, true, true).rotate == 15);
     CHECK(choose(true, true, true, true).rotate == 5);
     CHECK(choose(false, true, true, true).zoom == 0);
 }
 
+void TestPhotoKeyRouting() {
+    const std::vector<uint8_t> up{0x21}, down{0x22}, z{0x5A}, x{0x58};
+    const PhotoKeyRouting v = PhotoKeyRoutingForLists(up, down);
+    CHECK(v.swap_default_zoom && v.suppress_pan_nav && v.suppress_zoom_nav);
+    const PhotoKeyRouting both = PhotoKeyRoutingForLists(z, x);
+    CHECK(!both.swap_default_zoom && both.suppress_pan_nav && !both.suppress_zoom_nav);
+    CHECK(!PhotoKeyRoutingForLists(z, down).swap_default_zoom);
+    CHECK(!PhotoKeyRoutingForLists(up, x).swap_default_zoom);
+    CHECK(!PhotoKeyRoutingForLists({0x21, 0x51}, down).swap_default_zoom);
+    CHECK(!PhotoKeyRoutingForLists({}, down).swap_default_zoom);
+    CHECK(PhotoSuppressesNav(true, PhotoNavKey::Pan, both) &&
+          !PhotoSuppressesNav(true, PhotoNavKey::ZoomTrigger, both));
+    CHECK(PhotoSuppressesNav(true, PhotoNavKey::ZoomTrigger, v) &&
+          !PhotoSuppressesNav(false, PhotoNavKey::Pan, v));
+}
+
+void TestMapMouseOwnership() {
+    using namespace larecomp::mapmouse;
+    CHECK(!MapNavTakesSelection(false, 0, 0, 0));
+    CHECK(MapNavTakesSelection(true, 0, 0, 0));
+    for (const uint32_t bit : {0x1000u, 0x4000u, 0x8000u, 0x2000u})
+        CHECK(MapNavTakesSelection(false, bit, 0, 0));
+    const uint32_t other = 0x40u | 0x20u | 0x80u | 0x10u | 0x04u | 0x08u | 0x01u | 0x02u | 0x800u | 0x100u;
+    CHECK(!MapNavTakesSelection(false, other, 0, 0));  // Accept, Back and zoom keys do not take it back
+    CHECK(MapNavTakesSelection(false, 0, 0.3f, 0) && !MapNavTakesSelection(false, 0, 0.1f, 0.1f));
+    CHECK(MapNavTakesSelection(false, 0, 0, 0, 0, 0.3f) && !MapNavTakesSelection(false, 0, 0, 0, 0.1f, 0.1f));
+    CHECK(!MapOwnershipAfter(true, false, true) && !MapOwnershipAfter(false, false, true));
+    CHECK(MapOwnershipAfter(false, true, false) && MapOwnershipAfter(true, true, false));
+    CHECK(MapOwnershipAfter(true, false, false) && !MapOwnershipAfter(true, true, true));
+}
+
 void TestCameraMouseArt() {
     const Bitmap drag = CameraMouseArt(false), wheel = CameraMouseArt(true);
     CHECK(drag.width == 64 && drag.height == 64 && wheel.width == 64 && wheel.height == 64);
-    CHECK(AlphaAt(drag, 25, 10) == 255 && AlphaAt(drag, 37, 10) == 0);  // left button filled, right open
-    CHECK(AlphaAt(drag, 2, 26) == 255 && AlphaAt(drag, 61, 26) == 255);  // both arrows
-    CHECK(AlphaAt(wheel, 30, 14) == 255 && AlphaAt(wheel, 18, 14) == 0);  // wheel, not a button
+    CHECK(AlphaAt(drag, 20, 12) == 255 && AlphaAt(drag, 36, 12) == 0);  // left button filled, right open
+    CHECK(AlphaAt(wheel, 20, 12) == 0 && AlphaAt(wheel, 28, 12) == 255 &&
+          AlphaAt(wheel, 32, 12) == 255 && AlphaAt(wheel, 36, 12) == 255 && AlphaAt(wheel, 40, 12) == 0);  // solid 3 px wheel
+    CHECK(AlphaAt(drag, 14, 13) == 255 && AlphaAt(drag, 61, 37) == 255);  // both curved arrows
+    bool outside = false;
+    for (int y = 0; y < 64; ++y) for (int x = 0; x < 64; ++x)
+      if ((x < 16 || x >= 48) && AlphaAt(wheel, x, y) != 0) outside = true;
+    CHECK(!outside);  // Zoom has no side marks
     CHECK(MeasureInk(Resample(drag, 12, 14)).valid());
     CHECK(MeasureInk(Resample(wheel, 12, 14)).valid());
+    const Bitmap keys = CameraKeyClusterArt();
+    CHECK(keys.width == 64 && keys.height == 64);
+    CHECK(AlphaAt(keys, 2, 2) == 255 && AlphaAt(keys, 34, 2) == 255 &&
+          AlphaAt(keys, 2, 34) == 255 && AlphaAt(keys, 34, 34) == 255);  // four filled caps
+    CHECK(AlphaAt(keys, 30, 2) == 0 && AlphaAt(keys, 0, 0) == 0 && AlphaAt(keys, 63, 63) == 0);
+    CHECK(AlphaAt(keys, 10, 7) == 0 && AlphaAt(keys, 13, 39) == 0 && AlphaAt(keys, 42, 39) == 0);  // knocked-out letters
+    CHECK(AlphaAt(keys, 17, 8) == 255 && AlphaAt(keys, 17, 26) == 0);  // W has a V bottom, not a top notch
 }
 
 int main() {
@@ -846,6 +935,8 @@ int main() {
     TestLineArtKeepsTheOriginalsEncoding();
     TestCheckFitCatchesTheFirstRun();
     TestSlotBackdrops();
+    TestPhotoKeyRouting();
+    TestMapMouseOwnership();
     TestPhotoMousePrompt();
     std::printf("prompt_glyphs_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;

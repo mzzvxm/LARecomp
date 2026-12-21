@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <mutex>
 
 #include "camera_look.h"
@@ -135,6 +136,34 @@ bool Latest(Pose* pose, double* age_seconds) {
   if (!s.valid) return false;
   *pose = s.pose;
   *age_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - s.at).count();
+  return true;
+}
+
+bool PlayerCarWorld(const uint8_t* base, float right[3], float up[3], float back[3], float pos[3]) {
+  if (!base || !Readable(kPlayerVehicle, 4)) return false;
+  const uint32_t vehicle = ReadGuestU32(base, kPlayerVehicle);
+  if (!vehicle) return false;
+  const uint32_t entity = Pointer(base, vehicle + 20);
+  if (!entity) return false;
+  const uint32_t pose = entity + 144;
+  if (!Readable(pose, 64)) return false;
+  float rows[4][3];
+  for (uint32_t r = 0; r < 4; ++r) {
+    for (uint32_t i = 0; i < 3; ++i) rows[r][i] = ReadGuestF32(base, pose + 16 * r + 4 * i);
+  }
+  for (uint32_t r = 0; r < 3; ++r) {
+    const float len = std::sqrt(rows[r][0] * rows[r][0] + rows[r][1] * rows[r][1] + rows[r][2] * rows[r][2]);
+    if (!std::isfinite(len) || len < 0.5f || len > 1.5f) return false;
+  }
+  for (uint32_t i = 0; i < 3; ++i) {
+    if (!std::isfinite(rows[3][i])) return false;
+  }
+  for (uint32_t i = 0; i < 3; ++i) {
+    right[i] = rows[0][i];
+    up[i] = rows[1][i];
+    back[i] = rows[2][i];
+    pos[i] = rows[3][i];
+  }
   return true;
 }
 
