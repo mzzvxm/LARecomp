@@ -211,7 +211,8 @@ struct Reply {
 };
 
 Reply HttpCall(uint16_t port, const std::string& method, const std::string& path,
-               const std::vector<uint8_t>& body = {}, uint32_t source_ipv4 = 0) {
+               const std::vector<uint8_t>& body = {}, uint32_t source_ipv4 = 0,
+               const std::string& extra_headers = "") {
   Reply reply;
   sock_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (s == kBad) return reply;
@@ -233,6 +234,7 @@ Reply HttpCall(uint16_t port, const std::string& method, const std::string& path
     return reply;
   }
   std::string request = method + " " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n";
+  request += extra_headers;
   if (!body.empty() || method == "POST") {
     request += "Content-Type: application/octet-stream\r\nContent-Length: " +
                std::to_string(body.size()) + "\r\n";
@@ -550,9 +552,12 @@ int main() {
             status.body.find("\"pid\":" +
                              std::to_string(larecomp::online::CurrentProcessId())) != std::string::npos,
         "Rate My Ride /status reports started and pid");
-  Check(status.body.find("\"rides\":0") != std::string::npos &&
-            status.body.find("\"leaderboards\":") != std::string::npos,
-        "Rate My Ride /status reports its service fields");
+    Check(status.body.find("\"rides\":0") != std::string::npos &&
+              status.body.find("\"leaderboards\":") != std::string::npos,
+          "Rate My Ride /status reports its service fields");
+  Check(fs::exists(data_dir / "rmr_admin.key") &&
+            fs::file_size(data_dir / "rmr_admin.key") == 33,
+        "Rate My Ride creates the loopback admin key file");
   Check(fs::exists(data_dir / "files") && fs::exists(data_dir / "leaderboards"),
         "Rate My Ride keeps its data under --data-dir");
 
@@ -634,6 +639,7 @@ int main() {
     const fs::path fake_boards_dir = root / "fake-lb";
     rmr::Store fake_store(fake_data);
     lb::Store fake_boards(fake_boards_dir);
+    AbuseRuntime fake_abuse;
     Check(fake_store.Open(&error) && fake_boards.Open(&error),
           "open separate stores for handler checks");
     fake_store.AttachBoards(&fake_boards);
@@ -642,15 +648,571 @@ int main() {
     fake_req.path = "/status";
     fake_req.peer = "203.0.113.5:5555";
     rmr::net::HttpResponse fake_res;
-    HandleRmrHttp(fake_req, fake_res, fake_store, fake_boards, false, 4321);
+    HandleRmrHttp(fake_req, fake_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key", fake_abuse, {});
     Check(fake_res.status == 404, "/status refuses a non-loopback peer with 404");
     fake_req.peer = "127.0.0.1:5555";
     fake_res = rmr::net::HttpResponse{};
-    HandleRmrHttp(fake_req, fake_res, fake_store, fake_boards, false, 4321);
+    HandleRmrHttp(fake_req, fake_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key", fake_abuse, {});
     const std::string fake_body(fake_res.body.begin(), fake_res.body.end());
     Check(fake_res.status == 200 && fake_body.find("\"started\":4321") != std::string::npos &&
-              fake_body.find("\"rides\":0") != std::string::npos,
+              fake_body.find("\"rides\":0") != std::string::npos &&
+              fake_body.find("\"ride_bytes\":0") != std::string::npos &&
+              fake_body.find("\"max_rides\":10000") != std::string::npos &&
+              fake_body.find("\"quota_alert\":false") != std::string::npos &&
+              fake_body.find("\"lb_max_rows\":200000") != std::string::npos,
           "/status answers a loopback peer from the handler");
+    rmr::Request admin_upload;
+    admin_upload.op = rmr::Op::kUpload;
+    admin_upload.token[0] = 0x61;
+    admin_upload.gamertag = "AdminTest";
+    admin_upload.files = {{1, 2, 3}};
+    Check(fake_store.Handle(admin_upload).err == rmr::kOk,
+          "seed a ride for the admin endpoint checks");
+    lb::Request admin_row;
+    admin_row.op = lb::Op::kWrite;
+    admin_row.token[0] = 0x61;
+    admin_row.gamertag = "AdminTest";
+    admin_row.view = 5;
+    admin_row.columns = {{lb::kAttrRating, lb::kTypeInt64, lb::kAggLast, 12}};
+    Check(fake_boards.Handle(admin_row).err == lb::kOk,
+          "seed a leaderboard row for the admin endpoint checks");
+    rmr::net::HttpRequest admin_req;
+    admin_req.method = "POST";
+    admin_req.path = "/admin/v1?action=delete-ride&id=52000001";
+    admin_req.headers = {{"X-Admin-Key", "test-admin-key"}};
+    admin_req.peer = "203.0.113.5:5555";
+    rmr::net::HttpResponse admin_res;
+    HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key", fake_abuse, {});
+    Check(admin_res.status == 404 && fake_store.record_count() == 1,
+          "the admin endpoint refuses non-loopback peers");
+    admin_req.peer = "127.0.0.1:5555";
+    admin_req.headers = {{"X-Admin-Key", "wrong"}};
+    admin_res = rmr::net::HttpResponse{};
+    HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key", fake_abuse, {});
+    Check(admin_res.status == 403 && fake_store.record_count() == 1,
+          "the admin endpoint requires the key");
+    admin_req.headers.clear();
+    admin_req.path = "/admin/v1?key=test-admin-key&action=delete-ride&id=52000001";
+    admin_res = rmr::net::HttpResponse{};
+    HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key", fake_abuse, {});
+    Check(admin_res.status == 403 && fake_store.record_count() == 1,
+          "a query-string admin key is refused");
+    admin_req.path = "/admin/v1?action=delete-ride&id=52000001";
+    admin_req.headers = {{"X-Admin-Key", "test-admin-key"}};
+    admin_res = rmr::net::HttpResponse{};
+    HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key", fake_abuse, {});
+    Check(admin_res.status == 200 && fake_store.record_count() == 0,
+          "the admin endpoint deletes a ride over loopback");
+    admin_req.path = "/admin/v1?action=restore-ride&id=52000001";
+    admin_res = rmr::net::HttpResponse{};
+    HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key", fake_abuse, {});
+    Check(admin_res.status == 200 && fake_store.record_count() == 1,
+          "the admin endpoint restores a ride over loopback");
+    const uint64_t admin_owner = rmr::OwnerKeyFromToken(admin_row.token);
+    char owner_hex[24];
+    std::snprintf(owner_hex, sizeof(owner_hex), "%016llX",
+                  static_cast<unsigned long long>(admin_owner));
+    admin_req.path = std::string("/admin/v1?action=delete-row&view=5&owner=") +
+                     owner_hex;
+    admin_res = rmr::net::HttpResponse{};
+    HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key", fake_abuse, {});
+    Check(admin_res.status == 200 && fake_boards.usage().rows == 0,
+          "the admin endpoint deletes a leaderboard row over loopback");
+    admin_req.path = std::string("/admin/v1?action=restore-row&view=5&owner=") +
+                     owner_hex;
+    admin_res = rmr::net::HttpResponse{};
+    HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key", fake_abuse, {});
+    Check(admin_res.status == 200 && fake_boards.usage().rows == 1,
+          "the admin endpoint restores a leaderboard row over loopback");
+    const fs::path fake_audit = root / "audit-missing-parent" / "nested" / "audit.log";
+    admin_req.path = std::string("/admin/v1?action=key-hex&owner=") + owner_hex;
+    admin_res = rmr::net::HttpResponse{};
+    HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key", fake_abuse, fake_audit);
+    const std::string key_body(admin_res.body.begin(), admin_res.body.end());
+    const std::string expected_key = rmr::TokenKeyHex(admin_upload.token);
+    std::ifstream audit_in(fake_audit, std::ios::binary);
+    const std::string audit_text((std::istreambuf_iterator<char>(audit_in)),
+                                 std::istreambuf_iterator<char>());
+    Check(admin_res.status == 200 &&
+              key_body.find("\"key\":\"" + expected_key + "\"") != std::string::npos &&
+              audit_text.find(expected_key) != std::string::npos &&
+              audit_text.find("Z admin key-hex ok:") != std::string::npos,
+          "the admin key-hex reply and audit log expose the pinned key hex");
+    Check(fs::is_directory(fake_audit.parent_path()),
+          "the admin audit log creates its missing parent folders");
+    const fs::path blocked_audit_parent = root / "audit-blocked-parent";
+    {
+      std::ofstream blocked_out(blocked_audit_parent, std::ios::binary);
+      blocked_out << "not a folder";
+    }
+    admin_req.path = std::string("/admin/v1?action=key-hex&owner=") + owner_hex;
+    admin_res = rmr::net::HttpResponse{};
+    HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key", fake_abuse, blocked_audit_parent / "audit.log");
+    const std::string blocked_body(admin_res.body.begin(), admin_res.body.end());
+    Check(admin_res.status == 500 && blocked_body.find("\"key\"") == std::string::npos &&
+              blocked_body.find("audit") != std::string::npos,
+          "the admin key-hex action is refused when the audit log cannot be written");
+    admin_req.path = std::string("/admin/v1?action=clear-pin&owner=") + owner_hex;
+    admin_res = rmr::net::HttpResponse{};
+    HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key", fake_abuse, blocked_audit_parent / "audit.log");
+    const std::string refused_clear_body(admin_res.body.begin(), admin_res.body.end());
+    std::string refused_pin_key;
+    std::string refused_pin_log;
+    Check(admin_res.status == 500 &&
+              refused_clear_body.find("audit") != std::string::npos &&
+              fake_store.AdminPinKeyHex(admin_owner, &refused_pin_key, &refused_pin_log) &&
+              refused_pin_key == expected_key,
+          "an unwritable audit path refuses a mutating admin action before changing the pin");
+    const fs::path audit_directory = root / "audit-directory-target";
+    fs::create_directories(audit_directory);
+    admin_req.path = std::string("/admin/v1?action=key-hex&owner=") + owner_hex;
+    admin_res = rmr::net::HttpResponse{};
+    HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key", fake_abuse, audit_directory);
+    const std::string directory_key_body(admin_res.body.begin(), admin_res.body.end());
+    Check(admin_res.status == 500 &&
+              directory_key_body.find("\"key\"") == std::string::npos &&
+              directory_key_body.find("audit") != std::string::npos,
+          "a later audit write failure does not return the key hex");
+    admin_req.path = std::string("/admin/v1?action=clear-pin&owner=") + owner_hex;
+    admin_res = rmr::net::HttpResponse{};
+    HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key", fake_abuse, {});
+    const std::string cleared_body(admin_res.body.begin(), admin_res.body.end());
+    Check(admin_res.status == 200 &&
+              cleared_body.find("cleared owner pin") != std::string::npos,
+          "the admin endpoint clears one owner pin over loopback");
+    admin_req.path = "/admin/v1?action=delete-ride&id=52000001";
+    admin_res = rmr::net::HttpResponse{};
+    std::string applied_log;
+    {
+      TestLogCapture capture(root / "admin-audit-applied.log");
+      HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
+                    "test-admin-key", fake_abuse, audit_directory);
+      applied_log = capture.Finish();
+    }
+    const std::string applied_body(admin_res.body.begin(), admin_res.body.end());
+    Check(admin_res.status == 500 && fake_store.record_count() == 0 &&
+              applied_body.find("action applied, audit write failed") != std::string::npos &&
+              applied_log.find("applied, audit write failed") != std::string::npos,
+          "a mutating admin action applied before a failed audit append says so in reply and log");
+  }
+  {
+    namespace ab = larecomp::online::abuse;
+    const fs::path abuse_root = root / "abuse-handler";
+    std::string abuse_error;
+    rmr::Store ab_store(abuse_root / "rmr");
+    lb::Store ab_boards(abuse_root / "lb");
+    Check(ab_store.Open(&abuse_error) && ab_boards.Open(&abuse_error),
+          "open stores for abuse handler checks");
+    auto make_tok = [](uint8_t b) {
+      rmr::Token t{};
+      t[0] = b;
+      return t;
+    };
+    int64_t fake_now_ms = 1'700'000'000'000;
+    auto fclock = [&] { return fake_now_ms; };
+    std::string ban_text;
+    ab::BanFileReader ban_reader = [&](const fs::path&) {
+      ab::BanReadResult out;
+      out.ok = true;
+      out.content = ban_text;
+      return out;
+    };
+    ab::LimiterOptions opts = DefaultRmrAbuseOptions();
+    AbuseRuntime abuse(opts, "/fake/bans.txt", fclock, fclock, ban_reader);
+    const rmr::Token normal_tok = make_tok(0x25);
+    const rmr::Token key_banned_tok = make_tok(0x23);
+    const rmr::Token owner_banned_tok = make_tok(0x24);
+    const std::string owner_banned_hex = [&] {
+      char b[24];
+      std::snprintf(b, sizeof(b), "%016llX",
+                    static_cast<unsigned long long>(rmr::OwnerKeyFromToken(owner_banned_tok)));
+      return std::string(b);
+    }();
+    ban_text = "ip 203.0.113.50\n"
+               "net 198.51.100.0/24\n"
+               "key " + rmr::TokenKeyHex(key_banned_tok) + "\n"
+               "owner " + owner_banned_hex + "\n";
+    Check(abuse.bans.ReloadNow() == ab::BanReloadResult::kLoaded &&
+              abuse.bans.status().active == 4,
+          "handler ban list reloads all ban kinds");
+    auto call_rmr = [&](rmr::Store& s, lb::Store& b, AbuseRuntime& rt,
+                        const std::string& peer, const rmr::Token& token,
+                        rmr::Op op, const char* tag) {
+      rmr::Request req;
+      req.op = op;
+      req.token = token;
+      if (op == rmr::Op::kUpload) {
+        req.gamertag = tag ? tag : "Abuse";
+        req.files = {{1, 2, 3}};
+      }
+      rmr::net::HttpRequest q;
+      q.method = "POST";
+      q.path = rmr::kHttpPath;
+      q.peer = peer;
+      q.body = rmr::EncodeRequest(req);
+      rmr::net::HttpResponse res;
+      HandleRmrHttp(q, res, s, b, false, 4321, "", rt, {});
+      rmr::Response out;
+      if (!rmr::DecodeResponse(std::vector<uint8_t>(res.body.begin(), res.body.end()), out))
+        out.err = 999;
+      return std::make_pair(res.status, out);
+    };
+    auto call_lb = [&](rmr::Store& s, lb::Store& b, AbuseRuntime& rt,
+                       const std::string& peer, const rmr::Token& token, lb::Op op) {
+      lb::Request req;
+      req.op = op;
+      req.token = token;
+      req.gamertag = "Abuse";
+      req.view = 5;
+      if (op == lb::Op::kWrite)
+        req.columns = {{lb::kAttrRating, lb::kTypeInt64, lb::kAggLast, 10}};
+      rmr::net::HttpRequest q;
+      q.method = "POST";
+      q.path = lb::kHttpPath;
+      q.peer = peer;
+      q.body = lb::EncodeRequest(req);
+      rmr::net::HttpResponse res;
+      HandleRmrHttp(q, res, s, b, false, 4321, "", rt, {});
+      lb::Response out;
+      if (!lb::DecodeResponse(std::vector<uint8_t>(res.body.begin(), res.body.end()), out))
+        out.err = 999;
+      return std::make_pair(res.status, out);
+    };
+    const auto banned_ip = call_rmr(ab_store, ab_boards, abuse, "203.0.113.50:5555",
+                                    normal_tok, rmr::Op::kTableSize, nullptr);
+    Check(banned_ip.first == 200 && banned_ip.second.err == rmr::kNotAllowed &&
+              abuse.counters.Get("banned_address") == 1,
+          "an address ban refuses a public RMR request with a protocol error");
+    const auto banned_net = call_rmr(ab_store, ab_boards, abuse, "198.51.100.7:5555",
+                                     normal_tok, rmr::Op::kTableSize, nullptr);
+    Check(banned_net.first == 200 && banned_net.second.err == rmr::kNotAllowed &&
+              abuse.counters.Get("banned_address") == 2,
+          "a /24 ban refuses a public RMR request");
+    const auto banned_key = call_rmr(ab_store, ab_boards, abuse, "192.0.2.10:5555",
+                                     key_banned_tok, rmr::Op::kTableSize, nullptr);
+    Check(banned_key.first == 200 && banned_key.second.err == rmr::kNotAllowed &&
+              abuse.counters.Get("banned_key") == 1,
+          "a key ban refuses a public RMR request");
+    const auto banned_owner =
+        call_lb(ab_store, ab_boards, abuse, "192.0.2.10:5555", owner_banned_tok, lb::Op::kWrite);
+    Check(banned_owner.first == 200 && banned_owner.second.err == lb::kNotAllowed &&
+              abuse.counters.Get("banned_owner") == 1,
+          "an owner ban refuses a public leaderboard write");
+    const auto allowed_rmr = call_rmr(ab_store, ab_boards, abuse, "192.0.2.10:5555",
+                                      normal_tok, rmr::Op::kTableSize, nullptr);
+    Check(allowed_rmr.first == 200 && allowed_rmr.second.err == rmr::kOk,
+          "a normal public RMR request passes the ban layer");
+    const auto allowed_lb =
+        call_lb(ab_store, ab_boards, abuse, "192.0.2.10:5555", normal_tok, lb::Op::kWrite);
+    Check(allowed_lb.first == 200 && allowed_lb.second.err == lb::kOk,
+          "a normal public leaderboard write passes the ban layer");
+    rmr::net::HttpRequest status_req;
+    status_req.method = "GET";
+    status_req.path = "/status";
+    status_req.peer = "127.0.0.1:5555";
+    rmr::net::HttpResponse status_res;
+    HandleRmrHttp(status_req, status_res, ab_store, ab_boards, false, 4321, "key", abuse, {});
+    const std::string status_text(status_res.body.begin(), status_res.body.end());
+    Check(status_text.find("\"abuse\":{\"limiter\":") != std::string::npos &&
+              status_text.find("\"allowed\":{") != std::string::npos &&
+              status_text.find("\"busiest_addresses\":{") != std::string::npos &&
+              status_text.find("192.0.2.x") != std::string::npos &&
+              status_text.find("\"bans\":{") != std::string::npos &&
+              status_text.find("\"counters\":{") != std::string::npos &&
+              status_text.find("\"banned_address\":2") != std::string::npos &&
+              status_text.find("\"banned_key\":1") != std::string::npos,
+          "/status exposes abuse limiter, ban and refusal counters");
+    auto call_rmr_request = [&](const rmr::Request& request) {
+      rmr::net::HttpRequest q;
+      q.method = "POST";
+      q.path = rmr::kHttpPath;
+      q.peer = "192.0.2.10:5555";
+      q.body = rmr::EncodeRequest(request);
+      rmr::net::HttpResponse res;
+      HandleRmrHttp(q, res, ab_store, ab_boards, false, 4321, "", abuse, {});
+      rmr::Response out;
+      if (!rmr::DecodeResponse(std::vector<uint8_t>(res.body.begin(), res.body.end()), out))
+        out.err = 999;
+      return std::make_pair(res.status, out);
+    };
+    rmr::Request hidden_upload;
+    hidden_upload.op = rmr::Op::kUpload;
+    hidden_upload.token = owner_banned_tok;
+    hidden_upload.gamertag = "HiddenOwner";
+    hidden_upload.files = {{4, 5, 6}};
+    const auto hidden_seed = ab_store.Handle(hidden_upload);
+    Check(hidden_seed.err == rmr::kOk && hidden_seed.records.size() == 1,
+          "seed a ride owned by the banned owner for handler visibility checks");
+    const uint32_t hidden_ride =
+        hidden_seed.records.empty() ? 0 : hidden_seed.records[0].id;
+    const uint32_t hidden_file =
+        hidden_seed.records.empty() ? 0 : hidden_seed.records[0].file_ids[0];
+    rmr::Request hidden_rate;
+    hidden_rate.op = rmr::Op::kRate;
+    hidden_rate.token = normal_tok;
+    hidden_rate.record_id = hidden_ride;
+    hidden_rate.rating = 8;
+    Check(ab_store.Handle(hidden_rate).err == rmr::kOk,
+          "rate the banned owner's ride for the table listing check");
+    const auto owner_rmr_post = call_rmr(ab_store, ab_boards, abuse, "192.0.2.10:5555",
+                                         owner_banned_tok, rmr::Op::kTableSize, nullptr);
+    Check(owner_rmr_post.first == 200 && owner_rmr_post.second.err == rmr::kNotAllowed &&
+              abuse.counters.Get("banned_owner") == 2,
+          "an owner ban refuses a public Rate My Ride request");
+    rmr::Request owner_list;
+    owner_list.op = rmr::Op::kByOwner;
+    owner_list.token = normal_tok;
+    owner_list.owner = rmr::OwnerKeyFromToken(owner_banned_tok);
+    owner_list.count = 10;
+    const auto hidden_list = call_rmr_request(owner_list);
+    Check(hidden_list.first == 200 && hidden_list.second.err == rmr::kOk &&
+              hidden_list.second.records.empty(),
+          "an owner ban hides the ride from a by-owner listing at the handler");
+    rmr::Request owner_table;
+    owner_table.op = rmr::Op::kTableSize;
+    owner_table.token = normal_tok;
+    const auto hidden_table = call_rmr_request(owner_table);
+    Check(hidden_table.first == 200 && hidden_table.second.err == rmr::kOk &&
+              hidden_table.second.count == 0,
+          "an owner ban hides the ride from the table listing at the handler");
+    rmr::Request owner_random;
+    owner_random.op = rmr::Op::kRandom;
+    owner_random.token = normal_tok;
+    owner_random.count = 10;
+    owner_random.min_ratings = 0;
+    const auto hidden_random = call_rmr_request(owner_random);
+    bool random_has_hidden = false;
+    for (const auto& record : hidden_random.second.records)
+      if (record.id == hidden_ride) random_has_hidden = true;
+    Check(hidden_random.first == 200 && hidden_random.second.err == rmr::kOk &&
+              !random_has_hidden,
+          "an owner ban hides the ride from a random listing at the handler");
+    rmr::Request owner_download;
+    owner_download.op = rmr::Op::kDownload;
+    owner_download.token = normal_tok;
+    owner_download.file_id = hidden_file;
+    const auto hidden_download = call_rmr_request(owner_download);
+    Check(hidden_download.first == 200 && hidden_download.second.err == rmr::kFileNotFound,
+          "an owner ban hides the ride download at the handler");
+    rmr::net::HttpRequest get_ban;
+    get_ban.method = "GET";
+    get_ban.path = rmr::kHttpPath;
+    get_ban.peer = "203.0.113.50:5555";
+    rmr::net::HttpResponse get_ban_res;
+    HandleRmrHttp(get_ban, get_ban_res, ab_store, ab_boards, false, 4321, "", abuse, {});
+    Check(get_ban_res.status == 403, "GET RMR status is forbidden from a banned address");
+    get_ban.path = lb::kHttpPath;
+    get_ban.peer = "198.51.100.7:5555";
+    get_ban_res = rmr::net::HttpResponse{};
+    HandleRmrHttp(get_ban, get_ban_res, ab_store, ab_boards, false, 4321, "", abuse, {});
+    Check(get_ban_res.status == 403, "GET leaderboard status is forbidden from a banned /24");
+    const auto lb_banned_ip = call_lb(ab_store, ab_boards, abuse, "203.0.113.50:5555",
+                                      normal_tok, lb::Op::kWrite);
+    const auto lb_banned_net = call_lb(ab_store, ab_boards, abuse, "198.51.100.7:5555",
+                                       normal_tok, lb::Op::kWrite);
+    Check(lb_banned_ip.first == 200 && lb_banned_ip.second.err == lb::kNotAllowed &&
+              lb_banned_net.first == 200 && lb_banned_net.second.err == lb::kNotAllowed &&
+              abuse.counters.Get("banned_address") == 6,
+          "leaderboard requests from banned addresses and networks are refused");
+
+    // Rate limits count every request/retry and refuse with HTTP 200 + a
+    // protocol error, so old clients do not enter a retry storm.
+    rmr::Store rate_store(abuse_root / "rate-rmr");
+    lb::Store rate_boards(abuse_root / "rate-lb");
+    Check(rate_store.Open(&abuse_error) && rate_boards.Open(&abuse_error),
+          "open stores for rate checks");
+    ab::LimiterOptions rate_opts = DefaultRmrAbuseOptions();
+    rate_opts.policies[static_cast<size_t>(ab::BucketClass::kRead)] = {1.0, 2.0, false};
+    rate_opts.policies[static_cast<size_t>(ab::BucketClass::kWrite)] = {1.0, 1.0, false};
+    rate_opts.policies[static_cast<size_t>(ab::BucketClass::kLeaderboardWrite)] = {1.0, 1.0, false};
+    AbuseRuntime rate_abuse(rate_opts, "/fake/bans.txt", fclock, fclock, ban_reader);
+    int reads_ok = 0, reads_limited = 0;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+      const auto reply = call_rmr(rate_store, rate_boards, rate_abuse, "192.0.2.20:5555",
+                                  normal_tok, rmr::Op::kTableSize, nullptr);
+      if (reply.first == 200 && reply.second.err == rmr::kOk) ++reads_ok;
+      else if (reply.first == 200 && reply.second.err == rmr::kNotAllowed) ++reads_limited;
+    }
+    Check(reads_ok == 2 && reads_limited == 1 &&
+              rate_abuse.limiter.DropCount(ab::BucketClass::kRead) == 1 &&
+              rate_abuse.counters.Get("rate_refused") == 1,
+          "three old-client read attempts count as three requests and the third is refused");
+    const auto lb_first = call_lb(rate_store, rate_boards, rate_abuse, "192.0.2.20:5555",
+                                  normal_tok, lb::Op::kWrite);
+    const auto lb_second = call_lb(rate_store, rate_boards, rate_abuse, "192.0.2.20:5555",
+                                   normal_tok, lb::Op::kWrite);
+    Check(lb_first.first == 200 && lb_first.second.err == lb::kOk &&
+              lb_second.first == 200 && lb_second.second.err == lb::kNotAllowed &&
+              rate_abuse.limiter.DropCount(ab::BucketClass::kLeaderboardWrite) == 1 &&
+              rate_abuse.limiter.DropCount(ab::BucketClass::kWrite) == 0,
+          "a rate-limited leaderboard write uses its own class and returns a protocol error");
+    {
+      ab::LimiterOptions sep_opts = DefaultRmrAbuseOptions();
+      sep_opts.policies[static_cast<size_t>(ab::BucketClass::kWrite)] = {1.0, 1.0, false};
+      AbuseRuntime sep_abuse(sep_opts, "/fake/bans.txt", fclock, fclock, ban_reader);
+      const auto seed = call_rmr(rate_store, rate_boards, sep_abuse, "192.0.2.21:5555",
+                                 make_tok(0x91), rmr::Op::kUpload, "Separate");
+      const uint32_t seed_id = seed.second.records.empty() ? 0 : seed.second.records[0].id;
+      auto call_owner_data = [&](const rmr::Token& token) {
+        rmr::Request r;
+        r.op = rmr::Op::kUserData;
+        r.token = token;
+        r.record_id = seed_id;
+        r.userdata = {1};
+        rmr::net::HttpRequest q;
+        q.method = "POST";
+        q.path = rmr::kHttpPath;
+        q.peer = "192.0.2.21:5555";
+        q.body = rmr::EncodeRequest(r);
+        rmr::net::HttpResponse res;
+        HandleRmrHttp(q, res, rate_store, rate_boards, false, 4321, "", sep_abuse, {});
+        rmr::Response out;
+        if (!rmr::DecodeResponse(std::vector<uint8_t>(res.body.begin(), res.body.end()), out))
+          out.err = 999;
+        return out;
+      };
+      const auto first_ud = call_owner_data(make_tok(0x91));
+      const auto second_ud = call_owner_data(make_tok(0x91));
+      const auto lb_after_owner = call_lb(rate_store, rate_boards, sep_abuse,
+                                          "192.0.2.21:5555", make_tok(0x92), lb::Op::kWrite);
+      Check(seed.first == 200 && seed.second.err == rmr::kOk &&
+                first_ud.err == rmr::kOk && second_ud.err == rmr::kNotAllowed &&
+                lb_after_owner.first == 200 && lb_after_owner.second.err == lb::kOk,
+            "leaderboard writes are limited separately from RMR user-data writes");
+    }
+    // Quota and rate together: a quota refusal consumes the rate token, the
+    // next request is refused by the rate bucket.
+    rmr::Store combo_store(abuse_root / "combo-rmr");
+    rmr::Store::Limits combo_limits;
+    combo_limits.max_rides = 1;
+    combo_store.SetLimits(combo_limits);
+    Check(combo_store.Open(&abuse_error), "open store for rate and quota together");
+    ab::LimiterOptions combo_opts = DefaultRmrAbuseOptions();
+    combo_opts.policies[static_cast<size_t>(ab::BucketClass::kUpload)] = {1.0, 2.0, false};
+    AbuseRuntime combo_abuse(combo_opts, "/fake/bans.txt", fclock, fclock, ban_reader);
+    const auto up1 = call_rmr(combo_store, rate_boards, combo_abuse, "192.0.2.30:5555",
+                              make_tok(0x41), rmr::Op::kUpload, "One");
+    const auto up2 = call_rmr(combo_store, rate_boards, combo_abuse, "192.0.2.30:5555",
+                              make_tok(0x42), rmr::Op::kUpload, "Two");
+    const auto up3 = call_rmr(combo_store, rate_boards, combo_abuse, "192.0.2.30:5555",
+                              make_tok(0x43), rmr::Op::kUpload, "Three");
+    Check(up1.first == 200 && up1.second.err == rmr::kOk &&
+              up2.first == 200 && up2.second.err == rmr::kNotAllowed &&
+              up3.first == 200 && up3.second.err == rmr::kNotAllowed &&
+              combo_store.record_count() == 1 &&
+              combo_abuse.limiter.DropCount(ab::BucketClass::kUpload) == 1 &&
+              combo_abuse.counters.Get("rate_refused") == 1,
+          "quota and rate refusals compose without writing over the ride cap");
+
+    // /24 scope: fresh addresses and owners still share the network bucket.
+    ab::BanFileReader empty_reader = [](const fs::path&) {
+      ab::BanReadResult out;
+      out.ok = true;
+      return out;
+    };
+    ab::LimiterOptions scope_opts = DefaultRmrAbuseOptions();
+    scope_opts.policies[static_cast<size_t>(ab::BucketClass::kRead)] = {10.0, 1.0, false};
+    scope_opts.scope_scale[static_cast<size_t>(ab::BucketScope::kNetwork)] = 2.0;
+    AbuseRuntime scope_abuse(scope_opts, "/fake/bans.txt", fclock, fclock, empty_reader);
+    const auto scope1 = call_rmr(rate_store, rate_boards, scope_abuse, "203.0.113.101:5555",
+                                 make_tok(0x51), rmr::Op::kTableSize, nullptr);
+    const auto scope2 = call_rmr(rate_store, rate_boards, scope_abuse, "203.0.113.102:5555",
+                                 make_tok(0x52), rmr::Op::kTableSize, nullptr);
+    const auto scope3 = call_rmr(rate_store, rate_boards, scope_abuse, "203.0.113.103:5555",
+                                 make_tok(0x53), rmr::Op::kTableSize, nullptr);
+    Check(scope1.second.err == rmr::kOk && scope2.second.err == rmr::kOk &&
+              scope3.second.err == rmr::kNotAllowed &&
+              scope_abuse.limiter.DropCount(ab::BucketClass::kRead) == 1,
+          "the /24 scope limits addresses on the same network at the handler");
+
+    // Owner-only path: a non-IPv4 peer has no address scope.
+    ab::LimiterOptions owner_opts = DefaultRmrAbuseOptions();
+    owner_opts.policies[static_cast<size_t>(ab::BucketClass::kRead)] = {10.0, 1.0, false};
+    AbuseRuntime owner_abuse(owner_opts, "/fake/bans.txt", fclock, fclock, empty_reader);
+    const auto owner1 = call_rmr(rate_store, rate_boards, owner_abuse, "2001:db8::1:5555",
+                                 make_tok(0x61), rmr::Op::kTableSize, nullptr);
+    const auto owner2 = call_rmr(rate_store, rate_boards, owner_abuse, "2001:db8::1:5555",
+                                 make_tok(0x61), rmr::Op::kTableSize, nullptr);
+    Check(owner1.second.err == rmr::kOk && owner2.second.err == rmr::kNotAllowed &&
+              owner_abuse.limiter.AllowedCount(ab::BucketClass::kRead) == 1 &&
+              owner_abuse.limiter.DropCount(ab::BucketClass::kRead) == 1,
+          "a non-IPv4 peer is limited through its owner bucket only");
+
+    // Default leaderboard_write policy: 256 writes from one address/owner
+    // (four 64-view race ends) pass in one instant, the 257th is refused,
+    // and the read class from the same address still passes.
+    rmr::Store burst_store(abuse_root / "default-burst-rmr");
+    lb::Store burst_boards(abuse_root / "default-burst-lb");
+    Check(burst_store.Open(&abuse_error) && burst_boards.Open(&abuse_error),
+          "open stores for the default leaderboard write burst");
+    AbuseRuntime burst_abuse(DefaultRmrAbuseOptions(), "/fake/bans.txt", fclock, fclock,
+                             empty_reader);
+    const rmr::Token burst_token = make_tok(0x71);
+    auto call_lb_write = [&](uint32_t view) {
+      lb::Request request;
+      request.op = lb::Op::kWrite;
+      request.token = burst_token;
+      request.gamertag = "Burst";
+      request.view = view;
+      request.columns = {{lb::kAttrRating, lb::kTypeInt64, lb::kAggLast, 10}};
+      rmr::net::HttpRequest q;
+      q.method = "POST";
+      q.path = lb::kHttpPath;
+      q.peer = "198.51.100.20:5555";
+      q.body = lb::EncodeRequest(request);
+      rmr::net::HttpResponse res;
+      HandleRmrHttp(q, res, burst_store, burst_boards, false, 4321, "", burst_abuse, {});
+      lb::Response out;
+      if (!lb::DecodeResponse(std::vector<uint8_t>(res.body.begin(), res.body.end()), out))
+        out.err = 999;
+      return std::make_pair(res.status, out);
+    };
+    int burst_ok = 0;
+    for (int session = 0; session < 4; ++session) {
+      for (uint32_t view = 1; view <= 64; ++view) {
+        const auto reply = call_lb_write(view);
+        if (reply.first == 200 && reply.second.err == lb::kOk) ++burst_ok;
+      }
+    }
+    Check(burst_ok == 256,
+          "the default leaderboard write class accepts 256 requests (four 64-view sessions)");
+    const auto burst_over = call_lb_write(1);
+    Check(burst_over.first == 200 && burst_over.second.err == lb::kNotAllowed &&
+              burst_abuse.limiter.AllowedCount(ab::BucketClass::kLeaderboardWrite) == 256 &&
+              burst_abuse.limiter.DropCount(ab::BucketClass::kLeaderboardWrite) == 1,
+          "the 257th default leaderboard write in the same instant is refused");
+    const auto read_after_burst =
+        call_rmr(burst_store, burst_boards, burst_abuse, "198.51.100.20:5555", burst_token,
+                 rmr::Op::kTableSize, nullptr);
+    Check(read_after_burst.first == 200 && read_after_burst.second.err == rmr::kOk &&
+              burst_abuse.limiter.AllowedCount(ab::BucketClass::kRead) == 1,
+          "the read class still passes after the default leaderboard write burst");
+    fake_now_ms += 1000;
+    int refill_ok = 0;
+    for (int i = 0; i < 5; ++i) {
+      const auto reply = call_lb_write(1);
+      if (reply.first == 200 && reply.second.err == lb::kOk) ++refill_ok;
+    }
+    const auto refill_over = call_lb_write(1);
+    Check(refill_ok == 5 && refill_over.first == 200 &&
+              refill_over.second.err == lb::kNotAllowed &&
+              burst_abuse.limiter.AllowedCount(ab::BucketClass::kLeaderboardWrite) == 261 &&
+              burst_abuse.limiter.DropCount(ab::BucketClass::kLeaderboardWrite) == 2,
+          "the default leaderboard write class refills five writes per second");
   }
   {
     lb::Request lb_write;
@@ -856,6 +1418,215 @@ int main() {
       budget_server.join();
       Check(budget_exited && budget_result.load() == 0,
             "the body-budget server exits 0 on SIGTERM");
+    }
+  }
+
+  // Quotas are settings: a one-ride server, /status counters, refusal and the
+  // loopback admin endpoint over a real HTTP connection.
+  {
+    const uint16_t cap_port = FreePort();
+    const fs::path cap_dir = root / "rmr-cap-and-admin";
+    Check(cap_port != 0, "found a loopback port for the quota settings check");
+    if (cap_port != 0) {
+      g_stop = false;
+      std::string cap_port_text = std::to_string(cap_port);
+      std::string cap_dir_text = cap_dir.string();
+      const fs::path cap_key_path = root / "cap-admin.key";
+      std::error_code cap_ec;
+      fs::create_directories(cap_dir, cap_ec);
+      {
+        std::ofstream bans_out(cap_dir / "bans.txt", std::ios::binary);
+        bans_out << "ip 203.0.113.99\nride 52000001\n";
+      }
+      std::vector<std::string> cap_args = {
+          exe_name, port_flag, cap_port_text, bind_flag, bind_text, data_flag,
+          cap_dir_text, "--max-rides", "1", "--admin-key-file",
+          cap_key_path.string(), "--new-lb-rows-per-address-per-day", "1",
+          "--ratings-per-address-per-day", "1", "--bans-file",
+          (cap_dir / "bans.txt").string(), "--rate-read-per-sec", "1",
+          "--rate-read-burst", "2"};
+      std::vector<char*> cap_argv;
+      for (auto& s : cap_args) cap_argv.push_back(s.data());
+      std::atomic<int> cap_result{-1};
+      std::thread cap_server([&] {
+        cap_result = larecomp_rmr_program_main(static_cast<int>(cap_argv.size()),
+                                               cap_argv.data());
+      });
+      Reply cap_status;
+      const bool cap_ready =
+          WaitFor(cap_result, cap_port, "/status", &cap_status) && cap_status.status == 200;
+      Check(cap_ready && cap_status.body.find("\"max_rides\":1") != std::string::npos &&
+                cap_status.body.find("\"quota_alert\":false") != std::string::npos,
+            "Rate My Ride applies --max-rides and exposes its counters in /status");
+      rmr::Request cap_upload;
+      cap_upload.op = rmr::Op::kUpload;
+      cap_upload.token[0] = 0x71;
+      cap_upload.gamertag = "CapOne";
+      cap_upload.files = {{1, 2, 3}};
+      const Reply cap_first = HttpCall(cap_port, "POST", rmr::kHttpPath,
+                                      rmr::EncodeRequest(cap_upload));
+      rmr::Request cap_second = cap_upload;
+      cap_second.token[0] = 0x72;
+      cap_second.gamertag = "CapTwo";
+      const Reply cap_refused = HttpCall(cap_port, "POST", rmr::kHttpPath,
+                                        rmr::EncodeRequest(cap_second));
+      rmr::Response cap_ride;
+      rmr::Response cap_refusal;
+      Check(cap_first.status == 200 &&
+                rmr::DecodeResponse(std::vector<uint8_t>(cap_first.body.begin(), cap_first.body.end()),
+                                    cap_ride) &&
+                cap_ride.err == rmr::kOk && cap_ride.records.size() == 1 &&
+                cap_refused.status == 200 &&
+                rmr::DecodeResponse(
+                    std::vector<uint8_t>(cap_refused.body.begin(), cap_refused.body.end()),
+                    cap_refusal) &&
+                cap_refusal.err == rmr::kNotAllowed,
+            "an upload over the configured ride cap is refused with the protocol error");
+      if (cap_ride.records.size() == 1 && cap_ride.records[0].file_count > 0) {
+        rmr::Request banned_download;
+        banned_download.op = rmr::Op::kDownload;
+        banned_download.token = cap_upload.token;
+        banned_download.record_id = cap_ride.records[0].id;
+        banned_download.file_id = cap_ride.records[0].file_ids[0];
+        banned_download.max_bytes = rmr::kMaxPhotoBytes;
+        const Reply banned_dl = HttpCall(cap_port, "POST", rmr::kHttpPath,
+                                         rmr::EncodeRequest(banned_download));
+        rmr::Response banned_dl_out;
+        Check(banned_dl.status == 200 &&
+                  rmr::DecodeResponse(
+                      std::vector<uint8_t>(banned_dl.body.begin(), banned_dl.body.end()),
+                      banned_dl_out) &&
+                  banned_dl_out.err == rmr::kFileNotFound,
+              "the configured bans file hides a banned ride file at the server");
+      }
+      std::string admin_key;
+      {
+        std::ifstream key_in(cap_key_path);
+        std::getline(key_in, admin_key);
+        if (!admin_key.empty() && admin_key.back() == '\r') admin_key.pop_back();
+      }
+      const std::string admin_header = "X-Admin-Key: " + admin_key + "\r\n";
+      Check(fs::exists(cap_key_path) && !fs::exists(cap_dir / "rmr_admin.key"),
+            "--admin-key-file moves the admin key outside the data directory");
+      const Reply query_key = HttpCall(
+          cap_port, "POST",
+          "/admin/v1?key=" + admin_key + "&action=delete-ride&id=52000001");
+      Check(query_key.status == 403, "the admin endpoint ignores a query-string key");
+      const Reply bad_key = HttpCall(
+          cap_port, "POST", "/admin/v1?action=delete-ride&id=52000001", {}, 0,
+          "X-Admin-Key: wrong\r\n");
+      Check(bad_key.status == 403, "the admin endpoint over HTTP requires the key");
+      const Reply deleted_http = HttpCall(
+          cap_port, "POST", "/admin/v1?action=delete-ride&id=52000001", {}, 0, admin_header);
+      Check(deleted_http.status == 200 &&
+                deleted_http.body.find("\"ok\":true") != std::string::npos,
+            "the admin endpoint over HTTP deletes a ride on loopback");
+      const Reply restored_http = HttpCall(
+          cap_port, "POST", "/admin/v1?action=restore-ride&id=52000001", {}, 0, admin_header);
+      Check(restored_http.status == 200 &&
+                restored_http.body.find("\"ok\":true") != std::string::npos,
+            "the admin endpoint over HTTP restores a ride on loopback");
+      char owner_buf[24];
+      std::snprintf(owner_buf, sizeof(owner_buf), "%016llX",
+                    static_cast<unsigned long long>(
+                        rmr::OwnerKeyFromToken(cap_upload.token)));
+      const Reply cleared_pin = HttpCall(
+          cap_port, "POST",
+          std::string("/admin/v1?action=clear-pin&owner=") + owner_buf, {}, 0,
+          admin_header);
+      Check(cleared_pin.status == 200 &&
+                cleared_pin.body.find("\"ok\":true") != std::string::npos &&
+                cleared_pin.body.find("cleared owner pin") != std::string::npos,
+            "the admin endpoint clears one owner pin over HTTP");
+      const Reply delete_again = HttpCall(
+          cap_port, "POST", "/admin/v1?action=delete-ride&id=52000001", {}, 0, admin_header);
+      rmr::Request cap_upload2 = cap_upload;
+      cap_upload2.token[0] = 0x85;
+      cap_upload2.gamertag = "CapFresh";
+      const Reply cap_fresh =
+          HttpCall(cap_port, "POST", rmr::kHttpPath, rmr::EncodeRequest(cap_upload2));
+      rmr::Response fresh_ride;
+      Check(delete_again.status == 200 &&
+                rmr::DecodeResponse(
+                    std::vector<uint8_t>(cap_fresh.body.begin(), cap_fresh.body.end()),
+                    fresh_ride) &&
+                fresh_ride.err == rmr::kOk && fresh_ride.records.size() == 1 &&
+                fresh_ride.records[0].id == 0x52000002u,
+            "a fresh unbanned ride can be uploaded after an admin delete");
+      rmr::Request cap_rate;
+      cap_rate.op = rmr::Op::kRate;
+      cap_rate.token[0] = 0x81;
+      cap_rate.record_id = fresh_ride.records.empty() ? 0 : fresh_ride.records[0].id;
+      cap_rate.rating = 8;
+      const Reply rate_first =
+          HttpCall(cap_port, "POST", rmr::kHttpPath, rmr::EncodeRequest(cap_rate));
+      rmr::Request cap_rate2 = cap_rate;
+      cap_rate2.token[0] = 0x82;
+      const Reply rate_second =
+          HttpCall(cap_port, "POST", rmr::kHttpPath, rmr::EncodeRequest(cap_rate2));
+      rmr::Response rate_out1, rate_out2;
+      Check(rate_first.status == 200 &&
+                rmr::DecodeResponse(
+                    std::vector<uint8_t>(rate_first.body.begin(), rate_first.body.end()),
+                    rate_out1) &&
+                rate_out1.err == rmr::kOk && rate_second.status == 200 &&
+                rmr::DecodeResponse(
+                    std::vector<uint8_t>(rate_second.body.begin(), rate_second.body.end()),
+                    rate_out2) &&
+                rate_out2.err == rmr::kNotAllowed,
+            "--ratings-per-address-per-day wires the rating cap into the server");
+      lb::Request cap_lb;
+      cap_lb.op = lb::Op::kWrite;
+      cap_lb.token[0] = 0x83;
+      cap_lb.gamertag = "LbOne";
+      cap_lb.view = 9;
+      cap_lb.columns = {{lb::kAttrRating, lb::kTypeInt64, lb::kAggLast, 5}};
+      const Reply lb_one =
+          HttpCall(cap_port, "POST", lb::kHttpPath, lb::EncodeRequest(cap_lb));
+      lb::Request cap_lb2 = cap_lb;
+      cap_lb2.token[0] = 0x84;
+      cap_lb2.gamertag = "LbTwo";
+      const Reply lb_two =
+          HttpCall(cap_port, "POST", lb::kHttpPath, lb::EncodeRequest(cap_lb2));
+      lb::Response lb_out1, lb_out2;
+      Check(lb_one.status == 200 &&
+                lb::DecodeResponse(
+                    std::vector<uint8_t>(lb_one.body.begin(), lb_one.body.end()), lb_out1) &&
+                lb_out1.err == lb::kOk && lb_two.status == 200 &&
+                lb::DecodeResponse(
+                    std::vector<uint8_t>(lb_two.body.begin(), lb_two.body.end()), lb_out2) &&
+                lb_out2.err == lb::kNotAllowed,
+            "--new-lb-rows-per-address-per-day wires the new-row cap into the server");
+      rmr::Request cap_read;
+      cap_read.op = rmr::Op::kTableSize;
+      cap_read.token[0] = 0x73;
+      int cap_reads_ok = 0, cap_reads_limited = 0;
+      for (int attempt = 0; attempt < 3; ++attempt) {
+        const Reply read_reply = HttpCall(cap_port, "POST", rmr::kHttpPath,
+                                          rmr::EncodeRequest(cap_read));
+        rmr::Response read_out;
+        if (read_reply.status == 200 &&
+            rmr::DecodeResponse(
+                std::vector<uint8_t>(read_reply.body.begin(), read_reply.body.end()),
+                read_out)) {
+          if (read_out.err == rmr::kOk) ++cap_reads_ok;
+          else if (read_out.err == rmr::kNotAllowed) ++cap_reads_limited;
+        }
+      }
+      Check(cap_reads_ok == 2 && cap_reads_limited == 1,
+            "the server CLI rate limit counts three old-client attempts and refuses the third");
+      const Reply rate_status = HttpCall(cap_port, "GET", "/status");
+      Check(rate_status.status == 200 &&
+                rate_status.body.find("\"abuse\":{\"limiter\":") != std::string::npos &&
+                rate_status.body.find("\"rate_refused\":1") != std::string::npos &&
+                rate_status.body.find("\"bans\":{") != std::string::npos,
+            "/status exposes the live abuse counters and bans after rate refusals");
+      if (cap_result.load() == -1) std::raise(SIGTERM);
+      const bool cap_exited = WaitExit(cap_result, 5);
+      StopIfStillRunning(cap_result);
+      cap_server.join();
+      Check(cap_exited && cap_result.load() == 0,
+            "the quota/admin server exits 0 on SIGTERM");
     }
   }
 
@@ -1361,6 +2132,25 @@ int main() {
   }
 #endif
 
+  {
+    const fs::path startup_dir = root / "rmr-audit-startup";
+    fs::create_directories(startup_dir / "data");
+    const fs::path blocked_parent = startup_dir / "blocked-parent";
+    {
+      std::ofstream blocked_out(blocked_parent, std::ios::binary);
+      blocked_out << "not a folder";
+    }
+    std::string exe = "larecomp_rmr_server";
+    std::string data_flag = "--data-dir";
+    std::string data_text = (startup_dir / "data").string();
+    std::string audit_flag = "--admin-audit-log";
+    std::string audit_text = (blocked_parent / "audit.log").string();
+    char* args[] = {exe.data(), data_flag.data(), data_text.data(), audit_flag.data(),
+                    audit_text.data()};
+    const int code = larecomp_rmr_program_main(5, args);
+    Check(code == 2,
+          "Rate My Ride exits 2 when the admin audit log cannot be opened at startup");
+  }
   fs::remove_all(root);
   state->finished = true;
   std::printf("Rate My Ride server: %d check(s), %d failure(s)\n", g_checks, g_failures);
