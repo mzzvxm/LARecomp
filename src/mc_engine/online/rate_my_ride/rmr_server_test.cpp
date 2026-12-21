@@ -550,9 +550,12 @@ int main() {
             status.body.find("\"pid\":" +
                              std::to_string(larecomp::online::CurrentProcessId())) != std::string::npos,
         "Rate My Ride /status reports started and pid");
-  Check(status.body.find("\"rides\":0") != std::string::npos &&
-            status.body.find("\"leaderboards\":") != std::string::npos,
-        "Rate My Ride /status reports its service fields");
+    Check(status.body.find("\"rides\":0") != std::string::npos &&
+              status.body.find("\"leaderboards\":") != std::string::npos,
+          "Rate My Ride /status reports its service fields");
+  Check(fs::exists(data_dir / "rmr_admin.key") &&
+            fs::file_size(data_dir / "rmr_admin.key") == 33,
+        "Rate My Ride creates the loopback admin key file");
   Check(fs::exists(data_dir / "files") && fs::exists(data_dir / "leaderboards"),
         "Rate My Ride keeps its data under --data-dir");
 
@@ -642,15 +645,82 @@ int main() {
     fake_req.path = "/status";
     fake_req.peer = "203.0.113.5:5555";
     rmr::net::HttpResponse fake_res;
-    HandleRmrHttp(fake_req, fake_res, fake_store, fake_boards, false, 4321);
+    HandleRmrHttp(fake_req, fake_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key");
     Check(fake_res.status == 404, "/status refuses a non-loopback peer with 404");
     fake_req.peer = "127.0.0.1:5555";
     fake_res = rmr::net::HttpResponse{};
-    HandleRmrHttp(fake_req, fake_res, fake_store, fake_boards, false, 4321);
+    HandleRmrHttp(fake_req, fake_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key");
     const std::string fake_body(fake_res.body.begin(), fake_res.body.end());
     Check(fake_res.status == 200 && fake_body.find("\"started\":4321") != std::string::npos &&
-              fake_body.find("\"rides\":0") != std::string::npos,
+              fake_body.find("\"rides\":0") != std::string::npos &&
+              fake_body.find("\"ride_bytes\":0") != std::string::npos &&
+              fake_body.find("\"max_rides\":10000") != std::string::npos &&
+              fake_body.find("\"quota_alert\":false") != std::string::npos &&
+              fake_body.find("\"lb_max_rows\":200000") != std::string::npos,
           "/status answers a loopback peer from the handler");
+    rmr::Request admin_upload;
+    admin_upload.op = rmr::Op::kUpload;
+    admin_upload.token[0] = 0x61;
+    admin_upload.gamertag = "AdminTest";
+    admin_upload.files = {{1, 2, 3}};
+    Check(fake_store.Handle(admin_upload).err == rmr::kOk,
+          "seed a ride for the admin endpoint checks");
+    lb::Request admin_row;
+    admin_row.op = lb::Op::kWrite;
+    admin_row.token[0] = 0x61;
+    admin_row.gamertag = "AdminTest";
+    admin_row.view = 5;
+    admin_row.columns = {{lb::kAttrRating, lb::kTypeInt64, lb::kAggLast, 12}};
+    Check(fake_boards.Handle(admin_row).err == lb::kOk,
+          "seed a leaderboard row for the admin endpoint checks");
+    rmr::net::HttpRequest admin_req;
+    admin_req.method = "POST";
+    admin_req.path = "/admin/v1?key=test-admin-key&action=delete-ride&id=52000001";
+    admin_req.peer = "203.0.113.5:5555";
+    rmr::net::HttpResponse admin_res;
+    HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key");
+    Check(admin_res.status == 404 && fake_store.record_count() == 1,
+          "the admin endpoint refuses non-loopback peers");
+    admin_req.peer = "127.0.0.1:5555";
+    admin_req.path = "/admin/v1?key=wrong&action=delete-ride&id=52000001";
+    admin_res = rmr::net::HttpResponse{};
+    HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key");
+    Check(admin_res.status == 403 && fake_store.record_count() == 1,
+          "the admin endpoint requires the key");
+    admin_req.path = "/admin/v1?key=test-admin-key&action=delete-ride&id=52000001";
+    admin_res = rmr::net::HttpResponse{};
+    HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key");
+    Check(admin_res.status == 200 && fake_store.record_count() == 0,
+          "the admin endpoint deletes a ride over loopback");
+    admin_req.path = "/admin/v1?key=test-admin-key&action=restore-ride&id=52000001";
+    admin_res = rmr::net::HttpResponse{};
+    HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key");
+    Check(admin_res.status == 200 && fake_store.record_count() == 1,
+          "the admin endpoint restores a ride over loopback");
+    const uint64_t admin_owner = rmr::OwnerKeyFromToken(admin_row.token);
+    char owner_hex[24];
+    std::snprintf(owner_hex, sizeof(owner_hex), "%016llX",
+                  static_cast<unsigned long long>(admin_owner));
+    admin_req.path = std::string("/admin/v1?key=test-admin-key&action=delete-row&view=5&owner=") +
+                     owner_hex;
+    admin_res = rmr::net::HttpResponse{};
+    HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key");
+    Check(admin_res.status == 200 && fake_boards.usage().rows == 0,
+          "the admin endpoint deletes a leaderboard row over loopback");
+    admin_req.path = std::string("/admin/v1?key=test-admin-key&action=restore-row&view=5&owner=") +
+                     owner_hex;
+    admin_res = rmr::net::HttpResponse{};
+    HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key");
+    Check(admin_res.status == 200 && fake_boards.usage().rows == 1,
+          "the admin endpoint restores a leaderboard row over loopback");
   }
   {
     lb::Request lb_write;
@@ -856,6 +926,81 @@ int main() {
       budget_server.join();
       Check(budget_exited && budget_result.load() == 0,
             "the body-budget server exits 0 on SIGTERM");
+    }
+  }
+
+  // Quotas are settings: a one-ride server, /status counters, refusal and the
+  // loopback admin endpoint over a real HTTP connection.
+  {
+    const uint16_t cap_port = FreePort();
+    const fs::path cap_dir = root / "rmr-cap-and-admin";
+    Check(cap_port != 0, "found a loopback port for the quota settings check");
+    if (cap_port != 0) {
+      g_stop = false;
+      std::string cap_port_text = std::to_string(cap_port);
+      std::string cap_dir_text = cap_dir.string();
+      std::string max_rides_flag = "--max-rides";
+      std::string one = "1";
+      char* cap_args[] = {exe_name, port_flag, cap_port_text.data(), bind_flag,
+                          bind_text.data(), data_flag, cap_dir_text.data(),
+                          max_rides_flag.data(), one.data()};
+      std::atomic<int> cap_result{-1};
+      std::thread cap_server([&] { cap_result = larecomp_rmr_program_main(9, cap_args); });
+      Reply cap_status;
+      const bool cap_ready =
+          WaitFor(cap_result, cap_port, "/status", &cap_status) && cap_status.status == 200;
+      Check(cap_ready && cap_status.body.find("\"max_rides\":1") != std::string::npos &&
+                cap_status.body.find("\"quota_alert\":false") != std::string::npos,
+            "Rate My Ride applies --max-rides and exposes its counters in /status");
+      rmr::Request cap_upload;
+      cap_upload.op = rmr::Op::kUpload;
+      cap_upload.token[0] = 0x71;
+      cap_upload.gamertag = "CapOne";
+      cap_upload.files = {{1, 2, 3}};
+      const Reply cap_first = HttpCall(cap_port, "POST", rmr::kHttpPath,
+                                      rmr::EncodeRequest(cap_upload));
+      rmr::Request cap_second = cap_upload;
+      cap_second.token[0] = 0x72;
+      cap_second.gamertag = "CapTwo";
+      const Reply cap_refused = HttpCall(cap_port, "POST", rmr::kHttpPath,
+                                        rmr::EncodeRequest(cap_second));
+      rmr::Response cap_ride;
+      rmr::Response cap_refusal;
+      Check(cap_first.status == 200 &&
+                rmr::DecodeResponse(std::vector<uint8_t>(cap_first.body.begin(), cap_first.body.end()),
+                                    cap_ride) &&
+                cap_ride.err == rmr::kOk && cap_ride.records.size() == 1 &&
+                cap_refused.status == 200 &&
+                rmr::DecodeResponse(
+                    std::vector<uint8_t>(cap_refused.body.begin(), cap_refused.body.end()),
+                    cap_refusal) &&
+                cap_refusal.err == rmr::kNotAllowed,
+            "an upload over the configured ride cap is refused with the protocol error");
+      std::string admin_key;
+      {
+        std::ifstream key_in(cap_dir / "rmr_admin.key");
+        std::getline(key_in, admin_key);
+        if (!admin_key.empty() && admin_key.back() == '\r') admin_key.pop_back();
+      }
+      const std::string admin_base = "/admin/v1?key=" + admin_key;
+      const Reply bad_key = HttpCall(cap_port, "POST", "/admin/v1?key=wrong&action=delete-ride&id=52000001");
+      Check(bad_key.status == 403, "the admin endpoint over HTTP requires the key");
+      const Reply deleted_http = HttpCall(
+          cap_port, "POST", admin_base + "&action=delete-ride&id=52000001");
+      Check(deleted_http.status == 200 &&
+                deleted_http.body.find("\"ok\":true") != std::string::npos,
+            "the admin endpoint over HTTP deletes a ride on loopback");
+      const Reply restored_http = HttpCall(
+          cap_port, "POST", admin_base + "&action=restore-ride&id=52000001");
+      Check(restored_http.status == 200 &&
+                restored_http.body.find("\"ok\":true") != std::string::npos,
+            "the admin endpoint over HTTP restores a ride on loopback");
+      if (cap_result.load() == -1) std::raise(SIGTERM);
+      const bool cap_exited = WaitExit(cap_result, 5);
+      StopIfStillRunning(cap_result);
+      cap_server.join();
+      Check(cap_exited && cap_result.load() == 0,
+            "the quota/admin server exits 0 on SIGTERM");
     }
   }
 

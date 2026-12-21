@@ -107,7 +107,21 @@ constexpr const char* kLbSqliteSchema =
     "CREATE TABLE IF NOT EXISTS view_cells ("
     " view_id INTEGER NOT NULL, owner BLOB NOT NULL, attr INTEGER NOT NULL,"
     " type INTEGER NOT NULL, bits INTEGER NOT NULL, PRIMARY KEY(view_id, owner, attr));"
+    "CREATE TABLE IF NOT EXISTS deleted_view_rows ("
+    " view_id INTEGER NOT NULL, owner BLOB NOT NULL, gamertag TEXT NOT NULL,"
+    " updated INTEGER NOT NULL, reached INTEGER NOT NULL, PRIMARY KEY(view_id, owner));"
+    "CREATE TABLE IF NOT EXISTS deleted_view_cells ("
+    " view_id INTEGER NOT NULL, owner BLOB NOT NULL, attr INTEGER NOT NULL,"
+    " type INTEGER NOT NULL, bits INTEGER NOT NULL, PRIMARY KEY(view_id, owner, attr));"
     "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', 1);";
+
+constexpr const char* kLbDeletedSchema =
+    "CREATE TABLE IF NOT EXISTS deleted_view_rows ("
+    " view_id INTEGER NOT NULL, owner BLOB NOT NULL, gamertag TEXT NOT NULL,"
+    " updated INTEGER NOT NULL, reached INTEGER NOT NULL, PRIMARY KEY(view_id, owner));"
+    "CREATE TABLE IF NOT EXISTS deleted_view_cells ("
+    " view_id INTEGER NOT NULL, owner BLOB NOT NULL, attr INTEGER NOT NULL,"
+    " type INTEGER NOT NULL, bits INTEGER NOT NULL, PRIMARY KEY(view_id, owner, attr));";
 #endif
 
 }  // namespace
@@ -119,6 +133,85 @@ Store::~Store() {
   delete db_;
   db_ = nullptr;
 #endif
+}
+
+void Store::SetLimits(const Limits& limits) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  limits_ = limits;
+}
+
+Store::Limits Store::limits() const {
+  std::lock_guard<std::mutex> lock(const_cast<Store*>(this)->mutex_);
+  return limits_;
+}
+
+void Store::SetClock(std::function<int64_t()> clock) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  clock_ = std::move(clock);
+}
+
+int64_t Store::NowSec() const {
+  return clock_ ? clock_() : Now();
+}
+
+uint64_t Store::RowBytes(const Entry& e) const {
+  return 24 + e.gamertag.size() + e.cells.size() * 11;
+}
+
+uint64_t Store::TotalBytesLocked() const {
+  uint64_t total = 0;
+  for (const auto& [view_id, view] : views_) {
+    (void)view_id;
+    for (const auto& [owner, e] : view) {
+      (void)owner;
+      total += RowBytes(e);
+    }
+  }
+  return total;
+}
+
+Store::Usage Store::usage() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  Usage u;
+  u.views = views_.size();
+  u.rows = 0;
+  for (const auto& [view_id, view] : views_) {
+    (void)view_id;
+    u.rows += view.size();
+  }
+  u.bytes = TotalBytesLocked();
+  u.max_views = limits_.max_views;
+  u.max_rows = limits_.max_rows;
+  u.max_bytes = limits_.max_bytes;
+  u.quota_alert_percent = limits_.quota_alert_percent;
+  const uint64_t percent = limits_.quota_alert_percent;
+  const bool views_alert = limits_.max_views && u.views * 100 >= limits_.max_views * percent;
+  const bool rows_alert = limits_.max_rows && u.rows * 100 >= limits_.max_rows * percent;
+  const bool bytes_alert = limits_.max_bytes && u.bytes * 100 >= limits_.max_bytes * percent;
+  u.quota_alert = views_alert || rows_alert || bytes_alert;
+  return u;
+}
+
+void Store::CheckQuotaAlertLocked(std::string* log) {
+  const uint64_t percent = limits_.quota_alert_percent;
+  uint64_t rows = 0;
+  for (const auto& [view_id, view] : views_) {
+    (void)view_id;
+    rows += view.size();
+  }
+  const uint64_t bytes = TotalBytesLocked();
+  const bool over = (limits_.max_views && views_.size() * 100 >= limits_.max_views * percent) ||
+                    (limits_.max_rows && rows * 100 >= limits_.max_rows * percent) ||
+                    (limits_.max_bytes && bytes * 100 >= limits_.max_bytes * percent);
+  if (over && !quota_alert_latched_) {
+    quota_alert_latched_ = true;
+    if (log) *log += " quota alert";
+    std::fprintf(stderr, "leaderboards: quota alert (%zu views, %llu rows, %llu bytes)\n",
+                 views_.size(), static_cast<unsigned long long>(rows),
+                 static_cast<unsigned long long>(bytes));
+  } else if (!over) {
+    quota_alert_latched_ = false;
+  }
 }
 
 void Store::AttachOwnerTokenCheck(OwnerTokenCheck check) {
@@ -201,16 +294,12 @@ Response Store::Write(const Request& req, uint64_t owner, std::string& log) {
   }
   const bool had_view = view != views_.end();
   const bool had_entry = had_view && view->second.count(owner);
-  if (owner_token_check_ && !owner_token_check_(owner, req.token, had_entry, &log)) {
-    resp.err = kNotAllowed;
-    return resp;
-  }
   Entry old;
   if (had_entry) old = view->second.at(owner);
-  Entry& e = views_[req.view][owner];
+  Entry e = old;
   const std::string tag = rmr::SanitizeGamertag(req.gamertag);
   if (!tag.empty()) e.gamertag = tag;
-  const int64_t now = Now();
+  const int64_t now = NowSec();
   bool rating_moved = false;
   for (const Value& v : req.columns) {
     if (ServiceColumn(v.attr)) continue;
@@ -227,6 +316,33 @@ Response Store::Write(const Request& req, uint64_t owner, std::string& log) {
   }
   e.updated = now;
   if (rating_moved || e.reached == 0) e.reached = now;
+  uint64_t rows = 0;
+  for (const auto& [view_id, view_rows] : views_) {
+    (void)view_id;
+    rows += view_rows.size();
+  }
+  const uint64_t bytes = TotalBytesLocked();
+  if (!had_view && limits_.max_views && views_.size() + 1 > limits_.max_views) {
+    resp.err = kNotAllowed;
+    log += " rejected (view quota)";
+    return resp;
+  }
+  if (!had_entry && limits_.max_rows && rows + 1 > limits_.max_rows) {
+    resp.err = kNotAllowed;
+    log += " rejected (row quota)";
+    return resp;
+  }
+  const uint64_t new_bytes = bytes - (had_entry ? RowBytes(old) : 0) + RowBytes(e);
+  if (limits_.max_bytes && new_bytes > limits_.max_bytes) {
+    resp.err = kNotAllowed;
+    log += " rejected (byte quota)";
+    return resp;
+  }
+  if (owner_token_check_ && !owner_token_check_(owner, req.token, had_entry, &log)) {
+    resp.err = kNotAllowed;
+    return resp;
+  }
+  views_[req.view][owner] = e;
   bool saved = false;
   save_error_.clear();
 #ifdef LARECOMP_RMR_SQLITE
@@ -236,7 +352,7 @@ Response Store::Write(const Request& req, uint64_t owner, std::string& log) {
   if (!saved) save_error_ = "cannot write leaderboards.db";
 #endif
   if (!saved) {
-    if (had_entry) e = std::move(old);
+    if (had_entry) views_[req.view][owner] = std::move(old);
     else {
       views_[req.view].erase(owner);
       if (!had_view) views_.erase(req.view);
@@ -245,6 +361,8 @@ Response Store::Write(const Request& req, uint64_t owner, std::string& log) {
     log += " (SAVE FAILED";
     if (!save_error_.empty()) log += ": " + save_error_;
     log += ")";
+  } else {
+    CheckQuotaAlertLocked(&log);
   }
   return resp;
 }
@@ -369,6 +487,84 @@ size_t Store::DropWrittenBefore(uint32_t view, int64_t before) {
     return 0;
   }
   return dropped;
+}
+
+bool Store::AdminDeleteRow(uint32_t view, uint64_t owner, std::string* log) {
+  std::lock_guard<std::mutex> lock(mutex_);
+#ifdef LARECOMP_RMR_SQLITE
+  auto vit = views_.find(view);
+  if (vit == views_.end() || !vit->second.count(owner)) {
+    if (log) *log = "leaderboard row not found";
+    return false;
+  }
+  std::string error;
+  if (!DeleteRowSqlite(view, owner, &error)) {
+    if (log) *log = error;
+    return false;
+  }
+  vit->second.erase(owner);
+  if (vit->second.empty()) views_.erase(vit);
+  std::string extra;
+  CheckQuotaAlertLocked(&extra);
+  if (log) *log = "deleted leaderboard row " + Hex64(owner) + " from view " +
+                  std::to_string(view) + extra;
+  return true;
+#else
+  (void)view;
+  (void)owner;
+  if (log) *log = "admin delete needs the SQLite server store";
+  return false;
+#endif
+}
+
+bool Store::AdminRestoreRow(uint32_t view, uint64_t owner, std::string* log) {
+  std::lock_guard<std::mutex> lock(mutex_);
+#ifdef LARECOMP_RMR_SQLITE
+  auto vit = views_.find(view);
+  if (vit != views_.end() && vit->second.count(owner)) {
+    if (log) *log = "leaderboard row is already active";
+    return false;
+  }
+  Entry e;
+  std::string error;
+  if (!ReadDeletedRowSqlite(view, owner, &e, &error)) {
+    if (log) *log = error;
+    return false;
+  }
+  uint64_t rows = 0;
+  for (const auto& [view_id, view_rows] : views_) {
+    (void)view_id;
+    rows += view_rows.size();
+  }
+  const uint64_t bytes = TotalBytesLocked();
+  if (vit == views_.end() && limits_.max_views && views_.size() + 1 > limits_.max_views) {
+    if (log) *log = "restore refused by leaderboard view quota";
+    return false;
+  }
+  if (limits_.max_rows && rows + 1 > limits_.max_rows) {
+    if (log) *log = "restore refused by leaderboard row quota";
+    return false;
+  }
+  if (limits_.max_bytes && bytes + RowBytes(e) > limits_.max_bytes) {
+    if (log) *log = "restore refused by leaderboard byte quota";
+    return false;
+  }
+  if (!RestoreRowSqlite(view, owner, e, &error)) {
+    if (log) *log = error;
+    return false;
+  }
+  views_[view][owner] = std::move(e);
+  std::string extra;
+  CheckQuotaAlertLocked(&extra);
+  if (log) *log = "restored leaderboard row " + Hex64(owner) + " in view " +
+                  std::to_string(view) + extra;
+  return true;
+#else
+  (void)view;
+  (void)owner;
+  if (log) *log = "admin restore needs the SQLite server store";
+  return false;
+#endif
 }
 
 bool Store::SaveNow() {
@@ -844,6 +1040,11 @@ bool Store::OpenSqlite(std::string* error) {
     db_ = nullptr;
     return false;
   }
+  if (!db_->Exec(kLbDeletedSchema, error)) {
+    delete db_;
+    db_ = nullptr;
+    return false;
+  }
   if (!LoadSqlite(error)) {
     delete db_;
     db_ = nullptr;
@@ -960,6 +1161,161 @@ bool Store::DropSqliteBefore(uint32_t view, int64_t before, size_t* dropped, std
   if (!ok) {
     db_->Rollback();
     if (error) *error = detail.empty() ? "SQLite delete failed" : detail;
+    return false;
+  }
+  if (!db_->Commit(&detail)) {
+    if (error) *error = detail.empty() ? "SQLite commit failed" : detail;
+    return false;
+  }
+  return true;
+}
+
+bool Store::DeleteRowSqlite(uint32_t view, uint64_t owner, std::string* error) {
+  if (!db_) {
+    if (error) *error = "database is not open";
+    return false;
+  }
+  std::string detail;
+  if (!db_->Begin(&detail)) {
+    if (error) *error = detail;
+    return false;
+  }
+  auto exec = [&](larecomp::online::SqliteStatement& s) {
+    s.Reset();
+    return s.BindInt(1, view) && s.BindU64(2, owner) && s.StepDone(&detail);
+  };
+  larecomp::online::SqliteStatement copy_row, copy_cells, del_cells, del_row;
+  bool ok = db_->Prepare(copy_row,
+      "INSERT INTO deleted_view_rows(view_id, owner, gamertag, updated, reached)"
+      " SELECT view_id, owner, gamertag, updated, reached FROM view_rows"
+      " WHERE view_id = ? AND owner = ?;", &detail) &&
+      exec(copy_row) && sqlite3_changes(db_->handle()) > 0;
+  if (!ok) {
+    if (detail.empty()) detail = "leaderboard row not found in SQLite";
+  }
+  if (ok && !(db_->Prepare(copy_cells,
+      "INSERT INTO deleted_view_cells(view_id, owner, attr, type, bits)"
+      " SELECT view_id, owner, attr, type, bits FROM view_cells"
+      " WHERE view_id = ? AND owner = ?;", &detail) && exec(copy_cells))) {
+    ok = false;
+  }
+  if (ok && !(db_->Prepare(del_cells,
+      "DELETE FROM view_cells WHERE view_id = ? AND owner = ?;", &detail) &&
+      exec(del_cells))) ok = false;
+  if (ok && !(db_->Prepare(del_row,
+      "DELETE FROM view_rows WHERE view_id = ? AND owner = ?;", &detail) &&
+      exec(del_row))) ok = false;
+  if (!ok) {
+    db_->Rollback();
+    if (error) *error = detail.empty() ? "SQLite delete failed" : detail;
+    return false;
+  }
+  if (!db_->Commit(&detail)) {
+    if (error) *error = detail.empty() ? "SQLite commit failed" : detail;
+    return false;
+  }
+  return true;
+}
+
+bool Store::ReadDeletedRowSqlite(uint32_t view, uint64_t owner, Entry* out,
+                                 std::string* error) const {
+  if (!db_) {
+    if (error) *error = "database is not open";
+    return false;
+  }
+  std::string detail;
+  larecomp::online::SqliteStatement row;
+  bool ok = false;
+  if (!db_->Prepare(row,
+      "SELECT gamertag, updated, reached FROM deleted_view_rows"
+      " WHERE view_id = ? AND owner = ?;", &detail) ||
+      !row.BindInt(1, view) || !row.BindU64(2, owner) ||
+      !row.Step(&ok, &detail)) {
+    if (error) *error = detail.empty() ? "cannot read deleted leaderboard row" : detail;
+    return false;
+  }
+  if (!ok) {
+    if (error) *error = "deleted leaderboard row not found";
+    return false;
+  }
+  Entry e;
+  e.gamertag = row.ColumnText(0);
+  e.updated = row.ColumnInt(1);
+  e.reached = row.ColumnInt(2);
+  row.Finalize();
+  larecomp::online::SqliteStatement cells;
+  if (!db_->Prepare(cells,
+      "SELECT attr, type, bits FROM deleted_view_cells"
+      " WHERE view_id = ? AND owner = ?;", &detail) ||
+      !cells.BindInt(1, view) || !cells.BindU64(2, owner)) {
+    if (error) *error = detail.empty() ? "cannot read deleted leaderboard cells" : detail;
+    return false;
+  }
+  for (;;) {
+    if (!cells.Step(&ok, &detail)) {
+      if (error) *error = detail.empty() ? "cannot read deleted leaderboard cells" : detail;
+      return false;
+    }
+    if (!ok) break;
+    const int64_t attr = cells.ColumnInt(0);
+    if (attr < 0 || attr > 0xFFFF) {
+      if (error) *error = "invalid deleted leaderboard cell attribute";
+      return false;
+    }
+    e.cells[static_cast<uint16_t>(attr)] = Cell{
+        static_cast<uint8_t>(cells.ColumnInt(1)), cells.ColumnInt(2)};
+  }
+  *out = std::move(e);
+  return true;
+}
+
+bool Store::RestoreRowSqlite(uint32_t view, uint64_t owner, const Entry& e,
+                             std::string* error) {
+  if (!db_) {
+    if (error) *error = "database is not open";
+    return false;
+  }
+  std::string detail;
+  if (!db_->Begin(&detail)) {
+    if (error) *error = detail;
+    return false;
+  }
+  bool ok = true;
+  larecomp::online::SqliteStatement insert_row;
+  if (!db_->Prepare(insert_row,
+      "INSERT INTO view_rows(view_id, owner, gamertag, updated, reached)"
+      " VALUES (?, ?, ?, ?, ?);", &detail) ||
+      !insert_row.BindInt(1, view) || !insert_row.BindU64(2, owner) ||
+      !insert_row.BindText(3, e.gamertag) || !insert_row.BindInt(4, e.updated) ||
+      !insert_row.BindInt(5, e.reached) || !insert_row.StepDone(&detail)) {
+    ok = false;
+  }
+  larecomp::online::SqliteStatement insert_cell;
+  if (ok && !db_->Prepare(insert_cell,
+      "INSERT INTO view_cells(view_id, owner, attr, type, bits) VALUES (?, ?, ?, ?, ?);",
+      &detail)) {
+    ok = false;
+  }
+  for (const auto& [attr, cell] : e.cells) {
+    if (!ok) break;
+    insert_cell.Reset();
+    if (!insert_cell.BindInt(1, view) || !insert_cell.BindU64(2, owner) ||
+        !insert_cell.BindInt(3, attr) || !insert_cell.BindInt(4, cell.type) ||
+        !insert_cell.BindInt(5, cell.bits) || !insert_cell.StepDone(&detail))
+      ok = false;
+  }
+  larecomp::online::SqliteStatement del_cells, del_row;
+  if (ok && !(db_->Prepare(del_cells,
+      "DELETE FROM deleted_view_cells WHERE view_id = ? AND owner = ?;", &detail) &&
+      del_cells.BindInt(1, view) && del_cells.BindU64(2, owner) &&
+      del_cells.StepDone(&detail))) ok = false;
+  if (ok && !(db_->Prepare(del_row,
+      "DELETE FROM deleted_view_rows WHERE view_id = ? AND owner = ?;", &detail) &&
+      del_row.BindInt(1, view) && del_row.BindU64(2, owner) &&
+      del_row.StepDone(&detail))) ok = false;
+  if (!ok) {
+    db_->Rollback();
+    if (error) *error = detail.empty() ? "SQLite restore failed" : detail;
     return false;
   }
   if (!db_->Commit(&detail)) {

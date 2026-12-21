@@ -52,6 +52,21 @@ bool IsJpeg(const std::vector<uint8_t>& d) {
   return d.size() >= 4 && d[0] == 0xFF && d[1] == 0xD8;
 }
 
+bool PlannedFilesBytes(const Request& req, uint64_t* bytes, std::string* why) {
+  if (req.files.empty() || req.files[0].empty() || req.files[0].size() > kMaxCarBytes) {
+    if (why) *why = "missing or oversized vehicle data";
+    return false;
+  }
+  uint64_t total = req.files[0].size();
+  for (size_t i = 1; i < req.files.size() && i < kMaxFiles; ++i) {
+    const auto& d = req.files[i];
+    if (d.empty() || d.size() > kMaxPhotoBytes || !IsJpeg(d)) break;
+    total += d.size();
+  }
+  if (bytes) *bytes = total;
+  return true;
+}
+
 bool ReadAll(const fs::path& path, std::vector<uint8_t>& out) {
   std::ifstream f(path, std::ios::binary);
   if (!f) return false;
@@ -161,6 +176,38 @@ constexpr const char* kRideDbSchema =
     "  pinned_at INTEGER NOT NULL,"
     "  legacy INTEGER NOT NULL"
     ");"
+    "CREATE TABLE IF NOT EXISTS address_daily ("
+    "  address TEXT NOT NULL,"
+    "  day INTEGER NOT NULL,"
+    "  new_rides INTEGER NOT NULL,"
+    "  writes INTEGER NOT NULL,"
+    "  PRIMARY KEY(address, day)"
+    ");"
+    "CREATE TABLE IF NOT EXISTS deleted_rides ("
+    "  id INTEGER PRIMARY KEY,"
+    "  owner BLOB NOT NULL,"
+    "  gamertag TEXT NOT NULL,"
+    "  content INTEGER NOT NULL,"
+    "  userdata BLOB NOT NULL,"
+    "  created INTEGER NOT NULL,"
+    "  updated INTEGER NOT NULL,"
+    "  num_ratings INTEGER NOT NULL,"
+    "  average REAL NOT NULL,"
+    "  deleted_at INTEGER NOT NULL"
+    ");"
+    "CREATE TABLE IF NOT EXISTS deleted_ride_files ("
+    "  record_id INTEGER NOT NULL REFERENCES deleted_rides(id) ON DELETE CASCADE,"
+    "  slot INTEGER NOT NULL,"
+    "  file_id INTEGER NOT NULL,"
+    "  file_size INTEGER NOT NULL,"
+    "  PRIMARY KEY(record_id, slot)"
+    ");"
+    "CREATE TABLE IF NOT EXISTS deleted_ride_ratings ("
+    "  record_id INTEGER NOT NULL REFERENCES deleted_rides(id) ON DELETE CASCADE,"
+    "  rater BLOB NOT NULL,"
+    "  value INTEGER NOT NULL,"
+    "  PRIMARY KEY(record_id, rater)"
+    ");"
     "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', 1);";
 
 constexpr const char* kOwnerPinSchema =
@@ -170,6 +217,26 @@ constexpr const char* kOwnerPinSchema =
     "  pinned_at INTEGER NOT NULL,"
     "  legacy INTEGER NOT NULL"
     ");";
+
+constexpr const char* kStoreExtrasSchema =
+    "CREATE TABLE IF NOT EXISTS address_daily ("
+    "  address TEXT NOT NULL, day INTEGER NOT NULL,"
+    "  new_rides INTEGER NOT NULL, writes INTEGER NOT NULL,"
+    "  PRIMARY KEY(address, day));"
+    "CREATE TABLE IF NOT EXISTS deleted_rides ("
+    "  id INTEGER PRIMARY KEY, owner BLOB NOT NULL, gamertag TEXT NOT NULL,"
+    "  content INTEGER NOT NULL, userdata BLOB NOT NULL,"
+    "  created INTEGER NOT NULL, updated INTEGER NOT NULL,"
+    "  num_ratings INTEGER NOT NULL, average REAL NOT NULL,"
+    "  deleted_at INTEGER NOT NULL);"
+    "CREATE TABLE IF NOT EXISTS deleted_ride_files ("
+    "  record_id INTEGER NOT NULL REFERENCES deleted_rides(id) ON DELETE CASCADE,"
+    "  slot INTEGER NOT NULL, file_id INTEGER NOT NULL, file_size INTEGER NOT NULL,"
+    "  PRIMARY KEY(record_id, slot));"
+    "CREATE TABLE IF NOT EXISTS deleted_ride_ratings ("
+    "  record_id INTEGER NOT NULL REFERENCES deleted_rides(id) ON DELETE CASCADE,"
+    "  rater BLOB NOT NULL, value INTEGER NOT NULL,"
+    "  PRIMARY KEY(record_id, rater));";
 
 constexpr const char kOwnerPinKey[] = "larecomp.rmr.owner-pin.v1";
 
@@ -310,6 +377,123 @@ Store::~Store() {
 #endif
 }
 
+void Store::SetLimits(const Limits& limits) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  limits_ = limits;
+}
+
+Store::Limits Store::limits() const {
+  std::lock_guard<std::mutex> lock(const_cast<Store*>(this)->mutex_);
+  return limits_;
+}
+
+void Store::SetClock(std::function<int64_t()> clock) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  clock_ = std::move(clock);
+}
+
+int64_t Store::NowSec() const {
+  return clock_ ? clock_() : Now();
+}
+
+uint64_t Store::UsageBytesLocked() const {
+  uint64_t total = 0;
+  for (const auto& r : records_)
+    for (uint32_t i = 0; i < r.file_count && i < kMaxFiles; ++i)
+      total += r.file_sizes[i];
+  return total;
+}
+
+Store::Usage Store::usage() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  Usage u;
+  u.rides = records_.size();
+  u.ride_bytes = ride_bytes_;
+  u.max_rides = limits_.max_rides;
+  u.max_ride_bytes = limits_.max_ride_bytes;
+  u.quota_alert_percent = limits_.quota_alert_percent;
+  const uint64_t percent = limits_.quota_alert_percent;
+  const bool rides_alert = limits_.max_rides &&
+      u.rides * 100 >= limits_.max_rides * percent;
+  const bool bytes_alert = limits_.max_ride_bytes &&
+      u.ride_bytes * 100 >= limits_.max_ride_bytes * percent;
+  u.quota_alert = rides_alert || bytes_alert;
+  return u;
+}
+
+void Store::CheckQuotaAlertLocked(std::string* log) {
+  const uint64_t percent = limits_.quota_alert_percent;
+  const bool rides_alert = limits_.max_rides &&
+      records_.size() * 100 >= limits_.max_rides * percent;
+  const bool bytes_alert = limits_.max_ride_bytes &&
+      ride_bytes_ * 100 >= limits_.max_ride_bytes * percent;
+  const bool over = rides_alert || bytes_alert;
+  if (over && !quota_alert_latched_) {
+    quota_alert_latched_ = true;
+    if (log) *log += " quota alert";
+    std::fprintf(stderr, "Rate My Ride: quota alert (%llu rides, %llu bytes)\n",
+                 static_cast<unsigned long long>(records_.size()),
+                 static_cast<unsigned long long>(ride_bytes_));
+  } else if (!over) {
+    quota_alert_latched_ = false;
+  }
+}
+
+Response Store::AddressLimitRefusal(const std::string& address, bool new_ride,
+                                    std::string& log) const {
+  Response resp;
+  if (address.empty()) return resp;
+#ifdef LARECOMP_RMR_SQLITE
+  if (!db_) return resp;
+  const int64_t day = NowSec() / 86400;
+  larecomp::online::SqliteStatement s;
+  bool ok = false;
+  std::string detail;
+  int64_t new_count = 0;
+  int64_t writes = 0;
+  if (db_->Prepare(s,
+      "SELECT new_rides, writes FROM address_daily WHERE address = ? AND day = ?;",
+      &detail) && s.BindText(1, address) && s.BindInt(2, day) &&
+      s.Step(&ok, &detail) && ok) {
+    new_count = s.ColumnInt(0);
+    writes = s.ColumnInt(1);
+  }
+  if (limits_.new_rides_per_address_day &&
+      new_ride && new_count + 1 > limits_.new_rides_per_address_day) {
+    resp.err = kNotAllowed;
+    log += " daily new-ride limit for address (refused)";
+    return resp;
+  }
+  if (limits_.writes_per_address_day && writes + 1 > limits_.writes_per_address_day) {
+    resp.err = kNotAllowed;
+    log += " daily write limit for address (refused)";
+    return resp;
+  }
+#else
+  (void)new_ride;
+#endif
+  return resp;
+}
+
+#ifdef LARECOMP_RMR_SQLITE
+bool Store::BumpAddressCounters(larecomp::online::SqliteDb& db, const std::string& address,
+                                int64_t day, bool new_ride, std::string* error) {
+  if (address.empty()) return true;
+  larecomp::online::SqliteStatement s;
+  if (!db.Prepare(s,
+      "INSERT INTO address_daily(address, day, new_rides, writes) VALUES (?, ?, ?, 1)"
+      " ON CONFLICT(address, day) DO UPDATE SET"
+      " new_rides = new_rides + excluded.new_rides,"
+      " writes = writes + excluded.writes;", error) ||
+      !s.BindText(1, address) || !s.BindInt(2, day) || !s.BindInt(3, new_ride ? 1 : 0) ||
+      !s.StepDone(error)) {
+    if (error && error->empty()) *error = db.LastError();
+    return false;
+  }
+  return true;
+}
+#endif
+
 void Store::AttachBoards(lb::Store* boards) {
   std::lock_guard<std::mutex> lock(mutex_);
   awards_.Attach(boards);
@@ -348,6 +532,7 @@ bool Store::Open(std::string* error) {
     }
   }
 #endif
+  ride_bytes_ = UsageBytesLocked();
   return true;
 }
 
@@ -737,7 +922,7 @@ bool Store::Load(std::string* error) {
   return true;
 }
 
-bool Store::SaveNew(const Record& r, const PinUpdate& pin) {
+bool Store::SaveNew(const Record& r, const PinUpdate& pin, const WriteAccounting& acct) {
 #ifdef LARECOMP_RMR_SQLITE
   save_error_.clear();
   if (!db_) { save_error_ = "database is not open"; return false; }
@@ -747,7 +932,9 @@ bool Store::SaveNew(const Record& r, const PinUpdate& pin) {
       !SetMeta(*db_, "next_file", next_file_, &error) ||
       !InsertRide(*db_, r, &error) || !InsertRideFiles(*db_, r, &error) ||
       (pin.needed && !InsertOwnerPin(*db_, r.owner, pin.hash, pin.pinned_at,
-                                     pin.legacy, &error))) {
+                                     pin.legacy, &error)) ||
+      (acct.count_write &&
+       !BumpAddressCounters(*db_, acct.address, acct.day, acct.new_ride, &error))) {
     db_->Rollback();
     save_error_ = error.empty() ? "SQLite write failed" : error;
     return false;
@@ -757,13 +944,15 @@ bool Store::SaveNew(const Record& r, const PinUpdate& pin) {
 #else
   (void)r;
   (void)pin;
+  (void)acct;
   if (!Save()) { save_error_ = "cannot write rmr.db"; return false; }
   save_error_.clear();
   return true;
 #endif
 }
 
-bool Store::SaveOverwrite(const Record& r, const PinUpdate& pin) {
+bool Store::SaveOverwrite(const Record& r, const PinUpdate& pin,
+                          const WriteAccounting& acct) {
 #ifdef LARECOMP_RMR_SQLITE
   save_error_.clear();
   if (!db_) { save_error_ = "database is not open"; return false; }
@@ -775,7 +964,9 @@ bool Store::SaveOverwrite(const Record& r, const PinUpdate& pin) {
       !db_->Prepare(clear_ratings, "DELETE FROM ratings WHERE record_id = ?;", &error) ||
       !clear_ratings.BindInt(1, r.id) || !clear_ratings.StepDone(&error) ||
       (pin.needed && !InsertOwnerPin(*db_, r.owner, pin.hash, pin.pinned_at,
-                                     pin.legacy, &error))) {
+                                     pin.legacy, &error)) ||
+      (acct.count_write &&
+       !BumpAddressCounters(*db_, acct.address, acct.day, false, &error))) {
     db_->Rollback();
     save_error_ = error.empty() ? "SQLite write failed" : error;
     return false;
@@ -785,13 +976,15 @@ bool Store::SaveOverwrite(const Record& r, const PinUpdate& pin) {
 #else
   (void)r;
   (void)pin;
+  (void)acct;
   if (!Save()) { save_error_ = "cannot write rmr.db"; return false; }
   save_error_.clear();
   return true;
 #endif
 }
 
-bool Store::SaveRating(const Record& r, uint64_t rater, uint8_t value) {
+bool Store::SaveRating(const Record& r, uint64_t rater, uint8_t value,
+                       const WriteAccounting& acct) {
 #ifdef LARECOMP_RMR_SQLITE
   save_error_.clear();
   if (!db_) { save_error_ = "database is not open"; return false; }
@@ -806,7 +999,9 @@ bool Store::SaveRating(const Record& r, uint64_t rater, uint8_t value) {
       !upsert.StepDone(&error) ||
       !db_->Prepare(update, "UPDATE records SET num_ratings = ?, average = ? WHERE id = ?;", &error) ||
       !update.BindInt(1, r.num_ratings) || !update.BindDouble(2, r.average) ||
-      !update.BindInt(3, r.id) || !update.StepDone(&error)) {
+      !update.BindInt(3, r.id) || !update.StepDone(&error) ||
+      (acct.count_write &&
+       !BumpAddressCounters(*db_, acct.address, acct.day, false, &error))) {
     db_->Rollback();
     save_error_ = error.empty() ? "SQLite write failed" : error;
     return false;
@@ -815,13 +1010,15 @@ bool Store::SaveRating(const Record& r, uint64_t rater, uint8_t value) {
   return true;
 #else
   (void)r; (void)rater; (void)value;
+  (void)acct;
   if (!Save()) { save_error_ = "cannot write rmr.db"; return false; }
   save_error_.clear();
   return true;
 #endif
 }
 
-bool Store::SaveUserData(const Record& r, const PinUpdate& pin) {
+bool Store::SaveUserData(const Record& r, const PinUpdate& pin,
+                         const WriteAccounting& acct) {
 #ifdef LARECOMP_RMR_SQLITE
   save_error_.clear();
   if (!db_) { save_error_ = "database is not open"; return false; }
@@ -833,7 +1030,9 @@ bool Store::SaveUserData(const Record& r, const PinUpdate& pin) {
       !update.BindInt(2, r.updated) || !update.BindInt(3, r.id) ||
       !update.StepDone(&error) ||
       (pin.needed && !InsertOwnerPin(*db_, r.owner, pin.hash, pin.pinned_at,
-                                     pin.legacy, &error))) {
+                                     pin.legacy, &error)) ||
+      (acct.count_write &&
+       !BumpAddressCounters(*db_, acct.address, acct.day, false, &error))) {
     db_->Rollback();
     save_error_ = error.empty() ? "SQLite write failed" : error;
     return false;
@@ -843,6 +1042,7 @@ bool Store::SaveUserData(const Record& r, const PinUpdate& pin) {
 #else
   (void)r;
   (void)pin;
+  (void)acct;
   if (!Save()) { save_error_ = "cannot write rmr.db"; return false; }
   save_error_.clear();
   return true;
@@ -971,7 +1171,7 @@ bool Store::VerifyOwnerToken(uint64_t owner, const Token& token, bool legacy_row
   }
   if (check == PinCheck::kMatch) return true;
   std::string error;
-  if (!SaveOwnerPin(owner, hash, legacy_row, Now(), &error)) {
+  if (!SaveOwnerPin(owner, hash, legacy_row, NowSec(), &error)) {
     if (log_line) *log_line += " pin write failed";
     return false;
   }
@@ -1472,7 +1672,8 @@ bool Store::OpenSqlite(std::string* error, bool* imported) {
     db_ = nullptr;
     return false;
   }
-  if (!db_->Exec(kOwnerPinSchema, error) || !LoadPins(error)) {
+  if (!db_->Exec(kStoreExtrasSchema, error) || !db_->Exec(kOwnerPinSchema, error) ||
+      !LoadPins(error)) {
     delete db_;
     db_ = nullptr;
     return false;
@@ -1512,8 +1713,10 @@ bool Store::VerifyOwnerToken(uint64_t owner, const Token& token, bool legacy_row
 
 // ------------------------------------------------------------ writes ------
 
-Response Store::Upload(const Request& req, uint64_t requester, std::string& log) {
-  if (Record* existing = FindByOwner(requester)) return Overwrite(req, requester, *existing, log);
+Response Store::Upload(const Request& req, uint64_t requester, std::string& log,
+                       const std::string& address) {
+  if (Record* existing = FindByOwner(requester))
+    return Overwrite(req, requester, *existing, log, address);
 
   Response resp;
   PinUpdate pin;
@@ -1533,7 +1736,7 @@ Response Store::Upload(const Request& req, uint64_t requester, std::string& log)
   if (check == PinCheck::kMissing) {
     pin.needed = true;
     pin.legacy = false;
-    pin.pinned_at = Now();
+    pin.pinned_at = NowSec();
     pin.hash = digest;
   }
 #endif
@@ -1541,12 +1744,26 @@ Response Store::Upload(const Request& req, uint64_t requester, std::string& log)
     resp.err = kInvalidArgs;
     return resp;
   }
+  uint64_t new_bytes = 0;
+  std::string why;
+  if (!PlannedFilesBytes(req, &new_bytes, &why)) {
+    log += " rejected: " + why;
+    resp.err = kInvalidArgs;
+    return resp;
+  }
+  resp = AddressLimitRefusal(address, true, log);
+  if (resp.err != kOk) return resp;
+  if ((limits_.max_rides && records_.size() >= limits_.max_rides) ||
+      (limits_.max_ride_bytes && ride_bytes_ + new_bytes > limits_.max_ride_bytes)) {
+    resp.err = kNotAllowed;
+    log += " rejected: ride storage quota (refused)";
+    return resp;
+  }
   Record r;
   r.owner = requester;
   r.gamertag = SanitizeGamertag(req.gamertag);
   r.content = static_cast<uint8_t>(req.content & 31);
   r.userdata = req.userdata;
-  std::string why;
   const uint32_t old_next_file = next_file_;
   if (!StoreFiles(req, r, &why)) {
     next_file_ = old_next_file;
@@ -1564,9 +1781,14 @@ Response Store::Upload(const Request& req, uint64_t requester, std::string& log)
   }
 #endif
   r.id = kIdTag | next_record_++;
-  r.created = r.updated = Now();
+  r.created = r.updated = NowSec();
   records_.push_back(r);
-  if (!SaveNew(r, pin)) {
+  WriteAccounting acct;
+  acct.address = address;
+  acct.day = NowSec() / 86400;
+  acct.new_ride = true;
+  acct.count_write = true;
+  if (!SaveNew(r, pin, acct)) {
     records_.pop_back();
     --next_record_;
     next_file_ = old_next_file;
@@ -1577,6 +1799,7 @@ Response Store::Upload(const Request& req, uint64_t requester, std::string& log)
     log += ")";
     return resp;
   }
+  ride_bytes_ += new_bytes;
 #ifdef LARECOMP_RMR_SQLITE
   if (pin.needed) {
     PinEntry entry;
@@ -1586,13 +1809,15 @@ Response Store::Upload(const Request& req, uint64_t requester, std::string& log)
     log += " owner pinned";
   }
 #endif
+  CheckQuotaAlertLocked(&log);
   log += " -> new ride " + Hex32(r.id) + " '" + r.gamertag + "' files=" + std::to_string(r.file_count);
   resp.records.push_back(r);
   FillRanks(resp.records, kDefaultMinRanked);
   return resp;
 }
 
-Response Store::Overwrite(const Request& req, uint64_t requester, Record& r, std::string& log) {
+Response Store::Overwrite(const Request& req, uint64_t requester, Record& r, std::string& log,
+                          const std::string& address) {
   Response resp;
   if (r.owner != requester || req.userdata.size() > kUserDataMax) {
     resp.err = kNotAllowed;
@@ -1615,10 +1840,27 @@ Response Store::Overwrite(const Request& req, uint64_t requester, Record& r, std
   if (check == PinCheck::kMissing) {
     pin.needed = true;
     pin.legacy = true;
-    pin.pinned_at = Now();
+    pin.pinned_at = NowSec();
     pin.hash = digest;
   }
 #endif
+  uint64_t new_bytes = 0;
+  std::string why;
+  if (!PlannedFilesBytes(req, &new_bytes, &why)) {
+    log += " rejected: " + why;
+    resp.err = kInvalidArgs;
+    return resp;
+  }
+  resp = AddressLimitRefusal(address, false, log);
+  if (resp.err != kOk) return resp;
+  uint64_t old_bytes = 0;
+  for (uint32_t i = 0; i < r.file_count && i < kMaxFiles; ++i) old_bytes += r.file_sizes[i];
+  if (limits_.max_ride_bytes &&
+      ride_bytes_ - old_bytes + new_bytes > limits_.max_ride_bytes) {
+    resp.err = kNotAllowed;
+    log += " rejected: ride storage quota (refused)";
+    return resp;
+  }
   Record nr = r;  // keeps id, owner and creation time
   nr.gamertag = SanitizeGamertag(req.gamertag);
   nr.content = static_cast<uint8_t>(req.content & 31);
@@ -1630,7 +1872,6 @@ Response Store::Overwrite(const Request& req, uint64_t requester, Record& r, std
                           LoadBe32(&nr.userdata[kUdPendingReward]);
     StoreBe32(&nr.userdata[kUdPendingReward], owed);
   }
-  std::string why;
   const uint32_t old_next_file = next_file_;
   if (!StoreFiles(req, nr, &why)) {
     next_file_ = old_next_file;
@@ -1645,9 +1886,14 @@ Response Store::Overwrite(const Request& req, uint64_t requester, Record& r, std
   ratings_.erase(r.id);
   nr.num_ratings = 0;
   nr.average = 0.0f;
-  nr.updated = Now();
+  nr.updated = NowSec();
   r = nr;
-  if (!SaveOverwrite(r, pin)) {
+  WriteAccounting acct;
+  acct.address = address;
+  acct.day = NowSec() / 86400;
+  acct.new_ride = false;
+  acct.count_write = true;
+  if (!SaveOverwrite(r, pin, acct)) {
     r = old;
     if (had_ratings) ratings_[old.id] = previous_ratings;
     next_file_ = old_next_file;
@@ -1658,6 +1904,7 @@ Response Store::Overwrite(const Request& req, uint64_t requester, Record& r, std
     log += ")";
     return resp;
   }
+  ride_bytes_ = ride_bytes_ - old_bytes + new_bytes;
 #ifdef LARECOMP_RMR_SQLITE
   if (pin.needed) {
     PinEntry entry;
@@ -1667,6 +1914,7 @@ Response Store::Overwrite(const Request& req, uint64_t requester, Record& r, std
     log += " legacy owner pinned";
   }
 #endif
+  CheckQuotaAlertLocked(&log);
   ArchiveFiles(old);
   PruneArchivedFiles();
   log += " -> replaced ride " + Hex32(r.id) + " '" + r.gamertag + "' files=" +
@@ -1676,9 +1924,308 @@ Response Store::Overwrite(const Request& req, uint64_t requester, Record& r, std
   return resp;
 }
 
+bool Store::AdminDeleteRide(uint32_t id, std::string* log) {
+  std::lock_guard<std::mutex> lock(mutex_);
+#ifdef LARECOMP_RMR_SQLITE
+  if (!db_) {
+    if (log) *log = "database is not open";
+    return false;
+  }
+  Record* found = FindById(id);
+  if (!found) {
+    if (log) *log = "ride not found";
+    return false;
+  }
+  const Record old = *found;
+  Ratings old_ratings;
+  if (const auto it = ratings_.find(id); it != ratings_.end()) old_ratings = it->second;
+  const fs::path active_dir = dir_ / "files";
+  const fs::path deleted_dir = dir_ / "deleted" / "files";
+  std::error_code ec;
+  fs::create_directories(deleted_dir, ec);
+  if (ec) {
+    if (log) *log = "cannot create deleted files folder: " + ec.message();
+    return false;
+  }
+  struct Moved {
+    fs::path from;
+    fs::path to;
+  };
+  std::vector<Moved> moved;
+  auto move_back = [&]() {
+    for (auto it = moved.rbegin(); it != moved.rend(); ++it) {
+      std::error_code back_ec;
+      fs::rename(it->to, it->from, back_ec);
+    }
+  };
+  for (uint32_t i = 0; i < old.file_count && i < kMaxFiles; ++i) {
+    const char* ext = i == 0 ? ".car" : ".jpg";
+    const fs::path from = active_dir / (Hex32(old.file_ids[i]) + ext);
+    const fs::path to = deleted_dir / (Hex32(old.file_ids[i]) + ext);
+    if (!fs::exists(from)) continue;
+    if (fs::exists(to)) {
+      move_back();
+      if (log) *log = "deleted file archive already exists";
+      return false;
+    }
+    fs::rename(from, to, ec);
+    if (ec) {
+      move_back();
+      if (log) *log = "cannot archive ride file: " + ec.message();
+      return false;
+    }
+    moved.push_back({from, to});
+  }
+  std::string error;
+  if (!db_->Begin(&error)) {
+    move_back();
+    if (log) *log = "cannot begin delete: " + error;
+    return false;
+  }
+  auto fail = [&](const std::string& why) {
+    db_->Rollback();
+    move_back();
+    if (log) *log = why;
+    return false;
+  };
+  larecomp::online::SqliteStatement archive, file_ins, rating_ins;
+  if (!db_->Prepare(archive,
+      "INSERT INTO deleted_rides(id, owner, gamertag, content, userdata, created,"
+      " updated, num_ratings, average, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);",
+      &error) ||
+      !archive.BindInt(1, old.id) || !archive.BindU64(2, old.owner) ||
+      !archive.BindText(3, old.gamertag) || !archive.BindInt(4, old.content) ||
+      !archive.BindBlob(5, old.userdata.data(), old.userdata.size()) ||
+      !archive.BindInt(6, old.created) || !archive.BindInt(7, old.updated) ||
+      !archive.BindInt(8, old.num_ratings) || !archive.BindDouble(9, old.average) ||
+      !archive.BindInt(10, NowSec()) || !archive.StepDone(&error)) {
+    return fail("cannot archive ride: " + error);
+  }
+  if (!db_->Prepare(file_ins,
+      "INSERT INTO deleted_ride_files(record_id, slot, file_id, file_size)"
+      " VALUES (?, ?, ?, ?);", &error) ||
+      !db_->Prepare(rating_ins,
+      "INSERT INTO deleted_ride_ratings(record_id, rater, value) VALUES (?, ?, ?);",
+      &error)) {
+    return fail("cannot archive ride details: " + error);
+  }
+  for (uint32_t i = 0; i < old.file_count && i < kMaxFiles; ++i) {
+    file_ins.Reset();
+    if (!file_ins.BindInt(1, old.id) || !file_ins.BindInt(2, i) ||
+        !file_ins.BindInt(3, old.file_ids[i]) || !file_ins.BindInt(4, old.file_sizes[i]) ||
+        !file_ins.StepDone(&error))
+      return fail("cannot archive ride files: " + error);
+  }
+  for (const auto& [rater, value] : old_ratings) {
+    rating_ins.Reset();
+    if (!rating_ins.BindInt(1, old.id) || !rating_ins.BindU64(2, rater) ||
+        !rating_ins.BindInt(3, value) || !rating_ins.StepDone(&error))
+      return fail("cannot archive ratings: " + error);
+  }
+  larecomp::online::SqliteStatement del_ratings, del_files, del_ride;
+  if (!db_->Prepare(del_ratings, "DELETE FROM ratings WHERE record_id = ?;", &error) ||
+      !del_ratings.BindInt(1, old.id) || !del_ratings.StepDone(&error) ||
+      !db_->Prepare(del_files, "DELETE FROM ride_files WHERE record_id = ?;", &error) ||
+      !del_files.BindInt(1, old.id) || !del_files.StepDone(&error) ||
+      !db_->Prepare(del_ride, "DELETE FROM records WHERE id = ?;", &error) ||
+      !del_ride.BindInt(1, old.id) || !del_ride.StepDone(&error))
+    return fail("cannot delete ride row: " + error);
+  if (!db_->Commit(&error)) return fail("cannot commit delete: " + error);
+  records_.erase(std::remove_if(records_.begin(), records_.end(),
+                                [id](const Record& r) { return r.id == id; }),
+                 records_.end());
+  ratings_.erase(id);
+  ride_bytes_ = UsageBytesLocked();
+  std::string extra;
+  CheckQuotaAlertLocked(&extra);
+  if (log) *log = "deleted ride " + Hex32(id) + extra;
+  return true;
+#else
+  (void)id;
+  if (log) *log = "admin delete needs the SQLite server store";
+  return false;
+#endif
+}
+
+bool Store::AdminRestoreRide(uint32_t id, std::string* log) {
+  std::lock_guard<std::mutex> lock(mutex_);
+#ifdef LARECOMP_RMR_SQLITE
+  if (!db_) {
+    if (log) *log = "database is not open";
+    return false;
+  }
+  if (FindById(id)) {
+    if (log) *log = "ride is already active";
+    return false;
+  }
+  std::string error;
+  larecomp::online::SqliteStatement sel;
+  bool ok = false;
+  if (!db_->Prepare(sel,
+      "SELECT owner, gamertag, content, userdata, created, updated, num_ratings, average"
+      " FROM deleted_rides WHERE id = ?;", &error) ||
+      !sel.BindInt(1, id) || !sel.Step(&ok, &error) || !ok) {
+    if (log) *log = "deleted ride not found";
+    return false;
+  }
+  Record r;
+  r.id = id;
+  r.owner = sel.ColumnU64(0);
+  r.gamertag = sel.ColumnText(1);
+  r.content = static_cast<uint8_t>(sel.ColumnInt(2));
+  r.userdata = sel.ColumnBlob(3);
+  r.created = sel.ColumnInt(4);
+  r.updated = sel.ColumnInt(5);
+  r.num_ratings = static_cast<uint32_t>(sel.ColumnInt(6));
+  r.average = static_cast<float>(sel.ColumnDouble(7));
+  if (FindByOwner(r.owner)) {
+    if (log) *log = "owner already has an active ride";
+    return false;
+  }
+  larecomp::online::SqliteStatement files;
+  if (!db_->Prepare(files,
+      "SELECT slot, file_id, file_size FROM deleted_ride_files WHERE record_id = ?"
+      " ORDER BY slot;", &error) || !files.BindInt(1, id)) {
+    if (log) *log = "cannot read deleted ride files: " + error;
+    return false;
+  }
+  for (;;) {
+    if (!files.Step(&ok, &error)) {
+      if (log) *log = "cannot read deleted ride files: " + error;
+      return false;
+    }
+    if (!ok) break;
+    const int slot = static_cast<int>(files.ColumnInt(0));
+    if (slot < 0 || slot >= static_cast<int>(kMaxFiles)) {
+      if (log) *log = "deleted ride has an invalid file slot";
+      return false;
+    }
+    r.file_ids[static_cast<size_t>(slot)] = static_cast<uint32_t>(files.ColumnInt(1));
+    r.file_sizes[static_cast<size_t>(slot)] = static_cast<uint32_t>(files.ColumnInt(2));
+    if (static_cast<uint32_t>(slot) + 1 > r.file_count)
+      r.file_count = static_cast<uint32_t>(slot) + 1;
+  }
+  uint64_t archived_bytes = 0;
+  for (uint32_t i = 0; i < r.file_count && i < kMaxFiles; ++i) archived_bytes += r.file_sizes[i];
+  if ((limits_.max_rides && records_.size() >= limits_.max_rides) ||
+      (limits_.max_ride_bytes && ride_bytes_ + archived_bytes > limits_.max_ride_bytes)) {
+    if (log) *log = "restore refused by ride storage quota";
+    return false;
+  }
+  Ratings archived_ratings;
+  larecomp::online::SqliteStatement ratings;
+  if (!db_->Prepare(ratings,
+      "SELECT rater, value FROM deleted_ride_ratings WHERE record_id = ?;", &error) ||
+      !ratings.BindInt(1, id)) {
+    if (log) *log = "cannot read deleted ride ratings: " + error;
+    return false;
+  }
+  for (;;) {
+    if (!ratings.Step(&ok, &error)) {
+      if (log) *log = "cannot read deleted ride ratings: " + error;
+      return false;
+    }
+    if (!ok) break;
+    archived_ratings[ratings.ColumnU64(0)] = static_cast<uint8_t>(ratings.ColumnInt(1));
+  }
+  sel.Finalize();
+  files.Finalize();
+  ratings.Finalize();
+  const fs::path active_dir = dir_ / "files";
+  const fs::path deleted_dir = dir_ / "deleted" / "files";
+  std::error_code ec;
+  fs::create_directories(active_dir, ec);
+  if (ec) {
+    if (log) *log = "cannot create ride files folder: " + ec.message();
+    return false;
+  }
+  struct Moved {
+    fs::path from;
+    fs::path to;
+  };
+  std::vector<Moved> moved;
+  auto move_back = [&]() {
+    for (auto it = moved.rbegin(); it != moved.rend(); ++it) {
+      std::error_code back_ec;
+      fs::rename(it->to, it->from, back_ec);
+    }
+  };
+  for (uint32_t i = 0; i < r.file_count && i < kMaxFiles; ++i) {
+    const char* ext = i == 0 ? ".car" : ".jpg";
+    const fs::path from = deleted_dir / (Hex32(r.file_ids[i]) + ext);
+    const fs::path to = active_dir / (Hex32(r.file_ids[i]) + ext);
+    if (!fs::exists(from)) {
+      move_back();
+      if (log) *log = "deleted ride file is missing";
+      return false;
+    }
+    if (fs::exists(to)) {
+      move_back();
+      if (log) *log = "active ride file already exists";
+      return false;
+    }
+    fs::rename(from, to, ec);
+    if (ec) {
+      move_back();
+      if (log) *log = "cannot restore ride file: " + ec.message();
+      return false;
+    }
+    moved.push_back({from, to});
+  }
+  if (!db_->Begin(&error)) {
+    move_back();
+    if (log) *log = "cannot begin restore: " + error;
+    return false;
+  }
+  auto fail = [&](const std::string& why) {
+    db_->Rollback();
+    move_back();
+    if (log) *log = why;
+    return false;
+  };
+  if (!InsertRide(*db_, r, &error) || !InsertRideFiles(*db_, r, &error)) {
+    return fail("cannot restore ride: " + error);
+  }
+  larecomp::online::SqliteStatement rating_ins;
+  if (!db_->Prepare(rating_ins,
+      "INSERT INTO ratings(record_id, rater, value) VALUES (?, ?, ?);", &error))
+    return fail("cannot restore ratings: " + error);
+  for (const auto& [rater, value] : archived_ratings) {
+    rating_ins.Reset();
+    if (!rating_ins.BindInt(1, r.id) || !rating_ins.BindU64(2, rater) ||
+        !rating_ins.BindInt(3, value) || !rating_ins.StepDone(&error))
+      return fail("cannot restore ratings: " + error);
+  }
+  larecomp::online::SqliteStatement del_ratings, del_files, del_ride;
+  if (!db_->Prepare(del_ratings, "DELETE FROM deleted_ride_ratings WHERE record_id = ?;",
+                    &error) ||
+      !del_ratings.BindInt(1, id) || !del_ratings.StepDone(&error) ||
+      !db_->Prepare(del_files, "DELETE FROM deleted_ride_files WHERE record_id = ?;",
+                    &error) ||
+      !del_files.BindInt(1, id) || !del_files.StepDone(&error) ||
+      !db_->Prepare(del_ride, "DELETE FROM deleted_rides WHERE id = ?;", &error) ||
+      !del_ride.BindInt(1, id) || !del_ride.StepDone(&error))
+    return fail("cannot clear deleted ride archive: " + error);
+  if (!db_->Commit(&error)) return fail("cannot commit restore: " + error);
+  records_.push_back(r);
+  if (!archived_ratings.empty()) ratings_[id] = std::move(archived_ratings);
+  Recount(records_.back());
+  ride_bytes_ = UsageBytesLocked();
+  std::string extra;
+  CheckQuotaAlertLocked(&extra);
+  if (log) *log = "restored ride " + Hex32(id) + extra;
+  return true;
+#else
+  (void)id;
+  if (log) *log = "admin restore needs the SQLite server store";
+  return false;
+#endif
+}
+
 // ------------------------------------------------------------ dispatch ----
 
-Response Store::Handle(const Request& req, std::string* log_line) {
+Response Store::Handle(const Request& req, std::string* log_line,
+                       const std::string& address) {
   std::lock_guard<std::mutex> lock(mutex_);
   const uint64_t me = OwnerKeyFromToken(req.token);
   Response resp;
@@ -1751,13 +2298,20 @@ Response Store::Handle(const Request& req, std::string* log_line) {
         break;
       }
       const uint8_t v = static_cast<uint8_t>(std::clamp<int>(req.rating, 1, 10));
+      resp = AddressLimitRefusal(address, false, log);
+      if (resp.err != kOk) break;
       const Record old = *r;
       const auto previous = ratings_.find(r->id);
       const bool had_ratings = previous != ratings_.end();
       const Ratings old_ratings = had_ratings ? previous->second : Ratings{};
       ratings_[r->id][me] = v;
       Recount(*r);
-      if (!SaveRating(*r, me, v)) {
+      WriteAccounting acct;
+      acct.address = address;
+      acct.day = NowSec() / 86400;
+      acct.new_ride = false;
+      acct.count_write = true;
+      if (!SaveRating(*r, me, v, acct)) {
         *r = old;
         if (had_ratings) ratings_[r->id] = old_ratings;
         else ratings_.erase(r->id);
@@ -1779,13 +2333,13 @@ Response Store::Handle(const Request& req, std::string* log_line) {
     }
 
     case Op::kUpload:
-      resp = Upload(req, me, log);
+      resp = Upload(req, me, log, address);
       break;
 
     case Op::kOverwrite: {
       Record* r = FindById(req.record_id);
       if (!r || r->owner != me) r = FindByOwner(me);
-      resp = r ? Overwrite(req, me, *r, log) : Upload(req, me, log);
+      resp = r ? Overwrite(req, me, *r, log, address) : Upload(req, me, log, address);
       break;
     }
 
@@ -1815,10 +2369,12 @@ Response Store::Handle(const Request& req, std::string* log_line) {
       if (check == PinCheck::kMissing && r->owner == me) {
         pin.needed = true;
         pin.legacy = true;
-        pin.pinned_at = Now();
+        pin.pinned_at = NowSec();
         pin.hash = digest;
       }
 #endif
+      resp = AddressLimitRefusal(address, false, log);
+      if (resp.err != kOk) break;
       if (r->owner == me) {
         if (req.userdata.size() > kUserDataMax) {
           resp.err = kInvalidArgs;
@@ -1839,8 +2395,13 @@ Response Store::Handle(const Request& req, std::string* log_line) {
         log += " purchase of " + Hex32(r->id) + " (sold " +
                std::to_string(LoadBe32(&r->userdata[kUdPurchases])) + "x)";
       }
-      r->updated = Now();
-      if (!SaveUserData(*r, pin)) {
+      r->updated = NowSec();
+      WriteAccounting acct;
+      acct.address = address;
+      acct.day = NowSec() / 86400;
+      acct.new_ride = false;
+      acct.count_write = true;
+      if (!SaveUserData(*r, pin, acct)) {
         *r = old;
         resp.err = kUnknown;
         log += " (SAVE FAILED";
@@ -1855,8 +2416,9 @@ Response Store::Handle(const Request& req, std::string* log_line) {
         entry.legacy = pin.legacy;
         pins_[me] = entry;
         log += " legacy owner pinned";
-      }
+  }
 #endif
+      CheckQuotaAlertLocked(&log);
       resp.records.push_back(*r);
       FillRanks(resp.records, kDefaultMinRanked);
       break;
@@ -1902,14 +2464,15 @@ Response Store::Handle(const Request& req, std::string* log_line) {
   return resp;
 }
 
-std::vector<uint8_t> Store::HandleWire(const std::vector<uint8_t>& body, std::string* log_line) {
+std::vector<uint8_t> Store::HandleWire(const std::vector<uint8_t>& body, std::string* log_line,
+                                       const std::string& address) {
   Request req;
   Response resp;
   if (!DecodeRequest(body, req)) {
     resp.err = kInvalidArgs;
     if (log_line) *log_line = "malformed request (" + std::to_string(body.size()) + " bytes)";
   } else {
-    resp = Handle(req, log_line);
+    resp = Handle(req, log_line, address);
   }
   return EncodeResponse(resp);
 }

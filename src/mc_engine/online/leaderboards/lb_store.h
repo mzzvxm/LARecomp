@@ -55,12 +55,34 @@ inline std::string& TestUnreadableLegacyFile() {
 
 class Store {
  public:
+  struct Limits {
+    uint64_t max_views = 1024;
+    uint64_t max_rows = 200000;
+    uint64_t max_bytes = 64ull * 1024 * 1024;
+    uint32_t quota_alert_percent = 85;
+  };
+  struct Usage {
+    uint64_t views = 0;
+    uint64_t rows = 0;
+    uint64_t bytes = 0;
+    uint64_t max_views = 1024;
+    uint64_t max_rows = 200000;
+    uint64_t max_bytes = 64ull * 1024 * 1024;
+    uint32_t quota_alert_percent = 85;
+    bool quota_alert = false;
+  };
+
   explicit Store(std::filesystem::path dir);
   ~Store();
 
   // Loads the database (or starts empty). False when the directory cannot be
   // created or an existing database is unreadable.
   bool Open(std::string* error);
+
+  void SetLimits(const Limits& limits);
+  Limits limits() const;
+  Usage usage();
+  void SetClock(std::function<int64_t()> clock);
 
   Response Handle(const Request& req, std::string* log_line = nullptr);
 
@@ -85,6 +107,10 @@ class Store {
   // coming round again starts empty). Returns how many went.
   size_t DropWrittenBefore(uint32_t view, int64_t before);
 
+  // Loopback admin: archive and restore one leaderboard row.
+  bool AdminDeleteRow(uint32_t view, uint64_t owner, std::string* log = nullptr);
+  bool AdminRestoreRow(uint32_t view, uint64_t owner, std::string* log = nullptr);
+
  private:
   struct Cell {
     uint8_t type = 0;
@@ -103,6 +129,10 @@ class Store {
   // Owners of `view` in rank order.
   std::vector<uint64_t> Ranked(const View& view) const;
   Row MakeRow(uint64_t owner, const Entry& e, uint32_t rank) const;
+  uint64_t RowBytes(const Entry& e) const;
+  uint64_t TotalBytesLocked() const;
+  int64_t NowSec() const;
+  void CheckQuotaAlertLocked(std::string* log);
 
   Response Write(const Request& req, uint64_t owner, std::string& log);
   bool Save();
@@ -124,6 +154,9 @@ class Store {
   bool CheckLegacyUnchanged(std::string* error);
   bool SaveWriteSqlite(uint32_t view, uint64_t owner, const Entry& e, std::string* error);
   bool DropSqliteBefore(uint32_t view, int64_t before, size_t* dropped, std::string* error);
+  bool DeleteRowSqlite(uint32_t view, uint64_t owner, std::string* error);
+  bool RestoreRowSqlite(uint32_t view, uint64_t owner, const Entry& e, std::string* error);
+  bool ReadDeletedRowSqlite(uint32_t view, uint64_t owner, Entry* out, std::string* error) const;
   bool LoadSqliteViews(larecomp::online::SqliteDb& db,
                        std::map<uint32_t, View>& out, std::string* error) const;
   bool ParseLegacyBytes(const std::vector<uint8_t>& bytes,
@@ -137,6 +170,9 @@ class Store {
   std::filesystem::path dir_;
   std::mutex mutex_;
   std::map<uint32_t, View> views_;
+  Limits limits_;
+  std::function<int64_t()> clock_;
+  bool quota_alert_latched_ = false;
   OwnerTokenCheck owner_token_check_;
   std::string save_error_;
 };
