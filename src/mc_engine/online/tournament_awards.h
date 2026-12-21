@@ -62,8 +62,12 @@ class Awards {
 
   // SQLite mode: imports legacy files on first start (or opens the existing
   // tournament.sqlite3) and refuses a changed legacy file. Local mode keeps
-  // lazy text-file loading.
+  // lazy text-file loading. A damaged primary falls back to its .bak copy and
+  // logs it; if both copies are invalid, startup is refused rather than
+  // silently starting with an empty tournament.
   bool Open(std::string* error);
+  // Flushes the SQLite database (server shutdown); no-op in local mode.
+  bool SaveNow(std::string* error = nullptr, std::string* warning = nullptr);
 
   void Attach(lb::Store* boards) { boards_ = boards; }
 
@@ -105,7 +109,7 @@ class Awards {
                         std::string* error);
   bool CheckLegacyUnchanged(std::string* error);
   bool SaveWeeksSqlite() const;
-  bool SaveAwardsSqlite() const;
+  bool SaveSettlementSqlite(bool awards_changed, bool weeks_changed) const;
   larecomp::online::SqliteDb* db_ = nullptr;
 #endif
 
