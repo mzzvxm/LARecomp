@@ -302,6 +302,31 @@ void TestLimiterGrowthAndLru() {
             .allowed &&
             cap.bucket_count() == 2,
         "a two-key request on a full table evicts old keys and succeeds");
+
+  // A new address key must not evict an existing /24 bucket of the same call
+  // when that /24 sits at the front of a full table with its tokens spent.
+  now = 0;
+  LimiterOptions net_options;
+  net_options.max_buckets = 2;
+  net_options.bucket_idle_ms = 1000000;
+  net_options.sweep_interval_ms = 100000;
+  net_options.policies[static_cast<size_t>(BucketClass::kRead)] = {0.001, 1.0, false};
+  Limiter net_cap(net_options, clock);
+  Check(net_cap.Consume(BucketScope::kNetwork, BucketClass::kRead, 0xCB007100u).allowed,
+        "capacity fixture spends the /24 bucket");
+  now = 1;
+  Check(net_cap.Consume(BucketScope::kOwner, BucketClass::kRead, 5).allowed,
+        "capacity fixture fills the table behind the /24 bucket");
+  now = 2;
+  Check(!net_cap
+             .Consume({{BucketScope::kAddress, 0xCB007101u},
+                       {BucketScope::kNetwork, 0xCB007100u}},
+                      BucketClass::kRead)
+             .allowed,
+        "a new address at capacity protects an existing /24 bucket at the LRU front");
+  Check(net_cap.bucket_count() == 2 &&
+            !net_cap.Consume(BucketScope::kNetwork, BucketClass::kRead, 0xCB007100u).allowed,
+        "the protected /24 bucket keeps its spent tokens after the refused call");
 }
 
 void TestBanListAndReloader() {
