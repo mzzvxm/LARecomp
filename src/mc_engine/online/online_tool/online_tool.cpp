@@ -293,11 +293,14 @@ std::string RenderProtocol(bool pretty) {
         j.Field("info_query", 20).Field("info", 21).Field("icon_query", 22).Field("icon_chunk", 23);
         j.Field("details_query", int(br::kDetailsQuery)).Field("details", int(br::kDetails));
         j.Field("rooms_query", int(br::kRoomsQuery)).Field("rooms", int(br::kRooms));
+        j.Field("online_version_query", int(br::kOnlineVersionQuery))
+            .Field("online_version", int(br::kOnlineVersion));
         j.Field("target_hint", int(br::kTargetHint)).Field("announce", int(br::kAnnounce));
         j.EndObject();
         j.Key("bytes").BeginObject();
         j.Field("header", int(sizeof(br::Header))).Field("details", int(sizeof(br::DetailsMsg)));
         j.Field("rooms", int(sizeof(br::RoomsMsg))).Field("room", int(sizeof(br::Room)));
+        j.Field("online_version", int(sizeof(br::OnlineVersionMsg)));
         j.Field("target_hint", int(sizeof(br::TargetHintMsg))).Field("announce", int(sizeof(br::AnnounceMsg)));
         j.Field("info", int(relay_info::kInfoMsgBytes)).Field("icon_chunk", int(relay_info::kIconChunkMsgBytes));
         j.EndObject();
@@ -459,6 +462,8 @@ std::string RenderServers(const ServersReport& r, bool pretty) {
         j.Field("fit", fit_name(s.online_fit));
         j.Field("compatible", online_version::IsCompatible(s.online_fit));
         j.Field("label", online_version::Label(s.online_fit));
+        j.Field("too_old_message", online_version::kTooOldText);
+        j.Field("too_new_message", online_version::kTooNewText);
         j.EndObject();
         j.Key("ping_ms");
         if (s.answered && s.ping_ms >= 0) j.Int(s.ping_ms); else j.Null();

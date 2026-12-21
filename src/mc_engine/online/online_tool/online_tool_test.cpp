@@ -598,6 +598,9 @@ void CheckGoldenSizes() {
     CheckInt(br::kRoomsQuery, 26, "type 26");
     CheckInt(br::kRooms, 27, "type 27");
     CheckInt(br::kTargetHint, 28, "type 28");
+    CheckInt(br::kOnlineVersionQuery, 33, "type 33");
+    CheckInt(br::kOnlineVersion, 34, "type 34");
+    CheckInt(sizeof(br::OnlineVersionMsg), 21, "range query/answer size");
     CheckInt(br::kAnnounce, 40, "type 40");
     CheckInt(br::kRoomsPerPage, 4, "rooms per page");
     CheckInt(br::kRoomProps, 24, "properties per room");
@@ -946,6 +949,9 @@ void CheckVersionAndProtocol() {
     CheckInt(Path(v, "relay.bytes.info").n, 73, "protocol: info bytes");
     CheckInt(Path(v, "relay.bytes.icon_chunk").n, 1047, "protocol: icon chunk bytes");
     CheckInt(Path(v, "relay.messages.details_query").n, 24, "protocol: details query type");
+    CheckInt(Path(v, "relay.messages.online_version_query").n, 33, "protocol: range query type");
+    CheckInt(Path(v, "relay.messages.online_version").n, 34, "protocol: range answer type");
+    CheckInt(Path(v, "relay.bytes.online_version").n, 21, "protocol: range bytes");
     CheckInt(Path(v, "limits.udp_timeout_ms").n, 800, "protocol: the game's UDP timeout");
     CheckInt(Path(v, "limits.master_connect_timeout_ms").n, 1500, "protocol: the game's master connect timeout");
     CheckInt(Path(v, "limits.master_io_timeout_ms").n, 3000, "protocol: the game's master I/O timeout");
@@ -1438,7 +1444,9 @@ void CheckGoldenDocument() {
         "\"summary\":{\"servers\":2,\"answered\":1,\"players\":3,\"rooms\":1,\"elapsed_ms\":42},"
         "\"servers\":["
         "{\"address\":\"relay.example:31000\",\"host\":\"relay.example\",\"port\":31000,\"listed\":true,\"favorite\":false,\"current\":true,"
-        "\"answered\":true,\"legacy\":false,\"online_version\":{\"game\":1,\"min\":2,\"max\":2,\"fit\":\"too_old\",\"compatible\":false,\"label\":\"Different version\"},"
+        "\"answered\":true,\"legacy\":false,\"online_version\":{\"game\":1,\"min\":2,\"max\":2,\"fit\":\"too_old\",\"compatible\":false,\"label\":\"Different version\","
+        "\"too_old_message\":\"Your version of LARecomp is too old for this server. Update the game, then try again.\","
+        "\"too_new_message\":\"This server hasn't been updated for your version of LARecomp yet. Try another server, or switch to Stable in the launcher.\"},"
         "\"ping_ms\":23,\"name\":\"Alpha \\\"One\\\"\",\"description\":\"Line one\\nLine two\",\"region\":\"EU\","
         "\"tags\":[\"drift\",\"JDM\"],\"players\":3,\"rooms\":1,\"verified_nicks\":true,\"password\":false,"
         "\"icon\":{\"crc\":\"c1edab6d\",\"size\":2135,\"state\":\"saved\",\"file\":\"c1edab6d.png\",\"error\":\"\"},"
@@ -1446,7 +1454,9 @@ void CheckGoldenDocument() {
         "\"room_list\":[{\"host_vip\":\"10.0.0.2\",\"host_gamertag\":\"Host\",\"name\":\"Night Race\",\"players\":2,\"max_players\":8,"
         "\"host_rtt_ms\":5,\"active\":true,\"props\":[{\"id\":4660,\"value\":7},{\"id\":5,\"value\":3735928559}]}]},"
         "{\"address\":\"silent.example:31000\",\"host\":\"silent.example\",\"port\":31000,\"listed\":false,\"favorite\":true,\"current\":false,"
-        "\"answered\":false,\"legacy\":false,\"online_version\":{\"game\":1,\"min\":null,\"max\":null,\"fit\":\"unknown\",\"compatible\":true,\"label\":\"\"},"
+        "\"answered\":false,\"legacy\":false,\"online_version\":{\"game\":1,\"min\":null,\"max\":null,\"fit\":\"unknown\",\"compatible\":true,\"label\":\"\","
+        "\"too_old_message\":\"Your version of LARecomp is too old for this server. Update the game, then try again.\","
+        "\"too_new_message\":\"This server hasn't been updated for your version of LARecomp yet. Try another server, or switch to Stable in the launcher.\"},"
         "\"ping_ms\":null,\"name\":\"\",\"description\":\"\",\"region\":\"\","
         "\"tags\":[],\"players\":0,\"rooms\":0,\"verified_nicks\":null,\"password\":null,"
         "\"icon\":{\"crc\":null,\"size\":0,\"state\":\"none\",\"file\":null,\"error\":\"\"},"
