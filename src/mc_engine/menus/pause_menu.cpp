@@ -1156,16 +1156,20 @@ struct OnlineSwitchUiState {
 };
 OnlineSwitchUiState& g_online_switch = larecomp::Leak<OnlineSwitchUiState>();
 std::atomic<bool> g_setting_online_cvar{false};
+std::atomic<bool> g_online_cvar_reset{false};
 
 bool SetOnlineEnableCvar(const char* value) {
+    const bool reset = value && std::string_view(value) == "false";
+    if (reset) g_online_cvar_reset.store(true, std::memory_order_release);
     g_setting_online_cvar.store(true, std::memory_order_release);
     const bool ok = larecomp::cvar::SetFlagByName(kOnlineEnableCvar, value);
     g_setting_online_cvar.store(false, std::memory_order_release);
+    if (!ok && reset) g_online_cvar_reset.store(false, std::memory_order_release);
     return ok;
 }
 void StartOnlineSwitchCheck(const std::string& host, uint16_t port, bool from_f4);
 void OnlineSwitchRefused(const char* message, bool from_f4);
-void PollOnlineSwitchCheck();
+void CompleteOnlineSwitchCheck();
 
 // -1 until InitOnlineSettings reads the setting, else whether it booted online.
 std::atomic<int> g_online_boot{-1};
@@ -1232,13 +1236,35 @@ void InitOnlineSettings() {
     // thread and the tick switches on only when it answers.
     larecomp::cvar::RegisterChangeCallback(
         kOnlineEnableCvar, [](std::string_view, std::string_view value) {
-            if (g_setting_online_cvar.load(std::memory_order_acquire) || SystemLinkOnlineSettingCvar()) return;
+            if (SystemLinkOnlineSettingCvar()) return;
             const bool on = value == "true";
-            if (!on) {
-                std::lock_guard<std::mutex> lk(g_online_switch.mutex);
-                g_online_switch.check.Cancel();
+            const larecomp::online_version::OnlineCvarDecision decision =
+                larecomp::online_version::DecideOnlineCvarChange(
+                    g_setting_online_cvar.load(std::memory_order_acquire),
+                    g_online_cvar_reset.load(std::memory_order_acquire), on,
+                    g_online_switch.check.checking());
+            if (decision.clear_reset) g_online_cvar_reset.store(false, std::memory_order_release);
+            switch (decision.action) {
+            case larecomp::online_version::OnlineCvarAction::kIgnore:
+                return;
+            case larecomp::online_version::OnlineCvarAction::kCancelPendingOff: {
+                {
+                    std::lock_guard<std::mutex> lk(g_online_switch.mutex);
+                    g_online_switch.check.Cancel();
+                }
+                SetDeferred(kOnlineEnableCvar, "false");
+                MC_INFO("[online] F4 ONLINE off while checking: version check cancelled");
+                return;
             }
-            if (on) {
+            case larecomp::online_version::OnlineCvarAction::kOff:
+                SetDeferred(kOnlineEnableCvar, "false");
+                SystemLinkOnlineRequest(false);
+                return;
+            case larecomp::online_version::OnlineCvarAction::kOn:
+                break;
+            }
+            {
+                if (g_online_switch.check.checking()) return;
                 std::string host;
                 uint16_t port = 0;
                 larecomp::relay_info::ConfiguredServer(host, port);
@@ -1255,8 +1281,8 @@ void InitOnlineSettings() {
                     return;
                 }
             }
-            SetDeferred(kOnlineEnableCvar, on ? "true" : "false");
-            SystemLinkOnlineRequest(on);
+            SetDeferred(kOnlineEnableCvar, "true");
+            SystemLinkOnlineRequest(true);
         });
 
     MC_INFO("[online] booted {}; switched from SYSTEM LINK > ONLINE in the pause menu "
@@ -1495,6 +1521,7 @@ void RefreshLanPopup() {
 }
 
 void StartOnlineSwitchCheck(const std::string& host, uint16_t port, bool from_f4) {
+    if (from_f4) SystemLinkOnlineLatchOffline();
     uint64_t generation = 0;
     {
         std::lock_guard<std::mutex> lk(g_online_switch.mutex);
@@ -1505,7 +1532,11 @@ void StartOnlineSwitchCheck(const std::string& host, uint16_t port, bool from_f4
     std::thread([host, port, generation] {
         const larecomp::online_version::Range range =
             larecomp::relay_info::CachedQueryRange(host, port, 400);
-        g_online_switch.check.Finish(generation, range);
+        if (g_online_switch.check.Finish(generation, range)) CompleteOnlineSwitchCheck();
+    }).detach();
+    std::thread([] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1505));
+        CompleteOnlineSwitchCheck();
     }).detach();
 }
 
@@ -1518,7 +1549,7 @@ void OnlineSwitchRefused(const char* message, bool from_f4) {
     }
 }
 
-void PollOnlineSwitchCheck() {
+void CompleteOnlineSwitchCheck() {
     larecomp::online_version::SwitchPoll poll;
     bool from_f4 = false;
     {
@@ -1526,13 +1557,13 @@ void PollOnlineSwitchCheck() {
         poll = g_online_switch.check.Poll(SteadyMs());
         from_f4 = g_online_switch.from_f4;
     }
-    if (poll.outcome == larecomp::online_version::SwitchOutcome::kIdle ||
-        poll.outcome == larecomp::online_version::SwitchOutcome::kPending)
-        return;
-    if (poll.outcome == larecomp::online_version::SwitchOutcome::kRefuse) {
+    const larecomp::online_version::SwitchAction action =
+        larecomp::online_version::ActionForOutcome(poll.outcome);
+    if (action.show_words) {
         OnlineSwitchRefused(poll.message, from_f4);
         return;
     }
+    if (!action.switch_on) return;
     if (poll.outcome == larecomp::online_version::SwitchOutcome::kTimeout)
         MC_WARN("[online] version check timed out; treating the relay as compatible");
     SetDeferred(kOnlineEnableCvar, "true");
@@ -1575,7 +1606,7 @@ void LanOnlineToggle() {
 // the SYSTEM LINK menu is up the pop-up is redrawn whenever its box is stale.
 // At most twice a second, in case a refill does not come back.
 void LanOnlineTick() {
-    PollOnlineSwitchCheck();
+    CompleteOnlineSwitchCheck();
     if (g_lan_save_asked.exchange(false)) {
         g_settings_saved.store(false, std::memory_order_relaxed);
         SaveMenuSettingsIfDirty();
