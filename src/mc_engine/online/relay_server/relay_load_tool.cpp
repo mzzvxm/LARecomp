@@ -357,7 +357,7 @@ struct RelaySnapshot {
   uint64_t drop_src = 0;
   uint64_t drop_dst = 0;
   uint64_t drop_rate = 0;
-  uint64_t bcast_scans = 0;
+  uint64_t bcast_peer_visits = 0;
   uint64_t budget_drop_peer = 0;
   uint64_t budget_drop_discovery = 0;
   uint64_t budget_drop_unanswered = 0;
@@ -496,6 +496,40 @@ uint64_t ReadSocketDrops(const std::vector<uint64_t>& inodes) {
   }
   return total;
 }
+
+struct UdpPortStats {
+  uint64_t rx_queue_bytes = 0;
+  uint64_t drops = 0;
+};
+
+UdpPortStats ReadUdpPortStats(uint16_t port) {
+  UdpPortStats out;
+  std::ifstream in("/proc/net/udp");
+  if (!in) return out;
+  std::string line;
+  std::getline(in, line);
+  const std::string suffix = ":" + [&] {
+    char hex[8];
+    std::snprintf(hex, sizeof(hex), "%04X", static_cast<unsigned>(port));
+    return std::string(hex);
+  }();
+  while (std::getline(in, line)) {
+    std::istringstream ss(line);
+    std::string tok;
+    std::vector<std::string> fields;
+    while (ss >> tok) fields.push_back(tok);
+    if (fields.size() < 13) continue;
+    if (fields[1].size() < suffix.size() ||
+        fields[1].compare(fields[1].size() - suffix.size(), suffix.size(), suffix) != 0)
+      continue;
+    const size_t colon = fields[4].find(':');
+    if (colon == std::string::npos) continue;
+    out.rx_queue_bytes = std::strtoull(fields[4].c_str() + colon + 1, nullptr, 16);
+    out.drops = std::strtoull(fields[12].c_str(), nullptr, 10);
+    return out;
+  }
+  return out;
+}
 #else
 struct CpuTimes {
   double cpu_sec = 0.0;
@@ -516,6 +550,11 @@ struct UdpSnmp {
 };
 UdpSnmp ReadUdpSnmp() { return {}; }
 uint64_t ReadSocketDrops(const std::vector<uint64_t>&) { return 0; }
+struct UdpPortStats {
+  uint64_t rx_queue_bytes = 0;
+  uint64_t drops = 0;
+};
+UdpPortStats ReadUdpPortStats(uint16_t) { return {}; }
 #endif
 
 struct Peer {
@@ -578,6 +617,7 @@ class Engine {
   int send_threads_ = 1;
   int recv_threads_ = 1;
   std::unique_ptr<Peer[]> peers_;
+  RoomLayout layout_;
   std::vector<uint32_t> unicast_seq_;
   std::vector<uint32_t> unicast_cursor_;
   std::vector<uint32_t> bcast_seq_;
@@ -645,7 +685,11 @@ bool Engine::FetchSnapshot(RelaySnapshot* out) {
   if (JsonU64(status_body, "peers", &v)) s.peers = static_cast<int64_t>(v);
   if (JsonU64(status_body, "hosts", &v)) s.hosts = static_cast<int64_t>(v);
   if (JsonU64(status_body, "active_rooms", &v)) s.active_rooms = static_cast<int64_t>(v);
-  if (JsonU64(status_body, "bcast_scans", &v)) s.bcast_scans = v;
+  if (JsonU64(status_body, "bcast_peer_visits", &v)) {
+    s.bcast_peer_visits = v;
+  } else if (JsonU64(status_body, "bcast_scans", &v)) {
+    s.bcast_peer_visits = v;  // older test relay builds used the old name
+  }
   if (JsonU64(status_body, "budget_drop_peer", &v)) s.budget_drop_peer = v;
   if (JsonU64(status_body, "budget_drop_discovery", &v)) s.budget_drop_discovery = v;
   if (JsonU64(status_body, "budget_drop_unanswered", &v)) s.budget_drop_unanswered = v;
@@ -787,10 +831,11 @@ bool Engine::InitSocketsAndThreads() {
 
   uint64_t sid_base = static_cast<uint64_t>(NowNs()) & 0x0000FFFFFFFFFFFFull;
   if (sid_base == 0) sid_base = 0x51A7ull;
+  layout_ = RoomLayout(cfg_.room_size, alloc_peers_);
   for (int i = 0; i < alloc_peers_; ++i) {
     Peer& p = peers_[i];
-    p.room = i / cfg_.room_size;
-    p.host = (i % cfg_.room_size) == 0;
+    p.room = layout_.room_of(i);
+    p.host = layout_.is_host(i);
     p.sid = (0x4C4F414400000000ull) | ((sid_base + static_cast<uint64_t>(i) + 1) & 0x00000000FFFFFFFFull);
     p.sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (p.sock == kInvalidSocket) {
@@ -907,7 +952,7 @@ bool Engine::FormRooms(int first_room, int last_room) {
   // thousands of simultaneous discovery broadcasts at the relay before the
   // measurement even starts.
   for (int r = first_room; r < last_room; ++r) {
-    const int host = r * cfg_.room_size;
+    const int host = layout_.host_of(r);
     int remaining = cfg_.room_size - 1;
     for (int slot = 1; slot < cfg_.room_size; ++slot) {
       peers_[host + slot].got_reply.store(false, std::memory_order_release);
@@ -925,7 +970,7 @@ bool Engine::FormRooms(int first_room, int last_room) {
       if (first || now >= next_retry) {
         first = false;
         for (int slot = 1; slot < cfg_.room_size; ++slot) {
-          const int p = host + slot;
+          const int p = layout_.member_of(r, slot);
           if (peers_[p].got_reply.load(std::memory_order_acquire)) continue;
           const uint32_t seq = static_cast<uint32_t>(search_seq_.fetch_add(1, std::memory_order_relaxed));
           SendControl(p, 0, kDiscoveryPort, kSearch, static_cast<uint16_t>(r),
@@ -935,7 +980,7 @@ bool Engine::FormRooms(int first_room, int last_room) {
       }
       remaining = 0;
       for (int slot = 1; slot < cfg_.room_size; ++slot) {
-        if (!peers_[host + slot].got_reply.load(std::memory_order_acquire)) ++remaining;
+        if (!peers_[layout_.member_of(r, slot)].got_reply.load(std::memory_order_acquire)) ++remaining;
       }
       if (remaining > 0) SleepMs(2);
     }
@@ -943,7 +988,7 @@ bool Engine::FormRooms(int first_room, int last_room) {
     // directions; the relay only links a pair once both directions exist.
     const uint32_t host_vip = peers_[host].vip.load(std::memory_order_acquire);
     for (int slot = 1; slot < cfg_.room_size; ++slot) {
-      const int joiner = host + slot;
+      const int joiner = layout_.member_of(r, slot);
       const uint32_t joiner_vip = peers_[joiner].vip.load(std::memory_order_acquire);
       const uint32_t seq = static_cast<uint32_t>(search_seq_.fetch_add(1, std::memory_order_relaxed));
       SendControl(joiner, host_vip, cfg_.game_port, kForm, static_cast<uint16_t>(r),
@@ -1073,8 +1118,7 @@ void Engine::SenderLoop(int tid) {
         const int p = mine[i];
         if (p >= active) continue;
         const int room = peers_[p].room;
-        const int base = room * cfg_.room_size;
-        const int local_pos = p - base;
+        const int local_pos = layout_.slot_of(p);
         if (u_pacers[i].Valid()) {
           if (u_pacers[i].Due(now)) {
             did_work = true;
@@ -1084,7 +1128,7 @@ void Engine::SenderLoop(int tid) {
               unicast_cursor_[p] = 1;
             }
             const int dest_pos = (local_pos + 1 + static_cast<int>(slot)) % cfg_.room_size;
-            const int dest = base + dest_pos;
+            const int dest = layout_.member_of(room, dest_pos);
             const uint32_t dest_vip = peers_[dest].vip.load(std::memory_order_relaxed);
             uint32_t& seq = unicast_seq_[static_cast<size_t>(p) * cfg_.room_size + slot];
             ph.kind = kUnicast;
@@ -1092,7 +1136,7 @@ void Engine::SenderLoop(int tid) {
             ph.sender_id = static_cast<uint32_t>(p);
             ph.dest_id = static_cast<uint32_t>(dest);
             ph.seq = seq;
-            ph.send_ns = static_cast<uint64_t>(now);
+            ph.send_ns = static_cast<uint64_t>(NowNs());
             rm->addr = dest_vip;
             rm->src_port = cfg_.game_port;
             std::memcpy(inner, &ph, sizeof(ph));
@@ -1117,7 +1161,7 @@ void Engine::SenderLoop(int tid) {
             ph.sender_id = static_cast<uint32_t>(p);
             ph.dest_id = 0xFFFFFFFFu;
             ph.seq = seq;
-            ph.send_ns = static_cast<uint64_t>(now);
+            ph.send_ns = static_cast<uint64_t>(NowNs());
             rm->addr = 0;
             rm->src_port = cfg_.game_port;
             std::memcpy(inner, &ph, sizeof(ph));
@@ -1141,7 +1185,7 @@ void Engine::SenderLoop(int tid) {
             ph.sender_id = static_cast<uint32_t>(p);
             ph.dest_id = 0xFFFFFFFFu;
             ph.seq = static_cast<uint32_t>(search_seq_.fetch_add(1, std::memory_order_relaxed));
-            ph.send_ns = static_cast<uint64_t>(now);
+            ph.send_ns = static_cast<uint64_t>(NowNs());
             rm->addr = 0;
             rm->src_port = kDiscoveryPort;
             std::memcpy(inner, &ph, sizeof(ph));
@@ -1235,7 +1279,7 @@ void Engine::HandleDatagram(int recv_tid, int peer_idx, const uint8_t* buf, int 
       break;
     case kSearchReply:
       if (!self.host && ph.room_id == static_cast<uint16_t>(self.room) &&
-          ph.sender_id == static_cast<uint32_t>(self.room * cfg_.room_size))
+          ph.sender_id == static_cast<uint32_t>(layout_.host_of(self.room)))
         self.got_reply.store(true, std::memory_order_release);
       break;
     case kUnicast:
@@ -1416,7 +1460,9 @@ int Engine::Run() {
       Shutdown();
       return 2;
     }
+    const int64_t window_wall_start = NowNs();
     const UdpSnmp snmp0 = ReadUdpSnmp();
+    const UdpPortStats relay_udp0 = ReadUdpPortStats(cfg_.relay_port);
     CpuTimes relay_proc0, relay_thread0;
     bool have_relay_proc = ReadProcCpu(static_cast<pid_t>(cfg_.relay_pid), false, &relay_proc0);
     bool have_relay_thread = ReadProcCpu(static_cast<pid_t>(cfg_.relay_pid), true, &relay_thread0);
@@ -1441,22 +1487,8 @@ int Engine::Run() {
     }
     StopTraffic();
     const int64_t t_send_end = NowNs();
+    const uint64_t relay_rx_queue_at_stop = ReadUdpPortStats(cfg_.relay_port).rx_queue_bytes;
     if (cfg_.drain_ms > 0) SleepMs(cfg_.drain_ms);
-    const int64_t t1 = NowNs();
-    const UdpSnmp snmp1 = ReadUdpSnmp();
-    CpuTimes relay_proc1, relay_thread1;
-    const bool have_relay_proc1 =
-        have_relay_proc && ReadProcCpu(static_cast<pid_t>(cfg_.relay_pid), false, &relay_proc1);
-    const bool have_relay_thread1 =
-        have_relay_thread && ReadProcCpu(static_cast<pid_t>(cfg_.relay_pid), true, &relay_thread1);
-    const double tool_cpu1 = ToolCpuSec();
-    const ProcMemory relay_mem0 = RelayMemory(cfg_.relay_pid);
-    const uint64_t pings1 = pings_answered_.load(std::memory_order_relaxed);
-    const uint64_t tool_drops1 = ReadSocketDrops(socket_inodes_);
-    const uint64_t srep1 = search_replies_sent_.load(std::memory_order_relaxed);
-    const uint64_t brep1 = browser_replies_sent_.load(std::memory_order_relaxed);
-    const uint64_t hb1 = heartbeats_sent_.load(std::memory_order_relaxed);
-    (void)relay_mem0;
     measure_epoch_.store(0, std::memory_order_release);
 
     uint64_t sent_unicast = 0, sent_broadcast = 0, sent_search = 0, send_errors = 0, pacer_skips = 0;
@@ -1486,17 +1518,34 @@ int Engine::Run() {
       Shutdown();
       return 2;
     }
+    const int64_t window_wall_end = NowNs();
+    const UdpSnmp snmp1 = ReadUdpSnmp();
+    const UdpPortStats relay_udp1 = ReadUdpPortStats(cfg_.relay_port);
+    CpuTimes relay_proc1, relay_thread1;
+    const bool have_relay_proc1 =
+        have_relay_proc && ReadProcCpu(static_cast<pid_t>(cfg_.relay_pid), false, &relay_proc1);
+    const bool have_relay_thread1 =
+        have_relay_thread && ReadProcCpu(static_cast<pid_t>(cfg_.relay_pid), true, &relay_thread1);
+    const double tool_cpu1 = ToolCpuSec();
     const ProcMemory relay_mem = RelayMemory(cfg_.relay_pid);
     const ProcMemory tool_mem = ReadProcMemory("/proc/self/status");
+    const uint64_t pings1 = pings_answered_.load(std::memory_order_relaxed);
+    const uint64_t tool_drops1 = ReadSocketDrops(socket_inodes_);
+    const uint64_t srep1 = search_replies_sent_.load(std::memory_order_relaxed);
+    const uint64_t brep1 = browser_replies_sent_.load(std::memory_order_relaxed);
+    const uint64_t hb1 = heartbeats_sent_.load(std::memory_order_relaxed);
+    const uint64_t relay_span_ms =
+        end_snap.uptime_ms > start_snap.uptime_ms ? end_snap.uptime_ms - start_snap.uptime_ms : 0;
+    const double wall_window_sec = static_cast<double>(window_wall_end - window_wall_start) / 1e9;
+    const double window_sec = relay_span_ms > 0 ? static_cast<double>(relay_span_ms) / 1000.0 : wall_window_sec;
     const double send_sec = static_cast<double>(t_send_end - t0) / 1e9;
     const double traffic_sec = send_sec > 0 ? send_sec : cfg_.measure_sec;
-    const double cpu_sec = static_cast<double>(t1 - t0) / 1e9;
     const double relay_proc_delta = have_relay_proc1 ? relay_proc1.cpu_sec - relay_proc0.cpu_sec : 0.0;
     const double relay_thread_delta =
         have_relay_thread1 ? relay_thread1.cpu_sec - relay_thread0.cpu_sec : 0.0;
-    const double relay_proc_pct = cpu_sec > 0 ? 100.0 * relay_proc_delta / cpu_sec : 0.0;
-    const double relay_thread_pct = cpu_sec > 0 ? 100.0 * relay_thread_delta / cpu_sec : 0.0;
-    const double tool_cores = cpu_sec > 0 ? (tool_cpu1 - tool_cpu0) / cpu_sec : 0.0;
+    const double relay_proc_pct = window_sec > 0 ? 100.0 * relay_proc_delta / window_sec : 0.0;
+    const double relay_thread_pct = window_sec > 0 ? 100.0 * relay_thread_delta / window_sec : 0.0;
+    const double tool_cores = window_sec > 0 ? (tool_cpu1 - tool_cpu0) / window_sec : 0.0;
     const uint64_t rx_delta = end_snap.rx >= start_snap.rx ? end_snap.rx - start_snap.rx : 0;
     const uint64_t relayed_delta =
         end_snap.relayed >= start_snap.relayed ? end_snap.relayed - start_snap.relayed : 0;
@@ -1508,8 +1557,11 @@ int Engine::Run() {
         end_snap.drop_dst >= start_snap.drop_dst ? end_snap.drop_dst - start_snap.drop_dst : 0;
     const uint64_t drop_rate_delta =
         end_snap.drop_rate >= start_snap.drop_rate ? end_snap.drop_rate - start_snap.drop_rate : 0;
-    const uint64_t scans_delta =
-        end_snap.bcast_scans >= start_snap.bcast_scans ? end_snap.bcast_scans - start_snap.bcast_scans : 0;
+    const uint64_t scans_delta = end_snap.bcast_peer_visits >= start_snap.bcast_peer_visits
+                                     ? end_snap.bcast_peer_visits - start_snap.bcast_peer_visits
+                                     : 0;
+    const uint64_t relay_udp_drops_delta =
+        relay_udp1.drops >= relay_udp0.drops ? relay_udp1.drops - relay_udp0.drops : 0;
     const uint64_t bdrop_peer = end_snap.budget_drop_peer >= start_snap.budget_drop_peer
                                     ? end_snap.budget_drop_peer - start_snap.budget_drop_peer
                                     : 0;
@@ -1520,6 +1572,17 @@ int Engine::Run() {
                                      ? end_snap.budget_drop_unanswered - start_snap.budget_drop_unanswered
                                      : 0;
     const uint64_t bdrop_total = bdrop_peer + bdrop_disc + bdrop_unans;
+    const bool valid = StepIsValid(end_snap.peers, active, end_snap.active_rooms, target_rooms, leak_packets);
+    if (!valid) {
+      std::fprintf(stderr,
+                   "relay_load_tool: refusing invalid step %d: relay peers=%lld (expected %d), "
+                   "active rooms=%lld (expected %d), leaks=%llu\n",
+                   step, static_cast<long long>(end_snap.peers), active,
+                   static_cast<long long>(end_snap.active_rooms), target_rooms,
+                   static_cast<unsigned long long>(leak_packets));
+      Shutdown();
+      return 4;
+    }
     const std::vector<std::string> hits = [&] {
       std::vector<std::string> h;
       if (relay_thread_pct >= cfg_.stop_relay_cpu * 100.0) h.push_back("relay_cpu");
@@ -1529,6 +1592,11 @@ int Engine::Run() {
       if (bdrop_total > 0) h.push_back("budget_drop");
       return h;
     }();
+    const bool loss_observed = traffic.loss_pct > 0.0 || traffic.loss > 0 ||
+                               (snmp1.rcvbuf_errors > snmp0.rcvbuf_errors) ||
+                               (relay_udp1.drops > relay_udp0.drops) ||
+                               (tool_drops1 > tool_drops0);
+    const char* limit_kind = hits.empty() ? "passing" : (loss_observed ? "ceiling" : "offered_load");
     std::ostringstream json;
     json << std::fixed << std::setprecision(4);
     auto HitList = [&]() {
@@ -1543,7 +1611,7 @@ int Engine::Run() {
         cfg_.search_rate * static_cast<double>(std::max(0, active - 1)) +
         cfg_.unicast_pps * static_cast<double>(cfg_.room_size - 1) +
         cfg_.broadcast_pps * static_cast<double>(cfg_.room_size - 1);
-    json << "{\"tool\":\"relay_load_tool\",\"version\":1"
+    json << "{\"tool\":\"relay_load_tool\",\"version\":1,\"valid\":true"
          << ",\"step\":" << step << ",\"room_size\":" << cfg_.room_size
          << ",\"rooms\":" << target_rooms << ",\"players\":" << active
          << ",\"unicast_pps_per_dest\":" << cfg_.unicast_pps
@@ -1554,17 +1622,18 @@ int Engine::Run() {
          << ",\"searchers\":" << phase_searchers_
          << ",\"search_tokens_per_s_estimate\":" << search_tokens
          << ",\"warmup_sec\":" << cfg_.warmup_sec << ",\"measure_sec\":" << cfg_.measure_sec
-         << ",\"traffic_sec\":" << traffic_sec << ",\"cpu_window_sec\":" << cpu_sec
+         << ",\"traffic_sec\":" << traffic_sec << ",\"window_sec\":" << window_sec
+         << ",\"wall_window_sec\":" << wall_window_sec
          << ",\"sent_unicast\":" << sent_unicast << ",\"sent_broadcast\":" << sent_broadcast
          << ",\"sent_search\":" << sent_search << ",\"sent_total\":" << (sent_unicast + sent_broadcast + sent_search)
-         << ",\"sent_unicast_per_s\":" << (sent_unicast / traffic_sec)
-         << ",\"sent_broadcast_per_s\":" << (sent_broadcast / traffic_sec)
-         << ",\"sent_search_per_s\":" << (sent_search / traffic_sec)
-         << ",\"sent_total_per_s\":" << ((sent_unicast + sent_broadcast + sent_search) / traffic_sec)
+         << ",\"sent_unicast_per_s\":" << (sent_unicast / window_sec)
+         << ",\"sent_broadcast_per_s\":" << (sent_broadcast / window_sec)
+         << ",\"sent_search_per_s\":" << (sent_search / window_sec)
+         << ",\"sent_total_per_s\":" << ((sent_unicast + sent_broadcast + sent_search) / window_sec)
          << ",\"expected_deliveries\":" << expected_deliveries
-         << ",\"expected_deliveries_per_s\":" << (expected_deliveries / traffic_sec)
+         << ",\"expected_deliveries_per_s\":" << (expected_deliveries / window_sec)
          << ",\"received_unique_deliveries\":" << traffic.received_unique
-         << ",\"received_deliveries_per_s\":" << (traffic.received_unique / traffic_sec)
+         << ",\"received_deliveries_per_s\":" << (traffic.received_unique / window_sec)
          << ",\"duplicate_deliveries\":" << traffic.duplicates
          << ",\"stale_deliveries\":" << traffic.stale
          << ",\"loss_packets\":" << traffic.loss << ",\"loss_pct\":" << traffic.loss_pct
@@ -1573,8 +1642,8 @@ int Engine::Run() {
          << ",\"latency_max_ms\":" << traffic.max_ms
          << ",\"latency_samples\":" << traffic.latency_samples
          << ",\"relay_rx_delta\":" << rx_delta << ",\"relay_relayed_delta\":" << relayed_delta
-         << ",\"relay_rx_per_s\":" << (rx_delta / traffic_sec)
-         << ",\"relay_relayed_per_s\":" << (relayed_delta / traffic_sec)
+         << ",\"relay_rx_per_s\":" << (rx_delta / window_sec)
+         << ",\"relay_relayed_per_s\":" << (relayed_delta / window_sec)
          << ",\"relay_sendfail_delta\":" << sendfail_delta
          << ",\"relay_drop_src_delta\":" << drop_src_delta
          << ",\"relay_drop_dst_delta\":" << drop_dst_delta
@@ -1587,11 +1656,11 @@ int Engine::Run() {
          << ",\"budget_drop_discovery_delta\":" << bdrop_disc
          << ",\"budget_drop_unanswered_delta\":" << bdrop_unans
          << ",\"budget_drops_total_delta\":" << bdrop_total
-         << ",\"bcast_scans_delta\":" << scans_delta
-         << ",\"bcast_scans_per_s\":" << (scans_delta / traffic_sec)
+         << ",\"bcast_peer_visits_delta\":" << scans_delta
+         << ",\"bcast_peer_visits_per_s\":" << (scans_delta / window_sec)
          << ",\"relay_cpu_process_pct_of_core\":" << relay_proc_pct
          << ",\"relay_cpu_thread_pct_of_core\":" << relay_thread_pct
-         << ",\"relay_cpu_cores\":" << (relay_proc_delta / cpu_sec)
+         << ",\"relay_cpu_cores\":" << (relay_proc_delta / window_sec)
          << ",\"tool_cpu_cores\":" << tool_cores
          << ",\"tool_cpu_pct_of_one_core\":" << (tool_cores * 100.0)
          << ",\"relay_rss_bytes\":" << relay_mem.rss_bytes
@@ -1600,9 +1669,10 @@ int Engine::Run() {
          << ",\"tool_rss_peak_bytes\":" << tool_mem.peak_rss_bytes
          << ",\"relay_peers\":" << end_snap.peers
          << ",\"relay_active_rooms\":" << end_snap.active_rooms
-         << ",\"relay_uptime_span_ms\":" << (end_snap.uptime_ms > start_snap.uptime_ms
-                                                 ? end_snap.uptime_ms - start_snap.uptime_ms
-                                                 : 0)
+         << ",\"relay_uptime_span_ms\":" << relay_span_ms
+         << ",\"relay_rx_queue_bytes_at_stop\":" << relay_rx_queue_at_stop
+         << ",\"relay_udp_rx_drops_delta\":" << relay_udp_drops_delta
+         << ",\"limit_kind\":\"" << limit_kind << "\""
          << ",\"pings_answered_delta\":" << (pings1 - pings0)
          << ",\"heartbeats_sent_delta\":" << (hb1 - hb0)
          << ",\"search_replies_sent_delta\":" << (srep1 - srep0)

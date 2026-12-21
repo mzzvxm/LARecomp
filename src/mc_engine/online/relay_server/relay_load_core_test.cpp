@@ -44,6 +44,10 @@ void TestRoomAssignment() {
   int hosts = 0;
   for (int p = 0; p < 32; ++p) hosts += sixteen.is_host(p) ? 1 : 0;
   Check(hosts == 2, "one host per room");
+  Check(StepIsValid(16, 16, 2, 2, 0), "step validity accepts matching peers and rooms");
+  Check(!StepIsValid(17, 16, 2, 2, 0), "step validity rejects extra relay peers");
+  Check(!StepIsValid(16, 16, 3, 2, 0), "step validity rejects wrong active room count");
+  Check(!StepIsValid(16, 16, 2, 2, 1), "step validity rejects leaked packets");
 }
 
 void TestRatePacing() {

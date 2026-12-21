@@ -222,6 +222,7 @@ int main(int argc, char** argv) {
   const uint16_t http_port = static_cast<uint16_t>(port + 1);
   const fs::path relay_log = root / "relay.log";
   const fs::path tool_log = root / "tool.log";
+  const fs::path tool_log2 = root / "tool2.log";
   const pid_t relay_pid = Spawn(
       {relay_exe.string(), "--bind", "127.0.0.1", "--port", std::to_string(port), "--data-dir",
        data_dir.string()},
@@ -243,7 +244,7 @@ int main(int argc, char** argv) {
         std::to_string(http_port), "--relay-admin-key-file", key_path.string(), "--relay-pid",
         std::to_string(relay_pid), "--room-size", "4", "--unicast-pps", "20", "--broadcast-pps", "2",
         "--size", "200", "--search-share", "0", "--search-rate", "0", "--rooms", "2", "--warmup-sec",
-        "0.5", "--measure-sec", "1.0", "--drain-ms", "100", "--send-threads", "1", "--recv-threads",
+        "0.5", "--measure-sec", "1.0", "--drain-ms", "250", "--send-threads", "1", "--recv-threads",
         "2", "--stop-relay-cpu", "1000", "--stop-loss", "100", "--stop-p99-ms", "100000",
         "--ready-timeout", "5"};
     tool_pid = Spawn(args, tool_log);
@@ -274,6 +275,8 @@ int main(int argc, char** argv) {
     const size_t nl = tool_out.find('\n');
     if (nl != std::string::npos) tool_out = tool_out.substr(0, nl);
     double rooms = 0, players = 0, loss = 100, leak = -1, received = 0;
+    double sent_unicast = 0, sent_broadcast = 0, sent_search = 0, sent_total = 0;
+    double expected = 0, loss_packets = -1, duplicates = -1, stale = -1;
     Check(JsonNumber(tool_out, "rooms", &rooms) && rooms == 2.0, "tool reports two rooms");
     Check(JsonNumber(tool_out, "players", &players) && players == 8.0, "tool reports eight players");
     Check(JsonNumber(tool_out, "loss_pct", &loss) && loss < 1.0, "in-room traffic has under 1% loss");
@@ -281,6 +284,25 @@ int main(int argc, char** argv) {
     Check(JsonNumber(tool_out, "leak_packets", &leak) && leak == 0.0, "no data packet reaches another room");
     Check(JsonNumber(tool_out, "received_unique_deliveries", &received) && received > 0,
           "peers receive in-room traffic");
+    Check(JsonNumber(tool_out, "sent_unicast", &sent_unicast) &&
+              JsonNumber(tool_out, "sent_broadcast", &sent_broadcast) &&
+              JsonNumber(tool_out, "sent_search", &sent_search) &&
+              JsonNumber(tool_out, "sent_total", &sent_total),
+          "tool reports its sent counts");
+    Check(sent_unicast > 0 && sent_broadcast > 0 && sent_search == 0 &&
+              sent_total == sent_unicast + sent_broadcast,
+          "tool sent unicast and in-room broadcast traffic only");
+    Check(JsonNumber(tool_out, "expected_deliveries", &expected) &&
+              expected > 0 && expected == sent_unicast + sent_broadcast * 3.0,
+          "expected deliveries equal unicast plus three broadcast copies");
+    Check(JsonNumber(tool_out, "received_unique_deliveries", &received) && received == expected,
+          "every expected in-room delivery arrives exactly once");
+    Check(JsonNumber(tool_out, "loss_packets", &loss_packets) && loss_packets == 0 &&
+              loss == 0,
+          "in-room traffic has zero loss");
+    Check(JsonNumber(tool_out, "duplicate_deliveries", &duplicates) && duplicates == 0 &&
+              JsonNumber(tool_out, "stale_deliveries", &stale) && stale == 0,
+          "in-room traffic has no duplicate or stale delivery");
 
     std::string state;
     Check(HttpGet(http_port, "/api/state?key=" + key, &state), "read relay room table");
@@ -306,6 +328,31 @@ int main(int argc, char** argv) {
     for (const auto& kv : room_counts)
       if (kv.second != 4) four_each = false;
     Check(four_each, "relay room table has four peers in each room");
+
+    // A second tool run against the same relay still sees the first run's
+    // peers (15 s expiry): the tool must refuse to report the step.
+    const pid_t tool2 = Spawn(args, tool_log2);
+    Check(tool2 > 0, "start second load tool against the same relay");
+    int status2 = 0;
+    bool exited2 = false;
+    for (int i = 0; i < 800 && tool2 > 0; ++i) {
+      const pid_t r = waitpid(tool2, &status2, WNOHANG);
+      if (r == tool2) {
+        exited2 = true;
+        break;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    if (!exited2 && tool2 > 0) {
+      kill(tool2, SIGKILL);
+      waitpid(tool2, &status2, 0);
+    }
+    const std::string out2 = ReadFile(tool_log2);
+    Check(exited2 && WIFEXITED(status2) && WEXITSTATUS(status2) != 0,
+          "tool refuses a step when relay peers do not match");
+    Check(out2.find('{') == std::string::npos, "invalid step emits no JSON report");
+    Check(out2.find("refusing invalid step") != std::string::npos,
+          "tool explains why it refused the invalid step");
   }
   StopChild(relay_pid);
   std::error_code ec;
