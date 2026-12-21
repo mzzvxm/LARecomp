@@ -4,6 +4,7 @@
 #include "server_abuse.h"
 
 #include <chrono>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -11,7 +12,12 @@
 #include <iterator>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
+
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 using namespace larecomp::online::abuse;
@@ -232,6 +238,71 @@ void TestBucketsAndPressure() {
         "limiter status exposes drops, pressure and bucket counters");
 }
 
+void TestLimiterGrowthAndLru() {
+  int64_t now = 1000;
+  auto clock = [&] { return now; };
+  LimiterOptions options;
+  options.max_buckets = 64;
+  options.bucket_idle_ms = 600000;
+  options.sweep_interval_ms = 1000;
+  options.policies[static_cast<size_t>(BucketClass::kLeaderboardWrite)] = {1.0, 10.0, false};
+  Limiter limiter(options, clock);
+  const uint32_t ip = 0xCB007109u;  // 203.0.113.9
+  const uint32_t net = 0xCB007100u;
+  uint64_t allowed = 0;
+  for (uint64_t owner = 1; owner <= 10000; ++owner) {
+    if (limiter.Consume({{BucketScope::kAddress, ip}, {BucketScope::kNetwork, net},
+                         {BucketScope::kOwner, owner}},
+                        BucketClass::kLeaderboardWrite)
+            .allowed)
+      ++allowed;
+  }
+  const LimiterStats stats = limiter.stats();
+  Check(allowed == 10 && stats.allowed == 10 && stats.denied == 9990,
+        "one address with 10,000 random owners is limited to its burst");
+  Check(limiter.bucket_count() <= 12 && stats.peak_buckets <= 12 && stats.evictions == 0,
+        "refused requests do not create owner buckets and the table stays bounded");
+  Check(stats.sweeps <= 1 && limiter.AllowedCount(BucketClass::kLeaderboardWrite) == 10,
+        "sweeps are interval-based and allowed traffic is counted per class");
+  const std::string status = limiter.StatusJson();
+  Check(status.find("\"allowed\":{") != std::string::npos &&
+            status.find("\"busiest_addresses\":{") != std::string::npos &&
+            status.find("203.0.113.x") != std::string::npos &&
+            status.find("203.0.113.9") == std::string::npos &&
+            status.find("\"count\":10") != std::string::npos,
+        "limiter status reports allowed counts and the masked busiest address");
+  now += 1000;
+  Check(limiter.Consume(BucketScope::kAddress, BucketClass::kLeaderboardWrite, ip).allowed &&
+            limiter.stats().sweeps >= 1,
+        "the sweep runs on its interval");
+
+  // Multi-key request at capacity must not evict a key of the current call.
+  now = 0;
+  LimiterOptions cap_options;
+  cap_options.max_buckets = 2;
+  cap_options.bucket_idle_ms = 1000000;
+  cap_options.sweep_interval_ms = 100000;
+  cap_options.policies[static_cast<size_t>(BucketClass::kRead)] = {0.001, 2.0, false};
+  Limiter cap(cap_options, clock);
+  Check(cap.Consume(BucketScope::kAddress, BucketClass::kRead, 1).allowed,
+        "capacity fixture first key");
+  now = 1;
+  Check(cap.Consume(BucketScope::kAddress, BucketClass::kRead, 2).allowed,
+        "capacity fixture second key");
+  now = 2;
+  Check(cap.Consume({{BucketScope::kAddress, 1}, {BucketScope::kOwner, 9}},
+                    BucketClass::kRead)
+            .allowed &&
+            cap.bucket_count() == 2,
+        "a multi-key request at capacity protects its existing key from eviction");
+  now = 3;
+  Check(cap.Consume({{BucketScope::kAddress, 3}, {BucketScope::kNetwork, 3}},
+                    BucketClass::kRead)
+            .allowed &&
+            cap.bucket_count() == 2,
+        "a two-key request on a full table evicts old keys and succeeds");
+}
+
 void TestBanListAndReloader() {
   uint32_t ip = 0;
   Check(ParseIpv4Host("203.0.113.5", &ip) && FormatIpv4Host(ip) == "203.0.113.5",
@@ -374,13 +445,15 @@ void TestBanListAndReloader() {
   Check(logs.size() == 2 && logs.back().find("loaded 1") != std::string::npos,
         "changed list logs the loaded count once");
   fake.content = "# larecomp-bans-v2\nip 203.0.113.5\n";
+  const size_t logs_before_bad = logs.size();
   now_ms += 1000;
   Check(reloader.MaybeReload() == BanReloadResult::kError &&
             reloader.status().reload_errors == 1 &&
             reloader.snapshot()->IsBannedAddress(0xCB007105u, now_ms / 1000),
         "a bad list keeps the last good snapshot and counts the error");
   const size_t logs_after_bad = logs.size();
-  Check(logs.size() == logs_after_bad && logs.back().find("cannot load") != std::string::npos,
+  Check(logs.size() == logs_before_bad + 1 &&
+            logs.back().find("cannot load") != std::string::npos,
         "the reload error is logged");
   now_ms += 1000;
   Check(reloader.MaybeReload() == BanReloadResult::kError &&
@@ -409,6 +482,39 @@ void TestBanListAndReloader() {
             rstatus.find("\"ignored_lines\":1") != std::string::npos,
         "ban reloader status exposes active, errors, reloaded_at and ignored lines");
 
+  fake.missing = true;
+  now_ms += 1000;
+  const size_t before_missing = logs.size();
+  Check(reloader.MaybeReload() == BanReloadResult::kError &&
+            reloader.status().reload_errors == 4 &&
+            logs.size() == before_missing + 1 &&
+            reloader.snapshot()->IsBannedAddress(0xC6336401u, now_ms / 1000) &&
+            logs.back().find("missing") != std::string::npos,
+        "a missing file after a non-empty load keeps the last good list");
+  now_ms += 1000;
+  Check(reloader.MaybeReload() == BanReloadResult::kError &&
+            reloader.status().reload_errors == 5 && logs.size() == before_missing + 1,
+        "the repeated missing-file error counts but logs once");
+  fake.missing = false;
+  fake.content = "{\"not\":\"a ban\"}\nthis is not a ban either\n";
+  now_ms += 1000;
+  const size_t before_invalid = logs.size();
+  Check(reloader.MaybeReload() == BanReloadResult::kError &&
+            reloader.status().reload_errors == 6 &&
+            logs.size() == before_invalid + 1 &&
+            reloader.snapshot()->IsBannedAddress(0xC6336401u, now_ms / 1000) &&
+            logs.back().find("no valid entries") != std::string::npos,
+        "an all-unparsable file after a non-empty load keeps the last good list");
+  now_ms += 1000;
+  Check(reloader.MaybeReload() == BanReloadResult::kError &&
+            reloader.status().reload_errors == 7 && logs.size() == before_invalid + 1,
+        "the repeated all-unparsable error counts but logs once");
+  fake.content = "";
+  now_ms += 1000;
+  Check(reloader.MaybeReload() == BanReloadResult::kLoaded &&
+            reloader.snapshot()->size() == 0 && reloader.status().reload_errors == 7,
+        "an explicit empty file clears the list after an error");
+
   // Real through-path reload: replace the file by rename and see new bans.
   const fs::path dir = ScratchDir("bans");
   const fs::path bans = dir / "bans.txt";
@@ -434,6 +540,65 @@ void TestBanListAndReloader() {
             !real.snapshot()->IsBannedAddress(0xCB007105u, 2) &&
             real.snapshot()->IsBannedAddress(0xCB007106u, 2),
         "reload reads the path again after a replacement");
+  BanReloaderOptions tiny_opts;
+  tiny_opts.max_file_bytes = 4;
+  BanListReloader limited(bans, [&] { return file_now; }, tiny_opts);
+  Check(limited.ReloadNow() == BanReloadResult::kError &&
+            limited.status().last_error.find("too large") != std::string::npos,
+        "the default reader rejects a file over the size cap");
+
+  // Default clock is the Unix clock: an expired timed ban is not active and
+  // status reports a real Unix timestamp.
+  const fs::path unix_dir = ScratchDir("bans_unix");
+  const fs::path unix_bans = unix_dir / "bans.txt";
+  const int64_t unix_now = UnixNowMs() / 1000;
+  {
+    std::ofstream out(unix_bans, std::ios::binary);
+    out << "ride 52000001 until=" << (unix_now - 100) << " source=test\n";
+  }
+  BanListReloader unix_loader(unix_bans);
+  Check(unix_loader.ReloadNow() == BanReloadResult::kLoaded &&
+            unix_loader.status().loaded_at_unix > 1600000000 &&
+            unix_loader.NowUnixSeconds() > 1600000000 &&
+            !unix_loader.snapshot()->IsBannedRide(0x52000001u, unix_now) &&
+            unix_loader.status().active == 0,
+        "the ban reloader defaults to the Unix clock");
+  fs::remove_all(unix_dir, ec);
+
+  // The reader and logger run outside the reloader mutex: both may safely
+  // inspect the snapshot while a reload is in progress.
+  const fs::path open_dir = ScratchDir("bans_open");
+  const fs::path open_bans = open_dir / "bans.txt";
+  {
+    std::ofstream out(open_bans, std::ios::binary);
+    out << "203.0.113.5\n";
+  }
+  BanListReloader* reloader_ptr = nullptr;
+  std::atomic<bool> reader_called_snapshot{false};
+  std::atomic<int> logger_snapshot_size{0};
+  BanFileReader open_reader = [&](const fs::path& path) {
+    if (reloader_ptr) {
+      reloader_ptr->snapshot();
+      reader_called_snapshot.store(true);
+    }
+    BanReadResult r;
+    std::ifstream in(path, std::ios::binary);
+    r.ok = static_cast<bool>(in);
+    if (in)
+      r.content.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return r;
+  };
+  BanListReloader unlocked(
+      open_bans, [&] { return file_now; }, ropts, open_reader,
+      [&](const std::string&) {
+        if (reloader_ptr)
+          logger_snapshot_size.store(static_cast<int>(reloader_ptr->snapshot()->size()));
+      });
+  reloader_ptr = &unlocked;
+  Check(unlocked.ReloadNow() == BanReloadResult::kLoaded && reader_called_snapshot.load() &&
+            logger_snapshot_size.load() == 1,
+        "ban reload reads and logs outside the reloader mutex");
+  fs::remove_all(open_dir, ec);
   fs::remove_all(dir, ec);
 }
 
@@ -464,6 +629,72 @@ void TestRequestFileWriter() {
         "empty, newline and NUL request lines are rejected");
   Check(tiny.Clear(), "clear accepts the fixed regular file");
 
+  const fs::path partial_path = dir / "partial.txt";
+  {
+    std::ofstream out(partial_path, std::ios::binary);
+    out << "partial";
+  }
+  RequestFileWriter partial_writer(partial_path, 64, 4);
+  Check(partial_writer.Append("next") && FileText(partial_path) == "partial\nnext\n",
+        "append repairs a trailing partial line before the new line");
+
+  const fs::path consumed_path = dir / "consumed.txt";
+  {
+    std::ofstream out(consumed_path, std::ios::binary);
+    out << "one\ntwo\n";
+  }
+  RequestFileWriter consumed_writer(consumed_path, 64, 4);
+  Check(consumed_writer.ClearConsumed(0) && FileText(consumed_path) == "one\ntwo\n",
+        "clear consumed with zero keeps the file");
+  Check(consumed_writer.ClearConsumed(4) && FileText(consumed_path) == "two\n",
+        "clear consumed drops only the consumed prefix");
+  Check(consumed_writer.ClearConsumed(4) && FileText(consumed_path).empty(),
+        "clear consumed empties the file when everything was consumed");
+
+  const fs::path hard_path = dir / "hard.txt";
+  {
+    std::ofstream out(hard_path, std::ios::binary);
+    out << "keep\n";
+  }
+  const fs::path hard_link = dir / "hard-link.txt";
+  std::error_code link_ec;
+  fs::create_hard_link(hard_path, hard_link, link_ec);
+  if (!link_ec) {
+    RequestFileWriter hard_writer(hard_path);
+    Check(!hard_writer.Append("x") && !hard_writer.Clear() &&
+              FileText(hard_path) == "keep\n",
+          "a spool file with more than one hard link is refused");
+    fs::remove(hard_link, link_ec);
+    Check(hard_writer.Append("repaired") && FileText(hard_path) == "keep\nrepaired\n",
+          "the spool file works again with a single link");
+  } else {
+    Check(false, "create hard-link fixture for the spool writer test");
+  }
+
+#ifdef LARECOMP_SQLITE_TEST
+  {
+    const fs::path fsync_path = dir / "fsync.txt";
+    {
+      std::ofstream out(fsync_path, std::ios::binary);
+    }
+    std::atomic<bool> hook_called{false};
+    std::atomic<bool> hook_on_other_thread{false};
+    const auto main_thread = std::this_thread::get_id();
+    RequestFileWriterTestFsyncHook() = [&] {
+      hook_called.store(true);
+      hook_on_other_thread.store(std::this_thread::get_id() != main_thread);
+    };
+    RequestFileWriter fsync_writer(fsync_path);
+    Check(fsync_writer.Append("line"), "async fsync writer accepts a line");
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!hook_called.load() && std::chrono::steady_clock::now() < deadline)
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    Check(hook_called.load() && hook_on_other_thread.load(),
+          "spool fsync runs on a worker thread rather than the request thread");
+    RequestFileWriterTestFsyncHook() = {};
+  }
+#endif
+
   const fs::path missing = dir / "missing.txt";
   RequestFileWriter absent(missing);
   Check(!absent.Append("x") && !fs::exists(missing),
@@ -479,7 +710,6 @@ void TestRequestFileWriter() {
     out << "keep\n";
   }
   const fs::path link = dir / "link.txt";
-  std::error_code link_ec;
   fs::create_symlink(target, link, link_ec);
   if (!link_ec) {
     RequestFileWriter symlink_writer(link);
@@ -487,6 +717,15 @@ void TestRequestFileWriter() {
               FileText(target) == "keep\n",
           "a symlink spool path is refused and its target untouched");
   }
+  const fs::path owned_path = dir / "owned.txt";
+  {
+    std::ofstream out(owned_path, std::ios::binary);
+  }
+  RequestFileWriter wrong_owner(owned_path, 64, 4,
+                                static_cast<int64_t>(geteuid()) + 1);
+  Check(!wrong_owner.Append("x") && !wrong_owner.Clear() &&
+            FileText(owned_path).empty(),
+        "the spool writer refuses a file whose owner does not match");
 #endif
   std::error_code ec;
   fs::remove_all(dir, ec);
@@ -519,6 +758,16 @@ void TestLogAndStatusHelpers() {
   Check(log.Allow("a") && log.stats().suppressed >= 1 && log.stats().evicted >= 1 &&
             log.size() <= 2,
         "rate-limited log refills after the interval and stays bounded");
+  int64_t count_now = 0;
+  RateLimitedLog counted(4, 5000, [&] { return count_now; });
+  uint64_t folded = 0;
+  Check(counted.Allow("k", &folded) && folded == 1,
+        "rate-limited log reports one call on first emission");
+  Check(!counted.Allow("k", &folded) && !counted.Allow("k", &folded),
+        "rate-limited log suppresses calls within the interval");
+  count_now += 5000;
+  Check(counted.Allow("k", &folded) && folded == 3,
+        "rate-limited log reports the real suppressed count on emission");
 
   Check(MaskAddress("203.0.113.5") == "203.0.113.x",
         "IPv4 service log masks the last octet");
@@ -547,6 +796,7 @@ void TestLogAndStatusHelpers() {
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   TestBucketsAndPressure();
+  TestLimiterGrowthAndLru();
   TestBanListAndReloader();
   TestRequestFileWriter();
   TestLogAndStatusHelpers();

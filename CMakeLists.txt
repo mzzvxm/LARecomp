@@ -2319,6 +2319,7 @@ else()
         src/mc_engine/online/leaderboards/lb_protocol.cpp
         src/mc_engine/online/tournament_schedule.cpp
         src/mc_engine/online/tournament_awards.cpp
+        src/mc_engine/online/server_abuse/server_abuse.cpp
         thirdparty/monocypher/monocypher.c
     )
     larecomp_enable_sqlite_store(larecomp_server_abuse_store_test)
@@ -2334,6 +2335,7 @@ else()
         src/mc_engine/online/server_abuse/server_abuse_core_test.cpp
         src/mc_engine/online/server_abuse/server_abuse.cpp
     )
+    target_compile_definitions(larecomp_server_abuse_core_test PRIVATE LARECOMP_SQLITE_TEST=1)
     if(WIN32)
         target_compile_definitions(larecomp_server_abuse_core_test PRIVATE _CRT_SECURE_NO_WARNINGS)
         target_link_libraries(larecomp_server_abuse_core_test PRIVATE ws2_32)

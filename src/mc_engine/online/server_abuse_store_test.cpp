@@ -4,6 +4,7 @@
 #include "rate_my_ride/rmr_protocol.h"
 #include "leaderboards/lb_store.h"
 #include "leaderboards/lb_protocol.h"
+#include "server_abuse/server_abuse.h"
 #include "server_status.h"
 #include "sqlite_store.h"
 
@@ -1436,6 +1437,203 @@ void TestAdminCrashRecovery() {
   fs::remove_all(root, ec);
 }
 
+void TestBanLookupCostAndOwnerBan() {
+  const fs::path root = fs::temp_directory_path() /
+      ("larecomp_abuse_owner_ban_" +
+       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  std::error_code ec;
+  fs::create_directories(root, ec);
+  std::string error;
+  rmr::Store store(root / "rmr");
+  Check(store.Open(&error), "open store for owner-ban visibility and lookup cost");
+  const rmr::Token owner_a = Tok(0x41);
+  const rmr::Token owner_b = Tok(0x42);
+  const rmr::Token rater = Tok(0x43);
+  const auto a_reply = store.Handle(UploadTok(owner_a, "OwnerA", {1, 2, 3}));
+  const auto b_reply = store.Handle(UploadTok(owner_b, "OwnerB", {4, 5, 6}));
+  Check(a_reply.err == rmr::kOk && b_reply.err == rmr::kOk,
+        "upload rides for owner-ban visibility");
+  const uint32_t a_id = a_reply.records[0].id;
+  const uint32_t a_file = a_reply.records[0].file_ids[0];
+  const uint32_t b_id = b_reply.records[0].id;
+  rmr::Request rate;
+  rate.op = rmr::Op::kRate;
+  rate.token = rater;
+  rate.rating = 8;
+  rate.record_id = a_id;
+  Check(store.Handle(rate).err == rmr::kOk, "rate owner A's ride");
+  rate.record_id = b_id;
+  Check(store.Handle(rate).err == rmr::kOk, "rate owner B's ride");
+  std::vector<larecomp::online::abuse::BanEntry> entries;
+  larecomp::online::abuse::BanEntry owner_entry;
+  owner_entry.kind = larecomp::online::abuse::BanKind::kOwner;
+  owner_entry.owner = rmr::OwnerKeyFromToken(owner_a);
+  owner_entry.until = 0;
+  entries.push_back(owner_entry);
+  for (uint32_t i = 0; i < 500; ++i) {
+    larecomp::online::abuse::BanEntry ride_entry;
+    ride_entry.kind = larecomp::online::abuse::BanKind::kRide;
+    ride_entry.ride = 0x60000000u + i;
+    entries.push_back(ride_entry);
+    larecomp::online::abuse::BanEntry other_owner;
+    other_owner.kind = larecomp::online::abuse::BanKind::kOwner;
+    other_owner.owner = 0x5000000000000000ull + i;
+    entries.push_back(other_owner);
+  }
+  larecomp::online::abuse::BanSnapshot snapshot(entries);
+  Check(snapshot.size() == 1001, "owner-ban snapshot holds all entries");
+  rmr::Store::BanSets sets{&snapshot.ride_bans(), &snapshot.owner_bans()};
+  constexpr int64_t ban_now = 100;
+  rmr::Request read;
+  read.op = rmr::Op::kByOwner;
+  read.owner = rmr::OwnerKeyFromToken(owner_a);
+  read.count = 5;
+  Check(store.Handle(read, nullptr, "", sets, ban_now).records.empty(),
+        "an owner ban hides that owner's rides from by-owner reads");
+  read.owner = rmr::OwnerKeyFromToken(owner_b);
+  Check(store.Handle(read, nullptr, "", sets, ban_now).records.size() == 1,
+        "another owner's ride stays visible");
+  rmr::Request random;
+  random.op = rmr::Op::kRandom;
+  random.token = rater;
+  random.count = 50;
+  bool random_has_a = false;
+  for (const auto& r : store.Handle(random, nullptr, "", sets, ban_now).records)
+    if (r.id == a_id) random_has_a = true;
+  Check(!random_has_a, "an owner ban hides that owner's ride from random candidates");
+  rmr::Request table;
+  table.op = rmr::Op::kTableSize;
+  Check(store.Handle(table, nullptr, "", sets, ban_now).count == 1,
+        "an owner ban hides that owner's ride from ranked counts");
+  rmr::Request rank;
+  rank.op = rmr::Op::kByRank;
+  rank.min_ratings = 1;
+  rank.count = 10;
+  bool rank_has_a = false;
+  for (const auto& r : store.Handle(rank, nullptr, "", sets, ban_now).records)
+    if (r.id == a_id) rank_has_a = true;
+  Check(!rank_has_a, "an owner ban hides that owner's ride from rank pages");
+  rmr::Request download;
+  download.op = rmr::Op::kDownload;
+  download.file_id = a_file;
+  Check(store.Handle(download, nullptr, "", sets, ban_now).err == rmr::kFileNotFound,
+        "an owner ban hides that owner's ride downloads");
+  rmr::Request rate_refused = rate;
+  rate_refused.record_id = a_id;
+  Check(store.Handle(rate_refused, nullptr, "", sets, ban_now).err == rmr::kNotAllowed,
+        "an owner ban refuses ratings of that owner's ride");
+
+  for (uint32_t i = 0; i < 198; ++i) {
+    const auto reply = store.Handle(UploadTok(Tok(static_cast<uint8_t>(0x44 + i)),
+                                              "Bulk", {1}));
+    if (reply.err != rmr::kOk) {
+      Check(false, "bulk fixture ride upload");
+      break;
+    }
+  }
+  Check(store.record_count() == 200, "bulk ride fixture has 200 rides");
+  uint64_t lookup_probe = 0;
+  sets.lookup_probe = &lookup_probe;
+  rmr::Request list;
+  list.op = rmr::Op::kByOwner;
+  list.owner = rmr::OwnerKeyFromToken(Tok(0xFE));
+  list.count = 50;
+  store.Handle(list, nullptr, "", sets, ban_now);
+  random.min_ratings = 0;
+  store.Handle(random, nullptr, "", sets, ban_now);
+  store.Handle(rank, nullptr, "", sets, ban_now);
+  Check(lookup_probe > 0 && lookup_probe < 20000,
+        "ban lookup work scales with rides, not rides times ban entries");
+  fs::remove_all(root, ec);
+}
+
+void TestConcurrentCoreUse() {
+  const fs::path root = fs::temp_directory_path() /
+      ("larecomp_abuse_core_concurrency_" +
+       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  std::error_code ec;
+  fs::create_directories(root, ec);
+  std::string error;
+  rmr::Store store(root / "rmr");
+  Check(store.Open(&error), "open store for concurrent core use");
+  for (uint8_t i = 0; i < 12; ++i) {
+    if (store.Handle(UploadTok(Tok(static_cast<uint8_t>(0x30 + i)), "Concurrent", {i})).err !=
+        rmr::kOk)
+      Check(false, "seed concurrent core fixture");
+  }
+  constexpr int64_t fake_now_ms = 1'700'000'000'000;
+  auto clock = [] { return fake_now_ms; };
+  std::atomic<int> generation{0};
+  auto reader = [&](const fs::path&) {
+    larecomp::online::abuse::BanReadResult out;
+    out.ok = true;
+    out.content = generation.load() % 2 == 0 ? "ride 7A000001\n" : "owner 0000000000000009\n";
+    return out;
+  };
+  larecomp::online::abuse::BanReloaderOptions ropts;
+  ropts.interval_ms = 0;
+  larecomp::online::abuse::BanListReloader reloader("/fake/concurrent-bans.txt", clock, ropts,
+                                                    reader);
+  larecomp::online::abuse::LimiterOptions lopts;
+  lopts.max_buckets = 64;
+  lopts.bucket_idle_ms = 600000;
+  lopts.policies[static_cast<size_t>(larecomp::online::abuse::BucketClass::kRead)] = {
+      1000.0, 1000.0, false};
+  larecomp::online::abuse::Limiter limiter(lopts, clock);
+  std::atomic<bool> stop{false};
+  std::atomic<int> done{0};
+  std::atomic<int> failed{0};
+  std::atomic<int> ops{0};
+  std::vector<std::thread> threads;
+  threads.emplace_back([&] {
+    while (!stop.load()) {
+      generation.fetch_add(1);
+      if (reloader.ReloadNow() == larecomp::online::abuse::BanReloadResult::kError) ++failed;
+      reloader.MaybeReload();
+    }
+    ++done;
+  });
+  threads.emplace_back([&] {
+    uint64_t n = 0;
+    while (!stop.load()) {
+      limiter.Consume({{larecomp::online::abuse::BucketScope::kAddress, 0xCB007101u},
+                       {larecomp::online::abuse::BucketScope::kOwner, n++}},
+                      larecomp::online::abuse::BucketClass::kRead);
+      ++ops;
+    }
+    ++done;
+  });
+  for (int t = 0; t < 2; ++t) {
+    threads.emplace_back([&, t] {
+      rmr::Request random;
+      random.op = rmr::Op::kRandom;
+      random.token = Tok(static_cast<uint8_t>(0x90 + t));
+      random.count = 5;
+      while (!stop.load()) {
+        auto snapshot = reloader.snapshot();
+        rmr::Store::BanSets sets{&snapshot->ride_bans(), &snapshot->owner_bans()};
+        if (store.Handle(random, nullptr, "", sets, fake_now_ms / 1000).err != rmr::kOk) ++failed;
+        ++ops;
+      }
+      ++done;
+    });
+  }
+  std::this_thread::sleep_for(std::chrono::seconds(1));
+  stop.store(true);
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(6);
+  while (done.load() < 4 && std::chrono::steady_clock::now() < deadline)
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  if (done.load() < 4) {
+    std::printf("FAIL: concurrent limiter/reload/ride lookup did not finish within the hard limit\n");
+    std::fflush(stdout);
+    std::_Exit(1);
+  }
+  for (auto& thread : threads) thread.join();
+  Check(failed.load() == 0 && ops.load() > 0,
+        "limiter, ban reload and ride lookup run concurrently without errors");
+  fs::remove_all(root, ec);
+}
+
 void TestConcurrentLbAndRmr() {
   const fs::path root = fs::temp_directory_path() /
       ("larecomp_abuse_concurrency_" +
@@ -1546,38 +1744,45 @@ void TestRideBanVisibility() {
   rate.record_id = banned_id;
   rate.rating = 8;
   Check(store.Handle(rate).err == rmr::kOk, "rate the future-banned ride");
-  store.AttachRideBanCheck([banned_id](uint32_t id) { return id == banned_id; });
+  std::unordered_map<uint32_t, int64_t> ride_bans;
+  ride_bans[banned_id] = 0;
+  std::unordered_map<uint64_t, int64_t> owner_bans;
+  rmr::Store::BanSets bans{&ride_bans, &owner_bans};
+  constexpr int64_t ban_now = 100;
   rmr::Request read;
   read.op = rmr::Op::kByOwner;
   read.owner = rmr::OwnerKeyFromToken(owner_a);
   read.count = 5;
-  Check(store.Handle(read).records.empty(), "a banned ride is hidden from owner reads");
+  Check(store.Handle(read, nullptr, "", bans, ban_now).records.empty(),
+        "a banned ride is hidden from owner reads");
   rmr::Request all;
   all.op = rmr::Op::kRandom;
   all.token = rater;
   all.count = 10;
   bool random_has_banned = false;
-  for (const auto& r : store.Handle(all).records)
+  for (const auto& r : store.Handle(all, nullptr, "", bans, ban_now).records)
     if (r.id == banned_id) random_has_banned = true;
   Check(!random_has_banned, "a banned ride is hidden from random candidates");
   rmr::Request table;
   table.op = rmr::Op::kTableSize;
-  Check(store.Handle(table).count == 0, "a banned ride is hidden from ranked counts");
+  Check(store.Handle(table, nullptr, "", bans, ban_now).count == 0,
+        "a banned ride is hidden from ranked counts");
   rmr::Request download;
   download.op = rmr::Op::kDownload;
   download.file_id = banned_file;
-  Check(store.Handle(download).err == rmr::kFileNotFound,
+  Check(store.Handle(download, nullptr, "", bans, ban_now).err == rmr::kFileNotFound,
         "a banned ride file is not downloadable");
   download.file_id = visible_file;
-  Check(store.Handle(download).data == std::vector<uint8_t>({4, 5, 6}),
+  Check(store.Handle(download, nullptr, "", bans, ban_now).data == std::vector<uint8_t>({4, 5, 6}),
         "a visible ride file still downloads");
-  Check(store.Handle(rate).err == rmr::kNotAllowed, "rating a banned ride is refused");
+  Check(store.Handle(rate, nullptr, "", bans, ban_now).err == rmr::kNotAllowed,
+        "rating a banned ride is refused");
   rmr::Request userdata;
   userdata.op = rmr::Op::kUserData;
   userdata.token = owner_a;
   userdata.record_id = banned_id;
   userdata.userdata = {7};
-  Check(store.Handle(userdata).err == rmr::kNotAllowed,
+  Check(store.Handle(userdata, nullptr, "", bans, ban_now).err == rmr::kNotAllowed,
         "user data on a banned ride is refused");
   rmr::Request overwrite;
   overwrite.op = rmr::Op::kOverwrite;
@@ -1585,17 +1790,18 @@ void TestRideBanVisibility() {
   overwrite.record_id = banned_id;
   overwrite.gamertag = "Changed";
   overwrite.files = {{9}};
-  Check(store.Handle(overwrite).err == rmr::kNotAllowed,
+  Check(store.Handle(overwrite, nullptr, "", bans, ban_now).err == rmr::kNotAllowed,
         "overwriting a banned ride is refused");
-  Check(store.Handle(UploadTok(owner_a, "Again", {9})).err == rmr::kNotAllowed,
+  Check(store.Handle(UploadTok(owner_a, "Again", {9}), nullptr, "", bans, ban_now).err ==
+            rmr::kNotAllowed,
         "uploading over a banned ride is refused");
   read.owner = rmr::OwnerKeyFromToken(owner_b);
-  const auto visible = store.Handle(read);
+  const auto visible = store.Handle(read, nullptr, "", bans, ban_now);
   Check(visible.records.size() == 1 && visible.records[0].id == visible_id,
         "non-banned rides remain visible");
-  store.AttachRideBanCheck({});
-  Check(store.Handle(read).records.size() == 1 &&
-            store.Handle(overwrite).err == rmr::kOk,
+  rmr::Store::BanSets no_bans;
+  Check(store.Handle(read, nullptr, "", no_bans, ban_now).records.size() == 1 &&
+            store.Handle(overwrite, nullptr, "", no_bans, ban_now).err == rmr::kOk,
         "clearing the ban check makes the ride visible and writable again");
   fs::remove_all(root, ec);
 }
@@ -1617,6 +1823,8 @@ int main() {
   TestLeaderboardDailyDeleteAndBytes();
   TestAdminCrashRecovery();
   TestRideBanVisibility();
+  TestBanLookupCostAndOwnerBan();
+  TestConcurrentCoreUse();
   TestConcurrentLbAndRmr();
   std::printf("server abuse store: %d failure(s)\n", g_failures);
   return g_failures ? 1 : 0;

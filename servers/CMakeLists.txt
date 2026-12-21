@@ -188,12 +188,14 @@ larecomp_servers_target(larecomp_server_abuse_store_test
     "${LARECOMP_ONLINE_DIR}/leaderboards/lb_protocol.cpp"
     "${LARECOMP_ONLINE_DIR}/tournament_schedule.cpp"
     "${LARECOMP_ONLINE_DIR}/tournament_awards.cpp"
+    "${LARECOMP_ABUSE_CORE}"
     "${LARECOMP_MONOCYPHER}"
 )
 larecomp_servers_target(larecomp_server_abuse_core_test
     "${LARECOMP_ONLINE_DIR}/server_abuse/server_abuse_core_test.cpp"
     "${LARECOMP_ONLINE_DIR}/server_abuse/server_abuse.cpp"
 )
+target_compile_definitions(larecomp_server_abuse_core_test PRIVATE LARECOMP_SQLITE_TEST=1)
 larecomp_servers_target(larecomp_tournament_awards_test
     "${LARECOMP_ONLINE_DIR}/tournament_awards_test.cpp"
     "${LARECOMP_ONLINE_DIR}/tournament_schedule.cpp"

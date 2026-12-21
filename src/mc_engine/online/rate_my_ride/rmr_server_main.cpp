@@ -56,6 +56,7 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -219,6 +220,8 @@ larecomp::online::abuse::LimiterOptions DefaultRmrAbuseOptions() {
   options.policies[static_cast<size_t>(ab::BucketClass::kUpload)] = {2.0, 4.0, true, 0.5, 0.25};
   options.policies[static_cast<size_t>(ab::BucketClass::kDownload)] = {10.0, 20.0, true, 0.5, 0.25};
   options.policies[static_cast<size_t>(ab::BucketClass::kRate)] = {10.0, 20.0, true, 0.5, 0.25};
+  options.policies[static_cast<size_t>(ab::BucketClass::kLeaderboardWrite)] = {
+      5.0, 256.0, true, 0.5, 0.25};
   options.policies[static_cast<size_t>(ab::BucketClass::kControl)] = {5.0, 10.0, true, 0.5, 0.25};
   return options;
 }
@@ -282,6 +285,14 @@ void Log(const std::string& msg) {
   std::fflush(stdout);
 }
 
+void AppendAdminAudit(const std::filesystem::path& path, const std::string& line) {
+  if (path.empty()) return;
+  std::ofstream out(path, std::ios::binary | std::ios::app);
+  if (!out) return;
+  out << line << "\n";
+  out.flush();
+}
+
 std::filesystem::path ExeDir(const char* argv0) {
 #if defined(_WIN32)
   wchar_t buf[MAX_PATH];
@@ -295,7 +306,8 @@ std::filesystem::path ExeDir(const char* argv0) {
 
 void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& resp,
                    rmr::Store& store, lb::Store& boards, bool log_full_addresses,
-                   int64_t started, const std::string& admin_key, AbuseRuntime& abuse) {
+                   int64_t started, const std::string& admin_key, AbuseRuntime& abuse,
+                   const std::filesystem::path& admin_audit_log = {}) {
   std::string path = req.path;
   std::string query;
   if (const size_t q = path.find('?'); q != std::string::npos) {
@@ -326,6 +338,8 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
     const std::string action = QueryParam(query, "action");
     bool ok = false;
     std::string detail;
+    std::string key_hex;
+    std::string audit_owner;
     int status = 200;
     if (action == "delete-ride" || action == "restore-ride") {
       uint64_t id = 0;
@@ -343,6 +357,14 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
         return;
       }
       ok = store.AdminClearPin(owner, &detail);
+    } else if (action == "key-hex") {
+      uint64_t owner = 0;
+      if (!ParseHexU64(QueryParam(query, "owner"), &owner)) {
+        plain(400, "bad key-hex owner\n");
+        return;
+      }
+      audit_owner = QueryParam(query, "owner");
+      ok = store.AdminPinKeyHex(owner, &key_hex, &detail);
     } else if (action == "delete-row" || action == "restore-row") {
       uint64_t view = 0, owner = 0;
       if (!ParseU64(QueryParam(query, "view").c_str(), &view) || view == 0 ||
@@ -360,16 +382,25 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
     if (!ok) {
       if (detail.find("not found") != std::string::npos) status = 404;
       else if (detail.find("quota") != std::string::npos ||
-               detail.find("already") != std::string::npos) status = 409;
+               detail.find("already") != std::string::npos ||
+               detail.find("has no key hex") != std::string::npos) status = 409;
       else status = 400;
     }
-    Log("admin " + action + " " + (ok ? "ok" : "refused") + ": " + detail);
+    const std::string service_detail =
+        action == "key-hex" && ok ? "owner pin " + audit_owner : detail;
+    Log("admin " + action + " " + (ok ? "ok" : "refused") + ": " + service_detail);
+    AppendAdminAudit(admin_audit_log,
+                     "admin " + action + " " + (ok ? "ok" : "refused") + ": " + detail);
     resp.status = status;
     resp.content_type = "application/json";
-    const std::string json = ok ? "{\"ok\":true,\"detail\":" +
-                                      larecomp::online::JsonString(detail) + "}\n"
-                                : "{\"ok\":false,\"error\":" +
-                                      larecomp::online::JsonString(detail) + "}\n";
+    std::string json;
+    if (ok) {
+      json = "{\"ok\":true,\"detail\":" + larecomp::online::JsonString(detail);
+      if (!key_hex.empty()) json += ",\"key\":" + larecomp::online::JsonString(key_hex);
+      json += "}\n";
+    } else {
+      json = "{\"ok\":false,\"error\":" + larecomp::online::JsonString(detail) + "}\n";
+    }
     resp.body.assign(json.begin(), json.end());
     return;
   }
@@ -429,8 +460,9 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
   auto banned_address = [&] { return has_ip && snapshot->IsBannedAddress(peer_ip, now_unix); };
   auto refusal_log = [&](const std::string& action, const ab::BucketClass cls) {
     const std::string cls_name = ab::BucketClassName(cls);
-    if (abuse.log.Allow(action + ":" + cls_name)) {
-      Log(ab::SummaryLine(action, "rmr", cls_name, req.peer, 1));
+    uint64_t count = 1;
+    if (abuse.log.Allow(action + ":" + cls_name, &count)) {
+      Log(ab::SummaryLine(action, "rmr", cls_name, req.peer, count));
     }
   };
   auto send_lb_error = [&](uint32_t err) {
@@ -496,7 +528,8 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
       }
     }
     const ab::BucketClass cls = decoded
-        ? (lreq.op == lb::Op::kWrite ? ab::BucketClass::kWrite : ab::BucketClass::kRead)
+        ? (lreq.op == lb::Op::kWrite ? ab::BucketClass::kLeaderboardWrite
+                                     : ab::BucketClass::kRead)
         : ab::BucketClass::kControl;
     ab::ConsumeResult rate;
     if (decoded) {
@@ -518,7 +551,14 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
       return;
     }
     std::string line;
-    resp.body = boards.HandleWire(req.body, &line, peer);
+    lb::Response lb_out;
+    if (decoded) {
+      lb_out = boards.Handle(lreq, &line, peer);
+    } else {
+      lb_out.err = lb::kInvalidArgs;
+      line = "malformed request (" + std::to_string(req.body.size()) + " bytes)";
+    }
+    resp.body = lb::EncodeResponse(lb_out);
     Log(larecomp::online::LogAddress(req.peer, log_full_addresses) + "  lb " + line);
     return;
   }
@@ -588,7 +628,17 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
     return;
   }
   std::string line;
-  resp.body = store.HandleWire(req.body, &line, peer);
+  rmr::Response rmr_out;
+  if (decoded) {
+    rmr::Store::BanSets ban_sets;
+    ban_sets.ride_bans = &snapshot->ride_bans();
+    ban_sets.owner_bans = &snapshot->owner_bans();
+    rmr_out = store.Handle(rreq, &line, peer, ban_sets, now_unix);
+  } else {
+    rmr_out.err = rmr::kInvalidArgs;
+    line = "malformed request (" + std::to_string(req.body.size()) + " bytes)";
+  }
+  resp.body = rmr::EncodeResponse(rmr_out);
   Log(larecomp::online::LogAddress(req.peer, log_full_addresses) + "  " + line);
 }
 
@@ -606,6 +656,7 @@ int main(int argc, char** argv) {
   std::string bans_file;
   std::filesystem::path data = ExeDir(argv[0]) / "rmr_data";
   std::filesystem::path admin_key_path;
+  std::filesystem::path admin_audit_log;
 
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
@@ -716,6 +767,12 @@ int main(int argc, char** argv) {
         return 2;
       }
       admin_key_path = v;
+    } else if (const char* v = flag_value("--admin-audit-log")) {
+      if (!v || !*v) {
+        std::fprintf(stderr, "invalid --admin-audit-log\n");
+        return 2;
+      }
+      admin_audit_log = v;
     } else if (const char* v = flag_value("--bans-file")) {
       if (!v || !*v) {
         std::fprintf(stderr, "invalid --bans-file\n");
@@ -757,11 +814,14 @@ int main(int argc, char** argv) {
                   "  [--ratings-per-address-per-day 500]\n"
                   "  [--quota-alert-percent 85] [--max-lb-views 1024] [--max-lb-rows 200000] [--max-lb-bytes 67108864]\n"
                   "  [--new-lb-rows-per-address-per-day 500] [--admin-key-file <path>]\n"
-                  "  [--bans-file <path>] [--rate-<read|write|upload|download|rate|control>-per-sec <n>]\n"
+                  "  [--admin-audit-log <path>]\n"
+                  "  [--bans-file <path>]\n"
+                  "  [--rate-<read|write|upload|download|rate|leaderboard_write|control>-per-sec <n>]\n"
                   "  [--rate-<class>-burst <n>]\n"
                   "  [--log-full-addresses]\n", argv[0], rmr::kDefaultPort);
       std::printf("--data <dir> is accepted as an alias of --data-dir.\n");
       std::printf("Client addresses are masked by default; --log-full-addresses enables full logging.\n");
+      std::printf("--rate-<class>-per-sec 0 turns that class's limiter off (unlimited).\n");
       return 0;
     } else {
       std::fprintf(stderr, "unknown argument '%s' (try --help)\n", arg.c_str());
@@ -798,6 +858,7 @@ int main(int argc, char** argv) {
         return store.VerifyOwnerToken(owner, token, legacy_row, log);
       });
   if (admin_key_path.empty()) admin_key_path = data / "rmr_admin.key";
+  if (admin_audit_log.empty()) admin_audit_log = data / "rmr_admin_audit.log";
   std::string admin_key;
   if (!larecomp::online::LoadOrCreateAdminKey(admin_key_path, admin_key)) {
     std::fprintf(stderr, "cannot securely load or create the admin key in %s\n",
@@ -807,12 +868,10 @@ int main(int argc, char** argv) {
   AbuseRuntime abuse(limiter_options, bans_file, {}, {}, {},
                      [](const std::string& line) { Log(line); });
   abuse.bans.ReloadNow();
-  store.AttachRideBanCheck([&abuse](uint32_t id) {
-    return abuse.bans.snapshot()->IsBannedRide(id, abuse.bans.NowUnixSeconds());
-  });
   const int64_t started = static_cast<int64_t>(std::time(nullptr));
   auto handler = [&](const rmr::net::HttpRequest& req, rmr::net::HttpResponse& resp) {
-    HandleRmrHttp(req, resp, store, boards, log_full_addresses, started, admin_key, abuse);
+    HandleRmrHttp(req, resp, store, boards, log_full_addresses, started, admin_key, abuse,
+                  admin_audit_log);
   };
 
   larecomp::online::ActivatedSocket activated = larecomp::online::kNoActivatedSocket;
