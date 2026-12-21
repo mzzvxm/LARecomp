@@ -207,6 +207,20 @@ bool Awards::Open(std::string* error) {
 #endif
 }
 
+bool Awards::SaveNow(std::string* error, std::string* warning) {
+#ifdef LARECOMP_RMR_SQLITE
+  if (!db_) {
+    if (error) *error = "database is not open";
+    return false;
+  }
+  return db_->Flush(error, warning);
+#else
+  (void)error;
+  (void)warning;
+  return true;
+#endif
+}
+
 bool Awards::SaveWeeks() const {
 #ifdef LARECOMP_RMR_SQLITE
   return SaveWeeksSqlite();
@@ -224,7 +238,7 @@ bool Awards::SaveWeeks() const {
 
 bool Awards::SaveAwards() const {
 #ifdef LARECOMP_RMR_SQLITE
-  return SaveAwardsSqlite();
+  return SaveSettlementSqlite(true, false);
 #else
   std::string text;
   for (const auto& [owner, mask] : awards_) text += Hex64(owner) + " " + std::to_string(mask) + "\n";
@@ -294,9 +308,15 @@ void Awards::Settle(int64_t now, std::string* log) {
               ", " + std::to_string(top.size()) + " winner(s))";
     }
   }
+#ifdef LARECOMP_RMR_SQLITE
+  const bool saved = !(awards_changed || weeks_changed) ||
+      SaveSettlementSqlite(awards_changed, weeks_changed);
+#else
   // Awards go first: if the second write fails, retrying is safe because
   // prizes only add bits. Marking a week settled first could lose prizes.
-  if ((awards_changed && !SaveAwards()) || (weeks_changed && !SaveWeeks())) {
+  const bool saved = !((awards_changed && !SaveAwards()) || (weeks_changed && !SaveWeeks()));
+#endif
+  if (!saved) {
     weeks_ = old_weeks;
     awards_ = old_awards;
     if (log) { log->resize(old_log_size); *log += " (tournament save failed)"; }
@@ -555,16 +575,35 @@ bool Awards::OpenSqlite(std::string* error) {
       }
       std::string text;
       if (pe && read_text(p, &text) && parse(text, out)) return true;
-      if (be && read_text(b, &text) && parse(text, out)) return true;
+      out.clear();
+      text.clear();
+      if (be && read_text(b, &text) && parse(text, out)) {
+        if (pe) {
+          std::fprintf(stderr,
+                       "tournament: imported %s from %s after %s could not be parsed\n",
+                       label, b.string().c_str(), p.string().c_str());
+        } else {
+          std::fprintf(stderr,
+                       "tournament: imported %s from %s (%s is missing)\n",
+                       label, b.string().c_str(), p.string().c_str());
+        }
+        return true;
+      }
       if (error) {
         std::string message = "cannot import ";
         if (pe && be) {
           message += p.string() + " (invalid legacy tournament " + label + ") or " +
                      b.string() + " (invalid legacy tournament " + label + ")";
+          message += "; repair both files, restore them from a good copy, or move both aside "
+                     "to start with an empty tournament";
         } else if (pe) {
           message += p.string() + ": invalid legacy tournament " + label;
+          message += "; repair it, restore it from a good copy, or move it aside "
+                     "to start with an empty tournament";
         } else {
           message += b.string() + ": invalid legacy tournament " + label;
+          message += "; repair it, restore it from a good copy, or move it aside "
+                     "to start with an empty tournament";
         }
         *error = message;
       }
@@ -621,6 +660,13 @@ bool Awards::LoadSqlite(std::string* error) {
 bool Awards::SaveWeeksSqlite() const {
   if (!db_) return false;
   std::string detail;
+#ifdef LARECOMP_SQLITE_TEST
+  if (larecomp::online::SqliteTestSmallCache() &&
+      !db_->Exec("PRAGMA cache_size=1;", &detail)) {
+    std::fprintf(stderr, "tournament: cannot save weeks: %s\n", detail.c_str());
+    return false;
+  }
+#endif
   if (!db_->Begin(&detail)) {
     std::fprintf(stderr, "tournament: cannot save weeks: %s\n", detail.c_str());
     return false;
@@ -663,40 +709,71 @@ bool Awards::SaveWeeksSqlite() const {
   return true;
 }
 
-bool Awards::SaveAwardsSqlite() const {
+bool Awards::SaveSettlementSqlite(bool awards_changed, bool weeks_changed) const {
   if (!db_) return false;
   std::string detail;
+#ifdef LARECOMP_SQLITE_TEST
+  if (larecomp::online::SqliteTestSmallCache() &&
+      !db_->Exec("PRAGMA cache_size=1;", &detail)) {
+    std::fprintf(stderr, "tournament: cannot save settlement: %s\n", detail.c_str());
+    return false;
+  }
+#endif
   if (!db_->Begin(&detail)) {
-    std::fprintf(stderr, "tournament: cannot save awards: %s\n", detail.c_str());
+    std::fprintf(stderr, "tournament: cannot save settlement: %s\n", detail.c_str());
     return false;
   }
   bool ok = true;
-  larecomp::online::SqliteStatement del;
-  if (!db_->Prepare(del, "DELETE FROM awards;", &detail) || !del.StepDone(&detail)) ok = false;
-  larecomp::online::SqliteStatement insert;
-  if (ok && !db_->Prepare(insert,
-      "INSERT INTO awards(owner, mask) VALUES (?, ?);", &detail)) ok = false;
-  for (const auto& [owner, mask] : awards_) {
-    if (!ok) break;
-    insert.Reset();
-    ok = insert.BindU64(1, owner) && insert.BindInt(2, mask) && insert.StepDone(&detail);
+  if (awards_changed) {
+    larecomp::online::SqliteStatement del;
+    if (!db_->Prepare(del, "DELETE FROM awards;", &detail) || !del.StepDone(&detail)) {
+      ok = false;
+    }
+    larecomp::online::SqliteStatement insert;
+    if (ok && !db_->Prepare(insert,
+        "INSERT INTO awards(owner, mask) VALUES (?, ?);", &detail)) ok = false;
+    for (const auto& [owner, mask] : awards_) {
+      if (!ok) break;
+      insert.Reset();
+      ok = insert.BindU64(1, owner) && insert.BindInt(2, mask) && insert.StepDone(&detail);
+    }
+  }
+  if (ok && weeks_changed) {
+    larecomp::online::SqliteStatement del;
+    if (!db_->Prepare(del, "DELETE FROM weeks;", &detail) || !del.StepDone(&detail)) {
+      ok = false;
+    }
+    larecomp::online::SqliteStatement insert;
+    if (ok && !db_->Prepare(insert,
+        "INSERT INTO weeks(week, slot, starts, ends, prize_first, prize_podium, podium, settled)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?);", &detail)) ok = false;
+    for (const auto& [number, w] : weeks_) {
+      if (!ok) break;
+      insert.Reset();
+      ok = insert.BindInt(1, w.week) && insert.BindInt(2, w.slot) &&
+           insert.BindInt(3, w.starts) && insert.BindInt(4, w.ends) &&
+           insert.BindInt(5, w.prize_first) && insert.BindInt(6, w.prize_podium) &&
+           insert.BindInt(7, w.podium) && insert.BindInt(8, w.settled ? 1 : 0) &&
+           insert.StepDone(&detail);
+      (void)number;
+    }
   }
   if (!ok) {
     db_->Rollback();
-    std::fprintf(stderr, "tournament: cannot save awards: %s\n", detail.c_str());
+    std::fprintf(stderr, "tournament: cannot save settlement: %s\n", detail.c_str());
     return false;
   }
 #ifdef LARECOMP_SQLITE_TEST
   if (!TestPauseTournamentWrite().empty()) {
     std::ofstream marker(TestPauseTournamentWrite(), std::ios::binary);
-    marker << "tournament write ready\n";
+    marker << "tournament settlement ready\n";
     marker.flush();
     marker.close();
     std::this_thread::sleep_for(std::chrono::seconds(30));
   }
 #endif
   if (!db_->Commit(&detail)) {
-    std::fprintf(stderr, "tournament: cannot save awards: %s\n", detail.c_str());
+    std::fprintf(stderr, "tournament: cannot save settlement: %s\n", detail.c_str());
     return false;
   }
   return true;

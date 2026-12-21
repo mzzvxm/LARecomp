@@ -143,8 +143,23 @@ uint64_t Owner(uint8_t token) {
 }
 
 bool SpawnKillAfterMarker(const char* argv0, const std::vector<std::string>& args,
-                          const fs::path& marker) {
+                          const fs::path& marker,
+                          const fs::path* wal_path = nullptr,
+                          const fs::path* base_marker = nullptr,
+                          bool* wal_grew = nullptr) {
   const char* exe = argv0;
+  auto wait_for_wal = [&]() {
+    if (!wal_path || !base_marker) return true;
+    std::ifstream in(*base_marker);
+    uintmax_t baseline = 0;
+    if (!(in >> baseline)) return false;
+    std::error_code wal_ec;
+    if (!fs::exists(*wal_path, wal_ec) || wal_ec) return false;
+    const uintmax_t size = fs::file_size(*wal_path, wal_ec);
+    if (wal_ec || size <= baseline + 4096) return false;
+    if (wal_grew) *wal_grew = true;
+    return true;
+  };
 #ifdef _WIN32
   char module[MAX_PATH];
   const DWORD got = GetModuleFileNameA(nullptr, module, MAX_PATH);
@@ -162,6 +177,9 @@ bool SpawnKillAfterMarker(const char* argv0, const std::vector<std::string>& arg
   for (int i = 0; i < 200 && !fs::exists(marker); ++i)
     std::this_thread::sleep_for(std::chrono::milliseconds(25));
   const bool marked = fs::exists(marker);
+  if (marked)
+    for (int i = 0; i < 300 && !wait_for_wal(); ++i)
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
   TerminateProcess(process.hProcess, 1);
   WaitForSingleObject(process.hProcess, 5000);
   CloseHandle(process.hThread);
@@ -181,6 +199,9 @@ bool SpawnKillAfterMarker(const char* argv0, const std::vector<std::string>& arg
   for (int i = 0; i < 200 && !fs::exists(marker); ++i)
     std::this_thread::sleep_for(std::chrono::milliseconds(25));
   const bool marked = fs::exists(marker);
+  if (marked)
+    for (int i = 0; i < 300 && !wait_for_wal(); ++i)
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
   kill(child, SIGKILL);
   int status = 0;
   waitpid(child, &status, 0);
@@ -209,6 +230,13 @@ int main(int argc, char** argv) {
     lb::Store store(argv[2]);
     std::string error;
     if (!store.Open(&error)) return 2;
+    const fs::path wal = fs::path(argv[2]) / "leaderboards.sqlite3-wal";
+    std::error_code wal_ec;
+    const uintmax_t baseline = fs::exists(wal, wal_ec) && !wal_ec
+        ? fs::file_size(wal, wal_ec) : 0;
+    std::ofstream(std::string(argv[3]) + ".base", std::ios::binary)
+        << (wal_ec ? 0 : baseline);
+    larecomp::online::SqliteTestSmallCache() = true;
     lb::TestPauseLbWrite() = argv[3];
     lb::Request req;
     req.op = lb::Op::kWrite;
@@ -222,6 +250,13 @@ int main(int argc, char** argv) {
     tournament::Awards awards(argv[2]);
     std::string error;
     if (!awards.Open(&error)) return 2;
+    const fs::path wal = fs::path(argv[2]) / "tournament.sqlite3-wal";
+    std::error_code wal_ec;
+    const uintmax_t baseline = fs::exists(wal, wal_ec) && !wal_ec
+        ? fs::file_size(wal, wal_ec) : 0;
+    std::ofstream(std::string(argv[3]) + ".base", std::ios::binary)
+        << (wal_ec ? 0 : baseline);
+    larecomp::online::SqliteTestSmallCache() = true;
     tournament::TestPauseTournamentWrite() = argv[3];
     const int64_t now = static_cast<int64_t>(std::time(nullptr));
     tournament::Definition d;
@@ -530,6 +565,58 @@ int main(int argc, char** argv) {
           "unreadable sole primary leaves no SQLite file");
   }
   {
+    const fs::path huge = root / "huge_rating_count";
+    fs::create_directories(huge / "files", ec);
+    rmr::Writer w;
+    w.U32(0x44524D52); w.U32(1); w.U32(1); w.U32(1); w.U32(0);
+    w.U32(1);
+    w.U32(rmr::kIdTag | 1); w.U32(0xFFFFFFFFu);
+    std::ofstream out(huge / "rmr.db", std::ios::binary);
+    out.write(reinterpret_cast<const char*>(w.buffer().data()),
+              static_cast<std::streamsize>(w.buffer().size()));
+    out.close();
+    rmr::Store store(huge);
+    Check(!store.Open(&error) &&
+              error.find("invalid legacy ride database") != std::string::npos &&
+              !fs::exists(huge / "rmr.sqlite3"),
+          "huge legacy rating count is refused cleanly without allocating it");
+  }
+  {
+    const fs::path huge = root / "huge_rating_count_backup";
+    fs::create_directories(huge / "files", ec);
+    fs::copy_file(FixtureDir() / "primary" / "rmr.db", huge / "rmr.db.bak", ec);
+    rmr::Writer w;
+    w.U32(0x44524D52); w.U32(1); w.U32(1); w.U32(1); w.U32(0);
+    w.U32(1);
+    w.U32(rmr::kIdTag | 1); w.U32(0xFFFFFFFFu);
+    std::ofstream out(huge / "rmr.db", std::ios::binary);
+    out.write(reinterpret_cast<const char*>(w.buffer().data()),
+              static_cast<std::streamsize>(w.buffer().size()));
+    out.close();
+    rmr::Store store(huge);
+    Check(store.Open(&error) && store.record_count() == 2,
+          "huge legacy rating count falls back to the valid backup instead of aborting");
+  }
+  {
+    const fs::path dir = root / "primary_create_fail";
+    fs::copy(FixtureDir() / "primary", dir, fs::copy_options::recursive, ec);
+    fs::copy_file(dir / "rmr.db", dir / "rmr.db.bak", ec);
+    const std::string primary_before = FileBytes(dir / "rmr.db");
+    larecomp::online::SqliteTestFailNextWrite();
+    rmr::Store store(dir);
+    Check(!store.Open(&error) && error.find("injected write failure") != std::string::npos,
+          "failed RMR primary import refuses start instead of falling back to .bak");
+    Check(!fs::exists(dir / "rmr.sqlite3") &&
+              !fs::exists(dir / "rmr.sqlite3.tmp") &&
+              FileBytes(dir / "rmr.db") == primary_before &&
+              FileBytes(dir / "rmr.db.bak") == primary_before,
+          "failed RMR import creation leaves no SQLite file and primary intact");
+    larecomp::online::SqliteTestClearWriteFailure();
+    rmr::Store retry(dir);
+    Check(retry.Open(&error) && retry.record_count() == 2,
+          "RMR imports the primary on a later clean start");
+  }
+  {
     const fs::path only_backup = root / "failed_backup_only";
     fs::create_directories(only_backup / "files", ec);
     std::ofstream(only_backup / "rmr.db.bak", std::ios::binary) << "damaged";
@@ -635,6 +722,39 @@ int main(int argc, char** argv) {
           "SQLite open restores a swept record file from files.orphan");
     Check(reopened.Handle(download).data == std::vector<uint8_t>({7, 7, 7}),
           "restored file after old-server sweep downloads again");
+  }
+  {
+    const fs::path clash = root / "old_server_sweep_clash";
+    fs::copy(FixtureDir() / "primary", clash, fs::copy_options::recursive, ec);
+    uint32_t new_file = 0;
+    {
+      rmr::Store store(clash);
+      Check(store.Open(&error), "open imported store before clashing old-server sweep");
+      const auto reply = store.Handle(UploadRequest(78, "ClashRider", {7, 7, 7}));
+      Check(reply.err == rmr::kOk && reply.records.size() == 1 &&
+                reply.records[0].file_count == 1,
+            "upload a new SQLite ride before clashing old-server sweep");
+      if (!reply.records.empty()) new_file = reply.records[0].file_ids[0];
+    }
+    char name[32];
+    std::snprintf(name, sizeof(name), "%08X.car", new_file);
+    fs::create_directories(clash / "files.orphan", ec);
+    const fs::path stale = clash / "files.orphan" / name;
+    std::ofstream(stale, std::ios::binary) << "stale";
+    fs::last_write_time(stale, fs::file_time_type::clock::now() - std::chrono::hours(2), ec);
+    const std::string numbered = std::string(name) + ".1";
+    fs::rename(clash / "files" / name, clash / "files.orphan" / numbered, ec);
+    Check(ec == std::error_code{} && fs::exists(clash / "files.orphan" / numbered),
+          "simulate a clashing orphan name after the old server sweep");
+    rmr::Store reopened(clash);
+    rmr::Request download;
+    download.op = rmr::Op::kDownload;
+    download.file_id = new_file;
+    Check(reopened.Open(&error) &&
+              reopened.Handle(download).data == std::vector<uint8_t>({7, 7, 7}),
+          "orphan restore picks the newest numbered candidate after a name clash");
+    Check(fs::exists(clash / "files" / name) && FileBytes(stale) == "stale",
+          "orphan restore keeps the older stale namesake in files.orphan");
   }
   {
     const fs::path unknown_rating = root / "unknown_rating";
@@ -913,7 +1033,95 @@ int main(int argc, char** argv) {
       Check(reopened.DropWrittenBefore(1, (std::numeric_limits<int64_t>::max)()) == 1 &&
                 reopened.Handle(read).rows.empty(),
             "leaderboard DropWrittenBefore deletes persisted rows");
+      Check(SqlPathScalar(boards_dir / "leaderboards.sqlite3",
+                          "SELECT COUNT(*) FROM view_rows;") == 0 &&
+                SqlPathScalar(boards_dir / "leaderboards.sqlite3",
+                              "SELECT COUNT(*) FROM view_cells;") == 0,
+            "leaderboard DropWrittenBefore removes rows and cells on disk");
+      lb::Store after_drop(boards_dir);
+      Check(after_drop.Open(&error) && after_drop.Handle(read).rows.empty(),
+            "leaderboard dropped rows stay gone after another reopen");
     }
+  }
+  {
+    const fs::path dir = root / "lb_cutoff";
+    lb::Store store(dir);
+    Check(store.Open(&error), "open leaderboard store for cutoff check");
+    lb::Request write;
+    write.op = lb::Op::kWrite;
+    write.view = 7;
+    write.token[0] = 1;
+    write.gamertag = "Old";
+    write.columns = {{lb::kAttrRating, lb::kTypeInt64, lb::kAggLast, 5}};
+    Check(store.Handle(write).err == lb::kOk, "write old leaderboard row");
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    write.token[0] = 2;
+    write.gamertag = "New";
+    write.columns[0].bits = 8;
+    Check(store.Handle(write).err == lb::kOk, "write new leaderboard row");
+    const int64_t cutoff =
+        SqlPathScalar(dir / "leaderboards.sqlite3",
+                      "SELECT MAX(updated) FROM view_rows WHERE view_id = 7;");
+    Check(cutoff > 0 && store.DropWrittenBefore(7, cutoff) == 1,
+          "leaderboard DropWrittenBefore drops only the older row");
+    lb::Request read;
+    read.op = lb::Op::kByRank;
+    read.view = 7;
+    read.count = 10;
+    const auto rows = store.Handle(read);
+    Check(rows.rows.size() == 1 && rows.rows[0].owner == Owner(2) &&
+              rows.rows[0].rating == 8,
+          "leaderboard DropWrittenBefore keeps the newer row");
+    Check(SqlPathScalar(dir / "leaderboards.sqlite3",
+                        "SELECT COUNT(*) FROM view_rows WHERE view_id = 7;") == 1 &&
+              SqlPathScalar(dir / "leaderboards.sqlite3",
+                            "SELECT COUNT(*) FROM view_cells WHERE view_id = 7;") == 1,
+          "leaderboard cutoff drop persists one row and one cell");
+    lb::Store reopened(dir);
+    const auto after = reopened.Open(&error)
+        ? reopened.Handle(read)
+        : lb::Response{};
+    Check(after.rows.size() == 1 && after.rows[0].owner == Owner(2) &&
+              after.rows[0].rating == 8,
+          "leaderboard cutoff drop stays after reopen");
+  }
+  {
+    const fs::path dir = root / "lb_multicell";
+    lb::Store store(dir);
+    Check(store.Open(&error), "open leaderboard store for multi-cell write");
+    lb::Request write;
+    write.op = lb::Op::kWrite;
+    write.view = 5;
+    write.token[0] = 3;
+    write.gamertag = "Multi";
+    write.columns = {
+        {lb::kAttrRating, lb::kTypeInt64, lb::kAggLast, 77},
+        {10, lb::kTypeInt64, lb::kAggMin, -123456789},
+        {11, lb::kTypeInt32, lb::kAggLast, 4242},
+    };
+    Check(store.Handle(write).err == lb::kOk, "write multi-cell leaderboard row");
+    Check(store.SaveNow(), "flush multi-cell leaderboard row");
+    lb::Store reopened(dir);
+    lb::Request read;
+    read.op = lb::Op::kByRank;
+    read.view = 5;
+    read.count = 10;
+    const auto response = reopened.Open(&error) ? reopened.Handle(read) : lb::Response{};
+    auto find_col = [&](const lb::Row& row, uint16_t attr) -> const lb::Value* {
+      for (const auto& value : row.columns)
+        if (value.attr == attr) return &value;
+      return nullptr;
+    };
+    const lb::Value* rating = response.rows.size() == 1
+        ? find_col(response.rows[0], lb::kAttrRating) : nullptr;
+    const lb::Value* time = response.rows.size() == 1
+        ? find_col(response.rows[0], 10) : nullptr;
+    const lb::Value* extra = response.rows.size() == 1
+        ? find_col(response.rows[0], 11) : nullptr;
+    Check(rating && rating->bits == 77 && time && time->type == lb::kTypeInt64 &&
+              time->bits == -123456789 && extra && extra->type == lb::kTypeInt32 &&
+              extra->bits == 4242,
+          "multi-cell leaderboard row keeps all cell types and negative bits after reopen");
   }
   {
     const fs::path dir = root / "lb_import";
@@ -931,17 +1139,40 @@ int main(int argc, char** argv) {
             "leaderboard import leaves leaderboards.db untouched");
       const auto rows5 = store.Handle(read5);
       const auto rows12 = store.Handle(read12);
+      auto col = [](const lb::Row& row, uint16_t attr) -> const lb::Value* {
+        for (const auto& value : row.columns)
+          if (value.attr == attr) return &value;
+        return nullptr;
+      };
+      const lb::Value* time5 = rows5.rows.empty() ? nullptr : col(rows5.rows[0], 10);
+      const lb::Value* extra5 = rows5.rows.empty() ? nullptr : col(rows5.rows[0], 11);
+      const lb::Value* time12 = rows12.rows.empty() ? nullptr : col(rows12.rows[0], 10);
+      const lb::Value* extra12 = rows12.rows.empty() ? nullptr : col(rows12.rows[0], 11);
       Check(rows5.rows.size() == 4 && rows5.rows[0].rating == 400 &&
                 rows5.rows[0].gamertag == "Rider4" && rows5.rows[3].rating == 100,
             "leaderboard import preserves every row and column");
+      Check(rows5.rows[0].columns.size() == 3 && time5 && time5->type == lb::kTypeInt64 &&
+                time5->bits == -1400 && extra5 && extra5->type == lb::kTypeInt32 &&
+                extra5->bits == 504,
+            "leaderboard fixture import preserves multi-cell rows and negative bits");
       Check(rows12.rows.size() == 1 && rows12.rows[0].rating == 15,
             "leaderboard import preserves aggregated columns");
+      Check(rows12.rows[0].columns.size() == 3 && time12 && time12->bits == -50 &&
+                extra12 && extra12->type == lb::kTypeInt32 && extra12->bits == 77,
+            "leaderboard fixture import preserves aggregated multi-cell row");
     }
     {
       lb::Store reopened(dir);
       const auto rows = reopened.Open(&error) ? reopened.Handle(read5) : lb::Response{};
-      Check(rows.rows.size() == 4 && rows.rows[0].rating == 400,
-            "leaderboard fixture restart reads the same rows");
+      auto col = [](const lb::Row& row, uint16_t attr) -> const lb::Value* {
+        for (const auto& value : row.columns)
+          if (value.attr == attr) return &value;
+        return nullptr;
+      };
+      const lb::Value* extra = rows.rows.empty() ? nullptr : col(rows.rows[0], 11);
+      Check(rows.rows.size() == 4 && rows.rows[0].rating == 400 && extra &&
+                extra->bits == 504 && rows.rows[0].columns.size() == 3,
+            "leaderboard fixture restart reads all multi-cell rows");
     }
     std::ofstream(dir / "leaderboards.db", std::ios::app) << "changed";
     lb::Store stale(dir);
@@ -991,6 +1222,86 @@ int main(int argc, char** argv) {
           "damaged leaderboards.db falls back to leaderboards.db.bak");
     Check(FileBytes(dir / "leaderboards.db") == "damaged",
           "damaged primary leaderboard file stays untouched");
+  }
+  {
+    const fs::path dir = root / "lb_primary_create_fail";
+    fs::copy(LbFixtureDir() / "primary", dir, fs::copy_options::recursive, ec);
+    fs::copy_file(dir / "leaderboards.db", dir / "leaderboards.db.bak", ec);
+    const std::string primary_before = FileBytes(dir / "leaderboards.db");
+    larecomp::online::SqliteTestFailNextWrite();
+    lb::Store store(dir);
+    Check(!store.Open(&error) && error.find("injected write failure") != std::string::npos,
+          "failed leaderboard primary import refuses start instead of falling back to .bak");
+    Check(!fs::exists(dir / "leaderboards.sqlite3") &&
+              !fs::exists(dir / "leaderboards.sqlite3.tmp") &&
+              FileBytes(dir / "leaderboards.db") == primary_before &&
+              FileBytes(dir / "leaderboards.db.bak") == primary_before,
+          "failed leaderboard import creation leaves no SQLite file and primary intact");
+    larecomp::online::SqliteTestClearWriteFailure();
+    lb::Store retry(dir);
+    lb::Request read5;
+    read5.op = lb::Op::kByRank; read5.view = 5; read5.count = 10;
+    Check(retry.Open(&error) && retry.Handle(read5).rows.size() == 4,
+          "leaderboard imports the primary on a later clean start");
+  }
+  {
+    const fs::path dir = root / "lb_empty_view";
+    fs::create_directories(dir, ec);
+    rmr::Writer w;
+    w.U32(0x4244424C);  // LBDB
+    w.U32(1);
+    w.U32(2);           // two views
+    w.U32(5); w.U32(0); // view 5 has no rows
+    w.U32(12); w.U32(1);
+    w.U64(1234); w.Str("EmptyView"); w.I64(1); w.I64(1);
+    w.U32(1); w.U32(lb::kAttrRating); w.U8(lb::kTypeInt64); w.I64(15);
+    std::ofstream out(dir / "leaderboards.db", std::ios::binary);
+    out.write(reinterpret_cast<const char*>(w.buffer().data()),
+              static_cast<std::streamsize>(w.buffer().size()));
+    out.close();
+    lb::Store store(dir);
+    lb::Request read12;
+    read12.op = lb::Op::kByRank; read12.view = 12; read12.count = 10;
+    Check(store.Open(&error) && store.Handle(read12).rows.size() == 1 &&
+              store.Handle(read12).rows[0].rating == 15,
+          "legacy leaderboard view with zero rows imports without refusing start");
+    Check(SqlPathScalar(dir / "leaderboards.sqlite3",
+                        "SELECT COUNT(*) FROM view_rows;") == 1,
+          "empty legacy view creates no SQLite row");
+  }
+  {
+    const fs::path dir = root / "lb_oversized_timing";
+    fs::create_directories(dir, ec);
+    rmr::Writer w;
+    w.U32(0x4244424C);
+    w.U32(1);
+    w.U32(1);
+    w.U32(5); w.U32(1);
+    w.U64(1234); w.Str("Oversized"); w.I64(1); w.I64(1);
+    w.U32(66);
+    for (uint32_t i = 0; i < 65; ++i) {
+      w.U32(i); w.U8(lb::kTypeInt64); w.I64(static_cast<int64_t>(i));
+    }
+    w.U32(lb::kAttrRating); w.U8(lb::kTypeInt64); w.I64(100);
+    const std::vector<uint8_t> original = w.buffer();
+    std::ofstream out(dir / "leaderboards.db", std::ios::binary);
+    out.write(reinterpret_cast<const char*>(original.data()),
+              static_cast<std::streamsize>(original.size()));
+    out.close();
+    larecomp::online::SqliteTestFailNextWrite();
+    lb::Store failed(dir);
+    Check(!failed.Open(&error) && error.find("injected write failure") != std::string::npos,
+          "failed oversized leaderboard import refuses start");
+    Check(!fs::exists(dir / "leaderboards.sqlite3") &&
+              !fs::exists(dir / "leaderboards.db.oversized.bak"),
+          "failed oversized leaderboard import writes no oversized backup or SQLite file");
+    larecomp::online::SqliteTestClearWriteFailure();
+    lb::Store retry(dir);
+    Check(retry.Open(&error) && fs::exists(dir / "leaderboards.sqlite3"),
+          "oversized leaderboard fixture imports on retry");
+    const std::string saved = FileBytes(dir / "leaderboards.db.oversized.bak");
+    Check(saved == std::string(original.begin(), original.end()),
+          "oversized leaderboard backup is written after the import succeeds");
   }
   {
     const fs::path dir = root / "lb_bak_changed";
@@ -1050,14 +1361,26 @@ int main(int argc, char** argv) {
       Check(store.Handle(write).err == lb::kOk, "seed leaderboard row before child");
     }
     const fs::path marker = root / "lb_child.marker";
-    Check(SpawnKillAfterMarker(argv[0], {"--lb-child", dir.string(), marker.string()}, marker),
+    const fs::path base_marker = marker.string() + ".base";
+    const fs::path wal_path = dir / "leaderboards.sqlite3-wal";
+    bool wal_grew = false;
+    Check(SpawnKillAfterMarker(argv[0], {"--lb-child", dir.string(), marker.string()},
+                               marker, &wal_path, &base_marker, &wal_grew),
           "leaderboard child wrote marker before commit and was killed");
+    Check(wal_grew,
+          "leaderboard child spilled uncommitted frames past the WAL baseline before the kill");
     lb::Store reopened(dir);
     lb::Request read;
     read.op = lb::Op::kByRank; read.view = 5; read.count = 10;
-    Check(reopened.Open(&error) && reopened.Handle(read).rows.size() == 1 &&
-              reopened.Handle(read).rows[0].rating == 5,
+    Check(reopened.Open(&error),
+          "leaderboard reopen passes the SQLite integrity check after the killed child");
+    Check(reopened.Handle(read).rows.size() == 1 && reopened.Handle(read).rows[0].rating == 5,
           "leaderboard killed child transaction is absent after reopen");
+    Check(SqlPathScalar(dir / "leaderboards.sqlite3",
+                        "SELECT COUNT(*) FROM view_rows WHERE view_id = 5;") == 1 &&
+              SqlPathScalar(dir / "leaderboards.sqlite3",
+                            "SELECT COUNT(*) FROM view_cells WHERE view_id = 5;") == 1,
+          "leaderboard killed child left no persisted row or cell");
     lb::Request later;
     later.op = lb::Op::kWrite; later.view = 5; later.token[0] = 9; later.gamertag = "Later";
     later.columns = {{lb::kAttrRating, lb::kTypeInt64, lb::kAggLast, 9}};
@@ -1110,12 +1433,18 @@ int main(int argc, char** argv) {
           "failed tournament settlement save rolls back memory and logs");
     Check(SqlPathScalar(dir / "tournament.sqlite3", "SELECT COUNT(*) FROM awards;") == 0,
           "failed tournament settlement leaves no SQLite award rows");
+    Check(SqlPathScalar(dir / "tournament.sqlite3",
+                        "SELECT COUNT(*) FROM weeks WHERE week = 701 AND settled = 0;") == 1,
+          "failed tournament settlement leaves the week unsettled on disk");
     Check(awards.RewardsFor(owner1, d.ends, nullptr) == tournament::kRewardAudiR8 &&
               awards.RewardsFor(owner2, d.ends, nullptr) == tournament::kRewardTisRims &&
               awards.RewardsFor(owner3, d.ends, nullptr) == tournament::kRewardTisRims,
           "tournament settlement awards first and podium prizes after retry");
     Check(SqlPathScalar(dir / "tournament.sqlite3", "SELECT COUNT(*) FROM awards;") == 3,
           "tournament settlement writes prize rows to SQLite");
+    Check(SqlPathScalar(dir / "tournament.sqlite3",
+                        "SELECT COUNT(*) FROM weeks WHERE week = 701 AND settled = 1;") == 1,
+          "tournament settlement marks the week settled in the same SQLite commit");
     tournament::Definition next;
     next.week = 702; next.table_id = 14; next.starts = now - 100; next.ends = now + 200;
     next.prize_first = tournament::kRewardAudiR8;
@@ -1130,6 +1459,10 @@ int main(int argc, char** argv) {
     Check(SqlPathScalar(dir / "tournament.sqlite3",
                         "SELECT COUNT(*) FROM weeks WHERE week = 702;") == 1,
           "NoteServed succeeds after a failed week save");
+    Check(awards.SaveNow(&error), "tournament SaveNow flushes SQLite");
+    Check(!fs::exists(dir / "tournament.sqlite3-wal") ||
+              fs::file_size(dir / "tournament.sqlite3-wal") == 0,
+          "tournament SaveNow checkpoints the WAL");
     {
       tournament::Awards reopened(dir);
       Check(reopened.Open(&error) &&
@@ -1204,6 +1537,11 @@ int main(int argc, char** argv) {
       Check(awards.Open(&error) &&
                 awards.RewardsFor(rmr::OwnerKeyFromToken(token(1)), 0, nullptr) == tournament::kRewardAudiR8,
             "tournament .bak-only fixture imports");
+      Check(SqlPathScalar(dir / "tournament.sqlite3",
+                          "SELECT COUNT(*) FROM weeks WHERE week = 700 AND settled = 1 AND slot = 13;") == 1 &&
+                SqlPathScalar(dir / "tournament.sqlite3",
+                              "SELECT COUNT(*) FROM awards;") == 3,
+            "tournament .bak-only import preserves the backup week 700 and awards");
     }
     std::ofstream(dir / "tournament_weeks.txt") << "701 13 0 1 1 2 2 0\n";
     tournament::Awards stale(dir);
@@ -1233,6 +1571,11 @@ int main(int argc, char** argv) {
     Check(awards.Open(&error), "damaged tournament primary falls back to backup");
     Check(FileBytes(dir / "tournament_weeks.txt") == "damaged\n",
           "damaged tournament primary stays untouched");
+    Check(SqlPathScalar(dir / "tournament.sqlite3",
+                        "SELECT COUNT(*) FROM weeks WHERE week = 700 AND settled = 1;") == 1 &&
+              SqlPathScalar(dir / "tournament.sqlite3",
+                            "SELECT COUNT(*) FROM awards;") == 3,
+          "damaged tournament primary fallback imports the backup week 700 and awards");
   }
   {
     const fs::path dir = root / "tour_both_damaged";
@@ -1242,13 +1585,38 @@ int main(int argc, char** argv) {
     tournament::Awards awards(dir);
     Check(!awards.Open(&error) && error.find("tournament_weeks.txt") != std::string::npos &&
               error.find("tournament_weeks.txt.bak") != std::string::npos &&
+              error.find("move both aside") != std::string::npos &&
+              error.find("empty tournament") != std::string::npos &&
               !fs::exists(dir / "tournament.sqlite3") &&
               !fs::exists(dir / "tournament.sqlite3.tmp"),
-          "failed tournament import names both damaged files and leaves no SQLite file");
+          "failed tournament import names both damaged files, the way out, and leaves no SQLite file");
     rmr::Store store(dir);
     Check(!store.Open(&error) && error.find("cannot import") != std::string::npos &&
               !fs::exists(dir / "tournament.sqlite3"),
           "server ride startup refuses a failed tournament import");
+  }
+  {
+    const fs::path dir = root / "tour_primary_create_fail";
+    fs::copy(TournamentFixtureDir() / "primary", dir, fs::copy_options::recursive, ec);
+    fs::copy_file(dir / "tournament_weeks.txt", dir / "tournament_weeks.txt.bak", ec);
+    fs::copy_file(dir / "tournament_awards.txt", dir / "tournament_awards.txt.bak", ec);
+    const std::string weeks_before = FileBytes(dir / "tournament_weeks.txt");
+    const std::string awards_before = FileBytes(dir / "tournament_awards.txt");
+    larecomp::online::SqliteTestFailNextWrite();
+    tournament::Awards awards(dir);
+    Check(!awards.Open(&error) && error.find("injected write failure") != std::string::npos,
+          "failed tournament primary import refuses start instead of using older backups");
+    Check(!fs::exists(dir / "tournament.sqlite3") &&
+              !fs::exists(dir / "tournament.sqlite3.tmp") &&
+              FileBytes(dir / "tournament_weeks.txt") == weeks_before &&
+              FileBytes(dir / "tournament_awards.txt") == awards_before,
+          "failed tournament import creation leaves no SQLite file and primary intact");
+    larecomp::online::SqliteTestClearWriteFailure();
+    tournament::Awards retry(dir);
+    Check(retry.Open(&error) &&
+              SqlPathScalar(dir / "tournament.sqlite3",
+                            "SELECT COUNT(*) FROM weeks WHERE week = 700;") == 1,
+          "tournament imports the primary on a later clean start");
   }
   {
     const fs::path dir = root / "tour_backup_only_failed";
@@ -1274,12 +1642,41 @@ int main(int argc, char** argv) {
       tournament::Awards awards(dir);
       Check(awards.Open(&error), "open tournament fixture before child");
     }
+    {
+      SqliteDb db;
+      Check(db.Open(dir / "tournament.sqlite3", true, &error),
+            "open tournament SQLite for killed-child padding");
+      std::string padding = "BEGIN IMMEDIATE;";
+      for (int i = 0; i < 300; ++i) {
+        padding += "INSERT INTO weeks(week, slot, starts, ends, prize_first, prize_podium, podium, settled)"
+                   " VALUES (" + std::to_string(1000 + i) + ", 14, 0, 0, 0, 0, 0, 1);";
+      }
+      padding += "COMMIT;";
+      Check(db.Exec(padding.c_str(), &error), "pad tournament weeks for killed-child WAL spill");
+    }
     const fs::path marker = root / "tour_child.marker";
-    Check(SpawnKillAfterMarker(argv[0], {"--awards-child", dir.string(), marker.string()}, marker),
+    const fs::path base_marker = marker.string() + ".base";
+    const fs::path wal_path = dir / "tournament.sqlite3-wal";
+    bool wal_grew = false;
+    Check(SpawnKillAfterMarker(argv[0], {"--awards-child", dir.string(), marker.string()},
+                               marker, &wal_path, &base_marker, &wal_grew),
           "tournament child wrote marker before commit and was killed");
-    Check(SqlPathScalar(dir / "tournament.sqlite3", "SELECT COUNT(*) FROM weeks;") == 1 &&
+    Check(wal_grew,
+          "tournament child spilled uncommitted frames past the WAL baseline before the kill");
+    {
+      SqliteDb db;
+      Check(db.Open(dir / "tournament.sqlite3", true, &error) &&
+                db.IntegrityCheck(&error),
+            "tournament database passes the SQLite integrity check after the killed child");
+    }
+    Check(SqlPathScalar(dir / "tournament.sqlite3", "SELECT COUNT(*) FROM weeks;") == 301 &&
               SqlPathScalar(dir / "tournament.sqlite3", "SELECT COUNT(*) FROM awards;") == 3,
           "tournament killed child transaction is absent after reopen");
+    Check(SqlPathScalar(dir / "tournament.sqlite3",
+                        "SELECT COUNT(*) FROM weeks WHERE week = 700 AND settled = 1;") == 1 &&
+              SqlPathScalar(dir / "tournament.sqlite3",
+                            "SELECT COUNT(*) FROM weeks WHERE week = 701;") == 0,
+          "tournament killed child leaves baseline weeks and no week 701");
     {
       tournament::Awards reopened(dir);
       Check(reopened.Open(&error), "reopen tournament after killed child");

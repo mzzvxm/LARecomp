@@ -652,6 +652,21 @@ int main() {
               fake_body.find("\"rides\":0") != std::string::npos,
           "/status answers a loopback peer from the handler");
   }
+  {
+    lb::Request lb_write;
+    lb_write.op = lb::Op::kWrite;
+    lb_write.gamertag = "Driver";
+    lb_write.view = 5;
+    lb_write.columns = {{lb::kAttrRating, lb::kTypeInt64, lb::kAggLast, 77}};
+    const Reply lb_reply =
+        HttpCall(port, "POST", lb::kHttpPath, lb::EncodeRequest(lb_write));
+    lb::Response lb_response;
+    Check(lb_reply.status == 200 &&
+              lb::DecodeResponse(std::vector<uint8_t>(lb_reply.body.begin(), lb_reply.body.end()),
+                                 lb_response) &&
+              lb_response.err == lb::kOk,
+          "leaderboard write through the server succeeds before SIGTERM");
+  }
   sock_t trickle = OpenTcp(port);
   Check(trickle != kBad && SendAll(trickle, "POST / HTTP/1.1\r\nHost: localhost\r\n"
                                             "Content-Length: 400000\r\n\r\nx"),
@@ -729,6 +744,24 @@ int main() {
   Check(fs::exists(data_dir / "rmr.sqlite3"), "SIGTERM keeps the SQLite ride database on disk");
   Check(fs::exists(data_dir / "leaderboards" / "leaderboards.sqlite3"),
         "SIGTERM writes the leaderboards database back to disk");
+  {
+    larecomp::online::SqliteDb boards_fresh;
+    Check(boards_fresh.Open(data_dir / "leaderboards" / "leaderboards.sqlite3", true, &error),
+          "a fresh connection opens the leaderboards SQLite database after SIGTERM");
+    larecomp::online::SqliteStatement count;
+    larecomp::online::SqliteStatement rating;
+    bool row = false;
+    Check(boards_fresh.Prepare(count, "SELECT COUNT(*) FROM view_rows WHERE view_id = 5;",
+                               &error) &&
+              count.Step(&row, &error) && row && count.ColumnInt(0) == 1,
+          "a fresh connection reads the leaderboard row written before SIGTERM");
+    row = false;
+    Check(boards_fresh.Prepare(rating,
+                               "SELECT bits FROM view_cells WHERE view_id = 5 AND attr = 0xFFFE;",
+                               &error) &&
+              rating.Step(&row, &error) && row && rating.ColumnInt(0) == 77,
+          "the leaderboard row written before SIGTERM keeps its value after exit");
+  }
   {
     larecomp::online::SqliteDb fresh;
     bool rows = false;
@@ -1043,6 +1076,20 @@ int main() {
       Reply save_status;
       Check(WaitFor(save_result, save_port, "/status", &save_status) && save_status.status == 200,
             "Rate My Ride starts for the save-failure check");
+      lb::Request save_lb;
+      save_lb.op = lb::Op::kWrite;
+      save_lb.gamertag = "Driver";
+      save_lb.view = 6;
+      save_lb.columns = {{lb::kAttrRating, lb::kTypeInt64, lb::kAggLast, 88}};
+      const Reply save_lb_reply =
+          HttpCall(save_port, "POST", lb::kHttpPath, lb::EncodeRequest(save_lb));
+      lb::Response save_lb_response;
+      Check(save_lb_reply.status == 200 &&
+                lb::DecodeResponse(
+                    std::vector<uint8_t>(save_lb_reply.body.begin(), save_lb_reply.body.end()),
+                    save_lb_response) &&
+                save_lb_response.err == lb::kOk,
+            "leaderboard write succeeds before the failed ride save");
       larecomp::online::SqliteTestFailNextWrite();
       if (save_result.load() == -1) std::raise(SIGTERM);
       const bool save_stopped = WaitExit(save_result, 5);
@@ -1053,6 +1100,20 @@ int main() {
             "Rate My Ride reports failure when the ride database cannot be saved");
       Check(fs::exists(save_dir / "leaderboards" / "leaderboards.sqlite3"),
             "leaderboards.sqlite3 is saved after SIGTERM even when the ride save fails");
+      {
+        larecomp::online::SqliteDb boards_fresh;
+        Check(boards_fresh.Open(save_dir / "leaderboards" / "leaderboards.sqlite3", true,
+                                &error),
+              "fresh connection opens leaderboards after failed ride save and SIGTERM");
+        larecomp::online::SqliteStatement rating;
+        bool row = false;
+        Check(boards_fresh.Prepare(
+                  rating,
+                  "SELECT bits FROM view_cells WHERE view_id = 6 AND attr = 0xFFFE;",
+                  &error) &&
+                  rating.Step(&row, &error) && row && rating.ColumnInt(0) == 88,
+              "leaderboard row written before the failed ride save survives shutdown");
+      }
     }
   }
 
