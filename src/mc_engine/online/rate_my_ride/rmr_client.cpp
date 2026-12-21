@@ -27,7 +27,6 @@
 #include "../online_enabled.h"
 #include "rmr_store.h"
 #include "../leaderboards/lb_client.h"
-#include "../online_platform.h"
 
 // mcla_online_enable / mcla_online_server belong to the fork SDK's online
 // client (src/kernel/xam/mcla_online.cpp) and are read by name: declaring them

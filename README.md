@@ -145,8 +145,6 @@ CMake fetches and verifies the pinned NVIDIA DLSS SDK during configuration. The 
 
 In the pause menu, choose DLSS under Upscaling. To use DLAA, choose it as the DLSS mode. The DLSS Ray Reconstruction row is available when DLSS and a compatible reflection or ray-tracing effect are active. The game log reports `[gpu] dlss (ngx): NGX started on '...'` when the backend starts.
 
-Online play is not available on Linux yet. The ONLINE row of the SYSTEM LINK menu is greyed out and says so, the server browser (F6) does not open, and `mcla_online_enable` is ignored.
-
 ---
 
 ## Documentation

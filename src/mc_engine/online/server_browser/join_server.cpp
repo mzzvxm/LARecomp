@@ -17,7 +17,6 @@
 #include "settings/larecomp_settings.h"
 #include "spdlog_console.h"  // LarecompLogFolder()
 
-#include "../online_platform.h"
 #include "../../modloader/modsbrowser/mod_download.h"
 #include "browser_client.h"
 #include "browser_join.h"
@@ -220,31 +219,28 @@ void Resolve(std::shared_ptr<Job> job, js::Target t) {
 void ReadArgument() {
     g_phase = Phase::kOff;
     const std::string text = larecomp::cvar::GetFlagByName("join_server");
-    if (text.empty()) {
+    const bool from_command_line =
+        larecomp::cvar::GetFlagSource("join_server") == larecomp::cvar::Source::kCommandLine;
+    const js::StartPlan plan = js::PlanStart(text, from_command_line);
+    if (plan.action == js::StartAction::kNone) {
         // No join this run: a status file of an earlier run is not this run's answer.
         std::error_code ec;
         std::filesystem::remove(StatusPath(), ec);
         return;
     }
-    if (larecomp::cvar::GetFlagSource("join_server") != larecomp::cvar::Source::kCommandLine) {
+    if (plan.action == js::StartAction::kIgnoredSource) {
         LARECOMP_APP_WARN("[join_server] ignored: --join_server is a command line option, larecomp.toml and the environment do not take it");
         std::error_code ec;
         std::filesystem::remove(StatusPath(), ec);
         return;
     }
     g_started = Clock::now();
-    const js::ParseResult parsed = js::Parse(text);
-    if (parsed.ok) g_target = parsed.target;
-    if (!parsed.ok) {
-        LARECOMP_APP_WARN("[join_server] --join_server=\"{}\" is not valid: {}", text, parsed.error);
-        FailWith(js::reason::kBadArgument, parsed.error);
+    if (plan.action == js::StartAction::kBadArgument) {
+        LARECOMP_APP_WARN("[join_server] --join_server=\"{}\" is not valid: {}", text, plan.parsed.error);
+        FailWith(js::reason::kBadArgument, plan.parsed.error);
         return;
     }
-    if (!larecomp::kOnlineAvailable) {
-        LARECOMP_APP_WARN("[join_server] --join_server=\"{}\": {}", text, larecomp::kOnlineUnavailableText);
-        FailWith(js::reason::kOnlineUnavailable);
-        return;
-    }
+    g_target = plan.parsed.target;
     g_phase = Phase::kWaitCity;
     SetState(js::State::kWaiting, "",
              "Waiting for you to press Start and the game to reach the city, to join: " + js::Describe(g_target) + " (up to " +
