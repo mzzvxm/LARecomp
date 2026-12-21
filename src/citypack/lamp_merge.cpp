@@ -138,9 +138,7 @@ LiveLight SimulateGamePacking(const Lamp& l, bool street, const PackingBox& box)
   for (int a = 0; a < 3; ++a) {
     const float span = box.hi[a] - box.lo[a];
     const float clamped = std::clamp(l.pos[a], box.lo[a], box.hi[a]);
-    const float step = std::round((clamped - box.lo[a]) / span * 65535.0f);
-    // The rounded step size can miss the upper endpoint in a fused multiply-add.
-    v.pos[a] = step == 65535.0f ? box.hi[a] : box.lo[a] + step * (span / 65535.0f);
+    v.pos[a] = box.lo[a] + std::round((clamped - box.lo[a]) / span * 65535.0f) * (span / 65535.0f);
     v.colour[a] = RoundThroughHalf(l.colour[a]);
     v.dir[a] = RoundThroughHalf(l.dir[a]);
   }
