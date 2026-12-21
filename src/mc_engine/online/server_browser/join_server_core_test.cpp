@@ -690,7 +690,7 @@ void TestSyntheticPad() {
 
 void TestMessages() {
     const js::Target t = P("h:5,room:Pat").target;
-    for (const char* why : {js::reason::kBadArgument, js::reason::kOnlineUnavailable, js::reason::kServerUnreachable,
+    for (const char* why : {js::reason::kBadArgument, js::reason::kServerUnreachable,
                             js::reason::kServerTooOld, js::reason::kModsMissing, js::reason::kRoomNotFound, js::reason::kRoomFull, js::reason::kMessageBox,
                             js::reason::kRoomAmbiguous, js::reason::kWorldTimeout, js::reason::kOnlineFailed,
                             js::reason::kPauseOpen, js::reason::kMenuUnavailable, js::reason::kHostNoAnswer,
@@ -713,6 +713,19 @@ void TestMessages() {
     CHECK(js::FailureMessage(js::reason::kInSession, t).find("already in an online session") != std::string::npos);
 }
 
+void TestLaunchAndStart() {
+    const js::LaunchSettings accepted = js::LaunchSettingsFor("h.example:31001,race");
+    CHECK(accepted.accepted && accepted.server == "h.example:31001" && accepted.enable == "true");
+    CHECK(!js::LaunchSettingsFor("").accepted && !js::LaunchSettingsFor(":1").accepted);
+    CHECK(js::PlanStart("", true).action == js::StartAction::kNone);
+    CHECK(js::PlanStart("h:1", false).action == js::StartAction::kIgnoredSource);
+    const js::StartPlan bad = js::PlanStart("h:0", true);
+    CHECK(bad.action == js::StartAction::kBadArgument && !bad.parsed.ok);
+    const js::StartPlan ok = js::PlanStart("h:5,room:Pat", true);
+    CHECK(ok.action == js::StartAction::kWaitForCity && ok.parsed.ok && ok.parsed.target.Address() == "h:5" &&
+          ok.parsed.target.mode == js::Mode::kRoom && ok.parsed.target.room == "Pat");
+}
+
 }  // namespace
 
 int main() {
@@ -722,6 +735,7 @@ int main() {
     TestFindRoom();
     TestStatusFile();
     TestMessages();
+    TestLaunchAndStart();
     TestQuietGate();
     TestQuietGateForThePlayer();
     TestSearchGate();

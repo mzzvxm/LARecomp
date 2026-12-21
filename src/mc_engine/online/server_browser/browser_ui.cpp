@@ -23,7 +23,6 @@
 
 #include "larecomp_log.h"
 #include "profile/larecomp_profile_store.h"
-#include "../online_platform.h"
 #include "../online_enabled.h"
 #include "../online_toast.h"
 #include "../relay_info.h"
@@ -289,13 +288,6 @@ protected:
 
 private:
     void Open_() {
-        // Linux (online_platform.h): there is no online client to join a server with. The window stays shut and
-        // the pop-up says why.
-        if (!larecomp::kOnlineAvailable) {
-            LARECOMP_APP_INFO("[browser] not opened: {}", larecomp::kOnlineUnavailableText);
-            larecomp::OnlineToastNotice();
-            return;
-        }
         g_open.store(true);
         pad_block_.Set(true);
         first_frame_ = true;
