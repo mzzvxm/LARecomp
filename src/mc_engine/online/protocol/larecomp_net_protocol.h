@@ -52,6 +52,25 @@ struct SessionProp {
   uint32_t value;
 };
 constexpr uint16_t kMaxSessionProps = 40;
+// Reserved session properties written by the SDK, never by game code. The
+// game's own properties use slots 0..37; slot 38 holds the online version
+// (value = online_version::kGame; 0 or absent means the baseline) and slot 39
+// holds the protected-room marker (written last by the SDK). Their ids are
+// outside the game's own context ids; the relay strips them from stored and
+// forwarded copies. SessionInfo itself stays byte-identical.
+inline constexpr uint16_t kGameMaxSessionProps = 38;
+inline constexpr uint32_t kOnlineVersionPropId = 0x4C415256u;  // "LARV"
+inline constexpr uint16_t kOnlineVersionPropSlot = 38;
+inline constexpr uint32_t kRoomMarkerPropId = 0x4C41524Du;  // "LARM"
+inline constexpr uint16_t kRoomMarkerPropSlot = 39;
+static_assert(kGameMaxSessionProps + 2 == kMaxSessionProps,
+              "the two reserved properties sit after the game's 38 slots");
+constexpr bool IsReservedSessionPropId(uint32_t id) {
+  return id == kOnlineVersionPropId || id == kRoomMarkerPropId;
+}
+constexpr bool IsReservedSessionPropSlot(uint16_t slot) {
+  return slot == kOnlineVersionPropSlot || slot == kRoomMarkerPropSlot;
+}
 
 struct SessionInfo {
   uint64_t session_id;
@@ -112,4 +131,3 @@ constexpr uint16_t kMaxInner = 1408;
 #pragma pack(pop)
 
 }  // namespace larecomp::net
-

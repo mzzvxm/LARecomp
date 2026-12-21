@@ -1,0 +1,75 @@
+// Host check of the pure online version header (online_version.h).
+// Build larecomp_online_version_test and run it; exit 0 = passed.
+#include "online_version.h"
+
+#include <cstdio>
+#include <string>
+
+namespace {
+using namespace larecomp::online_version;
+int g_checks = 0, g_failed = 0;
+void Check(bool ok, const char* what) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failed;
+        std::printf("FAIL: %s\n", what);
+    }
+}
+struct P {
+    uint32_t id;
+    uint32_t value;
+};
+}  // namespace
+
+int main() {
+    Check(kBaseline == 1 && kGame == 1, "baseline is today's number 1");
+    Check(EffectiveVersion(0) == kBaseline && EffectiveVersion(7) == 7, "missing number counts as baseline");
+    const Range unknown{};
+    Check(!unknown.known && Compare(1, unknown) == Fit::kUnknown && IsCompatible(Fit::kUnknown),
+          "unknown range is compatible");
+    Check(!Message(Fit::kUnknown) && !Message(Fit::kFits) && Label(Fit::kUnknown)[0] == 0 &&
+              Label(Fit::kFits)[0] == 0,
+          "unknown and fitting have no message or label");
+    const Range exact{1, 1, true};
+    Check(Compare(1, exact) == Fit::kFits && Compare(0, exact) == Fit::kFits &&
+              IsCompatible(Fit::kFits),
+          "baseline and an absent number fit a 1..1 range");
+    const Range old{2, 4, true};
+    Check(Compare(1, old) == Fit::kTooOld && Compare(0, old) == Fit::kTooOld &&
+              Compare(2, old) == Fit::kFits && Compare(4, old) == Fit::kFits &&
+              Compare(5, old) == Fit::kTooNew,
+          "range boundaries: below min too old, above max too new");
+    Check(std::string(kTooOldText) ==
+              "Your version of LARecomp is too old for this server. Update the game, then try again.",
+          "owner's too-old sentence");
+    Check(std::string(kTooNewText) ==
+              "This server hasn't been updated for your version of LARecomp yet. Try another server, or switch to Stable in the launcher.",
+          "owner's too-new sentence");
+    Check(std::string(kDifferentVersionLabel) == "Different version", "server list label");
+    Check(std::string(Message(Fit::kTooOld)) == kTooOldText &&
+              std::string(Message(Fit::kTooNew)) == kTooNewText &&
+              std::string(Label(Fit::kTooOld)) == "Different version" &&
+              std::string(Label(Fit::kTooNew)) == "Different version",
+          "message and label helpers");
+    Check(kMaxSessionProps == 40 && kGameSessionPropsMax == 38 &&
+              kOnlineVersionPropSlot == 38 && kRoomMarkerPropSlot == 39 &&
+              kOnlineVersionPropId != kRoomMarkerPropId && kOnlineVersionPropId != 0 &&
+              kRoomMarkerPropId != 0,
+          "38 game properties then the online version and room marker slots");
+    Check(IsReservedProp(kOnlineVersionPropId) && IsReservedProp(kRoomMarkerPropId) &&
+              !IsReservedProp(0x1234) && IsReservedSlot(38) && IsReservedSlot(39) &&
+              !IsReservedSlot(0) && !IsReservedSlot(37),
+          "reserved property ids and slots");
+    P props[5] = {{7, 70}, {kOnlineVersionPropId, kGame}, {8, 80}, {kRoomMarkerPropId, 3}, {9, 90}};
+    uint16_t count = 5;
+    StripReservedProps(props, &count);
+    Check(count == 3 && props[0].id == 7 && props[1].id == 8 && props[2].id == 9,
+          "reserved properties are stripped in order");
+    P too_many[42] = {};
+    for (uint32_t i = 0; i < 42; ++i) too_many[i].id = i;
+    uint16_t big = 42;
+    StripReservedProps(too_many, &big);
+    Check(big == 40, "a count above 40 is clamped to the protocol's 40 props");
+    std::printf("%d checks, %d failed\n", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}
