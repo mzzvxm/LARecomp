@@ -1201,6 +1201,18 @@ int main() {
     Check(read_after_burst.first == 200 && read_after_burst.second.err == rmr::kOk &&
               burst_abuse.limiter.AllowedCount(ab::BucketClass::kRead) == 1,
           "the read class still passes after the default leaderboard write burst");
+    fake_now_ms += 1000;
+    int refill_ok = 0;
+    for (int i = 0; i < 5; ++i) {
+      const auto reply = call_lb_write(1);
+      if (reply.first == 200 && reply.second.err == lb::kOk) ++refill_ok;
+    }
+    const auto refill_over = call_lb_write(1);
+    Check(refill_ok == 5 && refill_over.first == 200 &&
+              refill_over.second.err == lb::kNotAllowed &&
+              burst_abuse.limiter.AllowedCount(ab::BucketClass::kLeaderboardWrite) == 261 &&
+              burst_abuse.limiter.DropCount(ab::BucketClass::kLeaderboardWrite) == 2,
+          "the default leaderboard write class refills five writes per second");
   }
   {
     lb::Request lb_write;
