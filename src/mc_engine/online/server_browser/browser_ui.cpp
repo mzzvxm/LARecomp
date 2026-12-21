@@ -25,6 +25,8 @@
 #include "profile/larecomp_profile_store.h"
 #include "../online_enabled.h"
 #include "../online_toast.h"
+#include "../online_preflight.h"
+#include "../online_version.h"
 #include "../relay_info.h"
 #include "../system_link.h"
 #include "browser_client.h"
@@ -261,6 +263,7 @@ protected:
                 first_frame_ = false;
             }
             DrawJoinServerFailure();
+            DrawVersionNotice();
             DrawToolbar();
             ImGui::Separator();
             const float left_w = std::max(320.0f, ImGui::GetContentRegionAvail().x * 0.42f);
@@ -316,6 +319,31 @@ private:
         ImGui::PopTextWrapPos();
         if (ImGui::SmallButton("Dismiss")) br::JoinServerClearFailure();
         ImGui::Separator();
+    }
+
+    void DrawVersionNotice() {
+        if (version_notice_.empty()) return;
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(mcla::ui::kColorBad, "%s", version_notice_.c_str());
+        ImGui::PopTextWrapPos();
+        if (ImGui::SmallButton("Dismiss")) version_notice_.clear();
+        ImGui::Separator();
+    }
+
+    // The game's pre-connect version check for a relay (a browser Play, Join or
+    // mods restart), read from the fit this window already holds. Unknown/old
+    // relays are compatible; no network or name lookup runs on the UI thread.
+    bool CheckRelayVersion(const br::ServerView& s) {
+        const larecomp::online_version::PreflightResult refusal =
+            larecomp::online_version::PreflightForFit(s.online_fit);
+        if (!refusal) {
+            version_notice_.clear();
+            return true;
+        }
+        version_notice_ = refusal.message;
+        LARECOMP_APP_WARN("[browser] {}: {}", s.address, refusal.message);
+        larecomp::OnlineToastNotice(refusal.message);
+        return false;
     }
 
     // A new icon becomes a texture here, on the UI thread, in the draw (the ImGui context is current).
@@ -427,6 +455,10 @@ private:
                 ImGui::SameLine();
                 ImGui::TextColored(mcla::ui::kColorCyanGlow, "(current)");
             }
+            if (const char* label = online_version::Label(s->online_fit); *label) {
+                ImGui::SameLine();
+                ImGui::TextColored(mcla::ui::kColorBad, "%s", label);
+            }
             if (s->answered) {
                 ImGui::TextDisabled("%s%s%d players  %d rooms", s->region.c_str(), s->region.empty() ? "" : "  ",
                                     s->players, s->legacy ? s->rooms : int(s->room_list.size()));
@@ -470,6 +502,8 @@ private:
                         s->legacy ? s->rooms : int(s->room_list.size()));
             ImGui::SameLine();
             ImGui::TextColored(PingColor(s->ping_ms), "%d ms", s->ping_ms);
+            if (const char* label = online_version::Label(s->online_fit); *label)
+                ImGui::TextColored(mcla::ui::kColorBad, "%s", label);
         } else {
             ImGui::TextColored(mcla::ui::kColorBad, "Not answering");
         }
@@ -563,6 +597,7 @@ private:
     // Everything that joins goes through here: a server with mods first gets
     // its mods checked (and, when some are missing, the mods pop-up).
     void Act(const br::ServerView& s, Pending action) {
+        if (!CheckRelayVersion(s)) return;
         action.address = s.address;
         const bool has_mods = s.http_port && (s.mods_required + s.mods_optional) > 0;
         if (has_mods && checked_mods_ != s.address + "#" + std::to_string(s.mods_crc)) {
@@ -699,6 +734,12 @@ private:
                 }
             } else if (p.finished) {
                 ImGui::TextColored(mcla::ui::kColorGood, "Done. The game restarts to load them.");
+                if (!CheckRelayVersion(mods_server_)) {
+                    mods_download_.reset();
+                    ImGui::CloseCurrentPopup();
+                    ImGui::EndPopup();
+                    return;
+                }
                 // After the restart: this server, and what was asked for on it.
                 if (mods_server_.address != CurrentRelay() || larecomp::cvar::GetFlagByName("mcla_online_server").empty())
                     SaveString("mcla_online_server", mods_server_.address);
@@ -871,6 +912,7 @@ private:
     br::Snapshot snapshot_;
     std::map<std::string, std::unique_ptr<mcla::ui::IconTexture>> icons_;
     std::string selected_;
+    std::string version_notice_;
     char search_[64] = {};
     char add_[96] = {};
     bool hide_empty_ = false;

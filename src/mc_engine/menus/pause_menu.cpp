@@ -36,6 +36,8 @@
 #include "mc_engine/core/logging.h"
 #include "mc_engine/modloader/modloader.h"
 #include "mc_engine/online/online_toast.h"
+#include "mc_engine/online/online_preflight.h"
+#include "mc_engine/online/relay_info.h"
 #include "mc_engine/online/server_browser/browser_ui.h"
 #include "mc_engine/online/friends/friends_ui.h"
 #include "ui_forms.h"
@@ -1180,7 +1182,20 @@ std::string TomlLineValue(const std::filesystem::path& path, const std::string& 
 void InitOnlineSettings() {
     if (!larecomp::cvar::GetFlagInfo(kOnlineEnableCvar)) return;
 
-    const bool on = larecomp::cvar::GetFlagByName(kOnlineEnableCvar) == "true";
+    bool on = larecomp::cvar::GetFlagByName(kOnlineEnableCvar) == "true";
+    if (on) {
+        std::string host;
+        uint16_t port = 0;
+        larecomp::relay_info::ConfiguredServer(host, port);
+        const larecomp::online_version::PreflightResult refusal = larecomp::online_version::Preflight(
+            [&] { return larecomp::relay_info::CachedQueryRange(host, port, 400); });
+        if (refusal) {
+            MC_WARN("[online] boot online refused for {}:{}: {}", host, port, refusal.message);
+            larecomp::OnlineToastNotice(refusal.message);
+            larecomp::cvar::SetFlagByName(kOnlineEnableCvar, "false");
+            on = false;
+        }
+    }
     g_online_boot.store(on ? 1 : 0, std::memory_order_relaxed);
     if (TomlLineValue(ConfigPath(), kOnlineEnableCvar) == "true")
         SetDeferred(kOnlineEnableCvar, "true");
@@ -1194,6 +1209,19 @@ void InitOnlineSettings() {
         kOnlineEnableCvar, [](std::string_view, std::string_view value) {
             if (SystemLinkOnlineSettingCvar()) return;
             const bool on = value == "true";
+            if (on) {
+                std::string host;
+                uint16_t port = 0;
+                larecomp::relay_info::ConfiguredServer(host, port);
+                const larecomp::online_version::PreflightResult refusal = larecomp::online_version::Preflight(
+                    [&] { return larecomp::relay_info::CachedRange(host, port); });
+                if (refusal) {
+                    MC_WARN("[online] overlay ONLINE refused: {}", refusal.message);
+                    larecomp::OnlineToastNotice(refusal.message);
+                    SetDeferred(kOnlineEnableCvar, "false");
+                    return;
+                }
+            }
             SetDeferred(kOnlineEnableCvar, on ? "true" : "false");
             SystemLinkOnlineRequest(on);
         });
@@ -1437,6 +1465,18 @@ void RefreshLanPopup() {
 // waits for the front-end tick.
 void LanOnlineToggle() {
     const bool on = !LanOnlineChecked();
+    if (on) {
+        std::string host;
+        uint16_t port = 0;
+        larecomp::relay_info::ConfiguredServer(host, port);
+        const larecomp::online_version::PreflightResult refusal = larecomp::online_version::Preflight(
+            [&] { return larecomp::relay_info::CachedRange(host, port); });
+        if (refusal) {
+            MC_WARN("[online] ONLINE refused: {}", refusal.message);
+            larecomp::OnlineToastNotice(refusal.message);
+            return;
+        }
+    }
     MC_INFO("[online] ONLINE {} from the SYSTEM LINK menu", on ? "on" : "off");
     SetDeferred(kOnlineEnableCvar, on ? "true" : "false");
     SystemLinkOnlineRequest(on);

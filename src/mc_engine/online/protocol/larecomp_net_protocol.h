@@ -1,7 +1,9 @@
 // LARecomp — online multiplayer wire protocol (SERVER copy).
 //
-// MUST stay byte-identical to the client copy at
-// rexglue-sdk/src/kernel/xam/mcla_online_protocol.h. Plain UDP, little-endian,
+// The SessionInfo/message layouts and wire constants stay byte-identical to
+// the client copy at rexglue-sdk/src/kernel/xam/mcla_online_protocol.h; this
+// copy also carries the reserved SDK property ids/slots and helpers the relay
+// uses (the SDK copy gains them in its own round). Plain UDP, little-endian,
 // packed structs.
 //
 // Two jobs: (1) session DIRECTORY (hosts register, clients query), (2) packet
@@ -52,6 +54,30 @@ struct SessionProp {
   uint32_t value;
 };
 constexpr uint16_t kMaxSessionProps = 40;
+// Reserved session properties written by the SDK, never by game code. The
+// game's own properties use slots 0..37; slot 38 holds the online version
+// (value = online_version::kGame; 0 or absent means the baseline) and slot 39
+// holds the protected-room marker (written last by the SDK). Their ids carry
+// the INT32 XUSER_PROPERTY type nibble (1) and low bits far above the game's
+// own 0x100000xx property ids (its 32-entry table at 0x827DEE20), so the SDK
+// stamps them as type 1 (INT32) and they cannot clash with a game property.
+// The relay strips them from stored and forwarded copies. SessionInfo itself
+// stays byte-identical.
+inline constexpr uint16_t kGameMaxSessionProps = 38;
+inline constexpr uint32_t kOnlineVersionPropId = 0x1C415256u;
+inline constexpr uint16_t kOnlineVersionPropSlot = 38;
+inline constexpr uint32_t kRoomMarkerPropId = 0x1C41524Du;
+inline constexpr uint16_t kRoomMarkerPropSlot = 39;
+static_assert((kOnlineVersionPropId >> 28) == 1 && (kRoomMarkerPropId >> 28) == 1,
+              "reserved property ids carry the INT32 type nibble");
+static_assert(kGameMaxSessionProps + 2 == kMaxSessionProps,
+              "the two reserved properties sit after the game's 38 slots");
+constexpr bool IsReservedSessionPropId(uint32_t id) {
+  return id == kOnlineVersionPropId || id == kRoomMarkerPropId;
+}
+constexpr bool IsReservedSessionPropSlot(uint16_t slot) {
+  return slot == kOnlineVersionPropSlot || slot == kRoomMarkerPropSlot;
+}
 
 struct SessionInfo {
   uint64_t session_id;
@@ -89,6 +115,8 @@ struct RegisterMsg {
   MsgHeader hdr;
   SessionInfo session;
 };
+static_assert(sizeof(SessionInfo) == 407, "SessionInfo wire size changed");
+static_assert(sizeof(RegisterMsg) == 416, "RegisterMsg wire size changed");
 
 struct QueryMsg {
   MsgHeader hdr;
@@ -112,4 +140,3 @@ constexpr uint16_t kMaxInner = 1408;
 #pragma pack(pop)
 
 }  // namespace larecomp::net
-
