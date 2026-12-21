@@ -290,22 +290,34 @@ static void TraceWorkState(uint32_t wa, const char* why) {
 static void TickVinylTrace(uint32_t wa) {
     larecomp::vinyl_trace::g_guest_frame.fetch_add(1, std::memory_order_relaxed);
     if (!larecomp::vinyl_trace::Enabled() || !wa) return;
-    static uint32_t key_seen[6] = {};
+    static uint32_t ptr_seen[6] = {};
+    static larecomp::vinyl_trace::Key key_seen[6] = {};
+    static bool key_valid_seen[6] = {};
     const uint32_t key_fields[6] = {wa + 0, wa + 4, wa + 8, wa + 16, wa + 20, wa + 256};
     for (int i = 0; i < 6; ++i) {
         const uint32_t ptr = TraceU32(key_fields[i]);
-        if (!ptr || ptr == key_seen[i]) continue;
-        key_seen[i] = ptr;
         larecomp::vinyl_trace::Key key;
-        if (TraceTextureKey(ptr, key, nullptr)) {
-            larecomp::vinyl_trace::Register(key);
-            LARECOMP_APP_INFO(
-                "[vinyl] f={} t={} field(wa+{})={:#010x} key={}x{} fmt{} base{:08x} mip{:08x} L0-{} tiled={} end={} pack={}",
-                larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
-                larecomp::vinyl_trace::NowMs(), key_fields[i] - wa, ptr, key.width,
-                key.height, key.format, key.base_page << 12, key.mip_page << 12,
-                key.mip_max_level, key.tiled, key.endian, key.packed_mips);
+        const bool valid = ptr && TraceTextureKey(ptr, key, nullptr);
+        if (!ptr) {
+            ptr_seen[i] = 0;
+            key_valid_seen[i] = false;
+            continue;
         }
+        if (ptr == ptr_seen[i] && valid == key_valid_seen[i] &&
+            (!valid || key == key_seen[i]))
+            continue;
+        const bool same_ptr = ptr == ptr_seen[i];
+        ptr_seen[i] = ptr;
+        key_valid_seen[i] = valid;
+        if (!valid) continue;
+        key_seen[i] = key;
+        larecomp::vinyl_trace::Register(key);
+        LARECOMP_APP_INFO(
+            "[vinyl] f={} t={} field(wa+{})={:#010x} key={}x{} fmt{} base{:08x} mip{:08x} L0-{} tiled={} end={} pack={} rekey={}",
+            larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+            larecomp::vinyl_trace::NowMs(), key_fields[i] - wa, ptr, key.width,
+            key.height, key.format, key.base_page << 12, key.mip_page << 12,
+            key.mip_max_level, key.tiled, key.endian, key.packed_mips, same_ptr);
     }
     static uint32_t last[24] = {};
     uint32_t now[24] = {TraceU32(wa + 244), TraceU32(wa + 256), TraceU8(wa + 248),
