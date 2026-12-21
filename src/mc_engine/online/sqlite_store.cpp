@@ -225,11 +225,15 @@ bool SqliteDb::Begin(std::string* error) { return Exec("BEGIN IMMEDIATE;", error
 
 bool SqliteDb::Commit(std::string* error) {
 #ifdef LARECOMP_SQLITE_TEST
-  int expected = 1;
-  if (SqliteTestFailWriteCount().compare_exchange_strong(expected, 0)) {
-    Rollback();
-    if (error) *error = "injected write failure";
-    return false;
+  int remaining = SqliteTestFailWriteCount().load();
+  if (remaining > 0) {
+    while (remaining > 0 &&
+           !SqliteTestFailWriteCount().compare_exchange_weak(remaining, remaining - 1)) {}
+    if (remaining == 1) {
+      Rollback();
+      if (error) *error = "injected write failure";
+      return false;
+    }
   }
 #endif
   if (!Exec("COMMIT;", error)) {
@@ -280,11 +284,15 @@ bool SqliteDb::IntegrityCheck(std::string* error) {
 bool SqliteDb::Flush(std::string* error, std::string* warning) {
   if (!Begin(error)) return false;
 #ifdef LARECOMP_SQLITE_TEST
-  int expected = 1;
-  if (SqliteTestFailWriteCount().compare_exchange_strong(expected, 0)) {
-    Rollback();
-    if (error) *error = "injected write failure";
-    return false;
+  int remaining = SqliteTestFailWriteCount().load();
+  if (remaining > 0) {
+    while (remaining > 0 &&
+           !SqliteTestFailWriteCount().compare_exchange_weak(remaining, remaining - 1)) {}
+    if (remaining == 1) {
+      Rollback();
+      if (error) *error = "injected write failure";
+      return false;
+    }
   }
 #endif
   if (!Exec("COMMIT;", error)) {
