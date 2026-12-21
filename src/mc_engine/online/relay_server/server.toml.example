@@ -91,5 +91,14 @@ max_peers_per_ip = 128
 # Who receives LAN searches on port 1001: "all" sends to every player
 # (default), "shadow" routes as all and records in /status and the log how many
 # replies came from peers that are not advertised hosts, and "hosts" sends only
-# to advertised hosts. Re-read with the rest of this file.
+# to advertised hosts. A deleted or unreadable file keeps the last good
+# settings; only a valid file without this line returns to "all". Re-read with
+# the rest of this file.
 search_routing = "all"
+
+# Online version range accepted for new registers, inclusive. Both keys absent
+# accepts every number. min must be at most max; a bad value keeps the last good
+# settings on reload. Existing peers keep their place; only new registers are
+# checked.
+# online_version_min = 1
+# online_version_max = 1
