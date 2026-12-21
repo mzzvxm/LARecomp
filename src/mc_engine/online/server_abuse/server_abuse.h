@@ -274,10 +274,6 @@ class BanSnapshot {
   const std::vector<BanEntry>& entries() const { return entries_; }
   const std::unordered_map<uint32_t, int64_t>& ride_bans() const { return ride_bans_; }
   const std::unordered_map<uint64_t, int64_t>& owner_bans() const { return owner_bans_; }
-#ifdef LARECOMP_SQLITE_TEST
-  void ResetLookupProbeForTest() const;
-  uint64_t LookupProbeForTest() const;
-#endif
 
  private:
   bool Active(const BanEntry& entry, int64_t now_unix) const;
@@ -288,9 +284,6 @@ class BanSnapshot {
   std::unordered_map<std::string, int64_t> nick_bans_;
   std::unordered_map<uint32_t, int64_t> ip_bans_;
   std::array<std::unordered_map<uint32_t, int64_t>, 33> net_bans_;
-#ifdef LARECOMP_SQLITE_TEST
-  mutable std::atomic<uint64_t> lookup_probe_{0};
-#endif
 };
 
 struct BanReadResult {

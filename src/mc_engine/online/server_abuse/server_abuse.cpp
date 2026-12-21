@@ -994,9 +994,6 @@ bool BanSnapshot::Active(const BanEntry& entry, int64_t now_unix) const {
 }
 
 bool BanSnapshot::IsBannedAddress(uint32_t ip_host, int64_t now_unix) const {
-#ifdef LARECOMP_SQLITE_TEST
-  lookup_probe_.fetch_add(1, std::memory_order_relaxed);
-#endif
   const auto ip = ip_bans_.find(ip_host);
   if (ip != ip_bans_.end() && (ip->second == 0 || ip->second > now_unix)) return true;
   for (size_t prefix = 0; prefix <= 32; ++prefix) {
@@ -1009,49 +1006,27 @@ bool BanSnapshot::IsBannedAddress(uint32_t ip_host, int64_t now_unix) const {
 }
 
 bool BanSnapshot::IsBannedRide(uint32_t ride_id, int64_t now_unix) const {
-#ifdef LARECOMP_SQLITE_TEST
-  lookup_probe_.fetch_add(1, std::memory_order_relaxed);
-#endif
   const auto it = ride_bans_.find(ride_id);
   return it != ride_bans_.end() && (it->second == 0 || it->second > now_unix);
 }
 
 bool BanSnapshot::IsBannedOwner(uint64_t owner, int64_t now_unix) const {
-#ifdef LARECOMP_SQLITE_TEST
-  lookup_probe_.fetch_add(1, std::memory_order_relaxed);
-#endif
   const auto it = owner_bans_.find(owner);
   return it != owner_bans_.end() && (it->second == 0 || it->second > now_unix);
 }
 
 bool BanSnapshot::IsBannedKey(const std::string& key, int64_t now_unix) const {
-#ifdef LARECOMP_SQLITE_TEST
-  lookup_probe_.fetch_add(1, std::memory_order_relaxed);
-#endif
   const std::string wanted = LowerAscii(key);
   const auto it = key_bans_.find(wanted);
   return it != key_bans_.end() && (it->second == 0 || it->second > now_unix);
 }
 
 bool BanSnapshot::IsBannedNick(const std::string& nick, int64_t now_unix) const {
-#ifdef LARECOMP_SQLITE_TEST
-  lookup_probe_.fetch_add(1, std::memory_order_relaxed);
-#endif
   std::string wanted;
   if (!NormalizeNick(nick, &wanted)) return false;
   const auto it = nick_bans_.find(wanted);
   return it != nick_bans_.end() && (it->second == 0 || it->second > now_unix);
 }
-
-#ifdef LARECOMP_SQLITE_TEST
-void BanSnapshot::ResetLookupProbeForTest() const {
-  lookup_probe_.store(0, std::memory_order_relaxed);
-}
-
-uint64_t BanSnapshot::LookupProbeForTest() const {
-  return lookup_probe_.load(std::memory_order_relaxed);
-}
-#endif
 
 bool BanSnapshot::IsMutedAddress(uint32_t ip_host, int64_t now_unix) const {
   for (const BanEntry& e : entries_) {
