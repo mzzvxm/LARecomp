@@ -15,6 +15,7 @@ using mcla::livery::AnalogFrameScale;
 using mcla::livery::HalfFloatTruncate;
 using mcla::livery::HalfFloatValue;
 using mcla::livery::LayerResidual;
+using mcla::livery::LayerScaledStep;
 using mcla::livery::PickerClock;
 using mcla::livery::StepAccumulator;
 
@@ -164,6 +165,30 @@ int main() {
     acc.Reset();
     Check(acc.Steps(1.0f / 120.0f, +1) == 0 && acc.Steps(1.0f / 120.0f, -1) == 0,
           "tiny opposite steps do not cancel into a movement");
+
+    // Invalid guest frame times zero the layer step, keep the residual intact and apply no movement.
+    {
+        LayerResidual residual;
+        uint16_t bits = HalfFloatTruncate(0.25f);
+        const float step = 0.5f / 600.0f;
+        auto apply = [&](float scaled) {
+            const float current = HalfFloatValue(bits);
+            bits = HalfFloatTruncate(residual.Accumulate(bits, current + scaled, scaled));
+            residual.Observe(bits);
+        };
+        for (int i = 0; i < 3; ++i) apply(LayerScaledStep(step, 1.0f / 120.0f));
+        const uint16_t before = bits;
+        for (float dt : {0.0f, -0.01f, std::nanf("")}) {
+            const float scaled = LayerScaledStep(step, dt);
+            Check(scaled == 0.0f, "invalid frame time zeroes the layer step", scaled, 0.0);
+            apply(scaled);
+            Check(bits == before, "invalid frame time applies no movement", bits, before);
+        }
+        apply(LayerScaledStep(step, 1.0f / 120.0f));
+        Check(HalfFloatValue(bits) > HalfFloatValue(before),
+              "the saved fraction moves on the next valid 120 FPS update",
+              HalfFloatValue(bits), HalfFloatValue(before));
+    }
 
     // Picker fractions belong to one picker session and one continuous control: reopening the
     // picker, changing layer, or switching between saturation and brightness starts fresh, while
