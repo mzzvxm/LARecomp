@@ -23,7 +23,8 @@ static int resolve(std::string_view name) {
         {"Q", 16}, {"E", 17}, {"F1", 18}, {"F2", 19}, {"Control", 20},
         {"1", 21}, {"2", 22}, {"3", 23}, {"4", 24}, {"5", 25},
         {"R", 26}, {"RMB", 27}, {"Tab", 28}, {"T", 29}, {"M", 30},
-        {"Y", 31}, {"V", 32}, {"G", 33}, {"H", 34}, {"PageUp", 35}, {"PageDown", 36}
+        {"Y", 31}, {"V", 32}, {"G", 33}, {"H", 34}, {"PageUp", 35}, {"PageDown", 36},
+        {"F", 37}
     };
     const auto it = keys.find(std::string(name));
     return it == keys.end() ? 0 : it->second;
@@ -39,7 +40,7 @@ static size_t action(std::string_view id) {
 
 int main() {
     const auto& list = actions();
-    check(list.size() == 41, "complete action catalog");
+    check(list.size() == 42, "complete action catalog");
     for (size_t i = 0; i < list.size(); ++i) {
         check(!list[i].id.empty() && !list[i].name.empty() && !list[i].setting.empty(), "catalog fields");
         for (size_t j = 0; j < i; ++j) {
@@ -50,6 +51,15 @@ int main() {
     check(list.front().id == "drive.accelerate" && list.back().id == "extra.r5", "stable group order");
     check(list[action("drive.nitro")].defaults == "Shift,X,LMB", "full default list");
     check(list[action("drive.camera_1")].setting == "kb_drive_camera_1_keys", "camera uses own setting");
+    check(list[action("drive.special")].name == "Special Ability" &&
+          list[action("drive.special")].setting == "kb_drive_special" &&
+          list[action("drive.special")].defaults == "F" &&
+          list[action("drive.special")].group == Group::Driving &&
+          list[action("drive.special")].contexts == Road &&
+          !list[action("drive.special")].required, "special ability row");
+    check(action("drive.special") + 1 == action("menu.up") &&
+          action("drive.popup_back") + 1 == action("drive.special"),
+          "special ability is the last driving row");
     check(list[action("menu.accept")].required, "accept required");
     check(!list[action("drive.nitro")].required, "driving action not required");
     constexpr std::array<std::string_view, 14> mapper_settings = {
@@ -58,7 +68,7 @@ int main() {
         "kb_ui_select", "kb_ui_start"};
     check(menu_mapper_order_matches(mapper_settings), "mapper settings match binding order");
     check(kMenuMapperKeyCapacity == 34, "mapper has 34 keyboard slots");
-    constexpr std::array<size_t, 14> expected_order = {27, 28, 29, 30, 31, 32, 33, 34, 23, 24, 25, 26, 35, 36};
+    constexpr std::array<size_t, 14> expected_order = {28, 29, 30, 31, 32, 33, 34, 35, 24, 25, 26, 27, 36, 37};
     for (size_t boundary = 0; boundary < expected_order.size(); ++boundary) {
         auto at_boundary = defaults();
         for (size_t i : expected_order) at_boundary[i].clear();
@@ -128,6 +138,12 @@ int main() {
 
     values = defaults();
     const auto brake = action("drive.brake"), menu_up = action("menu.up"), accept = action("menu.accept");
+    const auto special = action("drive.special");
+    check(edit(values, special, 0, "W", Choice::Ask, resolve).status == Status::Conflict,
+          "special ability shares the road context with driving keys");
+    values = defaults();
+    check(edit(values, special, 0, "F1", Choice::Ask, resolve).status == Status::Applied &&
+          values[special] == "F1", "special ability key can be edited");
     check(edit(values, brake, 0, "W", Choice::Ask, resolve).status == Status::Conflict, "same-context conflict");
     before = values;
     check(edit(values, brake, 0, "W", Choice::Cancel, resolve).status == Status::Cancelled && values == before, "cancel atomic");

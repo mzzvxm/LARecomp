@@ -1,5 +1,7 @@
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include "map_mouse.h"
+#include "map_mouse_core.h"
+#include "mc_engine/keyboard_native.h"
 #include "mc_engine/core/logging.h"
 #include "mc_engine/display/ultrawide.h"
 
@@ -69,6 +71,7 @@ constexpr uint32_t kCameraHeightMax = 1128;
 constexpr uint32_t kCameraDistance = 1132;  // float, camera -> map plane
 constexpr uint32_t kCursorSpeed = 1180;    // float, the stick's world units/sec
 constexpr uint32_t kInputEnabled = 1427;   // u8
+constexpr uint32_t kPad0Buttons = 0x82905388u + 8;  // raw pad 0 buttons, BE32
 // The two sticks, already normalised to [-1, 1] and curved by sub_8262A688.
 // It writes them after this hook runs, so what is read here is last frame's --
 // which is exactly the question being asked: was a stick being held.
@@ -76,9 +79,6 @@ constexpr uint32_t kViewAxisX = 1456;
 constexpr uint32_t kViewAxisY = 1460;
 constexpr uint32_t kCursorAxisX = 1464;
 constexpr uint32_t kCursorAxisY = 1468;
-// sub_8260C6D8(&x, &y, 0.2) is the game's own deadzone on both pairs.
-constexpr float kStickDeadzoneSq = 0.2f * 0.2f;
-
 // vfunc92 -- `(*(u32*)(this + 16) & 0x100) != 0`, the screen's own active bit.
 // Every one of the game's cursor movers (sub_82629910, sub_82629BA0,
 // sub_826290C0) tests it before touching anything, and the objects the sweep
@@ -667,13 +667,13 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1) {
     // runs, so these are last frame's values -- which is the right question:
     // was a stick being held. A stick outside its deadzone takes the cursor
     // back and hands the magnet with it; the mouse takes it back by moving.
-    float cax = ReadGuestFloat(screen + kCursorAxisX);
-    float cay = ReadGuestFloat(screen + kCursorAxisY);
-    float vax = ReadGuestFloat(screen + kViewAxisX);
-    float vay = ReadGuestFloat(screen + kViewAxisY);
-    bool pad_active = (cax * cax + cay * cay) > kStickDeadzoneSq ||
-                      (vax * vax + vay * vay) > kStickDeadzoneSq;
-    if (pad_active) g_mouse_owns.store(false, std::memory_order_relaxed);
+    const float cax = ReadGuestFloat(screen + kCursorAxisX);
+    const float cay = ReadGuestFloat(screen + kCursorAxisY);
+    const float vax = ReadGuestFloat(screen + kViewAxisX);
+    const float vay = ReadGuestFloat(screen + kViewAxisY);
+    const bool nav_key = larecomp::keyboard::MapNavigationKeyHeld();
+    const bool nav_claimed = larecomp::mapmouse::MapNavTakesSelection(
+        nav_key, ReadGuestBE32(kPad0Buttons), cax, cay, vax, vay);
 
     // Consumed on every tick, driving or not: leaving a stale sequence behind
     // would make the first frame back count as "the pointer moved" using a
@@ -683,14 +683,29 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1) {
     bool mouse_moved = (seq != last_seq);
     last_seq = seq;
 
-    if (gated_in && (mouse_moved || g_wheel_accum.load(std::memory_order_relaxed)))
-        g_mouse_owns.store(true, std::memory_order_relaxed);
+    const bool mouse_claimed =
+        gated_in && (mouse_moved || g_wheel_accum.load(std::memory_order_relaxed));
+    const bool owns = larecomp::mapmouse::MapOwnershipAfter(
+        g_mouse_owns.load(std::memory_order_relaxed), mouse_claimed, nav_claimed);
+    g_mouse_owns.store(owns, std::memory_order_relaxed);
+    if (larecomp::settings::map_mouse_diag.Get()) {
+        static bool last_owns = false, last_nav = false;
+        if (owns != last_owns || nav_claimed != last_nav) {
+            last_owns = owns;
+            last_nav = nav_claimed;
+            const Vec3 cur = ReadGuestVec3(screen + kCursorPos);
+            MC_INFO("[map-mouse] owns={} nav={} nav_key={} pad_buttons=0x{:04X} magnet_guard={} focused={} "
+                    "cursor=({:.1f}, {:.1f}, {:.1f})",
+                    owns, nav_claimed, nav_key, ReadGuestBE32(kPad0Buttons), MCLA_MapCursorMagnetGuard(),
+                    ReadGuestU8(screen + kFocused), cur.x, cur.y, cur.z);
+        }
+    }
 
     // One decision, one place. Every path out of here used to return without
     // putting the pointer back, so opening anything over the map -- Active
     // Missions above all -- left the player with no visible cursor to use it
     // with, which reads exactly as the game refusing to give the mouse back.
-    bool driving = gated_in && !pad_active &&
+    bool driving = gated_in && !nav_claimed &&
                    g_mouse_owns.load(std::memory_order_relaxed);
     if (!driving) {
         ReleaseMouse();
