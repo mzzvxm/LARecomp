@@ -310,7 +310,9 @@ bool SaveCvarsToConfig(const std::filesystem::path& path, const HeldCvars& held,
     facts.is_command = info->type == larecomp::cvar::FlagType::Command;
     facts.session_only = IsSessionOnly(name);
     facts.changed_this_session = info->source == larecomp::cvar::Source::kRuntime;
-    facts.debug_only = info->is_debug_only && name != gp::kFromSetting;
+    // Existing users can opt out of the extended layout from EXTRAS.
+    const bool vinyl_off = name == "extra_vinyl_layers" && info->getter() == "false";
+    facts.debug_only = info->is_debug_only && name != gp::kFromSetting && !vinyl_off;
     facts.held_by_scene = hold != scene_holds.end();
     facts.changed_before_scene = facts.held_by_scene && hold->second.source == larecomp::cvar::Source::kRuntime;
     const CvarSaveAction action = DecideCvarSave(facts);
