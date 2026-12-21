@@ -724,6 +724,14 @@ void TestLaunchAndStart() {
     const js::StartPlan ok = js::PlanStart("h:5,room:Pat", true);
     CHECK(ok.action == js::StartAction::kWaitForCity && ok.parsed.ok && ok.parsed.target.Address() == "h:5" &&
           ok.parsed.target.mode == js::Mode::kRoom && ok.parsed.target.room == "Pat");
+    CHECK(std::string(js::VersionFailureReason(larecomp::online_version::Fit::kTooOld)) == js::reason::kVersionTooOld &&
+              std::string(js::VersionFailureReason(larecomp::online_version::Fit::kTooNew)) == js::reason::kVersionTooNew &&
+              js::VersionFailureReason(larecomp::online_version::Fit::kFits) == nullptr &&
+              js::VersionFailureReason(larecomp::online_version::Fit::kUnknown) == nullptr);
+    CHECK(js::FailureMessage(js::reason::kVersionTooOld, P("h:5").target) ==
+              "Your version of LARecomp is too old for this server. Update the game, then try again.");
+    CHECK(js::FailureMessage(js::reason::kVersionTooNew, P("h:5").target) ==
+              "This server hasn't been updated for your version of LARecomp yet. Try another server, or switch to Stable in the launcher.");
 }
 
 }  // namespace

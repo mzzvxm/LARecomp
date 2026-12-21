@@ -12,6 +12,8 @@
 #include <string>
 #include <vector>
 
+#include "online_version.h"
+
 namespace larecomp::relay_info {
 
 struct Info {
@@ -22,6 +24,7 @@ struct Info {
     int ping_ms = -1;       // round trip of the query
     uint32_t icon_size = 0; // 0 = no icon
     uint32_t icon_crc = 0;
+    online_version::Range online_range;  // accepted version range; known=false for an old relay
 };
 
 // One query, waiting at most timeout_ms for the answer. Blocking.
@@ -30,6 +33,14 @@ Info Query(const std::string& host, uint16_t port, int timeout_ms);
 // The icon (a PNG), fetched in chunks. Empty on any failure. Blocking.
 std::vector<uint8_t> FetchIcon(const std::string& host, uint16_t port, uint32_t crc,
                                uint32_t size, int timeout_ms);
+
+// The relay's accepted online version range (types 33/34). An old relay does
+// not answer: known=false (compatible). Blocking.
+online_version::Range QueryRange(const std::string& host, uint16_t port, int timeout_ms);
+
+// The same cached per relay address (60 s), so a 3-second poll of an old relay
+// does not pay its timeout every time.
+online_version::Range CachedQueryRange(const std::string& host, uint16_t port, int timeout_ms);
 
 // mcla_online_server / mcla_online_port as the online client reads them:
 // "host" or "host:port", the port cvar otherwise. The game only: defined in
