@@ -1,6 +1,7 @@
 // Standalone GPU proof. Run with a DXIL or SPIR-V blob of rt_as_parity_cs.hlsl.
 #include <plume_render_interface.h>
 #include <plume_render_interface_builders.h>
+#include <plume_vulkan.h>
 #if defined(_WIN32)
 #include <plume_d3d12.h>
 #endif
@@ -256,12 +257,35 @@ int main(int argc, char** argv) {
     format = plume::RenderShaderFormat::DXIL;
   }
 #endif
-  auto device = render_interface ? render_interface->createDevice(argc == 4 ? argv[3] : "") : nullptr;
+  if (!render_interface) {
+    std::printf("FAIL: could not create the %s interface\n", argv[1]);
+    return 1;
+  }
+  auto device = render_interface->createDevice(argc == 4 ? argv[3] : "");
   if (probe) {
-    if (!device) std::puts("SKIPPED: no usable graphics device");
-    else if (!device->getCapabilities().rayQuery) std::puts("SKIPPED: device lacks ray queries");
-    else return 0;
-    return 77;
+    if (device) {
+      if (device->getCapabilities().rayQuery) return 0;
+      std::puts("SKIPPED: device lacks ray queries");
+      return 77;
+    }
+    if (render_interface->getDeviceNames().empty()) {
+      if (backend == "vulkan") {
+        // Plume's name list does not distinguish an enumeration error from zero devices.
+        auto& vk = static_cast<plume::VulkanInterface&>(*render_interface);
+        uint32_t count = 0;
+        const auto result = vkEnumeratePhysicalDevices(vk.instance, &count, nullptr);
+        if (result != VK_SUCCESS || count != 0) {
+          std::printf("FAIL: Vulkan enumeration returned %d with %u devices after initialization failed\n",
+                      int(result), count);
+          return 1;
+        }
+      }
+      std::printf("SKIPPED: no local %s graphics adapter found\n", argv[1]);
+      return 77;
+    }
+    std::printf("FAIL: Plume found %zu %s adapters but could not initialize a device\n",
+                render_interface->getDeviceNames().size(), argv[1]);
+    return 1;
   }
   if (!device || !device->getCapabilities().rayQuery) {
     Fail("ray query device");

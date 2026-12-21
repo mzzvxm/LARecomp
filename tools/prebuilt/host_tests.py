@@ -181,20 +181,29 @@ def test_environment(env, scratch):
 
 def reports_skip(line):
     # Ignore zero skip counts without discarding other notices on that line.
-    line = re.sub(rb"\b(?:0 (?:\w+ )?skipped|skipped:\s*0\b)", b"", line, flags=re.I)
+    line = re.sub(rb"\b(?:0 (?:\w+ ){0,2}skipped\b|skipped:\s*0\b(?!\.\d))", b"", line, flags=re.IGNORECASE)
     return re.search(rb"\b(?:skip:|skipped\b|left out\b|not run\b|not compared\b|"
-                     rb"0 checks\b|only the reference checks ran\b)", line, re.I)
+                     rb"0 checks\b|only the reference checks ran\b)", line, re.IGNORECASE)
 
 
-def ray_arguments(exe, work, env):
+def ray_probe(exe, work, env):
     backend = "d3d12" if PLATFORM == "windows" else "vulkan"
     # Probe in a separate process so the D3D12 test can enable validation
     # before creating its first device.
     isolated = test_environment(env, work / "scratch/ray-probe")
-    probe = subprocess.run([exe, backend, "--probe"], env=isolated, cwd=ROOT, timeout=60, check=False)
+    probe = subprocess.run([exe, backend, "--probe"], env=isolated, cwd=ROOT, timeout=60, check=False,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    output = (probe.stdout or b"").decode("utf-8", "replace").strip()
+    if output:
+        summary(f"rt_as_parity ({backend} probe)\n\n    " + output.replace("\n", "\n    "))
     if probe.returncode == 77:
         return None
     probe.check_returncode()
+    return backend
+
+
+def ray_arguments(backend, work, env):
+    isolated = test_environment(env, work / "scratch/ray-shader")
     shader = ROOT / "src/gpu/hlsl/rt_as_parity_cs.hlsl"
     blob = work / "rt-as.bin"
     flags = []
@@ -215,11 +224,27 @@ def ray_arguments(exe, work, env):
 
 def run_tests(tests, work, env):
     unavailable = set()
+    failures = []
+    blocked = set()
     parity = None
     if RAY_QUERY.intersection(tests):
-        parity = ray_arguments(tests["rt_as_parity"], work, env)
-        if parity is None:
-            unavailable.update(RAY_QUERY)
+        stage = "probe"
+        try:
+            backend = ray_probe(tests["rt_as_parity"], work, env)
+            if backend is None:
+                unavailable.update(RAY_QUERY)
+            else:
+                stage = "shader compile"
+                parity = ray_arguments(backend, work, env)
+        except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            failure = f"rt_as_parity ({stage})"
+            failures.append(failure)
+            print(f"::error::{failure}: {error}")
+            summary(f"{failure} failed — {error}")
+            blocked.add("rt_as_parity")
+            if stage == "probe" and "rtao_trace_device" in tests:
+                blocked.add("rtao_trace_device")
+                summary("rtao_trace_device not run because the ray-query probe failed")
     if METAL.intersection(tests):
         probe = "import Metal\nprint(MTLCreateSystemDefaultDevice() == nil ? 0 : 1)"
         if subprocess.check_output(["swift", "-e", probe], text=True).strip() == "0":
@@ -229,11 +254,10 @@ def run_tests(tests, work, env):
         excluded = sorted(group.intersection(tests))
         if excluded:
             summary(f"Requires {reason} (not run) — " + ", ".join(excluded))
-    failures = []
     skipped = []
     count = 0
     for name, exe in tests.items():
-        if name in unavailable or name in RETAIL:
+        if name in blocked or name in unavailable or name in RETAIL:
             continue
         count += 1
         scenarios = [parity] if name == "rt_as_parity" else arguments(name, work)

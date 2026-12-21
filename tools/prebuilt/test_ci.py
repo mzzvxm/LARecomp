@@ -41,15 +41,40 @@ class HostTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as folder, patch.object(host_tests, "PLATFORM", platform):
                 work = Path(folder)
                 run.return_value = subprocess.CompletedProcess([], 0)
-                self.assertEqual(host_tests.ray_arguments("test", work, {}), [backend, work / "rt-as.bin"])
+                self.assertEqual(host_tests.ray_probe("test", work, {}), backend)
+                self.assertEqual(host_tests.ray_arguments(backend, work, {}), [backend, work / "rt-as.bin"])
                 self.assertEqual(run.call_args_list[-2].args[0], ["test", backend, "--probe"])
                 self.assertEqual("-spirv" in run.call_args.args[0], backend == "vulkan")
         with tempfile.TemporaryDirectory() as folder:
             run.return_value = subprocess.CompletedProcess([], 77)
-            self.assertIsNone(host_tests.ray_arguments("test", Path(folder), {}))
+            self.assertIsNone(host_tests.ray_probe("test", Path(folder), {}))
         with tempfile.TemporaryDirectory() as folder, self.assertRaises(subprocess.CalledProcessError):
             run.return_value = subprocess.CompletedProcess(["test"], 1)
-            host_tests.ray_arguments("test", Path(folder), {})
+            host_tests.ray_probe("test", Path(folder), {})
+
+    @patch("host_tests.summary")
+    @patch("host_tests.subprocess.run")
+    def test_ray_failures_preserve_other_results(self, run, summary):
+        ok = subprocess.CompletedProcess([], 0, b"live checks skipped\n0 were skipped\n")
+        probe = subprocess.CompletedProcess([], 0)
+        bad = subprocess.CompletedProcess(["probe"], 1, b"device creation failed")
+        for stage, results in (("probe", [bad, ok]), ("shader compile", [
+                probe, subprocess.CalledProcessError(1, ["dxc"]), ok, ok])):
+            with tempfile.TemporaryDirectory() as folder:
+                summary.reset_mock()
+                run.side_effect = results
+                tests = {name: Path(name) for name in ("rt_as_parity", "rtao_trace_device", "other")}
+                with self.assertRaises(SystemExit) as exit_code:
+                    host_tests.run_tests(tests, Path(folder), {})
+                self.assertEqual(exit_code.exception.code, 1)
+                messages = "\n".join(call.args[0] for call in summary.call_args_list)
+                self.assertIn(f"Failed scenarios — rt_as_parity ({stage})", messages)
+                self.assertIn("other: live checks skipped", messages)
+                self.assertNotIn("0 were skipped", messages)
+                if stage == "probe":
+                    self.assertIn("device creation failed", messages)
+                else:
+                    self.assertIn("rtao_trace_device: live checks skipped", messages)
 
 
 class Metadata(unittest.TestCase):
