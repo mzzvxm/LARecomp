@@ -124,46 +124,6 @@ bool MoveOrphanAside(const fs::path& orphan_dir, const fs::path& path, std::stri
   return true;
 }
 
-struct OrphanChoice {
-  fs::path path;
-  int suffix = 0;
-  fs::file_time_type mtime{};
-};
-
-std::vector<OrphanChoice> OrphanCandidates(const fs::path& orphan_dir, const std::string& name) {
-  std::vector<OrphanChoice> out;
-  std::error_code ec;
-  if (!fs::is_directory(orphan_dir, ec) || ec) return out;
-  const std::string prefix = name + ".";
-  for (fs::directory_iterator it(orphan_dir, ec), end; !ec && it != end; it.increment(ec)) {
-    const std::string filename = it->path().filename().string();
-    int suffix = -1;
-    if (filename == name) {
-      suffix = 0;
-    } else if (filename.compare(0, prefix.size(), prefix) == 0) {
-      const std::string digits = filename.substr(prefix.size());
-      if (digits.empty()) continue;
-      char* end_ptr = nullptr;
-      const unsigned long parsed = std::strtoul(digits.c_str(), &end_ptr, 10);
-      if (!end_ptr || *end_ptr || parsed == 0 || parsed > 100000) continue;
-      suffix = static_cast<int>(parsed);
-    }
-    if (suffix < 0) continue;
-    std::error_code mtime_ec;
-    const fs::file_time_type mtime = fs::last_write_time(it->path(), mtime_ec);
-    if (mtime_ec) continue;
-    std::error_code file_ec;
-    if (!fs::is_regular_file(it->path(), file_ec) || file_ec) continue;
-    out.push_back(OrphanChoice{it->path(), suffix, mtime});
-  }
-  std::sort(out.begin(), out.end(), [](const OrphanChoice& a, const OrphanChoice& b) {
-    if (a.mtime != b.mtime) return a.mtime < b.mtime;
-    if (a.suffix != b.suffix) return a.suffix < b.suffix;
-    return a.path.filename().string() < b.path.filename().string();
-  });
-  return out;
-}
-
 #ifdef LARECOMP_RMR_SQLITE
 constexpr const char* kRideDbSchema =
     "CREATE TABLE IF NOT EXISTS meta ("
@@ -1080,14 +1040,24 @@ bool Store::ParseLegacy(const fs::path& source,
                         std::vector<Record>& records,
                         std::map<uint32_t, Ratings>& ratings,
                         uint32_t& next_record, uint32_t& next_file,
-                        std::string* error) const {
+                        std::string* error, bool* read_failed) const {
+  if (read_failed) *read_failed = false;
   records.clear();
   ratings.clear();
   next_record = 1;
   next_file = 1;
+#ifdef LARECOMP_SQLITE_TEST
+  if (!TestUnreadableLegacyFile().empty() &&
+      source.string() == TestUnreadableLegacyFile()) {
+    if (error) *error = "cannot read " + source.string();
+    if (read_failed) *read_failed = true;
+    return false;
+  }
+#endif
   std::vector<uint8_t> bytes;
   if (!ReadAll(source, bytes)) {
     if (error) *error = "cannot read " + source.string();
+    if (read_failed) *read_failed = true;
     return false;
   }
   Reader rd(bytes.data(), bytes.size());
@@ -1171,6 +1141,45 @@ bool Store::CheckLegacyUnchanged(std::string* error) {
 bool Store::RestoreOrphanedRecordFiles(std::string* error) {
   if (records_.empty()) return true;
   std::error_code ec;
+  struct OrphanChoice {
+    fs::path path;
+    int suffix = 0;
+    fs::file_time_type mtime{};
+  };
+  std::map<std::string, std::vector<OrphanChoice>> orphans;
+  const fs::path orphan_dir = dir_ / "files.orphan";
+  if (fs::is_directory(orphan_dir, ec) && !ec) {
+    for (fs::directory_iterator it(orphan_dir, ec), end; !ec && it != end; it.increment(ec)) {
+      std::error_code file_ec;
+      if (!it->is_regular_file(file_ec) || file_ec) continue;
+      const std::string filename = it->path().filename().string();
+      std::string base = filename;
+      int suffix = 0;
+      const auto dot = filename.rfind('.');
+      if (dot != std::string::npos && dot + 1 < filename.size()) {
+        const std::string tail = filename.substr(dot + 1);
+        char* end_ptr = nullptr;
+        const unsigned long parsed = std::strtoul(tail.c_str(), &end_ptr, 10);
+        if (end_ptr && *end_ptr == '\0' && parsed > 0 && parsed <= 100000 &&
+            tail.find_first_not_of("0123456789") == std::string::npos) {
+          base = filename.substr(0, dot);
+          suffix = static_cast<int>(parsed);
+        }
+      }
+      std::error_code mtime_ec;
+      const fs::file_time_type mtime = fs::last_write_time(it->path(), mtime_ec);
+      if (mtime_ec) continue;
+      orphans[base].push_back(OrphanChoice{it->path(), suffix, mtime});
+    }
+  }
+  for (auto& [name, choices] : orphans) {
+    (void)name;
+    std::sort(choices.begin(), choices.end(), [](const OrphanChoice& a, const OrphanChoice& b) {
+      if (a.mtime != b.mtime) return a.mtime < b.mtime;
+      if (a.suffix != b.suffix) return a.suffix < b.suffix;
+      return a.path.filename().string() < b.path.filename().string();
+    });
+  }
   for (const auto& record : records_) {
     for (uint32_t i = 0; i < record.file_count && i < kMaxFiles; ++i) {
       const std::string base = Hex32(record.file_ids[i]);
@@ -1178,10 +1187,9 @@ bool Store::RestoreOrphanedRecordFiles(std::string* error) {
         const fs::path active = dir_ / "files" / (base + ext);
         std::error_code exists_ec;
         if (fs::exists(active, exists_ec)) continue;
-        const std::vector<OrphanChoice> candidates =
-            OrphanCandidates(dir_ / "files.orphan", base + ext);
-        if (candidates.empty()) continue;
-        const fs::path orphan = candidates.back().path;
+        auto found = orphans.find(base + ext);
+        if (found == orphans.end() || found->second.empty()) continue;
+        const fs::path orphan = found->second.back().path;
         fs::create_directories(dir_ / "files", ec);
         if (ec) {
           if (error) *error = "cannot create " + (dir_ / "files").string() + ": " + ec.message();
@@ -1192,6 +1200,7 @@ bool Store::RestoreOrphanedRecordFiles(std::string* error) {
           if (error) *error = "cannot restore " + active.string() + " from files.orphan: " + ec.message();
           return false;
         }
+        found->second.pop_back();
         larecomp::online::durable_detail::SyncDirectory(active);
         std::fprintf(stderr, "Rate My Ride: restored %s from files.orphan for record %s\n",
                      active.filename().string().c_str(), Hex32(record.id).c_str());
@@ -1239,7 +1248,13 @@ bool Store::OpenSqlite(std::string* error, bool* imported) {
       bool parsed = false;
       bool used_backup = false;
       if (legacy_exists) {
-        parsed = ParseLegacy(legacy, records, ratings, next_record, next_file, &first_error);
+        bool primary_read_failed = false;
+        parsed = ParseLegacy(legacy, records, ratings, next_record, next_file,
+                             &first_error, &primary_read_failed);
+        if (!parsed && primary_read_failed) {
+          if (error) *error = first_error;
+          return false;
+        }
       }
       if (!parsed && backup_exists) {
         parsed = ParseLegacy(backup, records, ratings, next_record, next_file, &second_error);

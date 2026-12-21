@@ -670,12 +670,23 @@ bool Store::ParseLegacyFile(const fs::path& source,
                             std::map<uint32_t, View>& out,
                             std::vector<uint8_t>& bytes,
                             bool* trimmed,
-                            std::string* error) const {
+                            std::string* error,
+                            bool* read_failed) const {
+  if (read_failed) *read_failed = false;
   out.clear();
   bytes.clear();
   if (trimmed) *trimmed = false;
+#ifdef LARECOMP_SQLITE_TEST
+  if (!TestUnreadableLegacyFile().empty() &&
+      source.string() == TestUnreadableLegacyFile()) {
+    if (error) *error = "cannot read " + source.string();
+    if (read_failed) *read_failed = true;
+    return false;
+  }
+#endif
   if (!ReadAll(source, bytes)) {
     if (error) *error = "cannot read " + source.string();
+    if (read_failed) *read_failed = true;
     return false;
   }
   if (!ParseLegacyBytes(bytes, out, trimmed)) {
@@ -770,7 +781,13 @@ bool Store::OpenSqlite(std::string* error) {
       bool parsed = false;
       bool used_backup = false;
       if (legacy_exists) {
-        parsed = ParseLegacyFile(legacy, views, bytes, &trimmed, &first_error);
+        bool primary_read_failed = false;
+        parsed = ParseLegacyFile(legacy, views, bytes, &trimmed, &first_error,
+                                 &primary_read_failed);
+        if (!parsed && primary_read_failed) {
+          if (error) *error = first_error;
+          return false;
+        }
       }
       if (!parsed && backup_exists) {
         parsed = ParseLegacyFile(backup, views, bytes, &trimmed, &second_error);

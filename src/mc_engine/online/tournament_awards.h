@@ -53,6 +53,11 @@ inline bool& TestCorruptTournamentImportVerify() {
   static bool enabled = false;
   return enabled;
 }
+// Test-only: read_text reports a read failure for this exact path.
+inline std::string& TestUnreadableLegacyFile() {
+  static std::string path;
+  return path;
+}
 #endif
 
 class Awards {
