@@ -676,6 +676,27 @@ void TestBanListAndReloader() {
 
 void TestRequestFileWriter() {
   const fs::path dir = ScratchDir("spool");
+#ifdef LARECOMP_SQLITE_TEST
+  {
+    const fs::path fsync_path = dir / "fsync.txt";
+    {
+      std::ofstream out(fsync_path, std::ios::binary);
+    }
+    // Install the shared hook before any other spool workers exist.
+    std::thread::id sync_thread;
+    RequestFileWriterTestFsyncHook() = [&] {
+      sync_thread = std::this_thread::get_id();
+    };
+    {
+      RequestFileWriter fsync_writer(fsync_path);
+      Check(fsync_writer.Append("line"), "async fsync writer accepts a line");
+    }  // Destruction drains the pending sync and joins the worker.
+    RequestFileWriterTestFsyncHook() = {};
+    Check(sync_thread != std::thread::id{} && sync_thread != std::this_thread::get_id(),
+          "spool fsync runs on a worker thread rather than the request thread");
+  }
+#endif
+
   const fs::path spool = dir / "spool.txt";
   {
     std::ofstream out(spool, std::ios::binary);
@@ -742,30 +763,6 @@ void TestRequestFileWriter() {
   } else {
     Check(false, "create hard-link fixture for the spool writer test");
   }
-
-#ifdef LARECOMP_SQLITE_TEST
-  {
-    const fs::path fsync_path = dir / "fsync.txt";
-    {
-      std::ofstream out(fsync_path, std::ios::binary);
-    }
-    std::atomic<bool> hook_called{false};
-    std::atomic<bool> hook_on_other_thread{false};
-    const auto main_thread = std::this_thread::get_id();
-    RequestFileWriterTestFsyncHook() = [&] {
-      hook_called.store(true);
-      hook_on_other_thread.store(std::this_thread::get_id() != main_thread);
-    };
-    RequestFileWriter fsync_writer(fsync_path);
-    Check(fsync_writer.Append("line"), "async fsync writer accepts a line");
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    while (!hook_called.load() && std::chrono::steady_clock::now() < deadline)
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    Check(hook_called.load() && hook_on_other_thread.load(),
-          "spool fsync runs on a worker thread rather than the request thread");
-    RequestFileWriterTestFsyncHook() = {};
-  }
-#endif
 
   const fs::path missing = dir / "missing.txt";
   RequestFileWriter absent(missing);
