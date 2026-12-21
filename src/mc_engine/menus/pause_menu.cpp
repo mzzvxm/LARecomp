@@ -2259,6 +2259,24 @@ const ItemDef kIfaceHubItems[] = {
     Submenu("PM_RxSubUi",   "UI",        "RxUiMenu"),
     Submenu("PM_RxSubLang", "LANGUAGES", "RxLangMenu"),
 };
+// Like DISPLAY, keep the guest's row indices stable until the form closes.
+// Existing users can turn the old bumper layout off. New users never see it.
+const ItemDef kVinylLayerRows[] = {
+    Bool("PM_RxVinylLayers", "extra_vinyl_layers",       "EXTRA VINYL LAYERS: ", false, " (RESTART)"),
+};
+mcla_menu::MenuRowsLatch<ItemDef> g_vinyl_layer_rows;
+
+const ItemDef* VinylLayerRows(int& count) {
+    if (g_vinyl_layer_rows.Captured()) return g_vinyl_layer_rows.Rows(count);
+    count = larecomp::settings::extra_vinyl_layers.Get() ? 1 : 0;
+    return kVinylLayerRows;
+}
+
+bool VinylLayerRelayout(bool apply) {
+    const int count = larecomp::settings::extra_vinyl_layers.Get() ? 1 : 0;
+    return g_vinyl_layer_rows.Relayout(kVinylLayerRows, count, false, apply);
+}
+
 const ItemDef kExtrasHubItems[] = {
     Submenu("PM_RxSubCut", "CUTSCENES", "RxCutMenu"),
     Bool("PM_RxDetailedLogs", "detailed_logs", "DETAILED LOGS: "),
@@ -2267,7 +2285,6 @@ const ItemDef kExtrasHubItems[] = {
     // TEXTURE MODS) are on the DEBUG menu's TOOLS page (debug_menu_pages.cpp). Width: "TEXTURE MODS" 12.
     NativeOnly(Bool("PM_RxTexMods", "texture_mods", "TEXTURE MODS: ")),
 #endif
-    Bool("PM_RxVinylLayers", "extra_vinyl_layers",       "EXTRA VINYL LAYERS: ", false, " (RESTART)"),
     Bool("PM_RxBigSession",  "net_lift_big_session_limits", "NO 8P LIMITS: ", false,
          " (NEXT LOBBY)"),
     // The car is moved once per session, when it first appears at Hollywood's door (map_warp.cpp
@@ -2806,7 +2823,8 @@ const MenuDef kMenus[] = {
      kIfaceHubItems, int(sizeof(kIfaceHubItems) / sizeof(kIfaceHubItems[0]))},
     {"PM_RxTabExtras", "EXTRAS", "Extra things to watch and do.",
      "RxExtrasMenu",
-     kExtrasHubItems, int(sizeof(kExtrasHubItems) / sizeof(kExtrasHubItems[0]))},
+     kExtrasHubItems, int(sizeof(kExtrasHubItems) / sizeof(kExtrasHubItems[0])),
+     VinylLayerRows, false, VinylLayerRelayout},
     // Reached through a hub.
     // The output rows (kVideoItems), then (MenuDef::extra: they follow the PC and the settings) the vendor's latency reducer, the upscaler's rows with the denoiser row where this PC has one, and
     // frame generation's; on XENIA RENDER SCALE is the only upscaling row. The page's rows can change while the game runs.
