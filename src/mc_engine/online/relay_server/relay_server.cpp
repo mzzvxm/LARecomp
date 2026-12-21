@@ -161,60 +161,18 @@ bool g_have_last_seen_sig = false;
 ReloadSignature g_last_warned_sig;
 bool g_have_warned_sig = false;
 
-#ifdef LARECOMP_RELAY_TESTING
-void (*g_test_packet_hook)(uint8_t) = nullptr;
-void (*g_test_mods_hook)() = nullptr;
-void (*g_test_http_hook)() = nullptr;
-void (*g_test_peer_hook)() = nullptr;
-std::atomic<uint64_t> g_test_bcast_peer_visits{0};
-std::atomic<uint64_t> g_test_budget_drops[3] = {};
-std::atomic<uint64_t> g_test_index_errors{0};
-std::atomic<uint64_t> g_test_last_removed_sid{0};
-std::atomic<uint64_t> g_test_removed_count{0};
-std::atomic<int64_t> g_test_reach_entries{0};
-int64_t g_test_recompute_ms = 250;
-int64_t g_test_host_grace_ms = 15000;
-int64_t g_test_link_ttl_ms = 20000;
-int64_t g_test_lan_reach_ms = 30000;
-int64_t g_test_session_timeout_ms = 15000;
-int64_t g_test_kick_cooldown_ms = 30000;
-int64_t g_test_shadow_log_ms = 10000;
-#endif
-
-// How a LAN search on port 1001 reaches peers. all = every peer (the old
-// behaviour), shadow = route as all and count what hosts-only would miss,
-// hosts = only peers advertised as hosts.
-enum class SearchRouting { kAll = 0, kShadow = 1, kHosts = 2 };
-
-const char* SearchRoutingName(SearchRouting r) {
-  switch (r) {
-    case SearchRouting::kShadow: return "shadow";
-    case SearchRouting::kHosts: return "hosts";
-    default: return "all";
-  }
-}
-
+// Timing constants (also used to seed the test overrides below).
+constexpr int64_t kRoomRecomputeMs = 250;
 // A host that sends one heartbeat or register without is_host stays in the
 // host set for this long (the protected-rooms design uses the same grace).
 constexpr int64_t kHostGraceMs = 15000;
 // A unicast on the discovery port counts as a reply to a search only if the
 // destination peer searched within this window.
 constexpr int64_t kSearchReplyWindowMs = 2000;
-constexpr int64_t kShadowLogMs = 10000;
-// From the SDK, a LAN search is a title UDP datagram carried unchanged in a
-// kRelay broadcast to port 1001 (mcla_online.h/SendRelay). A zero or under
-// 4-byte datagram cannot be a title search query and counts separately.
-constexpr uint16_t kMinSearchInnerLen = 4;
-
-// Shadow search-routing counters, always published in /status. They only move
-// while search_routing = "shadow".
-std::atomic<uint64_t> g_search_broadcasts{0};
-std::atomic<uint64_t> g_port1001_non_search_broadcasts{0};
-std::atomic<uint64_t> g_search_replies_from_hosts{0};
-std::atomic<uint64_t> g_search_replies_from_non_hosts{0};
-std::atomic<int> g_search_routing_mode{0};
-
-
+// Replies up to this long after a search still count in the delay buckets.
+constexpr int64_t kSearchReplyDelayMaxMs = 10000;
+constexpr int64_t kKickCooldownMs = 30000;
+constexpr int64_t kShadowLogMs = 60000;
 // The LAN discovery port: broadcasts on it go to every host (the peers that
 // answer LAN searches), and a unicast to it is a host answering a finder.
 constexpr uint16_t kDiscoveryPort = 1001;
@@ -230,6 +188,54 @@ constexpr int64_t kHostReplyTtlMs = 90000;
 // room. Covers whatever the join handshake broadcasts before the first
 // unicast; the old relay got that by merging rooms on the discovery reply.
 constexpr int64_t kLanReachMs = 30000;
+
+#ifdef LARECOMP_RELAY_TESTING
+void (*g_test_packet_hook)(uint8_t) = nullptr;
+void (*g_test_mods_hook)() = nullptr;
+void (*g_test_http_hook)() = nullptr;
+void (*g_test_peer_hook)() = nullptr;
+std::atomic<uint64_t> g_test_bcast_peer_visits{0};
+std::atomic<uint64_t> g_test_budget_drops[3] = {};
+std::atomic<uint64_t> g_test_index_errors{0};
+std::atomic<uint64_t> g_test_last_removed_sid{0};
+std::atomic<uint64_t> g_test_removed_count{0};
+std::atomic<int64_t> g_test_reach_entries{0};
+std::atomic<uint64_t> g_test_recompute_count{0};
+std::atomic<int64_t> g_test_recompute_ms{kRoomRecomputeMs};
+std::atomic<int64_t> g_test_host_grace_ms{kHostGraceMs};
+std::atomic<int64_t> g_test_link_ttl_ms{kLinkTtlMs};
+std::atomic<int64_t> g_test_lan_reach_ms{kLanReachMs};
+std::atomic<int64_t> g_test_session_timeout_ms{static_cast<int64_t>(kSessionTimeoutSec) * 1000};
+std::atomic<int64_t> g_test_kick_cooldown_ms{kKickCooldownMs};
+std::atomic<int64_t> g_test_shadow_log_ms{kShadowLogMs};
+std::atomic<int64_t> g_test_now_offset_ms{0};
+#endif
+
+// How a LAN search on port 1001 reaches peers. all = every peer (the old
+// behaviour), shadow = route as all and count what hosts-only would miss,
+// hosts = only peers advertised as hosts.
+enum class SearchRouting { kAll = 0, kShadow = 1, kHosts = 2 };
+
+const char* SearchRoutingName(SearchRouting r) {
+  switch (r) {
+    case SearchRouting::kShadow: return "shadow";
+    case SearchRouting::kHosts: return "hosts";
+    default: return "all";
+  }
+}
+
+// From the SDK, a LAN search is a title UDP datagram carried unchanged in a
+// kRelay broadcast to port 1001 (mcla_online.h/SendRelay). A zero or under
+// 4-byte datagram cannot be a title search query and counts separately.
+constexpr uint16_t kMinSearchInnerLen = 4;
+
+// Shadow search-routing counters, always published in /status. They only move
+// while search_routing = "shadow".
+std::atomic<uint64_t> g_search_broadcasts{0};
+std::atomic<uint64_t> g_port1001_non_search_broadcasts{0};
+std::atomic<uint64_t> g_search_replies_from_hosts{0};
+std::atomic<uint64_t> g_search_replies_from_non_hosts{0};
+std::atomic<int> g_search_routing_mode{0};
 // Vip range. 10.0.0.1 is never handed out fresh (see VipAllocatable).
 constexpr uint32_t kVipFirst = 0x0A000002;
 constexpr uint32_t kVipLast = 0x0AFFFFFE;
@@ -266,49 +272,49 @@ enum TrafficClass { kClassAll = 0, kClassDiscovery = 1, kClassUnanswered = 2, kC
 
 int64_t RecomputeMs() {
 #ifdef LARECOMP_RELAY_TESTING
-  return g_test_recompute_ms;
+  return g_test_recompute_ms.load(std::memory_order_relaxed);
 #else
-  return 250;
+  return kRoomRecomputeMs;
 #endif
 }
 int64_t HostGraceMs() {
 #ifdef LARECOMP_RELAY_TESTING
-  return g_test_host_grace_ms;
+  return g_test_host_grace_ms.load(std::memory_order_relaxed);
 #else
   return kHostGraceMs;
 #endif
 }
 int64_t LinkTtlMs() {
 #ifdef LARECOMP_RELAY_TESTING
-  return g_test_link_ttl_ms;
+  return g_test_link_ttl_ms.load(std::memory_order_relaxed);
 #else
   return kLinkTtlMs;
 #endif
 }
 int64_t LanReachMs() {
 #ifdef LARECOMP_RELAY_TESTING
-  return g_test_lan_reach_ms;
+  return g_test_lan_reach_ms.load(std::memory_order_relaxed);
 #else
   return kLanReachMs;
 #endif
 }
 int64_t SessionTimeoutMs() {
 #ifdef LARECOMP_RELAY_TESTING
-  return g_test_session_timeout_ms;
+  return g_test_session_timeout_ms.load(std::memory_order_relaxed);
 #else
   return kSessionTimeoutSec * 1000;
 #endif
 }
 int64_t KickCooldownMs() {
 #ifdef LARECOMP_RELAY_TESTING
-  return g_test_kick_cooldown_ms;
+  return g_test_kick_cooldown_ms.load(std::memory_order_relaxed);
 #else
-  return 30000;
+  return kKickCooldownMs;
 #endif
 }
 int64_t ShadowLogMs() {
 #ifdef LARECOMP_RELAY_TESTING
-  return g_test_shadow_log_ms;
+  return g_test_shadow_log_ms.load(std::memory_order_relaxed);
 #else
   return kShadowLogMs;
 #endif
@@ -374,6 +380,7 @@ struct Peer {
   int64_t lan_reply_ms = 0; // last time it answered a LAN search (0 = never)
   int64_t host_grace_until_ms = 0;  // keep advertising host through a stray is_host=0
   int64_t last_search_ms = 0;       // last search-like port-1001 broadcast (shadow)
+  uint32_t bcast_mark = 0;          // per-broadcast duplicate-target mark
   uint64_t rx_pkts = 0, tx_pkts = 0, rx_bytes = 0, tx_bytes = 0;  // relay counters
   int rtt_ms = -1;          // last measured round trip (ms); -1 = unknown
   uint64_t ping_token = 0;  // token of the outstanding RTT probe
@@ -444,7 +451,12 @@ void SanitizeSession(SessionInfo& s) {
 
 int64_t NowMs() {
   using namespace std::chrono;
-  return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+  const int64_t base = duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+#ifdef LARECOMP_RELAY_TESTING
+  return base + g_test_now_offset_ms.load(std::memory_order_relaxed);
+#else
+  return base;
+#endif
 }
 
 void OnStopSignal(int sig) {
@@ -1367,6 +1379,10 @@ ConfigStatus LoadConfig(bool log) {
         id.search_routing = SearchRouting::kHosts;
       else
         warn("search_routing must be all, shadow or hosts; keeping the previous value");
+    } else {
+      // Unlike the other keys, an omitted switch returns to its safe default
+      // on reload so commenting out or deleting the line is a live rollback.
+      id.search_routing = SearchRouting::kAll;
     }
     if (has("max_peers_per_ip")) {
       const std::string v = get("max_peers_per_ip");
@@ -3511,6 +3527,7 @@ int main(int argc, char** argv) {
 #ifdef LARECOMP_RELAY_TESTING
     g_test_reach_entries.store(static_cast<int64_t>(lan_reach.size() + bcast_reach.size()),
                                std::memory_order_relaxed);
+    g_test_recompute_count.fetch_add(1, std::memory_order_relaxed);
 #endif
 #ifdef LARECOMP_RELAY_TESTING
     check_indices();
@@ -3711,7 +3728,7 @@ int main(int argc, char** argv) {
   bool drain_started = false;
   int64_t drain_deadline = 0;
   std::vector<Peer*> broadcast_targets;
-  std::unordered_set<Peer*> broadcast_seen;
+  uint32_t broadcast_mark = 0;
   int64_t last_shadow_log = NowMs();
   uint64_t logged_searches = 0, logged_non_search = 0, logged_host_replies = 0,
            logged_non_host_replies = 0;
@@ -4323,7 +4340,7 @@ int main(int argc, char** argv) {
                 over = kClassDiscovery;
               if (over < 0) {
                 broadcast_targets.clear();
-                broadcast_seen.clear();
+                if (++broadcast_mark == 0) ++broadcast_mark;
                 const uint32_t room = sender.room;
                 if (discovery) {
                   if (search_routing == SearchRouting::kHosts) {
@@ -4362,7 +4379,7 @@ int main(int argc, char** argv) {
                       g_test_bcast_peer_visits.fetch_add(1, std::memory_order_relaxed);
 #endif
                       if (pr == &sender) continue;
-                      broadcast_seen.insert(pr);
+                      pr->bcast_mark = broadcast_mark;
                       broadcast_targets.push_back(pr);
                     }
                   }
@@ -4374,11 +4391,12 @@ int main(int argc, char** argv) {
                     if (pit == peers.end()) return;
                     Peer* pr = &pit->second;
                     if (pr == &sender || pr->room == room) return;
+                    if (pr->bcast_mark == broadcast_mark) return;
 #ifdef LARECOMP_RELAY_TESTING
                     g_test_bcast_peer_visits.fetch_add(1, std::memory_order_relaxed);
 #endif
-                    if (broadcast_seen.insert(pr).second)
-                      broadcast_targets.push_back(pr);
+                    pr->bcast_mark = broadcast_mark;
+                    broadcast_targets.push_back(pr);
                   };
                   auto lr = lan_reach.find(sender.virtual_ip);
                   if (lr != lan_reach.end()) {
