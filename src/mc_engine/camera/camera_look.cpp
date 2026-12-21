@@ -573,6 +573,8 @@ larecomp::mouselook::PadLookTune ReadPadLookTune() {
         f.complete = t.complete();
         f.pan_left = t.pan_left ? ReadGuestFloat(t.pan_left) : 0.0f;
         f.pan_right = t.pan_right ? ReadGuestFloat(t.pan_right) : 0.0f;
+        f.limit_left = t.limit_left ? ReadGuestFloat(t.limit_left) : 0.0f;
+        f.limit_right = t.limit_right ? ReadGuestFloat(t.limit_right) : 0.0f;
         f.limit_up = t.limit_up ? ReadGuestFloat(t.limit_up) : 0.0f;
         f.limit_down = t.limit_down ? ReadGuestFloat(t.limit_down) : 0.0f;
         f.lerp = t.lerp_factor ? ReadGuestFloat(t.lerp_factor) : 0.2f;
@@ -623,8 +625,9 @@ void UpdateLookAngles() {
     const int64_t seen_ns = g_boom_seen_ns.load(std::memory_order_relaxed);
     const bool boom_path = larecomp::settings::cam_freelook_boom.Get() && seen_ns > 0 && now_ns - seen_ns < 50'000'000;
     const auto tune = ReadPadLookTune();
+    const auto look_limits = larecomp::mouselook::PadLookLimitsForRig(tune, CurrentCameraRig());
     if (boom_path) {
-        ApplyPadLookLimits(params, tune.limits);
+        ApplyPadLookLimits(params, look_limits);
         params.game_returns = true;
     } else {
         const float yaw_limit = float(larecomp::settings::cam_freelook_yaw_limit.Get());
@@ -638,7 +641,7 @@ void UpdateLookAngles() {
     larecomp::mouselook::StepLook(state, active, larecomp::mouselook::LookCountsX(dx), larecomp::mouselook::LookCountsY(dy), dt, params);
     g_yaw = state.yaw;
     g_pitch = state.pitch;
-    const auto decision = larecomp::mouselook::DecideBoomLookWrite(active, boom_path, state, params, g_pitch, tune.limits);
+    const auto decision = larecomp::mouselook::DecideBoomLookWrite(active, boom_path, state, params, g_pitch, look_limits);
     g_game_return_path.store(boom_path, std::memory_order_relaxed);
     g_look_released.store(decision.released, std::memory_order_relaxed);
     larecomp::keyboard::SetRoadMouseLookStickY(decision.stick_y);
@@ -1400,19 +1403,24 @@ void Hook_CameraBoomLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister& 
         last_rig = rig;
         table.ResetLive();
         logged_live = 0;
-        if (use && old_live)
-            MC_INFO("[cam-look] camera rig -> {}: boom 0x{:08X} handed off", rig, old_live);
+        if (diag && old_live) {
+            const auto rt = ReadPadLookTune();
+            MC_INFO("[cam-look] camera rig -> {}: boom 0x{:08X} handed off; in-place={} pan yaw L{:.3f} R{:.3f} limit yaw L{:.3f} R{:.3f}",
+                    rig, old_live, int(RigTurnsInPlace(rig)), rt.limits.yaw_limit_left, rt.limits.yaw_limit_right,
+                    rt.inplace_limits.yaw_limit_left, rt.inplace_limits.yaw_limit_right);
+        }
     }
     const float seen_yaw = ReadGuestFloat(cs + 452);
     const float seen_lift = ReadGuestFloat(cs + 460);
     uint32_t evicted_id = 0;
     larecomp::mouselook::BoomLookTrack evicted_track;
     const bool moved = table.Observe(cs, seen_yaw, seen_lift, now_ns, &evicted_id, &evicted_track);
+    table.ExpireLive(now_ns);
     if (evicted_id && evicted_track.wrote_yaw != 0.0f) {
         const float cur = ReadGuestFloat(evicted_id + 452);
         if (larecomp::mouselook::BoomLookHoldsWrite(evicted_track, cur)) WriteGuestFloat(evicted_id + 452, 0.0f);
     }
-    if (moved && table.live_id != logged_live) {
+    if (diag && moved && table.live_id != logged_live) {
         logged_live = table.live_id;
         MC_INFO("[cam-look] live boom 0x{:08X} (rig {})", table.live_id, rig);
     }
@@ -1476,6 +1484,19 @@ void Hook_CameraBoomLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister& 
         }
     }
     const auto tune = ReadPadLookTune();
+    if (diag) {
+        static float last_pan_l = -1.0f, last_pan_r = -1.0f, last_lim_l = -1.0f, last_lim_r = -1.0f;
+        if (tune.limits.yaw_limit_left != last_pan_l || tune.limits.yaw_limit_right != last_pan_r ||
+            tune.inplace_limits.yaw_limit_left != last_lim_l || tune.inplace_limits.yaw_limit_right != last_lim_r) {
+            last_pan_l = tune.limits.yaw_limit_left;
+            last_pan_r = tune.limits.yaw_limit_right;
+            last_lim_l = tune.inplace_limits.yaw_limit_left;
+            last_lim_r = tune.inplace_limits.yaw_limit_right;
+            MC_INFO("[cam-look] tune yaw pan L{:.3f} R{:.3f} limit L{:.3f} R{:.3f}",
+                    last_pan_l, last_pan_r, last_lim_l, last_lim_r);
+        }
+    }
+    const auto limits = larecomp::mouselook::PadLookLimitsForRig(tune, rig);
     if (g_game_return_path.load(std::memory_order_relaxed) && g_look_released.load(std::memory_order_relaxed)) {
         // The producer swings the live boom's cs452/lift back with its own lerp. A non-live boom still holding our raw
         // write is put back to zero once; the live boom is left alone.
@@ -1493,7 +1514,7 @@ void Hook_CameraBoomLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister& 
             const float cur_yaw = ReadGuestFloat(cs + 452);
             if (std::isfinite(cur_yaw)) g_yaw = cur_yaw;
             const float lift = ReadGuestFloat(cs + 460);
-            if (std::isfinite(lift)) g_pitch = larecomp::mouselook::PadLookPitchFromLift(lift, tune.limits);
+            if (std::isfinite(lift)) g_pitch = larecomp::mouselook::PadLookPitchFromLift(lift, limits);
         }
         return;
     }
@@ -1510,7 +1531,7 @@ void Hook_CameraBoomLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister& 
         }
         return;
     }
-    const float want_yaw = larecomp::mouselook::PadLookYaw(yaw, tune.limits);
+    const float want_yaw = larecomp::mouselook::PadLookYaw(yaw, limits);
     const float inv = std::max(0.05f, 1.0f - tune.lerp);
     if (want_yaw != 0.0f) {
         const float raw = want_yaw / inv;

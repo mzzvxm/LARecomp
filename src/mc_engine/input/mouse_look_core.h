@@ -215,10 +215,12 @@ inline void ApplyPadLookLimits(LookParams& p, const PadLookLimits& l) {
 // the 0.75 m pad lift below was measured on the driving boom with ry held at rest.
 struct PadTuneFields {
   bool complete = false;
-  float pan_left = 0.0f, pan_right = 0.0f, limit_up = 0.0f, limit_down = 0.0f, lerp = 0.2f;
+  float pan_left = 0.0f, pan_right = 0.0f, limit_left = 0.0f, limit_right = 0.0f;
+  float limit_up = 0.0f, limit_down = 0.0f, lerp = 0.2f;
 };
 struct PadLookTune {
-  PadLookLimits limits;
+  PadLookLimits limits;          // orbiting rigs: LookaroundPanLeft/Right
+  PadLookLimits inplace_limits;  // mounted rigs: LookaroundLimitLeft/Right
   float lerp = 0.2f;
 };
 inline PadLookTune ResolveNewestPadTune(const PadTuneFields* tunes, int count) {
@@ -227,10 +229,24 @@ inline PadLookTune ResolveNewestPadTune(const PadTuneFields* tunes, int count) {
     PadLookTune out;
     out.limits = ResolvePadLookLimits(true, tunes[i].pan_left, tunes[i].pan_right, tunes[i].limit_up,
                                       tunes[i].limit_down);
+    out.inplace_limits = out.limits;
+    if (ValidLookLimit(tunes[i].limit_left)) out.inplace_limits.yaw_limit_left = tunes[i].limit_left;
+    if (ValidLookLimit(tunes[i].limit_right)) out.inplace_limits.yaw_limit_right = tunes[i].limit_right;
     if (std::isfinite(tunes[i].lerp) && tunes[i].lerp >= 0.0f && tunes[i].lerp < 0.95f) out.lerp = tunes[i].lerp;
     return out;
   }
   return {};
+}
+// The camera's own pad limits: orbiting rigs 2-4 pan with LookaroundPanLeft/Right; rig 1 (cockpit) turns in place within
+// LookaroundLimitLeft/Right; rig 0 (bumper) caps its head turn at 45 degrees.
+constexpr float kBumperYawLimit = 0.785398163f;
+inline PadLookLimits PadLookLimitsForRig(const PadLookTune& tune, int32_t rig) {
+  if (rig == 0) {
+    PadLookLimits out = tune.inplace_limits;
+    out.yaw_limit_left = out.yaw_limit_right = kBumperYawLimit;
+    return out;
+  }
+  return rig == 1 ? tune.inplace_limits : tune.limits;
 }
 inline float PadLookYaw(float yaw, const PadLookLimits& l) {
   return std::clamp(yaw, -l.yaw_limit_right, l.yaw_limit_left);
@@ -429,6 +445,14 @@ struct BoomLookTable {
   }
 
   void ResetLive() { live_id = 0; }
+  // A live boom that stops being hooked (car change, respawn at a new address) must not block the next one.
+  bool ExpireLive(int64_t now, int64_t max_age_ns = 250'000'000) {
+    if (!live_id) return false;
+    const BoomLookEntry* e = Find(live_id);
+    if (e && now - e->last_seen <= max_age_ns) return false;
+    live_id = 0;
+    return true;
+  }
   bool IsLive(uint32_t id) const { return live_id != 0 && live_id == id; }
   bool ShouldDrive(uint32_t id) const { return live_id == 0 || live_id == id; }
   int Size() const {
