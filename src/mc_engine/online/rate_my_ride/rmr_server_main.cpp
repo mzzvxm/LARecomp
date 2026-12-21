@@ -47,10 +47,12 @@
 // owner=<hex>; key-hex with owner=<hex> (the pinned token key hex is in the
 // reply and the admin audit log, never the service log). The key defaults to
 // <dir>/rmr_admin.key and can be moved with --admin-key-file; admin actions
-// append to <dir>/rmr_admin_audit.log or --admin-audit-log. Owner bans hide
-// that owner's rides like ride bans. Leaderboard writes use the separate
-// leaderboard_write limiter class (5/s, burst 256); --rate-<class>-per-sec 0
-// disables a class.
+// append to <dir>/rmr_admin_audit.log or --admin-audit-log (each line starts
+// with a UTC timestamp). Admin actions are refused with 500 when the audit
+// path cannot be prepared, or report "action applied, audit write failed"
+// with 500 if the append fails after the change. Owner bans hide that owner's
+// rides like ride bans. Leaderboard writes use the separate leaderboard_write
+// limiter class (5/s, burst 256); --rate-<class>-per-sec 0 disables a class.
 //
 
 #include <atomic>
@@ -304,7 +306,7 @@ std::string UtcTimestamp() {
   return stamp;
 }
 
-bool EnsureAdminAuditWritable(const std::filesystem::path& path) {
+bool PrepareAdminAuditDirectory(const std::filesystem::path& path) {
   if (path.empty()) return true;
   std::error_code ec;
   const std::filesystem::path parent = path.parent_path();
@@ -312,18 +314,19 @@ bool EnsureAdminAuditWritable(const std::filesystem::path& path) {
     std::filesystem::create_directories(parent, ec);
     if (ec || !std::filesystem::is_directory(parent, ec) || ec) return false;
   }
+  return true;
+}
+
+bool EnsureAdminAuditWritable(const std::filesystem::path& path) {
+  if (!PrepareAdminAuditDirectory(path)) return false;
+  if (path.empty()) return true;
   std::ofstream out(path, std::ios::binary | std::ios::app);
   return static_cast<bool>(out);
 }
 
 bool AppendAdminAudit(const std::filesystem::path& path, const std::string& line) {
   if (path.empty()) return true;
-  std::error_code ec;
-  const std::filesystem::path parent = path.parent_path();
-  if (!parent.empty()) {
-    std::filesystem::create_directories(parent, ec);
-    if (ec || !std::filesystem::is_directory(parent, ec) || ec) return false;
-  }
+  if (!PrepareAdminAuditDirectory(path)) return false;
   std::ofstream out(path, std::ios::binary | std::ios::app);
   if (!out) return false;
   out << UtcTimestamp() << " " << line << "\n";
@@ -345,7 +348,7 @@ std::filesystem::path ExeDir(const char* argv0) {
 void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& resp,
                    rmr::Store& store, lb::Store& boards, bool log_full_addresses,
                    int64_t started, const std::string& admin_key, AbuseRuntime& abuse,
-                   const std::filesystem::path& admin_audit_log = {}) {
+                   const std::filesystem::path& admin_audit_log) {
   std::string path = req.path;
   std::string query;
   if (const size_t q = path.find('?'); q != std::string::npos) {
@@ -374,7 +377,7 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
       return;
     }
     const std::string action = QueryParam(query, "action");
-    if (!EnsureAdminAuditWritable(admin_audit_log)) {
+    if (!PrepareAdminAuditDirectory(admin_audit_log)) {
       const std::string error = "admin audit log is not writable";
       Log("admin " + action + " refused: " + error);
       resp.status = 500;
@@ -437,15 +440,22 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
     const bool audit_ok = AppendAdminAudit(
         admin_audit_log, "admin " + action + " " + (ok ? "ok" : "refused") + ": " + detail);
     if (!audit_ok) {
+      const bool applied = ok && action != "key-hex";
       key_hex.clear();
       ok = false;
-      detail = "admin audit log write failed";
       status = 500;
-      Log("admin audit log write failed: " + admin_audit_log.string());
+      detail = applied ? "action applied, audit write failed" : "admin audit log write failed";
+      if (applied) {
+        Log("admin " + action + " applied, audit write failed: " + admin_audit_log.string());
+      } else {
+        Log("admin " + action + " failed: admin audit log write failed: " +
+            admin_audit_log.string());
+      }
+    } else {
+      const std::string service_detail =
+          action == "key-hex" && ok ? "owner pin " + audit_owner : detail;
+      Log("admin " + action + " " + (ok ? "ok" : "refused") + ": " + service_detail);
     }
-    const std::string service_detail =
-        action == "key-hex" && ok ? "owner pin " + audit_owner : detail;
-    Log("admin " + action + " " + (ok ? "ok" : "refused") + ": " + service_detail);
     resp.status = status;
     resp.content_type = "application/json";
     std::string json;
@@ -919,6 +929,11 @@ int main(int argc, char** argv) {
       });
   if (admin_key_path.empty()) admin_key_path = data / "rmr_admin.key";
   if (admin_audit_log.empty()) admin_audit_log = data / "rmr_admin_audit.log";
+  if (!EnsureAdminAuditWritable(admin_audit_log)) {
+    std::fprintf(stderr, "cannot create or open the admin audit log in %s\n",
+                 admin_audit_log.string().c_str());
+    return 2;
+  }
   std::string admin_key;
   if (!larecomp::online::LoadOrCreateAdminKey(admin_key_path, admin_key)) {
     std::fprintf(stderr, "cannot securely load or create the admin key in %s\n",

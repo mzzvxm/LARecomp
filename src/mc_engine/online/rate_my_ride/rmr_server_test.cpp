@@ -649,12 +649,12 @@ int main() {
     fake_req.peer = "203.0.113.5:5555";
     rmr::net::HttpResponse fake_res;
     HandleRmrHttp(fake_req, fake_res, fake_store, fake_boards, false, 4321,
-                  "test-admin-key", fake_abuse);
+                  "test-admin-key", fake_abuse, {});
     Check(fake_res.status == 404, "/status refuses a non-loopback peer with 404");
     fake_req.peer = "127.0.0.1:5555";
     fake_res = rmr::net::HttpResponse{};
     HandleRmrHttp(fake_req, fake_res, fake_store, fake_boards, false, 4321,
-                  "test-admin-key", fake_abuse);
+                  "test-admin-key", fake_abuse, {});
     const std::string fake_body(fake_res.body.begin(), fake_res.body.end());
     Check(fake_res.status == 200 && fake_body.find("\"started\":4321") != std::string::npos &&
               fake_body.find("\"rides\":0") != std::string::npos &&
@@ -685,34 +685,34 @@ int main() {
     admin_req.peer = "203.0.113.5:5555";
     rmr::net::HttpResponse admin_res;
     HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
-                  "test-admin-key", fake_abuse);
+                  "test-admin-key", fake_abuse, {});
     Check(admin_res.status == 404 && fake_store.record_count() == 1,
           "the admin endpoint refuses non-loopback peers");
     admin_req.peer = "127.0.0.1:5555";
     admin_req.headers = {{"X-Admin-Key", "wrong"}};
     admin_res = rmr::net::HttpResponse{};
     HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
-                  "test-admin-key", fake_abuse);
+                  "test-admin-key", fake_abuse, {});
     Check(admin_res.status == 403 && fake_store.record_count() == 1,
           "the admin endpoint requires the key");
     admin_req.headers.clear();
     admin_req.path = "/admin/v1?key=test-admin-key&action=delete-ride&id=52000001";
     admin_res = rmr::net::HttpResponse{};
     HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
-                  "test-admin-key", fake_abuse);
+                  "test-admin-key", fake_abuse, {});
     Check(admin_res.status == 403 && fake_store.record_count() == 1,
           "a query-string admin key is refused");
     admin_req.path = "/admin/v1?action=delete-ride&id=52000001";
     admin_req.headers = {{"X-Admin-Key", "test-admin-key"}};
     admin_res = rmr::net::HttpResponse{};
     HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
-                  "test-admin-key", fake_abuse);
+                  "test-admin-key", fake_abuse, {});
     Check(admin_res.status == 200 && fake_store.record_count() == 0,
           "the admin endpoint deletes a ride over loopback");
     admin_req.path = "/admin/v1?action=restore-ride&id=52000001";
     admin_res = rmr::net::HttpResponse{};
     HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
-                  "test-admin-key", fake_abuse);
+                  "test-admin-key", fake_abuse, {});
     Check(admin_res.status == 200 && fake_store.record_count() == 1,
           "the admin endpoint restores a ride over loopback");
     const uint64_t admin_owner = rmr::OwnerKeyFromToken(admin_row.token);
@@ -723,14 +723,14 @@ int main() {
                      owner_hex;
     admin_res = rmr::net::HttpResponse{};
     HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
-                  "test-admin-key", fake_abuse);
+                  "test-admin-key", fake_abuse, {});
     Check(admin_res.status == 200 && fake_boards.usage().rows == 0,
           "the admin endpoint deletes a leaderboard row over loopback");
     admin_req.path = std::string("/admin/v1?action=restore-row&view=5&owner=") +
                      owner_hex;
     admin_res = rmr::net::HttpResponse{};
     HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
-                  "test-admin-key", fake_abuse);
+                  "test-admin-key", fake_abuse, {});
     Check(admin_res.status == 200 && fake_boards.usage().rows == 1,
           "the admin endpoint restores a leaderboard row over loopback");
     const fs::path fake_audit = root / "audit-missing-parent" / "nested" / "audit.log";
@@ -766,11 +766,48 @@ int main() {
     admin_req.path = std::string("/admin/v1?action=clear-pin&owner=") + owner_hex;
     admin_res = rmr::net::HttpResponse{};
     HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
-                  "test-admin-key", fake_abuse);
+                  "test-admin-key", fake_abuse, blocked_audit_parent / "audit.log");
+    const std::string refused_clear_body(admin_res.body.begin(), admin_res.body.end());
+    std::string refused_pin_key;
+    std::string refused_pin_log;
+    Check(admin_res.status == 500 &&
+              refused_clear_body.find("audit") != std::string::npos &&
+              fake_store.AdminPinKeyHex(admin_owner, &refused_pin_key, &refused_pin_log) &&
+              refused_pin_key == expected_key,
+          "an unwritable audit path refuses a mutating admin action before changing the pin");
+    const fs::path audit_directory = root / "audit-directory-target";
+    fs::create_directories(audit_directory);
+    admin_req.path = std::string("/admin/v1?action=key-hex&owner=") + owner_hex;
+    admin_res = rmr::net::HttpResponse{};
+    HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key", fake_abuse, audit_directory);
+    const std::string directory_key_body(admin_res.body.begin(), admin_res.body.end());
+    Check(admin_res.status == 500 &&
+              directory_key_body.find("\"key\"") == std::string::npos &&
+              directory_key_body.find("audit") != std::string::npos,
+          "a later audit write failure does not return the key hex");
+    admin_req.path = std::string("/admin/v1?action=clear-pin&owner=") + owner_hex;
+    admin_res = rmr::net::HttpResponse{};
+    HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key", fake_abuse, {});
     const std::string cleared_body(admin_res.body.begin(), admin_res.body.end());
     Check(admin_res.status == 200 &&
               cleared_body.find("cleared owner pin") != std::string::npos,
           "the admin endpoint clears one owner pin over loopback");
+    admin_req.path = "/admin/v1?action=delete-ride&id=52000001";
+    admin_res = rmr::net::HttpResponse{};
+    std::string applied_log;
+    {
+      TestLogCapture capture(root / "admin-audit-applied.log");
+      HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
+                    "test-admin-key", fake_abuse, audit_directory);
+      applied_log = capture.Finish();
+    }
+    const std::string applied_body(admin_res.body.begin(), admin_res.body.end());
+    Check(admin_res.status == 500 && fake_store.record_count() == 0 &&
+              applied_body.find("action applied, audit write failed") != std::string::npos &&
+              applied_log.find("applied, audit write failed") != std::string::npos,
+          "a mutating admin action applied before a failed audit append says so in reply and log");
   }
   {
     namespace ab = larecomp::online::abuse;
@@ -828,7 +865,7 @@ int main() {
       q.peer = peer;
       q.body = rmr::EncodeRequest(req);
       rmr::net::HttpResponse res;
-      HandleRmrHttp(q, res, s, b, false, 4321, "", rt);
+      HandleRmrHttp(q, res, s, b, false, 4321, "", rt, {});
       rmr::Response out;
       if (!rmr::DecodeResponse(std::vector<uint8_t>(res.body.begin(), res.body.end()), out))
         out.err = 999;
@@ -849,7 +886,7 @@ int main() {
       q.peer = peer;
       q.body = lb::EncodeRequest(req);
       rmr::net::HttpResponse res;
-      HandleRmrHttp(q, res, s, b, false, 4321, "", rt);
+      HandleRmrHttp(q, res, s, b, false, 4321, "", rt, {});
       lb::Response out;
       if (!lb::DecodeResponse(std::vector<uint8_t>(res.body.begin(), res.body.end()), out))
         out.err = 999;
@@ -888,7 +925,7 @@ int main() {
     status_req.path = "/status";
     status_req.peer = "127.0.0.1:5555";
     rmr::net::HttpResponse status_res;
-    HandleRmrHttp(status_req, status_res, ab_store, ab_boards, false, 4321, "key", abuse);
+    HandleRmrHttp(status_req, status_res, ab_store, ab_boards, false, 4321, "key", abuse, {});
     const std::string status_text(status_res.body.begin(), status_res.body.end());
     Check(status_text.find("\"abuse\":{\"limiter\":") != std::string::npos &&
               status_text.find("\"allowed\":{") != std::string::npos &&
@@ -906,7 +943,7 @@ int main() {
       q.peer = "192.0.2.10:5555";
       q.body = rmr::EncodeRequest(request);
       rmr::net::HttpResponse res;
-      HandleRmrHttp(q, res, ab_store, ab_boards, false, 4321, "", abuse);
+      HandleRmrHttp(q, res, ab_store, ab_boards, false, 4321, "", abuse, {});
       rmr::Response out;
       if (!rmr::DecodeResponse(std::vector<uint8_t>(res.body.begin(), res.body.end()), out))
         out.err = 999;
@@ -969,12 +1006,12 @@ int main() {
     get_ban.path = rmr::kHttpPath;
     get_ban.peer = "203.0.113.50:5555";
     rmr::net::HttpResponse get_ban_res;
-    HandleRmrHttp(get_ban, get_ban_res, ab_store, ab_boards, false, 4321, "", abuse);
+    HandleRmrHttp(get_ban, get_ban_res, ab_store, ab_boards, false, 4321, "", abuse, {});
     Check(get_ban_res.status == 403, "GET RMR status is forbidden from a banned address");
     get_ban.path = lb::kHttpPath;
     get_ban.peer = "198.51.100.7:5555";
     get_ban_res = rmr::net::HttpResponse{};
-    HandleRmrHttp(get_ban, get_ban_res, ab_store, ab_boards, false, 4321, "", abuse);
+    HandleRmrHttp(get_ban, get_ban_res, ab_store, ab_boards, false, 4321, "", abuse, {});
     Check(get_ban_res.status == 403, "GET leaderboard status is forbidden from a banned /24");
     const auto lb_banned_ip = call_lb(ab_store, ab_boards, abuse, "203.0.113.50:5555",
                                       normal_tok, lb::Op::kWrite);
@@ -1035,7 +1072,7 @@ int main() {
         q.peer = "192.0.2.21:5555";
         q.body = rmr::EncodeRequest(r);
         rmr::net::HttpResponse res;
-        HandleRmrHttp(q, res, rate_store, rate_boards, false, 4321, "", sep_abuse);
+        HandleRmrHttp(q, res, rate_store, rate_boards, false, 4321, "", sep_abuse, {});
         rmr::Response out;
         if (!rmr::DecodeResponse(std::vector<uint8_t>(res.body.begin(), res.body.end()), out))
           out.err = 999;
@@ -1131,14 +1168,14 @@ int main() {
       q.peer = "198.51.100.20:5555";
       q.body = lb::EncodeRequest(request);
       rmr::net::HttpResponse res;
-      HandleRmrHttp(q, res, burst_store, burst_boards, false, 4321, "", burst_abuse);
+      HandleRmrHttp(q, res, burst_store, burst_boards, false, 4321, "", burst_abuse, {});
       lb::Response out;
       if (!lb::DecodeResponse(std::vector<uint8_t>(res.body.begin(), res.body.end()), out))
         out.err = 999;
       return std::make_pair(res.status, out);
     };
     int burst_ok = 0;
-    for (int round = 0; round < 4; ++round) {
+    for (int session = 0; session < 4; ++session) {
       for (uint32_t view = 1; view <= 64; ++view) {
         const auto reply = call_lb_write(view);
         if (reply.first == 200 && reply.second.err == lb::kOk) ++burst_ok;
@@ -2076,6 +2113,25 @@ int main() {
   }
 #endif
 
+  {
+    const fs::path startup_dir = root / "rmr-audit-startup";
+    fs::create_directories(startup_dir / "data");
+    const fs::path blocked_parent = startup_dir / "blocked-parent";
+    {
+      std::ofstream blocked_out(blocked_parent, std::ios::binary);
+      blocked_out << "not a folder";
+    }
+    std::string exe = "larecomp_rmr_server";
+    std::string data_flag = "--data-dir";
+    std::string data_text = (startup_dir / "data").string();
+    std::string audit_flag = "--admin-audit-log";
+    std::string audit_text = (blocked_parent / "audit.log").string();
+    char* args[] = {exe.data(), data_flag.data(), data_text.data(), audit_flag.data(),
+                    audit_text.data()};
+    const int code = larecomp_rmr_program_main(5, args);
+    Check(code == 2,
+          "Rate My Ride exits 2 when the admin audit log cannot be opened at startup");
+  }
   fs::remove_all(root);
   state->finished = true;
   std::printf("Rate My Ride server: %d check(s), %d failure(s)\n", g_checks, g_failures);
