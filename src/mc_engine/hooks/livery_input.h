@@ -149,8 +149,46 @@ struct LayerResidual {
     void Reset() { valid = false; }
 };
 
+// Saturation and brightness accumulators share a picker session. ResetAll clears both on picker
+// entry, a button/control change or a key change. A channel that misses a UI update starts fresh
+// at the next one; a diagonal hold (both channels in the same update) keeps both fractions.
+struct PickerClock {
+    StepAccumulator saturation;
+    StepAccumulator brightness;
+    uint32_t saturation_frame = 0;
+    uint32_t brightness_frame = 0;
+    uint32_t frame = 0;
+
+    void ResetAll() {
+        saturation.Reset();
+        brightness.Reset();
+        saturation_frame = brightness_frame = 0;
+    }
+
+    void BeginFrame(uint32_t current) {
+        frame = current;
+        if (saturation_frame != 0 && saturation_frame + 1 < current) {
+            saturation.Reset();
+            saturation_frame = 0;
+        }
+        if (brightness_frame != 0 && brightness_frame + 1 < current) {
+            brightness.Reset();
+            brightness_frame = 0;
+        }
+    }
+
+    int Steps(bool saturation_channel, float dt_s, int dir) {
+        if (frame == 0) return 0;
+        StepAccumulator& own = saturation_channel ? saturation : brightness;
+        uint32_t& own_frame = saturation_channel ? saturation_frame : brightness_frame;
+        own_frame = frame;
+        return own.Steps(dt_s, dir);
+    }
+};
+
 // Game-side entry points (livery_input.cpp); the host test only checks the rule above.
 void ResetPickerSteps();
+void BeginUiFrame();
 int ScalePickerStep(bool saturation, uint32_t caller, uint32_t garage, uint32_t slot, int delta,
                     bool* continuous);
 
