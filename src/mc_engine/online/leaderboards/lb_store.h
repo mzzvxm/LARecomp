@@ -96,9 +96,12 @@ class Store {
   using OwnerTokenCheck =
       std::function<bool(uint64_t owner, const rmr::Token& token, bool legacy_row,
                          std::string* log_line)>;
-  // Server hook: verifies the token against the shared owner pin before a
-  // leaderboard row is written, and logs/pins on first use.
+  using OwnerTokenPin = OwnerTokenCheck;
+  // Server hooks: check verifies a token against the shared owner pin read-only
+  // after validation and caps, before the leaderboard mutex is taken; pin
+  // commits a first-use pin only after the row is saved, outside that mutex.
   void AttachOwnerTokenCheck(OwnerTokenCheck check);
+  void AttachOwnerTokenPin(OwnerTokenPin pin);
 
   std::string Summary();
   bool SaveNow();
@@ -142,8 +145,12 @@ class Store {
                                      std::string& log);
   void CheckQuotaAlertLocked(std::string* log);
 
+  Response PrepareWriteLocked(const Request& req, uint64_t owner, const std::string& address,
+                              std::string& log, Entry* entry, bool* had_entry,
+                              bool* had_view, int64_t* day, uint64_t* new_bytes,
+                              int64_t now);
   Response Write(const Request& req, uint64_t owner, std::string& log,
-                 const std::string& address);
+                 const std::string& address, bool* had_entry_out = nullptr);
   bool Save();
   bool Load(std::string* error);
 #ifdef LARECOMP_RMR_SQLITE
@@ -180,8 +187,9 @@ class Store {
 
   std::filesystem::path dir_;
   // Lock order: lb::Store::mutex_ must never call into rmr::Store while held.
-  // The owner-token check runs in Handle() before this mutex is taken; rmr's
-  // tournament calls may take lb::Store::mutex_ while holding rmr::Store::mutex_.
+  // The owner-token check and post-save pin run in Handle() outside this mutex;
+  // rmr's tournament calls may take lb::Store::mutex_ while holding
+  // rmr::Store::mutex_.
   std::mutex mutex_;
   std::map<uint32_t, View> views_;
   uint64_t total_bytes_ = 0;
@@ -190,6 +198,7 @@ class Store {
   bool quota_alert_latched_ = false;
   int64_t last_prune_day_ = -1;
   OwnerTokenCheck owner_token_check_;
+  OwnerTokenPin owner_token_pin_;
   std::string save_error_;
 };
 
