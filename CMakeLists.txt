@@ -228,6 +228,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/vinyl.cpp
     src/mc_engine/hooks/vinyl_shapes.cpp
     src/mc_engine/hooks/vinyl_batch.cpp
+    src/mc_engine/hooks/vinyl_prefetch_policy.cpp
     src/mc_engine/hooks/pump_wake.cpp
     src/mc_engine/hooks/photo_mode.cpp
     src/mc_engine/hooks/readback_window.cpp
@@ -592,10 +593,9 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
         target_compile_options(larecomp_texture_endian_test PRIVATE -msse4.1)
     endif()
 endif()
-# The vinyl shape-prefetch gate (src/mc_engine/hooks/vinyl_prefetch_policy.h):
 #   cmake --build <build dir> --target larecomp_vinyl_prefetch_gate_test, then run it (exit 0 = passed).
 add_executable(larecomp_vinyl_prefetch_gate_test EXCLUDE_FROM_ALL
-    src/mc_engine/hooks/vinyl_prefetch_gate_test.cpp)
+    src/mc_engine/hooks/vinyl_prefetch_gate_test.cpp src/mc_engine/hooks/vinyl_prefetch_policy.cpp)
 target_include_directories(larecomp_vinyl_prefetch_gate_test PRIVATE src/mc_engine/hooks)
 target_compile_features(larecomp_vinyl_prefetch_gate_test PRIVATE cxx_std_20)
 if(APPLE)
