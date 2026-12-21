@@ -19,6 +19,7 @@ find_package(Threads QUIET)
 set(LARECOMP_ONLINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../src/mc_engine/online")
 set(LARECOMP_MONOCYPHER "${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/monocypher/monocypher.c")
 set(LARECOMP_SQLITE "${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/sqlite/sqlite3.c")
+set(LARECOMP_ABUSE_CORE "${LARECOMP_ONLINE_DIR}/server_abuse/server_abuse.cpp")
 # SQLite is vendored as C and linked only into the server programs and their
 # tests. See the root CMakeLists.txt comment for the compile options.
 add_library(larecomp_sqlite3 OBJECT "${LARECOMP_SQLITE}")
@@ -61,6 +62,7 @@ endfunction()
 # The three servers.
 larecomp_servers_target(larecomp_relay_server
     "${LARECOMP_ONLINE_DIR}/relay_server/relay_server.cpp"
+    "${LARECOMP_ABUSE_CORE}"
     "${LARECOMP_MONOCYPHER}"
 )
 larecomp_servers_target(larecomp_master_server
@@ -68,6 +70,7 @@ larecomp_servers_target(larecomp_master_server
     "${LARECOMP_ONLINE_DIR}/master_server/identity_registry.cpp"
     "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_net.cpp"
     "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_protocol.cpp"
+    "${LARECOMP_ABUSE_CORE}"
     "${LARECOMP_MONOCYPHER}"
 )
 larecomp_servers_target(larecomp_master_server_test
@@ -86,6 +89,7 @@ larecomp_servers_target(larecomp_rmr_server
     "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_net.cpp"
     "${LARECOMP_ONLINE_DIR}/leaderboards/lb_protocol.cpp"
     "${LARECOMP_ONLINE_DIR}/leaderboards/lb_store.cpp"
+    "${LARECOMP_ABUSE_CORE}"
     "${LARECOMP_MONOCYPHER}"
 )
 larecomp_servers_target(larecomp_rmr_server_test
@@ -184,6 +188,10 @@ larecomp_servers_target(larecomp_server_abuse_store_test
     "${LARECOMP_ONLINE_DIR}/tournament_awards.cpp"
     "${LARECOMP_MONOCYPHER}"
 )
+larecomp_servers_target(larecomp_server_abuse_core_test
+    "${LARECOMP_ONLINE_DIR}/server_abuse/server_abuse_core_test.cpp"
+    "${LARECOMP_ONLINE_DIR}/server_abuse/server_abuse.cpp"
+)
 larecomp_servers_target(larecomp_tournament_awards_test
     "${LARECOMP_ONLINE_DIR}/tournament_awards_test.cpp"
     "${LARECOMP_ONLINE_DIR}/tournament_schedule.cpp"
@@ -264,6 +272,7 @@ foreach(test_target
     larecomp_rmr_store_local_test
     larecomp_server_store_durability_test
     larecomp_server_abuse_store_test
+    larecomp_server_abuse_core_test
     larecomp_sqlite_store_test
     larecomp_tournament_awards_test)
   add_test(NAME ${test_target} COMMAND ${test_target})
