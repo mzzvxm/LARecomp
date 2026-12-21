@@ -1,36 +1,62 @@
 #include "vinyl_prefetch_policy.h"
-
+#include <chrono>
 #include <cstdio>
-
-using mc::vinyl_prefetch::Gate;
-
+using mc::vinyl_prefetch::Decision;
+using mc::vinyl_prefetch::Run;
+using Clock = std::chrono::steady_clock;
+static int checks = 0;
 static int failures = 0;
-
 static void Check(bool ok, const char* what) {
+    ++checks;
     if (!ok) {
         std::fprintf(stderr, "FAIL: %s\n", what);
         ++failures;
     }
 }
-
 int main() {
-    Gate gate;
-    Check(gate.Want(false, false, 16) == 16, "a clean frame asks for the full prefetch");
-    Check(gate.Want(false, false, 0) == 0, "a zero budget asks for nothing");
-    Check(!gate.GaveUp(), "a clean frame does not give up");
-
-    // A streamer allocation failure is a per-frame flag: pause, then resume.
-    Check(gate.Want(false, true, 16) == 0, "an allocation failure pauses prefetch");
-    Check(!gate.GaveUp(), "an allocation failure is not a permanent give-up");
-    Check(gate.Want(false, false, 16) == 16, "prefetch resumes on the next clean frame");
-
-    // A real progress stall still ends prefetch for this regeneration.
-    Check(gate.Want(true, false, 16) == 0, "a stall stops prefetch");
-    Check(gate.GaveUp(), "a stall is remembered");
-    Check(gate.Want(false, false, 16) == 0, "a stalled regen stays at the game pace");
-    gate.Reset();
-    Check(gate.Want(false, false, 16) == 16, "a new regeneration starts clean");
-
-    if (failures == 0) std::printf("vinyl_prefetch_gate_test: 10 checks, 0 failed\n");
+    const auto t0 = Clock::time_point{} + std::chrono::seconds(10);
+    Run run;
+    Decision d = run.Step(100, t0, false, true, 16);
+    Check(d.want == 16 && !d.paused && !d.gave_up && !d.keep_held,
+          "a flag at the first sync of a regen is stale and prefetch still runs");
+    d = run.Step(100, t0 + std::chrono::milliseconds(1), true, true, 16);
+    Check(d.want == 16 && !d.paused, "a flag still set before any clean sync stays stale");
+    d = run.Step(100, t0 + std::chrono::milliseconds(2), true, false, 16);
+    Check(d.want == 16 && !d.paused, "the first clean sync arms allocation failures");
+    d = run.Step(100, t0 + std::chrono::milliseconds(3), true, true, 16);
+    Check(d.want == 0 && d.paused && d.keep_held && !d.gave_up,
+          "after arming, an allocation failure pauses and keeps held shapes");
+    d = run.Step(100, t0 + std::chrono::milliseconds(4), true, false, 16);
+    Check(d.want == 16 && !d.paused && !d.gave_up && !d.keep_held,
+          "prefetch resumes on the next clean frame without a give-up");
+    d = run.Step(100, t0 + std::chrono::milliseconds(5), true, false, 0);
+    Check(d.want == 0 && !d.paused && !d.gave_up, "a zero budget asks for nothing");
+    d = run.Step(100, t0 + std::chrono::milliseconds(6), true, false, 16);
+    Check(d.want == 16, "a positive budget returns after zero");
+    Run stalled;
+    d = stalled.Step(200, t0, true, false, 16);
+    Check(d.want == 16 && !d.gave_up, "a new regen starts prefetching");
+    d = stalled.Step(200, t0 + std::chrono::milliseconds(2900), true, false, 16);
+    Check(d.want == 16 && !d.gave_up, "a short pause is not a stall");
+    d = stalled.Step(200, t0 + std::chrono::milliseconds(3100), true, false, 16);
+    Check(d.want == 0 && d.gave_up && !d.paused && !d.keep_held,
+          "a stall over 3 s ends prefetch for this regen");
+    d = stalled.Step(201, t0 + std::chrono::milliseconds(3200), true, false, 16);
+    Check(d.want == 0 && d.gave_up, "progress after a give-up does not restart it");
+    stalled.Reset();
+    d = stalled.Step(201, t0 + std::chrono::milliseconds(3300), true, false, 16);
+    Check(d.want == 16 && !d.gave_up, "a new regen clears the give-up");
+    Run moving;
+    moving.Step(300, t0, true, false, 16);
+    d = moving.Step(301, t0 + std::chrono::milliseconds(2000), true, false, 16);
+    d = moving.Step(301, t0 + std::chrono::milliseconds(3500), true, false, 16);
+    Check(d.want == 16 && !d.gave_up, "a layer advance restarts the stall timer");
+    d = moving.Step(301, t0 + std::chrono::milliseconds(5100), true, false, 16);
+    Check(d.want == 0 && d.gave_up, "the stall timer counts from the last advance");
+    if (failures == 0) {
+        std::printf("vinyl_prefetch_gate_test: %d checks, 0 failed\n", checks);
+    } else {
+        std::printf("vinyl_prefetch_gate_test: %d checks, %d failed\n", checks, failures);
+    }
     return failures ? 1 : 0;
 }
