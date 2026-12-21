@@ -455,6 +455,10 @@ private:
                 ImGui::SameLine();
                 ImGui::TextColored(mcla::ui::kColorCyanGlow, "(current)");
             }
+            if (const char* label = online_version::Label(s->online_fit); *label) {
+                ImGui::SameLine();
+                ImGui::TextColored(mcla::ui::kColorBad, "%s", label);
+            }
             if (s->answered) {
                 ImGui::TextDisabled("%s%s%d players  %d rooms", s->region.c_str(), s->region.empty() ? "" : "  ",
                                     s->players, s->legacy ? s->rooms : int(s->room_list.size()));
@@ -498,6 +502,8 @@ private:
                         s->legacy ? s->rooms : int(s->room_list.size()));
             ImGui::SameLine();
             ImGui::TextColored(PingColor(s->ping_ms), "%d ms", s->ping_ms);
+            if (const char* label = online_version::Label(s->online_fit); *label)
+                ImGui::TextColored(mcla::ui::kColorBad, "%s", label);
         } else {
             ImGui::TextColored(mcla::ui::kColorBad, "Not answering");
         }
