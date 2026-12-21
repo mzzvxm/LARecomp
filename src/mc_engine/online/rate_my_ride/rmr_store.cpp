@@ -124,6 +124,46 @@ bool MoveOrphanAside(const fs::path& orphan_dir, const fs::path& path, std::stri
   return true;
 }
 
+struct OrphanChoice {
+  fs::path path;
+  int suffix = 0;
+  fs::file_time_type mtime{};
+};
+
+std::vector<OrphanChoice> OrphanCandidates(const fs::path& orphan_dir, const std::string& name) {
+  std::vector<OrphanChoice> out;
+  std::error_code ec;
+  if (!fs::is_directory(orphan_dir, ec) || ec) return out;
+  const std::string prefix = name + ".";
+  for (fs::directory_iterator it(orphan_dir, ec), end; !ec && it != end; it.increment(ec)) {
+    const std::string filename = it->path().filename().string();
+    int suffix = -1;
+    if (filename == name) {
+      suffix = 0;
+    } else if (filename.compare(0, prefix.size(), prefix) == 0) {
+      const std::string digits = filename.substr(prefix.size());
+      if (digits.empty()) continue;
+      char* end_ptr = nullptr;
+      const unsigned long parsed = std::strtoul(digits.c_str(), &end_ptr, 10);
+      if (!end_ptr || *end_ptr || parsed == 0 || parsed > 100000) continue;
+      suffix = static_cast<int>(parsed);
+    }
+    if (suffix < 0) continue;
+    std::error_code mtime_ec;
+    const fs::file_time_type mtime = fs::last_write_time(it->path(), mtime_ec);
+    if (mtime_ec) continue;
+    std::error_code file_ec;
+    if (!fs::is_regular_file(it->path(), file_ec) || file_ec) continue;
+    out.push_back(OrphanChoice{it->path(), suffix, mtime});
+  }
+  std::sort(out.begin(), out.end(), [](const OrphanChoice& a, const OrphanChoice& b) {
+    if (a.mtime != b.mtime) return a.mtime < b.mtime;
+    if (a.suffix != b.suffix) return a.suffix < b.suffix;
+    return a.path.filename().string() < b.path.filename().string();
+  });
+  return out;
+}
+
 #ifdef LARECOMP_RMR_SQLITE
 constexpr const char* kRideDbSchema =
     "CREATE TABLE IF NOT EXISTS meta ("
@@ -602,15 +642,25 @@ bool Store::SaveNow() {
   std::lock_guard<std::mutex> lock(mutex_);
 #ifdef LARECOMP_RMR_SQLITE
   if (!db_) return false;
+  bool ok = true;
   std::string error;
   std::string warning;
   if (!db_->Flush(&error, &warning)) {
     std::fprintf(stderr, "Rate My Ride: cannot save SQLite database: %s\n", error.c_str());
-    return false;
-  }
-  if (!warning.empty())
+    ok = false;
+  } else if (!warning.empty()) {
     std::fprintf(stderr, "Rate My Ride: SQLite checkpoint skipped at shutdown: %s\n", warning.c_str());
-  return true;
+  }
+  std::string tournament_error, tournament_warning;
+  if (!awards_.SaveNow(&tournament_error, &tournament_warning)) {
+    std::fprintf(stderr, "Rate My Ride: cannot save tournament SQLite database: %s\n",
+                 tournament_error.empty() ? "unknown error" : tournament_error.c_str());
+    ok = false;
+  } else if (!tournament_warning.empty()) {
+    std::fprintf(stderr, "Rate My Ride: tournament SQLite checkpoint skipped at shutdown: %s\n",
+                 tournament_warning.c_str());
+  }
+  return ok;
 #else
   return Save();
 #endif
@@ -1026,17 +1076,20 @@ bool Store::CreateSqliteFile(const fs::path& path, const std::vector<Record>& re
   return true;
 }
 
-bool Store::ImportLegacy(const fs::path& source,
-                         const std::map<std::string, std::string>& legacy_meta,
-                         std::string* error) {
+bool Store::ParseLegacy(const fs::path& source,
+                        std::vector<Record>& records,
+                        std::map<uint32_t, Ratings>& ratings,
+                        uint32_t& next_record, uint32_t& next_file,
+                        std::string* error) const {
+  records.clear();
+  ratings.clear();
+  next_record = 1;
+  next_file = 1;
   std::vector<uint8_t> bytes;
   if (!ReadAll(source, bytes)) {
     if (error) *error = "cannot read " + source.string();
     return false;
   }
-  std::vector<Record> records;
-  std::map<uint32_t, Ratings> ratings;
-  uint32_t next_record = 1, next_file = 1;
   Reader rd(bytes.data(), bytes.size());
   uint32_t magic = 0, version = 0, nrec = 0, nrated = 0;
   bool ok = rd.U32(magic) && magic == kDbMagic && rd.U32(version) && version == kDbVersion &&
@@ -1054,7 +1107,6 @@ bool Store::ImportLegacy(const fs::path& source,
     uint32_t id = 0, n = 0;
     ok = rd.U32(id) && rd.U32(n);
     std::vector<std::pair<uint64_t, uint8_t>> parsed;
-    parsed.reserve(n);
     for (uint32_t j = 0; ok && j < n; ++j) {
       uint64_t rater = 0;
       uint8_t value = 0;
@@ -1078,8 +1130,7 @@ bool Store::ImportLegacy(const fs::path& source,
                  "Rate My Ride: skipped %u legacy rating(s) for %u record id(s) with no record during import\n",
                  skipped_ratings, skipped_ids);
   }
-  return CreateSqliteFile(dir_ / "rmr.sqlite3", records, ratings, next_record, next_file,
-                          legacy_meta, error);
+  return true;
 }
 
 bool Store::CheckLegacyUnchanged(std::string* error) {
@@ -1127,9 +1178,10 @@ bool Store::RestoreOrphanedRecordFiles(std::string* error) {
         const fs::path active = dir_ / "files" / (base + ext);
         std::error_code exists_ec;
         if (fs::exists(active, exists_ec)) continue;
-        const fs::path orphan = dir_ / "files.orphan" / (base + ext);
-        exists_ec.clear();
-        if (!fs::exists(orphan, exists_ec)) continue;
+        const std::vector<OrphanChoice> candidates =
+            OrphanCandidates(dir_ / "files.orphan", base + ext);
+        if (candidates.empty()) continue;
+        const fs::path orphan = candidates.back().path;
         fs::create_directories(dir_ / "files", ec);
         if (ec) {
           if (error) *error = "cannot create " + (dir_ / "files").string() + ": " + ec.message();
@@ -1181,13 +1233,19 @@ bool Store::OpenSqlite(std::string* error, bool* imported) {
         return false;
       }
       std::string first_error, second_error;
-      bool ok = false;
-      if (legacy_exists) ok = ImportLegacy(legacy, legacy_meta, &first_error);
-      if (!ok && backup_exists) {
-        ok = ImportLegacy(backup, legacy_meta, &second_error);
-        if (ok) first_error.clear();
+      std::vector<Record> records;
+      std::map<uint32_t, Ratings> ratings;
+      uint32_t next_record = 1, next_file = 1;
+      bool parsed = false;
+      bool used_backup = false;
+      if (legacy_exists) {
+        parsed = ParseLegacy(legacy, records, ratings, next_record, next_file, &first_error);
       }
-      if (!ok) {
+      if (!parsed && backup_exists) {
+        parsed = ParseLegacy(backup, records, ratings, next_record, next_file, &second_error);
+        if (parsed) used_backup = true;
+      }
+      if (!parsed) {
         std::string message = "cannot import ";
         if (legacy_exists && backup_exists) {
           message += legacy.string() + " (" + first_error + ") or " + backup.string() +
@@ -1198,6 +1256,19 @@ bool Store::OpenSqlite(std::string* error, bool* imported) {
           message += legacy.string() + ": " + first_error;
         }
         if (error) *error = message;
+        return false;
+      }
+      if (used_backup) {
+        if (legacy_exists) {
+          std::fprintf(stderr,
+                       "Rate My Ride: imported rmr.db from rmr.db.bak after rmr.db could not be parsed\n");
+        } else {
+          std::fprintf(stderr,
+                       "Rate My Ride: imported rmr.db from rmr.db.bak (rmr.db is missing)\n");
+        }
+      }
+      if (!CreateSqliteFile(db_path, records, ratings, next_record, next_file,
+                            legacy_meta, error)) {
         return false;
       }
       if (imported) *imported = true;
