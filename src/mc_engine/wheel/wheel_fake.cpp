@@ -315,6 +315,10 @@ extern "C" REX_FUNC(rex_sub_8275CB78) {
     PadDiagnosticsScope pad_diag{base, user, state, ctx.r3.u64};
     // When this function ends (the SDK's state, the dead zones and any test pad done) a flying free camera takes the pad and clears the game's copy.
     mc::cinematic::FreecamPadScope freecam_pad(base, user, state, ctx.r3.u64);
+    struct RoadMouseLookPadScope {
+        uint8_t* base; uint32_t user, state; uint64_t& result;
+        ~RoadMouseLookPadScope() { larecomp::keyboard::ApplyRoadMouseLookStick(base, user, state, result); }
+    } road_mouse_look_pad{base, user, state, ctx.r3.u64};
     // Synthetic pad input goes in after the activity check and the keyboard steering ramp.
     larecomp::input::SyntheticPadScope synthetic_pad(base, user, state, ctx.r3.u64, &synthetic_applied);
     // The keyboard's steering ramp goes into the left stick when this function ends (keyboard_native.h). Constructed before the activity scope, so that it runs after it: the ramp is the

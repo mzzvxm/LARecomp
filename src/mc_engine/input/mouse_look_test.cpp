@@ -287,6 +287,37 @@ void TestRecentre() {
     CHECK(ignored.yaw == 0.0f && ignored.pitch == 0.0f);
 }
 
+void TestPadStickAndGameReturn() {
+    PadLookLimits l;
+    l.pitch_limit_up = 0.12f;
+    l.pitch_limit_down = 0.08f;
+    CHECK(PadLookStickY(0.0f, l) == 0);
+    CHECK(PadLookStickY(-0.12f, l) == 32767);
+    CHECK(PadLookStickY(0.08f, l) == -32767);
+    CHECK(PadLookStickY(-1.0f, l) == 32767 && PadLookStickY(1.0f, l) == -32767);
+    CHECK(PadLookStickY(-0.06f, l) == 16384);  // half of the upward limit
+    CHECK(Near(PadLookPitchFromLift(0.75f, l), -0.12f, 1e-6f));
+    CHECK(Near(PadLookPitchFromLift(-0.75f, l), 0.08f, 1e-6f));
+    CHECK(Near(PadLookPitchFromLift(0.0f, l), 0.0f, 1e-6f));
+    // The boom's own return: after the delay StepLook holds the target and the game's producer swings cs452/456 back.
+    LookParams p;
+    p.game_returns = true;
+    ApplyPadLookLimits(p, l);
+    LookState s;
+    StepLook(s, true, LookCountsX(-1000.0f), LookCountsY(-1000.0f), 1.0f / 60.0f, p);
+    const float yaw = s.yaw, pitch = s.pitch;
+    CHECK(yaw > 1.0f && pitch < -0.08f && !LookReturnsThroughGame(s, p));
+    for (int i = 0; i < 30; ++i) StepLook(s, true, 0.0f, 0.0f, 1.0f / 60.0f, p);
+    CHECK(LookReturnsThroughGame(s, p) && s.yaw == yaw && s.pitch == pitch);  // held for the game to return, not eased here
+    StepLook(s, true, LookCountsX(10.0f), 0.0f, 1.0f / 60.0f, p);
+    CHECK(!LookReturnsThroughGame(s, p) && s.yaw != yaw);  // a new move takes it back at the current angle
+    LookParams old;
+    LookState t;
+    StepLook(t, true, 100.0f, 0.0f, 1.0f / 60.0f, old);
+    for (int i = 0; i < 60; ++i) StepLook(t, true, 0.0f, 0.0f, 1.0f / 60.0f, old);
+    CHECK(t.yaw < 0.35f && t.yaw > 0.0f);  // the matrix fallback still eases itself
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------------
 // The gate
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -712,6 +743,7 @@ int main() {
     TestPadLimitResolution();
     TestPadTuneAndLift();
     TestRecentre();
+    TestPadStickAndGameReturn();
     TestDecide();
     TestMenuDrag();
     TestGate();

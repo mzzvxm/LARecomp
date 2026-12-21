@@ -748,21 +748,24 @@ bool GarageCarPose(const uint8_t* base, larecomp::camorbit::V3& origin, larecomp
         // The car object's physics pointer at +8 leads to the pivot object, as the road camera's chain does.
         const uint32_t phys = entity && Readable(entity + 8, 4) ? ReadU32(base, entity + 8) : 0;
         const uint32_t pobj = phys && Readable(phys + kCarPivotObj, 4) ? ReadU32(base, phys + kCarPivotObj) : 0;
-        if (pobj && Readable(pobj + kCarPivotVec, 12)) {
-            const float x = ReadF32(base, pobj + kCarPivotVec), y = ReadF32(base, pobj + kCarPivotVec + 4),
-                        z = ReadF32(base, pobj + kCarPivotVec + 8);
+        const bool pivot_vec = pobj && Readable(pobj + kCarPivotVec, 12);
+        const float px = pivot_vec ? ReadF32(base, pobj + kCarPivotVec) : 0.0f;
+        const float py = pivot_vec ? ReadF32(base, pobj + kCarPivotVec + 4) : 0.0f;
+        const float pz = pivot_vec ? ReadF32(base, pobj + kCarPivotVec + 8) : 0.0f;
+        if (pivot_vec) {
+            const float x = px, y = py, z = pz;
             const larecomp::camorbit::V3 candidate{x, y, z};
             if (larecomp::camorbit::GaragePivotLocalValid(candidate)) {
                 local = candidate;
                 pivot_read = true;
             }
-            if (larecomp::settings::cam_freelook_diag.Get()) {
-                static uint32_t logged_entity = 0;
-                if (entity && logged_entity != entity) {
-                    logged_entity = entity;
-                    LARECOMP_APP_INFO("[cam-garage] pivot entity=0x{:08X} phys=0x{:08X} pobj=0x{:08X} local=({:.3f}, {:.3f}, {:.3f}) read={}",
-                                      entity, phys, pobj, x, y, z, int(pivot_read));
-                }
+        }
+        if (larecomp::settings::cam_freelook_diag.Get()) {
+            static uint32_t logged_entity = 0;
+            if (entity && logged_entity != entity) {
+                logged_entity = entity;
+                LARECOMP_APP_INFO("[cam-garage] pivot entity=0x{:08X} phys=0x{:08X} pobj=0x{:08X} local=({:.3f}, {:.3f}, {:.3f}) readable={} read={}",
+                                  entity, phys, pobj, px, py, pz, int(pivot_vec), int(pivot_read));
             }
         }
         middle = {origin.x + right.x * local.x + up.x * local.y + back.x * local.z,
@@ -818,7 +821,7 @@ void ApplyGarageOrbit(uint8_t* base, uint32_t sp) {
                                      ReadF32(base, sp + kSlotPos + 8)};
     const float raw_w = ReadF32(base, sp + kSlotPos + 12);
     if (g.ready && GarageNeedsRelatch(g.orbit, g.entity, g.origin, g.up, entity, origin, up,
-                                      idle && g.orbit.idle_sync_time >= larecomp::camorbit::kGarageSettleSeconds ? &raw : nullptr)) {
+                                      larecomp::camorbit::GarageRawForRelatch(g.orbit, idle, raw))) {
         g.ready = false;
         g.active = true;
         g.active_since = now;

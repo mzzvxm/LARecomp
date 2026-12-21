@@ -176,6 +176,9 @@ struct LookParams {
   bool invert_y = false;
   float return_delay = 0.35f;  // seconds without motion before the view starts easing back (the game's LookaroundDelayTime)
   float return_rate = 4.0f;    // 1 / seconds: the fraction of the remaining angle that comes back per second (LookaroundDecayRate)
+  // On the driving boom the game's own lookaround returns the view (same lerp and limit as the pad), so StepLook holds the
+  // target after the idle delay and the camera hook stops writing and lets the producer swing it back.
+  bool game_returns = false;
   // The old finished-matrix look's limits. The driving boom path replaces these with the pad's
   // pan limits only while that path is active; cinematics, replays and the boom-off fallback keep
   // these defaults and the cam_freelook_yaw_limit / cam_freelook_pitch_limit cvars.
@@ -236,6 +239,20 @@ inline float PadLookLift(float pitch, const PadLookLimits& l, float lift = 0.75f
   const float want = pitch < 0.0f ? -pitch / l.pitch_limit_up * lift : -pitch / l.pitch_limit_down * lift;
   return std::clamp(want, -lift, lift);
 }
+// The right stick's Y the game sees for mouse pitch: full deflection at the pad's own pitch limit and the same sign as
+// the pad (mouse up is negative pitch and positive stick Y, which raises the pad camera). The game's lookaround then
+// applies its own limits, boom-distance lift, speed scaling and return.
+inline int16_t PadLookStickY(float pitch, const PadLookLimits& l, float full = 32767.0f) {
+  const float limit = pitch < 0.0f ? l.pitch_limit_up : l.pitch_limit_down;
+  if (!(limit > 0.0f)) return 0;
+  const float n = std::clamp(-pitch / limit, -1.0f, 1.0f);
+  return static_cast<int16_t>(std::lround(n * full));
+}
+// The inverse of the game's lookaround lift (cs+460, full stick 0.75 m): the mouse pitch a producer-returned lift stands for.
+inline float PadLookPitchFromLift(float lift, const PadLookLimits& l, float lift_range = 0.75f) {
+  if (!(lift_range > 0.0f)) return 0.0f;
+  return lift >= 0.0f ? -lift / lift_range * l.pitch_limit_up : -lift / lift_range * l.pitch_limit_down;
+}
 struct LookState {
   float yaw = 0.0f;
   float pitch = 0.0f;
@@ -274,7 +291,7 @@ inline void StepLook(LookState& s, bool engaged, float dx, float dy, float dt, c
     s.pitch += float(RadiansFor(dy, p.sens));
   } else {
     s.idle += dt;
-    if (s.idle >= p.return_delay) {
+    if (s.idle >= p.return_delay && !p.game_returns) {
       s.yaw -= s.yaw * ease;
       s.pitch -= s.pitch * ease;
       // Below a twentieth of a degree there is nothing left to see, and an exponential never quite arrives on its own.
@@ -289,6 +306,10 @@ inline void StepLook(LookState& s, bool engaged, float dx, float dy, float dt, c
     s.yaw = std::clamp(s.yaw, -p.yaw_limit_right, p.yaw_limit_left);
   }
   s.pitch = std::clamp(s.pitch, -p.pitch_limit_up, p.pitch_limit_down);
+}
+
+inline bool LookReturnsThroughGame(const LookState& s, const LookParams& p) {
+  return p.game_returns && s.idle >= p.return_delay;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------
