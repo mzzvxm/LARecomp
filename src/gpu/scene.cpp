@@ -1587,7 +1587,7 @@ void Scene::OnDraw(const uint8_t* payload, plume::RenderCommandList* list, bool 
   const DrawRecord& r = view.record();
   ++window_.draws;
   if (cascade_schedule::TileBit(r.sun_cascade)) ++window_.shadow_draws[r.sun_cascade - 1];
-  if (watch::Active()) {
+  if (watch::Active() || larecomp::vinyl_trace::Enabled()) {
     watch::OnDraw(r.ps_identity);
   }
   if (draw_census_.active()) {

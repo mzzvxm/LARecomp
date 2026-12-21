@@ -716,6 +716,42 @@ TextureCache::Binding TextureCache::Bind2D(const TextureFetch& fetch, Scale read
   // levels, or the first ones when the fetch names fewer; a fetch whose mip
   // range starts above level 0 by the base the SDK dropped, resolve.h).
   ResolveCache::Product* product = resolve_->Find(key, fetch.image_base_page);
+  if (larecomp::vinyl_trace::Enabled()) {
+    if (key.width == 512 && key.height == 512 && key.format == 20 && !key.stacked) {
+      larecomp::vinyl_trace::Key k{};
+      k.base_page = key.base_page;
+      k.mip_page = key.mip_page;
+      k.width = key.width;
+      k.height = key.height;
+      k.format = key.format;
+      k.mip_max_level = key.mip_max_level;
+      k.dimension = key.dimension;
+      k.tiled = key.tiled;
+      k.endian = key.endian;
+      k.packed_mips = key.packed_mips;
+      larecomp::vinyl_trace::Register(k);
+    }
+    if (TraceVinylKey(key)) {
+      larecomp::vinyl_trace::Key k{};
+      k.base_page = key.base_page;
+      k.mip_page = key.mip_page;
+      k.width = key.width;
+      k.height = key.height;
+      k.format = key.format;
+      k.mip_max_level = key.mip_max_level;
+      k.dimension = key.dimension;
+      k.tiled = key.tiled;
+      k.endian = key.endian;
+      k.packed_mips = key.packed_mips;
+      const uint64_t ps = watch::CurrentPs();
+      if (larecomp::vinyl_trace::TraceFetch(k, frame_, ps)) {
+        REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} fetch ps={:016x} key={} product={}", frame_,
+                    larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                    larecomp::vinyl_trace::NowMs(), ps, key.Describe(),
+                    product ? "yes" : "no");
+      }
+    }
+  }
   // The temporal upscaler's output stands for the scene colour product (the anchor's, and the post
   // chain's reads before it): bound through this fetch's swizzle, good for this frame only.
   if (override_active_ && override_.texture && product && override_.Replaces(product)) {
