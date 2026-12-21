@@ -2095,8 +2095,10 @@ int ReceiveWithShutdown(socket_t s, char* data, int size, http::Deadline deadlin
 
 // Send with the same short slices; with a non-zero idle timeout the transfer
 // may take as long as it keeps progressing.
+template <typename Wait = decltype(&http::WaitReady), typename Write = decltype(&::send)>
 bool SendWithShutdown(socket_t s, const char* data, size_t size, http::Deadline deadline,
-                      std::chrono::milliseconds idle = std::chrono::milliseconds(0)) {
+                      std::chrono::milliseconds idle = std::chrono::milliseconds(0),
+                      Wait wait = http::WaitReady, Write write = ::send) {
   const int flags = larecomp::online::SendFlags();
   auto idle_deadline = idle.count() > 0 ? http::Clock::now() + idle : deadline;
   while (size) {
@@ -2105,9 +2107,21 @@ bool SendWithShutdown(socket_t s, const char* data, size_t size, http::Deadline 
     const auto limit = (std::min)(deadline, idle_deadline);
     if (now >= limit) return false;
     const auto slice = (std::min)(limit, now + std::chrono::milliseconds(100));
-    if (!http::Ready(s, true, slice)) continue;
+    // A writable socket can fill before send. Throttle fruitless polls
+    // without extending either deadline or crediting progress.
+    const auto retry_at = (std::min)(slice, now + std::chrono::milliseconds(5));
+    const int ready = wait(s, true, slice);
+    if (ready < 0 && !http::InterruptedError(http::LastSocketError())) return false;
+    if (ready <= 0) {
+      std::this_thread::sleep_until(retry_at);
+      continue;
+    }
     const int count = static_cast<int>(size > 65536 ? 65536 : size);
-    const int n = send(s, data, count, flags);
+    const int n = write(s, data, count, flags);
+    if (n < 0 && http::WouldBlockError(http::LastSocketError())) {
+      std::this_thread::sleep_until(retry_at);
+      continue;
+    }
     if (n <= 0) return false;
     data += n;
     size -= static_cast<size_t>(n);

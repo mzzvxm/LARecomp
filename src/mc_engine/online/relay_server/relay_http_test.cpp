@@ -79,6 +79,35 @@ int main() {
   auto check = [&](bool ok, const char* name) {
     if (!ok) { std::fprintf(stderr, "FAIL: %s\n", name); ++failures; }
   };
+  {
+    using namespace std::chrono_literals;
+    auto ready = [](socket_t, bool, http::Deadline) { return 1; };
+    auto blocked = [] {
+#ifdef _WIN32
+      WSASetLastError(WSAEWOULDBLOCK);
+#else
+      errno = EAGAIN;
+#endif
+      return -1;
+    };
+    int calls = 0;
+    std::string received;
+    auto write = [&](socket_t, const char* data, int count, int) {
+      if (++calls == 2) return blocked();
+      if (calls == 1) count = 2;
+      received.append(data, count);
+      return count;
+    };
+    check(SendWithShutdown(INVALID_SOCKET, "abcd", 4, http::Clock::now() + 2s, 1s, ready, write) &&
+              calls == 3 && received == "abcd",
+          "relay resumes at the unsent byte after a writable socket would block");
+    calls = 0;
+    auto stalled = [&](socket_t, const char*, int, int) { ++calls; return blocked(); };
+    const auto start = http::Clock::now();
+    check(!SendWithShutdown(INVALID_SOCKET, "x", 1, start + 2s, 80ms, ready, stalled) &&
+              calls > 1 && calls <= 17 && http::Clock::now() - start < 1s,
+          "persistent would-block retries are bounded by the idle deadline without spinning");
+  }
   socket_t probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   sockaddr_in addr{};
   addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(0x7f000001);
