@@ -53,6 +53,25 @@ class GarageSettings final : public rex::SettingOwner {
     "instead of every time the layers come back to it. Each shape is ~0.4 MB of "
     "streaming memory. 0 = the game's own loading (one shape at a time).", rex::Range{0, 64});
 
+  REX_SETTING(bool, vinyl_trace, false, "Diagnostic: log car vinyl composites with '[vinyl]' and '[vinyl-gpu]' lines: each "
+    "regen start and layer step, the work-area state, and each resolve, encode, lock and bind of a vinyl texture. Off: "
+    "nothing is done. Live.", rex::kDebugOnly);
+
+  REX_SETTING(bool, vinyl_delivery_probe, false, "Debug: complete the Hollywood delivery mission before the world loads "
+    "so the delivery job can be started from a late-career save. This changes the save. Off: nothing is done. Live.",
+    rex::kDebugOnly);
+
+  REX_SETTING(bool, vinyl_finalize_guard, true, "Fix: when the vinyl finalize wait sees the engine update counter below the value stamped "
+    "for its wait because the game's clock was reset, move the wait target to the current tick so the game's own six-tick wait starts "
+    "again from the reset. Off: the game's own wait only. Leave ON.",
+    rex::kDebugOnly);
+
+  REX_SETTING(bool, vinyl_force_finalize_stall, false, "Debug: when a full livery regen of the player's car that started after a vehicle "
+    "change (the delivery job car) reaches its finalize wait, zero the engine update counter the way the game's clock reset does. Off: "
+    "nothing is changed. With vinyl_finalize_guard off this shows the long plain-car wait; with it on the wait restarts from the reset. "
+    "The debug write races with the main thread's tick update, so an interleaved update can miss the reset.",
+    rex::kDebugOnly);
+
 };
 
 inline larecomp::StaticImmortal<GarageSettings> g_garage_storage;
@@ -65,5 +84,9 @@ constinit inline auto& mod_bodykits = g_garage.mod_bodykits;
 constinit inline auto& vinyl_auto_readback = g_garage.vinyl_auto_readback;
 constinit inline auto& vinyl_layers_per_frame = g_garage.vinyl_layers_per_frame;
 constinit inline auto& vinyl_shape_prefetch = g_garage.vinyl_shape_prefetch;
+constinit inline auto& vinyl_trace = g_garage.vinyl_trace;
+constinit inline auto& vinyl_delivery_probe = g_garage.vinyl_delivery_probe;
+constinit inline auto& vinyl_finalize_guard = g_garage.vinyl_finalize_guard;
+constinit inline auto& vinyl_force_finalize_stall = g_garage.vinyl_force_finalize_stall;
 
 }  // namespace larecomp::settings
