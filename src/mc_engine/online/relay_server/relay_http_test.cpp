@@ -267,15 +267,21 @@ int main() {
   socklen_t local_len = sizeof(local);
   progress_ok = progress_ok && getsockname(listener, reinterpret_cast<sockaddr*>(&local), &local_len) == 0;
   // Bound the advertised window before connecting. With an autotuned window,
-  // the reader can keep draining buffered data for the entire 500 ms while
+  // the reader can keep draining buffered data for an idle interval while
   // the sender sees no progress. 64 KiB takes eight 10 ms reads to drain.
   socket_t reader = progress_ok ? TestConnect(ntohs(local.sin_port), 0, 65536) : INVALID_SOCKET;
   socket_t writer = reader != INVALID_SOCKET ? accept(listener, nullptr, nullptr) : INVALID_SOCKET;
   if (listener != INVALID_SOCKET) LARECOMP_CLOSESOCK(listener);
   const fs::path small_file = dir / "slow.bin";
+  // A window update can take hundreds of milliseconds on macOS even
+  // with a continuously reading peer. Allow 1.5 s between writes and
+  // keep enough data for at least 256 reads (2.56 s plus scheduling).
+  constexpr auto progress_idle = std::chrono::milliseconds(1500);
+  constexpr int blocks = 32;
+  const size_t expected = blocks * block.size();
   {
     std::ofstream out(small_file, std::ios::binary);
-    for (int i = 0; i < 16; ++i) out.write(block.data(), block.size());
+    for (int i = 0; i < blocks; ++i) out.write(block.data(), block.size());
   }
   if (writer != INVALID_SOCKET) {
     int buffer_size = 4096;
@@ -284,10 +290,11 @@ int main() {
     progress_ok = http::Nonblocking(writer) && progress_ok;
   }
   const auto progress_start = http::Clock::now();
+  auto send_end = progress_start;
   std::thread transfer([&] {
     if (writer != INVALID_SOCKET) {
-      ServeModFile(writer, {small_file, 16ull * block.size()},
-                   http::Clock::now() + std::chrono::seconds(15), std::chrono::milliseconds(500));
+      ServeModFile(writer, {small_file, expected}, progress_start + std::chrono::seconds(30), progress_idle);
+      send_end = http::Clock::now();
       LARECOMP_CLOSESOCK(writer);
     }
   });
@@ -313,11 +320,11 @@ int main() {
   }
   if (reader != INVALID_SOCKET) LARECOMP_CLOSESOCK(reader);
   transfer.join();
-  const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(http::Clock::now() - progress_start);
-  if (!progress_ok || !have_head || received != 16ull * block.size() || elapsed_ms <= std::chrono::milliseconds(500)) {
+  const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(send_end - progress_start);
+  if (!progress_ok || !have_head || received != expected || elapsed_ms <= progress_idle) {
     std::fprintf(stderr, "FAIL: slow progressing download finishes past its idle interval "
                          "(setup %d, header %d, body %zu/%zu bytes, elapsed %lld ms)\n",
-                 progress_ok, have_head, received, 16 * block.size(), static_cast<long long>(elapsed_ms.count()));
+                 progress_ok, have_head, received, expected, static_cast<long long>(elapsed_ms.count()));
     ++failures;
   }
   {
