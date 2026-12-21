@@ -1,0 +1,545 @@
+// Raw-wire checks for the relay's online version range, range query and
+// reserved SessionInfo property stripping. No game, no SDK.
+#define main larecomp_relay_program_main
+#include "relay_server.cpp"
+#undef main
+#include "../test_log_capture.h"
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <thread>
+
+namespace fs = std::filesystem;
+namespace br = larecomp::browser;
+
+// Raw wire constants (kept independent of the new header names so this test
+// also compiles and fails against the old relay).
+constexpr uint32_t kWireMagic = 0x3230434Du;
+constexpr uint32_t kWireVersion = 5;
+constexpr uint8_t kRangeQuery = 33;
+constexpr uint8_t kRangeAnswer = 34;
+constexpr uint32_t kVersionPropId = 0x1C415256u;
+constexpr uint32_t kMarkerPropId = 0x1C41524Du;
+constexpr uint16_t kGamePropsCap = 38;
+static bool IsReservedId(uint32_t id) { return id == kVersionPropId || id == kMarkerPropId; }
+#pragma pack(push, 1)
+struct WireHeader {
+  uint32_t magic;
+  uint32_t version;
+  uint8_t type;
+};
+struct RangeMsg {
+  WireHeader hdr;
+  uint32_t token;
+  uint32_t min_version;
+  uint32_t max_version;
+};
+#pragma pack(pop)
+static_assert(sizeof(RangeMsg) == sizeof(WireHeader) + 12, "range messages are one size");
+
+static int g_failures = 0;
+static void Check(bool ok, const char* what) {
+  if (!ok) {
+    ++g_failures;
+    std::fprintf(stderr, "FAIL: %s\n", what);
+  }
+}
+
+static uint16_t PickRelayPort() {
+  for (int i = 0; i < 200; ++i) {
+    socket_t u = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (u == INVALID_SOCKET) return 0;
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(0x7f000001);
+    if (bind(u, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0) { LARECOMP_CLOSESOCK(u); continue; }
+    socklen_t n = sizeof(a);
+    if (getsockname(u, reinterpret_cast<sockaddr*>(&a), &n) != 0) { LARECOMP_CLOSESOCK(u); continue; }
+    const uint16_t p = ntohs(a.sin_port);
+    LARECOMP_CLOSESOCK(u);
+    if (p == 0 || p >= 65535) continue;
+    socket_t t = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (t == INVALID_SOCKET) continue;
+    a.sin_port = htons(static_cast<uint16_t>(p + 1));
+    if (bind(t, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == 0) {
+      LARECOMP_CLOSESOCK(t);
+      return p;
+    }
+    LARECOMP_CLOSESOCK(t);
+  }
+  return 0;
+}
+
+static void WriteFile(const fs::path& path, const std::string& text) {
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  out << text;
+}
+
+static int WaitRecv(socket_t s, void* buf, int cap, int timeout_ms) {
+  fd_set rd;
+  FD_ZERO(&rd);
+  FD_SET(s, &rd);
+  timeval tv{timeout_ms / 1000, (timeout_ms % 1000) * 1000};
+  if (select(int(s) + 1, &rd, nullptr, nullptr, &tv) <= 0) return -1;
+  return int(recv(s, static_cast<char*>(buf), cap, 0));
+}
+
+struct Raw {
+  socket_t s = INVALID_SOCKET;
+  sockaddr_in relay{};
+  explicit Raw(uint16_t port) {
+    s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    relay.sin_family = AF_INET;
+    relay.sin_addr.s_addr = htonl(0x7f000001);
+    relay.sin_port = htons(port);
+    if (s != INVALID_SOCKET) connect(s, reinterpret_cast<sockaddr*>(&relay), sizeof(relay));
+  }
+  ~Raw() { if (s != INVALID_SOCKET) LARECOMP_CLOSESOCK(s); }
+  bool Send(const void* data, size_t n) {
+    return s != INVALID_SOCKET && send(s, static_cast<const char*>(data), int(n), 0) == int(n);
+  }
+};
+
+struct RangeAnswer {
+  bool answered = false;
+  uint32_t min = 0, max = 0;
+  int bytes = 0;
+};
+
+static RangeAnswer AskRange(uint16_t port, uint32_t token, int timeout_ms = 300) {
+  RangeAnswer out;
+  Raw c(port);
+  RangeMsg q{};
+  q.hdr.magic = kWireMagic;
+  q.hdr.version = kWireVersion;
+  q.hdr.type = kRangeQuery;
+  q.token = token;
+  if (!c.Send(&q, sizeof(q))) return out;
+  uint8_t buf[128] = {};
+  const int n = WaitRecv(c.s, buf, sizeof(buf), timeout_ms);
+  if (n != int(sizeof(RangeMsg))) return out;
+  RangeMsg a{};
+  std::memcpy(&a, buf, sizeof(a));
+  if (a.hdr.magic != kWireMagic || a.hdr.version != kWireVersion || a.hdr.type != kRangeAnswer ||
+      a.token != token)
+    return out;
+  out.answered = true;
+  out.min = a.min_version;
+  out.max = a.max_version;
+  out.bytes = n;
+  return out;
+}
+
+static bool WaitRange(uint16_t port, uint32_t want_min, uint32_t want_max, int timeout_ms = 4000) {
+  const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+  uint32_t token = 0x600D0000u;
+  while (std::chrono::steady_clock::now() < end) {
+    const RangeAnswer a = AskRange(port, token++, 150);
+    if (a.answered && a.min == want_min && a.max == want_max) return true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+  }
+  return false;
+}
+
+static long long StatusInt(const char* field) {
+  const std::string j = BuildStatusJson();
+  const std::string key = std::string("\"") + field + "\":";
+  const size_t at = j.find(key);
+  if (at == std::string::npos) return -1;
+  return std::strtoll(j.c_str() + at + key.size(), nullptr, 10);
+}
+
+static bool WaitLogContains(const fs::path& path, const char* needle, int timeout_ms) {
+  const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+  while (std::chrono::steady_clock::now() < end) {
+    std::ifstream in(path, std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (text.find(needle) != std::string::npos) return true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  return false;
+}
+
+static SessionInfo BaseSession(uint64_t sid, bool host) {
+  SessionInfo s{};
+  s.session_id = sid;
+  s.host_port = 40000;
+  s.gamemode = 1;
+  s.map = 1;
+  s.max_players = 8;
+  s.cur_players = 1;
+  s.is_host = host ? 1 : 0;
+  std::snprintf(s.name, sizeof(s.name), "Room %llu", static_cast<unsigned long long>(sid));
+  std::snprintf(s.gamertag, sizeof(s.gamertag), "P%llu", static_cast<unsigned long long>(sid & 0xFFFFFF));
+  s.xuid = sid;
+  return s;
+}
+
+static void SetProps(SessionInfo& s, int game_props, bool with_version, uint32_t version, bool with_marker) {
+  s.prop_count = 0;
+  for (int i = 0; i < game_props; ++i) s.props[s.prop_count++] = {0x1000u + uint32_t(i), 0x2000u + uint32_t(i)};
+  if (with_version) s.props[s.prop_count++] = {kVersionPropId, version};
+  if (with_marker) s.props[s.prop_count++] = {kMarkerPropId, 1};
+}
+
+static bool PropsAreOnly(const SessionInfo& s, int game_props, const char* what) {
+  bool ok = s.prop_count == uint16_t(game_props);
+  for (int i = 0; i < game_props && ok; ++i) {
+    ok = s.props[i].id == 0x1000u + uint32_t(i) && s.props[i].value == 0x2000u + uint32_t(i) &&
+         !IsReservedId(s.props[i].id);
+  }
+  if (!ok) std::fprintf(stderr, "  %s: prop_count=%u\n", what, unsigned(s.prop_count));
+  return ok;
+}
+
+// The relay copies the whole SessionInfo, so every one of the 40 slots must be
+// clean: no reserved id anywhere, and zeros after prop_count.
+static bool AllSlotsClean(const SessionInfo& s, int game_props, const char* what) {
+  bool ok = PropsAreOnly(s, game_props, what);
+  for (int i = 0; i < int(kMaxSessionProps); ++i) {
+    if (IsReservedId(s.props[i].id)) ok = false;
+    if (i >= game_props && (s.props[i].id != 0 || s.props[i].value != 0)) ok = false;
+  }
+  if (!ok) std::fprintf(stderr, "  %s: reserved id or nonzero tail outside prop_count\n", what);
+  return ok;
+}
+
+static bool SendRegister(Raw& c, const SessionInfo& s, uint8_t type = static_cast<uint8_t>(MsgType::kRegister)) {
+  RegisterMsg m{};
+  m.hdr.magic = kMagic;
+  m.hdr.version = kProtocolVersion;
+  m.hdr.type = type;
+  m.session = s;
+  return c.Send(&m, sizeof(m));
+}
+
+static bool WaitAck(Raw& c, SessionInfo* ack, int timeout_ms = 2000) {
+  const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+  while (std::chrono::steady_clock::now() < end) {
+    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(end - std::chrono::steady_clock::now());
+    uint8_t buf[1024] = {};
+    const int n = WaitRecv(c.s, buf, sizeof(buf), int(left.count()));
+    if (n <= 0) break;
+    if (n < int(sizeof(MsgHeader))) continue;
+    MsgHeader h{};
+    std::memcpy(&h, buf, sizeof(h));
+    if (h.magic != kMagic || h.version != kProtocolVersion) continue;
+    if (h.type == static_cast<uint8_t>(MsgType::kPing) && n >= int(sizeof(PingMsg))) {
+      PingMsg p{};
+      std::memcpy(&p, buf, sizeof(p));
+      p.hdr.type = static_cast<uint8_t>(MsgType::kPong);
+      c.Send(&p, sizeof(p));
+      continue;
+    }
+    if (h.type == static_cast<uint8_t>(MsgType::kRegisterAck) && n == int(sizeof(RegisterMsg))) {
+      RegisterMsg r{};
+      std::memcpy(&r, buf, sizeof(r));
+      if (ack) *ack = r.session;
+      return true;
+    }
+  }
+  return false;
+}
+
+static bool ExpectSilence(Raw& c, int timeout_ms = 250) {
+  uint8_t buf[1024];
+  const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+  while (std::chrono::steady_clock::now() < end) {
+    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(end - std::chrono::steady_clock::now());
+    if (WaitRecv(c.s, buf, sizeof(buf), int(left.count())) > 0) return false;
+  }
+  return true;
+}
+
+static bool RegisterNew(Raw& c, uint64_t sid, int game_props, bool with_version, uint32_t version,
+                        bool with_marker, SessionInfo* ack) {
+  SessionInfo s = BaseSession(sid, true);
+  SetProps(s, game_props, with_version, version, with_marker);
+  if (!SendRegister(c, s)) return false;
+  return WaitAck(c, ack);
+}
+
+static bool QueryList(Raw& c, uint64_t want_sid, SessionInfo* out) {
+  MsgHeader q{};
+  q.magic = kMagic;
+  q.version = kProtocolVersion;
+  q.type = static_cast<uint8_t>(MsgType::kQuery);
+  if (!c.Send(&q, sizeof(q))) return false;
+  uint8_t buf[1400] = {};
+  const int n = WaitRecv(c.s, buf, sizeof(buf), 1000);
+  if (n < int(sizeof(ListMsg))) return false;
+  ListMsg lm{};
+  std::memcpy(&lm, buf, sizeof(lm));
+  if (lm.hdr.magic != kMagic || lm.hdr.version != kProtocolVersion ||
+      lm.hdr.type != static_cast<uint8_t>(MsgType::kList))
+    return false;
+  const int count = lm.count;
+  if (n < int(sizeof(ListMsg) + size_t(count) * sizeof(SessionInfo))) return false;
+  for (int i = 0; i < count; ++i) {
+    SessionInfo si{};
+    std::memcpy(&si, buf + sizeof(ListMsg) + size_t(i) * sizeof(SessionInfo), sizeof(si));
+    if (si.session_id == want_sid) {
+      if (out) *out = si;
+      return true;
+    }
+  }
+  return false;
+}
+
+struct RoomsOld {
+  br::Header hdr;
+  uint32_t token;
+  uint16_t page;
+  uint16_t total;
+  uint8_t count;
+  br::Room rooms[br::kRoomsPerPage];
+};
+
+static bool QueryRooms(Raw& c, uint32_t token, br::RoomsMsg* out) {
+  br::RoomsMsg q{};
+  q.hdr.magic = kMagic;
+  q.hdr.version = kProtocolVersion;
+  q.hdr.type = br::kRoomsQuery;
+  q.token = token;
+  q.page = 0;
+  if (!c.Send(&q, sizeof(q))) return false;
+  uint8_t buf[1400] = {};
+  const int n = WaitRecv(c.s, buf, sizeof(buf), 1000);
+  if (n != int(sizeof(br::RoomsMsg))) return false;
+  br::RoomsMsg a{};
+  std::memcpy(&a, buf, sizeof(a));
+  if (a.hdr.magic != kMagic || a.hdr.version != kProtocolVersion || a.hdr.type != br::kRooms ||
+      a.token != token)
+    return false;
+  if (out) *out = a;
+  return true;
+}
+
+// The pre-existing 73-byte relay info message (relay_info.cpp), read by its old layout.
+#pragma pack(push, 1)
+struct OldInfoMsg {
+  uint32_t magic;
+  uint32_t version;
+  uint8_t type;
+  uint32_t token;
+  uint16_t players;
+  uint16_t sessions;
+  uint32_t icon_size;
+  uint32_t icon_crc;
+  char name[48];
+};
+#pragma pack(pop)
+static_assert(sizeof(OldInfoMsg) == 73, "old info readers expect 73 bytes");
+
+int main() {
+  std::setvbuf(stdout, nullptr, _IONBF, 0);
+#ifdef _WIN32
+  WSADATA wsa;
+  if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 1;
+#endif
+  static_assert(sizeof(br::DetailsMsg) == 469, "old details readers expect 469 bytes");
+
+  const auto unique = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+  const fs::path root = fs::temp_directory_path() / ("larecomp_relay_version_" + unique);
+  const fs::path data_dir = root / "data";
+  fs::create_directories(data_dir);
+  const std::string base_cfg = "name = \"Version Test Relay\"\nidentity_master_key = \"\"\n";
+  WriteFile(data_dir / "server.toml", base_cfg + "online_version_min = 2\nonline_version_max = 3\n");
+  const fs::path log_path = root / "relay.log";
+  TestLogCapture capture(log_path);
+  Check(capture.good(), "capture relay log");
+  const uint16_t port = PickRelayPort();
+  Check(port != 0, "found a free loopback port pair");
+  if (!port || !capture.good()) return 1;
+  g_identity_reload_ms.store(100);
+  std::vector<std::string> arg_text = {"larecomp_relay_server", "--bind", "127.0.0.1", "--port",
+                                       std::to_string(port), "--data-dir", data_dir.string()};
+  std::vector<char*> args;
+  for (auto& s : arg_text) args.push_back(s.data());
+  std::atomic<int> relay_rc{-1};
+  std::thread relay([&] { relay_rc = larecomp_relay_program_main(int(args.size()), args.data()); });
+
+  const bool up = WaitRange(port, 2, 3, 6000);
+  Check(up, "range query is answered: red");
+  const RangeAnswer initial = AskRange(port, 0x12345678u);
+  Check(initial.answered && initial.min == 2 && initial.max == 3 && initial.bytes == int(sizeof(RangeMsg)),
+        "range query answered with token, effective range and same-size answer: red");
+
+  // Two fresh senders outside the range: each must see no ping and no ack,
+  // create no peer, and count in /status.
+  {
+    Raw cold(port);
+    SessionInfo cs = BaseSession(0x1001, true);
+    SetProps(cs, 2, true, 1, true);
+    Check(SendRegister(cold, cs) && ExpectSilence(cold), "too old register gets no ping or ack: red");
+    Check(StatusInt("version_refused") == 1, "too old refusal counted in status: red");
+    Raw cnew(port);
+    SessionInfo ns = BaseSession(0x1002, true);
+    SetProps(ns, 2, true, 4, true);
+    Check(SendRegister(cnew, ns) && ExpectSilence(cnew), "too new register gets no ping or ack: red");
+    Check(StatusInt("version_refused") == 2, "too new refusal counted in status: red");
+    // More quick refusals: the log stays bounded, the counter does not.
+    for (int i = 0; i < 5; ++i) {
+      SessionInfo rs = BaseSession(0x1010 + uint64_t(i), true);
+      SetProps(rs, 0, true, 1, false);
+      SendRegister(cold, rs);
+    }
+    for (int i = 0; i < 100 && StatusInt("version_refused") < 7; ++i)
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    Check(StatusInt("version_refused") == 7, "every refusal counted, log stays bounded: red");
+    Check(StatusInt("peers") == 0, "refused registers create no peer: red");
+  }
+
+  // In-range host with game props plus both reserved props: ack and all public
+  // exits strip the reserved properties; in-range is a guard on the base.
+  Raw host(port);
+  SessionInfo host_ack{};
+  Check(RegisterNew(host, 0x2001, 2, true, 2, true, &host_ack), "guard: in-range register accepted");
+  Check(AllSlotsClean(host_ack, 2, "ack"), "register ack strips reserved properties from all 40 slots: red");
+
+  Raw requester(port);
+  SessionInfo req_ack{};
+  Check(RegisterNew(requester, 0x3001, 0, true, 2, false, &req_ack), "guard: in-range requester accepted");
+  {
+    SessionInfo listed{};
+    Check(QueryList(requester, 0x2001, &listed) && AllSlotsClean(listed, 2, "list"),
+          "host list strips reserved properties from all 40 slots: red");
+    br::RoomsMsg rooms{};
+    Check(QueryRooms(requester, 0x4444u, &rooms), "guard: rooms query answered");
+    bool found = false;
+    for (int i = 0; i < int(rooms.count); ++i) {
+      const br::Room& r = rooms.rooms[i];
+      if (r.host_vip != host_ack.virtual_ip) continue;
+      found = true;
+      bool ok = r.prop_count == 2;
+      for (int k = 0; k < 2 && ok; ++k) {
+        ok = r.props[k].id == 0x1000u + uint32_t(k) && r.props[k].value == 0x2000u + uint32_t(k) &&
+             !IsReservedId(r.props[k].id);
+      }
+      Check(ok, "rooms reply strips reserved properties: red");
+    }
+    Check(found, "guard: host room listed");
+  }
+  // Full 40-property register: 38 game props + both reserved properties.
+  Raw full(port);
+  SessionInfo full_ack{};
+  Check(RegisterNew(full, 0x2002, kGamePropsCap, true, 2, true, &full_ack),
+        "guard: 40-slot register accepted");
+  Check(AllSlotsClean(full_ack, kGamePropsCap, "full ack"),
+        "a full 40-property set leaves the 38 game props: red");
+
+  // Invalid range reload keeps last good (2..3).
+  WriteFile(data_dir / "server.toml", base_cfg + "online_version_min = 9\nonline_version_max = 2\n");
+  Check(WaitLogContains(log_path, "keeping last good settings", 3000),
+        "invalid reload is logged before the range check: red");
+  {
+    const RangeAnswer a = AskRange(port, 0x5555u);
+    Check(a.answered && a.min == 2 && a.max == 3, "invalid range keeps last good range: red");
+  }
+
+  // Valid reload to 4..5: existing peers stay, new registers checked.
+  WriteFile(data_dir / "server.toml", base_cfg + "online_version_min = 4\nonline_version_max = 5\n");
+  Check(WaitRange(port, 4, 5), "valid reload publishes new range: red");
+  {
+    const long long refused_before = StatusInt("version_refused");
+    SessionInfo hb = host_ack;
+    SetProps(hb, 2, true, 2, true);
+    hb.virtual_ip = host_ack.virtual_ip;
+    Check(SendRegister(host, hb, static_cast<uint8_t>(MsgType::kHeartbeat)), "existing peer heartbeat sent");
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    Check(StatusInt("version_refused") == refused_before, "existing peer heartbeat not refused on reload: guard");
+    SessionInfo listed{};
+    Check(QueryList(requester, 0x2001, &listed), "existing peer keeps its place on reload: red");
+    Raw old2(port);
+    SessionInfo os = BaseSession(0x4001, true);
+    SetProps(os, 1, true, 2, false);
+    Check(SendRegister(old2, os) && ExpectSilence(old2), "new too-old register refused after reload: red");
+    Raw new4(port);
+    SessionInfo ns = BaseSession(0x4002, true);
+    SetProps(ns, 1, true, 4, true);
+    Check(SendRegister(new4, ns) && WaitAck(new4, &ns), "guard: new in-range register accepted after reload");
+  }
+
+  // Absent range keys accept every number; missing number counts as baseline 1.
+  WriteFile(data_dir / "server.toml", base_cfg);
+  Check(WaitRange(port, 0, 0xFFFFFFFFu), "absent range publishes every-number range: red");
+  {
+    Raw any(port);
+    SessionInfo as = BaseSession(0x5001, true);
+    SetProps(as, 1, true, 99, false);
+    Check(SendRegister(any, as) && WaitAck(any, &as), "guard: absent range accepts a high number");
+  }
+  WriteFile(data_dir / "server.toml", base_cfg + "online_version_min = 1\nonline_version_max = 1\n");
+  Check(WaitRange(port, 1, 1), "range 1..1 published: red");
+  {
+    Raw none(port);
+    SessionInfo ns = BaseSession(0x6001, true);
+    SetProps(ns, 1, false, 0, false);
+    Check(SendRegister(none, ns) && WaitAck(none, &ns), "guard: missing number counts as baseline");
+  }
+
+  // Old readers: 469-byte details and 73-byte info layouts unchanged.
+  {
+    Raw c(port);
+    uint8_t dq[sizeof(br::DetailsMsg)] = {};
+    auto* dh = reinterpret_cast<br::Header*>(dq);
+    dh->magic = br::kMagic;
+    dh->version = br::kVersion;
+    dh->type = br::kDetailsQuery;
+    const uint32_t token = 0x7777u;
+    std::memcpy(dq + sizeof(br::Header), &token, 4);
+    Check(c.Send(dq, sizeof(dq)), "old details query sent");
+    uint8_t buf[600] = {};
+    const int n = WaitRecv(c.s, buf, sizeof(buf), 1000);
+    Check(n == int(sizeof(br::DetailsMsg)), "guard: old 469-byte details reader size unchanged");
+    if (n == int(sizeof(br::DetailsMsg))) {
+      br::DetailsMsg d{};
+      std::memcpy(&d, buf, sizeof(d));
+      Check(d.hdr.type == br::kDetails && d.token == token && std::string(d.name) == "Version Test Relay",
+            "guard: old details reader parses relay fields");
+    }
+    OldInfoMsg iq{};
+    iq.magic = 0x3230434Du;
+    iq.version = 5;
+    iq.type = 20;
+    iq.token = 0x8888u;
+    Check(c.Send(&iq, sizeof(iq)), "old info query sent");
+    uint8_t ibuf[128] = {};
+    const int in = WaitRecv(c.s, ibuf, sizeof(ibuf), 1000);
+    Check(in == int(sizeof(OldInfoMsg)), "guard: old 73-byte info reader size unchanged");
+    if (in == int(sizeof(OldInfoMsg))) {
+      OldInfoMsg ia{};
+      std::memcpy(&ia, ibuf, sizeof(ia));
+      Check(ia.type == 21 && ia.token == 0x8888u && std::string(ia.name) == "Version Test Relay",
+            "guard: old info reader parses relay fields");
+    }
+  }
+
+  std::raise(SIGTERM);
+  for (int i = 0; i < 1000 && relay_rc.load() == -1; ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  Check(relay_rc.load() != -1, "relay stops on SIGTERM");
+  if (relay_rc.load() != -1) relay.join();
+  const std::string log = capture.Finish();
+  Check(log.find("online version range: 2..3") != std::string::npos, "log reports the version range");
+  Check(log.find("online_version_min must be at most online_version_max") != std::string::npos &&
+            log.find("keeping last good settings") != std::string::npos,
+        "invalid reload is logged and keeps last good settings: red");
+  size_t refusals = 0, pos = 0;
+  while ((pos = log.find("online version ", pos)) != std::string::npos) {
+    if (log.compare(pos, 20, "online version range") != 0) ++refusals;
+    pos += 15;
+  }
+  Check(refusals >= 1 && refusals <= 2, "refusal log is bounded under a burst: red");
+  Check(relay_rc.load() == 0, "relay exits 0 on SIGTERM");
+  fs::remove_all(root);
+  std::printf("relay version: %d failure(s)\n", g_failures);
+  std::fflush(stdout);
+  std::_Exit(g_failures ? 1 : 0);
+}

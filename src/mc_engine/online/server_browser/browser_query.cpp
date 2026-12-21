@@ -349,6 +349,10 @@ ServerView QueryServer(const Target& t, uint32_t known_icon_crc, const Options& 
                 icon_out = relay_info::FetchIcon(t.host, t.port, info.icon_crc, info.icon_size, opts.udp_timeout_ms);
         }
     }
+    if (v.answered) {
+        v.online_range = relay_info::QueryRange(t.host, t.port, opts.udp_timeout_ms < 200 ? opts.udp_timeout_ms : 200);
+        v.online_fit = online_version::Compare(online_version::kGame, v.online_range);
+    }
     return v;
 }
 

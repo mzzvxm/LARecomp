@@ -22,6 +22,8 @@
 #include <utility>
 #include <vector>
 
+#include "../online_preflight.h"
+
 namespace larecomp::browser::joinserver {
 
 inline constexpr uint16_t kDefaultRelayPort = 31000;
@@ -508,6 +510,8 @@ inline const char* StateName(State s) {
 // game shows and logs. `detail` is the part only the caller knows (a mod list, the number of minutes, the text the join said).
 namespace reason {
 inline constexpr const char* kBadArgument = "bad_argument";
+inline constexpr const char* kVersionTooOld = online_version::kVersionTooOldReason;
+inline constexpr const char* kVersionTooNew = online_version::kVersionTooNewReason;
 inline constexpr const char* kServerUnreachable = "server_unreachable";
 inline constexpr const char* kServerTooOld = "server_too_old";
 inline constexpr const char* kModsMissing = "mods_missing";
@@ -529,9 +533,16 @@ inline constexpr const char* kInSession = "in_session";
 inline constexpr const char* kNoSession = "no_session";
 }  // namespace reason
 
+// The failure reason word for a version mismatch, or nullptr when compatible.
+inline constexpr const char* VersionFailureReason(online_version::Fit fit) {
+    return online_version::VersionFailureReason(fit);
+}
+
 inline std::string FailureMessage(const std::string& why, const Target& t, const std::string& detail = {}) {
     const std::string server = t.Address();
     if (why == reason::kBadArgument) return "The join argument is not valid: " + detail + ".";
+    if (why == reason::kVersionTooOld) return online_version::kTooOldText;
+    if (why == reason::kVersionTooNew) return online_version::kTooNewText;
     if (why == reason::kServerUnreachable) return "The server " + server + " did not answer.";
     if (why == reason::kServerTooOld) return "The server " + server + " is too old to list its rooms, so " + t.room + "'s room cannot be found.";
     if (why == reason::kModsMissing) return "The server " + server + " needs mods this game does not have: " + detail + ".";
