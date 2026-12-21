@@ -362,6 +362,87 @@ inline void BoomLookNoteCleared(BoomLookTrack& t) {
   t.last_yaw = 0.0f;
 }
 
+constexpr int kBoomLookSlots = 8;
+struct BoomLookEntry {
+  uint32_t id = 0;
+  BoomLookTrack track;
+  int64_t last_seen = 0;
+  int64_t last_moved = 0;
+};
+
+// The camBoomCS objects in play. The boom whose lookaround fields moved most recently is live; a camera-view change moves a
+// new boom, which hands the live role over. The table keeps the eight most recently seen booms and evicts the least recently
+// seen non-live one when a new address arrives.
+struct BoomLookTable {
+  BoomLookEntry entries[kBoomLookSlots] = {};
+  uint32_t live_id = 0;
+
+  BoomLookEntry* Find(uint32_t id) {
+    if (!id) return nullptr;
+    for (auto& e : entries) if (e.id == id) return &e;
+    return nullptr;
+  }
+  const BoomLookEntry* Find(uint32_t id) const {
+    if (!id) return nullptr;
+    for (const auto& e : entries) if (e.id == id) return &e;
+    return nullptr;
+  }
+
+  BoomLookEntry* FindOrInsert(uint32_t id, int64_t now, uint32_t* evicted_id = nullptr,
+                              BoomLookTrack* evicted = nullptr) {
+    if (!id) return nullptr;
+    if (auto* e = Find(id)) {
+      e->last_seen = now;
+      return e;
+    }
+    BoomLookEntry* pick = nullptr;
+    for (auto& e : entries) if (!e.id) { pick = &e; break; }
+    if (!pick) {
+      for (auto& e : entries) {
+        if (e.id == live_id) continue;
+        if (!pick || e.last_seen < pick->last_seen) pick = &e;
+      }
+      if (!pick) for (auto& e : entries) if (!pick || e.last_seen < pick->last_seen) pick = &e;
+    }
+    if (!pick) return nullptr;
+    if (pick->id) {
+      if (evicted_id) *evicted_id = pick->id;
+      if (evicted) *evicted = pick->track;
+      if (pick->id == live_id) live_id = 0;
+    }
+    *pick = BoomLookEntry{};
+    pick->id = id;
+    pick->last_seen = now;
+    return pick;
+  }
+
+  bool Observe(uint32_t id, float yaw, float lift, int64_t now, uint32_t* evicted_id = nullptr,
+               BoomLookTrack* evicted = nullptr) {
+    BoomLookEntry* e = FindOrInsert(id, now, evicted_id, evicted);
+    if (!e) return false;
+    const bool moved = BoomLookObserve(e->track, yaw, lift);
+    if (moved) {
+      e->last_moved = now;
+      live_id = id;
+    }
+    return moved;
+  }
+
+  void ResetLive() { live_id = 0; }
+  bool IsLive(uint32_t id) const { return live_id != 0 && live_id == id; }
+  bool ShouldDrive(uint32_t id) const { return live_id == 0 || live_id == id; }
+  int Size() const {
+    int n = 0;
+    for (const auto& e : entries) if (e.id) ++n;
+    return n;
+  }
+};
+
+enum class BoomLookReleaseAction { Leave, Zero };
+inline BoomLookReleaseAction DecideBoomLookRelease(bool live, bool holds_write) {
+  return (!live && holds_write) ? BoomLookReleaseAction::Zero : BoomLookReleaseAction::Leave;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------------------
 // The mouse as the right stick, off the road
 // ---------------------------------------------------------------------------------------------------------------------------------------

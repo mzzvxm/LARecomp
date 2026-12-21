@@ -336,6 +336,40 @@ void TestPadStickAndGameReturn() {
     CHECK(!BoomLookHoldsWrite(tr, 0.0f));
     CHECK(!BoomLookObserve(tr, NAN, 0.0f));
     CHECK(!BoomLookHoldsWrite(tr, NAN));
+    // The live boom hands over when another boom starts moving and the old one stops; the old boom is the one that is
+    // cleared (release action), and the live boom is left alone.
+    BoomLookTable table;
+    CHECK(!table.Observe(0xA, 0.0f, 0.0f, 10));
+    CHECK(table.Observe(0xA, 0.5f, 0.0f, 20));
+    CHECK(table.IsLive(0xA) && table.ShouldDrive(0xA) && !table.ShouldDrive(0xB));
+    CHECK(!table.Observe(0xB, 0.0f, 0.0f, 30));
+    CHECK(table.IsLive(0xA));
+    CHECK(table.Observe(0xB, 0.5f, 0.0f, 40));
+    CHECK(table.IsLive(0xB) && table.ShouldDrive(0xB) && !table.ShouldDrive(0xA));
+    CHECK(DecideBoomLookRelease(table.IsLive(0xA), true) == BoomLookReleaseAction::Zero);
+    CHECK(DecideBoomLookRelease(table.IsLive(0xB), true) == BoomLookReleaseAction::Leave);
+    CHECK(DecideBoomLookRelease(false, false) == BoomLookReleaseAction::Leave);
+    CHECK(DecideBoomLookRelease(true, false) == BoomLookReleaseAction::Leave);
+    // A rig change forgets the live choice: an unknown/new boom can be driven before it has moved.
+    table.ResetLive();
+    CHECK(!table.IsLive(0xB) && table.ShouldDrive(0xB) && table.ShouldDrive(0xC));
+    CHECK(!table.Observe(0xC, 0.0f, 0.0f, 50));
+    CHECK(table.ShouldDrive(0xC));
+    CHECK(table.Observe(0xC, 0.5f, 0.0f, 60));
+    CHECK(table.IsLive(0xC) && !table.ShouldDrive(0xB) && !table.ShouldDrive(0xA));
+    // The table keeps eight booms and evicts the one not seen for longest when a ninth arrives.
+    BoomLookTable full;
+    for (uint32_t i = 0; i < uint32_t(kBoomLookSlots); ++i) {
+        full.Observe(0x100 + i, 0.0f, 0.0f, int64_t(i + 1));
+    }
+    CHECK(full.Size() == kBoomLookSlots);
+    full.Observe(0x100, 0.0f, 0.0f, 100);  // keeps slot 0 newest before the eviction below
+    uint32_t evicted = 0;
+    BoomLookTrack evicted_track;
+    full.Observe(0x200, 0.0f, 0.0f, 110, &evicted, &evicted_track);
+    CHECK(evicted == 0x101 && full.Size() == kBoomLookSlots);
+    CHECK(full.Find(0x101) == nullptr && full.Find(0x200) != nullptr);
+    CHECK(full.Find(0x100) != nullptr && full.Find(0x200)->last_seen == 110);
     // The boom's own return: after the delay StepLook holds the target and the game's producer swings cs452/456 back.
     LookParams p;
     p.game_returns = true;

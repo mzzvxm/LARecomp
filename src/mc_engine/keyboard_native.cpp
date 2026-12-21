@@ -1809,7 +1809,6 @@ larecomp::prompts::UiSignals UiSignalsOf(const uint8_t* b) {
 larecomp::prompts::Context ScreenContext() {
     return larecomp::prompts::ContextForScreen(g_game_entered, g_ui_signals, g_ui_movie_name);
 }
-bool MenuContext() { return ScreenContext() != larecomp::prompts::Context::Drive; }
 
 std::string UiReason() { return g_game_entered ? larecomp::prompts::DescribeUi(g_ui_signals, g_ui_movie_name) : std::string("game not entered"); }
 

@@ -21,6 +21,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -1386,39 +1387,52 @@ void Hook_CameraBoomLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister& 
     const bool use = larecomp::settings::cam_freelook_boom.Get();
     const bool record = larecomp::settings::cam_orbit_record.Get();
     const bool diag = larecomp::settings::cam_freelook_diag.Get();
-    struct BoomSlot {
-        uint32_t cs = 0;
-        larecomp::mouselook::BoomLookTrack track;
-    };
-    static BoomSlot slots[8] = {};
-    static uint32_t live_cs = 0;
-    BoomSlot* slot = nullptr;
-    for (auto& s : slots) if (s.cs == cs || !s.cs) { slot = &s; break; }
-    if (!slot) return;
-    if (!slot->cs) slot->cs = cs;
+    const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                               std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (use) g_boom_seen_ns.store(now_ns, std::memory_order_relaxed);
+    static larecomp::mouselook::BoomLookTable table;
+    static int32_t last_rig = std::numeric_limits<int32_t>::max();
+    static uint32_t logged_live = 0;
+    const int32_t rig = CurrentCameraRig();
+    if (last_rig == std::numeric_limits<int32_t>::max()) last_rig = rig;
+    else if (rig != last_rig) {
+        const uint32_t old_live = table.live_id;
+        last_rig = rig;
+        table.ResetLive();
+        logged_live = 0;
+        if (use && old_live)
+            MC_INFO("[cam-look] camera rig -> {}: boom 0x{:08X} handed off", rig, old_live);
+    }
     const float seen_yaw = ReadGuestFloat(cs + 452);
     const float seen_lift = ReadGuestFloat(cs + 460);
-    const bool moved = larecomp::mouselook::BoomLookObserve(slot->track, seen_yaw, seen_lift);
-    if (moved && live_cs == 0) {
-        live_cs = cs;
+    uint32_t evicted_id = 0;
+    larecomp::mouselook::BoomLookTrack evicted_track;
+    const bool moved = table.Observe(cs, seen_yaw, seen_lift, now_ns, &evicted_id, &evicted_track);
+    if (evicted_id && evicted_track.wrote_yaw != 0.0f) {
+        const float cur = ReadGuestFloat(evicted_id + 452);
+        if (larecomp::mouselook::BoomLookHoldsWrite(evicted_track, cur)) WriteGuestFloat(evicted_id + 452, 0.0f);
     }
+    if (moved && table.live_id != logged_live) {
+        logged_live = table.live_id;
+        MC_INFO("[cam-look] live boom 0x{:08X} (rig {})", table.live_id, rig);
+    }
+    auto* slot = table.Find(cs);
+    if (!slot) return;
     if (diag) {
         MC_INFO("[cam-look] fields cs=0x{:08X} active={} cs452={:.5f} cs456={:.5f} cs460={:.5f} yaw={:.4f} pitch={:.4f} live={}",
                 cs, int(g_look_active.load(std::memory_order_relaxed)), seen_yaw, ReadGuestFloat(cs + 456),
-                seen_lift, g_yaw, g_pitch, int(cs == live_cs));
-    }
-    if (use) {
-        g_boom_seen_ns.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                 std::chrono::steady_clock::now().time_since_epoch()).count(), std::memory_order_relaxed);
+                seen_lift, g_yaw, g_pitch, int(table.IsLive(cs)));
     }
     if (!use && !record) return;
     if (!g_look_active.load(std::memory_order_relaxed)) {
         if (use) {
-            for (auto& s : slots) {
-                if (!s.cs || s.track.wrote_yaw == 0.0f) continue;
-                const float cur = ReadGuestFloat(s.cs + 452);
-                if (larecomp::mouselook::BoomLookHoldsWrite(s.track, cur)) {
-                    WriteGuestFloat(s.cs + 452, 0.0f);
+            for (auto& s : table.entries) {
+                if (!s.id || s.track.wrote_yaw == 0.0f) continue;
+                const float cur = ReadGuestFloat(s.id + 452);
+                const bool holds = larecomp::mouselook::BoomLookHoldsWrite(s.track, cur);
+                if (larecomp::mouselook::DecideBoomLookRelease(table.IsLive(s.id), holds) ==
+                    larecomp::mouselook::BoomLookReleaseAction::Zero) {
+                    WriteGuestFloat(s.id + 452, 0.0f);
                     larecomp::mouselook::BoomLookNoteCleared(s.track);
                 }
             }
@@ -1463,17 +1477,19 @@ void Hook_CameraBoomLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister& 
     }
     const auto tune = ReadPadLookTune();
     if (g_game_return_path.load(std::memory_order_relaxed) && g_look_released.load(std::memory_order_relaxed)) {
-        // The producer swings the live boom's cs452/lift back with its own lerp. Any boom still holding our raw write
-        // (the dead one, or a camera that stopped updating) is put back to zero like the old release path did.
-        for (auto& s : slots) {
-            if (!s.cs || s.cs == live_cs || s.track.wrote_yaw == 0.0f) continue;
-            const float cur = ReadGuestFloat(s.cs + 452);
-            if (larecomp::mouselook::BoomLookHoldsWrite(s.track, cur)) {
-                WriteGuestFloat(s.cs + 452, 0.0f);
+        // The producer swings the live boom's cs452/lift back with its own lerp. A non-live boom still holding our raw
+        // write is put back to zero once; the live boom is left alone.
+        for (auto& s : table.entries) {
+            if (!s.id || s.track.wrote_yaw == 0.0f) continue;
+            const float cur = ReadGuestFloat(s.id + 452);
+            const bool holds = larecomp::mouselook::BoomLookHoldsWrite(s.track, cur);
+            if (larecomp::mouselook::DecideBoomLookRelease(table.IsLive(s.id), holds) ==
+                larecomp::mouselook::BoomLookReleaseAction::Zero) {
+                WriteGuestFloat(s.id + 452, 0.0f);
                 larecomp::mouselook::BoomLookNoteCleared(s.track);
             }
         }
-        if (live_cs != 0 && cs == live_cs) {
+        if (table.IsLive(cs)) {
             const float cur_yaw = ReadGuestFloat(cs + 452);
             if (std::isfinite(cur_yaw)) g_yaw = cur_yaw;
             const float lift = ReadGuestFloat(cs + 460);
@@ -1481,11 +1497,13 @@ void Hook_CameraBoomLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister& 
         }
         return;
     }
-    if (live_cs != 0 && cs != live_cs) {
-        // A second, non-live boom must not keep our last write; clear it once and never drive it again.
+    if (!table.ShouldDrive(cs)) {
+        // A non-live boom must not keep our last write; clear it once and do not drive it while another boom is live.
         if (slot->track.wrote_yaw != 0.0f) {
             const float cur = ReadGuestFloat(cs + 452);
-            if (larecomp::mouselook::BoomLookHoldsWrite(slot->track, cur)) {
+            const bool holds = larecomp::mouselook::BoomLookHoldsWrite(slot->track, cur);
+            if (larecomp::mouselook::DecideBoomLookRelease(false, holds) ==
+                larecomp::mouselook::BoomLookReleaseAction::Zero) {
                 WriteGuestFloat(cs + 452, 0.0f);
                 larecomp::mouselook::BoomLookNoteCleared(slot->track);
             }
