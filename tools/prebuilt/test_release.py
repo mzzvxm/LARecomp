@@ -169,19 +169,48 @@ class ReleaseTests(unittest.TestCase):
                    'state': 'uploaded'} for entry in entries]
         return entries, assets
 
-    def test_index_requires_four_verified_assets_and_canonical_keys(self):
+    def test_index_requires_six_verified_assets_and_canonical_keys(self):
+        self.assertEqual(CPU_LEVELS, ('baseline', 'x86-64-v3', 'x86-64-v4'))
         with tempfile.TemporaryDirectory() as folder:
             entries, assets = self.packages(Path(folder))
+        self.assertEqual(len(entries), 6)
+        self.assertEqual({(entry['os'], entry['cpu_level']) for entry in entries},
+                         {('linux', 'baseline'), ('linux', 'x86-64-v3'), ('linux', 'x86-64-v4'),
+                          ('windows', 'baseline'), ('windows', 'x86-64-v3'), ('windows', 'x86-64-v4')})
+        self.assertIn('larecomp-code-111111111111-windows-x86_64-x86-64-v4.zip',
+                      {entry['asset'] for entry in entries})
+        self.assertIn('larecomp-code-111111111111-linux-x86_64-x86-64-v4.tar.br',
+                      {entry['asset'] for entry in entries})
         self.assertEqual(make_index(REPO, COMMIT, entries, assets),
                          {'schema': 1, 'commit': COMMIT, 'packages': entries})
         with self.assertRaisesRegex(ValueError, 'one entry for each'):
             make_index(REPO, COMMIT, entries[:3], assets)
+        without_v4 = [entry for entry in entries if entry['cpu_level'] != 'x86-64-v4']
+        with self.assertRaisesRegex(ValueError, 'one entry for each'):
+            make_index(REPO, COMMIT, without_v4, assets)
         windows = [entry for entry in entries if entry['os'] == 'windows']
         self.assertEqual(make_index(REPO, COMMIT, windows, assets, platforms=('windows',))['packages'], windows)
         with self.assertRaisesRegex(ValueError, 'Invalid package key'):
             make_index(REPO, COMMIT, [{**entries[0], 'key_sha256': 'wrong'}, *entries[1:]], assets)
         with self.assertRaisesRegex(ValueError, 'does not match the uploaded asset'):
             make_index(REPO, COMMIT, entries, [{**assets[0], 'digest': None}, *assets[1:]])
+
+    def test_finalize_cli_reads_all_six_package_entries(self):
+        with tempfile.TemporaryDirectory() as folder:
+            entries, _ = self.packages(Path(folder))
+        pin = Path(__file__).resolve().parents[2] / 'tools/release/lar-rxsdk.pin'
+        names = [f'ENTRY_{platform.upper()}_{cpu.upper().replace("-", "_")}'
+                 for platform in TOOLCHAINS for cpu in CPU_LEVELS]
+        self.assertEqual(names, ['ENTRY_LINUX_BASELINE', 'ENTRY_LINUX_X86_64_V3', 'ENTRY_LINUX_X86_64_V4',
+                                 'ENTRY_WINDOWS_BASELINE', 'ENTRY_WINDOWS_X86_64_V3', 'ENTRY_WINDOWS_X86_64_V4'])
+        env = {'GITHUB_REPOSITORY': 'mzzvxm/LARecomp', 'GITHUB_SHA': COMMIT, 'GH_TOKEN': 'fixture',
+               'PREBUILT_RELEASE_REPO': REPO, 'PUBLISH_PREBUILT_CODE': 'false',
+               **{name: json.dumps(entry, separators=(',', ':')) for name, entry in zip(names, entries, strict=True)}}
+        with (patch.dict('os.environ', env, clear=True),
+              patch('sys.argv', ['release.py', 'finalize', '--release-id', '7']),
+              patch('release.finalize') as finalize):
+            main()
+        finalize.assert_called_once_with(REPO, COMMIT, pin.read_text(encoding='utf-8').strip(), 7, entries, False)
 
     def test_finalize_uploads_index_last_and_publishes_only_when_enabled(self):
         with tempfile.TemporaryDirectory() as folder:

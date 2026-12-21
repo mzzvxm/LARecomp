@@ -253,6 +253,19 @@ class Fixture(unittest.TestCase):
         provision.assert_not_called()
         archive_build.assert_not_called()
 
+    def test_builder_accepts_x86_64_v4(self):
+        with (patch.object(sys, 'argv', ['build.py', '--platform', 'windows', '--cpu', 'x86-64-v4',
+                                        '--work', str(self.root)]),
+              patch.dict(os.environ, {'ImageOS': 'windows', 'ImageVersion': 'fixture',
+                                      'GITHUB_REPOSITORY': 'mzzvxm/LARecomp'}, clear=True),
+              patch('build.vendor_hashes', return_value={}),
+              patch('build.check_tracked_headers'),
+              patch('build.provision'),
+              patch('build.archive_build') as archive_build,
+              patch('build.write_package', return_value=self.root / 'package.zip')):
+            build.main()
+        self.assertEqual(archive_build.call_args.args[4], 'x86-64-v4')
+
     def test_commit_preflight_uses_supplied_vendor_roots(self):
         kit = self.root / 'kit'
         kit.mkdir()
@@ -664,9 +677,9 @@ class Fixture(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, 'contains absolute path'):
             checks.check_bitcode_paths(archive, ['member.o'], 'llvm-ar', 'clang++.exe')
 
-    def package_key(self, toolchain):
+    def package_key(self, toolchain, cpu='baseline'):
         platform = 'linux' if toolchain == 'linux-kit-5' else 'windows'
-        key = {'commit': '1' * 40, 'sdk_commit': '2' * 40, 'defines': ['FEATURE'], 'cpu_level': 'baseline',
+        key = {'commit': '1' * 40, 'sdk_commit': '2' * 40, 'defines': ['FEATURE'], 'cpu_level': cpu,
                'toolchain': toolchain, 'format': 1, 'os': platform}
         (self.build / 'prebuilt-key.json').write_text(json.dumps(key), encoding='utf-8')
         self.archive.write_bytes(b'public code')
@@ -702,6 +715,13 @@ class Fixture(unittest.TestCase):
         (self.source / 'LICENSE').unlink()
         with self.assertRaisesRegex(ValueError, 'licence file'):
             write_package(self.source, self.build, output, 'runner', '42')
+
+    def test_windows_v4_package_keeps_cpu_level_in_name_and_manifest(self):
+        key = self.package_key('llvm-mingw-20261202', 'x86-64-v4')
+        asset = write_package(self.source, self.build, self.root / 'packages', 'runner', '42')
+        self.assertEqual(asset.name, 'larecomp-code-111111111111-windows-x86_64-x86-64-v4.zip')
+        with zipfile.ZipFile(asset) as zip:
+            self.assert_manifest(zip.read('manifest.json'), key)
 
     @unittest.skipUnless(shutil.which('brotli'), 'Brotli CLI is exercised on Linux')
     def test_linux_package(self):

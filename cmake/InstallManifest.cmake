@@ -374,7 +374,7 @@ function(larecomp_generate_install_manifest target)
     set(commit "${LARECOMP_BUILD_COMMIT_FULL}")
     larecomp_manifest_literal(sdk_generation larecomp_manifest.toml [=[^sdk_version = "([0-9]+\.[0-9]+)\.]=])
     larecomp_manifest_literal(title_id src/saveporter/larecomp_save_porter.cpp [=[^constexpr uint32_t kTitleId = 0x([0-9A-F]+)u]=])
-    larecomp_manifest_literal(cpu_refused src/cpu_level.cpp [=[^constexpr unsigned kExitCode = (0x[0-9A-Fa-f]+)]=])
+    larecomp_manifest_literal(cpu_refused src/cpu_guard.cpp [=[^constexpr unsigned kExitCode = (0x[0-9A-Fa-f]+)]=])
     math(EXPR cpu_refused "${cpu_refused}")
 
     # Read the same required files checked by IsGameInstalled. The codegen

@@ -184,7 +184,7 @@ def archive_build(source, root, build, platform, cpu, jobs, vendor_roots=()):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--platform', choices=TOOLCHAIN, required=True)
-    parser.add_argument('--cpu', choices=('baseline', 'x86-64-v3'), required=True)
+    parser.add_argument('--cpu', choices=('baseline', 'x86-64-v3', 'x86-64-v4'), required=True)
     parser.add_argument('--work', type=Path, required=True)
     parser.add_argument('--jobs', type=int, default=4)
     parser.add_argument('--vendor-root', type=Path, action='append', default=[])
