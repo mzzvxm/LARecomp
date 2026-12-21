@@ -53,8 +53,7 @@ int main() {
           "message and label helpers");
     Check(kMaxSessionProps == 40 && kGameSessionPropsMax == 38 &&
               kOnlineVersionPropSlot == 38 && kRoomMarkerPropSlot == 39 &&
-              kOnlineVersionPropId != kRoomMarkerPropId && kOnlineVersionPropId != 0 &&
-              kRoomMarkerPropId != 0,
+              kOnlineVersionPropId == 0x4C415256u && kRoomMarkerPropId == 0x4C41524Du,
           "38 game properties then the online version and room marker slots");
     Check(IsReservedProp(kOnlineVersionPropId) && IsReservedProp(kRoomMarkerPropId) &&
               !IsReservedProp(0x1234) && IsReservedSlot(38) && IsReservedSlot(39) &&

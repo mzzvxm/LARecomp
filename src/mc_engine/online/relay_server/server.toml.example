@@ -87,3 +87,10 @@ limit_unanswered_pps = 200
 # Live peers one IP address may hold at once (players behind one NAT or
 # tunnel share an address). 1 to 4096.
 max_peers_per_ip = 128
+
+# Online version range accepted for new registers, inclusive. Both keys absent
+# accepts every number. min must be at most max; a bad value keeps the last good
+# settings on reload. Existing peers keep their place; only new registers are
+# checked.
+# online_version_min = 1
+# online_version_max = 1

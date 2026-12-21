@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "../protocol/friends_protocol.h"
+#include "../online_version.h"
 
 namespace larecomp::friends {
 
@@ -223,8 +224,11 @@ class Service {
                     CanJoin(it->second, *m, *me, Invited(target, id, *m, now))) {
                     reply.ok = 1;
                     reply.host_vip = m->host_vip;
-                    reply.prop_count = static_cast<uint8_t>(std::min<size_t>(m->props.size(), browser::kRoomProps));
-                    std::copy_n(m->props.begin(), reply.prop_count, reply.props);
+                    for (const auto& p : m->props) {
+                        if (reply.prop_count >= browser::kRoomProps) break;
+                        if (larecomp::online_version::IsReservedProp(p.id)) continue;
+                        reply.props[reply.prop_count++] = p;
+                    }
                     invites_.erase({target, id});
                 }
                 break;
