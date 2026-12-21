@@ -2262,6 +2262,7 @@ else()
         src/mc_engine/online/rate_my_ride/rmr_net.cpp
         src/mc_engine/online/leaderboards/lb_protocol.cpp
         src/mc_engine/online/leaderboards/lb_store.cpp
+        src/mc_engine/online/server_abuse/server_abuse.cpp
         thirdparty/monocypher/monocypher.c
     )
     larecomp_enable_sqlite_store(larecomp_rmr_server)
@@ -2327,6 +2328,17 @@ else()
         target_link_libraries(larecomp_server_abuse_store_test PRIVATE ws2_32)
     elseif(Threads_FOUND)
         target_link_libraries(larecomp_server_abuse_store_test PRIVATE Threads::Threads)
+    endif()
+
+    add_executable(larecomp_server_abuse_core_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/server_abuse/server_abuse_core_test.cpp
+        src/mc_engine/online/server_abuse/server_abuse.cpp
+    )
+    if(WIN32)
+        target_compile_definitions(larecomp_server_abuse_core_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+        target_link_libraries(larecomp_server_abuse_core_test PRIVATE ws2_32)
+    elseif(Threads_FOUND)
+        target_link_libraries(larecomp_server_abuse_core_test PRIVATE Threads::Threads)
     endif()
 
     add_executable(larecomp_sqlite_store_test EXCLUDE_FROM_ALL
@@ -2467,6 +2479,7 @@ else()
     # Standalone, no SDK.
     add_executable(larecomp_relay_server
         src/mc_engine/online/relay_server/relay_server.cpp
+        src/mc_engine/online/server_abuse/server_abuse.cpp
         thirdparty/monocypher/monocypher.c
     )
     add_executable(larecomp_master_server
@@ -2474,6 +2487,7 @@ else()
         src/mc_engine/online/master_server/identity_registry.cpp
         src/mc_engine/online/rate_my_ride/rmr_net.cpp
         src/mc_engine/online/rate_my_ride/rmr_protocol.cpp
+        src/mc_engine/online/server_abuse/server_abuse.cpp
         thirdparty/monocypher/monocypher.c
     )
     # Host test of the master server contract: --data-dir, /status, SIGTERM
