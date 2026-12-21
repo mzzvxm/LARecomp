@@ -728,6 +728,12 @@ target_include_directories(larecomp_effect_fade_test PRIVATE src/mc_engine/hooks
 add_executable(larecomp_neon_pulse_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/neon_pulse_test.cpp)
 target_include_directories(larecomp_neon_pulse_test PRIVATE src/mc_engine/hooks)
+
+# The water buoyancy sample grid (src/mc_engine/hooks/water_grid.h: the 64 points sub_82562AB0 builds from the car's bound box, and the boxes that are refused) has a check that needs no game:
+#   cmake --build <build dir> --target larecomp_water_grid_test, then run <build dir>/larecomp_water_grid_test (exit 0 = passed).
+add_executable(larecomp_water_grid_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/water_grid_test.cpp)
+target_include_directories(larecomp_water_grid_test PRIVATE src/mc_engine/hooks)
 # The title screen's road reflection plane (src/mc_engine/hooks/title_road_plane.h: the probe rays, the ground hits, the plane they give, its follow time and its cut) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_title_road_plane_test, then run <build dir>/larecomp_title_road_plane_test (exit 0 = passed).
 add_executable(larecomp_title_road_plane_test EXCLUDE_FROM_ALL
