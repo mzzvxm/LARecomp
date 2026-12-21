@@ -324,8 +324,20 @@ bool EnsureAdminAuditWritable(const std::filesystem::path& path) {
   return static_cast<bool>(out);
 }
 
+#ifdef LARECOMP_SQLITE_TEST
+// Test-only seam: makes the append after the preflight fail, as when the disk
+// fills between the preflight and the audit line write.
+bool& TestAdminAuditAppendFailure() {
+  static bool fail = false;
+  return fail;
+}
+#endif
+
 bool AppendAdminAudit(const std::filesystem::path& path, const std::string& line) {
   if (path.empty()) return true;
+#ifdef LARECOMP_SQLITE_TEST
+  if (TestAdminAuditAppendFailure()) return false;
+#endif
   if (!PrepareAdminAuditDirectory(path)) return false;
   std::ofstream out(path, std::ios::binary | std::ios::app);
   if (!out) return false;
@@ -377,7 +389,7 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
       return;
     }
     const std::string action = QueryParam(query, "action");
-    if (!PrepareAdminAuditDirectory(admin_audit_log)) {
+    if (!EnsureAdminAuditWritable(admin_audit_log)) {
       const std::string error = "admin audit log is not writable";
       Log("admin " + action + " refused: " + error);
       resp.status = 500;
