@@ -112,6 +112,28 @@ std::string Lower(std::string s) {
   return s;
 }
 
+void ParseHeaders(const std::string& head,
+                  std::vector<std::pair<std::string, std::string>>* out) {
+  size_t pos = head.find("\r\n");
+  if (pos == std::string::npos) return;
+  pos += 2;
+  while (pos < head.size()) {
+    size_t end = head.find("\r\n", pos);
+    if (end == std::string::npos) end = head.size();
+    const std::string line = head.substr(pos, end - pos);
+    pos = end + 2;
+    const size_t colon = line.find(':');
+    if (colon == std::string::npos || colon == 0) continue;
+    std::string name = line.substr(0, colon);
+    std::string value = line.substr(colon + 1);
+    while (!value.empty() && (value.front() == ' ' || value.front() == '\t'))
+      value.erase(0, 1);
+    while (!value.empty() && (value.back() == ' ' || value.back() == '\t'))
+      value.pop_back();
+    out->emplace_back(std::move(name), std::move(value));
+  }
+}
+
 // Reads one HTTP message (request or response) into `head` (start line +
 // headers, without the blank line) and `body`. `max_body` bounds the
 // Content-Length the peer may announce. Without Content-Length (responses
@@ -495,6 +517,7 @@ bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>&
       } else {
         req.method = head.substr(0, a);
         req.path = head.substr(a + 1, b - a - 1);
+        ParseHeaders(head, &req.headers);
         handler(req, resp);
       }
     }

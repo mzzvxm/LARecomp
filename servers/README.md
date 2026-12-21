@@ -88,11 +88,19 @@ The master allows up to 1,000 new nicks per day globally by default
 (`--registrations-per-day <n>`, 0 disables the cap).
 Rate My Ride stores at most 10,000 rides or 2 GiB of current ride files by
 default (`--max-rides`, `--max-ride-bytes`), and refuses a new ride or write
-over 20 new rides / 50 writes per address per UTC day (`--new-rides-per-address-per-day`,
-`--writes-per-address-per-day`; overwrites, user data writes and ratings count
-as writes). Leaderboards cap total views, rows and logical bytes at 1024 /
-200,000 / 64 MiB (`--max-lb-views`, `--max-lb-rows`, `--max-lb-bytes`). All
-caps are configurable; `--quota-alert-percent` (default 85) sets the threshold
+over 20 new rides / 50 writes per address per UTC day
+(`--new-rides-per-address-per-day`, `--writes-per-address-per-day`). A write is
+an upload, an overwrite or an owner user-data save; ratings and purchases have
+their own daily per-address cap of 500 (`--ratings-per-address-per-day`).
+Leaderboards cap total views, rows and logical bytes at 1024 / 200,000 / 64
+MiB (`--max-lb-views`, `--max-lb-rows`, `--max-lb-bytes`), and new rows (a new
+view/owner pair) at 500 per address per UTC day
+(`--new-lb-rows-per-address-per-day`); updating an existing row does not count.
+The address is the IPv4 peer address; a non-IPv4 peer is tracked under its
+complete text. Daily address rows older than seven days are pruned. All caps
+are configurable; if a cap is lowered below current use, an overwrite that
+does not increase usage (smaller or same size) is still allowed.
+`--quota-alert-percent` (default 85) sets the threshold
 reported as `quota_alert` / `lb_quota_alert` in `/status`, which also exposes
 the current usage and limits. Over-cap writes get HTTP 200 with the protocol
 error `kNotAllowed`, before any file or row is written; nothing is deleted
@@ -100,14 +108,18 @@ automatically.
 Owner token pins live in `owner_pins` in `rmr.sqlite3`: the first upload (or
 first leaderboard write) pins a domain-separated BLAKE2b of the token for the
 owner key, and later overwrites, user data writes and leaderboard writes with a
-different token are refused. Pre-existing rides and rows stay open until their
-first write pins them.
+different token are refused; ratings use the rater's owner pin the same way.
+Pre-existing rides and rows stay open until their first write pins them.
 The loopback-only admin endpoint `/admin/v1` (key in `<data-dir>/rmr_admin.key`
-passed as `?key=`) accepts `action=delete-ride|restore-ride&id=<hex>` and
-`action=delete-row|restore-row&view=<id>&owner=<hex>`. Ride delete moves the
+by default, or `--admin-key-file <path>`, passed in the `X-Admin-Key` request
+header and compared in constant time) accepts
+`action=delete-ride|restore-ride&id=<hex>`,
+`action=delete-row|restore-row&view=<id>&owner=<hex>` and
+`action=clear-pin&owner=<hex>`. Ride delete moves the
 record (with its ratings) and files into the deleted archive for restore;
-leaderboard rows are archived in SQLite. Requests from non-loopback peers get
-404, a bad key 403.
+leaderboard rows are archived in SQLite (deleting a row again replaces its
+archive entry, so restore brings back the newest deleted row). Requests from
+non-loopback peers get 404, a bad or missing key 403.
 The master and Rate My Ride answer `GET /status` only to loopback clients, handle `SIGTERM` by
 finishing in-flight work, saving and exiting 0, and use systemd socket
 activation when `LISTEN_PID` names the process and `LISTEN_FDS` is at least 1.

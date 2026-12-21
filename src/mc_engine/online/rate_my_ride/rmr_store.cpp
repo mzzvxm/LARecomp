@@ -181,6 +181,7 @@ constexpr const char* kRideDbSchema =
     "  day INTEGER NOT NULL,"
     "  new_rides INTEGER NOT NULL,"
     "  writes INTEGER NOT NULL,"
+    "  ratings INTEGER NOT NULL DEFAULT 0,"
     "  PRIMARY KEY(address, day)"
     ");"
     "CREATE TABLE IF NOT EXISTS deleted_rides ("
@@ -222,6 +223,7 @@ constexpr const char* kStoreExtrasSchema =
     "CREATE TABLE IF NOT EXISTS address_daily ("
     "  address TEXT NOT NULL, day INTEGER NOT NULL,"
     "  new_rides INTEGER NOT NULL, writes INTEGER NOT NULL,"
+    "  ratings INTEGER NOT NULL DEFAULT 0,"
     "  PRIMARY KEY(address, day));"
     "CREATE TABLE IF NOT EXISTS deleted_rides ("
     "  id INTEGER PRIMARY KEY, owner BLOB NOT NULL, gamertag TEXT NOT NULL,"
@@ -239,6 +241,30 @@ constexpr const char* kStoreExtrasSchema =
     "  PRIMARY KEY(record_id, rater));";
 
 constexpr const char kOwnerPinKey[] = "larecomp.rmr.owner-pin.v1";
+
+bool EnsureAddressDailyRatings(larecomp::online::SqliteDb& db, std::string* error) {
+  larecomp::online::SqliteStatement s;
+  std::string detail;
+  bool ok = false;
+  if (!db.Prepare(s, "PRAGMA table_info(address_daily);", &detail)) {
+    if (error) *error = "cannot inspect address counters: " + detail;
+    return false;
+  }
+  for (;;) {
+    if (!s.Step(&ok, &detail)) {
+      if (error) *error = "cannot inspect address counters: " + detail;
+      return false;
+    }
+    if (!ok) break;
+    if (s.ColumnText(1) == "ratings") return true;
+  }
+  if (!db.Exec("ALTER TABLE address_daily ADD COLUMN ratings INTEGER NOT NULL DEFAULT 0;",
+               &detail)) {
+    if (error) *error = "cannot update address counters: " + detail;
+    return false;
+  }
+  return true;
+}
 
 bool OwnerFromHex(const std::string& text, uint64_t* out) {
   if (text.size() != 16 || !out) return false;
@@ -439,24 +465,41 @@ void Store::CheckQuotaAlertLocked(std::string* log) {
   }
 }
 
+void Store::PruneAddressDailyLocked(int64_t day) {
+#ifdef LARECOMP_RMR_SQLITE
+  if (!db_ || last_prune_day_ == day) return;
+  larecomp::online::SqliteStatement s;
+  std::string detail;
+  if (db_->Prepare(s, "DELETE FROM address_daily WHERE day < ?;", &detail) &&
+      s.BindInt(1, day - 7) && s.StepDone(&detail)) {
+    last_prune_day_ = day;
+  }
+#else
+  (void)day;
+#endif
+}
+
 Response Store::AddressLimitRefusal(const std::string& address, bool new_ride,
-                                    std::string& log) const {
+                                    bool count_write, bool count_rating, int64_t day,
+                                    std::string& log) {
   Response resp;
   if (address.empty()) return resp;
 #ifdef LARECOMP_RMR_SQLITE
   if (!db_) return resp;
-  const int64_t day = NowSec() / 86400;
+  PruneAddressDailyLocked(day);
   larecomp::online::SqliteStatement s;
   bool ok = false;
   std::string detail;
   int64_t new_count = 0;
   int64_t writes = 0;
+  int64_t ratings = 0;
   if (db_->Prepare(s,
-      "SELECT new_rides, writes FROM address_daily WHERE address = ? AND day = ?;",
+      "SELECT new_rides, writes, ratings FROM address_daily WHERE address = ? AND day = ?;",
       &detail) && s.BindText(1, address) && s.BindInt(2, day) &&
       s.Step(&ok, &detail) && ok) {
     new_count = s.ColumnInt(0);
     writes = s.ColumnInt(1);
+    ratings = s.ColumnInt(2);
   }
   if (limits_.new_rides_per_address_day &&
       new_ride && new_count + 1 > limits_.new_rides_per_address_day) {
@@ -464,28 +507,42 @@ Response Store::AddressLimitRefusal(const std::string& address, bool new_ride,
     log += " daily new-ride limit for address (refused)";
     return resp;
   }
-  if (limits_.writes_per_address_day && writes + 1 > limits_.writes_per_address_day) {
+  if (limits_.writes_per_address_day && count_write &&
+      writes + 1 > limits_.writes_per_address_day) {
     resp.err = kNotAllowed;
     log += " daily write limit for address (refused)";
     return resp;
   }
+  if (limits_.ratings_per_address_day && count_rating &&
+      ratings + 1 > limits_.ratings_per_address_day) {
+    resp.err = kNotAllowed;
+    log += " daily rating/purchase limit for address (refused)";
+    return resp;
+  }
 #else
   (void)new_ride;
+  (void)count_write;
+  (void)count_rating;
+  (void)day;
 #endif
   return resp;
 }
 
 #ifdef LARECOMP_RMR_SQLITE
 bool Store::BumpAddressCounters(larecomp::online::SqliteDb& db, const std::string& address,
-                                int64_t day, bool new_ride, std::string* error) {
+                                int64_t day, bool new_ride, bool count_write,
+                                bool count_rating, std::string* error) {
   if (address.empty()) return true;
   larecomp::online::SqliteStatement s;
   if (!db.Prepare(s,
-      "INSERT INTO address_daily(address, day, new_rides, writes) VALUES (?, ?, ?, 1)"
+      "INSERT INTO address_daily(address, day, new_rides, writes, ratings)"
+      " VALUES (?, ?, ?, ?, ?)"
       " ON CONFLICT(address, day) DO UPDATE SET"
       " new_rides = new_rides + excluded.new_rides,"
-      " writes = writes + excluded.writes;", error) ||
+      " writes = writes + excluded.writes,"
+      " ratings = ratings + excluded.ratings;", error) ||
       !s.BindText(1, address) || !s.BindInt(2, day) || !s.BindInt(3, new_ride ? 1 : 0) ||
+      !s.BindInt(4, count_write ? 1 : 0) || !s.BindInt(5, count_rating ? 1 : 0) ||
       !s.StepDone(error)) {
     if (error && error->empty()) *error = db.LastError();
     return false;
@@ -933,8 +990,9 @@ bool Store::SaveNew(const Record& r, const PinUpdate& pin, const WriteAccounting
       !InsertRide(*db_, r, &error) || !InsertRideFiles(*db_, r, &error) ||
       (pin.needed && !InsertOwnerPin(*db_, r.owner, pin.hash, pin.pinned_at,
                                      pin.legacy, &error)) ||
-      (acct.count_write &&
-       !BumpAddressCounters(*db_, acct.address, acct.day, acct.new_ride, &error))) {
+      ((acct.count_write || acct.count_rating) &&
+       !BumpAddressCounters(*db_, acct.address, acct.day, acct.new_ride, acct.count_write,
+                            acct.count_rating, &error))) {
     db_->Rollback();
     save_error_ = error.empty() ? "SQLite write failed" : error;
     return false;
@@ -965,8 +1023,9 @@ bool Store::SaveOverwrite(const Record& r, const PinUpdate& pin,
       !clear_ratings.BindInt(1, r.id) || !clear_ratings.StepDone(&error) ||
       (pin.needed && !InsertOwnerPin(*db_, r.owner, pin.hash, pin.pinned_at,
                                      pin.legacy, &error)) ||
-      (acct.count_write &&
-       !BumpAddressCounters(*db_, acct.address, acct.day, false, &error))) {
+      ((acct.count_write || acct.count_rating) &&
+       !BumpAddressCounters(*db_, acct.address, acct.day, false, acct.count_write,
+                            acct.count_rating, &error))) {
     db_->Rollback();
     save_error_ = error.empty() ? "SQLite write failed" : error;
     return false;
@@ -983,7 +1042,7 @@ bool Store::SaveOverwrite(const Record& r, const PinUpdate& pin,
 #endif
 }
 
-bool Store::SaveRating(const Record& r, uint64_t rater, uint8_t value,
+bool Store::SaveRating(const Record& r, uint64_t rater, uint8_t value, const PinUpdate& pin,
                        const WriteAccounting& acct) {
 #ifdef LARECOMP_RMR_SQLITE
   save_error_.clear();
@@ -1000,8 +1059,11 @@ bool Store::SaveRating(const Record& r, uint64_t rater, uint8_t value,
       !db_->Prepare(update, "UPDATE records SET num_ratings = ?, average = ? WHERE id = ?;", &error) ||
       !update.BindInt(1, r.num_ratings) || !update.BindDouble(2, r.average) ||
       !update.BindInt(3, r.id) || !update.StepDone(&error) ||
-      (acct.count_write &&
-       !BumpAddressCounters(*db_, acct.address, acct.day, false, &error))) {
+      (pin.needed && !InsertOwnerPin(*db_, rater, pin.hash, pin.pinned_at,
+                                     pin.legacy, &error)) ||
+      ((acct.count_write || acct.count_rating) &&
+       !BumpAddressCounters(*db_, acct.address, acct.day, false, acct.count_write,
+                            acct.count_rating, &error))) {
     db_->Rollback();
     save_error_ = error.empty() ? "SQLite write failed" : error;
     return false;
@@ -1010,6 +1072,7 @@ bool Store::SaveRating(const Record& r, uint64_t rater, uint8_t value,
   return true;
 #else
   (void)r; (void)rater; (void)value;
+  (void)pin;
   (void)acct;
   if (!Save()) { save_error_ = "cannot write rmr.db"; return false; }
   save_error_.clear();
@@ -1031,8 +1094,9 @@ bool Store::SaveUserData(const Record& r, const PinUpdate& pin,
       !update.StepDone(&error) ||
       (pin.needed && !InsertOwnerPin(*db_, r.owner, pin.hash, pin.pinned_at,
                                      pin.legacy, &error)) ||
-      (acct.count_write &&
-       !BumpAddressCounters(*db_, acct.address, acct.day, false, &error))) {
+      ((acct.count_write || acct.count_rating) &&
+       !BumpAddressCounters(*db_, acct.address, acct.day, false, acct.count_write,
+                            acct.count_rating, &error))) {
     db_->Rollback();
     save_error_ = error.empty() ? "SQLite write failed" : error;
     return false;
@@ -1673,11 +1737,13 @@ bool Store::OpenSqlite(std::string* error, bool* imported) {
     return false;
   }
   if (!db_->Exec(kStoreExtrasSchema, error) || !db_->Exec(kOwnerPinSchema, error) ||
-      !LoadPins(error)) {
+      !EnsureAddressDailyRatings(*db_, error) || !LoadPins(error)) {
     delete db_;
     db_ = nullptr;
     return false;
   }
+  last_prune_day_ = -1;
+  PruneAddressDailyLocked(NowSec() / 86400);
   if (!CheckLegacyUnchanged(error)) {
     delete db_;
     db_ = nullptr;
@@ -1751,7 +1817,7 @@ Response Store::Upload(const Request& req, uint64_t requester, std::string& log,
     resp.err = kInvalidArgs;
     return resp;
   }
-  resp = AddressLimitRefusal(address, true, log);
+  resp = AddressLimitRefusal(address, true, true, false, NowSec() / 86400, log);
   if (resp.err != kOk) return resp;
   if ((limits_.max_rides && records_.size() >= limits_.max_rides) ||
       (limits_.max_ride_bytes && ride_bytes_ + new_bytes > limits_.max_ride_bytes)) {
@@ -1851,11 +1917,11 @@ Response Store::Overwrite(const Request& req, uint64_t requester, Record& r, std
     resp.err = kInvalidArgs;
     return resp;
   }
-  resp = AddressLimitRefusal(address, false, log);
+  resp = AddressLimitRefusal(address, false, true, false, NowSec() / 86400, log);
   if (resp.err != kOk) return resp;
   uint64_t old_bytes = 0;
   for (uint32_t i = 0; i < r.file_count && i < kMaxFiles; ++i) old_bytes += r.file_sizes[i];
-  if (limits_.max_ride_bytes &&
+  if (limits_.max_ride_bytes && new_bytes > old_bytes &&
       ride_bytes_ - old_bytes + new_bytes > limits_.max_ride_bytes) {
     resp.err = kNotAllowed;
     log += " rejected: ride storage quota (refused)";
@@ -2222,6 +2288,34 @@ bool Store::AdminRestoreRide(uint32_t id, std::string* log) {
 #endif
 }
 
+bool Store::AdminClearPin(uint64_t owner, std::string* log) {
+  std::lock_guard<std::mutex> lock(mutex_);
+#ifdef LARECOMP_RMR_SQLITE
+  if (!db_) {
+    if (log) *log = "database is not open";
+    return false;
+  }
+  std::string error;
+  larecomp::online::SqliteStatement del;
+  if (!db_->Prepare(del, "DELETE FROM owner_pins WHERE owner = ?;", &error) ||
+      !del.BindText(1, Hex64(owner)) || !del.StepDone(&error)) {
+    if (log) *log = error.empty() ? "cannot clear owner pin" : error;
+    return false;
+  }
+  if (sqlite3_changes(db_->handle()) == 0) {
+    if (log) *log = "owner pin not found";
+    return false;
+  }
+  pins_.erase(owner);
+  if (log) *log = "cleared owner pin " + Hex64(owner);
+  return true;
+#else
+  (void)owner;
+  if (log) *log = "admin clear-pin needs the SQLite server store";
+  return false;
+#endif
+}
+
 // ------------------------------------------------------------ dispatch ----
 
 Response Store::Handle(const Request& req, std::string* log_line,
@@ -2297,8 +2391,29 @@ Response Store::Handle(const Request& req, std::string* log_line,
         log += " -> own ride refused";
         break;
       }
+      PinUpdate pin;
+#ifdef LARECOMP_RMR_SQLITE
+      const std::array<uint8_t, 32> digest = TokenDigest(req.token);
+      const PinCheck check = CheckOwnerPin(me, digest);
+      if (check == PinCheck::kMismatch) {
+        resp.err = kNotAllowed;
+        log += " owner token mismatch (refused)";
+        break;
+      }
+      if (check == PinCheck::kCorrupt) {
+        resp.err = kUnknown;
+        log += " corrupt owner pin (refused)";
+        break;
+      }
+      if (check == PinCheck::kMissing) {
+        pin.needed = true;
+        pin.legacy = FindByOwner(me) != nullptr;
+        pin.pinned_at = NowSec();
+        pin.hash = digest;
+      }
+#endif
       const uint8_t v = static_cast<uint8_t>(std::clamp<int>(req.rating, 1, 10));
-      resp = AddressLimitRefusal(address, false, log);
+      resp = AddressLimitRefusal(address, false, false, true, NowSec() / 86400, log);
       if (resp.err != kOk) break;
       const Record old = *r;
       const auto previous = ratings_.find(r->id);
@@ -2310,8 +2425,9 @@ Response Store::Handle(const Request& req, std::string* log_line,
       acct.address = address;
       acct.day = NowSec() / 86400;
       acct.new_ride = false;
-      acct.count_write = true;
-      if (!SaveRating(*r, me, v, acct)) {
+      acct.count_write = false;
+      acct.count_rating = true;
+      if (!SaveRating(*r, me, v, pin, acct)) {
         *r = old;
         if (had_ratings) ratings_[r->id] = old_ratings;
         else ratings_.erase(r->id);
@@ -2321,6 +2437,15 @@ Response Store::Handle(const Request& req, std::string* log_line,
         log += ")";
         break;
       }
+#ifdef LARECOMP_RMR_SQLITE
+      if (pin.needed) {
+        PinEntry entry;
+        entry.hash = pin.hash;
+        entry.legacy = pin.legacy;
+        pins_[me] = entry;
+        log += pin.legacy ? " legacy owner pinned" : " owner pinned";
+      }
+#endif
       resp.num_ratings = r->num_ratings;
       resp.average = r->average;
       resp.records.push_back(*r);
@@ -2352,6 +2477,7 @@ Response Store::Handle(const Request& req, std::string* log_line,
         break;
       }
       const Record old = *r;
+      const bool owner_update = r->owner == me;
       PinUpdate pin;
 #ifdef LARECOMP_RMR_SQLITE
       const std::array<uint8_t, 32> digest = TokenDigest(req.token);
@@ -2366,16 +2492,17 @@ Response Store::Handle(const Request& req, std::string* log_line,
         log += " corrupt owner pin (refused)";
         break;
       }
-      if (check == PinCheck::kMissing && r->owner == me) {
+      if (check == PinCheck::kMissing && owner_update) {
         pin.needed = true;
         pin.legacy = true;
         pin.pinned_at = NowSec();
         pin.hash = digest;
       }
 #endif
-      resp = AddressLimitRefusal(address, false, log);
+      resp = AddressLimitRefusal(address, false, owner_update, !owner_update,
+                                 NowSec() / 86400, log);
       if (resp.err != kOk) break;
-      if (r->owner == me) {
+      if (owner_update) {
         if (req.userdata.size() > kUserDataMax) {
           resp.err = kInvalidArgs;
           break;
@@ -2400,7 +2527,8 @@ Response Store::Handle(const Request& req, std::string* log_line,
       acct.address = address;
       acct.day = NowSec() / 86400;
       acct.new_ride = false;
-      acct.count_write = true;
+      acct.count_write = owner_update;
+      acct.count_rating = !owner_update;
       if (!SaveUserData(*r, pin, acct)) {
         *r = old;
         resp.err = kUnknown;
@@ -2416,7 +2544,7 @@ Response Store::Handle(const Request& req, std::string* log_line,
         entry.legacy = pin.legacy;
         pins_[me] = entry;
         log += " legacy owner pinned";
-  }
+      }
 #endif
       CheckQuotaAlertLocked(&log);
       resp.records.push_back(*r);
