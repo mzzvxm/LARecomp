@@ -733,7 +733,7 @@ int main() {
                   "test-admin-key", fake_abuse);
     Check(admin_res.status == 200 && fake_boards.usage().rows == 1,
           "the admin endpoint restores a leaderboard row over loopback");
-    const fs::path fake_audit = root / "fake-admin-audit.log";
+    const fs::path fake_audit = root / "audit-missing-parent" / "nested" / "audit.log";
     admin_req.path = std::string("/admin/v1?action=key-hex&owner=") + owner_hex;
     admin_res = rmr::net::HttpResponse{};
     HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
@@ -745,8 +745,24 @@ int main() {
                                  std::istreambuf_iterator<char>());
     Check(admin_res.status == 200 &&
               key_body.find("\"key\":\"" + expected_key + "\"") != std::string::npos &&
-              audit_text.find(expected_key) != std::string::npos,
+              audit_text.find(expected_key) != std::string::npos &&
+              audit_text.find("Z admin key-hex ok:") != std::string::npos,
           "the admin key-hex reply and audit log expose the pinned key hex");
+    Check(fs::is_directory(fake_audit.parent_path()),
+          "the admin audit log creates its missing parent folders");
+    const fs::path blocked_audit_parent = root / "audit-blocked-parent";
+    {
+      std::ofstream blocked_out(blocked_audit_parent, std::ios::binary);
+      blocked_out << "not a folder";
+    }
+    admin_req.path = std::string("/admin/v1?action=key-hex&owner=") + owner_hex;
+    admin_res = rmr::net::HttpResponse{};
+    HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key", fake_abuse, blocked_audit_parent / "audit.log");
+    const std::string blocked_body(admin_res.body.begin(), admin_res.body.end());
+    Check(admin_res.status == 500 && blocked_body.find("\"key\"") == std::string::npos &&
+              blocked_body.find("audit") != std::string::npos,
+          "the admin key-hex action is refused when the audit log cannot be written");
     admin_req.path = std::string("/admin/v1?action=clear-pin&owner=") + owner_hex;
     admin_res = rmr::net::HttpResponse{};
     HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
