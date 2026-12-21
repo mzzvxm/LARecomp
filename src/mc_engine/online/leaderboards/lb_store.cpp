@@ -270,6 +270,11 @@ void Store::AttachOwnerTokenCheck(OwnerTokenCheck check) {
   owner_token_check_ = std::move(check);
 }
 
+void Store::AttachOwnerTokenPin(OwnerTokenPin pin) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  owner_token_pin_ = std::move(pin);
+}
+
 bool Store::Open(std::string* error) {
   std::lock_guard<std::mutex> lock(mutex_);
   std::error_code ec;
@@ -323,8 +328,10 @@ Row Store::MakeRow(uint64_t owner, const Entry& e, uint32_t rank) const {
   return r;
 }
 
-Response Store::Write(const Request& req, uint64_t owner, std::string& log,
-                      const std::string& address) {
+Response Store::PrepareWriteLocked(const Request& req, uint64_t owner,
+                                   const std::string& address, std::string& log,
+                                   Entry* out_entry, bool* had_entry_out, bool* had_view_out,
+                                   int64_t* day_out, uint64_t* new_bytes_out, int64_t now) {
   Response resp;
   if (req.view == 0 || req.view > kMaxViewId || req.columns.empty()) {
     resp.err = kInvalidArgs;
@@ -346,7 +353,6 @@ Response Store::Write(const Request& req, uint64_t owner, std::string& log,
     log += " rejected (too many columns)";
     return resp;
   }
-  const int64_t now = NowSec();
   const int64_t day = now / 86400;
   const bool had_view = view != views_.end();
   const bool had_entry = had_view && view->second.count(owner);
@@ -398,6 +404,28 @@ Response Store::Write(const Request& req, uint64_t owner, std::string& log,
     log += " rejected (byte quota)";
     return resp;
   }
+  if (out_entry) *out_entry = std::move(e);
+  if (had_entry_out) *had_entry_out = had_entry;
+  if (had_view_out) *had_view_out = had_view;
+  if (day_out) *day_out = day;
+  if (new_bytes_out) *new_bytes_out = new_bytes;
+  return resp;
+}
+
+Response Store::Write(const Request& req, uint64_t owner, std::string& log,
+                      const std::string& address, bool* had_entry_out) {
+  Response resp;
+  Entry e;
+  bool had_entry = false;
+  bool had_view = false;
+  int64_t day = 0;
+  uint64_t new_bytes = 0;
+  resp = PrepareWriteLocked(req, owner, address, log, &e, &had_entry, &had_view, &day,
+                            &new_bytes, NowSec());
+  if (had_entry_out) *had_entry_out = had_entry;
+  if (resp.err != kOk) return resp;
+  Entry old;
+  if (had_entry) old = views_[req.view].at(owner);
   views_[req.view][owner] = e;
   bool saved = false;
   save_error_.clear();
@@ -432,64 +460,87 @@ Response Store::Handle(const Request& req, std::string* log_line,
   Response resp;
   if (req.op == Op::kWrite) {
     OwnerTokenCheck check;
+    OwnerTokenPin pin;
     bool had_entry = false;
     {
       std::lock_guard<std::mutex> lock(mutex_);
-      auto vit = views_.find(req.view);
-      had_entry = vit != views_.end() && vit->second.count(requester);
+      std::string probe_log;
+      Entry ignored;
+      bool probe_had_entry = false;
+      bool probe_had_view = false;
+      int64_t probe_day = 0;
+      uint64_t probe_new_bytes = 0;
+      Response pre = PrepareWriteLocked(req, requester, address, probe_log, &ignored,
+                                        &probe_had_entry, &probe_had_view, &probe_day,
+                                        &probe_new_bytes, NowSec());
+      if (pre.err != kOk) {
+        log += probe_log;
+        if (log_line) *log_line = std::move(log);
+        return pre;
+      }
+      had_entry = probe_had_entry;
       check = owner_token_check_;
+      pin = owner_token_pin_;
     }
-    // Runs before the leaderboard mutex is taken: the callback may take the
-    // ride store's mutex, which in turn may take the leaderboard mutex.
+    // Both hooks run before/after the leaderboard mutex, never under it: the
+    // check is read-only and may take the ride store's mutex; the pin commits
+    // only after a saved row.
     if (check && !check(requester, req.token, had_entry, &log)) {
       resp.err = kNotAllowed;
       if (log_line) *log_line = std::move(log);
       return resp;
     }
+    bool wrote_had_entry = had_entry;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      resp = Write(req, requester, log, address, &wrote_had_entry);
+    }
+    if (resp.err == kOk && pin &&
+        !pin(requester, req.token, wrote_had_entry, &log)) {
+      resp.err = kNotAllowed;
+    }
+    if (log_line) *log_line = std::move(log);
+    return resp;
   }
   std::lock_guard<std::mutex> lock(mutex_);
-  if (req.op == Op::kWrite) {
-    resp = Write(req, requester, log, address);
-  } else {
-    auto vit = views_.find(req.view);
-    const std::vector<uint64_t> order =
-        vit == views_.end() ? std::vector<uint64_t>{} : Ranked(vit->second);
-    resp.total = static_cast<uint32_t>(order.size());
-    const uint32_t count = std::min<uint32_t>(req.count, kMaxRows);
-    auto emit = [&](size_t index) {
-      const uint64_t owner = order[index];
-      resp.rows.push_back(MakeRow(owner, vit->second.at(owner), static_cast<uint32_t>(index + 1)));
-    };
-    switch (req.op) {
-      case Op::kSize:
-        break;
-      case Op::kByRank: {
-        const size_t first = req.start > 0 ? req.start - 1 : 0;
-        for (size_t i = first; i < order.size() && resp.rows.size() < count; ++i) emit(i);
-        break;
-      }
-      case Op::kByPivot: {
-        auto it = std::find(order.begin(), order.end(), req.pivot);
-        if (it == order.end() || count == 0) break;
-        const size_t at = static_cast<size_t>(it - order.begin());
-        size_t first = at > count / 2 ? at - count / 2 : 0;
-        if (first + count > order.size()) first = order.size() > count ? order.size() - count : 0;
-        for (size_t i = first; i < order.size() && resp.rows.size() < count; ++i) emit(i);
-        break;
-      }
-      case Op::kByOwners: {
-        for (uint64_t owner : req.owners) {
-          auto it = std::find(order.begin(), order.end(), owner);
-          if (it != order.end()) emit(static_cast<size_t>(it - order.begin()));
-        }
-        break;
-      }
-      default:
-        resp.err = kInvalidArgs;
-        break;
+  auto vit = views_.find(req.view);
+  const std::vector<uint64_t> order =
+      vit == views_.end() ? std::vector<uint64_t>{} : Ranked(vit->second);
+  resp.total = static_cast<uint32_t>(order.size());
+  const uint32_t count = std::min<uint32_t>(req.count, kMaxRows);
+  auto emit = [&](size_t index) {
+    const uint64_t owner = order[index];
+    resp.rows.push_back(MakeRow(owner, vit->second.at(owner), static_cast<uint32_t>(index + 1)));
+  };
+  switch (req.op) {
+    case Op::kSize:
+      break;
+    case Op::kByRank: {
+      const size_t first = req.start > 0 ? req.start - 1 : 0;
+      for (size_t i = first; i < order.size() && resp.rows.size() < count; ++i) emit(i);
+      break;
     }
-    log += " -> " + std::to_string(resp.rows.size()) + " of " + std::to_string(resp.total);
+    case Op::kByPivot: {
+      auto it = std::find(order.begin(), order.end(), req.pivot);
+      if (it == order.end() || count == 0) break;
+      const size_t at = static_cast<size_t>(it - order.begin());
+      size_t first = at > count / 2 ? at - count / 2 : 0;
+      if (first + count > order.size()) first = order.size() > count ? order.size() - count : 0;
+      for (size_t i = first; i < order.size() && resp.rows.size() < count; ++i) emit(i);
+      break;
+    }
+    case Op::kByOwners: {
+      for (uint64_t owner : req.owners) {
+        auto it = std::find(order.begin(), order.end(), owner);
+        if (it != order.end()) emit(static_cast<size_t>(it - order.begin()));
+      }
+      break;
+    }
+    default:
+      resp.err = kInvalidArgs;
+      break;
   }
+  log += " -> " + std::to_string(resp.rows.size()) + " of " + std::to_string(resp.total);
   if (log_line) *log_line = std::move(log);
   return resp;
 }

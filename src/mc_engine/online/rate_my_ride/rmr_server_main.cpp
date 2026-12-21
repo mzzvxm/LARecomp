@@ -861,7 +861,12 @@ int main(int argc, char** argv) {
   boards.AttachOwnerTokenCheck(
       [&store](uint64_t owner, const rmr::Token& token, bool legacy_row,
                std::string* log) {
-        return store.VerifyOwnerToken(owner, token, legacy_row, log);
+        return store.CheckOwnerToken(owner, token, legacy_row, log);
+      });
+  boards.AttachOwnerTokenPin(
+      [&store](uint64_t owner, const rmr::Token& token, bool legacy_row,
+               std::string* log) {
+        return store.PinOwnerToken(owner, token, legacy_row, log);
       });
   if (admin_key_path.empty()) admin_key_path = data / "rmr_admin.key";
   if (admin_audit_log.empty()) admin_audit_log = data / "rmr_admin_audit.log";
