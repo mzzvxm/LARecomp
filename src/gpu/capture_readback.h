@@ -10,8 +10,9 @@
 // gate). It is the probe of FlickerProbe (flicker_probe.h) with
 // the output kept: PresentPass::DrawUnscaled into a target of its own, a copy into a GPU readback
 // buffer, and, once the GPU has run the copy, a copy of the rows into a buffer of the take's host
-// ring (mc::cinematic::CaptureAcquire) from which the writer thread takes them. No change to Plume or to
-// the present pass was needed.
+// ring (mc::cinematic::CaptureAcquire) from which the writer thread takes them. Plain SDR copies the
+// swap chain image (Plume adds its transfer-source usage when the Vulkan surface supports it); an SDR
+// output carried through an RGB10A2/PQ back buffer copies the 8-bit composed transport image.
 //
 // Which frames: those whose present record carries mc::cinematic::capture::kTagCapture (the hand-over of the frame stamps it, the
 // swap hands the stamp on: CaptureOnHandOver, CaptureOnSwap). A tagged frame that cannot be read back (the sink is not open, the output is HDR10,
@@ -108,11 +109,14 @@ class CaptureReadback {
   void EndPresent();
 
   // Outside any render pass, after PresentPass::Prepare of the guest present BeginPresent named.
-  // `overlay_source` is the swap chain image that will receive the present and overlay; with
-  // mcla_capture_overlay on it is copied into the legacy frame after RecordFinalOverlay.
+  // `swapchain_image` receives the present and overlay; with mcla_capture_overlay on the legacy
+  // frame is copied from it, or from `sdr_transport_image` when the output transports SDR through
+  // an RGB10A2/PQ back buffer, after RecordFinalOverlay. The visual streams stay at the guest
+  // source size even when the overlay sink is display-sized.
   void Record(plume::RenderCommandList* list, PresentPass& present, GBuffer& gbuffer,
-              const FrameLayers& layers, plume::RenderTexture* overlay_source = nullptr,
-              uint32_t overlay_width = 0, uint32_t overlay_height = 0);
+              const FrameLayers& layers, plume::RenderTexture* swapchain_image,
+              plume::RenderTexture* sdr_transport_image, plume::RenderFormat swapchain_format,
+              uint32_t overlay_width, uint32_t overlay_height);
   // Outside any render pass, after the present and overlay are drawn into the back buffer and
   // after EndPresentTarget, before the back buffer's PRESENT barrier. No-op unless the take
   // selected the final overlay capture point.
@@ -130,8 +134,9 @@ class CaptureReadback {
   };
 
   // `buffers`: the readback buffers to have (2 to kReadbacks), the take's plan.
-  bool EnsureTarget(uint32_t width, uint32_t height, uint32_t buffers, bool legacy,
-                    uint64_t visual_capacity, bool final, plume::RenderFormat final_format);
+  bool EnsureTarget(uint32_t width, uint32_t height, uint32_t visual_width, uint32_t visual_height,
+                    uint32_t buffers, bool legacy, uint64_t visual_capacity, bool final,
+                    plume::RenderFormat final_format);
   // Everything made goes after the frames that use it; a copy still in flight is dropped when it lands.
   void ReleaseTarget();
   void Lost(const char* why);
@@ -149,6 +154,9 @@ class CaptureReadback {
   // action of the old ones to drop its copy.
   uint32_t width_ = 0;
   uint32_t height_ = 0;
+  // The guest visual frame's size, for Target and the visual streams, independent of an overlay sink.
+  uint32_t visual_width_ = 0;
+  uint32_t visual_height_ = 0;
   uint32_t row_pitch_ = 0;  // bytes; a multiple of 256 (D3D12 placed footprints)
   bool legacy_ = true;
   uint64_t visual_base_ = 0, visual_capacity_ = 0;
@@ -174,7 +182,7 @@ class CaptureReadback {
   uint64_t processed_ = 0;
 
   // The final frame after the overlay pass: Record set the readback up, and
-  // RecordFinalOverlay copies the back buffer and schedules its completion.
+  // RecordFinalOverlay copies the chosen SDR source and schedules its completion.
   bool overlay_pending_ = false;
   plume::RenderTexture* overlay_source_ = nullptr;
   plume::RenderFormat overlay_format_ = plume::RenderFormat::UNKNOWN;
