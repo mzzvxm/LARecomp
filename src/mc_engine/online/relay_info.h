@@ -46,6 +46,10 @@ online_version::Range CachedQueryRange(const std::string& host, uint16_t port, i
 // is the unknown/compatible range.
 online_version::Range CachedRange(const std::string& host, uint16_t port);
 
+// True when a fresh cache entry exists (including a cached old-relay timeout);
+// false on a miss. Never opens a socket or resolves a name.
+bool LookupCachedRange(const std::string& host, uint16_t port, online_version::Range* out);
+
 // mcla_online_server / mcla_online_port as the online client reads them:
 // "host" or "host:port", the port cvar otherwise. The game only: defined in
 // relay_info_config.cpp, which reads the settings (this file's other functions

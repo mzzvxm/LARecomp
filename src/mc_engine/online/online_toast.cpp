@@ -19,6 +19,7 @@
 #include "larecomp_log.h"
 #include "online_enabled.h"
 #include "online_preflight.h"
+#include "online_toast_notice.h"
 #include "online_version.h"
 #include "online_toast_worker.h"
 #include "relay_info.h"
@@ -44,8 +45,8 @@ int64_t NowMs() {
 
 std::atomic<int64_t> g_poke_until_ms{0};
 std::mutex g_notice_mutex;
-std::string g_notice_text;
-std::atomic<int64_t> g_notice_until_ms{0};
+ToastNotice g_notice;
+std::atomic<bool> g_popup_drawn{false};
 
 // Only ever later: a short poke never shortens a notice that is still showing.
 void PokeUntil(int64_t until_ms) {
@@ -120,8 +121,9 @@ class OnlineToastDialog final : public mcla::ui::PanelDialog {
         std::string notice;
         {
             std::lock_guard<std::mutex> lk(g_notice_mutex);
-            if (NowMs() < g_notice_until_ms.load()) notice = g_notice_text;
+            notice = g_notice.Draw(NowMs());
         }
+        g_popup_drawn.store(true, std::memory_order_release);
         if (!notice.empty()) {
             const float pad = 16.0f;
             ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - pad, pad), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
@@ -250,11 +252,8 @@ void OnlineToastPoke() { PokeUntil(NowMs() + kShowOnPoke.count()); }
 
 void OnlineToastNotice(const char* text) {
     if (!text || !*text) return;
-    {
-        std::lock_guard<std::mutex> lk(g_notice_mutex);
-        g_notice_text = text;
-    }
-    g_notice_until_ms.store(NowMs() + 5000);
+    std::lock_guard<std::mutex> lk(g_notice_mutex);
+    g_notice.Post(text, NowMs(), g_popup_drawn.load(std::memory_order_acquire));
 }
 
 }  // namespace larecomp

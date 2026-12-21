@@ -3,7 +3,7 @@
 // The SessionInfo/message layouts and wire constants stay byte-identical to
 // the client copy at rexglue-sdk/src/kernel/xam/mcla_online_protocol.h; this
 // copy also carries the reserved SDK property ids/slots and helpers the relay
-// uses (the SDK copy gains them in its own round). Plain UDP, little-endian,
+// uses (the SDK copy gains them in a later SDK change). Plain UDP, little-endian,
 // packed structs.
 //
 // Two jobs: (1) session DIRECTORY (hosts register, clients query), (2) packet

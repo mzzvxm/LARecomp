@@ -65,12 +65,17 @@ bool g_status_known = false;
 bool g_open_browser = false;  // a failure: the browser opens with the sentence once the city is up
 js::QuietGate g_quiet;        // no message box on screen for a short while (the join waits for it, join_server_core.h)
 bool g_quiet_logged = false;  // the "message box is still up" line was written
-// Async range re-query after the resolve limit timed out.
-std::mutex g_recheck_mutex;
-bool g_recheck_active = false;
-bool g_recheck_done = false;
-std::string g_recheck_reason;
-Clock::time_point g_recheck_started;
+// Async range re-query after the resolve limit timed out. Leaked like the
+// browser's twin state: a detached thread that outlives the caller touches
+// nothing that static destruction could free.
+struct JoinVersionRecheck {
+    std::mutex mutex;
+    bool active = false;
+    bool done = false;
+    std::string reason;
+    Clock::time_point started;
+};
+JoinVersionRecheck& g_recheck = larecomp::Leak<JoinVersionRecheck>();
 js::SearchGate g_search_gate;  // the game can start a search (the words its own start asks about, join_server_core.h, SearchGate)
 bool g_search_wait_logged = false;  // the "cannot start a search yet" line was written
 Clock::time_point g_join_started;   // the browser's join was requested: the probe samples count from here
@@ -164,23 +169,24 @@ void Sleep(std::chrono::milliseconds d) { std::this_thread::sleep_for(d); }
 // thread; if this version is now refused, that reason replaces the timeout.
 void BeginJoinVersionRecheck(const char* original_reason) {
     {
-        std::lock_guard<std::mutex> lk(g_recheck_mutex);
-        g_recheck_active = true;
-        g_recheck_done = false;
-        g_recheck_reason.clear();
-        g_recheck_started = Clock::now();
+        std::lock_guard<std::mutex> lk(g_recheck.mutex);
+        g_recheck.active = true;
+        g_recheck.done = false;
+        g_recheck.reason.clear();
+        g_recheck.started = Clock::now();
     }
     const js::Target target = g_target;
     const std::string original = original_reason ? original_reason : "";
-    std::thread([target, original] {
+    JoinVersionRecheck* state = &g_recheck;
+    std::thread([state, target, original] {
         std::string why = original;
         std::string message;
         larecomp::online_version::VersionFailureAfterJoin(
             [&] { return larecomp::relay_info::QueryRange(target.host, target.port, 400); }, &why, &message);
-        std::lock_guard<std::mutex> lk(g_recheck_mutex);
-        if (!g_recheck_active) return;
-        g_recheck_done = true;
-        g_recheck_reason = why;
+        std::lock_guard<std::mutex> lk(state->mutex);
+        if (!state->active) return;
+        state->done = true;
+        state->reason = why;
     }).detach();
     g_phase = Phase::kRechecking;
     SetState(js::State::kConnecting, "", "Checking the server version.");
@@ -490,13 +496,13 @@ void JoinServerTick() {
         bool done = false;
         std::string why;
         {
-            std::lock_guard<std::mutex> lk(g_recheck_mutex);
-            if (g_recheck_done) {
+            std::lock_guard<std::mutex> lk(g_recheck.mutex);
+            if (g_recheck.done) {
                 done = true;
-                why = g_recheck_reason;
-                g_recheck_active = false;
-            } else if (Clock::now() - g_recheck_started > std::chrono::seconds(2)) {
-                g_recheck_active = false;
+                why = g_recheck.reason;
+                g_recheck.active = false;
+            } else if (Clock::now() - g_recheck.started > std::chrono::seconds(2)) {
+                g_recheck.active = false;
                 FailWith(js::reason::kServerUnreachable);
                 break;
             }
