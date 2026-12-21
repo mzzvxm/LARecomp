@@ -1775,10 +1775,17 @@ int main() {
             if (s != kBad && SendAll(s, download_request())) hold.push_back(s);
             else if (s != kBad) CloseSock(s);
           }
-          std::this_thread::sleep_for(std::chrono::milliseconds(300));
+          // Requests are handled concurrently. A successful send doesn't
+          // establish which two requests have reached the send workers.
+          // Peek at both responses without draining the blocked downloads.
+          const bool occupied = hold.size() == 2 && HasReadableData(hold[0], 900) &&
+                                HasReadableData(hold[1], 900);
+          Check(occupied, "both large sends have started before testing queue expiry");
           sock_t queued = OpenTcp(response_port, 0x7f000052, 4096);
           const bool sent = queued != kBad && SendAll(queued, download_request());
           const std::string raw = sent ? ReadTcp(queued, 4) : std::string();
+          if (raw.find(" 503 ") == std::string::npos)
+            std::fprintf(stderr, "queue expiry: workers occupied=%d, sent=%d, reply=%.64s\n", occupied, sent, raw.c_str());
           Check(hold.size() == 2 && sent && raw.find(" 503 ") != std::string::npos &&
                     raw.find("Content-Length: 0") != std::string::npos,
                 "a large response queued too long gets HTTP 503 with no body");
