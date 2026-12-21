@@ -247,6 +247,13 @@ int main(int argc, char** argv) {
   std::unique_ptr<plume::RenderInterface> render_interface;
   auto format = plume::RenderShaderFormat::UNKNOWN;
   if (backend == "vulkan") {
+#if defined(__APPLE__)
+    // macOS has no Vulkan loader of its own, and the game draws with Metal there.
+    if (probe && volkInitialize() == VK_ERROR_INITIALIZATION_FAILED) {
+      std::puts("SKIPPED: this Mac has no Vulkan loader");
+      return 77;
+    }
+#endif
     render_interface = plume::CreateVulkanInterface();
     format = plume::RenderShaderFormat::SPIRV;
   }
