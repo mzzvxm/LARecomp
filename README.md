@@ -4,11 +4,30 @@
 > LARecomp's code is not free to take. It is licensed under GPL-3.0-only with additional terms: if you use any of it in your own recomp, your whole project must be released under the same licence with its source published, and LARecomp must be credited. Copying it into private or uncredited projects is a licence violation. See [License](#license).
 > Contributions to the repository are welcome.
 
-A static recompilation of **Midnight Club: Los Angeles (Complete Edition)** for Windows and Linux (x86-64), built on the [ReXGlue SDK](https://github.com/rexglue/rexglue).
+A static recompilation of **Midnight Club: Los Angeles (Complete Edition)** for Windows and Linux (x86-64) and the Mac (Apple silicon), built on the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk).
 
-Static recompilation translates the Xbox 360 PowerPC code inside the game's `default.xex` into native C++ that compiles and runs on a PC. The game code runs with no CPU emulator and no interpreter in the loop. File I/O, audio and threading go through the ReXGlue runtime; graphics go through LARecomp's own renderer on Direct3D 12 (Windows) or Vulkan, built on [Plume](https://github.com/mzzvxm/plume).
+The launcher turns your own Xbox 360 copy into a game that runs directly on your computer. LARecomp's renderer uses Direct3D 12 or Vulkan on Windows, Vulkan on Linux and Metal on Mac through [Plume](https://github.com/mzzvxm/plume).
 
 You supply the game data. Nothing from the disc is included here. [How to dump your own disc](https://github.com/mzzvxm/LARecomp/wiki/Dumping-Your-Game).
+
+---
+
+## Install and play
+
+[Download the launcher](https://github.com/mzzvxm/LARecomp/releases) from the latest stable release. Open **Assets** and pick the file for your system. The launcher is unsigned. Only continue past a warning if you trust the download.
+
+| System | File and first start |
+|---|---|
+| Windows | Open `LARecompLauncher.exe`. If SmartScreen warns you, choose **More info** then **Run anyway** if offered. Smart App Control has no one-time exception. |
+| Linux and Steam Deck | Download the file ending in `-x86_64.AppImage`. In its properties, allow it to run as a program, then open it. Steam Deck hardware is unverified. |
+| Mac (Apple silicon, macOS 26 or later) | Unzip `LARecomp-Launcher-macOS-arm64.zip` and open **LARecomp Launcher**. If macOS cannot verify the developer, go to **System Settings > Privacy & Security > Open Anyway** and confirm. |
+
+1. Select **Start**. Use **Choose the disc image** for your Xbox 360 Complete Edition `.iso` (USA and Europe), or **Choose a folder** for the extracted files. Pick the folder containing `default.xex`.
+2. Select **Next**, choose an install folder and check the space shown. Allow about 5 GB on Windows or 6 GB on Linux or Mac, plus room for the game files. Select **Next**.
+3. Choose **Stable**, then **Next** and **Install**. Stay connected while the launcher downloads what it needs and builds the game on your computer. On Mac, install Apple's Command Line Tools if prompted.
+4. Select **Play**. The game finishes any graphics preparation left over from setup. In the game, choose **+ NEW PROFILE**, enter a name and select **PLAY**. If the game finds a Xenia or RPCS3 save, you can import it or start fresh.
+
+See [Getting Started](https://github.com/mzzvxm/LARecomp/wiki/Getting-Started) for the full steps and [Troubleshooting](https://github.com/mzzvxm/LARecomp/wiki/Troubleshooting) if setup stops.
 
 ---
 
@@ -28,19 +47,17 @@ The game boots to the menu, free roam and races work, and saves load. On top of 
 
 **A settings menu inside the game.** Press Start or Escape and open the SETTINGS tab: RECOMP SETTINGS, GRAPHICS, GAMEPLAY, CONTROLLER, INTERFACE and EXTRAS ([documentation/RUNNING.md](documentation/RUNNING.md#pause-menu) lists what each holds). Changes apply immediately and save when you leave the submenu.
 
-**Quality of life.** An ISO install wizard on first launch, save import from Xenia and RPCS3, custom MP3 radio, Discord Rich Presence, a mod loader, a speedometer that switches between mph and km/h, and a language picker for the five translations on the disc: English, Spanish, French, German and Italian (Portuguese too, once a mod supplies its text).
-
-Under the hood there are 420 mid-asm hooks, more than 1,100 settings, and 24,928 function hints driving codegen.
+**Quality of life.** An ISO install wizard if game files are missing, save import from Xenia and RPCS3, custom MP3 radio, Discord Rich Presence, a mod loader, a speedometer that switches between mph and km/h, and a language picker for the five translations on the disc: English, Spanish, French, German and Italian (Portuguese too, once a mod supplies its text).
 
 ---
 
-## Getting it running
+## Building from source for contributors
 
 ### You need
 
 - The ReXGlue SDK from [LAR-RXSDK](https://github.com/mzzvxm/LAR-RXSDK), branch `LARecomp` (version 0.15.0). Use the fork, not an official ReXGlue release: up to 0.14.0, their code generator refuses some of LARecomp's hooks (for example, hooks that read the stack pointer `r1`), which the fork supports.
 - CMake 3.25 or newer
-- Clang 23.1.7, from LLVM or Visual Studio. MSVC will not build this.
+- Clang 23.1.7 on Windows or Linux. MSVC will not build this. On Apple silicon, use Apple Clang 17 or newer with the macOS 26 SDK or newer.
 - Ninja
 - Your own copy of the game, [dumped from your disc](https://github.com/mzzvxm/LARecomp/wiki/Dumping-Your-Game)
 
@@ -60,13 +77,16 @@ It looks for that folder on its own, in this order:
 
 1. `--game_data_root` on the command line
 2. The `MCLA_GAME_DATA` environment variable
-3. Walking up from the executable, checking `MCLA_Game_Files/`, `game/`, `assets/` and the directory itself at each level
+3. The folder remembered from an earlier ISO install
+4. Walking up from the executable, checking `MCLA_Game_Files/`, `game/`, `assets/` and the directory itself at each level
 
-A directory only counts if it has `default.xex` **and** at least one archive next to it. A half-finished install is rejected at startup rather than failing later with something unhelpful. If nothing is found, the ISO install wizard offers to set it up.
+A directory only counts if it has `default.xex` **and** at least one of `xarchive_cache.rpf`, `xarchive_audio.rpf` or `xarchive_audlo.rpf` next to it. The startup check requires all three archives. If game files are missing or incomplete, the ISO install wizard offers to set them up.
 
-Codegen is separate: `larecomp_manifest.toml` points at `../MCLA_Game_Files/default.xex`, relative to the repo. That path is only read by `rexglue codegen`, never at runtime.
+For code generation, copy your disc's `default.xex` to `out/build/win-amd64-release/assets/default.xex` under the repository root. Create the folders if needed. This is the input path in `larecomp_manifest.toml` even when you build a different preset. Keep the full game folder for play.
 
 ### Build
+
+The example below uses Windows. The release presets for Linux and Mac are `linux-amd64-release` and `mac-arm64-release`.
 
 Point CMake at the SDK with `-DCMAKE_PREFIX_PATH=<sdk-install>` (an installed SDK) or `-DREXSDK_DIR=<LAR-RXSDK checkout>` (builds the SDK with the project). `generated/` is not in the repository, so run codegen before the first configure:
 
@@ -102,7 +122,7 @@ The build ID records the channel, eight-digit Git commit, and UTC configure date
 
 In Visual Studio, open the repo folder, pick **Windows AMD64 RelWithDebInfo**, and run.
 
-### Play
+### Play on Windows
 
 ```powershell
 cd out\build\win-amd64-relwithdebinfo
@@ -113,13 +133,13 @@ $env:REX_LOG_LEVEL="warn"; Start-Process larecomp.exe
 
 Everything else is in the pause menu. It defaults to 60 FPS with real frame delta on and vsync off.
 
-**The first start builds the shaders** from your game files, behind a progress popup: about 15 seconds on an 8-core CPU, up to a minute or two on slower ones. They go in `cache\shaders` next to the executable and are built again only when the game files, the shader compiler or LARecomp's builder change. The Xenia backend does not need them. `larecomp.exe --build_shader_packs` builds them without starting the game (no window; progress on the console, exit code 0 when they are in place): an installer can run it so the first start has nothing to build. After it, `larecomp.exe --precache_pipelines` does the pipelines the game would otherwise compile while the title starts, for your saved MSAA and upscaler choice: it fills your graphics driver's own cache for the game's API (add `--precache_pipelines_backend=vulkan` or `d3d12` for the other one) and, when nothing changed since (same driver, graphics card, settings and files), finishes in about a second.
+The first start builds any missing shaders from your game files. A progress window appears while it works. The shaders go in `cache\shaders` next to the executable and are built again only when the game files, the shader compiler or LARecomp's builder change. The Xenia backend does not need them. `larecomp.exe --build_shader_packs` builds them without starting the game (no window; progress on the console, exit code 0 when they are in place): an installer can run it so the first start has nothing to build. After it, `larecomp.exe --precache_pipelines` does the pipelines the game would otherwise compile while the title starts, for your saved MSAA and upscaler choice: it fills your graphics driver's own cache for the game's API (add `--precache_pipelines_backend=vulkan` or `d3d12` for the other one) and, when nothing changed since (same driver, graphics card, settings and files), finishes in about a second.
 
 **Ray traced shadows** (RT SHADOWS, LIGHTING AND SHADOWS; a graphics card with ray queries, on by itself on a fast one) trace the sun's shadows from the city's own triangles, which are built from your game files as well: about 250 MB in `cache\shaders\city`, a few seconds of work once, started by the game in the background the first time they are wanted. `larecomp.exe --build_city_pack` builds it ahead (no window, progress on the console, exit code 0 when it is in place); an installer can run it after `--build_shader_packs`.
 
 ### Linux and the Steam Deck
 
-LARecomp runs on Linux and the Steam Deck through Vulkan. Besides a Vulkan driver, a game installed with the LARecomp launcher needs nothing else: the launcher builds it with its own build kit, which brings its own C++ library (libc++). A build made with the system's compiler (by hand, or by the launcher where its kit cannot start) links the system's libstdc++ instead, and that must be **version 13 or newer**. These have it:
+LARecomp uses Vulkan on Linux. The launcher's Linux build kit brings its own C++ library (libc++). A build made with the system's compiler (by hand, or by the launcher where its kit cannot start) links the system's libstdc++ instead, and that must be **version 13 or newer**. These have it:
 
 - SteamOS 3.5 or newer (the Steam Deck)
 - Ubuntu 24.04 or newer
@@ -195,7 +215,7 @@ Fixes made directly in LARecomp:
 
 **[Foxxyyy](https://github.com/Foxxyyy)**, for reverse-engineering work on **[CodeX.Games.MCLA](https://github.com/Foxxyyy/CodeX.Games.MCLA)**: the RAGE `RSC5` resource format, type layouts and string databases behind the typed structures used here, and the texture tiling and size maths the mod loader ports from its code (`RPF3/Rpf3Crypto.cs`).
 
-**[ReXGlue Team](https://github.com/rexglue/rexglue)**, for the Xbox 360 static recompilation toolkit and runtime.
+**[ReXGlue Team](https://github.com/rexglue/rexglue-sdk)**, for the Xbox 360 static recompilation toolkit and runtime.
 
 **[Bend Studio](https://www.bendstudio.com/blog/inside-bend-screen-space-shadows/)**, for the screen-space shadows implementation. Copyright 2023 Sony Interactive Entertainment, licensed under Apache 2.0; the source and licence are in `thirdparty/bend-sss`.
 
