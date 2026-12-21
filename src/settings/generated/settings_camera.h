@@ -49,8 +49,8 @@ class CameraSettings final : public rex::SettingOwner {
     "cam_freelook_collide on, this is the switch. Only affects the collide "
     "path.", rex::kDebugOnly);
 
-  REX_SETTING(bool, cam_freelook_diag, false, "Log the lookaround tune fields as they are found and the angles being "
-    "written, once a second.", rex::kDebugOnly);
+  REX_SETTING(bool, cam_freelook_diag, false, "Log the lookaround tune fields as they are found, each boom's "
+    "lookaround fields on every camera update (one line per boom), and the angles being written once a second.", rex::kDebugOnly);
 
   // A camera bolted to the car -- cockpit, bumper, bonnet -- has nothing to
   // orbit: it turns where it sits, like a head. Swinging it round a centre seven
@@ -114,7 +114,7 @@ class CameraSettings final : public rex::SettingOwner {
     "followed rather than overridden.", rex::Range{1.0, 200.0}, rex::kDebugOnly);
 
   REX_SETTING(f64, cam_freelook_pitch_limit, 0.7, "How much tilt the mouse may accumulate, in radians. This caps our own "
-    "angle; the boom path uses the pad's lift and its own lookaround limits.", rex::Range{0.05, 1.5}, rex::kDebugOnly);
+    "angle; on the boom path a smaller cap scales the injected right-stick deflection against the game's full lift.", rex::Range{0.05, 1.5}, rex::kDebugOnly);
 
   // The shipped camera recentres itself: LookaroundDelayTime then
   // LookaroundDecayRate. Not reproducing that was the difference between a free
@@ -124,9 +124,9 @@ class CameraSettings final : public rex::SettingOwner {
     "behind the car. The game's own equivalent is LookaroundDelayTime. Set it "
     "very high to keep the view wherever it was left.", rex::Range{0.0, 30.0});
 
-  REX_SETTING(f64, cam_freelook_return_rate, 4.0, "How quickly the view eases back once the delay is up, as a fraction of "
-    "the remaining angle per second. The game's own equivalent is "
-    "LookaroundDecayRate.", rex::Range{0.1, 40.0});
+  REX_SETTING(f64, cam_freelook_return_rate, 4.0, "How quickly the matrix-fallback view eases back once the delay is up, as a "
+    "fraction of the remaining angle per second. On the driving boom the game's own LookaroundDecayRate returns the view "
+    "like the pad, so this rate only applies when the boom path is off.", rex::Range{0.1, 40.0});
 
   // The sensitivity rule (mouse_look_core.h): radians of view per RAW mouse count. At Windows' default pointer speed one count was one cursor pixel, which is what this
   // used to be measured in, so 0.0035 keeps the same feel at default sensitivity whatever the mouse's DPI is (360 degrees = 1795 counts: 5.7 cm at 800 DPI, 2.8 cm at 1600).
@@ -135,8 +135,8 @@ class CameraSettings final : public rex::SettingOwner {
     "on a 1600 DPI one; a mouse with a higher DPI turns further for the same movement, so "
     "lower this for it.", rex::Range{0.0001, 0.05});
 
-  REX_SETTING(bool, cam_freelook_tune, false, "Also pin the LookaroundLimit* tune fields, the first approach. It did not "
-    "hold on its own and is kept only so the two can be tried together.", rex::kDebugOnly);
+  REX_SETTING(bool, cam_freelook_tune, false, "Also pin the LookaroundLimit* tune fields on the matrix-fallback path, the "
+    "first approach. It is skipped on the driving boom path so the game's own recentre keeps working.", rex::kDebugOnly);
 
   REX_SETTING(f64, cam_freelook_yaw_limit, 3.14159, "How far the view may turn left or right, in radians. Pi is all the way "
     "round. This caps our own angle; the boom path also uses the game's own lookaround limits.", rex::Range{0.1, 3.15}, rex::kDebugOnly);

@@ -25,6 +25,9 @@ def main():
     replay_reader = section(native, 'bool ReplayPlayback(uint8_t* base) {', '\n}\n') + '\n}\n'
     merge = section(native, 'bool MergeStateAxis(', '\n}  // namespace')
     axis = section(native, 'KeySteerScope::~KeySteerScope() {', '\n}  // namespace larecomp::keyboard')
+    scopes = section(wheel, 'larecomp::keyboard::KeySteerOutcome key_outcome;',
+                     'larecomp::input::InputActivityScope input_activity(base, user, state, ctx.r3.u64);')
+    scopes += '    larecomp::input::InputActivityScope input_activity(base, user, state, ctx.r3.u64);\n'
     owner = section(wheel, 'struct KeyboardSteerOwnerScope {', '\nstruct PadDiagnosticsScope')
     getters = section(device, 'bool SteeringWheelPresent() {', '\nvoid NoteInputFrame()')
     code = section(native, 'thread_local bool g_keyboard_local_control', '\n// sub_822A4B80')
@@ -35,6 +38,7 @@ def main():
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <thread>
 #include "mc_engine/input/kbm_input.h"
 #include "mc_engine/input/mouse_look_core.h"
 #include "mc_engine/input/keyboard_steering_policy.h"
@@ -124,7 +128,7 @@ namespace larecomp::mouselook { bool MenuDragAxes(int16_t&, int16_t&) { return f
 namespace larecomp { int photo_zoom = 0; int MenuMousePhotoZoom(const uint8_t*) { return photo_zoom; } }
 std::atomic<int16_t> g_photo_pan_x{0}, g_photo_pan_y{0};
 std::atomic<int> g_photo_key_zoom{0};
-std::atomic<int16_t> g_road_look_y{0};
+std::atomic<uint64_t> g_road_look{0};
 bool photo_front = false;
 bool PhotoSnapShotInFront(const uint8_t*) { return photo_front; }
 namespace larecomp::wheel { bool SteeringWheelPresent(); }
@@ -137,6 +141,17 @@ struct KeySteerScope {
 }
 uint16_t RdU16(uint8_t* base, uint32_t at) { return uint16_t(base[at] << 8 | base[at+1]); }
 constexpr uint32_t kStLx=8;
+int activity_destroyed=0; uint16_t activity_seen_ry=0xAAAA;
+struct PadDiagnosticsScope { PadDiagnosticsScope(uint8_t*,uint32_t,uint32_t,uint64_t&) {} };
+namespace mc::cinematic { struct FreecamPadScope { FreecamPadScope(uint8_t*,uint32_t,uint32_t,uint64_t&) {} }; }
+namespace larecomp::input {
+struct SyntheticPadScope { SyntheticPadScope(uint8_t*,uint32_t,uint32_t,uint64_t&,bool*) {} };
+struct InputActivityScope {
+    uint8_t* base; uint32_t state;
+    InputActivityScope(uint8_t* b,uint32_t,uint32_t s,uint64_t&):base(b),state(s) {}
+    ~InputActivityScope() { activity_seen_ry=RdU16(base,state+14); ++activity_destroyed; }
+};
+}
 '''
     keyup_wrapper = '''
 void KeyUp(int key) {
@@ -197,20 +212,38 @@ int main() {
     { larecomp::keyboard::KeySteerScope scope{memory,0,1,status,&outcome}; }
     check(RdU16(memory,9)==0 && RdU16(memory,11)==0 && memory[7]==11 && memory[8]==22,"photo pan is gated by photo mode");
     g_photo_pan_x=g_photo_pan_y=0;
-    // The road mouse pitch merges into RY: the larger held pad value wins and failed/remote polls are left alone.
-    g_road_look_y=32767; memory[15]=0x75; memory[16]=0x30; status=0;
+    // The road mouse pitch merges into RY through the production setter: the larger pad value wins, and failed/remote/zero/stale values leave the pad alone.
+    larecomp::keyboard::SetRoadMouseLookStickY(32767); memory[15]=0x75; memory[16]=0x30; status=0;
     larecomp::keyboard::ApplyRoadMouseLookStick(memory,0,1,status);
-    check(RdU16(memory,15)==32767,"road mouse pitch supplies right stick Y");
-    g_road_look_y=-20000; memory[15]=0x75; memory[16]=0x30;
+    check(RdU16(memory,15)==32767,"production setter supplies right stick Y");
+    larecomp::keyboard::SetRoadMouseLookStickY(-20000); memory[15]=0x75; memory[16]=0x30;
     larecomp::keyboard::ApplyRoadMouseLookStick(memory,0,1,status);
     check(RdU16(memory,15)==30000,"larger pad stick value wins over road mouse pitch");
     status=0x48F; memory[15]=0x11; memory[16]=0x22;
     larecomp::keyboard::ApplyRoadMouseLookStick(memory,0,1,status);
     check(RdU16(memory,15)==0x1122,"failed pad poll is left alone");
-    status=0; g_road_look_y=32767; memory[15]=0x11; memory[16]=0x22;
+    status=0; larecomp::keyboard::SetRoadMouseLookStickY(32767); memory[15]=0x11; memory[16]=0x22;
     larecomp::keyboard::ApplyRoadMouseLookStick(memory,1,1,status);
     check(RdU16(memory,15)==0x1122,"remote player poll is left alone");
-    g_road_look_y=0;
+    larecomp::keyboard::SetRoadMouseLookStickY(0); memory[15]=0x11; memory[16]=0x22; status=0;
+    larecomp::keyboard::ApplyRoadMouseLookStick(memory,0,1,status);
+    check(RdU16(memory,15)==0x1122,"zero road mouse pitch leaves the pad untouched");
+    larecomp::keyboard::SetRoadMouseLookStickY(20000); memory[15]=0x11; memory[16]=0x22;
+    std::this_thread::sleep_for(std::chrono::milliseconds(130));
+    larecomp::keyboard::ApplyRoadMouseLookStick(memory,0,1,status);
+    check(RdU16(memory,15)==0x1122,"road mouse pitch older than 100 ms is ignored");
+    larecomp::keyboard::SetRoadMouseLookStickY(0);
+    // The real scope declaration block from wheel_fake.cpp: the input activity scope must be destroyed before the road-mouse merge runs.
+    larecomp::keyboard::SetRoadMouseLookStickY(32767);
+    memory[15]=0x11; memory[16]=0x22; status=0; activity_destroyed=0; activity_seen_ry=0xAAAA;
+    {
+        uint8_t* base=memory; uint32_t user=0, state=1;
+        struct Ctx { struct { uint64_t u64; } r3; } ctx; ctx.r3.u64=0;
+<SCOPES_TEST>
+    }
+    check(activity_destroyed==1 && activity_seen_ry==0x1122,"device activity runs before road mouse look merges into RY");
+    check(RdU16(memory,15)==32767,"road mouse look merges after the device activity scope");
+    larecomp::keyboard::SetRoadMouseLookStickY(0);
     focused=true;
     g_steer_binding_bits[1]=2; g_keys.Down(65,false); frame_source.Begin(); Poll();
     for (int i=0;i<3;++i) check(Run(i)==4096,"each hook applies keyboard rate");
@@ -266,6 +299,7 @@ int main() {
     std::printf("keyboard_steering_wiring_test: %d failed\n",fails); return fails != 0;
 }
 '''
+    tail = tail.replace('<SCOPES_TEST>', scopes)
     parts = [harness, replay_reader, release, keyup_wrapper, 'namespace larecomp::wheel {\n', getters, '}\n',
              'namespace larecomp::keyboard {\n', snapshot, merge, axis, '}\n', owner, 'namespace {\n', code, update, tail]
     with tempfile.TemporaryDirectory() as temp:

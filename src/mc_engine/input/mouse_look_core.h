@@ -235,10 +235,6 @@ inline PadLookTune ResolveNewestPadTune(const PadTuneFields* tunes, int count) {
 inline float PadLookYaw(float yaw, const PadLookLimits& l) {
   return std::clamp(yaw, -l.yaw_limit_right, l.yaw_limit_left);
 }
-inline float PadLookLift(float pitch, const PadLookLimits& l, float lift = 0.75f) {
-  const float want = pitch < 0.0f ? -pitch / l.pitch_limit_up * lift : -pitch / l.pitch_limit_down * lift;
-  return std::clamp(want, -lift, lift);
-}
 // The right stick's Y the game sees for mouse pitch: full deflection at the pad's own pitch limit and the same sign as
 // the pad (mouse up is negative pitch and positive stick Y, which raises the pad camera). The game's lookaround then
 // applies its own limits, boom-distance lift, speed scaling and return.
@@ -310,6 +306,60 @@ inline void StepLook(LookState& s, bool engaged, float dx, float dy, float dt, c
 
 inline bool LookReturnsThroughGame(const LookState& s, const LookParams& p) {
   return p.game_returns && s.idle >= p.return_delay;
+}
+
+// The boom draw: whether the producer owns the return, and what right-stick Y (if any) to merge into the pad state.
+struct BoomLookWrite {
+  bool released = false;
+  int16_t stick_y = 0;
+};
+inline BoomLookWrite DecideBoomLookWrite(bool active, bool boom_path, const LookState& s, const LookParams& p,
+                                          float pitch, const PadLookLimits& limits) {
+  BoomLookWrite out;
+  out.released = active && boom_path && LookReturnsThroughGame(s, p);
+  if (active && boom_path && !out.released) out.stick_y = PadLookStickY(pitch, limits);
+  return out;
+}
+
+// A stale right-stick Y is dangerous: the camera may have stopped ticking while a menu or map is up, and the pad poll would keep
+// injecting the last look. TickCameraLook clears it when the gate/map/boom/active conditions fail; the keyboard layer also
+// refuses a value stamped older than this.
+constexpr int64_t kRoadLookStickMaxAgeMs = 100;
+inline bool RoadLookStickAllowed(bool engaged, bool map_wants_pointer, bool boom_recent, bool look_active) {
+  return engaged && !map_wants_pointer && boom_recent && look_active;
+}
+inline int16_t LiveRoadLookStickY(int16_t y, int64_t stamp_ms, int64_t now_ms) {
+  if (!y || stamp_ms <= 0 || now_ms < stamp_ms || now_ms - stamp_ms > kRoadLookStickMaxAgeMs) return 0;
+  return y;
+}
+
+// One camBoomCS's lookaround fields, as seen on successive hook calls. Only the boom whose fields the game producer moves is
+// ours to write/read; a second boom can stay frozen at our pre-lerp write unless it is zeroed explicitly.
+struct BoomLookTrack {
+  bool have = false;
+  float last_yaw = 0.0f;
+  float last_lift = 0.0f;
+  float wrote_yaw = 0.0f;  // raw cs+452 value we wrote (before the producer's lerp)
+};
+inline bool BoomLookObserve(BoomLookTrack& t, float yaw, float lift) {
+  const bool moved = t.have && std::isfinite(yaw) && std::isfinite(lift) &&
+                     (std::fabs(yaw - t.last_yaw) > 1e-4f || std::fabs(lift - t.last_lift) > 1e-4f);
+  if (std::isfinite(yaw)) t.last_yaw = yaw;
+  if (std::isfinite(lift)) t.last_lift = lift;
+  t.have = true;
+  return moved;
+}
+inline bool BoomLookHoldsWrite(const BoomLookTrack& t, float yaw) {
+  return t.wrote_yaw != 0.0f && std::isfinite(yaw) &&
+         std::fabs(yaw - t.wrote_yaw) <= 1e-4f * std::max(1.0f, std::fabs(t.wrote_yaw));
+}
+inline void BoomLookNoteWrite(BoomLookTrack& t, float raw_yaw) {
+  t.wrote_yaw = raw_yaw;
+  t.last_yaw = raw_yaw;
+}
+inline void BoomLookNoteCleared(BoomLookTrack& t) {
+  t.wrote_yaw = 0.0f;
+  t.last_yaw = 0.0f;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------

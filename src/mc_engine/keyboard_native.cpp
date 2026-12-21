@@ -1251,7 +1251,7 @@ uint32_t g_photo_pan_icon = 0;
 std::atomic<int16_t> g_photo_pan_x{0}, g_photo_pan_y{0};
 std::atomic<int> g_photo_key_zoom{0};
 std::atomic<bool> g_map_nav_held{false};
-std::atomic<int16_t> g_road_look_y{0};
+std::atomic<uint64_t> g_road_look{0};  // see SetRoadMouseLookStickY: high 16 bits Y, low 48 bits steady-clock ms
 
 struct GlyphTexture {
     uint32_t base = 0;                 // guest address of the pixel data
@@ -1804,8 +1804,12 @@ larecomp::prompts::UiSignals UiSignalsOf(const uint8_t* b) {
     return s;
 }
 
-// The menu's keys while a screen is up and before the game is entered; the road's otherwise. Uses what the last poll saw (PollPrompts reads it once per poll, before anything asks).
-bool MenuContext() { return larecomp::prompts::ContextFor(g_game_entered, g_ui_signals) == larecomp::prompts::Context::Menu; }
+// The menu's keys while a screen is up and before the game is entered, the map's while NAVSYSMOVIE is up, and the road's otherwise.
+// Uses what the last poll saw (PollPrompts reads it once per poll, before anything asks).
+larecomp::prompts::Context ScreenContext() {
+    return larecomp::prompts::ContextForScreen(g_game_entered, g_ui_signals, g_ui_movie_name);
+}
+bool MenuContext() { return ScreenContext() != larecomp::prompts::Context::Drive; }
 
 std::string UiReason() { return g_game_entered ? larecomp::prompts::DescribeUi(g_ui_signals, g_ui_movie_name) : std::string("game not entered"); }
 
@@ -1830,13 +1834,14 @@ void WarmArt(const uint8_t* b) {
     };
     warm(Family::Keyboard, Context::Menu);
     warm(Family::Keyboard, Context::Drive);
+    warm(Family::Keyboard, Context::Map);
     warm(Family::PlayStation, Context::Menu);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    MC_INFO("[prompts] art ready: {} surfaces built in {:.1f} ms (key caps for the menu and the road, the PlayStation set)", g_cap_cache.size() - before, ms);
+    MC_INFO("[prompts] art ready: {} surfaces built in {:.1f} ms (key caps for the menu, map and road, the PlayStation set)", g_cap_cache.size() - before, ms);
 }
 
 uint32_t g_prompts_repaints = 0;
-bool g_prompts_menu = true;         // the context the key caps were last chosen for
+larecomp::prompts::Context g_prompts_context = larecomp::prompts::Context::Menu;  // the context the key caps were last chosen for
 uint32_t g_prompts_bindings = 0;    // the bindings generation they were chosen under
 uint32_t g_prompts_settings = 0;    // ... and the generation of prompts_live / prompts_ps_map
 bool g_prompts_listening = false;   // the input state's listener is registered
@@ -1851,9 +1856,8 @@ void RepaintPrompts(uint8_t* b) {
     using namespace larecomp::prompts;
     const auto t0 = std::chrono::steady_clock::now();
     const Family family = EffectiveFamily();
-    const bool menu = MenuContext();
-    const Context ctx = menu ? Context::Menu : Context::Drive;
-    g_prompts_menu = menu;
+    const Context ctx = ScreenContext();
+    g_prompts_context = ctx;
     int changed = 0;
     std::string ps_art;
     for (const GlyphTarget& g : kGlyphs) {
@@ -1867,7 +1871,10 @@ void RepaintPrompts(uint8_t* b) {
     const long us = static_cast<long>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
     static const char* const kFamilyName[] = {"Xbox", "PlayStation", "Keyboard"};
     std::string keys;  // " (menu keys; movie GARAGEMOVIE)", " (driving keys)": which keys the caps are, and the screen facts that made it so
-    if (family == Family::Keyboard) keys = menu ? " (menu keys; " + UiReason() + ")" : " (driving keys)";
+    if (family == Family::Keyboard) {
+        if (ctx == Context::Drive) keys = " (driving keys)";
+        else keys = (ctx == Context::Map ? " (map keys; " : " (menu keys; ") + UiReason() + ")";
+    }
     MC_INFO("[prompts] glyphs -> {}{}: {} bitmaps changed in {} us (repaint {}, input generation {})", kFamilyName[static_cast<int>(family)], keys, changed, us, g_prompts_repaints,
             larecomp::input::Generation());
     if (!ps_art.empty()) MC_INFO("[prompts] PlayStation art: {}", ps_art);
@@ -1890,7 +1897,7 @@ void PollPrompts(uint8_t* b) {
     const larecomp::prompts::UiSignals ui = UiSignalsOf(b);
     const GuestMenuView menu = ReadGuestMenuView(b);
     g_menu_state.store(mcla::gpu::gbuffer::MenuStateOf(g_ui_movie_name, menu.paused, menu.photo), std::memory_order_relaxed);
-    g_screen_menu.store(larecomp::prompts::ContextFor(g_game_entered, ui) == larecomp::prompts::Context::Menu, std::memory_order_relaxed);
+    g_screen_menu.store(larecomp::prompts::ContextForScreen(g_game_entered, ui, g_ui_movie_name) != larecomp::prompts::Context::Drive, std::memory_order_relaxed);
     g_screen_phone.store(g_ui_movie_name.compare(0, 8, "SIDEKICK") == 0, std::memory_order_relaxed);
     g_entered_flag.store(g_game_entered, std::memory_order_relaxed);
     if (g_glyph_tex.empty()) return;  // no dictionary yet: stays dirty
@@ -1915,9 +1922,11 @@ void PollPrompts(uint8_t* b) {
         const std::string was = larecomp::prompts::DescribeUi(g_ui_signals, g_ui_prev_name);
         g_ui_signals = ui;
         g_ui_prev_name = g_ui_movie_name;
-        MC_INFO("[prompts] screen -> {} (was {}): the keys are {}", larecomp::prompts::DescribeUi(ui, g_ui_movie_name), was, MenuContext() ? "the menu's" : "the road's");
+        const auto ctx = ScreenContext();
+        MC_INFO("[prompts] screen -> {} (was {}): the keys are {}", larecomp::prompts::DescribeUi(ui, g_ui_movie_name), was,
+                ctx == larecomp::prompts::Context::Drive ? "the road's" : ctx == larecomp::prompts::Context::Map ? "the map's" : "the menu's");
     }
-    if (larecomp::prompts::ContextNeedsRepaint(larecomp::input::ActiveGlyphFamily(), g_game_entered, g_ui_signals, g_prompts_menu)) g_prompts_dirty.store(true, std::memory_order_relaxed);
+    if (larecomp::prompts::ContextNeedsRepaint(larecomp::input::ActiveGlyphFamily(), ScreenContext(), g_prompts_context)) g_prompts_dirty.store(true, std::memory_order_relaxed);
     if (g_prompts_dirty.exchange(false, std::memory_order_relaxed)) RepaintPrompts(b);
 }
 
@@ -2364,7 +2373,6 @@ void RequestCameraRig(int rig) {
 bool MenuScreenUp() { return g_screen_menu.load(std::memory_order_relaxed); }
 bool PhoneScreenUp() { return g_screen_phone.load(std::memory_order_relaxed); }
 bool MapNavigationKeyHeld() { return g_map_nav_held.load(std::memory_order_relaxed); }
-void SetRoadMouseLookStickY(int16_t y) { g_road_look_y.store(y, std::memory_order_relaxed); }
 bool MouseDragButtonHeld() { return g_keys.Held(0x01) || g_keys.Held(0x02); }  // LMB, RMB (kbm_input.h kMouseKeys)
 
 static larecomp::keyboard_steering::SteeringSnapshot SteeringRateSnapshot(
@@ -2511,11 +2519,29 @@ KeySteerScope::~KeySteerScope() {
     }
 }
 
+void SetRoadMouseLookStickY(int16_t y) {
+    if (!y) {
+        g_road_look.store(0, std::memory_order_relaxed);
+        return;
+    }
+    const int64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                           std::chrono::steady_clock::now().time_since_epoch()).count();
+    const uint64_t stamp = uint64_t(ms) & ((uint64_t(1) << 48) - 1);
+    g_road_look.store((uint64_t(uint16_t(y)) << 48) | stamp, std::memory_order_relaxed);
+}
+
 void ApplyRoadMouseLookStick(uint8_t* base, uint32_t user, uint32_t state, uint64_t& result) {
-    const int16_t y = g_road_look_y.load(std::memory_order_relaxed);
-    if (!y || !base || !state || (result & 0xFFFFFFFFull) != 0) return;
+    const uint64_t v = g_road_look.load(std::memory_order_relaxed);
+    if (!v || !base || !state || (result & 0xFFFFFFFFull) != 0) return;
     const uint32_t u = user & 0xFF;
     if (u != 0 && u != 0xFF) return;
+    const int16_t raw = int16_t(uint16_t(v >> 48));
+    const int64_t stamp = int64_t(v & ((uint64_t(1) << 48) - 1));
+    const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch()).count() &
+                        int64_t((uint64_t(1) << 48) - 1);
+    const int16_t y = larecomp::mouselook::LiveRoadLookStickY(raw, stamp, now);
+    if (!y) return;
     MergeStateAxis(base + state + 14, y);  // X_INPUT_STATE RY at +14
 }
 
