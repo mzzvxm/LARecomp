@@ -37,7 +37,7 @@ jobs:
       fail-fast: false
       matrix:
         platform: [linux, windows]
-        cpu: [baseline, x86-64-v3]
+        cpu: [baseline, x86-64-v3, x86-64-v4]
     with:
       platform: ${{ matrix.platform }}
       cpu: ${{ matrix.cpu }}
@@ -60,6 +60,15 @@ jobs:
       cpu: x86-64-v3
       transfer-package: ${{ needs.draft.outputs.release-id != '' }}
 
+  release-linux-v4:
+    if: github.ref == 'refs/heads/main'
+    needs: draft
+    uses: ./.github/workflows/prebuilt-build.yml
+    with:
+      platform: linux
+      cpu: x86-64-v4
+      transfer-package: ${{ needs.draft.outputs.release-id != '' }}
+
   release-windows-baseline:
     if: github.ref == 'refs/heads/main'
     needs: draft
@@ -78,9 +87,18 @@ jobs:
       cpu: x86-64-v3
       transfer-package: ${{ needs.draft.outputs.release-id != '' }}
 
+  release-windows-v4:
+    if: github.ref == 'refs/heads/main'
+    needs: draft
+    uses: ./.github/workflows/prebuilt-build.yml
+    with:
+      platform: windows
+      cpu: x86-64-v4
+      transfer-package: ${{ needs.draft.outputs.release-id != '' }}
+
   upload:
     if: github.ref == 'refs/heads/main' && needs.draft.outputs.release-id != ''
-    needs: [draft, release-linux-baseline, release-linux-v3, release-windows-baseline, release-windows-v3]
+    needs: [draft, release-linux-baseline, release-linux-v3, release-linux-v4, release-windows-baseline, release-windows-v3, release-windows-v4]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -91,13 +109,15 @@ jobs:
           artifact-ids: >-
             ${{ needs.release-linux-baseline.outputs.artifact-id }},
             ${{ needs.release-linux-v3.outputs.artifact-id }},
+            ${{ needs.release-linux-v4.outputs.artifact-id }},
             ${{ needs.release-windows-baseline.outputs.artifact-id }},
-            ${{ needs.release-windows-v3.outputs.artifact-id }}
+            ${{ needs.release-windows-v3.outputs.artifact-id }},
+            ${{ needs.release-windows-v4.outputs.artifact-id }}
           path: ${{ runner.temp }}/prebuilt-packages
           merge-multiple: true
           skip-decompress: true
           digest-mismatch: error
-      - name: Upload the four packages to the commit draft
+      - name: Upload the six packages to the commit draft
         env:
           GH_TOKEN: ${{ secrets.PREBUILT_RELEASE_TOKEN }}
           RELEASE_ID: ${{ needs.draft.outputs.release-id }}
@@ -106,8 +126,8 @@ jobs:
           shopt -s nullglob
           prefix="$RUNNER_TEMP/prebuilt-packages/larecomp-code-${GITHUB_SHA:0:12}-"
           packages=("${prefix}"*.zip "${prefix}"*.tar.br)
-          if (( ${#packages[@]} != 4 )); then
-            echo "Expected four prebuilt packages."
+          if (( ${#packages[@]} != 6 )); then
+            echo "Expected six prebuilt packages."
             exit 1
           fi
           for asset in "${packages[@]}"; do
@@ -116,7 +136,7 @@ jobs:
 
   index:
     if: github.ref == 'refs/heads/main' && needs.draft.outputs.release-id != ''
-    needs: [draft, upload, release-linux-baseline, release-linux-v3, release-windows-baseline, release-windows-v3]
+    needs: [draft, upload, release-linux-baseline, release-linux-v3, release-linux-v4, release-windows-baseline, release-windows-v3, release-windows-v4]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -128,7 +148,9 @@ jobs:
           RELEASE_ID: ${{ needs.draft.outputs.release-id }}
           ENTRY_LINUX_BASELINE: ${{ needs.release-linux-baseline.outputs.entry }}
           ENTRY_LINUX_X86_64_V3: ${{ needs.release-linux-v3.outputs.entry }}
+          ENTRY_LINUX_X86_64_V4: ${{ needs.release-linux-v4.outputs.entry }}
           ENTRY_WINDOWS_BASELINE: ${{ needs.release-windows-baseline.outputs.entry }}
           ENTRY_WINDOWS_X86_64_V3: ${{ needs.release-windows-v3.outputs.entry }}
+          ENTRY_WINDOWS_X86_64_V4: ${{ needs.release-windows-v4.outputs.entry }}
           PUBLISH_PREBUILT_CODE: ${{ vars.PUBLISH_PREBUILT_CODE }}
         run: python3 -B tools/prebuilt/release.py finalize --release-id "$RELEASE_ID"

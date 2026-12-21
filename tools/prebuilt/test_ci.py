@@ -74,36 +74,38 @@ class Metadata(unittest.TestCase):
             gh.assert_called_once_with('api', 'repos/mzzvxm/LAR-RXSDK/releases/7')
 
     def test_build_outputs_release_repository_url(self):
-        expected = ('https://github.com/mzzvxm/LAR-RXSDK/releases/download/code-aaaaaaaaaaaa/'
-                    'larecomp-code-aaaaaaaaaaaa-windows-x86_64-baseline.zip')
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            asset = root / expected.rsplit('/', 1)[1]
-            asset.write_bytes(b'package')
-            key = root / 'build/baseline/prebuilt-key.json'
-            key.parent.mkdir(parents=True)
-            key.write_text(json.dumps({'commit': 'a' * 40, 'os': 'windows', 'cpu_level': 'baseline'}), encoding='utf-8')
-            output = root / 'output'
-            argv = ['build.py', '--platform', 'windows', '--cpu', 'baseline', '--work', folder]
-            for repo in (None, 'example/mirror', ' '):
-                env = {'GITHUB_REPOSITORY': 'mzzvxm/LARecomp', 'GITHUB_OUTPUT': str(output),
-                       'ImageOS': 'windows', 'ImageVersion': 'fixture'}
-                if repo is not None:
-                    env['PREBUILT_RELEASE_REPO'] = repo
-                output.write_text('', encoding='utf-8')
-                with (self.subTest(repo=repo), patch.dict('os.environ', env, clear=True),
-                      patch('sys.argv', argv), patch('build.check_tracked_headers'),
-                      patch('build.provision'), patch('build.archive_build') as verify,
-                      patch('build.write_package', return_value=asset)):
-                    main()
-                verify.assert_called_once()
-                values = dict(line.split('=', 1) for line in output.read_text(encoding='utf-8').splitlines())
-                self.assertEqual(values['asset'], str(asset))
-                if repo == ' ':
-                    self.assertNotIn('entry', values)
-                else:
-                    url = expected if repo is None else expected.replace('mzzvxm/LAR-RXSDK', repo)
-                    self.assertEqual(json.loads(values['entry'])['url'], url)
+        for cpu in ('baseline', 'x86-64-v3', 'x86-64-v4'):
+            expected = ('https://github.com/mzzvxm/LAR-RXSDK/releases/download/code-aaaaaaaaaaaa/'
+                        f'larecomp-code-aaaaaaaaaaaa-windows-x86_64-{cpu}.zip')
+            with tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                asset = root / expected.rsplit('/', 1)[1]
+                asset.write_bytes(b'package')
+                key = root / f'build/{cpu}/prebuilt-key.json'
+                key.parent.mkdir(parents=True)
+                key.write_text(json.dumps({'commit': 'a' * 40, 'os': 'windows', 'cpu_level': cpu}),
+                               encoding='utf-8')
+                output = root / 'output'
+                argv = ['build.py', '--platform', 'windows', '--cpu', cpu, '--work', folder]
+                for repo in (None, 'example/mirror', ' '):
+                    env = {'GITHUB_REPOSITORY': 'mzzvxm/LARecomp', 'GITHUB_OUTPUT': str(output),
+                           'ImageOS': 'windows', 'ImageVersion': 'fixture'}
+                    if repo is not None:
+                        env['PREBUILT_RELEASE_REPO'] = repo
+                    output.write_text('', encoding='utf-8')
+                    with (self.subTest(cpu=cpu, repo=repo), patch.dict('os.environ', env, clear=True),
+                          patch('sys.argv', argv), patch('build.check_tracked_headers'),
+                          patch('build.provision'), patch('build.archive_build') as verify,
+                          patch('build.write_package', return_value=asset)):
+                        main()
+                    verify.assert_called_once()
+                    values = dict(line.split('=', 1) for line in output.read_text(encoding='utf-8').splitlines())
+                    self.assertEqual(values['asset'], str(asset))
+                    if repo == ' ':
+                        self.assertNotIn('entry', values)
+                    else:
+                        url = expected if repo is None else expected.replace('mzzvxm/LAR-RXSDK', repo)
+                        self.assertEqual(json.loads(values['entry'])['url'], url)
 
 
 class Workflow(unittest.TestCase):
@@ -135,7 +137,8 @@ class Workflow(unittest.TestCase):
             self.assertNotIn('contents: write', workflow)
 
     def test_all_release_builds_transfer_packages_before_the_index(self):
-        builds = ('release-linux-baseline', 'release-linux-v3', 'release-windows-baseline', 'release-windows-v3')
+        builds = ('release-linux-baseline', 'release-linux-v3', 'release-linux-v4',
+                  'release-windows-baseline', 'release-windows-v3', 'release-windows-v4')
         upload_job = self.jobs['upload']
         self.assertNotIn('transfer-package:', self.jobs['test-build'])
         for name in builds:
@@ -154,6 +157,25 @@ class Workflow(unittest.TestCase):
         self.assertIn('digest-mismatch: error', upload_job)
         self.assertIn('python3 -B tools/prebuilt/release.py upload --release-id "$RELEASE_ID" --asset "$asset"', upload_job)
         self.assertRegex(self.jobs['index'], r'(?m)^    needs: \[[^\n]*\bupload\b')
+
+    def test_six_packages_are_built_tested_uploaded_and_indexed(self):
+        levels = (('linux', 'baseline'), ('linux', 'x86-64-v3'), ('linux', 'x86-64-v4'),
+                  ('windows', 'baseline'), ('windows', 'x86-64-v3'), ('windows', 'x86-64-v4'))
+        names = [f'release-{platform}-{cpu.replace("x86-64-", "")}' for platform, cpu in levels]
+        self.assertEqual({name for name in self.jobs if name.startswith('release-')}, set(names))
+        self.assertIn('        platform: [linux, windows]\n        cpu: [baseline, x86-64-v3, x86-64-v4]\n',
+                      self.jobs['test-build'])
+        upload = self.jobs['upload']
+        index = self.jobs['index']
+        self.assertIn('!= 6', upload)
+        self.assertIn('Expected six prebuilt packages.', upload)
+        for (platform, cpu), name in zip(levels, names, strict=True):
+            job = self.jobs[name]
+            self.assertIn(f'      platform: {platform}\n      cpu: {cpu}\n', job)
+            self.assertIn(f'needs.{name}.outputs.artifact-id', upload)
+            entry = f'ENTRY_{platform.upper()}_{cpu.upper().replace("-", "_")}'
+            self.assertIn(f'          {entry}: ${{{{ needs.{name}.outputs.entry }}}}', index)
+            self.assertRegex(index, rf'(?m)^    needs: \[[^\n]*\b{re.escape(name)}\b')
 
 
 if __name__ == '__main__':
