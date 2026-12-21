@@ -18,6 +18,7 @@
 
 #include "larecomp_log.h"
 #include "online_enabled.h"
+#include "online_preflight.h"
 #include "online_version.h"
 #include "online_toast_worker.h"
 #include "relay_info.h"
@@ -89,9 +90,8 @@ void Worker(std::shared_ptr<Shared> shared) {
         relay_info::ConfiguredServer(host, port);
         relay_info::Info info = relay_info::Query(host, port, 1000);
         const online_version::Range range = relay_info::CachedQueryRange(host, port, 400);
-        if (const char* msg = online_version::Message(
-                online_version::Compare(online_version::kGame, range)))
-            OnlineToastNotice(msg);
+        const online_version::PreflightResult refusal = online_version::PreflightForRange(range);
+        if (refusal) OnlineToastNotice(refusal.message);
 
         std::vector<uint8_t> icon;
         if (info.ok && info.icon_size && info.icon_crc != fetched_crc) {

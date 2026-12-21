@@ -471,12 +471,10 @@ void LarecompApp::ApplyJoinServerLaunch(rex::SettingsRegistry& settings) {
   if (!plan.accepted) return;
   const js::ParseResult parsed = js::Parse(*value);
   if (!parsed.ok) return;
-  const larecomp::online_version::Range range =
-      larecomp::relay_info::CachedQueryRange(parsed.target.host, parsed.target.port, 400);
-  const larecomp::online_version::Fit fit =
-      larecomp::online_version::Compare(larecomp::online_version::kGame, range);
-  if (!larecomp::online_version::IsCompatible(fit)) {
-    cli_notes_.push_back(larecomp::online_version::Message(fit));
+  const larecomp::online_version::PreflightResult refusal = larecomp::online_version::Preflight(
+      [&] { return larecomp::relay_info::CachedQueryRange(parsed.target.host, parsed.target.port, 400); });
+  if (refusal) {
+    cli_notes_.push_back(refusal.message);
     return;
   }
   const std::string address = plan.server;

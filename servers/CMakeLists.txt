@@ -143,6 +143,10 @@ larecomp_servers_target(larecomp_online_server_compat_test
 larecomp_servers_target(larecomp_online_version_test
     "${LARECOMP_ONLINE_DIR}/online_version_test.cpp"
 )
+larecomp_servers_target(larecomp_online_preflight_test
+    "${LARECOMP_ONLINE_DIR}/online_preflight_test.cpp"
+    "${LARECOMP_ONLINE_DIR}/relay_info.cpp"
+)
 larecomp_servers_target(larecomp_relay_http_test
     "${LARECOMP_ONLINE_DIR}/relay_server/relay_http_test.cpp"
     "${LARECOMP_MONOCYPHER}"
@@ -247,6 +251,7 @@ foreach(test_target
     larecomp_master_server_test
     larecomp_online_server_compat_test
     larecomp_online_version_test
+    larecomp_online_preflight_test
     larecomp_online_tool_identity_test
     larecomp_relay_http_test
     larecomp_relay_privacy_test
