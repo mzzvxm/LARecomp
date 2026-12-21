@@ -46,6 +46,20 @@ int main() {
     stalled.Reset();
     d = stalled.Step(201, t0 + std::chrono::milliseconds(3300), true, false, 16);
     Check(d.want == 16 && !d.gave_up, "a new regen clears the give-up");
+    Run resetArmed;
+    resetArmed.Step(250, t0, true, false, 16);
+    resetArmed.Reset();
+    d = resetArmed.Step(251, t0 + std::chrono::milliseconds(1), true, true, 16);
+    Check(d.want == 16 && !d.paused && !d.keep_held,
+          "Reset clears armed so a flag at the next regen's first sync is stale");
+    Run pausedStall;
+    pausedStall.Step(260, t0, true, false, 16);
+    d = pausedStall.Step(260, t0 + std::chrono::milliseconds(1), true, true, 16);
+    Check(d.want == 0 && d.paused && d.keep_held && !d.gave_up,
+          "a pause starts keeping held shapes");
+    d = pausedStall.Step(260, t0 + std::chrono::milliseconds(3100), true, true, 16);
+    Check(d.want == 0 && d.gave_up && !d.paused && !d.keep_held,
+          "a stall while paused gives up and stops keeping held shapes");
     Run moving;
     moving.Step(300, t0, true, false, 16);
     d = moving.Step(301, t0 + std::chrono::milliseconds(2000), true, false, 16);
