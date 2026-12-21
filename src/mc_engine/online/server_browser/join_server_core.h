@@ -22,7 +22,7 @@
 #include <utility>
 #include <vector>
 
-#include "../online_version.h"
+#include "../online_preflight.h"
 
 namespace larecomp::browser::joinserver {
 
@@ -510,8 +510,8 @@ inline const char* StateName(State s) {
 // game shows and logs. `detail` is the part only the caller knows (a mod list, the number of minutes, the text the join said).
 namespace reason {
 inline constexpr const char* kBadArgument = "bad_argument";
-inline constexpr const char* kVersionTooOld = "version_too_old";
-inline constexpr const char* kVersionTooNew = "version_too_new";
+inline constexpr const char* kVersionTooOld = online_version::kVersionTooOldReason;
+inline constexpr const char* kVersionTooNew = online_version::kVersionTooNewReason;
 inline constexpr const char* kServerUnreachable = "server_unreachable";
 inline constexpr const char* kServerTooOld = "server_too_old";
 inline constexpr const char* kModsMissing = "mods_missing";
@@ -535,9 +535,7 @@ inline constexpr const char* kNoSession = "no_session";
 
 // The failure reason word for a version mismatch, or nullptr when compatible.
 inline constexpr const char* VersionFailureReason(online_version::Fit fit) {
-    if (fit == online_version::Fit::kTooOld) return reason::kVersionTooOld;
-    if (fit == online_version::Fit::kTooNew) return reason::kVersionTooNew;
-    return nullptr;
+    return online_version::VersionFailureReason(fit);
 }
 
 inline std::string FailureMessage(const std::string& why, const Target& t, const std::string& detail = {}) {

@@ -2683,6 +2683,16 @@ else()
     add_executable(larecomp_pause_tab_rows_test EXCLUDE_FROM_ALL src/mc_engine/menus/pause_tab_rows_test.cpp)
     add_executable(larecomp_system_link_rows_test EXCLUDE_FROM_ALL src/mc_engine/menus/system_link_rows_test.cpp)
     add_executable(larecomp_online_version_test EXCLUDE_FROM_ALL src/mc_engine/online/online_version_test.cpp)
+    add_executable(larecomp_online_preflight_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/online_preflight_test.cpp
+        src/mc_engine/online/relay_info.cpp)
+    if(WIN32)
+        target_link_libraries(larecomp_online_preflight_test PRIVATE ws2_32)
+        target_compile_definitions(larecomp_online_preflight_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
+    if(Threads_FOUND)
+        target_link_libraries(larecomp_online_preflight_test PRIVATE Threads::Threads)
+    endif()
     # Shared expression vectors, pause-menu rule parity, and native input gates.
     add_executable(larecomp_ui_expr_test EXCLUDE_FROM_ALL src/settings/ui_expr_test.cpp)
     target_include_directories(larecomp_ui_expr_test PRIVATE src)
