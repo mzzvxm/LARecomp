@@ -863,6 +863,32 @@ void TestLegacyFixturesAndSchemaMigration() {
     Check(store.Handle(UploadTok(Tok(6), "AfterSchema", {2})).err == rmr::kOk,
           "writes work after the schema addition on an older database");
   }
+  const fs::path old_pins = root / "old-pins-schema";
+  fs::copy(old_sqlite, old_pins, fs::copy_options::recursive, ec);
+  {
+    SqliteDb db;
+    Check(db.Open(old_pins / "rmr.sqlite3", true, &error) &&
+              db.Exec("DROP TABLE owner_pins;"
+                      "CREATE TABLE owner_pins (owner TEXT PRIMARY KEY, token_hash BLOB NOT NULL,"
+                      " pinned_at INTEGER NOT NULL, legacy INTEGER NOT NULL);"
+                      "INSERT INTO owner_pins VALUES"
+                      " ('18E4C2F3B08D5444', zeroblob(32), 123, 0);",
+                      &error),
+          "model an owner_pins table before the token_key column");
+  }
+  {
+    rmr::Store store(old_pins);
+    Check(store.Open(&error),
+          "an owner_pins table from before token_key migrates on open");
+    Check(SqlText(old_pins, "SELECT token_key FROM owner_pins WHERE owner = "
+                            "'18E4C2F3B08D5444';").empty(),
+          "the owner pin migration adds an empty token_key");
+    std::string key = "stale";
+    std::string log;
+    Check(!store.AdminPinKeyHex(0x18E4C2F3B08D5444ull, &key, &log) && key.empty() &&
+              log.find("has no key hex") != std::string::npos,
+          "an old pin without a stored key asks for clear-pin and a new write");
+  }
   const fs::path old_daily = root / "old-daily-schema";
   {
     rmr::Store store(old_daily);
