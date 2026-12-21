@@ -1674,6 +1674,21 @@ int Engine::Run() {
         cfg_.search_rate * static_cast<double>(std::max(0, active - 1)) +
         cfg_.unicast_pps * static_cast<double>(cfg_.room_size - 1) +
         cfg_.broadcast_pps * static_cast<double>(cfg_.room_size - 1);
+    const double pct_all =
+        search_expected_all > 0 ? 100.0 * static_cast<double>(search_deliveries_received) /
+                                      static_cast<double>(search_expected_all)
+                                : 0.0;
+    const double pct_hosts =
+        search_expected_hosts > 0 ? 100.0 * static_cast<double>(search_deliveries_hosts) /
+                                        static_cast<double>(search_expected_hosts)
+                                  : 0.0;
+    const double pct_non_hosts =
+        search_expected_non_hosts > 0 ? 100.0 * static_cast<double>(search_deliveries_non_hosts) /
+                                            static_cast<double>(search_expected_non_hosts)
+                                      : 0.0;
+    const std::string expected_routing =
+        !cfg_.routing_label.empty() ? cfg_.routing_label : end_snap.search_routing;
+    const double pct_expected = expected_routing == "hosts" ? pct_hosts : pct_all;
     json << "{\"tool\":\"relay_load_tool\",\"version\":1,\"valid\":true"
          << ",\"step\":" << step << ",\"room_size\":" << cfg_.room_size
          << ",\"rooms\":" << target_rooms << ",\"players\":" << active
@@ -1704,18 +1719,10 @@ int Engine::Run() {
          << (sent_search > 0 ? static_cast<double>(search_deliveries_received) /
                                    static_cast<double>(sent_search)
                              : 0.0)
-         << ",\"search_delivery_pct_all\":"
-         << (search_expected_all > 0 ? 100.0 * static_cast<double>(search_deliveries_received) /
-                                           static_cast<double>(search_expected_all)
-                                     : 0.0)
-         << ",\"search_delivery_pct_hosts\":"
-         << (search_expected_hosts > 0 ? 100.0 * static_cast<double>(search_deliveries_hosts) /
-                                             static_cast<double>(search_expected_hosts)
-                                       : 0.0)
-         << ",\"search_delivery_pct_non_hosts\":"
-         << (search_expected_non_hosts > 0 ? 100.0 * static_cast<double>(search_deliveries_non_hosts) /
-                                                 static_cast<double>(search_expected_non_hosts)
-                                           : 0.0)
+         << ",\"search_delivery_pct_all\":" << pct_all
+         << ",\"search_delivery_pct_hosts\":" << pct_hosts
+         << ",\"search_delivery_pct_non_hosts\":" << pct_non_hosts
+         << ",\"search_delivery_pct_expected\":" << pct_expected
          << ",\"expected_deliveries\":" << expected_deliveries
          << ",\"expected_deliveries_per_s\":" << (expected_deliveries / window_sec)
          << ",\"received_unique_deliveries\":" << traffic.received_unique

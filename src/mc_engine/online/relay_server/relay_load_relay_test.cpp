@@ -279,6 +279,7 @@ int main(int argc, char** argv) {
     double expected = 0, loss_packets = -1, duplicates = -1, stale = -1;
     double search_received = 0, search_hosts = 0, search_non_hosts = 0;
     double search_expected_all = 0, search_expected_hosts = 0, search_expected_non_hosts = 0;
+    double search_pct_all = 0, search_pct_expected = 0;
     Check(JsonNumber(tool_out, "rooms", &rooms) && rooms == 2.0, "tool reports two rooms");
     Check(JsonNumber(tool_out, "players", &players) && players == 8.0, "tool reports eight players");
     Check(JsonNumber(tool_out, "loss_pct", &loss) && loss < 1.0, "in-room traffic has under 1% loss");
@@ -299,8 +300,12 @@ int main(int argc, char** argv) {
               JsonNumber(tool_out, "search_non_host_deliveries_received", &search_non_hosts) &&
               JsonNumber(tool_out, "search_expected_deliveries_all", &search_expected_all) &&
               JsonNumber(tool_out, "search_expected_deliveries_hosts", &search_expected_hosts) &&
-              JsonNumber(tool_out, "search_expected_deliveries_non_hosts", &search_expected_non_hosts),
+              JsonNumber(tool_out, "search_expected_deliveries_non_hosts", &search_expected_non_hosts) &&
+              JsonNumber(tool_out, "search_delivery_pct_all", &search_pct_all) &&
+              JsonNumber(tool_out, "search_delivery_pct_expected", &search_pct_expected),
           "tool reports search sent against delivered per target");
+    Check(search_pct_all == 100.0 && search_pct_expected == 100.0,
+          "all-routing expected delivery percentage is 100 for the configured mode");
     Check(tool_out.find("\"configured_search_routing\":\"all\"") != std::string::npos &&
               tool_out.find("\"relay_search_routing\":\"all\"") != std::string::npos,
           "tool records the configured and relay search routing mode");
@@ -420,6 +425,7 @@ int main(int argc, char** argv) {
     if (n3 != std::string::npos) out3 = out3.substr(0, n3);
     double h_sent = 0, h_recv = 0, h_hosts = 0, h_plain = 0;
     double h_exp_hosts = 0, h_exp_plain = 0, h_pct_hosts = 0, h_pct_plain = 0;
+    double h_pct_all = 0, h_pct_expected = 0;
     Check(JsonNumber(out3, "sent_search", &h_sent) &&
               JsonNumber(out3, "search_deliveries_received", &h_recv) &&
               JsonNumber(out3, "search_host_deliveries_received", &h_hosts) &&
@@ -427,11 +433,15 @@ int main(int argc, char** argv) {
               JsonNumber(out3, "search_expected_deliveries_hosts", &h_exp_hosts) &&
               JsonNumber(out3, "search_expected_deliveries_non_hosts", &h_exp_plain) &&
               JsonNumber(out3, "search_delivery_pct_hosts", &h_pct_hosts) &&
-              JsonNumber(out3, "search_delivery_pct_non_hosts", &h_pct_plain),
+              JsonNumber(out3, "search_delivery_pct_non_hosts", &h_pct_plain) &&
+              JsonNumber(out3, "search_delivery_pct_all", &h_pct_all) &&
+              JsonNumber(out3, "search_delivery_pct_expected", &h_pct_expected),
           "hosts-routing tool reports search targets");
     Check(h_sent > 0 && h_exp_hosts > 0 && h_exp_plain > 0 && h_hosts == h_exp_hosts &&
               h_plain == 0 && h_recv == h_hosts && h_pct_hosts == 100.0 && h_pct_plain == 0.0,
           "hosts routing delivers searches to every host target and no plain peer");
+    Check(h_pct_expected == 100.0 && h_pct_expected == h_pct_hosts && h_pct_all < 100.0,
+          "hosts-routing expected delivery percentage is 100, not the all-target percentage");
     Check(out3.find("\"configured_search_routing\":\"hosts\"") != std::string::npos &&
               out3.find("\"relay_search_routing\":\"hosts\"") != std::string::npos,
           "hosts-routing result records the mode");
