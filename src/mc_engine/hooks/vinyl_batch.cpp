@@ -67,6 +67,7 @@
 #include "hooks_internal.h"
 #include "settings/immortal.h"
 #include "larecomp_log.h"
+#include "vinyl_prefetch_policy.h"
 #include "vinyl_trace.h"
 
 REX_EXTERN(__imp__rex_sub_8236F910);  // the recompiled regen step
@@ -178,8 +179,7 @@ struct Prefetch {
     uint32_t wa = 0, paint = 0, lib = 0;  // the regen the references belong to
     uint32_t progress_key = ~0u;
     std::chrono::steady_clock::time_point progress_at{};
-    bool alloc_failed_at_start = false;
-    bool given_up = false;
+    mc::vinyl_prefetch::Gate gate;
 };
 Prefetch& g_pf = larecomp::Leak<Prefetch>();  // never destroyed (exit audit)
 
@@ -222,8 +222,7 @@ void SyncPrefetch(uint8_t* base, uint32_t wa) {
         g_pf.paint = paint;
         g_pf.lib = lib;
         g_pf.progress_key = ~0u;
-        g_pf.alloc_failed_at_start = StreamerAllocFailed(base);
-        g_pf.given_up = false;
+        g_pf.gate.Reset();
     }
 
     uint32_t cur_s, cur_i;
@@ -235,14 +234,16 @@ void SyncPrefetch(uint8_t* base, uint32_t wa) {
     if (key != g_pf.progress_key) {
         g_pf.progress_key = key;
         g_pf.progress_at = now;
-    } else if (!g_pf.held.empty() && now - g_pf.progress_at > kStallLimit) {
-        g_pf.given_up = true;
     }
-    if (!g_pf.alloc_failed_at_start && StreamerAllocFailed(base)) g_pf.given_up = true;
+    const bool stalled = !g_pf.held.empty() && key == g_pf.progress_key &&
+                         now - g_pf.progress_at > kStallLimit;
+    const bool alloc_failed = StreamerAllocFailed(base);
 
     // The next `want` distinct bitmap shapes, in the game's layer order
     // (sub_8236D200: surface by surface, index by index), from the current one.
-    const int32_t want = g_pf.given_up ? 0 : larecomp::settings::vinyl_shape_prefetch.Get();
+    const int32_t want = g_pf.gate.Want(
+        stalled, alloc_failed, larecomp::settings::vinyl_shape_prefetch.Get());
+    const bool given_up = g_pf.gate.GaveUp() || alloc_failed;
     std::vector<uint16_t> desired;
     desired.reserve(size_t(std::max(want, 0)));
     const uint32_t surfaces = std::min<uint32_t>(ReadGuestU32(base, wa + kWaSurfaces), 5);
@@ -277,11 +278,11 @@ void SyncPrefetch(uint8_t* base, uint32_t wa) {
         static int32_t last_want = -1;
         static bool last_gave_up = false;
         if (last_held != g_pf.held || last_desired != desired || last_want != want ||
-            last_gave_up != g_pf.given_up) {
+            last_gave_up != given_up) {
             last_held = g_pf.held;
             last_desired = desired;
             last_want = want;
-            last_gave_up = g_pf.given_up;
+            last_gave_up = given_up;
             std::string h, d;
             for (uint16_t s : g_pf.held) h += (h.empty() ? "" : ",") + std::to_string(s);
             for (uint16_t s : desired) d += (d.empty() ? "" : ",") + std::to_string(s);
@@ -289,7 +290,7 @@ void SyncPrefetch(uint8_t* base, uint32_t wa) {
                 "[vinyl] f={} t={} prefetch wa={:#010x} paint={:#010x} cur=({},{}) want={} "
                 "given_up={} held=[{}] desired=[{}]",
                 larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
-                larecomp::vinyl_trace::NowMs(), wa, paint, cur_s, cur_i, want, g_pf.given_up, h,
+                larecomp::vinyl_trace::NowMs(), wa, paint, cur_s, cur_i, want, given_up, h,
                 d);
         }
     }
