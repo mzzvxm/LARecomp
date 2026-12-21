@@ -680,6 +680,11 @@ void SystemLinkOnlineRequest(bool on) {
                       on ? "on" : "off");
 }
 
+void SystemLinkOnlineLatchOffline() {
+    int unknown = -1;
+    g_link_applied.compare_exchange_strong(unknown, 0);
+}
+
 int SystemLinkOnlinePending() {
     if (g_relay_settle.load() != 0) return 1;
     switch (g_link_request.load()) {
