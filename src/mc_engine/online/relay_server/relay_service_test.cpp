@@ -1155,9 +1155,11 @@ int main() {
       if (WaitDeliver(x, y.vip, 1002, 1) < 1) return false;
       return true;
     };
-    auto WaitRecompute = [&](uint64_t after, int max_ms = 800) -> bool {
+    auto WaitRecompute = [&](uint64_t after, int64_t since_ms, int max_ms = 800) -> bool {
       for (int i = 0; i < max_ms; ++i) {
-        if (g_test_recompute_count.load() > after) return true;
+        if (g_test_recompute_count.load() > after &&
+            g_test_last_recompute_ms.load() >= since_ms)
+          return true;
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
       }
       return false;
@@ -1338,7 +1340,7 @@ int main() {
     check(SetConfig("all"), "all routing restored after removal tests");
 
     // M3: lan_reach and bcast_reach expire and leave the nested maps.
-    g_test_lan_reach_ms.store(250);
+    g_test_lan_reach_ms.store(2000);
     g_test_recompute_ms.store(50);
     {
       ServicePeer host, finder, sender, receiver;
@@ -1357,13 +1359,15 @@ int main() {
       check(receiver.SendBroadcast(1003, 104), "bcast_reach broadcast before expiry");
       check(WaitDeliver(sender, receiver.vip, 1003, 1) == 1, "bcast_reach works before expiry");
       const uint64_t reach_rc = g_test_recompute_count.load();
+      const int64_t reach_since = NowMs();
       check(host.SendBroadcast(1003, 105), "reach test wakes the relay before expiry");
       check(WaitDeliver(finder, host.vip, 1003, 1) == 1, "wake broadcast arrives before expiry");
-      check(WaitRecompute(reach_rc), "reach test recompute runs while pairs are live");
+      check(WaitRecompute(reach_rc, reach_since), "reach test recompute runs while pairs are live");
       const int64_t reach_with = g_test_reach_entries.load();
       check(reach_with >= 3, "reach pairs are stored in the nested maps before expiry");
-      g_test_now_offset_ms.fetch_add(300, std::memory_order_relaxed);
+      g_test_now_offset_ms.fetch_add(2050, std::memory_order_relaxed);
       const uint64_t expire_rc = g_test_recompute_count.load();
+      const int64_t expire_since = NowMs();
       check(host.SendBroadcast(1003, 106), "lan_reach broadcast after expiry");
       std::this_thread::sleep_for(std::chrono::milliseconds(20));
       check(finder.DrainDeliveries(host.vip, 1003) == 0, "lan_reach delivers nothing after expiry");
@@ -1371,7 +1375,7 @@ int main() {
       std::this_thread::sleep_for(std::chrono::milliseconds(20));
       check(sender.DrainDeliveries(receiver.vip, 1003) == 0,
             "bcast_reach delivers nothing after expiry");
-      check(WaitRecompute(expire_rc), "reach test recompute runs after expiry");
+      check(WaitRecompute(expire_rc, expire_since), "reach test recompute runs after expiry");
       const int64_t reach_after = g_test_reach_entries.load();
       check(reach_after == reach_with - 3,
             "reach cleanup erases both expired nested maps and their outer entries");
@@ -1385,7 +1389,7 @@ int main() {
 
     // M3: a merged room splits in two when the bridge link expires while the
     // two internal links stay alive.
-    g_test_link_ttl_ms.store(600);
+    g_test_link_ttl_ms.store(2000);
     g_test_recompute_ms.store(10);
     g_test_lan_reach_ms.store(300);
     {
@@ -1398,12 +1402,13 @@ int main() {
       for (ServicePeer* p : {&a1, &a2, &b1, &b2}) p->SetNonblocking();
       check(TwoWay(a1, a2, 110) && TwoWay(b1, b2, 120), "two groups form separately");
       check(TwoWay(a2, b1, 130), "bridge merges the groups into one room");
-      g_test_now_offset_ms.fetch_add(350, std::memory_order_relaxed);
+      g_test_now_offset_ms.fetch_add(1200, std::memory_order_relaxed);
       check(TwoWay(a1, a2, 140) && TwoWay(b1, b2, 150), "internal links refresh before bridge expiry");
-      g_test_now_offset_ms.fetch_add(300, std::memory_order_relaxed);
+      g_test_now_offset_ms.fetch_add(900, std::memory_order_relaxed);
       const uint64_t split_rc = g_test_recompute_count.load();
+      const int64_t split_since = NowMs();
       check(TwoWay(a1, a2, 155), "internal link refreshes past bridge expiry");
-      check(WaitRecompute(split_rc), "split recompute runs after the bridge expires");
+      check(WaitRecompute(split_rc, split_since), "split recompute runs after the bridge expires");
       g_test_bcast_peer_visits.store(0);
       check(a1.SendBroadcast(1003, 160), "split group A broadcasts");
       check(WaitDeliver(a2, a1.vip, 1003, 1) == 1, "split group A member receives");
@@ -1451,79 +1456,265 @@ int main() {
       check(g_test_index_errors.load() == 0, "two multi-peer rooms leave both indices clean");
     }
 
-    // H1: shadow routing routes as all and counts what hosts-only would miss.
+    // H1: shadow routing routes as all and counts searches, hosts, payloads,
+    // replies and reply delays; the counters move only in shadow.
     check(SetConfig("shadow"), "shadow search routing setting reloads");
     {
+      const char* kCounterNames[] = {
+          "search_broadcasts",
+          "search_broadcasts_with_host",
+          "port1001_broadcasts_by_hosts",
+          "port1001_len_0",
+          "port1001_len_1_15",
+          "port1001_len_16_63",
+          "port1001_len_64_255",
+          "port1001_len_256_plus",
+          "search_answered_by_host",
+          "search_answered_by_non_host",
+          "search_replies_from_hosts",
+          "search_replies_from_non_hosts",
+          "non_host_unicasts_to_searcher",
+          "search_reply_delay_lt_500",
+          "search_reply_delay_lt_2s",
+          "search_reply_delay_le_10s",
+      };
+      auto CounterSnapshot = [&]() {
+        std::vector<long long> v;
+        for (const char* name : kCounterNames) v.push_back(StatusField(name));
+        return v;
+      };
       const std::string status0 = HttpBody(GetHttp(http_port, "/status"));
       check(status0.find("\"search_routing\":\"shadow\"") != std::string::npos,
             "/status reports the shadow routing mode");
-      const long long search0 = StatusField("search_broadcasts");
-      const long long nons0 = StatusField("port1001_non_search_broadcasts");
-      const long long hostr0 = StatusField("search_replies_from_hosts");
-      const long long plainr0 = StatusField("search_replies_from_non_hosts");
-      g_test_shadow_log_ms.store(80);
-      ServicePeer host, plain, sender, target2;
+      const auto base = CounterSnapshot();
+      const int kSearch = 0, kWithHost = 1, kHostBcast = 2, kLen0 = 3, kLen1 = 4,
+                kLen16 = 5, kLen64 = 6, kLen256 = 7, kAnsHost = 8, kAnsPlain = 9,
+                kHostReplies = 10, kPlainReplies = 11, kNonHostUni = 12, kDelay0 = 13,
+                kDelay1 = 14, kDelay2 = 15;
+      g_test_shadow_log_ms.store(60);
+      ServicePeer host, plain, sender;
       check(host.Register(0x7e00000000000001ull, port, "ShadowHost", 2000, true) &&
                 plain.Register(0x7e00000000000002ull, port, "ShadowPlain") &&
                 sender.Register(0x7e00000000000003ull, port, "ShadowSender"),
             "shadow-test peers register");
       for (ServicePeer* p : {&host, &plain, &sender}) p->SetNonblocking();
-      check(sender.SendBroadcast(1001, 201), "shadow sends a search-like broadcast");
+
+      // Plain search with one host registered: denominator and length bucket.
+      check(sender.SendBroadcast(1001, 201), "shadow sends a search");
       check(WaitDeliver(host, sender.vip, 1001, 1) == 1 &&
                 WaitDeliver(plain, sender.vip, 1001, 1) == 1,
             "shadow routes the search to hosts and plain peers");
-      std::this_thread::sleep_for(std::chrono::milliseconds(160));
-      check(StatusField("search_broadcasts") == search0 + 1,
-            "shadow counts a search broadcast on port 1001");
-      check(StatusField("port1001_non_search_broadcasts") == nons0,
-            "shadow does not count a search as a non-search broadcast");
-      const uint8_t short_payload[2] = {1, 2};
-      check(sender.SendBroadcastRaw(1001, short_payload, sizeof(short_payload)),
-            "shadow sends a non-search port-1001 broadcast");
+      auto now_counters = CounterSnapshot();
+      check(now_counters[kSearch] == base[kSearch] + 1 &&
+                now_counters[kWithHost] == base[kWithHost] + 1 &&
+                now_counters[kHostBcast] == base[kHostBcast] &&
+                now_counters[kLen1] == base[kLen1] + 1,
+            "shadow counts a plain search with another host and its length bucket");
+
+      // A broadcast from a host is counted separately, and with no other host
+      // it does not enter the with_host denominator.
+      uint8_t payload[256] = {};
+      check(host.SendBroadcastRaw(1001, payload, 16), "host broadcasts on port 1001");
+      check(WaitDeliver(sender, host.vip, 1001, 1) == 1 &&
+                WaitDeliver(plain, host.vip, 1001, 1) == 1,
+            "host port-1001 broadcast routes as all");
+      now_counters = CounterSnapshot();
+      check(now_counters[kSearch] == base[kSearch] + 2 &&
+                now_counters[kHostBcast] == base[kHostBcast] + 1 &&
+                now_counters[kLen16] == base[kLen16] + 1 &&
+                now_counters[kWithHost] == base[kWithHost] + 1,
+            "shadow counts host broadcasts and excludes the sender from the host denominator");
+
+      // Every payload-length bucket moves; 3 and 4 bytes share a bucket.
+      for (uint16_t len : {uint16_t{0}, uint16_t{3}, uint16_t{4}, uint16_t{64}, uint16_t{256}}) {
+        check(sender.SendBroadcastRaw(1001, payload, len), "shadow sends a length-bucket broadcast");
+        check(WaitDeliver(host, sender.vip, 1001, 1) == 1 &&
+                  WaitDeliver(plain, sender.vip, 1001, 1) == 1,
+              "length-bucket broadcast reaches all peers");
+      }
+      now_counters = CounterSnapshot();
+      check(now_counters[kSearch] == base[kSearch] + 7 &&
+                now_counters[kWithHost] == base[kWithHost] + 6 &&
+                now_counters[kLen0] == base[kLen0] + 1 &&
+                now_counters[kLen1] == base[kLen1] + 3 &&
+                now_counters[kLen16] == base[kLen16] + 1 &&
+                now_counters[kLen64] == base[kLen64] + 1 &&
+                now_counters[kLen256] == base[kLen256] + 1,
+            "shadow length histogram covers zero, short, medium and large payloads");
+
+      // Replies, an any-port unicast from a non-host, and delay buckets.
+      check(sender.SendBroadcast(1001, 210), "shadow sends a search for replies");
       check(WaitDeliver(host, sender.vip, 1001, 1) == 1 &&
                 WaitDeliver(plain, sender.vip, 1001, 1) == 1,
-            "shadow routes the short port-1001 broadcast to all peers");
-      std::this_thread::sleep_for(std::chrono::milliseconds(60));
-      check(StatusField("port1001_non_search_broadcasts") == nons0 + 1,
-            "shadow counts a short non-search port-1001 broadcast");
-      check(StatusField("search_broadcasts") == search0 + 1,
-            "short port-1001 broadcast is not counted as a search");
-      check(host.SendUnicast(sender.vip, 1001, 202), "host answers the shadow search");
-      check(WaitDeliver(sender, host.vip, 1001, 1) == 1, "host reply reaches the searcher");
-      check(plain.SendUnicast(sender.vip, 1001, 203), "plain peer answers the shadow search");
-      check(WaitDeliver(sender, plain.vip, 1001, 1) == 1,
-            "plain reply reaches the searcher in shadow mode");
-      std::this_thread::sleep_for(std::chrono::milliseconds(60));
-      check(StatusField("search_replies_from_hosts") == hostr0 + 1,
-            "shadow counts a reply from a host peer");
-      check(StatusField("search_replies_from_non_hosts") == plainr0 + 1,
-            "shadow counts a reply from a non-host peer");
-      check(target2.Register(0x7e00000000000004ull, port, "ShadowTarget"),
-            "second target registers without searching");
-      target2.SetNonblocking();
-      check(host.SendUnicast(target2.vip, 1001, 204), "host sends a reply without a search");
-      check(WaitDeliver(target2, host.vip, 1001, 1) == 1, "unsolicited reply reaches its target");
-      std::this_thread::sleep_for(std::chrono::milliseconds(60));
-      check(StatusField("search_replies_from_hosts") == hostr0 + 1,
-            "reply without a recent search is not counted");
-      std::this_thread::sleep_for(std::chrono::milliseconds(160));
-      Leave(target2);
+            "reply-test search reaches both peers");
+      now_counters = CounterSnapshot();
+      check(plain.SendUnicast(sender.vip, 1002, 211), "plain peer unicasts on port 1002");
+      check(WaitDeliver(sender, plain.vip, 1002, 1) == 1, "port-1002 unicast reaches searcher");
+      check(CounterSnapshot()[kNonHostUni] == now_counters[kNonHostUni] + 1,
+            "shadow counts a non-host unicast on another port to a recent searcher");
+      check(host.SendUnicast(sender.vip, 1002, 212), "host unicasts on port 1002");
+      check(WaitDeliver(sender, host.vip, 1002, 1) == 1, "host port-1002 unicast reaches searcher");
+      check(CounterSnapshot()[kNonHostUni] == now_counters[kNonHostUni] + 1,
+            "host unicast is not counted in the non-host unicast counter");
+      check(host.SendUnicast(sender.vip, 1001, 213), "host answers on port 1001");
+      check(WaitDeliver(sender, host.vip, 1001, 1) == 1, "first host answer reaches searcher");
+      check(host.SendUnicast(sender.vip, 1001, 214), "host repeats its answer");
+      check(WaitDeliver(sender, host.vip, 1001, 1) == 1, "second host answer reaches searcher");
+      check(plain.SendUnicast(sender.vip, 1001, 215), "plain peer answers on port 1001");
+      check(WaitDeliver(sender, plain.vip, 1001, 1) == 1, "plain answer reaches searcher");
+      now_counters = CounterSnapshot();
+      check(now_counters[kHostReplies] == base[kHostReplies] + 2 &&
+                now_counters[kPlainReplies] == base[kPlainReplies] + 1 &&
+                now_counters[kAnsHost] == base[kAnsHost] + 1 &&
+                now_counters[kAnsPlain] == base[kAnsPlain] + 1 &&
+                now_counters[kDelay0] == base[kDelay0] + 3 &&
+                now_counters[kNonHostUni] == base[kNonHostUni] + 2,
+            "shadow counts host and non-host replies, answered searches once, and sub-500ms delays");
+
+      // 1.5 s reply is inside the 2 s window; 2.5 s is outside it but still in
+      // the <=10 s delay bucket (virtual clock, 500 ms clear of the edge).
+      check(sender.SendBroadcast(1001, 216), "search for the inside-window boundary");
+      check(WaitDeliver(host, sender.vip, 1001, 1) == 1 &&
+                WaitDeliver(plain, sender.vip, 1001, 1) == 1,
+            "inside-window boundary search delivered");
+      const auto before_inside = CounterSnapshot();
+      g_test_now_offset_ms.fetch_add(1500, std::memory_order_relaxed);
+      check(host.SendUnicast(sender.vip, 1001, 217), "host replies at 1.5 s");
+      check(WaitDeliver(sender, host.vip, 1001, 1) == 1, "1.5 s reply reaches searcher");
+      now_counters = CounterSnapshot();
+      check(now_counters[kHostReplies] == before_inside[kHostReplies] + 1 &&
+                now_counters[kAnsHost] == before_inside[kAnsHost] + 1 &&
+                now_counters[kDelay1] == before_inside[kDelay1] + 1,
+            "a 1.5 s reply counts inside the window and in the under-2s delay bucket");
+      check(sender.SendBroadcast(1001, 218), "search for the outside-window boundary");
+      check(WaitDeliver(host, sender.vip, 1001, 1) == 1 &&
+                WaitDeliver(plain, sender.vip, 1001, 1) == 1,
+            "outside-window boundary search delivered");
+      const auto before_outside = CounterSnapshot();
+      g_test_now_offset_ms.fetch_add(2500, std::memory_order_relaxed);
+      check(plain.SendUnicast(sender.vip, 1001, 219), "plain peer replies at 2.5 s");
+      check(WaitDeliver(sender, plain.vip, 1001, 1) == 1, "2.5 s reply reaches searcher");
+      now_counters = CounterSnapshot();
+      check(now_counters[kPlainReplies] == before_outside[kPlainReplies] &&
+                now_counters[kAnsPlain] == before_outside[kAnsPlain] &&
+                now_counters[kDelay2] == before_outside[kDelay2] + 1 &&
+                now_counters[kNonHostUni] == before_outside[kNonHostUni],
+            "a 2.5 s reply is outside the window but counted in the over-2s delay bucket");
+
+      // Grace host counts as host for reply classification; after the grace
+      // expires the rebuilt host index classifies it as a non-host.
+      g_test_host_grace_ms.store(200);
+      check(host.SetHost(false), "host sends one stray is_host=0 heartbeat");
+      check(sender.SendBroadcast(1001, 220), "search while the host is in grace");
+      check(WaitDeliver(host, sender.vip, 1001, 1) == 1 &&
+                WaitDeliver(plain, sender.vip, 1001, 1) == 1,
+            "search during grace delivered");
+      const auto before_grace_reply = CounterSnapshot();
+      check(host.SendUnicast(sender.vip, 1001, 221), "grace host replies on port 1001");
+      check(WaitDeliver(sender, host.vip, 1001, 1) == 1, "grace host reply reaches searcher");
+      now_counters = CounterSnapshot();
+      check(now_counters[kHostReplies] == before_grace_reply[kHostReplies] + 1 &&
+                now_counters[kAnsHost] == before_grace_reply[kAnsHost] + 1,
+            "a peer inside its grace counts as a host for reply classification");
+      g_test_now_offset_ms.fetch_add(250, std::memory_order_relaxed);
+      const uint64_t grace_rc = g_test_recompute_count.load();
+      const int64_t grace_since = NowMs();
+      check(sender.SendBroadcast(1001, 222), "search after grace expiry");
+      check(WaitDeliver(host, sender.vip, 1001, 1) == 1 &&
+                WaitDeliver(plain, sender.vip, 1001, 1) == 1,
+            "post-grace search delivered");
+      check(WaitRecompute(grace_rc, grace_since),
+            "recompute rebuilds host_peers after grace expiry");
+      const auto before_expired_reply = CounterSnapshot();
+      check(host.SendUnicast(sender.vip, 1001, 223), "expired-grace host replies on port 1001");
+      check(WaitDeliver(sender, host.vip, 1001, 1) == 1, "expired-grace reply reaches searcher");
+      now_counters = CounterSnapshot();
+      check(now_counters[kHostReplies] == before_expired_reply[kHostReplies] &&
+                now_counters[kPlainReplies] == before_expired_reply[kPlainReplies] + 1 &&
+                now_counters[kAnsPlain] == before_expired_reply[kAnsPlain] + 1,
+            "after the grace the rebuilt host index classifies the reply as non-host");
+      g_test_host_grace_ms.store(15000);
+
       Leave(sender);
       Leave(plain);
       Leave(host);
-      g_test_shadow_log_ms.store(10000);
+      const auto shadow_counts = CounterSnapshot();
+
+      // Counters stay still while routing is all or hosts, and survive reload.
+      check(SetConfig("hosts"), "hosts routing for the shadow-still test");
+      {
+        ServicePeer h, p, s;
+        check(h.Register(0x7e00000000000011ull, port, "StillHost", 2000, true) &&
+                  p.Register(0x7e00000000000012ull, port, "StillPlain") &&
+                  s.Register(0x7e00000000000013ull, port, "StillSender"),
+              "hosts routing peers register");
+        for (ServicePeer* x : {&h, &p, &s}) x->SetNonblocking();
+        check(s.SendBroadcast(1001, 230), "hosts routing search");
+        check(WaitDeliver(h, s.vip, 1001, 1) == 1, "hosts search reaches host");
+        check(h.SendUnicast(s.vip, 1001, 231), "hosts host replies");
+        check(WaitDeliver(s, h.vip, 1001, 1) == 1, "hosts reply reaches sender");
+        check(p.SendUnicast(s.vip, 1002, 232), "hosts plain unicast");
+        check(WaitDeliver(s, p.vip, 1002, 1) == 1, "hosts plain unicast reaches sender");
+        Leave(s);
+        Leave(p);
+        Leave(h);
+      }
+      check(CounterSnapshot() == shadow_counts, "shadow counters stay still in hosts routing");
+      check(SetConfig("all"), "all routing for the shadow-still test");
+      {
+        ServicePeer h, p, s;
+        check(h.Register(0x7e00000000000021ull, port, "AllHost2", 2000, true) &&
+                  p.Register(0x7e00000000000022ull, port, "AllPlain2") &&
+                  s.Register(0x7e00000000000023ull, port, "AllSender2"),
+              "all routing peers register");
+        for (ServicePeer* x : {&h, &p, &s}) x->SetNonblocking();
+        check(s.SendBroadcast(1001, 233), "all routing search");
+        check(WaitDeliver(h, s.vip, 1001, 1) == 1 &&
+                  WaitDeliver(p, s.vip, 1001, 1) == 1,
+              "all routing search reaches host and plain");
+        check(h.SendUnicast(s.vip, 1001, 234), "all routing host replies");
+        check(WaitDeliver(s, h.vip, 1001, 1) == 1, "all routing reply reaches sender");
+        Leave(s);
+        Leave(p);
+        Leave(h);
+      }
+      check(CounterSnapshot() == shadow_counts, "shadow counters stay still in all routing");
+      check(SetConfig("shadow"), "shadow routing returns after the all/hosts checks");
+      check(CounterSnapshot() == shadow_counts, "shadow counters survive a mode reload");
+      {
+        ServicePeer h, p, s;
+        check(h.Register(0x7e00000000000031ull, port, "PersistHost", 2000, true) &&
+                  p.Register(0x7e00000000000032ull, port, "PersistPlain") &&
+                  s.Register(0x7e00000000000033ull, port, "PersistSender"),
+              "persistence peers register");
+        for (ServicePeer* x : {&h, &p, &s}) x->SetNonblocking();
+        check(s.SendBroadcast(1001, 240), "shadow search before reload");
+        check(WaitDeliver(h, s.vip, 1001, 1) == 1 &&
+                  WaitDeliver(p, s.vip, 1001, 1) == 1,
+              "pre-reload shadow search delivered");
+        const auto persisted = CounterSnapshot();
+        check(persisted[kSearch] == shadow_counts[kSearch] + 1 &&
+                  persisted[kWithHost] == shadow_counts[kWithHost] + 1,
+              "shadow counter increased before the persistence reload");
+        check(SetConfig("all") && SetConfig("shadow"), "shadow mode cycles through all");
+        check(CounterSnapshot() == persisted, "shadow counters persist across reloads");
+        Leave(s);
+        Leave(p);
+        Leave(h);
+      }
+      g_test_shadow_log_ms.store(kShadowLogMs);
     }
     check(SetConfig("hosts"), "hosts search routing setting reloads after shadow");
     {
       ServicePeer host, plain, sender;
-      check(host.Register(0x7e00000000000011ull, port, "HostOnly", 2000, true) &&
-                plain.Register(0x7e00000000000012ull, port, "PlainOnly") &&
-                sender.Register(0x7e00000000000013ull, port, "HostSender"),
+      check(host.Register(0x7e00000000000041ull, port, "HostOnly", 2000, true) &&
+                plain.Register(0x7e00000000000042ull, port, "PlainOnly") &&
+                sender.Register(0x7e00000000000043ull, port, "HostSender"),
             "hosts-routing peers register");
       for (ServicePeer* p : {&host, &plain, &sender}) p->SetNonblocking();
-      check(sender.SendBroadcast(1001, 210), "hosts routing ignores plain peers");
+      check(sender.SendBroadcast(1001, 250), "hosts routing ignores plain peers");
       check(WaitDeliver(host, sender.vip, 1001, 1) == 1, "hosts routing reaches the host");
-      std::this_thread::sleep_for(std::chrono::milliseconds(60));
+      std::this_thread::sleep_for(std::chrono::milliseconds(30));
       check(plain.DrainDeliveries(sender.vip, 1001) == 0,
             "hosts routing does not reach a plain peer");
       Leave(sender);
@@ -1666,11 +1857,24 @@ int main() {
     if (at != std::string::npos) {
       const size_t end = log.find('\n', at);
       const std::string line = log.substr(at, end == std::string::npos ? std::string::npos : end - at);
-      check(line.find("searches=") != std::string::npos &&
-                line.find("non_search=") != std::string::npos &&
+      check(line.find("hosts=") != std::string::npos &&
+                line.find("searches=") != std::string::npos &&
+                line.find("with_host=") != std::string::npos &&
+                line.find("host_bcasts=") != std::string::npos &&
+                line.find("len0=") != std::string::npos &&
+                line.find("len1_15=") != std::string::npos &&
+                line.find("len16_63=") != std::string::npos &&
+                line.find("len64_255=") != std::string::npos &&
+                line.find("len256_plus=") != std::string::npos &&
+                line.find("answered_host=") != std::string::npos &&
+                line.find("answered_non_host=") != std::string::npos &&
                 line.find("host_replies=") != std::string::npos &&
-                line.find("non_host_replies=") != std::string::npos,
-            "shadow log carries all four counters");
+                line.find("non_host_replies=") != std::string::npos &&
+                line.find("non_host_unicasts=") != std::string::npos &&
+                line.find("delay_lt500=") != std::string::npos &&
+                line.find("delay_lt2s=") != std::string::npos &&
+                line.find("delay_le10s=") != std::string::npos,
+            "shadow log carries all counters and the hosts count");
       check(line.find("10.0.") == std::string::npos && line.find("gt=") == std::string::npos &&
                 line.find("ShadowHost") == std::string::npos &&
                 line.find("ShadowPlain") == std::string::npos,
