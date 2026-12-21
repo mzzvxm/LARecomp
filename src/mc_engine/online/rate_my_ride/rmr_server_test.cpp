@@ -1784,18 +1784,24 @@ int main() {
           }
           // Requests are handled concurrently. A successful send doesn't
           // establish which two requests have reached the send workers.
-          // Peek at both responses without draining the blocked downloads.
-          const bool occupied = hold.size() == 2 && HasReadableData(hold[0], 900) &&
-                                HasReadableData(hold[1], 900);
-          Check(occupied, "both large sends have started before testing queue expiry");
+          // Read the headers, leaving the large bodies blocked.
+          const std::string first = hold.size() == 2 ? ReadTcp(hold[0], 1) : "";
+          const std::string second = hold.size() == 2 ? ReadTcp(hold[1], 1) : "";
+          const bool occupied = first.starts_with("HTTP/1.1 200 ") && second.starts_with("HTTP/1.1 200 ");
+          Check(occupied, "both photo requests return HTTP 200 before testing queue expiry");
           sock_t queued = OpenTcp(response_port, 0x7f000052, 4096);
+          const auto start = std::chrono::steady_clock::now();
           const bool sent = queued != kBad && SendAll(queued, download_request());
           const std::string raw = sent ? ReadTcp(queued, 4) : std::string();
-          if (raw.find(" 503 ") == std::string::npos)
-            std::fprintf(stderr, "queue expiry: workers occupied=%d, sent=%d, reply=%.64s\n", occupied, sent, raw.c_str());
-          Check(hold.size() == 2 && sent && raw.find(" 503 ") != std::string::npos &&
-                    raw.find("Content-Length: 0") != std::string::npos,
-                "a large response queued too long gets HTTP 503 with no body");
+          const auto elapsed = std::chrono::steady_clock::now() - start;
+          const bool expired = elapsed >= std::chrono::seconds(2) && raw.starts_with("HTTP/1.1 503 ") &&
+                               raw.find("\r\nContent-Length: 0\r\n") != std::string::npos;
+          if (!occupied || !expired)
+            std::fprintf(stderr, "queue expiry: first=%.16s second=%.16s waited=%lld ms reply=%.64s\n",
+                         first.c_str(), second.c_str(),
+                         static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count()),
+                         raw.c_str());
+          Check(occupied && expired, "a queued photo waits two seconds before an empty HTTP 503");
           if (queued != kBad) CloseSock(queued);
           for (sock_t s : hold) CloseSock(s);
           std::this_thread::sleep_for(std::chrono::milliseconds(300));
