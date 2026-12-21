@@ -267,66 +267,82 @@ int main() {
            setsockopt(s, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&window),
                       sizeof(window)) == 0;
   };
-  socket_t listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-  sockaddr_in local{}; local.sin_family = AF_INET; local.sin_addr.s_addr = htonl(0x7f000001);
-  bool progress_ok = listener != INVALID_SOCKET && bind(listener, reinterpret_cast<sockaddr*>(&local), sizeof(local)) == 0 &&
-                     listen(listener, 1) == 0;
-  socklen_t local_len = sizeof(local);
-  progress_ok = progress_ok && getsockname(listener, reinterpret_cast<sockaddr*>(&local), &local_len) == 0;
-  socket_t reader = progress_ok ? TestConnect(ntohs(local.sin_port), 0, window) : INVALID_SOCKET;
-  socket_t writer = reader != INVALID_SOCKET ? accept(listener, nullptr, nullptr) : INVALID_SOCKET;
-  if (listener != INVALID_SOCKET) LARECOMP_CLOSESOCK(listener);
   const fs::path small_file = dir / "slow.bin";
-  // A window update can take hundreds of milliseconds on macOS even
-  // with a continuously reading peer. Allow 1.5 s between writes and
-  // keep enough data for at least 256 reads (2.56 s plus scheduling).
+  // On macOS several hundred KiB can be buffered before the writer
+  // blocks. Pace bytes against a fixed clock so short reads and late
+  // wakeups don't accumulate enough delay to starve the next window
+  // update. At 640 KiB/s a 2 MiB body takes over three seconds.
   constexpr auto progress_idle = std::chrono::milliseconds(1500);
+  constexpr int bytes_per_second = 640 * 1024;
   constexpr int blocks = 32;
   const size_t expected = blocks * block.size();
   {
     std::ofstream out(small_file, std::ios::binary);
     for (int i = 0; i < blocks; ++i) out.write(block.data(), block.size());
   }
-  progress_ok = progress_ok && writer != INVALID_SOCKET && configure_sender(writer);
-  const auto progress_start = http::Clock::now();
-  auto send_end = progress_start;
-  std::thread transfer([&] {
-    if (writer != INVALID_SOCKET) {
-      if (progress_ok)
-        ServeModFile(writer, {small_file, expected}, progress_start + std::chrono::seconds(30), progress_idle);
-      send_end = http::Clock::now();
-      LARECOMP_CLOSESOCK(writer);
-    }
-  });
-  size_t received = 0;
-  std::string response_head;
-  bool have_head = false;
-  char data[8192];
-  while (reader != INVALID_SOCKET) {
-    const int n = recv(reader, data, sizeof(data), 0);
-    if (n <= 0) break;
-    if (have_head) {
-      received += static_cast<size_t>(n);
-    } else {
-      response_head.append(data, n);
-      const size_t end = response_head.find("\r\n\r\n");
-      if (end != std::string::npos) {
-        received = response_head.size() - end - 4;
-        have_head = true;
-        response_head.clear();
+  auto check_progress = [&](const char* name, auto send_body) {
+    socket_t listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    sockaddr_in local{}; local.sin_family = AF_INET; local.sin_addr.s_addr = htonl(0x7f000001);
+    bool progress_ok = listener != INVALID_SOCKET && bind(listener, reinterpret_cast<sockaddr*>(&local), sizeof(local)) == 0 &&
+                       listen(listener, 1) == 0;
+    socklen_t local_len = sizeof(local);
+    progress_ok = progress_ok && getsockname(listener, reinterpret_cast<sockaddr*>(&local), &local_len) == 0;
+    socket_t reader = progress_ok ? TestConnect(ntohs(local.sin_port), 0, window) : INVALID_SOCKET;
+    socket_t writer = reader != INVALID_SOCKET ? accept(listener, nullptr, nullptr) : INVALID_SOCKET;
+    if (listener != INVALID_SOCKET) LARECOMP_CLOSESOCK(listener);
+    progress_ok = progress_ok && writer != INVALID_SOCKET && configure_sender(writer);
+    const auto progress_start = http::Clock::now();
+    auto send_end = progress_start;
+    std::thread transfer([&] {
+      if (writer != INVALID_SOCKET) {
+        if (progress_ok) send_body(writer, progress_start + std::chrono::seconds(30));
+        send_end = http::Clock::now();
+        LARECOMP_CLOSESOCK(writer);
       }
+    });
+    size_t received = 0;
+    std::string response_head;
+    bool have_head = false;
+    char data[window];
+    while (reader != INVALID_SOCKET) {
+      const int n = recv(reader, data, sizeof(data), 0);
+      if (n <= 0) break;
+      if (have_head) {
+        received += static_cast<size_t>(n);
+      } else {
+        response_head.append(data, n);
+        const size_t end = response_head.find("\r\n\r\n");
+        if (end != std::string::npos) {
+          received = response_head.size() - end - 4;
+          have_head = true;
+          response_head.clear();
+        }
+      }
+      const auto due = std::chrono::microseconds(received * 1000000LL / bytes_per_second);
+      std::this_thread::sleep_until(progress_start + due);
     }
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
-  }
-  if (reader != INVALID_SOCKET) LARECOMP_CLOSESOCK(reader);
-  transfer.join();
-  const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(send_end - progress_start);
-  if (!progress_ok || !have_head || received != expected || elapsed_ms <= progress_idle) {
-    std::fprintf(stderr, "FAIL: slow progressing download finishes past its idle interval "
-                         "(setup %d, header %d, body %zu/%zu bytes, elapsed %lld ms)\n",
-                 progress_ok, have_head, received, expected, static_cast<long long>(elapsed_ms.count()));
-    ++failures;
-  }
+    if (reader != INVALID_SOCKET) LARECOMP_CLOSESOCK(reader);
+    transfer.join();
+    const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(send_end - progress_start);
+    if (!progress_ok || !have_head || received != expected || elapsed_ms <= progress_idle) {
+      std::fprintf(stderr, "FAIL: %s "
+                           "(setup %d, header %d, body %zu/%zu bytes, elapsed %lld ms)\n",
+                   name, progress_ok, have_head, received, expected, static_cast<long long>(elapsed_ms.count()));
+      ++failures;
+    }
+  };
+  check_progress("slow progressing download finishes past its idle interval",
+                 [&](socket_t writer, http::Deadline deadline) {
+                   ServeModFile(writer, {small_file, expected}, deadline, progress_idle);
+                 });
+  // Each file chunk starts its own idle timer. Exercise one long send too,
+  // so a missing refresh within a chunk cannot pass at a chunk boundary.
+  const std::string body(expected, 'x');
+  check_progress("one continuous send refreshes its idle interval",
+                 [&](socket_t writer, http::Deadline deadline) {
+                   if (SendHttpHead(writer, "200 OK", "application/octet-stream", expected, deadline))
+                     SendWithShutdown(writer, body.data(), body.size(), deadline, progress_idle);
+                 });
   {
     socket_t ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(0x7f000001);
