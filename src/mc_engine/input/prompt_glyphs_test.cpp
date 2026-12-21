@@ -69,7 +69,7 @@ const std::set<std::string> kAllCaps = {"Return", "Space", "Escape", "Backspace"
 Art For(Family f, Context c, Slot s, bool bitmaps = true, bool files = true, const std::set<std::string>& caps = kAllCaps,
         const std::vector<std::pair<Slot, std::string>>& ov = {}) {
     return Decide(
-        f, c, s, ov, [&](const std::string&) { return bitmaps; }, [&](const std::string&) { return files; },
+        f, c, s, ov, [&](const std::string&) { return bitmaps; }, [&](const std::string& stem) { return files && !stem.empty(); },
         [&](std::string_view cvar) { return KeyOfDefaults(cvar, caps); });
 }
 
@@ -160,9 +160,16 @@ void TestKeyboardContexts() {
     CHECK((For(Family::Keyboard, Context::Drive, Slot::LB) == Art{ArtKind::KeyCap, "F"}));
     CHECK((For(Family::Keyboard, Context::Drive, Slot::Start) == Art{ArtKind::KeyCap, "Return"}));  // kb_drive_pause is empty: the menu's Start key
     CHECK((For(Family::Keyboard, Context::Drive, Slot::Phone) == Art{ArtKind::KeyCap, "Tab"}));      // the phone answers through the menu's Back key on the road too
-    CHECK((For(Family::Keyboard, Context::Menu, Slot::Dpad) == Art{ArtKind::File, "arrow_keys:Up,Down,Left,Right"}));
-    CHECK((For(Family::Keyboard, Context::Menu, Slot::Stick) == Art{ArtKind::File, "arrow_keys:Up,Down,Left,Right"}));
-    CHECK((Decide(Family::Keyboard, Context::Menu, Slot::Dpad, {}, [](const std::string&) { return true; },
+    CHECK((For(Family::Keyboard, Context::Map, Slot::Dpad) == Art{ArtKind::File, "arrow_keys:Up,Down,Left,Right"}));
+    CHECK((For(Family::Keyboard, Context::Map, Slot::Stick) == Art{ArtKind::File, "arrow_keys:Up,Down,Left,Right"}));
+    CHECK((For(Family::Keyboard, Context::Menu, Slot::Dpad) == Art{}));   // only the map's CHANGE TARGET gets arrow caps
+    CHECK((For(Family::Keyboard, Context::Menu, Slot::Stick) == Art{}));
+    CHECK((For(Family::Keyboard, Context::Drive, Slot::Dpad) == Art{}));
+    CHECK((For(Family::Keyboard, Context::Drive, Slot::Stick) == Art{}));
+    CHECK((For(Family::Xbox, Context::Map, Slot::Stick) == Art{}));
+    CHECK((For(Family::PlayStation, Context::Map, Slot::Dpad) == Art{}));
+    CHECK((For(Family::PlayStation, Context::Map, Slot::Stick) == Art{}));
+    CHECK((Decide(Family::Keyboard, Context::Map, Slot::Dpad, {}, [](const std::string&) { return true; },
                   [](const std::string&) { return true; }, [](std::string_view) { return std::string(); }) == Art{}));
     // the same slot differs between the contexts exactly where the road has its own key
     int differ = 0;
@@ -336,6 +343,19 @@ void TestUiSignals() {
     // the old two-argument form is the same rule
     CHECK(ContextFor(true, false) == ContextFor(true, Ui(false, false, false)));
     CHECK(ContextFor(true, true) == ContextFor(true, Ui(true, false, false)));
+    // the map is its own context only while NAVSYSMOVIE is the current movie and no form/layer is over it
+    CHECK(ContextForScreen(true, Ui(false, true, false), "NAVSYSMOVIE") == Context::Map);
+    CHECK(ContextForScreen(true, Ui(false, true, false), "GARAGEMOVIE") == Context::Menu);
+    CHECK(ContextForScreen(true, Ui(true, true, false), "NAVSYSMOVIE") == Context::Menu);
+    CHECK(ContextForScreen(true, Ui(false, true, true), "NAVSYSMOVIE") == Context::Menu);
+    CHECK(ContextForScreen(true, Ui(false, false, false), "NAVSYSMOVIE") == Context::Drive);
+    CHECK(ContextForScreen(false, Ui(false, true, false), "NAVSYSMOVIE") == Context::Menu);
+    CHECK(ContextForScreen(true, Ui(false, false, false), "HUDMOVIE") == Context::Drive);
+    CHECK(ContextNeedsRepaint(Family::Keyboard, Context::Map, Context::Menu));
+    CHECK(ContextNeedsRepaint(Family::Keyboard, Context::Menu, Context::Map));
+    CHECK(ContextNeedsRepaint(Family::Keyboard, Context::Menu, Context::Drive));
+    CHECK(!ContextNeedsRepaint(Family::Keyboard, Context::Map, Context::Map));
+    CHECK(!ContextNeedsRepaint(Family::Xbox, Context::Map, Context::Menu));
     // any() and equality
     CHECK(!Ui(false, false, false).any());
     CHECK(Ui(false, false, true).any() && Ui(false, true, false).any() && Ui(true, false, false).any());
