@@ -20,7 +20,7 @@ VALIDATOR = CONTRACT / 'validate_contract.py'
 PIPELINE_PREBUILD = 'src/gpu/pipeline_prebuild.cpp'
 MSPACK_SIDECARS = ('larecomp_mspack_license.txt', 'larecomp_mspack_notice.txt')
 CONSTANT_SOURCES = (
-    'larecomp_manifest.toml', 'src/cpu_level.cpp',
+    'larecomp_manifest.toml', 'src/cpu_guard.cpp',
     'src/settings/larecomp_app_settings.h',
     'src/isoinstaller/larecomp_iso_installer.cpp', 'src/saveporter/larecomp_save_porter.cpp',
     'src/mc_engine/online/online_tables_core.h', 'src/mc_engine/online/server_browser/join_server.cpp',

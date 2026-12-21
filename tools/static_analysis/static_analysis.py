@@ -336,7 +336,7 @@ def expected_sources(tree):
     sources.update(cmake_cpp_names(cmake_block(root, r'set\(LARECOMP_SOURCES')))
     for match in re.finditer(r'list\(APPEND LARECOMP_SOURCES([^)]*)\)', root):
         sources.update(name for name in cmake_cpp_names(match[1]) if not name.startswith('src/compat/linux/'))
-    sources.add('src/cpu_level.cpp')
+    sources.add('src/cpu_guard.cpp')
     for cmake, library, kind, prefix in (('src/gpu/CMakeLists.txt', 'larecomp_gpu', 'OBJECT', 'src/gpu/'),
                                          ('src/shaderpack/CMakeLists.txt', 'larecomp_shaderpack', 'STATIC', 'src/shaderpack/'),
                                          ('src/citypack/CMakeLists.txt', 'larecomp_citypack', 'STATIC', 'src/citypack/')):
@@ -775,11 +775,11 @@ def selftest(args):
         write_text(cmake, 'set(LARECOMP_SOURCES\n  src/probe.cpp # note\n  src/missing.cpp\n  "src/stubs/a.cpp"\n)\n'
                           'list(APPEND LARECOMP_SOURCES src/compat/linux/x.cpp)\n')
         write_text(tree / 'src/stubs/a.cpp', '\n')
-        write_text(tree / 'src/cpu_level.cpp', '\n')
+        write_text(tree / 'src/cpu_guard.cpp', '\n')
         (tree / LINUX_STUBS).parent.mkdir(parents=True, exist_ok=True)
         write_text(tree / LINUX_STUBS, '\n')
         sources, conditional = expected_sources(tree)
-        assert sources == {'src/probe.cpp', 'src/stubs/a.cpp', 'src/cpu_level.cpp', LINUX_STUBS} and not conditional, sources
+        assert sources == {'src/probe.cpp', 'src/stubs/a.cpp', 'src/cpu_guard.cpp', LINUX_STUBS} and not conditional, sources
 
         # The default build directory is the only one, else the only relwithdebinfo one, else the message says which.
         def default_error():
