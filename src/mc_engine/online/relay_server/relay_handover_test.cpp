@@ -852,7 +852,7 @@ int main(int argc, char** argv) {
     child_f.Kill();
   }
 
-  // Discovery broadcast to 60 peers is delivered once and charged per copy.
+  // Discovery broadcast to 60 hosts is delivered once and charged per copy.
   {
     const uint16_t port_g = HandoverPickPair(used_ports);
     used_ports.push_back(port_g);
@@ -874,7 +874,7 @@ int main(int argc, char** argv) {
       auto peer = std::make_unique<HandoverPeer>();
       char tag[16];
       std::snprintf(tag, sizeof(tag), "Big%d", i);
-      if (!peer->Register(0x6000000000000000ull + static_cast<uint64_t>(i), port_g, tag, false)) {
+      if (!peer->Register(0x6000000000000000ull + static_cast<uint64_t>(i), port_g, tag, true)) {
         all_registered = false;
         break;
       }
@@ -901,7 +901,7 @@ int main(int argc, char** argv) {
         if (all_got) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
       }
-      check(all_got, "discovery broadcast reaches all 60 peers");
+      check(all_got, "discovery broadcast reaches all 60 other hosts");
       std::this_thread::sleep_for(std::chrono::milliseconds(150));
       for (size_t i = 1; i < peers.size(); ++i) {
         got[i] += peers[i]->DrainDeliveries(sender_vip, kDiscoveryPort);
