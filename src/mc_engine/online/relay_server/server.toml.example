@@ -79,7 +79,7 @@ identity_grace_sec = 20
 # tune these from.
 # Every relayed packet, to anyone.
 limit_peer_pps = 5000
-# LAN searches (broadcasts on port 1001), which reach every player.
+# LAN searches (broadcasts on port 1001), which go to every advertised host.
 limit_discovery_pps = 50
 # Packets to a player who has not answered the sender.
 limit_unanswered_pps = 200
