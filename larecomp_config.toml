@@ -25418,6 +25418,12 @@ address = 0x8268DDD8
 name = "RpcHook_StateActivate"
 registers = ["r31"]
 
+# After the car importer has finished one surface, before testing success.
+[[midasm_hook]]
+address = 0x82395DA8
+name = "Hook_FinishVinylSurface"
+registers = ["r25", "r27", "r28", "r29", "r30", "r31"]
+
 # Vinyl importer/exporter: cache the current car's vinyl regen args. sub_8236D850
 # is the regen setup: r3 = work-area, r4 = paint (block = *(paint+132)), r5 = tex,
 # r6 = player index. Fires on garage entry and every vinyl edit, so the cached
