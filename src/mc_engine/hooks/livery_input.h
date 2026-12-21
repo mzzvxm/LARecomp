@@ -20,149 +20,77 @@
 //     the stick direction to an integer +/-1 step of garage.ChangeSaturation or garage.ChangeBrightness.
 //     Every update while the stick is held takes another integer step.
 //
-// The fix scales each per-update step by the real guest frame time in console-frame units,
-// dt / (1/30 s), with a ceiling for a long frame (a hitch): the game's own 125 ms cap is larger than
-// needed here, so 100 ms (three console updates) is the clamp. At the console's 1/30 s the factor is
-// exactly 1 and nothing changes. For the integer colour steps a fractional accumulator emits a step
-// only when a whole console update has accrued, so the slider keeps the console's 30 steps a second
-// at any frame rate and does not drift.
-//
-// Layer attributes additionally pass through a truncating half-float store (`sub_8213E850`), so a
-// scaled step below the field's half ULP is lost. Keep the fractional movement per attribute in
-// float before that store (`LayerResidual`): the game still adds the scaled step and clamps, and
-// the residual carries what the half store truncates, so movement per second stays the console
-// rate at every deflection, field magnitude and direction.
+// A 30 Hz console update is 1/30 s. TickClock accumulates real frame time (clamped to 100 ms, three
+// console updates; an invalid frame time adds nothing) and returns the whole 1/30 s ticks that have
+// passed. Each layer step (and each picker integer step) is applied unscaled once per whole tick
+// through the game's own store, so at 30 FPS every frame is the console step, and at 60/120/144/240
+// FPS the stored half-float sequence matches the console's one-truncating-store-per-tick sequence at
+// every tick boundary (including its flush of magnitudes below 2^-14 to zero). Below 30 FPS several
+// ticks are due in one frame: LayerStepDelta applies `step * ticks` in one store, skipping the
+// intermediate console stores; livery_input_test.cpp measures the difference against repeated
+// console truncation (up to 20 half ULP after 1 s in the 15/10 FPS matrix, most cases fewer; a
+// truncation step landing on a binade boundary is visible). The leftover is time below one tick,
+// never a half-float value, so it cannot carry movement into another layer or tab; it is reset
+// when the editor session starts.
 //
 // Standard library only; livery_input_test.cpp checks the rule without the game.
 
-#include <bit>
 #include <cmath>
 #include <cstdint>
 
 namespace mcla::livery {
 
 constexpr float kConsoleStepS = 1.0f / 30.0f;
-// A long frame is worth at most this much movement: 100 ms = three console updates.
+// A long frame is worth at most this much time: 100 ms = three console updates.
 constexpr float kMaxStepS = 0.1f;
-constexpr float kMaxScale = kMaxStepS / kConsoleStepS;
 
-// Movement multiplier for one update of `dt_s` seconds: 1 at the console's 1/30 s, 0.5 at 60 FPS,
-// 0.25 at 120 FPS, clamped to kMaxScale after a long frame. Zero/negative/NaN steps do nothing
-// (no movement); +infinity is a long frame and takes the ceiling.
-inline float AnalogFrameScale(float dt_s) {
-    if (std::isnan(dt_s) || dt_s <= 0.0f) return 0.0f;
-    if (!std::isfinite(dt_s)) return kMaxScale;
-    const float scale = static_cast<float>(static_cast<double>(dt_s) /
-                                           static_cast<double>(kConsoleStepS));
-    return scale > kMaxScale ? kMaxScale : scale;
-}
+// Fractional time accumulator for the console's 30 Hz ticks. Invalid frame times (zero, negative,
+// NaN, and infinity handled as the 100 ms ceiling) add no time; +infinity clamps to kMaxStepS.
+struct TickClock {
+    float pending = 0.0f;  // seconds below one console tick
 
-// Fractional step accumulator for integer controls (the colour picker's +/-1 saturation and
-// brightness steps). Steps(dt, direction) returns the signed number of whole steps to apply on this
-// update; the remainder carries to the next update. A direction change starts a fresh fraction so
-// half a step right is not spent as half a step left. At 1/30 s it returns direction itself on every
-// call, unchanged from the console.
-struct StepAccumulator {
-    float pending = 0.0f;
-    int direction = 0;
-
-    int Steps(float dt_s, int dir) {
-        if (dir == 0) return 0;
-        const float scale = AnalogFrameScale(dt_s);
-        if (!(scale > 0.0f)) return 0;
-        if (dir != direction) {
-            direction = dir;
-            pending = 0.0f;
+    int Ticks(float dt_s) {
+        if (!(dt_s > 0.0f)) return 0;  // zero, negative and NaN add nothing
+        const float step = dt_s > kMaxStepS ? kMaxStepS : dt_s;
+        const float total = pending + step;
+        int ticks = static_cast<int>(total / kConsoleStepS + 1e-4f);
+        if (ticks <= 0) {
+            pending = total;
+            return 0;
         }
-        pending += dir > 0 ? scale : -scale;
-        const int whole = static_cast<int>(pending);  // truncates toward zero
-        if (whole != 0) pending -= static_cast<float>(whole);
-        return whole;
+        if (ticks > 3) ticks = 3;  // the clamp allows at most three console updates
+        pending = total - static_cast<float>(ticks) * kConsoleStepS;
+        if (!(pending > 0.0f)) pending = 0.0f;
+        return ticks;
     }
 
+    void Reset() { pending = 0.0f; }
+};
+
+// Unscaled console step multiplied by the whole ticks due on this update. One tick returns the
+// original delta bit-for-bit; invalid frame times (zero ticks) return zero.
+inline float LayerStepDelta(float delta, float dt_s, TickClock& clock) {
+    const int ticks = clock.Ticks(dt_s);
+    if (ticks <= 0) return 0.0f;
+    return ticks == 1 ? delta : delta * static_cast<float>(ticks);
+}
+
+// Saturation and brightness share one time clock per channel. ResetAll clears both on picker entry,
+// a button/control change or a key change. A channel that misses a UI update starts fresh at the
+// next one; a diagonal hold (both channels in the same update) keeps both time fractions. A
+// direction change drops the sub-tick remainder.
+struct PickerChannel {
+    TickClock clock;
+    int direction = 0;
     void Reset() {
-        pending = 0.0f;
+        clock.Reset();
         direction = 0;
     }
 };
 
-// Exact storage used by sub_8213E850: float -> half with the mantissa truncated toward zero.
-inline uint16_t HalfFloatTruncate(float value) {
-    const uint32_t bits = std::bit_cast<uint32_t>(value);
-    const uint16_t sign = static_cast<uint16_t>((bits >> 16) & 0x8000u);
-    const int exponent = static_cast<int>((bits >> 23) & 0xFFu) - 127 + 15;
-    uint32_t mantissa = bits & 0x7FFFFFu;
-    if (exponent <= 0) {
-        if (exponent < -10) return sign;
-        mantissa |= 0x800000u;
-        const int shift = 14 - exponent;
-        return static_cast<uint16_t>(sign | (mantissa >> shift));
-    }
-    if (exponent >= 31) return static_cast<uint16_t>(sign | 0x7C00u);
-    return static_cast<uint16_t>(sign | (static_cast<uint16_t>(exponent) << 10) |
-                                 (mantissa >> 13));
-}
-
-inline float HalfFloatValue(uint16_t half) {
-    const uint32_t sign = static_cast<uint32_t>(half & 0x8000u) << 16;
-    const uint32_t exponent = (half >> 10) & 0x1Fu;
-    const uint32_t mantissa = half & 0x3FFu;
-    if (exponent == 0) {
-        if (mantissa == 0) return std::bit_cast<float>(sign);
-        const float value = std::ldexp(static_cast<float>(mantissa), -24);
-        return (half & 0x8000u) ? -value : value;
-    }
-    if (exponent == 31) return std::bit_cast<float>(sign | 0x7F800000u | (mantissa << 13));
-    return std::bit_cast<float>(sign | ((exponent + 112) << 23) | (mantissa << 13));
-}
-
-// Fractional movement of one layer attribute across the game's truncating half-float store.
-// `actual` is the half currently in the layer field, `requested` is the caller's clamped
-// stored + scaled delta, and `scaled_delta` is the frame-scaled step before those clamps.
-// Returns the float to hand to the store; Observe() records the bits the store really wrote.
-struct LayerResidual {
-    float ideal = 0.0f;
-    uint16_t stored = 0;
-    bool valid = false;
-
-    float Accumulate(uint16_t actual, float requested, float scaled_delta) {
-        const float current = HalfFloatValue(actual);
-        if (!valid || stored != actual) {
-            valid = true;
-            stored = actual;
-            ideal = current;
-        }
-        if (requested != current + scaled_delta) {
-            ideal = requested;  // caller clamped or wrapped: follow the game value
-        } else {
-            ideal += scaled_delta;
-        }
-        stored = HalfFloatTruncate(ideal);
-        return ideal;
-    }
-
-    void Observe(uint16_t actual) {
-        if (HalfFloatTruncate(ideal) != actual) valid = false;
-        stored = actual;
-    }
-
-    void Reset() { valid = false; }
-};
-
-// Frame-scaled layer step before the game adds it and stores the half: zero on an invalid frame
-// time (zero, negative or NaN), unchanged at the console's 1/30 s, multiplied otherwise.
-inline float LayerScaledStep(float delta, float dt_s) {
-    const float scale = AnalogFrameScale(dt_s);
-    if (!(scale > 0.0f)) return 0.0f;
-    return scale == 1.0f ? delta : static_cast<float>(delta * scale);
-}
-
-// Saturation and brightness accumulators share a picker session. ResetAll clears both on picker
-// entry, a button/control change or a key change. A channel that misses a UI update starts fresh
-// at the next one; a diagonal hold (both channels in the same update) keeps both fractions.
 struct PickerClock {
-    StepAccumulator saturation;
-    StepAccumulator brightness;
+    PickerChannel saturation;
+    PickerChannel brightness;
     uint32_t saturation_frame = 0;
     uint32_t brightness_frame = 0;
     uint32_t frame = 0;
@@ -186,15 +114,20 @@ struct PickerClock {
     }
 
     int Steps(bool saturation_channel, float dt_s, int dir) {
-        if (frame == 0) return 0;
-        StepAccumulator& own = saturation_channel ? saturation : brightness;
+        if (frame == 0 || dir == 0) return 0;
+        PickerChannel& own = saturation_channel ? saturation : brightness;
         uint32_t& own_frame = saturation_channel ? saturation_frame : brightness_frame;
         own_frame = frame;
-        return own.Steps(dt_s, dir);
+        if (own.direction != dir) {
+            own.direction = dir;
+            own.clock.Reset();
+        }
+        return own.clock.Ticks(dt_s) * dir;
     }
 };
 
-// Game-side entry points (livery_input.cpp); the host test only checks the rule above.
+// Game-side entry points (livery_input.cpp); the host test only checks the rules above.
+void ResetLayerClocks();
 void ResetPickerSteps();
 void BeginUiFrame();
 int ScalePickerStep(bool saturation, uint32_t caller, uint32_t garage, uint32_t slot, int delta,
