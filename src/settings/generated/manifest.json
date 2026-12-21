@@ -7618,6 +7618,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_capture_overlay": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/Cinematic",
+  "help": "\"TRAILER TOOLKIT capture mode: read back the final frame after the SDK overlay pass (the F4 overlay, the online pop-up and notices) instead of the guest picture before it. Off keeps the existing capture. Read when a take starts.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_capture_tone_curve": {
   "type": "bool",
   "default": "false",
