@@ -652,9 +652,6 @@ int main() {
               fake_body.find("\"rides\":0") != std::string::npos,
           "/status answers a loopback peer from the handler");
   }
-  fs::remove(data_dir / "leaderboards" / "leaderboards.db");
-  fs::remove(data_dir / "leaderboards" / "leaderboards.db.bak");
-
   sock_t trickle = OpenTcp(port);
   Check(trickle != kBad && SendAll(trickle, "POST / HTTP/1.1\r\nHost: localhost\r\n"
                                             "Content-Length: 400000\r\n\r\nx"),
@@ -730,7 +727,7 @@ int main() {
         "Rate My Ride stops and saves within 5 s while a large response is unread");
   Check(!HttpCall(port, "GET", "/status").ok, "Rate My Ride stops listening after SIGTERM");
   Check(fs::exists(data_dir / "rmr.sqlite3"), "SIGTERM keeps the SQLite ride database on disk");
-  Check(fs::exists(data_dir / "leaderboards" / "leaderboards.db"),
+  Check(fs::exists(data_dir / "leaderboards" / "leaderboards.sqlite3"),
         "SIGTERM writes the leaderboards database back to disk");
   {
     larecomp::online::SqliteDb fresh;
@@ -1054,8 +1051,8 @@ int main() {
       larecomp::online::SqliteTestClearWriteFailure();
       Check(save_stopped && save_result.load() == 1,
             "Rate My Ride reports failure when the ride database cannot be saved");
-      Check(fs::exists(save_dir / "leaderboards" / "leaderboards.db"),
-            "leaderboards.db is saved after SIGTERM even when the ride save fails");
+      Check(fs::exists(save_dir / "leaderboards" / "leaderboards.sqlite3"),
+            "leaderboards.sqlite3 is saved after SIGTERM even when the ride save fails");
     }
   }
 
