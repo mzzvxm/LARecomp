@@ -123,13 +123,18 @@ non-loopback peers get 404, a bad or missing key 403. `action=key-hex&owner=<hex
 returns the 64-hex token key of a pinned owner in the reply's `key` field and
 records it in the admin audit log (`--admin-audit-log`, default
 `<data-dir>/rmr_admin_audit.log`), never in the normal service log; use that
-hex in a canonical `key <hex> until=...` ban line. An `owner <16-hex>` ban
+hex in a canonical `key <hex> until=...` ban line. Each audit line starts with
+a UTC timestamp. Admin actions are refused with HTTP 500 when the audit path
+cannot be prepared; if the append fails after a mutating action has run, the
+reply is HTTP 500 with `action applied, audit write failed`.
+An `owner <16-hex>` ban
 hides that owner's rides everywhere a ride ban does. Pins created before the
 key-hex column existed have no stored key hex until `clear-pin` and a new
 owner write.
 Ban files reload while the server runs; once a non-empty ban list has loaded,
 deleting its file is treated as a failed reload and keeps every ban. Clear
-bans with an explicit empty file or a rename-over, not by deleting the file.
+bans with an explicit empty file, or rename an empty or valid file over it,
+not by deleting the file.
 Leaderboard writes are rate-limited in their own `leaderboard_write` class
 (default 5/s with a burst of 256 per address, separate from Rate My Ride's
 write class); `--rate-<class>-per-sec 0` disables that class's limiter.

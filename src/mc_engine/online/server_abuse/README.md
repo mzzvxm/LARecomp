@@ -30,8 +30,8 @@ monotonic clock and, for the ban reloader, a fake file reader.
   and increments `reload_errors`. Malformed lines in an otherwise valid file
   are skipped and counted. Deleting the ban file after a non-empty load is a
   failed reload: every loaded ban stays active until a valid file replaces it.
-  Clear bans with an explicit empty file or a rename-over, not by deleting the
-  file. Reads and parsing run outside the reloader mutex; the snapshot swap
+  Clear bans with an explicit empty file, or rename an empty or valid file over
+  it, not by deleting the file. Reads and parsing run outside the reloader mutex; the snapshot swap
   happens under it and logging happens after unlock. The default clock is the
   Unix clock.
 - **RequestFileWriter** — appends request lines only to a pre-created fixed
