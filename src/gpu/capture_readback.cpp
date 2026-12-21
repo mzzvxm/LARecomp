@@ -5,6 +5,7 @@
 
 #include "capture_readback.h"
 #include "capture_final_rules.h"
+#include "mc_engine/cinematic/capture_overlay.h"
 
 #include <algorithm>
 #include <cstring>
@@ -86,6 +87,8 @@ void CaptureReadback::Initialize(Device& device, FrameRing& frames, PassTiming& 
 
 void CaptureReadback::Shutdown() {
   shut_down_ = true;
+  overlay_pending_ = false;
+  overlay_source_ = nullptr;
   framebuffer_.reset();
   target_.reset();
   for (Readback& r : readbacks_) {
@@ -116,12 +119,18 @@ void CaptureReadback::ReleaseTarget() {
   next_readback_ = 0;
   width_ = 0;
   height_ = 0;
+  visual_width_ = 0;
+  visual_height_ = 0;
+  overlay_logged_source_ = -1;
 }
 
-bool CaptureReadback::EnsureTarget(uint32_t width, uint32_t height, uint32_t buffers, bool legacy,
-                                   uint64_t visual_capacity, bool final, plume::RenderFormat final_format) {
+bool CaptureReadback::EnsureTarget(uint32_t width, uint32_t height, uint32_t visual_width,
+                                   uint32_t visual_height, uint32_t buffers, bool legacy,
+                                   uint64_t visual_capacity, bool final,
+                                   plume::RenderFormat final_format) {
   buffers = std::clamp<uint32_t>(buffers, 2, kReadbacks);
   if (width == width_ && height == height_ && buffers == active_readbacks_ &&
+      visual_width == visual_width_ && visual_height == visual_height_ &&
       legacy == legacy_ && visual_capacity == visual_capacity_ && final == bool(target_)) {
     return true;
   }
@@ -129,6 +138,8 @@ bool CaptureReadback::EnsureTarget(uint32_t width, uint32_t height, uint32_t buf
   ReleaseTarget();
   width_ = width;
   height_ = height;
+  visual_width_ = visual_width;
+  visual_height_ = visual_height;
   row_pitch_ = (width * 4 + 255) / 256 * 256;
   legacy_ = legacy;
   visual_capacity_ = visual_capacity;
@@ -137,7 +148,7 @@ bool CaptureReadback::EnsureTarget(uint32_t width, uint32_t height, uint32_t buf
 
   if (final) {
     const auto desc = plume::RenderTextureDesc::Texture2D(
-        width, height, 1, final_format, plume::RenderTextureFlag::RENDER_TARGET);
+        visual_width, visual_height, 1, final_format, plume::RenderTextureFlag::RENDER_TARGET);
     target_ = device_->CreateTexture(desc, "capture target");
     if (target_) {
       const plume::RenderTexture* attachments[1] = {target_.get()};
@@ -160,6 +171,7 @@ bool CaptureReadback::EnsureTarget(uint32_t width, uint32_t height, uint32_t buf
       r.buffer.reset();
     }
     width_ = height_ = 0;
+    visual_width_ = visual_height_ = 0;
     active_readbacks_ = 0;
     return false;
   }
@@ -179,6 +191,8 @@ void CaptureReadback::BeginPresent(uint64_t tag) {
 }
 
 void CaptureReadback::EndPresent() {
+  overlay_pending_ = false;
+  overlay_source_ = nullptr;
   if (tag_ != 0 && !handled_) {
     Lost("the present did not record the readback (device lost, minimised, frame generation on, or an early return)");
   }
@@ -196,7 +210,10 @@ void CaptureReadback::Lost(const char* why) {
 }
 
 void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& present, GBuffer& gbuffer,
-                             const FrameLayers& layers) {
+                             const FrameLayers& layers, plume::RenderTexture* swapchain_image,
+                             plume::RenderTexture* sdr_transport_image,
+                             plume::RenderFormat swapchain_format, uint32_t overlay_width,
+                             uint32_t overlay_height, bool swapchain_transfer) {
   if (tag_ == 0 || handled_ || !list || !device_ || !frames_ || !pass_timing_ || shut_down_) {
     return;
   }
@@ -205,21 +222,46 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
   const auto final_plan = capture_final::MakePlan(
       present.hdr_output(), config.legacy, bool(config.mask & vis::Bit(vis::kFinal)),
       SwapChain::FormatFor(false), plume::RenderFormat::B8G8R8A8_UNORM);
-  if (final_plan.reject_legacy) {
+  const auto overlay_plan = capture_final::MakeOverlaySourcePlan(
+      present.hdr_output(), sdr_transport_image != nullptr, config.legacy, swapchain_transfer,
+      SwapChain::FormatFor(false), swapchain_format, plume::RenderFormat::B8G8R8A8_UNORM);
+  if (final_plan.reject_legacy || overlay_plan.reject_legacy) {
     Lost("the output is HDR10; the readback is of the 8-bit SDR picture (turn mcla_gpu_hdr off)");
+    return;
+  }
+  const bool overlay_requested =
+      mc::cinematic::capture::overlay::IncludesOverlay(
+          mc::cinematic::capture::overlay::SelectPoint(
+              larecomp::settings::mcla_capture_overlay.Get()));
+  if (overlay_requested && overlay_plan.reject_no_transfer_source) {
+    Lost("the swap chain surface does not support copy-source images; the overlay capture is refused "
+         "(turn mcla_capture_overlay off or use an SDR transport output)");
     return;
   }
   if (!present.source_ready()) {
     Lost("no front buffer to read back");
     return;
   }
+  plume::RenderTexture* overlay_candidate = nullptr;
+  switch (overlay_plan.source) {
+    case capture_final::OverlaySourceKind::kSwapChain: overlay_candidate = swapchain_image; break;
+    case capture_final::OverlaySourceKind::kSdrTransportImage: overlay_candidate = sdr_transport_image; break;
+    default: break;
+  }
+  const bool overlay_capture = mc::cinematic::capture::overlay::Eligible(
+      larecomp::settings::mcla_capture_overlay.Get(), config.legacy,
+      overlay_candidate != nullptr, overlay_width, overlay_height);
+  plume::RenderTexture* const overlay_source = overlay_capture ? overlay_candidate : nullptr;
   const auto t0 = std::chrono::steady_clock::now();
-  const uint32_t width = present.source_width(), height = present.source_height();
+  const uint32_t visual_width = present.source_width();
+  const uint32_t visual_height = present.source_height();
+  const uint32_t width = overlay_capture ? overlay_width : visual_width;
+  const uint32_t height = overlay_capture ? overlay_height : visual_height;
   const bool sample = config.Samples(update);
   const bool final = final_plan.final;
-  if (config.crop.width && !config.crop.Fits(width, height)) {
-    Lost("the visual capture rectangle is outside the display-sized readback");
-    mc::cinematic::CaptureVisualFail("visual capture rectangle outside the display-sized readback");
+  if (config.crop.width && !config.crop.Fits(visual_width, visual_height)) {
+    Lost("the visual capture rectangle is outside the guest visual frame");
+    mc::cinematic::CaptureVisualFail("visual capture rectangle outside the guest visual frame");
     return;
   }
   if (config.mask && config.first != visual_take_) {
@@ -231,7 +273,7 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
   uint64_t capacity = visual_capacity_;
   uint64_t scratch = 0;
   if (config.mask && !active_readbacks_) {
-    uint32_t max_width = width, max_height = height;
+    uint32_t max_width = visual_width, max_height = visual_height;
     for (const auto& source : visual_sources_.images) {
       max_width = std::max(max_width, source.width);
       max_height = std::max(max_height, source.height);
@@ -255,17 +297,17 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
         scratch += uint64_t(max_width) * max_height * vis::kStreams[i].max_source_bytes;
     }
     if (config.mask & vis::Bit(vis::kToneCurve)) scratch += uint64_t(max_width) * max_height * 8;
-    if (final && !config.legacy) scratch += uint64_t(width) * height * 4;
+    if (final && !config.legacy) scratch += uint64_t(visual_width) * visual_height * 4;
     const auto& road = visual_sources_.images[vis::kRoadRefl];
     capacity = 0;
     for (uint32_t i = 0; i < vis::kCount; ++i) {
       if (config.mask & (1u << i)) {
         const uint32_t stream_width = i == vis::kRoadRefl ? std::max(road.width, (max_width + 1) / 2) : max_width;
         const uint32_t stream_height = i == vis::kRoadRefl ? std::max(road.height, (max_height + 1) / 2) : max_height;
-        vis::Place(vis::StreamCrop(i, config.crop, width, height, stream_width, stream_height),
+        vis::Place(vis::StreamCrop(i, config.crop, visual_width, visual_height, stream_width, stream_height),
                    stream_width, stream_height, vis::kStreams[i].max_source_bytes, 0, false, capacity);
         if (i == vis::kToneCurve) {
-          vis::Place(vis::StreamCrop(i, config.crop, width, height, stream_width, stream_height),
+          vis::Place(vis::StreamCrop(i, config.crop, visual_width, visual_height, stream_width, stream_height),
                      stream_width, stream_height, 8, 0, false, capacity);
         }
         if (vis::kAtmosphereMask & (1u << i)) {
@@ -286,7 +328,8 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
     Lost("the take's memory plan does not fit, or the picture size changed (the [cap] TAKE FAILED line says which)");
     return;
   }
-  if (!EnsureTarget(width, height, grant.gpu_buffers, config.legacy, capacity, final, final_plan.format)) {
+  if (!EnsureTarget(width, height, visual_width, visual_height, grant.gpu_buffers, config.legacy,
+                    capacity, final, final_plan.format)) {
     Lost("the readback target could not be made");
     return;
   }
@@ -307,7 +350,8 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
   next_readback_ = (next_readback_ + 1) % active_readbacks_;
 
   pass_timing_->Mark(list, "capture");
-  if (target_ && framebuffer_ && (config.legacy || (sample && (config.mask & vis::Bit(vis::kFinal))))) {
+  if (target_ && framebuffer_ &&
+      ((config.legacy && !overlay_capture) || (sample && (config.mask & vis::Bit(vis::kFinal))))) {
     list->barriers(plume::RenderBarrierStage::GRAPHICS,
                    plume::RenderTextureBarrier(target_.get(), plume::RenderTextureLayout::COLOR_WRITE));
     list->setFramebuffer(framebuffer_.get());
@@ -315,14 +359,14 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
     list->setFramebuffer(nullptr);
     list->barriers(plume::RenderBarrierStage::COPY,
                    plume::RenderTextureBarrier(target_.get(), plume::RenderTextureLayout::COPY_SOURCE));
-    if (config.legacy) {
+    if (config.legacy && !overlay_capture) {
       list->copyTextureRegion(
           plume::RenderTextureCopyLocation::PlacedFootprint(r.buffer.get(), final_plan.format, width_, height_,
                                                             1, row_pitch_ / 4, 0),
           plume::RenderTextureCopyLocation::Subresource(target_.get()));
     }
     visual_sources_.images[vis::kFinal] = {target_.get(), final_plan.format, plume::RenderTextureLayout::COPY_SOURCE,
-                                         width, height, 0, format.bgra};
+                                         visual_width, visual_height, 0, format.bgra};
   }
   vis::Frame visual_frame;
   uint64_t visual_used = 0;
@@ -368,7 +412,7 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
         continue;
       }
       uint64_t next = visual_used;
-      auto plane = vis::Place(vis::StreamCrop(i, config.crop, width, height, src.width, src.height),
+      auto plane = vis::Place(vis::StreamCrop(i, config.crop, visual_width, visual_height, src.width, src.height),
                               src.width, src.height, pixel_bytes, src.channel_offset, src.swap_rb, next);
       plane.alternate = src.alternate;
       if (i >= vis::kShadowMask) {
@@ -383,8 +427,8 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
         plane.depth_phase = src.depth_phase;
         plane.render_width = src.render_width;
         plane.render_height = src.render_height;
-        plane.frame_width = width;
-        plane.frame_height = height;
+        plane.frame_width = visual_width;
+        plane.frame_height = visual_height;
       }
       vis::Plane tone_plane;
       if (i == vis::kToneCurve) {
@@ -416,19 +460,82 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
   }
   // What follows is the present pass again.
   pass_timing_->Mark(list, "present");
-  r.busy = true;
-  handled_ = true;
   const double record_ms = MillisSince(t0);
   const uint64_t generation = generation_;
   const bool mirror_needs_coverage = sample && visual_sources_.mirror_needs_coverage;
   auto* mirror_coverage = mirror_needs_coverage ? visual_sources_.mirror_coverage : nullptr;
   const FrameWork coverage_work = mirror_coverage ? frames_->TrackWork() : FrameWork{};
+  if (overlay_capture) {
+    if (overlay_logged_source_ != static_cast<int>(overlay_plan.source)) {
+      overlay_logged_source_ = static_cast<int>(overlay_plan.source);
+      REXLOG_INFO("[cap] final overlay source: {} {}x{}, format {}",
+                  overlay_plan.source == capture_final::OverlaySourceKind::kSwapChain
+                      ? "swap chain image"
+                      : "SDR transport image",
+                  overlay_width, overlay_height, static_cast<int>(overlay_plan.format));
+    }
+    overlay_pending_ = true;
+    overlay_source_ = overlay_source;
+    overlay_format_ = overlay_plan.format;
+    overlay_readback_ = index;
+    overlay_update_ = update;
+    overlay_generation_ = generation;
+    overlay_record_ms_ = record_ms;
+    overlay_visual_frame_ = visual_frame;
+    overlay_visual_used_ = visual_used;
+    overlay_mirror_needs_coverage_ = mirror_needs_coverage;
+    overlay_mirror_coverage_ = mirror_coverage;
+    overlay_coverage_work_ = coverage_work;
+    return;
+  }
+  r.busy = true;
+  handled_ = true;
   frames_->RetireAction([this, index, update, generation, record_ms, visual_frame, visual_used,
                          mirror_needs_coverage, mirror_coverage, coverage_work] {
     Process(index, update, generation, record_ms, visual_frame, visual_used, mirror_needs_coverage,
             mirror_coverage, coverage_work);
   });
   sync_pending_ = mc::cinematic::CaptureSyncReadback(update);
+}
+
+void CaptureReadback::RecordFinalOverlay(plume::RenderCommandList* list) {
+  if (!overlay_pending_) return;
+  overlay_pending_ = false;
+  plume::RenderTexture* source = overlay_source_;
+  overlay_source_ = nullptr;
+  if (!list || !source || shut_down_ || !device_ || !frames_ || !pass_timing_ || tag_ == 0 || handled_) {
+    if (!shut_down_ && tag_ != 0 && !handled_) Lost("the final overlay readback could not be recorded");
+    return;
+  }
+  if (overlay_generation_ != generation_ || overlay_readback_ >= active_readbacks_) {
+    Lost("the readback target was made again before the overlay copy");
+    return;
+  }
+  Readback& r = readbacks_[overlay_readback_];
+  if (r.busy || !r.buffer) {
+    Lost("every GPU readback buffer is still in flight");
+    return;
+  }
+  pass_timing_->Mark(list, "capture");
+  list->barriers(plume::RenderBarrierStage::COPY,
+                 plume::RenderTextureBarrier(source, plume::RenderTextureLayout::COPY_SOURCE));
+  list->copyTextureRegion(
+      plume::RenderTextureCopyLocation::PlacedFootprint(r.buffer.get(), overlay_format_, width_, height_, 1,
+                                                        row_pitch_ / 4, 0),
+      plume::RenderTextureCopyLocation::Subresource(source));
+  pass_timing_->Mark(list, "present");
+  r.busy = true;
+  handled_ = true;
+  const FrameWork coverage_work = overlay_coverage_work_;
+  frames_->RetireAction([this, index = overlay_readback_, update = overlay_update_,
+                         generation = overlay_generation_, record_ms = overlay_record_ms_,
+                         visual_frame = overlay_visual_frame_, visual_used = overlay_visual_used_,
+                         mirror_needs_coverage = overlay_mirror_needs_coverage_,
+                         mirror_coverage = overlay_mirror_coverage_, coverage_work] {
+    Process(index, update, generation, record_ms, visual_frame, visual_used, mirror_needs_coverage,
+            mirror_coverage, coverage_work);
+  });
+  sync_pending_ = mc::cinematic::CaptureSyncReadback(overlay_update_);
 }
 
 void CaptureReadback::AfterAdvance() {
