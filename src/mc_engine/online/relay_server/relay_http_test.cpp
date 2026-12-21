@@ -9,8 +9,13 @@
 #include "../test_log_capture.h"
 #include "../test_host_env.h"
 
-static socket_t TestConnect(uint16_t port, uint32_t source = 0) {
+static socket_t TestConnect(uint16_t port, uint32_t source = 0, int receive_buffer = 0) {
   socket_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (s != INVALID_SOCKET && receive_buffer &&
+      setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&receive_buffer), sizeof(receive_buffer)) != 0) {
+    LARECOMP_CLOSESOCK(s);
+    return INVALID_SOCKET;
+  }
   if (source) {
     sockaddr_in local{}; local.sin_family = AF_INET; local.sin_addr.s_addr = htonl(source);
     if (s == INVALID_SOCKET || bind(s, reinterpret_cast<sockaddr*>(&local), sizeof(local)) != 0) {
@@ -261,7 +266,10 @@ int main() {
                      listen(listener, 1) == 0;
   socklen_t local_len = sizeof(local);
   progress_ok = progress_ok && getsockname(listener, reinterpret_cast<sockaddr*>(&local), &local_len) == 0;
-  socket_t reader = progress_ok ? TestConnect(ntohs(local.sin_port)) : INVALID_SOCKET;
+  // Bound the advertised window before connecting. With an autotuned window,
+  // the reader can keep draining buffered data for the entire 500 ms while
+  // the sender sees no progress. 64 KiB takes eight 10 ms reads to drain.
+  socket_t reader = progress_ok ? TestConnect(ntohs(local.sin_port), 0, 65536) : INVALID_SOCKET;
   socket_t writer = reader != INVALID_SOCKET ? accept(listener, nullptr, nullptr) : INVALID_SOCKET;
   if (listener != INVALID_SOCKET) LARECOMP_CLOSESOCK(listener);
   const fs::path small_file = dir / "slow.bin";
@@ -271,7 +279,8 @@ int main() {
   }
   if (writer != INVALID_SOCKET) {
     int buffer_size = 4096;
-    setsockopt(writer, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&buffer_size), sizeof(buffer_size));
+    progress_ok = setsockopt(writer, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&buffer_size),
+                             sizeof(buffer_size)) == 0 && progress_ok;
     progress_ok = http::Nonblocking(writer) && progress_ok;
   }
   const auto progress_start = http::Clock::now();
@@ -304,9 +313,13 @@ int main() {
   }
   if (reader != INVALID_SOCKET) LARECOMP_CLOSESOCK(reader);
   transfer.join();
-  check(progress_ok && have_head && received == 16ull * block.size() &&
-            http::Clock::now() - progress_start > std::chrono::milliseconds(500),
-        "slow progressing download finishes past its idle interval");
+  const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(http::Clock::now() - progress_start);
+  if (!progress_ok || !have_head || received != 16ull * block.size() || elapsed_ms <= std::chrono::milliseconds(500)) {
+    std::fprintf(stderr, "FAIL: slow progressing download finishes past its idle interval "
+                         "(setup %d, header %d, body %zu/%zu bytes, elapsed %lld ms)\n",
+                 progress_ok, have_head, received, 16 * block.size(), static_cast<long long>(elapsed_ms.count()));
+    ++failures;
+  }
   {
     socket_t ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(0x7f000001);
