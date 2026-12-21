@@ -25,7 +25,8 @@ monotonic clock and, for the ban reloader, a fake file reader.
   `reload_errors`. Malformed lines are skipped and counted.
 - **RequestFileWriter** — appends request lines only to a pre-created fixed
   regular spool file. It opens with no-follow, rejects symlinks, directories,
-  missing files, control characters and the byte/line caps, and can truncate
+  missing files, control characters and the byte/line caps, and on POSIX
+  requires the fixed file to be owned by the service user. It can truncate
   (clear) that same fixed file. Creation, rename and deletion are outside its
   contract.
 - **Counters / RateLimitedLog / SummaryLine** — thread-safe named counters with
