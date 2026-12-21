@@ -141,6 +141,19 @@ bool MoveOrphanAside(const fs::path& orphan_dir, const fs::path& path, std::stri
 }
 
 #ifdef LARECOMP_RMR_SQLITE
+std::string TokenKeyHexImpl(const Token& token) {
+  std::array<uint8_t, 32> out{};
+  crypto_blake2b(out.data(), out.size(), token.data(), token.size());
+  static const char* kHex = "0123456789abcdef";
+  std::string hex;
+  hex.reserve(64);
+  for (uint8_t b : out) {
+    hex.push_back(kHex[b >> 4]);
+    hex.push_back(kHex[b & 15]);
+  }
+  return hex;
+}
+
 constexpr const char* kRideDbSchema =
     "CREATE TABLE IF NOT EXISTS meta ("
     "  key TEXT PRIMARY KEY, value INTEGER NOT NULL"
@@ -403,6 +416,19 @@ Store::~Store() {
 #endif
 }
 
+#ifdef LARECOMP_RMR_SQLITE
+std::string TokenKeyHex(const Token& token) { return TokenKeyHexImpl(token); }
+#endif
+
+void Store::AttachRideBanCheck(std::function<bool(uint32_t)> check) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  ride_banned_ = std::move(check);
+}
+
+bool Store::RideBannedLocked(uint32_t id) const {
+  return ride_banned_ && ride_banned_(id);
+}
+
 void Store::SetLimits(const Limits& limits) {
   std::lock_guard<std::mutex> lock(mutex_);
   limits_ = limits;
@@ -628,7 +654,7 @@ std::vector<const Record*> Store::Ranked(uint32_t min_ratings) const {
   const uint32_t floor = std::max<uint32_t>(min_ratings, 1);
   std::vector<const Record*> out;
   for (const auto& r : records_)
-    if (r.num_ratings >= floor) out.push_back(&r);
+    if (r.num_ratings >= floor && !RideBannedLocked(r.id)) out.push_back(&r);
   std::stable_sort(out.begin(), out.end(), [](const Record* a, const Record* b) {
     if (a->average != b->average) return a->average > b->average;
     if (a->num_ratings != b->num_ratings) return a->num_ratings > b->num_ratings;
@@ -671,7 +697,7 @@ bool Store::ReadFile(uint32_t id, std::vector<uint8_t>& data) {
   bool active = false;
   for (const auto& record : records_)
     for (uint32_t i = 0; i < record.file_count && i < kMaxFiles; ++i)
-      if (record.file_ids[i] == id) active = true;
+      if (record.file_ids[i] == id && !RideBannedLocked(record.id)) active = true;
   if (!active) return false;
   for (const char* ext : {".car", ".jpg"}) {
     const fs::path p = dir_ / "files" / (Hex32(id) + ext);
@@ -1885,6 +1911,11 @@ Response Store::Upload(const Request& req, uint64_t requester, std::string& log,
 Response Store::Overwrite(const Request& req, uint64_t requester, Record& r, std::string& log,
                           const std::string& address) {
   Response resp;
+  if (RideBannedLocked(r.id)) {
+    resp.err = kNotAllowed;
+    log += " banned ride refused";
+    return resp;
+  }
   if (r.owner != requester || req.userdata.size() > kUserDataMax) {
     resp.err = kNotAllowed;
     return resp;
@@ -2334,7 +2365,8 @@ Response Store::Handle(const Request& req, std::string* log_line,
     case Op::kByOwner: {
       const size_t max = std::clamp<size_t>(req.count, 1, kMaxPage);
       for (const auto& r : records_)
-        if (r.owner == req.owner && resp.records.size() < max) resp.records.push_back(r);
+        if (r.owner == req.owner && !RideBannedLocked(r.id) && resp.records.size() < max)
+          resp.records.push_back(r);
       FillRanks(resp.records, kDefaultMinRanked);
       log += " owner=" + Hex64(req.owner).substr(0, 8) + " -> " + std::to_string(resp.records.size());
       break;
@@ -2344,6 +2376,7 @@ Response Store::Handle(const Request& req, std::string* log_line,
       std::vector<const Record*> fresh, seen;
       for (const auto& r : records_) {
         if (r.owner == me) continue;
+        if (RideBannedLocked(r.id)) continue;
         if (req.content_mask && r.content < 32 && !((req.content_mask >> r.content) & 1)) continue;
         if (r.num_ratings < req.min_ratings) continue;
         if (req.max_ratings && r.num_ratings > req.max_ratings) continue;
@@ -2384,6 +2417,11 @@ Response Store::Handle(const Request& req, std::string* log_line,
       if (!r) {
         resp.err = kFileNotFound;  // soft failure in the game
         log += " " + Hex32(req.record_id) + " -> no such ride";
+        break;
+      }
+      if (RideBannedLocked(r->id)) {
+        resp.err = kNotAllowed;
+        log += " " + Hex32(r->id) + " -> banned ride refused";
         break;
       }
       if (r->owner == me) {
@@ -2474,6 +2512,11 @@ Response Store::Handle(const Request& req, std::string* log_line,
       if (!r) {
         resp.err = kFileNotFound;
         log += " " + Hex32(req.record_id) + " -> no such ride";
+        break;
+      }
+      if (RideBannedLocked(r->id)) {
+        resp.err = kNotAllowed;
+        log += " " + Hex32(r->id) + " -> banned ride refused";
         break;
       }
       const Record old = *r;

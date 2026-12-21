@@ -104,6 +104,30 @@ void TestBucketsAndPressure() {
   Check(net_limiter.DropCount(BucketClass::kUpload) == 1,
         "network refusal is counted");
 
+  LimiterOptions scaled_options;
+  scaled_options.max_buckets = 16;
+  scaled_options.bucket_idle_ms = 100000;
+  scaled_options.policies[static_cast<size_t>(BucketClass::kUpload)] = {1.0, 1.0, false};
+  scaled_options.scope_scale[static_cast<size_t>(BucketScope::kNetwork)] = 4.0;
+  Limiter scaled_limiter(scaled_options, clock);
+  now = 12000;
+  int scaled_allowed = 0;
+  for (uint32_t host = 1; host <= 4; ++host) {
+    if (scaled_limiter.Consume({{BucketScope::kAddress, Ipv4AddressKey(net | host)},
+                                {BucketScope::kNetwork, Ipv4Net24Key(net | host)}},
+                               BucketClass::kUpload).allowed)
+      ++scaled_allowed;
+  }
+  Check(scaled_allowed == 4,
+        "scope scale gives the shared /24 a looser budget than one address");
+  Check(!scaled_limiter.Consume({{BucketScope::kAddress, Ipv4AddressKey(net | 5)},
+                                 {BucketScope::kNetwork, Ipv4Net24Key(net | 5)}},
+                                BucketClass::kUpload).allowed &&
+            scaled_limiter.Consume({{BucketScope::kAddress, Ipv4AddressKey(0xCB007301u)},
+                                    {BucketScope::kNetwork, Ipv4Net24Key(0xCB007301u)}},
+                                   BucketClass::kUpload).allowed,
+        "the scaled /24 refuses its fifth address while another /24 passes");
+
   // Bounded eviction keeps other entries and never clears the table.
   LimiterOptions evict_options;
   evict_options.max_buckets = 2;
