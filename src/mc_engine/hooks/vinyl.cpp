@@ -322,7 +322,7 @@ static void TickVinylTrace(uint32_t wa) {
 }
 
 void TickVinylReadbackWindow() {
-    if (larecomp::vinyl_trace::Enabled()) {
+    if (larecomp::settings::vinyl_delivery_probe.Get()) {
         static int probe_ticks = 0;
         static bool probe_done = false;
         if (!probe_done && ++probe_ticks > 300 && (probe_ticks % 30) == 0) {
@@ -335,11 +335,7 @@ void TickVinylReadbackWindow() {
                     const uint32_t st = TraceU32(obj + 656);
                     return st ? int32_t(TraceU32(st + 4)) : -1;
                 };
-                if (probe_ticks == 300) {
-                    LARECOMP_APP_INFO("[vinyl] mission-probe t={} DELIVERY={:#010x} state={} DELIVERY_SC={:#010x} state={}",
-                                      probe_ticks, delivery, state_of(delivery), delivery_sc, state_of(delivery_sc));
-                }
-                if (delivery && probe_ticks >= 300 && state_of(delivery) != 5) {
+                if (delivery && state_of(delivery) != 5) {
                     PPCFunc* set_state = rt->FindFunction(0x826C6FC0).value_or(nullptr);
                     if (set_state) {
                         const uint32_t rc = larecomp::guest::Call<uint32_t>(set_state, delivery, 5u, 0u);
