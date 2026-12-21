@@ -804,11 +804,18 @@ void TestPassive() {
   }
   vol::FillShadows(&made, vol::ShadowAtlasState{true, atlas.slot, atlas.width, atlas.height}, in.get());
 
-  const mcla::gpu::HeadlightSet set0 = set;
-  const hr::HeadlightConstants block0 = block;
-  const vol::VolInputs in0 = *in;
-  const std::vector<vl::GameLamp> list0 = list;
-  const lg::LocalShadowFrame made0 = made;
+  // Memberwise copies need not preserve padding. Compare the original
+  // storage with its own bytes from before the collector ran.
+  auto snapshot = [](const void* data, size_t bytes) {
+    std::vector<unsigned char> copy(bytes);
+    std::memcpy(copy.data(), data, bytes);
+    return copy;
+  };
+  const auto set0 = snapshot(&set, sizeof(set));
+  const auto block0 = snapshot(&block, sizeof(block));
+  const auto in0 = snapshot(in.get(), sizeof(*in));
+  const auto list0 = snapshot(list.data(), list.size() * sizeof(vl::GameLamp));
+  const auto made0 = snapshot(&made, sizeof(made));
 
   lm::Collector c;
   lm::SelfCheck sc;
@@ -822,8 +829,9 @@ void TestPassive() {
   lm::CheckFrameInvariants(c.frame(), nullptr, &sc);
   c.EndFrame();
   Check(sc.total_bad() == 0 && sc.total_checks() == 5, "passive: block, volume lamps, headlights, views and the frame all agree (" + sc.TakeWindow().first + ")");
-  Check(std::memcmp(&set0, &set, sizeof(set)) == 0 && std::memcmp(&block0, &block, sizeof(block)) == 0 && std::memcmp(&in0, in.get(), sizeof(in0)) == 0 &&
-            std::memcmp(list0.data(), list.data(), list.size() * sizeof(vl::GameLamp)) == 0 && std::memcmp(&made0, &made, sizeof(made)) == 0,
+  Check(std::memcmp(set0.data(), &set, set0.size()) == 0 && std::memcmp(block0.data(), &block, block0.size()) == 0 &&
+            std::memcmp(in0.data(), in.get(), in0.size()) == 0 && std::memcmp(list0.data(), list.data(), list0.size()) == 0 &&
+            std::memcmp(made0.data(), &made, made0.size()) == 0,
         "passive: the rig's set, its block, the volume's inputs, the lamp list and the replay's maps are byte for byte what they were");
 }
 
