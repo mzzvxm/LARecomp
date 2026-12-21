@@ -66,20 +66,28 @@ void FinalCapturePlan() {
           "legacy SDR uses the SDR target format and RGBA metadata");
     const auto unused = MakePlan(false, false, false, Format::kBgra8, Format::kBgra8);
     Check(!unused.final && !unused.reject_legacy, "unrequested SDR final is absent");
-    const auto plain_sdr = MakeOverlaySourcePlan(false, false, true, Format::kBgra8,
+    const auto plain_sdr = MakeOverlaySourcePlan(false, false, true, true, Format::kBgra8,
                                                  Format::kBgra8, Format::kBgra8);
-    Check(!plain_sdr.reject_legacy && plain_sdr.source == OverlaySourceKind::kSwapChain &&
+    Check(!plain_sdr.reject_legacy && !plain_sdr.reject_no_transfer_source &&
+              plain_sdr.source == OverlaySourceKind::kSwapChain &&
               plain_sdr.format == Format::kBgra8 && plain_sdr.bgra,
-          "plain SDR reads the BGRA8 swap chain image");
-    const auto transported_sdr = MakeOverlaySourcePlan(false, true, true, Format::kBgra8,
+          "plain SDR with transfer-source support reads the BGRA8 swap chain image");
+    const auto no_transfer =
+        MakeOverlaySourcePlan(false, false, true, false, Format::kBgra8, Format::kBgra8,
+                              Format::kBgra8);
+    Check(!no_transfer.reject_legacy && no_transfer.reject_no_transfer_source &&
+              no_transfer.source == OverlaySourceKind::kNone,
+          "plain SDR without transfer-source support refuses the overlay readback");
+    const auto transported_sdr = MakeOverlaySourcePlan(false, true, true, false, Format::kBgra8,
                                                        Format::kRgb10, Format::kBgra8);
-    Check(!transported_sdr.reject_legacy &&
+    Check(!transported_sdr.reject_legacy && !transported_sdr.reject_no_transfer_source &&
               transported_sdr.source == OverlaySourceKind::kSdrTransportImage &&
               transported_sdr.format == Format::kBgra8 && transported_sdr.bgra,
           "SDR carried in RGB10A2 reads the 8-bit intermediate, not RGB10A2");
-    const auto native_hdr = MakeOverlaySourcePlan(true, false, true, Format::kBgra8,
+    const auto native_hdr = MakeOverlaySourcePlan(true, false, true, false, Format::kBgra8,
                                                   Format::kHdr10, Format::kBgra8);
-    Check(native_hdr.reject_legacy && native_hdr.source == OverlaySourceKind::kNone,
+    Check(native_hdr.reject_legacy && !native_hdr.reject_no_transfer_source &&
+              native_hdr.source == OverlaySourceKind::kNone,
           "native HDR rejects the SDR overlay legacy readback");
 }
 
