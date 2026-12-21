@@ -66,6 +66,12 @@ class GarageSettings final : public rex::SettingOwner {
     "again from the reset. Off: the game's own wait only. Leave ON.",
     rex::kDebugOnly);
 
+  REX_SETTING(bool, vinyl_force_finalize_stall, false, "Debug: when a full livery regen of the player's car that started after a vehicle "
+    "change (the delivery job car) reaches its finalize wait, zero the engine update counter the way the game's clock reset does. Off: "
+    "nothing is changed. With vinyl_finalize_guard off this shows the long plain-car wait; with it on the wait restarts from the reset. "
+    "The debug write races with the main thread's tick update, so an interleaved update can miss the reset.",
+    rex::kDebugOnly);
+
 };
 
 inline larecomp::StaticImmortal<GarageSettings> g_garage_storage;
@@ -81,5 +87,6 @@ constinit inline auto& vinyl_shape_prefetch = g_garage.vinyl_shape_prefetch;
 constinit inline auto& vinyl_trace = g_garage.vinyl_trace;
 constinit inline auto& vinyl_delivery_probe = g_garage.vinyl_delivery_probe;
 constinit inline auto& vinyl_finalize_guard = g_garage.vinyl_finalize_guard;
+constinit inline auto& vinyl_force_finalize_stall = g_garage.vinyl_force_finalize_stall;
 
 }  // namespace larecomp::settings

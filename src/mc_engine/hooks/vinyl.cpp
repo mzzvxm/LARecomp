@@ -415,6 +415,58 @@ void TickVinylReadbackWindow() {
 void Hook_CacheVinylPaint(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5, PPCRegister& r6) {
     g_vinyl_wa.store(static_cast<uint32_t>(r3.u64), std::memory_order_relaxed);
     ArmVinylReadbackWindow();
+    if (larecomp::settings::vinyl_force_finalize_stall.Get()) {
+        uint8_t* mem = larecomp::guest::Membase();
+        const uint32_t player =
+            mem ? larecomp::guest::Call<uint32_t>(__imp__rex_sub_822A3998,
+                                                  ReadGuestU32(mem, 0x82874374u), 0)
+                : 0;
+        const uint32_t player_key = player ? ReadGuestU32(mem, player + 1016) : 0;
+        const uint32_t vehicle = player ? ReadGuestU32(mem, player + 48) : 0;
+        const uint32_t car_model = mem ? ReadGuestU32(mem, 0x8288DCF8u) : 0;
+        const uint32_t model_key =
+            mem && car_model >= 0x10000u ? ReadGuestU32(mem, car_model + 1016) : 0;
+        if (TraceOn()) {
+            static int probes = 0;
+            if (probes < 12) {
+                ++probes;
+                LARECOMP_APP_INFO(
+                    "[vinyl] f={} t={} force-probe r6={:#010x} player={:#010x} key={:#010x} "
+                    "model={:#010x} model_key={:#010x} vehicle={:#010x}",
+                    larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                    larecomp::vinyl_trace::NowMs(), static_cast<uint32_t>(r6.u64), player,
+                    player_key, car_model, model_key, vehicle);
+            }
+        }
+        const uint32_t who = static_cast<uint32_t>(r6.u64);
+        if (mem && vehicle && (who == player_key || who == model_key)) {
+            static uint32_t first_vehicle = 0;
+            if (!first_vehicle) {
+                first_vehicle = vehicle;
+                if (TraceOn()) {
+                    LARECOMP_APP_INFO(
+                        "[vinyl] f={} t={} force-first-vehicle vehicle={:#010x} player={:#010x} r6={:#010x}",
+                        larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                        larecomp::vinyl_trace::NowMs(), vehicle, player,
+                        static_cast<uint32_t>(r6.u64));
+                }
+            } else if (vehicle != first_vehicle) {
+                larecomp::vinyl_trace::g_forced_regen_wa.store(static_cast<uint32_t>(r3.u64),
+                                                               std::memory_order_relaxed);
+                larecomp::vinyl_trace::g_forced_regen_paint.store(static_cast<uint32_t>(r4.u64),
+                                                                  std::memory_order_relaxed);
+                larecomp::vinyl_trace::g_forced_regen_reset_done.store(false,
+                                                                      std::memory_order_relaxed);
+                if (TraceOn()) {
+                    LARECOMP_APP_INFO(
+                        "[vinyl] f={} t={} forced-regen-arm wa={:#010x} paint={:#010x} vehicle={:#010x}",
+                        larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                        larecomp::vinyl_trace::NowMs(), static_cast<uint32_t>(r3.u64),
+                        static_cast<uint32_t>(r4.u64), vehicle);
+                }
+            }
+        }
+    }
     if (TraceOn()) {
         larecomp::vinyl_trace::Key key;
         std::string raw;
@@ -488,6 +540,24 @@ extern "C" REX_FUNC(rex_sub_8236EF30) {
     }
     __imp__rex_sub_8236EF30(ctx, base);
     const bool valid_wa = wa >= 0x10000u && wa < 0xFFFF0000u;
+    if (ctx.r3.u32 == 0 && valid_wa &&
+        larecomp::settings::vinyl_force_finalize_stall.Get() &&
+        larecomp::vinyl_trace::g_forced_regen_wa.load(std::memory_order_relaxed) == wa &&
+        larecomp::vinyl_trace::g_forced_regen_paint.load(std::memory_order_relaxed) ==
+            ReadGuestU32(base, wa + 244) &&
+        !larecomp::vinyl_trace::g_forced_regen_reset_done.load(std::memory_order_relaxed)) {
+        const uint32_t old_tick = ReadGuestU32(base, 0x827D752Cu);
+        const uint32_t old_target = ReadGuestU32(base, wa + 1712);
+        WriteGuestU32(base, 0x827D752Cu, 0);
+        WriteGuestU32(base, 0x827D7530u, 0);
+        larecomp::vinyl_trace::g_forced_regen_reset_done.store(true, std::memory_order_relaxed);
+        if (trace) {
+            LARECOMP_APP_INFO(
+                "[vinyl] f={} t={} force-reset wa={:#010x} tick={} -> 0 target={}",
+                larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                larecomp::vinyl_trace::NowMs(), wa, old_tick, old_target);
+        }
+    }
     if (ctx.r3.u32 == 0 && valid_wa && larecomp::settings::vinyl_finalize_guard.Get()) {
         const uint32_t tick = ReadGuestU32(base, 0x827D752Cu);
         const uint32_t target = ReadGuestU32(base, wa + 1712);
@@ -502,6 +572,14 @@ extern "C" REX_FUNC(rex_sub_8236EF30) {
                     larecomp::vinyl_trace::NowMs(), wa, tick, target, step.target);
             }
         }
+    }
+    if (ctx.r3.u32 != 0 && valid_wa &&
+        larecomp::vinyl_trace::g_forced_regen_wa.load(std::memory_order_relaxed) == wa &&
+        larecomp::vinyl_trace::g_forced_regen_paint.load(std::memory_order_relaxed) ==
+            ReadGuestU32(base, wa + 244)) {
+        larecomp::vinyl_trace::g_forced_regen_wa.store(0, std::memory_order_relaxed);
+        larecomp::vinyl_trace::g_forced_regen_paint.store(0, std::memory_order_relaxed);
+        larecomp::vinyl_trace::g_forced_regen_reset_done.store(false, std::memory_order_relaxed);
     }
     if (trace) {
         const uint32_t now_tick = TraceU32(0x827D752Cu);
