@@ -1177,6 +1177,9 @@ bool RequestFileWriter::Append(const std::string& line) {
     if (lines + 1 > max_lines_) ok = false;
   }
   if (ok) {
+    if (lseek(fd, 0, SEEK_END) < 0) ok = false;
+  }
+  if (ok) {
     size_t offset = 0;
     while (ok && offset < text.size()) {
       const ssize_t n = write(fd, text.data() + offset, text.size() - offset);
