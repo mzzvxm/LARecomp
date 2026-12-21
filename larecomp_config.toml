@@ -26996,7 +26996,7 @@ registers = ["f31", "f30", "f29", "f0", "r1"]
 name = "MCLALiveryLayerStep"
 address = 0x8269D304
 after_instruction = true
-registers = ["f13", "r31", "r30", "r26", "r28"]
+registers = ["f13", "r31", "r30", "r26", "r28", "r27", "r9"]
 
 [[midasm_hook]]
 name = "MCLALiveryLayerRotate"
