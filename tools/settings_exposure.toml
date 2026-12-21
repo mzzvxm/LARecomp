@@ -102,9 +102,9 @@ names = ["graphics_backend"]
 # World AO uses the existing mcla_gpu_ao player row. Its diagnostics and A/B settings are debug-only
 # and live. The live_debug group in live_readers.toml checks those tags and readers as definitions land.
 
-# There is no [[pending]] list. A normal pause-menu row that names a debug-only cvar fails the check outright. A row with a key that is not a cvar would be
-# described by a [[virtual_row]] entry. The rows field supplies the constructor's key and names lists the cvars it writes.
-#
+[[pending]]
+names = ["extra_vinyl_layers"]
+why = "EXTRAS temporarily offers an opt-out only to players already using the extended bumper layout."
 
 # gpu.driver (the renderer: larecomp, or d3d12 / vulkan / any for the XENIA renderer) is the SDK's own startup-only setting, so no source of ours
 # defines it and the check never lists it: it needs no entry above (a name here that no source defines is only a warning, and it is not an
