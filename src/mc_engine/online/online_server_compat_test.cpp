@@ -6,6 +6,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <vector>
 #ifdef _WIN32
 #include <winsock2.h>
 #include <windows.h>
@@ -31,26 +32,59 @@ static DWORD WINAPI TestModuleName(HMODULE, LPSTR buffer, DWORD size) {
 
 namespace fs = std::filesystem;
 
-static uint16_t FreePortForCandidate(uint16_t candidate) {
-  socket_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-  if (s == INVALID_SOCKET) return 0;
-  sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(0x7f000001);
-  addr.sin_port = htons(candidate);
-  socklen_t size = sizeof(addr);
-  bool ok = bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0 &&
-            getsockname(s, reinterpret_cast<sockaddr*>(&addr), &size) == 0;
-  socket_t udp = ok ? socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP) : INVALID_SOCKET;
-  ok = ok && udp != INVALID_SOCKET && bind(udp, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0;
-  if (udp != INVALID_SOCKET) MASTER_CLOSESOCK(udp);
-  MASTER_CLOSESOCK(s);
-  return ok ? ntohs(addr.sin_port) : 0;
-}
+// Hold each TCP candidate until the other listener has a distinct port.
+// In particular, closing a rejected candidate can let bind(0) pick it again.
+struct TestPorts {
+  std::vector<socket_t> sockets;
+  const char* operation = "";
+  int error = 0;
 
-static uint16_t FreePort() {
-  for (int i = 0; i < 64; ++i)
-    if (const uint16_t port = FreePortForCandidate(0)) return port;
-  return 0;
-}
+  ~TestPorts() {
+    for (socket_t s : sockets) MASTER_CLOSESOCK(s);
+  }
+
+  uint16_t Bind(int type, uint16_t port) {
+    auto failed = [&](const char* step) -> uint16_t {
+#ifdef _WIN32
+      error = WSAGetLastError();
+#else
+      error = errno;
+#endif
+      operation = step;
+      return 0;
+    };
+    socket_t s = socket(AF_INET, type, 0);
+    if (s == INVALID_SOCKET) return failed(type == SOCK_STREAM ? "TCP socket" : "UDP socket");
+    sockets.push_back(s);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(0x7f000001);
+    addr.sin_port = htons(port);
+    if (bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0)
+      return failed(type == SOCK_STREAM ? "TCP bind" : "UDP bind");
+    socklen_t size = sizeof(addr);
+    if (getsockname(s, reinterpret_cast<sockaddr*>(&addr), &size) != 0)
+      return failed(type == SOCK_STREAM ? "TCP getsockname" : "UDP getsockname");
+    return ntohs(addr.sin_port);
+  }
+
+  uint16_t MasterCandidate(uint16_t candidate) {
+    const uint16_t port = Bind(SOCK_STREAM, candidate);
+    return port ? Bind(SOCK_DGRAM, port) : 0;
+  }
+
+  uint16_t MasterPort() {
+    for (int i = 0; i < 64; ++i) {
+      if (const uint16_t port = MasterCandidate(0)) return port;
+#ifdef _WIN32
+      if (error != WSAEADDRINUSE && error != WSAEACCES) break;
+#else
+      if (error != EADDRINUSE) break;
+#endif
+    }
+    return 0;
+  }
+};
 
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -79,21 +113,20 @@ int main() {
   watchdog.detach();
 #ifdef _WIN32
   WSADATA wsa;
-  if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 1;
+  if (const int error = WSAStartup(MAKEWORD(2, 2), &wsa)) {
+    std::fprintf(stderr, "FAIL: compatibility WSAStartup returned %d\n", error);
+    return 1;
+  }
 #endif
   int failures = 0;
   auto check = [&](bool ok, const char* name) {
     if (!ok) { std::fprintf(stderr, "FAIL: %s\n", name); ++failures; }
   };
-  socket_t occupied_udp = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-  sockaddr_in udp_addr{}; udp_addr.sin_family = AF_INET; udp_addr.sin_addr.s_addr = htonl(0x7f000001);
-  socklen_t udp_len = sizeof(udp_addr);
-  const bool udp_bound = occupied_udp != INVALID_SOCKET &&
-                         bind(occupied_udp, reinterpret_cast<sockaddr*>(&udp_addr), sizeof(udp_addr)) == 0 &&
-                         getsockname(occupied_udp, reinterpret_cast<sockaddr*>(&udp_addr), &udp_len) == 0;
-  check(udp_bound && FreePortForCandidate(ntohs(udp_addr.sin_port)) == 0,
-        "master test port is available for UDP as well as TCP");
-  if (occupied_udp != INVALID_SOCKET) MASTER_CLOSESOCK(occupied_udp);
+  {
+    TestPorts probe;
+    const uint16_t occupied = probe.Bind(SOCK_DGRAM, 0);
+    check(occupied && !probe.MasterCandidate(occupied), "master rejects a port occupied on UDP");
+  }
   const fs::path dir = fs::temp_directory_path() /
       ("larecomp_server_compat_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
   fs::create_directories(dir);
@@ -118,10 +151,24 @@ int main() {
   g_test_module = module;
 #endif
   {
-  const uint16_t master_port = FreePort();
-  uint16_t ride_port = FreePort();
-  for (int i = 0; i < 10 && ride_port == master_port; ++i) ride_port = FreePort();
-  if (!master_port || !ride_port || master_port == ride_port) return 1;
+  set_stage("reserving master and ride ports");
+  uint16_t master_port, ride_port;
+  {
+    TestPorts ports;
+    master_port = ports.MasterPort();
+    ride_port = master_port ? ports.Bind(SOCK_STREAM, 0) : 0;
+    if (!master_port || !ride_port || master_port == ride_port) {
+      std::fprintf(stderr, "FAIL: %s port selection at %s (socket error %d, master=%u ride=%u)\n",
+                   master_port ? "ride TCP" : "master TCP/UDP", ports.operation, ports.error,
+                   unsigned(master_port), unsigned(ride_port));
+      fs::remove_all(dir);
+      return 1;
+    }
+    TestPorts probe;
+    check(!probe.Bind(SOCK_DGRAM, master_port), "master UDP port stays reserved");
+    check(!probe.Bind(SOCK_STREAM, master_port) && !probe.Bind(SOCK_STREAM, ride_port),
+          "both TCP ports stay reserved until selection finishes");
+  }
   std::string port_text = std::to_string(master_port);
   std::string bind = "127.0.0.1";
   char port_flag[] = "--port", bind_flag[] = "--bind";
