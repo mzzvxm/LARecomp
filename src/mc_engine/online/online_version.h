@@ -74,6 +74,7 @@ inline constexpr void StripReservedProps(Prop* props, Count* count) {
         if (!IsReservedProp(props[i].id)) props[out++] = props[i];
     }
     *count = out;
+    for (uint16_t i = static_cast<uint16_t>(out); i < kMaxSessionProps; ++i) props[i] = Prop{};
 }
 
 }  // namespace larecomp::online_version

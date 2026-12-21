@@ -41,10 +41,10 @@ int main() {
           "range boundaries: below min too old, above max too new");
     Check(std::string(kTooOldText) ==
               "Your version of LARecomp is too old for this server. Update the game, then try again.",
-          "owner's too-old sentence");
+          "player-facing too-old sentence");
     Check(std::string(kTooNewText) ==
               "This server hasn't been updated for your version of LARecomp yet. Try another server, or switch to Stable in the launcher.",
-          "owner's too-new sentence");
+          "player-facing too-new sentence");
     Check(std::string(kDifferentVersionLabel) == "Different version", "server list label");
     Check(std::string(Message(Fit::kTooOld)) == kTooOldText &&
               std::string(Message(Fit::kTooNew)) == kTooNewText &&
@@ -53,7 +53,8 @@ int main() {
           "message and label helpers");
     Check(kMaxSessionProps == 40 && kGameSessionPropsMax == 38 &&
               kOnlineVersionPropSlot == 38 && kRoomMarkerPropSlot == 39 &&
-              kOnlineVersionPropId == 0x4C415256u && kRoomMarkerPropId == 0x4C41524Du,
+              kOnlineVersionPropId == 0x1C415256u && kRoomMarkerPropId == 0x1C41524Du &&
+              (kOnlineVersionPropId >> 28) == 1 && (kRoomMarkerPropId >> 28) == 1,
           "38 game properties then the online version and room marker slots");
     Check(IsReservedProp(kOnlineVersionPropId) && IsReservedProp(kRoomMarkerPropId) &&
               !IsReservedProp(0x1234) && IsReservedSlot(38) && IsReservedSlot(39) &&
@@ -62,8 +63,9 @@ int main() {
     P props[5] = {{7, 70}, {kOnlineVersionPropId, kGame}, {8, 80}, {kRoomMarkerPropId, 3}, {9, 90}};
     uint16_t count = 5;
     StripReservedProps(props, &count);
-    Check(count == 3 && props[0].id == 7 && props[1].id == 8 && props[2].id == 9,
-          "reserved properties are stripped in order");
+    Check(count == 3 && props[0].id == 7 && props[1].id == 8 && props[2].id == 9 &&
+              props[3].id == 0 && props[3].value == 0 && props[4].id == 0 && props[4].value == 0,
+          "reserved properties are stripped in order and the tail cleared");
     P too_many[42] = {};
     for (uint32_t i = 0; i < 42; ++i) too_many[i].id = i;
     uint16_t big = 42;
