@@ -57,6 +57,10 @@ class GarageSettings final : public rex::SettingOwner {
     "regen start and layer step, the work-area state, and each resolve, encode, lock and bind of a vinyl texture. Off: "
     "nothing is done. Live.", rex::kDebugOnly);
 
+  REX_SETTING(bool, vinyl_delivery_probe, false, "Debug: complete the Hollywood delivery mission before the world loads "
+    "so the delivery job can be started from a late-career save. This changes the save. Off: nothing is done. Live.",
+    rex::kDebugOnly);
+
 };
 
 inline larecomp::StaticImmortal<GarageSettings> g_garage_storage;
@@ -70,5 +74,6 @@ constinit inline auto& vinyl_auto_readback = g_garage.vinyl_auto_readback;
 constinit inline auto& vinyl_layers_per_frame = g_garage.vinyl_layers_per_frame;
 constinit inline auto& vinyl_shape_prefetch = g_garage.vinyl_shape_prefetch;
 constinit inline auto& vinyl_trace = g_garage.vinyl_trace;
+constinit inline auto& vinyl_delivery_probe = g_garage.vinyl_delivery_probe;
 
 }  // namespace larecomp::settings
