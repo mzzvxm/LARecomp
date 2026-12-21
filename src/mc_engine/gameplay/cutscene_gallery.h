@@ -81,5 +81,9 @@ void CutsceneRequestPlay();
 // uses it for its label.
 bool CutsceneReplayBusy();
 
+// True while a cutscene is playing: the script has a scene selected, or the
+// director holds the camera hand-over. Reads guest memory directly, no guest call.
+bool CutscenePlaying();
+
 // Per-frame, driven from Patch_DeltaTimePre() in hooks.cpp.
 void TickCutsceneGallery();
