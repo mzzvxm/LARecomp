@@ -187,7 +187,8 @@ constexpr const char* kRideDbSchema =
     "  owner TEXT PRIMARY KEY,"
     "  token_hash BLOB NOT NULL,"
     "  pinned_at INTEGER NOT NULL,"
-    "  legacy INTEGER NOT NULL"
+    "  legacy INTEGER NOT NULL,"
+    "  token_key TEXT NOT NULL DEFAULT ''"
     ");"
     "CREATE TABLE IF NOT EXISTS address_daily ("
     "  address TEXT NOT NULL,"
@@ -229,7 +230,8 @@ constexpr const char* kOwnerPinSchema =
     "  owner TEXT PRIMARY KEY,"
     "  token_hash BLOB NOT NULL,"
     "  pinned_at INTEGER NOT NULL,"
-    "  legacy INTEGER NOT NULL"
+    "  legacy INTEGER NOT NULL,"
+    "  token_key TEXT NOT NULL DEFAULT ''"
     ");";
 
 constexpr const char* kStoreExtrasSchema =
@@ -274,6 +276,30 @@ bool EnsureAddressDailyRatings(larecomp::online::SqliteDb& db, std::string* erro
   if (!db.Exec("ALTER TABLE address_daily ADD COLUMN ratings INTEGER NOT NULL DEFAULT 0;",
                &detail)) {
     if (error) *error = "cannot update address counters: " + detail;
+    return false;
+  }
+  return true;
+}
+
+bool EnsureOwnerPinKey(larecomp::online::SqliteDb& db, std::string* error) {
+  larecomp::online::SqliteStatement s;
+  std::string detail;
+  bool ok = false;
+  if (!db.Prepare(s, "PRAGMA table_info(owner_pins);", &detail)) {
+    if (error) *error = "cannot inspect owner pins: " + detail;
+    return false;
+  }
+  for (;;) {
+    if (!s.Step(&ok, &detail)) {
+      if (error) *error = "cannot inspect owner pins: " + detail;
+      return false;
+    }
+    if (!ok) break;
+    if (s.ColumnText(1) == "token_key") return true;
+  }
+  if (!db.Exec("ALTER TABLE owner_pins ADD COLUMN token_key TEXT NOT NULL DEFAULT '';",
+               &detail)) {
+    if (error) *error = "cannot update owner pins: " + detail;
     return false;
   }
   return true;
@@ -420,13 +446,21 @@ Store::~Store() {
 std::string TokenKeyHex(const Token& token) { return TokenKeyHexImpl(token); }
 #endif
 
-void Store::AttachRideBanCheck(std::function<bool(uint32_t)> check) {
-  std::lock_guard<std::mutex> lock(mutex_);
-  ride_banned_ = std::move(check);
-}
-
-bool Store::RideBannedLocked(uint32_t id) const {
-  return ride_banned_ && ride_banned_(id);
+bool Store::RideBannedLocked(const Record& r) const {
+  const auto active = [&](int64_t until) {
+    return until == 0 || until > ban_now_unix_;
+  };
+  if (ban_sets_.ride_bans) {
+    if (ban_sets_.lookup_probe) ++*ban_sets_.lookup_probe;
+    const auto it = ban_sets_.ride_bans->find(r.id);
+    if (it != ban_sets_.ride_bans->end() && active(it->second)) return true;
+  }
+  if (ban_sets_.owner_bans) {
+    if (ban_sets_.lookup_probe) ++*ban_sets_.lookup_probe;
+    const auto it = ban_sets_.owner_bans->find(r.owner);
+    if (it != ban_sets_.owner_bans->end() && active(it->second)) return true;
+  }
+  return false;
 }
 
 void Store::SetLimits(const Limits& limits) {
@@ -654,7 +688,7 @@ std::vector<const Record*> Store::Ranked(uint32_t min_ratings) const {
   const uint32_t floor = std::max<uint32_t>(min_ratings, 1);
   std::vector<const Record*> out;
   for (const auto& r : records_)
-    if (r.num_ratings >= floor && !RideBannedLocked(r.id)) out.push_back(&r);
+    if (r.num_ratings >= floor && !RideBannedLocked(r)) out.push_back(&r);
   std::stable_sort(out.begin(), out.end(), [](const Record* a, const Record* b) {
     if (a->average != b->average) return a->average > b->average;
     if (a->num_ratings != b->num_ratings) return a->num_ratings > b->num_ratings;
@@ -697,7 +731,7 @@ bool Store::ReadFile(uint32_t id, std::vector<uint8_t>& data) {
   bool active = false;
   for (const auto& record : records_)
     for (uint32_t i = 0; i < record.file_count && i < kMaxFiles; ++i)
-      if (record.file_ids[i] == id && !RideBannedLocked(record.id)) active = true;
+      if (record.file_ids[i] == id && !RideBannedLocked(record)) active = true;
   if (!active) return false;
   for (const char* ext : {".car", ".jpg"}) {
     const fs::path p = dir_ / "files" / (Hex32(id) + ext);
@@ -1015,7 +1049,7 @@ bool Store::SaveNew(const Record& r, const PinUpdate& pin, const WriteAccounting
       !SetMeta(*db_, "next_file", next_file_, &error) ||
       !InsertRide(*db_, r, &error) || !InsertRideFiles(*db_, r, &error) ||
       (pin.needed && !InsertOwnerPin(*db_, r.owner, pin.hash, pin.pinned_at,
-                                     pin.legacy, &error)) ||
+                                     pin.legacy, pin.key_hex, &error)) ||
       ((acct.count_write || acct.count_rating) &&
        !BumpAddressCounters(*db_, acct.address, acct.day, acct.new_ride, acct.count_write,
                             acct.count_rating, &error))) {
@@ -1048,7 +1082,7 @@ bool Store::SaveOverwrite(const Record& r, const PinUpdate& pin,
       !db_->Prepare(clear_ratings, "DELETE FROM ratings WHERE record_id = ?;", &error) ||
       !clear_ratings.BindInt(1, r.id) || !clear_ratings.StepDone(&error) ||
       (pin.needed && !InsertOwnerPin(*db_, r.owner, pin.hash, pin.pinned_at,
-                                     pin.legacy, &error)) ||
+                                     pin.legacy, pin.key_hex, &error)) ||
       ((acct.count_write || acct.count_rating) &&
        !BumpAddressCounters(*db_, acct.address, acct.day, false, acct.count_write,
                             acct.count_rating, &error))) {
@@ -1086,7 +1120,7 @@ bool Store::SaveRating(const Record& r, uint64_t rater, uint8_t value, const Pin
       !update.BindInt(1, r.num_ratings) || !update.BindDouble(2, r.average) ||
       !update.BindInt(3, r.id) || !update.StepDone(&error) ||
       (pin.needed && !InsertOwnerPin(*db_, rater, pin.hash, pin.pinned_at,
-                                     pin.legacy, &error)) ||
+                                     pin.legacy, pin.key_hex, &error)) ||
       ((acct.count_write || acct.count_rating) &&
        !BumpAddressCounters(*db_, acct.address, acct.day, false, acct.count_write,
                             acct.count_rating, &error))) {
@@ -1119,7 +1153,7 @@ bool Store::SaveUserData(const Record& r, const PinUpdate& pin,
       !update.BindInt(2, r.updated) || !update.BindInt(3, r.id) ||
       !update.StepDone(&error) ||
       (pin.needed && !InsertOwnerPin(*db_, r.owner, pin.hash, pin.pinned_at,
-                                     pin.legacy, &error)) ||
+                                     pin.legacy, pin.key_hex, &error)) ||
       ((acct.count_write || acct.count_rating) &&
        !BumpAddressCounters(*db_, acct.address, acct.day, false, acct.count_write,
                             acct.count_rating, &error))) {
@@ -1155,7 +1189,7 @@ bool Store::LoadPins(std::string* error) {
   std::string detail;
   bool ok = false;
   if (!db_->Prepare(s,
-      "SELECT owner, token_hash, pinned_at, legacy FROM owner_pins;", &detail)) {
+      "SELECT owner, token_hash, pinned_at, legacy, token_key FROM owner_pins;", &detail)) {
     if (error) *error = "cannot read owner pins: " + detail;
     return false;
   }
@@ -1179,6 +1213,7 @@ bool Store::LoadPins(std::string* error) {
       std::copy(blob.begin(), blob.end(), entry.hash.begin());
     }
     entry.legacy = s.ColumnInt(3) != 0;
+    entry.key_hex = s.ColumnText(4);
     pins_[owner] = entry;
   }
   return true;
@@ -1205,13 +1240,14 @@ Store::PinCheck Store::CheckOwnerPin(uint64_t owner,
 
 bool Store::InsertOwnerPin(larecomp::online::SqliteDb& db, uint64_t owner,
                            const std::array<uint8_t, 32>& hash, int64_t pinned_at,
-                           bool legacy, std::string* error) {
+                           bool legacy, const std::string& key_hex, std::string* error) {
   larecomp::online::SqliteStatement s;
   if (!db.Prepare(s,
-      "INSERT INTO owner_pins(owner, token_hash, pinned_at, legacy)"
-      " VALUES (?, ?, ?, ?);", error) ||
+      "INSERT INTO owner_pins(owner, token_hash, pinned_at, legacy, token_key)"
+      " VALUES (?, ?, ?, ?, ?);", error) ||
       !s.BindText(1, Hex64(owner)) || !s.BindBlob(2, hash.data(), hash.size()) ||
       !s.BindInt(3, pinned_at) || !s.BindInt(4, legacy ? 1 : 0) ||
+      !s.BindText(5, key_hex) ||
       !s.StepDone(error)) {
     if (error && error->empty()) *error = db.LastError();
     return false;
@@ -1220,7 +1256,8 @@ bool Store::InsertOwnerPin(larecomp::online::SqliteDb& db, uint64_t owner,
 }
 
 bool Store::SaveOwnerPin(uint64_t owner, const std::array<uint8_t, 32>& hash,
-                         bool legacy, int64_t pinned_at, std::string* error) {
+                         bool legacy, int64_t pinned_at, const std::string& key_hex,
+                         std::string* error) {
   if (!db_) {
     if (error) *error = "database is not open";
     return false;
@@ -1230,7 +1267,7 @@ bool Store::SaveOwnerPin(uint64_t owner, const std::array<uint8_t, 32>& hash,
     if (error) *error = detail;
     return false;
   }
-  if (!InsertOwnerPin(*db_, owner, hash, pinned_at, legacy, &detail)) {
+  if (!InsertOwnerPin(*db_, owner, hash, pinned_at, legacy, key_hex, &detail)) {
     db_->Rollback();
     if (error) *error = detail.empty() ? "SQLite write failed" : detail;
     return false;
@@ -1241,6 +1278,7 @@ bool Store::SaveOwnerPin(uint64_t owner, const std::array<uint8_t, 32>& hash,
   }
   PinEntry entry;
   entry.hash = hash;
+  entry.key_hex = key_hex;
   entry.legacy = legacy;
   pins_[owner] = entry;
   return true;
@@ -1261,7 +1299,7 @@ bool Store::VerifyOwnerToken(uint64_t owner, const Token& token, bool legacy_row
   }
   if (check == PinCheck::kMatch) return true;
   std::string error;
-  if (!SaveOwnerPin(owner, hash, legacy_row, NowSec(), &error)) {
+  if (!SaveOwnerPin(owner, hash, legacy_row, NowSec(), TokenKeyHex(token), &error)) {
     if (log_line) *log_line += " pin write failed";
     return false;
   }
@@ -1763,7 +1801,8 @@ bool Store::OpenSqlite(std::string* error, bool* imported) {
     return false;
   }
   if (!db_->Exec(kStoreExtrasSchema, error) || !db_->Exec(kOwnerPinSchema, error) ||
-      !EnsureAddressDailyRatings(*db_, error) || !LoadPins(error)) {
+      !EnsureAddressDailyRatings(*db_, error) || !EnsureOwnerPinKey(*db_, error) ||
+      !LoadPins(error)) {
     delete db_;
     db_ = nullptr;
     return false;
@@ -1830,6 +1869,7 @@ Response Store::Upload(const Request& req, uint64_t requester, std::string& log,
     pin.legacy = false;
     pin.pinned_at = NowSec();
     pin.hash = digest;
+    pin.key_hex = TokenKeyHex(req.token);
   }
 #endif
   if (req.userdata.size() > kUserDataMax || next_record_ > kMaxSeq) {
@@ -1896,6 +1936,7 @@ Response Store::Upload(const Request& req, uint64_t requester, std::string& log,
   if (pin.needed) {
     PinEntry entry;
     entry.hash = pin.hash;
+    entry.key_hex = pin.key_hex;
     entry.legacy = pin.legacy;
     pins_[requester] = entry;
     log += " owner pinned";
@@ -1911,7 +1952,7 @@ Response Store::Upload(const Request& req, uint64_t requester, std::string& log,
 Response Store::Overwrite(const Request& req, uint64_t requester, Record& r, std::string& log,
                           const std::string& address) {
   Response resp;
-  if (RideBannedLocked(r.id)) {
+  if (RideBannedLocked(r)) {
     resp.err = kNotAllowed;
     log += " banned ride refused";
     return resp;
@@ -1939,6 +1980,7 @@ Response Store::Overwrite(const Request& req, uint64_t requester, Record& r, std
     pin.legacy = true;
     pin.pinned_at = NowSec();
     pin.hash = digest;
+    pin.key_hex = TokenKeyHex(req.token);
   }
 #endif
   uint64_t new_bytes = 0;
@@ -2006,6 +2048,7 @@ Response Store::Overwrite(const Request& req, uint64_t requester, Record& r, std
   if (pin.needed) {
     PinEntry entry;
     entry.hash = pin.hash;
+    entry.key_hex = pin.key_hex;
     entry.legacy = pin.legacy;
     pins_[requester] = entry;
     log += " legacy owner pinned";
@@ -2347,11 +2390,49 @@ bool Store::AdminClearPin(uint64_t owner, std::string* log) {
 #endif
 }
 
+bool Store::AdminPinKeyHex(uint64_t owner, std::string* key_hex, std::string* log) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (key_hex) key_hex->clear();
+#ifdef LARECOMP_RMR_SQLITE
+  if (!db_) {
+    if (log) *log = "database is not open";
+    return false;
+  }
+  std::string error;
+  larecomp::online::SqliteStatement sel;
+  bool found = false;
+  if (!db_->Prepare(sel, "SELECT token_key FROM owner_pins WHERE owner = ?;", &error) ||
+      !sel.BindText(1, Hex64(owner)) || !sel.Step(&found, &error)) {
+    if (log) *log = error.empty() ? "cannot read owner pin" : error;
+    return false;
+  }
+  if (!found) {
+    if (log) *log = "owner pin not found";
+    return false;
+  }
+  const std::string found_key = sel.ColumnText(0);
+  if (found_key.empty()) {
+    if (log) *log = "owner pin has no key hex (clear-pin and write again)";
+    return false;
+  }
+  if (key_hex) *key_hex = found_key;
+  if (log) *log = "owner pin " + Hex64(owner) + " key " + found_key;
+  return true;
+#else
+  (void)owner;
+  if (log) *log = "admin key-hex needs the SQLite server store";
+  return false;
+#endif
+}
+
 // ------------------------------------------------------------ dispatch ----
 
 Response Store::Handle(const Request& req, std::string* log_line,
-                       const std::string& address) {
+                       const std::string& address, BanSets bans,
+                       int64_t now_unix) {
   std::lock_guard<std::mutex> lock(mutex_);
+  ban_sets_ = bans;
+  ban_now_unix_ = now_unix;
   const uint64_t me = OwnerKeyFromToken(req.token);
   Response resp;
   std::string log = std::string(OpName(req.op)) + " by " + Hex64(me).substr(0, 8);
@@ -2365,7 +2446,7 @@ Response Store::Handle(const Request& req, std::string* log_line,
     case Op::kByOwner: {
       const size_t max = std::clamp<size_t>(req.count, 1, kMaxPage);
       for (const auto& r : records_)
-        if (r.owner == req.owner && !RideBannedLocked(r.id) && resp.records.size() < max)
+        if (r.owner == req.owner && !RideBannedLocked(r) && resp.records.size() < max)
           resp.records.push_back(r);
       FillRanks(resp.records, kDefaultMinRanked);
       log += " owner=" + Hex64(req.owner).substr(0, 8) + " -> " + std::to_string(resp.records.size());
@@ -2376,7 +2457,7 @@ Response Store::Handle(const Request& req, std::string* log_line,
       std::vector<const Record*> fresh, seen;
       for (const auto& r : records_) {
         if (r.owner == me) continue;
-        if (RideBannedLocked(r.id)) continue;
+        if (RideBannedLocked(r)) continue;
         if (req.content_mask && r.content < 32 && !((req.content_mask >> r.content) & 1)) continue;
         if (r.num_ratings < req.min_ratings) continue;
         if (req.max_ratings && r.num_ratings > req.max_ratings) continue;
@@ -2419,7 +2500,7 @@ Response Store::Handle(const Request& req, std::string* log_line,
         log += " " + Hex32(req.record_id) + " -> no such ride";
         break;
       }
-      if (RideBannedLocked(r->id)) {
+      if (RideBannedLocked(*r)) {
         resp.err = kNotAllowed;
         log += " " + Hex32(r->id) + " -> banned ride refused";
         break;
@@ -2448,6 +2529,7 @@ Response Store::Handle(const Request& req, std::string* log_line,
         pin.legacy = FindByOwner(me) != nullptr;
         pin.pinned_at = NowSec();
         pin.hash = digest;
+        pin.key_hex = TokenKeyHex(req.token);
       }
 #endif
       const uint8_t v = static_cast<uint8_t>(std::clamp<int>(req.rating, 1, 10));
@@ -2479,6 +2561,7 @@ Response Store::Handle(const Request& req, std::string* log_line,
       if (pin.needed) {
         PinEntry entry;
         entry.hash = pin.hash;
+        entry.key_hex = pin.key_hex;
         entry.legacy = pin.legacy;
         pins_[me] = entry;
         log += pin.legacy ? " legacy owner pinned" : " owner pinned";
@@ -2514,7 +2597,7 @@ Response Store::Handle(const Request& req, std::string* log_line,
         log += " " + Hex32(req.record_id) + " -> no such ride";
         break;
       }
-      if (RideBannedLocked(r->id)) {
+      if (RideBannedLocked(*r)) {
         resp.err = kNotAllowed;
         log += " " + Hex32(r->id) + " -> banned ride refused";
         break;
@@ -2540,6 +2623,7 @@ Response Store::Handle(const Request& req, std::string* log_line,
         pin.legacy = true;
         pin.pinned_at = NowSec();
         pin.hash = digest;
+        pin.key_hex = TokenKeyHex(req.token);
       }
 #endif
       resp = AddressLimitRefusal(address, false, owner_update, !owner_update,
@@ -2584,6 +2668,7 @@ Response Store::Handle(const Request& req, std::string* log_line,
       if (pin.needed) {
         PinEntry entry;
         entry.hash = pin.hash;
+        entry.key_hex = pin.key_hex;
         entry.legacy = pin.legacy;
         pins_[me] = entry;
         log += " legacy owner pinned";
@@ -2632,18 +2717,21 @@ Response Store::Handle(const Request& req, std::string* log_line,
 
   if (resp.err != kOk) log += " [err " + std::to_string(resp.err) + "]";
   if (log_line) *log_line = log;
+  ban_sets_ = {};
+  ban_now_unix_ = 0;
   return resp;
 }
 
 std::vector<uint8_t> Store::HandleWire(const std::vector<uint8_t>& body, std::string* log_line,
-                                       const std::string& address) {
+                                       const std::string& address, BanSets bans,
+                                       int64_t now_unix) {
   Request req;
   Response resp;
   if (!DecodeRequest(body, req)) {
     resp.err = kInvalidArgs;
     if (log_line) *log_line = "malformed request (" + std::to_string(body.size()) + " bytes)";
   } else {
-    resp = Handle(req, log_line, address);
+    resp = Handle(req, log_line, address, bans, now_unix);
   }
   return EncodeResponse(resp);
 }
