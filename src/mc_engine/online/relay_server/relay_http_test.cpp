@@ -258,18 +258,22 @@ int main() {
       SkipSecondLoopback(name);
   }
 
-  // A small send buffer and slow localhost reader make the transfer last
-  // longer than its idle interval while every individual pause remains short.
+  // Match Connections::Add's TCP_NODELAY and bound both ends of each
+  // transfer. Tiny writes can otherwise wait for delayed acknowledgements,
+  // and an autotuned receive window can keep a stalled sender progressing.
+  constexpr int window = 64 * 1024;
+  auto configure_sender = [&](socket_t s) {
+    return http::Nonblocking(s) && http::NoDelay(s) &&
+           setsockopt(s, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&window),
+                      sizeof(window)) == 0;
+  };
   socket_t listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   sockaddr_in local{}; local.sin_family = AF_INET; local.sin_addr.s_addr = htonl(0x7f000001);
   bool progress_ok = listener != INVALID_SOCKET && bind(listener, reinterpret_cast<sockaddr*>(&local), sizeof(local)) == 0 &&
                      listen(listener, 1) == 0;
   socklen_t local_len = sizeof(local);
   progress_ok = progress_ok && getsockname(listener, reinterpret_cast<sockaddr*>(&local), &local_len) == 0;
-  // Bound the advertised window before connecting. With an autotuned window,
-  // the reader can keep draining buffered data for an idle interval while
-  // the sender sees no progress. 64 KiB takes eight 10 ms reads to drain.
-  socket_t reader = progress_ok ? TestConnect(ntohs(local.sin_port), 0, 65536) : INVALID_SOCKET;
+  socket_t reader = progress_ok ? TestConnect(ntohs(local.sin_port), 0, window) : INVALID_SOCKET;
   socket_t writer = reader != INVALID_SOCKET ? accept(listener, nullptr, nullptr) : INVALID_SOCKET;
   if (listener != INVALID_SOCKET) LARECOMP_CLOSESOCK(listener);
   const fs::path small_file = dir / "slow.bin";
@@ -283,17 +287,13 @@ int main() {
     std::ofstream out(small_file, std::ios::binary);
     for (int i = 0; i < blocks; ++i) out.write(block.data(), block.size());
   }
-  if (writer != INVALID_SOCKET) {
-    int buffer_size = 4096;
-    progress_ok = setsockopt(writer, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&buffer_size),
-                             sizeof(buffer_size)) == 0 && progress_ok;
-    progress_ok = http::Nonblocking(writer) && progress_ok;
-  }
+  progress_ok = progress_ok && writer != INVALID_SOCKET && configure_sender(writer);
   const auto progress_start = http::Clock::now();
   auto send_end = progress_start;
   std::thread transfer([&] {
     if (writer != INVALID_SOCKET) {
-      ServeModFile(writer, {small_file, expected}, progress_start + std::chrono::seconds(30), progress_idle);
+      if (progress_ok)
+        ServeModFile(writer, {small_file, expected}, progress_start + std::chrono::seconds(30), progress_idle);
       send_end = http::Clock::now();
       LARECOMP_CLOSESOCK(writer);
     }
@@ -333,18 +333,15 @@ int main() {
     bool ok = ls != INVALID_SOCKET && bind(ls, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == 0 && listen(ls, 1) == 0;
     socklen_t n = sizeof(a);
     ok = ok && getsockname(ls, reinterpret_cast<sockaddr*>(&a), &n) == 0;
-    socket_t stalled = ok ? TestConnect(ntohs(a.sin_port)) : INVALID_SOCKET;
+    socket_t stalled = ok ? TestConnect(ntohs(a.sin_port), 0, window) : INVALID_SOCKET;
     socket_t sender = stalled != INVALID_SOCKET ? accept(ls, nullptr, nullptr) : INVALID_SOCKET;
     if (ls != INVALID_SOCKET) LARECOMP_CLOSESOCK(ls);
-    if (sender != INVALID_SOCKET) {
-      int size = 4096;
-      setsockopt(sender, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&size), sizeof(size));
-      ok = http::Nonblocking(sender) && ok;
-    }
+    ok = ok && sender != INVALID_SOCKET && configure_sender(sender);
     const auto start = http::Clock::now();
     if (sender != INVALID_SOCKET) {
-      ServeModFile(sender, {file, 256ull * block.size()}, start + std::chrono::seconds(5),
-                   std::chrono::milliseconds(350));
+      if (ok)
+        ServeModFile(sender, {file, 256ull * block.size()}, start + std::chrono::seconds(5),
+                     std::chrono::milliseconds(350));
       LARECOMP_CLOSESOCK(sender);
     }
     const auto elapsed = http::Clock::now() - start;
