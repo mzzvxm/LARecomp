@@ -1548,6 +1548,26 @@ bool CutsceneReplayBusy() {
     return State(g_state.load(std::memory_order_relaxed)) != State::kIdle;
 }
 
+bool CutscenePlaying() {
+    const uint32_t cine = ReadGuestBE32(kCineScriptPtr);
+    const auto guest_ptr = [](uint32_t p) { return p >= 0x10000u && p < 0xE0000000u; };
+    if (!guest_ptr(cine)) return false;
+    const bool selected = ReadGuestU8(cine + 288) != 0;
+    const uint32_t director = ReadGuestBE32(kCineDirector);
+    const uint32_t handover = guest_ptr(director) ? ReadGuestBE32(director + 8) : 0;
+    const float clock = guest_ptr(handover) ? ReadGuestFloat(handover + kCineCamTime) : -1.0f;
+    const bool handover_active = guest_ptr(handover) && clock >= 0.0f;
+    if (larecomp::settings::cutscene_probe_log.Get()) {
+        static int last = -1;
+        const int now = int(selected) | (int(handover_active) << 1);
+        if (now != last) {
+            last = now;
+            MC_INFO("[cutscene] playing signal: selected={} handover={} clock={:.3f}", int(selected), int(handover_active), clock);
+        }
+    }
+    return selected || handover_active;
+}
+
 void CutsceneRequestPlay() {
     if (CutsceneReplayBusy()) return;
     g_pending.store(CutsceneSelectedIndex(), std::memory_order_relaxed);
@@ -2220,6 +2240,7 @@ const char* const* CutsceneLabels() { return nullptr; }
 int  CutsceneSelectedIndex() { return 0; }
 void CutsceneRequestPlay() {}
 bool CutsceneReplayBusy() { return false; }
+bool CutscenePlaying() { return false; }
 void TickCutsceneGallery() {}
 
 void MCLA_CamEventEnter(PPCRegister&, PPCRegister&) {}

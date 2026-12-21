@@ -457,12 +457,16 @@ void TestDecide() {
     CHECK(Decide(f) == Why::Map);
     f = Road(); f.phone = true;
     CHECK(Decide(f) == Why::Phone);
+    f = Road(); f.cutscene = true;
+    CHECK(Decide(f) == Why::Cutscene);
+    f = Road(); f.cutscene = true; f.driving = false; f.menu = true;
+    CHECK(Decide(f) == Why::Cutscene);  // its own reason, ahead of the soft release and menus
     f = Road(); f.driving = false;
     CHECK(Decide(f) == Why::NotDriving);
 
-    // Every one of those is a "no": exactly the all-clear is a yes (a table over the eight booleans).
+    // Every one of those is a "no": exactly the all-clear is a yes (a table over the nine booleans).
     int yes = 0;
-    for (int bits = 0; bits < 256; ++bits) {
+    for (int bits = 0; bits < 512; ++bits) {
         Facts g;
         g.wanted = bits & 1;
         g.keyboard_mouse = bits & 2;
@@ -472,7 +476,8 @@ void TestDecide() {
         g.phone = bits & 32;
         g.map = bits & 64;
         g.overlay = bits & 128;
-        const bool want = g.wanted && g.keyboard_mouse && g.focused && g.driving && !g.menu && !g.phone && !g.map && !g.overlay;
+        g.cutscene = bits & 256;
+        const bool want = g.wanted && g.keyboard_mouse && g.focused && g.driving && !g.menu && !g.phone && !g.map && !g.overlay && !g.cutscene;
         CHECK((Decide(g) == Why::On) == want);
         yes += want ? 1 : 0;
     }
@@ -499,7 +504,7 @@ void TestGate() {
     t += 150;
 
     // A hard "no" lets go at once, every kind of it.
-    for (int kind = 0; kind < 6; ++kind) {
+    for (int kind = 0; kind < 7; ++kind) {
         Gate h;
         int64_t u = 100;
         h.Step(road, u);
@@ -511,6 +516,7 @@ void TestGate() {
         if (kind == 3) f.overlay = true;          // an overlay
         if (kind == 4) f.wanted = false;          // the setting was turned off
         if (kind == 5) f.map = true;              // the map took the pointer
+        if (kind == 6) f.cutscene = true;         // a cutscene started
         CHECK(!h.Step(f, u + 151));
         CHECK(!h.on());
         // ... and when the reason is gone it takes 150 ms again, not at once.
@@ -525,6 +531,22 @@ void TestGate() {
         Facts f = road;
         f.phone = true;
         CHECK(!h.Step(f, 201));  // the phone is a hard one too
+    }
+    {
+        // A cutscene is its own hard reason: it releases at once even when the HUD has also
+        // stopped (NotDriving would otherwise hold the pointer for 500 ms), and driving resumes normally after it.
+        Gate h;
+        h.Step(road, 0);
+        CHECK(h.Step(road, 160));
+        Facts cut = road;
+        cut.cutscene = true;
+        cut.driving = false;
+        CHECK(!h.Step(cut, 161));
+        CHECK(!h.on() && h.why() == Why::Cutscene);
+        CHECK(!h.Step(cut, 400));  // no grace while the scene stays up
+        CHECK(!h.Step(road, 401)); // the usual 150 ms engage delay after it ends
+        CHECK(h.Step(road, 551));
+        CHECK(h.why() == Why::On);
     }
 
     // A soft "no" (the HUD skipped a beat) is ridden out for 500 ms; a longer one lets go.
@@ -602,6 +624,12 @@ void TestMenuDrag() {
     let_go.menu = false;                          // the garage car view has no menu movie
     CHECK(!g.Step(let_go, 1048));                 // release the pointer without the road's grace period
     // The hard reasons still win.
+    {
+        Facts cut = let_go;
+        cut.drag = true;
+        cut.cutscene = true;
+        CHECK(Decide(cut) == Why::Cutscene);
+    }
     for (int i = 0; i < 5; ++i) {
         Facts f = menu;
         if (i == 0) f.overlay = true;
