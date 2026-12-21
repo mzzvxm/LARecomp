@@ -3033,9 +3033,10 @@ void Renderer::RecordPresentPass(plume::RenderCommandList* list, uint32_t slot, 
     // An idle present repeats the last frame. The probe records the 8-bit SDR source.
     flicker_probe_.Record(list, present_, guest_presents_ + 1);
   }
-  capture_readback_.Record(list, present_, gbuffer_, layers_);  // a no-op unless tagged
-  ReleaseGuest();
   plume::RenderTexture* back = swap_chain_.texture(image);
+  capture_readback_.Record(list, present_, gbuffer_, layers_, back, swap_chain_.width(),
+                           swap_chain_.height());  // a no-op unless tagged
+  ReleaseGuest();
   auto* framebuffer = swap_chain_.framebuffer(image);
   BeginPresentTarget(*list, back, framebuffer);
   present_.Draw(list, swap_chain_.width(), swap_chain_.height());
@@ -3048,6 +3049,7 @@ void Renderer::RecordPresentPass(plume::RenderCommandList* list, uint32_t slot, 
   markers_.Pop(list, PerfMarkers::kPhase);
   timing_.Mark(list, slot, GpuTiming::kOverlayEnd);
   EndPresentTarget(*list, back, framebuffer);
+  capture_readback_.RecordFinalOverlay(list);
   list->barriers(plume::RenderBarrierStage::GRAPHICS,
                  plume::RenderTextureBarrier(back, plume::RenderTextureLayout::PRESENT));
   if (dlssg_.active()) {

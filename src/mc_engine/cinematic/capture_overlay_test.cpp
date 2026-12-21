@@ -1,0 +1,35 @@
+// Host check of the capture point's name, selection and names.
+#include <cstdio>
+#include <cstring>
+
+#include "capture_overlay.h"
+
+namespace overlay = mc::cinematic::capture::overlay;
+
+namespace {
+int g_checks = 0, g_failed = 0;
+void Check(bool ok, const char* what) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failed;
+        std::printf("FAIL: %s\n", what);
+    }
+}
+}  // namespace
+
+int main() {
+    Check(std::strcmp(overlay::kSettingName, "mcla_capture_overlay") == 0,
+          "the hidden setting is mcla_capture_overlay");
+    Check(overlay::SelectPoint(false) == overlay::Point::kGuest && !overlay::IncludesOverlay(overlay::Point::kGuest) &&
+              std::strcmp(overlay::PointName(overlay::Point::kGuest), "guest") == 0,
+          "off by default keeps the existing capture point and name");
+    Check(overlay::SelectPoint(true) == overlay::Point::kFinalOverlay &&
+              overlay::IncludesOverlay(overlay::Point::kFinalOverlay) &&
+              std::strcmp(overlay::PointName(overlay::Point::kFinalOverlay), "final-overlay") == 0,
+          "on selects the final frame after the overlay and names it");
+    Check(std::strcmp(overlay::PointName(overlay::Point::kGuest),
+                      overlay::PointName(overlay::Point::kFinalOverlay)) != 0,
+          "the two capture point names differ");
+    std::printf("%d checks, %d failed\n", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}
