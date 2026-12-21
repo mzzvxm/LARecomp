@@ -1080,7 +1080,7 @@ target_include_directories(larecomp_title_puddle_probe_test PRIVATE src)
 #   cmake --build <build dir> --target larecomp_join_server_test, then run <build dir>/larecomp_join_server_test (exit 0 = passed).
 add_executable(larecomp_join_server_test EXCLUDE_FROM_ALL
     src/mc_engine/online/server_browser/join_server_core_test.cpp)
-target_include_directories(larecomp_join_server_test PRIVATE src/mc_engine/online/server_browser)
+target_include_directories(larecomp_join_server_test PRIVATE src)
 
 # The table of change-callback guards (src/settings/watch_table.h) and the exit crash of 2026-11-21 (the exe's static destruction released a
 # guard of a setting the SDK had already destroyed, an access violation in Mtx_lock about every other run) have a check that needs no game, but
@@ -2280,6 +2280,8 @@ else()
         src/mc_engine/online/rate_my_ride/rmr_net.cpp
         src/mc_engine/online/leaderboards/lb_protocol.cpp
         src/mc_engine/online/leaderboards/lb_store.cpp
+        src/mc_engine/online/server_abuse/server_abuse.cpp
+        thirdparty/monocypher/monocypher.c
     )
     larecomp_enable_sqlite_store(larecomp_rmr_server)
     if(WIN32)
@@ -2319,11 +2321,44 @@ else()
         src/mc_engine/online/leaderboards/lb_protocol.cpp
         src/mc_engine/online/tournament_schedule.cpp
         src/mc_engine/online/tournament_awards.cpp
+        thirdparty/monocypher/monocypher.c
     )
     larecomp_enable_sqlite_store(larecomp_server_store_durability_test)
     target_compile_definitions(larecomp_server_store_durability_test PRIVATE LARECOMP_SQLITE_TEST=1)
     if(WIN32)
         target_compile_definitions(larecomp_server_store_durability_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
+
+    add_executable(larecomp_server_abuse_store_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/server_abuse_store_test.cpp
+        src/mc_engine/online/rate_my_ride/rmr_store.cpp
+        src/mc_engine/online/rate_my_ride/rmr_protocol.cpp
+        src/mc_engine/online/leaderboards/lb_store.cpp
+        src/mc_engine/online/leaderboards/lb_protocol.cpp
+        src/mc_engine/online/tournament_schedule.cpp
+        src/mc_engine/online/tournament_awards.cpp
+        src/mc_engine/online/server_abuse/server_abuse.cpp
+        thirdparty/monocypher/monocypher.c
+    )
+    larecomp_enable_sqlite_store(larecomp_server_abuse_store_test)
+    target_compile_definitions(larecomp_server_abuse_store_test PRIVATE LARECOMP_SQLITE_TEST=1)
+    if(WIN32)
+        target_compile_definitions(larecomp_server_abuse_store_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+        target_link_libraries(larecomp_server_abuse_store_test PRIVATE ws2_32)
+    elseif(Threads_FOUND)
+        target_link_libraries(larecomp_server_abuse_store_test PRIVATE Threads::Threads)
+    endif()
+
+    add_executable(larecomp_server_abuse_core_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/server_abuse/server_abuse_core_test.cpp
+        src/mc_engine/online/server_abuse/server_abuse.cpp
+    )
+    target_compile_definitions(larecomp_server_abuse_core_test PRIVATE LARECOMP_SQLITE_TEST=1)
+    if(WIN32)
+        target_compile_definitions(larecomp_server_abuse_core_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+        target_link_libraries(larecomp_server_abuse_core_test PRIVATE ws2_32)
+    elseif(Threads_FOUND)
+        target_link_libraries(larecomp_server_abuse_core_test PRIVATE Threads::Threads)
     endif()
 
     add_executable(larecomp_sqlite_store_test EXCLUDE_FROM_ALL
@@ -2367,6 +2402,8 @@ else()
         src/mc_engine/online/leaderboards/lb_protocol.cpp
         src/mc_engine/online/tournament_schedule.cpp
         src/mc_engine/online/tournament_awards.cpp
+        src/mc_engine/online/server_abuse/server_abuse.cpp
+        thirdparty/monocypher/monocypher.c
     )
     larecomp_enable_sqlite_store(larecomp_rmr_log_test)
     if(WIN32)
@@ -2429,7 +2466,8 @@ else()
     )
     target_compile_definitions(larecomp_relay_service_test PRIVATE
         LARECOMP_SERVER_VERSION="relay-test"
-        LARECOMP_RELAY_TESTING)
+        LARECOMP_RELAY_TESTING
+        LARECOMP_RELAY_INDEX_CHECKS)
     if(WIN32)
         target_link_libraries(larecomp_relay_service_test PRIVATE ws2_32)
     elseif(Threads_FOUND)
@@ -2447,6 +2485,30 @@ else()
     endif()
 
     add_dependencies(larecomp_relay_handover_test larecomp_relay_server)
+    # Load tool for the relay capacity runs: never shipped, built with only
+    # the wire protocol header and Linux sockets. It and its loopback relay
+    # check are Linux-only (WSL and the VPS); the pure logic check is portable.
+    add_executable(larecomp_relay_load_core_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/relay_server/relay_load_core_test.cpp
+        src/mc_engine/online/relay_server/relay_load_core.h
+    )
+    if(Threads_FOUND)
+        target_link_libraries(larecomp_relay_load_core_test PRIVATE Threads::Threads)
+    endif()
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(larecomp_relay_load_tool EXCLUDE_FROM_ALL
+            src/mc_engine/online/relay_server/relay_load_tool.cpp
+            src/mc_engine/online/relay_server/relay_load_core.h
+        )
+        add_executable(larecomp_relay_load_relay_test EXCLUDE_FROM_ALL
+            src/mc_engine/online/relay_server/relay_load_relay_test.cpp
+        )
+        if(Threads_FOUND)
+            target_link_libraries(larecomp_relay_load_tool PRIVATE Threads::Threads)
+            target_link_libraries(larecomp_relay_load_relay_test PRIVATE Threads::Threads)
+        endif()
+        add_dependencies(larecomp_relay_load_relay_test larecomp_relay_server larecomp_relay_load_tool)
+    endif()
     add_executable(larecomp_online_server_compat_test EXCLUDE_FROM_ALL
         src/mc_engine/online/online_server_compat_test.cpp
         src/mc_engine/online/master_server/identity_registry.cpp
@@ -2470,15 +2532,22 @@ else()
     # The online relay (UDP 31000) anyone can host, and the master server
     # (UDP+TCP 31003) that lists those relays in the in-game server browser.
     # Standalone, no SDK.
+    option(LARECOMP_RELAY_LOAD_BUILD
+        "Build larecomp_relay_server with the test-only /status counters used by the relay load tool" OFF)
     add_executable(larecomp_relay_server
         src/mc_engine/online/relay_server/relay_server.cpp
+        src/mc_engine/online/server_abuse/server_abuse.cpp
         thirdparty/monocypher/monocypher.c
     )
+    if(LARECOMP_RELAY_LOAD_BUILD)
+        target_compile_definitions(larecomp_relay_server PRIVATE LARECOMP_RELAY_TESTING)
+    endif()
     add_executable(larecomp_master_server
         src/mc_engine/online/master_server/master_server_main.cpp
         src/mc_engine/online/master_server/identity_registry.cpp
         src/mc_engine/online/rate_my_ride/rmr_net.cpp
         src/mc_engine/online/rate_my_ride/rmr_protocol.cpp
+        src/mc_engine/online/server_abuse/server_abuse.cpp
         thirdparty/monocypher/monocypher.c
     )
     # Host test of the master server contract: --data-dir, /status, SIGTERM
@@ -2507,6 +2576,8 @@ else()
         src/mc_engine/online/rate_my_ride/rmr_net.cpp
         src/mc_engine/online/leaderboards/lb_protocol.cpp
         src/mc_engine/online/leaderboards/lb_store.cpp
+        src/mc_engine/online/server_abuse/server_abuse.cpp
+        thirdparty/monocypher/monocypher.c
     )
     larecomp_enable_sqlite_store(larecomp_rmr_server_test)
     target_compile_definitions(larecomp_rmr_server_test PRIVATE LARECOMP_SQLITE_TEST=1)

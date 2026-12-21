@@ -7,6 +7,16 @@
 // local store on their own machine.
 //
 //   larecomp_rmr_server [--port 31002] [--bind <ip>] [--data <dir>]
+//                       [--max-rides 10000] [--max-ride-bytes 2147483648]
+//                       [--new-rides-per-address-per-day 20]
+//                       [--writes-per-address-per-day 50]
+//                       [--ratings-per-address-per-day 500]
+//                       [--quota-alert-percent 85]
+//                       [--max-lb-views 1024] [--max-lb-rows 200000]
+//                       [--max-lb-bytes 67108864]
+//                       [--new-lb-rows-per-address-per-day 500]
+//                       [--admin-key-file <path>] [--admin-audit-log <path>]
+//                       [--bans-file <path>]
 //
 // <dir> (default: rmr_data next to the executable) holds rmr.sqlite3 plus the
 // uploaded files, and survives restarts. (A legacy rmr.db is imported on the
@@ -27,6 +37,23 @@
 // tournament weeks/awards in <dir>/tournament.sqlite3 (legacy .db/.txt files
 // are imported on first start).
 //
+// Limits default to 2 GiB / 10,000 rides, 20 new rides, 50 writes and 500
+// ratings/purchases per address per UTC day, 1024 leaderboard views / 200,000
+// rows / 64 MiB / 500 new rows per address per UTC day, with an alert at 85%
+// of a cap and no automatic deletion. The loopback-only admin endpoint is
+// POST/GET /admin/v1?action=... with the admin key in the X-Admin-Key request
+// header (constant-time compare): delete-ride / restore-ride with id=<hex>;
+// delete-row / restore-row with view=<id>&owner=<hex>; clear-pin with
+// owner=<hex>; key-hex with owner=<hex> (the pinned token key hex is in the
+// reply and the admin audit log, never the service log). The key defaults to
+// <dir>/rmr_admin.key and can be moved with --admin-key-file; admin actions
+// append to <dir>/rmr_admin_audit.log or --admin-audit-log (each line starts
+// with a UTC timestamp). Admin actions are refused with 500 when the audit
+// path cannot be prepared, or report "action applied, audit write failed"
+// with 500 if the append fails after the change. Owner bans hide that owner's
+// rides like ride bans. Leaderboard writes use the separate leaderboard_write
+// limiter class (5/s, burst 256); --rate-<class>-per-sec 0 disables a class.
+//
 
 #include <atomic>
 #include <cerrno>
@@ -37,6 +64,9 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
+#include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 
@@ -44,6 +74,8 @@
 #include "../leaderboards/lb_protocol.h"
 #include "../leaderboards/lb_store.h"
 #include "../log_address.h"
+#include "../relay_server/relay_admin_key.h"
+#include "../server_abuse/server_abuse.h"
 #include "../server_status.h"
 #include "../server_version.h"
 #include "rmr_net.h"
@@ -85,6 +117,166 @@ bool ParseByteBudget(const char* text, size_t* out) {
   return true;
 }
 
+bool ParseU64(const char* text, uint64_t* out) {
+  if (!text || !*text) return false;
+  if (text[0] == '-' || text[0] == '+') return false;
+  char* end = nullptr;
+  errno = 0;
+  const unsigned long long value = std::strtoull(text, &end, 10);
+  if (errno != 0 || !end || *end != '\0' || end == text) return false;
+  if (out) *out = static_cast<uint64_t>(value);
+  return true;
+}
+
+bool ParseNonNegDouble(const char* text, double* out) {
+  if (!text || !*text || text[0] == '-' || text[0] == '+') return false;
+  char* end = nullptr;
+  errno = 0;
+  const double value = std::strtod(text, &end);
+  if (errno != 0 || !end || *end != '\0' || end == text || !(value >= 0.0) ||
+      value > 1.0e9)
+    return false;
+  if (out) *out = value;
+  return true;
+}
+
+bool BucketClassByName(const std::string& name, larecomp::online::abuse::BucketClass* out) {
+  namespace ab = larecomp::online::abuse;
+  for (size_t i = 0; i < static_cast<size_t>(ab::BucketClass::kCount); ++i) {
+    const auto cls = static_cast<ab::BucketClass>(i);
+    if (name == ab::BucketClassName(cls)) {
+      if (out) *out = cls;
+      return true;
+    }
+  }
+  return false;
+}
+
+std::string QueryParam(const std::string& query, const std::string& name) {
+  size_t pos = 0;
+  while (pos <= query.size()) {
+    const size_t amp = query.find('&', pos);
+    const std::string part = query.substr(pos, amp == std::string::npos ? std::string::npos : amp - pos);
+    const size_t eq = part.find('=');
+    if (part.substr(0, eq) == name) return eq == std::string::npos ? "" : part.substr(eq + 1);
+    if (amp == std::string::npos) break;
+    pos = amp + 1;
+  }
+  return {};
+}
+
+bool ParseHexU64(const std::string& text, uint64_t* out) {
+  std::string s = text;
+  if (s.rfind("0x", 0) == 0 || s.rfind("0X", 0) == 0) s = s.substr(2);
+  if (s.empty() || s.size() > 16) return false;
+  uint64_t value = 0;
+  for (char c : s) {
+    unsigned digit = 0;
+    if (c >= '0' && c <= '9') digit = static_cast<unsigned>(c - '0');
+    else if (c >= 'a' && c <= 'f') digit = static_cast<unsigned>(c - 'a' + 10);
+    else if (c >= 'A' && c <= 'F') digit = static_cast<unsigned>(c - 'A' + 10);
+    else return false;
+    value = (value << 4) | digit;
+  }
+  if (out) *out = value;
+  return true;
+}
+
+std::string LowerAscii(std::string text) {
+  for (char& c : text)
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+  return text;
+}
+
+std::string TrimSpace(std::string text) {
+  size_t a = 0, b = text.size();
+  while (a < b && (text[a] == ' ' || text[a] == '\t' || text[a] == '\r' || text[a] == '\n')) ++a;
+  while (b > a && (text[b - 1] == ' ' || text[b - 1] == '\t' || text[b - 1] == '\r' ||
+                   text[b - 1] == '\n'))
+    --b;
+  return text.substr(a, b - a);
+}
+
+bool HeaderValue(const rmr::net::HttpRequest& req, const char* name, std::string* out) {
+  const std::string wanted = LowerAscii(name);
+  for (const auto& [header, value] : req.headers) {
+    if (LowerAscii(header) == wanted) {
+      if (out) *out = TrimSpace(value);
+      return true;
+    }
+  }
+  return false;
+}
+
+std::string PercentText(uint64_t value, uint64_t cap) {
+  if (!cap) return "0";
+  return std::to_string((value * 100 + cap / 2) / cap);
+}
+
+larecomp::online::abuse::LimiterOptions DefaultRmrAbuseOptions() {
+  namespace ab = larecomp::online::abuse;
+  ab::LimiterOptions options;
+  options.max_buckets = 8192;
+  options.bucket_idle_ms = 600'000;
+  options.scope_scale[static_cast<size_t>(ab::BucketScope::kAddress)] = 1.0;
+  options.scope_scale[static_cast<size_t>(ab::BucketScope::kNetwork)] = 8.0;
+  options.scope_scale[static_cast<size_t>(ab::BucketScope::kOwner)] = 1.0;
+  options.scope_scale[static_cast<size_t>(ab::BucketScope::kKey)] = 1.0;
+  options.scope_scale[static_cast<size_t>(ab::BucketScope::kGlobal)] = 1.0;
+  options.policies[static_cast<size_t>(ab::BucketClass::kRead)] = {20.0, 40.0, true, 0.5, 0.25};
+  options.policies[static_cast<size_t>(ab::BucketClass::kWrite)] = {5.0, 10.0, true, 0.5, 0.25};
+  options.policies[static_cast<size_t>(ab::BucketClass::kUpload)] = {2.0, 4.0, true, 0.5, 0.25};
+  options.policies[static_cast<size_t>(ab::BucketClass::kDownload)] = {10.0, 20.0, true, 0.5, 0.25};
+  options.policies[static_cast<size_t>(ab::BucketClass::kRate)] = {10.0, 20.0, true, 0.5, 0.25};
+  options.policies[static_cast<size_t>(ab::BucketClass::kLeaderboardWrite)] = {
+      5.0, 256.0, true, 0.5, 0.25};
+  options.policies[static_cast<size_t>(ab::BucketClass::kControl)] = {5.0, 10.0, true, 0.5, 0.25};
+  return options;
+}
+
+struct AbuseRuntime {
+  larecomp::online::abuse::Limiter limiter;
+  larecomp::online::abuse::BanListReloader bans;
+  larecomp::online::abuse::RateLimitedLog log;
+  larecomp::online::abuse::Counters counters;
+
+  AbuseRuntime(larecomp::online::abuse::LimiterOptions options = DefaultRmrAbuseOptions(),
+               std::filesystem::path bans_path = {},
+               larecomp::online::abuse::Clock limiter_clock = {},
+               larecomp::online::abuse::Clock bans_clock = {},
+               larecomp::online::abuse::BanFileReader ban_reader = {},
+               std::function<void(const std::string&)> ban_logger = {})
+      : limiter(std::move(options), limiter_clock),
+        bans(std::move(bans_path),
+             bans_clock ? std::move(bans_clock) : larecomp::online::abuse::UnixClock(), {},
+             std::move(ban_reader), std::move(ban_logger)),
+        log(1024, 5000, limiter_clock) {}
+};
+
+larecomp::online::abuse::BucketClass RmrClassForOp(rmr::Op op) {
+  namespace ab = larecomp::online::abuse;
+  ab::BucketClass cls = ab::BucketClass::kRead;
+  switch (op) {
+    case rmr::Op::kUpload:
+    case rmr::Op::kOverwrite:
+      cls = ab::BucketClass::kUpload;
+      break;
+    case rmr::Op::kUserData:
+      cls = ab::BucketClass::kWrite;
+      break;
+    case rmr::Op::kRate:
+      cls = ab::BucketClass::kRate;
+      break;
+    case rmr::Op::kDownload:
+      cls = ab::BucketClass::kDownload;
+      break;
+    default:
+      cls = ab::BucketClass::kRead;
+      break;
+  }
+  return cls;
+}
+
 void Log(const std::string& msg) {
   static std::mutex mutex;
   std::lock_guard<std::mutex> lock(mutex);
@@ -101,6 +293,59 @@ void Log(const std::string& msg) {
   std::fflush(stdout);
 }
 
+std::string UtcTimestamp() {
+  char stamp[32];
+  const std::time_t now = std::time(nullptr);
+  std::tm utc{};
+#if defined(_WIN32)
+  gmtime_s(&utc, &now);
+#else
+  gmtime_r(&now, &utc);
+#endif
+  std::strftime(stamp, sizeof(stamp), "%Y-%m-%dT%H:%M:%SZ", &utc);
+  return stamp;
+}
+
+bool PrepareAdminAuditDirectory(const std::filesystem::path& path) {
+  if (path.empty()) return true;
+  std::error_code ec;
+  const std::filesystem::path parent = path.parent_path();
+  if (!parent.empty()) {
+    std::filesystem::create_directories(parent, ec);
+    if (ec || !std::filesystem::is_directory(parent, ec) || ec) return false;
+  }
+  return true;
+}
+
+bool EnsureAdminAuditWritable(const std::filesystem::path& path) {
+  if (!PrepareAdminAuditDirectory(path)) return false;
+  if (path.empty()) return true;
+  std::ofstream out(path, std::ios::binary | std::ios::app);
+  return static_cast<bool>(out);
+}
+
+#ifdef LARECOMP_SQLITE_TEST
+// Test-only seam: makes the append after the preflight fail, as when the disk
+// fills between the preflight and the audit line write.
+bool& TestAdminAuditAppendFailure() {
+  static bool fail = false;
+  return fail;
+}
+#endif
+
+bool AppendAdminAudit(const std::filesystem::path& path, const std::string& line) {
+  if (path.empty()) return true;
+#ifdef LARECOMP_SQLITE_TEST
+  if (TestAdminAuditAppendFailure()) return false;
+#endif
+  if (!PrepareAdminAuditDirectory(path)) return false;
+  std::ofstream out(path, std::ios::binary | std::ios::app);
+  if (!out) return false;
+  out << UtcTimestamp() << " " << line << "\n";
+  out.flush();
+  return static_cast<bool>(out);
+}
+
 std::filesystem::path ExeDir(const char* argv0) {
 #if defined(_WIN32)
   wchar_t buf[MAX_PATH];
@@ -114,9 +359,128 @@ std::filesystem::path ExeDir(const char* argv0) {
 
 void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& resp,
                    rmr::Store& store, lb::Store& boards, bool log_full_addresses,
-                   int64_t started) {
+                   int64_t started, const std::string& admin_key, AbuseRuntime& abuse,
+                   const std::filesystem::path& admin_audit_log) {
   std::string path = req.path;
-  if (const size_t q = path.find('?'); q != std::string::npos) path.resize(q);
+  std::string query;
+  if (const size_t q = path.find('?'); q != std::string::npos) {
+    query = path.substr(q + 1);
+    path.resize(q);
+  }
+  abuse.bans.MaybeReload();
+  if (path == "/admin/v1") {
+    auto plain = [&](int status, const std::string& text) {
+      resp.status = status;
+      resp.content_type = "text/plain; charset=utf-8";
+      resp.body.assign(text.begin(), text.end());
+    };
+    if (!larecomp::online::IsLoopbackPeer(req.peer)) {
+      plain(404, "not found\n");
+      return;
+    }
+    if (req.method != "POST" && req.method != "GET") {
+      plain(405, "method not allowed\n");
+      return;
+    }
+    std::string supplied_key;
+    if (admin_key.empty() || !HeaderValue(req, "X-Admin-Key", &supplied_key) ||
+        !larecomp::online::ConstantTimeEqual(supplied_key, admin_key)) {
+      plain(403, "forbidden\n");
+      return;
+    }
+    const std::string action = QueryParam(query, "action");
+    if (!EnsureAdminAuditWritable(admin_audit_log)) {
+      const std::string error = "admin audit log is not writable";
+      Log("admin " + action + " refused: " + error);
+      resp.status = 500;
+      resp.content_type = "application/json";
+      const std::string body = "{\"ok\":false,\"error\":" +
+                               larecomp::online::JsonString(error) + "}\n";
+      resp.body.assign(body.begin(), body.end());
+      return;
+    }
+    bool ok = false;
+    std::string detail;
+    std::string key_hex;
+    std::string audit_owner;
+    int status = 200;
+    if (action == "delete-ride" || action == "restore-ride") {
+      uint64_t id = 0;
+      if (!ParseHexU64(QueryParam(query, "id"), &id) || id > 0xFFFFFFFFull ||
+          !rmr::IsRmrId(static_cast<uint32_t>(id))) {
+        plain(400, "bad ride id\n");
+        return;
+      }
+      ok = action == "delete-ride" ? store.AdminDeleteRide(static_cast<uint32_t>(id), &detail)
+                                   : store.AdminRestoreRide(static_cast<uint32_t>(id), &detail);
+    } else if (action == "clear-pin") {
+      uint64_t owner = 0;
+      if (!ParseHexU64(QueryParam(query, "owner"), &owner)) {
+        plain(400, "bad pin owner\n");
+        return;
+      }
+      ok = store.AdminClearPin(owner, &detail);
+    } else if (action == "key-hex") {
+      uint64_t owner = 0;
+      if (!ParseHexU64(QueryParam(query, "owner"), &owner)) {
+        plain(400, "bad key-hex owner\n");
+        return;
+      }
+      audit_owner = QueryParam(query, "owner");
+      ok = store.AdminPinKeyHex(owner, &key_hex, &detail);
+    } else if (action == "delete-row" || action == "restore-row") {
+      uint64_t view = 0, owner = 0;
+      if (!ParseU64(QueryParam(query, "view").c_str(), &view) || view == 0 ||
+          view > 0xFFFF || !ParseHexU64(QueryParam(query, "owner"), &owner)) {
+        plain(400, "bad row view or owner\n");
+        return;
+      }
+      ok = action == "delete-row"
+          ? boards.AdminDeleteRow(static_cast<uint32_t>(view), owner, &detail)
+          : boards.AdminRestoreRow(static_cast<uint32_t>(view), owner, &detail);
+    } else {
+      plain(400, "bad action\n");
+      return;
+    }
+    if (!ok) {
+      if (detail.find("not found") != std::string::npos) status = 404;
+      else if (detail.find("quota") != std::string::npos ||
+               detail.find("already") != std::string::npos ||
+               detail.find("has no key hex") != std::string::npos) status = 409;
+      else status = 400;
+    }
+    const bool audit_ok = AppendAdminAudit(
+        admin_audit_log, "admin " + action + " " + (ok ? "ok" : "refused") + ": " + detail);
+    if (!audit_ok) {
+      const bool applied = ok && action != "key-hex";
+      key_hex.clear();
+      ok = false;
+      status = 500;
+      detail = applied ? "action applied, audit write failed" : "admin audit log write failed";
+      if (applied) {
+        Log("admin " + action + " applied, audit write failed: " + admin_audit_log.string());
+      } else {
+        Log("admin " + action + " failed: admin audit log write failed: " +
+            admin_audit_log.string());
+      }
+    } else {
+      const std::string service_detail =
+          action == "key-hex" && ok ? "owner pin " + audit_owner : detail;
+      Log("admin " + action + " " + (ok ? "ok" : "refused") + ": " + service_detail);
+    }
+    resp.status = status;
+    resp.content_type = "application/json";
+    std::string json;
+    if (ok) {
+      json = "{\"ok\":true,\"detail\":" + larecomp::online::JsonString(detail);
+      if (!key_hex.empty()) json += ",\"key\":" + larecomp::online::JsonString(key_hex);
+      json += "}\n";
+    } else {
+      json = "{\"ok\":false,\"error\":" + larecomp::online::JsonString(detail) + "}\n";
+    }
+    resp.body.assign(json.begin(), json.end());
+    return;
+  }
   if (path == "/status") {
     if (!larecomp::online::IsLoopbackPeer(req.peer)) {
       resp.status = 404;
@@ -133,18 +497,78 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
       return;
     }
     resp.content_type = "application/json";
+    const rmr::Store::Usage rusage = store.usage();
+    const lb::Store::Usage lusage = boards.usage();
     const std::string json =
         "{\"service\":\"rmr\",\"version\":" +
         larecomp::online::JsonString(larecomp::online::kServerVersion) +
         ",\"started\":" + std::to_string(started) +
         ",\"pid\":" + std::to_string(larecomp::online::CurrentProcessId()) +
-        ",\"rides\":" + std::to_string(store.record_count()) +
-        ",\"leaderboards\":" + larecomp::online::JsonString(boards.Summary()) + "}\n";
+        ",\"rides\":" + std::to_string(rusage.rides) +
+        ",\"ride_bytes\":" + std::to_string(rusage.ride_bytes) +
+        ",\"max_rides\":" + std::to_string(rusage.max_rides) +
+        ",\"max_ride_bytes\":" + std::to_string(rusage.max_ride_bytes) +
+        ",\"rides_percent\":" + PercentText(rusage.rides, rusage.max_rides) +
+        ",\"ride_bytes_percent\":" + PercentText(rusage.ride_bytes, rusage.max_ride_bytes) +
+        ",\"quota_alert\":" + (rusage.quota_alert ? "true" : "false") +
+        ",\"leaderboards\":" + larecomp::online::JsonString(boards.Summary()) +
+        ",\"lb_views\":" + std::to_string(lusage.views) +
+        ",\"lb_rows\":" + std::to_string(lusage.rows) +
+        ",\"lb_bytes\":" + std::to_string(lusage.bytes) +
+        ",\"lb_max_views\":" + std::to_string(lusage.max_views) +
+        ",\"lb_max_rows\":" + std::to_string(lusage.max_rows) +
+        ",\"lb_max_bytes\":" + std::to_string(lusage.max_bytes) +
+        ",\"lb_views_percent\":" + PercentText(lusage.views, lusage.max_views) +
+        ",\"lb_rows_percent\":" + PercentText(lusage.rows, lusage.max_rows) +
+        ",\"lb_bytes_percent\":" + PercentText(lusage.bytes, lusage.max_bytes) +
+        ",\"lb_quota_alert\":" + (lusage.quota_alert ? "true" : "false") +
+        ",\"abuse\":{\"limiter\":" + abuse.limiter.StatusJson() +
+        ",\"bans\":" + abuse.bans.StatusJson() +
+        ",\"counters\":" + abuse.counters.Json() + "}}\n";
     resp.body.assign(json.begin(), json.end());
     return;
   }
+  const std::string peer = larecomp::online::PeerAddressKey(req.peer);
+  namespace ab = larecomp::online::abuse;
+  const std::shared_ptr<const ab::BanSnapshot> snapshot = abuse.bans.snapshot();
+  const int64_t now_unix = abuse.bans.NowUnixSeconds();
+  uint32_t peer_ip = 0;
+  const bool has_ip = ab::ParseIpv4Host(peer, &peer_ip);
+  auto banned_address = [&] { return has_ip && snapshot->IsBannedAddress(peer_ip, now_unix); };
+  auto refusal_log = [&](const std::string& action, const ab::BucketClass cls) {
+    const std::string cls_name = ab::BucketClassName(cls);
+    uint64_t count = 1;
+    if (abuse.log.Allow(action + ":" + cls_name, &count)) {
+      Log(ab::SummaryLine(action, "rmr", cls_name, req.peer, count));
+    }
+  };
+  auto send_lb_error = [&](uint32_t err) {
+    lb::Response out;
+    out.err = err;
+    resp.status = 200;
+    resp.content_type = "application/octet-stream";
+    resp.body = lb::EncodeResponse(out);
+  };
+  auto send_rmr_error = [&](uint32_t err) {
+    rmr::Response out;
+    out.err = err;
+    resp.status = 200;
+    resp.content_type = "application/octet-stream";
+    resp.body = rmr::EncodeResponse(out);
+  };
+  auto plain_forbidden = [&] {
+    resp.status = 403;
+    resp.content_type = "text/plain; charset=utf-8";
+    const std::string text = "forbidden\n";
+    resp.body.assign(text.begin(), text.end());
+  };
   if (path == lb::kHttpPath) {
     if (req.method == "GET") {
+      if (banned_address()) {
+        abuse.counters.Add("banned_address");
+        plain_forbidden();
+        return;
+      }
       const std::string text = "Leaderboards: " + boards.Summary() + "\n";
       resp.content_type = "text/plain; charset=utf-8";
       resp.body.assign(text.begin(), text.end());
@@ -154,8 +578,64 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
       resp.status = 405;
       return;
     }
+    if (banned_address()) {
+      abuse.counters.Add("banned_address");
+      refusal_log("ban", ab::BucketClass::kControl);
+      send_lb_error(lb::kNotAllowed);
+      return;
+    }
+    lb::Request lreq;
+    const bool decoded = lb::DecodeRequest(req.body, lreq);
+    uint64_t owner = 0;
+    std::string key;
+    if (decoded) {
+      owner = rmr::OwnerKeyFromToken(lreq.token);
+      key = rmr::TokenKeyHex(lreq.token);
+      if (snapshot->IsBannedOwner(owner, now_unix)) {
+        abuse.counters.Add("banned_owner");
+        refusal_log("ban", ab::BucketClass::kControl);
+        send_lb_error(lb::kNotAllowed);
+        return;
+      }
+      if (snapshot->IsBannedKey(key, now_unix)) {
+        abuse.counters.Add("banned_key");
+        refusal_log("ban", ab::BucketClass::kControl);
+        send_lb_error(lb::kNotAllowed);
+        return;
+      }
+    }
+    const ab::BucketClass cls = decoded
+        ? (lreq.op == lb::Op::kWrite ? ab::BucketClass::kLeaderboardWrite
+                                     : ab::BucketClass::kRead)
+        : ab::BucketClass::kControl;
+    ab::ConsumeResult rate;
+    if (decoded) {
+      rate = has_ip
+          ? abuse.limiter.Consume({{ab::BucketScope::kAddress, ab::Ipv4AddressKey(peer_ip)},
+                                   {ab::BucketScope::kNetwork, ab::Ipv4Net24Key(peer_ip)},
+                                   {ab::BucketScope::kOwner, owner}}, cls)
+          : abuse.limiter.Consume({{ab::BucketScope::kOwner, owner}}, cls);
+    } else if (has_ip) {
+      rate = abuse.limiter.Consume({{ab::BucketScope::kAddress, ab::Ipv4AddressKey(peer_ip)},
+                                    {ab::BucketScope::kNetwork, ab::Ipv4Net24Key(peer_ip)}},
+                                   ab::BucketClass::kControl);
+    }
+    if (!rate.allowed) {
+      abuse.counters.Add("rate_refused");
+      abuse.counters.Add(std::string("rate_refused_") + ab::BucketClassName(cls));
+      refusal_log("rate", cls);
+      send_lb_error(lb::kNotAllowed);
+      return;
+    }
     std::string line;
-    resp.body = boards.HandleWire(req.body, &line);
+    lb::Response lb_out;
+    if (decoded) {
+      lb_out = boards.Handle(lreq, &line, peer);
+    } else {
+      lb_out.err = lb::kInvalidArgs;
+      line = "malformed request (" + std::to_string(req.body.size()) + " bytes)";
+    }
+    resp.body = lb::EncodeResponse(lb_out);
     Log(larecomp::online::LogAddress(req.peer, log_full_addresses) + "  lb " + line);
     return;
   }
@@ -164,6 +644,11 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
     return;
   }
   if (req.method == "GET") {
+    if (banned_address()) {
+      abuse.counters.Add("banned_address");
+      plain_forbidden();
+      return;
+    }
     const std::string text = "Rate My Ride server: " + store.Summary() + "\n";
     resp.content_type = "text/plain; charset=utf-8";
     resp.body.assign(text.begin(), text.end());
@@ -173,8 +658,64 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
     resp.status = 405;
     return;
   }
+  if (banned_address()) {
+    abuse.counters.Add("banned_address");
+    refusal_log("ban", ab::BucketClass::kControl);
+    send_rmr_error(rmr::kNotAllowed);
+    return;
+  }
+  rmr::Request rreq;
+  const bool decoded = rmr::DecodeRequest(req.body, rreq);
+  uint64_t owner = 0;
+  std::string key;
+  if (decoded) {
+    owner = rmr::OwnerKeyFromToken(rreq.token);
+    key = rmr::TokenKeyHex(rreq.token);
+    if (snapshot->IsBannedOwner(owner, now_unix)) {
+      abuse.counters.Add("banned_owner");
+      refusal_log("ban", ab::BucketClass::kControl);
+      send_rmr_error(rmr::kNotAllowed);
+      return;
+    }
+    if (snapshot->IsBannedKey(key, now_unix)) {
+      abuse.counters.Add("banned_key");
+      refusal_log("ban", ab::BucketClass::kControl);
+      send_rmr_error(rmr::kNotAllowed);
+      return;
+    }
+  }
+  const ab::BucketClass cls = decoded ? RmrClassForOp(rreq.op) : ab::BucketClass::kControl;
+  ab::ConsumeResult rate;
+  if (decoded) {
+    rate = has_ip
+        ? abuse.limiter.Consume({{ab::BucketScope::kAddress, ab::Ipv4AddressKey(peer_ip)},
+                                 {ab::BucketScope::kNetwork, ab::Ipv4Net24Key(peer_ip)},
+                                 {ab::BucketScope::kOwner, owner}}, cls)
+        : abuse.limiter.Consume({{ab::BucketScope::kOwner, owner}}, cls);
+  } else if (has_ip) {
+    rate = abuse.limiter.Consume({{ab::BucketScope::kAddress, ab::Ipv4AddressKey(peer_ip)},
+                                  {ab::BucketScope::kNetwork, ab::Ipv4Net24Key(peer_ip)}},
+                                 ab::BucketClass::kControl);
+  }
+  if (!rate.allowed) {
+    abuse.counters.Add("rate_refused");
+    abuse.counters.Add(std::string("rate_refused_") + ab::BucketClassName(cls));
+    refusal_log("rate", cls);
+    send_rmr_error(rmr::kNotAllowed);
+    return;
+  }
   std::string line;
-  resp.body = store.HandleWire(req.body, &line);
+  rmr::Response rmr_out;
+  if (decoded) {
+    rmr::Store::BanSets ban_sets;
+    ban_sets.ride_bans = &snapshot->ride_bans();
+    ban_sets.owner_bans = &snapshot->owner_bans();
+    rmr_out = store.Handle(rreq, &line, peer, ban_sets, now_unix);
+  } else {
+    rmr_out.err = rmr::kInvalidArgs;
+    line = "malformed request (" + std::to_string(req.body.size()) + " bytes)";
+  }
+  resp.body = rmr::EncodeResponse(rmr_out);
   Log(larecomp::online::LogAddress(req.peer, log_full_addresses) + "  " + line);
 }
 
@@ -186,10 +727,22 @@ int main(int argc, char** argv) {
   bool log_full_addresses = false;
   size_t http_per_ip = 4;
   size_t http_body_budget = rmr::net::kServerBodyBudgetBytes;
+  rmr::Store::Limits rmr_limits;
+  lb::Store::Limits lb_limits;
+  larecomp::online::abuse::LimiterOptions limiter_options = DefaultRmrAbuseOptions();
+  std::string bans_file;
   std::filesystem::path data = ExeDir(argv[0]) / "rmr_data";
+  std::filesystem::path admin_key_path;
+  std::filesystem::path admin_audit_log;
 
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
+    auto flag_value = [&](const char* name) -> const char* {
+      if (arg == name) return i + 1 < argc ? argv[++i] : nullptr;
+      const std::string prefix = std::string(name) + "=";
+      if (arg.rfind(prefix, 0) == 0) return arg.c_str() + prefix.size();
+      return nullptr;
+    };
     if ((arg == "--port" || arg == "-p") && i + 1 < argc) {
       const int p = std::atoi(argv[++i]);
       if (p <= 0 || p > 65535) {
@@ -224,10 +777,128 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "invalid --http-body-budget\n");
         return 2;
       }
+    } else if (const char* v = flag_value("--max-rides")) {
+      if (!ParseU64(v, &rmr_limits.max_rides)) {
+        std::fprintf(stderr, "invalid --max-rides\n");
+        return 2;
+      }
+    } else if (const char* v = flag_value("--max-ride-bytes")) {
+      if (!ParseU64(v, &rmr_limits.max_ride_bytes)) {
+        std::fprintf(stderr, "invalid --max-ride-bytes\n");
+        return 2;
+      }
+    } else if (const char* v = flag_value("--new-rides-per-address-per-day")) {
+      uint64_t n = 0;
+      if (!ParseU64(v, &n) || n > 1000000) {
+        std::fprintf(stderr, "invalid --new-rides-per-address-per-day\n");
+        return 2;
+      }
+      rmr_limits.new_rides_per_address_day = static_cast<uint32_t>(n);
+    } else if (const char* v = flag_value("--writes-per-address-per-day")) {
+      uint64_t n = 0;
+      if (!ParseU64(v, &n) || n > 1000000) {
+        std::fprintf(stderr, "invalid --writes-per-address-per-day\n");
+        return 2;
+      }
+      rmr_limits.writes_per_address_day = static_cast<uint32_t>(n);
+    } else if (const char* v = flag_value("--ratings-per-address-per-day")) {
+      uint64_t n = 0;
+      if (!ParseU64(v, &n) || n > 1000000) {
+        std::fprintf(stderr, "invalid --ratings-per-address-per-day\n");
+        return 2;
+      }
+      rmr_limits.ratings_per_address_day = static_cast<uint32_t>(n);
+    } else if (const char* v = flag_value("--quota-alert-percent")) {
+      uint64_t n = 0;
+      if (!ParseU64(v, &n) || n < 1 || n > 100) {
+        std::fprintf(stderr, "invalid --quota-alert-percent\n");
+        return 2;
+      }
+      rmr_limits.quota_alert_percent = static_cast<uint32_t>(n);
+      lb_limits.quota_alert_percent = static_cast<uint32_t>(n);
+    } else if (const char* v = flag_value("--max-lb-views")) {
+      if (!ParseU64(v, &lb_limits.max_views)) {
+        std::fprintf(stderr, "invalid --max-lb-views\n");
+        return 2;
+      }
+    } else if (const char* v = flag_value("--max-lb-rows")) {
+      if (!ParseU64(v, &lb_limits.max_rows)) {
+        std::fprintf(stderr, "invalid --max-lb-rows\n");
+        return 2;
+      }
+    } else if (const char* v = flag_value("--max-lb-bytes")) {
+      if (!ParseU64(v, &lb_limits.max_bytes)) {
+        std::fprintf(stderr, "invalid --max-lb-bytes\n");
+        return 2;
+      }
+    } else if (const char* v = flag_value("--new-lb-rows-per-address-per-day")) {
+      uint64_t n = 0;
+      if (!ParseU64(v, &n) || n > 1000000) {
+        std::fprintf(stderr, "invalid --new-lb-rows-per-address-per-day\n");
+        return 2;
+      }
+      lb_limits.new_rows_per_address_day = static_cast<uint32_t>(n);
+    } else if (const char* v = flag_value("--admin-key-file")) {
+      if (!v || !*v) {
+        std::fprintf(stderr, "invalid --admin-key-file\n");
+        return 2;
+      }
+      admin_key_path = v;
+    } else if (const char* v = flag_value("--admin-audit-log")) {
+      if (!v || !*v) {
+        std::fprintf(stderr, "invalid --admin-audit-log\n");
+        return 2;
+      }
+      admin_audit_log = v;
+    } else if (const char* v = flag_value("--bans-file")) {
+      if (!v || !*v) {
+        std::fprintf(stderr, "invalid --bans-file\n");
+        return 2;
+      }
+      bans_file = v;
+    } else if (arg.rfind("--rate-", 0) == 0) {
+      std::string spec = arg.substr(7);
+      std::string value;
+      const size_t eq = spec.find('=');
+      if (eq != std::string::npos) {
+        value = spec.substr(eq + 1);
+        spec.resize(eq);
+      } else if (i + 1 < argc) {
+        value = argv[++i];
+      }
+      bool per_sec = false, burst = false;
+      if (spec.size() > 8 && spec.compare(spec.size() - 8, 8, "-per-sec") == 0) {
+        spec.resize(spec.size() - 8);
+        per_sec = true;
+      } else if (spec.size() > 6 && spec.compare(spec.size() - 6, 6, "-burst") == 0) {
+        spec.resize(spec.size() - 6);
+        burst = true;
+      }
+      larecomp::online::abuse::BucketClass cls = larecomp::online::abuse::BucketClass::kRead;
+      double number = 0.0;
+      if ((!per_sec && !burst) || !BucketClassByName(spec, &cls) ||
+          !ParseNonNegDouble(value.c_str(), &number)) {
+        std::fprintf(stderr, "invalid %s\n", arg.c_str());
+        return 2;
+      }
+      auto& policy = limiter_options.policies[static_cast<size_t>(cls)];
+      if (per_sec) policy.rate_per_sec = number;
+      else policy.burst = number;
     } else if (arg == "--help" || arg == "-h") {
-      std::printf("usage: %s [--port %u] [--bind <ip>] [--data-dir <dir>] [--http-per-ip 4] [--http-body-budget 67108864] [--log-full-addresses]\n", argv[0], rmr::kDefaultPort);
+      std::printf("usage: %s [--port %u] [--bind <ip>] [--data-dir <dir>] [--http-per-ip 4] [--http-body-budget 67108864]\n"
+                  "  [--max-rides 10000] [--max-ride-bytes 2147483648]\n"
+                  "  [--new-rides-per-address-per-day 20] [--writes-per-address-per-day 50]\n"
+                  "  [--ratings-per-address-per-day 500]\n"
+                  "  [--quota-alert-percent 85] [--max-lb-views 1024] [--max-lb-rows 200000] [--max-lb-bytes 67108864]\n"
+                  "  [--new-lb-rows-per-address-per-day 500] [--admin-key-file <path>]\n"
+                  "  [--admin-audit-log <path>]\n"
+                  "  [--bans-file <path>]\n"
+                  "  [--rate-<read|write|upload|download|rate|leaderboard_write|control>-per-sec <n>]\n"
+                  "  [--rate-<class>-burst <n>]\n"
+                  "  [--log-full-addresses]\n", argv[0], rmr::kDefaultPort);
       std::printf("--data <dir> is accepted as an alias of --data-dir.\n");
       std::printf("Client addresses are masked by default; --log-full-addresses enables full logging.\n");
+      std::printf("--rate-<class>-per-sec 0 turns that class's limiter off (unlimited).\n");
       return 0;
     } else {
       std::fprintf(stderr, "unknown argument '%s' (try --help)\n", arg.c_str());
@@ -246,19 +917,48 @@ int main(int argc, char** argv) {
   std::signal(SIGTERM, OnSignal);
 
   rmr::Store store(data);
+  store.SetLimits(rmr_limits);
   if (!store.Open(&error)) {
     std::fprintf(stderr, "cannot open the ride database: %s\n", error.c_str());
     return 1;
   }
   lb::Store boards(data / "leaderboards");
+  boards.SetLimits(lb_limits);
   if (!boards.Open(&error)) {
     std::fprintf(stderr, "cannot open the leaderboards: %s\n", error.c_str());
     return 1;
   }
   store.AttachBoards(&boards);
+  boards.AttachOwnerTokenCheck(
+      [&store](uint64_t owner, const rmr::Token& token, bool legacy_row,
+               std::string* log) {
+        return store.CheckOwnerToken(owner, token, legacy_row, log);
+      });
+  boards.AttachOwnerTokenPin(
+      [&store](uint64_t owner, const rmr::Token& token, bool legacy_row,
+               std::string* log) {
+        return store.PinOwnerToken(owner, token, legacy_row, log);
+      });
+  if (admin_key_path.empty()) admin_key_path = data / "rmr_admin.key";
+  if (admin_audit_log.empty()) admin_audit_log = data / "rmr_admin_audit.log";
+  if (!EnsureAdminAuditWritable(admin_audit_log)) {
+    std::fprintf(stderr, "cannot create or open the admin audit log in %s\n",
+                 admin_audit_log.string().c_str());
+    return 2;
+  }
+  std::string admin_key;
+  if (!larecomp::online::LoadOrCreateAdminKey(admin_key_path, admin_key)) {
+    std::fprintf(stderr, "cannot securely load or create the admin key in %s\n",
+                 admin_key_path.string().c_str());
+    return 1;
+  }
+  AbuseRuntime abuse(limiter_options, bans_file, {}, {}, {},
+                     [](const std::string& line) { Log(line); });
+  abuse.bans.ReloadNow();
   const int64_t started = static_cast<int64_t>(std::time(nullptr));
   auto handler = [&](const rmr::net::HttpRequest& req, rmr::net::HttpResponse& resp) {
-    HandleRmrHttp(req, resp, store, boards, log_full_addresses, started);
+    HandleRmrHttp(req, resp, store, boards, log_full_addresses, started, admin_key, abuse,
+                  admin_audit_log);
   };
 
   larecomp::online::ActivatedSocket activated = larecomp::online::kNoActivatedSocket;
