@@ -10,9 +10,12 @@
 //                       [--max-rides 10000] [--max-ride-bytes 2147483648]
 //                       [--new-rides-per-address-per-day 20]
 //                       [--writes-per-address-per-day 50]
+//                       [--ratings-per-address-per-day 500]
 //                       [--quota-alert-percent 85]
 //                       [--max-lb-views 1024] [--max-lb-rows 200000]
 //                       [--max-lb-bytes 67108864]
+//                       [--new-lb-rows-per-address-per-day 500]
+//                       [--admin-key-file <path>]
 //
 // <dir> (default: rmr_data next to the executable) holds rmr.sqlite3 plus the
 // uploaded files, and survives restarts. (A legacy rmr.db is imported on the
@@ -33,12 +36,15 @@
 // tournament weeks/awards in <dir>/tournament.sqlite3 (legacy .db/.txt files
 // are imported on first start).
 //
-// Limits default to 2 GiB / 10,000 rides, 20 new rides and 50 writes per
-// address per UTC day, 1024 leaderboard views / 200,000 rows / 64 MiB, with an
-// alert at 85% of a cap and no automatic deletion. The loopback-only admin
-// endpoint is POST/GET /admin/v1?key=<rmr_admin.key>&action=...
-// (delete-ride / restore-ride with id=<hex>; delete-row / restore-row with
-// view=<id>&owner=<hex>). The key is generated in <dir>/rmr_admin.key.
+// Limits default to 2 GiB / 10,000 rides, 20 new rides, 50 writes and 500
+// ratings/purchases per address per UTC day, 1024 leaderboard views / 200,000
+// rows / 64 MiB / 500 new rows per address per UTC day, with an alert at 85%
+// of a cap and no automatic deletion. The loopback-only admin endpoint is
+// POST/GET /admin/v1?action=... with the admin key in the X-Admin-Key request
+// header (constant-time compare): delete-ride / restore-ride with id=<hex>;
+// delete-row / restore-row with view=<id>&owner=<hex>; clear-pin with
+// owner=<hex>. The key defaults to <dir>/rmr_admin.key and can be moved with
+// --admin-key-file.
 //
 
 #include <atomic>
@@ -140,6 +146,32 @@ bool ParseHexU64(const std::string& text, uint64_t* out) {
   return true;
 }
 
+std::string LowerAscii(std::string text) {
+  for (char& c : text)
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+  return text;
+}
+
+std::string TrimSpace(std::string text) {
+  size_t a = 0, b = text.size();
+  while (a < b && (text[a] == ' ' || text[a] == '\t' || text[a] == '\r' || text[a] == '\n')) ++a;
+  while (b > a && (text[b - 1] == ' ' || text[b - 1] == '\t' || text[b - 1] == '\r' ||
+                   text[b - 1] == '\n'))
+    --b;
+  return text.substr(a, b - a);
+}
+
+bool HeaderValue(const rmr::net::HttpRequest& req, const char* name, std::string* out) {
+  const std::string wanted = LowerAscii(name);
+  for (const auto& [header, value] : req.headers) {
+    if (LowerAscii(header) == wanted) {
+      if (out) *out = TrimSpace(value);
+      return true;
+    }
+  }
+  return false;
+}
+
 std::string PercentText(uint64_t value, uint64_t cap) {
   if (!cap) return "0";
   return std::to_string((value * 100 + cap / 2) / cap);
@@ -195,7 +227,9 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
       plain(405, "method not allowed\n");
       return;
     }
-    if (admin_key.empty() || QueryParam(query, "key") != admin_key) {
+    std::string supplied_key;
+    if (admin_key.empty() || !HeaderValue(req, "X-Admin-Key", &supplied_key) ||
+        !larecomp::online::ConstantTimeEqual(supplied_key, admin_key)) {
       plain(403, "forbidden\n");
       return;
     }
@@ -212,6 +246,13 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
       }
       ok = action == "delete-ride" ? store.AdminDeleteRide(static_cast<uint32_t>(id), &detail)
                                    : store.AdminRestoreRide(static_cast<uint32_t>(id), &detail);
+    } else if (action == "clear-pin") {
+      uint64_t owner = 0;
+      if (!ParseHexU64(QueryParam(query, "owner"), &owner)) {
+        plain(400, "bad pin owner\n");
+        return;
+      }
+      ok = store.AdminClearPin(owner, &detail);
     } else if (action == "delete-row" || action == "restore-row") {
       uint64_t view = 0, owner = 0;
       if (!ParseU64(QueryParam(query, "view").c_str(), &view) || view == 0 ||
@@ -286,6 +327,7 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
     resp.body.assign(json.begin(), json.end());
     return;
   }
+  const std::string peer = larecomp::online::PeerAddressKey(req.peer);
   if (path == lb::kHttpPath) {
     if (req.method == "GET") {
       const std::string text = "Leaderboards: " + boards.Summary() + "\n";
@@ -298,7 +340,7 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
       return;
     }
     std::string line;
-    resp.body = boards.HandleWire(req.body, &line);
+    resp.body = boards.HandleWire(req.body, &line, peer);
     Log(larecomp::online::LogAddress(req.peer, log_full_addresses) + "  lb " + line);
     return;
   }
@@ -317,10 +359,6 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
     return;
   }
   std::string line;
-  const std::string peer = [&]() {
-    const size_t colon = req.peer.rfind(':');
-    return colon == std::string::npos ? req.peer : req.peer.substr(0, colon);
-  }();
   resp.body = store.HandleWire(req.body, &line, peer);
   Log(larecomp::online::LogAddress(req.peer, log_full_addresses) + "  " + line);
 }
@@ -336,6 +374,7 @@ int main(int argc, char** argv) {
   rmr::Store::Limits rmr_limits;
   lb::Store::Limits lb_limits;
   std::filesystem::path data = ExeDir(argv[0]) / "rmr_data";
+  std::filesystem::path admin_key_path;
 
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
@@ -403,6 +442,13 @@ int main(int argc, char** argv) {
         return 2;
       }
       rmr_limits.writes_per_address_day = static_cast<uint32_t>(n);
+    } else if (const char* v = flag_value("--ratings-per-address-per-day")) {
+      uint64_t n = 0;
+      if (!ParseU64(v, &n) || n > 1000000) {
+        std::fprintf(stderr, "invalid --ratings-per-address-per-day\n");
+        return 2;
+      }
+      rmr_limits.ratings_per_address_day = static_cast<uint32_t>(n);
     } else if (const char* v = flag_value("--quota-alert-percent")) {
       uint64_t n = 0;
       if (!ParseU64(v, &n) || n < 1 || n > 100) {
@@ -426,11 +472,26 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "invalid --max-lb-bytes\n");
         return 2;
       }
+    } else if (const char* v = flag_value("--new-lb-rows-per-address-per-day")) {
+      uint64_t n = 0;
+      if (!ParseU64(v, &n) || n > 1000000) {
+        std::fprintf(stderr, "invalid --new-lb-rows-per-address-per-day\n");
+        return 2;
+      }
+      lb_limits.new_rows_per_address_day = static_cast<uint32_t>(n);
+    } else if (const char* v = flag_value("--admin-key-file")) {
+      if (!v || !*v) {
+        std::fprintf(stderr, "invalid --admin-key-file\n");
+        return 2;
+      }
+      admin_key_path = v;
     } else if (arg == "--help" || arg == "-h") {
       std::printf("usage: %s [--port %u] [--bind <ip>] [--data-dir <dir>] [--http-per-ip 4] [--http-body-budget 67108864]\n"
                   "  [--max-rides 10000] [--max-ride-bytes 2147483648]\n"
                   "  [--new-rides-per-address-per-day 20] [--writes-per-address-per-day 50]\n"
+                  "  [--ratings-per-address-per-day 500]\n"
                   "  [--quota-alert-percent 85] [--max-lb-views 1024] [--max-lb-rows 200000] [--max-lb-bytes 67108864]\n"
+                  "  [--new-lb-rows-per-address-per-day 500] [--admin-key-file <path>]\n"
                   "  [--log-full-addresses]\n", argv[0], rmr::kDefaultPort);
       std::printf("--data <dir> is accepted as an alias of --data-dir.\n");
       std::printf("Client addresses are masked by default; --log-full-addresses enables full logging.\n");
@@ -469,10 +530,11 @@ int main(int argc, char** argv) {
                std::string* log) {
         return store.VerifyOwnerToken(owner, token, legacy_row, log);
       });
+  if (admin_key_path.empty()) admin_key_path = data / "rmr_admin.key";
   std::string admin_key;
-  if (!larecomp::online::LoadOrCreateAdminKey(data / "rmr_admin.key", admin_key)) {
+  if (!larecomp::online::LoadOrCreateAdminKey(admin_key_path, admin_key)) {
     std::fprintf(stderr, "cannot securely load or create the admin key in %s\n",
-                 data.string().c_str());
+                 admin_key_path.string().c_str());
     return 1;
   }
   const int64_t started = static_cast<int64_t>(std::time(nullptr));

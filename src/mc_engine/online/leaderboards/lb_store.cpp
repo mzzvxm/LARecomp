@@ -113,6 +113,9 @@ constexpr const char* kLbSqliteSchema =
     "CREATE TABLE IF NOT EXISTS deleted_view_cells ("
     " view_id INTEGER NOT NULL, owner BLOB NOT NULL, attr INTEGER NOT NULL,"
     " type INTEGER NOT NULL, bits INTEGER NOT NULL, PRIMARY KEY(view_id, owner, attr));"
+    "CREATE TABLE IF NOT EXISTS address_daily ("
+    " address TEXT NOT NULL, day INTEGER NOT NULL, new_rows INTEGER NOT NULL,"
+    " PRIMARY KEY(address, day));"
     "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', 1);";
 
 constexpr const char* kLbDeletedSchema =
@@ -121,7 +124,10 @@ constexpr const char* kLbDeletedSchema =
     " updated INTEGER NOT NULL, reached INTEGER NOT NULL, PRIMARY KEY(view_id, owner));"
     "CREATE TABLE IF NOT EXISTS deleted_view_cells ("
     " view_id INTEGER NOT NULL, owner BLOB NOT NULL, attr INTEGER NOT NULL,"
-    " type INTEGER NOT NULL, bits INTEGER NOT NULL, PRIMARY KEY(view_id, owner, attr));";
+    " type INTEGER NOT NULL, bits INTEGER NOT NULL, PRIMARY KEY(view_id, owner, attr));"
+    "CREATE TABLE IF NOT EXISTS address_daily ("
+    " address TEXT NOT NULL, day INTEGER NOT NULL, new_rows INTEGER NOT NULL,"
+    " PRIMARY KEY(address, day));";
 #endif
 
 }  // namespace
@@ -158,7 +164,7 @@ uint64_t Store::RowBytes(const Entry& e) const {
   return 24 + e.gamertag.size() + e.cells.size() * 11;
 }
 
-uint64_t Store::TotalBytesLocked() const {
+uint64_t Store::FullBytesLocked() const {
   uint64_t total = 0;
   for (const auto& [view_id, view] : views_) {
     (void)view_id;
@@ -168,6 +174,51 @@ uint64_t Store::TotalBytesLocked() const {
     }
   }
   return total;
+}
+
+uint64_t Store::TotalBytesLocked() const { return total_bytes_; }
+
+void Store::PruneAddressDailyLocked(int64_t day) {
+#ifdef LARECOMP_RMR_SQLITE
+  if (!db_ || last_prune_day_ == day) return;
+  larecomp::online::SqliteStatement s;
+  std::string detail;
+  if (db_->Prepare(s, "DELETE FROM address_daily WHERE day < ?;", &detail) &&
+      s.BindInt(1, day - 7) && s.StepDone(&detail)) {
+    last_prune_day_ = day;
+  }
+#else
+  (void)day;
+#endif
+}
+
+Response Store::AddressLimitRefusalLocked(const std::string& address, int64_t day,
+                                          std::string& log) {
+  Response resp;
+  if (address.empty()) return resp;
+#ifdef LARECOMP_RMR_SQLITE
+  if (!db_) return resp;
+  PruneAddressDailyLocked(day);
+  if (limits_.new_rows_per_address_day) {
+    larecomp::online::SqliteStatement s;
+    std::string detail;
+    bool found = false;
+    int64_t rows = 0;
+    if (db_->Prepare(s,
+        "SELECT new_rows FROM address_daily WHERE address = ? AND day = ?;", &detail) &&
+        s.BindText(1, address) && s.BindInt(2, day) && s.Step(&found, &detail) && found) {
+      rows = s.ColumnInt(0);
+    }
+    if (rows + 1 > limits_.new_rows_per_address_day) {
+      resp.err = kNotAllowed;
+      log += " daily new-row limit for address (refused)";
+      return resp;
+    }
+  }
+#else
+  (void)day;
+#endif
+  return resp;
 }
 
 Store::Usage Store::usage() {
@@ -228,10 +279,12 @@ bool Store::Open(std::string* error) {
     return false;
   }
 #ifdef LARECOMP_RMR_SQLITE
-  return OpenSqlite(error);
+  if (!OpenSqlite(error)) return false;
 #else
-  return Load(error);
+  if (!Load(error)) return false;
 #endif
+  total_bytes_ = FullBytesLocked();
+  return true;
 }
 
 std::vector<uint64_t> Store::Ranked(const View& view) const {
@@ -270,7 +323,8 @@ Row Store::MakeRow(uint64_t owner, const Entry& e, uint32_t rank) const {
   return r;
 }
 
-Response Store::Write(const Request& req, uint64_t owner, std::string& log) {
+Response Store::Write(const Request& req, uint64_t owner, std::string& log,
+                      const std::string& address) {
   Response resp;
   if (req.view == 0 || req.view > kMaxViewId || req.columns.empty()) {
     resp.err = kInvalidArgs;
@@ -292,14 +346,19 @@ Response Store::Write(const Request& req, uint64_t owner, std::string& log) {
     log += " rejected (too many columns)";
     return resp;
   }
+  const int64_t now = NowSec();
+  const int64_t day = now / 86400;
   const bool had_view = view != views_.end();
   const bool had_entry = had_view && view->second.count(owner);
+  if (!had_entry) {
+    resp = AddressLimitRefusalLocked(address, day, log);
+    if (resp.err != kOk) return resp;
+  }
   Entry old;
   if (had_entry) old = view->second.at(owner);
   Entry e = old;
   const std::string tag = rmr::SanitizeGamertag(req.gamertag);
   if (!tag.empty()) e.gamertag = tag;
-  const int64_t now = NowSec();
   bool rating_moved = false;
   for (const Value& v : req.columns) {
     if (ServiceColumn(v.attr)) continue;
@@ -321,7 +380,9 @@ Response Store::Write(const Request& req, uint64_t owner, std::string& log) {
     (void)view_id;
     rows += view_rows.size();
   }
-  const uint64_t bytes = TotalBytesLocked();
+  const uint64_t old_bytes = had_entry ? RowBytes(old) : 0;
+  const uint64_t new_row_bytes = RowBytes(e);
+  const uint64_t new_bytes = TotalBytesLocked() - old_bytes + new_row_bytes;
   if (!had_view && limits_.max_views && views_.size() + 1 > limits_.max_views) {
     resp.err = kNotAllowed;
     log += " rejected (view quota)";
@@ -332,21 +393,16 @@ Response Store::Write(const Request& req, uint64_t owner, std::string& log) {
     log += " rejected (row quota)";
     return resp;
   }
-  const uint64_t new_bytes = bytes - (had_entry ? RowBytes(old) : 0) + RowBytes(e);
-  if (limits_.max_bytes && new_bytes > limits_.max_bytes) {
+  if (limits_.max_bytes && new_row_bytes > old_bytes && new_bytes > limits_.max_bytes) {
     resp.err = kNotAllowed;
     log += " rejected (byte quota)";
-    return resp;
-  }
-  if (owner_token_check_ && !owner_token_check_(owner, req.token, had_entry, &log)) {
-    resp.err = kNotAllowed;
     return resp;
   }
   views_[req.view][owner] = e;
   bool saved = false;
   save_error_.clear();
 #ifdef LARECOMP_RMR_SQLITE
-  saved = SaveWriteSqlite(req.view, owner, e, &save_error_);
+  saved = SaveWriteSqlite(req.view, owner, e, address, day, !had_entry, &save_error_);
 #else
   saved = Save();
   if (!saved) save_error_ = "cannot write leaderboards.db";
@@ -362,20 +418,38 @@ Response Store::Write(const Request& req, uint64_t owner, std::string& log) {
     if (!save_error_.empty()) log += ": " + save_error_;
     log += ")";
   } else {
+    total_bytes_ = new_bytes;
     CheckQuotaAlertLocked(&log);
   }
   return resp;
 }
 
-Response Store::Handle(const Request& req, std::string* log_line) {
-  std::lock_guard<std::mutex> lock(mutex_);
+Response Store::Handle(const Request& req, std::string* log_line,
+                       const std::string& address) {
   const uint64_t requester = rmr::OwnerKeyFromToken(req.token);
   std::string log = std::string(OpName(req.op)) + " view " + std::to_string(req.view) + " by " +
                     Hex64(requester);
   Response resp;
-
   if (req.op == Op::kWrite) {
-    resp = Write(req, requester, log);
+    OwnerTokenCheck check;
+    bool had_entry = false;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      auto vit = views_.find(req.view);
+      had_entry = vit != views_.end() && vit->second.count(requester);
+      check = owner_token_check_;
+    }
+    // Runs before the leaderboard mutex is taken: the callback may take the
+    // ride store's mutex, which in turn may take the leaderboard mutex.
+    if (check && !check(requester, req.token, had_entry, &log)) {
+      resp.err = kNotAllowed;
+      if (log_line) *log_line = std::move(log);
+      return resp;
+    }
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (req.op == Op::kWrite) {
+    resp = Write(req, requester, log, address);
   } else {
     auto vit = views_.find(req.view);
     const std::vector<uint64_t> order =
@@ -420,7 +494,8 @@ Response Store::Handle(const Request& req, std::string* log_line) {
   return resp;
 }
 
-std::vector<uint8_t> Store::HandleWire(const std::vector<uint8_t>& body, std::string* log_line) {
+std::vector<uint8_t> Store::HandleWire(const std::vector<uint8_t>& body, std::string* log_line,
+                                       const std::string& address) {
   Request req;
   if (!DecodeRequest(body, req)) {
     if (log_line) *log_line = "undecodable request (" + std::to_string(body.size()) + " bytes)";
@@ -428,7 +503,7 @@ std::vector<uint8_t> Store::HandleWire(const std::vector<uint8_t>& body, std::st
     resp.err = kInvalidArgs;
     return EncodeResponse(resp);
   }
-  return EncodeResponse(Handle(req, log_line));
+  return EncodeResponse(Handle(req, log_line, address));
 }
 
 std::string Store::Summary() {
@@ -462,8 +537,10 @@ size_t Store::DropWrittenBefore(uint32_t view, int64_t before) {
   if (vit == views_.end()) return 0;
   View old = vit->second;
   size_t dropped = 0;
+  uint64_t removed_bytes = 0;
   for (auto it = vit->second.begin(); it != vit->second.end();) {
     if (it->second.updated < before) {
+      removed_bytes += RowBytes(it->second);
       it = vit->second.erase(it);
       ++dropped;
     } else {
@@ -486,6 +563,8 @@ size_t Store::DropWrittenBefore(uint32_t view, int64_t before) {
                  sqlite_error.empty() ? "" : (": " + sqlite_error).c_str());
     return 0;
   }
+  total_bytes_ = total_bytes_ >= removed_bytes ? total_bytes_ - removed_bytes
+                                               : FullBytesLocked();
   return dropped;
 }
 
@@ -497,6 +576,7 @@ bool Store::AdminDeleteRow(uint32_t view, uint64_t owner, std::string* log) {
     if (log) *log = "leaderboard row not found";
     return false;
   }
+  const uint64_t removed_bytes = RowBytes(vit->second.at(owner));
   std::string error;
   if (!DeleteRowSqlite(view, owner, &error)) {
     if (log) *log = error;
@@ -504,6 +584,8 @@ bool Store::AdminDeleteRow(uint32_t view, uint64_t owner, std::string* log) {
   }
   vit->second.erase(owner);
   if (vit->second.empty()) views_.erase(vit);
+  total_bytes_ = total_bytes_ >= removed_bytes ? total_bytes_ - removed_bytes
+                                               : FullBytesLocked();
   std::string extra;
   CheckQuotaAlertLocked(&extra);
   if (log) *log = "deleted leaderboard row " + Hex64(owner) + " from view " +
@@ -536,6 +618,7 @@ bool Store::AdminRestoreRow(uint32_t view, uint64_t owner, std::string* log) {
     (void)view_id;
     rows += view_rows.size();
   }
+  const uint64_t row_bytes = RowBytes(e);
   const uint64_t bytes = TotalBytesLocked();
   if (vit == views_.end() && limits_.max_views && views_.size() + 1 > limits_.max_views) {
     if (log) *log = "restore refused by leaderboard view quota";
@@ -545,7 +628,7 @@ bool Store::AdminRestoreRow(uint32_t view, uint64_t owner, std::string* log) {
     if (log) *log = "restore refused by leaderboard row quota";
     return false;
   }
-  if (limits_.max_bytes && bytes + RowBytes(e) > limits_.max_bytes) {
+  if (limits_.max_bytes && bytes + row_bytes > limits_.max_bytes) {
     if (log) *log = "restore refused by leaderboard byte quota";
     return false;
   }
@@ -554,6 +637,7 @@ bool Store::AdminRestoreRow(uint32_t view, uint64_t owner, std::string* log) {
     return false;
   }
   views_[view][owner] = std::move(e);
+  total_bytes_ += row_bytes;
   std::string extra;
   CheckQuotaAlertLocked(&extra);
   if (log) *log = "restored leaderboard row " + Hex64(owner) + " in view " +
@@ -1055,6 +1139,8 @@ bool Store::OpenSqlite(std::string* error) {
     db_ = nullptr;
     return false;
   }
+  last_prune_day_ = -1;
+  PruneAddressDailyLocked(NowSec() / 86400);
   return true;
 }
 
@@ -1065,7 +1151,9 @@ bool Store::LoadSqlite(std::string* error) {
   return true;
 }
 
-bool Store::SaveWriteSqlite(uint32_t view, uint64_t owner, const Entry& e, std::string* error) {
+bool Store::SaveWriteSqlite(uint32_t view, uint64_t owner, const Entry& e,
+                            const std::string& address, int64_t day, bool new_row,
+                            std::string* error) {
   if (!db_) {
     if (error) *error = "database is not open";
     return false;
@@ -1108,6 +1196,17 @@ bool Store::SaveWriteSqlite(uint32_t view, uint64_t owner, const Entry& e, std::
     cell.Reset();
     if (!cell.BindInt(1, view) || !cell.BindU64(2, owner) || !cell.BindInt(3, attr) ||
         !cell.BindInt(4, c.type) || !cell.BindInt(5, c.bits) || !cell.StepDone(&detail)) {
+      ok = false;
+    }
+  }
+  if (ok && new_row && !address.empty()) {
+    larecomp::online::SqliteStatement counter;
+    if (!db_->Prepare(counter,
+        "INSERT INTO address_daily(address, day, new_rows) VALUES (?, ?, 1)"
+        " ON CONFLICT(address, day) DO UPDATE SET new_rows = new_rows + 1;",
+        &detail) ||
+        !counter.BindText(1, address) || !counter.BindInt(2, day) ||
+        !counter.StepDone(&detail)) {
       ok = false;
     }
   }
@@ -1184,8 +1283,17 @@ bool Store::DeleteRowSqlite(uint32_t view, uint64_t owner, std::string* error) {
     s.Reset();
     return s.BindInt(1, view) && s.BindU64(2, owner) && s.StepDone(&detail);
   };
-  larecomp::online::SqliteStatement copy_row, copy_cells, del_cells, del_row;
-  bool ok = db_->Prepare(copy_row,
+  larecomp::online::SqliteStatement clear_cells, clear_row, copy_row, copy_cells, del_cells,
+      del_row;
+  bool ok = db_->Prepare(clear_cells,
+      "DELETE FROM deleted_view_cells WHERE view_id = ? AND owner = ?;", &detail) &&
+      exec(clear_cells);
+  if (ok && !(db_->Prepare(clear_row,
+      "DELETE FROM deleted_view_rows WHERE view_id = ? AND owner = ?;", &detail) &&
+      exec(clear_row))) {
+    ok = false;
+  }
+  if (ok) ok = db_->Prepare(copy_row,
       "INSERT INTO deleted_view_rows(view_id, owner, gamertag, updated, reached)"
       " SELECT view_id, owner, gamertag, updated, reached FROM view_rows"
       " WHERE view_id = ? AND owner = ?;", &detail) &&
