@@ -2269,12 +2269,12 @@ mcla_menu::MenuRowsLatch<ItemDef> g_vinyl_layer_rows;
 
 const ItemDef* VinylLayerRows(int& count) {
     if (g_vinyl_layer_rows.Captured()) return g_vinyl_layer_rows.Rows(count);
-    count = larecomp::settings::extra_vinyl_layers.Get() ? 1 : 0;
+    count = mcla::ui::VinylLayerRowCount();
     return kVinylLayerRows;
 }
 
 bool VinylLayerRelayout(bool apply) {
-    const int count = larecomp::settings::extra_vinyl_layers.Get() ? 1 : 0;
+    const int count = mcla::ui::VinylLayerRowCount();
     return g_vinyl_layer_rows.Relayout(kVinylLayerRows, count, false, apply);
 }
 
