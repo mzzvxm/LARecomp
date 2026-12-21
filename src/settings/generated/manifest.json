@@ -5705,7 +5705,7 @@
   "type": "f64",
   "default": "0.7",
   "category": "MCLA/Camera",
-  "help": "\"How much tilt the mouse may accumulate, in radians. This caps our own \"\n    \"angle; the boom path uses the pad's lift and its own lookaround limits.\"",
+  "help": "\"How much tilt the mouse may accumulate, in radians. This caps our own \"\n    \"angle; on the boom path a smaller cap scales the injected right-stick deflection against the game's full lift.\"",
   "traits": [
    "rex::Range{0.05, 1.5}",
    "rex::kDebugOnly"
@@ -5821,7 +5821,7 @@
   "type": "f64",
   "default": "4.0",
   "category": "MCLA/Camera",
-  "help": "\"How quickly the view eases back once the delay is up, as a fraction of \"\n    \"the remaining angle per second. The game's own equivalent is \"\n    \"LookaroundDecayRate.\"",
+  "help": "\"How quickly the matrix-fallback view eases back once the delay is up, as a \"\n    \"fraction of the remaining angle per second. On the driving boom the game's own LookaroundDecayRate returns the view \"\n    \"like the pad, so this rate only applies when the boom path is off.\"",
   "traits": [
    "rex::Range{0.1, 40.0}"
   ],
@@ -5929,7 +5929,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/Camera",
-  "help": "\"Also pin the LookaroundLimit* tune fields, the first approach. It did not \"\n    \"hold on its own and is kept only so the two can be tried together.\"",
+  "help": "\"Also pin the LookaroundLimit* tune fields on the matrix-fallback path, the \"\n    \"first approach. It is skipped on the driving boom path so the game's own recentre keeps working.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -5940,7 +5940,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/Camera",
-  "help": "\"Log the lookaround tune fields as they are found and the angles being \"\n    \"written, once a second.\"",
+  "help": "\"Log the lookaround tune fields as they are found, each boom's \"\n    \"lookaround fields on every camera update (one line per boom), and the angles being written once a second.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
