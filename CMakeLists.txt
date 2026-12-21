@@ -598,6 +598,10 @@ add_executable(larecomp_vinyl_prefetch_gate_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/vinyl_prefetch_gate_test.cpp src/mc_engine/hooks/vinyl_prefetch_policy.cpp)
 target_include_directories(larecomp_vinyl_prefetch_gate_test PRIVATE src/mc_engine/hooks)
 target_compile_features(larecomp_vinyl_prefetch_gate_test PRIVATE cxx_std_20)
+add_executable(larecomp_vinyl_finalize_guard_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/vinyl_finalize_guard_test.cpp)
+target_include_directories(larecomp_vinyl_finalize_guard_test PRIVATE src/mc_engine/hooks)
+target_compile_features(larecomp_vinyl_finalize_guard_test PRIVATE cxx_std_20)
 if(APPLE)
     add_executable(larecomp_mac_crash_report_test EXCLUDE_FROM_ALL src/crash_report_macos_test.cpp)
     target_include_directories(larecomp_mac_crash_report_test PRIVATE src)

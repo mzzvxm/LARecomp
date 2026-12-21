@@ -61,6 +61,11 @@ class GarageSettings final : public rex::SettingOwner {
     "so the delivery job can be started from a late-career save. This changes the save. Off: nothing is done. Live.",
     rex::kDebugOnly);
 
+  REX_SETTING(bool, vinyl_finalize_guard, true, "Fix: when the vinyl finalize wait sees the engine update counter below the value stamped "
+    "for its wait because the game's clock was reset, move the wait target to the current tick so the game's own six-tick wait starts "
+    "again from the reset. Off: the game's own wait only. Leave ON.",
+    rex::kDebugOnly);
+
 };
 
 inline larecomp::StaticImmortal<GarageSettings> g_garage_storage;
@@ -75,5 +80,6 @@ constinit inline auto& vinyl_layers_per_frame = g_garage.vinyl_layers_per_frame;
 constinit inline auto& vinyl_shape_prefetch = g_garage.vinyl_shape_prefetch;
 constinit inline auto& vinyl_trace = g_garage.vinyl_trace;
 constinit inline auto& vinyl_delivery_probe = g_garage.vinyl_delivery_probe;
+constinit inline auto& vinyl_finalize_guard = g_garage.vinyl_finalize_guard;
 
 }  // namespace larecomp::settings

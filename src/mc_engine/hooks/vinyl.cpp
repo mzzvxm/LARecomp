@@ -30,6 +30,7 @@
 #include "vehicle_rename_ui.h"
 #include "../online/online_common.h"  // shared guest-memory helpers (IsGuestPtr, ...)
 #include "larecomp_guest.h"
+#include "vinyl_finalize_guard.h"
 #include "vinyl_trace.h"
 #include <rex/xenos/fetch.h>
 #include <rex/xenos/texture.h>
@@ -119,6 +120,7 @@ void ApplyVinylLayerCaps() {
 // The vinyl work area, cached by Hook_CacheVinylPaint at the regen entry
 // (sub_8236D850).
 static std::atomic<uint32_t> g_vinyl_wa{0};
+REX_EXTERN(__imp__rex_sub_822A3998);  // (players, index): the local player
 
 // Windowed GPU readback around vinyl (re)composites. MCLA builds the car's decal
 // texture on the CPU from a GPU composite; without readback the CPU reads stale
@@ -289,6 +291,26 @@ static void TraceWorkState(uint32_t wa, const char* why) {
 
 static void TickVinylTrace(uint32_t wa) {
     larecomp::vinyl_trace::g_guest_frame.fetch_add(1, std::memory_order_relaxed);
+    if (larecomp::vinyl_trace::Enabled()) {
+        static uint32_t last_tick = 0;
+        static bool have_tick = false;
+        const uint32_t tick = TraceU32(0x827D752Cu);
+        if (have_tick && tick < last_tick) {
+            const uint32_t loop = TraceU32(0x828CCFC4u);
+            const uint32_t pause = TraceU32(0x828CCEA0u);
+            const bool valid_loop = loop >= 0x10000u && loop < 0xFFFF0000u;
+            const bool valid_pause = pause >= 0x10000u && pause < 0xFFFF0000u;
+            LARECOMP_APP_INFO(
+                "[vinyl] f={} t={} clock-back from={} to={} loop76={:#04x} pause4={} pause10={}",
+                larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                larecomp::vinyl_trace::NowMs(), last_tick, tick,
+                valid_loop ? TraceU8(loop + 76) : 0,
+                valid_pause ? TraceU8(pause + 4) : 0,
+                valid_pause ? TraceU8(pause + 10) : 0);
+        }
+        last_tick = tick;
+        have_tick = true;
+    }
     if (!larecomp::vinyl_trace::Enabled() || !wa) return;
     static uint32_t slot_seen = 0;
     const uint32_t slot = TraceU32(wa + 8);
@@ -431,6 +453,7 @@ REX_EXTERN(__imp__rex_sub_8236DAE0);  // async job done
 REX_EXTERN(__imp__rex_sub_8236D158);  // livery texture slot allocate
 REX_EXTERN(__imp__rex_sub_8236D1B8);  // livery texture slot release
 REX_EXTERN(__imp__rex_sub_8236FCE8);  // partial-update frame driver
+REX_EXTERN(__imp__rex_sub_821BD8C0);  // clock reset: zeroes +44 and +48
 
 extern "C" REX_FUNC(rex_sub_8236D2A0) {
     const uint32_t wa = ctx.r3.u32;
@@ -459,29 +482,62 @@ extern "C" REX_FUNC(rex_sub_8236D8A0) {
 
 extern "C" REX_FUNC(rex_sub_8236EF30) {
     const uint32_t wa = ctx.r3.u32;
-    if (larecomp::vinyl_trace::Enabled()) {
+    const bool trace = larecomp::vinyl_trace::Enabled();
+    if (trace) {
         TraceWorkState(wa, "regen-end");
     }
     __imp__rex_sub_8236EF30(ctx, base);
-    if (larecomp::vinyl_trace::Enabled()) {
-        LARECOMP_APP_INFO("[vinyl] f={} t={} regen-end-ret ret={} wa={:#010x} comp={} job={}",
-                          larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
-                          larecomp::vinyl_trace::NowMs(), ctx.r3.u32, wa, TraceU8(wa + 1696),
-                          int32_t(TraceU32(wa + 1700)));
-        static int timer_logs = 0;
+    const bool valid_wa = wa >= 0x10000u && wa < 0xFFFF0000u;
+    if (ctx.r3.u32 == 0 && valid_wa && larecomp::settings::vinyl_finalize_guard.Get()) {
+        const uint32_t tick = ReadGuestU32(base, 0x827D752Cu);
+        const uint32_t target = ReadGuestU32(base, wa + 1712);
+        const bool async_busy = base[wa + 1696] != 0;
+        const auto step = mc::vinyl_finalize::Step(tick, target, async_busy, true);
+        if (step.restamp) {
+            WriteGuestU32(base, wa + 1712, step.target);
+            if (trace) {
+                LARECOMP_APP_INFO(
+                    "[vinyl] f={} t={} finalize-restamp wa={:#010x} tick={} target={} -> {}",
+                    larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                    larecomp::vinyl_trace::NowMs(), wa, tick, target, step.target);
+            }
+        }
+    }
+    if (trace) {
         const uint32_t now_tick = TraceU32(0x827D752Cu);
         const uint32_t last_tick = TraceU32(wa + 1712);
-        const bool report = ctx.r3.u32 != 0 || timer_logs < 3 || (timer_logs % 150) == 0;
+        const int32_t diff = int32_t(now_tick) - int32_t(last_tick);
+        LARECOMP_APP_INFO(
+            "[vinyl] f={} t={} regen-end-ret ret={} wa={:#010x} comp={} job={} tick={} target={} diff={}",
+            larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+            larecomp::vinyl_trace::NowMs(), ctx.r3.u32, wa, TraceU8(wa + 1696),
+            int32_t(TraceU32(wa + 1700)), now_tick, last_tick, diff);
+        static int timer_logs = 0;
+        const bool report = ctx.r3.u32 != 0 || timer_logs < 3 || diff < 0 || diff > 7 ||
+                            (timer_logs % 150) == 0;
         if (report) {
             ++timer_logs;
             LARECOMP_APP_INFO(
                 "[vinyl] f={} t={} regen-timer wa={:#010x} tick={} target={} diff={} ret={}",
                 larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
-                larecomp::vinyl_trace::NowMs(), wa, now_tick, last_tick,
-                int32_t(now_tick) - int32_t(last_tick), ctx.r3.u32);
+                larecomp::vinyl_trace::NowMs(), wa, now_tick, last_tick, diff, ctx.r3.u32);
         } else {
             ++timer_logs;
         }
+    }
+}
+
+extern "C" REX_FUNC(rex_sub_821BD8C0) {
+    const uint32_t obj = ctx.r3.u32;
+    const uint32_t lr = ctx.lr;
+    const bool trace = larecomp::vinyl_trace::Enabled();
+    const uint32_t before = trace ? TraceU32(0x827D752Cu) : 0;
+    __imp__rex_sub_821BD8C0(ctx, base);
+    if (trace) {
+        LARECOMP_APP_INFO(
+            "[vinyl] f={} t={} clock-reset obj={:#010x} lr={:#010x} tick_before={} tick_after={}",
+            larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+            larecomp::vinyl_trace::NowMs(), obj, lr, before, TraceU32(0x827D752Cu));
     }
 }
 
@@ -698,7 +754,6 @@ REX_EXTERN(__imp__rex_sub_8268DA78);  // state: (name, create) data value {type,
 REX_EXTERN(__imp__rex_sub_8263B860);  // state: set the visible text from a string-table key
 REX_EXTERN(__imp__rex_sub_8269CA20);  // apply a save-slot vinyl block
 REX_EXTERN(__imp__rex_sub_8269C960);  // copy the current car's layers into a save-slot block
-REX_EXTERN(__imp__rex_sub_822A3998);  // (players, index): the local player
 
 namespace {
 
