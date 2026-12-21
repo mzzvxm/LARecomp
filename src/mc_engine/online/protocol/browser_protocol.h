@@ -40,6 +40,8 @@ enum Type : uint8_t {
     kRoomsQuery = 26,    // game -> relay
     kRooms = 27,         // relay -> game
     kTargetHint = 28,    // game -> relay, and the relay's ack
+    kOnlineVersionQuery = 33,  // game -> relay: accepted online version range
+    kOnlineVersion = 34,       // relay -> game: the same size as the query
     kAnnounce = 40,      // relay -> master
 };
 
@@ -150,6 +152,15 @@ struct TargetHintMsg {
     uint32_t host_vip;  // Room::host_vip; 0 = clear
 };
 
+// Accepted online version range. The query is padded to the answer's size
+// (same struct, no amplification); an old relay does not answer it.
+struct OnlineVersionMsg {
+    Header hdr;
+    uint32_t token;        // query: any token; answer: echoed
+    uint32_t min_version;  // answer: minimum accepted online version (0 = no minimum)
+    uint32_t max_version;  // answer: maximum accepted online version (0xFFFFFFFF = no maximum)
+};
+
 // A relay asking to be listed. The master never trusts the address in it: it
 // sends a details query there and lists the relay only if the answer's proof
 // matches this secret. Only a relay that announces itself can be listed: its
@@ -196,6 +207,7 @@ inline uint64_t ListingProof(const uint8_t (&secret)[16], uint32_t token) {
 }
 
 static_assert(sizeof(AnnounceMsg) == sizeof(DetailsMsg), "announce must not amplify");
+static_assert(sizeof(OnlineVersionMsg) == sizeof(Header) + 12, "version query and answer have one size");
 static_assert(sizeof(RoomsMsg) <= 1200, "a rooms page must fit one datagram");
 
 }  // namespace larecomp::browser
