@@ -1,5 +1,6 @@
 #include "relay_info.h"
 #include "socket_safety.h"
+#include "online_range_cache.h"
 
 #include <chrono>
 #include <cstdlib>
@@ -131,6 +132,13 @@ bool HeaderIs(const Header& h, uint8_t type) {
     return h.magic == kMagic && h.version == kVersion && h.type == type;
 }
 
+std::mutex g_range_cache_mutex;
+online_version::RangeCache g_range_cache;
+
+std::string RangeKey(const std::string& host, uint16_t port) {
+    return host + ":" + std::to_string(port);
+}
+
 }  // namespace
 
 Info Query(const std::string& host, uint16_t port, int timeout_ms) {
@@ -230,29 +238,26 @@ online_version::Range QueryRange(const std::string& host, uint16_t port, int tim
 }
 
 online_version::Range CachedQueryRange(const std::string& host, uint16_t port, int timeout_ms) {
-    static std::mutex mutex;
-    struct Entry {
-        online_version::Range range;
-        std::chrono::steady_clock::time_point at;
-    };
-    static std::map<std::string, Entry> cache;
-    const std::string key = host + ":" + std::to_string(port);
+    const std::string key = RangeKey(host, port);
     const auto now = std::chrono::steady_clock::now();
     {
-        std::lock_guard<std::mutex> lk(mutex);
-        auto it = cache.find(key);
-        if (it != cache.end()) {
-            const auto ttl = it->second.range.known ? std::chrono::seconds(3) : std::chrono::seconds(60);
-            if (now - it->second.at < ttl) return it->second.range;
-        }
+        std::lock_guard<std::mutex> lk(g_range_cache_mutex);
+        if (const auto hit = g_range_cache.Lookup(key, now)) return *hit;
     }
     const online_version::Range range = QueryRange(host, port, timeout_ms);
     {
-        std::lock_guard<std::mutex> lk(mutex);
-        if (cache.size() > 512) cache.clear();
-        cache[key] = {range, now};
+        std::lock_guard<std::mutex> lk(g_range_cache_mutex);
+        g_range_cache.Store(key, range, now);
     }
     return range;
+}
+
+online_version::Range CachedRange(const std::string& host, uint16_t port) {
+    const std::string key = RangeKey(host, port);
+    const auto now = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lk(g_range_cache_mutex);
+    if (const auto hit = g_range_cache.Lookup(key, now)) return *hit;
+    return online_version::Range{};
 }
 
 }  // namespace larecomp::relay_info
