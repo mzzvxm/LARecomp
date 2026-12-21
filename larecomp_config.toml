@@ -29107,3 +29107,10 @@ after_instruction = true
 address = 0x8252C2A0
 name = "Hook_RankedArbitrationRegister"
 registers = ["r28"]
+
+# A car in the ocean (src/mc_engine/hooks/water_grid.cpp): in sub_82562788 (rage::vehFluid buoyancy),
+# after its in-the-water check and before the loop over the 64 sample points.
+[[midasm_hook]]
+address = 0x82562854
+name = "Hook_WaterGridRepair"
+registers = ["r30"]
