@@ -267,6 +267,33 @@ int main(int argc, char** argv) {
     awards.NoteServed(d);
     return 0;
   }
+  if (argc == 4 && std::string(argv[1]) == "--settlement-child") {
+    const fs::path dir = argv[2];
+    lb::Store boards(dir / "child_boards");
+    std::string error;
+    if (!boards.Open(&error)) return 2;
+    lb::Request write;
+    write.op = lb::Op::kWrite;
+    write.view = tournament::StatsViewForSlot(13);
+    write.token[0] = 1;
+    write.gamertag = "Winner";
+    write.columns = {{lb::kAttrRating, lb::kTypeInt64, lb::kAggLast, 100}};
+    if (boards.Handle(write).err != lb::kOk) return 3;
+    tournament::Awards awards(dir);
+    if (!awards.Open(&error)) return 4;
+    awards.Attach(&boards);
+    const int64_t now = static_cast<int64_t>(std::time(nullptr));
+    tournament::Definition d;
+    d.week = 701; d.table_id = 13; d.starts = now - 3600; d.ends = now + 3600;
+    d.prize_first = tournament::kRewardAudiR8;
+    d.prize_podium = tournament::kRewardTisRims;
+    d.podium = 1;
+    awards.NoteServed(d);
+    larecomp::online::SqliteTestSmallCache() = true;
+    tournament::TestPauseTournamentWrite() = argv[3];
+    awards.RewardsFor(rmr::OwnerKeyFromToken(write.token), d.ends + 1, nullptr);
+    return 0;
+  }
   const fs::path root = fs::temp_directory_path() /
       ("larecomp_storage_test_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
   std::error_code ec;
@@ -424,7 +451,18 @@ int main(int argc, char** argv) {
       held.Finalize();
       reader.Rollback();
     }
+    {
+      rmr::Request tour_req;
+      tour_req.op = rmr::Op::kTournament;
+      store.Handle(tour_req);
+      const fs::path tour_wal = fresh / "tournament.sqlite3-wal";
+      Check(fs::exists(tour_wal) && fs::file_size(tour_wal) > 0,
+            "tournament write leaves WAL frames before Store::SaveNow");
+    }
     Check(store.SaveNow(), "shutdown SaveNow succeeds");
+    Check(!fs::exists(fresh / "tournament.sqlite3-wal") ||
+              fs::file_size(fresh / "tournament.sqlite3-wal") == 0,
+          "Store::SaveNow flushes the tournament SQLite WAL");
   }
   {
     rmr::Store reopened(fresh);
@@ -600,8 +638,20 @@ int main(int argc, char** argv) {
   {
     const fs::path dir = root / "primary_create_fail";
     fs::copy(FixtureDir() / "primary", dir, fs::copy_options::recursive, ec);
-    fs::copy_file(dir / "rmr.db", dir / "rmr.db.bak", ec);
+    {
+      rmr::Writer bw;
+      bw.U32(0x44524D52); bw.U32(1); bw.U32(2); bw.U32(2); bw.U32(1);
+      rmr::Record old;
+      old.id = rmr::kIdTag | 1; old.owner = 999; old.gamertag = "OldBackup";
+      old.created = 1; old.updated = 2;
+      rmr::WriteRecord(bw, old);
+      bw.U32(0);
+      std::ofstream backup_out(dir / "rmr.db.bak", std::ios::binary);
+      backup_out.write(reinterpret_cast<const char*>(bw.buffer().data()),
+                       static_cast<std::streamsize>(bw.buffer().size()));
+    }
     const std::string primary_before = FileBytes(dir / "rmr.db");
+    const std::string backup_before = FileBytes(dir / "rmr.db.bak");
     larecomp::online::SqliteTestFailNextWrite();
     rmr::Store store(dir);
     Check(!store.Open(&error) && error.find("injected write failure") != std::string::npos,
@@ -609,12 +659,25 @@ int main(int argc, char** argv) {
     Check(!fs::exists(dir / "rmr.sqlite3") &&
               !fs::exists(dir / "rmr.sqlite3.tmp") &&
               FileBytes(dir / "rmr.db") == primary_before &&
-              FileBytes(dir / "rmr.db.bak") == primary_before,
+              FileBytes(dir / "rmr.db.bak") == backup_before,
           "failed RMR import creation leaves no SQLite file and primary intact");
     larecomp::online::SqliteTestClearWriteFailure();
     rmr::Store retry(dir);
-    Check(retry.Open(&error) && retry.record_count() == 2,
-          "RMR imports the primary on a later clean start");
+    Check(retry.Open(&error) && retry.record_count() == 2 &&
+              Scalar(dir, "SELECT COUNT(*) FROM records;") == 2,
+          "RMR imports the newer primary, not the smaller older .bak");
+  }
+  {
+    const fs::path dir = root / "primary_read_error";
+    fs::copy(FixtureDir() / "primary", dir, fs::copy_options::recursive, ec);
+    fs::copy_file(dir / "rmr.db", dir / "rmr.db.bak", ec);
+    rmr::TestUnreadableLegacyFile() = (dir / "rmr.db").string();
+    rmr::Store store(dir);
+    const bool refused = !store.Open(&error);
+    rmr::TestUnreadableLegacyFile().clear();
+    Check(refused && error.find("cannot read") != std::string::npos &&
+              !fs::exists(dir / "rmr.sqlite3"),
+          "read error on a present rmr.db refuses start instead of using .bak");
   }
   {
     const fs::path only_backup = root / "failed_backup_only";
@@ -1151,14 +1214,15 @@ int main(int argc, char** argv) {
       Check(rows5.rows.size() == 4 && rows5.rows[0].rating == 400 &&
                 rows5.rows[0].gamertag == "Rider4" && rows5.rows[3].rating == 100,
             "leaderboard import preserves every row and column");
-      Check(rows5.rows[0].columns.size() == 3 && time5 && time5->type == lb::kTypeInt64 &&
-                time5->bits == -1400 && extra5 && extra5->type == lb::kTypeInt32 &&
-                extra5->bits == 504,
+      Check(rows5.rows.size() == 4 && rows5.rows[0].columns.size() == 3 && time5 &&
+                time5->type == lb::kTypeInt64 && time5->bits == -1400 && extra5 &&
+                extra5->type == lb::kTypeInt32 && extra5->bits == 504,
             "leaderboard fixture import preserves multi-cell rows and negative bits");
       Check(rows12.rows.size() == 1 && rows12.rows[0].rating == 15,
             "leaderboard import preserves aggregated columns");
-      Check(rows12.rows[0].columns.size() == 3 && time12 && time12->bits == -50 &&
-                extra12 && extra12->type == lb::kTypeInt32 && extra12->bits == 77,
+      Check(rows12.rows.size() == 1 && rows12.rows[0].columns.size() == 3 && time12 &&
+                time12->bits == -50 && extra12 && extra12->type == lb::kTypeInt32 &&
+                extra12->bits == 77,
             "leaderboard fixture import preserves aggregated multi-cell row");
     }
     {
@@ -1226,8 +1290,18 @@ int main(int argc, char** argv) {
   {
     const fs::path dir = root / "lb_primary_create_fail";
     fs::copy(LbFixtureDir() / "primary", dir, fs::copy_options::recursive, ec);
-    fs::copy_file(dir / "leaderboards.db", dir / "leaderboards.db.bak", ec);
+    {
+      rmr::Writer bw;
+      bw.U32(0x4244424C); bw.U32(1); bw.U32(1);
+      bw.U32(5); bw.U32(1);
+      bw.U64(1234); bw.Str("OldBackup"); bw.I64(1); bw.I64(1);
+      bw.U32(1); bw.U32(lb::kAttrRating); bw.U8(lb::kTypeInt64); bw.I64(1);
+      std::ofstream backup_out(dir / "leaderboards.db.bak", std::ios::binary);
+      backup_out.write(reinterpret_cast<const char*>(bw.buffer().data()),
+                       static_cast<std::streamsize>(bw.buffer().size()));
+    }
     const std::string primary_before = FileBytes(dir / "leaderboards.db");
+    const std::string backup_before = FileBytes(dir / "leaderboards.db.bak");
     larecomp::online::SqliteTestFailNextWrite();
     lb::Store store(dir);
     Check(!store.Open(&error) && error.find("injected write failure") != std::string::npos,
@@ -1235,14 +1309,31 @@ int main(int argc, char** argv) {
     Check(!fs::exists(dir / "leaderboards.sqlite3") &&
               !fs::exists(dir / "leaderboards.sqlite3.tmp") &&
               FileBytes(dir / "leaderboards.db") == primary_before &&
-              FileBytes(dir / "leaderboards.db.bak") == primary_before,
+              FileBytes(dir / "leaderboards.db.bak") == backup_before,
           "failed leaderboard import creation leaves no SQLite file and primary intact");
     larecomp::online::SqliteTestClearWriteFailure();
     lb::Store retry(dir);
     lb::Request read5;
     read5.op = lb::Op::kByRank; read5.view = 5; read5.count = 10;
-    Check(retry.Open(&error) && retry.Handle(read5).rows.size() == 4,
-          "leaderboard imports the primary on a later clean start");
+    lb::Request read12;
+    read12.op = lb::Op::kByRank; read12.view = 12; read12.count = 10;
+    Check(retry.Open(&error) && retry.Handle(read5).rows.size() == 4 &&
+              retry.Handle(read5).rows[0].rating == 400 &&
+              retry.Handle(read12).rows.size() == 1 &&
+              retry.Handle(read12).rows[0].rating == 15,
+          "leaderboard imports the newer primary, not the smaller older .bak");
+  }
+  {
+    const fs::path dir = root / "lb_primary_read_error";
+    fs::copy(LbFixtureDir() / "primary", dir, fs::copy_options::recursive, ec);
+    fs::copy_file(dir / "leaderboards.db", dir / "leaderboards.db.bak", ec);
+    lb::TestUnreadableLegacyFile() = (dir / "leaderboards.db").string();
+    lb::Store store(dir);
+    const bool refused = !store.Open(&error);
+    lb::TestUnreadableLegacyFile().clear();
+    Check(refused && error.find("cannot read") != std::string::npos &&
+              !fs::exists(dir / "leaderboards.sqlite3"),
+          "read error on a present leaderboards.db refuses start instead of using .bak");
   }
   {
     const fs::path dir = root / "lb_empty_view";
@@ -1436,6 +1527,10 @@ int main(int argc, char** argv) {
     Check(SqlPathScalar(dir / "tournament.sqlite3",
                         "SELECT COUNT(*) FROM weeks WHERE week = 701 AND settled = 0;") == 1,
           "failed tournament settlement leaves the week unsettled on disk");
+    larecomp::online::SqliteTestFailAfterWrites(2);
+    Check(awards.RewardsFor(owner1, d.ends, nullptr) == tournament::kRewardAudiR8,
+          "one-transaction settlement succeeds when only a second commit was set to fail");
+    larecomp::online::SqliteTestClearWriteFailure();
     Check(awards.RewardsFor(owner1, d.ends, nullptr) == tournament::kRewardAudiR8 &&
               awards.RewardsFor(owner2, d.ends, nullptr) == tournament::kRewardTisRims &&
               awards.RewardsFor(owner3, d.ends, nullptr) == tournament::kRewardTisRims,
@@ -1598,10 +1693,12 @@ int main(int argc, char** argv) {
   {
     const fs::path dir = root / "tour_primary_create_fail";
     fs::copy(TournamentFixtureDir() / "primary", dir, fs::copy_options::recursive, ec);
-    fs::copy_file(dir / "tournament_weeks.txt", dir / "tournament_weeks.txt.bak", ec);
-    fs::copy_file(dir / "tournament_awards.txt", dir / "tournament_awards.txt.bak", ec);
+    std::ofstream(dir / "tournament_weeks.txt.bak") << "690 14 0 1 1 2 2 2\n";
+    std::ofstream(dir / "tournament_awards.txt.bak") << "0000000000000001 1\n";
     const std::string weeks_before = FileBytes(dir / "tournament_weeks.txt");
     const std::string awards_before = FileBytes(dir / "tournament_awards.txt");
+    const std::string weeks_backup_before = FileBytes(dir / "tournament_weeks.txt.bak");
+    const std::string awards_backup_before = FileBytes(dir / "tournament_awards.txt.bak");
     larecomp::online::SqliteTestFailNextWrite();
     tournament::Awards awards(dir);
     Check(!awards.Open(&error) && error.find("injected write failure") != std::string::npos,
@@ -1609,14 +1706,32 @@ int main(int argc, char** argv) {
     Check(!fs::exists(dir / "tournament.sqlite3") &&
               !fs::exists(dir / "tournament.sqlite3.tmp") &&
               FileBytes(dir / "tournament_weeks.txt") == weeks_before &&
-              FileBytes(dir / "tournament_awards.txt") == awards_before,
+              FileBytes(dir / "tournament_awards.txt") == awards_before &&
+              FileBytes(dir / "tournament_weeks.txt.bak") == weeks_backup_before &&
+              FileBytes(dir / "tournament_awards.txt.bak") == awards_backup_before,
           "failed tournament import creation leaves no SQLite file and primary intact");
     larecomp::online::SqliteTestClearWriteFailure();
     tournament::Awards retry(dir);
     Check(retry.Open(&error) &&
               SqlPathScalar(dir / "tournament.sqlite3",
-                            "SELECT COUNT(*) FROM weeks WHERE week = 700;") == 1,
-          "tournament imports the primary on a later clean start");
+                            "SELECT COUNT(*) FROM weeks WHERE week = 700 AND settled = 1;") == 1 &&
+              SqlPathScalar(dir / "tournament.sqlite3",
+                            "SELECT COUNT(*) FROM weeks WHERE week = 690;") == 0 &&
+              SqlPathScalar(dir / "tournament.sqlite3",
+                            "SELECT COUNT(*) FROM awards;") == 3,
+          "tournament imports the newer primary, not the older .bak week");
+  }
+  {
+    const fs::path dir = root / "tour_primary_read_error";
+    fs::copy(TournamentFixtureDir() / "primary", dir, fs::copy_options::recursive, ec);
+    fs::copy_file(dir / "tournament_weeks.txt", dir / "tournament_weeks.txt.bak", ec);
+    tournament::TestUnreadableLegacyFile() = (dir / "tournament_weeks.txt").string();
+    tournament::Awards awards(dir);
+    const bool refused = !awards.Open(&error);
+    tournament::TestUnreadableLegacyFile().clear();
+    Check(refused && error.find("cannot read") != std::string::npos &&
+              !fs::exists(dir / "tournament.sqlite3"),
+          "read error on a present tournament file refuses start instead of using .bak");
   }
   {
     const fs::path dir = root / "tour_backup_only_failed";
@@ -1691,6 +1806,25 @@ int main(int argc, char** argv) {
                           "SELECT COUNT(*) FROM weeks WHERE week = 701;") == 1,
             "tournament later write succeeds after killed child");
     }
+  }
+  {
+    const fs::path dir = root / "settlement_child";
+    fs::create_directories(dir, ec);
+    const fs::path marker = root / "settlement_child.marker";
+    Check(SpawnKillAfterMarker(
+              argv[0], {"--settlement-child", dir.string(), marker.string()}, marker),
+          "settlement child wrote marker before commit and was killed");
+    {
+      SqliteDb db;
+      Check(db.Open(dir / "tournament.sqlite3", true, &error) &&
+                db.IntegrityCheck(&error),
+            "tournament database passes integrity check after killed settlement child");
+    }
+    Check(SqlPathScalar(dir / "tournament.sqlite3",
+                        "SELECT COUNT(*) FROM weeks WHERE week = 701 AND settled = 0;") == 1 &&
+              SqlPathScalar(dir / "tournament.sqlite3",
+                            "SELECT COUNT(*) FROM awards;") == 0,
+          "killed settlement child leaves the week unsettled and no award committed");
   }
   fs::remove_all(root, ec);
   std::printf("server store durability: %d failure(s)\n", g_failures);
