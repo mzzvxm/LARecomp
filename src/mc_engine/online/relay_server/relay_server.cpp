@@ -2117,6 +2117,7 @@ bool SendWithShutdown(socket_t s, const char* data, size_t size, http::Deadline 
       continue;
     }
     const int count = static_cast<int>(size > 65536 ? 65536 : size);
+    if (ShutdownRequested() || http::Clock::now() >= limit) return false;
     const int n = write(s, data, count, flags);
     if (n < 0 && http::WouldBlockError(http::LastSocketError())) {
       std::this_thread::sleep_until(retry_at);

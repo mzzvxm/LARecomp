@@ -105,8 +105,27 @@ int main() {
     auto stalled = [&](socket_t, const char*, int, int) { ++calls; return blocked(); };
     const auto start = http::Clock::now();
     check(!SendWithShutdown(INVALID_SOCKET, "x", 1, start + 2s, 80ms, ready, stalled) &&
-              calls > 1 && calls <= 17 && http::Clock::now() - start < 1s,
+              calls > 1 && calls <= 17 && http::Clock::now() - start >= 80ms &&
+              http::Clock::now() - start < 1s,
           "persistent would-block retries are bounded by the idle deadline without spinning");
+
+    int writes = 0;
+    auto record = [&](socket_t, const char*, int count, int) { ++writes; return count; };
+    auto stop = [](socket_t, bool, http::Deadline) {
+      g_shutting_down.store(true);
+      return 1;
+    };
+    const bool sent = SendWithShutdown(INVALID_SOCKET, "x", 1, http::Clock::now() + 2s, 1s, stop, record);
+    g_shutting_down.store(false);
+    check(!sent && writes == 0, "shutdown during a writable wait prevents the final write");
+    auto late = [](socket_t, bool, http::Deadline until) {
+      std::this_thread::sleep_until(until);
+      return 1;
+    };
+    check(!SendWithShutdown(INVALID_SOCKET, "x", 1, http::Clock::now() + 20ms, 1s, late, record) &&
+              writes == 0, "absolute deadline during a writable wait prevents the final write");
+    check(!SendWithShutdown(INVALID_SOCKET, "x", 1, http::Clock::now() + 2s, 20ms, late, record) &&
+              writes == 0, "idle deadline during a writable wait prevents the final write");
   }
   socket_t probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   sockaddr_in addr{};
