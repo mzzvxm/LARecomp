@@ -243,7 +243,7 @@ int main(int argc, char** argv) {
         tool_exe.string(), "--relay-port", std::to_string(port), "--relay-http-port",
         std::to_string(http_port), "--relay-admin-key-file", key_path.string(), "--relay-pid",
         std::to_string(relay_pid), "--room-size", "4", "--unicast-pps", "20", "--broadcast-pps", "2",
-        "--size", "200", "--search-share", "0", "--search-rate", "0", "--rooms", "2", "--warmup-sec",
+        "--size", "200", "--search-share", "0.5", "--search-rate", "2", "--rooms", "2", "--warmup-sec",
         "0.5", "--measure-sec", "1.0", "--drain-ms", "250", "--send-threads", "1", "--recv-threads",
         "2", "--stop-relay-cpu", "1000", "--stop-loss", "100", "--stop-p99-ms", "100000",
         "--ready-timeout", "5"};
@@ -277,6 +277,8 @@ int main(int argc, char** argv) {
     double rooms = 0, players = 0, loss = 100, leak = -1, received = 0;
     double sent_unicast = 0, sent_broadcast = 0, sent_search = 0, sent_total = 0;
     double expected = 0, loss_packets = -1, duplicates = -1, stale = -1;
+    double search_received = 0, search_hosts = 0, search_non_hosts = 0;
+    double search_expected_all = 0, search_expected_hosts = 0, search_expected_non_hosts = 0;
     Check(JsonNumber(tool_out, "rooms", &rooms) && rooms == 2.0, "tool reports two rooms");
     Check(JsonNumber(tool_out, "players", &players) && players == 8.0, "tool reports eight players");
     Check(JsonNumber(tool_out, "loss_pct", &loss) && loss < 1.0, "in-room traffic has under 1% loss");
@@ -289,9 +291,22 @@ int main(int argc, char** argv) {
               JsonNumber(tool_out, "sent_search", &sent_search) &&
               JsonNumber(tool_out, "sent_total", &sent_total),
           "tool reports its sent counts");
-    Check(sent_unicast > 0 && sent_broadcast > 0 && sent_search == 0 &&
-              sent_total == sent_unicast + sent_broadcast,
-          "tool sent unicast and in-room broadcast traffic only");
+    Check(sent_unicast > 0 && sent_broadcast > 0 && sent_search > 0 &&
+              sent_total == sent_unicast + sent_broadcast + sent_search,
+          "tool sent unicast, in-room broadcast and search traffic");
+    Check(JsonNumber(tool_out, "search_deliveries_received", &search_received) &&
+              JsonNumber(tool_out, "search_host_deliveries_received", &search_hosts) &&
+              JsonNumber(tool_out, "search_non_host_deliveries_received", &search_non_hosts) &&
+              JsonNumber(tool_out, "search_expected_deliveries_all", &search_expected_all) &&
+              JsonNumber(tool_out, "search_expected_deliveries_hosts", &search_expected_hosts) &&
+              JsonNumber(tool_out, "search_expected_deliveries_non_hosts", &search_expected_non_hosts),
+          "tool reports search sent against delivered per target");
+    Check(search_expected_all > 0 &&
+              search_expected_all == search_expected_hosts + search_expected_non_hosts,
+          "search target counts cover hosts and non-hosts");
+    Check(search_received == search_expected_all && search_hosts == search_expected_hosts &&
+              search_non_hosts == search_expected_non_hosts,
+          "every search reaches every target in the all routing mode");
     Check(JsonNumber(tool_out, "expected_deliveries", &expected) &&
               expected > 0 && expected == sent_unicast + sent_broadcast * 3.0,
           "expected deliveries equal unicast plus three broadcast copies");
