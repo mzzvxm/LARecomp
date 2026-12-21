@@ -408,7 +408,7 @@ void TestBanListAndReloader() {
   Check(rt.ok && rt.entries.size() == 1 && rt.entries[0].reason == roundtrip.reason &&
             rt.entries[0].source == roundtrip.source && rt.entries[0].id == roundtrip.id &&
             rt.entries[0].until == 1234,
-        "formatted ban entry round-trips with quoted fields");
+        "formatted ban entry keeps quoted fields through encoding");
 
   ParsedBanList legacy = ParseBanList(
       "# old relay file\n"
