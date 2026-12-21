@@ -755,6 +755,8 @@ int main() {
       std::ofstream blocked_out(blocked_audit_parent, std::ios::binary);
       blocked_out << "not a folder";
     }
+    const fs::path audit_directory = root / "audit-directory-target";
+    fs::create_directories(audit_directory);
     admin_req.path = std::string("/admin/v1?action=key-hex&owner=") + owner_hex;
     admin_res = rmr::net::HttpResponse{};
     HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
@@ -763,20 +765,6 @@ int main() {
     Check(admin_res.status == 500 && blocked_body.find("\"key\"") == std::string::npos &&
               blocked_body.find("audit") != std::string::npos,
           "the admin key-hex action is refused when the audit log cannot be written");
-    admin_req.path = std::string("/admin/v1?action=clear-pin&owner=") + owner_hex;
-    admin_res = rmr::net::HttpResponse{};
-    HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
-                  "test-admin-key", fake_abuse, blocked_audit_parent / "audit.log");
-    const std::string refused_clear_body(admin_res.body.begin(), admin_res.body.end());
-    std::string refused_pin_key;
-    std::string refused_pin_log;
-    Check(admin_res.status == 500 &&
-              refused_clear_body.find("audit") != std::string::npos &&
-              fake_store.AdminPinKeyHex(admin_owner, &refused_pin_key, &refused_pin_log) &&
-              refused_pin_key == expected_key,
-          "an unwritable audit path refuses a mutating admin action before changing the pin");
-    const fs::path audit_directory = root / "audit-directory-target";
-    fs::create_directories(audit_directory);
     admin_req.path = std::string("/admin/v1?action=key-hex&owner=") + owner_hex;
     admin_res = rmr::net::HttpResponse{};
     HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
@@ -785,7 +773,37 @@ int main() {
     Check(admin_res.status == 500 &&
               directory_key_body.find("\"key\"") == std::string::npos &&
               directory_key_body.find("audit") != std::string::npos,
-          "a later audit write failure does not return the key hex");
+          "an unusable audit path does not return the key hex");
+    admin_req.path = std::string("/admin/v1?action=clear-pin&owner=") + owner_hex;
+    admin_res = rmr::net::HttpResponse{};
+    HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key", fake_abuse, audit_directory);
+    const std::string refused_clear_body(admin_res.body.begin(), admin_res.body.end());
+    std::string refused_pin_key;
+    std::string refused_pin_log;
+    Check(admin_res.status == 500 &&
+              refused_clear_body.find("audit") != std::string::npos &&
+              fake_store.AdminPinKeyHex(admin_owner, &refused_pin_key, &refused_pin_log) &&
+              refused_pin_key == expected_key,
+          "a directory audit path refuses a mutating admin action before changing the pin");
+    const fs::path seam_audit = root / "audit-seam.log";
+    TestAdminAuditAppendFailure() = true;
+    admin_req.path = std::string("/admin/v1?action=key-hex&owner=") + owner_hex;
+    admin_res = rmr::net::HttpResponse{};
+    std::string seam_key_log;
+    {
+      TestLogCapture capture(root / "admin-audit-seam-key.log");
+      HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
+                    "test-admin-key", fake_abuse, seam_audit);
+      seam_key_log = capture.Finish();
+    }
+    TestAdminAuditAppendFailure() = false;
+    const std::string seam_key_body(admin_res.body.begin(), admin_res.body.end());
+    Check(admin_res.status == 500 &&
+              seam_key_body.find("\"key\"") == std::string::npos &&
+              seam_key_body.find("audit") != std::string::npos &&
+              seam_key_log.find("failed: admin audit log write failed") != std::string::npos,
+          "a key-hex audit append failure does not return the key hex");
     admin_req.path = std::string("/admin/v1?action=clear-pin&owner=") + owner_hex;
     admin_res = rmr::net::HttpResponse{};
     HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
@@ -797,12 +815,14 @@ int main() {
     admin_req.path = "/admin/v1?action=delete-ride&id=52000001";
     admin_res = rmr::net::HttpResponse{};
     std::string applied_log;
+    TestAdminAuditAppendFailure() = true;
     {
       TestLogCapture capture(root / "admin-audit-applied.log");
       HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
-                    "test-admin-key", fake_abuse, audit_directory);
+                    "test-admin-key", fake_abuse, seam_audit);
       applied_log = capture.Finish();
     }
+    TestAdminAuditAppendFailure() = false;
     const std::string applied_body(admin_res.body.begin(), admin_res.body.end());
     Check(admin_res.status == 500 && fake_store.record_count() == 0 &&
               applied_body.find("action applied, audit write failed") != std::string::npos &&
