@@ -39,13 +39,19 @@ jobs:
       - name: Install Mac tools
         if: runner.os == 'macOS'
         run: brew install ccache ninja
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        id: compiler-cache
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: host-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          key: host-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: host-${{ runner.os }}-${{ runner.arch }}-
       - name: Build and run server and host tests
         run: python -u -B tools/prebuilt/host_tests.py
       - name: Show compiler cache statistics
         if: always()
         run: ccache --show-stats
+      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        if: always() && steps.compiler-cache.outputs.cache-primary-key != ''
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
