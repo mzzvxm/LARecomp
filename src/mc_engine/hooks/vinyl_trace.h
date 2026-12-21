@@ -86,6 +86,35 @@ inline bool Matches(uint32_t base_page, uint32_t mip_page, uint16_t width, uint1
     return false;
 }
 
+inline bool TraceFetch(const Key& key, uint32_t frame, uint64_t ps_identity) {
+    struct Entry {
+        uint32_t base_page = 0;
+        uint16_t width = 0, height = 0;
+        uint8_t format = 0;
+        uint64_t ps = 0;
+        uint32_t frame = 0;
+    };
+    static std::mutex mu;
+    static std::array<Entry, 128> entries{};
+    static size_t count = 0;
+    std::lock_guard lock(mu);
+    for (size_t i = 0; i < count; ++i) {
+        Entry& e = entries[i];
+        if (e.base_page == key.base_page && e.width == key.width &&
+            e.height == key.height && e.format == key.format && e.ps == ps_identity) {
+            if (frame < e.frame + 60) return false;
+            e.frame = frame;
+            return true;
+        }
+    }
+    if (count < entries.size()) {
+        entries[count++] = Entry{key.base_page, key.width, key.height, key.format, ps_identity,
+                                 frame};
+        return true;
+    }
+    return false;
+}
+
 // Decodes a D3DTexture resource or wrapper from guest memory into a key.
 // Defined in vinyl.cpp, where the guest memory helpers live.
 bool ParseResourceKey(uint32_t obj, Key& out);
