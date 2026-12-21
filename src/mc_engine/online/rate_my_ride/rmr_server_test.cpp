@@ -961,6 +961,13 @@ int main() {
         hidden_seed.records.empty() ? 0 : hidden_seed.records[0].id;
     const uint32_t hidden_file =
         hidden_seed.records.empty() ? 0 : hidden_seed.records[0].file_ids[0];
+    rmr::Request hidden_rate;
+    hidden_rate.op = rmr::Op::kRate;
+    hidden_rate.token = normal_tok;
+    hidden_rate.record_id = hidden_ride;
+    hidden_rate.rating = 8;
+    Check(ab_store.Handle(hidden_rate).err == rmr::kOk,
+          "rate the banned owner's ride for the table listing check");
     const auto owner_rmr_post = call_rmr(ab_store, ab_boards, abuse, "192.0.2.10:5555",
                                          owner_banned_tok, rmr::Op::kTableSize, nullptr);
     Check(owner_rmr_post.first == 200 && owner_rmr_post.second.err == rmr::kNotAllowed &&
