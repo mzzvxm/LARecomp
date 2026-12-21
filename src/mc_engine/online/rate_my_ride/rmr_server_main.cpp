@@ -15,7 +15,8 @@
 //                       [--max-lb-views 1024] [--max-lb-rows 200000]
 //                       [--max-lb-bytes 67108864]
 //                       [--new-lb-rows-per-address-per-day 500]
-//                       [--admin-key-file <path>]
+//                       [--admin-key-file <path>] [--admin-audit-log <path>]
+//                       [--bans-file <path>]
 //
 // <dir> (default: rmr_data next to the executable) holds rmr.sqlite3 plus the
 // uploaded files, and survives restarts. (A legacy rmr.db is imported on the
@@ -43,8 +44,13 @@
 // POST/GET /admin/v1?action=... with the admin key in the X-Admin-Key request
 // header (constant-time compare): delete-ride / restore-ride with id=<hex>;
 // delete-row / restore-row with view=<id>&owner=<hex>; clear-pin with
-// owner=<hex>. The key defaults to <dir>/rmr_admin.key and can be moved with
-// --admin-key-file.
+// owner=<hex>; key-hex with owner=<hex> (the pinned token key hex is in the
+// reply and the admin audit log, never the service log). The key defaults to
+// <dir>/rmr_admin.key and can be moved with --admin-key-file; admin actions
+// append to <dir>/rmr_admin_audit.log or --admin-audit-log. Owner bans hide
+// that owner's rides like ride bans. Leaderboard writes use the separate
+// leaderboard_write limiter class (5/s, burst 256); --rate-<class>-per-sec 0
+// disables a class.
 //
 
 #include <atomic>
