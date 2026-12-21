@@ -208,6 +208,8 @@ def run_tests(tests, work, env):
 def main():
     if (ROOT / "generated").exists() or any(ROOT.rglob("*.xex")):
         raise RuntimeError("Host tests require a clean checkout without game data")
+    if b"\r\n" in (ROOT / "src/gpu/hlsl/ao_depth_ps.hlsl").read_bytes():
+        raise RuntimeError("Host source checks require LF line endings. Check Git autocrlf.")
     work = Path(os.environ["RUNNER_TEMP"]) / "host-tests"
     work.mkdir()
     recipe = read_json(ROOT / "launcher-recipe.json")
@@ -245,6 +247,9 @@ def main():
     if b" codegen " in commands or b"larecomp_recompiled.dir" in commands:
         raise RuntimeError("A test depends on game code")
     run(cmake, "--build", build, "--parallel", jobs, "--target", *targets)
+    if PLATFORM == "windows":
+        # Tests in subdirectories also load DLLs built in the top-level folder.
+        env["PATH"] = str(build) + os.pathsep + env["PATH"]
     run_tests(tests, work, env)
 
 
