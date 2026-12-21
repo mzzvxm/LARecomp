@@ -5282,6 +5282,7 @@ void AddRimShop(const std::filesystem::path& models_dir, const Rpf3Reader& archi
     const char* paths[2] = {rim_shop::kShopMenuPath, rim_shop::kShopTabsPath};
     std::string texts[2];
     std::filesystem::path sources[2];
+    std::string owners[2] = {"the game", "the game"};
     for (int i = 0; i < 2; ++i) {
         const RawFile* own = nullptr;
         for (const RawFile& file : raw_files) {
@@ -5295,6 +5296,7 @@ void AddRimShop(const std::filesystem::path& models_dir, const Rpf3Reader& archi
             texts[i].assign(std::istreambuf_iterator<char>(input),
                             std::istreambuf_iterator<char>());
             sources[i] = own->source;
+            owners[i] = own->mod_name;
         } else if (!ReadArchiveText(archive, paths[i], texts[i])) {
             LARECOMP_APP_ERROR("[mods] rim shop: cannot read {}", paths[i]);
             return;
@@ -5330,8 +5332,9 @@ void AddRimShop(const std::filesystem::path& models_dir, const Rpf3Reader& archi
         taken_paths.push_back(std::move(key));
         taken_sources.push_back(sources[i]);
     }
-    LARECOMP_APP_INFO("[mods] rim shop: {} brand(s), {} wheel(s) added, longest list {}",
-                      brands.size(), listed, rim_shop::Rows());
+    LARECOMP_APP_INFO("[mods] rim shop: {} brand(s), {} wheel(s) added, longest list {}; "
+                      "brands over the copy of {}, tabs over the copy of {}",
+                      brands.size(), listed, rim_shop::Rows(), owners[0], owners[1]);
     AddRimShopLogos(archive, raw_files, brands, writer, taken_paths, taken_sources);
 }
 
