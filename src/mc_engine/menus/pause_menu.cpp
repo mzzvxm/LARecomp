@@ -36,6 +36,7 @@
 #include "mc_engine/core/logging.h"
 #include "mc_engine/modloader/modloader.h"
 #include "mc_engine/online/online_toast.h"
+#include "mc_engine/online/relay_info.h"
 #include "mc_engine/online/server_browser/browser_ui.h"
 #include "mc_engine/online/friends/friends_ui.h"
 #include "ui_forms.h"
@@ -1437,6 +1438,19 @@ void RefreshLanPopup() {
 // waits for the front-end tick.
 void LanOnlineToggle() {
     const bool on = !LanOnlineChecked();
+    if (on) {
+        std::string host;
+        uint16_t port = 0;
+        larecomp::relay_info::ConfiguredServer(host, port);
+        const larecomp::online_version::Range range =
+            larecomp::relay_info::CachedQueryRange(host, port, 400);
+        if (const char* msg = larecomp::online_version::Message(
+                larecomp::online_version::Compare(larecomp::online_version::kGame, range))) {
+            MC_WARN("[online] ONLINE refused: {}", msg);
+            larecomp::OnlineToastNotice(msg);
+            return;
+        }
+    }
     MC_INFO("[online] ONLINE {} from the SYSTEM LINK menu", on ? "on" : "off");
     SetDeferred(kOnlineEnableCvar, on ? "true" : "false");
     SystemLinkOnlineRequest(on);

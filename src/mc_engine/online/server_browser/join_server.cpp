@@ -23,6 +23,7 @@
 #include "browser_ui.h"
 #include "join_server_core.h"
 #include "larecomp_log.h"
+#include "../relay_info.h"
 
 namespace larecomp::browser {
 namespace {
@@ -166,7 +167,14 @@ void Resolve(std::shared_ptr<Job> job, js::Target t) {
     for (int attempt = 0;; ++attempt) {
         v = QueryServerNow(t.host, t.port);
         if (v.answered) break;
-        if (attempt + 1 >= kServerTries) return finish(false, js::reason::kServerUnreachable, {});
+        if (attempt + 1 >= kServerTries) {
+            const larecomp::online_version::Range range =
+                larecomp::relay_info::QueryRange(t.host, t.port, 400);
+            if (const char* why = js::VersionFailureReason(
+                    larecomp::online_version::Compare(larecomp::online_version::kGame, range)))
+                return finish(false, why, {});
+            return finish(false, js::reason::kServerUnreachable, {});
+        }
         Sleep(std::chrono::duration_cast<std::chrono::milliseconds>(kServerRetry));
     }
     LARECOMP_APP_INFO("[join_server] {} answers: {} players, {} rooms, ping {} ms", t.Address(), v.players, v.rooms, v.ping_ms);
@@ -241,6 +249,17 @@ void ReadArgument() {
         return;
     }
     g_target = plan.parsed.target;
+    {
+        const larecomp::online_version::Range range =
+            larecomp::relay_info::CachedQueryRange(g_target.host, g_target.port, 400);
+        if (const char* why = js::VersionFailureReason(
+                larecomp::online_version::Compare(larecomp::online_version::kGame, range))) {
+            LARECOMP_APP_WARN("[join_server] --join_server=\"{}\": {}", text,
+                              js::FailureMessage(why, g_target));
+            FailWith(why);
+            return;
+        }
+    }
     g_phase = Phase::kWaitCity;
     SetState(js::State::kWaiting, "",
              "Waiting for you to press Start and the game to reach the city, to join: " + js::Describe(g_target) + " (up to " +
