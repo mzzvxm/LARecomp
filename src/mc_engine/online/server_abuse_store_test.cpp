@@ -319,7 +319,11 @@ void TestPinning() {
     const uint64_t owner_b = rmr::OwnerKeyFromToken(token_b);
     boards.AttachOwnerTokenCheck(
         [&store](uint64_t owner, const rmr::Token& token, bool legacy_row, std::string* log) {
-          return store.VerifyOwnerToken(owner, token, legacy_row, log);
+          return store.CheckOwnerToken(owner, token, legacy_row, log);
+        });
+    boards.AttachOwnerTokenPin(
+        [&store](uint64_t owner, const rmr::Token& token, bool legacy_row, std::string* log) {
+          return store.PinOwnerToken(owner, token, legacy_row, log);
         });
     std::string lb_log;
     Check(boards.Handle(write, &lb_log).err == lb::kOk &&
@@ -355,6 +359,159 @@ void TestPinning() {
 }
 
 // ------------------------------------------------------------ round 2 ----
+
+void TestLeaderboardRefusedWritesLeaveNoPin() {
+  const fs::path root = fs::temp_directory_path() /
+      ("larecomp_abuse_lbpin_" +
+       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  std::error_code ec;
+  fs::create_directories(root, ec);
+  std::string error;
+  auto write_req = [](uint8_t token, uint32_t view, const char* tag, int64_t rating = 10) {
+    lb::Request r;
+    r.op = lb::Op::kWrite;
+    r.token = Tok(token);
+    r.gamertag = tag;
+    r.view = view;
+    r.columns = {{lb::kAttrRating, lb::kTypeInt64, lb::kAggLast, rating}};
+    return r;
+  };
+  auto attach = [](rmr::Store& store, lb::Store& boards) {
+    boards.AttachOwnerTokenCheck(
+        [&store](uint64_t owner, const rmr::Token& token, bool legacy_row, std::string* log) {
+          return store.CheckOwnerToken(owner, token, legacy_row, log);
+        });
+    boards.AttachOwnerTokenPin(
+        [&store](uint64_t owner, const rmr::Token& token, bool legacy_row, std::string* log) {
+          return store.PinOwnerToken(owner, token, legacy_row, log);
+        });
+  };
+  auto pin_count = [](const fs::path& rmr_dir) {
+    return SqlText(rmr_dir, "SELECT COUNT(*) FROM owner_pins;");
+  };
+
+  {
+    const fs::path rmr_dir = root / "invalid" / "rmr";
+    const fs::path lb_dir = root / "invalid" / "lb";
+    rmr::Store store(rmr_dir);
+    lb::Store boards(lb_dir);
+    Check(store.Open(&error) && boards.Open(&error),
+          "open stores for refused leaderboard write pin checks");
+    attach(store, boards);
+    lb::Request bad_view = write_req(0x21, 0, "BadView");
+    Check(boards.Handle(bad_view).err == lb::kInvalidArgs && pin_count(rmr_dir) == "0",
+          "an invalid leaderboard view leaves no owner pin");
+    lb::Request bad_columns = write_req(0x21, 5, "BadColumns");
+    bad_columns.columns.clear();
+    Check(boards.Handle(bad_columns).err == lb::kInvalidArgs && pin_count(rmr_dir) == "0",
+          "missing leaderboard columns leave no owner pin");
+    const rmr::Token pinned_token = Tok(0x22);
+    const uint64_t pinned_owner = rmr::OwnerKeyFromToken(pinned_token);
+    Check(boards.Handle(write_req(0x22, 5, "Pinned"), nullptr, "203.0.113.50").err == lb::kOk &&
+              pin_count(rmr_dir) == "1" &&
+              SqlInt(rmr_dir, "SELECT COUNT(*) FROM owner_pins WHERE owner = ?;",
+                     HexOwner(pinned_owner)) == 1,
+          "an accepted leaderboard write pins the new token");
+    SqlExecBlob(rmr_dir, "UPDATE owner_pins SET token_hash = ? WHERE owner = ?;",
+                HexOwner(pinned_owner), ExpectedPin(Tok(0x23)));
+    lb::Request read;
+    read.op = lb::Op::kByOwners;
+    read.view = 5;
+    read.owners = {pinned_owner};
+    const auto before = boards.Handle(read);
+    lb::Request forged = write_req(0x22, 5, "Forged", 99);
+    std::string forged_log;
+    const auto refused = boards.Handle(forged, &forged_log);
+    const auto after = boards.Handle(read);
+    Check(refused.err == lb::kNotAllowed &&
+              forged_log.find("mismatch") != std::string::npos &&
+              before.rows.size() == 1 && after.rows.size() == 1 &&
+              before.rows[0].rating == after.rows[0].rating &&
+              pin_count(rmr_dir) == "1",
+          "a forged token for a pinned owner is refused before the leaderboard lock");
+  }
+  {
+    const fs::path rmr_dir = root / "new-row-cap" / "rmr";
+    const fs::path lb_dir = root / "new-row-cap" / "lb";
+    lb::Store boards(lb_dir);
+    lb::Store::Limits limits;
+    limits.new_rows_per_address_day = 1;
+    boards.SetLimits(limits);
+    rmr::Store store(rmr_dir);
+    Check(store.Open(&error) && boards.Open(&error),
+          "open stores for the new-row cap pin check");
+    attach(store, boards);
+    const std::string address = "203.0.113.50";
+    Check(boards.Handle(write_req(0x31, 1, "First"), nullptr, address).err == lb::kOk &&
+              pin_count(rmr_dir) == "1",
+          "the first new leaderboard row pins its token");
+    Check(boards.Handle(write_req(0x32, 1, "Second"), nullptr, address).err == lb::kNotAllowed &&
+              pin_count(rmr_dir) == "1" &&
+              SqlInt(rmr_dir, "SELECT COUNT(*) FROM owner_pins WHERE owner = ?;",
+                     HexOwner(rmr::OwnerKeyFromToken(Tok(0x32)))) == 0,
+          "a write refused by the daily new-row cap leaves no owner pin");
+  }
+  {
+    const fs::path rmr_dir = root / "row-cap" / "rmr";
+    const fs::path lb_dir = root / "row-cap" / "lb";
+    lb::Store boards(lb_dir);
+    lb::Store::Limits limits;
+    limits.new_rows_per_address_day = 0;
+    limits.max_rows = 1;
+    boards.SetLimits(limits);
+    rmr::Store store(rmr_dir);
+    Check(store.Open(&error) && boards.Open(&error),
+          "open stores for the row quota pin check");
+    attach(store, boards);
+    Check(boards.Handle(write_req(0x41, 1, "Row"), nullptr, "203.0.113.51").err == lb::kOk &&
+              pin_count(rmr_dir) == "1",
+          "seed one leaderboard row at the row cap");
+    Check(boards.Handle(write_req(0x42, 1, "OverRow"), nullptr, "203.0.113.51").err ==
+                  lb::kNotAllowed &&
+              pin_count(rmr_dir) == "1",
+          "a write refused by the row quota leaves no owner pin");
+  }
+  {
+    const fs::path rmr_dir = root / "view-cap" / "rmr";
+    const fs::path lb_dir = root / "view-cap" / "lb";
+    lb::Store boards(lb_dir);
+    lb::Store::Limits limits;
+    limits.new_rows_per_address_day = 0;
+    limits.max_views = 1;
+    boards.SetLimits(limits);
+    rmr::Store store(rmr_dir);
+    Check(store.Open(&error) && boards.Open(&error),
+          "open stores for the view quota pin check");
+    attach(store, boards);
+    Check(boards.Handle(write_req(0x51, 1, "View"), nullptr, "203.0.113.52").err == lb::kOk &&
+              pin_count(rmr_dir) == "1",
+          "seed one leaderboard view at the view cap");
+    Check(boards.Handle(write_req(0x52, 2, "OverView"), nullptr, "203.0.113.52").err ==
+                  lb::kNotAllowed &&
+              pin_count(rmr_dir) == "1",
+          "a write refused by the view quota leaves no owner pin");
+  }
+  {
+    const fs::path rmr_dir = root / "byte-cap" / "rmr";
+    const fs::path lb_dir = root / "byte-cap" / "lb";
+    lb::Store boards(lb_dir);
+    lb::Store::Limits limits;
+    limits.new_rows_per_address_day = 0;
+    limits.max_bytes = 36;
+    boards.SetLimits(limits);
+    rmr::Store store(rmr_dir);
+    Check(store.Open(&error) && boards.Open(&error),
+          "open stores for the byte quota pin check");
+    attach(store, boards);
+    Check(boards.Handle(write_req(0x61, 1, "A"), nullptr, "203.0.113.53").err == lb::kOk &&
+              pin_count(rmr_dir) == "1",
+          "seed one leaderboard row at the byte cap");
+    Check(boards.Handle(write_req(0x62, 1, "B"), nullptr, "203.0.113.53").err == lb::kNotAllowed &&
+              pin_count(rmr_dir) == "1",
+          "a write refused by the byte quota leaves no owner pin");
+  }
+  fs::remove_all(root, ec);
+}
 
 void TestRmrQuotasAndClock() {
   const fs::path root = fs::temp_directory_path() /
@@ -1163,11 +1320,13 @@ void TestAddressKeyAndPrune() {
   using larecomp::online::PeerAddressKey;
   Check(PeerAddressKey("203.0.113.9:5555") == "203.0.113.9" &&
             PeerAddressKey("203.0.113.9") == "203.0.113.9" &&
-            PeerAddressKey("[2001:db8::1]:5555") == "[2001:db8::1]:5555" &&
+            PeerAddressKey("[2001:db8::1]:5555") == "[2001:db8::1]" &&
             PeerAddressKey("2001:db8::1:5555") == "2001:db8::1:5555" &&
             PeerAddressKey("not-an-ip:123") == "not-an-ip:123" &&
-            PeerAddressKey("203.0.113.9:notaport") == "203.0.113.9:notaport",
-        "peer address key parses IPv4 and never cuts a non-IPv4 peer");
+            PeerAddressKey("203.0.113.9:notaport") == "203.0.113.9:notaport" &&
+            PeerAddressKey("[2001:db8::1]:notaport") == "[2001:db8::1]:notaport" &&
+            PeerAddressKey("[2001:db8::1]") == "[2001:db8::1]",
+        "peer address key parses IPv4 and strips a bracketed IPv6 port only");
   const fs::path root = fs::temp_directory_path() /
       ("larecomp_abuse_prune_" +
        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -1224,6 +1383,114 @@ void TestAddressKeyAndPrune() {
               LbSqlText(lb_dir, "SELECT COUNT(*) FROM address_daily WHERE address = 'today';") ==
                   "1",
           "leaderboard address_daily rows older than seven days are pruned");
+  }
+  fs::remove_all(root, ec);
+}
+
+void TestRunningPruneAndByteTotals() {
+  const fs::path root = fs::temp_directory_path() /
+      ("larecomp_abuse_running_" +
+       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  std::error_code ec;
+  fs::create_directories(root, ec);
+  std::string error;
+  int64_t now = 1767225600;
+  const int64_t day = now / 86400;
+  {
+    const fs::path dir = root / "rmr-day";
+    rmr::Store store(dir);
+    store.SetClock([&] { return now; });
+    Check(store.Open(&error), "open RMR store for running day-change prune");
+    Check(store.Handle(UploadTok(Tok(1), "Seed", {1}), nullptr, "203.0.113.60").err == rmr::kOk,
+          "seed RMR write to set the prune day");
+    SqlExec(dir, "INSERT INTO address_daily(address, day, new_rides, writes, ratings)"
+                 " VALUES ('old', " + std::to_string(day - 8) + ", 1, 1, 1),"
+                 " ('edge', " + std::to_string(day - 7) + ", 1, 1, 1),"
+                 " ('today', " + std::to_string(day) + ", 1, 1, 1);");
+    now += 86400;
+    Check(store.Handle(UploadTok(Tok(2), "Next", {2}), nullptr, "203.0.113.60").err == rmr::kOk &&
+              SqlText(dir, "SELECT COUNT(*) FROM address_daily WHERE address = 'old';") == "0" &&
+              SqlText(dir, "SELECT COUNT(*) FROM address_daily WHERE address = 'edge';") == "0" &&
+              SqlText(dir, "SELECT COUNT(*) FROM address_daily WHERE address = 'today';") == "1",
+          "RMR prunes old address rows when the clock crosses a day while running");
+  }
+  now = 1767225600;
+  {
+    const fs::path dir = root / "lb-day";
+    lb::Store store(dir);
+    store.SetClock([&] { return now; });
+    Check(store.Open(&error), "open leaderboard store for running day-change prune");
+    LbSqlExec(dir, "INSERT INTO address_daily(address, day, new_rows)"
+                   " VALUES ('old', " + std::to_string(day - 8) + ", 1),"
+                   " ('edge', " + std::to_string(day - 7) + ", 1),"
+                   " ('today', " + std::to_string(day) + ", 1);");
+    now += 86400;
+    lb::Request write;
+    write.op = lb::Op::kWrite;
+    write.token = Tok(1);
+    write.gamertag = "Day";
+    write.view = 1;
+    write.columns = {{lb::kAttrRating, lb::kTypeInt64, lb::kAggLast, 5}};
+    Check(store.Handle(write, nullptr, "203.0.113.61").err == lb::kOk &&
+              LbSqlText(dir, "SELECT COUNT(*) FROM address_daily WHERE address = 'old';") == "0" &&
+              LbSqlText(dir, "SELECT COUNT(*) FROM address_daily WHERE address = 'edge';") == "0" &&
+              LbSqlText(dir, "SELECT COUNT(*) FROM address_daily WHERE address = 'today';") == "1",
+          "the leaderboard prunes old address rows on a day change while running");
+  }
+  auto write_req = [](uint8_t token, uint32_t view, const char* tag, int64_t rating) {
+    lb::Request r;
+    r.op = lb::Op::kWrite;
+    r.token = Tok(token);
+    r.gamertag = tag;
+    r.view = view;
+    r.columns = {{lb::kAttrRating, lb::kTypeInt64, lb::kAggLast, rating}};
+    return r;
+  };
+  auto row_bytes = [](const std::string& tag, size_t cells) {
+    return 24 + tag.size() + cells * 11;
+  };
+  now = 1767225600;
+  {
+    const fs::path dir = root / "lb-drop-bytes";
+    lb::Store store(dir);
+    store.SetClock([&] { return now; });
+    Check(store.Open(&error), "open leaderboard store for drop byte total");
+    Check(store.Handle(write_req(1, 1, "A", 5)).err == lb::kOk,
+          "write the first row before DropWrittenBefore");
+    now += 100;
+    Check(store.Handle(write_req(2, 1, "B", 5)).err == lb::kOk &&
+              store.usage().bytes == row_bytes("A", 1) + row_bytes("B", 1),
+          "seed two rows before DropWrittenBefore");
+    const size_t dropped = store.DropWrittenBefore(1, now - 50);
+    Check(dropped == 1 && store.usage().bytes == row_bytes("B", 1),
+          "running byte total drops the removed row after DropWrittenBefore");
+    store.SaveNow();
+    lb::Store reopened(dir);
+    Check(reopened.Open(&error) && reopened.usage().bytes == row_bytes("B", 1),
+          "byte total after DropWrittenBefore matches a reopen");
+  }
+  now = 1767225600;
+  {
+    const fs::path dir = root / "lb-failed-save";
+    lb::Store store(dir);
+    store.SetClock([&] { return now; });
+    Check(store.Open(&error), "open leaderboard store for failed-save byte total");
+    Check(store.Handle(write_req(1, 1, "A", 5)).err == lb::kOk &&
+              store.usage().bytes == row_bytes("A", 1),
+          "seed one row before a failed leaderboard save");
+    lb::Request grow = write_req(1, 1, "LongTag", 9);
+    grow.columns.push_back({10, lb::kTypeInt64, lb::kAggLast, 1});
+    larecomp::online::SqliteTestFailNextWrite();
+    const auto failed = store.Handle(grow);
+    larecomp::online::SqliteTestClearWriteFailure();
+    lb::Request read;
+    read.op = lb::Op::kByOwners;
+    read.view = 1;
+    read.owners = {rmr::OwnerKeyFromToken(Tok(1))};
+    const auto rows = store.Handle(read);
+    Check(failed.err == lb::kUnknown && store.usage().bytes == row_bytes("A", 1) &&
+              rows.rows.size() == 1 && rows.rows[0].rating == 5,
+          "a failed leaderboard save rolls back the row and leaves the byte total unchanged");
   }
   fs::remove_all(root, ec);
 }
@@ -1383,11 +1650,11 @@ void TestAdminCrashRecovery() {
   std::error_code ec;
   fs::create_directories(root, ec);
   std::string error;
+  struct SimulatedCrash {};
+  auto crash = [] { throw SimulatedCrash{}; };
   {
-    // Crash point after delete renamed files but before its SQLite commit:
-    // the active record still points at the moved files. A retry finishes the
-    // delete and a restore brings the files back.
-    const fs::path dir = root / "delete-crash";
+    // Delete crash seam: files moved to the deleted archive, SQL rolled back.
+    const fs::path dir = root / "delete-crash-seam";
     uint32_t ride = 0;
     std::vector<uint8_t> car = {1, 2, 3};
     std::vector<uint8_t> photo = {0xFF, 0xD8, 4, 5};
@@ -1400,14 +1667,18 @@ void TestAdminCrashRecovery() {
       Check(uploaded.err == rmr::kOk && !uploaded.records.empty(),
             "upload a ride before simulating a delete crash");
       ride = uploaded.records.empty() ? 0 : uploaded.records[0].id;
-    }
-    const fs::path active = dir / "files";
-    const fs::path deleted = dir / "deleted" / "files";
-    fs::create_directories(deleted, ec);
-    for (const char* name : {"52000001.car", "52000002.jpg"}) {
-      Check(fs::exists(active / name, ec), "crash fixture has an active ride file");
-      fs::rename(active / name, deleted / name, ec);
-      Check(!ec, "simulated crash moved the ride file before commit");
+      rmr::TestRmrAdminCommitHook() = crash;
+      bool threw = false;
+      try {
+        store.AdminDeleteRide(ride);
+      } catch (const SimulatedCrash&) {
+        threw = true;
+      }
+      rmr::TestRmrAdminCommitHook() = {};
+      Check(threw && fs::exists(dir / "deleted" / "files" / "52000001.car") &&
+                fs::exists(dir / "deleted" / "files" / "52000002.jpg") &&
+                !fs::exists(dir / "files" / "52000001.car"),
+            "the delete crash seam leaves the files archived before commit");
     }
     {
       rmr::Store store(dir);
@@ -1426,38 +1697,91 @@ void TestAdminCrashRecovery() {
     }
   }
   {
-    // Crash point after restore renamed files back before its SQLite commit:
-    // files sit in files/ with no active record; the startup orphan sweep
-    // keeps them in files.orphan instead of deleting them.
-    const fs::path dir = root / "restore-crash";
+    // Restore crash seam with another active record: the reopen sweep moves
+    // the unreferenced file to files.orphan and a second restore finds it.
+    const fs::path dir = root / "restore-crash-orphan";
+    const std::vector<uint8_t> car = {4, 5, 6};
+    uint32_t ride = 0;
     {
       rmr::Store store(dir);
       Check(store.Open(&error), "open store for restore crash recovery");
       Check(store.Handle(UploadTok(Tok(0xC2), "Other", {9})).err == rmr::kOk,
             "upload a second ride for orphan sweep context");
-      const auto uploaded = store.Handle(UploadTok(Tok(0xC3), "CrashRestore", {1, 2, 3}));
+      const auto uploaded = store.Handle(UploadTok(Tok(0xC3), "CrashRestore", car));
       Check(uploaded.err == rmr::kOk && !uploaded.records.empty(),
             "upload a ride before simulating a restore crash");
-      const uint32_t ride = uploaded.records.empty() ? 0 : uploaded.records[0].id;
+      ride = uploaded.records.empty() ? 0 : uploaded.records[0].id;
       Check(store.AdminDeleteRide(ride),
             "delete the ride before simulating a restore crash");
+      rmr::TestRmrAdminCommitHook() = crash;
+      bool threw = false;
+      try {
+        store.AdminRestoreRide(ride);
+      } catch (const SimulatedCrash&) {
+        threw = true;
+      }
+      rmr::TestRmrAdminCommitHook() = {};
+      Check(threw && fs::exists(dir / "files" / "52000002.car") &&
+                !fs::exists(dir / "deleted" / "files" / "52000002.car"),
+            "the restore crash seam leaves the file active before commit");
     }
-    const fs::path active = dir / "files";
-    const fs::path deleted = dir / "deleted" / "files";
-    const fs::path orphan = dir / "files.orphan";
-    Check(fs::exists(deleted / "52000002.car", ec),
-          "crash fixture has a deleted ride file");
-    fs::rename(deleted / "52000002.car", active / "52000002.car", ec);
-    Check(!ec, "simulated restore crash moved the file back before commit");
     {
       rmr::Store store(dir);
       Check(store.Open(&error), "reopen the store after a restore crash");
+      const fs::path active = dir / "files";
+      const fs::path orphan = dir / "files.orphan";
       bool kept = false;
       for (fs::directory_iterator it(orphan, ec), end; !ec && it != end; it.increment(ec)) {
         if (it->path().filename().string().rfind("52000002.car", 0) == 0) kept = true;
       }
       Check(kept && !fs::exists(active / "52000002.car"),
             "the orphan sweep keeps the unreferenced ride file aside");
+      Check(store.AdminRestoreRide(ride) && store.record_count() == 2,
+            "a second restore after the crash finds the orphan file");
+      rmr::Request dl;
+      dl.op = rmr::Op::kDownload;
+      dl.file_id = 0x52000002u;
+      Check(store.Handle(dl).data == car,
+            "restored file from files.orphan downloads after the retry");
+    }
+  }
+  {
+    // Restore crash seam with no other active record: the file stays in
+    // files/ and a second restore adopts that unreferenced file.
+    const fs::path dir = root / "restore-crash-active";
+    const std::vector<uint8_t> car = {7, 8, 9};
+    uint32_t ride = 0;
+    {
+      rmr::Store store(dir);
+      Check(store.Open(&error), "open store for active-file restore recovery");
+      const auto uploaded = store.Handle(UploadTok(Tok(0xC4), "CrashActive", car));
+      Check(uploaded.err == rmr::kOk && !uploaded.records.empty(),
+            "upload a ride before the active-file restore crash");
+      ride = uploaded.records.empty() ? 0 : uploaded.records[0].id;
+      Check(store.AdminDeleteRide(ride), "delete the ride before the active-file restore crash");
+      rmr::TestRmrAdminCommitHook() = crash;
+      bool threw = false;
+      try {
+        store.AdminRestoreRide(ride);
+      } catch (const SimulatedCrash&) {
+        threw = true;
+      }
+      rmr::TestRmrAdminCommitHook() = {};
+      Check(threw && fs::exists(dir / "files" / "52000001.car"),
+            "the restore crash seam leaves the active file in files");
+    }
+    {
+      rmr::Store store(dir);
+      Check(store.Open(&error), "reopen the empty-record store after a restore crash");
+      Check(fs::exists(dir / "files" / "52000001.car"),
+            "no-record reopen keeps the restore-crash file in files");
+      Check(store.AdminRestoreRide(ride) && store.record_count() == 1,
+            "a second restore adopts the unreferenced active file");
+      rmr::Request dl;
+      dl.op = rmr::Op::kDownload;
+      dl.file_id = 0x52000001u;
+      Check(store.Handle(dl).data == car,
+            "restored file from files downloads after the retry");
     }
   }
   fs::remove_all(root, ec);
@@ -1677,7 +2001,11 @@ void TestConcurrentLbAndRmr() {
   store.AttachBoards(&boards);
   boards.AttachOwnerTokenCheck(
       [&store](uint64_t owner, const rmr::Token& token, bool legacy_row, std::string* log) {
-        return store.VerifyOwnerToken(owner, token, legacy_row, log);
+        return store.CheckOwnerToken(owner, token, legacy_row, log);
+      });
+  boards.AttachOwnerTokenPin(
+      [&store](uint64_t owner, const rmr::Token& token, bool legacy_row, std::string* log) {
+        return store.PinOwnerToken(owner, token, legacy_row, log);
       });
   constexpr int kWriters = 4;
   constexpr int kReaders = 4;
@@ -1837,6 +2165,7 @@ void TestRideBanVisibility() {
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   TestPinning();
+  TestLeaderboardRefusedWritesLeaveNoPin();
   TestRmrQuotasAndClock();
   TestAdminRideDeleteRestore();
   TestLeaderboardCapsAndAdmin();
@@ -1846,6 +2175,7 @@ int main() {
   TestRatingPurchaseAndWriteCaps();
   TestLoweredCapAndClearPin();
   TestAddressKeyAndPrune();
+  TestRunningPruneAndByteTotals();
   TestLeaderboardDailyDeleteAndBytes();
   TestAdminCrashRecovery();
   TestRideBanVisibility();
