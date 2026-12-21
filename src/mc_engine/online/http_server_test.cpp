@@ -947,6 +947,32 @@ static bool PerRouteBodyCaps() {
   return ok && error.empty();
 }
 
+static bool InterruptedPhotoSend(bool early_timeout, bool would_block) {
+  namespace http = larecomp::online::http;
+  using namespace std::chrono_literals;
+  int polls = 0;
+  std::string received;
+  auto wait = [&](Socket, bool, http::Deadline) {
+    ++polls;
+    return early_timeout && polls == 2 ? 0 : 1;
+  };
+  auto write = [&](Socket, const char* data, int, int) {
+    if (would_block && received.size() == 1) {
+      would_block = false;
+#ifdef _WIN32
+      WSASetLastError(WSAEWOULDBLOCK);
+#else
+      errno = EAGAIN;
+#endif
+      return -1;
+    }
+    received.push_back(*data);
+    return 1;
+  };
+  return http::SendProgress(kInvalid, "abc", 3, http::Clock::now() + 10s, 10s, nullptr,
+                            16384, 3s, 2s, wait, write) && received == "abc" && polls == 4;
+}
+
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
 #ifdef _WIN32
@@ -957,6 +983,8 @@ int main() {
   auto check = [&](bool ok, const char* name) {
     if (!ok) { std::printf("FAIL: %s\n", name); ++failures; }
   };
+  check(InterruptedPhotoSend(true, false), "a short poll timeout preserves a partial photo send");
+  check(InterruptedPhotoSend(false, true), "a blocked nonblocking send preserves the unsent bytes");
   check(rmr::net::kServerReadTimeoutMs <= 10000 && rmr::net::kServerReadTimeoutMs >= 5000,
         "server header deadline is lowered to 5-10 seconds");
   check(rmr::net::kServerBodyIdleTimeoutMs >= rmr::net::kServerReadTimeoutMs &&

@@ -101,19 +101,24 @@ using Clock = std::chrono::steady_clock;
 using Deadline = Clock::time_point;
 inline constexpr std::chrono::milliseconds kStopGrace{2000};
 
-inline bool Ready(Socket s, bool write, Deadline deadline) {
+// Keep select's three outcomes distinct. A polling timeout is not a socket error.
+inline int WaitReady(Socket s, bool write, Deadline deadline) {
 #if !defined(_WIN32)
-  if (s < 0 || s >= FD_SETSIZE) return false;
+  if (s < 0 || s >= FD_SETSIZE) return -1;
 #endif
   const auto remaining = std::chrono::duration_cast<std::chrono::microseconds>(deadline - Clock::now());
-  if (remaining.count() <= 0) return false;
+  if (remaining.count() <= 0) return 0;
   timeval tv{};
   tv.tv_sec = static_cast<decltype(tv.tv_sec)>(remaining.count() / 1000000);
   tv.tv_usec = static_cast<decltype(tv.tv_usec)>(remaining.count() % 1000000);
   fd_set fds;
   FD_ZERO(&fds);
   FD_SET(s, &fds);
-  return select(static_cast<int>(s + 1), write ? nullptr : &fds, write ? &fds : nullptr, nullptr, &tv) > 0;
+  return select(static_cast<int>(s + 1), write ? nullptr : &fds, write ? &fds : nullptr, nullptr, &tv);
+}
+
+inline bool Ready(Socket s, bool write, Deadline deadline) {
+  return WaitReady(s, write, deadline) > 0;
 }
 
 inline int Receive(Socket s, char* data, int size, Deadline deadline) {
@@ -134,12 +139,14 @@ inline bool Send(Socket s, const char* data, size_t size, Deadline deadline) {
 }
 
 // A transfer may run for a long time as long as it continues making progress.
+template <typename Wait = decltype(&WaitReady), typename Write = decltype(&::send)>
 inline bool SendProgress(Socket s, const char* data, size_t size, Deadline absolute,
                          std::chrono::milliseconds idle,
                          const std::atomic<bool>* stop = nullptr,
                          size_t min_bytes_per_second = 0,
                          std::chrono::milliseconds rate_grace = std::chrono::milliseconds(0),
-                         std::chrono::milliseconds stop_grace = std::chrono::milliseconds(0)) {
+                         std::chrono::milliseconds stop_grace = std::chrono::milliseconds(0),
+                         Wait wait = WaitReady, Write write = ::send) {
   const int flags = SendFlags();
   const auto started = Clock::now();
   const bool floor_active = min_bytes_per_second != 0;
@@ -183,13 +190,14 @@ inline bool SendProgress(Socket s, const char* data, size_t size, Deadline absol
     const bool watch = stop != nullptr || min_bytes_per_second != 0;
     const Deadline slice =
         watch ? (std::min)(limit, now + std::chrono::milliseconds(100)) : limit;
-    if (!Ready(s, true, slice)) {
-      if (!watch) return false;
-      if (Clock::now() + std::chrono::milliseconds(1) < slice) return false;
-      continue;
-    }
+    const int ready = wait(s, true, slice);
+    if (ready < 0) return false;
+    if (!ready) continue;
     const int count = static_cast<int>(std::min<size_t>(size, 65536));
-    const int n = send(s, data, count, flags);
+    const int n = write(s, data, count, flags);
+    // Readiness can change before a nonblocking send. Recheck the same
+    // deadlines and rate window without crediting any progress.
+    if (n < 0 && WouldBlockError(LastSocketError())) continue;
     if (n <= 0) return false;
     data += n;
     size -= static_cast<size_t>(n);
