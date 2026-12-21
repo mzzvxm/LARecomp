@@ -247,9 +247,10 @@ void TestSwitchCheckColdCache() {
               result.message == ov::kTooOldText && std::string(result.message) ==
                   "Your version of LARecomp is too old for this server. Update the game, then try again.",
           "cold cache refusing range gives the too-old words");
-    if (result.outcome == ov::SwitchOutcome::kAllow || result.outcome == ov::SwitchOutcome::kTimeout)
-        online_on = true;
-    Check(!online_on && !check.checking(), "cold cache refusal leaves online off");
+    const ov::SwitchAction refused_action = ov::ActionForOutcome(result.outcome);
+    if (refused_action.switch_on) online_on = true;
+    Check(!online_on && refused_action.show_words && !refused_action.switch_on && !check.checking(),
+          "cold cache refusal leaves online off and shows the words");
     Check(larecomp::relay_info::LookupCachedRange("127.0.0.1", relay.port, &cached) &&
               cached.known && cached.min == 2 && cached.max == 3,
           "warm cache now has the refusing range");
@@ -276,12 +277,17 @@ void TestSwitchCheckColdCache() {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     worker_ok.join();
-    Check(allow.outcome == ov::SwitchOutcome::kAllow, "cold cache fitting relay allows the switch on");
+    const ov::SwitchAction allow_action = ov::ActionForOutcome(allow.outcome);
+    Check(allow.outcome == ov::SwitchOutcome::kAllow && allow_action.switch_on && !allow_action.show_words,
+          "cold cache fitting relay allows the switch on");
 
     // The time limit allows the switch (old relay unknown) and a late answer is ignored.
     const uint64_t gen_timeout = check.Begin(2000, 100);
+    Check(check.Finish(gen_timeout, ov::Range{1, 1, true}), "answer arrives before the poll");
     const ov::SwitchPoll timed_out = check.Poll(2101);
-    Check(timed_out.outcome == ov::SwitchOutcome::kTimeout, "cold cache query respects the time limit");
+    Check(timed_out.outcome == ov::SwitchOutcome::kTimeout &&
+              ov::ActionForOutcome(timed_out.outcome).switch_on,
+          "the time limit wins over a late answer and allows the old-relay switch");
     Check(!check.Finish(gen_timeout, ov::Range{2, 3, true}) &&
               check.Poll(2102).outcome == ov::SwitchOutcome::kIdle,
           "late answer after the time limit is ignored");
@@ -289,6 +295,84 @@ void TestSwitchCheckColdCache() {
     check.Cancel();
     Check(!check.Finish(gen_cancel, ov::Range{2, 3, true}) && check.checking() == false,
           "cancelled check ignores its late answer");
+}
+
+void TestSwitchActionsAndF4Sequence() {
+    Check(!ov::ActionForOutcome(ov::SwitchOutcome::kIdle).switch_on &&
+              !ov::ActionForOutcome(ov::SwitchOutcome::kIdle).show_words &&
+              !ov::ActionForOutcome(ov::SwitchOutcome::kPending).switch_on &&
+              !ov::ActionForOutcome(ov::SwitchOutcome::kPending).show_words,
+          "action: idle and pending keep online off and show nothing");
+    Check(ov::ActionForOutcome(ov::SwitchOutcome::kAllow).switch_on &&
+              !ov::ActionForOutcome(ov::SwitchOutcome::kAllow).show_words &&
+              ov::ActionForOutcome(ov::SwitchOutcome::kTimeout).switch_on &&
+              !ov::ActionForOutcome(ov::SwitchOutcome::kTimeout).show_words,
+          "action: allow and timeout switch on");
+    Check(!ov::ActionForOutcome(ov::SwitchOutcome::kRefuse).switch_on &&
+              ov::ActionForOutcome(ov::SwitchOutcome::kRefuse).show_words,
+          "action: refusal stays off and shows the words");
+
+    // The cvar change-function rules: guarded writes (including the nested
+    // callback after a refusal), a pending check's off without an off request,
+    // and a real off/on.
+    const auto sync_nested = ov::DecideOnlineCvarChange(true, true, false, false);
+    Check(sync_nested.action == ov::OnlineCvarAction::kIgnore && sync_nested.clear_reset,
+          "cvar: synchronous nested reset is ignored and clears the reset flag");
+    const auto deferred_nested = ov::DecideOnlineCvarChange(false, true, false, false);
+    Check(deferred_nested.action == ov::OnlineCvarAction::kIgnore && deferred_nested.clear_reset,
+          "cvar: deferred nested reset is ignored and clears the reset flag");
+    Check(ov::DecideOnlineCvarChange(false, false, false, true).action ==
+              ov::OnlineCvarAction::kCancelPendingOff,
+          "cvar: off while checking cancels without an off request");
+    Check(ov::DecideOnlineCvarChange(false, false, false, false).action == ov::OnlineCvarAction::kOff &&
+              ov::DecideOnlineCvarChange(false, false, true, false).action == ov::OnlineCvarAction::kOn,
+          "cvar: normal off and on");
+
+    // F4 writes the setting true before the callback. A cold miss must not
+    // request anything while checking; a refusal shows the words, resets the
+    // setting and makes no request; a fit requests the switch after the check.
+    FakeRelay refusing;
+    Check(refusing.Start(), "F4 fake relay starts");
+    refusing.Set(true, 2, 3);
+    ov::Range cold;
+    Check(!larecomp::relay_info::LookupCachedRange("127.0.0.1", refusing.port, &cold), "F4 cache is cold");
+    ov::OnlineSwitchCheck check;
+    bool setting_on = true;  // F4 wrote true before the change callback ran
+    bool request_on = false;
+    auto run_f4_check = [&](FakeRelay& relay) {
+        const uint64_t gen = check.Begin(0, 60000);
+        const ov::SwitchPoll pending = check.Poll(0);
+        const ov::SwitchAction pending_action = ov::ActionForOutcome(pending.outcome);
+        if (pending_action.switch_on) request_on = true;
+        if (pending_action.show_words) setting_on = false;
+        std::thread worker([&] {
+            const ov::Range range = larecomp::relay_info::CachedQueryRange("127.0.0.1", relay.port, 150);
+            check.Finish(gen, range);
+        });
+        ov::SwitchPoll result;
+        for (int i = 0; i < 1000; ++i) {
+            result = check.Poll(1 + i);
+            if (result.outcome != ov::SwitchOutcome::kPending) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        worker.join();
+        const ov::SwitchAction action = ov::ActionForOutcome(result.outcome);
+        if (action.show_words) setting_on = false;
+        if (action.switch_on) request_on = true;
+        if (pending_action.switch_on || pending_action.show_words) return ov::SwitchPoll{};
+        return result;
+    };
+    const ov::SwitchPoll refused = run_f4_check(refusing);
+    Check(refused.outcome == ov::SwitchOutcome::kRefuse && refused.message == ov::kTooOldText &&
+              !setting_on && !request_on,
+          "F4 cold cache pending makes no request; refusal shows words, resets setting and stays off");
+    FakeRelay fitting;
+    Check(fitting.Start(), "F4 fitting relay starts");
+    fitting.Set(true, 1, 1);
+    request_on = false;
+    const ov::SwitchPoll fit = run_f4_check(fitting);
+    Check(fit.outcome == ov::SwitchOutcome::kAllow && request_on,
+          "F4 cold cache fitting range makes the on request after the check");
 }
 
 void TestToastNoticeHold() {
@@ -324,6 +408,7 @@ int main() {
     TestCachedQueryRange();
     TestRangeCacheClock();
     TestSwitchCheckColdCache();
+    TestSwitchActionsAndF4Sequence();
     TestToastNoticeHold();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
