@@ -1129,6 +1129,7 @@
 {"vehicle_records_relocate", "MCLA/Patches"},
 {"vinyl_auto_readback", "MCLA/Garage"},
 {"vinyl_delivery_probe", "MCLA/Garage"},
+{"vinyl_finalize_guard", "MCLA/Garage"},
 {"vinyl_layers_per_frame", "MCLA/Garage"},
 {"vinyl_shape_prefetch", "MCLA/Garage"},
 {"vinyl_trace", "MCLA/Garage"},
