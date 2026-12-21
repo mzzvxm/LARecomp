@@ -25,62 +25,22 @@ constexpr uint32_t kPickerSaturationCaller = 0x826AC08C;
 constexpr uint32_t kPickerBrightnessCallerA = 0x826AC0B4;
 constexpr uint32_t kPickerBrightnessCallerB = 0x826AC0F0;
 
-// The six half-float stores in sub_8269D198 (position X/Y, scale X/Y, rotation, skew).
-bool IsLayerStoreCaller(uint32_t caller) {
-    switch (caller) {
-        case 0x8269D3DC:
-        case 0x8269D448:
-        case 0x8269D4C4:
-        case 0x8269D530:
-        case 0x8269D5B8:
-        case 0x8269D624:
-            return true;
-        default:
-            return false;
-    }
-}
-
-uint16_t ReadGuestU16(const uint8_t* base, uint32_t address) {
-    return static_cast<uint16_t>((uint16_t(base[address]) << 8) | base[address + 1]);
-}
-
-struct LayerStoreState {
-    uint32_t address = 0;
-    uint32_t stamp = 0;
-    mcla::livery::LayerResidual residual;
-};
-
-std::array<LayerStoreState, 32> g_layer_stores;
-uint32_t g_layer_store_stamp = 0;
-float g_layer_scaled_delta = 0.0f;
-bool g_layer_delta_ready = false;
-
-LayerStoreState& LayerStore(uint32_t address) {
-    if (++g_layer_store_stamp == 0) ++g_layer_store_stamp;
-    LayerStoreState* free_slot = nullptr;
-    LayerStoreState* oldest = &g_layer_stores[0];
-    for (LayerStoreState& state : g_layer_stores) {
-        if (state.address == 0) {
-            if (!free_slot) free_slot = &state;
-            continue;
-        }
-        if (state.address == address) {
-            state.stamp = g_layer_store_stamp;
-            return state;
-        }
-        if (state.stamp < oldest->stamp) oldest = &state;
-    }
-    LayerStoreState& state = free_slot ? *free_slot : *oldest;
-    state = LayerStoreState{};
-    state.address = address;
-    state.stamp = g_layer_store_stamp;
-    return state;
-}
-
 mcla::livery::PickerClock g_picker;
 uint32_t g_picker_garage = 0;
 uint32_t g_picker_slot = 0;
 uint32_t g_ui_frame = 0;
+
+struct LayerFieldState {
+    uint32_t layer = 0;
+    uint32_t attr = 0;
+    uint32_t axis = 0;
+    uint32_t group = 0;
+    uint32_t stamp = 0;
+    mcla::livery::TickClock clock;
+};
+
+std::array<LayerFieldState, 32> g_layer_fields;
+uint32_t g_layer_stamp = 0;
 
 bool IsContinuousCaller(bool saturation, uint32_t caller) {
     if (saturation) return caller == kPickerSaturationCaller;
@@ -99,38 +59,67 @@ float GuestFrameDt() {
     return ReadGuestF32(base, kGuestFrameDelta);
 }
 
-void ScaleLayerDelta(PPCRegister& delta) {
-    delta.f64 = mcla::livery::LayerScaledStep(static_cast<float>(delta.f64), GuestFrameDt());
-    g_layer_scaled_delta = static_cast<float>(delta.f64);
-    g_layer_delta_ready = true;
+LayerFieldState& LayerField(uint32_t layer, uint32_t attr, uint32_t axis, uint32_t group) {
+    if (++g_layer_stamp == 0) ++g_layer_stamp;
+    LayerFieldState* free_slot = nullptr;
+    LayerFieldState* oldest = &g_layer_fields[0];
+    for (LayerFieldState& state : g_layer_fields) {
+        if (state.layer == 0) {
+            if (!free_slot) free_slot = &state;
+            continue;
+        }
+        if (state.layer == layer && state.attr == attr && state.axis == axis &&
+            state.group == group) {
+            state.stamp = g_layer_stamp;
+            return state;
+        }
+        if (state.stamp < oldest->stamp) oldest = &state;
+    }
+    LayerFieldState& state = free_slot ? *free_slot : *oldest;
+    state = LayerFieldState{};
+    state.layer = layer;
+    state.attr = attr;
+    state.axis = axis;
+    state.group = group;
+    state.stamp = g_layer_stamp;
+    return state;
+}
+
+void ApplyLayerDelta(PPCRegister& delta, uint32_t layer, uint32_t attr, uint32_t axis,
+                     uint32_t group) {
+    delta.f64 = mcla::livery::LayerStepDelta(static_cast<float>(delta.f64), GuestFrameDt(),
+                                             LayerField(layer, attr, axis, group).clock);
 }
 
 }  // namespace
 
-REX_EXTERN(__imp__rex_sub_8213E850);
-extern "C" REX_FUNC(rex_sub_8213E850) {
-    if (!base || !IsLayerStoreCaller(static_cast<uint32_t>(ctx.lr))) {
-        __imp__rex_sub_8213E850(ctx, base);
-        return;
-    }
-    const uint32_t address = ctx.r3.u32;
-    const uint16_t actual = ReadGuestU16(base, address);
-    const float requested = static_cast<float>(ctx.f1.f64);
-    const float delta = g_layer_delta_ready
-                            ? g_layer_scaled_delta
-                            : requested - mcla::livery::HalfFloatValue(actual);
-    g_layer_delta_ready = false;
-    LayerStoreState& state = LayerStore(address);
-    ctx.f1.f64 = state.residual.Accumulate(actual, requested, delta);
-    __imp__rex_sub_8213E850(ctx, base);
-    state.residual.Observe(ReadGuestU16(base, address));
+// StartEditingLayer (case 60 of sub_826AB520) calls sub_82699798. Reset the sub-tick time
+// leftovers for a new editor session.
+REX_EXTERN(__imp__rex_sub_82699798);
+extern "C" REX_FUNC(rex_sub_82699798) {
+    mcla::livery::ResetLayerClocks();
+    __imp__rex_sub_82699798(ctx, base);
 }
 
-void MCLALiveryLayerStep(PPCRegister& f13) { ScaleLayerDelta(f13); }
+void MCLALiveryLayerStep(PPCRegister& f13, PPCRegister& r31, PPCRegister& r30,
+                         PPCRegister& r26, PPCRegister& r28) {
+    auto* base = larecomp::guest::Membase();
+    if (!base) return;
+    const uint32_t attr = ReadGuestU32(base, r30.u32);
+    if (attr != 1 && attr != 2 && attr != 6) return;
+    ApplyLayerDelta(f13, r31.u32, attr, r26.u32 & 0xFF, r28.u32 & 0xFF);
+}
 
-void MCLALiveryLayerRotate(PPCRegister& f31) { ScaleLayerDelta(f31); }
+void MCLALiveryLayerRotate(PPCRegister& f31, PPCRegister& r31) {
+    ApplyLayerDelta(f31, r31.u32, 3, 0, 0);
+}
 
 namespace mcla::livery {
+
+void ResetLayerClocks() {
+    g_layer_fields = {};
+    g_layer_stamp = 0;
+}
 
 void ResetPickerSteps() {
     ResetPickerAll();
@@ -165,10 +154,12 @@ int ScalePickerStep(bool saturation, uint32_t caller, uint32_t garage, uint32_t 
 
 #else  // REXGLUE_HAS_XEO3_TARGET
 
-void MCLALiveryLayerStep(PPCRegister& f13) {}
-void MCLALiveryLayerRotate(PPCRegister& f31) {}
+void MCLALiveryLayerStep(PPCRegister& f13, PPCRegister& r31, PPCRegister& r30,
+                         PPCRegister& r26, PPCRegister& r28) {}
+void MCLALiveryLayerRotate(PPCRegister& f31, PPCRegister& r31) {}
 
 namespace mcla::livery {
+void ResetLayerClocks() {}
 void ResetPickerSteps() {}
 void BeginUiFrame() {}
 int ScalePickerStep(bool, uint32_t, uint32_t, uint32_t, int delta, bool*) { return delta; }
