@@ -664,13 +664,15 @@ add_executable(larecomp_spec_occlusion_test EXCLUDE_FROM_ALL spec_occlusion_test
 # hlsl/rt_denoise_common.hlsli as C++ and compares it with the twins, runs a CPU model of the two stages on synthetic frames, and reads the sources it is given) likewise:
 #   cmake --build <dir> --target larecomp_rt_denoise_test, then run src/gpu/larecomp_rt_denoise_test <src/gpu dir> [--print] (exit 0 = passed).
 add_executable(larecomp_rt_denoise_test EXCLUDE_FROM_ALL rt_denoise_test.cpp)
-if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
-        target_compile_options(larecomp_rt_denoise_test PRIVATE /clang:-ffp-contract=off)
-    else()
-        target_compile_options(larecomp_rt_denoise_test PRIVATE -ffp-contract=off)
+# Match the game's separate multiply and add rounding in exact CPU comparisons.
+function(larecomp_test_no_contraction target)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+        target_compile_options(${target} PRIVATE /clang:-ffp-contract=off)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(${target} PRIVATE -ffp-contract=off)
     endif()
-endif()
+endfunction()
+larecomp_test_no_contraction(larecomp_rt_denoise_test)
 add_executable(larecomp_rt_denoise_v2_test EXCLUDE_FROM_ALL rt_denoise_v2_test.cpp)
 add_executable(larecomp_car_rt_denoise_v2_test EXCLUDE_FROM_ALL car_rt_denoise_v2_test.cpp)
 # The NaN guard (hlsl/nan_guard.hlsli: a NaN decided by its bits, the same on D3D12 and on Vulkan, whose max / min / clamp / saturate disagree about a NaN; it compiles the .hlsli as C++ and compares it with the
@@ -797,6 +799,7 @@ target_link_libraries(larecomp_car_frame_identity_test PRIVATE plume rex::sdk)
 # variants) likewise:
 #   cmake --build <dir> --target larecomp_car_shadow_map_rules_test, then run src/gpu/larecomp_car_shadow_map_rules_test (exit 0 = passed).
 add_executable(larecomp_car_shadow_map_rules_test EXCLUDE_FROM_ALL car_shadow_map_rules_test.cpp)
+larecomp_test_no_contraction(larecomp_car_shadow_map_rules_test)
 # The headlight shadow maps' rules (local_shadow_rules.h: the setting, the atlas, the lights' groups and views, the matrices and the replay's c8-c11,
 # the camera out of a draw's bank, which draws are casters, the face culling and the pipeline key) likewise:
 #   cmake --build <dir> --target larecomp_local_shadow_rules_test, then run src/gpu/larecomp_local_shadow_rules_test (exit 0 = passed).
@@ -1367,6 +1370,7 @@ target_link_libraries(larecomp_render_draw_memo_test PRIVATE plume rex::sdk)
 # compiled as C++, the float16 image and the display's table written out again, the older path against the new:
 #   cmake --build <dir> --target larecomp_hdr_compose_test, then run src/gpu/larecomp_hdr_compose_test (exit 0 = passed).
 add_executable(larecomp_hdr_compose_test EXCLUDE_FROM_ALL hdr_compose_test.cpp)
+larecomp_test_no_contraction(larecomp_hdr_compose_test)
 
 # The only translation units that see a backend's own objects (backend.h).
 if("D3D12" IN_LIST LARECOMP_GPU_BACKENDS)
