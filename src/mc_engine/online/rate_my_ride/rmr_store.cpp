@@ -300,6 +300,11 @@ bool Store::Open(std::string* error) {
 #else
   if (!Load(error) || !RemoveUnreferencedFiles(error)) return false;
 #endif
+#ifdef LARECOMP_RMR_SQLITE
+  // Server mode: tournament weeks/awards are imported/opened with startup so a
+  // failed import or a changed legacy file refuses to start.
+  if (!awards_.Open(error)) return false;
+#else
   // Recover existing tournament files at startup without settling any week.
   // Keep a new store lazy so files supplied before its first tournament request
   // are loaded in the usual way.
@@ -311,6 +316,7 @@ bool Store::Open(std::string* error) {
       break;
     }
   }
+#endif
   return true;
 }
 

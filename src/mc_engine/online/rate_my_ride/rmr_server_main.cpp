@@ -23,7 +23,9 @@
 // GET  /lb/v1   -> leaderboards status
 // POST /lb/v1   -> one leaderboard request (binary, see leaderboards/lb_protocol.h)
 //
-// The leaderboards live in <dir>/leaderboards/leaderboards.db.
+// The leaderboards live in <dir>/leaderboards/leaderboards.sqlite3 and the
+// tournament weeks/awards in <dir>/tournament.sqlite3 (legacy .db/.txt files
+// are imported on first start).
 //
 
 #include <atomic>
