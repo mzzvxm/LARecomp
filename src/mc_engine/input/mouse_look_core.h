@@ -82,19 +82,21 @@ struct Facts {
   bool phone = false;           // the Sidekick phone is up
   bool map = false;             // the full map has the pointer
   bool overlay = false;         // an overlay (F4, a browser) wants the mouse
+  bool cutscene = false;        // a cutscene is playing (the script is on a scene, or the camera hand-over)
   bool drag = false;            // off the road (a menu, the garage, the pause menu, the photo mode) with a mouse button held: the mouse is the right stick
 };
 
-enum class Why : uint8_t { On = 0, Off, Overlay, NoFocus, PadInUse, Menu, Map, Phone, NotDriving, Drag };
+enum class Why : uint8_t { On = 0, Off, Overlay, NoFocus, PadInUse, Cutscene, Menu, Map, Phone, NotDriving, Drag };
 
 // The first reason that says no (hard reasons first, NotDriving last: it is the soft one).
 // A drag off the road needs no look to be wanted and no car: only the hard reasons (an overlay, the focus, a controller, the map, the phone) stop it.
 inline Why Decide(const Facts& f) {
-  if (f.drag && f.focused && f.keyboard_mouse && !f.overlay && !f.map && !f.phone) return Why::Drag;
+  if (f.drag && f.focused && f.keyboard_mouse && !f.overlay && !f.map && !f.phone && !f.cutscene) return Why::Drag;
   if (!f.wanted) return Why::Off;
   if (f.overlay) return Why::Overlay;
   if (!f.focused) return Why::NoFocus;
   if (!f.keyboard_mouse) return Why::PadInUse;
+  if (f.cutscene) return Why::Cutscene;
   if (f.menu) return Why::Menu;
   if (f.map) return Why::Map;
   if (f.phone) return Why::Phone;
@@ -109,6 +111,7 @@ inline const char* WhyText(Why w) {
     case Why::Overlay: return "an overlay wants the mouse";
     case Why::NoFocus: return "the window lost the focus";
     case Why::PadInUse: return "a controller is in use";
+    case Why::Cutscene: return "a cutscene is playing";
     case Why::Menu: return "a menu is up";
     case Why::Map: return "the map has the pointer";
     case Why::Phone: return "the Sidekick phone is up";
