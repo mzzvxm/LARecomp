@@ -1,13 +1,15 @@
 """Build and run standalone CMake tests in a clean checkout."""
 
+import json
 import os
 import re
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from urllib.request import urlopen
 
-from build import SDK_REPOSITORY, configure_options, fetch, provision, read_json
+from build import SDK_RELEASES, configure_options, fetch, provision, read_json, unpack
 
 ROOT = Path(__file__).resolve().parents[2]
 PLATFORM = {"darwin": "macos", "win32": "windows", "linux": "linux"}[sys.platform]
@@ -64,6 +66,27 @@ def summary(message):
         print(message + "\n", file=out)
 
 
+def mac_packages(work, commit):
+    # The bundled Mac front end needs the newer compiler library for SPIR-V.
+    short = commit[:12]
+    release = f"{SDK_RELEASES}/sdk-{short}"
+    with urlopen(f"{release}/sdk-prebuilt-{short}.json", timeout=120) as response:
+        fragment = json.load(response)
+    sdk = fragment["sdkPrebuiltMac"]
+    dxc = fragment["sdkPrebuiltMacDxc"]
+    if sdk["sdkCommit"] != commit or sdk["toolchain"] != "macos-arm64":
+        raise ValueError("Unexpected Mac SDK revision or toolchain")
+    for entry, name, folder in (
+        (sdk, f"lar-rxsdk-prebuilt-{short}-macos-arm64.tar.gz", "sdk"),
+        (dxc, f"lar-rxsdk-mac-dxc-{short}-v1.9.2609.tar.gz", "dxc"),
+    ):
+        url = f"{release}/{name}"
+        if (entry["url"] != url or entry["architecture"] != "arm64"
+                or entry["macosDeploymentTarget"] != "26.0"):
+            raise ValueError(f"Unexpected Mac package for {name}")
+        unpack(fetch(work / "downloads", url, entry["sha256"], entry["size"]), work / folder)
+
+
 def toolchain(work, recipe):
     if PLATFORM != "macos":
         provision(ROOT, work, PLATFORM)
@@ -72,21 +95,10 @@ def toolchain(work, recipe):
             env["LD_LIBRARY_PATH"] += f":{work}/sdk/lib"
         return cmake, ninja, env, options
 
-    # The prebuilt SDK packages target x86-64. Build the required SDK libraries
-    # alongside the arm64 tests at the same revision.
-    sdk = work / "sdk"
-    subprocess.run(["git", "init", sdk], check=True)
-    for args in [
-        ["remote", "add", "origin", f"https://github.com/{SDK_REPOSITORY}.git"],
-        ["fetch", "--depth=1", "origin", recipe["sdk"]["commit"]],
-        ["checkout", "--detach", "FETCH_HEAD"],
-        ["submodule", "update", "--init", "--recursive", "--depth=1"],
-    ]:
-        subprocess.run(["git", "-C", sdk, *args], check=True)
+    mac_packages(work, recipe["sdk"]["commit"])
     return Path("cmake"), "ninja", os.environ.copy(), [
-        "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", f"-DREXSDK_DIR={sdk}",
-        "-DREXGLUE_GPU_VULKAN=OFF", "-DREXGLUE_ENABLE_TRACY=OFF",
-        f"-DLARECOMP_DXC_MACOS_LIB={ROOT}/thirdparty/dxc-bin/lib/arm64/libdxcompiler.dylib",
+        "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", f"-DCMAKE_PREFIX_PATH={work}/sdk",
+        f"-DLARECOMP_DXC_MACOS_LIB={work}/dxc/lib/libdxcompiler.dylib",
     ]
 
 
