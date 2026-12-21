@@ -100,7 +100,9 @@ The two timeouts differ on purpose, and both are the game's own: the browser rea
       "game": 1, "min": 1, "max": 1,
       "fit": "fits",                 // "fits" | "too_old" | "too_new" | "unknown" (unknown = compatible)
       "compatible": true,
-      "label": ""                    // "Different version" when fit is too_old or too_new
+      "label": "",                   // "Different version" when fit is too_old or too_new
+      "too_old_message": "Your version of LARecomp is too old for this server. Update the game, then try again.",
+      "too_new_message": "This server hasn't been updated for your version of LARecomp yet. Try another server, or switch to Stable in the launcher."
     },
     "ping_ms": 23,                  // null when it did not answer
     "name": "", "description": "Line one\nLine two", "region": "EU",
