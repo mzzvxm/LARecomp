@@ -327,6 +327,28 @@ void TestLimiterGrowthAndLru() {
   Check(net_cap.bucket_count() == 2 &&
             !net_cap.Consume(BucketScope::kNetwork, BucketClass::kRead, 0xCB007100u).allowed,
         "the protected /24 bucket keeps its spent tokens after the refused call");
+
+  now = 0;
+  LimiterOptions owner_cap_options;
+  owner_cap_options.max_buckets = 2;
+  owner_cap_options.bucket_idle_ms = 1000000;
+  owner_cap_options.sweep_interval_ms = 100000;
+  owner_cap_options.policies[static_cast<size_t>(BucketClass::kRead)] = {0.001, 1.0, false};
+  Limiter owner_cap(owner_cap_options, clock);
+  Check(owner_cap.Consume(BucketScope::kOwner, BucketClass::kRead, 9).allowed,
+        "capacity fixture spends the owner bucket");
+  now = 1;
+  Check(owner_cap.Consume(BucketScope::kNetwork, BucketClass::kRead, 0xCB007100u).allowed,
+        "capacity fixture fills the table behind the owner bucket");
+  now = 2;
+  Check(!owner_cap
+             .Consume({{BucketScope::kAddress, 0xCB007102u}, {BucketScope::kOwner, 9}},
+                      BucketClass::kRead)
+             .allowed,
+        "a new address at capacity protects an existing owner bucket at the LRU front");
+  Check(owner_cap.bucket_count() == 2 &&
+            !owner_cap.Consume(BucketScope::kOwner, BucketClass::kRead, 9).allowed,
+        "the protected owner bucket keeps its spent tokens after the refused call");
 }
 
 void TestBanListAndReloader() {
