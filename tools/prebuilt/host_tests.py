@@ -182,17 +182,51 @@ def test_environment(env, scratch):
 def reports_skip(output):
     return re.search(
         rb"(?im)^[ \t]*(?:skip(?:ped)?(?:\s*:|$)|skipped\s+|not run\b|"
-        rb"(?:[^:\r\n]+:\s*)?0 checks\b|[\w.-]+:\s*skipped:|[\w.-]+_test:[^\r\n]*\bskipped\b|"
+        rb"\(no [^\r\n]*(?:given|were not compared)|(?:[^:\r\n]+:\s*)?0 checks\b|"
+        rb"[\w.-]+:\s*skipped:|[\w.-]+_test:[^\r\n]*\bskipped\b|"
         rb"[^\r\n]*\bchecks? (?:is|are|were) skipped\b)", output)
 
 
+def ray_arguments(exe, work, env):
+    backend = "d3d12" if PLATFORM == "windows" else "vulkan"
+    # Probe in a separate process so the D3D12 test can enable validation
+    # before creating its first device.
+    isolated = test_environment(env, work / "scratch/ray-probe")
+    probe = subprocess.run([exe, backend, "--probe"], env=isolated, cwd=ROOT, timeout=60, check=False)
+    if probe.returncode == 77:
+        return None
+    probe.check_returncode()
+    shader = ROOT / "src/gpu/hlsl/rt_as_parity_cs.hlsl"
+    blob = work / "rt-as.bin"
+    flags = []
+    if PLATFORM == "windows":
+        dxc = work / "dxc/bin/x64/dxc.exe"
+    else:
+        flags = ["-spirv", "-fspv-target-env=vulkan1.2"]
+        if PLATFORM == "macos":
+            dxc = ROOT / "thirdparty/dxc-bin/bin/arm64/dxc-macos"
+            isolated["DYLD_LIBRARY_PATH"] = str(work / "dxc/lib")
+        else:
+            dxc = work / "dxc/bin/dxc"
+            isolated["LD_LIBRARY_PATH"] = str(work / "dxc/lib")
+    subprocess.run([dxc, "-T", "cs_6_5", "-E", "main", *flags, "-Fo", blob, shader],
+                   env=isolated, cwd=ROOT, check=True, timeout=60)
+    return [backend, blob]
+
+
 def run_tests(tests, work, env):
-    unavailable = RAY_QUERY.copy()
+    unavailable = set()
+    parity = None
+    if RAY_QUERY.intersection(tests):
+        parity = ray_arguments(tests["rt_as_parity"], work, env)
+        if parity is None:
+            unavailable.update(RAY_QUERY)
     if METAL.intersection(tests):
         probe = "import Metal\nprint(MTLCreateSystemDefaultDevice() == nil ? 0 : 1)"
         if subprocess.check_output(["swift", "-e", probe], text=True).strip() == "0":
             unavailable.update(METAL)
-    for group, reason in [(RETAIL, "retail shaders"), (unavailable, "GPU device")]:
+    for group, reason in [(RETAIL, "retail shaders"), (unavailable & RAY_QUERY, "ray queries"),
+                          (unavailable & METAL, "Metal device")]:
         excluded = sorted(group.intersection(tests))
         if excluded:
             summary(f"Requires {reason} (not run) — " + ", ".join(excluded))
@@ -203,7 +237,8 @@ def run_tests(tests, work, env):
         if name in unavailable or name in RETAIL:
             continue
         count += 1
-        for index, args in enumerate(arguments(name, work)):
+        scenarios = [parity] if name == "rt_as_parity" else arguments(name, work)
+        for index, args in enumerate(scenarios):
             scratch = work / "scratch" / name / str(index)
             isolated = test_environment(env, scratch)
             print(exe.name, *args)

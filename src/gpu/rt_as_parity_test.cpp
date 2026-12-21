@@ -238,10 +238,11 @@ bool Run(RenderDevice& device, const std::vector<char>& code, RenderShaderFormat
 
 int main(int argc, char** argv) {
   if (argc != 3 && argc != 4) {
-    std::puts("Usage: larecomp_rt_as_parity_test {d3d12|vulkan} {shader blob} [adapter]");
+    std::puts("Usage: larecomp_rt_as_parity_test {d3d12|vulkan} {shader blob|--probe} [adapter]");
     return 2;
   }
   const std::string_view backend = argv[1];
+  const bool probe = std::string_view(argv[2]) == "--probe";
   std::unique_ptr<plume::RenderInterface> render_interface;
   auto format = plume::RenderShaderFormat::UNKNOWN;
   if (backend == "vulkan") {
@@ -250,12 +251,18 @@ int main(int argc, char** argv) {
   }
 #if defined(_WIN32)
   if (backend == "d3d12") {
-    if (!EnableD3D12Validation()) return 1;
+    if (!probe && !EnableD3D12Validation()) return 1;
     render_interface = plume::CreateD3D12Interface();
     format = plume::RenderShaderFormat::DXIL;
   }
 #endif
   auto device = render_interface ? render_interface->createDevice(argc == 4 ? argv[3] : "") : nullptr;
+  if (probe) {
+    if (!device) std::puts("SKIPPED: no usable graphics device");
+    else if (!device->getCapabilities().rayQuery) std::puts("SKIPPED: device lacks ray queries");
+    else return 0;
+    return 77;
+  }
   if (!device || !device->getCapabilities().rayQuery) {
     Fail("ray query device");
     return 1;

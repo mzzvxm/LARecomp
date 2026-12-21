@@ -1,13 +1,46 @@
 import hashlib
 import json
 import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import host_tests
 from build import PINS, SDK_RELEASES, TOOLCHAIN, fetch, main, sdk_pin
 from release import expired_drafts, upload
+
+
+class HostTests(unittest.TestCase):
+    def test_wiring_inputs(self):
+        self.assertEqual(host_tests.arguments("rpc_toggle", Path(".")), [[host_tests.ROOT / "src"]])
+
+    def test_skip_diagnostics(self):
+        for line in (b"SKIPPED TestWorker", b"curl_get_test: skipped: no libcurl",
+                     b"choice box: 0 checks, 0 failed", b"note: the wiring checks were skipped",
+                     b"(no src/gpu folder given: the source checks were left out)",
+                     b"(no HH_WITH_ORIGINALS: the recompiled functions were not compared)",
+                     b"scene_want_test: source check skipped (missing folder)"):
+            self.assertTrue(host_tests.reports_skip(line), line)
+        for line in (b"10 checks, 0 failed", b"info: frames repeated or skipped: 0"):
+            self.assertFalse(host_tests.reports_skip(line), line)
+
+    @patch("host_tests.subprocess.run")
+    def test_ray_probe(self, run):
+        for platform, backend in (("windows", "d3d12"), ("linux", "vulkan"), ("macos", "vulkan")):
+            with tempfile.TemporaryDirectory() as folder, patch.object(host_tests, "PLATFORM", platform):
+                work = Path(folder)
+                run.return_value = subprocess.CompletedProcess([], 0)
+                self.assertEqual(host_tests.ray_arguments("test", work, {}), [backend, work / "rt-as.bin"])
+                self.assertEqual(run.call_args_list[-2].args[0], ["test", backend, "--probe"])
+                self.assertEqual("-spirv" in run.call_args.args[0], backend == "vulkan")
+        with tempfile.TemporaryDirectory() as folder:
+            run.return_value = subprocess.CompletedProcess([], 77)
+            self.assertIsNone(host_tests.ray_arguments("test", Path(folder), {}))
+        with tempfile.TemporaryDirectory() as folder, self.assertRaises(subprocess.CalledProcessError):
+            run.return_value = subprocess.CompletedProcess(["test"], 1)
+            host_tests.ray_arguments("test", Path(folder), {})
 
 
 class Metadata(unittest.TestCase):
