@@ -2382,6 +2382,7 @@ else()
         src/mc_engine/online/leaderboards/lb_protocol.cpp
         src/mc_engine/online/tournament_schedule.cpp
         src/mc_engine/online/tournament_awards.cpp
+        src/mc_engine/online/server_abuse/server_abuse.cpp
         thirdparty/monocypher/monocypher.c
     )
     larecomp_enable_sqlite_store(larecomp_rmr_log_test)
@@ -2516,6 +2517,7 @@ else()
         src/mc_engine/online/rate_my_ride/rmr_net.cpp
         src/mc_engine/online/leaderboards/lb_protocol.cpp
         src/mc_engine/online/leaderboards/lb_store.cpp
+        src/mc_engine/online/server_abuse/server_abuse.cpp
         thirdparty/monocypher/monocypher.c
     )
     larecomp_enable_sqlite_store(larecomp_rmr_server_test)
