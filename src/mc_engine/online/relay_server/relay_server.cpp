@@ -168,7 +168,52 @@ void (*g_test_http_hook)() = nullptr;
 void (*g_test_peer_hook)() = nullptr;
 std::atomic<uint64_t> g_test_bcast_peer_visits{0};
 std::atomic<uint64_t> g_test_budget_drops[3] = {};
+std::atomic<uint64_t> g_test_index_errors{0};
+std::atomic<uint64_t> g_test_last_removed_sid{0};
+std::atomic<uint64_t> g_test_removed_count{0};
+std::atomic<int64_t> g_test_reach_entries{0};
+int64_t g_test_recompute_ms = 250;
+int64_t g_test_host_grace_ms = 15000;
+int64_t g_test_link_ttl_ms = 20000;
+int64_t g_test_lan_reach_ms = 30000;
+int64_t g_test_session_timeout_ms = 15000;
+int64_t g_test_kick_cooldown_ms = 30000;
+int64_t g_test_shadow_log_ms = 10000;
 #endif
+
+// How a LAN search on port 1001 reaches peers. all = every peer (the old
+// behaviour), shadow = route as all and count what hosts-only would miss,
+// hosts = only peers advertised as hosts.
+enum class SearchRouting { kAll = 0, kShadow = 1, kHosts = 2 };
+
+const char* SearchRoutingName(SearchRouting r) {
+  switch (r) {
+    case SearchRouting::kShadow: return "shadow";
+    case SearchRouting::kHosts: return "hosts";
+    default: return "all";
+  }
+}
+
+// A host that sends one heartbeat or register without is_host stays in the
+// host set for this long (the protected-rooms design uses the same grace).
+constexpr int64_t kHostGraceMs = 15000;
+// A unicast on the discovery port counts as a reply to a search only if the
+// destination peer searched within this window.
+constexpr int64_t kSearchReplyWindowMs = 2000;
+constexpr int64_t kShadowLogMs = 10000;
+// From the SDK, a LAN search is a title UDP datagram carried unchanged in a
+// kRelay broadcast to port 1001 (mcla_online.h/SendRelay). A zero or under
+// 4-byte datagram cannot be a title search query and counts separately.
+constexpr uint16_t kMinSearchInnerLen = 4;
+
+// Shadow search-routing counters, always published in /status. They only move
+// while search_routing = "shadow".
+std::atomic<uint64_t> g_search_broadcasts{0};
+std::atomic<uint64_t> g_port1001_non_search_broadcasts{0};
+std::atomic<uint64_t> g_search_replies_from_hosts{0};
+std::atomic<uint64_t> g_search_replies_from_non_hosts{0};
+std::atomic<int> g_search_routing_mode{0};
+
 
 // The LAN discovery port: broadcasts on it go to every host (the peers that
 // answer LAN searches), and a unicast to it is a host answering a finder.
@@ -218,6 +263,56 @@ constexpr int64_t kBudgetLogMs = 5000;
 
 // Relayed-traffic classes, each with its own budget and peak counter.
 enum TrafficClass { kClassAll = 0, kClassDiscovery = 1, kClassUnanswered = 2, kClassCount = 3 };
+
+int64_t RecomputeMs() {
+#ifdef LARECOMP_RELAY_TESTING
+  return g_test_recompute_ms;
+#else
+  return 250;
+#endif
+}
+int64_t HostGraceMs() {
+#ifdef LARECOMP_RELAY_TESTING
+  return g_test_host_grace_ms;
+#else
+  return kHostGraceMs;
+#endif
+}
+int64_t LinkTtlMs() {
+#ifdef LARECOMP_RELAY_TESTING
+  return g_test_link_ttl_ms;
+#else
+  return kLinkTtlMs;
+#endif
+}
+int64_t LanReachMs() {
+#ifdef LARECOMP_RELAY_TESTING
+  return g_test_lan_reach_ms;
+#else
+  return kLanReachMs;
+#endif
+}
+int64_t SessionTimeoutMs() {
+#ifdef LARECOMP_RELAY_TESTING
+  return g_test_session_timeout_ms;
+#else
+  return kSessionTimeoutSec * 1000;
+#endif
+}
+int64_t KickCooldownMs() {
+#ifdef LARECOMP_RELAY_TESTING
+  return g_test_kick_cooldown_ms;
+#else
+  return 30000;
+#endif
+}
+int64_t ShadowLogMs() {
+#ifdef LARECOMP_RELAY_TESTING
+  return g_test_shadow_log_ms;
+#else
+  return kShadowLogMs;
+#endif
+}
 
 // Token bucket refilled at `limit` tokens a second. It holds at least `limit`
 // tokens, and enough room for one packet's copy count so a single broadcast to
@@ -277,6 +372,8 @@ struct Peer {
   int64_t last_seen_ms = 0;
   int64_t connect_ms = 0;   // first seen (for the "connected for" column)
   int64_t lan_reply_ms = 0; // last time it answered a LAN search (0 = never)
+  int64_t host_grace_until_ms = 0;  // keep advertising host through a stray is_host=0
+  int64_t last_search_ms = 0;       // last search-like port-1001 broadcast (shadow)
   uint64_t rx_pkts = 0, tx_pkts = 0, rx_bytes = 0, tx_bytes = 0;  // relay counters
   int rtt_ms = -1;          // last measured round trip (ms); -1 = unknown
   uint64_t ping_token = 0;  // token of the outstanding RTT probe
@@ -769,7 +866,7 @@ void ApplyAdminCommand(const AdminCmd& cm, int64_t now, std::unordered_map<uint6
     banned_ips.erase(cm.ip_net);
     kick_until.erase(cm.ip_net);
   }
-  if (cm.type == 0) kick_until[cm.ip_net] = now + 30000;
+  if (cm.type == 0) kick_until[cm.ip_net] = now + KickCooldownMs();
   if (cm.type == 0 || cm.type == 1) {
     char ip[64];
     IpToStr(cm.ip_net, ip, sizeof(ip));
@@ -825,6 +922,10 @@ std::string g_token;                   // admin token; every request must carry 
 //                                      1001, which go to every host)
 //   limit_unanswered_pps = 200         of those, packets to a player who has not
 //                                      answered the sender
+//   search_routing = "all"             LAN search routing: "all" (every peer),
+//                                      "shadow" (route as all, count what hosts
+//                                      would miss in /status and the log), or
+//                                      "hosts" (advertised hosts only)
 //
 // Strings are UTF-8; control characters are dropped. Without server.toml (or
 // without a name in it) the older relay_name.txt / relay_icon.png still work.
@@ -893,6 +994,7 @@ struct Identity {
   int limit_discovery_pps = 50;    // broadcasts on the discovery port (fan out to hosts)
   int limit_unanswered_pps = 200;  // unicasts to a peer that has not answered the sender
   int max_peers_per_ip = 128;      // live peers one address may hold
+  SearchRouting search_routing = SearchRouting::kAll;  // all, shadow or hosts
   int drain_max_sec = 4 * 3600;    // drain: exit after this long even with peers left
 };
 
@@ -1255,6 +1357,17 @@ ConfigStatus LoadConfig(bool log) {
     limit_key("limit_peer_pps", id.limit_peer_pps);
     limit_key("limit_discovery_pps", id.limit_discovery_pps);
     limit_key("limit_unanswered_pps", id.limit_unanswered_pps);
+    if (has("search_routing")) {
+      const std::string v = TrimAscii(get("search_routing"));
+      if (v == "all")
+        id.search_routing = SearchRouting::kAll;
+      else if (v == "shadow")
+        id.search_routing = SearchRouting::kShadow;
+      else if (v == "hosts")
+        id.search_routing = SearchRouting::kHosts;
+      else
+        warn("search_routing must be all, shadow or hosts; keeping the previous value");
+    }
     if (has("max_peers_per_ip")) {
       const std::string v = get("max_peers_per_ip");
       const std::string text = TrimAscii(v);
@@ -1412,6 +1525,7 @@ ConfigStatus LoadConfig(bool log) {
       id.limit_peer_pps != g_ident.limit_peer_pps ||
       id.limit_discovery_pps != g_ident.limit_discovery_pps ||
       id.limit_unanswered_pps != g_ident.limit_unanswered_pps ||
+      id.search_routing != g_ident.search_routing ||
       id.max_peers_per_ip != g_ident.max_peers_per_ip ||
       id.drain_max_sec != g_ident.drain_max_sec || icon_file != g_icon_file ||
       log_full_addresses != g_log_full_addresses.load() ||
@@ -2006,6 +2120,16 @@ std::string BuildStatusJson() {
   j += ",\"active_rooms\":" + std::to_string(g_status_active_rooms.load());
   j += ",\"draining\":";
   j += g_drain_active.load() ? "true" : "false";
+  j += ",\"search_routing\":\"";
+  j += SearchRoutingName(static_cast<SearchRouting>(g_search_routing_mode.load()));
+  j += "\"";
+  j += ",\"search_broadcasts\":" + std::to_string(g_search_broadcasts.load(std::memory_order_relaxed));
+  j += ",\"port1001_non_search_broadcasts\":" +
+       std::to_string(g_port1001_non_search_broadcasts.load(std::memory_order_relaxed));
+  j += ",\"search_replies_from_hosts\":" +
+       std::to_string(g_search_replies_from_hosts.load(std::memory_order_relaxed));
+  j += ",\"search_replies_from_non_hosts\":" +
+       std::to_string(g_search_replies_from_non_hosts.load(std::memory_order_relaxed));
 #ifdef LARECOMP_RELAY_TESTING
   j += ",\"bcast_peer_visits\":" + std::to_string(g_test_bcast_peer_visits.load(std::memory_order_relaxed));
   j += ",\"budget_drop_peer\":" +
@@ -2771,18 +2895,56 @@ int main(int argc, char** argv) {
   // sender's room. recompute_rooms() rebuilds it (the source of truth for a
   // split); insert/remove/merge keep it current between recomputes.
   std::unordered_map<uint32_t, std::vector<Peer*>> room_members;
-  // Advertised hosts (SessionInfo::is_host), the only peers that answer LAN
-  // searches. Updated by store_session() when a register/heartbeat changes
-  // the flag and erased in remove_peer().
-  std::unordered_set<Peer*> host_peers;
+  // Advertised hosts (by vip) plus hosts inside the 15 s grace after one
+  // is_host=0 heartbeat. store_session() and remove_peer() keep it current;
+  // recompute_rooms() rebuilds it with room_members() so no entry stays stale.
+  std::unordered_set<uint32_t> host_peers;
   auto add_room_member = [&](Peer* p) { room_members[p->room].push_back(p); };
   auto remove_room_member = [&](Peer* p) {
     auto it = room_members.find(p->room);
-    if (it == room_members.end()) return;
+    if (it == room_members.end()) {
+#ifdef LARECOMP_RELAY_TESTING
+      g_test_index_errors.fetch_add(1, std::memory_order_relaxed);
+#endif
+      return;
+    }
     auto& members = it->second;
+    if (std::find(members.begin(), members.end(), p) == members.end()) {
+#ifdef LARECOMP_RELAY_TESTING
+      g_test_index_errors.fetch_add(1, std::memory_order_relaxed);
+#endif
+      return;
+    }
     members.erase(std::remove(members.begin(), members.end(), p), members.end());
     if (members.empty()) room_members.erase(it);
   };
+#ifdef LARECOMP_RELAY_TESTING
+  auto check_indices = [&]() {
+    std::unordered_map<const Peer*, uint32_t> live;
+    for (const auto& kv : peers) live.emplace(&kv.second, kv.second.room);
+    std::unordered_set<const Peer*> seen;
+    size_t total = 0;
+    for (const auto& kv : room_members) {
+      for (Peer* p : kv.second) {
+        ++total;
+        auto lit = live.find(p);
+        if (lit == live.end() || lit->second != kv.first || !seen.insert(p).second)
+          g_test_index_errors.fetch_add(1, std::memory_order_relaxed);
+      }
+    }
+    if (total != peers.size()) g_test_index_errors.fetch_add(1, std::memory_order_relaxed);
+    for (uint32_t vip : host_peers) {
+      auto vs = vip_to_sid.find(vip);
+      if (vs == vip_to_sid.end() || peers.find(vs->second) == peers.end())
+        g_test_index_errors.fetch_add(1, std::memory_order_relaxed);
+    }
+    for (const auto& kv : peers) {
+      const Peer& p = kv.second;
+      if ((p.info.is_host || p.host_grace_until_ms > 0) && !host_peers.count(p.virtual_ip))
+        g_test_index_errors.fetch_add(1, std::memory_order_relaxed);
+    }
+  };
+#endif
   std::unordered_set<uint64_t> seen_flows;             // FLOW-DIAG: unique (src,dst,port) logged once
   int64_t last_sweep = NowMs();
   uint64_t rx_packets = 0, relayed = 0, send_fails = 0;
@@ -2823,11 +2985,14 @@ int main(int argc, char** argv) {
   };
   // Relay budgets, copied from the identity config whenever it is (re)loaded.
   int lim_class[kClassCount] = {};
+  SearchRouting search_routing = SearchRouting::kAll;
   auto read_limits = [&]() {
     std::lock_guard<std::mutex> lk(g_ident_mtx);
     lim_class[kClassAll] = g_ident.limit_peer_pps;
     lim_class[kClassDiscovery] = g_ident.limit_discovery_pps;
     lim_class[kClassUnanswered] = g_ident.limit_unanswered_pps;
+    search_routing = g_ident.search_routing;
+    g_search_routing_mode.store(static_cast<int>(search_routing), std::memory_order_relaxed);
   };
   read_limits();
   uint64_t drops_rate = 0;
@@ -2933,7 +3098,7 @@ int main(int argc, char** argv) {
     LogInfo("peer %s gt=\"%s\" %s\n", VipStr(p.virtual_ip).c_str(),
             Safe(p.info.gamertag).c_str(), why);
     remove_room_member(&p);
-    host_peers.erase(&p);
+    host_peers.erase(p.virtual_ip);
     auto a = addr_to_sid.find(KeyOf(p.addr));
     if (a != addr_to_sid.end() && a->second == sid) addr_to_sid.erase(a);
     auto v = vip_to_sid.find(p.virtual_ip);
@@ -2942,6 +3107,11 @@ int main(int argc, char** argv) {
     if (ipc != peers_by_ip.end() && --ipc->second <= 0) peers_by_ip.erase(ipc);
     moves.erase(sid);  // a move claim for a peer that is gone starts over as a new peer
     peers.erase(it);
+#ifdef LARECOMP_RELAY_TESTING
+    check_indices();
+    g_test_last_removed_sid.store(sid, std::memory_order_relaxed);
+    g_test_removed_count.fetch_add(1, std::memory_order_relaxed);
+#endif
   };
 
   auto send_ping = [&](uint64_t token, const sockaddr_in& dst) {
@@ -2971,12 +3141,19 @@ int main(int argc, char** argv) {
     p.info.virtual_ip = p.virtual_ip;
     p.last_hb_ms = now;
     const bool is_host = p.info.is_host != 0;
-    if (was_host != is_host) {
-      if (is_host)
-        host_peers.insert(&p);
-      else
-        host_peers.erase(&p);
+    if (is_host) {
+      host_peers.insert(p.virtual_ip);
+      p.host_grace_until_ms = 0;
+    } else if (was_host) {
+      // One stray heartbeat without is_host must not remove a live host from
+      // searches at once; keep it through the grace, without refreshing on
+      // further false heartbeats.
+      if (p.host_grace_until_ms == 0 && host_peers.count(p.virtual_ip))
+        p.host_grace_until_ms = now + HostGraceMs();
     }
+#ifdef LARECOMP_RELAY_TESTING
+    check_indices();
+#endif
   };
 
   auto erase_pending = [&](std::unordered_map<uint64_t, Pending>::iterator it) {
@@ -3271,7 +3448,7 @@ int main(int argc, char** argv) {
     for (auto it = links.begin(); it != links.end();) {
       const uint32_t a = static_cast<uint32_t>(it->first >> 32);
       const uint32_t b = static_cast<uint32_t>(it->first & 0xFFFFFFFFu);
-      if (now - it->second > kLinkTtlMs || !parent.count(a) || !parent.count(b)) {
+      if (now - it->second > LinkTtlMs() || !parent.count(a) || !parent.count(b)) {
         it = links.erase(it);
         continue;
       }
@@ -3288,6 +3465,15 @@ int main(int argc, char** argv) {
     for (auto& kv : peers) kv.second.room = root(kv.second.virtual_ip);
     room_members.clear();
     for (auto& kv : peers) room_members[kv.second.room].push_back(&kv.second);
+    host_peers.clear();
+    for (auto& kv : peers) {
+      Peer& p = kv.second;
+      if (p.info.is_host) p.host_grace_until_ms = 0;
+      if (p.info.is_host || p.host_grace_until_ms > now)
+        host_peers.insert(p.virtual_ip);
+      else
+        p.host_grace_until_ms = 0;
+    }
     for (auto it = lan_reach.begin(); it != lan_reach.end();) {
       auto& neighbors = it->second;
       for (auto n = neighbors.begin(); n != neighbors.end();) {
@@ -3317,11 +3503,18 @@ int main(int argc, char** argv) {
     for (auto it = dir_seen.begin(); it != dir_seen.end();) {
       const uint32_t a = static_cast<uint32_t>(it->first >> 32);
       const uint32_t b = static_cast<uint32_t>(it->first & 0xFFFFFFFFu);
-      if (now - it->second > kLinkTtlMs || !parent.count(a) || !parent.count(b))
+      if (now - it->second > LinkTtlMs() || !parent.count(a) || !parent.count(b))
         it = dir_seen.erase(it);
       else
         ++it;
     }
+#ifdef LARECOMP_RELAY_TESTING
+    g_test_reach_entries.store(static_cast<int64_t>(lan_reach.size() + bcast_reach.size()),
+                               std::memory_order_relaxed);
+#endif
+#ifdef LARECOMP_RELAY_TESTING
+    check_indices();
+#endif
   };
 
   // A new game-data link joins two rooms at once (the periodic recompute only
@@ -3339,6 +3532,9 @@ int main(int argc, char** argv) {
     }
     for (auto& kv : peers)
       if (kv.second.room == gone) kv.second.room = keep;
+#ifdef LARECOMP_RELAY_TESTING
+    check_indices();
+#endif
   };
 
   auto room_sizes = [&]() {
@@ -3515,6 +3711,10 @@ int main(int argc, char** argv) {
   bool drain_started = false;
   int64_t drain_deadline = 0;
   std::vector<Peer*> broadcast_targets;
+  std::unordered_set<Peer*> broadcast_seen;
+  int64_t last_shadow_log = NowMs();
+  uint64_t logged_searches = 0, logged_non_search = 0, logged_host_replies = 0,
+           logged_non_host_replies = 0;
   for (;;) {
     if (g_stop_requested) break;
     if (g_signal_drain) {
@@ -4071,9 +4271,8 @@ int main(int argc, char** argv) {
             }
             // Classify, count (before any drop, so the peaks show what peers
             // really send) and charge the budgets. Discovery broadcasts fan
-            // out to every advertised host; unicasts to a peer that never
-            // answered the
-            // sender are what a flood of one player looks like.
+            // out according to search_routing; unicasts to a peer that never
+            // answered the sender are what a flood of one player looks like.
             const bool discovery = rm->src_port == kDiscoveryPort;
             const bool broadcast = rm->addr == 0;
             Peer* dstp = nullptr;
@@ -4085,7 +4284,15 @@ int main(int argc, char** argv) {
                 dstp = &pit->second;
                 auto ds = dir_seen.find((static_cast<uint64_t>(dstp->virtual_ip) << 32) |
                                         sender.virtual_ip);
-                answered = ds != dir_seen.end() && now - ds->second <= kLinkTtlMs;
+                answered = ds != dir_seen.end() && now - ds->second <= LinkTtlMs();
+              }
+            }
+            if (broadcast && discovery && search_routing == SearchRouting::kShadow) {
+              if (inner_len >= kMinSearchInnerLen) {
+                g_search_broadcasts.fetch_add(1, std::memory_order_relaxed);
+                sender.last_search_ms = now;
+              } else {
+                g_port1001_non_search_broadcasts.fetch_add(1, std::memory_order_relaxed);
               }
             }
             bool cls[kClassCount] = {true, broadcast && discovery,
@@ -4116,15 +4323,34 @@ int main(int argc, char** argv) {
                 over = kClassDiscovery;
               if (over < 0) {
                 broadcast_targets.clear();
+                broadcast_seen.clear();
                 const uint32_t room = sender.room;
                 if (discovery) {
-                  // LAN searches go only to advertised hosts, which answer them.
-                  for (Peer* pr : host_peers) {
+                  if (search_routing == SearchRouting::kHosts) {
+                    // Only advertised hosts (and hosts inside their grace).
+                    for (uint32_t hvip : host_peers) {
+                      auto vs = vip_to_sid.find(hvip);
+                      if (vs == vip_to_sid.end()) continue;
+                      auto pit = peers.find(vs->second);
+                      if (pit == peers.end()) continue;
+                      Peer* pr = &pit->second;
 #ifdef LARECOMP_RELAY_TESTING
-                    g_test_bcast_peer_visits.fetch_add(1, std::memory_order_relaxed);
+                      g_test_bcast_peer_visits.fetch_add(1, std::memory_order_relaxed);
 #endif
-                    if (pr == &sender) continue;
-                    broadcast_targets.push_back(pr);
+                      if (pr == &sender) continue;
+                      if (!pr->info.is_host && pr->host_grace_until_ms <= now) continue;
+                      broadcast_targets.push_back(pr);
+                    }
+                  } else {
+                    // all and shadow route as the base did: every other peer.
+                    for (auto& kv : peers) {
+                      Peer* pr = &kv.second;
+#ifdef LARECOMP_RELAY_TESTING
+                      g_test_bcast_peer_visits.fetch_add(1, std::memory_order_relaxed);
+#endif
+                      if (pr == &sender) continue;
+                      broadcast_targets.push_back(pr);
+                    }
                   }
                 } else {
                   // In-game broadcasts walk the sender's room only, plus any
@@ -4136,6 +4362,7 @@ int main(int argc, char** argv) {
                       g_test_bcast_peer_visits.fetch_add(1, std::memory_order_relaxed);
 #endif
                       if (pr == &sender) continue;
+                      broadcast_seen.insert(pr);
                       broadcast_targets.push_back(pr);
                     }
                   }
@@ -4150,8 +4377,7 @@ int main(int argc, char** argv) {
 #ifdef LARECOMP_RELAY_TESTING
                     g_test_bcast_peer_visits.fetch_add(1, std::memory_order_relaxed);
 #endif
-                    if (std::find(broadcast_targets.begin(), broadcast_targets.end(), pr) ==
-                        broadcast_targets.end())
+                    if (broadcast_seen.insert(pr).second)
                       broadcast_targets.push_back(pr);
                   };
                   auto lr = lan_reach.find(sender.virtual_ip);
@@ -4206,9 +4432,9 @@ int main(int argc, char** argv) {
             const int out_len = static_cast<int>(sizeof(RelayMsg) + inner_len);
 
             if (rm->addr == 0) {
-              // Broadcast. Discovery (port 1001) goes to every advertised host
-              // so finders see every hosted game; other ports (in-game data)
-              // walk the sender's room plus explicit join-handshake reach pairs.
+              // Broadcast. Discovery (port 1001) follows search_routing;
+              // other ports (in-game data) walk the sender's room plus
+              // explicit join-handshake reach pairs.
               const bool global = discovery;
               for (Peer* target : broadcast_targets) {
                 Peer& pr = *target;
@@ -4232,7 +4458,14 @@ int main(int argc, char** argv) {
                 // search: proof its session is live. It groups no one, but
                 // lets the pair reach each other's broadcasts for a while.
                 sender.lan_reply_ms = now;
-                const int64_t until = now + kLanReachMs;
+                if (search_routing == SearchRouting::kShadow && dst.last_search_ms > 0 &&
+                    now - dst.last_search_ms <= kSearchReplyWindowMs) {
+                  if (host_peers.count(sender.virtual_ip))
+                    g_search_replies_from_hosts.fetch_add(1, std::memory_order_relaxed);
+                  else
+                    g_search_replies_from_non_hosts.fetch_add(1, std::memory_order_relaxed);
+                }
+                const int64_t until = now + LanReachMs();
                 lan_reach[sender.virtual_ip][dst.virtual_ip] = until;
                 lan_reach[dst.virtual_ip][sender.virtual_ip] = until;
               } else {
@@ -4244,7 +4477,7 @@ int main(int argc, char** argv) {
                   links[LinkKey(sender.virtual_ip, dst.virtual_ip)] = now;
                   merge_rooms(sender.room, dst.room);
                 } else {
-                  bcast_reach[dst.virtual_ip][sender.virtual_ip] = now + kLanReachMs;
+                  bcast_reach[dst.virtual_ip][sender.virtual_ip] = now + LanReachMs();
                 }
                 dir_seen[(static_cast<uint64_t>(sender.virtual_ip) << 32) | dst.virtual_ip] = now;
                 flow_edges[(static_cast<uint64_t>(sender.virtual_ip) << 32) | dst.virtual_ip] = now;
@@ -4285,9 +4518,30 @@ int main(int argc, char** argv) {
     }
 
     // Rooms follow the game traffic; refresh a few times a second.
-    if (now - last_rooms >= 250) {
+    if (now - last_rooms >= RecomputeMs()) {
       last_rooms = now;
       recompute_rooms(now);
+    }
+
+    // Shadow search-routing summary at a bounded rate, without addresses or
+    // gamertags (aggregate counts only).
+    if (now - last_shadow_log >= ShadowLogMs()) {
+      const uint64_t s = g_search_broadcasts.load(std::memory_order_relaxed);
+      const uint64_t ns = g_port1001_non_search_broadcasts.load(std::memory_order_relaxed);
+      const uint64_t hr = g_search_replies_from_hosts.load(std::memory_order_relaxed);
+      const uint64_t nr = g_search_replies_from_non_hosts.load(std::memory_order_relaxed);
+      if (s != logged_searches || ns != logged_non_search || hr != logged_host_replies ||
+          nr != logged_non_host_replies) {
+        last_shadow_log = now;
+        logged_searches = s;
+        logged_non_search = ns;
+        logged_host_replies = hr;
+        logged_non_host_replies = nr;
+        LogInfo("search routing shadow: searches=%llu non_search=%llu host_replies=%llu "
+                "non_host_replies=%llu\n",
+                static_cast<unsigned long long>(s), static_cast<unsigned long long>(ns),
+                static_cast<unsigned long long>(hr), static_cast<unsigned long long>(nr));
+      }
     }
 
     // Move claims: ping the old address a few times, then decide. Any packet
@@ -4497,7 +4751,7 @@ int main(int argc, char** argv) {
       last_sweep = now;
       std::vector<uint64_t> expired;
       for (const auto& kv : peers)
-        if (now - kv.second.last_seen_ms > kSessionTimeoutSec * 1000) expired.push_back(kv.first);
+        if (now - kv.second.last_seen_ms > SessionTimeoutMs()) expired.push_back(kv.first);
       // A timed-out game keeps its vip: nothing else gets it (the counter only
       // moves forward), and it is adopted back if that game returns.
       for (uint64_t sid : expired) remove_peer(sid, "timed out");
