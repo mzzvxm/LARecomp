@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(larecomp_servers LANGUAGES CXX)
+project(larecomp_servers LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -18,6 +18,14 @@ find_package(Threads QUIET)
 
 set(LARECOMP_ONLINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../src/mc_engine/online")
 set(LARECOMP_MONOCYPHER "${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/monocypher/monocypher.c")
+set(LARECOMP_SQLITE "${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/sqlite/sqlite3.c")
+# SQLite is vendored as C and linked only into the server programs and their
+# tests. See the root CMakeLists.txt comment for the compile options.
+add_library(larecomp_sqlite3 OBJECT "${LARECOMP_SQLITE}")
+target_compile_definitions(larecomp_sqlite3 PRIVATE
+    SQLITE_THREADSAFE=1 SQLITE_DQS=0 SQLITE_OMIT_LOAD_EXTENSION
+    SQLITE_OMIT_DEPRECATED SQLITE_DEFAULT_FOREIGN_KEYS=1)
+set_target_properties(larecomp_sqlite3 PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # Monocypher is C99 that also compiles as C++, so the servers-only build needs
 # just one C++ compiler.
 set_source_files_properties("${LARECOMP_MONOCYPHER}" PROPERTIES LANGUAGE CXX)
@@ -41,6 +49,13 @@ function(larecomp_servers_target name)
         -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fPIE)
     target_link_options(${name} PRIVATE -pie -Wl,-z,relro,-z,now)
   endif()
+endfunction()
+
+function(larecomp_enable_sqlite_store name)
+  target_sources(${name} PRIVATE
+      "${LARECOMP_ONLINE_DIR}/sqlite_store.cpp"
+      $<TARGET_OBJECTS:larecomp_sqlite3>)
+  target_compile_definitions(${name} PRIVATE LARECOMP_RMR_SQLITE=1)
 endfunction()
 
 # The three servers.
@@ -187,6 +202,33 @@ if(WIN32)
   target_link_libraries(larecomp_online_tool_identity_test PRIVATE shell32 crypt32)
 endif()
 
+larecomp_servers_target(larecomp_sqlite_store_test
+    "${LARECOMP_ONLINE_DIR}/sqlite_store_test.cpp"
+)
+larecomp_enable_sqlite_store(larecomp_sqlite_store_test)
+target_compile_definitions(larecomp_sqlite_store_test PRIVATE LARECOMP_SQLITE_TEST=1)
+
+larecomp_servers_target(larecomp_rmr_store_local_test
+    "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_store_local_test.cpp"
+    "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_store.cpp"
+    "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_protocol.cpp"
+    "${LARECOMP_ONLINE_DIR}/leaderboards/lb_store.cpp"
+    "${LARECOMP_ONLINE_DIR}/leaderboards/lb_protocol.cpp"
+    "${LARECOMP_ONLINE_DIR}/tournament_schedule.cpp"
+    "${LARECOMP_ONLINE_DIR}/tournament_awards.cpp"
+)
+
+foreach(sqlite_target
+    larecomp_rmr_server
+    larecomp_rmr_server_test
+    larecomp_online_server_compat_test
+    larecomp_rmr_log_test
+    larecomp_server_store_durability_test)
+  larecomp_enable_sqlite_store(${sqlite_target})
+endforeach()
+target_compile_definitions(larecomp_rmr_server_test PRIVATE LARECOMP_SQLITE_TEST=1)
+target_compile_definitions(larecomp_server_store_durability_test PRIVATE LARECOMP_SQLITE_TEST=1)
+
 enable_testing()
 foreach(test_target
     larecomp_bind_address_test
@@ -203,7 +245,9 @@ foreach(test_target
     larecomp_relay_state_test
     larecomp_rmr_log_test
     larecomp_rmr_server_test
+    larecomp_rmr_store_local_test
     larecomp_server_store_durability_test
+    larecomp_sqlite_store_test
     larecomp_tournament_awards_test)
   add_test(NAME ${test_target} COMMAND ${test_target})
 endforeach()

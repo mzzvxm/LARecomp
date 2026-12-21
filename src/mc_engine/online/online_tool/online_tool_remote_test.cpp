@@ -68,6 +68,9 @@
 #include "../rate_my_ride/rmr_store.h"
 #include "../socket_safety.h"
 #include "../tournament_schedule.h"
+#ifdef LARECOMP_RMR_SQLITE
+#include "../sqlite_store.h"
+#endif
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -371,9 +374,10 @@ struct StoreServer {
     std::atomic<int> downloads{0};
     std::atomic<int> requests{0};
 
-    explicit StoreServer(const fs::path& d) : dir(d), store(d / "rmr"), boards(d / "lb") {
+    explicit StoreServer(const fs::path& d, bool clean = true) : dir(d), store(d / "rmr"), boards(d / "lb") {
         std::error_code ec;
-        fs::remove_all(dir, ec);
+        if (clean) fs::remove_all(dir, ec);
+        else fs::create_directories(dir / "rmr", ec);
         std::string err;
         store.Open(&err);
         boards.Open(&err);
@@ -2527,11 +2531,14 @@ void CheckLive() {
     // rewards: a week that ended, settled by the first request for prizes (tournament_awards.h)
     {
         const fs::path base2 = ScratchDir() / "live-awards";
-        StoreServer S2(base2);  // the server's files are read when the first tournament question comes, so seed them now
         const int64_t now = int64_t(std::time(nullptr));
+        std::error_code ec;
+        fs::remove_all(base2, ec);
+        fs::create_directories(base2 / "rmr", ec);
         // week slot starts ends prize_first prize_podium podium settled
         WriteFileBytes(base2 / "rmr" / "tournament_weeks.txt",
                        "2900 30 " + std::to_string(now - 1000) + " " + std::to_string(now + 2) + " 7 6 2 0\n");
+        StoreServer S2(base2, false);
         S2.LbWrite(0x11, "Alpha", 30, 100, 1);
         S2.LbWrite(0x22, "Bravo", 30, 90, 1);
         S2.LbWrite(0x33, "Cora", 30, 50, 1);
@@ -2557,16 +2564,20 @@ void CheckLive() {
     // rewards of the weeks whose slot is 351 or more: the game keeps those times in slot + 31 (tournament_schedule.h)
     {
         const fs::path base3 = ScratchDir() / "live-awards-views";
-        StoreServer S3(base3);
         const int64_t now = int64_t(std::time(nullptr));
+        std::error_code ec;
+        fs::remove_all(base3, ec);
+        fs::create_directories(base3 / "rmr", ec);
         // week slot starts ends prize_first prize_podium podium settled
         //   2901: slot 360 (view 391), open
         //   2902: slot 361 (view 392), "settled" by a server before the view fix (1), which looked at view 361 and found nobody
         //   2903: slot 31 (view 31), "settled" by an older server (1) and right: it must stay settled
-        WriteFileBytes(base3 / "rmr" / "tournament_weeks.txt",
-                       "2901 360 " + std::to_string(now - 1000) + " " + std::to_string(now + 2) + " 7 6 2 0\n"
-                       "2902 361 " + std::to_string(now - 1000) + " " + std::to_string(now + 2) + " 1 4 2 1\n"
-                       "2903 31 " + std::to_string(now - 1000) + " " + std::to_string(now + 2) + " 7 6 3 1\n");
+        const std::string weeks_seed =
+            "2901 360 " + std::to_string(now - 1000) + " " + std::to_string(now + 2) + " 7 6 2 0\n"
+            "2902 361 " + std::to_string(now - 1000) + " " + std::to_string(now + 2) + " 1 4 2 1\n"
+            "2903 31 " + std::to_string(now - 1000) + " " + std::to_string(now + 2) + " 7 6 3 1\n";
+        WriteFileBytes(base3 / "rmr" / "tournament_weeks.txt", weeks_seed);
+        StoreServer S3(base3, false);
         S3.LbWriteTime(0x11, "Alpha", 391, 90000);
         S3.LbWriteTime(0x22, "Bravo", 391, 95000);
         S3.LbWriteTime(0x33, "Cora", 391, 99000);
@@ -2587,8 +2598,22 @@ void CheckLive() {
         CheckInt(rewards(0x77).N("rewards.mask"), 0, "live rewards, a week an older server settled on the right board (slot 31) stays settled");
         const Bytes weeks_bytes = ReadFileBytes(base3 / "rmr" / "tournament_weeks.txt");
         const std::string weeks(weeks_bytes.begin(), weeks_bytes.end());
+#ifdef LARECOMP_RMR_SQLITE
+        Check(weeks == weeks_seed,
+              "live rewards: SQLite server leaves the legacy weeks file untouched");
+        larecomp::online::SqliteDb db;
+        std::string db_error;
+        larecomp::online::SqliteStatement settled;
+        bool row = false;
+        const bool counted = db.Open(base3 / "rmr" / "tournament.sqlite3", true, &db_error) &&
+            db.Prepare(settled, "SELECT COUNT(*) FROM weeks WHERE settled = 1;", &db_error) &&
+            settled.Step(&row, &db_error) && row;
+        Check(counted && settled.ColumnInt(0) == 3,
+              "live rewards: every tournament week is settled in SQLite (2)");
+#else
         Check(weeks.find(" 2\n") != std::string::npos && weeks.find(" 1\n") == std::string::npos && weeks.find(" 0\n") == std::string::npos,
               "live rewards: the weeks file now says every week is settled (2)");
+#endif
     }
 }
 
