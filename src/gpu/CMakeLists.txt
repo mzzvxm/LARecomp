@@ -673,6 +673,7 @@ function(larecomp_test_no_contraction target)
     endif()
 endfunction()
 larecomp_test_no_contraction(larecomp_rt_denoise_test)
+larecomp_test_no_contraction(larecomp_volumetrics_amortize_test)
 add_executable(larecomp_rt_denoise_v2_test EXCLUDE_FROM_ALL rt_denoise_v2_test.cpp)
 add_executable(larecomp_car_rt_denoise_v2_test EXCLUDE_FROM_ALL car_rt_denoise_v2_test.cpp)
 # The NaN guard (hlsl/nan_guard.hlsli: a NaN decided by its bits, the same on D3D12 and on Vulkan, whose max / min / clamp / saturate disagree about a NaN; it compiles the .hlsli as C++ and compares it with the
