@@ -20,6 +20,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <string>
@@ -65,6 +66,13 @@ class Store {
 
   // Decode, handle, encode: what both the server and the local client run.
   std::vector<uint8_t> HandleWire(const std::vector<uint8_t>& body, std::string* log_line = nullptr);
+
+  using OwnerTokenCheck =
+      std::function<bool(uint64_t owner, const rmr::Token& token, bool legacy_row,
+                         std::string* log_line)>;
+  // Server hook: verifies the token against the shared owner pin before a
+  // leaderboard row is written, and logs/pins on first use.
+  void AttachOwnerTokenCheck(OwnerTokenCheck check);
 
   std::string Summary();
   bool SaveNow();
@@ -129,6 +137,7 @@ class Store {
   std::filesystem::path dir_;
   std::mutex mutex_;
   std::map<uint32_t, View> views_;
+  OwnerTokenCheck owner_token_check_;
   std::string save_error_;
 };
 
