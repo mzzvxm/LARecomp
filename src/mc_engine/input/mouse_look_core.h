@@ -38,7 +38,7 @@ constexpr double kLookRadiansPerCount = 0.0035;
 // Radians the view turns for `counts` raw counts at sensitivity `sens` (radians per count).
 inline double RadiansFor(double counts, double sens) { return counts * sens; }
 
-// Capture tests can feed a menu camera while its window is behind another window.
+// Capture tests can feed a menu camera or the road look while its window is behind another window.
 inline bool CaptureFocus(bool focused, bool test_focus, bool menu_camera) {
   return focused || (test_focus && menu_camera);
 }
@@ -167,16 +167,104 @@ class Gate {
 // ---------------------------------------------------------------------------------------------------------------------------------------
 // The look angles
 // ---------------------------------------------------------------------------------------------------------------------------------------
+constexpr double kPiD = 3.14159265358979323846;
+constexpr float kYawAllRound = 3.14f;
+
 struct LookParams {
   float sens = float(kLookRadiansPerCount);  // radians per raw count
   bool invert_x = false;
   bool invert_y = false;
   float return_delay = 0.35f;  // seconds without motion before the view starts easing back (the game's LookaroundDelayTime)
   float return_rate = 4.0f;    // 1 / seconds: the fraction of the remaining angle that comes back per second (LookaroundDecayRate)
-  float yaw_limit = 3.14159f;
-  float pitch_limit = 0.7f;
+  // On the driving boom the game's own lookaround returns the view (same lerp and limit as the pad), so StepLook holds the
+  // target after the idle delay and the camera hook stops writing and lets the producer swing it back.
+  bool game_returns = false;
+  // The old finished-matrix look's limits. The driving boom path replaces these with the pad's
+  // pan limits only while that path is active; cinematics, replays and the boom-off fallback keep
+  // these defaults and the cam_freelook_yaw_limit / cam_freelook_pitch_limit cvars.
+  float yaw_limit_left = float(kPiD);
+  float yaw_limit_right = float(kPiD);
+  float pitch_limit_up = 0.70f;
+  float pitch_limit_down = 0.70f;
 };
 
+struct PadLookLimits {
+  float yaw_limit_left = 1.25f;   // LookaroundPanLeft
+  float yaw_limit_right = 1.25f;  // LookaroundPanRight
+  float pitch_limit_up = 0.10f;   // LookaroundLimitUp
+  float pitch_limit_down = 0.10f; // LookaroundLimitDown
+};
+
+inline bool ValidLookLimit(float v) { return std::isfinite(v) && v >= 0.05f && v <= float(kPiD); }
+inline PadLookLimits ResolvePadLookLimits(bool has_pans, float pan_left, float pan_right, float limit_up, float limit_down) {
+  PadLookLimits out;
+  if (has_pans) {
+    if (ValidLookLimit(pan_left)) out.yaw_limit_left = pan_left;
+    if (ValidLookLimit(pan_right)) out.yaw_limit_right = pan_right;
+  }
+  if (ValidLookLimit(limit_up)) out.pitch_limit_up = limit_up; if (ValidLookLimit(limit_down)) out.pitch_limit_down = limit_down;
+  return out;
+}
+
+inline void ApplyPadLookLimits(LookParams& p, const PadLookLimits& l) {
+  p.yaw_limit_left = l.yaw_limit_left; p.yaw_limit_right = l.yaw_limit_right;
+  p.pitch_limit_up = l.pitch_limit_up; p.pitch_limit_down = l.pitch_limit_down;
+}
+
+// A snapshot of one registered lookaround tune, for the newest-complete selection. The tune has no height field:
+// the 0.75 m pad lift below was measured on the driving boom with ry held at rest.
+struct PadTuneFields {
+  bool complete = false;
+  float pan_left = 0.0f, pan_right = 0.0f, limit_left = 0.0f, limit_right = 0.0f;
+  float limit_up = 0.0f, limit_down = 0.0f, lerp = 0.2f;
+};
+struct PadLookTune {
+  PadLookLimits limits;          // orbiting rigs: LookaroundPanLeft/Right
+  PadLookLimits inplace_limits;  // mounted rigs: LookaroundLimitLeft/Right
+  float lerp = 0.2f;
+};
+inline PadLookTune ResolveNewestPadTune(const PadTuneFields* tunes, int count) {
+  for (int i = count - 1; i >= 0; --i) {
+    if (!tunes[i].complete) continue;
+    PadLookTune out;
+    out.limits = ResolvePadLookLimits(true, tunes[i].pan_left, tunes[i].pan_right, tunes[i].limit_up,
+                                      tunes[i].limit_down);
+    out.inplace_limits = out.limits;
+    if (ValidLookLimit(tunes[i].limit_left)) out.inplace_limits.yaw_limit_left = tunes[i].limit_left;
+    if (ValidLookLimit(tunes[i].limit_right)) out.inplace_limits.yaw_limit_right = tunes[i].limit_right;
+    if (std::isfinite(tunes[i].lerp) && tunes[i].lerp >= 0.0f && tunes[i].lerp < 0.95f) out.lerp = tunes[i].lerp;
+    return out;
+  }
+  return {};
+}
+// The camera's own pad limits: orbiting rigs 2-4 pan with LookaroundPanLeft/Right; rig 1 (cockpit) turns in place within
+// LookaroundLimitLeft/Right; rig 0 (bumper) caps its head turn at 45 degrees.
+constexpr float kBumperYawLimit = 0.785398163f;
+inline PadLookLimits PadLookLimitsForRig(const PadLookTune& tune, int32_t rig) {
+  if (rig == 0) {
+    PadLookLimits out = tune.inplace_limits;
+    out.yaw_limit_left = out.yaw_limit_right = kBumperYawLimit;
+    return out;
+  }
+  return rig == 1 ? tune.inplace_limits : tune.limits;
+}
+inline float PadLookYaw(float yaw, const PadLookLimits& l) {
+  return std::clamp(yaw, -l.yaw_limit_right, l.yaw_limit_left);
+}
+// The right stick's Y the game sees for mouse pitch: full deflection at the pad's own pitch limit and the same sign as
+// the pad (mouse up is negative pitch and positive stick Y, which raises the pad camera). The game's lookaround then
+// applies its own limits, boom-distance lift, speed scaling and return.
+inline int16_t PadLookStickY(float pitch, const PadLookLimits& l, float full = 32767.0f) {
+  const float limit = pitch < 0.0f ? l.pitch_limit_up : l.pitch_limit_down;
+  if (!(limit > 0.0f)) return 0;
+  const float n = std::clamp(-pitch / limit, -1.0f, 1.0f);
+  return static_cast<int16_t>(std::lround(n * full));
+}
+// The inverse of the game's lookaround lift (cs+460, full stick 0.75 m): the mouse pitch a producer-returned lift stands for.
+inline float PadLookPitchFromLift(float lift, const PadLookLimits& l, float lift_range = 0.75f) {
+  if (!(lift_range > 0.0f)) return 0.0f;
+  return lift >= 0.0f ? -lift / lift_range * l.pitch_limit_up : -lift / lift_range * l.pitch_limit_down;
+}
 struct LookState {
   float yaw = 0.0f;
   float pitch = 0.0f;
@@ -184,8 +272,6 @@ struct LookState {
 };
 
 // A yaw limit this close to pi means no limit at all: the view spins freely instead of stopping behind the car.
-constexpr double kPiD = 3.14159265358979323846;
-constexpr float kYawAllRound = 3.14f;
 
 // Motion under this many counts in a frame is not "the player is looking around": a raw sensor does not jitter, so one count is real motion.
 constexpr float kMoveCounts = 0.5f;
@@ -217,7 +303,7 @@ inline void StepLook(LookState& s, bool engaged, float dx, float dy, float dt, c
     s.pitch += float(RadiansFor(dy, p.sens));
   } else {
     s.idle += dt;
-    if (s.idle >= p.return_delay) {
+    if (s.idle >= p.return_delay && !p.game_returns) {
       s.yaw -= s.yaw * ease;
       s.pitch -= s.pitch * ease;
       // Below a twentieth of a degree there is nothing left to see, and an exponential never quite arrives on its own.
@@ -225,13 +311,160 @@ inline void StepLook(LookState& s, bool engaged, float dx, float dy, float dt, c
       if (std::fabs(s.pitch) < 0.001f) s.pitch = 0.0f;
     }
   }
-  if (p.yaw_limit >= kYawAllRound) {
+  if (p.yaw_limit_left >= kYawAllRound && p.yaw_limit_right >= kYawAllRound) {
     // All the way round: keep turning, past the back and on; the angle stays in [-pi, pi] so the return eases back the short way.
     s.yaw = float(std::remainder(double(s.yaw), 2.0 * kPiD));
   } else {
-    s.yaw = std::clamp(s.yaw, -p.yaw_limit, p.yaw_limit);
+    s.yaw = std::clamp(s.yaw, -p.yaw_limit_right, p.yaw_limit_left);
   }
-  s.pitch = std::clamp(s.pitch, -p.pitch_limit, p.pitch_limit);
+  s.pitch = std::clamp(s.pitch, -p.pitch_limit_up, p.pitch_limit_down);
+}
+
+inline bool LookReturnsThroughGame(const LookState& s, const LookParams& p) {
+  return p.game_returns && s.idle >= p.return_delay;
+}
+
+// The boom draw: whether the producer owns the return, and what right-stick Y (if any) to merge into the pad state.
+struct BoomLookWrite {
+  bool released = false;
+  int16_t stick_y = 0;
+};
+inline BoomLookWrite DecideBoomLookWrite(bool active, bool boom_path, const LookState& s, const LookParams& p,
+                                          float pitch, const PadLookLimits& limits) {
+  BoomLookWrite out;
+  out.released = active && boom_path && LookReturnsThroughGame(s, p);
+  if (active && boom_path && !out.released) out.stick_y = PadLookStickY(pitch, limits);
+  return out;
+}
+
+// A stale right-stick Y is dangerous: the camera may have stopped ticking while a menu or map is up, and the pad poll would keep
+// injecting the last look. TickCameraLook clears it when the gate/map/boom/active conditions fail; the keyboard layer also
+// refuses a value stamped older than this.
+constexpr int64_t kRoadLookStickMaxAgeMs = 100;
+inline bool RoadLookStickAllowed(bool engaged, bool map_wants_pointer, bool boom_recent, bool look_active) {
+  return engaged && !map_wants_pointer && boom_recent && look_active;
+}
+inline int16_t LiveRoadLookStickY(int16_t y, int64_t stamp_ms, int64_t now_ms) {
+  if (!y || stamp_ms <= 0 || now_ms < stamp_ms || now_ms - stamp_ms > kRoadLookStickMaxAgeMs) return 0;
+  return y;
+}
+
+// One camBoomCS's lookaround fields, as seen on successive hook calls. Only the boom whose fields the game producer moves is
+// ours to write/read; a second boom can stay frozen at our pre-lerp write unless it is zeroed explicitly.
+struct BoomLookTrack {
+  bool have = false;
+  float last_yaw = 0.0f;
+  float last_lift = 0.0f;
+  float wrote_yaw = 0.0f;  // raw cs+452 value we wrote (before the producer's lerp)
+};
+inline bool BoomLookObserve(BoomLookTrack& t, float yaw, float lift) {
+  const bool moved = t.have && std::isfinite(yaw) && std::isfinite(lift) &&
+                     (std::fabs(yaw - t.last_yaw) > 1e-4f || std::fabs(lift - t.last_lift) > 1e-4f);
+  if (std::isfinite(yaw)) t.last_yaw = yaw;
+  if (std::isfinite(lift)) t.last_lift = lift;
+  t.have = true;
+  return moved;
+}
+inline bool BoomLookHoldsWrite(const BoomLookTrack& t, float yaw) {
+  return t.wrote_yaw != 0.0f && std::isfinite(yaw) &&
+         std::fabs(yaw - t.wrote_yaw) <= 1e-4f * std::max(1.0f, std::fabs(t.wrote_yaw));
+}
+inline void BoomLookNoteWrite(BoomLookTrack& t, float raw_yaw) {
+  t.wrote_yaw = raw_yaw;
+  t.last_yaw = raw_yaw;
+}
+inline void BoomLookNoteCleared(BoomLookTrack& t) {
+  t.wrote_yaw = 0.0f;
+  t.last_yaw = 0.0f;
+}
+
+constexpr int kBoomLookSlots = 8;
+struct BoomLookEntry {
+  uint32_t id = 0;
+  BoomLookTrack track;
+  int64_t last_seen = 0;
+  int64_t last_moved = 0;
+};
+
+// The camBoomCS objects in play. The boom whose lookaround fields moved most recently is live; a camera-view change moves a
+// new boom, which hands the live role over. The table keeps the eight most recently seen booms and evicts the least recently
+// seen non-live one when a new address arrives.
+struct BoomLookTable {
+  BoomLookEntry entries[kBoomLookSlots] = {};
+  uint32_t live_id = 0;
+
+  BoomLookEntry* Find(uint32_t id) {
+    if (!id) return nullptr;
+    for (auto& e : entries) if (e.id == id) return &e;
+    return nullptr;
+  }
+  const BoomLookEntry* Find(uint32_t id) const {
+    if (!id) return nullptr;
+    for (const auto& e : entries) if (e.id == id) return &e;
+    return nullptr;
+  }
+
+  BoomLookEntry* FindOrInsert(uint32_t id, int64_t now, uint32_t* evicted_id = nullptr,
+                              BoomLookTrack* evicted = nullptr) {
+    if (!id) return nullptr;
+    if (auto* e = Find(id)) {
+      e->last_seen = now;
+      return e;
+    }
+    BoomLookEntry* pick = nullptr;
+    for (auto& e : entries) if (!e.id) { pick = &e; break; }
+    if (!pick) {
+      for (auto& e : entries) {
+        if (e.id == live_id) continue;
+        if (!pick || e.last_seen < pick->last_seen) pick = &e;
+      }
+      if (!pick) for (auto& e : entries) if (!pick || e.last_seen < pick->last_seen) pick = &e;
+    }
+    if (!pick) return nullptr;
+    if (pick->id) {
+      if (evicted_id) *evicted_id = pick->id;
+      if (evicted) *evicted = pick->track;
+      if (pick->id == live_id) live_id = 0;
+    }
+    *pick = BoomLookEntry{};
+    pick->id = id;
+    pick->last_seen = now;
+    return pick;
+  }
+
+  bool Observe(uint32_t id, float yaw, float lift, int64_t now, uint32_t* evicted_id = nullptr,
+               BoomLookTrack* evicted = nullptr) {
+    BoomLookEntry* e = FindOrInsert(id, now, evicted_id, evicted);
+    if (!e) return false;
+    const bool moved = BoomLookObserve(e->track, yaw, lift);
+    if (moved) {
+      e->last_moved = now;
+      live_id = id;
+    }
+    return moved;
+  }
+
+  void ResetLive() { live_id = 0; }
+  // A live boom that stops being hooked (car change, respawn at a new address) must not block the next one.
+  bool ExpireLive(int64_t now, int64_t max_age_ns = 250'000'000) {
+    if (!live_id) return false;
+    const BoomLookEntry* e = Find(live_id);
+    if (e && now - e->last_seen <= max_age_ns) return false;
+    live_id = 0;
+    return true;
+  }
+  bool IsLive(uint32_t id) const { return live_id != 0 && live_id == id; }
+  bool ShouldDrive(uint32_t id) const { return live_id == 0 || live_id == id; }
+  int Size() const {
+    int n = 0;
+    for (const auto& e : entries) if (e.id) ++n;
+    return n;
+  }
+};
+
+enum class BoomLookReleaseAction { Leave, Zero };
+inline BoomLookReleaseAction DecideBoomLookRelease(bool live, bool holds_write) {
+  return (!live && holds_write) ? BoomLookReleaseAction::Zero : BoomLookReleaseAction::Leave;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------
