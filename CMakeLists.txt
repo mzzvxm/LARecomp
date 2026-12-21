@@ -818,6 +818,8 @@ add_executable(larecomp_take_file_test EXCLUDE_FROM_ALL
     src/mc_engine/cinematic/take_file.cpp)
 add_executable(larecomp_capture_luma_test EXCLUDE_FROM_ALL
     src/mc_engine/cinematic/capture_luma_test.cpp)
+add_executable(larecomp_capture_overlay_test EXCLUDE_FROM_ALL
+    src/mc_engine/cinematic/capture_overlay_test.cpp)
 add_executable(larecomp_capture_visual_test EXCLUDE_FROM_ALL
     src/mc_engine/cinematic/capture_visual_test.cpp
     src/mc_engine/cinematic/capture_visual.cpp)

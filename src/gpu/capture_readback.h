@@ -5,7 +5,9 @@
 // A take (mc_engine/cinematic/capture_mode.cpp) reads every guest frame back, as the present pass writes it: the
 // front buffer (or the frame layers' composition) through the display's gamma table, 1:1 at the
 // guest picture's size (1280x720 times the render scale), before the SDK's overlay pass, so no
-// ImGui and no F4 menu is in the picture. It is the probe of FlickerProbe (flicker_probe.h) with
+// ImGui and no F4 menu is in the picture by default. With mcla_capture_overlay on it reads the
+// final composed back buffer after the overlay pass instead (the same readback buffers, sink and
+// gate). It is the probe of FlickerProbe (flicker_probe.h) with
 // the output kept: PresentPass::DrawUnscaled into a target of its own, a copy into a GPU readback
 // buffer, and, once the GPU has run the copy, a copy of the rows into a buffer of the take's host
 // ring (mc::cinematic::CaptureAcquire) from which the writer thread takes them. No change to Plume or to
@@ -106,8 +108,15 @@ class CaptureReadback {
   void EndPresent();
 
   // Outside any render pass, after PresentPass::Prepare of the guest present BeginPresent named.
+  // `overlay_source` is the swap chain image that will receive the present and overlay; with
+  // mcla_capture_overlay on it is copied into the legacy frame after RecordFinalOverlay.
   void Record(plume::RenderCommandList* list, PresentPass& present, GBuffer& gbuffer,
-              const FrameLayers& layers);
+              const FrameLayers& layers, plume::RenderTexture* overlay_source = nullptr,
+              uint32_t overlay_width = 0, uint32_t overlay_height = 0);
+  // Outside any render pass, after the present and overlay are drawn into the back buffer and
+  // after EndPresentTarget, before the back buffer's PRESENT barrier. No-op unless the take
+  // selected the final overlay capture point.
+  void RecordFinalOverlay(plume::RenderCommandList* list);
   VisualSources& visual_sources() { return visual_sources_; }
 
   // Right after FrameRing::Advance: in lock-step, waits for the frame just submitted so that its readback is done.
@@ -163,6 +172,21 @@ class CaptureReadback {
   Clock::time_point wait_start_;
   double last_vram_mb_ = 0.0;
   uint64_t processed_ = 0;
+
+  // The final frame after the overlay pass: Record set the readback up, and
+  // RecordFinalOverlay copies the back buffer and schedules its completion.
+  bool overlay_pending_ = false;
+  plume::RenderTexture* overlay_source_ = nullptr;
+  plume::RenderFormat overlay_format_ = plume::RenderFormat::UNKNOWN;
+  uint32_t overlay_readback_ = 0;
+  uint64_t overlay_update_ = 0;
+  uint64_t overlay_generation_ = 0;
+  double overlay_record_ms_ = 0.0;
+  vis::Frame overlay_visual_frame_{};
+  uint64_t overlay_visual_used_ = 0;
+  bool overlay_mirror_needs_coverage_ = false;
+  plume::RenderQueryPool* overlay_mirror_coverage_ = nullptr;
+  FrameWork overlay_coverage_work_{};
 };
 
 }  // namespace mcla::gpu
