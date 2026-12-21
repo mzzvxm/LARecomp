@@ -4,6 +4,7 @@
 // wrap, loss and latency accounting. It has no sockets and no relay code, so
 // the host checks can exercise it without a relay.
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -44,7 +45,7 @@ static_assert(sizeof(PacketHeader) == 32, "load packet header layout");
 // Peers are assigned to full consecutive rooms in registration order.
 class RoomLayout {
  public:
-  RoomLayout(int room_size, int peers) : room_size_(room_size), peers_(peers) {}
+  RoomLayout(int room_size = 0, int peers = 0) : room_size_(room_size), peers_(peers) {}
 
   int room_size() const { return room_size_; }
   int peers() const { return peers_; }
@@ -66,6 +67,13 @@ class RoomLayout {
   int room_size_ = 0;
   int peers_ = 0;
 };
+
+// Guard for a reported step: the relay must hold exactly the players this
+// step set up, in exactly that many active rooms, and no packet may leak.
+inline bool StepIsValid(int64_t relay_peers, int players, int64_t relay_active_rooms,
+                        int rooms, uint64_t leak_packets) {
+  return relay_peers == players && relay_active_rooms == rooms && leak_packets == 0;
+}
 
 // One period-based sender schedule. Advance(now) runs after a successful send;
 // if the program fell far behind (for example because the host was busy), it
