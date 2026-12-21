@@ -119,7 +119,7 @@ int main() {
         q.peer = "198.51.100.77:5555";
         q.body = rmr::EncodeRequest(request);
         rmr::net::HttpResponse res;
-        HandleRmrHttp(q, res, folded_store, folded_boards, false, 4321, "", folded_abuse);
+        HandleRmrHttp(q, res, folded_store, folded_boards, false, 4321, "", folded_abuse, {});
       };
       call();
       call();
