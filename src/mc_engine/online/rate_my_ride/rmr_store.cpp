@@ -4,6 +4,7 @@
 #include "../durable_file.h"
 #ifdef LARECOMP_RMR_SQLITE
 #include "../sqlite_store.h"
+#include "../../../../thirdparty/monocypher/monocypher.h"
 #endif
 
 #include <algorithm>
@@ -154,7 +155,37 @@ constexpr const char* kRideDbSchema =
     "  value INTEGER NOT NULL,"
     "  PRIMARY KEY(record_id, rater)"
     ");"
+    "CREATE TABLE IF NOT EXISTS owner_pins ("
+    "  owner TEXT PRIMARY KEY,"
+    "  token_hash BLOB NOT NULL,"
+    "  pinned_at INTEGER NOT NULL,"
+    "  legacy INTEGER NOT NULL"
+    ");"
     "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', 1);";
+
+constexpr const char* kOwnerPinSchema =
+    "CREATE TABLE IF NOT EXISTS owner_pins ("
+    "  owner TEXT PRIMARY KEY,"
+    "  token_hash BLOB NOT NULL,"
+    "  pinned_at INTEGER NOT NULL,"
+    "  legacy INTEGER NOT NULL"
+    ");";
+
+constexpr const char kOwnerPinKey[] = "larecomp.rmr.owner-pin.v1";
+
+bool OwnerFromHex(const std::string& text, uint64_t* out) {
+  if (text.size() != 16 || !out) return false;
+  uint64_t value = 0;
+  for (char c : text) {
+    unsigned digit = 0;
+    if (c >= '0' && c <= '9') digit = static_cast<unsigned>(c - '0');
+    else if (c >= 'A' && c <= 'F') digit = static_cast<unsigned>(c - 'A' + 10);
+    else return false;
+    value = (value << 4) | digit;
+  }
+  *out = value;
+  return true;
+}
 
 bool SetMeta(larecomp::online::SqliteDb& db, const char* key, int64_t value, std::string* error) {
   larecomp::online::SqliteStatement s;
@@ -706,7 +737,7 @@ bool Store::Load(std::string* error) {
   return true;
 }
 
-bool Store::SaveNew(const Record& r) {
+bool Store::SaveNew(const Record& r, const PinUpdate& pin) {
 #ifdef LARECOMP_RMR_SQLITE
   save_error_.clear();
   if (!db_) { save_error_ = "database is not open"; return false; }
@@ -714,7 +745,9 @@ bool Store::SaveNew(const Record& r) {
   if (!db_->Begin(&error)) { save_error_ = error; return false; }
   if (!SetMeta(*db_, "next_record", next_record_, &error) ||
       !SetMeta(*db_, "next_file", next_file_, &error) ||
-      !InsertRide(*db_, r, &error) || !InsertRideFiles(*db_, r, &error)) {
+      !InsertRide(*db_, r, &error) || !InsertRideFiles(*db_, r, &error) ||
+      (pin.needed && !InsertOwnerPin(*db_, r.owner, pin.hash, pin.pinned_at,
+                                     pin.legacy, &error))) {
     db_->Rollback();
     save_error_ = error.empty() ? "SQLite write failed" : error;
     return false;
@@ -723,13 +756,14 @@ bool Store::SaveNew(const Record& r) {
   return true;
 #else
   (void)r;
+  (void)pin;
   if (!Save()) { save_error_ = "cannot write rmr.db"; return false; }
   save_error_.clear();
   return true;
 #endif
 }
 
-bool Store::SaveOverwrite(const Record& r) {
+bool Store::SaveOverwrite(const Record& r, const PinUpdate& pin) {
 #ifdef LARECOMP_RMR_SQLITE
   save_error_.clear();
   if (!db_) { save_error_ = "database is not open"; return false; }
@@ -739,7 +773,9 @@ bool Store::SaveOverwrite(const Record& r) {
   if (!SetMeta(*db_, "next_file", next_file_, &error) ||
       !InsertRide(*db_, r, &error) || !InsertRideFiles(*db_, r, &error) ||
       !db_->Prepare(clear_ratings, "DELETE FROM ratings WHERE record_id = ?;", &error) ||
-      !clear_ratings.BindInt(1, r.id) || !clear_ratings.StepDone(&error)) {
+      !clear_ratings.BindInt(1, r.id) || !clear_ratings.StepDone(&error) ||
+      (pin.needed && !InsertOwnerPin(*db_, r.owner, pin.hash, pin.pinned_at,
+                                     pin.legacy, &error))) {
     db_->Rollback();
     save_error_ = error.empty() ? "SQLite write failed" : error;
     return false;
@@ -748,6 +784,7 @@ bool Store::SaveOverwrite(const Record& r) {
   return true;
 #else
   (void)r;
+  (void)pin;
   if (!Save()) { save_error_ = "cannot write rmr.db"; return false; }
   save_error_.clear();
   return true;
@@ -784,7 +821,7 @@ bool Store::SaveRating(const Record& r, uint64_t rater, uint8_t value) {
 #endif
 }
 
-bool Store::SaveUserData(const Record& r) {
+bool Store::SaveUserData(const Record& r, const PinUpdate& pin) {
 #ifdef LARECOMP_RMR_SQLITE
   save_error_.clear();
   if (!db_) { save_error_ = "database is not open"; return false; }
@@ -794,7 +831,9 @@ bool Store::SaveUserData(const Record& r) {
   if (!db_->Prepare(update, "UPDATE records SET userdata = ?, updated = ? WHERE id = ?;", &error) ||
       !update.BindBlob(1, r.userdata.data(), r.userdata.size()) ||
       !update.BindInt(2, r.updated) || !update.BindInt(3, r.id) ||
-      !update.StepDone(&error)) {
+      !update.StepDone(&error) ||
+      (pin.needed && !InsertOwnerPin(*db_, r.owner, pin.hash, pin.pinned_at,
+                                     pin.legacy, &error))) {
     db_->Rollback();
     save_error_ = error.empty() ? "SQLite write failed" : error;
     return false;
@@ -803,6 +842,7 @@ bool Store::SaveUserData(const Record& r) {
   return true;
 #else
   (void)r;
+  (void)pin;
   if (!Save()) { save_error_ = "cannot write rmr.db"; return false; }
   save_error_.clear();
   return true;
@@ -810,6 +850,135 @@ bool Store::SaveUserData(const Record& r) {
 }
 
 #ifdef LARECOMP_RMR_SQLITE
+std::array<uint8_t, 32> Store::TokenDigest(const Token& token) {
+  std::array<uint8_t, 32> out{};
+  crypto_blake2b_keyed(out.data(), out.size(),
+                       reinterpret_cast<const uint8_t*>(kOwnerPinKey),
+                       sizeof(kOwnerPinKey) - 1, token.data(), token.size());
+  return out;
+}
+
+bool Store::LoadPins(std::string* error) {
+  pins_.clear();
+  pin_table_corrupt_ = false;
+  larecomp::online::SqliteStatement s;
+  std::string detail;
+  bool ok = false;
+  if (!db_->Prepare(s,
+      "SELECT owner, token_hash, pinned_at, legacy FROM owner_pins;", &detail)) {
+    if (error) *error = "cannot read owner pins: " + detail;
+    return false;
+  }
+  for (;;) {
+    if (!s.Step(&ok, &detail)) {
+      if (error) *error = "cannot read owner pins: " + detail;
+      return false;
+    }
+    if (!ok) break;
+    const std::string owner_text = s.ColumnText(0);
+    uint64_t owner = 0;
+    if (!OwnerFromHex(owner_text, &owner)) {
+      pin_table_corrupt_ = true;
+      continue;
+    }
+    PinEntry entry;
+    const std::vector<uint8_t> blob = s.ColumnBlob(1);
+    if (blob.size() != entry.hash.size()) {
+      entry.corrupt = true;
+    } else {
+      std::copy(blob.begin(), blob.end(), entry.hash.begin());
+    }
+    entry.legacy = s.ColumnInt(3) != 0;
+    pins_[owner] = entry;
+  }
+  return true;
+}
+
+Store::PinCheck Store::CheckOwnerPin(uint64_t owner,
+                                     const std::array<uint8_t, 32>& hash) const {
+  if (pin_table_corrupt_) return PinCheck::kCorrupt;
+  if (!db_) return PinCheck::kCorrupt;
+  larecomp::online::SqliteStatement s;
+  std::string detail;
+  bool ok = false;
+  if (!db_->Prepare(s, "SELECT token_hash FROM owner_pins WHERE owner = ?;", &detail) ||
+      !s.BindText(1, Hex64(owner)) || !s.Step(&ok, &detail)) {
+    return PinCheck::kCorrupt;
+  }
+  if (!ok) return PinCheck::kMissing;
+  const std::vector<uint8_t> blob = s.ColumnBlob(0);
+  if (blob.size() != hash.size()) return PinCheck::kCorrupt;
+  std::array<uint8_t, 32> stored{};
+  std::copy(blob.begin(), blob.end(), stored.begin());
+  return stored == hash ? PinCheck::kMatch : PinCheck::kMismatch;
+}
+
+bool Store::InsertOwnerPin(larecomp::online::SqliteDb& db, uint64_t owner,
+                           const std::array<uint8_t, 32>& hash, int64_t pinned_at,
+                           bool legacy, std::string* error) {
+  larecomp::online::SqliteStatement s;
+  if (!db.Prepare(s,
+      "INSERT INTO owner_pins(owner, token_hash, pinned_at, legacy)"
+      " VALUES (?, ?, ?, ?);", error) ||
+      !s.BindText(1, Hex64(owner)) || !s.BindBlob(2, hash.data(), hash.size()) ||
+      !s.BindInt(3, pinned_at) || !s.BindInt(4, legacy ? 1 : 0) ||
+      !s.StepDone(error)) {
+    if (error && error->empty()) *error = db.LastError();
+    return false;
+  }
+  return true;
+}
+
+bool Store::SaveOwnerPin(uint64_t owner, const std::array<uint8_t, 32>& hash,
+                         bool legacy, int64_t pinned_at, std::string* error) {
+  if (!db_) {
+    if (error) *error = "database is not open";
+    return false;
+  }
+  std::string detail;
+  if (!db_->Begin(&detail)) {
+    if (error) *error = detail;
+    return false;
+  }
+  if (!InsertOwnerPin(*db_, owner, hash, pinned_at, legacy, &detail)) {
+    db_->Rollback();
+    if (error) *error = detail.empty() ? "SQLite write failed" : detail;
+    return false;
+  }
+  if (!db_->Commit(&detail)) {
+    if (error) *error = detail.empty() ? "SQLite commit failed" : detail;
+    return false;
+  }
+  PinEntry entry;
+  entry.hash = hash;
+  entry.legacy = legacy;
+  pins_[owner] = entry;
+  return true;
+}
+
+bool Store::VerifyOwnerToken(uint64_t owner, const Token& token, bool legacy_row,
+                             std::string* log_line) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  const std::array<uint8_t, 32> hash = TokenDigest(token);
+  const PinCheck check = CheckOwnerPin(owner, hash);
+  if (check == PinCheck::kMismatch) {
+    if (log_line) *log_line += " owner token mismatch (refused)";
+    return false;
+  }
+  if (check == PinCheck::kCorrupt) {
+    if (log_line) *log_line += " corrupt owner pin (refused)";
+    return false;
+  }
+  if (check == PinCheck::kMatch) return true;
+  std::string error;
+  if (!SaveOwnerPin(owner, hash, legacy_row, Now(), &error)) {
+    if (log_line) *log_line += " pin write failed";
+    return false;
+  }
+  if (log_line) *log_line += legacy_row ? " legacy owner pinned" : " owner pinned";
+  return true;
+}
+
 bool LoadState(larecomp::online::SqliteDb& db, std::vector<Record>& records,
                std::map<uint32_t, std::map<uint64_t, uint8_t>>& ratings,
                uint32_t* next_record, uint32_t* next_file, std::string* error) {
@@ -1303,6 +1472,11 @@ bool Store::OpenSqlite(std::string* error, bool* imported) {
     db_ = nullptr;
     return false;
   }
+  if (!db_->Exec(kOwnerPinSchema, error) || !LoadPins(error)) {
+    delete db_;
+    db_ = nullptr;
+    return false;
+  }
   if (!CheckLegacyUnchanged(error)) {
     delete db_;
     db_ = nullptr;
@@ -1325,12 +1499,44 @@ bool Store::LoadSqlite(std::string* error) {
 }
 #endif
 
+#ifndef LARECOMP_RMR_SQLITE
+bool Store::VerifyOwnerToken(uint64_t owner, const Token& token, bool legacy_row,
+                             std::string* log_line) {
+  (void)owner;
+  (void)token;
+  (void)legacy_row;
+  (void)log_line;
+  return true;
+}
+#endif
+
 // ------------------------------------------------------------ writes ------
 
 Response Store::Upload(const Request& req, uint64_t requester, std::string& log) {
   if (Record* existing = FindByOwner(requester)) return Overwrite(req, requester, *existing, log);
 
   Response resp;
+  PinUpdate pin;
+#ifdef LARECOMP_RMR_SQLITE
+  const std::array<uint8_t, 32> digest = TokenDigest(req.token);
+  const PinCheck check = CheckOwnerPin(requester, digest);
+  if (check == PinCheck::kMismatch) {
+    resp.err = kNotAllowed;
+    log += " owner token mismatch (refused)";
+    return resp;
+  }
+  if (check == PinCheck::kCorrupt) {
+    resp.err = kUnknown;
+    log += " corrupt owner pin (refused)";
+    return resp;
+  }
+  if (check == PinCheck::kMissing) {
+    pin.needed = true;
+    pin.legacy = false;
+    pin.pinned_at = Now();
+    pin.hash = digest;
+  }
+#endif
   if (req.userdata.size() > kUserDataMax || next_record_ > kMaxSeq) {
     resp.err = kInvalidArgs;
     return resp;
@@ -1360,7 +1566,7 @@ Response Store::Upload(const Request& req, uint64_t requester, std::string& log)
   r.id = kIdTag | next_record_++;
   r.created = r.updated = Now();
   records_.push_back(r);
-  if (!SaveNew(r)) {
+  if (!SaveNew(r, pin)) {
     records_.pop_back();
     --next_record_;
     next_file_ = old_next_file;
@@ -1371,6 +1577,15 @@ Response Store::Upload(const Request& req, uint64_t requester, std::string& log)
     log += ")";
     return resp;
   }
+#ifdef LARECOMP_RMR_SQLITE
+  if (pin.needed) {
+    PinEntry entry;
+    entry.hash = pin.hash;
+    entry.legacy = pin.legacy;
+    pins_[requester] = entry;
+    log += " owner pinned";
+  }
+#endif
   log += " -> new ride " + Hex32(r.id) + " '" + r.gamertag + "' files=" + std::to_string(r.file_count);
   resp.records.push_back(r);
   FillRanks(resp.records, kDefaultMinRanked);
@@ -1383,6 +1598,27 @@ Response Store::Overwrite(const Request& req, uint64_t requester, Record& r, std
     resp.err = kNotAllowed;
     return resp;
   }
+  PinUpdate pin;
+#ifdef LARECOMP_RMR_SQLITE
+  const std::array<uint8_t, 32> digest = TokenDigest(req.token);
+  const PinCheck check = CheckOwnerPin(requester, digest);
+  if (check == PinCheck::kMismatch) {
+    resp.err = kNotAllowed;
+    log += " owner token mismatch (refused)";
+    return resp;
+  }
+  if (check == PinCheck::kCorrupt) {
+    resp.err = kUnknown;
+    log += " corrupt owner pin (refused)";
+    return resp;
+  }
+  if (check == PinCheck::kMissing) {
+    pin.needed = true;
+    pin.legacy = true;
+    pin.pinned_at = Now();
+    pin.hash = digest;
+  }
+#endif
   Record nr = r;  // keeps id, owner and creation time
   nr.gamertag = SanitizeGamertag(req.gamertag);
   nr.content = static_cast<uint8_t>(req.content & 31);
@@ -1411,7 +1647,7 @@ Response Store::Overwrite(const Request& req, uint64_t requester, Record& r, std
   nr.average = 0.0f;
   nr.updated = Now();
   r = nr;
-  if (!SaveOverwrite(r)) {
+  if (!SaveOverwrite(r, pin)) {
     r = old;
     if (had_ratings) ratings_[old.id] = previous_ratings;
     next_file_ = old_next_file;
@@ -1422,6 +1658,15 @@ Response Store::Overwrite(const Request& req, uint64_t requester, Record& r, std
     log += ")";
     return resp;
   }
+#ifdef LARECOMP_RMR_SQLITE
+  if (pin.needed) {
+    PinEntry entry;
+    entry.hash = pin.hash;
+    entry.legacy = pin.legacy;
+    pins_[requester] = entry;
+    log += " legacy owner pinned";
+  }
+#endif
   ArchiveFiles(old);
   PruneArchivedFiles();
   log += " -> replaced ride " + Hex32(r.id) + " '" + r.gamertag + "' files=" +
@@ -1553,6 +1798,27 @@ Response Store::Handle(const Request& req, std::string* log_line) {
         break;
       }
       const Record old = *r;
+      PinUpdate pin;
+#ifdef LARECOMP_RMR_SQLITE
+      const std::array<uint8_t, 32> digest = TokenDigest(req.token);
+      const PinCheck check = CheckOwnerPin(me, digest);
+      if (check == PinCheck::kMismatch) {
+        resp.err = kNotAllowed;
+        log += " owner token mismatch (refused)";
+        break;
+      }
+      if (check == PinCheck::kCorrupt) {
+        resp.err = kUnknown;
+        log += " corrupt owner pin (refused)";
+        break;
+      }
+      if (check == PinCheck::kMissing && r->owner == me) {
+        pin.needed = true;
+        pin.legacy = true;
+        pin.pinned_at = Now();
+        pin.hash = digest;
+      }
+#endif
       if (r->owner == me) {
         if (req.userdata.size() > kUserDataMax) {
           resp.err = kInvalidArgs;
@@ -1574,7 +1840,7 @@ Response Store::Handle(const Request& req, std::string* log_line) {
                std::to_string(LoadBe32(&r->userdata[kUdPurchases])) + "x)";
       }
       r->updated = Now();
-      if (!SaveUserData(*r)) {
+      if (!SaveUserData(*r, pin)) {
         *r = old;
         resp.err = kUnknown;
         log += " (SAVE FAILED";
@@ -1582,6 +1848,15 @@ Response Store::Handle(const Request& req, std::string* log_line) {
         log += ")";
         break;
       }
+#ifdef LARECOMP_RMR_SQLITE
+      if (pin.needed) {
+        PinEntry entry;
+        entry.hash = pin.hash;
+        entry.legacy = pin.legacy;
+        pins_[me] = entry;
+        log += " legacy owner pinned";
+      }
+#endif
       resp.records.push_back(*r);
       FillRanks(resp.records, kDefaultMinRanked);
       break;

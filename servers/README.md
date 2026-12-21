@@ -86,6 +86,11 @@ before a body is read: 4 KiB for the master's identity requests, 256 bytes for
 requests; a larger request is refused with HTTP 413.
 The master allows up to 1,000 new nicks per day globally by default
 (`--registrations-per-day <n>`, 0 disables the cap).
+Owner token pins live in `owner_pins` in `rmr.sqlite3`: the first upload (or
+first leaderboard write) pins a domain-separated BLAKE2b of the token for the
+owner key, and later overwrites, user data writes and leaderboard writes with a
+different token are refused. Pre-existing rides and rows stay open until their
+first write pins them.
 The master and Rate My Ride answer `GET /status` only to loopback clients, handle `SIGTERM` by
 finishing in-flight work, saving and exiting 0, and use systemd socket
 activation when `LISTEN_PID` names the process and `LISTEN_FDS` is at least 1.
