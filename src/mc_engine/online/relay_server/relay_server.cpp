@@ -166,7 +166,7 @@ void (*g_test_packet_hook)(uint8_t) = nullptr;
 void (*g_test_mods_hook)() = nullptr;
 void (*g_test_http_hook)() = nullptr;
 void (*g_test_peer_hook)() = nullptr;
-std::atomic<uint64_t> g_test_bcast_scans{0};
+std::atomic<uint64_t> g_test_bcast_peer_visits{0};
 std::atomic<uint64_t> g_test_budget_drops[3] = {};
 #endif
 
@@ -2007,7 +2007,7 @@ std::string BuildStatusJson() {
   j += ",\"draining\":";
   j += g_drain_active.load() ? "true" : "false";
 #ifdef LARECOMP_RELAY_TESTING
-  j += ",\"bcast_scans\":" + std::to_string(g_test_bcast_scans.load(std::memory_order_relaxed));
+  j += ",\"bcast_peer_visits\":" + std::to_string(g_test_bcast_peer_visits.load(std::memory_order_relaxed));
   j += ",\"budget_drop_peer\":" +
        std::to_string(g_test_budget_drops[kClassAll].load(std::memory_order_relaxed));
   j += ",\"budget_drop_discovery\":" +
@@ -4121,7 +4121,7 @@ int main(int argc, char** argv) {
                   // LAN searches go only to advertised hosts, which answer them.
                   for (Peer* pr : host_peers) {
 #ifdef LARECOMP_RELAY_TESTING
-                    g_test_bcast_scans.fetch_add(1, std::memory_order_relaxed);
+                    g_test_bcast_peer_visits.fetch_add(1, std::memory_order_relaxed);
 #endif
                     if (pr == &sender) continue;
                     broadcast_targets.push_back(pr);
@@ -4133,7 +4133,7 @@ int main(int argc, char** argv) {
                   if (members != room_members.end()) {
                     for (Peer* pr : members->second) {
 #ifdef LARECOMP_RELAY_TESTING
-                      g_test_bcast_scans.fetch_add(1, std::memory_order_relaxed);
+                      g_test_bcast_peer_visits.fetch_add(1, std::memory_order_relaxed);
 #endif
                       if (pr == &sender) continue;
                       broadcast_targets.push_back(pr);
@@ -4148,7 +4148,7 @@ int main(int argc, char** argv) {
                     Peer* pr = &pit->second;
                     if (pr == &sender || pr->room == room) return;
 #ifdef LARECOMP_RELAY_TESTING
-                    g_test_bcast_scans.fetch_add(1, std::memory_order_relaxed);
+                    g_test_bcast_peer_visits.fetch_add(1, std::memory_order_relaxed);
 #endif
                     if (std::find(broadcast_targets.begin(), broadcast_targets.end(), pr) ==
                         broadcast_targets.end())
