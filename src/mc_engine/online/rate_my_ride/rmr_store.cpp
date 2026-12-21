@@ -140,6 +140,47 @@ bool MoveOrphanAside(const fs::path& orphan_dir, const fs::path& path, std::stri
   return true;
 }
 
+fs::path FindOrphanFile(const fs::path& orphan_dir, const std::string& filename) {
+  std::error_code ec;
+  if (!fs::is_directory(orphan_dir, ec) || ec) return {};
+  struct Choice {
+    fs::path path;
+    int suffix = 0;
+    fs::file_time_type mtime{};
+  };
+  std::vector<Choice> choices;
+  for (fs::directory_iterator it(orphan_dir, ec), end; !ec && it != end; it.increment(ec)) {
+    std::error_code file_ec;
+    if (!it->is_regular_file(file_ec) || file_ec) continue;
+    const std::string name = it->path().filename().string();
+    std::string base = name;
+    int suffix = 0;
+    const auto dot = name.rfind('.');
+    if (dot != std::string::npos && dot + 1 < name.size()) {
+      const std::string tail = name.substr(dot + 1);
+      char* end_ptr = nullptr;
+      const unsigned long parsed = std::strtoul(tail.c_str(), &end_ptr, 10);
+      if (end_ptr && *end_ptr == '\0' && parsed > 0 && parsed <= 100000 &&
+          tail.find_first_not_of("0123456789") == std::string::npos) {
+        base = name.substr(0, dot);
+        suffix = static_cast<int>(parsed);
+      }
+    }
+    if (base != filename) continue;
+    std::error_code mtime_ec;
+    const fs::file_time_type mtime = fs::last_write_time(it->path(), mtime_ec);
+    if (mtime_ec) continue;
+    choices.push_back(Choice{it->path(), suffix, mtime});
+  }
+  if (choices.empty()) return {};
+  std::sort(choices.begin(), choices.end(), [](const Choice& a, const Choice& b) {
+    if (a.mtime != b.mtime) return a.mtime < b.mtime;
+    if (a.suffix != b.suffix) return a.suffix < b.suffix;
+    return a.path.filename().string() < b.path.filename().string();
+  });
+  return choices.back().path;
+}
+
 #ifdef LARECOMP_RMR_SQLITE
 std::string TokenKeyHexImpl(const Token& token) {
   std::array<uint8_t, 32> out{};
@@ -1307,6 +1348,46 @@ bool Store::VerifyOwnerToken(uint64_t owner, const Token& token, bool legacy_row
   return true;
 }
 
+bool Store::CheckOwnerToken(uint64_t owner, const Token& token, bool legacy_row,
+                            std::string* log_line) {
+  (void)legacy_row;
+  std::lock_guard<std::mutex> lock(mutex_);
+  const std::array<uint8_t, 32> hash = TokenDigest(token);
+  const PinCheck check = CheckOwnerPin(owner, hash);
+  if (check == PinCheck::kMismatch) {
+    if (log_line) *log_line += " owner token mismatch (refused)";
+    return false;
+  }
+  if (check == PinCheck::kCorrupt) {
+    if (log_line) *log_line += " corrupt owner pin (refused)";
+    return false;
+  }
+  return true;
+}
+
+bool Store::PinOwnerToken(uint64_t owner, const Token& token, bool legacy_row,
+                          std::string* log_line) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  const std::array<uint8_t, 32> hash = TokenDigest(token);
+  const PinCheck check = CheckOwnerPin(owner, hash);
+  if (check == PinCheck::kMismatch) {
+    if (log_line) *log_line += " owner token mismatch (refused)";
+    return false;
+  }
+  if (check == PinCheck::kCorrupt) {
+    if (log_line) *log_line += " corrupt owner pin (refused)";
+    return false;
+  }
+  if (check == PinCheck::kMatch) return true;
+  std::string error;
+  if (!SaveOwnerPin(owner, hash, legacy_row, NowSec(), TokenKeyHex(token), &error)) {
+    if (log_line) *log_line += " pin write failed";
+    return false;
+  }
+  if (log_line) *log_line += legacy_row ? " legacy owner pinned" : " owner pinned";
+  return true;
+}
+
 bool LoadState(larecomp::online::SqliteDb& db, std::vector<Record>& records,
                std::map<uint32_t, std::map<uint64_t, uint8_t>>& ratings,
                uint32_t* next_record, uint32_t* next_file, std::string* error) {
@@ -1840,6 +1921,22 @@ bool Store::VerifyOwnerToken(uint64_t owner, const Token& token, bool legacy_row
   (void)log_line;
   return true;
 }
+bool Store::CheckOwnerToken(uint64_t owner, const Token& token, bool legacy_row,
+                            std::string* log_line) {
+  (void)owner;
+  (void)token;
+  (void)legacy_row;
+  (void)log_line;
+  return true;
+}
+bool Store::PinOwnerToken(uint64_t owner, const Token& token, bool legacy_row,
+                          std::string* log_line) {
+  (void)owner;
+  (void)token;
+  (void)legacy_row;
+  (void)log_line;
+  return true;
+}
 #endif
 
 // ------------------------------------------------------------ writes ------
@@ -2170,6 +2267,9 @@ bool Store::AdminDeleteRide(uint32_t id, std::string* log) {
       !db_->Prepare(del_ride, "DELETE FROM records WHERE id = ?;", &error) ||
       !del_ride.BindInt(1, old.id) || !del_ride.StepDone(&error))
     return fail("cannot delete ride row: " + error);
+#ifdef LARECOMP_SQLITE_TEST
+  if (auto hook = TestRmrAdminCommitHook()) hook();
+#endif
   if (!db_->Commit(&error)) return fail("cannot commit delete: " + error);
   records_.erase(std::remove_if(records_.begin(), records_.end(),
                                 [id](const Record& r) { return r.id == id; }),
@@ -2294,7 +2394,26 @@ bool Store::AdminRestoreRide(uint32_t id, std::string* log) {
     const char* ext = i == 0 ? ".car" : ".jpg";
     const fs::path from = deleted_dir / (Hex32(r.file_ids[i]) + ext);
     const fs::path to = active_dir / (Hex32(r.file_ids[i]) + ext);
-    if (!fs::exists(from)) {
+    fs::path source = from;
+    if (!fs::exists(source)) {
+      if (fs::exists(to)) {
+        bool referenced = false;
+        for (const auto& active : records_) {
+          for (uint32_t j = 0; j < active.file_count && j < kMaxFiles; ++j) {
+            if (active.file_ids[j] == r.file_ids[i]) referenced = true;
+          }
+        }
+        if (referenced) {
+          move_back();
+          if (log) *log = "active ride file already exists";
+          return false;
+        }
+        moved.push_back({from, to});
+        continue;
+      }
+      source = FindOrphanFile(dir_ / "files.orphan", from.filename().string());
+    }
+    if (source.empty()) {
       move_back();
       if (log) *log = "deleted ride file is missing";
       return false;
@@ -2304,13 +2423,13 @@ bool Store::AdminRestoreRide(uint32_t id, std::string* log) {
       if (log) *log = "active ride file already exists";
       return false;
     }
-    fs::rename(from, to, ec);
+    fs::rename(source, to, ec);
     if (ec) {
       move_back();
       if (log) *log = "cannot restore ride file: " + ec.message();
       return false;
     }
-    moved.push_back({from, to});
+    moved.push_back({source, to});
   }
   if (!db_->Begin(&error)) {
     move_back();
@@ -2346,6 +2465,9 @@ bool Store::AdminRestoreRide(uint32_t id, std::string* log) {
       !db_->Prepare(del_ride, "DELETE FROM deleted_rides WHERE id = ?;", &error) ||
       !del_ride.BindInt(1, id) || !del_ride.StepDone(&error))
     return fail("cannot clear deleted ride archive: " + error);
+#ifdef LARECOMP_SQLITE_TEST
+  if (auto hook = TestRmrAdminCommitHook()) hook();
+#endif
   if (!db_->Commit(&error)) return fail("cannot commit restore: " + error);
   records_.push_back(r);
   if (!archived_ratings.empty()) ratings_[id] = std::move(archived_ratings);

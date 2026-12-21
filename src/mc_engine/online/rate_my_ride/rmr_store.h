@@ -69,6 +69,12 @@ inline std::string& TestUnreadableLegacyFile() {
   static std::string path;
   return path;
 }
+// Test-only: called just before the SQLite commit after admin delete/restore
+// moved the ride files. A thrown exception models a crash at that point.
+inline std::function<void()>& TestRmrAdminCommitHook() {
+  static std::function<void()> hook;
+  return hook;
+}
 #endif
 
 class Store {
@@ -127,6 +133,12 @@ class Store {
   // against the owner's pin, creating a legacy trust-on-first-use pin when
   // the owner has no pin yet. Logs the outcome without the token.
   bool VerifyOwnerToken(uint64_t owner, const Token& token, bool legacy_row, std::string* log_line);
+  // Read-only pin check for a write that has already passed validation and
+  // caps: refuses a mismatch or corrupt pin, never writes a pin.
+  bool CheckOwnerToken(uint64_t owner, const Token& token, bool legacy_row, std::string* log_line);
+  // Commits a first-use pin after the protected write succeeded, outside the
+  // leaderboard mutex; does not replace an existing pin.
+  bool PinOwnerToken(uint64_t owner, const Token& token, bool legacy_row, std::string* log_line);
 
   // Loopback admin actions: archive/restore a ride record (ratings included)
   // and its files. False with a reason when the target is absent or refuses.
@@ -230,9 +242,12 @@ class Store {
                      const std::string& address);
 
   std::filesystem::path dir_;
-  // Lock order: rmr::Store::mutex_ may be held while calling lb::Store
-  // (tournament notes/rewards). lb::Store::mutex_ must never call into
-  // rmr::Store while held; its owner-token check runs before it takes that lock.
+  // Lock order: under rmr::Store::mutex_ the only other store lock taken is
+  // lb::Store::mutex_ (tournament notes/rewards). The ban reloader mutex is
+  // not taken under it: callers take a BanSnapshot before Handle and pass its
+  // maps in. lb::Store::mutex_ must never call into rmr::Store while held; its
+  // owner-token check runs read-only before it takes that lock, and its pin
+  // write runs after the lock is released.
   std::mutex mutex_;
   std::vector<Record> records_;
   std::map<uint32_t, Ratings> ratings_;
