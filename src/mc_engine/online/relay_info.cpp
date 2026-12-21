@@ -253,11 +253,20 @@ online_version::Range CachedQueryRange(const std::string& host, uint16_t port, i
 }
 
 online_version::Range CachedRange(const std::string& host, uint16_t port) {
+    online_version::Range out;
+    if (LookupCachedRange(host, port, &out)) return out;
+    return online_version::Range{};
+}
+
+bool LookupCachedRange(const std::string& host, uint16_t port, online_version::Range* out) {
     const std::string key = RangeKey(host, port);
     const auto now = std::chrono::steady_clock::now();
     std::lock_guard<std::mutex> lk(g_range_cache_mutex);
-    if (const auto hit = g_range_cache.Lookup(key, now)) return *hit;
-    return online_version::Range{};
+    if (const auto hit = g_range_cache.Lookup(key, now)) {
+        if (out) *out = *hit;
+        return true;
+    }
+    return false;
 }
 
 }  // namespace larecomp::relay_info

@@ -27,6 +27,8 @@ using socket_t = int;
 
 #include "online_preflight.h"
 #include "online_range_cache.h"
+#include "online_switch_check.h"
+#include "online_toast_notice.h"
 #include "relay_info.h"
 
 namespace ov = larecomp::online_version;
@@ -217,6 +219,100 @@ void TestRangeCacheClock() {
               many.Lookup("extra", base).has_value(),
           "cache clears at 512 entries");
 }
+
+void TestSwitchCheckColdCache() {
+    FakeRelay relay;
+    Check(relay.Start(), "cold-cache relay starts");
+    relay.Set(true, 2, 3);
+    ov::Range cached;
+    Check(!larecomp::relay_info::LookupCachedRange("127.0.0.1", relay.port, &cached),
+          "cold cache miss is reported as a miss");
+    ov::OnlineSwitchCheck check;
+    bool online_on = false;
+    const uint64_t gen = check.Begin(0, 60000);
+    Check(check.checking() && check.Poll(0).outcome == ov::SwitchOutcome::kPending,
+          "cold cache starts checking the relay");
+    std::thread worker([&] {
+        const ov::Range range = larecomp::relay_info::CachedQueryRange("127.0.0.1", relay.port, 150);
+        check.Finish(gen, range);
+    });
+    ov::SwitchPoll result;
+    for (int i = 0; i < 1000; ++i) {
+        result = check.Poll(i);
+        if (result.outcome != ov::SwitchOutcome::kPending) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    worker.join();
+    Check(result.outcome == ov::SwitchOutcome::kRefuse && result.reason == ov::kVersionTooOldReason &&
+              result.message == ov::kTooOldText && std::string(result.message) ==
+                  "Your version of LARecomp is too old for this server. Update the game, then try again.",
+          "cold cache refusing range gives the too-old words");
+    if (result.outcome == ov::SwitchOutcome::kAllow || result.outcome == ov::SwitchOutcome::kTimeout)
+        online_on = true;
+    Check(!online_on && !check.checking(), "cold cache refusal leaves online off");
+    Check(larecomp::relay_info::LookupCachedRange("127.0.0.1", relay.port, &cached) &&
+              cached.known && cached.min == 2 && cached.max == 3,
+          "warm cache now has the refusing range");
+    const ov::PreflightResult warm = ov::PreflightForRange(cached);
+    Check(warm && warm.message == ov::kTooOldText, "warm cache refusal gives the same words");
+
+    // A cold cache and a fitting relay allows switching on after the query.
+    FakeRelay fitting;
+    Check(fitting.Start(), "fitting relay starts");
+    fitting.Set(true, 1, 1);
+    ov::Range fresh;
+    Check(!larecomp::relay_info::LookupCachedRange("127.0.0.1", fitting.port, &fresh),
+          "fitting relay cache is cold");
+    const uint64_t gen_ok = check.Begin(1000, 60000);
+    Check(check.checking(), "second check starts");
+    std::thread worker_ok([&] {
+        const ov::Range range = larecomp::relay_info::CachedQueryRange("127.0.0.1", fitting.port, 150);
+        check.Finish(gen_ok, range);
+    });
+    ov::SwitchPoll allow;
+    for (int i = 0; i < 1000; ++i) {
+        allow = check.Poll(1000 + i);
+        if (allow.outcome != ov::SwitchOutcome::kPending) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    worker_ok.join();
+    Check(allow.outcome == ov::SwitchOutcome::kAllow, "cold cache fitting relay allows the switch on");
+
+    // The time limit allows the switch (old relay unknown) and a late answer is ignored.
+    const uint64_t gen_timeout = check.Begin(2000, 100);
+    const ov::SwitchPoll timed_out = check.Poll(2101);
+    Check(timed_out.outcome == ov::SwitchOutcome::kTimeout, "cold cache query respects the time limit");
+    Check(!check.Finish(gen_timeout, ov::Range{2, 3, true}) &&
+              check.Poll(2102).outcome == ov::SwitchOutcome::kIdle,
+          "late answer after the time limit is ignored");
+    const uint64_t gen_cancel = check.Begin(3000, 10000);
+    check.Cancel();
+    Check(!check.Finish(gen_cancel, ov::Range{2, 3, true}) && check.checking() == false,
+          "cancelled check ignores its late answer");
+}
+
+void TestToastNoticeHold() {
+    larecomp::ToastNotice held;
+    held.Post("words", 1000, false);
+    Check(held.Draw(60000) == "words", "notice posted before the pop-up draws is held to the first frame");
+    Check(held.Draw(64000) == "words", "held notice keeps 5 s from the first frame");
+    Check(held.Draw(65000).empty(), "held notice expires 5 s after the first frame");
+    larecomp::ToastNotice live;
+    live.Post("words", 1000, true);
+    Check(live.Draw(2000) == "words" && live.Draw(6000).empty(), "notice after the pop-up draws shows 5 s");
+    larecomp::ToastNotice replace;
+    replace.Post("old", 1000, true);
+    replace.Post("new", 5000, true);
+    Check(replace.Draw(7000) == "new" && replace.Draw(10000).empty(), "a new notice resets the 5 s");
+    larecomp::ToastNotice blank;
+    blank.Post("", 1000, true);
+    Check(blank.Draw(1000).empty(), "an empty notice is ignored");
+    larecomp::ToastNotice pending_replace;
+    pending_replace.Post("first", 0, false);
+    pending_replace.Post("second", 100, false);
+    Check(pending_replace.Draw(50000) == "second" && pending_replace.Draw(55000).empty(),
+          "a newer held notice replaces the older one and still waits for the first frame");
+}
 }  // namespace
 
 int main() {
@@ -227,6 +323,8 @@ int main() {
     TestPreflightAndFailedJoin();
     TestCachedQueryRange();
     TestRangeCacheClock();
+    TestSwitchCheckColdCache();
+    TestToastNoticeHold();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }
