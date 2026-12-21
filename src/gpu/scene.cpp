@@ -47,6 +47,7 @@
 #include "car_shadow_map.h"
 #include "mirror_overlay.h"
 #include "vehicle_fx_pass.h"
+#include "../mc_engine/hooks/vinyl_trace.h"
 #include "mirror_view.h"
 #include "cut_request.h"
 #include "gfx_preset_apply.h"
@@ -1586,7 +1587,7 @@ void Scene::OnDraw(const uint8_t* payload, plume::RenderCommandList* list, bool 
   const DrawRecord& r = view.record();
   ++window_.draws;
   if (cascade_schedule::TileBit(r.sun_cascade)) ++window_.shadow_draws[r.sun_cascade - 1];
-  if (watch::Active()) {
+  if (watch::Active() || larecomp::vinyl_trace::Enabled()) {
     watch::OnDraw(r.ps_identity);
   }
   if (draw_census_.active()) {
@@ -1803,7 +1804,6 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
     if (r.flags & kDrawInlineUnreadable) return Skip::kInlineUnreadable;
     if (r.flags & kDrawInlineUnterminated) return Skip::kInlineUnterminated;
   }
-
   // The state: the last draw's when its window R and surfaces repeat.
   cpu_timing::Scope decode_time(cpu_timing::Section::kDecode);
   StateMemo& memo = state_memo_;
@@ -2388,6 +2388,167 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
     surface_fetch_mask = aniso::SurfaceFetchMask(ps_fetch_mask, edram_->scene_phase() || mirror_redirect, ui, post);
   }
   FillTextureTables(view, fetch_mask, surface_fetch_mask, scale, shared, d.scene ? SceneBias() : 0);
+  if (larecomp::vinyl_trace::Enabled() && s.color[0].bound &&
+      (s.surface_pitch == 1040 || s.surface_pitch == 1024)) {
+    std::string fetches;
+    for (uint32_t mask = fetch_mask; mask != 0; mask &= mask - 1) {
+      const uint32_t slot = uint32_t(std::countr_zero(mask));
+      uint32_t words[6];
+      view.FetchGroup(slot, words);
+      const TextureFetch fetch = ReadTextureFetch(words);
+      if (!fetch.is_texture) continue;
+      std::string copy = "guest";
+      const ResolveCache::Product* product = resolve_ ? resolve_->Find(fetch.key, fetch.image_base_page) : nullptr;
+      if (product) {
+        uint32_t cov = 0, cells = 0;
+        if (!product->coverage.empty()) {
+          cov = product->coverage[0].covered;
+          cells = product->coverage[0].cells_x * product->coverage[0].cells_y;
+        }
+        copy = std::format("product(w={},cov={}/{},ly={},lf={},act={})", product->writes,
+                           cov, cells, uint32_t(product->layout), product->last_frame,
+                           product->active);
+      } else if (slot < last_fetch_.size() && last_fetch_[slot] && last_fetch_[slot]->from_product) {
+        copy = "resolve-memory";
+      }
+      fetches += std::format(" s{}={} [{}]", slot, fetch.key.Describe(), copy);
+    }
+    std::string bounds;
+    if (r.kind == DrawKind::kInline && d.input_layout && !d.input_layout->streams.empty() &&
+        r.inline_stride != 0 && r.count >= 3 && r.count <= 6 &&
+        r.inline_bytes >= r.count * r.inline_stride) {
+      const int32_t offset = d.input_layout->streams[0].position_offset;
+      if (offset >= 0 && uint32_t(offset) + 8 <= r.inline_stride) {
+        float lo_x = 0, hi_x = 0, lo_y = 0, hi_y = 0;
+        bool first = true;
+        const uint8_t* data = view.inline_data();
+        for (uint32_t v = 0; v < r.count; ++v) {
+          const uint8_t* at = data + size_t(v) * r.inline_stride + uint32_t(offset);
+          const uint32_t bx = LoadBe32(at), by = LoadBe32(at + 4);
+          float x, y;
+          std::memcpy(&x, &bx, 4);
+          std::memcpy(&y, &by, 4);
+          if (!std::isfinite(x) || !std::isfinite(y)) continue;
+          if (first) {
+            lo_x = hi_x = x;
+            lo_y = hi_y = y;
+            first = false;
+          } else {
+            lo_x = std::min(lo_x, x);
+            hi_x = std::max(hi_x, x);
+            lo_y = std::min(lo_y, y);
+            hi_y = std::max(hi_y, y);
+          }
+        }
+        if (!first) bounds = std::format(" inline=({:.1f},{:.1f})-({:.1f},{:.1f})", lo_x, lo_y, hi_x, hi_y);
+      }
+    }
+    const EdramKey color_key = ColorEdramKey(s, 0);
+    const uint32_t vte_flags =
+        (s.vte.vport_x_scale_ena ? 1u : 0u) | (s.vte.vport_x_offset_ena ? 2u : 0u) |
+        (s.vte.vport_y_scale_ena ? 4u : 0u) | (s.vte.vport_y_offset_ena ? 8u : 0u) |
+        (s.vte.vport_z_scale_ena ? 16u : 0u) | (s.vte.vport_z_offset_ena ? 32u : 0u);
+    uint64_t vhash = 1469598103934665603ull, phash = 1469598103934665603ull;
+    for (uint8_t byte : banks.vs) {
+      vhash = (vhash ^ byte) * 1099511628211ull;
+    }
+    for (uint8_t byte : banks.ps) {
+      phash = (phash ^ byte) * 1099511628211ull;
+    }
+    uint64_t ihash = 1469598103934665603ull;
+    if (r.kind == DrawKind::kInline && view.inline_data() && r.inline_bytes) {
+      for (uint32_t i = 0; i < r.inline_bytes; ++i) {
+        ihash = (ihash ^ view.inline_data()[i]) * 1099511628211ull;
+      }
+    }
+    std::string vs_blocks;
+    for (uint32_t k = 0; k < r.vs_delta_count && k < 8; ++k) {
+      vs_blocks += std::format("{} ", view.vs_block_indices()[k]);
+    }
+    std::string bank_dump;
+    {
+      static uint32_t full_dump_count = 0, partial_dump_count = 0;
+      const uint32_t gf = larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed);
+      const bool is_vinyl_2d = r.vs_identity == 0xf8b6972a1d56b354ull ||
+                               r.vs_identity == 0xa900ca6be378e844ull;
+      bool dump = false;
+      if (is_vinyl_2d) {
+        if (gf >= 15000 && gf < 22000) {
+          if (full_dump_count < 500) {
+            dump = true;
+            ++full_dump_count;
+          }
+        } else if (gf >= 22000 && partial_dump_count < 80) {
+          dump = true;
+          ++partial_dump_count;
+        }
+      }
+      if (dump) {
+        static constexpr char kHex[] = "0123456789abcdef";
+        bank_dump.resize((banks.vs.size() + banks.ps.size()) * 2 + 1);
+        size_t at = 0;
+        for (uint8_t byte : banks.vs) {
+          bank_dump[at++] = kHex[byte >> 4];
+          bank_dump[at++] = kHex[byte & 15];
+        }
+        bank_dump[at++] = '|';
+        for (uint8_t byte : banks.ps) {
+          bank_dump[at++] = kHex[byte >> 4];
+          bank_dump[at++] = kHex[byte & 15];
+        }
+        bank_dump.resize(at);
+      }
+    }
+    std::string decl;
+    std::string vsregs;
+    if (r.kind == DrawKind::kInline && bounds.find("1023.5") != std::string::npos) {
+      for (uint32_t k = 0; k < r.decl_count; ++k) {
+        const nfx::DeclarationElement e = nfx::ReadDeclarationElement(view.decl_records(), k);
+        if (e.stream == 0xFF) break;
+        decl += std::format(" {}/{}:{}:u{}:{}", e.stream, e.offset, e.type, e.usage,
+                            e.usage_index);
+      }
+      decl += " verts=[";
+      if (r.inline_stride == 36 && r.inline_bytes >= 108) {
+        const uint8_t* data = view.inline_data();
+        for (uint32_t v = 0; v < 3; ++v) {
+          const uint8_t* at = data + size_t(v) * r.inline_stride;
+          float f[6], uv[2];
+          uint32_t color;
+          std::memcpy(f, at, 24);
+          std::memcpy(&color, at + 24, 4);
+          std::memcpy(uv, at + 28, 8);
+          decl += std::format("{}(pos{:.2f},{:.2f},{:.2f} n{:.2f},{:.2f},{:.2f} c{:08x} uv{:.3f},{:.3f}) ",
+                              v, f[0], f[1], f[2], f[3], f[4], f[5], color, uv[0], uv[1]);
+        }
+      }
+      decl += "]";
+      if (r.ps_identity == 0x5ca2eecd341441ffull) {
+        for (uint32_t i = 0; i < 32; ++i) {
+          const uint32_t bits = LoadBe32(banks.vs.data() + 4 * i);
+          float value;
+          std::memcpy(&value, &bits, 4);
+          vsregs += std::format("{:.4g},", value);
+        }
+      }
+    }
+    REXLOG_INFO(
+        "[vinyl-gpu] fs={} gf={} t={} draw-prep target={} pitch={} target_bits={:#x} kind={} "
+        "prim={} count={} vs={:016x} ps={:016x} viewport=({:.1f},{:.1f},{:.1f},{:.1f}) "
+        "blend={:#x} raster={:#x} depth={:#x} totop={} pix={} aen={} af={} a2m={} "
+        "vtectl={:#x} cmask={:#x} topo={}{}{} vh={:016x} ph={:016x} vsd={} psd={} vsb=[{}] "
+        "ih={:016x} istride={} vsregs=[{}] bank=[{}] fetches=[{}]",
+        frame_serial_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+        larecomp::vinyl_trace::NowMs(), DescribeEdramKey(color_key), color_key.pitch,
+        r.target_size_bits, uint32_t(r.kind), uint32_t(r.primitive), r.count, r.vs_identity,
+        r.ps_identity, d.viewport.viewport.x, d.viewport.viewport.y, d.viewport.viewport.width,
+        d.viewport.viewport.height, d.key.blend[0], d.key.raster, d.key.depth,
+        (d.key.blend[0] & 0xFu) ? 1u : 0u, uint32_t(s.vtx.pix_center),
+        s.color_control.alpha_test_enable ? 1 : 0, uint32_t(s.color_control.alpha_func),
+        s.color_control.alpha_to_mask_enable ? 1 : 0, vte_flags, s.color[0].write_mask,
+        d.key.topology, decl, bounds, vhash, phash, r.vs_delta_count, r.ps_delta_count, vs_blocks,
+        ihash, r.inline_stride, vsregs, bank_dump, fetches);
+  }
   shared.reserved_v7[0] = 0.0f;
   if (d.ps && (d.ps->flags & larecomp::shaderpack::kFlagPuddleMask) && (ps_fetch_mask & (1u << 3))) {
     const auto puddle_start = Clock::now();
@@ -4015,6 +4176,20 @@ Scene::Skip Scene::Record(PreparedDraw& d, const DrawRecord& r, plume::RenderCom
     scissor.bottom = scissor.top;
   }
   d.scissor = scissor;
+  if (larecomp::vinyl_trace::Enabled() && d.key.color_count == 1 &&
+      colors[0] && (colors[0]->key.pitch == 1040 || colors[0]->key.pitch == 1024)) {
+    REXLOG_INFO(
+        "[vinyl-gpu] fs={} gf={} t={} draw-target {} pitch={} target_wh={}x{} height={} "
+        "scale={} bits={:#x} kind={} prim={} count={} vs={:016x} ps={:016x} "
+        "viewport=({:.1f},{:.1f},{:.1f},{:.1f}) scissor=({},{})-({},{})",
+        frame_serial_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+        larecomp::vinyl_trace::NowMs(), DescribeEdramKey(colors[0]->key),
+        colors[0]->key.pitch, colors[0]->width, colors[0]->height, colors[0]->height,
+        colors[0]->scale, r.target_size_bits, uint32_t(r.kind), uint32_t(r.primitive), r.count,
+        r.vs_identity, r.ps_identity, d.viewport.viewport.x, d.viewport.viewport.y,
+        d.viewport.viewport.width, d.viewport.viewport.height, scissor.left, scissor.top,
+        scissor.right, scissor.bottom);
+  }
   if (!bound_.scissor_bound || !SameRect(bound_.scissor, scissor)) {
     list->setScissors(&scissor, 1);
     bound_.scissor = scissor;
