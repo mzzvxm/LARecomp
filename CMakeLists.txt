@@ -593,6 +593,7 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
         target_compile_options(larecomp_texture_endian_test PRIVATE -msse4.1)
     endif()
 endif()
+# The vinyl shape-prefetch gate (src/mc_engine/hooks/vinyl_prefetch_policy.h):
 #   cmake --build <build dir> --target larecomp_vinyl_prefetch_gate_test, then run it (exit 0 = passed).
 add_executable(larecomp_vinyl_prefetch_gate_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/vinyl_prefetch_gate_test.cpp src/mc_engine/hooks/vinyl_prefetch_policy.cpp)

@@ -43,6 +43,13 @@
 //   - the game zeroes all counts at the end of a regen and when the work area
 //     is torn down (sub_8236D0A0, sub_8236D8B8, both hooked below): ours are
 //     then simply forgotten, never released again;
+//   - if the regen stops advancing for 3 s, every one of ours is dropped for
+//     the rest of that regen, which is then the game's own. A streamer
+//     allocation failure (pgStreamable sets streamer+6212, cleared once per
+//     tick) only pauses taking new shapes once the flag has been seen clear
+//     since the regen began; the shapes already held stay held and prefetch
+//     resumes on the next clean frame. A flag already set at the regen's
+//     first sync is stale until it has been seen clear, as before.
 // Vector shapes (IsVector) have no streaming and are left alone.
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
@@ -233,6 +240,8 @@ void SyncPrefetch(uint8_t* base, uint32_t wa) {
 
     // The next `want` distinct bitmap shapes, in the game's layer order
     // (sub_8236D200: surface by surface, index by index), from the current one.
+    // keep_held skips both loops below so held shapes survive an allocation
+    // pause; the delivery takes cover that path against guest shapes.
     std::vector<uint16_t> desired;
     if (!decision.keep_held) {
         desired.reserve(size_t(std::max(want, 0)));

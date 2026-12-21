@@ -5,6 +5,13 @@
 
 namespace mc::vinyl_prefetch {
 
+// Decides how many shapes the vinyl shape prefetch may hold this frame.
+// A real stall (no layer progress for 3 s) gives up for the rest of the regen.
+// A streamer allocation failure pauses taking new shapes once the flag has
+// been seen clear since the regen began: the shapes already held stay held,
+// and the next clean frame resumes. A flag set at the first sync of a regen
+// is stale until seen clear. Run owns the progress clock; SyncPrefetch feeds
+// it the guest state and applies the decision.
 struct Decision {
     int32_t want = 0;
     bool keep_held = false;
