@@ -5,6 +5,7 @@
 //
 // Baseline 1 is today's number; a build without the property (or value 0)
 // counts as baseline. Raise kGame only with an online-relevant change.
+#include <cstddef>
 #include <cstdint>
 
 #include "protocol/larecomp_net_protocol.h"
@@ -66,15 +67,16 @@ inline constexpr uint16_t kRoomMarkerPropSlot = net::kRoomMarkerPropSlot;
 inline constexpr bool IsReservedProp(uint32_t id) { return net::IsReservedSessionPropId(id); }
 inline constexpr bool IsReservedSlot(uint16_t slot) { return net::IsReservedSessionPropSlot(slot); }
 
-template <typename Prop, typename Count>
-inline constexpr void StripReservedProps(Prop* props, Count* count) {
-    Count n = *count > kMaxSessionProps ? kMaxSessionProps : *count;
-    Count out = 0;
-    for (Count i = 0; i < n; ++i) {
+template <typename Prop, size_t N, typename Count>
+inline constexpr void StripReservedProps(Prop (&props)[N], Count* count) {
+    const size_t cap = N < kMaxSessionProps ? N : kMaxSessionProps;
+    const size_t n = *count > cap ? cap : static_cast<size_t>(*count);
+    size_t out = 0;
+    for (size_t i = 0; i < n; ++i) {
         if (!IsReservedProp(props[i].id)) props[out++] = props[i];
     }
-    *count = out;
-    for (uint16_t i = static_cast<uint16_t>(out); i < kMaxSessionProps; ++i) props[i] = Prop{};
+    for (size_t i = out; i < N; ++i) props[i] = Prop{};
+    *count = static_cast<Count>(out);
 }
 
 }  // namespace larecomp::online_version
