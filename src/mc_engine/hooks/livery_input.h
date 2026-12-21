@@ -27,8 +27,15 @@
 // only when a whole console update has accrued, so the slider keeps the console's 30 steps a second
 // at any frame rate and does not drift.
 //
+// Layer attributes additionally pass through a truncating half-float store (`sub_8213E850`), so a
+// scaled step below the field's half ULP is lost. Keep the fractional movement per attribute in
+// float before that store (`LayerResidual`): the game still adds the scaled step and clamps, and
+// the residual carries what the half store truncates, so movement per second stays the console
+// rate at every deflection, field magnitude and direction.
+//
 // Standard library only; livery_input_test.cpp checks the rule without the game.
 
+#include <bit>
 #include <cmath>
 #include <cstdint>
 
@@ -77,6 +84,69 @@ struct StepAccumulator {
         pending = 0.0f;
         direction = 0;
     }
+};
+
+// Exact storage used by sub_8213E850: float -> half with the mantissa truncated toward zero.
+inline uint16_t HalfFloatTruncate(float value) {
+    const uint32_t bits = std::bit_cast<uint32_t>(value);
+    const uint16_t sign = static_cast<uint16_t>((bits >> 16) & 0x8000u);
+    const int exponent = static_cast<int>((bits >> 23) & 0xFFu) - 127 + 15;
+    uint32_t mantissa = bits & 0x7FFFFFu;
+    if (exponent <= 0) {
+        if (exponent < -10) return sign;
+        mantissa |= 0x800000u;
+        const int shift = 14 - exponent;
+        return static_cast<uint16_t>(sign | (mantissa >> shift));
+    }
+    if (exponent >= 31) return static_cast<uint16_t>(sign | 0x7C00u);
+    return static_cast<uint16_t>(sign | (static_cast<uint16_t>(exponent) << 10) |
+                                 (mantissa >> 13));
+}
+
+inline float HalfFloatValue(uint16_t half) {
+    const uint32_t sign = static_cast<uint32_t>(half & 0x8000u) << 16;
+    const uint32_t exponent = (half >> 10) & 0x1Fu;
+    const uint32_t mantissa = half & 0x3FFu;
+    if (exponent == 0) {
+        if (mantissa == 0) return std::bit_cast<float>(sign);
+        const float value = std::ldexp(static_cast<float>(mantissa), -24);
+        return (half & 0x8000u) ? -value : value;
+    }
+    if (exponent == 31) return std::bit_cast<float>(sign | 0x7F800000u | (mantissa << 13));
+    return std::bit_cast<float>(sign | ((exponent + 112) << 23) | (mantissa << 13));
+}
+
+// Fractional movement of one layer attribute across the game's truncating half-float store.
+// `actual` is the half currently in the layer field, `requested` is the caller's clamped
+// stored + scaled delta, and `scaled_delta` is the frame-scaled step before those clamps.
+// Returns the float to hand to the store; Observe() records the bits the store really wrote.
+struct LayerResidual {
+    float ideal = 0.0f;
+    uint16_t stored = 0;
+    bool valid = false;
+
+    float Accumulate(uint16_t actual, float requested, float scaled_delta) {
+        const float current = HalfFloatValue(actual);
+        if (!valid || stored != actual) {
+            valid = true;
+            stored = actual;
+            ideal = current;
+        }
+        if (requested != current + scaled_delta) {
+            ideal = requested;  // caller clamped or wrapped: follow the game value
+        } else {
+            ideal += scaled_delta;
+        }
+        stored = HalfFloatTruncate(ideal);
+        return ideal;
+    }
+
+    void Observe(uint16_t actual) {
+        if (HalfFloatTruncate(ideal) != actual) valid = false;
+        stored = actual;
+    }
+
+    void Reset() { valid = false; }
 };
 
 // Game-side entry points (livery_input.cpp); the host test only checks the rule above.
