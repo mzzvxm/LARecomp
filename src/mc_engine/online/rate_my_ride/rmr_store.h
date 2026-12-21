@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <array>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <random>
@@ -65,6 +66,22 @@ inline std::string& TestUnreadableLegacyFile() {
 
 class Store {
  public:
+  struct Limits {
+    uint64_t max_rides = 10000;
+    uint64_t max_ride_bytes = 2ull * 1024 * 1024 * 1024;
+    uint32_t new_rides_per_address_day = 20;
+    uint32_t writes_per_address_day = 50;
+    uint32_t quota_alert_percent = 85;
+  };
+  struct Usage {
+    uint64_t rides = 0;
+    uint64_t ride_bytes = 0;
+    uint64_t max_rides = 10000;
+    uint64_t max_ride_bytes = 2ull * 1024 * 1024 * 1024;
+    uint32_t quota_alert_percent = 85;
+    bool quota_alert = false;
+  };
+
   explicit Store(std::filesystem::path dir);
   ~Store();
 
@@ -75,15 +92,28 @@ class Store {
   // created or an existing index is unreadable.
   bool Open(std::string* error);
 
-  Response Handle(const Request& req, std::string* log_line = nullptr);
+  void SetLimits(const Limits& limits);
+  Limits limits() const;
+  Usage usage();
+  void SetClock(std::function<int64_t()> clock);
+
+  Response Handle(const Request& req, std::string* log_line = nullptr,
+                  const std::string& address = "");
 
   // Decode, handle, encode: what both the server and the local client run.
-  std::vector<uint8_t> HandleWire(const std::vector<uint8_t>& body, std::string* log_line = nullptr);
+  std::vector<uint8_t> HandleWire(const std::vector<uint8_t>& body,
+                                  std::string* log_line = nullptr,
+                                  const std::string& address = "");
 
   // Server-side owner token pin: check a leaderboard/library write token
   // against the owner's pin, creating a legacy trust-on-first-use pin when
   // the owner has no pin yet. Logs the outcome without the token.
   bool VerifyOwnerToken(uint64_t owner, const Token& token, bool legacy_row, std::string* log_line);
+
+  // Loopback admin actions: archive/restore a ride record (ratings included)
+  // and its files. False with a reason when the target is absent or refuses.
+  bool AdminDeleteRide(uint32_t id, std::string* log = nullptr);
+  bool AdminRestoreRide(uint32_t id, std::string* log = nullptr);
 
   size_t record_count();
   std::string Summary();
@@ -114,10 +144,21 @@ class Store {
     int64_t pinned_at = 0;
     std::array<uint8_t, 32> hash{};
   };
-  bool SaveNew(const Record& r, const PinUpdate& pin);
-  bool SaveOverwrite(const Record& r, const PinUpdate& pin);
-  bool SaveRating(const Record& r, uint64_t rater, uint8_t value);
-  bool SaveUserData(const Record& r, const PinUpdate& pin);
+  struct WriteAccounting {
+    std::string address;
+    int64_t day = 0;
+    bool new_ride = false;
+    bool count_write = false;
+  };
+  int64_t NowSec() const;
+  Response AddressLimitRefusal(const std::string& address, bool new_ride,
+                               std::string& log) const;
+  void CheckQuotaAlertLocked(std::string* log);
+  uint64_t UsageBytesLocked() const;
+  bool SaveNew(const Record& r, const PinUpdate& pin, const WriteAccounting& acct);
+  bool SaveOverwrite(const Record& r, const PinUpdate& pin, const WriteAccounting& acct);
+  bool SaveRating(const Record& r, uint64_t rater, uint8_t value, const WriteAccounting& acct);
+  bool SaveUserData(const Record& r, const PinUpdate& pin, const WriteAccounting& acct);
 #ifdef LARECOMP_RMR_SQLITE
   enum class PinCheck { kMatch, kMissing, kMismatch, kCorrupt };
   struct PinEntry {
@@ -133,6 +174,8 @@ class Store {
                       bool legacy, std::string* error);
   bool SaveOwnerPin(uint64_t owner, const std::array<uint8_t, 32>& hash,
                     bool legacy, int64_t pinned_at, std::string* error);
+  bool BumpAddressCounters(larecomp::online::SqliteDb& db, const std::string& address,
+                           int64_t day, bool new_ride, std::string* error);
   std::map<uint64_t, PinEntry> pins_;
   bool pin_table_corrupt_ = false;
 #endif
@@ -151,8 +194,10 @@ class Store {
   bool CheckLegacyUnchanged(std::string* error);
   bool RestoreOrphanedRecordFiles(std::string* error);
 
-  Response Upload(const Request& req, uint64_t requester, std::string& log);
-  Response Overwrite(const Request& req, uint64_t requester, Record& r, std::string& log);
+  Response Upload(const Request& req, uint64_t requester, std::string& log,
+                  const std::string& address);
+  Response Overwrite(const Request& req, uint64_t requester, Record& r, std::string& log,
+                     const std::string& address);
 
   std::filesystem::path dir_;
   std::mutex mutex_;
@@ -160,6 +205,10 @@ class Store {
   std::map<uint32_t, Ratings> ratings_;
   uint32_t next_record_ = 1;
   uint32_t next_file_ = 1;
+  uint64_t ride_bytes_ = 0;
+  Limits limits_;
+  std::function<int64_t()> clock_;
+  bool quota_alert_latched_ = false;
   std::mt19937_64 rng_;
   tournament::Awards awards_;
   larecomp::online::SqliteDb* db_ = nullptr;

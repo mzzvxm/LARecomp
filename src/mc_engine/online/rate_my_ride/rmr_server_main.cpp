@@ -7,6 +7,12 @@
 // local store on their own machine.
 //
 //   larecomp_rmr_server [--port 31002] [--bind <ip>] [--data <dir>]
+//                       [--max-rides 10000] [--max-ride-bytes 2147483648]
+//                       [--new-rides-per-address-per-day 20]
+//                       [--writes-per-address-per-day 50]
+//                       [--quota-alert-percent 85]
+//                       [--max-lb-views 1024] [--max-lb-rows 200000]
+//                       [--max-lb-bytes 67108864]
 //
 // <dir> (default: rmr_data next to the executable) holds rmr.sqlite3 plus the
 // uploaded files, and survives restarts. (A legacy rmr.db is imported on the
@@ -27,6 +33,13 @@
 // tournament weeks/awards in <dir>/tournament.sqlite3 (legacy .db/.txt files
 // are imported on first start).
 //
+// Limits default to 2 GiB / 10,000 rides, 20 new rides and 50 writes per
+// address per UTC day, 1024 leaderboard views / 200,000 rows / 64 MiB, with an
+// alert at 85% of a cap and no automatic deletion. The loopback-only admin
+// endpoint is POST/GET /admin/v1?key=<rmr_admin.key>&action=...
+// (delete-ride / restore-ride with id=<hex>; delete-row / restore-row with
+// view=<id>&owner=<hex>). The key is generated in <dir>/rmr_admin.key.
+//
 
 #include <atomic>
 #include <cerrno>
@@ -44,6 +57,7 @@
 #include "../leaderboards/lb_protocol.h"
 #include "../leaderboards/lb_store.h"
 #include "../log_address.h"
+#include "../relay_server/relay_admin_key.h"
 #include "../server_status.h"
 #include "../server_version.h"
 #include "rmr_net.h"
@@ -85,6 +99,52 @@ bool ParseByteBudget(const char* text, size_t* out) {
   return true;
 }
 
+bool ParseU64(const char* text, uint64_t* out) {
+  if (!text || !*text) return false;
+  if (text[0] == '-' || text[0] == '+') return false;
+  char* end = nullptr;
+  errno = 0;
+  const unsigned long long value = std::strtoull(text, &end, 10);
+  if (errno != 0 || !end || *end != '\0' || end == text) return false;
+  if (out) *out = static_cast<uint64_t>(value);
+  return true;
+}
+
+std::string QueryParam(const std::string& query, const std::string& name) {
+  size_t pos = 0;
+  while (pos <= query.size()) {
+    const size_t amp = query.find('&', pos);
+    const std::string part = query.substr(pos, amp == std::string::npos ? std::string::npos : amp - pos);
+    const size_t eq = part.find('=');
+    if (part.substr(0, eq) == name) return eq == std::string::npos ? "" : part.substr(eq + 1);
+    if (amp == std::string::npos) break;
+    pos = amp + 1;
+  }
+  return {};
+}
+
+bool ParseHexU64(const std::string& text, uint64_t* out) {
+  std::string s = text;
+  if (s.rfind("0x", 0) == 0 || s.rfind("0X", 0) == 0) s = s.substr(2);
+  if (s.empty() || s.size() > 16) return false;
+  uint64_t value = 0;
+  for (char c : s) {
+    unsigned digit = 0;
+    if (c >= '0' && c <= '9') digit = static_cast<unsigned>(c - '0');
+    else if (c >= 'a' && c <= 'f') digit = static_cast<unsigned>(c - 'a' + 10);
+    else if (c >= 'A' && c <= 'F') digit = static_cast<unsigned>(c - 'A' + 10);
+    else return false;
+    value = (value << 4) | digit;
+  }
+  if (out) *out = value;
+  return true;
+}
+
+std::string PercentText(uint64_t value, uint64_t cap) {
+  if (!cap) return "0";
+  return std::to_string((value * 100 + cap / 2) / cap);
+}
+
 void Log(const std::string& msg) {
   static std::mutex mutex;
   std::lock_guard<std::mutex> lock(mutex);
@@ -114,9 +174,74 @@ std::filesystem::path ExeDir(const char* argv0) {
 
 void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& resp,
                    rmr::Store& store, lb::Store& boards, bool log_full_addresses,
-                   int64_t started) {
+                   int64_t started, const std::string& admin_key) {
   std::string path = req.path;
-  if (const size_t q = path.find('?'); q != std::string::npos) path.resize(q);
+  std::string query;
+  if (const size_t q = path.find('?'); q != std::string::npos) {
+    query = path.substr(q + 1);
+    path.resize(q);
+  }
+  if (path == "/admin/v1") {
+    auto plain = [&](int status, const std::string& text) {
+      resp.status = status;
+      resp.content_type = "text/plain; charset=utf-8";
+      resp.body.assign(text.begin(), text.end());
+    };
+    if (!larecomp::online::IsLoopbackPeer(req.peer)) {
+      plain(404, "not found\n");
+      return;
+    }
+    if (req.method != "POST" && req.method != "GET") {
+      plain(405, "method not allowed\n");
+      return;
+    }
+    if (admin_key.empty() || QueryParam(query, "key") != admin_key) {
+      plain(403, "forbidden\n");
+      return;
+    }
+    const std::string action = QueryParam(query, "action");
+    bool ok = false;
+    std::string detail;
+    int status = 200;
+    if (action == "delete-ride" || action == "restore-ride") {
+      uint64_t id = 0;
+      if (!ParseHexU64(QueryParam(query, "id"), &id) || id > 0xFFFFFFFFull ||
+          !rmr::IsRmrId(static_cast<uint32_t>(id))) {
+        plain(400, "bad ride id\n");
+        return;
+      }
+      ok = action == "delete-ride" ? store.AdminDeleteRide(static_cast<uint32_t>(id), &detail)
+                                   : store.AdminRestoreRide(static_cast<uint32_t>(id), &detail);
+    } else if (action == "delete-row" || action == "restore-row") {
+      uint64_t view = 0, owner = 0;
+      if (!ParseU64(QueryParam(query, "view").c_str(), &view) || view == 0 ||
+          view > 0xFFFF || !ParseHexU64(QueryParam(query, "owner"), &owner)) {
+        plain(400, "bad row view or owner\n");
+        return;
+      }
+      ok = action == "delete-row"
+          ? boards.AdminDeleteRow(static_cast<uint32_t>(view), owner, &detail)
+          : boards.AdminRestoreRow(static_cast<uint32_t>(view), owner, &detail);
+    } else {
+      plain(400, "bad action\n");
+      return;
+    }
+    if (!ok) {
+      if (detail.find("not found") != std::string::npos) status = 404;
+      else if (detail.find("quota") != std::string::npos ||
+               detail.find("already") != std::string::npos) status = 409;
+      else status = 400;
+    }
+    Log("admin " + action + " " + (ok ? "ok" : "refused") + ": " + detail);
+    resp.status = status;
+    resp.content_type = "application/json";
+    const std::string json = ok ? "{\"ok\":true,\"detail\":" +
+                                      larecomp::online::JsonString(detail) + "}\n"
+                                : "{\"ok\":false,\"error\":" +
+                                      larecomp::online::JsonString(detail) + "}\n";
+    resp.body.assign(json.begin(), json.end());
+    return;
+  }
   if (path == "/status") {
     if (!larecomp::online::IsLoopbackPeer(req.peer)) {
       resp.status = 404;
@@ -133,13 +258,31 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
       return;
     }
     resp.content_type = "application/json";
+    const rmr::Store::Usage rusage = store.usage();
+    const lb::Store::Usage lusage = boards.usage();
     const std::string json =
         "{\"service\":\"rmr\",\"version\":" +
         larecomp::online::JsonString(larecomp::online::kServerVersion) +
         ",\"started\":" + std::to_string(started) +
         ",\"pid\":" + std::to_string(larecomp::online::CurrentProcessId()) +
-        ",\"rides\":" + std::to_string(store.record_count()) +
-        ",\"leaderboards\":" + larecomp::online::JsonString(boards.Summary()) + "}\n";
+        ",\"rides\":" + std::to_string(rusage.rides) +
+        ",\"ride_bytes\":" + std::to_string(rusage.ride_bytes) +
+        ",\"max_rides\":" + std::to_string(rusage.max_rides) +
+        ",\"max_ride_bytes\":" + std::to_string(rusage.max_ride_bytes) +
+        ",\"rides_percent\":" + PercentText(rusage.rides, rusage.max_rides) +
+        ",\"ride_bytes_percent\":" + PercentText(rusage.ride_bytes, rusage.max_ride_bytes) +
+        ",\"quota_alert\":" + (rusage.quota_alert ? "true" : "false") +
+        ",\"leaderboards\":" + larecomp::online::JsonString(boards.Summary()) +
+        ",\"lb_views\":" + std::to_string(lusage.views) +
+        ",\"lb_rows\":" + std::to_string(lusage.rows) +
+        ",\"lb_bytes\":" + std::to_string(lusage.bytes) +
+        ",\"lb_max_views\":" + std::to_string(lusage.max_views) +
+        ",\"lb_max_rows\":" + std::to_string(lusage.max_rows) +
+        ",\"lb_max_bytes\":" + std::to_string(lusage.max_bytes) +
+        ",\"lb_views_percent\":" + PercentText(lusage.views, lusage.max_views) +
+        ",\"lb_rows_percent\":" + PercentText(lusage.rows, lusage.max_rows) +
+        ",\"lb_bytes_percent\":" + PercentText(lusage.bytes, lusage.max_bytes) +
+        ",\"lb_quota_alert\":" + (lusage.quota_alert ? "true" : "false") + "}\n";
     resp.body.assign(json.begin(), json.end());
     return;
   }
@@ -174,7 +317,11 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
     return;
   }
   std::string line;
-  resp.body = store.HandleWire(req.body, &line);
+  const std::string peer = [&]() {
+    const size_t colon = req.peer.rfind(':');
+    return colon == std::string::npos ? req.peer : req.peer.substr(0, colon);
+  }();
+  resp.body = store.HandleWire(req.body, &line, peer);
   Log(larecomp::online::LogAddress(req.peer, log_full_addresses) + "  " + line);
 }
 
@@ -186,10 +333,18 @@ int main(int argc, char** argv) {
   bool log_full_addresses = false;
   size_t http_per_ip = 4;
   size_t http_body_budget = rmr::net::kServerBodyBudgetBytes;
+  rmr::Store::Limits rmr_limits;
+  lb::Store::Limits lb_limits;
   std::filesystem::path data = ExeDir(argv[0]) / "rmr_data";
 
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
+    auto flag_value = [&](const char* name) -> const char* {
+      if (arg == name) return i + 1 < argc ? argv[++i] : nullptr;
+      const std::string prefix = std::string(name) + "=";
+      if (arg.rfind(prefix, 0) == 0) return arg.c_str() + prefix.size();
+      return nullptr;
+    };
     if ((arg == "--port" || arg == "-p") && i + 1 < argc) {
       const int p = std::atoi(argv[++i]);
       if (p <= 0 || p > 65535) {
@@ -224,8 +379,59 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "invalid --http-body-budget\n");
         return 2;
       }
+    } else if (const char* v = flag_value("--max-rides")) {
+      if (!ParseU64(v, &rmr_limits.max_rides)) {
+        std::fprintf(stderr, "invalid --max-rides\n");
+        return 2;
+      }
+    } else if (const char* v = flag_value("--max-ride-bytes")) {
+      if (!ParseU64(v, &rmr_limits.max_ride_bytes)) {
+        std::fprintf(stderr, "invalid --max-ride-bytes\n");
+        return 2;
+      }
+    } else if (const char* v = flag_value("--new-rides-per-address-per-day")) {
+      uint64_t n = 0;
+      if (!ParseU64(v, &n) || n > 1000000) {
+        std::fprintf(stderr, "invalid --new-rides-per-address-per-day\n");
+        return 2;
+      }
+      rmr_limits.new_rides_per_address_day = static_cast<uint32_t>(n);
+    } else if (const char* v = flag_value("--writes-per-address-per-day")) {
+      uint64_t n = 0;
+      if (!ParseU64(v, &n) || n > 1000000) {
+        std::fprintf(stderr, "invalid --writes-per-address-per-day\n");
+        return 2;
+      }
+      rmr_limits.writes_per_address_day = static_cast<uint32_t>(n);
+    } else if (const char* v = flag_value("--quota-alert-percent")) {
+      uint64_t n = 0;
+      if (!ParseU64(v, &n) || n < 1 || n > 100) {
+        std::fprintf(stderr, "invalid --quota-alert-percent\n");
+        return 2;
+      }
+      rmr_limits.quota_alert_percent = static_cast<uint32_t>(n);
+      lb_limits.quota_alert_percent = static_cast<uint32_t>(n);
+    } else if (const char* v = flag_value("--max-lb-views")) {
+      if (!ParseU64(v, &lb_limits.max_views)) {
+        std::fprintf(stderr, "invalid --max-lb-views\n");
+        return 2;
+      }
+    } else if (const char* v = flag_value("--max-lb-rows")) {
+      if (!ParseU64(v, &lb_limits.max_rows)) {
+        std::fprintf(stderr, "invalid --max-lb-rows\n");
+        return 2;
+      }
+    } else if (const char* v = flag_value("--max-lb-bytes")) {
+      if (!ParseU64(v, &lb_limits.max_bytes)) {
+        std::fprintf(stderr, "invalid --max-lb-bytes\n");
+        return 2;
+      }
     } else if (arg == "--help" || arg == "-h") {
-      std::printf("usage: %s [--port %u] [--bind <ip>] [--data-dir <dir>] [--http-per-ip 4] [--http-body-budget 67108864] [--log-full-addresses]\n", argv[0], rmr::kDefaultPort);
+      std::printf("usage: %s [--port %u] [--bind <ip>] [--data-dir <dir>] [--http-per-ip 4] [--http-body-budget 67108864]\n"
+                  "  [--max-rides 10000] [--max-ride-bytes 2147483648]\n"
+                  "  [--new-rides-per-address-per-day 20] [--writes-per-address-per-day 50]\n"
+                  "  [--quota-alert-percent 85] [--max-lb-views 1024] [--max-lb-rows 200000] [--max-lb-bytes 67108864]\n"
+                  "  [--log-full-addresses]\n", argv[0], rmr::kDefaultPort);
       std::printf("--data <dir> is accepted as an alias of --data-dir.\n");
       std::printf("Client addresses are masked by default; --log-full-addresses enables full logging.\n");
       return 0;
@@ -246,11 +452,13 @@ int main(int argc, char** argv) {
   std::signal(SIGTERM, OnSignal);
 
   rmr::Store store(data);
+  store.SetLimits(rmr_limits);
   if (!store.Open(&error)) {
     std::fprintf(stderr, "cannot open the ride database: %s\n", error.c_str());
     return 1;
   }
   lb::Store boards(data / "leaderboards");
+  boards.SetLimits(lb_limits);
   if (!boards.Open(&error)) {
     std::fprintf(stderr, "cannot open the leaderboards: %s\n", error.c_str());
     return 1;
@@ -261,9 +469,15 @@ int main(int argc, char** argv) {
                std::string* log) {
         return store.VerifyOwnerToken(owner, token, legacy_row, log);
       });
+  std::string admin_key;
+  if (!larecomp::online::LoadOrCreateAdminKey(data / "rmr_admin.key", admin_key)) {
+    std::fprintf(stderr, "cannot securely load or create the admin key in %s\n",
+                 data.string().c_str());
+    return 1;
+  }
   const int64_t started = static_cast<int64_t>(std::time(nullptr));
   auto handler = [&](const rmr::net::HttpRequest& req, rmr::net::HttpResponse& resp) {
-    HandleRmrHttp(req, resp, store, boards, log_full_addresses, started);
+    HandleRmrHttp(req, resp, store, boards, log_full_addresses, started, admin_key);
   };
 
   larecomp::online::ActivatedSocket activated = larecomp::online::kNoActivatedSocket;

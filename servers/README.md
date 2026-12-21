@@ -86,11 +86,28 @@ before a body is read: 4 KiB for the master's identity requests, 256 bytes for
 requests; a larger request is refused with HTTP 413.
 The master allows up to 1,000 new nicks per day globally by default
 (`--registrations-per-day <n>`, 0 disables the cap).
+Rate My Ride stores at most 10,000 rides or 2 GiB of current ride files by
+default (`--max-rides`, `--max-ride-bytes`), and refuses a new ride or write
+over 20 new rides / 50 writes per address per UTC day (`--new-rides-per-address-per-day`,
+`--writes-per-address-per-day`; overwrites, user data writes and ratings count
+as writes). Leaderboards cap total views, rows and logical bytes at 1024 /
+200,000 / 64 MiB (`--max-lb-views`, `--max-lb-rows`, `--max-lb-bytes`). All
+caps are configurable; `--quota-alert-percent` (default 85) sets the threshold
+reported as `quota_alert` / `lb_quota_alert` in `/status`, which also exposes
+the current usage and limits. Over-cap writes get HTTP 200 with the protocol
+error `kNotAllowed`, before any file or row is written; nothing is deleted
+automatically.
 Owner token pins live in `owner_pins` in `rmr.sqlite3`: the first upload (or
 first leaderboard write) pins a domain-separated BLAKE2b of the token for the
 owner key, and later overwrites, user data writes and leaderboard writes with a
 different token are refused. Pre-existing rides and rows stay open until their
 first write pins them.
+The loopback-only admin endpoint `/admin/v1` (key in `<data-dir>/rmr_admin.key`
+passed as `?key=`) accepts `action=delete-ride|restore-ride&id=<hex>` and
+`action=delete-row|restore-row&view=<id>&owner=<hex>`. Ride delete moves the
+record (with its ratings) and files into the deleted archive for restore;
+leaderboard rows are archived in SQLite. Requests from non-loopback peers get
+404, a bad key 403.
 The master and Rate My Ride answer `GET /status` only to loopback clients, handle `SIGTERM` by
 finishing in-flight work, saving and exiting 0, and use systemd socket
 activation when `LISTEN_PID` names the process and `LISTEN_FDS` is at least 1.
