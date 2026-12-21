@@ -1,6 +1,7 @@
 // The browser's worker must not contact either source while online is off.
 // Build larecomp_browser_client_offline_test and run it; exit 0 means success.
 #include "browser_client.h"
+#include "../online_enabled.h"
 #include "settings/larecomp_settings.h"
 
 #include <atomic>
@@ -101,13 +102,15 @@ int main() {
         Check(absent.servers.empty() && absent.master_status == "Online is off. Turn it on in SYSTEM LINK.",
               "absent online setting should show offline status and no rows");
         Check(master.hits == 0 && relay.hits == 0, "absent setting contacted a server");
+        SetFlagByName("mcla_online_enable", "true");
+        Check(larecomp::OnlineEnabled(), "online setting true enables online");
         SetFlagByName("mcla_online_enable", "false");
+        Check(!larecomp::OnlineEnabled(), "online setting false disables online");
         client.Refresh(); client.SetAutoRefresh(true);
         auto offline = wait_pass(absent.generation);
         std::this_thread::sleep_for(9000ms); // includes the automatic refresh interval
         Check(client.Take().generation > offline.generation, "automatic refresh did not run");
         Check(master.hits == 0 && relay.hits == 0, "offline refresh contacted a server");
-#ifdef _WIN32
         SetFlagByName("mcla_online_enable", "true");
         client.SetAutoRefresh(false); client.Refresh();
         const auto end = std::chrono::steady_clock::now() + 8s;
@@ -121,7 +124,6 @@ int main() {
         auto cleared = wait_pass(online.generation);
         Check(cleared.servers.empty() && cleared.master_status == "Online is off. Turn it on in SYSTEM LINK.",
               "offline refresh did not clear stale rows and explain why");
-#endif
     }
     std::puts("PASS browser offline and online");
 }
