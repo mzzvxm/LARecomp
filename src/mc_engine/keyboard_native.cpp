@@ -26,6 +26,7 @@
 #include <thread>
 #include <unordered_map>
 #include <vector>
+#include "mc_engine/input/map_mouse_core.h"
 
 #include "settings/larecomp_settings.h"
 #include <rex/platform/file.h>
@@ -129,6 +130,8 @@ enum UiButton : uint32_t {
     kBtnLT = 0x01, kBtnRT = 0x02, kBtnStart = 0x800, kBtnBack = 0x100,
     kBtnUp = 0x1000, kBtnDown = 0x4000, kBtnLeft = 0x8000, kBtnRight = 0x2000,
 };
+static_assert(larecomp::mapmouse::kPadNavMask == (kBtnUp | kBtnDown | kBtnLeft | kBtnRight),
+              "map navigation pad mask must match the pad button layout");
 
 // ── small helpers ───────────────────────────────────────────────────────
 uint8_t* GuestBase() {
@@ -1228,6 +1231,10 @@ const std::vector<GlyphTarget>& kGlyphs = *new const std::vector<GlyphTarget>{
     // The Sidekick phone (calls to a race) draws its own "accept" button: a gray 64x64 Back glyph embedded in sidekick.xsf (character 106, the same texture is character 646), not
     // one of the shared dictionary's. The phone accepts with the Back button, so it shows that key.
     {"Phone", 64, 64, {"sidekick:106"}, 0, -1, P(larecomp::prompts::Slot::Phone)},
+    // The 128x128 d-pad and stick the menus draw (the map's CHANGE TARGET is shared_50): with a keyboard they carry the
+    // four arrow-key caps instead of the directions the pad glyph shows.
+    {"Dpad", 128, 128, {"shared_27.dds", "shared_35.dds"}, 0, -1, P(larecomp::prompts::Slot::Dpad)},
+    {"Stick", 128, 128, {"shared_50.dds"}, 0, -1, P(larecomp::prompts::Slot::Stick)},
     // Four spare glyphs for the Custom Controls screen: the PlayStation cross, circle, square and triangle (iconID 50..53, 32x32). The platform flag is pinned to 0, so no
     // movie draws them as a PlayStation button: they are free to carry the cap of whichever other key a row is bound to (the screen draws a binding as "iconID" text, so a key
     // with no glyph of its own gets one of these). They are also the source of the PlayStation faces: the originals kept below are what is copied, never the live pixels.
@@ -1244,6 +1251,7 @@ uint32_t g_photo_pan_icon = 0;
 std::atomic<int16_t> g_photo_pan_x{0}, g_photo_pan_y{0};
 std::atomic<int> g_photo_key_zoom{0};
 std::atomic<bool> g_map_nav_held{false};
+std::atomic<int16_t> g_road_look_y{0};
 
 struct GlyphTexture {
     uint32_t base = 0;                 // guest address of the pixel data
@@ -1586,6 +1594,28 @@ larecomp::prompts::Bitmap SourceBitmap(const larecomp::prompts::Art& art, uint32
     if (art.kind == ArtKind::File && art.id == "mouse_drag") return larecomp::prompts::CameraMouseArt(false);
     if (art.kind == ArtKind::File && art.id == "mouse_wheel") return larecomp::prompts::CameraMouseArt(true);
     if (art.kind == ArtKind::File && art.id == "camera_keys") return larecomp::prompts::CameraKeyClusterArt();
+    if (art.kind == ArtKind::File && art.id.rfind("arrow_keys:", 0) == 0) {
+        larecomp::prompts::Bitmap cluster = larecomp::prompts::MakeBitmap(width, height);
+        std::vector<std::string> names;
+        const std::string keys = art.id.substr(11);
+        size_t pos = 0;
+        while (pos <= keys.size()) {
+            const size_t comma = keys.find(',', pos);
+            const size_t end = comma == std::string::npos ? keys.size() : comma;
+            if (end > pos) names.push_back(keys.substr(pos, end - pos));
+            if (comma == std::string::npos) break;
+            pos = comma + 1;
+        }
+        if (names.size() != 4 || width < 2 || height < 2) return {};
+        const uint32_t cw = width / 2, ch = height / 2;
+        for (size_t i = 0; i < 4; ++i) {
+            larecomp::prompts::Bitmap cap = LoadCapBitmap(names[i], width, height);
+            if (cap.empty()) cap = LoadCapBitmap("blank", width, height);
+            if (cap.empty()) return {};
+            larecomp::prompts::Over(cluster, larecomp::prompts::Resample(cap, cw, ch), int(i % 2) * int(cw), int(i / 2) * int(ch));
+        }
+        return cluster;
+    }
     if (art.kind == ArtKind::GameBitmap) {
         larecomp::prompts::Bitmap out;
         const auto it = g_glyph_tex.find(art.id);
@@ -1677,6 +1707,8 @@ const KeyCvar kKeyCvars[] = {
     {"kb_ui_lb", KB_SETTING(kb_ui_lb)},                     {"kb_ui_rb", KB_SETTING(kb_ui_rb)},
     {"kb_ui_lt", KB_SETTING(kb_ui_lt)},                     {"kb_ui_rt", KB_SETTING(kb_ui_rt)},
     {"kb_ui_start", KB_SETTING(kb_ui_start)},               {"kb_ui_select", KB_SETTING(kb_ui_select)},
+    {"kb_ui_up", KB_SETTING(kb_ui_up)},                     {"kb_ui_down", KB_SETTING(kb_ui_down)},
+    {"kb_ui_left", KB_SETTING(kb_ui_left)},                 {"kb_ui_right", KB_SETTING(kb_ui_right)},
     {"kb_drive_handbrake", KB_SETTING(kb_drive_handbrake)}, {"kb_drive_weight", KB_SETTING(kb_drive_weight)},
     {"kb_drive_nitro", KB_SETTING(kb_drive_nitro)},         {"kb_drive_headlights", KB_SETTING(kb_drive_headlights)},
     {"kb_drive_special", KB_SETTING(kb_drive_special)},
@@ -2332,6 +2364,7 @@ void RequestCameraRig(int rig) {
 bool MenuScreenUp() { return g_screen_menu.load(std::memory_order_relaxed); }
 bool PhoneScreenUp() { return g_screen_phone.load(std::memory_order_relaxed); }
 bool MapNavigationKeyHeld() { return g_map_nav_held.load(std::memory_order_relaxed); }
+void SetRoadMouseLookStickY(int16_t y) { g_road_look_y.store(y, std::memory_order_relaxed); }
 bool MouseDragButtonHeld() { return g_keys.Held(0x01) || g_keys.Held(0x02); }  // LMB, RMB (kbm_input.h kMouseKeys)
 
 static larecomp::keyboard_steering::SteeringSnapshot SteeringRateSnapshot(
@@ -2478,6 +2511,14 @@ KeySteerScope::~KeySteerScope() {
     }
 }
 
+void ApplyRoadMouseLookStick(uint8_t* base, uint32_t user, uint32_t state, uint64_t& result) {
+    const int16_t y = g_road_look_y.load(std::memory_order_relaxed);
+    if (!y || !base || !state || (result & 0xFFFFFFFFull) != 0) return;
+    const uint32_t u = user & 0xFF;
+    if (u != 0 && u != 0xFF) return;
+    MergeStateAxis(base + state + 14, y);  // X_INPUT_STATE RY at +14
+}
+
 }  // namespace larecomp::keyboard
 
 REX_EXTERN(__imp__rex_sub_822A1520);
@@ -2559,6 +2600,8 @@ uint32_t PhotoZoomIcon() { return 0; }
 uint32_t PhotoPanIcon() { return 0; }
 bool PhoneScreenUp() { return false; }
 bool MapNavigationKeyHeld() { return false; }
+void SetRoadMouseLookStickY(int16_t) {}
+void ApplyRoadMouseLookStick(uint8_t*, uint32_t, uint32_t, uint64_t&) {}
 bool MouseDragButtonHeld() { return false; }
 
 bool GameEntered() { return false; }

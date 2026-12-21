@@ -8,6 +8,7 @@
 #include "mc_engine/input/mouse_look.h"
 #include "mc_engine/input/mouse_look_core.h"
 #include "mc_engine/camera/camera_orbit_core.h"
+#include "mc_engine/keyboard_native.h"
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include "mc_engine/core/logging.h"
@@ -86,6 +87,8 @@ bool g_applied = false;
 // tick honour it.
 std::atomic<bool> g_yield_pointer{false};
 std::atomic<int64_t> g_boom_seen_ns{0};
+std::atomic<bool> g_game_return_path{false};
+std::atomic<bool> g_look_released{false};
 
 // Set by Hook_CameraStateUpdate on the frames it turned a camera state, and
 // consumed by Hook_CameraMatrixPublish so the same rotation is never applied
@@ -606,8 +609,11 @@ void UpdateLookAngles() {
     params.return_rate = float(larecomp::settings::cam_freelook_return_rate.Get());
     const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
     const int64_t seen_ns = g_boom_seen_ns.load(std::memory_order_relaxed);
-    if (larecomp::settings::cam_freelook_boom.Get() && seen_ns > 0 && now_ns - seen_ns < 50'000'000) {
-        ApplyPadLookLimits(params, ReadPadLookTune().limits);
+    const bool boom_path = larecomp::settings::cam_freelook_boom.Get() && seen_ns > 0 && now_ns - seen_ns < 50'000'000;
+    const auto tune = ReadPadLookTune();
+    if (boom_path) {
+        ApplyPadLookLimits(params, tune.limits);
+        params.game_returns = true;
     } else {
         const float yaw_limit = float(larecomp::settings::cam_freelook_yaw_limit.Get());
         const float pitch_limit = float(larecomp::settings::cam_freelook_pitch_limit.Get());
@@ -620,6 +626,17 @@ void UpdateLookAngles() {
     larecomp::mouselook::StepLook(state, active, larecomp::mouselook::LookCountsX(dx), larecomp::mouselook::LookCountsY(dy), dt, params);
     g_yaw = state.yaw;
     g_pitch = state.pitch;
+    const bool returns = active && boom_path && larecomp::mouselook::LookReturnsThroughGame(state, params);
+    g_game_return_path.store(boom_path, std::memory_order_relaxed);
+    g_look_released.store(returns, std::memory_order_relaxed);
+    int16_t road_stick_y = 0;
+    if (active && boom_path && !returns) {
+        larecomp::mouselook::PadLookLimits limits = tune.limits;
+        limits.pitch_limit_up = params.pitch_limit_up;
+        limits.pitch_limit_down = params.pitch_limit_down;
+        road_stick_y = larecomp::mouselook::PadLookStickY(g_pitch, limits);
+    }
+    larecomp::keyboard::SetRoadMouseLookStickY(road_stick_y);
 
     // mouse_look_log: the counts that came in and where the view is, about every tenth of a second while something moves (the chain reads the turn and the return from it).
     if (larecomp::settings::mouse_look_log.Get() && log_lines < 4000 &&
@@ -1364,6 +1381,12 @@ void Hook_CameraBoomLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister& 
 
     const bool use = larecomp::settings::cam_freelook_boom.Get();
     const bool record = larecomp::settings::cam_orbit_record.Get();
+    const bool diag = larecomp::settings::cam_freelook_diag.Get();
+    if (diag) {
+        MC_INFO("[cam-look] fields cs=0x{:08X} active={} cs452={:.5f} cs456={:.5f} cs460={:.5f} yaw={:.4f} pitch={:.4f}",
+                cs, int(g_look_active.load(std::memory_order_relaxed)), ReadGuestFloat(cs + 452), ReadGuestFloat(cs + 456),
+                ReadGuestFloat(cs + 460), g_yaw, g_pitch);
+    }
     if (use) {
         g_boom_seen_ns.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                  std::chrono::steady_clock::now().time_since_epoch()).count(), std::memory_order_relaxed);
@@ -1397,30 +1420,38 @@ void Hook_CameraBoomLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister& 
     // The finished-matrix site can run before this hook in a frame; mark every active boom frame
     // (the zero-angle ones too) so the first frame of motion is not turned twice.
     g_legacy_gate.BoomFrame();
-    if (larecomp::settings::cam_freelook_diag.Get()) {
+    if (diag) {
         static int throttle = 0;
         if (--throttle <= 0) {
             throttle = 60;
-            MC_INFO("[cam-look] boom 0x{:08X} yaw={:.3f} pitch={:.3f} cs452={:.3f} cs460={:.3f} mounted={} pos=({:.1f}, {:.1f}, {:.1f}) pivot=({:.1f}, {:.1f}, {:.1f})",
-                    cs, yaw, pitch, ReadGuestFloat(cs + 452), ReadGuestFloat(cs + 460), int(mounted),
+            MC_INFO("[cam-look] boom 0x{:08X} yaw={:.3f} pitch={:.3f} cs452={:.3f} cs456={:.3f} cs460={:.3f} mounted={} pos=({:.1f}, {:.1f}, {:.1f}) pivot=({:.1f}, {:.1f}, {:.1f})",
+                    cs, yaw, pitch, ReadGuestFloat(cs + 452), ReadGuestFloat(cs + 456), ReadGuestFloat(cs + 460), int(mounted),
                     in.pos.x, in.pos.y, in.pos.z, in.pivot.x, in.pivot.y, in.pivot.z);
         }
     }
     const auto tune = ReadPadLookTune();
     const float want_yaw = larecomp::mouselook::PadLookYaw(yaw, tune.limits);
-    const float want_lift = larecomp::mouselook::PadLookLift(pitch, tune.limits);
     const float inv = std::max(0.05f, 1.0f - tune.lerp);
-    struct Written { uint32_t cs = 0; float yaw = 0.0f, lift = 0.0f; };
+    struct Written { uint32_t cs = 0; float yaw = 0.0f; };
     static Written written[8] = {};
     Written* slot = nullptr;
     for (auto& w : written) if (w.cs == cs || !w.cs) { slot = &w; break; }
     if (!slot) return;
-    if (want_yaw != 0.0f || want_lift != 0.0f) {
-        WriteGuestFloat(cs + 452, want_yaw / inv); WriteGuestFloat(cs + 460, want_lift / inv);
-        *slot = {cs, want_yaw, want_lift};
-    } else if (slot->yaw != 0.0f || slot->lift != 0.0f) {
-        WriteGuestFloat(cs + 452, 0.0f); WriteGuestFloat(cs + 460, 0.0f);
-        slot->yaw = 0.0f; slot->lift = 0.0f;
+    if (g_game_return_path.load(std::memory_order_relaxed) && g_look_released.load(std::memory_order_relaxed)) {
+        slot->yaw = 0.0f;  // stop writing: the producer swings cs452/lift back with its own lerp, like a released stick
+        g_yaw = ReadGuestFloat(cs + 452);
+        const float game_pitch = ReadGuestFloat(cs + 456);
+        const float game_lift = ReadGuestFloat(cs + 460);
+        if (std::isfinite(game_pitch) && std::fabs(game_pitch) > 1e-5f) g_pitch = game_pitch;
+        else if (std::isfinite(game_lift)) g_pitch = larecomp::mouselook::PadLookPitchFromLift(game_lift, tune.limits);
+        return;
+    }
+    if (want_yaw != 0.0f) {
+        WriteGuestFloat(cs + 452, want_yaw / inv);
+        *slot = {cs, want_yaw};
+    } else if (slot->yaw != 0.0f) {
+        WriteGuestFloat(cs + 452, 0.0f);
+        slot->yaw = 0.0f;
     }
 }
 

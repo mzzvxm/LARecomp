@@ -37,6 +37,8 @@ void Check(bool ok, const char* what, int line) {
 const std::map<std::string, std::string> kDefaults = {
     {"kb_ui_accept", "Return,Space"}, {"kb_ui_back", "Escape,Backspace"}, {"kb_ui_x", "X"},       {"kb_ui_y", "Y"},
     {"kb_ui_lb", "Q"},                {"kb_ui_rb", "E"},                  {"kb_ui_lt", "PageUp"}, {"kb_ui_rt", "PageDown"},
+    {"kb_ui_up", "Up,W"},             {"kb_ui_down", "Down,S"},           {"kb_ui_left", "Left,A"},
+    {"kb_ui_right", "Right,D"},
     {"kb_ui_start", "Return,Escape"}, {"kb_ui_select", "Tab"},            {"kb_drive_handbrake", "Space"},
     {"kb_drive_weight", "Control"},   {"kb_drive_nitro", "Shift,X,LMB"},  {"kb_drive_headlights", "H"},
     {"kb_drive_camera", "V"},         {"kb_drive_brake", "S,Down"},       {"kb_drive_gas", "W,Up"},
@@ -62,7 +64,7 @@ std::string KeyOfDefaults(std::string_view cvar, const std::set<std::string>& ca
     return PickKey(Split(it->second), [&](const std::string& k) { return caps.count(k) != 0; });
 }
 
-const std::set<std::string> kAllCaps = {"Return", "Space", "Escape", "Backspace", "X", "Y", "Q", "E", "PageUp", "PageDown", "Tab", "CapsLock", "Control", "Shift", "H", "V", "S", "Down", "W", "Up", "M"};
+const std::set<std::string> kAllCaps = {"Return", "Space", "Escape", "Backspace", "X", "Y", "Q", "E", "PageUp", "PageDown", "Tab", "CapsLock", "Control", "Shift", "H", "V", "S", "Down", "W", "Up", "M", "Left", "Right", "A", "D"};
 
 Art For(Family f, Context c, Slot s, bool bitmaps = true, bool files = true, const std::set<std::string>& caps = kAllCaps,
         const std::vector<std::pair<Slot, std::string>>& ov = {}) {
@@ -72,11 +74,11 @@ Art For(Family f, Context c, Slot s, bool bitmaps = true, bool files = true, con
 }
 
 void TestSlotTables() {
-    CHECK(kSlotCount == 11);
+    CHECK(kSlotCount == 13);
     for (int i = 0; i < kSlotCount; ++i) {
         CHECK(int(kSlots[i].slot) == i);
-        CHECK(kSlots[i].width == 64);
-        CHECK(kSlots[i].height == 64 || kSlots[i].height == 32);
+        CHECK(kSlots[i].width == (i >= 11 ? 128 : 64));
+        CHECK(kSlots[i].height == (i >= 11 ? 128 : (kSlots[i].height == 32 ? 32 : 64)));
         CHECK(!kMenuCvar[i].empty());
         CHECK(kMenuCvar[i].substr(0, 6) == "kb_ui_");
         CHECK(kRoadCvar[i].empty() || kRoadCvar[i].substr(0, 9) == "kb_drive_");
@@ -86,10 +88,12 @@ void TestSlotTables() {
     // the round Start and Back glyphs are the 64x32 bitmaps, everything else 64x64
     CHECK(Info(Slot::Start).height == 32 && Info(Slot::Back).height == 32);
     CHECK(Info(Slot::Phone).height == 64);
+    CHECK(Info(Slot::Dpad).width == 128 && Info(Slot::Stick).height == 128);
     Slot s = Slot::A;
     CHECK(SlotFromName("LB", &s) && s == Slot::LB);
     CHECK(SlotFromName("rt", &s) && s == Slot::RT);
     CHECK(SlotFromName("Phone", &s) && s == Slot::Phone);
+    CHECK(SlotFromName("Dpad", &s) && s == Slot::Dpad && SlotFromName("Stick", &s) && s == Slot::Stick);
     CHECK(!SlotFromName("L1", &s));
     CHECK(!SlotFromName("", &s));
 }
@@ -156,6 +160,10 @@ void TestKeyboardContexts() {
     CHECK((For(Family::Keyboard, Context::Drive, Slot::LB) == Art{ArtKind::KeyCap, "F"}));
     CHECK((For(Family::Keyboard, Context::Drive, Slot::Start) == Art{ArtKind::KeyCap, "Return"}));  // kb_drive_pause is empty: the menu's Start key
     CHECK((For(Family::Keyboard, Context::Drive, Slot::Phone) == Art{ArtKind::KeyCap, "Tab"}));      // the phone answers through the menu's Back key on the road too
+    CHECK((For(Family::Keyboard, Context::Menu, Slot::Dpad) == Art{ArtKind::File, "arrow_keys:Up,Down,Left,Right"}));
+    CHECK((For(Family::Keyboard, Context::Menu, Slot::Stick) == Art{ArtKind::File, "arrow_keys:Up,Down,Left,Right"}));
+    CHECK((Decide(Family::Keyboard, Context::Menu, Slot::Dpad, {}, [](const std::string&) { return true; },
+                  [](const std::string&) { return true; }, [](std::string_view) { return std::string(); }) == Art{}));
     // the same slot differs between the contexts exactly where the road has its own key
     int differ = 0;
     for (int i = 0; i < kSlotCount; ++i)

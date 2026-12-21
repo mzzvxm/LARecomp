@@ -304,6 +304,10 @@ inline bool GarageNeedsRelatch(const GarageOrbit& g, uint32_t old_entity, const 
   return false;
 }
 
+inline const V3* GarageRawForRelatch(const GarageOrbit& g, bool idle, const V3& raw) {
+  return idle && g.idle_sync_time >= kGarageSettleSeconds ? &raw : nullptr;
+}
+
 inline void GarageSyncRaw(GarageOrbit& g, const V3& raw) {
   const V3 arm = Sub(raw, g.pivot);
   if (!Finite(arm) || !(Len(arm) > 0.5f)) return;

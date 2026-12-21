@@ -53,6 +53,7 @@ class CameraMouseBindingsTest(unittest.TestCase):
 #include <vector>
 #include "mc_engine/input/camera_prompt_core.h"
 #include "mc_engine/input/kbm_input.h"
+#include "mc_engine/input/map_mouse_core.h"
 namespace rex {
 enum class VirtualKey : int { kNone = 0, PageUp = 0x21, PageDown = 0x22, Z = 0x5A, X = 0x58, Q = 0x51,
     W = 0x57, S = 0x53, A = 0x41, D = 0x44, Up = 0x26, Down = 0x28, Left = 0x25, Right = 0x27,
