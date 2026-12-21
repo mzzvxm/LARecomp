@@ -223,7 +223,7 @@ int main(int argc, char** argv) {
   const fs::path relay_log = root / "relay.log";
   const fs::path tool_log = root / "tool.log";
   const fs::path tool_log2 = root / "tool2.log";
-  const pid_t relay_pid = Spawn(
+  pid_t relay_pid = Spawn(
       {relay_exe.string(), "--bind", "127.0.0.1", "--port", std::to_string(port), "--data-dir",
        data_dir.string()},
       relay_log);
@@ -246,7 +246,7 @@ int main(int argc, char** argv) {
         "--size", "200", "--search-share", "0.5", "--search-rate", "2", "--rooms", "2", "--warmup-sec",
         "0.5", "--measure-sec", "1.0", "--drain-ms", "250", "--send-threads", "1", "--recv-threads",
         "2", "--stop-relay-cpu", "1000", "--stop-loss", "100", "--stop-p99-ms", "100000",
-        "--ready-timeout", "5"};
+        "--ready-timeout", "5", "--routing-label", "all"};
     tool_pid = Spawn(args, tool_log);
     Check(tool_pid > 0, "start load tool child");
     int status = 0;
@@ -301,6 +301,9 @@ int main(int argc, char** argv) {
               JsonNumber(tool_out, "search_expected_deliveries_hosts", &search_expected_hosts) &&
               JsonNumber(tool_out, "search_expected_deliveries_non_hosts", &search_expected_non_hosts),
           "tool reports search sent against delivered per target");
+    Check(tool_out.find("\"configured_search_routing\":\"all\"") != std::string::npos &&
+              tool_out.find("\"relay_search_routing\":\"all\"") != std::string::npos,
+          "tool records the configured and relay search routing mode");
     Check(search_expected_all > 0 &&
               search_expected_all == search_expected_hosts + search_expected_non_hosts,
           "search target counts cover hosts and non-hosts");
@@ -368,6 +371,70 @@ int main(int argc, char** argv) {
     Check(out2.find('{') == std::string::npos, "invalid step emits no JSON report");
     Check(out2.find("refusing invalid step") != std::string::npos,
           "tool explains why it refused the invalid step");
+
+    // Same loopback relay test with hosts routing: only hosts receive searches.
+    StopChild(relay_pid);
+    relay_pid = 0;
+    {
+      std::ofstream cfg(data_dir / "server.toml", std::ios::binary | std::ios::trunc);
+      cfg << "name = \"Relay Load Test\"\n"
+          << "identity_master_key = \"\"\n"
+          << "master = \"\"\n"
+          << "max_peers_per_ip = 64\n"
+          << "limit_peer_pps = 5000\n"
+          << "limit_discovery_pps = 50\n"
+          << "limit_unanswered_pps = 200\n"
+          << "search_routing = \"hosts\"\n";
+    }
+    relay_pid = Spawn(
+        {relay_exe.string(), "--bind", "127.0.0.1", "--port", std::to_string(port), "--data-dir",
+         data_dir.string()},
+        root / "relay_hosts.log");
+    Check(relay_pid > 0 && WaitStatus(http_port, 5000), "hosts-routing relay answers on loopback");
+    std::vector<std::string> args3 = args;
+    for (auto& s : args3)
+      if (s == "all") s = "hosts";
+    const fs::path tool_log3 = root / "tool_hosts.log";
+    const pid_t tool3 = Spawn(args3, tool_log3);
+    Check(tool3 > 0, "start load tool in hosts routing");
+    int status3 = 0;
+    bool exited3 = false;
+    for (int i = 0; i < 800 && tool3 > 0; ++i) {
+      const pid_t r = waitpid(tool3, &status3, WNOHANG);
+      if (r == tool3) {
+        exited3 = true;
+        break;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    if (!exited3 && tool3 > 0) {
+      kill(tool3, SIGKILL);
+      waitpid(tool3, &status3, 0);
+    }
+    Check(exited3 && WIFEXITED(status3) && WEXITSTATUS(status3) == 0,
+          "hosts-routing load tool exits 0");
+    std::string out3 = ReadFile(tool_log3);
+    const size_t b3 = out3.find('{');
+    if (b3 != std::string::npos) out3 = out3.substr(b3);
+    const size_t n3 = out3.find('\n');
+    if (n3 != std::string::npos) out3 = out3.substr(0, n3);
+    double h_sent = 0, h_recv = 0, h_hosts = 0, h_plain = 0;
+    double h_exp_hosts = 0, h_exp_plain = 0, h_pct_hosts = 0, h_pct_plain = 0;
+    Check(JsonNumber(out3, "sent_search", &h_sent) &&
+              JsonNumber(out3, "search_deliveries_received", &h_recv) &&
+              JsonNumber(out3, "search_host_deliveries_received", &h_hosts) &&
+              JsonNumber(out3, "search_non_host_deliveries_received", &h_plain) &&
+              JsonNumber(out3, "search_expected_deliveries_hosts", &h_exp_hosts) &&
+              JsonNumber(out3, "search_expected_deliveries_non_hosts", &h_exp_plain) &&
+              JsonNumber(out3, "search_delivery_pct_hosts", &h_pct_hosts) &&
+              JsonNumber(out3, "search_delivery_pct_non_hosts", &h_pct_plain),
+          "hosts-routing tool reports search targets");
+    Check(h_sent > 0 && h_exp_hosts > 0 && h_exp_plain > 0 && h_hosts == h_exp_hosts &&
+              h_plain == 0 && h_recv == h_hosts && h_pct_hosts == 100.0 && h_pct_plain == 0.0,
+          "hosts routing delivers searches to every host target and no plain peer");
+    Check(out3.find("\"configured_search_routing\":\"hosts\"") != std::string::npos &&
+              out3.find("\"relay_search_routing\":\"hosts\"") != std::string::npos,
+          "hosts-routing result records the mode");
   }
   StopChild(relay_pid);
   std::error_code ec;

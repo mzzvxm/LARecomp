@@ -2402,7 +2402,8 @@ else()
     )
     target_compile_definitions(larecomp_relay_service_test PRIVATE
         LARECOMP_SERVER_VERSION="relay-test"
-        LARECOMP_RELAY_TESTING)
+        LARECOMP_RELAY_TESTING
+        LARECOMP_RELAY_INDEX_CHECKS)
     if(WIN32)
         target_link_libraries(larecomp_relay_service_test PRIVATE ws2_32)
     elseif(Threads_FOUND)

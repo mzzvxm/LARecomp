@@ -85,6 +85,7 @@ struct Config {
   std::string admin_key;
   int relay_pid = 0;
   std::string output_file;
+  std::string routing_label;
 
   int room_size = 8;
   double unicast_pps = 20.0;       // packets/s to each other room member
@@ -119,6 +120,7 @@ void Usage(const char* argv0) {
       "  [--max-peers N] [--warmup-sec S] [--measure-sec S] [--drain-ms N]\n"
       "  [--send-threads N] [--recv-threads N] [--socket-buf BYTES] [--relay-pid N]\n"
       "  [--register-wave N] [--register-timeout S] [--search-retry-ms N]\n"
+      "  [--routing-label TEXT] (recorded as configured_search_routing)\n"
       "  [--stop-relay-cpu F] [--stop-loss F] [--stop-p99-ms N] [--output FILE]\n",
       argv0);
 }
@@ -188,6 +190,14 @@ bool ParseConfig(int argc, char** argv, Config* c) {
       if (!ParseInt(v, &c->relay_pid) || c->relay_pid <= 0) return false;
     } else if (a == "--output") {
       c->output_file = v;
+    } else if (a == "--routing-label") {
+      c->routing_label = v;
+      if (c->routing_label.size() > 16 ||
+          !std::all_of(c->routing_label.begin(), c->routing_label.end(), [](char ch) {
+            return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                   (ch >= '0' && ch <= '9') || ch == '_' || ch == '-';
+          }))
+        return false;
     } else if (a == "--room-size") {
       if (!ParseInt(v, &c->room_size) || c->room_size < 2 || c->room_size > 31) return false;
     } else if (a == "--unicast-pps") {
@@ -344,6 +354,21 @@ bool JsonU64(const std::string& json, const char* key, uint64_t* out) {
   return true;
 }
 
+bool JsonString(const std::string& json, const char* key, std::string* out) {
+  const std::string needle = std::string("\"") + key + "\":\"";
+  const size_t at = json.find(needle);
+  if (at == std::string::npos) return false;
+  size_t p = at + needle.size();
+  std::string value;
+  while (p < json.size() && json[p] != '"') {
+    if (json[p] == '\\' && p + 1 < json.size()) ++p;
+    value.push_back(json[p++]);
+  }
+  if (p >= json.size()) return false;
+  *out = value;
+  return true;
+}
+
 struct RelaySnapshot {
   bool ok = false;
   int pid = 0;
@@ -361,6 +386,7 @@ struct RelaySnapshot {
   uint64_t budget_drop_peer = 0;
   uint64_t budget_drop_discovery = 0;
   uint64_t budget_drop_unanswered = 0;
+  std::string search_routing = "unknown";
 };
 
 #ifndef _WIN32
@@ -698,6 +724,7 @@ bool Engine::FetchSnapshot(RelaySnapshot* out) {
   if (JsonU64(status_body, "budget_drop_peer", &v)) s.budget_drop_peer = v;
   if (JsonU64(status_body, "budget_drop_discovery", &v)) s.budget_drop_discovery = v;
   if (JsonU64(status_body, "budget_drop_unanswered", &v)) s.budget_drop_unanswered = v;
+  JsonString(status_body, "search_routing", &s.search_routing);
   if (JsonU64(state_body, "uptime_ms", &v)) s.uptime_ms = v;
   if (JsonU64(state_body, "peers", &v)) s.peers = static_cast<int64_t>(v);
   if (JsonU64(state_body, "hosts", &v)) s.hosts = static_cast<int64_t>(v);
@@ -1657,6 +1684,7 @@ int Engine::Run() {
          << ",\"search_rate_per_searcher\":" << cfg_.search_rate
          << ",\"searchers\":" << phase_searchers_
          << ",\"search_tokens_per_s_estimate\":" << search_tokens
+         << ",\"configured_search_routing\":\"" << cfg_.routing_label << "\""
          << ",\"warmup_sec\":" << cfg_.warmup_sec << ",\"measure_sec\":" << cfg_.measure_sec
          << ",\"traffic_sec\":" << traffic_sec << ",\"window_sec\":" << window_sec
          << ",\"wall_window_sec\":" << wall_window_sec
@@ -1727,6 +1755,7 @@ int Engine::Run() {
          << ",\"tool_rss_peak_bytes\":" << tool_mem.peak_rss_bytes
          << ",\"relay_peers\":" << end_snap.peers
          << ",\"relay_active_rooms\":" << end_snap.active_rooms
+         << ",\"relay_search_routing\":\"" << end_snap.search_routing << "\""
          << ",\"relay_uptime_span_ms\":" << relay_span_ms
          << ",\"relay_rx_queue_bytes_at_stop\":" << relay_rx_queue_at_stop
          << ",\"relay_udp_rx_drops_delta\":" << relay_udp_drops_delta
