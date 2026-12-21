@@ -556,6 +556,10 @@ bool Awards::OpenSqlite(std::string* error) {
           larecomp::online::Sha256Hex(bytes.data(), bytes.size());
     }
     auto read_text = [&](const fs::path& path, std::string* out) {
+#ifdef LARECOMP_SQLITE_TEST
+      if (!TestUnreadableLegacyFile().empty() &&
+          path.string() == TestUnreadableLegacyFile()) return false;
+#endif
       std::vector<uint8_t> bytes;
       if (!ReadAll(path, bytes)) return false;
       out->assign(bytes.begin(), bytes.end());
@@ -574,10 +578,24 @@ bool Awards::OpenSqlite(std::string* error) {
         return true;
       }
       std::string text;
-      if (pe && read_text(p, &text) && parse(text, out)) return true;
+      if (pe) {
+        if (!read_text(p, &text)) {
+          if (error) *error = "cannot read legacy tournament " + std::string(label) +
+                              " file " + p.string();
+          return false;
+        }
+        if (parse(text, out)) return true;
+      }
       out.clear();
       text.clear();
-      if (be && read_text(b, &text) && parse(text, out)) {
+      if (be) {
+        if (!read_text(b, &text)) {
+          if (error) *error = "cannot read legacy tournament " + std::string(label) +
+                              " file " + b.string();
+          return false;
+        }
+      }
+      if (be && parse(text, out)) {
         if (pe) {
           std::fprintf(stderr,
                        "tournament: imported %s from %s after %s could not be parsed\n",
