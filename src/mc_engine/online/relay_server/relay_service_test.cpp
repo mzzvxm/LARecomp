@@ -758,7 +758,9 @@ int main() {
     if (ok && peers.size() == 1 + kSpectators) {
       g_test_bcast_scans.store(0);
       ServicePeer& sender = *peers[0];
-      const uint64_t expected = static_cast<uint64_t>(peers.size()) * 2;
+      // An isolated peer's room is only itself: each broadcast walks one peer,
+      // not the whole relay's peer list.
+      const uint64_t expected = 2;
       check(sender.SendBroadcast(1002, 1) && sender.SendBroadcast(1002, 2),
             "flooder sends two allowed broadcasts");
       bool scanned = false;
@@ -769,7 +771,8 @@ int main() {
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
       }
-      check(scanned, "allowed broadcasts scan the peer list");
+      check(scanned && g_test_bcast_scans.load() <= expected,
+            "allowed broadcasts scan only the sender's room");
       const uint64_t before_dropped = g_test_bcast_scans.load();
       for (int i = 0; i < 10; ++i) sender.SendBroadcast(1002, static_cast<uint32_t>(3 + i));
       std::this_thread::sleep_for(std::chrono::milliseconds(250));
@@ -777,6 +780,127 @@ int main() {
             "over-budget broadcasts are dropped before scanning peers");
     }
     for (auto& p : peers) p->Unregister();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  {
+    // A room broadcast scans only that room, even with many peers outside it.
+    constexpr int kOutsiders = 24;
+    ServicePeer a, b, c;
+    std::vector<std::unique_ptr<ServicePeer>> outsiders;
+    bool registered = a.Register(0x9100000000000001ull, port, "RoomA") &&
+                      b.Register(0x9100000000000002ull, port, "RoomB") &&
+                      c.Register(0x9100000000000003ull, port, "RoomC");
+    for (int i = 0; registered && i < kOutsiders; ++i) {
+      auto p = std::make_unique<ServicePeer>();
+      char tag[16];
+      std::snprintf(tag, sizeof(tag), "Stand%d", i);
+      if (!p->Register(0x9100000000000100ull + static_cast<uint64_t>(i), port, tag)) {
+        registered = false;
+        break;
+      }
+      p->SetNonblocking();
+      outsiders.push_back(std::move(p));
+    }
+    check(registered && outsiders.size() == kOutsiders,
+          "registered a room of 3 and 24 isolated peers");
+    if (registered && outsiders.size() == kOutsiders) {
+      a.SetNonblocking();
+      b.SetNonblocking();
+      c.SetNonblocking();
+      auto wait_delivery = [&](ServicePeer& from, ServicePeer& to, uint32_t token) {
+        if (!from.SendUnicast(to.vip, 1002, token)) return false;
+        for (int i = 0; i < 200; ++i) {
+          if (to.DrainDeliveries(from.vip, 1002) >= 1) return true;
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return false;
+      };
+      check(wait_delivery(a, b, 1) && wait_delivery(b, a, 2) && wait_delivery(b, c, 3) &&
+                wait_delivery(c, b, 4),
+            "two-way unicasts merge the three peers into their room");
+      std::this_thread::sleep_for(std::chrono::milliseconds(700));  // refill the sender budget
+      g_test_bcast_scans.store(0);
+      check(a.SendBroadcast(1003, 21), "room peer broadcasts with outsiders present");
+      int got_b = 0, got_c = 0;
+      for (int i = 0; i < 200 && (got_b == 0 || got_c == 0); ++i) {
+        got_b += b.DrainDeliveries(a.vip, 1003);
+        got_c += c.DrainDeliveries(a.vip, 1003);
+        if (got_b == 0 || got_c == 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      got_b += b.DrainDeliveries(a.vip, 1003);
+      got_c += c.DrainDeliveries(a.vip, 1003);
+      int outsider_got = 0;
+      for (auto& p : outsiders) outsider_got += p->DrainDeliveries(a.vip, 1003);
+      const uint64_t scans = g_test_bcast_scans.load();
+      check(scans > 0 && scans <= 3,
+            "one in-room broadcast scans at most its room size (3), not all peers");
+      check(got_b == 1 && got_c == 1, "in-room broadcast reaches both room members once");
+      check(outsider_got == 0, "in-room broadcast reaches no peer outside the room");
+    }
+    for (auto& p : outsiders) p->Unregister();
+    a.Unregister();
+    b.Unregister();
+    c.Unregister();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  {
+    // A discovery-port answer (lan_reach) still lets the pair exchange
+    // broadcasts without playing in the same room.
+    ServicePeer host, finder;
+    check(host.Register(0x9000000000000001ull, port, "Host") &&
+              finder.Register(0x9000000000000002ull, port, "Finder"),
+          "two peers register for the discovery-reply reach test");
+    host.SetNonblocking();
+    finder.SetNonblocking();
+    check(finder.SendUnicast(host.vip, 1001, 5), "finder sends a discovery-port answer");
+    for (int i = 0; i < 200 && host.DrainDeliveries(finder.vip, 1001) == 0; ++i)
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    check(host.DrainDeliveries(finder.vip, 1001) >= 0, "drained the discovery-port unicast");
+    check(host.SendBroadcast(1003, 6), "host broadcasts after the discovery-port answer");
+    int got_finder = 0;
+    for (int i = 0; i < 200 && got_finder == 0; ++i) {
+      got_finder += finder.DrainDeliveries(host.vip, 1003);
+      if (got_finder == 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    check(got_finder == 1, "lan_reach delivers the host broadcast outside the room");
+    check(finder.SendBroadcast(1003, 7), "finder broadcasts after the discovery-port answer");
+    int got_host = 0;
+    for (int i = 0; i < 200 && got_host == 0; ++i) {
+      got_host += host.DrainDeliveries(finder.vip, 1003);
+      if (got_host == 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    check(got_host == 1, "lan_reach delivers the finder broadcast outside the room");
+    host.Unregister();
+    finder.Unregister();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  {
+    // A one-way game unicast gives the receiver's broadcasts reach to that
+    // sender (bcast_reach) without merging their rooms.
+    ServicePeer sender, receiver;
+    check(sender.Register(0x8f00000000000001ull, port, "Sender") &&
+              receiver.Register(0x8f00000000000002ull, port, "Receiver"),
+          "two peers register for the one-way broadcast reach test");
+    sender.SetNonblocking();
+    receiver.SetNonblocking();
+    check(sender.SendUnicast(receiver.vip, 1002, 8), "one-way game unicast to the receiver");
+    for (int i = 0; i < 200 && receiver.DrainDeliveries(sender.vip, 1002) == 0; ++i)
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    check(receiver.DrainDeliveries(sender.vip, 1002) >= 0, "drained the one-way unicast");
+    check(receiver.SendBroadcast(1003, 9), "receiver broadcasts after the one-way unicast");
+    int got_sender = 0;
+    for (int i = 0; i < 200 && got_sender == 0; ++i) {
+      got_sender += sender.DrainDeliveries(receiver.vip, 1003);
+      if (got_sender == 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    check(got_sender == 1, "bcast_reach delivers the receiver's broadcast to the sender");
+    check(sender.SendBroadcast(1004, 10), "sender broadcasts without a reverse unicast");
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    check(receiver.DrainDeliveries(sender.vip, 1004) == 0,
+          "bcast_reach is one-way: the sender's broadcast does not reach the receiver");
+    sender.Unregister();
+    receiver.Unregister();
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
   }
 #endif
