@@ -24,6 +24,43 @@ struct SwitchPoll {
     const char* message = nullptr;
 };
 
+// The rule from a check's outcome to what the caller does: switch on, stay
+// off, or stay off and show the shared version words.
+struct SwitchAction {
+    bool switch_on = false;
+    bool show_words = false;
+};
+
+inline constexpr SwitchAction ActionForOutcome(SwitchOutcome outcome) {
+    switch (outcome) {
+    case SwitchOutcome::kAllow:
+    case SwitchOutcome::kTimeout: return SwitchAction{true, false};
+    case SwitchOutcome::kRefuse:  return SwitchAction{false, true};
+    case SwitchOutcome::kIdle:
+    case SwitchOutcome::kPending: break;
+    }
+    return SwitchAction{false, false};
+}
+
+// The change-function rule for mcla_online_enable when the overlay (F4) writes
+// it: ignore this file's own guarded write (including its nested callback),
+// cancel a pending check on a real off without sending an off request, and
+// treat a real on as the one to check and request.
+enum class OnlineCvarAction { kIgnore, kCancelPendingOff, kOff, kOn };
+struct OnlineCvarDecision {
+    OnlineCvarAction action = OnlineCvarAction::kIgnore;
+    bool clear_reset = false;
+};
+inline constexpr OnlineCvarDecision DecideOnlineCvarChange(bool writing, bool reset_pending, bool value_on,
+                                                            bool check_pending) {
+    if (writing) return OnlineCvarDecision{OnlineCvarAction::kIgnore, !value_on};
+    if (!value_on && reset_pending) return OnlineCvarDecision{OnlineCvarAction::kIgnore, true};
+    if (!value_on)
+        return OnlineCvarDecision{check_pending ? OnlineCvarAction::kCancelPendingOff : OnlineCvarAction::kOff,
+                                  false};
+    return OnlineCvarDecision{OnlineCvarAction::kOn, false};
+}
+
 class OnlineSwitchCheck {
 public:
     // Starts a check and returns its generation. A new Begin supersedes any
@@ -56,14 +93,15 @@ public:
     SwitchPoll Poll(int64_t now_ms) {
         std::lock_guard<std::mutex> lk(mutex_);
         if (!active_) return SwitchPoll{SwitchOutcome::kIdle, nullptr, nullptr};
+        // The time limit wins even if a late answer already arrived.
+        if (now_ms > deadline_ms_) {
+            active_ = false;
+            return SwitchPoll{SwitchOutcome::kTimeout, nullptr, nullptr};
+        }
         if (done_) {
             active_ = false;
             if (refused_) return SwitchPoll{SwitchOutcome::kRefuse, reason_, message_};
             return SwitchPoll{SwitchOutcome::kAllow, nullptr, nullptr};
-        }
-        if (now_ms > deadline_ms_) {
-            active_ = false;
-            return SwitchPoll{SwitchOutcome::kTimeout, nullptr, nullptr};
         }
         return SwitchPoll{SwitchOutcome::kPending, nullptr, nullptr};
     }

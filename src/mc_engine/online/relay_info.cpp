@@ -1,6 +1,7 @@
 #include "relay_info.h"
 #include "socket_safety.h"
 #include "online_range_cache.h"
+#include "../../settings/immortal.h"
 
 #include <chrono>
 #include <cstdlib>
@@ -132,8 +133,8 @@ bool HeaderIs(const Header& h, uint8_t type) {
     return h.magic == kMagic && h.version == kVersion && h.type == type;
 }
 
-std::mutex g_range_cache_mutex;
-online_version::RangeCache g_range_cache;
+std::mutex& g_range_cache_mutex = larecomp::Leak<std::mutex>();
+online_version::RangeCache& g_range_cache = larecomp::Leak<online_version::RangeCache>();
 
 std::string RangeKey(const std::string& host, uint16_t port) {
     return host + ":" + std::to_string(port);
