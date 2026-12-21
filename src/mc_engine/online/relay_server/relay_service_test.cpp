@@ -1456,13 +1456,40 @@ int main() {
       check(g_test_index_errors.load() == 0, "two multi-peer rooms leave both indices clean");
     }
 
+    // L1: a peer reachable through both reach maps gets a host broadcast once.
+    {
+      ServicePeer host, finder;
+      check(host.Register(0x7d00000000000031ull, port, "OverlapHost") &&
+                finder.Register(0x7d00000000000032ull, port, "OverlapFinder"),
+            "overlap-reach peers register");
+      host.SetNonblocking();
+      finder.SetNonblocking();
+      check(finder.SendUnicast(host.vip, 1001, 300), "finder gets a host discovery answer");
+      check(WaitDeliver(host, finder.vip, 1001, 1) == 1, "discovery answer reaches host");
+      check(finder.SendUnicast(host.vip, 1002, 301),
+            "finder's first game unicast arrives before any reply");
+      check(WaitDeliver(host, finder.vip, 1002, 1) == 1, "first game unicast reaches host");
+      g_test_bcast_peer_visits.store(0);
+      check(host.SendBroadcast(1003, 302), "host broadcasts through both reach maps");
+      check(WaitDeliver(finder, host.vip, 1003, 1) == 1,
+            "host broadcast reaches the finder exactly once");
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      check(finder.DrainDeliveries(host.vip, 1003) == 0,
+            "overlapping reach maps do not deliver a duplicate broadcast");
+      check(g_test_bcast_peer_visits.load() == 2,
+            "overlapping reach maps visit the finder once plus the sender");
+      Leave(finder);
+      Leave(host);
+      check(g_test_index_errors.load() == 0, "overlap-reach peers leave clean");
+    }
+
     // H1: shadow routing routes as all and counts searches, hosts, payloads,
     // replies and reply delays; the counters move only in shadow.
     check(SetConfig("shadow"), "shadow search routing setting reloads");
     {
       const char* kCounterNames[] = {
-          "search_broadcasts",
-          "search_broadcasts_with_host",
+          "port1001_broadcasts",
+          "port1001_broadcasts_with_host",
           "port1001_broadcasts_by_hosts",
           "port1001_len_0",
           "port1001_len_1_15",
@@ -1475,7 +1502,7 @@ int main() {
           "search_replies_from_non_hosts",
           "non_host_unicasts_to_searcher",
           "search_reply_delay_lt_500",
-          "search_reply_delay_lt_2s",
+          "search_reply_delay_le_2s",
           "search_reply_delay_le_10s",
       };
       auto CounterSnapshot = [&]() {
@@ -1486,6 +1513,11 @@ int main() {
       const std::string status0 = HttpBody(GetHttp(http_port, "/status"));
       check(status0.find("\"search_routing\":\"shadow\"") != std::string::npos,
             "/status reports the shadow routing mode");
+      check(SearchReplyDelayBucket(0) == 0 && SearchReplyDelayBucket(499) == 0 &&
+                SearchReplyDelayBucket(500) == 1 && SearchReplyDelayBucket(2000) == 1 &&
+                SearchReplyDelayBucket(2001) == 2 && SearchReplyDelayBucket(10000) == 2 &&
+                SearchReplyDelayBucket(10001) == -1,
+            "reply delay buckets meet the 2 s window edge exactly, inclusive at 2000 ms");
       const auto base = CounterSnapshot();
       const int kSearch = 0, kWithHost = 1, kHostBcast = 2, kLen0 = 3, kLen1 = 4,
                 kLen16 = 5, kLen64 = 6, kLen256 = 7, kAnsHost = 8, kAnsPlain = 9,
@@ -1595,11 +1627,24 @@ int main() {
       check(plain.SendUnicast(sender.vip, 1001, 219), "plain peer replies at 2.5 s");
       check(WaitDeliver(sender, plain.vip, 1001, 1) == 1, "2.5 s reply reaches searcher");
       now_counters = CounterSnapshot();
-      check(now_counters[kPlainReplies] == before_outside[kPlainReplies] &&
-                now_counters[kAnsPlain] == before_outside[kAnsPlain] &&
+      check(now_counters[kPlainReplies] == before_outside[kPlainReplies] + 1 &&
+                now_counters[kAnsPlain] == before_outside[kAnsPlain] + 1 &&
                 now_counters[kDelay2] == before_outside[kDelay2] + 1 &&
                 now_counters[kNonHostUni] == before_outside[kNonHostUni],
-            "a 2.5 s reply is outside the window but counted in the over-2s delay bucket");
+            "a 2.5 s non-host reply moves the non-host role and the over-2s delay bucket");
+      check(sender.SendBroadcast(1001, 224), "search for a slow host reply");
+      check(WaitDeliver(host, sender.vip, 1001, 1) == 1 &&
+                WaitDeliver(plain, sender.vip, 1001, 1) == 1,
+            "slow host search delivered");
+      const auto before_slow_host = CounterSnapshot();
+      g_test_now_offset_ms.fetch_add(2500, std::memory_order_relaxed);
+      check(host.SendUnicast(sender.vip, 1001, 225), "host replies at 2.5 s");
+      check(WaitDeliver(sender, host.vip, 1001, 1) == 1, "2.5 s host reply reaches searcher");
+      now_counters = CounterSnapshot();
+      check(now_counters[kHostReplies] == before_slow_host[kHostReplies] + 1 &&
+                now_counters[kAnsHost] == before_slow_host[kAnsHost] + 1 &&
+                now_counters[kDelay2] == before_slow_host[kDelay2] + 1,
+            "a 2.5 s host reply moves the host role and the over-2s delay bucket");
 
       // Grace host counts as host for reply classification; after the grace
       // expires the rebuilt host index classifies it as a non-host.
@@ -1634,6 +1679,33 @@ int main() {
                 now_counters[kAnsPlain] == before_expired_reply[kAnsPlain] + 1,
             "after the grace the rebuilt host index classifies the reply as non-host");
       g_test_host_grace_ms.store(15000);
+
+      // M1: a room-mate's game traffic to a searcher does not count; a
+      // stranger's first unicast to the searcher does.
+      check(TwoWay(sender, plain, 250), "searcher and plain peer share a room");
+      check(sender.SendBroadcast(1001, 251), "search with a room-mate online");
+      check(WaitDeliver(host, sender.vip, 1001, 1) == 1 &&
+                WaitDeliver(plain, sender.vip, 1001, 1) == 1,
+            "room-mate search delivered");
+      const auto before_roommate = CounterSnapshot();
+      check(plain.SendUnicast(sender.vip, 1002, 252), "room-mate sends game traffic to searcher");
+      check(WaitDeliver(sender, plain.vip, 1002, 1) == 1, "room-mate game traffic reaches searcher");
+      check(CounterSnapshot()[kNonHostUni] == before_roommate[kNonHostUni],
+            "room-mate game traffic to a searcher does not count as a non-host search answer");
+      ServicePeer stranger;
+      check(stranger.Register(0x7e00000000000004ull, port, "ShadowStranger"),
+            "stranger peer registers");
+      stranger.SetNonblocking();
+      check(sender.SendBroadcast(1001, 253), "search with a stranger online");
+      check(WaitDeliver(host, sender.vip, 1001, 1) == 1 &&
+                WaitDeliver(plain, sender.vip, 1001, 1) == 1 &&
+                WaitDeliver(stranger, sender.vip, 1001, 1) == 1,
+            "stranger search delivered");
+      check(stranger.SendUnicast(sender.vip, 1002, 254), "stranger sends first unicast to searcher");
+      check(WaitDeliver(sender, stranger.vip, 1002, 1) == 1, "stranger unicast reaches searcher");
+      check(CounterSnapshot()[kNonHostUni] == before_roommate[kNonHostUni] + 1,
+            "a stranger's first unicast to a recent searcher counts once");
+      Leave(stranger);
 
       Leave(sender);
       Leave(plain);
@@ -1858,7 +1930,8 @@ int main() {
       const size_t end = log.find('\n', at);
       const std::string line = log.substr(at, end == std::string::npos ? std::string::npos : end - at);
       check(line.find("hosts=") != std::string::npos &&
-                line.find("searches=") != std::string::npos &&
+                line.find("uptime_s=") != std::string::npos &&
+                line.find("port1001_broadcasts=") != std::string::npos &&
                 line.find("with_host=") != std::string::npos &&
                 line.find("host_bcasts=") != std::string::npos &&
                 line.find("len0=") != std::string::npos &&
@@ -1872,7 +1945,7 @@ int main() {
                 line.find("non_host_replies=") != std::string::npos &&
                 line.find("non_host_unicasts=") != std::string::npos &&
                 line.find("delay_lt500=") != std::string::npos &&
-                line.find("delay_lt2s=") != std::string::npos &&
+                line.find("delay_le2s=") != std::string::npos &&
                 line.find("delay_le10s=") != std::string::npos,
             "shadow log carries all counters and the hosts count");
       check(line.find("10.0.") == std::string::npos && line.find("gt=") == std::string::npos &&

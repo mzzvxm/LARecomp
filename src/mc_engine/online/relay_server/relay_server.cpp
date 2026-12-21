@@ -232,8 +232,8 @@ const char* SearchRoutingName(SearchRouting r) {
 // payload contents are kept.
 constexpr uint8_t kPort1001LenBuckets = 5;
 constexpr int kShadowSearchSlots = 8;
-std::atomic<uint64_t> g_search_broadcasts{0};
-std::atomic<uint64_t> g_search_broadcasts_with_host{0};
+std::atomic<uint64_t> g_port1001_broadcasts{0};
+std::atomic<uint64_t> g_port1001_broadcasts_with_host{0};
 std::atomic<uint64_t> g_port1001_broadcasts_by_hosts{0};
 std::atomic<uint64_t> g_port1001_len_buckets[kPort1001LenBuckets] = {};
 std::atomic<uint64_t> g_search_answered_by_host{0};
@@ -250,6 +250,16 @@ uint8_t Port1001LenBucket(uint16_t len) {
   if (len <= 63) return 2;
   if (len <= 255) return 3;
   return 4;
+}
+
+// 0 = under 500 ms, 1 = 500..2000 ms inclusive, 2 = 2001..10000 ms.
+// -1 is older than the whole 10 s role window.
+int SearchReplyDelayBucket(int64_t delay) {
+  if (delay < 0) return -1;
+  if (delay < 500) return 0;
+  if (delay <= kSearchReplyWindowMs) return 1;
+  if (delay <= kSearchReplyDelayMaxMs) return 2;
+  return -1;
 }
 // Vip range. 10.0.0.1 is never handed out fresh (see VipAllocatable).
 constexpr uint32_t kVipFirst = 0x0A000002;
@@ -398,7 +408,6 @@ struct Peer {
   uint32_t bcast_mark = 0;          // per-broadcast duplicate-target mark
   struct ShadowSearchSlot {
     int64_t sent_ms = 0;
-    bool eligible = false;
     bool host_replied = false;
     bool non_host_replied = false;
   };
@@ -2211,9 +2220,9 @@ std::string BuildStatusJson() {
   j += ",\"search_routing\":\"";
   j += SearchRoutingName(static_cast<SearchRouting>(g_search_routing_mode.load()));
   j += "\"";
-  j += ",\"search_broadcasts\":" + std::to_string(g_search_broadcasts.load(std::memory_order_relaxed));
-  j += ",\"search_broadcasts_with_host\":" +
-       std::to_string(g_search_broadcasts_with_host.load(std::memory_order_relaxed));
+  j += ",\"port1001_broadcasts\":" + std::to_string(g_port1001_broadcasts.load(std::memory_order_relaxed));
+  j += ",\"port1001_broadcasts_with_host\":" +
+       std::to_string(g_port1001_broadcasts_with_host.load(std::memory_order_relaxed));
   j += ",\"port1001_broadcasts_by_hosts\":" +
        std::to_string(g_port1001_broadcasts_by_hosts.load(std::memory_order_relaxed));
   j += ",\"port1001_len_0\":" +
@@ -2238,7 +2247,7 @@ std::string BuildStatusJson() {
        std::to_string(g_non_host_unicasts_to_searcher.load(std::memory_order_relaxed));
   j += ",\"search_reply_delay_lt_500\":" +
        std::to_string(g_search_reply_delay[0].load(std::memory_order_relaxed));
-  j += ",\"search_reply_delay_lt_2s\":" +
+  j += ",\"search_reply_delay_le_2s\":" +
        std::to_string(g_search_reply_delay[1].load(std::memory_order_relaxed));
   j += ",\"search_reply_delay_le_10s\":" +
        std::to_string(g_search_reply_delay[2].load(std::memory_order_relaxed));
@@ -4469,7 +4478,7 @@ int main(int argc, char** argv) {
               }
             }
             if (broadcast && discovery && search_routing == SearchRouting::kShadow) {
-              g_search_broadcasts.fetch_add(1, std::memory_order_relaxed);
+              g_port1001_broadcasts.fetch_add(1, std::memory_order_relaxed);
               g_port1001_len_buckets[Port1001LenBucket(inner_len)].fetch_add(
                   1, std::memory_order_relaxed);
               const bool sender_host = host_peers.count(sender.virtual_ip) != 0;
@@ -4478,14 +4487,13 @@ int main(int argc, char** argv) {
                 g_port1001_broadcasts_by_hosts.fetch_add(1, std::memory_order_relaxed);
               const bool other_hosts = hosts > (sender_host ? 1u : 0u);
               if (other_hosts)
-                g_search_broadcasts_with_host.fetch_add(1, std::memory_order_relaxed);
+                g_port1001_broadcasts_with_host.fetch_add(1, std::memory_order_relaxed);
               sender.last_search_ms = now;
               auto& slot = sender.shadow_search[sender.shadow_search_next];
               sender.shadow_search_next =
                   static_cast<uint8_t>((sender.shadow_search_next + 1) % kShadowSearchSlots);
               slot = Peer::ShadowSearchSlot{};
               slot.sent_ms = now;
-              slot.eligible = other_hosts;
             }
             bool cls[kClassCount] = {true, broadcast && discovery,
                                      dstp && !discovery && !answered};
@@ -4648,32 +4656,28 @@ int main(int argc, char** argv) {
               dst.tx_bytes += inner_len;
               if (search_routing == SearchRouting::kShadow) {
                 const bool sender_host = host_peers.count(sender.virtual_ip) != 0;
-                if (!sender_host && dst.last_search_ms > 0 &&
+                if (!sender_host && !answered && sender.room != dst.room &&
+                    dst.last_search_ms > 0 &&
                     now - dst.last_search_ms <= kSearchReplyWindowMs)
                   g_non_host_unicasts_to_searcher.fetch_add(1, std::memory_order_relaxed);
                 if (rm->src_port == kDiscoveryPort) {
                   Peer::ShadowSearchSlot* slot = find_recent_search(dst, now, nullptr);
                   if (slot) {
                     const int64_t delay = now - slot->sent_ms;
-                    if (delay < 500)
-                      g_search_reply_delay[0].fetch_add(1, std::memory_order_relaxed);
-                    else if (delay < kSearchReplyWindowMs)
-                      g_search_reply_delay[1].fetch_add(1, std::memory_order_relaxed);
-                    else
-                      g_search_reply_delay[2].fetch_add(1, std::memory_order_relaxed);
-                    if (delay <= kSearchReplyWindowMs) {
-                      if (sender_host) {
-                        g_search_replies_from_hosts.fetch_add(1, std::memory_order_relaxed);
-                        if (!slot->host_replied) {
-                          slot->host_replied = true;
-                          g_search_answered_by_host.fetch_add(1, std::memory_order_relaxed);
-                        }
-                      } else {
-                        g_search_replies_from_non_hosts.fetch_add(1, std::memory_order_relaxed);
-                        if (!slot->non_host_replied) {
-                          slot->non_host_replied = true;
-                          g_search_answered_by_non_host.fetch_add(1, std::memory_order_relaxed);
-                        }
+                    const int bucket = SearchReplyDelayBucket(delay);
+                    if (bucket >= 0)
+                      g_search_reply_delay[bucket].fetch_add(1, std::memory_order_relaxed);
+                    if (sender_host) {
+                      g_search_replies_from_hosts.fetch_add(1, std::memory_order_relaxed);
+                      if (!slot->host_replied) {
+                        slot->host_replied = true;
+                        g_search_answered_by_host.fetch_add(1, std::memory_order_relaxed);
+                      }
+                    } else {
+                      g_search_replies_from_non_hosts.fetch_add(1, std::memory_order_relaxed);
+                      if (!slot->non_host_replied) {
+                        slot->non_host_replied = true;
+                        g_search_answered_by_non_host.fetch_add(1, std::memory_order_relaxed);
                       }
                     }
                   }
@@ -4749,12 +4753,14 @@ int main(int argc, char** argv) {
       const auto L = [](const std::atomic<uint64_t>& v) {
         return static_cast<unsigned long long>(v.load(std::memory_order_relaxed));
       };
-      LogInfo("search routing shadow: hosts=%zu searches=%llu with_host=%llu host_bcasts=%llu "
+      LogInfo("search routing shadow: hosts=%zu uptime_s=%lld port1001_broadcasts=%llu "
+              "with_host=%llu host_bcasts=%llu "
               "len0=%llu len1_15=%llu len16_63=%llu len64_255=%llu len256_plus=%llu "
               "answered_host=%llu answered_non_host=%llu host_replies=%llu "
-              "non_host_replies=%llu non_host_unicasts=%llu delay_lt500=%llu delay_lt2s=%llu "
+              "non_host_replies=%llu non_host_unicasts=%llu delay_lt500=%llu delay_le2s=%llu "
               "delay_le10s=%llu\n",
-              host_peers.size(), L(g_search_broadcasts), L(g_search_broadcasts_with_host),
+              host_peers.size(), static_cast<long long>((now - start_ms) / 1000),
+              L(g_port1001_broadcasts), L(g_port1001_broadcasts_with_host),
               L(g_port1001_broadcasts_by_hosts), L(g_port1001_len_buckets[0]),
               L(g_port1001_len_buckets[1]), L(g_port1001_len_buckets[2]),
               L(g_port1001_len_buckets[3]), L(g_port1001_len_buckets[4]),
