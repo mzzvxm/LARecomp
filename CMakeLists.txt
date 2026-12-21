@@ -1663,6 +1663,10 @@ else()
         "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/tomlplusplus/include")
     target_link_libraries(larecomp PRIVATE larecomp_tomlplusplus)
 
+    add_executable(larecomp_vinyl_import_test EXCLUDE_FROM_ALL src/mc_engine/hooks/vinyl_import_test.cpp)
+    target_link_libraries(larecomp_vinyl_import_test PRIVATE larecomp_tomlplusplus)
+    target_compile_features(larecomp_vinyl_import_test PRIVATE cxx_std_20)
+
     # Exercise the texture replacement index with the one-session switch.
     add_executable(larecomp_texture_mods_entry_test EXCLUDE_FROM_ALL
         src/gpu/texture_mods_entry_test.cpp src/gpu/texture_mods.cpp
