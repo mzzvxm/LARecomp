@@ -291,12 +291,44 @@ void Log(const std::string& msg) {
   std::fflush(stdout);
 }
 
-void AppendAdminAudit(const std::filesystem::path& path, const std::string& line) {
-  if (path.empty()) return;
+std::string UtcTimestamp() {
+  char stamp[32];
+  const std::time_t now = std::time(nullptr);
+  std::tm utc{};
+#if defined(_WIN32)
+  gmtime_s(&utc, &now);
+#else
+  gmtime_r(&now, &utc);
+#endif
+  std::strftime(stamp, sizeof(stamp), "%Y-%m-%dT%H:%M:%SZ", &utc);
+  return stamp;
+}
+
+bool EnsureAdminAuditWritable(const std::filesystem::path& path) {
+  if (path.empty()) return true;
+  std::error_code ec;
+  const std::filesystem::path parent = path.parent_path();
+  if (!parent.empty()) {
+    std::filesystem::create_directories(parent, ec);
+    if (ec || !std::filesystem::is_directory(parent, ec) || ec) return false;
+  }
   std::ofstream out(path, std::ios::binary | std::ios::app);
-  if (!out) return;
-  out << line << "\n";
+  return static_cast<bool>(out);
+}
+
+bool AppendAdminAudit(const std::filesystem::path& path, const std::string& line) {
+  if (path.empty()) return true;
+  std::error_code ec;
+  const std::filesystem::path parent = path.parent_path();
+  if (!parent.empty()) {
+    std::filesystem::create_directories(parent, ec);
+    if (ec || !std::filesystem::is_directory(parent, ec) || ec) return false;
+  }
+  std::ofstream out(path, std::ios::binary | std::ios::app);
+  if (!out) return false;
+  out << UtcTimestamp() << " " << line << "\n";
   out.flush();
+  return static_cast<bool>(out);
 }
 
 std::filesystem::path ExeDir(const char* argv0) {
@@ -342,6 +374,16 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
       return;
     }
     const std::string action = QueryParam(query, "action");
+    if (!EnsureAdminAuditWritable(admin_audit_log)) {
+      const std::string error = "admin audit log is not writable";
+      Log("admin " + action + " refused: " + error);
+      resp.status = 500;
+      resp.content_type = "application/json";
+      const std::string body = "{\"ok\":false,\"error\":" +
+                               larecomp::online::JsonString(error) + "}\n";
+      resp.body.assign(body.begin(), body.end());
+      return;
+    }
     bool ok = false;
     std::string detail;
     std::string key_hex;
@@ -392,11 +434,18 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
                detail.find("has no key hex") != std::string::npos) status = 409;
       else status = 400;
     }
+    const bool audit_ok = AppendAdminAudit(
+        admin_audit_log, "admin " + action + " " + (ok ? "ok" : "refused") + ": " + detail);
+    if (!audit_ok) {
+      key_hex.clear();
+      ok = false;
+      detail = "admin audit log write failed";
+      status = 500;
+      Log("admin audit log write failed: " + admin_audit_log.string());
+    }
     const std::string service_detail =
         action == "key-hex" && ok ? "owner pin " + audit_owner : detail;
     Log("admin " + action + " " + (ok ? "ok" : "refused") + ": " + service_detail);
-    AppendAdminAudit(admin_audit_log,
-                     "admin " + action + " " + (ok ? "ok" : "refused") + ": " + detail);
     resp.status = status;
     resp.content_type = "application/json";
     std::string json;
