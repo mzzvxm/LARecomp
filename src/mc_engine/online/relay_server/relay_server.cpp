@@ -50,6 +50,7 @@
 #include "../protocol/identity_protocol.h"
 #include "friends_service.h"
 #include "../protocol/browser_protocol.h"
+#include "../online_version.h"
 #include "../bind_address.h"
 #include "../http_connections.h"
 #include "../socket_safety.h"
@@ -140,6 +141,7 @@ std::atomic<int64_t> g_identity_reload_ms{5000};
 std::atomic<int> g_status_peers{0};
 std::atomic<int> g_status_hosts{0};
 std::atomic<int> g_status_active_rooms{0};
+std::atomic<uint64_t> g_status_version_refused{0};
 int64_t g_started_unix = 0;
 size_t g_http_per_ip = 16;
 std::string g_dir;  // data directory, with a trailing slash
@@ -468,6 +470,20 @@ void SanitizeSession(SessionInfo& s) {
   s.name[sizeof(s.name) - 1] = 0;
   s.gamertag[sizeof(s.gamertag) - 1] = 0;
   if (s.prop_count > kMaxSessionProps) s.prop_count = kMaxSessionProps;
+}
+
+// The online number the SDK writes into SessionInfo.props; missing/0 is the baseline.
+uint32_t SessionOnlineVersion(const SessionInfo& s) {
+  for (uint16_t i = 0; i < s.prop_count && i < kMaxSessionProps; ++i) {
+    if (s.props[i].id == larecomp::online_version::kOnlineVersionPropId)
+      return larecomp::online_version::EffectiveVersion(s.props[i].value);
+  }
+  return larecomp::online_version::kBaseline;
+}
+
+// Reserved SDK properties (online version and room marker) never leave the relay.
+void StripReservedSessionProps(SessionInfo& s) {
+  larecomp::online_version::StripReservedProps(s.props, &s.prop_count);
 }
 
 int64_t NowMs() {
@@ -1029,6 +1045,8 @@ struct Identity {
   int max_peers_per_ip = 128;      // live peers one address may hold
   SearchRouting search_routing = SearchRouting::kAll;  // all, shadow or hosts
   int drain_max_sec = 4 * 3600;    // drain: exit after this long even with peers left
+  uint32_t online_version_min = 0;           // accepted online version range; 0..UINT32_MAX = all
+  uint32_t online_version_max = 0xFFFFFFFFu;
 };
 
 uint16_t g_relay_port = 0;  // the UDP port bound (set before the first LoadIdentity)
@@ -1323,6 +1341,26 @@ ConfigStatus LoadConfig(bool log) {
   }
 
   if (error.empty() && tf.found) {
+    // Online version range: keys absent = accept every number. A bad value or
+    // min > max is a config error (last good stays on reload, startup refuses).
+    id.online_version_min = 0;
+    id.online_version_max = 0xFFFFFFFFu;
+    auto version_key = [&](const char* key, uint32_t* out) {
+      const std::string text = TrimAscii(get(key));
+      if (text.empty()) return false;
+      char* end = nullptr;
+      errno = 0;
+      const unsigned long long n = std::strtoull(text.c_str(), &end, 10);
+      if (errno != 0 || !end || end == text.c_str() || *end != '\0' || n > 0xFFFFFFFFull) return false;
+      *out = static_cast<uint32_t>(n);
+      return true;
+    };
+    if (has("online_version_min") && !version_key("online_version_min", &id.online_version_min))
+      error = "online_version_min must be a whole number 0..4294967295";
+    if (error.empty() && has("online_version_max") && !version_key("online_version_max", &id.online_version_max))
+      error = "online_version_max must be a whole number 0..4294967295";
+    if (error.empty() && id.online_version_min > id.online_version_max)
+      error = "online_version_min must be at most online_version_max";
     if (has("log_full_addresses")) log_full_addresses = get("log_full_addresses") == "true";
     if (has("http_per_ip")) {
       const std::string cap = get("http_per_ip");
@@ -1564,7 +1602,9 @@ ConfigStatus LoadConfig(bool log) {
       id.limit_unanswered_pps != g_ident.limit_unanswered_pps ||
       id.search_routing != g_ident.search_routing ||
       id.max_peers_per_ip != g_ident.max_peers_per_ip ||
-      id.drain_max_sec != g_ident.drain_max_sec || icon_file != g_icon_file ||
+      id.drain_max_sec != g_ident.drain_max_sec ||
+      id.online_version_min != g_ident.online_version_min ||
+      id.online_version_max != g_ident.online_version_max || icon_file != g_icon_file ||
       log_full_addresses != g_log_full_addresses.load() ||
       static_cast<size_t>(http_per_ip) != g_http_per_ip;
   const bool mods_changed =
@@ -1605,6 +1645,11 @@ ConfigStatus LoadConfig(bool log) {
     LogInfo("server browser: region \"%s\" | tags \"%s\" | %zu-byte description | %s%s\n",
             g_ident.region.c_str(), g_ident.tags.c_str(), g_ident.description.size(),
             listing.c_str(), tf.found ? "" : " | server.toml not found");
+    if (g_ident.online_version_min == 0 && g_ident.online_version_max == 0xFFFFFFFFu)
+      LogInfo("online version range: any\n");
+    else
+      LogInfo("online version range: %u..%u\n", g_ident.online_version_min,
+              g_ident.online_version_max);
     if (g_ident.id_enforce) {
       std::string names;
       for (const auto& n : g_ident.id_names)
@@ -2155,6 +2200,12 @@ std::string BuildStatusJson() {
   j += ",\"peers\":" + std::to_string(g_status_peers.load());
   j += ",\"hosts\":" + std::to_string(g_status_hosts.load());
   j += ",\"active_rooms\":" + std::to_string(g_status_active_rooms.load());
+  j += ",\"version_refused\":" + std::to_string(g_status_version_refused.load());
+  {
+    std::lock_guard<std::mutex> lk(g_ident_mtx);
+    j += ",\"online_version_min\":" + std::to_string(g_ident.online_version_min);
+    j += ",\"online_version_max\":" + std::to_string(g_ident.online_version_max);
+  }
   j += ",\"draining\":";
   j += g_drain_active.load() ? "true" : "false";
   j += ",\"search_routing\":\"";
@@ -3073,7 +3124,7 @@ int main(int argc, char** argv) {
   // Given to a peer toward someone who unicasts it unanswered.
   std::unordered_map<uint32_t, std::unordered_map<uint32_t, int64_t>> bcast_reach;
   int64_t last_pending_cap_log = 0, last_peer_cap_log = 0, last_incumbent_log = 0,
-          last_move_refused_log = 0, last_ip_cap_log = 0;
+          last_move_refused_log = 0, last_ip_cap_log = 0, last_version_refusal_log = 0;
   const size_t http_per_ip = g_http_per_ip;
   std::thread http_thread([port, bind_net, http_per_ip] {
     HttpServer(static_cast<uint16_t>(port + 1), bind_net, http_per_ip);
@@ -3191,6 +3242,7 @@ int main(int argc, char** argv) {
     ack.hdr.version = kProtocolVersion;
     ack.hdr.type = static_cast<uint8_t>(MsgType::kRegisterAck);
     ack.session = p.info;
+    StripReservedSessionProps(ack.session);
     send_to(&ack, static_cast<int>(sizeof(ack)), dst);
   };
 
@@ -3365,11 +3417,38 @@ int main(int argc, char** argv) {
     return &inserted.first->second;
   };
 
+  // A new session must be within the configured online version range. An
+  // existing peer keeps its place across reloads and heartbeats. Missing
+  // numbers count as the baseline.
+  auto version_allowed = [&](const sockaddr_in& src, const SessionInfo& s, int64_t now) -> bool {
+    const uint64_t akey = KeyOf(src);
+    const uint64_t sid = s.session_id ? s.session_id : (0x8000000000000000ull | akey);
+    if (peers.find(sid) != peers.end()) return true;
+    larecomp::online_version::Range range;
+    {
+      std::lock_guard<std::mutex> lk(g_ident_mtx);
+      range.min = g_ident.online_version_min;
+      range.max = g_ident.online_version_max;
+      range.known = true;
+    }
+    const uint32_t version = SessionOnlineVersion(s);
+    const larecomp::online_version::Fit fit = larecomp::online_version::Compare(version, range);
+    if (larecomp::online_version::IsCompatible(fit)) return true;
+    g_status_version_refused.fetch_add(1);
+    if (now - last_version_refusal_log >= 2000) {
+      last_version_refusal_log = now;
+      LogInfo("REFUSED gt=\"%s\" from %s: online version %u outside %u..%u\n",
+              Safe(s.gamertag).c_str(), AddrStr(src).c_str(), version, range.min, range.max);
+    }
+    return false;
+  };
+
   // The accepted register / heartbeat: nick check, then identify(), store the
   // session and ack. `proven` = the address just echoed a ping for it, and
   // that client is waiting for an ack.
   auto accept_register = [&](const sockaddr_in& src, const SessionInfo& s, bool is_register,
                              bool proven) {
+    if (!version_allowed(src, s, NowMs())) return;
     bool enforce;
     int grace_sec;
     {
@@ -3658,7 +3737,8 @@ int main(int argc, char** argv) {
         m.host_vip = h->second->virtual_ip;
         m.room_full = s.max_players && s.cur_players >= s.max_players;
         for (uint16_t i = 0; i < s.prop_count && i < kMaxSessionProps; ++i)
-          m.props.push_back({s.props[i].id, s.props[i].value});
+          if (!larecomp::online_version::IsReservedProp(s.props[i].id))
+            m.props.push_back({s.props[i].id, s.props[i].value});
       }
       online.push_back(std::move(m));
     }
@@ -4024,14 +4104,40 @@ int main(int argc, char** argv) {
               std::snprintf(r.gamertag, sizeof(r.gamertag), "%s", Safe(h.info.gamertag).c_str());
               if (h.info.name[0]) std::snprintf(r.name, sizeof(r.name), "%s", Safe(h.info.name).c_str());
               const int props = h.info.prop_count < br::kRoomProps ? h.info.prop_count : br::kRoomProps;
-              for (int k = 0; k < props; ++k) {
-                r.props[k].id = h.info.props[k].id;
-                r.props[k].value = h.info.props[k].value;
+              for (int k = 0; k < props && r.prop_count < br::kRoomProps; ++k) {
+                if (larecomp::online_version::IsReservedProp(h.info.props[k].id)) continue;
+                br::Prop& prop = r.props[r.prop_count++];
+                prop.id = h.info.props[k].id;
+                prop.value = h.info.props[k].value;
               }
-              r.prop_count = static_cast<uint8_t>(props);
             }
             send_to(&a, static_cast<int>(sizeof(a)), src);
           }
+          continue;
+        }
+
+        // Online version range (types 33/34): query and answer have one size.
+        // An old relay ignores it; a new one answers its effective range.
+        if (hdr->type == larecomp::browser::kOnlineVersionQuery) {
+          namespace br = larecomp::browser;
+          if (n != static_cast<int>(sizeof(br::OnlineVersionMsg))) continue;
+          const int64_t sec = NowMs() / 1000;
+          auto& rate = identity_rate[src.sin_addr.s_addr];
+          if (rate.first != sec) rate = {sec, 0};
+          if (++rate.second > kIdentityQueriesPerSec) continue;
+          if (identity_rate.size() > 4096) identity_rate.clear();
+          const auto* q = reinterpret_cast<const br::OnlineVersionMsg*>(rbuf);
+          br::OnlineVersionMsg a{};
+          a.hdr.magic = kMagic;
+          a.hdr.version = kProtocolVersion;
+          a.hdr.type = br::kOnlineVersion;
+          a.token = q->token;
+          {
+            std::lock_guard<std::mutex> lk(g_ident_mtx);
+            a.min_version = g_ident.online_version_min;
+            a.max_version = g_ident.online_version_max;
+          }
+          send_to(&a, static_cast<int>(sizeof(a)), src);
           continue;
         }
 
@@ -4145,6 +4251,7 @@ int main(int argc, char** argv) {
               const uint64_t akey = KeyOf(src);
               const uint64_t sid =
                   m->session.session_id ? m->session.session_id : (0x8000000000000000ull | akey);
+              if (!version_allowed(src, m->session, now)) break;
               {
                 auto mr = move_refused.find(akey);
                 if (mr != move_refused.end()) {
@@ -4257,6 +4364,7 @@ int main(int argc, char** argv) {
               // Advertise the REAL current player count = peers in this host's
               // room (the client only knows its own tally).
               SessionInfo si = pr.info;
+              StripReservedSessionProps(si);
               auto it = sizes.find(pr.room);
               int cur = it == sizes.end() ? 1 : it->second;
               si.cur_players = static_cast<uint8_t>(cur > 255 ? 255 : cur);
