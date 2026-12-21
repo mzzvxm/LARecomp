@@ -26,15 +26,30 @@
 //   6. --join_server=127.0.0.1:31000 (Cruise) and ,race: with a Cruise / Race session hosted by the second game, and with none
 //      (the game hosts one itself).
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
+#include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
-#include "../../input/synthetic_start.h"
 #include "join_server_core.h"
+#include "mc_engine/input/synthetic_start.h"
+#include "mc_engine/online/online_preflight.h"
+#include "settings/cli_rules.h"
 
 namespace js = larecomp::browser::joinserver;
+
+namespace larecomp::relay_info {
+online_version::Range range{1, 1, true};
+int cached_queries = 0;
+online_version::Range CachedQueryRange(const std::string&, uint16_t, int) {
+    ++cached_queries;
+    return range;
+}
+}  // namespace larecomp::relay_info
 
 namespace {
 
@@ -713,7 +728,81 @@ void TestMessages() {
     CHECK(js::FailureMessage(js::reason::kInSession, t).find("already in an online session") != std::string::npos);
 }
 
+// Compile the game entry points against an in-memory registry and status sink.
+namespace rex {
+enum class SettingLayer { kCommandLine };
+struct SettingsRegistry {
+    std::map<std::string, std::string> values;
+    struct Result {
+        explicit operator bool() const { return true; }
+        const Result& error() const { return *this; }
+        std::string GetDescription() const { return {}; }
+    };
+    Result SetText(SettingLayer, const char* name, const std::string& value) {
+        values[name] = value;
+        return {};
+    }
+};
+}
+namespace ls {
+const char* ResolveName(const char* name) { return name; }
+}
+struct LarecompApp {
+    std::vector<larecomp::cli::Option> cli_options_;
+    std::vector<std::string> cli_notes_;
+    void ApplyJoinServerLaunch(rex::SettingsRegistry&);
+};
+#include "join_server_launch.inc"
+
+}  // namespace
+namespace larecomp::cvar {
+enum class Source { kCommandLine };
+Source GetFlagSource(const char*) { return Source::kCommandLine; }
+std::string GetFlagByName(std::string_view name) { return name == "join_server" ? "h:5,race" : ""; }
+}
+namespace {
+using Clock = std::chrono::steady_clock;
+constexpr auto kCityWait = std::chrono::minutes(20);
+Clock::time_point g_started;
+enum class Phase { kUnread, kOff, kWaitCity };
+Phase g_phase = Phase::kUnread;
+js::Target g_target;
+bool waiting = false;
+std::string failed_reason, failed_message;
+void SetState(js::State state, std::string, std::string) { waiting = state == js::State::kWaiting; }
+void FailWith(const std::string& reason, const std::string& message = {}) {
+    failed_reason = std::move(reason);
+    failed_message = std::move(message);
+}
+std::filesystem::path StatusPath() { return {}; }
+#define LARECOMP_APP_WARN(...) ((void)0)
+#include "join_server_argument.inc"
+#undef LARECOMP_APP_WARN
+
 void TestLaunchAndStart() {
+    LarecompApp app;
+    app.cli_options_.push_back({"join_server", "h:5,race"});
+    rex::SettingsRegistry settings;
+    larecomp::relay_info::range = {1, 1, true};
+    larecomp::relay_info::cached_queries = 0;
+    app.ApplyJoinServerLaunch(settings);
+    CHECK(settings.values["mcla_online_enable"] == "true");
+    CHECK(settings.values["mcla_online_server"] == "h:5");
+    CHECK(larecomp::relay_info::cached_queries == 1);
+    LarecompApp refusing;
+    refusing.cli_options_.push_back({"join_server", "h:5,race"});
+    rex::SettingsRegistry refused_settings;
+    larecomp::relay_info::range = {2, 3, true};
+    refusing.ApplyJoinServerLaunch(refused_settings);
+    CHECK(refused_settings.values.empty() && !refusing.cli_notes_.empty() &&
+              refusing.cli_notes_.back().find("too old") != std::string::npos);
+    larecomp::relay_info::range = {2, 3, true};
+    ReadArgument();
+    CHECK(failed_reason == "version_too_old" && !waiting);
+    larecomp::relay_info::range = {1, 1, true};
+    ReadArgument();
+    CHECK(waiting && g_phase == Phase::kWaitCity && g_target.Address() == "h:5" && g_target.mode == js::Mode::kRace);
+
     const js::LaunchSettings accepted = js::LaunchSettingsFor("h.example:31001,race");
     CHECK(accepted.accepted && accepted.server == "h.example:31001" && accepted.enable == "true");
     CHECK(!js::LaunchSettingsFor("").accepted && !js::LaunchSettingsFor(":1").accepted);

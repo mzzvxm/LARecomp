@@ -1,8 +1,12 @@
 // The rows online play adds to the SYSTEM LINK and XBOX LIVE menus (system_link_rows.h).
 #include "system_link_rows.h"
+#include "../online/online_switch_check.h"
+#include <atomic>
 #include <cstdio>
+#include <cstdint>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 namespace {
 int g_checks = 0, g_failed = 0;
@@ -20,7 +24,182 @@ struct Rows {
     void Append(uint32_t menu, uint32_t row) { (menu == 1 ? lan : live).push_back(row); }
 };
 }  // namespace
+namespace larecomp::relay_info {
+std::string configured_host = "127.0.0.1";
+uint16_t configured_port = 31000;
+online_version::Range range{1, 1, true};
+bool cached = true;
+int cached_queries = 0;
+void ConfiguredServer(std::string& host, uint16_t& port) {
+    host = configured_host;
+    port = configured_port;
+}
+online_version::Range CachedQueryRange(const std::string&, uint16_t, int) {
+    ++cached_queries;
+    return range;
+}
+bool LookupCachedRange(const std::string&, uint16_t, online_version::Range* out) {
+    if (!cached) return false;
+    if (out) *out = range;
+    return true;
+}
+}  // namespace larecomp::relay_info
+namespace larecomp {
+std::vector<std::string> toast_notices;
+void OnlineToastNotice(const char* message) {
+    toast_notices.push_back(message ? message : "");
+}
+}  // namespace larecomp
+// Run the pause menu entry points with a registered setting and two guest menus.
+namespace larecomp::cvar {
+using Callback = void (*)(std::string_view, std::string_view);
+std::string_view flag, info_key, read_key, callback_key;
+Callback callback = nullptr;
+std::vector<std::string> writes;
+bool GetFlagInfo(const char* key) {
+    info_key = key;
+    return true;
+}
+std::string_view GetFlagByName(const char* key) {
+    read_key = key;
+    return flag;
+}
+void RegisterChangeCallback(const char* key, Callback fn) {
+    callback_key = key;
+    callback = fn;
+}
+bool SetFlagByName(const char* key, std::string_view value) {
+    writes.push_back(std::string(key) + "=" + std::string(value));
+    flag = value;
+    return true;
+}
+}
+namespace {
+std::string_view toml, toml_key;
+std::vector<std::string> deferred;
+std::vector<bool> requests;
+Rows guest;
+constexpr auto kOnlineEnableCvar = "mcla_online_enable";
+constexpr auto kLanMenuName = "LAN", kLiveMenuName = "Online";
+constexpr uint32_t kFindStateByNameFn = 1;
+std::atomic<int> g_online_boot{-1};
+std::atomic<bool> g_lan_items_added{false};
+std::atomic<uint32_t> g_lan_state{}, g_lan_online{}, g_lan_browser{}, g_lan_friends{};
+std::atomic<uint32_t> g_live_state{}, g_live_browser{}, g_live_friends{};
+struct OnlineSwitchUiState {
+    std::mutex mutex;
+    larecomp::online_version::OnlineSwitchCheck check;
+    bool from_f4 = false;
+};
+OnlineSwitchUiState g_online_switch;
+std::atomic<bool> g_setting_online_cvar{false};
+std::atomic<bool> g_online_cvar_reset{false};
+struct StartedCheck {
+    std::string host;
+    uint16_t port;
+    bool from_f4;
+};
+std::vector<StartedCheck> started_checks;
+std::string refusal_message;
+bool refusal_from_f4 = false;
+bool refused_called = false;
+int ConfigPath() { return 0; }
+std::string_view TomlLineValue(int, const char* key) {
+    toml_key = key;
+    return toml;
+}
+void SetDeferred(const char* key, const char* value) {
+    deferred.push_back(std::string(key) + "=" + value);
+}
+bool SystemLinkOnlineSettingCvar() { return false; }
+void SystemLinkOnlineRequest(bool on) { requests.push_back(on); }
+void StartOnlineSwitchCheck(const std::string& host, uint16_t port, bool from_f4) {
+    started_checks.push_back({host, port, from_f4});
+}
+void OnlineSwitchRefused(const char* message, bool from_f4) {
+    refused_called = true;
+    refusal_message = message ? message : "";
+    refusal_from_f4 = from_f4;
+}
+uint32_t GetEnginePtr() { return 1; }
+uint32_t AllocGuestString(std::string_view key) { return key == "LAN" ? 1 : 2; }
+uint32_t CallGuestFn2(uint32_t, uint32_t, uint32_t name) { return name; }
+uint32_t CreateNewMenuState(const char* key) { return guest.New(key); }
+void EnsureStringTableText(const char* key, const char* text) { guest.Text(key, text); }
+void GuestAppendMenuItem(uint32_t parent, uint32_t child) { guest.Append(parent, child); }
+#define MC_INFO(...) ((void)0)
+#define MC_WARN(...) ((void)0)
+#include "online_menu.inc"
+#undef MC_WARN
+#undef MC_INFO
+}  // namespace
+
 int main() {
+    namespace cvar = larecomp::cvar;
+    cvar::flag = "true";
+    InitOnlineSettings();
+    Check(cvar::info_key == kOnlineEnableCvar && cvar::read_key == kOnlineEnableCvar && g_online_boot == 1,
+          "online flag boots online");
+    Check(deferred.empty(), "a command-line choice alone is not saved");
+    Check(cvar::callback_key == kOnlineEnableCvar && cvar::callback, "online callback registered");
+    if (cvar::callback) cvar::callback(kOnlineEnableCvar, "true");
+    Check(requests == std::vector<bool>{true}, "callback requests online play");
+    Check(deferred == std::vector<std::string>{"mcla_online_enable=true"}, "callback saves the online choice");
+
+    deferred.clear();
+    cvar::flag = "false";
+    toml = "true";
+    InitOnlineSettings();
+    Check(g_online_boot == 0, "offline boot still initializes online settings");
+    Check(toml_key == kOnlineEnableCvar && deferred == std::vector<std::string>{"mcla_online_enable=true"},
+          "offline boot preserves the online choice from larecomp.toml");
+    EnsureLanOnlineItems();
+    Check(guest.lan.size() == 3 && guest.live.size() == 2 && g_lan_online == guest.lan.front(),
+          "pause menu installs online rows even when starting offline");
+
+    // Boot with online on against a refusing range: the notice is held, the
+    // setting goes back to false, and the boot answer is offline.
+    deferred.clear();
+    requests.clear();
+    cvar::writes.clear();
+    larecomp::toast_notices.clear();
+    cvar::flag = "true";
+    toml = "";
+    larecomp::relay_info::range = {2, 3, true};
+    larecomp::relay_info::cached = true;
+    g_online_boot = -1;
+    InitOnlineSettings();
+    Check(g_online_boot == 0 && !larecomp::toast_notices.empty() &&
+              larecomp::toast_notices[0].find("too old") != std::string::npos &&
+              cvar::writes == std::vector<std::string>{"mcla_online_enable=false"} && deferred.empty(),
+          "boot refusal holds the version words and switches the setting off");
+
+    // F4 on a cold cache: the change callback starts the background check and
+    // makes no request itself; a cached refusing range shows the words.
+    larecomp::relay_info::range = {1, 1, true};
+    larecomp::relay_info::cached = false;
+    deferred.clear();
+    requests.clear();
+    started_checks.clear();
+    cvar::flag = "true";
+    InitOnlineSettings();
+    if (cvar::callback) cvar::callback(kOnlineEnableCvar, "true");
+    Check(started_checks.size() == 1 && started_checks[0].from_f4 &&
+              started_checks[0].host == "127.0.0.1" && started_checks[0].port == 31000 &&
+              requests.empty() && deferred.empty(),
+          "F4 cold-cache callback starts the check without a request");
+
+    larecomp::relay_info::range = {2, 3, true};
+    larecomp::relay_info::cached = true;
+    refused_called = false;
+    requests.clear();
+    deferred.clear();
+    InitOnlineSettings();
+    if (cvar::callback) cvar::callback(kOnlineEnableCvar, "true");
+    Check(refused_called && refusal_from_f4 && refusal_message.find("too old") != std::string::npos &&
+              requests.empty() && deferred.empty(),
+          "F4 cached refusal shows the version words and makes no request");
+
     Rows rows;
     const mcla_menu::OnlineMenuIds lan = mcla_menu::AddSystemLinkRows(
         1, [&](const char* k) { return rows.New(k); },
