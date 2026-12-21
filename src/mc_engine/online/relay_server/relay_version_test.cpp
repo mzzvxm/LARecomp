@@ -24,8 +24,8 @@ constexpr uint32_t kWireMagic = 0x3230434Du;
 constexpr uint32_t kWireVersion = 5;
 constexpr uint8_t kRangeQuery = 33;
 constexpr uint8_t kRangeAnswer = 34;
-constexpr uint32_t kVersionPropId = 0x4C415256u;
-constexpr uint32_t kMarkerPropId = 0x4C41524Du;
+constexpr uint32_t kVersionPropId = 0x1C415256u;
+constexpr uint32_t kMarkerPropId = 0x1C41524Du;
 constexpr uint16_t kGamePropsCap = 38;
 static bool IsReservedId(uint32_t id) { return id == kVersionPropId || id == kMarkerPropId; }
 #pragma pack(push, 1)
@@ -184,6 +184,18 @@ static bool PropsAreOnly(const SessionInfo& s, int game_props, const char* what)
          !IsReservedId(s.props[i].id);
   }
   if (!ok) std::fprintf(stderr, "  %s: prop_count=%u\n", what, unsigned(s.prop_count));
+  return ok;
+}
+
+// The relay copies the whole SessionInfo, so every one of the 40 slots must be
+// clean: no reserved id anywhere, and zeros after prop_count.
+static bool AllSlotsClean(const SessionInfo& s, int game_props, const char* what) {
+  bool ok = PropsAreOnly(s, game_props, what);
+  for (int i = 0; i < int(kMaxSessionProps); ++i) {
+    if (IsReservedId(s.props[i].id)) ok = false;
+    if (i >= game_props && (s.props[i].id != 0 || s.props[i].value != 0)) ok = false;
+  }
+  if (!ok) std::fprintf(stderr, "  %s: reserved id or nonzero tail outside prop_count\n", what);
   return ok;
 }
 
@@ -378,15 +390,15 @@ int main() {
   Raw host(port);
   SessionInfo host_ack{};
   Check(RegisterNew(host, 0x2001, 2, true, 2, true, &host_ack), "guard: in-range register accepted");
-  Check(PropsAreOnly(host_ack, 2, "ack"), "register ack strips reserved properties: red");
+  Check(AllSlotsClean(host_ack, 2, "ack"), "register ack strips reserved properties from all 40 slots: red");
 
   Raw requester(port);
   SessionInfo req_ack{};
   Check(RegisterNew(requester, 0x3001, 0, true, 2, false, &req_ack), "guard: in-range requester accepted");
   {
     SessionInfo listed{};
-    Check(QueryList(requester, 0x2001, &listed) && PropsAreOnly(listed, 2, "list"),
-          "host list strips reserved properties: red");
+    Check(QueryList(requester, 0x2001, &listed) && AllSlotsClean(listed, 2, "list"),
+          "host list strips reserved properties from all 40 slots: red");
     br::RoomsMsg rooms{};
     Check(QueryRooms(requester, 0x4444u, &rooms), "guard: rooms query answered");
     bool found = false;
@@ -408,7 +420,7 @@ int main() {
   SessionInfo full_ack{};
   Check(RegisterNew(full, 0x2002, kGamePropsCap, true, 2, true, &full_ack),
         "guard: 40-slot register accepted");
-  Check(PropsAreOnly(full_ack, kGamePropsCap, "full ack"),
+  Check(AllSlotsClean(full_ack, kGamePropsCap, "full ack"),
         "a full 40-property set leaves the 38 game props: red");
 
   // Invalid range reload keeps last good (2..3).
