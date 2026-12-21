@@ -59,6 +59,50 @@ inline bool IsLoopbackPeer(std::string_view peer) {
   return (address >> 24) == 127;
 }
 
+// The daily-limit key for an HTTP peer. A well-formed IPv4 address (with or
+// without a numeric port) is reduced to its address, and a bracketed IPv6
+// host with a numeric port after the closing bracket is reduced to that
+// bracketed host. Other non-IPv4 text (for example an unbracketed IPv6
+// literal or malformed peer) keeps the complete text and is never cut at a
+// colon.
+inline std::string PeerAddressKey(std::string_view peer) {
+  uint32_t address = 0;
+  if (ParseIpv4(peer, &address)) return std::string(peer);
+  const size_t colon = peer.rfind(':');
+  if (colon != std::string_view::npos && colon > 0 && colon + 1 < peer.size()) {
+    const std::string_view host = peer.substr(0, colon);
+    const std::string_view port = peer.substr(colon + 1);
+    bool numeric = port.size() <= 5;
+    uint32_t port_value = 0;
+    for (char c : port) {
+      if (c < '0' || c > '9') {
+        numeric = false;
+        break;
+      }
+      port_value = port_value * 10 + static_cast<uint32_t>(c - '0');
+    }
+    if (numeric && port_value <= 65535) {
+      if (ParseIpv4(host, &address)) return std::string(host);
+      if (host.size() >= 3 && host.front() == '[' && host.back() == ']' &&
+          host.substr(1, host.size() - 2).find(':') != std::string_view::npos)
+        return std::string(host);
+    }
+  }
+  return std::string(peer);
+}
+
+// Length-independent byte comparison for secrets.
+inline bool ConstantTimeEqual(std::string_view a, std::string_view b) {
+  const size_t n = a.size() > b.size() ? a.size() : b.size();
+  volatile size_t diff = a.size() ^ b.size();
+  for (size_t i = 0; i < n; ++i) {
+    const unsigned char ca = i < a.size() ? static_cast<unsigned char>(a[i]) : 0;
+    const unsigned char cb = i < b.size() ? static_cast<unsigned char>(b[i]) : 0;
+    diff = diff | static_cast<size_t>(ca ^ cb);
+  }
+  return diff == 0;
+}
+
 inline std::string JsonEscape(std::string_view text) {
   static const char* kHex = "0123456789abcdef";
   std::string out;

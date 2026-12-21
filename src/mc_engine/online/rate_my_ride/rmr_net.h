@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "rmr_protocol.h"
@@ -59,6 +60,7 @@ struct HttpRequest {
   std::string method;
   std::string path;
   std::string peer;  // "a.b.c.d:port"
+  std::vector<std::pair<std::string, std::string>> headers;  // name, trimmed value
   std::vector<uint8_t> body;
 };
 
