@@ -54,6 +54,8 @@ REX_EXTERN(__imp__rex_sub_826A33E0);
 REX_EXTERN(__imp__rex_sub_82699A58);
 REX_EXTERN(__imp__rex_sub_826A3280);
 REX_EXTERN(__imp__rex_sub_826A0DA8);
+REX_EXTERN(__imp__rex_sub_826A1110);
+REX_EXTERN(__imp__rex_sub_826A0B48);
 REX_EXTERN(__imp__rex_sub_826A3BE8);
 REX_EXTERN(__imp__rex_sub_826A4088);
 REX_EXTERN(__imp__rex_sub_826A43D0);
@@ -471,6 +473,7 @@ extern "C" REX_FUNC(rex_sub_826A3280) {
 
 extern "C" REX_FUNC(rex_sub_826A0DA8) {
     const uint32_t garage = ctx.r3.u32;
+    mcla::livery::ResetPickerSteps();
     const uint32_t config = GarageCarConfig(base);
     const Row* row = RowOfColor(ReadGuestU32(base, garage + kGarage_ColorId));
     if (!row || !config) {
@@ -495,6 +498,18 @@ extern "C" REX_FUNC(rex_sub_826A3BE8) {
     mcla::livery::ResetPickerSteps();
     __imp__rex_sub_826A3BE8(ctx, base);
     FollowPicker(base, garage);
+}
+
+// MatchVehicleColor (paint, sub_826A1110) and MatchPickerToVinylColor (vinyl, sub_826A0B48):
+// opening either picker starts with fresh saturation/brightness fractions.
+extern "C" REX_FUNC(rex_sub_826A1110) {
+    mcla::livery::ResetPickerSteps();
+    __imp__rex_sub_826A1110(ctx, base);
+}
+
+extern "C" REX_FUNC(rex_sub_826A0B48) {
+    mcla::livery::ResetPickerSteps();
+    __imp__rex_sub_826A0B48(ctx, base);
 }
 
 extern "C" REX_FUNC(rex_sub_826A4088) {
