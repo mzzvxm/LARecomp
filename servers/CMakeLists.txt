@@ -140,8 +140,19 @@ larecomp_servers_target(larecomp_online_server_compat_test
     "${LARECOMP_ONLINE_DIR}/tournament_awards.cpp"
     "${LARECOMP_MONOCYPHER}"
 )
+larecomp_servers_target(larecomp_online_version_test
+    "${LARECOMP_ONLINE_DIR}/online_version_test.cpp"
+)
+larecomp_servers_target(larecomp_online_preflight_test
+    "${LARECOMP_ONLINE_DIR}/online_preflight_test.cpp"
+    "${LARECOMP_ONLINE_DIR}/relay_info.cpp"
+)
 larecomp_servers_target(larecomp_relay_http_test
     "${LARECOMP_ONLINE_DIR}/relay_server/relay_http_test.cpp"
+    "${LARECOMP_MONOCYPHER}"
+)
+larecomp_servers_target(larecomp_relay_version_test
+    "${LARECOMP_ONLINE_DIR}/relay_server/relay_version_test.cpp"
     "${LARECOMP_MONOCYPHER}"
 )
 larecomp_servers_target(larecomp_relay_privacy_test
@@ -239,10 +250,13 @@ foreach(test_target
     larecomp_lb_store_limits_test
     larecomp_master_server_test
     larecomp_online_server_compat_test
+    larecomp_online_version_test
+    larecomp_online_preflight_test
     larecomp_online_tool_identity_test
     larecomp_relay_http_test
     larecomp_relay_privacy_test
     larecomp_relay_state_test
+    larecomp_relay_version_test
     larecomp_rmr_log_test
     larecomp_rmr_server_test
     larecomp_rmr_store_local_test

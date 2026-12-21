@@ -97,6 +97,7 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include "mc_engine/online/identity/identity_ui.h"
 #include "mc_engine/online/friends/friends_ui.h"
 #include "mc_engine/online/online_toast.h"
+#include "mc_engine/online/relay_info.h"
 #include "mc_engine/online/chat/chat.h"
 #include "mc_engine/online/friends/friends.h"
 #include "mc_engine/online/server_browser/browser_ui.h"
@@ -468,6 +469,14 @@ void LarecompApp::ApplyJoinServerLaunch(rex::SettingsRegistry& settings) {
   if (!value) return;
   const js::LaunchSettings plan = js::LaunchSettingsFor(*value);
   if (!plan.accepted) return;
+  const js::ParseResult parsed = js::Parse(*value);
+  if (!parsed.ok) return;
+  const larecomp::online_version::PreflightResult refusal = larecomp::online_version::Preflight(
+      [&] { return larecomp::relay_info::CachedQueryRange(parsed.target.host, parsed.target.port, 400); });
+  if (refusal) {
+    cli_notes_.push_back(refusal.message);
+    return;
+  }
   const std::string address = plan.server;
   // The same two settings typed on the command line lose to it: the join has to go where the argument says.
   if (const auto typed = cli::LastValueOf(cli_options_, "mcla_online_server"); typed && *typed != address) {

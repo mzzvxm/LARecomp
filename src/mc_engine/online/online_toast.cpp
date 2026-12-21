@@ -18,6 +18,8 @@
 
 #include "larecomp_log.h"
 #include "online_enabled.h"
+#include "online_preflight.h"
+#include "online_version.h"
 #include "online_toast_worker.h"
 #include "relay_info.h"
 #include "server_browser/browser_query.h"
@@ -41,6 +43,9 @@ int64_t NowMs() {
 }
 
 std::atomic<int64_t> g_poke_until_ms{0};
+std::mutex g_notice_mutex;
+std::string g_notice_text;
+std::atomic<int64_t> g_notice_until_ms{0};
 
 // Only ever later: a short poke never shortens a notice that is still showing.
 void PokeUntil(int64_t until_ms) {
@@ -84,6 +89,9 @@ void Worker(std::shared_ptr<Shared> shared) {
         uint16_t port = 0;
         relay_info::ConfiguredServer(host, port);
         relay_info::Info info = relay_info::Query(host, port, 1000);
+        const online_version::Range range = relay_info::CachedQueryRange(host, port, 400);
+        const online_version::PreflightResult refusal = online_version::PreflightForRange(range);
+        if (refusal) OnlineToastNotice(refusal.message);
 
         std::vector<uint8_t> icon;
         if (info.ok && info.icon_size && info.icon_crc != fetched_crc) {
@@ -109,6 +117,25 @@ class OnlineToastDialog final : public mcla::ui::PanelDialog {
 
  protected:
     void OnDraw(ImGuiIO& io) override {
+        std::string notice;
+        {
+            std::lock_guard<std::mutex> lk(g_notice_mutex);
+            if (NowMs() < g_notice_until_ms.load()) notice = g_notice_text;
+        }
+        if (!notice.empty()) {
+            const float pad = 16.0f;
+            ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - pad, pad), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+            ImGui::SetNextWindowSizeConstraints(ImVec2(380.0f, 0.0f), ImVec2(FLT_MAX, FLT_MAX));
+            const ImGuiWindowFlags flags =
+                ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove |
+                ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoInputs |
+                ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_AlwaysAutoResize;
+            if (mcla::ui::BeginPanel("##larecomp_online_toast", "SYSTEM LINK", mcla::ui::PanelIcon::kInfo, flags,
+                                     {}, 25.0f))
+                ImGui::TextWrapped("%s", notice.c_str());
+            mcla::ui::EndPanel();
+            return;
+        }
         const Link link = CurrentLink();
         const auto now = Clock::now();
         if (link != last_link_) {
@@ -220,5 +247,14 @@ void StartOnlineToast(rex::ui::IUISystem& ui) {
 }
 
 void OnlineToastPoke() { PokeUntil(NowMs() + kShowOnPoke.count()); }
+
+void OnlineToastNotice(const char* text) {
+    if (!text || !*text) return;
+    {
+        std::lock_guard<std::mutex> lk(g_notice_mutex);
+        g_notice_text = text;
+    }
+    g_notice_until_ms.store(NowMs() + 5000);
+}
 
 }  // namespace larecomp
