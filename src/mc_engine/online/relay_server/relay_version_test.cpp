@@ -265,6 +265,24 @@ static bool RegisterNew(Raw& c, uint64_t sid, int game_props, bool with_version,
   return WaitAck(c, ack);
 }
 
+// Registered peers also receive RTT probes every two seconds. A probe
+// waiting in the socket after a config reload can precede the list reply.
+static int ReceiveList(Raw& c, uint8_t* buf, int cap) {
+  const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+  for (;;) {
+    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(end - std::chrono::steady_clock::now());
+    if (left.count() <= 0) return -1;
+    const int n = WaitRecv(c.s, buf, cap, int(left.count()));
+    if (n != int(sizeof(PingMsg))) return n;
+    PingMsg ping{};
+    std::memcpy(&ping, buf, sizeof(ping));
+    if (ping.hdr.magic != kMagic || ping.hdr.version != kProtocolVersion ||
+        ping.hdr.type != static_cast<uint8_t>(MsgType::kPing)) return n;
+    ping.hdr.type = static_cast<uint8_t>(MsgType::kPong);
+    if (!c.Send(&ping, sizeof(ping))) return -1;
+  }
+}
+
 static bool QueryList(Raw& c, uint64_t want_sid, SessionInfo* out) {
   MsgHeader q{};
   q.magic = kMagic;
@@ -272,7 +290,7 @@ static bool QueryList(Raw& c, uint64_t want_sid, SessionInfo* out) {
   q.type = static_cast<uint8_t>(MsgType::kQuery);
   if (!c.Send(&q, sizeof(q))) return false;
   uint8_t buf[1400] = {};
-  const int n = WaitRecv(c.s, buf, sizeof(buf), 1000);
+  const int n = ReceiveList(c, buf, sizeof(buf));
   if (n < int(sizeof(ListMsg))) return false;
   ListMsg lm{};
   std::memcpy(&lm, buf, sizeof(lm));
