@@ -127,6 +127,9 @@ hex in a canonical `key <hex> until=...` ban line. An `owner <16-hex>` ban
 hides that owner's rides everywhere a ride ban does. Pins created before the
 key-hex column existed have no stored key hex until `clear-pin` and a new
 owner write.
+Ban files reload while the server runs; once a non-empty ban list has loaded,
+deleting its file is treated as a failed reload and keeps every ban. Clear
+bans with an explicit empty file or a rename-over, not by deleting the file.
 Leaderboard writes are rate-limited in their own `leaderboard_write` class
 (default 5/s with a burst of 256 per address, separate from Rate My Ride's
 write class); `--rate-<class>-per-sec 0` disables that class's limiter.
