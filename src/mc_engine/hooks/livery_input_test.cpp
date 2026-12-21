@@ -15,6 +15,7 @@ using mcla::livery::AnalogFrameScale;
 using mcla::livery::HalfFloatTruncate;
 using mcla::livery::HalfFloatValue;
 using mcla::livery::LayerResidual;
+using mcla::livery::PickerClock;
 using mcla::livery::StepAccumulator;
 
 namespace {
@@ -163,6 +164,45 @@ int main() {
     acc.Reset();
     Check(acc.Steps(1.0f / 120.0f, +1) == 0 && acc.Steps(1.0f / 120.0f, -1) == 0,
           "tiny opposite steps do not cancel into a movement");
+
+    // Picker fractions belong to one picker session and one continuous control: reopening the
+    // picker, changing layer, or switching between saturation and brightness starts fresh, while
+    // diagonal input (both channels in the same UI update) keeps both fractions.
+    {
+        PickerClock picker;
+        uint32_t frame = 0;
+        auto begin = [&] { picker.BeginFrame(++frame); };
+        auto step = [&](bool saturation, int dir) {
+            return picker.Steps(saturation, 1.0f / 120.0f, dir);
+        };
+        picker.ResetAll();
+        for (int i = 0; i < 3; ++i) { begin(); Check(step(true, +1) == 0, "three quarter steps do not emit yet"); }
+        picker.ResetAll();  // picker entry for the next layer
+        for (int i = 0; i < 3; ++i) { begin(); Check(step(true, +1) == 0, "picker entry drops the previous layer's fraction"); }
+        begin();
+        Check(step(true, +1) == 1, "fresh fraction fourth update emits one step");
+
+        picker.ResetAll();
+        frame = 0;
+        for (int i = 0; i < 3; ++i) { begin(); Check(step(true, +1) == 0, "saturation quarter steps before a control switch"); }
+        begin();
+        Check(step(false, +1) == 0, "switching to brightness starts with no old fraction");
+        for (int i = 0; i < 2; ++i) { begin(); Check(step(false, +1) == 0, "brightness partial update"); }
+        begin();
+        Check(step(false, +1) == 1, "brightness fourth update emits its own step");
+        begin();
+        Check(step(true, +1) == 0, "old saturation fraction does not survive the switch");
+
+        picker.ResetAll();
+        frame = 0;
+        for (int i = 0; i < 3; ++i) {
+            begin();
+            Check(step(true, +1) == 0 && step(false, +1) == 0, "diagonal quarter steps accumulate on both channels");
+        }
+        begin();
+        Check(step(true, +1) == 1 && step(false, +1) == 1,
+              "diagonal fourth update keeps both channels' fractions");
+    }
 
     // Layer attributes are stored as truncated half-floats. The residual before that store must
     // give the same movement per second at every rate, at half and quarter stick deflection,

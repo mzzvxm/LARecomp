@@ -77,26 +77,20 @@ LayerStoreState& LayerStore(uint32_t address) {
     return state;
 }
 
-struct PickerState {
-    mcla::livery::StepAccumulator accumulator;
-    uint32_t garage = 0;
-    uint32_t slot = 0;
-};
-
-PickerState g_saturation;
-PickerState g_brightness;
-
-PickerState& Picker(bool saturation) { return saturation ? g_saturation : g_brightness; }
+mcla::livery::PickerClock g_picker;
+uint32_t g_picker_garage = 0;
+uint32_t g_picker_slot = 0;
+uint32_t g_ui_frame = 0;
 
 bool IsContinuousCaller(bool saturation, uint32_t caller) {
     if (saturation) return caller == kPickerSaturationCaller;
     return caller == kPickerBrightnessCallerA || caller == kPickerBrightnessCallerB;
 }
 
-void ResetPicker(PickerState& state) {
-    state.accumulator.Reset();
-    state.garage = 0;
-    state.slot = 0;
+void ResetPickerAll() {
+    g_picker.ResetAll();
+    g_picker_garage = 0;
+    g_picker_slot = 0;
 }
 
 float GuestFrameScale() {
@@ -141,29 +135,32 @@ void MCLALiveryLayerRotate(PPCRegister& f31) { ScaleLayerDelta(f31); }
 namespace mcla::livery {
 
 void ResetPickerSteps() {
-    ResetPicker(g_saturation);
-    ResetPicker(g_brightness);
+    ResetPickerAll();
+}
+
+void BeginUiFrame() {
+    if (++g_ui_frame == 0) ++g_ui_frame;
+    g_picker.BeginFrame(g_ui_frame);
 }
 
 int ScalePickerStep(bool saturation, uint32_t caller, uint32_t garage, uint32_t slot, int delta,
                     bool* continuous) {
-    PickerState& state = Picker(saturation);
     if (!IsContinuousCaller(saturation, caller)) {
-        ResetPicker(state);
+        ResetPickerAll();
         if (continuous) *continuous = false;
         return delta;
     }
     if (continuous) *continuous = true;
     if (delta == 0) return 0;
-    if (state.garage != garage || state.slot != slot) {
-        state.garage = garage;
-        state.slot = slot;
-        state.accumulator.Reset();
+    if (g_picker_garage != garage || g_picker_slot != slot) {
+        ResetPickerAll();
+        g_picker_garage = garage;
+        g_picker_slot = slot;
     }
     auto* base = larecomp::guest::Membase();
     if (!base) return delta;
     const float dt = ReadGuestF32(base, kGuestFrameDelta);
-    return state.accumulator.Steps(dt, delta > 0 ? 1 : -1);
+    return g_picker.Steps(saturation, dt, delta > 0 ? 1 : -1);
 }
 
 }  // namespace mcla::livery
@@ -175,6 +172,7 @@ void MCLALiveryLayerRotate(PPCRegister& f31) {}
 
 namespace mcla::livery {
 void ResetPickerSteps() {}
+void BeginUiFrame() {}
 int ScalePickerStep(bool, uint32_t, uint32_t, uint32_t, int delta, bool*) { return delta; }
 }  // namespace mcla::livery
 
