@@ -20,6 +20,11 @@
 
 using mcla::livery::LayerStepDelta;
 using mcla::livery::PickerClock;
+using mcla::livery::ApplyLayerTicks;
+using mcla::livery::LayerClocks;
+using mcla::livery::ResetLayerClocks;
+using mcla::livery::RouteLayerRotate;
+using mcla::livery::RouteLayerStep;
 using mcla::livery::TickClock;
 
 namespace {
@@ -68,18 +73,26 @@ uint16_t ConsoleRun(float field, float step, int ticks) {
     return bits;
 }
 
-// TickClock path: apply the unscaled step once per whole 1/30 s tick, through the game store.
-uint16_t ClockRun(double fps, float field, float step, int ticks) {
-    TickClock clock;
+// Production routing path: apply the unscaled step once per whole 1/30 s tick, through the game
+// store, for a given surface group and editing attribute (1 position, 2 scale, 3 rotation, 6 skew).
+uint16_t ClockRun(double fps, float field, float step, double seconds, uint32_t surface,
+                  uint32_t attribute, int* ticks_out = nullptr) {
+    LayerClocks().Reset();
     uint16_t bits = GameStore(field);
     const float dt = static_cast<float>(1.0 / fps);
-    int done = 0;
-    for (int frames = 0; done < ticks && frames < 100000; ++frames) {
-        const float applied = LayerStepDelta(step, dt, clock);
-        if (applied == 0.0f) continue;
-        bits = GameStore(GameHalfValue(bits) + applied);
-        ++done;
+    const int frames = static_cast<int>(std::lround(fps * seconds));
+    int total_ticks = 0;
+    for (int frame = 1; frame <= frames; ++frame) {
+        int ticks = 0;
+        if (attribute == 3) {
+            ticks = RouteLayerRotate(0x5000u + 14u, dt);
+        } else if (!RouteLayerStep(0x5000u, 0, 0, surface, attribute, dt, &ticks)) {
+            return 0;
+        }
+        total_ticks += ticks;
+        if (ticks > 0) bits = GameStore(GameHalfValue(bits) + ApplyLayerTicks(step, ticks));
     }
+    if (ticks_out) *ticks_out = total_ticks;
     return bits;
 }
 
@@ -122,16 +135,105 @@ int main() {
         Check(long_step == 0.03f, "long frame clamps to three console steps", long_step, 0.03);
     }
 
+    // Production routing: every surface group (Top 0, Left 1, Right 2, Front 3, Rear 4) times every
+    // editing attribute (position 1, scale 2, rotation 3, skew 6). The tick count is checked at
+    // every frame boundary against the elapsed time, and each attribute has its own clock key.
+    {
+        const uint32_t groups[] = {0, 1, 2, 3, 4};
+        const uint32_t attributes[] = {1, 2, 3, 6};
+        const double rates[] = {30.0, 60.0, 120.0, 144.0, 240.0};
+        int route_failures = 0;
+        int boundary_mismatches = 0;
+        int cases = 0;
+        for (uint32_t group : groups) {
+            for (uint32_t attribute : attributes) {
+                for (double fps : rates) {
+                    LayerClocks().Reset();
+                    const int frames = static_cast<int>(std::lround(fps));
+                    const float dt = static_cast<float>(1.0 / fps);
+                    int cumulative = 0;
+                    for (int frame = 1; frame <= frames; ++frame) {
+                        int ticks = 0;
+                        bool ok = true;
+                        if (attribute == 3) {
+                            ticks = RouteLayerRotate(0x7000u + 14u, dt);
+                        } else {
+                            ok = RouteLayerStep(0x7000u, 0, 0, group, attribute, dt, &ticks);
+                        }
+                        if (!ok) ++route_failures;
+                        cumulative += ticks;
+                        if (cumulative != static_cast<int>(frame * 30.0 / fps + 1e-6))
+                            ++boundary_mismatches;
+                    }
+                    if (cumulative != 30) ++boundary_mismatches;
+                    ++cases;
+                }
+            }
+        }
+        Check(route_failures == 0, "every group and attribute routes into the layer clock",
+              route_failures, 0.0);
+        Check(boundary_mismatches == 0,
+              "tick count matches elapsed time at every frame boundary for every group/attribute",
+              boundary_mismatches, 0.0);
+        Check(cases == 100, "routing matrix covers five groups, four attributes and five rates",
+              cases, 100.0);
+
+        int invalid_failures = 0;
+        for (uint32_t group : groups) {
+            for (uint32_t attribute : attributes) {
+                LayerClocks().Reset();
+                int ticks = 99;
+                bool ok = true;
+                if (attribute == 3) {
+                    ticks = RouteLayerRotate(0x7000u + 14u, 0.0f);
+                    if (ticks != 0 || RouteLayerRotate(0x7000u + 14u, std::nanf("")) != 0)
+                        ++invalid_failures;
+                } else {
+                    ok = RouteLayerStep(0x7000u, 0, 0, group, attribute, 0.0f, &ticks);
+                    if (!ok || ticks != 0 || ApplyLayerTicks(0.01f, ticks) != 0.0f)
+                        ++invalid_failures;
+                    int nan_ticks = 99;
+                    ok = RouteLayerStep(0x7000u, 0, 0, group, attribute, std::nanf(""), &nan_ticks);
+                    if (!ok || nan_ticks != 0) ++invalid_failures;
+                }
+            }
+        }
+        Check(invalid_failures == 0, "invalid frame time gives zero ticks for every group/attribute",
+              invalid_failures, 0.0);
+
+        LayerClocks().Reset();
+        int ticks = 0;
+        RouteLayerStep(0x9000u, 0, 0, 1, 1, 0.5f / 30.0f, &ticks);
+        Check(ticks == 0, "position partial time starts at zero");
+        RouteLayerStep(0x9000u, 0, 0, 1, 6, 0.5f / 30.0f, &ticks);
+        Check(ticks == 0, "position time does not enter the skew clock on the same surface",
+              ticks, 0.0);
+        RouteLayerStep(0x9000u, 0, 0, 1, 6, 0.5f / 30.0f, &ticks);
+        Check(ticks == 1, "skew clock reaches a tick from its own time", ticks, 1.0);
+
+        LayerClocks().Reset();
+        RouteLayerStep(0xA000u, 0, 0, 0, 1, 0.5f / 30.0f, &ticks);
+        Check(ticks == 0, "partial time before a layer session reset");
+        ResetLayerClocks();
+        RouteLayerStep(0xA000u, 0, 0, 0, 1, 0.5f / 30.0f, &ticks);
+        Check(ticks == 0, "layer-session reset clears the sub-tick time", ticks, 0.0);
+        RouteLayerStep(0xA000u, 0, 0, 0, 1, 0.5f / 30.0f, &ticks);
+        Check(ticks == 1, "fresh session reaches a tick from its own time", ticks, 1.0);
+    }
+
     // Console reference matrix: 30, 60, 120, 144 and 240 FPS, quarter/full deflection, all four
-    // layer attributes, fields near 0, 0.25, 1 and large, both start signs and directions.
+    // layer attributes, every surface group, fields near 0, 0.25, 1 and large, both signs/directions.
     {
         const float quarter_f13 = 0.25f / 600.0f;
         const float fields[] = {0.0f, 0.001f, 0.25f, 1.0f, 64.0f};
         const float rates[] = {30.0, 60.0, 120.0, 144.0, 240.0};
+        const uint32_t groups[] = {0, 1, 2, 3, 4};
+        const uint32_t attribute_ids[] = {1, 2, 6, 3};
         int mismatches = 0;
         int old_mismatches = 0;
         int cases = 0;
         for (int attribute = 0; attribute < 4; ++attribute) {
+            const uint32_t attr = attribute_ids[attribute];
             for (int kind = 0; kind < 2; ++kind) {
                 const float delta = attribute == 3
                                         ? (kind == 0 ? 1.0f : 0.25f)
@@ -143,9 +245,17 @@ int main() {
                             const float step = delta * dir;
                             const uint16_t base = ConsoleRun(start, step, 60);
                             for (double fps : rates) {
-                                ++cases;
-                                if (ClockRun(fps, start, step, 60) != base) ++mismatches;
-                                if (fps > 30.5 && ScaledRun(fps, start, step, 2.0) != base) ++old_mismatches;
+                                for (uint32_t group : groups) {
+                                    ++cases;
+                                    int ticks_done = 0;
+                                    const uint16_t got =
+                                        ClockRun(fps, start, step, 2.0, group, attr, &ticks_done);
+                                    if (got != base || ticks_done != 60) ++mismatches;
+                                    if (fps > 30.5 &&
+                                        ScaledRun(fps, start, step, 2.0) != base) {
+                                        ++old_mismatches;
+                                    }
+                                }
                             }
                         }
                     }
@@ -156,41 +266,73 @@ int main() {
               mismatches, 0.0);
         Check(old_mismatches > 20, "scaling the step before the store fails against the console",
               old_mismatches, 0.0);
-        Check(cases >= 800, "console matrix covers attributes, deflections, fields and rates", cases, 0.0);
+        Check(cases >= 4000, "console matrix covers attributes, groups, fields, rates and signs",
+              cases, 0.0);
     }
 
-    // Below 30 FPS: whole ticks are applied as step*ticks in one store. Measure the difference from
-    // the console's repeated truncating stores (half-ULP steps in the stored half bits).
+    // Below 30 FPS: whole ticks are applied as step*ticks in one store. Compare with the console's
+    // repeated truncating stores over 15..29 FPS and 1..30 s, and check the provable bound: each
+    // skipped intermediate store can shift the stored half by less than one half ULP at the largest
+    // magnitude reached, so |ours - console| <= (skipped_stores + 1) * half_ulp(max_magnitude).
     {
         const float deltas[] = {0.01f, 0.25f / 600.0f};
-        const float fields[] = {0.0f, 0.001f, 0.25f, 1.0f, 64.0f};
-        int max_diff = 0;
-        for (float delta : deltas) {
-            for (float field : fields) {
-                for (float dir : {1.0f, -1.0f}) {
-                    const float step = delta * dir;
-                    for (double fps : {15.0, 10.0}) {
-                        TickClock clock;
-                        uint16_t bits = GameStore(field);
-                        uint16_t console = bits;
-                        const float dt = static_cast<float>(1.0 / fps);
-                        const int ticks_per_frame = static_cast<int>(std::lround(30.0 / fps));
-                        for (int frame = 0; frame < 30 / ticks_per_frame; ++frame) {
-                            const float applied = LayerStepDelta(step, dt, clock);
-                            bits = GameStore(GameHalfValue(bits) + applied);
-                            for (int i = 0; i < ticks_per_frame; ++i)
-                                console = GameStore(GameHalfValue(console) + step);
-                            const int mag_diff = std::abs(int(bits & 0x7FFFu) - int(console & 0x7FFFu));
-                            max_diff = std::max(max_diff, (bits & 0x8000u) == (console & 0x8000u)
-                                                             ? mag_diff : mag_diff + 1);
+        const float fields[] = {0.0f, 0.25f, 1.0f, 64.0f};
+        const double rates[] = {15.0, 20.0, 24.0, 29.0};
+        const double durations[] = {1.0, 5.0, 15.0, 30.0};
+        double max_half_ulp = 0.0;
+        int max_skipped = 0;
+        int bound_failures = 0;
+        int below_cases = 0;
+        for (double fps : rates) {
+            for (double seconds : durations) {
+                for (float delta : deltas) {
+                    for (float field : fields) {
+                        for (float dir : {1.0f, -1.0f}) {
+                            const float step = delta * dir;
+                            LayerClocks().Reset();
+                            uint16_t bits = GameStore(field);
+                            uint16_t console = bits;
+                            const float dt = static_cast<float>(1.0 / fps);
+                            const int frames = static_cast<int>(std::lround(fps * seconds));
+                            int total_ticks = 0;
+                            int our_stores = 0;
+                            float max_abs = std::fabs(GameHalfValue(bits));
+                            for (int frame = 0; frame < frames; ++frame) {
+                                int ticks = 0;
+                                RouteLayerStep(0x5000u, 0, 0, 0, 1, dt, &ticks);
+                                total_ticks += ticks;
+                                if (ticks > 0) {
+                                    bits = GameStore(GameHalfValue(bits) +
+                                                     ApplyLayerTicks(step, ticks));
+                                    ++our_stores;
+                                }
+                                for (int i = 0; i < ticks; ++i)
+                                    console = GameStore(GameHalfValue(console) + step);
+                                max_abs = std::max(max_abs, std::fabs(GameHalfValue(bits)));
+                                max_abs = std::max(max_abs, std::fabs(GameHalfValue(console)));
+                            }
+                            const int skipped = total_ticks - our_stores;
+                            const float max_ulp =
+                                max_abs < 6.103515625e-5f
+                                    ? std::ldexp(1.0f, -24)
+                                    : std::ldexp(1.0f, static_cast<int>(std::floor(std::log2(max_abs))) - 10);
+                            const float error = std::fabs(GameHalfValue(bits) - GameHalfValue(console));
+                            if (error > static_cast<float>(skipped + 1) * max_ulp + 1e-6f)
+                                ++bound_failures;
+                            max_half_ulp = std::max(max_half_ulp, double(error / max_ulp));
+                            max_skipped = std::max(max_skipped, skipped);
+                            ++below_cases;
                         }
                     }
                 }
             }
         }
-        Check(max_diff <= 30, "below 30 FPS stays within 30 half ULP of repeated console truncation",
-              max_diff, 30.0);
-        std::printf("below-30 max half-ULP difference: %d\n", max_diff);
+        Check(bound_failures == 0,
+              "below 30 FPS error stays within the skipped-store half-ULP bound over rates/durations",
+              bound_failures, 0.0);
+        Check(below_cases >= 200, "below-30 matrix covers 15..29 FPS and 1..30 s", below_cases, 200.0);
+        std::printf("below-30 max difference: %.2f half-ULP at magnitude (max skipped %d stores, %d cases)\n",
+                    max_half_ulp, max_skipped, below_cases);
     }
 
     // Picker tick clock: 30 steps/s at every rate, diagonal input, control switch and picker entry.

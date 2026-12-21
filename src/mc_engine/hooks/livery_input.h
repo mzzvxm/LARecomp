@@ -35,6 +35,7 @@
 //
 // Standard library only; livery_input_test.cpp checks the rule without the game.
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 
@@ -73,6 +74,84 @@ inline float LayerStepDelta(float delta, float dt_s, TickClock& clock) {
     const int ticks = clock.Ticks(dt_s);
     if (ticks <= 0) return 0.0f;
     return ticks == 1 ? delta : delta * static_cast<float>(ticks);
+}
+
+struct LayerFieldState {
+    uint32_t layer = 0;
+    uint32_t attr = 0;
+    uint32_t axis = 0;
+    uint32_t group = 0;
+    uint32_t stamp = 0;
+    TickClock clock;
+};
+
+// Per-layer-field clock bank. The key includes the editing attribute (1 position, 2 scale, 3
+// rotation, 6 skew) so tabs never share a clock; the surface/group id is not part of the clock key.
+class LayerClockBank {
+public:
+    int Ticks(uint32_t layer, uint32_t attr, uint32_t axis, uint32_t group, float dt_s) {
+        if (++stamp_ == 0) ++stamp_;
+        LayerFieldState* free_slot = nullptr;
+        LayerFieldState* oldest = &fields_[0];
+        for (LayerFieldState& state : fields_) {
+            if (state.layer == 0) {
+                if (!free_slot) free_slot = &state;
+                continue;
+            }
+            if (state.layer == layer && state.attr == attr && state.axis == axis &&
+                state.group == group) {
+                state.stamp = stamp_;
+                return state.clock.Ticks(dt_s);
+            }
+            if (state.stamp < oldest->stamp) oldest = &state;
+        }
+        LayerFieldState& state = free_slot ? *free_slot : *oldest;
+        state = LayerFieldState{};
+        state.layer = layer;
+        state.attr = attr;
+        state.axis = axis;
+        state.group = group;
+        state.stamp = stamp_;
+        return state.clock.Ticks(dt_s);
+    }
+
+    void Reset() {
+        fields_ = {};
+        stamp_ = 0;
+    }
+
+private:
+    std::array<LayerFieldState, 32> fields_{};
+    uint32_t stamp_ = 0;
+};
+
+inline LayerClockBank& LayerClocks() {
+    static LayerClockBank bank;
+    return bank;
+}
+
+inline void ResetLayerClocks() {
+    LayerClocks().Reset();
+}
+
+inline float ApplyLayerTicks(float delta, int ticks) {
+    if (ticks <= 0) return 0.0f;
+    return ticks == 1 ? delta : delta * static_cast<float>(ticks);
+}
+
+// Production layer-step routing. `attribute` is the editing attribute at garage+57708 (read from
+// the generated attribute fetch); `surface` is the vinyl group id at garage+57696. Only the
+// attribute selects and keys the clock; the surface id must not stand in for it.
+inline bool RouteLayerStep(uint32_t layer, uint32_t axis, uint32_t group_flag, uint32_t surface,
+                           uint32_t attribute, float dt_s, int* ticks) {
+    (void)surface;
+    if (attribute != 1 && attribute != 2 && attribute != 6) return false;
+    *ticks = LayerClocks().Ticks(layer, attribute, axis, group_flag, dt_s);
+    return true;
+}
+
+inline int RouteLayerRotate(uint32_t field_address, float dt_s) {
+    return LayerClocks().Ticks(field_address, 3, 0, 0, dt_s);
 }
 
 // Saturation and brightness share one time clock per channel. ResetAll clears both on picker entry,
@@ -127,7 +206,6 @@ struct PickerClock {
 };
 
 // Game-side entry points (livery_input.cpp); the host test only checks the rules above.
-void ResetLayerClocks();
 void ResetPickerSteps();
 void BeginUiFrame();
 int ScalePickerStep(bool saturation, uint32_t caller, uint32_t garage, uint32_t slot, int delta,
