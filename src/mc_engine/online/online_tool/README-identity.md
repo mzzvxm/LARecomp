@@ -123,7 +123,7 @@ Errors: `"error": {"code": ..., "message": ...}` (plus the fields named below). 
 * Start it with `ProcessStartInfo.ArgumentList`, `RedirectStandardInput = true` and `StandardInputEncoding = new UTF8Encoding(false)`; write the one line, close stdin, read stdout to the end. A call that does not talk to a server is instant; one that does takes under 10 seconds unless a server hangs (give the process 30 seconds).
 * The account page's secret handling: keep a password or a recovery code in memory only for the dialog, never in a log or in the diagnostics text (the identity documents hold no secret, but `recovery show` and `recovery_code_not_saved` carry a code).
 * The closed-game rule is checked by the tool again, but the launcher should disable the writing buttons while the game runs ("nothing changes while the game runs"), as on the Mods page.
-* On Linux the key is a plain file with mode 0600 and the game's marker is a lock file; online play itself is Windows only today, but the commands run.
+* On Linux and macOS the key is a plain file with mode 0600 and the game's marker is a lock file.
 * `--clock-offset-sec N` shifts the time a request to the nick server carries. It exists for the checks of the nick server's clock window; a launcher never passes it.
 
 ## The checks
