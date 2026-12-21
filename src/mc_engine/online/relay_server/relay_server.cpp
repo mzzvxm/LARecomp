@@ -2765,8 +2765,20 @@ int main(int argc, char** argv) {
   // key = LinkKey(vip a, vip b), value = last packet (ms). Rooms are built from these.
   std::unordered_map<uint64_t, int64_t> links;
   // Host <-> finder pairs that may reach each other with in-game broadcasts
-  // after a LAN search answer: key = LinkKey, value = expiry (ms).
-  std::unordered_map<uint64_t, int64_t> lan_reach;
+  // after a LAN search answer: sender vip -> neighbour vip -> expiry (ms).
+  std::unordered_map<uint32_t, std::unordered_map<uint32_t, int64_t>> lan_reach;
+  // Room members, indexed by room id so an in-room broadcast walks only its
+  // sender's room. recompute_rooms() rebuilds it (the source of truth for a
+  // split); insert/remove/merge keep it current between recomputes.
+  std::unordered_map<uint32_t, std::vector<Peer*>> room_members;
+  auto add_room_member = [&](Peer* p) { room_members[p->room].push_back(p); };
+  auto remove_room_member = [&](Peer* p) {
+    auto it = room_members.find(p->room);
+    if (it == room_members.end()) return;
+    auto& members = it->second;
+    members.erase(std::remove(members.begin(), members.end(), p), members.end());
+    if (members.empty()) room_members.erase(it);
+  };
   std::unordered_set<uint64_t> seen_flows;             // FLOW-DIAG: unique (src,dst,port) logged once
   int64_t last_sweep = NowMs();
   uint64_t rx_packets = 0, relayed = 0, send_fails = 0;
@@ -2827,9 +2839,9 @@ int main(int argc, char** argv) {
   // Directed game-data traffic: key = (src vip << 32) | dst vip, value = last
   // packet (ms). A pair is linked only when both directions are live.
   std::unordered_map<uint64_t, int64_t> dir_seen;
-  // One-way broadcast reach: key = (sender vip << 32) | receiver vip, value =
-  // expiry (ms). Given to a peer toward someone who unicasts it unanswered.
-  std::unordered_map<uint64_t, int64_t> bcast_reach;
+  // One-way broadcast reach: broadcaster vip -> receiver vip -> expiry (ms).
+  // Given to a peer toward someone who unicasts it unanswered.
+  std::unordered_map<uint32_t, std::unordered_map<uint32_t, int64_t>> bcast_reach;
   int64_t last_pending_cap_log = 0, last_peer_cap_log = 0, last_incumbent_log = 0,
           last_move_refused_log = 0, last_ip_cap_log = 0;
   const size_t http_per_ip = g_http_per_ip;
@@ -2913,9 +2925,10 @@ int main(int argc, char** argv) {
   auto remove_peer = [&](uint64_t sid, const char* why) {
     auto it = peers.find(sid);
     if (it == peers.end()) return;
-    const Peer& p = it->second;
+    Peer& p = it->second;
     LogInfo("peer %s gt=\"%s\" %s\n", VipStr(p.virtual_ip).c_str(),
             Safe(p.info.gamertag).c_str(), why);
+    remove_room_member(&p);
     auto a = addr_to_sid.find(KeyOf(p.addr));
     if (a != addr_to_sid.end() && a->second == sid) addr_to_sid.erase(a);
     auto v = vip_to_sid.find(p.virtual_ip);
@@ -3068,7 +3081,7 @@ int main(int argc, char** argv) {
     p.room = p.virtual_ip;
     auto inserted = peers.emplace(sid, p);
     if (!inserted.second) return &inserted.first->second;
-    bool vip_added = false, addr_added = false, ip_added = false;
+    bool vip_added = false, addr_added = false, ip_added = false, room_added = false;
     try {
 #ifdef LARECOMP_RELAY_TESTING
       if (g_test_peer_hook) g_test_peer_hook();
@@ -3079,7 +3092,10 @@ int main(int argc, char** argv) {
       addr_added = true;
       ++peers_by_ip[src.sin_addr.s_addr];
       ip_added = true;
+      add_room_member(&inserted.first->second);
+      room_added = true;
     } catch (...) {
+      if (room_added) remove_room_member(&inserted.first->second);
       if (ip_added) {
         auto ipc = peers_by_ip.find(src.sin_addr.s_addr);
         if (ipc != peers_by_ip.end() && --ipc->second <= 0) peers_by_ip.erase(ipc);
@@ -3257,14 +3273,30 @@ int main(int argc, char** argv) {
       ++it;
     }
     for (auto& kv : peers) kv.second.room = root(kv.second.virtual_ip);
+    room_members.clear();
+    for (auto& kv : peers) room_members[kv.second.room].push_back(&kv.second);
     for (auto it = lan_reach.begin(); it != lan_reach.end();) {
-      if (now >= it->second)
+      auto& neighbors = it->second;
+      for (auto n = neighbors.begin(); n != neighbors.end();) {
+        if (now >= n->second)
+          n = neighbors.erase(n);
+        else
+          ++n;
+      }
+      if (neighbors.empty())
         it = lan_reach.erase(it);
       else
         ++it;
     }
     for (auto it = bcast_reach.begin(); it != bcast_reach.end();) {
-      if (now >= it->second)
+      auto& receivers = it->second;
+      for (auto r = receivers.begin(); r != receivers.end();) {
+        if (now >= r->second)
+          r = receivers.erase(r);
+        else
+          ++r;
+      }
+      if (receivers.empty())
         it = bcast_reach.erase(it);
       else
         ++it;
@@ -3286,6 +3318,12 @@ int main(int argc, char** argv) {
     if (a == b) return;
     const uint32_t keep = a < b ? a : b;
     const uint32_t gone = a < b ? b : a;
+    auto& keep_members = room_members[keep];
+    auto gone_it = room_members.find(gone);
+    if (gone_it != room_members.end()) {
+      keep_members.insert(keep_members.end(), gone_it->second.begin(), gone_it->second.end());
+      room_members.erase(gone_it);
+    }
     for (auto& kv : peers)
       if (kv.second.room == gone) kv.second.room = keep;
   };
@@ -4063,22 +4101,54 @@ int main(int argc, char** argv) {
                 over = kClassDiscovery;
               if (over < 0) {
                 broadcast_targets.clear();
-                const bool global = discovery;
                 const uint32_t room = sender.room;
-                for (auto& [sid, pr] : peers) {
+                if (discovery) {
+                  // LAN searches still go to every other peer for now.
+                  for (auto& [sid, pr] : peers) {
 #ifdef LARECOMP_RELAY_TESTING
-                  g_test_bcast_scans.fetch_add(1, std::memory_order_relaxed);
+                    g_test_bcast_scans.fetch_add(1, std::memory_order_relaxed);
 #endif
-                  if (sid == sender.sid) continue;
-                  if (!global && pr.room != room) {
-                    auto r = lan_reach.find(LinkKey(sender.virtual_ip, pr.virtual_ip));
-                    if (r == lan_reach.end() || now >= r->second) {
-                      auto b = bcast_reach.find((static_cast<uint64_t>(sender.virtual_ip) << 32) |
-                                                pr.virtual_ip);
-                      if (b == bcast_reach.end() || now >= b->second) continue;
+                    if (sid == sender.sid) continue;
+                    broadcast_targets.push_back(&pr);
+                  }
+                } else {
+                  // In-game broadcasts walk the sender's room only, plus any
+                  // explicit join-handshake reach pairs outside it.
+                  auto members = room_members.find(room);
+                  if (members != room_members.end()) {
+                    for (Peer* pr : members->second) {
+#ifdef LARECOMP_RELAY_TESTING
+                      g_test_bcast_scans.fetch_add(1, std::memory_order_relaxed);
+#endif
+                      if (pr == &sender) continue;
+                      broadcast_targets.push_back(pr);
                     }
                   }
-                  broadcast_targets.push_back(&pr);
+                  auto add_reach_peer = [&](uint32_t other_vip) {
+                    if (other_vip == sender.virtual_ip) return;
+                    auto vs = vip_to_sid.find(other_vip);
+                    if (vs == vip_to_sid.end()) return;
+                    auto pit = peers.find(vs->second);
+                    if (pit == peers.end()) return;
+                    Peer* pr = &pit->second;
+                    if (pr == &sender || pr->room == room) return;
+#ifdef LARECOMP_RELAY_TESTING
+                    g_test_bcast_scans.fetch_add(1, std::memory_order_relaxed);
+#endif
+                    if (std::find(broadcast_targets.begin(), broadcast_targets.end(), pr) ==
+                        broadcast_targets.end())
+                      broadcast_targets.push_back(pr);
+                  };
+                  auto lr = lan_reach.find(sender.virtual_ip);
+                  if (lr != lan_reach.end()) {
+                    for (const auto& [other_vip, expiry] : lr->second)
+                      if (now < expiry) add_reach_peer(other_vip);
+                  }
+                  auto br = bcast_reach.find(sender.virtual_ip);
+                  if (br != bcast_reach.end()) {
+                    for (const auto& [other_vip, expiry] : br->second)
+                      if (now < expiry) add_reach_peer(other_vip);
+                  }
                 }
                 const uint32_t copies =
                     static_cast<uint32_t>(broadcast_targets.empty() ? 1 : broadcast_targets.size());
@@ -4122,8 +4192,8 @@ int main(int argc, char** argv) {
 
             if (rm->addr == 0) {
               // Broadcast. Discovery (port 1001) is GLOBAL so finders see every
-              // hosted game; other ports (in-game data) are scoped to the
-              // sender's room so simultaneous games don't leak into each other.
+              // hosted game; other ports (in-game data) walk the sender's room
+              // plus explicit join-handshake reach pairs.
               const bool global = discovery;
               for (Peer* target : broadcast_targets) {
                 Peer& pr = *target;
@@ -4147,7 +4217,9 @@ int main(int argc, char** argv) {
                 // search: proof its session is live. It groups no one, but
                 // lets the pair reach each other's broadcasts for a while.
                 sender.lan_reply_ms = now;
-                lan_reach[LinkKey(sender.virtual_ip, dst.virtual_ip)] = now + kLanReachMs;
+                const int64_t until = now + kLanReachMs;
+                lan_reach[sender.virtual_ip][dst.virtual_ip] = until;
+                lan_reach[dst.virtual_ip][sender.virtual_ip] = until;
               } else {
                 // One player sending is not two playing together: the pair is
                 // linked (one room) only once traffic flows both ways. Until
@@ -4157,8 +4229,7 @@ int main(int argc, char** argv) {
                   links[LinkKey(sender.virtual_ip, dst.virtual_ip)] = now;
                   merge_rooms(sender.room, dst.room);
                 } else {
-                  bcast_reach[(static_cast<uint64_t>(dst.virtual_ip) << 32) | sender.virtual_ip] =
-                      now + kLanReachMs;
+                  bcast_reach[dst.virtual_ip][sender.virtual_ip] = now + kLanReachMs;
                 }
                 dir_seen[(static_cast<uint64_t>(sender.virtual_ip) << 32) | dst.virtual_ip] = now;
                 flow_edges[(static_cast<uint64_t>(sender.virtual_ip) << 32) | dst.virtual_ip] = now;
