@@ -1073,7 +1073,7 @@ target_include_directories(larecomp_title_puddle_probe_test PRIVATE src)
 #   cmake --build <build dir> --target larecomp_join_server_test, then run <build dir>/larecomp_join_server_test (exit 0 = passed).
 add_executable(larecomp_join_server_test EXCLUDE_FROM_ALL
     src/mc_engine/online/server_browser/join_server_core_test.cpp)
-target_include_directories(larecomp_join_server_test PRIVATE src/mc_engine/online/server_browser)
+target_include_directories(larecomp_join_server_test PRIVATE src)
 
 # The table of change-callback guards (src/settings/watch_table.h) and the exit crash of 2026-11-21 (the exe's static destruction released a
 # guard of a setting the SDK had already destroyed, an access violation in Mtx_lock about every other run) have a check that needs no game, but

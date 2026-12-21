@@ -7,6 +7,7 @@
 //   Or by hand: clang++ -std=c++23 -pthread -I src src/os/file_pick_test.cpp src/os/file_pick.cpp
 
 #include "isoinstaller/install_wizard_worker_rules.h"
+#include "mc_engine/online/identity/backup_picker.h"
 #include "os/file_pick.h"
 
 #include <atomic>
@@ -312,6 +313,52 @@ void TestTypedPath(const fs::path& dir) {
 
 }  // namespace
 
+namespace {
+struct BackupConfig {
+  enum class Mode { kOpenFile, kSaveFile } mode = Mode::kOpenFile;
+  std::string title;
+  fs::path default_location;
+  std::vector<std::pair<std::string, std::string>> filters;
+};
+
+struct BackupDialog {
+  std::vector<fs::path> paths;
+  std::string message;
+  explicit operator bool() const { return message.empty(); }
+  const auto& operator*() const { return paths; }
+  const auto& error() const { return *this; }
+  BackupDialog ShowFileDialog(const BackupConfig& config) const {
+    CHECK(config.mode == BackupConfig::Mode::kSaveFile);
+    CHECK(config.default_location == fs::path("my backups") / "player.lrid");
+    CHECK(config.filters.size() == 2 && config.filters[0].second == "lrid" && config.filters[1].second == "*");
+    return *this;
+  }
+};
+
+void TestBackupDialog(const fs::path& dir) {
+  BackupDialog ui;
+  const auto pick = [&] {
+    return larecomp::identity::PickBackupFile<BackupConfig>(ui, fs::path("my backups") / "player.lrid");
+  };
+  const auto cancel = pick();
+  CHECK(cancel.cancelled && cancel.path.empty());
+  ui.paths = {dir / "new backup"};
+  CHECK(pick().path == dir / "new backup.lrid");
+  for (const char* name : {"existing", ".hidden"}) {
+    const auto file = dir / name;
+    std::ofstream(file) << "backup";
+    CHECK(fs::exists(file));
+    ui.paths = {file};
+    CHECK(pick().path == file);
+  }
+  ui.paths = {"existing.other"};
+  CHECK(pick().path == "existing.other");
+  ui.message = "no portal";
+  const auto failure = pick();
+  CHECK(failure.path.empty() && failure.unavailable == "no portal");
+}
+}  // namespace
+
 int main() {
   TestDialogAnswer();
   TestUnavailableText();
@@ -332,6 +379,7 @@ int main() {
     std::ofstream(dir / name) << "x";
   }
   CHECK(!ec);
+  TestBackupDialog(dir);
   TestTypedPath(dir);
   fs::remove_all(dir, ec);
 

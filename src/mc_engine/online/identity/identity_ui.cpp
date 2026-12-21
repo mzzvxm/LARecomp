@@ -33,6 +33,7 @@
 #include "profile/larecomp_profile_store.h"
 #include "../../modloader/modsbrowser/mod_browser_ui.h"
 #include "../server_browser/browser_join.h"
+#include "backup_picker.h"
 #include "identity_client.h"
 #include "identity_rename.h"
 #include "identity_store.h"
@@ -95,10 +96,10 @@ std::filesystem::path Utf8ToPath(const std::string& s) {
 #endif
 }
 
+#ifdef _WIN32
 // The Windows file dialog, picking an existing backup or naming a new one.
 // Blocking: called off the UI thread. Empty when cancelled.
 std::string PickBackupFile(const std::string& start) {
-#ifdef _WIN32
     const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     const std::filesystem::path start_path = Utf8ToPath(start);
     wchar_t file[MAX_PATH] = {};
@@ -120,11 +121,8 @@ std::string PickBackupFile(const std::string& start) {
     const bool ok = GetSaveFileNameW(&ofn) != 0;
     if (SUCCEEDED(co)) CoUninitialize();
     return ok ? PathToUtf8(std::filesystem::path(file)) : std::string();
-#else
-    (void)start;
-    return {};
-#endif
 }
+#endif
 
 // The MCLA palette (mc_engine/ui/imgui_theme.h) under this file's names.
 constexpr ImVec4 kGood = mcla::ui::kColorGood;
@@ -624,8 +622,9 @@ private:
         if (!msg.empty()) ImGui::TextWrapped("%s", msg.c_str());
     }
 
-    // The dialog blocks its thread until it closes: not the UI's.
     void Browse() {
+#ifdef _WIN32
+        // The Windows dialog blocks its thread until it closes, so run it off the UI thread.
         picking_.store(true);
         const std::string start = path_;
         std::thread([this, start]() {
@@ -634,6 +633,16 @@ private:
             if (!file.empty()) picked_ = file;
             picking_.store(false);
         }).detach();
+#else
+        // SDL pumps events while the native dialog is open. Keep it on the UI thread.
+        const auto pick = id::PickBackupFile<rex::ui::FileDialogConfig>(*ui_, Utf8ToPath(path_));
+        if (!pick.path.empty()) {
+            std::snprintf(path_, sizeof(path_), "%s", PathToUtf8(pick.path).c_str());
+        } else if (!pick.unavailable.empty()) {
+            std::lock_guard<std::mutex> lk(msg_mtx_);
+            backup_msg_ = pick.unavailable;
+        }
+#endif
     }
 
     // Argon2 takes about a second: off the UI thread.
