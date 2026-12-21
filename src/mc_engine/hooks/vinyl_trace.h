@@ -36,6 +36,9 @@ struct Key {
 
 inline std::atomic<bool> g_enabled{false};
 inline std::atomic<uint32_t> g_guest_frame{0};
+inline std::atomic<uint32_t> g_forced_regen_wa{0};
+inline std::atomic<uint32_t> g_forced_regen_paint{0};
+inline std::atomic<bool> g_forced_regen_reset_done{false};
 inline std::mutex g_mu;
 inline std::array<Key, 128> g_keys{};
 inline size_t g_key_count = 0;
