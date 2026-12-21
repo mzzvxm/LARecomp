@@ -16,17 +16,31 @@ int main(int argc, char** argv) {
   const bool order = argc > 1 && std::strcmp(argv[1], "--order") == 0;
   auto api = CreateMetalInterface();
   auto device = api ? api->createDevice("") : nullptr;
-  auto queue = device ? device->createCommandQueue(RenderCommandListType::DIRECT) : nullptr;
+  auto* metal = static_cast<MetalDevice*>(device.get());
+  auto* native = metal ? metal->mtl : nullptr;
+  if (!native) { std::puts("No Metal device"); return 2; }
+  if (!metal->findTimestampCounterSet()) {
+    std::puts("SKIPPED: the Metal device has no timestamp counter set");
+    return 0;
+  }
+  if (!native->supportsCounterSampling(MTL::CounterSamplingPointAtBlitBoundary) &&
+      !native->supportsCounterSampling(MTL::CounterSamplingPointAtStageBoundary)) {
+    std::puts("SKIPPED: the Metal device cannot sample timestamps around blits");
+    return 0;
+  }
+  auto queue = device->createCommandQueue(RenderCommandListType::DIRECT);
   auto list = queue ? queue->createCommandList() : nullptr;
   constexpr uint32_t kOrderSamples = 256;
-  auto pool = device ? device->createQueryPool(kOrderSamples, RenderQueryType::TIMESTAMP) : nullptr;
-  auto fence = device ? device->createCommandFence() : nullptr;
+  auto pool = device->createQueryPool(kOrderSamples, RenderQueryType::TIMESTAMP);
+  auto fence = device->createCommandFence();
   constexpr uint64_t kBytes = 16 * 1024 * 1024;
-  auto src = device ? device->createBuffer(RenderBufferDesc::UploadBuffer(kBytes)) : nullptr;
-  auto dst = device ? device->createBuffer(RenderBufferDesc::ReadbackBuffer(kBytes)) : nullptr;
-  auto* native = device ? static_cast<MetalDevice*>(device.get())->mtl : nullptr;
-  if (!native || !queue || !list || !pool || !fence || !src || !dst ||
-      !static_cast<MetalQueryPool*>(pool.get())->sampleBuffer) return 2;
+  auto src = device->createBuffer(RenderBufferDesc::UploadBuffer(kBytes));
+  auto dst = device->createBuffer(RenderBufferDesc::ReadbackBuffer(kBytes));
+  if (!queue || !list || !pool || !fence || !src || !dst ||
+      !static_cast<MetalQueryPool*>(pool.get())->sampleBuffer) {
+    std::puts("Failed to allocate Metal timestamp test resources");
+    return 2;
+  }
 
   if (!bad_scale) {
     auto order_pool = device->createQueryPool(kOrderSamples, RenderQueryType::TIMESTAMP);

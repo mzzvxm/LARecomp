@@ -43,7 +43,10 @@ int main(int argc, char** argv) {
     auto* metal = device ? dynamic_cast<plume::MetalDevice*>(device.get()) : nullptr;
     if (!metal || !metal->mtl) { std::puts("no Plume Metal device"); return 2; }
     id<MTLDevice> native = (__bridge id<MTLDevice>)(void*)metal->mtl;
-    if (![MTLFXTemporalScalerDescriptor supportsDevice:native]) { std::puts("MetalFX unsupported"); return 2; }
+    if (![MTLFXTemporalScalerDescriptor supportsDevice:native]) {
+      std::puts("SKIPPED: the device does not support MetalFX temporal scaling");
+      return 0;
+    }
     MTLFXTemporalScalerDescriptor* desc = [[MTLFXTemporalScalerDescriptor alloc] init];
     desc.inputWidth=64; desc.inputHeight=64; desc.outputWidth=128; desc.outputHeight=128;
     desc.colorTextureFormat=MTLPixelFormatRGBA16Float; desc.depthTextureFormat=MTLPixelFormatR32Float;
