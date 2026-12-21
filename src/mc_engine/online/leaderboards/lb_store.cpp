@@ -414,6 +414,8 @@ bool Store::ParseLegacyBytes(const std::vector<uint8_t>& bytes,
   for (uint32_t v = 0; ok && v < nviews; ++v) {
     uint32_t id = 0, nrows = 0;
     ok = rd.U32(id) && rd.U32(nrows);
+    if (!ok) break;
+    if (nrows == 0) continue;
     View& view = out[id];
     for (uint32_t r = 0; ok && r < nrows; ++r) {
       uint64_t owner;
@@ -664,35 +666,39 @@ bool Store::CreateSqliteFile(const fs::path& path, const std::map<uint32_t, View
   return true;
 }
 
-bool Store::ImportLegacy(const fs::path& source,
-                         const std::map<std::string, std::string>& legacy_meta,
-                         std::string* error) {
-  std::vector<uint8_t> bytes;
+bool Store::ParseLegacyFile(const fs::path& source,
+                            std::map<uint32_t, View>& out,
+                            std::vector<uint8_t>& bytes,
+                            bool* trimmed,
+                            std::string* error) const {
+  out.clear();
+  bytes.clear();
+  if (trimmed) *trimmed = false;
   if (!ReadAll(source, bytes)) {
     if (error) *error = "cannot read " + source.string();
     return false;
   }
-  std::map<uint32_t, View> views;
-  bool trimmed = false;
-  if (!ParseLegacyBytes(bytes, views, &trimmed)) {
+  if (!ParseLegacyBytes(bytes, out, trimmed)) {
     if (error) *error = "invalid legacy leaderboard database";
     return false;
   }
-  if (trimmed) {
-    const fs::path primary = dir_ / "leaderboards.db";
-    fs::path backup = primary;
-    backup += ".oversized.bak";
-    std::error_code ec;
-    for (unsigned i = 1; fs::exists(backup, ec) && !ec; ++i)
-      backup = primary.string() + ".oversized.bak." + std::to_string(i);
-    if (ec || !larecomp::online::DurableWrite(backup, bytes, false, false)) {
-      if (error) *error = "cannot back up " + primary.string() + ": " + ec.message();
-      return false;
-    }
-    std::fprintf(stderr, "leaderboards: trimmed oversized rows; original saved to %s\n",
-                 backup.string().c_str());
+  return true;
+}
+
+bool Store::BackupOversizedLegacy(const std::vector<uint8_t>& bytes, std::string* error) const {
+  const fs::path primary = dir_ / "leaderboards.db";
+  fs::path backup = primary;
+  backup += ".oversized.bak";
+  std::error_code ec;
+  for (unsigned i = 1; fs::exists(backup, ec) && !ec; ++i)
+    backup = primary.string() + ".oversized.bak." + std::to_string(i);
+  if (ec || !larecomp::online::DurableWrite(backup, bytes, false, false)) {
+    if (error) *error = "cannot back up " + primary.string() + ": " + ec.message();
+    return false;
   }
-  return CreateSqliteFile(dir_ / "leaderboards.sqlite3", views, legacy_meta, error);
+  std::fprintf(stderr, "leaderboards: trimmed oversized rows; original saved to %s\n",
+               backup.string().c_str());
+  return true;
 }
 
 bool Store::CheckLegacyUnchanged(std::string* error) {
@@ -758,13 +764,19 @@ bool Store::OpenSqlite(std::string* error) {
         return false;
       }
       std::string first_error, second_error;
-      bool ok = false;
-      if (legacy_exists) ok = ImportLegacy(legacy, legacy_meta, &first_error);
-      if (!ok && backup_exists) {
-        ok = ImportLegacy(backup, legacy_meta, &second_error);
-        if (ok) first_error.clear();
+      std::map<uint32_t, View> views;
+      std::vector<uint8_t> bytes;
+      bool trimmed = false;
+      bool parsed = false;
+      bool used_backup = false;
+      if (legacy_exists) {
+        parsed = ParseLegacyFile(legacy, views, bytes, &trimmed, &first_error);
       }
-      if (!ok) {
+      if (!parsed && backup_exists) {
+        parsed = ParseLegacyFile(backup, views, bytes, &trimmed, &second_error);
+        if (parsed) used_backup = true;
+      }
+      if (!parsed) {
         std::string message = "cannot import ";
         if (legacy_exists && backup_exists) {
           message += legacy.string() + " (" + first_error + ") or " + backup.string() +
@@ -776,6 +788,24 @@ bool Store::OpenSqlite(std::string* error) {
         }
         if (error) *error = message;
         return false;
+      }
+      if (used_backup) {
+        if (legacy_exists) {
+          std::fprintf(stderr,
+                       "leaderboards: imported leaderboards.db from leaderboards.db.bak after leaderboards.db could not be parsed\n");
+        } else {
+          std::fprintf(stderr,
+                       "leaderboards: imported leaderboards.db from leaderboards.db.bak (leaderboards.db is missing)\n");
+        }
+      }
+      if (!CreateSqliteFile(db_path, views, legacy_meta, error)) return false;
+      if (trimmed) {
+        if (!BackupOversizedLegacy(bytes, error)) {
+          std::error_code cleanup_ec;
+          fs::remove(db_path, cleanup_ec);
+          RemoveSqliteSidecars(db_path);
+          return false;
+        }
       }
     } else {
       if (!CreateSqliteFile(db_path, {}, {}, error)) return false;
@@ -814,6 +844,13 @@ bool Store::SaveWriteSqlite(uint32_t view, uint64_t owner, const Entry& e, std::
     return false;
   }
   std::string detail;
+#ifdef LARECOMP_SQLITE_TEST
+  if (larecomp::online::SqliteTestSmallCache() &&
+      !db_->Exec("PRAGMA cache_size=1;", &detail)) {
+    if (error) *error = detail;
+    return false;
+  }
+#endif
   if (!db_->Begin(&detail)) {
     if (error) *error = detail;
     return false;

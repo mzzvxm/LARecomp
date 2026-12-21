@@ -102,9 +102,11 @@ class Store {
   bool SaveRating(const Record& r, uint64_t rater, uint8_t value);
   bool SaveUserData(const Record& r);
   bool OpenSqlite(std::string* error, bool* imported);
-  bool ImportLegacy(const std::filesystem::path& source,
-                    const std::map<std::string, std::string>& legacy_meta,
-                    std::string* error);
+  bool ParseLegacy(const std::filesystem::path& source,
+                   std::vector<Record>& records,
+                   std::map<uint32_t, Ratings>& ratings,
+                   uint32_t& next_record, uint32_t& next_file,
+                   std::string* error) const;
   bool CreateSqliteFile(const std::filesystem::path& path, const std::vector<Record>& records,
                         const std::map<uint32_t, Ratings>& ratings, uint32_t next_record,
                         uint32_t next_file,
