@@ -302,12 +302,14 @@ void TestGarageRelatch() {
     GarageObserveRaw(g, base, true, 1.0f / fps);
     int step = 0;
     while (g.idle_sync_time < kGarageSettleSeconds && step < 1000) {
+      CHECK(GarageRawForRelatch(g, true, jumped) == nullptr);  // deleting the window offers raw here
       GarageObserveRaw(g, jumped, false, 1.0f / fps);
       ++step;
       if (g.idle_sync_time < kGarageSettleSeconds)
-        CHECK(!GarageNeedsRelatch(g, 7, origin, up, 7, origin, up,
-                                  g.idle_sync_time >= kGarageSettleSeconds ? &jumped : nullptr));
+        CHECK(!GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, GarageRawForRelatch(g, true, jumped)));
     }
+    CHECK(GarageRawForRelatch(g, true, jumped) == &jumped);
+    CHECK(GarageRawForRelatch(g, false, jumped) == nullptr);
     CHECK(!GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &jumped));  // absorbed, reference synced
     const V3 later = AimedOrbit(pivot, 6.4f, 0.40f, 0.70f).pos;
     CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &later));  // after the window it holds

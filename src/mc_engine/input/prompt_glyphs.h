@@ -37,8 +37,8 @@ namespace larecomp::prompts {
 
 using Family = larecomp::input::GlyphFamily;
 
-enum class Slot : uint8_t { A, B, X, Y, LB, RB, LT, RT, Start, Back, Phone };
-constexpr int kSlotCount = 11;
+enum class Slot : uint8_t { A, B, X, Y, LB, RB, LT, RT, Start, Back, Phone, Dpad, Stick };
+constexpr int kSlotCount = 13;
 
 // What a slot's glyph sits on, as a luma (0..255): the prompt bars of the menus, the garage, the pop-ups and the map are dark; the Sidekick phone's bar is light grey. It is the surface the
 // original's marks are read against (prompt_art.h, the ink of the rule): the phone's bitmap is a light disc with a dark rim and a dark arrow that the movie draws darkened, so its marks are far
@@ -58,6 +58,7 @@ inline constexpr SlotInfo kSlots[kSlotCount] = {
     {Slot::A, "A", 64, 64, kDarkBackdrop},      {Slot::B, "B", 64, 64, kDarkBackdrop},       {Slot::X, "X", 64, 64, kDarkBackdrop},         {Slot::Y, "Y", 64, 64, kDarkBackdrop},
     {Slot::LB, "LB", 64, 64, kDarkBackdrop},    {Slot::RB, "RB", 64, 64, kDarkBackdrop},     {Slot::LT, "LT", 64, 64, kDarkBackdrop},       {Slot::RT, "RT", 64, 64, kDarkBackdrop},
     {Slot::Start, "Start", 64, 32, kDarkBackdrop}, {Slot::Back, "Back", 64, 32, kDarkBackdrop}, {Slot::Phone, "Phone", 64, 64, kPhoneBackdrop},
+    {Slot::Dpad, "Dpad", 128, 128, kDarkBackdrop}, {Slot::Stick, "Stick", 128, 128, kDarkBackdrop},
 };
 
 inline const SlotInfo& Info(Slot s) { return kSlots[size_t(s)]; }
@@ -141,7 +142,7 @@ inline std::string DescribeUi(const UiSignals& ui, std::string_view movie_name) 
 // both contexts: a Flash movie answers through the menu's mapper). The road's table has one for the buttons that do something on the road; an empty name or an empty value
 // there means "the menu's key".
 inline constexpr std::string_view kMenuCvar[kSlotCount] = {
-    "kb_ui_accept", "kb_ui_back", "kb_ui_x", "kb_ui_y", "kb_ui_lb", "kb_ui_rb", "kb_ui_lt", "kb_ui_rt", "kb_ui_start", "kb_ui_select", "kb_ui_select",
+    "kb_ui_accept", "kb_ui_back", "kb_ui_x", "kb_ui_y", "kb_ui_lb", "kb_ui_rb", "kb_ui_lt", "kb_ui_rt", "kb_ui_start", "kb_ui_select", "kb_ui_select", "kb_ui_up", "kb_ui_down",
 };
 inline constexpr std::string_view kRoadCvar[kSlotCount] = {
     "kb_drive_handbrake",  // A: the handbrake
@@ -155,6 +156,7 @@ inline constexpr std::string_view kRoadCvar[kSlotCount] = {
     "kb_drive_pause",      // Start: pause (empty by default: the menu's Start key then)
     "kb_drive_map",        // Back: the map
     "",                    // Phone: the menu's Back key
+    "", "",                // Dpad and Stick: the four arrow direction keys
 };
 
 // The cvars to try, in order, for `slot` in `ctx`: at most two (the road's own, then the menu's).
@@ -204,7 +206,8 @@ inline Shape ShapeOf(ArtKind kind) { return kind == ArtKind::KeyCap ? Shape::Cap
 // The game supplies PlayStation art for the four face buttons only
 // (shared_24 cross, 13 circle, 15 square, 36 triangle, 32x32: the ones keyboard_native.cpp has always used for the PlayStation iconIDs 50..53). It has NO PlayStation shoulder, trigger,
 // Start or Back bitmap: the 3 unlisted 64x64 bitmaps (shared_8, 32, 34) and the 4 unlisted 64x32 ones (shared_5, 28, 54, 55) are other UI art (a grey ball, a grey tile, a race flag; a
-// play arrow, two grey buttons, a curved arrow: kUnrelatedBitmaps lists them for the sheet), and the 128x128 ones are the d-pad and the sticks. So the shoulders, Options and Create are
+// play arrow, two grey buttons, a curved arrow: kUnrelatedBitmaps lists them for the sheet), and the 128x128 ones are the d-pad (shared_27 and shared_35) and the stick (shared_50; the map's
+// CHANGE TARGET prompt), with shared_30 a soft glow and shared_22 a padlock. So the shoulders, Options and Create are
 // the shipped pictures in src\keycaps\ps_*.png, which is the right answer and not a stop-gap: L1 R1 L2 R2 are Kenney's Input Prompts (CC0) cut to the 64x64 slot; Options and Create
 // use light discs shaped like the game's Back and Start discs (shared_31 and shared_33), with pictograms
 // from Kenney's PlayStation 5 Input Prompts. The debug cvar prompts_ps_map can still
@@ -221,6 +224,7 @@ inline constexpr PsSource kPsSources[kSlotCount] = {
     {Slot::Y, "shared_36.dds", "ps_triangle"}, {Slot::LB, nullptr, "ps_l1"},            {Slot::RB, nullptr, "ps_r1"},
     {Slot::LT, nullptr, "ps_l2"},              {Slot::RT, nullptr, "ps_r2"},            {Slot::Start, nullptr, "ps_options"},
     {Slot::Back, nullptr, "ps_share"},         {Slot::Phone, nullptr, "ps_share"},
+    {Slot::Dpad, nullptr, ""},                 {Slot::Stick, nullptr, ""},
 };
 
 // "LB=shared_8.dds, RB=shared_32.dds" -> [(LB, "shared_8.dds"), ...]; unknown slots and empty names are skipped.
@@ -266,6 +270,17 @@ Art Decide(Family family, Context ctx, Slot slot, const std::vector<std::pair<Sl
     case Family::Xbox: return {};
     case Family::PlayStation: return PlayStationArt(slot, overrides, has_bitmap, has_file);
     case Family::Keyboard: {
+      if (slot == Slot::Dpad || slot == Slot::Stick) {
+        const std::string_view cvars[] = {"kb_ui_up", "kb_ui_down", "kb_ui_left", "kb_ui_right"};
+        std::string id = "arrow_keys";
+        for (size_t i = 0; i < 4; ++i) {
+          const std::string key = key_of(cvars[i]);
+          if (key.empty()) return {};
+          id += i == 0 ? ":" : ",";
+          id += key;
+        }
+        return {ArtKind::File, id};
+      }
       for (std::string_view cvar : KeyCvars(slot, ctx)) {
         if (cvar.empty()) continue;
         const std::string key = key_of(cvar);
