@@ -899,6 +899,71 @@ int main() {
               status_text.find("\"banned_address\":2") != std::string::npos &&
               status_text.find("\"banned_key\":1") != std::string::npos,
           "/status exposes abuse limiter, ban and refusal counters");
+    auto call_rmr_request = [&](const rmr::Request& request) {
+      rmr::net::HttpRequest q;
+      q.method = "POST";
+      q.path = rmr::kHttpPath;
+      q.peer = "192.0.2.10:5555";
+      q.body = rmr::EncodeRequest(request);
+      rmr::net::HttpResponse res;
+      HandleRmrHttp(q, res, ab_store, ab_boards, false, 4321, "", abuse);
+      rmr::Response out;
+      if (!rmr::DecodeResponse(std::vector<uint8_t>(res.body.begin(), res.body.end()), out))
+        out.err = 999;
+      return std::make_pair(res.status, out);
+    };
+    rmr::Request hidden_upload;
+    hidden_upload.op = rmr::Op::kUpload;
+    hidden_upload.token = owner_banned_tok;
+    hidden_upload.gamertag = "HiddenOwner";
+    hidden_upload.files = {{4, 5, 6}};
+    const auto hidden_seed = ab_store.Handle(hidden_upload);
+    Check(hidden_seed.err == rmr::kOk && hidden_seed.records.size() == 1,
+          "seed a ride owned by the banned owner for handler visibility checks");
+    const uint32_t hidden_ride =
+        hidden_seed.records.empty() ? 0 : hidden_seed.records[0].id;
+    const uint32_t hidden_file =
+        hidden_seed.records.empty() ? 0 : hidden_seed.records[0].file_ids[0];
+    const auto owner_rmr_post = call_rmr(ab_store, ab_boards, abuse, "192.0.2.10:5555",
+                                         owner_banned_tok, rmr::Op::kTableSize, nullptr);
+    Check(owner_rmr_post.first == 200 && owner_rmr_post.second.err == rmr::kNotAllowed &&
+              abuse.counters.Get("banned_owner") == 2,
+          "an owner ban refuses a public Rate My Ride request");
+    rmr::Request owner_list;
+    owner_list.op = rmr::Op::kByOwner;
+    owner_list.token = normal_tok;
+    owner_list.owner = rmr::OwnerKeyFromToken(owner_banned_tok);
+    owner_list.count = 10;
+    const auto hidden_list = call_rmr_request(owner_list);
+    Check(hidden_list.first == 200 && hidden_list.second.err == rmr::kOk &&
+              hidden_list.second.records.empty(),
+          "an owner ban hides the ride from a by-owner listing at the handler");
+    rmr::Request owner_table;
+    owner_table.op = rmr::Op::kTableSize;
+    owner_table.token = normal_tok;
+    const auto hidden_table = call_rmr_request(owner_table);
+    Check(hidden_table.first == 200 && hidden_table.second.err == rmr::kOk &&
+              hidden_table.second.count == 0,
+          "an owner ban hides the ride from the table listing at the handler");
+    rmr::Request owner_random;
+    owner_random.op = rmr::Op::kRandom;
+    owner_random.token = normal_tok;
+    owner_random.count = 10;
+    owner_random.min_ratings = 0;
+    const auto hidden_random = call_rmr_request(owner_random);
+    bool random_has_hidden = false;
+    for (const auto& record : hidden_random.second.records)
+      if (record.id == hidden_ride) random_has_hidden = true;
+    Check(hidden_random.first == 200 && hidden_random.second.err == rmr::kOk &&
+              !random_has_hidden,
+          "an owner ban hides the ride from a random listing at the handler");
+    rmr::Request owner_download;
+    owner_download.op = rmr::Op::kDownload;
+    owner_download.token = normal_tok;
+    owner_download.file_id = hidden_file;
+    const auto hidden_download = call_rmr_request(owner_download);
+    Check(hidden_download.first == 200 && hidden_download.second.err == rmr::kFileNotFound,
+          "an owner ban hides the ride download at the handler");
     rmr::net::HttpRequest get_ban;
     get_ban.method = "GET";
     get_ban.path = rmr::kHttpPath;
@@ -1042,6 +1107,56 @@ int main() {
               owner_abuse.limiter.AllowedCount(ab::BucketClass::kRead) == 1 &&
               owner_abuse.limiter.DropCount(ab::BucketClass::kRead) == 1,
           "a non-IPv4 peer is limited through its owner bucket only");
+
+    // Default leaderboard_write policy: 256 writes from one address/owner
+    // (four 64-view race ends) pass in one instant, the 257th is refused,
+    // and the read class from the same address still passes.
+    rmr::Store burst_store(abuse_root / "default-burst-rmr");
+    lb::Store burst_boards(abuse_root / "default-burst-lb");
+    Check(burst_store.Open(&abuse_error) && burst_boards.Open(&abuse_error),
+          "open stores for the default leaderboard write burst");
+    AbuseRuntime burst_abuse(DefaultRmrAbuseOptions(), "/fake/bans.txt", fclock, fclock,
+                             empty_reader);
+    const rmr::Token burst_token = make_tok(0x71);
+    auto call_lb_write = [&](uint32_t view) {
+      lb::Request request;
+      request.op = lb::Op::kWrite;
+      request.token = burst_token;
+      request.gamertag = "Burst";
+      request.view = view;
+      request.columns = {{lb::kAttrRating, lb::kTypeInt64, lb::kAggLast, 10}};
+      rmr::net::HttpRequest q;
+      q.method = "POST";
+      q.path = lb::kHttpPath;
+      q.peer = "198.51.100.20:5555";
+      q.body = lb::EncodeRequest(request);
+      rmr::net::HttpResponse res;
+      HandleRmrHttp(q, res, burst_store, burst_boards, false, 4321, "", burst_abuse);
+      lb::Response out;
+      if (!lb::DecodeResponse(std::vector<uint8_t>(res.body.begin(), res.body.end()), out))
+        out.err = 999;
+      return std::make_pair(res.status, out);
+    };
+    int burst_ok = 0;
+    for (int round = 0; round < 4; ++round) {
+      for (uint32_t view = 1; view <= 64; ++view) {
+        const auto reply = call_lb_write(view);
+        if (reply.first == 200 && reply.second.err == lb::kOk) ++burst_ok;
+      }
+    }
+    Check(burst_ok == 256,
+          "the default leaderboard write class accepts 256 requests (four 64-view sessions)");
+    const auto burst_over = call_lb_write(1);
+    Check(burst_over.first == 200 && burst_over.second.err == lb::kNotAllowed &&
+              burst_abuse.limiter.AllowedCount(ab::BucketClass::kLeaderboardWrite) == 256 &&
+              burst_abuse.limiter.DropCount(ab::BucketClass::kLeaderboardWrite) == 1,
+          "the 257th default leaderboard write in the same instant is refused");
+    const auto read_after_burst =
+        call_rmr(burst_store, burst_boards, burst_abuse, "198.51.100.20:5555", burst_token,
+                 rmr::Op::kTableSize, nullptr);
+    Check(read_after_burst.first == 200 && read_after_burst.second.err == rmr::kOk &&
+              burst_abuse.limiter.AllowedCount(ab::BucketClass::kRead) == 1,
+          "the read class still passes after the default leaderboard write burst");
   }
   {
     lb::Request lb_write;
