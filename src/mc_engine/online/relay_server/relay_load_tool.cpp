@@ -580,6 +580,8 @@ struct ReceiverState {
   std::mutex mu;
   TrafficAccount account;
   uint64_t leak_packets = 0;
+  uint64_t search_deliveries_hosts = 0;
+  uint64_t search_deliveries_non_hosts = 0;
 };
 
 class Engine {
@@ -646,6 +648,9 @@ class Engine {
   std::atomic<uint64_t> browser_replies_sent_{0};
   std::atomic<uint64_t> heartbeats_sent_{0};
   std::atomic<uint64_t> search_seq_{0};
+  std::atomic<uint64_t> search_expected_all_{0};
+  std::atomic<uint64_t> search_expected_hosts_{0};
+  int phase_hosts_ = 0;
   uint32_t next_epoch_ = 1;
   uint64_t last_uptime_ms_ = 0;
   std::ofstream output_;
@@ -1016,6 +1021,11 @@ void Engine::StartTraffic(uint32_t epoch, int active, int64_t start_ns) {
                     : 0;
   phase_searchers_ = std::min(k, active);
   std::fill(searcher_flags_.begin(), searcher_flags_.end(), 0);
+  phase_hosts_ = 0;
+  for (int p = 0; p < active; ++p)
+    if (peers_[p].host) ++phase_hosts_;
+  search_expected_all_.store(0, std::memory_order_relaxed);
+  search_expected_hosts_.store(0, std::memory_order_relaxed);
   for (int j = 0; j < phase_searchers_; ++j) {
     int idx = static_cast<int>((static_cast<double>(j) + 0.5) * active / std::max(1, phase_searchers_));
     if (idx >= active) idx = active - 1;
@@ -1066,6 +1076,8 @@ void Engine::ResetRecvStats() {
     std::lock_guard<std::mutex> lk(rs.mu);
     rs.account.Reset(0);
     rs.leak_packets = 0;
+    rs.search_deliveries_hosts = 0;
+    rs.search_deliveries_non_hosts = 0;
   }
 }
 
@@ -1192,6 +1204,11 @@ void Engine::SenderLoop(int tid) {
             if (SocketSendTo(peers_[p].sock, tx.data(),
                              static_cast<int>(sizeof(RelayMsg)) + cfg_.payload_size, relay_)) {
               st.sent_search.fetch_add(1, std::memory_order_relaxed);
+              const uint64_t all_targets = active > 0 ? static_cast<uint64_t>(active - 1) : 0;
+              const uint64_t host_targets = static_cast<uint64_t>(
+                  std::max(0, phase_hosts_ - (peers_[p].host ? 1 : 0)));
+              search_expected_all_.fetch_add(all_targets, std::memory_order_relaxed);
+              search_expected_hosts_.fetch_add(host_targets, std::memory_order_relaxed);
             } else {
               st.send_errors.fetch_add(1, std::memory_order_relaxed);
             }
@@ -1276,6 +1293,17 @@ void Engine::HandleDatagram(int recv_tid, int peer_idx, const uint8_t* buf, int 
       // searches (kSearch, above) get their own host's reply; answering every
       // browser search from a host in another room would put that pair in
       // lan_reach and let its in-room broadcasts cross rooms for 30 s.
+      {
+        const uint32_t epoch = measure_epoch_.load(std::memory_order_acquire);
+        if (epoch != 0 && ph.epoch == epoch) {
+          ReceiverState& rs = *recv_states_[recv_tid];
+          std::lock_guard<std::mutex> lk(rs.mu);
+          if (self.host)
+            ++rs.search_deliveries_hosts;
+          else
+            ++rs.search_deliveries_non_hosts;
+        }
+      }
       break;
     case kSearchReply:
       if (!self.host && ph.room_id == static_cast<uint16_t>(self.room) &&
@@ -1504,14 +1532,22 @@ int Engine::Run() {
         sent_unicast + sent_broadcast * static_cast<uint64_t>(cfg_.room_size - 1);
     TrafficAccount combined(0);
     uint64_t leak_packets = 0;
+    uint64_t search_deliveries_hosts = 0, search_deliveries_non_hosts = 0;
     for (int t = 0; t < recv_threads_; ++t) {
       ReceiverState& rs = *recv_states_[t];
       std::lock_guard<std::mutex> lk(rs.mu);
       combined.AddSummaryOf(rs.account);
       leak_packets += rs.leak_packets;
+      search_deliveries_hosts += rs.search_deliveries_hosts;
+      search_deliveries_non_hosts += rs.search_deliveries_non_hosts;
     }
     combined.AddExpected(expected_deliveries);
     const TrafficSummary traffic = combined.Summary();
+    const uint64_t search_deliveries_received = search_deliveries_hosts + search_deliveries_non_hosts;
+    const uint64_t search_expected_all = search_expected_all_.load(std::memory_order_relaxed);
+    const uint64_t search_expected_hosts = search_expected_hosts_.load(std::memory_order_relaxed);
+    const uint64_t search_expected_non_hosts =
+        search_expected_all >= search_expected_hosts ? search_expected_all - search_expected_hosts : 0;
     RelaySnapshot end_snap;
     if (!WaitFreshSnapshot(&end_snap)) {
       std::fprintf(stderr, "relay_load_tool: end snapshot failed\n");
@@ -1630,6 +1666,28 @@ int Engine::Run() {
          << ",\"sent_broadcast_per_s\":" << (sent_broadcast / window_sec)
          << ",\"sent_search_per_s\":" << (sent_search / window_sec)
          << ",\"sent_total_per_s\":" << ((sent_unicast + sent_broadcast + sent_search) / window_sec)
+         << ",\"search_deliveries_received\":" << search_deliveries_received
+         << ",\"search_host_deliveries_received\":" << search_deliveries_hosts
+         << ",\"search_non_host_deliveries_received\":" << search_deliveries_non_hosts
+         << ",\"search_expected_deliveries_all\":" << search_expected_all
+         << ",\"search_expected_deliveries_hosts\":" << search_expected_hosts
+         << ",\"search_expected_deliveries_non_hosts\":" << search_expected_non_hosts
+         << ",\"search_delivered_per_sent\":"
+         << (sent_search > 0 ? static_cast<double>(search_deliveries_received) /
+                                   static_cast<double>(sent_search)
+                             : 0.0)
+         << ",\"search_delivery_pct_all\":"
+         << (search_expected_all > 0 ? 100.0 * static_cast<double>(search_deliveries_received) /
+                                           static_cast<double>(search_expected_all)
+                                     : 0.0)
+         << ",\"search_delivery_pct_hosts\":"
+         << (search_expected_hosts > 0 ? 100.0 * static_cast<double>(search_deliveries_hosts) /
+                                             static_cast<double>(search_expected_hosts)
+                                       : 0.0)
+         << ",\"search_delivery_pct_non_hosts\":"
+         << (search_expected_non_hosts > 0 ? 100.0 * static_cast<double>(search_deliveries_non_hosts) /
+                                                 static_cast<double>(search_expected_non_hosts)
+                                           : 0.0)
          << ",\"expected_deliveries\":" << expected_deliveries
          << ",\"expected_deliveries_per_s\":" << (expected_deliveries / window_sec)
          << ",\"received_unique_deliveries\":" << traffic.received_unique
