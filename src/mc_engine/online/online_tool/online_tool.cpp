@@ -441,6 +441,25 @@ std::string RenderServers(const ServersReport& r, bool pretty) {
         j.Field("current", s.current);
         j.Field("answered", s.answered);
         j.Field("legacy", s.legacy);
+        auto fit_name = [](online_version::Fit f) {
+            switch (f) {
+                case online_version::Fit::kTooOld: return "too_old";
+                case online_version::Fit::kFits: return "fits";
+                case online_version::Fit::kTooNew: return "too_new";
+                case online_version::Fit::kUnknown: break;
+            }
+            return "unknown";
+        };
+        j.Key("online_version").BeginObject();
+        j.Field("game", online_version::kGame);
+        j.Key("min");
+        if (s.online_range.known) j.Uint(s.online_range.min); else j.Null();
+        j.Key("max");
+        if (s.online_range.known) j.Uint(s.online_range.max); else j.Null();
+        j.Field("fit", fit_name(s.online_fit));
+        j.Field("compatible", online_version::IsCompatible(s.online_fit));
+        j.Field("label", online_version::Label(s.online_fit));
+        j.EndObject();
         j.Key("ping_ms");
         if (s.answered && s.ping_ms >= 0) j.Int(s.ping_ms); else j.Null();
         j.Field("name", s.name);

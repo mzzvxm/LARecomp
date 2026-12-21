@@ -354,6 +354,8 @@ struct FakeRelay {
     bool silent = false;           // answers nothing
     bool bad_token_first = false;  // sends every answer first with a wrong token
     bool stall_icon = false;       // never answers an icon query
+    bool answer_version = true;    // old relays do not answer types 33/34
+    uint32_t version_min = 1, version_max = 1;
     br::DetailsMsg details{};
     std::vector<br::Room> rooms;
     std::vector<uint8_t> icon;     // the bytes it serves (the announced size and crc are in `details`)
@@ -404,7 +406,16 @@ struct FakeRelay {
             std::memcpy(&token, buf.data() + 9, 4);
             if (silent) continue;
 
-            if (type == br::kDetailsQuery && !legacy) {
+            if (type == br::kOnlineVersionQuery) {
+                if (n != int(sizeof(br::OnlineVersionMsg))) { ++n_bad_size; continue; }
+                if (legacy || !answer_version) continue;
+                br::OnlineVersionMsg a{};
+                a.hdr = {br::kMagic, br::kVersion, br::kOnlineVersion};
+                a.token = token;
+                a.min_version = version_min;
+                a.max_version = version_max;
+                Send(&a, int(sizeof(a)), from, token, false);
+            } else if (type == br::kDetailsQuery && !legacy) {
                 if (n != int(sizeof(br::DetailsMsg))) { ++n_bad_size; continue; }
                 ++n_details;
                 br::DetailsMsg a = details;
@@ -1393,6 +1404,8 @@ void CheckGoldenDocument() {
     a.mods_required = 2;
     a.mods_optional = 1;
     a.mods_crc = 0x00ABCDEF;
+    a.online_range = {2, 2, true};
+    a.online_fit = larecomp::online_version::Compare(larecomp::online_version::kGame, a.online_range);
     br::RoomView room;
     room.host_vip = 0x0A000002;
     room.host_rtt_ms = 5;
@@ -1425,19 +1438,68 @@ void CheckGoldenDocument() {
         "\"summary\":{\"servers\":2,\"answered\":1,\"players\":3,\"rooms\":1,\"elapsed_ms\":42},"
         "\"servers\":["
         "{\"address\":\"relay.example:31000\",\"host\":\"relay.example\",\"port\":31000,\"listed\":true,\"favorite\":false,\"current\":true,"
-        "\"answered\":true,\"legacy\":false,\"ping_ms\":23,\"name\":\"Alpha \\\"One\\\"\",\"description\":\"Line one\\nLine two\",\"region\":\"EU\","
+        "\"answered\":true,\"legacy\":false,\"online_version\":{\"game\":1,\"min\":2,\"max\":2,\"fit\":\"too_old\",\"compatible\":false,\"label\":\"Different version\"},"
+        "\"ping_ms\":23,\"name\":\"Alpha \\\"One\\\"\",\"description\":\"Line one\\nLine two\",\"region\":\"EU\","
         "\"tags\":[\"drift\",\"JDM\"],\"players\":3,\"rooms\":1,\"verified_nicks\":true,\"password\":false,"
         "\"icon\":{\"crc\":\"c1edab6d\",\"size\":2135,\"state\":\"saved\",\"file\":\"c1edab6d.png\",\"error\":\"\"},"
         "\"mods\":{\"required\":2,\"optional\":1,\"http_port\":31001,\"crc\":\"00abcdef\"},"
         "\"room_list\":[{\"host_vip\":\"10.0.0.2\",\"host_gamertag\":\"Host\",\"name\":\"Night Race\",\"players\":2,\"max_players\":8,"
         "\"host_rtt_ms\":5,\"active\":true,\"props\":[{\"id\":4660,\"value\":7},{\"id\":5,\"value\":3735928559}]}]},"
         "{\"address\":\"silent.example:31000\",\"host\":\"silent.example\",\"port\":31000,\"listed\":false,\"favorite\":true,\"current\":false,"
-        "\"answered\":false,\"legacy\":false,\"ping_ms\":null,\"name\":\"\",\"description\":\"\",\"region\":\"\","
+        "\"answered\":false,\"legacy\":false,\"online_version\":{\"game\":1,\"min\":null,\"max\":null,\"fit\":\"unknown\",\"compatible\":true,\"label\":\"\"},"
+        "\"ping_ms\":null,\"name\":\"\",\"description\":\"\",\"region\":\"\","
         "\"tags\":[],\"players\":0,\"rooms\":0,\"verified_nicks\":null,\"password\":null,"
         "\"icon\":{\"crc\":null,\"size\":0,\"state\":\"none\",\"file\":null,\"error\":\"\"},"
         "\"mods\":{\"required\":0,\"optional\":0,\"http_port\":0,\"crc\":null},"
         "\"room_list\":[]}]}";
     CheckEq(ot::RenderServers(rep, false), want, "golden: the servers document");
+}
+
+void CheckVersionRange() {
+    auto query = [](FakeRelay& r) {
+        br::Target t;
+        t.host = "127.0.0.1";
+        t.port = r.port;
+        t.address = r.Address();
+        br::Options o;
+        o.udp_timeout_ms = 500;
+        o.fetch_icons = false;
+        std::vector<uint8_t> icon;
+        return br::QueryServer(t, 0, o, icon);
+    };
+    {
+        FakeRelay r;
+        r.version_min = 2;
+        r.version_max = 3;
+        r.Start();
+        const br::ServerView v = query(r);
+        Check(v.answered && v.online_range.known && v.online_range.min == 2 && v.online_range.max == 3 &&
+                  v.online_fit == larecomp::online_version::Fit::kTooOld &&
+                  !larecomp::online_version::IsCompatible(v.online_fit) &&
+                  std::string(larecomp::online_version::Label(v.online_fit)) == "Different version",
+              "version query: too old relay range sets fit and label");
+    }
+    {
+        FakeRelay r;
+        r.version_min = 1;
+        r.version_max = 1;
+        r.Start();
+        const br::ServerView v = query(r);
+        Check(v.answered && v.online_range.known && v.online_range.min == 1 && v.online_range.max == 1 &&
+                  v.online_fit == larecomp::online_version::Fit::kFits &&
+                  larecomp::online_version::Label(v.online_fit)[0] == 0,
+              "version query: fitting range");
+    }
+    {
+        FakeRelay r;
+        r.answer_version = false;
+        r.Start();
+        const br::ServerView v = query(r);
+        Check(v.answered && !v.online_range.known && v.online_fit == larecomp::online_version::Fit::kUnknown &&
+                  larecomp::online_version::IsCompatible(v.online_fit) &&
+                  larecomp::online_version::Label(v.online_fit)[0] == 0,
+              "version query: an old relay that ignores it is compatible");
+    }
 }
 
 }  // namespace
@@ -1453,6 +1515,7 @@ int main() {
     CheckArguments();
     CheckVersionAndProtocol();
     CheckGoldenDocument();
+    CheckVersionRange();
     CheckLoopbackFlows();
     std::printf("online_tool_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
