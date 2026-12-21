@@ -5,6 +5,7 @@
 
 #include "capture_readback.h"
 #include "capture_final_rules.h"
+#include "mc_engine/cinematic/capture_overlay.h"
 
 #include <algorithm>
 #include <cstring>
@@ -86,6 +87,8 @@ void CaptureReadback::Initialize(Device& device, FrameRing& frames, PassTiming& 
 
 void CaptureReadback::Shutdown() {
   shut_down_ = true;
+  overlay_pending_ = false;
+  overlay_source_ = nullptr;
   framebuffer_.reset();
   target_.reset();
   for (Readback& r : readbacks_) {
@@ -179,6 +182,8 @@ void CaptureReadback::BeginPresent(uint64_t tag) {
 }
 
 void CaptureReadback::EndPresent() {
+  overlay_pending_ = false;
+  overlay_source_ = nullptr;
   if (tag_ != 0 && !handled_) {
     Lost("the present did not record the readback (device lost, minimised, frame generation on, or an early return)");
   }
@@ -196,12 +201,18 @@ void CaptureReadback::Lost(const char* why) {
 }
 
 void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& present, GBuffer& gbuffer,
-                             const FrameLayers& layers) {
+                             const FrameLayers& layers, plume::RenderTexture* overlay_source,
+                             uint32_t overlay_width, uint32_t overlay_height) {
   if (tag_ == 0 || handled_ || !list || !device_ || !frames_ || !pass_timing_ || shut_down_) {
     return;
   }
   const uint64_t update = tag_ & mc::cinematic::capture::kTagUpdateMask;
   const auto config = mc::cinematic::CaptureVisualConfig();
+  const bool overlay_capture =
+      mc::cinematic::capture::overlay::IncludesOverlay(
+          mc::cinematic::capture::overlay::SelectPoint(
+              larecomp::settings::mcla_capture_overlay.Get())) &&
+      config.legacy && overlay_source && overlay_width && overlay_height;
   const auto final_plan = capture_final::MakePlan(
       present.hdr_output(), config.legacy, bool(config.mask & vis::Bit(vis::kFinal)),
       SwapChain::FormatFor(false), plume::RenderFormat::B8G8R8A8_UNORM);
@@ -214,7 +225,8 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
     return;
   }
   const auto t0 = std::chrono::steady_clock::now();
-  const uint32_t width = present.source_width(), height = present.source_height();
+  const uint32_t width = overlay_capture ? overlay_width : present.source_width();
+  const uint32_t height = overlay_capture ? overlay_height : present.source_height();
   const bool sample = config.Samples(update);
   const bool final = final_plan.final;
   if (config.crop.width && !config.crop.Fits(width, height)) {
@@ -307,7 +319,8 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
   next_readback_ = (next_readback_ + 1) % active_readbacks_;
 
   pass_timing_->Mark(list, "capture");
-  if (target_ && framebuffer_ && (config.legacy || (sample && (config.mask & vis::Bit(vis::kFinal))))) {
+  if (target_ && framebuffer_ &&
+      ((config.legacy && !overlay_capture) || (sample && (config.mask & vis::Bit(vis::kFinal))))) {
     list->barriers(plume::RenderBarrierStage::GRAPHICS,
                    plume::RenderTextureBarrier(target_.get(), plume::RenderTextureLayout::COLOR_WRITE));
     list->setFramebuffer(framebuffer_.get());
@@ -315,7 +328,7 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
     list->setFramebuffer(nullptr);
     list->barriers(plume::RenderBarrierStage::COPY,
                    plume::RenderTextureBarrier(target_.get(), plume::RenderTextureLayout::COPY_SOURCE));
-    if (config.legacy) {
+    if (config.legacy && !overlay_capture) {
       list->copyTextureRegion(
           plume::RenderTextureCopyLocation::PlacedFootprint(r.buffer.get(), final_plan.format, width_, height_,
                                                             1, row_pitch_ / 4, 0),
@@ -416,19 +429,74 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
   }
   // What follows is the present pass again.
   pass_timing_->Mark(list, "present");
-  r.busy = true;
-  handled_ = true;
   const double record_ms = MillisSince(t0);
   const uint64_t generation = generation_;
   const bool mirror_needs_coverage = sample && visual_sources_.mirror_needs_coverage;
   auto* mirror_coverage = mirror_needs_coverage ? visual_sources_.mirror_coverage : nullptr;
   const FrameWork coverage_work = mirror_coverage ? frames_->TrackWork() : FrameWork{};
+  if (overlay_capture) {
+    overlay_pending_ = true;
+    overlay_source_ = overlay_source;
+    overlay_format_ = final_plan.format;
+    overlay_readback_ = index;
+    overlay_update_ = update;
+    overlay_generation_ = generation;
+    overlay_record_ms_ = record_ms;
+    overlay_visual_frame_ = visual_frame;
+    overlay_visual_used_ = visual_used;
+    overlay_mirror_needs_coverage_ = mirror_needs_coverage;
+    overlay_mirror_coverage_ = mirror_coverage;
+    overlay_coverage_work_ = coverage_work;
+    return;
+  }
+  r.busy = true;
+  handled_ = true;
   frames_->RetireAction([this, index, update, generation, record_ms, visual_frame, visual_used,
                          mirror_needs_coverage, mirror_coverage, coverage_work] {
     Process(index, update, generation, record_ms, visual_frame, visual_used, mirror_needs_coverage,
             mirror_coverage, coverage_work);
   });
   sync_pending_ = mc::cinematic::CaptureSyncReadback(update);
+}
+
+void CaptureReadback::RecordFinalOverlay(plume::RenderCommandList* list) {
+  if (!overlay_pending_) return;
+  overlay_pending_ = false;
+  plume::RenderTexture* source = overlay_source_;
+  overlay_source_ = nullptr;
+  if (!list || !source || shut_down_ || !device_ || !frames_ || !pass_timing_ || tag_ == 0 || handled_) {
+    if (!shut_down_ && tag_ != 0 && !handled_) Lost("the final overlay readback could not be recorded");
+    return;
+  }
+  if (overlay_generation_ != generation_ || overlay_readback_ >= active_readbacks_) {
+    Lost("the readback target was made again before the overlay copy");
+    return;
+  }
+  Readback& r = readbacks_[overlay_readback_];
+  if (r.busy || !r.buffer) {
+    Lost("every GPU readback buffer is still in flight");
+    return;
+  }
+  pass_timing_->Mark(list, "capture");
+  list->barriers(plume::RenderBarrierStage::COPY,
+                 plume::RenderTextureBarrier(source, plume::RenderTextureLayout::COPY_SOURCE));
+  list->copyTextureRegion(
+      plume::RenderTextureCopyLocation::PlacedFootprint(r.buffer.get(), overlay_format_, width_, height_, 1,
+                                                        row_pitch_ / 4, 0),
+      plume::RenderTextureCopyLocation::Subresource(source));
+  pass_timing_->Mark(list, "present");
+  r.busy = true;
+  handled_ = true;
+  const FrameWork coverage_work = overlay_coverage_work_;
+  frames_->RetireAction([this, index = overlay_readback_, update = overlay_update_,
+                         generation = overlay_generation_, record_ms = overlay_record_ms_,
+                         visual_frame = overlay_visual_frame_, visual_used = overlay_visual_used_,
+                         mirror_needs_coverage = overlay_mirror_needs_coverage_,
+                         mirror_coverage = overlay_mirror_coverage_, coverage_work] {
+    Process(index, update, generation, record_ms, visual_frame, visual_used, mirror_needs_coverage,
+            mirror_coverage, coverage_work);
+  });
+  sync_pending_ = mc::cinematic::CaptureSyncReadback(overlay_update_);
 }
 
 void CaptureReadback::AfterAdvance() {
