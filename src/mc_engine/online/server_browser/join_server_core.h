@@ -22,6 +22,8 @@
 #include <utility>
 #include <vector>
 
+#include "../online_preflight.h"
+
 namespace larecomp::browser::joinserver {
 
 inline constexpr uint16_t kDefaultRelayPort = 31000;
@@ -177,6 +179,34 @@ inline std::string Word(const Target& t) {
     case Mode::kRoom: return "room:" + t.room;
     }
     return "cruise";
+}
+
+// The command-line settings --join_server applies for this run when its text parses.
+struct LaunchSettings {
+    bool accepted = false;
+    std::string server;
+    std::string enable;
+};
+
+inline LaunchSettings LaunchSettingsFor(std::string_view text) {
+    const ParseResult parsed = Parse(text);
+    if (!parsed.ok) return {};
+    return {true, parsed.target.Address(), "true"};
+}
+
+enum class StartAction { kNone, kIgnoredSource, kBadArgument, kWaitForCity };
+
+struct StartPlan {
+    StartAction action = StartAction::kNone;
+    ParseResult parsed;
+};
+
+inline StartPlan PlanStart(std::string_view text, bool from_command_line) {
+    if (text.empty()) return {};
+    if (!from_command_line) return {StartAction::kIgnoredSource, {}};
+    ParseResult parsed = Parse(text);
+    if (!parsed.ok) return {StartAction::kBadArgument, parsed};
+    return {StartAction::kWaitForCity, parsed};
 }
 
 // ------------------------------------------------------------------------------------------------------------- rooms ---
@@ -480,7 +510,8 @@ inline const char* StateName(State s) {
 // game shows and logs. `detail` is the part only the caller knows (a mod list, the number of minutes, the text the join said).
 namespace reason {
 inline constexpr const char* kBadArgument = "bad_argument";
-inline constexpr const char* kOnlineUnavailable = "online_unavailable";
+inline constexpr const char* kVersionTooOld = online_version::kVersionTooOldReason;
+inline constexpr const char* kVersionTooNew = online_version::kVersionTooNewReason;
 inline constexpr const char* kServerUnreachable = "server_unreachable";
 inline constexpr const char* kServerTooOld = "server_too_old";
 inline constexpr const char* kModsMissing = "mods_missing";
@@ -502,10 +533,16 @@ inline constexpr const char* kInSession = "in_session";
 inline constexpr const char* kNoSession = "no_session";
 }  // namespace reason
 
+// The failure reason word for a version mismatch, or nullptr when compatible.
+inline constexpr const char* VersionFailureReason(online_version::Fit fit) {
+    return online_version::VersionFailureReason(fit);
+}
+
 inline std::string FailureMessage(const std::string& why, const Target& t, const std::string& detail = {}) {
     const std::string server = t.Address();
     if (why == reason::kBadArgument) return "The join argument is not valid: " + detail + ".";
-    if (why == reason::kOnlineUnavailable) return "Online play is not available on Linux yet.";
+    if (why == reason::kVersionTooOld) return online_version::kTooOldText;
+    if (why == reason::kVersionTooNew) return online_version::kTooNewText;
     if (why == reason::kServerUnreachable) return "The server " + server + " did not answer.";
     if (why == reason::kServerTooOld) return "The server " + server + " is too old to list its rooms, so " + t.room + "'s room cannot be found.";
     if (why == reason::kModsMissing) return "The server " + server + " needs mods this game does not have: " + detail + ".";

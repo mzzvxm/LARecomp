@@ -17,13 +17,13 @@
 #include "settings/larecomp_settings.h"
 #include "spdlog_console.h"  // LarecompLogFolder()
 
-#include "../online_platform.h"
 #include "../../modloader/modsbrowser/mod_download.h"
 #include "browser_client.h"
 #include "browser_join.h"
 #include "browser_ui.h"
 #include "join_server_core.h"
 #include "larecomp_log.h"
+#include "../relay_info.h"
 
 namespace larecomp::browser {
 namespace {
@@ -50,6 +50,7 @@ enum class Phase {
     kOff,        // no --join_server in this run (or it is not allowed here)
     kWaitCity,   // waiting for the city
     kResolving,  // the worker asks the relay
+    kRechecking, // the resolve limit passed: asking the range once more
     kOpenPause,  // the pause menu is opened the way a player does, before the join is filed (join_server_core.h, PauseOpener)
     kJoining,    // the browser's join runs; it reports through JoinServerNoteFinish
     kEnded,      // done or failed, final
@@ -64,6 +65,12 @@ bool g_status_known = false;
 bool g_open_browser = false;  // a failure: the browser opens with the sentence once the city is up
 js::QuietGate g_quiet;        // no message box on screen for a short while (the join waits for it, join_server_core.h)
 bool g_quiet_logged = false;  // the "message box is still up" line was written
+// Async range re-query after the resolve limit timed out.
+std::mutex g_recheck_mutex;
+bool g_recheck_active = false;
+bool g_recheck_done = false;
+std::string g_recheck_reason;
+Clock::time_point g_recheck_started;
 js::SearchGate g_search_gate;  // the game can start a search (the words its own start asks about, join_server_core.h, SearchGate)
 bool g_search_wait_logged = false;  // the "cannot start a search yet" line was written
 Clock::time_point g_join_started;   // the browser's join was requested: the probe samples count from here
@@ -153,6 +160,32 @@ std::string ServerLabel(const ServerView& v) { return v.name.empty() ? v.address
 // Waits `d` unless the game is going away (the process ends, the detached thread with it).
 void Sleep(std::chrono::milliseconds d) { std::this_thread::sleep_for(d); }
 
+// The resolve limit passed: ask the relay range once more off the guest
+// thread; if this version is now refused, that reason replaces the timeout.
+void BeginJoinVersionRecheck(const char* original_reason) {
+    {
+        std::lock_guard<std::mutex> lk(g_recheck_mutex);
+        g_recheck_active = true;
+        g_recheck_done = false;
+        g_recheck_reason.clear();
+        g_recheck_started = Clock::now();
+    }
+    const js::Target target = g_target;
+    const std::string original = original_reason ? original_reason : "";
+    std::thread([target, original] {
+        std::string why = original;
+        std::string message;
+        larecomp::online_version::VersionFailureAfterJoin(
+            [&] { return larecomp::relay_info::QueryRange(target.host, target.port, 400); }, &why, &message);
+        std::lock_guard<std::mutex> lk(g_recheck_mutex);
+        if (!g_recheck_active) return;
+        g_recheck_done = true;
+        g_recheck_reason = why;
+    }).detach();
+    g_phase = Phase::kRechecking;
+    SetState(js::State::kConnecting, "", "Checking the server version.");
+}
+
 // The worker: asks the relay, checks the mods, finds the room. Network and disk only: no guest memory (the room's properties are
 // read by the guest thread afterwards).
 void Resolve(std::shared_ptr<Job> job, js::Target t) {
@@ -167,7 +200,14 @@ void Resolve(std::shared_ptr<Job> job, js::Target t) {
     for (int attempt = 0;; ++attempt) {
         v = QueryServerNow(t.host, t.port);
         if (v.answered) break;
-        if (attempt + 1 >= kServerTries) return finish(false, js::reason::kServerUnreachable, {});
+        if (attempt + 1 >= kServerTries) {
+            std::string why = js::reason::kServerUnreachable;
+            std::string message;
+            if (larecomp::online_version::VersionFailureAfterJoin(
+                    [&] { return larecomp::relay_info::QueryRange(t.host, t.port, 400); }, &why, &message))
+                return finish(false, why.c_str(), {});
+            return finish(false, js::reason::kServerUnreachable, {});
+        }
         Sleep(std::chrono::duration_cast<std::chrono::milliseconds>(kServerRetry));
     }
     LARECOMP_APP_INFO("[join_server] {} answers: {} players, {} rooms, ping {} ms", t.Address(), v.players, v.rooms, v.ping_ms);
@@ -220,30 +260,37 @@ void Resolve(std::shared_ptr<Job> job, js::Target t) {
 void ReadArgument() {
     g_phase = Phase::kOff;
     const std::string text = larecomp::cvar::GetFlagByName("join_server");
-    if (text.empty()) {
+    const bool from_command_line =
+        larecomp::cvar::GetFlagSource("join_server") == larecomp::cvar::Source::kCommandLine;
+    const js::StartPlan plan = js::PlanStart(text, from_command_line);
+    if (plan.action == js::StartAction::kNone) {
         // No join this run: a status file of an earlier run is not this run's answer.
         std::error_code ec;
         std::filesystem::remove(StatusPath(), ec);
         return;
     }
-    if (larecomp::cvar::GetFlagSource("join_server") != larecomp::cvar::Source::kCommandLine) {
+    if (plan.action == js::StartAction::kIgnoredSource) {
         LARECOMP_APP_WARN("[join_server] ignored: --join_server is a command line option, larecomp.toml and the environment do not take it");
         std::error_code ec;
         std::filesystem::remove(StatusPath(), ec);
         return;
     }
     g_started = Clock::now();
-    const js::ParseResult parsed = js::Parse(text);
-    if (parsed.ok) g_target = parsed.target;
-    if (!parsed.ok) {
-        LARECOMP_APP_WARN("[join_server] --join_server=\"{}\" is not valid: {}", text, parsed.error);
-        FailWith(js::reason::kBadArgument, parsed.error);
+    if (plan.action == js::StartAction::kBadArgument) {
+        LARECOMP_APP_WARN("[join_server] --join_server=\"{}\" is not valid: {}", text, plan.parsed.error);
+        FailWith(js::reason::kBadArgument, plan.parsed.error);
         return;
     }
-    if (!larecomp::kOnlineAvailable) {
-        LARECOMP_APP_WARN("[join_server] --join_server=\"{}\": {}", text, larecomp::kOnlineUnavailableText);
-        FailWith(js::reason::kOnlineUnavailable);
-        return;
+    g_target = plan.parsed.target;
+    {
+        const larecomp::online_version::PreflightResult refusal = larecomp::online_version::Preflight(
+            [&] { return larecomp::relay_info::CachedQueryRange(g_target.host, g_target.port, 400); });
+        if (refusal) {
+            LARECOMP_APP_WARN("[join_server] --join_server=\"{}\": {}", text,
+                              refusal.message);
+            FailWith(refusal.reason);
+            return;
+        }
     }
     g_phase = Phase::kWaitCity;
     SetState(js::State::kWaiting, "",
@@ -435,9 +482,28 @@ void JoinServerTick() {
             g_job.reset();  // the worker holds its own reference and its answer is dropped
             LARECOMP_APP_WARN("[join_server] asking {} took more than {} minutes: the join is cancelled", g_target.Address(),
                               std::chrono::duration_cast<std::chrono::minutes>(kResolveLimit).count());
-            FailWith(js::reason::kServerUnreachable);
+            BeginJoinVersionRecheck(js::reason::kServerUnreachable);
         }
         break;
+
+    case Phase::kRechecking: {
+        bool done = false;
+        std::string why;
+        {
+            std::lock_guard<std::mutex> lk(g_recheck_mutex);
+            if (g_recheck_done) {
+                done = true;
+                why = g_recheck_reason;
+                g_recheck_active = false;
+            } else if (Clock::now() - g_recheck_started > std::chrono::seconds(2)) {
+                g_recheck_active = false;
+                FailWith(js::reason::kServerUnreachable);
+                break;
+            }
+        }
+        if (done) FailWith(why);
+        break;
+    }
 
     case Phase::kOpenPause:
         OpenPauseTick();
@@ -467,6 +533,7 @@ void JoinServerNoteFinish(bool failed, const std::string& reason, const std::str
         LARECOMP_APP_INFO("[join_server] the search facts when the join failed ({}): {}", reason, js::DescribeSearchFacts(ReadSearchFacts()));
         // The sentences of the join's own steps; the ones that name the server come from the core.
         const bool known = reason == js::reason::kOnlineFailed || reason == js::reason::kHostNoAnswer ||
+                           reason == js::reason::kVersionTooOld || reason == js::reason::kVersionTooNew ||
                            reason == js::reason::kPauseOpen || reason == js::reason::kMenuUnavailable ||
                            reason == js::reason::kRoomGone || reason == js::reason::kRaceOn || reason == js::reason::kGarageOpen ||
                            reason == js::reason::kInSession || reason == js::reason::kNoSession;
