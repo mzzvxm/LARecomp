@@ -124,6 +124,7 @@ namespace larecomp::mouselook { bool MenuDragAxes(int16_t&, int16_t&) { return f
 namespace larecomp { int photo_zoom = 0; int MenuMousePhotoZoom(const uint8_t*) { return photo_zoom; } }
 std::atomic<int16_t> g_photo_pan_x{0}, g_photo_pan_y{0};
 std::atomic<int> g_photo_key_zoom{0};
+std::atomic<int16_t> g_road_look_y{0};
 bool photo_front = false;
 bool PhotoSnapShotInFront(const uint8_t*) { return photo_front; }
 namespace larecomp::wheel { bool SteeringWheelPresent(); }
@@ -196,6 +197,20 @@ int main() {
     { larecomp::keyboard::KeySteerScope scope{memory,0,1,status,&outcome}; }
     check(RdU16(memory,9)==0 && RdU16(memory,11)==0 && memory[7]==11 && memory[8]==22,"photo pan is gated by photo mode");
     g_photo_pan_x=g_photo_pan_y=0;
+    // The road mouse pitch merges into RY: the larger held pad value wins and failed/remote polls are left alone.
+    g_road_look_y=32767; memory[15]=0x75; memory[16]=0x30; status=0;
+    larecomp::keyboard::ApplyRoadMouseLookStick(memory,0,1,status);
+    check(RdU16(memory,15)==32767,"road mouse pitch supplies right stick Y");
+    g_road_look_y=-20000; memory[15]=0x75; memory[16]=0x30;
+    larecomp::keyboard::ApplyRoadMouseLookStick(memory,0,1,status);
+    check(RdU16(memory,15)==30000,"larger pad stick value wins over road mouse pitch");
+    status=0x48F; memory[15]=0x11; memory[16]=0x22;
+    larecomp::keyboard::ApplyRoadMouseLookStick(memory,0,1,status);
+    check(RdU16(memory,15)==0x1122,"failed pad poll is left alone");
+    status=0; g_road_look_y=32767; memory[15]=0x11; memory[16]=0x22;
+    larecomp::keyboard::ApplyRoadMouseLookStick(memory,1,1,status);
+    check(RdU16(memory,15)==0x1122,"remote player poll is left alone");
+    g_road_look_y=0;
     focused=true;
     g_steer_binding_bits[1]=2; g_keys.Down(65,false); frame_source.Begin(); Poll();
     for (int i=0;i<3;++i) check(Run(i)==4096,"each hook applies keyboard rate");
