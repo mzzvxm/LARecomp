@@ -2213,7 +2213,20 @@ void TestSymbolText() {
 
 }  // namespace
 
+static void TestGuardUnwind() {
+  bool destroyed = false;
+  const bool returned = larecomp::guarded::Call([](void* arg) {
+    struct Cleanup {
+      bool* flag;
+      ~Cleanup() { *flag = true; }
+    } cleanup{static_cast<bool*>(arg)};
+    throw 42;
+  }, &destroyed);
+  Check(!returned && destroyed, "a guarded C++ throw runs its cleanup and reports failure");
+}
+
 int main(int argc, char** argv) {
+  TestGuardUnwind();
   for (int i = 1; i < argc; ++i) g_print = g_print || std::strcmp(argv[i], "--print") == 0;
   TestTheLines();
   TestTheCapsAndTheOrder();

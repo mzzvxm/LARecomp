@@ -30,11 +30,28 @@ using Fn = void (*)(void*);
 
 namespace detail {
 #if defined(LARECOMP_GUARDED_SEH)
+#if defined(__MINGW32__)
+// Keep the C++ handler closer to the throw than the SEH handler. Unwinding
+// a C++ cleanup through __except can abort in LLVM-MinGW's libc++abi.
+__attribute__((noinline)) inline bool CallWithCppHandler(Fn fn, void* arg) noexcept {
+  try {
+    fn(arg);
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
+#endif
+
 // Only the __try in this function (a function that has C++ objects to unwind cannot hold one), and never inlined into a caller that does.
 __attribute__((noinline)) inline bool CallWithFaultHandler(Fn fn, void* arg) {
   __try {
+#if defined(__MINGW32__)
+    return CallWithCppHandler(fn, arg);
+#else
     fn(arg);
     return true;
+#endif
   } __except (1) {  // EXCEPTION_EXECUTE_HANDLER
     return false;
   }
