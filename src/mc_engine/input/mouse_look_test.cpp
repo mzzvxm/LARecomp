@@ -215,11 +215,6 @@ void TestPadTuneAndLift() {
     CHECK(Near(t.limits.pitch_limit_up, 0.20, 1e-6) && Near(t.limits.pitch_limit_down, 0.16, 1e-6));
     CHECK(Near(t.lerp, 0.35, 1e-6));
     CHECK(Near(PadLookYaw(9.0f, t.limits), 1.30, 1e-6) && Near(PadLookYaw(-9.0f, t.limits), -1.05, 1e-6));
-    // 0.75 m is the measured pad ry-up lift; pitch maps through the active tune's own limit.
-    CHECK(Near(PadLookLift(-0.20f, t.limits), 0.75, 1e-6));
-    CHECK(Near(PadLookLift(0.16f, t.limits), -0.75, 1e-6));
-    CHECK(Near(PadLookLift(-0.10f, t.limits), 0.375, 1e-6));
-    CHECK(Near(PadLookLift(-0.50f, t.limits), 0.75, 1e-6));
     // A newer tune with a corrupt lerp still supplies its limits, with the default lerp.
     tunes[1].lerp = 1.5f;
     const PadLookTune fallback = ResolveNewestPadTune(tunes, 2);
@@ -299,6 +294,48 @@ void TestPadStickAndGameReturn() {
     CHECK(Near(PadLookPitchFromLift(0.75f, l), -0.12f, 1e-6f));
     CHECK(Near(PadLookPitchFromLift(-0.75f, l), 0.08f, 1e-6f));
     CHECK(Near(PadLookPitchFromLift(0.0f, l), 0.0f, 1e-6f));
+    // A tighter pitch cap scales the injected stick against the game's full lift, not the capped angle.
+    PadLookLimits game_limits;  // 0.10 each
+    CHECK(PadLookStickY(-0.05f, game_limits) == 16384);
+    LookParams capped;
+    capped.game_returns = true;
+    capped.pitch_limit_up = capped.pitch_limit_down = 0.05f;
+    LookState capped_state;
+    capped_state.pitch = -0.05f;
+    const BoomLookWrite held = DecideBoomLookWrite(true, true, capped_state, capped, capped_state.pitch, game_limits);
+    CHECK(!held.released && held.stick_y == 16384);
+    capped_state.idle = 1.0f;
+    const BoomLookWrite released = DecideBoomLookWrite(true, true, capped_state, capped, capped_state.pitch, game_limits);
+    CHECK(released.released && released.stick_y == 0);
+    CHECK(!DecideBoomLookWrite(false, true, capped_state, capped, -0.05f, game_limits).released);
+    CHECK(DecideBoomLookWrite(false, true, capped_state, capped, -0.05f, game_limits).stick_y == 0);
+    const BoomLookWrite no_boom = DecideBoomLookWrite(true, false, capped_state, capped, -0.05f, game_limits);
+    CHECK(!no_boom.released && no_boom.stick_y == 0);
+    // Stale stick Y and context gate.
+    CHECK(RoadLookStickAllowed(true, false, true, true));
+    CHECK(!RoadLookStickAllowed(false, false, true, true));
+    CHECK(!RoadLookStickAllowed(true, true, true, true));
+    CHECK(!RoadLookStickAllowed(true, false, false, true));
+    CHECK(!RoadLookStickAllowed(true, false, true, false));
+    CHECK(LiveRoadLookStickY(32767, 1000, 1000) == 32767);
+    CHECK(LiveRoadLookStickY(32767, 1000, 1100) == 32767);
+    CHECK(LiveRoadLookStickY(32767, 1000, 1101) == 0);
+    CHECK(LiveRoadLookStickY(0, 1000, 1000) == 0);
+    CHECK(LiveRoadLookStickY(32767, 0, 1000) == 0);
+    CHECK(LiveRoadLookStickY(32767, 1100, 1000) == 0);
+    // Boom tracking: only the boom whose fields move is live; a dead boom holding our raw write is identifiable and clearable.
+    BoomLookTrack tr;
+    CHECK(!BoomLookObserve(tr, 0.0f, 0.0f));  // first look never counts as movement
+    CHECK(BoomLookObserve(tr, 0.5f, 0.0f));
+    CHECK(!BoomLookObserve(tr, 0.5f, 0.0f));
+    CHECK(BoomLookObserve(tr, 0.5f, 0.75f));
+    BoomLookNoteWrite(tr, 1.25f);
+    CHECK(BoomLookHoldsWrite(tr, 1.25f));
+    CHECK(!BoomLookHoldsWrite(tr, 1.0f));  // producer's 0.8 lerp means the live boom moved
+    BoomLookNoteCleared(tr);
+    CHECK(!BoomLookHoldsWrite(tr, 0.0f));
+    CHECK(!BoomLookObserve(tr, NAN, 0.0f));
+    CHECK(!BoomLookHoldsWrite(tr, NAN));
     // The boom's own return: after the delay StepLook holds the target and the game's producer swings cs452/456 back.
     LookParams p;
     p.game_returns = true;

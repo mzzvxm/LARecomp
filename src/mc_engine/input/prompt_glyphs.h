@@ -82,7 +82,7 @@ inline bool SlotFromName(std::string_view name, Slot* out) {
 
 // ---- context: menu keys or driving keys --------------------------------------------------------------------------------------------
 
-enum class Context : uint8_t { Menu, Drive };
+enum class Context : uint8_t { Menu, Drive, Map };
 
 // The keyboard's prompts show the key of the menu while a menu (a pause menu, a garage, a message box) is open, and before the game is entered (the title and the sign-in:
 // the mapper that answers there is the menu's); on the road they show the driving key. The pad is the same in both.
@@ -111,9 +111,21 @@ struct UiSignals {
 
 inline Context ContextFor(bool game_entered, const UiSignals& ui) { return ContextFor(game_entered, ui.any()); }
 
+// The full map is its own prompt context: its d-pad/stick CHANGE TARGET glyph is the only place the arrow-key cap art belongs.
+// A pop-up over the map stays the menu's, and before the game is entered the menu's mapper answers.
+inline Context ContextForScreen(bool game_entered, const UiSignals& ui, std::string_view movie_name) {
+  if (!game_entered) return Context::Menu;
+  if (ui.form || ui.layer) return Context::Menu;
+  if (ui.movie && movie_name == "NAVSYSMOVIE") return Context::Map;
+  return ui.any() ? Context::Menu : Context::Drive;
+}
+
 // Does the key caps' context have to be painted again? Only the keyboard family has two sets (the menu's and the road's); `painted_menu` = the context they were last painted for.
 inline bool ContextNeedsRepaint(Family family, bool game_entered, const UiSignals& ui, bool painted_menu) {
   return family == Family::Keyboard && (ContextFor(game_entered, ui) == Context::Menu) != painted_menu;
+}
+inline bool ContextNeedsRepaint(Family family, Context now, Context painted) {
+  return family == Family::Keyboard && now != painted;
 }
 
 // A movie name that belongs to the road, not to a screen: HUDMOVIE and the like (FlashNavigator names HUDMOVIE in explicit commands, `type=1 'HUDMOVIE' 'playerlist'`; the HUD's two
@@ -271,6 +283,7 @@ Art Decide(Family family, Context ctx, Slot slot, const std::vector<std::pair<Sl
     case Family::PlayStation: return PlayStationArt(slot, overrides, has_bitmap, has_file);
     case Family::Keyboard: {
       if (slot == Slot::Dpad || slot == Slot::Stick) {
+        if (ctx != Context::Map) return {};
         const std::string_view cvars[] = {"kb_ui_up", "kb_ui_down", "kb_ui_left", "kb_ui_right"};
         std::string id = "arrow_keys";
         for (size_t i = 0; i < 4; ++i) {
