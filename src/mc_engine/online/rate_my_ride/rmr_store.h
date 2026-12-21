@@ -71,6 +71,7 @@ class Store {
     uint64_t max_ride_bytes = 2ull * 1024 * 1024 * 1024;
     uint32_t new_rides_per_address_day = 20;
     uint32_t writes_per_address_day = 50;
+    uint32_t ratings_per_address_day = 500;  // ratings and purchases
     uint32_t quota_alert_percent = 85;
   };
   struct Usage {
@@ -114,6 +115,7 @@ class Store {
   // and its files. False with a reason when the target is absent or refuses.
   bool AdminDeleteRide(uint32_t id, std::string* log = nullptr);
   bool AdminRestoreRide(uint32_t id, std::string* log = nullptr);
+  bool AdminClearPin(uint64_t owner, std::string* log = nullptr);
 
   size_t record_count();
   std::string Summary();
@@ -149,15 +151,19 @@ class Store {
     int64_t day = 0;
     bool new_ride = false;
     bool count_write = false;
+    bool count_rating = false;
   };
   int64_t NowSec() const;
   Response AddressLimitRefusal(const std::string& address, bool new_ride,
-                               std::string& log) const;
+                               bool count_write, bool count_rating, int64_t day,
+                               std::string& log);
+  void PruneAddressDailyLocked(int64_t day);
   void CheckQuotaAlertLocked(std::string* log);
   uint64_t UsageBytesLocked() const;
   bool SaveNew(const Record& r, const PinUpdate& pin, const WriteAccounting& acct);
   bool SaveOverwrite(const Record& r, const PinUpdate& pin, const WriteAccounting& acct);
-  bool SaveRating(const Record& r, uint64_t rater, uint8_t value, const WriteAccounting& acct);
+  bool SaveRating(const Record& r, uint64_t rater, uint8_t value, const PinUpdate& pin,
+                  const WriteAccounting& acct);
   bool SaveUserData(const Record& r, const PinUpdate& pin, const WriteAccounting& acct);
 #ifdef LARECOMP_RMR_SQLITE
   enum class PinCheck { kMatch, kMissing, kMismatch, kCorrupt };
@@ -175,7 +181,8 @@ class Store {
   bool SaveOwnerPin(uint64_t owner, const std::array<uint8_t, 32>& hash,
                     bool legacy, int64_t pinned_at, std::string* error);
   bool BumpAddressCounters(larecomp::online::SqliteDb& db, const std::string& address,
-                           int64_t day, bool new_ride, std::string* error);
+                           int64_t day, bool new_ride, bool count_write, bool count_rating,
+                           std::string* error);
   std::map<uint64_t, PinEntry> pins_;
   bool pin_table_corrupt_ = false;
 #endif
@@ -200,6 +207,9 @@ class Store {
                      const std::string& address);
 
   std::filesystem::path dir_;
+  // Lock order: rmr::Store::mutex_ may be held while calling lb::Store
+  // (tournament notes/rewards). lb::Store::mutex_ must never call into
+  // rmr::Store while held; its owner-token check runs before it takes that lock.
   std::mutex mutex_;
   std::vector<Record> records_;
   std::map<uint32_t, Ratings> ratings_;
@@ -209,6 +219,7 @@ class Store {
   Limits limits_;
   std::function<int64_t()> clock_;
   bool quota_alert_latched_ = false;
+  int64_t last_prune_day_ = -1;
   std::mt19937_64 rng_;
   tournament::Awards awards_;
   larecomp::online::SqliteDb* db_ = nullptr;

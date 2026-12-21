@@ -211,7 +211,8 @@ struct Reply {
 };
 
 Reply HttpCall(uint16_t port, const std::string& method, const std::string& path,
-               const std::vector<uint8_t>& body = {}, uint32_t source_ipv4 = 0) {
+               const std::vector<uint8_t>& body = {}, uint32_t source_ipv4 = 0,
+               const std::string& extra_headers = "") {
   Reply reply;
   sock_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (s == kBad) return reply;
@@ -233,6 +234,7 @@ Reply HttpCall(uint16_t port, const std::string& method, const std::string& path
     return reply;
   }
   std::string request = method + " " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n";
+  request += extra_headers;
   if (!body.empty() || method == "POST") {
     request += "Content-Type: application/octet-stream\r\nContent-Length: " +
                std::to_string(body.size()) + "\r\n";
@@ -677,7 +679,8 @@ int main() {
           "seed a leaderboard row for the admin endpoint checks");
     rmr::net::HttpRequest admin_req;
     admin_req.method = "POST";
-    admin_req.path = "/admin/v1?key=test-admin-key&action=delete-ride&id=52000001";
+    admin_req.path = "/admin/v1?action=delete-ride&id=52000001";
+    admin_req.headers = {{"X-Admin-Key", "test-admin-key"}};
     admin_req.peer = "203.0.113.5:5555";
     rmr::net::HttpResponse admin_res;
     HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
@@ -685,19 +688,27 @@ int main() {
     Check(admin_res.status == 404 && fake_store.record_count() == 1,
           "the admin endpoint refuses non-loopback peers");
     admin_req.peer = "127.0.0.1:5555";
-    admin_req.path = "/admin/v1?key=wrong&action=delete-ride&id=52000001";
+    admin_req.headers = {{"X-Admin-Key", "wrong"}};
     admin_res = rmr::net::HttpResponse{};
     HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
                   "test-admin-key");
     Check(admin_res.status == 403 && fake_store.record_count() == 1,
           "the admin endpoint requires the key");
+    admin_req.headers.clear();
     admin_req.path = "/admin/v1?key=test-admin-key&action=delete-ride&id=52000001";
+    admin_res = rmr::net::HttpResponse{};
+    HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key");
+    Check(admin_res.status == 403 && fake_store.record_count() == 1,
+          "a query-string admin key is refused");
+    admin_req.path = "/admin/v1?action=delete-ride&id=52000001";
+    admin_req.headers = {{"X-Admin-Key", "test-admin-key"}};
     admin_res = rmr::net::HttpResponse{};
     HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
                   "test-admin-key");
     Check(admin_res.status == 200 && fake_store.record_count() == 0,
           "the admin endpoint deletes a ride over loopback");
-    admin_req.path = "/admin/v1?key=test-admin-key&action=restore-ride&id=52000001";
+    admin_req.path = "/admin/v1?action=restore-ride&id=52000001";
     admin_res = rmr::net::HttpResponse{};
     HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
                   "test-admin-key");
@@ -707,20 +718,28 @@ int main() {
     char owner_hex[24];
     std::snprintf(owner_hex, sizeof(owner_hex), "%016llX",
                   static_cast<unsigned long long>(admin_owner));
-    admin_req.path = std::string("/admin/v1?key=test-admin-key&action=delete-row&view=5&owner=") +
+    admin_req.path = std::string("/admin/v1?action=delete-row&view=5&owner=") +
                      owner_hex;
     admin_res = rmr::net::HttpResponse{};
     HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
                   "test-admin-key");
     Check(admin_res.status == 200 && fake_boards.usage().rows == 0,
           "the admin endpoint deletes a leaderboard row over loopback");
-    admin_req.path = std::string("/admin/v1?key=test-admin-key&action=restore-row&view=5&owner=") +
+    admin_req.path = std::string("/admin/v1?action=restore-row&view=5&owner=") +
                      owner_hex;
     admin_res = rmr::net::HttpResponse{};
     HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
                   "test-admin-key");
     Check(admin_res.status == 200 && fake_boards.usage().rows == 1,
           "the admin endpoint restores a leaderboard row over loopback");
+    admin_req.path = std::string("/admin/v1?action=clear-pin&owner=") + owner_hex;
+    admin_res = rmr::net::HttpResponse{};
+    HandleRmrHttp(admin_req, admin_res, fake_store, fake_boards, false, 4321,
+                  "test-admin-key");
+    const std::string cleared_body(admin_res.body.begin(), admin_res.body.end());
+    Check(admin_res.status == 200 &&
+              cleared_body.find("cleared owner pin") != std::string::npos,
+          "the admin endpoint clears one owner pin over loopback");
   }
   {
     lb::Request lb_write;
@@ -939,13 +958,19 @@ int main() {
       g_stop = false;
       std::string cap_port_text = std::to_string(cap_port);
       std::string cap_dir_text = cap_dir.string();
-      std::string max_rides_flag = "--max-rides";
-      std::string one = "1";
-      char* cap_args[] = {exe_name, port_flag, cap_port_text.data(), bind_flag,
-                          bind_text.data(), data_flag, cap_dir_text.data(),
-                          max_rides_flag.data(), one.data()};
+      const fs::path cap_key_path = root / "cap-admin.key";
+      std::vector<std::string> cap_args = {
+          exe_name, port_flag, cap_port_text, bind_flag, bind_text, data_flag,
+          cap_dir_text, "--max-rides", "1", "--admin-key-file",
+          cap_key_path.string(), "--new-lb-rows-per-address-per-day", "1",
+          "--ratings-per-address-per-day", "1"};
+      std::vector<char*> cap_argv;
+      for (auto& s : cap_args) cap_argv.push_back(s.data());
       std::atomic<int> cap_result{-1};
-      std::thread cap_server([&] { cap_result = larecomp_rmr_program_main(9, cap_args); });
+      std::thread cap_server([&] {
+        cap_result = larecomp_rmr_program_main(static_cast<int>(cap_argv.size()),
+                                               cap_argv.data());
+      });
       Reply cap_status;
       const bool cap_ready =
           WaitFor(cap_result, cap_port, "/status", &cap_status) && cap_status.status == 200;
@@ -978,23 +1003,87 @@ int main() {
             "an upload over the configured ride cap is refused with the protocol error");
       std::string admin_key;
       {
-        std::ifstream key_in(cap_dir / "rmr_admin.key");
+        std::ifstream key_in(cap_key_path);
         std::getline(key_in, admin_key);
         if (!admin_key.empty() && admin_key.back() == '\r') admin_key.pop_back();
       }
-      const std::string admin_base = "/admin/v1?key=" + admin_key;
-      const Reply bad_key = HttpCall(cap_port, "POST", "/admin/v1?key=wrong&action=delete-ride&id=52000001");
+      const std::string admin_header = "X-Admin-Key: " + admin_key + "\r\n";
+      Check(fs::exists(cap_key_path) && !fs::exists(cap_dir / "rmr_admin.key"),
+            "--admin-key-file moves the admin key outside the data directory");
+      const Reply query_key = HttpCall(
+          cap_port, "POST",
+          "/admin/v1?key=" + admin_key + "&action=delete-ride&id=52000001");
+      Check(query_key.status == 403, "the admin endpoint ignores a query-string key");
+      const Reply bad_key = HttpCall(
+          cap_port, "POST", "/admin/v1?action=delete-ride&id=52000001", {}, 0,
+          "X-Admin-Key: wrong\r\n");
       Check(bad_key.status == 403, "the admin endpoint over HTTP requires the key");
       const Reply deleted_http = HttpCall(
-          cap_port, "POST", admin_base + "&action=delete-ride&id=52000001");
+          cap_port, "POST", "/admin/v1?action=delete-ride&id=52000001", {}, 0, admin_header);
       Check(deleted_http.status == 200 &&
                 deleted_http.body.find("\"ok\":true") != std::string::npos,
             "the admin endpoint over HTTP deletes a ride on loopback");
       const Reply restored_http = HttpCall(
-          cap_port, "POST", admin_base + "&action=restore-ride&id=52000001");
+          cap_port, "POST", "/admin/v1?action=restore-ride&id=52000001", {}, 0, admin_header);
       Check(restored_http.status == 200 &&
                 restored_http.body.find("\"ok\":true") != std::string::npos,
             "the admin endpoint over HTTP restores a ride on loopback");
+      char owner_buf[24];
+      std::snprintf(owner_buf, sizeof(owner_buf), "%016llX",
+                    static_cast<unsigned long long>(
+                        rmr::OwnerKeyFromToken(cap_upload.token)));
+      const Reply cleared_pin = HttpCall(
+          cap_port, "POST",
+          std::string("/admin/v1?action=clear-pin&owner=") + owner_buf, {}, 0,
+          admin_header);
+      Check(cleared_pin.status == 200 &&
+                cleared_pin.body.find("\"ok\":true") != std::string::npos &&
+                cleared_pin.body.find("cleared owner pin") != std::string::npos,
+            "the admin endpoint clears one owner pin over HTTP");
+      rmr::Request cap_rate;
+      cap_rate.op = rmr::Op::kRate;
+      cap_rate.token[0] = 0x81;
+      cap_rate.record_id = 0x52000001u;
+      cap_rate.rating = 8;
+      const Reply rate_first =
+          HttpCall(cap_port, "POST", rmr::kHttpPath, rmr::EncodeRequest(cap_rate));
+      rmr::Request cap_rate2 = cap_rate;
+      cap_rate2.token[0] = 0x82;
+      const Reply rate_second =
+          HttpCall(cap_port, "POST", rmr::kHttpPath, rmr::EncodeRequest(cap_rate2));
+      rmr::Response rate_out1, rate_out2;
+      Check(rate_first.status == 200 &&
+                rmr::DecodeResponse(
+                    std::vector<uint8_t>(rate_first.body.begin(), rate_first.body.end()),
+                    rate_out1) &&
+                rate_out1.err == rmr::kOk && rate_second.status == 200 &&
+                rmr::DecodeResponse(
+                    std::vector<uint8_t>(rate_second.body.begin(), rate_second.body.end()),
+                    rate_out2) &&
+                rate_out2.err == rmr::kNotAllowed,
+            "--ratings-per-address-per-day wires the rating cap into the server");
+      lb::Request cap_lb;
+      cap_lb.op = lb::Op::kWrite;
+      cap_lb.token[0] = 0x83;
+      cap_lb.gamertag = "LbOne";
+      cap_lb.view = 9;
+      cap_lb.columns = {{lb::kAttrRating, lb::kTypeInt64, lb::kAggLast, 5}};
+      const Reply lb_one =
+          HttpCall(cap_port, "POST", lb::kHttpPath, lb::EncodeRequest(cap_lb));
+      lb::Request cap_lb2 = cap_lb;
+      cap_lb2.token[0] = 0x84;
+      cap_lb2.gamertag = "LbTwo";
+      const Reply lb_two =
+          HttpCall(cap_port, "POST", lb::kHttpPath, lb::EncodeRequest(cap_lb2));
+      lb::Response lb_out1, lb_out2;
+      Check(lb_one.status == 200 &&
+                lb::DecodeResponse(
+                    std::vector<uint8_t>(lb_one.body.begin(), lb_one.body.end()), lb_out1) &&
+                lb_out1.err == lb::kOk && lb_two.status == 200 &&
+                lb::DecodeResponse(
+                    std::vector<uint8_t>(lb_two.body.begin(), lb_two.body.end()), lb_out2) &&
+                lb_out2.err == lb::kNotAllowed,
+            "--new-lb-rows-per-address-per-day wires the new-row cap into the server");
       if (cap_result.load() == -1) std::raise(SIGTERM);
       const bool cap_exited = WaitExit(cap_result, 5);
       StopIfStillRunning(cap_result);

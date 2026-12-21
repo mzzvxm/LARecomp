@@ -59,6 +59,7 @@ class Store {
     uint64_t max_views = 1024;
     uint64_t max_rows = 200000;
     uint64_t max_bytes = 64ull * 1024 * 1024;
+    uint32_t new_rows_per_address_day = 500;
     uint32_t quota_alert_percent = 85;
   };
   struct Usage {
@@ -84,10 +85,13 @@ class Store {
   Usage usage();
   void SetClock(std::function<int64_t()> clock);
 
-  Response Handle(const Request& req, std::string* log_line = nullptr);
+  Response Handle(const Request& req, std::string* log_line = nullptr,
+                  const std::string& address = "");
 
   // Decode, handle, encode: what both the server and the local client run.
-  std::vector<uint8_t> HandleWire(const std::vector<uint8_t>& body, std::string* log_line = nullptr);
+  std::vector<uint8_t> HandleWire(const std::vector<uint8_t>& body,
+                                  std::string* log_line = nullptr,
+                                  const std::string& address = "");
 
   using OwnerTokenCheck =
       std::function<bool(uint64_t owner, const rmr::Token& token, bool legacy_row,
@@ -130,11 +134,16 @@ class Store {
   std::vector<uint64_t> Ranked(const View& view) const;
   Row MakeRow(uint64_t owner, const Entry& e, uint32_t rank) const;
   uint64_t RowBytes(const Entry& e) const;
+  uint64_t FullBytesLocked() const;
   uint64_t TotalBytesLocked() const;
   int64_t NowSec() const;
+  void PruneAddressDailyLocked(int64_t day);
+  Response AddressLimitRefusalLocked(const std::string& address, int64_t day,
+                                     std::string& log);
   void CheckQuotaAlertLocked(std::string* log);
 
-  Response Write(const Request& req, uint64_t owner, std::string& log);
+  Response Write(const Request& req, uint64_t owner, std::string& log,
+                 const std::string& address);
   bool Save();
   bool Load(std::string* error);
 #ifdef LARECOMP_RMR_SQLITE
@@ -152,7 +161,9 @@ class Store {
                        bool* read_failed = nullptr) const;
   bool BackupOversizedLegacy(const std::vector<uint8_t>& bytes, std::string* error) const;
   bool CheckLegacyUnchanged(std::string* error);
-  bool SaveWriteSqlite(uint32_t view, uint64_t owner, const Entry& e, std::string* error);
+  bool SaveWriteSqlite(uint32_t view, uint64_t owner, const Entry& e,
+                       const std::string& address, int64_t day, bool new_row,
+                       std::string* error);
   bool DropSqliteBefore(uint32_t view, int64_t before, size_t* dropped, std::string* error);
   bool DeleteRowSqlite(uint32_t view, uint64_t owner, std::string* error);
   bool RestoreRowSqlite(uint32_t view, uint64_t owner, const Entry& e, std::string* error);
@@ -168,11 +179,16 @@ class Store {
 #endif
 
   std::filesystem::path dir_;
+  // Lock order: lb::Store::mutex_ must never call into rmr::Store while held.
+  // The owner-token check runs in Handle() before this mutex is taken; rmr's
+  // tournament calls may take lb::Store::mutex_ while holding rmr::Store::mutex_.
   std::mutex mutex_;
   std::map<uint32_t, View> views_;
+  uint64_t total_bytes_ = 0;
   Limits limits_;
   std::function<int64_t()> clock_;
   bool quota_alert_latched_ = false;
+  int64_t last_prune_day_ = -1;
   OwnerTokenCheck owner_token_check_;
   std::string save_error_;
 };
