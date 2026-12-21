@@ -241,7 +241,10 @@ online_version::Range CachedQueryRange(const std::string& host, uint16_t port, i
     {
         std::lock_guard<std::mutex> lk(mutex);
         auto it = cache.find(key);
-        if (it != cache.end() && now - it->second.at < std::chrono::seconds(60)) return it->second.range;
+        if (it != cache.end()) {
+            const auto ttl = it->second.range.known ? std::chrono::seconds(3) : std::chrono::seconds(60);
+            if (now - it->second.at < ttl) return it->second.range;
+        }
     }
     const online_version::Range range = QueryRange(host, port, timeout_ms);
     {
