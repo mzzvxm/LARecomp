@@ -19,4 +19,8 @@ void StartOnlineToast(rex::ui::IUISystem& ui);
 // Keeps the pop-up up for a moment longer. Any thread.
 void OnlineToastPoke();
 
+// Shows a notice sentence in the pop-up for a few seconds (the owner's version
+// words when a relay does not fit). Any thread.
+void OnlineToastNotice(const char* text);
+
 }  // namespace larecomp
