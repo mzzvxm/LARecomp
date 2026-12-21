@@ -49,6 +49,7 @@
 #include "temporal_identities.h"
 #include "texture_decode.h"
 #include "watch.h"
+#include "../mc_engine/hooks/vinyl_trace.h"
 
 
 namespace mcla::gpu {
@@ -124,6 +125,12 @@ int32_t FloorTo8(int32_t v) {
 }
 
 using Clock = std::chrono::steady_clock;
+
+bool TraceVinylKey(const TextureKey& key) {
+  return larecomp::vinyl_trace::Enabled() &&
+         larecomp::vinyl_trace::Matches(key.base_page, key.mip_page, key.width, key.height,
+                                        key.format, key.mip_max_level);
+}
 
 uint64_t AlignUp(uint64_t v, uint64_t a) {
   return (v + a - 1) / a * a;
@@ -497,6 +504,12 @@ void ResolveCache::DrainInvalidations() {
       // image back so a partial write merges instead). MCLA's vinyl work area
       // is locked and distilled in place by the CPU: what it read
       // there was not the image, since memory does not hold it until the lock path writes it back.
+      if (TraceVinylKey(p->key)) {
+        REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} product-cpu-write-deactivate key={} ranges=[{:#010x}+{}, {:#010x}+{}]",
+                    frame_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                    larecomp::vinyl_trace::NowMs(), p->key.Describe(), p->ranges[0][0],
+                    p->ranges[0][1], p->ranges[1][0], p->ranges[1][1]);
+      }
       ++stats_.deactivated_by_cpu;
       if (watch::Active() && watch::TouchesKey(p->key)) {
         watch::Log(std::format("product {} deactivated: the CPU wrote into it", p->key.Describe()));
@@ -746,12 +759,57 @@ void ResolveCache::OnLock(const LockRecord& record,
   // over another's bytes owes guest memory only what the resolves wrote.
   const auto t0 = Clock::now();
   std::vector<ResolveMemory::AddressRange> read_ahead;
+  bool trace_lock = false;
+  TextureKey trace_lock_key;
+  bool trace_lock_key_valid = false;
+  if (larecomp::vinyl_trace::Enabled()) {
+    const uint8_t* header =
+        memory_->Read(GuestMemory::ToPhysical(record.resource) + guest::kTextureFetchOffset, 24);
+    if (header) {
+      uint32_t d[6];
+      for (uint32_t i = 0; i < 6; ++i) {
+        d[i] = LoadBe32(header + 4 * i);
+      }
+      const TextureFetch fetch = ReadTextureFetch(d);
+      if (fetch.is_texture) {
+        trace_lock_key = fetch.key;
+        trace_lock_key_valid = true;
+        if (fetch.key.width <= 1024 && fetch.key.height <= 1024 &&
+            (fetch.key.width % 256 == 0 || fetch.key.height % 256 == 0)) {
+          larecomp::vinyl_trace::Key k{};
+          k.base_page = fetch.key.base_page;
+          k.mip_page = fetch.key.mip_page;
+          k.width = fetch.key.width;
+          k.height = fetch.key.height;
+          k.format = fetch.key.format;
+          k.mip_max_level = fetch.key.mip_max_level;
+          k.dimension = fetch.key.dimension;
+          k.tiled = fetch.key.tiled;
+          k.endian = fetch.key.endian;
+          k.packed_mips = fetch.key.packed_mips;
+          larecomp::vinyl_trace::Register(k);
+        }
+      }
+    }
+    trace_lock = true;
+    REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} lock-begin addr={:#010x}+{} level={} resource={:#010x} key={} vinyl={}",
+                frame_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                larecomp::vinyl_trace::NowMs(), record.address, record.size, record.level,
+                record.resource, trace_lock_key_valid ? trace_lock_key.Describe() : std::string("?"),
+                trace_lock_key_valid && TraceVinylKey(trace_lock_key) ? 1 : 0);
+  }
   {
     const cpu_timing::Scope layout_timed(cpu_timing::Section::kLockLayout);
     LockReadAheadRanges(*memory_, record, &read_ahead);
   }
   const int64_t pages =
       resolve_memory_->WriteBack(record.address, record.size, submit_recorded, &read_ahead);
+  if (trace_lock) {
+    REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} lock-end addr={:#010x}+{} level={} pages={} vinyl={}",
+                frame_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                larecomp::vinyl_trace::NowMs(), record.address, record.size, record.level, pages,
+                trace_lock_key_valid && TraceVinylKey(trace_lock_key) ? 1 : 0);
+  }
   const uint64_t ns = uint64_t(
       std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count());
   const uint64_t id = uint64_t(record.address) << 32 | record.size;
@@ -987,6 +1045,12 @@ ResolveCache::Product* ResolveCache::Activate(const TextureKey& key, plume::Rend
     }
     if (watched && watch::TouchesKey(key)) {
       watch::Log(std::format("product {} activated at {}x", key.Describe(), p->scale));
+    }
+    if (TraceVinylKey(p->key)) {
+      REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} product-activate key={} scale={} ranges=[{:#010x}+{}, {:#010x}+{}]",
+                  frame_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                  larecomp::vinyl_trace::NowMs(), p->key.Describe(), p->scale, p->ranges[0][0],
+                  p->ranges[0][1], p->ranges[1][0], p->ranges[1][1]);
     }
     p->active = true;
     IndexRanges(*p);
@@ -1318,11 +1382,26 @@ ResolveCache::Summary ResolveCache::Execute(const ResolveRecord& r,
                          key.Describe(), key.dimension, key.stacked, r.dest_slice, level));
         break;
       }
+      const bool vinyl_dest = TraceVinylKey(key);
+      if (vinyl_dest) {
+        REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} resolve key={} level={} rect=({},{})-({},{}) caller={:#010x}",
+                    frame_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                    larecomp::vinyl_trace::NowMs(), key.Describe(), level, x0, y0, x1, y1,
+                    r.caller);
+      }
       EdramKey src_key;
       uint32_t src_format = 0;
       int32_t src_bias = 0;
       uint32_t src_header_samples = 1;
       key_of(source, &src_key, &src_format, &src_bias, &src_header_samples);
+      if (vinyl_dest) {
+        REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} resolve-src key={} level={} src={} "
+                    "src_format={} flags={:#x} src_window=({},{})-({},{}) level_wh={}x{}",
+                    frame_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                    larecomp::vinyl_trace::NowMs(), key.Describe(), level,
+                    DescribeEdramKey(src_key), src_format, flags, x0, y0, x1, y1, level_width,
+                    level_height);
+      }
       // The conversion: what the destination's fetch reads.
       // (resolve_variants.h: the same table lists the pipelines at the start.)
       const resolve_variants::Conversion conversion =
@@ -1860,6 +1939,20 @@ ResolveCache::Summary ResolveCache::Execute(const ResolveRecord& r,
         }
         resolve_memory_->Encode(list, memory_copy);
       }
+      if (vinyl_dest) {
+        uint32_t cov = 0, cells = 0;
+        if (level < p->coverage.size()) {
+          cov = p->coverage[level].covered;
+          cells = p->coverage[level].cells_x * p->coverage[level].cells_y;
+        }
+        REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} resolve-done key={} level={} active={} writes={} cov={}/{} layout={} host_tex={} src={} src_wh={}x{} src_rect=({},{})-({},{}) dst_rect=({},{})-({},{}) flags={:#x} clear={:#x}",
+                    frame_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                    larecomp::vinyl_trace::NowMs(), key.Describe(), level, p->active,
+                    p->writes, cov, cells, uint32_t(p->layout),
+                    static_cast<const void*>(p->texture.get()), DescribeEdramKey(src_key),
+                    src->width, src->height, x0, y0, x1, y1, tx0, ty0, tx1, ty1, flags,
+                    flags & 0x300u);
+      }
       ++stats_.copies;
       ++stats_.modes[mode & 0xFF];
       stats_.pixels += uint64_t(tx1 - tx0) * uint64_t(ty1 - ty0);
@@ -1992,6 +2085,11 @@ void ResolveCache::EvictSome() {
         continue;
       }
       device_->NoteReleased(ProductBytes(p));
+      if (TraceVinylKey(p.key)) {
+        REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} product-evict key={} inactive_since={}",
+                    frame_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                    larecomp::vinyl_trace::NowMs(), p.key.Describe(), p.last_frame);
+      }
       RetireProduct(p);
       ++stats_.evicted;
       it = products_.erase(it);
@@ -2039,6 +2137,11 @@ TrimResult ResolveCache::Trim(uint64_t idle_frames, uint64_t bytes, uint32_t max
     result.bytes += ProductBytes(*p);
     ++result.items;
     const TextureKey key = p->key;
+    if (TraceVinylKey(key)) {
+      REXLOG_INFO("[vinyl-gpu] f={} gf={} t={} product-trim key={} inactive_since={}",
+                  frame_, larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                  larecomp::vinyl_trace::NowMs(), key.Describe(), p->last_frame);
+    }
     RetireProduct(*p);
     ++stats_.evicted;
     products_.erase(key);

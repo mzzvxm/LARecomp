@@ -13344,5 +13344,16 @@
   ],
   "comments": [],
   "pp_depth": 0
+ },
+ "vinyl_trace": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/Garage",
+  "help": "\"Diagnostic: log car vinyl composites with '[vinyl]' and '[vinyl-gpu]' lines: each \"\n    \"regen start and layer step, the work-area state, and each resolve, encode, lock and bind of a vinyl texture. Off: \"\n    \"nothing is done. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
  }
 }

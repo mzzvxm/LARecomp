@@ -43,9 +43,13 @@
 //   - the game zeroes all counts at the end of a regen and when the work area
 //     is torn down (sub_8236D0A0, sub_8236D8B8, both hooked below): ours are
 //     then simply forgotten, never released again;
-//   - if the regen stops advancing for 3 s, or the streamer reports a failed
-//     allocation (pgStreamable sets streamer+6212), every one of ours is
-//     dropped for the rest of that regen, which is then the game's own.
+//   - if the regen stops advancing for 3 s, every one of ours is dropped for
+//     the rest of that regen, which is then the game's own. A streamer
+//     allocation failure (pgStreamable sets streamer+6212, cleared once per
+//     tick) only pauses taking new shapes once the flag has been seen clear
+//     since the regen began; the shapes already held stay held and prefetch
+//     resumes on the next clean frame. A flag already set at the regen's
+//     first sync is stale until it has been seen clear, as before.
 // Vector shapes (IsVector) have no streaming and are left alone.
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
@@ -58,11 +62,17 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <format>
 #include <mutex>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "hooks_internal.h"
 #include "settings/immortal.h"
+#include "larecomp_log.h"
+#include "vinyl_prefetch_policy.h"
+#include "vinyl_trace.h"
 
 REX_EXTERN(__imp__rex_sub_8236F910);  // the recompiled regen step
 REX_EXTERN(__imp__rex_sub_8236D0A0);  // shape library: zero every reference count
@@ -171,14 +181,9 @@ struct Prefetch {
     std::vector<uint16_t> held;  // shapes we hold one reference on
     uint32_t wipes_seen = 0;
     uint32_t wa = 0, paint = 0, lib = 0;  // the regen the references belong to
-    uint32_t progress_key = ~0u;
-    std::chrono::steady_clock::time_point progress_at{};
-    bool alloc_failed_at_start = false;
-    bool given_up = false;
+    mc::vinyl_prefetch::Run run;
 };
 Prefetch& g_pf = larecomp::Leak<Prefetch>();  // never destroyed (exit audit)
-
-constexpr auto kStallLimit = std::chrono::seconds(3);
 
 bool StreamerAllocFailed(const uint8_t* base) {
     const uint32_t streamer = ReadGuestU32(base, kStreamer);
@@ -206,6 +211,7 @@ void SyncPrefetch(uint8_t* base, uint32_t wa) {
         // Regen over: sub_8236D0A0 zeroed the counts on the way out.
         g_pf.held.clear();
         g_pf.wa = 0;
+        g_pf.run.Reset();
         return;
     }
     const uint32_t paint = ReadGuestU32(base, wa + kWaPaint);
@@ -216,56 +222,75 @@ void SyncPrefetch(uint8_t* base, uint32_t wa) {
         g_pf.wa = wa;
         g_pf.paint = paint;
         g_pf.lib = lib;
-        g_pf.progress_key = ~0u;
-        g_pf.alloc_failed_at_start = StreamerAllocFailed(base);
-        g_pf.given_up = false;
+        g_pf.run.Reset();
     }
 
     uint32_t cur_s, cur_i;
     if (!CurrentLayer(base, wa, cur_s, cur_i)) return;
 
-    // Stall / allocation watchdog.
     const auto now = std::chrono::steady_clock::now();
     const uint32_t key = (cur_s << 8) | cur_i;
-    if (key != g_pf.progress_key) {
-        g_pf.progress_key = key;
-        g_pf.progress_at = now;
-    } else if (!g_pf.held.empty() && now - g_pf.progress_at > kStallLimit) {
-        g_pf.given_up = true;
-    }
-    if (!g_pf.alloc_failed_at_start && StreamerAllocFailed(base)) g_pf.given_up = true;
+    const bool alloc_failed = StreamerAllocFailed(base);
+    const mc::vinyl_prefetch::Decision decision = g_pf.run.Step(
+        key, now, !g_pf.held.empty(), alloc_failed,
+        larecomp::settings::vinyl_shape_prefetch.Get());
+    const int32_t want = decision.want;
+    const bool given_up = decision.gave_up;
+    const bool paused = decision.paused;
 
     // The next `want` distinct bitmap shapes, in the game's layer order
     // (sub_8236D200: surface by surface, index by index), from the current one.
-    const int32_t want = g_pf.given_up ? 0 : larecomp::settings::vinyl_shape_prefetch.Get();
+    // keep_held leaves held shapes alone and skips the desired scan; PlanReach
+    // is covered by the host gate test.
     std::vector<uint16_t> desired;
-    desired.reserve(size_t(std::max(want, 0)));
-    const uint32_t surfaces = std::min<uint32_t>(ReadGuestU32(base, wa + kWaSurfaces), 5);
-    for (uint32_t s = cur_s; s < surfaces && int32_t(desired.size()) < want; ++s) {
-        const uint32_t cap = std::min<uint32_t>(ReadGuestU32(base, wa + kWaSurfaceCap + 4 * s), 64);
-        for (uint32_t i = (s == cur_s ? cur_i : 0); i < cap && int32_t(desired.size()) < want; ++i) {
-            Layer layer;
-            if (!ReadLayer(base, wa, s, i, layer) || layer.vector) continue;
-            if (!RefCountAddr(base, lib, layer.shape)) continue;
-            if (std::find(desired.begin(), desired.end(), layer.shape) == desired.end())
-                desired.push_back(layer.shape);
+    if (!decision.keep_held) {
+        desired.reserve(size_t(std::max(want, 0)));
+        const uint32_t surfaces = std::min<uint32_t>(ReadGuestU32(base, wa + kWaSurfaces), 5);
+        for (uint32_t s = cur_s; s < surfaces && int32_t(desired.size()) < want; ++s) {
+            const uint32_t cap = std::min<uint32_t>(ReadGuestU32(base, wa + kWaSurfaceCap + 4 * s), 64);
+            for (uint32_t i = (s == cur_s ? cur_i : 0); i < cap && int32_t(desired.size()) < want; ++i) {
+                Layer layer;
+                if (!ReadLayer(base, wa, s, i, layer) || layer.vector) continue;
+                if (!RefCountAddr(base, lib, layer.shape)) continue;
+                if (std::find(desired.begin(), desired.end(), layer.shape) == desired.end())
+                    desired.push_back(layer.shape);
+            }
         }
     }
 
     // Drop what is out of reach, then take what came into it.
-    for (auto it = g_pf.held.begin(); it != g_pf.held.end();) {
-        if (std::find(desired.begin(), desired.end(), *it) == desired.end()) {
-            DropOne(base, lib, *it);
-            it = g_pf.held.erase(it);
-        } else {
-            ++it;
-        }
-    }
-    for (uint16_t shape : desired) {
-        if (std::find(g_pf.held.begin(), g_pf.held.end(), shape) != g_pf.held.end()) continue;
+    const mc::vinyl_prefetch::ReachPlan plan =
+        mc::vinyl_prefetch::PlanReach(g_pf.held, desired, decision.keep_held);
+    for (uint16_t shape : plan.dropped) DropOne(base, lib, shape);
+    for (uint16_t shape : plan.taken) {
         const uint32_t a = RefCountAddr(base, lib, shape);
         WriteGuestU32(base, a, ReadGuestU32(base, a) + 1);
-        g_pf.held.push_back(shape);
+    }
+    g_pf.held = plan.held;
+    if (larecomp::vinyl_trace::Enabled()) {
+        static std::vector<uint16_t> last_held, last_desired;
+        static int32_t last_want = -1;
+        static bool last_gave_up = false;
+        static bool last_paused = false;
+        static bool last_flag = false;
+        if (last_held != g_pf.held || last_desired != desired || last_want != want ||
+            last_gave_up != given_up || last_paused != paused || last_flag != alloc_failed) {
+            last_held = g_pf.held;
+            last_desired = desired;
+            last_want = want;
+            last_gave_up = given_up;
+            last_paused = paused;
+            last_flag = alloc_failed;
+            std::string h, d;
+            for (uint16_t s : g_pf.held) h += (h.empty() ? "" : ",") + std::to_string(s);
+            for (uint16_t s : desired) d += (d.empty() ? "" : ",") + std::to_string(s);
+            LARECOMP_APP_INFO(
+                "[vinyl] f={} t={} prefetch wa={:#010x} paint={:#010x} cur=({},{}) want={} "
+                "given_up={} paused={} flag={} held=[{}] desired=[{}]",
+                larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                larecomp::vinyl_trace::NowMs(), wa, paint, cur_s, cur_i, want, given_up,
+                paused, alloc_failed, h, d);
+        }
     }
 }
 
@@ -276,16 +301,47 @@ extern "C" REX_FUNC(rex_sub_8236F910) {
     const uint32_t wa = ctx.r3.u32;
     const auto lr = ctx.lr;
     const uint32_t sp = ctx.r1.u32;
+    const bool trace = larecomp::vinyl_trace::Enabled();
+    const bool running = trace && RegenRunning(base, wa);
+    auto cur_state = [&]() {
+        return std::pair<int32_t, int32_t>{int32_t(ReadGuestU32(base, wa + kWaSurface)),
+                                           int32_t(ReadGuestU32(base, wa + kWaLayer))};
+    };
+    const auto before0 = running ? cur_state() : std::pair<int32_t, int32_t>{-1, -1};
+    const uint32_t paint0 = running ? ReadGuestU32(base, wa + kWaPaint) : 0;
     __imp__rex_sub_8236F910(ctx, base);
     SyncPrefetch(base, wa);
+    int32_t steps = 1;
+    if (running) {
+        const auto after0 = cur_state();
+        LARECOMP_APP_INFO(
+            "[vinyl] f={} t={} f910 step={} wa={:#010x} paint={:#010x} pre=({},{}) post=({},{}) "
+            "busy={} comp={}",
+            larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+            larecomp::vinyl_trace::NowMs(), steps, wa, paint0, before0.first, before0.second,
+            after0.first, after0.second, ReadGuestU8(base, wa + kWaBusy),
+            ReadGuestU8(base, wa + 1696));
+    }
 
     const int32_t budget = larecomp::settings::vinyl_layers_per_frame.Get();
     for (int32_t n = 1; n < budget && NextLayerDrawable(base, wa); ++n) {
+        const auto pre = trace ? cur_state() : std::pair<int32_t, int32_t>{-1, -1};
         ctx.r1.u32 = sp;
         ctx.lr = lr;
         ctx.r3.u64 = wa;
         __imp__rex_sub_8236F910(ctx, base);
         SyncPrefetch(base, wa);
+        ++steps;
+        if (trace) {
+            const auto post = cur_state();
+            LARECOMP_APP_INFO(
+                "[vinyl] f={} t={} f910 step={} wa={:#010x} paint={:#010x} pre=({},{}) "
+                "post=({},{}) busy={} comp={}",
+                larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
+                larecomp::vinyl_trace::NowMs(), steps, wa, paint0, pre.first, pre.second,
+                post.first, post.second, ReadGuestU8(base, wa + kWaBusy),
+                ReadGuestU8(base, wa + 1696));
+        }
     }
 }
 
