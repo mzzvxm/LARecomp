@@ -25,6 +25,7 @@
 #include "profile/larecomp_profile_store.h"
 #include "../online_enabled.h"
 #include "../online_toast.h"
+#include "../online_preflight.h"
 #include "../online_version.h"
 #include "../relay_info.h"
 #include "../system_link.h"
@@ -330,19 +331,18 @@ private:
     }
 
     // The game's pre-connect version check for a relay (a browser Play, Join or
-    // mods restart). Unknown/old relays are compatible.
-    bool CheckRelayVersion(const std::string& host, uint16_t port) {
-        const larecomp::online_version::Range range =
-            larecomp::relay_info::QueryRange(host, port, 400);
-        const char* msg = larecomp::online_version::Message(
-            larecomp::online_version::Compare(larecomp::online_version::kGame, range));
-        if (!msg) {
+    // mods restart), read from the fit this window already holds. Unknown/old
+    // relays are compatible; no network or name lookup runs on the UI thread.
+    bool CheckRelayVersion(const br::ServerView& s) {
+        const larecomp::online_version::PreflightResult refusal =
+            larecomp::online_version::PreflightForFit(s.online_fit);
+        if (!refusal) {
             version_notice_.clear();
             return true;
         }
-        version_notice_ = msg;
-        LARECOMP_APP_WARN("[browser] {}: {}", host + ":" + std::to_string(port), msg);
-        larecomp::OnlineToastNotice(msg);
+        version_notice_ = refusal.message;
+        LARECOMP_APP_WARN("[browser] {}: {}", s.address, refusal.message);
+        larecomp::OnlineToastNotice(refusal.message);
         return false;
     }
 
@@ -597,7 +597,7 @@ private:
     // Everything that joins goes through here: a server with mods first gets
     // its mods checked (and, when some are missing, the mods pop-up).
     void Act(const br::ServerView& s, Pending action) {
-        if (!CheckRelayVersion(s.host, s.port)) return;
+        if (!CheckRelayVersion(s)) return;
         action.address = s.address;
         const bool has_mods = s.http_port && (s.mods_required + s.mods_optional) > 0;
         if (has_mods && checked_mods_ != s.address + "#" + std::to_string(s.mods_crc)) {
@@ -734,7 +734,7 @@ private:
                 }
             } else if (p.finished) {
                 ImGui::TextColored(mcla::ui::kColorGood, "Done. The game restarts to load them.");
-                if (!CheckRelayVersion(mods_server_.host, mods_server_.port)) {
+                if (!CheckRelayVersion(mods_server_)) {
                     mods_download_.reset();
                     ImGui::CloseCurrentPopup();
                     ImGui::EndPopup();
