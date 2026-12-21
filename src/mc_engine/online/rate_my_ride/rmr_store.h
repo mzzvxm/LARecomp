@@ -24,6 +24,7 @@
 //
 
 #include <cstdint>
+#include <array>
 #include <filesystem>
 #include <map>
 #include <mutex>
@@ -79,6 +80,11 @@ class Store {
   // Decode, handle, encode: what both the server and the local client run.
   std::vector<uint8_t> HandleWire(const std::vector<uint8_t>& body, std::string* log_line = nullptr);
 
+  // Server-side owner token pin: check a leaderboard/library write token
+  // against the owner's pin, creating a legacy trust-on-first-use pin when
+  // the owner has no pin yet. Logs the outcome without the token.
+  bool VerifyOwnerToken(uint64_t owner, const Token& token, bool legacy_row, std::string* log_line);
+
   size_t record_count();
   std::string Summary();
   bool SaveNow();
@@ -102,10 +108,34 @@ class Store {
   bool StoreFiles(const Request& req, Record& r, std::string* why);
   bool Save();
   bool Load(std::string* error);
-  bool SaveNew(const Record& r);
-  bool SaveOverwrite(const Record& r);
+  struct PinUpdate {
+    bool needed = false;
+    bool legacy = false;
+    int64_t pinned_at = 0;
+    std::array<uint8_t, 32> hash{};
+  };
+  bool SaveNew(const Record& r, const PinUpdate& pin);
+  bool SaveOverwrite(const Record& r, const PinUpdate& pin);
   bool SaveRating(const Record& r, uint64_t rater, uint8_t value);
-  bool SaveUserData(const Record& r);
+  bool SaveUserData(const Record& r, const PinUpdate& pin);
+#ifdef LARECOMP_RMR_SQLITE
+  enum class PinCheck { kMatch, kMissing, kMismatch, kCorrupt };
+  struct PinEntry {
+    std::array<uint8_t, 32> hash{};
+    bool legacy = false;
+    bool corrupt = false;
+  };
+  static std::array<uint8_t, 32> TokenDigest(const Token& token);
+  bool LoadPins(std::string* error);
+  PinCheck CheckOwnerPin(uint64_t owner, const std::array<uint8_t, 32>& hash) const;
+  bool InsertOwnerPin(larecomp::online::SqliteDb& db, uint64_t owner,
+                      const std::array<uint8_t, 32>& hash, int64_t pinned_at,
+                      bool legacy, std::string* error);
+  bool SaveOwnerPin(uint64_t owner, const std::array<uint8_t, 32>& hash,
+                    bool legacy, int64_t pinned_at, std::string* error);
+  std::map<uint64_t, PinEntry> pins_;
+  bool pin_table_corrupt_ = false;
+#endif
   bool OpenSqlite(std::string* error, bool* imported);
   bool ParseLegacy(const std::filesystem::path& source,
                    std::vector<Record>& records,

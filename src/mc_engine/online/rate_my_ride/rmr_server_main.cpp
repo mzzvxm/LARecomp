@@ -256,6 +256,11 @@ int main(int argc, char** argv) {
     return 1;
   }
   store.AttachBoards(&boards);
+  boards.AttachOwnerTokenCheck(
+      [&store](uint64_t owner, const rmr::Token& token, bool legacy_row,
+               std::string* log) {
+        return store.VerifyOwnerToken(owner, token, legacy_row, log);
+      });
   const int64_t started = static_cast<int64_t>(std::time(nullptr));
   auto handler = [&](const rmr::net::HttpRequest& req, rmr::net::HttpResponse& resp) {
     HandleRmrHttp(req, resp, store, boards, log_full_addresses, started);

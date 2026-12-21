@@ -2262,6 +2262,7 @@ else()
         src/mc_engine/online/rate_my_ride/rmr_net.cpp
         src/mc_engine/online/leaderboards/lb_protocol.cpp
         src/mc_engine/online/leaderboards/lb_store.cpp
+        thirdparty/monocypher/monocypher.c
     )
     larecomp_enable_sqlite_store(larecomp_rmr_server)
     if(WIN32)
@@ -2301,11 +2302,31 @@ else()
         src/mc_engine/online/leaderboards/lb_protocol.cpp
         src/mc_engine/online/tournament_schedule.cpp
         src/mc_engine/online/tournament_awards.cpp
+        thirdparty/monocypher/monocypher.c
     )
     larecomp_enable_sqlite_store(larecomp_server_store_durability_test)
     target_compile_definitions(larecomp_server_store_durability_test PRIVATE LARECOMP_SQLITE_TEST=1)
     if(WIN32)
         target_compile_definitions(larecomp_server_store_durability_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
+
+    add_executable(larecomp_server_abuse_store_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/server_abuse_store_test.cpp
+        src/mc_engine/online/rate_my_ride/rmr_store.cpp
+        src/mc_engine/online/rate_my_ride/rmr_protocol.cpp
+        src/mc_engine/online/leaderboards/lb_store.cpp
+        src/mc_engine/online/leaderboards/lb_protocol.cpp
+        src/mc_engine/online/tournament_schedule.cpp
+        src/mc_engine/online/tournament_awards.cpp
+        thirdparty/monocypher/monocypher.c
+    )
+    larecomp_enable_sqlite_store(larecomp_server_abuse_store_test)
+    target_compile_definitions(larecomp_server_abuse_store_test PRIVATE LARECOMP_SQLITE_TEST=1)
+    if(WIN32)
+        target_compile_definitions(larecomp_server_abuse_store_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+        target_link_libraries(larecomp_server_abuse_store_test PRIVATE ws2_32)
+    elseif(Threads_FOUND)
+        target_link_libraries(larecomp_server_abuse_store_test PRIVATE Threads::Threads)
     endif()
 
     add_executable(larecomp_sqlite_store_test EXCLUDE_FROM_ALL
@@ -2349,6 +2370,7 @@ else()
         src/mc_engine/online/leaderboards/lb_protocol.cpp
         src/mc_engine/online/tournament_schedule.cpp
         src/mc_engine/online/tournament_awards.cpp
+        thirdparty/monocypher/monocypher.c
     )
     larecomp_enable_sqlite_store(larecomp_rmr_log_test)
     if(WIN32)
@@ -2480,6 +2502,7 @@ else()
         src/mc_engine/online/rate_my_ride/rmr_net.cpp
         src/mc_engine/online/leaderboards/lb_protocol.cpp
         src/mc_engine/online/leaderboards/lb_store.cpp
+        thirdparty/monocypher/monocypher.c
     )
     larecomp_enable_sqlite_store(larecomp_rmr_server_test)
     target_compile_definitions(larecomp_rmr_server_test PRIVATE LARECOMP_SQLITE_TEST=1)
