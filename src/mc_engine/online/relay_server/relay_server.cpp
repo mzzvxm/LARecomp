@@ -49,6 +49,7 @@
 #include "../protocol/larecomp_net_protocol.h"
 #include "../protocol/identity_protocol.h"
 #include "friends_service.h"
+#include "relay_dashboard.h"
 #include "../protocol/browser_protocol.h"
 #include "../online_version.h"
 #include "../bind_address.h"
@@ -2203,7 +2204,14 @@ bool SendHttpHead(socket_t c, const char* status, const char* ctype, uint64_t le
   h += "\r\nContent-Type: ";
   h += ctype;
   h += "\r\nContent-Length: " + std::to_string(length);
-  h += "\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n";
+  h += "\r\nConnection: close\r\nCache-Control: no-store";
+  // The panel runs only its own inline script and style, talks to its own
+  // origin, and may not be framed.
+  if (std::strncmp(ctype, "text/html", 9) == 0)
+    h += "\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; "
+         "style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; "
+         "form-action 'none'; frame-ancestors 'none'\r\nX-Content-Type-Options: nosniff";
+  h += "\r\n\r\n";
   return SendWithShutdown(c, h.data(), h.size(), deadline);
 }
 
@@ -2357,118 +2365,6 @@ std::string QueryParam(const std::string& q, const std::string& key) {
   return "";
 }
 
-// Self-contained dashboard. Reads ?key= from the URL and passes it to every API
-// call. Polls /api/state ~1.5 s. No external assets (CSP-safe, works offline).
-const char* kDashboardHtml = R"HTML(<!doctype html>
-<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MCLA Server</title><style>
-:root{--bg:#0d1117;--card:#161b22;--bd:#30363d;--tx:#e6edf3;--mut:#8b949e;--acc:#2f81f7;--ok:#3fb950;--warn:#d29922;--bad:#f85149;--host:#a371f7}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.4 system-ui,Segoe UI,Roboto,sans-serif}
-header{padding:14px 18px;border-bottom:1px solid var(--bd);display:flex;gap:20px;align-items:center;flex-wrap:wrap;background:var(--card)}
-h1{font-size:16px;margin:0;font-weight:600}.stat{font-size:12px;color:var(--mut)}.stat b{color:var(--tx);font-size:15px;display:block}
-main{padding:18px;max-width:1200px;margin:0 auto;display:grid;gap:18px}
-.card{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:14px}
-.card h2{font-size:13px;text-transform:uppercase;letter-spacing:.5px;color:var(--mut);margin:0 0 12px}
-table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--bd);white-space:nowrap}
-th{color:var(--mut);font-weight:500;font-size:11px;text-transform:uppercase}tr:last-child td{border-bottom:0}
-.tag{color:var(--host);font-weight:600}.mono{font-family:ui-monospace,Consolas,monospace;color:var(--mut)}
-.pill{display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;font-weight:600}
-.pill.host{background:rgba(163,113,247,.15);color:var(--host)}.pill.ban{background:rgba(248,81,73,.15);color:var(--bad)}
-.pill.idle{background:rgba(139,148,158,.18);color:var(--mut)}
-.rtt{font-weight:600}.g{color:var(--ok)}.y{color:var(--warn)}.r{color:var(--bad)}
-button{background:#21262d;color:var(--tx);border:1px solid var(--bd);border-radius:6px;padding:4px 9px;font-size:12px;cursor:pointer}
-button:hover{border-color:var(--acc)}button.bad:hover{border-color:var(--bad);color:var(--bad)}
-.sess{border:1px solid var(--bd);border-radius:8px;padding:12px;margin-bottom:10px}
-.sess .hd{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}.sess .nm{font-weight:600}
-.mem{display:inline-flex;gap:6px;align-items:center;background:#21262d;border-radius:6px;padding:3px 8px;margin:3px 4px 0 0;font-size:12px}
-svg{width:100%;height:340px;background:#0a0e14;border-radius:6px}
-.err{color:var(--bad);padding:20px;text-align:center}.empty{color:var(--mut);padding:16px;text-align:center}
-</style></head><body>
-<header><h1>MCLA <span style="color:var(--acc)">Server</span></h1>
-<div class=stat>Uptime<b id=up>-</b></div><div class=stat>Peers<b id=np>-</b></div>
-<div class=stat>Sessions<b id=nh>-</b></div><div class=stat>Relayed<b id=rl>-</b></div>
-<div class=stat>Send fails<b id=sf>-</b></div><div class=stat>Dropped<b id=dr>-</b></div><div class=stat>RX pkts<b id=rx>-</b></div>
-<div class=stat style="margin-left:auto" id=status>connecting…</div></header>
-<main>
-<div class=card><h2>Sessions &amp; players</h2><div id=sessions></div><div class=stat id=idle style="margin-top:8px"></div></div>
-<div class=card><h2>Topology (observed game traffic)</h2><svg id=topo viewBox="0 0 1000 340"></svg>
-<div class=stat style="margin-top:6px">Nodes = peers on a ring. A <span class=g>green line</span> = one peer actually sent game data to another in the last 5&nbsp;s (discovery excluded). Every line into one node (<span class=tag>◆</span> host) and none between guests = <b>star</b> (the visibility bug). Lines between everyone = healthy <b>mesh</b>. A session box = players trading game data right now; it splits by itself ~20&nbsp;s after they stop.</div></div>
-<div class=card><h2>All peers</h2><div id=peers></div></div>
-</main>
-<script>
-const KEY=new URLSearchParams(location.search).get('key')||'';
-const api=p=>fetch(p+(p.includes('?')?'&':'?')+'key='+encodeURIComponent(KEY));
-const dur=ms=>{let s=ms/1000|0;if(s<60)return s+'s';let m=s/60|0;if(m<60)return m+'m'+(s%60)+'s';return (m/60|0)+'h'+(m%60)+'m'};
-const num=n=>n>=1e6?(n/1e6).toFixed(1)+'M':n>=1e3?(n/1e3).toFixed(1)+'k':(''+n);
-const rttc=r=>r<0?'':r<80?'g':r<160?'y':'r';
-const esc=s=>(s+'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
-const short=v=>(v||'').split('.').slice(2).join('.');
-async function act(kind,ip){if(kind!=='unban'&&!confirm(kind+' '+ip+'?'))return;const r=await api('/api/'+kind+'?ip='+ip);if(!r.ok)alert('failed: '+r.status);setTimeout(load,300)}
-function load(){api('/api/state').then(r=>{if(!r.ok)throw r.status;return r.json()}).then(render).catch(e=>{
-  document.getElementById('status').innerHTML='<span class=r>offline / bad token ('+e+')</span>'})}
-function render(d){
- document.getElementById('status').innerHTML='<span class=g>● live</span>';
- up.textContent=dur(d.uptime_ms);np.textContent=d.peers;
- nh.textContent=d.hosts_active+(d.hosts>d.hosts_active?' (+'+(d.hosts-d.hosts_active)+' idle)':'');
- rl.textContent=num(d.relayed);sf.textContent=d.sendfail;dr.textContent=num((d.drop_src||0)+(d.drop_dst||0));rx.textContent=num(d.rx);
- const L=d.list||[],banned=new Set(d.banned||[]);
- // sessions = rooms: peers trading game data with each other right now
- const rooms={};L.forEach(p=>{(rooms[p.room]=rooms[p.room]||[]).push(p)});
- const S=document.getElementById('sessions');S.innerHTML='';let shown=0;
- Object.keys(rooms).forEach(r=>{const mem=rooms[r];const live=mem.filter(p=>p.host_state==='active');
-  if(mem.length<2&&!live.length)return;shown++;
-  const h=live[0]||mem.find(p=>p.is_host)||mem[0];
-  const div=document.createElement('div');div.className='sess';
-  div.innerHTML='<div class=hd><span class=nm>'+esc(h.is_host?(h.name||h.gamertag):h.gamertag)+(live.length?' <span class="pill host">HOST</span>':'')
-   +(live.length>1?' <span class="pill ban">'+live.length+' hosts in one room</span>':'')+'</span>'
-   +'<span class=mono>'+(h.is_host?esc(h.gamemode)+' / map '+esc(h.map)+' · ':'')+mem.length+'/'+(h.max||'?')+' players</span></div>'
-   +mem.map(p=>'<span class=mem>'+(p.host_state==='active'?'<span class=tag>◆</span> ':'')+esc(p.gamertag)+' <span class=mono>'+short(p.vip)+'</span> '
-     +(p.rtt>=0?'<span class="rtt '+rttc(p.rtt)+'">'+p.rtt+'ms</span>':'')+'</span>').join('');
-  S.appendChild(div)});
- if(!shown)S.innerHTML='<div class=empty>no active sessions</div>';
- const idle=L.filter(p=>p.host_state==='idle');
- document.getElementById('idle').innerHTML=idle.length?'Advertised as host but idle (session ended, or nobody searched in 90&nbsp;s): '
-   +idle.map(p=>esc(p.gamertag)+' <span class=mono>'+short(p.vip)+'</span>').join(', '):'';
- // peers table
- const P=document.getElementById('peers');
- if(!L.length){P.innerHTML='<div class=empty>no peers connected</div>'}else{
- P.innerHTML='<table><tr><th>Gamertag</th><th>XUID</th><th>VIP</th><th>IP:Port</th><th>Room</th><th>RTT</th><th>Conn</th><th>RX</th><th>TX</th><th></th></tr>'
-  +L.map(p=>{const b=banned.has(p.ip);return '<tr><td>'+(p.host_state==='active'?'<span class=tag>◆</span> ':'')+esc(p.gamertag)
-   +(p.host_state==='idle'?' <span class="pill idle">idle host</span>':'')
-   +(b?' <span class="pill ban">BANNED</span>':'')+'</td><td class=mono>'+p.xuid+'</td><td class=mono>'+p.vip
-   +'</td><td class=mono>'+esc(p.ip)+':'+p.port+'</td><td class=mono>'+short(p.room)+'</td>'
-   +'<td class="rtt '+rttc(p.rtt)+'">'+(p.rtt>=0?p.rtt+'ms':'-')+'</td><td class=mono>'+dur(p.conn_ms)+'</td>'
-   +'<td class=mono>'+num(p.rx_pkts)+'</td><td class=mono>'+num(p.tx_pkts)+'</td>'
-   +'<td><button onclick="act(\'kick\',\''+p.ip+'\')">Kick</button> '
-   +(b?'<button onclick="act(\'unban\',\''+p.ip+'\')">Unban</button>':'<button class=bad onclick="act(\'ban\',\''+p.ip+'\')">Ban</button>')
-   +'</td></tr>'}).join('')+'</table>'}
- drawTopo(L,d.edges||[]);
-}
-function drawTopo(L,edges){const svg=document.getElementById('topo');svg.innerHTML='';
- if(!L.length)return;
- const ns='http://www.w3.org/2000/svg';
- const idx={};L.forEach((p,i)=>idx[p.vip]=i);
- const cx=500,cy=170,rx=440,ry=132;
- const pos=L.map((p,i)=>{const a=2*Math.PI*i/L.length-Math.PI/2;
-   return{p,x:cx+Math.cos(a)*(L.length>1?rx:0),y:cy+Math.sin(a)*(L.length>1?ry:0)}});
- // directed edges (observed game flows). Draw as lines, green when both ways.
- const seen={};
- edges.forEach(e=>{const a=idx[e.f],b=idx[e.t];if(a==null||b==null||a===b)return;
-   const bidir=edges.some(x=>x.f===e.t&&x.t===e.f);const key=[e.f,e.t].sort().join('-');
-   if(bidir&&seen[key])return;seen[key]=1;
-   const l=document.createElementNS(ns,'line');l.setAttribute('x1',pos[a].x);l.setAttribute('y1',pos[a].y);
-   l.setAttribute('x2',pos[b].x);l.setAttribute('y2',pos[b].y);
-   l.setAttribute('stroke',bidir?'#3fb950':'#d29922');l.setAttribute('stroke-opacity','.6');l.setAttribute('stroke-width','2');svg.appendChild(l)});
- pos.forEach(o=>{const host=o.p.host_state==='active'||o.p.host_state==='idle';const c=document.createElementNS(ns,host?'rect':'circle');
-   if(host){c.setAttribute('x',o.x-9);c.setAttribute('y',o.y-9);c.setAttribute('width',18);c.setAttribute('height',18);c.setAttribute('transform','rotate(45 '+o.x+' '+o.y+')');c.setAttribute('fill',o.p.host_state==='active'?'#a371f7':'#6e7681')}
-   else{c.setAttribute('cx',o.x);c.setAttribute('cy',o.y);c.setAttribute('r',9);c.setAttribute('fill','#2f81f7')}
-   c.setAttribute('stroke','#0a0e14');c.setAttribute('stroke-width','2');svg.appendChild(c);
-   const t=document.createElementNS(ns,'text');t.setAttribute('x',o.x);t.setAttribute('y',o.y-15);t.setAttribute('fill','#c9d1d9');
-   t.setAttribute('font-size','11');t.setAttribute('text-anchor','middle');t.textContent=o.p.gamertag+' ('+short(o.p.vip)+')';svg.appendChild(t)})
-}
-load();setInterval(load,1500);
-</script></body></html>)HTML";
-
 // Minimal HTTP/1.1 server for the dashboard. Bounded workers, one
 // request per connection (Connection: close). Everything is token-gated but
 // the mods (GET /mods/manifest, GET /mods/file/<mod>/<path>), which every
@@ -2598,7 +2494,7 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
         reply("200 OK", "application/json", "{\"ok\":true,\"draining\":true}");
       }
     } else if (path == "/" || path == "/index.html") {
-      reply("200 OK", "text/html; charset=utf-8", kDashboardHtml);
+      reply("200 OK", "text/html; charset=utf-8", larecomp::relay::DashboardHtml());
     } else if (QueryParam(query, "key") != g_token) {
       reply("403 Forbidden", "text/plain", "bad or missing ?key=");
     } else if (path == "/api/state") {
