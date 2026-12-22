@@ -100,7 +100,8 @@ struct Player {
     }
   }
 
-  bool Register(uint64_t id, uint16_t port, const char* tag, bool host = false, int timeout_ms = 1500) {
+  bool Register(uint64_t id, uint16_t port, const char* tag, bool host = false, int timeout_ms = 1500,
+                uint32_t version = 2) {
     sid = id;
     sock = UdpClient();
     if (sock == INVALID_SOCKET) return false;
@@ -110,7 +111,7 @@ struct Player {
     m.hdr.version = kProtocolVersion;
     m.hdr.type = static_cast<uint8_t>(MsgType::kRegister);
     m.session.session_id = sid;
-    m.session.props[m.session.prop_count++] = {kOnlineVersionPropId, 2};
+    m.session.props[m.session.prop_count++] = {kOnlineVersionPropId, version};
     std::snprintf(m.session.gamertag, sizeof(m.session.gamertag), "%s", tag);
     std::snprintf(m.session.name, sizeof(m.session.name), "Session %s", tag);
     m.session.max_players = 32;
@@ -450,19 +451,43 @@ int main() {
     write_config("online_version_min = 1\n");
     Players ps;
     check(RegisterMany(ps, 17, 0xA350000000000000ull, port, "Small"), "17 peers register");
-    if (ps.size() == 17) {
-      for (size_t i = 1; i < 16; ++i) {
-        ps[0]->Send(ps[i]->vip, 3074, 1);
-        ps[i]->Send(ps[0]->vip, 3074, 2);
-      }
+    Player legacy;
+    const bool joined = legacy.Register(0xA350000000000020ull, port, "Legacy", false, 1500, 1);
+    check(joined, "version 1 joins while allowed");
+    if (ps.size() == 17 && joined) {
+      auto link = [&](Player& guest) {
+        ps[0]->Send(guest.vip, 3074, 1);
+        guest.Send(ps[0]->vip, 3074, 2);
+      };
+      for (size_t i = 1; i < 15; ++i) link(*ps[i]);
+      link(legacy);
       Sleep(200);
       DrainAll(ps);
-      check(ps[0]->delivered == 15, "16 players share a room");
-      ps[16]->Send(ps[0]->vip, 3074, 3);
-      ps[0]->Send(ps[16]->vip, 3074, 4);
+      legacy.Drain();
+      check(ps[0]->delivered == 15 && legacy.delivered == 1, "16 players share a mixed room");
+      link(*ps[15]);
       Sleep(200);
       DrainAll(ps);
-      check(ps[0]->delivered == 15 && ps[16]->delivered == 0, "the seventeenth stays outside");
+      check(ps[0]->delivered == 15 && ps[15]->delivered == 0, "the seventeenth stays outside");
+
+      write_config("online_version_min = 2\n");
+      check(HttpGetFrom(http_port, "/status", 0x7f000001, 3000).find("\"online_version_min\":2") !=
+                std::string::npos, "minimum raised to 2");
+      link(legacy);
+      link(*ps[15]);
+      Sleep(200);
+      DrainAll(ps);
+      legacy.Drain();
+      check(legacy.delivered == 2 && ps[15]->delivered == 0,
+            "the registered version 1 player and the cap survive reload");
+      legacy.Unregister();
+      Sleep(300);
+      link(*ps[15]);
+      link(*ps[16]);
+      Sleep(200);
+      DrainAll(ps);
+      check(ps[0]->delivered == 18 && ps[15]->delivered == 1 && ps[16]->delivered == 1,
+            "the room grows to 17 after the version 1 player leaves");
     }
     for (auto& p : ps) p->Unregister();
     Sleep(300);
