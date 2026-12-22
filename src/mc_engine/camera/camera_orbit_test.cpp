@@ -393,6 +393,13 @@ void TestPlayerAdjust() {
   Check(target.y > eye.y, "cockpit: positive tilt looks up", __LINE__);
 }
 
+void TestFovScale() {
+  using namespace larecomp::camorbit;
+  Check(FovScaleForCamera(1, 1.2, 1.5) == 1.2, "fov: cockpit takes the cockpit scale", __LINE__);
+  for (int chase : {2, 3, 4}) Check(FovScaleForCamera(chase, 1.2, 1.5) == 1.5, "fov: chase views take the chase scale", __LINE__);
+  for (int other : {-1, 0, 5, 6}) Check(FovScaleForCamera(other, 1.2, 1.5) == 1.0, "fov: bumper, cutscene and menus keep the game's", __LINE__);
+}
+
 void TestLegacyGate() {
   BoomLegacyGate gate;
   gate.BoomFrame(); CHECK(!gate.MatrixMayApply());  // active boom frame, zero mouse angle too
@@ -491,6 +498,7 @@ int main(int argc, char** argv) {
   TestGarageFloorClamp();
   TestLegacyGate();
   TestPlayerAdjust();
+  TestFovScale();
   for (int i = 1; i < argc; ++i) {
     const int r = Replay(argv[i]);
     if (r != 0) return r;
