@@ -17,9 +17,6 @@ inline constexpr uint32_t kReflectMarkerVariantVersion = 1;
 // Halfway between the red channel's two highest levels, on the 0..255 scale.
 inline constexpr float kReflectMarkerRedAbove = 254.5f;
 
-// The rule, on the vertex colour as the city files hold it (0xAARRGGBB).
-constexpr bool HasNoReflectHeight(uint32_t colour) { return float((colour >> 16) & 0xFFu) > kReflectMarkerRedAbove; }
-
 inline constexpr VariantShader kReflectMarkerShaders[] = {
     {"xCityLOD__VSCityLODReflect", 0xEF67100B72B1D01Cull},
     {"xCityLOD__VSCityLODReflectNight", 0x9F36334F6A3A7486ull},
