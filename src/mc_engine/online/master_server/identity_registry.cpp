@@ -471,6 +471,17 @@ std::string Registry::Authenticate(const std::map<std::string, std::string>& f,
 }
 
 std::string Registry::Handle(const std::string& body, const std::string& peer_ip) {
+    std::string reply = HandleRequest(body, peer_ip);
+    // Counted by the status line of the answer: the vocabulary is fixed in this file.
+    std::string status = "other";
+    if (reply.compare(0, 7, "status=") == 0) status = reply.substr(7, reply.find('\n') - 7);
+    std::lock_guard<std::mutex> lk(mtx_);
+    ++request_count_;
+    ++reply_counts_[status.size() > 24 ? "other" : status];
+    return reply;
+}
+
+std::string Registry::HandleRequest(const std::string& body, const std::string& peer_ip) {
     std::map<std::string, std::string> f;
     ParseFields(body, f);
     const int64_t now = NowUnix();
@@ -620,6 +631,56 @@ std::string Registry::Cancel(const std::map<std::string, std::string>& f, int64_
     if (!Save()) { r = old; return Reply({{"status", "storage_error"}}); }
     std::printf("identity: owner of \"%s\" cancelled a transfer\n", r.display.c_str());
     return Reply({{"status", "ok"}, {"recovery", code}});
+}
+
+Registry::Stats Registry::GetStats() const {
+    std::lock_guard<std::mutex> lk(mtx_);
+    const int64_t now = NowUnix();
+    Stats s;
+    s.nicks = db_.size();
+    s.day_cap = config_.registrations_per_day;
+    s.ip_cap = config_.registrations_per_ip_per_day;
+    s.tracked_ips = register_ip_rate_.size();
+    s.requests = request_count_;
+    const auto day = register_day_rate_.find("all");
+    if (day != register_day_rate_.end() && day->second.second > 0 && now >= day->second.first &&
+        now - day->second.first < 86400) {
+        s.day_window_start = day->second.first;
+        s.day_count = day->second.second;
+    }
+    for (const auto& kv : reply_counts_) s.replies.emplace_back(kv.first, kv.second);
+    if (now - per_day_at_ >= 30 || per_day_.empty()) {
+        per_day_at_ = now;
+        const int64_t today = now - now % 86400;
+        per_day_.assign(14, {0, 0});
+        for (int i = 0; i < 14; ++i) per_day_[i].first = today - int64_t(13 - i) * 86400;
+        for (const auto& kv : db_) {
+            const int64_t c = kv.second.created;
+            if (c >= per_day_[0].first && c < today + 86400) ++per_day_[size_t((c - per_day_[0].first) / 86400)].second;
+        }
+        pending_cache_ = 0;
+        for (const auto& kv : db_) pending_cache_ += kv.second.pending_until > now ? 1 : 0;
+    }
+    s.created_per_day = per_day_;
+    s.pending_transfers = pending_cache_;
+    return s;
+}
+
+Registry::NickInfo Registry::Lookup(const std::string& nick) const {
+    NickInfo out;
+    if (!ValidNick(nick)) return out;
+    std::lock_guard<std::mutex> lk(mtx_);
+    const auto it = db_.find(NormalizeNick(nick));
+    if (it == db_.end()) return out;
+    const Record& r = it->second;
+    out.found = true;
+    out.display = r.display;
+    out.fingerprint = Fingerprint(r.pub);
+    out.created = r.created;
+    out.last_seen = r.last_seen;
+    out.pending_until = r.pending_until;
+    out.expired = Expired(r, NowUnix());
+    return out;
 }
 
 }  // namespace larecomp::identity
