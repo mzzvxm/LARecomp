@@ -175,6 +175,20 @@ void Put(Edits& edits, const std::string& name, std::optional<std::string> value
   edits.push_back({name, std::move(value), update_only});
 }
 
+// Keys that ApplyPlayerConfig or a setting's alias still reads from an older file under another name. The value they give
+// wins over the registered default, so a player's return to the default needs a line of its own.
+struct OldKey {
+  std::string_view setting;
+  std::string_view old_key;
+};
+constexpr OldKey kOldKeys[] = {
+    {"gpu.resolution_scale_x", "resolution_scale"},
+    {"gpu.resolution_scale_y", "resolution_scale"},
+    {"hid.drivers", "input_backend"},
+    {"mcla_gpu_side_mirrors", "mcla_gpu_car_mirror_rt"},
+    {"mcla_gpu_light_shadows", "mcla_gpu_headlight_shadows"},
+};
+
 bool Write(const std::filesystem::path& path, const Edits& edits) {
   if (path.empty()) {
     REXLOG_ERROR("Config: no path to save to");
@@ -338,6 +352,11 @@ bool SaveCvarsToConfig(const std::filesystem::path& path, const HeldCvars& held,
     Put(edits, name, CvarTomlValue(name, value), unchanged);
   }
   hold_lock.unlock();
+  for (pf::ConfigEdit& edit : edits) {
+    for (const OldKey& old : kOldKeys) {
+      if (edit.key == old.setting) edit.old_keys.emplace_back(old.old_key);
+    }
+  }
   for (const auto& [name, value] : held) {
     if (exclude && exclude(name)) continue;
     if (IsLaunchOnlyModSwitch(name)) continue;

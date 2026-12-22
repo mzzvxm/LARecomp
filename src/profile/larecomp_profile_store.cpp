@@ -378,6 +378,7 @@ bool EditConfig(const fs::path& config, const std::vector<ConfigEdit>& edits) {
 
   const std::vector<Line> lines = SplitLines(text);
   std::vector<bool> applied(edits.size(), false);
+  std::vector<bool> has_old_key(edits.size(), false);
   std::string out;
   // Cvars are top-level keys. Past the first [table] nothing is read or added,
   // and a new key goes in right after the last line above that table.
@@ -392,6 +393,11 @@ bool EditConfig(const fs::path& config, const std::vector<ConfigEdit>& edits) {
     KeyLine parsed;
     if (!in_table) {
       parsed = ParseKeyLine(lines[i].text);
+    }
+    for (size_t k = 0; k < edits.size() && !parsed.key.empty(); ++k) {
+      for (const std::string& old_key : edits[k].old_keys) {
+        if (old_key == parsed.key) has_old_key[k] = true;
+      }
     }
     size_t hit = edits.size();
     for (size_t k = 0; k < edits.size() && !parsed.key.empty(); ++k) {
@@ -437,7 +443,7 @@ bool EditConfig(const fs::path& config, const std::vector<ConfigEdit>& edits) {
   }
   std::string added;
   for (size_t i = 0; i < edits.size(); ++i) {
-    if (!applied[i] && edits[i].value && !edits[i].update_only) {
+    if (!applied[i] && edits[i].value && (!edits[i].update_only || has_old_key[i])) {
       added.append(edits[i].key).append(" = ").append(*edits[i].value).append(eol);
     }
   }
