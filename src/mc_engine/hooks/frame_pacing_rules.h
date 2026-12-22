@@ -32,6 +32,7 @@ struct Plan {
     int64_t refresh_mode = 0;
     int64_t ideal_target = 0;
     bool refresh_phase_known = false;
+    bool skipped_refresh = false;
     int64_t target = 0;
     double latency = 0;   // QPC ticks
     double step = 0;      // exponential average, QPC ticks
@@ -120,6 +121,7 @@ inline int64_t Advance(Plan& plan, int64_t now, int64_t period, double ticks_per
 // Quantize the cumulative ideal time, retaining the fractional refresh remainder.
 inline int64_t AdvanceRefresh(Plan& plan, int64_t now, int64_t period, double ticks_per_ms,
                               int64_t refresh, int64_t phase, int64_t mode = 0) {
+    plan.skipped_refresh = false;
     const bool phase_known = phase > 0;
     const int64_t mode_key = mode ? mode : refresh;
     if (plan.refresh_mode != mode_key || (refresh > 0 && phase_known != plan.refresh_phase_known)) {
@@ -143,13 +145,22 @@ inline int64_t AdvanceRefresh(Plan& plan, int64_t now, int64_t period, double ti
         plan.planned_next = (plan.planned_next + 1) % 64;
         return 0;
     }
-    plan.ideal_target = std::max(plan.ideal_target + std::max(period, refresh), earliest);
-    const int64_t next = std::max(boundary(plan.ideal_target), boundary(plan.target + refresh / 2));
+    const int64_t ideal = plan.ideal_target + std::max(period, refresh);
+    const int64_t scheduled = std::max(boundary(ideal), boundary(plan.target + refresh / 2));
+    plan.ideal_target = std::max(ideal, earliest);
+    // A later readiness estimate only absorbs a miss if it crosses a blank
+    // beyond the one the cap would have selected anyway.
+    const int64_t next = earliest > scheduled ? boundary(earliest) : scheduled;
     const int64_t step = next - plan.target;
     plan.target = next;
     if (step < 250.0 * ticks_per_ms) {
         plan.step = plan.step > 0.0 ? plan.step + kStepAverage * (step - plan.step) : step;
     }
+    // Only break the hold near the display rate (at least 80% on average)
+    // when a half-refresh submission delay would reach the latency ceiling.
+    // With more headroom the hold preserves spacing after a spike.
+    plan.skipped_refresh = next > scheduled && plan.step <= 1.25 * refresh &&
+                           plan.latency + refresh / 2.0 >= kLatencyMaxMs * ticks_per_ms;
     plan.planned[plan.planned_next] = {plan.target, now};
     plan.planned_next = (plan.planned_next + 1) % 64;
     return step;

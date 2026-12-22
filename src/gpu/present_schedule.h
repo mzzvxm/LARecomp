@@ -94,7 +94,7 @@ class PresentSchedule {
   // late frames before it -- or 0 for at once (late even so, or a time too far
   // away to be a frame's).
   int64_t Due(int64_t target, int64_t ready, int64_t frequency = QpcFrequency(),
-              int64_t refresh_period = 0, uint32_t refresh_mode = 0);
+              int64_t refresh_period = 0, uint32_t refresh_mode = 0, bool skipped_refresh = false);
   // After the swap chain's present of a scheduled guest frame: its present
   // count (GetLastPresentCount; 0 without one), its plan, the time it was held
   // to (`due`, 0 = none) and the time it was ready (submitted, before any hold).

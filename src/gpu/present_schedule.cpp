@@ -175,7 +175,7 @@ bool BlockUntilQpc(int64_t target, void* wake_event) {
 }
 
 int64_t PresentSchedule::Due(int64_t target, int64_t ready, int64_t frequency, int64_t refresh_period,
-                             uint32_t refresh_mode) {
+                             uint32_t refresh_mode, bool skipped_refresh) {
   const uint64_t mode = refresh_period > 0
                             ? (refresh_mode ? refresh_mode : (PacingRefresh() ? PacingRefresh() : uint64_t(refresh_period)))
                             : 0;
@@ -189,8 +189,8 @@ int64_t PresentSchedule::Due(int64_t target, int64_t ready, int64_t frequency, i
   last_target_ = target;
   ++stats_.frames;
   if (refresh_period > 0) {
-    // Submit halfway before the intended refresh; retain whole missed refreshes
-    // so later frames keep their simulated display intervals.
+    // The planner already allowed for a miss beyond the cap's normal spacing.
+    if (skipped_refresh) carry_ = 0;
     carry_ = std::max<int64_t>(0, carry_ - frequency * 15 / 100000);
     const int64_t due = target + carry_ - refresh_period / 2;
     if (ready >= due) {

@@ -400,7 +400,73 @@ bool TestRefreshCarryMode() {
   const int64_t retained = schedule.Due(target + 2 * refresh, target + refresh, kFrequency, refresh + 1, 1);
   if (retained <= target + 2 * refresh - refresh / 2 + kTicksPerMs) return false;
   const int64_t changed = schedule.Due(target + 3 * refresh, target + 2 * refresh, kFrequency, refresh + 1, 2);
-  return changed == target + 3 * refresh - (refresh + 1) / 2;
+  if (changed != target + 3 * refresh - (refresh + 1) / 2) return false;
+  // A two-refresh cap has no extra blank to absorb a miss.
+  schedule.Due(target + 5 * refresh, target + 5 * refresh + kTicksPerMs, kFrequency, refresh, 2);
+  const auto slower = schedule.Due(target + 7 * refresh, target + 6 * refresh, kFrequency, refresh, 2);
+  return slower == target + 8 * refresh - refresh / 2 - kFrequency * 15 / 100000;
+}
+
+bool TestFractionalMiss(int hz, int cap) {
+  const int64_t refresh = kFrequency / hz;
+  const int64_t phase = kFrequency;
+  rules::Plan plan;
+  PresentSchedule schedule;
+  int64_t previous = 0;
+  for (int i = 0; i < 32; ++i) {
+    // Keep readiness out of the way so only the cap selects long steps.
+    const auto step = rules::AdvanceRefresh(plan, phase, kFrequency / cap, kTicksPerMs, refresh, phase);
+    auto lookahead = plan;
+    const auto following = rules::AdvanceRefresh(lookahead, phase, kFrequency / cap, kTicksPerMs, refresh, phase);
+    const bool miss = step == refresh && following == 2 * refresh;
+    const auto ready = plan.target + (miss ? kTicksPerMs : -refresh);
+    const auto due = schedule.Due(plan.target, ready, kFrequency, refresh, hz, plan.skipped_refresh);
+    if (plan.skipped_refresh) return false;
+    if (previous && step == 2 * refresh) {
+      const auto shown = phase + ((std::max(ready, due) - phase) / refresh + 1) * refresh;
+      return shown - previous == step;
+    }
+    previous = miss ? plan.target + refresh : 0;
+  }
+  return false;
+}
+
+bool TestRecoveryMark() {
+  constexpr int64_t refresh = 16 * kTicksPerMs;
+  const auto advance = [&](rules::Plan& plan, int64_t offset, int64_t phase = kFrequency) {
+    rules::AdvanceRefresh(plan, kFrequency + offset - static_cast<int64_t>(plan.latency), refresh, kTicksPerMs, refresh, phase);
+  };
+  rules::Plan plan;
+  plan.latency = rules::kLatencyMaxMs * kTicksPerMs;
+  advance(plan, 1);
+  advance(plan, refresh + 2);  // Later than ideal, still the same blank.
+  if (plan.skipped_refresh) return false;
+  auto light = plan;
+  light.latency -= refresh;
+  advance(light, 4 * refresh);
+  if (light.skipped_refresh) return false;
+  auto slower = plan;
+  slower.step = 2 * refresh;
+  advance(slower, 4 * refresh);
+  if (slower.skipped_refresh) return false;
+  advance(plan, 4 * refresh);
+  if (!plan.skipped_refresh) return false;
+  advance(plan, 5 * refresh, 0);
+  return !plan.skipped_refresh;
+}
+
+bool TestMarkedRecovery() {
+  constexpr int64_t refresh = 16 * kTicksPerMs;
+  const int64_t target = kFrequency;
+  for (bool skipped : {false, true}) {
+    PresentSchedule schedule;
+    schedule.Due(target, target + kTicksPerMs, kFrequency, refresh);
+    const PresentTarget next(target + 2 * refresh, skipped);
+    const auto due = schedule.Due(next.Qpc(), target + refresh, kFrequency, refresh, 0, next.SkippedRefresh());
+    const auto carry = skipped ? 0 : refresh - kFrequency * 15 / 100000;
+    if (due != target + 2 * refresh - refresh / 2 + carry) return false;
+  }
+  return true;
 }
 
 bool TestRefreshDeadline() {
@@ -472,7 +538,7 @@ enum class DisplayPath { Phase, Interval, Vulkan };
 // Hold phase availability fixed to isolate cadence from statistics dropouts.
 // A CPU-bound update overlaps a short renderer as in Simulate below. Assume
 // submitted GPU work has finished by the first blank after Present.
-bool DisplayRun(int hz, int work, bool jitter, DisplayPath path, bool miss = false) {
+bool DisplayRun(int hz, int work, bool jitter, DisplayPath path, bool miss = false, unsigned delays = 0) {
   const bool aligned = path == DisplayPath::Phase;
   const bool fifo = path == DisplayPath::Vulkan;
   const int64_t frequency = QpcFrequency();
@@ -495,10 +561,14 @@ bool DisplayRun(int hz, int work, bool jitter, DisplayPath path, bool miss = fal
   std::map<int, int> histogram;
   int64_t start = phase + frequency / 1000;
   int64_t release = 0, ready = 0, presented = 0, shown = 0;
-  int64_t elapsed = 0, worst = 0;
+  int64_t elapsed = 0, worst = 0, previous_due = 0;
+  int64_t lost = 0;
+  bool at_bound = false;
   uint32_t random = 42;
   constexpr int samples = 1200;
   constexpr int warmup = 600;
+  constexpr unsigned first_delay = 660;
+  constexpr unsigned next_spike = 720;
   SetPacingRefresh(hz, refresh);
   for (uint32_t i = 1; i <= warmup + samples; ++i) {
     const auto step = rules::Update(plan, start, ms, [&] {
@@ -513,15 +583,20 @@ bool DisplayRun(int hz, int work, bool jitter, DisplayPath path, bool miss = fal
     random = 1664525u * random + 1013904223u;
     const int noise = jitter ? int((random >> 8) % 4001) - 2000 : 0;
     start = std::max(start + (work * 1000 + noise) * frequency / 1000000, release);
-    const int64_t prepared = std::max(start, ready) + 5 * tail;
+    // A renderer near its budget with isolated 25-40 ms spikes. Delay
+    // consecutive flips between spikes, leaving time to drain before the next.
+    int render_us = 3000;
+    if (delays) render_us = i % 90 == 0 ? 25000 + int(random % 15001) : 12000 + int(random % 6001);
+    const int64_t prepared = std::max(start, ready) + render_us * frequency / 1000000 - tail;
     release = std::max(prepared, presented);
     // Three images, one scanning out. Model back pressure at Vulkan
     // acquire or at DXGI Present (latency two, sync interval one).
     const int64_t slot = queue.size() >= 2 ? queue.front().at : 0;
     ready = (fifo ? std::max(release, slot) : release) + tail;
-    const auto due = schedule.Due(plan.target, ready, frequency, aligned ? refresh : 0, hz);
+    const auto due = schedule.Due(plan.target, ready, frequency, aligned ? refresh : 0, hz, plan.skipped_refresh);
     presented = std::max({ready, due, slot});
-    schedule.NotePresented(i, plan.target, due, ready, release - prepared);
+    schedule.NotePresented(i, plan.target, due, ready, DeadlineWaitTicks(prepared, release, previous_due));
+    previous_due = due;
     Flip last{};
     while (!queue.empty() && queue.front().at <= presented) {
       last = queue.front();
@@ -532,7 +607,12 @@ bool DisplayRun(int hz, int work, bool jitter, DisplayPath path, bool miss = fal
     const auto count = TakePresentReports(reports, 2);
     for (uint32_t j = 0; j < count; ++j) feedback.push_back({presented, reports[j]});
     const auto blank = phase + ((presented - phase) / refresh + 1) * refresh;
-    const auto next = std::max(blank, shown + refresh) + (miss && i == warmup + 1 ? refresh : 0);
+    const bool delayed = (miss && i == warmup + 1) || (i >= first_delay && i < first_delay + delays);
+    const auto next = std::max(blank, shown + refresh) + (delayed ? refresh : 0);
+    if (delays && i >= first_delay && i < next_spike) {
+      lost += (next - shown) / refresh - 1;
+      at_bound |= plan.need_ms > plan.bound_ms && plan.latency >= plan.bound_ms * ms;
+    }
     queue.push_back({next, i});
     if (i > warmup) {
       const auto interval = next - shown;
@@ -543,6 +623,11 @@ bool DisplayRun(int hz, int work, bool jitter, DisplayPath path, bool miss = fal
     shown = next;
   }
   SetPacingRefresh(0);
+  if (delays) {
+    std::printf("%u delayed flips cost %lld refreshes, bound reached %d\n", delays,
+                static_cast<long long>(lost), at_bound);
+    return at_bound && lost == delays;
+  }
   std::printf("%dHz %dms jitter=%d %s %.3f fps max-step-error=%.3fms refreshes", hz, work,
               jitter, fifo ? "Vulkan" : aligned ? "phase" : "interval", samples * double(frequency) / elapsed,
               worst / ms);
@@ -707,6 +792,12 @@ int main(int argc, char** argv) {
   pass &= check("fractional refresh cadence preserves its mean", TestFractionalCadence());
   pass &= check("unmeasured phase uses the free plan without drift ticks", TestNoStatistics());
   pass &= check("refresh measurement rejects game-paced VRR", TestMeasuredPeriodBounds());
+  pass &= check("planner marks only a displaced blank near refresh rate", TestRecoveryMark());
+  pass &= check("only marked recovery consumes carry", TestMarkedRecovery());
+  pass &= check("60 on 90 retains fractional spacing after a miss", TestFractionalMiss(90, 60));
+  pass &= check("80 on 90 retains fractional spacing after a miss", TestFractionalMiss(90, 80));
+  pass &= check("100 on 144 retains fractional spacing after a miss", TestFractionalMiss(144, 100));
+  pass &= check("120 on 144 retains fractional spacing after a miss", TestFractionalMiss(144, 120));
   pass &= check("refresh carry recovers after a stall", TestRefreshCarryRecovery());
   pass &= check("measured fractional refresh stays aligned", TestRefreshMeasuredPhase());
   pass &= check("stale display statistics cannot anchor the phase", TestStaleDisplayStatistics());
@@ -730,6 +821,8 @@ int main(int argc, char** argv) {
         for (auto path : {DisplayPath::Phase, DisplayPath::Interval, DisplayPath::Vulkan})
           cadence &= DisplayRun(hz, work, jitter, path);
   pass &= check("stable phase tracks scanout under CPU load", cadence);
+  for (unsigned delays : {1u, 2u, 3u})
+    pass &= check("delayed flips do not stall later frames", DisplayRun(60, 15, false, DisplayPath::Phase, false, delays));
   std::puts("Control with one delayed flip");
   pass &= check("a missed display interval is detected", !DisplayRun(60, 20, false, DisplayPath::Phase, true));
   return pass ? 0 : 1;
