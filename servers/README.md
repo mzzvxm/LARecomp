@@ -178,3 +178,35 @@ activation when `LISTEN_PID` names the process and `LISTEN_FDS` is at least 1.
 On a clean stop they fold SQLite's write-ahead log into the databases. Copy a
 database only with the server stopped, or through SQLite's online backup.
 See each program's header comment for its full option list.
+
+## Hosting large rooms
+
+Set `online_version_min = 2` in the relay's `server.toml` before hosting rooms above 16 players. Leave `online_version_max` unset unless you need an upper limit. By default the relay accepts every version. A client without a version counts as version 1 and can crash in a large room. Version 2 supports 31 players in a room and 16 in a race. The range applies to new registrations across the whole relay. Reloading leaves existing players connected.
+
+| Relay setting | Default | What it limits |
+|---|---|---|
+| `limit_peer_pps` | 5000 | Packets per second per player |
+| `limit_discovery_pps` | 50 | Discovery packets per second per player |
+| `limit_unanswered_pps` | 1000 | Packets per second to players who have yet to reply |
+| `limit_ip_pps` | 60000 | Packets per second from everyone at one address |
+| `limit_fanout_pps` | 100000 | Broadcast copies per second across the relay |
+| `max_peers_per_ip` | 128 | Simultaneous players per address, configurable from 1 to 4096 |
+
+Zero disables the corresponding packet limit. Stateless queries have a separate budget of 120 per second per address and 20,000 per second overall.
+
+## Accessing the two panels
+
+Keep the keys and complete URLs private. Read the key from the indicated file in each server's data directory. Replace `KEY` in the URL. Use a local browser or forward the port over SSH. Keep the panels off public proxies.
+
+| Service | Local address | Key | Actions |
+|---|---|---|---|
+| Relay on UDP 31000 | `http://127.0.0.1:31001/?key=KEY` | `relay_admin.key` | Inspect sessions and players, kick a player, ban or unban an address. Bans persist in `relay_bans.txt`. |
+| Master with `--admin-port 31005` | `http://127.0.0.1:31005/?key=KEY` | `master_admin.key` | Under **Relays**, hide or restore a listing. **Nicks** is read-only. |
+
+For a remote host, run the following on your computer with your SSH login and host. Use the same local and remote port numbers as the services. Leave the connection open while using the panels, then close it.
+
+```sh
+ssh -N -L 127.0.0.1:31001:127.0.0.1:31001 -L 127.0.0.1:31005:127.0.0.1:31005 user@server
+```
+
+The relay serves public mod downloads on the same TCP port as the dashboard. Only local connections can use the dashboard and its API. The master's panel listens only on loopback and is off unless you set its port.
