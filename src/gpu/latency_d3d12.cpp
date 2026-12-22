@@ -17,6 +17,7 @@
 // the same author.
 
 #include "latency_backend.h"
+#include "latency_reflex.h"
 
 #include <array>
 #include <atomic>
@@ -268,10 +269,10 @@ class NvapiReflex final : public Reducer {
   NvAPI_Status SetSleepMode(bool on, bool boost) {
     NvSetSleepModeParams params = {};
     params.version = NvVersion1<NvSetSleepModeParams>();
-    params.bLowLatencyMode = on ? 1 : 0;
-    params.bLowLatencyBoost = (on && boost) ? 1 : 0;
-    // The markers decide where the wait goes (the neutral mode has no wait to place).
-    params.bUseMarkersToOptimize = on ? 1 : 0;
+    const auto mode = D3D12ReflexSleepMode(on, boost);
+    params.bLowLatencyMode = mode.enabled;
+    params.bLowLatencyBoost = mode.boost;
+    params.bUseMarkersToOptimize = mode.optimize_with_markers;
     return set_sleep_mode_(device_.Get(), &params);
   }
 
