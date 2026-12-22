@@ -1398,7 +1398,7 @@ void TestPass(const std::string& gpu_dir) {
   in.lamp_shadow = &w.frame;
   in.debug = lp::kDebugVisibility;
   std::vector<uint8_t> bytes(lp::kBufferAlloc, 0xAB);
-  lp::BuildBuffer(in, selection, bytes.data());
+  lp::BuildBuffer(in, selection, bytes.data(), {false, 0});
   lp::PassHeader h;
   std::memcpy(&h, bytes.data(), sizeof(h));
   Check((h.flags & lp::kFlagLampShadow) != 0 && (h.flags & lp::kFlagShadow) == 0 && h.debug == lp::kDebugVisibility && h.count == 1,
@@ -1420,7 +1420,7 @@ void TestPass(const std::string& gpu_dir) {
   in.lamp_shadow = nullptr;
   in.neon_stencil_slot = 713;  // A slot supplied without neon bodies must be ignored.
   std::vector<uint8_t> bare(lp::kBufferAlloc, 0xCD);
-  lp::BuildBuffer(in, selection, bare.data());
+  lp::BuildBuffer(in, selection, bare.data(), {false, 0});
   std::memcpy(&h, bare.data(), sizeof(h));
   uint32_t stencil_slot;
   std::memcpy(&stencil_slot, bare.data() + lp::kNeonStencilOffset, sizeof(stencil_slot));

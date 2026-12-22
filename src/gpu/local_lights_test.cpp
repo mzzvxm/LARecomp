@@ -829,7 +829,7 @@ void BufferChecks() {
   s.lights[1] = HeadlightOf(5, 4.0f);
   s.count = 2;
   std::vector<uint8_t> bytes(lp::kBufferAlloc, 0xAB);
-  lp::BuildBuffer(in, s, bytes.data());
+  lp::BuildBuffer(in, s, bytes.data(), {false, 0});
   lp::PassHeader h;
   std::memcpy(&h, bytes.data(), sizeof(h));
   Check(h.count == 2 && h.flags == (lp::kFlagMaterial | lp::kFlagOcclusion), "the header says two lights, the material plane and the height factor");
@@ -849,6 +849,12 @@ void BufferChecks() {
     const GpuLight row = PackGpuLight(s.lights[i]);
     Check(std::memcmp(bytes.data() + lp::kLightsOffset + 64 * i, &row, 64) == 0, "a light's row in the buffer is its GpuLight");
   }
+  for (bool enabled : {true, false}) {
+    lp::BuildBuffer(in, s, bytes.data(), {enabled, 3});
+    GpuLight packed;
+    std::memcpy(&packed, bytes.data() + lp::kLightsOffset + sizeof(GpuLight), sizeof(packed));
+    Check((UnpackGpuLight(packed).flags & 0x70u) == (enabled ? 0x30u : 0u), "deferred headlight follows the preset even in the garage");
+  }
   const auto zero_byte = [](uint8_t byte) { return byte == 0; };
   const bool zero_after = std::all_of(bytes.begin() + lp::kLightsOffset + 128,
                                       bytes.begin() + lp::kNeonStencilOffset, zero_byte) &&
@@ -856,7 +862,7 @@ void BufferChecks() {
   Check(zero_after, "the rows past the count and the padding are zero");
   // no OcclusionInfo: the flag is not set
   in.units.occ[3] = 0.0f;
-  lp::BuildBuffer(in, s, bytes.data());
+  lp::BuildBuffer(in, s, bytes.data(), {false, 0});
   std::memcpy(&h, bytes.data(), sizeof(h));
   Check((h.flags & lp::kFlagOcclusion) == 0, "without OcclusionInfo the height factor flag is off");
 }
@@ -937,7 +943,7 @@ void ShadowBufferChecks() {
     s.count = 4;  // the rig's four lights: the shadowed cars first, the rest unshadowed
     in.shadow = &sf;
     std::vector<uint8_t> bytes(lp::kBufferAlloc, 0xAB);
-    lp::BuildBuffer(in, s, bytes.data());
+    lp::BuildBuffer(in, s, bytes.data(), {false, 0});
     lp::PassHeader h;
     std::memcpy(&h, bytes.data(), sizeof(h));
     Check((h.flags & lp::kFlagShadow) != 0 && lp::ShadowTableNeeded(s, &sf), std::string("the table is in the buffer at the ") + lv.name + " level");
@@ -959,7 +965,7 @@ void ShadowBufferChecks() {
       lp::PassInputs with_word = in;
       with_word.kernel_word = shadow_filter::PackParams(shadow_filter::MakeParams(0.12, 3));
       std::vector<uint8_t> more(lp::kBufferAlloc, 0xAB);
-      lp::BuildBuffer(with_word, s, more.data());
+      lp::BuildBuffer(with_word, s, more.data(), {false, 0});
       uint32_t word;
       std::memcpy(&word, more.data() + LP_SHADOW_OFF_KERNEL, 4);
       const shadow_filter::Params back = shadow_filter::UnpackParams(word);
@@ -1017,7 +1023,7 @@ void ShadowBufferChecks() {
     // the bytes of such a buffer: the flag clear and the table region zero
     in.shadow = &no_atlas;
     std::vector<uint8_t> bytes(lp::kBufferAlloc, 0xCD);
-    lp::BuildBuffer(in, s, bytes.data());
+    lp::BuildBuffer(in, s, bytes.data(), {false, 0});
     lp::PassHeader h;
     std::memcpy(&h, bytes.data(), sizeof(h));
     bool zero = true;
@@ -1069,7 +1075,7 @@ void ShadowPixelChecks() {
     s.count = 1;
     in.shadow = &sf;
     std::vector<uint8_t> bytes(lp::kBufferAlloc, 0);
-    lp::BuildBuffer(in, s, bytes.data());
+    lp::BuildBuffer(in, s, bytes.data(), {false, 0});
     lp::PassHeader h;
     std::memcpy(&h, bytes.data(), sizeof(h));
     const bool table = (h.flags & lp::kFlagShadow) != 0;
@@ -1258,7 +1264,7 @@ void TwinChecks() {
     s.lights[0] = l;
     s.count = 1;
     std::vector<uint8_t> bytes(lp::kBufferAlloc, 0);
-    lp::BuildBuffer(in, s, bytes.data());
+    lp::BuildBuffer(in, s, bytes.data(), {false, 0});
     const hlsl_shim::LpGlobals g = ShimGlobals(bytes.data());
     CheckRel(hlsl_shim::LpLinearDepth(stored, g.lin), lp::LinearDepth(stored, in.lin), 1.0e-5, 1.0e-6, "the twin's linear depth");
     const float t_twin = hlsl_shim::LpLinearDepth(stored, g.lin);
@@ -1368,7 +1374,7 @@ void PbrLightChecks() {
     lp::Selection s;
     s.lights[0] = l;
     s.count = 1;
-    lp::BuildBuffer(in, s, bytes.data());
+    lp::BuildBuffer(in, s, bytes.data(), {false, 0});
     const hlsl_shim::LpGlobals g = ShimGlobals(bytes.data());
     const hlsl_shim::LlLight ul = hlsl_shim::LlUnpack(ShimRow(l));
     const bool vehicle = (round % 2) == 0;
@@ -1805,7 +1811,7 @@ void CostChecks() {
     lp::Selection s;
     for (const Light& l : lights) s.lights[s.count++] = l;
     std::vector<uint8_t> bytes(lp::kBufferAlloc, 0);
-    lp::BuildBuffer(in, s, bytes.data());
+    lp::BuildBuffer(in, s, bytes.data(), {false, 0});
     const hlsl_shim::LpGlobals g = ShimGlobals(bytes.data());
     std::vector<hlsl_shim::LlLight> rows_of;
     for (const Light& l : lights) rows_of.push_back(hlsl_shim::LlUnpack(ShimRow(l)));
@@ -1954,7 +1960,7 @@ void CostChecks() {
     s.lights[0] = l;
     s.count = 1;
     std::vector<uint8_t> bytes(lp::kBufferAlloc, 0);
-    lp::BuildBuffer(in, s, bytes.data());
+    lp::BuildBuffer(in, s, bytes.data(), {false, 0});
     const hlsl_shim::LpGlobals g = ShimGlobals(bytes.data());
     const hlsl_shim::float3 up(0.0f, 1.0f, 0.0f);
     const hlsl_shim::float3 white(1.0f, 1.0f, 1.0f);
@@ -3265,7 +3271,7 @@ void NeonBodyChecks() {
   in.neon_bodies = &bodies;
   in.neon_stencil_slot = 713u;
   std::array<uint8_t, lp::kBufferAlloc> packed;
-  lp::BuildBuffer(in, {}, packed.data());
+  lp::BuildBuffer(in, {}, packed.data(), {false, 0});
   body::NeonBody decoded;
   std::memcpy(&decoded, packed.data() + lp::kNeonBodyOffset + 2 * sizeof(decoded), sizeof(decoded));
   Check(inside(decoded, float3(12.2f, 3.4f, 30.4f)) && !inside(decoded, float3(12.2f, 3.4f, 31.2f)),
@@ -3274,7 +3280,7 @@ void NeonBodyChecks() {
   std::memcpy(&stencil_slot, packed.data() + lp::kNeonStencilOffset, sizeof(stencil_slot));
   Check(stencil_slot == 713u, "the tube uses the published full-size stencil slot");
   in.neon_bodies = nullptr;
-  lp::BuildBuffer(in, {}, packed.data());
+  lp::BuildBuffer(in, {}, packed.data(), {false, 0});
   std::memcpy(&stencil_slot, packed.data() + lp::kNeonStencilOffset, sizeof(stencil_slot));
   Check(stencil_slot == kNoLightSlot, "the stencil slot is absent when no tube bodies are uploaded");
   Check(std::all_of(packed.begin() + lp::kNeonBodyOffset, packed.begin() + lp::kNeonStencilOffset,

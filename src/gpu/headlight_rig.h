@@ -112,6 +112,7 @@ bool VariantSelected();
 // Whether HEADLIGHTS (mcla_gpu_headlights, `auto` resolved for this graphics card) is on: the master of both the forward stage and the deferred pass's headlights. Read from the live setting; the
 // deferred pass (local_lights.cpp) asks it for its wants of the G-buffer. Render thread.
 bool SettingOn();
+larecomp::gpu::light_laws::SurfaceBeam CurrentBeam();
 
 // The route this frame was started with (what VariantSelected decides by): SampleRoute's last value. Any thread.
 larecomp::gpu::headlight_pass::Route CurrentRoute();
