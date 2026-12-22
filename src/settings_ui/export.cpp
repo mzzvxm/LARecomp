@@ -59,9 +59,7 @@ std::optional<Table> KeyboardBindings(const Table& settings) {
         if (action.contexts & 2u) contexts.push_back("menu");
         if (action.contexts & keys::Title) contexts.push_back("title");
         std::string description = "Keys or mouse buttons for " + std::string(action.name) + ".";
-        if (action.id == "drive.pause")
-            description = "Pause is normally opened with Start / Pause.";
-        else if (action.group == keys::Group::Extra)
+        if (action.group == keys::Group::Extra)
             description = "Host keys sent by the controller's " + std::string(action.name) +
                           " button. Assign that button in Customize.";
         Table row{{"id", action.id}, {"name", action.name}, {"group", group},
