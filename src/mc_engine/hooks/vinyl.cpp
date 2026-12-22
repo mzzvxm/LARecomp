@@ -32,6 +32,7 @@
 #include "larecomp_guest.h"
 #include "vinyl_finalize_guard.h"
 #include "vinyl_trace.h"
+#include "vinyl_work.h"
 #include <rex/xenos/fetch.h>
 #include <rex/xenos/texture.h>
 
@@ -531,7 +532,14 @@ REX_EXTERN(__imp__rex_sub_8236D1B8);  // livery texture slot release
 REX_EXTERN(__imp__rex_sub_8236FCE8);  // partial-update frame driver
 REX_EXTERN(__imp__rex_sub_821BD8C0);  // clock reset: zeroes +44 and +48
 
+REX_EXTERN(__imp__rex_sub_8236D850);  // start full regeneration
+extern "C" REX_FUNC(rex_sub_8236D850) {
+    const std::lock_guard lock(larecomp::vinyl::work_area_mutex);
+    __imp__rex_sub_8236D850(ctx, base);
+}
+
 extern "C" REX_FUNC(rex_sub_8236D2A0) {
+    const std::lock_guard lock(larecomp::vinyl::work_area_mutex);
     const uint32_t wa = ctx.r3.u32;
     if (TraceOn()) {
         TraceRegisterTexture(static_cast<uint32_t>(ctx.r5.u64));
@@ -547,6 +555,9 @@ extern "C" REX_FUNC(rex_sub_8236D2A0) {
 }
 
 extern "C" REX_FUNC(rex_sub_8236D8A0) {
+    // Both frame drivers consume the teardown flag at entry. A driver
+    // already past that check must finish before the car can be freed.
+    const std::lock_guard lock(larecomp::vinyl::work_area_mutex);
     if (larecomp::vinyl_trace::Enabled()) {
         LARECOMP_APP_INFO("[vinyl] f={} t={} teardown-request wa={:#010x} paint={:#010x} wa.paint={:#010x}",
                           larecomp::vinyl_trace::g_guest_frame.load(std::memory_order_relaxed),
@@ -683,6 +694,7 @@ extern "C" REX_FUNC(rex_sub_8236D1B8) {
 }
 
 extern "C" REX_FUNC(rex_sub_8236FCE8) {
+    const std::lock_guard lock(larecomp::vinyl::work_area_mutex);
     const bool trace = larecomp::vinyl_trace::Enabled();
     const uint32_t wa = ctx.r3.u32;
     static uint32_t last[8] = {};
