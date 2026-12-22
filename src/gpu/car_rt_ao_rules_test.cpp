@@ -317,6 +317,23 @@ void TestSunCone() {
 // ---------------------------------------------------------------------------------------------------------------------
 void TestViewBox() {
   {
+    ra::Box cars[ra::kMaxOtherBoxes + 1]{};
+    for (uint32_t i = 0; i <= ra::kMaxOtherBoxes; ++i) {
+      cars[i].valid = true;
+      cars[i].record = ra::kMaxOtherBoxes - i;
+    }
+    const auto covered = ra::ContactBoxes(cars, ra::kMaxOtherBoxes + 1);
+    Check(covered.size() == ra::kMaxOtherBoxes && covered.data() == cars && covered.back().record == 1,
+          "decal handoff excludes the first uncovered car even when its record comes first");
+    ra::Box first{};
+    const auto* other = covered.data();
+    uint32_t count = uint32_t(covered.size()), row = 12;
+    Check(ra::StartRegion(first, other, count, row) && other + count == cars + ra::kMaxOtherBoxes,
+          "promoting an opponent without a player never adds an uncovered car");
+    Check(ra::ContactBoxes(nullptr, 1).empty() && ra::ContactBoxes(cars, 1).size() == 1,
+          "missing and short tables cannot invent contact boxes");
+  }
+  {
     ra::Box first{}, cars[2]{};
     cars[0].valid = cars[1].valid = true;
     cars[0].max[2] = 6.0f;

@@ -272,8 +272,9 @@ CarRtAo::Result CarRtAo::Record(plume::RenderCommandList* list, const Inputs& in
   if (view.valid && frame.valid) {
     rules::ViewBoxFor(view.camera_view, view.camera_flip_z, position, frame.bounds_valid, frame.bounds_min, frame.bounds_max, rules::kBoxMargin, &box);
   }
-  const rules::Box* remaining = view.boxes;
-  uint32_t others = remaining ? std::min(view.box_count, rules::kMaxOtherBoxes) : 0u;
+  const auto covered = rules::ContactBoxes(view.boxes, view.box_count);
+  const rules::Box* remaining = covered.data();
+  uint32_t others = uint32_t(covered.size());
   uint32_t box_row = view.box_row;
   if (!rules::StartRegion(box, remaining, others, box_row)) {
     ++no_box_;
