@@ -1447,6 +1447,9 @@ ConfigStatus LoadConfig(bool log) {
       error = "online_version_min must be a whole number 0..4294967295";
     if (error.empty() && has("online_version_max") && !version_key("online_version_max", &id.online_version_max))
       error = "online_version_max must be a whole number 0..4294967295";
+    // An older file may set only a maximum below the current default.
+    if (!has("online_version_min") && id.online_version_min > id.online_version_max)
+      id.online_version_min = id.online_version_max;
     if (error.empty() && id.online_version_min > id.online_version_max)
       error = "online_version_min must be at most online_version_max";
     if (has("log_full_addresses")) log_full_addresses = get("log_full_addresses") == "true";
