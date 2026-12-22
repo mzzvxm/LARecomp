@@ -14,7 +14,11 @@
 
 #include <imgui.h>
 
+#include <rex/input_keys.h>
+
+#include "mc_engine/ui/close_key_latch.h"
 #include "mc_engine/ui/imgui_theme.h"
+#include "mc_engine/ui/overlay_support.h"
 #include "larecomp_log.h"
 
 namespace larecomp::hub {
@@ -149,6 +153,41 @@ inline bool BeginColumn(const char* id, float width, float height) {
     const float avail = ImGui::GetContentRegionAvail().x;
     if (avail > width) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail - width) * 0.5f);
     return ImGui::BeginChild(id, ImVec2(std::min(avail, width), height), ImGuiChildFlags_NavFlattened);
+}
+
+// ImGui's name for a bound key, for the keys the SDK passes to ImGui; ImGuiKey_None for the others.
+inline ImGuiKey ImGuiKeyOf(rex::VirtualKey key) {
+    const int vk = int(key);
+    if (vk >= 'A' && vk <= 'Z') return ImGuiKey(ImGuiKey_A + (vk - 'A'));
+    if (vk >= '0' && vk <= '9') return ImGuiKey(ImGuiKey_0 + (vk - '0'));
+    const int f = vk - int(rex::VirtualKey::kF1);
+    if (f >= 0 && f < 12) return ImGuiKey(ImGuiKey_F1 + f);
+    const int pad = vk - int(rex::VirtualKey::kNumpad0);
+    if (pad >= 0 && pad <= 9) return ImGuiKey(ImGuiKey_Keypad0 + pad);
+    switch (key) {
+        case rex::VirtualKey::kTab: return ImGuiKey_Tab;
+        case rex::VirtualKey::kHome: return ImGuiKey_Home;
+        case rex::VirtualKey::kEnd: return ImGuiKey_End;
+        case rex::VirtualKey::kPrior: return ImGuiKey_PageUp;
+        case rex::VirtualKey::kNext: return ImGuiKey_PageDown;
+        case rex::VirtualKey::kInsert: return ImGuiKey_Insert;
+        case rex::VirtualKey::kDelete: return ImGuiKey_Delete;
+        case rex::VirtualKey::kOem3: return ImGuiKey_GraveAccent;
+        default: return ImGuiKey_None;
+    }
+}
+
+// The player's key for this window (ui.bind.friends) was pressed and released. Each page asks once a frame while it is up.
+inline bool CloseKeyPressed() {
+    static larecomp::ui::CloseKeyLatch latch;
+    const auto chord = rex::ParseKeyChord(mcla::ui::BindText("friends", ""));
+    const ImGuiKey key = chord ? ImGuiKeyOf(chord->key) : ImGuiKey_None;
+    if (key == ImGuiKey_None) return false;
+    const ImGuiIO& io = ImGui::GetIO();
+    const auto held = [&](rex::KeyModifiers m) { return (chord->modifiers & m) != rex::KeyModifiers::kNone; };
+    const bool modifiers = io.KeyCtrl == held(rex::KeyModifiers::kCtrl) && io.KeyShift == held(rex::KeyModifiers::kShift) &&
+                           io.KeyAlt == held(rex::KeyModifiers::kAlt);
+    return latch.Update(ImGui::GetFrameCount(), ImGui::IsKeyDown(key), modifiers, io.WantTextInput);
 }
 
 }  // namespace larecomp::hub

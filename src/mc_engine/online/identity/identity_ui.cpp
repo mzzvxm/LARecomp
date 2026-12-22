@@ -192,7 +192,9 @@ protected:
         ImGui::PopFont();
 
         const bool typing = ImGui::GetIO().WantTextInput;
-        if (close_clicked || ((b_pressed || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) && !typing)) {
+        if (hub::CloseKeyPressed()) {
+            Close_();
+        } else if (close_clicked || ((b_pressed || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) && !typing)) {
             if (sub_page)
                 Go(Parent());
             else
