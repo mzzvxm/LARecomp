@@ -207,7 +207,6 @@ class Admin {
     registry_ = registry;
     external_stop_ = external_stop;
     sample_every_ms_ = sample_every_ms;
-    Hidden().Open(dir / "master_hidden_relays.txt");
     started_ = std::chrono::steady_clock::now();
     stop_.store(false);
     listener_ = std::thread([this] {
