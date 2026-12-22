@@ -70,6 +70,8 @@ struct View {
     bool card_known = false;
     std::string card_about, card_car;
     std::shared_ptr<const Picture> own_picture;
+    uint32_t picture_changes = 0;
+    std::string picture_message;
     std::map<Id, std::shared_ptr<const Picture>> pictures;  // friends', those asked for with WantPicture
     bool show_pictures = true;
 };

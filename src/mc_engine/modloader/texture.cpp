@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <memory>
 
 // The image loader is vendored here rather than borrowed from the SDK, which
 // exposes one built with STBI_ONLY_PNG for decoding icons. A mod's textures are
@@ -904,6 +905,12 @@ Image DecodePicture(const std::vector<uint8_t>& encoded) {
     return out;
 }
 
+bool ImageDimensions(const uint8_t* data, size_t size, int& width, int& height) {
+    int channels = 0;
+    return data && size && size <= std::numeric_limits<int>::max() &&
+           stbi_info_from_memory(data, int(size), &width, &height, &channels);
+}
+
 std::vector<uint8_t> DecodeImageRGBA(const uint8_t* data, size_t size, int& width, int& height) {
     width = 0;
     height = 0;
@@ -916,9 +923,8 @@ std::vector<uint8_t> DecodeImageRGBA(const uint8_t* data, size_t size, int& widt
         height = 0;
         return {};
     }
-    std::vector<uint8_t> out(pixels, pixels + static_cast<size_t>(width) * static_cast<size_t>(height) * 4);
-    stbi_image_free(pixels);
-    return out;
+    std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> owner(pixels, stbi_image_free);
+    return {pixels, pixels + static_cast<size_t>(width) * static_cast<size_t>(height) * 4};
 }
 
 }  // namespace mc::modloader
