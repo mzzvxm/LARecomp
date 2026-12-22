@@ -103,7 +103,7 @@ std::atomic<uint64_t> g_window_size{0};
 // gpu.h SetPresentObserver.
 std::atomic<mcla::gpu::PresentObserver> g_present_observer{nullptr};
 // gpu.h SetNextPresentTarget: the due time OnGuestSwap hands the next present.
-std::atomic<int64_t> g_next_present_target{0};
+std::atomic<mcla::gpu::PresentTarget> g_next_present_target{};
 // The render thread publishes whether scheduled guest presents can currently
 // enforce their deadlines. The game thread falls back to its own limiter when
 // a guest frame cannot be presented.
@@ -1304,6 +1304,7 @@ void Renderer::ExecuteRecord(const RecordHeader& header, const uint8_t* payload,
       // The guest waits for this record (kRecordSync); ReleaseGuest may let it go sooner.
       release_sequence_ = (header.flags & kRecordSync) != 0 ? header.sequence : 0;
       present_target_ = record.target_qpc;
+      present_skipped_refresh_ = (record.flags & kPresentSkippedRefresh) != 0;
       present_update_seq_ = record.update_seq;
       present_xell_paced_ = (record.flags & kPresentXeLLPaced) != 0;
       ExecutePresent(PresentSource::kGuest);
@@ -1312,6 +1313,7 @@ void Renderer::ExecuteRecord(const RecordHeader& header, const uint8_t* payload,
       cpu_timing::FinishFrame(guest_frames_);
       present_tag_ = 0;
       present_target_ = 0;
+      present_skipped_refresh_ = false;
       present_update_seq_ = 0;
       present_xell_paced_ = false;
       release_sequence_ = 0;
@@ -2561,7 +2563,8 @@ void Renderer::ExecutePresent(PresentSource source) {
   const int64_t refresh_period = phase ? PacingRefreshPeriod(ready_qpc) : 0;
   const int64_t due = source == PresentSource::kGuest && present_target_ != 0 && !dlssg_.active() &&
                               !swap_chain_.using_xess_proxy()
-                          ? schedule_.Due(present_target_, ready_qpc, QpcFrequency(), refresh_period, PacingRefreshMode())
+                          ? schedule_.Due(present_target_, ready_qpc, QpcFrequency(), refresh_period, PacingRefreshMode(),
+                                          present_skipped_refresh_)
                           : 0;
   if (due != 0) {
     deferred_ = {true, image, present_target_, due, ready_qpc, guest_presents_ + 1,
@@ -3655,7 +3658,7 @@ void OnGuestFrameEnd(uint8_t* base) {
 
 void OnGuestSwap(const uint8_t* base, uint32_t device, uint32_t front_buffer) {
   fallback::Watch().NoteFrame();  // one load while nothing is armed; a start that presented its frames did not crash (renderer_fallback.h)
-  const int64_t target =g_next_present_target.exchange(0, std::memory_order_relaxed);
+  const auto target = g_next_present_target.exchange({}, std::memory_order_relaxed);
   const uint64_t tag = g_next_present_tag.exchange(0, std::memory_order_relaxed);  // capture mode
   const uint64_t update_seq = g_next_present_update.exchange(0, std::memory_order_relaxed);
   if (GuestCapture* c = g_capture_active.load(std::memory_order_acquire)) {
@@ -3669,8 +3672,8 @@ void SetPresentObserver(PresentObserver observer) {
   g_present_observer.store(observer, std::memory_order_release);
 }
 
-void SetNextPresentTarget(int64_t qpc) {
-  g_next_present_target.store(qpc, std::memory_order_relaxed);
+void SetNextPresentTarget(PresentTarget target) {
+  g_next_present_target.store(target, std::memory_order_relaxed);
 }
 
 void SetNextPresentUpdate(uint64_t seq) {
