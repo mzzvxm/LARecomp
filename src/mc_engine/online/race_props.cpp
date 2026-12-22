@@ -163,9 +163,10 @@ bool OwnerBroken(uint32_t inst, uint32_t owner, const char* site) {
     auto* mem = Mem();
     if (!mem) return false;
 
-    // Fast path, every prop update: both pointers in the object heaps.
+    // Fast path, every prop update: both pointers in the object heaps. A pointer in the heap range can still point at
+    // memory that is not mapped any more, so the owner's own field is checked before it is read.
     uint32_t owner_inst = 0;
-    if (LooksLikeObject(owner)) {
+    if (LooksLikeObject(owner) && Readable(mem, owner + kOwnerInstAt, 4)) {
         owner_inst = GuestRead32(mem, owner + kOwnerInstAt);
         if (LooksLikeObject(owner_inst)) return false;
     }
