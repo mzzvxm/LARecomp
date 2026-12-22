@@ -225,6 +225,14 @@ Fixes made directly in LARecomp:
 
 **AMD FidelityFX** and **AMD Anti-Lag 2**. LARecomp uses FidelityFX Super Resolution (FSR 1, FSR 3.1, FSR 4) and CAS for upscaling and sharpening, and AMD Anti-Lag 2. The FidelityFX SDK is under the MIT licence, copied next to the exe with its files (`amd_fidelityfx_license.md`). AMD FidelityFX, FSR and Radeon are trademarks of Advanced Micro Devices, Inc.
 
+**Intel XeSS** and **Intel Xe Low Latency (XeLL)**. On Windows, LARecomp supports XeSS Super Resolution, XeSS Frame Generation and XeLL on compatible hardware. Intel, XeSS and XeLL are trademarks of Intel Corporation or its subsidiaries. The build copies Intel's licence and third-party notices next to the runtime files (`xess_license.txt`, `xess_third_party_programs.txt`).
+
+**Apple MetalFX**. On supported Macs, LARecomp uses MetalFX for upscaling and frame generation. It uses [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross) to translate shaders to Metal under the Apache 2.0 licence.
+
+**Microsoft DirectX Shader Compiler**. The shader compiler's notices are in `D3D12/` (`LICENSE-LLVM.txt` and `LICENCE-MIT.txt`). Windows builds also include Microsoft's terms for DXIL and the Direct3D 12 Agility SDK (`LICENSE-MS.txt` and `LICENSE-MS-D3D12.txt`).
+
+**[SDL GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB)**, for the controller mappings in `assets/gamecontrollerdb.txt`, under the zlib licence.
+
 **Stephen Hill**, MJP and David Neubelt. The ACES fitted tone curve is adapted from [Baking Lab](https://github.com/TheRealMJP/BakingLab/tree/c3868af50d72afc13cdfe513a1e0c6a4fafdac8c), under the MIT licence ([licence](LICENSES/bakinglab_mit.txt)).
 
 **Polyphony Digital Inc.** The GT7 tone mapper is adapted from the [SIGGRAPH 2025 course reference](https://blog.selfshadow.com/publications/s2025-shading-course/pdi/supplemental/gt7_tone_mapping.cpp), under the MIT licence ([licence](LICENSES/gt7_mit.txt)).
