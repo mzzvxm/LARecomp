@@ -321,7 +321,7 @@ bool HttpGet(uint16_t port, const std::string& path, std::string* body) {
     return false;
   }
   const std::string req =
-      "GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+      "GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1:" + std::to_string(port) + "\r\nConnection: close\r\n\r\n";
   size_t sent = 0;
   while (sent < req.size()) {
     const int n = static_cast<int>(send(s, req.data() + sent, static_cast<int>(req.size() - sent), 0));

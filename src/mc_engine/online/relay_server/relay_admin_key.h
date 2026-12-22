@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <cerrno>
 #include <filesystem>
@@ -22,6 +23,21 @@
 #endif
 
 namespace larecomp::online {
+
+inline bool ConstTimeEqual(const std::string& a, const std::string& b) {
+  unsigned diff = static_cast<unsigned>(a.size() ^ b.size());
+  const size_t n = (std::max)(a.size(), b.size());
+  for (size_t i = 0; i < n; ++i)
+    diff |= static_cast<unsigned>((i < a.size() ? static_cast<uint8_t>(a[i]) : 0) ^
+                                  (i < b.size() ? static_cast<uint8_t>(b[i]) : 0));
+  return diff == 0;
+}
+
+inline std::string LowerAscii(std::string s) {
+  for (char& c : s)
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+  return s;
+}
 
 inline bool ValidAdminKey(const std::string& key) {
   if (key.size() != 32) return false;

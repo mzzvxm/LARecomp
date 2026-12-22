@@ -2400,7 +2400,7 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
   LogInfo("admin dashboard: http://127.0.0.1:%u/ (key file: %srelay_admin.key)\n", port, g_dir.c_str());
   LogInfo("mods (public): http://127.0.0.1:%u%s\n", port, larecomp::browser::kModManifestPath);
 
-  http::Connections connections([](socket_t c, uint32_t peer_ip, http::Deadline read_deadline,
+  http::Connections connections([port](socket_t c, uint32_t peer_ip, http::Deadline read_deadline,
                                    const http::Connections::Lease& lease) -> bool {
     // The headers were read ahead by the connection pool's own thread, so a
     // silent socket never holds one of the workers.
@@ -2485,10 +2485,47 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
       return true;
     }
 
+    if (path != "/status") {
+      using larecomp::online::LowerAscii;
+      std::string host, origin;
+      bool have_host = false, have_origin = false;
+      size_t pos = req.find("\r\n") + 2;
+      while (pos < req.size()) {
+        const size_t end = req.find("\r\n", pos);
+        if (end == pos || end == std::string::npos) break;
+        const std::string line = req.substr(pos, end - pos);
+        pos = end + 2;
+        const size_t colon = line.find(':');
+        if (colon == std::string::npos) continue;
+        const std::string name = LowerAscii(TrimAscii(line.substr(0, colon)));
+        if (name != "host" && name != "origin") continue;
+        bool& seen = name == "host" ? have_host : have_origin;
+        if (seen) {
+          reply("403 Forbidden", "text/plain", "duplicate header");
+          return false;
+        }
+        seen = true;
+        (name == "host" ? host : origin) = LowerAscii(TrimAscii(line.substr(colon + 1)));
+      }
+      const std::string suffix = ":" + std::to_string(port);
+      // Local service tools post to /drain without a browser Origin.
+      if ((host != "localhost" + suffix && host != "127.0.0.1" + suffix) ||
+          (have_origin && origin != "http://" + host) ||
+          (method == "POST" && !have_origin && path != "/drain")) {
+        reply("403 Forbidden", "text/plain", "bad host or origin");
+        return false;
+      }
+      const bool change = path == "/drain" || path == "/api/kick" || path == "/api/ban" ||
+                          path == "/api/unban" || path == "/api/name";
+      if (method != (change ? "POST" : "GET")) {
+        reply("405 Method Not Allowed", "text/plain", "method not allowed");
+        return false;
+      }
+    }
     if (path == "/status" && method == "GET") {
       reply("200 OK", "application/json", BuildStatusJson());
     } else if (path == "/drain" && method == "POST") {
-      if (QueryParam(query, "key") != g_token) {
+      if (!larecomp::online::ConstTimeEqual(QueryParam(query, "key"), g_token)) {
         reply("403 Forbidden", "text/plain", "bad or missing ?key=");
       } else {
         RequestDrain();
@@ -2496,7 +2533,7 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
       }
     } else if (path == "/" || path == "/index.html") {
       reply("200 OK", "text/html; charset=utf-8", larecomp::relay::DashboardHtml());
-    } else if (QueryParam(query, "key") != g_token) {
+    } else if (!larecomp::online::ConstTimeEqual(QueryParam(query, "key"), g_token)) {
       reply("403 Forbidden", "text/plain", "bad or missing ?key=");
     } else if (path == "/api/state") {
       // Ask for a snapshot; when the last one is old (nobody was watching),

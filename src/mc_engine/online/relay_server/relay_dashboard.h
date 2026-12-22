@@ -483,7 +483,7 @@ function confirmAct(kind,ip,label){
    ps.length?['Affects '+ps.length+' connected player'+(ps.length>1?'s':'')+': ',names.slice(0,8).join(', ')+(names.length>8?' and '+(names.length-8)+' more':'')]:'Nobody on that address is connected right now.',
    'Address: '+(S.showIp?ip:MASK)],
   ok:function(){doAct(kind,ip,kind==='ban'?'Address banned':'Kicked')}})}
-function doAct(kind,ip,msg){fetch(api('/api/'+kind,{ip:ip}),{cache:'no-store'}).then(function(r){if(!r.ok)throw r.status;UI.toast(msg);P.soon()}).catch(function(e){UI.toast('The relay refused: '+e,true)})}
+function doAct(kind,ip,msg){fetch(api('/api/'+kind,{ip:ip}),{method:'POST',cache:'no-store'}).then(function(r){if(!r.ok)throw r.status;UI.toast(msg);P.soon()}).catch(function(e){UI.toast('The relay refused: '+e,true)})}
 
 /* ---------- table dialog ---------- */
 function openTable(){
@@ -539,7 +539,7 @@ function wire(){
  $('#nameIn').addEventListener('keydown',function(e){if(e.key==='Escape'){e.stopPropagation();endEdit()}});
  $('#nameForm').addEventListener('submit',function(e){e.preventDefault();var v=$('#nameIn').value.trim();
   if(new TextEncoder().encode(v).length>47){UI.toast('Names are 47 bytes at most.',true);return}
-  fetch(api('/api/name',{name:v}),{cache:'no-store'}).then(function(r){if(!r.ok)throw r.status;return r.json()}).then(function(j){
+  fetch(api('/api/name',{name:v}),{method:'POST',cache:'no-store'}).then(function(r){if(!r.ok)throw r.status;return r.json()}).then(function(j){
    endEdit();if(S.d)S.d.name=j.name;T($('#srvName'),j.name||'Unnamed relay');UI.toast(j.name===v?'Name saved. Players see it within a few seconds.':'Saved, but server.toml sets the name and takes precedence.');P.soon()}).catch(function(x){UI.toast('Could not save the name ('+x+').',true)})});
  setConn('loading');P.start()}
 wire();

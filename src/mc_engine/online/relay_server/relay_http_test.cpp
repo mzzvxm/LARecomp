@@ -98,12 +98,28 @@ int main() {
   if (other != INVALID_SOCKET) send(other, request.data(), static_cast<int>(request.size()), 0);
   check(other != INVALID_SOCKET && TestRead(other, 2).find(" 200 ") != std::string::npos,
         "slow relay connection does not block public mod manifest");
-  socket_t admin = TestConnect(port);
-  const std::string ban = "GET /api/ban?key=local-test-token&ip=127.0.0.1 HTTP/1.1\r\nHost: localhost\r\n\r\n";
-  if (admin != INVALID_SOCKET) send(admin, ban.data(), static_cast<int>(ban.size()), 0);
-  check(admin != INVALID_SOCKET && TestRead(admin, 2).find(" 200 ") != std::string::npos,
+  const auto host = "localhost:" + std::to_string(port);
+  const auto origin = "http://" + host;
+  auto ban = [&](std::string method, std::string authority, std::string site, std::string key) {
+    socket_t admin = TestConnect(port);
+    if (admin == INVALID_SOCKET) return std::string();
+    std::string req = method + " /api/ban?key=" + key + "&ip=127.0.0.1 HTTP/1.1\r\nHost: " + authority;
+    if (!site.empty()) req += "\r\nOrigin: " + site;
+    req += "\r\nContent-Length: 0\r\n\r\n";
+    send(admin, req.data(), static_cast<int>(req.size()), 0);
+    auto reply = TestRead(admin, 2);
+    LARECOMP_CLOSESOCK(admin);
+    return reply;
+  };
+  check(ban("GET", host, origin, g_token).find(" 405 ") != std::string::npos, "changes require POST");
+  check(ban("POST", "other.example", "http://other.example", g_token).find(" 403 ") != std::string::npos,
+        "panel checks Host");
+  check(ban("POST", host, "", g_token).find(" 403 ") != std::string::npos, "panel requires Origin");
+  check(ban("POST", host, "http://other.example", g_token).find(" 403 ") != std::string::npos,
+        "panel checks Origin");
+  check(ban("POST", host, origin, "wrong").find(" 403 ") != std::string::npos, "panel checks key");
+  check(ban("POST", host, origin, g_token).find(" 200 ") != std::string::npos,
         "dashboard accepts the admin command");
-  if (admin != INVALID_SOCKET) LARECOMP_CLOSESOCK(admin);
   std::vector<AdminCmd> commands;
   { std::lock_guard<std::mutex> lock(g_mtx); commands.swap(g_cmds); }
   std::unordered_map<uint64_t, Peer> peers;

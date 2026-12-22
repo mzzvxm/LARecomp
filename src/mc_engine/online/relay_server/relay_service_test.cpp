@@ -89,13 +89,21 @@ bool HttpRequest(uint16_t port, const std::string& request, std::string* respons
 
 std::string GetHttpUntil(uint16_t port, const std::string& path, http::Deadline deadline) {
   std::string response;
-  if (!HttpRequestUntil(port, "GET " + path + " HTTP/1.1\r\nHost: localhost\r\n\r\n", &response, deadline))
+  if (!HttpRequestUntil(port, "GET " + path + " HTTP/1.1\r\nHost: localhost:" + std::to_string(port) + "\r\n\r\n", &response, deadline))
     return "";
   return response;
 }
 
 std::string GetHttp(uint16_t port, const std::string& path) {
   return GetHttpUntil(port, path, ServiceWaitDeadline(3000));
+}
+
+std::string PostAdmin(uint16_t port, const std::string& path) {
+  const auto host = "localhost:" + std::to_string(port);
+  std::string response;
+  HttpRequest(port, "POST " + path + " HTTP/1.1\r\nHost: " + host + "\r\nOrigin: http://" +
+                    host + "\r\nContent-Length: 0\r\n\r\n", &response);
+  return response;
 }
 
 std::string HttpBody(const std::string& response) {
@@ -605,7 +613,7 @@ int main() {
     std::string state_http;
     check(WaitForBody(http_port, "/api/state?key=" + admin_key, "\"banned\":[\"192.0.2.7\"]", &state_http),
           "bans are loaded at start");
-    const std::string ban_reply = GetHttp(http_port, "/api/ban?key=" + admin_key + "&ip=192.0.2.8");
+    const std::string ban_reply = PostAdmin(http_port, "/api/ban?key=" + admin_key + "&ip=192.0.2.8");
     check(ban_reply.find(" 200 ") != std::string::npos, "ban API accepts a loopback command");
     std::this_thread::sleep_for(std::chrono::milliseconds(350));
     bool saved = false;
@@ -616,7 +624,7 @@ int main() {
       if (!saved) std::this_thread::sleep_for(std::chrono::milliseconds(25));
     }
     check(saved, "new bans are saved in the data directory");
-    const std::string unban_reply = GetHttp(http_port, "/api/unban?key=" + admin_key + "&ip=192.0.2.7");
+    const std::string unban_reply = PostAdmin(http_port, "/api/unban?key=" + admin_key + "&ip=192.0.2.7");
     check(unban_reply.find(" 200 ") != std::string::npos, "unban API accepts");
     std::this_thread::sleep_for(std::chrono::milliseconds(350));
     saved = false;
@@ -713,7 +721,7 @@ int main() {
   std::this_thread::sleep_for(std::chrono::milliseconds(1200));
   check_details("Lifecycle Test", true, "malformed server.toml keeps the last good settings");
   {
-    const std::string name_reply = GetHttp(http_port, "/api/name?key=" + admin_key + "&name=Bad");
+    const std::string name_reply = PostAdmin(http_port, "/api/name?key=" + admin_key + "&name=Bad");
     check(name_reply.find(" 500 ") != std::string::npos,
           "/api/name reports failure while server.toml is bad");
   }
@@ -1310,7 +1318,7 @@ int main() {
       check(TwoWay(host, member, 90), "kick-test host and member form a room");
       const uint64_t before = g_test_removed_count.load();
       const std::string kick =
-          GetHttp(http_port, "/api/kick?key=" + admin_key + "&ip=127.0.0.1");
+          PostAdmin(http_port, "/api/kick?key=" + admin_key + "&ip=127.0.0.1");
       check(kick.find(" 200 ") != std::string::npos, "admin kick is accepted");
       bool removed = false;
       for (int i = 0; i < 500 && !removed; ++i) {
