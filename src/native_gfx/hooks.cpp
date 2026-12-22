@@ -86,6 +86,7 @@
 #include "../mc_engine/hooks/display_gamma.h"
 #include "mc_engine/hooks/vinyl_trace.h"
 #include "guest/resource_lock.h"
+#include "guest/car_model_list.h"
 
 // Defined in native_gfx.cpp at global scope, so the declaration goes here at
 // global scope too. Read directly rather than through Active(), which latches
@@ -806,6 +807,33 @@ extern "C" REX_FUNC(D3DDevice_EndTiling) {
     mcla::native_gfx::NotifyResolve(base, dev, flags, dest_texture, /*source_rect=*/0,
                                     /*dest_point=*/0, /*clear_color_ptr=*/0);
   }
+}
+
+// A car swap unlinks the vehicle first. Several updates later the last
+// user can release its model while the render thread is visiting that
+// model's now-empty item list. Protect the outer traversal from the load
+// of client+8 through the last read of model+12, including callbacks.
+static mcla::native_gfx::CarModelList carModelList;
+
+REX_EXTERN(__imp__rex_sub_822E69B0);
+extern "C" REX_FUNC(rex_sub_822E69B0) {
+  auto guard = carModelList.ForClient(base + ctx.r3.u32);
+  __imp__rex_sub_822E69B0(ctx, base);
+}
+
+// Prepending a model also changes client+8.
+REX_EXTERN(__imp__rex_sub_822E6AD0);
+extern "C" REX_FUNC(rex_sub_822E6AD0) {
+  auto guard = carModelList.ForClient(base + ctx.r3.u32);
+  __imp__rex_sub_822E6AD0(ctx, base);
+}
+
+// Take the lock before the destructor changes the vtable and unlinks
+// the model. Waiting at the allocator would leave both writes racing.
+REX_EXTERN(__imp__rex_sub_82361138);
+extern "C" REX_FUNC(rex_sub_82361138) {
+  auto guard = carModelList.ForDestruction();
+  __imp__rex_sub_82361138(ctx, base);
 }
 
 // --- frame boundary --------------------------------------------------------
