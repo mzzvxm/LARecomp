@@ -153,7 +153,7 @@ public:
         if (g_open.load())
             Close_();
         else
-            Open_(Page::kManage);
+            hub::Show(hub::kProfile);
     }
 
 protected:
