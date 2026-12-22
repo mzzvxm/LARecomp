@@ -259,12 +259,15 @@ void StopIfStillRunning(const std::atomic<int>& result) {
 }
 
 void ResetMaster() {
+  g_lookup = nullptr;
   g_stop = false;
   g_accept_announce_from = 0;
   std::lock_guard<std::mutex> lk(g_mtx);
   g_listed.clear();
   g_pending.clear();
   g_to_resolve.clear();
+  g_pending_by_dest.clear();
+  g_resolving.clear();
 }
 
 socket_t BindLoopbackUdp(uint16_t* port_out) {
@@ -300,6 +303,73 @@ bool SendAnnounce(socket_t sender, uint16_t master_port, uint16_t public_port) {
   a.sin_addr.s_addr = htonl(0x7f000001);
   return sendto(sender, reinterpret_cast<const char*>(&msg), static_cast<int>(sizeof(msg)), 0,
                 reinterpret_cast<sockaddr*>(&a), sizeof(a)) == static_cast<int>(sizeof(msg));
+}
+
+bool SendAnnounceFull(socket_t sender, uint16_t master_port, const char* host,
+                      uint16_t public_port, uint8_t secret_byte) {
+  br::AnnounceMsg msg{};
+  msg.hdr.magic = br::kMagic;
+  msg.hdr.version = br::kVersion;
+  msg.hdr.type = br::kAnnounce;
+  msg.public_port = public_port;
+  std::memset(msg.secret, secret_byte, sizeof(msg.secret));
+  std::strncpy(msg.public_host, host, sizeof(msg.public_host) - 1);
+  sockaddr_in a{};
+  a.sin_family = AF_INET;
+  a.sin_port = htons(master_port);
+  a.sin_addr.s_addr = htonl(0x7f000001);
+  return sendto(sender, reinterpret_cast<const char*>(&msg), static_cast<int>(sizeof(msg)), 0,
+                reinterpret_cast<sockaddr*>(&a), sizeof(a)) == static_cast<int>(sizeof(msg));
+}
+
+// Waits for a details query on `target`; returns its token, or 0 on timeout.
+uint32_t WaitDetailsToken(socket_t target, int ms) {
+  fd_set rd;
+  FD_ZERO(&rd);
+  FD_SET(target, &rd);
+  timeval tv{ms / 1000, (ms % 1000) * 1000};
+  if (select(static_cast<int>(target) + 1, &rd, nullptr, nullptr, &tv) <= 0) return 0;
+  char buf[2048];
+  sockaddr_in from{};
+  socklen_t from_len = sizeof(from);
+  const int n = recvfrom(target, buf, sizeof(buf), 0, reinterpret_cast<sockaddr*>(&from), &from_len);
+  if (n < static_cast<int>(sizeof(br::DetailsMsg))) return 0;
+  const auto* msg = reinterpret_cast<const br::DetailsMsg*>(buf);
+  if (msg->hdr.magic != br::kMagic || msg->hdr.type != br::kDetailsQuery) return 0;
+  return msg->token;
+}
+
+void AnswerDetails(socket_t target, uint16_t master_port, uint32_t token, uint8_t secret_byte,
+                   const char* name) {
+  br::DetailsMsg ans{};
+  ans.hdr.magic = br::kMagic;
+  ans.hdr.version = br::kVersion;
+  ans.hdr.type = br::kDetails;
+  ans.token = token;
+  uint8_t secret[16];
+  std::memset(secret, secret_byte, sizeof(secret));
+  ans.proof = br::ListingProof(secret, token);
+  std::strncpy(ans.name, name, sizeof(ans.name) - 1);
+  sockaddr_in a{};
+  a.sin_family = AF_INET;
+  a.sin_port = htons(master_port);
+  a.sin_addr.s_addr = htonl(0x7f000001);
+  sendto(target, reinterpret_cast<const char*>(&ans), static_cast<int>(sizeof(ans)), 0,
+         reinterpret_cast<sockaddr*>(&a), sizeof(a));
+}
+
+size_t ListedCount() {
+  std::lock_guard<std::mutex> lk(g_mtx);
+  return g_listed.size();
+}
+
+bool WaitListed(size_t n, int ms) {
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+  while (std::chrono::steady_clock::now() < deadline) {
+    if (ListedCount() >= n) return true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  return ListedCount() >= n;
 }
 
 bool WaitDetailsQuery(socket_t target, int ms) {
@@ -823,6 +893,129 @@ int main() {
     CloseSock(target);
     CloseSock(sender);
     fs::remove_all(allow_dir);
+  }
+
+  // Announce handling: a flood from the relay's source address does not delist it, a host
+  // name that never resolves does not hold up a numeric one, and one destination cannot
+  // own the probe table.
+  {
+    ResetMaster();
+    const uint16_t port = FreePortForBoth();
+    Check(port != 0, "found a loopback port for the announce budget check");
+    const fs::path dir = root / "master-announce-budget";
+    std::vector<std::string> args = {"larecomp_master_server", "--port", std::to_string(port),
+                                     "--bind", "127.0.0.1", "--data-dir", dir.string()};
+    std::vector<char*> argv;
+    for (auto& s : args) argv.push_back(s.data());
+    std::atomic<int> result{-1};
+    std::thread server([&] {
+      result = larecomp_master_program_main(static_cast<int>(argv.size()), argv.data());
+    });
+    Reply status;
+    Check(WaitFor(result, port, "/status", &status) && status.status == 200,
+          "master for the announce budget check starts");
+    uint16_t relay_port = 0;
+    socket_t relay = BindLoopbackUdp(&relay_port);
+    socket_t sender = BindLoopbackUdp(nullptr);
+    Check(relay != kBad && sender != kBad, "bound UDP endpoints for the announce budget check");
+    if (relay != kBad && sender != kBad) {
+      // The relay lists itself.
+      SendAnnounceFull(sender, port, "127.0.0.1", relay_port, 0x11);
+      const uint32_t token = WaitDetailsToken(relay, 1500);
+      Check(token != 0, "first announce is probed");
+      AnswerDetails(relay, port, token, 0x11, "budget relay");
+      Check(WaitListed(1, 1500), "relay is listed after its proof");
+      // A flood from the same source address, none of it with the relay's secret.
+      for (int i = 0; i < 200; ++i) SendAnnounceFull(sender, port, "127.0.0.1", 9, 0x22);
+      std::this_thread::sleep_for(std::chrono::milliseconds(300));
+      // The relay's next announce is still taken.
+      while (WaitDetailsToken(relay, 50) != 0) {
+      }
+      SendAnnounceFull(sender, port, "127.0.0.1", relay_port, 0x11);
+      Check(WaitDetailsToken(relay, 1500) != 0,
+            "announce with the listed secret is probed after a flood from its address");
+    }
+    if (result.load() == -1) std::raise(SIGTERM);
+    Check(WaitExit(result), "master for the announce budget check exits on SIGTERM");
+    server.join();
+    CloseSock(relay);
+    CloseSock(sender);
+    fs::remove_all(dir);
+  }
+  {
+    ResetMaster();
+    std::atomic<int> lookups{0};
+    g_lookup = [&](const char*, const char*, const addrinfo*, addrinfo**) {
+      ++lookups;
+      std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+      return EAI_FAIL;
+    };
+    const uint16_t port = FreePortForBoth();
+    const fs::path dir = root / "master-resolver-stall";
+    std::vector<std::string> args = {"larecomp_master_server", "--port", std::to_string(port),
+                                     "--bind", "127.0.0.1", "--data-dir", dir.string()};
+    std::vector<char*> argv;
+    for (auto& s : args) argv.push_back(s.data());
+    std::atomic<int> result{-1};
+    std::thread server([&] {
+      result = larecomp_master_program_main(static_cast<int>(argv.size()), argv.data());
+    });
+    Reply status;
+    Check(WaitFor(result, port, "/status", &status) && status.status == 200,
+          "master for the resolver stall check starts");
+    uint16_t relay_port = 0;
+    socket_t relay = BindLoopbackUdp(&relay_port);
+    socket_t sender = BindLoopbackUdp(nullptr);
+    if (relay != kBad && sender != kBad) {
+      // Host names whose lookup takes 2.5 s each, then a relay announcing a numeric address.
+      for (int i = 0; i < 12; ++i)
+        SendAnnounceFull(sender, port, ("slow" + std::to_string(i) + ".example").c_str(), 31000, 0x33);
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      SendAnnounceFull(sender, port, "127.0.0.1", relay_port, 0x44);
+      Check(WaitDetailsToken(relay, 1000) != 0,
+            "a numeric announce is probed while host name lookups are stalled");
+      Check(lookups.load() <= 1, "one announcing source has one lookup running at a time");
+    }
+    if (result.load() == -1) std::raise(SIGTERM);
+    Check(WaitExit(result), "master for the resolver stall check exits on SIGTERM");
+    server.join();
+    g_lookup = nullptr;
+    CloseSock(relay);
+    CloseSock(sender);
+    fs::remove_all(dir);
+  }
+  {
+    ResetMaster();
+    const uint16_t port = FreePortForBoth();
+    const fs::path dir = root / "master-pending-cap";
+    std::vector<std::string> args = {"larecomp_master_server", "--port", std::to_string(port),
+                                     "--bind", "127.0.0.1", "--data-dir", dir.string()};
+    std::vector<char*> argv;
+    for (auto& s : args) argv.push_back(s.data());
+    std::atomic<int> result{-1};
+    std::thread server([&] {
+      result = larecomp_master_program_main(static_cast<int>(argv.size()), argv.data());
+    });
+    Reply status;
+    Check(WaitFor(result, port, "/status", &status) && status.status == 200,
+          "master for the probe table check starts");
+    socket_t sender = BindLoopbackUdp(nullptr);
+    if (sender != kBad) {
+      // 40 announces that all name one destination address, none answered.
+      for (uint16_t i = 0; i < 40; ++i) SendAnnounceFull(sender, port, "127.0.0.1", 40000 + i, 0x55);
+      std::this_thread::sleep_for(std::chrono::milliseconds(400));
+      size_t pending = 0;
+      {
+        std::lock_guard<std::mutex> lk(g_mtx);
+        pending = g_pending.size();
+      }
+      Check(pending > 0 && pending <= 16, "probes in flight to one destination are capped");
+    }
+    if (result.load() == -1) std::raise(SIGTERM);
+    Check(WaitExit(result), "master for the probe table check exits on SIGTERM");
+    server.join();
+    CloseSock(sender);
+    fs::remove_all(dir);
   }
 
 #if defined(__APPLE__)
