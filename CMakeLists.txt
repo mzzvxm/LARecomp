@@ -2966,6 +2966,8 @@ else()
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/gamecontrollerdb.txt")
         larecomp_stage(larecomp gamecontrollerdb.txt data
             SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/assets/gamecontrollerdb.txt")
+        larecomp_stage(larecomp gamecontrollerdb-LICENSE.txt licence LICENCE_FOR gamecontrollerdb.txt
+            SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/assets/gamecontrollerdb-LICENSE.txt")
     endif()
 
     # The starter pipeline list (src/gpu/pipelines.h).

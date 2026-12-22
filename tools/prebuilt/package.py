@@ -16,6 +16,8 @@ SDK_REPOSITORY = 'mzzvxm/LAR-RXSDK'
 LICENSES = (
     'LICENSE', 'LICENSE-ADDITIONAL-TERMS.md', 'NOTICE',
     'tools/prebuilt/LAR-RXSDK-LICENSE.txt',
+    'LICENSES/bakinglab_mit.txt', 'LICENSES/gt7_mit.txt', 'LICENSES/minimal_agx_mit.txt',
+    'LICENSES/sqlite_public_domain.txt', 'thirdparty/bend-sss/LICENSE.txt',
     'thirdparty/o1heap/LICENSE', 'thirdparty/tomlplusplus/LICENSE',
     'thirdparty/plume/LICENSE', 'thirdparty/plume/contrib/D3D12MemoryAllocator/LICENSE.txt',
     'thirdparty/plume/contrib/D3D12MemoryAllocator/NOTICES.txt',
@@ -89,7 +91,8 @@ def write_package(source, build, output, image, image_version, *, brotli='brotli
             path = source / name
             if not path.is_file() or not path.resolve().is_relative_to(source.resolve()):
                 raise ValueError(f'Package licence file is missing or outside the source: {name}')
-            label = f'LICENSES/{name.removeprefix("thirdparty/").removeprefix("tools/prebuilt/")}'
+            relative = name.removeprefix('thirdparty/').removeprefix('tools/prebuilt/').removeprefix('LICENSES/')
+            label = f'LICENSES/{relative}'
             files.append((path, label))
         package = scratch / basename
         if platform == 'windows':
