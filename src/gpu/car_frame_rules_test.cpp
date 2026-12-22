@@ -265,11 +265,13 @@ void TestIdentity() {
     auto p = at(500, 0, 0);
     fr::IdentityTracker::Verdict v = t.OnDraw(3, p.data(), player);
     Check(v.standing == Standing::kTentative && !v.confirmed_now, "the previous frame's ID is tentative while nothing is near");
+    Check(v.PossibleReassignment(), "a distant car can inherit the player's stencil when the player leaves view");
     v = t.OnDraw(4, p.data(), player);
     Check(v.standing == Standing::kOther, "another ID is not the player's");
     p = at(101, 0, 0);
     v = t.OnDraw(4, p.data(), player);
     Check(v.confirmed_now && v.standing == Standing::kConfirmed && t.confirmed() == 4, "a draw near the vehicle confirms another ID than the previous one's");
+    Check(!v.PossibleReassignment(), "a confirmed player stays out of the other cars");
     p = at(500, 0, 0);
     v = t.OnDraw(3, p.data(), player);
     Check(v.standing == Standing::kOther && t.assumed_id() == 4, "once confirmed the previous frame's ID is no longer assumed");
@@ -352,6 +354,7 @@ void TestIdentity() {
     Check(v.standing == Standing::kTentative && t.confirmed() == 0, "no player's vehicle: only the previous ID is assumed");
     v = t.OnDraw(2, nullptr, player);
     Check(v.standing == Standing::kTentative && !v.improved && t.confirmed() == 0, "no translation: no match");
+    Check(!v.PossibleReassignment(), "a missing transform cannot prove reassignment");
     const double nan = std::numeric_limits<double>::quiet_NaN();
     const double bad[3] = {nan, 0, 0};
     v = t.OnDraw(5, bad, player);

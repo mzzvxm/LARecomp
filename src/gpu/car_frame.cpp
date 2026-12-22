@@ -200,7 +200,7 @@ void CarFrame::StartFrame(bool player_drawn) {
   stencil_centres_on_ = std::exchange(stencil_centres_requested_, false) && collecting_;
   others_on_ = collecting_ && others_requested_ && other_limits_next_.On();
   // A confirmed player draw suppresses camera preparation in the next frame.
-  // The first frame without that draw can use the city scene while the request takes effect.
+  // Camera-relative shadows can still use the normal list on the first frame without it.
   independent_cars_ = std::exchange(independent_next_, false) && others_on_ && !player_drawn;
   other_limits_ = others_on_ ? other_limits_next_ : car_rt_instances::Limits{};
   others_requested_ = false;
@@ -515,6 +515,12 @@ void CarFrame::HandleVehicleDraw(const MainDraw& d, uint32_t order, uint32_t id)
   if (identity_only_) {
     return;
   }
+  // When the player leaves view an opponent can immediately inherit its
+  // stencil. Keep the normal pending draw too, in case a later part confirms it.
+  if (have_player_selection_eye_ && verdict.PossibleReassignment()) {
+    car_rt_memory::NoteSeen(&frame_.seen_cars, id, translation);
+    HandleOtherDraw(d, order, id, translation, verdict.distance);
+  }
   if (!assumed) {
     if ((others_on_ || stencil_centres_on_) && finite) {
       car_rt_memory::NoteSeen(&frame_.seen_cars, id, translation);
@@ -684,6 +690,11 @@ void CarFrame::DropOtherCar(uint32_t id, std::vector<car_frame::OtherCar>& cars,
 
 // The frame's first confirmed ID (or a nearer one than the confirmed): the held-back draws of that ID are the player's, in order.
 void CarFrame::OnConfirmed(uint32_t id, bool switched) {
+  if (have_player_selection_eye_ && id == tracker_.previous() &&
+      std::erase_if(frame_.seen_cars, [id](const auto& car) { return car.stencil_id == id; })) {
+    DropOtherCar(id, frame_.other_cars, frame_.other_draws);
+    selector_.Remove(id);
+  }
   if (separate_camera_selection_) {
     // An early part can reach the fallback list before the body establishes its owner.
     DropOtherCar(id, camera_cars_, camera_draws_);

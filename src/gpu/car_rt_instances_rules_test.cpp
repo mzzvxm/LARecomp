@@ -64,6 +64,13 @@ void TestLimits() {
   Check(low == high && mid == high, "instance limits are identical across classes");
   Check(mid.instances <= rr::kMaxInstances && high.instances <= rr::kMaxInstances, "the class budgets are inside the top level's cap");
   const ci::Limits shadow = ci::ShadowLimits(high, true, false);
+  Check(ci::CameraSelectionReady(false, shadow, true, true),
+        "the frame where the player leaves the picture retains the camera's shadow list");
+  Check(!ci::CameraSelectionReady(false, high, true, true) &&
+        !ci::CameraSelectionReady(false, shadow, false, true) &&
+        !ci::CameraSelectionReady(false, shadow, true, false) &&
+        ci::CameraSelectionReady(true, high, false, true),
+        "only a camera selection can bridge the loss of the player draw");
   Check(shadow.camera_relative && shadow.radius == 150.0 && shadow.cars == 16 &&
         shadow.instances == 16 * 160 && shadow.instances < rr::kMaxInstances, "the shadow ring covers raster All");
   Check(shadow.stage_triangles == high.stage_triangles && shadow.content_bytes == high.content_bytes,
