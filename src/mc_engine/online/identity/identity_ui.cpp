@@ -679,8 +679,10 @@ private:
             const bool ok = do_export ? id::ExportBackup(file, pw, &error) : id::ImportBackup(file, pw, &error);
             crypto_wipe(pw.data(), pw.size());
             std::lock_guard<std::mutex> lk(msg_mtx_);
-            backup_msg_ = ok ? (do_export ? "Backup saved to " + path : std::string("Backup imported. Restart the game."))
-                             : error;
+            if (!ok || !error.empty())
+                backup_msg_ = error;
+            else
+                backup_msg_ = do_export ? "Backup saved to " + path : "Backup imported. Restart the game.";
             busy_.store(false);
         }).detach();
     }
