@@ -3800,7 +3800,15 @@ int main(int argc, char** argv) {
       return;
     }
     if (type == nf::kProfile) {
-      friends.SetProfile(id, body, len);
+      if (len == sizeof(nf::PictureSet))
+        friends.SetPicture(id, body, len);
+      else
+        friends.SetProfile(id, body, len);
+      return;
+    }
+    if (type == nf::kProfileGet && len == sizeof(nf::PictureGet)) {
+      for (const auto& part : friends.Picture(id, body, len, friends_online(now), now))
+        reply(nf::kProfile, &part, sizeof(part));
       return;
     }
     if (type == nf::kProfileGet) {
