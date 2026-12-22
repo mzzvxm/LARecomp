@@ -574,6 +574,23 @@ void NeonLawChecks() {
 }
 
 void HeadlightLawChecks() {
+  for (int strength = 0; strength <= 5; ++strength) {
+    for (float distance : {3.0f, 5.0f, 10.0f, 19.0f, 20.0f, 30.0f}) {
+      float previous = 0.0f;
+      for (int step = 0; step <= 200; ++step) {
+        const float scale = float(step) * 0.01f;
+        const float value = ll::HeadlightShoulder(scale, distance, float(strength));
+        Check(value >= previous && value <= scale, "headlight shoulder is monotonic and bounded");
+        Check(value == hlsl_shim::LlHeadlightShoulder(scale, distance, float(strength)), "shader shoulder matches the CPU");
+        if (strength == 0 || distance >= 20.0f || scale <= 0.1f) {
+          Check(value == scale, "no change at zero strength, on dim edges or beyond 20 metres");
+        }
+        previous = value;
+      }
+    }
+  }
+  Check(ll::HeadlightShoulder(1.0f, 5.0f, 5.0f) < 0.3f, "strong near beams have a soft shoulder");
+
   // the rig's term, bit for bit, over random lights, surfaces and visibilities
   Lcg rng;
   int bad = 0;
@@ -601,7 +618,10 @@ void HeadlightLawChecks() {
     hr::Surface surface;
     std::memcpy(surface.position, s.position, 12);
     std::memcpy(surface.normal, s.normal, 12);
-    const float want = hr::LampScale(lamp, surface, visibility);
+    const int strength = i % 6;
+    ll::SetHeadlightShoulder(l, strength);
+    const float want = hr::LampScale(lamp, surface, visibility, float(strength));
+    Check(want == hr::LampScale(lamp, surface, 1.0f, float(strength)) * visibility, "visibility scales the compressed beam");
     const float got = ll::HeadlightScale(l, s, visibility);
     worst = std::max(worst, double(std::fabs(got - want)));
     bad += got == want ? 0 : 1;

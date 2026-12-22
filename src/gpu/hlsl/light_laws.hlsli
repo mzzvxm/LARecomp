@@ -150,6 +150,13 @@ float LlSmoothStep(float a, float b, float x) {
   return t * t * (3.0f - 2.0f * t);
 }
 
+// See light_laws.h HeadlightShoulder and the forward headlight variant.
+float LlHeadlightShoulder(float scale, float dist, float strength) {
+  float excess = scale > 0.1f ? scale - 0.1f : 0.0f;
+  float bend = strength * (1.0f - LlSmoothStep(4.0f, 20.0f, dist));
+  return scale - excess + excess / (1.0f + bend * excess);
+}
+
 // kHeadlight: the scalar part of the term at a surface (position `sp`, unit normal `sn` facing the viewer), without the colour: light_laws.h HeadlightScale.
 float LlHeadlightScale(LlLight l, float3 sp, float3 sn, float visibility) {
   float3 to_light = l.pos - sp;
@@ -173,7 +180,8 @@ float LlHeadlightScale(LlLight l, float3 sp, float3 sn, float visibility) {
   float surface_term = saturate(LL_SURFACE_WRAP + (1.0f - LL_SURFACE_WRAP) * dot(sn, lv));
   float cutoff = 1.0f - LlSmoothStep(LL_CUT_LOW, LL_CUT_HIGH, -lv.y);
   float near_fade = saturate((dist - LL_NEAR_START) * (1.0f / LL_NEAR_SPAN));
-  return LL_HEADLIGHT_PEAK * cone * falloff * window * surface_term * cutoff * near_fade * visibility;
+  float scale = LL_HEADLIGHT_PEAK * cone * falloff * window * surface_term * cutoff * near_fade;
+  return LlHeadlightShoulder(scale, dist, float((l.flags >> 4) & 7u)) * visibility;
 }
 
 // kGameLamp and kOmni: the game's term (the plateau law), light_laws.h GameLampScale. law_a is the plateau's radius squared (a lamp's intensity I); an omni light, or a cone of
