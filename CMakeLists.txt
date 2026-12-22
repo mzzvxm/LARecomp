@@ -637,6 +637,9 @@ target_include_directories(larecomp_hud_track_test PRIVATE src src/mc_engine/cin
 add_executable(larecomp_friends_test EXCLUDE_FROM_ALL
     src/mc_engine/online/friends/friends_test.cpp thirdparty/monocypher/monocypher.c)
 target_compile_features(larecomp_friends_test PRIVATE cxx_std_20)
+# Dates from the friends list and the identity server, including ones that cannot be converted.
+add_executable(larecomp_local_date_test EXCLUDE_FROM_ALL src/mc_engine/online/local_date_test.cpp)
+target_compile_features(larecomp_local_date_test PRIVATE cxx_std_20)
 # The one-session mod policy has a host test.
 add_executable(larecomp_mod_session_test EXCLUDE_FROM_ALL src/mc_engine/modloader/mod_session_test.cpp)
 target_compile_features(larecomp_mod_session_test PRIVATE cxx_std_20)
