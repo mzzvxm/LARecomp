@@ -118,8 +118,24 @@ bool DecodeRequest(const std::vector<uint8_t>& bytes, Request& req);
 std::vector<uint8_t> EncodeResponse(const Response& resp);
 bool DecodeResponse(const std::vector<uint8_t>& bytes, Response& resp);
 
-// Orders two values of the same column: <0, 0, >0. Floats compare as numbers.
+// Orders two values of the same column: <0, 0, >0. Floats compare as numbers;
+// a NaN equals another NaN and sorts below every number, so the order is a
+// strict weak order whatever bits a stored row holds.
 int CompareValues(uint8_t type, int64_t a, int64_t b);
+
+// Highest XUSER_DATA type a column may carry (datetime).
+inline constexpr uint8_t kMaxDataType = 7;
+
+// True for the float types (double, float).
+bool IsFloatType(uint8_t type);
+// True when `bits` of a float type hold a NaN or an infinity. Other types: false.
+bool IsNonFinite(uint8_t type, int64_t bits);
+// A column value a write may carry: a known data type, finite when a float, and
+// the rating column holds a number (int32, int64, double or float).
+bool IsValidColumn(uint16_t attr, uint8_t type, int64_t bits);
+// A stored value a server can rank with: the rating column holds a number that
+// is not a NaN. Used on rows that were loaded from disk.
+bool IsRankableCell(uint16_t attr, uint8_t type, int64_t bits);
 
 // Applies one aggregation step to `current` (absent when `have` is false).
 int64_t Aggregate(uint8_t type, uint8_t agg, bool have, int64_t current, int64_t incoming);
