@@ -37,6 +37,7 @@
 #include "../identity_store.h"
 #if __has_include("../identity_core.h")
 #include "../identity_core.h"
+#include "../../friends/friends_list.h"
 #endif
 #include "../../protocol/identity_protocol.h"
 #include "../../rate_my_ride/rmr_net.h"
@@ -574,17 +575,37 @@ void Saves(const fs::path& tmp) {
     Spit(backup, FromHexText(kGoldenBackup));
     std::string err;
 #ifdef _WIN32
+    const fs::path root = tmp / "friends";
+    idn::SetUserDataRoot(root);
+    core::KeyRecord restored;
+    const std::string password = "correct horse battery staple";
+    Check(core::OpenBackup(Slurp(backup), password, restored) == core::BackupResult::kOk, "read the backup");
+    const fs::path pending = root / (larecomp::friends::ListFileName(restored.Fingerprint()) + ".restore");
+    Spit(pending, "waiting");
+    std::string sealed;
+    Check(core::SealBytes(password, "new list", sealed), "seal the friend list");
+    Spit(backup.string() + ".friends", sealed);
     const std::string before = Slurp(key);
     HANDLE hold = CreateFileW(key.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     Check(hold != INVALID_HANDLE_VALUE, "hold the destination open for reading");
     Check(!idn::ImportBackup(backup, "correct horse battery staple", &err) && err.starts_with("cannot save"),
           "an import reports a failed replace");
+    CheckEq(Slurp(pending), "waiting", "a failed key import leaves the pending restore alone");
     Check(!idn::RestartNeeded() && Slurp(key) == before, "a failed import leaves the current key active and whole");
     if (hold != INVALID_HANDLE_VALUE) CloseHandle(hold);
     idn::SetRecoveryCodeRemindAfter(1234);
     Check(Slurp(key) != before, "the current key can still be saved");
+    hold = CreateFileW(pending.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(hold != INVALID_HANDLE_VALUE, "hold the pending restore open");
+    Check(idn::ImportBackup(backup, password, &err) && idn::RestartNeeded() && err.find("friend list") != std::string::npos,
+          "the key succeeds with a visible warning when the list fails");
+    CheckEq(Slurp(pending), "waiting", "a failed list replacement preserves the pending restore");
+    if (hold != INVALID_HANDLE_VALUE) CloseHandle(hold);
 #endif
     Check(idn::ImportBackup(backup, "correct horse battery staple", &err), "an import succeeds after release");
+#ifdef _WIN32
+    Check(err.empty() && Slurp(pending) == "new list", "a retry publishes the list and clears the warning");
+#endif
     const std::string imported = Slurp(key);
     idn::AcknowledgeRecoveryCode();
     Check(Slurp(key) == imported, "acknowledging the old code leaves the import alone");

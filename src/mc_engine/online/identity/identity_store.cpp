@@ -334,11 +334,10 @@ bool ImportBackup(const fs::path& path, const std::string& password, std::string
     beside += ".friends";
     std::string sealed, list;
     const fs::path root = UserDataRoot();
-    if (!root.empty() && core::ReadFile(beside, sealed) && core::OpenBytes(sealed, password, list)) {
-        const std::string tag = Fingerprint(KeyPairFromSeed(restored.seed).pub);
-        if (!core::WriteFileAtomic(root / (larecomp::friends::ListFileName(tag) + ".restore"), list))
-            LARECOMP_APP_WARN("[identity] the friend list of the backup could not be restored");
-    }
+    std::error_code ec;
+    const bool has_list = fs::exists(beside, ec) || ec;
+    const bool list_ready = has_list && !root.empty() && core::ReadFile(beside, sealed) &&
+                            core::OpenBytes(sealed, password, list);
     std::lock_guard<std::mutex> lk(g_mtx);
     if (!g.loaded) {
         if (error) *error = "no profile loaded";
@@ -366,6 +365,12 @@ bool ImportBackup(const fs::path& path, const std::string& password, std::string
     if (!core::SaveKey(IdentityDir(), g.profile_id, next)) {
         if (error) *error = "cannot save " + KeyPath().string();
         return false;
+    }
+    if (error) error->clear();
+    if (has_list && (!list_ready || !core::WriteFileAtomic(
+            root / (larecomp::friends::ListFileName(restored.Fingerprint()) + ".restore"), list))) {
+        if (error) *error = "Your key was imported, but the friend list could not be restored. Restart the game.";
+        LARECOMP_APP_WARN("[identity] the friend list of the backup could not be restored");
     }
     core::ForgetTickets(IdentityDir(), g.profile_id);  // tickets name the old key
     g.read_only = false;  // the file is a readable key of the backup's now
