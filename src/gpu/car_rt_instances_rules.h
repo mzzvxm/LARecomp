@@ -32,6 +32,7 @@
 #include <string>
 #include <vector>
 
+#include "car_body_shadow_rules.h"
 #include "car_dump_rules.h"
 #include "car_mirror_patch_rules.h"
 #include "car_rt_lights_rules.h"
@@ -454,6 +455,14 @@ struct ViewBox {
   bool traffic = false;
   // ... and the car is a PARKED one (OtherCar::parked): the history holds no vehicle pixel of it until the pass marks its box (car_rt_parked_paint_rules.h).
   bool parked = false;
+  car_body_shadow::TraceBounds world;
+  uint32_t record = 0;
+  car_body_shadow::TraceBounds BodyTrace(uint32_t owner) const {
+    auto bounds = world;
+    bounds.valid &= valid && complete;
+    bounds.owner = owner;
+    return bounds;
+  }
   void Add(const float p[3]) {
     for (int c = 0; c < 3; ++c) {
       if (!valid) {
@@ -769,6 +778,8 @@ inline void AppendOthers(List* list, const std::vector<OtherDraw>& draws, const 
     ViewBox& box = car_boxes[size_t(slot)];
     box.chrome |= (item.mask & rr::kMaskOtherChrome) != 0;
     GrowBox(&box, item.transform, ref);
+    box.record = uint32_t(slot);
+    if (ref.has_bounds) box.world.Include(draw.model_to_world.m, ref.bounds_min, ref.bounds_max);
     ++list->stats.other_instances;
     list->stats.other_chrome += (item.mask & rr::kMaskOtherChrome) != 0 ? 1u : 0u;
     list->stats.remembered_instances += cars[plan[size_t(slot)]].remembered ? 1u : 0u;
