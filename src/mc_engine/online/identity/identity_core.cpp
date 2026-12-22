@@ -1,10 +1,13 @@
 #include "identity_core.h"
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <sstream>
+#include <system_error>
+#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -266,7 +269,19 @@ bool ReadProfileXuid(const fs::path& saves_root, const std::string& gamertag, ui
 
 Load LoadKey(const fs::path& dir, const std::string& id, KeyRecord& out) {
     std::string sealed, plain;
-    if (!ReadFile(KeyPath(dir, id), sealed)) return Load::kMissing;
+    const fs::path path = KeyPath(dir, id);
+    // A file that exists and cannot be opened (a scan or a backup program holds it for a moment, a second game on the same profile)
+    // is not a missing file: reading it as one makes a new key that is saved over the old one.
+    for (int attempt = 0;; ++attempt) {
+        if (ReadFile(path, sealed)) break;
+        std::error_code ec;
+        const fs::file_status st = fs::status(path, ec);
+        const bool absent = ec ? (ec == std::errc::no_such_file_or_directory || ec == std::errc::not_a_directory)
+                               : st.type() == fs::file_type::not_found;
+        if (absent) return Load::kMissing;
+        if (attempt >= 2) return Load::kBusy;
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    }
     const bool ok = Unseal(sealed, plain) && Parse(plain, out);
     crypto_wipe(plain.data(), plain.size());
     return ok ? Load::kLoaded : Load::kUnreadable;
