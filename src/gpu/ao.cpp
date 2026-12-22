@@ -2843,8 +2843,8 @@ ao_gbuffer::Why AmbientOcclusion::PlanNormals(const ResolveCache::Summary& summa
   *out = NormalPlan{};
   ao_gbuffer::FrameFacts facts;
   facts.pause_fx = trigger_pause_ && gbuffer_ && gbuffer::IsPauseFx(gbuffer_->published_pause_fx());
-  facts.setting = ao_gbuffer::WantNormals(facts.pause_fx || larecomp::settings::mcla_gpu_ao_gbuffer_normals.Get(),
-                                         plan.contact.mode != Mode::kOff);
+  const bool occlusion_normals = ao_gbuffer::OcclusionNormals(larecomp::settings::mcla_gpu_ao_gbuffer_normals.Get(), facts.pause_fx);
+  facts.setting = ao_gbuffer::WantNormals(occlusion_normals, plan.contact.mode != Mode::kOff);
   facts.gbuffer_present = gbuffer_ != nullptr;
   facts.play_view = !trigger_pause_;
   facts.render_width = plan.render[0];
@@ -2890,6 +2890,8 @@ ao_gbuffer::Why AmbientOcclusion::PlanNormals(const ResolveCache::Summary& summa
     return why;
   }
   out->on = true;
+  out->occlusion = occlusion_normals;
+  out->pause_fx = facts.pause_fx;
   out->plane_slot = frame->slot[gbuffer::kPlaneNormal];
   out->plane_samples = frame->host_samples;
   out->plane_sample0 = frame->sample0;
@@ -3149,7 +3151,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     // The slot of the image each kind of pass reads (ao_gbuffer.h ContactReads, ApplyReads): the traced size one for the occlusion's and the bounce light's passes, the contact
     // shadows' own size one beside a half size occlusion, and for the apply the picture's size one where there is one (else it takes the depth's normal, as before).
     const bool split = plan.SplitContact() && NormalFullImage().texture;
-    normals_.ao_slot = NormalImage().slot;
+    normals_.ao_slot = normals_.occlusion ? NormalImage().slot : 0u;
     normals_.contact_slot = ao_gbuffer::ContactReads(split) == ao_gbuffer::Which::kFull ? NormalFullImage().slot : NormalImage().slot;
     if (plan.SeparateContactDepth()) normals_.contact_slot = contact_normal_.slot;
     const ao_gbuffer::Which apply_reads = ao_gbuffer::ApplyReads(split, plan.low);
@@ -3351,7 +3353,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
 
   if (plan.rtao.on) {
     rtao_in.depth = &Depth(0);
-    rtao_in.normal_slot = normals_.on ? normals_.ao_slot : kNoSlot;
+    rtao_in.normal_slot = normals_.occlusion ? normals_.ao_slot : kNoSlot;
     rtao_in.stencil_slot = summary.stencil_slot;
     rtao_in.stencil_sample = summary.host_sample;
     rtao_in.tan_x = base.lens[0];
@@ -3415,9 +3417,9 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     // CHECK: the stencil plane shares the target's layout and is read at the compute stage here.
     const plume::RenderTextureBarrier trace_reads[] = {
         {depth_target.texture.get(), plume::RenderTextureLayout::SHADER_READ},
-        {normals_.on ? NormalImage().texture.get() : depth_target.texture.get(), plume::RenderTextureLayout::SHADER_READ},
+        {normals_.occlusion ? NormalImage().texture.get() : depth_target.texture.get(), plume::RenderTextureLayout::SHADER_READ},
     };
-    list->barriers(plume::RenderBarrierStage::GRAPHICS_AND_COMPUTE, nullptr, 0, trace_reads, normals_.on ? 2u : 1u);
+    list->barriers(plume::RenderBarrierStage::GRAPHICS_AND_COMPUTE, nullptr, 0, trace_reads, normals_.occlusion ? 2u : 1u);
     if (rtao_->RecordTrace(list, rtao_in)) {
       if (shared) {
         rtao_->CloseSpan(list);
@@ -3877,7 +3879,9 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     car_sun_slot = FindCarSunSlot();
     if (car_sun_slot != kNoSlot && !CarSunLookupColumns(lookup_columns)) car_sun_slot = kNoSlot;
   }
-  const bool direct = ao_gbuffer::DirectApply(contact_applied, normals_.on, ao_gbuffer::ApplyReads(plan.SplitContact(), plan.low));
+  // The direct read shares the car sun lookup's camera axes, which come from the trigger camera: without a valid one they are not the normal pass's.
+  const bool direct = ao_gbuffer::DirectApply(contact_applied, normals_.on, normals_.pause_fx, ao_gbuffer::ApplyReads(plan.SplitContact(), plan.low)) &&
+                      (car_sun_slot == kNoSlot || trigger_camera_valid_);
   if (direct || car_sun_slot != kNoSlot) {
     lookup_columns[8] = float(material_code);
     if (direct) {
@@ -3908,10 +3912,11 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     // The apply into the scene colour: the occlusion's term and the contact shadows' in one factor.
     push = base;
     push.slots[2] = ao_slot;
-    push.slots[3] = ao_gbuffer::PackHigh(Depth(0).slot, normals_.apply_slot);  // the depth image's slot, and the normal image's in the high half (0: the apply's own depth normal)
+    push.slots[3] = ao_gbuffer::PackHigh(Depth(0).slot, normals_.apply_slot);  // slots.w: the depth image's slot; the high half is the normal image's slot, 0x8000 | the lookup's slot to read the plane itself, or 0 (depth normal)
     static_assert(kBindlessTextureCount <= 0x8000u);
     if (direct && car_sun_lookup_slot != kNoSlot)
       push.slots[3] = ao_gbuffer::PackHigh(Depth(0).slot, 0x8000u | car_sun_lookup_slot);
+    if (normals_.on && !normals_.occlusion) push.slots[3] |= ao_gbuffer::kApplyBounceDepthNormalFlag;
     // The apply's slots.x and slots.y: the depth plane's slot and the host sample as the base push has them, and in their high halves the car sun
     // image's slot and its lookup's (hlsl/ao_apply_ps.hlsl ApplyLoadStored).
     push.slots[0] = base.slots[0] & 0xFFFFu;
@@ -4228,7 +4233,7 @@ void AmbientOcclusion::PublishScreen(plume::RenderCommandList* list, const Resol
   ScreenShared::Adopted adopted;
   adopted.levels = plan.occlusion || plan.probe;
   adopted.depth_full = plan.SplitContact();
-  adopted.normal = normals_.on;
+  adopted.normal = normals_.occlusion;
   adopted.render[0] = plan.render[0];
   adopted.render[1] = plan.render[1];
   adopted.host_samples = summary.source ? summary.source->host_samples : 1u;
@@ -5615,7 +5620,7 @@ uint32_t AmbientOcclusion::RecordGiGuides(plume::RenderCommandList* list, const 
   DrawPass(list, gi_depth_mip_[0], mip, screen::extract::DepthMipPush(guide, frame, 1, depth.slot));
   DrawPass(list, gi_depth_mip_[1], mip, screen::extract::DepthMipPush(guide, frame, 2, gi_depth_mip_[0].slot));
 
-  if (!normals_.on) {
+  if (!normals_.occlusion) {
     if (gi_normal_.texture) {
       passes_->ReleaseImage(gi_normal_);
     }
