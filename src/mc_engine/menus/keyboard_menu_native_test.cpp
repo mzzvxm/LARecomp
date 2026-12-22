@@ -172,23 +172,23 @@ int main() {
     CHECK(!km::capture_gate().event(27, false, false));
     larecomp::ui::opened[g_keyboard_page.form] = false;
     CHECK(KeyboardPageOpen(42));
-    CHECK(g_keyboard_page.rows.size() == 48);
+    CHECK(g_keyboard_page.rows.size() == 47);
     const uint32_t source = larecomp::ui::table_source[g_keyboard_page.form];
     CHECK(source && guest_words[source] == kStrListVtable);
-    CHECK(guest_words[source + 8] == 48 && guest_words[source + 12] == 3);
+    CHECK(guest_words[source + 8] == 47 && guest_words[source + 12] == 3);
     CHECK(saves == 0);
     CHECK(cvars["kb_drive_camera_keys"] == "Unknown,3,,1");
-    size_t accelerate = 0, nitro = 0, brake = 0, legacy = 0, back = 0, extra = 0, pause = 0, reset = 0, menu_x = 0,
+    size_t accelerate = 0, nitro = 0, brake = 0, legacy = 0, back = 0, extra = 0, popup = 0, reset = 0, menu_x = 0,
            special = 0;
     for (size_t i = 0; i < g_keyboard_page.rows.size(); ++i) {
         const auto& r = g_keyboard_page.rows[i];
         if (r.kind == KeyboardRow::Kind::Action && r.action == 0) accelerate = i;
         if (r.kind == KeyboardRow::Kind::Action && r.action == 6) nitro = i;
         if (r.kind == KeyboardRow::Kind::Action && r.action == 1) brake = i;
-        if (r.kind == KeyboardRow::Kind::Action && r.action == 29) back = i;
-        if (r.kind == KeyboardRow::Kind::Action && r.action == 30) menu_x = i;
-        if (r.kind == KeyboardRow::Kind::Action && r.action == 38) extra = i;
-        if (r.kind == KeyboardRow::Kind::Action && r.action == 20) pause = i;
+        if (r.kind == KeyboardRow::Kind::Action && r.action == 28) back = i;
+        if (r.kind == KeyboardRow::Kind::Action && r.action == 29) menu_x = i;
+        if (r.kind == KeyboardRow::Kind::Action && r.action == 37) extra = i;
+        if (r.kind == KeyboardRow::Kind::Action && r.action == 20) popup = i;
         if (r.kind == KeyboardRow::Kind::Action && kb::actions()[r.action].id == "drive.special") special = i;
         if (r.kind == KeyboardRow::Kind::Legacy) legacy = i;
         if (r.kind == KeyboardRow::Kind::Reset) reset = i;
@@ -263,14 +263,11 @@ int main() {
     CHECK(KeyboardDialogCancel(g_keyboard_dialog.form));
     CHECK(KeyboardDialogCancel(g_keyboard_dialog.form));
     CHECK(KeyboardPageAccept(g_keyboard_page.form, int(extra)));
-    CHECK(g_keyboard_menu->values()[38].empty());
+    CHECK(g_keyboard_menu->values()[37].empty());
     CHECK(KeyboardDialogAccept(g_keyboard_dialog.form, 3));
     CHECK(g_keyboard_menu->position() == 0);
     KeyboardCaptured("J", false);
     CHECK(cvars["extra_button_l4"] == "J");
-    CHECK(KeyboardDialogCancel(g_keyboard_dialog.form));
-    CHECK(KeyboardPageAccept(g_keyboard_page.form, int(pause)));
-    CHECK(texts[g_keyboard_dialog.rows[7].key] == "Pause uses Start / Pause by default.");
     CHECK(KeyboardDialogCancel(g_keyboard_dialog.form));
     CHECK(KeyboardPageAccept(g_keyboard_page.form, int(legacy)));
     CHECK(g_keyboard_legacy);
@@ -469,7 +466,7 @@ int main() {
              std::pair{1, "LMB"}, std::pair{2, "RMB"}, std::pair{4, "MMB"},
              std::pair{5, "MB4"}, std::pair{6, "MB5"},
              std::pair{7, "WheelUp"}, std::pair{10, "WheelDown"}}) {
-        CHECK(KeyboardPageAccept(g_keyboard_page.form, int(pause)));
+        CHECK(KeyboardPageAccept(g_keyboard_page.form, int(popup)));
         CHECK(KeyboardDialogAccept(g_keyboard_dialog.form, 1));
         CHECK(km::capture_gate().event(id, true, false));
         if (id == 7 || id == 10) CHECK(km::capture_gate().event(id, false, false));
@@ -496,7 +493,7 @@ int main() {
     CHECK(km::capture_gate().event('J', false, false));
     CHECK(KeyboardDialogCancel(g_keyboard_dialog.form));
     auto many = kb::defaults();
-    for (size_t i = 24; i <= 29; ++i) many[i] = "Return";
+    for (size_t i = 23; i <= 28; ++i) many[i] = "Return";
     const auto views = g_keyboard_menu->views();
     g_keyboard_menu = std::make_unique<km::Controller>(std::move(many), views, KeyboardResolve);
     CHECK(KeyboardPageAccept(g_keyboard_page.form, int(menu_x)));
