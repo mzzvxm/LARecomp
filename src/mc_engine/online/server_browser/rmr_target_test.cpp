@@ -43,6 +43,14 @@ int main() {
     Check(!RideRetrySafe(true, true, 404, true), "any other answer is final");
     Check(!RideRetrySafe(true, false, 0, false), "a write with no answer may have run");
     Check(RideRetrySafe(true, false, 0, true), "a read with no answer goes again");
+    // A leaderboard write may add to a sum: it goes again only when the server cannot have run it. A read always goes again.
+    Check(LeaderboardRetrySafe(true, false, false, 0), "a write that never went out goes again");
+    Check(!LeaderboardRetrySafe(true, true, false, 0), "a write that went out and got no answer does not go again");
+    Check(!LeaderboardRetrySafe(true, true, true, 500), "a write answered 500 does not go again");
+    Check(LeaderboardRetrySafe(true, true, true, 503) && LeaderboardRetrySafe(true, true, true, 400),
+          "a write the server refused unread goes again");
+    Check(LeaderboardRetrySafe(false, true, false, 0) && LeaderboardRetrySafe(false, true, true, 500),
+          "a read goes again whatever went wrong");
     int tries = 0, waits = 0;
     auto count_wait = [&](int) { ++waits; };
     RetryRide(3, [] { return true; }, [&](int) { return ++tries < 2 ? RideAttempt::kRetry : RideAttempt::kDone; },
