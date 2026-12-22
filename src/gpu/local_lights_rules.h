@@ -1314,7 +1314,7 @@ inline bool RtTableNeeded(const Selection& selection, const rt_lights::MaskFrame
 }
 
 // Writes the whole buffer (kBufferAlloc bytes: the header, the lights' rows, zero past the count, then the shadow view table when a selected light reads it: kFlagShadow, then the street lamps' table when a selected lamp does: kFlagLampShadow, then the ray traced visibility's table when a selected light reads a channel: kFlagRtMask).
-inline void BuildBuffer(const PassInputs& in, const Selection& selection, uint8_t* out) {
+inline void BuildBuffer(const PassInputs& in, const Selection& selection, uint8_t* out, light_laws::SurfaceBeam beam) {
   std::memset(out, 0, kBufferAlloc);
   PassInputs with = in;
   const bool shadowed = ShadowTableNeeded(selection, in.shadow);
@@ -1325,7 +1325,7 @@ inline void BuildBuffer(const PassInputs& in, const Selection& selection, uint8_
   FillHeader(&header, with, selection.count);
   std::memcpy(out, &header, sizeof(header));
   for (uint32_t i = 0; i < selection.count && i < kMaxPassLights; ++i) {
-    const GpuLight row = PackGpuLight(selection.lights[i]);
+    const GpuLight row = beam.Pack(selection.lights[i]);
     std::memcpy(out + kLightsOffset + size_t(i) * sizeof(GpuLight), &row, sizeof(row));
   }
   if (shadowed) {

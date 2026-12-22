@@ -384,9 +384,9 @@ inline void Build(const BuildInputs& in, MotionTracker* tracker, BuildResult* ou
 }
 
 // The emitters as the words gRtLamps holds: kWordsEach words each (the GpuLight rows, world space). A light's flags are the light pass's own (the frame's flags the GPU twin carries).
-inline void PackWords(const std::vector<Emitter>& list, std::vector<uint32_t>* words) {
+inline void PackWords(const std::vector<Emitter>& list, std::vector<uint32_t>* words, lg::light_laws::SurfaceBeam beam) {
   for (const Emitter& e : list) {
-    const lg::GpuLight g = lg::PackGpuLight(e.light);
+    const lg::GpuLight g = beam.Pack(e.light);
     const size_t at = words->size();
     words->resize(at + kWordsEach);
     std::memcpy(words->data() + at, &g, sizeof(g));
