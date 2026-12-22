@@ -868,8 +868,11 @@ add_executable(larecomp_capture_overlay_test EXCLUDE_FROM_ALL
 add_executable(larecomp_capture_visual_test EXCLUDE_FROM_ALL
     src/mc_engine/cinematic/capture_visual_test.cpp
     src/mc_engine/cinematic/capture_visual.cpp)
+add_executable(larecomp_car_model_list_test EXCLUDE_FROM_ALL
+    src/native_gfx/guest/car_model_list_test.cpp)
 find_package(Threads)
 if (Threads_FOUND)
+    target_link_libraries(larecomp_car_model_list_test PRIVATE Threads::Threads)
     target_link_libraries(larecomp_capture_visual_test PRIVATE Threads::Threads)
 endif()
 # A take's sound (src/mc_engine/cinematic/capture_audio_core.h): the samples a number of video frames owns, the mixer frames that cover them, the books of what
