@@ -77,14 +77,28 @@ inline std::function<void()>& TestRmrAdminCommitHook() {
 }
 #endif
 
+inline constexpr uint32_t kDefaultNewRidesPerOwnerDay = 20;
+inline constexpr uint32_t kDefaultWritesPerOwnerDay = 50;
+inline constexpr uint32_t kDefaultRatingsPerOwnerDay = 500;
+inline constexpr uint32_t kDefaultNewRidesPerAddressDay = 1000;
+inline constexpr uint32_t kDefaultWritesPerAddressDay = 2500;
+inline constexpr uint32_t kDefaultRatingsPerAddressDay = 25000;
+
 class Store {
  public:
   struct Limits {
     uint64_t max_rides = 10000;
     uint64_t max_ride_bytes = 2ull * 1024 * 1024 * 1024;
-    uint32_t new_rides_per_address_day = 20;
-    uint32_t writes_per_address_day = 50;
-    uint32_t ratings_per_address_day = 500;  // ratings and purchases
+    // Per address. One address can be a carrier-grade NAT with dozens of
+    // players behind it, so each ceiling is 50 players' worth of the
+    // per-owner limit below.
+    uint32_t new_rides_per_address_day = kDefaultNewRidesPerAddressDay;
+    uint32_t writes_per_address_day = kDefaultWritesPerAddressDay;
+    uint32_t ratings_per_address_day = kDefaultRatingsPerAddressDay;  // ratings and purchases
+    // Per owner (the token's key): what one player may do in a day.
+    uint32_t new_rides_per_owner_day = kDefaultNewRidesPerOwnerDay;
+    uint32_t writes_per_owner_day = kDefaultWritesPerOwnerDay;
+    uint32_t ratings_per_owner_day = kDefaultRatingsPerOwnerDay;
     uint32_t quota_alert_percent = 85;
   };
   struct Usage {
@@ -181,13 +195,14 @@ class Store {
   };
   struct WriteAccounting {
     std::string address;
+    uint64_t owner = 0;
     int64_t day = 0;
     bool new_ride = false;
     bool count_write = false;
     bool count_rating = false;
   };
   int64_t NowSec() const;
-  Response AddressLimitRefusal(const std::string& address, bool new_ride,
+  Response AddressLimitRefusal(const std::string& address, uint64_t owner, bool new_ride,
                                bool count_write, bool count_rating, int64_t day,
                                std::string& log);
   void PruneAddressDailyLocked(int64_t day);
@@ -216,7 +231,7 @@ class Store {
                     bool legacy, int64_t pinned_at, const std::string& key_hex,
                     std::string* error);
   bool BumpAddressCounters(larecomp::online::SqliteDb& db, const std::string& address,
-                           int64_t day, bool new_ride, bool count_write, bool count_rating,
+                           uint64_t owner, int64_t day, bool new_ride, bool count_write, bool count_rating,
                            std::string* error);
   std::map<uint64_t, PinEntry> pins_;
   bool pin_table_corrupt_ = false;

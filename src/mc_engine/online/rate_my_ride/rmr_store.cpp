@@ -48,6 +48,9 @@ std::string Hex64(uint64_t v) {
   return b;
 }
 
+// The key a per-owner daily counter takes in the address_daily table.
+std::string OwnerDailyKey(uint64_t owner) { return "o:" + Hex64(owner); }
+
 bool IsJpeg(const std::vector<uint8_t>& d) {
   return d.size() >= 4 && d[0] == 0xFF && d[1] == 0xD8;
 }
@@ -580,7 +583,7 @@ void Store::PruneAddressDailyLocked(int64_t day) {
 #endif
 }
 
-Response Store::AddressLimitRefusal(const std::string& address, bool new_ride,
+Response Store::AddressLimitRefusal(const std::string& address, uint64_t owner, bool new_ride,
                                     bool count_write, bool count_rating, int64_t day,
                                     std::string& log) {
   Response resp;
@@ -588,39 +591,66 @@ Response Store::AddressLimitRefusal(const std::string& address, bool new_ride,
 #ifdef LARECOMP_RMR_SQLITE
   if (!db_) return resp;
   PruneAddressDailyLocked(day);
-  larecomp::online::SqliteStatement s;
-  bool ok = false;
-  std::string detail;
-  int64_t new_count = 0;
-  int64_t writes = 0;
-  int64_t ratings = 0;
-  if (db_->Prepare(s,
-      "SELECT new_rides, writes, ratings FROM address_daily WHERE address = ? AND day = ?;",
-      &detail) && s.BindText(1, address) && s.BindInt(2, day) &&
-      s.Step(&ok, &detail) && ok) {
-    new_count = s.ColumnInt(0);
-    writes = s.ColumnInt(1);
-    ratings = s.ColumnInt(2);
-  }
+  struct Counts {
+    int64_t new_rides = 0, writes = 0, ratings = 0;
+  };
+  // The address row and the owner row share the address_daily table: an owner
+  // row is keyed "o:<owner hex>", which no address can spell.
+  auto counts_for = [&](const std::string& key) {
+    Counts c;
+    larecomp::online::SqliteStatement s;
+    bool ok = false;
+    std::string detail;
+    if (db_->Prepare(s,
+        "SELECT new_rides, writes, ratings FROM address_daily WHERE address = ? AND day = ?;",
+        &detail) && s.BindText(1, key) && s.BindInt(2, day) &&
+        s.Step(&ok, &detail) && ok) {
+      c.new_rides = s.ColumnInt(0);
+      c.writes = s.ColumnInt(1);
+      c.ratings = s.ColumnInt(2);
+    }
+    return c;
+  };
+  const Counts at_address = counts_for(address);
+  const Counts at_owner = counts_for(OwnerDailyKey(owner));
   if (limits_.new_rides_per_address_day &&
-      new_ride && new_count + 1 > limits_.new_rides_per_address_day) {
+      new_ride && at_address.new_rides + 1 > limits_.new_rides_per_address_day) {
     resp.err = kNotAllowed;
     log += " daily new-ride limit for address (refused)";
     return resp;
   }
   if (limits_.writes_per_address_day && count_write &&
-      writes + 1 > limits_.writes_per_address_day) {
+      at_address.writes + 1 > limits_.writes_per_address_day) {
     resp.err = kNotAllowed;
     log += " daily write limit for address (refused)";
     return resp;
   }
   if (limits_.ratings_per_address_day && count_rating &&
-      ratings + 1 > limits_.ratings_per_address_day) {
+      at_address.ratings + 1 > limits_.ratings_per_address_day) {
     resp.err = kNotAllowed;
     log += " daily rating/purchase limit for address (refused)";
     return resp;
   }
+  if (limits_.new_rides_per_owner_day &&
+      new_ride && at_owner.new_rides + 1 > limits_.new_rides_per_owner_day) {
+    resp.err = kNotAllowed;
+    log += " daily new-ride limit for owner (refused)";
+    return resp;
+  }
+  if (limits_.writes_per_owner_day && count_write &&
+      at_owner.writes + 1 > limits_.writes_per_owner_day) {
+    resp.err = kNotAllowed;
+    log += " daily write limit for owner (refused)";
+    return resp;
+  }
+  if (limits_.ratings_per_owner_day && count_rating &&
+      at_owner.ratings + 1 > limits_.ratings_per_owner_day) {
+    resp.err = kNotAllowed;
+    log += " daily rating/purchase limit for owner (refused)";
+    return resp;
+  }
 #else
+  (void)owner;
   (void)new_ride;
   (void)count_write;
   (void)count_rating;
@@ -631,22 +661,24 @@ Response Store::AddressLimitRefusal(const std::string& address, bool new_ride,
 
 #ifdef LARECOMP_RMR_SQLITE
 bool Store::BumpAddressCounters(larecomp::online::SqliteDb& db, const std::string& address,
-                                int64_t day, bool new_ride, bool count_write,
+                                uint64_t owner, int64_t day, bool new_ride, bool count_write,
                                 bool count_rating, std::string* error) {
   if (address.empty()) return true;
-  larecomp::online::SqliteStatement s;
-  if (!db.Prepare(s,
-      "INSERT INTO address_daily(address, day, new_rides, writes, ratings)"
-      " VALUES (?, ?, ?, ?, ?)"
-      " ON CONFLICT(address, day) DO UPDATE SET"
-      " new_rides = new_rides + excluded.new_rides,"
-      " writes = writes + excluded.writes,"
-      " ratings = ratings + excluded.ratings;", error) ||
-      !s.BindText(1, address) || !s.BindInt(2, day) || !s.BindInt(3, new_ride ? 1 : 0) ||
-      !s.BindInt(4, count_write ? 1 : 0) || !s.BindInt(5, count_rating ? 1 : 0) ||
-      !s.StepDone(error)) {
-    if (error && error->empty()) *error = db.LastError();
-    return false;
+  for (const std::string& key : {address, OwnerDailyKey(owner)}) {
+    larecomp::online::SqliteStatement s;
+    if (!db.Prepare(s,
+        "INSERT INTO address_daily(address, day, new_rides, writes, ratings)"
+        " VALUES (?, ?, ?, ?, ?)"
+        " ON CONFLICT(address, day) DO UPDATE SET"
+        " new_rides = new_rides + excluded.new_rides,"
+        " writes = writes + excluded.writes,"
+        " ratings = ratings + excluded.ratings;", error) ||
+        !s.BindText(1, key) || !s.BindInt(2, day) || !s.BindInt(3, new_ride ? 1 : 0) ||
+        !s.BindInt(4, count_write ? 1 : 0) || !s.BindInt(5, count_rating ? 1 : 0) ||
+        !s.StepDone(error)) {
+      if (error && error->empty()) *error = db.LastError();
+      return false;
+    }
   }
   return true;
 }
@@ -1092,8 +1124,8 @@ bool Store::SaveNew(const Record& r, const PinUpdate& pin, const WriteAccounting
       (pin.needed && !InsertOwnerPin(*db_, r.owner, pin.hash, pin.pinned_at,
                                      pin.legacy, pin.key_hex, &error)) ||
       ((acct.count_write || acct.count_rating) &&
-       !BumpAddressCounters(*db_, acct.address, acct.day, acct.new_ride, acct.count_write,
-                            acct.count_rating, &error))) {
+       !BumpAddressCounters(*db_, acct.address, acct.owner, acct.day, acct.new_ride,
+                            acct.count_write, acct.count_rating, &error))) {
     db_->Rollback();
     save_error_ = error.empty() ? "SQLite write failed" : error;
     return false;
@@ -1125,8 +1157,8 @@ bool Store::SaveOverwrite(const Record& r, const PinUpdate& pin,
       (pin.needed && !InsertOwnerPin(*db_, r.owner, pin.hash, pin.pinned_at,
                                      pin.legacy, pin.key_hex, &error)) ||
       ((acct.count_write || acct.count_rating) &&
-       !BumpAddressCounters(*db_, acct.address, acct.day, false, acct.count_write,
-                            acct.count_rating, &error))) {
+       !BumpAddressCounters(*db_, acct.address, acct.owner, acct.day, false,
+                            acct.count_write, acct.count_rating, &error))) {
     db_->Rollback();
     save_error_ = error.empty() ? "SQLite write failed" : error;
     return false;
@@ -1163,8 +1195,8 @@ bool Store::SaveRating(const Record& r, uint64_t rater, uint8_t value, const Pin
       (pin.needed && !InsertOwnerPin(*db_, rater, pin.hash, pin.pinned_at,
                                      pin.legacy, pin.key_hex, &error)) ||
       ((acct.count_write || acct.count_rating) &&
-       !BumpAddressCounters(*db_, acct.address, acct.day, false, acct.count_write,
-                            acct.count_rating, &error))) {
+       !BumpAddressCounters(*db_, acct.address, acct.owner, acct.day, false,
+                            acct.count_write, acct.count_rating, &error))) {
     db_->Rollback();
     save_error_ = error.empty() ? "SQLite write failed" : error;
     return false;
@@ -1196,8 +1228,8 @@ bool Store::SaveUserData(const Record& r, const PinUpdate& pin,
       (pin.needed && !InsertOwnerPin(*db_, r.owner, pin.hash, pin.pinned_at,
                                      pin.legacy, pin.key_hex, &error)) ||
       ((acct.count_write || acct.count_rating) &&
-       !BumpAddressCounters(*db_, acct.address, acct.day, false, acct.count_write,
-                            acct.count_rating, &error))) {
+       !BumpAddressCounters(*db_, acct.address, acct.owner, acct.day, false,
+                            acct.count_write, acct.count_rating, &error))) {
     db_->Rollback();
     save_error_ = error.empty() ? "SQLite write failed" : error;
     return false;
@@ -1980,7 +2012,7 @@ Response Store::Upload(const Request& req, uint64_t requester, std::string& log,
     resp.err = kInvalidArgs;
     return resp;
   }
-  resp = AddressLimitRefusal(address, true, true, false, NowSec() / 86400, log);
+  resp = AddressLimitRefusal(address, requester, true, true, false, NowSec() / 86400, log);
   if (resp.err != kOk) return resp;
   if ((limits_.max_rides && records_.size() >= limits_.max_rides) ||
       (limits_.max_ride_bytes && ride_bytes_ + new_bytes > limits_.max_ride_bytes)) {
@@ -2014,6 +2046,7 @@ Response Store::Upload(const Request& req, uint64_t requester, std::string& log,
   records_.push_back(r);
   WriteAccounting acct;
   acct.address = address;
+  acct.owner = requester;
   acct.day = NowSec() / 86400;
   acct.new_ride = true;
   acct.count_write = true;
@@ -2087,7 +2120,7 @@ Response Store::Overwrite(const Request& req, uint64_t requester, Record& r, std
     resp.err = kInvalidArgs;
     return resp;
   }
-  resp = AddressLimitRefusal(address, false, true, false, NowSec() / 86400, log);
+  resp = AddressLimitRefusal(address, requester, false, true, false, NowSec() / 86400, log);
   if (resp.err != kOk) return resp;
   uint64_t old_bytes = 0;
   for (uint32_t i = 0; i < r.file_count && i < kMaxFiles; ++i) old_bytes += r.file_sizes[i];
@@ -2126,6 +2159,7 @@ Response Store::Overwrite(const Request& req, uint64_t requester, Record& r, std
   r = nr;
   WriteAccounting acct;
   acct.address = address;
+  acct.owner = requester;
   acct.day = NowSec() / 86400;
   acct.new_ride = false;
   acct.count_write = true;
@@ -2655,7 +2689,7 @@ Response Store::Handle(const Request& req, std::string* log_line,
       }
 #endif
       const uint8_t v = static_cast<uint8_t>(std::clamp<int>(req.rating, 1, 10));
-      resp = AddressLimitRefusal(address, false, false, true, NowSec() / 86400, log);
+      resp = AddressLimitRefusal(address, me, false, false, true, NowSec() / 86400, log);
       if (resp.err != kOk) break;
       const Record old = *r;
       const auto previous = ratings_.find(r->id);
@@ -2665,6 +2699,7 @@ Response Store::Handle(const Request& req, std::string* log_line,
       Recount(*r);
       WriteAccounting acct;
       acct.address = address;
+      acct.owner = me;
       acct.day = NowSec() / 86400;
       acct.new_ride = false;
       acct.count_write = false;
@@ -2748,7 +2783,7 @@ Response Store::Handle(const Request& req, std::string* log_line,
         pin.key_hex = TokenKeyHex(req.token);
       }
 #endif
-      resp = AddressLimitRefusal(address, false, owner_update, !owner_update,
+      resp = AddressLimitRefusal(address, me, false, owner_update, !owner_update,
                                  NowSec() / 86400, log);
       if (resp.err != kOk) break;
       if (owner_update) {
@@ -2774,6 +2809,7 @@ Response Store::Handle(const Request& req, std::string* log_line,
       r->updated = NowSec();
       WriteAccounting acct;
       acct.address = address;
+      acct.owner = me;
       acct.day = NowSec() / 86400;
       acct.new_ride = false;
       acct.count_write = owner_update;
