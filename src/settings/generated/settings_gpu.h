@@ -132,15 +132,15 @@ class GPUSettings final : public rex::SettingOwner {
     "comparing the cost and the picture. Live; the first frame after the change makes the other pipeline on the "
     "render thread (a debug switch: a hitch of tens of milliseconds, once).", rex::kDebugOnly);
 
-  REX_SETTING(f64, mcla_gpu_ao_gbuffer_agree, 0.85, "Diagnostic (G-buffer normals): how close the G-buffer's surface normal must be to the one the depth gives before the ambient occlusion, the contact shadows and the bounce light keep it, as the cosine of the angle between them: 0.85 is 31.8 degrees, 1 keeps only a normal that is the depth's, -1 keeps every normal the G-buffer has (the choice as it was before the check, which shows the glass of a shop front and of a car black in the pause menu and the photo mode). It applies where the frame takes the G-buffer's normal: always in the pause menu, the photo mode and the garage, and in the game view only while mcla_gpu_ao_gbuffer_normals is on. Live.", rex::kDebugOnly, rex::Range{-1.0, 1.0});
+  REX_SETTING(f64, mcla_gpu_ao_gbuffer_agree, 0.85, "Diagnostic (G-buffer normals): how close the G-buffer's surface normal must be to the one the depth gives before the ambient occlusion, the contact shadows and the bounce light keep it, as the cosine of the angle between them: 0.85 is 31.8 degrees, 1 keeps only a normal that is the depth's, -1 keeps every normal the G-buffer has (the choice as it was before the check, which shows the glass of a shop front and of a car black in the pause menu and the photo mode). It applies where the frame takes the G-buffer's normal: always in the pause menu, the photo mode and the garage; in the game view the contact shadows and the final light apply while contact shadows are on, and the occlusion and bounce light while mcla_gpu_ao_gbuffer_normals is on. Live.", rex::kDebugOnly, rex::Range{-1.0, 1.0});
 
-  REX_SETTING(bool, mcla_gpu_ao_gbuffer_normals, false, "Diagnostic (G-buffer normals, off by default): the ambient occlusion, the contact shadows and the bounce light take each pixel's surface normal from the G-buffer (the "
+  REX_SETTING(bool, mcla_gpu_ao_gbuffer_normals, false, "Diagnostic (G-buffer normals, off by default): in the game view the ambient occlusion and the bounce light take each pixel's surface normal from the G-buffer (the "
     "world normal of the surfaces whose shader has the G-buffer variant, turned into view space) in place of working it out from the depth's neighbours in "
     "every pass: no depth edge bends it, the passes read one image that a normal pass makes once a frame, and the bounce light's facing test reads the "
     "sample's normal instead of a second depth. A pixel the G-buffer holds no data for (impostors, billboards, the shaders no family covers yet) takes the "
-    "depth's normal as before, and so does a frame without the plane (the pause menu's world, the garage, the map, a cutscene). While it is on and one of "
-    "those effects is, the effects ask the G-buffer for its normal plane, so the main view's draws also write it (a small cost, paid only then). False: no "
-    "plane is asked for and every pass works out the normal from the depth, the picture as it was (the A/B). Live; the first frame after the change makes "
+    "depth's normal as before, and so does a frame without the plane (the map, a cutscene). While the contact shadows are on, they and the final "
+    "light apply take these normals whatever this says. The pause menu, photo mode and garage always take them. False: the "
+    "occlusion's and bounce light's passes work out the normal from the depth in the game view. Live; the first frame after the change makes "
     "the normal pass's pipeline in the background.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_gpu_ao_half_above_1080, true, "Diagnostic: above 1080 lines of render height (1440p, 4K, an upscaler's larger render size) the ambient "
@@ -928,7 +928,7 @@ class GPUSettings final : public rex::SettingOwner {
   REX_SETTING(std::string, mcla_gpu_gbuffer, "auto", "Diagnostic (G-buffer): which planes of the G-buffer the main view's lit shaders write beside the "
     "game's colour. off: none, and the game's own shaders draw, bit for bit. normals: the world normal of the surfaces whose shader has the G-buffer variant, "
     "into a second render target the main view's draws carry, cleared with the game's own clear of the main colour. full: the same, the other planes are not "
-    "written yet. auto: what the effects that are on ask for (the ambient occlusion, the contact shadows and the bounce light ask for the normal while mcla_gpu_ao_gbuffer_normals is on; none on: no image is made and no shader changes). The colour of the picture "
+    "written yet. auto: what the effects that are on ask for (the contact shadows ask for the normal while they are on, the ambient occlusion and the bounce light while mcla_gpu_ao_gbuffer_normals is on; none asking: no image is made and no shader changes). The colour of the picture "
     "is the same with it on. Not in the 4x views behind the pause menu and the map, nor in a cutscene. Live (the first frame with it on builds the extra shaders "
     "and pipelines: a short stutter).", rex::kDebugOnly, rex::Allowed("auto", "off", "normals", "full"));
 

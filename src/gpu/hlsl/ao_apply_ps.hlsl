@@ -172,9 +172,11 @@ bool MaskOn() { return (g_push.slots2.z & (1u << 24)) != 0u; }
 // linear depth whose slot is in the high 16 bits of slots2.y (the low 16 are the bounce light's colour chain slot). A separate centred
 // half-size contact depth also uses those high bits; zero means contact uses the AO depth in slots.w.
 bool AoContactFull() { return (g_push.slots2.z & (1u << 21)) != 0u; }
-// The depth image's slot (the occlusion's linear depth, level 0) is the low 16 bits of slots.w; the high 16 are the normal image's slot, at the picture's size (0: none: the pass takes
-// the normal from the depth, below). ao.cpp RecordApply, ao_gbuffer.h: the apply reads the normal image only where one has the picture's size.
-uint ApplyDepthSlot() { return g_push.slots.w & 0xFFFFu; }
+// slots.w: bits 0-14 the depth image's slot (the occlusion's linear depth, level 0); bit 15: the bounce light takes the depth's normal. The high 16 bits are the
+// normal's source (ao.cpp, ao_gbuffer.h): a normal image's slot at the picture's size; or 0x8000 with the car sun lookup's slot, and the pass reads the G-buffer's
+// plane itself (the lookup's third texel holds the plane's slot, the agreement cosine and the handedness); or 0, and the pass takes the normal from the depth.
+uint ApplyDepthSlot() { return g_push.slots.w & 0x7FFFu; }
+bool ApplyBounceDepthNormal() { return (g_push.slots.w & 0x8000u) != 0u; }
 uint ApplyNormalSlot() { return g_push.slots.w >> 16; }
 uint ContactDepthSlot() {
   const uint separate = g_push.slots2.y >> 16;
@@ -420,6 +422,19 @@ void GiAt(uint gi_word, uint colour_slot, int2 pixel, float tc, out float4 gi, o
 }
 #endif
 
+// The normal of the surface the full resolution depth shows, from the four neighbours' linear depths (the nearer one on each axis).
+float3 ApplyDepthNormal(int2 pixel, float2 size, float3 pc, float tc, float tl, float tr, float tt, float tb) {
+  const float3 h = abs(tl - tc) < abs(tr - tc)
+                       ? pc - AoViewPos(float2(pixel + int2(-1, 0)) + 0.5f, size, tl)
+                       : AoViewPos(float2(pixel + int2(1, 0)) + 0.5f, size, tr) - pc;
+  const float3 v = abs(tt - tc) < abs(tb - tc)
+                       ? AoViewPos(float2(pixel + int2(0, -1)) + 0.5f, size, tt) - pc
+                       : pc - AoViewPos(float2(pixel + int2(0, 1)) + 0.5f, size, tb);
+  const float3 normal = cross(v, h);
+  const float normal_len = length(normal);
+  return normal_len > 1e-20f ? normal / normal_len : float3(0.0f, 0.0f, -1.0f);
+}
+
 float4 main(float4 position : SV_Position) : SV_Target {
   const int2 pixel = int2(position.xy);
   const float2 size = g_push.sizes.xy;
@@ -487,15 +502,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
     tr = LinearAt(pixel + int2(1, 0), last);
     tt = LinearAt(pixel + int2(0, -1), last);
     tb = LinearAt(pixel + int2(0, 1), last);
-    const float3 h = abs(tl - tc) < abs(tr - tc)
-                         ? pc - AoViewPos(float2(pixel + int2(-1, 0)) + 0.5f, size, tl)
-                         : AoViewPos(float2(pixel + int2(1, 0)) + 0.5f, size, tr) - pc;
-    const float3 v = abs(tt - tc) < abs(tb - tc)
-                         ? AoViewPos(float2(pixel + int2(0, -1)) + 0.5f, size, tt) - pc
-                         : pc - AoViewPos(float2(pixel + int2(0, 1)) + 0.5f, size, tb);
-    normal = cross(v, h);
-    const float normal_len = length(normal);
-    normal = normal_len > 1e-20f ? normal / normal_len : float3(0.0f, 0.0f, -1.0f);
+    normal = ApplyDepthNormal(pixel, size, pc, tc, tl, tr, tt, tb);
     if (direct_normal) {
       const uint lookup = normal_code & 0x7fffu;
       const float3 x = g_textures[BindlessTexture2DIndex(lookup)].Load(int3(0, 0, 0)).xyz;
@@ -624,8 +631,14 @@ float4 main(float4 position : SV_Position) : SV_Target {
   // so the pixel gets B at most), and a pixel the chain says is a source of light (its alpha, ramped from where
   // a source starts) is not a surface and gets less, none when it is entirely one.
   const uint receiver_vehicle = quarter ? QuarterReceiverVehicle(pixel) : 0u;
+  // The bounce light's own normal: the depth's unless its passes take the plane's too.
+  float3 bounce_normal = normal;
+  if (ApplyBounceDepthNormal()) {
+    bounce_normal = ApplyDepthNormal(pixel, size, pc, tc, LinearAt(pixel + int2(-1, 0), last), LinearAt(pixel + int2(1, 0), last),
+                                     LinearAt(pixel + int2(0, -1), last), LinearAt(pixel + int2(0, 1), last));
+  }
   if (quarter && tc < fade_end) {
-    QuarterGiAt(pixel, tc, pc, normal, receiver_vehicle, gi_image.yzw, gi_colour);
+    QuarterGiAt(pixel, tc, pc, bounce_normal, receiver_vehicle, gi_image.yzw, gi_colour);
     gi_vehicle = receiver_vehicle != 0u ? 1.0f : 0.0f;
   }
   float gi_sun_vis = 1.0f;
@@ -649,7 +662,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
     const uint cls = GbRt3Class(material.xy);
     if (cls != GB_CLASS_NONE) {
       diffuse_share = PbrScreenDiffuseShare(cls, GbRt3MetalFlag(material), GbRt3Smoothness(material.xy),
-                                           saturate(dot(normal, pc * (-1.0f / max(length(pc), 1.0e-6f)))));
+                                           saturate(dot(bounce_normal, pc * (-1.0f / max(length(pc), 1.0e-6f)))));
     }
   }
   float3 bounce = (gi_strength * fade * surface * diffuse_share / max(light_t, luma_c)) * gi_image.yzw;
