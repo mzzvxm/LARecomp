@@ -14,7 +14,7 @@ code = """
 constexpr uint32_t kCustomCarbonMask = 16;
 constexpr uint32_t kForcedTechniqueGroup = 4, kCarbonGroupId = 8;
 uint32_t ReadGuestBE32(const uint8_t* base, uint32_t i) { return base[i]; }
-bool bike;
+bool bike, g_roof_pass;
 int writes;
 uint8_t shown, visible;
 std::map<std::string, std::string> labels;
@@ -42,6 +42,9 @@ int main() {
     assert(LacksCarbon(data, 32, 1));
     g_trunk_pass = true;
     assert(LacksCarbon(data, 32, 1));
+    g_roof_pass = true;  // a soft top comes off instead
+    assert(!LacksCarbon(data, 32, 1));
+    g_roof_pass = false;
     data[17] = 3;
     SetRowEnabled(data, 1, false);
     assert(data[17] == 19);
