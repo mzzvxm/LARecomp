@@ -28987,7 +28987,7 @@ jump_address_on_true = 0x826750D0
 
 
 # Remote-gamer item pool sized for MaxPlayers (src/mc_engine/online/net_pool.cpp).
-# Every hook is a no-op while net_max_players = 16.
+# Always on: a player whose own limit is 16 can join a larger room.
 [[midasm_hook]]
 address = 0x82279D50
 name = "NetPool_82279D50"
