@@ -199,6 +199,9 @@ class SwapChain {
   // Scene and UI content mode. The physical format is available through format().
   bool hdr() const { return UsesNativeHdr(output_); }
   bool sdr_transport() const { return UsesSdrTransport(output_); }
+  // Whether a back buffer can be the source of a texture copy. Vulkan surfaces
+  // without TRANSFER_SRC support cannot; the other backends can.
+  bool transfer_source() const;
 
  private:
   static constexpr plume::RenderFormat kSdrFormat = plume::RenderFormat::B8G8R8A8_UNORM;

@@ -31,6 +31,7 @@
 #include "ui_expr_data.h"
 #include "upscaling_menu.h"
 #include "xess_menu_facts.h"
+#include "mc_engine/ui/settings_visibility.h"
 #include "metalfx_menu_facts.h"
 #include "settings_ui/menu_catalog.h"
 #include "mc_engine/core/logging.h"
@@ -2259,6 +2260,24 @@ const ItemDef kIfaceHubItems[] = {
     Submenu("PM_RxSubUi",   "UI",        "RxUiMenu"),
     Submenu("PM_RxSubLang", "LANGUAGES", "RxLangMenu"),
 };
+// Like DISPLAY, keep the guest's row indices stable until the form closes.
+// Existing users can turn the old bumper layout off. New users never see it.
+const ItemDef kVinylLayerRows[] = {
+    Bool("PM_RxVinylLayers", "extra_vinyl_layers",       "EXTRA VINYL LAYERS: ", false, " (RESTART)"),
+};
+mcla_menu::MenuRowsLatch<ItemDef> g_vinyl_layer_rows;
+
+const ItemDef* VinylLayerRows(int& count) {
+    if (g_vinyl_layer_rows.Captured()) return g_vinyl_layer_rows.Rows(count);
+    count = mcla::ui::VinylLayerRowCount();
+    return kVinylLayerRows;
+}
+
+bool VinylLayerRelayout(bool apply) {
+    const int count = mcla::ui::VinylLayerRowCount();
+    return g_vinyl_layer_rows.Relayout(kVinylLayerRows, count, false, apply);
+}
+
 const ItemDef kExtrasHubItems[] = {
     Submenu("PM_RxSubCut", "CUTSCENES", "RxCutMenu"),
     Bool("PM_RxDetailedLogs", "detailed_logs", "DETAILED LOGS: "),
@@ -2267,7 +2286,6 @@ const ItemDef kExtrasHubItems[] = {
     // TEXTURE MODS) are on the DEBUG menu's TOOLS page (debug_menu_pages.cpp). Width: "TEXTURE MODS" 12.
     NativeOnly(Bool("PM_RxTexMods", "texture_mods", "TEXTURE MODS: ")),
 #endif
-    Bool("PM_RxVinylLayers", "extra_vinyl_layers",       "EXTRA VINYL LAYERS: ", false, " (RESTART)"),
     Bool("PM_RxBigSession",  "net_lift_big_session_limits", "NO 8P LIMITS: ", false,
          " (NEXT LOBBY)"),
     // The car is moved once per session, when it first appears at Hollywood's door (map_warp.cpp
@@ -2806,7 +2824,8 @@ const MenuDef kMenus[] = {
      kIfaceHubItems, int(sizeof(kIfaceHubItems) / sizeof(kIfaceHubItems[0]))},
     {"PM_RxTabExtras", "EXTRAS", "Extra things to watch and do.",
      "RxExtrasMenu",
-     kExtrasHubItems, int(sizeof(kExtrasHubItems) / sizeof(kExtrasHubItems[0]))},
+     kExtrasHubItems, int(sizeof(kExtrasHubItems) / sizeof(kExtrasHubItems[0])),
+     VinylLayerRows, false, VinylLayerRelayout},
     // Reached through a hub.
     // The output rows (kVideoItems), then (MenuDef::extra: they follow the PC and the settings) the vendor's latency reducer, the upscaler's rows with the denoiser row where this PC has one, and
     // frame generation's; on XENIA RENDER SCALE is the only upscaling row. The page's rows can change while the game runs.
@@ -3736,15 +3755,13 @@ bool MenuFormCancel(uint32_t form);
 void MenuFormClosed(uint32_t form);
 bool MenuFormKey(uint32_t form, uint32_t key);
 
-// How many times a menu's form may be built again for rows that changed (MenuDef::relayout): each
-// one is a new form the game keeps (ui_forms.cpp holds 40, the menus use 30), and the layout changes
-// once or twice in a run (an upscaler failing).
-constexpr int kMaxFormRebuilds = 4;
-int g_form_rebuilds = 0;
+// Each rebuild consumes one of the guest's 40 form slots. Reserve the
+// one-time opt-out separately from DISPLAY's four possible changes.
+mcla::ui::FormRebuilds g_form_rebuilds;
 
 // CHECK: the page built again (needs a real DLSS failure, e.g. the fail injection of
 // diffs	emporal-test.patch while DLSS runs): the log has "[pause-menu] 'DISPLAY': its rows changed
-// ... built again (1 of 4)" and a second "[ui-forms] form 'DISPLAY' created" when DISPLAY is next
+// ... rebuilding the page" and a second "[ui-forms] form 'DISPLAY' created" when DISPLAY is next
 // opened (not before), the page opens with no DLSS in UPSCALING and no DLSS mode row, its rows and
 // the highlight work, B and re-entering work, and a DISPLAY left open across the failure keeps its
 // rows (DLSS mode row grey "(UNAVAILABLE)") with no row showing another row's label or value.
@@ -3757,8 +3774,9 @@ uint32_t EnsureMenuForm(int m) {
     uint32_t old_form = 0;
     NativeRows old_rows;
     if (const uint32_t form = g_menu_form[m].load(std::memory_order_relaxed)) {
-        if (!md.relayout || larecomp::ui::FormIsOpen(form) || g_form_rebuilds >= kMaxFormRebuilds ||
-            !md.relayout(/*apply=*/false)) {
+        const bool extras = md.relayout == VinylLayerRelayout;
+        if (!md.relayout || larecomp::ui::FormIsOpen(form) || !md.relayout(/*apply=*/false) ||
+            !g_form_rebuilds.Take(extras)) {
             return form;
         }
         old_form = form;
@@ -3766,10 +3784,7 @@ uint32_t EnsureMenuForm(int m) {
         g_rows[m] = NativeRows{};
         g_menu_form[m].store(0, std::memory_order_relaxed);
         md.relayout(/*apply=*/true);
-        ++g_form_rebuilds;
-        MC_INFO("[pause-menu] '{}': its rows changed since the page was built (what this PC lists "
-                "changed: an upscaler, frame generation or the denoiser row): the page is built again ({} of {})",
-                md.label, g_form_rebuilds, kMaxFormRebuilds);
+        MC_INFO("[pause-menu] '{}': rows changed, rebuilding the page", md.label);
     } else if (md.relayout) {
         md.relayout(/*apply=*/true);  // the rows as they are now
     }
