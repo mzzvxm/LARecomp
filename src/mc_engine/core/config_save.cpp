@@ -186,6 +186,7 @@ constexpr OldKey kOldKeys[] = {
     {"gpu.resolution_scale_y", "resolution_scale"},
     {"hid.drivers", "input_backend"},
     {"mcla_gpu_side_mirrors", "mcla_gpu_car_mirror_rt"},
+    {"mcla_gpu_side_mirrors", "larecomp.mcla_gpu_car_mirror_rt"},
     {"mcla_gpu_light_shadows", "mcla_gpu_headlight_shadows"},
 };
 
