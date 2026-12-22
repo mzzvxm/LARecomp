@@ -6,6 +6,7 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <random>
 #include <thread>
 
 #include "settings/larecomp_settings.h"
@@ -14,6 +15,7 @@
 #include "../rate_my_ride/rmr_net.h"
 #include "../relay_info.h"
 #include "../protocol/identity_protocol.h"
+#include "identity_schedule.h"
 #include "identity_store.h"
 
 #ifdef _WIN32
@@ -42,6 +44,8 @@ std::condition_variable& g_cv = larecomp::Leak<std::condition_variable>();
 Status& g_status = larecomp::Leak<Status>();
 bool g_started = false;
 bool g_kick = false;
+bool g_admission_lost = false;
+bool g_admission_confirmed = false;
 std::string& g_recover_code = larecomp::Leak<std::string>();
 bool g_cancel = false;
 // What the last cycle talked to, for recover/cancel outside a cycle.
@@ -145,7 +149,8 @@ void Worker() {
 #endif
     std::string last_server;
     bool last_online = false;
-    auto next = Clock::now();
+    Schedule schedule;
+    std::minstd_rand random(std::random_device{}());
     // Whether the last pass was online with the identity loaded. A recover or
     // cancel request only wakes the loop then: offline it stays queued until
     // the game goes online, instead of waking the loop on every pass.
@@ -154,9 +159,9 @@ void Worker() {
     for (;;) {
         {
             std::unique_lock<std::mutex> lk(g_mtx);
-            g_cv.wait_until(lk, (std::min)(next, Clock::now() + std::chrono::seconds(2)),
+            g_cv.wait_until(lk, (std::min)(schedule.Next(), Clock::now() + std::chrono::seconds(2)),
                             [serving] {
-                                return g_kick ||
+                                return g_kick || g_admission_lost ||
                                        (serving && (!g_recover_code.empty() || g_cancel));
                             });
         }
@@ -164,11 +169,16 @@ void Worker() {
         const bool online = OnlineOn();
         bool kick;
         bool requests;
+        bool lost;
+        bool confirmed;
         {
             std::lock_guard<std::mutex> lk(g_mtx);
             kick = g_kick;
             g_kick = false;
             requests = !g_recover_code.empty() || g_cancel;
+            lost = g_admission_lost;
+            confirmed = g_admission_confirmed;
+            g_admission_lost = g_admission_confirmed = false;
         }
         if (!online || !Loaded()) {
             if (last_online || s.check != Check::kOff) {
@@ -177,10 +187,11 @@ void Worker() {
             }
             last_online = false;
             serving = false;
-            // Offline the next look is 2 s away; `next` left in the past made
-            // the wait return at once and the loop spin a core for as long as
-            // the game stayed offline.
-            next = Clock::now() + std::chrono::seconds(2);
+            // Offline the next look is 2 s away; a pass left due in the past
+            // made the wait return at once and the loop spin a core for as long
+            // as the game stayed offline.
+            schedule.Reset();
+            schedule.Passed(Clock::now(), std::chrono::seconds(2), false);
             continue;
         }
         serving = true;
@@ -191,7 +202,10 @@ void Worker() {
             Publish(s);
             kick = true;
         }
-        if (!kick && online == last_online && server == last_server && Clock::now() < next) continue;
+        if (online != last_online || server != last_server) schedule.Reset();
+        if (confirmed) schedule.Confirmed();
+        if (lost) schedule.Lost(Clock::now(), std::uniform_real_distribution<double>(0.0, 1.0)(random));
+        if (!kick && online == last_online && server == last_server && !schedule.Due(Clock::now())) continue;
         last_online = online;
         last_server = server;
         Status fresh;
@@ -200,7 +214,10 @@ void Worker() {
         fresh.detail = "checking the nick with the server...";
         fresh.relay = s.relay;
         Publish(fresh);
-        next = Clock::now() + Cycle(fresh);
+        if (schedule.Starting(Clock::now()))
+            LARECOMP_APP_INFO("[identity] the server no longer knows this name: checking again");
+        const std::chrono::seconds wait = Cycle(fresh);
+        schedule.Passed(Clock::now(), wait, fresh.check == Check::kVerified);
         const bool changed = fresh.check != s.check || fresh.detail != s.detail;
         s = fresh;
         Publish(s);
@@ -232,6 +249,17 @@ void CheckNow() {
     std::lock_guard<std::mutex> lk(g_mtx);
     g_kick = true;
     g_cv.notify_all();
+}
+
+void AdmissionLost() {
+    std::lock_guard<std::mutex> lk(g_mtx);
+    g_admission_lost = true;
+    g_cv.notify_all();
+}
+
+void AdmissionConfirmed() {
+    std::lock_guard<std::mutex> lk(g_mtx);
+    g_admission_confirmed = true;
 }
 
 void RequestRecover(const std::string& code) {

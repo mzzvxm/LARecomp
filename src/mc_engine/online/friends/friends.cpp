@@ -30,6 +30,7 @@
 #include "invite_join.h"
 #include "larecomp_log.h"
 #include "settings/immortal.h"
+#include "mc_engine/online/identity/identity_client.h"
 #include "mc_engine/online/identity/identity_store.h"
 
 static larecomp::friends::InviteJoin g_invite_join;
@@ -236,6 +237,9 @@ class Worker {
                 server_ = head.status == kStateOk            ? Server::kOk
                           : head.status == kStateNotVerified ? Server::kNotVerified
                                                              : Server::kNone;
+                // A relay that restarted no longer knows us: the identity worker proves the name again.
+                if (head.status == kStateOk) identity::AdmissionConfirmed();
+                if (head.status == kStateNotVerified) identity::AdmissionLost();
                 if (head.status == kStateOk && !g_active.exchange(true)) {
                     const rex::xam::FriendsHandlers handlers{nullptr, ListFriends, Prompt, Choose};
                     rex::xam::SetFriendsHandlers(&handlers);
