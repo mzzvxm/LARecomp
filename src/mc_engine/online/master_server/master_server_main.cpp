@@ -51,12 +51,14 @@
 #include <ctime>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <random>
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "../bind_address.h"
 #include "../log_address.h"
@@ -98,8 +100,26 @@ namespace {
 constexpr size_t kMaxListed = 1024;
 constexpr int kMaxListedPerSourceIp = 16;
 constexpr int kAnnouncesPerSourceIpPerMinute = 40;
+// A relay that is already listed and announces again with the secret it was
+// listed with is not charged to the per-source budget above (a spoofed source
+// cannot know the secret); it has its own, larger one.
+constexpr int kRefreshesPerSourceIpPerMinute = 120;
 constexpr int64_t kProbeTimeoutMs = 3000;
 constexpr size_t kMaxPendingProbes = 4096;
+// Probes in flight to one destination address: the master never lets one
+// victim (or one relay) own the table.
+constexpr int kMaxPendingPerDestination = 16;
+constexpr size_t kPendingReserve = 1024;
+// Host names are looked up on a small pool, off the UDP thread. One lookup per
+// announcing source at a time, a bounded queue per source, and an entry that
+// waited longer than the age below is dropped: its relay announces again in
+// kAnnounceEverySec.
+constexpr size_t kResolverThreads = 4;
+constexpr size_t kMaxQueuedPerSource = 4;
+constexpr int64_t kResolveQueueMaxAgeMs = 3000;
+// How long the address a listed relay was probed at is reused instead of
+// looking its host name up again.
+constexpr int64_t kResolvedCacheMs = 300000;
 constexpr size_t kMaxIdentityRequestBytes = rmr::net::kMasterIdentityBodyBytes;
 
 std::atomic<bool> g_stop{false};
@@ -196,6 +216,8 @@ struct Listing {
   int players = 0;
   int rooms = 0;
   int64_t verified_ms = 0;
+  sockaddr_in resolved{};   // where the verified probe went
+  int64_t resolved_ms = 0;  // when that address was looked up
 };
 
 struct Probe {
@@ -206,14 +228,53 @@ struct Probe {
   std::string secret;  // 16 bytes
   sockaddr_in resolved{};
   int64_t deadline_ms = 0;
+  int64_t queued_ms = 0;    // when the announce waited for a lookup
+  int64_t resolved_ms = 0;  // when `resolved` was looked up
+  bool trusted = false;     // a listed relay announcing with its own secret
 };
 
 std::mutex g_mtx;
 std::map<std::string, Listing> g_listed;           // key "host:port"
 std::unordered_map<uint32_t, Probe> g_pending;     // token -> probe sent
 std::deque<Probe> g_to_resolve;                    // announces waiting for a DNS lookup
+std::unordered_map<uint32_t, int> g_pending_by_dest;  // destination address -> probes in flight
+std::unordered_set<uint32_t> g_resolving;          // announcing sources with a lookup running
 std::condition_variable g_resolve_cv;
 socket_t g_sock = INVALID_SOCKET;
+
+void ErasePendingLocked(std::unordered_map<uint32_t, Probe>::iterator it) {
+  auto dest = g_pending_by_dest.find(it->second.resolved.sin_addr.s_addr);
+  if (dest != g_pending_by_dest.end() && --dest->second <= 0) g_pending_by_dest.erase(dest);
+  g_pending.erase(it);
+}
+
+// Registers the probe and sends it. False (nothing sent) when the table or the
+// destination's share of it is full. The caller holds g_mtx.
+// A trusted probe (a listed relay announcing again with its secret) is not held
+// to the per-destination share and may use a reserve above the table size, so a
+// flood of unauthenticated announces naming the relay's address cannot keep it
+// from being probed.
+bool StartProbeLocked(Probe& p, std::mt19937& rng, int64_t now) {
+  if (g_pending.size() >= kMaxPendingProbes + (p.trusted ? kPendingReserve : 0)) return false;
+  int& at_dest = g_pending_by_dest[p.resolved.sin_addr.s_addr];
+  if (!p.trusted && at_dest >= kMaxPendingPerDestination) {
+    if (at_dest <= 0) g_pending_by_dest.erase(p.resolved.sin_addr.s_addr);
+    return false;
+  }
+  br::DetailsMsg q{};
+  q.hdr.magic = br::kMagic;
+  q.hdr.version = br::kVersion;
+  q.hdr.type = br::kDetailsQuery;
+  do {
+    q.token = rng();
+  } while (g_pending.count(q.token));
+  p.deadline_ms = now + kProbeTimeoutMs;
+  ++at_dest;
+  g_pending[q.token] = p;
+  sendto(g_sock, reinterpret_cast<const char*>(&q), sizeof(q), larecomp::online::SendFlags(),
+         reinterpret_cast<const sockaddr*>(&p.resolved), sizeof(p.resolved));
+  return true;
+}
 
 void Expire(int64_t now) {
   for (auto it = g_listed.begin(); it != g_listed.end();) {
@@ -225,11 +286,22 @@ void Expire(int64_t now) {
     }
   }
   for (auto it = g_pending.begin(); it != g_pending.end();) {
-    if (now > it->second.deadline_ms)
-      it = g_pending.erase(it);
-    else
+    if (now > it->second.deadline_ms) {
+      auto next = std::next(it);
+      ErasePendingLocked(it);
+      it = next;
+    } else {
       ++it;
+    }
   }
+}
+
+// Host-name lookup. A host test replaces it to model a name server that does
+// not answer.
+std::function<int(const char*, const char*, const addrinfo*, addrinfo**)> g_lookup;
+
+int Lookup(const char* host, const char* service, const addrinfo* hints, addrinfo** res) {
+  return g_lookup ? g_lookup(host, service, hints, res) : getaddrinfo(host, service, hints, res);
 }
 
 // Resolves announced host names off the UDP thread (a lookup can take
@@ -246,34 +318,32 @@ void ResolveLoop() {
       if (g_to_resolve.empty()) continue;
       p = std::move(g_to_resolve.front());
       g_to_resolve.pop_front();
+      // A lookup that waited too long, or a second one for a source that has
+      // one running, is dropped: the next announce asks again.
+      if (NowMs() - p.queued_ms > kResolveQueueMaxAgeMs) continue;
+      if (!g_resolving.insert(p.announcer_ip).second) continue;
     }
     addrinfo hints{};
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_DGRAM;
     addrinfo* res = nullptr;
     const std::string service = std::to_string(p.port);
-    if (getaddrinfo(p.host.c_str(), service.c_str(), &hints, &res) != 0 || !res) continue;
-    std::memcpy(&p.resolved, res->ai_addr, sizeof(p.resolved));
-    freeaddrinfo(res);
-
-    br::DetailsMsg q{};
-    q.hdr.magic = br::kMagic;
-    q.hdr.version = br::kVersion;
-    q.hdr.type = br::kDetailsQuery;
-    q.token = rng();
-    p.deadline_ms = NowMs() + kProbeTimeoutMs;
-    {
-      std::lock_guard<std::mutex> lk(g_mtx);
-      if (g_pending.size() >= kMaxPendingProbes) continue;
-      g_pending[q.token] = p;
+    const bool found = Lookup(p.host.c_str(), service.c_str(), &hints, &res) == 0 && res;
+    if (found) {
+      std::memcpy(&p.resolved, res->ai_addr, sizeof(p.resolved));
+      freeaddrinfo(res);
     }
-    sendto(g_sock, reinterpret_cast<const char*>(&q), sizeof(q), larecomp::online::SendFlags(),
-           reinterpret_cast<const sockaddr*>(&p.resolved), sizeof(p.resolved));
+    std::lock_guard<std::mutex> lk(g_mtx);
+    g_resolving.erase(p.announcer_ip);
+    if (!found) continue;
+    StartProbeLocked(p, rng, NowMs());
   }
 }
 
 void UdpLoop() {
+  std::mt19937 rng{std::random_device{}()};
   std::unordered_map<uint32_t, std::pair<int64_t, int>> rate;  // ip -> {minute, count}
+  std::unordered_map<uint32_t, std::pair<int64_t, int>> refresh_rate;
   uint8_t buf[2048];
   int64_t last_expire = NowMs();
   while (!g_stop.load()) {
@@ -302,11 +372,6 @@ void UdpLoop() {
       const auto* m = reinterpret_cast<const br::AnnounceMsg*>(buf);
       const uint32_t ip = src.sin_addr.s_addr;
       if (g_accept_announce_from != 0 && ip != htonl(g_accept_announce_from)) continue;
-      auto& r = rate[ip];
-      if (r.first != now / 60000) r = {now / 60000, 0};
-      if (++r.second > kAnnouncesPerSourceIpPerMinute) continue;
-      if (rate.size() > 65536) rate.clear();
-
       Probe p;
       if (!CleanHost(m->public_host, p.host) || m->public_port == 0) continue;
       if (p.host.empty()) p.host = IpStr(ip);
@@ -317,6 +382,16 @@ void UdpLoop() {
 
       std::lock_guard<std::mutex> lk(g_mtx);
       auto it = g_listed.find(p.key);
+      const bool refresh = it != g_listed.end() && it->second.announcer_ip == ip &&
+                           it->second.secret == p.secret;
+      {
+        auto& r = refresh ? refresh_rate[ip] : rate[ip];
+        if (r.first != now / 60000) r = {now / 60000, 0};
+        const int limit = refresh ? kRefreshesPerSourceIpPerMinute : kAnnouncesPerSourceIpPerMinute;
+        if (++r.second > limit) continue;
+        if (rate.size() > 65536) rate.clear();
+        if (refresh_rate.size() > 65536) refresh_rate.clear();
+      }
       if (it == g_listed.end()) {
         if (g_listed.size() >= kMaxListed) continue;
         int from_ip = 0;
@@ -324,7 +399,30 @@ void UdpLoop() {
           if (kv.second.announcer_ip == ip) ++from_ip;
         if (from_ip >= kMaxListedPerSourceIp) continue;
       }
-      if (g_to_resolve.size() < kMaxPendingProbes) {
+      // A listed relay announcing again is probed at the address it was probed at,
+      // and a numeric address needs no lookup: neither waits behind a host name.
+      p.trusted = refresh;
+      if (refresh && it->second.resolved_ms && now - it->second.resolved_ms < kResolvedCacheMs) {
+        p.resolved = it->second.resolved;
+        p.resolved_ms = it->second.resolved_ms;
+        StartProbeLocked(p, rng, now);
+        continue;
+      }
+      in_addr numeric{};
+      if (inet_pton(AF_INET, p.host.c_str(), &numeric) == 1) {
+        p.resolved.sin_family = AF_INET;
+        p.resolved.sin_port = htons(p.port);
+        p.resolved.sin_addr = numeric;
+        p.resolved_ms = now;
+        StartProbeLocked(p, rng, now);
+        continue;
+      }
+      size_t queued_from_source = 0;
+      for (const Probe& waiting : g_to_resolve)
+        if (waiting.announcer_ip == ip) ++queued_from_source;
+      if (queued_from_source < kMaxQueuedPerSource && g_to_resolve.size() < kMaxPendingProbes) {
+        p.queued_ms = now;
+        p.resolved_ms = now;
         g_to_resolve.push_back(std::move(p));
         g_resolve_cv.notify_one();
       }
@@ -338,7 +436,7 @@ void UdpLoop() {
       // run that announced.
       if (src.sin_addr.s_addr != p.resolved.sin_addr.s_addr || src.sin_port != p.resolved.sin_port)
         continue;
-      g_pending.erase(it);
+      ErasePendingLocked(it);
       uint8_t secret[16];
       std::memcpy(secret, p.secret.data(), sizeof(secret));
       if (a->proof != br::ListingProof(secret, a->token)) continue;
@@ -348,6 +446,8 @@ void UdpLoop() {
       l.port = p.port;
       l.announcer_ip = p.announcer_ip;
       l.secret = p.secret;
+      l.resolved = p.resolved;
+      l.resolved_ms = p.resolved_ms;
       l.name = Printable(a->name);
       l.players = a->players;
       l.rooms = a->rooms;
@@ -665,7 +765,8 @@ int main(int argc, char** argv) {
       "\" in server.toml");
 
   std::thread udp(UdpLoop);
-  std::thread resolver(ResolveLoop);
+  std::vector<std::thread> resolvers;
+  for (size_t i = 0; i < kResolverThreads; ++i) resolvers.emplace_back(ResolveLoop);
 
   std::string error;
   auto handler = [&](const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res) {
@@ -681,7 +782,7 @@ int main(int argc, char** argv) {
   g_stop.store(true);
   g_resolve_cv.notify_all();
   udp.join();
-  resolver.join();
+  for (std::thread& t : resolvers) t.join();
   const bool saved = registry.SaveNow();
   if (!saved) Log("nick registry: cannot save on shutdown");
   MASTER_CLOSESOCK(g_sock);
