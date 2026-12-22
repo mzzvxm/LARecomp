@@ -544,12 +544,25 @@ void LogInfo(const char* fmt, ...) {
   char time_str[32]{};
   if (have_time) std::strftime(time_str, sizeof(time_str), "%Y-%m-%d %H:%M:%S", &local);
 
-  std::printf("[%s] [mcla-server] ", time_str);
-
+  // stdout is unbuffered, so every separate print is its own write: format the
+  // whole line first and write it once.
+  char stack[1024];
   va_list args;
   va_start(args, fmt);
-  std::vprintf(fmt, args);
+  va_list again;
+  va_copy(again, args);
+  const int want = std::vsnprintf(stack, sizeof(stack), fmt, args);
   va_end(args);
+  std::string line = std::string("[") + time_str + "] [mcla-server] ";
+  if (want >= 0 && static_cast<size_t>(want) < sizeof(stack)) {
+    line.append(stack, static_cast<size_t>(want));
+  } else if (want >= 0) {
+    std::string big(static_cast<size_t>(want) + 1, '\0');
+    std::vsnprintf(&big[0], big.size(), fmt, again);
+    line.append(big.data(), static_cast<size_t>(want));
+  }
+  va_end(again);
+  std::fwrite(line.data(), 1, line.size(), stdout);
 }
 
 void LogAdminAction(bool ban, const std::string& ip) {
