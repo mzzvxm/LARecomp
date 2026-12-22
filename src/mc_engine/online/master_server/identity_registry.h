@@ -22,6 +22,13 @@
 
 namespace larecomp::identity {
 
+// New nicks per caller address per day: a carrier-grade NAT can hold dozens of
+// players who all register on launch day.
+inline constexpr int kDefaultRegistrationsPerIpPerDay = 50;
+// New nicks per day across every address. A guard against a runaway, not a
+// ceiling a launch day should reach.
+inline constexpr int kDefaultRegistrationsPerDay = 20000;
+
 struct RegistryConfig {
     std::string dir;                              // with a trailing slash; empty = cwd
     int64_t transfer_hold_sec = 7 * 24 * 3600;    // recovery code -> new key, cancelable
@@ -31,8 +38,8 @@ struct RegistryConfig {
     int requests_per_ip_per_minute = 120;
     int recover_per_ip_per_hour = 20;
     int recover_per_nick_per_hour = 5;
-    int registrations_per_ip_per_day = 10;
-    int registrations_per_day = 1000;             // global daily cap; 0 = no global cap
+    int registrations_per_ip_per_day = kDefaultRegistrationsPerIpPerDay;
+    int registrations_per_day = kDefaultRegistrationsPerDay;  // global daily cap; 0 = no global cap
 };
 
 class Registry {
