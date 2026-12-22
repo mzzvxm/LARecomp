@@ -40,7 +40,7 @@ static size_t action(std::string_view id) {
 
 int main() {
     const auto& list = actions();
-    check(list.size() == 42, "complete action catalog");
+    check(list.size() == 41, "complete action catalog");
     for (size_t i = 0; i < list.size(); ++i) {
         check(!list[i].id.empty() && !list[i].name.empty() && !list[i].setting.empty(), "catalog fields");
         for (size_t j = 0; j < i; ++j) {
@@ -68,7 +68,7 @@ int main() {
         "kb_ui_select", "kb_ui_start"};
     check(menu_mapper_order_matches(mapper_settings), "mapper settings match binding order");
     check(kMenuMapperKeyCapacity == 34, "mapper has 34 keyboard slots");
-    constexpr std::array<size_t, 14> expected_order = {28, 29, 30, 31, 32, 33, 34, 35, 24, 25, 26, 27, 36, 37};
+    constexpr std::array<size_t, 14> expected_order = {27, 28, 29, 30, 31, 32, 33, 34, 23, 24, 25, 26, 35, 36};
     for (size_t boundary = 0; boundary < expected_order.size(); ++boundary) {
         auto at_boundary = defaults();
         for (size_t i : expected_order) at_boundary[i].clear();
