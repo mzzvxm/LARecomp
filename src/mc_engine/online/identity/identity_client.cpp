@@ -160,6 +160,7 @@ void Worker() {
                                        (serving && (!g_recover_code.empty() || g_cancel));
                             });
         }
+        SaveUnsaved();
         const bool online = OnlineOn();
         bool kick;
         bool requests;
