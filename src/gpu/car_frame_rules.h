@@ -386,6 +386,9 @@ class IdentityTracker {
     bool switched = false;       // ... or moved the confirmed ID from another one to this draw's (a nearer match)
     bool improved = false;       // this draw is the nearest its ID has had to the vehicle in this frame
     double distance = std::numeric_limits<double>::infinity();
+    bool PossibleReassignment() const {
+      return standing == Standing::kTentative && std::isfinite(distance) && distance > car_dump::kPlayerMatchMetres;
+    }
   };
 
   IdentityTracker() { best_.fill(std::numeric_limits<double>::infinity()); }
