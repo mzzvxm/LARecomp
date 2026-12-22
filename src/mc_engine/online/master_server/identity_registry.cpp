@@ -534,6 +534,13 @@ std::string Registry::Claim(const std::map<std::string, std::string>& f, int64_t
 
     Record& r = it->second;
     if (std::memcmp(r.pub, pub, 32) == 0) {
+        // Nothing but last_seen would change, and the stored one is recent: the
+        // claim is answered without rewriting the database.
+        if (r.display == nick && now - r.last_seen < config_.last_seen_save_gap_sec) {
+            std::string reply = Reply({{"status", "ok"}, {"ticket", IssueTicket(r, now)}});
+            if (r.pending_until) reply += Reply({{"transfer_pending_until", std::to_string(r.pending_until)}});
+            return reply;
+        }
         const Record old = r;
         r.last_seen = now;
         r.display = nick;  // the owner may change case or spacing
