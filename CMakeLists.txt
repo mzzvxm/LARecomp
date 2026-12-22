@@ -659,6 +659,13 @@ add_executable(larecomp_vehicle_sort_rules_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/vehicle_sort_rules_test.cpp)
 target_compile_features(larecomp_vehicle_sort_rules_test PRIVATE cxx_std_20)
 
+# The copy of a save made before owned cars of missing models are dropped (src/mc_engine/hooks/save_keep.h) has a check that needs no game:
+#   cmake --build <build dir> --target larecomp_save_keep_test, then run <build dir>/larecomp_save_keep_test (exit 0 = passed).
+add_executable(larecomp_save_keep_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/save_keep_test.cpp)
+target_include_directories(larecomp_save_keep_test PRIVATE src/mc_engine/hooks)
+target_compile_features(larecomp_save_keep_test PRIVATE cxx_std_20)
+
 # The rules of the string table bridge (src/mc_engine/menus/string_table_rules.h: the guest maps, which replacements are safe) have a check that needs no game:
 #   cmake --build <build dir> --target larecomp_string_table_rules_test, then run <build dir>/larecomp_string_table_rules_test (exit 0 = passed).
 add_executable(larecomp_string_table_rules_test EXCLUDE_FROM_ALL
