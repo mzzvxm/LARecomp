@@ -26804,6 +26804,23 @@ address = 0x821FC588
 name = "Hook_FrontEndTick"
 registers = ["r3"]
 
+# Stock trunk lid: the "trunk_0" bone of the body model, not a part slot. The
+# hooks make sub_8235D500 draw the body in two halves and force the carbon
+# group on the second. See "Stock trunk lid" in carbon_parts.cpp.
+[[midasm_hook]]
+address = 0x8235D810
+name = "Hook_CarbonTrunkSplit"
+registers = ["r1", "r8", "r31"]
+
+[[midasm_hook]]
+address = 0x8235D850
+name = "Hook_CarbonTrunkPush"
+registers = ["r1", "r31"]
+
+[[midasm_hook]]
+address = 0x8235D854
+name = "Hook_CarbonTrunkPop"
+
 # Garage carbon button — case 147 of the action jumptable at 0x826AB588.
 # The action survived into retail but the menu entry that fires it did not, so
 # this hook is dormant unless the UI node is revived. Kept because it costs
