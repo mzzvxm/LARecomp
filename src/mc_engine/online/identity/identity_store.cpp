@@ -7,6 +7,20 @@
 #include <map>
 #include <mutex>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
+
 #include <rex/kernel/title_runtime.h>
 #include <rex/xam/user_profile.h>
 
@@ -47,8 +61,52 @@ void DeriveFromSeed(State& s) {
     s.xuid = XuidFromPublicKey(s.keys.pub);
 }
 
+// The file stays in place. Closing the handle (also on process exit) releases the lock.
+class KeyLock {
+public:
+    KeyLock() {
+        std::error_code ec;
+        fs::create_directories(IdentityDir(), ec);
+        fs::path path = KeyPath();
+        path += ".lock";
+#ifdef _WIN32
+        file_ = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                            nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        OVERLAPPED at{};
+        held = file_ != INVALID_HANDLE_VALUE && LockFileEx(file_, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &at);
+#else
+        file_ = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        held = file_ >= 0 && ::flock(file_, LOCK_EX) == 0;
+#endif
+    }
+    KeyLock(const KeyLock&) = delete;
+    KeyLock& operator=(const KeyLock&) = delete;
+    ~KeyLock() {
+#ifdef _WIN32
+        if (file_ != INVALID_HANDLE_VALUE) CloseHandle(file_);
+#else
+        if (file_ >= 0) ::close(file_);
+#endif
+    }
+    bool held;
+
+private:
+#ifdef _WIN32
+    HANDLE file_;
+#else
+    int file_;
+#endif
+};
+
 bool SaveLocked() {
     if (g.read_only || g.restart_needed) return false;
+    KeyLock lock;
+    core::KeyRecord stored;
+    if (!lock.held || core::LoadKey(IdentityDir(), g.profile_id, stored) != core::Load::kLoaded) return false;
+    if (!stored.SameKeyAs(g.rec)) {
+        g.restart_needed = true;
+        return false;
+    }
     const bool ok = core::SaveKey(IdentityDir(), g.profile_id, g.rec);
     if (!ok) LARECOMP_APP_ERROR("[identity] cannot save {}", KeyPath().string());
     return ok;
@@ -74,11 +132,12 @@ void ApplyProfileIdentity() {
 
     // An SDK without per-profile XUIDs files the key by name; once the SDK
     // has them, that key is this profile's and moves to the new id.
-    if (core::MoveKeyFiledByName(IdentityDir(), g.profile_id, g.nick))
+    KeyLock lock;
+    if (lock.held && core::MoveKeyFiledByName(IdentityDir(), g.profile_id, g.nick))
         LARECOMP_APP_INFO("[identity] key of '{}' moved to profile id {}", g.nick, g.profile_id);
 
     bool have = false;
-    switch (core::LoadKey(IdentityDir(), g.profile_id, g.rec)) {
+    switch (lock.held ? core::LoadKey(IdentityDir(), g.profile_id, g.rec) : core::Load::kBusy) {
         case core::Load::kLoaded:
             have = true;
             break;
@@ -283,6 +342,11 @@ bool ImportBackup(const fs::path& path, const std::string& password, std::string
     std::lock_guard<std::mutex> lk(g_mtx);
     if (!g.loaded) {
         if (error) *error = "no profile loaded";
+        return false;
+    }
+    KeyLock lock;
+    if (!lock.held) {
+        if (error) *error = "cannot lock " + KeyPath().string();
         return false;
     }
     // Keep what this session runs with (the guest has the old XUID) and write
