@@ -1379,7 +1379,7 @@ bool Close(const Vec3& a, const Vec3& b) { return std::fabs(a.x - b.x) + std::fa
 
 }  // namespace
 
-void Hook_CameraBoomLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister& v127, PPCVRegister& v62) {
+static void BoomMouseLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister& v127, PPCVRegister& v62) {
     const uint32_t cs = r31.u32;
     const uint32_t sp = r1.u32;
     if (!cs || !sp) return;
@@ -1541,6 +1541,53 @@ void Hook_CameraBoomLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister& 
         WriteGuestFloat(cs + 452, 0.0f);
         larecomp::mouselook::BoomLookNoteCleared(slot->track);
     }
+}
+
+// The player's camera placement (CHASE CAMERA, COCKPIT CAMERA). Rig 1 is the cockpit (mounted boom), 2 to 4 the chase distances (not
+// mounted). The bumper and the reverse view keep the game's own. Applied after the rate limit stored cs+416/432, so nothing accumulates.
+static void ApplyBoomAdjust(const PPCRegister& r1, const PPCRegister& r31, PPCVRegister& v127, PPCVRegister& v62) {
+    const uint32_t cs = r31.u32;
+    const uint32_t sp = r1.u32;
+    if (!cs || !sp) return;
+
+    const int32_t rig = CurrentCameraRig();
+    uint8_t mounted = 0;
+    if (!SafeReadGuest(cs + kBoomMounted, 1, &mounted)) return;
+    const bool cockpit = rig == 1 && mounted != 0;
+    const bool chase = rig >= 2 && rig <= 4 && mounted == 0;
+    if (!cockpit && !chase) return;
+
+    Vec3 pos = FromLanes(v127), look = FromLanes(v62);
+    if (!Close(pos, ReadVec3(sp + kBoomStackPos)) || !Close(look, ReadVec3(sp + kBoomStackLook))) return;
+    larecomp::camorbit::V3 p = ToOrbit(pos), l = ToOrbit(look);
+
+    bool changed = false;
+    if (cockpit) {
+        larecomp::camorbit::CockpitAdjust a;
+        a.height = static_cast<float>(larecomp::settings::cam_cockpit_height.Get());
+        a.forward = static_cast<float>(larecomp::settings::cam_cockpit_forward.Get());
+        a.side = static_cast<float>(larecomp::settings::cam_cockpit_side.Get());
+        a.tilt = static_cast<float>(larecomp::settings::cam_cockpit_tilt.Get()) * 0.0174532925f;
+        changed = larecomp::camorbit::ApplyCockpitAdjust(p, l, a);
+    } else {
+        larecomp::camorbit::ChaseAdjust a;
+        a.distance = static_cast<float>(larecomp::settings::cam_chase_distance.Get());
+        a.height = static_cast<float>(larecomp::settings::cam_chase_height.Get());
+        a.aim = static_cast<float>(larecomp::settings::cam_chase_aim_height.Get());
+        const uint32_t follow = ReadGuestU32(cs + kBoomFollow);
+        const uint32_t car = follow ? ReadGuestU32(follow + 8) : 0;
+        const uint32_t pobj = car ? ReadGuestU32(car + kCarPivotObj) : 0;
+        if (!pobj || !PlausibleGuestPtr(pobj, 0)) return;
+        changed = larecomp::camorbit::ApplyChaseAdjust(p, l, ToOrbit(ReadVec3(pobj + kCarPivotVec)), a);
+    }
+    if (!changed) return;
+    ToLanes(v127, FromOrbit(p));
+    ToLanes(v62, FromOrbit(l));
+}
+
+void Hook_CameraBoomLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister& v127, PPCVRegister& v62) {
+    BoomMouseLook(r1, r31, v127, v62);  // reads both points as the game made them
+    ApplyBoomAdjust(r1, r31, v127, v62);
 }
 
 // ── The DEBUG CAMERA rows ──────────────────────────────────────────────

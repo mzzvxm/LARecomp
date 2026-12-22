@@ -303,8 +303,8 @@ help = "Intel XeLL low latency. XeSS frame generation requires XeLL while it run
 [rows.PM_RxSubCamChase]
 help = "Open the chase camera settings."
 
-[rows.PM_RxSubCamFov]
-help = "Open the fov settings."
+[rows.PM_RxSubCamCockpit]
+help = "Open the cockpit camera settings."
 
 [rows.PM_RxSubCamRear]
 help = "Open the rear view settings."
@@ -323,6 +323,27 @@ help = "FOV scale — 1st person / cockpit (0.5 = narrower, 2.0 = wider)"
 
 [rows.PM_RxFov3P]
 help = "FOV scale — 3rd person / chase cam (0.5 = narrower, 2.0 = wider)"
+
+[rows.PM_RxChaseDist]
+help = "How far the chase camera sits from the car."
+
+[rows.PM_RxChaseHeight]
+help = "Raise or lower the chase camera."
+
+[rows.PM_RxChaseAim]
+help = "Raise or lower the point the chase camera looks at."
+
+[rows.PM_RxCockpitHeight]
+help = "Raise or lower the view from the driver seat."
+
+[rows.PM_RxCockpitForward]
+help = "Move the view from the driver seat forward or back."
+
+[rows.PM_RxCockpitSide]
+help = "Move the view from the driver seat left or right."
+
+[rows.PM_RxCockpitTilt]
+help = "Tilt the view from the driver seat up or down."
 
 [rows.PM_RxRearView]
 help = "Show the rear view mirror at the top right of the screen (a feature the retail game ships switched off)."
