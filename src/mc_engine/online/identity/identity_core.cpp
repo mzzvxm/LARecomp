@@ -133,10 +133,12 @@ const char* Protection() {
 }
 
 bool ReadFile(const fs::path& p, std::string& out) {
-    std::ifstream in(p, std::ios::binary);
-    if (!in) return false;
+    std::ifstream in(p, std::ios::binary | std::ios::ate);
+    const std::streamoff size = in.tellg();
+    if (size < 0 || !in.seekg(0)) return false;
     std::ostringstream ss;
-    ss << in.rdbuf();
+    if (size && !(ss << in.rdbuf())) return false;
+    if (ss.tellp() != size) return false;
     out = ss.str();
     return true;
 }
