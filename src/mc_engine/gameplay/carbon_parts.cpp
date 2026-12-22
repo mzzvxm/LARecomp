@@ -527,7 +527,7 @@ constexpr MenuRow kMenuRows[] = {
     {kGrpHood,    "RxCarbonHood",    "HOOD"},
     {kGrpTrunk,   "RxCarbonTrunk",   "TRUNK"},
     {kGrpDoors,   "RxCarbonDoors",   "DOORS"},
-    {kGrpRoof,    "RxCarbonRoof",    "ROOF"},
+    {kGrpRoof,    "RxCarbonRoof",    "ROOF (DROPS SOFT TOP)"},
     {kGrpBumpers, "RxCarbonBumpers", "BUMPERS"},
     {kGrpBody,    "RxCarbonBody",    "FENDERS & SKIRTS"},
     {kGrpSpoiler, "RxCarbonSpoiler", "SPOILER"},
@@ -539,6 +539,18 @@ constexpr uint32_t kFirstId = 100;
 constexpr uint32_t kRefreshId = 120;
 constexpr uint32_t kFindState = 0x821FA230;  // (name) -> menu state
 constexpr uint32_t kStateCurrentChild = 12;
+
+// The same model lookup as sub_8238F998, and the class test of sub_823964A8.
+bool IsMotorcycle(uint8_t* base, uint32_t config) {
+    constexpr uint32_t kCarTable = 0x828CD0A8;
+    auto* rt = REX_RUNTIME();
+    PPCFunc* lookup = rt ? rt->FindFunction(0x82396408).value_or(nullptr) : nullptr;
+    const uint32_t table = ReadGuestBE32(base, kCarTable);
+    if (!lookup || !table) return false;
+    const uint32_t index = larecomp::guest::Call<uint32_t>(lookup, config + kCarConfigName);
+    const uint32_t count = (uint32_t(base[kCarTable + 4]) << 8) | base[kCarTable + 5];
+    return index < count && ReadGuestBE32(base, table + index * 104 + 24) == 3;
+}
 
 uint32_t FindState(uint32_t name) {
     auto* rt = REX_RUNTIME();
@@ -634,11 +646,20 @@ bool CarbonMenuCommand(uint8_t* base, uint32_t id, uint32_t config) {
     if (!config) return true;
 
     uint8_t mask = base[config + kCustomCarbonMask];
+    const bool bike = IsMotorcycle(base, config);
     if (id == kRefreshId) {
-        ShowMaskOnRows(base, mask);
+        for (const MenuRow& row : kMenuRows) {
+            const char* label = bike ? (row.bit == kGrpExtras ? "TAIL, TANK & COWL" : "UNAVAILABLE") : row.label;
+            PauseMenuSetGameString((std::string(row.state) + "Label").c_str(), label);
+        }
+        ShowMaskOnRows(base, bike ? mask & kGrpExtras : mask);
         return true;
     }
     const uint8_t bit = kMenuRows[(id - kFirstId) / 2].bit;
+    if (bike && bit != kGrpExtras) {
+        ShowMaskOnRows(base, mask & kGrpExtras);
+        return true;
+    }
     const uint8_t next = ((id - kFirstId) & 1) ? uint8_t(mask | bit) : uint8_t(mask & ~bit);
     if (next != mask) {
         base[config + kCustomCarbonMask] = next;
