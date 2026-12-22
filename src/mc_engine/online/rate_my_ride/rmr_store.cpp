@@ -785,7 +785,7 @@ std::vector<const Record*> Store::Ranked(uint32_t min_ratings) const {
   return out;
 }
 
-const Store::RankedCache& Store::RankedCached(uint32_t min_ratings) {
+const Store::RankedCache& Store::RankedCached(uint32_t min_ratings, RankedCache& scratch) {
   if (cache_revision_ != revision_ || cache_ride_bans_ != ban_sets_.ride_bans ||
       cache_owner_bans_ != ban_sets_.owner_bans || cache_now_ != ban_now_unix_) {
     ranked_cache_.clear();
@@ -803,11 +803,17 @@ const Store::RankedCache& Store::RankedCached(uint32_t min_ratings) {
   cache.rank_of.reserve(cache.list.size());
   for (size_t i = 0; i < cache.list.size(); ++i)
     cache.rank_of.emplace(cache.list[i]->id, static_cast<uint32_t>(i + 1));
+  // Keep only the all-rides and standard game rankings.
+  if (floor != 1 && floor != kDefaultMinRanked) {
+    scratch = std::move(cache);
+    return scratch;
+  }
   return ranked_cache_.emplace(floor, std::move(cache)).first->second;
 }
 
 void Store::FillRanks(std::vector<Record>& out, uint32_t min_ratings) {
-  const RankedCache& ranked = RankedCached(min_ratings);
+  RankedCache scratch;
+  const RankedCache& ranked = RankedCached(min_ratings, scratch);
   for (auto& r : out) {
     auto it = ranked.rank_of.find(r.id);
     r.rank = it == ranked.rank_of.end() ? 0 : it->second;
@@ -2636,10 +2642,12 @@ Response Store::Handle(const Request& req, std::string* log_line,
   std::string log = std::string(OpName(req.op)) + " by " + Hex64(me).substr(0, 8);
 
   switch (req.op) {
-    case Op::kTableSize:
-      resp.count = static_cast<uint32_t>(RankedCached(req.min_ratings).list.size());
+    case Op::kTableSize: {
+      RankedCache scratch;
+      resp.count = static_cast<uint32_t>(RankedCached(req.min_ratings, scratch).list.size());
       log += " -> " + std::to_string(resp.count);
       break;
+    }
 
     case Op::kByOwner: {
       const size_t max = std::clamp<size_t>(req.count, 1, kMaxPage);
@@ -2677,7 +2685,8 @@ Response Store::Handle(const Request& req, std::string* log_line,
     }
 
     case Op::kByRank: {
-      const auto& ranked = RankedCached(req.min_ratings).list;
+      RankedCache scratch;
+      const auto& ranked = RankedCached(req.min_ratings, scratch).list;
       const size_t start = req.start ? req.start : 1;
       const size_t count = std::clamp<size_t>(req.count, 1, kMaxPage);
       for (size_t i = start - 1; i < ranked.size() && resp.records.size() < count; ++i) {
