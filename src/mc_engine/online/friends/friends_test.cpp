@@ -91,16 +91,21 @@ int main() {
     {
         PictureCache<int> cache;
         int retired = 0;
+        auto first = std::make_shared<int>(0);
+        std::vector<std::shared_ptr<int>> pictures;
         for (int frame = 1; frame <= 100; ++frame) {
-            cache.Use(0, frame) = std::make_unique<int>(0);
+            cache.Use(first, frame) = std::make_unique<int>(0);
             for (int n = 1; n <= 12; ++n)
-                cache.Use(frame * 12 + n, frame) = std::make_unique<int>(frame);
+                cache.Use(pictures.emplace_back(std::make_shared<int>(n)), frame) = std::make_unique<int>(frame);
             cache.Trim(frame, [&](auto icon) {
                 CHECK(*icon && *icon < frame);
                 ++retired;
             });
         }
         CHECK(retired == 99 * 12 - 8);
+        pictures.clear();
+        cache.Trim(101, [&](auto) { ++retired; });
+        CHECK(retired == 1200);
     }
     World w;
     Player ana, bob, eve;
@@ -151,18 +156,30 @@ int main() {
     bob.list.Run("join_policy friends", w.now);
 
     // Hidden: looks the same as away.
+    CHECK(ana.list.CanRead(bob.id));
     bob.list.Run("visibility offline", w.now);
+    CHECK(bob.list.sync_now && !bob.list.CanUpload());
     w.Round();
     CHECK(!(Flags(ana, bob) & (kOnline | kMutual)));
     CHECK(!w.Do(ana, "join bob").ok);
     bob.list.Run("visibility online", w.now);
 
     // Block: no request, no code, and the sender cannot tell.
+    w.Round();
+    CHECK(ana.list.CanRead(bob.id));
+    CHECK(bob.list.CanUpload());
+    auto stale = w.service.State(bob.id, w.Online(), w.now);
     bob.list.Run("block ana", w.now);
+    CHECK(bob.list.sync_now && !bob.list.CanUpload() && !bob.list.CanRead(ana.id));
+    bob.list.BuildSync(++bob.seq);
+    for (auto& body : stale) bob.list.TakeState(body.data(), body.size(), w.now);
+    CHECK(!bob.list.CanUpload());
     w.Round();
     CHECK(!(Flags(ana, bob) & kOnline));
+    CHECK(!ana.list.CanRead(bob.id) && bob.list.CanUpload());
     CHECK(w.Do(ana, "invite bob").ok == 1);
     ana.list.Run("remove bob", w.now);
+    CHECK(ana.list.sync_now && !ana.list.CanUpload());
     ana.list.Run("add " + bob.list.my_code, w.now);
     w.Round();
     CHECK(!(Flags(bob, ana) & kIncoming));
