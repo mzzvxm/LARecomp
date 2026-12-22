@@ -397,7 +397,10 @@ bool ImportBackup(const fs::path& path, const std::string& password, std::string
     // The key being replaced (or a file that could not be read) is kept beside the new one, so a wrong backup can be undone.
     // identity/test/identity_adapter_test.cpp: scenarios importkeeps and locked (the code before the split has neither rule, so
     // identity_adapter_compare.ps1 runs them on the code after the split alone).
-    if ((g.read_only || !next.SameKeyAs(g.rec)) && !core::KeepCopyOfKey(IdentityDir(), g.profile_id)) {
+    core::KeyRecord stored;
+    const auto loaded = core::LoadKey(IdentityDir(), g.profile_id, stored);
+    if (loaded != core::Load::kMissing && (loaded != core::Load::kLoaded || !next.SameKeyAs(stored)) &&
+        !core::KeepCopyOfKey(IdentityDir(), g.profile_id)) {
         if (error) *error = "cannot keep a copy of the current key in " + IdentityDir().string();
         return false;
     }
