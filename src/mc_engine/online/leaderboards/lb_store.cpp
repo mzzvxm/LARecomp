@@ -306,15 +306,15 @@ bool Store::Open(std::string* error) {
   TouchAll();
   if (const size_t bad = UnrankableRowsLocked()) {
     std::fprintf(stderr,
-                 "leaderboards: %zu row(s) hold a rating that cannot be ranked (not a number or a NaN);"
+                 "leaderboards: %zu row(s) hold a rating that cannot be ranked (not a finite number);"
                  " they stay in the database and are left out of the rankings\n", bad);
   }
   return true;
 }
 
 std::vector<uint64_t> Store::Ranked(const View& view) const {
-  // A row whose rating cell cannot be ranked (a type that is not a number, or a
-  // NaN) stays in the view and in the database but is left out of the order.
+  // A row whose rating cell cannot be ranked (not a finite
+  // number) stays in the view and in the database but is left out of the order.
   struct Key {
     uint64_t owner;
     uint8_t type;
@@ -386,6 +386,7 @@ Row Store::MakeRow(uint64_t owner, const Entry& e, uint32_t rank) const {
   r.updated = e.updated;
   if (auto it = e.cells.find(kAttrRating); it != e.cells.end()) r.rating = it->second.bits;
   for (const auto& [attr, cell] : e.cells) {
+    if (!IsValidColumn(attr, cell.type, cell.bits)) continue;
     Value v;
     v.attr = attr;
     v.type = cell.type;
