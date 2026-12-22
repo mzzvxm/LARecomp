@@ -601,6 +601,14 @@ extern "C" REX_FUNC(sub_82131C20) {
     ctx.r3.u64 = 0;
 }
 
+// The game's GAMER CARD, a jump to XamShowGamerCardUIForXUID (r3 = user, r4 = XUID).
+// There is no system screen for it here: our player card opens instead.
+REX_EXTERN(__imp__rex_sub_82131C28);
+extern "C" REX_FUNC(rex_sub_82131C28) {
+    larecomp::FriendsCardOpen(ctx.r4.u64);
+    ctx.r3.u64 = 0;
+}
+
 // The game's XInviteSend wrapper: r4 holds the count at +20, 16 bytes per
 // invitee from +24 with the XUID at +8. Returns whether it was sent.
 REX_EXTERN(__imp__rex_sub_824E3690);
