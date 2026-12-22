@@ -26066,6 +26066,12 @@ name = "Hook_NetLinkWhileDown"
 registers = ["r3"]
 after_instruction = false
 
+# sub_82272370, immediately after the presence update. r30 is the net manager.
+[[midasm_hook]]
+address = 0x8227239C
+name = "Hook_NetPresenceUpdated"
+registers = ["r30"]
+
 # Discord RPC: cache the current district. r3 holds mc::LookupDistrict's return
 # right after the bl inside Racer_GetCurrentDistrict (sub_822ADEC0). Read-only.
 [[midasm_hook]]
@@ -27993,7 +27999,7 @@ registers = ["r11"]
 after_instruction = false
 
 # System Link host creation, sub_824E2E30. Before copying the player XNADDR
-# over XSESSION_INFO.hostAddress, keep the relay address if the player is offline.
+# over XSESSION_INFO.hostAddress, keep the SDK address if the records differ.
 [[midasm_hook]]
 address = 0x824E2F60
 name = "Hook_SessionHostAddress"
