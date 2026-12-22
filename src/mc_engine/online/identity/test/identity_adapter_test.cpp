@@ -35,6 +35,9 @@
 #include "identity_test_support.h"
 #include "../identity_client.h"
 #include "../identity_store.h"
+#if __has_include("../identity_core.h")
+#include "../identity_core.h"
+#endif
 #include "../../protocol/identity_protocol.h"
 #include "../../rate_my_ride/rmr_net.h"
 
@@ -455,6 +458,9 @@ void KeyHeldOpen(const fs::path&) {
     idn::ApplyProfileIdentity();
     if (hold != INVALID_HANDLE_VALUE) CloseHandle(hold);
     Check(idn::Loaded(), "the session runs on an identity");
+#if __has_include("../identity_core.h")
+    Check(!idn::KeyStored(), "a busy file means a temporary key");
+#endif
     idn::SetPendingRecoveryCode("ABCDE-FGHJK-MNPQR-STVWX");  // a change that would be saved
     CheckEq(Slurp(key), before, "the key file is the same bytes: nothing was written over it");
     Check(!fs::exists(key.string() + ".unreadable"), "and it was not moved aside");
@@ -499,6 +505,33 @@ std::string RivalCall(uint16_t port, const std::string& op, const std::string& n
     if (op == "recover") body += "code=" + code + "\n";
     const auto r = rmr::net::Post("127.0.0.1", port, idn::kMasterPath, std::vector<uint8_t>(body.begin(), body.end()), 2000, 4000);
     return std::string(r.body.begin(), r.body.end());
+}
+
+void Temporary(const fs::path& tmp) {
+    SetProfile("Tester", kXuid);
+    Spit(IdentityDir(), "no room for a key directory");
+    idn::ApplyProfileIdentity();
+    Check(idn::Loaded() && idn::Xuid() != 0, "play continues after a failed first save");
+    fs::remove(IdentityDir());
+
+    idtest::StartSockets();
+    idtest::FakeMaster master;
+    Check(master.Start(tmp / "master", 2), "the master starts");
+    idtest::FakeRelay relay;
+    relay.Configure(master.public_key(), master.port(), true);
+    relay.Start();
+    larecomp::cvar::SetFlagByName("mcla_online_server", relay.Address());
+    larecomp::cvar::SetFlagByName("mcla_online_enable", "true");
+    idn::StartClient();
+    Check(WaitFor([] { return idn::GetStatus().generation >= 2; }, 5000), "the first check finishes");
+    const auto generation = idn::GetStatus().generation;
+    idn::RequestRecover("ABCDE-FGHJK-MNPQR-STVWX");
+    idn::RequestCancelTransfer();
+    idn::CheckNow();
+    Check(WaitFor([&] { return idn::GetStatus().generation >= generation + 2; }, 5000), "checked again");
+    Check(relay.hellos() >= 2, "the relay is still contacted");
+    Check(master.posts() == 0, "no claim, recovery or cancellation with a temporary key");
+    Check(!fs::exists(IdentityDir() / (Hex16(kXuid) + ".key")), "a later change cannot publish the temporary key");
 }
 
 void Client(const fs::path& tmp) {
@@ -613,7 +646,7 @@ void Client(const fs::path& tmp) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::printf("usage: identity_adapter_test fresh|existing|unreadable|legacy|legacyxuid|ops|client|setaside2|importkeeps|locked|busy\n");
+        std::printf("usage: identity_adapter_test fresh|existing|unreadable|legacy|legacyxuid|ops|client|setaside2|importkeeps|locked|busy|temporary\n");
         return 2;
     }
     const std::string scenario = argv[1];
@@ -625,6 +658,7 @@ int main(int argc, char** argv) {
     else if (scenario == "legacy") Legacy(scratch.path());
     else if (scenario == "legacyxuid") LegacyXuid(scratch.path());
     else if (scenario == "ops") Ops(scratch.path());
+    else if (scenario == "temporary") Temporary(scratch.path());
     else if (scenario == "client") Client(scratch.path());
     else if (scenario == "setaside2") SetAsideTwice(scratch.path());
     else if (scenario == "importkeeps") ImportKeepsOldKey(scratch.path());
