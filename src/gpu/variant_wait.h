@@ -150,6 +150,18 @@ constexpr uint32_t ToneCurveDrawWord(uint32_t word, bool controlled, Has&& pack_
              ? word : WordWithoutFeature(word, feature, pack_has);
 }
 
+// The vertex word of a draw with the reflection height marker (shaderpack/variants/reflect_marker.h): the marker's word at the draw's
+// own spec variant when the setting is on, the word has no other feature and the pack has the variant of this vertex shader.
+template <class Has>
+constexpr uint32_t ReflectMarkerDrawWord(uint32_t vs_word, bool enabled, Has&& pack_has) {
+  namespace chain = larecomp::shaderpack::chain;
+  if (!enabled || chain::FeaturesOf(vs_word) != 0) {
+    return vs_word;
+  }
+  const uint32_t word = chain::Word(chain::FeatureBit(larecomp::shaderpack::kFeatureReflectMarker), chain::SpecOf(vs_word));
+  return pack_has(word) ? word : vs_word;
+}
+
 constexpr bool HasHeadlight(uint32_t ps_word) {
   return larecomp::shaderpack::chain::HasFeature(ps_word, larecomp::shaderpack::kFeatureHeadlight);
 }

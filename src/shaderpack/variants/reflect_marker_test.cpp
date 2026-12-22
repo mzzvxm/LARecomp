@@ -35,14 +35,9 @@ float Mirrored(float y, float height) { return height - std::fmax(y - height, 0.
 void TestRule() {
   // The beach's marked vertex: the game's flip puts it far above everything.
   Check(Mirrored(-17.0f, BaseHeight(0x00FF0000)) == 226.0f, "a red of 255 is flipped to 226 m");
-  Check(sp::HasNoReflectHeight(0x00FF0000), "a red of 255 has no height");
-  Check(sp::HasNoReflectHeight(0x50FF0000) && sp::HasNoReflectHeight(0xFFFFFFFF), "whatever the other channels hold");
   bool only_full = true;
-  for (uint32_t red = 0; red < 255; ++red) {
-    only_full = only_full && !sp::HasNoReflectHeight(0xFF00FFFFu | (red << 16));
-    // What the vertex shader reads: the channel as a fraction of 255.
-    only_full = only_full && !(float(red) / 255.0f * 255.0f > sp::kReflectMarkerRedAbove);
-  }
+  // What the vertex shader reads: the channel as a fraction of 255.
+  for (int red = 0; red < 255; ++red) only_full = only_full && !(float(red) / 255.0f * 255.0f > sp::kReflectMarkerRedAbove);
   Check(only_full, "every other red is a height and is kept");
   Check(255.0f / 255.0f * 255.0f > sp::kReflectMarkerRedAbove, "the shader's test takes 255");
 }

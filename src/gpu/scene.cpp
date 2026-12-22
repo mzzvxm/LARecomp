@@ -2182,12 +2182,9 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
   }
   // The far city's mirror image on the water: a vertex with no reflection height in its colour gets no position (shaderpack/variants/reflect_marker.h).
   constexpr uint32_t marker_feature = larecomp::shaderpack::kFeatureReflectMarker;
-  if (d.vs && (d.vs->features & chain::FeatureBit(marker_feature)) && larecomp::settings::mcla_gpu_reflection_marker.Get() &&
-      chain::FeaturesOf(pipeline_key.vs_variant) == 0) {
-    const uint32_t word = chain::Word(chain::FeatureBit(marker_feature), chain::SpecOf(pipeline_key.vs_variant));
-    if (d.vs->HasWord(word)) {
-      pipeline_key.vs_variant = word;
-    }
+  if (d.vs && (d.vs->features & chain::FeatureBit(marker_feature))) {
+    pipeline_key.vs_variant = variant_wait::ReflectMarkerDrawWord(pipeline_key.vs_variant, larecomp::settings::mcla_gpu_reflection_marker.Get(),
+                                                                  [&](uint32_t word) { return d.vs->HasWord(word); });
   }
   // The per-texture material row (gbuffer_materials.h) of the texture the draw's pixel shader takes its colour from (the material table's diffuse slot: slot 0 for almost every shader, the
   // windows', tiles' and metal props' second), looked up once per draw that writes the planes (a cache hit; empty at no cost unless a table file exists or the census is on).
