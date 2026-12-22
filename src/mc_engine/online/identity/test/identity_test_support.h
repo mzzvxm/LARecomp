@@ -126,13 +126,16 @@ public:
         if (thread_.joinable()) thread_.join();
         CloseSock(sock_);
     }
-    // `dir` keeps the registry's two files. `hold_sec` is how long a recovered nick waits before it moves.
-    bool Start(const fs::path& dir, int64_t hold_sec = 7 * 24 * 3600) {
+    // `dir` keeps the registry's two files. `hold_sec` is how long a recovered nick waits before it moves,
+    // `per_ip_per_day` how many new nicks one IP may register in a day.
+    bool Start(const fs::path& dir, int64_t hold_sec = 7 * 24 * 3600,
+               int per_ip_per_day = idn::kDefaultRegistrationsPerIpPerDay) {
         std::error_code ec;
         fs::create_directories(dir, ec);
         idn::RegistryConfig cfg;
         cfg.dir = (dir / "").string();  // with a trailing separator
         cfg.transfer_hold_sec = hold_sec;
+        cfg.registrations_per_ip_per_day = per_ip_per_day;
         std::string err;
         if (!registry_.Open(cfg, &err)) return false;
         thread_ = std::thread([this] { Loop(); });
