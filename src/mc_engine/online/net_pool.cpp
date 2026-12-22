@@ -1,4 +1,4 @@
-// Remote-gamer item pool of the online gamer manager, sized for MaxPlayers.
+// Remote-gamer item pool of the online gamer manager, sized for the full 31-slot table.
 //
 // How the game does it (IDB):
 //   sub_8226B988 allocates the gamer manager (138004 bytes) and runs its ctor
@@ -19,13 +19,19 @@
 //   (+22296 is an owned-car slot, +22292 a sequence number) and every reader of
 //   gamer+212 tests it for null before use.
 //
-// With net_max_players above 16 the pool gets MaxPlayers - 1 items, one per
-// remote player, the game's own ratio (15 for 16). The buffer still comes from
-// the game allocator and is freed by the game's destructor; the manager's
+// The pool always gets 30 items, one per remote slot of the 31-slot table, the
+// game's own ratio (15 for 16), whatever net_max_players says: a player whose
+// setting is 16 can still join a room that a host opened for more, and the
+// room's size is not known when the manager is built. The buffer still comes
+// from the game allocator and is freed by the game's destructor; the manager's
 // layout does not change. The pop also returns null instead of reading address
 // 0 when the pool is empty, leaving the pool untouched; that gamer then simply
-// has no item, which every reader already handles. With net_max_players = 16
-// every hook here is a no-op.
+// has no item. Every reader of gamer+212 tests it for null: sub_82277D20 (the
+// per-slot update, before every use), sub_822761D0, sub_822783B8, sub_82278260,
+// sub_82278338, sub_82278550, sub_8227AD90, sub_8227CC78, sub_8227CE30 and
+// sub_8227CEF0. In a room of 16 or fewer the pool never runs out (15 remote
+// gamers, 30 items), so the empty-pool path and the larger buffer are the only
+// differences.
 
 #include "max_players.h"
 
@@ -42,7 +48,6 @@
 
 namespace {
 
-constexpr int kGamePoolItems = 15;
 constexpr uint32_t kItemBytes = 22304;
 
 std::atomic<bool> g_empty_pop_logged{false};
@@ -55,25 +60,20 @@ inline uint16_t Rd16(const uint8_t* b, uint32_t a) {
     return uint16_t((b[a] << 8) | b[a + 1]);
 }
 
-int PoolItems() {
-    // One item per remote player: MaxPlayers - 1, never below the game's 15.
-    const int items = net_limits::MaxPlayers() - 1;
-    return items > kGamePoolItems ? items : kGamePoolItems;
-}
+// One item per remote slot of the 31-slot gamer table.
+constexpr int kPoolItems = 30;
 
 }  // namespace
 
 // 0x82279D50 (after li r4,15) in sub_82279CC8: r4 = capacity passed to
 // sub_82278620, which allocates r4 * 22304 bytes.
 void NetPool_82279D50(PPCRegister& r4) {
-    if (!net_limits::MaxPlayersChanged()) return;
-    r4.u64 = uint64_t(PoolItems());
+    r4.u64 = uint64_t(kPoolItems);
 }
 
 // 0x82279D58 (before b 0x82279D60) in sub_82279CC8: r3 = the pool header that
 // sub_82278620 just built. Logs what the game allocated.
 void NetPool_82279D58(PPCRegister& r3) {
-    if (!net_limits::MaxPlayersChanged()) return;
     const uint8_t* b = larecomp::guest::Membase();
     const uint32_t pool = r3.u32;
     if (pool == 0) {
@@ -90,11 +90,11 @@ void NetPool_82279D58(PPCRegister& r3) {
 // already copied to r3. Returning true jumps to 0x8227CD6C (the epilogue), so
 // an empty pool returns null without touching the free count or the head.
 bool NetPool_8227CD50(PPCRegister& r31) {
-    if (!net_limits::MaxPlayersChanged() || r31.u32 != 0) return false;
+    if (r31.u32 != 0) return false;
     if (!g_empty_pop_logged.exchange(true, std::memory_order_relaxed))
         LARECOMP_APP_ERROR(
             "[net-pool] gamer item pool is empty ({} items); a remote gamer gets no item",
-            PoolItems());
+            kPoolItems);
     return true;
 }
 
