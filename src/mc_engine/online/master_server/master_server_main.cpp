@@ -314,6 +314,7 @@ void ResolveLoop() {
   std::mt19937 rng{std::random_device{}()};
   for (;;) {
     Probe p;
+    int64_t started;
     {
       std::unique_lock<std::mutex> lk(g_mtx);
       auto ready = [] {
@@ -327,7 +328,8 @@ void ResolveLoop() {
       auto it = ready();
       p = std::move(*it);
       g_to_resolve.erase(it);
-      if (NowMs() - p.queued_ms > kResolveQueueMaxAgeMs) continue;
+      started = NowMs();
+      if (started - p.queued_ms > kResolveQueueMaxAgeMs) continue;
       g_resolving.insert(p.announcer_ip);
     }
     addrinfo hints{};
@@ -341,6 +343,11 @@ void ResolveLoop() {
       freeaddrinfo(res);
     }
     std::lock_guard<std::mutex> lk(g_mtx);
+    // Only time eligible for a worker counts against the queue deadline.
+    const int64_t finished = NowMs();
+    for (Probe& waiting : g_to_resolve)
+      if (waiting.announcer_ip == p.announcer_ip)
+        waiting.queued_ms += finished - (std::max)(started, waiting.queued_ms);
     g_resolving.erase(p.announcer_ip);
     g_resolve_cv.notify_all();
     if (!found) continue;
