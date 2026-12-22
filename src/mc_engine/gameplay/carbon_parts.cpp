@@ -7,7 +7,13 @@
 #include <cstdint>
 #include <cstring>
 
+#include <string>
+
+#include "mc_engine/hooks/hooks_internal.h"
+#include "mc_engine/menus/pause_menu.h"
+#include "larecomp_guest.h"
 #include "settings/larecomp_settings.h"
+#include <rex/kernel/function_dispatcher.h>
 #include <rex/kernel/title_runtime.h>
 #include <rex/ppc/context.h>
 #include <rex/ppc/recompiled_code.h>
@@ -55,6 +61,8 @@ REX_EXTERN(__imp__rex_sub_82187F40);  // grmShader: begin it
 //     reachable in-game without editing anything.
 //   * writes every mask change into the owned car's record in the save as
 //     well as into the live config, so the mask stays with that car.
+//   * adds a CARBON FIBER row to the paint shop that opens a submenu of its
+//     own, written into tune/ui/garage/paint.sc.xml as the game opens it.
 //   * puts carbon on the stock trunk lid, which is not a part slot: it is the
 //     "trunk_0" bone of the body model (see "Stock trunk lid" below).
 //
@@ -497,6 +505,149 @@ extern "C" REX_FUNC(rex_sub_82187F40) {
     WriteGuestBE32(base, kForcedTechniqueGroup, forced);
 }
 
+// ── Paint shop submenu ──────────────────────────────────────────────────
+//
+// The garage menus are statecharts read from tune/ui/garage/*.sc.xml. The row
+// and the submenu are declared there like the game's own (ColorPicker is the
+// sibling state the paint shop already goes to and comes back from), so the
+// transitions, the redraw and B are the game's.
+//
+// The states talk to us through garage.SetMiscColor(id), with ids the game
+// does not use (taillight_color.cpp takes 22..27): 100 + 2 * row + value, and
+// kRefreshId to point every row at what the car has.
+namespace {
+
+struct MenuRow {
+    uint8_t bit;
+    const char* state;  // the row's state; <state>Paint and <state>Carbon are its values
+    const char* label;
+};
+
+constexpr MenuRow kMenuRows[] = {
+    {kGrpHood,    "RxCarbonHood",    "HOOD"},
+    {kGrpTrunk,   "RxCarbonTrunk",   "TRUNK"},
+    {kGrpDoors,   "RxCarbonDoors",   "DOORS"},
+    {kGrpRoof,    "RxCarbonRoof",    "ROOF"},
+    {kGrpBumpers, "RxCarbonBumpers", "BUMPERS"},
+    {kGrpBody,    "RxCarbonBody",    "FENDERS & SKIRTS"},
+    {kGrpSpoiler, "RxCarbonSpoiler", "SPOILER"},
+    {kGrpExtras,  "RxCarbonExtras",  "GRILL & INTERCOOLER"},
+};
+constexpr uint32_t kMenuRowCount = sizeof(kMenuRows) / sizeof(kMenuRows[0]);
+
+constexpr uint32_t kFirstId = 100;
+constexpr uint32_t kRefreshId = 120;
+constexpr uint32_t kFindState = 0x821FA230;  // (name) -> menu state
+constexpr uint32_t kStateCurrentChild = 12;
+
+uint32_t FindState(uint32_t name) {
+    auto* rt = REX_RUNTIME();
+    PPCFunc* fn = rt ? rt->FindFunction(kFindState).value_or(nullptr) : nullptr;
+    return fn ? larecomp::guest::Call<uint32_t>(fn, name) : 0;
+}
+
+// Each row's current child is what it shows. Set before the rows are entered,
+// the way MatchPaintTypeAndFade does it for PaintType.
+void ShowMaskOnRows(uint8_t* base, uint8_t mask) {
+    static uint32_t names[kMenuRowCount] = {};
+    auto* memory = larecomp::guest::AddressSpace();
+    for (uint32_t i = 0; i < kMenuRowCount; ++i) {
+        if (!names[i] && memory) {
+            const size_t size = std::strlen(kMenuRows[i].state) + 1;
+            names[i] = memory->SystemHeapAlloc(uint32_t(size), 0x10);
+            if (names[i]) std::memcpy(base + names[i], kMenuRows[i].state, size);
+        }
+        if (const uint32_t state = names[i] ? FindState(names[i]) : 0)
+            WriteGuestBE32(base, state + kStateCurrentChild, (mask & kMenuRows[i].bit) ? 1 : 0);
+    }
+}
+
+std::string MenuState() {
+    std::string xml =
+        "\n<state id=\"RxCarbonMenu\" desc=\"RxCarbonTitle\">\n"
+        "<transition event=\"uinput.cancel_pressed\">\n"
+        "<action expr=\"game.playSound('UI_MENU_BACK')\"></action>\n"
+        "<action expr=\"goto(PartColorMenu)\"></action>\n"
+        "</transition>\n"
+        "<onenter expr=\"game.setPrompt(102)\"></onenter>\n"
+        "<onenter expr=\"garage.SetMiscColor(" + std::to_string(kRefreshId) + ")\"></onenter>\n"
+        "<data name=\"fs_template\" expr=\"42\"></data>\n";
+    for (uint32_t i = 0; i < kMenuRowCount; ++i) {
+        const std::string state = kMenuRows[i].state;
+        xml += "<state id=\"" + state + "\" desc=\"" + state + "Label\">\n"
+               "<data name=\"fs_type\" expr=\"0\"></data>\n"
+               "<onenter expr=\"game.setPrompt(102)\"></onenter>\n";
+        for (uint32_t value = 0; value < 2; ++value) {
+            const char* suffix = value ? "Carbon" : "Paint";
+            xml += "<state id=\"" + state + suffix + "\" desc=\"RxCarbonValue" + suffix + "\">\n"
+                   "<onenter expr=\"garage.SetMiscColor(" + std::to_string(kFirstId + 2 * i + value) + ")\"></onenter>\n"
+                   "</state>\n";
+        }
+        xml += "</state>\n";
+    }
+    return xml + "</state>\n";
+}
+
+// The row in the paint shop list: A goes to the submenu.
+constexpr const char* kOpenRow =
+    "\n<state id=\"RxCarbonOpen\" desc=\"RxCarbonTitle\">\n"
+    "<onenter expr=\"game.setPrompt(101)\"></onenter>\n"
+    "<transition event=\"uinput.right\"></transition>\n"
+    "<transition event=\"uinput.lAnalogRight\"></transition>\n"
+    "<transition event=\"uinput.left\"></transition>\n"
+    "<transition event=\"uinput.lAnalogLeft\"></transition>\n"
+    "<transition event=\"uinput.action_pressed\">\n"
+    "<action expr=\"game.playSound('UI_MENU_SELECT')\"></action>\n"
+    "<action expr=\"goto(RxCarbonMenu)\"></action>\n"
+    "</transition>\n"
+    "<data name=\"fs_type\" expr=\"0\"></data>\n"
+    "</state>\n";
+
+}  // namespace
+
+bool AmendCarbonMenu(std::string& text) {
+    // ColorPicker is PartColorMenu's next sibling: the row goes last inside
+    // PartColorMenu, the submenu right after it.
+    const size_t id = text.find("id=\"ColorPicker\"");
+    if (id == std::string::npos) return false;
+    const size_t picker = text.rfind("<state", id);
+    if (picker == std::string::npos) return false;
+    const size_t close = text.rfind("</state>", picker);
+    if (close == std::string::npos) return false;
+
+    // The labels must be in the string table before the menu is built.
+    PauseMenuSetGameString("RxCarbonTitle", "CARBON FIBER");
+    PauseMenuSetGameString("RxCarbonValuePaint", "PAINT");
+    PauseMenuSetGameString("RxCarbonValueCarbon", "CARBON");
+    for (const MenuRow& row : kMenuRows)
+        PauseMenuSetGameString((std::string(row.state) + "Label").c_str(), row.label);
+
+    // Back to front, so the earlier position still holds.
+    text.insert(picker, MenuState());
+    text.insert(close, kOpenRow);
+    return true;
+}
+
+bool CarbonMenuCommand(uint8_t* base, uint32_t id, uint32_t config) {
+    const bool value_id = id >= kFirstId && id < kFirstId + 2 * kMenuRowCount;
+    if (!value_id && id != kRefreshId) return false;
+    if (!config) return true;
+
+    uint8_t mask = base[config + kCustomCarbonMask];
+    if (id == kRefreshId) {
+        ShowMaskOnRows(base, mask);
+        return true;
+    }
+    const uint8_t bit = kMenuRows[(id - kFirstId) / 2].bit;
+    const uint8_t next = ((id - kFirstId) & 1) ? uint8_t(mask | bit) : uint8_t(mask & ~bit);
+    if (next != mask) {
+        base[config + kCustomCarbonMask] = next;
+        StoreInOwnedRecord(base, config, kCustomCarbonMask, 1);
+        LARECOMP_APP_INFO("[Carbon] paint shop mask 0x{:02X}", next);
+    }
+    return true;
+}
+
 #else  // REXGLUE_HAS_XEO3_TARGET
 
 #include "carbon_parts.h"
@@ -507,6 +658,8 @@ bool Hook_CarbonToggle(PPCRegister& r11) { return false; }
 void Hook_CarbonTrunkSplit(const PPCRegister& r1, PPCRegister& r8, PPCRegister& r31) {}
 void Hook_CarbonTrunkPush(const PPCRegister& r1, PPCRegister& r31) {}
 void Hook_CarbonTrunkPop() {}
+bool AmendCarbonMenu(std::string&) { return false; }
+bool CarbonMenuCommand(uint8_t*, uint32_t, uint32_t) { return false; }
 void CustomDataStoreInOwnedRecord(uint32_t, uint32_t, uint32_t) {}
 uint8_t CarbonBitForSlot(int slot) { return 0; }
 bool CarbonHaveCar() { return false; }

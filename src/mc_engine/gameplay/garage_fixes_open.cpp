@@ -108,7 +108,7 @@ bool IsPhotoDialog(const uint8_t* base, uint32_t name, uint32_t ext) {
     return full == "photo/dialog.sc" || full == "photo/dialog.sc.xml";
 }
 
-// The paint shop: TAILLIGHTS adds its color row.
+// The paint shop: the TAILLIGHTS color row and the CARBON FIBER submenu.
 bool IsPaintMenu(const uint8_t* base, uint32_t name, uint32_t ext) {
     if (Lower(GuestString(base, ext)) != "xml") return false;
     const std::string full = Lower(GuestString(base, name));
@@ -205,7 +205,7 @@ extern "C" REX_FUNC(rex_sub_821CA6A8) {
         amended = ReadAll(base, original, text) &&
                   (vinyl_menu     ? AmendVinylMenu(text)
                    : photo_dialog ? AmendPhotoDialog(text)
-                   : paint_menu   ? AmendPaintMenu(text)
+                   : paint_menu   ? (AmendPaintMenu(text) | AmendCarbonMenu(text)) != 0
                                   : mc::garage_fixes::Apply(path, text));
         // Read or not, this stream has moved: it is not handed to the game.
         CallGuest(kStreamClose, original);
