@@ -105,6 +105,7 @@ int main() {
         const fs::path rdir = dir / "reclaim";
         fs::create_directories(rdir);
         id::RegistryConfig rconfig;
+        rconfig.expire_sec = 2;
         rconfig.dir = rdir.string() + "/";
         std::string rerror;
         id::Registry reg;
@@ -122,6 +123,11 @@ int main() {
         check(Claim(reg, key, "fresh", "1000000000000002").find("status=ok\n") != std::string::npos,
               "owner claims its nick again");
         check(read_db() == first, "re-claim within the gap does not rewrite the database");
+        std::this_thread::sleep_for(std::chrono::milliseconds(1900));
+        check(!reg.Lookup("fresh").expired, "a skipped write still protects the nick");
+        id::Registry restart;
+        check(restart.Open(rconfig, &rerror) && !restart.Lookup("fresh").expired,
+              "a skipped write still protects the nick after restart");
         check(Claim(reg, key, "FRESH", "1000000000000003").find("status=ok\n") != std::string::npos,
               "owner changes the case of its nick");
         const std::string changed = read_db();

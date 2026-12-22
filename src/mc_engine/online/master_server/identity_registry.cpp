@@ -429,7 +429,7 @@ bool Registry::RateLimited(std::unordered_map<std::string, std::pair<int64_t, in
 }
 
 bool Registry::Expired(const Record& r, int64_t now) const {
-    return now - r.last_seen > config_.expire_sec;
+    return now - r.last_seen - config_.last_seen_save_gap_sec > config_.expire_sec;
 }
 
 std::string Registry::IssueTicket(const Record& r, int64_t now) const {
