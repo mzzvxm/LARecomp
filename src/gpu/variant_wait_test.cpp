@@ -514,13 +514,17 @@ void SourceChecks(const std::string& gpu) {
   }
   const std::string lookup = scene.substr(begin, end - begin);
   Check(scene.find("#include \"variant_wait.h\"") != std::string::npos, "scene.cpp includes variant_wait.h");
-  Check(Count(lookup, "pipelines_->Get(") == 4, "the ladder has four lookups including the road blur fallback");
-  Check(Count(lookup, "pipelines_->Get(pipeline_key, inputs, ask_for(pipeline_key), &pending)") == 4, "every lookup uses ask_for");
+  Check(Count(lookup, "pipelines_->Get(") == 5, "the ladder has five lookups including the road blur and reflection vertex fallbacks");
+  Check(Count(lookup, "pipelines_->Get(pipeline_key, inputs, ask_for(pipeline_key), &pending)") == 5, "every lookup uses ask_for");
   // A lookup that ended with no pipeline takes the rung below when it was being made OR when its build failed: the rungs' conditions go through NextStep, none looks at `pending` alone.
   Check(lookup.find("const auto falls_back = [&]() { return variant_wait::NextStep(extras_of(pipeline_key), d.pipeline != nullptr, pending) == variant_wait::Next::kFallBack; };") != std::string::npos,
         "the rungs ask variant_wait::NextStep whether the lookup that just ended falls back (being made, or a failed build)");
   Check(Count(lookup, "falls_back()") == 3 && Count(lookup, "!d.pipeline && pending") == 0, "the fallback rungs handle pending and failed pipelines");
-  Check(Count(lookup, "pipelines_->NoteVariantFailedDraw();") == 3, "a draw that fell back because the build failed is counted at every rung");
+  Check(Count(lookup, "pipelines_->NoteVariantFailedDraw();") == 4, "a draw that fell back because the build failed is counted at every rung");
+  Check(lookup.find("if (!d.pipeline && chain::HasFeature(pipeline_key.vs_variant, marker_feature)) {") != std::string::npos &&
+            lookup.find("pipeline_key.vs_variant = chain::SpecOf(pipeline_key.vs_variant);") != std::string::npos &&
+            lookup.find("if (chain::HasFeature(key.vs_variant, marker_feature)) {") != std::string::npos,
+        "a reflection vertex word without a pipeline yet draws with the game's own vertex shader, and never makes the render thread wait");
   Check(scene.find("pipeline_memo_ = d.pipeline;\n    } else if (pending) {", begin) != std::string::npos,
         "after the last rung only a build under way leaves the draw out for now (a failure of the game's own key is Skip::kPipeline)");
   Check(Count(lookup, "&deferral") == 1 && lookup.find("? &waits : &deferral;") != std::string::npos, "the game's rule is used in one place: ask_for's answer for a key with no extra");

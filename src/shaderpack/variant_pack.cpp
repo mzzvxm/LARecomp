@@ -58,6 +58,7 @@
 #include "shaderpack/variants/tone_curve_normal.h"
 #include "shaderpack/variants/tone_capture.h"
 #include "shaderpack/variants/luminance_scale.h"
+#include "shaderpack/variants/reflect_marker.h"
 #include "shaderpack/variants/road_mirror_blur.h"
 #include "shaderpack/variants/shadow_filter.h"
 #include "shaderpack/variants/ui_sharp.h"
@@ -799,6 +800,7 @@ std::vector<VariantDef> BuiltInVariants(std::vector<std::string>* left_out) {
   variants.push_back(MakeLuminanceScaleVariant());
   variants.push_back(MakeRoadMirrorBlurVariant());
   variants.push_back(MakeGlowNeutralVariant());
+  variants.push_back(MakeReflectMarkerVariant());
   variants.push_back(MakeUiSharpVariant());
   variants.push_back(MakeHeadlightVariant());
   VariantDef gbuffer;

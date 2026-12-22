@@ -229,6 +229,7 @@ const ItemDef kDebugRendererFixesItems[] = {
     NativeOnly(Bool("PM_RxDbgSpecularOcclusion", "mcla_gpu_specular_occlusion", "REFLECTION FALLBACK OCCLUSION: ")),
     NativeOnly(Bool("PM_RxDbgUpInputsLean", "mcla_gpu_upscaler_inputs_lean", "COMBINED UPSCALER INPUT PASSES: ")),
     NativeOnly(Bool("PM_RxDbgLampFringe", "mcla_gpu_glow_neutral", "REFLECTED LAMP FRINGE FIX: ")),
+    NativeOnly(Bool("PM_RxDbgWaterBlock", "mcla_gpu_reflection_marker", "WATER DARK BLOCK FIX: ")),
     NativeOnly(Bool("PM_RxDbgImpostorSize", "mcla_gpu_impostor_native_size", "NATIVE FOLIAGE BAKE: ")),
     NativeOnly(Bool("PM_RxDbgHudMapHold", "mcla_gpu_hud_map_hold", "HUD RADAR HOLD: ")),
     NativeOnly(Bool("PM_RxDbgSsrClassify", "mcla_gpu_ssr_classify", "REFLECTION TILE CLASSIFICATION: ")),

@@ -1042,6 +1042,9 @@ class GPUSettings final : public rex::SettingOwner {
   REX_SETTING(bool, mcla_gpu_glow_neutral, true, "Reduce pink and green block artifacts in reflected lamp glows. "
     "Uses the green channel for nearly gray BC1 samples and preserves the lamp tint. Applies live when the shader variant is available.", rex::kDebugOnly);
 
+  REX_SETTING(bool, mcla_gpu_reflection_marker, true, "Leaves out the few far city corners that have no reflection height, which drew tall dark blocks in the water. "
+    "Applies live when the shader variant is available.", rex::kDebugOnly);
+
   REX_SETTING(std::string, mcla_gpu_glow_visibility, "soft", "How the glow of street lamps (their halo and star) and the other glow sprites decide whether they are "
     "hidden by the scene: game (the game's own: one depth test at the glow's centre, so a lamp beside a palm "
     "trunk or a pole pops fully on and off as the wind or the camera moves it by a fraction of a pixel) or "
@@ -2501,6 +2504,7 @@ constinit inline auto& mcla_gpu_preset_from = g_gpu.mcla_gpu_preset_from;
 constinit inline auto& mcla_gpu_process_memory_log = g_gpu.mcla_gpu_process_memory_log;
 constinit inline auto& mcla_gpu_readable_cache = g_gpu.mcla_gpu_readable_cache;
 constinit inline auto& mcla_gpu_readable_cache_check = g_gpu.mcla_gpu_readable_cache_check;
+constinit inline auto& mcla_gpu_reflection_marker = g_gpu.mcla_gpu_reflection_marker;
 constinit inline auto& mcla_gpu_reflection_resolution = g_gpu.mcla_gpu_reflection_resolution;
 constinit inline auto& mcla_gpu_reflection_scale = g_gpu.mcla_gpu_reflection_scale;
 constinit inline auto& mcla_gpu_road_mirror_blur = g_gpu.mcla_gpu_road_mirror_blur;
