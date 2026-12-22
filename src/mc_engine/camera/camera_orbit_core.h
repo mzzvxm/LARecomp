@@ -400,13 +400,22 @@ inline bool GaragePivotLocalValid(const V3& local) {
 // Y up, metres. All neutral values leave both points bit for bit as the game made them.
 // ---------------------------------------------------------------------------------------------------------------------------------------
 // The field of view scale for the camera that is about to be drawn. The game numbers its cameras: 0 the bumper view, 1 the cockpit,
-// 2 to 4 the chase views, 5 cutscenes, 6 menus and photo mode. Only the cockpit and chase views take the player's settings. The
-// pause screen's shot of the car keeps the number of the view it was opened from, so the screen is asked about on its own.
-inline double FovScaleForCamera(int camera, bool pause_screen, double cockpit, double chase) {
-  if (pause_screen) return 1.0;
+// 2 to 4 the chase views, 5 cutscenes, 6 menus and photo mode. Only the cockpit and chase views take the player's settings.
+inline double FovScaleForCamera(int camera, double cockpit, double chase) {
   if (camera == 1) return cockpit;
   if (camera >= 2 && camera <= 4) return chase;
   return 1.0;
+}
+
+// The field of view to draw. The pause screen's shot of the car keeps the number of the view it was opened from, and the game moves
+// into and out of it by blending: fov = driving + (shot_fov - driving) * shot_weight. The player's scale belongs to the driving end of
+// that blend only, so the result is scale * driving + (shot_fov - scale * driving) * shot_weight: the set angle at weight 0, the
+// game's own shot at weight 1, and no step of its own in between. `fov` is the game's blended value.
+inline double FovForView(double fov, double scale, double shot_weight, double shot_fov) {
+  if (scale == 1.0) return fov;
+  if (!(shot_weight > 0.0)) return fov * scale;
+  if (shot_weight >= 1.0) return fov;
+  return fov * scale - (scale - 1.0) * shot_fov * shot_weight;
 }
 
 struct ChaseAdjust {
