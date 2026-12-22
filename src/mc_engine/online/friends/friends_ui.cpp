@@ -30,6 +30,7 @@
 
 #include "../../modloader/modsbrowser/mod_browser_ui.h"
 #include "friends.h"
+#include "picture_cache.h"
 #include "mc_engine/ui/hub.h"
 #include "mc_engine/ui/imgui_theme.h"
 #include "mc_engine/ui/overlay_support.h"
@@ -189,6 +190,16 @@ public:
 
 protected:
     void OnDraw(ImGuiIO& io) override {
+        // Keep the texture registered until the renderer has released its copy.
+        std::erase_if(retiring_, [](const auto& icon) {
+            return icon->Ref()._TexData->Status == ImTextureStatus_Destroyed;
+        });
+        textures_.Trim(ImGui::GetFrameCount() - 1, [this](auto icon) {
+            auto* data = icon->Ref()._TexData;
+            data->WantDestroyNextFrame = true;
+            data->SetStatus(ImTextureStatus_WantDestroy);
+            retiring_.push_back(std::move(icon));
+        });
         const uint64_t card = g_card_asked.exchange(0);
         if ((g_open_asked.exchange(false) || card) && !g_open.load()) hub::Show(hub::kFriends);
         // Requests waiting are counted on the tab, whichever tab is up.
@@ -282,9 +293,10 @@ private:
         const ImVec2 low = ImGui::GetCursorScreenPos();
         const ImVec2 high(low.x + side, low.y + side);
         ImGui::Dummy(ImVec2(side, side));
+        if (!ImGui::IsItemVisible()) return;
         ImDrawList* draw = ImGui::GetWindowDrawList();
         if (picture) {
-            auto& tex = textures_[picture->hash];
+            auto& tex = textures_.Use(picture->hash, ImGui::GetFrameCount());
             if (!tex) {
                 std::vector<uint8_t> rgba(fr::kPictureSide * fr::kPictureSide * 4);
                 for (size_t i = 0; i < fr::kPictureSide * fr::kPictureSide; ++i) {
@@ -780,7 +792,8 @@ private:
     char code_[40] = {};
     char about_[fr::kAboutSize] = {};
     std::string about_seen_;
-    std::map<uint32_t, std::unique_ptr<mcla::ui::IconTexture>> textures_;
+    fr::PictureCache<mcla::ui::IconTexture> textures_;
+    std::vector<std::unique_ptr<mcla::ui::IconTexture>> retiring_;
     uint64_t card_xuid_ = 0;
     bool from_game_ = false;  // the card was opened by the game: BACK leaves
 };
