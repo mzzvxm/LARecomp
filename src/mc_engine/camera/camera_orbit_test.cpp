@@ -395,9 +395,10 @@ void TestPlayerAdjust() {
 
 void TestFovScale() {
   using namespace larecomp::camorbit;
-  Check(FovScaleForCamera(1, 1.2, 1.5) == 1.2, "fov: cockpit takes the cockpit scale", __LINE__);
-  for (int chase : {2, 3, 4}) Check(FovScaleForCamera(chase, 1.2, 1.5) == 1.5, "fov: chase views take the chase scale", __LINE__);
-  for (int other : {-1, 0, 5, 6}) Check(FovScaleForCamera(other, 1.2, 1.5) == 1.0, "fov: bumper, cutscene and menus keep the game's", __LINE__);
+  Check(FovScaleForCamera(1, false, 1.2, 1.5) == 1.2, "fov: cockpit takes the cockpit scale", __LINE__);
+  for (int chase : {2, 3, 4}) Check(FovScaleForCamera(chase, false, 1.2, 1.5) == 1.5, "fov: chase views take the chase scale", __LINE__);
+  for (int other : {-1, 0, 5, 6}) Check(FovScaleForCamera(other, false, 1.2, 1.5) == 1.0, "fov: bumper, cutscene and menus keep the game's", __LINE__);
+  for (int view : {1, 2, 3, 4}) Check(FovScaleForCamera(view, true, 1.2, 1.5) == 1.0, "fov: the pause screen keeps the game's", __LINE__);
 }
 
 void TestLegacyGate() {
