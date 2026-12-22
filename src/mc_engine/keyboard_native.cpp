@@ -498,7 +498,7 @@ void WatchBindings() {
         "kb_drive_nitro", "kb_drive_headlights", "kb_drive_horn", "kb_drive_camera", "kb_drive_camera_keys", "kb_drive_camera_views",
         "kb_drive_camera_1_keys", "kb_drive_camera_2_keys", "kb_drive_camera_3_keys", "kb_drive_camera_4_keys", "kb_drive_camera_5_keys",
         "kb_drive_camera_1_view", "kb_drive_camera_2_view", "kb_drive_camera_3_view", "kb_drive_camera_4_view", "kb_drive_camera_5_view",
-        "kb_drive_lookback", "kb_drive_map", "kb_drive_talk", "kb_drive_special", "kb_drive_shift_up", "kb_drive_shift_down", "kb_drive_pause",
+        "kb_drive_lookback", "kb_drive_map", "kb_drive_talk", "kb_drive_special", "kb_drive_shift_up", "kb_drive_shift_down",
         "kb_drive_popup_select", "kb_drive_popup_back", "kb_steer_ramp",
         "extra_button_l4", "extra_button_l5", "extra_button_r4", "extra_button_r5",
         "keycaps_dir",
@@ -552,7 +552,6 @@ const DriveBinding kDriveBindings[] = {
     {"TALK", KB_SETTING(kb_drive_talk)},
     {"SHIFT_UP", KB_SETTING(kb_drive_shift_up)},
     {"SHIFT_DOWN", KB_SETTING(kb_drive_shift_down)},
-    {"PAUSE", KB_SETTING(kb_drive_pause)},
     {"POPUP_SELECT", KB_SETTING(kb_drive_popup_select)},
     {"POPUP_BACK", KB_SETTING(kb_drive_popup_back)},
 };
@@ -1713,7 +1712,7 @@ const KeyCvar kKeyCvars[] = {
     {"kb_drive_nitro", KB_SETTING(kb_drive_nitro)},         {"kb_drive_headlights", KB_SETTING(kb_drive_headlights)},
     {"kb_drive_special", KB_SETTING(kb_drive_special)},
     {"kb_drive_camera", KB_SETTING(kb_drive_camera)},       {"kb_drive_brake", KB_SETTING(kb_drive_brake)},
-    {"kb_drive_gas", KB_SETTING(kb_drive_gas)},             {"kb_drive_pause", KB_SETTING(kb_drive_pause)},
+    {"kb_drive_gas", KB_SETTING(kb_drive_gas)},
     {"kb_drive_map", KB_SETTING(kb_drive_map)},
 };
 
@@ -2447,7 +2446,7 @@ void BuildRoles(larecomp::input::KeyRoleTable& table) {
         larecomp::settings::kb_drive_special.Get(),
         larecomp::settings::kb_drive_camera_1_keys.Get(), larecomp::settings::kb_drive_camera_2_keys.Get(), larecomp::settings::kb_drive_camera_3_keys.Get(), larecomp::settings::kb_drive_camera_4_keys.Get(), larecomp::settings::kb_drive_camera_5_keys.Get(),
         larecomp::settings::kb_drive_lookback.Get(), larecomp::settings::kb_drive_map.Get(), larecomp::settings::kb_drive_talk.Get(), larecomp::settings::kb_drive_shift_up.Get(),
-        larecomp::settings::kb_drive_shift_down.Get(), larecomp::settings::kb_drive_pause.Get(), larecomp::settings::kb_drive_popup_select.Get(), larecomp::settings::kb_drive_popup_back.Get(),
+        larecomp::settings::kb_drive_shift_down.Get(), larecomp::settings::kb_drive_popup_select.Get(), larecomp::settings::kb_drive_popup_back.Get(),
     };
     for (const std::string& list : lists)
         for (const KeyRef& k : ParseKeyList(list)) table.Mark(k.vk, larecomp::input::KeyRole::Bound);

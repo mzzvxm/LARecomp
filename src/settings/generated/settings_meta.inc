@@ -145,7 +145,6 @@
 {"kb_drive_lookback", "MCLA/Input/Keyboard - driving"},
 {"kb_drive_map", "MCLA/Input/Keyboard - driving"},
 {"kb_drive_nitro", "MCLA/Input/Keyboard - driving"},
-{"kb_drive_pause", "MCLA/Input/Keyboard - driving"},
 {"kb_drive_popup_back", "MCLA/Input/Keyboard - driving"},
 {"kb_drive_popup_select", "MCLA/Input/Keyboard - driving"},
 {"kb_drive_shift_down", "MCLA/Input/Keyboard - driving"},
