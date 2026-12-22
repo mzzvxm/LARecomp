@@ -121,6 +121,12 @@ inline Limits ShadowLimits(Limits limits, bool coverage, bool overridden) {
   return limits;
 }
 
+// On the first frame after a player draw there is no separate camera
+// collection. The shadow list already uses the camera when its eye was read.
+inline bool CameraSelectionReady(bool prepared, const Limits& limits, bool eye_read, bool enabled) {
+  return enabled && (prepared || (limits.camera_relative && eye_read));
+}
+
 // ---------------------------------------------------------------------------
 // which cars are kept
 // ---------------------------------------------------------------------------
