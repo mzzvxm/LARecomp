@@ -290,6 +290,7 @@ void Expire(int64_t now) {
   }
   for (auto it = g_pending.begin(); it != g_pending.end();) {
     if (now > it->second.deadline_ms) {
+      larecomp::master_admin::C().probe_timeouts.fetch_add(1, std::memory_order_relaxed);
       auto next = std::next(it);
       ErasePendingLocked(it);
       it = next;
@@ -374,9 +375,15 @@ void UdpLoop() {
     if (hdr->type == br::kAnnounce && n == int(sizeof(br::AnnounceMsg))) {
       const auto* m = reinterpret_cast<const br::AnnounceMsg*>(buf);
       const uint32_t ip = src.sin_addr.s_addr;
+      larecomp::master_admin::C().announces_received.fetch_add(1, std::memory_order_relaxed);
+      if (g_accept_announce_from != 0 && ip != htonl(g_accept_announce_from))
+        larecomp::master_admin::C().refused_allowlist.fetch_add(1, std::memory_order_relaxed);
       if (g_accept_announce_from != 0 && ip != htonl(g_accept_announce_from)) continue;
       Probe p;
-      if (!CleanHost(m->public_host, p.host) || m->public_port == 0) continue;
+      if (!CleanHost(m->public_host, p.host) || m->public_port == 0) {
+        larecomp::master_admin::C().refused_malformed.fetch_add(1, std::memory_order_relaxed);
+        continue;
+      }
       if (p.host.empty()) p.host = IpStr(ip);
       p.port = m->public_port;
       p.key = p.host + ":" + std::to_string(p.port);
@@ -391,16 +398,25 @@ void UdpLoop() {
         auto& r = refresh ? refresh_rate[ip] : rate[ip];
         if (r.first != now / 60000) r = {now / 60000, 0};
         const int limit = refresh ? kRefreshesPerSourceIpPerMinute : kAnnouncesPerSourceIpPerMinute;
-        if (++r.second > limit) continue;
+        if (++r.second > limit) {
+          larecomp::master_admin::C().refused_rate.fetch_add(1, std::memory_order_relaxed);
+          continue;
+        }
         if (rate.size() > 65536) rate.clear();
         if (refresh_rate.size() > 65536) refresh_rate.clear();
       }
       if (it == g_listed.end()) {
-        if (g_listed.size() >= kMaxListed) continue;
+        if (g_listed.size() >= kMaxListed) {
+          larecomp::master_admin::C().refused_list_full.fetch_add(1, std::memory_order_relaxed);
+          continue;
+        }
         int from_ip = 0;
         for (const auto& kv : g_listed)
           if (kv.second.announcer_ip == ip) ++from_ip;
-        if (from_ip >= kMaxListedPerSourceIp) continue;
+        if (from_ip >= kMaxListedPerSourceIp) {
+          larecomp::master_admin::C().refused_source_cap.fetch_add(1, std::memory_order_relaxed);
+          continue;
+        }
       }
       // A listed relay announcing again is probed at the address it was probed at,
       // and a numeric address needs no lookup: neither waits behind a host name.
@@ -433,7 +449,10 @@ void UdpLoop() {
       const auto* a = reinterpret_cast<const br::DetailsMsg*>(buf);
       std::lock_guard<std::mutex> lk(g_mtx);
       auto it = g_pending.find(a->token);
-      if (it == g_pending.end()) continue;
+      if (it == g_pending.end()) {
+        larecomp::master_admin::C().details_unmatched.fetch_add(1, std::memory_order_relaxed);
+        continue;
+      }
       const Probe p = it->second;
       // The answer must come from where the probe went, and from the relay
       // run that announced.
@@ -442,7 +461,11 @@ void UdpLoop() {
       ErasePendingLocked(it);
       uint8_t secret[16];
       std::memcpy(secret, p.secret.data(), sizeof(secret));
-      if (a->proof != br::ListingProof(secret, a->token)) continue;
+      if (a->proof != br::ListingProof(secret, a->token)) {
+        larecomp::master_admin::C().details_bad_proof.fetch_add(1, std::memory_order_relaxed);
+        continue;
+      }
+      larecomp::master_admin::C().details_accepted.fetch_add(1, std::memory_order_relaxed);
       const bool fresh = !g_listed.count(p.key) || g_listed[p.key].secret != p.secret;
       Listing& l = g_listed[p.key];
       l.host = p.host;
@@ -485,6 +508,7 @@ void CopyListing(larecomp::master_admin::Snap& out) {
 void HandleMasterHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res,
                       larecomp::identity::Registry& registry, const std::string& master_pub,
                       int64_t started) {
+  larecomp::master_admin::C().http_requests.fetch_add(1, std::memory_order_relaxed);
   std::string path = req.path;
   if (const size_t q = path.find('?'); q != std::string::npos) path.resize(q);
   std::string body;
