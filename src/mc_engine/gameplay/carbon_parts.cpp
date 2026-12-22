@@ -127,14 +127,8 @@ constexpr uint8_t kGrpSpoiler = 0x40; // spoiler, spoiler_b, spoiler_wide
 constexpr uint8_t kGrpExtras = 0x80;  // grill, intercooler, exhaust, bike shells
 
 // slot -> group bit. 0 means the slot never receives carbon: lights, glass,
-// interior, wheels-related and occluders keep their own shaders, and a part
-// whose shader has no "carbonfiberhood" technique draws with zero passes
-// (i.e. vanishes) if the group is forced on it.
-//
-// The roof slots (0, 1, 22) are a measured half-case: on a convertible the
-// top has no carbon technique and vanishes instead of turning carbon. That is
-// kept as an opt-in — most cars carry a fixed roof rather than a top, and a
-// deliberately roofless build is a look some players want. Off by default.
+// interior, wheels-related and occluders keep their own shaders. On a mixed
+// part, materials without carbon passes keep their own technique too.
 //
 // The two trunk slots only hold a swapped or wide trunk. The lid a car ships
 // with is part of the body model and is handled separately.
@@ -439,7 +433,7 @@ bool Hook_CarbonToggle(PPCRegister& r11) {
 //
 // So with trunk carbon on the flag is raised, and the second call runs with
 // the carbon group forced. The lid's geometry can carry shaders without that
-// technique (lamps, badges), which would draw nothing: while this pass runs,
+// technique (lamps, badges), which would draw nothing: as on other parts,
 // those keep their own technique.
 namespace {
 
@@ -450,11 +444,15 @@ thread_local bool g_trunk_pass = false;
 
 // True when the forced carbon group has no technique on this shader.
 bool LacksCarbon(const uint8_t* base, uint32_t shader, uint32_t bucket) {
-    if (!g_trunk_pass) return false;
     const uint32_t group = ReadGuestBE32(base, kForcedTechniqueGroup);
     if (group == 0xFFFFFFFFu || group != ReadGuestBE32(base, kCarbonGroupId)) return false;
     const uint32_t map = ReadGuestBE32(base, shader + kShaderTechniqueMap);
-    return base[map + 2 * group + bucket] == 0;
+    const uint32_t technique = base[map + 2 * group + bucket];
+    if (!technique) return true;
+    // Same pass count as sub_82187D08. A mapped technique can be empty too.
+    const uint32_t effect = ReadGuestBE32(base, shader + 20);
+    const uint32_t passes = ReadGuestBE32(base, effect) + 16 * technique - 4;
+    return !base[passes] && !base[passes + 1];
 }
 
 }  // namespace
@@ -527,7 +525,7 @@ constexpr MenuRow kMenuRows[] = {
     {kGrpHood,    "RxCarbonHood",    "HOOD"},
     {kGrpTrunk,   "RxCarbonTrunk",   "TRUNK"},
     {kGrpDoors,   "RxCarbonDoors",   "DOORS"},
-    {kGrpRoof,    "RxCarbonRoof",    "ROOF (DROPS SOFT TOP)"},
+    {kGrpRoof,    "RxCarbonRoof",    "SOFT TOP"},
     {kGrpBumpers, "RxCarbonBumpers", "BUMPERS"},
     {kGrpBody,    "RxCarbonBody",    "FENDERS & SKIRTS"},
     {kGrpSpoiler, "RxCarbonSpoiler", "SPOILER"},
