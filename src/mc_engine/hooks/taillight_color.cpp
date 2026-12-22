@@ -439,6 +439,7 @@ extern "C" REX_FUNC(rex_sub_826A33E0) {
 extern "C" REX_FUNC(rex_sub_82699A58) {
     const uint32_t state = ctx.r4.u32;
     const uint32_t id = ctx.r5.u32;
+    if (CarbonMenuCommand(base, id, id >= 100 ? GarageCarConfig(base) : 0)) return;
     for (const Row& row : kRows) {
         if (id != row.color_id && id != row.factory_id && id != row.cancel_id) continue;
         const uint32_t config = GarageCarConfig(base);
