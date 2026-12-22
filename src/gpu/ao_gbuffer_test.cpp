@@ -879,11 +879,24 @@ void RuleChecks() {
   Check(ag::ApplyReads(false, true) == ag::Which::kNone, "... none where the trace is half size and nothing has a full size image: the depth's normal as before");
   Check(ag::WantNormals(false, true) && ag::WantNormals(true, false) && !ag::WantNormals(false, false),
         "contact shadows request shading normals independently of AO and the diagnostic");
-  Check(ag::DirectApply(true, true, ag::ApplyReads(false, true)) &&
-            !ag::DirectApply(true, true, ag::ApplyReads(true, true)) &&
-            !ag::DirectApply(true, true, ag::ApplyReads(false, false)) &&
-            !ag::DirectApply(true, false, ag::Which::kNone) && !ag::DirectApply(false, true, ag::Which::kNone),
-        "only a half-size contact trace with a valid plane needs a direct full-resolution read");
+  Check(ag::DirectApply(true, true, false, ag::ApplyReads(false, true)) &&
+            !ag::DirectApply(true, true, false, ag::ApplyReads(true, true)) &&
+            !ag::DirectApply(true, true, false, ag::ApplyReads(false, false)) &&
+            !ag::DirectApply(true, false, false, ag::Which::kNone) && !ag::DirectApply(false, true, false, ag::Which::kNone) &&
+            !ag::DirectApply(true, true, true, ag::Which::kNone),
+        "only a half-size contact trace with a valid plane in the play view needs a direct full-resolution read");
+  // Who reads which normal: every {play, pause} x {setting} x {contact} x {occlusion (and with it the bounce light)}.
+  for (int bits = 0; bits < 16; ++bits) {
+    const bool pause = (bits & 8) != 0, setting = (bits & 4) != 0, contact = (bits & 2) != 0, occlusion = (bits & 1) != 0;
+    const bool normals = ag::OcclusionNormals(setting, pause);
+    const bool image = (contact || occlusion) && ag::WantNormals(normals, contact);  // PlanNormals runs only where something is applied
+    const bool occlusion_reads = image && occlusion && normals;
+    const bool contact_reads = image && contact;
+    const bool apply_reads = image;
+    const std::string name = std::string(pause ? "pause" : "play") + ", setting " + (setting ? "on" : "off") + ", contact " + (contact ? "on" : "off") + ", occlusion " + (occlusion ? "on" : "off");
+    Check(occlusion_reads == (occlusion && (setting || pause)) && contact_reads == contact && apply_reads == (contact || (occlusion && (setting || pause))),
+          (name + ": the occlusion and bounce light, the contact shadows and the apply each read the right normal").c_str());
+  }
 
   // the slots
   Check(ag::PackHigh(0x1234u, 0x2AAAu) == (0x2AAAu << 16 | 0x1234u) && ag::HighSlot(ag::PackHigh(7u, 32767u)) == 32767u && ag::LowHalf(ag::PackHigh(7u, 32767u)) == 7u, "a slot in the high half of a word round trips");
@@ -953,8 +966,18 @@ void SourceChecks(const std::string& gpu) {
   Check(Has(denoise, "g_push.slots2.w") && Has(atrous, "g_push.slots2.w"), "the denoise and the a-trous read the normal slot from slots2.w");
   Check(Has(temporal, "g_push.slots.y >> 16") && Has(temporal, "g_push.slots.y & 0xFFu"), "the accumulation reads it from the high half of slots.y, the host sample from its low byte");
   Check(Has(contact, "g_push.slots.y >> 16"), "the contact march reads it from the high half of slots.y");
-  Check(Has(apply, "g_push.slots.w >> 16") && Has(apply, "g_push.slots.w & 0xFFFFu"), "the apply reads it from the high half of slots.w, the depth's slot from the low half");
-  Check(Count(apply, "g_push.slots.w") == Count(apply, "g_push.slots.w >> 16") + Count(apply, "g_push.slots.w & 0xFFFFu"), "the apply never reads the whole of slots.w any more");
+  // The wiring of that rule: the contact's image must not reach the occlusion's or the bounce light's passes.
+  Check(Has(cpp, "const bool occlusion_normals = ao_gbuffer::OcclusionNormals(larecomp::settings::mcla_gpu_ao_gbuffer_normals.Get(), facts.pause_fx);") &&
+            Has(cpp, "out->occlusion = occlusion_normals;") && Has(cpp, "normals_.ao_slot = normals_.occlusion ? NormalImage().slot : 0u;"),
+        "the occlusion's and bounce light's image slot is empty unless their normals are asked for");
+  Check(Has(cpp, "rtao_in.normal_slot = normals_.occlusion ? normals_.ao_slot : kNoSlot;") && Has(cpp, "adopted.normal = normals_.occlusion;") &&
+            Has(cpp, "if (!normals_.occlusion) {\n    if (gi_normal_.texture) {"),
+        "the ray traced occlusion, the published product and the quarter bounce light follow the same rule");
+  Check(Has(cpp, "if (normals_.on && !normals_.occlusion) push.slots[3] |= ao_gbuffer::kApplyBounceDepthNormalFlag;") &&
+            Has(apply, "QuarterGiAt(pixel, tc, pc, bounce_normal,") && Has(apply, "saturate(dot(bounce_normal, pc"),
+        "the bounce light in the apply takes the depth's normal where only the contact shadows take the plane's");
+  Check(Has(apply, "g_push.slots.w >> 16") && Has(apply, "g_push.slots.w & 0x7FFFu") && Has(apply, "g_push.slots.w & 0x8000u"), "the apply reads it from the high half of slots.w, the depth's slot and the bounce flag from the low half");
+  Check(Count(apply, "g_push.slots.w") == Count(apply, "g_push.slots.w >> 16") + Count(apply, "g_push.slots.w & 0x7FFFu") + Count(apply, "g_push.slots.w & 0x8000u"), "the apply never reads the whole of slots.w any more");
   // the facing of the bounce light
   Check(Has(main_ps, "AoGbFacingFromNormal("), "the bounce light's facing test reads the sample's normal");
   // The depth pass uses the chosen sample's vehicle ID and packs its index when slots2.w is set.

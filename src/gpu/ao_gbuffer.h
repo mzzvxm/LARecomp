@@ -32,6 +32,8 @@
 namespace mcla::gpu::ao_gbuffer {
 
 inline constexpr uint32_t kApplyMaterialFlag = 1u << 15;
+// Set in the apply's slots.w above the depth image's slot: the bounce light there takes the depth's normal while the rest of the pass takes the plane's.
+inline constexpr uint32_t kApplyBounceDepthNormalFlag = 1u << 15;
 
 namespace gb = mcla::gpu::gbuffer;
 
@@ -345,9 +347,14 @@ inline float FacingFromTangent(gb::Vec3 sp, gb::Vec3 sp2, gb::Vec3 axis, gb::Vec
 // when a frame uses the plane, and what the frame asks the G-buffer for
 // ---------------------------------------------------------------------------
 
-// The setting mcla_gpu_ao_gbuffer_normals (debug, live, on by default) with the effects that are on: the planes the occlusion asks the G-buffer for. RT1 only (the normal): the
+// Who takes the plane's normal. The occlusion (screen, cheap and ray traced, with its filters and history) and the bounce light take it only while
+// mcla_gpu_ao_gbuffer_normals (debug, live, off by default) is on, or in the pause menu, photo mode and garage; in the play view they take the depth's.
+// The contact shadows and the final apply take it whenever the contact shadows are on: their light on a face is faceted with the depth's normal.
+constexpr bool OcclusionNormals(bool setting, bool pause_fx) { return setting || pause_fx; }
+
+// The planes the occlusion asks the G-buffer for, for a consumer that takes the normal while its effects are on: RT1 only (the normal): the
 // albedo the bounce light will want is the next step, and asking for it before a stage writes it only makes the sidecar bigger. The G-buffer makes the sidecar only while a consumer
-// asks (GBuffer::Want), so with the setting off, or none of the three effects on, no image exists and no draw of the game changes.
+// asks (GBuffer::Want), so with the setting and the contact shadows off no image exists and no draw of the game changes.
 constexpr uint32_t PlanesWanted(bool setting, bool occlusion_or_contact_on) {
   return (setting && occlusion_or_contact_on) ? gb::PlaneBit(gb::kPlaneNormal) : 0u;
 }
@@ -446,8 +453,9 @@ constexpr Images ImagesFor(bool used, uint32_t ao_width, uint32_t ao_height, uin
 // size: the apply can then read the original plane directly (a half size image sampled for a full size pixel would take the other side of a depth edge).
 enum class Which : uint8_t { kNone, kAo, kFull };
 constexpr bool WantNormals(bool requested, bool contact) { return requested || contact; }
-constexpr bool DirectApply(bool contact, bool plane_ready, Which image) {
-  return contact && plane_ready && image == Which::kNone;
+// (The pause menu, photo mode and garage keep the depth's normal where no image has the picture's size.)
+constexpr bool DirectApply(bool contact, bool plane_ready, bool pause_fx, Which image) {
+  return contact && plane_ready && !pause_fx && image == Which::kNone;
 }
 constexpr Which ContactReads(bool split_contact) { return split_contact ? Which::kFull : Which::kAo; }
 constexpr Which ApplyReads(bool split_contact, bool traced_at_half) { return split_contact ? Which::kFull : (traced_at_half ? Which::kNone : Which::kAo); }
