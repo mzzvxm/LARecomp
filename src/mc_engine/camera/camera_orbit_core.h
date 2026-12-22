@@ -355,6 +355,14 @@ inline bool GaragePivotLocalValid(const V3& local) {
 // The player's own placement of the gameplay cameras (CHASE CAMERA and COCKPIT CAMERA in the pause menu). Same frame as above: the car's,
 // Y up, metres. All neutral values leave both points bit for bit as the game made them.
 // ---------------------------------------------------------------------------------------------------------------------------------------
+// The field of view scale for the camera that is about to be drawn. The game numbers its cameras: 0 the bumper view, 1 the cockpit,
+// 2 to 4 the chase views, 5 cutscenes, 6 menus and photo mode. Only the cockpit and chase views take the player's settings.
+inline double FovScaleForCamera(int camera, double cockpit, double chase) {
+  if (camera == 1) return cockpit;
+  if (camera >= 2 && camera <= 4) return chase;
+  return 1.0;
+}
+
 struct ChaseAdjust {
   float distance = 1.0f;  // multiplies the flat arm from the car's middle to the camera
   float height = 0.0f;    // raises the camera

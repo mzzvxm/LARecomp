@@ -214,9 +214,9 @@ class CameraSettings final : public rex::SettingOwner {
 
   REX_SETTING(f64, debug_cam_speed, 40.0, "Free-fly camera move speed (world units/second).", rex::Range{1.0, 500.0}, rex::kDebugOnly);
 
-  REX_SETTING(f64, fov_1p_scale, 1.0, "FOV scale — 1st person / cockpit (0.5 = narrower, 2.0 = wider)", rex::Range{0.5, 5.0});
+  REX_SETTING(f64, fov_1p_scale, 1.0, "FOV scale — cockpit view (0.5 = narrower, 2.0 = wider)", rex::Range{0.5, 5.0});
 
-  REX_SETTING(f64, fov_3p_scale, 1.0, "FOV scale — 3rd person / chase cam (0.5 = narrower, 2.0 = wider)", rex::Range{0.5, 5.0});
+  REX_SETTING(f64, fov_3p_scale, 1.0, "FOV scale — chase views (0.5 = narrower, 2.0 = wider)", rex::Range{0.5, 5.0});
 
   REX_SETTING(f64, cam_chase_distance, 1.0, "Chase camera distance from the car, as a multiple of the game's.", rex::Range{0.5, 2.0});
 
