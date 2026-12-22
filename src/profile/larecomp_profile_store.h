@@ -65,6 +65,10 @@ struct ConfigEdit {
   // value that is back at its default: no line is needed, but a stale one must
   // not keep the old value.
   bool update_only = false;
+  // Older spellings of the same setting. When the file holds one of them, the
+  // key is added even with update_only: without its own line the older one
+  // would decide the value again on the next start.
+  std::vector<std::string> old_keys = {};
 };
 
 // Rewrites just these keys in place and leaves every other byte of the file
