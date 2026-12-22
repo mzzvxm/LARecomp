@@ -639,7 +639,7 @@ bool CarRtScene::OnResolve(const ResolveRecord& record, const ResolveCache::Summ
   bool predicted_flip_z = false;
   if (!player_drawn) {
     temporal::Mat4 predicted_view;
-    if (!car_frame_->independent_cars() || !car_frame_->has_selection_eye() || !service_ || !service_->MainCameraWanted() ||
+    if (!car_frame_->CameraSelectionReady(IndependentCarsEnabled()) || !service_ || !service_->MainCameraWanted() ||
         !service_->PredictedView(&predicted_view, &predicted_flip_z)) {
       return OnResolveCityOnly(list, slot);
     }

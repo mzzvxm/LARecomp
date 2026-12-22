@@ -285,10 +285,12 @@ class CarFrame {
   // The other cars are collected in this frame (and under which limits).
   bool others_on() const { return others_on_; }
   const car_rt_instances::Limits& other_limits() const { return other_limits_; }
-  bool independent_cars() const { return independent_cars_; }
+  bool CameraSelectionReady(bool enabled) const {
+    return car_rt_instances::CameraSelectionReady(independent_cars_ && have_selection_eye_, other_limits_,
+                                                  have_player_selection_eye_, enabled);
+  }
   // Use the predicted camera for the shared scene. Readers of the player's camera check frame.valid.
   void SetOtherCarView(const temporal::Mat4& view);
-  bool has_selection_eye() const { return have_selection_eye_; }
   // The Scene opened a frame's first list.
   void BeginFrame();
   // A prepared main-view draw (temporal_identities.h MatchMainView).
