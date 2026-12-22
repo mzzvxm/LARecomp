@@ -828,6 +828,34 @@ int main(int argc, char** argv) {
         return 2;
       }
       rmr_limits.ratings_per_address_day = static_cast<uint32_t>(n);
+    } else if (const char* v = flag_value("--new-rides-per-owner-per-day")) {
+      uint64_t n = 0;
+      if (!ParseU64(v, &n) || n > 1000000) {
+        std::fprintf(stderr, "invalid --new-rides-per-owner-per-day\n");
+        return 2;
+      }
+      rmr_limits.new_rides_per_owner_day = static_cast<uint32_t>(n);
+    } else if (const char* v = flag_value("--writes-per-owner-per-day")) {
+      uint64_t n = 0;
+      if (!ParseU64(v, &n) || n > 1000000) {
+        std::fprintf(stderr, "invalid --writes-per-owner-per-day\n");
+        return 2;
+      }
+      rmr_limits.writes_per_owner_day = static_cast<uint32_t>(n);
+    } else if (const char* v = flag_value("--ratings-per-owner-per-day")) {
+      uint64_t n = 0;
+      if (!ParseU64(v, &n) || n > 1000000) {
+        std::fprintf(stderr, "invalid --ratings-per-owner-per-day\n");
+        return 2;
+      }
+      rmr_limits.ratings_per_owner_day = static_cast<uint32_t>(n);
+    } else if (const char* v = flag_value("--new-lb-rows-per-owner-per-day")) {
+      uint64_t n = 0;
+      if (!ParseU64(v, &n) || n > 1000000) {
+        std::fprintf(stderr, "invalid --new-lb-rows-per-owner-per-day\n");
+        return 2;
+      }
+      lb_limits.new_rows_per_owner_day = static_cast<uint32_t>(n);
     } else if (const char* v = flag_value("--quota-alert-percent")) {
       uint64_t n = 0;
       if (!ParseU64(v, &n) || n < 1 || n > 100) {
@@ -907,10 +935,12 @@ int main(int argc, char** argv) {
     } else if (arg == "--help" || arg == "-h") {
       std::printf("usage: %s [--port %u] [--bind <ip>] [--data-dir <dir>] [--http-per-ip 4] [--http-body-budget 67108864]\n"
                   "  [--max-rides 10000] [--max-ride-bytes 2147483648]\n"
-                  "  [--new-rides-per-address-per-day 20] [--writes-per-address-per-day 50]\n"
-                  "  [--ratings-per-address-per-day 500]\n"
+                  "  [--new-rides-per-address-per-day 1000] [--writes-per-address-per-day 2500]\n"
+                  "  [--ratings-per-address-per-day 25000]\n"
+                  "  [--new-rides-per-owner-per-day 20] [--writes-per-owner-per-day 50]\n"
+                  "  [--ratings-per-owner-per-day 500] [--new-lb-rows-per-owner-per-day 500]\n"
                   "  [--quota-alert-percent 85] [--max-lb-views 1024] [--max-lb-rows 200000] [--max-lb-bytes 67108864]\n"
-                  "  [--new-lb-rows-per-address-per-day 500] [--admin-key-file <path>]\n"
+                  "  [--new-lb-rows-per-address-per-day 25000] [--admin-key-file <path>]\n"
                   "  [--admin-audit-log <path>]\n"
                   "  [--bans-file <path>]\n"
                   "  [--rate-<read|write|upload|download|rate|leaderboard_write|control>-per-sec <n>]\n"
