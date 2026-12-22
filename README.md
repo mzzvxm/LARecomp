@@ -213,6 +213,16 @@ Fixes made directly in LARecomp:
 - **Adaptive texture cache limits & D3D12 primary buffer submission.** Replaced hardcoded texture cache overrides with a universally safe 2560 MB soft / 4096 MB hard baseline that prevents VRAM exhaustion on 6 GB and 8 GB GPUs while respecting user TOML overrides on high-VRAM cards (12 GB–24 GB). Enabled `d3d12_submit_on_primary_buffer_end` to allow asynchronous overlap of GPU rendering with CPU command recording; it was later measured about 7% slower on a GTX 1650 and is now off by default.
 - **Guest profiler 144 FPS / GPU Commands call-stack sampling.** Added `profile_gpu_commands.ps1` helper for targeting `GPU Commands` with `RtlVirtualUnwind` stack sampling at 144 FPS / 7.0ms threshold.
 
+**[RenanQueiroz](https://github.com/RenanQueiroz)**, LARecomp developer since October 2026:
+
+- Most of LARecomp's own renderer, which replaces the emulated Xbox 360 GPU with Direct3D 12, Vulkan and Metal, and the builder that makes its shaders from your game files.
+- The graphics features on top of it, among them HDR, ambient occlusion, reflections, volumetric light, ray tracing, upscaling and frame generation, and pictures for ultrawide and taller screens.
+- The native Linux and Mac versions.
+- Keyboard and mouse support, controller switching and prompts, and DualSense triggers.
+- Much of online play and its servers, on the foundation mzzvxm laid, and play between Windows, Linux and Mac.
+- The settings groundwork behind the menus, crash reports on Linux and Mac, and the scene and camera tools the renderer is tested with.
+- The LARecomp launcher.
+
 **[Foxxyyy](https://github.com/Foxxyyy)**, for reverse-engineering work on **[CodeX.Games.MCLA](https://github.com/Foxxyyy/CodeX.Games.MCLA)**: the RAGE `RSC5` resource format, type layouts and string databases behind the typed structures used here, and the texture tiling and size maths the mod loader ports from its code (`RPF3/Rpf3Crypto.cs`).
 
 **[ReXGlue Team](https://github.com/rexglue/rexglue-sdk)**, for the Xbox 360 static recompilation toolkit and runtime.
