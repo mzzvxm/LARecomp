@@ -25,6 +25,9 @@ void FriendsWindowOpen();
 // Opens it on the card of the player the game knows by `xuid` (GAMER CARD). Any thread.
 void FriendsCardOpen(uint64_t xuid);
 
+// The player's own card, drawn into the window that is being built (the profile tab).
+void FriendsDrawOwnCard();
+
 // True while the window is open.
 bool FriendsCapturesInput();
 

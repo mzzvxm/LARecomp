@@ -895,9 +895,9 @@ void LarecompApp::StartOverlays() {
   overlays.push_back(mcla::ui::SettingsOverlayConfig());                                               // F4: settings
   overlays.push_back(mcla::ui::AchievementsOverlayConfig());                                           // F7: achievement list
   overlays.push_back(mcla::ui::DirectorOverlayConfig());                                               // Ctrl+F12: the Director panel (the setting mcla_director_panel)
-  overlays.push_back({"mod_browser", {rex::VirtualKey::kF5}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&larecomp::ModBrowserKeyPressed>)});
-  overlays.push_back({"server_browser", {rex::VirtualKey::kF6, rex::KeyModifiers::kCtrl}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&larecomp::ServerBrowserKeyPressed>)});
-  overlays.push_back({"identity", {rex::VirtualKey::kF8}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&larecomp::IdentityKeyPressed>)});
+  overlays.push_back({"mod_browser", {rex::VirtualKey::kNone}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&larecomp::ModBrowserKeyPressed>)});
+  overlays.push_back({"server_browser", {rex::VirtualKey::kNone}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&larecomp::ServerBrowserKeyPressed>)});
+  overlays.push_back({"identity", {rex::VirtualKey::kNone}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&larecomp::IdentityKeyPressed>)});
   // The chat of an online session. A development build has the SDK's console on the grave key, so chat takes Ctrl there.
 #if defined(LARECOMP_DEV_TOOLS)
   const rex::KeyChord chat_key{rex::VirtualKey::kOem3, rex::KeyModifiers::kCtrl};
