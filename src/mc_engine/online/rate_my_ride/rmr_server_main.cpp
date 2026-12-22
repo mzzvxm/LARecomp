@@ -562,6 +562,24 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
     const std::string text = "forbidden\n";
     resp.body.assign(text.begin(), text.end());
   };
+  // A GET reads the summary line: it takes the same per-address and per-network
+  // buckets a control request does, so a client cannot poll it in a loop.
+  auto get_rate_refused = [&] {
+    if (!has_ip) return false;
+    const ab::ConsumeResult rate =
+        abuse.limiter.Consume({{ab::BucketScope::kAddress, ab::Ipv4AddressKey(peer_ip)},
+                               {ab::BucketScope::kNetwork, ab::Ipv4Net24Key(peer_ip)}},
+                              ab::BucketClass::kControl);
+    if (rate.allowed) return false;
+    abuse.counters.Add("rate_refused");
+    abuse.counters.Add("rate_refused_get");
+    refusal_log("rate", ab::BucketClass::kControl);
+    resp.status = 429;
+    resp.content_type = "text/plain; charset=utf-8";
+    const std::string text = "too many requests\n";
+    resp.body.assign(text.begin(), text.end());
+    return true;
+  };
   if (path == lb::kHttpPath) {
     if (req.method == "GET") {
       if (banned_address()) {
@@ -569,6 +587,7 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
         plain_forbidden();
         return;
       }
+      if (get_rate_refused()) return;
       const std::string text = "Leaderboards: " + boards.Summary() + "\n";
       resp.content_type = "text/plain; charset=utf-8";
       resp.body.assign(text.begin(), text.end());
@@ -649,6 +668,7 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
       plain_forbidden();
       return;
     }
+    if (get_rate_refused()) return;
     const std::string text = "Rate My Ride server: " + store.Summary() + "\n";
     resp.content_type = "text/plain; charset=utf-8";
     resp.body.assign(text.begin(), text.end());
