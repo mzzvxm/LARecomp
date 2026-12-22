@@ -131,6 +131,7 @@
 // that 1.0 reads below the tone map's white.
 
 #include "ao_common.hlsli"
+#include "ao_gbuffer_normal.hlsli"
 #include "car_body_shadow_common.hlsli"
 #include "ao_rate_rules.hlsli"
 #include "ssgi_quarter.hlsli"
@@ -471,7 +472,9 @@ float4 main(float4 position : SV_Position) : SV_Target {
   // The normal: the normal image's where the frame has one at this size (ao_normal_ps.hlsl: the G-buffer's where a pixel has it, else the depth's), else from the full
   // resolution depth, as the main pass has it. The four neighbours' depths below are the folded contact filter's too (they are read for it where the normal comes from the image).
   const float3 pc = AoViewPos(float2(pixel) + 0.5f, size, tc);
-  const uint normal_slot = ApplyNormalSlot();
+  const uint normal_code = ApplyNormalSlot();
+  const bool direct_normal = (normal_code & 0x8000u) != 0u;
+  const uint normal_slot = direct_normal ? 0u : normal_code;
   float3 normal;
   float tl = 0.0f;
   float tr = 0.0f;
@@ -493,6 +496,20 @@ float4 main(float4 position : SV_Position) : SV_Target {
     normal = cross(v, h);
     const float normal_len = length(normal);
     normal = normal_len > 1e-20f ? normal / normal_len : float3(0.0f, 0.0f, -1.0f);
+    if (direct_normal) {
+      const uint lookup = normal_code & 0x7fffu;
+      const float3 x = g_textures[BindlessTexture2DIndex(lookup)].Load(int3(0, 0, 0)).xyz;
+      const float3 z = g_textures[BindlessTexture2DIndex(lookup)].Load(int3(1, 0, 0)).xyz;
+      const float4 info = g_textures[BindlessTexture2DIndex(lookup)].Load(int3(2, 0, 0));
+      const float3 y = cross(x, z) * info.w;
+#if AO_DEPTH_MS
+      const float2 rt1 = g_textures_ms[BindlessTextureMSIndex(uint(info.y))].Load(pixel, g_push.slots.y & 0xFFu).xy;
+#else
+      const float2 rt1 = g_textures[BindlessTexture2DIndex(uint(info.y))].Load(int3(pixel, 0)).xy;
+#endif
+      normal = AoGbChooseNormal(false, AoGbOnBorder(pixel.x, pixel.y, last.x + 1, last.y + 1), rt1, pc,
+                                float3(x.x, y.x, z.x), float3(x.y, y.y, z.y), float3(x.z, y.z, z.z), normal, info.z);
+    }
   }
 
   // The share of the light that is ambient.
