@@ -8,6 +8,11 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <fstream>
+#include <map>
+#include <mutex>
+#include <thread>
+#include <vector>
 #include <memory>
 #include <string>
 
@@ -20,6 +25,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <commdlg.h>
 #endif
 
 #include "../../modloader/modsbrowser/mod_browser_ui.h"
@@ -79,6 +85,66 @@ std::string Ago(int64_t when) {
     if (s < 24 * 3600) return std::to_string(s / 3600) + " h ago";
     return std::to_string(s / (24 * 3600)) + " days ago";
 }
+
+// Picture files are chosen with the system's dialog, which blocks its thread.
+std::mutex g_pick_mutex;
+std::string g_pick_message;
+
+void UsePicture(const std::vector<uint8_t>& file) {
+    int w = 0, h = 0;
+    const std::vector<uint8_t> rgba = mc::modloader::DecodeImageRGBA(file.data(), file.size(), w, h);
+    if (rgba.empty()) {
+        std::lock_guard lock(g_pick_mutex);
+        g_pick_message = "That file is not a picture.";
+        return;
+    }
+    // The middle square, each pixel the average of what it covers.
+    const int side = std::min(w, h), left = (w - side) / 2, top = (h - side) / 2;
+    const int out = int(fr::kPictureSide);
+    std::vector<uint8_t> pixels(fr::kPictureBytes);
+    for (int y = 0; y < out; ++y)
+        for (int x = 0; x < out; ++x) {
+            const int x0 = left + x * side / out, x1 = std::max(x0 + 1, left + (x + 1) * side / out);
+            const int y0 = top + y * side / out, y1 = std::max(y0 + 1, top + (y + 1) * side / out);
+            uint32_t sum[3] = {}, n = 0;
+            for (int sy = y0; sy < y1; ++sy)
+                for (int sx = x0; sx < x1; ++sx, ++n)
+                    for (int c = 0; c < 3; ++c) sum[c] += rgba[(size_t(sy) * w + sx) * 4 + c];
+            const uint16_t v = uint16_t((sum[0] / n >> 3) << 11 | (sum[1] / n >> 2) << 5 | (sum[2] / n >> 3));
+            pixels[(y * out + x) * 2] = uint8_t(v);
+            pixels[(y * out + x) * 2 + 1] = uint8_t(v >> 8);
+        }
+    fr::SetPicture(std::move(pixels));
+    std::lock_guard lock(g_pick_mutex);
+    g_pick_message = "Picture saved.";
+}
+
+#ifdef _WIN32
+std::atomic<bool> g_picking{false};
+void ChoosePicture() {
+    if (g_picking.exchange(true)) return;
+    std::thread([] {
+        wchar_t path[1024] = {};
+        OPENFILENAMEW dialog{};
+        dialog.lStructSize = sizeof(dialog);
+        dialog.lpstrFilter = L"Pictures\0*.png;*.jpg;*.jpeg;*.bmp\0";
+        dialog.lpstrFile = path;
+        dialog.nMaxFile = 1024;
+        dialog.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
+        if (GetOpenFileNameW(&dialog)) {
+            std::ifstream in(path, std::ios::binary | std::ios::ate);
+            const std::streamoff size = in.tellg();
+            if (size > 0 && size <= 16 * 1024 * 1024) {
+                std::vector<uint8_t> file(static_cast<size_t>(size));
+                in.seekg(0);
+                in.read(reinterpret_cast<char*>(file.data()), size);
+                UsePicture(file);
+            }
+        }
+        g_picking.store(false);
+    }).detach();
+}
+#endif
 
 class FriendsDialog;
 FriendsDialog* g_dialog = nullptr;
@@ -211,19 +277,47 @@ private:
         return Who::kUnknown;
     }
 
-    // The name's first letter where a picture would be.
-    static void CardHead(const std::string& nick, const std::string& under) {
-        const float side = 72.0f;
+    // The picture, or the name's first letter where it would be.
+    void Avatar(const fr::Picture* picture, const std::string& nick, float side) {
         const ImVec2 low = ImGui::GetCursorScreenPos();
+        const ImVec2 high(low.x + side, low.y + side);
         ImGui::Dummy(ImVec2(side, side));
         ImDrawList* draw = ImGui::GetWindowDrawList();
-        draw->AddRectFilled(low, ImVec2(low.x + side, low.y + side), ImGui::GetColorU32(ImGuiCol_FrameBg), 8.0f);
+        if (picture) {
+            auto& tex = textures_[picture->hash];
+            if (!tex) {
+                std::vector<uint8_t> rgba(fr::kPictureSide * fr::kPictureSide * 4);
+                for (size_t i = 0; i < fr::kPictureSide * fr::kPictureSide; ++i) {
+                    const unsigned v = picture->rgb565[i * 2] | picture->rgb565[i * 2 + 1] << 8;
+                    rgba[i * 4] = uint8_t((v >> 11) * 255 / 31);
+                    rgba[i * 4 + 1] = uint8_t((v >> 5 & 63) * 255 / 63);
+                    rgba[i * 4 + 2] = uint8_t((v & 31) * 255 / 31);
+                    rgba[i * 4 + 3] = 255;
+                }
+                tex = mcla::ui::IconTexture::Create(int(fr::kPictureSide), int(fr::kPictureSide), rgba.data());
+            }
+            if (tex) {
+                draw->AddImage(tex->Ref(), low, high);
+                return;
+            }
+        }
+        draw->AddRectFilled(low, high, ImGui::GetColorU32(ImGuiCol_FrameBg), 6.0f);
         const char first[2] = {nick.empty() ? '?' : nick[0], 0};
-        ImGui::PushFont(nullptr, kTextSize * 2.0f);
+        ImGui::PushFont(nullptr, side * 0.5f);
         const ImVec2 glyph = ImGui::CalcTextSize(first);
         draw->AddText(ImVec2(low.x + (side - glyph.x) * 0.5f, low.y + (side - glyph.y) * 0.5f),
                       ImGui::GetColorU32(ImGuiCol_Text), first);
         ImGui::PopFont();
+    }
+
+    const fr::Picture* PictureOf(const fr::Id& id) const {
+        fr::WantPicture(id);
+        const auto it = view_.pictures.find(id);
+        return it == view_.pictures.end() ? nullptr : it->second.get();
+    }
+
+    void CardHead(const std::string& nick, const std::string& under, const fr::Picture* picture = nullptr) {
+        Avatar(picture, nick, 72.0f);
         ImGui::SameLine();
         ImGui::BeginGroup();
         ImGui::PushFont(nullptr, kTextSize * 1.3f);
@@ -244,7 +338,18 @@ private:
     }
 
     void DrawOwnCard() {
-        CardHead(view_.self.nick, "You");
+        CardHead(view_.self.nick, "You", view_.own_picture.get());
+#ifdef _WIN32
+        if (ImGui::Button("Choose picture...")) ChoosePicture();
+        if (view_.own_picture) {
+            ImGui::SameLine();
+            if (ImGui::Button("Remove picture")) fr::SetPicture({});
+        }
+        {
+            std::lock_guard lock(g_pick_mutex);
+            if (!g_pick_message.empty()) said_ = std::move(g_pick_message), g_pick_message.clear();
+        }
+#endif
         Section("ABOUT YOU");
         ImGui::SetNextItemWidth(-ButtonWidth("Save") - ImGui::GetStyle().ItemSpacing.x);
         const bool enter = ImGui::InputTextWithHint("##about", "friends read this", about_, sizeof(about_),
@@ -280,7 +385,7 @@ private:
         }
         const fr::Person p = *found;
         if (who == Who::kFriend) {
-            CardHead(p.nick, Where(p));
+            CardHead(p.nick, Where(p), PictureOf(p.id));
             const bool here = view_.card_id == p.id && view_.card_known;
             if (here && !view_.card_about.empty()) ImGui::TextWrapped("\"%s\"", view_.card_about.c_str());
             Field("Favorite car", here ? view_.card_car : std::string());
@@ -365,10 +470,14 @@ private:
 
     // Name and one line under it on the left, buttons on the right. Returns the
     // pressed button, or -1.
-    static int Row(const fr::Person& p, const std::string& under, std::initializer_list<RowButton> buttons) {
+    int Row(const fr::Person& p, const std::string& under, std::initializer_list<RowButton> buttons) {
         ImGui::PushID(fr::List::Hex(p.id).c_str());
         const ImGuiStyle& style = ImGui::GetStyle();
         const float top = ImGui::GetCursorPosY();
+        const bool friend_row = std::any_of(view_.friends.begin(), view_.friends.end(),
+                                            [&](const fr::Person& f) { return f.id == p.id; });
+        Avatar(friend_row ? PictureOf(p.id) : nullptr, p.nick, ImGui::GetTextLineHeight() * 2.0f + style.ItemSpacing.y);
+        ImGui::SameLine();
         ImGui::BeginGroup();
         ImGui::Text("%s%s", p.favorite ? "* " : "", p.nick.c_str());
         ImGui::PushStyleColor(ImGuiCol_Text,
@@ -636,6 +745,8 @@ private:
         if (Option("Show what I'm doing", view_.show_presence ? "On" : "Off"))
             fr::Do(std::string("presence ") + (view_.show_presence ? "off" : "on"));
         if (Option("Blocked players", std::to_string(view_.blocked.size()))) Go(Page::kBlocked);
+        if (Option("Friends' pictures", view_.show_pictures ? "Shown" : "Hidden"))
+            fr::SetShowPictures(!view_.show_pictures);
         if (Option("My profile", ">")) hub::Get().wanted = hub::kProfile;
     }
 
@@ -669,6 +780,7 @@ private:
     char code_[40] = {};
     char about_[fr::kAboutSize] = {};
     std::string about_seen_;
+    std::map<uint32_t, std::unique_ptr<mcla::ui::IconTexture>> textures_;
     uint64_t card_xuid_ = 0;
     bool from_game_ = false;  // the card was opened by the game: BACK leaves
 };
