@@ -253,6 +253,51 @@ int main() {
         CHECK(got == Service::kRequestsPerHour);
     }
 
+    // The card: only a mutual friend reads it, and links never travel.
+    {
+        World cards;
+        Player a, b, c;
+        cards.Join(a, "ana", 1, 1, 0);
+        cards.Join(b, "bob", 2, 2, 0);
+        cards.Join(c, "cid", 3, 3, 0);
+        a.list.contacts[b.id] = {Kind::kFriend, "bob"};
+        b.list.contacts[a.id] = {Kind::kFriend, "ana"};
+        c.list.contacts[a.id] = {Kind::kFriend, "ana"};  // one side only
+        cards.Round();
+        const auto set = [&](Player& p, const char* about, uint32_t seq) {
+            ProfileBody body{};
+            body.seq = seq;
+            std::snprintf(body.about, sizeof(body.about), "%s", about);
+            std::snprintf(body.car, sizeof(body.car), "GT-R");
+            return cards.service.SetProfile(p.id, reinterpret_cast<const uint8_t*>(&body), sizeof(body));
+        };
+        const auto get = [&](Player& from, Player& of) {
+            ProfileGetBody body{};
+            std::memcpy(body.id, of.id.data(), kIdSize);
+            ProfileData out{};
+            cards.service.Profile(from.id, reinterpret_cast<const uint8_t*>(&body), sizeof(body), cards.Online(),
+                                  cards.now, out);
+            return out;
+        };
+        CHECK(set(a, "night races", 5));
+        CHECK(!set(a, "older", 4));
+        CHECK(get(b, a).known && std::string(get(b, a).about) == "night races");
+        CHECK(std::string(get(b, a).car) == "GT-R");
+        CHECK(!get(c, a).known && !get(c, a).about[0]);
+        CHECK(set(a, "go to http://x.y", 6));
+        CHECK(get(b, a).known && !get(b, a).about[0]);
+        CHECK(CleanText("a\x01\nb\xC3\xA9\xC3", 140) == "ab\xC3\xA9");
+        CHECK(CleanText("abc\xC3\xA9", 4) == "abc");
+        a.list.about = "night races";
+        a.list.favorite_car = "GT-R";
+        const auto kept = std::filesystem::temp_directory_path() / "larecomp_friends_card.v1";
+        CHECK(a.list.Save(kept));
+        List again;
+        again.Load(kept);
+        CHECK(again.about == "night races" && again.favorite_car == "GT-R");
+        std::filesystem::remove(kept);
+    }
+
     // Garbage is refused.
     const uint8_t junk[64] = {0xFF};
     CHECK(!w.service.Sync(eve.id, junk, sizeof(junk), w.now));
