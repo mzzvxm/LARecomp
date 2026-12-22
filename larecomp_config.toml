@@ -29063,7 +29063,7 @@ registers = ["r3"]
 [[midasm_hook]]
 address = 0x82293904
 name = "NetRace_82293904"
-registers = ["r28"]
+registers = ["r28", "r31"]
 jump_address_on_true = 0x82293930
 
 [[midasm_hook]]
