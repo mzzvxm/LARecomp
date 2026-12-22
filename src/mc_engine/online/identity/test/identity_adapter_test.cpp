@@ -507,6 +507,66 @@ std::string RivalCall(uint16_t port, const std::string& op, const std::string& n
     return std::string(r.body.begin(), r.body.end());
 }
 
+#if __has_include("../identity_core.h")
+void Saves(const fs::path& tmp) {
+    namespace core = idn::core;
+    const fs::path dir = IdentityDir();
+    const std::string id = Hex16(kXuid);
+    const fs::path key = core::KeyPath(dir, id);
+    const fs::path other = dir / (id + ".key.tmp");
+    Spit(other, "another writer");
+    core::KeyRecord first{}, second{};
+    first.seed[0] = 1;
+    second.seed[0] = 2;
+    auto create = [&](const core::KeyRecord& rec) {
+        return core::SaveKey(dir, id, rec, core::SaveMode::kCreate);
+    };
+    Check(create(first), "create the first key");
+    const std::string original = Slurp(key);
+    Check(!create(second) && Slurp(key) == original, "a late first save leaves the first key whole");
+    CheckEq(Slurp(other), "another writer", "a separate temporary file is left alone");
+    fs::remove(key);
+    bool a = false, b = false;
+    std::thread writer([&] { a = create(first); });
+    b = create(second);
+    writer.join();
+    core::KeyRecord winner{};
+    Check(a != b && core::LoadKey(dir, id, winner) == core::Load::kLoaded && winner.SameKeyAs(a ? first : second),
+          "two launches publish one complete key");
+    Check(!core::WriteFileAtomic(dir, "data") && fs::is_directory(dir), "a directory cannot be replaced");
+    Spit(other, "another writer");
+    Check(!core::WriteFileAtomic(other / "file", "data"), "a file cannot hold a temporary file");
+
+    SetProfile("Tester", kXuid);
+    idn::ApplyProfileIdentity();
+    idn::SetPendingRecoveryCode("ABCDE-FGHJK-MNPQR-STVWX");
+    const fs::path backup = tmp / "golden.lrid";
+    Spit(backup, FromHexText(kGoldenBackup));
+    std::string err;
+#ifdef _WIN32
+    const std::string before = Slurp(key);
+    HANDLE hold = CreateFileW(key.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(hold != INVALID_HANDLE_VALUE, "hold the destination open for reading");
+    Check(!idn::ImportBackup(backup, "correct horse battery staple", &err) && err.starts_with("cannot save"),
+          "an import reports a failed replace");
+    Check(!idn::RestartNeeded() && Slurp(key) == before, "a failed import leaves the current key active and whole");
+    if (hold != INVALID_HANDLE_VALUE) CloseHandle(hold);
+    idn::SetRecoveryCodeRemindAfter(1234);
+    Check(Slurp(key) != before, "the current key can still be saved");
+#endif
+    Check(idn::ImportBackup(backup, "correct horse battery staple", &err), "an import succeeds after release");
+    const std::string imported = Slurp(key);
+    idn::AcknowledgeRecoveryCode();
+    Check(Slurp(key) == imported, "acknowledging the old code leaves the import alone");
+    idn::SetPendingRecoveryCode("ABCDE-FGHJK-MNPQR-STVWX");
+    idn::SetRecoveryCodeRemindAfter(5678);
+    idn::SetRmrToken({});
+    Check(Slurp(key) == imported, "later reminders, codes and tokens leave the import alone");
+    for (const auto& entry : fs::directory_iterator(dir))
+        Check(entry.path() == other || entry.path().extension() != ".tmp", "no private temporary file remains");
+}
+#endif
+
 void Temporary(const fs::path& tmp) {
     SetProfile("Tester", kXuid);
     Spit(IdentityDir(), "no room for a key directory");
@@ -646,7 +706,7 @@ void Client(const fs::path& tmp) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::printf("usage: identity_adapter_test fresh|existing|unreadable|legacy|legacyxuid|ops|client|setaside2|importkeeps|locked|busy|temporary\n");
+        std::printf("usage: identity_adapter_test fresh|existing|unreadable|legacy|legacyxuid|ops|client|setaside2|importkeeps|locked|busy|temporary|saves\n");
         return 2;
     }
     const std::string scenario = argv[1];
@@ -658,6 +718,9 @@ int main(int argc, char** argv) {
     else if (scenario == "legacy") Legacy(scratch.path());
     else if (scenario == "legacyxuid") LegacyXuid(scratch.path());
     else if (scenario == "ops") Ops(scratch.path());
+#if __has_include("../identity_core.h")
+    else if (scenario == "saves") Saves(scratch.path());
+#endif
     else if (scenario == "temporary") Temporary(scratch.path());
     else if (scenario == "client") Client(scratch.path());
     else if (scenario == "setaside2") SetAsideTwice(scratch.path());
