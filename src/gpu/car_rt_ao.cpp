@@ -253,7 +253,7 @@ CarRtAo::Result CarRtAo::Record(plume::RenderCommandList* list, const Inputs& in
     return result;
   }
   const CarRtView& view = scene_->View();
-  if (!view.valid || !view.set) {
+  if (!view.scene_valid || !view.set || (!view.valid && !view.box_count)) {
     // The scene had no top level for this frame (the car is not found, the first frame after a request, a mesh not read).
     ++no_scene_;
     if (!no_scene_logged_) {
@@ -267,10 +267,15 @@ CarRtAo::Result CarRtAo::Record(plume::RenderCommandList* list, const Inputs& in
   // The region: the player's car's box in view space, as the top level's instances are placed, and the other cars' boxes (the scene's, from their
   // instances' transformed mesh boxes: car_rt_instances_rules.h), each grown a little.
   const car_frame::Frame& frame = car_frame_->Current();
-  rules::Box box;
+  rules::Box box{};
   const double position[3] = {frame.player_world.m[3][0], frame.player_world.m[3][1], frame.player_world.m[3][2]};
-  if (!frame.valid ||
-      !rules::ViewBoxFor(view.camera_view, view.camera_flip_z, position, frame.bounds_valid, frame.bounds_min, frame.bounds_max, rules::kBoxMargin, &box)) {
+  if (view.valid && frame.valid) {
+    rules::ViewBoxFor(view.camera_view, view.camera_flip_z, position, frame.bounds_valid, frame.bounds_min, frame.bounds_max, rules::kBoxMargin, &box);
+  }
+  const rules::Box* remaining = view.boxes;
+  uint32_t others = remaining ? std::min(view.box_count, rules::kMaxOtherBoxes) : 0u;
+  uint32_t box_row = view.box_row;
+  if (!rules::StartRegion(box, remaining, others, box_row)) {
     ++no_box_;
     if (!no_box_logged_) {
       no_box_logged_ = true;
@@ -286,9 +291,8 @@ CarRtAo::Result CarRtAo::Record(plume::RenderCommandList* list, const Inputs& in
   std::array<rules::Box, rules::kMaxBoxes> region;
   uint32_t boxes = 0;
   region[boxes++] = box;
-  const uint32_t others = view.boxes ? std::min(view.box_count, rules::kMaxOtherBoxes) : 0u;
   for (uint32_t i = 0; i < others; ++i) {
-    region[boxes++] = rules::GrownBox(view.boxes[i], rules::kOtherBoxMargin);
+    region[boxes++] = rules::GrownBox(remaining[i], rules::kOtherBoxMargin);
   }
   const rules::Rect rect = rules::RegionRect(region.data(), boxes, terms.occlusion ? reach : 0.0f, in.to_sun, sun ? rules::kSunReach : 0.0f, in.tan_x,
                                              in.tan_y, in.depth->width, in.depth->height);
@@ -314,7 +318,7 @@ CarRtAo::Result CarRtAo::Record(plume::RenderCommandList* list, const Inputs& in
   push.noise[0] = in.noise_code;
   push.noise[1] = rules::kRayPartsWithOthers;  // the player's body and tyres, and every part of another car
   push.noise[2] = in.sun_frame;
-  push.noise[3] = view.box_row;  // the first row of the other cars' boxes in the car RT table (two rows a box)
+  push.noise[3] = box_row;  // the first row of the remaining boxes in the car RT table (two rows a box)
   push.lens[0] = in.tan_x;
   push.lens[1] = in.tan_y;
   push.lens[2] = reach;
