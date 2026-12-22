@@ -5057,6 +5057,7 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
       }
     }
     car_rt_->SetSunCascades(cascades);
+    car_rt_->SetTriggerView(ao_ ? ao_->TriggerView(temporal::MainDepthSamples(summary.source_key)) : nullptr);
     // The WORLD's sun, from the occlusion's pick of the main view's draws (the headlight rig's, the car shadow map's, the world frame's): the cars' own draws' light direction is not the sun
     // (-5 degrees at noon), so the hour of the reflected cars' shading came out as night by day (car_rt_material_rules.h PickFrameSun).
     double world_to_sun[3];

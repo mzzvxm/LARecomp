@@ -610,6 +610,10 @@ class AmbientOcclusion {
   bool SunDirection(double to_sun[3]) const;
   // The current view inverse for this main depth's guest sample count. Available once a draw supplies it.
   bool TriggerViewInverse(uint32_t samples, float out[16]) const;
+  const temporal::Mat4* TriggerView(uint32_t samples) const {
+    const auto* camera = trigger_cameras_.Find(frame_, samples);
+    return camera ? &camera->view : nullptr;
+  }
   // The contact shadows were gated off in the last frame the AO judged (a low sun or a wet road): a pass made only for them can skip.
   bool ContactGated() const { return contact_state_ == ContactState::kGated; }
   // The contact shadows' strength of the last frame that planned them: the setting times the sun's elevation gate times the wetness
