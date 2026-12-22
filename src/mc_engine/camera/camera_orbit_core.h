@@ -351,6 +351,50 @@ inline bool GaragePivotLocalValid(const V3& local) {
          local.y > 0.2f && local.y < 2.0f && std::fabs(local.x) < 1.5f && std::fabs(local.z) < 1.5f;
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// The player's own placement of the gameplay cameras (CHASE CAMERA and COCKPIT CAMERA in the pause menu). Same frame as above: the car's,
+// Y up, metres. All neutral values leave both points bit for bit as the game made them.
+// ---------------------------------------------------------------------------------------------------------------------------------------
+struct ChaseAdjust {
+  float distance = 1.0f;  // multiplies the flat arm from the car's middle to the camera
+  float height = 0.0f;    // raises the camera
+  float aim = 0.0f;       // raises the point it looks at
+};
+
+inline bool ApplyChaseAdjust(V3& pos, V3& look, const V3& pivot, const ChaseAdjust& a) {
+  if (a.distance == 1.0f && a.height == 0.0f && a.aim == 0.0f) return false;
+  if (!Finite(pos) || !Finite(look) || !Finite(pivot)) return false;
+  if (a.distance != 1.0f) {
+    pos.x = pivot.x + (pos.x - pivot.x) * a.distance;
+    pos.z = pivot.z + (pos.z - pivot.z) * a.distance;
+  }
+  pos.y += a.height;
+  look.y += a.aim;
+  return true;
+}
+
+struct CockpitAdjust {
+  float height = 0.0f;   // the eye, up
+  float forward = 0.0f;  // the eye, along the view
+  float side = 0.0f;     // the eye, to the right of the view
+  float tilt = 0.0f;     // radians, positive looks further up
+};
+
+inline bool ApplyCockpitAdjust(V3& pos, V3& look, const CockpitAdjust& a) {
+  if (a.height == 0.0f && a.forward == 0.0f && a.side == 0.0f && a.tilt == 0.0f) return false;
+  if (!Finite(pos) || !Finite(look)) return false;
+  V3 view = Sub(look, pos);
+  const V3 ahead = Normalize({view.x, 0.0f, view.z}, {0.0f, 0.0f, 1.0f});
+  const V3 right = Cross(ahead, {0.0f, 1.0f, 0.0f});
+  V3 move = Add(Scale(ahead, a.forward), Scale(right, a.side));
+  move.y += a.height;
+  V3 axis;
+  if (a.tilt != 0.0f && RaiseAxis(view, axis)) view = RotAxis(view, axis, a.tilt);
+  pos = Add(pos, move);
+  look = Add(pos, view);
+  return true;
+}
+
 struct BoomLegacyGate {
   std::atomic<bool> applied{false};
   void BoomFrame() { applied.store(true, std::memory_order_relaxed); }
