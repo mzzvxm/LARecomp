@@ -708,10 +708,10 @@ private:
             ImGui::TextDisabled("%s", under.c_str());
             ImGui::PopClipRect();
             ImGui::EndGroup();
-            if (!props.empty() && ImGui::IsItemHovered()) {
+            if (ImGui::IsItemHovered()) {  // the row cuts long lines
                 ImGui::BeginTooltip();
                 if (!r.name.empty() && r.name != r.gamertag) ImGui::TextUnformatted(r.name.c_str());
-                for (const auto& p : props) ImGui::Text("%s: %s", p.name.c_str(), p.value.c_str());
+                ImGui::TextUnformatted(under.c_str());
                 ImGui::EndTooltip();
             }
             const int est = (s.ping_ms >= 0 && r.host_rtt_ms >= 0) ? s.ping_ms + r.host_rtt_ms : -1;
