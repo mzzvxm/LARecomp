@@ -95,6 +95,13 @@ void ApplyProfileIdentity() {
                                    KeyPath().string());
             }
             break;
+        case core::Load::kBusy:
+            // There is a key file and it could not be opened: it may be the player's only key. It is neither replaced nor moved.
+            g.read_only = true;
+            LARECOMP_APP_ERROR("[identity] {} is there but could not be opened (another program holds it?); this session "
+                               "uses a new identity that is not saved, and the file is left alone",
+                               KeyPath().string());
+            break;
         case core::Load::kMissing:
             break;
     }
