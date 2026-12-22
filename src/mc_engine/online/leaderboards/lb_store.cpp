@@ -47,6 +47,9 @@ std::string Hex64(uint64_t v) {
   return buf;
 }
 
+// The key a per-owner daily counter takes in the address_daily table.
+std::string OwnerDailyKey(uint64_t owner) { return "o:" + Hex64(owner); }
+
 // Columns the service owns; a client never writes them.
 bool ServiceColumn(uint16_t attr) { return attr == kAttrRank || attr == kAttrGamerName; }
 
@@ -192,30 +195,41 @@ void Store::PruneAddressDailyLocked(int64_t day) {
 #endif
 }
 
-Response Store::AddressLimitRefusalLocked(const std::string& address, int64_t day,
-                                          std::string& log) {
+Response Store::AddressLimitRefusalLocked(const std::string& address, uint64_t owner,
+                                          int64_t day, std::string& log) {
   Response resp;
   if (address.empty()) return resp;
 #ifdef LARECOMP_RMR_SQLITE
   if (!db_) return resp;
   PruneAddressDailyLocked(day);
-  if (limits_.new_rows_per_address_day) {
+  // The address row and the owner row share the address_daily table: an owner
+  // row is keyed "o:<owner hex>", which no address can spell.
+  auto rows_today = [&](const std::string& key) {
     larecomp::online::SqliteStatement s;
     std::string detail;
     bool found = false;
     int64_t rows = 0;
     if (db_->Prepare(s,
         "SELECT new_rows FROM address_daily WHERE address = ? AND day = ?;", &detail) &&
-        s.BindText(1, address) && s.BindInt(2, day) && s.Step(&found, &detail) && found) {
+        s.BindText(1, key) && s.BindInt(2, day) && s.Step(&found, &detail) && found) {
       rows = s.ColumnInt(0);
     }
-    if (rows + 1 > limits_.new_rows_per_address_day) {
-      resp.err = kNotAllowed;
-      log += " daily new-row limit for address (refused)";
-      return resp;
-    }
+    return rows;
+  };
+  if (limits_.new_rows_per_address_day &&
+      rows_today(address) + 1 > limits_.new_rows_per_address_day) {
+    resp.err = kNotAllowed;
+    log += " daily new-row limit for address (refused)";
+    return resp;
+  }
+  if (limits_.new_rows_per_owner_day &&
+      rows_today(OwnerDailyKey(owner)) + 1 > limits_.new_rows_per_owner_day) {
+    resp.err = kNotAllowed;
+    log += " daily new-row limit for owner (refused)";
+    return resp;
   }
 #else
+  (void)owner;
   (void)day;
 #endif
   return resp;
@@ -410,7 +424,7 @@ Response Store::PrepareWriteLocked(const Request& req, uint64_t owner,
   const bool had_view = view != views_.end();
   const bool had_entry = had_view && view->second.count(owner);
   if (!had_entry) {
-    resp = AddressLimitRefusalLocked(address, day, log);
+    resp = AddressLimitRefusalLocked(address, owner, day, log);
     if (resp.err != kOk) return resp;
   }
   Entry old;
@@ -1335,14 +1349,17 @@ bool Store::SaveWriteSqlite(uint32_t view, uint64_t owner, const Entry& e,
     }
   }
   if (ok && new_row && !address.empty()) {
-    larecomp::online::SqliteStatement counter;
-    if (!db_->Prepare(counter,
-        "INSERT INTO address_daily(address, day, new_rows) VALUES (?, ?, 1)"
-        " ON CONFLICT(address, day) DO UPDATE SET new_rows = new_rows + 1;",
-        &detail) ||
-        !counter.BindText(1, address) || !counter.BindInt(2, day) ||
-        !counter.StepDone(&detail)) {
-      ok = false;
+    for (const std::string& key : {address, OwnerDailyKey(owner)}) {
+      larecomp::online::SqliteStatement counter;
+      if (!db_->Prepare(counter,
+          "INSERT INTO address_daily(address, day, new_rows) VALUES (?, ?, 1)"
+          " ON CONFLICT(address, day) DO UPDATE SET new_rows = new_rows + 1;",
+          &detail) ||
+          !counter.BindText(1, key) || !counter.BindInt(2, day) ||
+          !counter.StepDone(&detail)) {
+        ok = false;
+        break;
+      }
     }
   }
   if (!ok) {
