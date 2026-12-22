@@ -3799,6 +3799,15 @@ int main(int argc, char** argv) {
       for (const auto& part : friends.State(id, friends_online(now), now)) reply(nf::kState, part.data(), part.size());
       return;
     }
+    if (type == nf::kProfile) {
+      friends.SetProfile(id, body, len);
+      return;
+    }
+    if (type == nf::kProfileGet) {
+      nf::ProfileData card{};
+      if (friends.Profile(id, body, len, friends_online(now), now, card)) reply(nf::kProfile, &card, sizeof(card));
+      return;
+    }
     nf::ReplyBody answer{};
     if (friends.Action(id, body, len, friends_online(now), now, answer)) reply(nf::kReply, &answer, sizeof(answer));
   };
@@ -4239,7 +4248,8 @@ int main(int argc, char** argv) {
           continue;
         }
 
-        if (hdr->type == larecomp::friends::kSync || hdr->type == larecomp::friends::kAction) {
+        if (hdr->type == larecomp::friends::kSync || hdr->type == larecomp::friends::kAction ||
+            hdr->type == larecomp::friends::kProfileGet || hdr->type == larecomp::friends::kProfile) {
           friends_message(hdr->type, rbuf + sizeof(MsgHeader), static_cast<size_t>(n) - sizeof(MsgHeader), src);
           continue;
         }
