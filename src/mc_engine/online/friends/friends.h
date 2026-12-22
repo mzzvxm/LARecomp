@@ -39,6 +39,7 @@ struct Person {
     Activity activity = Activity::kUnknown;
     std::string car;
     bool guest = false;
+    uint64_t xuid = 0;  // what the game knows the player by
 };
 
 enum class Server { kNone, kOk, kNotVerified };
@@ -54,6 +55,13 @@ struct View {
     bool inbox_open = true, code_enabled = true, show_last_seen = false, show_presence = true;
     std::string reply;    // what the last action said
     uint32_t replies = 0;  // counts them
+    // This player's own card.
+    Person self;
+    std::string about, favorite_car, driving;  // driving: empty when not known
+    // The friend's card last asked for (RequestProfile).
+    Id card_id{};
+    bool card_known = false;
+    std::string card_about, card_car;
 };
 View GetView();
 
@@ -63,5 +71,12 @@ bool TakeNotice(std::string& out);
 // Carried out by the worker: a line of friends_cmd.txt, or a verb on a player.
 void Do(const std::string& line);
 void Do(const std::string& verb, const Id& id);
+
+// What the player writes on the own card; an empty string clears the field.
+void SetAbout(const std::string& text);
+void SetFavoriteCar(const std::string& car);
+
+// Asks the relay for a friend's card; View::card_* has it when it answers.
+void RequestProfile(const Id& id);
 
 }  // namespace larecomp::friends
