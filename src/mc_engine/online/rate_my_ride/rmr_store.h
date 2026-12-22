@@ -185,7 +185,7 @@ class Store {
     std::vector<const Record*> list;
     std::unordered_map<uint32_t, uint32_t> rank_of;  // record id -> 1-based rank
   };
-  const RankedCache& RankedCached(uint32_t min_ratings);
+  const RankedCache& RankedCached(uint32_t min_ratings, RankedCache& scratch);
   // Every change to records_ or ratings_ calls this under mutex_.
   void Changed() { ++revision_; }
   void Recount(Record& r);
