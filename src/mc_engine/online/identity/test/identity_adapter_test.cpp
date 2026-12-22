@@ -49,8 +49,11 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <wincrypt.h>
+#include <process.h>
 #else
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -508,6 +511,33 @@ std::string RivalCall(uint16_t port, const std::string& op, const std::string& n
 }
 
 #if __has_include("../identity_core.h")
+void TwoCopies(const fs::path& tmp, const char* exe) {
+    SetProfile("Tester", kXuid);
+    idn::ApplyProfileIdentity();
+    idn::SetPendingRecoveryCode("ABCDE-FGHJK-MNPQR-STVWX");
+    const fs::path key = IdentityDir() / (Hex16(kXuid) + ".key");
+    const auto before = Slurp(key);
+    Spit(tmp / "golden.lrid", FromHexText(kGoldenBackup));
+#ifdef _WIN32
+    const std::string folder = "\"" + tmp.string() + "\"";
+    Check(_spawnl(_P_WAIT, exe, exe, "importchild", folder.c_str(), nullptr) == 0, "the other game imports");
+#else
+    const pid_t child = fork();
+    if (child == 0) {
+        execlp(exe, exe, "importchild", tmp.c_str(), nullptr);
+        _exit(127);
+    }
+    int status = 0;
+    Check(child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+          "the other game imports");
+#endif
+    const auto imported = Slurp(key);
+    Check(imported != before && !idn::RestartNeeded(), "the other game changed the key");
+    idn::AcknowledgeRecoveryCode();
+    Check(idn::RestartNeeded() && !idn::KeyStored(), "the running game needs a restart");
+    Check(Slurp(key) == imported, "the other game's import survives acknowledgement");
+}
+
 void Saves(const fs::path& tmp) {
     namespace core = idn::core;
     const fs::path dir = IdentityDir();
@@ -706,10 +736,20 @@ void Client(const fs::path& tmp) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::printf("usage: identity_adapter_test fresh|existing|unreadable|legacy|legacyxuid|ops|client|setaside2|importkeeps|locked|busy|temporary|saves\n");
+        std::printf("usage: identity_adapter_test fresh|existing|unreadable|legacy|legacyxuid|ops|client|setaside2|importkeeps|locked|busy|temporary|saves|copies\n");
         return 2;
     }
     const std::string scenario = argv[1];
+#if __has_include("../identity_core.h")
+    if (scenario == "importchild" && argc == 3) {
+        const fs::path folder = argv[2];
+        SetEnvironment(folder / "appdata");
+        SetProfile("Tester", kXuid);
+        idn::ApplyProfileIdentity();
+        return !idn::PendingRecoveryCode().empty() &&
+               idn::ImportBackup(folder / "golden.lrid", "correct horse battery staple", nullptr) ? 0 : 1;
+    }
+#endif
     idtest::Scratch scratch("adapter_" + scenario);
     SetEnvironment(scratch.path() / "appdata");
     if (scenario == "fresh") Fresh(scratch.path());
@@ -719,6 +759,7 @@ int main(int argc, char** argv) {
     else if (scenario == "legacyxuid") LegacyXuid(scratch.path());
     else if (scenario == "ops") Ops(scratch.path());
 #if __has_include("../identity_core.h")
+    else if (scenario == "copies") TwoCopies(scratch.path(), argv[0]);
     else if (scenario == "saves") Saves(scratch.path());
 #endif
     else if (scenario == "temporary") Temporary(scratch.path());
