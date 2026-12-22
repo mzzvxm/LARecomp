@@ -135,6 +135,7 @@ class Store {
 
   // Owners of `view` in rank order.
   std::vector<uint64_t> Ranked(const View& view) const;
+  size_t UnrankableRowsLocked() const;
   Row MakeRow(uint64_t owner, const Entry& e, uint32_t rank) const;
   uint64_t RowBytes(const Entry& e) const;
   uint64_t FullBytesLocked() const;
