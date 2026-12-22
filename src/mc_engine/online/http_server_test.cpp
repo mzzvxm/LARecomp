@@ -589,6 +589,48 @@ static bool PoolTotalSockets() {
   return ok;
 }
 
+// A server keeps serving while hundreds of connections wait silently for a request: the pool has
+// room for more than 256, and the listen backlog takes a burst.
+static bool ManyWaitingConnectionsLeaveRoom() {
+  Socket probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(0x7f000001);
+  if (probe == kInvalid || bind(probe, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0) return false;
+  socklen_t len = sizeof(a);
+  if (getsockname(probe, reinterpret_cast<sockaddr*>(&a), &len) != 0) return false;
+  const uint16_t port = ntohs(a.sin_port);
+  Close(probe);
+  std::atomic<bool> stop{false};
+  std::string error;
+  std::thread server([&] {
+    rmr::net::Serve(port, [](const auto&, auto& response) { response.body = {'o', 'k'}; }, stop,
+                    &error, 0x7f000001, 400, 8000);
+  });
+  std::vector<Socket> waiting;
+  bool ok = true;
+  for (int i = 0; i < 100 && waiting.empty(); ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    Socket first = Connect(port);
+    if (first != kInvalid) waiting.push_back(first);
+  }
+  ok = !waiting.empty();
+  for (int i = 1; ok && i < 300; ++i) {
+    Socket s = Connect(port);
+    if (s == kInvalid) { ok = false; break; }
+    Send(s, "GET / HTTP/1.1\r\n");
+    waiting.push_back(s);
+  }
+  // Let the server take every connection into its pool before the request that must fit.
+  std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  if (ok) {
+    const auto reply = rmr::net::Post("127.0.0.1", port, "/", {}, 2000, 2000);
+    ok = reply.transport_ok && reply.status == 200;
+  }
+  for (Socket s : waiting) Close(s);
+  stop = true;
+  server.join();
+  return ok && rmr::net::kServerListenBacklog >= 128;
+}
+
 static bool SlowUploadFits() {
   Socket probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(0x7f000001);
@@ -965,6 +1007,7 @@ int main() {
         "server body limits cover a legal slow upload and stay above the client timeout");
   check(rmr::net::kServerPerIp == 4, "default HTTP limit per address is four sockets");
   check(PoolTotalSockets(), "connection pool accepts more than 32 sockets");
+  check(ManyWaitingConnectionsLeaveRoom(), "300 waiting connections leave room for another request");
   check(PromptReject(), "silent rejected peers do not delay another address");
   check(RefusalWithLateRequest(), "refused clients can send a request and read HTTP 503");
   check(DrainingLeaseCountsTowardPerIp(), "draining sockets keep their per-IP slot until the drain ends");
