@@ -54,13 +54,19 @@ inline std::string& TestUnreadableLegacyFile() {
 }
 #endif
 
+inline constexpr uint32_t kDefaultNewRowsPerOwnerDay = 500;
+inline constexpr uint32_t kDefaultNewRowsPerAddressDay = 25000;
+
 class Store {
  public:
   struct Limits {
     uint64_t max_views = 1024;
     uint64_t max_rows = 200000;
     uint64_t max_bytes = 64ull * 1024 * 1024;
-    uint32_t new_rows_per_address_day = 500;
+    // One address can be a carrier-grade NAT with dozens of players behind it,
+    // so the address ceiling is 50 players' worth of the per-owner limit.
+    uint32_t new_rows_per_address_day = kDefaultNewRowsPerAddressDay;
+    uint32_t new_rows_per_owner_day = kDefaultNewRowsPerOwnerDay;
     uint32_t quota_alert_percent = 85;
   };
   struct Usage {
@@ -157,7 +163,7 @@ class Store {
   uint64_t TotalBytesLocked() const;
   int64_t NowSec() const;
   void PruneAddressDailyLocked(int64_t day);
-  Response AddressLimitRefusalLocked(const std::string& address, int64_t day,
+  Response AddressLimitRefusalLocked(const std::string& address, uint64_t owner, int64_t day,
                                      std::string& log);
   void CheckQuotaAlertLocked(std::string* log);
 
