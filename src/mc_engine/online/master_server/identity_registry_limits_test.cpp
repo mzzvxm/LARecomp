@@ -47,10 +47,10 @@ int main() {
     };
     {
         const id::RegistryConfig defaults;
-        check(defaults.registrations_per_ip_per_day == 10 &&
+        check(defaults.registrations_per_ip_per_day == 50 &&
                   defaults.requests_per_ip_per_minute > 30 &&
-                  defaults.registrations_per_day == 1000,
-              "default registration limits allow a carrier address and cap new nicks at 1000/day");
+                  defaults.registrations_per_day == 20000,
+              "default registration limits allow a carrier address and cap new nicks at 20000/day");
     }
     id::TicketBody body{};
     std::puts("checking ticket and display");
