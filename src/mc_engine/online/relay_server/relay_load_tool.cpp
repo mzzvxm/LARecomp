@@ -91,6 +91,8 @@ struct Config {
   double unicast_pps = 20.0;       // packets/s to each other room member
   double broadcast_pps = 1.0;      // in-room broadcasts/s per player
   int payload_size = 600;
+  bool burst = false;              // one packet to every member at once each period
+  bool burst_sync = false;         // with burst: every player sends at the same instant
   double search_share = 0.05;      // share of registered peers browsing
   double search_rate = 0.2;        // LAN searches/s per searching peer
   std::vector<int> room_schedule;  // cumulative room targets per step
@@ -116,7 +118,7 @@ void Usage(const char* argv0) {
   std::fprintf(stderr,
       "usage: %s --relay-port N --relay-http-port N --relay-admin-key-file FILE\n"
       "  [--rooms N | --rooms-schedule R1,R2,...] [--room-size N] [--unicast-pps N]\n"
-      "  [--broadcast-pps N] [--size BYTES] [--search-share F] [--search-rate F]\n"
+      "  [--broadcast-pps N] [--burst 0|1|2] (2: all players burst together) [--size BYTES] [--search-share F] [--search-rate F]\n"
       "  [--max-peers N] [--warmup-sec S] [--measure-sec S] [--drain-ms N]\n"
       "  [--send-threads N] [--recv-threads N] [--socket-buf BYTES] [--relay-pid N]\n"
       "  [--register-wave N] [--register-timeout S] [--search-retry-ms N]\n"
@@ -200,6 +202,11 @@ bool ParseConfig(int argc, char** argv, Config* c) {
         return false;
     } else if (a == "--room-size") {
       if (!ParseInt(v, &c->room_size) || c->room_size < 2 || c->room_size > 31) return false;
+    } else if (a == "--burst") {
+      int n = 0;
+      if (!ParseInt(v, &n) || n < 0 || n > 2) return false;
+      c->burst = n >= 1;
+      c->burst_sync = n == 2;
     } else if (a == "--unicast-pps") {
       if (!ParseDouble(v, &c->unicast_pps) || c->unicast_pps < 0) return false;
     } else if (a == "--broadcast-pps") {
@@ -1115,7 +1122,9 @@ void Engine::SenderLoop(int tid) {
   std::vector<Pacer> u_pacers(mine.size()), b_pacers(mine.size()), s_pacers(mine.size());
   std::vector<uint8_t> tx(static_cast<size_t>(sizeof(RelayMsg)) + cfg_.payload_size);
   FillPattern(tx.data() + sizeof(RelayMsg), cfg_.payload_size);
-  const double u_rate = cfg_.unicast_pps * std::max(0, cfg_.room_size - 1);
+  // Burst: every period one packet goes to each other member back to back,
+  // like a game that sends its state to the whole room in one tick.
+  const double u_rate = cfg_.burst ? cfg_.unicast_pps : cfg_.unicast_pps * std::max(0, cfg_.room_size - 1);
   const int64_t u_period = u_rate > 0 ? static_cast<int64_t>(std::llround(1e9 / u_rate)) : 0;
   const int64_t b_period = cfg_.broadcast_pps > 0 ? static_cast<int64_t>(std::llround(1e9 / cfg_.broadcast_pps)) : 0;
   const int64_t s_period = cfg_.search_rate > 0 ? static_cast<int64_t>(std::llround(1e9 / cfg_.search_rate)) : 0;
@@ -1134,7 +1143,9 @@ void Engine::SenderLoop(int tid) {
     }
     for (size_t i = 0; i < mine.size(); ++i) {
       const int p = mine[i];
-      const double phase = static_cast<double>((static_cast<uint64_t>(p) * 2654435761ull) % 1000) / 1000.0;
+      const double phase = cfg_.burst_sync
+          ? 0.0
+          : static_cast<double>((static_cast<uint64_t>(p) * 2654435761ull) % 1000) / 1000.0;
       u_pacers[i].Reset(start_ns + static_cast<int64_t>(phase * static_cast<double>(u_period)), u_period);
       b_pacers[i].Reset(start_ns + static_cast<int64_t>(phase * static_cast<double>(b_period)), b_period);
       s_pacers[i].Reset(start_ns + static_cast<int64_t>(phase * static_cast<double>(s_period)), s_period);
@@ -1161,30 +1172,33 @@ void Engine::SenderLoop(int tid) {
         if (u_pacers[i].Valid()) {
           if (u_pacers[i].Due(now)) {
             did_work = true;
-            uint32_t slot = unicast_cursor_[p]++;
-            if (static_cast<int>(slot) >= cfg_.room_size - 1) {
-              slot = 0;
-              unicast_cursor_[p] = 1;
-            }
-            const int dest_pos = (local_pos + 1 + static_cast<int>(slot)) % cfg_.room_size;
-            const int dest = layout_.member_of(room, dest_pos);
-            const uint32_t dest_vip = peers_[dest].vip.load(std::memory_order_relaxed);
-            uint32_t& seq = unicast_seq_[static_cast<size_t>(p) * cfg_.room_size + slot];
-            ph.kind = kUnicast;
-            ph.room_id = static_cast<uint16_t>(room);
-            ph.sender_id = static_cast<uint32_t>(p);
-            ph.dest_id = static_cast<uint32_t>(dest);
-            ph.seq = seq;
-            ph.send_ns = static_cast<uint64_t>(NowNs());
-            rm->addr = dest_vip;
-            rm->src_port = cfg_.game_port;
-            std::memcpy(inner, &ph, sizeof(ph));
-            if (SocketSendTo(peers_[p].sock, tx.data(),
-                             static_cast<int>(sizeof(RelayMsg)) + cfg_.payload_size, relay_)) {
-              ++seq;
-              st.sent_unicast.fetch_add(1, std::memory_order_relaxed);
-            } else {
-              st.send_errors.fetch_add(1, std::memory_order_relaxed);
+            const int sends = cfg_.burst ? cfg_.room_size - 1 : 1;
+            for (int k = 0; k < sends; ++k) {
+              uint32_t slot = unicast_cursor_[p]++;
+              if (static_cast<int>(slot) >= cfg_.room_size - 1) {
+                slot = 0;
+                unicast_cursor_[p] = 1;
+              }
+              const int dest_pos = (local_pos + 1 + static_cast<int>(slot)) % cfg_.room_size;
+              const int dest = layout_.member_of(room, dest_pos);
+              const uint32_t dest_vip = peers_[dest].vip.load(std::memory_order_relaxed);
+              uint32_t& seq = unicast_seq_[static_cast<size_t>(p) * cfg_.room_size + slot];
+              ph.kind = kUnicast;
+              ph.room_id = static_cast<uint16_t>(room);
+              ph.sender_id = static_cast<uint32_t>(p);
+              ph.dest_id = static_cast<uint32_t>(dest);
+              ph.seq = seq;
+              ph.send_ns = static_cast<uint64_t>(NowNs());
+              rm->addr = dest_vip;
+              rm->src_port = cfg_.game_port;
+              std::memcpy(inner, &ph, sizeof(ph));
+              if (SocketSendTo(peers_[p].sock, tx.data(),
+                               static_cast<int>(sizeof(RelayMsg)) + cfg_.payload_size, relay_)) {
+                ++seq;
+                st.sent_unicast.fetch_add(1, std::memory_order_relaxed);
+              } else {
+                st.send_errors.fetch_add(1, std::memory_order_relaxed);
+              }
             }
             const uint64_t missed = u_pacers[i].Advance(now, kMaxLagNs);
             if (missed) st.pacer_skips.fetch_add(missed, std::memory_order_relaxed);
