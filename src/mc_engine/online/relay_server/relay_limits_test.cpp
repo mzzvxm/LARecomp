@@ -383,6 +383,10 @@ int main() {
   {
     // The limits the relay starts with, written out so earlier phases do not carry over.
     const Identity def;
+    Bucket shared;
+    for (int room = 0; room < 4; ++room)
+      check(shared.TakeCopies(def.limit_ip_pps, 1000, 31 * 30 * 20),
+            "one address covers four full rooms at 20 states a second");
     write_config("max_peers_per_ip = 64\nlimit_peer_pps = " + std::to_string(def.limit_peer_pps) +
                  "\nlimit_unanswered_pps = " + std::to_string(def.limit_unanswered_pps) +
                  "\nlimit_ip_pps = " + std::to_string(def.limit_ip_pps) +
