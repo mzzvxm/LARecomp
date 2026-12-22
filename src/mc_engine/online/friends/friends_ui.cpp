@@ -682,7 +682,7 @@ protected:
                                        ImGuiWindowFlags_AlwaysAutoResize;
         if (mcla::ui::BeginPanel("##larecomp_friend_notice", "FRIENDS", mcla::ui::PanelIcon::kInfo, flags, {}, 22.0f)) {
             ImGui::TextUnformatted(text_.c_str());
-            ImGui::TextDisabled("Ctrl+F, or FRIENDS in the SYSTEM LINK menu");
+            ImGui::TextDisabled("F6, or FRIENDS in the SYSTEM LINK menu");
         }
         mcla::ui::EndPanel();
     }
