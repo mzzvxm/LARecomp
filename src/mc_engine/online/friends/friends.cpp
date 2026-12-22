@@ -567,7 +567,7 @@ void GuestTick() {
 }
 
 void OnTitleMessage(uint8_t type, const uint8_t* body, size_t len) {
-    if ((type != kState && type != kReply) || len > kBodyMax) return;
+    if ((type != kState && type != kReply && type != kProfile) || len > kBodyMax) return;
     std::lock_guard lock(g_mutex);
     if (g_inbox.size() < 64) g_inbox.push_back({type, std::vector<uint8_t>(body, body + len)});
 }
