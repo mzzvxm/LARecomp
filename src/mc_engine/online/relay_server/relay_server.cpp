@@ -2496,18 +2496,20 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
 
   http::Connections connections([](socket_t c, uint32_t peer_ip, http::Deadline read_deadline,
                                    const http::Connections::Lease& lease) -> bool {
-    std::string req;
+    // The headers were read ahead by the connection pool's own thread, so a
+    // silent socket never holds one of the workers.
+    std::string req = lease ? lease->preread : std::string();
     char b[2048];
     for (;;) {
-      int r = ReceiveWithShutdown(c, b, sizeof(b), read_deadline);
-      if (r <= 0) return false;
-      req.append(b, r);
       const size_t end = req.find("\r\n\r\n");
       if (end != std::string::npos) {
         if (end + 4 > 16 * 1024) return false;
         break;
       }
       if (req.size() > 16 * 1024) return false;
+      int r = ReceiveWithShutdown(c, b, sizeof(b), read_deadline);
+      if (r <= 0) return false;
+      req.append(b, r);
     }
     const auto write_deadline = http::Clock::now() + std::chrono::seconds(120);
     std::string method, target;
@@ -2627,7 +2629,8 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
       reply("404 Not Found", "text/plain", "not found");
     }
     return false;
-  }, per_ip);
+  }, per_ip, std::chrono::seconds(10), std::chrono::milliseconds(200), std::chrono::seconds(1),
+     /*preread_headers=*/true);
   for (;;) {
     try {
       if (g_stop_requested || g_shutting_down.load()) break;
