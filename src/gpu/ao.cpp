@@ -1381,9 +1381,10 @@ void AmbientOcclusion::BeginFrame(gbuffer::PauseFxView pause_fx) {
   }
   if (gbuffer_) {
     // The G-buffer's normal plane (ao_gbuffer.h): asked for while one of the effects that read it is on, so that the sidecar is made, and its writes paid for, only where they
-    // run. The setting is the A/B: off asks for nothing and the passes take the depth's normals, to the bit. Sticky in the G-buffer (it reads the wants at its next frame boundary).
+    // run. Contact lighting needs shading normals even without AO. Wants take effect at the next frame boundary.
     const bool normals_setting = larecomp::settings::mcla_gpu_ao_gbuffer_normals.Get();
-    uint32_t surface_planes = ao_gbuffer::PlanesWanted(normals_setting, mode_ != Mode::kOff || contact_mode_ != Mode::kOff);
+    const bool contact = contact_mode_ != Mode::kOff;
+    uint32_t surface_planes = ao_gbuffer::PlanesWanted(ao_gbuffer::WantNormals(normals_setting, contact), mode_ != Mode::kOff || contact);
     // The body pass uses the road class independently of reflections and screen AO.
     if (body_shadow_.active()) surface_planes |= gbuffer::PlaneBit(gbuffer::kPlaneMaterial);
     gbuffer_->Want(gbuffer::Consumer::kAmbientOcclusion, surface_planes);
@@ -1399,7 +1400,7 @@ void AmbientOcclusion::BeginFrame(gbuffer::PauseFxView pause_fx) {
     const uint32_t normal = larecomp::settings::mcla_gpu_ao_gbuffer_normals.Get() ? screen::ProductBit(screen::kNormal) : 0u;
     const uint32_t depth = screen::ProductBit(screen::kLinDepth);
     screen_->Want(screen::Consumer::kAmbientOcclusion, mode_ != Mode::kOff ? depth | normal : 0u);
-    screen_->Want(screen::Consumer::kContactShadows, contact_mode_ != Mode::kOff ? depth | normal : 0u);
+    screen_->Want(screen::Consumer::kContactShadows, contact_mode_ != Mode::kOff ? depth | screen::ProductBit(screen::kNormal) : 0u);
     screen_->Want(screen::Consumer::kBounceLight, gi_active_ ? depth | normal | screen::ProductBit(screen::kColourPre) : 0u);
     // A consumer outside the family (SSR, a debug view of the Hi-Z) wants the depth chain: this trigger runs the depth pass alone for it when the occlusion and the contact shadows are off
     // (OnResolve). Only once the depth pass's pipelines are made (a frame never waits for a compile).
@@ -2842,7 +2843,8 @@ ao_gbuffer::Why AmbientOcclusion::PlanNormals(const ResolveCache::Summary& summa
   *out = NormalPlan{};
   ao_gbuffer::FrameFacts facts;
   facts.pause_fx = trigger_pause_ && gbuffer_ && gbuffer::IsPauseFx(gbuffer_->published_pause_fx());
-  facts.setting = facts.pause_fx || larecomp::settings::mcla_gpu_ao_gbuffer_normals.Get();
+  facts.setting = ao_gbuffer::WantNormals(facts.pause_fx || larecomp::settings::mcla_gpu_ao_gbuffer_normals.Get(),
+                                         plan.contact.mode != Mode::kOff);
   facts.gbuffer_present = gbuffer_ != nullptr;
   facts.play_view = !trigger_pause_;
   facts.render_width = plan.render[0];
