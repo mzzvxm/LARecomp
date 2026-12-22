@@ -1108,7 +1108,9 @@ class AmbientOcclusion {
   // What the frame does with the G-buffer's normal plane (PlanNormals): the plane's slot and host sample, the camera's rows, and the slot of the normal image each kind of pass reads
   // (0: none, the pass takes the depth's normal as it did).
   struct NormalPlan {
-    bool on = false;
+    bool on = false;               // the frame has a normal image (for the contact shadows, the apply, or all)
+    bool occlusion = false;        // the occlusion's and the bounce light's passes read it (ao_gbuffer.h OcclusionNormals)
+    bool pause_fx = false;         // a pause menu, photo mode or garage view
     uint32_t plane_slot = 0;       // RT1's bindless slot
     uint32_t plane_samples = 1;    // its host sample count (above 1: Texture2DMS)
     uint32_t plane_sample0 = 0;    // the host sample that is the guest's sample 0
@@ -1116,7 +1118,7 @@ class AmbientOcclusion {
     ao_gbuffer::Rows rows;         // the camera's rotation, world to view
     ao_gbuffer::Camera camera = ao_gbuffer::Camera::kNone;
     bool depth_source_bits = false;  // the depth pass records the half size source (the pixel is half size)
-    uint32_t ao_slot = 0;          // the image the occlusion's, the bounce light's passes read (traced size)
+    uint32_t ao_slot = 0;          // the image the occlusion's, the bounce light's passes read (traced size; 0: the depth's normals)
     uint32_t contact_slot = 0;     // the contact march's and its filter's
     uint32_t apply_slot = 0;       // the apply pass's (0 where no image has the picture's size)
     float agree_cos = ao_gbuffer::kAgreeCos;  // the cosine a plane normal must have with the depth's to be kept (hlsl/ao_gbuffer_normal.hlsli AoGbAgrees)
