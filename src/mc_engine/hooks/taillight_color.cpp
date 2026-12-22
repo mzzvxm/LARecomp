@@ -146,10 +146,11 @@ const GuestStrings& Strings(uint8_t* base) {
     return strings;
 }
 
-uint32_t GarageCarConfig(uint8_t* base) {
+uint32_t GarageCarConfig(uint8_t* base, uint32_t* entity = nullptr) {
     const uint32_t ctx = ReadGuestU32(base, kGarageCtxGlobal);
     const uint32_t obj = ctx ? CallGuest(kGarageCtxFn, ctx, 0u) : 0;
     const uint32_t vehicle = obj ? ReadGuestU32(base, obj + 48) : 0;
+    if (entity) *entity = vehicle;
     return vehicle ? ReadGuestU32(base, vehicle + kVehicle_Config) : 0;
 }
 
@@ -439,7 +440,11 @@ extern "C" REX_FUNC(rex_sub_826A33E0) {
 extern "C" REX_FUNC(rex_sub_82699A58) {
     const uint32_t state = ctx.r4.u32;
     const uint32_t id = ctx.r5.u32;
-    if (CarbonMenuCommand(base, id, id >= 100 ? GarageCarConfig(base) : 0)) return;
+    if (id >= 100) {
+        uint32_t entity = 0;
+        const uint32_t config = GarageCarConfig(base, &entity);
+        if (CarbonMenuCommand(base, id, config, entity)) return;
+    }
     for (const Row& row : kRows) {
         if (id != row.color_id && id != row.factory_id && id != row.cancel_id) continue;
         const uint32_t config = GarageCarConfig(base);

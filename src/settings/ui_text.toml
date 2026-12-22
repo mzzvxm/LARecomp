@@ -394,7 +394,7 @@ help = "Choose whether this car uses carbon fiber for its trunk."
 help = "Choose whether this car uses carbon fiber for its doors."
 
 [rows.PM_RxCarbonRoof]
-help = "Choose whether this car uses carbon fiber for its roof."
+help = "Choose whether this car uses carbon fiber for its soft top."
 
 [rows.PM_RxCarbonBumpers]
 help = "Choose whether this car uses carbon fiber for its bumpers."
@@ -407,6 +407,9 @@ help = "Choose whether this car uses carbon fiber for its spoiler."
 
 [rows.PM_RxCarbonExtras]
 help = "Choose whether this car uses carbon fiber for its grill & intercooler."
+
+[rows.PM_RxCarbonShell]
+help = "Choose whether this motorcycle uses carbon fiber for its tail, tank and cowl."
 
 [rows.PM_RxLanguage]
 native = "kLangRowDynamics"
