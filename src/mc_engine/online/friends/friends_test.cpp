@@ -8,6 +8,7 @@
 
 #include "../relay_server/friends_service.h"
 #include "friends_list.h"
+#include "picture_cache.h"
 
 using namespace larecomp::friends;
 
@@ -87,6 +88,20 @@ bool IsFriend(const Player& p, const Player& other) {
 }  // namespace
 
 int main() {
+    {
+        PictureCache<int> cache;
+        int retired = 0;
+        for (int frame = 1; frame <= 100; ++frame) {
+            cache.Use(0, frame) = std::make_unique<int>(0);
+            for (int n = 1; n <= 12; ++n)
+                cache.Use(frame * 12 + n, frame) = std::make_unique<int>(frame);
+            cache.Trim(frame, [&](auto icon) {
+                CHECK(*icon && *icon < frame);
+                ++retired;
+            });
+        }
+        CHECK(retired == 99 * 12 - 8);
+    }
     World w;
     Player ana, bob, eve;
     w.Join(ana, "Ana", 1, 10, 0);
