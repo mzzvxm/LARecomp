@@ -35,8 +35,10 @@
 //     it is among the first 16 by gamer handle, so every machine drops the same
 //     players;
 // and the two places that would overflow are capped as a last guard:
-//   - Net_LockRacerList (@0x82293904): a racer past the 16th takes the path of
-//     a racer that is not in the race (RacerIndex -1, not listed);
+//   - Net_LockRacerList (@0x82293904): a racer past the 16th, by the same
+//     order as at the launch, takes the path of a racer that is not in the race
+//     (RacerIndex -1, not listed). The script locks the list right after the
+//     launch, when the players who stay out can still show as taking part here;
 //   - Net_NumRacers (@0x82291D7C): never more than 16.
 // The hooks do not look at net_max_players: a player whose setting is 16 can
 // join a room that a host opened for more, and the overflow is on that player's
@@ -138,16 +140,16 @@ int CountTakingPart(const uint8_t* b, uint32_t table, uint32_t except) {
     return n;
 }
 
-// How many gamers taking part sort before the local one. The gamer handle is
-// the same on every machine, so every machine keeps the same 16.
-int LocalRank(const uint8_t* b, uint32_t table, uint32_t local) {
-    const uint64_t mine = Rd64(b, local + kGamerHandleOff);
+// How many gamers taking part sort before this one. The gamer handle is the
+// same on every machine, so every machine keeps the same 16.
+int RaceRank(const uint8_t* b, uint32_t table, uint32_t gamer) {
+    const uint64_t mine = Rd64(b, gamer + kGamerHandleOff);
     int rank = 0;
     for (int i = 0; i < kSessionGamers; ++i) {
         const uint32_t g = Rd32(b, table + 12 + 4u * i);
-        if (g == local || !TakesPart(b, g)) continue;
+        if (g == gamer || !TakesPart(b, g)) continue;
         const uint64_t other = Rd64(b, g + kGamerHandleOff);
-        if (other < mine || (other == mine && g < local)) ++rank;
+        if (other < mine || (other == mine && g < gamer)) ++rank;
     }
     return rank;
 }
@@ -189,7 +191,7 @@ void NetRace_82291B1C(PPCRegister& r3) {
     if (local == 0 || table == 0) return;
     const int total = CountTakingPart(b, table, 0);
     if (total <= kRaceSlots) return;
-    const int rank = LocalRank(b, table, local);
+    const int rank = RaceRank(b, table, local);
     if (rank < kRaceSlots) return;
     r3.u64 = 0;
     if (!g_launch_logged.exchange(true, std::memory_order_relaxed))
@@ -198,11 +200,18 @@ void NetRace_82291B1C(PPCRegister& r3) {
 }
 
 // 0x82293904 (before li r4,7) in sub_82293770 (Net_LockRacerList), on the path
-// that appends a racer: r28 = the list (16 pointers, count at +64). With the
-// list full, true jumps to 0x82293930, the path of a racer that is not in the
-// race (RacerIndex -1, not listed).
-bool NetRace_82293904(PPCRegister& r28) {
-    const int count = int32_t(Rd32(Base(), r28.u32 + 64));
+// that appends a racer: r28 = the list (16 pointers, count at +64), r31 = the
+// racer's gamer. For a gamer outside the first 16, or with the list full, true
+// jumps to 0x82293930, the path of a racer that is not in the race (RacerIndex
+// -1, not listed).
+bool NetRace_82293904(PPCRegister& r28, PPCRegister& r31) {
+    const uint8_t* b = Base();
+    const uint32_t local = LocalGamer(b);
+    const uint32_t table = local ? Rd32(b, local + kGamerTableOff) : 0;
+    if (table != 0 && CountTakingPart(b, table, 0) > kRaceSlots &&
+        RaceRank(b, table, r31.u32) >= kRaceSlots)
+        return true;
+    const int count = int32_t(Rd32(b, r28.u32 + 64));
     if (count < kRaceSlots) return false;
     if (!g_list_logged.exchange(true, std::memory_order_relaxed))
         LARECOMP_APP_WARN("[net-race] racer list is full ({}); a racer is left out of it", count);
@@ -224,6 +233,6 @@ void NetRace_82291D7C(PPCRegister& r28) {
 void NetRace_82282904(PPCRegister&) {}
 void NetRace_82291AB0(PPCRegister&, PPCRegister&) {}
 void NetRace_82291B1C(PPCRegister&) {}
-bool NetRace_82293904(PPCRegister&) { return false; }
+bool NetRace_82293904(PPCRegister&, PPCRegister&) { return false; }
 void NetRace_82291D7C(PPCRegister&) {}
 #endif
