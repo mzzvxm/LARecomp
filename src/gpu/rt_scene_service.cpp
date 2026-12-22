@@ -91,7 +91,7 @@ void RtSceneService::NoteCarTop(bool player_drawn, bool have_cars) {
   } else {
     ++(have_cars ? counts_.other_car_tops : counts_.city_only_tops);
     rt_scene::CameraPrediction prediction;
-    if (camera_.Predict(board_.frame(), &prediction) && !prediction.extrapolated) ++counts_.held_pose;
+    if (camera_.Predict(board_.frame(), &prediction) && !prediction.current && !prediction.extrapolated) ++counts_.held_pose;
   }
 }
 
@@ -110,7 +110,7 @@ rt_scene::TlasPlan RtSceneService::PlanTlas(bool car_frame_valid) {
   }
   if (plan.view == rt_scene::ViewSource::kCamera) {
     ++counts_.city_only_tops;
-    counts_.held_pose += prediction.extrapolated ? 0 : 1;
+    if (!prediction.current && !prediction.extrapolated) ++counts_.held_pose;
   } else {
     ++counts_.car_tops;
   }

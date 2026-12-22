@@ -299,6 +299,35 @@ temporal::Mat4 LocalStep(double turn, double forward) {
 
 double MaxAbs(const temporal::Mat4& a, const temporal::Mat4& b) { return temporal::MaxAbsDiff(a, b); }
 
+void TestTriggerView() {
+  CameraPredictor cp;
+  CameraPrediction out;
+  const auto still = PoseOf(0, 899, 24, -757);
+  cp.Note(10, still, false);
+  cp.Note(11, still, false);
+  // Start tilting up half a degree. Repeating the previous step puts a road
+  // point 20 metres away about 17 cm below the surface in the ray scene.
+  auto tilt = still;
+  const double angle = 0.00872664626;
+  tilt.m[1][1] = tilt.m[2][2] = std::cos(angle);
+  tilt.m[1][2] = std::sin(angle);
+  tilt.m[2][1] = -std::sin(angle);
+  temporal::Mat4 view;
+  CHECK(temporal::Inverse(tilt, &view));
+  cp.SetTriggerView(12, &view);
+  CHECK(cp.Predict(12, &out) && out.flip_z && !out.extrapolated);
+  CHECK(MaxAbs(temporal::Mul(tilt, out.view), temporal::Identity()) < 1e-9);
+  // A second resolve without matching depth must not borrow the first view.
+  cp.SetTriggerView(12, nullptr);
+  CHECK(cp.Predict(12, &out) && out.extrapolated);
+  cp.SetTriggerView(12, &view);
+  CHECK(cp.Predict(13, &out) && MaxAbs(out.view, view) > 0.001);
+  cp.Reset();
+  CHECK(!cp.Predict(12, &out));
+  cp.SetTriggerView(12, &view);
+  CHECK(cp.Predict(12, &out) && MaxAbs(out.view, view) < 1e-9);
+}
+
 void TestPredictorBasics() {
   CameraPredictor cp;
   CameraPrediction out;
@@ -437,6 +466,7 @@ int main() {
   TestWantLifecycle();
   TestIdleAndRelease();
   TestPlan();
+  TestTriggerView();
   TestPredictorBasics();
   TestPredictorConstantTwist();
   TestPredictorHoldsAndCuts();
