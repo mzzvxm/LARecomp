@@ -949,6 +949,10 @@ int main() {
   {
     ResetMaster();
     g_lookup = [](const char* host, const char* service, const addrinfo* hints, addrinfo** res) {
+      if (std::string(host) == "failed.example") {
+        std::this_thread::sleep_for(std::chrono::milliseconds(3300));
+        return int(EAI_FAIL);
+      }
       if (std::string(host) == "slow.example")
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
       return getaddrinfo("127.0.0.1", service, hints, res);
@@ -990,6 +994,25 @@ int main() {
       Check(verified(), "both listings verified after proof");
       std::lock_guard<std::mutex> lk(g_mtx);
       for (auto& kv : g_listed) kv.second.resolved_ms = 0;  // renew after cache expiry
+    }
+    const auto key = "next.example:" + std::to_string(other_port);
+    for (int pass = 0; pass < 2; ++pass) {
+      SendAnnounceFull(sender, port, "failed.example", relay_port, 0x33);
+      SendAnnounceFull(sender, port, "next.example", other_port, 0x44);
+      const auto token = WaitDetailsToken(other, 5000);
+      Check(token != 0, "a failed lookup leaves the next name eligible after three seconds");
+      if (!token) break;
+      AnswerDetails(other, port, token, 0x44, "next");
+      auto verified = [&] {
+        std::lock_guard<std::mutex> lk(g_mtx);
+        auto it = g_listed.find(key);
+        return it != g_listed.end() && it->second.resolved_ms;
+      };
+      for (int i = 0; i < 150 && !verified(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      Check(verified(), "the next relay lists and renews after a failed lookup");
+      std::lock_guard<std::mutex> lk(g_mtx);
+      if (auto it = g_listed.find(key); it != g_listed.end()) it->second.resolved_ms = 0;
     }
     CloseSock(other);
     if (result.load() == -1) std::raise(SIGTERM);
