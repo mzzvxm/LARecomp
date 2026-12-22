@@ -26,6 +26,7 @@
 #include "discord_rpc/discord_rpc.h"
 #include "friends_list.h"
 #include "friends_ui.h"
+#include "picture.h"
 #include "larecomp_log.h"
 #include "settings/immortal.h"
 #include "mc_engine/online/identity/identity_store.h"
@@ -304,19 +305,18 @@ class Worker {
         }
         if (show) list_.show_pictures = *show, list_.dirty = true;
         if (fresh && (fresh->empty() || fresh->size() == kPictureBytes)) {
-            std::error_code ec;
-            if (fresh->empty()) {
-                own_.reset();
-                std::filesystem::remove(picture_file_, ec);
-                clear_picture_ = true;
+            ++picture_changes_;
+            if (!SavePicture(picture_file_, *fresh)) {
+                picture_message_ = fresh->empty() ? "Could not remove the picture." : "Could not save the picture.";
             } else {
-                std::ofstream(picture_file_, std::ios::binary | std::ios::trunc)
-                    .write(reinterpret_cast<const char*>(fresh->data()), fresh->size());
-                own_ = std::make_shared<Picture>(Picture{PictureHash(fresh->data(), fresh->size()), *fresh});
-                clear_picture_ = false;
+                clear_picture_ = fresh->empty();
+                picture_message_ = clear_picture_ ? "Picture removed." : "Picture saved.";
+                own_.reset();
+                if (!clear_picture_)
+                    own_ = std::make_shared<Picture>(Picture{PictureHash(fresh->data(), fresh->size()), std::move(*fresh)});
+                upload_due_ = now;
+                upload_part_ = 0;
             }
-            upload_due_ = now;
-            upload_part_ = 0;
         }
         if (server_ != Server::kOk) {
             upload_due_ = now;
@@ -565,6 +565,8 @@ class Worker {
         v.reply = reply_;
         v.replies = replies_;
         v.own_picture = own_;
+        v.picture_changes = picture_changes_;
+        v.picture_message = picture_message_;
         v.show_pictures = list_.show_pictures;
         if (list_.show_pictures)
             for (const auto& [id, f] : fetch_)
@@ -652,6 +654,8 @@ class Worker {
     std::chrono::steady_clock::time_point upload_due_{};
     uint16_t upload_part_ = 0;
     bool clear_picture_ = false;
+    uint32_t picture_changes_ = 0;
+    std::string picture_message_;
     std::string last_status_;
     std::string reply_;
     uint32_t replies_ = 0;

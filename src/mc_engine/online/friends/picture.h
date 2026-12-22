@@ -2,8 +2,37 @@
 #pragma once
 
 #include "friends.h"
+#include <fstream>
 
 namespace larecomp::friends {
+
+inline bool PictureFits(int w, int h) {
+    return w > 0 && h > 0 && w <= 8192 && h <= 8192 && int64_t(w) * h <= 16 * 1024 * 1024;
+}
+
+inline bool ReadPicture(std::istream& in, std::streamoff size, std::vector<uint8_t>& file) {
+    if (size <= 0 || size > 16 * 1024 * 1024) return false;
+    file.resize(size_t(size));
+    return bool(in.read(reinterpret_cast<char*>(file.data()), size));
+}
+
+inline bool SavePicture(const std::filesystem::path& file, const std::vector<uint8_t>& pixels) {
+    std::error_code ec;
+    if (pixels.empty()) {
+        std::filesystem::remove(file, ec);
+        return !ec;
+    }
+    auto temp = file;
+    temp += ".tmp";
+    std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+    if (!out) return false;
+    out.write(reinterpret_cast<const char*>(pixels.data()), pixels.size());
+    out.close();
+    if (out) std::filesystem::rename(temp, file, ec);
+    if (out && !ec) return true;
+    std::filesystem::remove(temp, ec);
+    return false;
+}
 
 inline Picture MakePicture(const std::vector<uint8_t>& rgba, int w, int h) {
     // The middle square, each pixel the average of what it covers.

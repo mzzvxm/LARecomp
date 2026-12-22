@@ -94,6 +94,17 @@ int main() {
         for (size_t i = 3; i < rgba.size(); i += 4) rgba[i] = 0;
         rgba[3] = 128;
         auto picture = MakePicture(rgba, 192, 192);
+        CHECK(PictureFits(4096, 4096) && !PictureFits(4097, 4096));
+        CHECK(!PictureFits(0, 1) && !PictureFits(1, 8193) && !PictureFits(INT32_MAX, INT32_MAX));
+        std::vector<uint8_t> file;
+        std::istringstream short_file("abc");
+        CHECK(!ReadPicture(short_file, 16777217, file) && file.empty());
+        CHECK(!ReadPicture(short_file, 4, file));
+        auto path = std::filesystem::temp_directory_path() / "larecomp_friends_picture_test.bin";
+        CHECK(SavePicture(path, picture.rgb565));
+        CHECK(std::filesystem::file_size(path) == kPictureBytes);
+        CHECK(!SavePicture(path / "missing", picture.rgb565));
+        CHECK(SavePicture(path, {}) && !std::filesystem::exists(path));
         CHECK(picture.rgb565.size() == 96 * 96 * 2);
         CHECK(picture.rgb565[0] == 4 && picture.rgb565[1] == 33);
         CHECK(std::all_of(picture.rgb565.begin() + 2, picture.rgb565.end(), [](auto v) { return !v; }));
