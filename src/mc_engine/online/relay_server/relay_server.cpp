@@ -394,6 +394,25 @@ struct ChatLine {
   std::string text;
 };
 
+struct Peer;
+// Room sizes as find()/end() lookups, with the shape of a map from room to count.
+struct RoomSizes {
+  struct Entry {
+    int second = 0;
+    bool found = false;
+    const Entry* operator->() const { return this; }
+    friend bool operator==(const Entry& a, const Entry& b) { return a.found == b.found; }
+    friend bool operator!=(const Entry& a, const Entry& b) { return a.found != b.found; }
+  };
+  const std::unordered_map<uint32_t, std::vector<Peer*>>* members = nullptr;
+  Entry find(uint32_t room) const {
+    auto it = members->find(room);
+    if (it == members->end()) return {};
+    return {static_cast<int>(it->second.size()), true};
+  }
+  Entry end() const { return {}; }
+};
+
 struct Peer {
   sockaddr_in addr{};       // control socket address (where we send to this peer)
   uint64_t sid = 0;         // the client's session id: this peer's identity
@@ -3750,11 +3769,9 @@ int main(int argc, char** argv) {
 #endif
   };
 
-  auto room_sizes = [&]() {
-    std::unordered_map<uint32_t, int> sizes;
-    for (const auto& kv : peers) ++sizes[kv.second.room];
-    return sizes;
-  };
+  // How many peers each room holds, read from room_members (kept current by
+  // every join, leave and merge) instead of counting all peers per query.
+  auto room_sizes = [&]() { return RoomSizes{&room_members}; };
 
   // Lobby chat. Text is forwarded and dropped: never logged, never stored.
   auto chat_header = [&](void* out, uint8_t type) {
@@ -3923,7 +3940,7 @@ int main(int argc, char** argv) {
   // but no sign of one (its game left the session, or nobody searched lately);
   // "": not a host.
   auto host_state = [&](const Peer& p, int64_t now,
-                        const std::unordered_map<uint32_t, int>& sizes) -> const char* {
+                        const RoomSizes& sizes) -> const char* {
     if (!p.info.is_host) return "";
     if (p.lan_reply_ms != 0 && now - p.lan_reply_ms <= kHostReplyTtlMs) return "active";
     auto it = sizes.find(p.room);
