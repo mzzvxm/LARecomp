@@ -858,6 +858,7 @@ void LocalShadow::Collect(const MainDraw& d) {
   c.pipe = pipe;
   c.kind = uint8_t(kind);
   c.vehicle = f.vehicle;
+  c.vehicle_ids = d.stencil_ids & ~1u;
   c.geometry = g;
   c.layout = d.input_layout;
   c.ps_constants = d.ps_constants;
@@ -1115,9 +1116,18 @@ bool LocalShadow::RecordMaps(const ResolveRecord& record, const ResolveCache::Su
     Plan::View& view = plan.view[v];
     const HeldView& held = held_views_[v];
     const shadow_atlas::Rect rect{view.tile.x, view.tile.y, view.tile.size};
+    // Which of the frame's cars these lamps are on.
+    rules::OwnCarSearch own;
+    for (const uint32_t i : usable) {
+      const Caster& c = casters_[i];
+      if (c.vehicle) {
+        own.Consider(view.spec, c.origin, c.vehicle_ids);
+      }
+    }
+    const auto own_car = [&](const Caster& c) { return c.vehicle && rules::IsOwnCar(view.spec, own.ids, c.origin, c.vehicle_ids); };
     view.has_actors = std::any_of(actors.begin(), actors.end(), [&](uint32_t i) {
       const Caster& c = casters_[i];
-      return (!c.vehicle || !rules::IsOwnCar(c.origin, view.spec.eye)) &&
+      return !own_car(c) &&
              (cone_cull_ == 0 || rules::SphereInView(view.spec, c.origin, rules::CasterReach(c.vehicle)));
     });
     view.reuse = banded_ && !synthetic && !any_pending && held.generation == generation && held.car == view.slot.group.car_key &&
@@ -1143,6 +1153,7 @@ bool LocalShadow::RecordMaps(const ResolveRecord& record, const ResolveCache::Su
       rules::Candidate cand;
       cand.index = i;
       cand.vehicle = c.vehicle;
+      cand.own_car = own_car(c);
       cand.distance = rules::detail::Distance(c.origin, view.spec.eye);
       candidates.push_back(cand);
       index_of.push_back(i);
