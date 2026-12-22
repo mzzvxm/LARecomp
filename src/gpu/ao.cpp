@@ -3871,18 +3871,37 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
   }
   uint32_t car_sun_slot = kNoSlot;
   uint32_t car_sun_lookup_slot = kNoSlot;
+  float lookup_columns[12] = {};
   if (plan.apply && (contact_applied || plan.gi.apply) && !menu_world::GarageFxRuns(trigger_world_, pause_fx_) &&
       larecomp::settings::mcla_gpu_contact_shadows_car_sun.Get() != 0) {
     car_sun_slot = FindCarSunSlot();
-    float lookup_columns[12];
-    if (car_sun_slot != kNoSlot && CarSunLookupColumns(lookup_columns)) {
-      // CHECK: validate quarter/full GI with and without the car-sun texture on both APIs.
-      lookup_columns[8] = float(material_code);  // The third RGBA32F texel is free.
-      car_sun_lookup_slot = RecordCarSunLookup(list, lookup_columns);
+    if (car_sun_slot != kNoSlot && !CarSunLookupColumns(lookup_columns)) car_sun_slot = kNoSlot;
+  }
+  const bool direct = ao_gbuffer::DirectApply(contact_applied, normals_.on, ao_gbuffer::ApplyReads(plan.SplitContact(), plan.low));
+  if (direct || car_sun_slot != kNoSlot) {
+    lookup_columns[8] = float(material_code);
+    if (direct) {
+      // The car sun lookup already carries the camera's world X and Z axes in view space.
+      // Without the sun image, supply them from the normal pass instead.
+      const auto& rows = normals_.rows;
+      if (car_sun_slot == kNoSlot) {
+        for (int i : {0, 2}) {
+          lookup_columns[2 * i] = rows.x[i];
+          lookup_columns[2 * i + 1] = rows.y[i];
+          lookup_columns[2 * i + 2] = rows.z[i];
+        }
+      }
+      lookup_columns[9] = float(normals_.plane_slot);
+      lookup_columns[10] = normals_.agree_cos;
+      // Include handedness for reflected views.
+      const auto* a = lookup_columns;
+      const auto* b = lookup_columns + 4;
+      const float sign = (a[1]*b[2] - a[2]*b[1])*rows.x[1] + (a[2]*b[0] - a[0]*b[2])*rows.y[1] +
+                         (a[0]*b[1] - a[1]*b[0])*rows.z[1];
+      lookup_columns[11] = sign < 0 ? -1.0f : 1.0f;
     }
-    if (car_sun_lookup_slot == kNoSlot) {
-      car_sun_slot = kNoSlot;
-    }
+    car_sun_lookup_slot = RecordCarSunLookup(list, lookup_columns);
+    if (car_sun_lookup_slot == kNoSlot) car_sun_slot = kNoSlot;
   }
   bool applied = false;
   if (plan.apply) {
@@ -3890,6 +3909,9 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     push = base;
     push.slots[2] = ao_slot;
     push.slots[3] = ao_gbuffer::PackHigh(Depth(0).slot, normals_.apply_slot);  // the depth image's slot, and the normal image's in the high half (0: the apply's own depth normal)
+    static_assert(kBindlessTextureCount <= 0x8000u);
+    if (direct && car_sun_lookup_slot != kNoSlot)
+      push.slots[3] = ao_gbuffer::PackHigh(Depth(0).slot, 0x8000u | car_sun_lookup_slot);
     // The apply's slots.x and slots.y: the depth plane's slot and the host sample as the base push has them, and in their high halves the car sun
     // image's slot and its lookup's (hlsl/ao_apply_ps.hlsl ApplyLoadStored).
     push.slots[0] = base.slots[0] & 0xFFFFu;
