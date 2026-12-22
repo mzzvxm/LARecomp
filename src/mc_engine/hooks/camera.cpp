@@ -25,7 +25,6 @@
 #include "mc_engine/camera/camera_orbit_core.h"
 #include "mc_engine/camera/menu_camera.h"
 #include "mc_engine/input/mouse_look.h"
-#include "mc_engine/menus/pause_menu.h"
 #include "larecomp_guest.h"
 #include "../sdk_access.h"
 
@@ -191,12 +190,22 @@ void Patch_DebugCam(PPCRegister& r3) {
     MenuCam_NoteFreecam(px, py, pz, g_freecam_yaw, g_freecam_pitch);
 }
 
+// How far this camera tick is into the pause screen's shot of the car, and the shot's field of view. The game
+// computes both just before the field of view is scaled; a tick without the blend leaves them at zero.
+static double g_shot_weight = 0.0;
+static double g_shot_fov = 0.0;
+
+void Patch_PauseShotFov(PPCRegister& f31, PPCRegister& r29) {
+    auto* base = larecomp::guest::Membase();
+    g_shot_weight = f31.f64;
+    g_shot_fov = ReadGuestF32(base, r29.u32 + 4404);
+}
+
 void Patch_FOVScale(PPCRegister& f1, PPCRegister& r24) {
-    const double scale = larecomp::camorbit::FovScaleForCamera(r24.s32, PauseMenuOpen(), larecomp::settings::fov_1p_scale.Get(),
+    const double scale = larecomp::camorbit::FovScaleForCamera(r24.s32, larecomp::settings::fov_1p_scale.Get(),
                                                                larecomp::settings::fov_3p_scale.Get());
-    if (scale != 1.0) {
-        f1.f64 = f1.f64 * scale;
-    }
+    f1.f64 = larecomp::camorbit::FovForView(f1.f64, scale, g_shot_weight, g_shot_fov);
+    g_shot_weight = 0.0;
 }
 
 // BadassBaboon's Recomp Adjustments:
@@ -452,6 +461,7 @@ void MCLACameraTransitionComplete(PPCRegister& r3) {
 bool Patch_DebugCamGate() { return false; }
 void Patch_DebugCam(PPCRegister& r3) {}
 void Patch_FOVScale(PPCRegister& f1, PPCRegister& r24) {}
+void Patch_PauseShotFov(PPCRegister& f31, PPCRegister& r29) {}
 void MCLACameraPosSmoothing(PPCRegister& f13) {}
 void MCLACameraLookAtSmoothing(PPCRegister& f0) {}
 void MCLACameraBoomFilters(PPCRegister& f13, PPCRegister& f9, PPCRegister& f1) {}

@@ -4,6 +4,7 @@
 //                                                 recorded frame and prints how far from the car's middle the OLD look's "zero" sat on them.
 // Or by hand: clang++ -std=c++20 -I src/mc_engine src/mc_engine/camera/camera_orbit_test.cpp -o camera_orbit_test
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -530,10 +531,37 @@ void TestShortBoomRig() {
 
 void TestFovScale() {
   using namespace larecomp::camorbit;
-  Check(FovScaleForCamera(1, false, 1.2, 1.5) == 1.2, "fov: cockpit takes the cockpit scale", __LINE__);
-  for (int chase : {2, 3, 4}) Check(FovScaleForCamera(chase, false, 1.2, 1.5) == 1.5, "fov: chase views take the chase scale", __LINE__);
-  for (int other : {-1, 0, 5, 6}) Check(FovScaleForCamera(other, false, 1.2, 1.5) == 1.0, "fov: bumper, cutscene and menus keep the game's", __LINE__);
-  for (int view : {1, 2, 3, 4}) Check(FovScaleForCamera(view, true, 1.2, 1.5) == 1.0, "fov: the pause screen keeps the game's", __LINE__);
+  Check(FovScaleForCamera(1, 1.2, 1.5) == 1.2, "fov: cockpit takes the cockpit scale", __LINE__);
+  for (int chase : {2, 3, 4}) Check(FovScaleForCamera(chase, 1.2, 1.5) == 1.5, "fov: chase views take the chase scale", __LINE__);
+  for (int other : {-1, 0, 5, 6}) Check(FovScaleForCamera(other, 1.2, 1.5) == 1.0, "fov: bumper, cutscene and menus keep the game's", __LINE__);
+}
+
+// The pause screen: the game blends the field of view from the driving angle to the shot's. The scale follows that blend, so no frame
+// may step further than the two ends of the blend do between the same weights.
+void TestFovPauseBlend() {
+  using larecomp::camorbit::FovForView;
+  const float driving = 40.0f, shot = 25.0f;
+  for (int frames : {38, 91}) {  // the blend's length at 60 and at 144 frames a second
+    for (double scale : {0.7, 1.0, 1.2, 1.6}) {
+      for (bool closing : {false, true}) {
+        double last = 0.0;
+        for (int i = 0; i <= frames + 4; ++i) {
+          const int step = std::clamp(i - 2, 0, frames);
+          const float weight = static_cast<float>(closing ? frames - step : step) / static_cast<float>(frames);
+          const float game = driving + (shot - driving) * weight;
+          const double out = FovForView(game, scale, weight, shot);
+          if (scale == 1.0) Check(out == static_cast<double>(game), "fov blend: at 1.0 the game's value, bit for bit", __LINE__);
+          if (weight == 0.0f) Check(out == driving * scale, "fov blend: the driving view has the set angle", __LINE__);
+          if (weight == 1.0f) Check(out == shot, "fov blend: the pause shot has the game's angle", __LINE__);
+          const double own_step = std::fabs(shot - driving * scale) / frames;
+          if (i) Check(std::fabs(out - last) <= own_step + 1e-4, "fov blend: no step beyond the blend's own", __LINE__);
+          last = out;
+        }
+      }
+    }
+  }
+  // Where the game has no shot (driving, and a pause that leaves the driving camera in view) the set angle stays.
+  Check(FovForView(driving, 1.6, 0.0, shot) == driving * 1.6, "fov blend: no shot keeps the set angle", __LINE__);
 }
 
 void TestLegacyGate() {
@@ -637,6 +665,7 @@ int main(int argc, char** argv) {
   TestPlayerAdjust();
   TestShortBoomRig();
   TestFovScale();
+  TestFovPauseBlend();
   for (int i = 1; i < argc; ++i) {
     const int r = Replay(argv[i]);
     if (r != 0) return r;
