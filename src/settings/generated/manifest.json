@@ -3382,6 +3382,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_reflection_marker": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/GPU",
+  "help": "\"Leaves out the few far city corners that have no reflection height, which drew tall dark blocks in the water. \"\n    \"Applies live when the shader variant is available.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_glow_visibility": {
   "type": "std::string",
   "default": "\"soft\"",

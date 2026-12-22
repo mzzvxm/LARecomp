@@ -72,7 +72,7 @@ void TestWord() {
 void TestTable_() {
   const char* why = nullptr;
   Check(chain::TableIsValid(chain::kFeatures, &why), std::string("the built-in table is valid ") + (why ? why : ""));
-  Check(chain::kFeatureCount == 17, "seventeen built-in features");
+  Check(chain::kFeatureCount == 18, "eighteen built-in features");
   {
     const uint32_t hdr = chain::FeatureBit(sp::kFeatureHdrScene);
     const uint32_t curve = chain::FeatureBit(sp::kFeatureToneCurve);
