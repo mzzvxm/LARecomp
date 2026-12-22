@@ -333,6 +333,7 @@ void HitMain(uint3 thread : SV_DispatchThreadID) {
   lamp.cos_outer = 0.786f;
   lamp.cos_inner = 0.978f;
   lamp.law = beam.meta.w & 3u;
+  lamp.flags = beam.meta.w & 0x70u;  // Headlight shoulder, matching direct lighting.
   lamp.law_a = beam.colour_law.w;
   float3 landing = origin + aim * hit.distance;
   float incident = LlLightScale(lamp, landing, hit.normal, 1.0f);

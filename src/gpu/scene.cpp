@@ -3296,6 +3296,7 @@ void Scene::FillVariantBlock(uint32_t feature, const ConstantBanks::Banks& banks
       const headlight_rules::HeadlightConstants* from_frame = light_manager_ ? light_manager_->HeadlightBlock() : nullptr;
       headlight_rules::HeadlightConstants block = from_frame ? *from_frame : headlights_->Block();
       // The lamp's size and the footprint of the shadow lookup (the settings, live).
+      block.header[3] = float(larecomp::settings::mcla_gpu_headlight_shoulder.Get());
       headlight_rules::SetShadowKernel(&block, larecomp::gpu::shadow_filter::MakeParams(0.01 * larecomp::settings::mcla_gpu_headlight_shadow_lamp_cm.Get(),
                                                                                         int(larecomp::settings::mcla_gpu_headlight_shadow_kernel.Get())));
       // The camera as this draw's own pixel constants say: c15 is row 3 of the view inverse (the position). A pass with another camera (a reflection map) is lit
