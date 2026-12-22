@@ -477,6 +477,16 @@ void KeyHeldOpen(const fs::path&) {
     idn::SetPendingRecoveryCode("ABCDE-FGHJK-MNPQR-STVWX");  // a change that would be saved
     CheckEq(Slurp(key), before, "the key file is the same bytes: nothing was written over it");
     Check(!fs::exists(key.string() + ".unreadable"), "and it was not moved aside");
+#if __has_include("../identity_core.h")
+    hold = CreateFileW(key.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                       nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(hold != INVALID_HANDLE_VALUE && LockFile(hold, 1, 0, 1, 0), "deny a byte after a successful open");
+    idn::core::KeyRecord rec;
+    Check(idn::core::LoadKey(IdentityDir(), Hex16(kXuid), rec) == idn::core::Load::kBusy,
+          "a read error does not make the key unreadable");
+    if (hold != INVALID_HANDLE_VALUE) CloseHandle(hold);
+    Check(idn::core::LoadKey(IdentityDir(), Hex16(kXuid), rec) == idn::core::Load::kLoaded, "retry after unlocking");
+#endif
     Check(!fs::exists(IdentityDir() / (Hex16(kXuid) + ".key.tmp")), "no temp file is left");
 }
 
