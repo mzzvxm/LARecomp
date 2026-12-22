@@ -181,14 +181,16 @@ See each program's header comment for its full option list.
 
 ## Hosting large rooms
 
-Set `online_version_min = 2` in the relay's `server.toml` before hosting rooms above 16 players. Leave `online_version_max` unset unless you need an upper limit. By default the relay accepts every version. A client without a version counts as version 1 and can crash in a large room. Version 2 supports 31 players in a room and 16 in a race. The range applies to new registrations across the whole relay. Reloading leaves existing players connected.
+The relay defaults to `online_version_min = 2` in `server.toml`. Rooms can hold up to 31 players, with up to 16 racers. A game that sends no version counts as version 1.
+
+To allow older games, set `online_version_min = 1`. This limits every room to 16 players. After raising the minimum back to 2, the limit stays until the last version 1 player disconnects. If an older file sets only `online_version_max = 1`, it accepts version 1 alone.
 
 | Relay setting | Default | What it limits |
 |---|---|---|
 | `limit_peer_pps` | 5000 | Packets per second per player |
 | `limit_discovery_pps` | 50 | Discovery packets per second per player |
 | `limit_unanswered_pps` | 1000 | Packets per second to players who have yet to reply |
-| `limit_ip_pps` | 60000 | Packets per second from everyone at one address |
+| `limit_ip_pps` | 80000 | Packets per second from everyone at one address |
 | `limit_fanout_pps` | 100000 | Broadcast copies per second across the relay |
 | `max_peers_per_ip` | 128 | Simultaneous players per address, configurable from 1 to 4096 |
 
@@ -201,9 +203,9 @@ Keep the keys and complete URLs private. Read the key from the indicated file in
 | Service | Local address | Key | Actions |
 |---|---|---|---|
 | Relay on UDP 31000 | `http://127.0.0.1:31001/?key=KEY` | `relay_admin.key` | Inspect sessions and players, kick a player, ban or unban an address. Bans persist in `relay_bans.txt`. |
-| Master with `--admin-port 31005` | `http://127.0.0.1:31005/?key=KEY` | `master_admin.key` | Under **Relays**, hide or restore a listing. **Nicks** is read-only. |
+| Master with `--admin-port 31005` | `http://127.0.0.1:31005/?key=KEY` | `master_admin.key` | Under **Relays**, hide or restore a listing. Hidden relays stay hidden even if you restart without the panel. **Nicks** is read-only. |
 
-For a remote host, run the following on your computer with your SSH login and host. Use the same local and remote port numbers as the services. Leave the connection open while using the panels, then close it.
+For a remote host, run the following on your computer with your SSH login and host. For the relay, the local port must match the relay’s panel port. Make relay changes from the dashboard itself. The relay rejects changes sent from other pages. Leave the connection open while using the panels, then close it.
 
 ```sh
 ssh -N -L 127.0.0.1:31001:127.0.0.1:31001 -L 127.0.0.1:31005:127.0.0.1:31005 user@server
