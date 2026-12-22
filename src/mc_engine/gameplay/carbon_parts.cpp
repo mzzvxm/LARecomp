@@ -130,6 +130,10 @@ constexpr uint8_t kGrpExtras = 0x80;  // grill, intercooler, exhaust, bike shell
 // interior, wheels-related and occluders keep their own shaders. On a mixed
 // part, materials without carbon passes keep their own technique too.
 //
+// The roof slots (0, 1, 22) are the exception: a soft top has no carbon
+// technique, so carbon takes it off. A roofless car is a look some players
+// want. Off by default, and only offered on a car with a top.
+//
 // The two trunk slots only hold a swapped or wide trunk. The lid a car ships
 // with is part of the body model and is handled separately.
 constexpr uint8_t kSlotGroup[55] = {
@@ -281,6 +285,8 @@ void StoreInOwnedRecord(uint8_t* base, uint32_t custom, uint32_t offset,
     }
 }
 
+thread_local bool g_roof_pass = false;  // a roof slot is being drawn in carbon
+
 // Shared predicate for both draw-loop sites. veh = the vehicle being drawn
 // (r31 in sub_8235D500).
 bool SlotWantsCarbon(uint8_t* base, uint32_t sp, int slot, uint32_t veh) {
@@ -373,6 +379,7 @@ bool Hook_CarbonPartPush(const PPCRegister& r1, PPCRegister& r27, PPCRegister& r
     if (SlotWantsCarbon(base, sp, slot, veh)) {
         const uint32_t group = ReadGuestBE32(base, kCarbonGroupId);
         WriteGuestBE32(base, kForcedTechniqueGroup, group);
+        g_roof_pass = kSlotGroup[slot] == kGrpRoof;
     }
     return true;
 }
@@ -387,9 +394,10 @@ bool Hook_CarbonPartPop(const PPCRegister& r1, PPCRegister& r27, PPCRegister& r3
     const int slot = static_cast<int>(static_cast<int32_t>(r27.u64));
     const uint32_t veh = static_cast<uint32_t>(r31.u64);
 
-    if (SlotWantsCarbon(base, sp, slot, veh))
+    if (SlotWantsCarbon(base, sp, slot, veh)) {
         WriteGuestBE32(base, kForcedTechniqueGroup, 0xFFFFFFFFu);
-
+        g_roof_pass = false;
+    }
     return true;
 }
 
@@ -442,8 +450,10 @@ constexpr int kTrunkSlot = 4;
 
 thread_local bool g_trunk_pass = false;
 
-// True when the forced carbon group has no technique on this shader.
+// True when the forced carbon group has no technique on this shader and the
+// material is to keep its own.
 bool LacksCarbon(const uint8_t* base, uint32_t shader, uint32_t bucket) {
+    if (g_roof_pass) return false;
     const uint32_t group = ReadGuestBE32(base, kForcedTechniqueGroup);
     if (group == 0xFFFFFFFFu || group != ReadGuestBE32(base, kCarbonGroupId)) return false;
     const uint32_t map = ReadGuestBE32(base, shader + kShaderTechniqueMap);
@@ -530,7 +540,7 @@ constexpr MenuRow kMenuRows[] = {
     {kGrpBumpers, "RxCarbonBumpers", "BUMPERS"},
     {kGrpBody,    "RxCarbonBody",    "FENDERS & SKIRTS"},
     {kGrpSpoiler, "RxCarbonSpoiler", "SPOILER"},
-    {kGrpRoof,    "RxCarbonRoof",    "SOFT TOP"},
+    {kGrpRoof,    "RxCarbonRoof",    "ROOF (DROPS SOFT TOP)"},
 };
 constexpr uint32_t kMenuRowCount = sizeof(kMenuRows) / sizeof(kMenuRows[0]);
 
