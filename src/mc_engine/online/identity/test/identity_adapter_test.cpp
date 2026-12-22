@@ -825,6 +825,14 @@ void Client(const fs::path& tmp) {
     idn::Ticket cached{};
     Check(idn::CachedTicket(master.public_key(), cached) && idn::TicketNick(cached) == "Tester", "the ticket is cached for the next pass");
 
+    // A relay that restarted: told it no longer knows us, the worker proves the name again long before the lease ends.
+    std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+    const int proofs = relay.proofs();
+    idn::AdmissionLost();
+    Check(WaitFor([&] { return relay.proofs() > proofs; }, 9000), "a lost admission is proven again");
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    Check(relay.proofs() == proofs + 1, "once");
+
     // Cancel with nothing to cancel.
     idn::RequestCancelTransfer();
     Check(WaitFor([] { return LogHas("cancel transfer of \"Tester\": nothing_pending"); }, 15000), "cancel with nothing pending is answered nothing_pending");
