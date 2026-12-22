@@ -772,18 +772,58 @@ void CheckClassification() {
   Check(!ls::IsBillboardVs(0) && !ls::IsBillboardVs(0x1234), "identity 0 and a stranger are never billboards");
 }
 
+// The lamps' own car, and nothing else, is left out of its lamps' maps. The lamps are at the origin and shine down +z; the own car's root is 2 m behind them.
+void CheckOwnCar() {
+  const uint32_t mine = 1u << 3, other = 1u << 4;
+  struct View {
+    const char* name;
+    ls::ViewSpec spec;
+  };
+  std::vector<View> views(3);
+  views[0].name = "the lamps' middle";
+  views[1].name = "one lamp";
+  views[1].spec.eye[0] = -0.7;
+  views[2].name = "an eye pushed back";
+  views[2].spec.eye[2] = -0.8;
+  views[2].spec.lamps_m = 0.8;
+  for (const View& v : views) {
+    const std::string name = std::string(v.name) + ": ";
+    const double own_root[3] = {0.0, -0.3, -2.0};
+    // A car alongside, its root nearer to the lamps' line than the own car's is, and nearer to one lamp's eye.
+    const double beside[3] = {-2.4, -0.3, -0.5};
+    // A car ahead, its root at 0.5, 2 and 3.4 m from the eye.
+    const double ahead[3][3] = {{0.0, -0.3, 0.4}, {0.3, -0.3, 1.9}, {0.0, -0.3, 3.38}};
+    ls::OwnCarSearch own;
+    own.Consider(v.spec, ahead[0], other);
+    own.Consider(v.spec, beside, other);
+    own.Consider(v.spec, own_root, mine);
+    own.Consider(v.spec, ahead[1], other);
+    Check(own.ids == mine, name + "the own car is the one behind the lamps on their axis, not the car alongside or ahead");
+    Check(ls::IsOwnCar(v.spec, own.ids, own_root, mine), name + "the own car's body is left out");
+    const double bumper[3] = {0.0, -0.3, 0.4};  // a part with a root of its own, ahead of the lamps
+    const double mirror[3] = {1.0, 0.3, -0.9};
+    Check(ls::IsOwnCar(v.spec, own.ids, bumper, mine) && ls::IsOwnCar(v.spec, own.ids, mirror, mine), name + "the own car's loose parts are left out wherever their roots are");
+    for (const double* root : {ahead[0], ahead[1], ahead[2]}) {
+      Check(!ls::IsOwnCar(v.spec, own.ids, root, other), name + "another car's part close ahead casts");
+      Check(!ls::IsOwnCar(v.spec, own.ids, root, 0u), name + "a part with no identity, ahead of the lamps, casts");
+      Check(!ls::IsOwnCar(v.spec, 0u, root, other), name + "with no own car among the draws, a car ahead casts");
+    }
+    Check(ls::IsOwnCar(v.spec, own.ids, own_root, 0u) && ls::IsOwnCar(v.spec, 0u, own_root, mine), name + "without an identity, a part behind the lamps is the own car's");
+    const double far_own[3] = {0.0, 0.0, -12.0};
+    Check(!ls::IsOwnCar(v.spec, own.ids, far_own, mine) && !ls::IsOwnCar(v.spec, 0u, far_own, 0u), name + "a part far from the lamps is never the own car's");
+  }
+}
+
 void CheckSelection() {
-  const double eye[3] = {0, 0, 0};
-  const double near_car[3] = {1.0, 0.0, 2.0};
-  const double far_car[3] = {0.0, 0.0, 12.0};
-  Check(ls::IsOwnCar(near_car, eye) && !ls::IsOwnCar(far_car, eye), "a vehicle part within 3.5 m of the eye is the lamps' own car");
+  CheckOwnCar();
   // Selection: the own car's parts go, the rest stay in draw order; over the budget the farthest go.
   std::vector<ls::Candidate> cands;
   for (uint32_t i = 0; i < 10; ++i) {
     ls::Candidate c;
     c.index = i;
     c.distance = double(i) * 5.0;
-    c.vehicle = (i == 0 || i == 1);  // two parts of the car at the lamps (0 m and 5 m: only the first is inside the radius)
+    c.vehicle = (i == 0 || i == 1);  // two vehicle parts: the first is the own car's, the second another car's
+    c.own_car = i == 0;
     cands.push_back(c);
   }
   uint32_t skipped[size_t(ls::Skip::kCount)] = {};
