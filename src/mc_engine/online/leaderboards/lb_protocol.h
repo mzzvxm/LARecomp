@@ -117,6 +117,9 @@ std::vector<uint8_t> EncodeRequest(const Request& req);
 bool DecodeRequest(const std::vector<uint8_t>& bytes, Request& req);
 std::vector<uint8_t> EncodeResponse(const Response& resp);
 bool DecodeResponse(const std::vector<uint8_t>& bytes, Response& resp);
+// DecodeResponse keeps a value that IsValidColumn refuses, so that one of them does
+// not cost the page. The game leaves these columns out.
+void DropInvalidColumns(Response& resp);
 
 // Orders two values of the same column: <0, 0, >0. Floats compare as numbers;
 // a NaN equals another NaN and sorts below every number, so the order is a
