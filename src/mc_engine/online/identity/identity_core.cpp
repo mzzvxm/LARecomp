@@ -146,10 +146,11 @@ namespace {
 // Writes `data` to a new file at `path` and has it on the disk before it returns (false on any failure): the rename that follows
 // must not be able to put a file with no content in a good file's place after a power loss. On Linux the file is created with
 // mode 0600 from the start (a chmod afterwards leaves a window in which a copy of the plain key is readable by other users).
-bool WriteAndFlush(const fs::path& path, const std::string& data) {
+bool WriteAndFlush(const fs::path& path, const std::string& data, bool& created) {
 #ifdef _WIN32
-    const HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    const HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
+    created = true;
     bool ok = true;
     const char* at = data.data();
     size_t left = data.size();
@@ -163,9 +164,9 @@ bool WriteAndFlush(const fs::path& path, const std::string& data) {
     ok = ok && FlushFileBuffers(h);
     return CloseHandle(h) && ok;
 #else
-    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     if (fd < 0) return false;
-    ::fchmod(fd, 0600);  // a leftover file of an earlier run keeps its old mode otherwise
+    created = true;
     bool ok = true;
     const char* at = data.data();
     size_t left = data.size();
@@ -201,20 +202,33 @@ fs::path FreeCopyName(const fs::path& path, const std::string& suffix) {
     return {};
 }
 
-}  // namespace
-
-// Through a temp file and a rename, so a crash never leaves half a key.
-bool WriteFileAtomic(const fs::path& p, const std::string& data) {
+// Publish only a complete file. A first key must still be the first when it goes into place.
+bool WriteAtomic(const fs::path& p, const std::string& data, SaveMode mode) {
     std::error_code ec;
     fs::create_directories(p.parent_path(), ec);
-    const fs::path tmp = WithSuffix(p, ".tmp");
-    if (!WriteAndFlush(tmp, data)) {
-        fs::remove(tmp, ec);  // a half-written temporary file is not left behind (it may hold a sealed key)
-        return false;
+    const fs::path tmp = WithSuffix(p, ("." + NewSalt() + ".tmp").c_str());
+    bool created = false;
+    bool ok = WriteAndFlush(tmp, data, created);
+    if (ok && mode == SaveMode::kCreate) {
+#ifdef _WIN32
+        ok = MoveFileW(tmp.c_str(), p.c_str()) != 0;
+        if (ok) return true;
+#else
+        ok = ::link(tmp.c_str(), p.c_str()) == 0;
+#endif
+    } else if (ok) {
+        fs::rename(tmp, p, ec);
+        if (!ec) return true;
+        ok = false;
     }
-    fs::rename(tmp, p, ec);
-    if (ec) fs::remove(tmp, ec);
-    return !ec;
+    if (created) fs::remove(tmp, ec);
+    return ok;
+}
+
+}  // namespace
+
+bool WriteFileAtomic(const fs::path& p, const std::string& data) {
+    return WriteAtomic(p, data, SaveMode::kReplace);
 }
 
 fs::path DefaultIdentityDir() {
@@ -287,10 +301,10 @@ Load LoadKey(const fs::path& dir, const std::string& id, KeyRecord& out) {
     return ok ? Load::kLoaded : Load::kUnreadable;
 }
 
-bool SaveKey(const fs::path& dir, const std::string& id, const KeyRecord& record) {
+bool SaveKey(const fs::path& dir, const std::string& id, const KeyRecord& record, SaveMode mode) {
     std::string sealed;
     std::string plain = Serialize(record);
-    const bool ok = Seal(plain, sealed) && WriteFileAtomic(KeyPath(dir, id), sealed);
+    const bool ok = Seal(plain, sealed) && WriteAtomic(KeyPath(dir, id), sealed, mode);
     crypto_wipe(plain.data(), plain.size());
     return ok;
 }

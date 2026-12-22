@@ -48,7 +48,7 @@ void DeriveFromSeed(State& s) {
 }
 
 bool SaveLocked() {
-    if (g.read_only) return false;  // already reported when it was found
+    if (g.read_only || g.restart_needed) return false;
     const bool ok = core::SaveKey(IdentityDir(), g.profile_id, g.rec);
     if (!ok) LARECOMP_APP_ERROR("[identity] cannot save {}", KeyPath().string());
     return ok;
@@ -107,7 +107,7 @@ void ApplyProfileIdentity() {
     }
     if (!have) {
         RandomBytes(g.rec.seed, 32);
-        if (!SaveLocked()) {
+        if (g.read_only || !core::SaveKey(IdentityDir(), g.profile_id, g.rec, core::SaveMode::kCreate)) {
             g.read_only = true;
             LARECOMP_APP_ERROR("[identity] the new identity will not survive this session");
         } else
