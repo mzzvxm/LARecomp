@@ -2180,6 +2180,15 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
       }
     }
   }
+  // The far city's mirror image on the water: a vertex with no reflection height in its colour gets no position (shaderpack/variants/reflect_marker.h).
+  constexpr uint32_t marker_feature = larecomp::shaderpack::kFeatureReflectMarker;
+  if (d.vs && (d.vs->features & chain::FeatureBit(marker_feature)) && larecomp::settings::mcla_gpu_reflection_marker.Get() &&
+      chain::FeaturesOf(pipeline_key.vs_variant) == 0) {
+    const uint32_t word = chain::Word(chain::FeatureBit(marker_feature), chain::SpecOf(pipeline_key.vs_variant));
+    if (d.vs->HasWord(word)) {
+      pipeline_key.vs_variant = word;
+    }
+  }
   // The per-texture material row (gbuffer_materials.h) of the texture the draw's pixel shader takes its colour from (the material table's diffuse slot: slot 0 for almost every shader, the
   // windows', tiles' and metal props' second), looked up once per draw that writes the planes (a cache hit; empty at no cost unless a table file exists or the census is on).
   // CHECK: not compiled with the rest of Scene (no build in this package).
@@ -2224,6 +2233,10 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
         ui_fallback.key = key;
         ui_fallback.key.ps_variant = chain::SpecOf(key.ps_variant);
         return &ui_deferral;
+      }
+      // The reflection's vertex variant has the game's own pipeline to fall back to (below).
+      if (chain::HasFeature(key.vs_variant, marker_feature)) {
+        return &waits;
       }
       return variant_wait::AskFor(extras_of(key)) == variant_wait::Ask::kAlways ? &waits : &deferral;
     };
@@ -2277,6 +2290,15 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
       }
       d.pipeline = pipelines_->Get(pipeline_key, inputs, ask_for(pipeline_key), &pending);
     }
+    if (!d.pipeline && chain::HasFeature(pipeline_key.vs_variant, marker_feature)) {
+      // Being made in the background, or its build failed: the game's own vertex shader draws meanwhile.
+      if (!pending) {
+        pipelines_->NoteVariantFailedDraw();
+      }
+      pipeline_key.vs_variant = chain::SpecOf(pipeline_key.vs_variant);
+      pending = false;
+      d.pipeline = pipelines_->Get(pipeline_key, inputs, ask_for(pipeline_key), &pending);
+    }
     if (ui_fallback.used) {
       // CHECK: on D3D12 and Vulkan, compare consecutive cold UI frames as the
       // sharpening takes over. The same draw still writes colour and stencil.
@@ -2301,6 +2323,10 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
   if (!glow_neutral_logged_ && chain::HasFeature(pipeline_key.ps_variant, glow_feature)) {
     glow_neutral_logged_ = true;
     REXLOG_INFO("[gpu] reflected lamp glow: using BC1 chroma correction (PS {:016X}, variant {:#x})", d.key.ps, pipeline_key.ps_variant);
+  }
+  if (!reflect_marker_logged_ && chain::HasFeature(pipeline_key.vs_variant, marker_feature)) {
+    reflect_marker_logged_ = true;
+    REXLOG_INFO("[gpu] water reflection: vertices with no reflection height are left out (VS {:016X}, variant {:#x})", d.key.vs, pipeline_key.vs_variant);
   }
   Lap(Stage::kPipeline);
 

@@ -129,6 +129,8 @@ inline constexpr FeatureInfo kFeatures[] = {
     {kFeatureGlowNeutral, "glow_neutral", Stage::kPixel, 0, 0, true, 0},
     {kFeatureToneCurve, "tone_curve", Stage::kPixel, 16, FeatureBit(kFeatureHdrScene) | FeatureBit(kFeatureToneCapture), false, 0},
     {kFeatureToneCapture, "tone_capture", Stage::kPixel, 16, FeatureBit(kFeatureHdrScene) | FeatureBit(kFeatureToneCurve), false, 0},
+    // The far city's reflection vertex shaders (variants/reflect_marker.h): the stage composes with nothing and has the packed normal twin.
+    {kFeatureReflectMarker, "reflect_marker", Stage::kVertex, 0, 0, true, 0},
 };
 
 constexpr size_t kFeatureCount = sizeof(kFeatures) / sizeof(kFeatures[0]);
