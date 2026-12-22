@@ -1,9 +1,11 @@
+#include "menu_items.h"
 #include "pause_tab_rows.h"
 
 #include <algorithm>
 #include <array>
 #include <cstdio>
 #include <initializer_list>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -89,6 +91,19 @@ int main() {
           "the previous list keeps its original rows in order");
     check(lists.HasRows(kInventory, {kMedal, kRibbon}),
           "the unrelated list keeps its rows");
+
+    using namespace mcla_menu;
+    static constexpr double kValues[] = {1.0, 2.0};
+    constexpr ItemDef kPage[] = {
+        Dbl("A", "first", "FIRST: ", kValues, 2, "%g"),
+        Submenu("B", "OTHER PAGE", "OtherMenu"),
+        Bool("C", "second", "SECOND: "),
+        Action("D", kActionResetChaseCamera),
+    };
+    std::vector<std::string_view> reset;
+    ForEachPageSetting(kPage, 4, [&](const char* name) { reset.push_back(name); });
+    check(reset == std::vector<std::string_view>{"first", "second"},
+          "RESET changes the page's own settings, not the menu another row opens");
 
     if (!failures) std::puts("pause_tab_rows_test: PASS");
     return failures != 0;
