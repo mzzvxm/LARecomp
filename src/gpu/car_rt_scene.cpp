@@ -610,6 +610,10 @@ bool CarRtScene::WantsResolve(bool gate_unused) const {
   return rt_scene::NeedsResolve(ready_, gate_unused, Wants(), ready_ && service_ && service_->CityWanted());
 }
 
+void CarRtScene::SetTriggerView(const temporal::Mat4* view) {
+  if (service_) service_->SetTriggerView(view);
+}
+
 bool CarRtScene::OnResolve(const ResolveRecord& record, const ResolveCache::Summary& summary, plume::RenderCommandList* list,
                            uint32_t slot) {
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kRtBuild);
@@ -973,7 +977,7 @@ bool CarRtScene::OnResolve(const ResolveRecord& record, const ResolveCache::Summ
 // the top level without the car (rt_scene_service.h)
 // ---------------------------------------------------------------------------
 // If no car contributes, the world effects can still use a city top level. The
-// scene service supplies the main camera predicted from the last anchor poses.
+// scene service supplies the depth camera or a prediction from the last anchor poses.
 bool CarRtScene::OnResolveCityOnly(plume::RenderCommandList* list, uint32_t slot) {
   if (service_ == nullptr || city_ == nullptr || hit_ == nullptr || !standin_ || !city_->wanted()) {
     return false;
