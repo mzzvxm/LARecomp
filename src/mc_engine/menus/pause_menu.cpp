@@ -2123,14 +2123,11 @@ const ItemDef kTodItems[] = {
 // customization data and goes into the save with it, so each car keeps its
 // own. Nothing here is a global setting and SAVE SETTINGS is not needed.
 //
-// ROOF is labelled for what it actually does: a convertible's soft top has no
-// carbon technique and disappears instead of turning carbon. TRUNK is
-// per-model too — cars whose trunk shader lacks the technique stay painted.
 const ItemDef kCarbonItems[] = {
     Carbon("PM_RxCarbonHood",    kCarbonHood,    "HOOD: "),
     Carbon("PM_RxCarbonTrunk",   kCarbonTrunk,   "TRUNK: "),
     Carbon("PM_RxCarbonDoors",   kCarbonDoors,   "DOORS: "),
-    Carbon("PM_RxCarbonRoof",    kCarbonRoof,    "ROOF: ", " (DROPS SOFT TOP)"),
+    Carbon("PM_RxCarbonRoof",    kCarbonRoof,    "SOFT TOP: "),
     Carbon("PM_RxCarbonBumpers", kCarbonBumpers, "BUMPERS: "),
     Carbon("PM_RxCarbonBody",    kCarbonBody,    "FENDERS & SKIRTS: "),
     Carbon("PM_RxCarbonSpoiler", kCarbonSpoiler, "SPOILER: "),
