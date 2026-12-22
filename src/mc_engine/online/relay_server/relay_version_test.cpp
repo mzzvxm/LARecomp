@@ -350,7 +350,7 @@ int main() {
   const fs::path data_dir = root / "data";
   fs::create_directories(data_dir);
   const std::string base_cfg = "name = \"Version Test Relay\"\nidentity_master_key = \"\"\n";
-  WriteFile(data_dir / "server.toml", base_cfg + "online_version_min = 2\nonline_version_max = 3\n");
+  WriteFile(data_dir / "server.toml", "online_version_max = 1\n");
   const fs::path log_path = root / "relay.log";
   TestLogCapture capture(log_path);
   Check(capture.good(), "capture relay log");
@@ -365,6 +365,14 @@ int main() {
   std::atomic<int> relay_rc{-1};
   std::thread relay([&] { relay_rc = larecomp_relay_program_main(int(args.size()), args.data()); });
 
+  Check(WaitRange(port, 1, 1, 6000), "maximum alone starts a version 1 relay");
+  if (relay_rc.load() != -1) {
+    relay.join();
+    capture.Finish();
+    fs::remove_all(root);
+    return 1;
+  }
+  WriteFile(data_dir / "server.toml", base_cfg + "online_version_min = 2\nonline_version_max = 3\n");
   const bool up = WaitRange(port, 2, 3, 6000);
   Check(up, "range query is answered: red");
   const RangeAnswer initial = AskRange(port, 0x12345678u);
@@ -481,8 +489,8 @@ int main() {
     SetProps(as, 1, true, 99, false);
     Check(SendRegister(any, as) && WaitAck(any, &as), "guard: absent range accepts a high number");
   }
-  WriteFile(data_dir / "server.toml", base_cfg + "online_version_min = 1\nonline_version_max = 1\n");
-  Check(WaitRange(port, 1, 1), "range 1..1 published: red");
+  WriteFile(data_dir / "server.toml", base_cfg + "online_version_max = 1\n");
+  Check(WaitRange(port, 1, 1), "maximum alone reloads as version 1");
   {
     Raw none(port);
     SessionInfo ns = BaseSession(0x6001, true);
