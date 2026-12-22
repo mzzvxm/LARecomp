@@ -7,7 +7,6 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
-#include <ctime>
 #include <fstream>
 #include <map>
 #include "../../modloader/texture.h"
@@ -28,6 +27,7 @@
 
 #include "../../modloader/modsbrowser/mod_browser_ui.h"
 #include "friends.h"
+#include "../local_date.h"
 #include "picture_cache.h"
 #include "picture.h"
 #include "mc_engine/ui/hub.h"
@@ -429,12 +429,7 @@ private:
         }
     }
 
-    static std::string Date(int64_t when) {
-        const std::time_t t = std::time_t(when);
-        char date[32];
-        std::strftime(date, sizeof(date), "%d %b %Y", std::localtime(&t));
-        return date;
-    }
+    static std::string Date(int64_t when) { return larecomp::online::LocalDate(when, "%d %b %Y"); }
 
     void Go(Page page) {
         page_ = page;
@@ -642,12 +637,7 @@ private:
         ImGui::PushFont(nullptr, kTextSize * 1.3f);
         ImGui::TextUnformatted(it->nick.c_str());
         ImGui::PopFont();
-        if (it->since) {
-            const std::time_t t = std::time_t(it->since);
-            char date[32];
-            std::strftime(date, sizeof(date), "%d %b %Y", std::localtime(&t));
-            Dim(std::string("Friends since ") + date);
-        }
+        if (const std::string date = Date(it->since); !date.empty()) Dim("Friends since " + date);
         ImGui::Separator();
         if (Option("Favorite", it->favorite ? "On" : "Off")) fr::Do("favorite", picked_);
         if (Option("View profile", ">")) {
