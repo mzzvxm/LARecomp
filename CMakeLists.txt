@@ -2581,6 +2581,22 @@ else()
     elseif(Threads_FOUND)
         target_link_libraries(larecomp_master_server_test PRIVATE Threads::Threads)
     endif()
+    # Host test of the master admin panel (--admin-port): off by default, loopback only,
+    # its own key, Host and Origin checks, hiding a relay across a restart, read-only
+    # nick lookup. Loopback ports 31600-31699 only.
+    add_executable(larecomp_master_admin_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/master_server/master_admin_test.cpp
+        src/mc_engine/online/master_server/identity_registry.cpp
+        src/mc_engine/online/rate_my_ride/rmr_net.cpp
+        src/mc_engine/online/rate_my_ride/rmr_protocol.cpp
+        thirdparty/monocypher/monocypher.c
+    )
+    if(WIN32)
+        target_compile_definitions(larecomp_master_admin_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+        target_link_libraries(larecomp_master_admin_test PRIVATE ws2_32)
+    elseif(Threads_FOUND)
+        target_link_libraries(larecomp_master_admin_test PRIVATE Threads::Threads)
+    endif()
     # Host test of the Rate My Ride server contract: --data-dir, /status,
     # SIGTERM and systemd socket activation on loopback only.
     add_executable(larecomp_rmr_server_test EXCLUDE_FROM_ALL
@@ -2639,6 +2655,8 @@ else()
             LARECOMP_SERVER_VERSION="${LARECOMP_SERVER_VERSION}"
             LARECOMP_TEST_SERVER_VERSION="${LARECOMP_TEST_SERVER_VERSION}")
     endforeach()
+    target_compile_definitions(larecomp_master_admin_test PRIVATE
+        LARECOMP_SERVER_VERSION="${LARECOMP_SERVER_VERSION}")
     # The --bind <ip> option of the three servers above (src/mc_engine/online/bind_address.h; also LARECOMP_BIND) has a check
     # that needs no game, no SDK and no real server, on loopback only (127.0.0.1 and 127.0.0.2; it never opens a socket on
     # every interface): cmake --build <dir> --target larecomp_bind_address_test, then run it (exit 0 = passed).
