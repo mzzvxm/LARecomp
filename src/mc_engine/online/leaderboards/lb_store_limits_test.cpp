@@ -138,15 +138,17 @@ int main() {
     for (uint32_t i = 0; i < kRows; ++i) {
       uint8_t type = 0;
       int64_t bits = 0;
-      switch (i % 6) {
+      switch (i % 7) {
         case 0: type = lb::kTypeInt32; bits = static_cast<int64_t>(static_cast<int32_t>(i * 7919u % 1000u)); ++rankable; break;
         case 1: type = lb::kTypeInt64; bits = static_cast<int64_t>(i * 104729u % 100000u); ++rankable; break;
         case 2: type = lb::kTypeDouble; bits = bits_of(static_cast<double>(i * 31u % 777u) / 3.0); ++rankable; break;
         case 3: type = lb::kTypeDouble; bits = bits_of(std::nan("")); break;
+        case 5: type = lb::kTypeDouble; bits = bits_of(INFINITY); break;
         case 4: type = 200; bits = static_cast<int64_t>(i); break;
         default: type = lb::kTypeFloat; bits = 0x7FC00000; break;  // float NaN
       }
-      w.U64(1000 + i); w.Str("p"); w.I64(5); w.I64(5 + i % 11); w.U32(1);
+      w.U64(1000 + i); w.Str("p"); w.I64(5); w.I64(5 + i % 11); w.U32(2);
+      w.U32(1); w.U8(lb::kTypeDouble); w.I64(bits_of(std::nan("")));
       w.U32(lb::kAttrRating); w.U8(type); w.I64(bits);
     }
     {
@@ -164,6 +166,12 @@ int main() {
     check(!threw, "ranking mixed rows does not throw");
     check(first.total == rankable, "only rankable rows are ranked");
     check(first.rows.size() == 100, "a full page of ranked rows");
+    lb::Response decoded;
+    check(lb::DecodeResponse(lb::EncodeResponse(first), decoded) && decoded.rows.size() == 100,
+          "the client reads a full page from the old database");
+    for (const auto& row : decoded.rows)
+      check(row.columns.size() == 1 && row.columns.front().attr == lb::kAttrRating,
+            "only the valid column is sent");
     // Same-type rows keep descending order.
     bool ordered = true;
     for (size_t i = 1; i < first.rows.size(); ++i) {
