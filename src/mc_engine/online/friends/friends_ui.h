@@ -7,6 +7,8 @@
 // it is open.
 //
 
+#include <cstdint>
+
 namespace rex::ui {
 class IUISystem;
 }  // namespace rex::ui
@@ -20,6 +22,8 @@ void StartFriendsWindow(rex::ui::IUISystem& ui);
 void FriendsKeyPressed();
 // Opens the window on its next frame (the pause menu's FRIENDS rows). Any thread.
 void FriendsWindowOpen();
+// Opens it on the card of the player the game knows by `xuid` (GAMER CARD). Any thread.
+void FriendsCardOpen(uint64_t xuid);
 
 // True while the window is open.
 bool FriendsCapturesInput();
