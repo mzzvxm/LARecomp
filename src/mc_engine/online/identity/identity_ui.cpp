@@ -284,6 +284,9 @@ private:
         } else if (!id::KeyStored()) {
             ImGui::TextWrapped("Your key is temporary, so close other copies of the game, check folder permissions "
                                "and restart before claiming or recovering a name.");
+        } else if (id::Unsaved()) {
+            ImGui::TextWrapped("Your key file could not be written yet. Write your recovery code down, close other "
+                               "copies of the game and leave this one open. It keeps trying.");
         }
         switch (page_) {
             case Page::kName: DrawName(); break;
