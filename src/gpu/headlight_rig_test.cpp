@@ -104,6 +104,55 @@ void CheckCalibration() {
     if (road(d + 1.0f) > road(d) + 1e-6f) monotone = false;
   }
   Check(monotone, "the road's light falls with the distance from 4 m on");
+  // A road deck between the lamp and its underside: the lamp is on the road above, 2 m over a surface that faces down, so nothing gets through.
+  for (float d = 5.0f; d <= 60.0f; d += 5.0f) {
+    hr::Surface under{};
+    under.position[0] = d;
+    under.position[1] = -1.25f;
+    under.position[2] = 0.0f;
+    under.normal[0] = 0.0f;
+    under.normal[1] = -1.0f;
+    under.normal[2] = 0.0f;
+    Check(hr::LampScale(lamp, under) == 0.0f, "no light through a road deck, " + std::to_string(int(d)) + " m ahead");
+  }
+  // The same underside with the lamp below it (a car under the deck) is still lit.
+  {
+    hr::Surface under{};
+    under.position[0] = 40.0f;
+    under.position[1] = 5.0f;
+    under.position[2] = 0.0f;
+    under.normal[0] = 0.0f;
+    under.normal[1] = -1.0f;
+    under.normal[2] = 0.0f;
+    Check(hr::LampScale(lamp, under) > 0.0f, "a car under a deck still lights its underside");
+  }
+  // Walls, poles and roads never take that rule, whichever side of their plane the lamp is on: each has exactly the wrapped term.
+  {
+    const auto wrapped = [&](const hr::Surface& s) {
+      const float to[3] = {lamp.position[0] - s.position[0], lamp.position[1] - s.position[1], lamp.position[2] - s.position[2]};
+      const float dist2 = to[0] * to[0] + to[1] * to[1] + to[2] * to[2];
+      const float dist = std::sqrt(dist2);
+      const float l[3] = {to[0] / dist, to[1] / dist, to[2] / dist};
+      const float cone = hr::SmoothStep(lamp.cos_outer, lamp.cos_inner, -(l[0] * lamp.direction[0] + l[1] * lamp.direction[1] + l[2] * lamp.direction[2]));
+      const float window = hr::Saturate(1.0f - dist2 / (lamp.range * lamp.range));
+      const float facing = hr::Saturate(hr::kSurfaceWrap + (1.0f - hr::kSurfaceWrap) * (s.normal[0] * l[0] + s.normal[1] * l[1] + s.normal[2] * l[2]));
+      return hr::kPeak / (1.0f + dist2 / (hr::kFalloffDistance * hr::kFalloffDistance)) * window * window * cone * facing *
+             (1.0f - hr::SmoothStep(hr::kCutLow, hr::kCutHigh, -l[1])) * hr::Saturate((dist - hr::kNearStart) / hr::kNearSpan);
+    };
+    const float tilt = 3.0f * float(hr::kPi) / 180.0f;
+    const float sn = std::sin(tilt), cs = std::cos(tilt);
+    const float normals[][3] = {{0.0f, 1.0f, 0.0f},  {sn, cs, 0.0f},   {-sn, cs, 0.0f}, {0.0f, cs, sn},   // roads, level and tilted 3 degrees
+                                {-1.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {cs, 0.0f, sn}};  // walls and the sides of poles
+    for (float d = 5.0f; d <= 60.0f; d += 5.0f) {
+      for (const auto& n : normals) {
+        hr::Surface s{};
+        s.position[0] = d;
+        s.position[1] = 0.05f;
+        for (int c = 0; c < 3; ++c) s.normal[c] = n[c];
+        CheckNear(hr::LampScale(lamp, s), wrapped(s), 1e-6, "a road, wall or pole keeps the wrapped term, " + std::to_string(int(d)) + " m ahead");
+      }
+    }
+  }
   // a wall facing the lamp is brighter than the road at the same distance, and a pale wall at 5 m clips at most as a car's lamps do
   hr::Surface wall = WallFacingLamp(5.0f, 0.0f, 0.75f);
   const float wall5 = hr::LampScale(lamp, wall);
