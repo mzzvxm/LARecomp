@@ -137,7 +137,7 @@ bool IsNonFinite(uint8_t type, int64_t bits);
 // the rating column holds a number (int32, int64, double or float).
 bool IsValidColumn(uint16_t attr, uint8_t type, int64_t bits);
 // A stored value a server can rank with: the rating column holds a number that
-// is not a NaN. Used on rows that were loaded from disk.
+// is finite. Used on rows that were loaded from disk.
 bool IsRankableCell(uint16_t attr, uint8_t type, int64_t bits);
 
 // Applies one aggregation step to `current` (absent when `have` is false).

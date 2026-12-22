@@ -90,9 +90,7 @@ bool IsValidColumn(uint16_t attr, uint8_t type, int64_t bits) {
 }
 
 bool IsRankableCell(uint16_t attr, uint8_t type, int64_t bits) {
-  if (attr != kAttrRating) return true;
-  if (type != kTypeInt32 && type != kTypeInt64 && !IsFloat(type)) return false;
-  return !(IsFloat(type) && std::isnan(AsDouble(type, bits)));
+  return attr != kAttrRating || IsValidColumn(attr, type, bits);
 }
 
 const char* OpName(Op op) {
