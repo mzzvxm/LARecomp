@@ -29,6 +29,16 @@ inline constexpr int kServerBodyIdleTimeoutMs = 10000;
 inline constexpr int kServerBodyTotalTimeoutMs = 120000;
 inline constexpr size_t kServerPerIp = 4;
 inline constexpr size_t kServerBodyBudgetBytes = 64 * 1024 * 1024;
+// Open connections the server holds (waiting for a header, queued or served).
+// The pool is 14 threads whatever this is; a waiting connection costs a socket
+// and at most 16 KB of header buffer, so 768 is at most ~12 MB. The cap sits
+// below 1024 because the pool waits on a socket with select(), which refuses a
+// descriptor numbered FD_SETSIZE or more (systemd's default soft limit on open
+// files is also 1024).
+inline constexpr size_t kServerMaxConnections = 768;
+// Connections the kernel queues for accept() before it drops new ones: a
+// restart that brings every client back at once fits.
+inline constexpr int kServerListenBacklog = 128;
 // Request body limits for the server routes, checked from headers before the
 // body is read. Other routes fall back to the server's overall cap.
 inline constexpr size_t kSmallRouteBodyBytes = 256;
@@ -83,7 +93,8 @@ bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
            int read_timeout_ms = kServerReadTimeoutMs,
            size_t max_body_bytes = rmr::kMaxRequestBytes,
            size_t body_budget_bytes = kServerBodyBudgetBytes,
-           RouteBodyLimit route_body_limit = DefaultRouteBodyLimit);
+           RouteBodyLimit route_body_limit = DefaultRouteBodyLimit,
+           size_t max_connections = kServerMaxConnections);
 
 // Serves on an already-bound, listening TCP socket (a native socket handle
 // passed as intptr_t) instead of creating and binding one. Takes ownership
@@ -93,6 +104,7 @@ bool ServeOnSocket(std::intptr_t listener, const Handler& handler,
                    size_t per_ip = kServerPerIp, int read_timeout_ms = kServerReadTimeoutMs,
                    size_t max_body_bytes = rmr::kMaxRequestBytes,
                    size_t body_budget_bytes = kServerBodyBudgetBytes,
-                   RouteBodyLimit route_body_limit = DefaultRouteBodyLimit);
+                   RouteBodyLimit route_body_limit = DefaultRouteBodyLimit,
+                   size_t max_connections = kServerMaxConnections);
 
 }  // namespace rmr::net
