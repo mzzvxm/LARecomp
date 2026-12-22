@@ -217,7 +217,7 @@ struct LpMaterial {
   float on;
   float headlight_response;
   bool has_lamp_grid;
-  bool road;
+  bool vehicle;
 };
 
 LpMaterial LpMakeMaterial(float smoothness, uint surface_class, bool metal_flag, bool pbr_on, bool vehicle) {
@@ -226,7 +226,7 @@ LpMaterial LpMakeMaterial(float smoothness, uint surface_class, bool metal_flag,
   m.metalness = PbrMetalOfScreen(surface_class, metal_flag);
   m.f0 = PbrF0OfClass(surface_class);
   m.on = pbr_on ? 1.0f : 0.0f;
-  m.road = surface_class == GB_CLASS_ROAD || surface_class == GB_CLASS_WET_ROAD;
+  m.vehicle = vehicle;
   // The forward headlight law was tuned for the world. The deferred path also lights opaque vehicle finishes.
   // A close beam at the world strength clips these finishes, including the diffuse lobe.
   m.headlight_response = vehicle && (surface_class == GB_CLASS_PAINT || surface_class == GB_CLASS_CHROME || surface_class == GB_CLASS_METAL)
@@ -235,10 +235,10 @@ LpMaterial LpMakeMaterial(float smoothness, uint surface_class, bool metal_flag,
   return m;
 }
 
-// Headlights on roads use the forward-compatible light term; the deferred pass still applies their shadows.
+// Headlights on non-vehicle surfaces use the forward-compatible light term; the deferred pass still applies their shadows.
 // A lamp the game lights also uses that term, so subtracting its shadow cannot remove more than its grid added.
 bool LpUsesPbr(LlLight l, LpMaterial m) {
-  return m.on > 0.5f && (l.flags & LL_FLAG_GAME_LIT) == 0u && !(m.road && l.law == LL_LAW_HEADLIGHT);
+  return m.on > 0.5f && (l.flags & LL_FLAG_GAME_LIT) == 0u && (m.vehicle || l.law != LL_LAW_HEADLIGHT);
 }
 
 // How the law faces the surface: the term's own N.L (a street lamp's, a police and neon light's: saturate(N.L)), or the headlight's wrap, the factor LlLightScale holds inside `scale`.

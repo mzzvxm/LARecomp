@@ -374,7 +374,7 @@ struct Material {
   float f0 = pbr::kDefaultF0;
   bool on = false;
   float headlight_response = 1.0f;
-  bool road = false;
+  bool vehicle = false;
 };
 inline Material MakeMaterial(float smoothness, uint32_t surface_class, bool metal_flag, bool pbr_on, bool vehicle = false) {
   using mcla::gpu::gbuffer::SurfaceClass;
@@ -383,16 +383,16 @@ inline Material MakeMaterial(float smoothness, uint32_t surface_class, bool meta
   m.metalness = pbr::MetalOfScreen(surface_class, metal_flag);
   m.f0 = pbr::F0OfClass(surface_class);
   m.on = pbr_on;
-  m.road = surface_class == uint32_t(SurfaceClass::kRoad) || surface_class == uint32_t(SurfaceClass::kWetRoad);
+  m.vehicle = vehicle;
   if (vehicle && (surface_class == uint32_t(SurfaceClass::kPaint) || surface_class == uint32_t(SurfaceClass::kChrome) || surface_class == uint32_t(SurfaceClass::kMetal))) {
     // The Sunset white and dark rear-paint sweep from 5.5 to 65 m set the response. Keep this in step with LP_BODY_HEADLIGHT_RESPONSE.
     m.headlight_response = 0.03125f;
   }
   return m;
 }
-// Headlights on roads and lamps the game already lights use the forward-compatible term.
+// Headlights on non-vehicle surfaces and lamps the game already lights use the forward-compatible term.
 inline bool UsesPbr(const Light& l, const Material& m) {
-  return m.on && (l.flags & kLightFlagGameLit) == 0 && !(m.road && l.law == LightLaw::kHeadlight);
+  return m.on && (l.flags & kLightFlagGameLit) == 0 && (m.vehicle || l.law != LightLaw::kHeadlight);
 }
 
 // How the law faces the surface: saturate(N.L), or the headlight's wrap (LpFacing).
