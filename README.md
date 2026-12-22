@@ -33,9 +33,9 @@ See [Getting Started](https://github.com/mzzvxm/LARecomp/wiki/Getting-Started) f
 
 ## What you get
 
-**One window for online play and mods.** Press **F6** to open **LARECOMP ONLINE**. On a Mac, hold **Fn** or **Globe** with **F6** if needed. With a controller, choose **SERVER BROWSER** or **FRIENDS** under **SYSTEM LINK** or **XBOX LIVE**. Use the shoulder buttons to switch between **Servers**, **Friends**, **My profile** and **Mods**. Add a friend with their code or from **Recent**. Rooms can hold up to 31 players. A race takes up to 16.
+**One window for online play and mods.** Press **F6** to open **LARECOMP ONLINE**. On a Mac, hold **Fn** or **Globe** with **F6** if needed. With a controller, choose **SERVER BROWSER** or **FRIENDS** under **SYSTEM LINK** or **XBOX LIVE**. Use the shoulder buttons to switch between **Servers**, **Friends**, **My profile** and **Mods**. Add a friend with their code or from **Recent**. Rooms hold up to 31 players, or 16 on servers that accept online version 1. A race takes up to 16.
 
-**Your car and camera.** In the paint shop, open **CARBON FIBER** to choose a finish for each group of parts. The choices stay with that car. Under **SETTINGS > GAMEPLAY > CAMERA**, adjust the chase camera or move your seat in the cockpit. Each view has its own **FOV** setting.
+**Your car and camera.** In the paint shop, open **CARBON FIBER** to choose a finish for each group of parts. The choices stay with that car. Motorcycles have one choice for the tail, tank and cowl together. Under **SETTINGS > GAMEPLAY > CAMERA**, adjust the chase camera or move your seat in the cockpit. Each view has its own **FOV** setting.
 
 The game boots to the menu, free roam and races work, and saves load. On top of that:
 
