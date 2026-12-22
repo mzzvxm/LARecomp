@@ -25,6 +25,7 @@
 #include "mc_engine/camera/camera_orbit_core.h"
 #include "mc_engine/camera/menu_camera.h"
 #include "mc_engine/input/mouse_look.h"
+#include "mc_engine/menus/pause_menu.h"
 #include "larecomp_guest.h"
 #include "../sdk_access.h"
 
@@ -191,7 +192,7 @@ void Patch_DebugCam(PPCRegister& r3) {
 }
 
 void Patch_FOVScale(PPCRegister& f1, PPCRegister& r24) {
-    const double scale = larecomp::camorbit::FovScaleForCamera(r24.s32, larecomp::settings::fov_1p_scale.Get(),
+    const double scale = larecomp::camorbit::FovScaleForCamera(r24.s32, PauseMenuOpen(), larecomp::settings::fov_1p_scale.Get(),
                                                                larecomp::settings::fov_3p_scale.Get());
     if (scale != 1.0) {
         f1.f64 = f1.f64 * scale;
