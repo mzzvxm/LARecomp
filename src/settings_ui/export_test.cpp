@@ -858,13 +858,13 @@ fallback_values = [{id = "1", label = "100%"}]
     }
     check(mouse_alias, "key identities and case-insensitive mouse aliases exported");
     const auto* keyboard_actions = keyboard["actions"].as_array();
-    check(keyboard_actions && keyboard_actions->size() == 42, "complete ordered keyboard action list");
-    if (keyboard_actions && keyboard_actions->size() == 42) {
+    check(keyboard_actions && keyboard_actions->size() == 41, "complete ordered keyboard action list");
+    if (keyboard_actions && keyboard_actions->size() == 41) {
         const auto& first = *(*keyboard_actions)[0].as_table();
         const auto& camera = *(*keyboard_actions)[10].as_table();
-        const auto& special = *(*keyboard_actions)[23].as_table();
-        const auto& accept = *(*keyboard_actions)[28].as_table();
-        const auto& last = *(*keyboard_actions)[41].as_table();
+        const auto& special = *(*keyboard_actions)[22].as_table();
+        const auto& accept = *(*keyboard_actions)[27].as_table();
+        const auto& last = *(*keyboard_actions)[40].as_table();
         check(first["id"].value_or("") == std::string_view("drive.accelerate") &&
               first["name"].value_or("") == std::string_view("Accelerate") &&
               first["setting"].value_or("") == std::string_view("kb_drive_gas") &&

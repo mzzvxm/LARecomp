@@ -42,7 +42,7 @@ const std::map<std::string, std::string> kDefaults = {
     {"kb_ui_start", "Return,Escape"}, {"kb_ui_select", "Tab"},            {"kb_drive_handbrake", "Space"},
     {"kb_drive_weight", "Control"},   {"kb_drive_nitro", "Shift,X,LMB"},  {"kb_drive_headlights", "H"},
     {"kb_drive_camera", "V"},         {"kb_drive_brake", "S,Down"},       {"kb_drive_gas", "W,Up"},
-    {"kb_drive_pause", ""},           {"kb_drive_map", "M"},              {"kb_drive_special", "F"},
+    {"kb_drive_map", "M"},            {"kb_drive_special", "F"},
 };
 
 std::vector<std::string> Split(const std::string& list) {
@@ -122,7 +122,7 @@ void TestKeyCvars() {
     auto phone = KeyCvars(Slot::Phone, Context::Drive);
     CHECK(phone[0] == "kb_ui_select" && phone[1].empty());
     auto start = KeyCvars(Slot::Start, Context::Drive);
-    CHECK(start[0] == "kb_drive_pause" && start[1] == "kb_ui_start");
+    CHECK(start[0] == "kb_ui_start" && start[1].empty());
 }
 
 void TestPickKey() {
@@ -158,7 +158,7 @@ void TestKeyboardContexts() {
     CHECK((For(Family::Keyboard, Context::Drive, Slot::RT) == Art{ArtKind::KeyCap, "W"}));
     CHECK((For(Family::Keyboard, Context::Drive, Slot::Back) == Art{ArtKind::KeyCap, "M"}));
     CHECK((For(Family::Keyboard, Context::Drive, Slot::LB) == Art{ArtKind::KeyCap, "F"}));
-    CHECK((For(Family::Keyboard, Context::Drive, Slot::Start) == Art{ArtKind::KeyCap, "Return"}));  // kb_drive_pause is empty: the menu's Start key
+    CHECK((For(Family::Keyboard, Context::Drive, Slot::Start) == Art{ArtKind::KeyCap, "Return"}));  // no driving key: the menu's Start key
     CHECK((For(Family::Keyboard, Context::Drive, Slot::Phone) == Art{ArtKind::KeyCap, "Tab"}));      // the phone answers through the menu's Back key on the road too
     CHECK((For(Family::Keyboard, Context::Map, Slot::Dpad) == Art{ArtKind::File, "arrow_keys:Up,Down,Left,Right"}));
     CHECK((For(Family::Keyboard, Context::Map, Slot::Stick) == Art{ArtKind::File, "arrow_keys:Up,Down,Left,Right"}));
