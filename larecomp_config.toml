@@ -26356,6 +26356,14 @@ name = "Patch_FOVScale"
 registers = ["f1", "r24"]
 after_instruction = true
 
+# Where sub_8220AA68 has blended the camera toward the pause screen's shot of the
+# car: f31 is the weight it used (0 when there is no shot, 1 when the shot is
+# held) and r29 + 4404 the shot's field of view. Patch_FOVScale reads both.
+[[midasm_hook]]
+address = 0x8220ADD0
+name = "Patch_PauseShotFov"
+registers = ["f31", "r29"]
+
 # Single-tile predicated tiling — grcDevice::BeginTiledRendering convergence
 # point (0x8217A700): tile dims in r7/r8, screen dims in r28/r25. Forcing tile
 # = screen makes tile count 1 so the scene is submitted once (halves draws and
