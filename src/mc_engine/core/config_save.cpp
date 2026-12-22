@@ -310,7 +310,9 @@ bool SaveCvarsToConfig(const std::filesystem::path& path, const HeldCvars& held,
     facts.is_command = info->type == larecomp::cvar::FlagType::Command;
     facts.session_only = IsSessionOnly(name);
     facts.changed_this_session = info->source == larecomp::cvar::Source::kRuntime;
-    facts.debug_only = info->is_debug_only && name != gp::kFromSetting;
+    // EXTRAS stays open across F4 saves. Persist the final choice even
+    // when the player turns extended bumpers back on before leaving.
+    facts.debug_only = info->is_debug_only && name != gp::kFromSetting && name != "extra_vinyl_layers";
     facts.held_by_scene = hold != scene_holds.end();
     facts.changed_before_scene = facts.held_by_scene && hold->second.source == larecomp::cvar::Source::kRuntime;
     const CvarSaveAction action = DecideCvarSave(facts);

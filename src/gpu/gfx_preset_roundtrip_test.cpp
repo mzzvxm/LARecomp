@@ -23,6 +23,7 @@
 #include "gfx_preset_apply.h"
 #include "gpu_class.h"
 #include "mc_engine/core/config_save.h"
+#include "mc_engine/ui/settings_visibility.h"
 #include "mc_engine/menus/keyboard_save_filter.h"
 #include "rt_tier.h"
 #include "settings/larecomp_settings.h"
@@ -220,6 +221,15 @@ int RunFixtures(const char* self) {
   for (const char* fixture : {"flat", "scoped", "absent"}) {
     Check(RunPhase(self, "mod-save", fixture, path) == 0, "the clean-launch switch is not written by either game save");
   }
+  if (WriteFixture(path, "extra_vinyl_layers = true\n")) {
+    Check(RunPhase(self, "vinyl", "keep", path) == 0, "save other settings with extended bumpers");
+    Check(RunPhase(self, "vinyl", "restore", path) == 0, "save off, then save on before closing Extras");
+    Check(RunPhase(self, "vinyl", "keep", path) == 0, "restart after restoring extended bumpers");
+    Check(RunPhase(self, "vinyl", "disable", path) == 0, "reload and disable extended bumpers");
+    Check(RunPhase(self, "vinyl", "off", path) == 0, "restart after opting out");
+  }
+  if (WriteFixture(path, ""))
+    Check(RunPhase(self, "vinyl", "off", path) == 0, "new players use stock bumpers");
   std::filesystem::remove(path);
   std::filesystem::remove(dir);
   std::printf("preset round trip fixtures: %d checks, %d failed\n", g_checks, g_failed);
@@ -232,6 +242,40 @@ int main(int argc, char** argv) {
   if (argc == 1) return RunFixtures(argv[0]);
   if (argc == 4 && std::string_view(argv[1]) == "keyboard-exclusion") {
     SaveWithoutKeyboard(argv[3]);
+    return g_failed == 0 ? 0 : 1;
+  }
+  if (argc == 4 && std::string_view(argv[1]) == "vinyl") {
+    auto& registry = rex::GetSettingsRegistry();
+    if (!ls::RegisterAll(registry)) return 2;
+    const std::filesystem::path path = argv[3];
+    const std::string_view action = argv[2];
+    (void)ls::ApplyPlayerConfig(registry, path);
+    Check(static_cast<bool>(registry.Load(path, rex::SettingLayer::kFile)), "load bumper fixture");
+    const auto* info = cv::GetFlagInfo("extra_vinyl_layers");
+    Check(info && info->is_debug_only, "extended bumpers hidden from the SDK overlay");
+    Check(ls::extra_vinyl_layers.Get() == (action != "off"), "startup bumper layout");
+    Check(mcla::ui::VinylLayerRowCount() == (action != "off" ? 1 : 0), "Extras only offers an opt-out");
+    const auto accept = [](const cv::FlagEntry&) { return true; };
+    Check(info && !mcla::ui::ShouldShow(*info, accept), "F4 cannot enable extended bumpers");
+    const auto* ordinary = cv::GetFlagInfo(kFiltering);
+    Check(ordinary && mcla::ui::ShouldShow(*ordinary, accept), "ordinary F4 setting is visible");
+    if (action == "disable" || action == "restore")
+      Check(cv::SetFlagByName("extra_vinyl_layers", "false"), "turn off extended bumpers");
+    Check(cv::SetFlagByName(kFiltering, "4"), "edit an unrelated setting");
+    Check(larecomp::SaveCvarsToConfig(path), "save bumper fixture");
+    const auto saved = toml::parse_file(path.string());
+    Check(saved["extra_vinyl_layers"].value_or(false) == (action == "keep"), "saved bumper layout");
+    if (action == "restore") {
+      mcla::ui::FormRebuilds forms;
+      for (int i = 0; i < 4; ++i) Check(forms.Take(false), "Display can rebuild four times");
+      Check(!forms.Take(false), "Display limit reached");
+      Check(forms.Take(true) && mcla::ui::VinylLayerRowCount() == 0, "Extras can still hide the disabled row");
+      Check(!forms.Take(true), "only one extra guest form is reserved");
+      Check(cv::SetFlagByName("extra_vinyl_layers", "true"), "restore extended bumpers in the open form");
+      Check(larecomp::SaveCvarsToConfig(path), "save the restored bumper layout");
+      Check(toml::parse_file(path.string())["extra_vinyl_layers"].value_or(false), "restored layout saved");
+    }
+    ls::UnregisterAll();
     return g_failed == 0 ? 0 : 1;
   }
   if (argc == 4 && std::string_view(argv[1]) == "mod-save") {

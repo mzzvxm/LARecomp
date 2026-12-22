@@ -28,6 +28,7 @@
 #include "../online/online_common.h"  // IsGuestPtr
 #include "mc_engine/input/input_state.h"
 #include "larecomp_guest.h"
+#include "livery_input.h"
 
 
 bool SkipIntro() {
@@ -762,6 +763,7 @@ constexpr int64_t kUiRepeatSlackNs   = 2'000'000;
 }  // namespace
 
 extern "C" REX_FUNC(rex_sub_82223CD8) {
+    mcla::livery::BeginUiFrame();
     const bool pace = larecomp::settings::ui_input_repeat_30hz.Get();
     if (!pace && !larecomp::settings::ui_advance_on_input.Get()) {
         __imp__rex_sub_82223CD8(ctx, base);

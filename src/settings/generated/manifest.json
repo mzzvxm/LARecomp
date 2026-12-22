@@ -7618,6 +7618,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_capture_overlay": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/Cinematic",
+  "help": "\"TRAILER TOOLKIT capture mode: read back the final frame after the SDK overlay pass (the F4 overlay, the online pop-up and notices) instead of the guest picture before it. Off keeps the existing capture. Read when a take starts.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_capture_tone_curve": {
   "type": "bool",
   "default": "false",
@@ -9629,6 +9640,7 @@
   "category": "MCLA/Garage",
   "help": "\"Raise the front/rear BUMPER vinyl caps from 16 to 31 layers each \"\n    \"(64/64/64/31/31). Top and side caps stay at 64 because MCLA's vinyl \"\n    \"composite pipeline hard-caps a single surface at 64 layers (fixed-64 \"\n    \"work-area buffers; >64 overflows and crashes). Bumpers stay <=64 and keep \"\n    \"their 5-bit save field, so existing garage/online cars are 100% compatible.\"",
   "traits": [
+   "rex::kDebugOnly",
    "rex::kRequiresRestart"
   ],
   "comments": [],

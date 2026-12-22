@@ -1,4 +1,5 @@
 #include "settings.h"
+#include "settings_visibility.h"
 #include "settings/immortal.h"
 #include "imgui_theme.h"
 #include "overlay_support.h"
@@ -94,11 +95,7 @@ bool IsRetiredMnk(const larecomp::cvar::FlagEntry& entry) {
          CategoryIsPathOrChild(entry.category, "Input/Keybinds/Controller");
 }
 
-// Every cvar is listed, for every player, whether or not the debug menu is unlocked: this panel
-// (F4) is a function-key menu, not the pause menu, and only the pause menu is cleaned up. The
-// SDK's settings_hide_inactive_backend_cvars decides the backend part of this.
-bool ShouldShow(const larecomp::cvar::FlagEntry& entry) {
-  if (entry.name == "play_without_mods") return false;
+bool MatchesPanelFilters(const larecomp::cvar::FlagEntry& entry) {
   if (IsRetiredMnk(entry)) return false;
   if (larecomp::cvar::GetFlagByName("settings_hide_inactive_backend_cvars") == "false") {
     return true;
@@ -260,7 +257,7 @@ class SettingsDialog final : public PanelDialog {
 
     std::set<std::string> categories;
     for (auto& entry : registry) {
-      if (ShouldShow(entry)) categories.insert(entry.category);
+      if (ShouldShow(entry, MatchesPanelFilters)) categories.insert(entry.category);
     }
     if (!selected_.empty()) {
       bool visible = false;
@@ -383,7 +380,7 @@ class SettingsDialog final : public PanelDialog {
 
       int shown = 0;
       for (auto& entry : registry) {
-        if (!ShouldShow(entry)) continue;
+        if (!ShouldShow(entry, MatchesPanelFilters)) continue;
         if (searching) {
           if (Lower(entry.name).find(search) == std::string::npos &&
               Lower(entry.description).find(search) == std::string::npos) {
