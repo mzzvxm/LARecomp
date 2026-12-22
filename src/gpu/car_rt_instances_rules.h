@@ -305,6 +305,7 @@ struct OtherCar {
   // a walked car that the camera DOES see (a traffic car the main view shows and no draw claims: it writes no vehicle stencil ID): its pixels are in the history image, marked by
   // a negative distance (car_rt_parked_paint_rules.h), so its parts carry the paint bit, its record's radius is positive (the colour the camera sees of it) and its paint draws are traced.
   bool parked = false;
+  uint32_t kit_body_owner = 0;  // The current body model for a replayed kit, zero if unverified.
 
   void Add(const temporal::Mat4& model_to_world, double draw_distance) {
     for (int c = 0; c < 3; ++c) {
@@ -610,6 +611,9 @@ struct CarRecordLog {
   float radius = 0.0f;
   float paint[3] = {};
   double distance = std::numeric_limits<double>::infinity();
+  uint32_t kit_body_owner = 0;
+
+  uint32_t ShadowOwner() const { return remembered && !walked ? kit_body_owner : owner; }
 };
 
 // The frame's instances and the rows of the table. rows[i] belongs to items[i]; after the items come the other cars' rows (CarRow), which an
@@ -825,6 +829,7 @@ inline void AppendOthers(List* list, const std::vector<OtherDraw>& draws, const 
     log.slot = list->stats.cars;
     log.stencil_id = cars[index].stencil_id;
     log.owner = cars[index].owner;
+    log.kit_body_owner = cars[index].kit_body_owner;
     log.remembered = cars[index].remembered;
     log.walked = cars[index].walked;
     log.parked = cars[index].parked;
