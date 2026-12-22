@@ -2776,6 +2776,7 @@ else()
     # The net manager's send list (room for 30 remote players, no append past the end) and the priority-send rule of the car sync:
     # pure logic, no SDK. cmake --build <build dir> --target <name>, then run it (exit 0 = passed).
     add_executable(larecomp_net_peer_list_test EXCLUDE_FROM_ALL src/mc_engine/online/net_peer_list_test.cpp)
+    add_executable(larecomp_net_sync_priority_test EXCLUDE_FROM_ALL src/mc_engine/online/net_sync_priority_test.cpp)
     add_executable(larecomp_online_preflight_test EXCLUDE_FROM_ALL
         src/mc_engine/online/online_preflight_test.cpp
         src/mc_engine/online/relay_info.cpp)
