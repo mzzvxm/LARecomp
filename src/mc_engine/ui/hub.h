@@ -46,6 +46,17 @@ inline constexpr const char* kWindowId = "###larecomp_hub";
 
 inline void Register(Tab tab, Page page) { Get().pages[tab] = page; }
 
+// A page that did not start (the mods, in a session without mods) has no tab.
+inline bool HasPage(int tab) { return Get().pages[tab].open != nullptr; }
+
+inline int NextTab(int tab, int step) {
+    for (int i = 0; i < kTabCount; ++i) {
+        tab = (tab + step + kTabCount) % kTabCount;
+        if (HasPage(tab)) break;
+    }
+    return tab;
+}
+
 inline int OpenTab() {
     for (int i = 0; i < kTabCount; ++i)
         if (Get().pages[i].is_open && Get().pages[i].is_open()) return i;
@@ -54,12 +65,13 @@ inline int OpenTab() {
 
 // Shows `tab`, closing whichever other one is up.
 inline void Show(Tab tab) {
+    if (!HasPage(tab)) return;
     State& s = Get();
     const int open = OpenTab();
-    LARECOMP_APP_INFO("[hub] tab {} (was {}, can open {})", int(tab), open, s.pages[tab].open != nullptr);
+    LARECOMP_APP_INFO("[hub] tab {} (was {})", int(tab), open);
     if (open >= 0 && open != tab) s.pages[open].close();
     s.last = tab;
-    if (open != tab && s.pages[tab].open) s.pages[tab].open();
+    if (open != tab) s.pages[tab].open();
 }
 
 // The key: closes the window, or opens it on the tab it was left on.
@@ -68,7 +80,7 @@ inline void Toggle() {
     if (open >= 0)
         Get().pages[open].close();
     else
-        Show(Tab(Get().last));
+        Show(Tab(HasPage(Get().last) ? Get().last : NextTab(Get().last, 1)));
 }
 
 // Same size and place for every tab, so switching reads as one window.
@@ -91,7 +103,7 @@ inline void TabStrip(Tab current) {
     const auto now = std::chrono::steady_clock::now();
     // One step per press; the pause covers the pads being handed to the next tab.
     if ((left || right) && !s.shoulder_held && now - s.switched > std::chrono::milliseconds(250))
-        s.wanted = (current + (left ? kTabCount - 1 : 1)) % kTabCount;
+        s.wanted = NextTab(current, left ? -1 : 1);
     s.shoulder_held = left || right;
 
     if (pad) {
@@ -100,8 +112,9 @@ inline void TabStrip(Tab current) {
         ImGui::SameLine();
     }
     ImGui::PushFont(nullptr, mcla::ui::kSmallSize);
-    for (int i = 0; i < kTabCount; ++i) {
-        if (i) ImGui::SameLine();
+    for (int i = 0, shown = 0; i < kTabCount; ++i) {
+        if (!HasPage(i)) continue;
+        if (shown++) ImGui::SameLine();
         char label[48];
         if (i == kFriends && s.badge)
             std::snprintf(label, sizeof(label), "%s (%d)###hubtab%d", names[i], s.badge, i);
