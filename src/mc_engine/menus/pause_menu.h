@@ -114,12 +114,8 @@ bool Hook_MenuKeyDispatch(PPCRegister& r31, PPCRegister& r28, PPCRegister& r27);
 // (0x8263B9F0, inside the UIMenu event handler sub_8263B9A0) takes A on it.
 void Hook_LanFillElement(PPCRegister& r27, PPCRegister& r28, PPCRegister& r30);
 bool Hook_LanAccept(PPCRegister& r30, PPCRegister& r28);
-void Hook_CarbonGarageProbe(PPCRegister& r3);
-void Hook_CarbonGarageSelect(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5,
-                             PPCRegister& r6);
-void Hook_CarbonUiTick(PPCRegister& r3);
+void Hook_FrontEndTick(PPCRegister& r3);
 
 // Called from the SCXML state-activate hook (0x8268DDD8) with the name of the
-// state being entered. Selecting a garage menu item activates that item's
-// state, which is the only click signal the garage screen gives us.
+// state being entered.
 void CarbonOnStateActivate(const char* name, uint32_t state);
