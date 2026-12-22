@@ -215,6 +215,12 @@ bool WriteAtomic(const fs::path& p, const std::string& data, SaveMode mode) {
         if (ok) return true;
 #else
         ok = ::link(tmp.c_str(), p.c_str()) == 0;
+        if (!ok && (errno == EOPNOTSUPP || errno == ENOTSUP || errno == ENOSYS || errno == EPERM || errno == EXDEV)) {
+            // Some volumes have no hard links. WriteAndFlush opens with O_EXCL.
+            bool made = false;
+            ok = WriteAndFlush(p, data, made);
+            if (!ok && made) fs::remove(p, ec);
+        }
 #endif
     } else if (ok) {
         fs::rename(tmp, p, ec);

@@ -57,6 +57,15 @@
 #include <unistd.h>
 #endif
 
+// On Linux build with -DTEST_NO_HARD_LINKS -Wl,--wrap=link and run "saves" and "fresh".
+#ifdef TEST_NO_HARD_LINKS
+#include <cerrno>
+extern "C" int __wrap_link(const char*, const char*) {
+    errno = EOPNOTSUPP;
+    return -1;
+}
+#endif
+
 namespace fs = std::filesystem;
 namespace idn = larecomp::identity;
 
