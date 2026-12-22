@@ -86,8 +86,10 @@ bool ValidProfileId(const std::string& id);
 // <saves>/<gamertag>/profile.xuid, the SDK's per-profile id (16 hex digits). False when it is not there or unreadable.
 bool ReadProfileXuid(const fs::path& saves_root, const std::string& gamertag, uint64_t& xuid);
 
-enum class Load { kLoaded, kMissing, kUnreadable };
-// kMissing: no file that can be read. kUnreadable: a file that is not ours to read (another Windows user, or damaged).
+enum class Load { kLoaded, kMissing, kUnreadable, kBusy };
+// kMissing: there is no file. kUnreadable: a file that was read and is not ours to open (another Windows user, or damaged).
+// kBusy: the file is there but could not be opened or read, also after a few tries (another program holds it, the folder
+// refuses the access). It is not known whether it is a good key: the caller must neither replace nor move it.
 Load LoadKey(const fs::path& dir, const std::string& profile_id, KeyRecord& out);
 // Seals and writes the whole record. False when it could not be written.
 bool SaveKey(const fs::path& dir, const std::string& profile_id, const KeyRecord& record);
