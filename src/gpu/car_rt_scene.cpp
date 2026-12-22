@@ -943,6 +943,10 @@ bool CarRtScene::OnResolve(const ResolveRecord& record, const ResolveCache::Summ
     view_.car_row = cars.car_row;
     view_.car_count = uint32_t(cars.records.size());
     view_.records = cars.records;
+    for (auto& record : view_.records) {
+      if (!record.owner && record.stencil_id < proof.draw_owners.size())
+        record.owner = proof.draw_owners[record.stencil_id];
+    }
     view_.player_box = cars.player_box;
     view_.player_frame = cars.player_frame;
     view_.camera_view = frame.view;
