@@ -1,4 +1,5 @@
 #include "latency_frame_ids.h"
+#include "latency_reflex.h"
 #include "latency_xell_pacing.h"
 
 #include <algorithm>
@@ -26,6 +27,18 @@ void Check(bool condition, const char* message) {
     std::fprintf(stderr, "%s\n", message);
     ++failures;
   }
+}
+
+void CheckReflexSleepMode() {
+  for (bool request_boost : {false, true}) {
+    const auto off = D3D12ReflexSleepMode(false, request_boost);
+    Check(!off.enabled && !off.boost && !off.optimize_with_markers, "Reflex off stays neutral");
+  }
+  const auto on = D3D12ReflexSleepMode(true, false);
+  Check(on.enabled && !on.boost && on.optimize_with_markers, "Reflex on keeps marker optimization");
+  const auto boost = D3D12ReflexSleepMode(true, true);
+  Check(boost.enabled && boost.boost && !boost.optimize_with_markers,
+        "Reflex Boost requests high clocks without marker optimization");
 }
 
 struct RecordingReducer {
@@ -516,6 +529,7 @@ void DetachWhileSleeping() {
 }  // namespace
 
 int main() {
+  CheckReflexSleepMode();
   CheckFrameGenerationMarkerDrain();
   CheckFailedProxySuspension();
   RecoverAnIsolatedMarkerFailure();
