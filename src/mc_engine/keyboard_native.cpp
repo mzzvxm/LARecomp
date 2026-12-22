@@ -750,6 +750,7 @@ struct NavKey {
 };
 std::vector<NavKey>& g_nav_keys = larecomp::Leak<std::vector<NavKey>>();
 bool g_menu_was_open = false;
+bool g_pause_page = false;  // prompts::PausePageUp as of this poll (PollPrompts runs before UpdateNavEntries)
 std::vector<uint8_t>& g_disarmed = larecomp::Leak<std::vector<uint8_t>>();  // scancodes held when a menu opened, off until released
 larecomp::prompts::PhotoKeyRouting g_photo_routing;
 
@@ -787,7 +788,7 @@ bool KeyDown(const uint8_t* b, uint8_t sc) { return b[kKeysPending + sc] != 0; }
 //
 //  * Before the game is entered everything is: the title and sign-in screens have to be
 //    passable, and Start is a key so "PRESS START" can be answered.
-//  * In the game Start (Esc / Enter by default) is live only while no UI form is open --
+//  * In the game Start (Esc / Enter by default) is live only while no UI form is open and no pause page is up --
 //    it is what opens the pause menu. The moment a menu is up those same keys are only
 //    accept/back, so Enter is never accept AND Start.
 //  * A key held when a menu opens or closes stays off for Start until it is released:
@@ -795,7 +796,7 @@ bool KeyDown(const uint8_t* b, uint8_t sc) { return b[kKeysPending + sc] != 0; }
 //    CONTINUE must not reopen it.
 void UpdateNavEntries(uint8_t* b, uint64_t camera_clicks) {
     if (g_nav_mapper == 0 || g_nav_keys.empty()) return;
-    const bool open = MenuOpen(b);
+    const bool open = MenuOpen(b) || g_pause_page;
     const bool photo_front = PhotoSnapShotInFront(b);
     if (open != g_menu_was_open) {
         MC_INFO("[kbnative] menu {}", open ? "opened" : "closed");  // an edge, a few a minute at most: the tests read it (a pause the game opened by itself shows here)
@@ -1894,6 +1895,7 @@ void PollPrompts(uint8_t* b) {
     // (MenuScreenUp / PhoneScreenUp) and must not depend on the glyph art being found.
     const larecomp::prompts::UiSignals ui = UiSignalsOf(b);
     const GuestMenuView menu = ReadGuestMenuView(b);
+    g_pause_page = larecomp::prompts::PausePageUp(menu.paused, g_ui_movie_name);
     g_menu_state.store(mcla::gpu::gbuffer::MenuStateOf(g_ui_movie_name, menu.paused, menu.photo), std::memory_order_relaxed);
     g_screen_menu.store(larecomp::prompts::ContextForScreen(g_game_entered, ui, g_ui_movie_name) != larecomp::prompts::Context::Drive, std::memory_order_relaxed);
     g_screen_phone.store(g_ui_movie_name.compare(0, 8, "SIDEKICK") == 0, std::memory_order_relaxed);

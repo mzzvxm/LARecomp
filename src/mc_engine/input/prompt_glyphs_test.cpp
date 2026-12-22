@@ -382,6 +382,11 @@ void TestUiSignals() {
     // the reason text of the log line
     CHECK(DescribeUi(Ui(false, false, false), "") == "none");
     CHECK(DescribeUi(Ui(true, false, false), "") == "form");
+    // Start's key is off on a pause page, with or without a form; the lingering movie over a running game and other paused screens are not one.
+    CHECK(PausePageUp(true, "PAUSEMOVIE"));
+    CHECK(!PausePageUp(false, "PAUSEMOVIE"));
+    CHECK(!PausePageUp(true, "NAVSYSMOVIE"));
+    CHECK(!PausePageUp(true, ""));
     CHECK(DescribeUi(Ui(false, true, false), "GARAGEMOVIE") == "movie GARAGEMOVIE");
     CHECK(DescribeUi(Ui(false, true, false), "") == "movie");
     CHECK(DescribeUi(Ui(false, true, true), "GARAGEMOVIE") == "movie GARAGEMOVIE+layer");
