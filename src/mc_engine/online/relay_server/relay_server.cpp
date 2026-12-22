@@ -3107,7 +3107,33 @@ int main(int argc, char** argv) {
   uint64_t rx_packets = 0, relayed = 0, send_fails = 0;
   uint64_t drops_unknown_src = 0, drops_unknown_dst = 0;
   int64_t last_unknown_log = 0;
-  uint8_t rbuf[4096];  // one reused recv buffer (max datagram ~1.4 KB)
+  // Datagrams read from the socket and waiting to be handled. The loop reads
+  // what the kernel holds before it forwards, so a burst of arrivals cannot
+  // overflow the socket buffer while earlier packets are still being sent on.
+  // First in, first out: packets are handled in the order they arrived.
+  constexpr size_t kRxSlots = 1024;
+  constexpr size_t kRxSlotBytes = 2048;  // protocol datagrams stay under ~1.5 KB
+  constexpr int kRxRefillEvery = 32;
+  struct RxSlot {
+    sockaddr_in src{};
+    int n = 0;
+  };
+  std::vector<RxSlot> rx_meta(kRxSlots);
+  std::vector<uint8_t> rx_data(kRxSlots * kRxSlotBytes);
+  size_t rx_head = 0, rx_count = 0;
+  uint8_t* rbuf = rx_data.data();
+  auto rx_fill = [&]() {
+    while (rx_count < kRxSlots) {
+      const size_t at = (rx_head + rx_count) % kRxSlots;
+      RxSlot& slot = rx_meta[at];
+      socklen_t src_len = sizeof(slot.src);
+      const int got = recvfrom(sock, reinterpret_cast<char*>(rx_data.data() + at * kRxSlotBytes),
+                               kRxSlotBytes, 0, reinterpret_cast<sockaddr*>(&slot.src), &src_len);
+      if (got < 0) break;  // EWOULDBLOCK / WSAEWOULDBLOCK -> queue empty
+      slot.n = got;
+      ++rx_count;
+    }
+  };
   int last_logged_peers = -1;
   int last_logged_hosts = -1;
   int last_logged_active = -1;
@@ -3946,19 +3972,25 @@ int main(int argc, char** argv) {
     FD_SET(sock, &rfds);
     timeval tv;
     tv.tv_sec = 0;
-    tv.tv_usec = 250000;  // 250 ms
+    tv.tv_usec = rx_count ? 0 : 250000;  // 250 ms; none while packets still wait here
     int sel = select(static_cast<int>(sock) + 1, &rfds, nullptr, nullptr, &tv);
 
-    if (sel > 0 && FD_ISSET(sock, &rfds)) {
+    if ((sel > 0 && FD_ISSET(sock, &rfds)) || rx_count) {
       // Drain the whole receive queue this wake so a burst can't sit in the
       // kernel buffer adding latency. Cap so housekeeping stays responsive.
+      int since_fill = 0;
       for (int drained = 0; drained < 8192; ++drained) {
-        sockaddr_in src{};
-        socklen_t src_len = sizeof(src);
-        int n = recvfrom(sock, reinterpret_cast<char*>(rbuf), sizeof(rbuf), 0,
-                         reinterpret_cast<sockaddr*>(&src), &src_len);
-        if (n < 0)
-          break;  // EWOULDBLOCK / WSAEWOULDBLOCK -> queue empty
+        if (rx_count == 0 || since_fill >= kRxRefillEvery) {
+          rx_fill();
+          since_fill = 0;
+        }
+        if (rx_count == 0) break;
+        ++since_fill;
+        const sockaddr_in src = rx_meta[rx_head].src;
+        const int n = rx_meta[rx_head].n;
+        rbuf = rx_data.data() + rx_head * kRxSlotBytes;
+        rx_head = (rx_head + 1) % kRxSlots;
+        --rx_count;
         ++rx_packets;
         try {
 #ifdef LARECOMP_RELAY_TESTING
