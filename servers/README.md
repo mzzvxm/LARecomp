@@ -76,6 +76,11 @@ out/servers/larecomp_relay_state_test
 
 ## Server options
 
+When updating an older relay, change `limit_unanswered_pps = 200` to
+`limit_unanswered_pps = 1000` in `server.toml`. A player joining a full room
+can send 20 updates a second to 30 players before they answer. The relay
+keeps any limit you set explicitly.
+
 The master server and Rate My Ride accept `--data-dir DIR` (every data, key and
 state file is resolved there; the default is the program's own folder, or
 `rmr_data` next to it for Rate My Ride) and `--bind <ip>` (or `LARECOMP_BIND`).
