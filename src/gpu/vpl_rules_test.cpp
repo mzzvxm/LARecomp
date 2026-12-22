@@ -88,6 +88,11 @@ void CheckHistory() {
 }  // namespace
 
 int main(int argc, char** argv) {
+  v::Beam row{};
+  larecomp::gpu::Light light{};
+  light.law = larecomp::gpu::LightLaw::kHeadlight;
+  v::PackBeamMeta(row, {true, 3}, light, 7, false, 2, false, false);
+  Check((row.meta[3] & 0x70u) == 0x30u, "virtual beam carries the shoulder");
   CheckPlacement();
   CheckEnergy();
   CheckHistory();

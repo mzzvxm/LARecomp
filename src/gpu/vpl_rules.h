@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "light_laws.h"
+
 namespace mcla::gpu::vpl {
 
 inline constexpr uint32_t kMaxLights = 12;
@@ -54,6 +56,13 @@ struct alignas(16) Beam {
   std::array<float, 4> colour_law;
   std::array<uint32_t, 4> meta;  // persistent slot, reset flag, source stencil ID, light law
 };
+
+inline void PackBeamMeta(Beam& beam, larecomp::gpu::light_laws::SurfaceBeam surface, const larecomp::gpu::Light& light,
+                         uint32_t index, bool reset, uint32_t stencil, bool neon, bool world) {
+  const auto packed = surface.Pack(light);
+  const uint32_t shoulder = (packed.packed0 >> larecomp::gpu::kGpuFlagsShift) & 0x70u;
+  beam.meta = {index, reset ? 1u : 0u, stencil, uint32_t(light.law) | (neon ? 4u : 0u) | (world ? 8u : 0u) | shoulder};
+}
 
 struct alignas(16) Frame {
   std::array<float, 4> right;  // xyz camera axis, w material slot + 1 (0 disables PBR).

@@ -655,14 +655,16 @@ void BuildChecks() {
     re::Build(in, nullptr, &a);
     re::Build(in, nullptr, &b);
     std::vector<uint32_t> wa, wb;
-    re::PackWords(a.list, &wa);
-    re::PackWords(b.list, &wb);
+    CHECK(std::any_of(a.list.begin(), a.list.end(), [](const auto& e) { return e.light.law == lg::LightLaw::kHeadlight; }));
+    re::PackWords(a.list, &wa, {true, 3});
+    re::PackWords(b.list, &wb, {true, 3});
     CHECK(wa == wb && wa.size() == a.list.size() * re::kWordsEach && !wa.empty());
     for (size_t i = 0; i < a.list.size(); ++i) {
       lg::GpuLight g;
       std::memcpy(&g, wa.data() + i * re::kWordsEach, sizeof(g));
       const lg::Light back = lg::UnpackGpuLight(g);
       const lg::Light& l = a.list[i].light;
+      CHECK((back.flags & 0x70u) == (l.law == lg::LightLaw::kHeadlight ? 0x30u : 0u));
       CHECK(back.range == l.range && back.cos_outer == l.cos_outer && back.cos_inner == l.cos_inner && back.law_a == l.law_a && back.law == l.law && back.source == l.source && back.kind == l.kind);
       for (int k = 0; k < 3; ++k) CHECK(back.pos[k] == l.pos[k] && back.dir[k] == l.dir[k] && back.color[k] == l.color[k]);
     }

@@ -301,9 +301,7 @@ void VirtualBounce::Gather(const float eye[3], float night, float field_share) {
     for (const auto& l : candidates_.police) beams_.push_back(l);
   }
 
-  const int shoulder = st::mcla_gpu_headlight_shoulder.Get();
   for (auto& light : beams_) {
-    lg::light_laws::SetHeadlightShoulder(light, shoulder);
     // A merged tube retains its first point ID, shared with the RT list
     // even if the direct light pass used a different number of points.
     const float scale = gain * (light.law == lg::LightLaw::kHeadlight ? 1.0f : night) * VirtualShare(light, field_share);
@@ -421,6 +419,7 @@ uint32_t VirtualBounce::WriteBeams(vpl::Frame* input) {
       ids[indices[i]] = beams_[i].id;
     }
   }
+  const auto surface = headlight_rig::CurrentBeam();
   for (uint32_t i = 0; i < count; ++i) {
     const lg::Light& light = beams_[i];
     const bool reset = indices[i] == vpl::kMaxLights;
@@ -450,7 +449,7 @@ uint32_t VirtualBounce::WriteBeams(vpl::Frame* input) {
     beam.aim_ground = {down ? 0.0f : light.dir[0], down ? -1.0f : std::min(light.dir[1], -0.03f),
                        down ? 0.0f : light.dir[2], height};
     beam.colour_law = {light.color[0], light.color[1], light.color[2], light.law_a};
-    beam.meta = {indices[i], reset ? 1u : 0u, SourceStencil(light), uint32_t(light.law) | (neon ? 4u : 0u) | (world ? 8u : 0u) | (light.flags & 0x70u)};
+    vpl::PackBeamMeta(beam, surface, light, indices[i], reset, SourceStencil(light), neon, world);
   }
   history_ids_ = ids;
   return count;

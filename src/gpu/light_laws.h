@@ -120,6 +120,18 @@ inline void SetHeadlightShoulder(Light& light, int strength) {
   }
 }
 
+// All surface uploaders require the resolved beam, including garage fallback lights.
+// The normal headlight switch keeps the original beam in Vanilla.
+struct SurfaceBeam {
+  int strength;
+  SurfaceBeam(bool enabled, int level) : strength(enabled ? std::clamp(level, 0, 5) : 0) {}
+
+  GpuLight Pack(Light light) const {
+    SetHeadlightShoulder(light, strength);
+    return PackGpuLight(light);
+  }
+};
+
 // Keep the cone edge and distant light intact. The slope at the knee is one.
 // Apply visibility afterwards so a partial shadow dims the same beam as a full one.
 inline float HeadlightShoulder(float scale, float distance, float strength) {
