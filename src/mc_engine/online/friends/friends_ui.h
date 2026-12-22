@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 //
-// The friends window (ImGui, Ctrl+F = ui.bind.friends): the list, requests,
+// The friends window (ImGui, F6 = ui.bind.friends): the list, requests,
 // recent players, adding by code and privacy. Everything it does goes through
 // friends.h. Input works like the identity window's: the game gets none while
 // it is open.

@@ -896,7 +896,7 @@ void LarecompApp::StartOverlays() {
   overlays.push_back(mcla::ui::AchievementsOverlayConfig());                                           // F7: achievement list
   overlays.push_back(mcla::ui::DirectorOverlayConfig());                                               // Ctrl+F12: the Director panel (the setting mcla_director_panel)
   overlays.push_back({"mod_browser", {rex::VirtualKey::kF5}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&larecomp::ModBrowserKeyPressed>)});
-  overlays.push_back({"server_browser", {rex::VirtualKey::kF6}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&larecomp::ServerBrowserKeyPressed>)});
+  overlays.push_back({"server_browser", {rex::VirtualKey::kF6, rex::KeyModifiers::kCtrl}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&larecomp::ServerBrowserKeyPressed>)});
   overlays.push_back({"identity", {rex::VirtualKey::kF8}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&larecomp::IdentityKeyPressed>)});
   // The chat of an online session. A development build has the SDK's console on the grave key, so chat takes Ctrl there.
 #if defined(LARECOMP_DEV_TOOLS)
@@ -905,7 +905,7 @@ void LarecompApp::StartOverlays() {
   const rex::KeyChord chat_key{rex::VirtualKey::kOem3};
 #endif
   overlays.push_back({"chat", chat_key, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&larecomp::ChatKeyPressed>)});
-  overlays.push_back({"friends", {rex::VirtualKey::kF, rex::KeyModifiers::kCtrl}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&larecomp::FriendsKeyPressed>)});
+  overlays.push_back({"friends", {rex::VirtualKey::kF6}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&larecomp::FriendsKeyPressed>)});
   overlays.push_back({"map_warp", {rex::VirtualKey::kF9}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&MapWarpKeyPressed>)});
 #if defined(LARECOMP_HAS_GPU)
   // The keys of the Plume renderer (they do nothing without it): F2 texture dump, F10 raw frame trace, F11 RenderDoc capture.
