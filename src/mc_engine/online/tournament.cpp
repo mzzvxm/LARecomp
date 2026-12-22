@@ -41,10 +41,12 @@
 #include "settings/immortal.h"
 
 #include "online_common.h"
+#include "tournament_reply_gate.h"
 #include "tournament_schedule.h"
 #include "rate_my_ride/rmr_client.h"
 #include "larecomp_guest.h"
 
+#include <chrono>
 #include <cstring>
 #include <deque>
 #include <mutex>
@@ -98,6 +100,7 @@ struct Pending {
   uint32_t records = 0;
   uint32_t count_out = 0;
   uint32_t status = 0;
+  tournament::ReplyGate::Stamp stamp;
 };
 
 struct Completed {
@@ -105,7 +108,16 @@ struct Completed {
   rmr::Response resp;
 };
 
+int64_t NowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
 std::mutex g_mutex;
+// Which replies may still be written (tournament_reply_gate.h); guarded by g_mutex.
+tournament::ReplyGate& g_gate = larecomp::Leak<tournament::ReplyGate>();
+// The machine whose tick is running on this thread (the r3 of Hook_TournamentPump), 0 outside of one.
+thread_local uint32_t t_machine = 0;
 std::deque<Completed>& g_done = larecomp::Leak<std::deque<Completed>>();  // replies waiting for the game thread
 
 // Game thread only: per table, the file of the last reply, its id, and the
@@ -236,6 +248,11 @@ bool OnReadRecords(uint32_t table, uint32_t max_records, uint32_t records, uint3
   p.count_out = count_out;
   p.status = status;
   g_served[kind].status = status;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    // The prizes belong to the stats manager's machine, which lives as long as the game: only the menu's own machine can be left.
+    p.stamp = g_gate.Begin(kind, kind == kTournament ? t_machine : 0, NowMs());
+  }
   GuestWrite32(mem, count_out, 0);
   SetStatus(mem, status, kPending, 0);
 
@@ -275,11 +292,26 @@ bool OnDownload(uint32_t file_id, uint32_t buffer, uint32_t buffer_size, uint32_
 // sub_82740958 entry (r3 = a state object): replies that arrived since the
 // last tick are applied before the state machines look at their status.
 void Hook_TournamentPump(PPCRegister& r3) {
+  const uint32_t machine = r3.u32;
+  t_machine = machine;
+  const int64_t now = NowMs();
   std::deque<Completed> batch;
   {
     std::lock_guard<std::mutex> lock(g_mutex);
+    g_gate.Tick(machine, now);
     if (g_done.empty()) return;
-    batch.swap(g_done);
+    std::deque<Completed> keep;
+    for (Completed& c : g_done) {
+      switch (g_gate.Judge(c.pending.kind, c.pending.stamp, machine, now)) {
+        case tournament::ReplyGate::Verdict::kApply: batch.push_back(std::move(c)); break;
+        case tournament::ReplyGate::Verdict::kKeep: keep.push_back(std::move(c)); break;
+        case tournament::ReplyGate::Verdict::kDrop:
+          LARECOMP_APP_WARN("[tourney] a {} reply came after its menu was left or a newer request: dropped",
+                            kTables[c.pending.kind].table);
+          break;
+      }
+    }
+    g_done.swap(keep);
   }
   Memory* mem = Mem();
   if (!mem) return;
