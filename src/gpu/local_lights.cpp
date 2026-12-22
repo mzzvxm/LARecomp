@@ -696,6 +696,10 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
     in.neon_bodies = &neon_bodies;
     in.neon_stencil_slot = summary.stencil_slot;
   }
+  const int shoulder = larecomp::settings::mcla_gpu_headlight_shoulder.Get();
+  for (uint32_t i = 0; i < selection.count; ++i) {
+    larecomp::gpu::light_laws::SetHeadlightShoulder(selection.lights[i], shoulder);
+  }
   ll::BuildBuffer(in, selection, scratch_.data());
   Slot& slot = slots_[frame_slot];
   void* mapped = slot.buffer->map();

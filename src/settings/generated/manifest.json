@@ -3143,6 +3143,18 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_headlight_shoulder": {
+  "type": "i32",
+  "default": "5",
+  "category": "MCLA/GPU",
+  "help": "\"Diagnostic: soften bright headlight pools near the car. Zero keeps the original beam. Full reach returns at 20 metres. Live.\"",
+  "traits": [
+   "rex::kDebugOnly",
+   "rex::Range{0, 5}"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_headlight_strength": {
   "type": "f64",
   "default": "1.0",
