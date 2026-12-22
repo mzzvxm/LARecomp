@@ -19,7 +19,7 @@ You supply the game data. Nothing from the disc is included here. [How to dump y
 | System | File and first start |
 |---|---|
 | Windows | Open `LARecompLauncher.exe`. If SmartScreen warns you, choose **More info** then **Run anyway** if offered. Smart App Control has no one-time exception. |
-| Linux and Steam Deck | Download the file ending in `-x86_64.AppImage`. In its properties, allow it to run as a program, then open it. |
+| Linux and Steam Deck | Download the file ending in `-x86_64.AppImage`. In its properties, allow it to run as a program, then open it. Steam Deck hardware is unverified. |
 | Mac (Apple silicon, macOS 26 or later) | Unzip `LARecomp-Launcher-macOS-arm64.zip` and open **LARecomp Launcher**. If macOS cannot verify the developer, go to **System Settings > Privacy & Security > Open Anyway** and confirm. |
 
 1. Select **Start**. Use **Choose the disc image** for your Xbox 360 Complete Edition `.iso` (USA and Europe), or **Choose a folder** for the extracted files. Pick the folder containing `default.xex`.
