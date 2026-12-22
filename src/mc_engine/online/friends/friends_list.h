@@ -75,6 +75,7 @@ class List {
     Activity activity = Activity::kUnknown;  // what this player is doing, not saved
     std::string car;
     std::string about, favorite_car;  // this player's card (CleanText)
+    bool show_pictures = true;         // friends' pictures, on this PC
     std::map<Id, Contact> contacts;
     std::set<std::string> codes;  // friend codes waiting to be found online
     std::map<Id, Recent> recents;
@@ -175,6 +176,8 @@ class List {
                     about = CleanText(nick, kAboutSize - 1);
                 else
                     favorite_car = CleanText(nick, kCarSize - 1);
+            } else if (tag == "nopics") {
+                show_pictures = false;
             } else if (tag == "code") {
                 s >> hex;
                 const std::string code = CleanCode(hex);
@@ -201,6 +204,7 @@ class List {
                 << code_enabled << ' ' << show_last_seen << ' ' << code_epoch << ' ' << show_presence << '\n';
             if (!about.empty()) out << "about " << about << '\n';
             if (!favorite_car.empty()) out << "fav " << favorite_car << '\n';
+            if (!show_pictures) out << "nopics\n";
             for (const auto& [id, c] : contacts)
                 out << "c " << int(c.kind) << ' ' << Hex(id) << ' ' << c.favorite << ' ' << c.since << ' '
                     << c.last_seen << ' ' << c.nick << '\n';
