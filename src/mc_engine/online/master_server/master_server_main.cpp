@@ -36,6 +36,8 @@
 //   --recover-per-nick-per-hour N     recovery attempts per nick (default 5)
 //   --accept-announce-from <ip>       ignore UDP announces whose source IP is not this address
 //   --http-body-budget N              global buffered request-body budget (default 67108864)
+//   --admin-port N                    admin panel on 127.0.0.1:N only (default off); the key is in
+//                                     master_admin.key in the data directory
 //
 // Open UDP and TCP <port> inbound on the host's firewall.
 //
@@ -68,6 +70,7 @@
 #include "../server_status.h"
 #include "../server_version.h"
 #include "identity_registry.h"
+#include "master_admin.h"
 
 #if defined(_WIN32)
 #include <winsock2.h>
@@ -459,6 +462,26 @@ void UdpLoop() {
   }
 }
 
+// What the admin panel shows of the listing: copied under the lock, formatted by the
+// caller without it.
+void CopyListing(larecomp::master_admin::Snap& out) {
+  std::lock_guard<std::mutex> lk(g_mtx);
+  out.now_ms = NowMs();
+  out.pending = g_pending.size();
+  out.to_resolve = g_to_resolve.size();
+  out.relays.reserve(g_listed.size());
+  for (const auto& kv : g_listed) {
+    larecomp::master_admin::Listed r;
+    r.key = kv.first;
+    r.name = kv.second.name;
+    r.announcer = IpStr(kv.second.announcer_ip);
+    r.players = kv.second.players;
+    r.rooms = kv.second.rooms;
+    r.verified_ms = kv.second.verified_ms;
+    out.relays.push_back(std::move(r));
+  }
+}
+
 void HandleMasterHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res,
                       larecomp::identity::Registry& registry, const std::string& master_pub,
                       int64_t started) {
@@ -543,6 +566,7 @@ int main(int argc, char** argv) {
   size_t http_per_ip = 4;
   size_t http_body_budget = rmr::net::kServerBodyBudgetBytes;
   bool data_dir_given = false;
+  int admin_port = -1;  // -1: the admin panel is off
   larecomp::identity::RegistryConfig id_config;
   id_config.dir = ExeDir(argc > 0 ? argv[0] : nullptr);
   for (int i = 1; i < argc; ++i) {
@@ -607,6 +631,14 @@ int main(int argc, char** argv) {
       id_config.transfer_hold_sec = std::atoll(argv[++i]);
     } else if (arg == "--expire-sec" && i + 1 < argc) {  // tests
       id_config.expire_sec = std::atoll(argv[++i]);
+    } else if (arg == "--admin-port" && i + 1 < argc) {
+      char* end = nullptr;
+      const long n = std::strtol(argv[++i], &end, 10);
+      if (!*argv[i] || *end || n < 1 || n > 65535) {
+        std::fprintf(stderr, "invalid admin port '%s' (use 1 to 65535)\n", argv[i]);
+        return 2;
+      }
+      admin_port = static_cast<int>(n);
     } else if (arg == "--log-full-addresses") {
       g_log_full_addresses = true;
       id_config.log_full_addresses = true;
@@ -631,7 +663,7 @@ int main(int argc, char** argv) {
                   "[--http-body-budget 67108864] "
                   "[--registrations-per-day 20000] [--requests-per-ip-per-minute 120] "
                   "[--recover-per-ip-per-hour 20] [--recover-per-nick-per-hour 5] "
-                  "[--accept-announce-from <ip>] [--log-full-addresses]\n",
+                  "[--accept-announce-from <ip>] [--admin-port <port>] [--log-full-addresses]\n",
                   unsigned(br::kMasterPort));
       std::printf("Client addresses are masked by default; --log-full-addresses enables full logging.\n");
       return (arg == "--help" || arg == "-h") ? 0 : 2;
@@ -764,6 +796,17 @@ int main(int argc, char** argv) {
       " nick(s); relays that check nicks set identity_master_key = \"" + master_pub +
       "\" in server.toml");
 
+  larecomp::master_admin::Admin admin;  // stopped and joined when main returns
+  if (admin_port > 0) {
+    std::string admin_error;
+    if (!admin.Start(static_cast<uint16_t>(admin_port), std::filesystem::path(id_config.dir), CopyListing, &registry,
+                     &g_stop, &admin_error)) {
+      Log("admin panel: " + admin_error);
+      return 1;
+    }
+    Log("admin panel on http://127.0.0.1:" + std::to_string(admin_port) + "/ (this machine only); key in " +
+        id_config.dir + "master_admin.key");
+  }
   std::thread udp(UdpLoop);
   std::vector<std::thread> resolvers;
   for (size_t i = 0; i < kResolverThreads; ++i) resolvers.emplace_back(ResolveLoop);
