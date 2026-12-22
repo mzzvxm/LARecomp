@@ -1,5 +1,6 @@
 #include "lb_protocol.h"
 
+#include <cmath>
 #include <cstring>
 
 namespace lb {
@@ -20,7 +21,8 @@ bool ReadValue(Reader& rd, Value& v) {
   uint32_t attr;
   if (!rd.U32(attr) || attr > 0xFFFF) return false;
   v.attr = static_cast<uint16_t>(attr);
-  return rd.U8(v.type) && rd.U8(v.agg) && rd.I64(v.bits);
+  return rd.U8(v.type) && rd.U8(v.agg) && rd.I64(v.bits) &&
+         IsValidColumn(v.attr, v.type, v.bits);
 }
 
 void WriteRow(Writer& w, const Row& r) {
@@ -74,6 +76,26 @@ bool IsFloat(uint8_t type) { return type == kTypeDouble || type == kTypeFloat; }
 
 }  // namespace
 
+bool IsFloatType(uint8_t type) { return IsFloat(type); }
+
+bool IsNonFinite(uint8_t type, int64_t bits) {
+  return IsFloat(type) && !std::isfinite(AsDouble(type, bits));
+}
+
+bool IsValidColumn(uint16_t attr, uint8_t type, int64_t bits) {
+  if (type > kMaxDataType) return false;
+  if (attr == kAttrRating && type != kTypeInt32 && type != kTypeInt64 && !IsFloat(type)) {
+    return false;
+  }
+  return !IsNonFinite(type, bits);
+}
+
+bool IsRankableCell(uint16_t attr, uint8_t type, int64_t bits) {
+  if (attr != kAttrRating) return true;
+  if (type != kTypeInt32 && type != kTypeInt64 && !IsFloat(type)) return false;
+  return !(IsFloat(type) && std::isnan(AsDouble(type, bits)));
+}
+
 const char* OpName(Op op) {
   switch (op) {
     case Op::kSize: return "Size";
@@ -88,6 +110,8 @@ const char* OpName(Op op) {
 int CompareValues(uint8_t type, int64_t a, int64_t b) {
   if (IsFloat(type)) {
     const double x = AsDouble(type, a), y = AsDouble(type, b);
+    const bool nx = std::isnan(x), ny = std::isnan(y);
+    if (nx || ny) return nx == ny ? 0 : (nx ? -1 : 1);
     return x < y ? -1 : (x > y ? 1 : 0);
   }
   if (type == kTypeInt32) {
