@@ -15,6 +15,16 @@ def body(source, signature, end="\n    }"):
 code = """
 #include <atomic>
 #include <cassert>
+namespace larecomp { bool online; bool OnlineEnabled() { return online; } }
+bool list, details;
+void servers() {
+""" + body(browser, "void DrawServerList()", "std::vector") + """
+    list = true;
+}
+void selection() {
+""" + body(browser, "void DrawDetails()", "const br::ServerView") + """
+    details = true;
+}
 namespace hub {
 enum { kServers, kFriends, kProfile, kMods };
 int current = -1;
@@ -42,6 +52,13 @@ void draw() {
 """ + body(browser, "void OnDraw(ImGuiIO& io) override", "DrawJoinStrip(io);") + """
 }
 int main() {
+    servers();
+    selection();
+    assert(!list && !details);
+    larecomp::online = true;
+    servers();
+    selection();
+    assert(list && details);
     assert(!ServerBrowserCapturesInput());
     hub::Show(hub::kFriends);
     assert(ServerBrowserCapturesInput());
