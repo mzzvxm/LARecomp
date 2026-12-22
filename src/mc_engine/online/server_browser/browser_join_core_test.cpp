@@ -582,6 +582,16 @@ int main() {
     CHECK(recovery.Update(true, true, true, true) == R::kClosePause);
     CHECK(recovery.pending);
     CHECK(recovery.Update(true, true, false, true) == R::kAcceptRequests);
+    // Ten minutes with the warning up do not use up the recovery's time.
+    constexpr int64_t kLimit = larecomp::browser::JoinRecovery::kLimitMs;
+    recovery = larecomp::browser::JoinRecovery{true};
+    for (int64_t t = 1000; t <= 600000; t += 1000) CHECK(!recovery.GiveUp(false, t));
+    CHECK(!recovery.GiveUp(true, 600000 + kLimit));
+    CHECK(recovery.GiveUp(true, 600001 + kLimit));
+    recovery = larecomp::browser::JoinRecovery{true};
+    CHECK(!recovery.GiveUp(true, 5000));
+    CHECK(!recovery.GiveUp(true, 5000 + kLimit));
+    CHECK(recovery.GiveUp(true, 5001 + kLimit));
     TestTitleScreenHasNoCar();
     TestCarChain();
     TestJunkPointers();
