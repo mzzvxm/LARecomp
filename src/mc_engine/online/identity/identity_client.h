@@ -3,7 +3,8 @@
 // Proves the player's gamertag to the relay the game is online with
 // (identity_protocol.h): asks the relay for a challenge, gets a ticket from
 // the master the relay names, and answers. A background thread repeats it
-// before the relay's admission runs out, and whenever the server changes.
+// before the relay's admission runs out, whenever the server changes, and
+// when the relay no longer knows us (it restarted).
 //
 // The proof goes out from our own socket; the SDK's online client sends the
 // register from its socket on the same machine, and the relay pairs the two by
@@ -25,6 +26,13 @@ Status GetStatus();
 
 // Ask again now (server changed, or the player pressed the button).
 void CheckNow();
+
+// What the relay says about our admission, from a message that depends on it
+// (the friends sync). Lost: it has not verified us, so a pass runs again after a
+// random few seconds, backing off while that does not help (identity_schedule.h).
+// Confirmed: it knows us.
+void AdmissionLost();
+void AdmissionConfirmed();
 
 // Recovery code for our nick, owned by another key. The result shows up in
 // GetStatus (kClaimPending on success).
