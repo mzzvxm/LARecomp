@@ -336,7 +336,7 @@ inline constexpr double kFovMarginDegrees = 2.0;
 // smoothstep from the outer to the inner cosine): the field is about 72 degrees instead of 84, so every texel is a fifth smaller in the world for the same tile. A receiver outside
 // the view's rectangle is lit, and the lookup fades the shadow out over the last kHlBorderFade of the tile so that the edge of the view is no line in the picture.
 inline constexpr double kShadowConeCapDegrees = 34.0;
-inline constexpr double kOwnCarRadius = 3.5;   // a vehicle's draw whose root is nearer to the view's eye than this is the lamps' own car
+inline constexpr double kOwnCarRadius = 3.5;   // the farthest from the view's eye that a part of the lamps' own car is looked for (IsOwnCar)
 inline constexpr uint32_t kMaxDrawsPerView = 1024;
 
 namespace detail {
@@ -1159,7 +1159,7 @@ enum class Skip : uint8_t {
   kBillboard,
   kPsDepth,      // the pixel shader writes depth: not a plain caster
   kNotWvp,       // c8-c11 is not gWorld x VP_main (the vertex shader is not of the replay's kind)
-  kOwnCar,       // a vehicle's part nearer to the view's eye than kOwnCarRadius: the lamps' own car
+  kOwnCar,       // a part of the car the lamps are on (IsOwnCar)
   kKindMasked,   // mcla_gpu_headlight_shadow_skip names its kind (debug)
   kPipeline,     // its pipeline is still being made, or failed
   kUnusable,     // no usable geometry
@@ -1277,8 +1277,52 @@ inline Skip ClassifyDraw(const DrawFacts& f, uint32_t kind_mask, Kind* kind) {
   return Skip::kNone;
 }
 
-// A vehicle's part whose root is within kOwnCarRadius of the view's eye belongs to the car the lamps are on: it casts nothing into its own lamps.
-inline bool IsOwnCar(const double origin[3], const double eye[3]) { return detail::Distance(origin, eye) < kOwnCarRadius; }
+// THE LAMPS' OWN CAR casts nothing into its own lamps. A distance alone cannot say which car that is: the tail of a car close in front is as near to the lamps as
+// the car they are on. A frame's vehicle draws carry an identity, the stencil ID (one for every part of a car, the driver included; handed out anew each frame), so
+// the car is found in the same frame's draws: headlamps are at a car's front, so its root is BEHIND them, and among the vehicle roots behind the lamps it is the one
+// nearest to their axis (a car alongside is a car's width off it). Every part with that ID is the own car's wherever its own root is. When there is no identity to
+// compare (the car's parts are not among the draws, or a draw has no ID), a part is the own car's only if its root is behind the lamps.
+
+// Where `origin` lies from the view's lamps, on the ground plane: metres ahead of them along the beam, and metres off the beam's axis.
+inline void FromLamps(const ViewSpec& spec, const double origin[3], double* ahead, double* aside) {
+  const double x = origin[0] - (spec.eye[0] + spec.dir[0] * spec.lamps_m);
+  const double z = origin[2] - (spec.eye[2] + spec.dir[2] * spec.lamps_m);
+  const double length = std::sqrt(spec.dir[0] * spec.dir[0] + spec.dir[2] * spec.dir[2]);
+  const double fx = length > 0.0 ? spec.dir[0] / length : 0.0;
+  const double fz = length > 0.0 ? spec.dir[2] / length : 1.0;
+  *ahead = x * fx + z * fz;
+  *aside = std::fabs(x * fz - z * fx);
+}
+
+// One view's search for its own car: Consider every vehicle draw, then `ids` is that car's stencil IDs (bit k: ID k; 0: not found).
+struct OwnCarSearch {
+  uint32_t ids = 0;
+  double best = kOwnCarRadius;
+  void Consider(const ViewSpec& spec, const double origin[3], uint32_t stencil_ids) {
+    if (stencil_ids == 0 || detail::Distance(origin, spec.eye) >= kOwnCarRadius) {
+      return;
+    }
+    double ahead = 0.0, aside = 0.0;
+    FromLamps(spec, origin, &ahead, &aside);
+    if (ahead <= 0.0 && aside < best) {
+      best = aside;
+      ids = stencil_ids;
+    }
+  }
+};
+
+// Whether a vehicle's draw is of the lamps' own car; `own_ids` is OwnCarSearch's answer for the view.
+inline bool IsOwnCar(const ViewSpec& spec, uint32_t own_ids, const double origin[3], uint32_t stencil_ids) {
+  if (detail::Distance(origin, spec.eye) >= kOwnCarRadius) {
+    return false;
+  }
+  if (own_ids != 0 && stencil_ids != 0) {
+    return (own_ids & stencil_ids) != 0;
+  }
+  double ahead = 0.0, aside = 0.0;
+  FromLamps(spec, origin, &ahead, &aside);
+  return ahead <= 0.0;
+}
 
 // ---------------------------------------------------------------------------
 // the face culling and the pipelines
@@ -1425,6 +1469,7 @@ struct Candidate {
   uint32_t index = 0;
   double distance = 0.0;  // from the view's eye to the draw's origin
   bool vehicle = false;
+  bool own_car = false;   // IsOwnCar: a part of the car the view's lamps are on
 };
 
 // Which of the candidates a view draws: the lamps' own car's parts go (kOwnCar, counted), and when more than `budget` remain the farthest are
@@ -1433,7 +1478,7 @@ inline uint32_t SelectForView(const Candidate* candidates, uint32_t count, uint3
                               uint32_t skipped[uint32_t(Skip::kCount)]) {
   uint32_t n = 0;
   for (uint32_t i = 0; i < count; ++i) {
-    if (candidates[i].vehicle && candidates[i].distance < kOwnCarRadius) {
+    if (candidates[i].own_car) {
       ++skipped[uint32_t(Skip::kOwnCar)];
       continue;
     }
