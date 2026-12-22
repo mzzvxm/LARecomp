@@ -31,8 +31,8 @@ inline constexpr int kDefaultRegistrationsPerIpPerDay = 50;
 // ceiling a launch day should reach.
 inline constexpr int kDefaultRegistrationsPerDay = 20000;
 // An owner claiming a nick it already holds only moves last_seen; that is
-// written to disk when the stored value is this old. A nick expires after
-// weeks, so the stored value being this stale does not matter.
+// written to disk when the stored value is this old. Expiry allows for this gap even
+// after a restart.
 inline constexpr int64_t kLastSeenSaveGapSec = 6 * 3600;
 
 struct RegistryConfig {
