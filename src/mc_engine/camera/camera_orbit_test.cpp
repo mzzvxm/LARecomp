@@ -373,6 +373,26 @@ void TestGarageFloorClamp() {
   CHECK(std::fabs(Dot(Sub(pivot, half.pos), half.up)) < 1.0e-3f);
 }
 
+void TestPlayerAdjust() {
+  using namespace larecomp::camorbit;
+  const V3 pivot{0.0f, 0.7f, 0.0f};
+  V3 pos{0.0f, 1.5f, -10.0f}, look{0.0f, 1.0f, 2.0f};
+  Check(!ApplyChaseAdjust(pos, look, pivot, ChaseAdjust{}) && pos.z == -10.0f, "chase: neutral leaves the camera", __LINE__);
+  Check(ApplyChaseAdjust(pos, look, pivot, {1.5f, 0.5f, 0.25f}), "chase: applied", __LINE__);
+  Check(std::fabs(pos.z + 15.0f) < 1e-4f && std::fabs(pos.y - 2.0f) < 1e-4f && std::fabs(look.y - 1.25f) < 1e-4f,
+        "chase: flat distance, height and aim", __LINE__);
+
+  V3 eye{0.0f, 1.0f, 0.0f}, target{0.0f, 1.0f, 5.0f};
+  Check(!ApplyCockpitAdjust(eye, target, CockpitAdjust{}), "cockpit: neutral leaves the view", __LINE__);
+  Check(ApplyCockpitAdjust(eye, target, {0.1f, 0.2f, 0.3f, 0.0f}), "cockpit: applied", __LINE__);
+  // Facing +z with Y up, the right-hand side is -x.
+  Check(std::fabs(eye.x + 0.3f) < 1e-4f && std::fabs(eye.y - 1.1f) < 1e-4f && std::fabs(eye.z - 0.2f) < 1e-4f,
+        "cockpit: up, forward and right", __LINE__);
+  Check(std::fabs(target.z - eye.z - 5.0f) < 1e-4f && std::fabs(target.y - eye.y) < 1e-4f, "cockpit: the view direction stands", __LINE__);
+  ApplyCockpitAdjust(eye, target, {0.0f, 0.0f, 0.0f, 0.1f});
+  Check(target.y > eye.y, "cockpit: positive tilt looks up", __LINE__);
+}
+
 void TestLegacyGate() {
   BoomLegacyGate gate;
   gate.BoomFrame(); CHECK(!gate.MatrixMayApply());  // active boom frame, zero mouse angle too
@@ -470,6 +490,7 @@ int main(int argc, char** argv) {
   TestGaragePivotBounds();
   TestGarageFloorClamp();
   TestLegacyGate();
+  TestPlayerAdjust();
   for (int i = 1; i < argc; ++i) {
     const int r = Replay(argv[i]);
     if (r != 0) return r;
