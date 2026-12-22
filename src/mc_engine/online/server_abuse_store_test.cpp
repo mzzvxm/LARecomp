@@ -2210,6 +2210,14 @@ void TestRmrCaches() {
   store.Handle(page);
   store.Handle(size);
   Check(store.rank_builds() == settled, "reads after the refresh share it");
+  page.min_ratings = 2;
+  auto custom = size;
+  custom.min_ratings = 2;
+  Check(store.Handle(custom).count == 1 && store.Handle(page).records.size() == 1,
+        "a custom threshold works for both count and page");
+  Check(store.rank_builds() == settled + 2, "custom rankings are rebuilt on demand");
+  store.Handle(size);
+  Check(store.rank_builds() == settled + 2, "custom reads keep the common ranking");
   std::string log;
   Check(store.AdminDeleteRide(rmr::kIdTag | 1, &log) && store.Handle(size).count == 0,
         "an admin delete refreshes the ranking");
