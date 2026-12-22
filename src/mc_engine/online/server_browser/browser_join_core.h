@@ -121,6 +121,26 @@ struct Look {
     bool pause_movie = false;   // the UI's current movie is PAUSEMOVIE: the pause pages (and the net menu) draw in it
 };
 
+// A failed search owns the net menu until it has returned to the road.
+// Neither dismissing the failure strip nor another Join may skip that return.
+enum class RecoveryStep { kAcceptRequests, kWaitForMessage, kWaitForMenu, kClosePause, kReturnToRoad };
+
+struct JoinRecovery {
+    bool pending = false;
+    RecoveryStep step = RecoveryStep::kAcceptRequests;
+
+    RecoveryStep Update(bool quiet, bool ready, bool in_net_menu, bool pause_screen) {
+        if (!pending) return RecoveryStep::kAcceptRequests;
+        if (!quiet) return RecoveryStep::kWaitForMessage;
+        if (!ready) return RecoveryStep::kWaitForMenu;
+        if (!in_net_menu) {
+            pending = false;
+            return RecoveryStep::kAcceptRequests;
+        }
+        return pause_screen ? RecoveryStep::kClosePause : RecoveryStep::kReturnToRoad;
+    }
+};
+
 class PauseGate {
 public:
     enum class Step {
