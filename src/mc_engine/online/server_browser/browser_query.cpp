@@ -397,7 +397,7 @@ Collected Collect(const Sources& src, const Options& opts, const std::map<std::s
     // A blank list address (empty, or only white space) is no list at all: nothing is asked, the state stays "not set".
     const std::string master = TrimAddress(src.master);
     if (!master.empty()) {
-        const MasterAnswer m = FetchMaster(master, opts);
+        const MasterAnswer m = opts.fetch_master ? opts.fetch_master(master) : FetchMaster(master, opts);
         out.master.text = m.text;
         out.master.detail = m.detail;
         out.master.http_status = m.http_status;

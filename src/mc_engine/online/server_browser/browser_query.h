@@ -122,20 +122,6 @@ bool PngHeaderFits(const uint8_t* data, size_t size, uint32_t max_side);
 // (clamped to a page), whether or not they were new.
 int AppendRooms(const RoomsMsg& page, std::set<uint32_t>& seen, std::vector<RoomView>& out);
 
-// Switches of one run. The defaults are the game's.
-struct Options {
-    int udp_timeout_ms = kQueryTimeoutMs;
-    int master_connect_timeout_ms = kMasterConnectTimeoutMs;
-    int master_io_timeout_ms = kMasterIoTimeoutMs;
-    bool fetch_icons = true;
-    // Asked with a crc before its icon is fetched: true = already on hand, do not fetch.
-    std::function<bool(uint32_t)> have_icon;
-};
-
-// What one relay says about itself, its rooms and (when it changed) its icon. `icon_out` stays empty when no icon
-// was fetched (none, unchanged, not wanted, or the fetch failed).
-ServerView QueryServer(const Target& t, uint32_t known_icon_crc, const Options& opts, std::vector<uint8_t>& icon_out);
-
 struct MasterAnswer {
     bool ok = false;
     bool transport_ok = false;  // the master answered something (any HTTP status)
@@ -144,6 +130,23 @@ struct MasterAnswer {
     std::string detail;         // the transport's reason ("connect timed out", ...); may be empty
     std::vector<std::string> lines;
 };
+
+// Switches of one run. The defaults are the game's.
+struct Options {
+    int udp_timeout_ms = kQueryTimeoutMs;
+    int master_connect_timeout_ms = kMasterConnectTimeoutMs;
+    int master_io_timeout_ms = kMasterIoTimeoutMs;
+    bool fetch_icons = true;
+    // Asked with a crc before its icon is fetched: true = already on hand, do not fetch.
+    std::function<bool(uint32_t)> have_icon;
+    // Asked for the list of the master in Sources::master instead of FetchMaster (the game reuses a recent one, see
+    // browser_refresh_policy.h). Empty = FetchMaster.
+    std::function<MasterAnswer(const std::string& address)> fetch_master;
+};
+
+// What one relay says about itself, its rooms and (when it changed) its icon. `icon_out` stays empty when no icon
+// was fetched (none, unchanged, not wanted, or the fetch failed).
+ServerView QueryServer(const Target& t, uint32_t known_icon_crc, const Options& opts, std::vector<uint8_t>& icon_out);
 
 // The master's list, as "host:port" lines. !ok when `address` is not a master (or does not answer).
 MasterAnswer FetchMaster(const std::string& address, const Options& opts);
