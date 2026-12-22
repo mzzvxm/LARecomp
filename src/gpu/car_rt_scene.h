@@ -266,6 +266,8 @@ class CarRtScene final : public car_frame::Listener {
   // The city acceleration structures join this scene's top level. OnResolve asks the city scene (city_rt_scene.h) to read, plan and build on this list and to describe its
   // instances in the same view space, with the cars' own transform and the mask kMaskCity (0x80: none of the cars' passes traces that bit). Null: no city.
   void SetCityScene(CityRtScene* city) { city_ = city; }
+  // Current main depth view for frames without a player draw.
+  void SetTriggerView(const temporal::Mat4* view);
   // The service supplies scene requests and a camera when the car does not. The hit pool supplies descriptors t6 through t9 when present.
   void SetService(RtSceneService* service, CityHitScene* hit) {
     service_ = service;

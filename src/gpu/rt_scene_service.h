@@ -11,7 +11,7 @@
 //                           that follows (CityRtScene::BeginFrame, CityHitScene::BeginFrame): this is the ONE caller of those, so every consumer shares the structures and the pool.
 //   NoteAnchor(banks, cut)  the game's camera of the frame (the motion blur draw, after the trigger): kept for the next frame's predicted camera.
 //   PlanTlas / PredictedView  what CarRtScene::OnResolve (the history trigger) does this frame: the top level of the cars and the city in the car frame's exact camera, or, where the player's
-//                           car is not in the frame (a Director camera, the pause world, a hidden car), the city alone in the predicted camera. The top level is built by CarRtScene (it
+//                           car is not in the frame (a Director camera, the pause world, a hidden car), the city alone in the main camera. The top level is built by CarRtScene (it
 //                           owns the per-slot buffers and the descriptor set); this decides WHEN and IN WHICH VIEW, so the car is not what the city's rays wait for.
 //
 // The consumers' view of the result is CarRtView (car_rt_scene.h): `valid` is the car's top level (as before: every car effect keeps its gate), `scene_valid` any top level.
@@ -56,7 +56,8 @@ class RtSceneService {
 
   // What the top level is in the frame being recorded (OnResolve): `car_frame_valid` as CarFrame says.
   rt_scene::TlasPlan PlanTlas(bool car_frame_valid);
-  // The predicted camera of the frame being recorded, for a top level without the car. False: none (and the plan said so).
+  void SetTriggerView(const temporal::Mat4* view) { camera_.SetTriggerView(board_.frame(), view); }
+  // The depth camera when available, otherwise a prediction from the anchors.
   bool PredictedView(temporal::Mat4* view, bool* flip_z);
 
   // The frame boundary (the guest present): after the car scene's own.
@@ -84,8 +85,8 @@ class RtSceneService {
 
   struct Counts {
     uint64_t car_tops = 0;        // top levels planned with the car frame's camera
-    uint64_t other_car_tops = 0;  // other cars in the predicted main camera, without the player
-    uint64_t city_only_tops = 0;  // ... and without the car, in the predicted camera
+    uint64_t other_car_tops = 0;  // other cars in the main camera, without the player
+    uint64_t city_only_tops = 0;  // ... and without the car, in the main camera
     uint64_t held_pose = 0;       // of those, frames the predicted pose was a held one (a cut, or one pose known)
     uint64_t no_camera = 0;       // frames the city was wanted, the car was not found and no camera was known
     uint64_t tlas_builds = 0;

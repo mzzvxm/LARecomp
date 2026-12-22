@@ -16,12 +16,9 @@
 //                it was made in AND the next (the top level is built at the history trigger, in the middle of the frame, so a consumer that runs after it asks for the next one);
 //                the merge of all the wants is what the scene builds; a scene nobody has asked for during kIdleReleaseFrames frames is given back (once)
 //   TlasPlan     what the top level is, this frame: built or not, with the car's instances or without, with the city's, and in WHICH VIEW (the car frame's exact camera when the car
-//                was found; else the camera of the last frames, predicted)
-//   CameraPredictor  the camera of THIS frame when the car is not there to carry it. The car frame reads the frame's camera out of the player's draws (car_frame.h NoteCamera):
-//                without the car there is none, and the game's own camera (the anchor, the motion blur draw) comes after the trigger. The camera of the last two frames, carried one
-//                step on at constant twist (the pose times the last step: a car's camera moves along its heading and turns at a steady rate, which is an arc), is the answer: the
-//                error is the change of the step in one frame (millimetres in a steady drive) and a frame that is a CUT (a teleport, a shot change: the step is beyond what a frame
-//                moves) holds the last pose and says so.
+//                was found, otherwise the view from the current depth draws when available).
+//   CameraPredictor  uses the main depth camera at the trigger. If missing, the anchor arrives too late for this frame, so extrapolate
+//                the last two anchor poses at constant twist, holding the last pose on cuts.
 //
 // This header includes nothing of the renderer: city_rt_rules.h (the level) and temporal_math.h (the matrices).
 // ===========================================================================
@@ -199,7 +196,7 @@ class WantBoard {
 enum class ViewSource : uint8_t {
   kNone,      // no top level this frame
   kCarFrame,  // the exact camera the player's draws carry (car_frame.h Frame::view): the car was found
-  kCamera,    // the predicted camera (CameraPredictor): the car is not in the frame
+  kCamera,    // the main camera (CameraPredictor): the car is not in the frame
 };
 
 struct TlasPlan {
@@ -237,7 +234,7 @@ constexpr TlasPlan PlanTlas(const Needs& needs, bool car_frame_valid, bool camer
   plan.build = true;
   plan.city = true;
   plan.view = ViewSource::kCamera;
-  plan.why = "no car in the frame: the city alone, in the predicted camera";
+  plan.why = "no car in the frame: the city alone, in the main camera";
   return plan;
 }
 
@@ -250,7 +247,8 @@ constexpr TlasPlan PlanTlas(const Needs& needs, bool car_frame_valid, bool camer
 struct CameraPrediction {
   temporal::Mat4 view;      // world to view, for CityRtScene::Prepare
   bool flip_z = true;       // the instance transform negates z (the view looks down -z: the occlusion's view space has z forward); false where the view already has z forward
-  bool extrapolated = false;  // false: the last pose held (one pose known, an older pose, or a step that is a cut)
+  bool current = false;  // the main depth draws supplied this frame's view
+  bool extrapolated = false;
   bool cut = false;         // the last step was a cut: the pose is held and the history of the camera is not trusted yet
 };
 
@@ -268,6 +266,13 @@ class CameraPredictor {
   static constexpr double kProbeMetres = 10.0;
 
   void Reset() { *this = CameraPredictor{}; }
+  // The depth draws use a right-handed view. Keep it separate from the
+  // late anchor history so a missing depth camera can still use that history.
+  void SetTriggerView(uint64_t frame, const temporal::Mat4* view) {
+    trigger_frame_ = frame;
+    have_trigger_ = view != nullptr;
+    if (view) trigger_view_ = *view;
+  }
   bool known() const { return count_ != 0; }
   uint64_t last_frame() const { return pose_[0].frame; }
 
@@ -289,7 +294,12 @@ class CameraPredictor {
 
   // The camera for frame `frame_now` (usually the frame after the last pose: the anchor comes after the trigger). False: nothing usable.
   bool Predict(uint64_t frame_now, CameraPrediction* out) const {
-    if (count_ == 0 || !out) return false;
+    if (!out) return false;
+    if (have_trigger_ && trigger_frame_ == frame_now) {
+      *out = CameraPrediction{.view = trigger_view_, .flip_z = true, .current = true};
+      return true;
+    }
+    if (count_ == 0) return false;
     const Pose& last = pose_[0];
     if (frame_now < last.frame || frame_now - last.frame > kMaxAgeFrames) return false;
     temporal::Mat4 pose = last.inverse;
@@ -364,6 +374,9 @@ class CameraPredictor {
     }
     return true;
   }
+  temporal::Mat4 trigger_view_{};
+  uint64_t trigger_frame_ = 0;
+  bool have_trigger_ = false;
   std::array<Pose, 2> pose_{};
   uint32_t count_ = 0;
 };
