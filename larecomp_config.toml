@@ -26797,33 +26797,12 @@ name = "Hook_CarbonPartPop"
 registers = ["r1", "r27", "r31"]
 jump_address_on_true = 0x8235E06C
 
-# Garage paint screen refresh (garage action case 90). sub_826A5528 enables or
-# disables the menu item named "Hood" from the car's carbon flag — proof that
-# the paint screen still carries a carbon item, only unreachable while the flag
-# is 0. Probe hook: dumps that item's parent state and its siblings once, which
-# is what a real garage-side carbon submenu has to attach to.
-[[midasm_hook]]
-address = 0x826A5528
-name = "Hook_CarbonGarageProbe"
-registers = ["r3"]
-
 # Front-end per-frame update (sub_821FC588, called from the menu update
-# sub_822C1FA8). Used as the tick that reads A/B off the pad for the garage
-# carbon submenu: an injected menu state emits no command, so the garage never
-# routes a press from it anywhere. The tick early-outs unless the paint screen
-# is up and the highlight is on the carbon row.
+# sub_822C1FA8). Keeps the SYSTEM LINK pop-up current.
 [[midasm_hook]]
 address = 0x821FC588
-name = "Hook_CarbonUiTick"
+name = "Hook_FrontEndTick"
 registers = ["r3"]
-
-# Garage command dispatcher. It switches on the halfword at +2 of its third
-# argument (`lhz r11, 2(r5)`), so r5 is the command object — same layout the
-# flash-command logger walks. Observation only; nothing is consumed.
-[[midasm_hook]]
-address = 0x826AB520
-name = "Hook_CarbonGarageSelect"
-registers = ["r3", "r4", "r5", "r6"]
 
 # Garage carbon button — case 147 of the action jumptable at 0x826AB588.
 # The action survived into retail but the menu entry that fires it did not, so

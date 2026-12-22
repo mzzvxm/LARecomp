@@ -351,41 +351,6 @@ void CarbonToggleGroup(uint8_t group) {
     CarbonSetMask(uint8_t(CarbonGetMask() ^ group));
 }
 
-void CarbonCyclePreset() {
-    const uint8_t cur = CarbonGetMask();
-    int idx = 0;
-    for (int i = 0; i < kNumPresets; ++i) {
-        if (kPresets[i] == cur) { idx = i; break; }
-    }
-    CarbonSetMask(kPresets[(idx + 1) % kNumPresets]);
-}
-
-int CarbonPresetCount() { return kNumPresets; }
-
-const char* CarbonPresetNameAt(int index) {
-    if (index < 0 || index >= kNumPresets) return "";
-    return kPresetNames[index];
-}
-
-uint8_t CarbonPresetMaskAt(int index) {
-    if (index < 0 || index >= kNumPresets) return 0;
-    return kPresets[index];
-}
-
-void CarbonApplyPresetIndex(int index) {
-    if (index < 0 || index >= kNumPresets) return;
-    if (CarbonGetMask() == kPresets[index]) return;
-    CarbonSetMask(kPresets[index]);
-}
-
-const char* CarbonPresetName() {
-    if (!CarbonHaveCar()) return "NO CAR";
-    const uint8_t cur = CarbonGetMask();
-    for (int i = 0; i < kNumPresets; ++i)
-        if (kPresets[i] == cur) return kPresetNames[i];
-    return "custom";
-}
-
 // 0x8235DED0 — replaces `slot == 2 || slot == 40` + flag test + the call to
 // sub_82377C30. Always returns true so the original block is skipped and the
 // recompiled code jumps straight to 0x8235DF04. r31 = the vehicle (a1).
@@ -461,11 +426,5 @@ uint8_t CarbonGetMask() { return 0; }
 void CarbonSetMask(uint8_t mask) {}
 bool CarbonHasGroup(uint8_t group) { return false; }
 void CarbonToggleGroup(uint8_t group) {}
-void CarbonCyclePreset() {}
-const char* CarbonPresetName() { return ""; }
-int CarbonPresetCount() { return 0; }
-const char* CarbonPresetNameAt(int index) { return ""; }
-uint8_t CarbonPresetMaskAt(int index) { return 0; }
-void CarbonApplyPresetIndex(int index) {}
 
 #endif  // REXGLUE_HAS_XEO3_TARGET
