@@ -112,7 +112,7 @@ std::string g_relay_to;            // the relay still to move to, empty once ask
 joinserver::PauseOpener g_menu_opener;  // the pause menu is opened before a join that found none (join_server_core.h, PauseOpener)
 bool g_menu_opener_started = false;     // the opener ran for this join (it found no pause menu)
 bool g_menu_opener_done = false;        // the pause menu is up, or the opener is over
-bool g_recover_pending = false;    // a failed join is waiting to put the game back in free roam
+JoinRecovery g_recovery;    // a failed join is waiting to put the game back in free roam
 bool g_recover_wait_box = false;   // the failure is the game's own error box (the room is gone): the player closes it first
 int g_recover_tries = 0;
 int64_t g_recover_next_ms = 0;
@@ -316,7 +316,7 @@ void Finish(JoinPhase phase, const char* why, std::string text) {
         // The room-gone exit is the game's own failure path, which shows its error box a moment later: that one is the player's
         // to close. Any other failure (the search never ran, nobody answered) has no box and the screen is the SEARCHING panel.
         g_recover_wait_box = std::strcmp(why, reason::kRoomGone) == 0;
-        g_recover_pending = true;
+        g_recovery = JoinRecovery{true};
         g_recover_tries = 0;
         g_recover_next_ms = NowMs() + (g_recover_wait_box ? 1000 : 300);
         g_recover_deadline_ms = NowMs() + 120000;
@@ -470,38 +470,45 @@ bool ModalMessageUp() {
 // After a failed join that went in by goto: leave the net menu the way the pause menu's CONTINUE does (PM_Continue, sub_8265F428:
 // close form 71, goto HudPlayerList, clear the menu flag at 0x8286CF58). The pause screen was never opened here, so form 71 is only
 // closed when it is open. Guest thread, once per tick.
-void RecoverToFreeRoam() {
+bool ReadyForRequests() {
+    if (!g_recovery.pending) return true;
     const int64_t now_ms = NowMs();
     if (now_ms > g_recover_deadline_ms) {
         LARECOMP_APP_WARN("[browser] the game did not get back to free roam after the failed join (the player has to leave the menu)");
-        g_recover_pending = false;
-        return;
+        g_recovery.pending = false;
+        return true;
     }
-    if (g_recover_wait_box && !g_recover_quiet.Allows(ModalMessageUp(), now_ms)) return;
-    if (now_ms < g_recover_next_ms) return;
-    const uint32_t hsm = Hsm();
-    if (!hsm) return;
-    if (!InState(hsm, "LAN") && !InState(hsm, "Online")) {
+    const bool quiet = !g_recover_wait_box || g_recover_quiet.Allows(ModalMessageUp(), now_ms);
+    const uint32_t hsm = quiet && now_ms >= g_recover_next_ms ? Hsm() : 0;
+    const bool net = hsm && (InState(hsm, "LAN") || InState(hsm, "Online"));
+    const auto step = g_recovery.Update(quiet, hsm != 0, net, net && PauseMenuOpen());
+    if (step != g_recovery.step) {
+        g_recovery.step = step;
+        if (step == RecoveryStep::kWaitForMessage) LARECOMP_APP_INFO("[browser] recovery waiting for the error box to clear");
+        if (step == RecoveryStep::kWaitForMenu) LARECOMP_APP_INFO("[browser] recovery waiting for the menu and retry delay");
+    }
+    if (step == RecoveryStep::kWaitForMessage || step == RecoveryStep::kWaitForMenu) return false;
+    if (step == RecoveryStep::kAcceptRequests) {
         LARECOMP_APP_INFO("[browser] the game is out of the net menu after the failed join");
-        g_recover_pending = false;
-        return;
+        return true;
     }
     if (g_recover_tries >= 4) {
         LARECOMP_APP_WARN("[browser] the net menu is still up after {} tries to leave it; the player has to leave it", g_recover_tries);
-        g_recover_pending = false;
-        return;
+        g_recovery.pending = false;
+        return true;
     }
     ++g_recover_tries;
     g_recover_next_ms = now_ms + 1500;
-    if (PauseMenuOpen()) {
+    if (step == RecoveryStep::kClosePause) {
         const bool closed = PauseMenuClose();
         LARECOMP_APP_INFO("[browser] leaving the net menu after the failed join: the pause menu's close (try {}{})", g_recover_tries,
                           closed ? "" : "; the game's close is not available");
-        return;
+        return false;
     }
     LARECOMP_APP_INFO("[browser] leaving the net menu after the failed join: goto HudPlayerList (try {})", g_recover_tries);
     GotoState(hsm, "HudPlayerList");
     if (auto* mem = Mem()) GuestWrite8(mem, 0x8286CF58, 0);
+    return false;
 }
 
 // The words the game's own search start asks about, read behind readability checks (nothing is called, nothing written). A word that
@@ -558,6 +565,9 @@ void TickServerBrowserJoin() {
         g_world_ready.store(ProbeWorld(), std::memory_order_relaxed);
     }
     JoinServerTick();  // --join_server: may file a RequestJoin, which the code below picks up in this same call
+    // Leave the request queued while the game closes its error box and net menu.
+    // The failure strip also posts an empty request after six seconds.
+    if (!ReadyForRequests()) return;
     JoinRequest req;
     bool fresh = false;
     {
@@ -578,7 +588,6 @@ void TickServerBrowserJoin() {
         }
         g_target_vip.store(0);
         g_start_step = 0;
-        g_recover_pending = false;
         g_left_free_roam = false;
         g_world_wait_logged = false;
         g_roam_wait_logged = false;
@@ -615,8 +624,6 @@ void TickServerBrowserJoin() {
         else if (g_relay_to.empty() && !SystemLinkOnlineConnected() && SystemLinkOnlinePending() <= 0)
             SystemLinkOnlineRequest(true);
     }
-
-    if (g_recover_pending && !fresh) RecoverToFreeRoam();
 
     switch (g_phase) {
     case JoinPhase::kGoingOnline:
