@@ -25,9 +25,9 @@ void StoreInOwnedRecord(uint8_t*, uint32_t, uint32_t, uint32_t) { ++writes; }
 bool IsMotorcycle(uint8_t*, uint32_t) { return bike; }
 """ + source[source.index("constexpr uint32_t kShaderTechniqueMap"):source.index("}  // namespace", source.index("bool LacksCarbon"))] + source[source.index("constexpr uint8_t kGrpHood"):source.index("// slot ->")] + source[
     source.index("struct MenuRow"):source.index("constexpr uint32_t kFindState")
-] + source[source.index("void SetRowEnabled"):source.index("// Each row")] + source[source.index("bool CarbonMenuCommand("):source.index("#else  // REXGLUE_HAS_XEO3_TARGET")] + """
+] + source[source.index("bool HasSoftTop"):source.index("// Each row")] + source[source.index("bool CarbonMenuCommand("):source.index("#else  // REXGLUE_HAS_XEO3_TARGET")] + """
 int main() {
-    uint8_t data[128]{};
+    uint8_t data[7300]{};
     data[kCarbonGroupId] = 2;
     data[32 + kShaderTechniqueMap] = 80;
     data[32 + 20] = 92;
@@ -49,24 +49,39 @@ int main() {
     assert(data[17] == 3);
     data[17] = 0;
     auto& mask = data[1 + kCustomCarbonMask];
-    assert(CarbonMenuCommand(data, kRefreshId, 1));
+    assert(CarbonMenuCommand(data, kRefreshId, 1, 120));
     assert(labels["RxCarbonRoofLabel"].find("SOFT TOP") != std::string::npos);
     bike = true;
-    CarbonMenuCommand(data, kRefreshId, 1);
+    CarbonMenuCommand(data, kRefreshId, 1, 120);
     assert(visible == kGrpExtras);
     assert(labels["RxCarbonExtrasLabel"].find("TANK") != std::string::npos);
     assert(kMenuRows[0].bit == kGrpExtras);
     for (unsigned i = 1; i < kMenuRowCount; ++i) {
-        assert(CarbonMenuCommand(data, kFirstId + i * 2 + 1, 1));
+        assert(CarbonMenuCommand(data, kFirstId + i * 2 + 1, 1, 120));
         assert(mask == 0 && shown == 0 && writes == 0);
     }
-    CarbonMenuCommand(data, kFirstId + 1, 1);
+    CarbonMenuCommand(data, kFirstId + 1, 1, 120);
     assert(mask == kGrpExtras && writes == 1);
     bike = false;
-    CarbonMenuCommand(data, kRefreshId, 1);
-    assert(visible == 0xFF);
+    CarbonMenuCommand(data, kRefreshId, 1, 120);
+    assert(visible == (0xFF & ~kGrpRoof));
+    assert(kMenuRows[kMenuRowCount - 1].bit == kGrpRoof);
+    CarbonMenuCommand(data, kFirstId + 15, 1, 120);
+    assert(mask == kGrpExtras && writes == 1);
+    mask |= kGrpRoof;
+    CarbonMenuCommand(data, kRefreshId, 1, 120);
+    assert(shown == kGrpExtras && mask == (kGrpExtras | kGrpRoof));
+    mask = kGrpExtras;
+    data[132] = 160;
+    for (unsigned slot : {0, 1, 22}) {
+        data[144 + 6960 + 4 * slot] = 1;
+        CarbonMenuCommand(data, kRefreshId, 1, 120);
+        assert(visible == 0xFF);
+        data[144 + 6960 + 4 * slot] = 0;
+    }
+    data[144 + 6960] = 1;
     assert(labels["RxCarbonDoorsLabel"] == "DOORS");
-    CarbonMenuCommand(data, kFirstId + 9, 1);
+    CarbonMenuCommand(data, kFirstId + 15, 1, 120);
     assert(mask == (kGrpExtras | kGrpRoof) && writes == 2);
 }
 """

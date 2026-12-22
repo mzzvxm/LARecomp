@@ -2127,11 +2127,14 @@ const ItemDef kCarbonItems[] = {
     Carbon("PM_RxCarbonHood",    kCarbonHood,    "HOOD: "),
     Carbon("PM_RxCarbonTrunk",   kCarbonTrunk,   "TRUNK: "),
     Carbon("PM_RxCarbonDoors",   kCarbonDoors,   "DOORS: "),
-    Carbon("PM_RxCarbonRoof",    kCarbonRoof,    "SOFT TOP: "),
     Carbon("PM_RxCarbonBumpers", kCarbonBumpers, "BUMPERS: "),
     Carbon("PM_RxCarbonBody",    kCarbonBody,    "FENDERS & SKIRTS: "),
     Carbon("PM_RxCarbonSpoiler", kCarbonSpoiler, "SPOILER: "),
     Carbon("PM_RxCarbonExtras",  kCarbonExtras,  "GRILL & INTERCOOLER: "),
+    Carbon("PM_RxCarbonRoof",    kCarbonRoof,    "SOFT TOP: "),
+};
+const ItemDef kBikeCarbonItems[] = {
+    Carbon("PM_RxCarbonShell", kCarbonExtras, "TAIL, TANK & COWL: "),
 };
 
 // The five latin languages the disc has strings for, and PORTUGUES when the mods' string tables
@@ -2897,7 +2900,12 @@ const MenuDef kMenus[] = {
      kTodItems, int(sizeof(kTodItems) / sizeof(kTodItems[0]))},
     {"PM_RxTabCarbon", "CARBON FIBER", "Carbon fiber parts of this car.",
      "RxCarbonMenu",
-     kCarbonItems, int(sizeof(kCarbonItems) / sizeof(kCarbonItems[0]))},
+     kCarbonItems, int(sizeof(kCarbonItems) / sizeof(kCarbonItems[0])) - 1},
+    // Forms keep their rows after the first open. Keep one for each layout.
+    {"PM_RxTabCarbonTop", "CARBON FIBER", "Carbon fiber parts of this car.",
+     "RxCarbonTopMenu", kCarbonItems, int(sizeof(kCarbonItems) / sizeof(kCarbonItems[0])), nullptr, true},
+    {"PM_RxTabCarbonBike", "CARBON FIBER", "Carbon fiber parts of this bike.",
+     "RxCarbonBikeMenu", kBikeCarbonItems, 1, nullptr, true},
     {"PM_RxTabLang", "LANGUAGES", "Language of the game's text.",
      "RxLangMenu",
      kLangItems, int(sizeof(kLangItems) / sizeof(kLangItems[0]))},
@@ -3967,7 +3975,12 @@ bool MenuFormAccept(uint32_t form, int row) {
         return KeyboardPageOpen(form);
 
     if (it.kind == ItemKind::kSubmenu) {
-        const int child = MenuByKey(it.cvar);
+        int child = MenuByKey(it.cvar);
+        if (child >= 0 && kMenus[child].items == kCarbonItems) {
+            const uint8_t groups = CarbonAvailableGroups();
+            if (groups == kCarbonExtras) child = MenuByKey("RxCarbonBikeMenu");
+            else if (groups & kCarbonRoof) child = MenuByKey("RxCarbonTopMenu");
+        }
         if (child < 0) {
             MC_WARN("[pause-menu] '{}' row {} opens '{}', which is no menu", kMenus[m].label,
                     row, it.cvar ? it.cvar : "");
@@ -4185,8 +4198,16 @@ void EnsureControllerButtonRow(uint32_t list) {
 std::vector<larecomp::settings_ui::Menu> larecomp::settings_ui::AllSettingsMenus() {
     std::vector<Menu> menus;
     for (const MenuDef& menu : kMenus) {
+        // The three vehicle layouts share one page in the settings catalog.
+        const bool carbon = menu.items == kCarbonItems || menu.items == kBikeCarbonItems;
+        if (carbon && menu.opened_by_code) continue;
         auto& exported = menus.emplace_back(menu.btn_key, menu.menu_key, menu.label, menu.desc, menu.debug_only,
                                             std::vector<mcla_menu::ItemDef>{});
+        if (carbon) {
+            exported.rows.assign(std::begin(kCarbonItems), std::end(kCarbonItems));
+            exported.rows.push_back(kBikeCarbonItems[0]);
+            continue;
+        }
         if (menu.num_items) {
             for (int i = 0; i < menu.num_items; ++i) {
                 // Keyboard rows are exported by the versioned keyboard_bindings

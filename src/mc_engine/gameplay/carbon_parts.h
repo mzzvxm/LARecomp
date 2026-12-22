@@ -40,6 +40,7 @@ bool Hook_CarbonToggle(PPCRegister& r11);
 // these return false / 0 until a player car has been drawn at least once.
 
 bool CarbonHaveCar();
+uint8_t CarbonAvailableGroups();
 uint8_t CarbonGetMask();
 void CarbonSetMask(uint8_t mask);
 bool CarbonHasGroup(uint8_t group);

@@ -527,10 +527,10 @@ constexpr MenuRow kMenuRows[] = {
     {kGrpHood,    "RxCarbonHood",    "HOOD"},
     {kGrpTrunk,   "RxCarbonTrunk",   "TRUNK"},
     {kGrpDoors,   "RxCarbonDoors",   "DOORS"},
-    {kGrpRoof,    "RxCarbonRoof",    "SOFT TOP"},
     {kGrpBumpers, "RxCarbonBumpers", "BUMPERS"},
     {kGrpBody,    "RxCarbonBody",    "FENDERS & SKIRTS"},
     {kGrpSpoiler, "RxCarbonSpoiler", "SPOILER"},
+    {kGrpRoof,    "RxCarbonRoof",    "SOFT TOP"},
 };
 constexpr uint32_t kMenuRowCount = sizeof(kMenuRows) / sizeof(kMenuRows[0]);
 
@@ -555,6 +555,22 @@ uint32_t FindState(uint32_t name) {
     auto* rt = REX_RUNTIME();
     PPCFunc* fn = rt ? rt->FindFunction(kFindState).value_or(nullptr) : nullptr;
     return fn ? larecomp::guest::Call<uint32_t>(fn, name) : 0;
+}
+
+// The garage entity's model interface is 16 bytes into mcCarModel.
+// sub_8235D500 draws a top only with a part item in slot 0, 1 or 22.
+bool HasSoftTop(const uint8_t* base, uint32_t entity) {
+    if (!entity) return false;
+    const uint32_t part = ReadGuestBE32(base, entity + 12);
+    if (part < 16) return false;
+    const uint32_t items = part - 16 + 6960;
+    return ReadGuestBE32(base, items) || ReadGuestBE32(base, items + 4) ||
+           ReadGuestBE32(base, items + 22 * 4);
+}
+
+uint8_t AvailableGroups(uint8_t* base, uint32_t config, uint32_t entity) {
+    if (IsMotorcycle(base, config)) return kGrpExtras;
+    return HasSoftTop(base, entity) ? 0xFF : 0xFF & ~kGrpRoof;
 }
 
 // The shop greys out disabled rows and skips them when moving the cursor.
@@ -625,6 +641,15 @@ constexpr const char* kOpenRow =
 
 }  // namespace
 
+uint8_t CarbonAvailableGroups() {
+    uint8_t* base = GetMembase();
+    if (!base) return 0;
+    const uint32_t model = ReadGuestBE32(base, kPlayerVehicle);
+    const uint32_t entity = model ? ReadGuestBE32(base, model + 20) : 0;
+    const uint32_t config = entity ? ReadGuestBE32(base, entity + 132) : 0;
+    return config ? AvailableGroups(base, config, entity) : 0;
+}
+
 bool AmendCarbonMenu(std::string& text) {
     // ColorPicker is PartColorMenu's next sibling: the row goes last inside
     // PartColorMenu, the submenu right after it.
@@ -648,14 +673,14 @@ bool AmendCarbonMenu(std::string& text) {
     return true;
 }
 
-bool CarbonMenuCommand(uint8_t* base, uint32_t id, uint32_t config) {
+bool CarbonMenuCommand(uint8_t* base, uint32_t id, uint32_t config, uint32_t entity) {
     const bool value_id = id >= kFirstId && id < kFirstId + 2 * kMenuRowCount;
     if (!value_id && id != kRefreshId) return false;
     if (!config) return true;
 
     uint8_t mask = base[config + kCustomCarbonMask];
-    const bool bike = IsMotorcycle(base, config);
-    const uint8_t available = bike ? kGrpExtras : 0xFF;
+    const uint8_t available = AvailableGroups(base, config, entity);
+    const bool bike = available == kGrpExtras;
     if (id == kRefreshId) {
         for (const MenuRow& row : kMenuRows) {
             const char* label = bike && row.bit == kGrpExtras ? "TAIL, TANK & COWL" : row.label;
@@ -689,9 +714,10 @@ void Hook_CarbonTrunkSplit(const PPCRegister& r1, PPCRegister& r8, PPCRegister& 
 void Hook_CarbonTrunkPush(const PPCRegister& r1, PPCRegister& r31) {}
 void Hook_CarbonTrunkPop() {}
 bool AmendCarbonMenu(std::string&) { return false; }
-bool CarbonMenuCommand(uint8_t*, uint32_t, uint32_t) { return false; }
+bool CarbonMenuCommand(uint8_t*, uint32_t, uint32_t, uint32_t) { return false; }
 void CustomDataStoreInOwnedRecord(uint32_t, uint32_t, uint32_t) {}
 uint8_t CarbonBitForSlot(int slot) { return 0; }
+uint8_t CarbonAvailableGroups() { return 0; }
 bool CarbonHaveCar() { return false; }
 uint8_t CarbonGetMask() { return 0; }
 void CarbonSetMask(uint8_t mask) {}

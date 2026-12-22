@@ -165,6 +165,10 @@ def write_fixture(out):
         a = [x.strip() for x in cse.split_args(e.strip()[1:e.rfind("}")])]
         extra = a[6].rsplit("::", 1)[-1].strip() if len(a) > 6 else "nullptr"
         ns = ([a[4]] if a[4] != "nullptr" else []) + alts.get(extra, [])
+        if a[4] in ("kCarbonItems", "kBikeCarbonItems"):
+            if len(a) > 7 and a[7] == "true":
+                continue
+            ns = ["kCarbonItems", "kBikeCarbonItems"]
         debug = a[9] if len(a) > 9 else "false"
         lines.append("{" + ", ".join([a[0], a[3], a[1], a[2], debug]) + ", {")
         lines.extend(normalized[n] for n in ns)
