@@ -356,8 +356,10 @@ inline bool GaragePivotLocalValid(const V3& local) {
 // Y up, metres. All neutral values leave both points bit for bit as the game made them.
 // ---------------------------------------------------------------------------------------------------------------------------------------
 // The field of view scale for the camera that is about to be drawn. The game numbers its cameras: 0 the bumper view, 1 the cockpit,
-// 2 to 4 the chase views, 5 cutscenes, 6 menus and photo mode. Only the cockpit and chase views take the player's settings.
-inline double FovScaleForCamera(int camera, double cockpit, double chase) {
+// 2 to 4 the chase views, 5 cutscenes, 6 menus and photo mode. Only the cockpit and chase views take the player's settings. The
+// pause screen's shot of the car keeps the number of the view it was opened from, so the screen is asked about on its own.
+inline double FovScaleForCamera(int camera, bool pause_screen, double cockpit, double chase) {
+  if (pause_screen) return 1.0;
   if (camera == 1) return cockpit;
   if (camera >= 2 && camera <= 4) return chase;
   return 1.0;
