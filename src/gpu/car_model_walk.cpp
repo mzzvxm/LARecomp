@@ -256,7 +256,7 @@ car_lamp_body::Body LampBodyOf(const GuestReader& mem, uint32_t bounds, const te
 }
 
 void AppendBody(const GuestReader& mem, uint32_t bounds, const temporal::Mat4& pose,
-                const car_body_shadow::Vec3& eye, uint32_t decal_ptr, bool owned,
+                const car_body_shadow::Vec3& eye, uint32_t decal_ptr, bool owned, uint32_t owner,
                 std::vector<car_body_shadow::Body>& bodies) {
   using namespace car_body_shadow;
   Vec3 origin = {float(pose.m[3][0]), float(pose.m[3][1]), float(pose.m[3][2])};
@@ -303,7 +303,7 @@ void AppendBody(const GuestReader& mem, uint32_t bounds, const temporal::Mat4& p
       box.center[c] += box.axis[r][c] * center[r];
     }
   }
-  bodies.push_back({box, decal_key, owned});
+  bodies.push_back({box, decal_key, owned, owner});
 }
 
 }  // namespace
@@ -392,7 +392,8 @@ void ReadBodyShadows(const car_body_shadow::Settings& settings, const car_body_s
     if (!entity || !ReadMatrix(mem, entity + kEntityRenderMatrix, &pose)) return;
     // The same collision bounds the game's car draw looks up through its entity physics object.
     // The body quad stored on the racer is the one queued by its vehicle draw.
-    AppendBody(mem, RacerBounds(mem, entity), pose, eye, vehicle + 560, is_player ? settings.player : settings.other, bodies);
+    AppendBody(mem, RacerBounds(mem, entity), pose, eye, vehicle + 560, is_player ? settings.player : settings.other,
+               is_player ? car_body_shadow::kPlayerOwner : vehicle, bodies);
   };
   racer(player, true);
   if (!settings.other) return;
@@ -412,7 +413,7 @@ void ReadBodyShadows(const car_body_shadow::Settings& settings, const car_body_s
     const temporal::Mat4& pose = traffic_pose.car_render_ok ? traffic_pose.car_render : car.matrix;
     // The parked and moving traffic draw obtains the min and max from its shared model.
     // The ambient item supplies its blocks table when it queues the body quad.
-    AppendBody(mem, AmbientBounds(mem, car.blocks), pose, eye, car.blocks + 228, true, bodies);
+    AppendBody(mem, AmbientBounds(mem, car.blocks), pose, eye, car.blocks + 228, true, car.car, bodies);
   }
 }
 
@@ -1338,13 +1339,12 @@ ProofReport Walker::Resolve(const temporal::Mat4& view, bool flip_z, const std::
   const crt::Assignment assigned = crt::AssignDraws(usable, positions, draws_);
   static const std::vector<car_rt_instances::OtherCar> kNoCars;
   const std::vector<car_rt_instances::OtherCar>& draw_path = kept ? *kept : kNoCars;
-  const bool report_owners = production_now_.independent || larecomp::settings::mcla_gpu_car_frame_log.Get();
-  const std::vector<uint32_t> claims = report_owners
-      ? crt::DrawnCarClaims(assigned, draws_, draw_path, positions, player) : std::vector<uint32_t>{};
+  // The body shadow needs the same ownership proof with logging off.
+  const auto claims = crt::DrawnCarClaims(assigned, draws_, draw_path, positions, player);
   for (uint32_t u = 0; u < usable.size(); ++u) {
     WalkedCar& car = walked_cars_[index_of[u]];
     car.drawn = assigned.drawn[u] != 0;
-    if (report_owners && !car.is_player) {
+    if (!car.is_player) {
       const uint32_t id = claims[u];
       if (production_now_.independent) car.drawn = id != 0;
       if (id != 0 && id < report.draw_owners.size()) {

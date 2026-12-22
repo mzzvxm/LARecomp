@@ -428,6 +428,55 @@ tp::Mat4 RotationY(double angle) {
   return m;
 }
 
+void TestBodyOrbit() {
+  namespace body = mcla::gpu::car_body_shadow;
+  // Lower-body half sizes and the mesh scale for a coupe, van, bike
+  // and a body whose collision dimensions exceed its visible shell.
+  for (auto [width, height, length, scale] : {std::array{0.9f, 0.3f, 2.2f, 1.f},
+       {1.f, 0.7f, 2.6f, 1.f}, {0.4f, 0.3f, 1.f, 0.7f}, {1.f, 0.4f, 2.f, 0.75f}}) {
+    body::Box subject{{}, {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}, {width, height, length}};
+    const auto find = [&](uint64_t, ci::MeshRef* mesh) {
+      mesh->has_bounds = true;
+      for (int i = 0; i < 3; ++i) {
+        mesh->bounds_max[i] = subject.half[i] * scale;
+        mesh->bounds_min[i] = -mesh->bounds_max[i];
+      }
+      return true;
+    };
+    const float gap = 2 * width + 0.3f;
+    const std::vector draws = {Draw(2, 100, 0, 0, 0), Draw(3, 100, gap, 0, 0)};
+    const std::vector cars = {MakeCar(2, 2, 1), MakeCar(3, 1, 1)};
+    for (double pitch : {-0.3, 0.0, 0.6}) for (double distance : {3., 8., 30.}) {
+      auto tilt = Translation(0, 0, -distance);
+      tilt.m[1][1] = tilt.m[2][2] = std::cos(pitch);
+      tilt.m[1][2] = -std::sin(pitch);
+      tilt.m[2][1] = std::sin(pitch);
+      for (int angle = 0; angle < 360; ++angle) {
+        const auto view = Multiply(RotationY(angle * 0.017453292519943295), tilt);
+        ci::List list;
+        ci::AppendOthers(&list, draws, cars, view, true, 2, 2, find);
+        if (list.boxes.size() != 2) {
+          Check(false, "orbit submitted both vehicles");
+          return;
+        }
+        const body::TraceBounds traces[] = {list.boxes[0].BodyTrace(0), list.boxes[1].BodyTrace(0)};
+        list.boxes[0].complete = false;
+        if (list.boxes[0].BodyTrace(3).valid) {
+          Check(false, "an incomplete assembly cannot claim a shadow");
+          return;
+        }
+        subject.center[0] = 0;
+        const bool first = body::MatchTraceBounds(subject, 2, traces) == 1;
+        subject.center[0] = gap;
+        if (!first || body::MatchTraceBounds(subject, 3, traces) != 0) {
+          Check(false, "camera orbit keeps both neighbours matched");
+          return;
+        }
+      }
+    }
+  }
+}
+
 void TestBounds() {
   // The box of a mesh's positions.
   std::vector<float> positions = {-1.0f, 0.0f, -2.2f, 1.0f, 0.5f, 2.0f, 0.0f, 1.3f, 0.3f};
@@ -689,6 +738,7 @@ void TestFrameParts() {
 }
 
 int main() {
+  TestBodyOrbit();
   TestLimits();
   TestSelector();
   TestCentre();

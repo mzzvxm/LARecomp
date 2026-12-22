@@ -22,6 +22,7 @@ struct Body {
   Box box;
   uint32_t decal_key;
   bool owned;
+  uint32_t owner;
 };
 
 class Pass {

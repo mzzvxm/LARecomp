@@ -96,6 +96,7 @@ const ci::List& CarRtInstances::Build(const car_frame::Frame& frame, const ci::L
     ++list_.stats.player_instances;
     if (ref.has_bounds) {
       ci::GrowBox(&list_.player_box, item.transform, ref);
+      list_.player_box.world.Include(draw.model_to_world.m, ref.bounds_min, ref.bounds_max);
     } else {
       list_.player_box.complete = false;
     }

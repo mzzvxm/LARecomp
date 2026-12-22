@@ -40,36 +40,30 @@ int main() {
   const auto skipped = body::SelectSettings(true, true, false, true, true);
   Check(skipped.skip && !skipped.Active(), "the debug skip still overrides both kinds of shadow");
 
-  const body::TraceBounds caster{{-2, -1, 3}, {2, 1, 7}, true};
-  const body::TraceBounds subject{{-1, -0.5f, 4}, {1, 0.5f, 6}, true};
-  const body::TraceBounds neighbour{{2, -0.5f, 4}, {4, 0.5f, 6}, true};
-  const body::TraceBounds traces[] = {caster, neighbour};
-  Check(body::MatchTraceBounds(subject, traces) == 0 &&
-        body::MatchTraceBounds(subject, {}) == body::kNoTraceMatch,
-        "only a body inside the recorded trace can use the replacement");
+  const body::Box subject{{0, 0, 0}, {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}, {1, 0.5f, 2}};
+  const body::TraceBounds caster{{-1, -1, -2}, {1, 1, 2}, true};
+  const body::TraceBounds neighbour{{1.3f, -1, -2}, {3.3f, 1, 2}, true};
+  const body::TraceBounds traces[] = {neighbour, caster};
+  Check(body::MatchTraceBounds(subject, 2, traces) == 1 &&
+        body::MatchTraceBounds(subject, 2, {}) == body::kNoTraceMatch,
+        "only a body present in the trace can use the replacement");
   const body::TraceBounds ambiguous[] = {caster, caster};
-  Check(body::MatchTraceBounds(subject, ambiguous) == body::kNoTraceMatch,
+  Check(body::MatchTraceBounds(subject, 2, ambiguous) == body::kNoTraceMatch,
         "an ambiguous traced caster keeps the game decal");
-  const body::TraceBounds partly_traced{{-1, -0.5f, 4}, {3, 0.5f, 6}, true};
-  Check(body::MatchTraceBounds(partly_traced, traces) == body::kNoTraceMatch,
-        "partial overlap does not assign another car's traced shadow");
-
-  // Sweep past the GT-R. The projected lower body crosses the mesh's
-  // lateral edge even though the same complete car stays in the trace.
-  const body::TraceBounds gtr{{0, 0, 0}, {2.209f, 0.933f, 4.468f}, true};
-  for (float clearance : {0.00961f, -0.00239f, -0.01146f, 0.00011f}) {
-    const body::TraceBounds mesh{{-clearance, -0.14f, -0.12f}, {2.25f, 1.1f, 4.6f}, true};
-    const body::TraceBounds pair[] = {caster, mesh};
-    Check(body::MatchTraceBounds(gtr, pair) == 1, "camera yaw keeps the GT-R body matched");
-  }
-  const body::TraceBounds clipped[] = {{{0.03f, 0, 0}, gtr.high, true}};
-  Check(body::MatchTraceBounds(gtr, clipped) == body::kNoTraceMatch,
-        "a larger mismatch keeps the original decal");
-  const body::TraceBounds close[] = {{{0.014f, 0, 0}, gtr.high, true}, gtr};
-  Check(body::MatchTraceBounds(gtr, close) == body::kNoTraceMatch,
-        "two plausible meshes cannot claim the same body");
-  const body::TraceBounds opposite[] = {{gtr.low, {2.195f, 0.933f, 4.468f}, true}};
-  Check(body::MatchTraceBounds(gtr, opposite) == 0, "the opposite edge has the same allowance");
+  const body::TraceBounds partial[] = {{{-0.3f, -0.3f, -0.3f}, {0.3f, 0.3f, 0.3f}, true, 2}};
+  Check(body::MatchTraceBounds(subject, 2, partial) == body::kNoTraceMatch,
+        "a small part alone cannot replace the body decal");
+  body::TraceBounds pair[] = {caster, caster};
+  pair[1].low[0] += 0.4f;
+  Check(body::MatchTraceBounds(subject, 2, pair) == 0, "nearest unlabelled centre wins");
+  pair[1].owner = 2;
+  Check(body::MatchTraceBounds(subject, 2, pair) == 1, "identity wins over proximity");
+  pair[0].owner = 3;
+  Check(body::MatchTraceBounds(subject, 4, pair) == body::kNoTraceMatch,
+        "a different vehicle cannot borrow an overlapping shadow");
+  pair[1].valid = false;
+  Check(body::MatchTraceBounds(subject, 2, pair) == body::kNoTraceMatch,
+        "an incomplete trace keeps the decal");
 
   const float3 half = {0.9f, 0.3f, 2.0f};
   const float3 sun = {0.5f, 0.8660254f, 0.0f};
