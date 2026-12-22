@@ -31,6 +31,7 @@
 #include "../../modloader/modsbrowser/mod_browser_ui.h"
 #include "friends.h"
 #include "picture_cache.h"
+#include "picture.h"
 #include "mc_engine/ui/hub.h"
 #include "mc_engine/ui/imgui_theme.h"
 #include "mc_engine/ui/overlay_support.h"
@@ -90,6 +91,7 @@ std::string Ago(int64_t when) {
 // Picture files are chosen with the system's dialog, which blocks its thread.
 std::mutex g_pick_mutex;
 std::string g_pick_message;
+std::shared_ptr<fr::Picture> g_preview;
 
 void UsePicture(const std::vector<uint8_t>& file) {
     int w = 0, h = 0;
@@ -99,25 +101,9 @@ void UsePicture(const std::vector<uint8_t>& file) {
         g_pick_message = "That file is not a picture.";
         return;
     }
-    // The middle square, each pixel the average of what it covers.
-    const int side = std::min(w, h), left = (w - side) / 2, top = (h - side) / 2;
-    const int out = int(fr::kPictureSide);
-    std::vector<uint8_t> pixels(fr::kPictureBytes);
-    for (int y = 0; y < out; ++y)
-        for (int x = 0; x < out; ++x) {
-            const int x0 = left + x * side / out, x1 = std::max(x0 + 1, left + (x + 1) * side / out);
-            const int y0 = top + y * side / out, y1 = std::max(y0 + 1, top + (y + 1) * side / out);
-            uint32_t sum[3] = {}, n = 0;
-            for (int sy = y0; sy < y1; ++sy)
-                for (int sx = x0; sx < x1; ++sx, ++n)
-                    for (int c = 0; c < 3; ++c) sum[c] += rgba[(size_t(sy) * w + sx) * 4 + c];
-            const uint16_t v = uint16_t((sum[0] / n >> 3) << 11 | (sum[1] / n >> 2) << 5 | (sum[2] / n >> 3));
-            pixels[(y * out + x) * 2] = uint8_t(v);
-            pixels[(y * out + x) * 2 + 1] = uint8_t(v >> 8);
-        }
-    fr::SetPicture(std::move(pixels));
+    auto picture = std::make_shared<fr::Picture>(fr::MakePicture(rgba, w, h));
     std::lock_guard lock(g_pick_mutex);
-    g_pick_message = "Picture saved.";
+    g_preview = std::move(picture);
 }
 
 #ifdef _WIN32
@@ -290,11 +276,11 @@ private:
     }
 
     // The picture, or the name's first letter where it would be.
-    void Avatar(const std::shared_ptr<const fr::Picture>& picture, const std::string& nick, float side) {
+    bool Avatar(const std::shared_ptr<const fr::Picture>& picture, const std::string& nick, float side) {
         const ImVec2 low = ImGui::GetCursorScreenPos();
         const ImVec2 high(low.x + side, low.y + side);
         ImGui::Dummy(ImVec2(side, side));
-        if (!ImGui::IsItemVisible()) return;
+        if (!ImGui::IsItemVisible()) return false;
         ImDrawList* draw = ImGui::GetWindowDrawList();
         if (picture) {
             auto& tex = textures_.Use(picture, ImGui::GetFrameCount());
@@ -311,7 +297,7 @@ private:
             }
             if (tex) {
                 draw->AddImage(tex->Ref(), low, high);
-                return;
+                return tex->Ref()._TexData->Status == ImTextureStatus_OK;
             }
         }
         draw->AddRectFilled(low, high, ImGui::GetColorU32(ImGuiCol_FrameBg), 6.0f);
@@ -321,6 +307,7 @@ private:
         draw->AddText(ImVec2(low.x + (side - glyph.x) * 0.5f, low.y + (side - glyph.y) * 0.5f),
                       ImGui::GetColorU32(ImGuiCol_Text), first);
         ImGui::PopFont();
+        return false;
     }
 
     std::shared_ptr<const fr::Picture> PictureOf(const fr::Id& id) const {
@@ -352,15 +339,29 @@ private:
 
     void DrawOwnCard() {
         CardHead(view_.self.nick, "You", view_.own_picture);
+        ImGui::TextWrapped("Your server shares this picture and card with friends who also have you as a friend.");
 #ifdef _WIN32
-        if (ImGui::Button("Choose picture...")) ChoosePicture();
-        if (view_.own_picture) {
-            ImGui::SameLine();
-            if (ImGui::Button("Remove picture")) fr::SetPicture({});
-        }
         {
             std::lock_guard lock(g_pick_mutex);
             if (!g_pick_message.empty()) said_ = std::move(g_pick_message), g_pick_message.clear();
+            if (g_preview) {
+                const bool shown = Avatar(g_preview, "", float(fr::kPictureSide));
+                ImGui::SameLine();
+                ImGui::BeginDisabled(!shown);
+                if (ImGui::Button("Share picture")) {
+                    fr::SetPicture(std::move(g_preview->rgb565));
+                    g_preview.reset();
+                }
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                if (ImGui::Button("Cancel")) g_preview.reset();
+            } else {
+                if (ImGui::Button("Choose picture...")) ChoosePicture();
+                if (view_.own_picture) {
+                    ImGui::SameLine();
+                    if (ImGui::Button("Remove picture")) fr::SetPicture({});
+                }
+            }
         }
 #endif
         Section("ABOUT YOU");

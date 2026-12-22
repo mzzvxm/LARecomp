@@ -9,6 +9,7 @@
 #include "../relay_server/friends_service.h"
 #include "friends_list.h"
 #include "picture_cache.h"
+#include "picture.h"
 
 using namespace larecomp::friends;
 
@@ -88,6 +89,15 @@ bool IsFriend(const Player& p, const Player& other) {
 }  // namespace
 
 int main() {
+    {
+        std::vector<uint8_t> rgba(192 * 192 * 4, 255);
+        for (size_t i = 3; i < rgba.size(); i += 4) rgba[i] = 0;
+        rgba[3] = 128;
+        auto picture = MakePicture(rgba, 192, 192);
+        CHECK(picture.rgb565.size() == 96 * 96 * 2);
+        CHECK(picture.rgb565[0] == 4 && picture.rgb565[1] == 33);
+        CHECK(std::all_of(picture.rgb565.begin() + 2, picture.rgb565.end(), [](auto v) { return !v; }));
+    }
     {
         PictureCache<int> cache;
         int retired = 0;
