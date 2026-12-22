@@ -19,6 +19,8 @@
 
 #include <toml++/toml.hpp>
 #include <rex/logging/logger.h>
+#include <rex/setting.h>
+#include <rex/settings_registry.h>
 
 #include "gfx_preset_apply.h"
 #include "gpu_class.h"
@@ -132,6 +134,55 @@ bool WriteFixture(const std::filesystem::path& path, const std::string& text) {
   return static_cast<bool>(file);
 }
 
+// Stand-ins for the SDK's graphics and input settings, which this program does not link.
+class GraphicsStandIn final : public rex::SettingOwner {
+ public:
+  GraphicsStandIn() : SettingOwner("gpu") {}
+  REX_SETTING(i32, resolution_scale_x, 1, "Draw resolution scale X");
+  REX_SETTING(i32, resolution_scale_y, 1, "Draw resolution scale Y");
+};
+class InputStandIn final : public rex::SettingOwner {
+ public:
+  InputStandIn() : SettingOwner("hid") {}
+  REX_SETTING(std::string, drivers, "sdl3", "Input drivers");
+};
+
+// A file with an older spelling of a setting: the player picks the default in the game ("set"), and the next start ("check")
+// must still have the default.
+struct OldKeyCase {
+  const char* name;
+  const char* file;
+  const char* setting;
+  const char* choice;
+};
+constexpr OldKeyCase kOldKeyCases[] = {
+    {"scale", "resolution_scale = 2\n", "resolution_scale", "1"},
+    {"input", "input_backend = \"xinput\"\n", "hid.drivers", "sdl3"},
+    {"mirrors", "mcla_gpu_car_mirror_rt = \"off\"\n", "mcla_gpu_side_mirrors", "on"},
+    {"light-shadows", "mcla_gpu_headlight_shadows = \"off\"\n", "mcla_gpu_light_shadows", "auto"},
+};
+
+void OldKey(std::string_view phase, const OldKeyCase& c, const std::filesystem::path& path) {
+  auto& registry = rex::GetSettingsRegistry();
+  GraphicsStandIn graphics;
+  InputStandIn input;
+  Check(static_cast<bool>(registry.Register(graphics)) && static_cast<bool>(registry.Register(input)), "register the stand-ins");
+  Check(static_cast<bool>(ls::RegisterAll(registry)), "register player settings");
+  (void)ls::ApplyPlayerConfig(registry, path);
+  Check(static_cast<bool>(registry.Load(path, rex::SettingLayer::kFile)), "load the older file");
+  if (phase == "old-set") {
+    Check(ls::Get(c.setting) != c.choice, "the older key decides the value");
+    Check(ls::Set(c.setting, c.choice), "pick the default");
+    Check(larecomp::SaveCvarsToConfig(path), "save the choice");
+  } else {
+    if (ls::Get(c.setting) != c.choice) std::fprintf(stderr, "  %s: got '%s'\n", c.name, ls::Get(c.setting).c_str());
+    Check(ls::Get(c.setting) == c.choice, "the player's choice is still there after a restart");
+  }
+  ls::UnregisterAll();
+  registry.Unregister(input);
+  registry.Unregister(graphics);
+}
+
 void SaveLogLevel(const std::filesystem::path& path, std::string_view phase) {
   auto& registry = rex::GetSettingsRegistry();
   (void)rex::GetLogger();
@@ -218,6 +269,12 @@ int RunFixtures(const char* self) {
   }
   if (WriteFixture(path, "kb_drive_gas = \"W,Up\"\nkb_drive_brake = \"S,Down\"\nkb_drive_camera_1_view = 9\n"))
     Check(RunPhase(self, "keyboard-exclusion", "none", path) == 0, "save other settings without keyboard edits");
+  for (const OldKeyCase& c : kOldKeyCases) {
+    if (WriteFixture(path, c.file)) {
+      Check(RunPhase(self, "old-set", c.name, path) == 0, "pick a default over an older key");
+      Check(RunPhase(self, "old-check", c.name, path) == 0, "keep it after a restart");
+    }
+  }
   for (const char* fixture : {"flat", "scoped", "absent"}) {
     Check(RunPhase(self, "mod-save", fixture, path) == 0, "the clean-launch switch is not written by either game save");
   }
@@ -243,6 +300,14 @@ int main(int argc, char** argv) {
   if (argc == 4 && std::string_view(argv[1]) == "keyboard-exclusion") {
     SaveWithoutKeyboard(argv[3]);
     return g_failed == 0 ? 0 : 1;
+  }
+  if (argc == 4 && std::string_view(argv[1]).starts_with("old-")) {
+    for (const OldKeyCase& c : kOldKeyCases) {
+      if (std::string_view(argv[2]) != c.name) continue;
+      OldKey(argv[1], c, argv[3]);
+      return g_failed == 0 ? 0 : 1;
+    }
+    return 2;
   }
   if (argc == 4 && std::string_view(argv[1]) == "vinyl") {
     auto& registry = rex::GetSettingsRegistry();
