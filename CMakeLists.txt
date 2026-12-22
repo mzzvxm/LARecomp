@@ -637,6 +637,9 @@ target_include_directories(larecomp_hud_track_test PRIVATE src src/mc_engine/cin
 add_executable(larecomp_friends_test EXCLUDE_FROM_ALL
     src/mc_engine/online/friends/friends_test.cpp thirdparty/monocypher/monocypher.c)
 target_compile_features(larecomp_friends_test PRIVATE cxx_std_20)
+# The online window's key closing it (ui/close_key_latch.h).
+add_executable(larecomp_close_key_latch_test EXCLUDE_FROM_ALL src/mc_engine/ui/close_key_latch_test.cpp)
+target_compile_features(larecomp_close_key_latch_test PRIVATE cxx_std_20)
 # When the identity worker asks the relay again, after a normal lease and after a relay restart.
 add_executable(larecomp_identity_schedule_test EXCLUDE_FROM_ALL src/mc_engine/online/identity/identity_schedule_test.cpp)
 target_compile_features(larecomp_identity_schedule_test PRIVATE cxx_std_20)
