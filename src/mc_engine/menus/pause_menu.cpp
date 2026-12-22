@@ -2131,7 +2131,8 @@ const ItemDef kCarbonItems[] = {
     Carbon("PM_RxCarbonBody",    kCarbonBody,    "FENDERS & SKIRTS: "),
     Carbon("PM_RxCarbonSpoiler", kCarbonSpoiler, "SPOILER: "),
     Carbon("PM_RxCarbonExtras",  kCarbonExtras,  "GRILL & INTERCOOLER: "),
-    Carbon("PM_RxCarbonRoof",    kCarbonRoof,    "SOFT TOP: "),
+    // A soft top has no carbon technique: carbon takes it off.
+    Carbon("PM_RxCarbonRoof",    kCarbonRoof,    "ROOF: ", " (DROPS SOFT TOP)"),
 };
 const ItemDef kBikeCarbonItems[] = {
     Carbon("PM_RxCarbonShell", kCarbonExtras, "TAIL, TANK & COWL: "),

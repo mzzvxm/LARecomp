@@ -394,7 +394,7 @@ help = "Choose whether this car uses carbon fiber for its trunk."
 help = "Choose whether this car uses carbon fiber for its doors."
 
 [rows.PM_RxCarbonRoof]
-help = "Choose whether this car uses carbon fiber for its soft top."
+help = "Carbon takes the soft top off this car."
 
 [rows.PM_RxCarbonBumpers]
 help = "Choose whether this car uses carbon fiber for its bumpers."
