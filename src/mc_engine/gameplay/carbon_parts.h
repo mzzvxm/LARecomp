@@ -11,7 +11,7 @@ enum CarbonGroup : uint8_t {
     kCarbonHood    = 0x01,  // hood, hood_wide
     kCarbonTrunk   = 0x02,  // trunk_swap, trunk_wide
     kCarbonDoors   = 0x04,  // door_l/r, door_l/r_wide
-    kCarbonRoof    = 0x08,  // conv_top(up/down) — drops a convertible's top
+    kCarbonRoof    = 0x08,  // conv_top(up/down)
     kCarbonBumpers = 0x10,  // bumper_f, bumper_r
     kCarbonBody    = 0x20,  // fenders, skirts, widebody
     kCarbonSpoiler = 0x40,  // spoiler, spoiler_b, spoiler_wide
