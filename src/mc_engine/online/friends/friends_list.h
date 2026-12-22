@@ -222,8 +222,19 @@ class List {
 
     // ---- relay ----
 
+    bool sync_now = true;
+
+    bool CanUpload() const { return !sync_now && !waiting_; }
+
+    bool CanRead(const Id& id) const {
+        auto it = contacts.find(id);
+        return it != contacts.end() && it->second.kind == Kind::kFriend && (Flags(id) & kMutual);
+    }
+
     // The sync, as message bodies.
-    std::vector<std::vector<uint8_t>> BuildSync(uint32_t seq) const {
+    std::vector<std::vector<uint8_t>> BuildSync(uint32_t seq) {
+        if (sync_now || waiting_) waiting_ = seq;
+        sync_now = false;
         std::vector<SyncEntry> all;
         auto add = [&](EntryKind kind, const void* data, size_t n) {
             SyncEntry e{};
@@ -338,6 +349,7 @@ class List {
                 if (e.flags & kInMyRoom) Met(id, nick, now);
             }
         }
+        if (waiting_ == head.seq) waiting_.reset();
         live = std::move(next);
         parts_.clear();
         return events;
@@ -362,6 +374,7 @@ class List {
             dirty = true;
             out.reply = "A new friend code comes with the next answer; the old one is dead.";
         } else if (verb == "visibility" && (who == "online" || who == "offline" || who == "session")) {
+            sync_now = true;
             visibility = who == "online"    ? Visibility::kOnline
                          : who == "offline" ? Visibility::kOffline
                                             : Visibility::kSessionOnly;
@@ -557,13 +570,15 @@ class List {
             out.reply = "Request declined.";
         } else if (verb == "remove") {
             contacts.erase(id);
-            dirty = true;
+            live.erase(id);
+            sync_now = dirty = true;
             out.reply = "Removed.";
         } else if (verb == "block") {
             if (Count(Kind::kBlocked) >= kMaxBlocked) {
                 out.reply = "The block list is full.";
                 return;
             }
+            sync_now = true;
             Put(id, Kind::kBlocked, now);
             live.erase(id);
             out.reply = "Blocked.";
@@ -588,6 +603,7 @@ class List {
     }
 
     uint32_t state_seq_ = 0;
+    std::optional<uint32_t> waiting_;
     std::vector<std::optional<std::vector<StateEntry>>> parts_;
 };
 
