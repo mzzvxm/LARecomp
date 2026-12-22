@@ -73,6 +73,7 @@
 #include "larecomp_log.h"
 #include "vinyl_prefetch_policy.h"
 #include "vinyl_trace.h"
+#include "vinyl_work.h"
 
 REX_EXTERN(__imp__rex_sub_8236F910);  // the recompiled regen step
 REX_EXTERN(__imp__rex_sub_8236D0A0);  // shape library: zero every reference count
@@ -298,6 +299,8 @@ void SyncPrefetch(uint8_t* base, uint32_t wa) {
 
 // mcCarVinylWorkArea full regen step; r3 = the work area.
 extern "C" REX_FUNC(rex_sub_8236F910) {
+    // Include the prefetch and lookahead reads between guest calls.
+    const std::lock_guard lock(larecomp::vinyl::work_area_mutex);
     const uint32_t wa = ctx.r3.u32;
     const auto lr = ctx.lr;
     const uint32_t sp = ctx.r1.u32;
