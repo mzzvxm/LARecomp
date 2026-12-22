@@ -604,6 +604,8 @@ void TwoCopies(const fs::path& tmp, const char* exe) {
     idn::SetPendingRecoveryCode("ABCDE-FGHJK-MNPQR-STVWX");
     const fs::path key = IdentityDir() / (Hex16(kXuid) + ".key");
     const auto before = Slurp(key);
+    const std::string password = "correct horse battery staple";
+    Check(idn::ExportBackup(tmp / "original.lrid", password, nullptr), "save the running game's key");
     Spit(tmp / "golden.lrid", FromHexText(kGoldenBackup));
 #ifdef _WIN32
     const std::string folder = "\"" + tmp.string() + "\"";
@@ -623,6 +625,11 @@ void TwoCopies(const fs::path& tmp, const char* exe) {
     idn::AcknowledgeRecoveryCode();
     Check(idn::RestartNeeded() && !idn::KeyStored(), "the running game needs a restart");
     Check(Slurp(key) == imported, "the other game's import survives acknowledgement");
+    Check(idn::ImportBackup(tmp / "original.lrid", password, nullptr), "import the running game's original key");
+    bool kept = false;
+    for (const auto& copy : ReplacedCopies())
+        if (Slurp(copy) == imported) kept = true;
+    Check(kept, "the second import kept the key on disk at the time");
 }
 
 void Saves(const fs::path& tmp) {
