@@ -24,6 +24,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -104,6 +105,10 @@ class Store {
   void AttachOwnerTokenPin(OwnerTokenPin pin);
 
   std::string Summary();
+  // How many times the summary line and a view's ranking were computed rather
+  // than served from the cache (for tests of the cache).
+  uint64_t summary_builds();
+  uint64_t rank_builds();
   bool SaveNow();
   const std::filesystem::path& dir() const { return dir_; }
 
@@ -135,6 +140,16 @@ class Store {
 
   // Owners of `view` in rank order.
   std::vector<uint64_t> Ranked(const View& view) const;
+  // The order of a view, the position of each owner in it. Cached until a
+  // write, a drop, an admin change or a load touches the view.
+  struct RankCache {
+    std::vector<uint64_t> order;
+    std::unordered_map<uint64_t, size_t> position;
+  };
+  const RankCache& RankedCached(uint32_t view_id, const View& view);
+  // Every change to views_ calls one of these under mutex_.
+  void Touch(uint32_t view_id);
+  void TouchAll();
   size_t UnrankableRowsLocked() const;
   Row MakeRow(uint64_t owner, const Entry& e, uint32_t rank) const;
   uint64_t RowBytes(const Entry& e) const;
@@ -193,6 +208,11 @@ class Store {
   // rmr::Store::mutex_.
   std::mutex mutex_;
   std::map<uint32_t, View> views_;
+  std::map<uint32_t, RankCache> rank_cache_;
+  std::string summary_cache_;
+  bool summary_valid_ = false;
+  uint64_t summary_builds_ = 0;
+  uint64_t rank_builds_ = 0;
   uint64_t total_bytes_ = 0;
   Limits limits_;
   std::function<int64_t()> clock_;
