@@ -243,7 +243,7 @@ public:
         if (g_mod_open.load())
             Close_();
         else
-            Open_();
+            hub::Show(hub::kMods);
     }
 
 protected:

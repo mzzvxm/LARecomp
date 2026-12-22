@@ -1,6 +1,7 @@
 #include "browser_ui.h"
 
 #include "../friends/friends.h"
+#include "../friends/friends_ui.h"
 #include "mc_engine/ui/hub.h"
 
 #include <algorithm>
@@ -228,16 +229,16 @@ public:
         if (g_open.load())
             Close_();
         else
-            Open_();
+            hub::Show(hub::kServers);
     }
 
 protected:
     void OnDraw(ImGuiIO& io) override {
-        if (g_open_asked.exchange(false) && !g_open.load()) Open_();
+        if (g_open_asked.exchange(false) && !g_open.load()) hub::Show(hub::kServers);
         if (pending_.valid() && !g_open.load() && Clock::now() < pending_until_ &&
             SystemLinkOnlineConnected() && br::WorldReady() && !pending_opened_) {
             pending_opened_ = true;
-            Open_();
+            hub::Show(hub::kServers);
         }
 
         DrawJoinStrip(io);
@@ -1069,7 +1070,7 @@ void ServerBrowserOpen() { g_open_asked.store(true); }
 
 bool ServerBrowserCapturesInput() {
     return g_open.load(std::memory_order_relaxed) || ModBrowserCapturesInput() || IdentityCapturesInput() ||
-           VehicleRenameCapturesInput() || ChatCapturesInput();
+           FriendsCapturesInput() || VehicleRenameCapturesInput() || ChatCapturesInput();
 }
 
 bool ServerBrowserWindowOpen() { return g_open.load(std::memory_order_relaxed); }
