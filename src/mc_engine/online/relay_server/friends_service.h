@@ -49,6 +49,7 @@ class Service {
     static constexpr int kInvitesPerTargetPerMinute = 3;
     static constexpr int kJoinsPerHour = 30;
     static constexpr int kCodesPerHour = 10;  // different codes tried
+    static constexpr int kProfilesPerMinute = 30;
 
     // One sync part. True when it completed a sync: then State() answers it.
     bool Sync(const Id& id, const uint8_t* body, size_t len, int64_t now) {
@@ -245,6 +246,47 @@ class Service {
         return true;
     }
 
+    // The player's own card. Taken only from who has synced, newest first.
+    bool SetProfile(const Id& id, const uint8_t* body, size_t len) {
+        ProfileBody in{};
+        auto self = players_.find(id);
+        if (len != sizeof(in) || self == players_.end()) return false;
+        std::memcpy(&in, body, sizeof(in));
+        Player& p = self->second;
+        if (in.seq < p.profile_seq) return false;
+        p.profile_seq = in.seq;
+        p.about = CleanText({in.about, kAboutSize}, kAboutSize - 1);
+        p.favorite_car = CleanText({in.car, kCarSize}, kCarSize - 1);
+        return true;
+    }
+
+    // A card asked for: a mutual friend's, while it can be seen, or one's own.
+    bool Profile(const Id& id, const uint8_t* body, size_t len, const std::vector<Member>& online, int64_t now,
+                 ProfileData& out) {
+        ProfileGetBody in{};
+        auto self = players_.find(id);
+        if (len != sizeof(in) || self == players_.end() || !Find(online, id)) return false;
+        std::memcpy(&in, body, sizeof(in));
+        if (!Spend(id, kWindowProfile, kProfilesPerMinute, 60000, now)) return false;
+        out = {};
+        out.seq = in.seq;
+        std::memcpy(out.id, in.id, kIdSize);
+        Id target;
+        std::memcpy(target.data(), in.id, kIdSize);
+        const Player& p = self->second;
+        const Member* m = Find(online, target);
+        const auto it = players_.find(target);
+        if (!m || it == players_.end()) return true;
+        const Player& other = it->second;
+        const bool mutual = p.friends.count(target) && other.friends.count(id) && !p.blocked.count(target) &&
+                            !other.blocked.count(id);
+        if (target != id && !(mutual && Visible(other, *m))) return true;
+        out.known = 1;
+        std::memcpy(out.about, other.about.data(), std::min(other.about.size(), kAboutSize - 1));
+        std::memcpy(out.car, other.favorite_car.data(), std::min(other.favorite_car.size(), kCarSize - 1));
+        return true;
+    }
+
     // The player is gone: its lists and its invites go with it. The limits stay.
     void Drop(const Id& id) {
         players_.erase(id);
@@ -269,7 +311,7 @@ class Service {
     }
 
  private:
-    enum Window { kWindowSync, kWindowRequestHour, kWindowRequestDay, kWindowInvite, kWindowJoin, kWindowCount };
+    enum Window { kWindowSync, kWindowRequestHour, kWindowRequestDay, kWindowInvite, kWindowJoin, kWindowProfile, kWindowCount };
 
     struct Player {
         int64_t seen = 0;
@@ -291,6 +333,8 @@ class Service {
         size_t have = 0;
         uint32_t last_action = 0;
         ReplyBody last_reply{};
+        uint32_t profile_seq = 0;
+        std::string about, favorite_car;
     };
     struct Count {
         int64_t since = 0;
