@@ -8,6 +8,12 @@ LICENSE-ADDITIONAL-TERMS.md.
 Third-party materials in thirdparty/ and LICENSES/ are under their own licenses.
 LAR-RXSDK is BSD-3-Clause. Plume and LAR-XenosRecomp are MIT.
 SPIRV-Cross is Apache-2.0.
+SDL GameControllerDB (zlib) supplies assets/gamecontrollerdb.txt.
+See assets/gamecontrollerdb-LICENSE.txt for its copyright and terms.
+The prebuilt archive also includes notices for o1heap, toml++, fmt, volk and
+the applicable GPU memory allocators (MIT), Vulkan headers (Apache-2.0 or MIT),
+xxHash (BSD-2-Clause), Zstandard and FXAA (BSD-3-Clause), FSR 1 and SMAA
+(MIT), and Monocypher (BSD-2-Clause or CC0). See the LICENSES directory.
 SQLite is in the public domain. See LICENSES/sqlite_public_domain.txt.
 Bend Studio screen-space shadows: Copyright 2023 Sony Interactive Entertainment,
 Apache-2.0. See thirdparty/bend-sss/LICENSE.txt.

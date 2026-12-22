@@ -698,6 +698,13 @@ class Fixture(unittest.TestCase):
         self.assertEqual(manifest['runner'], {'image': 'runner', 'version': '42'})
         self.assertEqual(set(manifest), {'runner'})
 
+    def assert_shader_and_sqlite_notices(self, read):
+        for name in ('LICENSES/bakinglab_mit.txt', 'LICENSES/gt7_mit.txt', 'LICENSES/minimal_agx_mit.txt',
+                     'LICENSES/sqlite_public_domain.txt'):
+            self.assertEqual(read(name), (self.source / name).read_bytes())
+        self.assertEqual(read('LICENSES/bend-sss/LICENSE.txt'),
+                         (self.source / 'thirdparty/bend-sss/LICENSE.txt').read_bytes())
+
     def test_windows_package_and_missing_licence(self):
         key = self.package_key('llvm-mingw-20250709')
         output = self.root / 'packages'
@@ -709,6 +716,7 @@ class Fixture(unittest.TestCase):
             self.assertEqual(zip.read('larecomp-public.a'), self.archive.read_bytes())
             self.assertIn('LICENSES/LICENSE', zip.namelist())
             self.assertIn('LICENSES/LAR-RXSDK-LICENSE.txt', zip.namelist())
+            self.assert_shader_and_sqlite_notices(zip.read)
         first_bytes = asset.read_bytes()
         os.utime(self.archive, (1700000000, 1700000000))
         self.assertEqual(write_package(self.source, self.build, output, 'runner', '42').read_bytes(), first_bytes)
@@ -735,6 +743,7 @@ class Fixture(unittest.TestCase):
             self.assertTrue(all(member.mtime == member.uid == member.gid == 0 for member in bundle))
             self.assertIn('LICENSES/ffx-fsr1/LICENSE.txt', bundle.getnames())
             self.assertIn('LICENSES/LAR-RXSDK-LICENSE.txt', bundle.getnames())
+            self.assert_shader_and_sqlite_notices(lambda name: bundle.extractfile(name).read())
             self.assert_manifest(bundle.extractfile('manifest.json').read(), key)
         first_bytes = asset.read_bytes()
         os.utime(self.archive, (1700000000, 1700000000))
