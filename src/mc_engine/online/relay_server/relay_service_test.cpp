@@ -226,6 +226,7 @@ bool ServiceRegisterPeer(uint16_t port, uint64_t sid, const char* tag, uint32_t*
   m.hdr.version = kProtocolVersion;
   m.hdr.type = static_cast<uint8_t>(MsgType::kRegister);
   m.session.session_id = sid;
+  m.session.props[m.session.prop_count++] = {kOnlineVersionPropId, 2};
   std::snprintf(m.session.gamertag, sizeof(m.session.gamertag), "%s", tag);
   std::snprintf(m.session.name, sizeof(m.session.name), "Session %s", tag);
   m.session.max_players = 4;
@@ -295,6 +296,7 @@ struct ServicePeer {
     m.hdr.version = kProtocolVersion;
     m.hdr.type = static_cast<uint8_t>(MsgType::kRegister);
     m.session.session_id = sid;
+    m.session.props[m.session.prop_count++] = {kOnlineVersionPropId, 2};
     std::snprintf(m.session.gamertag, sizeof(m.session.gamertag), "%s", tag);
     std::snprintf(m.session.name, sizeof(m.session.name), "Session %s", tag);
     m.session.max_players = 4;
@@ -340,6 +342,7 @@ struct ServicePeer {
     m.hdr.version = kProtocolVersion;
     m.hdr.type = static_cast<uint8_t>(MsgType::kRegister);
     m.session.session_id = sid;
+    m.session.props[m.session.prop_count++] = {kOnlineVersionPropId, 2};
     m.session.virtual_ip = vip;
     m.session.is_host = host ? 1 : 0;
     std::snprintf(m.session.name, sizeof(m.session.name), "Session Updated");

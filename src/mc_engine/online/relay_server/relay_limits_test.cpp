@@ -110,6 +110,7 @@ struct Player {
     m.hdr.version = kProtocolVersion;
     m.hdr.type = static_cast<uint8_t>(MsgType::kRegister);
     m.session.session_id = sid;
+    m.session.props[m.session.prop_count++] = {kOnlineVersionPropId, 2};
     std::snprintf(m.session.gamertag, sizeof(m.session.gamertag), "%s", tag);
     std::snprintf(m.session.name, sizeof(m.session.name), "Session %s", tag);
     m.session.max_players = 32;
@@ -440,6 +441,28 @@ int main() {
                   static_cast<unsigned long long>(join_sent));
       check(join_sent == 600 && joined * 100 >= join_sent * 95,
             "a join into a full room is not cut off by the unanswered budget");
+    }
+    for (auto& p : ps) p->Unregister();
+    Sleep(300);
+  }
+
+  {
+    write_config("online_version_min = 1\n");
+    Players ps;
+    check(RegisterMany(ps, 17, 0xA350000000000000ull, port, "Small"), "17 peers register");
+    if (ps.size() == 17) {
+      for (size_t i = 1; i < 16; ++i) {
+        ps[0]->Send(ps[i]->vip, 3074, 1);
+        ps[i]->Send(ps[0]->vip, 3074, 2);
+      }
+      Sleep(200);
+      DrainAll(ps);
+      check(ps[0]->delivered == 15, "16 players share a room");
+      ps[16]->Send(ps[0]->vip, 3074, 3);
+      ps[0]->Send(ps[16]->vip, 3074, 4);
+      Sleep(200);
+      DrainAll(ps);
+      check(ps[0]->delivered == 15 && ps[16]->delivered == 0, "the seventeenth stays outside");
     }
     for (auto& p : ps) p->Unregister();
     Sleep(300);
