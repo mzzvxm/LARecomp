@@ -38,6 +38,12 @@ inline bool RideRetrySafe(bool sent, bool transport_ok, int status, bool read_on
   return !sent || read_only;
 }
 
+// Whether a leaderboard request that failed may go out again. A read always may. A write may add to what the
+// board holds (a sum, a count), so it goes again only when RideRetrySafe says the server cannot have run it.
+inline bool LeaderboardRetrySafe(bool write, bool sent, bool transport_ok, int status) {
+  return !write || RideRetrySafe(sent, transport_ok, status, false);
+}
+
 enum class RideAttempt { kDone, kRetry };
 
 // Sends a ride request up to `attempts` times, waiting between them, until one is done or the

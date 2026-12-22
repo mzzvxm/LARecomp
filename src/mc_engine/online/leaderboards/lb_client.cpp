@@ -103,7 +103,10 @@ Response Execute(const Target& target, const Request& req) {
     result.err = !r.transport_ok ? (r.timed_out ? kTimedOut : kConnection) : kUnknown;
     LARECOMP_APP_WARN("[leaderboards] {} {} (attempt {}/{}): {}", OpName(req.op), Key(target),
                       attempt, attempts, r.transport_ok ? "HTTP " + std::to_string(r.status) : r.error);
-    return PostAction::kRetry;
+    // A write that went out and got no answer may have been applied: it is not sent a second time.
+    return rmr::client::LeaderboardRetrySafe(req.op == Op::kWrite, r.sent, r.transport_ok, r.status)
+               ? PostAction::kRetry
+               : PostAction::kDone;
   }, [&] { return RunLocal(body, req.op); }, [&] {
     g_no_service = Key(target);
     LARECOMP_APP_WARN("[leaderboards] server {} has no leaderboards (an older larecomp_rmr_server); using "
