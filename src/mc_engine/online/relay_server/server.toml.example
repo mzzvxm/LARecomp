@@ -82,7 +82,7 @@ limit_peer_pps = 5000
 # LAN searches (broadcasts on port 1001); search_routing chooses recipients.
 limit_discovery_pps = 50
 # Packets to a player who has not answered the sender.
-limit_unanswered_pps = 200
+limit_unanswered_pps = 1000
 
 # Live peers one IP address may hold at once (players behind one NAT or
 # tunnel share an address). 1 to 4096.
