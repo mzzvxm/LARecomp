@@ -12,7 +12,18 @@ def body(source, signature, end="\n    }"):
     return source.split(signature + " {", 1)[1].split(end, 1)[0]
 
 
+hub = (here.parent / "ui/hub.h").read_text(encoding="utf8")
 code = """
+#include <chrono>
+#define LARECOMP_APP_INFO(...)
+namespace tabs {
+""" + hub[hub.index("enum Tab"):hub.index("// Same size")] + """
+int open = -1;
+template<Tab tab> void add() {
+    Register(tab, {[] { open = tab; }, [] { open = -1; }, [] { return open == tab; }});
+}
+}
+
 #include <atomic>
 #include <cassert>
 namespace larecomp { bool online; bool OnlineEnabled() { return online; } }
@@ -52,6 +63,26 @@ void draw() {
 """ + body(browser, "void OnDraw(ImGuiIO& io) override", "DrawJoinStrip(io);") + """
 }
 int main() {
+    {
+        using namespace tabs;
+        add<kServers>();
+        add<kFriends>();
+        add<kProfile>();
+        Toggle();
+        assert(OpenTab() == kServers);
+        Show(kMods);
+        assert(OpenTab() == kServers);
+        assert(NextTab(kServers, -1) == kProfile && NextTab(kProfile, 1) == kServers);
+        Toggle();
+        assert(OpenTab() == -1);
+        Get().last = kMods;
+        Toggle();
+        assert(OpenTab() == kServers);
+        add<kMods>();
+        assert(NextTab(kServers, -1) == kMods && NextTab(kProfile, 1) == kMods);
+        Show(kMods);
+        assert(OpenTab() == kMods);
+    }
     servers();
     selection();
     assert(!list && !details);
