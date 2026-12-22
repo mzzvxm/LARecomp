@@ -565,6 +565,23 @@ void TestStartPressed() {
 }  // namespace
 
 int main() {
+    using R = larecomp::browser::RecoveryStep;
+    larecomp::browser::JoinRecovery recovery{true};
+    // The failure strip times out, then a new join arrives with the warning still up.
+    CHECK(recovery.Update(false, false, false, false) == R::kWaitForMessage);
+    CHECK(recovery.Update(false, true, true, false) == R::kWaitForMessage);
+    CHECK(recovery.pending);
+    // Dismissal lets the game leave LAN. The queued join still waits for the road.
+    CHECK(recovery.Update(true, true, true, false) == R::kReturnToRoad);
+    CHECK(recovery.pending);
+    CHECK(recovery.Update(true, false, false, false) == R::kWaitForMenu);
+    CHECK(recovery.Update(true, true, false, false) == R::kAcceptRequests);
+    CHECK(!recovery.pending);
+    CHECK(recovery.Update(false, false, false, false) == R::kAcceptRequests);
+    recovery = larecomp::browser::JoinRecovery{true};
+    CHECK(recovery.Update(true, true, true, true) == R::kClosePause);
+    CHECK(recovery.pending);
+    CHECK(recovery.Update(true, true, false, true) == R::kAcceptRequests);
     TestTitleScreenHasNoCar();
     TestCarChain();
     TestJunkPointers();
