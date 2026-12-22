@@ -562,6 +562,7 @@ void TickServerBrowserJoin() {
         frames = 0;
         g_world_ready.store(ProbeWorld(), std::memory_order_relaxed);
     }
+    SystemLinkRoomLeaderTick();
     JoinServerTick();  // --join_server: may file a RequestJoin, which the code below picks up in this same call
     // Leave the request queued while the game closes its error box and net menu.
     // The failure strip also posts an empty request after six seconds.
