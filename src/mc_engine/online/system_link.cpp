@@ -15,6 +15,7 @@
 #include "online_common.h"
 #include "system_link.h"
 #include "session_address.h"
+#include "room_leader.h"
 
 #include <atomic>
 #include <cstring>
@@ -729,6 +730,76 @@ bool SystemLinkOnlineSettingCvar() { return t_setting_cvar; }
 
 bool SystemLinkSessionUp() { return g_session_up.load(std::memory_order_relaxed); }
 
+namespace {
+
+constexpr uint32_t kXNetQosListen = 0x827BD2B4;
+
+// Takes the listing down again, as the game's own release does.
+void WithdrawRoom() {
+    constexpr uint32_t kListenRelease = 0x10;
+    auto* rt = REX_RUNTIME();
+    PPCFunc* listen = rt ? rt->FindFunction(kXNetQosListen).value_or(nullptr) : nullptr;
+    if (!listen) return;
+    larecomp::guest::Call<uint32_t>(listen, 1u, 0u, 0u, 0u, 0u, kListenRelease);
+    LARECOMP_APP_INFO("[online] the room this player took over is gone: no longer listed");
+}
+
+// There is no call to hand a room over, so the new leader makes the two a host makes: XSessionCreate
+// with the host flag, which lets this player announce, and XNetQosListen, which lists it. The
+// session information XSessionCreate writes goes into scratch memory; the game keeps its own.
+void AnnounceRoom() {
+    constexpr uint32_t kXMsgStartIORequest = 0x827BD0B4;
+    constexpr uint32_t kInfoAt = 32, kNonceAt = 96, kBytes = 112;
+    constexpr uint32_t kHostFlag = 0x01, kListenEnableWithData = 0x09;
+    auto* mem = Mem();
+    auto* rt = REX_RUNTIME();
+    if (!mem || !rt) return;
+    PPCFunc* create = rt->FindFunction(kXMsgStartIORequest).value_or(nullptr);
+    PPCFunc* listen = rt->FindFunction(kXNetQosListen).value_or(nullptr);
+    static uint32_t args = 0;
+    if (!args) args = mem->SystemHeapAlloc(kBytes);
+    if (!create || !listen || !args) {
+        LARECOMP_APP_WARN("[online] this player leads the room now, but it cannot be listed");
+        return;
+    }
+    std::memset(mem->TranslateVirtual<uint8_t*>(args), 0, kBytes);
+    // {session object, flags, public slots, private slots, xuid, session info, nonce}
+    GuestWrite32(mem, args + 4, kHostFlag);
+    GuestWrite32(mem, args + 8, 4);
+    GuestWrite32(mem, args + 20, args + kInfoAt);
+    GuestWrite32(mem, args + 24, args + kNonceAt);
+    larecomp::guest::Call<uint32_t>(create, 0xFBu, 0x000B0010u, 0u, args, 28u);
+    // (caller, id, data, data size, unused, flags)
+    larecomp::guest::Call<uint32_t>(listen, 1u, 0u, 0u, 0u, 0u, kListenEnableWithData);
+    LARECOMP_APP_INFO("[online] this player leads the room now: listed");
+}
+
+larecomp::online::RoomLeader g_room_leader;
+
+}  // namespace
+
+void SystemLinkSessionCreated(uint32_t flags) { g_room_leader.Created(flags); }
+
+void SystemLinkQosListened(uint32_t flags) { g_room_leader.Listened(flags); }
+
+void SystemLinkRoomLeaderTick() {
+    constexpr uint32_t kIsSessionOwner = 0x8227E750;
+    const bool online = SystemLinkOnlineConnected();
+    const bool up = SystemLinkSessionUp();
+    bool owner = false;
+    if (up) {
+        auto* rt = REX_RUNTIME();
+        PPCFunc* fn = rt ? rt->FindFunction(kIsSessionOwner).value_or(nullptr) : nullptr;
+        if (!fn) return;
+        owner = (larecomp::guest::Call<uint32_t>(fn) & 0xFF) != 0;
+    }
+    switch (g_room_leader.Tick(online, up, owner)) {
+    case larecomp::online::RoomLeader::Action::kAnnounce: AnnounceRoom(); break;
+    case larecomp::online::RoomLeader::Action::kWithdraw: WithdrawRoom(); break;
+    case larecomp::online::RoomLeader::Action::kNone: break;
+    }
+}
+
 // 0x82500FC8 in sub_82500F98, reached while the net hardware is up (state !=
 // 0), right after `bl sub_8244A680`: r3 is XNetGetEthernetLinkStatus. A zero
 // here is the game's own cable-unplugged path -- sub_82500EA0 drops the state
@@ -843,4 +914,7 @@ void Hook_ChallengeProposeRoute(PPCRegister& r3, PPCRegister& r29) {}
 void Hook_NetLinkWhileUp(PPCRegister& r3) {}
 void Hook_NetLinkWhileDown(PPCRegister& r3) {}
 void Hook_NetPresenceUpdated(PPCRegister&) {}
+void SystemLinkRoomLeaderTick() {}
+void SystemLinkSessionCreated(uint32_t) {}
+void SystemLinkQosListened(uint32_t) {}
 #endif // REXGLUE_HAS_XEO3_TARGET

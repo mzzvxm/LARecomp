@@ -29,17 +29,19 @@
 // either side reads the object, so the buffer goes out with 0 instead.
 //
 // Registered as a midasm hook in larecomp_config.toml:
-//   0x8274B584  `stw r11, buffer+0` (r11 = obj)   Hook_SessionCreateObject
+//   0x8274B584  `stw r11, buffer+0` (r11 = obj, r31 = flags)   Hook_SessionCreateObject
 //
 
 #include "online_common.h"
 #include "larecomp_guest.h"
 #include "session_address.h"
+#include "system_link.h"
 #include <rex/kernel/guest_memory.h>
 
 #include <atomic>
 
-void Hook_SessionCreateObject(PPCRegister& r11) {
+void Hook_SessionCreateObject(PPCRegister& r11, PPCRegister& r31) {
+    SystemLinkSessionCreated(static_cast<uint32_t>(r31.u64));
     static std::atomic<bool> logged{false};
     if (!logged.exchange(true)) {
         LARECOMP_APP_INFO(
@@ -48,6 +50,12 @@ void Hook_SessionCreateObject(PPCRegister& r11) {
             static_cast<uint32_t>(r11.u64));
     }
     r11.u64 = 0;
+}
+
+// Entry of the game's XNetQosListen wrapper (sub_8244A5E0, the only way it
+// makes that call): r7 = flags.
+void Hook_QosListen(PPCRegister& r7) {
+    SystemLinkQosListened(static_cast<uint32_t>(r7.u64));
 }
 
 // sub_824E2E30 has just created a System Link session. The copy at 0x824E2F60
@@ -72,7 +80,8 @@ void Hook_SessionHostAddress(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5) 
 
 #include <rex/ppc/context.h>
 
-void Hook_SessionCreateObject(PPCRegister& r11) {}
+void Hook_SessionCreateObject(PPCRegister& r11, PPCRegister& r31) {}
+void Hook_QosListen(PPCRegister&) {}
 void Hook_SessionHostAddress(PPCRegister&, PPCRegister&, PPCRegister&) {}
 
 #endif // REXGLUE_HAS_XEO3_TARGET

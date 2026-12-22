@@ -5,6 +5,7 @@
 // (pause_menu.cpp) are the callers. The server browser moves a running game to another relay here too.
 //
 
+#include <cstdint>
 #include <string>
 
 // Queues a switch; the game's next net update carries it out. Lock-free, so
@@ -38,3 +39,13 @@ bool SystemLinkOnlineSettingCvar();
 // The game is in an online session (hosting one or joined to one): its own "session up at all" answer (sub_8226BE68), as the net
 // tick last saw it. False before the first net tick. Any thread. The server browser's join does not start from inside a session.
 bool SystemLinkSessionUp();
+
+// Game thread, once a frame after the net tick: lists the room under this player once the game has
+// made a guest its leader (room_leader.h).
+void SystemLinkRoomLeaderTick();
+
+// The XSessionCreate flags of a session the game asks for. Any thread.
+void SystemLinkSessionCreated(uint32_t flags);
+
+// The flags of an XNetQosListen call the game makes. Any thread.
+void SystemLinkQosListened(uint32_t flags);
