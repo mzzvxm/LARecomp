@@ -1558,6 +1558,13 @@ constexpr double kCamSmoothVals[] = {0.2, 0.5, 0.8, 1.0, 1.2, 1.5, 2.0};
 
 constexpr double kFovValues[] = {0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4,
                                  1.5, 1.6, 1.7, 1.8, 1.9, 2.0};
+// The camera placement rows (camera_look.cpp ApplyBoomAdjust). Metres in the car's frame.
+constexpr double kChaseDistVals[]     = {0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6};
+constexpr double kChaseHeightVals[]   = {-0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0};
+constexpr double kChaseAimVals[]      = {-0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0};
+constexpr double kCockpitHeightVals[] = {-0.2, -0.15, -0.1, -0.05, 0.0, 0.05, 0.1, 0.15, 0.2};
+constexpr double kCockpitMoveVals[]   = {-0.2, -0.15, -0.1, -0.05, 0.0, 0.05, 0.1, 0.15, 0.2};
+constexpr double kCockpitTiltVals[]   = {-10.0, -8.0, -6.0, -4.0, -2.0, 0.0, 2.0, 4.0, 6.0, 8.0, 10.0};
 // World detail distances and densities are displayed in their own units.
 constexpr double kTrafficLodVals[] = {0.5, 1.0, 1.5, 2.0, 3.0, 5.0};
 // 40, 45 and 50 sit between the console's 30 and 60: steady on hardware that can't hold 60, and
@@ -2046,13 +2053,17 @@ constexpr const char* kRearViewPosNames[] = {"STOCK", "LEFT TOP", "MIDDLE TOP",
 // The camera hub (CAMERA) opens one menu per part of the camera. The free-look
 // rows come from camera_look.cpp, next to the code that reads them.
 const ItemDef kCamHubItems[] = {
-    Submenu("PM_RxSubCamChase", "CHASE CAMERA", "RxCamChaseMenu"),
-    Submenu("PM_RxSubCamFov",   "FOV",          "RxCamFovMenu"),
+    Submenu("PM_RxSubCamChase", "CHASE CAMERA (3P)",   "RxCamChaseMenu"),
+    Submenu("PM_RxSubCamCockpit", "COCKPIT CAMERA (1P)", "RxCamCockpitMenu"),
     Submenu("PM_RxSubCamRear",  "REAR VIEW",    "RxCamRearMenu"),
     Submenu("PM_RxSubCamLook",  "LOOK AROUND",  "RxCamLookMenu"),
 };
 
 const ItemDef kCamChaseItems[] = {
+    Dbl ("PM_RxFov3P",        "fov_3p_scale", "FOV: ", kFovValues, 13, "%.1fX"),
+    Dbl ("PM_RxChaseDist",    "cam_chase_distance", "DISTANCE: ", kChaseDistVals, 11, "%.1fX"),
+    Dbl ("PM_RxChaseHeight",  "cam_chase_height", "HEIGHT: ", kChaseHeightVals, 13, "%+.2f M"),
+    Dbl ("PM_RxChaseAim",     "cam_chase_aim_height", "AIM HEIGHT: ", kChaseAimVals, 11, "%+.2f M"),
     Dbl ("PM_RxSmoothFactor", "chase_cam_smoothing_factor", "CAM SMOOTH FACTOR: ", kCamSmoothVals, 7, "%.1fX"),
     // Live (hooks/camera.cpp reads it at every shake). The launcher's Camera Shake: OFF, 0.3X to 3.0X,
     // 0.6X is the default, 1.0X the console's full shake (pause_parity_rows.h).
@@ -2061,9 +2072,12 @@ const ItemDef kCamChaseItems[] = {
          mcla_menu::parity::kCameraShakeZeroLabel),
 };
 
-const ItemDef kCamFovItems[] = {
-    Dbl ("PM_RxFov1P",        "fov_1p_scale", "1P FOV: ", kFovValues, 13, "%.1fX"),
-    Dbl ("PM_RxFov3P",        "fov_3p_scale", "3P FOV: ", kFovValues, 13, "%.1fX"),
+const ItemDef kCamCockpitItems[] = {
+    Dbl ("PM_RxFov1P",          "fov_1p_scale", "FOV: ", kFovValues, 13, "%.1fX"),
+    Dbl ("PM_RxCockpitHeight",  "cam_cockpit_height", "SEAT HEIGHT: ", kCockpitHeightVals, 9, "%+.2f M"),
+    Dbl ("PM_RxCockpitForward", "cam_cockpit_forward", "SEAT FORWARD: ", kCockpitMoveVals, 9, "%+.2f M"),
+    Dbl ("PM_RxCockpitSide",    "cam_cockpit_side", "SEAT SIDE: ", kCockpitMoveVals, 9, "%+.2f M"),
+    Dbl ("PM_RxCockpitTilt",    "cam_cockpit_tilt", "TILT: ", kCockpitTiltVals, 11, "%+.0f DEG"),
 };
 
 // The rear view mirror the retail game shipped switched off (rear_view.cpp).
@@ -2858,15 +2872,15 @@ const MenuDef kMenus[] = {
      "RxGpuHdrMenu",
      kGpuHdrItems, int(sizeof(kGpuHdrItems) / sizeof(kGpuHdrItems[0]))},
 #endif
-    {"PM_RxTabCam", "CAMERA", "Chase camera, FOV, rear view, mouse look.",
+    {"PM_RxTabCam", "CAMERA", "Chase, cockpit, rear view, mouse look.",
      "RxCamMenu",
      kCamHubItems, int(sizeof(kCamHubItems) / sizeof(kCamHubItems[0]))},
-    {"PM_RxTabCamChase", "CHASE CAMERA", "Smoothing and shake of the chase camera.",
+    {"PM_RxTabCamChase", "CHASE CAMERA (3P)", "Placement, FOV and shake of the chase.",
      "RxCamChaseMenu",
      kCamChaseItems, int(sizeof(kCamChaseItems) / sizeof(kCamChaseItems[0]))},
-    {"PM_RxTabCamFov", "FOV", "Field of view, cockpit and chase.",
-     "RxCamFovMenu",
-     kCamFovItems, int(sizeof(kCamFovItems) / sizeof(kCamFovItems[0]))},
+    {"PM_RxTabCamCockpit", "COCKPIT CAMERA (1P)", "Seat position and FOV in the cockpit.",
+     "RxCamCockpitMenu",
+     kCamCockpitItems, int(sizeof(kCamCockpitItems) / sizeof(kCamCockpitItems[0]))},
     {"PM_RxTabCamRear", "REAR VIEW", "The rear view mirror and the cars in it.",
      "RxCamRearMenu",
      kCamRearItems, int(sizeof(kCamRearItems) / sizeof(kCamRearItems[0]))},
