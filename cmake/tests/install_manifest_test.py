@@ -244,7 +244,8 @@ def prepare_tree(source, deps):
         if path.is_file():
             write(source / 'cmake' / path.name, path.read_text(encoding='utf-8'))
     for filename in (
-        'dummy.cpp', 'temporal_dlss_ngx.cpp', 'src/assets/fake.own', 'assets/gamecontrollerdb.txt', 'assets/mcla_pipelines.bin',
+        'dummy.cpp', 'temporal_dlss_ngx.cpp', 'src/assets/fake.own', 'assets/gamecontrollerdb.txt',
+        'assets/gamecontrollerdb-LICENSE.txt', 'assets/mcla_pipelines.bin',
         'assets/D3D12/LICENCE-MIT.txt', 'src/achievements.toml', 'src/keycaps/key.png',
         'dxc-kit/lib/libdxcompiler.so', 'dxc-kit/LICENSE-LLVM.txt',
         'thirdparty/libmspack/libmspack/mspack/lzxd.c',
@@ -425,6 +426,9 @@ def check_runtime(cmake, source, out, *, windows, mingw=False, gpu=True, full=Fa
     assert stage['assets/fake.own']['to'] == 'assets/fake.own'
     assert 'assets/**' not in stage and 'assets/default.xex' not in stage
     assert stage['gamecontrollerdb.txt']['required']
+    notice = stage['gamecontrollerdb-LICENSE.txt']
+    assert notice['kind'] == 'licence' and notice['required']
+    assert notice['licence_for'] == 'gamecontrollerdb.txt'
     assert stage['install-manifest.json']['required']
     # The MinGW build writes larecomp.exe.sym beside the executable, and the manifest lists it (not required: a build without the tool has none).
     # The build check and the smoke read the build folder, so only this notices a manifest that leaves it out and players get no names.
