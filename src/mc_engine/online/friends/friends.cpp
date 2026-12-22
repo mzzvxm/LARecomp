@@ -647,7 +647,8 @@ class Worker {
     std::map<Id, Fetch> fetch_;
     std::chrono::steady_clock::time_point upload_due_{};
     uint16_t upload_part_ = 0;
-    bool clear_picture_ = false;
+    // Also from the start: a picture removed just before the game closed may still be on the relay.
+    bool clear_picture_ = true;
     uint32_t picture_changes_ = 0;
     std::string picture_message_;
     std::string last_status_;
