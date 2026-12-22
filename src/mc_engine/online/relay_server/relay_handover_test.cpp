@@ -113,7 +113,8 @@ std::string HandoverPost(uint16_t port, const std::string& path,
                          http::Deadline deadline = http::Clock::now() + std::chrono::seconds(5)) {
   std::string response;
   if (!HandoverHttp(port,
-                    "POST " + path + " HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n",
+                    "POST " + path + " HTTP/1.1\r\nHost: 127.0.0.1:" + std::to_string(port) +
+                    "\r\nContent-Length: 0\r\n\r\n",
                     &response, deadline))
     return "";
   return response;
