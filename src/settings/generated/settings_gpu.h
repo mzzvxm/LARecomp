@@ -1110,7 +1110,7 @@ class GPUSettings final : public rex::SettingOwner {
 
   REX_SETTING(std::string, mcla_gpu_light_bounce, "on", "Light reflected from headlights, tail lights, neon, street lamps and decorative lights. Applies live.", rex::Allowed("off", "on"));
 
-  REX_SETTING(i32, mcla_gpu_headlight_shoulder, 5, "Diagnostic: soften bright headlight pools near the car. Zero keeps the original beam. Full reach returns at 20 metres. Live.", rex::kDebugOnly, rex::Range{0, 5});
+  REX_SETTING(i32, mcla_gpu_headlight_shoulder, 3, "Diagnostic: soften bright headlight pools near the car. Zero keeps the original beam. Full reach returns at 20 metres. Live.", rex::kDebugOnly, rex::Range{0, 5});
 
   REX_SETTING(f64, mcla_gpu_headlight_strength, 1.0, "Diagnostic: how strong the headlights are, a number their light is multiplied by (1: the built-in look; 0: none). "
     "Live.", rex::kDebugOnly, rex::Range{0.0, 8.0});
