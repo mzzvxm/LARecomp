@@ -121,6 +121,8 @@ struct VehicleRead {
   double rows[4][3] = {};
   uint32_t render_model = 0;  // the opponent's mcCarModel, when linked to the same entity
 
+  uint32_t BodyOwner() const { return kind == VehicleKind::kOpponent ? render_model : address; }
+
   // The world matrix with the fourth column made (0, 0, 0, 1).
   tp::Mat4 Matrix() const {
     tp::Mat4 m = tp::Identity();
@@ -260,8 +262,7 @@ inline double MatchSeen(const std::vector<SeenCar>& seen, const std::vector<Vehi
       vehicles[j].Position(position);
       const double d = Distance(centre, position);
       const VehicleRead& vehicle = vehicles[j];
-      const uint32_t identity = vehicle.kind == VehicleKind::kOpponent ? vehicle.render_model : vehicle.address;
-      if (owner != 0 && owner == identity) {
+      if (owner != 0 && owner == vehicle.BodyOwner()) {
         (*vehicle_of_seen)[i] = int32_t(j);
         (*taken)[j] = 1;
         worst = std::max(worst, d);
@@ -591,10 +592,12 @@ class CarMemory {
         drop.push_back(c.kit);
         continue;
       }
-      const tp::Mat4 matrix = vehicles[size_t(c.vehicle)].Matrix();
+      const auto& vehicle = vehicles[size_t(c.vehicle)];
+      const tp::Mat4 matrix = vehicle.Matrix();
       ci::OtherCar car;
       car.stencil_id = kRememberedIdBase + kit.slot;
       car.owner = kit.vehicle;
+      car.kit_body_owner = vehicle.BodyOwner();
       car.remembered = true;
       uint32_t order = 0;
       for (const KitDraw& d : kit.draws) {
