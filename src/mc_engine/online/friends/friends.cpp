@@ -187,10 +187,7 @@ class Worker {
             const auto now = std::chrono::steady_clock::now();
             Receive();
             Commands();
-            Card(now);
-            Pictures(now);
-            Invites();
-            if (now >= next_sync) {
+            if (list_.sync_now || now >= next_sync) {
                 next_sync = now + std::chrono::milliseconds(kSyncEveryMs);
                 bool sent = false;
                 {
@@ -200,13 +197,24 @@ class Worker {
                 }
                 for (auto& body : list_.BuildSync(++seq_)) sent = SendSigned(kSync, std::move(body)) || sent;
                 // With every sync: the relay forgets the card when it forgets the player.
-                if (server_ == Server::kOk) SendCard();
+                send_card_ = true;
                 // Offline, or the relay stopped answering: nobody is online as far as we know.
                 if (!sent || now - heard_ > std::chrono::milliseconds(kStateStaleMs)) {
                     list_.live.clear();
                     server_ = Server::kNone;
                 }
             }
+            std::erase_if(fetch_, [&](const auto& pair) { return !list_.CanRead(pair.first); });
+            if (!list_.CanRead(card_id_)) {
+                card_id_ = {};
+                card_known_ = false;
+                card_about_.clear();
+                card_car_.clear();
+                card_tries_ = 0;
+            }
+            Card(now);
+            Pictures(now);
+            Invites();
             Resend(now);
             Publish();
             if (list_.dirty && !list_.Save(list_file_)) LARECOMP_APP_WARN("[friends] the list could not be saved");
@@ -226,6 +234,9 @@ class Worker {
                 StateHead head{};
                 if (m.body.size() < sizeof(head)) continue;
                 std::memcpy(&head, m.body.data(), sizeof(head));
+                // The relay cannot echo a sequence until it has verified the player.
+                if (head.status == kStateOk && head.seq != seq_) continue;
+                if (head.status != kStateOk) list_.live.clear();
                 heard_ = std::chrono::steady_clock::now();
                 server_ = head.status == kStateOk            ? Server::kOk
                           : head.status == kStateNotVerified ? Server::kNotVerified
@@ -238,7 +249,6 @@ class Worker {
                     told_unverified_ = true;
                     LARECOMP_APP_WARN("[friends] this server has not verified the gamertag: no friends on it");
                 }
-                if (head.seq != seq_) continue;
                 for (const Event& e : list_.TakeState(m.body.data(), m.body.size(), UnixNow())) {
                     LARECOMP_APP_INFO("[friends] {} {}", e.nick, What(e.type));
                     std::lock_guard lock(g_shared.mutex);
@@ -287,7 +297,8 @@ class Worker {
         std::set<Id> wanted;
         {
             std::lock_guard lock(g_shared.mutex);
-            fresh.swap(g_shared.new_picture);
+            // Leave edits queued behind any command received since Commands().
+            if (g_shared.commands.empty() && g_shared.actions.empty()) fresh.swap(g_shared.new_picture);
             show.swap(g_shared.show_pictures);
             wanted.swap(g_shared.pictures_wanted);
         }
@@ -312,7 +323,7 @@ class Worker {
             upload_part_ = 0;
             return;
         }
-        if (now >= upload_due_) {
+        if (list_.CanUpload() && now >= upload_due_) {
             PictureSet set{};
             if (own_) {
                 // A few parts a tick, under the relay's budget for one player.
@@ -337,6 +348,7 @@ class Worker {
         if (!list_.show_pictures) return;
         // One ask a tick: again in 3 s while nothing came, in a minute once it did.
         for (const Id& id : wanted) {
+            if (!list_.CanRead(id)) continue;
             Fetch& f = fetch_[id];
             if (now < f.due) continue;
             f.due = now + std::chrono::seconds(3);
@@ -386,14 +398,20 @@ class Worker {
         std::optional<Id> wanted;
         {
             std::lock_guard lock(g_shared.mutex);
-            about.swap(g_shared.new_about);
-            car.swap(g_shared.new_favorite_car);
+            if (g_shared.commands.empty() && g_shared.actions.empty()) {
+                about.swap(g_shared.new_about);
+                car.swap(g_shared.new_favorite_car);
+            }
             wanted.swap(g_shared.card);
         }
         if (about) list_.about = CleanText(*about, kAboutSize - 1), list_.dirty = true;
         if (car) list_.favorite_car = CleanText(*car, kCarSize - 1), list_.dirty = true;
-        if ((about || car) && server_ == Server::kOk) SendCard();
-        if (wanted) {
+        if (about || car) send_card_ = true;
+        if (send_card_ && server_ == Server::kOk && list_.CanUpload()) {
+            SendCard();
+            send_card_ = false;
+        }
+        if (wanted && list_.CanRead(*wanted)) {
             card_id_ = *wanted;
             card_known_ = false;
             card_about_.clear();
@@ -640,6 +658,7 @@ class Worker {
     Server server_ = Server::kNone;
     std::optional<Pending> action_;
     Id card_id_{};
+    bool send_card_ = false;
     bool card_known_ = false;
     std::string card_about_, card_car_;
     int card_tries_ = 0;

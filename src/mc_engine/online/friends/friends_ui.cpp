@@ -190,6 +190,7 @@ public:
 
 protected:
     void OnDraw(ImGuiIO& io) override {
+        if (!g_open.load()) view_ = {};
         // Keep the texture registered until the renderer has released its copy.
         std::erase_if(retiring_, [](const auto& icon) {
             return icon->Ref()._TexData->Status == ImTextureStatus_Destroyed;
@@ -289,14 +290,14 @@ private:
     }
 
     // The picture, or the name's first letter where it would be.
-    void Avatar(const fr::Picture* picture, const std::string& nick, float side) {
+    void Avatar(const std::shared_ptr<const fr::Picture>& picture, const std::string& nick, float side) {
         const ImVec2 low = ImGui::GetCursorScreenPos();
         const ImVec2 high(low.x + side, low.y + side);
         ImGui::Dummy(ImVec2(side, side));
         if (!ImGui::IsItemVisible()) return;
         ImDrawList* draw = ImGui::GetWindowDrawList();
         if (picture) {
-            auto& tex = textures_.Use(picture->hash, ImGui::GetFrameCount());
+            auto& tex = textures_.Use(picture, ImGui::GetFrameCount());
             if (!tex) {
                 std::vector<uint8_t> rgba(fr::kPictureSide * fr::kPictureSide * 4);
                 for (size_t i = 0; i < fr::kPictureSide * fr::kPictureSide; ++i) {
@@ -322,13 +323,13 @@ private:
         ImGui::PopFont();
     }
 
-    const fr::Picture* PictureOf(const fr::Id& id) const {
+    std::shared_ptr<const fr::Picture> PictureOf(const fr::Id& id) const {
         fr::WantPicture(id);
         const auto it = view_.pictures.find(id);
-        return it == view_.pictures.end() ? nullptr : it->second.get();
+        return it == view_.pictures.end() ? nullptr : it->second;
     }
 
-    void CardHead(const std::string& nick, const std::string& under, const fr::Picture* picture = nullptr) {
+    void CardHead(const std::string& nick, const std::string& under, const std::shared_ptr<const fr::Picture>& picture = nullptr) {
         Avatar(picture, nick, 72.0f);
         ImGui::SameLine();
         ImGui::BeginGroup();
@@ -350,7 +351,7 @@ private:
     }
 
     void DrawOwnCard() {
-        CardHead(view_.self.nick, "You", view_.own_picture.get());
+        CardHead(view_.self.nick, "You", view_.own_picture);
 #ifdef _WIN32
         if (ImGui::Button("Choose picture...")) ChoosePicture();
         if (view_.own_picture) {
