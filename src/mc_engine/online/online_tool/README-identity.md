@@ -4,7 +4,7 @@ The player's online identity from the command line, for the launcher: see the ga
 
 There is no account and no password. A profile has a **key** (made when the game first starts with it); the first player to use a gamertag on a server's nick server **owns** it there; the **recovery code** the nick server hands out once, or a **backup file**, is how a nick follows a player to another PC.
 
-The commands are built from the game's own identity code, not a copy of it: the key file, its seal, the ticket cache and the backup file are `identity/identity_core.cpp` (the game's `identity_store.cpp` is a thin layer around it), the relay and nick server exchange is `identity/identity_net.cpp` (the game's `identity_client.cpp` calls the same code), and the gamertag rules are `identity/identity_rename.cpp` (the game's F8 window calls them too). A key written here is the game's key and the other way round.
+The commands are built from the game's own identity code, not a copy of it: the key file, its seal, the ticket cache and the backup file are `identity/identity_core.cpp` (the game's `identity_store.cpp` is a thin layer around it), the relay and nick server exchange is `identity/identity_net.cpp` (the game's `identity_client.cpp` calls the same code), and the gamertag rules are `identity/identity_rename.cpp` (the game's My profile tab calls them too). A key written here is the game's key and the other way round.
 
 ## Rules the tool keeps
 
@@ -52,7 +52,7 @@ Local and instant; safe while the game runs. The gamertag is whatever `--gamerta
 
 ### check
 
-Asks the relay for its challenge (does it check nicks, which nick server does it use) and answers what the game's F8 window shows as "Nick verified", "Nick taken", ...
+Asks the relay for its challenge (does it check nicks, which nick server does it use) and answers what the game's My profile tab shows as "Nick verified", "Nick taken", ...
 
 * No flag: **never asks the nick server and writes nothing.** With a good ticket for this nick already in hand the nick is proven to the relay (`verified`); with none the state is `needs_claim`.
 * `--claim`: asks the nick server for a ticket when there is no good one. **This registers the nick if it is free** (a new nick counts against the server's daily registration limit for this address) and stores the ticket and the recovery code. It is the explicit "claim my nick" button; ask the player first.
@@ -62,13 +62,13 @@ Asks the relay for its challenge (does it check nicks, which nick server does it
 
 ### backup and restore
 
-`backup` writes the key and the Rate My Ride token into a file sealed with the password (Argon2id, 64 MiB, 3 passes, then XChaCha20-Poly1305: the `.lrid` format of the game's F8 window, which opens it and the other way round). The recovery code is **never** in a backup. The file is opened again and compared before it is trusted (`verified`). It does not overwrite a file unless `--overwrite`, and refuses a place inside the identity folder. It only reads, so it works while the game runs. The password (8 bytes at least) is the first line of stdin. A backup is the player's to keep, off this PC.
+`backup` writes the key and the Rate My Ride token into a file sealed with the password (Argon2id, 64 MiB, 3 passes, then XChaCha20-Poly1305: the `.lrid` format of the game's My profile tab, which opens it and the other way round). The recovery code is **never** in a backup. The file is opened again and compared before it is trusted (`verified`). It does not overwrite a file unless `--overwrite`, and refuses a place inside the identity folder. It only reads, so it works while the game runs. The password (8 bytes at least) is the first line of stdin. A backup is the player's to keep, off this PC.
 
 `restore` puts a backup's key and token in the profile's key file, and the game must be started again to use it (`restart_needed`). If the profile already has a *different* key, nothing happens until `--replace` is given (the error `would_replace_key` carries `current_fingerprint` and `backup_fingerprint` for the confirmation dialog); the old key file is then kept as `previous_kept_as`, the tickets of the old key are forgotten (they name it) and a waiting recovery code is dropped (it belonged to the old key). Restoring the key that is already there changes nothing but the token, and keeps its recovery code and tickets. A backup that has no token does not remove the token the profile has. If the new key file cannot be written the old one is put back.
 
 ### recovery
 
-`recovery show` prints the waiting code (the one secret the tool prints; call it only when the player asked to see it). `recovery check --code-stdin` tells whether a typed code has the right shape (`valid_format`: 20 letters and digits, the way the nick server reads it; case, dashes and spaces do not matter; O and I are read as 0 and 1) and whether it matches the waiting one (`matches_pending`, `null` when none waits): "did I write it down right?". `recovery confirm` is the "I wrote it down" button: it forgets the waiting code, which this PC cannot show again; give `--code-stdin` to make the player type it back first (`code_mismatch` leaves everything as it was). `recovery remind` sets when the game's identity window may open by itself again for the code: `--days N`, or `--never` (only from F8).
+`recovery show` prints the waiting code (the one secret the tool prints; call it only when the player asked to see it). `recovery check --code-stdin` tells whether a typed code has the right shape (`valid_format`: 20 letters and digits, the way the nick server reads it; case, dashes and spaces do not matter; O and I are read as 0 and 1) and whether it matches the waiting one (`matches_pending`, `null` when none waits): "did I write it down right?". `recovery confirm` is the "I wrote it down" button: it forgets the waiting code, which this PC cannot show again; give `--code-stdin` to make the player type it back first (`code_mismatch` leaves everything as it was). `recovery remind` sets when the game's identity window may open by itself again for the code: `--days N`, or `--never` (only from My profile).
 
 ### recover and cancel
 
@@ -76,7 +76,7 @@ Asks the relay for its challenge (does it check nicks, which nick server does it
 
 ### rename
 
-"Use another gamertag", with the game's own rules (`identity_rename.cpp`: letters, digits and spaces, up to 15, not a reserved name, not the current one, no save of that name already, the current save folder there). It writes the two things the game's F8 window writes: the save marker (`<saves>\.profile`) and `user_name` in `larecomp.toml` (`--config`); the SDK renames the save folder at the next start and the key stays with the profile id (a key still filed by the gamertag is renamed with it: `key_moved`). The new nick needs its own claim: with `--claim --server H` the tool registers it on that relay's nick server **first** and changes nothing if the nick server says no (`nick_taken`, `rate_limited`, `relay_does_not_check_nicks`, ...); without `--claim` the new nick is claimed when the game first goes online with it.
+"Use another gamertag", with the game's own rules (`identity_rename.cpp`: letters, digits and spaces, up to 15, not a reserved name, not the current one, no save of that name already, the current save folder there). It writes the two things the game's My profile tab writes: the save marker (`<saves>\.profile`) and `user_name` in `larecomp.toml` (`--config`); the SDK renames the save folder at the next start and the key stays with the profile id (a key still filed by the gamertag is renamed with it: `key_moved`). The new nick needs its own claim: with `--claim --server H` the tool registers it on that relay's nick server **first** and changes nothing if the nick server says no (`nick_taken`, `rate_limited`, `relay_does_not_check_nicks`, ...); without `--claim` the new nick is claimed when the game first goes online with it.
 
 ## The documents
 

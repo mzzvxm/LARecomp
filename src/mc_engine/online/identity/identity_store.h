@@ -51,7 +51,7 @@ void SetPendingRecoveryCode(const std::string& code);
 void AcknowledgeRecoveryCode();
 
 // When the identity window may open by itself again for the pending code:
-// 0 = now, a unix time = from then on, kNeverRemind = only from F8. A new code
+// 0 = now, a unix time = from then on, kNeverRemind = only from My profile. A new code
 // resets it to 0.
 constexpr int64_t kNeverRemind = -1;
 int64_t RecoveryCodeRemindAfter();

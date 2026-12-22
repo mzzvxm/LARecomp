@@ -453,7 +453,7 @@ set(LARECOMP_SOURCES
     # online_tables.json: the stats views + session property names the game holds in memory, for the launcher.
     src/mc_engine/online/online_tables.cpp
     src/mc_engine/online/online_tables_core.cpp
-    # Server browser (F6): relay list, rooms, joining a picked room.
+    # Server browser: relay list, rooms, joining a picked room.
     src/mc_engine/online/server_browser/browser_client.cpp
     src/mc_engine/online/server_browser/browser_query.cpp
     src/mc_engine/online/server_browser/browser_join.cpp
@@ -469,7 +469,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/identity/identity_client.cpp
     src/mc_engine/online/identity/identity_ui.cpp
     thirdparty/monocypher/monocypher.c
-    # Mod browser (F5) and the mod check/download the server browser uses too.
+    # Mod browser and the mod check/download the server browser uses too.
     src/mc_engine/modloader/modsbrowser/mod_download.cpp
     src/mc_engine/modloader/modsbrowser/mod_browser_ui.cpp
 

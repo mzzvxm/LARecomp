@@ -1,6 +1,6 @@
 # larecomp_online_tool
 
-A small command-line program the launcher runs to ask LARecomp's online servers what the game's own menus ask: the server list, and each relay's name, players, rooms, mods and icon (the server browser, F6); and the Rate My Ride + leaderboards server's rides, photos, stats boards and weekly tournament (the game's Rate My Ride, LEADERBOARDS and ONLINE TOURNAMENT screens). It prints one JSON document on stdout per call and nothing else there.
+A small command-line program the launcher runs to ask LARecomp's online servers what the game's own menus ask: the server list, and each relay's name, players, rooms, mods and icon (the Servers tab in LARecomp Online); and the Rate My Ride + leaderboards server's rides, photos, stats boards and weekly tournament (the game's Rate My Ride, LEADERBOARDS and ONLINE TOURNAMENT screens). It prints one JSON document on stdout per call and nothing else there.
 
 It is built from the game's own code, not a copy of it: the wire messages (`../protocol/browser_protocol.h`), the relay queries (`../relay_info.cpp`) and the browser's asking and text cleaning (`../server_browser/browser_query.cpp`, which the game's browser client calls too). So the game and the launcher read an answer the same way, and a change to the protocol changes both. It needs no ReXGlue, no game running and no settings file, and it is built with the game (`cmake --build <build dir> --target larecomp_online_tool`, next to `larecomp_relay_server` and `larecomp_master_server`).
 
