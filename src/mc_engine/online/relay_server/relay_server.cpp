@@ -215,6 +215,8 @@ std::atomic<int64_t> g_test_now_offset_ms{0};
 #endif
 #ifdef LARECOMP_RELAY_TESTING
 std::atomic<int> g_test_stateless_cap{20000};
+std::atomic<uint64_t> g_test_evictions{0};
+std::atomic<int64_t> g_test_evict_min_age_ms{5000};
 #endif
 
 // How a LAN search on port 1001 reaches peers. all = every peer (the old
@@ -280,6 +282,8 @@ constexpr int kMaxPendingPerIp = 256;
 constexpr int64_t kPendingTtlMs = 5000;
 constexpr int64_t kPendingPingMs = 250;  // at most one ping per pending address this often
 constexpr size_t kMaxPeers = 4096;
+// A peer younger than this is not dropped to make room at the per-address cap.
+constexpr int64_t kEvictMinAgeMs = 5000;
 // A known session id from a new address only moves the peer there if its old
 // address stays silent through this many ms of pings (a real NAT rebind); a
 // game that still answers at the old address keeps it.
@@ -348,6 +352,13 @@ int64_t KickCooldownMs() {
   return g_test_kick_cooldown_ms.load(std::memory_order_relaxed);
 #else
   return kKickCooldownMs;
+#endif
+}
+int64_t EvictMinAgeMs() {
+#ifdef LARECOMP_RELAY_TESTING
+  return g_test_evict_min_age_ms.load(std::memory_order_relaxed);
+#else
+  return kEvictMinAgeMs;
 #endif
 }
 int64_t ShadowLogMs() {
@@ -3485,12 +3496,36 @@ int main(int argc, char** argv) {
       }
       auto ipc = peers_by_ip.find(src.sin_addr.s_addr);
       if (ipc != peers_by_ip.end() && ipc->second >= max_per_ip) {
-        if (now - last_ip_cap_log >= 2000) {
-          last_ip_cap_log = now;
-          LogInfo("REFUSED gt=\"%s\" from %s: address peer cap reached (%d)\n",
-                  Safe(s.gamertag).c_str(), AddrStr(src).c_str(), max_per_ip);
+        // Make room for the newcomer by dropping the longest-connected peer of
+        // this address that never relayed a packet. A player (relayed
+        // packets, an advertised host, or a room with others) is never dropped,
+        // and neither is a peer that connected a moment ago.
+        uint64_t victim = 0;
+        int64_t victim_since = 0;
+        for (const auto& kv : peers) {
+          const Peer& q = kv.second;
+          if (q.addr.sin_addr.s_addr != src.sin_addr.s_addr) continue;
+          if (q.rx_pkts != 0 || q.info.is_host || now - q.connect_ms < EvictMinAgeMs()) continue;
+          if (moves.count(kv.first)) continue;
+          auto rm = room_members.find(q.room);
+          if (rm != room_members.end() && rm->second.size() > 1) continue;
+          if (victim == 0 || q.connect_ms < victim_since) {
+            victim = kv.first;
+            victim_since = q.connect_ms;
+          }
         }
-        return nullptr;
+        if (victim == 0) {
+          if (now - last_ip_cap_log >= 2000) {
+            last_ip_cap_log = now;
+            LogInfo("REFUSED gt=\"%s\" from %s: address peer cap reached (%d)\n",
+                    Safe(s.gamertag).c_str(), AddrStr(src).c_str(), max_per_ip);
+          }
+          return nullptr;
+        }
+#ifdef LARECOMP_RELAY_TESTING
+        g_test_evictions.fetch_add(1, std::memory_order_relaxed);
+#endif
+        remove_peer(victim, "address peer cap reached: idle peer dropped for a newcomer");
       }
     }
 
