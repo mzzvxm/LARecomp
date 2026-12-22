@@ -521,7 +521,9 @@ struct MenuRow {
     const char* label;
 };
 
+// The shop still draws disabled rows. Put the only motorcycle choice first.
 constexpr MenuRow kMenuRows[] = {
+    {kGrpExtras,  "RxCarbonExtras",  "GRILL & INTERCOOLER"},
     {kGrpHood,    "RxCarbonHood",    "HOOD"},
     {kGrpTrunk,   "RxCarbonTrunk",   "TRUNK"},
     {kGrpDoors,   "RxCarbonDoors",   "DOORS"},
@@ -529,7 +531,6 @@ constexpr MenuRow kMenuRows[] = {
     {kGrpBumpers, "RxCarbonBumpers", "BUMPERS"},
     {kGrpBody,    "RxCarbonBody",    "FENDERS & SKIRTS"},
     {kGrpSpoiler, "RxCarbonSpoiler", "SPOILER"},
-    {kGrpExtras,  "RxCarbonExtras",  "GRILL & INTERCOOLER"},
 };
 constexpr uint32_t kMenuRowCount = sizeof(kMenuRows) / sizeof(kMenuRows[0]);
 
@@ -556,9 +557,16 @@ uint32_t FindState(uint32_t name) {
     return fn ? larecomp::guest::Call<uint32_t>(fn, name) : 0;
 }
 
+// The shop greys out disabled rows and skips them when moving the cursor.
+void SetRowEnabled(uint8_t* base, uint32_t state, bool enabled) {
+    constexpr uint32_t kDisabled = 0x10;
+    const uint32_t flags = ReadGuestBE32(base, state + 16);
+    WriteGuestBE32(base, state + 16, enabled ? flags & ~kDisabled : flags | kDisabled);
+}
+
 // Each row's current child is what it shows. Set before the rows are entered,
 // the way MatchPaintTypeAndFade does it for PaintType.
-void ShowMaskOnRows(uint8_t* base, uint8_t mask) {
+void ShowMaskOnRows(uint8_t* base, uint8_t mask, uint8_t available) {
     static uint32_t names[kMenuRowCount] = {};
     auto* memory = larecomp::guest::AddressSpace();
     for (uint32_t i = 0; i < kMenuRowCount; ++i) {
@@ -567,8 +575,10 @@ void ShowMaskOnRows(uint8_t* base, uint8_t mask) {
             names[i] = memory->SystemHeapAlloc(uint32_t(size), 0x10);
             if (names[i]) std::memcpy(base + names[i], kMenuRows[i].state, size);
         }
-        if (const uint32_t state = names[i] ? FindState(names[i]) : 0)
+        if (const uint32_t state = names[i] ? FindState(names[i]) : 0) {
+            SetRowEnabled(base, state, available & kMenuRows[i].bit);
             WriteGuestBE32(base, state + kStateCurrentChild, (mask & kMenuRows[i].bit) ? 1 : 0);
+        }
     }
 }
 
@@ -645,17 +655,18 @@ bool CarbonMenuCommand(uint8_t* base, uint32_t id, uint32_t config) {
 
     uint8_t mask = base[config + kCustomCarbonMask];
     const bool bike = IsMotorcycle(base, config);
+    const uint8_t available = bike ? kGrpExtras : 0xFF;
     if (id == kRefreshId) {
         for (const MenuRow& row : kMenuRows) {
-            const char* label = bike ? (row.bit == kGrpExtras ? "TAIL, TANK & COWL" : "UNAVAILABLE") : row.label;
+            const char* label = bike && row.bit == kGrpExtras ? "TAIL, TANK & COWL" : row.label;
             PauseMenuSetGameString((std::string(row.state) + "Label").c_str(), label);
         }
-        ShowMaskOnRows(base, bike ? mask & kGrpExtras : mask);
+        ShowMaskOnRows(base, mask & available, available);
         return true;
     }
     const uint8_t bit = kMenuRows[(id - kFirstId) / 2].bit;
-    if (bike && bit != kGrpExtras) {
-        ShowMaskOnRows(base, mask & kGrpExtras);
+    if (!(available & bit)) {
+        ShowMaskOnRows(base, mask & available, available);
         return true;
     }
     const uint8_t next = ((id - kFirstId) & 1) ? uint8_t(mask | bit) : uint8_t(mask & ~bit);
