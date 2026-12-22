@@ -3181,6 +3181,7 @@ int main(int argc, char** argv) {
   std::unordered_set<uint64_t> seen_flows;             // FLOW-DIAG: unique (src,dst,port) logged once
   int64_t last_sweep = NowMs();
   uint64_t rx_packets = 0, relayed = 0, send_fails = 0;
+  uint64_t bytes_in = 0, bytes_out = 0;  // relayed payload bytes, whole run
   uint64_t drops_unknown_src = 0, drops_unknown_dst = 0;
   int64_t last_unknown_log = 0;
   // Datagrams read from the socket and waiting to be handled. The loop reads
@@ -4624,6 +4625,7 @@ int main(int argc, char** argv) {
             sender.last_seen_ms = now;
             ++sender.rx_pkts;
             sender.rx_bytes += inner_len;
+            bytes_in += inner_len;
             // FLOW-DIAG: log each unique (src vip, dst, port) once to reveal the
             // communication graph (is it a full mesh or a star through the host?).
             {
@@ -4839,6 +4841,7 @@ int main(int argc, char** argv) {
                 send_to(out, out_len, pr.addr);
                 ++pr.tx_pkts;
                 pr.tx_bytes += inner_len;
+                bytes_out += inner_len;
                 if (!global)
                   flow_edges[(static_cast<uint64_t>(sender.virtual_ip) << 32) | pr.virtual_ip] = now;
               }
@@ -4851,6 +4854,7 @@ int main(int argc, char** argv) {
               send_to(out, out_len, dst.addr);
               ++dst.tx_pkts;
               dst.tx_bytes += inner_len;
+              bytes_out += inner_len;
               if (search_routing == SearchRouting::kShadow) {
                 const bool sender_host = host_peers.count(sender.virtual_ip) != 0;
                 if (!sender_host && !answered && sender.room != dst.room &&
