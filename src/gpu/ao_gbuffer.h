@@ -443,8 +443,12 @@ constexpr Images ImagesFor(bool used, uint32_t ao_width, uint32_t ao_height, uin
 
 // Which of the images a consumer reads. The occlusion's passes read the traced one; the contact shadows the full size one when they have it (else the traced one); the apply pass, which
 // runs at the picture's size, the full size one, or the traced one where that is the picture's size, and none where it is half size and the contact shadows are not at the picture's
-// size: it then takes the normal from the depth as before (a half size image sampled for a full size pixel would take the other side of a depth edge).
+// size: the apply can then read the original plane directly (a half size image sampled for a full size pixel would take the other side of a depth edge).
 enum class Which : uint8_t { kNone, kAo, kFull };
+constexpr bool WantNormals(bool requested, bool contact) { return requested || contact; }
+constexpr bool DirectApply(bool contact, bool plane_ready, Which image) {
+  return contact && plane_ready && image == Which::kNone;
+}
 constexpr Which ContactReads(bool split_contact) { return split_contact ? Which::kFull : Which::kAo; }
 constexpr Which ApplyReads(bool split_contact, bool traced_at_half) { return split_contact ? Which::kFull : (traced_at_half ? Which::kNone : Which::kAo); }
 
