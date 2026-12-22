@@ -33,6 +33,33 @@ int main() {
     gamer[92] = 0;
     if (refresh()) return 5;
     gamer[92] = 0x80;
-    if (RefreshGamerAddress(gamer.data(), presence.data(), 4)) return 6;
+    gamer[75] = 1;
+    if (refresh()) return 6;
+    gamer[75] = presence[75] = 4;
+    if (RefreshGamerAddress(gamer.data(), presence.data(), 4)) return 7;
+
+    using Address = std::array<uint8_t, kAddressBytes>;
+    const Address relay{10, 0, 0, 2, 10, 0, 0, 2, 0x03, 0xe8};
+    const Address offline{127, 0, 0, 1, 127, 0, 0, 1, 0x03, 0xe8};
+    auto keep = [](const Address& session, const Address& player) {
+        return KeepSessionAddress(session.data(), player.data());
+    };
+    if (!keep(relay, offline)) return 8;
+    Address player = relay;
+    player[3] = player[7] = 3;
+    if (!keep(relay, player)) return 9;
+    player = relay;
+    player[9]++;
+    if (!keep(relay, player)) return 10;
+    player = relay;
+    player[10]++;
+    if (!keep(relay, player)) return 11;
+    if (keep(relay, relay)) return 12;
+    if (keep(offline, offline)) return 13;
+    player = offline;
+    player[8] = 0x2a;
+    player[9] = 0xf8;  // 11000
+    if (keep(offline, player)) return 14;
+    if (keep(offline, relay)) return 15;
     return 0;
 }
