@@ -58,12 +58,15 @@
 #include <rex/kernel/title_runtime.h>
 #include <rex/xam/content_manager.h>
 #include <rex/xam/user_profile.h>
+#include <rex/platform/file.h>
 #include <rex/path_settings.h>
+#include <rex/string/text.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <ctime>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -78,6 +81,8 @@
 #include "hooks_internal.h"
 #include "larecomp_log.h"
 #include "owned_cars.h"
+#include "save_keep.h"
+#include "native_gfx/guest/guest_resources.h"
 
 namespace {
 
@@ -98,6 +103,10 @@ constexpr uint32_t kPlatesOffset = 137972;              // u8[30] in the plate o
 constexpr uint32_t kStaticPartsRecords = 77;            // parts table left in the profile
 constexpr uint32_t kImageLow = 0x82000000;
 constexpr uint32_t kImageHigh = 0x83000000;
+constexpr uint32_t kRosterTable = 0x828CD0A8;           // +4 u16 count; 104-byte records
+constexpr uint32_t kRosterRecordBytes = 104;
+constexpr uint32_t kCarModelName = 8109;                // char[32] in a CarConfig
+constexpr uint32_t kCarModelNameBytes = 32;
 
 static_assert(kCars + kGameCap * kCarSize == kProfile + 246640,
               "car 30 would be the parts table");
@@ -122,6 +131,7 @@ std::atomic<uint32_t> g_car_delta{0};     // g_cars - kCars, mod 2^32; 0 = not m
 std::atomic<uint32_t> g_damage_delta{0};  // g_damage - kDamage
 std::atomic<uint32_t> g_plates_owner{0};  // the object the plate sites saw last
 std::atomic<uint32_t> g_plates_owners{0}; // how many different ones so far
+bool g_keep_checked = false;              // save copy checked for this load
 
 // A slot and its damage as the constructor (sub_8238CBC8: sub_8238F550 per slot,
 // six 0.0f per damage slot) leaves them, taken at the first reset, which the
@@ -176,6 +186,212 @@ int32_t ReadS32(const uint8_t* b, uint32_t a) { return static_cast<int32_t>(Read
 uint32_t OwnedCount(const uint8_t* b) {
     const int32_t n = ReadS32(b, kCount);
     return n > 0 ? std::min<uint32_t>(uint32_t(n), owned_cars::Cap()) : 0;
+}
+
+bool SameModelName(const char* a, const char* b) {
+    for (uint32_t i = 0; i < kCarModelNameBytes; ++i) {
+        uint8_t ca = static_cast<uint8_t>(a[i]);
+        uint8_t cb = static_cast<uint8_t>(b[i]);
+        if (ca >= 'A' && ca <= 'Z') ca = uint8_t(ca + 32);
+        if (cb >= 'A' && cb <= 'Z') cb = uint8_t(cb + 32);
+        if (ca != cb) return false;
+        if (!ca) return true;
+    }
+    return true;
+}
+
+bool GuestModelName(const uint8_t* b, uint32_t ptr, char out[33]) {
+    if (!b || ptr < 0x10000) return false;
+    for (const uint32_t span : {32u, 16u, 8u}) {
+        if (!mcla::native_gfx::IsGuestRangeReadable(ptr, span)) continue;
+        for (uint32_t i = 0; i < span && i < 32; ++i) {
+            const uint8_t c = b[ptr + i];
+            if (!c) {
+                out[i] = 0;
+                return i > 0;
+            }
+            if (c <= 0x20 || c >= 0x7F) return false;
+            out[i] = static_cast<char>(c);
+        }
+        if (span == 32) {
+            out[32] = 0;
+            return true;
+        }
+        return false;
+    }
+    return false;
+}
+
+void WarnRosterOnce(const char* why) {
+    static bool warned = false;
+    if (warned) return;
+    warned = true;
+    LARECOMP_APP_WARN("[owned-cars] {}; no car was counted as missing and no save copy was made",
+                      why);
+}
+
+// Cars whose model name the current roster does not know: the game's reconcile
+// removes every one of them after a load.
+uint32_t MissingModelCars(const uint8_t* b) {
+    if (!b) return 0;
+    const uint32_t moved = g_cars.load();
+    uint32_t count = OwnedCount(b);
+    if (!moved) count = std::min<uint32_t>(count, kGameCap);
+    if (!count) return 0;
+    const uint32_t cars = moved ? moved : kCars;
+    if (!mcla::native_gfx::IsGuestRangeReadable(kRosterTable, 8)) {
+        WarnRosterOnce("the vehicle roster cannot be read");
+        return 0;
+    }
+    const uint32_t table = ReadGuestU32(b, kRosterTable);
+    const uint32_t roster = (uint32_t(b[kRosterTable + 4]) << 8) | uint32_t(b[kRosterTable + 5]);
+    if (!roster) {
+        WarnRosterOnce("the vehicle roster is empty");
+        return 0;
+    }
+    if (roster > 4096) {
+        WarnRosterOnce("the vehicle roster is only partly filled");
+        return 0;
+    }
+    std::vector<std::string> names;
+    names.reserve(roster);
+    for (uint32_t i = 0; i < roster; ++i) {
+        const uint64_t rec = uint64_t(table) + uint64_t(i) * kRosterRecordBytes;
+        if (!table || rec + kRosterRecordBytes > (1ull << 32) ||
+            !mcla::native_gfx::IsGuestRangeReadable(static_cast<uint32_t>(rec),
+                                                    kRosterRecordBytes)) {
+            WarnRosterOnce("the vehicle roster is only partly filled");
+            return 0;
+        }
+        const uint32_t name_ptr = ReadGuestU32(b, static_cast<uint32_t>(rec));
+        char name[33];
+        if (!GuestModelName(b, name_ptr, name)) {
+            WarnRosterOnce("the vehicle roster is only partly filled");
+            return 0;
+        }
+        names.emplace_back(name);
+    }
+    if (!mcla::native_gfx::IsGuestRangeReadable(cars, uint64_t(count) * kCarSize)) {
+        WarnRosterOnce("the owned car slots cannot be read");
+        return 0;
+    }
+    uint32_t missing = 0;
+    for (uint32_t slot = 0; slot < count; ++slot) {
+        const uint32_t car = cars + slot * kCarSize;
+        if (!mcla::native_gfx::IsGuestRangeReadable(car + kCarModelName, kCarModelNameBytes)) {
+            WarnRosterOnce("the owned car slots cannot be read");
+            return 0;
+        }
+        const char* model = reinterpret_cast<const char*>(b + car + kCarModelName);
+        bool found = false;
+        for (const std::string& name : names)
+            if (SameModelName(model, name.c_str())) {
+                found = true;
+                break;
+            }
+        if (!found) ++missing;
+    }
+    return missing;
+}
+
+std::string PathText(const fs::path& path) { return rex::string::PathToUTF8(path); }
+
+fs::path SidecarPath();
+
+fs::path ProfileDirPath() {
+    auto* rt = REX_RUNTIME();
+    if (!rt) return {};
+    const fs::path root = rex::GetPathSettings().user_root.Get();
+    const std::string dir = rt->GetContentManager().ProfileDirName(rt->GetUserProfile().GetXUID());
+    if (root.empty() || dir.empty()) return {};
+    const fs::path profile = rex::platform::ResolveEntryCase(root, dir);
+    return rex::platform::ResolveEntryCase(profile, "545407F8");
+}
+
+fs::path SaveFilePath(const fs::path& profile_dir) {
+    fs::path path = rex::platform::ResolveEntryCase(profile_dir, "00000001");
+    path = rex::platform::ResolveEntryCase(path, "mc4.sav");
+    return rex::platform::ResolveEntryCase(path, "mc4.sav");
+}
+
+std::string LocalDate() {
+    const std::time_t now = std::time(nullptr);
+    std::tm tm{};
+#if defined(_WIN32)
+    localtime_s(&tm, &now);
+#else
+    localtime_r(&now, &tm);
+#endif
+    char text[16];
+    std::snprintf(text, sizeof(text), "%04d-%02d-%02d", tm.tm_year + 1900, tm.tm_mon + 1,
+                  tm.tm_mday);
+    return text;
+}
+
+void KeepSaveBeforeDroppedCars(uint8_t* b) {
+    if (g_keep_checked) return;
+    g_keep_checked = true;
+    uint32_t missing = 0;
+    try {
+        missing = MissingModelCars(b);
+        if (!missing) return;
+        const fs::path profile_dir = ProfileDirPath();
+        if (profile_dir.empty()) {
+            LARECOMP_APP_WARN("[owned-cars] {} car(s) left out because their model is not in the "
+                              "game; no profile folder, so no save copy was kept", missing);
+            return;
+        }
+        const fs::path save_file = SaveFilePath(profile_dir);
+        std::vector<fs::path> side_dirs;
+        const fs::path old_side = SidecarPath();
+        if (!old_side.empty()) {
+            const fs::path old_dir = old_side.parent_path();
+            if (!old_dir.empty()) side_dirs.push_back(old_dir);
+            if (old_dir != profile_dir) side_dirs.push_back(profile_dir);
+        } else {
+            side_dirs.push_back(profile_dir);
+        }
+        const larecomp::save_keep::Result kept =
+            larecomp::save_keep::KeepSaveBeforeDrop(profile_dir, save_file, side_dirs, LocalDate());
+        switch (kept.outcome) {
+            case larecomp::save_keep::Outcome::kCopied:
+                LARECOMP_APP_WARN("[owned-cars] {} car(s) left out because their model is not in "
+                                  "the game; kept a copy of the save from before this session's "
+                                  "first save at {}",
+                                  missing, PathText(kept.folder));
+                break;
+            case larecomp::save_keep::Outcome::kSameState:
+                LARECOMP_APP_WARN("[owned-cars] {} car(s) left out because their model is not in "
+                                  "the game; the same save is already kept at {}",
+                                  missing, PathText(kept.folder));
+                break;
+            case larecomp::save_keep::Outcome::kLimit:
+                LARECOMP_APP_WARN("[owned-cars] {} car(s) left out because their model is not in "
+                                  "the game; {} saved copies already kept, so no new copy was made "
+                                  "({})",
+                                  missing, kept.copies, PathText(kept.folder));
+                break;
+            case larecomp::save_keep::Outcome::kFailed:
+                LARECOMP_APP_WARN("[owned-cars] {} car(s) left out because their model is not in "
+                                  "the game; could not keep a copy of the save at {}: {}",
+                                  missing, PathText(kept.folder), kept.error);
+                break;
+        }
+    } catch (const std::exception& e) {
+        try {
+            LARECOMP_APP_WARN("[owned-cars] {} car(s) left out because their model is not in the "
+                              "game; could not keep a copy of the save: {}",
+                              missing, e.what());
+        } catch (...) {
+        }
+    } catch (...) {
+        try {
+            LARECOMP_APP_WARN("[owned-cars] {} car(s) left out because their model is not in the "
+                              "game; could not keep a copy of the save",
+                              missing);
+        } catch (...) {
+        }
+    }
 }
 
 // The blank car comes from the first unused slot, which only the constructor's
@@ -737,6 +953,7 @@ std::string LoadSidecar(uint8_t* b, uint32_t in_save, int32_t cur) {
         // The current slot comes back only if the save still has the one written.
         if (cur == g.h.saved_cur && g.h.real_cur >= 0 && uint32_t(g.h.real_cur) < count)
             WriteGuestU32(b, kCurrent, uint32_t(g.h.real_cur));
+        KeepSaveBeforeDroppedCars(b);
         PinLoaded(file, g, m.cars, m.damage, pin_differs);
         if (!differ) RemoveSetAside(gens, g);
         // Matched by a file with no car past the 30th: the save may have been
@@ -921,37 +1138,40 @@ void AfterSerialize(uint8_t* base, uint32_t buffer, uint32_t room) {
 }
 
 void BeforeLoad(uint8_t* base) {
+    g_keep_checked = false;
     if (g_cars.load()) CheckMirror(base, "load");
 }
 
 // After mc4.sav's copy of the profile is in place: its 30 slots back into the
 // block, then the cars the file beside it kept.
 void AfterLoad(uint8_t* base, uint32_t parts_room) {
-    if (Cap() <= kGameCap || !EnsureBlock(base, "load", parts_room)) return;
+    if (base && Cap() > kGameCap && EnsureBlock(base, "load", parts_room)) {
+        int32_t count = ReadS32(base, kCount);
+        if (count < 0) count = 0;
+        if (count > int32_t(kGameCap)) {
+            // A count the save's 30 slots cannot back: slots 30.. were read from the
+            // parts table. Only the 30 real ones are kept.
+            LARECOMP_APP_WARN("[owned-cars] this save counts {} cars in its 30 slots: kept 30",
+                              count);
+            count = int32_t(kGameCap);
+            WriteGuestU32(base, kCount, uint32_t(count));
+        }
+        const uint32_t in_save = uint32_t(count);
+        const int32_t cur = ReadS32(base, kCurrent);
 
-    int32_t count = ReadS32(base, kCount);
-    if (count < 0) count = 0;
-    if (count > int32_t(kGameCap)) {
-        // A count the save's 30 slots cannot back: slots 30.. were read from the
-        // parts table. Only the 30 real ones are kept.
-        LARECOMP_APP_WARN("[owned-cars] this save counts {} cars in its 30 slots: kept 30", count);
-        count = int32_t(kGameCap);
-        WriteGuestU32(base, kCount, uint32_t(count));
+        std::memcpy(base + g_cars.load(), base + kCars, size_t(kGameCap) * kCarSize);
+        std::memcpy(base + g_damage.load(), base + kDamage, size_t(kGameCap) * kDamageSize);
+        FillSpare(base, kGameCap);
+
+        const std::string from = LoadSidecar(base, in_save, cur);
+        PoisonMirror(base);
+        NoteMirror(base);
+        TestFill(base);
+        LARECOMP_APP_INFO("[owned-cars] loaded {} cars: {} from mc4.sav, the rest from {} "
+                          "(current {}, {} past the limit kept aside)",
+                          OwnedCount(base), in_save, from, ReadS32(base, kCurrent), OverCount());
     }
-    const uint32_t in_save = uint32_t(count);
-    const int32_t cur = ReadS32(base, kCurrent);
-
-    std::memcpy(base + g_cars.load(), base + kCars, size_t(kGameCap) * kCarSize);
-    std::memcpy(base + g_damage.load(), base + kDamage, size_t(kGameCap) * kDamageSize);
-    FillSpare(base, kGameCap);
-
-    const std::string from = LoadSidecar(base, in_save, cur);
-    PoisonMirror(base);
-    NoteMirror(base);
-    TestFill(base);
-    LARECOMP_APP_INFO("[owned-cars] loaded {} cars: {} from mc4.sav, the rest from {} (current {}, "
-                      "{} past the limit kept aside)", OwnedCount(base), in_save, from,
-                      ReadS32(base, kCurrent), OverCount());
+    KeepSaveBeforeDroppedCars(base);
 }
 
 }  // namespace owned_cars
