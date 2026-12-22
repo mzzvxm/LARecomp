@@ -135,6 +135,9 @@ void TickVinylReadbackWindow();
 bool AmendVinylMenu(std::string& text);
 bool AmendPhotoDialog(std::string& text);  // photo_still.cpp: EXPORT PHOTO's message box
 bool AmendPaintMenu(std::string& text);    // taillight_color.cpp: the paint shop's TAILLIGHTS row
+bool AmendCarbonMenu(std::string& text);   // carbon_parts.cpp: the paint shop's CARBON FIBER submenu
+// carbon_parts.cpp: a garage.SetMiscColor id of that submenu; false for any other id.
+bool CarbonMenuCommand(uint8_t* base, uint32_t id, uint32_t config);
 
 // vinyl_shapes.cpp
 void DumpVinylShapes();
