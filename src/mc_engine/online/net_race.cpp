@@ -38,7 +38,11 @@
 //   - Net_LockRacerList (@0x82293904): a racer past the 16th takes the path of
 //     a racer that is not in the race (RacerIndex -1, not listed);
 //   - Net_NumRacers (@0x82291D7C): never more than 16.
-// With net_max_players = 16 every hook here is a no-op.
+// The hooks do not look at net_max_players: a player whose setting is 16 can
+// join a room that a host opened for more, and the overflow is on that player's
+// machine. In a session of 16 or fewer no hook changes anything (at most 15
+// other gamers take part, the racer list never reaches 16 entries when a racer
+// is appended, Net_NumRacers never exceeds 16).
 
 #include "max_players.h"
 
@@ -154,7 +158,7 @@ int LocalRank(const uint8_t* b, uint32_t table, uint32_t local) {
 // r3 = sub_8227E038(), the last of the game's own conditions. 0 takes the
 // refusal path (0x82282C14) before the local ParticipantStatus is set.
 void NetRace_82282904(PPCRegister& r3) {
-    if (!net_limits::MaxPlayersChanged() || (r3.u32 & 0xFF) == 0) return;
+    if ((r3.u32 & 0xFF) == 0) return;
     const uint8_t* b = Base();
     const uint32_t local = LocalGamer(b);
     const uint32_t table = local ? Rd32(b, local + kGamerTableOff) : 0;
@@ -170,7 +174,6 @@ void NetRace_82282904(PPCRegister& r3) {
 // 0x82291AB0 (before lbz r11,15764(r29)) in sub_82291A80 (Net_RaceRequested):
 // r3 = the local gamer, r10 = its session gamer table.
 void NetRace_82291AB0(PPCRegister& r3, PPCRegister& r10) {
-    if (!net_limits::MaxPlayersChanged()) return;
     g_launch_local = r3.u32;
     g_launch_table = r10.u32;
 }
@@ -179,7 +182,7 @@ void NetRace_82291AB0(PPCRegister& r3, PPCRegister& r10) {
 // "may the local player race". 0 takes the game's path that sets the local
 // ParticipantStatus to 0 and leaves the player out of this race.
 void NetRace_82291B1C(PPCRegister& r3) {
-    if (!net_limits::MaxPlayersChanged() || (r3.u32 & 0xFF) == 0) return;
+    if ((r3.u32 & 0xFF) == 0) return;
     const uint8_t* b = Base();
     const uint32_t local = g_launch_local;
     const uint32_t table = g_launch_table;
@@ -199,7 +202,6 @@ void NetRace_82291B1C(PPCRegister& r3) {
 // list full, true jumps to 0x82293930, the path of a racer that is not in the
 // race (RacerIndex -1, not listed).
 bool NetRace_82293904(PPCRegister& r28) {
-    if (!net_limits::MaxPlayersChanged()) return false;
     const int count = int32_t(Rd32(Base(), r28.u32 + 64));
     if (count < kRaceSlots) return false;
     if (!g_list_logged.exchange(true, std::memory_order_relaxed))
@@ -210,7 +212,7 @@ bool NetRace_82293904(PPCRegister& r28) {
 // 0x82291D7C (before mr r3,r28) in sub_82291CC0 (Net_NumRacers): r28 = gamers
 // taking part.
 void NetRace_82291D7C(PPCRegister& r28) {
-    if (!net_limits::MaxPlayersChanged() || r28.s32 <= kRaceSlots) return;
+    if (r28.s32 <= kRaceSlots) return;
     if (!g_count_logged.exchange(true, std::memory_order_relaxed))
         LARECOMP_APP_WARN("[net-race] {} gamers take part; the race counts {}", r28.s32,
                           kRaceSlots);
