@@ -997,6 +997,15 @@ std::mutex g_mtx;
 std::string g_json = "{\"list\":[]}";  // latest state snapshot (built by main loop)
 std::vector<AdminCmd> g_cmds;          // pending admin actions (drained by main loop)
 std::string g_token;                   // admin token; every request must carry ?key=
+// The state snapshot is only built while somebody is asking for it. The HTTP
+// thread stamps g_state_demand_ms on every /api/state request; the main loop
+// builds a snapshot only if that stamp is under kSnapshotDemandMs old, and
+// stamps g_json_built_ms (and wakes the waiters) when it publishes one.
+constexpr int64_t kSnapshotDemandMs = 5000;
+constexpr int64_t kSnapshotFreshMs = 1500;
+std::atomic<int64_t> g_state_demand_ms{INT64_MIN / 2};
+std::atomic<int64_t> g_json_built_ms{INT64_MIN / 2};
+std::condition_variable g_json_cv;  // used with g_mtx
 
 // ---------------------------------------------------------------------------
 // Server identity, shown in the players' online pop-up (larecomp
@@ -2593,10 +2602,19 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
     } else if (QueryParam(query, "key") != g_token) {
       reply("403 Forbidden", "text/plain", "bad or missing ?key=");
     } else if (path == "/api/state") {
+      // Ask for a snapshot; when the last one is old (nobody was watching),
+      // wait for the main loop to publish one built after this request.
+      const int64_t asked = NowMs();
+      g_state_demand_ms.store(asked, std::memory_order_relaxed);
       std::string j;
       {
-        std::lock_guard<std::mutex> lk(g_mtx);
+        std::unique_lock<std::mutex> lk(g_mtx);
+        const bool fresh =
+            g_json_cv.wait_for(lk, std::chrono::milliseconds(1500), [&] {
+              return asked - g_json_built_ms.load(std::memory_order_relaxed) <= kSnapshotFreshMs;
+            });
         j = g_json;
+        if (!fresh && !j.empty() && j[0] == '{') j.insert(1, "\"stale\":true,");
       }
       reply("200 OK", "application/json", j);
     } else if (path == "/api/kick" || path == "/api/ban" || path == "/api/unban") {
@@ -5070,94 +5088,106 @@ int main(int argc, char** argv) {
         if (hs[0]) ++hosts_n;
         if (std::strcmp(hs, "active") == 0) ++hosts_active;
       }
-      std::string j = "{\"uptime_ms\":" + std::to_string(now - start_ms);
-      j += ",\"peers\":" + std::to_string(peers.size());
-      j += ",\"hosts\":" + std::to_string(hosts_n);
-      j += ",\"hosts_active\":" + std::to_string(hosts_active);
-      j += ",\"rx\":" + std::to_string(rx_packets);
-      j += ",\"relayed\":" + std::to_string(relayed);
-      j += ",\"sendfail\":" + std::to_string(send_fails);
-      j += ",\"drop_src\":" + std::to_string(drops_unknown_src);
-      j += ",\"drop_dst\":" + std::to_string(drops_unknown_dst);
-      j += ",\"next_vip\":\"" + VipStr(next_vip) + "\"";
-      j += ",\"pending\":" + std::to_string(pending.size());
-      j += ",\"drop_rate\":" + std::to_string(drops_rate);
-      {
-        std::lock_guard<std::mutex> lk(g_ident_mtx);
-        j += ",\"name\":\"" + JsonEscape(g_server_name.c_str()) + "\"";
-        j += ",\"icon_bytes\":" + std::to_string(g_icon.size());
-      }
-      j += ",\"banned\":[";
-      {
-        bool f = true;
-        for (auto ip : banned_ips) {
-          char b[64];
-          IpToStr(ip, b, sizeof(b));
-          j += f ? "\"" : ",\"";
-          j += b;
-          j += "\"";
-          f = false;
+      // Observed links expire here, so they stay bounded when nobody asks.
+      for (auto it = flow_edges.begin(); it != flow_edges.end();)
+        it = (now - it->second > 5000) ? flow_edges.erase(it) : std::next(it);
+      // The document is only built while the panel is being watched.
+      if (now - g_state_demand_ms.load(std::memory_order_relaxed) <= kSnapshotDemandMs) {
+        std::string j = "{\"uptime_ms\":" + std::to_string(now - start_ms);
+        j += ",\"peers\":" + std::to_string(peers.size());
+        j += ",\"hosts\":" + std::to_string(hosts_n);
+        j += ",\"hosts_active\":" + std::to_string(hosts_active);
+        j += ",\"rx\":" + std::to_string(rx_packets);
+        j += ",\"relayed\":" + std::to_string(relayed);
+        j += ",\"sendfail\":" + std::to_string(send_fails);
+        j += ",\"drop_src\":" + std::to_string(drops_unknown_src);
+        j += ",\"drop_dst\":" + std::to_string(drops_unknown_dst);
+        j += ",\"next_vip\":\"" + VipStr(next_vip) + "\"";
+        j += ",\"pending\":" + std::to_string(pending.size());
+        j += ",\"drop_rate\":" + std::to_string(drops_rate);
+        j += ",\"bytes_in\":" + std::to_string(bytes_in);
+        j += ",\"bytes_out\":" + std::to_string(bytes_out);
+        j += ",\"draining\":";
+        j += g_drain_active.load() ? "true" : "false";
+        {
+          std::lock_guard<std::mutex> lk(g_ident_mtx);
+          j += ",\"name\":\"" + JsonEscape(g_server_name.c_str()) + "\"";
+          j += ",\"icon_bytes\":" + std::to_string(g_icon.size());
         }
-      }
-      j += "],\"list\":[";
-      bool first = true;
-      for (const auto& kv : peers) {
-        const Peer& pr = kv.second;
-        if (!first) j += ",";
-        first = false;
-        char ip[64];
-        IpToStr(pr.addr.sin_addr.s_addr, ip, sizeof(ip));
-        char xb[24], sb[24];
-        std::snprintf(xb, sizeof(xb), "%016llX", static_cast<unsigned long long>(pr.info.xuid));
-        std::snprintf(sb, sizeof(sb), "%016llX", static_cast<unsigned long long>(pr.sid));
-        j += "{\"vip\":\"" + VipStr(pr.virtual_ip) + "\"";
-        j += ",\"sid\":\"" + std::string(sb) + "\"";
-        j += ",\"ip\":\"" + std::string(ip) + "\"";
-        j += ",\"port\":" + std::to_string(ntohs(pr.addr.sin_port));
-        j += ",\"gamertag\":\"" + JsonEscape(Safe(pr.info.gamertag).c_str()) + "\"";
-        j += ",\"name\":\"" + JsonEscape(Safe(pr.info.name).c_str()) + "\"";
-        j += ",\"xuid\":\"" + std::string(xb) + "\"";
-        j += ",\"is_host\":" + std::string(pr.info.is_host ? "true" : "false");
-        j += ",\"host_state\":\"" + std::string(host_state(pr, now, sizes)) + "\"";
-        j += ",\"lan_reply_age_ms\":" +
-             std::to_string(pr.lan_reply_ms ? now - pr.lan_reply_ms : -1);
-        j += ",\"room\":\"" + VipStr(pr.room) + "\"";
-        j += ",\"gamemode\":" + std::to_string(pr.info.gamemode);
-        j += ",\"map\":" + std::to_string(pr.info.map);
-        j += ",\"max\":" + std::to_string(pr.info.max_players);
-        j += ",\"rtt\":" + std::to_string(pr.rtt_ms);
-        j += ",\"conn_ms\":" + std::to_string(now - pr.connect_ms);
-        j += ",\"rx_pkts\":" + std::to_string(pr.rx_pkts);
-        j += ",\"tx_pkts\":" + std::to_string(pr.tx_pkts);
-        j += ",\"peak_pps\":" + std::to_string(pr.peak_pkts[kClassAll]);
-        j += ",\"peak_disc_pps\":" + std::to_string(pr.peak_pkts[kClassDiscovery]);
-        j += ",\"peak_cold_pps\":" + std::to_string(pr.peak_pkts[kClassUnanswered]);
-        j += "}";
-      }
-      j += "],\"edges\":[";
-      {
-        bool ef = true;
-        for (auto it = flow_edges.begin(); it != flow_edges.end();) {
-          if (now - it->second > 5000) {  // stale: peer stopped sending on that link
-            it = flow_edges.erase(it);
-            continue;
+        j += ",\"banned\":[";
+        {
+          bool f = true;
+          for (auto ip : banned_ips) {
+            char b[64];
+            IpToStr(ip, b, sizeof(b));
+            j += f ? "\"" : ",\"";
+            j += b;
+            j += "\"";
+            f = false;
           }
-          uint32_t s = static_cast<uint32_t>(it->first >> 32);
-          uint32_t d = static_cast<uint32_t>(it->first & 0xFFFFFFFF);
-          j += ef ? "{" : ",{";
-          j += "\"f\":\"" + VipStr(s) + "\",\"t\":\"" + VipStr(d) + "\"}";
-          ef = false;
-          ++it;
         }
+        j += "],\"list\":[";
+        bool first = true;
+        for (const auto& kv : peers) {
+          const Peer& pr = kv.second;
+          if (!first) j += ",";
+          first = false;
+          char ip[64];
+          IpToStr(pr.addr.sin_addr.s_addr, ip, sizeof(ip));
+          char xb[24], sb[24];
+          std::snprintf(xb, sizeof(xb), "%016llX", static_cast<unsigned long long>(pr.info.xuid));
+          std::snprintf(sb, sizeof(sb), "%016llX", static_cast<unsigned long long>(pr.sid));
+          j += "{\"vip\":\"" + VipStr(pr.virtual_ip) + "\"";
+          j += ",\"sid\":\"" + std::string(sb) + "\"";
+          j += ",\"ip\":\"" + std::string(ip) + "\"";
+          j += ",\"port\":" + std::to_string(ntohs(pr.addr.sin_port));
+          j += ",\"gamertag\":\"" + JsonEscape(Safe(pr.info.gamertag).c_str()) + "\"";
+          j += ",\"name\":\"" + JsonEscape(Safe(pr.info.name).c_str()) + "\"";
+          j += ",\"xuid\":\"" + std::string(xb) + "\"";
+          j += ",\"is_host\":" + std::string(pr.info.is_host ? "true" : "false");
+          j += ",\"host_state\":\"" + std::string(host_state(pr, now, sizes)) + "\"";
+          j += ",\"lan_reply_age_ms\":" +
+               std::to_string(pr.lan_reply_ms ? now - pr.lan_reply_ms : -1);
+          j += ",\"room\":\"" + VipStr(pr.room) + "\"";
+          j += ",\"gamemode\":" + std::to_string(pr.info.gamemode);
+          j += ",\"map\":" + std::to_string(pr.info.map);
+          j += ",\"max\":" + std::to_string(pr.info.max_players);
+          j += ",\"rtt\":" + std::to_string(pr.rtt_ms);
+          j += ",\"conn_ms\":" + std::to_string(now - pr.connect_ms);
+          j += ",\"rx_pkts\":" + std::to_string(pr.rx_pkts);
+          j += ",\"tx_pkts\":" + std::to_string(pr.tx_pkts);
+          j += ",\"rx_bytes\":" + std::to_string(pr.rx_bytes);
+          j += ",\"tx_bytes\":" + std::to_string(pr.tx_bytes);
+          j += ",\"peak_pps\":" + std::to_string(pr.peak_pkts[kClassAll]);
+          j += ",\"peak_disc_pps\":" + std::to_string(pr.peak_pkts[kClassDiscovery]);
+          j += ",\"peak_cold_pps\":" + std::to_string(pr.peak_pkts[kClassUnanswered]);
+          j += "}";
+        }
+        j += "],\"edges\":[";
+        {
+          bool ef = true;
+          for (auto it = flow_edges.begin(); it != flow_edges.end();) {
+            if (now - it->second > 5000) {  // stale: peer stopped sending on that link
+              it = flow_edges.erase(it);
+              continue;
+            }
+            uint32_t s = static_cast<uint32_t>(it->first >> 32);
+            uint32_t d = static_cast<uint32_t>(it->first & 0xFFFFFFFF);
+            j += ef ? "{" : ",{";
+            j += "\"f\":\"" + VipStr(s) + "\",\"t\":\"" + VipStr(d) + "\"}";
+            ef = false;
+            ++it;
+          }
+        }
+        j += "]}";
+        std::lock_guard<std::mutex> lk(g_mtx);
+        g_json.swap(j);
+        g_json_built_ms.store(now, std::memory_order_relaxed);
+        g_json_cv.notify_all();
       }
-      j += "]}";
       g_status_peers.store(static_cast<int>(peers.size()));
       g_status_hosts.store(hosts_n);
       g_status_active_rooms.store(hosts_active);
-      {
-        std::lock_guard<std::mutex> lk(g_mtx);
-        g_json.swap(j);
-      }
 
       // Log peer / host count changes (computed with the same rules as the dashboard).
       int current_peers = static_cast<int>(peers.size());
