@@ -43,10 +43,12 @@ struct TraceBounds {
 
 inline constexpr size_t kNoTraceMatch = size_t(-1);
 
-// The trace only exposes bounds of the meshes it submitted. Require the
-// complete lower body to fit in one of those bounds. A second possible
-// caster makes the match ambiguous.
+// The lower body is fitted to collision dimensions. Its square corners can
+// project just past the rounded mesh as the camera turns (12 mm on the
+// GT-R, 14 mm on a race opponent). Allow 2 cm only for matching. The cast
+// keeps its original size and still requires one complete, unique trace.
 inline size_t MatchTraceBounds(const TraceBounds& body, std::span<const TraceBounds> traces) {
+  constexpr float kFitAllowance = 0.02f;
   if (!body.valid) return kNoTraceMatch;
   size_t match = kNoTraceMatch;
   for (size_t i = 0; i < traces.size(); ++i) {
@@ -54,7 +56,8 @@ inline size_t MatchTraceBounds(const TraceBounds& body, std::span<const TraceBou
     if (!trace.valid) continue;
     const bool contains = [&] {
       for (size_t axis = 0; axis < 3; ++axis) {
-        if (!(trace.low[axis] <= body.low[axis] && body.high[axis] <= trace.high[axis])) return false;
+        if (!(trace.low[axis] - kFitAllowance <= body.low[axis] &&
+              body.high[axis] <= trace.high[axis] + kFitAllowance)) return false;
       }
       return true;
     }();

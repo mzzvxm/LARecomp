@@ -54,6 +54,23 @@ int main() {
   Check(body::MatchTraceBounds(partly_traced, traces) == body::kNoTraceMatch,
         "partial overlap does not assign another car's traced shadow");
 
+  // Sweep past the GT-R. The projected lower body crosses the mesh's
+  // lateral edge even though the same complete car stays in the trace.
+  const body::TraceBounds gtr{{0, 0, 0}, {2.209f, 0.933f, 4.468f}, true};
+  for (float clearance : {0.00961f, -0.00239f, -0.01146f, 0.00011f}) {
+    const body::TraceBounds mesh{{-clearance, -0.14f, -0.12f}, {2.25f, 1.1f, 4.6f}, true};
+    const body::TraceBounds pair[] = {caster, mesh};
+    Check(body::MatchTraceBounds(gtr, pair) == 1, "camera yaw keeps the GT-R body matched");
+  }
+  const body::TraceBounds clipped[] = {{{0.03f, 0, 0}, gtr.high, true}};
+  Check(body::MatchTraceBounds(gtr, clipped) == body::kNoTraceMatch,
+        "a larger mismatch keeps the original decal");
+  const body::TraceBounds close[] = {{{0.014f, 0, 0}, gtr.high, true}, gtr};
+  Check(body::MatchTraceBounds(gtr, close) == body::kNoTraceMatch,
+        "two plausible meshes cannot claim the same body");
+  const body::TraceBounds opposite[] = {{gtr.low, {2.195f, 0.933f, 4.468f}, true}};
+  Check(body::MatchTraceBounds(gtr, opposite) == 0, "the opposite edge has the same allowance");
+
   const float3 half = {0.9f, 0.3f, 2.0f};
   const float3 sun = {0.5f, 0.8660254f, 0.0f};
   const float move = sun.x / sun.y;
