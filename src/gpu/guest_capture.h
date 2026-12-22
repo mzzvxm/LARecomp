@@ -122,10 +122,10 @@ class GuestCapture {
                       uint32_t clear_color, float clear_z, uint32_t clear_stencil,
                       uint32_t params);
 
-  // Writes the present and waits for the render thread to run it. `target_qpc`:
+  // Writes the present and waits for the render thread to run it. `target`:
   // when the frame is due on screen (gpu.h SetNextPresentTarget), 0 = when ready.
   // `tag` (capture mode): gpu.h SetNextPresentTag's, carried in the record.
-  void Present(const uint8_t* base, uint32_t device, uint32_t front_buffer, int64_t target_qpc,
+  void Present(const uint8_t* base, uint32_t device, uint32_t front_buffer, PresentTarget target,
                uint64_t tag = 0, uint64_t update_seq = 0,
                const traffic_shadow::FrameSelection& next_traffic = {});
   bool InitialTrafficFrame(const traffic_shadow::FrameSelection& selection);

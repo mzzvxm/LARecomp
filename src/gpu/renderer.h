@@ -504,6 +504,7 @@ class Renderer final : public RenderThread::Executor {
   // executing the next frame's records meanwhile; the next present, a rebuild or
   // the shutdown present it first.
   int64_t present_target_ = 0;
+  bool present_skipped_refresh_ = false;
   uint64_t present_update_seq_ = 0;
   bool present_xell_paced_ = false;
   bool frame_generation_waits_for_xell_ = false;

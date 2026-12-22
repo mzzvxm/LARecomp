@@ -91,6 +91,7 @@ enum PresentFlags : uint32_t {
   kPresentSwapControlUnreadable = 1u << 1,
   kPresentGammaRampUnreadable = 1u << 2,
   kPresentXeLLPaced = 1u << 3,
+  kPresentSkippedRefresh = 1u << 4,
 };
 
 // The guest capture's own measurements for the frame this present ends, so the
