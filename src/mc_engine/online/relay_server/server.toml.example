@@ -85,8 +85,8 @@ limit_discovery_pps = 50
 limit_unanswered_pps = 1000
 # Every relayed packet of all the players behind one IP address, together.
 # A full 31-player room sending 20 states a second to each other player is
-# 18600 packets a second.
-limit_ip_pps = 60000
+# 18600 packets a second. Four such rooms share 74400 packets a second.
+limit_ip_pps = 80000
 # Broadcast copies the relay sends a second, for all players together.
 limit_fanout_pps = 100000
 

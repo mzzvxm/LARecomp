@@ -1046,7 +1046,7 @@ std::condition_variable g_json_cv;  // used with g_mtx
 //                                      1001, which go to every host)
 //   limit_unanswered_pps = 1000        of those, packets to a player who has not
 //                                      answered the sender
-//   limit_ip_pps = 60000               relayed packets all the players behind one
+//   limit_ip_pps = 80000               relayed packets all the players behind one
 //                                      address may send a second, together
 //   limit_fanout_pps = 100000          broadcast copies the relay sends a second,
 //                                      for all players together
@@ -1127,7 +1127,7 @@ struct Identity {
   int limit_peer_pps = 5000;       // every relayed packet
   int limit_discovery_pps = 50;    // broadcasts on the discovery port (fan out to hosts)
   int limit_unanswered_pps = 1000;  // unicasts to a peer that has not answered the sender
-  int limit_ip_pps = 60000;        // every relayed packet of all the peers behind one address
+  int limit_ip_pps = 80000;        // every relayed packet of all the peers behind one address
   int limit_fanout_pps = 100000;   // broadcast copies the relay sends, all peers together
   int max_peers_per_ip = 128;      // live peers one address may hold
   SearchRouting search_routing = SearchRouting::kAll;  // all, shadow or hosts
