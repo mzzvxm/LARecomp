@@ -10,6 +10,7 @@
 #include "friends_list.h"
 #include "picture_cache.h"
 #include "picture.h"
+#include "invite_join.h"
 
 using namespace larecomp::friends;
 
@@ -89,6 +90,28 @@ bool IsFriend(const Player& p, const Player& other) {
 }  // namespace
 
 int main() {
+    {
+        InviteJoin join;
+        join.Accept(0x01020304);
+        std::array<uint8_t, 76> request{};
+        std::memcpy(request.data() + 8, "\1\2\3\5", 4);
+        std::memcpy(request.data() + 18, "ABCDEF", 6);
+        join.Prepare(request.data());
+        CHECK(!request[68]);
+        request[11] = 4;
+        join.Prepare(request.data());
+        auto confirmation = request;
+        CHECK(!std::memcmp(confirmation.data() + 68, "ABCDEF", 6));
+        // Decline, then open an unrelated request for the same host.
+        confirmation = {};
+        std::memset(request.data() + 68, 0, 6);
+        join.Prepare(request.data());
+        CHECK(!request[68]);
+        join.Accept(0x01020304);
+        request[68] = 9;
+        join.Prepare(request.data());
+        CHECK(request[68] == 9);
+    }
     {
         std::vector<uint8_t> rgba(192 * 192 * 4, 255);
         for (size_t i = 3; i < rgba.size(); i += 4) rgba[i] = 0;
