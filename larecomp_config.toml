@@ -27995,7 +27995,14 @@ jump_address_on_true = 0x8248C324
 [[midasm_hook]]
 address = 0x8274B584
 name = "Hook_SessionCreateObject"
-registers = ["r11"]
+registers = ["r11", "r31"]
+after_instruction = false
+
+# The game's XNetQosListen wrapper sub_8244A5E0, for its release calls (room_leader.h).
+[[midasm_hook]]
+address = 0x8244A5E0
+name = "Hook_QosListen"
+registers = ["r7"]
 after_instruction = false
 
 # System Link host creation, sub_824E2E30. Before copying the player XNADDR

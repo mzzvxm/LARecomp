@@ -627,6 +627,8 @@ target_link_libraries(larecomp_cocoa_window_test PRIVATE rex::sdk)
 add_executable(larecomp_backend_choice_test EXCLUDE_FROM_ALL src/gpu/backend_choice_test.cpp)
 # Wire format and delivery rules of the lobby chat (no game, no SDK, no network).
 add_executable(larecomp_session_address_test EXCLUDE_FROM_ALL src/mc_engine/online/session_address_test.cpp)
+add_executable(larecomp_room_leader_test EXCLUDE_FROM_ALL src/mc_engine/online/room_leader_test.cpp)
+target_compile_features(larecomp_room_leader_test PRIVATE cxx_std_20)
 add_executable(larecomp_chat_protocol_test EXCLUDE_FROM_ALL src/mc_engine/online/chat/chat_protocol_test.cpp)
 target_compile_features(larecomp_chat_protocol_test PRIVATE cxx_std_20)
 add_executable(larecomp_hud_track_test EXCLUDE_FROM_ALL
