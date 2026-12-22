@@ -36,6 +36,7 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include <rex/platform/process.h>
 #include <rex/ui/dialog.h>
 #include <rex/xam/achievement_manager.h>
+#include <rex/xam/title_channel.h>
 
 #include "settings/cli_rules.h"
 #include "settings/input_defaults.h"
@@ -100,6 +101,7 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include "mc_engine/online/relay_info.h"
 #include "mc_engine/online/chat/chat.h"
 #include "mc_engine/online/friends/friends.h"
+#include "mc_engine/online/online_version.h"
 #include "mc_engine/online/server_browser/browser_ui.h"
 #include "mc_engine/online/server_browser/join_server_core.h"
 #include "mc_engine/menus/pause_menu.h"
@@ -923,6 +925,8 @@ void LarecompApp::StartOverlays() {
   if (auto added = ui.AddOverlays(overlays); !added) {
     LARECOMP_APP_ERROR("[ui] the overlays were not added, so no F-key menu works: {}", added.error().GetDescription());
   }
+  // Every session this game registers carries its online version; the relay reads one without it as version 1.
+  rex::xam::SetOnlineVersion(larecomp::online_version::kGame);
   larecomp::StartChat(ui);              // the chat box of an online session (draws nothing outside one)
   larecomp::friends::Start();           // the friend list; idle while offline
   mcla::ui::StartControllerToasts(ui);  // the connect / disconnect panels (always on the screen's list, drawing nothing between pads)
