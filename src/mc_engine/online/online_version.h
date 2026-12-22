@@ -3,8 +3,12 @@
 // (game preflight, browser, pop-up, --join_server, online_tool, launcher).
 // Pure: no SDK, ImGui or platform includes.
 //
-// Baseline 1 is today's number; a build without the property (or value 0)
-// counts as baseline. Raise kGame only with an online-relevant change.
+// Baseline 1 is the number of the first builds; a build without the property
+// (or value 0) counts as baseline. Raise kGame only with an online-relevant change.
+// 2: rooms of more than 16 players. The guards that keep a machine alive in such a
+// room (empty gamer pool, racer list past 16, Net_NumRacers) are active in every
+// build from here on; a build with number 1 crashes in a room of 17 or more, so a
+// relay that sets online_version_min = 2 keeps those builds out.
 #include <cstddef>
 #include <cstdint>
 
@@ -13,7 +17,7 @@
 namespace larecomp::online_version {
 
 inline constexpr uint32_t kBaseline = 1;
-inline constexpr uint32_t kGame = 1;
+inline constexpr uint32_t kGame = 2;
 
 // A server's accepted range. known=false means an old relay did not answer:
 // treat it as compatible (unknown), not as a mismatch.
