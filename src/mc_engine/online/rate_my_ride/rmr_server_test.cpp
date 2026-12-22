@@ -1081,6 +1081,34 @@ int main() {
               rate_abuse.limiter.DropCount(ab::BucketClass::kWrite) == 0,
           "a rate-limited leaderboard write uses its own class and returns a protocol error");
     {
+      // The GET status line takes the control bucket, per address: past the burst it is a 429.
+      ab::LimiterOptions get_opts = DefaultRmrAbuseOptions();
+      get_opts.policies[static_cast<size_t>(ab::BucketClass::kControl)] = {1.0, 3.0, false};
+      AbuseRuntime get_abuse(get_opts, "/fake/bans.txt", fclock, fclock, ban_reader);
+      auto get_status = [&](const char* path, const char* peer) {
+        rmr::net::HttpRequest q;
+        q.method = "GET";
+        q.path = path;
+        q.peer = peer;
+        rmr::net::HttpResponse res;
+        HandleRmrHttp(q, res, rate_store, rate_boards, false, 4321, "", get_abuse, {});
+        return res.status;
+      };
+      int rmr_ok = 0, rmr_limited = 0;
+      for (int i = 0; i < 6; ++i) {
+        const int status = get_status(rmr::kHttpPath, "192.0.2.31:5555");
+        if (status == 200) ++rmr_ok;
+        else if (status == 429) ++rmr_limited;
+      }
+      Check(rmr_ok == 3 && rmr_limited == 3,
+            "GET on the RMR path is limited to the control burst per address");
+      Check(get_status(lb::kHttpPath, "192.0.2.31:5555") == 429,
+            "GET on the leaderboard path shares that address bucket");
+      Check(get_status(rmr::kHttpPath, "192.0.2.32:5555") == 200,
+            "another address still reads the status line");
+      Check(get_abuse.counters.Get("rate_refused_get") == 4, "refused GETs are counted");
+    }
+    {
       ab::LimiterOptions sep_opts = DefaultRmrAbuseOptions();
       sep_opts.policies[static_cast<size_t>(ab::BucketClass::kWrite)] = {1.0, 1.0, false};
       AbuseRuntime sep_abuse(sep_opts, "/fake/bans.txt", fclock, fclock, ban_reader);
