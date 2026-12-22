@@ -443,6 +443,24 @@ void ImportKeepsOldKey(const fs::path& tmp) {
 }
 
 #ifdef _WIN32
+// A good key file that another program holds open exclusively (a scan, a backup tool, a second game on the same profile) at the moment
+// the game starts: the key is not a missing file, so no new key is made and saved over it, and nothing is moved aside.
+void KeyHeldOpen(const fs::path&) {
+    SetProfile("Tester", kXuid);
+    const fs::path key = IdentityDir() / (Hex16(kXuid) + ".key");
+    WriteKeyFile(key, {{"seed", SeedHex(1)}, {"rmr", "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"}});
+    const std::string before = Slurp(key);
+    HANDLE hold = CreateFileW(key.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(hold != INVALID_HANDLE_VALUE, "the key file is held open, no sharing");
+    idn::ApplyProfileIdentity();
+    if (hold != INVALID_HANDLE_VALUE) CloseHandle(hold);
+    Check(idn::Loaded(), "the session runs on an identity");
+    idn::SetPendingRecoveryCode("ABCDE-FGHJK-MNPQR-STVWX");  // a change that would be saved
+    CheckEq(Slurp(key), before, "the key file is the same bytes: nothing was written over it");
+    Check(!fs::exists(key.string() + ".unreadable"), "and it was not moved aside");
+    Check(!fs::exists(IdentityDir() / (Hex16(kXuid) + ".key.tmp")), "no temp file is left");
+}
+
 // A file that cannot be read and cannot be moved (held open without the right to delete): the file is left alone, the session runs on
 // an identity it does not save, and a later import keeps the file's bytes before it writes the new key.
 void UnreadableAndLocked(const fs::path& tmp) {
@@ -595,7 +613,7 @@ void Client(const fs::path& tmp) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::printf("usage: identity_adapter_test fresh|existing|unreadable|legacy|legacyxuid|ops|client|setaside2|importkeeps|locked\n");
+        std::printf("usage: identity_adapter_test fresh|existing|unreadable|legacy|legacyxuid|ops|client|setaside2|importkeeps|locked|busy\n");
         return 2;
     }
     const std::string scenario = argv[1];
@@ -612,6 +630,7 @@ int main(int argc, char** argv) {
     else if (scenario == "importkeeps") ImportKeepsOldKey(scratch.path());
 #ifdef _WIN32
     else if (scenario == "locked") UnreadableAndLocked(scratch.path());
+    else if (scenario == "busy") KeyHeldOpen(scratch.path());
 #endif
     else {
         std::printf("unknown scenario\n");
