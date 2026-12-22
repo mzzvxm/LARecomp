@@ -439,6 +439,7 @@ struct RoomSizes {
 };
 
 struct Peer {
+  bool version_one = false;
   sockaddr_in addr{};       // control socket address (where we send to this peer)
   uint64_t sid = 0;         // the client's session id: this peer's identity
   uint32_t virtual_ip = 0;  // assigned identity (host order)
@@ -1132,7 +1133,7 @@ struct Identity {
   int max_peers_per_ip = 128;      // live peers one address may hold
   SearchRouting search_routing = SearchRouting::kAll;  // all, shadow or hosts
   int drain_max_sec = 4 * 3600;    // drain: exit after this long even with peers left
-  uint32_t online_version_min = 0;           // accepted online version range; 0..UINT32_MAX = all
+  uint32_t online_version_min = 2;
   uint32_t online_version_max = 0xFFFFFFFFu;
 };
 
@@ -1428,9 +1429,9 @@ ConfigStatus LoadConfig(bool log) {
   }
 
   if (error.empty() && tf.found) {
-    // Online version range: keys absent = accept every number. A bad value or
+    // Online version range: absent keys use the defaults. A bad value or
     // min > max is a config error (last good stays on reload, startup refuses).
-    id.online_version_min = 0;
+    id.online_version_min = Identity{}.online_version_min;
     id.online_version_max = 0xFFFFFFFFu;
     auto version_key = [&](const char* key, uint32_t* out) {
       const std::string text = TrimAscii(get(key));
@@ -3164,8 +3165,15 @@ int main(int argc, char** argv) {
   // Relay budgets, copied from the identity config whenever it is (re)loaded.
   int lim_class[kClassCount] = {};
   SearchRouting search_routing = SearchRouting::kAll;
+  bool accepts_version_one = false;
+  size_t version_one_peers = 0;
+  auto small_rooms = [&] { return accepts_version_one || version_one_peers != 0; };
+  auto room_limit = [&](uint8_t maximum) -> uint8_t {
+    return small_rooms() && (!maximum || maximum > 16) ? 16 : maximum;
+  };
   auto read_limits = [&]() {
     std::lock_guard<std::mutex> lk(g_ident_mtx);
+    accepts_version_one = g_ident.online_version_min <= 1;
     lim_class[kClassAll] = g_ident.limit_peer_pps;
     lim_class[kClassDiscovery] = g_ident.limit_discovery_pps;
     lim_class[kClassUnanswered] = g_ident.limit_unanswered_pps;
@@ -3286,6 +3294,7 @@ int main(int argc, char** argv) {
     auto ipc = peers_by_ip.find(p.addr.sin_addr.s_addr);
     if (ipc != peers_by_ip.end() && --ipc->second <= 0) peers_by_ip.erase(ipc);
     moves.erase(sid);  // a move claim for a peer that is gone starts over as a new peer
+    if (p.version_one) --version_one_peers;
     peers.erase(it);
 #ifdef LARECOMP_RELAY_INDEX_CHECKS
     check_indices();
@@ -3473,6 +3482,7 @@ int main(int argc, char** argv) {
       if (!p.virtual_ip) return nullptr;
       LogInfo("new peer %s  vip=%s\n", AddrStr(src).c_str(), VipStr(p.virtual_ip).c_str());
     }
+    p.version_one = SessionOnlineVersion(s) == 1;
     p.room = p.virtual_ip;
     auto inserted = peers.emplace(sid, p);
     if (!inserted.second) return &inserted.first->second;
@@ -3506,6 +3516,7 @@ int main(int argc, char** argv) {
       peers.erase(inserted.first);
       throw;
     }
+    if (p.version_one) ++version_one_peers;
     return &inserted.first->second;
   };
 
@@ -3775,6 +3786,13 @@ int main(int argc, char** argv) {
   // every join, leave and merge) instead of counting all peers per query.
   auto room_sizes = [&]() { return RoomSizes{&room_members}; };
 
+  // A game packet can join two whole rooms. Check before forwarding it,
+  // including the first packet of a join and any temporary broadcast reach.
+  auto can_link = [&](const Peer& a, const Peer& b) {
+    if (!small_rooms() || a.room == b.room) return true;
+    return room_sizes().find(a.room)->second + room_sizes().find(b.room)->second <= 16;
+  };
+
   // Lobby chat. Text is forwarded and dropped: never logged, never stored.
   auto chat_header = [&](void* out, uint8_t type) {
     auto* h = static_cast<MsgHeader*>(out);
@@ -3825,7 +3843,8 @@ int main(int argc, char** argv) {
       if (h != hosts.end()) {
         const SessionInfo& s = h->second->info;
         m.host_vip = h->second->virtual_ip;
-        m.room_full = s.max_players && s.cur_players >= s.max_players;
+        const auto limit = room_limit(s.max_players);
+        m.room_full = limit && s.cur_players >= limit;
         for (uint16_t i = 0; i < s.prop_count && i < kMaxSessionProps; ++i)
           if (!larecomp::online_version::IsReservedProp(s.props[i].id))
             m.props.push_back({s.props[i].id, s.props[i].value});
@@ -4212,7 +4231,7 @@ int main(int argc, char** argv) {
               auto it = sizes.find(h.room);
               const int cur = it == sizes.end() ? 1 : it->second;
               r.cur_players = static_cast<uint8_t>(cur > 255 ? 255 : cur);
-              r.max_players = h.info.max_players;
+              r.max_players = room_limit(h.info.max_players);
               r.flags = order[i].first ? br::kRoomActive : 0;
               std::snprintf(r.gamertag, sizeof(r.gamertag), "%s", Safe(h.info.gamertag).c_str());
               if (h.info.name[0]) std::snprintf(r.name, sizeof(r.name), "%s", Safe(h.info.name).c_str());
@@ -4479,6 +4498,7 @@ int main(int argc, char** argv) {
               // room (the client only knows its own tally).
               SessionInfo si = pr.info;
               StripReservedSessionProps(si);
+              si.max_players = room_limit(si.max_players);
               auto it = sizes.find(pr.room);
               int cur = it == sizes.end() ? 1 : it->second;
               si.cur_players = static_cast<uint8_t>(cur > 255 ? 255 : cur);
@@ -4578,6 +4598,7 @@ int main(int argc, char** argv) {
               auto pit = vit == vip_to_sid.end() ? peers.end() : peers.find(vit->second);
               if (pit != peers.end()) {
                 dstp = &pit->second;
+                if (!discovery && !can_link(sender, *dstp)) break;
                 auto ds = dir_seen.find((static_cast<uint64_t>(dstp->virtual_ip) << 32) |
                                         sender.virtual_ip);
                 answered = ds != dir_seen.end() && now - ds->second <= LinkTtlMs();
@@ -4685,7 +4706,7 @@ int main(int argc, char** argv) {
                     auto pit = peers.find(vs->second);
                     if (pit == peers.end()) return;
                     Peer* pr = &pit->second;
-                    if (pr == &sender || pr->room == room) return;
+                    if (pr == &sender || pr->room == room || !can_link(sender, *pr)) return;
                     if (pr->bcast_mark == broadcast_mark) return;
 #ifdef LARECOMP_RELAY_TESTING
                     g_test_bcast_peer_visits.fetch_add(1, std::memory_order_relaxed);

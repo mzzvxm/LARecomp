@@ -783,6 +783,7 @@ void Engine::FillSession(int peer_idx, SessionInfo* s, bool include_vip) const {
   std::memset(s, 0, sizeof(*s));
   const Peer& p = peers_[peer_idx];
   s->session_id = p.sid;
+  s->props[s->prop_count++] = {kOnlineVersionPropId, 2};
   s->virtual_ip = include_vip ? p.vip.load(std::memory_order_relaxed) : 0;
   s->gamemode = 1;
   s->map = 1;
