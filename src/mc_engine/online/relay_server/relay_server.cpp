@@ -197,7 +197,7 @@ void (*g_test_mods_hook)() = nullptr;
 void (*g_test_http_hook)() = nullptr;
 void (*g_test_peer_hook)() = nullptr;
 std::atomic<uint64_t> g_test_bcast_peer_visits{0};
-std::atomic<uint64_t> g_test_budget_drops[3] = {};
+std::atomic<uint64_t> g_test_budget_drops[5] = {};
 std::atomic<uint64_t> g_test_index_errors{0};
 std::atomic<uint64_t> g_test_last_removed_sid{0};
 std::atomic<uint64_t> g_test_removed_count{0};
@@ -296,7 +296,17 @@ constexpr size_t kMaxSeenFlows = 2048;
 constexpr int64_t kBudgetLogMs = 5000;
 
 // Relayed-traffic classes, each with its own budget and peak counter.
-enum TrafficClass { kClassAll = 0, kClassDiscovery = 1, kClassUnanswered = 2, kClassCount = 3 };
+// The last two are not per-peer classes: kClassIp is the budget every peer of
+// one IPv4 address shares, kClassFanout the one for all broadcast copies the
+// relay sends. A packet over either is counted against its sender.
+enum TrafficClass {
+  kClassAll = 0,
+  kClassDiscovery = 1,
+  kClassUnanswered = 2,
+  kClassIp = 3,
+  kClassFanout = 4,
+  kClassCount = 5
+};
 
 int64_t RecomputeMs() {
 #ifdef LARECOMP_RELAY_TESTING
@@ -1015,6 +1025,10 @@ std::string g_token;                   // admin token; every request must carry 
 //                                      1001, which go to every host)
 //   limit_unanswered_pps = 1000        of those, packets to a player who has not
 //                                      answered the sender
+//   limit_ip_pps = 60000               relayed packets all the players behind one
+//                                      address may send a second, together
+//   limit_fanout_pps = 100000          broadcast copies the relay sends a second,
+//                                      for all players together
 //   search_routing = "all"             LAN search routing: "all" (every peer),
 //                                      "shadow" (route as all, count what hosts
 //                                      would miss in /status and the log), or
@@ -1092,6 +1106,8 @@ struct Identity {
   int limit_peer_pps = 5000;       // every relayed packet
   int limit_discovery_pps = 50;    // broadcasts on the discovery port (fan out to hosts)
   int limit_unanswered_pps = 1000;  // unicasts to a peer that has not answered the sender
+  int limit_ip_pps = 60000;        // every relayed packet of all the peers behind one address
+  int limit_fanout_pps = 100000;   // broadcast copies the relay sends, all peers together
   int max_peers_per_ip = 128;      // live peers one address may hold
   SearchRouting search_routing = SearchRouting::kAll;  // all, shadow or hosts
   int drain_max_sec = 4 * 3600;    // drain: exit after this long even with peers left
@@ -1478,6 +1494,8 @@ ConfigStatus LoadConfig(bool log) {
     limit_key("limit_peer_pps", id.limit_peer_pps);
     limit_key("limit_discovery_pps", id.limit_discovery_pps);
     limit_key("limit_unanswered_pps", id.limit_unanswered_pps);
+    limit_key("limit_ip_pps", id.limit_ip_pps);
+    limit_key("limit_fanout_pps", id.limit_fanout_pps);
     if (has("search_routing")) {
       const std::string v = TrimAscii(get("search_routing"));
       if (v == "all")
@@ -1650,6 +1668,7 @@ ConfigStatus LoadConfig(bool log) {
       id.limit_peer_pps != g_ident.limit_peer_pps ||
       id.limit_discovery_pps != g_ident.limit_discovery_pps ||
       id.limit_unanswered_pps != g_ident.limit_unanswered_pps ||
+      id.limit_ip_pps != g_ident.limit_ip_pps || id.limit_fanout_pps != g_ident.limit_fanout_pps ||
       id.search_routing != g_ident.search_routing ||
       id.max_peers_per_ip != g_ident.max_peers_per_ip ||
       id.drain_max_sec != g_ident.drain_max_sec ||
@@ -3192,6 +3211,10 @@ int main(int argc, char** argv) {
   // value=last_seen_ms. Discovery (port 1001) is excluded -- only real per-peer
   // game data, so the graph shows star (bug) vs full mesh (ok).
   std::unordered_map<uint64_t, int64_t> flow_edges;
+  // Relayed-packet budget shared by all the peers behind one address (network
+  // order ip), and the budget for every broadcast copy the relay sends.
+  std::unordered_map<uint32_t, Bucket> ip_budget;
+  Bucket fanout_budget;
   int64_t start_ms = NowMs();
   int64_t last_ping = start_ms;
   int64_t last_json = start_ms;
@@ -3217,6 +3240,8 @@ int main(int argc, char** argv) {
     lim_class[kClassAll] = g_ident.limit_peer_pps;
     lim_class[kClassDiscovery] = g_ident.limit_discovery_pps;
     lim_class[kClassUnanswered] = g_ident.limit_unanswered_pps;
+    lim_class[kClassIp] = g_ident.limit_ip_pps;
+    lim_class[kClassFanout] = g_ident.limit_fanout_pps;
     search_routing = g_ident.search_routing;
     g_search_routing_mode.store(static_cast<int>(search_routing), std::memory_order_relaxed);
   };
@@ -4631,6 +4656,9 @@ int main(int argc, char** argv) {
                 if (!cls[c]) continue;
                 if (over < 0 && !sender.budget[c].TakeCopies(lim_class[c], now, 1)) over = c;
               }
+              if (over < 0 && lim_class[kClassIp] > 0 &&
+                  !ip_budget[src.sin_addr.s_addr].TakeCopies(lim_class[kClassIp], now, 1))
+                over = kClassIp;
             } else {
               // Charge the packet before scanning peers: a flooder over budget
               // costs one bucket check, not a walk of the sender's room or the
@@ -4640,6 +4668,9 @@ int main(int argc, char** argv) {
               if (over < 0 && cls[kClassDiscovery] &&
                   !sender.budget[kClassDiscovery].TakeCopies(lim_class[kClassDiscovery], now, 1))
                 over = kClassDiscovery;
+              if (over < 0 && lim_class[kClassIp] > 0 &&
+                  !ip_budget[src.sin_addr.s_addr].TakeCopies(lim_class[kClassIp], now, 1))
+                over = kClassIp;
               if (over < 0) {
                 broadcast_targets.clear();
                 if (++broadcast_mark == 0) ++broadcast_mark;
@@ -4716,6 +4747,14 @@ int main(int argc, char** argv) {
                 if (copies > 1 &&
                     !sender.budget[kClassAll].TakeRemainingCopies(lim_class[kClassAll], now, copies - 1))
                   over = kClassAll;
+                if (over < 0 && copies > 1) {
+                  if (lim_class[kClassIp] > 0 &&
+                      !ip_budget[src.sin_addr.s_addr].TakeRemainingCopies(lim_class[kClassIp], now,
+                                                                         copies - 1))
+                    over = kClassIp;
+                  else if (!fanout_budget.TakeCopies(lim_class[kClassFanout], now, copies))
+                    over = kClassFanout;
+                }
               }
             }
             if (over >= 0) {
@@ -4726,7 +4765,8 @@ int main(int argc, char** argv) {
 #endif
               if (now - sender.last_budget_log_ms >= kBudgetLogMs) {
                 sender.last_budget_log_ms = now;
-                static const char* const kWhich[kClassCount] = {"peer", "discovery", "unanswered"};
+                static const char* const kWhich[kClassCount] = {"peer", "discovery", "unanswered", "address",
+                                                    "relay fan-out"};
                 for (int c = 0; c < kClassCount; ++c) {
                   if (!sender.over_budget[c]) continue;
                   LogInfo("peer %s gt=\"%s\" over its %s budget: %llu packets dropped\n",
@@ -5136,6 +5176,12 @@ int main(int argc, char** argv) {
         }
       }
       friends.Sweep(now);
+      for (auto it = ip_budget.begin(); it != ip_budget.end();) {
+        if (now - it->second.last_ms > 10000)
+          it = ip_budget.erase(it);
+        else
+          ++it;
+      }
       for (auto it = grace_start.begin(); it != grace_start.end();) {
         if (now - it->second > kGraceMemoryMs)
           it = grace_start.erase(it);
