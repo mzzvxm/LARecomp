@@ -23,7 +23,7 @@ You supply the game data. Nothing from the disc is included here. [How to dump y
 | Mac (Apple silicon, macOS 26 or later) | Unzip `LARecomp-Launcher-macOS-arm64.zip` and open **LARecomp Launcher**. If macOS cannot verify the developer, go to **System Settings > Privacy & Security > Open Anyway** and confirm. |
 
 1. Select **Start**. Use **Choose the disc image** for your Xbox 360 Complete Edition `.iso` (USA and Europe), or **Choose a folder** for the extracted files. Pick the folder containing `default.xex`.
-2. Select **Next**, choose an install folder and check the space shown. Allow about 5 GB on Windows or 6 GB on Linux or Mac, plus room for the game files. Select **Next**.
+2. Select **Next**, choose an install folder and check the space shown. Allow about 6 GB, plus room for the game files. Select **Next**.
 3. Choose **Stable**, then **Next** and **Install**. Stay connected while the launcher downloads what it needs and builds the game on your computer. On Mac, install Apple's Command Line Tools if prompted.
 4. Select **Play**. The game finishes any graphics preparation left over from setup. In the game, choose **+ NEW PROFILE**, enter a name and select **PLAY**. If the game finds a Xenia or RPCS3 save, you can import it or start fresh.
 
