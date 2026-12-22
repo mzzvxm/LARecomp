@@ -292,7 +292,8 @@ protected:
         ImGui::PopFont();
 
         const bool typing = ImGui::GetIO().WantTextInput;
-        if (close_clicked || ((b_pressed || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) && !typing))
+        if (hub::CloseKeyPressed() || close_clicked ||
+            ((b_pressed || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) && !typing))
             Close_();
         else
             hub::Apply();
