@@ -1,6 +1,6 @@
 #pragma once
 //
-// The rules for "Use another gamertag" (F8 in the game, `identity rename` in larecomp_online_tool): which names a
+// The rules for "Use another gamertag" (My profile in the game, `identity rename` in larecomp_online_tool): which names a
 // profile may take. One copy, so the two agree. The change itself is two small steps both sides also share through the
 // profile store (profile/larecomp_profile_store.h): the save marker, then `user_name` in larecomp.toml; the SDK renames
 // the save folder at the next start (see identity_ui.cpp).
