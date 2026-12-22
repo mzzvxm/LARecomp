@@ -903,6 +903,10 @@ int main() {
     const uint16_t port = FreePortForBoth();
     Check(port != 0, "found a loopback port for the announce budget check");
     const fs::path dir = root / "master-announce-budget";
+    uint16_t relay_port = 0;
+    socket_t relay = BindLoopbackUdp(&relay_port);
+    fs::create_directories(dir);
+    std::ofstream(dir / "master_hidden_relays.txt") << "127.0.0.1:" << relay_port << "\n";
     std::vector<std::string> args = {"larecomp_master_server", "--port", std::to_string(port),
                                      "--bind", "127.0.0.1", "--data-dir", dir.string()};
     std::vector<char*> argv;
@@ -914,8 +918,6 @@ int main() {
     Reply status;
     Check(WaitFor(result, port, "/status", &status) && status.status == 200,
           "master for the announce budget check starts");
-    uint16_t relay_port = 0;
-    socket_t relay = BindLoopbackUdp(&relay_port);
     socket_t sender = BindLoopbackUdp(nullptr);
     Check(relay != kBad && sender != kBad, "bound UDP endpoints for the announce budget check");
     if (relay != kBad && sender != kBad) {
@@ -925,6 +927,8 @@ int main() {
       Check(token != 0, "first announce is probed");
       AnswerDetails(relay, port, token, 0x11, "budget relay");
       Check(WaitListed(1, 1500), "relay is listed after its proof");
+      const auto list = HttpCall(port, "GET", "/servers");
+      Check(list.status == 200 && list.body.empty(), "saved hidden relay stays hidden without the panel");
       // A flood from the same source address, none of it with the relay's secret.
       for (int i = 0; i < 200; ++i) SendAnnounceFull(sender, port, "127.0.0.1", 9, 0x22);
       std::this_thread::sleep_for(std::chrono::milliseconds(300));
