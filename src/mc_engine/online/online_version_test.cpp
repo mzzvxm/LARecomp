@@ -22,7 +22,7 @@ struct P {
 }  // namespace
 
 int main() {
-    Check(kBaseline == 1 && kGame == 1, "baseline is today's number 1");
+    Check(kBaseline == 1 && kGame == 2, "baseline is 1, the game sends 2");
     Check(EffectiveVersion(0) == kBaseline && EffectiveVersion(7) == 7, "missing number counts as baseline");
     const Range unknown{};
     Check(!unknown.known && Compare(1, unknown) == Fit::kUnknown && IsCompatible(Fit::kUnknown),

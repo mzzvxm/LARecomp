@@ -27,7 +27,7 @@ struct Rows {
 namespace larecomp::relay_info {
 std::string configured_host = "127.0.0.1";
 uint16_t configured_port = 31000;
-online_version::Range range{1, 1, true};
+online_version::Range range{2, 2, true};
 bool cached = true;
 int cached_queries = 0;
 void ConfiguredServer(std::string& host, uint16_t& port) {
@@ -165,7 +165,7 @@ int main() {
     larecomp::toast_notices.clear();
     cvar::flag = "true";
     toml = "";
-    larecomp::relay_info::range = {2, 3, true};
+    larecomp::relay_info::range = {3, 4, true};
     larecomp::relay_info::cached = true;
     g_online_boot = -1;
     InitOnlineSettings();
@@ -176,7 +176,7 @@ int main() {
 
     // F4 on a cold cache: the change callback starts the background check and
     // makes no request itself; a cached refusing range shows the words.
-    larecomp::relay_info::range = {1, 1, true};
+    larecomp::relay_info::range = {2, 2, true};
     larecomp::relay_info::cached = false;
     deferred.clear();
     requests.clear();
@@ -189,7 +189,7 @@ int main() {
               requests.empty() && deferred.empty(),
           "F4 cold-cache callback starts the check without a request");
 
-    larecomp::relay_info::range = {2, 3, true};
+    larecomp::relay_info::range = {3, 4, true};
     larecomp::relay_info::cached = true;
     refused_called = false;
     requests.clear();

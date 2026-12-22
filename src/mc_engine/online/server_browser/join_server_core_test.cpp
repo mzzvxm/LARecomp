@@ -780,10 +780,11 @@ std::filesystem::path StatusPath() { return {}; }
 #undef LARECOMP_APP_WARN
 
 void TestLaunchAndStart() {
+    constexpr uint32_t kGame = larecomp::online_version::kGame;
     LarecompApp app;
     app.cli_options_.push_back({"join_server", "h:5,race"});
     rex::SettingsRegistry settings;
-    larecomp::relay_info::range = {1, 1, true};
+    larecomp::relay_info::range = {kGame, kGame, true};
     larecomp::relay_info::cached_queries = 0;
     app.ApplyJoinServerLaunch(settings);
     CHECK(settings.values["mcla_online_enable"] == "true");
@@ -792,14 +793,14 @@ void TestLaunchAndStart() {
     LarecompApp refusing;
     refusing.cli_options_.push_back({"join_server", "h:5,race"});
     rex::SettingsRegistry refused_settings;
-    larecomp::relay_info::range = {2, 3, true};
+    larecomp::relay_info::range = {kGame + 1, kGame + 2, true};
     refusing.ApplyJoinServerLaunch(refused_settings);
     CHECK(refused_settings.values.empty() && !refusing.cli_notes_.empty() &&
               refusing.cli_notes_.back().find("too old") != std::string::npos);
-    larecomp::relay_info::range = {2, 3, true};
+    larecomp::relay_info::range = {kGame + 1, kGame + 2, true};
     ReadArgument();
     CHECK(failed_reason == "version_too_old" && !waiting);
-    larecomp::relay_info::range = {1, 1, true};
+    larecomp::relay_info::range = {kGame, kGame, true};
     ReadArgument();
     CHECK(waiting && g_phase == Phase::kWaitCity && g_target.Address() == "h:5" && g_target.mode == js::Mode::kRace);
 
