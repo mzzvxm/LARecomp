@@ -7,6 +7,7 @@
 #include <rex/logging/log_category.h>
 
 #include "car_body_decal_link.h"
+#include "car_rt_ao_rules.h"
 #include "car_rt_scene.h"
 #include "city_rt_rules.h"
 #include "cpu_timing.h"
@@ -248,16 +249,16 @@ uint32_t Pass::Record(Device& device, HostPasses& passes, UploadRing& upload, Pa
   if (bodies_.empty()) return kNoSlot;
   std::sort(bodies_.begin(), bodies_.end(), [](const Body& a, const Body& b) { return a.decal_key < b.decal_key; });
   coverage_.clear();
-  constexpr size_t kMaxTraces = 1 + car_rt_instances::kShadowCars;
+  constexpr size_t kMaxTraces = car_rt_ao::kMaxBoxes;
   std::array<TraceBounds, kMaxTraces> traces{};
   traces[0] = traced_cars.player_box.BodyTrace(kPlayerOwner);
-  const size_t other_count = traced_cars.boxes ? std::min<size_t>(traced_cars.box_count, kMaxTraces - 1) : 0u;
-  for (size_t i = 0; i < other_count; ++i) {
-    const auto& box = traced_cars.boxes[i];
+  const auto covered = car_rt_ao::ContactBoxes(traced_cars.boxes, traced_cars.box_count);
+  for (size_t i = 0; i < covered.size(); ++i) {
+    const auto& box = covered[i];
     if (box.record < traced_cars.records.size())
       traces[i + 1] = box.BodyTrace(traced_cars.records[box.record].ShadowOwner());
   }
-  const std::span<const TraceBounds> trace_boxes(traces.data(), 1 + other_count);
+  const std::span<const TraceBounds> trace_boxes(traces.data(), 1 + covered.size());
   std::vector<size_t> matches;
   matches.reserve(bodies_.size());
   std::array<uint32_t, kMaxTraces> claims{};

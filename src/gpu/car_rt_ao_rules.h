@@ -45,6 +45,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <span>
 #include <string_view>
 
 #include "ao_stable.h"
@@ -256,6 +257,12 @@ using Box = car_rt_instances::ViewBox;
 inline constexpr uint32_t kMaxOtherBoxes = car_rt_instances::kMaxCars;
 inline constexpr uint32_t kMaxBoxes = 1 + kMaxOtherBoxes;
 static_assert(kMaxOtherBoxes <= 15, "the other cars' boxes are counted in four bits of the push flags");
+
+// Only this prefix of the table receives contact shadows and can replace a body decal.
+inline std::span<const Box> ContactBoxes(const Box* boxes, uint32_t count) {
+  if (!boxes) return {};
+  return {boxes, std::min(count, kMaxOtherBoxes)};
+}
 
 // The radius of the stand-in box when the frame has no box of the car (car_frame.h: "a sphere of a few metres around player_world's row 3").
 inline constexpr double kFallbackRadius = 3.2;
