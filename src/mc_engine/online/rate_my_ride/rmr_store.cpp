@@ -723,6 +723,7 @@ bool Store::Open(std::string* error) {
   }
 #endif
   ride_bytes_ = UsageBytesLocked();
+  Changed();
   return true;
 }
 
@@ -733,14 +734,28 @@ size_t Store::record_count() {
 
 std::string Store::Summary() {
   std::lock_guard<std::mutex> lock(mutex_);
+  if (summary_revision_ == revision_) return summary_cache_;
+  ++summary_builds_;
   size_t ratings = 0, rated = 0;
   for (const auto& [id, r] : ratings_) {
     ratings += r.size();
     rated += r.empty() ? 0 : 1;
   }
-  return std::to_string(records_.size()) + " rides, " + std::to_string(ratings) + " ratings on " +
-         std::to_string(rated) + " rides, " + std::to_string(Ranked(kDefaultMinRanked).size()) +
-         " ranked";
+  summary_cache_ = std::to_string(records_.size()) + " rides, " + std::to_string(ratings) +
+                   " ratings on " + std::to_string(rated) + " rides, " +
+                   std::to_string(Ranked(kDefaultMinRanked).size()) + " ranked";
+  summary_revision_ = revision_;
+  return summary_cache_;
+}
+
+uint64_t Store::summary_builds() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return summary_builds_;
+}
+
+uint64_t Store::rank_builds() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return rank_builds_;
 }
 
 Record* Store::FindById(uint32_t id) {
@@ -770,16 +785,32 @@ std::vector<const Record*> Store::Ranked(uint32_t min_ratings) const {
   return out;
 }
 
-void Store::FillRanks(std::vector<Record>& out, uint32_t min_ratings) const {
-  const auto ranked = Ranked(min_ratings);
+const Store::RankedCache& Store::RankedCached(uint32_t min_ratings) {
+  if (cache_revision_ != revision_ || cache_ride_bans_ != ban_sets_.ride_bans ||
+      cache_owner_bans_ != ban_sets_.owner_bans || cache_now_ != ban_now_unix_) {
+    ranked_cache_.clear();
+    cache_revision_ = revision_;
+    cache_ride_bans_ = ban_sets_.ride_bans;
+    cache_owner_bans_ = ban_sets_.owner_bans;
+    cache_now_ = ban_now_unix_;
+  }
+  const uint32_t floor = std::max<uint32_t>(min_ratings, 1);
+  auto it = ranked_cache_.find(floor);
+  if (it != ranked_cache_.end()) return it->second;
+  ++rank_builds_;
+  RankedCache cache;
+  cache.list = Ranked(floor);
+  cache.rank_of.reserve(cache.list.size());
+  for (size_t i = 0; i < cache.list.size(); ++i)
+    cache.rank_of.emplace(cache.list[i]->id, static_cast<uint32_t>(i + 1));
+  return ranked_cache_.emplace(floor, std::move(cache)).first->second;
+}
+
+void Store::FillRanks(std::vector<Record>& out, uint32_t min_ratings) {
+  const RankedCache& ranked = RankedCached(min_ratings);
   for (auto& r : out) {
-    r.rank = 0;
-    for (size_t i = 0; i < ranked.size(); ++i) {
-      if (ranked[i]->id == r.id) {
-        r.rank = static_cast<uint32_t>(i + 1);
-        break;
-      }
-    }
+    auto it = ranked.rank_of.find(r.id);
+    r.rank = it == ranked.rank_of.end() ? 0 : it->second;
   }
 }
 
@@ -1055,6 +1086,7 @@ bool Store::Save() {
 bool Store::Load(std::string* error) {
   records_.clear();
   ratings_.clear();
+  Changed();
   next_record_ = next_file_ = 1;
   const fs::path path = dir_ / "rmr.db";
   const fs::path backup = dir_ / "rmr.db.bak";
@@ -1937,6 +1969,7 @@ bool Store::LoadSqlite(std::string* error) {
   if (!LoadState(*db_, records, ratings, &next_record, &next_file, error)) return false;
   records_ = std::move(records);
   ratings_ = std::move(ratings);
+  Changed();
   next_record_ = next_record;
   next_file_ = next_file;
   for (auto& r : records_) Recount(r);
@@ -2197,6 +2230,7 @@ Response Store::Overwrite(const Request& req, uint64_t requester, Record& r, std
 
 bool Store::AdminDeleteRide(uint32_t id, std::string* log) {
   std::lock_guard<std::mutex> lock(mutex_);
+  Changed();
 #ifdef LARECOMP_RMR_SQLITE
   if (!db_) {
     if (log) *log = "database is not open";
@@ -2323,6 +2357,7 @@ bool Store::AdminDeleteRide(uint32_t id, std::string* log) {
 
 bool Store::AdminRestoreRide(uint32_t id, std::string* log) {
   std::lock_guard<std::mutex> lock(mutex_);
+  Changed();
 #ifdef LARECOMP_RMR_SQLITE
   if (!db_) {
     if (log) *log = "database is not open";
@@ -2589,13 +2624,20 @@ Response Store::Handle(const Request& req, std::string* log_line,
   std::lock_guard<std::mutex> lock(mutex_);
   ban_sets_ = bans;
   ban_now_unix_ = now_unix;
+  // Reads leave the records alone and keep the cached ranking; anything else
+  // may change them, so the ranking is rebuilt after it as well as before.
+  const bool reads_only = req.op == Op::kTableSize || req.op == Op::kByOwner ||
+                          req.op == Op::kRandom || req.op == Op::kByRank ||
+                          req.op == Op::kDownload || req.op == Op::kTournament ||
+                          req.op == Op::kRewards;
+  if (!reads_only) Changed();
   const uint64_t me = OwnerKeyFromToken(req.token);
   Response resp;
   std::string log = std::string(OpName(req.op)) + " by " + Hex64(me).substr(0, 8);
 
   switch (req.op) {
     case Op::kTableSize:
-      resp.count = static_cast<uint32_t>(Ranked(req.min_ratings).size());
+      resp.count = static_cast<uint32_t>(RankedCached(req.min_ratings).list.size());
       log += " -> " + std::to_string(resp.count);
       break;
 
@@ -2635,7 +2677,7 @@ Response Store::Handle(const Request& req, std::string* log_line,
     }
 
     case Op::kByRank: {
-      const auto ranked = Ranked(req.min_ratings);
+      const auto& ranked = RankedCached(req.min_ratings).list;
       const size_t start = req.start ? req.start : 1;
       const size_t count = std::clamp<size_t>(req.count, 1, kMaxPage);
       for (size_t i = start - 1; i < ranked.size() && resp.records.size() < count; ++i) {
@@ -2875,6 +2917,7 @@ Response Store::Handle(const Request& req, std::string* log_line,
 
   if (resp.err != kOk) log += " [err " + std::to_string(resp.err) + "]";
   if (log_line) *log_line = log;
+  if (!reads_only) Changed();
   ban_sets_ = {};
   ban_now_unix_ = 0;
   return resp;
