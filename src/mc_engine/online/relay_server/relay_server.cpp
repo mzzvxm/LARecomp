@@ -2904,8 +2904,31 @@ int main(int argc, char** argv) {
   // Big socket buffers: a burst of game packets must not overflow the kernel
   // queue (overflow = silently dropped datagrams = desync). 4 MB each way.
   int bufsz = 4 * 1024 * 1024;
+#ifdef __linux__
+  // Without CAP_NET_ADMIN the kernel silently caps SO_RCVBUF / SO_SNDBUF at
+  // net.core.rmem_max / wmem_max (about 208 KB by default). The FORCE options
+  // lift that cap; when they are refused, the plain options are used.
+  if (setsockopt(sock, SOL_SOCKET, SO_RCVBUFFORCE, &bufsz, sizeof(bufsz)) != 0)
+    setsockopt(sock, SOL_SOCKET, SO_RCVBUF, &bufsz, sizeof(bufsz));
+  if (setsockopt(sock, SOL_SOCKET, SO_SNDBUFFORCE, &bufsz, sizeof(bufsz)) != 0)
+    setsockopt(sock, SOL_SOCKET, SO_SNDBUF, &bufsz, sizeof(bufsz));
+#else
   setsockopt(sock, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&bufsz), sizeof(bufsz));
   setsockopt(sock, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&bufsz), sizeof(bufsz));
+#endif
+  {
+    int got_rcv = 0, got_snd = 0;
+    socklen_t gl = sizeof(got_rcv);
+    getsockopt(sock, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<char*>(&got_rcv), &gl);
+    gl = sizeof(got_snd);
+    getsockopt(sock, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<char*>(&got_snd), &gl);
+    LogInfo("socket buffers granted: receive %d bytes, send %d bytes (asked for %d each)\n", got_rcv,
+            got_snd, bufsz);
+    if (got_rcv > 0 && got_rcv < bufsz / 2)
+      LogInfo("note: the receive buffer is much smaller than asked: a burst of game packets can "
+              "overflow it. Raise net.core.rmem_max and net.core.wmem_max, or run with "
+              "CAP_NET_ADMIN\n");
+  }
 
 #ifdef _WIN32
   // Stop a relayed peer's ICMP port-unreachable from making the NEXT recvfrom
