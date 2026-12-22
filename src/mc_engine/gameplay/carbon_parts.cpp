@@ -9,6 +9,11 @@
 
 #include "settings/larecomp_settings.h"
 #include <rex/kernel/title_runtime.h>
+#include <rex/ppc/context.h>
+#include <rex/ppc/recompiled_code.h>
+
+REX_EXTERN(__imp__rex_sub_82187D08);  // grmShader: pass count of the current technique
+REX_EXTERN(__imp__rex_sub_82187F40);  // grmShader: begin it
 
 // ─────────────────────────────────────────────────────────────────────────
 // Extended carbon fiber parts
@@ -50,6 +55,8 @@
 //     reachable in-game without editing anything.
 //   * writes every mask change into the owned car's record in the save as
 //     well as into the live config, so the mask stays with that car.
+//   * puts carbon on the stock trunk lid, which is not a part slot: it is the
+//     "trunk_0" bone of the body model (see "Stock trunk lid" below).
 //
 // Where the byte lives per car:
 //   The 0x898 byte belongs to a CarConfig (8176 bytes). Every owned car has
@@ -121,9 +128,8 @@ constexpr uint8_t kGrpExtras = 0x80;  // grill, intercooler, exhaust, bike shell
 // kept as an opt-in — most cars carry a fixed roof rather than a top, and a
 // deliberately roofless build is a look some players want. Off by default.
 //
-// Trunks are shader-dependent per car: some models turn carbon, others keep
-// their paint. Nothing to fix on our side — the technique simply is not in
-// that car's trunk shader.
+// The two trunk slots only hold a swapped or wide trunk. The lid a car ships
+// with is part of the body model and is handled separately.
 constexpr uint8_t kSlotGroup[55] = {
     /*  0 conv_top      */ kGrpRoof,
     /*  1 conv_topup    */ kGrpRoof,
@@ -412,6 +418,85 @@ bool Hook_CarbonToggle(PPCRegister& r11) {
     return true;  // skip the vanilla toggle
 }
 
+// ── Stock trunk lid ─────────────────────────────────────────────────────
+//
+// mcCarModel (sub_8235AF90) looks up the bone "trunk_0" of the body model and
+// builds two bone masks: the body without it (+1040) and it alone (+1048).
+// sub_8235D500 draws the body in those two halves only for cars whose tune
+// flag asks for it (lbz 0xC8 at 0x8235D808), else in one call:
+//
+//     8235D810  cmplwi cr6, r8, 0      ; r8 = that flag
+//     8235D820  bl sub_823252B8        ; body, mask +1040
+//     8235D850  bl sub_823252B8        ; trunk lid, mask +1048
+//
+// So with trunk carbon on the flag is raised, and the second call runs with
+// the carbon group forced. The lid's geometry can carry shaders without that
+// technique (lamps, badges), which would draw nothing: while this pass runs,
+// those keep their own technique.
+namespace {
+
+constexpr uint32_t kShaderTechniqueMap = 40;  // shader +40: u8[2 * group + bucket]
+constexpr int kTrunkSlot = 4;
+
+thread_local bool g_trunk_pass = false;
+
+// True when the forced carbon group has no technique on this shader.
+bool LacksCarbon(const uint8_t* base, uint32_t shader, uint32_t bucket) {
+    if (!g_trunk_pass) return false;
+    const uint32_t group = ReadGuestBE32(base, kForcedTechniqueGroup);
+    if (group == 0xFFFFFFFFu || group != ReadGuestBE32(base, kCarbonGroupId)) return false;
+    const uint32_t map = ReadGuestBE32(base, shader + kShaderTechniqueMap);
+    return base[map + 2 * group + bucket] == 0;
+}
+
+}  // namespace
+
+void Hook_CarbonTrunkSplit(const PPCRegister& r1, PPCRegister& r8, PPCRegister& r31) {
+    uint8_t* base = GetMembase();
+    if (base && SlotWantsCarbon(base, static_cast<uint32_t>(r1.u64), kTrunkSlot,
+                                static_cast<uint32_t>(r31.u64)))
+        r8.u64 = 1;
+}
+
+void Hook_CarbonTrunkPush(const PPCRegister& r1, PPCRegister& r31) {
+    uint8_t* base = GetMembase();
+    if (!base || !SlotWantsCarbon(base, static_cast<uint32_t>(r1.u64), kTrunkSlot,
+                                  static_cast<uint32_t>(r31.u64)))
+        return;
+    WriteGuestBE32(base, kForcedTechniqueGroup, ReadGuestBE32(base, kCarbonGroupId));
+    g_trunk_pass = true;
+}
+
+void Hook_CarbonTrunkPop() {
+    uint8_t* base = GetMembase();
+    if (!base || !g_trunk_pass) return;
+    WriteGuestBE32(base, kForcedTechniqueGroup, 0xFFFFFFFFu);
+    g_trunk_pass = false;
+}
+
+extern "C" REX_FUNC(rex_sub_82187D08) {
+    if (!LacksCarbon(base, ctx.r3.u32, ctx.r4.u32)) {
+        __imp__rex_sub_82187D08(ctx, base);
+        return;
+    }
+    const uint32_t forced = ReadGuestBE32(base, kForcedTechniqueGroup);
+    WriteGuestBE32(base, kForcedTechniqueGroup, 0xFFFFFFFFu);
+    __imp__rex_sub_82187D08(ctx, base);
+    WriteGuestBE32(base, kForcedTechniqueGroup, forced);
+}
+
+extern "C" REX_FUNC(rex_sub_82187F40) {
+    // r6 non-zero names the technique outright; the forced group is not used.
+    if (ctx.r6.u32 != 0 || !LacksCarbon(base, ctx.r3.u32, ctx.r4.u32)) {
+        __imp__rex_sub_82187F40(ctx, base);
+        return;
+    }
+    const uint32_t forced = ReadGuestBE32(base, kForcedTechniqueGroup);
+    WriteGuestBE32(base, kForcedTechniqueGroup, 0xFFFFFFFFu);
+    __imp__rex_sub_82187F40(ctx, base);
+    WriteGuestBE32(base, kForcedTechniqueGroup, forced);
+}
+
 #else  // REXGLUE_HAS_XEO3_TARGET
 
 #include "carbon_parts.h"
@@ -419,6 +504,9 @@ bool Hook_CarbonToggle(PPCRegister& r11) {
 bool Hook_CarbonPartPush(const PPCRegister& r1, PPCRegister& r27, PPCRegister& r31) { return false; }
 bool Hook_CarbonPartPop(const PPCRegister& r1, PPCRegister& r27, PPCRegister& r31) { return false; }
 bool Hook_CarbonToggle(PPCRegister& r11) { return false; }
+void Hook_CarbonTrunkSplit(const PPCRegister& r1, PPCRegister& r8, PPCRegister& r31) {}
+void Hook_CarbonTrunkPush(const PPCRegister& r1, PPCRegister& r31) {}
+void Hook_CarbonTrunkPop() {}
 void CustomDataStoreInOwnedRecord(uint32_t, uint32_t, uint32_t) {}
 uint8_t CarbonBitForSlot(int slot) { return 0; }
 bool CarbonHaveCar() { return false; }
