@@ -4,6 +4,7 @@
 #include <condition_variable>
 #include <map>
 #include <mutex>
+#include <random>
 #include <string>
 #include <thread>
 
@@ -11,6 +12,7 @@
 
 #include "../relay_info.h"
 #include "../online_enabled.h"
+#include "browser_refresh_policy.h"
 
 // The network side (who is asked, how, what the answers mean) is browser_query.cpp, shared with
 // larecomp_online_tool; this file is the game's: it reads the three addresses from the settings and keeps the
@@ -21,7 +23,9 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-constexpr auto kAutoRefreshEvery = std::chrono::seconds(8);
+int64_t NowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
+}
 
 }  // namespace
 
@@ -41,7 +45,7 @@ struct Client::State {
     mutable std::mutex mutex;
     std::condition_variable wake;
     bool stop = false;
-    bool refresh_asked = true;
+    bool refresh_asked = true;    // set by Refresh() and the first call to SetAutoRefresh(true): a refresh the player wanted
     bool auto_refresh = false;
     Snapshot snapshot;
     std::map<std::string, uint32_t> icon_crcs;  // address -> crc already fetched
@@ -51,22 +55,25 @@ struct Client::State {
 namespace {
 
 void Worker(std::shared_ptr<Client::State> st) {
-    Clock::time_point last{};
+    // The automatic refresh is due at `next_auto_ms` (steady clock); it moves out with every refresh, by the policy.
+    RefreshPolicy policy;
+    MasterCache<MasterAnswer> master_cache;
+    std::mt19937 rng{std::random_device{}()};
+    int64_t next_auto_ms = 0;
     for (;;) {
+        bool manual = false;
         {
             std::unique_lock<std::mutex> lk(st->mutex);
             st->wake.wait_for(lk, std::chrono::milliseconds(500), [&] {
-                return st->stop || st->refresh_asked ||
-                       (st->auto_refresh && Clock::now() - last >= kAutoRefreshEvery);
+                return st->stop || st->refresh_asked || (st->auto_refresh && NowMs() >= next_auto_ms);
             });
             if (st->stop) return;
-            if (!st->refresh_asked && !(st->auto_refresh && Clock::now() - last >= kAutoRefreshEvery))
-                continue;
+            if (!st->refresh_asked && !(st->auto_refresh && NowMs() >= next_auto_ms)) continue;
+            manual = st->refresh_asked;
             st->refresh_asked = false;
             st->snapshot.refreshing = true;
             ++st->snapshot.generation;
         }
-        last = Clock::now();
 
         // Who to ask: the master's list, the player's own, the current relay.
         Sources sources;
@@ -86,6 +93,7 @@ void Worker(std::shared_ptr<Client::State> st) {
             known = st->icon_crcs;
         }
         if (!larecomp::OnlineEnabled()) {
+            next_auto_ms = NowMs() + RefreshPolicy::kOfflineMs;
             std::lock_guard<std::mutex> lk(st->mutex);
             st->snapshot.master_status = "Online is off. Turn it on in SYSTEM LINK.";
             st->snapshot.servers.clear();
@@ -93,7 +101,23 @@ void Worker(std::shared_ptr<Client::State> st) {
             ++st->snapshot.generation;
             continue;
         }
-        Collected got = Collect(sources, Options{}, known);
+        // A refresh the player asked for asks the master itself; an automatic one reuses the list of the last minute.
+        Options options;
+        options.fetch_master = [&](const std::string& address) {
+            if (const MasterAnswer* hit = master_cache.Find(address, NowMs(), manual)) return *hit;
+            MasterAnswer fresh = FetchMaster(address, Options{});
+            if (fresh.ok) master_cache.Store(address, fresh, NowMs());
+            return fresh;
+        };
+        Collected got = Collect(sources, options, known);
+        {
+            bool answered = got.servers.empty();
+            for (const ServerView& v : got.servers) answered = answered || v.answered;
+            const bool master_bad = got.master.state == MasterStatus::State::kUnreachable ||
+                                    got.master.state == MasterStatus::State::kHttpError;
+            policy.Finished(answered && !master_bad);
+            next_auto_ms = NowMs() + policy.AutoDelayMs(uint32_t(rng()));
+        }
         std::vector<ServerView>& results = got.servers;
         std::vector<std::vector<uint8_t>>& icons = got.icons;
         std::string master_status = got.master.text;
