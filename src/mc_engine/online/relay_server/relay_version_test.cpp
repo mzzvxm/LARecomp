@@ -466,9 +466,15 @@ int main() {
     Check(SendRegister(new4, ns) && WaitAck(new4, &ns), "guard: new in-range register accepted after reload");
   }
 
-  // Absent range keys accept every number; missing number counts as baseline 1.
+  // The default starts at 2. A missing number counts as baseline 1.
   WriteFile(data_dir / "server.toml", base_cfg);
-  Check(WaitRange(port, 0, 0xFFFFFFFFu), "absent range publishes every-number range: red");
+  Check(WaitRange(port, 2, 0xFFFFFFFFu), "default range starts at 2");
+  {
+    Raw old(port);
+    SessionInfo os = BaseSession(0x5000, true);
+    SetProps(os, 1, true, 1, false);
+    Check(SendRegister(old, os) && ExpectSilence(old), "default refuses version 1");
+  }
   {
     Raw any(port);
     SessionInfo as = BaseSession(0x5001, true);

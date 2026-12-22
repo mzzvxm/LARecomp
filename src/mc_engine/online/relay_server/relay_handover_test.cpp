@@ -388,6 +388,7 @@ struct HandoverPeer {
     m.hdr.version = kProtocolVersion;
     m.hdr.type = type;
     m.session.session_id = sid;
+    m.session.props[m.session.prop_count++] = {kOnlineVersionPropId, 2};
     m.session.virtual_ip = vip;
     m.session.host_port = 31000;
     m.session.max_players = 4;
