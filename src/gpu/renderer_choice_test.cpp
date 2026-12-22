@@ -236,30 +236,28 @@ void CheckConfigWrite() {
   CHECK(Has(fresh_text, "gpu.driver = \"d3d12\""));
   CHECK(fresh_text.find("gpu.driver") == fresh_text.rfind("gpu.driver"));  // once
 
-  // A player's file: every other line stays byte for byte (a comment, other settings, a table below); the new line goes above the first table.
-  const std::string original =
+  // A player's file: every other line stays byte for byte (a comment, other settings, a table below). The file has a [gpu] table, so
+  // the line goes into it: a dotted gpu.driver above the table would make the whole file unreadable.
+  const std::string top =
       "# my settings\r\n"
       "mcla_gpu_msaa = \"4x\"\r\n"
       "fps_limit = 144\r\n"
       "\r\n"
-      "[gpu]\r\n"
-      "vsync = false\r\n";
+      "[gpu]\r\n";
   const std::filesystem::path mine = folder.path / "mine.toml";
-  WriteAll(mine, original);
+  WriteAll(mine, top + "vsync = false\r\n");
   CHECK(write(mine, "d3d12"));
-  const std::string after = ReadAll(mine);
-  CHECK(after.starts_with("# my settings\r\nmcla_gpu_msaa = \"4x\"\r\nfps_limit = 144\r\ngpu.driver = \"d3d12\"\r\n"));
-  CHECK(after.ends_with("\r\n[gpu]\r\nvsync = false\r\n"));
-  CHECK(after.find("gpu.driver") < after.find("[gpu]"));  // never inside a table
+  CHECK(ReadAll(mine) == top + "driver = \"d3d12\"\r\nvsync = false\r\n");
 
   // Writing again changes the line it made (a second pick in the debug row, or the way back to the native renderer), and only that line.
   CHECK(write(mine, "larecomp"));
-  const std::string back = ReadAll(mine);
-  CHECK(Has(back, "gpu.driver = \"larecomp\"\r\n"));
-  CHECK(!Has(back, "d3d12"));
-  CHECK(back.find("gpu.driver") == back.rfind("gpu.driver"));
-  CHECK(back.starts_with("# my settings\r\nmcla_gpu_msaa = \"4x\"\r\nfps_limit = 144\r\n"));
-  CHECK(back.ends_with("\r\n[gpu]\r\nvsync = false\r\n"));
+  CHECK(ReadAll(mine) == top + "driver = \"larecomp\"\r\nvsync = false\r\n");
+
+  // With no table of that name, the line goes above the first table.
+  const std::filesystem::path other = folder.path / "other.toml";
+  WriteAll(other, "fps_limit = 144\r\n[hid]\r\nvibration = false\r\n");
+  CHECK(write(other, "d3d12"));
+  CHECK(ReadAll(other) == "fps_limit = 144\r\ngpu.driver = \"d3d12\"\r\n[hid]\r\nvibration = false\r\n");
 
   // A line the player wrote, with a comment: the comment stays.
   const std::filesystem::path hand = folder.path / "hand.toml";

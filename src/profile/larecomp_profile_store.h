@@ -72,10 +72,10 @@ struct ConfigEdit {
 };
 
 // Rewrites just these keys in place and leaves every other byte of the file
-// alone, creating the file when it is missing. A key is only looked for above
-// the first [table] (that is where the cvars live); a new key is added there
-// too, so it never ends up inside a table. A comment after a rewritten value
-// stays. The file is written to a temporary one and moved over it, so a crash
+// alone, creating the file when it is missing. A new key is added above the
+// first [table] (that is where the cvars live), except a dotted key whose table
+// the file has: it goes into that table. A key inside a table is found by its
+// full dotted name. A comment after a rewritten value stays. The file is written to a temporary one and moved over it, so a crash
 // mid-write cannot leave half a config, and writers in this process take turns.
 // The SDK's SaveConfig is no substitute: it serializes every cvar that differs
 // from its default, whatever set it, and drops the lines of cvars this process
