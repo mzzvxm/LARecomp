@@ -849,7 +849,7 @@ IdentityResult DoRecoveryRemind(const IdArgs& a, const Profile& p) {
     IdentityResult fail;
     if (!LoadOrFail(a, p, rec, fail)) return fail;
     if (rec.pending_code.empty()) return Fail(a, "no_pending_code", "there is no recovery code waiting to be confirmed");
-    rec.code_remind = a.never ? core::kNeverRemind : identity::NowUnix() + int64_t(a.days) * 86400;  // -1: only from F8
+    rec.code_remind = a.never ? core::kNeverRemind : identity::NowUnix() + int64_t(a.days) * 86400;  // -1: only from My profile
     if (!guard.Closed()) return guard.Refusal(a);
     if (!core::SaveKey(p.dir, p.file_id, rec)) return Fail(a, "cannot_write", "the key file cannot be written");
     JsonWriter j(a.pretty);

@@ -10672,7 +10672,7 @@
   "type": "std::string",
   "default": "\"62.83.162.74:31003\"",
   "category": "MCLA/Multiplayer",
-  "help": "\"Server list for the server browser (F6): host or host:port of a \"\n                      \"larecomp_master_server (port 31003 if omitted). Blank (empty or only spaces) \"\n                      \"= no list: only server_browser_servers and the current server. Deleting \"\n                      \"the setting brings the default back.\"",
+  "help": "\"Server list for the server browser: host or host:port of a \"\n                      \"larecomp_master_server (port 31003 if omitted). Blank (empty or only spaces) \"\n                      \"= no list: only server_browser_servers and the current server. Deleting \"\n                      \"the setting brings the default back.\"",
   "traits": [],
   "comments": [],
   "pp_depth": 0
