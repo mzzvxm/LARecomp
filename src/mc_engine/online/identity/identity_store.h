@@ -30,6 +30,10 @@ void ApplyProfileIdentity();
 // False until ApplyProfileIdentity worked (or when it could not).
 bool Loaded();
 bool KeyStored();  // the active key is on disk and can own a nick
+// True while a change (a recovery code, the ride token) is not in the key file yet, because the file could not be written.
+bool Unsaved();
+// One more try to write such a change, without waiting for another copy of the game. The client's worker calls it every pass.
+void SaveUnsaved();
 
 std::string Nick();  // the profile's gamertag
 

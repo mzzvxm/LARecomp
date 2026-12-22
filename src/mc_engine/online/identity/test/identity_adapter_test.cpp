@@ -590,10 +590,16 @@ void ProfileLock(const std::string& scenario) {
     bounded(save);
     if (held || scenario == "nolockfile") {
         Check(Slurp(key) == before && !idn::RestartNeeded(), "the save was refused this time");
+        Check(idn::Unsaved() && idn::PendingRecoveryCode() == code, "the code is kept and known to be unsaved");
+        const auto start = std::chrono::steady_clock::now();
+        idn::SaveUnsaved();
+        Check(std::chrono::steady_clock::now() - start < std::chrono::seconds(1), "another try does not wait for the lock");
+        Check(idn::Unsaved() && Slurp(key) == before, "the change stays unsaved while the file is locked");
         release();
         if (!held) fs::remove(path);
-        save();
+        idn::SaveUnsaved();
     }
+    Check(!idn::Unsaved(), "nothing is left unsaved");
     const auto fields = ReadKeyFile(key);
     Check(fields.at("seed") == SeedHex(1) && fields.count("code") && fields.at("code") == code, "the same key saves");
 }
