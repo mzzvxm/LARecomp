@@ -1,6 +1,9 @@
 #include "identity_store.h"
 #include "settings/immortal.h"
 
+#include <algorithm>
+#include <chrono>
+#include <thread>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -16,6 +19,7 @@
 #endif
 #include <windows.h>
 #else
+#include <cerrno>
 #include <fcntl.h>
 #include <sys/file.h>
 #include <unistd.h>
@@ -69,14 +73,52 @@ public:
         fs::create_directories(IdentityDir(), ec);
         fs::path path = KeyPath();
         path += ".lock";
+        using namespace std::chrono;
+        const auto deadline = steady_clock::now() + seconds(2);
 #ifdef _WIN32
         file_ = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                             nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        OVERLAPPED at{};
-        held = file_ != INVALID_HANDLE_VALUE && LockFileEx(file_, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &at);
 #else
-        file_ = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-        held = file_ >= 0 && ::flock(file_, LOCK_EX) == 0;
+        do {
+            file_ = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        } while (file_ < 0 && errno == EINTR && steady_clock::now() < deadline);
+        if (file_ < 0) return;
+        int error = 0;
+        bool contended = false;
+#endif
+        // Only a volume without locking may be written without the lock.
+        do {
+#ifdef _WIN32
+            OVERLAPPED at{};
+            if (file_ != INVALID_HANDLE_VALUE &&
+                LockFileEx(file_, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &at)) {
+                can_write = true;
+                return;
+            }
+            const DWORD error = GetLastError();
+            if (file_ == INVALID_HANDLE_VALUE || error != ERROR_LOCK_VIOLATION) {
+                can_write = error == ERROR_NOT_SUPPORTED || error == ERROR_INVALID_FUNCTION;
+                return;
+            }
+#else
+            if (::flock(file_, LOCK_EX | LOCK_NB) == 0) {
+                can_write = true;
+                return;
+            }
+            error = errno;
+            if (error == EINTR) continue;
+            if (error == EWOULDBLOCK || error == EAGAIN) {
+                contended = true;
+            } else if (error != ENOLCK) {
+                can_write = error == ENOSYS || error == ENOTSUP || error == EOPNOTSUPP || error == EINVAL;
+                return;
+            }
+#endif
+            std::this_thread::sleep_until((std::min)(deadline, steady_clock::now() + milliseconds(20)));
+        } while (steady_clock::now() < deadline);
+#ifndef _WIN32
+        // ENOLCK can also mean the system has run out of locks for a moment.
+        can_write = !contended && error == ENOLCK;
 #endif
     }
     KeyLock(const KeyLock&) = delete;
@@ -88,7 +130,7 @@ public:
         if (file_ >= 0) ::close(file_);
 #endif
     }
-    bool held;
+    bool can_write = false;
 
 private:
 #ifdef _WIN32
@@ -102,7 +144,7 @@ bool SaveLocked() {
     if (g.read_only || g.restart_needed) return false;
     KeyLock lock;
     core::KeyRecord stored;
-    if (!lock.held || core::LoadKey(IdentityDir(), g.profile_id, stored) != core::Load::kLoaded) return false;
+    if (!lock.can_write || core::LoadKey(IdentityDir(), g.profile_id, stored) != core::Load::kLoaded) return false;
     if (!stored.SameKeyAs(g.rec)) {
         g.restart_needed = true;
         return false;
@@ -133,18 +175,18 @@ void ApplyProfileIdentity() {
     // An SDK without per-profile XUIDs files the key by name; once the SDK
     // has them, that key is this profile's and moves to the new id.
     KeyLock lock;
-    if (lock.held && core::MoveKeyFiledByName(IdentityDir(), g.profile_id, g.nick))
+    if (lock.can_write && core::MoveKeyFiledByName(IdentityDir(), g.profile_id, g.nick))
         LARECOMP_APP_INFO("[identity] key of '{}' moved to profile id {}", g.nick, g.profile_id);
 
     bool have = false;
-    switch (lock.held ? core::LoadKey(IdentityDir(), g.profile_id, g.rec) : core::Load::kBusy) {
+    switch (core::LoadKey(IdentityDir(), g.profile_id, g.rec)) {
         case core::Load::kLoaded:
             have = true;
             break;
         case core::Load::kUnreadable:
             // Not ours to read (another Windows user, or damaged). Keep it
             // aside instead of overwriting: a backup may still restore it.
-            if (core::SetAsideUnreadable(IdentityDir(), g.profile_id)) {
+            if (lock.can_write && core::SetAsideUnreadable(IdentityDir(), g.profile_id)) {
                 LARECOMP_APP_ERROR("[identity] {} is unreadable here; moved aside, starting a new identity",
                                    KeyPath().string());
             } else {
@@ -166,7 +208,7 @@ void ApplyProfileIdentity() {
     }
     if (!have) {
         RandomBytes(g.rec.seed, 32);
-        if (g.read_only || !core::SaveKey(IdentityDir(), g.profile_id, g.rec, core::SaveMode::kCreate)) {
+        if (!lock.can_write || g.read_only || !core::SaveKey(IdentityDir(), g.profile_id, g.rec, core::SaveMode::kCreate)) {
             g.read_only = true;
             LARECOMP_APP_ERROR("[identity] the new identity will not survive this session");
         } else
@@ -344,7 +386,7 @@ bool ImportBackup(const fs::path& path, const std::string& password, std::string
         return false;
     }
     KeyLock lock;
-    if (!lock.held) {
+    if (!lock.can_write) {
         if (error) *error = "cannot lock " + KeyPath().string();
         return false;
     }
