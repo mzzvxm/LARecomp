@@ -154,13 +154,35 @@ struct OldKeyCase {
   const char* file;
   const char* setting;
   const char* choice;
+  const char* after = nullptr;  // what the next start has, where the save cannot add the line
 };
 constexpr OldKeyCase kOldKeyCases[] = {
     {"scale", "resolution_scale = 2\n", "resolution_scale", "1"},
     {"input", "input_backend = \"xinput\"\n", "hid.drivers", "sdl3"},
     {"mirrors", "mcla_gpu_car_mirror_rt = \"off\"\n", "mcla_gpu_side_mirrors", "on"},
     {"light-shadows", "mcla_gpu_headlight_shadows = \"off\"\n", "mcla_gpu_light_shadows", "auto"},
+    {"scoped-mirrors", "larecomp.mcla_gpu_car_mirror_rt = \"off\"\n", "mcla_gpu_side_mirrors", "on"},
+    {"mirrors-table", "[larecomp]\nmcla_gpu_car_mirror_rt = \"off\"\n", "mcla_gpu_side_mirrors", "on"},
+    // Hand-typed tables: the choice goes into the table, and the file still loads with its other settings.
+    {"scale-table", "resolution_scale = 2\n[gpu]\nvsync = false\n", "resolution_scale", "1"},
+    {"scale-table-pick", "resolution_scale = 2\n[gpu]\nvsync = false\n", "resolution_scale", "3"},
+    {"input-table", "input_backend = \"xinput\"\r\n[hid]\r\nvibration = false\r\n", "hid.drivers", "sdl3"},
+    {"table-holds-key", "[gpu]\nresolution_scale_x = 2\nresolution_scale_y = 2\nvsync = false\n", "resolution_scale", "3"},
+    {"table-at-end", "resolution_scale = 2\nvsync = false\n[gpu]", "resolution_scale", "1"},
+    {"subtable", "resolution_scale = 2\n[gpu.xenos]\nstore_shaders = false\n", "resolution_scale", "1"},
+    {"inline-table", "input_backend = \"xinput\"\nhid = { vibration = false }\n", "hid.drivers", "sdl3", "xinput"},
 };
+
+// Every setting an old-key file holds besides the one the case changes is still in the saved file.
+void CheckKeptKeys(const toml::table& before, const toml::table& after) {
+  for (auto&& [key, node] : before) {
+    const std::string_view name = key.str();
+    if (name.starts_with("resolution_scale") || name == "drivers") continue;
+    const toml::node* kept = after.get(name);
+    Check(kept != nullptr, "another setting is still there");
+    if (kept && node.is_table() && kept->is_table()) CheckKeptKeys(*node.as_table(), *kept->as_table());
+  }
+}
 
 void OldKey(std::string_view phase, const OldKeyCase& c, const std::filesystem::path& path) {
   auto& registry = rex::GetSettingsRegistry();
@@ -172,11 +194,18 @@ void OldKey(std::string_view phase, const OldKeyCase& c, const std::filesystem::
   Check(static_cast<bool>(registry.Load(path, rex::SettingLayer::kFile)), "load the older file");
   if (phase == "old-set") {
     Check(ls::Get(c.setting) != c.choice, "the older key decides the value");
-    Check(ls::Set(c.setting, c.choice), "pick the default");
+    Check(ls::Set(c.setting, c.choice), "pick the value");
     Check(larecomp::SaveCvarsToConfig(path), "save the choice");
+    try {
+      CheckKeptKeys(toml::parse(c.file), toml::parse_file(path.string()));
+    } catch (const toml::parse_error& error) {
+      std::fprintf(stderr, "  %s: %s\n", c.name, std::string(error.description()).c_str());
+      Check(false, "the saved file loads");
+    }
   } else {
-    if (ls::Get(c.setting) != c.choice) std::fprintf(stderr, "  %s: got '%s'\n", c.name, ls::Get(c.setting).c_str());
-    Check(ls::Get(c.setting) == c.choice, "the player's choice is still there after a restart");
+    const char* expected = c.after ? c.after : c.choice;
+    if (ls::Get(c.setting) != expected) std::fprintf(stderr, "  %s: got '%s'\n", c.name, ls::Get(c.setting).c_str());
+    Check(ls::Get(c.setting) == expected, "the player's choice is still there after a restart");
   }
   ls::UnregisterAll();
   registry.Unregister(input);

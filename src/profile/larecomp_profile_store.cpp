@@ -113,6 +113,22 @@ bool IsTableLine(std::string_view line) {
   return p != std::string_view::npos && line[p] == '[';
 }
 
+// The name in a [table] or [[array of tables]] header, without blanks and quotes, and whether it is an array's.
+std::pair<std::string, bool> TableName(std::string_view line) {
+  if (line.starts_with(kBom)) {
+    line.remove_prefix(kBom.size());
+  }
+  size_t p = line.find('[') + 1;
+  const bool array = p < line.size() && line[p] == '[';
+  std::string name;
+  for (p += array ? 1 : 0; p < line.size() && line[p] != ']'; ++p) {
+    if (std::strchr(" \t\"'", line[p]) == nullptr) {
+      name.push_back(line[p]);
+    }
+  }
+  return {std::move(name), array};
+}
+
 // A `key = value` line: the key (a quoted one without its quotes) and where the
 // value starts in the line. The key is empty for anything else.
 struct KeyLine {
@@ -380,19 +396,25 @@ bool EditConfig(const fs::path& config, const std::vector<ConfigEdit>& edits) {
   std::vector<bool> applied(edits.size(), false);
   std::vector<bool> has_old_key(edits.size(), false);
   std::string out;
-  // Cvars are top-level keys. Past the first [table] nothing is read or added,
-  // and a new key goes in right after the last line above that table.
+  // Cvars are top-level keys, and a new one goes in right after the last line
+  // above the first [table]. A table's keys are read under their full dotted
+  // name, so a setting a file holds inside one is found there.
   bool in_table = false;
+  std::string prefix;                                  // "gpu." below [gpu]
+  std::vector<std::pair<std::string, size_t>> tables;  // each [table] and where its keys start in `out`
+  std::vector<std::string> closed;                     // names a dotted key must not add to
   size_t top_end = 0;
   size_t insert_at = std::string::npos;
   for (size_t i = 0; i < lines.size();) {
-    if (!in_table && IsTableLine(lines[i].text)) {
+    const bool header = IsTableLine(lines[i].text);
+    if (header) {
+      if (!in_table) insert_at = top_end;
       in_table = true;
-      insert_at = top_end;
     }
-    KeyLine parsed;
-    if (!in_table) {
-      parsed = ParseKeyLine(lines[i].text);
+    KeyLine parsed = ParseKeyLine(lines[i].text);
+    if (!parsed.key.empty()) {
+      parsed.key.insert(0, prefix);
+      closed.push_back(parsed.key);  // a value, an inline table among them
     }
     for (size_t k = 0; k < edits.size() && !parsed.key.empty(); ++k) {
       for (const std::string& old_key : edits[k].old_keys) {
@@ -412,6 +434,15 @@ bool EditConfig(const fs::path& config, const std::vector<ConfigEdit>& edits) {
         out.append(lines[j].text).append(lines[j].end);
         if (!in_table && !IsBlank(lines[j].text)) {
           top_end = out.size();
+        }
+      }
+      if (header) {
+        const auto [name, array] = TableName(lines[i].text);
+        prefix = name + '.';
+        if (array) {
+          closed.push_back(name);
+        } else {
+          tables.emplace_back(name, out.size());
         }
       }
       i += count;
@@ -442,10 +473,37 @@ bool EditConfig(const fs::path& config, const std::vector<ConfigEdit>& edits) {
     i += count;
   }
   std::string added;
+  std::vector<std::string> in_tables(tables.size());
   for (size_t i = 0; i < edits.size(); ++i) {
-    if (!applied[i] && edits[i].value && (!edits[i].update_only || has_old_key[i])) {
-      added.append(edits[i].key).append(" = ").append(*edits[i].value).append(eol);
+    if (applied[i] || !edits[i].value || (edits[i].update_only && !has_old_key[i])) {
+      continue;
     }
+    // TOML rejects the whole file when a dotted key a.b stands above the file's
+    // own [a]: the line goes into the closest such table. Where there is none
+    // to take it (a value or an array of that name), it is left out.
+    const std::string& key = edits[i].key;
+    size_t table = tables.size();
+    bool blocked = false;
+    for (size_t dot = key.find('.'); dot != std::string::npos; dot = key.find('.', dot + 1)) {
+      const std::string_view head = std::string_view(key).substr(0, dot);
+      for (size_t t = 0; t < tables.size(); ++t) {
+        if (tables[t].first == head) table = t;
+      }
+      blocked = blocked || std::find(closed.begin(), closed.end(), head) != closed.end();
+    }
+    if (blocked || std::any_of(tables.begin(), tables.end(), [&](const auto& t) { return t.first == key; })) {
+      continue;
+    }
+    std::string& into = table == tables.size() ? added : in_tables[table];
+    const size_t skip = table == tables.size() ? 0 : tables[table].first.size() + 1;
+    into.append(key, skip).append(" = ").append(*edits[i].value).append(eol);
+  }
+  // Last table first, so the places before it stay where they were.
+  for (size_t t = tables.size(); t-- > 0;) {
+    if (in_tables[t].empty()) continue;
+    const size_t at = tables[t].second;
+    if (out[at - 1] != '\n') in_tables[t].insert(0, eol);
+    out.insert(at, in_tables[t]);
   }
   if (!added.empty()) {
     if (insert_at != std::string::npos) {
