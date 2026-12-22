@@ -39,6 +39,7 @@ constexpr float kWidth = 620.0f;
 
 std::atomic<bool> g_open{false};
 std::atomic<bool> g_open_asked{false};
+std::atomic<uint64_t> g_card_asked{0};  // XUID
 
 std::string ClipboardText() {
     std::string out;
@@ -106,13 +107,15 @@ public:
 
 protected:
     void OnDraw(ImGuiIO& io) override {
-        if (g_open_asked.exchange(false) && !g_open.load()) Toggle();
+        const uint64_t card = g_card_asked.exchange(0);
+        if ((g_open_asked.exchange(false) || card) && !g_open.load()) Toggle();
         if (!g_open.load()) return;
         view_ = fr::GetView();
         if (view_.replies != seen_reply_) {
             seen_reply_ = view_.replies;
             said_ = view_.reply;
         }
+        if (card) OpenCard(card);
 
         bool b_pressed = false;
         const bool pad = FeedBrowserGamepad(io, &b_pressed);
@@ -126,7 +129,7 @@ protected:
         ImGui::SetNextWindowSize(size, ImGuiCond_Always);
         const bool sub_page = page_ != Page::kTabs;
         const mcla::ui::Prompt prompts[] = {
-            {sub_page ? "BACK" : "CLOSE", mcla::ui::CloseKeyLabel("friends window"), mcla::ui::kPromptBack}};
+            {sub_page && !from_game_ ? "BACK" : "CLOSE", mcla::ui::CloseKeyLabel("friends window"), mcla::ui::kPromptBack}};
         ImGui::PushFont(nullptr, kTextSize);
         const bool panel = mcla::ui::BeginPanel("###larecomp_friends", "FRIENDS", mcla::ui::PanelIcon::kInfo,
                                                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
@@ -149,7 +152,8 @@ protected:
 
         const bool typing = ImGui::GetIO().WantTextInput;
         if (close_clicked || ((b_pressed || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) && !typing)) {
-            if (sub_page)
+            // A card the game opened closes back to the game.
+            if (sub_page && !from_game_)
                 Go(Page::kTabs);
             else
                 Close_();
@@ -158,7 +162,158 @@ protected:
 
 private:
     enum class Tab { kFriends, kRequests, kRecent, kAdd, kPrivacy };
-    enum class Page { kTabs, kPlayer, kBlocked };
+    enum class Page { kTabs, kPlayer, kBlocked, kCard };
+
+    enum class Who { kSelf, kFriend, kIncoming, kSent, kRecent, kBlocked, kUnknown };
+
+    void OpenCard(uint64_t xuid) {
+        card_xuid_ = xuid;
+        from_game_ = true;
+        said_.clear();
+        Go(Page::kCard);
+        const fr::Person* p = nullptr;
+        const Who who = Find(xuid, p);
+        if (who == Who::kFriend) fr::RequestProfile(p->id);
+        if (who == Who::kSelf) std::snprintf(about_, sizeof(about_), "%s", view_.about.c_str());
+    }
+
+    Who Find(uint64_t xuid, const fr::Person*& out) const {
+        if (xuid == view_.self.xuid) {
+            out = &view_.self;
+            return Who::kSelf;
+        }
+        const std::pair<const std::vector<fr::Person>*, Who> lists[] = {{&view_.friends, Who::kFriend},
+                                                                       {&view_.incoming, Who::kIncoming},
+                                                                       {&view_.sent, Who::kSent},
+                                                                       {&view_.blocked, Who::kBlocked},
+                                                                       {&view_.recent, Who::kRecent}};
+        for (const auto& [people, who] : lists)
+            for (const fr::Person& p : *people)
+                if (p.xuid == xuid) {
+                    out = &p;
+                    return who;
+                }
+        return Who::kUnknown;
+    }
+
+    // The name's first letter where a picture would be.
+    static void CardHead(const std::string& nick, const std::string& under) {
+        const float side = 72.0f;
+        const ImVec2 low = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImVec2(side, side));
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        draw->AddRectFilled(low, ImVec2(low.x + side, low.y + side), ImGui::GetColorU32(ImGuiCol_FrameBg), 8.0f);
+        const char first[2] = {nick.empty() ? '?' : nick[0], 0};
+        ImGui::PushFont(nullptr, kTextSize * 2.0f);
+        const ImVec2 glyph = ImGui::CalcTextSize(first);
+        draw->AddText(ImVec2(low.x + (side - glyph.x) * 0.5f, low.y + (side - glyph.y) * 0.5f),
+                      ImGui::GetColorU32(ImGuiCol_Text), first);
+        ImGui::PopFont();
+        ImGui::SameLine();
+        ImGui::BeginGroup();
+        ImGui::PushFont(nullptr, kTextSize * 1.3f);
+        ImGui::TextUnformatted(nick.c_str());
+        ImGui::PopFont();
+        Dim(under);
+        ImGui::EndGroup();
+        ImGui::Separator();
+    }
+
+    static void Field(const char* label, const std::string& value) {
+        ImGui::TextUnformatted(label);
+        ImGui::SameLine();
+        const std::string shown = value.empty() ? "-" : value;
+        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(),
+                                      ImGui::GetContentRegionMax().x - ImGui::CalcTextSize(shown.c_str()).x));
+        ImGui::TextColored(mcla::ui::kColorCyan, "%s", shown.c_str());
+    }
+
+    void DrawOwnCard() {
+        CardHead(view_.self.nick, "You");
+        Section("ABOUT YOU");
+        ImGui::SetNextItemWidth(-ButtonWidth("Save") - ImGui::GetStyle().ItemSpacing.x);
+        const bool enter = ImGui::InputTextWithHint("##about", "friends read this", about_, sizeof(about_),
+                                                    ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SameLine();
+        if (ImGui::Button("Save") || enter) {
+            fr::SetAbout(about_);
+            said_ = fr::CleanText(about_, fr::kAboutSize - 1).empty() && about_[0] ? "Links are not allowed."
+                                                                                : "Saved.";
+        }
+        Field("Favorite car", view_.favorite_car);
+        if (!view_.driving.empty() && ImGui::Button(("Use " + view_.driving).c_str())) fr::SetFavoriteCar(view_.driving);
+        if (!view_.favorite_car.empty()) {
+            if (!view_.driving.empty()) ImGui::SameLine();
+            if (ImGui::Button("Clear car")) fr::SetFavoriteCar({});
+        }
+        ImGui::Separator();
+        Field("Friend code", view_.code);
+        if (!view_.code.empty() && ImGui::Button("Copy")) SetClipboard(view_.code), said_ = "Code copied.";
+    }
+
+    void DrawCard() {
+        const fr::Person* found = nullptr;
+        const Who who = Find(card_xuid_, found);
+        if (who == Who::kSelf) {
+            DrawOwnCard();
+            return;
+        }
+        if (who == Who::kUnknown) {
+            CardHead("Unknown player", "Not in your lists");
+            Dim("Nothing is known about this player. Both need a server with friends.");
+            return;
+        }
+        const fr::Person p = *found;
+        if (who == Who::kFriend) {
+            CardHead(p.nick, Where(p));
+            const bool here = view_.card_id == p.id && view_.card_known;
+            if (here && !view_.card_about.empty()) ImGui::TextWrapped("\"%s\"", view_.card_about.c_str());
+            Field("Favorite car", here ? view_.card_car : std::string());
+            if (!here) Dim("The profile shows while your friend is online.");
+            if (p.since) Field("Friends since", Date(p.since));
+            ImGui::Separator();
+            if (p.flags & (fr::kRoomOpen | fr::kInvited)) {
+                if (Primary("Join")) Join(p.id);
+                ImGui::SameLine();
+            }
+            if (p.flags & fr::kOnline) {
+                if (ImGui::Button("Invite")) fr::Do("invite", p.id);
+                ImGui::SameLine();
+            }
+            if (ImGui::Button("Options")) {
+                picked_ = p.id;
+                from_game_ = false;
+                Go(Page::kPlayer);
+            }
+        } else if (who == Who::kIncoming) {
+            CardHead(p.nick, "Wants to be your friend");
+            if (Primary("Accept")) fr::Do("accept", p.id);
+            ImGui::SameLine();
+            if (ImGui::Button("Decline")) fr::Do("decline", p.id);
+            ImGui::SameLine();
+            if (ImGui::Button("Block")) fr::Do("block", p.id);
+        } else if (who == Who::kSent) {
+            CardHead(p.nick, "Friend request sent");
+            if (ImGui::Button("Cancel request")) fr::Do("remove", p.id);
+        } else if (who == Who::kBlocked) {
+            CardHead(p.nick, "Blocked");
+            if (ImGui::Button("Unblock")) fr::Do("unblock", p.id);
+        } else if (p.guest) {
+            CardHead(p.nick, "Guest - cannot be added");
+        } else {
+            CardHead(p.nick, "Not your friend");
+            if (Primary("Add friend")) fr::Do("add", p.id);
+            ImGui::SameLine();
+            if (ImGui::Button("Block")) fr::Do("block", p.id);
+        }
+    }
+
+    static std::string Date(int64_t when) {
+        const std::time_t t = std::time_t(when);
+        char date[32];
+        std::strftime(date, sizeof(date), "%d %b %Y", std::localtime(&t));
+        return date;
+    }
 
     void Go(Page page) {
         page_ = page;
@@ -246,7 +401,9 @@ private:
                                    : "Not connected to a server with friends.");
             ImGui::Separator();
         }
-        if (page_ == Page::kPlayer)
+        if (page_ == Page::kCard)
+            DrawCard();
+        else if (page_ == Page::kPlayer)
             DrawPlayer();
         else if (page_ == Page::kBlocked)
             DrawBlocked();
@@ -305,6 +462,8 @@ private:
 
     void OpenPlayer(const fr::Person& p) {
         picked_ = p.id;
+        card_xuid_ = p.xuid;
+        from_game_ = false;
         said_.clear();
         Go(Page::kPlayer);
     }
@@ -366,6 +525,10 @@ private:
         }
         ImGui::Separator();
         if (Option("Favorite", it->favorite ? "On" : "Off")) fr::Do("favorite", picked_);
+        if (Option("View profile", ">")) {
+            OpenCard(it->xuid);
+            from_game_ = false;
+        }
         if (Confirmed(1, "Remove friend")) {
             fr::Do("remove", picked_);
             Go(Page::kTabs);
@@ -458,6 +621,10 @@ private:
         if (Option("Show what I'm doing", view_.show_presence ? "On" : "Off"))
             fr::Do(std::string("presence ") + (view_.show_presence ? "off" : "on"));
         if (Option("Blocked players", std::to_string(view_.blocked.size()))) Go(Page::kBlocked);
+        if (Option("My profile", ">")) {
+            OpenCard(view_.self.xuid);
+            from_game_ = false;
+        }
     }
 
     void DrawBlocked() {
@@ -469,6 +636,7 @@ private:
 
     void Close_() {
         g_open.store(false);
+        from_game_ = false;
         pad_block_.Set(false);
         auto& io = ui_->GetImGuiIO();
         io.ConfigFlags &= ~(ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard);
@@ -488,6 +656,9 @@ private:
     uint32_t seen_reply_ = 0;
     std::string said_;
     char code_[40] = {};
+    char about_[fr::kAboutSize] = {};
+    uint64_t card_xuid_ = 0;
+    bool from_game_ = false;  // the card was opened by the game: BACK leaves
 };
 
 }  // namespace
@@ -524,6 +695,8 @@ private:
 }  // namespace
 
 void FriendsWindowOpen() { g_open_asked.store(true); }
+
+void FriendsCardOpen(uint64_t xuid) { g_card_asked.store(xuid); }
 
 void StartFriendsWindow(rex::ui::IUISystem& ui) {
     if (g_dialog) return;
