@@ -312,6 +312,10 @@ class Connections {
   bool Add(Socket socket, uint32_t ip) {
     std::lock_guard<std::mutex> lock(mutex_);
     NoSigpipe(socket);
+#if !defined(_WIN32)
+    // Ready() waits with select(), which cannot take this descriptor.
+    if (socket < 0 || socket >= FD_SETSIZE) return false;
+#endif
     if (stopping_ || !Nonblocking(socket) || !NoDelay(socket)) return false;
     {
       std::lock_guard<std::mutex> counts_lock(counts_->mutex);
