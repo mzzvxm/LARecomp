@@ -71,6 +71,8 @@ struct Shared {
     std::deque<std::string> notices;
     Activity activity = Activity::kUnknown;
     std::string car;
+    std::optional<std::string> new_about, new_favorite_car;  // from the card
+    std::optional<Id> card;                                  // whose card was asked for
 };
 Shared& g_shared = larecomp::Leak<Shared>();
 std::atomic<bool> g_active{false};  // a relay with friends has answered
@@ -163,6 +165,7 @@ class Worker {
         list_.Load(list_file_);
         seq_ = static_cast<uint32_t>(UnixNow());
         action_seq_ = seq_;
+        card_seq_ = seq_;
 
         auto next_sync = std::chrono::steady_clock::now();
         for (;;) {
@@ -170,6 +173,7 @@ class Worker {
             const auto now = std::chrono::steady_clock::now();
             Receive();
             Commands();
+            Card(now);
             Invites();
             if (now >= next_sync) {
                 next_sync = now + std::chrono::milliseconds(kSyncEveryMs);
@@ -180,6 +184,8 @@ class Worker {
                     list_.car = g_shared.car;
                 }
                 for (auto& body : list_.BuildSync(++seq_)) sent = SendSigned(kSync, std::move(body)) || sent;
+                // With every sync: the relay forgets the card when it forgets the player.
+                if (server_ == Server::kOk) SendCard();
                 // Offline, or the relay stopped answering: nobody is online as far as we know.
                 if (!sent || now - heard_ > std::chrono::milliseconds(kStateStaleMs)) {
                     list_.live.clear();
@@ -225,8 +231,61 @@ class Worker {
                 }
             } else if (m.type == kReply) {
                 Reply(m.body);
+            } else if (m.type == kProfile) {
+                TakeCard(m.body);
             }
         }
+    }
+
+    void SendCard() {
+        ProfileBody body{};
+        body.seq = ++card_seq_;
+        std::memcpy(body.about, list_.about.data(), std::min(list_.about.size(), kAboutSize - 1));
+        std::memcpy(body.car, list_.favorite_car.data(), std::min(list_.favorite_car.size(), kCarSize - 1));
+        const auto* bytes = reinterpret_cast<const uint8_t*>(&body);
+        SendSigned(kProfile, {bytes, bytes + sizeof(body)});
+    }
+
+    // The card's edits, and the get for the friend being looked at.
+    void Card(std::chrono::steady_clock::time_point now) {
+        std::optional<std::string> about, car;
+        std::optional<Id> wanted;
+        {
+            std::lock_guard lock(g_shared.mutex);
+            about.swap(g_shared.new_about);
+            car.swap(g_shared.new_favorite_car);
+            wanted.swap(g_shared.card);
+        }
+        if (about) list_.about = CleanText(*about, kAboutSize - 1), list_.dirty = true;
+        if (car) list_.favorite_car = CleanText(*car, kCarSize - 1), list_.dirty = true;
+        if ((about || car) && server_ == Server::kOk) SendCard();
+        if (wanted) {
+            card_id_ = *wanted;
+            card_known_ = false;
+            card_about_.clear();
+            card_car_.clear();
+            card_tries_ = 3;
+            card_due_ = now;
+        }
+        if (!card_tries_ || now < card_due_ || server_ != Server::kOk) return;
+        --card_tries_;
+        card_due_ = now + kResend;
+        ProfileGetBody get{};
+        get.seq = ++card_seq_;
+        std::memcpy(get.id, card_id_.data(), kIdSize);
+        const auto* bytes = reinterpret_cast<const uint8_t*>(&get);
+        SendSigned(kProfileGet, {bytes, bytes + sizeof(get)});
+    }
+
+    void TakeCard(const std::vector<uint8_t>& body) {
+        ProfileData card{};
+        if (body.size() != sizeof(card)) return;
+        std::memcpy(&card, body.data(), sizeof(card));
+        if (std::memcmp(card.id, card_id_.data(), kIdSize)) return;
+        card_tries_ = 0;
+        card_known_ = card.known != 0;
+        card_about_ = CleanText({card.about, kAboutSize}, kAboutSize - 1);
+        card_car_ = CleanText({card.car, kCarSize}, kCarSize - 1);
     }
 
     void Reply(const std::vector<uint8_t>& body) {
@@ -330,6 +389,7 @@ class Worker {
         View view = MakeView();
 
         std::lock_guard lock(g_shared.mutex);
+        view.driving = g_shared.car;
         g_shared.view = std::move(view);
         g_shared.friends = std::move(friends);
         g_shared.ids = std::move(ids);
@@ -352,6 +412,18 @@ class Worker {
         v.show_presence = list_.show_presence;
         v.reply = reply_;
         v.replies = replies_;
+        {
+            const identity::KeyPair keys = identity::Keys();
+            std::memcpy(v.self.id.data(), keys.pub, kIdSize);
+            v.self.nick = identity::Nick();
+            v.self.xuid = identity::Xuid();
+        }
+        v.about = list_.about;
+        v.favorite_car = list_.favorite_car;
+        v.card_id = card_id_;
+        v.card_known = card_known_;
+        v.card_about = card_about_;
+        v.card_car = card_car_;
         const auto flags = [&](const Id& id) -> uint16_t {
             const auto it = list_.live.find(id);
             return it == list_.live.end() ? 0 : it->second.flags;
@@ -372,6 +444,8 @@ class Worker {
             if (!list_.contacts.count(id))
                 v.recent.push_back({id, r.nick, flags(id), false, 0, 0, r.when, Activity::kUnknown, {}, r.guest});
         v.waiting.assign(list_.codes.begin(), list_.codes.end());
+        for (auto* people : {&v.friends, &v.incoming, &v.sent, &v.recent, &v.blocked})
+            for (Person& p : *people) p.xuid = XuidOf(p.id);
         // Invites first, then favorites, then whoever is online.
         const auto rank = [](const Person& p) {
             return (p.flags & kInvited ? 0 : 4) + (p.favorite ? 0 : 2) + (p.flags & kOnline ? 0 : 1);
@@ -414,6 +488,12 @@ class Worker {
     uint32_t replies_ = 0;
     Server server_ = Server::kNone;
     std::optional<Pending> action_;
+    Id card_id_{};
+    bool card_known_ = false;
+    std::string card_about_, card_car_;
+    int card_tries_ = 0;
+    std::chrono::steady_clock::time_point card_due_{};
+    uint32_t card_seq_ = 0;
     uint32_t seq_ = 0, action_seq_ = 0;
     std::chrono::steady_clock::time_point heard_{};
     bool told_unverified_ = false;
@@ -442,6 +522,21 @@ void Do(const std::string& line) {
 void Do(const std::string& verb, const Id& id) {
     std::lock_guard lock(g_shared.mutex);
     if (g_shared.actions.size() < 16) g_shared.actions.emplace_back(verb, id);
+}
+
+void SetAbout(const std::string& text) {
+    std::lock_guard lock(g_shared.mutex);
+    g_shared.new_about = text;
+}
+
+void SetFavoriteCar(const std::string& car) {
+    std::lock_guard lock(g_shared.mutex);
+    g_shared.new_favorite_car = car;
+}
+
+void RequestProfile(const Id& id) {
+    std::lock_guard lock(g_shared.mutex);
+    g_shared.card = id;
 }
 
 void Start() {
