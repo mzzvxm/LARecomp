@@ -29005,6 +29005,20 @@ name = "NetPool_8227CD50"
 registers = ["r31"]
 jump_address_on_true = 0x8227CD6C
 
+# Per-peer send list of the net manager: room for all 30 remote players, and no append past the end
+# (src/mc_engine/online/net_peer_list.cpp). Always on.
+[[midasm_hook]]
+address = 0x8226EA74
+name = "NetPeerList_8226EA74"
+registers = ["r4"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82298C64
+name = "NetPeerList_82298C64"
+registers = ["r3"]
+jump_address_on_true = 0x82298CA8
+
 
 # Online races keep at most 16 racers when the session holds more players
 # (src/mc_engine/online/net_race.cpp). Always on; nothing changes in a session of 16 or fewer.
