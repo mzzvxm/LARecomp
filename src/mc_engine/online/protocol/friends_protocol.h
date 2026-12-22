@@ -52,6 +52,14 @@ constexpr size_t kCodeChars = 10;
 constexpr size_t kCodeSize = kCodeChars + 1;
 constexpr size_t kCarSize = 24;   // car name, NUL padded
 constexpr size_t kAboutSize = 141;  // profile text, UTF-8, 140 bytes + NUL
+// The player's picture: a square of raw RGB565 pixels, so nothing a receiver
+// gets has to be parsed. It goes in parts under kProfile / kProfileGet, told
+// apart from the card by the body's size.
+constexpr size_t kPictureSide = 96;
+constexpr size_t kPictureBytes = kPictureSide * kPictureSide * 2;
+constexpr size_t kPictureChunk = 768;
+constexpr uint16_t kPictureParts = uint16_t(kPictureBytes / kPictureChunk);
+static_assert(kPictureParts * kPictureChunk == kPictureBytes);
 constexpr size_t kSigSize = 64;   // at the end of every game -> relay message
 
 constexpr size_t kMaxFriends = 100;
@@ -155,7 +163,34 @@ struct ProfileData {
     char about[kAboutSize];
     char car[kCarSize];
 };
+struct PictureSet {
+    uint32_t seq;
+    uint32_t hash;   // PictureHash of the whole picture
+    uint16_t part;
+    uint16_t parts;  // 0: no picture any more
+    uint8_t data[kPictureChunk];
+};
+struct PictureGet {
+    uint32_t seq;
+    uint8_t id[kIdSize];
+    uint32_t have;  // the hash the asker holds: nothing is sent for the same
+};
+struct PictureData {
+    uint32_t seq;
+    uint8_t id[kIdSize];
+    uint32_t hash;
+    uint16_t part;
+    uint16_t parts;  // 0: there is no picture
+    uint8_t data[kPictureChunk];
+};
 #pragma pack(pop)
+
+// FNV-1a; never 0, which stands for "no picture".
+inline uint32_t PictureHash(const uint8_t* data, size_t len) {
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < len; ++i) h = (h ^ data[i]) * 16777619u;
+    return h ? h : 1;
+}
 
 constexpr size_t kSyncPerPart = (kBodyMax - sizeof(SyncHead) - kSigSize) / sizeof(SyncEntry);
 constexpr size_t kStatePerPart = (kBodyMax - sizeof(StateHead)) / sizeof(StateEntry);
