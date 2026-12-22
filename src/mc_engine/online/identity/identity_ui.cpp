@@ -1,5 +1,8 @@
 #include "identity_ui.h"
 
+#include "../friends/friends_ui.h"
+#include "mc_engine/ui/hub.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cstring>
@@ -135,7 +138,12 @@ IdentityDialog* g_dialog = nullptr;
 
 class IdentityDialog final : public mcla::ui::PanelDialog {
 public:
-    explicit IdentityDialog(rex::ui::IUISystem& ui) : ui_(&ui) { g_dialog = this; }
+    explicit IdentityDialog(rex::ui::IUISystem& ui) : ui_(&ui) {
+        g_dialog = this;
+        hub::Register(hub::kProfile, {[] { if (g_dialog) g_dialog->Open_(Page::kManage); },
+                                      [] { if (g_dialog) g_dialog->Close_(); },
+                                      [] { return g_open.load(); }});
+    }
     ~IdentityDialog() override {
         g_dialog = nullptr;
         pad_block_.Set(false);
@@ -160,33 +168,28 @@ protected:
         if (pad) io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
         io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard;
 
-        // As tall as the page asks for (measured on the last frame), so a short
-        // page does not leave an empty box over the game.
-        const ImVec2 size(std::min(io.DisplaySize.x - 40.0f, 540.0f), std::min(io.DisplaySize.y - 40.0f, height_));
-        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
-                                ImVec2(0.5f, 0.5f));
-        ImGui::SetNextWindowSize(size, ImGuiCond_Always);
+        hub::PlaceWindow(io);
         // The word follows the device the player used last (B, CIRCLE or ESC), not whether a pad is plugged in.
         const bool sub_page = !IsRoot(page_);
         const mcla::ui::Prompt prompts[] = {
             {sub_page ? "BACK" : "CLOSE", mcla::ui::CloseKeyLabel("identity window"), mcla::ui::kPromptBack}};
         ImGui::PushFont(nullptr, kTextSize);
-        const bool panel = mcla::ui::BeginPanel("###larecomp_identity", "ONLINE IDENTITY", mcla::ui::PanelIcon::kInfo,
+        const bool panel = mcla::ui::BeginPanel(hub::kWindowId, hub::kTitle, mcla::ui::PanelIcon::kInfo,
                                                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
                                                     ImGuiWindowFlags_NoScrollWithMouse,
-                                                prompts, kTitle);
+                                                prompts);
         // The page scrolls inside the body; the footer bar stays put. EndChild
         // pairs with every BeginChild, whatever it returns.
+        if (panel) hub::TabStrip(hub::kProfile);
         const float body_h = panel ? ImGui::GetContentRegionAvail().y - mcla::ui::PanelBottomReserve() : 0.0f;
-        const float chrome_h = panel ? ImGui::GetWindowHeight() - body_h : 0.0f;
-        const bool body = panel && ImGui::BeginChild("##identity_body", ImVec2(0.0f, body_h));
+        const float width = page_ == Page::kManage ? 1060.0f : 540.0f;
+        const bool body = panel && hub::BeginColumn("##identity_body", width, body_h);
         if (body) {
             if (first_frame_) {
                 ImGui::SetWindowFocus();
                 first_frame_ = false;
             }
             DrawPage();
-            height_ = chrome_h + ImGui::GetCursorPosY() + ImGui::GetStyle().WindowPadding.y;
         }
         if (panel) ImGui::EndChild();
         const bool close_clicked = mcla::ui::EndPanel() == 0;
@@ -198,12 +201,14 @@ protected:
                 Go(Parent());
             else
                 Close_();
+        } else {
+            hub::Apply();
         }
     }
 
 private:
     // The setup is kName > kCode > kDone, with kTaken in place of kName when
-    // the nick belongs to someone else. kManage is what F8 shows.
+    // the nick belongs to someone else. kManage is what the My profile tab shows.
     enum class Page { kName, kTaken, kCode, kDone, kManage, kRecover, kChange, kBackup, kKeptCode };
     enum class RestartPage { kNone, kImportedBackup, kChangedNick };
 
@@ -222,7 +227,7 @@ private:
     // someone claiming the nick, the nick being taken. Never over a join under
     // way; it waits for it to end.
     void AutoOpen() {
-        if (g_open.load()) return;
+        if (hub::OpenTab() >= 0) return;
         const browser::JoinPhase join = browser::GetJoinStatus().phase;
         if (join != browser::JoinPhase::kIdle && join != browser::JoinPhase::kFailed) return;
         std::string reason;
@@ -246,7 +251,7 @@ private:
         }
     }
 
-    // The player can put the code's window off for 30 days or for good; F8
+    // The player can put the code's window off for 30 days or for good; the
     // still shows it.
     static bool CodeReminderDue() {
         const int64_t after = id::RecoveryCodeRemindAfter();
@@ -435,7 +440,7 @@ private:
     void DrawDone() {
         Steps(3);
         Heading("You are ready");
-        Note("You can change any of this later with F8.");
+        Note("You can change any of this later in My profile (F6).");
         if (Primary("Play")) Close_();
     }
 
@@ -459,6 +464,19 @@ private:
     bool Row(const char* label) { return ImGui::Button(label, ImVec2(-1.0f, 0.0f)); }
 
     void DrawManage() {
+        if (!ImGui::BeginTable("##profile", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_BordersInnerV)) return;
+        ImGui::TableNextColumn();
+        DrawProfileCard();
+        ImGui::TableNextColumn();
+        DrawIdentity();
+        ImGui::EndTable();
+    }
+
+    // Picture, description and favorite car live with the friends.
+    static void DrawProfileCard() { FriendsDrawOwnCard(); }
+
+    void DrawIdentity() {
+        Heading("Online identity");
         DrawBigNick();
         DrawNickState();
         // The detail only says more than the line above when something is wrong.
@@ -692,8 +710,6 @@ private:
     bool shown_taken_ = false;
     bool first_frame_ = false;
     static constexpr float kTextSize = 18.0f;
-    static constexpr float kTitle = 26.0f;
-    float height_ = 360.0f;  // the window, as the last frame's page needed it
     bool focus_primary_ = false;
     Page page_ = Page::kManage;
     Page root_ = Page::kManage;  // the last root page shown
