@@ -2774,6 +2774,9 @@ else()
     add_executable(larecomp_pause_tab_rows_test EXCLUDE_FROM_ALL src/mc_engine/menus/pause_tab_rows_test.cpp)
     add_executable(larecomp_system_link_rows_test EXCLUDE_FROM_ALL src/mc_engine/menus/system_link_rows_test.cpp)
     add_executable(larecomp_online_version_test EXCLUDE_FROM_ALL src/mc_engine/online/online_version_test.cpp)
+    # Which tournament replies may still be written into the game, and the server browser's refresh pace and master-list reuse:
+    # pure logic, no SDK. cmake --build <build dir> --target <name>, then run it (exit 0 = passed).
+    add_executable(larecomp_tournament_reply_gate_test EXCLUDE_FROM_ALL src/mc_engine/online/tournament_reply_gate_test.cpp)
     # The net manager's send list (room for 30 remote players, no append past the end) and the priority-send rule of the car sync:
     # pure logic, no SDK. cmake --build <build dir> --target <name>, then run it (exit 0 = passed).
     add_executable(larecomp_net_peer_list_test EXCLUDE_FROM_ALL src/mc_engine/online/net_peer_list_test.cpp)
