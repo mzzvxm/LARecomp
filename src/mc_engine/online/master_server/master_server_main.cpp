@@ -527,12 +527,14 @@ void HandleMasterHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& 
   }
   std::lock_guard<std::mutex> lk(g_mtx);
   if (path == "/servers" && (req.method == "GET" || req.method == "POST")) {
-    for (const auto& kv : g_listed) body += kv.first + "\n";
+    for (const auto& kv : g_listed)
+      if (!larecomp::master_admin::Hidden().Has(kv.first)) body += kv.first + "\n";
   } else if (path == "/" && req.method == "GET") {
     body = "larecomp master server: " + std::to_string(g_listed.size()) + " relay(s) listed, " +
            std::to_string(registry.size()) + " nick(s) registered\nidentity_master_key = " +
            master_pub + "\n\n";
     for (const auto& kv : g_listed)
+      if (!larecomp::master_admin::Hidden().Has(kv.first))
       body += kv.first + "  \"" + kv.second.name + "\"  players " +
               std::to_string(kv.second.players) + "  rooms " + std::to_string(kv.second.rooms) + "\n";
   } else {
