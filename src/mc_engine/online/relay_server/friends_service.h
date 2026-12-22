@@ -50,6 +50,7 @@ class Service {
     static constexpr int kJoinsPerHour = 30;
     static constexpr int kCodesPerHour = 10;  // different codes tried
     static constexpr int kProfilesPerMinute = 30;
+    static constexpr int kPicturesPerMinute = 30;
 
     // One sync part. True when it completed a sync: then State() answers it.
     bool Sync(const Id& id, const uint8_t* body, size_t len, int64_t now) {
@@ -260,6 +261,74 @@ class Service {
         return true;
     }
 
+    // One part of the player's picture. It shows once every part is in and the
+    // whole matches its hash.
+    bool SetPicture(const Id& id, const uint8_t* body, size_t len) {
+        PictureSet in{};
+        auto self = players_.find(id);
+        if (len != sizeof(in) || self == players_.end()) return false;
+        std::memcpy(&in, body, sizeof(in));
+        Player& p = self->second;
+        if (!in.parts) {
+            p.picture.clear();
+            p.staging.clear();
+            p.picture_hash = p.staging_hash = 0;
+            return true;
+        }
+        if (in.parts != kPictureParts || in.part >= kPictureParts || !in.hash) return false;
+        if (in.hash == p.picture_hash) return true;
+        if (in.hash != p.staging_hash) {
+            p.staging.assign(kPictureBytes, 0);
+            p.staging_hash = in.hash;
+            p.staging_mask = 0;
+        }
+        std::memcpy(p.staging.data() + in.part * kPictureChunk, in.data, kPictureChunk);
+        p.staging_mask |= 1u << in.part;
+        if (p.staging_mask != (1u << kPictureParts) - 1) return true;
+        if (PictureHash(p.staging.data(), p.staging.size()) == in.hash) {
+            p.picture = std::move(p.staging);
+            p.picture_hash = in.hash;
+        }
+        p.staging.clear();
+        p.staging_hash = 0;
+        return true;
+    }
+
+    // A picture asked for, under the same rule as the card. Nothing comes back
+    // for one the asker already holds, or for who may not see it.
+    std::vector<PictureData> Picture(const Id& id, const uint8_t* body, size_t len, const std::vector<Member>& online,
+                                     int64_t now) {
+        std::vector<PictureData> out;
+        PictureGet in{};
+        auto self = players_.find(id);
+        if (len != sizeof(in) || self == players_.end() || !Find(online, id)) return out;
+        std::memcpy(&in, body, sizeof(in));
+        if (!Spend(id, kWindowPicture, kPicturesPerMinute, 60000, now)) return out;
+        Id target;
+        std::memcpy(target.data(), in.id, kIdSize);
+        const Member* m = Find(online, target);
+        const auto it = players_.find(target);
+        if (!m || it == players_.end()) return out;
+        const Player& p = self->second;
+        const Player& other = it->second;
+        const bool mutual = p.friends.count(target) && other.friends.count(id) && !p.blocked.count(target) &&
+                            !other.blocked.count(id);
+        if (target != id && !(mutual && Visible(other, *m))) return out;
+        if (other.picture_hash == in.have) return out;
+        const uint16_t parts = other.picture_hash ? kPictureParts : 0;
+        for (uint16_t i = 0; i < std::max<uint16_t>(parts, 1); ++i) {
+            PictureData d{};
+            d.seq = in.seq;
+            std::memcpy(d.id, in.id, kIdSize);
+            d.hash = other.picture_hash;
+            d.part = i;
+            d.parts = parts;
+            if (parts) std::memcpy(d.data, other.picture.data() + i * kPictureChunk, kPictureChunk);
+            out.push_back(d);
+        }
+        return out;
+    }
+
     // A card asked for: a mutual friend's, while it can be seen, or one's own.
     bool Profile(const Id& id, const uint8_t* body, size_t len, const std::vector<Member>& online, int64_t now,
                  ProfileData& out) {
@@ -311,7 +380,7 @@ class Service {
     }
 
  private:
-    enum Window { kWindowSync, kWindowRequestHour, kWindowRequestDay, kWindowInvite, kWindowJoin, kWindowProfile, kWindowCount };
+    enum Window { kWindowSync, kWindowRequestHour, kWindowRequestDay, kWindowInvite, kWindowJoin, kWindowProfile, kWindowPicture, kWindowCount };
 
     struct Player {
         int64_t seen = 0;
@@ -335,6 +404,8 @@ class Service {
         ReplyBody last_reply{};
         uint32_t profile_seq = 0;
         std::string about, favorite_car;
+        std::vector<uint8_t> picture, staging;
+        uint32_t picture_hash = 0, staging_hash = 0, staging_mask = 0;
     };
     struct Count {
         int64_t since = 0;

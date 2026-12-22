@@ -8,6 +8,9 @@
 #include <cstdio>
 #include <ctime>
 #include <deque>
+#include <set>
+#include <map>
+#include <fstream>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -79,6 +82,9 @@ struct Shared {
     std::string car;
     std::optional<std::string> new_about, new_favorite_car;  // from the card
     std::optional<Id> card;                                  // whose card was asked for
+    std::optional<std::vector<uint8_t>> new_picture;
+    std::optional<bool> show_pictures;
+    std::set<Id> pictures_wanted;
 };
 Shared& g_shared = larecomp::Leak<Shared>();
 std::atomic<bool> g_active{false};  // a relay with friends has answered
@@ -169,6 +175,8 @@ class Worker {
         command_file_ = root / "friends_cmd.txt";
         status_file_ = root / "friends_status.txt";
         list_.Load(list_file_);
+        picture_file_ = root / ("friends_picture_" + tag + ".bin");
+        LoadOwnPicture();
         seq_ = static_cast<uint32_t>(UnixNow());
         action_seq_ = seq_;
         card_seq_ = seq_;
@@ -180,6 +188,7 @@ class Worker {
             Receive();
             Commands();
             Card(now);
+            Pictures(now);
             Invites();
             if (now >= next_sync) {
                 next_sync = now + std::chrono::milliseconds(kSyncEveryMs);
@@ -238,7 +247,10 @@ class Worker {
             } else if (m.type == kReply) {
                 Reply(m.body);
             } else if (m.type == kProfile) {
-                TakeCard(m.body);
+                if (m.body.size() == sizeof(PictureData))
+                    TakePicture(m.body);
+                else
+                    TakeCard(m.body);
             }
         }
     }
@@ -250,6 +262,122 @@ class Worker {
         std::memcpy(body.car, list_.favorite_car.data(), std::min(list_.favorite_car.size(), kCarSize - 1));
         const auto* bytes = reinterpret_cast<const uint8_t*>(&body);
         SendSigned(kProfile, {bytes, bytes + sizeof(body)});
+    }
+
+    void LoadOwnPicture() {
+        std::ifstream in(picture_file_, std::ios::binary);
+        std::vector<uint8_t> data(kPictureBytes + 1);
+        in.read(reinterpret_cast<char*>(data.data()), data.size());
+        if (size_t(in.gcount()) != kPictureBytes) return;
+        data.resize(kPictureBytes);
+        own_ = std::make_shared<Picture>(Picture{PictureHash(data.data(), data.size()), std::move(data)});
+    }
+
+    template <class Body>
+    bool SendBody(uint8_t type, const Body& body) {
+        const auto* bytes = reinterpret_cast<const uint8_t*>(&body);
+        return SendSigned(type, {bytes, bytes + sizeof(body)});
+    }
+
+    // The own picture goes up in parts, again every minute (the relay forgets
+    // it with the player); friends' come down when the window draws them.
+    void Pictures(std::chrono::steady_clock::time_point now) {
+        std::optional<std::vector<uint8_t>> fresh;
+        std::optional<bool> show;
+        std::set<Id> wanted;
+        {
+            std::lock_guard lock(g_shared.mutex);
+            fresh.swap(g_shared.new_picture);
+            show.swap(g_shared.show_pictures);
+            wanted.swap(g_shared.pictures_wanted);
+        }
+        if (show) list_.show_pictures = *show, list_.dirty = true;
+        if (fresh && (fresh->empty() || fresh->size() == kPictureBytes)) {
+            std::error_code ec;
+            if (fresh->empty()) {
+                own_.reset();
+                std::filesystem::remove(picture_file_, ec);
+                clear_picture_ = true;
+            } else {
+                std::ofstream(picture_file_, std::ios::binary | std::ios::trunc)
+                    .write(reinterpret_cast<const char*>(fresh->data()), fresh->size());
+                own_ = std::make_shared<Picture>(Picture{PictureHash(fresh->data(), fresh->size()), *fresh});
+                clear_picture_ = false;
+            }
+            upload_due_ = now;
+            upload_part_ = 0;
+        }
+        if (server_ != Server::kOk) {
+            upload_due_ = now;
+            upload_part_ = 0;
+            return;
+        }
+        if (now >= upload_due_) {
+            PictureSet set{};
+            if (own_) {
+                // A few parts a tick, under the relay's budget for one player.
+                for (int i = 0; i < 4 && upload_part_ < kPictureParts; ++i, ++upload_part_) {
+                    set.seq = ++card_seq_;
+                    set.hash = own_->hash;
+                    set.part = upload_part_;
+                    set.parts = kPictureParts;
+                    std::memcpy(set.data, own_->rgb565.data() + upload_part_ * kPictureChunk, kPictureChunk);
+                    SendBody(kProfile, set);
+                }
+            } else if (clear_picture_) {
+                set.seq = ++card_seq_;
+                SendBody(kProfile, set);
+                upload_part_ = kPictureParts;
+            }
+            if (!own_ || upload_part_ >= kPictureParts) {
+                upload_part_ = 0;
+                upload_due_ = now + std::chrono::seconds(60);
+            }
+        }
+        if (!list_.show_pictures) return;
+        // One ask a tick: again in 3 s while nothing came, in a minute once it did.
+        for (const Id& id : wanted) {
+            Fetch& f = fetch_[id];
+            if (now < f.due) continue;
+            f.due = now + std::chrono::seconds(3);
+            PictureGet get{};
+            get.seq = ++card_seq_;
+            std::memcpy(get.id, id.data(), kIdSize);
+            get.have = f.picture ? f.picture->hash : 0;
+            SendBody(kProfileGet, get);
+            break;
+        }
+    }
+
+    void TakePicture(const std::vector<uint8_t>& body) {
+        PictureData d{};
+        std::memcpy(&d, body.data(), sizeof(d));
+        Id id;
+        std::memcpy(id.data(), d.id, kIdSize);
+        const auto it = fetch_.find(id);
+        if (it == fetch_.end()) return;
+        Fetch& f = it->second;
+        const auto rest = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        if (!d.parts) {
+            f.picture.reset();
+            f.due = rest;
+            return;
+        }
+        if (d.parts != kPictureParts || d.part >= kPictureParts) return;
+        if (d.hash != f.hash) {
+            f.hash = d.hash;
+            f.mask = 0;
+            f.staging.assign(kPictureBytes, 0);
+        }
+        if (f.staging.size() != kPictureBytes) return;
+        std::memcpy(f.staging.data() + d.part * kPictureChunk, d.data, kPictureChunk);
+        f.mask |= 1u << d.part;
+        if (f.mask != (1u << kPictureParts) - 1) return;
+        if (PictureHash(f.staging.data(), f.staging.size()) == f.hash)
+            f.picture = std::make_shared<Picture>(Picture{f.hash, std::move(f.staging)});
+        f.staging.clear();
+        f.hash = 0;
+        f.due = rest;
     }
 
     // The card's edits, and the get for the friend being looked at.
@@ -418,6 +546,11 @@ class Worker {
         v.show_presence = list_.show_presence;
         v.reply = reply_;
         v.replies = replies_;
+        v.own_picture = own_;
+        v.show_pictures = list_.show_pictures;
+        if (list_.show_pictures)
+            for (const auto& [id, f] : fetch_)
+                if (f.picture) v.pictures[id] = f.picture;
         {
             const identity::KeyPair keys = identity::Keys();
             std::memcpy(v.self.id.data(), keys.pub, kIdSize);
@@ -489,6 +622,18 @@ class Worker {
 
     List list_;
     std::filesystem::path list_file_, command_file_, status_file_;
+    struct Fetch {
+        std::shared_ptr<const Picture> picture;
+        std::vector<uint8_t> staging;
+        uint32_t hash = 0, mask = 0;
+        std::chrono::steady_clock::time_point due{};
+    };
+    std::filesystem::path picture_file_;
+    std::shared_ptr<const Picture> own_;
+    std::map<Id, Fetch> fetch_;
+    std::chrono::steady_clock::time_point upload_due_{};
+    uint16_t upload_part_ = 0;
+    bool clear_picture_ = false;
     std::string last_status_;
     std::string reply_;
     uint32_t replies_ = 0;
@@ -538,6 +683,21 @@ void SetAbout(const std::string& text) {
 void SetFavoriteCar(const std::string& car) {
     std::lock_guard lock(g_shared.mutex);
     g_shared.new_favorite_car = car;
+}
+
+void SetPicture(std::vector<uint8_t> rgb565) {
+    std::lock_guard lock(g_shared.mutex);
+    g_shared.new_picture = std::move(rgb565);
+}
+
+void SetShowPictures(bool show) {
+    std::lock_guard lock(g_shared.mutex);
+    g_shared.show_pictures = show;
+}
+
+void WantPicture(const Id& id) {
+    std::lock_guard lock(g_shared.mutex);
+    g_shared.pictures_wanted.insert(id);
 }
 
 void RequestProfile(const Id& id) {

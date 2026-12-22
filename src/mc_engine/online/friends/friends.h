@@ -13,6 +13,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <memory>
+#include <map>
 #include <vector>
 
 #include "friends_list.h"
@@ -45,6 +47,11 @@ struct Person {
 enum class Server { kNone, kOk, kNotVerified };
 
 // The list as of the worker's last tick.
+struct Picture {
+    uint32_t hash = 0;
+    std::vector<uint8_t> rgb565;  // kPictureSide squared
+};
+
 struct View {
     Server server = Server::kNone;
     std::string code;  // empty: off, or not connected
@@ -62,6 +69,9 @@ struct View {
     Id card_id{};
     bool card_known = false;
     std::string card_about, card_car;
+    std::shared_ptr<const Picture> own_picture;
+    std::map<Id, std::shared_ptr<const Picture>> pictures;  // friends', those asked for with WantPicture
+    bool show_pictures = true;
 };
 View GetView();
 
@@ -78,5 +88,12 @@ void SetFavoriteCar(const std::string& car);
 
 // Asks the relay for a friend's card; View::card_* has it when it answers.
 void RequestProfile(const Id& id);
+
+// The player's own picture (kPictureBytes of RGB565); empty removes it.
+void SetPicture(std::vector<uint8_t> rgb565);
+// Whether friends' pictures are fetched and shown.
+void SetShowPictures(bool show);
+// A friend's picture is on screen: fetch it, or look for a newer one. Call every frame it is drawn.
+void WantPicture(const Id& id);
 
 }  // namespace larecomp::friends
