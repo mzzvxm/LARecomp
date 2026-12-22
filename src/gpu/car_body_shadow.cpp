@@ -41,29 +41,6 @@ bool TraceSelected() {
   return city_rt::LevelForRung(gpu_class::Current(), gpu_class::CurrentRtTier(), choice) != city_rt::Level::kOff;
 }
 
-TraceBounds MeshBounds(const car_rt_instances::ViewBox& box) {
-  return {{box.min[0], box.min[1], box.min[2]},
-          {box.max[0], box.max[1], box.max[2]}, box.valid && box.complete};
-}
-
-TraceBounds InTraceView(const Box& box, const CarRtView& view) {
-  TraceBounds bounds{{}, {}, true};
-  for (int axis = 0; axis < 3; ++axis) {
-    const auto& camera = view.camera_view.m;
-    double center = camera[3][axis], radius = 0.0;
-    for (int world = 0; world < 3; ++world) center += box.center[world] * camera[world][axis];
-    for (int side = 0; side < 3; ++side) {
-      double projection = 0.0;
-      for (int world = 0; world < 3; ++world) projection += box.axis[side][world] * camera[world][axis];
-      radius += std::abs(projection) * box.half[side];
-    }
-    if (axis == 2 && view.camera_flip_z) center = -center;
-    bounds.low[axis] = float(center - radius);
-    bounds.high[axis] = float(center + radius);
-  }
-  return bounds;
-}
-
 struct Instance {
   float rect[4];
   float center[4];
@@ -262,24 +239,30 @@ uint32_t Pass::Record(Device& device, HostPasses& passes, UploadRing& upload, Pa
                       const temporal::Mat4& view_inverse, const Vec3& to_sun, uint32_t stencil, uint32_t material,
                       const CarRtView& traced_cars, uint32_t traced_car_sun, float traced_sky_range,
                       uint32_t width, uint32_t height, bool multisampled) {
-  if (!active() || traced_car_sun == kNoSlot || !traced_cars.valid) return kNoSlot;
+  // The sun trace can contain opponents even when the player is out of view.
+  if (!active() || traced_car_sun == kNoSlot || !traced_cars.scene_valid ||
+      (!traced_cars.valid && !traced_cars.box_count)) return kNoSlot;
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kCarBodyShadow);
   const Vec3 eye = {float(view_inverse.m[3][0]), float(view_inverse.m[3][1]), float(view_inverse.m[3][2])};
   car_model_walk::ReadBodyShadows(settings_, eye, bodies_);
   if (bodies_.empty()) return kNoSlot;
   std::sort(bodies_.begin(), bodies_.end(), [](const Body& a, const Body& b) { return a.decal_key < b.decal_key; });
   coverage_.clear();
-  constexpr size_t kMaxTraces = 1 + car_rt_instances::kMaxCars;
+  constexpr size_t kMaxTraces = 1 + car_rt_instances::kShadowCars;
   std::array<TraceBounds, kMaxTraces> traces{};
-  traces[0] = MeshBounds(traced_cars.player_box);
+  traces[0] = traced_cars.player_box.BodyTrace(kPlayerOwner);
   const size_t other_count = traced_cars.boxes ? std::min<size_t>(traced_cars.box_count, kMaxTraces - 1) : 0u;
-  for (size_t i = 0; i < other_count; ++i) traces[i + 1] = MeshBounds(traced_cars.boxes[i]);
+  for (size_t i = 0; i < other_count; ++i) {
+    const auto& box = traced_cars.boxes[i];
+    if (box.record < traced_cars.records.size())
+      traces[i + 1] = box.BodyTrace(traced_cars.records[box.record].owner);
+  }
   const std::span<const TraceBounds> trace_boxes(traces.data(), 1 + other_count);
   std::vector<size_t> matches;
   matches.reserve(bodies_.size());
   std::array<uint32_t, kMaxTraces> claims{};
   for (const Body& body : bodies_) {
-    const size_t match = MatchTraceBounds(InTraceView(body.box, traced_cars), trace_boxes);
+    const size_t match = MatchTraceBounds(body.box, body.owner, trace_boxes);
     matches.push_back(match);
     if (match != kNoTraceMatch) ++claims[match];
     coverage_.push_back({body.decal_key, body.owned});
