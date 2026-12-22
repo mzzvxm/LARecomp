@@ -227,8 +227,6 @@ void KeyboardRefreshDialog(bool first = false) {
         labels[4] = "Choose Esc or Backspace - slot 1";
         labels[5] = "Choose Esc or Backspace - slot 2";
         labels[6] = std::string(kb::actions()[action].name);
-        if (kb::actions()[action].id == "drive.pause")
-            labels[7] = "Pause uses Start / Pause by default.";
         if (kb::actions()[action].group == kb::Group::Extra) {
             labels[7] = "These keys send extra pad buttons.";
             labels[10] = "Assign the pad button in Customize.";

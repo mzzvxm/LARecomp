@@ -55,9 +55,6 @@ class InputKeyboardDrivingSettings final : public rex::SettingOwner {
   // does on the road (KBM-DESIGN 1.3 item 8); the prompts now show the driving key on the road (prompt_glyphs.h, Context), so the first key with a cap, Shift, is what shows there.
   REX_SETTING(std::string, kb_drive_nitro, "Shift,X,LMB", "Driving: nitro (the pad's X). On the road the X prompt shows the first of these keys that has a cap. LMB is the left mouse button.");
 
-  REX_SETTING(std::string, kb_drive_pause, "", "Driving: the PAUSE action of the control map. Empty by default: the pause menu is opened "
-    "by Start in the UI mapper (kb_ui_start), which is where the pad's Start goes as well.");
-
   REX_SETTING(std::string, kb_drive_popup_back, "", "Driving: answer a pop-up with B (empty = pad only)");
 
   REX_SETTING(std::string, kb_drive_popup_select, "", "Driving: answer a pop-up with A (empty = pad only; Enter would also be Pause)");
@@ -118,7 +115,6 @@ constinit inline auto& kb_drive_horn = g_input_keyboard_driving.kb_drive_horn;
 constinit inline auto& kb_drive_lookback = g_input_keyboard_driving.kb_drive_lookback;
 constinit inline auto& kb_drive_map = g_input_keyboard_driving.kb_drive_map;
 constinit inline auto& kb_drive_nitro = g_input_keyboard_driving.kb_drive_nitro;
-constinit inline auto& kb_drive_pause = g_input_keyboard_driving.kb_drive_pause;
 constinit inline auto& kb_drive_popup_back = g_input_keyboard_driving.kb_drive_popup_back;
 constinit inline auto& kb_drive_popup_select = g_input_keyboard_driving.kb_drive_popup_select;
 constinit inline auto& kb_drive_shift_down = g_input_keyboard_driving.kb_drive_shift_down;

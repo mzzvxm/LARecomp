@@ -163,7 +163,7 @@ inline constexpr std::string_view kRoadCvar[kSlotCount] = {
     "kb_drive_camera",     // RB: the camera
     "kb_drive_brake",      // LT: the brake
     "kb_drive_gas",        // RT: the gas
-    "kb_drive_pause",      // Start: pause (empty by default: the menu's Start key then)
+    "",                    // Start: the menu's Start key
     "kb_drive_map",        // Back: the map
     "",                    // Phone: the menu's Back key
     "", "",                // Dpad and Stick: the four arrow direction keys
