@@ -40,19 +40,6 @@ void CarbonSetMask(uint8_t mask);
 bool CarbonHasGroup(uint8_t group);
 void CarbonToggleGroup(uint8_t group);
 
-// Preset cycle, for menus that only have room for a single entry (the garage
-// paint screen). Walks the same per-car mask the toggles edit.
-void CarbonCyclePreset();
-const char* CarbonPresetName();
-
-// Preset list, for the garage row: garage menu items are value rows whose
-// values are child states (PaintType carries Metallic / Pearl / ...), and the
-// value changes as the highlight moves between them.
-int CarbonPresetCount();
-const char* CarbonPresetNameAt(int index);
-uint8_t CarbonPresetMaskAt(int index);
-void CarbonApplyPresetIndex(int index);
-
 // Copy `size` bytes at `offset` of a live CustomData into the owned car's save
 // record and mark the profile dirty. Does nothing when the config is not the
 // current owned car's.

@@ -473,8 +473,7 @@ void RpcHook_StateActivate(PPCRegister& r31) {
 
   const char* name = reinterpret_cast<const char*>(base + name_ptr);
 
-  // Shared signal: the garage carbon entry has no command of its own, and
-  // activation is the only thing that fires when a menu item is picked.
+  // Shared signal for the menus that follow state activations.
   CarbonOnStateActivate(name, state_guest_addr);
 
   if (std::strncmp(name, "Cruising", 8) == 0) {
