@@ -363,7 +363,8 @@ void SendBusyResponse(socket_t socket) {
 
 bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>& stop,
                    size_t per_ip, int read_timeout_ms, size_t max_body_bytes,
-                   size_t body_budget_bytes, const RouteBodyLimit& route_body_limit) {
+                   size_t body_budget_bytes, const RouteBodyLimit& route_body_limit,
+                   size_t max_connections) {
   namespace http = larecomp::online::http;
   struct SendJob {
     socket_t socket = kBadSocket;
@@ -541,7 +542,7 @@ bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>&
      std::chrono::seconds(1), true,
      std::chrono::milliseconds(kServerBodyIdleTimeoutMs),
      std::chrono::milliseconds(kServerBodyTotalTimeoutMs), max_body_bytes, body_budget_bytes,
-     route_body_limit);
+     route_body_limit, max_connections);
   while (!stop.load()) {
     fd_set rd;
     FD_ZERO(&rd);
@@ -567,7 +568,8 @@ bool ServeListener(socket_t ls, const Handler& handler, const std::atomic<bool>&
 
 bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
            std::string* error, uint32_t bind_ipv4, size_t per_ip, int read_timeout_ms,
-           size_t max_body_bytes, size_t body_budget_bytes, RouteBodyLimit route_body_limit) {
+           size_t max_body_bytes, size_t body_budget_bytes, RouteBodyLimit route_body_limit,
+           size_t max_connections) {
   if (!EnsureStartup()) {
     if (error) *error = "socket startup failed";
     return false;
@@ -586,7 +588,7 @@ bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
   addr.sin_family = AF_INET;
   addr.sin_port = htons(port);
   addr.sin_addr.s_addr = htonl(bind_ipv4);
-  if (bind(ls, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 || listen(ls, 16) != 0) {
+  if (bind(ls, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 || listen(ls, kServerListenBacklog) != 0) {
     const int socket_error = LastError();
     char ip[64] = {};
     inet_ntop(AF_INET, &addr.sin_addr, ip, sizeof(ip));
@@ -596,13 +598,14 @@ bool Serve(uint16_t port, const Handler& handler, const std::atomic<bool>& stop,
     return false;
   }
   return ServeListener(ls, handler, stop, per_ip, read_timeout_ms, max_body_bytes,
-                       body_budget_bytes, route_body_limit);
+                       body_budget_bytes, route_body_limit, max_connections);
 }
 
 bool ServeOnSocket(std::intptr_t listener, const Handler& handler,
                    const std::atomic<bool>& stop, std::string* error,
                    size_t per_ip, int read_timeout_ms, size_t max_body_bytes,
-                   size_t body_budget_bytes, RouteBodyLimit route_body_limit) {
+                   size_t body_budget_bytes, RouteBodyLimit route_body_limit,
+                   size_t max_connections) {
   if (!EnsureStartup()) {
     if (error) *error = "socket startup failed";
     return false;
@@ -620,7 +623,7 @@ bool ServeOnSocket(std::intptr_t listener, const Handler& handler,
     return false;
   }
   return ServeListener(ls, handler, stop, per_ip, read_timeout_ms, max_body_bytes,
-                       body_budget_bytes, route_body_limit);
+                       body_budget_bytes, route_body_limit, max_connections);
 }
 
 }  // namespace rmr::net
