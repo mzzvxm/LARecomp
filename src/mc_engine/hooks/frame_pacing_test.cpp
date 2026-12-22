@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <deque>
+#include <map>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -466,6 +467,92 @@ struct PresentReportAt {
   int64_t late;
 };
 
+enum class DisplayPath { Phase, Interval, Vulkan };
+
+// Hold phase availability fixed to isolate cadence from statistics dropouts.
+// A CPU-bound update overlaps a short renderer as in Simulate below. Assume
+// submitted GPU work has finished by the first blank after Present.
+bool DisplayRun(int hz, int work, bool jitter, DisplayPath path, bool miss = false) {
+  const bool aligned = path == DisplayPath::Phase;
+  const bool fifo = path == DisplayPath::Vulkan;
+  const int64_t frequency = QpcFrequency();
+  const double ms = frequency / 1000.0;
+  const int64_t refresh = (frequency + hz / 2) / hz;
+  const int64_t phase = frequency;
+  const int64_t tail = frequency / 2000;
+  rules::Plan plan;
+  PresentSchedule schedule;
+  struct Feedback {
+    int64_t at;
+    PresentReport report;
+  };
+  struct Flip {
+    int64_t at;
+    uint32_t id;
+  };
+  std::deque<Feedback> feedback;
+  std::deque<Flip> queue;
+  std::map<int, int> histogram;
+  int64_t start = phase + frequency / 1000;
+  int64_t release = 0, ready = 0, presented = 0, shown = 0;
+  int64_t elapsed = 0, worst = 0;
+  uint32_t random = 42;
+  constexpr int samples = 1200;
+  constexpr int warmup = 600;
+  SetPacingRefresh(hz, refresh);
+  for (uint32_t i = 1; i <= warmup + samples; ++i) {
+    const auto step = rules::Update(plan, start, ms, [&] {
+      while (!feedback.empty() && feedback.front().at <= start) {
+        const auto r = feedback.front().report;
+        feedback.pop_front();
+        if (r.on_screen) rules::NoteScreen(plan, r.late / ms);
+        else if (auto update = rules::StartOf(plan, r.target))
+          rules::NoteReady(plan, (r.target + r.late - update) / ms);
+      }
+    }, [&] { return frequency / 60; }, refresh, aligned ? phase : 0, hz);
+    random = 1664525u * random + 1013904223u;
+    const int noise = jitter ? int((random >> 8) % 4001) - 2000 : 0;
+    start = std::max(start + (work * 1000 + noise) * frequency / 1000000, release);
+    const int64_t prepared = std::max(start, ready) + 5 * tail;
+    release = std::max(prepared, presented);
+    // Three images, one scanning out. Model back pressure at Vulkan
+    // acquire or at DXGI Present (latency two, sync interval one).
+    const int64_t slot = queue.size() >= 2 ? queue.front().at : 0;
+    ready = (fifo ? std::max(release, slot) : release) + tail;
+    const auto due = schedule.Due(plan.target, ready, frequency, aligned ? refresh : 0, hz);
+    presented = std::max({ready, due, slot});
+    schedule.NotePresented(i, plan.target, due, ready, release - prepared);
+    Flip last{};
+    while (!queue.empty() && queue.front().at <= presented) {
+      last = queue.front();
+      queue.pop_front();
+    }
+    if (!fifo && last.id) schedule.NoteOnScreen(last.id, last.at, uint32_t((last.at - phase) / refresh));
+    PresentReport reports[2];
+    const auto count = TakePresentReports(reports, 2);
+    for (uint32_t j = 0; j < count; ++j) feedback.push_back({presented, reports[j]});
+    const auto blank = phase + ((presented - phase) / refresh + 1) * refresh;
+    const auto next = std::max(blank, shown + refresh) + (miss && i == warmup + 1 ? refresh : 0);
+    queue.push_back({next, i});
+    if (i > warmup) {
+      const auto interval = next - shown;
+      ++histogram[int(interval / refresh)];
+      elapsed += interval;
+      worst = std::max({worst, step - interval, interval - step});
+    }
+    shown = next;
+  }
+  SetPacingRefresh(0);
+  std::printf("%dHz %dms jitter=%d %s %.3f fps max-step-error=%.3fms refreshes", hz, work,
+              jitter, fifo ? "Vulkan" : aligned ? "phase" : "interval", samples * double(frequency) / elapsed,
+              worst / ms);
+  for (auto [n, count] : histogram) std::printf(" %dx%d", n, count);
+  std::puts("");
+  // With a stable grid and enough GPU headroom, every simulated step
+  // should match scanout. Count a sustained half-rate lock as a failure too.
+  return plan.reanchors == 0 && (!aligned || (worst == 0 && elapsed < samples * 2 * (frequency / 60)));
+}
+
 struct Startup {
   bool capped = false;
   double final_latency = 0;
@@ -636,5 +723,14 @@ int main(int argc, char** argv) {
   pass &= check("readiness excludes only the previous deadline wait", TestReadinessFeedback());
   pass &= check("latency covers 16 ms of work", TestSlowWork(8));
   pass &= check("latency covers 20 ms of work", TestSlowWork(10));
+  bool cadence = true;
+  for (int hz : {60, 144})
+    for (int work : {15, 17, 18, 20, 25})
+      for (bool jitter : {false, true})
+        for (auto path : {DisplayPath::Phase, DisplayPath::Interval, DisplayPath::Vulkan})
+          cadence &= DisplayRun(hz, work, jitter, path);
+  pass &= check("stable phase tracks scanout under CPU load", cadence);
+  std::puts("Control with one delayed flip");
+  pass &= check("a missed display interval is detected", !DisplayRun(60, 20, false, DisplayPath::Phase, true));
   return pass ? 0 : 1;
 }
