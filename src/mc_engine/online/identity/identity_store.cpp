@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <thread>
+#include <utility>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -46,6 +47,7 @@ namespace {
 struct State {
     bool loaded = false;
     bool restart_needed = false;
+    bool unsaved = false;    // the last change is not in the key file yet
     bool read_only = false;  // temporary identity: leave the key file alone
     std::string profile_id;
     std::string nick;
@@ -68,13 +70,13 @@ void DeriveFromSeed(State& s) {
 // The file stays in place. Closing the handle (also on process exit) releases the lock.
 class KeyLock {
 public:
-    KeyLock() {
+    explicit KeyLock(std::chrono::milliseconds wait = std::chrono::seconds(2)) {
         std::error_code ec;
         fs::create_directories(IdentityDir(), ec);
         fs::path path = KeyPath();
         path += ".lock";
         using namespace std::chrono;
-        const auto deadline = steady_clock::now() + seconds(2);
+        const auto deadline = steady_clock::now() + wait;
 #ifdef _WIN32
         file_ = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                             nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -140,18 +142,22 @@ private:
 #endif
 };
 
-bool SaveLocked() {
+// A change that could not be written stays in memory for SaveUnsaved.
+bool SaveLocked(std::chrono::milliseconds wait = std::chrono::seconds(2)) {
+    const bool told = std::exchange(g.unsaved, false);
     if (g.read_only || g.restart_needed) return false;
-    KeyLock lock;
+    KeyLock lock(wait);
     core::KeyRecord stored;
-    if (!lock.can_write || core::LoadKey(IdentityDir(), g.profile_id, stored) != core::Load::kLoaded) return false;
-    if (!stored.SameKeyAs(g.rec)) {
-        g.restart_needed = true;
-        return false;
+    if (lock.can_write && core::LoadKey(IdentityDir(), g.profile_id, stored) == core::Load::kLoaded) {
+        if (!stored.SameKeyAs(g.rec)) {
+            g.restart_needed = true;
+            return false;
+        }
+        if (core::SaveKey(IdentityDir(), g.profile_id, g.rec)) return true;
     }
-    const bool ok = core::SaveKey(IdentityDir(), g.profile_id, g.rec);
-    if (!ok) LARECOMP_APP_ERROR("[identity] cannot save {}", KeyPath().string());
-    return ok;
+    g.unsaved = true;
+    if (!told) LARECOMP_APP_ERROR("[identity] cannot save {} now, trying again", KeyPath().string());
+    return false;
 }
 
 // The id of the profile folder: the SDK's per-profile XUID (UserProfile::GetXUID), or the profile name for a profile
@@ -230,6 +236,16 @@ bool Loaded() {
 bool KeyStored() {
     std::lock_guard<std::mutex> lk(g_mtx);
     return g.loaded && !g.read_only && !g.restart_needed;
+}
+
+bool Unsaved() {
+    std::lock_guard<std::mutex> lk(g_mtx);
+    return g.unsaved;
+}
+
+void SaveUnsaved() {
+    std::lock_guard<std::mutex> lk(g_mtx);
+    if (g.unsaved) SaveLocked(std::chrono::milliseconds(0));
 }
 
 std::string Nick() {
