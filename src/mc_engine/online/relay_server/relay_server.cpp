@@ -213,6 +213,9 @@ std::atomic<int64_t> g_test_kick_cooldown_ms{kKickCooldownMs};
 std::atomic<int64_t> g_test_shadow_log_ms{kShadowLogMs};
 std::atomic<int64_t> g_test_now_offset_ms{0};
 #endif
+#ifdef LARECOMP_RELAY_TESTING
+std::atomic<int> g_test_stateless_cap{20000};
+#endif
 
 // How a LAN search on port 1001 reaches peers. all = every peer (the old
 // behaviour), shadow = route as all and count what hosts-only would miss,
@@ -1035,6 +1038,12 @@ constexpr uint8_t kIconChunkType = 23;
 constexpr uint32_t kIconChunkBytes = 1024;
 constexpr size_t kIconMaxBytes = 64 * 1024;
 constexpr int kIdentityQueriesPerSec = 120;
+// Answers to stateless queries (nick check, details, rooms, info, icon, version,
+// hint) one second may hold, summed over every source address. The per-address
+// limit above does not hold against forged source addresses. Reaching this cap
+// also refuses real players and the master's probe, so it sits far above normal
+// use and only keeps part of the thread free for relaying.
+constexpr int kStatelessAnswersPerSec = 20000;
 
 #pragma pack(push, 1)
 // Must match larecomp relay_info.cpp.
@@ -3050,6 +3059,21 @@ int main(int argc, char** argv) {
   int64_t last_identity_load = NowMs();
   // Per-source budget for the identity queries: ip -> {second, count}.
   std::unordered_map<uint32_t, std::pair<int64_t, int>> identity_rate;
+  int64_t stateless_sec = 0;
+  int stateless_n = 0;
+  // True when this second already held its share of stateless answers.
+  auto stateless_over = [&](int64_t sec) {
+    if (stateless_sec != sec) {
+      stateless_sec = sec;
+      stateless_n = 0;
+    }
+#ifdef LARECOMP_RELAY_TESTING
+    const int cap = g_test_stateless_cap.load(std::memory_order_relaxed);
+#else
+    const int cap = kStatelessAnswersPerSec;
+#endif
+    return ++stateless_n > cap;
+  };
   // Browser target hints: source ip (network order) -> {host vip, expiry ms}.
   // The next host list sent to that ip starts with that host.
   std::unordered_map<uint32_t, std::pair<uint32_t, int64_t>> target_hints;
@@ -4040,7 +4064,7 @@ int main(int argc, char** argv) {
           const int64_t sec = NowMs() / 1000;
           auto& rate = identity_rate[src.sin_addr.s_addr];
           if (rate.first != sec) rate = {sec, 0};
-          if (++rate.second > kIdentityQueriesPerSec) continue;
+          if (++rate.second > kIdentityQueriesPerSec || stateless_over(sec)) continue;
           if (identity_rate.size() > 4096) identity_rate.clear();
 
           Identity id;
@@ -4133,7 +4157,7 @@ int main(int argc, char** argv) {
           const int64_t sec = NowMs() / 1000;
           auto& rate = identity_rate[src.sin_addr.s_addr];
           if (rate.first != sec) rate = {sec, 0};
-          if (++rate.second > kIdentityQueriesPerSec) continue;
+          if (++rate.second > kIdentityQueriesPerSec || stateless_over(sec)) continue;
           if (identity_rate.size() > 4096) identity_rate.clear();
 
           const int64_t now_ms = NowMs();
@@ -4227,7 +4251,7 @@ int main(int argc, char** argv) {
           const int64_t sec = NowMs() / 1000;
           auto& rate = identity_rate[src.sin_addr.s_addr];
           if (rate.first != sec) rate = {sec, 0};
-          if (++rate.second > kIdentityQueriesPerSec) continue;
+          if (++rate.second > kIdentityQueriesPerSec || stateless_over(sec)) continue;
           if (identity_rate.size() > 4096) identity_rate.clear();
           const auto* q = reinterpret_cast<const br::OnlineVersionMsg*>(rbuf);
           br::OnlineVersionMsg a{};
@@ -4254,7 +4278,7 @@ int main(int argc, char** argv) {
           const int64_t sec = NowMs() / 1000;
           auto& rate = identity_rate[src.sin_addr.s_addr];
           if (rate.first != sec) rate = {sec, 0};
-          if (++rate.second > kIdentityQueriesPerSec) continue;
+          if (++rate.second > kIdentityQueriesPerSec || stateless_over(sec)) continue;
           if (identity_rate.size() > 4096) identity_rate.clear();
 
           br::TargetHintMsg a = *reinterpret_cast<const br::TargetHintMsg*>(rbuf);
@@ -4286,7 +4310,7 @@ int main(int argc, char** argv) {
           const int64_t sec = NowMs() / 1000;
           auto& rate = identity_rate[src.sin_addr.s_addr];
           if (rate.first != sec) rate = {sec, 0};
-          if (++rate.second > kIdentityQueriesPerSec) continue;
+          if (++rate.second > kIdentityQueriesPerSec || stateless_over(sec)) continue;
           if (identity_rate.size() > 4096) identity_rate.clear();
 
           if (info) {
