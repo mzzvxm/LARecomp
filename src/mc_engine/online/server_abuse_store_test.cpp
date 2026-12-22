@@ -2159,8 +2159,181 @@ void TestRideBanVisibility() {
 
 }  // namespace
 
+// The rankings and the summary line are kept between reads and rebuilt after every kind of change.
+void TestRmrCaches() {
+  const fs::path root = fs::temp_directory_path() /
+      ("larecomp_abuse_cache_" +
+       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  std::error_code ec;
+  fs::create_directories(root, ec);
+  std::string error;
+  rmr::Store store(root / "rmr");
+  Check(store.Open(&error), "open store for the cache check");
+  const std::string addr = "203.0.113.77";
+  Check(store.Handle(UploadTok(Tok(1), "One", {1}), nullptr, addr).err == rmr::kOk, "upload a ride");
+  const std::string first = store.Summary();
+  const uint64_t builds = store.summary_builds();
+  Check(store.Summary() == first && store.summary_builds() == builds,
+        "the RMR summary is served from the cache until something changes");
+  auto rate = [&](uint8_t who, uint8_t value) {
+    rmr::Request r;
+    r.op = rmr::Op::kRate;
+    r.token = Tok(who);
+    r.record_id = rmr::kIdTag | 1;
+    r.rating = value;
+    return store.Handle(r, nullptr, addr).err == rmr::kOk;
+  };
+  Check(rate(2, 8), "a first rating");
+  Check(store.Summary() != first && store.summary_builds() == builds + 1,
+        "a rating refreshes the summary");
+  rmr::Request size;
+  size.op = rmr::Op::kTableSize;
+  size.min_ratings = 1;
+  Check(store.Handle(size).count == 1, "one ranked ride");
+  const uint64_t ranks = store.rank_builds();
+  for (int i = 0; i < 5; ++i) store.Handle(size);
+  rmr::Request page;
+  page.op = rmr::Op::kByRank;
+  page.min_ratings = 1;
+  page.start = 1;
+  page.count = 10;
+  const auto before = store.Handle(page);
+  Check(store.rank_builds() == ranks, "reads share one ranking");
+  Check(before.records.size() == 1 && before.records[0].average > 7.9f && before.records[0].average < 8.1f,
+        "the ranking carries the average");
+  Check(rate(3, 4), "a second rating");
+  const auto after = store.Handle(page);
+  Check(after.records.size() == 1 && after.records[0].average > 5.9f && after.records[0].average < 6.1f &&
+            store.rank_builds() > ranks,
+        "a rating refreshes the ranking");
+  const uint64_t settled = store.rank_builds();
+  store.Handle(page);
+  store.Handle(size);
+  Check(store.rank_builds() == settled, "reads after the refresh share it");
+  std::string log;
+  Check(store.AdminDeleteRide(rmr::kIdTag | 1, &log) && store.Handle(size).count == 0,
+        "an admin delete refreshes the ranking");
+  Check(store.AdminRestoreRide(rmr::kIdTag | 1, &log) && store.Handle(size).count == 1,
+        "an admin restore refreshes the ranking");
+  fs::remove_all(root, ec);
+}
+
+// One carrier-grade NAT address holds many players: the per-address ceilings leave room for them,
+// and the per-owner limits keep what one player may do in a day.
+void TestCgnatAndOwnerDailyLimits() {
+  const fs::path root = fs::temp_directory_path() /
+      ("larecomp_abuse_cgnat_" +
+       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  std::error_code ec;
+  fs::create_directories(root, ec);
+  std::string error;
+  const std::string cgnat = "100.64.0.1";
+  int64_t now = 1767225600;
+  {
+    rmr::Store store(root / "rmr-cgnat");
+    store.SetClock([&] { return now; });
+    Check(store.Open(&error), "open store for the carrier address check");
+    int accepted = 0;
+    for (int i = 1; i <= 50; ++i) {
+      rmr::Token token{};
+      token[0] = static_cast<uint8_t>(i);
+      token[1] = 0x77;
+      if (store.Handle(UploadTok(token, "Cgnat", {static_cast<uint8_t>(i)}), nullptr, cgnat).err ==
+          rmr::kOk) ++accepted;
+    }
+    Check(accepted == 50, "50 players behind one address each upload a ride");
+  }
+  // OWNER-LIMIT BEGIN
+  {
+    rmr::Store::Limits limits;
+    limits.writes_per_owner_day = 3;
+    limits.ratings_per_owner_day = 2;
+    rmr::Store store(root / "rmr-owner");
+    store.SetLimits(limits);
+    store.SetClock([&] { return now; });
+    Check(store.Open(&error), "open store for the per-owner limits");
+    Check(store.Handle(UploadTok(Tok(1), "A", {1}), nullptr, "198.51.100.1").err == rmr::kOk,
+          "owner write 1 (upload)");
+    rmr::Request overwrite;
+    overwrite.op = rmr::Op::kOverwrite;
+    overwrite.token = Tok(1);
+    overwrite.gamertag = "A2";
+    overwrite.files = {{2}};
+    Check(store.Handle(overwrite, nullptr, "198.51.100.2").err == rmr::kOk, "owner write 2, another address");
+    Check(store.Handle(overwrite, nullptr, "198.51.100.3").err == rmr::kOk, "owner write 3, another address");
+    std::string log;
+    Check(store.Handle(overwrite, &log, "198.51.100.4").err == rmr::kNotAllowed &&
+              log.find("limit for owner") != std::string::npos,
+          "the owner's fourth write of the day is refused from a fresh address");
+    Check(store.Handle(UploadTok(Tok(5), "B", {5}), nullptr, "198.51.100.5").err == rmr::kOk,
+          "another owner's upload from a fresh address");
+    auto rate = [&](uint8_t who, uint32_t ride, const std::string& address, std::string* out_log) {
+      rmr::Request r;
+      r.op = rmr::Op::kRate;
+      r.token = Tok(who);
+      r.record_id = rmr::kIdTag | ride;
+      r.rating = 7;
+      return store.Handle(r, out_log, address).err;
+    };
+    Check(rate(9, 1, "198.51.100.6", nullptr) == rmr::kOk && rate(9, 2, "198.51.100.7", nullptr) == rmr::kOk,
+          "two ratings by one owner from two addresses");
+    log.clear();
+    Check(rate(9, 1, "198.51.100.8", &log) == rmr::kNotAllowed &&
+              log.find("limit for owner") != std::string::npos,
+          "the owner's third rating of the day is refused from a fresh address");
+    now += 86400;
+    Check(rate(9, 1, "198.51.100.8", nullptr) == rmr::kOk, "the owner limits reset the next day");
+  }
+  // OWNER-LIMIT END
+  auto lb_write = [](uint8_t who, uint32_t view) {
+    lb::Request r;
+    r.op = lb::Op::kWrite;
+    r.token = Tok(who);
+    r.gamertag = "Cgnat";
+    r.view = view;
+    r.columns = {{lb::kAttrRating, lb::kTypeInt64, lb::kAggLast, 10}};
+    return r;
+  };
+  {
+    lb::Store boards(root / "lb-cgnat");
+    boards.SetClock([&] { return now; });
+    Check(boards.Open(&error), "open boards for the carrier address check");
+    int accepted = 0;
+    for (uint8_t who = 1; who <= 30; ++who)
+      for (uint32_t view = 1; view <= 20; ++view)
+        if (boards.Handle(lb_write(who, view), nullptr, cgnat).err == lb::kOk) ++accepted;
+    Check(accepted == 600, "30 players behind one address add 600 leaderboard rows in a day");
+  }
+  // OWNER-LIMIT BEGIN
+  {
+    lb::Store boards(root / "lb-owner");
+    lb::Store::Limits limits;
+    limits.new_rows_per_owner_day = 3;
+    boards.SetLimits(limits);
+    boards.SetClock([&] { return now; });
+    Check(boards.Open(&error), "open boards for the per-owner limit");
+    bool first_three = true;
+    for (uint32_t view = 1; view <= 3; ++view)
+      first_three = first_three &&
+          boards.Handle(lb_write(1, view), nullptr, "198.51.100." + std::to_string(view)).err == lb::kOk;
+    Check(first_three, "one owner adds three rows from three addresses");
+    std::string log;
+    Check(boards.Handle(lb_write(1, 4), &log, "198.51.100.9").err == lb::kNotAllowed &&
+              log.find("limit for owner") != std::string::npos,
+          "the owner's fourth new row of the day is refused from a fresh address");
+    Check(boards.Handle(lb_write(1, 1), nullptr, "198.51.100.9").err == lb::kOk,
+          "updating a row the owner already has is not a new row");
+    Check(boards.Handle(lb_write(2, 4), nullptr, "198.51.100.9").err == lb::kOk,
+          "another owner adds a row");
+  }
+  // OWNER-LIMIT END
+  fs::remove_all(root, ec);
+}
+
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
+  TestRmrCaches();
+  TestCgnatAndOwnerDailyLimits();
   TestPinning();
   TestLeaderboardRefusedWritesLeaveNoPin();
   TestRmrQuotasAndClock();
