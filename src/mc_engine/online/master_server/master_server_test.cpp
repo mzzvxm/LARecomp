@@ -944,6 +944,60 @@ int main() {
   }
   {
     ResetMaster();
+    g_lookup = [](const char* host, const char* service, const addrinfo* hints, addrinfo** res) {
+      if (std::string(host) == "slow.example")
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+      return getaddrinfo("127.0.0.1", service, hints, res);
+    };
+    const uint16_t port = FreePortForBoth();
+    const fs::path dir = root / "master-shared-address";
+    std::vector<std::string> args = {"larecomp_master_server", "--port", std::to_string(port),
+                                     "--bind", "127.0.0.1", "--data-dir", dir.string()};
+    std::vector<char*> argv;
+    for (auto& s : args) argv.push_back(s.data());
+    std::atomic<int> result{-1};
+    std::thread server([&] {
+      result = larecomp_master_program_main(static_cast<int>(argv.size()), argv.data());
+    });
+    Reply status;
+    Check(WaitFor(result, port, "/status", &status) && status.status == 200,
+          "master for the shared address check starts");
+    uint16_t relay_port = 0;
+    socket_t relay = BindLoopbackUdp(&relay_port);
+    socket_t sender = BindLoopbackUdp(nullptr);
+    uint16_t other_port = 0;
+    socket_t other = BindLoopbackUdp(&other_port);
+    Check(relay != kBad && other != kBad && sender != kBad, "bound two relays on one address");
+    for (int pass = 0; pass < 2; ++pass) {
+      SendAnnounceFull(sender, port, "slow.example", relay_port, 0x11);
+      SendAnnounceFull(sender, port, "fast.example", other_port, 0x22);
+      const auto slow = WaitDetailsToken(relay, 1500);
+      const auto fast = WaitDetailsToken(other, 1500);
+      Check(slow && fast, "both names are probed");
+      AnswerDetails(relay, port, slow, 0x11, "first");
+      AnswerDetails(other, port, fast, 0x22, "second");
+      auto verified = [] {
+        std::lock_guard<std::mutex> lk(g_mtx);
+        return g_listed.size() == 2 && g_listed.begin()->second.resolved_ms &&
+               g_listed.rbegin()->second.resolved_ms;
+      };
+      for (int i = 0; i < 150 && !verified(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      Check(verified(), "both listings verified after proof");
+      std::lock_guard<std::mutex> lk(g_mtx);
+      for (auto& kv : g_listed) kv.second.resolved_ms = 0;  // renew after cache expiry
+    }
+    CloseSock(other);
+    if (result.load() == -1) std::raise(SIGTERM);
+    Check(WaitExit(result), "master for the shared address check exits on SIGTERM");
+    server.join();
+    g_lookup = nullptr;
+    CloseSock(relay);
+    CloseSock(sender);
+    fs::remove_all(dir);
+  }
+  {
+    ResetMaster();
     std::atomic<int> lookups{0};
     g_lookup = [&](const char*, const char*, const addrinfo*, addrinfo**) {
       ++lookups;

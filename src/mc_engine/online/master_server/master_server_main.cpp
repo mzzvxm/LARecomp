@@ -316,16 +316,19 @@ void ResolveLoop() {
     Probe p;
     {
       std::unique_lock<std::mutex> lk(g_mtx);
-      g_resolve_cv.wait_for(lk, std::chrono::seconds(1),
-                            [] { return !g_to_resolve.empty() || g_stop.load(); });
+      auto ready = [] {
+        return std::find_if(g_to_resolve.begin(), g_to_resolve.end(),
+                            [](const Probe& q) { return !g_resolving.count(q.announcer_ip); });
+      };
+      if (!g_resolve_cv.wait_for(lk, std::chrono::seconds(1),
+                                 [&] { return g_stop.load() || ready() != g_to_resolve.end(); }))
+        continue;
       if (g_stop.load()) return;
-      if (g_to_resolve.empty()) continue;
-      p = std::move(g_to_resolve.front());
-      g_to_resolve.pop_front();
-      // A lookup that waited too long, or a second one for a source that has
-      // one running, is dropped: the next announce asks again.
+      auto it = ready();
+      p = std::move(*it);
+      g_to_resolve.erase(it);
       if (NowMs() - p.queued_ms > kResolveQueueMaxAgeMs) continue;
-      if (!g_resolving.insert(p.announcer_ip).second) continue;
+      g_resolving.insert(p.announcer_ip);
     }
     addrinfo hints{};
     hints.ai_family = AF_INET;
@@ -339,6 +342,7 @@ void ResolveLoop() {
     }
     std::lock_guard<std::mutex> lk(g_mtx);
     g_resolving.erase(p.announcer_ip);
+    g_resolve_cv.notify_all();
     if (!found) continue;
     StartProbeLocked(p, rng, NowMs());
   }
