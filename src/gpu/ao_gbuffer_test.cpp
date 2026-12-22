@@ -877,6 +877,13 @@ void RuleChecks() {
   Check(ag::ApplyReads(true, true) == ag::Which::kFull, "the apply reads the full size image beside a half size trace with the contact shadows at the picture's size");
   Check(ag::ApplyReads(false, false) == ag::Which::kAo, "... the traced one where that is the picture's size");
   Check(ag::ApplyReads(false, true) == ag::Which::kNone, "... none where the trace is half size and nothing has a full size image: the depth's normal as before");
+  Check(ag::WantNormals(false, true) && ag::WantNormals(true, false) && !ag::WantNormals(false, false),
+        "contact shadows request shading normals independently of AO and the diagnostic");
+  Check(ag::DirectApply(true, true, ag::ApplyReads(false, true)) &&
+            !ag::DirectApply(true, true, ag::ApplyReads(true, true)) &&
+            !ag::DirectApply(true, true, ag::ApplyReads(false, false)) &&
+            !ag::DirectApply(true, false, ag::Which::kNone) && !ag::DirectApply(false, true, ag::Which::kNone),
+        "only a half-size contact trace with a valid plane needs a direct full-resolution read");
 
   // the slots
   Check(ag::PackHigh(0x1234u, 0x2AAAu) == (0x2AAAu << 16 | 0x1234u) && ag::HighSlot(ag::PackHigh(7u, 32767u)) == 32767u && ag::LowHalf(ag::PackHigh(7u, 32767u)) == 7u, "a slot in the high half of a word round trips");
