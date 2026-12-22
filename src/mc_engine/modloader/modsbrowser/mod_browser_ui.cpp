@@ -601,7 +601,8 @@ private:
             }
             ImGui::EndTable();
         }
-        if (ImGui::Button("Open the models folder")) OpenFolder();
+        const std::string open = "Open the " + models_dir_name_ + " folder";
+        if (ImGui::Button(open.c_str())) OpenFolder();
     }
 
     void DrawAvailable() {

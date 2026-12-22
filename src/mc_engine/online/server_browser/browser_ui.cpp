@@ -458,6 +458,7 @@ private:
     }
 
     void DrawServerList() {
+        if (!larecomp::OnlineEnabled()) return;
         std::vector<const br::ServerView*> mine, others, offline;
         for (const auto& s : snapshot_.servers) {
             if (!Matches(s)) continue;
@@ -488,7 +489,7 @@ private:
             ImGui::TextWrapped("%s", snapshot_.refreshing ? "Looking for servers..."
                                      : search_[0] || hide_empty_ ? "Nothing matches. Clear the search or the filter."
                                                                   : "No server is answering.");
-            if (!snapshot_.refreshing && larecomp::OnlineEnabled())
+            if (!snapshot_.refreshing)
                 ImGui::TextDisabled("Add one with its address below.");
         }
         // The game's list row (teal bar and cursor) instead of the flat fill.
@@ -584,6 +585,7 @@ private:
     }
 
     void DrawDetails() {
+        if (!larecomp::OnlineEnabled()) return;
         const br::ServerView* s = Selected();
         if (!s) {
             ImGui::Spacing();
