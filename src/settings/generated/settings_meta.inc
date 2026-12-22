@@ -226,6 +226,7 @@
 {"mcla_capture_log_every", "MCLA/Cinematic"},
 {"mcla_capture_luma", "MCLA/Cinematic"},
 {"mcla_capture_buffers", "MCLA/Cinematic"},
+{"mcla_capture_overlay", "MCLA/Cinematic"},
 {"mcla_capture_tone_curve", "MCLA/Cinematic"},
 {"mcla_capture_buffer_every", "MCLA/Cinematic"},
 {"mcla_capture_buffer_region", "MCLA/Cinematic"},

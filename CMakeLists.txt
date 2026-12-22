@@ -257,6 +257,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/script_input.cpp
     src/mc_engine/hooks/checkpoint_sweep.cpp
     src/mc_engine/hooks/checkpoint_effect_fade.cpp
+    src/mc_engine/hooks/livery_input.cpp
     src/mc_engine/hooks/neon_pulse.cpp
     src/mc_engine/hooks/neon_light.cpp
     src/mc_engine/hooks/taillight_color.cpp
@@ -726,6 +727,13 @@ target_include_directories(larecomp_thread_name_test PRIVATE src)
 add_executable(larecomp_effect_fade_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/effect_fade_test.cpp)
 target_include_directories(larecomp_effect_fade_test PRIVATE src/mc_engine/hooks)
+# The Vinyl Editor and colour-picker analog input held to the console's 30 Hz rate
+# (src/mc_engine/hooks/livery_input.h: the frame-time scale, its long-frame clamp and the integer colour step
+# accumulator) has a check that needs no game:
+#   cmake --build <build dir> --target larecomp_livery_input_test, then run <build dir>/larecomp_livery_input_test (exit 0 = passed).
+add_executable(larecomp_livery_input_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/livery_input_test.cpp)
+target_include_directories(larecomp_livery_input_test PRIVATE src/mc_engine/hooks)
 # The neon underglow's pulse held on the console's 30 Hz clock (src/mc_engine/hooks/neon_pulse.h: the formula of the game's sub_82353E38, the held clock, the same wave at every frame rate) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_neon_pulse_test, then run <build dir>/larecomp_neon_pulse_test (exit 0 = passed).
 add_executable(larecomp_neon_pulse_test EXCLUDE_FROM_ALL
@@ -838,6 +846,8 @@ add_executable(larecomp_take_file_test EXCLUDE_FROM_ALL
     src/mc_engine/cinematic/take_file.cpp)
 add_executable(larecomp_capture_luma_test EXCLUDE_FROM_ALL
     src/mc_engine/cinematic/capture_luma_test.cpp)
+add_executable(larecomp_capture_overlay_test EXCLUDE_FROM_ALL
+    src/mc_engine/cinematic/capture_overlay_test.cpp)
 add_executable(larecomp_capture_visual_test EXCLUDE_FROM_ALL
     src/mc_engine/cinematic/capture_visual_test.cpp
     src/mc_engine/cinematic/capture_visual.cpp)
@@ -1662,6 +1672,10 @@ else()
     target_include_directories(larecomp_tomlplusplus SYSTEM INTERFACE
         "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/tomlplusplus/include")
     target_link_libraries(larecomp PRIVATE larecomp_tomlplusplus)
+
+    add_executable(larecomp_vinyl_import_test EXCLUDE_FROM_ALL src/mc_engine/hooks/vinyl_import_test.cpp)
+    target_link_libraries(larecomp_vinyl_import_test PRIVATE larecomp_tomlplusplus)
+    target_compile_features(larecomp_vinyl_import_test PRIVATE cxx_std_20)
 
     # Exercise the texture replacement index with the one-session switch.
     add_executable(larecomp_texture_mods_entry_test EXCLUDE_FROM_ALL

@@ -754,6 +754,9 @@ void TestPackingModel() {
   CHECK(std::fabs(v.pos[1] - l.pos[1]) <= 0.5f * (kBoxHi[1] - kBoxLo[1]) / 65535.0f + 1e-3f);
   l.pos[0] = 9999.0f;  // outside the box: clamped to its edge
   CHECK(SimulateGamePacking(l).pos[0] == kBoxHi[0]);
+  // In Z the separately rounded step times 65535 lands one float below the box edge.
+  l.pos[2] = 9999.0f;
+  CHECK(SimulateGamePacking(l).pos[2] == std::nextafter(kBoxHi[2], kBoxLo[2]));
   CHECK(SimulateGamePacking(l, true).street && !SimulateGamePacking(l).street);
   const PackingBox wide = {{-4000.0f, -50.0f, -3000.0f}, {4000.0f, 400.0f, 3000.0f}};
   l.pos[0] = 0.0f;

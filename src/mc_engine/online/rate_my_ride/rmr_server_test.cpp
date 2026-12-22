@@ -1757,8 +1757,15 @@ int main() {
         {
           sock_t stalled = OpenTcp(response_port, 0x7f000009, 4096);
           const bool sent = stalled != kBad && SendAll(stalled, download_request());
+          const auto started = std::chrono::steady_clock::now();
           if (sent) std::this_thread::sleep_for(std::chrono::milliseconds(2950));
           const std::string raw = sent ? ReadPaced(stalled, 1024, 16, 8) : std::string();
+          if (!sent || !CompletePhoto(raw, photo.size())) {
+            const auto elapsed = std::chrono::steady_clock::now() - started;
+            std::printf("stalled photo: sent=%d HTTP 200=%d received=%zu bytes after %lld ms\n",
+                        sent, raw.find(" 200 ") != std::string::npos, raw.size(),
+                        static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count()));
+          }
           Check(sent && CompletePhoto(raw, photo.size()),
                 "a stalled reader finishes a full photo after the rate grace");
           if (stalled != kBad) CloseSock(stalled);
