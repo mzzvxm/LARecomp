@@ -27,8 +27,14 @@
 #include "settings/immortal.h"
 #include "mc_engine/online/identity/identity_store.h"
 
-// Set when an accepted friend's invite is handed to the game; read by the join override below.
-static std::atomic<bool> g_native_join{false};
+// Set when an accepted friend's invite is handed to the game; read by the join override below. It holds the time (steady
+// clock, milliseconds) after which the invite no longer counts: a join the game never started (the confirmation box was
+// refused, the invite was dropped) must not make a later, unrelated session join take the friend's address.
+static std::atomic<int64_t> g_native_join_until_ms{0};
+static constexpr int64_t kNativeJoinWindowMs = 10000;
+static int64_t SteadyMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 
 namespace larecomp::friends {
 namespace {
@@ -302,7 +308,7 @@ class Worker {
             return;
         }
         // The game's own handling of an accepted invite: its confirmation box, then the join.
-        g_native_join.store(true);
+        g_native_join_until_ms.store(SteadyMs() + kNativeJoinWindowMs);
         rex::xam::AcceptGameInvite(XuidOf(friend_id), reply.host_vip);
     }
 
@@ -585,8 +591,10 @@ void OnTitleMessage(uint8_t type, const uint8_t* body, size_t len) {
 // session found on the network.
 REX_EXTERN(__imp__rex_sub_82273628);
 extern "C" REX_FUNC(rex_sub_82273628) {
-    if (g_native_join.exchange(false)) {
-        const uint32_t request = ctx.r5.u32;
+    const int64_t native_join_until = g_native_join_until_ms.exchange(0);
+    const uint32_t request = ctx.r5.u32;
+    // A null or low request is no session record: nothing to patch (the game reports its own error for it).
+    if (native_join_until != 0 && SteadyMs() <= native_join_until && request >= 0x10000u) {
         uint8_t* address = base + request + 68;
         const uint8_t* host_machine = base + request + 8 + 10;  // XSESSION_INFO: abEnet
         if (std::all_of(address, address + 6, [](uint8_t b) { return b == 0; }))
