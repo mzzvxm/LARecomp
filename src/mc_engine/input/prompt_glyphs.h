@@ -109,6 +109,10 @@ struct UiSignals {
   bool operator==(const UiSignals& o) const { return form == o.form && movie == o.movie && layer == o.layer; }
 };
 
+// The pause movie over a paused game is a menu for the keys even with no form open. A net page entered by a join is one: a key bound
+// to both Start and Back (Esc) sent both there, which left the game paused with nothing on screen.
+inline bool PausePageUp(bool paused, std::string_view movie_name) { return paused && movie_name == "PAUSEMOVIE"; }
+
 inline Context ContextFor(bool game_entered, const UiSignals& ui) { return ContextFor(game_entered, ui.any()); }
 
 // The full map is its own prompt context: its d-pad/stick CHANGE TARGET glyph is the only place the arrow-key cap art belongs.
