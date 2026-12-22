@@ -26,6 +26,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <map>
 #include <sstream>
 #include <string>
@@ -54,6 +55,8 @@
 #else
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <sys/file.h>
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 
@@ -61,6 +64,15 @@
 #ifdef TEST_NO_HARD_LINKS
 #include <cerrno>
 extern "C" int __wrap_link(const char*, const char*) {
+    errno = EOPNOTSUPP;
+    return -1;
+}
+#endif
+
+// Linux: build with -DTEST_NO_LOCKS -Wl,--wrap=flock and run "nolocks" and "copies".
+#ifdef TEST_NO_LOCKS
+#include <cerrno>
+extern "C" int __wrap_flock(int, int) {
     errno = EOPNOTSUPP;
     return -1;
 }
@@ -531,6 +543,61 @@ std::string RivalCall(uint16_t port, const std::string& op, const std::string& n
 }
 
 #if __has_include("../identity_core.h")
+void ProfileLock(const std::string& scenario) {
+    SetProfile("Tester", kXuid);
+    const fs::path key = IdentityDir() / (Hex16(kXuid) + ".key");
+    const fs::path path = IdentityDir() / (Hex16(kXuid) + ".key.lock");
+    fs::create_directories(IdentityDir());
+    const bool first = scenario == "firstheld";
+    if (!first) WriteKeyFile(key, {{"seed", SeedHex(1)}});
+    const auto before = Slurp(key);
+    const bool held = first || scenario == "held";
+    if (scenario == "nolockfile") fs::create_directory(path);
+#ifdef _WIN32
+    HANDLE file = INVALID_HANDLE_VALUE;
+    if (held) {
+        file = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        Check(file != INVALID_HANDLE_VALUE && LockFile(file, 0, 0, 1, 0), "hold the profile lock");
+    }
+    auto release = [&] { if (file != INVALID_HANDLE_VALUE) CloseHandle(file); file = INVALID_HANDLE_VALUE; };
+#else
+    int file = -1;
+    if (held) {
+        file = ::open(path.c_str(), O_RDWR | O_CREAT, 0600);
+        Check(file >= 0 && ::flock(file, LOCK_EX | LOCK_NB) == 0, "hold the profile lock");
+    }
+    auto release = [&] { if (file >= 0) ::close(file); file = -1; };
+#endif
+    auto bounded = [&](auto action) {
+        auto task = std::async(std::launch::async, action);
+        const bool ready = task.wait_for(std::chrono::seconds(3)) == std::future_status::ready;
+        Check(ready, "the operation returns within three seconds");
+        if (!ready) release();
+        task.get();
+    };
+    bounded([] { idn::ApplyProfileIdentity(); });
+    if (first) {
+        Check(idn::Loaded() && !idn::KeyStored() && !fs::exists(key), "first launch waits for a later session to create a key");
+        release();
+        return;
+    }
+    uint8_t seed[32]{};
+    idn::FromHex(SeedHex(1), seed, 32);
+    Check(idn::KeyStored() && idn::KeyFingerprint() == idn::Fingerprint(idn::KeyPairFromSeed(seed).pub), "the existing key is in use");
+    const std::string code = "ABCDE-FGHJK-MNPQR-STVWX";
+    auto save = [&] { idn::SetPendingRecoveryCode(code); };
+    bounded(save);
+    if (held || scenario == "nolockfile") {
+        Check(Slurp(key) == before && !idn::RestartNeeded(), "the save was refused this time");
+        release();
+        if (!held) fs::remove(path);
+        save();
+    }
+    const auto fields = ReadKeyFile(key);
+    Check(fields.at("seed") == SeedHex(1) && fields.count("code") && fields.at("code") == code, "the same key saves");
+}
+
 void TwoCopies(const fs::path& tmp, const char* exe) {
     SetProfile("Tester", kXuid);
     idn::ApplyProfileIdentity();
@@ -658,7 +725,10 @@ void Temporary(const fs::path& tmp) {
     idn::RequestRecover("ABCDE-FGHJK-MNPQR-STVWX");
     idn::RequestCancelTransfer();
     idn::CheckNow();
-    Check(WaitFor([&] { return idn::GetStatus().generation >= generation + 2; }, 5000), "checked again");
+    Check(WaitFor([&] {
+        const auto status = idn::GetStatus();
+        return status.generation >= generation + 2 && status.check != idn::Check::kWorking && relay.hellos() >= 2;
+    }, 5000), "the second check finishes");
     Check(relay.hellos() >= 2, "the relay is still contacted");
     Check(master.posts() == 0, "no claim, recovery or cancellation with a temporary key");
     Check(!fs::exists(IdentityDir() / (Hex16(kXuid) + ".key")), "a later change cannot publish the temporary key");
@@ -776,7 +846,7 @@ void Client(const fs::path& tmp) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::printf("usage: identity_adapter_test fresh|existing|unreadable|legacy|legacyxuid|ops|client|setaside2|importkeeps|locked|busy|temporary|saves|copies\n");
+        std::printf("usage: identity_adapter_test fresh|existing|unreadable|legacy|legacyxuid|ops|client|setaside2|importkeeps|locked|busy|temporary|saves|copies|held|firstheld|nolockfile|nolocks\n");
         return 2;
     }
     const std::string scenario = argv[1];
@@ -799,6 +869,8 @@ int main(int argc, char** argv) {
     else if (scenario == "legacyxuid") LegacyXuid(scratch.path());
     else if (scenario == "ops") Ops(scratch.path());
 #if __has_include("../identity_core.h")
+    else if (scenario == "held" || scenario == "firstheld" || scenario == "nolockfile" || scenario == "nolocks")
+        ProfileLock(scenario);
     else if (scenario == "copies") TwoCopies(scratch.path(), argv[0]);
     else if (scenario == "saves") Saves(scratch.path());
 #endif
