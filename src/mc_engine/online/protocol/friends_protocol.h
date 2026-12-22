@@ -16,6 +16,9 @@
 //   relay -> game   kState   what the relay can tell, in parts
 //   game  -> relay  kAction  invite, join, ...
 //   relay -> game   kReply   the answer to an action
+//   game  -> relay  kProfile     what friends may read on the player's card
+//   game  -> relay  kProfileGet  asks for a friend's card
+//   relay -> game   kProfile     the answer
 //
 // Everything is UDP with no acks: the sync repeats, actions are resent until
 // answered, and both are safe to receive twice.
@@ -37,8 +40,10 @@ constexpr uint8_t kSync = 54;
 constexpr uint8_t kState = 55;
 constexpr uint8_t kAction = 56;
 constexpr uint8_t kReply = 57;
+constexpr uint8_t kProfileGet = 58;
+constexpr uint8_t kProfile = 59;
 constexpr uint8_t kFirstType = kSync;
-constexpr uint8_t kLastType = kReply;
+constexpr uint8_t kLastType = kProfile;
 
 constexpr size_t kBodyMax = 1024;  // the SDK's limit for a title message
 constexpr size_t kIdSize = 32;
@@ -46,7 +51,8 @@ constexpr size_t kNickSize = 16;  // 15 + NUL
 constexpr size_t kCodeChars = 10;
 constexpr size_t kCodeSize = kCodeChars + 1;
 constexpr size_t kCarSize = 24;   // car name, NUL padded
-constexpr size_t kSigSize = 64;   // at the end of kSync and kAction
+constexpr size_t kAboutSize = 141;  // profile text, UTF-8, 140 bytes + NUL
+constexpr size_t kSigSize = 64;   // at the end of every game -> relay message
 
 constexpr size_t kMaxFriends = 100;
 constexpr size_t kMaxPendingOut = 20;
@@ -132,6 +138,23 @@ struct ReplyBody {
     uint8_t prop_count;
     browser::Prop props[browser::kRoomProps];  // the room's, for the join
 };
+// The card (game -> relay). The relay keeps it in memory with the lists.
+struct ProfileBody {
+    uint32_t seq;
+    char about[kAboutSize];
+    char car[kCarSize];  // favorite car
+};
+struct ProfileGetBody {
+    uint32_t seq;
+    uint8_t id[kIdSize];
+};
+struct ProfileData {
+    uint32_t seq;        // of the get it answers
+    uint8_t id[kIdSize];
+    uint8_t known;       // 0: not a friend, away or hidden - the relay does not say which
+    char about[kAboutSize];
+    char car[kCarSize];
+};
 #pragma pack(pop)
 
 constexpr size_t kSyncPerPart = (kBodyMax - sizeof(SyncHead) - kSigSize) / sizeof(SyncEntry);
@@ -139,6 +162,32 @@ constexpr size_t kStatePerPart = (kBodyMax - sizeof(StateHead)) / sizeof(StateEn
 constexpr size_t kMaxSyncParts =
     (kMaxFriends + kMaxPendingOut + kMaxPendingCodes + kMaxBlocked + kSyncPerPart - 1) / kSyncPerPart;
 static_assert(sizeof(ReplyBody) <= kBodyMax);
+
+// Profile text as it may be shown: well-formed UTF-8 without control characters,
+// cut at a whole character. Text with a link in it is dropped. Both ends and the
+// relay run it: what a changed client sends is cleaned where it arrives.
+inline std::string CleanText(std::string_view in, size_t max_bytes) {
+    std::string out;
+    for (size_t i = 0; i < in.size() && in[i];) {
+        const auto lead = static_cast<uint8_t>(in[i]);
+        const size_t n = lead < 0x80 ? 1 : (lead >> 5) == 6 && lead >= 0xC2 ? 2 : (lead >> 4) == 14 ? 3
+                         : (lead >> 3) == 30 && lead <= 0xF4 ? 4 : 0;
+        bool ok = n && i + n <= in.size() && (n > 1 || (lead >= 32 && lead != 127));
+        for (size_t k = 1; ok && k < n; ++k) ok = (static_cast<uint8_t>(in[i + k]) & 0xC0) == 0x80;
+        if (!ok) {
+            ++i;
+            continue;
+        }
+        if (out.size() + n > max_bytes) break;
+        out.append(in.substr(i, n));
+        i += n;
+    }
+    std::string low = out;
+    for (char& c : low)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    if (low.find("://") != std::string::npos || low.find("www.") != std::string::npos) return {};
+    return out;
+}
 
 // The friend code: 10 characters of the hash of (id, epoch), no 0/O/1/I. The
 // relay matches it against the connected players, so it needs no table.
