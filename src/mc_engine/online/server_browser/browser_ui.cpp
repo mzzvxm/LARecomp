@@ -1,5 +1,6 @@
 #include "browser_ui.h"
 
+#include "../friends/friends.h"
 #include "mc_engine/ui/hub.h"
 
 #include <algorithm>
@@ -670,8 +671,12 @@ private:
             ImGui::TextWrapped("Nobody is hosting right now. Press Cruise here or Race here to start.");
             return;
         }
+        // Friends are known on the server the game is on: a nick is only theirs there.
+        const auto view = s.address == CurrentRelay() ? larecomp::friends::GetView() : larecomp::friends::View{};
         for (const auto& r : s.room_list) {
             ImGui::PushID(int(r.host_vip));
+            const bool friends_room = std::any_of(view.friends.begin(), view.friends.end(),
+                                                  [&](const auto& p) { return p.nick == r.gamertag; });
             const auto props = br::DescribeProps(r.props);
             std::string mode, extra;
             for (const auto& p : props) {
@@ -695,6 +700,10 @@ private:
             ImGui::BeginGroup();
             ImGui::PushClipRect(origin, ImVec2(ping_x - 6.0f, origin.y + row_h), true);
             ImGui::TextUnformatted(r.gamertag.empty() ? VipText(r.host_vip).c_str() : r.gamertag.c_str());
+            if (friends_room) {
+                ImGui::SameLine();
+                ImGui::TextColored(mcla::ui::kColorCyan, "friend");
+            }
             ImGui::TextDisabled("%s", under.c_str());
             ImGui::PopClipRect();
             ImGui::EndGroup();
