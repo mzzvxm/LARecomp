@@ -19,7 +19,7 @@ You supply the game data. Nothing from the disc is included here. [How to dump y
 | System | File and first start |
 |---|---|
 | Windows | Open `LARecompLauncher.exe`. If SmartScreen warns you, choose **More info** then **Run anyway** if offered. Smart App Control has no one-time exception. |
-| Linux and Steam Deck | Download the file ending in `-x86_64.AppImage`. In its properties, allow it to run as a program, then open it. Steam Deck hardware is unverified. |
+| Linux and Steam Deck | Download the file ending in `-x86_64.AppImage`. In its properties, allow it to run as a program, then open it. |
 | Mac (Apple silicon, macOS 26 or later) | Unzip `LARecomp-Launcher-macOS-arm64.zip` and open **LARecomp Launcher**. If macOS cannot verify the developer, go to **System Settings > Privacy & Security > Open Anyway** and confirm. |
 
 1. Select **Start**. Use **Choose the disc image** for your Xbox 360 Complete Edition `.iso` (USA and Europe), or **Choose a folder** for the extracted files. Pick the folder containing `default.xex`.
@@ -32,6 +32,10 @@ See [Getting Started](https://github.com/mzzvxm/LARecomp/wiki/Getting-Started) f
 ---
 
 ## What you get
+
+**One window for online play and mods.** Press **F6** to open **LARECOMP ONLINE**. On a Mac, hold **Fn** or **Globe** with **F6** if needed. With a controller, choose **SERVER BROWSER** or **FRIENDS** under **SYSTEM LINK** or **XBOX LIVE**. Use the shoulder buttons to switch between **Servers**, **Friends**, **My profile** and **Mods**. Add a friend with their code or from **Recent**. Rooms can hold up to 31 players. A race takes up to 16.
+
+**Your car and camera.** In the paint shop, open **CARBON FIBER** to choose a finish for each group of parts. The choices stay with that car. Under **SETTINGS > GAMEPLAY > CAMERA**, adjust the chase camera or move your seat in the cockpit. Each view has its own **FOV** setting.
 
 The game boots to the menu, free roam and races work, and saves load. On top of that:
 
