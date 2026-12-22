@@ -2069,6 +2069,7 @@ const ItemDef kCamChaseItems[] = {
     Dbl ("PM_RxCamShake",     "camera_shake_scale", "CAMERA SHAKE: ", mcla_menu::parity::kCameraShakeSteps,
          mcla_menu::parity::kCameraShakeStepCount, mcla_menu::parity::kCameraShakeFormat, "",
          mcla_menu::parity::kCameraShakeZeroLabel),
+    Action("PM_RxChaseReset", mcla_menu::kActionResetChaseCamera),
 };
 
 const ItemDef kCamCockpitItems[] = {
@@ -2077,6 +2078,7 @@ const ItemDef kCamCockpitItems[] = {
     Dbl ("PM_RxCockpitForward", "cam_cockpit_forward", "SEAT FORWARD: ", kCockpitMoveVals, 9, "%+.2f M"),
     Dbl ("PM_RxCockpitSide",    "cam_cockpit_side", "SEAT SIDE: ", kCockpitMoveVals, 9, "%+.2f M"),
     Dbl ("PM_RxCockpitTilt",    "cam_cockpit_tilt", "TILT: ", kCockpitTiltVals, 11, "%+.0f DEG"),
+    Action("PM_RxCockpitReset", mcla_menu::kActionResetCockpitCamera),
 };
 
 // The rear view mirror the retail game shipped switched off (rear_view.cpp).
@@ -3274,6 +3276,8 @@ std::string ItemRowLabel(const ItemDef& it) {
         case kActionDebugTelemetry:
             return mcla_menu::DebugActionLabel(ActionId(it.nvals));
         case mcla_menu::kActionKeyboardPage: return "KEYBOARD AND MOUSE";
+        case mcla_menu::kActionResetChaseCamera:
+        case mcla_menu::kActionResetCockpitCamera: return "RESET";
         }
         return "";
     }
@@ -3301,6 +3305,17 @@ std::string ItemRowLabel(const ItemDef& it) {
     if (it.kind == ItemKind::kCarbonBit && !CarbonHaveCar())
         return label + " (NO CAR)";
     return label + suffix;
+}
+
+// RESET on a camera page: each setting the page lists goes back to its default, live.
+void ResetPageSettings(const ItemDef* rows, int count) {
+    mcla_menu::ForEachPageSetting(rows, count, [](const char* name) {
+        const larecomp::cvar::FlagEntry* info = larecomp::cvar::GetFlagInfo(name);
+        if (!info) return;
+        const std::string value = info->default_value;  // the entry may move once we write
+        CvarSet(name, value.c_str());
+    });
+    g_settings_saved.store(false, std::memory_order_relaxed);
 }
 
 // dir is +1 for A / right and -1 for left. Each menu's list is a real
@@ -3394,6 +3409,12 @@ void ApplyItem(const ItemDef& it, int dir) {
             break;
         case mcla_menu::kActionKeyboardPage:
             break; // Opened with the form in MenuFormAccept.
+        case mcla_menu::kActionResetChaseCamera:
+            ResetPageSettings(kCamChaseItems, int(std::size(kCamChaseItems)));
+            break;
+        case mcla_menu::kActionResetCockpitCamera:
+            ResetPageSettings(kCamCockpitItems, int(std::size(kCamCockpitItems)));
+            break;
         }
         break;
     case ItemKind::kColor:
