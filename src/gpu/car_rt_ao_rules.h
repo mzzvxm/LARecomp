@@ -419,6 +419,16 @@ inline Box GrownBox(const Box& box, float margin) {
   return out;
 }
 
+// The shader gets one box directly and the rest from two rows each.
+inline bool StartRegion(Box& first, const Box*& others, uint32_t& count, uint32_t& row) {
+  if (first.valid) return true;
+  if (!others || !count || !others->valid) return false;
+  first = GrownBox(*others++, kOtherBoxMargin);
+  --count;
+  row += 2;
+  return true;
+}
+
 // A box (grown by `reach`, and by the sun's extrusion `sun_reach` toward -to_sun, 0: none) lying wholly at or behind the camera's plane has no pixel
 // of the picture: a car behind a chase camera. (ScreenRect would make the whole image of a box that reaches the plane.)
 inline bool BoxBehindCamera(const Box& box, float reach, float sun_reach) {

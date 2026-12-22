@@ -316,6 +316,19 @@ void TestSunCone() {
 // the car's box and its pixels
 // ---------------------------------------------------------------------------------------------------------------------
 void TestViewBox() {
+  {
+    ra::Box first{}, cars[2]{};
+    cars[0].valid = cars[1].valid = true;
+    cars[0].max[2] = 6.0f;
+    const ra::Box* other = cars;
+    uint32_t count = 0, row = 12;
+    Check(!ra::StartRegion(first, other, count, row), "no car gives no region");
+    count = 2;
+    Check(ra::StartRegion(first, other, count, row) && first.valid && first.max[2] > 6 &&
+          other == cars + 1 && count == 1 && row == 14, "a visible opponent starts the region when the player leaves");
+    Check(ra::StartRegion(first, other, count, row) && count == 1 && row == 14,
+          "an existing first box keeps every other car");
+  }
   // The game's own view looks down -z: the car at world z = -5 is at view z = -5, which the occlusion's view space makes +5.
   {
     const tp::Mat4 view = tp::Identity();
