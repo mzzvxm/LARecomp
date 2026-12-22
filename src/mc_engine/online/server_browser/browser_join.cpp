@@ -116,7 +116,6 @@ JoinRecovery g_recovery;    // a failed join is waiting to put the game back in 
 bool g_recover_wait_box = false;   // the failure is the game's own error box (the room is gone): the player closes it first
 int g_recover_tries = 0;
 int64_t g_recover_next_ms = 0;
-int64_t g_recover_deadline_ms = 0;
 joinserver::QuietGate g_recover_quiet;  // the error box on screen holds the recovery back
 PageWait g_page_wait;    // what the join waits for between the goto into the net menu and the search (browser_join_core.h)
 SearchVerify g_search_verify;  // whether the goto into the search was taken (browser_join_core.h)
@@ -319,7 +318,6 @@ void Finish(JoinPhase phase, const char* why, std::string text) {
         g_recovery = JoinRecovery{true};
         g_recover_tries = 0;
         g_recover_next_ms = NowMs() + (g_recover_wait_box ? 1000 : 300);
-        g_recover_deadline_ms = NowMs() + 120000;
         g_recover_quiet = joinserver::QuietGate{};
         LARECOMP_APP_INFO("[browser] the join failed on the net menu: the game goes back to free roam{}",
                           g_recover_wait_box ? " once its error box is closed" : "");
@@ -473,12 +471,12 @@ bool ModalMessageUp() {
 bool ReadyForRequests() {
     if (!g_recovery.pending) return true;
     const int64_t now_ms = NowMs();
-    if (now_ms > g_recover_deadline_ms) {
+    const bool quiet = !g_recover_wait_box || g_recover_quiet.Allows(ModalMessageUp(), now_ms);
+    if (g_recovery.GiveUp(quiet, now_ms)) {
         LARECOMP_APP_WARN("[browser] the game did not get back to free roam after the failed join (the player has to leave the menu)");
         g_recovery.pending = false;
         return true;
     }
-    const bool quiet = !g_recover_wait_box || g_recover_quiet.Allows(ModalMessageUp(), now_ms);
     const uint32_t hsm = quiet && now_ms >= g_recover_next_ms ? Hsm() : 0;
     const bool net = hsm && (InState(hsm, "LAN") || InState(hsm, "Online"));
     const auto step = g_recovery.Update(quiet, hsm != 0, net, net && PauseMenuOpen());
