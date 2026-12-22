@@ -281,6 +281,7 @@ class LocalShadow final : public ShadowProvider {
     uint32_t shared = 0;        // index into shared_
     uint8_t kind = 0;           // local_shadow::Kind
     bool vehicle = false;
+    uint32_t vehicle_ids = 0;   // the stencil IDs the draw writes (bit k: ID k), without the world's ID 0: which car of the frame it is
     DrawGeometry geometry;
     const InputLayout* layout = nullptr;
     UploadSpan ps_constants;    // the draw's own (alpha tested draws read it)
