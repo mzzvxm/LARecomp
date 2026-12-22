@@ -151,7 +151,9 @@ bool g_have_step = false;
 uint64_t g_step_ticks = 0;
 // T of the update in progress, then of the frame the render thread draws.
 int64_t g_update_target = 0;
-std::atomic<int64_t> g_render_target{0};
+#if defined(LARECOMP_HAS_GPU)
+std::atomic<mcla::gpu::PresentTarget> g_render_target{};
+#endif
 std::atomic<bool> g_active{false};
 std::atomic<uint64_t> g_performance_plan{0};
 
@@ -316,7 +318,9 @@ extern "C" REX_FUNC(rex_sub_822C1FA8) {
 // The hand-over's frame-buffer swap: the render thread is idle and draws the
 // update that just ran next.
 extern "C" REX_FUNC(rex_sub_82305B38) {
-    g_render_target.store(g_update_target, std::memory_order_release);
+#if defined(LARECOMP_HAS_GPU)
+    g_render_target.store({g_update_target, g_plan.skipped_refresh}, std::memory_order_release);
+#endif
     mc::camtrace::OnHandOver();
     mc::cinematic::scenery::OnHandOver();
     // Capture mode: the frame is stamped with the update that just ran, and whether it belongs to the take, here, where the render thread is
