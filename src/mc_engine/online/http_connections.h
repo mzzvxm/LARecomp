@@ -244,6 +244,7 @@ struct ConnectionLease {
 // The limit counts queued and active sockets, including detached downloads.
 class Connections {
  public:
+  static constexpr size_t kDefaultMaxConnections = 256;
   // Returning true transfers ownership of the socket to the handler.
   using Lease = std::shared_ptr<ConnectionLease>;
   using Handler = std::function<bool(Socket, uint32_t, Deadline, const Lease&)>;
@@ -257,8 +258,10 @@ class Connections {
                        std::chrono::milliseconds body_total_timeout = std::chrono::milliseconds(0),
                        size_t max_body_bytes = 1024 * 1024,
                        size_t max_buffered_body_bytes = 64 * 1024 * 1024,
-                       RequestBodyLimit request_body_limit = {})
-      : handler_(std::move(handler)), per_ip_(per_ip), read_timeout_(read_timeout),
+                       RequestBodyLimit request_body_limit = {},
+                       size_t max_connections = kDefaultMaxConnections)
+      : handler_(std::move(handler)), max_connections_(max_connections), per_ip_(per_ip),
+        read_timeout_(read_timeout),
         reject_timeout_(reject_timeout), queue_timeout_(queue_timeout),
         preread_headers_(preread_headers),
         body_idle_timeout_(body_idle_timeout.count() > 0 ? body_idle_timeout : read_timeout),
@@ -313,7 +316,7 @@ class Connections {
     {
       std::lock_guard<std::mutex> counts_lock(counts_->mutex);
       const auto it = counts_->ips.find(ip);
-      if (counts_->total >= kMaxConnections || (it != counts_->ips.end() && it->second >= per_ip_)) return false;
+      if (counts_->total >= max_connections_ || (it != counts_->ips.end() && it->second >= per_ip_)) return false;
       ++counts_->ips[ip];
       ++counts_->total;
     }
@@ -370,7 +373,6 @@ class Connections {
   struct Item { Socket socket; uint32_t ip; Deadline queued; Lease lease; };
   struct Rejected { Socket socket; Deadline deadline; Lease lease; };
   static constexpr size_t kWorkers = 8;
-  static constexpr size_t kMaxConnections = 256;
   static constexpr size_t kActivePerIp = 3;
 
   static void DrainQueued(Socket socket) {
@@ -734,6 +736,7 @@ class Connections {
   }
 
   Handler handler_;
+  size_t max_connections_;
   std::mutex mutex_;
   std::condition_variable cv_;
   std::deque<Item> queue_;
