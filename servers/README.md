@@ -124,6 +124,13 @@ first leaderboard write) pins a domain-separated BLAKE2b of the token for the
 owner key, and later overwrites, user data writes and leaderboard writes with a
 different token are refused; ratings use the rater's owner pin the same way.
 Pre-existing rides and rows stay open until their first write pins them.
+The master has an admin panel, off by default: `--admin-port <port>` serves it on
+127.0.0.1 only. Its key is in `<data-dir>/master_admin.key`. From another machine,
+forward the same port over SSH (`ssh -L 31005:127.0.0.1:31005 <server>` for
+`--admin-port 31005`) and open `http://127.0.0.1:31005/?key=<key>`; the panel
+refuses any other host name or port. It can hide a relay from the public list;
+nicks are read-only. The relay's own panel is on its HTTP port (UDP port + 1).
+
 The loopback-only admin endpoint `/admin/v1` (key in `<data-dir>/rmr_admin.key`
 by default, or `--admin-key-file <path>`, passed in the `X-Admin-Key` request
 header and compared in constant time) accepts
