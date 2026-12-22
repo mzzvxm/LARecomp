@@ -265,19 +265,24 @@ protected:
             DrawJoinServerFailure();
             DrawVersionNotice();
             DrawToolbar();
-            ImGui::Separator();
-            const float left_w = std::max(320.0f, ImGui::GetContentRegionAvail().x * 0.42f);
-            // The action row under the lists, then the panel's footer bar.
-            const float body_h = ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 1.6f -
-                                 mcla::ui::PanelBottomReserve();
-            ImGui::BeginChild("##servers", ImVec2(left_w, body_h), ImGuiChildFlags_Borders);
+            ImGui::Spacing();
+            const float left_w = std::max(340.0f, ImGui::GetContentRegionAvail().x * 0.44f);
+            const bool rejoin = pending_.valid() && Clock::now() < pending_until_;
+            const float body_h = ImGui::GetContentRegionAvail().y - mcla::ui::PanelBottomReserve() -
+                                 (rejoin ? ImGui::GetFrameHeightWithSpacing() : 0.0f);
+            // Flattened: the pad walks from the list into the details and back.
+            const ImGuiChildFlags pane = ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened;
+            ImGui::BeginChild("##left", ImVec2(left_w, body_h), ImGuiChildFlags_NavFlattened);
+            ImGui::BeginChild("##servers", ImVec2(0, -ImGui::GetFrameHeightWithSpacing()), pane);
             DrawServerList();
             ImGui::EndChild();
+            DrawAddServer();
+            ImGui::EndChild();
             ImGui::SameLine();
-            ImGui::BeginChild("##details", ImVec2(0, body_h), ImGuiChildFlags_Borders);
+            ImGui::BeginChild("##details", ImVec2(0, body_h), pane);
             DrawDetails();
             ImGui::EndChild();
-            DrawFooter();
+            if (rejoin) DrawRejoin();
             DrawModsPopup();
         }
         const bool close_clicked = mcla::ui::EndPanel() == 0;
@@ -372,8 +377,7 @@ private:
     }
 
     bool Matches(const br::ServerView& s) const {
-        if (hide_empty_ && s.rooms == 0 && s.room_list.empty()) return false;
-        if (hide_dead_ && !s.answered) return false;
+        if (hide_empty_ && s.players == 0 && s.rooms == 0 && s.room_list.empty()) return false;
         if (search_[0] == 0) return true;
         const std::string needle = Lower(search_);
         if (Lower(s.name).find(needle) != std::string::npos) return true;
@@ -386,91 +390,185 @@ private:
         return false;
     }
 
+    // The one thing a screen is opened for, in the game's yellow.
+    static bool Primary(const char* label, const ImVec2& size = ImVec2(0, 0)) {
+        ImGui::PushStyleColor(ImGuiCol_Button, mcla::ui::kColorYellow);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1.0f, 0.96f, 0.35f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.80f, 0.75f, 0.0f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.05f, 0.05f, 0.05f, 1.0f));
+        const bool pressed = ImGui::Button(label, size);
+        ImGui::PopStyleColor(4);
+        return pressed;
+    }
+
+    static float ButtonWidth(const char* label) {
+        return ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    }
+
+    // Three bars and the number: how good a connection is at a glance.
+    static float PingWidth() {
+        return 22.0f + ImGui::CalcTextSize("999 ms").x;
+    }
+
+    static void Ping(ImVec2 at, int ms) {
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const float line = ImGui::GetTextLineHeight();
+        const int lit = ms < 0 ? 0 : ms < 80 ? 3 : ms < 160 ? 2 : 1;
+        const ImU32 on = ImGui::GetColorU32(PingColor(ms));
+        const ImU32 off = ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 0.15f));
+        for (int i = 0; i < 3; ++i) {
+            const float h = line * (0.35f + 0.22f * float(i));
+            const ImVec2 low(at.x + float(i) * 6.0f, at.y + line - h - 2.0f);
+            draw->AddRectFilled(low, ImVec2(low.x + 4.0f, at.y + line - 2.0f), i < lit ? on : off);
+        }
+        const std::string text = ms < 0 ? "-" : std::to_string(ms) + " ms";
+        draw->AddText(ImVec2(at.x + 22.0f, at.y), on, text.c_str());
+    }
+
+    static std::string Count(int n, const char* one, const char* many) {
+        return std::to_string(n) + " " + (n == 1 ? one : many);
+    }
+
+    static int Rooms(const br::ServerView& s) { return s.legacy ? s.rooms : int(s.room_list.size()); }
+
     void DrawToolbar() {
-        const char* hint = "Search name, tag, player...";
-        ImGui::SetNextItemWidth(ImGui::CalcTextSize(hint).x + ImGui::GetStyle().FramePadding.x * 2.0f + 8.0f);
-        ImGui::InputTextWithHint("##search", hint, search_, sizeof(search_));
+        const char* sorts[] = {"Best ping", "Most players", "Name"};
+        const char* refresh = snapshot_.refreshing ? "Refreshing...###refresh" : "Refresh###refresh";
+        const float gap = ImGui::GetStyle().ItemSpacing.x;
+        const float sort_w = ImGui::CalcTextSize("Most players").x + ImGui::GetFrameHeight() + 24.0f;
+        const float tick = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x;
+        const float right = sort_w + tick + ImGui::CalcTextSize("With players").x +
+                            ImGui::CalcTextSize("Refreshing...").x + ImGui::GetStyle().FramePadding.x * 2.0f + gap * 3.0f;
+        ImGui::SetNextItemWidth(std::max(160.0f, ImGui::GetContentRegionAvail().x - right));
+        ImGui::InputTextWithHint("##search", "Search a server or a player", search_, sizeof(search_));
         ImGui::SameLine();
-        bool icons = larecomp::cvar::GetFlagByName("server_browser_show_icons") != "false";
-        if (ImGui::Checkbox("Icons", &icons))
-            SaveSetting("server_browser_show_icons", icons ? "true" : "false", icons ? "true" : "false");
-        ImGui::SameLine();
-        ImGui::Checkbox("Only with rooms", &hide_empty_);
-        ImGui::SameLine();
-        ImGui::Checkbox("Hide offline", &hide_dead_);
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(120.0f);
-        const char* sorts[] = {"Ping", "Players", "Name"};
+        ImGui::SetNextItemWidth(sort_w);
         ImGui::Combo("##sort", &sort_, sorts, 3);
         ImGui::SameLine();
-        if (ImGui::Button(snapshot_.refreshing ? "Refreshing..." : "Refresh")) client_.Refresh();
+        ImGui::Checkbox("With players", &hide_empty_);
+        ImGui::SameLine();
+        if (ImGui::Button(refresh, ImVec2(-1.0f, 0.0f))) client_.Refresh();
         if (!snapshot_.master_status.empty()) ImGui::TextDisabled("%s", snapshot_.master_status.c_str());
     }
 
     void DrawServerList() {
-        std::vector<const br::ServerView*> rows;
-        for (const auto& s : snapshot_.servers)
-            if (Matches(s)) rows.push_back(&s);
-        std::stable_sort(rows.begin(), rows.end(), [&](const br::ServerView* a, const br::ServerView* b) {
-            if (a->answered != b->answered) return a->answered;
+        std::vector<const br::ServerView*> mine, others, offline;
+        for (const auto& s : snapshot_.servers) {
+            if (!Matches(s)) continue;
+            if (s.queried && !s.answered)
+                offline.push_back(&s);
+            else if (s.favorite)
+                mine.push_back(&s);
+            else
+                others.push_back(&s);
+        }
+        const auto order = [&](const br::ServerView* a, const br::ServerView* b) {
             if (sort_ == 1 && a->players != b->players) return a->players > b->players;
             if (sort_ == 2) return Lower(a->name) < Lower(b->name);
             const int pa = a->ping_ms < 0 ? 1 << 20 : a->ping_ms, pb = b->ping_ms < 0 ? 1 << 20 : b->ping_ms;
             return pa < pb;
-        });
-        if (rows.empty()) {
-            ImGui::TextDisabled(snapshot_.refreshing ? "Looking for servers..." : "No servers.");
-            if (larecomp::OnlineEnabled()) ImGui::TextDisabled("Add one below, or set online_master_server.");
+        };
+        std::stable_sort(mine.begin(), mine.end(), order);
+        std::stable_sort(others.begin(), others.end(), order);
+        // Something is on the right from the start: the server the game is on, else the first one up.
+        if (selected_.empty()) {
+            const std::string current = CurrentRelay();
+            for (const auto* group : {&mine, &others})
+                for (const br::ServerView* s : *group)
+                    if (s->answered && (selected_.empty() || s->address == current)) selected_ = s->address;
         }
-        const bool icons = larecomp::cvar::GetFlagByName("server_browser_show_icons") != "false";
-        const float row_h = icons ? 48.0f : ImGui::GetTextLineHeightWithSpacing() * 2.0f;
-        const std::string current = CurrentRelay();
+        if (mine.empty() && others.empty()) {
+            ImGui::Spacing();
+            ImGui::TextWrapped("%s", snapshot_.refreshing ? "Looking for servers..."
+                                     : search_[0] || hide_empty_ ? "Nothing matches. Clear the search or the filter."
+                                                                  : "No server is answering.");
+            if (!snapshot_.refreshing && larecomp::OnlineEnabled())
+                ImGui::TextDisabled("Add one with its address below.");
+        }
         // The game's list row (teal bar and cursor) instead of the flat fill.
         ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
         ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-        for (const br::ServerView* s : rows) {
-            ImGui::PushID(s->address.c_str());
-            const bool selected = selected_ == s->address;
-            const ImVec2 start = ImGui::GetCursorPos();
-            if (ImGui::Selectable("##row", selected, ImGuiSelectableFlags_AllowOverlap, ImVec2(0, row_h)))
-                selected_ = s->address;
-            if (ImGui::IsItemFocused() && selected_.empty()) selected_ = s->address;
-            mcla::ui::DrawListRow(ImGui::GetWindowDrawList(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
-                                  selected);
-            // Past the cursor triangle.
-            ImGui::SetCursorPos(ImVec2(start.x + 22.0f, start.y));
-            if (icons) {
-                mcla::ui::IconTexture* tex = Icon(s->address);
-                if (tex)
-                    ImGui::Image(tex->Ref(), ImVec2(row_h - 4, row_h - 4));
-                else
-                    ImGui::Dummy(ImVec2(row_h - 4, row_h - 4));
-                ImGui::SameLine();
-            }
-            ImGui::BeginGroup();
-            const std::string name = s->name.empty() ? s->address : s->name;
-            ImGui::TextColored(s->answered ? mcla::ui::kColorYellow : mcla::ui::kColorTextDim, "%s%s",
-                               name.c_str(), s->favorite ? "  [fav]" : "");
-            if (s->address == current) {
-                ImGui::SameLine();
-                ImGui::TextColored(mcla::ui::kColorCyanGlow, "(current)");
-            }
-            if (const char* label = online_version::Label(s->online_fit); *label) {
-                ImGui::SameLine();
-                ImGui::TextColored(mcla::ui::kColorBad, "%s", label);
-            }
-            if (s->answered) {
-                ImGui::TextDisabled("%s%s%d players  %d rooms", s->region.c_str(), s->region.empty() ? "" : "  ",
-                                    s->players, s->legacy ? s->rooms : int(s->room_list.size()));
-                ImGui::SameLine();
-                ImGui::TextColored(PingColor(s->ping_ms), "%d ms", s->ping_ms);
-            } else {
-                ImGui::TextDisabled(s->queried ? "offline" : "...");
-            }
-            ImGui::EndGroup();
-            ImGui::PopID();
+        ListGroup("MY SERVERS", mine);
+        ListGroup("SERVERS", others);
+        if (!offline.empty()) {
+            ImGui::Spacing();
+            const std::string label = "Offline (" + std::to_string(offline.size()) + ")###offline";
+            if (ImGui::CollapsingHeader(label.c_str()))
+                for (const br::ServerView* s : offline) ListRow(*s);
         }
         ImGui::PopStyleColor(2);
+    }
+
+    void ListGroup(const char* title, const std::vector<const br::ServerView*>& rows) {
+        if (rows.empty()) return;
+        ImGui::TextColored(mcla::ui::kColorTextDim, "%s", title);
+        for (const br::ServerView* s : rows) ListRow(*s);
+    }
+
+    // Icon, name over what is going on there, ping at the right.
+    void ListRow(const br::ServerView& s) {
+        const bool icons = larecomp::cvar::GetFlagByName("server_browser_show_icons") != "false";
+        const float line = ImGui::GetTextLineHeight();
+        const float row_h = line * 2.0f + 12.0f;
+        ImGui::PushID(s.address.c_str());
+        const bool selected = selected_ == s.address;
+        if (ImGui::Selectable("##row", selected, ImGuiSelectableFlags_None, ImVec2(0, row_h))) selected_ = s.address;
+        if (ImGui::IsItemFocused()) selected_ = s.address;
+        const ImVec2 low = ImGui::GetItemRectMin();
+        const ImVec2 high = ImGui::GetItemRectMax();
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        mcla::ui::DrawListRow(draw, low, high, selected);
+        float x = low.x + 22.0f;  // past the cursor triangle
+        const float side = row_h - 10.0f;
+        if (icons) {
+            if (mcla::ui::IconTexture* tex = Icon(s.address))
+                draw->AddImage(tex->Ref(), ImVec2(x, low.y + 5.0f), ImVec2(x + side, low.y + 5.0f + side));
+            x += side + 8.0f;
+        }
+        const float ping_x = high.x - PingWidth() - 6.0f;
+        const std::string name = s.name.empty() ? s.address : s.name;
+        draw->PushClipRect(ImVec2(x, low.y), ImVec2(ping_x - 6.0f, high.y), true);
+        draw->AddText(ImVec2(x, low.y + 5.0f),
+                      ImGui::GetColorU32(s.answered ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : mcla::ui::kColorTextDim),
+                      name.c_str());
+        std::string under;
+        ImVec4 tint = mcla::ui::kColorTextDim;
+        if (const char* label = online_version::Label(s.online_fit); *label) {
+            under = label;
+            tint = mcla::ui::kColorBad;
+        } else if (s.answered) {
+            under = s.players ? Count(s.players, "player", "players") : "Empty";
+            if (Rooms(s)) under += " in " + Count(Rooms(s), "room", "rooms");
+            if (!s.region.empty()) under = s.region + " - " + under;
+            if (s.players) tint = mcla::ui::kColorCyan;
+        } else {
+            under = s.queried ? "Not answering" : "Asking...";
+        }
+        if (s.address == CurrentRelay()) under = "You are here - " + under;
+        draw->AddText(ImVec2(x, low.y + 7.0f + line), ImGui::GetColorU32(tint), under.c_str());
+        draw->PopClipRect();
+        if (s.answered) Ping(ImVec2(ping_x, low.y + (row_h - line) * 0.5f), s.ping_ms);
+        ImGui::PopID();
+    }
+
+    void DrawAddServer() {
+        const float button = ButtonWidth("Add server");
+        ImGui::SetNextItemWidth(-button - ImGui::GetStyle().ItemSpacing.x);
+        const bool enter = ImGui::InputTextWithHint("##add", "Server address (host:port)", add_, sizeof(add_),
+                                                    ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SameLine();
+        if ((ImGui::Button("Add server") || enter) && add_[0]) {
+            auto favs = SplitList(larecomp::cvar::GetFlagByName("server_browser_servers"));
+            std::string a = add_;
+            a.erase(std::remove_if(a.begin(), a.end(), [](char c) { return std::isspace(static_cast<unsigned char>(c)); }),
+                    a.end());
+            if (a.find(':') == std::string::npos) a += ":31000";
+            if (std::find(favs.begin(), favs.end(), a) == favs.end()) favs.push_back(a);
+            SaveString("server_browser_servers", JoinList(favs));
+            add_[0] = 0;
+            selected_ = a;
+            client_.Refresh();
+        }
     }
 
     const br::ServerView* Selected() const {
@@ -482,115 +580,136 @@ private:
     void DrawDetails() {
         const br::ServerView* s = Selected();
         if (!s) {
+            ImGui::Spacing();
             ImGui::TextDisabled("Pick a server on the left.");
             return;
         }
-        const bool icons = larecomp::cvar::GetFlagByName("server_browser_show_icons") != "false";
-        if (icons) {
-            if (mcla::ui::IconTexture* tex = Icon(s->address)) {
-                ImGui::Image(tex->Ref(), ImVec2(96, 96));
+        DrawServerHeader(*s);
+        if (!s->answered) {
+            ImGui::Spacing();
+            ImGui::TextWrapped("This server is not answering. It may be off, or the address is wrong.");
+            DrawSavedToggle(*s);
+            return;
+        }
+        ImGui::Spacing();
+        // Play here even with nobody on: the game's own Quick Cruise / Quick
+        // Match on this relay joins a session of that mode, or hosts one for
+        // whoever comes next.
+        const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+        const float tall = ImGui::GetFrameHeight() * 1.35f;
+        if (Primary("Cruise here", ImVec2(half, tall))) Act(*s, {s->address, 0, "", kCruise});
+        ImGui::SameLine();
+        if (Primary("Race here", ImVec2(half, tall))) Act(*s, {s->address, 0, "", kRace});
+        ImGui::TextDisabled("Joins a session on this server, or starts one.");
+        ImGui::Spacing();
+        ImGui::Separator();
+        DrawRooms(*s);
+        ImGui::Spacing();
+        ImGui::Separator();
+        DrawSavedToggle(*s);
+    }
+
+    void DrawServerHeader(const br::ServerView& s) {
+        if (larecomp::cvar::GetFlagByName("server_browser_show_icons") != "false") {
+            if (mcla::ui::IconTexture* tex = Icon(s.address)) {
+                ImGui::Image(tex->Ref(), ImVec2(64, 64));
                 ImGui::SameLine();
             }
         }
         ImGui::BeginGroup();
-        ImGui::TextColored(mcla::ui::kColorYellow, "%s", s->name.empty() ? s->address.c_str() : s->name.c_str());
-        ImGui::TextDisabled("%s", s->address.c_str());
-        if (!s->region.empty()) ImGui::Text("Region: %s", s->region.c_str());
-        if (!s->tags.empty()) ImGui::Text("Tags: %s", s->tags.c_str());
-        if (s->answered) {
-            ImGui::Text("Players: %d   Rooms: %d   Ping:", s->players,
-                        s->legacy ? s->rooms : int(s->room_list.size()));
-            ImGui::SameLine();
-            ImGui::TextColored(PingColor(s->ping_ms), "%d ms", s->ping_ms);
-            if (const char* label = online_version::Label(s->online_fit); *label)
+        ImGui::PushFont(nullptr, mcla::ui::kBodySize);
+        ImGui::TextColored(mcla::ui::kColorYellow, "%s", s.name.empty() ? s.address.c_str() : s.name.c_str());
+        ImGui::PopFont();
+        if (s.answered) {
+            std::string facts = Count(s.players, "player", "players") + "  -  " + Count(Rooms(s), "room", "rooms");
+            if (!s.region.empty()) facts += "  -  " + s.region;
+            ImGui::TextUnformatted(facts.c_str());
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            Ping(at, s.ping_ms);
+            ImGui::Dummy(ImVec2(PingWidth(), ImGui::GetTextLineHeight()));
+            if (const char* label = online_version::Label(s.online_fit); *label) {
+                ImGui::SameLine();
                 ImGui::TextColored(mcla::ui::kColorBad, "%s", label);
-        } else {
-            ImGui::TextColored(mcla::ui::kColorBad, "Not answering");
+            }
         }
         ImGui::EndGroup();
-        if (!s->description.empty()) {
-            ImGui::Spacing();
-            ImGui::TextWrapped("%s", s->description.c_str());
-        }
+        if (!s.description.empty()) ImGui::TextWrapped("%s", s.description.c_str());
+        if (!s.tags.empty()) ImGui::TextDisabled("%s", s.tags.c_str());
+    }
+
+    void DrawSavedToggle(const br::ServerView& s) {
         auto favs = SplitList(larecomp::cvar::GetFlagByName("server_browser_servers"));
-        const bool fav = std::find(favs.begin(), favs.end(), s->address) != favs.end();
-        if (ImGui::SmallButton(fav ? "Remove from my servers" : "Add to my servers")) {
+        const bool fav = std::find(favs.begin(), favs.end(), s.address) != favs.end();
+        if (ImGui::Button(fav ? "Remove from my servers" : "Save to my servers")) {
             if (fav)
-                favs.erase(std::remove(favs.begin(), favs.end(), s->address), favs.end());
+                favs.erase(std::remove(favs.begin(), favs.end(), s.address), favs.end());
             else
-                favs.push_back(s->address);
+                favs.push_back(s.address);
             SaveString("server_browser_servers", JoinList(favs));
             client_.Refresh();
         }
-
-        // Play here even with nobody on: the game's own Quick Cruise / Quick
-        // Match on this relay joins a session of that mode, or hosts one for
-        // whoever comes next.
-        ImGui::Spacing();
-        ImGui::BeginDisabled(!s->answered);
-        if (ImGui::Button("Cruise on this server")) Act(*s, {s->address, 0, "", kCruise});
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", s.address.c_str());
         ImGui::SameLine();
-        if (ImGui::Button("Race on this server")) Act(*s, {s->address, 0, "", kRace});
-        ImGui::EndDisabled();
-        ImGui::TextDisabled("Joins a session of that mode here, or hosts one if there is none.");
+        bool icons = larecomp::cvar::GetFlagByName("server_browser_show_icons") != "false";
+        if (ImGui::Checkbox("Icons", &icons))
+            SaveSetting("server_browser_show_icons", icons ? "true" : "false", icons ? "true" : "false");
+    }
 
-        ImGui::Separator();
-        if (s->legacy) {
-            ImGui::TextWrapped("This server runs an older relay: it shows its name, players and ping, "
-                               "but not its rooms. Its owner can update it to larecomp_relay_server.");
+    // Who to play with: one row each, the Join button where the eye ends.
+    void DrawRooms(const br::ServerView& s) {
+        ImGui::TextColored(mcla::ui::kColorTextDim, "OPEN ROOMS");
+        if (s.legacy) {
+            ImGui::TextWrapped("This server runs an older version and does not list its rooms.");
             return;
         }
-        if (s->room_list.empty()) {
-            ImGui::TextDisabled(s->answered ? "No rooms on this server right now." : "");
+        if (s.room_list.empty()) {
+            ImGui::TextWrapped("Nobody is hosting right now. Press Cruise here or Race here to start.");
             return;
         }
-        if (ImGui::BeginTable("##rooms", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH |
-                                                ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY)) {
-            ImGui::TableSetupColumn("Host / room", ImGuiTableColumnFlags_WidthStretch, 3.0f);
-            ImGui::TableSetupColumn("Mode", ImGuiTableColumnFlags_WidthStretch, 2.4f);
-            ImGui::TableSetupColumn("Players", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-            ImGui::TableSetupColumn("Ping", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-            ImGui::TableHeadersRow();
-            for (const auto& r : s->room_list) {
-                ImGui::PushID(int(r.host_vip));
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ImGui::Text("%s", r.gamertag.empty() ? VipText(r.host_vip).c_str() : r.gamertag.c_str());
-                if (!r.name.empty() && r.name != r.gamertag) ImGui::TextDisabled("%s", r.name.c_str());
-                if (!r.active) ImGui::TextDisabled("idle");
-
-                ImGui::TableNextColumn();
-                const auto props = br::DescribeProps(r.props);
-                std::string mode, extra;
-                for (const auto& p : props) {
-                    if (p.name == "GameMode") mode = p.value == "Single" ? "Race session" : p.value;
-                    else if (p.name == "GameStyle" && p.value != "StyleNone") mode += (mode.empty() ? "" : " / ") + p.value;
-                    else if (p.name == "EventStatus") extra = p.value;
-                }
-                ImGui::Text("%s", mode.empty() ? "?" : mode.c_str());
-                if (!extra.empty()) ImGui::TextDisabled("%s", extra.c_str());
-                if (!props.empty() && ImGui::IsItemHovered()) {
-                    ImGui::BeginTooltip();
-                    for (const auto& p : props) ImGui::Text("%s: %s", p.name.c_str(), p.value.c_str());
-                    ImGui::EndTooltip();
-                }
-
-                ImGui::TableNextColumn();
-                ImGui::Text("%d/%d", r.cur_players, r.max_players);
-
-                ImGui::TableNextColumn();
-                const int est = (s->ping_ms >= 0 && r.host_rtt_ms >= 0) ? s->ping_ms + r.host_rtt_ms : -1;
-                ImGui::TextColored(PingColor(est), est >= 0 ? "%d ms" : "?", est);
-
-                ImGui::TableNextColumn();
-                const bool full = r.max_players > 0 && r.cur_players >= r.max_players;
-                ImGui::BeginDisabled(full);
-                if (ImGui::Button(full ? "Full" : "Join")) Act(*s, {s->address, r.host_vip, "", kRoom});
-                ImGui::EndDisabled();
-                ImGui::PopID();
+        for (const auto& r : s.room_list) {
+            ImGui::PushID(int(r.host_vip));
+            const auto props = br::DescribeProps(r.props);
+            std::string mode, extra;
+            for (const auto& p : props) {
+                if (p.name == "GameMode") mode = p.value == "Single" ? "Race session" : p.value;
+                else if (p.name == "GameStyle" && p.value != "StyleNone") mode += (mode.empty() ? "" : " / ") + p.value;
+                else if (p.name == "EventStatus") extra = p.value;
             }
-            ImGui::EndTable();
+            std::string under = std::to_string(r.cur_players) + "/" + std::to_string(r.max_players) + " players";
+            if (!mode.empty()) under += "  -  " + mode;
+            if (!extra.empty()) under += "  -  " + extra;
+            if (!r.active) under += "  -  idle";
+            const bool full = r.max_players > 0 && r.cur_players >= r.max_players;
+            const char* action = full ? "Full" : "Join";
+            const float top = ImGui::GetCursorPosY();
+            const float right = ImGui::GetContentRegionMax().x;
+            const float button = ButtonWidth("Join") + 16.0f;
+            const float line = ImGui::GetTextLineHeight();
+            const float row_h = line * 2.0f + ImGui::GetStyle().ItemSpacing.y;
+            const ImVec2 origin = ImGui::GetCursorScreenPos();
+            const float ping_x = origin.x + ImGui::GetContentRegionAvail().x - button - PingWidth() - 12.0f;
+            ImGui::BeginGroup();
+            ImGui::PushClipRect(origin, ImVec2(ping_x - 6.0f, origin.y + row_h), true);
+            ImGui::TextUnformatted(r.gamertag.empty() ? VipText(r.host_vip).c_str() : r.gamertag.c_str());
+            ImGui::TextDisabled("%s", under.c_str());
+            ImGui::PopClipRect();
+            ImGui::EndGroup();
+            if (!props.empty() && ImGui::IsItemHovered()) {
+                ImGui::BeginTooltip();
+                if (!r.name.empty() && r.name != r.gamertag) ImGui::TextUnformatted(r.name.c_str());
+                for (const auto& p : props) ImGui::Text("%s: %s", p.name.c_str(), p.value.c_str());
+                ImGui::EndTooltip();
+            }
+            const int est = (s.ping_ms >= 0 && r.host_rtt_ms >= 0) ? s.ping_ms + r.host_rtt_ms : -1;
+            Ping(ImVec2(ping_x, origin.y + (row_h - line) * 0.5f), est);
+            ImGui::SetCursorPos(ImVec2(right - button, top + (row_h - ImGui::GetFrameHeight()) * 0.5f));
+            ImGui::BeginDisabled(full);
+            if (full ? ImGui::Button(action, ImVec2(button, 0)) : Primary(action, ImVec2(button, 0)))
+                Act(s, {s.address, r.host_vip, "", kRoom});
+            ImGui::EndDisabled();
+            ImGui::SetCursorPosY(top + row_h + ImGui::GetStyle().ItemSpacing.y);
+            ImGui::Separator();
+            ImGui::PopID();
         }
     }
 
@@ -848,35 +967,17 @@ private:
         });
     }
 
-    void DrawFooter() {
-        ImGui::SetNextItemWidth(220.0f);
-        ImGui::InputTextWithHint("##add", "host:port", add_, sizeof(add_));
-        ImGui::SameLine();
-        if (ImGui::Button("Add server") && add_[0]) {
-            auto favs = SplitList(larecomp::cvar::GetFlagByName("server_browser_servers"));
-            std::string a = add_;
-            a.erase(std::remove_if(a.begin(), a.end(), [](char c) { return std::isspace(static_cast<unsigned char>(c)); }),
-                    a.end());
-            if (a.find(':') == std::string::npos) a += ":31000";
-            if (std::find(favs.begin(), favs.end(), a) == favs.end()) favs.push_back(a);
-            SaveString("server_browser_servers", JoinList(favs));
-            add_[0] = 0;
-            selected_ = a;
-            client_.Refresh();
-        }
-        ImGui::SameLine();
-        if (pending_.valid() && Clock::now() < pending_until_) {
-            const char* what = pending_.kind == kCruise ? "Cruise on " : pending_.kind == kRace ? "Race on " : "Join ";
-            if (ImGui::Button((what + pending_.label).c_str())) {
-                for (const auto& s : snapshot_.servers) {
-                    if (s.address != pending_.address) continue;
-                    if (pending_.kind != kRoom) Act(s, pending_);
-                    for (const auto& r : s.room_list)
-                        if (pending_.kind == kRoom && r.host_vip == pending_.vip) Act(s, pending_);
-                }
-                pending_ = Pending{};
+    // After the restart a mods download asked for: what was wanted before it.
+    void DrawRejoin() {
+        const char* what = pending_.kind == kCruise ? "Cruise on " : pending_.kind == kRace ? "Race on " : "Join ";
+        if (Primary((what + pending_.label).c_str())) {
+            for (const auto& s : snapshot_.servers) {
+                if (s.address != pending_.address) continue;
+                if (pending_.kind != kRoom) Act(s, pending_);
+                for (const auto& r : s.room_list)
+                    if (pending_.kind == kRoom && r.host_vip == pending_.vip) Act(s, pending_);
             }
-            ImGui::SameLine();
+            pending_ = Pending{};
         }
     }
 
@@ -916,7 +1017,6 @@ private:
     char search_[64] = {};
     char add_[96] = {};
     bool hide_empty_ = false;
-    bool hide_dead_ = false;
     int sort_ = 0;
     bool first_frame_ = false;
     // The mods pop-up.
