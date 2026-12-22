@@ -289,6 +289,7 @@ bool Store::Open(std::string* error) {
   if (!Load(error)) return false;
 #endif
   total_bytes_ = FullBytesLocked();
+  TouchAll();
   if (const size_t bad = UnrankableRowsLocked()) {
     std::fprintf(stderr,
                  "leaderboards: %zu row(s) hold a rating that cannot be ranked (not a number or a NaN);"
@@ -327,6 +328,27 @@ std::vector<uint64_t> Store::Ranked(const View& view) const {
   owners.reserve(keys.size());
   for (const Key& k : keys) owners.push_back(k.owner);
   return owners;
+}
+
+const Store::RankCache& Store::RankedCached(uint32_t view_id, const View& view) {
+  auto it = rank_cache_.find(view_id);
+  if (it != rank_cache_.end()) return it->second;
+  ++rank_builds_;
+  RankCache cache;
+  cache.order = Ranked(view);
+  cache.position.reserve(cache.order.size());
+  for (size_t i = 0; i < cache.order.size(); ++i) cache.position.emplace(cache.order[i], i);
+  return rank_cache_.emplace(view_id, std::move(cache)).first->second;
+}
+
+void Store::Touch(uint32_t view_id) {
+  rank_cache_.erase(view_id);
+  summary_valid_ = false;
+}
+
+void Store::TouchAll() {
+  rank_cache_.clear();
+  summary_valid_ = false;
 }
 
 size_t Store::UnrankableRowsLocked() const {
@@ -465,6 +487,7 @@ Response Store::Write(const Request& req, uint64_t owner, std::string& log,
   Entry old;
   if (had_entry) old = views_[req.view].at(owner);
   views_[req.view][owner] = e;
+  Touch(req.view);
   bool saved = false;
   save_error_.clear();
 #ifdef LARECOMP_RMR_SQLITE
@@ -479,6 +502,7 @@ Response Store::Write(const Request& req, uint64_t owner, std::string& log,
       views_[req.view].erase(owner);
       if (!had_view) views_.erase(req.view);
     }
+    Touch(req.view);
     resp.err = kUnknown;
     log += " (SAVE FAILED";
     if (!save_error_.empty()) log += ": " + save_error_;
@@ -542,8 +566,9 @@ Response Store::Handle(const Request& req, std::string* log_line,
   }
   std::lock_guard<std::mutex> lock(mutex_);
   auto vit = views_.find(req.view);
-  const std::vector<uint64_t> order =
-      vit == views_.end() ? std::vector<uint64_t>{} : Ranked(vit->second);
+  static const RankCache kNoRanks;
+  const RankCache& ranks = vit == views_.end() ? kNoRanks : RankedCached(req.view, vit->second);
+  const std::vector<uint64_t>& order = ranks.order;
   resp.total = static_cast<uint32_t>(order.size());
   const uint32_t count = std::min<uint32_t>(req.count, kMaxRows);
   auto emit = [&](size_t index) {
@@ -559,9 +584,9 @@ Response Store::Handle(const Request& req, std::string* log_line,
       break;
     }
     case Op::kByPivot: {
-      auto it = std::find(order.begin(), order.end(), req.pivot);
-      if (it == order.end() || count == 0) break;
-      const size_t at = static_cast<size_t>(it - order.begin());
+      auto it = ranks.position.find(req.pivot);
+      if (it == ranks.position.end() || count == 0) break;
+      const size_t at = it->second;
       size_t first = at > count / 2 ? at - count / 2 : 0;
       if (first + count > order.size()) first = order.size() > count ? order.size() - count : 0;
       for (size_t i = first; i < order.size() && resp.rows.size() < count; ++i) emit(i);
@@ -569,8 +594,8 @@ Response Store::Handle(const Request& req, std::string* log_line,
     }
     case Op::kByOwners: {
       for (uint64_t owner : req.owners) {
-        auto it = std::find(order.begin(), order.end(), owner);
-        if (it != order.end()) emit(static_cast<size_t>(it - order.begin()));
+        auto it = ranks.position.find(owner);
+        if (it != ranks.position.end()) emit(it->second);
       }
       break;
     }
@@ -597,14 +622,28 @@ std::vector<uint8_t> Store::HandleWire(const std::vector<uint8_t>& body, std::st
 
 std::string Store::Summary() {
   std::lock_guard<std::mutex> lock(mutex_);
+  if (summary_valid_) return summary_cache_;
+  ++summary_builds_;
   size_t rows = 0;
   std::map<uint64_t, bool> players;
   for (const auto& [id, view] : views_) {
     rows += view.size();
     for (const auto& [owner, e] : view) players[owner] = true;
   }
-  return std::to_string(views_.size()) + " leaderboard(s), " + std::to_string(rows) + " row(s), " +
-         std::to_string(players.size()) + " player(s)";
+  summary_cache_ = std::to_string(views_.size()) + " leaderboard(s), " + std::to_string(rows) +
+                   " row(s), " + std::to_string(players.size()) + " player(s)";
+  summary_valid_ = true;
+  return summary_cache_;
+}
+
+uint64_t Store::summary_builds() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return summary_builds_;
+}
+
+uint64_t Store::rank_builds() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return rank_builds_;
 }
 
 std::vector<uint64_t> Store::TopWrittenBetween(uint32_t view, size_t n, int64_t from, int64_t to) {
@@ -612,7 +651,7 @@ std::vector<uint64_t> Store::TopWrittenBetween(uint32_t view, size_t n, int64_t 
   std::vector<uint64_t> out;
   auto vit = views_.find(view);
   if (vit == views_.end()) return out;
-  for (uint64_t owner : Ranked(vit->second)) {
+  for (uint64_t owner : RankedCached(view, vit->second).order) {
     if (out.size() >= n) break;
     const Entry& e = vit->second.at(owner);
     if (e.updated >= from && e.updated < to) out.push_back(owner);
@@ -637,6 +676,7 @@ size_t Store::DropWrittenBefore(uint32_t view, int64_t before) {
     }
   }
   if (vit->second.empty()) views_.erase(vit);
+  Touch(view);
   bool saved = true;
   std::string sqlite_error;
   if (dropped) {
@@ -648,6 +688,7 @@ size_t Store::DropWrittenBefore(uint32_t view, int64_t before) {
   }
   if (!saved) {
     views_[view] = std::move(old);
+    Touch(view);
     std::fprintf(stderr, "leaderboards: cannot save dropped rows%s\n",
                  sqlite_error.empty() ? "" : (": " + sqlite_error).c_str());
     return 0;
@@ -673,6 +714,7 @@ bool Store::AdminDeleteRow(uint32_t view, uint64_t owner, std::string* log) {
   }
   vit->second.erase(owner);
   if (vit->second.empty()) views_.erase(vit);
+  Touch(view);
   total_bytes_ = total_bytes_ >= removed_bytes ? total_bytes_ - removed_bytes
                                                : FullBytesLocked();
   std::string extra;
@@ -726,6 +768,7 @@ bool Store::AdminRestoreRow(uint32_t view, uint64_t owner, std::string* log) {
     return false;
   }
   views_[view][owner] = std::move(e);
+  Touch(view);
   total_bytes_ += row_bytes;
   std::string extra;
   CheckQuotaAlertLocked(&extra);
@@ -836,6 +879,7 @@ bool Store::ParseLegacyBytes(const std::vector<uint8_t>& bytes,
 
 bool Store::Load(std::string* error) {
   views_.clear();
+  TouchAll();
   const fs::path path = dir_ / "leaderboards.db";
   const fs::path backup = dir_ / "leaderboards.db.bak";
   std::error_code ec;
@@ -847,7 +891,7 @@ bool Store::Load(std::string* error) {
   std::vector<uint8_t> bytes;
   bool trimmed = false;
   auto parse = [&](const fs::path& file) {
-    views_.clear(); bytes.clear(); trimmed = false;
+    views_.clear(); TouchAll(); bytes.clear(); trimmed = false;
     if (!ReadAll(file, bytes)) return false;
     return ParseLegacyBytes(bytes, views_, &trimmed);
   };
@@ -869,6 +913,7 @@ bool Store::Load(std::string* error) {
       backup = path.string() + ".oversized.bak." + std::to_string(i);
     if (ec || !fs::copy_file(path, backup, fs::copy_options::none, ec)) {
       views_.clear();
+      TouchAll();
       if (error) *error = "cannot back up " + path.string() + ": " + ec.message();
       return false;
     }
@@ -1237,6 +1282,7 @@ bool Store::LoadSqlite(std::string* error) {
   std::map<uint32_t, View> views;
   if (!LoadSqliteViews(*db_, views, error)) return false;
   views_ = std::move(views);
+  TouchAll();
   return true;
 }
 
