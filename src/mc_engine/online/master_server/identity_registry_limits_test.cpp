@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <thread>
 #ifndef _WIN32
 #include <sys/stat.h>
 #endif
@@ -98,6 +99,77 @@ int main() {
           "failed registry save does not issue a successful claim");
     fs::remove(dir / "identity_db.txt.tmp");
     check(fs::exists(dir / "identity_master.key.bak"), "signing key has a backup");
+    {
+        // An owner claiming its own nick again does not rewrite the database while the stored
+        // last_seen is recent; a new nick, or a changed display, is written at once.
+        const fs::path rdir = dir / "reclaim";
+        fs::create_directories(rdir);
+        id::RegistryConfig rconfig;
+        rconfig.dir = rdir.string() + "/";
+        std::string rerror;
+        id::Registry reg;
+        uint8_t seed[32] = {3};
+        const auto key = id::KeyPairFromSeed(seed);
+        auto read_db = [&] {
+            std::ifstream f(rdir / "identity_db.txt", std::ios::binary);
+            return std::string{std::istreambuf_iterator<char>(f), {}};
+        };
+        check(reg.Open(rconfig, &rerror), "open registry for the re-claim check");
+        check(Claim(reg, key, "fresh", "1000000000000001").find("status=ok\n") != std::string::npos,
+              "first claim of a nick");
+        const std::string first = read_db();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+        check(Claim(reg, key, "fresh", "1000000000000002").find("status=ok\n") != std::string::npos,
+              "owner claims its nick again");
+        check(read_db() == first, "re-claim within the gap does not rewrite the database");
+        check(Claim(reg, key, "FRESH", "1000000000000003").find("status=ok\n") != std::string::npos,
+              "owner changes the case of its nick");
+        const std::string changed = read_db();
+        check(changed != first && changed.find("FRESH") != std::string::npos,
+              "a changed display is written at once");
+        uint8_t seed2[32] = {4};
+        const auto other = id::KeyPairFromSeed(seed2);
+        check(Claim(reg, other, "newcomer", "1000000000000004").find("status=ok\n") != std::string::npos,
+              "a new nick registers");
+        check(read_db().find("newcomer\t") != std::string::npos, "a new nick is on disk at once");
+        id::Registry reopened;
+        check(reopened.Open(rconfig, &rerror) && reopened.size() == 2,
+              "a registry opened from the files holds both claims");
+        // One carrier address registers up to the per-address default, then is refused.
+        {
+            const fs::path cdir = dir / "carrier";
+            fs::create_directories(cdir);
+            id::RegistryConfig cconfig;
+            cconfig.dir = cdir.string() + "/";
+            id::Registry carrier;
+            std::string cerror;
+            check(carrier.Open(cconfig, &cerror), "open registry for the carrier check");
+            int accepted = 0;
+            for (int i = 0; i < 50; ++i) {
+                uint8_t s[32] = {9, static_cast<uint8_t>(i)};
+                char salt[17];
+                std::snprintf(salt, sizeof(salt), "%016d", 2000 + i);
+                if (Claim(carrier, id::KeyPairFromSeed(s), "carrier" + std::to_string(i), salt,
+                          "203.0.113.7").find("status=ok\n") != std::string::npos)
+                    ++accepted;
+            }
+            check(accepted == 50, "50 new nicks from one address are accepted");
+            uint8_t s[32] = {9, 200};
+            check(Claim(carrier, id::KeyPairFromSeed(s), "carrier-extra", "3000000000000000",
+                        "203.0.113.7").find("status=rate_limited\n") != std::string::npos,
+                  "the 51st new nick from one address is refused");
+        }
+        // The stored last_seen older than the gap is refreshed.
+        id::RegistryConfig quick = rconfig;
+        quick.last_seen_save_gap_sec = 0;
+        id::Registry always;
+        check(always.Open(quick, &rerror), "open registry with no gap");
+        const std::string before_always = read_db();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+        check(Claim(always, key, "FRESH", "1000000000000005").find("status=ok\n") != std::string::npos,
+              "claim with no gap");
+        check(read_db() != before_always, "a stored last_seen older than the gap is written");
+    }
 #ifndef _WIN32
     struct stat other_owner{};
     other_owner.st_mode = S_IFREG | 0600;
