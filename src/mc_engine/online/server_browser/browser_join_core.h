@@ -126,8 +126,16 @@ struct Look {
 enum class RecoveryStep { kAcceptRequests, kWaitForMessage, kWaitForMenu, kClosePause, kReturnToRoad };
 
 struct JoinRecovery {
+    static constexpr int64_t kLimitMs = 120000;
     bool pending = false;
     RecoveryStep step = RecoveryStep::kAcceptRequests;
+    int64_t deadline_ms = 0;
+
+    // The time with the warning up does not count: a player may leave it there for long.
+    bool GiveUp(bool quiet, int64_t now_ms) {
+        if (!quiet || deadline_ms == 0) deadline_ms = now_ms + kLimitMs;
+        return now_ms > deadline_ms;
+    }
 
     RecoveryStep Update(bool quiet, bool ready, bool in_net_menu, bool pause_screen) {
         if (!pending) return RecoveryStep::kAcceptRequests;
