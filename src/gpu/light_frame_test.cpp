@@ -343,7 +343,7 @@ hr::Lamp RigLamp(const Light& l) {
 void ConstantChecks() {
   // the headlight's look is the rig's, the lamp's units are the volume's, the share is the volume's: one number each, held equal
   Check(ll::kHeadlightPeak == hr::kPeak && ll::kHeadlightFalloffDistance == hr::kFalloffDistance && ll::kSurfaceWrap == hr::kSurfaceWrap && ll::kCutLow == hr::kCutLow &&
-            ll::kCutHigh == hr::kCutHigh && ll::kNearStart == hr::kNearStart && ll::kNearSpan == hr::kNearSpan,
+            ll::kCutHigh == hr::kCutHigh && ll::kNearStart == hr::kNearStart && ll::kNearSpan == hr::kNearSpan && ll::kBackFaceFade == hr::kBackFaceFade && ll::kUndersideRamp == hr::kUndersideRamp,
         "the headlight law's constants are headlight_rig_rules.h's");
   Check(ll::kHeadlightPeak == vol::kHeadlightPeak && ll::kHeadlightFalloffDistance == vol::kHeadlightFalloffDistance, "and the volume's headlight units'");
   Check(ll::kReachShare == vol::kReachShare && ll::kMinReach == vol::kMinReach && ll::kMaxReach == vol::kMaxReach && ll::kLampNearShare == vol::kLampNearShare &&
@@ -1054,6 +1054,8 @@ void HlslDefinesChecks(const std::string& text) {
       {"LL_HEADLIGHT_PEAK", double(ll::kHeadlightPeak)},
       {"LL_HEADLIGHT_FALLOFF_DISTANCE", double(ll::kHeadlightFalloffDistance)},
       {"LL_SURFACE_WRAP", double(ll::kSurfaceWrap)},
+      {"LL_BACK_FACE_FADE", double(ll::kBackFaceFade)},
+      {"LL_UNDERSIDE_RAMP", double(ll::kUndersideRamp)},
       {"LL_CUT_LOW", double(ll::kCutLow)},
       {"LL_CUT_HIGH", double(ll::kCutHigh)},
       {"LL_NEAR_START", double(ll::kNearStart)},

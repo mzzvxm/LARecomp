@@ -287,7 +287,7 @@ void CheckHelper() {
     const char* name;
     double want;
   } kConstants[] = {
-      {"kHlPeak", hr::kPeak},           {"kHlFalloffDistance", hr::kFalloffDistance}, {"kHlSurfaceWrap", hr::kSurfaceWrap},
+      {"kHlPeak", hr::kPeak},           {"kHlFalloffDistance", hr::kFalloffDistance}, {"kHlSurfaceWrap", hr::kSurfaceWrap}, {"kHlBackFaceFade", hr::kBackFaceFade}, {"kHlUndersideRamp", hr::kUndersideRamp},
       {"kHlCutLow", hr::kCutLow},       {"kHlCutHigh", hr::kCutHigh},                 {"kHlNearStart", hr::kNearStart},
       {"kHlNearSpan", hr::kNearSpan},     {"kHlPcfMinRadius", sf::kPcfMinRadius},   {"kHlPcfMaxRadius", sf::kPcfMaxRadius},
       {"kHlLampRadius", sf::kLampRadius}, {"kHlMaxSlope", sf::kMaxSlope},           {"kHlSlopeBias", sf::kSlopeBias},

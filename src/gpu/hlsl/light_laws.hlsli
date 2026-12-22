@@ -71,6 +71,8 @@
 #define LL_HEADLIGHT_PEAK 2.0f
 #define LL_HEADLIGHT_FALLOFF_DISTANCE 26.0f
 #define LL_SURFACE_WRAP 0.45f
+#define LL_BACK_FACE_FADE 0.25f
+#define LL_UNDERSIDE_RAMP 4.0f
 #define LL_CUT_LOW 0.10f
 #define LL_CUT_HIGH 0.38f
 #define LL_NEAR_START 0.8f
@@ -177,7 +179,9 @@ float LlHeadlightScale(LlLight l, float3 sp, float3 sn, float visibility) {
   float falloff = 1.0f / (1.0f + dist2 * (1.0f / (d_fall * d_fall)));
   float window = saturate(1.0f - dist2 / range2);
   window = window * window;
-  float surface_term = saturate(LL_SURFACE_WRAP + (1.0f - LL_SURFACE_WRAP) * dot(sn, lv));
+  float underside = saturate(-sn.y * LL_UNDERSIDE_RAMP);  // only downward surfaces: nothing through the deck above them
+  float front = 1.0f - underside * (1.0f - saturate(1.0f + dot(sn, to_light) * (1.0f / LL_BACK_FACE_FADE)));
+  float surface_term = saturate(LL_SURFACE_WRAP + (1.0f - LL_SURFACE_WRAP) * dot(sn, lv)) * front;
   float cutoff = 1.0f - LlSmoothStep(LL_CUT_LOW, LL_CUT_HIGH, -lv.y);
   float near_fade = saturate((dist - LL_NEAR_START) * (1.0f / LL_NEAR_SPAN));
   float scale = LL_HEADLIGHT_PEAK * cone * falloff * window * surface_term * cutoff * near_fade;
