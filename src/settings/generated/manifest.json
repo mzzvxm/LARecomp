@@ -6624,15 +6624,6 @@
   "comments": [],
   "pp_depth": 0
  },
- "kb_drive_pause": {
-  "type": "std::string",
-  "default": "\"\"",
-  "category": "MCLA/Input/Keyboard - driving",
-  "help": "\"Driving: the PAUSE action of the control map. Empty by default: the pause menu is opened \"\n    \"by Start in the UI mapper (kb_ui_start), which is where the pad's Start goes as well.\"",
-  "traits": [],
-  "comments": [],
-  "pp_depth": 0
- },
  "kb_drive_popup_select": {
   "type": "std::string",
   "default": "\"\"",
