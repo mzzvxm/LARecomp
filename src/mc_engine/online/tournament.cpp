@@ -48,7 +48,6 @@
 
 #include <chrono>
 #include <cstring>
-#include <deque>
 #include <mutex>
 #include <vector>
 
@@ -100,7 +99,6 @@ struct Pending {
   uint32_t records = 0;
   uint32_t count_out = 0;
   uint32_t status = 0;
-  tournament::ReplyGate::Stamp stamp;
 };
 
 struct Completed {
@@ -114,11 +112,9 @@ int64_t NowMs() {
 }
 
 std::mutex g_mutex;
-// Which replies may still be written (tournament_reply_gate.h); guarded by g_mutex.
-tournament::ReplyGate& g_gate = larecomp::Leak<tournament::ReplyGate>();
-// The machine whose tick is running on this thread (the r3 of Hook_TournamentPump), 0 outside of one.
-thread_local uint32_t t_machine = 0;
-std::deque<Completed>& g_done = larecomp::Leak<std::deque<Completed>>();  // replies waiting for the game thread
+using Gate = tournament::ReplyGate;
+Gate g_gate[kKinds];  // guarded by g_mutex, as are the two reads
+Completed (&g_reads)[kKinds] = *new Completed[1][kKinds]();
 
 // Game thread only: per table, the file of the last reply, its id, and the
 // status object its state machine polls (the read's, reused for the download).
@@ -132,6 +128,11 @@ Served (&g_served)[kKinds] = *new Served[1][kKinds]();
 Memory* Mem() {
   auto* rt = REX_RUNTIME();
   return rt ? larecomp::guest::AddressSpace(rt) : nullptr;
+}
+
+Gate::Machine ReadMachine(Memory* mem, uint32_t owner) {
+  if (!IsGuestPtr(owner)) return {};
+  return {owner, GuestRead32(mem, owner + 4), GuestRead32(mem, owner + 12), GuestRead32(mem, owner + 16)};
 }
 
 void Put32(uint8_t* p, uint32_t v) {
@@ -192,6 +193,7 @@ void Apply(Memory* mem, const Completed& c) {
     return;
   }
 
+  s.status = p.status;
   s.file = c.resp.data;
   s.file_id = t.tag | (c.resp.count & 0x00FFFFFF);
 
@@ -242,25 +244,31 @@ bool OnReadRecords(uint32_t table, uint32_t max_records, uint32_t records, uint3
   if (kind < 0) return false;
   if (max_records == 0 || !IsGuestPtr(records) || !IsGuestPtr(count_out)) return false;
 
+  Gate::Machine asker;
+  if (kind == kTournament) {
+    asker = ReadMachine(mem, count_out - 24);
+    if ((asker.state != 1 && asker.state != 7) || asker.records != records ||
+        asker.status != status || !IsGuestPtr(status)) return false;
+  }
   Pending p;
   p.kind = static_cast<Kind>(kind);
   p.records = records;
   p.count_out = count_out;
   p.status = status;
-  g_served[kind].status = status;
+  uint64_t seq;
   {
     std::lock_guard<std::mutex> lock(g_mutex);
-    // The prizes belong to the stats manager's machine, which lives as long as the game: only the menu's own machine can be left.
-    p.stamp = g_gate.Begin(kind, kind == kTournament ? t_machine : 0, NowMs());
+    seq = g_gate[kind].Begin(asker, NowMs());
+    g_reads[kind] = Completed{p, {}};
   }
   GuestWrite32(mem, count_out, 0);
   SetStatus(mem, status, kPending, 0);
 
   rmr::Request req;
   req.op = kTables[kind].op;
-  rmr::client::Submit(std::move(req), [p](rmr::Response&& resp) {
+  rmr::client::Submit(std::move(req), [kind, seq](rmr::Response&& resp) {
     std::lock_guard<std::mutex> lock(g_mutex);
-    g_done.push_back(Completed{p, std::move(resp)});
+    if (g_gate[kind].Finish(seq, NowMs())) g_reads[kind].resp = std::move(resp);
   });
   return true;
 }
@@ -292,30 +300,21 @@ bool OnDownload(uint32_t file_id, uint32_t buffer, uint32_t buffer_size, uint32_
 // sub_82740958 entry (r3 = a state object): replies that arrived since the
 // last tick are applied before the state machines look at their status.
 void Hook_TournamentPump(PPCRegister& r3) {
-  const uint32_t machine = r3.u32;
-  t_machine = machine;
-  const int64_t now = NowMs();
-  std::deque<Completed> batch;
-  {
-    std::lock_guard<std::mutex> lock(g_mutex);
-    g_gate.Tick(machine, now);
-    if (g_done.empty()) return;
-    std::deque<Completed> keep;
-    for (Completed& c : g_done) {
-      switch (g_gate.Judge(c.pending.kind, c.pending.stamp, machine, now)) {
-        case tournament::ReplyGate::Verdict::kApply: batch.push_back(std::move(c)); break;
-        case tournament::ReplyGate::Verdict::kKeep: keep.push_back(std::move(c)); break;
-        case tournament::ReplyGate::Verdict::kDrop:
-          LARECOMP_APP_WARN("[tourney] a {} reply came after its menu was left or a newer request: dropped",
-                            kTables[c.pending.kind].table);
-          break;
-      }
-    }
-    g_done.swap(keep);
-  }
   Memory* mem = Mem();
   if (!mem) return;
-  for (const Completed& c : batch) Apply(mem, c);
+  const auto machine = ReadMachine(mem, r3.u32);
+  for (int kind = 0; kind < kKinds; ++kind) {
+    Completed c;
+    {
+      std::lock_guard<std::mutex> lock(g_mutex);
+      const auto verdict = g_gate[kind].Tick(machine, NowMs());
+      if (verdict == Gate::Verdict::kKeep || verdict == Gate::Verdict::kDrop) continue;
+      c = std::move(g_reads[kind]);
+      if (verdict == Gate::Verdict::kFail) c.resp.err = rmr::kTimedOut;
+    }
+    if (kind == kTournament && GuestRead32(mem, c.pending.status) != kPending) continue;
+    Apply(mem, c);
+  }
 }
 
 #else  // REXGLUE_HAS_XEO3_TARGET
