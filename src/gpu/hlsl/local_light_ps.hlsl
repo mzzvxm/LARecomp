@@ -514,8 +514,10 @@ float4 main(float4 position : SV_Position) : SV_Target {
     vehicle = (GbRt3Flags(rt3.xy) & uint(GB_FLAG_VEHICLE)) != 0u;
     // Some cabin meshes use the general vehicle materials. The tube's own box limits the test to its car.
     cabin_material = vehicle || surface_class == uint(GB_CLASS_SKIN) || surface_class == uint(GB_CLASS_INTERIOR);
-    const bool attenuate_headlights = (flags & LP_FLAG_FULL_HEADLIGHT_RESPONSE) == 0u;
-    mat = LpMakeMaterial(GbRt3Smoothness(rt3.xy), surface_class, GbRt3MetalFlag(rt3.xyz), (g_push.info.w & uint(LP_PUSH_NO_PBR)) == 0u, vehicle && attenuate_headlights);
+    mat = LpMakeMaterial(GbRt3Smoothness(rt3.xy), surface_class, GbRt3MetalFlag(rt3.xyz), (g_push.info.w & uint(LP_PUSH_NO_PBR)) == 0u, vehicle);
+    if ((flags & LP_FLAG_FULL_HEADLIGHT_RESPONSE) != 0u) {
+      mat.headlight_response = 1.0f;
+    }
     mat.has_lamp_grid = GbRt3HasLampGrid(rt3);
   }
 

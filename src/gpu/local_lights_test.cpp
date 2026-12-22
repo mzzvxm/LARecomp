@@ -1295,18 +1295,16 @@ void PbrLightChecks() {
     auto lamp = GameLamp(lamp_pos, 20.0f, false);
     lamp.flags &= ~kLightFlagGameLit;
     const auto hlamp = hlsl_shim::LlUnpack(ShimRow(lamp));
-    for (const uint32_t cls : {GB_CLASS_ROAD, GB_CLASS_WET_ROAD}) {
-      const auto cpu = lp::MakeMaterial(0.7f, cls, false, true, false);
-      const auto gpu = hlsl_shim::LpMakeMaterial(0.7f, cls, false, true, false);
-      Check(!lp::UsesPbr(head, cpu) && !hlsl_shim::LpUsesPbr(hhead, gpu),
-            "a headlight on a road uses the forward-compatible light model");
-      Check(lp::UsesPbr(lamp, cpu) && hlsl_shim::LpUsesPbr(hlamp, gpu),
-            "another light on a road keeps the PBR model");
+    for (uint32_t cls = GB_CLASS_NONE; cls <= GB_CLASS_GARAGE_FLOOR; ++cls) {
+      for (bool vehicle : {false, true}) {
+        const auto cpu = lp::MakeMaterial(0.7f, cls, false, true, vehicle);
+        const auto gpu = hlsl_shim::LpMakeMaterial(0.7f, cls, false, true, vehicle);
+        Check(lp::UsesPbr(head, cpu) == vehicle, "only vehicle pixels use PBR headlights");
+        Check(hlsl_shim::LpUsesPbr(hhead, gpu) == vehicle, "shader uses PBR headlights only on vehicle pixels");
+        Check(lp::UsesPbr(lamp, cpu) && hlsl_shim::LpUsesPbr(hlamp, gpu),
+              "other lights keep PBR on every surface");
+      }
     }
-    const auto body = lp::MakeMaterial(0.7f, GB_CLASS_PAINT, false, true, true);
-    const auto hbody = hlsl_shim::LpMakeMaterial(0.7f, GB_CLASS_PAINT, false, true, true);
-    Check(lp::UsesPbr(head, body) && hlsl_shim::LpUsesPbr(hhead, hbody),
-          "a headlight on vehicle paint keeps the PBR model");
   }
   Lcg rng;
   int finite_bad = 0, off_differs = 0, game_differs = 0, cases = 0, pbr_cases = 0, game_cases = 0;
@@ -1427,7 +1425,9 @@ void PbrLightChecks() {
     for (const uint32_t cls : {GB_CLASS_PAINT, GB_CLASS_CHROME, GB_CLASS_METAL}) {
       const auto world = hlsl_shim::LpMakeMaterial(0.7f, cls, false, pbr_on, false);
       const auto body = hlsl_shim::LpMakeMaterial(0.7f, cls, false, pbr_on, true);
-      const auto full = hlsl_shim::LpLightAt(headlight, receiver_globals, plate, rear, white, 1.0f, world);
+      auto unattenuated = body;
+      unattenuated.headlight_response = 1.0f;
+      const auto full = hlsl_shim::LpLightAt(headlight, receiver_globals, plate, rear, white, 1.0f, unattenuated);
       const auto reduced = hlsl_shim::LpLightAt(headlight, receiver_globals, plate, rear, white, 1.0f, body);
       Check(full.x > 0.0f && reduced.x > 0.0f, "the close headlight still lights the vehicle finish");
       CheckRel(reduced.x, full.x * 0.03125, 1.0e-6, 1.0e-7, "the vehicle finish takes the calibrated headlight response");
@@ -1439,10 +1439,13 @@ void PbrLightChecks() {
       const auto material = hlsl_shim::LpMakeMaterial(0.7f, cls, false, pbr_on, true);
       Check(material.headlight_response == 1.0f, "the vehicle flag alone does not change a non-finish material's headlight response");
     }
-    const auto road = hlsl_shim::LpMakeMaterial(0.3f, GB_CLASS_ROAD, false, pbr_on, false);
-    const auto road_lit = hlsl_shim::LpLightAt(headlight, receiver_globals, plate, rear, white, 1.0f, road);
-    const auto road_full = hlsl_shim::LpPixelLight(headlight, receiver_globals, plate, rear, white, 1.0f);
-    Check(road_full.x > 0.0f && road_lit.x == road_full.x, "the road takes the full headlight term");
+    const auto forward = hlsl_shim::LpPixelLight(headlight, receiver_globals, plate, rear, white, 1.0f);
+    for (uint32_t cls = GB_CLASS_NONE; cls <= GB_CLASS_GARAGE_FLOOR; ++cls) {
+      const auto world = hlsl_shim::LpMakeMaterial(0.7f, cls, false, pbr_on, false);
+      const auto lit = hlsl_shim::LpLightAt(headlight, receiver_globals, plate, rear, white, 1.0f, world);
+      Check(forward.x > 0.0f && lit.x == forward.x && lit.y == forward.y && lit.z == forward.z,
+            "world surfaces take the forward headlight term");
+    }
   }
 
   // THE CALIBRATION: a rough dielectric under a lamp or a headlight is the first model's brightness up to the (1 - F) split and a faint highlight; a metal has no diffuse light
@@ -2207,10 +2210,10 @@ void SourceChecks(const std::string& src) {
   Check(Has(shaders_h, "LocalLightPixelShader(bool multisampled)") && Has(shaders_h, "MCLA_GPU_HOST_SHADER_BLOB(local_light_ms_ps)") && Has(shaders_h, "MCLA_GPU_HOST_SHADER_BLOB(local_light_ps)"),
         "host_shaders.h hands out the blob by the host's sample count");
   Check(Has(ps, "vehicle = (GbRt3Flags(rt3.xy) & uint(GB_FLAG_VEHICLE)) != 0u;") &&
-            Has(ps, "LpMakeMaterial(GbRt3Smoothness(rt3.xy), surface_class, GbRt3MetalFlag(rt3.xyz), (g_push.info.w & uint(LP_PUSH_NO_PBR)) == 0u, vehicle && attenuate_headlights)"),
+            Has(ps, "LpMakeMaterial(GbRt3Smoothness(rt3.xy), surface_class, GbRt3MetalFlag(rt3.xyz), (g_push.info.w & uint(LP_PUSH_NO_PBR)) == 0u, vehicle)"),
         "the local light pass supplies the receiver's RT3 vehicle flag to the material");
   Check(Has(cpp, "if (!larecomp::settings::mcla_gpu_headlight_vehicle_response.Get()) {\n    in.flags |= ll::kFlagFullHeadlightResponse;") &&
-            Has(ps, "const bool attenuate_headlights = (flags & LP_FLAG_FULL_HEADLIGHT_RESPONSE) == 0u;"),
+            Has(ps, "if ((flags & LP_FLAG_FULL_HEADLIGHT_RESPONSE) != 0u) {"),
         "the debug bypass restores full headlight strength through the pass header");
   // the shader's bindings are the layout's: the buffer at (t0, space4) = set 4, the push at (b0, space5), the textures at spaces 0-3 (host_pass_common.hlsli)
   Check(Has(ps, "ByteAddressBuffer g_lights : register(t0, space4);") && Has(ps, "ConstantBuffer<LocalLightPush> g_push : register(b0, space5);") && Has(ps, "[[vk::push_constant]] ConstantBuffer<LocalLightPush> g_push;"),
