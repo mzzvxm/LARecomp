@@ -35,6 +35,7 @@
 #include "online_common.h"
 #include "larecomp_guest.h"
 #include "session_address.h"
+#include <rex/kernel/guest_memory.h>
 
 #include <atomic>
 
@@ -51,7 +52,7 @@ void Hook_SessionCreateObject(PPCRegister& r11) {
 
 // sub_824E2E30 has just created a System Link session. The copy at 0x824E2F60
 // replaces its hostAddress (r31+112) with the player address (r31+8). If that
-// player still has loopback, leave all 36 bytes from XSessionCreate together,
+// player has a different address, keep all 36 bytes from XSessionCreate,
 // including the port and MAC. sub_824E5BE0 sends this record in search answers.
 void Hook_SessionHostAddress(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5) {
     auto* rt = REX_RUNTIME();
@@ -59,7 +60,8 @@ void Hook_SessionHostAddress(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5) 
     if (!mem || r5.u32 != 36) return;
     const uint32_t session = GuestRead32(mem, r3.u32);
     const uint32_t player = GuestRead32(mem, r4.u32);
-    if (larecomp::online::KeepSessionAddress(session, player)) {
+    if (!larecomp::online::SameAddress(mem->TranslateVirtual<const uint8_t*>(r3.u32),
+                                       mem->TranslateVirtual<const uint8_t*>(r4.u32))) {
         LARECOMP_APP_INFO("[xsession] keeping host address {:08X} over cached player address {:08X}", session, player);
         r5.u64 = 0;
     }

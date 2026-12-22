@@ -14,6 +14,7 @@
 
 #include "online_common.h"
 #include "system_link.h"
+#include "session_address.h"
 
 #include <atomic>
 #include <cstring>
@@ -518,7 +519,7 @@ void Hook_PromptDropped() {
 // The MAC is read once and cached (sub_824E6148, flag byte 0x828D75A2), and
 // the gamer handle is derived from it, so that cache goes first.
 //
-// A switch on needs nothing more than that: with the cvar on, the player
+// With the cvar on, the presence
 // records rebuilt in the same update ask the SDK for the title's address, and
 // that first ask is where the SDK starts its client and waits for the server's
 // first answer (up to mcla_online_connect_timeout_ms, with the game frozen) --
@@ -607,9 +608,13 @@ int Applied() {
     return a;
 }
 
+// The network update calls the socket and presence managers on the same thread.
+thread_local bool refresh_gamers = false;
+
 // Drops the MAC cache and flags every signed-in player record for a rebuild,
 // which the presence manager does later in the same net update.
 void RefreshLocalPlayers(rex::kernel::GuestAddressSpace* mem) {
+    refresh_gamers = true;
     GuestWrite8(mem, kMacCachedFlag, 0);
     const uint32_t netmgr = GuestRead32(mem, kNetMgrGlobal);
     if (!IsGuestPtr(netmgr)) return;
@@ -651,6 +656,27 @@ void JudgeRelay() {
 }
 
 }  // namespace
+
+// sub_82272370, just after sub_824E8D70 rebuilt presence. sub_824E7FF0
+// does not send a sign-in change for an address-only refresh, so the copy
+// at local gamer +16 (sub_822715D0) still has the previous address. Both
+// host and join take their player from there (sub_82273760 and sub_82273628).
+void Hook_NetPresenceUpdated(PPCRegister& r30) {
+    if (!refresh_gamers) return;
+    refresh_gamers = false;
+    auto* mem = Mem();
+    if (!mem) return;
+    const uint32_t gamers = GuestRead32(mem, r30.u32 + 4284);  // sub_82270170
+    if (!IsGuestPtr(gamers)) return;
+    for (uint32_t i = 0; i < 4; ++i) {
+        const uint32_t rec = r30.u32 + kPresenceOffset + kPresenceRecords + i * kPresenceRecordSize;
+        const uint32_t local = gamers + i * 10832 + 16;
+        const uint32_t previous = GuestRead32(mem, local);
+        if (larecomp::online::RefreshGamerAddress(mem->TranslateVirtual<uint8_t*>(local),
+                                                 mem->TranslateVirtual<const uint8_t*>(rec), i))
+            LARECOMP_APP_INFO("[online] local gamer {} address {:08X} -> {:08X}", i, previous, GuestRead32(mem, local));
+    }
+}
 
 bool SystemLinkRelayRequest(const std::string& address) {
     if (address.empty() || SystemLinkSessionUp() || SystemLinkOnlinePending() != 0) return false;
@@ -816,4 +842,5 @@ void Hook_ClockStarting(PPCRegister& r5, PPCRegister& r7) {}
 void Hook_ChallengeProposeRoute(PPCRegister& r3, PPCRegister& r29) {}
 void Hook_NetLinkWhileUp(PPCRegister& r3) {}
 void Hook_NetLinkWhileDown(PPCRegister& r3) {}
+void Hook_NetPresenceUpdated(PPCRegister&) {}
 #endif // REXGLUE_HAS_XEO3_TARGET
