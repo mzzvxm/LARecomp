@@ -218,6 +218,20 @@ class CameraSettings final : public rex::SettingOwner {
 
   REX_SETTING(f64, fov_3p_scale, 1.0, "FOV scale — 3rd person / chase cam (0.5 = narrower, 2.0 = wider)", rex::Range{0.5, 5.0});
 
+  REX_SETTING(f64, cam_chase_distance, 1.0, "Chase camera distance from the car, as a multiple of the game's.", rex::Range{0.5, 2.0});
+
+  REX_SETTING(f64, cam_chase_height, 0.0, "Chase camera height, metres added to the game's.", rex::Range{-1.0, 3.0});
+
+  REX_SETTING(f64, cam_chase_aim_height, 0.0, "Height of the point the chase camera looks at, metres added to the game's.", rex::Range{-1.0, 2.0});
+
+  REX_SETTING(f64, cam_cockpit_height, 0.0, "Cockpit camera eye height, metres added to the game's.", rex::Range{-0.3, 0.3});
+
+  REX_SETTING(f64, cam_cockpit_forward, 0.0, "Cockpit camera eye forward (positive) or back, metres.", rex::Range{-0.4, 0.4});
+
+  REX_SETTING(f64, cam_cockpit_side, 0.0, "Cockpit camera eye to the right (positive) or left, metres.", rex::Range{-0.4, 0.4});
+
+  REX_SETTING(f64, cam_cockpit_tilt, 0.0, "Cockpit camera tilt, degrees, positive looks up.", rex::Range{-15.0, 15.0});
+
   REX_SETTING(bool, mouse_look_log, false, "Log what the mouse look does: the raw mouse counts and the view angles about every tenth of a second while it moves "
     "(at most 4000 lines). The changes of relative mouse mode are always logged.", rex::kDebugOnly);
 
@@ -252,6 +266,13 @@ class CameraSettings final : public rex::SettingOwner {
 inline larecomp::StaticImmortal<CameraSettings> g_camera_storage;
 inline constexpr CameraSettings& g_camera = g_camera_storage.value;
 
+constinit inline auto& cam_chase_distance = g_camera.cam_chase_distance;
+constinit inline auto& cam_chase_height = g_camera.cam_chase_height;
+constinit inline auto& cam_chase_aim_height = g_camera.cam_chase_aim_height;
+constinit inline auto& cam_cockpit_height = g_camera.cam_cockpit_height;
+constinit inline auto& cam_cockpit_forward = g_camera.cam_cockpit_forward;
+constinit inline auto& cam_cockpit_side = g_camera.cam_cockpit_side;
+constinit inline auto& cam_cockpit_tilt = g_camera.cam_cockpit_tilt;
 constinit inline auto& cam_freelook = g_camera.cam_freelook;
 constinit inline auto& cam_freelook_approach = g_camera.cam_freelook_approach;
 constinit inline auto& cam_freelook_collide = g_camera.cam_freelook_collide;
