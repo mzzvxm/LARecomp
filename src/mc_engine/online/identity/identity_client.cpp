@@ -78,7 +78,7 @@ std::chrono::seconds Cycle(Status& s) {
     in.port = port;
     in.nick = Nick();
     in.keys = &keys;
-    in.claim = net::ClaimMode::kAlways;
+    in.claim = KeyStored() ? net::ClaimMode::kAlways : net::ClaimMode::kNever;
     GameTicketHooks hooks;
     net::CycleOutput out;
     const std::chrono::seconds next = net::Cycle(s, in, hooks, &out);
@@ -104,7 +104,7 @@ void HandleRequests(Status& s) {
         mhost = g_master_host;
         mport = g_master_port;
     }
-    if (mhost.empty() || (code.empty() && !cancel)) return;
+    if (!KeyStored() || mhost.empty() || (code.empty() && !cancel)) return;
     if (!code.empty()) {
         const Fields f = net::MasterCall(mhost, mport, "recover", Nick(), Keys(), code, net::Options{});
         const std::string st = f.count("status") ? f.at("status") : "";

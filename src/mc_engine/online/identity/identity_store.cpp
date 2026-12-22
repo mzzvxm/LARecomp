@@ -28,7 +28,7 @@ namespace {
 struct State {
     bool loaded = false;
     bool restart_needed = false;
-    bool read_only = false;  // the key file is one that could not be read or moved aside: nothing is written over it
+    bool read_only = false;  // temporary identity: leave the key file alone
     std::string profile_id;
     std::string nick;
     core::KeyRecord rec;  // the seed, RMR token and pending recovery code, as in the key file
@@ -107,9 +107,10 @@ void ApplyProfileIdentity() {
     }
     if (!have) {
         RandomBytes(g.rec.seed, 32);
-        if (!SaveLocked())
+        if (!SaveLocked()) {
+            g.read_only = true;
             LARECOMP_APP_ERROR("[identity] the new identity will not survive this session");
-        else
+        } else
             LARECOMP_APP_INFO("[identity] new identity for '{}' in {}", g.nick, KeyPath().string());
     }
     DeriveFromSeed(g);
@@ -123,6 +124,11 @@ void ApplyProfileIdentity() {
 bool Loaded() {
     std::lock_guard<std::mutex> lk(g_mtx);
     return g.loaded;
+}
+
+bool KeyStored() {
+    std::lock_guard<std::mutex> lk(g_mtx);
+    return g.loaded && !g.read_only && !g.restart_needed;
 }
 
 std::string Nick() {
