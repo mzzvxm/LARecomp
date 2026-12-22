@@ -28,6 +28,10 @@ inline constexpr int kDefaultRegistrationsPerIpPerDay = 50;
 // New nicks per day across every address. A guard against a runaway, not a
 // ceiling a launch day should reach.
 inline constexpr int kDefaultRegistrationsPerDay = 20000;
+// An owner claiming a nick it already holds only moves last_seen; that is
+// written to disk when the stored value is this old. A nick expires after
+// weeks, so the stored value being this stale does not matter.
+inline constexpr int64_t kLastSeenSaveGapSec = 6 * 3600;
 
 struct RegistryConfig {
     std::string dir;                              // with a trailing slash; empty = cwd
@@ -40,6 +44,7 @@ struct RegistryConfig {
     int recover_per_nick_per_hour = 5;
     int registrations_per_ip_per_day = kDefaultRegistrationsPerIpPerDay;
     int registrations_per_day = kDefaultRegistrationsPerDay;  // global daily cap; 0 = no global cap
+    int64_t last_seen_save_gap_sec = kLastSeenSaveGapSec;
 };
 
 class Registry {
