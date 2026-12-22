@@ -84,18 +84,32 @@ budget by default (`--http-body-budget <bytes>`). Route body limits are applied
 before a body is read: 4 KiB for the master's identity requests, 256 bytes for
 `/servers`, 4 KiB for leaderboard requests, and 418,814 bytes for Rate My Ride
 requests; a larger request is refused with HTTP 413.
-The master allows up to 1,000 new nicks per day globally by default
-(`--registrations-per-day <n>`, 0 disables the cap).
+The master allows up to 50 new nicks per caller address and 20,000 per day
+globally by default (`--registrations-per-ip-per-day <n>`,
+`--registrations-per-day <n>`, 0 disables the global cap). An owner claiming a
+nick it already holds does not rewrite the nick database while the stored
+last-seen time is under six hours old.
 Rate My Ride stores at most 10,000 rides or 2 GiB of current ride files by
-default (`--max-rides`, `--max-ride-bytes`), and refuses a new ride or write
-over 20 new rides / 50 writes per address per UTC day
-(`--new-rides-per-address-per-day`, `--writes-per-address-per-day`). A write is
-an upload, an overwrite or an owner user-data save; ratings and purchases have
-their own daily per-address cap of 500 (`--ratings-per-address-per-day`).
+default (`--max-rides`, `--max-ride-bytes`). A new ride or write is refused over
+a per-address and a per-owner limit per UTC day. A carrier-grade NAT puts many
+players behind one address, so the address limits hold 50 players' worth:
+1,000 new rides / 2,500 writes (`--new-rides-per-address-per-day`,
+`--writes-per-address-per-day`); one player (the token's owner key) is held to
+20 new rides / 50 writes (`--new-rides-per-owner-per-day`,
+`--writes-per-owner-per-day`). A write is an upload, an overwrite or an owner
+user-data save; ratings and purchases have their own daily caps, 25,000 per
+address and 500 per owner (`--ratings-per-address-per-day`,
+`--ratings-per-owner-per-day`). The owner counters live in the same
+`address_daily` table, under the key `o:<owner hex>`.
 Leaderboards cap total views, rows and logical bytes at 1024 / 200,000 / 64
 MiB (`--max-lb-views`, `--max-lb-rows`, `--max-lb-bytes`), and new rows (a new
-view/owner pair) at 500 per address per UTC day
-(`--new-lb-rows-per-address-per-day`); updating an existing row does not count.
+view/owner pair) at 25,000 per address and 500 per owner per UTC day
+(`--new-lb-rows-per-address-per-day`, `--new-lb-rows-per-owner-per-day`);
+updating an existing row does not count.
+A GET of the status line on the Rate My Ride or leaderboard path takes the same
+per-address control bucket as any other request and is answered with HTTP 429
+when it is empty. The HTTP side of the master and Rate My Ride servers holds up
+to 768 open connections (the listen backlog is 128).
 The address is the IPv4 peer address; a non-IPv4 peer is tracked under its
 complete text. Daily address rows older than seven days are pruned. All caps
 are configurable; if a cap is lowered below current use, an overwrite that
