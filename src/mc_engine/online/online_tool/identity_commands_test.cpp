@@ -1200,7 +1200,7 @@ void TestRateWindows() {
 void TestNetwork(const fs::path& tmp) {
     const fs::path root = tmp / "net";
     idtest::FakeMaster master;
-    Check(master.Start(root / "master", 3), "the nick master starts (the real registry, a 3 second hold)");
+    Check(master.Start(root / "master", 3, 10), "the nick master starts (the real registry, a 3 second hold, 10 new nicks a day)");
     idtest::FakeRelay relay;
     relay.Configure(master.public_key(), master.port(), true);
     relay.Start();
