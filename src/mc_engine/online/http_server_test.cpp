@@ -989,6 +989,56 @@ static bool PerRouteBodyCaps() {
   return ok && error.empty();
 }
 
+static int BlockedWrite() {
+#ifdef _WIN32
+  WSASetLastError(WSAEWOULDBLOCK);
+#else
+  errno = EAGAIN;
+#endif
+  return -1;
+}
+
+static bool StalledPhotoSend(bool writable) {
+  namespace http = larecomp::online::http;
+  using namespace std::chrono_literals;
+  int polls = 0, writes = 0;
+  auto wait = [&](Socket, bool, http::Deadline) {
+    ++polls;
+    return writable ? 1 : 0;
+  };
+  auto write = [&](Socket, const char*, int, int) {
+    ++writes;
+    return BlockedWrite();
+  };
+  const auto deadline = http::Clock::now() + 80ms;
+  const bool sent = http::SendProgress(kInvalid, "abc", 3, deadline, 10s, nullptr,
+                                       16384, 3s, 2s, wait, write);
+  // Even immediate returns must wait out the deadline without spinning.
+  return !sent && http::Clock::now() >= deadline && polls > 0 && polls <= 16 &&
+         writes == (writable ? polls : 0);
+}
+
+static bool InterruptedPhotoSend(bool early_timeout, bool would_block) {
+  namespace http = larecomp::online::http;
+  using namespace std::chrono_literals;
+  int polls = 0;
+  std::string received;
+  auto wait = [&](Socket, bool, http::Deadline) {
+    ++polls;
+    return early_timeout && polls == 2 ? 0 : 1;
+  };
+  auto write = [&](Socket, const char* data, int, int) {
+    if (would_block && received.size() == 1) {
+      would_block = false;
+      return BlockedWrite();
+    }
+    received.push_back(*data);
+    return 1;
+  };
+  return http::SendProgress(kInvalid, "abc", 3, http::Clock::now() + 10s, 10s, nullptr,
+                            16384, 3s, 2s, wait, write) && received == "abc" && polls == 4;
+}
+
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
 #ifdef _WIN32
@@ -999,6 +1049,10 @@ int main() {
   auto check = [&](bool ok, const char* name) {
     if (!ok) { std::printf("FAIL: %s\n", name); ++failures; }
   };
+  check(InterruptedPhotoSend(true, false), "a short poll timeout preserves a partial photo send");
+  check(InterruptedPhotoSend(false, true), "a blocked nonblocking send preserves the unsent bytes");
+  check(StalledPhotoSend(false), "repeated early poll timeouts do not spin the sender");
+  check(StalledPhotoSend(true), "persistent would-block does not spin the sender");
   check(rmr::net::kServerReadTimeoutMs <= 10000 && rmr::net::kServerReadTimeoutMs >= 5000,
         "server header deadline is lowered to 5-10 seconds");
   check(rmr::net::kServerBodyIdleTimeoutMs >= rmr::net::kServerReadTimeoutMs &&

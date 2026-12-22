@@ -30,7 +30,7 @@ class GarageSettings final : public rex::SettingOwner {
     "(64/64/64/31/31). Top and side caps stay at 64 because MCLA's vinyl "
     "composite pipeline hard-caps a single surface at 64 layers (fixed-64 "
     "work-area buffers; >64 overflows and crashes). Bumpers stay <=64 and keep "
-    "their 5-bit save field, so existing garage/online cars are 100% compatible.", rex::kRequiresRestart);
+    "their 5-bit save field, so existing garage/online cars are 100% compatible.", rex::kDebugOnly, rex::kRequiresRestart);
 
   REX_SETTING(bool, mod_bodykits, true, "Line N of a car's `body` part shows wide body kit N-1 (widebody, spoiler_wide, "
     "hood_wide, door_l_wide, door_r_wide, trunk_wide index N-1). Shipped cars only "

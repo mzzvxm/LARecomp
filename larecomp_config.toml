@@ -25418,6 +25418,12 @@ address = 0x8268DDD8
 name = "RpcHook_StateActivate"
 registers = ["r31"]
 
+# After the car importer has finished one surface, before testing success.
+[[midasm_hook]]
+address = 0x82395DA8
+name = "Hook_FinishVinylSurface"
+registers = ["r25", "r27", "r28", "r29", "r30", "r31"]
+
 # Vinyl importer/exporter: cache the current car's vinyl regen args. sub_8236D850
 # is the regen setup: r3 = work-area, r4 = paint (block = *(paint+132)), r5 = tex,
 # r6 = player index. Fires on garage entry and every vinyl edit, so the cached
@@ -26980,6 +26986,23 @@ name = "MCLACameraShakeFilter"
 address = 0x82315188
 after_instruction = true
 registers = ["f31", "f30", "f29", "f0", "r1"]
+
+# Vinyl Editor stick movement: sub_8269D198 applies one fixed step per UI update to the selected
+# layer (or group) attribute. f31 is the shaped stick axis; f13 = f31 / curve(|f31|) is the
+# position/scale/skew step (0x8269D304), and the rotate branch uses f31 itself (scaled at its join
+# 0x8269D560). Scaling those steps by dt / (1/30 s) makes the movement per second follow the
+# console's 30 Hz rate at every frame rate (clamped for a long frame; see livery_input.h).
+[[midasm_hook]]
+name = "MCLALiveryLayerStep"
+address = 0x8269D304
+after_instruction = true
+registers = ["f13", "r31", "r30", "r26", "r28", "r27", "r9"]
+
+[[midasm_hook]]
+name = "MCLALiveryLayerRotate"
+address = 0x8269D560
+after_instruction = true
+registers = ["f31", "r31"]
 
 
 
