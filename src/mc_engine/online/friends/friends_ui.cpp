@@ -10,8 +10,7 @@
 #include <ctime>
 #include <fstream>
 #include <map>
-#include <mutex>
-#include <thread>
+#include "../../modloader/texture.h"
 #include <vector>
 #include <memory>
 #include <string>
@@ -25,7 +24,6 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-#include <commdlg.h>
 #endif
 
 #include "../../modloader/modsbrowser/mod_browser_ui.h"
@@ -87,51 +85,6 @@ std::string Ago(int64_t when) {
     if (s < 24 * 3600) return std::to_string(s / 3600) + " h ago";
     return std::to_string(s / (24 * 3600)) + " days ago";
 }
-
-// Picture files are chosen with the system's dialog, which blocks its thread.
-std::mutex g_pick_mutex;
-std::string g_pick_message;
-std::shared_ptr<fr::Picture> g_preview;
-
-void UsePicture(const std::vector<uint8_t>& file) {
-    int w = 0, h = 0;
-    const std::vector<uint8_t> rgba = mc::modloader::DecodeImageRGBA(file.data(), file.size(), w, h);
-    if (rgba.empty()) {
-        std::lock_guard lock(g_pick_mutex);
-        g_pick_message = "That file is not a picture.";
-        return;
-    }
-    auto picture = std::make_shared<fr::Picture>(fr::MakePicture(rgba, w, h));
-    std::lock_guard lock(g_pick_mutex);
-    g_preview = std::move(picture);
-}
-
-#ifdef _WIN32
-std::atomic<bool> g_picking{false};
-void ChoosePicture() {
-    if (g_picking.exchange(true)) return;
-    std::thread([] {
-        wchar_t path[1024] = {};
-        OPENFILENAMEW dialog{};
-        dialog.lStructSize = sizeof(dialog);
-        dialog.lpstrFilter = L"Pictures\0*.png;*.jpg;*.jpeg;*.bmp\0";
-        dialog.lpstrFile = path;
-        dialog.nMaxFile = 1024;
-        dialog.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
-        if (GetOpenFileNameW(&dialog)) {
-            std::ifstream in(path, std::ios::binary | std::ios::ate);
-            const std::streamoff size = in.tellg();
-            if (size > 0 && size <= 16 * 1024 * 1024) {
-                std::vector<uint8_t> file(static_cast<size_t>(size));
-                in.seekg(0);
-                in.read(reinterpret_cast<char*>(file.data()), size);
-                UsePicture(file);
-            }
-        }
-        g_picking.store(false);
-    }).detach();
-}
-#endif
 
 class FriendsDialog;
 FriendsDialog* g_dialog = nullptr;
@@ -337,33 +290,67 @@ private:
         ImGui::TextColored(mcla::ui::kColorCyan, "%s", shown.c_str());
     }
 
+    void ChoosePicture() try {
+        rex::ui::FileDialogConfig config;
+        config.mode = rex::ui::FileDialogConfig::Mode::kOpenFile;
+        config.title = "Choose picture";
+        config.filters = {{"Pictures", "png;jpg;jpeg;bmp"}};
+        const auto chosen = ui_->ShowFileDialog(config);
+        if (!chosen) {
+            said_ = "Could not open the picture chooser.";
+            return;
+        }
+        if (chosen->empty()) return;
+        std::ifstream in(chosen->front(), std::ios::binary | std::ios::ate);
+        const auto size = in.tellg();
+        in.seekg(0);
+        std::vector<uint8_t> file;
+        if (!fr::ReadPicture(in, size, file)) {
+            said_ = "Could not read that picture. Choose a file up to 16 MiB.";
+            return;
+        }
+        int w = 0, h = 0;
+        if (!mc::modloader::ImageDimensions(file.data(), file.size(), w, h) || !fr::PictureFits(w, h)) {
+            said_ = "Choose a valid picture up to 16 megapixels and 8192 pixels per side.";
+            return;
+        }
+        const auto rgba = mc::modloader::DecodeImageRGBA(file.data(), file.size(), w, h);
+        if (rgba.empty()) {
+            said_ = "Could not decode that picture.";
+            return;
+        }
+        preview_ = std::make_shared<fr::Picture>(fr::MakePicture(rgba, w, h));
+        said_.clear();
+    } catch (const std::bad_alloc&) {
+        said_ = "Not enough memory to load that picture.";
+    }
+
     void DrawOwnCard() {
+        if (view_.picture_changes != seen_picture_) {
+            seen_picture_ = view_.picture_changes;
+            said_ = view_.picture_message;
+        }
         CardHead(view_.self.nick, "You", view_.own_picture);
         ImGui::TextWrapped("Your server shares this picture and card with friends who also have you as a friend.");
-#ifdef _WIN32
-        {
-            std::lock_guard lock(g_pick_mutex);
-            if (!g_pick_message.empty()) said_ = std::move(g_pick_message), g_pick_message.clear();
-            if (g_preview) {
-                const bool shown = Avatar(g_preview, "", float(fr::kPictureSide));
+        if (preview_) {
+            const bool shown = Avatar(preview_, "", float(fr::kPictureSide));
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!shown);
+            if (ImGui::Button("Share picture")) {
+                fr::SetPicture(std::move(preview_->rgb565));
+                preview_.reset();
+                said_ = "Saving picture...";
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel")) preview_.reset();
+        } else {
+            if (ImGui::Button("Choose picture...")) ChoosePicture();
+            if (view_.own_picture) {
                 ImGui::SameLine();
-                ImGui::BeginDisabled(!shown);
-                if (ImGui::Button("Share picture")) {
-                    fr::SetPicture(std::move(g_preview->rgb565));
-                    g_preview.reset();
-                }
-                ImGui::EndDisabled();
-                ImGui::SameLine();
-                if (ImGui::Button("Cancel")) g_preview.reset();
-            } else {
-                if (ImGui::Button("Choose picture...")) ChoosePicture();
-                if (view_.own_picture) {
-                    ImGui::SameLine();
-                    if (ImGui::Button("Remove picture")) fr::SetPicture({});
-                }
+                if (ImGui::Button("Remove picture")) fr::SetPicture({}), said_ = "Removing picture...";
             }
         }
-#endif
         Section("ABOUT YOU");
         ImGui::SetNextItemWidth(-ButtonWidth("Save") - ImGui::GetStyle().ItemSpacing.x);
         const bool enter = ImGui::InputTextWithHint("##about", "friends read this", about_, sizeof(about_),
@@ -784,6 +771,8 @@ private:
     rex::ui::IUISystem* ui_;
     mcla::ui::InputBlock pad_block_;
     fr::View view_;
+    std::shared_ptr<fr::Picture> preview_;
+    uint32_t seen_picture_ = 0;
     Tab tab_ = Tab::kFriends;
     Page page_ = Page::kTabs;
     fr::Id picked_{};
