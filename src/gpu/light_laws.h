@@ -86,6 +86,8 @@ inline void ConeCosines(float cone_deg, float spread_deg, float* cos_outer, floa
 inline constexpr float kHeadlightPeak = 2.0f;              // the term on the beam's axis, close to the lamp (before the fall-off)
 inline constexpr float kHeadlightFalloffDistance = 26.0f;  // m: D, the distance at which the 1/(1 + (d/D)^2) fall-off is a half: Light::law_a of a headlight
 inline constexpr float kSurfaceWrap = 0.45f;               // surface term = saturate(wrap + (1 - wrap) N.L)
+inline constexpr float kBackFaceFade = 0.25f;              // m: a lamp this far behind a downward surface's plane adds nothing to it
+inline constexpr float kUndersideRamp = 4.0f;              // the back face rule's share: saturate(-normal.y x this), whole from about 15 degrees below level
 inline constexpr float kCutLow = 0.10f;                    // low beam: the sine of the angle a point is above the lamp where the cut-off starts
 inline constexpr float kCutHigh = 0.38f;                   // ... and where it is complete
 inline constexpr float kNearStart = 0.8f;                  // m: nothing is lit nearer to the lamp than this
@@ -161,7 +163,10 @@ inline float HeadlightScale(const Light& l, const LightSurface& s, float visibil
   const float falloff = 1.0f / (1.0f + dist2 * (1.0f / (d_fall * d_fall)));
   float window = Saturate(1.0f - dist2 / range2);
   window *= window;
-  const float surface_term = Saturate(kSurfaceWrap + (1.0f - kSurfaceWrap) * Dot3(s.normal, lv));
+  // The wrap keeps a grazing road lit; it must not light an underside through the road deck above it. Only downward surfaces take the rule.
+  const float underside = Saturate(-s.normal[1] * kUndersideRamp);
+  const float front = 1.0f - underside * (1.0f - Saturate(1.0f + Dot3(s.normal, to_light) * (1.0f / kBackFaceFade)));
+  const float surface_term = Saturate(kSurfaceWrap + (1.0f - kSurfaceWrap) * Dot3(s.normal, lv)) * front;
   const float cutoff = 1.0f - SmoothStep(kCutLow, kCutHigh, -lv[1]);
   const float near_fade = Saturate((dist - kNearStart) * (1.0f / kNearSpan));
   const float scale = kHeadlightPeak * cone * falloff * window * surface_term * cutoff * near_fade;
