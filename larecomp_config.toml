@@ -29007,7 +29007,7 @@ jump_address_on_true = 0x8227CD6C
 
 
 # Online races keep at most 16 racers when the session holds more players
-# (src/mc_engine/online/net_race.cpp). Every hook is a no-op while net_max_players = 16.
+# (src/mc_engine/online/net_race.cpp). Always on; nothing changes in a session of 16 or fewer.
 [[midasm_hook]]
 address = 0x82282904
 name = "NetRace_82282904"
