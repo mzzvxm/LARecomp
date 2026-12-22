@@ -33,6 +33,13 @@ why = "online: the session size and the notice shown for a repaired car config; 
 names = ["net_max_players", "online_car_guard_notice"]
 
 [[exception]]
+why = "online: how often the player's car is sent; the game's own values by default, changed in larecomp.toml or the F4 panel; no pause-menu or launcher row yet"
+names = [
+  "net_sync_near_ms", "net_sync_blend_ms", "net_sync_max_ms", "net_sync_atten_m", "net_sync_blend_from_vis",
+  "net_sync_priority",
+]
+
+[[exception]]
 why = "no row yet; the lobby chat's owner decides"
 names = ["online_chat", "online_chat_popup_seconds"]
 
