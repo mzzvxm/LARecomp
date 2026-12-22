@@ -446,6 +446,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/max_players.cpp
     src/mc_engine/online/net_sweep.cpp
     src/mc_engine/online/net_pool.cpp
+    src/mc_engine/online/net_peer_list.cpp
     src/mc_engine/online/net_race.cpp
     # online_tables.json: the stats views + session property names the game holds in memory, for the launcher.
     src/mc_engine/online/online_tables.cpp
