@@ -255,7 +255,7 @@ uint32_t Pass::Record(Device& device, HostPasses& passes, UploadRing& upload, Pa
   for (size_t i = 0; i < other_count; ++i) {
     const auto& box = traced_cars.boxes[i];
     if (box.record < traced_cars.records.size())
-      traces[i + 1] = box.BodyTrace(traced_cars.records[box.record].owner);
+      traces[i + 1] = box.BodyTrace(traced_cars.records[box.record].ShadowOwner());
   }
   const std::span<const TraceBounds> trace_boxes(traces.data(), 1 + other_count);
   std::vector<size_t> matches;

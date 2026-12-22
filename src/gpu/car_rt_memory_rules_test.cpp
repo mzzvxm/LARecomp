@@ -847,6 +847,7 @@ void TestInstanceList() {
   f2.guest_frame = 2;
   const cm::VehicleRead drawn_a = Vehicle(500, 9.0, 0.0, 0.0), drawn_b = Vehicle(501, 11.0, 0.0, 0.0);
   f2.vehicles = {vehicles[0], vehicles[1], vehicles[2], drawn_a, drawn_b};
+  f2.vehicles[0].render_model = 900;
   f2.Draw(5, drawn_a, BodyParts(7000, 6));
   f2.Draw(6, drawn_b, BodyParts(8000, 6));
   memory.Update(InputOf(f2, limits), Resident{}, &out);
@@ -861,6 +862,10 @@ void TestInstanceList() {
   ci::AppendOthers(&list, draws, cars, view, /*flip_z=*/true, 640, rr::kMaxInstances, find, /*max_cars=*/4);
   Check(list.stats.cars == 4 && list.stats.cars_cut == 1 && list.items.size() == 24, "the plan keeps the nearest four of the five cars: the 11 m car is cut");
   Check(list.stats.remembered_cars == 3 && list.stats.remembered_instances == 18 && list.stats.other_instances == 24, "three of the four are remembered, 18 of the 24 instances");
+  Check(list.records[0].owner == 400 && list.records[0].ShadowOwner() == 900,
+        "the current render model identifies the remembered body while memory retains the racer");
+  Check(list.records[1].owner == 401 && list.records[1].ShadowOwner() == 0,
+        "an unverified opponent model leaves the shadow match to geometry");
   // The cars' rows: a remembered car's has a negative radius, a drawn car's a positive one.
   const uint32_t car_rows = uint32_t(list.items.size());
   uint32_t negative = 0, positive = 0;
