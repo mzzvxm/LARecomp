@@ -1013,7 +1013,7 @@ std::string g_token;                   // admin token; every request must carry 
 //                                      second, to anyone; 0 = no limit
 //   limit_discovery_pps = 50           of those, LAN searches (broadcasts on port
 //                                      1001, which go to every host)
-//   limit_unanswered_pps = 200         of those, packets to a player who has not
+//   limit_unanswered_pps = 1000        of those, packets to a player who has not
 //                                      answered the sender
 //   search_routing = "all"             LAN search routing: "all" (every peer),
 //                                      "shadow" (route as all, count what hosts
@@ -1091,7 +1091,7 @@ struct Identity {
   // Relayed-packet budgets per sending peer, in packets per second; 0 = no limit.
   int limit_peer_pps = 5000;       // every relayed packet
   int limit_discovery_pps = 50;    // broadcasts on the discovery port (fan out to hosts)
-  int limit_unanswered_pps = 200;  // unicasts to a peer that has not answered the sender
+  int limit_unanswered_pps = 1000;  // unicasts to a peer that has not answered the sender
   int max_peers_per_ip = 128;      // live peers one address may hold
   SearchRouting search_routing = SearchRouting::kAll;  // all, shadow or hosts
   int drain_max_sec = 4 * 3600;    // drain: exit after this long even with peers left
