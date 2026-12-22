@@ -288,13 +288,46 @@ int main() {
         CHECK(get(b, a).known && !get(b, a).about[0]);
         CHECK(CleanText("a\x01\nb\xC3\xA9\xC3", 140) == "ab\xC3\xA9");
         CHECK(CleanText("abc\xC3\xA9", 4) == "abc");
+        // The picture: shown once every part is in, to the same people as the card.
+        std::vector<uint8_t> photo(kPictureBytes);
+        for (size_t i = 0; i < photo.size(); ++i) photo[i] = uint8_t(i * 7);
+        const uint32_t hash = PictureHash(photo.data(), photo.size());
+        const auto put = [&](uint16_t part) {
+            PictureSet body{};
+            body.hash = hash;
+            body.part = part;
+            body.parts = kPictureParts;
+            std::memcpy(body.data, photo.data() + part * kPictureChunk, kPictureChunk);
+            return cards.service.SetPicture(a.id, reinterpret_cast<const uint8_t*>(&body), sizeof(body));
+        };
+        const auto picture = [&](Player& from, uint32_t have) {
+            PictureGet body{};
+            std::memcpy(body.id, a.id.data(), kIdSize);
+            body.have = have;
+            return cards.service.Picture(from.id, reinterpret_cast<const uint8_t*>(&body), sizeof(body),
+                                         cards.Online(), cards.now);
+        };
+        for (uint16_t i = 0; i + 1 < kPictureParts; ++i) CHECK(put(i));
+        CHECK(picture(b, 0).empty());
+        CHECK(put(kPictureParts - 1));
+        const auto got = picture(b, 0);
+        CHECK(got.size() == kPictureParts);
+        std::vector<uint8_t> back(kPictureBytes);
+        for (const PictureData& d : got) std::memcpy(back.data() + d.part * kPictureChunk, d.data, kPictureChunk);
+        CHECK(back == photo);
+        CHECK(picture(b, hash).empty());
+        CHECK(picture(c, 0).empty());
+        PictureSet none{};
+        CHECK(cards.service.SetPicture(a.id, reinterpret_cast<const uint8_t*>(&none), sizeof(none)));
+        CHECK(picture(b, hash).size() == 1 && picture(b, hash)[0].parts == 0);
         a.list.about = "night races";
         a.list.favorite_car = "GT-R";
+        a.list.show_pictures = false;
         const auto kept = std::filesystem::temp_directory_path() / "larecomp_friends_card.v1";
         CHECK(a.list.Save(kept));
         List again;
         again.Load(kept);
-        CHECK(again.about == "night races" && again.favorite_car == "GT-R");
+        CHECK(again.about == "night races" && again.favorite_car == "GT-R" && !again.show_pictures);
         std::filesystem::remove(kept);
     }
 
