@@ -929,6 +929,10 @@ int main() {
       Check(WaitListed(1, 1500), "relay is listed after its proof");
       const auto list = HttpCall(port, "GET", "/servers");
       Check(list.status == 200 && list.body.empty(), "saved hidden relay stays hidden without the panel");
+      Check(HttpCall(port, "GET", "/").body.find("0 relay(s) listed") != std::string::npos,
+            "the public count omits hidden relays");
+      Check(HttpCall(port, "GET", "/status").body.find("\"servers\":0") != std::string::npos,
+            "the status count omits hidden relays");
       // A flood from the same source address, none of it with the relay's secret.
       for (int i = 0; i < 200; ++i) SendAnnounceFull(sender, port, "127.0.0.1", 9, 0x22);
       std::this_thread::sleep_for(std::chrono::milliseconds(300));
