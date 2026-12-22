@@ -289,26 +289,57 @@ bool Store::Open(std::string* error) {
   if (!Load(error)) return false;
 #endif
   total_bytes_ = FullBytesLocked();
+  if (const size_t bad = UnrankableRowsLocked()) {
+    std::fprintf(stderr,
+                 "leaderboards: %zu row(s) hold a rating that cannot be ranked (not a number or a NaN);"
+                 " they stay in the database and are left out of the rankings\n", bad);
+  }
   return true;
 }
 
 std::vector<uint64_t> Store::Ranked(const View& view) const {
-  std::vector<uint64_t> owners;
-  owners.reserve(view.size());
+  // A row whose rating cell cannot be ranked (a type that is not a number, or a
+  // NaN) stays in the view and in the database but is left out of the order.
+  struct Key {
+    uint64_t owner;
+    uint8_t type;
+    int64_t bits;
+    int64_t reached;
+  };
+  std::vector<Key> keys;
+  keys.reserve(view.size());
   for (const auto& [owner, e] : view) {
-    if (e.cells.count(kAttrRating)) owners.push_back(owner);
+    auto it = e.cells.find(kAttrRating);
+    if (it == e.cells.end()) continue;
+    if (!IsRankableCell(kAttrRating, it->second.type, it->second.bits)) continue;
+    keys.push_back(Key{owner, it->second.type, it->second.bits, e.reached});
   }
-  std::sort(owners.begin(), owners.end(), [&view](uint64_t a, uint64_t b) {
-    const Entry& ea = view.at(a);
-    const Entry& eb = view.at(b);
-    const Cell& ra = ea.cells.at(kAttrRating);
-    const Cell& rb = eb.cells.at(kAttrRating);
-    const int c = CompareValues(ra.type, ra.bits, rb.bits);
+  // Rows of one type compare by value; a view mixing types orders by type
+  // first, so the comparison stays a strict weak order.
+  std::sort(keys.begin(), keys.end(), [](const Key& a, const Key& b) {
+    if (a.type != b.type) return a.type > b.type;
+    const int c = CompareValues(a.type, a.bits, b.bits);
     if (c != 0) return c > 0;
-    if (ea.reached != eb.reached) return ea.reached < eb.reached;
-    return a < b;
+    if (a.reached != b.reached) return a.reached < b.reached;
+    return a.owner < b.owner;
   });
+  std::vector<uint64_t> owners;
+  owners.reserve(keys.size());
+  for (const Key& k : keys) owners.push_back(k.owner);
   return owners;
+}
+
+size_t Store::UnrankableRowsLocked() const {
+  size_t n = 0;
+  for (const auto& [id, view] : views_) {
+    (void)id;
+    for (const auto& [owner, e] : view) {
+      (void)owner;
+      auto it = e.cells.find(kAttrRating);
+      if (it != e.cells.end() && !IsRankableCell(kAttrRating, it->second.type, it->second.bits)) ++n;
+    }
+  }
+  return n;
 }
 
 Row Store::MakeRow(uint64_t owner, const Entry& e, uint32_t rank) const {
@@ -370,9 +401,16 @@ Response Store::PrepareWriteLocked(const Request& req, uint64_t owner,
     if (ServiceColumn(v.attr)) continue;
     if (!KnownAgg(v.agg)) continue;
     auto it = e.cells.find(v.attr);
-    const bool have = it != e.cells.end() && it->second.type == v.type;
+    // A stored NaN or infinity is replaced by the incoming value, not summed into.
+    const bool have = it != e.cells.end() && it->second.type == v.type &&
+                      !IsNonFinite(it->second.type, it->second.bits);
     const int64_t before = have ? it->second.bits : 0;
     const int64_t after = Aggregate(v.type, v.agg, have, before, v.bits);
+    if (!IsValidColumn(v.attr, v.type, after)) {
+      resp.err = kInvalidArgs;
+      log += " rejected (value out of range)";
+      return resp;
+    }
     e.cells[v.attr] = Cell{v.type, after};
     if (v.attr == kAttrRating && (!have || after != before)) rating_moved = true;
     char buf[64];
