@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <atomic>
 #include <cstring>
-#include <ctime>
 #include <cwchar>
 #include <filesystem>
 #include <mutex>
@@ -35,6 +34,7 @@
 #include "larecomp_log.h"
 #include "profile/larecomp_profile_store.h"
 #include "../../modloader/modsbrowser/mod_browser_ui.h"
+#include "../local_date.h"
 #include "../server_browser/browser_join.h"
 #include "backup_picker.h"
 #include "identity_client.h"
@@ -52,12 +52,8 @@ namespace id = larecomp::identity;
 
 std::atomic<bool> g_open{false};
 
-std::string When(int64_t unix_time) {
-    const std::time_t t = std::time_t(unix_time);
-    char buf[64];
-    std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M", std::localtime(&t));
-    return buf;
-}
+// Empty when the server sent a time that cannot be shown.
+std::string When(int64_t unix_time) { return larecomp::online::LocalDate(unix_time, "%Y-%m-%d %H:%M"); }
 
 void CopyToClipboard(const std::string& text) {
 #ifdef _WIN32
@@ -359,9 +355,11 @@ private:
             case id::Check::kFailed: title = "Name check failed"; color = kBad; break;
         }
         ImGui::TextColored(color, "%s", title);
-        if (status_.check == id::Check::kClaimPending && status_.claim_until)
-            ImGui::TextWrapped("It moves to you on %s, unless its current owner cancels.",
-                               When(status_.claim_until).c_str());
+        if (status_.check == id::Check::kClaimPending && status_.claim_until) {
+            const std::string when = When(status_.claim_until);
+            ImGui::TextWrapped("It moves to you%s%s, unless its current owner cancels.", when.empty() ? "" : " on ",
+                               when.c_str());
+        }
     }
 
     void DrawBigNick() {
@@ -518,10 +516,12 @@ private:
 
     void DrawIncoming() {
         ImGui::TextColored(kBad, "Someone is claiming your name");
+        const std::string when = When(status_.incoming_until);
+        const std::string moves = when.empty() ? std::string() : " It moves on " + when + ".";
         ImGui::TextWrapped(
-            "Your recovery code was used to move \"%s\" to another PC. It moves on %s. If that was "
+            "Your recovery code was used to move \"%s\" to another PC.%s If that was "
             "not you, cancel now: you will get a new code.",
-            id::Nick().c_str(), When(status_.incoming_until).c_str());
+            id::Nick().c_str(), moves.c_str());
         if (ImGui::Button("Cancel the transfer")) id::RequestCancelTransfer();
     }
 
