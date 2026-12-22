@@ -11,8 +11,8 @@
 //   <dir>/<profile id>.tickets  "<master public key hex>=<ticket hex>" lines; public, never sealed
 //   *.lrid                      a backup: "LRIDBAK1" + Argon2id salt + XChaCha20-Poly1305 nonce, MAC and body
 //
-// Every function that changes a file writes the whole file through a temporary one and a rename, so a crash never
-// leaves half a key. None of them knows whether the game is running: whoever calls them for the tool checks that first
+// Replacements use a temporary file and rename. A first key on a volume without hard links may be written directly.
+// None of these functions knows whether the game is running: the tool checks that first
 // (online_tool/game_guard.h), because the game reads and rewrites the whole key file on its own changes.
 //
 
