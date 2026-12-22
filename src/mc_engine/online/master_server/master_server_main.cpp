@@ -826,6 +826,7 @@ int main(int argc, char** argv) {
       " nick(s); relays that check nicks set identity_master_key = \"" + master_pub +
       "\" in server.toml");
 
+  larecomp::master_admin::Hidden().Open(std::filesystem::path(id_config.dir) / "master_hidden_relays.txt");
   larecomp::master_admin::Admin admin;  // stopped and joined when main returns
   if (admin_port > 0) {
     std::string admin_error;
