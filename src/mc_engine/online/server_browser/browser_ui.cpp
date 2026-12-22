@@ -1,5 +1,7 @@
 #include "browser_ui.h"
 
+#include "mc_engine/ui/hub.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -205,6 +207,9 @@ class BrowserDialog final : public mcla::ui::PanelDialog {
 public:
     explicit BrowserDialog(rex::ui::IUISystem& ui) : ui_(&ui) {
         g_dialog = this;
+        hub::Register(hub::kServers, {[] { if (g_dialog) g_dialog->Open_(); },
+                                      [] { if (g_dialog) g_dialog->Close_(); },
+                                      [] { return g_open.load(); }});
         pending_ = ParsePending(larecomp::cvar::GetFlagByName("server_browser_pending"));
         if (pending_.valid()) {
             // Offered once, right after the restart it asked for.
@@ -245,16 +250,12 @@ protected:
         if (pad) io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
         io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard;
 
-        const ImVec2 size(std::min(io.DisplaySize.x - 40.0f, 1100.0f), std::min(io.DisplaySize.y - 40.0f, 680.0f));
-        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Appearing,
-                                ImVec2(0.5f, 0.5f));
-        ImGui::SetNextWindowSize(size, ImGuiCond_Appearing);
-        ImGui::SetNextWindowSizeConstraints(ImVec2(720.0f, 420.0f), io.DisplaySize);
+        hub::PlaceWindow(io);
         // The word follows the device the player used last (B, CIRCLE or ESC), not whether a pad is plugged in.
         const mcla::ui::Prompt prompts[] = {{"CLOSE", mcla::ui::CloseKeyLabel("server browser"), mcla::ui::kPromptBack}};
         // Dense screen: rows a step smaller, like the game's mission lists.
         ImGui::PushFont(nullptr, mcla::ui::kSmallSize);
-        if (mcla::ui::BeginPanel("###larecomp_server_browser", "SERVER BROWSER", mcla::ui::PanelIcon::kInfo,
+        if (mcla::ui::BeginPanel(hub::kWindowId, hub::kTitle, mcla::ui::PanelIcon::kInfo,
                                  ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
                                      ImGuiWindowFlags_NoScrollWithMouse,
                                  prompts)) {
@@ -262,6 +263,7 @@ protected:
                 ImGui::SetWindowFocus();
                 first_frame_ = false;
             }
+            hub::TabStrip(hub::kServers);
             DrawJoinServerFailure();
             DrawVersionNotice();
             DrawToolbar();
@@ -292,6 +294,8 @@ protected:
         const bool popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
         if (close_clicked || ((b_pressed || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) && !typing && !popup))
             Close_();
+        else
+            hub::Apply();
     }
 
 private:

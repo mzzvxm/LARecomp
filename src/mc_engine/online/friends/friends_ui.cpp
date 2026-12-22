@@ -24,6 +24,7 @@
 
 #include "../../modloader/modsbrowser/mod_browser_ui.h"
 #include "friends.h"
+#include "mc_engine/ui/hub.h"
 #include "mc_engine/ui/imgui_theme.h"
 #include "mc_engine/ui/overlay_support.h"
 
@@ -34,7 +35,6 @@ namespace {
 namespace fr = larecomp::friends;
 
 constexpr float kTextSize = 18.0f;
-constexpr float kTitle = 26.0f;
 constexpr float kWidth = 620.0f;
 
 std::atomic<bool> g_open{false};
@@ -85,7 +85,12 @@ FriendsDialog* g_dialog = nullptr;
 
 class FriendsDialog final : public mcla::ui::PanelDialog {
 public:
-    explicit FriendsDialog(rex::ui::IUISystem& ui) : ui_(&ui) { g_dialog = this; }
+    explicit FriendsDialog(rex::ui::IUISystem& ui) : ui_(&ui) {
+        g_dialog = this;
+        hub::Register(hub::kFriends, {[] { if (g_dialog && !g_open.load()) g_dialog->Toggle(); },
+                                      [] { if (g_dialog) g_dialog->Close_(); },
+                                      [] { return g_open.load(); }});
+    }
     ~FriendsDialog() override {
         g_dialog = nullptr;
         pad_block_.Set(false);
@@ -105,10 +110,23 @@ public:
         said_.clear();
     }
 
+    void DrawProfileCard() {
+        view_ = fr::GetView();
+        // The description as saved, until the player types over it.
+        if (view_.about != about_seen_) {
+            about_seen_ = view_.about;
+            std::snprintf(about_, sizeof(about_), "%s", view_.about.c_str());
+        }
+        DrawOwnCard();
+        if (!said_.empty()) Dim(said_);
+    }
+
 protected:
     void OnDraw(ImGuiIO& io) override {
         const uint64_t card = g_card_asked.exchange(0);
-        if ((g_open_asked.exchange(false) || card) && !g_open.load()) Toggle();
+        if ((g_open_asked.exchange(false) || card) && !g_open.load()) hub::Show(hub::kFriends);
+        // Requests waiting are counted on the tab, whichever tab is up.
+        if (hub::OpenTab() >= 0) hub::Get().badge = int(fr::GetView().incoming.size());
         if (!g_open.load()) return;
         view_ = fr::GetView();
         if (view_.replies != seen_reply_) {
@@ -122,29 +140,24 @@ protected:
         if (pad) io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
         io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard;
 
-        // As tall as the page asked for on the last frame.
-        const ImVec2 size(std::min(io.DisplaySize.x - 40.0f, kWidth), std::min(io.DisplaySize.y - 40.0f, height_));
-        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
-                                ImVec2(0.5f, 0.5f));
-        ImGui::SetNextWindowSize(size, ImGuiCond_Always);
+        hub::PlaceWindow(io);
         const bool sub_page = page_ != Page::kTabs;
         const mcla::ui::Prompt prompts[] = {
             {sub_page && !from_game_ ? "BACK" : "CLOSE", mcla::ui::CloseKeyLabel("friends window"), mcla::ui::kPromptBack}};
         ImGui::PushFont(nullptr, kTextSize);
-        const bool panel = mcla::ui::BeginPanel("###larecomp_friends", "FRIENDS", mcla::ui::PanelIcon::kInfo,
+        const bool panel = mcla::ui::BeginPanel(hub::kWindowId, hub::kTitle, mcla::ui::PanelIcon::kInfo,
                                                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
                                                     ImGuiWindowFlags_NoScrollWithMouse,
-                                                prompts, kTitle);
+                                                prompts);
+        if (panel) hub::TabStrip(hub::kFriends);
         const float body_h = panel ? ImGui::GetContentRegionAvail().y - mcla::ui::PanelBottomReserve() : 0.0f;
-        const float chrome_h = panel ? ImGui::GetWindowHeight() - body_h : 0.0f;
-        const bool body = panel && ImGui::BeginChild("##friends_body", ImVec2(0.0f, body_h));
+        const bool body = panel && hub::BeginColumn("##friends_body", 720.0f, body_h);
         if (body) {
             if (first_frame_) {
                 ImGui::SetWindowFocus();
                 first_frame_ = false;
             }
             DrawPage();
-            height_ = chrome_h + ImGui::GetCursorPosY() + ImGui::GetStyle().WindowPadding.y;
         }
         if (panel) ImGui::EndChild();
         const bool close_clicked = mcla::ui::EndPanel() == 0;
@@ -157,6 +170,8 @@ protected:
                 Go(Page::kTabs);
             else
                 Close_();
+        } else {
+            hub::Apply();
         }
     }
 
@@ -621,10 +636,7 @@ private:
         if (Option("Show what I'm doing", view_.show_presence ? "On" : "Off"))
             fr::Do(std::string("presence ") + (view_.show_presence ? "off" : "on"));
         if (Option("Blocked players", std::to_string(view_.blocked.size()))) Go(Page::kBlocked);
-        if (Option("My profile", ">")) {
-            OpenCard(view_.self.xuid);
-            from_game_ = false;
-        }
+        if (Option("My profile", ">")) hub::Get().wanted = hub::kProfile;
     }
 
     void DrawBlocked() {
@@ -652,11 +664,11 @@ private:
     fr::Id picked_{};
     int confirm_ = 0;  // the button waiting for its second press
     bool first_frame_ = false;
-    float height_ = 360.0f;
     uint32_t seen_reply_ = 0;
     std::string said_;
     char code_[40] = {};
     char about_[fr::kAboutSize] = {};
+    std::string about_seen_;
     uint64_t card_xuid_ = 0;
     bool from_game_ = false;  // the card was opened by the game: BACK leaves
 };
@@ -696,6 +708,10 @@ private:
 
 void FriendsWindowOpen() { g_open_asked.store(true); }
 
+void FriendsDrawOwnCard() {
+    if (g_dialog) g_dialog->DrawProfileCard();
+}
+
 void FriendsCardOpen(uint64_t xuid) { g_card_asked.store(xuid); }
 
 void StartFriendsWindow(rex::ui::IUISystem& ui) {
@@ -705,7 +721,7 @@ void StartFriendsWindow(rex::ui::IUISystem& ui) {
 }
 
 void FriendsKeyPressed() {
-    if (g_dialog) g_dialog->Toggle();
+    hub::Toggle();
 }
 
 bool FriendsCapturesInput() { return g_open.load(std::memory_order_relaxed); }
