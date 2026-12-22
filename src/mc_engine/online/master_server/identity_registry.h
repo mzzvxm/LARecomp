@@ -17,6 +17,8 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 #include "../protocol/identity_protocol.h"
 
@@ -60,6 +62,33 @@ public:
     // caller's address (rate limits). Returns the response text.
     std::string Handle(const std::string& body, const std::string& peer_ip);
 
+    // Read-only figures for the admin panel (no secrets, no keys). Counts are
+    // since start; the per-day list is rebuilt at most every 30 s.
+    struct Stats {
+        size_t nicks = 0;
+        size_t pending_transfers = 0;
+        int64_t day_window_start = 0;  // unix seconds; 0 = no window open
+        int day_count = 0;             // new nicks counted in that window
+        int day_cap = 0;
+        int ip_cap = 0;
+        size_t tracked_ips = 0;
+        uint64_t requests = 0;
+        std::vector<std::pair<std::string, uint64_t>> replies;  // status -> count
+        std::vector<std::pair<int64_t, int>> created_per_day;   // day start (unix), nicks created
+    };
+    Stats GetStats() const;
+
+    struct NickInfo {
+        bool found = false;
+        std::string display;
+        std::string fingerprint;  // short hash of the key, never the key
+        int64_t created = 0;
+        int64_t last_seen = 0;
+        int64_t pending_until = 0;
+        bool expired = false;
+    };
+    NickInfo Lookup(const std::string& nick) const;
+
     // Rate limits: each key counts tries in a window that starts at its first
     // counted try and lasts window_sec from there; a try after the window opens
     // a new one. table maps key -> {window start (unix seconds), tries in it}.
@@ -86,6 +115,7 @@ public:
     std::string Recover(const std::map<std::string, std::string>& f, int64_t now,
                         const std::string& peer_ip);
     std::string Cancel(const std::map<std::string, std::string>& f, int64_t now);
+    std::string HandleRequest(const std::string& body, const std::string& peer_ip);
 
     static bool ParseDbText(const std::string& text, std::map<std::string, Record>* records,
                             std::string* why);
@@ -113,6 +143,11 @@ public:
     std::unordered_map<std::string, std::pair<int64_t, int>> register_ip_rate_;
     std::unordered_map<std::string, std::pair<int64_t, int>> register_day_rate_;
     int64_t global_cap_logged_window_ = 0;
+    std::map<std::string, uint64_t> reply_counts_;  // status -> count (admin panel)
+    uint64_t request_count_ = 0;
+    mutable int64_t per_day_at_ = 0;
+    mutable std::vector<std::pair<int64_t, int>> per_day_;
+    mutable size_t pending_cache_ = 0;
     friend struct RegistryLimitsProbe;
 };
 
