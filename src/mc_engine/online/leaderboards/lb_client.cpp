@@ -77,6 +77,7 @@ Response RunLocal(const std::vector<uint8_t>& body, Op op) {
     resp = Response{};
     resp.err = kUnknown;
   }
+  DropInvalidColumns(resp);
   (void)op;
   return resp;
 }
@@ -93,7 +94,10 @@ Response Execute(const Target& target, const Request& req) {
                                             rmr::net::kConnectTimeoutMs, rmr::net::kIoTimeoutMs);
     if (r.transport_ok && r.status == 404) return PostAction::kNotFound;
     if (r.transport_ok && r.status == 200) {
-      if (DecodeResponse(r.body, result)) return PostAction::kDone;
+      if (DecodeResponse(r.body, result)) {
+        DropInvalidColumns(result);
+        return PostAction::kDone;
+      }
       LARECOMP_APP_WARN("[leaderboards] {}: undecodable reply ({} bytes)", OpName(req.op), r.body.size());
       result = Response{};
       result.err = kUnknown;

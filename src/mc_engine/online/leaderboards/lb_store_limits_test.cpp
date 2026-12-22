@@ -112,6 +112,17 @@ int main() {
     read.op = lb::Op::kByRank; read.view = 3; read.count = 100;
     const auto rows = store.Handle(read);
     check(rows.total == 2, "only the two valid writes are ranked");
+
+    // A reader keeps the page when one value of it is not valid.
+    lb::Response page, seen;
+    page.rows.resize(1);
+    page.rows[0].columns = {{lb::kAttrRating, lb::kTypeInt32, lb::kAggLast, 5},
+                            {3, lb::kTypeDouble, lb::kAggLast, bits_of(std::nan(""))}};
+    check(lb::DecodeResponse(lb::EncodeResponse(page), seen) && seen.rows.size() == 1 &&
+              seen.rows[0].columns.size() == 2, "a page with a NaN is still read");
+    lb::DropInvalidColumns(seen);
+    check(seen.rows[0].columns.size() == 1 && seen.rows[0].columns[0].attr == lb::kAttrRating,
+          "the game leaves the NaN out");
   }
   {
     // A database that already holds unrankable rows (written before the wire checks) loads, ranks
