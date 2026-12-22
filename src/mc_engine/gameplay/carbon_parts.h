@@ -23,6 +23,11 @@ enum CarbonGroup : uint8_t {
 bool Hook_CarbonPartPush(const PPCRegister& r1, PPCRegister& r27, PPCRegister& r31);
 bool Hook_CarbonPartPop(const PPCRegister& r1, PPCRegister& r27, PPCRegister& r31);
 
+// sub_8235D500 body draw — the stock trunk lid, drawn apart from the body.
+void Hook_CarbonTrunkSplit(const PPCRegister& r1, PPCRegister& r8, PPCRegister& r31);
+void Hook_CarbonTrunkPush(const PPCRegister& r1, PPCRegister& r31);
+void Hook_CarbonTrunkPop();
+
 // Garage action 147 (sub_826AB520) — the shop's carbon toggle. Dormant: the
 // retail menu has no entry that fires it.
 bool Hook_CarbonToggle(PPCRegister& r11);
