@@ -21,8 +21,7 @@ bool ReadValue(Reader& rd, Value& v) {
   uint32_t attr;
   if (!rd.U32(attr) || attr > 0xFFFF) return false;
   v.attr = static_cast<uint16_t>(attr);
-  return rd.U8(v.type) && rd.U8(v.agg) && rd.I64(v.bits) &&
-         IsValidColumn(v.attr, v.type, v.bits);
+  return rd.U8(v.type) && rd.U8(v.agg) && rd.I64(v.bits);
 }
 
 void WriteRow(Writer& w, const Row& r) {
@@ -177,7 +176,7 @@ bool DecodeRequest(const std::vector<uint8_t>& bytes, Request& req) {
   if (!rd.U32(ncols) || ncols > kMaxColumns) return false;
   req.columns.resize(ncols);
   for (Value& v : req.columns) {
-    if (!ReadValue(rd, v)) return false;
+    if (!ReadValue(rd, v) || !IsValidColumn(v.attr, v.type, v.bits)) return false;
   }
   return rd.AtEnd();
 }
@@ -204,6 +203,11 @@ bool DecodeResponse(const std::vector<uint8_t>& bytes, Response& resp) {
     if (!ReadRow(rd, r)) return false;
   }
   return rd.AtEnd();
+}
+
+void DropInvalidColumns(Response& resp) {
+  for (Row& r : resp.rows)
+    std::erase_if(r.columns, [](const Value& v) { return !IsValidColumn(v.attr, v.type, v.bits); });
 }
 
 }  // namespace lb
