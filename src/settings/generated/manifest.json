@@ -7886,7 +7886,7 @@
   "type": "f64",
   "default": "1.0",
   "category": "MCLA/Camera",
-  "help": "\"FOV scale \u2014 1st person / cockpit (0.5 = narrower, 2.0 = wider)\"",
+  "help": "\"FOV scale \u2014 cockpit view (0.5 = narrower, 2.0 = wider)\"",
   "traits": [
    "rex::Range{0.5, 5.0}"
   ],
@@ -7897,7 +7897,7 @@
   "type": "f64",
   "default": "1.0",
   "category": "MCLA/Camera",
-  "help": "\"FOV scale \u2014 3rd person / chase cam (0.5 = narrower, 2.0 = wider)\"",
+  "help": "\"FOV scale \u2014 chase views (0.5 = narrower, 2.0 = wider)\"",
   "traits": [
    "rex::Range{0.5, 5.0}"
   ],
