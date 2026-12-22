@@ -33,7 +33,9 @@ enum ActionId {
     // default, open the settings panel (F4) and the telemetry card (F3).
     kActionDebugShowChanged, kActionDebugCopyArgs, kActionDebugReset,
     kActionDebugOpenSettings, kActionDebugTelemetry,
-    kActionKeyboardPage
+    kActionKeyboardPage,
+    // RESET on the camera pages: the page's settings go back to their defaults.
+    kActionResetChaseCamera, kActionResetCockpitCamera
 };
 
 // Which renderer a row belongs to. The renderer is a restart-only choice, so
@@ -127,6 +129,14 @@ constexpr ItemDef Carbon(const char* key, uint8_t group, const char* prefix,
                          const char* suffix = "") {
     return {key, ItemKind::kCarbonBit, nullptr, prefix, suffix, false,
             nullptr, nullptr, group, nullptr, nullptr};
+}
+
+// What RESET on a page changes: `reset` is called with the setting of every row of `rows` that holds one. A row that runs an action
+// or opens a menu holds none.
+template <class Reset>
+void ForEachPageSetting(const ItemDef* rows, int count, Reset&& reset) {
+    for (int i = 0; i < count; ++i)
+        if (rows[i].cvar && rows[i].kind != ItemKind::kSubmenu) reset(rows[i].cvar);
 }
 
 }  // namespace mcla_menu
