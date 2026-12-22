@@ -164,6 +164,10 @@ class Store {
 
   size_t record_count();
   std::string Summary();
+  // How many times the summary line and a ranking were computed rather than
+  // served from the cache (for tests of the cache).
+  uint64_t summary_builds();
+  uint64_t rank_builds();
   bool SaveNow();
   const std::filesystem::path& dir() const { return dir_; }
 
@@ -174,7 +178,16 @@ class Store {
   Record* FindByOwner(uint64_t owner);
   bool RideBannedLocked(const Record& r) const;
   std::vector<const Record*> Ranked(uint32_t min_ratings) const;
-  void FillRanks(std::vector<Record>& out, uint32_t min_ratings) const;
+  void FillRanks(std::vector<Record>& out, uint32_t min_ratings);
+  // The ranking for `min_ratings`, kept until the records, the ratings, the ban
+  // sets or the clock the bans are read at change. Callers hold mutex_.
+  struct RankedCache {
+    std::vector<const Record*> list;
+    std::unordered_map<uint32_t, uint32_t> rank_of;  // record id -> 1-based rank
+  };
+  const RankedCache& RankedCached(uint32_t min_ratings);
+  // Every change to records_ or ratings_ calls this under mutex_.
+  void Changed() { ++revision_; }
   void Recount(Record& r);
 
   bool WriteFile(uint32_t id, const std::vector<uint8_t>& data, bool is_photo);
@@ -266,6 +279,16 @@ class Store {
   std::mutex mutex_;
   std::vector<Record> records_;
   std::map<uint32_t, Ratings> ratings_;
+  uint64_t revision_ = 0;
+  uint64_t cache_revision_ = ~0ull;
+  const void* cache_ride_bans_ = nullptr;
+  const void* cache_owner_bans_ = nullptr;
+  int64_t cache_now_ = 0;
+  std::map<uint32_t, RankedCache> ranked_cache_;
+  uint64_t summary_builds_ = 0;
+  uint64_t rank_builds_ = 0;
+  uint64_t summary_revision_ = ~0ull;
+  std::string summary_cache_;
   uint32_t next_record_ = 1;
   uint32_t next_file_ = 1;
   uint64_t ride_bytes_ = 0;
