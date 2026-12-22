@@ -1,6 +1,6 @@
 #pragma once
 //
-// The online identity window (ImGui, F8 = ui.bind.identity): who the player is
+// The online identity window (ImGui, ui.bind.identity): who the player is
 // online (gamertag, XUID, key), whether the server admits that nick, the
 // recovery code to write down, a transfer to cancel, a nick to recover, and
 // the password-protected backup. It opens by itself when one of those needs
@@ -18,7 +18,7 @@ namespace larecomp {
 // owns it, and starts the identity worker.
 void StartIdentity(rex::ui::IUISystem& ui);
 
-// The key (ui.bind.identity, F8): LarecompApp::StartOverlays binds it to this through a hotkey overlay.
+// The key (ui.bind.identity): LarecompApp::StartOverlays binds it to this through a hotkey overlay.
 void IdentityKeyPressed();
 
 // True while the window is open.

@@ -252,7 +252,7 @@ private:
     }
 
     // The player can put the code's window off for 30 days or for good; the
-    // still shows it.
+    // My profile tab still shows it.
     static bool CodeReminderDue() {
         const int64_t after = id::RecoveryCodeRemindAfter();
         if (after == id::kNeverRemind) return false;
@@ -440,7 +440,7 @@ private:
     void DrawDone() {
         Steps(3);
         Heading("You are ready");
-        Note("You can change any of this later in My profile (F6).");
+        Note("You can change any of this later in My profile in LARecomp Online.");
         if (Primary("Play")) Close_();
     }
 

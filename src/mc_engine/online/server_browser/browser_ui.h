@@ -2,7 +2,7 @@
 //
 // The server browser window (ImGui): every relay the master lists plus the
 // player's own, with icon, name, description, players and ping; each relay's
-// rooms with what they are playing; join one. Ctrl+F6 (ui.bind.server_browser) or the
+// rooms with what they are playing; join one. The Servers tab in LARecomp Online or the
 // SERVER BROWSER row in SYSTEM LINK / XBOX LIVE opens it. While it is open the
 // game gets no input; keyboard, mouse and a pad (XInput) drive the window.
 //
@@ -22,7 +22,7 @@ namespace larecomp {
 // the call in LarecompApp::RunBootBuild reads as before.
 void StartServerBrowser(rex::ui::IUISystem& ui, rex::hid::IInputSystem* input = nullptr);
 
-// The key (ui.bind.server_browser, Ctrl+F6): LarecompApp::StartOverlays binds it to this through a hotkey overlay.
+// The key (ui.bind.server_browser): LarecompApp::StartOverlays binds it to this through a hotkey overlay.
 void ServerBrowserKeyPressed();
 
 // Opens the window on its next frame. Any thread.
