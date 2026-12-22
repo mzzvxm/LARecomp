@@ -92,7 +92,9 @@ enum class Load { kLoaded, kMissing, kUnreadable, kBusy };
 // refuses the access). It is not known whether it is a good key: the caller must neither replace nor move it.
 Load LoadKey(const fs::path& dir, const std::string& profile_id, KeyRecord& out);
 // Seals and writes the whole record. False when it could not be written.
-bool SaveKey(const fs::path& dir, const std::string& profile_id, const KeyRecord& record);
+enum class SaveMode { kReplace, kCreate };
+bool SaveKey(const fs::path& dir, const std::string& profile_id, const KeyRecord& record,
+             SaveMode mode = SaveMode::kReplace);
 // "<id>.key" -> "<id>.key.unreadable", for a file that cannot be read: a backup may still restore it. An earlier set-aside file is
 // never overwritten (the next is ".unreadable-2" and so on). False when nothing was moved; `kept` (optional) names the new file.
 bool SetAsideUnreadable(const fs::path& dir, const std::string& profile_id, fs::path* kept = nullptr);
