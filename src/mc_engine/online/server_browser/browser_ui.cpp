@@ -294,7 +294,8 @@ protected:
 
         const bool typing = ImGui::GetIO().WantTextInput;
         const bool popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
-        if (close_clicked || ((b_pressed || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) && !typing && !popup))
+        if (hub::CloseKeyPressed() ||
+            close_clicked || ((b_pressed || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) && !typing && !popup))
             Close_();
         else
             hub::Apply();

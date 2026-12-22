@@ -181,7 +181,9 @@ protected:
         ImGui::PopFont();
 
         const bool typing = ImGui::GetIO().WantTextInput;
-        if (close_clicked || ((b_pressed || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) && !typing)) {
+        if (hub::CloseKeyPressed()) {
+            Close_();
+        } else if (close_clicked || ((b_pressed || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) && !typing)) {
             // A card the game opened closes back to the game.
             if (sub_page && !from_game_)
                 Go(Page::kTabs);
