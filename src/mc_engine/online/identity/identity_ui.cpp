@@ -281,6 +281,9 @@ private:
             ImGui::TextColored(kWarn, "A backup was imported: restart the game to use it.");
             DrawRestartButton("Restart now##imported_backup", RestartPage::kImportedBackup);
             ImGui::Separator();
+        } else if (!id::KeyStored()) {
+            ImGui::TextWrapped("Your key is temporary, so close other copies of the game, check folder permissions "
+                               "and restart before claiming or recovering a name.");
         }
         switch (page_) {
             case Page::kName: DrawName(); break;
@@ -375,7 +378,7 @@ private:
         ImGui::SameLine();
         if (ImGui::Button("Change name")) Go(Page::kChange);
         // A verified name is already this PC's: there is nothing to recover.
-        if (status_.check != id::Check::kVerified) {
+        if (id::KeyStored() && status_.check != id::Check::kVerified) {
             ImGui::Spacing();
             if (ImGui::Button("I already have this name on another PC")) Go(Page::kRecover);
         }
@@ -480,14 +483,14 @@ private:
         DrawBigNick();
         DrawNickState();
         // The detail only says more than the line above when something is wrong.
-        if (status_.check != id::Check::kVerified && !status_.detail.empty())
+        if (id::KeyStored() && status_.check != id::Check::kVerified && !status_.detail.empty())
             ImGui::TextWrapped("%s", status_.detail.c_str());
-        if (status_.incoming_until) {
+        if (id::KeyStored() && status_.incoming_until) {
             ImGui::Separator();
             DrawIncoming();
         }
         ImGui::Separator();
-        if (status_.check == id::Check::kTaken || status_.check == id::Check::kClaimPending) {
+        if (id::KeyStored() && (status_.check == id::Check::kTaken || status_.check == id::Check::kClaimPending)) {
             if (Row("Recover this name with its code")) Go(Page::kRecover);
         }
         if (!code_.empty() && Row("Recovery code")) Go(Page::kKeptCode);

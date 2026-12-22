@@ -29,6 +29,7 @@ void ApplyProfileIdentity();
 
 // False until ApplyProfileIdentity worked (or when it could not).
 bool Loaded();
+bool KeyStored();  // the active key is on disk and can own a nick
 
 std::string Nick();  // the profile's gamertag
 
