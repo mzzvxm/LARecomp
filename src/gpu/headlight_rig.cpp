@@ -1,6 +1,7 @@
 // MCLA GPU renderer -- car headlights as lights. See headlight_rig.h.
 
 #include "headlight_rig.h"
+#include "settings/larecomp_settings.h"
 
 #include <algorithm>
 #include <atomic>
@@ -93,6 +94,10 @@ larecomp::gpu::headlight_pass::Route SampleRoute(bool rt_lights) {
   const hp::Route route = hp::RouteForRtLights(hp::ParseRoute(light_text::HeadlightPass().Get()), rt_lights);
   g_route.store(uint8_t(route), std::memory_order_relaxed);  // Local light replay: `pass` takes the forward stage away from the draws (VariantSelected); the rig still tracks, ranks and publishes the lights the pass and the volume read
   return route;
+}
+
+larecomp::gpu::light_laws::SurfaceBeam CurrentBeam() {
+  return {SettingOn(), larecomp::settings::mcla_gpu_headlight_shoulder.Get()};
 }
 
 bool SettingOn() {

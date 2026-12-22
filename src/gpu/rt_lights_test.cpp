@@ -1556,7 +1556,7 @@ void TestSelectionAndBuffer() {
     sel.count = 1;
     CHECK(ll::RtTableNeeded(sel, &frame));
     std::vector<uint8_t> bytes(ll::kBufferAlloc, 0xAB);
-    ll::BuildBuffer(in, sel, bytes.data());
+    ll::BuildBuffer(in, sel, bytes.data(), {false, 0});
     ll::PassHeader h;
     std::memcpy(&h, bytes.data(), sizeof(h));
     CHECK((h.flags & ll::kFlagRtMask) != 0);
@@ -1586,7 +1586,7 @@ void TestSelectionAndBuffer() {
       in2.rt_mask = c.f;
       in2.neon_stencil_slot = 713;  // A slot supplied without neon bodies must be ignored.
       std::vector<uint8_t> b2(ll::kBufferAlloc, 0xCD);
-      ll::BuildBuffer(in2, *c.s, b2.data());
+      ll::BuildBuffer(in2, *c.s, b2.data(), {false, 0});
       ll::PassHeader h2;
       std::memcpy(&h2, b2.data(), sizeof(h2));
       uint32_t stencil_slot;
@@ -1602,7 +1602,7 @@ void TestSelectionAndBuffer() {
     ll::PassInputs in3 = in;
     in3.rt_mask = nullptr;
     std::vector<uint8_t> b3(ll::kBufferAlloc, 0);
-    ll::BuildBuffer(in3, sel, b3.data());
+    ll::BuildBuffer(in3, sel, b3.data(), {false, 0});
     CHECK(std::memcmp(bytes.data() + ll::kShadowOffset, b3.data() + ll::kShadowOffset, ll::kRtOffset - ll::kShadowOffset) == 0);
   }
   // THE SECOND LINE: a lamp the game lights with no source of visibility at all (no views, no channel; or the flag set but the table is not in this frame's buffer: rt_ref false) is never drawn, whatever
@@ -2214,7 +2214,7 @@ void TestSources(const std::string& src) {
   const size_t plan = At(ll_cpp, "rt_ran = rt_lights_->Plan(rin, &selection);");
   const size_t trace = At(ll_cpp, "rt_lights_->RecordTrace(list);");
   const size_t denoise = At(ll_cpp, "rt_lights_->RecordDenoise(list);");
-  const size_t build = At(ll_cpp, "ll::BuildBuffer(in, selection, scratch_.data());");
+  const size_t build = At(ll_cpp, "ll::BuildBuffer(in, selection, scratch_.data(), headlight_rig::CurrentBeam());");
   const size_t mask = At(ll_cpp, "in.rt_mask = (rt_ran && rt_lights_ != nullptr && rt_lights_->Masks().valid) ? &rt_lights_->Masks() : nullptr;");
   const size_t draws = At(ll_cpp, "list->drawInstanced(3, 1, 0, 0);");
   CHECK(begin != std::string::npos && append != std::string::npos && select != std::string::npos && plan != std::string::npos && trace != std::string::npos && denoise != std::string::npos &&

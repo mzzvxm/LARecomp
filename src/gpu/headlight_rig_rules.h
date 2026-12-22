@@ -340,10 +340,11 @@ static_assert(offsetof(HeadlightConstants, camera) == 16 && offsetof(HeadlightCo
 
 // The two numbers of the shadow lookup that the settings set (light_shadow_filter.h Params): the block's header y is the lamp's radius in metres and z the gathers a side; 0 in both is the shader's
 // own default (a block made without the settings is what it always was).
-inline void SetShadowKernel(HeadlightConstants* block, const larecomp::gpu::shadow_filter::Params& params) {
+inline void SetShadowKernel(HeadlightConstants* block, larecomp::gpu::light_laws::SurfaceBeam beam, const larecomp::gpu::shadow_filter::Params& params) {
   const larecomp::gpu::shadow_filter::Params p = larecomp::gpu::shadow_filter::MakeParams(params.lamp_radius, params.gathers);
   const bool defaults = larecomp::gpu::shadow_filter::PackParams(p) == 0u;
   block->header[1] = defaults ? 0.0f : p.lamp_radius;
+  block->header[3] = float(beam.strength);
   block->header[2] = defaults ? 0.0f : float(p.gathers);
 }
 

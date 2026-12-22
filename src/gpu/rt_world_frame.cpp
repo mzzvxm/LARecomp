@@ -20,6 +20,7 @@
 #include "city_rt_scene.h"
 #include "device.h"
 #include "light_manager.h"
+#include "headlight_rig.h"
 #include "mc_engine/cinematic/capture_mode.h"
 #include "pbr_rt_hit_switch.h"
 #include "rt_emitters_rules.h"
@@ -257,7 +258,7 @@ void RtWorldFrame::BuildEmitters(rt_world::WorldInput* in, const double camera[3
   bi.neon_gain = GainSetting(st::mcla_gpu_neon_light_gain.Get());
   bi.now_s = mc::cinematic::SceneClockNowMs(frame_) * 1.0e-3;
   re::Build(bi, &e.motion, &e.result);
-  re::PackWords(e.result.list, &e.words);
+  re::PackWords(e.result.list, &e.words, headlight_rig::CurrentBeam());
   rt_world::AppendEmitters(&lamp_frame_, e.words.data(), uint32_t(e.result.list.size()), e.result.static_count(), e.result.census.groups);
   in->emitter_count = lamp_frame_.emitter_count;
   in->emitter_row_base = lamp_frame_.emitter_row_base;
