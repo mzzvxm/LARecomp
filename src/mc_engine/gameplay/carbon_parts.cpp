@@ -285,7 +285,8 @@ void StoreInOwnedRecord(uint8_t* base, uint32_t custom, uint32_t offset,
     }
 }
 
-thread_local bool g_roof_pass = false;  // a roof slot is being drawn in carbon
+thread_local bool g_part_pass = false;  // a part is being drawn in carbon
+thread_local bool g_roof_pass = false;  // ... and it is a roof slot
 
 // Shared predicate for both draw-loop sites. veh = the vehicle being drawn
 // (r31 in sub_8235D500).
@@ -379,25 +380,19 @@ bool Hook_CarbonPartPush(const PPCRegister& r1, PPCRegister& r27, PPCRegister& r
     if (SlotWantsCarbon(base, sp, slot, veh)) {
         const uint32_t group = ReadGuestBE32(base, kCarbonGroupId);
         WriteGuestBE32(base, kForcedTechniqueGroup, group);
+        g_part_pass = true;
         g_roof_pass = kSlotGroup[slot] == kGrpRoof;
     }
     return true;
 }
 
 // 0x8235E038 — mirror of the push site; restores the forced group to -1.
-// The predicate is identical, so the push/pop pairing stays symmetric.
+// It undoes what the push did, even if the player changed the parts meanwhile.
 bool Hook_CarbonPartPop(const PPCRegister& r1, PPCRegister& r27, PPCRegister& r31) {
     uint8_t* base = GetMembase();
-    if (!base) return true;
-
-    const uint32_t sp = static_cast<uint32_t>(r1.u64);
-    const int slot = static_cast<int>(static_cast<int32_t>(r27.u64));
-    const uint32_t veh = static_cast<uint32_t>(r31.u64);
-
-    if (SlotWantsCarbon(base, sp, slot, veh)) {
-        WriteGuestBE32(base, kForcedTechniqueGroup, 0xFFFFFFFFu);
-        g_roof_pass = false;
-    }
+    if (!base || !g_part_pass) return true;
+    WriteGuestBE32(base, kForcedTechniqueGroup, 0xFFFFFFFFu);
+    g_part_pass = g_roof_pass = false;
     return true;
 }
 
