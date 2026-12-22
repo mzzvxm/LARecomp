@@ -523,6 +523,7 @@
 {"mcla_gpu_headlight_log", "MCLA/GPU"},
 {"mcla_gpu_headlight_night", "MCLA/GPU"},
 {"mcla_gpu_headlight_range", "MCLA/GPU"},
+{"mcla_gpu_headlight_shoulder", "MCLA/GPU"},
 {"mcla_gpu_headlight_strength", "MCLA/GPU"},
 {"mcla_gpu_headlight_vehicle_response", "MCLA/GPU"},
 {"mcla_gpu_headlights", "MCLA/GPU"},

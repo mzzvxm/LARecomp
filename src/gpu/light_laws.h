@@ -113,6 +113,21 @@ struct LightSurface {
 // the three laws
 // ---------------------------------------------------------------------------
 
+// Bits 4..6 of the GPU light flags carry the live shoulder setting for surface lighting only.
+inline void SetHeadlightShoulder(Light& light, int strength) {
+  if (light.law == LightLaw::kHeadlight) {
+    light.flags = (light.flags & ~(7u << 4)) | (uint32_t(std::clamp(strength, 0, 5)) << 4);
+  }
+}
+
+// Keep the cone edge and distant light intact. The slope at the knee is one.
+// Apply visibility afterwards so a partial shadow dims the same beam as a full one.
+inline float HeadlightShoulder(float scale, float distance, float strength) {
+  const float excess = std::max(scale - 0.1f, 0.0f);
+  const float bend = strength * (1.0f - SmoothStep(4.0f, 20.0f, distance));
+  return scale - excess + excess / (1.0f + bend * excess);
+}
+
 // kHeadlight: the scalar part of the term (without the colour). The order of the factors and every operation is headlight_rules::LampScale's, so the two agree bit for bit
 // (D is the light's law_a, kHeadlightFalloffDistance when it says none).
 inline float HeadlightScale(const Light& l, const LightSurface& s, float visibility = 1.0f) {
@@ -137,7 +152,8 @@ inline float HeadlightScale(const Light& l, const LightSurface& s, float visibil
   const float surface_term = Saturate(kSurfaceWrap + (1.0f - kSurfaceWrap) * Dot3(s.normal, lv));
   const float cutoff = 1.0f - SmoothStep(kCutLow, kCutHigh, -lv[1]);
   const float near_fade = Saturate((dist - kNearStart) * (1.0f / kNearSpan));
-  return kHeadlightPeak * cone * falloff * window * surface_term * cutoff * near_fade * visibility;
+  const float scale = kHeadlightPeak * cone * falloff * window * surface_term * cutoff * near_fade;
+  return HeadlightShoulder(scale, dist, float((l.flags >> 4) & 7u)) * visibility;
 }
 
 // kGameLamp and kOmni: the game's term. law_a is the plateau's radius squared (a lamp's intensity I); a point light (kOmni, or a cone of cos_outer <= -0.999) has no cone;

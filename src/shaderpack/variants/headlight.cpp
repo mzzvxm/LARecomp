@@ -276,6 +276,10 @@ float4 HeadlightLight(float3 world)
         float cutoff = 1.0 - smoothstep(kHlCutLow, kHlCutHigh, -l.y);  // a low beam: nothing a little above the lamp
         float nearFade = saturate((dist - kHlNearStart) * (1.0 / kHlNearSpan));
         float scale = kHlPeak * cone * falloff * window * surface * cutoff * nearFade;
+        // Match LlHeadlightShoulder before applying either lamp's shadow.
+        float excess = max(scale - 0.1, 0.0);
+        float bend = g_HlHeader.w * (1.0 - smoothstep(4.0, 20.0, dist));
+        scale = scale - excess + excess / (1.0 + bend * excess);
         // The car's light is one term and its two headlamps each see the point or not: the share of the light is the mean of the views' (a pole that both lamps light
         // has two shadows, each half as dark where only one lamp is blocked). A light with one view takes that view's; no lookup for a term that is zero already.
         if (scale > 0.0 && atlas.x != 0xFFFFFFFFu)

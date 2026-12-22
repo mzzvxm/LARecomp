@@ -34,6 +34,7 @@
 
 #include "headlight_points.h"
 #include "light_influence.h"
+#include "light_laws.h"
 #include "light_pick.h"
 #include "light_shadow_filter.h"
 #include "local_shadow_types.h"
@@ -60,17 +61,12 @@ inline constexpr size_t kMaxLights = 4;
 // the grid lamps saturate at 1 inside their reach, and the night's ambient is about 0.1: a road under a street lamp shows about 60 to 80 of 255 where the
 // ambient alone shows 20 to 25, a ratio of 8 to 9 in light).
 //
-// CALIBRATION. The first look (peak 2.4, half distance 9 m) was a street lamp's level at 5 m and almost nothing beyond 15 m:
-// on a flat road (lamp 0.75 m up, the axis 2 degrees down, the road's surface term 0.47 to 0.53) its term was 0.96 at 5 m, 0.50 at 10 m, 0.28 at 15 m, 0.16 at
-// 20 m, 0.06 at 30 m: below the ambient from 25 m on, so the beam was lost in the picture (2.8 % of a chase picture's pixels changed). An inverse square
-// fall-off is too steep for a game's fixed exposure with a road lit at a grazing angle; a real low beam is aimed so that the road keeps its light out to
-// 40 m. Now peak 2.0 and half distance 26 m: the road's term on the axis is
-//     d (m)    3     5    10    15    20    25    30    40    50
-//     term   1.15  1.01  0.82  0.65  0.50  0.37  0.26  0.12  0.05     (a wall facing the lamp: 1.9 at 5 m, 1.7 at 10 m, 1.06 at 20 m, 0.57 at 30 m)
-// a street lamp's level at 5 m, half of it at 20 m (the edge of a lamp's pool, 4 to 5 times the ambient), a quarter at 30 m, out at 50 m: the near field is as
-// before (0.96 -> 1.01 at 5 m), the road at 20 m is 3 times and at 30 m 4 times brighter. A pale wall right in front of the car (1.9 times its albedo) still
-// clips, as a car's headlights do; a road never does (the lightest lane paint at 5 m: 0.7 x 1.0). headlight_rig_test.cpp holds these numbers;
-// mcla_gpu_headlight_strength (debug) multiplies all of it.
+// Flat road on axis, lamp 0.75 m above the road aimed 2 degrees down, before colour and visibility.
+// Distance (m)      3     5    10    15    20    25    30    40    50
+// Original term  1.15  1.01  0.82  0.65  0.50  0.37  0.26  0.12  0.05
+// Shoulder 5     0.27  0.27  0.31  0.44  0.50  0.37  0.26  0.12  0.05
+// Pale paving can clip under the original beam. Compress only the bright part near the lamp,
+// before mcla_gpu_headlight_strength and shadow visibility. Exposure and albedo still affect clipping.
 inline constexpr float kPeak = 2.0f;              // the term on the beam's axis, close to the lamp (before the fall-off)
 inline constexpr float kFalloffDistance = 26.0f;  // m: the distance at which the 1/(1 + (d/D)^2) fall-off is a half
 inline constexpr float kSurfaceWrap = 0.45f;      // surface term = saturate(wrap + (1 - wrap) N.L): a road seen at a grazing angle keeps this share
@@ -124,7 +120,7 @@ struct Surface {
 
 // The scalar part of one light's term at a point (without the colour), and 0 for a point outside the cone or the reach. `visibility` is the
 // shadow lookup's answer (1 without a shadow). The order of the factors is the shader's.
-inline float LampScale(const Lamp& lamp, const Surface& surface, float visibility = 1.0f) {
+inline float LampScale(const Lamp& lamp, const Surface& surface, float visibility = 1.0f, float shoulder = 0.0f) {
   const float to_light[3] = {lamp.position[0] - surface.position[0], lamp.position[1] - surface.position[1],
                              lamp.position[2] - surface.position[2]};
   const float dist2 = Dot3(to_light, to_light);
@@ -146,7 +142,8 @@ inline float LampScale(const Lamp& lamp, const Surface& surface, float visibilit
   const float surface_term = Saturate(kSurfaceWrap + (1.0f - kSurfaceWrap) * Dot3(surface.normal, l));
   const float cutoff = 1.0f - SmoothStep(kCutLow, kCutHigh, -l[1]);
   const float near_fade = Saturate((dist - kNearStart) * (1.0f / kNearSpan));
-  return kPeak * cone * falloff * window * surface_term * cutoff * near_fade * visibility;
+  const float scale = kPeak * cone * falloff * window * surface_term * cutoff * near_fade;
+  return larecomp::gpu::light_laws::HeadlightShoulder(scale, dist, shoulder) * visibility;
 }
 
 // The sum over the first `count` lamps (the shader's loop), for a point; `visibility` per lamp may be null (all 1).
@@ -326,7 +323,7 @@ inline constexpr uint32_t kNoSlot = 0xFFFFFFFFu;
 // c38 to c105 of the block; the SPIR-V side reads them at 608 + the offset). One block a draw: the 4 lights, the box they reach, the camera and the
 // shadow views (up to two for a light, one for each of a car's lamps, up to eight in all). 1072 bytes (it was 672, four views and one a light, until 2026-11-20).
 struct HeadlightConstants {
-  float header[4];             // x = the number of lights (0 to 4)
+  float header[4];             // x = the number of lights (0 to 4), w = headlight shoulder
   float camera[4];             // xyz = the camera's world position
   float bounds_lo[4];          // the box every light reaches: xyz (w 0); a box with lo above hi holds no point
   float bounds_hi[4];
