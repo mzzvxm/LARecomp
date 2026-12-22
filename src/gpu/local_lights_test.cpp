@@ -2213,7 +2213,7 @@ void SourceChecks(const std::string& src) {
             Has(ps, "LpMakeMaterial(GbRt3Smoothness(rt3.xy), surface_class, GbRt3MetalFlag(rt3.xyz), (g_push.info.w & uint(LP_PUSH_NO_PBR)) == 0u, vehicle)"),
         "the local light pass supplies the receiver's RT3 vehicle flag to the material");
   Check(Has(cpp, "if (!larecomp::settings::mcla_gpu_headlight_vehicle_response.Get()) {\n    in.flags |= ll::kFlagFullHeadlightResponse;") &&
-            Has(ps, "if ((flags & LP_FLAG_FULL_HEADLIGHT_RESPONSE) != 0u) {"),
+            Has(ps, "if ((flags & LP_FLAG_FULL_HEADLIGHT_RESPONSE) != 0u) {\n      mat.headlight_response = 1.0f;\n    }"),
         "the debug bypass restores full headlight strength through the pass header");
   // the shader's bindings are the layout's: the buffer at (t0, space4) = set 4, the push at (b0, space5), the textures at spaces 0-3 (host_pass_common.hlsli)
   Check(Has(ps, "ByteAddressBuffer g_lights : register(t0, space4);") && Has(ps, "ConstantBuffer<LocalLightPush> g_push : register(b0, space5);") && Has(ps, "[[vk::push_constant]] ConstantBuffer<LocalLightPush> g_push;"),
