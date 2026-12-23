@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "car_frame_rules.h"
 #include "temporal_camera.h"
 #include "temporal_math.h"
 
@@ -32,7 +33,7 @@ constexpr Mode ModeOfTest(int value) {
 inline bool CutFromHistory(const temporal::Mat4& view_inverse, const temporal::Camera& history) {
   const auto& m = view_inverse.m;
   const double length = m[2][0] * m[2][0] + m[2][1] * m[2][1] + m[2][2] * m[2][2];
-  if (!temporal::Finite(view_inverse) || !(length > 0.9 && length < 1.1) || std::fabs(m[3][3] - 1.0) > 1e-3) {
+  if (!car_frame_rules::LooksLikeViewInverse(view_inverse) || !(length > 0.9 && length < 1.1)) {
     return false;
   }
   temporal::Camera now = history;  // the lens is not in these constants: unchanged
