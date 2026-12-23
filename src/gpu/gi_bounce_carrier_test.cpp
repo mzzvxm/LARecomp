@@ -221,6 +221,8 @@ void CheckSources(const std::string& gpu) {
   Check(has("renderer.cpp", "local_lights_.Prewarm(Pipelines::StartSampleCounts(device_)") && has("local_lights.cpp", "precache().Acquire(PipelineKeyOf(format, samples)"),
         "the light pass's pipelines are made while loading, and a lamp waits for one rather than being left out");
   Check(has("vpl.cpp", "build_.Start([this, format] {"), "the light bounce pipelines are made on the worker");
+  Check(has("vpl.cpp", "if (build_pieces_[0] == 0) later_ = pieces;") && has("vpl.cpp", "if (later_ != 0) StartLater();"),
+        "the one-sample pieces an upscaler needs are made after the start's, where the start did not make them");
   Check(has("gi_apply.cpp", "build_.Start([this, ps, kind, format, samples] {"), "the apply's pipelines are made on the worker");
   Check(has("gi_apply.cpp", "if (!composited && pending_.pipeline) DrawAdd(list, pending_);"), "the apply draws its own light while the composite is not there");
 }
