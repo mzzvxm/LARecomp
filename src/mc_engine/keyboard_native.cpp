@@ -1252,7 +1252,8 @@ uint32_t g_photo_pan_icon = 0;
 std::atomic<int16_t> g_photo_pan_x{0}, g_photo_pan_y{0};
 std::atomic<int> g_photo_key_zoom{0};
 std::atomic<bool> g_map_nav_held{false};
-std::atomic<uint64_t> g_road_look{0};  // see SetRoadMouseLookStickY: high 16 bits Y, low 48 bits steady-clock ms
+std::atomic<bool> g_look_back_held{false};
+
 
 struct GlyphTexture {
     uint32_t base = 0;                 // guest address of the pixel data
@@ -2292,6 +2293,21 @@ void PublishZoomKeys(const larecomp::kbm::KeySnapshot& keys, bool enabled) {
     MenuCam_NoteZoomKeys(held);
 }
 
+// The Look Back keys: while one is held the camera shows the game's own look back, without the angle the mouse left.
+void PublishLookBackKey(const larecomp::kbm::KeySnapshot& keys, bool enabled) {
+    static uint32_t gen = 0;
+    static std::vector<uint8_t> list;
+    if (gen != BindingsGen()) {
+        gen = BindingsGen();
+        list.clear();
+        for (const KeyRef& key : ParseKeyList(std::string(larecomp::settings::kb_drive_lookback.Get()))) list.push_back(key.vk);
+    }
+    bool held = false;
+    if (enabled)
+        for (uint8_t vk : list) held = held || keys.Test(vk);
+    g_look_back_held.store(held, std::memory_order_relaxed);
+}
+
 }  // namespace
 
 void Hook_KeyboardFeed() {
@@ -2326,6 +2342,7 @@ void Hook_KeyboardFeed() {
 
     const bool keyboard = larecomp::settings::keyboard_native.Get();
     PublishZoomKeys(keys, keyboard && !overlay);
+    PublishLookBackKey(keys, keyboard && !overlay);
     if (keyboard) FeedKeys(b, keys);
     PublishPhotoKeys(keys, keyboard && !overlay && PhotoSnapShotInFront(b));
     PublishMapNavKeys(keys, keyboard && !overlay);
@@ -2391,6 +2408,7 @@ void RequestCameraRig(int rig) {
 bool MenuScreenUp() { return g_screen_menu.load(std::memory_order_relaxed); }
 bool PhoneScreenUp() { return g_screen_phone.load(std::memory_order_relaxed); }
 bool MapNavigationKeyHeld() { return g_map_nav_held.load(std::memory_order_relaxed); }
+bool LookBackKeyHeld() { return g_look_back_held.load(std::memory_order_relaxed); }
 bool MouseDragButtonHeld() { return g_keys.Held(0x01) || g_keys.Held(0x02); }  // LMB, RMB (kbm_input.h kMouseKeys)
 
 static larecomp::keyboard_steering::SteeringSnapshot SteeringRateSnapshot(
@@ -2537,17 +2555,6 @@ KeySteerScope::~KeySteerScope() {
     }
 }
 
-void SetRoadMouseLookStickY(int16_t y) {
-    if (!y) {
-        g_road_look.store(0, std::memory_order_relaxed);
-        return;
-    }
-    const int64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                           std::chrono::steady_clock::now().time_since_epoch()).count();
-    const uint64_t stamp = uint64_t(ms) & ((uint64_t(1) << 48) - 1);
-    g_road_look.store((uint64_t(uint16_t(y)) << 48) | stamp, std::memory_order_relaxed);
-}
-
 void ApplyRoadMouseLookStick(uint8_t* base, uint32_t user, uint32_t state, uint64_t& result) {
     if (!base || !state) return;
     const uint32_t u = user & 0xFF;
@@ -2558,16 +2565,6 @@ void ApplyRoadMouseLookStick(uint8_t* base, uint32_t user, uint32_t state, uint6
     }
     // This runs after everything else that writes the pad state, so these are the triggers the game reads.
     MenuCam_NoteZoomTrigger(base[state + 6] > 30 || base[state + 7] > 30);  // X_INPUT_STATE LT at +6, RT at +7
-    const uint64_t v = g_road_look.load(std::memory_order_relaxed);
-    if (!v) return;
-    const int16_t raw = int16_t(uint16_t(v >> 48));
-    const int64_t stamp = int64_t(v & ((uint64_t(1) << 48) - 1));
-    const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
-                            std::chrono::steady_clock::now().time_since_epoch()).count() &
-                        int64_t((uint64_t(1) << 48) - 1);
-    const int16_t y = larecomp::mouselook::LiveRoadLookStickY(raw, stamp, now);
-    if (!y) return;
-    MergeStateAxis(base + state + 14, y);  // X_INPUT_STATE RY at +14
 }
 
 }  // namespace larecomp::keyboard
@@ -2651,7 +2648,7 @@ uint32_t PhotoZoomIcon() { return 0; }
 uint32_t PhotoPanIcon() { return 0; }
 bool PhoneScreenUp() { return false; }
 bool MapNavigationKeyHeld() { return false; }
-void SetRoadMouseLookStickY(int16_t) {}
+bool LookBackKeyHeld() { return false; }
 void ApplyRoadMouseLookStick(uint8_t*, uint32_t, uint32_t, uint64_t&) {}
 bool MouseDragButtonHeld() { return false; }
 

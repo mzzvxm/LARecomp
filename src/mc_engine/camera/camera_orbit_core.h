@@ -156,6 +156,16 @@ inline void TurnInPlace(const V3& pos, V3& look, float yaw, float pitch, const P
   look = Add(pos, v);
 }
 
+// How far the mouse may raise and lower an orbiting camera from where the game has it, inside the elevation limits, so that the
+// accumulated angle never runs past what is shown.
+inline void PitchRoom(const In& in, const Params& p, float limit, float& raise, float& lower) {
+  raise = lower = limit;
+  if (Classify(in, p) != Mode::Orbit) return;
+  const float e0 = Elevation(Sub(in.pos, in.pivot));
+  raise = std::clamp(p.max_elev - e0, 0.0f, limit);
+  lower = std::clamp(e0 - p.min_elev, 0.0f, limit);
+}
+
 inline Out Apply(const In& in, float yaw, float pitch, const Params& p) {
   Out o;
   o.pos = in.pos;
