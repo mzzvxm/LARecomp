@@ -988,8 +988,8 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
 
   c.shape_params[0] = settings_.coverage;
   c.shape_params[1] = settings_.density;
-  c.shape_params[2] = settings_.base_height;
-  c.shape_params[3] = settings_.thickness;
+  c.shape_params[2] = 0.0f;
+  c.shape_params[3] = 0.0f;
 
   c.detail_params[0] = settings_.detail;
   c.detail_params[1] = settings_.wind_speed;
@@ -1050,6 +1050,10 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   c.pbr_sky2[2] = float(settings_.pbr_sky_debug);
   c.pbr_sky2[3] = std::bit_cast<float>(
       (pbr_on && sky_lut_.slot != kInvalidBindlessSlot) ? sky_lut_.slot : kInvalidBindlessSlot);
+  c.pbr_sky3[0] = settings_.pbr_sky_exposure;
+  c.pbr_sky3[1] = settings_.pbr_sky_blue_depth;
+  c.pbr_sky3[2] = 0.0f;
+  c.pbr_sky3[3] = 0.0f;
 
   void* mapped = cb_[frame_slot]->map();
   if (!mapped) return false;

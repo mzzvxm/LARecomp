@@ -279,6 +279,24 @@ std::string CategoryOf(const rex::SettingBase& setting, std::string_view flat) {
   if (const std::string_view known = Category(flat); !known.empty()) {
     return std::string(known);
   }
+  if (flat.starts_with("mcla_gpu_pbr_sky")) {
+    return "MCLA/GPU/Clouds/PBR Sky";
+  }
+  if (flat.starts_with("mcla_gpu_clouds_w_nice_")) {
+    return "MCLA/GPU/Clouds/Weather 0 - Nice";
+  }
+  if (flat.starts_with("mcla_gpu_clouds_w_cloudy_")) {
+    return "MCLA/GPU/Clouds/Weather 1 - Cloudy";
+  }
+  if (flat.starts_with("mcla_gpu_clouds_w_stormy_")) {
+    return "MCLA/GPU/Clouds/Weather 2 - Stormy";
+  }
+  if (flat.starts_with("mcla_gpu_clouds_w_foggy_")) {
+    return "MCLA/GPU/Clouds/Weather 3 - Foggy";
+  }
+  if (flat == "mcla_gpu_clouds" || flat.starts_with("mcla_gpu_clouds_")) {
+    return "MCLA/GPU/Clouds";
+  }
   const std::string& scope = setting.GetOwner().GetScope();
   if (scope == "larecomp") {
     return {};
@@ -646,8 +664,12 @@ std::vector<FlagEntry>& GetRegistry() {
     for (rex::SettingBase* s : now) built.emplace_back(Build(*s), s);
     for (rex::ConsoleCommand* c : commands) built.emplace_back(BuildCommand(*c), nullptr);
     // Grouped by category, then by name: the order the 0.10 registry walk gave the panel.
+    // Preserve declaration order inside MCLA/GPU/Clouds* so global, PBR sky, and per-weather
+    // layer/lighting/motion controls appear in logical sequence instead of alphabetical scramble.
     std::stable_sort(built.begin(), built.end(), [](const auto& a, const auto& b) {
-      return a.first.category != b.first.category ? a.first.category < b.first.category : a.first.name < b.first.name;
+      if (a.first.category != b.first.category) return a.first.category < b.first.category;
+      if (a.first.category.starts_with("MCLA/GPU/Clouds")) return false;
+      return a.first.name < b.first.name;
     });
     for (auto& [entry, setting] : built) {
       entries.push_back(std::move(entry));
