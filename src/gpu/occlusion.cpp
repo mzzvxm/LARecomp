@@ -6,6 +6,8 @@
 // fork's notes on rexglue-occlusion-queries.patch.
 
 #include "occlusion.h"
+
+#include "clouds_sun_rules.h"
 #include "settings/immortal.h"
 
 #include <algorithm>
@@ -452,8 +454,7 @@ void GuestOcclusion::Finish(uint64_t serial) {
   if (use.lost) {
     return;
   }
-  const double rounded = std::round(use.samples * sun_visibility_);
-  const uint32_t samples = rounded >= double(UINT32_MAX) ? UINT32_MAX : uint32_t(rounded);
+  const uint32_t samples = clouds::DeliveredSamples(use.samples, sun_visibility_);
   occlusion::Publish(use.query, use.use, samples);
   ++delivered_;
   const double latency_ms =

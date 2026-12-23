@@ -6,6 +6,10 @@
 
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
 
 #include "clouds_motion_rules.h"
 
@@ -111,7 +115,7 @@ void Case(const char* name, const Camera& now, const Camera& before, double dist
 }
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
   const Camera base{{864.9, 39.8, -1415.1}, 1.0};
   const double focal = kWidth / 2 / kTanX;  // texels
   Case("still", base, base, 1500, 0.0);
@@ -134,6 +138,16 @@ int main() {
   Check(!clouds::FirstCopyOfFrame(recorded, 1), "the second tile's copy does not");
   Check(!clouds::FirstCopyOfFrame(recorded, 1), "nor a third");
   Check(clouds::FirstCopyOfFrame(recorded, 2), "the next frame records again");
+
+  // The call only the game can run: the text of the renderer's source has to hold it.
+  const std::filesystem::path gpu =
+      argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path(__FILE__).parent_path();
+  std::ifstream in(gpu / "clouds.cpp", std::ios::binary);
+  std::stringstream text;
+  text << in.rdbuf();
+  Check(text.str().find("if (!clouds::FirstCopyOfFrame(recorded_frame_, frame_))") !=
+            std::string::npos,
+        "the clouds are recorded once a frame");
 
   std::printf(failures ? "%d failures\n" : "passed\n", failures);
   return failures ? 1 : 0;
