@@ -711,6 +711,8 @@
 {"mcla_gpu_validate", "MCLA/GPU"},
 {"mcla_gpu_vendor_denoiser", "MCLA/GPU"},
 {"mcla_gpu_verify_constants", "MCLA/GPU"},
+{"mcla_gpu_clouds", "MCLA/GPU/Clouds"},
+{"mcla_gpu_pbr_sky", "MCLA/GPU/Clouds/PBR Sky"},
 {"mcla_gpu_volumetrics", "MCLA/GPU"},
 {"mcla_gpu_vol_census", "MCLA/GPU"},
 {"mcla_gpu_vol_keep_cones", "MCLA/GPU"},
