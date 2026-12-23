@@ -31,7 +31,7 @@ DebugView ParseDebugView(const std::string& raw) {
   return DebugView::kOff;
 }
 
-#define DEFINE_WEATHER_SETTINGS(tag, label, l0cmin, l0cmax, l0alt, l0thk, l0ext, l1cmin, l1cmax, l1alt, l1thk, l1ext, wnd, evo, sat, air) \
+#define DEFINE_WEATHER_SETTINGS(tag, label, l0cmin, l0cmax, l0alt, l0thk, l0ext, l1cmin, l1cmax, l1alt, l1thk, l1ext, sunm, skym, ambm, lumm, wnd, evo, sat, air, hgt) \
   REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_l0_cov_min, l0cmin, label " preset: L0 cumulus coverage min (0.0 to 1.0). Live."); \
   REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_l0_cov_max, l0cmax, label " preset: L0 cumulus coverage max (0.0 to 1.0). Live."); \
   REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_l0_alt, l0alt, label " preset: L0 cumulus base altitude in m (100 to 6000). Live."); \
@@ -43,20 +43,21 @@ DebugView ParseDebugView(const std::string& raw) {
   REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_l1_alt, l1alt, label " preset: L1 altocumulus base altitude in m (100 to 6000). Live."); \
   REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_l1_thickness, l1thk, label " preset: L1 altocumulus thickness in m (100 to 6000). Live."); \
   REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_l1_ext, l1ext, label " preset: L1 altocumulus light extinction (0.1 to 20.0). Live."); \
-  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_sun, 1.0, label " preset: direct sun power multiplier (0.0 to 3.0). Live."); \
-  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_sky, 1.0, label " preset: sky inscatter multiplier (0.0 to 3.0). Live."); \
-  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_amb, 1.0, label " preset: ambient scatter multiplier (0.0 to 3.0). Live."); \
-  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_lum, 1.0, label " preset: luminescence brightness multiplier (0.0 to 3.0). Live."); \
+  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_sun, sunm, label " preset: direct sun power multiplier (0.0 to 3.0). Live."); \
+  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_sky, skym, label " preset: sky inscatter multiplier (0.0 to 3.0). Live."); \
+  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_amb, ambm, label " preset: ambient scatter multiplier (0.0 to 3.0). Live."); \
+  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_lum, lumm, label " preset: luminescence brightness multiplier (0.0 to 3.0). Live."); \
   REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_wind, wnd, label " preset: wind drift speed (0 to 500). Live."); \
   REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_evo, evo, label " preset: cloud billow evolution speed (0.0 to 3.0). Live."); \
   REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_sat, sat, label " preset: ambient color saturation (0.0 to 3.0). Live."); \
   REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_aerial, air, label " preset: aerial perspective strength (0.0 to 5.0). Live."); \
-  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_height, 0.0, label " preset: global base height offset in m (-2000 to 4000). Live.");
+  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_height, hgt, label " preset: global base height offset in m (-2000 to 4000). Live.");
 
 class CloudSettingsOwner final : public rex::SettingOwner {
  public:
   CloudSettingsOwner() : SettingOwner("larecomp") { larecomp::settings::RegisterExtraOwner(*this); }
 
+  // --- Global Volumetric Cloud Settings (MCLA/GPU/Clouds) ---
   REX_SETTING(std::string, mcla_gpu_clouds, "half",
               "Volumetric clouds quality: off, quarter, half, full. Live.");
   REX_SETTING(bool, mcla_gpu_clouds_hide_vanilla, true,
@@ -74,39 +75,38 @@ class CloudSettingsOwner final : public rex::SettingOwner {
               "Manual MCLA weather preset when weather_auto is false: 0=Nice, 1=Cloudy, 2=Stormy, 3=Foggy. Live.");
 
   REX_SETTING(rex::f64, mcla_gpu_clouds_coverage, 1.00,
-              "Volumetric cloud coverage multiplier (0.0 to 2.0). Live.");
+              "Global volumetric cloud coverage multiplier (0.0 to 2.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_clouds_density, 1.00,
-              "Volumetric cloud extinction/density multiplier (0.0 to 3.0). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_clouds_base_height, 1400.0,
-              "Volumetric cloud layer bottom altitude in metres (400 to 6000). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_clouds_thickness, 2200.0,
-              "Volumetric cloud layer vertical thickness in metres (400 to 8000). Live.");
+              "Global volumetric cloud extinction/density multiplier (0.0 to 3.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_clouds_detail, 0.80,
-              "Volumetric cloud high-frequency Worley/curl erosion detail (0.2 to 3.0). Live.");
+              "Global volumetric cloud high-frequency Worley/curl erosion detail (0.0 to 2.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_clouds_wind_speed, 1.00,
-              "Volumetric cloud wind drift speed multiplier (0.0 to 5.0). Live.");
+              "Global volumetric cloud wind drift speed multiplier (0.0 to 5.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_clouds_evolution, 1.00,
-              "Volumetric cloud morph/billow evolution speed multiplier (0.0 to 3.0). Live.");
+              "Global volumetric cloud morph/billow evolution speed multiplier (0.0 to 3.0). Live.");
 
   REX_SETTING(rex::f64, mcla_gpu_clouds_sun_intensity, 1.20,
-              "Volumetric cloud direct sun/moon scattering brightness (0.0 to 3.0). Live.");
+              "Global volumetric cloud direct sun/moon scattering brightness (0.0 to 3.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_clouds_ambient_intensity, 1.20,
-              "Volumetric cloud sky/ambient fill light multiplier (0.0 to 3.0). Live.");
+              "Global volumetric cloud sky/ambient fill light multiplier (0.0 to 3.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_clouds_silver_lining, 1.00,
-              "Volumetric cloud forward-scattering silver lining intensity (0.0 to 3.0). Live.");
+              "Global volumetric cloud forward-scattering silver lining intensity (0.0 to 3.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_clouds_fog_blend, 1.00,
-              "Volumetric cloud horizon aerial perspective blend (0.0 to 2.0). Live.");
+              "Global volumetric cloud aerial perspective / horizon fog multiplier (0.0 to 2.0). Live.");
   REX_SETTING(rex::i32, mcla_gpu_clouds_march_steps, 0,
               "Volumetric cloud raymarch step count (0 = RDR1 adaptive auto, or 16 to 96 manual override). Live.");
-
   REX_SETTING(std::string, mcla_gpu_clouds_debug_view, "off",
               "Diagnostic view for volumetric clouds: off, march, hist, transmittance, pano. Live.");
 
-  // Physically Based Sky (ported from RealityFX RDR1 rdr1_pbrsky.hlsli; off by default to preserve MCLA's native sky)
+  // --- Physically Based Sky Settings (MCLA/GPU/Clouds/PBR Sky) ---
   REX_SETTING(bool, mcla_gpu_pbr_sky, false,
               "Physically Based Sky: tints MCLA's sky gradient with Hillaire 2020 Rayleigh, aerosol (Mie) and ozone scattering calibrated to MCLA's timecycle. Live.");
   REX_SETTING(rex::f64, mcla_gpu_pbr_sky_strength, 0.65,
               "PBR Sky blend strength between stock gradient (0.0) and physical sky (1.0). Live.");
+  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_exposure, 0.72,
+              "PBR Sky HDR brightness / dimming multiplier (0.1 to 2.0; lower values tame MCLA's bright HDR sky). Live.");
+  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_blue_depth, 0.45,
+              "PBR Sky cyan-to-deep-blue hue shift (0.0 = stock cyan-blue, 1.0 = deep cobalt/sapphire blue; leaves warm sunsets intact). Live.");
   REX_SETTING(rex::f64, mcla_gpu_pbr_sky_palette, 0.20,
               "PBR Sky timecycle colour match (1.0 = exact MCLA zenith/horizon tint, 0.0 = pure physical colours at MCLA brightness). Live.");
   REX_SETTING(rex::f64, mcla_gpu_pbr_sky_turbidity, 1.00,
@@ -126,11 +126,12 @@ class CloudSettingsOwner final : public rex::SettingOwner {
   REX_SETTING(rex::i32, mcla_gpu_pbr_sky_debug, 0,
               "PBR Sky debug view: 0=Off, 1=Physical colours, 2=Stock gradient, 3=Raw model. Live.");
 
-  // Per-weather presets matching MCLA's 4 engine weathers (Nice, Cloudy, Stormy, Foggy)
-  DEFINE_WEATHER_SETTINGS(nice,   "Nice",   0.30,  0.25, 650.0,  700.0, 10.0, 0.0,   0.0,  1800.0, 1300.0,  3.0, 85.0, 0.55, 1.00, 3.0)
-  DEFINE_WEATHER_SETTINGS(cloudy, "Cloudy", 0.0,   0.0,  800.0, 1100.0,  6.0, 0.50,  0.30,  400.0, 1700.0,  8.0, 85.0, 0.55, 2.00, 3.0)
-  DEFINE_WEATHER_SETTINGS(stormy, "Stormy", 0.0,   0.0,  500.0, 1100.0,  6.0, 0.89,  0.51,  600.0, 1800.0, 10.0, 85.0, 0.85, 2.00, 3.0)
-  DEFINE_WEATHER_SETTINGS(foggy,  "Foggy",  0.30,  0.42, 700.0, 1000.0, 10.0, 0.0,   0.0,  1650.0, 1300.0,  8.0, 85.0, 0.55, 2.00, 3.0)
+  // --- Per-Weather Presets matching MCLA's 4 engine weathers (Nice, Cloudy, Stormy, Foggy) ---
+  //                      tag     label     l0min l0max l0alt  l0thk   l0ext l1min l1max  l1alt  l1thk  l1ext  sun  sky  amb  lum  wind  evo   sat  air  hgt
+  DEFINE_WEATHER_SETTINGS(nice,   "Nice",   0.30, 0.25, 650.0,  750.0, 10.0, 0.00, 0.00, 1700.0, 1300.0,  3.0, 1.5, 1.0, 0.9, 1.1, 55.0, 0.40, 1.00, 3.0,   0.0)
+  DEFINE_WEATHER_SETTINGS(cloudy, "Cloudy", 0.00, 0.00, 800.0, 1100.0,  6.0, 0.50, 0.30,  400.0, 1500.0,  8.0, 1.3, 1.0, 1.0, 0.4, 55.0, 0.55, 2.00, 5.0, 250.0)
+  DEFINE_WEATHER_SETTINGS(stormy, "Stormy", 0.00, 0.00, 500.0, 1000.0,  6.0, 0.89, 0.52,  500.0, 1700.0, 10.0, 1.5, 1.2, 1.0, 1.0, 55.0, 0.85, 2.00, 3.0,   0.0)
+  DEFINE_WEATHER_SETTINGS(foggy,  "Foggy",  0.30, 0.42, 700.0, 1000.0, 10.0, 0.00, 0.00, 1650.0, 1300.0,  8.0, 1.0, 1.0, 1.0, 1.0, 50.0, 0.55, 2.00, 3.0,   0.0)
 };
 
 #undef DEFINE_WEATHER_SETTINGS
@@ -160,8 +161,6 @@ SettingsSnapshot ReadSettings() {
 
   s.coverage = std::clamp(static_cast<float>(o.mcla_gpu_clouds_coverage.Get()), 0.0f, 2.0f);
   s.density = std::clamp(static_cast<float>(o.mcla_gpu_clouds_density.Get()), 0.0f, 3.0f);
-  s.base_height = std::clamp(static_cast<float>(o.mcla_gpu_clouds_base_height.Get()), 400.0f, 6000.0f);
-  s.thickness = std::clamp(static_cast<float>(o.mcla_gpu_clouds_thickness.Get()), 400.0f, 8000.0f);
   s.detail = std::clamp(static_cast<float>(o.mcla_gpu_clouds_detail.Get()), 0.0f, 2.0f);
   s.wind_speed = std::clamp(static_cast<float>(o.mcla_gpu_clouds_wind_speed.Get()), 0.0f, 5.0f);
   s.evolution = std::clamp(static_cast<float>(o.mcla_gpu_clouds_evolution.Get()), 0.0f, 3.0f);
@@ -177,6 +176,8 @@ SettingsSnapshot ReadSettings() {
 
   s.pbr_sky_enable = o.mcla_gpu_pbr_sky.Get();
   s.pbr_sky_strength = std::clamp(static_cast<float>(o.mcla_gpu_pbr_sky_strength.Get()), 0.0f, 1.0f);
+  s.pbr_sky_exposure = std::clamp(static_cast<float>(o.mcla_gpu_pbr_sky_exposure.Get()), 0.10f, 2.0f);
+  s.pbr_sky_blue_depth = std::clamp(static_cast<float>(o.mcla_gpu_pbr_sky_blue_depth.Get()), 0.0f, 1.0f);
   s.pbr_sky_palette = std::clamp(static_cast<float>(o.mcla_gpu_pbr_sky_palette.Get()), 0.0f, 1.0f);
   s.pbr_sky_turbidity = std::clamp(static_cast<float>(o.mcla_gpu_pbr_sky_turbidity.Get()), 0.0f, 10.0f);
   s.pbr_sky_rayleigh = std::clamp(static_cast<float>(o.mcla_gpu_pbr_sky_rayleigh.Get()), 0.0f, 4.0f);

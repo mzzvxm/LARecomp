@@ -60,14 +60,12 @@ struct SettingsSnapshot {
 
   float coverage = 1.00f;
   float density = 1.00f;
-  float base_height = 1400.0f;
-  float thickness = 2200.0f;
-  float detail = 1.00f;
+  float detail = 0.80f;
   float wind_speed = 1.00f;
   float evolution = 1.00f;
 
-  float sun_intensity = 1.00f;
-  float ambient_intensity = 1.00f;
+  float sun_intensity = 1.20f;
+  float ambient_intensity = 1.20f;
   float silver_lining = 1.00f;
   float fog_blend = 1.00f;
   int32_t march_steps = 0;  // 0 = RDR1 adaptive auto, 16..96 = manual override
@@ -75,9 +73,11 @@ struct SettingsSnapshot {
   DebugView debug_view = DebugView::kOff;
 
   // Physically Based Sky (ported from RealityFX RDR1 rdr1_pbrsky.hlsli)
-  bool pbr_sky_enable = true;
-  float pbr_sky_strength = 0.80f;
-  float pbr_sky_palette = 0.45f;
+  bool pbr_sky_enable = false;
+  float pbr_sky_strength = 0.65f;
+  float pbr_sky_exposure = 0.72f;
+  float pbr_sky_blue_depth = 0.45f;
+  float pbr_sky_palette = 0.20f;
   float pbr_sky_turbidity = 1.00f;
   float pbr_sky_rayleigh = 1.25f;
   float pbr_sky_ozone = 2.00f;

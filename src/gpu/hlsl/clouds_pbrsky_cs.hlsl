@@ -56,6 +56,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
   const float4 pbr0   = LoadC(896u);  // x=enable, y=strength, z=palette, w=turbidity
   const float4 pbr1   = LoadC(912u);  // x=rayleigh, y=ozone, z=multiscatter, w=sun_glow
   const float4 pbr2   = LoadC(928u);  // x=hdr_limit, y=steps, z=debug_view, w=unused
+  const float4 pbr3   = LoadC(944u);  // x=exposure, y=blue_depth, z=unused, w=unused
 
   const float3 skyCol = max(sky_z.xyz, 0.0f);
   const float3 azCol  = max(sky_aw.xyz, 0.0f);
@@ -95,16 +96,35 @@ void main(uint3 tid : SV_DispatchThreadID) {
                                            skyCol, azCol, azEast, azH, azStr,
                                            pbr0.y, pbr0.z, pbr2.x, dbg);
 
-  // Safe multiplicative ratio (pbr / stock) clamped to [0.65..1.30] and luminance-normalized
-  // against MCLA's stock sky so PBR Sky adds natural Rayleigh/Mie/Ozone hue depth without
-  // blowing out MCLA's HDR exposure or tinting the horizon yellow-green.
+  // Multiplicative ratio (pbr / stock) luminance-normalized against MCLA's stock sky so PBR Sky
+  // adds Rayleigh/Mie/Ozone depth without blowing out MCLA's HDR exposure.
   const float stock_lum = max(rfx_sky_lum(stock), 0.025f);
   const float3 safe_stock = max(stock, float3(stock_lum * 0.45f, stock_lum * 0.45f, stock_lum * 0.45f));
   const float3 raw_ratio = pbr / safe_stock;
   const float ratio_lum = max(rfx_sky_lum(raw_ratio), 1e-4f);
-  const float target_lum = clamp(ratio_lum, 0.80f, 1.18f);
-  const float3 ratio = clamp(raw_ratio * (target_lum / ratio_lum), 0.65f, 1.30f);
+  const float target_lum = clamp(ratio_lum, 0.78f, 1.08f);
+  float3 ratio = clamp(raw_ratio * (target_lum / ratio_lum), 0.55f, 1.25f);
 
-  g_out0[tid.xy] = float4(max(pbr, 0.0f), 1.0f);
-  g_out1[tid.xy] = float4(all(isfinite(ratio)) ? ratio : 1.0f.xxx, 1.0f);
+  // Cyan-to-deep-blue shift: attenuates cyan green/red cast in blue-dominant daytime sky while
+  // leaving warm golden-hour / sunset oranges and reds completely untouched.
+  const float pbr_w = (dbg != 0) ? 1.0f : (saturate(pbr0.y) * smoothstep(-0.25f, -0.08f, sun.y));
+  const float3 preview_sky = max(stock * ratio, 0.0f);
+  const float blue_dom = saturate((preview_sky.b - preview_sky.r) / max(preview_sky.b, 0.02f));
+  const float sky_elev = smoothstep(0.02f, 0.45f, saturate(d.y));
+  const float day_w = smoothstep(-0.08f, 0.12f, sun.y);
+  const float blue_shift = saturate(pbr3.y) * blue_dom * lerp(0.35f, 1.0f, sky_elev) * day_w * pbr_w;
+  const float3 deep_mul = float3(1.0f - 0.38f * blue_shift,
+                                 1.0f - 0.26f * blue_shift,
+                                 1.0f + 0.16f * blue_shift);
+  ratio *= deep_mul;
+
+  // Live HDR brightness / dimming control (blended by PBR strength so strength=0 stays neutral).
+  const float exp_mul = lerp(1.0f, clamp(pbr3.x, 0.10f, 2.0f), pbr_w);
+  ratio = clamp(ratio * exp_mul, 0.08f, 2.20f);
+  const float3 final_ratio = all(isfinite(ratio)) ? ratio : 1.0f.xxx;
+
+  // Store the exact on-screen PBR sky (stock * final_ratio) in sky_lut_ so volumetric clouds'
+  // ambient sky fill and aerial perspective match the dimmed, deep-blue PBR sky 1:1.
+  g_out0[tid.xy] = float4(max(stock * final_ratio, 0.0f), 1.0f);
+  g_out1[tid.xy] = float4(final_ratio, 1.0f);
 }
