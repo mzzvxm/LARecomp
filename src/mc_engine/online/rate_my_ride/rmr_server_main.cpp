@@ -74,6 +74,7 @@
 #include "../leaderboards/lb_protocol.h"
 #include "../leaderboards/lb_store.h"
 #include "../log_address.h"
+#include "../log_writer.h"
 #include "../relay_server/relay_admin_key.h"
 #include "../server_abuse/server_abuse.h"
 #include "../server_status.h"
@@ -289,8 +290,7 @@ void Log(const std::string& msg) {
   localtime_r(&t, &local);
 #endif
   std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &local);
-  std::printf("[%s] %s\n", stamp, msg.c_str());
-  std::fflush(stdout);
+  larecomp::online::WriteLog("[" + std::string(stamp) + "] " + msg + "\n");
 }
 
 std::string UtcTimestamp() {
@@ -742,6 +742,7 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
 }  // namespace
 
 int main(int argc, char** argv) {
+  larecomp::online::LogWriterScope log_writer;
   uint16_t port = rmr::kDefaultPort;
   const char* bind_option = nullptr;
   bool log_full_addresses = false;
