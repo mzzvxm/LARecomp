@@ -883,6 +883,53 @@ void TestPhotoKeyRouting() {
           !PhotoSuppressesNav(false, PhotoNavKey::Pan, v));
 }
 
+void TestMapKeyPan() {
+    using namespace larecomp::mapmouse;
+    using Lists = std::array<std::vector<uint8_t>, 4>;
+    const uint8_t kUp = 0x26, kDown = 0x28, kLeft = 0x25, kRight = 0x27;
+    const Lists defaults = {{{kUp, 'W'}, {kDown, 'S'}, {kLeft, 'A'}, {kRight, 'D'}}};
+    const std::vector<uint8_t> others = {0x0D, 0x20, 0x1B, 'X', 'Y', 'Q', 'E', 'M'};
+    using Pans = std::array<bool, 4>;
+    CHECK(MapPanLetters(defaults, others) == (Pans{true, true, true, true}));
+    // A letter with another job keeps it: another menu key, the map key, another direction.
+    CHECK(MapPanLetters(defaults, {'W'}) == (Pans{false, true, true, true}));
+    CHECK(MapPanLetters(defaults, {'D', 'S'}) == (Pans{true, false, true, false}));
+    CHECK(MapPanLetters({{{'E'}, {'D'}, {'S'}, {'F'}}}, {}) == (Pans{true, false, true, false}));
+    // A letter that is the only key of its direction stays that direction.
+    CHECK(MapPanLetters({{{'W'}, {kDown, 'S'}, {'A'}, {kRight, 'D'}}}, {}) == (Pans{false, true, false, true}));
+    // Menu keys moved off the letters leave all four free.
+    CHECK(MapPanLetters({{{kUp, 'I'}, {kDown, 'K'}, {kLeft, 'J'}, {kRight, 'L'}}}, {}) == (Pans{true, true, true, true}));
+
+    MapPanStick s = MapPanStickFor(true, false, false, false);
+    CHECK(s.x == 0 && s.y == 32767);
+    s = MapPanStickFor(false, true, false, false);
+    CHECK(s.x == 0 && s.y == -32767);
+    s = MapPanStickFor(false, false, true, false);
+    CHECK(s.x == -32767 && s.y == 0);
+    s = MapPanStickFor(true, false, false, true);
+    CHECK(s.x == 23170 && s.y == 23170);
+    s = MapPanStickFor(true, true, true, true);
+    CHECK(s.x == 0 && s.y == 0);
+
+    // Gas held on the way into the map does not pan until released; a key pressed on the map pans while held.
+    MapPanArm arm;
+    const Pans w{true, false, false, false}, wd{true, false, false, true}, none{};
+    CHECK(arm.Step(false, w) == none);
+    CHECK(arm.Step(true, w) == none);
+    CHECK(arm.Step(true, wd) == (Pans{false, false, false, true}));
+    CHECK(arm.Step(true, none) == none);
+    CHECK(arm.Step(true, w) == w);
+    CHECK(arm.Step(true, w) == w);
+    CHECK(arm.Step(false, w) == none);
+
+    // The keys' stick stays ignored for a few ticks after release, then a pad's stick counts again.
+    MapKeyPanTail tail;
+    CHECK(!tail.Step(false));
+    CHECK(tail.Step(true));
+    for (int i = 1; i < MapKeyPanTail::kTicks; ++i) CHECK(tail.Step(false));
+    CHECK(!tail.Step(false));
+}
+
 void TestMapMouseOwnership() {
     using namespace larecomp::mapmouse;
     CHECK(!MapNavTakesSelection(false, 0, 0, 0));
@@ -941,6 +988,7 @@ int main() {
     TestSlotBackdrops();
     TestPhotoKeyRouting();
     TestMapMouseOwnership();
+    TestMapKeyPan();
     TestPhotoMousePrompt();
     std::printf("prompt_glyphs_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
