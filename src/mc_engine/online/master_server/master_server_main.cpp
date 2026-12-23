@@ -64,6 +64,7 @@
 
 #include "../bind_address.h"
 #include "../log_address.h"
+#include "../log_writer.h"
 #include "../rate_my_ride/rmr_net.h"
 #include "../socket_safety.h"
 #include "../protocol/browser_protocol.h"
@@ -141,8 +142,7 @@ void Log(const std::string& msg) {
   const bool have_time = localtime_r(&t, &local) != nullptr;
 #endif
   if (have_time) std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &local);
-  std::printf("[%s] %s\n", stamp, msg.c_str());
-  std::fflush(stdout);
+  larecomp::online::WriteLog("[" + std::string(stamp) + "] " + msg + "\n");
 }
 
 int64_t NowMs() {
@@ -601,6 +601,7 @@ std::string ExeDir(const char* argv0) {
 
 int main(int argc, char** argv) {
   std::setvbuf(stdout, nullptr, _IONBF, 0);  // registry lines show up as they happen
+  larecomp::online::LogWriterScope log_writer;
   uint16_t port = br::kMasterPort;
   const char* bind_option = nullptr;
   const char* accept_announce_option = nullptr;
