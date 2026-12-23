@@ -1407,7 +1407,7 @@ static void BoomMouseLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister&
     // The car's speed, from where its frame is in the world.
     static larecomp::mouselook::CarMotion motion;
     const Vec3 world = ReadVec3(cs + kBoomFrame + kRowPos);
-    if (motion.Sample(double(now_ns) * 1.0e-9, world.x, world.y, world.z)) g_yaw = g_pitch = 0.0f;
+    if (motion.Sample(double(now_ns) * 1.0e-9, cs, world.x, world.y, world.z)) g_yaw = g_pitch = 0.0f;
     g_car_parked.store(motion.parked, std::memory_order_relaxed);
 
     larecomp::camorbit::Params params;
