@@ -55,6 +55,20 @@ inline float GlareVisibility(float transmittance, float strength) {
   return std::clamp(1.0f + (transmittance - 1.0f) * std::clamp(strength, 0.0f, 1.0f), 0.0f, 1.0f);
 }
 
+// Whether the clouds were recorded in this frame or the two before it (frames count from 1,
+// 0: never). The garage, the menus and clouds switched off record none, and what was read
+// toward the sun before that says nothing about them.
+inline bool RecordedRecently(uint64_t frame, uint64_t recorded_frame) {
+  return recorded_frame != 0 && frame - recorded_frame <= 2;
+}
+
+// The share of the sun query's samples to deliver now.
+inline float SunQueryVisibility(bool clouds_on, bool panorama_ready, uint64_t frame,
+                                uint64_t recorded_frame, float transmittance, float strength) {
+  if (!clouds_on || !panorama_ready || !RecordedRecently(frame, recorded_frame)) return 1.0f;
+  return GlareVisibility(transmittance, strength);
+}
+
 // The count the game is given for an occlusion query that saw `samples`.
 inline uint32_t DeliveredSamples(double samples, float visibility) {
   const double rounded = std::round(samples * double(visibility));

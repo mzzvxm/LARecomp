@@ -730,8 +730,14 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   // the first. A second run would overwrite the constants of the first before the GPU reads them
   // (its "previous camera" is this frame's, so the history would not be reprojected at all), and
   // would put the clouds over the picture twice.
+  const bool after_gap = !clouds::RecordedRecently(frame_, recorded_frame_);
   if (!clouds::FirstCopyOfFrame(recorded_frame_, frame_)) {
     return false;
+  }
+  if (after_gap) {
+    // What was last read toward the sun, or is still to be read, is from before the gap.
+    sun_transmittance_ = 1.0f;
+    sun_readback_frame_.fill(0);
   }
   resolve_seen_this_frame_ = true;
 
@@ -1363,8 +1369,9 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
 void VolumetricClouds::OnPresent() {}
 
 float VolumetricClouds::SunGlareVisibility() const {
-  if (!active_this_frame_ || settings_.quality == clouds::Quality::kOff || !pano_ready_) return 1.0f;
-  return clouds::GlareVisibility(sun_transmittance_, settings_.sun_occlusion);
+  const bool clouds_on = active_this_frame_ && settings_.quality != clouds::Quality::kOff;
+  return clouds::SunQueryVisibility(clouds_on, pano_ready_, frame_, recorded_frame_,
+                                    sun_transmittance_, settings_.sun_occlusion);
 }
 
 bool VolumetricClouds::BeforeResolve(const ResolveRecord& record, plume::RenderCommandList* list) {
