@@ -657,6 +657,10 @@ target_include_directories(larecomp_hud_track_test PRIVATE src src/mc_engine/cin
 add_executable(larecomp_friends_test EXCLUDE_FROM_ALL
     src/mc_engine/online/friends/friends_test.cpp thirdparty/monocypher/monocypher.c)
 target_compile_features(larecomp_friends_test PRIVATE cxx_std_20)
+# Whose card a number from the game opens, and the warning under a name nobody checked (friends/card_choice.h).
+add_executable(larecomp_card_choice_test EXCLUDE_FROM_ALL src/mc_engine/online/friends/card_choice_test.cpp
+    thirdparty/monocypher/monocypher.c)
+target_compile_features(larecomp_card_choice_test PRIVATE cxx_std_20)
 # The online window's key closing it (ui/close_key_latch.h).
 add_executable(larecomp_close_key_latch_test EXCLUDE_FROM_ALL src/mc_engine/ui/close_key_latch_test.cpp)
 target_compile_features(larecomp_close_key_latch_test PRIVATE cxx_std_20)
