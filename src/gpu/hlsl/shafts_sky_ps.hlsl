@@ -70,11 +70,11 @@ float4 main(float4 position : SV_Position) : SV_Target {
     const float2 suv = g_push.sun.zw;
     const float du = 0.0055f;
     const float dv = 0.012f;
-    const float t0 = pano.SampleLevel(g_samplers[kSamplerLinearClamp], suv, 0.0f).a;
-    const float t1 = pano.SampleLevel(g_samplers[kSamplerLinearClamp], float2(frac(suv.x + du), suv.y), 0.0f).a;
-    const float t2 = pano.SampleLevel(g_samplers[kSamplerLinearClamp], float2(frac(suv.x - du), suv.y), 0.0f).a;
-    const float t3 = pano.SampleLevel(g_samplers[kSamplerLinearClamp], float2(suv.x, saturate(suv.y + dv)), 0.0f).a;
-    const float t4 = pano.SampleLevel(g_samplers[kSamplerLinearClamp], float2(suv.x, saturate(suv.y - dv)), 0.0f).a;
+    const float t0 = pano.SampleLevel(g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], suv, 0.0f).a;
+    const float t1 = pano.SampleLevel(g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], float2(frac(suv.x + du), suv.y), 0.0f).a;
+    const float t2 = pano.SampleLevel(g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], float2(frac(suv.x - du), suv.y), 0.0f).a;
+    const float t3 = pano.SampleLevel(g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], float2(suv.x, saturate(suv.y + dv)), 0.0f).a;
+    const float t4 = pano.SampleLevel(g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], float2(suv.x, saturate(suv.y - dv)), 0.0f).a;
     const float trans = 0.36f * t0 + 0.16f * (t1 + t2 + t3 + t4);
     cloud_vis = pow(saturate(trans), 1.35f * g_push.tint.z);
   }
