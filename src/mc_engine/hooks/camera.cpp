@@ -25,6 +25,7 @@
 #include "hooks.h"
 #include "hooks_internal.h"
 #include "mc_engine/camera/camera_orbit_core.h"
+#include "mc_engine/camera/camera_shake_core.h"
 #include "mc_engine/camera/final_camera.h"
 #include "mc_engine/camera/menu_camera.h"
 #include "mc_engine/input/menu_mouse.h"
@@ -323,12 +324,50 @@ void MCLACameraBoomFilters(PPCRegister& f13, PPCRegister& f9, PPCRegister& f1) {
     ScaleBoomFilter(f9, dt);
 }
 
+// The camera shake's generator: sub_82314E58, three calls per live shake from sub_82315000. It advances its wave phases (r4) by the time step
+// (f3) and writes waves plus a fresh random jolt, times the amplitude, to r3. The jolts came once per update, so more often the higher the
+// frame rate; above 30 updates a second the output is now taken at the console's 30 steps a second and held (camera_shake_core.h). The
+// phases still advance every update.
+REX_EXTERN(__imp__rex_sub_82314E58);
+extern "C" REX_FUNC(rex_sub_82314E58) {
+    if (!larecomp::settings::scale_camera_shake.Get()) {
+        __imp__rex_sub_82314E58(ctx, base);
+        return;
+    }
+    const uint32_t out = ctx.r3.u32, phases = ctx.r4.u32;
+    const double dt = ctx.f3.f64;
+    __imp__rex_sub_82314E58(ctx, base);
+    struct Generator {
+        uint32_t phases = 0;
+        larecomp::camshake::ShakeClock clock;
+        std::chrono::steady_clock::time_point last{};
+        uint8_t value[16] = {};
+    };
+    static Generator generators[32];  // five shakes of three for the player's camera, with room; the camera tick's thread
+    const auto now = std::chrono::steady_clock::now();
+    Generator* g = &generators[0];
+    for (Generator& candidate : generators) {
+        if (candidate.phases == phases) {
+            g = &candidate;
+            break;
+        }
+        if (candidate.last < g->last) g = &candidate;
+    }
+    // A shake that starts again after not running takes its own value at once.
+    if (g->phases != phases || now - g->last > std::chrono::milliseconds(100)) g->clock = {};
+    g->phases = phases;
+    g->last = now;
+    if (larecomp::camshake::ShakeTakesNewValue(g->clock, dt))
+        std::memcpy(g->value, base + out, sizeof(g->value));
+    else
+        std::memcpy(base + out, g->value, sizeof(g->value));
+}
+
 // BadassBaboon's Recomp Adjustments: Continuous-time camera shake scaling
 // In sub_82315000 at 0x82315188:
 // The engine evaluates harmonic wave oscillations and discrete white noise from an LCG PRNG.
-// Scaling rotational shake displacements (f29 pitch, f30 roll, f31 yaw) eliminates excessive
-// high-frequency chatter at high framerates (60, 120, 240 FPS) while maintaining 100% natural
-// camera orientation and responsive feel.
+// This scales the rotational shake (f29 pitch, f30 roll, f31 yaw) by camera_shake_scale at every frame rate; how often the shake changes is
+// the generator's hook above.
 void MCLACameraShakeFilter(PPCRegister& f31, PPCRegister& f30, PPCRegister& f29, PPCRegister& f0, const PPCRegister& r1) {
     if (!larecomp::settings::scale_camera_shake.Get()) return;
 
