@@ -54,9 +54,10 @@
 #include "../identity/identity_rename.h"
 #include "../identity/test/identity_test_support.h"
 #include "../../../game_marker_core.h"
+#include "../server_alias.h"
+
 #if defined(__APPLE__)
 #include "../../../game_marker_macos.h"
-#include "../server_alias.h"
 #endif
 
 #ifdef _WIN32

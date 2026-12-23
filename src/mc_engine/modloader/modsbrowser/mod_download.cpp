@@ -29,8 +29,6 @@
 #endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
-#include "../../online/server_alias_lookup.h"
-
 using SocketHandle = SOCKET;
 constexpr SocketHandle kNoSocket = INVALID_SOCKET;
 static void CloseSocket(SocketHandle s) { closesocket(s); }
@@ -43,6 +41,8 @@ using SocketHandle = int;
 constexpr SocketHandle kNoSocket = -1;
 static void CloseSocket(SocketHandle s) { close(s); }
 #endif
+
+#include "../../online/server_alias_lookup.h"
 
 #include "mod_download_publish_rules.h"
 

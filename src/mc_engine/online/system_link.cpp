@@ -1,3 +1,5 @@
+#include "server_alias.h"
+
 #ifndef REXGLUE_HAS_XEO3_TARGET
 //
 // System Link (LAN) online session hooks.
@@ -14,7 +16,6 @@
 
 #include "online_common.h"
 #include "system_link.h"
-#include "server_alias.h"
 #include "session_address.h"
 #include "room_leader.h"
 
