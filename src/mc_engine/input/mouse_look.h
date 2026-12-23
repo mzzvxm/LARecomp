@@ -53,4 +53,9 @@ bool Engaged();
 // StepDrag). The deflection worked out by the last Tick, as the pad's axes (positive = right / up); false while no drag is on. Any thread.
 bool MenuDragAxes(int16_t& rx, int16_t& ry);
 
+// For a camera whose angles are written directly (photo mode, the garage's car view): the counts of the drag to turn by in this frame
+// (mouse_look_core.h StepDragTurn). Call it every frame the camera is in front, with the frame's time: while it is called the drag is that
+// camera's and MenuDragAxes gives no stick. What was dragged before the first call is dropped. One thread at a time (the camera tick).
+void TakeDragTurn(float dt, float& dx, float& dy);
+
 }  // namespace larecomp::mouselook
