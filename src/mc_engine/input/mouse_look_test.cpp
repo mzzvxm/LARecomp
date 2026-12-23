@@ -3,6 +3,7 @@
 //   cmake --build <dir> --target larecomp_mouse_look_test, then run it (exit 0 = passed).
 // Or by hand: clang++ -std=c++20 -I src/mc_engine src/mc_engine/input/mouse_look_test.cpp -o mouse_look_test
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -166,7 +167,7 @@ void TestLookAngles() {
 
     // An asymmetric pad pair catches a swapped clamp: positive yaw stops at the left limit, negative at the right.
     LookParams pad = p;
-    ApplyPadLookLimits(pad, ResolvePadLookLimits(true, 1.30f, 0.90f, 0.15f, 0.08f));
+    ApplyLookLimits(pad, ResolvePadLookLimits(true, 1.30f, 0.90f, 0.15f, 0.08f));
     LookState big;
     StepLook(big, true, 1000000.0f, 1000000.0f, 1.0f / 60.0f, pad);
     CHECK(Near(big.yaw, 1.30, 1e-6) && Near(big.pitch, 0.08, 1e-6));
@@ -214,7 +215,6 @@ void TestPadTuneAndLift() {
     CHECK(Near(t.limits.yaw_limit_left, 1.30, 1e-6) && Near(t.limits.yaw_limit_right, 1.05, 1e-6));
     CHECK(Near(t.limits.pitch_limit_up, 0.20, 1e-6) && Near(t.limits.pitch_limit_down, 0.16, 1e-6));
     CHECK(Near(t.lerp, 0.35, 1e-6));
-    CHECK(Near(PadLookYaw(9.0f, t.limits), 1.30, 1e-6) && Near(PadLookYaw(-9.0f, t.limits), -1.05, 1e-6));
     // A newer tune with a corrupt lerp still supplies its limits, with the default lerp.
     tunes[1].lerp = 1.5f;
     const PadLookTune fallback = ResolveNewestPadTune(tunes, 2);
@@ -223,208 +223,201 @@ void TestPadTuneAndLift() {
     CHECK(Near(empty.limits.pitch_limit_up, 0.10, 1e-6) && Near(empty.lerp, 0.2, 1e-6));
 }
 
-// The view comes back behind the car after a short idle, as the game's own lookaround does (LookaroundDelayTime, then LookaroundDecayRate).
-void TestRecentre() {
-    LookParams p;  // 0.35 s, rate 4 per second
-    for (float dt : {1.0f / 30.0f, 1.0f / 60.0f, 1.0f / 144.0f, 1.0f / 240.0f}) {
-        LookState s;
-        StepLook(s, true, 200.0f, 20.0f, dt, p);  // look: yaw 0.7, pitch 0.07
-        const float yaw0 = s.yaw, pitch0 = s.pitch;
-        CHECK(Near(yaw0, 0.7, 1e-5) && Near(pitch0, 0.07, 1e-5));
-        // Still for under the delay: the view stays.
-        float t = 0.0f;
-        while (t < 0.30f) {
-            StepLook(s, true, 0.0f, 0.0f, dt, p);
-            t += dt;
-        }
-        CHECK(s.yaw == yaw0 && s.pitch == pitch0);
-        // Past the delay it eases back by the same fraction per second at any frame rate: after 1 s more only exp(-4) = 1.8 % is left.
-        while (t < 0.35f + 1.0f) {
-            StepLook(s, true, 0.0f, 0.0f, dt, p);
-            t += dt;
-        }
-        CHECK(s.yaw < yaw0 * 0.03f && s.yaw > yaw0 * 0.012f);
-        CHECK(s.pitch < pitch0 * 0.03f && s.pitch > pitch0 * 0.012f);
-        // ... and it ends exactly at zero, not at a tiny number (the exponential never arrives on its own).
-        while (t < 6.0f) {
-            StepLook(s, true, 0.0f, 0.0f, dt, p);
-            t += dt;
-        }
-        CHECK(s.yaw == 0.0f && s.pitch == 0.0f);
-    }
-
-    // Moving again before the delay is up keeps the view where the hand put it.
-    LookState s;
-    StepLook(s, true, 100.0f, 0.0f, 1.0f / 60.0f, p);
-    for (int i = 0; i < 12; ++i) StepLook(s, true, 0.0f, 0.0f, 1.0f / 60.0f, p);  // 0.2 s still
-    StepLook(s, true, 10.0f, 0.0f, 1.0f / 60.0f, p);
-    CHECK(Near(s.yaw, 0.385, 1e-5));
-    for (int i = 0; i < 12; ++i) StepLook(s, true, 0.0f, 0.0f, 1.0f / 60.0f, p);
-    CHECK(Near(s.yaw, 0.385, 1e-5));  // the clock started over
-
-    // A delay of 0 starts the return at once (the row's OFF).
-    LookParams now = p;
-    now.return_delay = 0.0f;
-    LookState z;
-    StepLook(z, true, 100.0f, 0.0f, 1.0f / 60.0f, now);
-    StepLook(z, true, 0.0f, 0.0f, 1.0f / 60.0f, now);
-    CHECK(z.yaw < 0.35f);
-
-    // Not engaged (a controller took over, a menu opened, the setting is off): the view eases back at once, with no delay, and the idle clock is reset.
-    LookState off;
-    StepLook(off, true, 100.0f, 0.0f, 1.0f / 60.0f, p);
-    const float before = off.yaw;
-    StepLook(off, false, 0.0f, 0.0f, 1.0f / 60.0f, p);
-    CHECK(off.yaw < before && off.yaw > 0.0f && off.idle == 0.0f);
-    // The deltas of a tick that is not engaged are ignored.
-    LookState ignored;
-    StepLook(ignored, false, 500.0f, 500.0f, 1.0f / 60.0f, p);
-    CHECK(ignored.yaw == 0.0f && ignored.pitch == 0.0f);
+// The look as the game runs it on a chase camera: all round, the delay of 1.5 s, the calm swing.
+LookParams Chase() {
+    LookParams p;
+    ApplyLookLimits(p, MouseLookLimitsForRig(PadLookTune{}, 3));
+    return p;
+}
+void Still(LookState& s, const LookParams& p, float seconds, float dt = 1.0f / 60.0f, bool engaged = true) {
+    for (int i = 0, n = int(seconds / dt + 0.5f); i < n; ++i) StepLook(s, engaged, 0.0f, 0.0f, dt, p);
+}
+void Turn(LookState& s, const LookParams& p, float yaw, float pitch) {
+    StepLook(s, true, (yaw - s.yaw) / p.sens, (pitch - s.pitch) / p.sens, 1.0f / 60.0f, p);
 }
 
-void TestPadStickAndGameReturn() {
-    PadLookLimits l;
-    l.pitch_limit_up = 0.12f;
-    l.pitch_limit_down = 0.08f;
-    CHECK(PadLookStickY(0.0f, l) == 0);
-    CHECK(PadLookStickY(-0.12f, l) == 32767);
-    CHECK(PadLookStickY(0.08f, l) == -32767);
-    CHECK(PadLookStickY(-1.0f, l) == 32767 && PadLookStickY(1.0f, l) == -32767);
-    CHECK(PadLookStickY(-0.06f, l) == 16384);  // half of the upward limit
-    CHECK(Near(PadLookPitchFromLift(0.75f, l), -0.12f, 1e-6f));
-    CHECK(Near(PadLookPitchFromLift(-0.75f, l), 0.08f, 1e-6f));
-    CHECK(Near(PadLookPitchFromLift(0.0f, l), 0.0f, 1e-6f));
-    // A tighter pitch cap scales the injected stick against the game's full lift, not the capped angle.
-    PadLookLimits game_limits;  // 0.10 each
-    CHECK(PadLookStickY(-0.05f, game_limits) == 16384);
-    LookParams capped;
-    capped.game_returns = true;
-    capped.pitch_limit_up = capped.pitch_limit_down = 0.05f;
-    LookState capped_state;
-    capped_state.pitch = -0.05f;
-    const BoomLookWrite held = DecideBoomLookWrite(true, true, capped_state, capped, capped_state.pitch, game_limits);
-    CHECK(!held.released && held.stick_y == 16384);
-    capped_state.idle = 1.0f;
-    const BoomLookWrite released = DecideBoomLookWrite(true, true, capped_state, capped, capped_state.pitch, game_limits);
-    CHECK(released.released && released.stick_y == 0);
-    CHECK(!DecideBoomLookWrite(false, true, capped_state, capped, -0.05f, game_limits).released);
-    CHECK(DecideBoomLookWrite(false, true, capped_state, capped, -0.05f, game_limits).stick_y == 0);
-    const BoomLookWrite no_boom = DecideBoomLookWrite(true, false, capped_state, capped, -0.05f, game_limits);
-    CHECK(!no_boom.released && no_boom.stick_y == 0);
-    // Stale stick Y and context gate.
-    CHECK(RoadLookStickAllowed(true, false, true, true));
-    CHECK(!RoadLookStickAllowed(false, false, true, true));
-    CHECK(!RoadLookStickAllowed(true, true, true, true));
-    CHECK(!RoadLookStickAllowed(true, false, false, true));
-    CHECK(!RoadLookStickAllowed(true, false, true, false));
-    CHECK(LiveRoadLookStickY(32767, 1000, 1000) == 32767);
-    CHECK(LiveRoadLookStickY(32767, 1000, 1100) == 32767);
-    CHECK(LiveRoadLookStickY(32767, 1000, 1101) == 0);
-    CHECK(LiveRoadLookStickY(0, 1000, 1000) == 0);
-    CHECK(LiveRoadLookStickY(32767, 0, 1000) == 0);
-    CHECK(LiveRoadLookStickY(32767, 1100, 1000) == 0);
-    // Boom tracking: only the boom whose fields move is live; a dead boom holding our raw write is identifiable and clearable.
-    BoomLookTrack tr;
-    CHECK(!BoomLookObserve(tr, 0.0f, 0.0f));  // first look never counts as movement
-    CHECK(BoomLookObserve(tr, 0.5f, 0.0f));
-    CHECK(!BoomLookObserve(tr, 0.5f, 0.0f));
-    CHECK(BoomLookObserve(tr, 0.5f, 0.75f));
-    BoomLookNoteWrite(tr, 1.25f);
-    CHECK(BoomLookHoldsWrite(tr, 1.25f));
-    CHECK(!BoomLookHoldsWrite(tr, 1.0f));  // producer's 0.8 lerp means the live boom moved
-    BoomLookNoteCleared(tr);
-    CHECK(!BoomLookHoldsWrite(tr, 0.0f));
-    CHECK(!BoomLookObserve(tr, NAN, 0.0f));
-    CHECK(!BoomLookHoldsWrite(tr, NAN));
-    // The live boom hands over when another boom starts moving and the old one stops; the old boom is the one that is
-    // cleared (release action), and the live boom is left alone.
-    BoomLookTable table;
-    CHECK(!table.Observe(0xA, 0.0f, 0.0f, 10));
-    CHECK(table.Observe(0xA, 0.5f, 0.0f, 20));
-    CHECK(table.IsLive(0xA) && table.ShouldDrive(0xA) && !table.ShouldDrive(0xB));
-    CHECK(!table.Observe(0xB, 0.0f, 0.0f, 30));
-    CHECK(table.IsLive(0xA));
-    CHECK(table.Observe(0xB, 0.5f, 0.0f, 40));
-    CHECK(table.IsLive(0xB) && table.ShouldDrive(0xB) && !table.ShouldDrive(0xA));
-    CHECK(DecideBoomLookRelease(table.IsLive(0xA), true) == BoomLookReleaseAction::Zero);
-    CHECK(DecideBoomLookRelease(table.IsLive(0xB), true) == BoomLookReleaseAction::Leave);
-    CHECK(DecideBoomLookRelease(false, false) == BoomLookReleaseAction::Leave);
-    CHECK(DecideBoomLookRelease(true, false) == BoomLookReleaseAction::Leave);
-    // A rig change forgets the live choice: an unknown/new boom can be driven before it has moved.
-    table.ResetLive();
-    CHECK(!table.IsLive(0xB) && table.ShouldDrive(0xB) && table.ShouldDrive(0xC));
-    CHECK(!table.Observe(0xC, 0.0f, 0.0f, 50));
-    CHECK(table.ShouldDrive(0xC));
-    CHECK(table.Observe(0xC, 0.5f, 0.0f, 60));
-    CHECK(table.IsLive(0xC) && !table.ShouldDrive(0xB) && !table.ShouldDrive(0xA));
-    // The table keeps eight booms and evicts the one not seen for longest when a ninth arrives.
-    BoomLookTable full;
-    for (uint32_t i = 0; i < uint32_t(kBoomLookSlots); ++i) {
-        full.Observe(0x100 + i, 0.0f, 0.0f, int64_t(i + 1));
-    }
-    CHECK(full.Size() == kBoomLookSlots);
-    full.Observe(0x100, 0.0f, 0.0f, 100);  // keeps slot 0 newest before the eviction below
-    uint32_t evicted = 0;
-    BoomLookTrack evicted_track;
-    full.Observe(0x200, 0.0f, 0.0f, 110, &evicted, &evicted_track);
-    CHECK(evicted == 0x101 && full.Size() == kBoomLookSlots);
-    CHECK(full.Find(0x101) == nullptr && full.Find(0x200) != nullptr);
-    CHECK(full.Find(0x100) != nullptr && full.Find(0x200)->last_seen == 110);
-    // The yaw clamp follows the active rig: orbiting rigs use the pan limits, mounted rigs the lookaround limits.
-    PadTuneFields rig_tune_fields[1] = {};
-    rig_tune_fields[0].complete = true;
-    rig_tune_fields[0].pan_left = rig_tune_fields[0].pan_right = 1.25f;
-    rig_tune_fields[0].limit_left = 0.75f;
-    rig_tune_fields[0].limit_right = 0.90f;
-    rig_tune_fields[0].limit_up = rig_tune_fields[0].limit_down = 0.10f;
-    rig_tune_fields[0].lerp = 0.2f;
-    const PadLookTune rt = ResolveNewestPadTune(rig_tune_fields, 1);
-    const PadLookLimits orbit = PadLookLimitsForRig(rt, 4);
-    const PadLookLimits in_place = PadLookLimitsForRig(rt, 1);
-    const PadLookLimits bumper = PadLookLimitsForRig(rt, 0);
-    CHECK(Near(orbit.yaw_limit_left, 1.25f, 1e-6f) && Near(orbit.yaw_limit_right, 1.25f, 1e-6f));
-    CHECK(Near(in_place.yaw_limit_left, 0.75f, 1e-6f) && Near(in_place.yaw_limit_right, 0.90f, 1e-6f));
-    CHECK(Near(bumper.yaw_limit_left, 0.785398163f, 1e-6f) && Near(bumper.yaw_limit_right, 0.785398163f, 1e-6f));
-    CHECK(Near(PadLookYaw(-2.0f, orbit), -1.25f, 1e-6f) && Near(PadLookYaw(-2.0f, in_place), -0.90f, 1e-6f));
-    CHECK(Near(PadLookYaw(2.0f, orbit), 1.25f, 1e-6f) && Near(PadLookYaw(2.0f, in_place), 0.75f, 1e-6f));
-    CHECK(Near(PadLookYaw(-2.0f, bumper), -0.785398163f, 1e-6f) && Near(PadLookYaw(2.0f, bumper), 0.785398163f, 1e-6f));
-    CHECK(Near(PadLookLimitsForRig(rt, 1).pitch_limit_up, 0.10f, 1e-6f));
-    // A live boom that stops being seen expires after 250 ms and the next boom is driven again.
-    BoomLookTable expiring;
-    CHECK(!expiring.Observe(0xA, 0.0f, 0.0f, 1000));
-    CHECK(expiring.Observe(0xA, 0.5f, 0.0f, 2000) && expiring.IsLive(0xA));
-    CHECK(!expiring.ExpireLive(2000 + 249'000'000));
-    CHECK(expiring.IsLive(0xA));
-    CHECK(expiring.ExpireLive(2000 + 251'000'000));
-    CHECK(!expiring.IsLive(0xA) && expiring.ShouldDrive(0xB));
-    CHECK(!expiring.Observe(0xB, 0.0f, 0.0f, 252'000'000));
-    CHECK(expiring.ShouldDrive(0xB));
-    CHECK(expiring.Observe(0xB, 0.5f, 0.0f, 253'000'000) && expiring.IsLive(0xB));
-    // Two booms that both change every tick: each drives itself and the last mover is the single live one.
-    BoomLookTable both;
-    both.Observe(0xA, 0.0f, 0.0f, 1);
-    both.Observe(0xB, 0.0f, 0.0f, 1);
-    CHECK(both.Observe(0xA, 0.5f, 0.0f, 2) && both.IsLive(0xA) && both.ShouldDrive(0xA));
-    CHECK(both.Observe(0xB, 0.5f, 0.0f, 3) && both.IsLive(0xB) && both.ShouldDrive(0xB) && !both.ShouldDrive(0xA));
-    CHECK(both.Observe(0xA, 1.0f, 0.0f, 4) && both.IsLive(0xA) && both.ShouldDrive(0xA) && !both.ShouldDrive(0xB));
-    CHECK(both.Observe(0xB, 1.0f, 0.0f, 5) && both.IsLive(0xB) && !both.IsLive(0xA) && both.ShouldDrive(0xB));
-    // The boom's own return: after the delay StepLook holds the target and the game's producer swings cs452/456 back.
-    LookParams p;
-    p.game_returns = true;
-    ApplyPadLookLimits(p, l);
+void TestRange() {
+    const PadLookTune tune;
+    const LookParams p = Chase();
     LookState s;
-    StepLook(s, true, LookCountsX(-1000.0f), LookCountsY(-1000.0f), 1.0f / 60.0f, p);
+    float last = 0.0f, travelled = 0.0f;
+    for (int i = 0; i < 400; ++i) {  // 400 moves of 10 counts: more than two full turns, no stop anywhere
+        StepLook(s, true, 10.0f, 0.0f, 1.0f / 60.0f, p);
+        travelled += float(std::fabs(std::remainder(double(s.yaw - last), 2.0 * kPiD)));
+        last = s.yaw;
+        CHECK(std::fabs(s.yaw) <= float(kPiD) + 1e-4f);
+    }
+    CHECK(Near(travelled, 14.0, 1e-2));
+    StepLook(s, true, 0.0f, 100000.0f, 1.0f / 60.0f, p);
+    CHECK(Near(s.pitch, 0.70, 1e-5));
+    StepLook(s, true, 0.0f, -200000.0f, 1.0f / 60.0f, p);
+    CHECK(Near(s.pitch, -0.70, 1e-5));
+    for (int rig : {2, 4}) CHECK(MouseLookLimitsForRig(tune, rig).yaw_limit_left > 3.14f);
+    CHECK(Near(MouseLookLimitsForRig(tune, 0).yaw_limit_left, kBumperYawLimit, 1e-6));
+    CHECK(Near(MouseLookLimitsForRig(tune, 1).yaw_limit_left, tune.inplace_limits.yaw_limit_left, 1e-6));
+    for (int rig : {0, 1}) CHECK(Near(MouseLookLimitsForRig(tune, rig).pitch_limit_down, 0.40, 1e-6));
+}
+
+void TestParked() {
+    LookParams p = Chase();
+    p.parked = true;
+    LookState s;
+    Turn(s, p, 3.0f, 0.3f);
     const float yaw = s.yaw, pitch = s.pitch;
-    CHECK(yaw > 1.0f && pitch < -0.08f && !LookReturnsThroughGame(s, p));
-    for (int i = 0; i < 30; ++i) StepLook(s, true, 0.0f, 0.0f, 1.0f / 60.0f, p);
-    CHECK(LookReturnsThroughGame(s, p) && s.yaw == yaw && s.pitch == pitch);  // held for the game to return, not eased here
-    StepLook(s, true, LookCountsX(10.0f), 0.0f, 1.0f / 60.0f, p);
-    CHECK(!LookReturnsThroughGame(s, p) && s.yaw != yaw);  // a new move takes it back at the current angle
-    LookParams old;
-    LookState t;
-    StepLook(t, true, 100.0f, 0.0f, 1.0f / 60.0f, old);
-    for (int i = 0; i < 60; ++i) StepLook(t, true, 0.0f, 0.0f, 1.0f / 60.0f, old);
-    CHECK(t.yaw < 0.35f && t.yaw > 0.0f);  // the matrix fallback still eases itself
+    Still(s, p, 300.0f);
+    CHECK(s.yaw == yaw && s.pitch == pitch);  // minutes: it stays exactly
+    // Setting off: nothing moves for the delay, then the swing starts from rest.
+    p.parked = false;
+    Still(s, p, 1.45f);
+    CHECK(s.yaw == yaw && s.pitch == pitch);
+    Still(s, p, 0.1f);
+    CHECK(s.yaw < yaw && s.yaw > yaw - 0.02f);
+    Still(s, p, 2.5f);
+    CHECK(s.yaw == 0.0f && s.pitch == 0.0f);
+    // Stopping in the middle of a swing brakes it, and it stays there.
+    Turn(s, p, -3.0f, 0.0f);
+    Still(s, p, 1.5f + 0.8f);
+    CHECK(s.swinging);
+    const float mid = s.yaw;
+    p.parked = true;
+    Still(s, p, 0.5f);
+    CHECK(!s.swinging && s.yaw > mid && s.yaw < -0.3f);
+    const float held = s.yaw;
+    Still(s, p, 60.0f);
+    CHECK(s.yaw == held);
+    p.parked = false;
+    Still(s, p, 1.45f);
+    CHECK(s.yaw == held);  // the delay again
+}
+
+struct Swing { float step = 0.0f, speed_step = 0.0f, peak = 0.0f, seconds = 0.0f; };
+// A whole swing from `from` radians of yaw: the largest change in angle and in turning speed (rad/s) from one frame to the next, the
+// peak speed and the time it takes. `path` gets the angle at every quarter second.
+Swing RunSwing(float from, float pitch, float fps, float rate, std::vector<float>* path = nullptr) {
+    LookParams p = Chase();
+    p.return_rate = rate;
+    LookState s;
+    Turn(s, p, from, pitch);
+    const float dt = 1.0f / fps;
+    Still(s, p, 1.5f - dt, dt);
+    Swing out;
+    const float yaw0 = s.yaw, pitch0 = s.pitch;  // 180 degrees wraps to either side
+    float prev = s.yaw, prev_speed = 0.0f, t = 0.0f, next = 0.0f;
+    for (int i = 0; i < int(12.0f * fps) && (s.yaw != 0.0f || s.pitch != 0.0f); ++i) {
+        if (path && t >= next - 0.5f * dt) { path->push_back(s.yaw); next += 0.25f; }
+        StepLook(s, true, 0.0f, 0.0f, dt, p);
+        t += dt;
+        const float step = std::fabs(s.yaw - prev), speed = step / dt;
+        out.step = std::max(out.step, step);
+        out.speed_step = std::max(out.speed_step, std::fabs(speed - prev_speed));
+        out.peak = std::max(out.peak, speed);
+        CHECK(std::fabs(s.yaw) <= std::fabs(prev) + 1e-6f);       // the short way, never past
+        CHECK(Near(s.pitch * yaw0, s.yaw * pitch0, 1e-4));           // up and down arrive with the turn
+        prev = s.yaw;
+        prev_speed = speed;
+        out.seconds = t;
+    }
+    CHECK(s.yaw == 0.0f && s.pitch == 0.0f);
+    out.speed_step = std::max(out.speed_step, prev_speed);
+    return out;
+}
+
+void TestSwing() {
+    std::printf("swing: from(deg) fps  seconds  peak(rad/s)  max step(rad)  max speed step(rad/s)\n");
+    const float degrees[] = {180.0f, 90.0f, 45.0f, 10.0f};
+    for (float deg : degrees) {
+        const float a = deg * float(kPiD) / 180.0f;
+        for (float fps : {30.0f, 60.0f, 144.0f}) {
+            const Swing w = RunSwing(a, 0.3f, fps, 4.0f);
+            std::printf("       %5.0f %5.0f %8.3f %12.3f %14.4f %22.4f\n", deg, fps, w.seconds, w.peak, w.step, w.speed_step);
+            CHECK(w.peak <= kSwingMaxSpeed + 0.01f);
+            CHECK(w.step <= kSwingMaxSpeed / fps + 1e-4f);
+            // Turning speed changes by at most 7 rad/s in a second, start and end included: no jump.
+            CHECK(w.speed_step <= 7.0f / fps + 0.02f);
+            CHECK(Near(w.seconds, SwingSeconds(std::max(a, 0.3f), 4.0f), 2.0f / fps + 0.02f));
+        }
+    }
+    CHECK(RunSwing(float(kPiD) - 0.001f, 0.0f, 60, 4).seconds > 1.5f && SwingSeconds(float(kPiD), 4) <= 2.0f);
+    CHECK(SwingSeconds(float(kPiD) / 4, 4) >= 0.8f && SwingSeconds(float(kPiD) / 4, 4) <= 1.0f);
+    // From either side and straight ahead of the car.
+    for (float a : {-3.1f, -1.7f, 0.2f, 2.4f, 3.14f}) CHECK(RunSwing(a, -0.2f, 60, 4).seconds > 0.6f);
+    // The same path at every frame rate.
+    std::vector<float> at30, at60, at144;
+    RunSwing(3.0f, 0.3f, 30, 4, &at30);
+    RunSwing(3.0f, 0.3f, 60, 4, &at60);
+    RunSwing(3.0f, 0.3f, 144, 4, &at144);
+    CHECK(at30.size() >= 7 && at60.size() >= 7 && at144.size() >= 7);
+    std::printf("swing from 3.0 rad, every 0.25 s:");
+    for (size_t i = 0; i < std::min({at30.size(), at60.size(), at144.size()}); ++i) {
+        std::printf(" %.3f", at60[i]);
+        CHECK(Near(at30[i], at60[i], 0.09) && Near(at144[i], at60[i], 0.09));
+    }
+    std::printf("\n");
+    // RECENTER SPEED: faster steps are faster and still start and end gently; the slow ones are slower.
+    float last = 100.0f;
+    for (float rate : {1.0f, 2.0f, 4.0f, 8.0f, 16.0f}) {
+        const Swing w = RunSwing(3.0f, 0.0f, 60, rate);
+        CHECK(w.seconds < last);
+        CHECK(w.speed_step <= 7.0f * (rate / 4.0f) / 60.0f + 0.02f);
+        last = w.seconds;
+    }
+}
+
+void TestTakeOverAndDevice() {
+    LookParams p = Chase();
+    LookState s;
+    Turn(s, p, 2.5f, 0.0f);
+    Still(s, p, 1.5f + 0.7f);
+    CHECK(s.swinging);
+    const float mid = s.yaw;
+    StepLook(s, true, 10.0f, 0.0f, 1.0f / 60.0f, p);  // the hand takes over from where the view is
+    CHECK(!s.swinging && Near(s.yaw, mid + 0.035f, 1e-5));
+    const float taken = s.yaw;
+    Still(s, p, 1.45f);
+    CHECK(s.yaw == taken);
+    Still(s, p, 0.1f);
+    CHECK(s.yaw < taken && s.yaw > taken - 0.02f);  // and starts gently again
+    // A controller takes over: the same gentle swing, with no delay and also while parked, and nothing left at the end.
+    p.parked = true;
+    LookState d;
+    Turn(d, p, 2.0f, 0.2f);
+    StepLook(d, false, 500.0f, 500.0f, 1.0f / 60.0f, p);
+    CHECK(d.yaw < 2.0f && d.yaw > 1.98f);
+    Still(d, p, 3.0f, 1.0f / 60.0f, false);
+    CHECK(d.yaw == 0.0f && d.pitch == 0.0f);
+    // A delay of 0 (the row's OFF) starts the swing at once.
+    LookParams now = Chase();
+    now.return_delay = 0.0f;
+    LookState z;
+    Turn(z, now, 1.0f, 0.0f);
+    Still(z, now, 0.2f);
+    CHECK(z.yaw < 1.0f);
+}
+
+void TestCarMotion() {
+    for (float fps : {30.0f, 60.0f, 144.0f}) {
+        CarMotion m;
+        CHECK(m.parked);
+        double t = 0.0;
+        float x = 0.0f;
+        const auto drive = [&](float kmh, float seconds) {
+            for (int i = 0; i < int(seconds * fps); ++i) {
+                t += 1.0 / fps;
+                x += kmh / 3.6f / fps;
+                m.Sample(t, x, 5.0f, 0.0f);
+            }
+        };
+        drive(0.0f, 1.0f);
+        CHECK(m.parked);
+        drive(5.0f, 1.0f);
+        CHECK(m.parked);  // between the two thresholds it stays as it was
+        drive(30.0f, 0.5f);
+        CHECK(!m.parked);
+        drive(5.0f, 1.0f);
+        CHECK(!m.parked);
+        drive(3.0f, 0.5f);
+        CHECK(m.parked);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -879,8 +872,11 @@ int main() {
     TestLookAngles();
     TestPadLimitResolution();
     TestPadTuneAndLift();
-    TestRecentre();
-    TestPadStickAndGameReturn();
+    TestRange();
+    TestParked();
+    TestSwing();
+    TestTakeOverAndDevice();
+    TestCarMotion();
     TestDecide();
     TestMenuDrag();
     TestGate();
