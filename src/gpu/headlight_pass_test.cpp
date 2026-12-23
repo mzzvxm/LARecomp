@@ -89,6 +89,8 @@ void RouteChecks() {
             hp::RouteForRtLights(R::kPass, true) == R::kPass &&
             hp::RouteForRtLights(R::kBoth, true) == R::kBoth,
         "RT lights leave the headlight route as it is set: the forward stage does not light a surface behind a tree through it");
+  Check(hp::PassAsked(false, true) && hp::PassAsked(true, false) && !hp::PassAsked(false, false) && hp::PassOn(R::kForward, hp::PassAsked(false, true)),
+        "ray traced light shadows start the pass with the headlights in the forward stage");
   Check(hp::ParseRoute("forward") == R::kForward && hp::ParseRoute("pass") == R::kPass && hp::ParseRoute("both") == R::kBoth, "the three words");
   Check(hp::ParseRoute("") == R::kForward && hp::ParseRoute("Pass") == R::kForward && hp::ParseRoute("deferred") == R::kForward && hp::ParseRoute("passes") == R::kForward,
         "a word that is no value is the forward stage (the game as it is)");
