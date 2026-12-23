@@ -1,6 +1,7 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- volumetric clouds (ported from RealityFX RDR1)
+// MCLA GPU renderer -- volumetric clouds and physically based sky
+// By BadassBaboon, from their RealityFX project.
 // ===========================================================================
 // Renders multi-octave volumetric clouds at the mid-scene depth copy
 // (0x078B0000) BEFORE SunShafts::RecordSky() and colour_post capture:
