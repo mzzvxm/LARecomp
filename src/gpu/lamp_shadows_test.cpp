@@ -1594,9 +1594,9 @@ void TestLampGrid() {
   FakeGrid& f = Grid();
   // Cell A (x under 0) holds the lamp at (-10, 8, 0) twice over two places of another lamp; cell B (x from 0) holds only the other one, at (500, 8, 500).
   f.index1[0] = float4(0.75f, 0.5f, 0.25f, 0.5f);
-  f.index2[0] = float4(0.75f, 0.5f, 0.0f, 0.0f);
+  f.index2[0] = float4(0.75f, 0.5f, 0.75f, 0.5f);
   f.index1[1] = float4(0.75f, 0.5f, 0.75f, 0.5f);
-  f.index2[1] = float4(0.75f, 0.5f, 0.0f, 0.0f);
+  f.index2[1] = float4(0.75f, 0.5f, 0.75f, 0.5f);
   f.position[0] = float4(-10.0f, 0.0f, 0.0f, 1.0f);     // the lamp: x, z, cone scale 0 and bias 1 (omni)
   f.position[1] = float4(500.0f, 500.0f, 0.0f, 1.0f);   // the other
   f.color1[0] = float4(1.0f, 0.5f, 0.25f, 64.0f / 256.0f);  // I = 64
