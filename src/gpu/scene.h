@@ -508,7 +508,7 @@ class Scene {
     return sync_build_log::Background::kAllowed;
   }
   void ResetListState();
-  bool UploadConstants(uint32_t device, const ConstantBanks::Banks& banks,
+  bool UploadConstants(uint32_t device, uint64_t ps_identity, const ConstantBanks::Banks& banks,
                        const SharedConstants& shared, PreparedDraw& d);
   // A draw whose key has variant pack features that read constants after the shared block (shaderpack/variant_chain.h kFeatures:
   // the shadow filter 16 bytes (shadow_filter.h), the car paint and chrome 112 (car_selfrefl.h), the UI sharpening 16 (ui_sharp.h) ...)
