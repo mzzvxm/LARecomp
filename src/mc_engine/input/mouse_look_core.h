@@ -414,10 +414,12 @@ inline void StepLook(LookState& s, bool engaged, float dx, float dy, float dt, c
 // button is held, and afterwards it is treated as the mouse left it (it stays while parked, and comes back behind a moving car after the
 // delay). It ends when the mouse is used again, the pad's right stick moves (the stick takes the view), the angle is back to zero, or
 // anything besides the device takes the view (mouse look off, a cutscene, a menu, the map, the phone, an overlay, the focus). The
-// controller's own Look Back is the right stick pulled down, so the stick springing back after it does not count as moving it.
+// controller's own Look Back is the right stick pulled down, so the stick counts as moving only once it has been out for longer than its
+// way down takes, and not while it springs back after a release. Until it counts, the view does not start to swing.
 struct LookBackKeep {
   float away = 1000.0f;      // seconds since the mouse's look was on
   float released = 1000.0f;  // seconds since Look Back was let go
+  float stick = 0.0f;        // seconds the right stick has been out without a break
   bool kept = false;
   float yaw = 0.0f, pitch = 0.0f;  // where the view was on the last tick of the mouse's look
 };
@@ -428,13 +430,15 @@ inline LookBackStep StepLookBackKeep(LookBackKeep& s, bool held, bool engaged, b
                                      float dt) {
   s.away = engaged ? 0.0f : std::min(s.away + dt, 1000.0f);
   s.released = held ? 0.0f : std::min(s.released + dt, 1000.0f);
+  s.stick = pad_stick ? std::min(s.stick + dt, 1000.0f) : 0.0f;
   if (!engaged && !device_alone) s.kept = false;
   if (held) {
     if (has_angle && s.away <= kLookBackJustUsedS && (engaged || device_alone)) s.kept = true;
     return s.kept && !engaged ? LookBackStep::kFrozen : LookBackStep::kNormal;
   }
-  if (engaged || (pad_stick && s.released > kLookBackSpringS) || !has_angle) s.kept = false;
-  return s.kept ? LookBackStep::kAsMouse : LookBackStep::kNormal;
+  if (engaged || (s.stick > kLookBackJustUsedS && s.released > kLookBackSpringS) || !has_angle) s.kept = false;
+  if (!s.kept) return LookBackStep::kNormal;
+  return pad_stick ? LookBackStep::kFrozen : LookBackStep::kAsMouse;
 }
 
 // The camera tick's step of the look angles, with Look Back.

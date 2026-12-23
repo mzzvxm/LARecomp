@@ -442,7 +442,31 @@ void TestLookBackKeep() {
     run(1, true);
     run(30);
     CHECK(s.yaw == left);
-    tick(false, false, true, 0.0f);
+    auto stick = [&](int ticks, bool held) {
+        for (int i = 0; i < ticks; ++i) tick(held, false, true, 0.0f);
+    };
+    stick(30, false);
+    run(600);
+    CHECK(s.yaw == 0.0f);
+    // Look Back again and again on a kept angle, the stick each time on its way down before it is read: parked, and driving.
+    for (const bool parked : {true, false}) {
+        turn();
+        p.parked = parked;
+        for (int press = 0; press < 3; ++press) {
+            stick(8, false);
+            stick(60, true);
+            stick(5, false);
+            run(30);
+            CHECK(k.kept);
+            CHECK(s.yaw == left);
+        }
+    }
+    // Still out to the side after the release: it takes the view.
+    turn();
+    stick(8, false);
+    stick(60, true);
+    stick(60, false);
+    CHECK(!k.kept);
     run(600);
     CHECK(s.yaw == 0.0f);
     // Look Back with the stick pulled down: it travels for a while before Look Back is read, and springs back through the dead zone
