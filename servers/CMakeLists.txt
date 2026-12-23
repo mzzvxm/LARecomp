@@ -256,6 +256,11 @@ larecomp_servers_target(larecomp_rmr_store_local_test
 )
 
 foreach(sqlite_target
+    larecomp_master_server
+    larecomp_master_server_test
+    larecomp_identity_registry_limits_test
+    larecomp_identity_registry_startup_test
+    larecomp_online_tool_identity_test
     larecomp_rmr_server
     larecomp_rmr_server_test
     larecomp_online_server_compat_test
@@ -267,6 +272,9 @@ endforeach()
 target_compile_definitions(larecomp_rmr_server_test PRIVATE LARECOMP_SQLITE_TEST=1)
 target_compile_definitions(larecomp_server_store_durability_test PRIVATE LARECOMP_SQLITE_TEST=1)
 target_compile_definitions(larecomp_server_abuse_store_test PRIVATE LARECOMP_SQLITE_TEST=1)
+target_compile_definitions(larecomp_identity_registry_limits_test PRIVATE LARECOMP_SQLITE_TEST=1)
+target_compile_definitions(larecomp_identity_registry_startup_test PRIVATE LARECOMP_SQLITE_TEST=1)
+target_compile_definitions(larecomp_online_tool_identity_test PRIVATE LARECOMP_SQLITE_TEST=1)
 
 enable_testing()
 foreach(test_target
