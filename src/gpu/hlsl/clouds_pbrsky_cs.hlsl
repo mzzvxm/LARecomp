@@ -95,10 +95,15 @@ void main(uint3 tid : SV_DispatchThreadID) {
                                            skyCol, azCol, azEast, azH, azStr,
                                            pbr0.y, pbr0.z, pbr2.x, dbg);
 
-  // Safe multiplicative ratio (pbr / stock) clamped to [0.55..1.35] so PBR Sky never blows out
-  // MCLA's native sky exposure or introduces greenish/yellowish horizon artifacts.
-  const float stock_lum = max(rfx_sky_lum(stock), 0.02f);
-  const float3 ratio = clamp(pbr / max(stock, stock_lum * 0.35f), 0.55f, 1.35f);
+  // Safe multiplicative ratio (pbr / stock) clamped to [0.65..1.30] and luminance-normalized
+  // against MCLA's stock sky so PBR Sky adds natural Rayleigh/Mie/Ozone hue depth without
+  // blowing out MCLA's HDR exposure or tinting the horizon yellow-green.
+  const float stock_lum = max(rfx_sky_lum(stock), 0.025f);
+  const float3 safe_stock = max(stock, float3(stock_lum * 0.45f, stock_lum * 0.45f, stock_lum * 0.45f));
+  const float3 raw_ratio = pbr / safe_stock;
+  const float ratio_lum = max(rfx_sky_lum(raw_ratio), 1e-4f);
+  const float target_lum = clamp(ratio_lum, 0.80f, 1.18f);
+  const float3 ratio = clamp(raw_ratio * (target_lum / ratio_lum), 0.65f, 1.30f);
 
   g_out0[tid.xy] = float4(max(pbr, 0.0f), 1.0f);
   g_out1[tid.xy] = float4(all(isfinite(ratio)) ? ratio : 1.0f.xxx, 1.0f);
