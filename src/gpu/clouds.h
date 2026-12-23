@@ -64,6 +64,10 @@ class VolumetricClouds {
   bool OnResolve(const ResolveRecord& record, const ResolveCache::Summary& summary,
                  plume::RenderCommandList* list, uint32_t frame_slot, UploadRing& upload);
 
+  // Runs before resolves; composites CloudPano onto the 512x256 dual-paraboloid env map
+  // right before it resolves to 0x032E2000 so car paint, chrome, and RT reflections see the clouds.
+  bool BeforeResolve(const ResolveRecord& record, plume::RenderCommandList* list);
+
   void OnPresent();
 
   bool wants_draws() const { return active_this_frame_; }
@@ -145,6 +149,9 @@ class VolumetricClouds {
   // Composite pixel shader & pipelines (indexed by log2(samples): 0=1x, 1=2x, 2=4x, 3=8x)
   std::unique_ptr<plume::RenderShader> composite_shaders_[2];
   std::unique_ptr<plume::RenderPipeline> composite_pipelines_[4];
+  std::unique_ptr<plume::RenderShader> env_composite_shaders_[2];
+  std::unique_ptr<plume::RenderPipeline> env_composite_pipelines_[4];
+  bool env_composited_this_frame_ = false;
   bool pipelines_failed_ = false;
 
   // Per-frame-slot constant buffers

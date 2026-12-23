@@ -11,6 +11,8 @@
 
 #include "descriptors.h"
 #include "device.h"
+#include "draw_decode.h"
+#include "draw_state.h"
 #include "host_shaders.h"
 #include "mc_engine/cinematic/capture_mode.h"
 #include "mc_engine/gameplay/time_of_day.h"
@@ -120,6 +122,8 @@ void VolumetricClouds::Shutdown() {
   for (auto& b : cb_) b.reset();
   for (auto& p : composite_pipelines_) p.reset();
   for (auto& s : composite_shaders_) s.reset();
+  for (auto& p : env_composite_pipelines_) p.reset();
+  for (auto& s : env_composite_shaders_) s.reset();
   march_pipeline_.reset();
   resolve_pipeline_.reset();
   pano_pipeline_.reset();
@@ -188,6 +192,7 @@ void VolumetricClouds::BeginFrame() {
     last_quality_ = settings_.quality;
   }
   sky_.seen = false;
+  env_composited_this_frame_ = false;
   if (!active_this_frame_) {
     pano_ready_ = false;
   }
@@ -407,6 +412,13 @@ bool VolumetricClouds::EnsurePipelines(uint32_t host_samples) {
       composite_shaders_[i] = passes_->CreateShader(blob.data, blob.size, blob.name);
       if (!composite_shaders_[i]) {
         REXLOG_ERROR("{} failed to create composite pixel shader {}", kPrefix, i);
+        pipelines_failed_ = true;
+        return false;
+      }
+      const HostShaderBlob env_blob = CloudsEnvCompositeShader(i != 0);
+      env_composite_shaders_[i] = passes_->CreateShader(env_blob.data, env_blob.size, env_blob.name);
+      if (!env_composite_shaders_[i]) {
+        REXLOG_ERROR("{} failed to create env composite pixel shader {}", kPrefix, i);
         pipelines_failed_ = true;
         return false;
       }
@@ -801,5 +813,114 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
 }
 
 void VolumetricClouds::OnPresent() {}
+
+bool VolumetricClouds::BeforeResolve(const ResolveRecord& record, plume::RenderCommandList* list) {
+  if (!active_this_frame_ || !settings_.reflections || !pano_ready_ || env_composited_this_frame_) {
+    return false;
+  }
+  if (!list || !edram_ || !passes_ || !pass_timing_) return false;
+  if (record.flags & (kEventSurfaceUnreadable | kEventStackUnreadable)) return false;
+
+  // Match the 512x256 dual-paraboloid environment map base-level resolve (side_view_env.cpp:
+  // colour k_2_10_10_10_FLOAT at tile 416, depth kD24FS8 at tile 0, pitch 520, samples 4, level 0).
+  if ((record.resolve_flags & 7u) != 0u || record.dest_level != 0u) return false;
+  const RegisterWindow pre(record.state.pre, guest::kEventWindowBegin, guest::kEventWindowBytes);
+  const bool bound = pre.DeviceDword(guest::kDevColorSurfaces) != 0;
+  xreg::RB_SURFACE_INFO surface_info;
+  surface_info.value = pre.Register(guest::reg::kRbSurfaceInfo);
+  if (uint16_t(surface_info.surface_pitch) != 520u ||
+      uint8_t(MsaaSampleCount(surface_info.msaa_samples)) != 4u) {
+    return false;
+  }
+  xreg::RB_COLOR_INFO color_info;
+  color_info.value = bound ? LoadBe32(record.state.surfaces[0] + 0x1C)
+                           : pre.Register(guest::reg::kRbColorInfo);
+  const uint16_t base_tiles = uint16_t(color_info.color_base | (color_info.color_base_bit_11 << 11));
+  if (base_tiles != 416u) return false;
+
+  EdramKey env_colour_key{};
+  env_colour_key.base_tiles = 416;
+  env_colour_key.pitch = 520;
+  env_colour_key.depth = 0;
+  env_colour_key.format = uint8_t(xe::ColorRenderTargetFormat::k_2_10_10_10_FLOAT);
+  env_colour_key.samples = 4;
+
+  EdramKey env_depth_key{};
+  env_depth_key.base_tiles = 0;
+  env_depth_key.pitch = 520;
+  env_depth_key.depth = 1;
+  env_depth_key.format = uint8_t(xe::DepthRenderTargetFormat::kD24FS8);
+  env_depth_key.samples = 4;
+
+  auto get_target = [&](const EdramKey& key) -> EdramTargets::Target* {
+    const EdramTargets::Target* found = edram_->Find(key);
+    if (!found || !found->texture) return nullptr;
+    bool unset = false;
+    return edram_->Get(key, found->height, found->scale, 0, list, &unset);
+  };
+
+  EdramTargets::Target* colour = get_target(env_colour_key);
+  EdramTargets::Target* depth = get_target(env_depth_key);
+  if (!colour || !depth || !colour->texture || !depth->texture) return false;
+  if (!EnsurePipelines(colour->host_samples)) return false;
+
+  const uint32_t bucket = SampleBucket(colour->host_samples);
+  if (!env_composite_pipelines_[bucket]) {
+    plume::RenderBlendDesc blend = {};
+    blend.blendEnabled = true;
+    blend.srcBlend = plume::RenderBlend::ONE;
+    blend.dstBlend = plume::RenderBlend::SRC_ALPHA;
+    blend.blendOp = plume::RenderBlendOperation::ADD;
+    blend.srcBlendAlpha = plume::RenderBlend::ZERO;
+    blend.dstBlendAlpha = plume::RenderBlend::ONE;
+    blend.blendOpAlpha = plume::RenderBlendOperation::ADD;
+    blend.renderTargetWriteMask = kWriteRgb;
+    const bool ms = colour->host_samples > 1;
+    env_composite_pipelines_[bucket] = passes_->CreatePipeline(
+        passes_->layout(), *env_composite_shaders_[ms ? 1 : 0],
+        plume::RenderFormat::R16G16B16A16_FLOAT, blend, colour->host_samples,
+        "clouds env composite");
+    if (!env_composite_pipelines_[bucket]) return false;
+  }
+
+  uint32_t depth_slot = 0;
+  uint32_t stencil_slot = 0;
+  if (!edram_->SampleSlots(*depth, &depth_slot, &stencil_slot)) return false;
+
+  EdramTargets::Target* only[1] = {colour};
+  plume::RenderFramebuffer* framebuffer = edram_->Framebuffer(only, 1, nullptr);
+  if (!framebuffer) return false;
+
+  pass_timing_->Mark(list, "clouds env composite");
+  edram_->Transition(list, *depth, plume::RenderTextureLayout::SHADER_READ);
+  edram_->Transition(list, *colour, plume::RenderTextureLayout::COLOR_WRITE);
+
+  struct EnvPush {
+    uint32_t slots[4];
+    float sizes[4];
+  };
+  EnvPush push{};
+  push.slots[0] = depth_slot;
+  push.slots[1] = pano_[pano_parity_].slot;
+  push.slots[2] = depth->host_samples;
+  push.sizes[0] = float(colour->width);
+  push.sizes[1] = float(colour->height);
+  push.sizes[2] = 1e-5f;
+
+  list->setFramebuffer(framebuffer);
+  const plume::RenderViewport viewport{0.0f, 0.0f, float(colour->width), float(colour->height)};
+  list->setViewports(&viewport, 1);
+  const plume::RenderRect scissor(0, 0, int32_t(colour->width), int32_t(colour->height));
+  list->setScissors(&scissor, 1);
+  passes_->Bind(list, nullptr);
+  list->setPipeline(env_composite_pipelines_[bucket].get());
+  list->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+  list->drawInstanced(3, 1, 0, 0);
+  list->setFramebuffer(nullptr);
+  pass_timing_->Mark(list, "after clouds env");
+
+  env_composited_this_frame_ = true;
+  return true;
+}
 
 }  // namespace mcla::gpu
