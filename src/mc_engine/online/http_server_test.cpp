@@ -1040,7 +1040,7 @@ static bool InterruptedPhotoSend(bool early_timeout, bool would_block) {
 }
 
 // A send() that takes a whole offer at once and takes no more until a reader at `rate` bytes per second has had
-// it, as Windows does. A floor of 40,000 bytes per second is checked every half second.
+// it, as Windows does. A floor of 20,000 bytes per second is checked every second.
 static bool PacedSend(size_t rate) {
   namespace http = larecomp::online::http;
   using namespace std::chrono_literals;
@@ -1059,7 +1059,7 @@ static bool PacedSend(size_t rate) {
     return count;
   };
   const bool sent = http::SendProgress(kInvalid, body.data(), body.size(), http::Clock::now() + 10s, 10s, nullptr,
-                                       40000, 500ms, 0ms, wait, write);
+                                       20000, 1000ms, 0ms, wait, write);
   return sent && taken == body.size() && largest <= http::kSendChunkBytes;
 }
 
@@ -1077,8 +1077,8 @@ int main() {
   check(InterruptedPhotoSend(false, true), "a blocked nonblocking send preserves the unsent bytes");
   check(StalledPhotoSend(false), "repeated early poll timeouts do not spin the sender");
   check(StalledPhotoSend(true), "persistent would-block does not spin the sender");
-  check(PacedSend(60000), "a reader above the send rate floor gets all of it");
-  check(!PacedSend(24000), "a reader below the send rate floor is cut off");
+  check(PacedSend(30000), "a reader above the send rate floor gets all of it");
+  check(!PacedSend(12000), "a reader below the send rate floor is cut off");
   check(rmr::net::kServerReadTimeoutMs <= 10000 && rmr::net::kServerReadTimeoutMs >= 5000,
         "server header deadline is lowered to 5-10 seconds");
   check(rmr::net::kServerBodyIdleTimeoutMs >= rmr::net::kServerReadTimeoutMs &&
