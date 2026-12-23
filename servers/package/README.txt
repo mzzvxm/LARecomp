@@ -10,12 +10,29 @@ There are three programs. Most people need only the first one.
   larecomp_rmr_server      Rate My Ride, leaderboards and the online tournament.
   larecomp_master_server   Your own server list and gamertag registry.
 
-With only the relay running, players on your server have no Rate My Ride,
-leaderboards or tournament: the game looks for them at your address. To offer
-them, run larecomp_rmr_server as well and open TCP 31002.
+Most hosts do not need larecomp_master_server: the game keeps using the official
+list. A server of your own does not appear in that list yet; your friends add it
+by its address (step 3).
 
-A server of your own does not appear in the game's official server list yet;
-your friends add it by its address (step 3).
+DOES A PLAYER LOSE THE OFFICIAL SERVER BY JOINING YOURS? No. A player is on one
+server at a time, and goes back by picking the official server in the list
+again. While they are on yours:
+
+  Server list      Stays the same. The official server is still in it.
+  Gamertag         Stays registered to them on the official server.
+  Garage, money    Stay on their own PC.
+  Rate My Ride, leaderboards, tournament
+                   Come from your server, not from the official one. If you do
+                   not run larecomp_rmr_server, they are unavailable until the
+                   player goes back. What they have on the official server is
+                   kept there.
+
+To offer your own Rate My Ride, leaderboards and tournament, run
+larecomp_rmr_server as well and open TCP 31002. Or let players keep the official
+ones while they play on your server: each player adds this line at the top of
+larecomp.toml, beside the game, and removes it to use yours:
+
+  rmr_server = "play.larecomp.com"
 
 WHAT HOSTING SHOWS: friends who join, and anybody who sees the server in a
 list, can see its address. At home, that is your own IP address.
