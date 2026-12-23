@@ -264,7 +264,8 @@ struct CarMotion {
   bool parked = true;
   // A car that is somewhere else at once was put there (a race start, a respawn, another car): the view goes straight.
   static constexpr float kJumpSpeed = 150.0f;  // m/s
-  static constexpr float kJumpAfterGap = 10.0f;  // m moved while the camera was not running
+  static constexpr float kJumpAfterGap = 10.0f;  // m moved, beyond what the last speed explains, while nothing was sampled
+  float speed = 0.0f;  // the last one measured, m/s
   double t = 0.0;
   float x = 0.0f, y = 0.0f, z = 0.0f;
   uint32_t from = 0;  // the camera the samples come from
@@ -279,18 +280,21 @@ struct CarMotion {
     seen = now;
     if (!have || other || now < t || now - t > 0.5) {
       const float gx = px - x, gy = py - y, gz = pz - z;
-      const bool jumped = have && std::sqrt(gx * gx + gy * gy + gz * gz) > kJumpAfterGap;
+      // A car still driving has gone on in the meantime: allow for that, with some to spare.
+      const float may = kJumpAfterGap + 1.5f * speed * float(std::max(0.0, now - t));
+      const bool jumped = have && std::sqrt(gx * gx + gy * gy + gz * gz) > may;
       have = true;
-      if (jumped) parked = true;
+      if (jumped) parked = true, speed = 0.0f;
       t = now; x = px; y = py; z = pz;
       return jumped;
     }
     if (now - t < 0.1) return false;
     const float dx = px - x, dy = py - y, dz = pz - z;
-    const float speed = float(std::sqrt(dx * dx + dy * dy + dz * dz) / (now - t));
+    speed = float(std::sqrt(dx * dx + dy * dy + dz * dz) / (now - t));
     const bool jumped = speed > kJumpSpeed;
     if (speed < kParkBelow || jumped) parked = true;
     else if (speed > kMoveAbove) parked = false;
+    if (jumped) speed = 0.0f;
     t = now; x = px; y = py; z = pz;
     return jumped;
   }

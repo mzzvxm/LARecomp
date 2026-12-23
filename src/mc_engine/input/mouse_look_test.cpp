@@ -472,6 +472,39 @@ void TestCarTwoCameras() {
     }
 }
 
+// At speed, a change of camera view or a hitch is not a jump, however far the car went in the meantime.
+void TestCarFast() {
+    for (float fps : {30.0f, 144.0f}) {
+        for (float kmh : {60.0f, 200.0f, 320.0f}) {
+            CarMotion m;
+            const float v = kmh / 3.6f;
+            double t = 0.0;
+            int jumps = 0;
+            const auto run = [&](float seconds, uint32_t camera) {
+                for (int i = 0; i < int(seconds * fps); ++i) {
+                    t += 1.0 / fps;
+                    jumps += m.Sample(t, camera, v * float(t), camera == 2 ? 0.5f : 0.0f, 0.0f);
+                }
+            };
+            run(2.0f, 1);
+            CHECK(!m.parked);
+            run(1.0f, 2);  // another view, or Look Back held
+            CHECK(!m.parked && m.from == 2u);
+            run(1.0f, 1);
+            CHECK(!m.parked && m.from == 1u && jumps == 0);
+            t += 0.8;  // a hitch
+            jumps += m.Sample(t, 1, v * float(t), 0.0f, 0.0f);
+            CHECK(!m.parked && jumps == 0);
+        }
+    }
+    CarMotion load;
+    for (int i = 0; i < 60; ++i) load.Sample(i / 60.0, 1, 0.0f, 0.0f, 0.0f);
+    CHECK(load.parked && load.Sample(5.0, 1, 800.0f, 0.0f, 0.0f) && load.parked);
+    CarMotion respawn;
+    for (int i = 0; i < 60; ++i) respawn.Sample(i / 60.0, 1, 0.0f, 0.0f, 0.0f);
+    CHECK(respawn.Sample(2.0, 1, 30.0f, 0.0f, 0.0f) && respawn.parked);
+}
+
 void TestCarMotion() {
     for (float fps : {30.0f, 60.0f, 144.0f}) {
         CarMotion m;
@@ -958,6 +991,7 @@ int main() {
     TestPauseWhileParked();
     TestCarJump();
     TestCarTwoCameras();
+    TestCarFast();
     TestDecide();
     TestMenuDrag();
     TestGate();
