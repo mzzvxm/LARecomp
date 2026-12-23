@@ -82,6 +82,7 @@
 #include "../gpu/texture_names.h"
 #endif
 #include "mc_engine/core/draw_stats.h"
+#include "mc_engine/hooks/car_damage_texture_hooks.h"
 #include "mc_engine/hooks/guest_timing.h"
 #include "../mc_engine/hooks/display_gamma.h"
 #include "mc_engine/hooks/vinyl_trace.h"
@@ -214,6 +215,7 @@ extern "C" REX_FUNC(grcTextureXenon_ResourceCtor) {
   mcla::native_gfx::nocp::NoteHook("grcTextureXenon_ResourceCtor");
   const uint32_t grc_texture = ctx.r3.u32;
   __imp__grcTextureXenon_ResourceCtor(ctx, base);
+  mc::car_damage::TextureConstructed(grc_texture);
   // No Active() gate here, deliberately. Active() lazily initializes the whole
   // runtime and LATCHES failure, and a streamed texture can be deserialized
   // long before the graphics system is up -- one early call would disable
@@ -254,6 +256,8 @@ extern "C" REX_FUNC(grcTextureXenon_dtor) {
   // block through the guest allocator that produced it, and that allocator
   // knows nothing about the runtime's heap.
   mcla::native_gfx::ReleaseOwnedTexture(base, ctx.r3.u32);
+  // Clears the car damage objects that point here, after any draw of them ends.
+  mc::car_damage::TextureDestroying(base, ctx.r3.u32);
   __imp__grcTextureXenon_dtor(ctx, base);
 }
 
