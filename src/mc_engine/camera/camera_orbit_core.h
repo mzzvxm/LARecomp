@@ -436,6 +436,9 @@ inline bool ApplyChaseAdjust(V3& pos, V3& look, const V3& pivot, const ChaseAdju
   return true;
 }
 
+// The lowest eye the cockpit takes. Lower than this the view shows the cut ends of the driver's arms.
+inline constexpr float kCockpitLowestHeight = -0.05f;
+
 struct CockpitAdjust {
   float height = 0.0f;   // the eye, up
   float forward = 0.0f;  // the eye, along the view
@@ -450,7 +453,7 @@ inline bool ApplyCockpitAdjust(V3& pos, V3& look, const CockpitAdjust& a) {
   const V3 ahead = Normalize({view.x, 0.0f, view.z}, {0.0f, 0.0f, 1.0f});
   const V3 right = Cross(ahead, {0.0f, 1.0f, 0.0f});
   V3 move = Add(Scale(ahead, a.forward), Scale(right, a.side));
-  move.y += a.height;
+  move.y += std::max(a.height, kCockpitLowestHeight);
   V3 axis;
   if (a.tilt != 0.0f && RaiseAxis(view, axis)) view = RotAxis(view, axis, a.tilt);
   pos = Add(pos, move);
