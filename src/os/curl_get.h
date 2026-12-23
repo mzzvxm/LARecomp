@@ -7,7 +7,7 @@
 // call: the setting WEATHER: REAL did nothing on Linux and the Steam Deck.
 //
 // libcurl is on every system the game runs on (SteamOS and its Game Mode container, Arch, Ubuntu, Fedora: Steam itself needs it), so it is
-// found at run time, not linked: libcurl.so.4, else libcurl-gnutls.so.4 (on macOS its own libcurl.4.dylib). A PC without it only lacks the features that need the network;
+// found at run time, not linked: libcurl.so.4, else libcurl-gnutls.so.4 (on macOS its own /usr/lib/libcurl.4.dylib). A PC without it only lacks the features that need the network;
 // the program still starts. The few option numbers libcurl's ABI fixes (curl.h) are in curl_get.cpp.
 //
 // HttpGet is for one small answer (a JSON line): no redirects are followed, the body is capped, the whole request has a time limit. Safe from
