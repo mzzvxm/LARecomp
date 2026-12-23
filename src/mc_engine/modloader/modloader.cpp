@@ -3892,6 +3892,13 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
 
         const auto known = donor_names.find(child.hash);
         std::string name = known != donor_names.end() ? known->second : std::string();
+        // The game ships the GT-R's tune as a placeholder; gtr_restore makes the real one, but only while
+        // no mod's archive holds that file. Copying the placeholder here would keep the restored car from
+        // ever getting its tune (a car that crawls), so it stays out of the folder.
+        if (name == donor + ".xct" && donor == "vp_nsn_gtr_08" &&
+            larecomp::settings::restore_gtr_r35.Get()) {
+            continue;
+        }
         if (!name.empty() &&
             std::find(built.begin(), built.end(), name) != built.end()) {
             continue;
