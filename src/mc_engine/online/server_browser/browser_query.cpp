@@ -12,6 +12,7 @@
 
 #include "../rate_my_ride/rmr_net.h"
 #include "../relay_info.h"
+#include "../server_alias.h"
 #include "../socket_safety.h"
 
 #ifdef _WIN32
@@ -224,6 +225,7 @@ void AddTarget(std::vector<Target>& list, std::set<std::string>& seen, const std
     if (t.host.empty() || t.host.size() > 253) return;
     for (char c : t.host)
         if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-')) return;
+    t.host = larecomp::server_alias::ShownHost(t.host);  // the official server is one row however it is spelled
     t.address = t.host + ":" + std::to_string(t.port);
     for (auto& existing : list) {
         if (existing.address == t.address) {
@@ -373,6 +375,7 @@ MasterAnswer FetchMaster(const std::string& address, const Options& opts) {
     std::string host;
     uint16_t port = kMasterPort;
     SplitHostPort(address, host, port);
+    host = larecomp::server_alias::ShownHost(host);
     const auto res = rmr::net::Post(host, port, "/servers", {}, opts.master_connect_timeout_ms,
                                     opts.master_io_timeout_ms);
     out.transport_ok = res.transport_ok;
