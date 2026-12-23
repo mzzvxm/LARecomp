@@ -248,14 +248,18 @@ struct GarageOrbit {
   // The game's own framing: the view line (a point on it and its direction) its camera was last accepted on, and the previous
   // pose and idle settle time used by the radius tracker and re-latch.
   V3 game_pos, game_back;
-  V3 prev_raw_pos;
+  V3 prev_raw_pos, prev_raw_back;
   bool prev_raw_valid = false;
   float idle_sync_time = 0.0f;
   bool raw_active = false;
   bool skip_idle_delta = false;
+  bool zoom_before = false;
+  float min_radius = 0.0f;
   bool game_valid = false;
 };
 inline constexpr float kGarageSettleSeconds = 0.15f;
+// No zoom takes our arm below this (or below where it latched, if that is nearer): inside it the camera is in the car.
+inline constexpr float kGarageMinRadius = 3.0f;
 // How far the game's camera may leave its view line, or turn from it, before it counts as a new framing. A zoom does neither.
 inline constexpr float kGarageReframeOffset = 0.1f;
 inline constexpr float kGarageReframeAngle = 0.02f;
@@ -283,6 +287,7 @@ inline bool LatchGarageOrbit(GarageOrbit& g, const V3& pivot, float floor_y, con
   g.base_angle = std::atan2(arm.x, arm.z); g.base_elevation = seated; g.elevation = elevation;
   g.seated_elevation = seated; g.seated_valid = true;
   g.idle_sync_time = kGarageSettleSeconds;
+  g.min_radius = std::min(radius, kGarageMinRadius);
   GarageSyncRaw(g, raw);
   return true;
 }
@@ -345,17 +350,29 @@ inline void GarageObserveRaw(GarageOrbit& g, const GarageRaw& raw, bool stick_ac
   }
 }
 
-// No zoom flag: on idle frames our radius moves by as much as the game's camera moved along its own view line, which is its zoom
-// and nothing else, so zooming in and out returns to the same radius at any angle. A drag moves the game's camera but not our radius
-// (a wheel tick during a held drag is not followed); the first idle frame is skipped because the game's pose lags the stick by one
-// frame, but the previous pose is still updated. Every zoom route (wheel, triggers, keyboard) is covered.
-inline bool GarageTrackRadius(GarageOrbit& g, const GarageRaw& raw, bool stick_active) {
+// Our radius moves by as much as the game's camera zoomed. A camera that stays aimed at its target changes its distance D to it by
+// exactly Dot(pos1 - pos0, back0 + back1) / (1 + Dot(back0, back1)) between two ticks, which is its movement along the view line
+// while nothing turns. So zooming in and out returns to the same radius at any angle.
+// While the stick turns the camera (and for the one tick its pose lags the stick) that is followed only with a zoom input held: the
+// game's target shifts a little with the angle, and turning alone must not move our camera.
+inline bool GarageTrackRadius(GarageOrbit& g, const GarageRaw& raw, bool stick_active, bool zoom_input = false) {
   const float len = Len(raw.back);
   if (!Finite(raw.pos) || !Finite(raw.back) || !(len > 0.5f)) return false;
-  if (g.prev_raw_valid && !stick_active && !g.skip_idle_delta)
-    g.radius = std::max(0.5f, g.radius + Dot(Sub(raw.pos, g.prev_raw_pos), raw.back) / len);
+  const V3 back = Scale(raw.back, 1.0f / len);
+  const bool turning = stick_active || g.skip_idle_delta;
+  const bool zooming = zoom_input || g.zoom_before;
+  if (g.prev_raw_valid && (!turning || zooming)) {
+    const V3 prev_back = g.prev_raw_back;
+    const float cos_turn = Dot(prev_back, back);
+    if (cos_turn > 0.0f) {
+      const float delta = Dot(Sub(raw.pos, g.prev_raw_pos), Add(prev_back, back)) / (1.0f + cos_turn);
+      g.radius = std::max(g.min_radius, g.radius + delta);
+    }
+  }
   g.prev_raw_pos = raw.pos;
+  g.prev_raw_back = back;
   g.prev_raw_valid = true;
+  g.zoom_before = zoom_input;
   return true;
 }
 

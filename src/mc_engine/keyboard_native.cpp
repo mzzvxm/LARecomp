@@ -1,6 +1,7 @@
 // See keyboard_native.h for the design and what every address below is.
 #include "keyboard_native.h"
 #include "settings/immortal.h"
+#include "mc_engine/camera/menu_camera.h"
 #include "mc_engine/display/ultrawide.h"
 #include "mc_engine/hooks/run_ready.h"
 #include "larecomp_guest.h"
@@ -2275,6 +2276,22 @@ void PublishMapNavKeys(const larecomp::kbm::KeySnapshot& keys, bool enabled) {
     g_map_nav_held.store(held, std::memory_order_relaxed);
 }
 
+// The keys that zoom a camera view: the wheel, and whatever stands for the triggers.
+void PublishZoomKeys(const larecomp::kbm::KeySnapshot& keys, bool enabled) {
+    static uint32_t gen = 0;
+    static std::vector<uint8_t> list;
+    if (gen != BindingsGen()) {
+        gen = BindingsGen();
+        list = {uint8_t(larecomp::kbm::kKeyWheelUp), uint8_t(larecomp::kbm::kKeyWheelDown)};
+        for (const std::string& names : {std::string(larecomp::settings::kb_ui_lt.Get()), std::string(larecomp::settings::kb_ui_rt.Get())})
+            for (const KeyRef& key : ParseKeyList(names)) list.push_back(key.vk);
+    }
+    bool held = false;
+    if (enabled)
+        for (uint8_t vk : list) held = held || keys.Test(vk);
+    MenuCam_NoteZoomKeys(held);
+}
+
 }  // namespace
 
 void Hook_KeyboardFeed() {
@@ -2308,6 +2325,7 @@ void Hook_KeyboardFeed() {
     lat::OnPoll(keys);
 
     const bool keyboard = larecomp::settings::keyboard_native.Get();
+    PublishZoomKeys(keys, keyboard && !overlay);
     if (keyboard) FeedKeys(b, keys);
     PublishPhotoKeys(keys, keyboard && !overlay && PhotoSnapShotInFront(b));
     PublishMapNavKeys(keys, keyboard && !overlay);
@@ -2531,10 +2549,13 @@ void SetRoadMouseLookStickY(int16_t y) {
 }
 
 void ApplyRoadMouseLookStick(uint8_t* base, uint32_t user, uint32_t state, uint64_t& result) {
-    const uint64_t v = g_road_look.load(std::memory_order_relaxed);
-    if (!v || !base || !state || (result & 0xFFFFFFFFull) != 0) return;
+    if (!base || !state || (result & 0xFFFFFFFFull) != 0) return;
     const uint32_t u = user & 0xFF;
     if (u != 0 && u != 0xFF) return;
+    // This runs after everything else that writes the pad state, so these are the triggers the game reads.
+    MenuCam_NoteZoomTrigger(base[state + 6] > 30 || base[state + 7] > 30);  // X_INPUT_STATE LT at +6, RT at +7
+    const uint64_t v = g_road_look.load(std::memory_order_relaxed);
+    if (!v) return;
     const int16_t raw = int16_t(uint16_t(v >> 48));
     const int64_t stamp = int64_t(v & ((uint64_t(1) << 48) - 1));
     const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
