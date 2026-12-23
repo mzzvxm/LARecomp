@@ -7,12 +7,13 @@
 #define CLOUDS_MS 0
 #endif
 
+// The bindless heap's textures; the main depth is one of them (bindless_slots.hlsli).
 #if CLOUDS_MS
-Texture2DMS<float4> g_depth[] : register(t0, space0);
-#define CLOUD_DEPTH(p, s) g_depth[DepthSlot()].Load(p, s).r
+Texture2DMS<float4> g_textures_ms[] : register(t0, space0);
+#define CLOUD_DEPTH(p, s) g_textures_ms[BindlessTextureMSIndex(g_push.dim_slots.z)].Load(p, s).r
 #else
-Texture2D<float4> g_depth[] : register(t0, space0);
-#define CLOUD_DEPTH(p, s) g_depth[DepthSlot()].Load(int3(p, 0)).r
+Texture2D<float4> g_textures[] : register(t0, space0);
+#define CLOUD_DEPTH(p, s) g_textures[BindlessTexture2DIndex(g_push.dim_slots.z)].Load(int3(p, 0)).r
 #endif
 ByteAddressBuffer g_clouds : register(t0, space3);
 #ifdef __spirv__
@@ -32,7 +33,6 @@ struct CoverPush {
 ConstantBuffer<CoverPush> g_push : register(b0, space5);
 #endif
 
-uint DepthSlot() { return g_push.dim_slots.z < MCLA_BINDLESS_TEXTURE_COUNT ? g_push.dim_slots.z : 0u; }
 #include "clouds_cover.hlsli"
 
 // Byte offsets into CloudGpuConstants (clouds_types.h).
