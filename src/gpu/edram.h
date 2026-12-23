@@ -511,6 +511,10 @@ class EdramTargets {
               plume::RenderCommandList* list, bool* framebuffer_unset);
 
   // The target of `key` if it exists (nothing is created).
+  Target* Find(const EdramKey& key) {
+    const auto it = targets_.find(key);
+    return it == targets_.end() ? nullptr : it->second.get();
+  }
   const Target* Find(const EdramKey& key) const {
     const auto it = targets_.find(key);
     return it == targets_.end() ? nullptr : it->second.get();

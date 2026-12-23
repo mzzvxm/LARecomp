@@ -46,6 +46,7 @@ void HostPasses::DrawInto(plume::RenderCommandList*, HostImage&, const plume::Re
                           const void*, uint32_t, bool, const plume::RenderPipelineLayout*) const {}
 void PassTiming::Mark(plume::RenderCommandList*, std::string_view) {}
 void EdramTargets::RetireFramebuffersWithExtra(const plume::RenderTexture*) {}
+void EdramTargets::DestroyFramebuffersWithExtra(const plume::RenderTexture*) {}
 // The unused framebuffer function is linked in the same file as the recorder.
 std::unique_ptr<plume::RenderFramebuffer> Device::CreateFramebuffer(
     const plume::RenderFramebufferDesc&, const char*) { return {}; }
@@ -101,11 +102,12 @@ struct HostOutputImageFailureTest {
     EdramTargets targets;
     HostPasses passes;
     UpscalerMasks masks;
-    Texture depth;
+    EdramTargets::Target depth;
+    depth.texture = std::make_unique<Texture>();
     Setup(device, targets, passes, path);
     masks.passes_ = &passes;
     masks.layers_[0].coverage.texture = std::make_unique<Texture>();
-    if (masks.DepthFramebuffer(UpscalerMasks::Layer::kReactive, &depth, 1)) return false;
+    if (masks.DepthFramebuffer(UpscalerMasks::Layer::kReactive, targets, depth)) return false;
     return Recorded(path);
   }
   static bool TemporalImage(const std::filesystem::path& path, unsigned failing) {

@@ -1398,7 +1398,7 @@ void Scene::RecordUpscalerMask(const PreparedDraw& d, plume::RenderCommandList* 
   const uint32_t height = uint32_t(std::lround(d.viewport.viewport.height));
   // The game's depth, as the draw just used it (Record moved it to DEPTH_WRITE): the second draw tests
   // against it and writes none (the pipeline's key), so what the game's draw left in it stays.
-  const EdramTargets::Target* depth = edram_->Find(DepthKey(d));
+  EdramTargets::Target* depth = edram_->Find(DepthKey(d));
   if (!depth || !depth->texture || depth->layout != plume::RenderTextureLayout::DEPTH_WRITE) {
     masks.Skipped(UpscalerMasks::Skip::kNoDepth);
     return;
@@ -1413,7 +1413,7 @@ void Scene::RecordUpscalerMask(const PreparedDraw& d, plume::RenderCommandList* 
   bool clear = false;
   HostImage* image = masks.Target(layer, width, height, depth->host_samples, &clear);
   plume::RenderFramebuffer* framebuffer =
-      image ? masks.DepthFramebuffer(layer, depth->texture.get(), depth->generation) : nullptr;
+      image ? masks.DepthFramebuffer(layer, *edram_, *depth) : nullptr;
   if (!framebuffer) {
     masks.Skipped(UpscalerMasks::Skip::kNoImage);
     return;

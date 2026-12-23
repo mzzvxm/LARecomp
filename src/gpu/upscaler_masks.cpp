@@ -234,9 +234,9 @@ void UpscalerMasks::Shutdown() {
   // The GPU is idle and the heap goes later: the slots are not handed back (TemporalMotion::Shutdown).
   pair_targets_ = {};
   for (LayerState& l : layers_) {
-    l.depth_framebuffer.reset();
-    l.fb_depth = nullptr;
-    l.fb_color = nullptr;
+    if (edram_ && l.coverage.texture) {
+      edram_->DestroyFramebuffersWithExtra(l.coverage.texture.get());
+    }
     l.coverage = HostImage{};
     l.mask = HostImage{};
     l.mask_valid = false;
@@ -254,18 +254,9 @@ void UpscalerMasks::Shutdown() {
     samples = 0;
   }
   passes_ = nullptr;
+  edram_ = nullptr;
   pass_timing_ = nullptr;
   initialized_ = false;
-}
-
-void UpscalerMasks::DropFramebuffer(LayerState& layer) {
-  if (layer.depth_framebuffer && passes_) {
-    passes_->RetireFramebuffer(std::move(layer.depth_framebuffer));
-  }
-  layer.depth_framebuffer.reset();
-  layer.fb_depth = nullptr;
-  layer.fb_color = nullptr;
-  layer.fb_generation = 0;
 }
 
 void UpscalerMasks::Release() {
@@ -274,7 +265,7 @@ void UpscalerMasks::Release() {
   }
   pair_targets_.Release(*passes_);
   for (LayerState& l : layers_) {
-    DropFramebuffer(l);
+    DropFramebuffers(l.coverage.texture.get());
     passes_->ReleaseImage(l.coverage);
     passes_->ReleaseImage(l.mask);
     l.mask_valid = false;
@@ -316,13 +307,17 @@ HostImage* UpscalerMasks::Target(Layer layer, uint32_t width, uint32_t height, u
     return nullptr;
   }
   LayerState& l = layers_[size_t(layer)];
+  const plume::RenderTexture* before = l.coverage.texture.get();
   const char* name =
       layer == Layer::kReactive ? "reactive mask coverage" : "transparency mask coverage";
   if (!passes_->EnsureOutputImage(output_fallback::Kind::kUpscaler, l.coverage, width, height, kCoverageFormat, name,
                             plume::RenderTextureFlag::RENDER_TARGET, samples)) {
     ++stats_.image_failures;
-    DropFramebuffer(l);
+    DropFramebuffers(before);
     return nullptr;
+  }
+  if (l.coverage.texture.get() != before) {
+    DropFramebuffers(before);
   }
   stats_.last_samples = samples;
   if (logged_samples_[size_t(layer)] != samples) {
@@ -335,45 +330,13 @@ HostImage* UpscalerMasks::Target(Layer layer, uint32_t width, uint32_t height, u
                              : " (the main view's depth has them, mcla_gpu_msaa_with_upscaler): the "
                                "mask is the mean of the samples' masks");
   }
-  // A new image (its first use) is cleared, and the framebuffer kept for the old one is not its own.
+  // A new image (its first use) is cleared.
   // The frame's first second draw clears too; the flag stays up until a draw has gone in (Drawn()).
   if (l.coverage.layout == plume::RenderTextureLayout::UNKNOWN) {
-    DropFramebuffer(l);
     l.clear_pending = true;
   }
   *clear = l.clear_pending;
   return &l.coverage;
-}
-
-// CHECK: a framebuffer of an RGBA8 coverage image with the game's depth attachment (one sample, the
-// depth left in DEPTH_WRITE by the game's own draw, the pipelines not writing it) on D3D12 with the debug
-// layer and on Vulkan with validation: that the render pass is compatible with the pipelines of
-// VariantKey, that the depth keeps what the game's draws wrote when the game's framebuffer is bound
-// again, and that retiring this framebuffer after the depth texture it names was retired (the depth
-// target was made again at a new scale or MSAA level) is harmless.
-plume::RenderFramebuffer* UpscalerMasks::DepthFramebuffer(Layer layer,
-                                                          const plume::RenderTexture* depth,
-                                                          uint32_t generation) {
-  LayerState& l = layers_[size_t(layer)];
-  const plume::RenderTexture* color = l.coverage.texture.get();
-  if (!color || !depth || !passes_) {
-    return nullptr;
-  }
-  if (l.depth_framebuffer && l.fb_depth == depth && l.fb_color == color &&
-      l.fb_generation == generation) {
-    return l.depth_framebuffer.get();
-  }
-  DropFramebuffer(l);
-  l.depth_framebuffer = passes_->CreateFramebuffer(color, depth, "upscaler mask framebuffer");
-  if (!l.depth_framebuffer) {
-    passes_->RecordOutputFailure(output_fallback::Kind::kFramebuffer);
-    ++stats_.image_failures;
-    return nullptr;
-  }
-  l.fb_depth = depth;
-  l.fb_color = color;
-  l.fb_generation = generation;
-  return l.depth_framebuffer.get();
 }
 
 bool UpscalerMasks::Prepare(bool multisampled) {
