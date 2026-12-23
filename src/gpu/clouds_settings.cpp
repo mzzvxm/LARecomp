@@ -70,8 +70,8 @@ class CloudSettingsOwner final : public rex::SettingOwner {
 
   REX_SETTING(bool, mcla_gpu_clouds_weather_auto, true,
               "Automatically drive cloud presets from MCLA's live engine weather weights (Nice/Cloudy/Stormy/Foggy). Live.");
-  REX_SETTING(rex::i32, mcla_gpu_clouds_weather_preset, 1,
-              "Manual cloud weather preset when weather_auto is false: 0=Clear, 1=Fair, 2=Cloudy, 3=Rainy, 4=Stormy, 5=Overcast. Live.");
+  REX_SETTING(rex::i32, mcla_gpu_clouds_weather_preset, 0,
+              "Manual MCLA weather preset when weather_auto is false: 0=Nice, 1=Cloudy, 2=Stormy, 3=Foggy. Live.");
 
   REX_SETTING(rex::f64, mcla_gpu_clouds_coverage, 1.00,
               "Volumetric cloud coverage multiplier (0.0 to 2.0). Live.");
@@ -126,13 +126,11 @@ class CloudSettingsOwner final : public rex::SettingOwner {
   REX_SETTING(rex::i32, mcla_gpu_pbr_sky_debug, 0,
               "PBR Sky debug view: 0=Off, 1=Physical colours, 2=Stock gradient, 3=Raw model. Live.");
 
-  // Per-weather presets initialized to exact RealityFX RDR1 defaults
-  DEFINE_WEATHER_SETTINGS(clear,    "Clear",    0.0,   0.0,  950.0,  750.0,  8.6, 0.30,  0.15,  500.0, 1200.0, 10.0, 85.0, 0.55, 1.15, 3.0)
-  DEFINE_WEATHER_SETTINGS(fair,     "Fair",     0.30,  0.25, 650.0,  700.0, 10.0, 0.0,   0.0,  1800.0, 1300.0,  3.0, 85.0, 0.55, 1.00, 3.0)
-  DEFINE_WEATHER_SETTINGS(cloudy,   "Cloudy",   0.0,   0.0,  800.0, 1100.0,  6.0, 0.50,  0.30,  400.0, 1700.0,  8.0, 85.0, 0.55, 2.00, 3.0)
-  DEFINE_WEATHER_SETTINGS(rainy,    "Rainy",    0.0,   0.0,  550.0, 1050.0,  6.0, 0.855, 0.555, 400.0, 1300.0, 10.0, 85.0, 0.85, 2.00, 1.0)
-  DEFINE_WEATHER_SETTINGS(stormy,   "Stormy",   0.0,   0.0,  500.0, 1100.0,  6.0, 0.89,  0.51,  600.0, 1800.0, 10.0, 85.0, 0.85, 2.00, 3.0)
-  DEFINE_WEATHER_SETTINGS(overcast, "Overcast", 0.30,  0.42, 700.0, 1000.0, 10.0, 0.0,   0.0,  1650.0, 1300.0,  8.0, 85.0, 0.55, 2.00, 3.0)
+  // Per-weather presets matching MCLA's 4 engine weathers (Nice, Cloudy, Stormy, Foggy)
+  DEFINE_WEATHER_SETTINGS(nice,   "Nice",   0.30,  0.25, 650.0,  700.0, 10.0, 0.0,   0.0,  1800.0, 1300.0,  3.0, 85.0, 0.55, 1.00, 3.0)
+  DEFINE_WEATHER_SETTINGS(cloudy, "Cloudy", 0.0,   0.0,  800.0, 1100.0,  6.0, 0.50,  0.30,  400.0, 1700.0,  8.0, 85.0, 0.55, 2.00, 3.0)
+  DEFINE_WEATHER_SETTINGS(stormy, "Stormy", 0.0,   0.0,  500.0, 1100.0,  6.0, 0.89,  0.51,  600.0, 1800.0, 10.0, 85.0, 0.85, 2.00, 3.0)
+  DEFINE_WEATHER_SETTINGS(foggy,  "Foggy",  0.30,  0.42, 700.0, 1000.0, 10.0, 0.0,   0.0,  1650.0, 1300.0,  8.0, 85.0, 0.55, 2.00, 3.0)
 };
 
 #undef DEFINE_WEATHER_SETTINGS
@@ -158,7 +156,7 @@ SettingsSnapshot ReadSettings() {
   s.sun_occlusion = std::clamp(static_cast<float>(o.mcla_gpu_clouds_sun_occlusion.Get()), 0.0f, 2.0f);
 
   s.weather_auto = o.mcla_gpu_clouds_weather_auto.Get();
-  s.weather_preset = std::clamp(static_cast<int32_t>(o.mcla_gpu_clouds_weather_preset.Get()), 0, 5);
+  s.weather_preset = std::clamp(static_cast<int32_t>(o.mcla_gpu_clouds_weather_preset.Get()), 0, 3);
 
   s.coverage = std::clamp(static_cast<float>(o.mcla_gpu_clouds_coverage.Get()), 0.0f, 2.0f);
   s.density = std::clamp(static_cast<float>(o.mcla_gpu_clouds_density.Get()), 0.0f, 3.0f);
@@ -214,12 +212,10 @@ SettingsSnapshot ReadSettings() {
     p.height_offset = std::clamp(static_cast<float>(o.mcla_gpu_clouds_w_##tag##_height.Get()), -2000.0f, 4000.0f); \
   } while (0)
 
-  READ_WEATHER_SETTINGS(0, clear);
-  READ_WEATHER_SETTINGS(1, fair);
-  READ_WEATHER_SETTINGS(2, cloudy);
-  READ_WEATHER_SETTINGS(3, rainy);
-  READ_WEATHER_SETTINGS(4, stormy);
-  READ_WEATHER_SETTINGS(5, overcast);
+  READ_WEATHER_SETTINGS(0, nice);
+  READ_WEATHER_SETTINGS(1, cloudy);
+  READ_WEATHER_SETTINGS(2, stormy);
+  READ_WEATHER_SETTINGS(3, foggy);
 
 #undef READ_WEATHER_SETTINGS
   return s;

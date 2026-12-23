@@ -455,8 +455,12 @@ void VolumetricClouds::OnAnchor(const ConstantBanks::Banks& banks) {
 
 void VolumetricClouds::ComputeWeatherWeights(float out_w[6]) const {
   for (int i = 0; i < 6; ++i) out_w[i] = 0.0f;
+  // Map MCLA's 4 engine weathers (0=Nice, 1=Cloudy, 2=Stormy, 3=Foggy) onto their
+  // matching RDR1 shader slots: Nice->1(Fair), Cloudy->2(Cloudy), Stormy->4(Stormy), Foggy->5(Overcast).
+  static constexpr int kMclaToShaderSlot[4] = {1, 2, 4, 5};
   if (!settings_.weather_auto) {
-    out_w[std::clamp(settings_.weather_preset, 0, 5)] = 1.0f;
+    const int idx = std::clamp(settings_.weather_preset, 0, 3);
+    out_w[kMclaToShaderSlot[idx]] = 1.0f;
     return;
   }
 
@@ -464,27 +468,20 @@ void VolumetricClouds::ComputeWeatherWeights(float out_w[6]) const {
   //   0 = Nice, 1 = Cloudy, 2 = Stormy, 3 = Foggy
   float mw[4] = {0.0f, 0.0f, 0.0f, 0.0f};
   if (Weather_GetWeights(mw)) {
-    // Map MCLA weathers to RDR1's 6 cloud presets (Clear, Fair, Cloudy, Rainy, Stormy, Overcast):
-    //   Nice   -> 100% Fair (single clean L0 cumulus deck; avoids overlapping Clear L1 + Fair L0)
-    //   Cloudy -> 100% Cloudy
-    //   Stormy -> blend Rainy & Stormy by live wetness (VS c43.x)
-    //   Foggy  -> 100% Overcast (soft coastal marine layer)
-    const float wet_t = std::clamp((wetness_ - 0.15f) / 0.85f, 0.0f, 1.0f);
-    out_w[1] += mw[0];                         // Fair
-    out_w[2] += mw[1];                         // Cloudy
-    out_w[3] += mw[2] * (1.0f - wet_t * 0.6f); // Rainy
-    out_w[4] += mw[2] * (wet_t * 0.6f);        // Stormy
-    out_w[5] += mw[3];                         // Overcast / Foggy
+    out_w[1] = mw[0];  // Nice
+    out_w[2] = mw[1];  // Cloudy
+    out_w[4] = mw[2];  // Stormy
+    out_w[5] = mw[3];  // Foggy
     return;
   }
 
-  // Fallback: estimate coverage from xSkyhat CloudThreshold & CloudBias (same as RDR1 fallback)
-  const float est = 4.0f * std::clamp((0.55f * sky_.cloud_threshold - sky_.cloud_bias + 0.50f) * 1.15f, 0.0f, 1.0f);
-  const int lo = std::clamp(int(std::floor(est)), 0, 5);
-  const int hi = std::clamp(lo + 1, 0, 5);
+  // Fallback: estimate coverage from xSkyhat CloudThreshold & CloudBias
+  const float est = 3.0f * std::clamp((0.55f * sky_.cloud_threshold - sky_.cloud_bias + 0.50f) * 1.15f, 0.0f, 1.0f);
+  const int lo = std::clamp(int(std::floor(est)), 0, 3);
+  const int hi = std::clamp(lo + 1, 0, 3);
   const float f = est - float(lo);
-  out_w[lo] += 1.0f - f;
-  out_w[hi] += f;
+  out_w[kMclaToShaderSlot[lo]] += 1.0f - f;
+  out_w[kMclaToShaderSlot[hi]] += f;
 }
 
 bool VolumetricClouds::EnsurePipelines(uint32_t host_samples) {
@@ -892,11 +889,13 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   for (int i = 0; i < 6; ++i) w[i] = smooth_weather_w_[i];
 
   // Integrate continuous cloud wind drift and evolution phase (matches rdr1_cloud_snapshot + rdr1_cloud_weather)
+  static constexpr int kShaderSlotToMcla[6] = {0, 0, 1, 2, 2, 3};
   float weighted_wind = 0.0f;
   float weighted_evo = 0.0f;
   for (int i = 0; i < 6; ++i) {
-    weighted_wind += w[i] * settings_.presets[i].wind_speed;
-    weighted_evo += w[i] * settings_.presets[i].wind_evo;
+    const auto& p = settings_.presets[kShaderSlotToMcla[i]];
+    weighted_wind += w[i] * p.wind_speed;
+    weighted_evo += w[i] * p.wind_evo;
   }
   const float ctrl_x = std::clamp(weighted_wind, 0.0f, 500.0f) * std::max(settings_.wind_speed, 0.0f) * 0.001f;
   const float ctrl_y = std::max(weighted_evo * settings_.evolution, 0.0f);
@@ -1014,7 +1013,7 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
       fog_seen_ ? std::clamp(fog_col_[3], 0.0f, 1.0f) : 0.0f);
 
   for (int i = 0; i < 6; ++i) {
-    const auto& p = settings_.presets[i];
+    const auto& p = settings_.presets[kShaderSlotToMcla[i]];
     auto& dst = c.weather_presets[i];
     dst.v0[0] = p.l0_cov_min;
     dst.v0[1] = p.l0_cov_max;
