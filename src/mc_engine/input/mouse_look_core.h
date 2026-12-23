@@ -242,12 +242,14 @@ inline PadLookTune ResolveNewestPadTune(const PadTuneFields* tunes, int count) {
 constexpr float kBumperYawLimit = 0.785398163f;
 constexpr float kChasePitchLimit = 0.70f;
 constexpr float kMountedPitchLimit = 0.40f;
+constexpr float kCockpitUpLimit = 0.20f;  // higher than this the cockpit shows little but the roof lining
 inline PadLookLimits MouseLookLimitsForRig(const PadLookTune& tune, int32_t rig) {
   PadLookLimits out;
   if (rig == 0 || rig == 1) {
     out = tune.inplace_limits;
     if (rig == 0) out.yaw_limit_left = out.yaw_limit_right = kBumperYawLimit;
     out.pitch_limit_up = out.pitch_limit_down = kMountedPitchLimit;
+    if (rig == 1) out.pitch_limit_up = kCockpitUpLimit;
   } else {
     out.yaw_limit_left = out.yaw_limit_right = float(kPiD);
     out.pitch_limit_up = out.pitch_limit_down = kChasePitchLimit;

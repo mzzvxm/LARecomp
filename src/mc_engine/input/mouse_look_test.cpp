@@ -256,6 +256,17 @@ void TestRange() {
     CHECK(Near(MouseLookLimitsForRig(tune, 0).yaw_limit_left, kBumperYawLimit, 1e-6));
     CHECK(Near(MouseLookLimitsForRig(tune, 1).yaw_limit_left, tune.inplace_limits.yaw_limit_left, 1e-6));
     for (int rig : {0, 1}) CHECK(Near(MouseLookLimitsForRig(tune, rig).pitch_limit_down, 0.40, 1e-6));
+    // Up is a limit of its own in the cockpit only.
+    CHECK(Near(MouseLookLimitsForRig(tune, 1).pitch_limit_up, 0.20, 1e-6));
+    CHECK(Near(MouseLookLimitsForRig(tune, 0).pitch_limit_up, 0.40, 1e-6));
+    // A mouse pushed far away in the cockpit stops at the upper limit, pulled back at the lower one.
+    LookParams cockpit;
+    ApplyLookLimits(cockpit, MouseLookLimitsForRig(tune, 1));
+    LookState head;
+    StepLook(head, true, 0.0f, -10000.0f, 1.0f / 60.0f, cockpit);
+    CHECK(Near(head.pitch, -0.20, 1e-6));
+    StepLook(head, true, 0.0f, 10000.0f, 1.0f / 60.0f, cockpit);
+    CHECK(Near(head.pitch, 0.40, 1e-6));
 }
 
 void TestParked() {
