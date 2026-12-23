@@ -379,6 +379,7 @@
 
 #include "ao_gbuffer.h"
 #include "ao_light_rules.h"
+#include "contact_lamps.h"
 #include "ao_push.h"
 #include "ao_rate_rules.h"
 #include "car_body_shadow.h"
@@ -1059,7 +1060,7 @@ class AmbientOcclusion {
   bool CarSunLookupColumns(float columns[12]) const;
   // Draws those 12 floats into the 4x1 image car_sun_lookup_ with the vehicle table's pass (outside a render pass); returns its slot, kNoSlot where it
   // cannot be made.
-  uint32_t RecordCarSunLookup(plume::RenderCommandList* list, const float columns[12]);
+  uint32_t RecordCarSunLookup(plume::RenderCommandList* list, const float columns[12], const contact_lamps::Set& lamps);
   // The wetness the frame's main view draws carried (VS c43.x): the commonest value, to 0.1.
   bool PickWet(float* value) const;
   bool CanAliasGiContact(const Plan& plan) const;
@@ -1323,6 +1324,8 @@ class AmbientOcclusion {
   TextureKey car_sun_key_;
   uint64_t car_sun_frame_ = ~uint64_t(0);
   HostImage car_sun_lookup_;
+  // This frame's headlights for the apply (contact_lamps.h).
+  contact_lamps::Set GatherContactLamps();
   bool car_sun_why_logged_ = false;
   bool car_sun_logged_ = false;
   uint64_t car_sun_frames_ = 0;       // contact frames whose vehicle pixels took the image
