@@ -79,6 +79,10 @@ class VolumetricClouds {
   void PatchSkyConstants(uint64_t ps_identity, uint8_t* host_ps_bank) const;
 
   void OnPresent();
+  void ResetHistory() {
+    hist_valid_ = false;
+    pano_ready_ = false;
+  }
 
   bool wants_draws() const { return active_this_frame_; }
 

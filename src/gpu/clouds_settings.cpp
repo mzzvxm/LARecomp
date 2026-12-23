@@ -16,9 +16,9 @@ std::string Lower(std::string s) {
 
 Quality ParseQuality(const std::string& raw) {
   const std::string v = Lower(raw);
-  if (v == "quarter" || v == "low" || v == "1") return Quality::kQuarter;
-  if (v == "half" || v == "medium" || v == "on" || v == "true" || v == "2") return Quality::kHalf;
-  if (v == "full" || v == "high" || v == "ultra" || v == "3") return Quality::kFull;
+  if (v == "low" || v == "quarter" || v == "1") return Quality::kQuarter;
+  if (v == "balanced" || v == "half" || v == "medium" || v == "on" || v == "true" || v == "2") return Quality::kHalf;
+  if (v == "high" || v == "full" || v == "ultra" || v == "3") return Quality::kFull;
   return Quality::kOff;
 }
 
@@ -58,8 +58,8 @@ class CloudSettingsOwner final : public rex::SettingOwner {
   CloudSettingsOwner() : SettingOwner("larecomp") { larecomp::settings::RegisterExtraOwner(*this); }
 
   // --- Global Volumetric Cloud Settings (MCLA/GPU/Clouds) ---
-  REX_SETTING(std::string, mcla_gpu_clouds, "half",
-              "Volumetric clouds quality: off, quarter, half, full. Live.");
+  REX_SETTING(std::string, mcla_gpu_clouds, "balanced",
+              "Volumetric clouds quality: off, low (quarter res, no reflections), balanced (half res), high (full res). Live.");
   REX_SETTING(bool, mcla_gpu_clouds_hide_vanilla, true,
               "Scale MCLA's built-in 2D procedural clouds using mcla_gpu_clouds_native_2d_opacity while volumetric clouds are active. Live.");
   REX_SETTING(rex::f64, mcla_gpu_clouds_native_2d_opacity, 0.50,
@@ -148,10 +148,12 @@ void RegisterSettings() { (void)Owner(); }
 SettingsSnapshot ReadSettings() {
   const CloudSettingsOwner& o = Owner();
   SettingsSnapshot s;
-  s.quality = ParseQuality(o.mcla_gpu_clouds.Get());
+  const std::string raw_quality = Lower(o.mcla_gpu_clouds.Get());
+  s.quality = ParseQuality(raw_quality);
   s.hide_vanilla_2d = o.mcla_gpu_clouds_hide_vanilla.Get();
   s.native_2d_opacity = std::clamp(static_cast<float>(o.mcla_gpu_clouds_native_2d_opacity.Get()), 0.0f, 1.0f);
-  s.reflections = o.mcla_gpu_clouds_reflections.Get();
+  // Low quality disables cloud reflections (quarter res + no env panorama) per pause-menu tier spec.
+  s.reflections = (raw_quality == "low") ? false : o.mcla_gpu_clouds_reflections.Get();
   s.sun_occlusion = std::clamp(static_cast<float>(o.mcla_gpu_clouds_sun_occlusion.Get()), 0.0f, 2.0f);
 
   s.weather_auto = o.mcla_gpu_clouds_weather_auto.Get();
