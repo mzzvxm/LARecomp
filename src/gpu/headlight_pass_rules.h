@@ -69,9 +69,15 @@ namespace larecomp::gpu::headlight_pass {
 
 enum class Route : uint8_t { kForward = 0, kPass = 1, kBoth = 2 };
 
-constexpr Route RouteForRtLights(Route route, bool rt_lights) {
-  return rt_lights && route == Route::kForward ? Route::kPass : route;
-}
+// Ray traced local light shadows do not move the headlights to the deferred pass. The pass lights a pixel with what the G-buffer holds there, and a draw
+// whose shader writes no plane (the trees at night) leaves the surface behind it in the planes: the pass then adds that surface's lit colour over the tree,
+// and the wall shows through it. The forward stage lights each draw where it is drawn. The headlights keep their shadow map shadows; the ray traced
+// shadows are left to the lights the pass takes on its own account (street lamps and neon).
+constexpr Route RouteForRtLights(Route route, bool /*rt_lights*/) { return route; }
+
+// Whether the pass is asked for on its own account: mcla_gpu_local_lights, or the ray traced light shadows, which only this pass draws. With the headlights in
+// the forward stage nothing else would start it for the street lamps.
+constexpr bool PassAsked(bool local_lights_setting, bool rt_lights) { return local_lights_setting || rt_lights; }
 
 inline constexpr Route ParseRoute(std::string_view word) {
   if (word == "pass") {

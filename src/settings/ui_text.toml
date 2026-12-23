@@ -638,7 +638,7 @@ help = "How fast the view swings back behind the car once the delay is up. Highe
 help = "Adds traced creases and short sun shadows around cars."
 
 [rows.PM_RxGpuRtLights]
-help = "Traces shadows from nearby headlights, neon and street lamps."
+help = "Traces shadows from nearby neon and street lamps."
 
 [rows.PM_RxGpuCarSelfReflRt]
 help = "Reflects car parts even when they are outside the camera view."
