@@ -879,6 +879,7 @@ void Scene::BeginFrame(plume::RenderCommandList* list, uint32_t slot) {
     if (local_lights_) local_lights_->ResetPresetHistory();
     if (shafts_) shafts_->ResetPresetHistory();
     if (vol_) vol_->ResetPresetHistory();
+    if (clouds_) clouds_->ResetHistory();
     if (gi_integration_) gi_integration_->NoteRequestedCut();
   }
   if (frame_serial_ == 0) rendered_preset_ = gfx_preset::Current();
@@ -1747,6 +1748,7 @@ void Scene::OnDraw(const uint8_t* payload, plume::RenderCommandList* list, bool 
         ++window_.mirror_class_skips;
       }
       if (consumers && ((ao_ && ao_->wants_draws()) || (shafts_ && shafts_->wants_draws()) || (vol_ && vol_->wants_draws()) ||
+                        (clouds_ && clouds_->wants_draws()) ||
                         (screen_ && screen_->tracking()) || (ssr_ && ssr_->wants_draws()) || (local_lights_ && local_lights_->wants_draws()) ||
                         (car_refl_ && car_refl_->wants_draws()) || (car_dump_ && car_dump_->wants_draws()) ||
                         (car_frame_ && car_frame_->wants_draws()) || (headlights_ && headlights_->wants_draws()))) {
@@ -5216,7 +5218,10 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
   if (clouds_ && clouds_->wants_draws() && upload_) {
     // Volumetric clouds composite onto the main colour target BEFORE SunShafts::RecordSky()
     // so dense clouds naturally occlude sun shafts and cloud breaks cast crepuscular rays.
-    clouds_->OnResolve(record, summary, list, slot_, *upload_);
+    if (clouds_->OnResolve(record, summary, list, slot_, *upload_)) {
+      ResetListState();
+      marked_framebuffer_ = nullptr;
+    }
   }
   if (shafts_ && shafts_->wants_draws()) {
     // At the same mid-scene depth copy the sun shafts take the sky's brightness (their own passes and
