@@ -65,6 +65,7 @@
 #include "../leaderboards/lb_store.h"
 #include "../online_tables_core.h"
 #include "../rate_my_ride/rmr_protocol.h"
+#include "../server_alias.h"
 #include "../rate_my_ride/rmr_store.h"
 #include "../socket_safety.h"
 #include "../tournament_schedule.h"
