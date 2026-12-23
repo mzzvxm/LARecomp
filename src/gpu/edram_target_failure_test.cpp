@@ -1,5 +1,7 @@
 #include "device.h"
 #include "edram.h"
+#include "frame.h"
+#include "upscaler_masks.h"
 #include "output_test_directory.h"
 #include "output_guard.h"
 #include "output_warp_fixture.h"
@@ -12,6 +14,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -41,8 +44,34 @@ const ModeInfo& ModeInfoOf(Upscaler, UpscaleMode) {
 StartUpscale GetStartUpscale() { return {}; }
 bool MsaaKeptUnderUpscaler() { return false; }
 std::optional<XeSSInputLimits> ReadXeSSInputLimits(UpscaleExtent, UpscaleMode) { return std::nullopt; }
+// The masks' framebuffer case: which textures are alive, and whether a framebuffer outlived its depth.
+static bool make_framebuffers = false;
+static unsigned framebuffers_made = 0, framebuffers_gone = 0, outlived_depth = 0;
+static std::set<uint32_t> alive;  // by number: a later texture can have a dead one's address
+static uint32_t textures_made = 0;
+struct TrackedTexture final : plume::RenderTexture {
+  const uint32_t number = ++textures_made;
+  TrackedTexture() { alive.insert(number); }
+  ~TrackedTexture() override { alive.erase(number); }
+  std::unique_ptr<plume::RenderTextureView> createTextureView(const plume::RenderTextureViewDesc&) const override { return nullptr; }
+  void setName(const std::string&) override {}
+};
+struct TestFramebuffer final : plume::RenderFramebuffer {
+  const uint32_t depth;
+  explicit TestFramebuffer(const plume::RenderTexture* d) : depth(static_cast<const TrackedTexture*>(d)->number) { ++framebuffers_made; }
+  ~TestFramebuffer() override {
+    ++framebuffers_gone;
+    if (!alive.count(depth)) ++outlived_depth;
+  }
+  uint32_t getWidth() const override { return 1; }
+  uint32_t getHeight() const override { return 1; }
+};
 std::unique_ptr<plume::RenderFramebuffer> Device::CreateFramebuffer(
-    const plume::RenderFramebufferDesc&, const char*) { return nullptr; }
+    const plume::RenderFramebufferDesc& desc, const char*) {
+  if (!make_framebuffers) return nullptr;
+  return std::make_unique<TestFramebuffer>(desc.depthAttachment);
+}
+UpscalerMasks::~UpscalerMasks() = default;
 static unsigned attempted = 0;
 static plume::RenderDevice* warp_device = nullptr;
 struct TestTexture final : plume::RenderTexture {
@@ -54,6 +83,46 @@ std::unique_ptr<plume::RenderTexture> Device::CreateTexture(const plume::RenderT
   return nullptr;
 }
 struct EdramTargetFailureTest {
+  // A depth target released for want of use while the upscaler's mask has drawn against it: the mask's
+  // framebuffer goes before the texture.
+  static bool MaskFramebufferOfReleasedDepth() {
+    Device device;
+    EdramTargets targets;
+    UpscalerMasks masks;
+    FrameRing* ring = new FrameRing;  // never destroyed: its destructor wants a device
+    targets.device_ = &device;
+    targets.frames_ = ring;
+    const auto drain = [ring] {
+      while (!ring->retired_.empty()) ring->retired_.pop_front();
+    };
+    EdramKey key;
+    key.pitch = 1280;
+    key.depth = true;
+    auto owned = std::make_unique<EdramTargets::Target>();
+    owned->key = key;
+    owned->height = 32;
+    owned->texture = std::make_unique<TrackedTexture>();
+    EdramTargets::Target& depth = *owned;
+    targets.targets_.emplace(key, std::move(owned));
+    masks.layers_[0].coverage.texture = std::make_unique<TrackedTexture>();
+    masks.layers_[0].coverage.serial = 1;
+    make_framebuffers = true;
+    bool passed = masks.DepthFramebuffer(UpscalerMasks::Layer::kReactive, targets, depth) != nullptr;
+    targets.frame_ = 100000;
+    passed &= targets.Trim(1000, UINT64_MAX, 8).items == 1;
+    drain();
+    // The target is made again, and the mask draws against it.
+    depth.texture = std::make_unique<TrackedTexture>();
+    depth.height = 32;
+    passed &= masks.DepthFramebuffer(UpscalerMasks::Layer::kReactive, targets, depth) != nullptr;
+    drain();
+    masks.DropFramebuffers(masks.layers_[0].coverage.texture.get());
+    drain();
+    make_framebuffers = false;
+    std::printf("mask framebuffers made %u, destroyed %u, outliving their depth %u\n", framebuffers_made,
+                framebuffers_gone, outlived_depth);
+    return passed && framebuffers_made == 2 && framebuffers_gone == 2 && outlived_depth == 0;
+  }
   static bool Run(const std::filesystem::path& path, unsigned kind) {
     Device device;
     EdramTargets targets;
@@ -131,6 +200,11 @@ int main(int argc, char** argv) {
     std::filesystem::remove(path, error);
     std::filesystem::remove(path.string() + ".lock", error);
     std::printf("EDRAM %s production failure: %s\n", names[kind], pass ? "PASS" : "FAIL");
+    passed &= pass;
+  }
+  {
+    const bool pass = mcla::gpu::EdramTargetFailureTest::MaskFramebufferOfReleasedDepth();
+    std::printf("EDRAM released depth under the upscaler mask: %s\n", pass ? "PASS" : "FAIL");
     passed &= pass;
   }
 #if defined(_WIN32) && defined(LARECOMP_GPU_HAS_D3D12)

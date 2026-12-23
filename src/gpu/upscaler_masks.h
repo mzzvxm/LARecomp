@@ -64,6 +64,7 @@
 
 #include <plume_render_interface.h>
 
+#include "edram.h"
 #include "host_passes.h"
 #include "upscaler_mask_plan.h"
 
@@ -75,6 +76,7 @@ struct PipelineKey;
 
 class UpscalerMasks {
   friend struct HostOutputImageFailureTest;
+  friend struct EdramTargetFailureTest;
  public:
   // What a draw is, for the mask: the shadow decals of the cars and the particle families (reactive),
   // the light volumes (reactive) and the glass (transparency and composition).
@@ -139,11 +141,11 @@ class UpscalerMasks {
   // caller moves the image to COLOR_WRITE itself, outside a render pass (HostImage::layout), draws with
   // DepthFramebuffer(), and calls Drawn() once the draw is in.
   HostImage* Target(Layer layer, uint32_t width, uint32_t height, uint32_t samples, bool* clear);
-  // The framebuffer of `layer`'s image with the game's depth `depth` beside it (the depth target's
-  // texture, and `generation` of the texture it is, EdramTargets::Target::generation). Kept until the
-  // image or the depth is another one. Null when it cannot be made (logged).
-  plume::RenderFramebuffer* DepthFramebuffer(Layer layer, const plume::RenderTexture* depth,
-                                             uint32_t generation);
+  // The framebuffer of `layer`'s image with the game's depth `depth` beside it,
+  // from `edram`'s cache, which retires it before either texture goes. Null when
+  // it cannot be made (logged).
+  plume::RenderFramebuffer* DepthFramebuffer(Layer layer, EdramTargets& edram,
+                                             EdramTargets::Target& depth);
   // A second draw of `kind` is in: the layer's image holds something (and is cleared for this frame).
   void Drawn(Kind kind) {
     LayerState& l = layers_[size_t(LayerOf(kind))];
@@ -186,11 +188,6 @@ class UpscalerMasks {
   struct LayerState {
     HostImage coverage;  // RGBA8: the second draws' coverage, cleared at the layer's first draw of a frame
     HostImage mask;      // R8_UNORM (R16_FLOAT on Vulkan: upscaler_mask_plan.h Storage), the upscaler's input
-    // The coverage image's framebuffer with the game's depth beside it, for the draws that test depth.
-    std::unique_ptr<plume::RenderFramebuffer> depth_framebuffer;
-    const plume::RenderTexture* fb_depth = nullptr;
-    const plume::RenderTexture* fb_color = nullptr;
-    uint32_t fb_generation = 0;
     bool clear_pending = true;  // the next Target() is the frame's first
     bool drawn = false;         // a second draw went into `coverage` this frame
     bool mask_valid = false;
@@ -214,9 +211,11 @@ class UpscalerMasks {
   bool Prepare(bool multisampled);
   bool PreparePair();
   bool EnsureResolvedMask(size_t layer, uint32_t width, uint32_t height);
-  void DropFramebuffer(LayerState& layer);
+  // Retires the framebuffers made with `coverage` beside the depth.
+  void DropFramebuffers(const plume::RenderTexture* coverage);
 
   HostPasses* passes_ = nullptr;
+  EdramTargets* edram_ = nullptr;  // where the depth framebuffers are, once one was made
   PassTiming* pass_timing_ = nullptr;
   bool initialized_ = false;
   bool failed_ = false;
