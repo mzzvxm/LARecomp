@@ -91,6 +91,8 @@ void GiApply::Shutdown() {
   if (passes_ != nullptr) {
     ReleaseImage();
   }
+  build_.Join();  // its job uses the layout and a shader below: it ends first
+  building_ = {};
   pipelines_.clear();
   shaders_ = {};
   for (Slot& slot : slots_) {
@@ -192,26 +194,35 @@ plume::RenderShader* GiApply::ShaderFor(uint32_t which) {
   return shaders_[which].get();
 }
 
+// A pipeline not made yet is made on a worker thread (background_build.h): with a cold driver cache its compile is most of a second. Null until it is there, and the apply records nothing.
 plume::RenderPipeline* GiApply::PipelineFor(Kind kind, plume::RenderFormat format, uint32_t samples, uint32_t shader) {
+  if (build_.Collect()) {
+    if (building_.pipeline) {
+      pipelines_.push_back(std::move(building_));
+    } else {
+      pipelines_failed_ = true;
+      REXLOG_ERROR("{} a pipeline could not be made ({} host samples, shader {}): no ray traced bounce light this session (reported once)", kPrefix, building_.samples, building_.shader);
+    }
+    building_ = {};
+  }
   for (PipelineEntry& entry : pipelines_) {
     if (entry.kind == kind && entry.format == format && entry.samples == samples && entry.shader == shader) {
       return entry.pipeline.get();
     }
   }
+  if (build_.Busy()) return nullptr;
   plume::RenderShader* ps = pipelines_failed_ ? nullptr : ShaderFor(shader);
   if (!layout_ || !ps) {
     pipelines_failed_ = true;
     return nullptr;
   }
-  PipelineEntry entry;
-  entry.kind = kind;
-  entry.format = format;
-  entry.samples = samples;
-  entry.shader = shader;
-  if (kind == Kind::kLookup) {
-    // The lookup image: written whole (rgb and the linear depth in alpha), no blend.
-    entry.pipeline = passes_->CreatePipeline(*layout_, *ps, format, "gi apply lookup");
-  } else {
+  building_ = {kind, format, samples, shader, nullptr};
+  build_.Start([this, ps, kind, format, samples] {
+    if (kind == Kind::kLookup) {
+      // The lookup image: written whole (rgb and the linear depth in alpha), no blend.
+      building_.pipeline = passes_->CreatePipeline(*layout_, *ps, format, "gi apply lookup");
+      return;
+    }
     plume::RenderBlendDesc blend = plume::RenderBlendDesc::Copy();
     blend.blendEnabled = true;
     if (kind == Kind::kAdd) {
@@ -228,16 +239,9 @@ plume::RenderPipeline* GiApply::PipelineFor(Kind kind, plume::RenderFormat forma
     blend.dstBlendAlpha = plume::RenderBlend::ONE;
     blend.blendOpAlpha = plume::RenderBlendOperation::ADD;
     blend.renderTargetWriteMask = kWriteRgb;
-    entry.pipeline = passes_->CreatePipeline(*layout_, *ps, format, blend, samples, kind == Kind::kAdd ? "gi apply" : "gi apply view");
-  }
-  if (!entry.pipeline) {
-    pipelines_failed_ = true;
-    REXLOG_ERROR("{} a pipeline could not be made ({} host samples, shader {}): no ray traced bounce light this session (reported once)", kPrefix, samples, shader);
-    return nullptr;
-  }
-  plume::RenderPipeline* raw = entry.pipeline.get();
-  pipelines_.push_back(std::move(entry));
-  return raw;
+    building_.pipeline = passes_->CreatePipeline(*layout_, *ps, format, blend, samples, kind == Kind::kAdd ? "gi apply" : "gi apply view");
+  });
+  return nullptr;
 }
 
 void GiApply::Bind(plume::RenderCommandList* list, const Slot& slot) const {
@@ -427,7 +431,7 @@ bool GiApply::OnTriggerImpl(const ResolveCache::Summary& summary, plume::RenderC
   }
   if (!apply_pipeline || (up && !lookup_pipeline)) {
     Count(ga::Skip::kNoPipeline);
-    if (!no_pipeline_logged_) {
+    if (!no_pipeline_logged_ && (pipelines_failed_ || !layout_)) {
       no_pipeline_logged_ = true;
       REXLOG_WARN("{} frame {}: no layout, shader or pipeline: the pass does not run (reported once)", kPrefix, frame_);
     }

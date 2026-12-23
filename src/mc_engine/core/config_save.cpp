@@ -13,6 +13,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "mc_engine/online/server_alias.h"
 #include "settings/larecomp_settings.h"
 #include <rex/logging/log_category.h>
 
@@ -75,6 +76,12 @@ bool IsTomlInteger(std::string_view v) {
 }  // namespace
 
 std::optional<std::string> CvarTomlValue(std::string_view name, std::string_view value) {
+  // The online client is given the official server's numeric address; the file gets the server's name.
+  std::string shown;
+  if (name == "mcla_online_server") {
+    shown = larecomp::server_alias::ShownAddress(std::string(value));
+    value = shown;
+  }
   const larecomp::cvar::FlagEntry* info = larecomp::cvar::GetFlagInfo(name);
   bool bare = false;
   if (info) {

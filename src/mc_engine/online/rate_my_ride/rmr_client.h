@@ -6,7 +6,9 @@
 // runtime applies to the next one):
 //   rmr_server set, online on -> that server ("host[:port]")
 //   mcla_online_enable on     -> the relay host (mcla_online_server) on
-//                                rmr_server_port, i.e. the shared server
+//                                rmr_server_port, i.e. the shared server; the
+//                                official one when that host has no Rate My
+//                                Ride (rmr_fallback.h)
 //   otherwise                 -> a local store in <user data>/ratemyride, which
 //                                every profile on this machine shares
 // Requests run on one background thread so the game never waits on the
@@ -18,6 +20,7 @@
 #include <functional>
 #include <string>
 
+#include "rmr_fallback.h"
 #include "rmr_protocol.h"
 
 namespace rmr::client {
@@ -25,10 +28,10 @@ namespace rmr::client {
 bool Enabled();
 bool Diag();
 
-// Where the shared server is, by the rules above: true with its host and port,
-// false when requests stay in a local store. The leaderboards ride on the same
-// server, so they ask here too.
-bool ResolveServer(std::string& host, uint16_t& port);
+// Where a request made now goes, by the rules above; `own.remote` is false when
+// requests stay in a local store. Waits for nothing. The leaderboards ride on the
+// same server, so they ask here too.
+Destination CurrentDestination();
 
 // The user data root (the directory the profiles live in).
 std::filesystem::path UserDataRoot();
@@ -40,7 +43,7 @@ std::filesystem::path UserDataRoot();
 Token PlayerToken();
 uint64_t PlayerOwnerKey();
 
-// Human-readable destination of the next request ("local <dir>" / "host:port").
+// Human-readable destination of the next request ("local <dir>" / "server host:port").
 std::string DescribeTarget();
 
 using Done = std::function<void(Response&&)>;

@@ -3382,6 +3382,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_reflection_marker": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/GPU",
+  "help": "\"Leaves out the few far city corners that have no reflection height, which drew tall dark blocks in the water. \"\n    \"Applies live when the shader variant is available.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_glow_visibility": {
   "type": "std::string",
   "default": "\"soft\"",
@@ -5183,7 +5194,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/GPU",
-  "help": "\"Debug (A/B): load the upscalers' libraries only when they are needed. On (the default): \"\n    \"AMD's FidelityFX runtime (amd_fidelityfx_upscaler_*.dll, 35 to 55 MiB) is opened when an FSR \"\n    \"is first used, not at every start (an AMD graphics card still asks it at the start, because \"\n    \"only the runtime can say whether FSR 4 is offered), and NVIDIA's Streamline and DLSS (D3D12 on \"\n    \"an RTX card) start their background warm-up only once the pause menu's UPSCALING row has been \"\n    \"shown or DLSS frame generation is chosen, not five seconds after every start; DLSS and FSR \"\n    \"chosen at the start load at the start as always. Off: the old behaviour, FidelityFX opened by \"\n    \"every start and the DLSS warm-up five seconds after the game first draws. Read at the start.\"",
+  "help": "\"Debug (A/B): load the upscalers' libraries only when they are needed. On (the default): \"\n    \"AMD's FidelityFX runtime (amd_fidelityfx_upscaler_*.dll, 35 to 55 MiB) is opened when an FSR \"\n    \"is first used, not at every start (an AMD graphics card still asks it at the start, because \"\n    \"only the runtime can say whether FSR 4 is offered), and NVIDIA's Streamline and DLSS (D3D12 on \"\n    \"an RTX card) start their background warm-up only once the player is at the UPSCALING or FRAME \"\n    \"GENERATION row or DLSS frame generation is chosen, not five seconds after every start; DLSS and FSR \"\n    \"chosen at the start load at the start as always. Off: the old behaviour, FidelityFX opened by \"\n    \"every start and the DLSS warm-up five seconds after the game first draws. Read at the start.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::kRequiresRestart"
@@ -5705,7 +5716,7 @@
   "type": "f64",
   "default": "3.14159",
   "category": "MCLA/Camera",
-  "help": "\"How far the view may turn left or right, in radians. Pi is all the way \"\n    \"round. This caps our own angle; the boom path also uses the game's own lookaround limits.\"",
+  "help": "\"How far the view may turn left or right, in radians. Pi is all the way \"\n    \"round. This caps our own angle.\"",
   "traits": [
    "rex::Range{0.1, 3.15}",
    "rex::kDebugOnly"
@@ -5717,7 +5728,7 @@
   "type": "f64",
   "default": "0.7",
   "category": "MCLA/Camera",
-  "help": "\"How much tilt the mouse may accumulate, in radians. This caps our own \"\n    \"angle; on the boom path a smaller cap scales the injected right-stick deflection against the game's full lift.\"",
+  "help": "\"How much tilt the mouse may accumulate, in radians. This caps our own \"\n    \"angle.\"",
   "traits": [
    "rex::Range{0.05, 1.5}",
    "rex::kDebugOnly"
@@ -5815,9 +5826,9 @@
  },
  "cam_freelook_return_delay": {
   "type": "f64",
-  "default": "0.35",
+  "default": "1.5",
   "category": "MCLA/Camera",
-  "help": "\"Seconds the mouse has to sit still before the view starts easing back \"\n    \"behind the car. The game's own equivalent is LookaroundDelayTime. Set it \"\n    \"very high to keep the view wherever it was left.\"",
+  "help": "\"Mouse look: how long the view waits after your last turn before it swings back behind the car. \"\n    \"INSTANT (0 seconds) starts the swing right away. With the mouse, the view stays where you leave it while the car is parked.\"",
   "traits": [
    "rex::Range{0.0, 30.0}"
   ],
@@ -5833,7 +5844,7 @@
   "type": "f64",
   "default": "4.0",
   "category": "MCLA/Camera",
-  "help": "\"How quickly the matrix-fallback view eases back once the delay is up, as a \"\n    \"fraction of the remaining angle per second. On the driving boom the game's own LookaroundDecayRate returns the view \"\n    \"like the pad, so this rate only applies when the boom path is off.\"",
+  "help": "\"How fast the view swings back behind the car once the delay is up. 4 is \"\n    \"the calm speed; higher is faster. The swing always starts and ends gently.\"",
   "traits": [
    "rex::Range{0.1, 40.0}"
   ],

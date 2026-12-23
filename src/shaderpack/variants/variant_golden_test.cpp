@@ -75,6 +75,7 @@
 #endif
 #if __has_include("shaderpack/variants/gbuffer.h")
 #include "shaderpack/variants/gbuffer.h"
+#include "shaderpack/variants/gbuffer_night.h"
 #define GOLDEN_HAS_GBUFFER 1
 #endif
 // The golden test checks the G-buffer's day vertex variant (feature 12) against its three retail shader inputs.
@@ -606,8 +607,11 @@ int main(int argc, char** argv) {
         Check(CountOccurrences(t, "float4 HeadlightLight(") == 1 && CountOccurrences(t, "float2 GbRt1Encode(float3 n)") == 1 &&
                   t.find("float4 HeadlightLight(") < t.rfind("void main(") && t.find("float2 GbRt1Encode(float3 n)") < t.rfind("void main("),
               label + ": both helpers are before main (the last `void main(`: the G-buffer helper's header comment names it too), once");
+        // The G-buffer's night stage has one RT1 output in every shader: a pane (its row: IsGBufferNightPane) only clears it, the others clear it and then write the encoded normal.
+        const size_t encoded = sp::IsGBufferNightPane(file->stem) ? 0 : 1;
         Check(CountOccurrences(t, "hlLight.") == CountOccurrences(hl_alone.hlsl, "hlLight.") && CountOccurrences(t, " = HeadlightLight(") == 1 &&
-                  CountOccurrences(t, "oC1 : SV_Target1") == 1 && CountOccurrences(t, "oC1 = GbRt1Encode(") == 1,
+                  CountOccurrences(t, "oC1 : SV_Target1") == 1 && CountOccurrences(t, "oC1 = float2(0.0f, 0.0f);") == 1 &&
+                  CountOccurrences(t, "oC1 = GbRt1Encode(") == encoded,
               label + ": the headlight's term and the G-buffer's output are in once");
         Check(t.size() > hl_alone.hlsl.size() && t.size() > gb_alone.hlsl.size(), label + ": more than either alone");
         if (dxc.enabled()) {

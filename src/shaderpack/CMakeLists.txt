@@ -112,6 +112,7 @@ add_library(larecomp_shaderpack STATIC
     variants/luminance_scale.cpp
     variants/road_mirror_blur.cpp
     variants/glow_neutral.cpp
+    variants/reflect_marker.cpp
     variants/ui_sharp.cpp
     variants/headlight.cpp
     variants/gbuffer.cpp
@@ -290,6 +291,15 @@ add_executable(larecomp_glow_neutral_test EXCLUDE_FROM_ALL
     variants/glow_neutral.cpp)
 target_compile_features(larecomp_glow_neutral_test PRIVATE cxx_std_23)
 target_include_directories(larecomp_glow_neutral_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
+
+# The reflection height marker: the rule and the edit of the far city's reflection vertex shaders, no compiler or game files. Optional
+# folders of translated HLSL (in, and out for DXC) check the real text:
+#   cmake --build <dir> --target larecomp_reflect_marker_test, then run src/shaderpack/larecomp_reflect_marker_test (exit 0 = passed).
+add_executable(larecomp_reflect_marker_test EXCLUDE_FROM_ALL
+    variants/reflect_marker_test.cpp
+    variants/reflect_marker.cpp)
+target_compile_features(larecomp_reflect_marker_test PRIVATE cxx_std_23)
+target_include_directories(larecomp_reflect_marker_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
 # The rule that a pixel shader is in one shader variant only (variant_overlap.h), and the car paint's case (the car self-reflection
 # variant edits it, the shadow filter's leaves it out), need no compiler, renderer or game files either:

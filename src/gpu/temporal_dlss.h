@@ -97,7 +97,7 @@
 //     not started with it (a Vulkan game has no live switch to DLSS, so no pre-warm), the worker
 //     makes one context per mode (the saved mode first) at the real sizes a few
 //     seconds after the game first draws (with mcla_gpu_upscaler_lazy_load on, the default, once the
-//     pause menu has shown its UPSCALING row or DLSS frame generation is chosen: gpu.h
+//     player has been at the UPSCALING or FRAME GENERATION row or DLSS frame generation is chosen: gpu.h
 //     NoteUpscalerInterest, upscaler_load_policy.h; a game that never asks loads nothing of
 //     Streamline), each with the same first evaluation, and frees it at once:
 //     nothing is kept in video memory. On D3D12 it begins with Streamline's own start (slInit and

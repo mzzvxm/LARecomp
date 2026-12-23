@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "../online_preflight.h"
+#include "../server_alias.h"
 
 namespace larecomp::browser::joinserver {
 
@@ -121,7 +122,7 @@ inline ParseResult Parse(std::string_view text) {
             return out;
         }
     }
-    out.target.host = std::string(host);
+    out.target.host = larecomp::server_alias::ShownHost(std::string(host));
     out.target.port = uint16_t(port);
 
     if (!has_mode) {

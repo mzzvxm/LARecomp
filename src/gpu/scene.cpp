@@ -27,6 +27,7 @@
 #include "ab.h"
 #include "ao.h"
 #include "car_dump.h"
+#include "traffic_shadow.h"
 #include "car_frame.h"
 #include "hdr_tonemap_rules.h"
 #include "headlight_rig.h"
@@ -1699,6 +1700,11 @@ void Scene::OnDraw(const uint8_t* payload, plume::RenderCommandList* list, bool 
       // The game's cone mesh under a lamp (xrage_spotlightfog): the volumetric light of this frame holds the same lamps, with depth and a medium
       // (mcla_gpu_vol_keep_cones draws both). Not recorded; counted with the culled draws.
       ++window_.no_effect[size_t(NoEffect::kCulled)];
+    } else if (r.traffic_cascade && [&] {
+                 const car_dump::CarMatrices m = car_dump::DecodeCarMatrices(banks.vs.data());
+                 return traffic_shadow::PartDrawnElsewhere(m.bone_valid, m.palette.m[3][0], m.palette.m[3][1], m.palette.m[3][2]);
+               }()) {
+      ++window_.no_effect[size_t(NoEffect::kCulled)];
     } else {
       ++window_.prepared;
       // The rear view mirror's draws (mirror_draws.h) are told by their viewport for the census; with mcla_gpu_mirror_class they also stay out of
@@ -2180,6 +2186,12 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
       }
     }
   }
+  // The far city's mirror image on the water: a vertex with no reflection height in its colour gets no position (shaderpack/variants/reflect_marker.h).
+  constexpr uint32_t marker_feature = larecomp::shaderpack::kFeatureReflectMarker;
+  if (d.vs && (d.vs->features & chain::FeatureBit(marker_feature))) {
+    pipeline_key.vs_variant = variant_wait::ReflectMarkerDrawWord(pipeline_key.vs_variant, larecomp::settings::mcla_gpu_reflection_marker.Get(),
+                                                                  [&](uint32_t word) { return d.vs->HasWord(word); });
+  }
   // The per-texture material row (gbuffer_materials.h) of the texture the draw's pixel shader takes its colour from (the material table's diffuse slot: slot 0 for almost every shader, the
   // windows', tiles' and metal props' second), looked up once per draw that writes the planes (a cache hit; empty at no cost unless a table file exists or the census is on).
   // CHECK: not compiled with the rest of Scene (no build in this package).
@@ -2224,6 +2236,10 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
         ui_fallback.key = key;
         ui_fallback.key.ps_variant = chain::SpecOf(key.ps_variant);
         return &ui_deferral;
+      }
+      // The reflection's vertex variant has the game's own pipeline to fall back to (below).
+      if (chain::HasFeature(key.vs_variant, marker_feature)) {
+        return &waits;
       }
       return variant_wait::AskFor(extras_of(key)) == variant_wait::Ask::kAlways ? &waits : &deferral;
     };
@@ -2277,6 +2293,15 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
       }
       d.pipeline = pipelines_->Get(pipeline_key, inputs, ask_for(pipeline_key), &pending);
     }
+    if (!d.pipeline && chain::HasFeature(pipeline_key.vs_variant, marker_feature)) {
+      // Being made in the background, or its build failed: the game's own vertex shader draws meanwhile.
+      if (!pending) {
+        pipelines_->NoteVariantFailedDraw();
+      }
+      pipeline_key.vs_variant = chain::SpecOf(pipeline_key.vs_variant);
+      pending = false;
+      d.pipeline = pipelines_->Get(pipeline_key, inputs, ask_for(pipeline_key), &pending);
+    }
     if (ui_fallback.used) {
       // CHECK: on D3D12 and Vulkan, compare consecutive cold UI frames as the
       // sharpening takes over. The same draw still writes colour and stencil.
@@ -2301,6 +2326,10 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
   if (!glow_neutral_logged_ && chain::HasFeature(pipeline_key.ps_variant, glow_feature)) {
     glow_neutral_logged_ = true;
     REXLOG_INFO("[gpu] reflected lamp glow: using BC1 chroma correction (PS {:016X}, variant {:#x})", d.key.ps, pipeline_key.ps_variant);
+  }
+  if (!reflect_marker_logged_ && chain::HasFeature(pipeline_key.vs_variant, marker_feature)) {
+    reflect_marker_logged_ = true;
+    REXLOG_INFO("[gpu] water reflection: vertices with no reflection height are left out (VS {:016X}, variant {:#x})", d.key.vs, pipeline_key.vs_variant);
   }
   Lap(Stage::kPipeline);
 
@@ -2804,10 +2833,10 @@ void Scene::NoteAmbientOcclusion(const ConstantBanks::Banks& banks, const Prepar
     ssr_->OnMainDraw(draw.match, banks);  // the road's wetness (VS c43.x) before the trigger
   }
   if (shafts_ && shafts_->wants_draws()) {
-    shafts_->OnMainDraw(draw.match, banks, vs_identity, ps_identity);
+    shafts_->OnMainDraw(draw.match, banks, vs_identity, ps_identity, draw.stencil_ids);
   }
   if (vol_ && vol_->wants_draws()) {
-    vol_->OnMainDraw(draw.match, banks, vs_identity, ps_identity);
+    vol_->OnMainDraw(draw.match, banks, vs_identity, ps_identity, draw.stencil_ids);
   }
   if (car_refl_ && car_refl_->wants_draws()) {
     car_refl_->OnMainDraw(draw.match, draw.stencil_ids);

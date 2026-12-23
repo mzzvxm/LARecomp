@@ -36,11 +36,13 @@
 // The generated blobs of this pass's shaders (src/gpu/CMakeLists.txt larecomp_gpu_host_shader), included here beside host_shaders.h's
 // macros so that file is not touched: the arrays have internal linkage.
 #if defined(LARECOMP_GPU_HAS_D3D12)
+#include "car_shadow_map_damage_vs.hlsl.dxil.h"
 #include "car_shadow_map_vs.hlsl.dxil.h"
 #include "car_shadow_matrix_ps.hlsl.dxil.h"
 #include "car_shadow_view_ps.hlsl.dxil.h"
 #endif
 #if defined(LARECOMP_GPU_HOST_SPIRV)
+#include "car_shadow_map_damage_vs.hlsl.spirv.h"
 #include "car_shadow_map_vs.hlsl.spirv.h"
 #include "car_shadow_matrix_ps.hlsl.spirv.h"
 #include "car_shadow_view_ps.hlsl.spirv.h"
@@ -71,6 +73,7 @@ LiveText& Setting() {
 }
 
 HostShaderBlob VertexBlob() { return MCLA_GPU_HOST_SHADER_BLOB(car_shadow_map_vs); }
+HostShaderBlob DamagedVertexBlob() { return MCLA_GPU_HOST_SHADER_BLOB(car_shadow_map_damage_vs); }
 HostShaderBlob MatrixBlob() { return MCLA_GPU_HOST_SHADER_BLOB(car_shadow_matrix_ps); }
 HostShaderBlob ViewBlob() { return MCLA_GPU_HOST_SHADER_BLOB(car_shadow_view_ps); }
 
@@ -143,6 +146,17 @@ bool CarShadowMap::MakeShaders() {
   layout_ = device_->CreatePipelineLayout(builder, "car shadow map layout");
   const HostShaderBlob vs = VertexBlob();
   vertex_shader_ = device_->CreateShader(vs.data, vs.size, "main", vs.name);
+  // The dented parts' pipelines read the damage texture: the heap's textures (space0) and samplers (space1), the push at space2.
+  // Without them a dented part casts its undamaged shape.
+  plume::RenderPipelineLayoutBuilder dented;
+  dented.begin(/*isLocal=*/false, /*allowInputLayout=*/true);
+  dented.addDescriptorSet(heap_->texture_set_builder());
+  dented.addDescriptorSet(heap_->sampler_set_builder());
+  dented.addPushConstant(0, 2, sizeof(rules::DamagedPush), plume::RenderShaderStageFlag::VERTEX);
+  dented.end();
+  damaged_layout_ = device_->CreatePipelineLayout(dented, "car shadow map dented layout");
+  const HostShaderBlob damaged = DamagedVertexBlob();
+  damaged_shader_ = device_->CreateShader(damaged.data, damaged.size, "main", damaged.name);
   const HostShaderBlob matrix = MatrixBlob();
   matrix_shader_ = passes_->CreateShader(matrix.data, matrix.size, matrix.name);
   if (!layout_ || !vertex_shader_ || !matrix_shader_) {
@@ -179,6 +193,8 @@ void CarShadowMap::Shutdown() {
   matrix_shader_.reset();
   vertex_shader_.reset();
   layout_.reset();
+  damaged_shader_.reset();
+  damaged_layout_.reset();
   ready_ = false;
   view_ = CarShadowMapView{};
   device_ = nullptr;
@@ -205,7 +221,7 @@ std::string CarShadowMap::VariantName(uint32_t variant) const {
     return std::format("car shadow view ({} samples)", variant - kViewVariantBase);
   }
   const uint32_t topology = rules::VariantTopology(variant);
-  return std::format("car shadow depth ({} stride {}, {})",
+  return std::format("car shadow depth{} ({} stride {}, {})", variant & rules::kDamagedVariant ? ", dented" : "",
                      rules::VariantKind(variant) == rules::PositionKind::kHalf4 ? "half4" : "float3", rules::VariantStride(variant),
                      topology == uint32_t(plume::RenderPrimitiveTopology::TRIANGLE_STRIP) ? "strip" : "list");
 }
@@ -219,8 +235,12 @@ std::unique_ptr<plume::RenderPipeline> CarShadowMap::MakeDepthPipeline(uint32_t 
                                                                               : plume::RenderFormat::R32G32B32_FLOAT,
                                           0, 0);
   plume::RenderGraphicsPipelineDesc desc;
-  desc.pipelineLayout = layout_.get();
-  desc.vertexShader = vertex_shader_.get();
+  const bool dented = (variant & rules::kDamagedVariant) != 0;
+  if (dented && (!damaged_layout_ || !damaged_shader_)) {
+    return nullptr;
+  }
+  desc.pipelineLayout = dented ? damaged_layout_.get() : layout_.get();
+  desc.vertexShader = dented ? damaged_shader_.get() : vertex_shader_.get();
   desc.pixelShader = nullptr;  // depth only
   desc.inputSlots = &slot;
   desc.inputSlotsCount = 1;
@@ -623,11 +643,23 @@ bool CarShadowMap::OnResolve(const ResolveRecord& record, const ResolveCache::Su
       ++unusable;  // pending or failed: the frame is held below, a failed one is left out
       continue;
     }
+    // A dented part draws with the dent. While that pipeline is still being made (or if it cannot be), the part casts its
+    // undamaged shape, as before.
+    bool dented = false;
+    if (d.damage.valid) {
+      bool waiting = false;
+      if (plume::RenderPipeline* damaged = Pipeline(variant | rules::kDamagedVariant, &waiting)) {
+        pipeline = damaged;
+        dented = true;
+      }
+    }
     Item& item = items_.emplace_back();
     item.draw = &d;
+    item.dented = dented;
     item.pipeline = pipeline;
     item.key.mesh = d.mesh_key;
-    item.key.variant = variant;
+    // The key says which shader: a car repaired (or just dented) is drawn again, never kept from the other shape.
+    item.key.variant = dented ? variant | rules::kDamagedVariant : variant;
     item.key.position_offset = d.position_offset;
     rules::ModelToClip(fit, d.model_to_world, item.key.clip);
   }
@@ -678,7 +710,8 @@ bool CarShadowMap::OnResolve(const ResolveRecord& record, const ResolveCache::Su
     for (int k = 0; k < 3; ++k) {
       extent[k] = draw.has_box ? std::max(std::abs(double(draw.box_min[k])), std::abs(double(draw.box_max[k]))) : fit.half_extent;
     }
-    reuse = rules::SamePart(saved_parts_[i], items_[i].key, extent, fit);
+    // A dent can change under the same texture: a dented part is drawn every frame.
+    reuse = !items_[i].dented && rules::SamePart(saved_parts_[i], items_[i].key, extent, fit);
   }
   //
   if (reuse || carry_map) {
@@ -760,16 +793,37 @@ void CarShadowMap::RecordMap(plume::RenderCommandList* list) {
   list->setViewports(&viewport, 1);
   const plume::RenderRect scissor(0, 0, int32_t(map_.size), int32_t(map_.size));
   list->setScissors(&scissor, 1);
-  list->setGraphicsPipelineLayout(layout_.get());
   const plume::RenderPipeline* bound = nullptr;
+  const plume::RenderPipelineLayout* bound_layout = nullptr;
   for (const Item& item : items_) {
     const car_frame::Draw& d = *item.draw;
     const DrawGeometry& g = d.geometry;
+    const plume::RenderPipelineLayout* layout = item.dented ? damaged_layout_.get() : layout_.get();
+    if (layout != bound_layout) {
+      list->setGraphicsPipelineLayout(layout);
+      if (item.dented) {
+        list->setGraphicsDescriptorSet(heap_->texture_set(), 0);
+        list->setGraphicsDescriptorSet(heap_->sampler_set(), 1);
+      }
+      bound_layout = layout;
+      bound = nullptr;
+    }
     if (item.pipeline != bound) {
       list->setPipeline(item.pipeline);
       bound = item.pipeline;
     }
-    list->setGraphicsPushConstants(0, item.key.clip, 0, kPushBytes);
+    if (item.dented) {
+      const rules::DamagedPush push = rules::MakeDamagedPush(item.key.clip, d.damage);
+      list->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+      if (!dented_logged_) {
+        dented_logged_ = true;
+        REXLOG_INFO("{} the car is dented: its dented parts are drawn with the game's own dent (vertex shader {:016X}, depth {:.3f}; "
+                    "reported once)",
+                    kPrefix, d.vs, d.damage.centre[3]);
+      }
+    } else {
+      list->setGraphicsPushConstants(0, item.key.clip, 0, kPushBytes);
+    }
     // The draw's own vertex view, shifted to its POSITION element (checked usable above), at the stride its main-view draw read.
     plume::RenderVertexBufferView view = g.vertex_views[d.position_slot];
     view.buffer.offset += d.position_offset;

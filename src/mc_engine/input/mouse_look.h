@@ -38,6 +38,10 @@ void Want(Client client);
 // Once per game frame. Decides, from the wants and the facts, whether relative mouse mode should be on, and posts the change to the UI thread. Logs every change.
 void Tick();
 
+// The view the mouse left may stay (while the car is parked): the keyboard and mouse were used last and no cutscene is placing the camera.
+// A menu, the map, the phone, an overlay or lost focus do not change that. Any thread.
+bool KeepsViewWhenParked();
+
 // The raw counts since the client's last Take, and whether relative mode is on for it. False (and zeros) when it is not, or when the other client owns the mouse.
 bool Take(Client client, float& dx, float& dy);
 
@@ -48,5 +52,10 @@ bool Engaged();
 // steer their cameras with it, and the pause menu's way into the photo mode is that stick pushed sideways (mouse_menu_drag, mouse_look_core.h
 // StepDrag). The deflection worked out by the last Tick, as the pad's axes (positive = right / up); false while no drag is on. Any thread.
 bool MenuDragAxes(int16_t& rx, int16_t& ry);
+
+// For a camera whose angles are written directly (photo mode, the garage's car view): the counts of the drag to turn by in this frame
+// (mouse_look_core.h StepDragTurn). Call it every frame the camera is in front, with the frame's time: while it is called the drag is that
+// camera's and MenuDragAxes gives no stick. What was dragged before the first call is dropped. One thread at a time (the camera tick).
+void TakeDragTurn(float dt, float& dx, float& dy);
 
 }  // namespace larecomp::mouselook

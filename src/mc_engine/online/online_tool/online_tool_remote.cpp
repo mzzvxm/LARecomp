@@ -25,6 +25,8 @@
 
 #include "../leaderboards/lb_protocol.h"
 #include "../online_tables_core.h"  // kFileName: the name of the game's file (the header only: nothing of it is linked)
+#include "../identity/identity_core.h"  // DefaultIdentityDir: where the tool keeps its files
+#include "../rate_my_ride/rmr_fallback.h"
 #include "../rate_my_ride/rmr_net.h"
 #include "../rate_my_ride/rmr_protocol.h"
 #include "../server_browser/browser_query.h"
@@ -32,6 +34,7 @@
 #include "json_reader.h"
 #include "json_writer.h"
 #include "online_tool.h"
+#include "rmr_choice_file.h"
 
 namespace larecomp::online_tool {
 namespace {
@@ -238,6 +241,7 @@ public:
         } else if (!a.relay.empty()) {
             uint16_t ignored = 0;  // the relay's own UDP port is not the server's
             ParseEndpoint(a.relay, host, ignored, has_port);
+            from_relay_ = true;
         }
         if (!host.empty()) {
             host_ = host;
@@ -310,9 +314,12 @@ private:
             st.message = "the call ran out of time";
             return false;
         }
+        ChooseServer();
         ++requests_;
-        const rmr::net::PostResult r =
-            rmr::net::Post(host_, port_, path, body, a_.connect_timeout_ms, a_.io_timeout_ms);
+        // What asking the server cost comes out of the answer's limit, so that a call takes no longer than before.
+        const int io_timeout_ms = std::max(a_.io_timeout_ms - asked_ms_, std::min(a_.io_timeout_ms, 1000));
+        asked_ms_ = 0;  // only the answer that had to be asked for first
+        const rmr::net::PostResult r = rmr::net::Post(host_, port_, path, body, a_.connect_timeout_ms, io_timeout_ms);
         if (!r.transport_ok) {
             failed_ = true;
             st.state = r.timed_out ? "timed_out" : "unreachable";
@@ -337,6 +344,49 @@ private:
         return true;
     }
 
+    // The game's rule for a relay's host without Rate My Ride (rmr_fallback.h), settled before the first
+    // request, so that nothing goes to a server that was only guessed.
+    void ChooseServer() {
+        if (!from_relay_) return;
+        from_relay_ = false;
+        rmr::client::Target own;
+        own.remote = true;
+        own.host = host_;
+        own.port = port_;
+        if (!rmr::client::AsksFirst({}, own)) return;
+        key_ = host_ + ":" + std::to_string(port_);
+        const int64_t now = int64_t(std::time(nullptr));
+        // A rating names a ride by its number: it goes where the rides were listed from, without asking again.
+        std::optional<bool> theirs;
+        if (a_.sub == RemoteSub::kRmrRate) theirs = ListedFrom(a_.choice_file, key_);
+        if (!theirs) theirs = Recall(a_.choice_file, key_, now);
+        if (!theirs) {
+            const auto start = std::chrono::steady_clock::now();
+            theirs = rmr::client::AnswersAt(own, std::min(a_.connect_timeout_ms, kToolAskConnectMs),
+                                            std::min(a_.io_timeout_ms, kToolAskIoMs), 1);
+            asked_ms_ = int(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count());
+            theirs = Remember(a_.choice_file, key_, *theirs, now, int64_t(std::time(nullptr)));
+        }
+        theirs_ = *theirs;
+        if (*theirs) return;
+        host_ = rmr::client::OfficialTarget().host;
+        port_ = a_.official_port;
+        st.address = host_ + ":" + std::to_string(port_);
+    }
+
+public:
+    // Rides came back: a rating for this relay's players now goes where these came from.
+    void NoteRidesListed() {
+        if (!key_.empty()) RememberList(a_.choice_file, key_, theirs_, int64_t(std::time(nullptr)));
+    }
+
+private:
+    static constexpr int kToolAskConnectMs = 1500;
+    static constexpr int kToolAskIoMs = 2500;
+    bool from_relay_ = false;
+    std::string key_;  // the relay's host and port, when the rule above applied to them
+    bool theirs_ = false;
+    int asked_ms_ = 0;
     const RemoteArgs& a_;
     std::chrono::steady_clock::time_point started_;
     std::string host_;
@@ -953,6 +1003,8 @@ std::string RmrTop(const RemoteArgs& a, Session& s, const Identity& id, std::chr
     if (ok) ok = s.Rmr(page, page_resp) && s.Accept(page_resp.err);
     if (page_resp.records.size() > want) page_resp.records.resize(want);
 
+    if (ok) s.NoteRidesListed();
+
     std::vector<std::vector<PhotoResult>> photos;
     if (ok)
         for (const rmr::Record& r : page_resp.records) photos.push_back(RidePhotos(s, a, r));
@@ -981,6 +1033,7 @@ std::string RmrMine(const RemoteArgs& a, Session& s, const Identity& id, std::ch
     req.count = 1;
     rmr::Response resp;
     const bool ok = s.Rmr(req, resp) && s.Accept(resp.err);
+    if (ok) s.NoteRidesListed();
     const rmr::Record* ride = nullptr;
     if (ok)
         for (const rmr::Record& r : resp.records)
@@ -1733,6 +1786,14 @@ RemoteParse ParseRemoteArgs(const std::vector<std::string>& v) {
 }
 
 // ---- running ---------------------------------------------------------------------------------------------------------
+
+std::filesystem::path DefaultChoiceFile() {
+#if defined(LARECOMP_TEST_BUILD)
+    return {};  // a test names its own file
+#else
+    return larecomp::identity::core::DefaultIdentityDir().parent_path() / "online_tool_rmr.txt";
+#endif
+}
 
 std::string RunRemote(const RemoteArgs& a, int* exit_code, const std::string* token_text) {
     const auto t0 = std::chrono::steady_clock::now();

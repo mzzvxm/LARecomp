@@ -62,6 +62,7 @@ bool Patch_WheelFitBypass();
 void UpdateCityLODMemory();
 
 void Patch_FOVScale(PPCRegister& f1, PPCRegister& r24);
+void Patch_PauseShotFov(PPCRegister& f31, PPCRegister& r29);
 
 void Patch_DeltaTimePre();
 bool MCLASceneSuppressPoliceSpawn();

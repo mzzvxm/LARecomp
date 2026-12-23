@@ -47,6 +47,10 @@ DragStick g_drag_stick;               // game thread
 int64_t g_drag_last_ms = 0;
 DeltaSum g_capture_motion;
 DeltaSum g_virtual_look_motion;
+DeltaSum g_turn_motion;                  // the drag's counts, for TakeDragTurn
+std::atomic<int64_t> g_turn_taken_ms{0};  // when a camera last asked for them
+DragTurn g_turn;                          // camera thread
+constexpr int64_t kTurnClaimMs = 200;     // a camera that asked this recently still owns the drag
 std::atomic<bool> g_virtual_look{false};  // road look driven by the unfocused-window capture (a test)
 bool g_capture_listening = false;     // game thread
 
@@ -57,6 +61,7 @@ void OnCaptureMotion(rex::InputEvent& event) {
 }
 
 Gate g_gate;  // game thread only
+std::atomic<bool> g_keep_view{false};
 bool g_logged_want = false;
 bool g_logged_cutscene = false;
 Why g_logged_why = Why::Off;
@@ -121,6 +126,7 @@ void Tick() {
     f.drag = larecomp::settings::mouse_menu_drag.Get() && larecomp::MenuMouseDragging() &&
              larecomp::keyboard::MouseDragButtonHeld() && (f.menu || !f.driving);
   }
+  if (!debug_cam) g_keep_view.store(f.keyboard_mouse && !f.cutscene, std::memory_order_relaxed);
   if (f.cutscene != g_logged_cutscene) {
     g_logged_cutscene = f.cutscene;
     MC_INFO("[mouselook] cutscene signal {} (driving={}, menu={}, map={}, phone={})",
@@ -155,6 +161,7 @@ void Tick() {
         dy = motion.dy;
       }
     }
+    if (dx != 0.0f || dy != 0.0f) g_turn_motion.Add(dx, dy);
     StepDrag(g_drag_stick, live, dx, dy, dt, DragParams{});
     const int16_t rx = SteerToAxis(g_drag_stick.x), ry = SteerToAxis(g_drag_stick.y);
     g_drag_axes.store(int32_t(uint32_t(uint16_t(rx)) | (uint32_t(uint16_t(ry)) << 16)), std::memory_order_relaxed);
@@ -177,6 +184,8 @@ void Tick() {
     larecomp::pointer::Want(larecomp::pointer::Owner::kMouseLook, lock_pointer ? rex::PointerMode::kLocked : rex::PointerMode::kFree);
   }
 }
+
+bool KeepsViewWhenParked() { return g_keep_view.load(std::memory_order_relaxed); }
 
 bool Take(Client client, float& dx, float& dy) {
   dx = 0.0f;
@@ -205,7 +214,23 @@ bool Engaged() {
   return input && input->GetPointerModeToApply() == rex::PointerMode::kLocked;
 }
 
+void TakeDragTurn(float dt, float& dx, float& dy) {
+  const int64_t now = NowMs();
+  const bool owned = now - g_turn_taken_ms.exchange(now, std::memory_order_relaxed) <= kTurnClaimMs;
+  float in_x = 0.0f, in_y = 0.0f;
+  g_turn_motion.Take(in_x, in_y);
+  if (!owned) {
+    g_turn = DragTurn{};
+    in_x = in_y = 0.0f;
+  }
+  StepDragTurn(g_turn, in_x, in_y, dt, dx, dy);
+}
+
 bool MenuDragAxes(int16_t& rx, int16_t& ry) {
+  if (NowMs() - g_turn_taken_ms.load(std::memory_order_relaxed) <= kTurnClaimMs) {
+    rx = ry = 0;
+    return false;
+  }
   const uint32_t v = uint32_t(g_drag_axes.load(std::memory_order_relaxed));
   rx = int16_t(uint16_t(v & 0xFFFF));
   ry = int16_t(uint16_t(v >> 16));
@@ -226,6 +251,8 @@ bool Take(Client, float& dx, float& dy) {
   return false;
 }
 bool Engaged() { return false; }
+bool KeepsViewWhenParked() { return false; }
+void TakeDragTurn(float, float& dx, float& dy) { dx = dy = 0.0f; }
 bool MenuDragAxes(int16_t& rx, int16_t& ry) {
   rx = ry = 0;
   return false;

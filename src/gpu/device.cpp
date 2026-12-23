@@ -27,6 +27,8 @@
 #include <sys/sysctl.h>
 #endif
 
+#include <atomic>
+#include <chrono>
 #include <fstream>
 #include <mutex>
 
@@ -722,6 +724,21 @@ std::unique_ptr<plume::RenderBuffer> Device::CreateBuffer(const plume::RenderBuf
   return buffer;
 }
 
+namespace {
+// A creation the render thread waits for is a frame that long, and a driver with a cold cache can take seconds over one. The log names the slow ones; its thread column says who waited.
+constexpr double kSlowPipelineMs = 20.0;
+constexpr uint32_t kSlowPipelineLines = 400;
+
+void NoteSlowPipeline(const char* kind, const char* name, std::chrono::steady_clock::time_point began) {
+  const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+  // The guest's precached pipelines are thousands on a cold cache, all on builder threads: not listed.
+  if (ms < kSlowPipelineMs || (name && std::string_view(name).starts_with("precached"))) return;
+  static std::atomic<uint32_t> lines{0};
+  if (lines.fetch_add(1, std::memory_order_relaxed) >= kSlowPipelineLines) return;
+  REXLOG_INFO("[gpu] slow pipeline: {} '{}' took {:.0f} ms to make", kind, name ? name : "?", ms);
+}
+}  // namespace
+
 std::unique_ptr<plume::RenderPipeline> Device::CreateGraphicsPipeline(
     const plume::RenderGraphicsPipelineDesc& desc, const char* name) {
   if (!device_ || IsLost()) {
@@ -733,7 +750,9 @@ std::unique_ptr<plume::RenderPipeline> Device::CreateGraphicsPipeline(
 #if defined(LARECOMP_GPU_HAS_METAL)
   const auto metal_start = std::chrono::steady_clock::now();
 #endif
+  const auto began = std::chrono::steady_clock::now();
   auto pipeline = backend::CreateGraphicsPipeline(*device_, desc, failure);
+  NoteSlowPipeline("graphics", name, began);
   if (!pipeline) {
     REXLOG_ERROR("[gpu] graphics pipeline '{}' failed: {}", name ? name : "?", failure);
     LogThisFailure();  // Rate-limit the follow-up VRAM query and report.
@@ -767,7 +786,9 @@ std::unique_ptr<plume::RenderPipeline> Device::CreateComputePipeline(
 #if defined(LARECOMP_GPU_HAS_METAL)
   const auto metal_start = std::chrono::steady_clock::now();
 #endif
+  const auto began = std::chrono::steady_clock::now();
   auto pipeline = device_->createComputePipeline(desc);
+  NoteSlowPipeline("compute", name, began);
   if (backend::IsNullBackedCompute(pipeline.get())) {
     if (LogThisFailure()) {
       REXLOG_ERROR("[gpu] compute pipeline '{}' failed", name ? name : "?");

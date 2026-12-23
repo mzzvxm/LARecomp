@@ -49,6 +49,8 @@
 #include "online_tool_recorded.h"
 #include "../protocol/identity_protocol.h"
 #include "../relay_info.h"
+#include "../rate_my_ride/rmr_net.h"
+#include "../server_alias.h"
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -804,6 +806,20 @@ void CheckTargets() {
         CheckEq(list[2].address, "weird:31000", "targets: port 0 keeps the default");
         CheckEq(list[3].address, "high:31000", "targets: port 70000 keeps the default");
     }
+    // The official server is one row however it is spelled; the listed, saved and current marks merge on it.
+    std::vector<br::Target> official;
+    std::set<std::string> official_seen;
+    br::AddTarget(official, official_seen, "play.larecomp.com:443", true, false, false);
+    br::AddTarget(official, official_seen, "62.83.162.74:443", false, true, false);
+    br::AddTarget(official, official_seen, "PLAY.LARECOMP.COM:443", false, false, true);
+    br::AddTarget(official, official_seen, "62.83.162.74:31000", true, false, false);
+    CheckInt(official.size(), 2, "official server: one row per port");
+    if (official.size() == 2) {
+        CheckEq(official[0].address, "play.larecomp.com:443", "official server: shown by name");
+        Check(official[0].listed && official[0].favorite && official[0].current, "official server: marks kept");
+        CheckEq(official[1].address, "play.larecomp.com:31000", "official server: another port is another server");
+    }
+
     // the cap
     std::vector<br::Target> many;
     std::set<std::string> many_seen;
@@ -1381,6 +1397,31 @@ void CheckLoopbackFlows() {
 }
 
 // A golden document: the layout the launcher reads, byte for byte.
+// The official name does not resolve: the server list, a relay's details and an HTTP request (what Rate My Ride
+// and the leaderboards send) still arrive through the built-in number.
+void CheckByNumber() {
+    FakeRelay relay;
+    SetText(relay.details.name, "By Number");
+    relay.Start();
+    FakeMaster master;
+    const std::string port = ":" + std::to_string(relay.port);
+    master.body = "nope.invalid" + port + "\n";
+    master.Start();
+    larecomp::server_alias::SetPairForTests("nope.invalid", "127.0.0.1");
+    br::Sources src;
+    src.master = "nope.invalid:" + std::to_string(master.port);
+    src.current = "127.0.0.1" + port;
+    const br::Collected got = br::Collect(src, QuickOptions(), {});
+    CheckInt(got.servers.size(), 1, "by number: one row");
+    if (got.servers.size() == 1) {
+        CheckEq(got.servers[0].address, "nope.invalid" + port, "by number: shown by name");
+        Check(got.servers[0].answered && got.servers[0].current && got.servers[0].listed, "by number: it answers, marks kept");
+    }
+    const auto post = rmr::net::Post("nope.invalid", master.port, "/rmr/v1", {}, 2000, 2000);
+    Check(post.transport_ok && post.status == 200, "by number: an HTTP query arrives");
+    larecomp::server_alias::SetPairForTests(larecomp::server_alias::kName, larecomp::server_alias::kBuiltInAddress);
+}
+
 void CheckGoldenDocument() {
     ot::ServersReport rep;
     rep.master_address = "master.example:31003";
@@ -1527,6 +1568,7 @@ int main() {
     CheckGoldenDocument();
     CheckVersionRange();
     CheckLoopbackFlows();
+    CheckByNumber();
     std::printf("online_tool_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

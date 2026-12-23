@@ -33,11 +33,7 @@ struct Target {
   uint16_t port = 0;
 };
 
-Target ResolveTarget() {
-  Target t;
-  t.remote = rmr::client::ResolveServer(t.host, t.port);
-  return t;
-}
+Target From(const rmr::client::Target& t) { return Target{t.remote, t.host, t.port}; }
 
 std::string Key(const Target& t) { return t.host + ":" + std::to_string(t.port); }
 
@@ -120,7 +116,7 @@ Response Execute(const Target& target, const Request& req) {
 }
 
 struct Job {
-  Target target;
+  rmr::client::Destination to;
   Request req;
   Done done;
 };
@@ -139,7 +135,7 @@ void WorkerMain() {
       job = std::move(g_queue.front());
       g_queue.pop_front();
     }
-    Response resp = Execute(job.target, job.req);
+    Response resp = Execute(From(job.to.Wait()), job.req);
     if (job.done) job.done(std::move(resp));
   }
 }
@@ -154,13 +150,13 @@ bool Diag() { return larecomp::settings::leaderboards_diag.Get(); }
 uint64_t PlayerOwnerKey() { return rmr::client::PlayerOwnerKey(); }
 
 std::string DescribeTarget() {
-  const Target t = ResolveTarget();
-  if (t.remote) return "server " + Key(t);
+  const rmr::client::Destination to = rmr::client::CurrentDestination();
+  if (to.own.remote) return rmr::client::DescribeRemote(to);
   return "local store " + (rmr::client::UserDataRoot() / "leaderboards").string();
 }
 
 void Submit(Request&& req, Done done) {
-  Job job{ResolveTarget(), std::move(req), std::move(done)};
+  Job job{rmr::client::CurrentDestination(), std::move(req), std::move(done)};
   job.req.token = rmr::client::PlayerToken();
   std::lock_guard<std::mutex> lock(g_queue_mutex);
   if (!g_worker_started) {
