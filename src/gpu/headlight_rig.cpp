@@ -576,9 +576,11 @@ void HeadlightRig::Publish(const std::array<headlight_rules::Tracked, headlight_
     rules::BeamAxis(lamp, h.dir);
     // The car's two headlamps, for the shadow views (local_shadow.h): half the pair's span across the car, from the game's two points or the lenses, else the default.
     rules::LampOffset(t.forward, t.up, t.half_span, h.lamp_offset);
+    float beam[3];
+    headlight_color::BeamColor(t.color, t.has_color, beam);
     for (int c = 0; c < 3; ++c) {
       h.pos[c] = float(t.position[c]);
-      h.color[c] = rules::kColor[c] * scale;
+      h.color[c] = beam[c] * scale;
     }
     h.cos_outer = cos_outer;
     h.cos_inner = cos_inner;
@@ -652,8 +654,8 @@ void HeadlightRig::Log(size_t picked) {
   std::string lights;
   for (uint32_t i = 0; i < g_set.count; ++i) {
     const Headlight& h = g_set.lights[i];
-    lights += std::format("{}{} key {} at ({:.1f}, {:.1f}, {:.1f}) axis ({:.2f}, {:.2f}, {:.2f}) colour {:.2f}", i ? "; " : "", h.is_player ? "player" : "car",
-                          h.car_key, h.pos[0], h.pos[1], h.pos[2], h.dir[0], h.dir[1], h.dir[2], h.color[0]);
+    lights += std::format("{}{} key {} at ({:.1f}, {:.1f}, {:.1f}) axis ({:.2f}, {:.2f}, {:.2f}) colour ({:.2f}, {:.2f}, {:.2f})", i ? "; " : "", h.is_player ? "player" : "car",
+                          h.car_key, h.pos[0], h.pos[1], h.pos[2], h.dir[0], h.dir[1], h.dir[2], h.color[0], h.color[1], h.color[2]);
   }
   REXLOG_INFO("{} frame {}: night {:.2f} (the {} sun {} at {:+.1f} degrees{}), {} lens draws in {} frames' windows (player's lens {}, traffic's {}, no vehicle ID {}, "
               "no pose {}, left out: no bone palette {}, at the car's root {}), game's light points {} recent ({} lit, {} notes since the start), lens lamps with points {}, lamps from points alone {}, forward turned by the points {}, {} cars seen, {} with a front lens, {} lights ({}; {} coasting after the game stopped drawing the car; the view {}), {} variant draws ({} with the alpha test, {} more drew the game's own shader while the variant's "

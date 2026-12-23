@@ -392,6 +392,16 @@ void ReadPointChecks() {
   CheckNear(p.right[0], -0.88, 1e-6, "the right row (+0)");
   CheckNear(p.up[1], 1.0, 1e-6, "the up row (+16)");
   CheckNear(p.intensity, 2.0, 1e-6, "the intensity is the two floats' product");
+  Check(!p.has_color, "a light object with no colour written gives none");
+  FakeMem coloured = owned;
+  coloured.Vec(kObject + 96 + 16 * 3, 0.1f, 0.2f, 1.0f);
+  coloured.Vec(kObject + 96 + 16 * 4, 1.0f, 0.0f, 0.0f);  // the next kind's
+  lp::Point c;
+  Check(lp::ReadPoint(coloured, RegsOf(3, 0), kVehicle, &c) && c.has_color, "the object's colour of the point's kind is read");
+  CheckNear(c.color[0], 0.1, 1e-6, "... red");
+  CheckNear(c.color[2], 1.0, 1e-6, "... blue");
+  const hp::Point rig = lp::ToHeadlightPoint<hp::Point>(c);
+  Check(rig.has_color && rig.color[0] == c.color[0] && rig.color[2] == c.color[2], "the rig's table gets it");
   Check(p.peak == p.intensity, "the first reading is its own peak");
   lp::Point q;
   Check(lp::ReadPoint(owned, RegsOf(3, 0), 0xBF000000u, &q) && !q.player, "another vehicle is the player's: no");
