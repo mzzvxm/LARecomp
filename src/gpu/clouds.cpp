@@ -108,6 +108,20 @@ const SkyRegMap* FindSkyMap(uint64_t ps_id) {
   return nullptr;
 }
 
+bool PoseSane(const temporal::Mat4& w) {
+  if (!temporal::Finite(w)) return false;
+  if (std::fabs(w.m[0][3]) > 1e-3 || std::fabs(w.m[1][3]) > 1e-3 ||
+      std::fabs(w.m[2][3]) > 1e-3 || std::fabs(w.m[3][3] - 1.0) > 1e-3) {
+    return false;
+  }
+  for (int r = 0; r < 3; ++r) {
+    const double len = std::sqrt(w.m[r][0] * w.m[r][0] + w.m[r][1] * w.m[r][1] +
+                                 w.m[r][2] * w.m[r][2]);
+    if (!(len > 0.98 && len < 1.02)) return false;
+  }
+  return true;
+}
+
 uint32_t SampleBucket(uint32_t samples) {
   if (samples >= 8) return 3;
   if (samples >= 4) return 2;
@@ -209,6 +223,7 @@ void VolumetricClouds::BeginFrame() {
     last_quality_ = settings_.quality;
   }
   sky_.seen = false;
+  vs_view_inverse_draws_ = 0;
   env_composited_this_frame_ = false;
   if (!active_this_frame_) {
     pano_ready_ = false;
@@ -292,12 +307,21 @@ void VolumetricClouds::NoteSkyDraw(const ConstantBanks::Banks& banks, uint64_t p
   }
 
   sky_.seen = true;
+  sky_.ever_seen = true;
 }
 
 void VolumetricClouds::OnMainDraw(const temporal::MainMatch& match,
                                   const ConstantBanks::Banks& banks, uint64_t /*vs_identity*/,
-                                  uint64_t ps_identity) {
+                                  uint64_t ps_identity, int32_t exp_bias) {
   if (!active_this_frame_) return;
+  if (match.color) {
+    exp_bias_ = exp_bias;
+    const uint8_t* vs = banks.vs.data();
+    for (uint32_t i = 0; i < 16; ++i) {
+      vs_view_inverse_[i] = LoadBe32(vs + 12 * 16 + i * 4);
+    }
+    ++vs_view_inverse_draws_;
+  }
   NoteSkyDraw(banks, ps_identity);
   OnFogDraw(banks, ps_identity);
 
@@ -553,7 +577,7 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
       summary.dest_address != kTriggerDestination || !summary.source || !have_cam_) {
     return false;
   }
-  if (!sky_.seen) return false;
+  if (!sky_.ever_seen) return false;
 
   // Locate the main HDR colour target & depth target matching this mid-scene depth copy
   EdramKey colour_key{};
@@ -606,18 +630,46 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   if (!EnsureBuffers(frame_slot)) return false;
   if (!EnsureTargets(march_w, march_h, want_pano)) return false;
 
+  // Use THIS frame's live camera pose from VS c12-c15 view_inverse (so clouds stay locked
+  // 1:1 to the sky & world with zero 1-frame lag), falling back to cam_cur_ from last anchor.
+  double live_pos[3] = {cam_cur_.position[0], cam_cur_.position[1], cam_cur_.position[2]};
+  double live_right[3] = {cam_cur_.right[0], cam_cur_.right[1], cam_cur_.right[2]};
+  double live_up[3] = {cam_cur_.up[0], cam_cur_.up[1], cam_cur_.up[2]};
+  double live_fwd[3] = {cam_cur_.forward[0], cam_cur_.forward[1], cam_cur_.forward[2]};
+  temporal::Mat4 cur_vp = cam_cur_.view_projection;
+  bool used_vs_pose = false;
+  if (vs_view_inverse_draws_ != 0) {
+    temporal::Mat4 vs_world{};
+    for (int r = 0; r < 4; ++r) {
+      for (int col = 0; col < 4; ++col) {
+        vs_world.m[r][col] = double(std::bit_cast<float>(vs_view_inverse_[r * 4 + col]));
+      }
+    }
+    temporal::Mat4 vs_view{};
+    if (PoseSane(vs_world) && temporal::Inverse(vs_world, &vs_view)) {
+      for (int i = 0; i < 3; ++i) {
+        live_right[i] = vs_world.m[0][i];
+        live_up[i] = vs_world.m[1][i];
+        live_fwd[i] = -vs_world.m[2][i];
+        live_pos[i] = vs_world.m[3][i];
+      }
+      cur_vp = temporal::Mul(vs_view, cam_cur_.projection);
+      used_vs_pose = true;
+    }
+  }
+
   // Detect camera cut/teleport for temporal history reset
-  bool reset_hist = !hist_valid_ || !have_prev_cam_;
-  if (!reset_hist) {
-    const float dx = float(cam_cur_.position[0] - cam_prev_.position[0]);
-    const float dy = float(cam_cur_.position[1] - cam_prev_.position[1]);
-    const float dz = float(cam_cur_.position[2] - cam_prev_.position[2]);
+  bool reset_hist = !hist_valid_ || !have_prev_vp_;
+  if (!reset_hist && have_prev_cam_) {
+    const float dx = float(live_pos[0] - cam_prev_.position[0]);
+    const float dy = float(live_pos[1] - cam_prev_.position[1]);
+    const float dz = float(live_pos[2] - cam_prev_.position[2]);
     if (dx * dx + dy * dy + dz * dz > kCutStepMetres * kCutStepMetres) {
       reset_hist = true;
     }
-    const float dot_fwd = float(cam_cur_.forward[0] * cam_prev_.forward[0] +
-                                cam_cur_.forward[1] * cam_prev_.forward[1] +
-                                cam_cur_.forward[2] * cam_prev_.forward[2]);
+    const float dot_fwd = float(live_fwd[0] * cam_prev_.forward[0] +
+                                live_fwd[1] * cam_prev_.forward[1] +
+                                live_fwd[2] * cam_prev_.forward[2]);
     if (dot_fwd < kCutCosAngle) {
       reset_hist = true;
     }
@@ -635,36 +687,40 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   cloud_motion_[1] += wz * speed_step;
   cloud_motion_[2] += last_dt_s_ * 0.04f * std::max(settings_.evolution, 0.0f);
 
+  const float exp_factor = std::ldexp(1.0f, std::clamp(exp_bias_, -8, 12));
+  const float tan_x = float(1.0 / std::max(std::fabs(cam_cur_.projection.m[0][0]), 1e-6));
+  const float tan_y = float(1.0 / std::max(std::fabs(cam_cur_.projection.m[1][1]), 1e-6));
+
   // Pack CloudGpuConstants
   clouds::CloudGpuConstants c{};
-  c.cam_pos[0] = float(cam_cur_.position[0]);
-  c.cam_pos[1] = float(cam_cur_.position[1]);
-  c.cam_pos[2] = float(cam_cur_.position[2]);
+  c.cam_pos[0] = float(live_pos[0]);
+  c.cam_pos[1] = float(live_pos[1]);
+  c.cam_pos[2] = float(live_pos[2]);
   c.cam_pos[3] = cloud_motion_[2];
 
-  const float tan_y = std::tan(float(cam_cur_.fov_y) * 0.5f);
-  const float aspect = float(render_w) / std::max(float(render_h), 1.0f);
-  c.cam_right[0] = float(cam_cur_.right[0]);
-  c.cam_right[1] = float(cam_cur_.right[1]);
-  c.cam_right[2] = float(cam_cur_.right[2]);
-  c.cam_right[3] = tan_y * aspect;
+  c.cam_right[0] = float(live_right[0]);
+  c.cam_right[1] = float(live_right[1]);
+  c.cam_right[2] = float(live_right[2]);
+  c.cam_right[3] = tan_x;
 
-  c.cam_up[0] = float(cam_cur_.up[0]);
-  c.cam_up[1] = float(cam_cur_.up[1]);
-  c.cam_up[2] = float(cam_cur_.up[2]);
+  c.cam_up[0] = float(live_up[0]);
+  c.cam_up[1] = float(live_up[1]);
+  c.cam_up[2] = float(live_up[2]);
   c.cam_up[3] = tan_y;
 
-  c.cam_fwd[0] = float(cam_cur_.forward[0]);
-  c.cam_fwd[1] = float(cam_cur_.forward[1]);
-  c.cam_fwd[2] = float(cam_cur_.forward[2]);
+  c.cam_fwd[0] = float(live_fwd[0]);
+  c.cam_fwd[1] = float(live_fwd[1]);
+  c.cam_fwd[2] = float(live_fwd[2]);
   c.cam_fwd[3] = cloud_time_s_;
 
-  const temporal::Mat4& prev_vp = have_prev_cam_ ? cam_prev_.view_projection : cam_cur_.view_projection;
+  const temporal::Mat4& prev_vp = have_prev_vp_ ? prev_vp_ : cur_vp;
   for (int r = 0; r < 4; ++r) {
     for (int col = 0; col < 4; ++col) {
       c.prev_vp[r][col] = float(prev_vp.m[r][col]);
     }
   }
+  prev_vp_ = cur_vp;
+  have_prev_vp_ = true;
 
   for (int i = 0; i < 3; ++i) {
     c.sun_dir[i] = sky_.sun_dir[i];
@@ -689,7 +745,8 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   c.cloud_col[3] = sky_.cloud_threshold;
   c.sunset_col[3] = sky_.cloud_bias;
   c.top_cloud_col[3] = sky_.cloud_shadow_strength;
-  c.fog_col[3] = fog_seen_ ? fog_col_[3] : 0.0f;
+  // Pass MCLA's host target 2^exp_bias factor so cloud radiance matches xSkyhat's HDR scale 1:1.
+  c.fog_col[3] = exp_factor;
 
   c.weather_w0[0] = w[0];
   c.weather_w0[1] = w[1];
@@ -806,7 +863,8 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
 
   // 4. Composite onto main HDR colour target BEFORE SunShafts::RecordSky()
   pass_timing_->Mark(list, "clouds composite");
-  transition(Stage::GRAPHICS, {{&hist_[hist_parity_], Layout::SHADER_READ}});
+  transition(Stage::GRAPHICS,
+             {{&hist_[hist_parity_], Layout::SHADER_READ}, {&depth_tex_, Layout::SHADER_READ}});
   edram_->Transition(list, *depth_target, Layout::SHADER_READ);
   edram_->Transition(list, *colour_target, Layout::COLOR_WRITE);
 
@@ -815,13 +873,23 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   comp_push.slots[1] = (settings_.debug_view == clouds::DebugView::kMarch)
                            ? cur_tex_.slot
                            : hist_[hist_parity_].slot;
-  comp_push.slots[2] = pano_ready_ ? pano_[pano_parity_].slot : hist_[hist_parity_].slot;
+  comp_push.slots[2] = (settings_.debug_view == clouds::DebugView::kPano && pano_ready_)
+                           ? pano_[pano_parity_].slot
+                           : depth_tex_.slot;
   comp_push.slots[3] = (colour_target->host_samples & 0xFFu) |
                        (uint32_t(settings_.debug_view) << 8u);
   comp_push.sizes[0] = float(render_w);
   comp_push.sizes[1] = float(render_h);
   comp_push.sizes[2] = 1e-5f;
   comp_push.sizes[3] = 0.0f;
+  comp_push.lin[0] = float(cam_cur_.projection.m[2][2]);
+  comp_push.lin[1] = float(cam_cur_.projection.m[2][3]);
+  comp_push.lin[2] = float(cam_cur_.projection.m[3][2]);
+  comp_push.lin[3] = float(cam_cur_.projection.m[3][3]);
+  comp_push.lens[0] = tan_x;
+  comp_push.lens[1] = tan_y;
+  comp_push.lens[2] = exp_factor;
+  comp_push.lens[3] = 0.0f;
 
   const uint32_t bucket = SampleBucket(colour_target->host_samples);
   list->setFramebuffer(framebuffer);
@@ -838,11 +906,12 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
 
   if (!first_logged_) {
     first_logged_ = true;
-    REXLOG_INFO("{} active: {}x{} march -> {}x{} host ({}x{} guest, {}x MSAA), pano={} ({}x{}), "
-                "sun=({:.2f},{:.2f},{:.2f}) hdr_exp={:.3f} cloud=({:.2f},{:.2f},{:.2f}) "
-                "top=({:.2f},{:.2f},{:.2f}) sky=({:.2f},{:.2f},{:.2f})",
+    REXLOG_INFO("{} active: {}x{} march -> {}x{} host ({}x{} guest, {}x MSAA), exp_bias={} (x{:.1f}), "
+                "vs_pose={}, pano={} ({}x{}), sun=({:.2f},{:.2f},{:.2f}) hdr_exp={:.3f} "
+                "cloud=({:.2f},{:.2f},{:.2f}) top=({:.2f},{:.2f},{:.2f}) sky=({:.2f},{:.2f},{:.2f})",
                 kPrefix, march_w, march_h, render_w, render_h, pic_w, pic_h,
-                colour_target->host_samples, pano_ready_ ? "on" : "off", kPanoWidth, kPanoHeight,
+                colour_target->host_samples, exp_bias_, exp_factor, used_vs_pose ? "live" : "anchor",
+                pano_ready_ ? "on" : "off", kPanoWidth, kPanoHeight,
                 sky_.sun_dir[0], sky_.sun_dir[1], sky_.sun_dir[2], sky_.hdr_exposure,
                 sky_.cloud_col[0], sky_.cloud_col[1], sky_.cloud_col[2],
                 sky_.top_cloud_col[0], sky_.top_cloud_col[1], sky_.top_cloud_col[2],
@@ -941,6 +1010,9 @@ bool VolumetricClouds::BeforeResolve(const ResolveRecord& record, plume::RenderC
   };
   const uint32_t env_w = colour->scale.Edge(512u);
   const uint32_t env_h = colour->scale.Edge(256u);
+  const int32_t env_bias = static_cast<int32_t>(color_info.color_exp_bias);
+  const float env_exp = std::ldexp(1.0f, std::clamp(env_bias, -8, 12));
+  const float main_exp = std::ldexp(1.0f, std::clamp(exp_bias_, -8, 12));
   EnvPush push{};
   push.slots[0] = depth_slot;
   push.slots[1] = pano_[pano_parity_].slot;
@@ -948,6 +1020,7 @@ bool VolumetricClouds::BeforeResolve(const ResolveRecord& record, plume::RenderC
   push.sizes[0] = float(env_w);
   push.sizes[1] = float(env_h);
   push.sizes[2] = 1e-5f;
+  push.sizes[3] = env_exp / std::max(main_exp, 1e-4f);
 
   list->setFramebuffer(framebuffer);
   const plume::RenderViewport viewport{0.0f, 0.0f, float(env_w), float(env_h)};
