@@ -327,7 +327,10 @@ void VirtualBounce::Prewarm(const std::vector<uint32_t>& sample_counts, Format f
 
 // Render thread. Waits for the job that runs, then makes what of later_ is still missing.
 void VirtualBounce::StartLater() {
-  if (build_.Collect()) AdoptBuild();
+  if (build_.Collect()) {
+    AdoptBuild();
+    return;  // this frame asks for what it draws with first (the settings may have changed meanwhile)
+  }
   if (build_.Busy()) return;
   uint32_t pieces = later_ & ~build_failed_;
   for (uint32_t piece = 0; piece < kPieces; ++piece) {
