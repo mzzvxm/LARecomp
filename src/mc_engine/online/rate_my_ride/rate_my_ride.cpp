@@ -56,6 +56,7 @@
 
 #include "rmr_client.h"
 #include "rmr_protocol.h"
+#include "../known_players.h"
 #include "../tournament.h"
 #include "larecomp_guest.h"
 
@@ -277,6 +278,7 @@ void EncodeGuestRecord(const rmr::Record& r, const Me& me, uint8_t* g) {
   } else {
     g[0] = 1;
     StoreBe64(g + kRecHandleId, r.owner);
+    larecomp::online::RememberRide(r.owner, r.gamertag, r.num_ratings, r.average);
   }
   std::memcpy(g + kRecGamertag, r.gamertag.data(), std::min<size_t>(r.gamertag.size(), 15));
   rmr::StoreBe32(g + kRecId, r.id);
