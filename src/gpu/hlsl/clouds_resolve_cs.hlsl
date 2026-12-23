@@ -56,10 +56,11 @@ void main(uint3 tid : SV_DispatchThreadID) {
   const float3 ray_yup = CloudRayFromUV(uv);
   const float raw_dist = depth_tex.Load(int3(tid.xy, 0)).x;
   const float dist = (isfinite(raw_dist) && raw_dist > 1.0f) ? min(raw_dist, kCloudFar) : kCloudFar;
-  const float3 world_pt = CloudF4(kO_cam_pos).xyz + ray_yup * dist;
+  // prev_vp row 3 already includes (cur_cam_pos, 1) * prev_vp in double precision (zero float32 cancellation).
+  const float3 rel_pt = ray_yup * dist;
 
   float2 prev_uv;
-  if (!ReprojectPrevUV(world_pt, prev_uv)) {
+  if (!ReprojectPrevUV(rel_pt, prev_uv)) {
     g_out0[tid.xy] = cur;
     return;
   }
@@ -73,10 +74,10 @@ void main(uint3 tid : SV_DispatchThreadID) {
   }
   hist = clamp(hist, mean - sigma, mean + sigma);
 
-  // Velocity-adaptive RDR1 temporal convergence: 0.93 when still/cruising (silky, zero-jitter edges),
-  // smoothly relaxing to 0.84 during rapid camera pans/turns to prevent motion lighting smear.
+  // Velocity-adaptive RDR1 temporal convergence: 0.90 when stationary (matches RDR1 default),
+  // relaxing quickly to 0.60 during controller-stick camera pans to eliminate any temporal drag.
   const float motion_px = length((sample_uv - uv) * float2(dim));
-  const float history = lerp(0.93f, 0.84f, saturate(motion_px * 0.25f));
+  const float history = lerp(0.90f, 0.60f, saturate(motion_px * 0.18f));
   float4 o = lerp(cur, hist, history);
   o.rgb = max(o.rgb, 0.0f);
   o.a = saturate(o.a);

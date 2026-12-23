@@ -102,9 +102,9 @@ class CloudSettingsOwner final : public rex::SettingOwner {
   REX_SETTING(std::string, mcla_gpu_clouds_debug_view, "off",
               "Diagnostic view for volumetric clouds: off, march, hist, transmittance, pano. Live.");
 
-  // Physically Based Sky (ported from RealityFX RDR1 rdr1_pbrsky.hlsli)
-  REX_SETTING(bool, mcla_gpu_pbr_sky, true,
-              "Physically Based Sky: replaces MCLA's flat sky gradient with Hillaire 2020 Rayleigh, aerosol (Mie) and ozone scattering calibrated to MCLA's timecycle. Live.");
+  // Physically Based Sky (ported from RealityFX RDR1 rdr1_pbrsky.hlsli; off by default to preserve MCLA's native sky)
+  REX_SETTING(bool, mcla_gpu_pbr_sky, false,
+              "Physically Based Sky: tints MCLA's sky gradient with Hillaire 2020 Rayleigh, aerosol (Mie) and ozone scattering calibrated to MCLA's timecycle. Live.");
   REX_SETTING(rex::f64, mcla_gpu_pbr_sky_strength, 0.80,
               "PBR Sky blend strength between stock gradient (0.0) and physical sky (1.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_pbr_sky_palette, 0.45,

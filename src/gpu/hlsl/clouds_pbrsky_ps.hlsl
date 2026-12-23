@@ -48,7 +48,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const int2 pixel = int2(position.xy);
   const float sky_cov = SkyOnlyCoverage(pixel, g_push.cam_fwd.w);
   if (sky_cov <= 0.0f) {
-    return float4(0.0f, 0.0f, 0.0f, 0.0f);
+    return float4(1.0f, 1.0f, 1.0f, 1.0f);
   }
 
   const float2 dim = float2(float(g_push.slots.w & 0xFFFFu), float(g_push.slots.w >> 16u));
@@ -58,13 +58,14 @@ float4 main(float4 position : SV_Position) : SV_Target {
                                + g_push.cam_right.xyz * (ndc.x * g_push.cam_right.w)
                                + g_push.cam_up.xyz * (ndc.y * g_push.cam_up.w));
   if (ray.y < -0.045f) {
-    return float4(0.0f, 0.0f, 0.0f, 0.0f);
+    return float4(1.0f, 1.0f, 1.0f, 1.0f);
   }
 
   const float pano_u = frac(atan2(ray.x, -ray.z) / kTwoPi + 0.5f);
   const float pano_v = saturate(1.0f - sqrt(saturate(ray.y)));
-  const float3 delta = g_textures[BindlessTexture2DIndex(g_push.slots.y)].SampleLevel(
+  const float3 ratio = g_textures[BindlessTexture2DIndex(g_push.slots.y)].SampleLevel(
       g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], float2(pano_u, pano_v), 0.0f).rgb;
   const float horizon_fade = smoothstep(-0.045f, 0.0f, ray.y);
-  return float4(delta * (sky_cov * horizon_fade), 0.0f);
+  const float3 tint = lerp(float3(1.0f, 1.0f, 1.0f), ratio, sky_cov * horizon_fade);
+  return float4(tint, 1.0f);
 }
