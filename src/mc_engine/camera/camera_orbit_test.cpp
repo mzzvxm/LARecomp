@@ -244,6 +244,23 @@ void TestGarageStep() {
   }
   StepGarageOrbit(g, 255, 127, 1.0f / 60.0f); CHECK(g.yaw > yaw0);
   g.yaw = 0.0f; StepGarageOrbit(g, 0, 127, 1.0f / 60.0f); CHECK(g.yaw < 0.0f);
+  // A stick that rests off centre, by up to a fifth of its range on either axis or both, never turns the view; a light deliberate push does,
+  // and the further the faster, to the same speed as before at full.
+  auto byte_at = [](float level) { return uint8_t(127.5f + level * 127.0f + 0.5f); };
+  CHECK(LatchGarageOrbit(g, pivot, 0.0f, seat));
+  TurnGarageOrbit(g, 0.0f, 0.2f);
+  const float rest_yaw = g.yaw, rest_elev = g.elevation;
+  for (float level : {0.02f, 0.05f, 0.10f, 0.15f, 0.20f}) {
+    for (uint8_t x : {byte_at(level), byte_at(-level), byte_at(0.0f)}) {
+      for (uint8_t y : {byte_at(level), byte_at(-level), byte_at(0.0f)}) {
+        for (int i = 0; i < 180; ++i) StepGarageOrbit(g, x, y, 1.0f / 60.0f);
+        CHECK(g.yaw == rest_yaw && g.elevation == rest_elev);
+      }
+    }
+  }
+  CHECK(GarageAxis(255) == 1.0f && GarageAxis(0) == -1.0f);
+  CHECK(GarageAxis(byte_at(0.4f)) > 0.0f && GarageAxis(byte_at(0.4f)) < 0.2f);
+  CHECK(GarageAxis(byte_at(0.6f)) > GarageAxis(byte_at(0.4f)) && GarageAxis(byte_at(-0.4f)) < 0.0f);
   CHECK(LatchGarageOrbit(g, pivot, 0.0f, seat));
   for (int i = 0; i < 240; ++i) StepGarageOrbit(g, 127, 255, 1.0f / 60.0f);
   CHECK(Near(g.elevation, g.base_elevation, 1e-5f));
