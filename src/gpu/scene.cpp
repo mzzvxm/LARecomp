@@ -4973,6 +4973,10 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
   }
   const bool vol_at_copy = vol_ && vol_->wants_draws() && vol_->BeforeResolve(record, list);
   const bool shafts_at_copy = shafts_ && shafts_->wants_draws() && shafts_->BeforeResolve(record, list);
+  if (clouds_ && clouds_->wants_draws() && list && clouds_->BeforeResolve(record, list)) {
+    ResetListState();
+    marked_framebuffer_ = nullptr;
+  }
   const bool atmosphere_at_copy = CompositeAtmosphere(list, vol_at_copy, shafts_at_copy);
   order_.Note(frame_order::Step::kAtmosphereComposite, atmosphere_at_copy);
   if (mirror_view_ && mirror_view_->StampArmed() && list && RecordMirrorStamp(record, list)) {
