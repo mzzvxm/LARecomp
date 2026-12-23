@@ -586,20 +586,21 @@ bool VolumetricClouds::EnsurePipelines(uint32_t host_samples) {
   }
 
   if (!pbrsky_ps_pipelines_[bucket]) {
-    plume::RenderBlendDesc add_blend = {};
-    add_blend.blendEnabled = true;
-    add_blend.srcBlend = plume::RenderBlend::ONE;
-    add_blend.dstBlend = plume::RenderBlend::ONE;
-    add_blend.blendOp = plume::RenderBlendOperation::ADD;
-    add_blend.srcBlendAlpha = plume::RenderBlend::ZERO;
-    add_blend.dstBlendAlpha = plume::RenderBlend::ONE;
-    add_blend.blendOpAlpha = plume::RenderBlendOperation::ADD;
-    add_blend.renderTargetWriteMask = kWriteRgb;
+    // Multiplicative tint blend: dst.rgb = dst.rgb * src.rgb (never blows out MCLA's HDR sky).
+    plume::RenderBlendDesc mul_blend = {};
+    mul_blend.blendEnabled = true;
+    mul_blend.srcBlend = plume::RenderBlend::ZERO;
+    mul_blend.dstBlend = plume::RenderBlend::SRC_COLOR;
+    mul_blend.blendOp = plume::RenderBlendOperation::ADD;
+    mul_blend.srcBlendAlpha = plume::RenderBlend::ZERO;
+    mul_blend.dstBlendAlpha = plume::RenderBlend::ONE;
+    mul_blend.blendOpAlpha = plume::RenderBlendOperation::ADD;
+    mul_blend.renderTargetWriteMask = kWriteRgb;
 
     const bool ms = host_samples > 1;
     pbrsky_ps_pipelines_[bucket] = passes_->CreatePipeline(
         passes_->layout(), *pbrsky_ps_shaders_[ms ? 1 : 0],
-        plume::RenderFormat::R16G16B16A16_FLOAT, add_blend, host_samples, "clouds pbrsky composite");
+        plume::RenderFormat::R16G16B16A16_FLOAT, mul_blend, host_samples, "clouds pbrsky composite");
     if (!pbrsky_ps_pipelines_[bucket]) {
       REXLOG_ERROR("{} failed to create pbrsky composite pipeline ({}x)", kPrefix, host_samples);
       pipelines_failed_ = true;
@@ -934,11 +935,20 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   c.cam_fwd[2] = float(live_fwd[2]);
   c.cam_fwd[3] = cloud_time_s_;
 
+  // Build camera-relative prev_vp in double precision so clouds_resolve_cs projects (ray * dist)
+  // directly with zero float32 cancellation even at 1e6 m sky distances.
   const temporal::Mat4& prev_vp = have_prev_vp_ ? prev_vp_ : cur_vp;
-  for (int r = 0; r < 4; ++r) {
+  for (int r = 0; r < 3; ++r) {
     for (int col = 0; col < 4; ++col) {
       c.prev_vp[r][col] = float(prev_vp.m[r][col]);
     }
+  }
+  for (int col = 0; col < 4; ++col) {
+    const double t = live_pos[0] * prev_vp.m[0][col] +
+                     live_pos[1] * prev_vp.m[1][col] +
+                     live_pos[2] * prev_vp.m[2][col] +
+                     prev_vp.m[3][col];
+    c.prev_vp[3][col] = float(t);
   }
   prev_vp_ = cur_vp;
   have_prev_vp_ = true;
