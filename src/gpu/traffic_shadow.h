@@ -192,6 +192,18 @@ constexpr bool NeedsCurrentEye(bool have_main, bool census, bool skip_unused) {
   return !have_main || census || !skip_unused;
 }
 
+// --- which parts --------------------------------------------------------------------------------------------
+
+// The cascades' car technique takes no bone: a traffic car's part is drawn where its vertices lie, without the move its
+// bone gives it in the colour pass. A part whose bone moves it away from the car's origin (the wheels) would cast from
+// the wrong place (a small square on the road beside the car, on models whose wheel meshes are stored off centre), so it
+// is left out. The body's bone only turns it, which the World matrix does (traffic_shadow_pose.h).
+inline constexpr float kPartOffsetMax = 0.25f;  // m
+
+inline bool PartDrawnElsewhere(bool bone_valid, double x, double y, double z) {
+  return bone_valid && !(x * x + y * y + z * z <= double(kPartOffsetMax) * double(kPartOffsetMax));
+}
+
 // --- which cars ---------------------------------------------------------------------------------------------
 
 inline constexpr float kNearRadius = 40.0f;  // m: `near` reaches this far from the camera ...

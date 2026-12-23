@@ -190,7 +190,7 @@ struct DrawRecord {
   uint8_t viz_query_index = 0;  // byte dev+12187
   uint8_t viz_query_id = 0;     // byte dev+12122[index]
   uint8_t sun_cascade = 0;  // 1..4 when measuring a sun cascade draw
-  uint8_t reserved0 = 0;
+  uint8_t traffic_cascade = 0;  // 1 when the draw is a traffic car's into a sun cascade (traffic_shadow.h)
   uint32_t device_flags = 0;    // dword dev+10940, raw
   uint32_t body_decal_key = 0;   // the queued object of a guest car body shadow
   uint32_t surfaces[guest::kSurfaceCount] = {};

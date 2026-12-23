@@ -11,6 +11,7 @@ namespace mcla::gpu::cascade_schedule {
 // draw needs the index only while measuring. Resolves carry it for atlas
 // readiness as well, even when timing is off.
 inline thread_local uint8_t capture_cascade = 0;
+inline thread_local uint8_t capture_traffic = 0;  // 1 inside a traffic car's draw into a sun cascade
 inline thread_local bool time_draws = false;
 inline thread_local bool time_guest = false;
 inline thread_local bool track_casters = false;
