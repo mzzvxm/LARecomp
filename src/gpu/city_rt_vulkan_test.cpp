@@ -187,6 +187,11 @@ const ImagePair kImages[] = {
     {"rt_lights_trace_cs.hlsl", "g_depth", "r16f", "rt_lights.cpp", "rt lights depth 0", false, "R16_FLOAT"},
     {"rt_lights_trace_cs.hlsl", "g_normal", "rgba8snorm", "rt_lights.cpp", "rt lights normal and share", false, "R8G8B8A8_SNORM"},
     {"rt_lights_trace_cs.hlsl", "g_carrier", "rgba32f", "rt_lights.cpp", "local shadow distance carrier", false, "R32G32B32A32_FLOAT"},
+    // The clouds' passes share two outputs (clouds_common.hlsli); the march and the resolve write the second in RG32F.
+    {"clouds_march_cs.hlsl", "g_out0", "rgba16f", "clouds.cpp", "clouds cur", false, "R16G16B16A16_FLOAT"},
+    {"clouds_march_cs.hlsl", "g_out1", "rg32f", "clouds.cpp", "clouds depth", false, "R32G32_FLOAT"},
+    {"clouds_pbrsky_cs.hlsl", "g_out0", "rgba16f", "clouds.cpp", "clouds sky table", false, "R16G16B16A16_FLOAT"},
+    {"clouds_pbrsky_cs.hlsl", "g_out1", "rgba16f", "clouds.cpp", "clouds sky tint table", false, "R16G16B16A16_FLOAT"},
 };
 
 // The Vulkan format a [[vk::image_format]] name stands for, as the host format that has it: the table Plume's toVk(RenderFormat) and the SPIR-V image formats agree on.
@@ -194,7 +199,7 @@ std::string HostFormatOf(const std::string& spirv_format) {
   static const std::map<std::string, std::string> kMap = {{"rgba8", "R8G8B8A8_UNORM"}, {"rgba16f", "R16G16B16A16_FLOAT"}, {"rg16f", "R16G16_FLOAT"},
                                                           {"r16f", "R16_FLOAT"},        {"r32f", "R32_FLOAT"},            {"r8", "R8_UNORM"},
                                                           {"rgba8snorm", "R8G8B8A8_SNORM"}, {"r32ui", "R32_UINT"}, {"rgba32f", "R32G32B32A32_FLOAT"},
-                                                          {"rgb10_a2", "R10G10B10A2_UNORM"}};
+                                                          {"rgb10_a2", "R10G10B10A2_UNORM"}, {"rg32f", "R32G32_FLOAT"}};
   const auto it = kMap.find(spirv_format);
   return it == kMap.end() ? std::string() : it->second;
 }
@@ -243,6 +248,14 @@ void TestStorageImageFormats(const std::filesystem::path& folder) {
   }
 }
 
+// SPIR-V's Rg32f, Rg16f and the other two-channel formats need shaderStorageImageExtendedFormats. The Vulkan backend refuses a
+// device without it, so a shader that names one of them runs only where it is supported (and Vulkan itself requires storage
+// support for R32G32_SFLOAT).
+void TestExtendedStorageFormats(const std::filesystem::path& folder) {
+  const std::string backend = ReadAll(folder / "backend_vulkan.cpp");
+  Check(Has(backend, "if (!features.features.shaderStorageImageExtendedFormats) {"), "a Vulkan device without the extended storage formats is refused");
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------- alignments
 
 void TestAlignments() {
@@ -267,6 +280,7 @@ int main(int argc, char** argv) {
   }
   TestRayShadersBuiltForVulkan(folder);
   TestStorageImageFormats(folder);
+  TestExtendedStorageFormats(folder);
   TestAlignments();
   if (g_failed != 0) {
     std::printf("city_rt_vulkan_test: %d of %d checks FAILED\n", g_failed, g_checks);
