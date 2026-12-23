@@ -315,6 +315,11 @@ static std::atomic<int32_t> g_rendered_camera_rig{-1};
 
 void MenuCam_NoteManagerView() { g_camera_manager_view = true; }
 
+static std::atomic<bool> g_zoom_trigger{false};
+static std::atomic<bool> g_zoom_keys{false};
+void MenuCam_NoteZoomTrigger(bool held) { g_zoom_trigger.store(held, std::memory_order_relaxed); }
+void MenuCam_NoteZoomKeys(bool held) { g_zoom_keys.store(held, std::memory_order_relaxed); }
+
 int32_t CurrentRenderedCameraRig() { return g_rendered_camera_rig.load(std::memory_order_relaxed); }
 
 void MenuCam_NoteFreecam(float x, float y, float z, float yaw, float pitch) {
@@ -862,7 +867,8 @@ void ApplyGarageOrbit(uint8_t* base, uint32_t sp) {
     // Sync the raw pose while the stick moves and for ~0.15 s after; the reference then holds.
     if (g.ready) larecomp::camorbit::GarageObserveRaw(g.orbit, raw, !idle, dt);
     const float raw_r = larecomp::camorbit::Len(larecomp::camorbit::Sub(raw.pos, g.orbit.pivot));
-    const bool tracked = larecomp::camorbit::GarageTrackRadius(g.orbit, raw, !idle);
+    const bool zoom_input = g_zoom_trigger.load(std::memory_order_relaxed) || g_zoom_keys.load(std::memory_order_relaxed);
+    const bool tracked = larecomp::camorbit::GarageTrackRadius(g.orbit, raw, !idle, zoom_input);
     larecomp::camorbit::StepGarageOrbit(g.orbit, rx_byte, ry_byte, dt);
     const larecomp::camorbit::AimedPose pose = larecomp::camorbit::GaragePose(g.orbit);
     WriteF32(base, sp + kSlotRow0 + 0, pose.right.x);
@@ -879,9 +885,9 @@ void ApplyGarageOrbit(uint8_t* base, uint32_t sp) {
     WriteF32(base, sp + kSlotPos + 8, pose.pos.z);
     if (larecomp::settings::cam_freelook_diag.Get()) {
         LARECOMP_APP_INFO("[cam-garage] track radius={:.3f} yaw={:.3f} elev={:.3f} pos=({:.2f}, {:.2f}, {:.2f}) "
-                          "raw_w={:.3f} raw_r={:.3f} rx={} ry={} tracked={}",
+                          "raw_w={:.3f} raw_r={:.3f} rx={} ry={} tracked={} zoom={}",
                           g.orbit.radius, g.orbit.base_angle + g.orbit.yaw, g.orbit.elevation, pose.pos.x, pose.pos.y,
-                          pose.pos.z, raw_w, raw_r, int(rx_byte), int(ry_byte), int(tracked));
+                          pose.pos.z, raw_w, raw_r, int(rx_byte), int(ry_byte), int(tracked), int(zoom_input));
     }
 }
 
@@ -1085,6 +1091,8 @@ void Hook_MenuCameraFinal(const PPCRegister& r1, PPCRegister& r24) {
 
 void MenuCam_NoteFreecam(float x, float y, float z, float yaw, float pitch) {}
 void MenuCam_NoteManagerView() {}
+void MenuCam_NoteZoomTrigger(bool) {}
+void MenuCam_NoteZoomKeys(bool) {}
 int32_t CurrentRenderedCameraRig() { return -1; }
 bool Hook_MenuCameraPick(PPCRegister& r3) { return false; }
 void Hook_MenuCameraFinal(const PPCRegister& r1, PPCRegister& r24) {}
