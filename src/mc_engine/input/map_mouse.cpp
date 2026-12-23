@@ -248,6 +248,7 @@ std::atomic<bool> g_mouse_owns{false};
 // map from ever seeing the motion that would claim ownership in the first
 // place.
 std::atomic<bool> g_map_wants_pointer{false};
+std::atomic<bool> g_map_takes_input{false};  // what MapScreenTakesInput answers
 
 // Where the wheel wants the camera. Held separately from the camera's own
 // height because a detent is a discrete event and the camera has to travel to
@@ -586,6 +587,11 @@ void TickMapMouse() {
     ReleaseMouse();
     g_mouse_owns.store(false, std::memory_order_relaxed);
     g_map_wants_pointer.store(false, std::memory_order_relaxed);
+    g_map_takes_input.store(false, std::memory_order_relaxed);
+}
+
+bool MapScreenTakesInput() {
+    return g_map_takes_input.load(std::memory_order_relaxed);
 }
 
 bool MapMouseWantsPointer() {
@@ -613,10 +619,11 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1) {
     // in flight. screen+16 & 0x100 is the screen's own active bit, which every
     // one of the game's movers tests first and which the boundary sweep's data
     // hangs off.
-    bool gated_in = larecomp::settings::map_mouse.Get() &&
-                    ReadGuestU8(screen + kInputEnabled) != 0 &&
-                    ReadGuestU8(screen + kCursorActive) != 0 &&
-                    ScreenIsActive(screen);
+    const bool listening = ReadGuestU8(screen + kInputEnabled) != 0 &&
+                           ReadGuestU8(screen + kCursorActive) != 0 &&
+                           ScreenIsActive(screen);
+    g_map_takes_input.store(listening, std::memory_order_relaxed);
+    const bool gated_in = larecomp::settings::map_mouse.Get() && listening;
 
     g_map_wants_pointer.store(gated_in, std::memory_order_relaxed);
 
@@ -672,8 +679,11 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1) {
     const float vax = ReadGuestFloat(screen + kViewAxisX);
     const float vay = ReadGuestFloat(screen + kViewAxisY);
     const bool nav_key = larecomp::keyboard::MapNavigationKeyHeld();
+    static larecomp::mapmouse::MapKeyPanTail key_pan;
+    const bool keys_pan = key_pan.Step(larecomp::keyboard::MapKeyPanHeld());
     const bool nav_claimed = larecomp::mapmouse::MapNavTakesSelection(
-        nav_key, ReadGuestBE32(kPad0Buttons), cax, cay, vax, vay);
+        nav_key, ReadGuestBE32(kPad0Buttons), keys_pan ? 0.0f : cax, keys_pan ? 0.0f : cay,
+        keys_pan ? 0.0f : vax, keys_pan ? 0.0f : vay);
 
     // Consumed on every tick, driving or not: leaving a stale sequence behind
     // would make the first frame back count as "the pointer moved" using a
@@ -823,6 +833,7 @@ bool MCLA_MapCursorSweepNullGuard(PPCRegister& r31, PPCRegister& r30,
 
 void InitMapMouse() {}
 void TickMapMouse() {}
+bool MapScreenTakesInput() { return false; }
 bool MapMouseWantsPointer() { return false; }
 bool MapMouseHidesCursor() { return false; }
 void Hook_MapInputTick(PPCRegister&, PPCRegister&) {}

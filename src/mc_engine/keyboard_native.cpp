@@ -28,6 +28,7 @@
 #include <unordered_map>
 #include <vector>
 #include "mc_engine/input/map_mouse_core.h"
+#include "mc_engine/input/map_mouse.h"
 
 #include "settings/larecomp_settings.h"
 #include <rex/platform/file.h>
@@ -751,13 +752,32 @@ struct NavKey {
     bool start;        // a Start key (title screen only)
     uint32_t value;    // what the entry currently holds: sc, or 0 = off
     uint8_t photo_action;  // 0 none, 1..4 pan up/down/left/right, 5 zoom-in key, 6 zoom-out key
-    bool photo_latch;  // held while photo mode suppressed this key; off until released
+    bool photo_latch;  // held while photo mode or the map's pan suppressed this key; off until released
+    bool map_pan;      // a letter that pans the full map (map_mouse_core.h: MapPanLetters): no menu key while the map listens
 };
 std::vector<NavKey>& g_nav_keys = larecomp::Leak<std::vector<NavKey>>();
 bool g_menu_was_open = false;
 bool g_pause_page = false;  // prompts::PausePageUp as of this poll (PollPrompts runs before UpdateNavEntries)
 std::vector<uint8_t>& g_disarmed = larecomp::Leak<std::vector<uint8_t>>();  // scancodes held when a menu opened, off until released
 larecomp::prompts::PhotoKeyRouting g_photo_routing;
+
+// Which of W, S, A and D pan the full map with the player's bindings: map_mouse_core.h has the rule.
+std::array<bool, 4> MapPanKeysNow() {
+    const std::string directions[4] = {larecomp::settings::kb_ui_up.Get(), larecomp::settings::kb_ui_down.Get(),
+                                       larecomp::settings::kb_ui_left.Get(), larecomp::settings::kb_ui_right.Get()};
+    const std::string others[] = {
+        larecomp::settings::kb_ui_accept.Get(), larecomp::settings::kb_ui_back.Get(), larecomp::settings::kb_ui_x.Get(),
+        larecomp::settings::kb_ui_y.Get(), larecomp::settings::kb_ui_lb.Get(), larecomp::settings::kb_ui_rb.Get(),
+        larecomp::settings::kb_ui_lt.Get(), larecomp::settings::kb_ui_rt.Get(), larecomp::settings::kb_ui_select.Get(),
+        larecomp::settings::kb_ui_start.Get(), larecomp::settings::kb_drive_map.Get()};
+    std::array<std::vector<uint8_t>, 4> dir_keys;
+    std::vector<uint8_t> other_keys;
+    for (int i = 0; i < 4; ++i)
+        for (const KeyRef& k : ParseKeyList(directions[i])) dir_keys[i].push_back(k.vk);
+    for (const std::string& list : others)
+        for (const KeyRef& k : ParseKeyList(list)) other_keys.push_back(k.vk);
+    return larecomp::mapmouse::MapPanLetters(dir_keys, other_keys);
+}
 
 // The movie registered under `name` in mcUIManager's movie map (+60), 0 if none.
 uint32_t FindMovie(const uint8_t* b, const char* name) {
@@ -827,7 +847,7 @@ void UpdateNavEntries(uint8_t* b, uint64_t camera_clicks) {
             k.photo_action == 0 ? larecomp::prompts::PhotoNavKey::None
             : k.photo_action <= 4 ? larecomp::prompts::PhotoNavKey::Pan
                                   : larecomp::prompts::PhotoNavKey::ZoomTrigger;
-        if (larecomp::prompts::PhotoSuppressesNav(photo_front, kind, g_photo_routing)) {
+        if (larecomp::prompts::PhotoSuppressesNav(photo_front, kind, g_photo_routing) || (k.map_pan && MapScreenTakesInput())) {
             if (KeyDown(b, k.sc)) k.photo_latch = true;
             live = false;
         } else if (k.photo_latch) {
@@ -873,13 +893,14 @@ void EnsureNavKeys(uint8_t* b) {
     g_nav_keys.clear();
 
     int added = 0;
+    const std::array<bool, 4> pans = MapPanKeysNow();
     for (const VirtualUiBind& v : kVirtualUiBinds) {
         const uint32_t out = UiOutputFor(b, mapper, v.button);
         const larecomp::kbm::MenuKeyDef& def = larecomp::kbm::kMenuKeys[int(v.key)];
         const uint32_t idx = ReadGuestU32(b, mapper);
         if (out && MapperAppend(b, mapper, kTypeKey, def.scancode, out)) {
             ++added;
-            g_nav_keys.push_back({idx, def.scancode, false, def.scancode, 0, false});
+            g_nav_keys.push_back({idx, def.scancode, false, def.scancode, 0, false, false});
         }
     }
     for (const UiBind& bind : kUiBinds) {
@@ -898,7 +919,10 @@ void EnsureNavKeys(uint8_t* b) {
                 else if (bind.button == kBtnRight) photo = 4;
                 else if (bind.button == kBtnLT) photo = 5;
                 else if (bind.button == kBtnRT) photo = 6;
-                g_nav_keys.push_back({idx, sc, bind.button == kBtnStart, sc, photo, false});
+                bool map_pan = false;
+                for (size_t i = 0; i < pans.size(); ++i)
+                    map_pan = map_pan || (pans[i] && photo >= 1 && photo <= 4 && k.vk == larecomp::mapmouse::kMapPanKeys[i]);
+                g_nav_keys.push_back({idx, sc, bind.button == kBtnStart, sc, photo, false, map_pan});
                 if (larecomp::kbm::FindMouseKeyByScancode(sc))
                     MC_INFO("[kbnative] menu button 0x{:X} <- {} (scancode 0x{:02X})", bind.button, k.name, sc);
             }
@@ -1256,6 +1280,7 @@ uint32_t g_photo_pan_icon = 0;
 std::atomic<int16_t> g_photo_pan_x{0}, g_photo_pan_y{0};
 std::atomic<int> g_photo_key_zoom{0};
 std::atomic<bool> g_map_nav_held{false};
+std::atomic<int16_t> g_map_pan_x{0}, g_map_pan_y{0};
 std::atomic<bool> g_look_back_held{false};
 
 
@@ -2263,6 +2288,7 @@ void PublishMapNavKeys(const larecomp::kbm::KeySnapshot& keys, bool enabled) {
     struct Lists {
         uint32_t gen = 0;
         std::vector<uint8_t> dir[4];
+        std::array<bool, 4> pans{};
     };
     static Lists lists;
     const uint32_t gen = BindingsGen();
@@ -2270,15 +2296,31 @@ void PublishMapNavKeys(const larecomp::kbm::KeySnapshot& keys, bool enabled) {
         lists.gen = gen;
         const std::string names[4] = {larecomp::settings::kb_ui_up.Get(), larecomp::settings::kb_ui_down.Get(),
                                       larecomp::settings::kb_ui_left.Get(), larecomp::settings::kb_ui_right.Get()};
+        lists.pans = MapPanKeysNow();
         for (int i = 0; i < 4; ++i) {
             lists.dir[i].clear();
             for (const KeyRef& k : ParseKeyList(names[i])) lists.dir[i].push_back(k.vk);
         }
     }
+    const bool map = enabled && MapScreenTakesInput();
+    std::array<bool, 4> letters{};
+    for (size_t i = 0; i < letters.size(); ++i)
+        letters[i] = lists.pans[i] && enabled && keys.Test(larecomp::mapmouse::kMapPanKeys[i]);
+    static larecomp::mapmouse::MapPanArm arm;
+    const std::array<bool, 4> pan = arm.Step(map, letters);
+    const larecomp::mapmouse::MapPanStick stick = larecomp::mapmouse::MapPanStickFor(pan[0], pan[1], pan[2], pan[3]);
+    g_map_pan_x.store(stick.x, std::memory_order_relaxed);
+    g_map_pan_y.store(stick.y, std::memory_order_relaxed);
+
     bool held = false;
     if (enabled)
         for (const auto& list : lists.dir)
-            for (uint8_t vk : list) held = held || keys.Test(vk);
+            for (uint8_t vk : list) {
+                bool panning_key = false;
+                for (size_t i = 0; i < lists.pans.size(); ++i)
+                    panning_key = panning_key || (map && lists.pans[i] && vk == larecomp::mapmouse::kMapPanKeys[i]);
+                held = held || (!panning_key && keys.Test(vk));
+            }
     g_map_nav_held.store(held, std::memory_order_relaxed);
 }
 
@@ -2413,6 +2455,7 @@ void RequestCameraRig(int rig) {
 bool MenuScreenUp() { return g_screen_menu.load(std::memory_order_relaxed); }
 bool PhoneScreenUp() { return g_screen_phone.load(std::memory_order_relaxed); }
 bool MapNavigationKeyHeld() { return g_map_nav_held.load(std::memory_order_relaxed); }
+bool MapKeyPanHeld() { return g_map_pan_x.load(std::memory_order_relaxed) != 0 || g_map_pan_y.load(std::memory_order_relaxed) != 0; }
 bool LookBackHeld() {
     if (g_look_back_held.load(std::memory_order_relaxed)) return true;
     const uint8_t* b = GuestBase();
@@ -2543,17 +2586,26 @@ KeySteerScope::~KeySteerScope() {
         py = g_photo_pan_y.load(std::memory_order_relaxed);
         key_zoom = g_photo_key_zoom.load(std::memory_order_relaxed);
     }
+    int16_t mx = 0, my = 0;
+    if (MapScreenTakesInput()) {
+        mx = g_map_pan_x.load(std::memory_order_relaxed);
+        my = g_map_pan_y.load(std::memory_order_relaxed);
+    }
     if (!base_ || state_ == 0) return;
     const uint32_t u = user_ & 0xFF;
     if (u != 0 && u != 0xFF) return;
     if ((result_ & 0xFFFFFFFFull) != 0) return;  // no pad answered (a lost controller's "not connected", a failed call)
     uint8_t* p = base_ + state_ + 8;              // X_INPUT_STATE: be32 packet, be16 buttons, u8 LT, u8 RT, then be16 LX, LY, RX, RY
-    if (key == 0 && !drag && !zoom && !px && !py && key_zoom == 0) return;
+    if (key == 0 && !drag && !zoom && !px && !py && !mx && !my && key_zoom == 0) return;
     if (zoom > 0 || key_zoom > 0) p[-1] = 255;  // RT: zoom in
     if (zoom < 0 || key_zoom < 0) p[-2] = 255;  // LT: zoom out
     if (px || py) {
         MergeStateAxis(p, px);
         MergeStateAxis(p + 2, py);
+    }
+    if (mx || my) {  // the right stick pans the full map's view; the left one moves its cursor
+        MergeStateAxis(p + 4, mx);
+        MergeStateAxis(p + 6, my);
     }
     if (drag) {
         MergeStateAxis(p + 4, rx);
@@ -2658,6 +2710,7 @@ uint32_t PhotoZoomIcon() { return 0; }
 uint32_t PhotoPanIcon() { return 0; }
 bool PhoneScreenUp() { return false; }
 bool MapNavigationKeyHeld() { return false; }
+bool MapKeyPanHeld() { return false; }
 bool LookBackHeld() { return false; }
 void ApplyRoadMouseLookStick(uint8_t*, uint32_t, uint32_t, uint64_t&) {}
 bool MouseDragButtonHeld() { return false; }
