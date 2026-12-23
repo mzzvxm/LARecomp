@@ -790,15 +790,14 @@ void Client(const fs::path& tmp) {
 
     // Recover with a wrong code, then the right one.
     {
-        const fs::path blocked = tmp / "master" / "identity_db.txt.tmp";
-        Check(fs::create_directory(blocked), "block the master save for the recover check");
+        master.FailNextSave();
         idn::RequestRecover(rival_code);
         Check(WaitFor([] { return LogHas("recover \"Tester\": storage_error"); }, 15000),
               "the failed recover save is answered storage_error");
         CheckEq(idn::TransferFailureDetail("recovery", "storage_error"),
                 "The nick server could not save right now. Try again later.",
                 "a failed recover save shows the plain sentence");
-        fs::remove(blocked);
+        master.AllowSaves();
     }
     idn::RequestRecover("ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ");
     Check(WaitFor([] { return LogHas("recover \"Tester\": bad_code"); }, 15000), "a wrong recovery code is answered bad_code");
@@ -842,15 +841,14 @@ void Client(const fs::path& tmp) {
         std::map<std::string, std::string> pending;
         idn::ParseFields(RivalCall(master.port(), "recover", "Tester", rival, code), pending);
         CheckEq(pending["status"], "pending", "the rival starts a transfer to be cancelled");
-        const fs::path blocked = tmp / "master" / "identity_db.txt.tmp";
-        Check(fs::create_directory(blocked), "block the master save for the cancel check");
+        master.FailNextSave();
         idn::RequestCancelTransfer();
         Check(WaitFor([] { return LogHas("cancel transfer of \"Tester\": storage_error"); }, 15000),
               "the cancel failure logs the raw storage_error");
         CheckEq(idn::TransferFailureDetail("cancel", "storage_error"),
                 "The nick server could not save right now. Try again later.",
                 "a failed cancel save shows the plain sentence");
-        fs::remove(blocked);
+        master.AllowSaves();
     }
 
     // A relay that does not answer; then online off.
