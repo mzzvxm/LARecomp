@@ -752,9 +752,27 @@ void InitCustomMusic() {
     MC_INFO("[mp3custom] {} track(s) queued for install", g_tracks.size());
 }
 
+// The hidden kb_radio_log setting: the radio as the game holds it, one line when something changes. The song's text is a string-table key;
+// +376 holds the manager's update function while its radio runs, +496 why it was last stopped.
+void LogRadio(uint32_t mgr) {
+    if (!larecomp::settings::kb_radio_log.Get()) return;
+    const uint32_t song = ReadGuestBE32(mgr + kMgrCurrentSong);
+    const uint32_t key = IsGuestPtr(song) ? ReadGuestBE32(song + 8) : 0;
+    static std::string last;
+    std::string now = "station " + std::to_string(ReadGuestBE32(mgr + kMgrGenre)) + " index " + std::to_string(ReadGuestBE32(mgr + kMgrSongIndex)) +
+                      " song \"" + (IsGuestPtr(key) ? ReadGuestCString(key, kNotifyMax) : std::string()) + "\" update " +
+                      std::to_string(ReadGuestBE32(mgr + 376)) + " sound " + std::to_string(ReadGuestBE32(mgr + 384) != 0) + " stopped " +
+                      std::to_string(ReadGuestBE32(mgr + 496)) + " nocue " + std::to_string(ReadGuestBE32(mgr + kMgrNoCue)) +
+                      " volume " + std::to_string(CurrentMusicVolume(mgr));
+    if (now == last) return;
+    last = now;
+    MC_INFO("[radio] {}", now);
+}
+
 void TickCustomMusic() {
     uint32_t mgr = ReadGuestBE32(kMusicManagerGlobal);
     if (!IsGuestPtr(mgr)) return;
+    LogRadio(mgr);
 
     RegisterNativeTitles();  // no-op once the table has taken them
 
