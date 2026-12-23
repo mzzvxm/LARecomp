@@ -123,7 +123,8 @@ void Hook_PhotoModeCapture(PPCRegister& r3);
 void MCLACameraPosSmoothing(PPCRegister& f13);
 void MCLACameraLookAtSmoothing(PPCRegister& f0);
 void MCLACameraBoomFilters(PPCRegister& f13, PPCRegister& f9, PPCRegister& f1);
-void MCLACameraShakeFilter(PPCRegister& f31, PPCRegister& f30, PPCRegister& f29, PPCRegister& f0, const PPCRegister& r1);
+void MCLACameraShakeFilter(PPCRegister& f31, PPCRegister& f30, PPCRegister& f29, PPCRegister& f0, const PPCRegister& r1,
+                           PPCVRegister& v126);
 void MCLACameraTransitionSmoothing(PPCRegister& r27, PPCRegister& r26, PPCRegister& r4, const PPCRegister& r1);
 void MCLACameraTransitionComplete(PPCRegister& r3);
 // Vinyl Editor layer movement (sub_8269D198) and paint colour picker steps scaled to real frame time:

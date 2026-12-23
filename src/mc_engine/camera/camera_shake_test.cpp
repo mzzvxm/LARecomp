@@ -125,6 +125,17 @@ int main() {
         }
     }
 
+    // The generator's position offset follows the setting: nothing at 0, the console's at 1.
+    for (const double scale : {0.0, 0.6, 1.0}) {
+        float offset[4] = {0.5f, 0.012f, -0.007f, 0.003f};
+        larecomp::camshake::ScaleShakeOffset(offset, scale);
+        const float s = static_cast<float>(scale);
+        Check(offset[0] == 0.5f, "the lane outside the position is left", offset[0]);
+        Check(std::fabs(offset[1] - 0.012f * s) < 1e-9f && std::fabs(offset[2] + 0.007f * s) < 1e-9f &&
+                  std::fabs(offset[3] - 0.003f * s) < 1e-9f,
+              "the position offset is scaled", scale);
+    }
+
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

@@ -27003,7 +27003,7 @@ registers = ["r31", "f26", "v0", "v13", "v63"]
 name = "MCLACameraShakeFilter"
 address = 0x82315188
 after_instruction = true
-registers = ["f31", "f30", "f29", "f0", "r1"]
+registers = ["f31", "f30", "f29", "f0", "r1", "v126"]
 
 # Vinyl Editor stick movement: sub_8269D198 applies one fixed step per UI update to the selected
 # layer (or group) attribute. f31 is the shaped stick axis; f13 = f31 / curve(|f31|) is the

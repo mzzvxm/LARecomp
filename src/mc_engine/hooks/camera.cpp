@@ -426,9 +426,10 @@ extern "C" REX_FUNC(rex_sub_822B4C98) {
 // BadassBaboon's Recomp Adjustments: Continuous-time camera shake scaling
 // In sub_82315000 at 0x82315188:
 // The engine evaluates harmonic wave oscillations and discrete white noise from an LCG PRNG.
-// This scales the rotational shake (f29 pitch, f30 roll, f31 yaw) by camera_shake_scale at every frame rate; how often the shake changes is
-// the generator's hook above.
-void MCLACameraShakeFilter(PPCRegister& f31, PPCRegister& f30, PPCRegister& f29, PPCRegister& f0, const PPCRegister& r1) {
+// This scales the shake's turning (f29 pitch, f30 roll, f31 yaw) and its movement of the camera (v126, added to the shake matrix's position
+// after this) by camera_shake_scale at every frame rate; how often the shake changes is the generator's hook above.
+void MCLACameraShakeFilter(PPCRegister& f31, PPCRegister& f30, PPCRegister& f29, PPCRegister& f0, const PPCRegister& r1,
+                           PPCVRegister& v126) {
     if (!larecomp::settings::scale_camera_shake.Get()) return;
 
     const double user_scale = larecomp::settings::camera_shake_scale.Get();
@@ -441,6 +442,7 @@ void MCLACameraShakeFilter(PPCRegister& f31, PPCRegister& f30, PPCRegister& f29,
     f30.f64 *= user_scale;
     f31.f64 *= user_scale;
     f0.f64 = f31.f64 * f31.f64;
+    larecomp::camshake::ScaleShakeOffset(v126.f32, user_scale);
 
     const uint32_t sp = static_cast<uint32_t>(r1.u64);
     if (sp) {
@@ -679,7 +681,8 @@ void MCLACameraPosSmoothing(PPCRegister& f13) {}
 void MCLACameraLookAtSmoothing(PPCRegister& f0) {}
 void MCLACameraBoomFilters(PPCRegister& f13, PPCRegister& f9, PPCRegister& f1) {}
 void MCLACameraBoomPosition(PPCRegister& r31, PPCRegister& f26, PPCVRegister& v0, PPCVRegister& v13, PPCVRegister& v63) {}
-void MCLACameraShakeFilter(PPCRegister& f31, PPCRegister& f30, PPCRegister& f29, PPCRegister& f0, const PPCRegister& r1) {}
+void MCLACameraShakeFilter(PPCRegister& f31, PPCRegister& f30, PPCRegister& f29, PPCRegister& f0, const PPCRegister& r1,
+                           PPCVRegister& v126) {}
 void MCLACameraTransitionSmoothing(PPCRegister& r27, PPCRegister& r26, PPCRegister& r4, const PPCRegister& r1) {}
 void MCLACameraTransitionComplete(PPCRegister& r3) {}
 #endif // REXGLUE_HAS_XEO3_TARGET
