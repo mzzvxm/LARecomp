@@ -291,11 +291,12 @@ void LocalLights::BeginFrame(gbuffer::PauseFxView pause_fx) {
   const hp::Route route = headlight_rig::CurrentRoute();  // read once for the frame by the Scene (headlight_rig::SampleRoute, through LiveText: the debug menu's thread writes the cvar)
   // Street lamp shadows: the street lamps' shadows are drawn by this pass. mcla_gpu_lamp_shadows -1 (auto, the default) follows the LIGHT SHADOWS row while the pass runs for anything else (the provider is told
   // whether it does), 1 runs the pass for the lamps (and wants the planes) whatever mcla_gpu_local_lights says, 0 is off.
+  const bool asked = hp::PassAsked(st::mcla_gpu_local_lights.Get(), SampleRtLights());
   if (lamp_shadows_ != nullptr) {
-    lamp_shadows_->SetPassRuns(garage || hp::PassOn(route, st::mcla_gpu_local_lights.Get()));
+    lamp_shadows_->SetPassRuns(garage || hp::PassOn(route, asked));
   }
   const bool lamps_on = lamp_shadows_ != nullptr && lamp_shadows_->active();  // lamps are live now (enabled, by night): by day the pass and the G-buffer's planes cost nothing for them
-  const bool setting_on = st::mcla_gpu_local_lights.Get() || lamps_on;
+  const bool setting_on = asked || lamps_on;
   const bool on_for_lights = garage || hp::PassOn(route, setting_on);
   // NEON LIGHT runs the pass for the cars' underglow whatever the setting and the route say, and tells the hook whether anyone reads the game's neon (it reads nothing while off).
   const bool neon_now = NeonSettingOn();
