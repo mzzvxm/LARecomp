@@ -30,15 +30,23 @@ enum class RemoteSub {
     kTournamentCurrent, kTournamentStandings, kTournamentNext, kTournamentRewards,
 };
 
+// The tool remembers there what it found out about a server.
+std::filesystem::path DefaultChoiceFile();
+
 struct RemoteArgs {
     RemoteGroup group = RemoteGroup::kNone;
     RemoteSub sub = RemoteSub::kNone;
 
     // Where: the game's rule (rmr_client.cpp ResolveTarget). --server is rmr_server ("host[:port]"), --relay is
     // mcla_online_server (only its host counts: the relay's own UDP port is not the server's), --port is
-    // rmr_server_port. --server wins when both are given. Neither: no server ("not_set").
+    // rmr_server_port. --server wins when both are given. Neither: no server ("not_set"). A --relay host
+    // without Rate My Ride means the official server, as in the game (rmr_fallback.h).
     std::string server;
     std::string relay;
+    // Where the answer about a --relay host is kept between calls (rmr_choice_file.h); empty: nowhere.
+    std::filesystem::path choice_file = DefaultChoiceFile();
+    // The official server's Rate My Ride port; a test puts its stand-in's here.
+    uint16_t official_port = 31002;
     int port = 31002;
     int connect_timeout_ms = 3000;  // --connect-timeout-ms (the game's)
     int io_timeout_ms = 15000;      // --io-timeout-ms (the game's)

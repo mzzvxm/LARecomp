@@ -1097,6 +1097,20 @@ if(WIN32)
     target_link_libraries(larecomp_rmr_target_test PRIVATE ws2_32)
 endif()
 
+# A player's server without Rate My Ride (rate_my_ride/rmr_fallback.h): which server is chosen, and what the
+# online tool remembers of it. Loopback only.
+add_executable(larecomp_rmr_fallback_test EXCLUDE_FROM_ALL
+    src/mc_engine/online/server_browser/rmr_fallback_test.cpp
+    src/mc_engine/online/rate_my_ride/rmr_net.cpp
+    src/mc_engine/online/rate_my_ride/rmr_protocol.cpp)
+if(WIN32)
+    target_link_libraries(larecomp_rmr_fallback_test PRIVATE ws2_32)
+    target_compile_definitions(larecomp_rmr_fallback_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
+if(Threads_FOUND)
+    target_link_libraries(larecomp_rmr_fallback_test PRIVATE Threads::Threads)
+endif()
+
 # A socket write whose peer has closed reports failure instead of raising SIGPIPE (online/socket_safety.h):
 # a fake listener accepts and closes while the client keeps sending.
 # cmake --build <build dir> --target larecomp_socket_safety_test, then run it (exit 0 = passed).
@@ -3269,6 +3283,8 @@ function(larecomp_tests_include_src dir)
       get_target_property(_type ${_t} TYPE)
       if(_type STREQUAL "EXECUTABLE")
         target_include_directories(${_t} PRIVATE "${CMAKE_SOURCE_DIR}/src")
+        # A test must not reach the official server (mc_engine/online/server_alias_lookup.h).
+        target_compile_definitions(${_t} PRIVATE LARECOMP_TEST_BUILD)
       endif()
     endif()
   endforeach()

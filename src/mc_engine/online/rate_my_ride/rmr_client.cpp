@@ -65,8 +65,23 @@ Target ResolveTarget() {
                            larecomp::cvar::GetFlagByName("mcla_online_server"));
 }
 
-std::string Describe(const Target& t) {
-  if (t.remote) return "server " + t.host + ":" + std::to_string(t.port);
+// Never destroyed: the thread asking a server may outlive the game's shutdown.
+Chooser& TheChooser() {
+  static Chooser& chooser = *new Chooser(
+      [](const Target& own) { return AnswersAt(own, net::kConnectTimeoutMs, kAskIoTimeoutMs, kAskAttempts); },
+      [](const Target& own, const Target& used) {
+        if (used.host == own.host)
+          LARECOMP_APP_INFO("[rmr] {}:{} has Rate My Ride: rides, leaderboards and the tournament come from it",
+                            own.host, own.port);
+        else
+          LARECOMP_APP_INFO("[rmr] no Rate My Ride at {}:{}: rides, leaderboards and the tournament come from {}:{}",
+                            own.host, own.port, used.host, used.port);
+      });
+  return chooser;
+}
+
+std::string Describe(const Destination& d) {
+  if (d.own.remote) return DescribeRemote(d);
   return "local store " + (UserRoot() / "ratemyride").string();
 }
 
@@ -159,7 +174,7 @@ Response Execute(const Target& target, const Request& req) {
 // ------------------------------------------------------------ worker ------
 
 struct Job {
-  Target target;
+  Destination to;
   Request req;
   Done done;
 };
@@ -178,7 +193,7 @@ void WorkerMain() {
       job = std::move(g_queue.front());
       g_queue.pop_front();
     }
-    job.done(Execute(job.target, job.req));
+    job.done(Execute(job.to.Wait(), job.req));
   }
 }
 
@@ -210,11 +225,11 @@ bool ParseHex(const std::string& hex, Token& out) {
 bool Enabled() { return larecomp::settings::rmr_enabled.Get(); }
 bool Diag() { return larecomp::settings::rmr_diag.Get(); }
 
-bool ResolveServer(std::string& host, uint16_t& port) {
-  const Target t = ResolveTarget();
-  host = t.host;
-  port = t.port;
-  return t.remote;
+Destination CurrentDestination() {
+  Destination d;
+  d.own = ResolveTarget();
+  d.choice = TheChooser().For(larecomp::settings::rmr_server.Get(), d.own);
+  return d;
 }
 
 fs::path UserDataRoot() { return UserRoot(); }
@@ -284,10 +299,10 @@ Token PlayerToken() {
 
 uint64_t PlayerOwnerKey() { return OwnerKeyFromToken(PlayerToken()); }
 
-std::string DescribeTarget() { return Describe(ResolveTarget()); }
+std::string DescribeTarget() { return Describe(CurrentDestination()); }
 
 void Submit(Request&& req, Done done) {
-  Job job{ResolveTarget(), std::move(req), std::move(done)};
+  Job job{CurrentDestination(), std::move(req), std::move(done)};
   job.req.token = PlayerToken();
   std::lock_guard<std::mutex> lock(g_queue_mutex);
   if (!g_worker_started) {

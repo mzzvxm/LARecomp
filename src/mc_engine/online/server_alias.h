@@ -10,6 +10,7 @@
 
 #include <cctype>
 #include <chrono>
+#include <cstdlib>
 #include <functional>
 #include <future>
 #include <memory>
@@ -176,6 +177,20 @@ inline void SetPairForTests(const std::string& name, const std::string& address)
     s.current = address;
     s.looked_up_at_start = false;
     s.asked = false;
+}
+
+// For runs against local servers: "name,address[,ms]" in LARECOMP_TEST_SERVER_PAIR puts them in place of the
+// official pair. Only a loopback address is taken. Returns the ms a look-up should take to answer, -1 for no
+// delay given.
+inline int UseTestPairFromEnvironment() {
+    const char* pair = std::getenv("LARECOMP_TEST_SERVER_PAIR");
+    if (!pair) return -1;
+    const std::string text = pair;
+    const size_t comma = text.find(',');
+    if (comma == std::string::npos || text.compare(comma + 1, 4, "127.") != 0) return -1;
+    const size_t second = text.find(',', comma + 1);
+    SetPairForTests(text.substr(0, comma), text.substr(comma + 1, second - comma - 1));
+    return second == std::string::npos ? -1 : std::atoi(text.c_str() + second + 1);
 }
 
 }  // namespace larecomp::server_alias
