@@ -50,7 +50,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
     }
   }
   const float4 mean = m1 * (1.0f / 9.0f);
-  const float4 sigma = sqrt(max(m2 * (1.0f / 9.0f) - mean * mean, 0.0f)) * 1.75f;
+  const float4 sigma = sqrt(max(m2 * (1.0f / 9.0f) - mean * mean, 0.0f)) * 1.25f;
 
   const float2 uv = (float2(tid.xy) + 0.5f) / float2(dim);
   const float3 ray_yup = CloudRayFromUV(uv);
@@ -73,8 +73,8 @@ void main(uint3 tid : SV_DispatchThreadID) {
   }
   hist = clamp(hist, mean - sigma, mean + sigma);
 
-  // 93% history weight (matches RDR1 CLOUD_HISTORY default) for smooth, dither-free convergence
-  float4 o = lerp(cur, hist, 0.93f);
+  // 85% history weight with tight 1.25*sigma clamp: smooth convergence without motion lighting smear
+  float4 o = lerp(cur, hist, 0.85f);
   o.rgb = max(o.rgb, 0.0f);
   o.a = saturate(o.a);
   g_out0[tid.xy] = o;

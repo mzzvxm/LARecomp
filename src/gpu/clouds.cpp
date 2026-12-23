@@ -226,6 +226,11 @@ void VolumetricClouds::BeginFrame() {
   sky_.seen = false;
   detail_offset_moved_ = false;
   vs_view_inverse_draws_ = 0;
+  draw_camera_.reset();
+  draw_camera_reads_ = 0;
+  draw_camera_bank_ = 0;
+  draw_camera_samples_ = 0;
+  draw_camera_confirmed_ = false;
   env_composited_this_frame_ = false;
   if (!active_this_frame_) {
     pano_ready_ = false;
@@ -316,6 +321,21 @@ void VolumetricClouds::OnMainDraw(const temporal::MainMatch& match,
                                   const ConstantBanks::Banks& banks, uint64_t /*vs_identity*/,
                                   uint64_t ps_identity, int32_t exp_bias) {
   if (!active_this_frame_) return;
+  if (match.depth && !draw_camera_confirmed_ && draw_camera_reads_ < 16u &&
+      (draw_camera_reads_ == 0u || draw_camera_bank_ != banks.vs_version)) {
+    ++draw_camera_reads_;
+    draw_camera_bank_ = banks.vs_version;
+    std::array<float, 64> vs_floats;
+    for (uint32_t i = 0; i < 64u; ++i) {
+      vs_floats[i] = BankFloat(banks.vs.data(), i / 4u, i % 4u);
+    }
+    if (const auto cand = volumetrics::ReadDrawCamera(vs_floats)) {
+      draw_camera_confirmed_ = draw_camera_ && draw_camera_samples_ == match.samples &&
+                               volumetrics::SameDrawCamera(*draw_camera_, *cand);
+      draw_camera_ = cand;
+      draw_camera_samples_ = match.samples;
+    }
+  }
   if (match.color) {
     exp_bias_ = exp_bias;
     const uint8_t* vs = banks.vs.data();
@@ -646,15 +666,31 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   if (!EnsureBuffers(frame_slot)) return false;
   if (!EnsureTargets(march_w, march_h, want_pano)) return false;
 
-  // Use THIS frame's live camera pose from VS c12-c15 view_inverse (so clouds stay locked
-  // 1:1 to the sky & world with zero 1-frame lag), falling back to cam_cur_ from last anchor.
+  // Use THIS frame's exact live camera (pose AND projection/FOV!) from DrawCamera (VS c0-c15)
+  // so clouds stay glued 1:1 to the skybox even during pause-camera zooms and nitro FOV kicks.
   double live_pos[3] = {cam_cur_.position[0], cam_cur_.position[1], cam_cur_.position[2]};
   double live_right[3] = {cam_cur_.right[0], cam_cur_.right[1], cam_cur_.right[2]};
   double live_up[3] = {cam_cur_.up[0], cam_cur_.up[1], cam_cur_.up[2]};
   double live_fwd[3] = {cam_cur_.forward[0], cam_cur_.forward[1], cam_cur_.forward[2]};
+  temporal::Mat4 live_proj = cam_cur_.projection;
   temporal::Mat4 cur_vp = cam_cur_.view_projection;
   bool used_vs_pose = false;
-  if (vs_view_inverse_draws_ != 0) {
+  if (draw_camera_ && draw_camera_confirmed_ &&
+      draw_camera_samples_ == summary.source_key.samples) {
+    temporal::Mat4 vs_view{};
+    if (temporal::Inverse(draw_camera_->view_inverse, &vs_view)) {
+      for (int i = 0; i < 3; ++i) {
+        live_right[i] = draw_camera_->volume.right[i];
+        live_up[i] = draw_camera_->volume.up[i];
+        live_fwd[i] = draw_camera_->volume.forward[i];
+        live_pos[i] = draw_camera_->volume.pos[i];
+      }
+      live_proj = draw_camera_->projection;
+      cur_vp = temporal::Mul(vs_view, live_proj);
+      used_vs_pose = true;
+    }
+  }
+  if (!used_vs_pose && vs_view_inverse_draws_ != 0) {
     temporal::Mat4 vs_world{};
     for (int r = 0; r < 4; ++r) {
       for (int col = 0; col < 4; ++col) {
@@ -669,7 +705,7 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
         live_fwd[i] = -vs_world.m[2][i];
         live_pos[i] = vs_world.m[3][i];
       }
-      cur_vp = temporal::Mul(vs_view, cam_cur_.projection);
+      cur_vp = temporal::Mul(vs_view, live_proj);
       used_vs_pose = true;
     }
   }
@@ -753,8 +789,8 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   cloud_motion_[2] += motion_dt * 0.04f * std::max(settings_.evolution, 0.0f);
 
   const float exp_factor = std::ldexp(1.0f, std::clamp(exp_bias_, -8, 12));
-  const float tan_x = float(1.0 / std::max(std::fabs(cam_cur_.projection.m[0][0]), 1e-6));
-  const float tan_y = float(1.0 / std::max(std::fabs(cam_cur_.projection.m[1][1]), 1e-6));
+  const float tan_x = float(1.0 / std::max(std::fabs(live_proj.m[0][0]), 1e-6));
+  const float tan_y = float(1.0 / std::max(std::fabs(live_proj.m[1][1]), 1e-6));
 
   // Pack CloudGpuConstants
   clouds::CloudGpuConstants c{};
@@ -947,10 +983,10 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   comp_push.sizes[1] = float(render_h);
   comp_push.sizes[2] = float(march_w);
   comp_push.sizes[3] = float(march_h);
-  comp_push.lin[0] = float(cam_cur_.projection.m[2][2]);
-  comp_push.lin[1] = float(cam_cur_.projection.m[2][3]);
-  comp_push.lin[2] = float(cam_cur_.projection.m[3][2]);
-  comp_push.lin[3] = float(cam_cur_.projection.m[3][3]);
+  comp_push.lin[0] = float(live_proj.m[2][2]);
+  comp_push.lin[1] = float(live_proj.m[2][3]);
+  comp_push.lin[2] = float(live_proj.m[3][2]);
+  comp_push.lin[3] = float(live_proj.m[3][3]);
   comp_push.lens[0] = tan_x;
   comp_push.lens[1] = tan_y;
   comp_push.lens[2] = exp_factor;
