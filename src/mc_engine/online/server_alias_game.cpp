@@ -1,5 +1,12 @@
 #include "server_alias_game.h"
 
+#include <chrono>
+#include <cstdlib>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
 #include <rex/logging/log_category.h>
 
 #include "server_alias.h"
@@ -32,13 +39,22 @@ void KeepNumeric() {
 }  // namespace
 
 void StartForGame(Resolver resolve) {
-    // For runs against local servers: "name,address" in place of the official pair. Only a loopback
-    // address is taken.
+    // For runs against local servers: "name,address[,ms]" in place of the official pair, the look-up answering
+    // after ms. Only a loopback address is taken.
     if (const char* pair = std::getenv("LARECOMP_TEST_SERVER_PAIR")) {
         const std::string text = pair;
         const size_t comma = text.find(',');
-        if (comma != std::string::npos && text.compare(comma + 1, 4, "127.") == 0)
-            SetPairForTests(text.substr(0, comma), text.substr(comma + 1));
+        if (comma != std::string::npos && text.compare(comma + 1, 4, "127.") == 0) {
+            const size_t second = text.find(',', comma + 1);
+            SetPairForTests(text.substr(0, comma), text.substr(comma + 1, second - comma - 1));
+            if (second != std::string::npos && !resolve) {
+                const int delay_ms = std::atoi(text.c_str() + second + 1);
+                resolve = [delay_ms](const std::string& name) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
+                    return Lookup(name);
+                };
+            }
+        }
     }
     LookedUpAtStart();
     KeepNumeric();
