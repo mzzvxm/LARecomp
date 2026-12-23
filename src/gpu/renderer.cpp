@@ -1008,6 +1008,7 @@ bool Renderer::Shutdown(bool fast_exit) {
   ao_.Shutdown();
   screen_.Shutdown();  // the AO holds a pointer to it: after the AO
   shafts_.Shutdown();
+  clouds_.Shutdown();  // after the sun shafts, which hold a pointer to it; before the heap and the frame ring it releases into
   volumetrics_.Shutdown();  // before the headlight shadow maps it reads (volumetrics_inputs.h)
   light_manager_.Shutdown();  // after the volume, whose inputs it looks at
   lamp_shadows_.Reset();  // leaves the shadow atlas and the game's lamp list's hook before the replay (its owner) and the atlas go

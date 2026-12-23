@@ -67,6 +67,16 @@ void Floor() {
   Check(NearestCloudDistance(presets, 650.0f) == 0.0f, "from inside or above the layers nothing is left out");
 }
 
+// The renderer's ordered shutdown closes the clouds while the device, the heap and the frame ring are still there.
+void Teardown(const std::string& renderer) {
+  const std::string body = Body(renderer, "bool Renderer::Shutdown(");
+  const size_t builders = body.find("precache().Stop()");
+  const size_t clouds = body.find("clouds_.Shutdown()");
+  const size_t passes = body.find("passes_.Shutdown()");
+  Check(builders != std::string::npos && clouds != std::string::npos && passes != std::string::npos && builders < clouds && clouds < passes,
+        "the renderer's shutdown closes the clouds, after the pipeline builders and before the host passes");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -79,6 +89,7 @@ int main(int argc, char** argv) {
   Check(!clouds.empty(), "clouds.cpp read");
   Pipelines(clouds);
   Floor();
+  Teardown(Read(dir + "/renderer.cpp"));
   std::printf("clouds rules: %d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;
 }
