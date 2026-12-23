@@ -219,15 +219,4 @@ SettingsSnapshot ReadSettings() {
   return s;
 }
 
-float EffectiveNative2dOpacity() {
-  const CloudSettingsOwner& o = Owner();
-  if (ParseQuality(o.mcla_gpu_clouds.Get()) == Quality::kOff) {
-    return 1.0f;
-  }
-  if (!o.mcla_gpu_clouds_hide_vanilla.Get()) {
-    return 1.0f;
-  }
-  return std::clamp(static_cast<float>(o.mcla_gpu_clouds_native_2d_opacity.Get()), 0.0f, 1.0f);
-}
-
 }  // namespace mcla::gpu::clouds

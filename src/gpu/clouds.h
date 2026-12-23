@@ -9,8 +9,8 @@
 //   3. Pano    (cs_6_0) -> CloudPano[parity] (512x128 RGBA16F upper hemisphere)
 //   4. Composite (ps_6_0, ONE/SRC_ALPHA) -> main colour target on sky pixels
 //
-// Cross-platform: uses standard 2D bindless textures + 512x512 2D tile atlases
-// for the 64x64x64 Worley volumes (zero 3D descriptors on D3D12/Vulkan/Metal).
+// Cross-platform: uses native hardware Texture3D (64x64x64 Worley volumes)
+// and Texture2D bindless descriptors across D3D12, Vulkan, and Metal.
 //
 // Threading: render thread only; Initialize/Shutdown on lifecycle thread.
 
@@ -116,7 +116,6 @@ class VolumetricClouds {
   static_assert(sizeof(PbrSkyPush) == 64);
 
   struct SkyCapture {
-    bool seen = false;
     bool ever_seen = false;
     float sun_dir[3] = {0.3f, 0.7f, 0.6f};
     float sun_col[3] = {1.0f, 0.95f, 0.85f};
@@ -137,8 +136,6 @@ class VolumetricClouds {
     float inscattering_range = 1.0f;
     float hdr_exposure = 1.0f;
     float hdr_sun_exposure = 1.0f;
-    float detail_offset[2] = {0.0f, 0.0f};
-    bool has_detail_offset = false;
   };
 
   bool EnsurePipelines(uint32_t host_samples);
@@ -243,8 +240,8 @@ class VolumetricClouds {
   int32_t exp_bias_ = 4;
   bool have_cam_ = false;
   bool have_prev_cam_ = false;
-  uint64_t cam_frame_ = 0;
   bool first_logged_ = false;
+  bool env_first_logged_ = false;
 
   // Diagnostic probe state (logs camera, sky/moon/fog registers, and pre-copy sky/transparent draws)
   uint64_t sky_ps_id_ = 0;

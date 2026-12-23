@@ -17,7 +17,7 @@
 struct CloudEnvPush {
   // x: env depth slot, y: cloud pano slot, z: host samples of env depth, w: unused
   uint4 slots;
-  // x: env width, y: env height, z: sky depth eps, w: unused
+  // x: env width, y: env height, z: sky depth eps, w: env/main exp_bias ratio
   float4 sizes;
 };
 

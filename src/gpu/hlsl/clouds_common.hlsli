@@ -1,15 +1,13 @@
 // MCLA GPU renderer -- volumetric clouds (clouds.h), RDR1 RealityFX engine adapter.
 //
 // Binding model (identical across D3D12, Vulkan, Metal, Android):
-//   set 0  t0, space0   Texture2D<float4>[]   BindlessHeap: 6 noise textures + history/current cloud targets
-//   set 1  s0, space1   SamplerState[]        BindlessHeap fixed samplers (0=LinearClamp, 1=LinearWrap, 2=PointClamp)
-//   set 2  t0, space2   ByteAddressBuffer     CloudGpuConstants (uploaded once per frame)
-//   set 3  u0, space3   RWTexture2D<float4>   Primary output (RGBA16F)
-//          u1, space3   RWTexture2D<float2>   Secondary output (RG16F, cloud depth; unused in resolve/pano)
-//   push   b0, space4   CloudPush (32 bytes)
-//
-// All 64x64x64 Worley noise volumes are stored as 512x512 2D 8x8 tile atlases so zero 3D descriptors
-// are needed on any backend.
+//   set 0  t0, space0   Texture2D<float4>[]   BindlessHeap: 2D noise + history/current/sky LUT targets
+//   set 1  t0, space1   Texture3D<float4>[]   BindlessHeap: 3x 64x64x64 native 3D Worley noise volumes
+//   set 2  s0, space2   SamplerState[]        BindlessHeap fixed samplers (0=LinearClamp, 1=LinearWrap, 2=PointClamp)
+//   set 3  t0, space3   ByteAddressBuffer     CloudGpuConstants (uploaded once per frame)
+//   set 4  u0, space4   RWTexture2D<float4>   Primary output (RGBA16F)
+//          u1, space4   RWTexture2D<float2>   Secondary output (RG32F cloud depth; unused in resolve/pano)
+//   push   b0, space5   CloudPush (32 bytes)
 
 #ifndef MCLA_GPU_CLOUDS_COMMON_HLSLI
 #define MCLA_GPU_CLOUDS_COMMON_HLSLI

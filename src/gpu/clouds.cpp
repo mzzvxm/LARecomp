@@ -235,7 +235,6 @@ void VolumetricClouds::BeginFrame() {
     hist_valid_ = false;
     last_quality_ = settings_.quality;
   }
-  sky_.seen = false;
   detail_offset_moved_ = false;
   vs_view_inverse_draws_ = 0;
   draw_camera_.reset();
@@ -358,7 +357,6 @@ void VolumetricClouds::NoteSkyDraw(const ConstantBanks::Banks& banks, uint64_t p
     have_prev_detail_offset_ = true;
   }
 
-  sky_.seen = true;
   sky_.ever_seen = true;
 }
 
@@ -450,7 +448,6 @@ void VolumetricClouds::OnAnchor(const ConstantBanks::Banks& banks) {
   }
   cam_cur_ = cam;
   have_cam_ = true;
-  cam_frame_ = frame_;
 }
 
 void VolumetricClouds::ComputeWeatherWeights(float out_w[6]) const {
@@ -1153,6 +1150,8 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
       transition(Stage::GRAPHICS | Stage::COMPUTE, {{&pano_[write_pano], Layout::SHADER_READ}});
       pano_parity_ = write_pano;
       pano_ready_ = true;
+    } else if (!want_pano) {
+      pano_ready_ = false;
     }
 
     transition(Stage::GRAPHICS,
@@ -1346,7 +1345,7 @@ bool VolumetricClouds::BeforeResolve(const ResolveRecord& record, plume::RenderC
   if (!EnsurePipelines(colour->host_samples)) return false;
 
   const uint32_t bucket = SampleBucket(colour->host_samples);
-  if (!env_composite_pipelines_[bucket]) {
+  if (want_env_clouds && !env_composite_pipelines_[bucket]) {
     plume::RenderBlendDesc blend = {};
     blend.blendEnabled = true;
     blend.srcBlend = plume::RenderBlend::ONE;
@@ -1423,6 +1422,12 @@ bool VolumetricClouds::BeforeResolve(const ResolveRecord& record, plume::RenderC
   pass_timing_->Mark(list, "after clouds env");
 
   env_composited_this_frame_ = true;
+  if (!env_first_logged_) {
+    env_first_logged_ = true;
+    REXLOG_INFO("{} env map active: {}x{} ({}x MSAA), clouds={}, pbr_sky={}, env_bias={} (ratio={:.3f})",
+                kPrefix, env_w, env_h, colour->host_samples, want_env_clouds ? "on" : "off",
+                want_env_pbr ? "on" : "off", env_bias, push.sizes[3]);
+  }
   return true;
 }
 
