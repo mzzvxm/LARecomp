@@ -267,6 +267,9 @@ void TestRange() {
     CHECK(Near(head.pitch, -0.20, 1e-6));
     StepLook(head, true, 0.0f, 10000.0f, 1.0f / 60.0f, cockpit);
     CHECK(Near(head.pitch, 0.40, 1e-6));
+    // The game's button actions: down when the two bytes differ by the top bit's worth.
+    CHECK(ActionDown(255, 0) && ActionDown(0, 255) && ActionDown(128, 0));
+    CHECK(!ActionDown(0, 0) && !ActionDown(255, 255) && !ActionDown(127, 0));
 }
 
 void TestParked() {

@@ -581,6 +581,8 @@ uint32_t g_drive_gen_applied = 0;  // the bindings generation the live driving m
 // sign-in screens come before it and need keys the game itself never has.
 bool g_game_entered = false;
 bool g_reapplying = false;
+// Where the player's control mapper puts LOOKBACK, whichever button or key it comes from; 0 until the mapper is built.
+std::atomic<uint32_t> g_look_back_output{0};
 
 void AppendDriveEntries(uint8_t* b, DriveStruct& d) {
     LoadActionIds(b);
@@ -658,7 +660,6 @@ void Hook_ControlMapRebuilt(PPCRegister& r30) {
     // The game proper has started: the ultrawide title prompt goes back to the middle (ultrawide.h).
     mc::ultrawide::NoteGameEntered();
     const bool keyboard = larecomp::settings::keyboard_native.Get();
-    if (!keyboard && !ExtrasEnabled()) return;
     uint8_t* b = GuestBase();
     const uint32_t ea = static_cast<uint32_t>(r30.u64);
     if (!b || !HeapPtr(ea)) return;
@@ -666,6 +667,10 @@ void Hook_ControlMapRebuilt(PPCRegister& r30) {
     const uint32_t mapper = ReadGuestU32(b, ea + 8);
     const uint32_t outs = ReadGuestU32(b, ea + 12);
     if (!HeapPtr(mapper) || !HeapPtr(outs)) return;
+    LoadActionIds(b);
+    if (const auto it = g_action_ids.find("LOOKBACK"); it != g_action_ids.end() && it->second <= 73)
+        g_look_back_output.store(outs + 12 * it->second, std::memory_order_relaxed);
+    if (!keyboard && !ExtrasEnabled()) return;
     if (!keyboard) {
         // Extra pad buttons only: the game's own rebuild made the mapper; just report which
         // of its sources are keys, to see whether a bound extra button reached it.
@@ -2408,7 +2413,12 @@ void RequestCameraRig(int rig) {
 bool MenuScreenUp() { return g_screen_menu.load(std::memory_order_relaxed); }
 bool PhoneScreenUp() { return g_screen_phone.load(std::memory_order_relaxed); }
 bool MapNavigationKeyHeld() { return g_map_nav_held.load(std::memory_order_relaxed); }
-bool LookBackKeyHeld() { return g_look_back_held.load(std::memory_order_relaxed); }
+bool LookBackHeld() {
+    if (g_look_back_held.load(std::memory_order_relaxed)) return true;
+    const uint8_t* b = GuestBase();
+    const uint32_t at = g_look_back_output.load(std::memory_order_relaxed);
+    return b && at && larecomp::mouselook::ActionDown(b[at], b[at + 2]);
+}
 bool MouseDragButtonHeld() { return g_keys.Held(0x01) || g_keys.Held(0x02); }  // LMB, RMB (kbm_input.h kMouseKeys)
 
 static larecomp::keyboard_steering::SteeringSnapshot SteeringRateSnapshot(
@@ -2648,7 +2658,7 @@ uint32_t PhotoZoomIcon() { return 0; }
 uint32_t PhotoPanIcon() { return 0; }
 bool PhoneScreenUp() { return false; }
 bool MapNavigationKeyHeld() { return false; }
-bool LookBackKeyHeld() { return false; }
+bool LookBackHeld() { return false; }
 void ApplyRoadMouseLookStick(uint8_t*, uint32_t, uint32_t, uint64_t&) {}
 bool MouseDragButtonHeld() { return false; }
 
