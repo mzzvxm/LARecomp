@@ -90,13 +90,14 @@ float4 SampleVolume64Atlas(uint slot, float3 uvw) {
   const float2 base0 = float2(float(z0i & 7), float(z0i >> 3)) * (64.0f / 512.0f);
   const float2 base1 = float2(float(z1i & 7), float(z1i >> 3)) * (64.0f / 512.0f);
 
-  const float4 s0 = tex.SampleLevel(g_samplers[kSamplerLinearClamp], base0 + tile_uv, 0.0f);
-  const float4 s1 = tex.SampleLevel(g_samplers[kSamplerLinearClamp], base1 + tile_uv, 0.0f);
+  const float4 s0 = tex.SampleLevel(g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], base0 + tile_uv, 0.0f);
+  const float4 s1 = tex.SampleLevel(g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], base1 + tile_uv, 0.0f);
   return lerp(s0, s1, fz);
 }
 
 float4 SampleNoise2D(uint slot, float2 uv) {
-  return g_textures[BindlessTexture2DIndex(slot)].SampleLevel(g_samplers[kSamplerLinearWrap], uv, 0.0f);
+  return g_textures[BindlessTexture2DIndex(slot)].SampleLevel(
+      g_samplers[BindlessSamplerIndex(kSamplerLinearWrap)], uv, 0.0f);
 }
 
 // --- Ray / planet / atmosphere helpers ---

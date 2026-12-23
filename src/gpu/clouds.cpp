@@ -62,6 +62,9 @@ struct SkyRegMap {
   uint8_t top_cloud_col;
   uint8_t cloud_thresh;
   uint8_t cloud_bias;
+  uint8_t cloud_fade_out;
+  uint8_t top_cloud_params;
+  uint8_t cloud_thickness;
   uint8_t cloud_shadow;
   uint8_t inscatter;
   uint8_t hdr_exp;
@@ -69,19 +72,24 @@ struct SkyRegMap {
   uint8_t moon_pos;   // 0 if no moon
   uint8_t moon_col;
   uint8_t moon_vis;
+  bool is_main_view;
 };
 
 constexpr SkyRegMap kSkyMaps[] = {
     // xSkyhat ps_main
-    {0xC7D5174E04D352E4ull, 65, 66, 67, 68, 73, 69, 70, 74, 75, 78, 79, 0, 0, 0},
+    {0xC7D5174E04D352E4ull, 65, 66, 67, 68, 73, 69, 70, 71, 72, 76, 74, 75, 78, 79, 0, 0, 0, true},
     // xSkyhat ps_main_cheap
-    {0x37BB7CE96694769Eull, 65, 66, 67, 68, 73, 69, 70, 74, 0, 77, 78, 0, 0, 0},
+    {0x37BB7CE96694769Eull, 65, 66, 67, 68, 73, 69, 70, 71, 72, 75, 74, 0, 77, 78, 0, 0, 0, true},
     // xSkyhat ps_main_withmoon
-    {0x45484886A2840899ull, 65, 66, 68, 69, 74, 70, 71, 75, 76, 101, 102, 82, 81, 79},
+    {0x45484886A2840899ull, 65, 66, 68, 69, 74, 70, 71, 72, 73, 77, 75, 76, 101, 102, 82, 81, 79, true},
     // xSkyhat ps_main_withstarfield
-    {0xD3B9FE4A90C0EF08ull, 65, 66, 67, 68, 73, 69, 70, 74, 75, 79, 80, 0, 0, 0},
+    {0xD3B9FE4A90C0EF08ull, 65, 66, 67, 68, 73, 69, 70, 71, 72, 76, 74, 75, 79, 80, 0, 0, 0, true},
     // xSkyhat ps_main_withstarfield_withmoon
-    {0xCE703509D1285287ull, 65, 66, 68, 69, 74, 70, 71, 75, 76, 102, 103, 83, 82, 80},
+    {0xCE703509D1285287ull, 65, 66, 68, 69, 74, 70, 71, 72, 73, 77, 75, 76, 102, 103, 83, 82, 80, true},
+    // xSkyhat ps_dpenvmapsky (reflection env map sky)
+    {0x1B0336CB63F48F9Eull, 65, 68, 71, 72, 77, 73, 74, 75, 76, 80, 78, 0, 82, 83, 0, 0, 0, false},
+    // xSkyhat ps_miniSky
+    {0xC68BEA0366BA9DE0ull, 65, 68, 71, 72, 77, 73, 74, 75, 76, 80, 78, 0, 82, 83, 0, 0, 0, false},
 };
 
 const SkyRegMap* FindSkyMap(uint64_t ps_id) {
@@ -209,7 +217,7 @@ void VolumetricClouds::BeginFrame() {
 
 void VolumetricClouds::NoteSkyDraw(const ConstantBanks::Banks& banks, uint64_t ps_identity) {
   const SkyRegMap* m = FindSkyMap(ps_identity);
-  if (!m) return;
+  if (!m || !m->is_main_view) return;
 
   const uint8_t* vs = banks.vs.data();
   const uint8_t* ps = banks.ps.data();
@@ -487,7 +495,7 @@ bool VolumetricClouds::EnsureTargets(uint32_t march_w, uint32_t march_h, bool wa
       return false;
     }
 
-    march_uav_ = device_->CreateDescriptorSet(uav_builder_, 1, 0, "clouds march uav");
+    march_uav_ = device_->CreateDescriptorSet(uav_builder_, 2, 0, "clouds march uav");
     if (!march_uav_) {
       ReleaseTargets();
       return false;
@@ -496,7 +504,7 @@ bool VolumetricClouds::EnsureTargets(uint32_t march_w, uint32_t march_h, bool wa
     march_uav_->setTexture(1, depth_tex_.texture.get(), plume::RenderTextureLayout::GENERAL, depth_tex_.view.get());
 
     for (uint32_t p = 0; p < 2; ++p) {
-      resolve_uav_[p] = device_->CreateDescriptorSet(uav_builder_, 1, 0, "clouds resolve uav");
+      resolve_uav_[p] = device_->CreateDescriptorSet(uav_builder_, 2, 0, "clouds resolve uav");
       if (!resolve_uav_[p]) {
         ReleaseTargets();
         return false;
@@ -517,7 +525,7 @@ bool VolumetricClouds::EnsureTargets(uint32_t march_w, uint32_t march_h, bool wa
                                 kStorageFlags, 1)) {
         return false;
       }
-      pano_uav_[p] = device_->CreateDescriptorSet(uav_builder_, 1, 0, "clouds pano uav");
+      pano_uav_[p] = device_->CreateDescriptorSet(uav_builder_, 2, 0, "clouds pano uav");
       if (!pano_uav_[p]) return false;
       pano_uav_[p]->setTexture(0, pano_[p].texture.get(), plume::RenderTextureLayout::GENERAL, pano_[p].view.get());
       pano_uav_[p]->setTexture(1, depth_tex_.texture.get(), plume::RenderTextureLayout::GENERAL, depth_tex_.view.get());
@@ -921,6 +929,44 @@ bool VolumetricClouds::BeforeResolve(const ResolveRecord& record, plume::RenderC
 
   env_composited_this_frame_ = true;
   return true;
+}
+
+bool VolumetricClouds::NeedsSkyConstantPatch(uint64_t ps_identity) const {
+  if (!active_this_frame_ || !settings_.hide_vanilla_2d || settings_.native_2d_opacity >= 0.999f) {
+    return false;
+  }
+  return FindSkyMap(ps_identity) != nullptr;
+}
+
+void VolumetricClouds::PatchSkyConstants(uint64_t ps_identity, uint8_t* host_ps_bank) const {
+  const SkyRegMap* m = FindSkyMap(ps_identity);
+  if (!m || !host_ps_bank) return;
+
+  const float opacity = std::clamp(settings_.native_2d_opacity, 0.0f, 1.0f);
+  auto read_host_f = [&](uint8_t reg, uint32_t comp) -> float {
+    float v = 0.0f;
+    std::memcpy(&v, host_ps_bank + size_t(reg) * 16u + size_t(comp) * 4u, 4u);
+    return v;
+  };
+  auto write_host_f = [&](uint8_t reg, uint32_t comp, float v) {
+    std::memcpy(host_ps_bank + size_t(reg) * 16u + size_t(comp) * 4u, &v, 4u);
+  };
+
+  if (opacity <= 0.001f) {
+    // CloudFadeOut.x = 2.0 forces r0.w = saturate(r6.x * r1.y - 2.0) = 0.0 across the entire dome,
+    // cleanly hiding both lower and upper 2D clouds while leaving sky/sun/moon/stars untouched.
+    write_host_f(m->cloud_fade_out, 0, 2.0f);
+    return;
+  }
+
+  // Smoothly scale lower 2D cloud edge alpha (CloudThicknessEdgeSmoothDetailScaleStrength.y)
+  // and upper 2D cloud alpha (TopCloudBiasDetailThresholdHeight.z), plus a gentle horizon fade bias.
+  const float orig_lower_edge = read_host_f(m->cloud_thickness, 1);
+  const float orig_top_thresh = read_host_f(m->top_cloud_params, 2);
+  const float orig_fade_out = read_host_f(m->cloud_fade_out, 0);
+  write_host_f(m->cloud_thickness, 1, orig_lower_edge * opacity);
+  write_host_f(m->top_cloud_params, 2, orig_top_thresh * opacity);
+  write_host_f(m->cloud_fade_out, 0, orig_fade_out + (1.0f - opacity) * 0.25f);
 }
 
 }  // namespace mcla::gpu
