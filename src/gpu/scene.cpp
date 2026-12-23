@@ -3283,7 +3283,13 @@ bool Scene::UploadConstants(uint32_t device, uint64_t ps_identity, const Constan
   }
   d.vs_constants = u.vs;
   d.ps_constants = u.ps;
-  if (clouds_ && clouds_->NeedsSkyConstantPatch(ps_identity)) {
+  // A draw of the rear view mirror's: inside its redirected phase, or into its rectangle of the main target.
+  const mirror_draws::Rect mirror_rect = mirror_draws::Current();
+  const bool mirror = (mirror_view_ && mirror_view_->redirecting()) ||
+                      (mirror_rect.valid() && mirror_draws::MatchesViewport(mirror_rect, d.viewport.viewport.x, d.viewport.viewport.y,
+                                                                            d.viewport.viewport.width, d.viewport.viewport.height,
+                                                                            d.scale.n));
+  if (clouds_ && clouds_->NeedsSkyConstantPatch(ps_identity, mirror)) {
     const UploadSpan patched = upload_->Allocate(slot_, kBankBytes, kConstantAlignment);
     if (patched) {
       SwapBankToHost(banks.ps.data(), patched.cpu);
