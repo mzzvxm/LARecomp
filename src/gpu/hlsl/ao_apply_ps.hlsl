@@ -136,6 +136,7 @@
 #include "ao_rate_rules.hlsli"
 #include "ssgi_quarter.hlsli"
 #include "cabin_shadow_rules.hlsli"
+#include "contact_lamps.hlsli"
 #include "host_pass_samplers.hlsli"
 #include "nan_guard.hlsli"
 #if AO_GI
@@ -154,12 +155,14 @@ float3 ChromaRgb(uint red_byte, uint blue_byte) {
   return float3(r, max((1.0f - 0.2126f * r - 0.0722f * b) / 0.7152f, 0.0f), b);
 }
 // The sun's share of the light in each channel: S_c * lit / (A_c + S_c * lit), lit = N.L times the sun's visibility; the lumas are light.w and extra.x.
-float3 SunShareRgb(float ambient_luma, float sun_luma, float lit) {
+float3 SunShareRgb(float ambient_luma, float sun_luma, float lit, float3 lamps) {
   const uint code = asuint(g_push.shape.w);
   const float3 amb = ambient_luma * ChromaRgb(code & 0x7Fu, (code >> 7) & 0x7Fu);
   const float3 sunlit = (sun_luma * lit) * ChromaRgb((code >> 14) & 0x7Fu, (code >> 21) & 0x7Fu);
-  return sunlit / max(amb + sunlit, 1e-6f);
+  return sunlit / max(amb + sunlit + lamps, 1e-6f);
 }
+// The frame's lamps are in the car sun lookup's image (contact_lamps.h kApplyLampsBit).
+bool LampsOn() { return (asuint(g_push.shape.w) & 0x80000000u) != 0u; }
 // The folded contact filter (AoContactFilter in this pass) is not run where the contact shadows change the factor
 // by less than this (the filter keeps cs between 0 and 1, so the factor moves by at most the weight).
 static const float kFoldedFilterSkip = 0.002f;
@@ -202,7 +205,7 @@ float GiLimit() { return float((g_push.slots2.z >> 8) & 0xFFu) * 0.04f; }
 uint GiMaterialCode() {
   if ((g_push.slots.y & (1u << 15)) == 0u) return 0u;
   const uint slot = g_push.slots.y >> 16u;
-  return (g_push.slots.y & 0x100u) != 0u ? uint(g_textures[BindlessTexture2DIndex(slot)].Load(int3(2, 0, 0)).x) : slot;
+  return (g_push.slots.y & 0x100u) != 0u || LampsOn() ? uint(g_textures[BindlessTexture2DIndex(slot)].Load(int3(2, 0, 0)).x) : slot;
 }
 // RT3 at the pixel (the guest's sample 0 where the planes are multisampled: the host sample the depth is read at).
 float3 GiLoadMaterial(int2 p, uint slot) {
@@ -539,6 +542,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   float contact_factor = 1.0f;                       // the luma's (the debug view 8)
   float3 contact_factor3 = float3(1.0f, 1.0f, 1.0f); // the one the picture takes: the sun's share of each channel
   float contact_loss = 0.0f;
+  float3 lamps = float3(0.0f, 0.0f, 0.0f);  // the lamps' light on the pixel, where a shadow takes anything
   if (contact_on) {
     if (MaskOn()) {
       const float2 uv = (float2(pixel) + 0.5f) / size;
@@ -588,8 +592,16 @@ float4 main(float4 position : SV_Position) : SV_Target {
       // CHECK: Tune the alternate fill on gauges and skin by day, in shade and at night.
       cs = CabinFillVisibility(cs, player_id, stencil >> 2);
     }
-    contact_factor = 1.0f - saturate(contact_weight * (1.0f - cs));
-    const float3 share_rgb = SunShareRgb(ambient, g_push.extra.x, n_dot_l * sun_vis_used);
+    // Lamps light the pixel too: the sun's share is smaller by their part (contact_lamps.h). Only where a shadow takes
+    // something, so a frame with no lamp lit and a pixel in no shadow cost nothing.
+    if (LampsOn() && cs < 0.999f && contact_fade > 0.0f) {
+      lamps = ContactLampLight(g_push.slots.y >> 16, pc, normal);
+      sun_share = ContactSunShare(ambient, sun_lit, dot(lamps, kLuma));
+      contact_factor = 1.0f - saturate(g_push.extra.w * sun_share * contact_fade * (1.0f - cs));
+    } else {
+      contact_factor = 1.0f - saturate(contact_weight * (1.0f - cs));
+    }
+    const float3 share_rgb = SunShareRgb(ambient, g_push.extra.x, n_dot_l * sun_vis_used, lamps);
     contact_loss = g_push.extra.w * contact_fade * (1.0f - cs);
     contact_factor3 = 1.0f - saturate(contact_loss * share_rgb);
   }
@@ -601,7 +613,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
     }
     // The guest color already includes its cascade. Its remaining sun and the box take the darker visibility once.
     const float raster_sun = sun_vis_used * (1.0f - saturate(contact_loss));
-    const float3 share_rgb = SunShareRgb(ambient, g_push.extra.x, n_dot_l * sun_vis_used);
+    const float3 share_rgb = SunShareRgb(ambient, g_push.extra.x, n_dot_l * sun_vis_used, lamps);
     // Where the road is seen edge-on, the projected underside covers too few depth
     // samples to apply the full shadowed-light weighting reliably.
     const float facing = abs(dot(normal, normalize(pc)));
