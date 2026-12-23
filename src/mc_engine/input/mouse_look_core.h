@@ -402,15 +402,6 @@ inline void StepLook(LookState& s, bool engaged, float dx, float dy, float dt, c
 
 // ---------------------------------------------------------------------------------------------------------------------------------------
 // The mouse as the right stick, off the road
-// ---------------------------------------------------------------------------------------------------------------------------------------
-// The garage's turntable camera, the pause menu's way into the photo mode (the right stick pushed sideways: PHOTO_CAM_MOVE_LT / _RT) and the
-// photo mode's own camera all read the RIGHT STICK, which a keyboard player does not have. While a mouse button is held there, the mouse's
-// speed becomes a stick deflection: still = centred, `full_counts_s` raw counts per second = full lock, and anything that moves starts at
-// `start` so that it clears the game's own dead zones. The garage's camera (sub_82251FD0) is the strictest reader measured: a 0.3 dead zone
-// rescaled to 0..1 (sub_8260C5C8), and then anything at or under 0.1 of that counts as still -- so a stick under about 0.37 does nothing at
-// all there. `start` = 0.55 lands a crawl at about 0.36 after that rescale.
-// The mouse's events do not arrive in every frame (a 125 Hz mouse against a 144 Hz screen), so a frame without motion keeps the last target
-// for `hold_s` before it counts as still; the value eases towards the target with time constant `smooth_s`.
 // Look Back after the mouse turned the view. A controller's Look Back makes the controller the device in use, which by itself would swing
 // the mouse's angle away behind the game's look back. So a press with an angle set keeps the view: it does not move while the button is
 // held, and afterwards it is treated as the mouse left it (it stays while parked, and comes back behind a moving car after the delay) until
@@ -428,6 +419,15 @@ inline LookBackStep StepLookBackKeep(LookBackKeep& s, bool held, bool engaged, b
   return s.kept ? LookBackStep::kAsMouse : LookBackStep::kNormal;
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// The garage's turntable camera, the pause menu's way into the photo mode (the right stick pushed sideways: PHOTO_CAM_MOVE_LT / _RT) and the
+// photo mode's own camera all read the RIGHT STICK, which a keyboard player does not have. While a mouse button is held there, the mouse's
+// speed becomes a stick deflection: still = centred, `full_counts_s` raw counts per second = full lock, and anything that moves starts at
+// `start` so that it clears the game's own dead zones. The garage's camera (sub_82251FD0) is the strictest reader measured: a 0.3 dead zone
+// rescaled to 0..1 (sub_8260C5C8), and then anything at or under 0.1 of that counts as still -- so a stick under about 0.37 does nothing at
+// all there. `start` = 0.55 lands a crawl at about 0.36 after that rescale.
+// The mouse's events do not arrive in every frame (a 125 Hz mouse against a 144 Hz screen), so a frame without motion keeps the last target
+// for `hold_s` before it counts as still; the value eases towards the target with time constant `smooth_s`.
 struct DragParams {
   float full_counts_s = 900.0f;  // raw counts per second for full lock (about 3 cm/s at 800 DPI)
   float start = 0.55f;           // the deflection of the slightest motion
@@ -535,6 +535,13 @@ inline PhotoSteps SplitPhotoTurn(float yaw, float pitch) {
   s.yaw = yaw * share / float(s.count);
   s.pitch = pitch * share / float(s.count);
   return s;
+}
+
+// The garage's part preview camera keeps its two angles in its own unit and wraps the one across between `low` and `high`, a whole turn.
+// This is what a turn of `turn` radians is in that unit; 0 when the two are not a range.
+inline float OrbitTurnUnits(float turn, float low, float high) {
+  const float range = high - low;
+  return range > 0.0f && range < 10000.0f ? turn * range / 6.28318531f : 0.0f;
 }
 
 // How much slower a zoomed picture turns: in the proportion the picture is magnified. Fields of view in degrees; `unzoomed` is the camera's
