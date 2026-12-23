@@ -141,6 +141,7 @@ struct Plan {
 };
 struct NormalPlan {
   uint32_t plane_slot = 0;
+  uint32_t material_code = 0;
   uint32_t plane_samples = 1;
   uint32_t plane_sample0 = 0;
   uint32_t plane_size[2] = {};
@@ -242,6 +243,7 @@ struct Env {
   push.slots[0] = normals.plane_slot;                                                        \
   push.slots[1] = normals.plane_sample0;                                                     \
   push.slots[2] = Depth(0).slot;                                                             \
+  push.slots[3] = normals.material_code;                                                     \
   push.sizes[0] = float(plan.ao[0]);                                                         \
   push.sizes[1] = float(plan.ao[1]);                                                         \
   push.sizes[2] = float(normals.plane_size[0]);                                              \
@@ -420,6 +422,7 @@ Trace NewDepth(const Env& e) {
 ex::NormalRecipe RecipeOf(const NormalPlan& n) {
   ex::NormalRecipe r;
   r.plane_slot = n.plane_slot;
+  r.material_code = n.material_code;
   r.plane_samples = n.plane_samples;
   r.plane_sample0 = n.plane_sample0;
   r.plane_size[0] = n.plane_size[0];
@@ -548,6 +551,7 @@ void IdentityChecks() {
         e.summary.stencil_slot = rng.Next() & 0x7FFF;
         e.normals.depth_source_bits = (variant & 2) != 0 && choice.low;
         e.normals.plane_slot = rng.Next() & 0x7FFF;
+        e.normals.material_code = (rng.Next() & 1) * (rng.Next() & 0x7FFF);
         e.normals.plane_samples = (variant & 4) != 0 ? 4u : 1u;
         e.normals.plane_sample0 = rng.Next() & 3;
         e.normals.plane_size[0] = render[0] + 16 * (rng.Next() & 1);

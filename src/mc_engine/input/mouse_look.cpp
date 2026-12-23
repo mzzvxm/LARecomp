@@ -51,6 +51,8 @@ DeltaSum g_turn_motion;                  // the drag's counts, for TakeDragTurn
 std::atomic<int64_t> g_turn_taken_ms{0};  // when a camera last asked for them
 DragTurn g_turn;                          // camera thread
 constexpr int64_t kTurnClaimMs = 200;     // a camera that asked this recently still owns the drag
+std::atomic<bool> g_device_alone{false};  // DeviceAloneIsAway
+int64_t g_device_alone_ms = 0;            // game thread
 std::atomic<bool> g_virtual_look{false};  // road look driven by the unfocused-window capture (a test)
 bool g_capture_listening = false;     // game thread
 
@@ -127,6 +129,12 @@ void Tick() {
              larecomp::keyboard::MouseDragButtonHeld() && (f.menu || !f.driving);
   }
   if (!debug_cam) g_keep_view.store(f.keyboard_mouse && !f.cutscene, std::memory_order_relaxed);
+  {
+    bool alone = !debug_cam && OnlyTheDeviceIsAway(f);
+    if (alone && f.driving) g_device_alone_ms = now;
+    else if (alone) alone = now - g_device_alone_ms < Gate::kSoftReleaseMs;
+    g_device_alone.store(alone, std::memory_order_relaxed);
+  }
   if (f.cutscene != g_logged_cutscene) {
     g_logged_cutscene = f.cutscene;
     MC_INFO("[mouselook] cutscene signal {} (driving={}, menu={}, map={}, phone={})",
@@ -186,6 +194,8 @@ void Tick() {
 }
 
 bool KeepsViewWhenParked() { return g_keep_view.load(std::memory_order_relaxed); }
+
+bool DeviceAloneIsAway() { return g_device_alone.load(std::memory_order_relaxed); }
 
 bool Take(Client client, float& dx, float& dy) {
   dx = 0.0f;
@@ -252,6 +262,7 @@ bool Take(Client, float& dx, float& dy) {
 }
 bool Engaged() { return false; }
 bool KeepsViewWhenParked() { return false; }
+bool DeviceAloneIsAway() { return false; }
 void TakeDragTurn(float, float& dx, float& dy) { dx = dy = 0.0f; }
 bool MenuDragAxes(int16_t& rx, int16_t& ry) {
   rx = ry = 0;

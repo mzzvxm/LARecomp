@@ -101,6 +101,7 @@ class CityRtShadow {
     uint32_t sun_frame = 0;            // the frame the rays' noise is shifted by (0: a fixed pattern) in the low 10 bits, bit 29 the blue noise tile (ao_stable.h kBlueNoiseFlag)
     uint32_t car_slot = kNoSlot;       // the car ray traced image (car_rt_ao.h) of this frame: the result is the darker of the two where it exists
     bool cabin_sun = false;            // exclude the player car from sun rays for its tagged cabin receivers
+    bool dent_skip = false;            // and for every receiver in the player's box (car_shadow_map_rules.h SkipOwnCarRays)
     uint64_t frame = 0;
     RtDenoise::VisibilityFrame denoise;
     const temporal::Camera* camera = nullptr;

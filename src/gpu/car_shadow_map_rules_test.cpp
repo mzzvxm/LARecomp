@@ -590,6 +590,15 @@ void TestVariants() {
     known_in_range = known_in_range && stride >= 12 && stride % 4 == 0;
   }
   Check(known_in_range, "the known strides are whole dwords of at least a float3");
+  const std::vector<uint32_t> ahead = cs::BaseVariants(list, true);
+  const auto has = [&ahead](uint32_t variant) { return std::find(ahead.begin(), ahead.end(), variant) != ahead.end(); };
+  bool both = true;
+  for (uint32_t stride : cs::kKnownStrides) {
+    const uint32_t variant = cs::VariantKey(K::kFloat3, list, stride);
+    both = both && has(variant) && has(variant | cs::kDamagedVariant);
+  }
+  Check(both, "every known stride is made ahead undented and dented");
+  Check(cs::BaseVariants(list, false).size() * 2 == ahead.size(), "without the dented shader no dented pipeline is asked for");
 }
 
 void TestInset() {
@@ -652,6 +661,10 @@ void TestShadowOnTheGround() {
 // Who casts the player's car's shadow on the world: the map takes it after kOwnAfterFrames frames of a map at full contact strength,
 // gives it up at once, and a sun that wanders round 12 degrees does not flip it.
 void TestOwner() {
+  Check(cs::SkipOwnCarRays(true, true, true), "a dented car whose map owns its shadow: its own pixels skip its traced parts");
+  Check(!cs::SkipOwnCarRays(true, true, false), "an undamaged car traces as before");
+  Check(!cs::SkipOwnCarRays(true, false, true), "a map that does not own the shadow (low sun, rain): the rays stay");
+  Check(!cs::SkipOwnCarRays(false, true, true), "no map this frame: the rays stay");
   cs::Owner o;
   for (uint32_t i = 1; i < cs::kOwnAfterFrames; ++i) {
     o = cs::NextOwner(o, true, 1.0f, true);

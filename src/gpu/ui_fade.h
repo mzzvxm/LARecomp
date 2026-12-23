@@ -24,6 +24,7 @@
 // ===========================================================================
 
 #include <algorithm>
+#include <cstdint>
 
 namespace mcla::gpu {
 
@@ -77,6 +78,18 @@ class UiFade {
 // shown at the fade's alpha again (a value set during the pause included).
 inline float ShownUiAlpha(bool pause_view, float fade_alpha) {
   return pause_view ? 1.0f : fade_alpha;
+}
+
+// With SKIP INTRO VIDEOS the city is on screen from the game's first frames, and in the first of them (16 seen) the game draws its HUD
+// displays before it has set them up: a lap timer, a tutorial box, a police meter, magenta placeholders. The intro videos cover them
+// otherwise. Those frames are shown without the game's UI; the city shows as it is, so nothing is ever black for it. It lasts at least
+// both the frames and the shorter time (the displays may be set up by frames or by the clock), and never past the longer one.
+inline constexpr uint64_t kBootUiFrames = 30;
+inline constexpr double kBootUiMinSeconds = 0.75;
+inline constexpr double kBootUiMaxSeconds = 3.0;
+inline bool HideBootUi(bool skip_intro, uint64_t frames_shown, double seconds_since_first) {
+  return skip_intro && (frames_shown < kBootUiFrames || seconds_since_first < kBootUiMinSeconds) &&
+         seconds_since_first < kBootUiMaxSeconds;
 }
 
 // The renderer's follow of the cvar at a frame boundary (Renderer::ApplyUiFade), as pure code: the

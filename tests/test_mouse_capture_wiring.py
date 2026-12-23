@@ -73,6 +73,8 @@ DeltaSum g_virtual_look_motion;
 DeltaSum g_turn_motion;
 std::atomic<bool> g_virtual_look{false};
 std::atomic<bool> g_keep_view{false};
+std::atomic<bool> g_device_alone{false};
+int64_t g_device_alone_ms = 0;
 bool g_capture_listening = false, g_logged_want = false, g_logged_cutscene = false;
 Why g_logged_why = Why::Off;
 int g_mode_lines = 0; constexpr int kMaxModeLines = 400;

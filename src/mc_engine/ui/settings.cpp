@@ -3,6 +3,8 @@
 #include "settings/immortal.h"
 #include "imgui_theme.h"
 #include "overlay_support.h"
+#include "gpu/gpu.h"
+#include "gpu/upscale_modes.h"
 #include "mc_engine/core/config_save.h"
 #include "mc_engine/menus/debug_menu.h"
 #include "mc_engine/menus/pause_menu.h"
@@ -291,6 +293,7 @@ class SettingsDialog final : public PanelDialog {
 
     // Yellow is the game's own "careful" color; red marks what cannot change.
     std::string subtitle;
+    const mcla::gpu::UpscalerAvailability upscaler = mcla::gpu::GetUpscalerAvailability();
     if (saved_flash_ > 0.0f) {
       subtitle = "Saved.";
       if (unsaved_debug_ > 0) {
@@ -298,6 +301,9 @@ class SettingsDialog final : public PanelDialog {
                     (unsaved_debug_ == 1 ? " was" : "s were") +
                     " NOT saved: they last until the game closes.";
       }
+    } else if (mcla::gpu::upscale_modes::PanelSaysApplying(upscaler.switching, upscaler.no_room)) {
+      // UPSCALING or its mode changed here shows nothing until the new one is ready, seconds for DLSS's first use.
+      subtitle = "Applying the upscaling change. The picture switches when it is ready.";
     } else {
       subtitle = "Yellow settings apply after a restart. Hover one for what it does. "
                  "Debug settings are not saved.";

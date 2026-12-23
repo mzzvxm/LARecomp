@@ -171,7 +171,6 @@ void MirrorOverlay::Shutdown() {
   biased_variants_ = {};
   bias_limit_logged_ = false;
   bias_collision_logged_ = false;
-  to_list_.clear();
   vertex_shader_.reset();
   pixel_shader_.reset();
   coverage_.Shutdown();
@@ -293,15 +292,6 @@ void MirrorOverlay::ListBase(bool at_start, const std::string& note) {
   base_listed_ = true;
 }
 
-void MirrorOverlay::FlushListing() {
-  if (to_list_.empty()) {
-    return;
-  }
-  auto fresh = std::move(to_list_);
-  to_list_.clear();
-  passes_->precache().AddLive("mirror overlay", std::move(fresh));
-}
-
 plume::RenderPipeline* MirrorOverlay::Pipeline(uint32_t id, uint32_t variant, rules::RasterBias bias, bool* pending) {
   const auto found = pipelines_.find(id);
   if (found != pipelines_.end()) {
@@ -313,8 +303,9 @@ plume::RenderPipeline* MirrorOverlay::Pipeline(uint32_t id, uint32_t variant, ru
   const uint64_t key = PrecacheKey(id);
   const auto make = [this, variant, bias] { return MakePipeline(variant, bias); };
   if (listed_.insert(id).second) {
-    // Nobody listed it: the background builder makes it; no overlay until it is made.
-    to_list_.push_back({key, VariantName(variant, bias), make});
+    // Nobody listed it: the background builder makes it; no overlay until it is made. It is handed over now, not at the frame's
+    // end: the next glass of the same kind must find it being made, or it would compile it itself.
+    passes_->precache().AddLive("mirror overlay", {{key, VariantName(variant, bias), make}});
     *pending = true;
     return nullptr;
   }
@@ -600,7 +591,6 @@ bool MirrorOverlay::Record(plume::RenderCommandList* list, const Inputs& in, Edr
     ++count;
   }
   if (cabin_failure) LogCabin(cabin_key, cabin_failure);
-  FlushListing();
   if (pending && !pending_logged_) {
     pending_logged_ = true;
     REXLOG_INFO("{} a pipeline for the glass's vertex format is still being made in the background: no overlay until it is (reported once)", kPrefix);

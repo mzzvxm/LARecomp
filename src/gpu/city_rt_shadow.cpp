@@ -430,6 +430,14 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
   }
   // The player's cabin behind a window is not traced (hlsl/city_rt_pane.hlsli): where the car's own box is known and the camera is outside the car. A hidden setting turns the rule off, to compare.
   push.slots[3] |= city_rt_pane::FillPush(larecomp::settings::mcla_gpu_city_rt_window_rule.Get(), view.player_frame, push.car_centre, push.car_frame, rules::kFlagPaneBox);
+  // A dented car (CarRtScene's structure is undamaged): the box words are needed from inside the car too; the window rule
+  // reads them only under its own flag.
+  if (in.dent_skip && view.player_frame.valid && view.player_frame.complete) {
+    const city_rt_pane::PushWords box = city_rt_pane::Pack(view.player_frame);
+    std::memcpy(push.car_centre, box.centre_half_x, sizeof(push.car_centre));
+    std::memcpy(push.car_frame, box.words, sizeof(push.car_frame));
+    push.slots[3] |= rules::kFlagDentSkip;
+  }
   push.noise[0] = in.sun_frame;
   push.noise[1] = city_rt::kMaskCity | car_rt_rules::kMaskBody | car_rt_rules::kMaskTyres | car_rt_rules::kMaskOthers;
   push.noise[2] = uint32_t(in.frame);

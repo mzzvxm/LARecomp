@@ -310,6 +310,25 @@ int main() {
     CHECK(s.Run(10, false, 1.0f) && s.rest_frames == 10);
   }
 
+  // The displays the game draws before setting them up, at a start without the intro videos.
+  using mcla::gpu::HideBootUi;
+  CHECK(HideBootUi(true, 0, 0.0));
+  CHECK(!HideBootUi(false, 0, 0.0));
+  // 60 fps: the frames seen with the displays unset, then the end.
+  CHECK(HideBootUi(true, 16, 16.0 / 60));
+  CHECK(!HideBootUi(true, 45, 45.0 / 60));
+  // A fast PC (144 fps): the frames are over in 0.2 s, the time is not.
+  CHECK(HideBootUi(true, 30, 30.0 / 144));
+  CHECK(HideBootUi(true, 107, 107.0 / 144));
+  CHECK(!HideBootUi(true, 108, 108.0 / 144));
+  // A slow PC (20 fps): the time is over, the frames are not.
+  CHECK(HideBootUi(true, 16, 16.0 / 20));
+  CHECK(HideBootUi(true, 29, 29.0 / 20));
+  CHECK(!HideBootUi(true, 30, 30.0 / 20));
+  // A first frame that takes 2 s: still hidden after it, and never past 3 s.
+  CHECK(HideBootUi(true, 1, 2.0));
+  CHECK(HideBootUi(true, 16, 2.3));
+  CHECK(!HideBootUi(true, 2, 3.0));
   std::printf("ui_fade_test: %d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;
 }

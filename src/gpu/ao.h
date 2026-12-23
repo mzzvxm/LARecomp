@@ -379,6 +379,7 @@
 
 #include "ao_gbuffer.h"
 #include "ao_light_rules.h"
+#include "contact_lamps.h"
 #include "ao_push.h"
 #include "ao_rate_rules.h"
 #include "car_body_shadow.h"
@@ -1059,7 +1060,7 @@ class AmbientOcclusion {
   bool CarSunLookupColumns(float columns[12]) const;
   // Draws those 12 floats into the 4x1 image car_sun_lookup_ with the vehicle table's pass (outside a render pass); returns its slot, kNoSlot where it
   // cannot be made.
-  uint32_t RecordCarSunLookup(plume::RenderCommandList* list, const float columns[12]);
+  uint32_t RecordCarSunLookup(plume::RenderCommandList* list, const float columns[12], const contact_lamps::Set& lamps);
   // The wetness the frame's main view draws carried (VS c43.x): the commonest value, to 0.1.
   bool PickWet(float* value) const;
   bool CanAliasGiContact(const Plan& plan) const;
@@ -1109,6 +1110,7 @@ class AmbientOcclusion {
     bool occlusion = false;        // the occlusion's and the bounce light's passes read it (ao_gbuffer.h OcclusionNormals)
     bool pause_fx = false;         // a pause menu, photo mode or garage view
     uint32_t plane_slot = 0;       // RT1's bindless slot
+    uint32_t material_code = 0;    // the material plane's (RT3) bindless slot + 1, for a character's blend (AoGbPlaneWeight); 0: the frame has none
     uint32_t plane_samples = 1;    // its host sample count (above 1: Texture2DMS)
     uint32_t plane_sample0 = 0;    // the host sample that is the guest's sample 0
     uint32_t plane_size[2] = {};   // RT1's size (the depth target's, the picture's size or larger: the picture is its top left part)
@@ -1323,6 +1325,8 @@ class AmbientOcclusion {
   TextureKey car_sun_key_;
   uint64_t car_sun_frame_ = ~uint64_t(0);
   HostImage car_sun_lookup_;
+  // This frame's headlights for the apply (contact_lamps.h).
+  contact_lamps::Set GatherContactLamps();
   bool car_sun_why_logged_ = false;
   bool car_sun_logged_ = false;
   uint64_t car_sun_frames_ = 0;       // contact frames whose vehicle pixels took the image

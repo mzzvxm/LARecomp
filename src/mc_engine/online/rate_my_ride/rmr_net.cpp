@@ -342,7 +342,13 @@ constexpr size_t kMinResponseRate = 16 * 1024;
 constexpr auto kResponseRateGrace = std::chrono::milliseconds(3000);
 constexpr auto kResponseDeadline = std::chrono::milliseconds(10000);
 constexpr auto kResponseIdle = std::chrono::milliseconds(10000);
+// Windows takes the send() pieces no faster for a small buffer, and lets a far player have only this much on
+// its way per round trip. Elsewhere send() takes what fits, so a larger one would count in large steps.
+#ifdef _WIN32
+constexpr int kServerSendBufferBytes = 64 * 1024;
+#else
 constexpr int kServerSendBufferBytes = 16 * 1024;
+#endif
 constexpr auto kLargeSendQueueWait = std::chrono::milliseconds(2000);
 
 larecomp::online::http::Deadline ResponseDeadline(

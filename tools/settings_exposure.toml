@@ -58,6 +58,7 @@ names = [
   "kb_drive_camera_5_keys", "kb_drive_camera_5_view", "kb_drive_lookback", "kb_drive_map",
   "kb_drive_talk", "kb_drive_shift_up", "kb_drive_shift_down",
   "kb_drive_popup_select", "kb_drive_popup_back", "kb_drive_special",
+  "kb_drive_music_next", "kb_drive_music_pause",
   "extra_button_l4", "extra_button_l5", "extra_button_r4", "extra_button_r5",
 ]
 

@@ -138,6 +138,11 @@ inline bool Send(Socket s, const char* data, size_t size, Deadline deadline) {
   return true;
 }
 
+// The most offered to one send. The rate floor counts what send() takes, and Windows takes a whole offer at
+// once however small its send buffer is: with large offers a reader above the floor went a whole window without
+// any being taken, and was cut off.
+inline constexpr size_t kSendChunkBytes = 4096;
+
 // A transfer may run for a long time as long as it continues making progress.
 template <typename Wait = decltype(&WaitReady), typename Write = decltype(&::send)>
 inline bool SendProgress(Socket s, const char* data, size_t size, Deadline absolute,
@@ -200,7 +205,7 @@ inline bool SendProgress(Socket s, const char* data, size_t size, Deadline absol
       std::this_thread::sleep_until(retry_at);
       continue;
     }
-    const int count = static_cast<int>(std::min<size_t>(size, 65536));
+    const int count = static_cast<int>(std::min<size_t>(size, kSendChunkBytes));
     const int n = write(s, data, count, flags);
     // Readiness can change before a nonblocking send. Recheck the same
     // deadlines and rate window without crediting any progress.

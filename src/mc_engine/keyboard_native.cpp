@@ -500,7 +500,7 @@ void WatchBindings() {
         "kb_drive_camera_1_keys", "kb_drive_camera_2_keys", "kb_drive_camera_3_keys", "kb_drive_camera_4_keys", "kb_drive_camera_5_keys",
         "kb_drive_camera_1_view", "kb_drive_camera_2_view", "kb_drive_camera_3_view", "kb_drive_camera_4_view", "kb_drive_camera_5_view",
         "kb_drive_lookback", "kb_drive_map", "kb_drive_talk", "kb_drive_special", "kb_drive_shift_up", "kb_drive_shift_down",
-        "kb_drive_popup_select", "kb_drive_popup_back", "kb_steer_ramp",
+        "kb_drive_popup_select", "kb_drive_popup_back", "kb_drive_music_next", "kb_drive_music_pause", "kb_steer_ramp",
         "extra_button_l4", "extra_button_l5", "extra_button_r4", "extra_button_r5",
         "keycaps_dir",
     };
@@ -555,6 +555,12 @@ const DriveBinding kDriveBindings[] = {
     {"SHIFT_DOWN", KB_SETTING(kb_drive_shift_down)},
     {"POPUP_SELECT", KB_SETTING(kb_drive_popup_select)},
     {"POPUP_BACK", KB_SETTING(kb_drive_popup_back)},
+};
+
+// The radio's keys go on last: the mapper has room for 64 entries, and when a player's lists are long these are the ones to lose.
+const DriveBinding kMusicBindings[] = {
+    {"MUSIC_UP", KB_SETTING(kb_drive_music_next)},
+    {"MUSIC_PAUSE", KB_SETTING(kb_drive_music_pause)},
 };
 
 // ── driving mapper ──────────────────────────────────────────────────────
@@ -637,18 +643,20 @@ void AppendDriveEntries(uint8_t* b, DriveStruct& d) {
         }
         d.steer_active = -2;
     }
-    for (const auto& bind : kDriveBindings) {
+    auto add_keys = [&](const DriveBinding& bind) {
         uint32_t out = 0;
-        if (!out_of(bind.action, out)) continue;
+        if (!out_of(bind.action, out)) return;
         for (const KeyRef& k : ParseKeyList(bind.cvar())) {
             const uint8_t sc = ScancodeOf(b, k.vk);
             if (!sc) continue;
             add(kTypeKey, sc, out);
             if (larecomp::kbm::FindMouseKeyByScancode(sc)) MC_INFO("[kbnative] drive {} <- {} (scancode 0x{:02X})", bind.action, k.name, sc);
         }
-    }
+    };
+    for (const auto& bind : kDriveBindings) add_keys(bind);
     uint32_t cam_out = 0;
     if (out_of("CAM_UP", cam_out)) add(kTypeKey, kVirtualCamKey, cam_out);
+    for (const auto& bind : kMusicBindings) add_keys(bind);
     MC_INFO("[kbnative] driving mapper @0x{:08X}: {} key entries added ({} dropped, now {})",
             d.mapper, added, dropped, ReadGuestU32(b, d.mapper));
 }
@@ -2512,6 +2520,29 @@ bool KeyHasGameScancode(int key) {
     return base && key > 0 && key < 256 && ScancodeOf(base, static_cast<uint8_t>(key)) != 0;
 }
 void PrepareCameraBindings() { MigrateCameraSettingsOnce(); }
+void StepBackRadioKeys() {
+    namespace bindings = larecomp::bindings;
+    bindings::Values values;
+    std::vector<bool> never_set;
+    for (const auto& action : bindings::actions()) {
+        const std::string name(action.setting);
+        const std::string value = larecomp::cvar::GetFlagByName(name);
+        values.push_back(value);
+        never_set.push_back(larecomp::cvar::GetFlagSource(name) == larecomp::cvar::Source::kDefault ||
+                            larecomp::IsAtStartupValue(name));
+        if (larecomp::IsKeptCvar(name)) never_set.back() = false;  // the player edited the row
+    }
+    const auto changes = bindings::radio_default_changes(values, never_set, +[](std::string_view token) {
+        const auto keys = ParseKeyList(std::string(token));
+        return keys.empty() ? 0 : int(keys.front().vk);
+    });
+    for (const auto& [index, value] : changes) {
+        const std::string name(bindings::actions()[index].setting);
+        if (!larecomp::cvar::SetFlagByName(name, value)) continue;
+        larecomp::NoteStartupCvar(name);  // not the player's choice: a save leaves it out, so the default comes back
+        MC_INFO("[kbnative] {} {}", name, value.empty() ? "left empty: another key row holds its default" : "has its default again");
+    }
+}
 
 void CurrentMovieName(char* out, size_t capacity) {
     if (!out || capacity == 0) return;
@@ -2537,7 +2568,7 @@ void BuildRoles(larecomp::input::KeyRoleTable& table) {
         larecomp::settings::kb_drive_special.Get(),
         larecomp::settings::kb_drive_camera_1_keys.Get(), larecomp::settings::kb_drive_camera_2_keys.Get(), larecomp::settings::kb_drive_camera_3_keys.Get(), larecomp::settings::kb_drive_camera_4_keys.Get(), larecomp::settings::kb_drive_camera_5_keys.Get(),
         larecomp::settings::kb_drive_lookback.Get(), larecomp::settings::kb_drive_map.Get(), larecomp::settings::kb_drive_talk.Get(), larecomp::settings::kb_drive_shift_up.Get(),
-        larecomp::settings::kb_drive_shift_down.Get(), larecomp::settings::kb_drive_popup_select.Get(), larecomp::settings::kb_drive_popup_back.Get(),
+        larecomp::settings::kb_drive_shift_down.Get(), larecomp::settings::kb_drive_popup_select.Get(), larecomp::settings::kb_drive_popup_back.Get(), larecomp::settings::kb_drive_music_next.Get(), larecomp::settings::kb_drive_music_pause.Get(),
     };
     for (const std::string& list : lists)
         for (const KeyRef& k : ParseKeyList(list)) table.Mark(k.vk, larecomp::input::KeyRole::Bound);
@@ -2723,6 +2754,7 @@ void PressCameraMouseBinding(int) {}
 void ReleaseKeysForCapture() {}
 bool KeyHasGameScancode(int) { return false; }
 void PrepareCameraBindings() {}
+void StepBackRadioKeys() {}
 void CurrentMovieName(char* out, size_t capacity) {
     if (out && capacity) out[0] = 0;
 }

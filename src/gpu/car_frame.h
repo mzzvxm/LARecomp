@@ -120,6 +120,8 @@ struct Draw {
   // For a host replay that must land where the draw did (mirror_overlay.h): the viewport and the NDC transform the draw was issued with (ViewportInfo: the host viewport with its depth range, and
   // the scale and offset the vertex shader's epilogue applies) and its pipeline key's depth word (enable | write << 1 | the comparison function << 2, plume's values). viewport_known false: not recorded.
   ViewportInfo viewport;
+  // The low end of that depth range before a large guest offset moved it (depth_offset_rules.h): WorldViewport's.
+  float world_min_depth = 0.0f;
   uint32_t depth_word = 0;
   // The original draw's host polygon offset. Missing state leaves all three at zero.
   int32_t depth_bias = 0;
@@ -134,6 +136,14 @@ struct Draw {
   plume::RenderFormat blend_weights_format = plume::RenderFormat::UNKNOWN;
   std::vector<float> palette;  // 64 bones x 3 rows x float4, as the vertex shader reads c64..c255
 };
+
+// The viewport for what is drawn in the world beside the car (its effects): the draw's, without the move of a large guest offset,
+// which is meant for the game's cockpit geometry alone. A replay of the draw itself takes Draw::viewport.
+inline plume::RenderViewport WorldViewport(const Draw& d) {
+  plume::RenderViewport viewport = d.viewport.viewport;
+  viewport.minDepth = d.world_min_depth;
+  return viewport;
+}
 
 // The frame so far. Complete at the history trigger (every car draw of a frame comes before it); cleared at the guest present.
 struct Frame {
@@ -235,6 +245,7 @@ class CarFrame {
     const SharedConstants* shared = nullptr;
     // The draw's viewport info and its pipeline key's depth word (Draw::viewport, Draw::depth_word). Null: not known.
     const ViewportInfo* viewport = nullptr;
+    float world_min_depth = 0.0f;  // Draw::world_min_depth
     uint32_t depth_word = 0;
     int32_t depth_bias = 0;
     float depth_bias_slope = 0.0f;

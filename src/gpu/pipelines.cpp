@@ -7,6 +7,7 @@
 // Vanik, the Xenia authors, BSD-3-Clause).
 
 #include "pipelines.h"
+#include "depth_offset_rules.h"
 #include "pipeline_startup_samples.h"
 
 #include "cpu_timing.h"
@@ -1808,6 +1809,8 @@ size_t Pipelines::LoadFile(const std::filesystem::path& path, Backend backend, b
       }
       r.key.depth_bias = 0;
       r.key.slope_scaled_depth_bias = 0.0f;
+    } else if (r.key.depth_bias >= depth_offset::kLargeConstant) {
+      r.key.depth_bias = 0;  // a record of a build that gave a large offset to the host as a bias: the draw asks for none now
     }
     // The stencil reference is on the command list now (stencil_ref.h): a record an earlier build wrote has its draw's in the key, and
     // the records that differed only by it are one pipeline, the first of them kept below (recorded_ drops the others).
@@ -2185,6 +2188,10 @@ KeyResult Pipelines::BuildKeyUncached(const XenosState& state, const PipelineInp
       poly_scale = state.poly_offset[0];
       poly_offset = state.poly_offset[1];
     }
+  }
+  if (depth_offset::IsLarge(state.depth_format == xe::DepthRenderTargetFormat::kD24FS8, poly_offset)) {
+    bias.range_shift = depth_offset::RangeShift(poly_offset);  // the viewport's, not the host bias's (depth_offset_rules.h)
+    poly_offset = 0.0f;
   }
   if (poly_scale != 0.0f || poly_offset != 0.0f) {
     bias.constant = IntegerPolygonOffset(state.depth_format, poly_offset);
