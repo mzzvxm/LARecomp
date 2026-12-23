@@ -216,6 +216,11 @@ void CheckSources(const std::string& gpu) {
   Check(has("hlsl/gi_pixel_trace_cs.hlsl", "CITY_HIT_EMITTER_COUNT (g_world.emitterStatic)"), "pixel GI also excludes moving emitters");
   Check(has("local_lights.cpp", "gi_bounce::InPair"), "direct lights still go on either side of the capture boundary");
   Check(has("scene.cpp", "vpl_->OnTrigger(summary, list, gbuffer_published, slot_, field_share)"), "scene records virtual bounce at the trigger");
+  // With a cold driver cache these compiles take seconds: none on the render thread, and the start's made while loading.
+  Check(has("renderer.cpp", "vpl_.Prewarm(Pipelines::StartSampleCounts(device_)"), "the start's light bounce pipelines are asked for while loading");
+  Check(has("vpl.cpp", "build_.Start([this, format] {"), "the light bounce pipelines are made on the worker");
+  Check(has("gi_apply.cpp", "build_.Start([this, ps, kind, format, samples] {"), "the apply's pipelines are made on the worker");
+  Check(has("gi_apply.cpp", "if (!composited && pending_.pipeline) DrawAdd(list, pending_);"), "the apply draws its own light while the composite is not there");
 }
 
 }  // namespace
