@@ -244,6 +244,7 @@ inline constexpr uint32_t kContactViewFlag = 1u << 25;
 // The traced pass's own push flags (slots.w of hlsl/car_rt_ao_cs.hlsl CarRtAoPush): the terms it computes.
 inline constexpr uint32_t kPushOcclusion = 1u << 0;
 inline constexpr uint32_t kPushSun = 1u << 1;
+inline constexpr uint32_t kPushDentSkip = 1u << 3;  // the sun rays from the player's own car leave its parts out
 inline constexpr uint32_t kPushRaysShift = 8;  // bits 8-11: the occlusion rays a pixel
 inline constexpr uint32_t kPushBoxesShift = 12;  // bits 12-15: the other cars' boxes in the car RT table (noise.w the first row), 0 to kMaxOtherBoxes
 
