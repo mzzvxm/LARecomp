@@ -79,6 +79,13 @@ int main(int argc, char** argv) {
   Check(GlareVisibility(0.25f, 1.0f) == 0.25f, "a thin cloud dims it");
   Check(GlareVisibility(0.0f, 0.0f) == 1.0f, "strength 0 leaves the game's glare");
 
+  Check(SunQueryVisibility(true, true, 100, 100, 0.25f, 1.0f) == 0.25f, "this frame's clouds dim");
+  Check(SunQueryVisibility(true, true, 101, 100, 0.25f, 1.0f) == 0.25f, "a frame old still does");
+  Check(SunQueryVisibility(true, true, 103, 100, 0.25f, 1.0f) == 1.0f,
+        "a view that records no clouds keeps the game's count");
+  Check(SunQueryVisibility(true, true, 100, 0, 0.25f, 1.0f) == 1.0f, "none recorded yet");
+  Check(SunQueryVisibility(false, true, 100, 100, 0.25f, 1.0f) == 1.0f, "clouds switched off");
+  Check(SunQueryVisibility(true, false, 100, 100, 0.25f, 1.0f) == 1.0f, "no panorama");
   Check(DeliveredSamples(1250.0, 1.0f) == 1250, "a clear sky delivers the count as it is");
   Check(DeliveredSamples(1250.0, 0.25f) == 313, "a thin cloud delivers a quarter of it");
   Check(DeliveredSamples(1250.0, 0.0f) == 0, "a thick cloud delivers none of it");
@@ -89,6 +96,7 @@ int main(int argc, char** argv) {
       argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path(__FILE__).parent_path();
   Check(Holds(gpu / "occlusion.cpp", "clouds::DeliveredSamples(use.samples, sun_visibility_)"),
         "the delivered count is scaled");
+  Check(Holds(gpu / "clouds.cpp", "clouds::SunQueryVisibility("), "the clouds answer with that rule");
   Check(Holds(gpu / "renderer.cpp", "occlusion_.SetSunVisibility(clouds_.SunGlareVisibility())"),
         "the renderer tells the queries what the clouds let through");
 
