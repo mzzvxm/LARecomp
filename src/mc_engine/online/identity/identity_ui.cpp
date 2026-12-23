@@ -27,6 +27,7 @@
 #include <windows.h>
 #include <commdlg.h>
 #include <objbase.h>
+#include <shellapi.h>
 #pragma comment(lib, "comdlg32.lib")
 #pragma comment(lib, "ole32.lib")
 #endif
@@ -40,6 +41,7 @@
 #include "identity_client.h"
 #include "identity_rename.h"
 #include "identity_store.h"
+#include "site_link.h"
 #include "mc_engine/core/restart.h"
 #include "mc_engine/ui/imgui_theme.h"
 #include "mc_engine/ui/overlay_support.h"
@@ -207,7 +209,7 @@ protected:
 private:
     // The setup is kName > kCode > kDone, with kTaken in place of kName when
     // the nick belongs to someone else. kManage is what the My profile tab shows.
-    enum class Page { kName, kTaken, kCode, kDone, kManage, kRecover, kChange, kBackup, kKeptCode };
+    enum class Page { kName, kTaken, kCode, kDone, kManage, kRecover, kChange, kBackup, kKeptCode, kSite };
     enum class RestartPage { kNone, kImportedBackup, kChangedNick };
 
     void DrawRestartButton(const char* label, RestartPage page) {
@@ -296,6 +298,7 @@ private:
             case Page::kChange: DrawChange(); break;
             case Page::kBackup: DrawBackup(); break;
             case Page::kKeptCode: DrawKeptCode(); break;
+            case Page::kSite: DrawSite(); break;
         }
     }
 
@@ -401,12 +404,14 @@ private:
         if (ImGui::Button("It is mine")) Go(Page::kRecover);
     }
 
-    void DrawCodeText() {
+    void DrawCodeText() { DrawCodeText(code_); }
+
+    static void DrawCodeText(const std::string& code) {
         // Large enough to copy out by hand. PushFont with a size, since
         // SetWindowFontScale is ImGui's legacy scaling.
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
         ImGui::PushFont(nullptr, kTextSize * 1.4f);
-        ImGui::TextUnformatted(code_.c_str());
+        ImGui::TextUnformatted(code.c_str());
         ImGui::PopFont();
         ImGui::PopStyleColor();
         ImGui::Spacing();
@@ -499,6 +504,8 @@ private:
         if (!code_.empty() && Row("Recovery code")) Go(Page::kKeptCode);
         if (Row("Change name")) Go(Page::kChange);
         if (Row("Backup file")) Go(Page::kBackup);
+        const std::string site = id::SiteName();
+        if (id::KeyStored() && !site.empty() && Row(("Link to " + site).c_str())) Go(Page::kSite);
         if (status_.check != id::Check::kOff && Row("Check again")) id::CheckNow();
         ImGui::Spacing();
         if (ImGui::CollapsingHeader("Details")) {
@@ -508,6 +515,46 @@ private:
             if (!status_.master.empty()) ImGui::TextColored(kDim, "Names by %s", status_.master.c_str());
             Note("The key stays on this PC, outside your save folder: sharing a save does not share it.");
         }
+    }
+
+    // A code that registers the name on the player's website account.
+    void DrawSite() {
+        const std::string site = id::SiteName();
+        Heading(("Link to " + site).c_str());
+        Note(("Sign in at " + site + ", open Game names in your account and type the code there. It registers your "
+              "name to that account.").c_str());
+        DrawBigNick();
+        DrawNickState();
+        ImGui::Spacing();
+        const id::SiteLink link = id::GetSiteLink();
+        if (!link.code.empty()) {
+            DrawCodeText(link.code);
+            ImGui::TextColored(kDim, "Works for %d:%02d", link.seconds_left / 60, link.seconds_left % 60);
+            ImGui::TextColored(kWarn, "Type it only at %s. Never send it to anyone.", site.c_str());
+            ImGui::Spacing();
+            if (Primary("Copy")) CopyToClipboard(link.code);
+#ifdef _WIN32
+            ImGui::SameLine();
+            if (ImGui::Button("Open the website")) {
+                // An https address, or one of this PC (ParseSite).
+                const std::wstring page = Utf8ToPath(id::SiteCodePage()).wstring();
+                ShellExecuteW(nullptr, L"open", page.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            }
+#endif
+            ImGui::SameLine();
+            if (ImGui::Button("Get a new code")) id::RequestSiteCode();
+            return;
+        }
+        const bool ready = !link.working && !id::RestartNeeded() && status_.check == id::Check::kVerified;
+        if (!ready) ImGui::BeginDisabled();
+        if (Primary("Get a code")) id::RequestSiteCode();
+        if (!ready) ImGui::EndDisabled();
+        if (link.working)
+            ImGui::TextColored(kDim, "Asking the website...");
+        else if (!link.problem.empty())
+            ImGui::TextWrapped("%s", link.problem.c_str());
+        else if (!ready && !id::RestartNeeded())
+            ImGui::TextWrapped("The name has to be verified first. Go online on an official server.");
     }
 
     void DrawChange() {
