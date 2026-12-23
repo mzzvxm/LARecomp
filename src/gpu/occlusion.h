@@ -138,6 +138,9 @@ class GuestOcclusion {
   // After FrameRing::Advance: the slot about to be recorded had its fence
   // waited, so what its previous round counted can be read.
   void OnSlotReady(uint32_t slot);
+  // The share of each count to deliver: the sun's glare is the only thing the game asks a count
+  // for, and clouds hide the sun without writing depth.
+  void SetSunVisibility(float visibility) { sun_visibility_ = visibility; }
 
  private:
   struct Use {
@@ -177,6 +180,7 @@ class GuestOcclusion {
   // Statistics: the whole run.
   uint64_t begins_ = 0;
   uint64_t delivered_ = 0;
+  float sun_visibility_ = 1.0f;
   uint64_t lost_draw_ = 0;      // a draw of the query was left out
   uint64_t lost_overflow_ = 0;  // the frame's pool was full
   uint64_t lost_nested_ = 0;    // a begin inside an open query (or a host query around the draw)

@@ -1709,6 +1709,7 @@ void Renderer::SubmitFrameWithoutPresent() {
   AdvanceFrame();
   // The slot about to be recorded had its fence waited by Advance.
   upload_.ResetSlot(frames_.slot());
+  occlusion_.SetSunVisibility(clouds_.SunGlareVisibility());
   occlusion_.OnSlotReady(frames_.slot());
 }
 
@@ -2603,6 +2604,7 @@ void Renderer::ExecutePresent(PresentSource source) {
   // The slot about to be recorded had its fence waited by Advance.
   upload_.ResetSlot(frames_.slot());
   // What its previous round counted for the guest's occlusion queries is readable now.
+  occlusion_.SetSunVisibility(clouds_.SunGlareVisibility());
   occlusion_.OnSlotReady(frames_.slot());
   // Capture mode: in lock-step the take's readback of this frame is done before the present returns.
   capture_readback_.AfterAdvance();
@@ -3001,6 +3003,7 @@ void Renderer::ExecutePresentGenerated(PresentSource source) {
   AdvanceFrame();
   // The slot about to be recorded had its fence waited by Advance.
   upload_.ResetSlot(frames_.slot());
+  occlusion_.SetSunVisibility(clouds_.SunGlareVisibility());
   occlusion_.OnSlotReady(frames_.slot());
   ++presented_;
   if (source == PresentSource::kGuest) {

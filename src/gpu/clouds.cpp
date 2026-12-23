@@ -3,6 +3,9 @@
 #include "clouds.h"
 #include "clouds_rules.h"
 
+#include "clouds_motion_rules.h"
+#include "clouds_sun_rules.h"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -183,6 +186,10 @@ void VolumetricClouds::Shutdown() {
   noise_.Shutdown(heap_, frames_);
   for (auto& s : cb_set_) s.reset();
   for (auto& b : cb_) b.reset();
+  for (auto& b : sun_readback_) b.reset();
+  sun_readback_frame_.fill(0);
+  sun_transmittance_ = 1.0f;
+  recorded_frame_ = 0;
   for (auto& p : composite_pipelines_) p.reset();
   for (auto& s : composite_shaders_) s.reset();
   for (auto& p : env_composite_pipelines_) p.reset();
@@ -540,6 +547,11 @@ void VolumetricClouds::ComputeWeatherWeights(float out_w[6]) const {
   out_w[kMclaToShaderSlot[hi]] += f;
 }
 
+namespace {
+// Texels a row of the sun's readback buffer holds: the copy's rows are 256 bytes apart.
+constexpr uint32_t kSunReadbackRow = 32;
+}  // namespace
+
 bool VolumetricClouds::MakeLayoutAndShaders() {
   if (layout_ready_) return true;
   if (pipelines_failed_ || !device_ || !passes_ || !heap_) return false;
@@ -811,6 +823,19 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   if (!clouds::TakesClouds(world)) {
     return false;
   }
+  // The game copies the depth once for every tile of the screen, and the whole picture is there at
+  // the first. A second run would overwrite the constants of the first before the GPU reads them
+  // (its "previous camera" is this frame's, so the history would not be reprojected at all), and
+  // would put the clouds over the picture twice.
+  const bool after_gap = !clouds::RecordedRecently(frame_, recorded_frame_);
+  if (!clouds::FirstCopyOfFrame(recorded_frame_, frame_)) {
+    return false;
+  }
+  if (after_gap) {
+    // What was last read toward the sun, or is still to be read, is from before the gap.
+    sun_transmittance_ = 1.0f;
+    sun_readback_frame_.fill(0);
+  }
   resolve_seen_this_frame_ = true;
 
   // Locate the main HDR colour target & depth target matching this mid-scene depth copy
@@ -1032,18 +1057,7 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   // Build camera-relative prev_vp in double precision so clouds_resolve_cs projects (ray * dist)
   // directly with zero float32 cancellation even at 1e6 m sky distances.
   const temporal::Mat4& prev_vp = have_prev_vp_ ? prev_vp_ : cur_vp;
-  for (int r = 0; r < 3; ++r) {
-    for (int col = 0; col < 4; ++col) {
-      c.prev_vp[r][col] = float(prev_vp.m[r][col]);
-    }
-  }
-  for (int col = 0; col < 4; ++col) {
-    const double t = live_pos[0] * prev_vp.m[0][col] +
-                     live_pos[1] * prev_vp.m[1][col] +
-                     live_pos[2] * prev_vp.m[2][col] +
-                     prev_vp.m[3][col];
-    c.prev_vp[3][col] = float(t);
-  }
+  clouds::CameraRelativePrevVp(prev_vp, live_pos, c.prev_vp);
   prev_vp_ = cur_vp;
   have_prev_vp_ = true;
 
@@ -1204,6 +1218,16 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
     pbrsky_ready_ = true;
   }
 
+  // The slot's fence has been waited for: what it copied last time is readable.
+  if (sun_readback_frame_[frame_slot] != 0 && sun_readback_frame_[frame_slot] != frame_) {
+    if (const void* mapped = sun_readback_[frame_slot]->map()) {
+      sun_transmittance_ =
+          clouds::BoxTransmittance(static_cast<const uint16_t*>(mapped), kSunReadbackRow);
+      sun_readback_[frame_slot]->unmap();
+    }
+    sun_readback_frame_[frame_slot] = 0;
+  }
+
   if (clouds_on) {
     const uint32_t write_hist = hist_parity_ ^ 1u;
     const uint32_t read_hist = hist_parity_;
@@ -1272,6 +1296,23 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
       pano_push.extra[3] = noise_frame;
       list->setComputePushConstants(0, &pano_push, 0, sizeof(pano_push));
       list->dispatch((kPanoWidth + 7u) / 8u, (kPanoHeight + 7u) / 8u, 1u);
+      if (!sun_readback_[frame_slot]) {
+        sun_readback_[frame_slot] = device_->CreateBuffer(
+            plume::RenderBufferDesc::ReadbackBuffer(kSunReadbackRow * clouds::kSunBox * 8u),
+            "clouds sun readback");
+      }
+      if (sun_readback_[frame_slot]) {
+        const clouds::SunBox at = clouds::SunPanoBox(sky_.sun_dir, kPanoWidth, kPanoHeight);
+        const plume::RenderBox box(at.x, at.y, at.x + clouds::kSunBox, at.y + clouds::kSunBox);
+        transition(Stage::COPY, {{&pano_[write_pano], Layout::COPY_SOURCE}});
+        list->copyTextureRegion(
+            plume::RenderTextureCopyLocation::PlacedFootprint(
+                sun_readback_[frame_slot].get(), plume::RenderFormat::R16G16B16A16_FLOAT,
+                clouds::kSunBox, clouds::kSunBox, 1, kSunReadbackRow, 0),
+            plume::RenderTextureCopyLocation::Subresource(pano_[write_pano].texture.get()), 0, 0, 0,
+            &box);
+        sun_readback_frame_[frame_slot] = frame_;
+      }
       transition(Stage::GRAPHICS | Stage::COMPUTE, {{&pano_[write_pano], Layout::SHADER_READ}});
       pano_parity_ = write_pano;
       pano_ready_ = true;
@@ -1451,6 +1492,12 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
 
 void VolumetricClouds::OnPresent() {}
 
+float VolumetricClouds::SunGlareVisibility() const {
+  const bool clouds_on = active_this_frame_ && settings_.quality != clouds::Quality::kOff;
+  return clouds::SunQueryVisibility(clouds_on, pano_ready_, frame_, recorded_frame_,
+                                    sun_transmittance_, settings_.sun_occlusion);
+}
+
 bool VolumetricClouds::BeforeResolve(const ResolveRecord& record, plume::RenderCommandList* list) {
   const bool want_env_clouds = settings_.reflections && pano_ready_;
   const bool want_env_pbr = settings_.pbr_sky_enable && pbrsky_ready_;
@@ -1581,7 +1628,7 @@ bool VolumetricClouds::NeedsSkyConstantPatch(uint64_t ps_identity, bool mirror) 
   }
   const SkyRegMap* m = FindSkyMap(ps_identity);
   // The sky is drawn before this frame's clouds are: what the view and the map had in the frame before answers for them.
-  return m && clouds::ThinGameClouds(mirror, m->is_main_view, drawn_frame_ != 0 && frame_ - drawn_frame_ <= 1,
+  return m && clouds::ThinGameClouds(mirror, m->is_main_view, clouds::RecordedRecently(frame_, drawn_frame_),
                                      settings_.reflections && pano_ready_);
 }
 
