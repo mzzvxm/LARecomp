@@ -118,6 +118,7 @@ class HostPrecache {
     kCarBodyShadows = 43,   // Car body visibility with single-sample or multisampled scene depth.
     kVehicleFx = 44,        // VehicleFxPass: a car's light effects, per sample count and depth test (vehicle_fx_pass.h)
     kLocalLights = 45,      // LocalLights: the light pass per colour format and sample count, format << 8 | samples (local_lights.cpp)
+    kClouds = 46,           // VolumetricClouds: its four compute passes and its three composites per sample count (clouds.h Variant)
   };
   static constexpr uint64_t Key(Owner owner, uint32_t variant) {
     return (uint64_t(owner) << 32) | variant;

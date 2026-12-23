@@ -1,0 +1,69 @@
+// The clouds and sky's rules that need no device and no game. Reads the sources.
+//   - their pipelines are made by the renderer's pipeline builder (host_precache.h): listed at the start when a part is on,
+//     in the background when one is switched on during play, and never compiled where a frame draws.
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <string>
+
+namespace {
+
+int checks = 0, failures = 0;
+
+void Check(bool ok, const char* what) {
+  ++checks;
+  if (ok) return;
+  std::printf("FAIL: %s\n", what);
+  ++failures;
+}
+
+std::string Read(const std::string& path) {
+  std::ifstream in(path, std::ios::binary);
+  return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+size_t Count(const std::string& s, const std::string& what) {
+  size_t n = 0;
+  for (size_t at = s.find(what); at != std::string::npos; at = s.find(what, at + 1)) ++n;
+  return n;
+}
+
+// The body of the function whose definition starts with `head`: up to the closing brace in the first column.
+std::string Body(const std::string& s, const std::string& head) {
+  const size_t at = s.find(head);
+  if (at == std::string::npos) return {};
+  return s.substr(at, s.find("\n}", at) - at);
+}
+
+void Pipelines(const std::string& s) {
+  const std::string make = Body(s, "std::unique_ptr<plume::RenderPipeline> VolumetricClouds::MakePipeline(");
+  Check(!make.empty(), "there is one function that makes a clouds pipeline");
+  Check(Count(s, "CreatePipeline(") == Count(make, "CreatePipeline(") && Count(make, "CreatePipeline(") != 0,
+        "a graphics pipeline is made only there");
+  Check(Count(s, "CreateComputePipeline(") == Count(make, "CreateComputePipeline(") && Count(make, "CreateComputePipeline(") != 0,
+        "a compute pipeline is made only there");
+  Check(Body(s, "void VolumetricClouds::Initialize(").find("precache().Add(") != std::string::npos,
+        "a part that is on at the start lists its pipelines");
+  const std::string built = Body(s, "bool VolumetricClouds::PipelinesBuilt(");
+  Check(built.find("AddLive(") != std::string::npos && built.find(".Ready(") != std::string::npos,
+        "a part switched on during play is made in the background and waited for without a stall");
+  Check(Body(s, "void VolumetricClouds::BeginFrame(").find("PipelinesBuilt()") != std::string::npos,
+        "nothing is drawn before the pipelines are done");
+  const std::string stop = Body(s, "void VolumetricClouds::Shutdown(");
+  Check(stop.find("precache().Stop()") < stop.find("compute_layout_.reset()"), "the builder stops before the layout goes");
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (argc < 2) {
+    std::printf("usage: clouds_rules_test <src/gpu dir>\n");
+    return 2;
+  }
+  const std::string dir = argv[1];
+  const std::string clouds = Read(dir + "/clouds.cpp");
+  Check(!clouds.empty(), "clouds.cpp read");
+  Pipelines(clouds);
+  std::printf("clouds rules: %d checks, %d failures\n", checks, failures);
+  return failures ? 1 : 0;
+}

@@ -13,6 +13,7 @@
 #include "device.h"
 #include "draw_decode.h"
 #include "draw_state.h"
+#include "host_precache.h"
 #include "host_shaders.h"
 #include "mc_engine/cinematic/capture_mode.h"
 #include "mc_engine/gameplay/time_of_day.h"
@@ -132,6 +133,15 @@ uint32_t SampleBucket(uint32_t samples) {
 
 }  // namespace
 
+namespace {
+std::string VariantName(uint32_t variant) {
+  static constexpr const char* kCompute[4] = {"clouds march", "clouds resolve", "clouds pano", "clouds pbrsky lut"};
+  if (variant < 4u) return kCompute[variant];
+  static constexpr const char* kDraws[3] = {"clouds composite", "clouds env composite", "clouds pbrsky composite"};
+  return std::string(kDraws[(variant - 4u) / 4u]) + " " + std::to_string(1u << (variant % 4u)) + "x";
+}
+}  // namespace
+
 VolumetricClouds::~VolumetricClouds() = default;
 
 void VolumetricClouds::Initialize(Device& device, FrameRing& frames, BindlessHeap& heap,
@@ -145,9 +155,28 @@ void VolumetricClouds::Initialize(Device& device, FrameRing& frames, BindlessHea
   edram_ = &edram;
   pass_timing_ = &pass_timing;
   pipelines_failed_ = false;
+  layout_ready_ = false;
+  listed_ = false;
+  built_ = false;
+  // With a part on at the start its pipelines are made with the rest of the renderer's; with both off nothing is made
+  // here, and a switch made during play makes them in the background (PipelinesBuilt).
+  const clouds::SettingsSnapshot s = clouds::ReadSettings();
+  uint32_t added = 0;
+  if ((s.quality != clouds::Quality::kOff || s.pbr_sky_enable) && MakeLayoutAndShaders()) {
+    for (const uint32_t variant : Variants()) {
+      added += passes.precache().Add(HostPrecache::Key(HostPrecache::kClouds, variant), VariantName(variant),
+                                     [this, variant] { return MakePipeline(variant); })
+                   ? 1u
+                   : 0u;
+    }
+    listed_ = true;
+  }
+  passes.precache().Note(listed_ ? "clouds and sky" : "clouds and sky off", added);
 }
 
 void VolumetricClouds::Shutdown() {
+  // The builder's functions name this object's shaders and layout: stop it first.
+  if (passes_) passes_->precache().Stop();
   ReleaseTargets();
   noise_.Shutdown(heap_, frames_);
   for (auto& s : cb_set_) s.reset();
@@ -167,6 +196,9 @@ void VolumetricClouds::Shutdown() {
   pano_shader_.reset();
   pbrsky_cs_shader_.reset();
   compute_layout_.reset();
+  layout_ready_ = false;
+  listed_ = false;
+  built_ = false;
   device_ = nullptr;
   frames_ = nullptr;
   heap_ = nullptr;
@@ -235,7 +267,7 @@ void VolumetricClouds::BeginFrame() {
   ++frame_;
   settings_ = clouds::ReadSettings();
   const bool clouds_on = (settings_.quality != clouds::Quality::kOff);
-  active_this_frame_ = (clouds_on || settings_.pbr_sky_enable) && !pipelines_failed_;
+  active_this_frame_ = (clouds_on || settings_.pbr_sky_enable) && !pipelines_failed_ && PipelinesBuilt();
   if (settings_.quality != last_quality_) {
     hist_valid_ = false;
     last_quality_ = settings_.quality;
@@ -501,125 +533,153 @@ void VolumetricClouds::ComputeWeatherWeights(float out_w[6]) const {
   out_w[kMclaToShaderSlot[hi]] += f;
 }
 
-bool VolumetricClouds::EnsurePipelines(uint32_t host_samples) {
+bool VolumetricClouds::MakeLayoutAndShaders() {
+  if (layout_ready_) return true;
   if (pipelines_failed_ || !device_ || !passes_ || !heap_) return false;
 
+  cb_builder_.begin();
+  cb_builder_.addByteAddressBuffer(0);  // t0, space 2: CloudGpuConstants
+  cb_builder_.end();
+
+  uav_builder_.begin();
+  uav_builder_.addReadWriteTexture(0);  // u0, space 3: primary RGBA16F
+  uav_builder_.addReadWriteTexture(1);  // u1, space 3: secondary RG16F
+  uav_builder_.end();
+
+  plume::RenderPipelineLayoutBuilder b;
+  b.begin(/*isLocal=*/false, /*allowInputLayout=*/false);
+  b.addDescriptorSet(heap_->texture_set_builder());  // set 0, space 0: Texture2D[]
+  b.addDescriptorSet(heap_->texture_set_builder());  // set 1, space 1: Texture3D[]
+  b.addDescriptorSet(heap_->sampler_set_builder());  // set 2, space 2: SamplerState[]
+  b.addDescriptorSet(cb_builder_);                   // set 3, space 3: CloudGpuConstants
+  b.addDescriptorSet(uav_builder_);                  // set 4, space 4: RWTexture2D u0/u1
+  b.addPushConstant(0, 5, sizeof(ComputePush), plume::RenderShaderStageFlag::COMPUTE);
+  b.end();
+  compute_layout_ = device_->CreatePipelineLayout(b, "clouds compute layout");
   if (!compute_layout_) {
-    cb_builder_.begin();
-    cb_builder_.addByteAddressBuffer(0);  // t0, space 2: CloudGpuConstants
-    cb_builder_.end();
-
-    uav_builder_.begin();
-    uav_builder_.addReadWriteTexture(0);  // u0, space 3: primary RGBA16F
-    uav_builder_.addReadWriteTexture(1);  // u1, space 3: secondary RG16F
-    uav_builder_.end();
-
-    plume::RenderPipelineLayoutBuilder b;
-    b.begin(/*isLocal=*/false, /*allowInputLayout=*/false);
-    b.addDescriptorSet(heap_->texture_set_builder());  // set 0, space 0: Texture2D[]
-    b.addDescriptorSet(heap_->texture_set_builder());  // set 1, space 1: Texture3D[]
-    b.addDescriptorSet(heap_->sampler_set_builder());  // set 2, space 2: SamplerState[]
-    b.addDescriptorSet(cb_builder_);                   // set 3, space 3: CloudGpuConstants
-    b.addDescriptorSet(uav_builder_);                  // set 4, space 4: RWTexture2D u0/u1
-    b.addPushConstant(0, 5, sizeof(ComputePush), plume::RenderShaderStageFlag::COMPUTE);
-    b.end();
-    compute_layout_ = device_->CreatePipelineLayout(b, "clouds compute layout");
-    if (!compute_layout_) {
-      REXLOG_ERROR("{} failed to create compute pipeline layout", kPrefix);
-      pipelines_failed_ = true;
-      return false;
-    }
-
-    auto make_cs = [&](HostShaderBlob blob, std::unique_ptr<plume::RenderShader>& sh,
-                       std::unique_ptr<plume::RenderPipeline>& pipe, const char* label) {
-      sh = device_->CreateShader(blob.data, blob.size, "main", blob.name);
-      if (!sh) return false;
-      // Metal dispatches with these sizes; D3D12 and Vulkan read the shader's own. All four cloud shaders are 8 x 8 x 1.
-      pipe = device_->CreateComputePipeline(plume::RenderComputePipelineDesc(compute_layout_.get(), sh.get(), 8, 8, 1), label);
-      return pipe != nullptr;
-    };
-
-    if (!make_cs(CloudsMarchShader(), march_shader_, march_pipeline_, "clouds march") ||
-        !make_cs(CloudsResolveShader(), resolve_shader_, resolve_pipeline_, "clouds resolve") ||
-        !make_cs(CloudsPanoShader(), pano_shader_, pano_pipeline_, "clouds pano") ||
-        !make_cs(CloudsPbrSkyComputeShader(), pbrsky_cs_shader_, pbrsky_cs_pipeline_, "clouds pbrsky lut")) {
-      REXLOG_ERROR("{} failed to create compute pipelines", kPrefix);
-      pipelines_failed_ = true;
-      return false;
-    }
-
-    for (uint32_t i = 0; i < 2; ++i) {
-      const HostShaderBlob blob = CloudsCompositeShader(i != 0);
-      composite_shaders_[i] = passes_->CreateShader(blob.data, blob.size, blob.name);
-      if (!composite_shaders_[i]) {
-        REXLOG_ERROR("{} failed to create composite pixel shader {}", kPrefix, i);
-        pipelines_failed_ = true;
-        return false;
-      }
-      const HostShaderBlob env_blob = CloudsEnvCompositeShader(i != 0);
-      env_composite_shaders_[i] = passes_->CreateShader(env_blob.data, env_blob.size, env_blob.name);
-      if (!env_composite_shaders_[i]) {
-        REXLOG_ERROR("{} failed to create env composite pixel shader {}", kPrefix, i);
-        pipelines_failed_ = true;
-        return false;
-      }
-      const HostShaderBlob pbr_blob = CloudsPbrSkyPixelShader(i != 0);
-      pbrsky_ps_shaders_[i] = passes_->CreateShader(pbr_blob.data, pbr_blob.size, pbr_blob.name);
-      if (!pbrsky_ps_shaders_[i]) {
-        REXLOG_ERROR("{} failed to create pbrsky pixel shader {}", kPrefix, i);
-        pipelines_failed_ = true;
-        return false;
-      }
-    }
+    REXLOG_ERROR("{} failed to create compute pipeline layout", kPrefix);
+    pipelines_failed_ = true;
+    return false;
   }
 
-  const uint32_t bucket = SampleBucket(host_samples);
-  if (!composite_pipelines_[bucket]) {
-    plume::RenderBlendDesc blend = {};
-    blend.blendEnabled = true;
-    blend.srcBlend = plume::RenderBlend::ONE;
-    blend.dstBlend = plume::RenderBlend::SRC_ALPHA;
-    blend.blendOp = plume::RenderBlendOperation::ADD;
-    blend.srcBlendAlpha = plume::RenderBlend::ZERO;
-    blend.dstBlendAlpha = plume::RenderBlend::ONE;
-    blend.blendOpAlpha = plume::RenderBlendOperation::ADD;
-    blend.renderTargetWriteMask = kWriteRgb;
+  auto make = [&](HostShaderBlob blob, std::unique_ptr<plume::RenderShader>& sh) {
+    sh = device_->CreateShader(blob.data, blob.size, "main", blob.name);
+    return sh != nullptr;
+  };
+  if (!make(CloudsMarchShader(), march_shader_) || !make(CloudsResolveShader(), resolve_shader_) ||
+      !make(CloudsPanoShader(), pano_shader_) || !make(CloudsPbrSkyComputeShader(), pbrsky_cs_shader_)) {
+    REXLOG_ERROR("{} failed to create compute shaders", kPrefix);
+    pipelines_failed_ = true;
+    return false;
+  }
 
-    const bool ms = host_samples > 1;
-    composite_pipelines_[bucket] = passes_->CreatePipeline(
-        passes_->layout(), *composite_shaders_[ms ? 1 : 0],
-        plume::RenderFormat::R16G16B16A16_FLOAT, blend, host_samples, "clouds composite");
-    if (!composite_pipelines_[bucket]) {
-      REXLOG_ERROR("{} failed to create composite pipeline ({}x)", kPrefix, host_samples);
+  for (uint32_t i = 0; i < 2; ++i) {
+    const HostShaderBlob blob = CloudsCompositeShader(i != 0);
+    composite_shaders_[i] = passes_->CreateShader(blob.data, blob.size, blob.name);
+    if (!composite_shaders_[i]) {
+      REXLOG_ERROR("{} failed to create composite pixel shader {}", kPrefix, i);
+      pipelines_failed_ = true;
+      return false;
+    }
+    const HostShaderBlob env_blob = CloudsEnvCompositeShader(i != 0);
+    env_composite_shaders_[i] = passes_->CreateShader(env_blob.data, env_blob.size, env_blob.name);
+    if (!env_composite_shaders_[i]) {
+      REXLOG_ERROR("{} failed to create env composite pixel shader {}", kPrefix, i);
+      pipelines_failed_ = true;
+      return false;
+    }
+    const HostShaderBlob pbr_blob = CloudsPbrSkyPixelShader(i != 0);
+    pbrsky_ps_shaders_[i] = passes_->CreateShader(pbr_blob.data, pbr_blob.size, pbr_blob.name);
+    if (!pbrsky_ps_shaders_[i]) {
+      REXLOG_ERROR("{} failed to create pbrsky pixel shader {}", kPrefix, i);
       pipelines_failed_ = true;
       return false;
     }
   }
-
-  if (!pbrsky_ps_pipelines_[bucket]) {
-    // Multiplicative tint blend: dst.rgb = dst.rgb * src.rgb (never blows out MCLA's HDR sky).
-    plume::RenderBlendDesc mul_blend = {};
-    mul_blend.blendEnabled = true;
-    mul_blend.srcBlend = plume::RenderBlend::ZERO;
-    mul_blend.dstBlend = plume::RenderBlend::SRC_COLOR;
-    mul_blend.blendOp = plume::RenderBlendOperation::ADD;
-    mul_blend.srcBlendAlpha = plume::RenderBlend::ZERO;
-    mul_blend.dstBlendAlpha = plume::RenderBlend::ONE;
-    mul_blend.blendOpAlpha = plume::RenderBlendOperation::ADD;
-    mul_blend.renderTargetWriteMask = kWriteRgb;
-
-    const bool ms = host_samples > 1;
-    pbrsky_ps_pipelines_[bucket] = passes_->CreatePipeline(
-        passes_->layout(), *pbrsky_ps_shaders_[ms ? 1 : 0],
-        plume::RenderFormat::R16G16B16A16_FLOAT, mul_blend, host_samples, "clouds pbrsky composite");
-    if (!pbrsky_ps_pipelines_[bucket]) {
-      REXLOG_ERROR("{} failed to create pbrsky composite pipeline ({}x)", kPrefix, host_samples);
-      pipelines_failed_ = true;
-      return false;
-    }
-  }
-
+  layout_ready_ = true;
   return true;
+}
+
+std::vector<uint32_t> VolumetricClouds::Variants() const {
+  // Both parts and every sample count of the MSAA setting, so that a switch of either during play waits for nothing.
+  std::vector<uint32_t> variants = {kVMarch, kVResolve, kVPano, kVSkyLut};
+  const uint32_t buckets = edram_ && edram_->SupportedMsaaLevel(8) == 8 ? 4u : 3u;
+  for (uint32_t bucket = 0; bucket < buckets; ++bucket) {
+    variants.push_back(kVComposite + bucket);
+    variants.push_back(kVEnvComposite + bucket);
+    variants.push_back(kVSkyComposite + bucket);
+  }
+  return variants;
+}
+
+std::unique_ptr<plume::RenderPipeline> VolumetricClouds::MakePipeline(uint32_t variant) {
+  if (!layout_ready_ || !device_ || !passes_) return nullptr;
+  const std::string name = VariantName(variant);
+  if (variant < kVComposite) {
+    plume::RenderShader* shaders[4] = {march_shader_.get(), resolve_shader_.get(), pano_shader_.get(), pbrsky_cs_shader_.get()};
+    // Metal dispatches with these sizes; D3D12 and Vulkan read the shader's own. All four cloud shaders are 8 x 8 x 1.
+    return device_->CreateComputePipeline(plume::RenderComputePipelineDesc(compute_layout_.get(), shaders[variant], 8, 8, 1), name.c_str());
+  }
+  const uint32_t samples = 1u << (variant % 4u);
+  const uint32_t ms = samples > 1 ? 1u : 0u;
+  const bool sky = variant >= kVSkyComposite;
+  const auto& shader = sky ? pbrsky_ps_shaders_[ms]
+                           : (variant >= kVEnvComposite ? env_composite_shaders_[ms] : composite_shaders_[ms]);
+  plume::RenderBlendDesc blend = {};
+  blend.blendEnabled = true;
+  // The clouds go over the sky by their transmittance. The sky only tints it (dst * src), so MCLA's HDR sky never blows out.
+  blend.srcBlend = sky ? plume::RenderBlend::ZERO : plume::RenderBlend::ONE;
+  blend.dstBlend = sky ? plume::RenderBlend::SRC_COLOR : plume::RenderBlend::SRC_ALPHA;
+  blend.blendOp = plume::RenderBlendOperation::ADD;
+  blend.srcBlendAlpha = plume::RenderBlend::ZERO;
+  blend.dstBlendAlpha = plume::RenderBlend::ONE;
+  blend.blendOpAlpha = plume::RenderBlendOperation::ADD;
+  blend.renderTargetWriteMask = kWriteRgb;
+  return passes_->CreatePipeline(passes_->layout(), *shader, plume::RenderFormat::R16G16B16A16_FLOAT, blend, samples, name.c_str());
+}
+
+bool VolumetricClouds::Pipeline(std::unique_ptr<plume::RenderPipeline>& slot, uint32_t variant) {
+  if (slot) return true;
+  slot = passes_->precache().Acquire(HostPrecache::Key(HostPrecache::kClouds, variant), VariantName(variant),
+                                     [this, variant] { return MakePipeline(variant); });
+  if (!slot) {
+    REXLOG_ERROR("{} the pipeline '{}' could not be made: no clouds or sky this session", kPrefix, VariantName(variant));
+    pipelines_failed_ = true;
+  }
+  return slot != nullptr;
+}
+
+bool VolumetricClouds::PipelinesBuilt() {
+  if (built_) return true;
+  if (!MakeLayoutAndShaders()) return false;
+  HostPrecache& precache = passes_->precache();
+  const std::vector<uint32_t> variants = Variants();
+  if (!listed_) {
+    std::vector<HostPrecache::Item> items;
+    for (const uint32_t variant : variants) {
+      items.push_back({HostPrecache::Key(HostPrecache::kClouds, variant), VariantName(variant),
+                       [this, variant] { return MakePipeline(variant); }});
+    }
+    listed_ = true;
+    const uint32_t count = precache.AddLive("clouds and sky", std::move(items));
+    REXLOG_INFO("{} off at the start: {} pipelines are made in the background, and nothing is drawn until they are done",
+                kPrefix, count);
+  }
+  // A frame never waits for a compile.
+  for (const uint32_t variant : variants) {
+    if (!precache.Ready(HostPrecache::Key(HostPrecache::kClouds, variant))) return false;
+  }
+  built_ = true;
+  return true;
+}
+
+bool VolumetricClouds::EnsurePipelines(uint32_t host_samples) {
+  if (pipelines_failed_ || !layout_ready_) return false;
+  const uint32_t bucket = SampleBucket(host_samples);
+  return Pipeline(march_pipeline_, kVMarch) && Pipeline(resolve_pipeline_, kVResolve) &&
+         Pipeline(pano_pipeline_, kVPano) && Pipeline(pbrsky_cs_pipeline_, kVSkyLut) &&
+         Pipeline(composite_pipelines_[bucket], kVComposite + bucket) &&
+         Pipeline(pbrsky_ps_pipelines_[bucket], kVSkyComposite + bucket);
 }
 
 bool VolumetricClouds::EnsureBuffers(uint32_t frame_slot) {
@@ -1398,23 +1458,7 @@ bool VolumetricClouds::BeforeResolve(const ResolveRecord& record, plume::RenderC
   if (!EnsurePipelines(colour->host_samples)) return false;
 
   const uint32_t bucket = SampleBucket(colour->host_samples);
-  if (want_env_clouds && !env_composite_pipelines_[bucket]) {
-    plume::RenderBlendDesc blend = {};
-    blend.blendEnabled = true;
-    blend.srcBlend = plume::RenderBlend::ONE;
-    blend.dstBlend = plume::RenderBlend::SRC_ALPHA;
-    blend.blendOp = plume::RenderBlendOperation::ADD;
-    blend.srcBlendAlpha = plume::RenderBlend::ZERO;
-    blend.dstBlendAlpha = plume::RenderBlend::ONE;
-    blend.blendOpAlpha = plume::RenderBlendOperation::ADD;
-    blend.renderTargetWriteMask = kWriteRgb;
-    const bool ms = colour->host_samples > 1;
-    env_composite_pipelines_[bucket] = passes_->CreatePipeline(
-        passes_->layout(), *env_composite_shaders_[ms ? 1 : 0],
-        plume::RenderFormat::R16G16B16A16_FLOAT, blend, colour->host_samples,
-        "clouds env composite");
-    if (!env_composite_pipelines_[bucket]) return false;
-  }
+  if (want_env_clouds && !Pipeline(env_composite_pipelines_[bucket], kVEnvComposite + bucket)) return false;
 
   uint32_t depth_slot = 0;
   uint32_t stencil_slot = 0;
