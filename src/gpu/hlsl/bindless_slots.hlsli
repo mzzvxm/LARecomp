@@ -6,6 +6,7 @@
 #define MCLA_BINDLESS_TEXTURE_COUNT 32768u
 #define MCLA_BINDLESS_SAMPLER_COUNT 512u
 #define MCLA_NULL_TEXTURE_2D_SLOT 0u
+#define MCLA_NULL_TEXTURE_3D_SLOT 1u
 #define MCLA_NULL_UINT_TEXTURE_2D_SLOT 3u
 #define MCLA_NULL_TEXTURE_MS_SLOT 4u
 #define MCLA_NULL_UINT_TEXTURE_MS_SLOT 5u
@@ -46,6 +47,9 @@ inline uint BindlessTextureMSIndex(uint slot) {
 }
 inline uint BindlessUintTextureMSIndex(uint slot) {
   return slot < MCLA_BINDLESS_TEXTURE_COUNT ? slot : MCLA_NULL_UINT_TEXTURE_MS_SLOT;
+}
+inline uint BindlessTexture3DIndex(uint slot) {
+  return slot < MCLA_BINDLESS_TEXTURE_COUNT ? slot : MCLA_NULL_TEXTURE_3D_SLOT;
 }
 )
 

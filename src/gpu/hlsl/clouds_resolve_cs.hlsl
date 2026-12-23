@@ -1,0 +1,85 @@
+// MCLA GPU renderer -- volumetric clouds, pass 2: temporal resolve (cs_6_0).
+// Reprojects the marched cloud point into the previous frame's clip space (row-vector v * M)
+// using 32-bit float cloud distance (RG32F) and blends with CloudPrevHist via RDR1's
+// 3x3 mean/sigma variance clamp (0.93 history weight for smooth, noise-free clouds).
+
+#include "clouds_common.hlsli"
+
+bool ReprojectPrevUV(float3 world_yup, out float2 prev_uv) {
+  prev_uv = 0.0f;
+  const float4 r0 = CloudF4(kO_prev_vp0);
+  const float4 r1 = CloudF4(kO_prev_vp1);
+  const float4 r2 = CloudF4(kO_prev_vp2);
+  const float4 r3 = CloudF4(kO_prev_vp3);
+  // temporal::Camera::view_projection is row-vector (v' = v * M, see temporal_camera.h).
+  const float4 clip = world_yup.x * r0 + world_yup.y * r1 + world_yup.z * r2 + r3;
+  if (clip.w <= 1e-4f) return false;
+  const float2 ndc = clip.xy / clip.w;
+  prev_uv = float2(ndc.x * 0.5f + 0.5f, 0.5f - ndc.y * 0.5f);
+  return all(prev_uv >= 0.0f) && all(prev_uv <= 1.0f);
+}
+
+[numthreads(8, 8, 1)]
+void main(uint3 tid : SV_DispatchThreadID) {
+  const uint2 dim = g_push.dim_slots.xy;
+  if (tid.x >= dim.x || tid.y >= dim.y) {
+    return;
+  }
+
+  const Texture2D<float4> cur_tex   = g_textures[BindlessTexture2DIndex(g_push.dim_slots.z)];
+  const Texture2D<float4> depth_tex = g_textures[BindlessTexture2DIndex(g_push.dim_slots.w)];
+  const Texture2D<float4> prev_tex  = g_textures[BindlessTexture2DIndex(g_push.extra.x)];
+
+  const float4 cur = cur_tex.Load(int3(tid.xy, 0));
+  const bool reset = (g_push.extra.z & 1u) != 0u;
+  if (reset) {
+    g_out0[tid.xy] = cur;
+    return;
+  }
+
+  // 3x3 mean/sigma variance clamp (matches rdr1_cloud_resolve.ps_6_0.hlsl)
+  float4 m1 = 0.0f;
+  float4 m2 = 0.0f;
+  const int2 last = int2(dim) - 1;
+  [unroll] for (int dy = -1; dy <= 1; ++dy) {
+    [unroll] for (int dx = -1; dx <= 1; ++dx) {
+      const int2 p = clamp(int2(tid.xy) + int2(dx, dy), int2(0, 0), last);
+      const float4 s = cur_tex.Load(int3(p, 0));
+      m1 += s;
+      m2 += s * s;
+    }
+  }
+  const float4 mean = m1 * (1.0f / 9.0f);
+  const float4 sigma = sqrt(max(m2 * (1.0f / 9.0f) - mean * mean, 0.0f)) * 1.5f;
+
+  const float2 uv = (float2(tid.xy) + 0.5f) / float2(dim);
+  const float3 ray_yup = CloudRayFromUV(uv);
+  const float raw_dist = depth_tex.Load(int3(tid.xy, 0)).x;
+  const float dist = (isfinite(raw_dist) && raw_dist > 1.0f) ? min(raw_dist, kCloudFar) : kCloudFar;
+  // prev_vp row 3 already includes (cur_cam_pos, 1) * prev_vp in double precision (zero float32 cancellation).
+  const float3 rel_pt = ray_yup * dist;
+
+  float2 prev_uv;
+  if (!ReprojectPrevUV(rel_pt, prev_uv)) {
+    g_out0[tid.xy] = cur;
+    return;
+  }
+
+  const float2 half_texel = 0.5f / float2(dim);
+  const float2 sample_uv = clamp(prev_uv, half_texel, 1.0f - half_texel);
+  float4 hist = prev_tex.SampleLevel(g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], sample_uv, 0.0f);
+  if (!all(isfinite(hist))) {
+    g_out0[tid.xy] = cur;
+    return;
+  }
+  hist = clamp(hist, mean - sigma, mean + sigma);
+
+  // Match RDR1's 0.90 temporal convergence (CLOUD_HISTORY = 0.90) so golden-ratio raymarch
+  // dithering averages ~10 frames cleanly and eliminates horizontal step-slice banding.
+  const float motion_px = length((sample_uv - uv) * float2(dim));
+  const float history = lerp(0.90f, 0.85f, saturate(motion_px * 0.15f));
+  float4 o = lerp(cur, hist, history);
+  o.rgb = max(o.rgb, 0.0f);
+  o.a = saturate(o.a);
+  g_out0[tid.xy] = o;
+}

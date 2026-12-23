@@ -124,6 +124,7 @@
 #include "screen_shared.h"
 #include "ssr.h"
 #include "shafts.h"
+#include "clouds.h"
 #include "volumetrics.h"
 #include "volumetrics_inputs.h"
 #include "swap_chain.h"
@@ -370,6 +371,7 @@ class Renderer final : public RenderThread::Executor {
   TemporalSystem temporal_;   // render thread; the temporal upscalers' groundwork (temporal.h)
   AmbientOcclusion ao_;       // render thread; screen-space ambient occlusion (ao.h)
   SunShafts shafts_;          // render thread; screen-space sun shafts (shafts.h)
+  VolumetricClouds clouds_;   // render thread; volumetric clouds (clouds.h)
   VolumetricsInputs vol_inputs_;  // render thread; the volumetric light's street lamps and headlights (volumetrics_inputs.h); before it: it outlives it
   Volumetrics volumetrics_;   // render thread; volumetric light: lamp and headlight beams, haze, sun through the cascades (volumetrics.h)
   GBuffer gbuffer_;           // render thread; the G-buffer's sidecar and debug view (gbuffer.h; debug-only settings in this branch)

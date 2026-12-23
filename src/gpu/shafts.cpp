@@ -1,6 +1,7 @@
 // MCLA GPU renderer -- sun shafts. See shafts.h.
 
 #include "shafts.h"
+#include "clouds.h"
 #include "gfx_preset_apply.h"
 
 #include "cpu_timing.h"
@@ -1022,7 +1023,22 @@ bool SunShafts::RecordSky(const ResolveCache::Summary& summary, plume::RenderCom
   push.sun[1] = kShineLimit;
   push.tint[0] = plan.footprint[0];
   push.tint[1] = plan.footprint[1];
+  push.tint[2] = 0.0f;
   push.tint[3] = float(std::clamp(larecomp::settings::mcla_gpu_sun_shafts_threshold.Get(), 0.0, 4.0));
+  if (clouds_ && clouds_->PanoSlot() != kInvalidBindlessSlot && clouds_->SunOcclusionStrength() > 0.001f) {
+    float sdir[3] = {};
+    clouds_->GetSunDirection(sdir);
+    if (sdir[1] > -0.05f) {
+      constexpr float kTwoPi = 6.28318530718f;
+      float su = std::atan2(sdir[0], -sdir[2]) / kTwoPi + 0.5f;
+      su -= std::floor(su);
+      const float sv = std::clamp(1.0f - std::sqrt(std::clamp(sdir[1], 0.0f, 1.0f)), 0.0f, 1.0f);
+      push.slots[3] = clouds_->PanoSlot();
+      push.sun[2] = su;
+      push.sun[3] = sv;
+      push.tint[2] = clouds_->SunOcclusionStrength();
+    }
+  }
   pass_timing_->Mark(list, "shafts sky");
   passes_->DrawInto(list, sky_, sky, &push, sizeof(push));
   pass_timing_->Mark(list, "after shafts sky");
