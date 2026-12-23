@@ -110,6 +110,14 @@ void Rule() {
     Check(!AsksFirst("", Target{}), "offline or rmr_server local");
 }
 
+void Pair() {
+    using larecomp::server_alias::IsLoopbackNumber;
+    Check(IsLoopbackNumber("127.0.0.1") && IsLoopbackNumber("127.0.0.9") && IsLoopbackNumber("127.255.255.255"), "loopback");
+    for (const char* bad : {"127.evil.example", "127.0.0.1.evil", "127.0.0", "127.0.0.256", "127.0.0.1 ", "128.0.0.1",
+                            "10.0.0.1", "127..0.1", "127.0.0.1.", "127.0000.0.1", ""})
+        Check(!IsLoopbackNumber(bad), bad);
+}
+
 void Probe() {
     Fake ours(RmrReply()), busy(Http(429, "")), full(Http(503, "")), other(Http(200, "<html>hello</html>")),
         missing(Http(404, "")), silent("");
@@ -194,21 +202,36 @@ void File() {
     const std::filesystem::path file = dir / "online_tool_rmr.txt";
     const int64_t now = 1000000;
     Check(!Recall(file, "a:1", now), "no file");
-    Remember(file, "a:1", true, now);
-    Remember(file, "b:1", false, now);
+    Remember(file, "a:1", true, now, now);
+    Remember(file, "b:1", false, now, now);
     Check(Recall(file, "a:1", now + kKeepTheirsSeconds - 1) == std::optional<bool>(true), "theirs for a day");
     Check(!Recall(file, "a:1", now + kKeepTheirsSeconds), "then asked again");
     Check(Recall(file, "b:1", now + kKeepOfficialSeconds - 1) == std::optional<bool>(false), "official for ten minutes");
     Check(!Recall(file, "b:1", now + kKeepOfficialSeconds), "then asked again");
     Check(!Recall(file, "a:2", now) && !Recall(file, "a:1", now - 1), "another port, a clock set back");
-    Remember(file, "a:1", false, now + 5);
+    Check(!Remember(file, "a:1", false, now + 5, now + 5), "a later question replaces it");
     Check(Recall(file, "a:1", now + 6) == std::optional<bool>(false) && ReadChoices(file).size() == 2, "replaced");
     std::ofstream(file, std::ios::binary) << "\x01\x02 rubbish\na:1 maybe 5\n";
     Check(!Recall(file, "a:1", now), "a broken file means asking");
-    Remember(file, "a:1", true, now);
+    Remember(file, "a:1", true, now, now);
     Check(Recall(file, "a:1", now) == std::optional<bool>(true), "and is written over");
+
+    // A slow call asked at now - 8, another one got through and wrote at now.
+    Check(Remember(file, "a:1", false, now - 8, now + 1), "a slow call does not overwrite a fresher theirs");
+    Check(Recall(file, "a:1", now + 1) == std::optional<bool>(true), "which stands");
+
+    Check(!ListedFrom(file, "a:1"), "nothing listed yet");
+    RememberList(file, "a:1", false, now);
+    RememberList(file, "b:1", true, now);
+    Check(ListedFrom(file, "a:1") == std::optional<bool>(false) && ListedFrom(file, "b:1") == std::optional<bool>(true), "listed from");
+    Check(Recall(file, "a:1", now) == std::optional<bool>(true), "the list's note is not the question's answer");
+    Remember(file, "c:1", true, now + 100 * kKeepTheirsSeconds, now + 100 * kKeepTheirsSeconds);
+    Check(ListedFrom(file, "a:1") == std::optional<bool>(false), "the note does not expire");
+    for (int i = 0; i < 40; ++i) Remember(file, "s" + std::to_string(i) + ":1", true, now, now);
+    Check(ListedFrom(file, "a:1") && ReadChoices(file).size() == kKeptServers + 2, "other servers' answers do not push it out");
+    std::filesystem::remove(file);
     Check(!Recall({}, "a:1", now), "no place to keep it");
-    Remember({}, "a:1", true, now);
+    Remember({}, "a:1", true, now, now);
     std::filesystem::remove_all(dir);
 }
 
@@ -221,6 +244,7 @@ int main() {
 #endif
     larecomp::server_alias::SetPairForTests("play.test", "127.0.0.9");
     Rule();
+    Pair();
     Probe();
     Choosing();
     File();
