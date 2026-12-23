@@ -50,7 +50,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
     }
   }
   const float4 mean = m1 * (1.0f / 9.0f);
-  const float4 sigma = sqrt(max(m2 * (1.0f / 9.0f) - mean * mean, 0.0f)) * 1.25f;
+  const float4 sigma = sqrt(max(m2 * (1.0f / 9.0f) - mean * mean, 0.0f)) * 1.5f;
 
   const float2 uv = (float2(tid.xy) + 0.5f) / float2(dim);
   const float3 ray_yup = CloudRayFromUV(uv);
@@ -73,8 +73,11 @@ void main(uint3 tid : SV_DispatchThreadID) {
   }
   hist = clamp(hist, mean - sigma, mean + sigma);
 
-  // 85% history weight with tight 1.25*sigma clamp: smooth convergence without motion lighting smear
-  float4 o = lerp(cur, hist, 0.85f);
+  // Velocity-adaptive RDR1 temporal convergence: 0.93 when still/cruising (silky, zero-jitter edges),
+  // smoothly relaxing to 0.84 during rapid camera pans/turns to prevent motion lighting smear.
+  const float motion_px = length((sample_uv - uv) * float2(dim));
+  const float history = lerp(0.93f, 0.84f, saturate(motion_px * 0.25f));
+  float4 o = lerp(cur, hist, history);
   o.rgb = max(o.rgb, 0.0f);
   o.a = saturate(o.a);
   g_out0[tid.xy] = o;
