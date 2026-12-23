@@ -47,7 +47,7 @@ bool LookupCachedRange(const std::string&, uint16_t, online_version::Range* out)
 }
 }  // namespace larecomp::relay_info
 namespace larecomp::server_alias {
-void StartForGame() {}
+void StartForGame(Resolver) {}
 }  // namespace larecomp::server_alias
 namespace larecomp {
 std::vector<std::string> toast_notices;

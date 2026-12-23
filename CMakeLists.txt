@@ -1758,6 +1758,18 @@ else()
     target_link_libraries(larecomp_preset_roundtrip_test PRIVATE rex::base larecomp_tomlplusplus)
     rexglue_link_host_allocator(larecomp_preset_roundtrip_test)
 
+    # The official server's address at every layer of the real registry (server_alias_game.cpp), with a made-up look-up.
+    add_executable(larecomp_server_alias_settings_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/server_alias_settings_test.cpp src/mc_engine/online/server_alias_game.cpp
+        src/mc_engine/core/config_save.cpp src/profile/larecomp_profile_store.cpp
+        src/settings/larecomp_settings.cpp)
+    target_include_directories(larecomp_server_alias_settings_test PRIVATE src)
+    target_link_libraries(larecomp_server_alias_settings_test PRIVATE rex::base larecomp_tomlplusplus)
+    if(WIN32)
+        target_link_libraries(larecomp_server_alias_settings_test PRIVATE ws2_32)
+    endif()
+    rexglue_link_host_allocator(larecomp_server_alias_settings_test)
+
     # Embed the same rule overlays the settings UI exporter reads.
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/settings/ui_rules.toml)
     file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/settings/ui_rules.toml" LARECOMP_PAUSE_MENU_RULES)

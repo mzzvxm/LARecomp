@@ -63,11 +63,19 @@ void Lookups() {
     Reset();
     Check(!alias::Adopt({}), "a failed look-up changes nothing");
     Check(alias::DialHost(alias::kName) == alias::kBuiltInAddress, "and the built-in address stays");
-    Check(!alias::Adopt(Addresses({"10.0.0.9", "62.83.162.74"})), "the address in use among the answers stays");
-    Check(alias::Adopt(Addresses({"10.0.0.9"})), "another address is taken");
-    Check(alias::DialHost(alias::kName) == "10.0.0.9", "the client is given the new one");
-    Check(alias::DialAddress("62.83.162.74:443") == "10.0.0.9:443", "the old number follows the server");
-    Check(alias::ShownAddress("10.0.0.9:443") == "play.larecomp.com:443", "the new number is the same server");
+    Check(!alias::Adopt(Addresses({"203.0.113.9", "62.83.162.74"})), "the address in use among the answers stays");
+    Check(alias::Adopt(Addresses({"203.0.113.9"})), "another address is taken");
+    Check(alias::DialHost(alias::kName) == "203.0.113.9", "the client is given the new one");
+    Check(alias::DialAddress("62.83.162.74:443") == "203.0.113.9:443", "the old number follows the server");
+    Check(alias::ShownAddress("203.0.113.9:443") == "play.larecomp.com:443", "the new number is the same server");
+    Reset();
+
+    for (const char* useless : {"0.0.0.0", "127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.1", "192.168.1.1",
+                                "169.254.3.4", "100.64.0.1", "224.0.0.1"})
+        Check(!alias::Adopt(Addresses({useless})), "an address no public server has is not taken");
+    Check(alias::DialHost(alias::kName) == alias::kBuiltInAddress, "the built-in address stays");
+    Check(alias::Adopt(Addresses({"0.0.0.0", "172.32.0.1"})) && alias::DialHost(alias::kName) == "172.32.0.1",
+          "the first usable answer is taken");
     Reset();
 
     // An answer after 5 seconds: the caller goes on at once, with the built-in address until then.
@@ -78,7 +86,7 @@ void Lookups() {
         [asked](const std::string& name) {
             *asked = name;
             std::this_thread::sleep_for(std::chrono::seconds(5));
-            return Addresses({"10.0.0.7"});
+            return Addresses({"203.0.113.7"});
         },
         [done] { *done = true; });
     const std::string meanwhile = alias::DialHost(alias::kName);
@@ -86,7 +94,7 @@ void Lookups() {
     Check(meanwhile == alias::kBuiltInAddress, "the built-in address while the look-up is out");
     Check(Wait(*done, 8000), "the late answer arrives and is told");
     Check(*asked == alias::kName, "the official name was asked");
-    Check(alias::DialHost(alias::kName) == "10.0.0.7", "the late answer is used");
+    Check(alias::DialHost(alias::kName) == "203.0.113.7", "the late answer is used");
     Reset();
 
     auto returned = std::make_shared<std::atomic<bool>>(false);
