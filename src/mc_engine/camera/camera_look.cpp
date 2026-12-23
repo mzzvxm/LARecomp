@@ -88,8 +88,10 @@ bool g_applied = false;
 // tick honour it.
 std::atomic<bool> g_yield_pointer{false};
 std::atomic<int64_t> g_boom_seen_ns{0};
-std::atomic<bool> g_game_return_path{false};
-std::atomic<bool> g_look_released{false};
+// From the driving camera hook: whether the car stands, and how far the camera may be raised and lowered where it is.
+std::atomic<bool> g_car_parked{false};
+std::atomic<float> g_raise_room{larecomp::mouselook::kChasePitchLimit};
+std::atomic<float> g_lower_room{larecomp::mouselook::kChasePitchLimit};
 
 // Set by Hook_CameraStateUpdate on the frames it turned a camera state, and
 // consumed by Hook_CameraMatrixPublish so the same rotation is never applied
@@ -260,12 +262,6 @@ void TickCameraLook() {
     const int64_t seen_ns = g_boom_seen_ns.load(std::memory_order_relaxed);
     const bool boom_recent = larecomp::settings::cam_freelook_boom.Get() && seen_ns > 0 &&
                              now_ns - seen_ns < 50'000'000;
-    if (!larecomp::mouselook::RoadLookStickAllowed(
-            larecomp::mouselook::Engaged(), yield, boom_recent,
-            g_look_active.load(std::memory_order_relaxed))) {
-        larecomp::keyboard::SetRoadMouseLookStickY(0);
-    }
-
     bool want = larecomp::settings::cam_freelook.Get();
 
     if (!g_have_tune.load(std::memory_order_relaxed)) {
@@ -542,9 +538,8 @@ void CameraProbeRun() {
 
 namespace {
 
-// What the game's own look (the right stick) does when it is let go, read from its tune: the LookaroundDelayTime and LookaroundDecayRate. On the boom path the
-// producer does the recentre itself; the matrix fallback uses cam_freelook_return_delay / cam_freelook_return_rate. Logged once, the first time the mouse takes
-// the view. Nothing here writes to the tune (cam_freelook_tune is off), so these are the shipped values.
+// What the game's own look (the right stick) does when it is let go, read from its tune: the LookaroundDelayTime and LookaroundDecayRate. The mouse has its
+// own swing back (cam_freelook_return_delay / cam_freelook_return_rate). Logged once, the first time the mouse takes the view. Nothing here writes to the tune (cam_freelook_tune is off), so these are the shipped values.
 void LogShippedLookaround() {
     static std::atomic<bool> done{false};
     if (done.exchange(true)) return;
@@ -553,14 +548,14 @@ void LogShippedLookaround() {
     for (const auto& t : g_tunes) {
         if (!t.complete()) continue;
         MC_INFO("[cam-look] the game's own lookaround (tune 0x{:08X}): delay {:.3f} s, decay rate {:.3f}, approach rate {:.3f}, lerp {:.3f}, limits L {:.3f} R {:.3f} U {:.3f} D {:.3f}, pans L {:.3f} R {:.3f}; "
-                "mouse recentre waits {:.2f} s then uses the game's decay on the boom path (fallback rate {:.2f}/s)",
+                "mouse recentre waits {:.2f} s, speed {:.2f}",
                 t.owner, ReadGuestFloat(t.delay_time), ReadGuestFloat(t.decay_rate), ReadGuestFloat(t.approach_rate), ReadGuestFloat(t.lerp_factor),
                 ReadGuestFloat(t.limit_left), ReadGuestFloat(t.limit_right), ReadGuestFloat(t.limit_up), ReadGuestFloat(t.limit_down),
                 t.pan_left ? ReadGuestFloat(t.pan_left) : 0.0f, t.pan_right ? ReadGuestFloat(t.pan_right) : 0.0f,
                 larecomp::settings::cam_freelook_return_delay.Get(), larecomp::settings::cam_freelook_return_rate.Get());
         ++n;
     }
-    if (n == 0) MC_INFO("[cam-look] the game's own lookaround tune has not registered yet; mouse recentre waits {:.2f} s then uses the game's decay on the boom path (fallback rate {:.2f}/s)",
+    if (n == 0) MC_INFO("[cam-look] the game's own lookaround tune has not registered yet; mouse recentre waits {:.2f} s, speed {:.2f}",
                         larecomp::settings::cam_freelook_return_delay.Get(), larecomp::settings::cam_freelook_return_rate.Get());
 }
 
@@ -624,11 +619,12 @@ void UpdateLookAngles() {
     const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
     const int64_t seen_ns = g_boom_seen_ns.load(std::memory_order_relaxed);
     const bool boom_path = larecomp::settings::cam_freelook_boom.Get() && seen_ns > 0 && now_ns - seen_ns < 50'000'000;
-    const auto tune = ReadPadLookTune();
-    const auto look_limits = larecomp::mouselook::PadLookLimitsForRig(tune, CurrentCameraRig());
     if (boom_path) {
-        ApplyPadLookLimits(params, look_limits);
-        params.game_returns = true;
+        larecomp::mouselook::ApplyLookLimits(params, larecomp::mouselook::MouseLookLimitsForRig(ReadPadLookTune(), CurrentCameraRig()));
+        // A positive pitch raises a chase camera.
+        params.pitch_limit_down = std::min(params.pitch_limit_down, g_raise_room.load(std::memory_order_relaxed));
+        params.pitch_limit_up = std::min(params.pitch_limit_up, g_lower_room.load(std::memory_order_relaxed));
+        params.parked = g_car_parked.load(std::memory_order_relaxed);
     } else {
         const float yaw_limit = float(larecomp::settings::cam_freelook_yaw_limit.Get());
         const float pitch_limit = float(larecomp::settings::cam_freelook_pitch_limit.Get());
@@ -641,10 +637,6 @@ void UpdateLookAngles() {
     larecomp::mouselook::StepLook(state, active, larecomp::mouselook::LookCountsX(dx), larecomp::mouselook::LookCountsY(dy), dt, params);
     g_yaw = state.yaw;
     g_pitch = state.pitch;
-    const auto decision = larecomp::mouselook::DecideBoomLookWrite(active, boom_path, state, params, g_pitch, look_limits);
-    g_game_return_path.store(boom_path, std::memory_order_relaxed);
-    g_look_released.store(decision.released, std::memory_order_relaxed);
-    larecomp::keyboard::SetRoadMouseLookStickY(decision.stick_y);
 
     // mouse_look_log: the counts that came in and where the view is, about every tenth of a second while something moves (the chain reads the turn and the return from it).
     if (larecomp::settings::mouse_look_log.Get() && log_lines < 4000 &&
@@ -652,7 +644,8 @@ void UpdateLookAngles() {
         (std::fabs(dx) + std::fabs(dy) >= 0.5f || std::chrono::duration<float>(now - last_log).count() >= 0.1f)) {
         last_log = now;
         ++log_lines;
-        MC_INFO("[mouselook] counts dx={:.1f} dy={:.1f} yaw={:+.4f} pitch={:+.4f} idle={:.2f} engaged={}", dx, dy, g_yaw, g_pitch, state.idle, active ? 1 : 0);
+        MC_INFO("[mouselook] counts dx={:.1f} dy={:.1f} yaw={:+.4f} pitch={:+.4f} idle={:.2f} engaged={} parked={} swing={}", dx, dy, g_yaw, g_pitch, state.idle,
+                active ? 1 : 0, params.parked ? 1 : 0, state.swinging ? 1 : 0);
     }
 }
 
@@ -1331,6 +1324,7 @@ constexpr uint32_t kBoomStackPos = 0x70;
 constexpr uint32_t kBoomStackLook = 0x80;
 constexpr uint32_t kBoomFollow = 192;
 constexpr uint32_t kBoomMounted = 668;
+constexpr uint32_t kBoomFrame = 256;  // the car frame the two points are in, in the world
 constexpr uint32_t kCarPivotObj = 368;
 constexpr uint32_t kCarPivotVec = 32;
 
@@ -1393,70 +1387,9 @@ static void BoomMouseLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister&
     const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
                                std::chrono::steady_clock::now().time_since_epoch()).count();
     if (use) g_boom_seen_ns.store(now_ns, std::memory_order_relaxed);
-    static larecomp::mouselook::BoomLookTable table;
-    static int32_t last_rig = std::numeric_limits<int32_t>::max();
-    static uint32_t logged_live = 0;
-    const int32_t rig = CurrentCameraRig();
-    if (last_rig == std::numeric_limits<int32_t>::max()) last_rig = rig;
-    else if (rig != last_rig) {
-        const uint32_t old_live = table.live_id;
-        last_rig = rig;
-        table.ResetLive();
-        logged_live = 0;
-        if (diag && old_live) {
-            const auto rt = ReadPadLookTune();
-            MC_INFO("[cam-look] camera rig -> {}: boom 0x{:08X} handed off; in-place={} pan yaw L{:.3f} R{:.3f} limit yaw L{:.3f} R{:.3f}",
-                    rig, old_live, int(RigTurnsInPlace(rig)), rt.limits.yaw_limit_left, rt.limits.yaw_limit_right,
-                    rt.inplace_limits.yaw_limit_left, rt.inplace_limits.yaw_limit_right);
-        }
-    }
-    const float seen_yaw = ReadGuestFloat(cs + 452);
-    const float seen_lift = ReadGuestFloat(cs + 460);
-    uint32_t evicted_id = 0;
-    larecomp::mouselook::BoomLookTrack evicted_track;
-    const bool moved = table.Observe(cs, seen_yaw, seen_lift, now_ns, &evicted_id, &evicted_track);
-    table.ExpireLive(now_ns);
-    if (evicted_id && evicted_track.wrote_yaw != 0.0f) {
-        const float cur = ReadGuestFloat(evicted_id + 452);
-        if (larecomp::mouselook::BoomLookHoldsWrite(evicted_track, cur)) WriteGuestFloat(evicted_id + 452, 0.0f);
-    }
-    if (diag && moved && table.live_id != logged_live) {
-        logged_live = table.live_id;
-        MC_INFO("[cam-look] live boom 0x{:08X} (rig {})", table.live_id, rig);
-    }
-    auto* slot = table.Find(cs);
-    if (!slot) return;
-    if (diag) {
-        MC_INFO("[cam-look] fields cs=0x{:08X} active={} cs452={:.5f} cs456={:.5f} cs460={:.5f} yaw={:.4f} pitch={:.4f} live={}",
-                cs, int(g_look_active.load(std::memory_order_relaxed)), seen_yaw, ReadGuestFloat(cs + 456),
-                seen_lift, g_yaw, g_pitch, int(table.IsLive(cs)));
-    }
     if (!use && !record) return;
-    if (!g_look_active.load(std::memory_order_relaxed)) {
-        if (use) {
-            for (auto& s : table.entries) {
-                if (!s.id || s.track.wrote_yaw == 0.0f) continue;
-                const float cur = ReadGuestFloat(s.id + 452);
-                const bool holds = larecomp::mouselook::BoomLookHoldsWrite(s.track, cur);
-                if (larecomp::mouselook::DecideBoomLookRelease(table.IsLive(s.id), holds) ==
-                    larecomp::mouselook::BoomLookReleaseAction::Zero) {
-                    WriteGuestFloat(s.id + 452, 0.0f);
-                    larecomp::mouselook::BoomLookNoteCleared(s.track);
-                }
-            }
-        }
-        return;
-    }
-    const float yaw = g_yaw, pitch = g_pitch;
 
     const Vec3 pos = FromLanes(v127), look = FromLanes(v62);
-    // Both registers were loaded from (or stored to) these slots a few instructions back; if they disagree the lane order or the site is wrong.
-    if (!Close(pos, ReadVec3(sp + kBoomStackPos)) || !Close(look, ReadVec3(sp + kBoomStackLook))) {
-        static std::atomic<bool> told{false};
-        if (!told.exchange(true)) MC_ERROR("[cam-look] camBoomCS: v127/v62 do not match r1+0x70/0x80, mouse look off on this camera");
-        return;
-    }
-
     larecomp::camorbit::In in;
     in.pos = ToOrbit(pos);
     in.look = ToOrbit(look);
@@ -1469,6 +1402,22 @@ static void BoomMouseLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister&
     const uint32_t pobj = car ? ReadGuestU32(car + kCarPivotObj) : 0;
     if (pobj && PlausibleGuestPtr(pobj, 0)) in.pivot = ToOrbit(ReadVec3(pobj + kCarPivotVec));
 
+    // The car's speed, from where its frame is in the world.
+    static larecomp::mouselook::CarMotion motion;
+    const Vec3 world = ReadVec3(cs + kBoomFrame + kRowPos);
+    motion.Sample(double(now_ns) * 1.0e-9, world.x, world.y, world.z);
+    g_car_parked.store(motion.parked, std::memory_order_relaxed);
+
+    larecomp::camorbit::Params params;
+    params.min_elev = float(larecomp::settings::cam_freelook_min_elev.Get());
+    params.max_elev = float(larecomp::settings::cam_freelook_max_elev.Get());
+    params.inplace_dist = float(larecomp::settings::cam_freelook_inplace_dist.Get());
+    float raise = 0.0f, lower = 0.0f;
+    larecomp::camorbit::PitchRoom(in, params, larecomp::mouselook::kChasePitchLimit, raise, lower);
+    g_raise_room.store(raise, std::memory_order_relaxed);
+    g_lower_room.store(lower, std::memory_order_relaxed);
+
+    const float yaw = g_yaw, pitch = g_pitch;
     if (record) RecordOrbitFrame(yaw, pitch, in);
     if (!use) return;
     // The finished-matrix site can run before this hook in a frame; mark every active boom frame
@@ -1478,69 +1427,17 @@ static void BoomMouseLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister&
         static int throttle = 0;
         if (--throttle <= 0) {
             throttle = 60;
-            MC_INFO("[cam-look] boom 0x{:08X} yaw={:.3f} pitch={:.3f} cs452={:.3f} cs456={:.3f} cs460={:.3f} mounted={} pos=({:.1f}, {:.1f}, {:.1f}) pivot=({:.1f}, {:.1f}, {:.1f})",
-                    cs, yaw, pitch, ReadGuestFloat(cs + 452), ReadGuestFloat(cs + 456), ReadGuestFloat(cs + 460), int(mounted),
-                    in.pos.x, in.pos.y, in.pos.z, in.pivot.x, in.pivot.y, in.pivot.z);
+            MC_INFO("[cam-look] boom 0x{:08X} rig={} yaw={:.3f} pitch={:.3f} mounted={} parked={} car=({:.1f}, {:.1f}, {:.1f}) pos=({:.2f}, {:.2f}, {:.2f}) look=({:.2f}, {:.2f}, {:.2f}) pivot=({:.2f}, {:.2f}, {:.2f})",
+                    cs, CurrentCameraRig(), yaw, pitch, int(mounted), int(motion.parked), world.x, world.y, world.z, in.pos.x, in.pos.y, in.pos.z,
+                    in.look.x, in.look.y, in.look.z, in.pivot.x, in.pivot.y, in.pivot.z);
         }
     }
-    const auto tune = ReadPadLookTune();
-    if (diag) {
-        static float last_pan_l = -1.0f, last_pan_r = -1.0f, last_lim_l = -1.0f, last_lim_r = -1.0f;
-        if (tune.limits.yaw_limit_left != last_pan_l || tune.limits.yaw_limit_right != last_pan_r ||
-            tune.inplace_limits.yaw_limit_left != last_lim_l || tune.inplace_limits.yaw_limit_right != last_lim_r) {
-            last_pan_l = tune.limits.yaw_limit_left;
-            last_pan_r = tune.limits.yaw_limit_right;
-            last_lim_l = tune.inplace_limits.yaw_limit_left;
-            last_lim_r = tune.inplace_limits.yaw_limit_right;
-            MC_INFO("[cam-look] tune yaw pan L{:.3f} R{:.3f} limit L{:.3f} R{:.3f}",
-                    last_pan_l, last_pan_r, last_lim_l, last_lim_r);
-        }
-    }
-    const auto limits = larecomp::mouselook::PadLookLimitsForRig(tune, rig);
-    if (g_game_return_path.load(std::memory_order_relaxed) && g_look_released.load(std::memory_order_relaxed)) {
-        // The producer swings the live boom's cs452/lift back with its own lerp. A non-live boom still holding our raw
-        // write is put back to zero once; the live boom is left alone.
-        for (auto& s : table.entries) {
-            if (!s.id || s.track.wrote_yaw == 0.0f) continue;
-            const float cur = ReadGuestFloat(s.id + 452);
-            const bool holds = larecomp::mouselook::BoomLookHoldsWrite(s.track, cur);
-            if (larecomp::mouselook::DecideBoomLookRelease(table.IsLive(s.id), holds) ==
-                larecomp::mouselook::BoomLookReleaseAction::Zero) {
-                WriteGuestFloat(s.id + 452, 0.0f);
-                larecomp::mouselook::BoomLookNoteCleared(s.track);
-            }
-        }
-        if (table.IsLive(cs)) {
-            const float cur_yaw = ReadGuestFloat(cs + 452);
-            if (std::isfinite(cur_yaw)) g_yaw = cur_yaw;
-            const float lift = ReadGuestFloat(cs + 460);
-            if (std::isfinite(lift)) g_pitch = larecomp::mouselook::PadLookPitchFromLift(lift, limits);
-        }
-        return;
-    }
-    if (!table.ShouldDrive(cs)) {
-        // A non-live boom must not keep our last write; clear it once and do not drive it while another boom is live.
-        if (slot->track.wrote_yaw != 0.0f) {
-            const float cur = ReadGuestFloat(cs + 452);
-            const bool holds = larecomp::mouselook::BoomLookHoldsWrite(slot->track, cur);
-            if (larecomp::mouselook::DecideBoomLookRelease(false, holds) ==
-                larecomp::mouselook::BoomLookReleaseAction::Zero) {
-                WriteGuestFloat(cs + 452, 0.0f);
-                larecomp::mouselook::BoomLookNoteCleared(slot->track);
-            }
-        }
-        return;
-    }
-    const float want_yaw = larecomp::mouselook::PadLookYaw(yaw, limits);
-    const float inv = std::max(0.05f, 1.0f - tune.lerp);
-    if (want_yaw != 0.0f) {
-        const float raw = want_yaw / inv;
-        WriteGuestFloat(cs + 452, raw);
-        larecomp::mouselook::BoomLookNoteWrite(slot->track, raw);
-    } else if (slot->track.wrote_yaw != 0.0f) {
-        WriteGuestFloat(cs + 452, 0.0f);
-        larecomp::mouselook::BoomLookNoteCleared(slot->track);
-    }
+    // Look Back is the game's own view; the mouse's angle stays for when the key is let go.
+    if ((yaw == 0.0f && pitch == 0.0f) || larecomp::keyboard::LookBackKeyHeld()) return;
+    const larecomp::camorbit::Out out = larecomp::camorbit::Apply(in, yaw, pitch, params);
+    if (out.mode == larecomp::camorbit::Mode::Skipped) return;
+    ToLanes(v127, FromOrbit(out.pos));
+    ToLanes(v62, FromOrbit(out.look));
 }
 
 // The player's camera placement (CHASE CAMERA, COCKPIT CAMERA). Rig 1 is the cockpit (mounted boom), 2 to 4 the chase distances (not
@@ -1558,7 +1455,6 @@ static void ApplyBoomAdjust(const PPCRegister& r1, const PPCRegister& r31, PPCVR
     if (!cockpit && !chase) return;
 
     Vec3 pos = FromLanes(v127), look = FromLanes(v62);
-    if (!Close(pos, ReadVec3(sp + kBoomStackPos)) || !Close(look, ReadVec3(sp + kBoomStackLook))) return;
     larecomp::camorbit::V3 p = ToOrbit(pos), l = ToOrbit(look);
 
     bool changed = false;
@@ -1586,8 +1482,16 @@ static void ApplyBoomAdjust(const PPCRegister& r1, const PPCRegister& r31, PPCVR
 }
 
 void Hook_CameraBoomLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister& v127, PPCVRegister& v62) {
-    BoomMouseLook(r1, r31, v127, v62);  // reads both points as the game made them
-    ApplyBoomAdjust(r1, r31, v127, v62);
+    // Both registers were loaded from (or stored to) these slots a few instructions back; if they disagree the lane order or the site is wrong.
+    const uint32_t sp = r1.u32;
+    if (r31.u32 && sp &&
+        (!Close(FromLanes(v127), ReadVec3(sp + kBoomStackPos)) || !Close(FromLanes(v62), ReadVec3(sp + kBoomStackLook)))) {
+        static std::atomic<bool> told{false};
+        if (!told.exchange(true)) MC_ERROR("[cam-look] camBoomCS: v127/v62 do not match r1+0x70/0x80, the camera is left alone");
+        return;
+    }
+    ApplyBoomAdjust(r1, r31, v127, v62);  // the player's placement first, the mouse's turn over it
+    BoomMouseLook(r1, r31, v127, v62);
 }
 
 // ── The DEBUG CAMERA rows ──────────────────────────────────────────────
@@ -1610,7 +1514,7 @@ constexpr double kLookSensVals[] = {0.0015, 0.0025, 0.0035, 0.005, 0.007, 0.01};
 // Seconds of a still mouse before the view eases back to centre. 0 means it
 // starts returning the moment the mouse stops, which reads as the view
 // fighting the player, so it renders as OFF rather than as a bare "0".
-constexpr double kLookDelayVals[] = {0.0, 0.15, 0.35, 0.6, 1.0, 2.0};
+constexpr double kLookDelayVals[] = {0.0, 0.15, 0.35, 0.6, 1.0, 1.5, 2.0};
 
 // How fast it eases back once it starts, in units of 1/second.
 constexpr double kLookRateVals[] = {1.0, 2.0, 4.0, 8.0, 16.0};

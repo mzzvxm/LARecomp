@@ -128,7 +128,6 @@ namespace larecomp::mouselook { bool MenuDragAxes(int16_t&, int16_t&) { return f
 namespace larecomp { int photo_zoom = 0; int MenuMousePhotoZoom(const uint8_t*) { return photo_zoom; } }
 std::atomic<int16_t> g_photo_pan_x{0}, g_photo_pan_y{0};
 std::atomic<int> g_photo_key_zoom{0};
-std::atomic<uint64_t> g_road_look{0};
 bool g_zoom_trigger_noted = false;
 void MenuCam_NoteZoomTrigger(bool held) { g_zoom_trigger_noted = held; }
 bool photo_front = false;
@@ -214,39 +213,24 @@ int main() {
     { larecomp::keyboard::KeySteerScope scope{memory,0,1,status,&outcome}; }
     check(RdU16(memory,9)==0 && RdU16(memory,11)==0 && memory[7]==11 && memory[8]==22,"photo pan is gated by photo mode");
     g_photo_pan_x=g_photo_pan_y=0;
-    // The road mouse pitch merges into RY through the production setter: the larger pad value wins, and failed/remote/zero/stale values leave the pad alone.
-    larecomp::keyboard::SetRoadMouseLookStickY(32767); memory[15]=0x75; memory[16]=0x30; status=0;
+    // What runs last on the pad state only notes the zoom triggers: it never writes the right stick.
+    status=0; memory[7]=200; memory[8]=0; memory[15]=0x11; memory[16]=0x22; g_zoom_trigger_noted=false;
     larecomp::keyboard::ApplyRoadMouseLookStick(memory,0,1,status);
-    check(RdU16(memory,15)==32767,"production setter supplies right stick Y");
-    larecomp::keyboard::SetRoadMouseLookStickY(-20000); memory[15]=0x75; memory[16]=0x30;
+    check(g_zoom_trigger_noted && RdU16(memory,15)==0x1122,"a held trigger is noted and the right stick is left alone");
+    memory[7]=0; larecomp::keyboard::ApplyRoadMouseLookStick(memory,0,1,status);
+    check(!g_zoom_trigger_noted,"a released trigger is noted");
+    g_zoom_trigger_noted=true; status=0x48F;
     larecomp::keyboard::ApplyRoadMouseLookStick(memory,0,1,status);
-    check(RdU16(memory,15)==30000,"larger pad stick value wins over road mouse pitch");
-    g_zoom_trigger_noted=true; status=0x48F; memory[15]=0x11; memory[16]=0x22;
-    larecomp::keyboard::ApplyRoadMouseLookStick(memory,0,1,status);
-    check(RdU16(memory,15)==0x1122,"failed pad poll is left alone");
     check(!g_zoom_trigger_noted,"a failed pad poll clears the zoom trigger");
-    status=0; larecomp::keyboard::SetRoadMouseLookStickY(32767); memory[15]=0x11; memory[16]=0x22;
-    larecomp::keyboard::ApplyRoadMouseLookStick(memory,1,1,status);
-    check(RdU16(memory,15)==0x1122,"remote player poll is left alone");
-    larecomp::keyboard::SetRoadMouseLookStickY(0); memory[15]=0x11; memory[16]=0x22; status=0;
-    larecomp::keyboard::ApplyRoadMouseLookStick(memory,0,1,status);
-    check(RdU16(memory,15)==0x1122,"zero road mouse pitch leaves the pad untouched");
-    larecomp::keyboard::SetRoadMouseLookStickY(20000); memory[15]=0x11; memory[16]=0x22;
-    std::this_thread::sleep_for(std::chrono::milliseconds(130));
-    larecomp::keyboard::ApplyRoadMouseLookStick(memory,0,1,status);
-    check(RdU16(memory,15)==0x1122,"road mouse pitch older than 100 ms is ignored");
-    larecomp::keyboard::SetRoadMouseLookStickY(0);
-    // The real scope declaration block from wheel_fake.cpp: the input activity scope must be destroyed before the road-mouse merge runs.
-    larecomp::keyboard::SetRoadMouseLookStickY(32767);
-    memory[15]=0x11; memory[16]=0x22; status=0; activity_destroyed=0; activity_seen_ry=0xAAAA;
+    // The real scope declaration block from wheel_fake.cpp: the input activity scope must be destroyed before the pad note runs.
+    memory[7]=200; g_zoom_trigger_noted=false; memory[15]=0x11; memory[16]=0x22; status=0; activity_destroyed=0; activity_seen_ry=0xAAAA;
     {
         uint8_t* base=memory; uint32_t user=0, state=1;
         struct Ctx { struct { uint64_t u64; } r3; } ctx; ctx.r3.u64=0;
 <SCOPES_TEST>
     }
-    check(activity_destroyed==1 && activity_seen_ry==0x1122,"device activity runs before road mouse look merges into RY");
-    check(RdU16(memory,15)==32767,"road mouse look merges after the device activity scope");
-    larecomp::keyboard::SetRoadMouseLookStickY(0);
+    check(activity_destroyed==1 && activity_seen_ry==0x1122,"device activity runs before the pad note");
+    check(g_zoom_trigger_noted && RdU16(memory,15)==0x1122,"the pad note runs from the wrapper's scope");
     focused=true;
     g_steer_binding_bits[1]=2; g_keys.Down(65,false); frame_source.Begin(); Poll();
     for (int i=0;i<3;++i) check(Run(i)==4096,"each hook applies keyboard rate");
