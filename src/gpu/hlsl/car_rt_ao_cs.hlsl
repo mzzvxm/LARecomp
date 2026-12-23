@@ -83,6 +83,7 @@ ConstantBuffer<CarRtAoPush> g_push : register(b0, space3);
 // car_rt_ao_rules.h: the numbers and the flags.
 static const uint kPushOcclusion = 1u << 0;
 static const uint kPushSun = 1u << 1;
+static const uint kPushDentSkip = 1u << 3;
 static const uint kPushBoxesShift = 12;
 static const float kOtherBoxMargin = 0.15;    // what the other cars' boxes are grown by (the player's is grown on the host)
 static const float kSky = 60000.0;            // what the depth chain holds for the sky (ao_common.hlsli kAoSky)
@@ -390,7 +391,10 @@ float4 TracePixel(uint2 pixel, uint2 size)
         const float radius = sqrt(u1) * g_push.light.w;
         const float disc_angle = kTwoPi * u2;
         const float3 direction = normalize(to_sun + sx * (radius * cos(disc_angle)) + sy * (radius * sin(disc_angle)));
-        const uint sun_mask = CabinSunMask(flags, asuint(raw), g_push.noise.y, CAR_RT_MASK_BODY | CAR_RT_MASK_TYRES);
+        const bool own_car = (asuint(raw) & 1u) != 0u && all(p >= g_push.box_min.xyz - kBoxGrowSun) && all(p <= g_push.box_max.xyz + kBoxGrowSun);
+        const uint sun_mask = DentSunMask((flags & kPushDentSkip) != 0u, own_car,
+                                          CabinSunMask(flags, asuint(raw), g_push.noise.y, CAR_RT_MASK_BODY | CAR_RT_MASK_TYRES),
+                                          CAR_RT_MASK_BODY | CAR_RT_MASK_TYRES);
         const float sun_distance = min(g_push.box_min.w, sun_exit + 0.05);
         const bool hit = Blocked(origin, direction, sun_distance, sun_mask, own, own_instance, own_primitive, n);
         if (hit)
