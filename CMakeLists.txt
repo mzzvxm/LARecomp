@@ -2605,6 +2605,7 @@ else()
         src/mc_engine/online/server_abuse/server_abuse.cpp
         thirdparty/monocypher/monocypher.c
     )
+    larecomp_enable_sqlite_store(larecomp_master_server)
     # Host test of the master server contract: --data-dir, /status, SIGTERM
     # and systemd socket activation on loopback only.
     add_executable(larecomp_master_server_test EXCLUDE_FROM_ALL
@@ -2614,6 +2615,7 @@ else()
         src/mc_engine/online/rate_my_ride/rmr_protocol.cpp
         thirdparty/monocypher/monocypher.c
     )
+    larecomp_enable_sqlite_store(larecomp_master_server_test)
     if(WIN32)
         target_compile_definitions(larecomp_master_server_test PRIVATE _CRT_SECURE_NO_WARNINGS)
         target_link_libraries(larecomp_master_server_test PRIVATE ws2_32)
@@ -2630,6 +2632,7 @@ else()
         src/mc_engine/online/rate_my_ride/rmr_protocol.cpp
         thirdparty/monocypher/monocypher.c
     )
+    larecomp_enable_sqlite_store(larecomp_master_admin_test)
     if(WIN32)
         target_compile_definitions(larecomp_master_admin_test PRIVATE _CRT_SECURE_NO_WARNINGS)
         target_link_libraries(larecomp_master_admin_test PRIVATE ws2_32)
@@ -2663,11 +2666,15 @@ else()
         src/mc_engine/online/master_server/identity_registry.cpp
         thirdparty/monocypher/monocypher.c
     )
+    larecomp_enable_sqlite_store(larecomp_identity_registry_limits_test)
+    target_compile_definitions(larecomp_identity_registry_limits_test PRIVATE LARECOMP_SQLITE_TEST=1)
     add_executable(larecomp_identity_registry_startup_test EXCLUDE_FROM_ALL
         src/mc_engine/online/master_server/identity_registry_startup_test.cpp
         src/mc_engine/online/master_server/identity_registry.cpp
         thirdparty/monocypher/monocypher.c
     )
+    larecomp_enable_sqlite_store(larecomp_identity_registry_startup_test)
+    target_compile_definitions(larecomp_identity_registry_startup_test PRIVATE LARECOMP_SQLITE_TEST=1)
     if(WIN32)
         target_compile_definitions(larecomp_identity_registry_startup_test PRIVATE _CRT_SECURE_NO_WARNINGS)
         target_link_libraries(larecomp_identity_registry_startup_test PRIVATE ws2_32)
@@ -2780,6 +2787,8 @@ else()
         src/mc_engine/online/master_server/identity_registry.cpp
         ${LARECOMP_ONLINE_TOOL_SOURCES}
     )
+    larecomp_enable_sqlite_store(larecomp_online_tool_identity_test)
+    target_compile_definitions(larecomp_online_tool_identity_test PRIVATE LARECOMP_SQLITE_TEST=1)
     target_include_directories(larecomp_online_tool_identity_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     if(WIN32)
         target_link_libraries(larecomp_online_tool_identity_test PRIVATE ws2_32 crypt32)
@@ -2805,6 +2814,8 @@ else()
         src/mc_engine/online/master_server/identity_registry.cpp
         thirdparty/monocypher/monocypher.c
     )
+    larecomp_enable_sqlite_store(larecomp_identity_adapter_test)
+    target_compile_definitions(larecomp_identity_adapter_test PRIVATE LARECOMP_SQLITE_TEST=1)
     target_include_directories(larecomp_identity_adapter_test BEFORE PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src/mc_engine/online/identity/test/stubs")
     # the identity sources include settings/immortal.h (no exit-time destructors); the stubs above still win
