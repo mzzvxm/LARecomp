@@ -1513,9 +1513,8 @@ namespace {
 // replaced at Windows' default pointer speed. The values and the stored numbers are the launcher's (SettingsSchema.cs, Cvars.cs), so they stay as they were.
 constexpr double kLookSensVals[] = {0.0015, 0.0025, 0.0035, 0.005, 0.007, 0.01};
 
-// Seconds of a still mouse before the view eases back to centre. 0 means it
-// starts returning the moment the mouse stops, which reads as the view
-// fighting the player, so it renders as OFF rather than as a bare "0".
+// Seconds of a still mouse before the view eases back to centre. 0 starts the
+// swing as soon as the mouse stops and renders as INSTANT.
 constexpr double kLookDelayVals[] = {0.0, 0.15, 0.35, 0.6, 1.0, 1.5, 2.0};
 
 // How fast it eases back once it starts, in units of 1/second.
