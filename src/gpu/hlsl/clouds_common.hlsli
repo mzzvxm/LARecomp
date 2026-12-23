@@ -631,12 +631,12 @@ float4 rfx_rdr1_shade_clouds(float3 ray_rdr, float3 sky_bg, float4 march_res) {
   const float3 sun_col_raw   = max(rfx_sky_g(24u).xyz, 0.0f);
   const float  inscatter     = max(rfx_sky_g(14u).z, 0.0f);
 
-  const float sat_k = saturate(s_cloud_saturation);
+  const float sat_k = clamp(s_cloud_saturation, 0.0f, 3.0f);
   const float cloud_luma = dot(cloud_col_raw, luma_w);
-  const float3 cloud_col = lerp(float3(cloud_luma, cloud_luma, cloud_luma), cloud_col_raw, sat_k);
+  const float3 cloud_col = max(lerp(float3(cloud_luma, cloud_luma, cloud_luma), cloud_col_raw, sat_k), 0.0f);
   const float3 sky_amb_raw = max(sky_bg, 0.0f);
   const float sky_luma = dot(sky_amb_raw, luma_w);
-  const float3 sky_ambient = lerp(float3(sky_luma, sky_luma, sky_luma), sky_amb_raw, sat_k);
+  const float3 sky_ambient = max(lerp(float3(sky_luma, sky_luma, sky_luma), sky_amb_raw, sat_k), 0.0f);
 
   const float3 mp = rfx_sky_g(27u).xyz;
   float moon_amount = 0.0f;
@@ -755,7 +755,7 @@ float4 rfx_rdr1_shade_clouds(float3 ray_rdr, float3 sky_bg, float4 march_res) {
   const float top_vis = lerp(key_sqrt_vis, smoothstep(0.35f, 1.0f, key_vis), look_down);
   const float top_luma = dot(top_col_raw, luma_w);
   const float day_top_lift = lerp(1.0f, 1.15f, smoothstep(0.08f, 0.45f, sun_height));
-  float3 top_col = lerp(float3(top_luma, top_luma, top_luma), top_col_raw, sat_k) * lerp(1.0f, 1.15f, look_down) * day_top_lift;
+  float3 top_col = max(lerp(float3(top_luma, top_luma, top_luma), top_col_raw, sat_k), 0.0f) * lerp(1.0f, 1.15f, look_down) * day_top_lift;
   top_col = lerp(top_col, top_col * sun_key_tint, has_sun_col * grazing * 0.55f);
   const float top_effective_w = lerp(top_w, max(top_w, 0.72f), grazing * sun_vis);
   const float top_blend = top_shape * top_vis * lerp(0.35f, top_effective_w, twilight);
@@ -810,7 +810,7 @@ float4 MarchVolumetricClouds(float3 ray_yup, float2 pixel_pos, uint frame, int m
       out_dist,
       float3(cam_gta.x, cam_gta.z, cam_gta.y),
       float3(ray_gta.x, ray_gta.z, ray_gta.y),
-      s_cloud_aerial_perspective);
+      s_cloud_aerial_perspective * max(CLOUD_AERIAL_PERSPECTIVE, 0.0f));
   const float horizon_w = 1.0f - smoothstep(0.02f, 0.25f, ray_rdr.y);
   const float fog_op = saturate(asfloat(CloudU4(kO_noise_slots1).w));
   const float3 fog_col = max(CloudF4(kO_fog_col).xyz, 0.0f);

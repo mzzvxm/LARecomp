@@ -38,15 +38,16 @@ struct alignas(16) CloudGpuConstants {
   float fog_col[4];          // 288: xyz = SuperFogMaxColor, w = target_exp_bias_factor
   float weather_w0[4];       // 304: weights[0..3] (Clear, Fair, Cloudy, Rainy)
   float weather_w1[4];       // 320: x=weights[4] (Stormy), y=weights[5] (Overcast), z=motion_x, w=motion_y
-  float shape_params[4];     // 336: x=coverage, y=density, z=base_height, w=thickness
+  float shape_params[4];     // 336: x=coverage, y=density, z=unused, w=unused
   float detail_params[4];    // 352: x=detail, y=wind_speed, z=evolution, w=march_steps
   float light_params[4];     // 368: x=sun_intensity, y=ambient_intensity, z=silver_lining, w=fog_blend
   uint32_t noise_slots0[4];  // 384: noise_2d, curl_2d, cloud_types_2d, worley_bubbly (3D)
-  uint32_t noise_slots1[4];  // 400: worley_swirley (3D), worley_noise (3D), flags, reserved
+  uint32_t noise_slots1[4];  // 400: worley_swirley (3D), worley_noise (3D), flags, fog_opacity
   CloudWeatherPresetGpu weather_presets[6];  // 416: 6 x 80 = 480 bytes (Clear..Overcast)
   float pbr_sky0[4];                         // 896: x=enable, y=strength, z=palette, w=turbidity
   float pbr_sky1[4];                         // 912: x=rayleigh, y=ozone, z=multiscatter, w=sun_glow
   float pbr_sky2[4];                         // 928: x=hdr_limit, y=steps, z=debug_view, w=sky_lut_slot (as float bits)
+  float pbr_sky3[4];                         // 944: x=exposure, y=blue_depth, z=unused, w=unused
 };
 
 static_assert(offsetof(CloudGpuConstants, cam_pos) == 0);
@@ -76,6 +77,7 @@ static_assert(offsetof(CloudGpuConstants, weather_presets) == 416);
 static_assert(offsetof(CloudGpuConstants, pbr_sky0) == 896);
 static_assert(offsetof(CloudGpuConstants, pbr_sky1) == 912);
 static_assert(offsetof(CloudGpuConstants, pbr_sky2) == 928);
-static_assert(sizeof(CloudGpuConstants) == 944);
+static_assert(offsetof(CloudGpuConstants, pbr_sky3) == 944);
+static_assert(sizeof(CloudGpuConstants) == 960);
 
 }  // namespace mcla::gpu::clouds
