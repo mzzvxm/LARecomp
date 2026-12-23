@@ -1599,6 +1599,9 @@ else()
     # The launcher's file lists and tools/prebuilt-local must follow the new set (R7 of the plan).
     if(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
         rexglue_setup_target(larecomp)
+        # SIMDe asks for vectorized loops that Clang cannot always do; the warning repeats on every
+        # generated file.
+        target_compile_options(larecomp_recompiled PRIVATE -Wno-pass-failed)
     endif()
     if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
         if(NOT LARECOMP_PUBLIC_ARCHIVE)
