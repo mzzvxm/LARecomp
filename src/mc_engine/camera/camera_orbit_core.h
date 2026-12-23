@@ -102,6 +102,7 @@ struct In {
   V3 look;          // the look-at target
   V3 pivot;         // the game's pivot: the car's position (*(car+368)+32)
   bool mounted_flag = false;  // cs+668: the game's own "this boom is mounted" (its pivot is then the camera itself)
+  int rig = -1;               // the camera view: 0 bumper and 1 cockpit turn in place, 2 to 4 chase and orbit; -1 goes by the distance
 };
 
 enum class Mode : int { Orbit = 0, InPlace = 1, OrbitLookAt = 2, Skipped = 3 };
@@ -116,8 +117,10 @@ struct Out {
 
 inline Mode Classify(const In& in, const Params& p) {
   if (!Finite(in.pos) || !Finite(in.look)) return Mode::Skipped;
-  if (in.mounted_flag) return Mode::InPlace;
+  if (in.mounted_flag || in.rig == 0 || in.rig == 1) return Mode::InPlace;
   if (!Finite(in.pivot) || Len(Sub(in.pos, in.pivot)) > p.max_pivot_dist) return Mode::OrbitLookAt;
+  // A chase view orbits however short its arm is (CHASE CAMERA distance, a motorcycle).
+  if (in.rig >= 2 && in.rig <= 4) return Mode::Orbit;
   if (HorizLen(Sub(in.pos, in.pivot)) < p.inplace_dist) return Mode::InPlace;
   return Mode::Orbit;
 }

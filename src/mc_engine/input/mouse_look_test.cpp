@@ -394,6 +394,45 @@ void TestTakeOverAndDevice() {
     CHECK(z.yaw < 1.0f);
 }
 
+void TestPauseWhileParked() {
+    LookParams p = Chase();
+    p.parked = true;
+    p.keep = true;  // the keyboard and mouse, no cutscene
+    LookState s;
+    Turn(s, p, 3.1f, 0.2f);
+    const float yaw = s.yaw, pitch = s.pitch;
+    Still(s, p, 10.0f, 1.0f / 60.0f, false);  // the pause menu
+    CHECK(s.yaw == yaw && s.pitch == pitch);
+    Still(s, p, 0.15f, 1.0f / 60.0f, false);  // the gate's wait to engage again
+    Still(s, p, 5.0f);
+    CHECK(s.yaw == yaw && s.pitch == pitch);
+    p.keep = false;  // a controller takes over, mouse look off, a cutscene
+    Still(s, p, 3.0f, 1.0f / 60.0f, false);
+    CHECK(s.yaw == 0.0f && s.pitch == 0.0f);
+    // Driving: a menu swings it back, as before.
+    p.keep = true;
+    p.parked = false;
+    Turn(s, p, 2.0f, 0.0f);
+    Still(s, p, 3.0f, 1.0f / 60.0f, false);
+    CHECK(s.yaw == 0.0f);
+    // Put straight from outside during a swing: it stays straight.
+    Turn(s, p, 2.0f, 0.0f);
+    Still(s, p, 2.0f);
+    CHECK(s.swinging);
+    s.yaw = s.pitch = 0.0f;
+    Still(s, p, 0.1f);
+    CHECK(s.yaw == 0.0f && !s.swinging);
+}
+
+void TestCarJump() {
+    CarMotion m;
+    CHECK(!m.Sample(0.0, 0.0f, 0.0f, 0.0f));
+    CHECK(!m.Sample(0.2, 10.0f, 0.0f, 0.0f) && !m.parked);  // 180 km/h is driving
+    CHECK(m.Sample(0.4, 500.0f, 0.0f, 0.0f) && m.parked);
+    CHECK(!m.Sample(5.0, 500.5f, 0.0f, 0.0f));  // a pause
+    CHECK(m.Sample(9.0, 900.0f, 0.0f, 0.0f));   // somewhere else after a load
+}
+
 void TestCarMotion() {
     for (float fps : {30.0f, 60.0f, 144.0f}) {
         CarMotion m;
@@ -877,6 +916,8 @@ int main() {
     TestSwing();
     TestTakeOverAndDevice();
     TestCarMotion();
+    TestPauseWhileParked();
+    TestCarJump();
     TestDecide();
     TestMenuDrag();
     TestGate();
