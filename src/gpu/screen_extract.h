@@ -144,6 +144,7 @@ inline AoPush DepthMipHizPush(const AoPush& level0_push, const Frame& f, uint32_
 // What the normal pass reads besides the depth: the G-buffer's RT1 plane and the camera's rotation (world to view, three rows). The AO decides whether the frame uses the plane (ao_gbuffer.h Decide).
 struct NormalRecipe {
   uint32_t plane_slot = 0;       // RT1's bindless slot
+  uint32_t material_code = 0;    // the material plane's slot + 1 (a character's blend), 0 without one
   uint32_t plane_samples = 1;    // its host sample count (above 1: Texture2DMS: the other pipeline)
   uint32_t plane_sample0 = 0;    // the host sample that is the guest's sample 0
   uint32_t plane_size[2] = {};   // RT1's size
@@ -159,6 +160,7 @@ inline AoPush NormalPush(const AoPush& base, const Frame& f, const NormalRecipe&
   push.slots[0] = n.plane_slot;
   push.slots[1] = n.plane_sample0;
   push.slots[2] = depth_slot;
+  push.slots[3] = n.material_code;
   push.sizes[0] = float(f.traced[0]);
   push.sizes[1] = float(f.traced[1]);
   push.sizes[2] = float(n.plane_size[0]);
