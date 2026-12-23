@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace larecomp::bindings {
@@ -177,6 +178,31 @@ struct Result {
     std::vector<size_t> conflicts;
     bool intercepted = false;
 };
+
+// The radio's keys arrived after players had already rebound others. A radio row nobody has set starts empty when another
+// road action or extra button already holds its default key, and has the default again once that key is free. `never_set`
+// says which rows still carry LARecomp's own value; returns the rows to change and their new text.
+inline std::vector<std::pair<size_t, std::string>> radio_default_changes(const Values& values,
+                                                                        const std::vector<bool>& never_set, Resolver resolve) {
+    std::vector<std::pair<size_t, std::string>> changes;
+    if (values.size() != actions().size() || never_set.size() != actions().size() || !resolve) return changes;
+    const auto is_radio = [](const Action& a) {
+        return a.setting == "kb_drive_music_next" || a.setting == "kb_drive_music_pause";
+    };
+    for (size_t i = 0; i < actions().size(); ++i) {
+        if (!is_radio(actions()[i]) || !never_set[i]) continue;
+        const int id = key_id(actions()[i].defaults, resolve);
+        bool taken = false;
+        for (size_t j = 0; j < actions().size() && !taken; ++j) {
+            if (is_radio(actions()[j]) || !(actions()[j].contexts & Road)) continue;
+            for (const auto& part : split(values[j]))
+                if (id && key_id(part, resolve) == id) taken = true;
+        }
+        std::string want = taken ? std::string{} : std::string(actions()[i].defaults);
+        if (values[i] != want) changes.emplace_back(i, std::move(want));
+    }
+    return changes;
+}
 
 // No changes are committed unless all required actions remain usable. Conflict
 // lists name actions, including extra-button host keys that intercept input.
