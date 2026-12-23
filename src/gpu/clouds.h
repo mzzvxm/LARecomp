@@ -204,7 +204,7 @@ class VolumetricClouds {
   std::unique_ptr<plume::RenderPipeline> env_composite_pipelines_[4];
   std::unique_ptr<plume::RenderShader> pbrsky_ps_shaders_[2];
   std::unique_ptr<plume::RenderPipeline> pbrsky_ps_pipelines_[4];
-  bool env_composited_this_frame_ = false;
+  uint32_t env_copies_this_frame_ = 0;  // of the environment map, one after each hemisphere
   bool pipelines_failed_ = false;
   bool layout_ready_ = false;
   bool listed_ = false;  // handed to the builder

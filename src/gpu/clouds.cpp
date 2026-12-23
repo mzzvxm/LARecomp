@@ -298,7 +298,7 @@ void VolumetricClouds::BeginFrame() {
   draw_camera_bank_ = 0;
   draw_camera_samples_ = 0;
   draw_camera_confirmed_ = false;
-  env_composited_this_frame_ = false;
+  env_copies_this_frame_ = 0;
   sky_ps_id_ = 0;
   sky_vs_id_ = 0;
   // No view took clouds in the frame before (the garage, a menu, a loading screen): the panorama and the sky table are not this
@@ -1502,7 +1502,7 @@ float VolumetricClouds::SunGlareVisibility() const {
 bool VolumetricClouds::BeforeResolve(const ResolveRecord& record, plume::RenderCommandList* list) {
   const bool want_env_clouds = settings_.reflections && pano_ready_;
   const bool want_env_pbr = settings_.pbr_sky_enable && pbrsky_ready_;
-  if (!active_this_frame_ || (!want_env_clouds && !want_env_pbr) || env_composited_this_frame_) {
+  if (!active_this_frame_ || (!want_env_clouds && !want_env_pbr) || env_copies_this_frame_ >= 2) {
     return false;
   }
   if (!list || !edram_ || !passes_ || !pass_timing_) return false;
@@ -1524,6 +1524,7 @@ bool VolumetricClouds::BeforeResolve(const ResolveRecord& record, plume::RenderC
                            : pre.Register(guest::reg::kRbColorInfo);
   const uint16_t base_tiles = uint16_t(color_info.color_base | (color_info.color_base_bit_11 << 11));
   if (base_tiles != 416u) return false;
+  const uint32_t copy = env_copies_this_frame_++;
 
   EdramKey env_colour_key{};
   env_colour_key.base_tiles = 416;
@@ -1588,7 +1589,8 @@ bool VolumetricClouds::BeforeResolve(const ResolveRecord& record, plume::RenderC
   list->setFramebuffer(framebuffer);
   const plume::RenderViewport viewport{0.0f, 0.0f, float(env_w), float(env_h)};
   list->setViewports(&viewport, 1);
-  const plume::RenderRect scissor(0, 0, int32_t(env_w), int32_t(env_h));
+  const clouds::Columns columns = clouds::EnvColumns(copy, env_w);
+  const plume::RenderRect scissor(int32_t(columns.begin), 0, int32_t(columns.end), int32_t(env_h));
   list->setScissors(&scissor, 1);
   passes_->Bind(list, nullptr);
 
@@ -1612,7 +1614,6 @@ bool VolumetricClouds::BeforeResolve(const ResolveRecord& record, plume::RenderC
   list->setFramebuffer(nullptr);
   pass_timing_->Mark(list, "after clouds env");
 
-  env_composited_this_frame_ = true;
   if (!env_first_logged_) {
     env_first_logged_ = true;
     REXLOG_INFO("{} env map active: {}x{} ({}x MSAA), clouds={}, pbr_sky={}, env_bias={} (ratio={:.3f})",
