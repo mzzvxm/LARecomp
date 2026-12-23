@@ -859,7 +859,8 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
                                                                         : 1u;
   const uint32_t march_w = std::max(render_w / div, 64u);
   const uint32_t march_h = std::max(render_h / div, 36u);
-  const bool want_pano = clouds_on && (settings_.reflections || settings_.sun_occlusion > 0.01f);
+  const bool want_pano = clouds::WantPanorama(clouds_on, settings_.reflections, settings_.sun_occlusion, sky_.sun_dir[1],
+                                              settings_.debug_view == clouds::DebugView::kPano);
 
   if (clouds_on && !noise_.EnsureUploaded(*device_, *frames_, *heap_, upload, frame_slot, list)) return false;
   if (!EnsurePipelines(colour_target->host_samples)) return false;

@@ -19,4 +19,10 @@ float NearestCloudDistance(const WeatherPresetSnapshot (&presets)[N], float came
   return std::max(lowest - camera_y, 0.0f);
 }
 
+// The panorama has three readers: the reflections, the sun's glare and shafts (both only with the sun above the horizon,
+// shafts.cpp) and its own debug view. Without one it is not made.
+inline bool WantPanorama(bool clouds_on, bool reflections, float sun_occlusion, float sun_height, bool debug_view) {
+  return clouds_on && (reflections || debug_view || (sun_occlusion > 0.01f && sun_height > -0.05f));
+}
+
 }  // namespace mcla::gpu::clouds
