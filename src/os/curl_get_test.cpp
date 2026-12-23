@@ -1,13 +1,13 @@
 // Unit test of the libcurl GET (os/curl_get.h) against a tiny HTTP server on 127.0.0.1 in this process. No network, no game.
 //   clang++ -std=c++20 -I src src/os/curl_get_test.cpp src/os/curl_get.cpp -ldl -pthread -o curl_get_test && ./curl_get_test
-// Exit code 0 = passed (also when there is no libcurl on this machine: the test says so and skips). Off Linux it only checks the "not here" answer.
+// Exit code 0 = passed (also when there is no libcurl on this machine: the test says so and skips). Elsewhere it only checks the "not here" answer.
 #include "os/curl_get.h"
 
 #include <chrono>
 #include <cstdio>
 #include <string>
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -28,7 +28,7 @@ void Check(bool ok, const std::string& what) {
   }
 }
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 
 // One connection, one canned answer: reads the request up to its blank line, remembers it, answers, closes. `answer` empty: reads the request and
 // then says nothing (a server that never answers); `hold_ms` keeps the connection open that long before closing.
@@ -50,7 +50,14 @@ class OneShotServer {
     thread_ = std::thread([this] { Serve(); });
   }
   ~OneShotServer() {
-    if (listen_ >= 0) shutdown(listen_, SHUT_RDWR);  // wakes an accept that nobody came to
+    // Wakes an accept that nobody came to: by a connection, since macOS does not wake one when the listener is shut.
+    const int wake = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(uint16_t(port_));
+    inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+    connect(wake, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+    close(wake);
     if (thread_.joinable()) thread_.join();
     if (listen_ >= 0) close(listen_);
   }
@@ -99,10 +106,10 @@ int main() {
   using larecomp::os::HttpGetAvailable;
   using std::chrono::milliseconds;
 
-#if !defined(__linux__)
-  Check(!HttpGetAvailable(), "off Linux there is no libcurl client");
+#if !defined(__linux__) && !defined(__APPLE__)
+  Check(!HttpGetAvailable(), "there is no libcurl client here");
   const auto answer = HttpGet("http://127.0.0.1:1/", milliseconds(100));
-  Check(!answer.ok && !answer.why.empty(), "off Linux a GET says why it did not run");
+  Check(!answer.ok && !answer.why.empty(), "a GET says why it did not run");
 #else
   if (!HttpGetAvailable()) {
     std::printf("curl_get_test: skipped: no libcurl.so.4 on this machine (a request answers !ok with a reason)\n");
@@ -137,6 +144,24 @@ int main() {
     const auto got = HttpGet(server.url("/json/"), milliseconds(5000));
     Check(!got.ok && got.status == 429 && got.body.empty(), "a 429 is a failure with its status and no body");
     Check(got.why.find("429") != std::string::npos, "the reason names the status: " + got.why);
+  }
+  // A POST sends the text as text/plain, and an error status is an answer with its body.
+  {
+    OneShotServer server(Http(429, "Too Many Requests", "status=slow_down\n"));
+    const auto got = larecomp::os::HttpPostText(server.url("/code"), "a=1\nb=2\n", milliseconds(5000));
+    Check(got.ok && got.status == 429 && got.body == "status=slow_down\n", "a 429 to a POST is an answer: " + got.why);
+    const std::string request = server.request();
+    Check(request.rfind("POST /code HTTP/1.1", 0) == 0, "the request line is POST /code, got '" + request.substr(0, 40) + "'");
+    Check(request.find("Content-Type: text/plain") != std::string::npos, "the text is sent as text/plain");
+    Check(request.find("Content-Length: 8\r\n") != std::string::npos, "with its length");
+  }
+  // Nor is a redirect of a POST followed, and a server that is not there is no answer.
+  {
+    OneShotServer server("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    const auto got = larecomp::os::HttpPostText(server.url("/code"), "a=1\n", milliseconds(5000));
+    Check(got.status == 302 && got.body.empty(), "a POST's redirect is reported, not followed");
+    const auto none = larecomp::os::HttpPostText("http://127.0.0.1:1/", "a=1\n", milliseconds(3000));
+    Check(!none.ok && none.status == 0 && !none.why.empty(), "a POST nobody answers fails with a reason");
   }
   // A redirect is not followed: the 302 is reported and is not an answer (nothing is fetched from where it points).
   {

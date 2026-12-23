@@ -443,6 +443,8 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/xbox_live.cpp
     src/mc_engine/online/friends/friends.cpp
     src/mc_engine/online/friends/friends_ui.cpp
+    # Names behind the numbers Rate My Ride and the leaderboards give their players.
+    src/mc_engine/online/known_players.cpp
     src/mc_engine/online/privileges.cpp
     src/mc_engine/online/ranked_arbitration.cpp
     src/mc_engine/online/race_props.cpp
@@ -451,6 +453,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/max_players.cpp
     src/mc_engine/online/net_sweep.cpp
     src/mc_engine/online/net_pool.cpp
+    src/mc_engine/online/opponent_audio.cpp
     src/mc_engine/online/net_peer_list.cpp
     src/mc_engine/online/net_race.cpp
     src/mc_engine/online/net_sync_rate.cpp
@@ -472,6 +475,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/identity/identity_store.cpp
     src/mc_engine/online/identity/identity_client.cpp
     src/mc_engine/online/identity/identity_ui.cpp
+    src/mc_engine/online/identity/site_link.cpp
     thirdparty/monocypher/monocypher.c
     # Mod browser and the mod check/download the server browser uses too.
     src/mc_engine/modloader/modsbrowser/mod_download.cpp
@@ -653,6 +657,10 @@ target_include_directories(larecomp_hud_track_test PRIVATE src src/mc_engine/cin
 add_executable(larecomp_friends_test EXCLUDE_FROM_ALL
     src/mc_engine/online/friends/friends_test.cpp thirdparty/monocypher/monocypher.c)
 target_compile_features(larecomp_friends_test PRIVATE cxx_std_20)
+# Whose card a number from the game opens, and the warning under a name nobody checked (friends/card_choice.h).
+add_executable(larecomp_card_choice_test EXCLUDE_FROM_ALL src/mc_engine/online/friends/card_choice_test.cpp
+    thirdparty/monocypher/monocypher.c)
+target_compile_features(larecomp_card_choice_test PRIVATE cxx_std_20)
 # The online window's key closing it (ui/close_key_latch.h).
 add_executable(larecomp_close_key_latch_test EXCLUDE_FROM_ALL src/mc_engine/ui/close_key_latch_test.cpp)
 target_compile_features(larecomp_close_key_latch_test PRIVATE cxx_std_20)
@@ -2866,6 +2874,23 @@ else()
     endif()
     if(Threads_FOUND)
         target_link_libraries(larecomp_identity_adapter_test PRIVATE Threads::Threads)
+    endif()
+    # The request for a website code (identity/site_link.cpp) with a made-up player and master: no game, no SDK.
+    #   cmake --build <dir> --target larecomp_site_link_test, then run it (exit 0 = passed).
+    add_executable(larecomp_site_link_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/identity/test/site_link_test.cpp
+        src/mc_engine/online/identity/site_link.cpp
+        src/os/curl_get.cpp
+        thirdparty/monocypher/monocypher.c
+    )
+    target_include_directories(larecomp_site_link_test BEFORE PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/mc_engine/online/identity/test/stubs")
+    target_include_directories(larecomp_site_link_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_features(larecomp_site_link_test PRIVATE cxx_std_23)
+    target_link_libraries(larecomp_site_link_test PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+    if(WIN32)
+        target_link_libraries(larecomp_site_link_test PRIVATE winhttp ws2_32)
+        target_compile_definitions(larecomp_site_link_test PRIVATE _CRT_SECURE_NO_WARNINGS)
     endif()
     # The check of the rmr, lb and tournament commands: answers recorded from the real stores, hostile answers, and a
     # loopback server made of the real larecomp_rmr_server's own store code (rmr_store, lb_store, tournament_awards;

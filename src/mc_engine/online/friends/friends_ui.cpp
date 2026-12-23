@@ -26,8 +26,12 @@
 #endif
 
 #include "../../modloader/modsbrowser/mod_browser_ui.h"
+#include "card_choice.h"
 #include "friends.h"
+#include "../known_players.h"
+#include "../identity/identity_store.h"
 #include "../local_date.h"
+#include "../rate_my_ride/rmr_protocol.h"
 #include "picture_cache.h"
 #include "picture.h"
 #include "mc_engine/ui/hub.h"
@@ -198,7 +202,7 @@ private:
     enum class Tab { kFriends, kRequests, kRecent, kAdd, kPrivacy };
     enum class Page { kTabs, kPlayer, kBlocked, kCard };
 
-    enum class Who { kSelf, kFriend, kIncoming, kSent, kRecent, kBlocked, kUnknown };
+    using Who = fr::Who;
 
     void OpenCard(uint64_t xuid) {
         card_xuid_ = xuid;
@@ -212,22 +216,9 @@ private:
     }
 
     Who Find(uint64_t xuid, const fr::Person*& out) const {
-        if (xuid == view_.self.xuid) {
-            out = &view_.self;
-            return Who::kSelf;
-        }
-        const std::pair<const std::vector<fr::Person>*, Who> lists[] = {{&view_.friends, Who::kFriend},
-                                                                       {&view_.incoming, Who::kIncoming},
-                                                                       {&view_.sent, Who::kSent},
-                                                                       {&view_.blocked, Who::kBlocked},
-                                                                       {&view_.recent, Who::kRecent}};
-        for (const auto& [people, who] : lists)
-            for (const fr::Person& p : *people)
-                if (p.xuid == xuid) {
-                    out = &p;
-                    return who;
-                }
-        return Who::kUnknown;
+        // The stored token only: rmr::client::PlayerOwnerKey() would make one where there is none.
+        const auto token = identity::RmrToken();
+        return fr::FindByNumber(view_, xuid, token ? rmr::OwnerKeyFromToken(*token) : 0, out);
     }
 
     // The picture, or the name's first letter where it would be.
@@ -379,6 +370,20 @@ private:
         const Who who = Find(card_xuid_, found);
         if (who == Who::kSelf) {
             DrawOwnCard();
+            return;
+        }
+        larecomp::online::KnownPlayer known;
+        if (who == Who::kUnknown && larecomp::online::FindKnownPlayer(card_xuid_, known)) {
+            CardHead(known.name, "Not in your lists");
+            if (known.ratings) {
+                char rating[48];
+                std::snprintf(rating, sizeof(rating), "%.1f from %u rating%s", known.average, known.ratings,
+                              known.ratings == 1 ? "" : "s");
+                Field("Rate My Ride", rating);
+            }
+            if (fr::NameLooksKnown(view_, known.name))
+                Dim("This name is not checked. It may not be the player you know.");
+            Dim("To add this player, ask for their friend code.");
             return;
         }
         if (who == Who::kUnknown) {
