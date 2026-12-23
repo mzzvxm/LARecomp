@@ -90,6 +90,26 @@ void Floor() {
 }
 
 // The renderer's ordered shutdown closes the clouds while the device, the heap and the frame ring are still there.
+// The game's order for the environment map: the left hemisphere's draws, a copy of the whole surface, the right
+// hemisphere's draws, a second copy. A draw replaces what was in its columns; the sky laid over a copy's columns adds one
+// to them. Every column of both hemispheres ends with the sky over it exactly once.
+void Environment(const std::string& s) {
+  using mcla::gpu::clouds::Columns;
+  using mcla::gpu::clouds::EnvColumns;
+  int sky[8];
+  for (int& c : sky) c = -1;  // not drawn
+  for (uint32_t copy = 0; copy < 2; ++copy) {
+    for (uint32_t x = copy * 4; x < copy * 4 + 4; ++x) sky[x] = 0;
+    const Columns columns = EnvColumns(copy, 8);
+    for (uint32_t x = columns.begin; x < columns.end; ++x) ++sky[x];
+  }
+  for (int c : sky) Check(c == 1, "both hemispheres of the environment map have the sky over them once");
+  const Columns third = EnvColumns(2, 8);
+  Check(third.begin == third.end, "a further copy adds nothing");
+  Check(Body(s, "bool VolumetricClouds::BeforeResolve(").find("EnvColumns(copy, env_w)") != std::string::npos,
+        "the environment map's composite takes its columns from the copy");
+}
+
 void Teardown(const std::string& renderer) {
   const std::string body = Body(renderer, "bool Renderer::Shutdown(");
   const size_t builders = body.find("precache().Stop()");
@@ -113,6 +133,7 @@ int main(int argc, char** argv) {
   Floor();
   Panorama();
   Views();
+  Environment(clouds);
   Teardown(Read(dir + "/renderer.cpp"));
   std::printf("clouds rules: %d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;

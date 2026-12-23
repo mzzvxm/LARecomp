@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 
 #include "clouds_settings.h"
 #include "menu_world.h"
@@ -24,6 +25,20 @@ float NearestCloudDistance(const WeatherPresetSnapshot (&presets)[N], float came
 // shafts.cpp) and its own debug view. Without one it is not made.
 inline bool WantPanorama(bool clouds_on, bool reflections, float sun_occlusion, float sun_height, bool debug_view) {
   return clouds_on && (reflections || debug_view || (sun_occlusion > 0.01f && sun_height > -0.05f));
+}
+
+// The game draws the environment map as two hemispheres into one surface, the left one and then the right one, and
+// copies the whole surface after each (side_view_env.cpp). The sky goes over one half at each copy, the one just drawn:
+// over the whole surface at the first copy, the right hemisphere's own draws cover it again, and the two halves of
+// every reflection show different skies.
+struct Columns {
+  uint32_t begin = 0;
+  uint32_t end = 0;
+};
+inline Columns EnvColumns(uint32_t copy, uint32_t width) {
+  if (copy == 0) return {0, width / 2};
+  if (copy == 1) return {width / 2, width};
+  return {};
 }
 
 // The views that get volumetric clouds and the physically based sky: the city, in play and behind the pause menu. The
