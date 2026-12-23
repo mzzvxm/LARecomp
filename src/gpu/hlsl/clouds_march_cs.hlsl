@@ -16,7 +16,8 @@ void main(uint3 tid : SV_DispatchThreadID) {
   const int steps = int(CloudF4(kO_detail_params).w + 0.5f);
 
   float cloud_dist = kCloudFar;
-  const float4 res = MarchVolumetricClouds(ray_yup, float2(tid.xy), g_push.extra.w, steps, true, cloud_dist);
+  // Store pre-exposure radiance in CloudCur/CloudHist so temporal history stays invariant to eye adaptation.
+  const float4 res = MarchVolumetricClouds(ray_yup, float2(tid.xy), g_push.extra.w, steps, true, false, cloud_dist);
 
   g_out0[tid.xy] = res;
   g_out1[tid.xy] = float2(cloud_dist, 1.0f - res.a);
