@@ -138,12 +138,12 @@ inline bool Send(Socket s, const char* data, size_t size, Deadline deadline) {
   return true;
 }
 
-// A transfer may run for a long time as long as it continues making progress.
 // The most offered to one send. The rate floor counts what send() takes, and Windows takes a whole offer at
 // once however small its send buffer is: with large offers a reader above the floor went a whole window without
 // any being taken, and was cut off.
 inline constexpr size_t kSendChunkBytes = 4096;
 
+// A transfer may run for a long time as long as it continues making progress.
 template <typename Wait = decltype(&WaitReady), typename Write = decltype(&::send)>
 inline bool SendProgress(Socket s, const char* data, size_t size, Deadline absolute,
                          std::chrono::milliseconds idle,
