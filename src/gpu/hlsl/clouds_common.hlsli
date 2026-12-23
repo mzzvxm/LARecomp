@@ -742,7 +742,20 @@ float4 rfx_rdr1_shade_clouds(float3 ray_rdr, float3 sky_bg, float4 march_res) {
   const float sunset_glow = (max(sunset_direct, 0.10f) + sunset_scatter) * (1.0f + 0.55f * grazing) * 0.75f * max(CLOUD_TWILIGHT_GLOW, 0.0f);
   body += sunset_col * (sunset_glow + 0.45f * under_mask * (0.4f + 0.6f * sun_vis)) * density_w * (1.0f - 0.50f * shadow) * sun_up;
 
-  const float game_cloud = max(max(dot(top_col_raw, luma_w), max(cloud_luma, sun_col_luma * 0.65f)), 1e-3f);
+  // MCLA's TopCloudColor register can spike 5x (e.g. 0.25 -> 1.20+) during bright day/afternoon
+  // hours, blowing sunlit cloud tops out to flat white. Soft-compress its luminance (hue-preserving,
+  // knee 0.35 -> ceiling 0.75) only when the sun is up (sun_height 0.10..0.35) so dawn/dusk stays
+  // completely untouched.
+  const float raw_top_luma = dot(top_col_raw, luma_w);
+  float3 top_col_comp = top_col_raw;
+  if (raw_top_luma > 0.35f) {
+    const float over = raw_top_luma - 0.35f;
+    const float knee = 0.35f + (over * 0.40f) / (over + 0.40f);
+    top_col_comp = top_col_raw * (knee / raw_top_luma);
+  }
+  const float3 top_col_eff = lerp(top_col_raw, top_col_comp, smoothstep(0.10f, 0.35f, sun_height));
+
+  const float game_cloud = max(max(dot(top_col_eff, luma_w), max(cloud_luma, sun_col_luma * 0.65f)), 1e-3f);
   const float midday_scatter = lerp(0.55f, 1.15f, grazing);
   const float sun_scatter = (exp(-(1.0f - sun_cos) * 7.0f) * 0.55f + exp(-(1.0f - sun_cos) * 1.8f) * 0.25f) * midday_scatter;
   const float sun_diffuse = sun_vis * (1.0f - 0.40f * shadow);
@@ -773,9 +786,9 @@ float4 rfx_rdr1_shade_clouds(float3 ray_rdr, float3 sky_bg, float4 march_res) {
   const float top_w = lerp(0.45f, 0.65f, look_down);
   const float top_shape = lerp(smoothstep(0.10f, 1.0f, top), 1.0f, look_down);
   const float top_vis = lerp(key_sqrt_vis, smoothstep(0.35f, 1.0f, key_vis), look_down);
-  const float top_luma = dot(top_col_raw, luma_w);
+  const float top_luma = dot(top_col_eff, luma_w);
   const float day_top_lift = lerp(1.0f, 1.15f, smoothstep(0.08f, 0.45f, sun_height));
-  float3 top_col = max(lerp(float3(top_luma, top_luma, top_luma), top_col_raw, sat_k), 0.0f) * lerp(1.0f, 1.15f, look_down) * day_top_lift;
+  float3 top_col = max(lerp(float3(top_luma, top_luma, top_luma), top_col_eff, sat_k), 0.0f) * lerp(1.0f, 1.15f, look_down) * day_top_lift;
   top_col = lerp(top_col, top_col * sun_key_tint, has_sun_col * grazing * 0.55f);
   const float top_effective_w = lerp(top_w, max(top_w, 0.72f), grazing * sun_vis);
   const float top_blend = top_shape * top_vis * lerp(0.35f, top_effective_w, twilight);
