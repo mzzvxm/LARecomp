@@ -1,6 +1,7 @@
 // MCLA GPU renderer -- the groundwork of the temporal upscalers. See temporal.h.
 
 #include "temporal.h"
+#include "mirror_view.h"
 
 #include "cpu_timing.h"
 
@@ -1606,6 +1607,10 @@ bool TemporalSystem::RecordUpscale(plume::RenderCommandList* list) {
   // The debug view of a guide (mcla_gpu_dlss_rr_view) replaces what the upscaler made, before anything reads it.
   if (rr_pass_ && rr_pass_->viewing()) {
     rr_pass_->RecordView(list, output_);
+  }
+  // The HUD mirror's stamp went through the upscaler with the road's motion vectors: drawn again, sharp, before anything reads the output.
+  if (mirror_view_) {
+    mirror_view_->RecordUpscaledStamp(list, product, output_, fr.output_scale.n);
   }
   if (fr.anchor_half_scene) {
     fr.anchor_half_scene_made = resolve_->DownsampleColorByTwo(list, output_, half_scene_);

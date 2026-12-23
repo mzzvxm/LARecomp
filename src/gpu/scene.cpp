@@ -1779,6 +1779,9 @@ void Scene::OnDraw(const uint8_t* payload, plume::RenderCommandList* list, bool 
         if (d.mask_pipeline) {
           RecordUpscalerMask(d, list, r.ps_identity);
         }
+        if (mirror_view_ && mirror_view_->Stamped() && r.ps_identity == temporal::kAnchorPs && r.vs_identity == temporal::kAnchorVs) {
+          KeepMirrorSharp(d, list);
+        }
       }
     }
   }
@@ -4602,6 +4605,24 @@ bool Scene::RecordMirrorStamp(const ResolveRecord& record, plume::RenderCommandL
   return mirror_view_->RecordStamp(list, *colour, host);
 }
 
+// The game's motion blur draws a half size layer that the tone map lays over the sharp scene by its alpha: none of it under the HUD mirror's stamp (mirror_view.h).
+void Scene::KeepMirrorSharp(const PreparedDraw& d, plume::RenderCommandList* list) {
+  if (!list || d.key.color_count == 0) {
+    return;
+  }
+  const EdramKey key = ColorEdramKey(d.state, 0);
+  const EdramTargets::Target* found = edram_->Find(key);
+  if (!found || !found->texture) {
+    return;
+  }
+  bool unset = false;
+  EdramTargets::Target* layer = edram_->Get(key, found->height, found->scale, 0, list, &unset);
+  if (layer && mirror_view_->RecordBlurCut(list, *layer, d.viewport.viewport)) {
+    ResetListState();
+    marked_framebuffer_ = nullptr;
+  }
+}
+
 bool Scene::RecordMirrorGlass(const ResolveRecord& record, plume::RenderCommandList* list) {
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kMirrorOverlay);
   bool other_copy = false;
@@ -5006,9 +5027,11 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
   const bool shafts_at_copy = shafts_ && shafts_->wants_draws() && shafts_->BeforeResolve(record, list);
   const bool atmosphere_at_copy = CompositeAtmosphere(list, vol_at_copy, shafts_at_copy);
   order_.Note(frame_order::Step::kAtmosphereComposite, atmosphere_at_copy);
+  bool mirror_copy = false;
   if (mirror_view_ && mirror_view_->StampArmed() && list && RecordMirrorStamp(record, list)) {
     // The rear view mirror's picture (mirror_view.h) is stamped into the HUD's rectangle of the main colour at the first copy of it after the phase's end: after the volumetric light and the sun shafts
     // have composited (the haze does not lie over the stamp) and before the copy reads the colour. Its own layout, pipeline, viewport and framebuffer: the list state is gone.
+    mirror_copy = mirror_view_->Stamped();
     ResetListState();
     marked_framebuffer_ = nullptr;
   }
@@ -5029,7 +5052,10 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
   const bool sample = list && title_puddle_capture_ && title_puddle_capture_->sampling();
   const ResolveCache::Summary summary = resolve_->Execute(record, list, float_scene,
                                                           visual_mask_ & vis::Bit(vis::kHdr),
-                                                          sample || picture_copy_target_ ? &capture : nullptr);
+                                                          sample || picture_copy_target_ || mirror_copy ? &capture : nullptr);
+  if (mirror_copy && capture.product) {
+    mirror_view_->NoteSceneCopy(capture.product, {capture.gain, capture.swap_rb, capture.ceiling_7e3 ? 31.875f : 65504.0f});
+  }
   if (picture_copy_target_ && capture.product && capture.source == *picture_copy_target_ &&
       capture.level == 0 && capture.x0 == 0 && capture.y0 == 0 &&
       capture.product->key.width == 1280 && capture.product->key.height == 720 &&

@@ -446,6 +446,7 @@ class Scene {
                        int32_t color_exp_bias, const EdramKey& depth_key);
   // The first copy of the main colour after the end marker: the stamp of the view's picture into the HUD's rectangle, before the copy reads the colour. True when it recorded.
   bool RecordMirrorStamp(const ResolveRecord& record, plume::RenderCommandList* list);
+  void KeepMirrorSharp(const PreparedDraw& d, plume::RenderCommandList* list);
   // The main colour target a copy of the game view's colour reads (the stamp's and the glass overlay's target): null with *other_copy true when the copy is not the game view's (the reader waits for the one that
   // is), null with it false when the target is not there; `key` is the colour's identity (the depth's samples). Creates nothing but a grown copy of the target (EdramTargets::Get).
   EdramTargets::Target* MirrorCopyColour(const ResolveRecord& record, plume::RenderCommandList* list, bool* other_copy, EdramKey* key, bool allow_pause_view = false);

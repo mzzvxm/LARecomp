@@ -1721,7 +1721,7 @@ set(LARECOMP_GPU_LOCAL_HOST_SHADERS
     cabin_mask_ps car_shadow_map_damage_vs car_shadow_map_vs car_shadow_matrix_ps car_shadow_view_ps
     denoiser_bounce_guides_cs denoiser_bounce_live_guides_cs denoiser_city_sun_guides_cs denoiser_world_ao_guides_cs local_shadow_view_ps mirror_overlay_vs
     mirror_overlay_ps mirror_overlay_coverage_ps mirror_view_resolve_ps
-    mirror_view_stamp_ps vehicle_fx_vs vehicle_fx_ps)
+    mirror_view_stamp_ps mirror_view_sharp_ps vehicle_fx_vs vehicle_fx_ps)
 file(GENERATE OUTPUT "${LARECOMP_GPU_SHADER_DIR}/host_shader_stems.inc"
     CONTENT "$<TARGET_PROPERTY:larecomp_gpu,HOST_SHADER_STEMS>")
 target_include_directories(larecomp_host_output_image_failure_test PRIVATE "${LARECOMP_GPU_SHADER_DIR}")
@@ -2188,6 +2188,7 @@ larecomp_gpu_host_shader(car_shadow_view_ps ps_6_0)
 # The shared rear view (mirror_view.h): the average of the multisampled view's samples into the picture the readers sample, and the HUD stamp's quad into the main colour.
 larecomp_gpu_host_shader(mirror_view_resolve_ps ps_6_0 SOURCE mirror_view_ps DEFINES MIRROR_RESOLVE=1)
 larecomp_gpu_host_shader(mirror_view_stamp_ps ps_6_0 SOURCE mirror_view_ps DEFINES MIRROR_RESOLVE=0)
+larecomp_gpu_host_shader(mirror_view_sharp_ps ps_6_0 SOURCE mirror_view_ps DEFINES MIRROR_SHARP=1)
 # The side mirrors' glass overlay (mirror_overlay.h): the glass patch's triangles drawn again with a lookup into that picture; one vertex stage, one pixel stage, the arithmetic in hlsl/mirror_overlay.hlsli.
 larecomp_gpu_host_shader(mirror_overlay_vs vs_6_0)
 larecomp_gpu_host_shader(mirror_overlay_ps ps_6_0)
