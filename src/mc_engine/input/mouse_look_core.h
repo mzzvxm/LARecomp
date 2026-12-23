@@ -121,6 +121,15 @@ inline const char* WhyText(Why w) {
   return "?";
 }
 
+// The controller being the device in use is the one reason the mouse's look is off: with the keyboard and mouse it would be on.
+inline bool OnlyTheDeviceIsAway(Facts f) {
+  if (f.keyboard_mouse) return false;
+  f.keyboard_mouse = true;
+  f.drag = false;
+  const Why why = Decide(f);
+  return why == Why::On || why == Why::NotDriving;  // NotDriving is the soft reason, ridden out by the caller as the gate does
+}
+
 class Gate {
  public:
   // How long everything must say yes before relative mode is taken, and how long a soft "no" (NotDriving) is ridden out.
@@ -400,25 +409,43 @@ inline void StepLook(LookState& s, bool engaged, float dx, float dy, float dt, c
   s.pitch = std::clamp(s.pitch, -p.pitch_limit_up, p.pitch_limit_down);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------------------------
-// The mouse as the right stick, off the road
 // Look Back after the mouse turned the view. A controller's Look Back makes the controller the device in use, which by itself would swing
-// the mouse's angle away behind the game's look back. So a press with an angle set keeps the view: it does not move while the button is
-// held, and afterwards it is treated as the mouse left it (it stays while parked, and comes back behind a moving car after the delay) until
-// the mouse is used again, the pad's right stick moves (the stick takes the view) or the angle is back to zero.
+// the mouse's angle away behind the game's look back. So a press right after the mouse had the view keeps it: it does not move while the
+// button is held, and afterwards it is treated as the mouse left it (it stays while parked, and comes back behind a moving car after the
+// delay). It ends when the mouse is used again, the pad's right stick moves (the stick takes the view), the angle is back to zero, or
+// anything besides the device takes the view (mouse look off, a cutscene, a menu, the map, the phone, an overlay, the focus).
 struct LookBackKeep {
+  int away = 1000;  // ticks since the mouse's look was on
   bool kept = false;
 };
+constexpr int kLookBackJustUsedTicks = 6;  // the device can change a tick or two before the button is read
 enum class LookBackStep { kNormal, kFrozen, kAsMouse };
-inline LookBackStep StepLookBackKeep(LookBackKeep& s, bool held, bool engaged, bool has_angle, bool pad_stick) {
+inline LookBackStep StepLookBackKeep(LookBackKeep& s, bool held, bool engaged, bool device_alone, bool has_angle, bool pad_stick) {
+  s.away = engaged ? 0 : std::min(s.away + 1, 1000);
+  if (!engaged && !device_alone) s.kept = false;
   if (held) {
-    if (has_angle) s.kept = true;
+    if (has_angle && s.away <= kLookBackJustUsedTicks && (engaged || device_alone)) s.kept = true;
     return s.kept && !engaged ? LookBackStep::kFrozen : LookBackStep::kNormal;
   }
   if (engaged || pad_stick || !has_angle) s.kept = false;
   return s.kept ? LookBackStep::kAsMouse : LookBackStep::kNormal;
 }
 
+// The camera tick's step of the look angles, with Look Back.
+inline void StepLookWithLookBack(LookState& s, LookBackKeep& keep, bool look_back_held, bool engaged, bool device_alone, bool pad_stick,
+                                 float dx, float dy, float dt, const LookParams& p) {
+  const LookBackStep step =
+      StepLookBackKeep(keep, look_back_held, engaged, device_alone, s.yaw != 0.0f || s.pitch != 0.0f, pad_stick);
+  if (step == LookBackStep::kFrozen) {
+    s.swinging = false;
+    s.idle = 0.0f;  // the delay is counted from the release
+    return;
+  }
+  StepLook(s, engaged || step == LookBackStep::kAsMouse, dx, dy, dt, p);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// The mouse as the right stick, off the road
 // ---------------------------------------------------------------------------------------------------------------------------------------
 // The garage's turntable camera, the pause menu's way into the photo mode (the right stick pushed sideways: PHOTO_CAM_MOVE_LT / _RT) and the
 // photo mode's own camera all read the RIGHT STICK, which a keyboard player does not have. While a mouse button is held there, the mouse's

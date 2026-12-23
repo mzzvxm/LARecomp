@@ -636,17 +636,11 @@ void UpdateLookAngles() {
     state.yaw = g_yaw;
     state.pitch = g_pitch;
     static larecomp::mouselook::LookBackKeep look_back_keep;
-    bool pad_stick = false;
-    if (const uint8_t* base = larecomp::guest::Membase()) {
-        constexpr uint32_t kPad0RightX = 0x82905388u + 18, kPad0RightY = 0x82905388u + 19;
-        pad_stick = larecomp::camorbit::GarageAxis(base[kPad0RightX]) != 0.0f || larecomp::camorbit::GarageAxis(base[kPad0RightY]) != 0.0f;
-    }
-    const auto step = larecomp::mouselook::StepLookBackKeep(look_back_keep, larecomp::keyboard::LookBackHeld(), active,
-                                                            state.yaw != 0.0f || state.pitch != 0.0f, pad_stick);
-    if (step == larecomp::mouselook::LookBackStep::kFrozen) state.swinging = false;
-    if (step != larecomp::mouselook::LookBackStep::kFrozen)
-        larecomp::mouselook::StepLook(state, active || step == larecomp::mouselook::LookBackStep::kAsMouse, larecomp::mouselook::LookCountsX(dx),
-                                      larecomp::mouselook::LookCountsY(dy), dt, params);
+    const uint8_t* guest = larecomp::guest::Membase();
+    const bool pad_stick = guest && larecomp::camorbit::AnyPadRightStick(guest + 0x82905388u);  // the pad records
+    larecomp::mouselook::StepLookWithLookBack(state, look_back_keep, larecomp::keyboard::LookBackHeld(), active,
+                                              larecomp::mouselook::DeviceAloneIsAway(), pad_stick, larecomp::mouselook::LookCountsX(dx),
+                                              larecomp::mouselook::LookCountsY(dy), dt, params);
     g_yaw = state.yaw;
     g_pitch = state.pitch;
 

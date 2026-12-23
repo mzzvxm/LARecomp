@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
@@ -15,6 +16,7 @@
 #include <vector>
 
 #include "mouse_look_core.h"
+#include "mc_engine/camera/camera_orbit_core.h"
 
 namespace {
 
@@ -378,56 +380,115 @@ void TestSwing() {
 }
 
 // A controller's Look Back after the mouse turned the view: the controller becomes the device in use, and the release must still show the
-// view where the mouse left it.
+// view where the mouse left it. Each tick is the camera's own call, StepLookWithLookBack.
 void TestLookBackKeep() {
     const float dt = 1.0f / 60.0f;
     LookParams p;
     p.sens = 0.0034f;
     p.yaw_limit_left = p.yaw_limit_right = 3.14f;
     p.pitch_limit_up = p.pitch_limit_down = 1.0f;
+    p.return_delay = 2.0f;
     p.parked = true;
     LookState s;
     LookBackKeep k;
-    // One camera tick as camera_look.cpp runs it.
-    auto tick = [&](bool held, bool engaged, bool stick, float dx) {
-        const LookBackStep step = StepLookBackKeep(k, held, engaged, s.yaw != 0.0f || s.pitch != 0.0f, stick);
-        if (step == LookBackStep::kFrozen) s.swinging = false;
-        if (step != LookBackStep::kFrozen) StepLook(s, engaged || step == LookBackStep::kAsMouse, dx, 0.0f, dt, p);
+    // `alone`: with the mouse off, the controller is the only reason.
+    auto tick = [&](bool held, bool engaged, bool stick, float dx, bool alone = true) {
+        StepLookWithLookBack(s, k, held, engaged, !engaged && alone, stick, dx, 0.0f, dt, p);
     };
-    tick(false, true, false, 400.0f);
+    auto run = [&](int ticks, bool held = false, bool alone = true) {
+        for (int i = 0; i < ticks; ++i) tick(held, false, false, 0.0f, alone);
+    };
+    auto turn = [&] {
+        s = {};
+        k = {};
+        p.parked = true;
+        tick(false, true, false, 400.0f);
+    };
+    turn();
     const float left = s.yaw;
     CHECK(left > 1.0f);
-    // The press switches the device: not engaged, nothing keeps the view.
-    for (int i = 0; i < 120; ++i) tick(true, false, false, 0.0f);
-    CHECK(s.yaw == left);
-    for (int i = 0; i < 600; ++i) tick(false, false, false, 0.0f);
-    CHECK(s.yaw == left);
+    run(3);  // the device changes before the button is read
+    CHECK(std::fabs(s.yaw - left) < 0.01f);  // the swing has only just started
+    const float kept = s.yaw;
+    run(120, true);
+    CHECK(s.yaw == kept);
+    run(600);
+    CHECK(s.yaw == kept);
     // The car drives off: the view waits the delay, as after the mouse, then comes back behind.
     p.parked = false;
-    for (int i = 0; i < 60; ++i) tick(false, false, false, 0.0f);
+    run(60);
+    CHECK(s.yaw == kept);
+    run(600);
+    CHECK(s.yaw == 0.0f);
+    // Delay that ran before the press does not count after it.
+    turn();
+    p.parked = false;
+    for (int i = 0; i < 108; ++i) tick(false, true, false, 0.0f);
+    run(300, true);
+    run(60);
     CHECK(s.yaw == left);
-    for (int i = 0; i < 600; ++i) tick(false, false, false, 0.0f);
+    // A tap while the view already swings back, the controller long in use: nothing is kept, and it reaches the back.
+    turn();
+    p.parked = false;
+    run(30);
+    CHECK(s.yaw != 0.0f && s.yaw < left);
+    run(5, true);
+    p.parked = true;
+    run(600);
+    CHECK(!k.kept);
     CHECK(s.yaw == 0.0f);
     // The pad's right stick takes the view: the mouse's angle swings away at once, parked or not.
-    p.parked = true;
-    tick(false, true, false, 400.0f);
-    tick(true, false, false, 0.0f);
-    tick(false, false, false, 0.0f);
+    turn();
+    run(1, true);
+    run(1);
     CHECK(s.yaw == left);
     tick(false, false, true, 0.0f);
-    for (int i = 0; i < 600; ++i) tick(false, false, false, 0.0f);
+    run(600);
     CHECK(s.yaw == 0.0f);
-    // Without a Look Back a controller taking over is as before, and a press with the view behind the car keeps nothing.
-    tick(true, false, false, 0.0f);
-    CHECK(!k.kept);
-    tick(false, true, false, 400.0f);
-    for (int i = 0; i < 600; ++i) tick(false, false, false, 0.0f);
-    CHECK(s.yaw == 0.0f);
+    // Anything besides the device takes the view, during the hold or after it: mouse look off, a cutscene, a menu.
+    for (const bool during : {true, false}) {
+        turn();
+        run(30, true);
+        run(1, during, false);
+        CHECK(!k.kept);
+        run(600);
+        CHECK(s.yaw == 0.0f);
+    }
     // The key, with the mouse in use: the step is the usual one, and nothing is left over.
-    tick(false, true, false, 400.0f);
-    CHECK(StepLookBackKeep(k, true, true, true, false) == LookBackStep::kNormal);
-    CHECK(StepLookBackKeep(k, false, true, true, false) == LookBackStep::kNormal);
+    turn();
+    tick(true, true, false, 0.0f);
+    tick(false, true, false, 0.0f);
+    CHECK(s.yaw == left);
     CHECK(!k.kept);
+}
+
+// Which of the gate's reasons is the device alone, and the right stick of every pad record.
+void TestDeviceAloneAndSticks() {
+    Facts f;
+    f.wanted = f.focused = f.driving = true;
+    CHECK(OnlyTheDeviceIsAway(f));
+    for (bool Facts::* gate : {&Facts::wanted, &Facts::focused}) {
+        Facts g = f;
+        g.*gate = false;
+        CHECK(!OnlyTheDeviceIsAway(g));
+    }
+    for (bool Facts::* gate : {&Facts::menu, &Facts::phone, &Facts::map, &Facts::overlay, &Facts::cutscene}) {
+        Facts g = f;
+        g.*gate = true;
+        CHECK(!OnlyTheDeviceIsAway(g));
+    }
+    f.keyboard_mouse = true;
+    CHECK(!OnlyTheDeviceIsAway(f));
+    uint8_t records[256];
+    std::memset(records, 128, sizeof(records));
+    CHECK(!larecomp::camorbit::AnyPadRightStick(records));
+    for (int byte : {18, 19, 64 + 18, 128 + 19, 192 + 18}) {
+        records[byte] = 255;
+        CHECK(larecomp::camorbit::AnyPadRightStick(records));
+        records[byte] = 128;
+    }
+    records[16] = records[17] = 255;  // the left stick
+    CHECK(!larecomp::camorbit::AnyPadRightStick(records));
 }
 
 void TestOrbitTurnUnits() {
@@ -1127,6 +1188,7 @@ int main() {
     TestDragTurn();
     TestOrbitTurnUnits();
     TestLookBackKeep();
+    TestDeviceAloneAndSticks();
     TestGate();
     TestSteerRamp();
     TestSteerAxis();
