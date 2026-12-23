@@ -1707,7 +1707,7 @@ void CheckFallback() {
     }
     Doc down = run(their_port, true);
     CheckEq(down.S("server.address"), "127.0.0.1:" + std::to_string(their_port), "fallback: theirs is kept when it is down");
-    Check(!down.B("ok"), "fallback: and the rating fails");
+    Check(down.S("server.state") == "unreachable" || down.S("server.state") == "timed_out", "fallback: and the rating says so (" + down.S("server.state") + ")");
     CheckInt(official.hits, 0, "fallback: nothing went to the official server");
 
     const uint16_t closed = ClosedTcpPort();
