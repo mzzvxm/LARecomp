@@ -4,6 +4,8 @@
 //   cmake --build <dir> --target larecomp_prompt_glyphs_test, then run it (exit 0 = passed).
 // Or by hand: clang++ -std=c++20 -I src/mc_engine src/mc_engine/input/prompt_glyphs_test.cpp -o prompt_glyphs_test
 
+#include <fstream>
+#include <filesystem>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -15,7 +17,6 @@
 #include "prompt_glyphs.h"
 #include "map_mouse_core.h"
 #include "camera_prompt_core.h"
-#include "camera_prompt_art.h"
 
 namespace {
 
@@ -897,31 +898,22 @@ void TestMapMouseOwnership() {
     CHECK(MapOwnershipAfter(true, false, false) && !MapOwnershipAfter(true, true, true));
 }
 
-void TestCameraMouseArt() {
-    const Bitmap drag = CameraMouseArt(false), wheel = CameraMouseArt(true);
-    CHECK(drag.width == 64 && drag.height == 64 && wheel.width == 64 && wheel.height == 64);
-    CHECK(AlphaAt(drag, 20, 12) == 255 && AlphaAt(drag, 36, 12) == 0);  // left button filled, right open
-    CHECK(AlphaAt(wheel, 20, 12) == 0 && AlphaAt(wheel, 28, 12) == 255 &&
-          AlphaAt(wheel, 32, 12) == 255 && AlphaAt(wheel, 36, 12) == 255 && AlphaAt(wheel, 40, 12) == 0);  // solid 3 px wheel
-    CHECK(AlphaAt(drag, 14, 13) == 255 && AlphaAt(drag, 61, 37) == 255);  // both curved arrows
-    bool outside = false;
-    for (int y = 0; y < 64; ++y) for (int x = 0; x < 64; ++x)
-      if ((x < 16 || x >= 48) && AlphaAt(wheel, x, y) != 0) outside = true;
-    CHECK(!outside);  // Zoom has no side marks
-    CHECK(MeasureInk(Resample(drag, 12, 14)).valid());
-    CHECK(MeasureInk(Resample(wheel, 12, 14)).valid());
-    const Bitmap keys = CameraKeyClusterArt();
-    CHECK(keys.width == 64 && keys.height == 64);
-    CHECK(AlphaAt(keys, 2, 2) == 255 && AlphaAt(keys, 34, 2) == 255 &&
-          AlphaAt(keys, 2, 34) == 255 && AlphaAt(keys, 34, 34) == 255);  // four filled caps
-    CHECK(AlphaAt(keys, 30, 2) == 0 && AlphaAt(keys, 0, 0) == 0 && AlphaAt(keys, 63, 63) == 0);
-    CHECK(AlphaAt(keys, 10, 7) == 0 && AlphaAt(keys, 13, 39) == 0 && AlphaAt(keys, 42, 39) == 0);  // knocked-out letters
-    CHECK(AlphaAt(keys, 17, 8) == 255 && AlphaAt(keys, 17, 26) == 0);  // W has a V bottom, not a top notch
+// Photo mode's Pan, Zoom and Rotate prompts are made of pictures in src/keycaps: each must be there at the prompt's 64x64.
+void TestCameraPromptPictures() {
+    const auto folder = std::filesystem::path(__FILE__).parent_path() / "../../keycaps";
+    for (const char* name : {"mouse_drag", "mouse_wheel", "w", "a", "s", "d"}) {
+        std::ifstream file(folder / (std::string(name) + ".png"), std::ios::binary);
+        std::array<char, 24> head{};
+        file.read(head.data(), head.size());
+        // PNG signature, then IHDR with the width and height as big-endian words at bytes 16 and 20.
+        CHECK(file && std::string_view(head.data() + 1, 3) == "PNG");
+        CHECK(head[19] == 64 && head[23] == 64 && head[18] == 0 && head[22] == 0);
+    }
 }
 
 int main() {
     TestSlotTables();
-    TestCameraMouseArt();
+    TestCameraPromptPictures();
     TestContext();
     TestUiSignals();
     TestKeyCvars();
