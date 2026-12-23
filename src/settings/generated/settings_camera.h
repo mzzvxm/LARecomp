@@ -222,7 +222,7 @@ class CameraSettings final : public rex::SettingOwner {
 
   REX_SETTING(f64, cam_chase_aim_height, 0.0, "Height of the point the chase camera looks at, metres added to the game's.", rex::Range{-1.0, 2.0});
 
-  REX_SETTING(f64, cam_cockpit_height, 0.0, "Cockpit camera eye height, metres added to the game's. Values below -0.05 count as -0.05.", rex::Range{-0.3, 0.3});
+  REX_SETTING(f64, cam_cockpit_height, 0.0, "Cockpit camera eye height, metres added to the game's. Values below 0 count as 0.", rex::Range{-0.3, 0.3});
 
   REX_SETTING(f64, cam_cockpit_forward, 0.0, "Cockpit camera eye forward (positive) or back, metres.", rex::Range{-0.4, 0.4});
 

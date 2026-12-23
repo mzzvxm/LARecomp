@@ -436,8 +436,8 @@ inline bool ApplyChaseAdjust(V3& pos, V3& look, const V3& pivot, const ChaseAdju
   return true;
 }
 
-// The lowest eye the cockpit takes. Lower than this the view shows the cut ends of the driver's arms.
-inline constexpr float kCockpitLowestHeight = -0.05f;
+// The lowest eye the cockpit takes: the game's own. Any lower and the view shows the cut ends of the driver's arms.
+inline constexpr float kCockpitLowestHeight = 0.0f;
 
 struct CockpitAdjust {
   float height = 0.0f;   // the eye, up
