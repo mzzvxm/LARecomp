@@ -668,11 +668,14 @@ float4 rfx_rdr1_shade_clouds(float3 ray_rdr, float3 sky_bg, float4 march_res) {
   const float3 body_amb  = body_base * lerp(0.35f, 1.15f, saturate(amb_scatter_k * 0.65f))
                          + body_base * max(amb_scatter_k - 1.0f, 0.0f) * 0.35f;
   // Blend twilight warmth into sky ambient fill so thin wispy sunset edges dissolve into the
-  // warm horizon glow instead of leaving a darker grey-brown outline against the sunset sky.
-  const float3 sky_fill  = (sky_ambient + sunset_col * (0.30f * grazing * sun_up)) * sky_inscatter_k * lerp(1.35f, 1.0f, twilight);
-  const float sky_mix    = lerp(0.55f, 0.35f, twilight);
+  // warm horizon glow, and keep a subtle night sky-ambient floor so night clouds never crush
+  // to pitch-black cutouts against LA's hazy night sky & street-lamp cones.
+  const float3 night_sky_floor = max(sky_ambient, float3(0.018f, 0.026f, 0.042f));
+  const float3 sky_eff   = lerp(night_sky_floor, sky_ambient, twilight);
+  const float3 sky_fill  = (sky_eff + sunset_col * (0.30f * grazing * sun_up)) * sky_inscatter_k * lerp(1.45f, 1.0f, twilight);
+  const float sky_mix    = lerp(0.68f, 0.35f, twilight);
   const float3 ambient_col = lerp(body_amb, sky_fill, sky_mix);
-  const float shadow_att = min(shadow * lerp(0.68f, 0.38f, saturate(amb_scatter_k * 0.5f)), 0.75f);
+  const float shadow_att = min(shadow * lerp(0.55f, 0.38f, saturate(amb_scatter_k * 0.5f)), 0.72f);
 
   const float sun_col_luma = dot(sun_col_raw, luma_w);
   const float3 sun_col_tint = (sun_col_luma > 0.02f) ? (sun_col_raw / sun_col_luma) : float3(1.0f, 0.96f, 0.90f);
@@ -737,7 +740,7 @@ float4 rfx_rdr1_shade_clouds(float3 ray_rdr, float3 sky_bg, float4 march_res) {
   const float moon_distant = moon_hemi * moon_lit_vol;
   body += moon_tint * moon_intensity * (2.20f * moon_silver + 1.15f * moon_near + moon_distant);
 
-  body = max(body, body_base * 0.14f);
+  body = max(body, max(body_base * 0.14f, night_sky_floor * (0.38f * night)));
 
   const float look_down = max(smoothstep(0.0f, 0.35f, -ray_rdr.y), s_rfx_cam_above);
   const float top_w = lerp(0.45f, 0.65f, look_down);
@@ -793,15 +796,19 @@ float4 MarchVolumetricClouds(float3 ray_yup, float2 pixel_pos, uint frame, int m
 
   out_dist = (c.a < 0.999f) ? clamp(s_rfx_cloud_dist, 1.0f, kCloudFar) : kCloudFar;
 
-  // RDR1 aerial perspective (applied in pre-exposure space so temporal history stays exposure-invariant).
+  // RDR1 aerial perspective + MCLA native city-fog horizon blend (so low/distant clouds sit
+  // cleanly behind MCLA's height fog and street-lamp cones instead of punching dark silhouettes).
   float air = rfx_aerial_transmittance(
       out_dist,
       float3(cam_gta.x, cam_gta.z, cam_gta.y),
       float3(ray_gta.x, ray_gta.z, ray_gta.y),
       s_cloud_aerial_perspective);
   const float horizon_w = 1.0f - smoothstep(0.02f, 0.25f, ray_rdr.y);
-  air = lerp(lerp(1.0f, air, 0.65f), air, horizon_w);
-  c.rgb = c.rgb * air + sky_bg * (1.0f - air) * (1.0f - c.a);
+  const float fog_op = saturate(asfloat(CloudU4(kO_noise_slots1).w));
+  const float3 fog_col = max(CloudF4(kO_fog_col).xyz, 0.0f);
+  const float3 haze_col = lerp(sky_bg, max(sky_bg, fog_col), horizon_w * fog_op * 0.65f);
+  air = lerp(lerp(1.0f, air, 0.65f), air * (1.0f - 0.35f * fog_op * horizon_w), horizon_w);
+  c.rgb = c.rgb * air + haze_col * (1.0f - air) * (1.0f - c.a);
 
   if (!apply_exposure) {
     return float4(max(c.rgb, 0.0f), c.a);
