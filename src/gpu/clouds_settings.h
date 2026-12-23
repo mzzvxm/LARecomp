@@ -25,6 +25,29 @@ enum class DebugView : uint8_t {
   kPano = 4,
 };
 
+struct WeatherPresetSnapshot {
+  float l0_cov_min = 0.0f;
+  float l0_cov_max = 0.0f;
+  float l0_alt = 800.0f;
+  float l0_thickness = 900.0f;
+  float l0_ext = 8.0f;
+  float l0_stratus = 0.0f;
+  float l1_cov_min = 0.0f;
+  float l1_cov_max = 0.0f;
+  float l1_alt = 1200.0f;
+  float l1_thickness = 1300.0f;
+  float l1_ext = 8.0f;
+  float sun_mul = 1.0f;
+  float sky_mul = 1.0f;
+  float amb_mul = 1.0f;
+  float lum_mul = 1.0f;
+  float wind_speed = 85.0f;
+  float wind_evo = 0.55f;
+  float saturation = 1.0f;
+  float aerial_perspective = 3.0f;
+  float height_offset = 0.0f;
+};
+
 struct SettingsSnapshot {
   Quality quality = Quality::kOff;
   bool hide_vanilla_2d = true;
@@ -50,6 +73,9 @@ struct SettingsSnapshot {
   int32_t march_steps = 0;  // 0 = RDR1 adaptive auto, 16..96 = manual override
 
   DebugView debug_view = DebugView::kOff;
+
+  // Per-weather fine-tuning presets (0=Clear, 1=Fair, 2=Cloudy, 3=Rainy, 4=Stormy, 5=Overcast)
+  WeatherPresetSnapshot presets[6]{};
 };
 
 // Reads all live F4 volumetric cloud settings into a plain POD snapshot.
