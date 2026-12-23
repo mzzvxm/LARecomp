@@ -1,6 +1,6 @@
-// MCLA GPU renderer -- volumetric clouds (clouds.h), shared compute shader math & bindings.
+// MCLA GPU renderer -- volumetric clouds (clouds.h), RDR1 RealityFX engine adapter.
 //
-// Binding model (identical to volumetrics_common.hlsli across D3D12, Vulkan, Metal, Android):
+// Binding model (identical across D3D12, Vulkan, Metal, Android):
 //   set 0  t0, space0   Texture2D<float4>[]   BindlessHeap: 6 noise textures + history/current cloud targets
 //   set 1  s0, space1   SamplerState[]        BindlessHeap fixed samplers (0=LinearClamp, 1=LinearWrap, 2=PointClamp)
 //   set 2  t0, space2   ByteAddressBuffer     CloudGpuConstants (uploaded once per frame)
@@ -45,11 +45,11 @@ static const uint kSamplerLinearWrap = 1u;
 static const uint kSamplerPointClamp = 2u;
 
 // Byte offsets into CloudGpuConstants (must match CloudGpuConstants in clouds_types.h).
-static const uint kO_cam_pos        = 0u;    // float4: xyz = cam world pos (Y-up), w = cloud_time (seconds)
+static const uint kO_cam_pos        = 0u;    // float4: xyz = cam world pos (Y-up), w = cloud_evolution_phase
 static const uint kO_cam_right      = 16u;   // float4: xyz = cam right (Y-up), w = tan_half_fov_x
 static const uint kO_cam_up         = 32u;   // float4: xyz = cam up (Y-up), w = tan_half_fov_y
-static const uint kO_cam_fwd        = 48u;   // float4: xyz = cam forward (Y-up), w = frame_index (asfloat)
-static const uint kO_prev_vp0       = 64u;   // float4x4: previous frame world->clip (rows 0..3)
+static const uint kO_cam_fwd        = 48u;   // float4: xyz = cam forward (Y-up), w = cloud_time (seconds)
+static const uint kO_prev_vp0       = 64u;   // float4x4: previous frame world->clip (rows 0..3, row-vector v*M)
 static const uint kO_prev_vp1       = 80u;
 static const uint kO_prev_vp2       = 96u;
 static const uint kO_prev_vp3       = 112u;
@@ -65,7 +65,7 @@ static const uint kO_sunset_col     = 256u;  // float4: xyz = SunsetColor, w = c
 static const uint kO_top_cloud_col  = 272u;  // float4: xyz = TopCloudColor, w = cloud_shadow_strength
 static const uint kO_fog_col        = 288u;  // float4: xyz = SuperFogMaxColor, w = fog_opacity
 static const uint kO_weather_w0     = 304u;  // float4: weights[0..3] (Clear, Fair, Cloudy, Rainy)
-static const uint kO_weather_w1     = 320u;  // float4: x=weights[4] (Stormy), y=weights[5] (Overcast), z=wind_x, w=wind_z
+static const uint kO_weather_w1     = 320u;  // float4: x=weights[4] (Stormy), y=weights[5] (Overcast), z=motion_x, w=motion_y
 static const uint kO_shape_params   = 336u;  // float4: x=coverage, y=density, z=base_height, w=thickness
 static const uint kO_detail_params  = 352u;  // float4: x=detail, y=wind_speed, z=evolution, w=march_steps
 static const uint kO_light_params   = 368u;  // float4: x=sun_intensity, y=ambient_intensity, z=silver_lining, w=fog_blend
@@ -74,6 +74,9 @@ static const uint kO_noise_slots1   = 400u;  // uint4: worley_swirley, worley_no
 
 float4 CloudF4(uint offset) { return asfloat(g_clouds.Load4(offset)); }
 uint4  CloudU4(uint offset) { return g_clouds.Load4(offset); }
+
+static const float kCloudFar = 1.0e6f;
+static const float kPi = 3.14159265359f;
 
 // --- 2D tile-atlas 3D Worley volume sampler (64x64x64 packed as 8x8 tiles of 64x64 in 512x512) ---
 // Zero 3D descriptors needed; works identically on D3D12, Vulkan, Metal, and Android.
@@ -100,27 +103,6 @@ float4 SampleNoise2D(uint slot, float2 uv) {
       g_samplers[BindlessSamplerIndex(kSamplerLinearWrap)], uv, 0.0f);
 }
 
-// --- Ray / planet / atmosphere helpers ---
-static const float kPlanetRadius = 6371000.0f;
-static const float kCloudFar = 1.0e6f;
-static const float kPi = 3.14159265359f;
-
-// Intersect ray (origin at y = cam_y above sea level, planet center at (0, -kPlanetRadius, 0))
-// with sphere of radius R = kPlanetRadius + altitude. Returns hit distance (>0) or -1.
-float RaySphereIntersect(float cam_y, float ray_y, float altitude) {
-  const float r0 = kPlanetRadius + max(cam_y, 0.0f);
-  const float rt = kPlanetRadius + altitude;
-  const float b = r0 * ray_y;
-  const float c = r0 * r0 - rt * rt;
-  const float disc = b * b - c;
-  if (disc < 0.0f) return -1.0f;
-  const float s = sqrt(disc);
-  const float t0 = -b - s;
-  const float t1 = -b + s;
-  if (t0 > 0.0f) return t0;
-  return t1 > 0.0f ? t1 : -1.0f;
-}
-
 // Reconstruct world-space view ray (Y-up) for screen UV in [0..1] (y=0 top).
 float3 CloudRayFromUV(float2 uv) {
   const float4 r = CloudF4(kO_cam_right);
@@ -130,283 +112,384 @@ float3 CloudRayFromUV(float2 uv) {
   return normalize(f.xyz + r.xyz * (ndc.x * r.w) + u.xyz * (ndc.y * u.w));
 }
 
-// Interleaved gradient noise for per-pixel raymarch jitter.
-float CloudIgn(float2 pos, uint frame) {
-  const float2 p = pos + float2(float(frame & 63u) * 5.588238f, float((frame >> 2u) & 63u) * 3.141592f);
-  return frac(52.9829189f * frac(dot(p, float2(0.06711056f, 0.00583715f))));
+// ============================================================================
+// RealityFX RDR1 Volumetric Cloud Engine Adapter
+// ============================================================================
+#define RFX_RDR1_ENGINE 1
+#define RFX_CLOUD_PASS 1
+#define RFX_CLOUD_TEXTURES_DECLARED 1
+#define RFX_CLOUD_TRANSMITTANCE_ONLY 1
+
+#include "clouds_rdr1_presets.hlsli"
+
+// Live F4 Settings mapped into rfx_clouds.hlsli knobs
+#define CLOUD_ENABLE             1.0f
+#define CLOUD_COVERAGE           CloudF4(kO_shape_params).x
+#define CLOUD_DENSITY            CloudF4(kO_shape_params).y
+#define CLOUD_DETAIL             CloudF4(kO_detail_params).x
+#define CLOUD_WIND_SPEED         CloudF4(kO_detail_params).y
+#define CLOUD_SUN_POWER          CloudF4(kO_light_params).x
+#define CLOUD_SKY_POWER          CloudF4(kO_light_params).y
+#define CLOUD_SILVER_LINING      CloudF4(kO_light_params).z
+#define CLOUD_AERIAL_PERSPECTIVE CloudF4(kO_light_params).w
+
+static const uint RDR1_CLOUD_MOTION_SLOT = 82u;
+
+float rfx_terrain_height(float2 xy) { return -1.0e6f; }
+uint  rfx_cloud_frame() { return g_push.extra.w; }
+
+float4 rfx_state_f4(uint slot) {
+  if (slot == RDR1_CLOUD_MOTION_SLOT) {
+    const float4 w1 = CloudF4(kO_weather_w1);
+    const float evo = CloudF4(kO_cam_pos).w;
+    return float4(w1.z, w1.w, evo, 0.0f);
+  }
+  return float4(0.0f, 0.0f, 0.0f, 0.0f);
 }
 
-// --- MCLA / RDR1 6-weather cloud preset blend ---
-// Presets: 0=Clear, 1=Fair, 2=Cloudy, 3=Rainy, 4=Stormy, 5=Overcast/Foggy
-struct CloudWeatherParams {
-  float coverage;
-  float density;
-  float cloud_type;    // 0=stratus, 0.5=stratocumulus, 1.0=cumulus/towering
-  float anvil_top;
-  float wind_scale;
-  float saturation;
-};
+// Maps RDR1 sky $Globals slots to MCLA's live xSkyhat telemetry in CloudGpuConstants.
+float4 rfx_sky_g(uint idx) {
+  if (idx == 12u) return float4(CloudF4(kO_sky_zenith).w, CloudF4(kO_sky_az_west).w, 0.0f, 0.0f);
+  if (idx == 13u) return float4(CloudF4(kO_sky_az_east).xyz, CloudF4(kO_cloud_col).w);
+  if (idx == 14u) return float4(CloudF4(kO_sunset_col).w, 0.0f, CloudF4(kO_sky_az_east).w, 0.0f);
+  if (idx == 15u) return float4(CloudF4(kO_cloud_col).xyz, 0.0f);
+  if (idx == 16u) return float4(CloudF4(kO_sunset_col).xyz, 0.0f);
+  if (idx == 17u) return float4(CloudF4(kO_top_cloud_col).xyz, 0.0f);
+  if (idx == 19u) return float4(0.0f, CloudF4(kO_moon_dir).w, 0.0f, 0.0f);
+  if (idx == 20u) return float4(CloudF4(kO_sun_dir).xyz, 0.0f);
+  if (idx == 22u) return float4(CloudF4(kO_sky_az_west).xyz, 0.0f);
+  if (idx == 23u) return float4(CloudF4(kO_sky_zenith).xyz, 0.0f);
+  if (idx == 24u) return float4(CloudF4(kO_sun_col).xyz, 0.0f);
+  if (idx == 25u) return float4(0.0f, 0.0f, CloudF4(kO_sun_col).w, 0.0f);
+  if (idx == 27u) return float4(CloudF4(kO_moon_dir).xyz, 0.0f);
+  if (idx == 30u) return float4(CloudF4(kO_moon_col).xyz, 0.0f);
+  if (idx == 31u) return float4(CloudF4(kO_sun_dir).w, 0.0f, 0.0f, 0.0f);
+  return float4(0.0f, 0.0f, 0.0f, 0.0f);
+}
 
-CloudWeatherParams EvalCloudWeather() {
+void rfx_rdr1_cloud_weights(float threshold, float bias, out float weights[6]) {
   const float4 w0 = CloudF4(kO_weather_w0);
   const float4 w1 = CloudF4(kO_weather_w1);
-  const float w[6] = {w0.x, w0.y, w0.z, w0.w, w1.x, w1.y};
-
-  //                       Clear   Fair   Cloudy  Rainy  Stormy Overcast
-  const float cov[6]   = { 0.24f, 0.44f,  0.66f,  0.80f, 0.90f,  0.76f };
-  const float den[6]   = { 0.65f, 0.95f,  1.25f,  1.55f, 1.85f,  1.15f };
-  const float typ[6]   = { 0.80f, 0.65f,  0.48f,  0.30f, 0.40f,  0.18f };
-  const float anv[6]   = { 0.15f, 0.30f,  0.45f,  0.65f, 0.85f,  0.25f };
-  const float wnd[6]   = { 0.70f, 1.00f,  1.30f,  1.80f, 2.50f,  0.85f };
-  const float sat[6]   = { 1.05f, 1.00f,  0.90f,  0.78f, 0.72f,  0.80f };
-
-  CloudWeatherParams o;
-  o.coverage = 0.0f;
-  o.density = 0.0f;
-  o.cloud_type = 0.0f;
-  o.anvil_top = 0.0f;
-  o.wind_scale = 0.0f;
-  o.saturation = 0.0f;
-  [unroll] for (uint i = 0u; i < 6u; ++i) {
-    o.coverage   += w[i] * cov[i];
-    o.density    += w[i] * den[i];
-    o.cloud_type += w[i] * typ[i];
-    o.anvil_top  += w[i] * anv[i];
-    o.wind_scale += w[i] * wnd[i];
-    o.saturation += w[i] * sat[i];
-  }
-  const float4 shape = CloudF4(kO_shape_params);
-  o.coverage = saturate(o.coverage * shape.x);
-  o.density = max(o.density * shape.y, 0.0f);
-  return o;
+  weights[0] = w0.x;
+  weights[1] = w0.y;
+  weights[2] = w0.z;
+  weights[3] = w0.w;
+  weights[4] = w1.x;
+  weights[5] = w1.y;
 }
 
-// --- Sky dome gradient matching MCLA xSkyhat ---
-float3 EvalMclaSkyGradient(float3 ray_yup) {
-  const float3 zen = max(CloudF4(kO_sky_zenith).xyz, 0.0f);
-  const float3 az_w = max(CloudF4(kO_sky_az_west).xyz, 0.0f);
-  const float3 az_e = max(CloudF4(kO_sky_az_east).xyz, 0.0f);
-  const float az_h = max(CloudF4(kO_sky_zenith).w, 0.05f);
-  const float az_str = max(CloudF4(kO_sky_az_west).w, 0.0f);
-  const float3 hor = lerp(az_w, az_e, saturate(ray_yup.x * 0.5f + 0.5f));
-  const float elev = saturate(ray_yup.y);
-  const float h_mix = pow(1.0f - elev, max(1.0f / max(az_h, 0.15f), 1.5f));
-  return lerp(zen, hor, saturate(h_mix * max(az_str, 0.65f)));
+float3 rdr1_to_gta_zup(float3 v) { return float3(v.x, -v.z, v.y); }
+float3 gta_zup_to_rdr1(float3 v) { return float3(v.x, v.z, -v.y); }
+
+float rfx_sky_peak(float3 c) { return max(c.r, max(c.g, c.b)); }
+
+float3 rfx_sky_shoulder(float3 color, float limit) {
+  const float peak = rfx_sky_peak(color);
+  const float knee = 0.65f * limit;
+  if (peak <= knee) return color;
+  const float span = max(limit - knee, 1e-4f);
+  const float over = peak - knee;
+  return color * ((knee + span * (over / (over + span))) / max(peak, 1e-6f));
 }
 
-// Dual-lobe Henyey-Greenstein phase function (forward silver lining + soft backscatter).
-float CloudPhase(float cos_theta, float silver_lining) {
-  const float g1 = 0.72f;
-  const float g2 = -0.25f;
-  const float g1_2 = g1 * g1;
-  const float g2_2 = g2 * g2;
-  const float hg1 = (1.0f - g1_2) / (4.0f * kPi * pow(max(1.0f + g1_2 - 2.0f * g1 * cos_theta, 0.01f), 1.5f));
-  const float hg2 = (1.0f - g2_2) / (4.0f * kPi * pow(max(1.0f + g2_2 - 2.0f * g2 * cos_theta, 0.01f), 1.5f));
-  return lerp(hg2, hg1, saturate(0.55f + 0.25f * silver_lining));
+float3 rfx_sky_rdr_gradient(float3 d, float3 skyCol, float3 azCol, float3 azEast, float azH, float azStr) {
+  const float azimuthBlend = d.x * 0.5f + 0.5f;
+  const float linearGrad = azStr * (1.0f - saturate(azH * d.y));
+  const float expGrad = pow(saturate(linearGrad), 2.2f);
+  return max(((azEast - skyCol) + ((azCol - azEast) * azimuthBlend)) * expGrad + skyCol, 0.0f);
 }
 
-float Remap(float v, float lo, float hi, float nlo, float nhi) {
-  return nlo + (v - lo) * (nhi - nlo) / max(hi - lo, 1e-5f);
+float3 rfx_rdr1_sky_color(float3 cloud_dir_yup) {
+  const float3 vd = normalize(float3(cloud_dir_yup.x, cloud_dir_yup.y, -cloud_dir_yup.z));
+  const float3 azEast = max(rfx_sky_g(13u).xyz, 0.0f);
+  const float3 skyCol = max(rfx_sky_g(23u).xyz, 0.0f);
+  const float3 azCol  = max(rfx_sky_g(22u).xyz, 0.0f);
+  const float az_h   = max(rfx_sky_g(12u).x, 0.05f);
+  const float az_str = max(rfx_sky_g(12u).y, 0.0f);
+  return rfx_sky_rdr_gradient(vd, skyCol, azCol, azEast, az_h, az_str);
 }
 
-// --- Volumetric cloud density at world position p (Y-up, metres) ---
-float SampleCloudDensity(float3 p, float h_frac, CloudWeatherParams wp, bool high_detail) {
-  if (h_frac <= 0.0f || h_frac >= 1.0f) return 0.0f;
-
-  const uint4 ns0 = CloudU4(kO_noise_slots0);
-  const uint4 ns1 = CloudU4(kO_noise_slots1);
-  const float cloud_time = CloudF4(kO_cam_pos).w;
-  const float4 w1 = CloudF4(kO_weather_w1);
-  const float4 det = CloudF4(kO_detail_params);
-
-  // Wind drift + subtle vertical shear + evolution
-  const float2 wind_dir = (dot(w1.zw, w1.zw) > 1e-5f) ? normalize(w1.zw) : float2(0.86f, 0.51f);
-  const float wind_speed = 18.0f * wp.wind_scale * det.y;
-  const float2 wind_off = wind_dir * (cloud_time * wind_speed) + wind_dir * (h_frac * 280.0f);
-  const float evo = cloud_time * 0.0045f * det.z;
-
-  // Macro weather/coverage field (2D noise.dds at 1/26000 m scale)
-  const float2 macro_uv = (p.xz + wind_off * 0.65f) * (1.0f / 26000.0f);
-  const float4 macro = SampleNoise2D(ns0.x, macro_uv);
-  const float macro_cov = saturate(lerp(macro.r, macro.g, 0.45f) * 0.75f + wp.coverage * 0.75f - 0.18f);
-
-  // Vertical height profile modulated by cloud_types.dds
-  const float type_u = saturate(wp.cloud_type + (macro.b - 0.5f) * 0.35f);
-  const float4 type_lut = g_textures[BindlessTexture2DIndex(ns0.z)].SampleLevel(
-      g_samplers[kSamplerLinearClamp], float2(type_u, 1.0f - h_frac), 0.0f);
-  const float height_grad = saturate(smoothstep(0.0f, 0.14f, h_frac) *
-                                     smoothstep(1.0f, lerp(0.55f, 0.85f, wp.anvil_top), h_frac));
-  const float height_shape = height_grad * lerp(0.65f, 1.15f, type_lut.r);
-
-  // Base 3D Perlin-Worley shape from worley_noise_volume atlas
-  const float3 base_uvw = float3((p.xz + wind_off) * (1.0f / 5200.0f), p.y * (1.0f / 3600.0f) + evo);
-  const float4 base_n = SampleVolume64Atlas(ns1.y, base_uvw);
-  const float low_fbm = base_n.g * 0.625f + base_n.b * 0.25f + base_n.a * 0.125f;
-  float base_cloud = Remap(base_n.r, -(1.0f - low_fbm) * 0.65f, 1.0f, 0.0f, 1.0f);
-  base_cloud = saturate(base_cloud * height_shape);
-
-  // Apply coverage threshold
-  float d = saturate(Remap(base_cloud, 1.0f - macro_cov, 1.0f, 0.0f, 1.0f));
-  if (d <= 0.001f) return 0.0f;
-
-  // High-frequency Worley bubbly/swirley + curl erosion
-  if (high_detail && det.x > 0.01f) {
-    const float2 curl_uv = (p.xz + wind_off * 1.1f) * (1.0f / 1800.0f);
-    const float2 curl = (SampleNoise2D(ns0.y, curl_uv).xy * 2.0f - 1.0f) * 180.0f * (1.0f - h_frac);
-    const float3 det_uvw = float3((p.xz + wind_off * 1.25f + curl) * (1.0f / 1350.0f),
-                                  p.y * (1.0f / 1350.0f) - evo * 1.6f);
-    const float bubbly = SampleVolume64Atlas(ns0.w, det_uvw).r;
-    const float swirley = SampleVolume64Atlas(ns1.x, det_uvw * 1.35f).r;
-    const float detail_fbm = lerp(bubbly, swirley, saturate(0.35f + 0.45f * (1.0f - h_frac)));
-    const float erode = lerp(detail_fbm, 1.0f - detail_fbm, saturate(h_frac * 5.0f));
-    d = saturate(Remap(d, erode * 0.34f * det.x, 1.0f, 0.0f, 1.0f));
-  }
-
-  return d * wp.density * 0.00115f;
+float3 rfx_rdr_sun_dir_gta() {
+  const float3 s = rfx_sky_g(20u).xyz;
+  return (dot(s, s) > 1e-6f) ? normalize(rdr1_to_gta_zup(s)) : float3(0.0f, 0.0f, 1.0f);
 }
 
-// --- 5-step light march toward sun or moon ---
-float CloudLightMarch(float3 p, float3 light_dir, float base_h, float thick_h, CloudWeatherParams wp) {
-  float od = 0.0f;
-  const float step_scales[5] = { 65.0f, 145.0f, 290.0f, 560.0f, 1100.0f };
-  [unroll] for (int i = 0; i < 5; ++i) {
-    const float dist = step_scales[i];
-    const float3 sp = p + light_dir * dist;
-    const float hf = (sp.y - base_h) / max(thick_h, 1.0f);
-    if (hf > 0.0f && hf < 1.0f) {
-      od += SampleCloudDensity(sp, hf, wp, i < 2) * (dist * 0.65f);
-    }
-  }
-  // Dual-octave Beer-Lambert (direct + multi-scatter approximation)
-  const float direct = exp(-od * 1.45f);
-  const float multi  = exp(-od * 0.32f) * 0.55f;
-  return saturate(max(direct, multi));
+float3 rfx_rdr_moon_dir_gta() {
+  const float3 mp = rfx_sky_g(27u).xyz;
+  return (dot(mp, mp) > 1e-4f) ? normalize(rdr1_to_gta_zup(mp)) : float3(0.0f, 0.0f, 1.0f);
 }
 
-// --- Core raymarch along world ray_yup ---
-// Returns premultiplied HDR cloud radiance (.rgb) and transmittance (.a), plus mean distance.
-float4 MarchVolumetricClouds(float3 ray_yup, float2 pixel_pos, uint frame, int max_steps,
-                             bool high_detail, out float out_dist) {
-  out_dist = kCloudFar;
-  if (ray_yup.y <= 0.002f) {
-    return float4(0.0f, 0.0f, 0.0f, 1.0f);
-  }
+float3 rfx_rdr_sun_hdr() {
+  const float3 sc      = max(rfx_sky_g(24u).xyz, 0.0f);
+  const float3 top_col = max(rfx_sky_g(17u).xyz, 0.0f);
+  const float3 sunset  = max(rfx_sky_g(16u).xyz, 0.0f);
+  const float sun_y    = rfx_sky_g(20u).y;
+  const float day      = smoothstep(-0.22f, -0.04f, sun_y);
+  const float low      = 1.0f - smoothstep(-0.02f, 0.28f, sun_y);
 
-  const float4 shape = CloudF4(kO_shape_params);
-  const float4 light_p = CloudF4(kO_light_params);
-  const float3 cam_pos = CloudF4(kO_cam_pos).xyz;
-  const float base_h = shape.z;
-  const float top_h = shape.z + shape.w;
+  const float sc_max  = max(sc.r, max(sc.g, sc.b));
+  const float3 sc_norm = (sc_max > 0.02f) ? (sc / sc_max) : float3(1.0f, 0.88f, 0.74f);
+  const float top_max = max(top_col.r, max(top_col.g, top_col.b));
+  const float3 top_norm = (top_max > 0.02f) ? (top_col / top_max) : sc_norm;
+  const float set_max = max(sunset.r, max(sunset.g, sunset.b));
+  const float3 set_norm = (set_max > 0.02f) ? (sunset / set_max) : float3(1.0f, 0.45f, 0.15f);
 
-  const float t_start = RaySphereIntersect(cam_pos.y, ray_yup.y, base_h);
-  const float t_end   = RaySphereIntersect(cam_pos.y, ray_yup.y, top_h);
-  if (t_start < 0.0f || t_end <= t_start) {
-    return float4(0.0f, 0.0f, 0.0f, 1.0f);
-  }
+  const float3 day_tint = lerp(top_norm, sc_norm, 0.45f);
+  const float3 tint = lerp(day_tint, set_norm, low * saturate(set_max * 1.5f + 0.35f));
 
-  // Cap horizon march distance to keep stepping crisp and fast.
-  const float max_dist = min(t_end, 52000.0f);
-  if (t_start >= max_dist) {
-    return float4(0.0f, 0.0f, 0.0f, 1.0f);
-  }
+  const float engine_lum = max(top_max, max(sc_max, set_max));
+  const float intensity = lerp(0.18f, 0.26f, smoothstep(0.02f, 0.45f, sun_y)) * clamp(engine_lum * 1.25f, 0.55f, 1.10f);
+  return max(tint * intensity * day, 0.0f);
+}
 
-  const CloudWeatherParams wp = EvalCloudWeather();
-  if (wp.coverage <= 0.005f || wp.density <= 0.001f) {
-    return float4(0.0f, 0.0f, 0.0f, 1.0f);
-  }
+float3 rfx_rdr_moon_col() {
+  const float3 mc = max(rfx_sky_g(30u).xyz, 0.0f);
+  const float mc_max = max(mc.r, max(mc.g, mc.b));
+  const float3 mc_norm = (mc_max > 0.02f) ? (mc / mc_max) : float3(0.75f, 0.85f, 1.0f);
+  const float3 night_sky = max(rfx_sky_g(23u).xyz, 0.0f);
+  const float ns_max = max(night_sky.r, max(night_sky.g, night_sky.b));
+  const float3 ns_tint = (ns_max > 0.005f) ? (night_sky / ns_max) : float3(0.50f, 0.72f, 1.0f);
+  const float strength = saturate(mc_max * 0.28f);
+  return lerp(mc_norm, ns_tint, 0.35f) * strength * 0.32f;
+}
 
-  const float3 sun_dir = normalize(CloudF4(kO_sun_dir).xyz + float3(1e-6f, 0.0f, 0.0f));
-  const float  hdr_exp = max(CloudF4(kO_sun_dir).w, 0.001f);
-  const float3 sun_col = max(CloudF4(kO_sun_col).xyz, 0.0f);
-  const float4 moon_d  = CloudF4(kO_moon_dir);
-  const float3 moon_dir = normalize(moon_d.xyz + float3(1e-6f, 0.0f, 0.0f));
-  const float3 moon_col = max(CloudF4(kO_moon_col).xyz, 0.0f);
+float3 rfx_rdr_ambient_col(float3 raw_col) {
+  const float sun_y = rfx_sky_g(20u).y;
+  const float night = 1.0f - smoothstep(-0.08f, 0.08f, sun_y);
+  const float day_scale = lerp(0.55f, 0.36f, smoothstep(0.02f, 0.40f, sun_y));
+  const float3 day_c = max(raw_col, 0.0f) * day_scale;
 
-  const float sun_height = sun_dir.y;
-  const float night = 1.0f - smoothstep(-0.22f, -0.02f, sun_height);
+  const float3 sky_z = max(rfx_sky_g(23u).xyz, 0.0f);
+  const float3 sky_h = max(lerp(rfx_sky_g(13u).xyz, rfx_sky_g(22u).xyz, 0.5f), 0.0f);
+  const float3 night_src = max(raw_col, lerp(sky_z, sky_h, 0.35f));
+  const float nl = dot(night_src, float3(0.2126f, 0.7152f, 0.0722f));
+  const float3 night_sat = max(lerp(float3(nl, nl, nl), night_src, 1.85f), 0.0f);
+  const float3 night_c = max(night_sat * 1.15f, float3(0.006f, 0.013f, 0.028f));
+
+  return lerp(day_c, night_c, night);
+}
+
+float rfx_rdr_hdr_exposure() {
+  return max(rfx_sky_g(31u).x, 0.001f);
+}
+
+#define GAME_SKY_TELEMETRY_AVAILABLE 1.0f
+#define GAME_SKY_SUN_DIRECTION       rfx_rdr_sun_dir_gta()
+#define GAME_SKY_SUN_POSITION        float3(0.0f, 0.0f, 0.0f)
+#define GAME_SKY_SUN_COLOR_HDR       rfx_rdr_sun_hdr()
+#define GAME_SKY_SUN_COLOR_SDR       max(rfx_sky_g(24u).xyz, 0.0f)
+#define GAME_SKY_MOON_DIRECTION      rfx_rdr_moon_dir_gta()
+#define GAME_SKY_MOON_POSITION       float3(0.0f, 0.0f, 0.0f)
+#define GAME_SKY_MOON_COLOR          rfx_rdr_moon_col()
+#define GAME_SKY_MOON_INTENSITY      saturate(rfx_sky_g(19u).y)
+#define GAME_SKY_AZIMUTH_EAST        rfx_rdr_ambient_col(rfx_sky_g(22u).xyz)
+#define GAME_SKY_AZIMUTH_WEST        rfx_rdr_ambient_col(rfx_sky_g(13u).xyz)
+#define GAME_SKY_AZIMUTH_TRANS       rfx_rdr_ambient_col(lerp(rfx_sky_g(13u).xyz, rfx_sky_g(22u).xyz, 0.5f))
+#define GAME_SKY_ZENITH_COLOR        rfx_rdr_ambient_col(rfx_sky_g(23u).xyz)
+#define GAME_SKY_PLANE_PARAMS        float4(0.0f, 0.0f, 0.0f, 0.0f)
+#define GAME_SKY_CLOUD_MID_COLOR     max(lerp(rfx_sky_g(15u).xyz, rfx_sky_g(17u).xyz, 0.5f), 0.0f)
+#define GAME_SKY_CLOUD_SHADOW_COLOR  float3(0.0f, 0.0f, 0.0f)
+#define GAME_SKY_STARFIELD_INTENSITY 0.0f
+#define RFX_RDR1_CLOUD_TIME          CloudF4(kO_cam_fwd).w
+
+#include "rfx_clouds.hlsli"
+
+// ============================================================================
+// RDR1 Native RAGE Palette Cloud Shading (direct port of rfx_rdr1_shade_clouds)
+// ============================================================================
+float4 rfx_rdr1_shade_clouds(float3 ray_rdr, float3 sky_bg, float4 march_res) {
+  const float opacity = saturate(1.0f - march_res.a);
+  if (opacity <= 1e-4f) return float4(0.0f, 0.0f, 0.0f, 1.0f);
+
+  const float3 luma_w = float3(0.2126f, 0.7152f, 0.0722f);
+  const float3 sun_dir_rdr = normalize(rfx_sky_g(20u).xyz + float3(1e-6f, 0.0f, 0.0f));
+  const float sun_height = sun_dir_rdr.y;
+  const float sun_cos = dot(ray_rdr, sun_dir_rdr);
+
+  const float sun_up = smoothstep(-0.30f, 0.04f, sun_height);
+  const float night = 1.0f - smoothstep(-0.28f, -0.04f, sun_height);
   const float twilight = 1.0f - night;
   const float grazing = (1.0f - smoothstep(0.0f, 0.30f, sun_height)) * twilight;
 
-  const float3 key_dir = (twilight > 0.15f) ? sun_dir : moon_dir;
-  const float  key_cos = dot(ray_yup, key_dir);
-  const float  phase   = CloudPhase(key_cos, light_p.z);
+  const float sky_exposure = max(rfx_rdr_hdr_exposure(), 0.001f);
+  const float cloud_sun_limit = lerp(7.0f, 1.35f, grazing);
+  const float sun_exposure = rfx_sky_shoulder(max(rfx_sky_g(25u).z, 0.25f) * sky_exposure,
+                                              cloud_sun_limit).x / sky_exposure;
+  const float3 cloud_col_raw = max(rfx_sky_g(15u).xyz, 0.0f);
+  const float3 sunset_col    = max(rfx_sky_g(16u).xyz, 0.0f);
+  const float3 top_col_raw   = max(rfx_sky_g(17u).xyz, 0.0f);
+  const float3 sun_col_raw   = max(rfx_sky_g(24u).xyz, 0.0f);
+  const float  inscatter     = max(rfx_sky_g(14u).z, 0.0f);
 
-  // MCLA xSkyhat native RAGE palette (same timecycle registers as RDR1)
-  const float3 luma_w = float3(0.2126f, 0.7152f, 0.0722f);
-  const float3 sky_bg = EvalMclaSkyGradient(ray_yup);
-  const float3 cloud_col_raw = max(CloudF4(kO_cloud_col).xyz, 0.0f);
-  const float3 sunset_col    = max(CloudF4(kO_sunset_col).xyz, 0.0f);
-  const float3 top_col_raw   = max(CloudF4(kO_top_cloud_col).xyz, 0.0f);
+  const float sat_k = saturate(s_cloud_saturation);
+  const float cloud_luma = dot(cloud_col_raw, luma_w);
+  const float3 cloud_col = lerp(float3(cloud_luma, cloud_luma, cloud_luma), cloud_col_raw, sat_k);
+  const float3 sky_amb_raw = max(sky_bg, 0.0f);
+  const float sky_luma = dot(sky_amb_raw, luma_w);
+  const float3 sky_ambient = lerp(float3(sky_luma, sky_luma, sky_luma), sky_amb_raw, sat_k);
 
-  const float cl = dot(cloud_col_raw, luma_w);
-  const float3 cloud_col = lerp(float3(cl, cl, cl), cloud_col_raw, wp.saturation);
-  const float sl = dot(sky_bg, luma_w);
-  const float3 sky_amb = lerp(float3(sl, sl, sl), sky_bg, wp.saturation);
-
-  // Key light color: day/twilight uses MCLA SunColor + SunsetColor; night uses MoonColorConstant + sky tint
-  const float3 day_key = lerp(max(sun_col, top_col_raw), sunset_col * 1.45f + sun_col * 0.5f, grazing);
-  const float3 night_key = max(moon_col, float3(0.22f, 0.32f, 0.50f)) * max(moon_d.w, 0.35f) * 0.45f;
-  const float3 key_col = lerp(night_key, day_key, twilight) * light_p.x;
-
-  const float3 amb_col = lerp(cloud_col, sky_amb, 0.45f) * light_p.y;
-  const float3 top_col = max(top_col_raw, cloud_col * 1.15f);
-
-  const int steps = clamp(max_steps, 16, 96);
-  const float dt = (max_dist - t_start) / float(steps);
-  const float jitter = CloudIgn(pixel_pos, frame);
-
-  float transmittance = 1.0f;
-  float3 radiance = 0.0f;
-  float weighted_dist = 0.0f;
-  float weight_sum = 0.0f;
-
-  [loop] for (int i = 0; i < steps; ++i) {
-    const float t = t_start + (float(i) + jitter) * dt;
-    const float3 p = cam_pos + ray_yup * t;
-    const float h_frac = (p.y - base_h) / max(shape.w, 1.0f);
-
-    const float sigma = SampleCloudDensity(p, h_frac, wp, high_detail);
-    if (sigma > 1e-6f) {
-      const float step_od = sigma * dt;
-      const float step_trans = exp(-step_od);
-      const float light_vis = CloudLightMarch(p, key_dir, base_h, shape.w, wp);
-
-      // Powder effect for dark sunlit edges + height-based ambient lift
-      const float powder = 1.0f - exp(-step_od * 2.0f);
-      const float direct_term = light_vis * lerp(0.55f, 1.0f, powder) * (0.45f + phase * 1.65f);
-      const float3 scatter = lerp(amb_col * lerp(0.45f, 1.0f, h_frac), top_col, h_frac * 0.45f)
-                           + key_col * direct_term;
-
-      const float alpha = 1.0f - step_trans;
-      radiance += transmittance * scatter * alpha;
-      weighted_dist += transmittance * alpha * t;
-      weight_sum += transmittance * alpha;
-      transmittance *= step_trans;
-
-      if (transmittance < 0.01f) {
-        transmittance = 0.0f;
-        break;
-      }
-    }
+  const float3 mp = rfx_sky_g(27u).xyz;
+  float moon_amount = 0.0f;
+  float moon_cos = -1.0f;
+  float3 moon_tint = float3(0.62f, 0.76f, 1.0f);
+  if (dot(mp, mp) > 1e-4f) {
+    const float3 md = normalize(mp);
+    moon_cos = dot(ray_rdr, md);
+    moon_amount = night * GAME_SKY_MOON_INTENSITY * smoothstep(-0.04f, 0.08f, md.y);
+  }
+  {
+    const float3 mc = max(rfx_sky_g(30u).xyz, 0.0f);
+    const float mc_l = dot(mc, luma_w);
+    const float3 mc_norm = (mc_l > 1e-4f) ? (mc / mc_l) : float3(0.75f, 0.85f, 1.0f);
+    const float3 night_sky_hue = (sky_luma > 1e-4f) ? (sky_ambient / sky_luma) : float3(0.45f, 0.72f, 1.0f);
+    moon_tint = lerp(mc_norm, night_sky_hue, 0.42f);
   }
 
-  if (weight_sum > 1e-4f) {
-    out_dist = weighted_dist / weight_sum;
-  }
+  const float sun_vis = sqrt(saturate(s_rfx_sun_visibility));
+  const float moon_vis = sqrt(saturate(s_rfx_moon_visibility));
+  const float key_vis = lerp(s_rfx_moon_visibility, s_rfx_sun_visibility, twilight);
+  const float key_sqrt_vis = sqrt(saturate(key_vis));
+  const float top = saturate(s_rfx_top_fraction);
 
-  // Horizon aerial perspective: blend distant clouds smoothly into MCLA's sky/fog gradient
-  const float horiz_fade = smoothstep(0.005f, 0.095f, ray_yup.y);
-  const float dist_fog = saturate((out_dist - 12000.0f) / 38000.0f) * saturate(light_p.w * 0.65f);
-  const float3 fog_col = max(CloudF4(kO_fog_col).xyz, sky_bg);
-  const float opacity = (1.0f - transmittance) * horiz_fade;
-  if (opacity <= 1e-4f) {
+  const float night_strength = lerp(0.55f, 0.80f, moon_amount * saturate(moon_cos * 0.5f + 0.5f));
+  const float shadow = saturate(1.0f - key_vis) * lerp(night_strength, 1.0f, twilight);
+  const float light = max(key_sqrt_vis * (1.0f - 0.6f * opacity) - 0.5f * shadow, 0.0f);
+
+  const float sky_inscatter_k = clamp(s_rfx_sky_power * 2.0f, 0.0f, 6.0f);
+  const float amb_scatter_k   = clamp(s_rfx_amb_power * 2.0f, 0.0f, 6.0f);
+
+  const float3 body_base = cloud_col * lerp(1.15f, 1.0f, twilight);
+  const float3 body_amb  = body_base * lerp(0.35f, 1.15f, saturate(amb_scatter_k * 0.65f))
+                         + body_base * max(amb_scatter_k - 1.0f, 0.0f) * 0.35f;
+  const float3 sky_fill  = sky_ambient * sky_inscatter_k * lerp(1.35f, 1.0f, twilight);
+  const float sky_mix    = lerp(0.55f, 0.35f, twilight);
+  const float3 ambient_col = lerp(body_amb, sky_fill, sky_mix);
+  const float shadow_att = min(shadow * lerp(0.68f, 0.38f, saturate(amb_scatter_k * 0.5f)), 0.75f);
+
+  const float sun_col_luma = dot(sun_col_raw, luma_w);
+  const float3 sun_col_tint = (sun_col_luma > 0.02f) ? (sun_col_raw / sun_col_luma) : float3(1.0f, 0.96f, 0.90f);
+  const float3 stock_lit = max(top_col_raw + sunset_col * (0.40f * saturate(0.35f + 0.25f * sun_cos)), 0.0f);
+  const float3 stock_tint = stock_lit / max(dot(stock_lit, luma_w), 1e-4f);
+  const float has_sun_col = smoothstep(0.02f, 0.12f, sun_col_luma);
+  const float3 sun_key_tint = lerp(stock_tint, sun_col_tint, has_sun_col * saturate(lerp(0.55f, 0.90f, grazing)));
+
+  const float moon_fwd_rim = pow(saturate(moon_cos), 6.0f) * moon_amount;
+  const float sun_forward = saturate(sun_cos);
+  const float key_forward = lerp(moon_fwd_rim, sun_forward * sun_forward, twilight);
+  const float rim_light = lerp(light, sun_vis * (1.0f - 0.6f * opacity), grazing);
+  const float near_horizon = 1.0f - smoothstep(0.0f, 0.26f, ray_rdr.y);
+  const float horizon_rim = 1.0f + 0.95f * near_horizon * grazing;
+  const float lining_cap = lerp(0.22f, 1.50f, grazing) * horizon_rim;
+  const float silver = max(CLOUD_SILVER_LINING, 0.0f);
+  const float effective_inscatter = max(inscatter, 0.55f * grazing);
+  const float lining = min(effective_inscatter * silver * key_forward * rim_light * (1.0f + 1.8f * grazing) * horizon_rim,
+                           lining_cap * max(silver, 1.0f));
+  float3 body = ambient_col * max(1.0f - shadow_att, 0.22f);
+  const float3 rim_col = lerp(moon_tint * 0.22f, sun_key_tint * max(sun_col_luma, 0.35f) * sun_exposure, twilight);
+
+  const float density_w = opacity * sqrt(opacity);
+  const float sunset_scatter = exp(-(1.0f - sun_cos) * 4.0f) * 0.55f * grazing;
+  const float sunset_direct = (0.30f + 0.25f * sun_cos) * (0.35f + 0.65f * sun_vis);
+  const float under_mask = (1.0f - smoothstep(0.0f, 0.70f, top)) * grazing;
+  const float sunset_glow = (max(sunset_direct, 0.10f) + sunset_scatter) * (1.0f + 0.55f * grazing) * 0.75f;
+  body += sunset_col * (sunset_glow + 0.45f * under_mask * (0.4f + 0.6f * sun_vis)) * density_w * (1.0f - 0.50f * shadow) * sun_up;
+
+  const float game_cloud = max(max(dot(top_col_raw, luma_w), max(cloud_luma, sun_col_luma * 0.65f)), 1e-3f);
+  const float midday_scatter = lerp(0.55f, 1.15f, grazing);
+  const float sun_scatter = (exp(-(1.0f - sun_cos) * 7.0f) * 0.55f + exp(-(1.0f - sun_cos) * 1.8f) * 0.25f) * midday_scatter;
+  const float sun_diffuse = sun_vis * (1.0f - 0.40f * shadow);
+  const float sun_illum = sun_scatter + 0.55f * sun_diffuse;
+  const float3 direct_sun = sun_key_tint * (game_cloud * sun_exposure * s_rfx_sun_power * sun_up * sun_illum
+                                            * (0.35f + 0.65f * sun_vis) * (1.0f - 0.25f * opacity));
+  const float3 solar_light = direct_sun + rim_col * (lining * twilight);
+  const float3 lunar_rim = rim_col * (lining * night);
+  const float rim_limit = lerp(1.25f, 0.50f, grazing) / sky_exposure;
+  body += rfx_sky_shoulder(solar_light, rim_limit) + lunar_rim;
+
+  const float3 moon_color = max(rfx_sky_g(30u).xyz, 0.0f);
+  const float moon_color_strength = saturate(max(moon_color.r, max(moon_color.g, moon_color.b)) * 0.28f);
+  const float moon_intensity = 0.22f * moon_amount * moon_color_strength * s_rfx_moon_power * 0.35f;
+  const float moon_corona = exp(-(1.0f - moon_cos) * 28.0f);
+  const float moon_halo   = exp(-(1.0f - moon_cos) * 5.5f);
+  const float moon_hemi   = lerp(0.26f, 0.52f, saturate(moon_cos * 0.5f + 0.5f));
+  const float moon_lit_vol = moon_vis * (1.0f - 0.45f * shadow) * lerp(0.55f, 1.15f, smoothstep(0.10f, 0.90f, top));
+  const float moon_silver = moon_corona * (0.35f + 0.65f * (1.0f - 0.65f * opacity)) * (0.35f + 0.65f * moon_vis);
+  const float moon_near   = moon_halo * moon_lit_vol;
+  const float moon_distant = moon_hemi * moon_lit_vol;
+  body += moon_tint * moon_intensity * (2.20f * moon_silver + 1.15f * moon_near + moon_distant);
+
+  body = max(body, body_base * 0.14f);
+
+  const float look_down = max(smoothstep(0.0f, 0.35f, -ray_rdr.y), s_rfx_cam_above);
+  const float top_w = lerp(0.45f, 0.65f, look_down);
+  const float top_shape = lerp(smoothstep(0.10f, 1.0f, top), 1.0f, look_down);
+  const float top_vis = lerp(key_sqrt_vis, smoothstep(0.35f, 1.0f, key_vis), look_down);
+  const float top_luma = dot(top_col_raw, luma_w);
+  float3 top_col = lerp(float3(top_luma, top_luma, top_luma), top_col_raw, sat_k) * lerp(1.0f, 1.15f, look_down);
+  top_col = lerp(top_col, top_col * sun_key_tint, has_sun_col * grazing * 0.55f);
+  const float top_effective_w = lerp(top_w, max(top_w, 0.72f), grazing * sun_vis);
+  const float top_blend = top_shape * top_vis * lerp(0.35f, top_effective_w, twilight);
+  float3 col = lerp(body, top_col, top_blend);
+
+  const float base_w = 1.0f - smoothstep(0.0f, 0.65f, top);
+  const float ao = 1.0f - min(0.30f * base_w * opacity, 0.85f);
+  col *= ao;
+  col *= max(s_rfx_lum_power, 0.0f);
+
+  return float4(max(col, 0.0f) * opacity, march_res.a);
+}
+
+// ============================================================================
+// Entry point called by clouds_march_cs and clouds_pano_cs
+// ============================================================================
+float4 MarchVolumetricClouds(float3 ray_yup, float2 pixel_pos, uint frame, int max_steps,
+                             bool high_detail, out float out_dist) {
+  out_dist = kCloudFar;
+  if (!(dot(ray_yup, ray_yup) > 0.0f)) {
+    return float4(0.0f, 0.0f, 0.0f, 1.0f);
+  }
+  const float3 ray_rdr = normalize(ray_yup);
+  const float3 ray_gta = rdr1_to_gta_zup(ray_rdr);
+  const float3 cam_gta = rdr1_to_gta_zup(CloudF4(kO_cam_pos).xyz);
+
+  const int step_override = high_detail ? clamp(max_steps, 16, 96) : min(clamp(max_steps, 12, 32), 24);
+  const float4 march_res = RenderSkyVolumetricClouds(
+      pixel_pos, cam_gta, ray_gta, RFX_RDR1_CLOUD_TIME, 0.0f.xxx, step_override, -1.0f);
+
+  if (march_res.a >= 1.0f - 1e-4f) {
     return float4(0.0f, 0.0f, 0.0f, 1.0f);
   }
 
-  // Scale into MCLA's HDR scene exposure (matching xSkyhat oC0 = r0 * HDRExposure)
-  float3 premult_rgb = lerp(radiance * horiz_fade, fog_col * opacity, dist_fog) * hdr_exp;
-  premult_rgb = min(max(premult_rgb, 0.0f), 64.0f);
-  return float4(premult_rgb, saturate(1.0f - opacity));
+  const float3 sky_bg = rfx_rdr1_sky_color(float3(ray_gta.x, ray_gta.z, ray_gta.y));
+  float4 c = rfx_rdr1_shade_clouds(ray_rdr, sky_bg, march_res);
+  c.rgb = max(c.rgb, 0.0f);
+  c.a = saturate(c.a);
+  if (any(isnan(c))) {
+    return float4(0.0f, 0.0f, 0.0f, 1.0f);
+  }
+
+  out_dist = (c.a < 0.999f) ? clamp(s_rfx_cloud_dist, 1.0f, kCloudFar) : kCloudFar;
+
+  // RDR1 aerial perspective + native HDR exposure scaling with hue-preserving safety shoulder.
+  float air = rfx_aerial_transmittance(
+      out_dist,
+      float3(cam_gta.x, cam_gta.z, cam_gta.y),
+      float3(ray_gta.x, ray_gta.z, ray_gta.y),
+      s_cloud_aerial_perspective);
+  const float horizon_w = 1.0f - smoothstep(0.02f, 0.25f, ray_rdr.y);
+  air = lerp(lerp(1.0f, air, 0.65f), air, horizon_w);
+  c.rgb = c.rgb * air + sky_bg * (1.0f - air) * (1.0f - c.a);
+
+  const float exp_scale = rfx_rdr_hdr_exposure();
+  float3 out_rgb = c.rgb * exp_scale;
+  const float lum = dot(out_rgb, float3(0.2126f, 0.7152f, 0.0722f));
+  if (lum > 0.95f) {
+    const float over = lum - 0.95f;
+    const float knee = 0.95f + (over * 0.35f) / (over + 0.35f);
+    out_rgb *= knee / lum;
+  }
+
+  return float4(max(out_rgb, 0.0f), c.a);
 }
 
 #endif  // MCLA_GPU_CLOUDS_COMMON_HLSLI
