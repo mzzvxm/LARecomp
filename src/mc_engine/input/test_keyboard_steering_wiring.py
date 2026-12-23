@@ -129,6 +129,8 @@ namespace larecomp { int photo_zoom = 0; int MenuMousePhotoZoom(const uint8_t*) 
 std::atomic<int16_t> g_photo_pan_x{0}, g_photo_pan_y{0};
 std::atomic<int> g_photo_key_zoom{0};
 std::atomic<uint64_t> g_road_look{0};
+bool g_zoom_trigger_noted = false;
+void MenuCam_NoteZoomTrigger(bool held) { g_zoom_trigger_noted = held; }
 bool photo_front = false;
 bool PhotoSnapShotInFront(const uint8_t*) { return photo_front; }
 namespace larecomp::wheel { bool SteeringWheelPresent(); }
@@ -219,9 +221,10 @@ int main() {
     larecomp::keyboard::SetRoadMouseLookStickY(-20000); memory[15]=0x75; memory[16]=0x30;
     larecomp::keyboard::ApplyRoadMouseLookStick(memory,0,1,status);
     check(RdU16(memory,15)==30000,"larger pad stick value wins over road mouse pitch");
-    status=0x48F; memory[15]=0x11; memory[16]=0x22;
+    g_zoom_trigger_noted=true; status=0x48F; memory[15]=0x11; memory[16]=0x22;
     larecomp::keyboard::ApplyRoadMouseLookStick(memory,0,1,status);
     check(RdU16(memory,15)==0x1122,"failed pad poll is left alone");
+    check(!g_zoom_trigger_noted,"a failed pad poll clears the zoom trigger");
     status=0; larecomp::keyboard::SetRoadMouseLookStickY(32767); memory[15]=0x11; memory[16]=0x22;
     larecomp::keyboard::ApplyRoadMouseLookStick(memory,1,1,status);
     check(RdU16(memory,15)==0x1122,"remote player poll is left alone");
