@@ -1,6 +1,7 @@
 // MCLA GPU renderer -- volumetric clouds, pass 2: temporal resolve (cs_6_0).
 // Reprojects the marched cloud point into the previous frame's clip space (row-vector v * M)
-// and blends with CloudPrevHist using RDR1's 3x3 mean/sigma variance clamp.
+// using 32-bit float cloud distance (RG32F) and blends with CloudPrevHist via RDR1's
+// 3x3 mean/sigma variance clamp (0.93 history weight for smooth, noise-free clouds).
 
 #include "clouds_common.hlsli"
 
@@ -49,11 +50,12 @@ void main(uint3 tid : SV_DispatchThreadID) {
     }
   }
   const float4 mean = m1 * (1.0f / 9.0f);
-  const float4 sigma = sqrt(max(m2 * (1.0f / 9.0f) - mean * mean, 0.0f)) * 1.5f;
+  const float4 sigma = sqrt(max(m2 * (1.0f / 9.0f) - mean * mean, 0.0f)) * 1.75f;
 
   const float2 uv = (float2(tid.xy) + 0.5f) / float2(dim);
   const float3 ray_yup = CloudRayFromUV(uv);
-  const float dist = clamp(depth_tex.Load(int3(tid.xy, 0)).x, 500.0f, kCloudFar);
+  const float raw_dist = depth_tex.Load(int3(tid.xy, 0)).x;
+  const float dist = (isfinite(raw_dist) && raw_dist > 1.0f) ? min(raw_dist, kCloudFar) : kCloudFar;
   const float3 world_pt = CloudF4(kO_cam_pos).xyz + ray_yup * dist;
 
   float2 prev_uv;
@@ -71,8 +73,8 @@ void main(uint3 tid : SV_DispatchThreadID) {
   }
   hist = clamp(hist, mean - sigma, mean + sigma);
 
-  // 88% history weight for crisp, flicker-free temporal convergence
-  float4 o = lerp(cur, hist, 0.88f);
+  // 93% history weight (matches RDR1 CLOUD_HISTORY default) for smooth, dither-free convergence
+  float4 o = lerp(cur, hist, 0.93f);
   o.rgb = max(o.rgb, 0.0f);
   o.a = saturate(o.a);
   g_out0[tid.xy] = o;

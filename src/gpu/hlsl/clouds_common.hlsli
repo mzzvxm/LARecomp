@@ -21,7 +21,7 @@ SamplerState g_samplers[] : register(s0, space1);
 ByteAddressBuffer g_clouds : register(t0, space2);
 #ifdef __spirv__
 [[vk::image_format("rgba16f")]] RWTexture2D<float4> g_out0 : register(u0, space3);
-[[vk::image_format("rg16f")]]   RWTexture2D<float2> g_out1 : register(u1, space3);
+[[vk::image_format("rg32f")]]   RWTexture2D<float2> g_out1 : register(u1, space3);
 #else
 RWTexture2D<float4> g_out0 : register(u0, space3);
 RWTexture2D<float2> g_out1 : register(u1, space3);
@@ -452,7 +452,10 @@ float4 MarchVolumetricClouds(float3 ray_yup, float2 pixel_pos, uint frame, int m
   const float3 ray_gta = rdr1_to_gta_zup(ray_rdr);
   const float3 cam_gta = rdr1_to_gta_zup(CloudF4(kO_cam_pos).xyz);
 
-  const int step_override = high_detail ? clamp(max_steps, 16, 96) : min(clamp(max_steps, 12, 32), 24);
+  // Pass 0 when max_steps <= 0 so rfx_clouds.hlsli uses RDR1's full adaptive step budget per layer.
+  const int step_override = high_detail
+                                ? (max_steps <= 0 ? 0 : clamp(max_steps, 16, 96))
+                                : 24;
   const float4 march_res = RenderSkyVolumetricClouds(
       pixel_pos, cam_gta, ray_gta, RFX_RDR1_CLOUD_TIME, 0.0f.xxx, step_override, -1.0f);
 
