@@ -74,6 +74,26 @@ inline float sqrt(float v) { return std::sqrt(v); }
 inline float asfloat(uint v) { return std::bit_cast<float>(v); }
 #define LSL_MAX_VIEWS 28
 #include "hlsl/lamp_shadow_lookup.hlsli"
+struct float2 {
+  float x = 0, y = 0;
+  float2() = default;
+  float2(float a, float b) : x(a), y(b) {}
+};
+inline float rsqrt(float v) { return 1.0f / std::sqrt(v); }
+// lamp_grid.hlsli's seam. Slots 0 to 4: index1, index2, position, color1, color2. The grid has two cells (uv.x under a half: A, else B); a lamp's place is uv (0.25 or 0.75, 0.5).
+struct FakeGrid {
+  float4 index1[2], index2[2], position[2], color1[2], color2[2];
+};
+inline FakeGrid& Grid() {
+  static FakeGrid f;
+  return f;
+}
+#include "hlsl/lamp_grid.hlsli"
+float4 LgFetch(uint slot, float2 uv) {
+  const int i = uv.x < 0.5f ? 0 : 1;
+  const FakeGrid& f = Grid();
+  return slot == 0 ? f.index1[i] : slot == 1 ? f.index2[i] : slot == 2 ? f.position[i] : slot == 3 ? f.color1[i] : f.color2[i];
+}
 }  // namespace hlsl_shim
 
 namespace lg = larecomp::gpu;
@@ -1227,6 +1247,15 @@ void TestPass(const std::string& gpu_dir) {
     CheckNear(out[i], -term[i], 1e-5 * std::fabs(term[i]) + 1e-9, "subtract: the pixel loses exactly the lamp's term in full shadow (what the grid added)");
   }
   Check(!lp::PixelLampShadowed(sub, units, &w.frame, true, 0, lit_p, normal, albedo, 1.0f, depth, out), "subtract: a lit pixel is left alone (the pass draws nothing: discard)");
+  // what the game's grid added here bounds what is taken: nothing for a lamp the pixel's cell does not hold, never more than the term
+  const float none[3] = {0.0f, 0.0f, 0.0f};
+  const float less[3] = {term[0] * 0.25f, term[1] * 0.25f, term[2] * 0.25f};
+  const float more[3] = {term[0] * 4.0f, term[1] * 4.0f, term[2] * 4.0f};
+  Check(!lp::PixelLampShadowed(sub, units, &w.frame, true, 0, p, normal, albedo, 1.0f, depth, out, nullptr, false, 1.0f, none), "subtract: the grid added nothing here: nothing is taken");
+  Check(lp::PixelLampShadowed(sub, units, &w.frame, true, 0, p, normal, albedo, 1.0f, depth, out, nullptr, false, 1.0f, less), "subtract: the grid added part of the term");
+  CheckNear(out[0], -less[0], 1e-5 * std::fabs(term[0]), "subtract: no more is taken than the grid added");
+  lp::PixelLampShadowed(sub, units, &w.frame, true, 0, p, normal, albedo, 1.0f, depth, out, nullptr, false, 1.0f, more);
+  CheckNear(out[0], -term[0], 1e-5 * std::fabs(term[0]), "subtract: no more is taken than the pass's own term");
   // own: in shadow nothing, lit the term
   Check(!lp::PixelLampShadowed(own, units, &w.frame, true, 0, p, normal, albedo, 1.0f, depth, out), "own: a shadowed pixel gets no light");
   float own_term[3];
@@ -1453,16 +1482,17 @@ void TestPass(const std::string& gpu_dir) {
             Has(ps, "LslLampLit(l.shadow_kind, l.first_view, l.view_count, l.shadow_weight, l.pos.x, l.pos.y, l.pos.z, world.x, world.y, world.z, lamp_normal.x, lamp_normal.y, lamp_normal.z, lamp_head.y, uint(LSL_MODE_SURFACE))") &&
             Has(ps, "const float3 lamp_normal = LpShadowNormal(g, p, world, normal);"),
         "the shader looks a street lamp up through the lamps' lookup, with the depth plane's geometric normal as the headlights");
-  Check(Has(ps, "add = game_lit ? -add * (1.0f - lamp_vis) : add * lamp_vis;") && Has(ps, "(l.flags & uint(LL_FLAG_GAME_LIT)) != 0u"),
+  Check(Has(ps, "add = lamp_vis < 1.0f ? -LpGameAdded(l, g, world, normal, lit_albedo, add) * (1.0f - lamp_vis) : float3(0.0f, 0.0f, 0.0f);") && Has(ps, "add *= lamp_vis;") &&
+            Has(ps, "const float3 game = lit_albedo * LgTerm(") && Has(ps, "return min(NgFinite3(game), add);") && Has(ps, "(l.flags & uint(LL_FLAG_GAME_LIT)) != 0u"),
         "a game lamp's shadowed share is taken away, an owned lamp's light is multiplied");
   // INTEGRATION-TRIAL: the lookups are inside LpShadowed (called by LpOneLight once the term is known), the lamps' before the headlights' path
   const size_t lit_at = ps.find("float3 add = NgFinite3(LpLightAt(l, g, world, normal, albedo, lit, mat));");
   const size_t lamp_at = ps.find("LslLampLit(");
   const size_t head_at = ps.find("add *= LslLightLit(");
-  const size_t call_at = ps.find("return LpShadowed(l, g, flags, p, world, normal, add);");
+  const size_t call_at = ps.find("return LpShadowed(l, g, flags, p, world, normal, add, albedo * saturate(lit));");
   Check(lit_at != std::string::npos && lamp_at != std::string::npos && head_at != std::string::npos && call_at != std::string::npos && lamp_at < head_at && lit_at < call_at,
         "the lamp's lookup runs after the term is known (LpOneLight calls LpShadowed once it is) and before the headlights' path");
-  Check(Has(ps, "LP_OFF_DEBUG") && Has(ps, "LP_DEBUG_VISIBILITY") && Has(ps, "LP_DEBUG_LAMPS") && Has(ps, "LP_DEBUG_REMOVE") && Has(ps, "return float4(-add, 1.0f);"), "the debug pictures and the units check are there");
+  Check(Has(ps, "LP_OFF_DEBUG") && Has(ps, "LP_DEBUG_VISIBILITY") && Has(ps, "LP_DEBUG_LAMPS") && Has(ps, "LP_DEBUG_REMOVE") && Has(ps, "return float4(-LpGameAdded(l, g, world, normal, lit_albedo, add), 1.0f);"), "the debug pictures and the units check are there");
   Check(Has(ps, "if ((flags & uint(LP_FLAG_LAMP_SHADOW)) == 0u") && Has(ps, "if (!rt_ref) {\n          if (game_lit) {\n            return float4(0.0f, 0.0f, 0.0f, 0.0f);"),
         "a game lamp with no table takes nothing (and with a ray traced channel the ray's visibility alone decides)");
 }
@@ -1556,6 +1586,56 @@ void RasterisePlane(const lg::LocalShadowView& v, uint32_t atlas_w, uint32_t atl
       }
     }
   }
+}
+
+// The game's street lamp grid as the pass reads it (hlsl/lamp_grid.hlsli, compiled above), against numbers worked out by hand.
+void TestLampGrid() {
+  using namespace hlsl_shim;
+  FakeGrid& f = Grid();
+  // Cell A (x under 0) holds the lamp at (-10, 8, 0) twice over two places of another lamp; cell B (x from 0) holds only the other one, at (500, 8, 500).
+  f.index1[0] = float4(0.75f, 0.5f, 0.25f, 0.5f);
+  f.index2[0] = float4(0.75f, 0.5f, 0.0f, 0.0f);
+  f.index1[1] = float4(0.75f, 0.5f, 0.75f, 0.5f);
+  f.index2[1] = float4(0.75f, 0.5f, 0.0f, 0.0f);
+  f.position[0] = float4(-10.0f, 0.0f, 0.0f, 1.0f);     // the lamp: x, z, cone scale 0 and bias 1 (omni)
+  f.position[1] = float4(500.0f, 500.0f, 0.0f, 1.0f);   // the other
+  f.color1[0] = float4(1.0f, 0.5f, 0.25f, 64.0f / 256.0f);  // I = 64
+  f.color1[1] = float4(1.0f, 1.0f, 1.0f, 1.0f);
+  f.color2[0] = float4(0.0f, 0.0f, 0.0f, 0.5f);         // height 0.5 x 20 - 2 = 8
+  f.color2[1] = f.color2[0];
+  LgGrid g{};
+  g.index1 = 0;
+  g.index2 = 1;
+  g.position = 2;
+  g.color1 = 3;
+  g.color2 = 4;
+  g.valid = 1;
+  g.height_scale = 20.0f;
+  g.height_bias = -2.0f;
+  g.cell = float4(0.001f, 0.001f, 0.5f, 0.5f);
+  g.fill = 0.5f;
+  const float3 lamp(-10.0f, 8.0f, 0.0f), down(0.0f, -1.0f, 0.0f), up(0.0f, 1.0f, 0.0f);
+  const float3 ground(-10.0f, -8.0f, 0.0f);  // 16 m straight below: I / d^2 = 64 / 256
+  const LgLamp held = LgFind(g, ground, lamp);
+  const float3 term = LgTerm(g, held, ground, up, lamp, down, 3.0f);
+  Check(held.found == 1.0f && std::fabs(term.x - 0.375f) < 1.0e-5f && std::fabs(term.y - 0.1875f) < 1.0e-5f && std::fabs(term.z - 0.09375f) < 1.0e-5f,
+        "a lamp the cell holds: the game's colour x I / d^2 x night x the fill factor");
+  const float3 elsewhere(10.0f, -8.0f, 0.0f);
+  Check(LgFind(g, elsewhere, lamp).found == 0.0f && LgTerm(g, LgFind(g, elsewhere, lamp), elsewhere, up, lamp, down, 3.0f).x == 0.0f, "a cell that does not hold the lamp: nothing may be taken away");
+  Check(LgFind(g, ground, float3(-10.0f, 30.0f, 0.0f)).found == 0.0f, "another lamp over the same place (a different height) is not taken for it");
+  // the lamp only in the fourth place (the second grid's zw)
+  f.index1[0] = float4(0.75f, 0.5f, 0.75f, 0.5f);
+  f.index2[0] = float4(0.75f, 0.5f, 0.25f, 0.5f);
+  Check(LgFind(g, ground, lamp).found == 1.0f, "a lamp in the cell's fourth place lit the pixel too");
+  // far out the grid's half floats step by two metres
+  const float3 far_lamp(-2601.5f, 8.0f, 3001.5f);
+  f.position[0] = float4(-2600.0f, 3000.0f, 0.0f, 1.0f);
+  Check(LgFind(g, ground, far_lamp).found == 1.0f, "past 2048 a lamp 1.5 m from its grid entry is that entry's");
+  Check(LgFind(g, ground, float3(-2602.5f, 8.0f, 3000.0f)).found == 0.0f, "past 2048 a lamp 2.5 m away is another");
+  f.position[0] = float4(-10.0f, 0.0f, 0.0f, 1.0f);
+  Check(LgFind(g, ground, float3(-11.5f, 8.0f, 0.0f)).found == 0.0f, "near the origin the reach stays a metre");
+  g.valid = 0;
+  Check(LgFind(g, ground, lamp).found == 0.0f, "no grid seen this frame: nothing may be taken away");
 }
 
 void TestPortToThePass(const std::string& gpu_dir) {
@@ -1777,6 +1857,7 @@ int main(int argc, char** argv) {
   TestLookup();
   TestHlslTwin(gpu_dir);
   TestPass(gpu_dir);
+  TestLampGrid();
   TestPortToThePass(gpu_dir);
   TestDrive();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
