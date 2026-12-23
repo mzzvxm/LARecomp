@@ -106,8 +106,8 @@ bool PhoneScreenUp();
 // Any of kb_ui_up/down/left/right is held (the map's change-target keys): the map
 // mouse gives the selection back to the pad/keys while it is true. Any thread.
 bool MapNavigationKeyHeld();
-// A Look Back key is held.
-bool LookBackKeyHeld();
+// The player looks back: a Look Back key is held, or the game's look back action is down (the controller's button).
+bool LookBackHeld();
 // Called after everything else has written the local player's pad state: notes whether a trigger is held (the garage view's zoom).
 void ApplyRoadMouseLookStick(uint8_t* base, uint32_t user, uint32_t state, uint64_t& result);
 // The left or the right mouse button is held (the window's events; any thread): off the road that drag turns the mouse into the right stick
