@@ -155,6 +155,10 @@ void VolumetricClouds::Shutdown() {
   noise_.Shutdown(heap_, frames_);
   for (auto& s : cb_set_) s.reset();
   for (auto& b : cb_) b.reset();
+  for (auto& b : sun_readback_) b.reset();
+  sun_readback_frame_.fill(0);
+  sun_transmittance_ = 1.0f;
+  recorded_frame_ = 0;
   for (auto& p : composite_pipelines_) p.reset();
   for (auto& s : composite_shaders_) s.reset();
   for (auto& p : env_composite_pipelines_) p.reset();
