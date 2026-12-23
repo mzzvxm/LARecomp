@@ -2549,9 +2549,13 @@ void SetRoadMouseLookStickY(int16_t y) {
 }
 
 void ApplyRoadMouseLookStick(uint8_t* base, uint32_t user, uint32_t state, uint64_t& result) {
-    if (!base || !state || (result & 0xFFFFFFFFull) != 0) return;
+    if (!base || !state) return;
     const uint32_t u = user & 0xFF;
     if (u != 0 && u != 0xFF) return;
+    if ((result & 0xFFFFFFFFull) != 0) {
+        MenuCam_NoteZoomTrigger(false);  // no controller to read: a trigger held when it went away is not held now
+        return;
+    }
     // This runs after everything else that writes the pad state, so these are the triggers the game reads.
     MenuCam_NoteZoomTrigger(base[state + 6] > 30 || base[state + 7] > 30);  // X_INPUT_STATE LT at +6, RT at +7
     const uint64_t v = g_road_look.load(std::memory_order_relaxed);
