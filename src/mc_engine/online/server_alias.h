@@ -179,6 +179,24 @@ inline void SetPairForTests(const std::string& name, const std::string& address)
     s.asked = false;
 }
 
+// A whole IPv4 address in 127.0.0.0/8 and nothing else: not a name that only begins like one.
+inline bool IsLoopbackNumber(const std::string& text) {
+    int parts = 0, value = 0, digits = 0;
+    for (size_t i = 0; i <= text.size(); ++i) {
+        const char c = i < text.size() ? text[i] : '.';
+        if (c >= '0' && c <= '9' && digits < 3) {
+            value = value * 10 + (c - '0');
+            ++digits;
+        } else if (c == '.' && digits > 0 && value <= 255 && (parts > 0 || value == 127)) {
+            ++parts;
+            value = digits = 0;
+        } else {
+            return false;
+        }
+    }
+    return parts == 4;
+}
+
 // For runs against local servers: "name,address[,ms]" in LARECOMP_TEST_SERVER_PAIR puts them in place of the
 // official pair. Only a loopback address is taken. Returns the ms a look-up should take to answer, -1 for no
 // delay given.
@@ -187,9 +205,11 @@ inline int UseTestPairFromEnvironment() {
     if (!pair) return -1;
     const std::string text = pair;
     const size_t comma = text.find(',');
-    if (comma == std::string::npos || text.compare(comma + 1, 4, "127.") != 0) return -1;
+    if (comma == std::string::npos) return -1;
     const size_t second = text.find(',', comma + 1);
-    SetPairForTests(text.substr(0, comma), text.substr(comma + 1, second - comma - 1));
+    const std::string number = text.substr(comma + 1, second == std::string::npos ? second : second - comma - 1);
+    if (!IsLoopbackNumber(number)) return -1;
+    SetPairForTests(text.substr(0, comma), number);
     return second == std::string::npos ? -1 : std::atoi(text.c_str() + second + 1);
 }
 
