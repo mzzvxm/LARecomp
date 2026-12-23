@@ -25,7 +25,7 @@ void ReadArgument() {
     g_target = plan.parsed.target;
     {
         const larecomp::online_version::PreflightResult refusal = larecomp::online_version::Preflight(
-            [&] { return larecomp::relay_info::CachedQueryRange(g_target.host, g_target.port, 400); });
+            [&] { return larecomp::relay_info::CachedQueryRange(larecomp::server_alias::DialHost(g_target.host), g_target.port, 400); });
         if (refusal) {
             LARECOMP_APP_WARN("[join_server] --join_server=\"{}\": {}", text,
                               refusal.message);

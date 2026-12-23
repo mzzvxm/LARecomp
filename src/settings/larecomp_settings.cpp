@@ -688,6 +688,11 @@ bool RestoreValue(std::string_view name, std::string_view value, Source source) 
   return static_cast<bool>(s->SetText(layer, value));
 }
 
+bool ReplaceValue(std::string_view name, std::string_view value) {
+  rex::SettingBase* s = ls::Find(name);
+  return s && static_cast<bool>(s->SetText(s->GetLayer(), value));
+}
+
 bool HasNonDefaultValue(std::string_view name) {
   rex::SettingBase* s = ls::Find(name);
   return s && s->GetText() != s->GetDefaultText();

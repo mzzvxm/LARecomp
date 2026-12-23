@@ -274,7 +274,9 @@ public:
     void Start() { thread_ = std::thread([this] { Loop(); }); }
     uint16_t port() const { return port_; }
     std::string Address() const { return "127.0.0.1:" + std::to_string(port_); }
-    std::string CanonicalName() const { return idn::CanonicalRelayName("127.0.0.1", port_); }
+    std::string CanonicalName() const { return idn::CanonicalRelayName(name_, port_); }
+    // The host a proof must name, where the relay is not known as 127.0.0.1.
+    void SetName(const std::string& name) { name_ = name; }
     int hellos() const { return hellos_; }
     int proofs() const { return proofs_; }
     bool Admitted(const std::string& nick) {
@@ -334,6 +336,7 @@ private:
 
     Sock sock_ = kBadSock;
     uint16_t port_ = 0;
+    std::string name_ = "127.0.0.1";
     std::atomic<bool> stop_{false};
     std::atomic<bool> silent_{false};
     std::thread thread_;

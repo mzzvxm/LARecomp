@@ -22,9 +22,11 @@
 //   PC latency plugins, then nvngx_dlss.dll through NGX) used to start in the background five
 //   seconds after the game first drew, whether DLSS was ever used or not (the warm-up: about ten
 //   seconds of one worker thread, so that the first live switch to DLSS takes tens of milliseconds
-//   and not ten seconds). The warm-up now waits for a sign that the player may switch: the UPSCALING
-//   row was shown (the pause menu's UPSCALING page), or DLSS frame generation is chosen. DLSS chosen
-//   itself starts Streamline as before (Request and Prepare). On Vulkan Streamline has to be loaded
+//   and not ten seconds). The warm-up now waits for a sign that the player may switch: interest in
+//   the UPSCALING or FRAME GENERATION row (RowInterest below), or DLSS frame generation chosen.
+//   Showing the menu page is no sign: the start can hitch the game, and most visits to that page
+//   change something else. DLSS chosen itself starts Streamline as before (Request and Prepare).
+//   On Vulkan Streamline has to be loaded
 //   before the instance and only when DLSS is the saved choice at the start: not lazy, not changed.
 //
 // The A/B switch: mcla_gpu_upscaler_lazy_load (debug only, launch argument, default on). Off gives
@@ -34,6 +36,8 @@
 
 #include <atomic>
 #include <cstdint>
+#include <string>
+#include <string_view>
 
 namespace mcla::gpu::upscaler_load {
 
@@ -113,6 +117,38 @@ class Interest {
 
  private:
   std::atomic<bool> noted_{false};
+};
+
+// The sign of interest the pause menu gives: the selection rests on the UPSCALING or FRAME
+// GENERATION row for kRestMs, or either setting changes while their page is open. Showing the page
+// is no sign, and neither is a selection that only passes over a row. One thread (the menu's).
+class RowInterest {
+ public:
+  static constexpr uint64_t kRestMs = 500;
+
+  // Once per menu update while the page is on top. `on_row`: the selection is on one of the two
+  // rows. `values`: the two settings' text. True when there is interest.
+  bool Update(bool on_row, std::string_view values, uint64_t now_ms) {
+    if (!open_) {
+      open_ = true;
+      opened_values_ = values;
+    }
+    if (!on_row) {
+      resting_ = false;
+    } else if (!resting_) {
+      resting_ = true;
+      since_ms_ = now_ms;
+    }
+    return values != opened_values_ || (resting_ && now_ms - since_ms_ >= kRestMs);
+  }
+  // The page is not on top.
+  void Closed() { open_ = resting_ = false; }
+
+ private:
+  bool open_ = false;
+  bool resting_ = false;
+  uint64_t since_ms_ = 0;
+  std::string opened_values_;
 };
 
 struct WarmupInputs {

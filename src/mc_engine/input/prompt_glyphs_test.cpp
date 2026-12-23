@@ -4,6 +4,8 @@
 //   cmake --build <dir> --target larecomp_prompt_glyphs_test, then run it (exit 0 = passed).
 // Or by hand: clang++ -std=c++20 -I src/mc_engine src/mc_engine/input/prompt_glyphs_test.cpp -o prompt_glyphs_test
 
+#include <fstream>
+#include <filesystem>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -15,7 +17,6 @@
 #include "prompt_glyphs.h"
 #include "map_mouse_core.h"
 #include "camera_prompt_core.h"
-#include "camera_prompt_art.h"
 
 namespace {
 
@@ -357,6 +358,13 @@ void TestUiSignals() {
     CHECK(ContextForScreen(true, Ui(false, false, false), "NAVSYSMOVIE") == Context::Drive);
     CHECK(ContextForScreen(false, Ui(false, true, false), "NAVSYSMOVIE") == Context::Menu);
     CHECK(ContextForScreen(true, Ui(false, false, false), "HUDMOVIE") == Context::Drive);
+    // The garage's car view selects no movie: it is a screen all the same, and B is the menu's back key there, not the driving key.
+    UiSignals view;
+    view.view = true;
+    CHECK(view.any() && !(view == UiSignals{}));
+    CHECK(ContextForScreen(true, view, "") == Context::Menu);
+    CHECK((KeyCvars(Slot::B, ContextForScreen(true, view, ""))[0] == "kb_ui_back"));
+    CHECK(DescribeUi(view, "") == "view");
     CHECK(ContextNeedsRepaint(Family::Keyboard, Context::Map, Context::Menu));
     CHECK(ContextNeedsRepaint(Family::Keyboard, Context::Menu, Context::Map));
     CHECK(ContextNeedsRepaint(Family::Keyboard, Context::Menu, Context::Drive));
@@ -875,6 +883,53 @@ void TestPhotoKeyRouting() {
           !PhotoSuppressesNav(false, PhotoNavKey::Pan, v));
 }
 
+void TestMapKeyPan() {
+    using namespace larecomp::mapmouse;
+    using Lists = std::array<std::vector<uint8_t>, 4>;
+    const uint8_t kUp = 0x26, kDown = 0x28, kLeft = 0x25, kRight = 0x27;
+    const Lists defaults = {{{kUp, 'W'}, {kDown, 'S'}, {kLeft, 'A'}, {kRight, 'D'}}};
+    const std::vector<uint8_t> others = {0x0D, 0x20, 0x1B, 'X', 'Y', 'Q', 'E', 'M'};
+    using Pans = std::array<bool, 4>;
+    CHECK(MapPanLetters(defaults, others) == (Pans{true, true, true, true}));
+    // A letter with another job keeps it: another menu key, the map key, another direction.
+    CHECK(MapPanLetters(defaults, {'W'}) == (Pans{false, true, true, true}));
+    CHECK(MapPanLetters(defaults, {'D', 'S'}) == (Pans{true, false, true, false}));
+    CHECK(MapPanLetters({{{'E'}, {'D'}, {'S'}, {'F'}}}, {}) == (Pans{true, false, true, false}));
+    // A letter that is the only key of its direction stays that direction.
+    CHECK(MapPanLetters({{{'W'}, {kDown, 'S'}, {'A'}, {kRight, 'D'}}}, {}) == (Pans{false, true, false, true}));
+    // Menu keys moved off the letters leave all four free.
+    CHECK(MapPanLetters({{{kUp, 'I'}, {kDown, 'K'}, {kLeft, 'J'}, {kRight, 'L'}}}, {}) == (Pans{true, true, true, true}));
+
+    MapPanStick s = MapPanStickFor(true, false, false, false);
+    CHECK(s.x == 0 && s.y == 32767);
+    s = MapPanStickFor(false, true, false, false);
+    CHECK(s.x == 0 && s.y == -32767);
+    s = MapPanStickFor(false, false, true, false);
+    CHECK(s.x == -32767 && s.y == 0);
+    s = MapPanStickFor(true, false, false, true);
+    CHECK(s.x == 23170 && s.y == 23170);
+    s = MapPanStickFor(true, true, true, true);
+    CHECK(s.x == 0 && s.y == 0);
+
+    // Gas held on the way into the map does not pan until released; a key pressed on the map pans while held.
+    MapPanArm arm;
+    const Pans w{true, false, false, false}, wd{true, false, false, true}, none{};
+    CHECK(arm.Step(false, w) == none);
+    CHECK(arm.Step(true, w) == none);
+    CHECK(arm.Step(true, wd) == (Pans{false, false, false, true}));
+    CHECK(arm.Step(true, none) == none);
+    CHECK(arm.Step(true, w) == w);
+    CHECK(arm.Step(true, w) == w);
+    CHECK(arm.Step(false, w) == none);
+
+    // The keys' stick stays ignored for a few ticks after release, then a pad's stick counts again.
+    MapKeyPanTail tail;
+    CHECK(!tail.Step(false));
+    CHECK(tail.Step(true));
+    for (int i = 1; i < MapKeyPanTail::kTicks; ++i) CHECK(tail.Step(false));
+    CHECK(!tail.Step(false));
+}
+
 void TestMapMouseOwnership() {
     using namespace larecomp::mapmouse;
     CHECK(!MapNavTakesSelection(false, 0, 0, 0));
@@ -890,31 +945,22 @@ void TestMapMouseOwnership() {
     CHECK(MapOwnershipAfter(true, false, false) && !MapOwnershipAfter(true, true, true));
 }
 
-void TestCameraMouseArt() {
-    const Bitmap drag = CameraMouseArt(false), wheel = CameraMouseArt(true);
-    CHECK(drag.width == 64 && drag.height == 64 && wheel.width == 64 && wheel.height == 64);
-    CHECK(AlphaAt(drag, 20, 12) == 255 && AlphaAt(drag, 36, 12) == 0);  // left button filled, right open
-    CHECK(AlphaAt(wheel, 20, 12) == 0 && AlphaAt(wheel, 28, 12) == 255 &&
-          AlphaAt(wheel, 32, 12) == 255 && AlphaAt(wheel, 36, 12) == 255 && AlphaAt(wheel, 40, 12) == 0);  // solid 3 px wheel
-    CHECK(AlphaAt(drag, 14, 13) == 255 && AlphaAt(drag, 61, 37) == 255);  // both curved arrows
-    bool outside = false;
-    for (int y = 0; y < 64; ++y) for (int x = 0; x < 64; ++x)
-      if ((x < 16 || x >= 48) && AlphaAt(wheel, x, y) != 0) outside = true;
-    CHECK(!outside);  // Zoom has no side marks
-    CHECK(MeasureInk(Resample(drag, 12, 14)).valid());
-    CHECK(MeasureInk(Resample(wheel, 12, 14)).valid());
-    const Bitmap keys = CameraKeyClusterArt();
-    CHECK(keys.width == 64 && keys.height == 64);
-    CHECK(AlphaAt(keys, 2, 2) == 255 && AlphaAt(keys, 34, 2) == 255 &&
-          AlphaAt(keys, 2, 34) == 255 && AlphaAt(keys, 34, 34) == 255);  // four filled caps
-    CHECK(AlphaAt(keys, 30, 2) == 0 && AlphaAt(keys, 0, 0) == 0 && AlphaAt(keys, 63, 63) == 0);
-    CHECK(AlphaAt(keys, 10, 7) == 0 && AlphaAt(keys, 13, 39) == 0 && AlphaAt(keys, 42, 39) == 0);  // knocked-out letters
-    CHECK(AlphaAt(keys, 17, 8) == 255 && AlphaAt(keys, 17, 26) == 0);  // W has a V bottom, not a top notch
+// Photo mode's Pan, Zoom and Rotate prompts are made of pictures in src/keycaps: each must be there at the prompt's 64x64.
+void TestCameraPromptPictures() {
+    const auto folder = std::filesystem::path(__FILE__).parent_path() / "../../keycaps";
+    for (const char* name : {"mouse_drag", "mouse_wheel", "w", "a", "s", "d"}) {
+        std::ifstream file(folder / (std::string(name) + ".png"), std::ios::binary);
+        std::array<char, 24> head{};
+        file.read(head.data(), head.size());
+        // PNG signature, then IHDR with the width and height as big-endian words at bytes 16 and 20.
+        CHECK(file && std::string_view(head.data() + 1, 3) == "PNG");
+        CHECK(head[19] == 64 && head[23] == 64 && head[18] == 0 && head[22] == 0);
+    }
 }
 
 int main() {
     TestSlotTables();
-    TestCameraMouseArt();
+    TestCameraPromptPictures();
     TestContext();
     TestUiSignals();
     TestKeyCvars();
@@ -942,6 +988,7 @@ int main() {
     TestSlotBackdrops();
     TestPhotoKeyRouting();
     TestMapMouseOwnership();
+    TestMapKeyPan();
     TestPhotoMousePrompt();
     std::printf("prompt_glyphs_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;

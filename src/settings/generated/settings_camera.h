@@ -114,19 +114,17 @@ class CameraSettings final : public rex::SettingOwner {
     "followed rather than overridden.", rex::Range{1.0, 200.0}, rex::kDebugOnly);
 
   REX_SETTING(f64, cam_freelook_pitch_limit, 0.7, "How much tilt the mouse may accumulate, in radians. This caps our own "
-    "angle; on the boom path a smaller cap scales the injected right-stick deflection against the game's full lift.", rex::Range{0.05, 1.5}, rex::kDebugOnly);
+    "angle.", rex::Range{0.05, 1.5}, rex::kDebugOnly);
 
   // The shipped camera recentres itself: LookaroundDelayTime then
   // LookaroundDecayRate. Not reproducing that was the difference between a free
   // look and a view that silently accumulates every stray twitch of the mouse
   // until the car is sitting crooked and there is no way to put it back.
-  REX_SETTING(f64, cam_freelook_return_delay, 0.35, "Seconds the mouse has to sit still before the view starts easing back "
-    "behind the car. The game's own equivalent is LookaroundDelayTime. Set it "
-    "very high to keep the view wherever it was left.", rex::Range{0.0, 30.0});
+  REX_SETTING(f64, cam_freelook_return_delay, 1.5, "Mouse look: how long the view waits after your last turn before it swings back behind the car. "
+    "INSTANT (0 seconds) starts the swing right away. With the mouse, the view stays where you leave it while the car is parked.", rex::Range{0.0, 30.0});
 
-  REX_SETTING(f64, cam_freelook_return_rate, 4.0, "How quickly the matrix-fallback view eases back once the delay is up, as a "
-    "fraction of the remaining angle per second. On the driving boom the game's own LookaroundDecayRate returns the view "
-    "like the pad, so this rate only applies when the boom path is off.", rex::Range{0.1, 40.0});
+  REX_SETTING(f64, cam_freelook_return_rate, 4.0, "How fast the view swings back behind the car once the delay is up. 4 is "
+    "the calm speed; higher is faster. The swing always starts and ends gently.", rex::Range{0.1, 40.0});
 
   // The sensitivity rule (mouse_look_core.h): radians of view per RAW mouse count. At Windows' default pointer speed one count was one cursor pixel, which is what this
   // used to be measured in, so 0.0035 keeps the same feel at default sensitivity whatever the mouse's DPI is (360 degrees = 1795 counts: 5.7 cm at 800 DPI, 2.8 cm at 1600).
@@ -139,7 +137,7 @@ class CameraSettings final : public rex::SettingOwner {
     "first approach. It is skipped on the driving boom path so the game's own recentre keeps working.", rex::kDebugOnly);
 
   REX_SETTING(f64, cam_freelook_yaw_limit, 3.14159, "How far the view may turn left or right, in radians. Pi is all the way "
-    "round. This caps our own angle; the boom path also uses the game's own lookaround limits.", rex::Range{0.1, 3.15}, rex::kDebugOnly);
+    "round. This caps our own angle.", rex::Range{0.1, 3.15}, rex::kDebugOnly);
 
   // ── Driving the camera object the probe found ──────────────────────────
   //
@@ -224,7 +222,7 @@ class CameraSettings final : public rex::SettingOwner {
 
   REX_SETTING(f64, cam_chase_aim_height, 0.0, "Height of the point the chase camera looks at, metres added to the game's.", rex::Range{-1.0, 2.0});
 
-  REX_SETTING(f64, cam_cockpit_height, 0.0, "Cockpit camera eye height, metres added to the game's.", rex::Range{-0.3, 0.3});
+  REX_SETTING(f64, cam_cockpit_height, 0.0, "Cockpit camera eye height, metres added to the game's. Values below 0 count as 0.", rex::Range{-0.3, 0.3});
 
   REX_SETTING(f64, cam_cockpit_forward, 0.0, "Cockpit camera eye forward (positive) or back, metres.", rex::Range{-0.4, 0.4});
 
