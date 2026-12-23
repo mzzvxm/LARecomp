@@ -50,7 +50,10 @@ float UiAlpha() {
 bool Renderer::ApplyUiFade() {
   const bool hidden = g_hidden_for_still.load(std::memory_order_relaxed);
   layers_.SetUiHidden(hidden);
-  const float asked = hidden ? 0.0f : ClampUiAlpha(larecomp::settings::mcla_cin_hud_alpha.Get());
+  if (guest_presents_ > 0 && first_present_seconds_ == 0.0) first_present_seconds_ = SecondsNow();
+  const bool boot = HideBootUi(larecomp::settings::skip_intro.Get(), guest_presents_,
+                               first_present_seconds_ == 0.0 ? 0.0 : SecondsNow() - first_present_seconds_);
+  const float asked = hidden || boot ? 0.0f : ClampUiAlpha(larecomp::settings::mcla_cin_hud_alpha.Get());
   const bool armed = g_armed.load(std::memory_order_relaxed);
   if (ui_fade_.AtRest(asked, armed, ui_fade_layers_)) {
     return false;  // at rest at 1: the game's frame, nothing asked for
