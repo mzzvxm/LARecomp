@@ -360,6 +360,10 @@ add_executable(larecomp_descriptor_count_test EXCLUDE_FROM_ALL descriptor_count_
 # Every compute pipeline the renderer makes states its thread group size, which Metal dispatches with:
 #   cmake --build <dir> --target larecomp_compute_group_test, then run src/gpu/larecomp_compute_group_test <src/gpu dir> (exit 0 = passed).
 add_executable(larecomp_compute_group_test EXCLUDE_FROM_ALL compute_group_test.cpp)
+
+# The clouds and sky's rules that need no device and no game (clouds_rules_test.cpp):
+#   cmake --build <dir> --target larecomp_clouds_rules_test, then run src/gpu/larecomp_clouds_rules_test <src/gpu dir> (exit 0 = passed).
+add_executable(larecomp_clouds_rules_test EXCLUDE_FROM_ALL clouds_rules_test.cpp)
 # The GPU class rule and the `auto` table (gpu_class.h) have a check that needs no renderer:
 #   cmake --build <dir> --target larecomp_gpu_class_test, then run src/gpu/larecomp_gpu_class_test (exit 0 = passed).
 add_executable(larecomp_gpu_class_test EXCLUDE_FROM_ALL gpu_class_test.cpp)

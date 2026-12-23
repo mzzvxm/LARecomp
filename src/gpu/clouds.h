@@ -18,6 +18,8 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
+#include <vector>
 
 #include <plume_render_interface.h>
 
@@ -142,6 +144,23 @@ class VolumetricClouds {
     float hdr_sun_exposure = 1.0f;
   };
 
+  // Every pipeline the clouds and the sky draw with, listed for the renderer's pipeline builder (host_precache.h):
+  // the four compute passes, then each composite per sample count (+ log2 of the count).
+  enum Variant : uint32_t {
+    kVMarch = 0,
+    kVResolve,
+    kVPano,
+    kVSkyLut,
+    kVComposite = 4,
+    kVEnvComposite = 8,
+    kVSkyComposite = 12,
+  };
+  bool MakeLayoutAndShaders();
+  std::vector<uint32_t> Variants() const;
+  std::unique_ptr<plume::RenderPipeline> MakePipeline(uint32_t variant);
+  bool Pipeline(std::unique_ptr<plume::RenderPipeline>& slot, uint32_t variant);
+  // False while the pipelines of a switch made during play are still being made in the background.
+  bool PipelinesBuilt();
   bool EnsurePipelines(uint32_t host_samples);
   bool EnsureBuffers(uint32_t frame_slot);
   bool EnsureTargets(uint32_t march_w, uint32_t march_h, bool want_pano, bool want_clouds, bool want_pbr);
@@ -180,6 +199,9 @@ class VolumetricClouds {
   std::unique_ptr<plume::RenderPipeline> pbrsky_ps_pipelines_[4];
   bool env_composited_this_frame_ = false;
   bool pipelines_failed_ = false;
+  bool layout_ready_ = false;
+  bool listed_ = false;  // handed to the builder
+  bool built_ = false;   // none of them is still being made
 
   // Per-frame-slot constant buffers
   std::array<std::unique_ptr<plume::RenderBuffer>, kFramesInFlight> cb_;
