@@ -354,25 +354,38 @@ private:
         own.host = host_;
         own.port = port_;
         if (!rmr::client::AsksFirst({}, own)) return;
-        const std::string key = host_ + ":" + std::to_string(port_);
+        key_ = host_ + ":" + std::to_string(port_);
         const int64_t now = int64_t(std::time(nullptr));
-        std::optional<bool> theirs = Recall(a_.choice_file, key, now);
+        // A rating names a ride by its number: it goes where the rides were listed from, without asking again.
+        std::optional<bool> theirs;
+        if (a_.sub == RemoteSub::kRmrRate) theirs = ListedFrom(a_.choice_file, key_);
+        if (!theirs) theirs = Recall(a_.choice_file, key_, now);
         if (!theirs) {
             const auto start = std::chrono::steady_clock::now();
             theirs = rmr::client::AnswersAt(own, std::min(a_.connect_timeout_ms, kToolAskConnectMs),
                                             std::min(a_.io_timeout_ms, kToolAskIoMs), 1);
             asked_ms_ = int(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count());
-            Remember(a_.choice_file, key, *theirs, now);
+            theirs = Remember(a_.choice_file, key_, *theirs, now, int64_t(std::time(nullptr)));
         }
+        theirs_ = *theirs;
         if (*theirs) return;
         host_ = rmr::client::OfficialTarget().host;
         port_ = a_.official_port;
         st.address = host_ + ":" + std::to_string(port_);
     }
 
+public:
+    // Rides came back: a rating for this relay's players now goes where these came from.
+    void NoteRidesListed() {
+        if (!key_.empty()) RememberList(a_.choice_file, key_, theirs_, int64_t(std::time(nullptr)));
+    }
+
+private:
     static constexpr int kToolAskConnectMs = 1500;
     static constexpr int kToolAskIoMs = 2500;
     bool from_relay_ = false;
+    std::string key_;  // the relay's host and port, when the rule above applied to them
+    bool theirs_ = false;
     int asked_ms_ = 0;
     const RemoteArgs& a_;
     std::chrono::steady_clock::time_point started_;
@@ -990,6 +1003,8 @@ std::string RmrTop(const RemoteArgs& a, Session& s, const Identity& id, std::chr
     if (ok) ok = s.Rmr(page, page_resp) && s.Accept(page_resp.err);
     if (page_resp.records.size() > want) page_resp.records.resize(want);
 
+    if (ok) s.NoteRidesListed();
+
     std::vector<std::vector<PhotoResult>> photos;
     if (ok)
         for (const rmr::Record& r : page_resp.records) photos.push_back(RidePhotos(s, a, r));
@@ -1018,6 +1033,7 @@ std::string RmrMine(const RemoteArgs& a, Session& s, const Identity& id, std::ch
     req.count = 1;
     rmr::Response resp;
     const bool ok = s.Rmr(req, resp) && s.Accept(resp.err);
+    if (ok) s.NoteRidesListed();
     const rmr::Record* ride = nullptr;
     if (ok)
         for (const rmr::Record& r : resp.records)

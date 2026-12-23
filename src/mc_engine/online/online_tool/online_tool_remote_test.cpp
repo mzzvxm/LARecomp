@@ -60,6 +60,7 @@
 #include "online_tool.h"
 #include "online_tool_remote.h"
 #include "online_tool_remote_recorded.h"
+#include "rmr_choice_file.h"
 #include "../leaderboards/lb_protocol.h"
 #include "../identity/identity_core.h"
 #include "../leaderboards/lb_store.h"
@@ -1719,6 +1720,43 @@ void CheckFallback() {
     Doc given = Run({"rmr", "table", "--server", "127.0.0.1:" + std::to_string(closed), "--connect-timeout-ms", "300"});
     CheckEq(given.S("server.address"), "127.0.0.1:" + std::to_string(closed), "fallback: --server is that server only");
     CheckInt(official.hits, 2, "fallback: two requests reached the official server");
+
+    // A rating follows the last list, however old the note, and is no reason to ask again.
+    auto note = [&](const std::string& lines) { std::ofstream(file, std::ios::trunc) << lines; };
+    {
+        HttpServer theirs;
+        theirs.handler = answers(their_writes);
+        theirs.Start();
+        const std::string key = theirs.Address();
+        // Listed from the official server; the friend's has since come up.
+        note(key + " listed-official 1\n" + key + " theirs " + std::to_string(std::time(nullptr)) + "\n");
+        Doc old = run(theirs.port, true);
+        CheckEq(old.S("server.address"), stand_in, "fallback: the rating goes where the list came from");
+        CheckInt(official_writes, 2, "fallback: and not to the friend's");
+        CheckInt(theirs.hits, 0, "fallback: who was not asked");
+        // Listing from theirs moves the note.
+        note(key + " listed-official 1\n");
+        auto list = [&] {
+            ot::ParseResult p = ot::ParseArgs({"rmr", "mine", "--relay", "127.0.0.1", "--port", std::to_string(theirs.port),
+                                               "--owner", "1122334455667788"});
+            p.args.remote.choice_file = file;
+            p.args.remote.official_port = official.port;
+            int code = 0;
+            ot::RunRemote(p.args.remote, &code, nullptr);
+        };
+        list();
+        CheckEq(ot::ListedFrom(file, key) == std::optional<bool>(true) ? "theirs" : "other", "theirs", "fallback: a list is noted");
+        CheckInt(their_writes, 1, "fallback: no rating before this one");
+        run(theirs.port, true);
+        CheckInt(their_writes, 2, "fallback: then the rating goes to theirs");
+    }
+    const uint16_t gone = ClosedTcpPort();
+    note("127.0.0.1:" + std::to_string(gone) + " listed-theirs 1\n");
+    const int before = official.hits;
+    Doc lost = run(gone, true);
+    Check(lost.S("server.state") == "unreachable" || lost.S("server.state") == "timed_out",
+          "fallback: the listing server is gone: unreachable (" + lost.S("server.state") + ")");
+    CheckInt(official.hits, before, "fallback: and nothing goes to the official one");
     fs::remove(file);
 }
 
