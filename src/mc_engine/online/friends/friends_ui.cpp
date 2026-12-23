@@ -26,10 +26,10 @@
 #endif
 
 #include "../../modloader/modsbrowser/mod_browser_ui.h"
+#include "card_choice.h"
 #include "friends.h"
 #include "../known_players.h"
 #include "../local_date.h"
-#include "../protocol/identity_protocol.h"
 #include "picture_cache.h"
 #include "picture.h"
 #include "mc_engine/ui/hub.h"
@@ -200,7 +200,7 @@ private:
     enum class Tab { kFriends, kRequests, kRecent, kAdd, kPrivacy };
     enum class Page { kTabs, kPlayer, kBlocked, kCard };
 
-    enum class Who { kSelf, kFriend, kIncoming, kSent, kRecent, kBlocked, kUnknown };
+    using Who = fr::Who;
 
     void OpenCard(uint64_t xuid) {
         card_xuid_ = xuid;
@@ -213,40 +213,7 @@ private:
         if (who == Who::kSelf) std::snprintf(about_, sizeof(about_), "%s", view_.about.c_str());
     }
 
-    Who Find(uint64_t xuid, const fr::Person*& out) const {
-        if (xuid == view_.self.xuid) {
-            out = &view_.self;
-            return Who::kSelf;
-        }
-        const std::pair<const std::vector<fr::Person>*, Who> lists[] = {{&view_.friends, Who::kFriend},
-                                                                       {&view_.incoming, Who::kIncoming},
-                                                                       {&view_.sent, Who::kSent},
-                                                                       {&view_.blocked, Who::kBlocked},
-                                                                       {&view_.recent, Who::kRecent}};
-        for (const auto& [people, who] : lists)
-            for (const fr::Person& p : *people)
-                if (p.xuid == xuid) {
-                    out = &p;
-                    return who;
-                }
-        // Rate My Ride and the leaderboards number their players in their own way: look for the name that came
-        // with the number. A guest's name is checked by nobody, so it stands for no one.
-        larecomp::online::KnownPlayer known;
-        if (!larecomp::online::FindKnownPlayer(xuid, known)) return Who::kUnknown;
-        const std::string nick = identity::NormalizeNick(known.name);
-        if (nick.empty()) return Who::kUnknown;
-        if (nick == identity::NormalizeNick(view_.self.nick)) {
-            out = &view_.self;
-            return Who::kSelf;
-        }
-        for (const auto& [people, who] : lists)
-            for (const fr::Person& p : *people)
-                if (!p.guest && nick == identity::NormalizeNick(p.nick)) {
-                    out = &p;
-                    return who;
-                }
-        return Who::kUnknown;
-    }
+    Who Find(uint64_t xuid, const fr::Person*& out) const { return fr::FindByNumber(view_, xuid, out); }
 
     // The picture, or the name's first letter where it would be.
     bool Avatar(const std::shared_ptr<const fr::Picture>& picture, const std::string& nick, float side) {
@@ -408,6 +375,8 @@ private:
                               known.ratings == 1 ? "" : "s");
                 Field("Rate My Ride", rating);
             }
+            if (fr::NameLooksKnown(view_, known.name))
+                Dim("This name is not checked. It may not be the player you know.");
             Dim("To add this player, ask for their friend code.");
             return;
         }
