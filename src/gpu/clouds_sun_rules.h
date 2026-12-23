@@ -55,4 +55,10 @@ inline float GlareVisibility(float transmittance, float strength) {
   return std::clamp(1.0f + (transmittance - 1.0f) * std::clamp(strength, 0.0f, 1.0f), 0.0f, 1.0f);
 }
 
+// The count the game is given for an occlusion query that saw `samples`.
+inline uint32_t DeliveredSamples(double samples, float visibility) {
+  const double rounded = std::round(samples * double(visibility));
+  return rounded >= double(UINT32_MAX) ? UINT32_MAX : uint32_t(rounded);
+}
+
 }  // namespace mcla::gpu::clouds

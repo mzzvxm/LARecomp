@@ -1,11 +1,16 @@
 // The sun's glare behind clouds (clouds_sun_rules.h): where the sun is in the cloud panorama,
 // what the box around it reads, and what share of the glare is left.
 //
-// Build the CMake target larecomp_clouds_sun_rules_test and run it (exit 0 = passed).
+// Build the CMake target larecomp_clouds_sun_rules_test and run it, with the src/gpu folder if
+// the sources are not where they were compiled (exit 0 = passed).
 
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
 
 #include "clouds_sun_rules.h"
 
@@ -31,9 +36,16 @@ void PanoRay(float x, float y, float out[3]) {
   out[1] = up;
   out[2] = -std::cos(az) * side;
 }
+
+bool Holds(const std::filesystem::path& file, const char* call) {
+  std::ifstream in(file, std::ios::binary);
+  std::stringstream text;
+  text << in.rdbuf();
+  return text.str().find(call) != std::string::npos;
+}
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
   // The box holds the texel whose ray is the sun's direction.
   for (float x = 2; x < 510; x += 29) {
     for (float y = 2; y < 126; y += 11) {
@@ -66,6 +78,19 @@ int main() {
   Check(GlareVisibility(0.0f, 1.0f) == 0.0f, "a thick cloud hides the glare");
   Check(GlareVisibility(0.25f, 1.0f) == 0.25f, "a thin cloud dims it");
   Check(GlareVisibility(0.0f, 0.0f) == 1.0f, "strength 0 leaves the game's glare");
+
+  Check(DeliveredSamples(1250.0, 1.0f) == 1250, "a clear sky delivers the count as it is");
+  Check(DeliveredSamples(1250.0, 0.25f) == 313, "a thin cloud delivers a quarter of it");
+  Check(DeliveredSamples(1250.0, 0.0f) == 0, "a thick cloud delivers none of it");
+  Check(DeliveredSamples(1e12, 1.0f) == UINT32_MAX, "a count past 32 bits stays at the top");
+
+  // The calls only the game can run: the text of the renderer's sources has to hold them.
+  const std::filesystem::path gpu =
+      argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path(__FILE__).parent_path();
+  Check(Holds(gpu / "occlusion.cpp", "clouds::DeliveredSamples(use.samples, sun_visibility_)"),
+        "the delivered count is scaled");
+  Check(Holds(gpu / "renderer.cpp", "occlusion_.SetSunVisibility(clouds_.SunGlareVisibility())"),
+        "the renderer tells the queries what the clouds let through");
 
   std::printf(failures ? "%d failures\n" : "passed\n", failures);
   return failures ? 1 : 0;
