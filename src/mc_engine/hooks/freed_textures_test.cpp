@@ -90,7 +90,31 @@ int main() {
         Memory mem;
         Registry registry;
         Bind(registry, mem, 0x100, 0);
+        Check(registry.Slots() == 0, "an empty bind records nothing");
         Check(registry.Dying(mem, 0) == 0, "an empty bind holds nothing");
+    }
+    {
+        Memory mem;
+        Registry registry;
+        for (uint32_t i = 1; i <= 100; ++i)
+            Bind(registry, mem, 0x100, i * 0x10);
+        Check(registry.Slots() == 1, "a slot bound through many textures is one entry");
+        Bind(registry, mem, 0x100, 0);
+        Check(registry.Slots() == 0, "a slot bound empty is no entry");
+    }
+    {
+        Memory mem;
+        Registry registry;
+        Bind(registry, mem, 0x100, kDying);
+        Bind(registry, mem, 0x200, kDying);
+        Bind(registry, mem, 0x300, kDying);
+        Bind(registry, mem, 0x100, kOther);  // the first leaves; the last takes its place
+        Bind(registry, mem, 0x300, kOther);  // and leaves from there
+        Bind(registry, mem, 0x100, kDying);
+        Check(registry.Slots() == 3, "three slots, three entries");
+        Check(registry.Dying(mem, kDying) == 2 && !mem.Read(0x100) && !mem.Read(0x200), "what still holds it is emptied");
+        Check(mem.Read(0x300) == kOther && registry.Slots() == 1, "the other texture's slot and entry stay");
+        Check(registry.Dying(mem, kOther) == 1 && !mem.Read(0x300) && registry.Slots() == 0, "and go with it");
     }
     std::printf("freed textures: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
