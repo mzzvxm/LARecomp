@@ -22,14 +22,14 @@ again. While they are on yours:
   Gamertag         Stays registered to them on the official server.
   Garage, money    Stay on their own PC.
   Rate My Ride, leaderboards, tournament
-                   Come from your server, not from the official one. If you do
-                   not run larecomp_rmr_server, they are unavailable until the
-                   player goes back. What they have on the official server is
-                   kept there.
+                   Come from the official server, as before, unless you run
+                   larecomp_rmr_server. Then they come from yours, and what the
+                   player has on the official server is kept there.
 
 To offer your own Rate My Ride, leaderboards and tournament, run
-larecomp_rmr_server as well and open TCP 31002. Or let players keep the official
-ones while they play on your server: each player adds this line at the top of
+larecomp_rmr_server as well and open TCP 31002. Start it before your friends
+join: a game that finds nothing there uses the official ones. A player who wants
+the official ones although you run your own adds this line at the top of
 larecomp.toml, beside the game, and removes it to use yours:
 
   rmr_server = "play.larecomp.com"
