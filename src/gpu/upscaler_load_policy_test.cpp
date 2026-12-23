@@ -152,13 +152,32 @@ void CheckWarmup() {
   Check(!WarmupMayStart(in), "reading the interest says no");
   interest.Note();
   in.interest = interest.Noted();
-  Check(WarmupMayStart(in), "after the player shows the UPSCALING row the warm-up may start");
+  Check(WarmupMayStart(in), "after the player shows interest the warm-up may start");
+}
+
+// The pause menu's sign of interest: a rest on one of the two rows, or a change of their settings.
+void CheckRowInterest() {
+  RowInterest rows;
+  Check(!rows.Update(false, "off|off", 1000), "showing the page is no interest");
+  Check(!rows.Update(false, "off|off", 60000), "nor is staying on another row");
+  Check(!rows.Update(true, "off|off", 60100), "the selection arriving on the row is not yet interest");
+  Check(!rows.Update(true, "off|off", 60100 + RowInterest::kRestMs - 1), "nor a rest just short of half a second");
+  Check(!rows.Update(false, "off|off", 60700), "passing over the row is no interest");
+  Check(!rows.Update(true, "off|off", 60800), "coming back starts the rest again");
+  Check(rows.Update(true, "off|off", 60800 + RowInterest::kRestMs), "a rest of half a second is interest");
+  rows.Closed();
+  Check(!rows.Update(true, "off|off", 90000), "a reopened page counts its rest from the reopening");
+  Check(rows.Update(true, "fsr31|off", 90001), "a change of the upscaler is interest at once");
+  rows.Closed();
+  Check(!rows.Update(false, "fsr31|off", 90002), "what was changed before the page opened is no change");
+  Check(rows.Update(false, "fsr31|fsr31", 90003), "a change of frame generation is interest");
 }
 
 }  // namespace
 
 int main() {
   CheckFfxTable();
+  CheckRowInterest();
   CheckLazyRuntime();
   CheckInterest();
   CheckWarmup();

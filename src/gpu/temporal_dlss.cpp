@@ -1592,8 +1592,8 @@ void DlssBackend::Probe(Device& device, FrameRing& frames) {
   }
   if (UpscalerLazyLoad()) {
     REXLOG_INFO("{} listed: '{}' is an RTX card and the files are there; Streamline is not loaded "
-                "now: its warm-up starts in the background once the pause menu shows the UPSCALING "
-                "row or DLSS frame generation is chosen, and DLSS chosen starts it at once "
+                "now: its warm-up starts in the background once the player is at the UPSCALING or "
+                "FRAME GENERATION row or DLSS frame generation is chosen, and DLSS chosen starts it at once "
                 "(mcla_gpu_upscaler_lazy_load)",
                 kPrefix, i.gpu_name);
   } else {
