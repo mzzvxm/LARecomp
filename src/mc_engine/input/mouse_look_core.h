@@ -461,6 +461,69 @@ inline void StepDrag(DragStick& s, bool held, float dx, float dy, float dt, cons
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------
+// The drag where the view turns by as far as the mouse moved (photo mode, the garage's car view)
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// Those cameras' angles are written directly, `sens` radians a count, so the stick above is not used for them: it turns speed into a
+// deflection, jumps at the slightest motion and has a top speed. A mouse's events do not arrive evenly against the frames (125 Hz against 144),
+// so a frame applies a share of what has arrived and the rest follows within a few hundredths of a second. Nothing is added or lost.
+struct DragTurn {
+  float x = 0.0f;  // counts that have arrived and are not applied yet
+  float y = 0.0f;
+};
+constexpr float kDragTurnSmoothS = 0.02f;
+
+inline void StepDragTurn(DragTurn& s, float dx, float dy, float dt, float& out_x, float& out_y) {
+  s.x += dx;
+  s.y += dy;
+  const float a = dt > 0.0f ? 1.0f - std::exp(-std::min(dt, 0.1f) / kDragTurnSmoothS) : 0.0f;
+  out_x = s.x * a;
+  out_y = s.y * a;
+  if (std::fabs(s.x - out_x) < 0.5f) out_x = s.x;  // under half a count left: all of it, so the view comes to rest
+  if (std::fabs(s.y - out_y) < 0.5f) out_y = s.y;
+  s.x -= out_x;
+  s.y -= out_y;
+}
+
+// Photo mode's camera reads each stick axis as a number, takes the dead zone off, (|v| - zone) / (1 - zone), and turns by that times its own
+// rate times the frame's time, then applies its limits. This is the number to hand it so that it turns by `turn` radians in this frame. It is
+// not held to 1, so there is no top speed. 0 for no turn, or when there is no rate or time to turn with.
+constexpr float kPhotoStickDeadZone = 0.3f;
+inline float PhotoStickValue(float turn, float rate, float dt, float zone = kPhotoStickDeadZone) {
+  if (turn == 0.0f || !(rate > 0.0f) || !(dt > 0.0f)) return 0.0f;
+  const float v = zone + (1.0f - zone) * std::fabs(turn) / (rate * dt);
+  return turn > 0.0f ? v : -v;
+}
+
+// What the camera touches it finds only after a step, where the step ends, and it takes back a step that ends inside something. A step far
+// bigger than a stick's ends beyond what it should have touched (a quick drag down came to rest under the ground), so a frame's turn is taken in
+// steps no bigger than the stick's own at 60 frames a second, all within that frame. Nothing is left over for later frames.
+constexpr float kPhotoStepYaw = 2.0f / 60.0f;     // radians
+constexpr float kPhotoStepPitch = 1.25f / 60.0f;  // radians
+constexpr int kPhotoMaxSteps = 128;               // more than the whole range up and down; a turn beyond it in one frame is cut there
+struct PhotoSteps {
+  int count = 1;
+  float yaw = 0.0f;  // radians in each step
+  float pitch = 0.0f;
+};
+inline PhotoSteps SplitPhotoTurn(float yaw, float pitch) {
+  const float need = std::max(std::fabs(yaw) / kPhotoStepYaw, std::fabs(pitch) / kPhotoStepPitch);
+  PhotoSteps s;
+  if (need > 1.0f) s.count = need < float(kPhotoMaxSteps) ? int(std::ceil(need)) : kPhotoMaxSteps;
+  const float share = need > float(kPhotoMaxSteps) ? float(kPhotoMaxSteps) / need : 1.0f;
+  s.yaw = yaw * share / float(s.count);
+  s.pitch = pitch * share / float(s.count);
+  return s;
+}
+
+// How much slower a zoomed picture turns: in the proportion the picture is magnified. Fields of view in degrees; `unzoomed` is the camera's
+// own before any zoom. 1 when either is not a field of view.
+inline float DragZoomScale(float fov, float unzoomed) {
+  if (!(fov > 1.0f && fov < 170.0f && unzoomed > 1.0f && unzoomed < 170.0f)) return 1.0f;
+  constexpr float kHalfDegree = 3.14159265f / 360.0f;
+  return std::tan(fov * kHalfDegree) / std::tan(unzoomed * kHalfDegree);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------
 // Keyboard steering
 // ---------------------------------------------------------------------------------------------------------------------------------------
 struct SteerParams {

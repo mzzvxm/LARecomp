@@ -789,6 +789,62 @@ void TestMenuDrag() {
     CHECK(u.x < 0.0f && u.y > 0.0f);
 }
 
+// Photo mode and the garage's car view: the counts applied add up to the counts moved, at any speed and frame rate, and then stop.
+void TestDragTurn() {
+    for (float fps : {30.0f, 60.0f, 120.0f, 144.0f, 240.0f}) {
+        const float dt = 1.0f / fps;
+        for (float seconds : {0.05f, 1.0f, 3.0f}) {  // a fast flick and two slower drags of the same distance
+            DragTurn s;
+            const int frames = std::max(1, int(seconds * fps));
+            float sum_x = 0.0f, sum_y = 0.0f, x = 0.0f, y = 0.0f;
+            for (int i = 0; i < frames; ++i) {
+                StepDragTurn(s, 600.0f / frames, -300.0f / frames, dt, x, y);
+                CHECK(x >= 0.0f && y <= 0.0f);
+                sum_x += x;
+                sum_y += y;
+            }
+            // The hand has stopped: everything is in within a fifth of a second, and after it nothing moves.
+            for (int i = 0; i < int(0.2f * fps) + 1; ++i) {
+                StepDragTurn(s, 0.0f, 0.0f, dt, x, y);
+                sum_x += x;
+                sum_y += y;
+            }
+            CHECK(Near(sum_x, 600.0, 0.01) && Near(sum_y, -300.0, 0.01));
+            StepDragTurn(s, 0.0f, 0.0f, dt, x, y);
+            CHECK(x == 0.0f && y == 0.0f);
+        }
+    }
+    // The slightest motion turns by exactly that much: no jump.
+    DragTurn s;
+    float x = 0.0f, y = 0.0f;
+    StepDragTurn(s, 1.0f, 0.0f, 1.0f / 60.0f, x, y);
+    CHECK(x > 0.0f && x <= 1.0f);
+    // Photo mode: the game's own step (dead zone off, times rate, times the frame's time) gives back the turn asked for, however large.
+    for (float fps : {30.0f, 60.0f, 120.0f}) {
+        for (float turn : {0.0035f, -0.05f, 1.4f}) {
+            const float v = PhotoStickValue(turn, 2.0f, 1.0f / fps);
+            const float taken = std::fabs(v) > 0.3f ? (std::fabs(v) - 0.3f) / 0.7f : 0.0f;
+            CHECK(Near((v < 0.0f ? -taken : taken) * 2.0f / fps, turn, 1e-6));
+        }
+    }
+    CHECK(PhotoStickValue(0.0f, 2.0f, 0.016f) == 0.0f && PhotoStickValue(1.0f, 2.0f, 0.0f) == 0.0f);
+    // A big turn is taken in steps no bigger than the stick's own, which add up to it; a small one in one.
+    for (float yaw : {0.0f, 0.0035f, -0.7f, 4.2f}) {
+        for (float pitch : {0.0f, -0.003f, 0.42f, -2.1f}) {
+            const PhotoSteps s = SplitPhotoTurn(yaw, pitch);
+            CHECK(s.count >= 1 && s.count <= kPhotoMaxSteps);
+            CHECK(std::fabs(s.yaw) <= kPhotoStepYaw * 1.0001f && std::fabs(s.pitch) <= kPhotoStepPitch * 1.0001f);
+            CHECK(Near(s.yaw * s.count, yaw, 1e-4) && Near(s.pitch * s.count, pitch, 1e-4));
+        }
+    }
+    CHECK(SplitPhotoTurn(0.02f, 0.02f).count == 1);
+    CHECK(SplitPhotoTurn(0.0f, 100.0f).count == kPhotoMaxSteps && SplitPhotoTurn(0.0f, 100.0f).pitch <= kPhotoStepPitch * 1.0001f);
+    // Zoom: the view turns slower in the proportion the picture is magnified.
+    CHECK(Near(DragZoomScale(25.0f, 25.0f), 1.0, 1e-6));
+    CHECK(Near(DragZoomScale(10.0f, 25.0f), std::tan(5.0 * 3.14159265 / 180.0) / std::tan(12.5 * 3.14159265 / 180.0), 1e-5));
+    CHECK(DragZoomScale(0.0f, 25.0f) == 1.0f && DragZoomScale(25.0f, 0.0f) == 1.0f);
+}
+
 void TestSteerRamp() {
     SteerParams p;
     CHECK(Near(p.rise_s, 0.20, 1e-6) && Near(p.return_s, 0.25, 1e-6));
@@ -994,6 +1050,7 @@ int main() {
     TestCarFast();
     TestDecide();
     TestMenuDrag();
+    TestDragTurn();
     TestGate();
     TestSteerRamp();
     TestSteerAxis();
