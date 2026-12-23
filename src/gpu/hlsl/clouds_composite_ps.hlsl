@@ -1,12 +1,15 @@
-// MCLA GPU renderer -- volumetric clouds, pass 4: composite onto main colour target (ps_6_0).
+// MCLA GPU renderer -- volumetric clouds, pass 4: 3D depth-aware composite onto main colour target (ps_6_0).
 //
 // Drawn at the mid-scene depth copy (0x078B0000) BEFORE SunShafts::RecordSky() and colour_post
 // capture, with blend (ONE, SRC_ALPHA) on RGB:
 //   dst.rgb = src.rgb + dst.rgb * src.a
 //
-// Only sky samples (stored depth <= far_eps) receive cloud blending; opaque geometry keeps
-// transmittance 1.0 (untouched). On MSAA targets (CLOUDS_MS=1), sky coverage is averaged across
-// all samples so building and tree silhouettes against clouds remain smoothly anti-aliased.
+// Compares each sample's linear scene depth against the cloud's marched view-space distance (cloudZ)
+// with a soft 15 m feather so:
+//   - Sky pixels always receive full clouds.
+//   - Buildings/palm trees in front of clouds cleanly occlude them (MSAA-antialiased).
+//   - In noclip or MCLA's overhead sky/map camera looking down at Los Angeles, clouds in front of
+//     the city render smoothly over the city and can be flown right through in 3D.
 
 #include "host_pass_common.hlsli"
 #include "host_pass_samplers.hlsli"
@@ -16,11 +19,15 @@
 #endif
 
 struct CloudCompositePush {
-  // x: main depth slot, y: cloud history slot, z: cloud pano slot (debug), w: flags
+  // x: main depth slot, y: cloud history slot, z: cloud depth slot (or pano slot when debug==4), w: flags
   // flags: bits 0..7 = sample count, bits 8..11 = debug view (0=off,1=march,2=hist,3=trans,4=pano)
   uint4 slots;
   // x: width, y: height, z: sky depth threshold (e.g. 1e-5), w: unused
   float4 sizes;
+  // MCLA projection depth rows (P22, P23, P32, P33) for reverse-Z linear depth (matches ao_common.hlsli)
+  float4 lin;
+  // x: tan_half_fov_x, y: tan_half_fov_y, z: inv_exp_bias (for debug views), w: unused
+  float4 lens;
 };
 
 #ifdef __spirv__
@@ -29,20 +36,37 @@ struct CloudCompositePush {
 ConstantBuffer<CloudCompositePush> g_push : register(b0, space4);
 #endif
 
-float SkyCoverage(int2 p, float sky_eps) {
+static const float kCloudSkyDist = 1.0e8f;
+
+float CloudLinearDepth(float stored, float sky_eps) {
+  if (stored <= sky_eps) return kCloudSkyDist;
+  const float ndc = 1.0f - saturate(stored);
+  const float num = g_push.lin.z - ndc * g_push.lin.w;
+  const float den = g_push.lin.x - ndc * g_push.lin.y;
+  const float t = num / den;
+  return (den != 0.0f && t > 0.0f && t < kCloudSkyDist) ? t : kCloudSkyDist;
+}
+
+float CloudDepthVisibility(int2 p, float sky_eps, float cloud_z) {
 #if CLOUDS_MS
   const uint samples = max(g_push.slots.w & 0xFFu, 1u);
   const Texture2DMS<float4> depth_tex = g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)];
-  float sky = 0.0f;
+  float vis = 0.0f;
   [loop] for (uint s = 0u; s < samples; ++s) {
-    if (depth_tex.Load(p, s).r <= sky_eps) {
-      sky += 1.0f;
+    const float stored = depth_tex.Load(p, s).r;
+    if (stored <= sky_eps) {
+      vis += 1.0f;
+    } else {
+      const float pz = CloudLinearDepth(stored, sky_eps);
+      vis += saturate((pz - cloud_z) / 15.0f);
     }
   }
-  return sky / float(samples);
+  return vis / float(samples);
 #else
-  const float d = g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(p, 0)).r;
-  return d <= sky_eps ? 1.0f : 0.0f;
+  const float stored = g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(p, 0)).r;
+  if (stored <= sky_eps) return 1.0f;
+  const float pz = CloudLinearDepth(stored, sky_eps);
+  return saturate((pz - cloud_z) / 15.0f);
 #endif
 }
 
@@ -52,7 +76,6 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const uint debug_view = (g_push.slots.w >> 8u) & 0xFu;
 
   if (debug_view == 4u) {
-    // Full-screen panorama debug view
     const float4 pano = g_textures[BindlessTexture2DIndex(g_push.slots.z)].SampleLevel(
         g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], uv, 0.0f);
     return float4(pano.rgb, 0.0f);
@@ -65,17 +88,28 @@ float4 main(float4 position : SV_Position) : SV_Target {
     return float4(cloud.rgb, 0.0f);
   }
   if (debug_view == 3u) {
-    const float t = saturate(cloud.a);
+    const float t = saturate(cloud.a) * max(g_push.lens.z, 1.0f);
     return float4(t, t, t, 0.0f);
   }
 
-  const float sky_cov = SkyCoverage(pixel, g_push.sizes.z);
-  if (sky_cov <= 0.0f) {
+  if (cloud.a >= 0.9995f) {
     return float4(0.0f, 0.0f, 0.0f, 1.0f);
   }
 
-  // Premultiplied blend scaled by MSAA sky coverage
-  const float3 rgb = max(cloud.rgb, 0.0f) * sky_cov;
-  const float trans = lerp(1.0f, saturate(cloud.a), sky_cov);
+  const float cloud_dist = g_textures[BindlessTexture2DIndex(g_push.slots.z)].SampleLevel(
+      g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], uv, 0.0f).x;
+  const float2 ndc = float2(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f);
+  const float cos_fwd = rsqrt(1.0f + ndc.x * ndc.x * g_push.lens.x * g_push.lens.x
+                                   + ndc.y * ndc.y * g_push.lens.y * g_push.lens.y);
+  const float cloud_z = cloud_dist * cos_fwd;
+
+  const float vis = CloudDepthVisibility(pixel, g_push.sizes.z, cloud_z);
+  if (vis <= 0.001f) {
+    return float4(0.0f, 0.0f, 0.0f, 1.0f);
+  }
+
+  // Premultiplied blend scaled by MSAA depth visibility
+  const float3 rgb = max(cloud.rgb, 0.0f) * vis;
+  const float trans = lerp(1.0f, saturate(cloud.a), vis);
   return float4(rgb, trans);
 }

@@ -56,7 +56,7 @@ class VolumetricClouds {
 
   void BeginFrame();
   void OnMainDraw(const temporal::MainMatch& match, const ConstantBanks::Banks& banks,
-                  uint64_t vs_identity, uint64_t ps_identity);
+                  uint64_t vs_identity, uint64_t ps_identity, int32_t exp_bias);
   void OnFogDraw(const ConstantBanks::Banks& banks, uint64_t ps_identity);
   void OnAnchor(const ConstantBanks::Banks& banks);
 
@@ -97,10 +97,14 @@ class VolumetricClouds {
   struct CompositePush {
     uint32_t slots[4];
     float sizes[4];
+    float lin[4];
+    float lens[4];
   };
+  static_assert(sizeof(CompositePush) == 64);
 
   struct SkyCapture {
     bool seen = false;
+    bool ever_seen = false;
     float sun_dir[3] = {0.3f, 0.7f, 0.6f};
     float sun_col[3] = {1.0f, 0.95f, 0.85f};
     float moon_dir[3] = {-0.3f, 0.5f, -0.6f};
@@ -197,9 +201,14 @@ class VolumetricClouds {
   float fog_col_[4] = {0.5f, 0.55f, 0.65f, 0.0f};
   bool fog_seen_ = false;
 
-  // Camera state (from anchor + previous frame)
+  // Camera state (from anchor + live per-frame VS c12-c15 view_inverse)
   temporal::Camera cam_cur_{};
   temporal::Camera cam_prev_{};
+  temporal::Mat4 prev_vp_{};
+  bool have_prev_vp_ = false;
+  uint32_t vs_view_inverse_[16] = {};
+  uint32_t vs_view_inverse_draws_ = 0;
+  int32_t exp_bias_ = 4;
   bool have_cam_ = false;
   bool have_prev_cam_ = false;
   uint64_t cam_frame_ = 0;

@@ -78,5 +78,6 @@ float4 main(float4 position : SV_Position) : SV_Target {
       g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], float2(pano_u, pano_v), 0.0f);
 
   const float fade = smoothstep(0.002f, 0.03f, ray_yup.y) * sky_cov;
-  return float4(max(pano.rgb, 0.0f) * fade, lerp(1.0f, saturate(pano.a), fade));
+  const float exp_ratio = max(g_push.sizes.w, 1e-4f);
+  return float4(max(pano.rgb, 0.0f) * exp_ratio * fade, lerp(1.0f, saturate(pano.a), fade));
 }

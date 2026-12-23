@@ -489,6 +489,10 @@ float4 MarchVolumetricClouds(float3 ray_yup, float2 pixel_pos, uint frame, int m
     out_rgb *= knee / lum;
   }
 
+  // Scale into MCLA's host R16G16B16A16_FLOAT target units (2^exp_bias, typically 16.0x).
+  const float target_exp_bias = max(CloudF4(kO_fog_col).w, 0.001f);
+  out_rgb *= target_exp_bias;
+
   return float4(max(out_rgb, 0.0f), c.a);
 }
 
