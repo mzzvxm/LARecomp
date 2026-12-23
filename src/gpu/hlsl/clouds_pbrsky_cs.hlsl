@@ -67,7 +67,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
 
   if (pbr0.x < 0.5f) {
     g_out0[tid.xy] = float4(stock, 1.0f);
-    g_out1[tid.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    g_out1[tid.xy] = float4(1.0f, 1.0f, 1.0f, 1.0f);
     return;
   }
 
@@ -75,7 +75,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
   const int dbg = int(pbr2.z + 0.5f);
   if (dbg == 2 || (dbg == 0 && (pbr0.y <= 0.001f || sun.y <= -0.25f))) {
     g_out0[tid.xy] = float4(stock, 1.0f);
-    g_out1[tid.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    g_out1[tid.xy] = float4(1.0f, 1.0f, 1.0f, 1.0f);
     return;
   }
 
@@ -95,9 +95,11 @@ void main(uint3 tid : SV_DispatchThreadID) {
                                            skyCol, azCol, azEast, azH, azStr,
                                            pbr0.y, pbr0.z, pbr2.x, dbg);
 
-  const float hdr_scale = max(sun_d.w, 0.001f) * max(fog_c.w, 0.001f);
-  const float3 delta = (pbr - stock) * hdr_scale;
+  // Safe multiplicative ratio (pbr / stock) clamped to [0.55..1.35] so PBR Sky never blows out
+  // MCLA's native sky exposure or introduces greenish/yellowish horizon artifacts.
+  const float stock_lum = max(rfx_sky_lum(stock), 0.02f);
+  const float3 ratio = clamp(pbr / max(stock, stock_lum * 0.35f), 0.55f, 1.35f);
 
   g_out0[tid.xy] = float4(max(pbr, 0.0f), 1.0f);
-  g_out1[tid.xy] = float4(all(isfinite(delta)) ? delta : 0.0f.xxx, 1.0f);
+  g_out1[tid.xy] = float4(all(isfinite(ratio)) ? ratio : 1.0f.xxx, 1.0f);
 }
