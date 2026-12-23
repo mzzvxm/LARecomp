@@ -1811,6 +1811,8 @@ const char* const kNativeShadowFilterNames[] = {"GAME", "HIGH", "ULTRA"};
 const char* const kNativeTrafficShadowsVals[] = {"off", "near", "all"};
 const char* const kNativeShaftsVals[] = {"off", "light", "default", "strong", "stronger", "strongest"};
 const char* const kNativeShaftsNames[] = {"OFF", "1", "2", "3", "4", "5"};
+const char* const kNativeCloudsVals[] = {"off", "low", "balanced", "high"};
+const char* const kNativeCloudsNames[] = {"OFF", "LOW", "BALANCED", "HIGH"};
 const char* const kNativeVolumetricsVals[] = {"off", "medium", "high", "ultra"};
 const char* const kNativeVolumetricsNames[] = {"OFF", "MEDIUM", "HIGH", "ULTRA"};
 const char* const kNativeSsgiLevelVals[] = {"light", "default", "strong", "stronger", "strongest"};
@@ -1858,6 +1860,11 @@ const ItemDef kImageQualityItems[] = {
 
 const ItemDef kLightItems[] = {
     NativeOnly(Bool("PM_RxGpuPbr", "mcla_gpu_pbr", "PHYSICALLY BASED LIGHTING: ")),
+#if defined(LARECOMP_HAS_GPU)
+    NativeOnly(Bool("PM_RxGpuPbrSky", "mcla_gpu_pbr_sky", "PHYSICALLY BASED SKY: ")),
+    NativeOnly(Str("PM_RxGpuClouds", "mcla_gpu_clouds", "VOLUMETRIC CLOUDS: ",
+                   kNativeCloudsVals, kNativeCloudsNames, 4)),
+#endif
     Bool("PM_RxNoShadows", "perf_no_shadows", "SUN SHADOWS: ", true),
 #if defined(LARECOMP_HAS_GPU)
     NativeOnly(Str("PM_RxGpuShadowDetail", "mcla_gpu_shadow_resolution", "SUN SHADOW DETAIL: ",

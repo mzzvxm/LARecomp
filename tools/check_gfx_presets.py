@@ -117,6 +117,7 @@ def settings_of(src):
     folder = os.path.join(src, "settings", "generated")
     headers = [os.path.join(folder, name) for name in sorted(os.listdir(folder)) if name.endswith(".h")]
     headers.append(os.path.join(src, "settings", "larecomp_app_settings.h"))
+    headers.append(os.path.join(src, "gpu", "clouds_settings.cpp"))
     for path in headers:
         text = read_stripped(path)
         for m in CSE.SETTING.finditer(text):

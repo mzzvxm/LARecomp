@@ -141,6 +141,8 @@ inline constexpr Row kRows[] = {
     {"mcla_gpu_rt_lights", Page::kLighting, {"off", "off", "on"}},
     {"mcla_gpu_neon_light", Page::kLighting, {"off", "on", "on"}},
     {"mcla_gpu_pbr", Page::kLighting, {"false", "true", "true"}},
+    {"mcla_gpu_pbr_sky", Page::kLighting, {"false", "true", "true"}},
+    {"mcla_gpu_clouds", Page::kLighting, {"off", "balanced", "balanced"}},
     {"mcla_gpu_light_bounce", Page::kLighting, {"off", "on", "on"}},
     {"mcla_gpu_sun_shafts", Page::kLighting, {"off", "default", "default"}},
     {"mcla_gpu_volumetrics", Page::kLighting, {"off", "medium", "high"}},
@@ -180,6 +182,7 @@ inline constexpr int kExemptCount = static_cast<int>(sizeof(kExempt) / sizeof(kE
 inline constexpr Note kBelowMax[] = {
     {"mcla_gpu_shadow_resolution", "ultra"}, {"mcla_gpu_reflection_resolution", "ultra"},
     {"mcla_gpu_ssgi", "ultra"}, {"mcla_gpu_volumetrics", "ultra"}, {"mcla_gpu_traffic_shadows", "all"},
+    {"mcla_gpu_clouds", "high"},
 };
 inline constexpr int kBelowMaxCount = static_cast<int>(sizeof(kBelowMax) / sizeof(kBelowMax[0]));
 
