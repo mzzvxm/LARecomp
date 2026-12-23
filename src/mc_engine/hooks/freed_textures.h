@@ -12,7 +12,9 @@
 // big-endian words, and Writable(address), whether a word can be read and
 // written there. A slot can be in memory that was freed since.
 
+#include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <unordered_map>
 #include <vector>
 
@@ -29,11 +31,19 @@ template <typename Memory> uint32_t Slot(Memory& mem, uint32_t block, uint32_t i
 
 // Not thread safe by itself. It holds what the slots hold now, one entry a slot:
 // a slot bound again gives up its old texture, so a long drive adds only slots
-// it has not seen.
+// it has not seen. Their memory is freed without a word, so each new slot also
+// looks at a few old entries and drops those whose slot no longer holds its
+// texture: the entries stay within a small multiple of the slots that do.
 class Registry {
 public:
-    // `slot` is about to be given `texture`, or emptied when it is 0.
-    void Bound(uint32_t slot, uint32_t texture) {
+    // Old entries looked at for each new one, and the most buckets passed over
+    // to find them.
+    static constexpr size_t kLookedAt = 4, kBuckets = 32;
+
+    // `slot` is about to be given `texture`, or emptied when it is 0. Every
+    // earlier call's store has to be done: old entries are read back here.
+    template <typename Memory> void Bound(Memory& mem, uint32_t slot, uint32_t texture) {
+        if (texture && !slots_.count(slot)) DropStale(mem);
         auto it = slots_.find(slot);
         if (it != slots_.end()) {
             if (it->second.texture == texture) return;
@@ -66,6 +76,27 @@ public:
     }
 
 private:
+    // Looks at the next few entries. One is dropped only when its slot cannot
+    // be written (Dying would leave it alone too) or holds something else.
+    template <typename Memory> void DropStale(Memory& mem) {
+        uint32_t stale[kLookedAt * 2];
+        size_t dropped = 0, looked = 0;
+        const size_t buckets = slots_.bucket_count();
+        for (size_t n = 0; n < kBuckets && n < buckets && looked < kLookedAt; ++n) {
+            cursor_ = (cursor_ + 1) % buckets;
+            for (auto it = slots_.begin(cursor_); it != slots_.end(cursor_); ++it, ++looked) {
+                if (dropped < std::size(stale) &&
+                    (!mem.Writable(it->first) || mem.Read(it->first) != it->second.texture))
+                    stale[dropped++] = it->first;
+            }
+        }
+        for (size_t i = 0; i < dropped; ++i) {
+            const auto it = slots_.find(stale[i]);
+            Forget(it->second);
+            slots_.erase(it);
+        }
+    }
+
     // Only a word that still holds the texture is written: a slot that was
     // rebound, or memory since used for something else, is left alone.
     template <typename Memory> static int Empty(Memory& mem, uint32_t address, uint32_t texture) {
@@ -86,10 +117,12 @@ private:
         holders[held.at] = moved;
         holders.pop_back();
         if (held.at < holders.size()) slots_.find(moved)->second.at = held.at;
+        if (holders.empty()) textures_.erase(held.texture);
     }
 
     std::unordered_map<uint32_t, Held> slots_;                      // slot -> what it was last given
     std::unordered_map<uint32_t, std::vector<uint32_t>> textures_;  // texture -> the slots given it
+    size_t cursor_ = 0;  // the bucket of slots_ looked at last
 };
 
 }  // namespace mc::freed_textures
