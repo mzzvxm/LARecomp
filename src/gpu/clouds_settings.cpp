@@ -119,8 +119,6 @@ class CloudSettingsOwner final : public rex::SettingOwner {
               "PBR Sky multiple scattering horizon lift (0.0 to 4.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_pbr_sky_sun_glow, 0.85,
               "PBR Sky aerosol Mie forward-scattering tightness (0.0 to 0.95). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_hdr_limit, 1.00,
-              "PBR Sky pre-exposure HDR shoulder limit (1.0 to 16.0). Live.");
   REX_SETTING(rex::i32, mcla_gpu_pbr_sky_steps, 12,
               "PBR Sky atmospheric integration steps (4 to 48). Live.");
   REX_SETTING(rex::i32, mcla_gpu_pbr_sky_debug, 0,
@@ -184,7 +182,6 @@ SettingsSnapshot ReadSettings() {
   s.pbr_sky_ozone = std::clamp(static_cast<float>(o.mcla_gpu_pbr_sky_ozone.Get()), 0.0f, 4.0f);
   s.pbr_sky_multiscatter = std::clamp(static_cast<float>(o.mcla_gpu_pbr_sky_multiscatter.Get()), 0.0f, 4.0f);
   s.pbr_sky_sun_glow = std::clamp(static_cast<float>(o.mcla_gpu_pbr_sky_sun_glow.Get()), 0.0f, 0.95f);
-  s.pbr_sky_hdr_limit = std::clamp(static_cast<float>(o.mcla_gpu_pbr_sky_hdr_limit.Get()), 1.0f, 16.0f);
   s.pbr_sky_steps = std::clamp(static_cast<int32_t>(o.mcla_gpu_pbr_sky_steps.Get()), 4, 48);
   s.pbr_sky_debug = std::clamp(static_cast<int32_t>(o.mcla_gpu_pbr_sky_debug.Get()), 0, 3);
 

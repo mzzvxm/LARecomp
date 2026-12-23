@@ -46,7 +46,7 @@ struct alignas(16) CloudGpuConstants {
   CloudWeatherPresetGpu weather_presets[6];  // 416: 6 x 80 = 480 bytes (Clear..Overcast)
   float pbr_sky0[4];                         // 896: x=enable, y=strength, z=palette, w=turbidity
   float pbr_sky1[4];                         // 912: x=rayleigh, y=ozone, z=multiscatter, w=sun_glow
-  float pbr_sky2[4];                         // 928: x=hdr_limit, y=steps, z=debug_view, w=sky_lut_slot (as float bits)
+  float pbr_sky2[4];                         // 928: x=unused, y=steps, z=debug_view, w=sky_lut_slot (as float bits)
   float pbr_sky3[4];                         // 944: x=exposure, y=blue_depth, z=unused, w=unused
 };
 
