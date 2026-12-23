@@ -89,9 +89,9 @@ budget by default (`--http-body-budget <bytes>`). Route body limits are applied
 before a body is read: 4 KiB for the master's identity requests, 256 bytes for
 `/servers`, 4 KiB for leaderboard requests, and 418,814 bytes for Rate My Ride
 requests; a larger request is refused with HTTP 413.
-The master allows up to 50 new nicks per caller address and 20,000 per day
-globally by default (`--registrations-per-ip-per-day <n>`,
-`--registrations-per-day <n>`, 0 disables the global cap). An owner claiming a
+The master allows up to 50 new nicks per caller address per day
+(`--registrations-per-ip-per-day <n>`) and has no global daily cap by default
+(`--registrations-per-day <n>` sets one, 0 disables it). An owner claiming a
 nick it already holds does not rewrite the nick database while the stored
 last-seen time is under six hours old.
 Rate My Ride stores at most 10,000 rides or 2 GiB of current ride files by
