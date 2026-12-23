@@ -648,6 +648,7 @@ bool KeyboardPageOpen(uint32_t from) {
     if (!KeyboardBuildForm(g_keyboard_page, "RxKeyboardMenu", "KEYBOARD AND MOUSE", "Select an action to change its keys.", page_handler) ||
         !KeyboardBuildForm(g_keyboard_dialog, "RxKeyboardDialog", "KEYBOARD AND MOUSE", "Choose an option.", dialog_handler)) return false;
     if (!g_keyboard_menu || !g_keyboard_menu->dirty()) {
+        larecomp::keyboard::StepBackRadioKeys();  // a key freed since the start gives its radio row the default again
         kb::Values values;
         for (const auto& action : kb::actions()) values.push_back(CvarGet(action.setting.data()));
         std::array<std::string, 5> views;

@@ -774,6 +774,7 @@ rex::Result<void> LarecompApp::OnInit() {
   MoveUserDataIfNeeded();
   // Complete the legacy camera conversion before any settings page can open.
   larecomp::keyboard::PrepareCameraBindings();
+  larecomp::keyboard::StepBackRadioKeys();
 
   // Errors flush immediately; other lines are flushed by the one-second logger timer.
   larecomp::InitDebugMenu();  // the command line, the environment and larecomp.toml are all read by now
