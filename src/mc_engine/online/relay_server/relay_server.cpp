@@ -57,6 +57,7 @@
 #include "../socket_safety.h"
 #include "../durable_file.h"
 #include "../log_address.h"
+#include "../log_writer.h"
 #include "relay_admin_key.h"
 
 #include <algorithm>
@@ -577,8 +578,6 @@ int64_t ProcessId() {
 }
 
 void LogInfo(const char* fmt, ...) {
-  static std::mutex mutex;
-  std::lock_guard<std::mutex> lock(mutex);
   const std::time_t t = std::time(nullptr);
   std::tm local{};
 #if defined(_WIN32)
@@ -607,7 +606,7 @@ void LogInfo(const char* fmt, ...) {
     line.append(big.data(), static_cast<size_t>(want));
   }
   va_end(again);
-  std::fwrite(line.data(), 1, line.size(), stdout);
+  larecomp::online::WriteLog(line);
 }
 
 void LogAdminAction(bool ban, const std::string& ip) {
@@ -2735,6 +2734,7 @@ void AnnounceLoop(uint16_t relay_port, uint32_t relay_bind_net,
 
 int main(int argc, char** argv) {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
+  larecomp::online::LogWriterScope log_writer;
 
   // Host config -- set it in server.toml in the data directory (see server.toml.example)
   // or as command-line args:  larecomp_relay_server [--bind <ip>] [--port <n>] [--data-dir <dir>]
@@ -5302,6 +5302,7 @@ int main(int argc, char** argv) {
   LARECOMP_CLOSESOCK(sock);
   return 3;
 #else
+  larecomp::online::FlushLog(std::chrono::seconds(1));
   std::fflush(nullptr);
   std::_Exit(0);
 #endif
