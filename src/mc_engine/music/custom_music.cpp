@@ -16,6 +16,7 @@
 #include "mc_engine/modloader/modloader.h"
 #include "mc_engine/modloader/rpf3.h"
 #include "mc_engine/music/audio_dat.h"
+#include "mc_engine/music/song_names.h"
 #include "mc_engine/music/id3_tags.h"
 #include "mc_engine/music/wave_bank.h"
 #include "os/environment.h"
@@ -473,8 +474,8 @@ bool AddSong(AudioDat& game, AudioDat& sounds, const Song& song) {
 
     const std::string bank_upper = Upper(song.bank);
     const std::string leaf[2] = {
-        "MUSIC_" + bank_upper + "_" + bank_upper + "_LEFT",
-        "MUSIC_" + bank_upper + "_" + bank_upper + "_RIGHT",
+        LeafName(bank_upper, "LEFT"),
+        LeafName(bank_upper, "RIGHT"),
     };
     const char* const sides[2] = {"left", "right"};
 
@@ -693,6 +694,11 @@ Song SongFromFile(const fs::path& path, const Override& defaults, const Override
     if (!own.title.empty()) song.title = own.title;
     if (!own.bank.empty()) song.bank = Lower(own.bank);
     if (!own.display.empty()) song.display = own.display;
+
+    // A long file name must not make a name the .dat files cannot hold (song_names.h).
+    song.bank = Lower(FitName(song.bank, kMaxBankName));
+    song.name = FitName(song.name, kMaxSongName);
+    song.title = FitName(song.title, kMaxObjectName);
     return song;
 }
 
