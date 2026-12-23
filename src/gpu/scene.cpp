@@ -2579,7 +2579,7 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
   if (temporal_ && temporal_->active()) {
     NoteTemporal(view, banks, d, shared);
   }
-  if (!UploadConstants(r.device, banks, shared, d)) {
+  if (!UploadConstants(r.device, r.ps_identity, banks, shared, d)) {
     return Skip::kUpload;
   }
   if (cut_blur_pending_ && r.ps_identity == temporal::kAnchorPs && r.vs_identity == temporal::kAnchorVs) {
@@ -3183,7 +3183,7 @@ void Scene::FillTextureTables(const DrawView& view, uint32_t fetch_mask, uint32_
   }
 }
 
-bool Scene::UploadConstants(uint32_t device, const ConstantBanks::Banks& banks,
+bool Scene::UploadConstants(uint32_t device, uint64_t ps_identity, const ConstantBanks::Banks& banks,
                             const SharedConstants& shared, PreparedDraw& d) {
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kConstantsUpload);
   if (!upload_) {
@@ -3239,6 +3239,15 @@ bool Scene::UploadConstants(uint32_t device, const ConstantBanks::Banks& banks,
   }
   d.vs_constants = u.vs;
   d.ps_constants = u.ps;
+  if (clouds_ && clouds_->NeedsSkyConstantPatch(ps_identity)) {
+    const UploadSpan patched = upload_->Allocate(slot_, kBankBytes, kConstantAlignment);
+    if (patched) {
+      SwapBankToHost(banks.ps.data(), patched.cpu);
+      clouds_->PatchSkyConstants(ps_identity, patched.cpu);
+      d.ps_constants = patched;
+      window_.upload_bytes += guest::kConstantBankBytes;
+    }
+  }
   d.shared_constants = last_shared_span_;
   return true;
 }

@@ -68,6 +68,11 @@ class VolumetricClouds {
   // right before it resolves to 0x032E2000 so car paint, chrome, and RT reflections see the clouds.
   bool BeforeResolve(const ResolveRecord& record, plume::RenderCommandList* list);
 
+  // Live native 2D procedural cloud opacity control on MCLA's xSkyhat draws (no shaderpack rebuild needed).
+  // Returns false when volumetric clouds are off or native_2d_opacity is 1.0 (hands full control back to game).
+  bool NeedsSkyConstantPatch(uint64_t ps_identity) const;
+  void PatchSkyConstants(uint64_t ps_identity, uint8_t* host_ps_bank) const;
+
   void OnPresent();
 
   bool wants_draws() const { return active_this_frame_; }
