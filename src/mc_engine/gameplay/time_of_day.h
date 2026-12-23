@@ -25,6 +25,10 @@ void TimeOfDay_SceneHour(float hour);
 // Current weather index, or -1 if the globals are not up yet.
 int Weather_GetIndex();
 
+// Live 4-weather blend weights from guest memory: [0]=nice, [1]=cloudy, [2]=stormy, [3]=foggy.
+// Returns true when read from guest memory (falling back to one-hot Weather_GetIndex if needed).
+bool Weather_GetWeights(float out_weights[4]);
+
 // Same renew-or-lapse contract as TimeOfDay_RequestHour: a menu-camera shot can
 // carry the sky it was framed under. Pass a negative index to stop asking.
 void Weather_RequestIndex(int index);

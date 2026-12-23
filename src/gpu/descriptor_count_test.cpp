@@ -1970,6 +1970,7 @@ bool IsShaderResourceArray(const Toks& toks, size_t name) {
 struct BindlessAudit {
   const std::map<std::string, std::string> helpers = {
       {"g_textures", "BindlessTexture2DIndex"},
+      {"g_textures_3d", "BindlessTexture3DIndex"},
       {"gLinearDepth", "BindlessTexture2DIndex"},
       {"g_textures_ms", "BindlessTextureMSIndex"},
       {"g_utextures", "BindlessUintTexture2DIndex"},
